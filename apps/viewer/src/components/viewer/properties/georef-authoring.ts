@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { GeoreferenceInfo, MapConversion, ProjectedCRS } from '@ifc-lite/parser';
+import { inferMapUnitScaleFromLabel, normalizeMapUnitName, type GeoreferenceInfo, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
 import { toast } from '@/components/ui/toast';
 import type { useTranslation } from '@/i18n';
 import { posthog } from '@/lib/analytics';
@@ -183,12 +183,19 @@ export function declareVerticalDatum(
   });
 }
 
+const EPSG_UNIT_CODES: Readonly<Record<string, string>> = {
+  M: 'METRE', KM: 'KILOMETRE', FT: 'FOOT', FTUS: 'US SURVEY FOOT', IN: 'INCH', YD: 'YARD',
+  LK: 'LINK', LKCLA: "CLARKE'S LINK", FTGC: 'GOLD COAST FOOT', FTCLA: "CLARKE'S FOOT",
+  YDCLA: "CLARKE'S YARD", YDCL: "CLARKE'S YARD", YDIND: 'INDIAN YARD', YDSE: 'BRITISH YARD (SEARS 1922)',
+  GLM: 'GERMAN LEGAL METRE', CHSE: 'BRITISH CHAIN (SEARS 1922)', 'CHSE(T)': 'BRITISH CHAIN (SEARS 1922 TRUNCATED)',
+  FTSE: 'BRITISH FOOT (SEARS 1922)',
+};
+
 export function epsgFields(result: EpsgResult, original?: ProjectedCRS) {
-  const unit = result.unit.toUpperCase();
-  const mapUnit = unit.includes('US') && (unit.includes('SURVEY') || unit.includes('FTUS'))
-    ? 'US SURVEY FOOT'
-    : unit === 'M' || unit.includes('METRE') || unit.includes('METER') ? 'METRE'
-      : unit === 'FT' || unit.includes('FOOT') || unit.includes('FEET') ? 'FOOT' : result.unit;
+  const raw = result.unit.trim();
+  const mapped = EPSG_UNIT_CODES[raw.toUpperCase()];
+  const normalized = mapped ?? normalizeMapUnitName(raw);
+  const mapUnit = mapped ?? (inferMapUnitScaleFromLabel(normalized) !== undefined ? normalized : raw);
   const values = {
     name: `EPSG:${result.code}`, description: result.name, geodeticDatum: result.datum,
     mapProjection: result.projection, mapUnit,

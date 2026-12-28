@@ -27,7 +27,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { BCFViewpoint } from '@ifc-lite/bcf';
 import type { Renderer } from '@ifc-lite/renderer';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type FederatedModel } from '@/store';
 import { toast } from '@/components/ui/toast';
 import { useBCF } from './useBCF.js';
 
@@ -232,5 +232,107 @@ describe('useBCF — applyViewpoint isolation', () => {
       new Set([WALL_A]),
       'a partially-resolvable viewpoint still applies the part that resolved',
     );
+  });
+
+  it('#15588 expands a geometry-less assembly hide exception to its rendered parts (single-model)', () => {
+    act(() => {
+      api!.applyViewpoint(
+        {
+          guid: 'vp-hide-assembly',
+          components: {
+            visibility: {
+              defaultVisibility: true,
+              exceptions: [{ ifcGuid: 'ASSEMBLY-C00000000000000' }],
+            },
+          },
+        } as BCFViewpoint,
+        false,
+      );
+    });
+    assert.deepEqual(
+      useViewerStore.getState().hiddenEntities,
+      new Set([ASSEMBLY_C_PART, ASSEMBLY_C]),
+      'hiding an assembly must also hide its rendered part meshes',
+    );
+  });
+
+  it('#15588 expands a geometry-less assembly hide exception in a federated model with non-zero offset', () => {
+    const offset = 1000;
+    const fedAssembly = offset + ASSEMBLY_C;
+    const fedPart = offset + ASSEMBLY_C_PART;
+    const fedModel = {
+      id: 'fed',
+      name: 'fed',
+      visible: true,
+      idOffset: offset,
+      maxExpressId: 50,
+      ifcDataStore: dataStore,
+    } as unknown as FederatedModel;
+
+    act(() => {
+      useViewerStore.setState({
+        models: new Map([['fed', fedModel]]),
+        ifcDataStore: null,
+        hiddenEntities: new Set(),
+        isolatedEntities: null,
+        cameraCallbacks: {
+          resolveHighlightIds: (ids: number[]) => ids.flatMap((id) => (id === fedAssembly ? [fedPart] : [id])),
+        },
+      });
+    });
+
+    act(() => {
+      api!.applyViewpoint(
+        {
+          guid: 'vp-hide-fed-assembly',
+          components: {
+            visibility: {
+              defaultVisibility: true,
+              exceptions: [{ ifcGuid: 'ASSEMBLY-C00000000000000' }],
+            },
+          },
+        } as BCFViewpoint,
+        false,
+      );
+    });
+    assert.deepEqual(
+      useViewerStore.getState().hiddenEntities,
+      new Set([fedPart, fedAssembly]),
+      'federated assembly hide exception must include both parent and rendered part at model offset',
+    );
+  });
+
+  it('#15586 clears stale selection and visibility when selection and hide guids match nothing', () => {
+    act(() => {
+      const store = useViewerStore.getState();
+      store.setSelectedEntityId(WALL_A);
+      store.setSelectedEntityIds([WALL_A]);
+      store.setSelectedEntity({ modelId: 'legacy', expressId: WALL_A });
+      store.addEntitiesToSelection([{ modelId: 'legacy', expressId: WALL_A }]);
+      store.setIsolatedEntities(new Set([WALL_A]));
+    });
+
+    act(() => {
+      api!.applyViewpoint(
+        {
+          guid: 'vp-unresolvable-selection-hide',
+          components: {
+            selection: [{ ifcGuid: 'FOREIGN-MODEL-GUID-0001' }],
+            visibility: {
+              defaultVisibility: true,
+              exceptions: [{ ifcGuid: 'FOREIGN-MODEL-GUID-0002' }],
+            },
+          },
+        } as BCFViewpoint,
+        false,
+      );
+    });
+
+    const after = useViewerStore.getState();
+    assert.equal(after.selectedEntityId, null, 'previous primary selection must be cleared on zero matches');
+    assert.equal(after.selectedEntityIds.size, 0, 'previous multi-selection ids must be cleared on zero matches');
+    assert.equal(after.selectedEntitiesSet.size, 0, 'previous entity ref selection must be cleared on zero matches');
+    assert.equal(after.isolatedEntities, null, 'previous isolation must be cleared when normal-mode hide has zero matches');
+    assert.equal(after.hiddenEntities.size, 0);
   });
 });

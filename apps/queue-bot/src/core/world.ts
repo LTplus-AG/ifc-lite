@@ -50,6 +50,7 @@ export interface PrState {
   reviewThreadsIncomplete?: boolean; // Missing pages hold the batch without reporting an open thread.
   /** True when GitHub's `reviewDecision` is `CHANGES_REQUESTED` (branch protection refuses merge with 405). */
   changesRequested?: boolean;
+  inGitHubStack?: boolean; // PR belongs to a GitHub native stack; REST PUT /pulls/{n}/merge rejects it (403).
   reviewPostedAtHead: boolean;
   changesFiles: string[]; // Changed paths, for singleton (ceilings), workflow-change and release rules.
   workflowApproval: WorkflowApproval | null; // Latest unmarked maintainer `/queue approve-workflows` and any verified successor head.

@@ -185,7 +185,7 @@ describe('withheld record cascade (#15065)', () => {
     expect(text).toContain('Re-exported by ifc-lite, 1 modification');
   });
 
-  function visibilityModel() {
+  function visibilityModel(extra: readonly string[] = [], guidPrefix = '0OSu') {
     return openModel('IFC4', [
       "#1=IFCPROJECT('0OSuGGYUFyIf0LtE29OSu1',$,'P',$,$,$,$,(#4),$);", "#4=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#6,$);",
       '#6=IFCAXIS2PLACEMENT3D(#9,$,$);', '#9=IFCCARTESIANPOINT((0.,0.,0.));', '#7=IFCCARTESIANPOINT((0.,0.));', '#8=IFCCARTESIANPOINT((1.,0.));',
@@ -196,7 +196,8 @@ describe('withheld record cascade (#15065)', () => {
       '#11=IFCCOLOURRGB($,1.,0.,0.);', '#12=IFCSURFACESTYLESHADING(#11,$);', "#13=IFCSURFACESTYLE('S',.BOTH.,(#12));",
       '#14=IFCSTYLEDITEM(#5,(#13),$);', '#15=IFCSTYLEDITEM(#10,(#13),$);',
       "#24=IFCPRESENTATIONLAYERASSIGNMENT('Shared',$,(#15,#5),$);", "#25=IFCPRESENTATIONLAYERASSIGNMENT('OnlyHiddenStyle',$,(#15),$);",
-    ]);
+      ...extra,
+    ].map(line => line.replace("'0OSu", `'${guidPrefix}`)));
   }
 
   it('direct visibility-filtered merge cascades a withheld styled item across sync and async export', async () => {
@@ -247,6 +248,36 @@ describe('withheld record cascade (#15065)', () => {
           code: 'styleWithheld', model: 'B', params: { id, type },
         });
       }
+    }
+  });
+
+  it('splits multi-set relations while a visible-only IFC2X3 merge withholds a style (#14665, #15065)', async () => {
+    const sets = (definition: string): string[] => [
+      "#30=IFCPROPERTYSINGLEVALUE('Fire',$,IFCLABEL('EI60'),$);", "#32=IFCPROPERTYSET('0OSuGGYUFyIf0LtE29OS32',$,'Pset_A',$,(#30));",
+      "#34=IFCPROPERTYSINGLEVALUE('Other',$,IFCLABEL('o'),$);", "#36=IFCPROPERTYSET('0OSuGGYUFyIf0LtE29OS36',$,'Pset_B',$,(#34));",
+      `#40=IFCRELDEFINESBYPROPERTIES('0OSuGGYUFyIf0LtE29OS40',$,'both',$,(#20,#23),${definition});`,
+      `#41=IFCRELDEFINESBYPROPERTIES('0OSuGGYUFyIf0LtE29OS41',$,'hidden',$,(#23),${definition});`,
+    ];
+    const a = await visibilityModel(sets('IFCPROPERTYSETDEFINITIONSET((#32,#36))'));
+    const b = await visibilityModel(sets('(#32,#36)'), '1OSu');
+    const exporter = new MergedExporter([{ id: 'a', name: 'A', dataStore: a.store }, { id: 'b', name: 'B', dataStore: b.store }]);
+    const opts = { schema: 'IFC2X3' as const, visibleOnly: true, hiddenEntityIdsByModel: new Map([['a', new Set([23])], ['b', new Set([23])]]) };
+    for (const { content, stats } of [exporter.export(opts), await exporter.exportAsync(opts)]) {
+      const text = new TextDecoder().decode(content);
+      expect(danglingRefs(text)).toEqual([]);
+      const saved = await new IfcParser().parseColumnar(content.slice().buffer, { disableWorkerScan: true });
+      // B follows A, whose last ID is #41. Each visible wall keeps both sets, one relation per set.
+      const pairs = [...text.matchAll(/=IFCRELDEFINESBYPROPERTIES\(.*,\((.*)\),(.*)\);/g)].map(m => `${m[1]} ${m[2]}`);
+      expect(pairs.sort()).toEqual(['#20 #32', '#20 #36', '#61 #73', '#61 #77']);
+      for (const wall of [20, 61]) {
+        expect(extractPropertiesOnDemand(saved, wall).map(set => set.name).sort()).toEqual(['Pset_A', 'Pset_B']);
+      }
+      for (const line of ['#5', '#46']) expect(text).toContain(`=IFCPRESENTATIONLAYERASSIGNMENT('Shared',$,(${line}),$);`);
+      expect(text).not.toContain("'OnlyHiddenStyle'");
+      expect(stats.warnings.filter(w => w.includes('was withheld')).map(w => w.split(' was withheld')[0]).sort()).toEqual([
+        'A: Entity #15 (IfcStyledItem)', 'A: Entity #25 (IfcPresentationLayerAssignment)',
+        'B: Entity #15 (IfcStyledItem)', 'B: Entity #25 (IfcPresentationLayerAssignment)',
+      ]);
     }
   });
 

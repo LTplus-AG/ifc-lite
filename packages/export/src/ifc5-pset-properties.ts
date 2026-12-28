@@ -47,7 +47,7 @@ import type { Ifc5LeftOutProperty, Ifc5PropertyUnits, UnitProperty } from './ifc
 import { IFC5_KNOWN_PROP_NAMES, recordIfEmptyPset, type UnrepresentedPropertySet } from './ifc5-export-helpers.js';
 import { isIfcxStore, isStepBackedStore } from './ifc5-ifcx-compose.js';
 import { ifcxOwnsRootProperty, isIfcxRootText } from './ifc5-effective-rows.js';
-import { asMetadataReadView, copySetIdentity } from './step-overlay-property-base.js';
+import { asMetadataReadView, copySetIdentity, refuseBlindSetEdits, storePropertyBase } from './step-overlay-property-base.js';
 import { unroundedPropertyValue } from './unrounded-property-value.js';
 
 /** A flat official-schema key two psets on one entity disagreed on (#5376). */
@@ -289,12 +289,21 @@ function effectivePsets(dataStore: IfcDataStore, view: MutablePropertyView | nul
   if (isStepTypeObject(dataStore, view, entityId)) {
     if (view) {
       const metadataView = asMetadataReadView(view);
-      return view.getForEntity(entityId, (baseId) => normalizeTypePsets(extractTypeEntityOwnProperties(dataStore, baseId, metadataView)));
+      return view.getForEntity(entityId, (baseId) => {
+        // Validate against the same HasPropertySets definitions that will be written (#14977, #15115).
+        const own = normalizeTypePsets(extractTypeEntityOwnProperties(dataStore, baseId, metadataView));
+        refuseBlindSetEdits(dataStore, view, entityId, view.hasPropertyBase?.() ? () => own : own);
+        return own;
+      });
     }
     const own = extractTypeEntityOwnProperties(dataStore, entityId);
     return own.length > 0 ? own : (dataStore.properties?.getForEntity(entityId) ?? []);
   }
-  if (view) return view.getForEntity(entityId);
+  if (view) {
+    const base = storePropertyBase(dataStore, view, entityId);
+    refuseBlindSetEdits(dataStore, view, entityId, base);
+    return view.getForEntity(entityId, base && (() => base));
+  }
   const eager = dataStore.properties?.getForEntity(entityId) ?? [];
   return eager.length > 0 ? eager : (dataStore.onDemandPropertyMap?.has(entityId) ? extractPropertiesOnDemand(dataStore, entityId) : eager);
 }

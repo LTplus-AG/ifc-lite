@@ -101,3 +101,73 @@ fn a_same_count_cut_under_the_volume_band_is_kept_4692() {
         hi.x
     );
 }
+
+/// #14976, #15111: after the element allowance runs out, the #635 box
+/// fallback must leave the two skins intact and report the omitted cavity.
+#[test]
+fn refused_overlapping_cavities_do_not_punch_through_the_slab_14976() {
+    use crate::kernel::budget::{
+        self,
+        incidence_work::{self, ELEMENT_LIMIT, OP_LIMIT},
+    };
+    use crate::mesh_check::{directed_closed_exact, signed_volume};
+
+    const ID: u32 = 22;
+    let slab = GeometryRouter::make_box_mesh(
+        Point3::new(-0.55, -0.55, -0.4),
+        Point3::new(0.55, 0.55, 0.0),
+    );
+    // Send the overlapping solids as meshes so the analytic box path cannot
+    // answer before the exact cut exhausts its allowance.
+    let openings = [(-0.25, 0.05, 0.25), (-0.05, 0.25, 0.2)]
+        .into_iter()
+        .map(|(left, right, half)| {
+            let lo = Point3::new(left, -half, -0.3);
+            let hi = Point3::new(right, half, -0.088);
+            CutterKind::NonRectangular(
+                GeometryRouter::make_box_mesh(lo, hi),
+                lo,
+                hi,
+                Some(Vector3::z()),
+            )
+        })
+        .collect::<Vec<_>>();
+    let context = VoidContext {
+        merged_openings: openings.clone(),
+        openings,
+        param: None,
+        bool2d: None,
+    };
+    let execution = Execution::new(Default::default());
+    let (result, telemetry) = {
+        let _element = budget::enter_element();
+        for _ in 0..ELEMENT_LIMIT / OP_LIMIT {
+            budget::begin();
+            incidence_work::spend(OP_LIMIT as usize).unwrap();
+        }
+        budget::begin();
+        assert!(incidence_work::spend(1).is_err());
+        crate::telemetry_transaction::capture(|| execution.cut_in_host_frame(slab, &context, ID))
+    };
+    let router = GeometryRouter::new();
+    let mut decoder =
+        ifc_lite_core::EntityDecoder::new("#22=IFCSLAB('slab',$,$,$,$,$,$,$,.FLOOR.);");
+    let entity = decoder.decode_by_id(ID).unwrap();
+    let effects = execution.finish();
+    effects.publish_refusals(&router, &entity);
+    effects.publish(&router);
+    telemetry.commit();
+    let (_, refusals) = router.take_budget_refusal_report();
+    assert!(
+        refusals.iter().any(|r| r.product_id == Some(ID)
+            && r.budget == "incidence work per element"
+            && u64::from(r.limit) == ELEMENT_LIMIT
+            && r.reached > ELEMENT_LIMIT),
+        "{refusals:?}"
+    );
+    assert!(!router.take_csg_failures()[&ID].is_empty());
+    assert!(directed_closed_exact(&result));
+    // A reported refusal leaves the whole slab (0.484 m³). A valid cavity
+    // would leave 0.43524 m³ and cutting through would leave just 0.392 m³.
+    assert!((signed_volume(&result) - 0.484).abs() < 1.0e-5);
+}

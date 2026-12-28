@@ -3,6 +3,8 @@
 //! (with the overlay purge a created entity's deletion performs),
 //! `setPositionalAttribute` and `setEntityType`.
 
+use std::collections::HashMap;
+
 use serde_json::Value;
 
 use super::counts::WriteAs;
@@ -21,18 +23,18 @@ impl LogNewEntity {
         (format!("#{}={upper}({});", self.express_id, args.join(",")), rounded)
     }
 
-    /// The payload, slot by slot, as class `upper`. Refused numeric slots become `$` and go to `rejected`.
-    pub(crate) fn authored_slots(&self, upper: &str, to: WriteAs, rounded: &mut Rounded, rejected: &mut Vec<(usize, Value)>) -> Vec<String> {
+    /// The payload, slot by slot, as class `upper`. Refused slots become `$` and go to `rejected`.
+    pub(crate) fn authored_slots(&self, upper: &str, to: WriteAs, rounded: &mut Rounded, rejected: &mut Vec<(usize, String)>) -> Vec<String> {
         self.attributes
             .iter()
             .enumerate()
             .map(|(index, value)| {
-                let mut bad = None;
-                match rounded.slot(index, |notes| attribute_slot(upper, index, value, to, notes, &mut bad)) {
+                let mut reason = None;
+                match rounded.slot(index, |notes| attribute_slot(upper, index, value, to, notes, &mut reason)) {
                     Some(token) => token,
                     None => {
-                        if let Some(val) = bad {
-                            rejected.push((index, val));
+                        if let Some(msg) = reason {
+                            rejected.push((index, msg));
                         }
                         "$".to_string()
                     }
@@ -98,12 +100,17 @@ impl Overlay {
 
     /// `setPositionalAttribute`.
     pub(crate) fn set_positional(&mut self, id: u32, index: usize, value: Value) {
+        self.set_positional_after(id, index, None, value);
+    }
+
+    /// `setPositionalAttribute` with a value its SELECT refuses, after `kept`, the last one it accepted
+    /// (`earlierSelect`). Both are written in turn: `kept` lands, and the refused one leaves its warning.
+    pub(crate) fn set_positional_after(&mut self, id: u32, index: usize, kept: Option<Value>, value: Value) {
         self.entity_revision += 1;
         let slots = self.positional.entry(id).or_default();
-        match slots.iter_mut().find(|(i, _)| *i == index) {
-            Some(slot) => slot.1 = value,
-            None => slots.push((index, value)),
-        }
+        let at = slots.iter().position(|(i, _)| *i == index).unwrap_or(slots.len());
+        slots.retain(|(i, _)| *i != index);
+        slots.splice(at..at, kept.into_iter().chain([value]).map(|v| (index, v)));
     }
 
     /// `setEntityType`'s overlay write.
@@ -119,10 +126,21 @@ impl Overlay {
         self.is_created(id) || self.attributes.contains_key(&id) || self.positional.contains_key(&id) || self.retypes.contains_key(&id)
     }
 
-    /// The positional edits queued for `id`.
+    /// The positional edits queued for `id`. A slot is in twice only where a refused value follows the one kept.
     pub(crate) fn positionals(&self, id: u32) -> &[(usize, Value)] {
         self.positional.get(&id).map(Vec::as_slice).unwrap_or(&[])
     }
+}
+
+/// Takes record `id`'s edits of slot `index` away and returns the first: the last writable one, if one was kept.
+pub(super) fn take_positional(positional: &mut HashMap<u32, Vec<(usize, Value)>>, id: u32, index: usize) -> Option<Value> {
+    let slots = positional.get_mut(&id)?;
+    let first = slots.iter().find(|(i, _)| *i == index).map(|(_, value)| value.clone());
+    slots.retain(|(i, _)| *i != index);
+    if slots.is_empty() {
+        positional.remove(&id);
+    }
+    first
 }
 
 /// `setEntityType`'s name check: `/^[Ii][Ff][Cc][A-Za-z][A-Za-z0-9_]*$/`.

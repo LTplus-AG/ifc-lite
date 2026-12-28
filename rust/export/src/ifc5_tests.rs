@@ -120,35 +120,240 @@ fn globalid_survives_ifc_to_ifcx_conversion() {
     );
 }
 
-/// Control: an entity with no GlobalId to carry (the `IfcProject` root,
-/// decoded outside `model.entities`) still gets a stable, unique,
-/// non-empty path via the deterministic fallback — unaffected by the fix
-/// above, which only changes entities that *have* a GlobalId.
+/// An IFC4 file with these `DATA` records.
+fn file(data: &str) -> Vec<u8> {
+    format!("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n{data}\nENDSEC;\nEND-ISO-10303-21;\n").into_bytes()
+}
+
+/// The nodes of the exported document.
+fn nodes(content: &[u8], only_known_properties: bool) -> Vec<Value> {
+    let opts = Ifc5Options {
+        only_known_properties,
+        ..Ifc5Options::default()
+    };
+    let doc: Value = serde_json::from_str(&export_ifc5(content, &opts)).expect("valid JSON");
+    doc["data"].as_array().expect("data array").clone()
+}
+
+/// The attributes of the one wall of a file with this wall name and these
+/// property sets, each given as `(name, properties)`.
+fn wall_attributes(sets: &[(&str, &[&str])], only_known_properties: bool) -> Map<String, Value> {
+    let mut data =
+        String::from("#1=IFCWALL('0Wall00000000000000001',$,'North','Outer',$,$,$,$,$);\n");
+    let mut id = 100;
+    for (name, properties) in sets {
+        let set = id;
+        let members: Vec<String> = (1..=properties.len())
+            .map(|n| format!("#{}", set + n))
+            .collect();
+        for (member, property) in members.iter().zip(*properties) {
+            data += &format!("{member}=IFCPROPERTYSINGLEVALUE({property},$);\n");
+        }
+        data += &format!(
+            "#{set}=IFCPROPERTYSET('0Pset{set:017}',$,{name},$,({}));\n",
+            members.join(",")
+        );
+        data += &format!(
+            "#{}=IFCRELDEFINESBYPROPERTIES('0Rel0{set:017}',$,$,$,(#1),#{set});\n",
+            set + 50
+        );
+        id += 100;
+    }
+    let nodes = nodes(&file(&data), only_known_properties);
+    assert_eq!(nodes.len(), 1, "{nodes:?}");
+    nodes[0]["attributes"]
+        .as_object()
+        .expect("attributes")
+        .clone()
+}
+
+/// The property attributes by key, without the class, Name and Description.
+fn properties(attributes: &Map<String, Value>) -> Value {
+    let own = [
+        "bsi::ifc::class",
+        "bsi::ifc::prop::Name",
+        "bsi::ifc::prop::Description",
+    ];
+    attributes
+        .iter()
+        .filter(|(k, _)| !own.contains(&k.as_str()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
+/// #15569: every file that numbers its project `#1` exported the same project
+/// path, and none the project's Name and Description.
 #[test]
-fn project_root_without_globalid_still_gets_a_stable_path() {
-    let bytes = fixture_or_skip!("ara3d/duplex.ifc");
-    let s = export_ifc5(&bytes, &Ifc5Options::default());
-    let v: Value = serde_json::from_str(&s).expect("valid JSON");
-    let data = v["data"].as_array().expect("data array");
+fn the_project_keeps_its_globalid_name_and_description_15569() {
+    let project = |record: &str| {
+        let nodes = nodes(&file(record), true);
+        assert_eq!(nodes.len(), 1, "{nodes:?}");
+        nodes[0].clone()
+    };
+    assert_eq!(
+        project("#1=IFCPROJECT('0000000000000000000001',$,'North','Phase A',$,$,$,$,$);"),
+        json!({ "path": "0000000000000000000001", "attributes": {
+            "bsi::ifc::class": { "code": "IfcProject" },
+            "bsi::ifc::prop::Name": "North",
+            "bsi::ifc::prop::Description": "Phase A",
+        }}),
+    );
+    // An absent or empty text is no attribute, as for a product.
+    assert_eq!(
+        project("#1=IFCPROJECT('0000000000000000000002',$,'S\\X2\\00FC\\X0\\d','',$,$,$,$,$);"),
+        json!({ "path": "0000000000000000000002", "attributes": {
+            "bsi::ifc::class": { "code": "IfcProject" },
+            "bsi::ifc::prop::Name": "Süd",
+        }}),
+    );
+}
 
-    let project = data
-        .iter()
-        .find(|n| n["attributes"]["bsi::ifc::class"]["code"] == "IfcProject")
-        .expect("project node present");
-    let path = project["path"].as_str().expect("project has a path");
-    assert!(!path.is_empty(), "project path is non-empty");
+/// Control: a project without a GlobalId of its own gets a stable path. One
+/// that a product repeats is not its own: both nodes would be one, and the
+/// project its own child.
+#[test]
+fn a_project_without_its_own_globalid_gets_the_fallback_path() {
+    let site = "#2=IFCSITE('0Site00000000000000002',$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);\n\
+                #3=IFCRELAGGREGATES('0Agg000000000000000003',$,$,$,#1,(#2));";
+    for global_id in ["$", "''", "'0Site00000000000000002'"] {
+        let content = file(&format!(
+            "#1=IFCPROJECT({global_id},$,'Pj',$,$,$,$,$,$);\n{site}"
+        ));
+        let nodes = nodes(&content, true);
+        let paths: Vec<&str> = nodes.iter().map(|n| n["path"].as_str().unwrap()).collect();
+        assert_eq!(
+            paths,
+            [uuid_from_id(1).as_str(), "0Site00000000000000002"],
+            "{global_id}"
+        );
+        assert_eq!(
+            nodes[0]["children"],
+            json!({ "Site_2": "0Site00000000000000002" }),
+            "{global_id}"
+        );
+    }
+}
 
-    // Re-exporting is deterministic: the same input always yields the
-    // same fallback path (no RNG/clock in `uuid_from_id`).
-    let s2 = export_ifc5(&bytes, &Ifc5Options::default());
-    let v2: Value = serde_json::from_str(&s2).expect("valid JSON");
-    let path2 = v2["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|n| n["attributes"]["bsi::ifc::class"]["code"] == "IfcProject")
-        .unwrap()["path"]
-        .as_str()
-        .unwrap();
-    assert_eq!(path, path2, "fallback path is deterministic across runs");
+/// #15571: two sets that disagree on an official name left only the last value,
+/// and nothing said which set it was from.
+#[test]
+fn a_value_that_sets_disagree_on_is_kept_under_each_set_15571() {
+    let sets: [(&str, &[&str]); 2] = [
+        (
+            "'Pset_A'",
+            &[
+                "'Height',$,IFCREAL(1.)",
+                "'Width',$,IFCREAL(5.)",
+                "'Custom',$,IFCLABEL('a')",
+            ],
+        ),
+        (
+            "'Pset_B'",
+            &["'Height',$,IFCREAL(2.)", "'Width',$,IFCREAL(5.)"],
+        ),
+    ];
+    // `Width` is the same in both and `Custom` has no official name.
+    assert_eq!(
+        properties(&wall_attributes(&sets, true)),
+        json!({
+            "bsi::ifc::prop::Height": 2.0,
+            "bsi::ifc::prop::Width": 5.0,
+            "bsi::ifc::v5a::Pset_A::Height": { "type": "IfcReal", "value": 1.0 },
+            "bsi::ifc::v5a::Pset_B::Height": { "type": "IfcReal", "value": 2.0 },
+        }),
+    );
+}
+
+/// Control: without a disagreement the default export has official keys only.
+#[test]
+fn sets_that_agree_need_only_the_official_key() {
+    let sets: [(&str, &[&str]); 2] = [
+        ("'Pset_A'", &["'Height',$,IFCREAL(1.)"]),
+        ("'Pset_B'", &["'Height',$,IFCREAL(1.)"]),
+    ];
+    assert_eq!(
+        properties(&wall_attributes(&sets, true)),
+        json!({ "bsi::ifc::prop::Height": 1.0 })
+    );
+}
+
+/// #15571: with all properties asked for, a set's `Name` replaced the wall's.
+#[test]
+fn a_set_cannot_replace_the_name_of_the_element_15571() {
+    let attributes = wall_attributes(
+        &[
+            (
+                "'Pset_Custom'",
+                &[
+                    "'Name',$,IFCLABEL('South')",
+                    "'Description',$,IFCTEXT('Inner')",
+                    "'IsExternal',$,IFCBOOLEAN(.T.)",
+                ],
+            ),
+            (
+                "'Pset_Other'",
+                &[
+                    "'Name',$,IFCIDENTIFIER('W1')",
+                    "'Rate',$,IFCINTEGER(3)",
+                    "'Digits',$,IFCINTEGER(1234567890123456789)",
+                ],
+            ),
+        ],
+        false,
+    );
+    assert_eq!(attributes["bsi::ifc::prop::Name"], "North");
+    assert_eq!(attributes["bsi::ifc::prop::Description"], "Outer");
+    assert_eq!(
+        properties(&attributes),
+        json!({
+            "bsi::ifc::prop::IsExternal": true,
+            "bsi::ifc::v5a::Pset_Custom::Name": { "type": "IfcLabel", "value": "South" },
+            "bsi::ifc::v5a::Pset_Custom::Description": { "type": "IfcText", "value": "Inner" },
+            "bsi::ifc::v5a::Pset_Custom::IsExternal": { "type": "IfcBoolean", "value": true },
+            "bsi::ifc::v5a::Pset_Other::Name": { "type": "IfcIdentifier", "value": "W1" },
+            "bsi::ifc::v5a::Pset_Other::Rate": { "type": "IfcInteger", "value": 3.0 },
+            "bsi::ifc::v5a::Pset_Other::Digits": { "type": "IfcInteger", "value": "1234567890123456789" },
+        }),
+    );
+}
+
+/// #15571: sets whose names alone do not give each value a key of its own.
+#[test]
+fn sets_with_repeated_missing_or_colon_names_lose_no_value_15571() {
+    let label = |value: &str| json!({ "type": "IfcLabel", "value": value });
+    let attributes = wall_attributes(
+        &[
+            (
+                "'Pset_A'",
+                &["'Mark',$,IFCLABEL('1')", "'Note',$,IFCLABEL('x')"],
+            ),
+            (
+                "'Pset_A'",
+                &[
+                    "'Note',$,IFCLABEL('x')",
+                    "'Mark',$,IFCLABEL('2')",
+                    "'Mark',$,IFCLABEL('3')",
+                ],
+            ),
+            ("$", &["'Mark',$,IFCLABEL('4')"]),
+            ("'a'", &["'b::Mark',$,IFCLABEL('5')"]),
+            ("'a::b'", &["'Mark',$,IFCLABEL('6')"]),
+            ("'IfcxParam_Values'", &["'Mark',$,IFCLABEL('7')"]),
+        ],
+        false,
+    );
+    assert_eq!(
+        properties(&attributes),
+        json!({
+            "bsi::ifc::v5a::Pset_A::Mark": label("1"),
+            "bsi::ifc::v5a::Pset_A::Note": label("x"),
+            "bsi::ifc::v5a::Pset_A (2)::Mark": label("2"),
+            "bsi::ifc::v5a::Pset_A (2)::Note": label("x"),
+            "bsi::ifc::v5a::Pset_A (3)::Mark": label("3"),
+            "bsi::ifc::v5a::Unnamed property set::Mark": label("4"),
+            "bsi::ifc::v5a::a::b::Mark": label("5"),
+            "bsi::ifc::v5a::a%3A%3Ab::Mark": label("6"),
+            "user::IfcxParam_Values::Mark": "7",
+        }),
+    );
 }

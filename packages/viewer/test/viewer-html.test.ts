@@ -633,4 +633,47 @@ describe('getViewerHtml — inline client script execution', () => {
     assert.equal(cacheCleared, 1, 'pre-pass cache must be cleared in finally');
     assert.equal(completed, 1, 'onComplete must run once after streaming');
   });
+
+  it('meshes each project of a merged file in its own length and angle units (#14634)', async () => {
+    const { runtime } = runViewerScript('house.ifc');
+    const calls: Array<{ ids: number[]; unitScale: unknown; angle: unknown }> = [];
+    const received: number[] = [];
+    let freed = 0;
+    const none = new Uint32Array(0);
+    const prePass = {
+      totalJobs: 3,
+      jobs: new Uint32Array([101, 0, 10, 202, 10, 20, 303, 20, 30]),
+      unitScale: 0.001,
+      rtcOffset: [0, 0, 0] as [number, number, number],
+      needsShift: false,
+      voidKeys: none, voidCounts: none, voidValues: none,
+      styleIds: none, styleColors: new Float32Array(0),
+      planeAngleToRadians: 1,
+      materialElementIds: none, materialColorCounts: none, materialColors: new Float32Array(0),
+      projectUnits: {
+        jobIds: new Uint32Array([202]), jobClasses: new Uint32Array([1]),
+        lengthScales: new Float64Array([0.001, 1]), planeAngles: new Float64Array([1, 0.5]),
+      },
+    };
+    await runtime.parseMeshesViaPrePass({
+      buildPrePassOnce: () => prePass,
+      processGeometryBatch: (...args: unknown[]) => {
+        const ids = Array.from(args[1] as Uint32Array).filter((_, i) => i % 3 === 0);
+        calls.push({ ids, unitScale: args[2], angle: args[12] });
+        return {
+          length: ids.length,
+          get: (index: number) => ({ expressId: ids[index], free: () => {} }),
+          free: () => { freed += 1; },
+        };
+      },
+      clearPrePassCache: () => {},
+    }, 'ISO-10303-21;', { onBatch: (meshes) => { received.push(...meshes.map((mesh) => mesh.expressId)); } });
+
+    assert.deepEqual(calls, [
+      { ids: [101, 303], unitScale: 0.001, angle: 1 },
+      { ids: [202], unitScale: 1, angle: 0.5 },
+    ]);
+    assert.deepEqual(received, [101, 303, 202]);
+    assert.equal(freed, 2);
+  });
 });

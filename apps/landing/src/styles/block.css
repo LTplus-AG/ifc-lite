@@ -45,7 +45,7 @@
 .world .block .modes { grid-area: 2 / 1 / 3 / 4; justify-self: start; gap: 14px; padding-left: 20px; }
 .modes label { height: 100%; position: relative; cursor: pointer; }
 .modes input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
-.modes input + span { display: grid; place-items: center; height: 100%; font-size: 0.8125rem; font-weight: 600; color: var(--ifl-ink-3); }
+.modes input + span { display: grid; place-items: center; height: 100%; font-size: 0.8125rem; font-weight: 600; color: var(--ifl-ink-2); }
 .modes label:active span { color: var(--ifl-ink); }
 .modes :checked + span { color: var(--ifl-ink); text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 0.35em; }
 [data-waits] .modes :checked + span { text-decoration-style: dashed; }

@@ -14,7 +14,9 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
 import { resolve as translate } from '@/i18n/registry';
 import { collabServerUrl } from './config';
+import { followEarlierEdits } from './owner-earlier-edits';
 import { placementPoints } from './placement-point';
+import type { EditCounts } from './room-model-target';
 import type { CollabAttempt, CollabAttemptApis } from './session-attempt';
 import type { ViewerState } from '@/store/index.js';
 import type { CollabSeedInput, CollabSessionRuntime } from '@/store/slices/collabSlice.types.js';
@@ -38,8 +40,10 @@ export {
 export { applyRemoteQuantity, remoteQuantityHandlers } from './remote-apply-sets';
 export { mirrorPropertySet } from './property-set-send';
 export { createRemoteOverlayEntity, deleteRemoteOverlayEntity } from './remote-entity-create';
+export { createRemoteSetDeleter } from './remote-set-delete';
 export { seedGeometryToRoom } from './geometry-sync';
 export { runOwnerSeed } from './owner-seed';
+export { takeEarlierEdits } from './owner-earlier-edits';
 export { buildOwnerSeedDeps } from './owner-seed-deps';
 export { createSharedBlobStore } from './blob-store';
 export { createRoomReconstructor } from './room-reconstruct';
@@ -79,13 +83,16 @@ export async function runOwnerSeedPhase(params: {
   roomId: string;
   token?: string;
   roomModels: Map<string, ModelSlotRef>;
+  /** The owner's edits when the share began. */
+  started: EditCounts;
   parseIfcx: RoomIfcxParser;
   isCurrent: () => boolean;
   get: () => ViewerState;
   set: CollabSliceSet;
 }): Promise<void> {
-  const { bootstrapped, seed, roomId, token, roomModels, parseIfcx, isCurrent, get, set } = params;
+  const { bootstrapped, seed, roomId, token, roomModels, started, parseIfcx, isCurrent, get, set } = params;
   const { session, collabMod, apis, rt } = bootstrapped;
+  followEarlierEdits({ session, collab: collabMod, seed, roomId, roomModels, started });
   const outcome = await rt.runOwnerSeed(
     rt.buildOwnerSeedDeps({
       session,

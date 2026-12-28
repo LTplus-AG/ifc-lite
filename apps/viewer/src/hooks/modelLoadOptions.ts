@@ -27,6 +27,12 @@ export interface IfcxOverlayAddOptions extends CompositionReplacement {
   offerRetry?: boolean;
   /** Guard the exact base and selection after overlay reads, before replacing the scene. */
   beforePrimaryReset?: () => void;
+  /**
+   * Add the layers to the layer stack whichever model is active, and load the stack again in its place while other
+   * models are open, so that they stay open with their edits (#14633). `beforePrimaryReset` and `onPrimaryReset` are
+   * then not called: the scene is not replaced.
+   */
+  keepOtherModels?: boolean;
 }
 
 export interface ModelLoadOptions {
@@ -39,6 +45,8 @@ export interface ModelLoadOptions {
   retryOperation?: (() => void) | null;
   /** IFCX layers composed over the loaded file (its base layer), strongest last; set even when empty for a one-layer stack (#12217). */
   ifcxOverlays?: Array<{ buffer: ArrayBuffer; name: string }>;
+  /** Called with the step that shows the composed stack in the Layers panel, instead of taking it: the caller swaps the stack later (#14633). */
+  holdLayerStack?: (publish: () => void) => void;
   workflowOwner?: string;
   // Auto-retry-at-lower-detail (resource-retry.ts): when a resource-limit
   // failure re-invokes loadFile, it forces this tier and marks the attempt
@@ -118,7 +126,7 @@ export interface SiteContextArrival {
 }
 
 /** Federation placement/display options share loader ownership and source handles. */
-export interface FederationAddModelOptions extends Pick<ModelLoadOptions, 'siteContextArrival' | 'sourceHandle' | 'retryOperation' | 'workflowOwner' | 'gaussianPlacement' | 'gaussianUpAxis' | 'gaussianAttribution' | 'gaussianReplacingModelId' | 'onGaussianBudgetReserved' | 'onGaussianLoadSettled'> {
+export interface FederationAddModelOptions extends Pick<ModelLoadOptions, 'ifcxOverlays' | 'holdLayerStack' | 'siteContextArrival' | 'sourceHandle' | 'retryOperation' | 'workflowOwner' | 'gaussianPlacement' | 'gaussianUpAxis' | 'gaussianAttribution' | 'gaussianReplacingModelId' | 'onGaussianBudgetReserved' | 'onGaussianLoadSettled'> {
   name?: string;
   modelId?: string;
   loadedAt?: number;

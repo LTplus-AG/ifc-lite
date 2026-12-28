@@ -37,7 +37,7 @@ export interface Mutation {
 
   // Property/Quantity specific fields
   /** Hint for exporters to consult the live overlay for renamed sets and members. */
-  propertyRename?: boolean;
+  propertyRename?: boolean; blind?: true;
   /** Retain the source set's visibility when replaying a standalone removal. */
   renameRemoval?: PropertyMutation['renameRemoval'];
   /** On both records of a rename, the source removal and the destination
@@ -48,7 +48,7 @@ export interface Mutation {
   /** Property set or quantity set name */
   psetName?: string;
   setGlobalId?: string; // Restricts a set deletion to this source GlobalId (#13829).
-  besidePredefined?: true; // This set deletion keeps a predefined set of the name, also when replayed (#14924).
+  besidePredefined?: true; // This set edit keeps a predefined set of the name, also when replayed (#14924).
   setExpressId?: number; // Native record pinned at detachment.
   /** Property or quantity name */
   propName?: string;
@@ -161,7 +161,7 @@ export interface PropertyMutation {
   /** Plain delete at a key, carried onto subsequent SET rows (including a move into a plainly deleted slot): hides every base member at the key; any removed ids are preserved. */
   deleteAll?: true;
   /** Marks a rename/move destination independently of native provenance, protecting its key from colon collisions. */
-  renameDestination?: true;
+  renameDestination?: true; blindRename?: true; blindFrom?: readonly [string, string]; blindDetached?: readonly string[];
   /** Original path and effective row. Edited values reuse source metadata, never the old value. */
   renamedFrom?: { psetName: string; sourceId?: number; property: Property; edited?: boolean; unitChanged?: boolean };
   /** Operation type */

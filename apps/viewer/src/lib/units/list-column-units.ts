@@ -35,6 +35,7 @@ export function isLayerThickness(col: ColumnDefinition): boolean {
 /** `undefined` for a column with no unit semantics (not a quantity, and not
  *  a typed measure property) - i.e. non-convertible. */
 function columnUnitKind(col: ColumnDefinition): ColumnUnitKind | undefined {
+  if (col.mixedDimensions) return undefined;
   if (isLayerThickness(col)) return { unitType: 'LENGTHUNIT', defaultSymbol: 'm' };
   if (col.quantityType !== undefined) {
     const entry = QUANTITY_TYPE_UNIT[col.quantityType];
@@ -89,6 +90,29 @@ function sourceUnitFor(pu: ProjectUnits, kind: ColumnUnitKind): (LinearUnit & { 
   if (!length) return undefined;
   const exponent = power === 2 ? '²' : '³';
   return { scale: length.siScale ** power, offset: 0, symbol: `${length.symbol}${exponent}` };
+}
+
+/** The unit `pu` gives a number of this kind, its SI default where the kind is left out; undefined when it cannot be read. */
+function readUnit(pu: ProjectUnits, kind: ColumnUnitKind): LinearUnit | undefined {
+  return sourceUnitFor(pu, kind)
+    ?? (knownProjectUnit(pu, kind) ? resolveFromUnit(kind.unitType, { symbol: kind.defaultSymbol, siScale: 1 }) : undefined);
+}
+
+const sameUnit = (a: LinearUnit, b: LinearUnit): boolean => a.scale === b.scale && (a.offset ?? 0) === (b.offset ?? 0);
+
+/**
+ * A number of IFC measure type `dataType`, written in the units of one project of a file, in those of another (#14634).
+ * Undefined where one of the two units is not known, and for money in another currency, as there is no rate.
+ */
+export function convertBetweenProjects(value: number, dataType: string, from: ProjectUnits, to: ProjectUnits): number | undefined {
+  const measure = measureUnit(dataType);
+  if (from === to || !measure || measure.kind === 'dimensionless') return value;
+  if (measure.kind === 'monetary') return from.monetary()?.symbol === to.monetary()?.symbol ? value : undefined;
+  const kind = { unitType: measure.unitType, defaultSymbol: measure.defaultSymbol };
+  const source = readUnit(from, kind);
+  const target = readUnit(to, kind);
+  if (!source || !target) return undefined;
+  return sameUnit(source, target) ? value : convertValue(value, source, target);
 }
 
 /** Resolve a model's source symbol for a typed IFC measure, including derived area/volume units. */
@@ -158,14 +182,14 @@ export function resolveListColumnUnits(
       const pu = modelUnits.get(modelId);
       if (!pu) return rawValue;
       // A number in a unit nobody knows is not in this column's: it is shown as doubtful, and no sum counts it.
-      if (!sourceUnitFor(pu, kind) && !knownProjectUnit(pu, kind)) return `${rawValue} ?`;
-      const from = sourceUnitFor(pu, kind) ?? resolveFromUnit(kind.unitType, { symbol: kind.defaultSymbol, siScale: 1 });
+      const from = readUnit(pu, kind);
+      if (!from) return `${rawValue} ?`;
       // Identity short-circuit: when the row's declared unit already equals the
       // target (single model, no override — the common case), skip the round
       // trip. `v * s / s` is NOT an FP identity for non-power-of-two scales
       // (877 in a foot file would become 876.9999999999999 and leak into the
       // raw-number XLSX export), and it also sidesteps any offset asymmetry.
-      if (from.scale === target.scale && (from.offset ?? 0) === (target.offset ?? 0)) return rawValue;
+      if (sameUnit(from, target)) return rawValue;
       return convertValue(rawValue, from, target);
     },
   };

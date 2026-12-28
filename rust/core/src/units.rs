@@ -31,9 +31,8 @@ pub use crate::unit_labels::{
 ///
 /// - `Ok(Some(ids))`: the assignment was read (ids that are not references
 ///   are dropped).
-/// - `Ok(None)`: the project declares no units (not an `IFCPROJECT`, no
-///   `UnitsInContext` reference, a wrong-typed or list-less assignment), so
-///   each resolver's default applies.
+/// - `Ok(None)`: no assignment. Bare numbers are never references
+///   (see the shared unit_scale_vectors). A derived marker is unreadable.
 /// - `Err`: the project or its assignment does not decode, which on a partial
 ///   index means "not indexed yet".
 fn assigned_units(decoder: &mut EntityDecoder, project_id: u32) -> Result<Option<Vec<u32>>> {
@@ -42,18 +41,22 @@ fn assigned_units(decoder: &mut EntityDecoder, project_id: u32) -> Result<Option
         return Ok(None); // Not a project.
     }
     // IFCPROJECT attribute 8: UnitsInContext (IFCUNITASSIGNMENT).
-    let Some(units_ref) = project.ref_at(slot::IfcProject::UNITS_IN_CONTEXT) else {
+    let units_slot = slot::IfcProject::UNITS_IN_CONTEXT;
+    let Some(units_ref) = project.ref_at(units_slot) else {
+        if matches!(project.attr(units_slot), Some(crate::AttributeValue::Derived)) {
+            return Err(Error::InvalidEntityRef(project_id));
+        }
         return Ok(None);
     };
     let assignment = decoder.decode_by_id(units_ref)?;
     if assignment.ifc_type.as_str() != "IFCUNITASSIGNMENT" {
-        return Ok(None);
+        return Err(Error::InvalidEntityRef(units_ref));
     }
-    // IFCUNITASSIGNMENT has a single attribute: Units (list of IFCUNIT).
-    Ok(assignment
+    let list = assignment
         .attr(slot::IfcUnitAssignment::UNITS)
         .and_then(|attr| attr.as_list())
-        .map(|list| list.iter().filter_map(|unit| unit.as_entity_ref()).collect()))
+        .ok_or(Error::InvalidEntityRef(units_ref))?;
+    Ok(Some(list.iter().filter_map(|unit| unit.as_entity_ref()).collect()))
 }
 
 /// Is this unit declared for `unit_type` (`"LENGTHUNIT"`, `"PLANEANGLEUNIT"`)?
@@ -94,9 +97,15 @@ pub fn extract_length_unit_scale(decoder: &mut EntityDecoder, project_id: u32) -
     let Some(units) = assigned_units(decoder, project_id)? else {
         return Ok(1.0); // No units defined, default to meters
     };
+    let mut unreadable = None;
     for unit_ref in units {
-        let Ok(unit) = decoder.decode_by_id(unit_ref) else {
-            continue; // Failed to decode, skip
+        let unit = match decoder.decode_by_id(unit_ref) {
+            Ok(unit) => unit,
+            Err(error) => {
+                // A later readable length unit still settles the question.
+                unreadable = Some(error);
+                continue;
+            }
         };
         match unit.ifc_type.as_str() {
             // IFCSIUNIT: [0] Dimensions, [1] UnitType, [2] Prefix, [3] Name
@@ -117,8 +126,8 @@ pub fn extract_length_unit_scale(decoder: &mut EntityDecoder, project_id: u32) -
         }
     }
 
-    // No length unit found, default to meters
-    Ok(1.0)
+    // Only a fully readable list proves that the length unit is absent.
+    unreadable.map_or(Ok(1.0), Err)
 }
 
 /// The SI scale (metres or radians) of the `ConversionFactor`

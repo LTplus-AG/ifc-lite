@@ -12,7 +12,7 @@ import { extractTypeQuantitiesOnDemand, projectUnitSiScale, readCurrentTypeQuant
 import { zoneFactsFor } from '@/hooks/zoneFacts';
 import type { ProvedVolumes } from '@/hooks/useZoneApportionment';
 import type { ViewerState } from '@/store';
-import { currentProjectUnitContext } from '@/lib/units/current-project-unit-context';
+import { entityUnitContexts, type EntityUnits } from '@/lib/units/entity-project-units';
 import type { EntityRef } from '@/store/types';
 import { effectiveElementData } from '@/components/viewer/properties/effectiveElementData';
 import type { QuantitySet } from '@/components/viewer/properties/encodingUtils';
@@ -41,13 +41,13 @@ export function zoneQuantitySourceIdentity(s: ViewerState, modelIds?: ReadonlySe
   return identity;
 }
 
-/** Same occurrence-first inherited quantities and file VOLUMEUNIT as the
+/** Same occurrence-first inherited quantities and project VOLUMEUNIT as the
  * Properties card. Reading evidence must never create a mutation view. */
 export function zoneQuantitySources(s: ViewerState) {
   const models = new Map<string, {
     store: IfcDataStore | null;
     query: IfcQuery | null;
-    units: CurrentProjectUnitResult;
+    units: EntityUnits<CurrentProjectUnitResult>;
     view: MutablePropertyView | null;
   }>();
   return (ref: EntityRef) => {
@@ -57,7 +57,7 @@ export function zoneQuantitySources(s: ViewerState) {
       const legacy = isLegacySourceRef(s, ref.modelId);
       const store = modelStore ?? (legacy ? s.ifcDataStore : null);
       const view = legacy ? getLegacySourceMutationView(s) : s.mutationViews.get(ref.modelId) ?? null;
-      const units = currentProjectUnitContext(store, view);
+      const units = entityUnitContexts(store, view);
       source = { store, query: store ? new IfcQuery(store) : null, units, view };
       models.set(ref.modelId, source);
     }
@@ -76,16 +76,17 @@ export function zoneQuantitySources(s: ViewerState) {
         RelationshipType.DefinesByType,
         (store, id) => extractTypeQuantitiesOnDemand(store as IfcDataStore, id)?.quantities as QuantitySet[] | undefined);
     const nativeQuantities = quantities.filter(set => !set.name.startsWith(ZONE_QUANTITY_SET_NAME_PREFIX));
-    const projectUnits = source.units.status === 'available' ? source.units.value : null;
+    const units = source.units.of(ref.expressId);
+    const projectUnits = units.status === 'available' ? units.value : null;
     const volumeScale = projectUnits ? projectUnitSiScale(projectUnits, 'VOLUMEUNIT') : Number.NaN;
     const volumeUnitUnknown = projectUnits !== null && Number.isNaN(volumeScale);
     const scale = projectUnits && !volumeUnitUnknown ? volumeScale : null;
     const unresolvedBases = new Set<'net' | 'gross' | 'unqualified'>();
     declaredVolumeBases(nativeQuantities, scale, unresolvedBases);
     return { quantities: nativeQuantities, scale,
-      unitStatus: unresolvedBases.size || volumeUnitUnknown ? 'unavailable' : source.units.status,
+      unitStatus: unresolvedBases.size || volumeUnitUnknown ? 'unavailable' : units.status,
       unitReason: unresolvedBases.size ? 'Native quantity basis Unit cannot be resolved'
-        : volumeUnitUnknown ? 'The project VOLUMEUNIT cannot be resolved' : source.units.reason,
+        : volumeUnitUnknown ? 'The project VOLUMEUNIT cannot be resolved' : units.reason,
       reason: current?.reason ?? null,
       // A verified empty type assignment does not certify source-free occurrence quantities.
       status: !source.store ? 'unavailable-model' : current?.status === 'unavailable' ? 'unavailable'

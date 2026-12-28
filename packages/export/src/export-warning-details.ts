@@ -90,7 +90,7 @@ const TEXT = {
   georefPartialFactors: () => `Cannot write IfcMapConversionScaled: FactorX, FactorY and FactorZ are all mandatory and must be finite numbers, and the triple given was not. ${FACTORS_NOT_WRITTEN}`,
   georefFactorsOnUnscaled: () => `Cannot write FactorX/FactorY/FactorZ onto an existing IfcMapConversion: they exist only on IfcMapConversionScaled, and this edit does not change the class. ${FACTORS_NOT_WRITTEN}`,
   georefScaledUndeclared: ({ schema }: { schema: string }) => `Cannot write IfcMapConversionScaled into a file declaring FILE_SCHEMA ${schema}: that schema does not declare it (only IFC4X3 / IFC4X3_ADD2 do). FactorX/FactorY/FactorZ were not written, and the IfcMapConversion was written without them.`,
-  georefMapUnit: ({ unit }: { unit: string }) => `Cannot express map unit ${JSON.stringify(unit)} as an IfcNamedUnit: only metres (with any SI prefix), FOOT and US SURVEY FOOT are supported. IfcProjectedCRS.MapUnit was left unset rather than declared as metres.`,
+  georefMapUnit: ({ unit }: { unit: string }) => `Cannot express map unit ${JSON.stringify(unit)} as an IfcNamedUnit: only metres (with any SI prefix), INCH, FOOT, YARD, MILE, US SURVEY FOOT and the survey units EPSG names (such as CLARKE'S LINK) are supported. IfcProjectedCRS.MapUnit was left unset rather than declared as metres.`,
   ...LOSS_TEXT,
   // Map units that `normalizeMapUnitsToMetres` left as they are
   mapUnitsTargetNotCrs: ({ id }: { id: number }) => mapUnitsKept(id, 'the target is not a retained IfcProjectedCRS'),

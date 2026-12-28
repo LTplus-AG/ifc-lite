@@ -164,6 +164,10 @@ export const pack31It = {
     many: '«{name}»: non è stato possibile leggere {count} definizioni di tipo, quindi la loro geometria di tipo è stata esclusa.',
     other: '«{name}»: non è stato possibile leggere {count} definizioni di tipo, quindi la loro geometria di tipo è stata esclusa.',
   },
+  "loadReportPanel.unreadableLength": "Impossibile leggere l’unità di lunghezza di «{name}». La geometria 3D non viene visualizzata. Le proprietà e la gerarchia restano disponibili.",
+  "loadReportPanel.invalidLengthFactor": "Il fattore di conversione delle lunghezze di «{name}» non è valido. La geometria 3D non viene visualizzata. Le proprietà e la gerarchia restano disponibili.",
+  "loadReportPanel.refusedLength": "L’unità di lunghezza di «{name}» è illeggibile o il fattore di conversione non è valido. La geometria 3D non viene visualizzata. Le proprietà e la gerarchia restano disponibili.",
+  "loadReportPanel.unreadableProjectLength": "Impossibile leggere l’unità di lunghezza del progetto n. {id} in «{name}». Verifica le dimensioni prima di usare il modello.",
   'loadReportPanel.mixedLengthUnits':
     '«{name}» contiene progetti con unità di lunghezza diverse ({units}). La vista 3D disegna tutto in un’unica unità ({drawn}), quindi gli oggetti dei progetti con un’altra unità possono avere dimensioni e posizione errate. Per vederli correttamente, apri invece i file di origine.',
   'loadReportPanel.mixedAngleUnits':

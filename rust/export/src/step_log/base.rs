@@ -333,7 +333,7 @@ impl<'s, 'a> BaseSets<'s, 'a> {
     }
 }
 
-fn quantity_value_slot(upper: &str) -> usize {
+pub(super) fn quantity_value_slot(upper: &str) -> usize {
     match upper {
         "IFCQUANTITYLENGTH" => slot::IfcQuantityLength::LENGTH_VALUE.index(),
         "IFCQUANTITYAREA" => slot::IfcQuantityArea::AREA_VALUE.index(),

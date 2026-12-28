@@ -16,6 +16,9 @@ import type {
 import type { IfcxDataStore } from './federatedIfcxComposition.js';
 import { refusal, shownRefusal } from '@/lib/refusal';
 import { fileOpeningText } from '@/lib/file-opening-text';
+import { type AddFederatedModel, CompositionBusy, swapIfcxStack } from './ifcxStackSwap.js';
+
+export { CompositionBusy };
 
 export type CanonicalLoadFile = (
   file: File,
@@ -29,8 +32,6 @@ export const reportFederationError = (
   retry: (() => void) | null,
 ) => // #5851: retry required
   showLoadError(useViewerStore.getState().setError, useViewerStore.getState().setLastLoadRetry, message, code, retry);
-
-export class CompositionBusy extends Error {}
 
 // Only unexpected, unreported rejections should put the Retry card back.
 const retryComposition = (run: () => Promise<unknown>): (() => void) => () => {
@@ -138,10 +139,18 @@ export async function loadFederatedIfcxFiles(
 export async function addIfcxOverlayFiles(
   loadFile: CanonicalLoadFile,
   files: File[],
-  { beforePrimaryReset, requireIdle, onPrimaryReset, offerRetry = !beforePrimaryReset }: IfcxOverlayAddOptions = {},
+  { beforePrimaryReset: callerGuard, requireIdle, onPrimaryReset, offerRetry = !callerGuard, keepOtherModels }: IfcxOverlayAddOptions = {},
+  addModel?: AddFederatedModel,
 ): Promise<CompositionOutcome> {
-  const currentStore = useViewerStore.getState().ifcDataStore as IfcxDataStore | null;
-  const currentModels = useViewerStore.getState().models;
+  const { ifcDataStore: activeStore, models: currentModels, layerStackModelId } = useViewerStore.getState();
+  // The stack gets the layer, also while another open model is the active one (#14633).
+  const stackModel = keepOtherModels && layerStackModelId !== null ? currentModels.get(layerStackModelId) : undefined;
+  const currentStore = (stackModel?.ifcDataStore ?? activeStore) as IfcxDataStore | null;
+  // A stack that is loaded as the only model must not close one that was opened meanwhile.
+  const beforePrimaryReset = keepOtherModels ? () => {
+    callerGuard?.();
+    if (useViewerStore.getState().models.size > 1) throw new CompositionBusy('Another model was opened in the meantime');
+  } : callerGuard;
 
   // The base layer and the overlays already above it, from the bytes the
   // model retains: the file on disk may have changed or gone since it loaded.
@@ -202,6 +211,7 @@ export async function addIfcxOverlayFiles(
   refuseWhileWorkflowRuns(null); // awaiting callers (Flow and draft publish) own what follows the add; a card Retry would skip it
   const ifcxOverlays = [...existingOverlays, ...newBuffers];
   const recompose = async (): Promise<CompositionOutcome> => {
+    if (stackModel && addModel && useViewerStore.getState().models.size > 1) return swapIfcxStack(stackModel.id, base, ifcxOverlays, addModel, requireIdle);
     const commit = commitGuard(beforePrimaryReset, requireIdle), modelId = crypto.randomUUID();
     // Before loadFile as well: a load refused only at its commit shows as a failed one, and drops an add that starts meanwhile.
     try { beforePrimaryReset?.(); } catch (error) { useViewerStore.getState().setLastLoadRetry(null); throw error; }

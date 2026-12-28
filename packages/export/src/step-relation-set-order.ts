@@ -51,9 +51,18 @@ export function settleSetOrder<T extends { readonly home: SetHomes }>(
   all: () => Iterable<MergedRelation>,
   settle: (wanted: ReadonlyMap<number, number>) => T,
 ): { readonly settled: T; readonly warnings: SwapWarning[] } {
+  return settleSetOrderByName(setNames(ctx), merged, all, settle);
+}
+
+/** {@link settleSetOrder} with a caller-supplied set-name reader (used by the merged exporter), which returns what {@link setNames} does. */
+export function settleSetOrderByName<T extends { readonly home: SetHomes }>(
+  nameOf: (setId: number) => string | null,
+  merged: readonly MergedRelation[],
+  all: () => Iterable<MergedRelation>,
+  settle: (wanted: ReadonlyMap<number, number>) => T,
+): { readonly settled: T; readonly warnings: SwapWarning[] } {
   let settled = settle(new Map());
   let relations: readonly MergedRelation[] | undefined;
-  const nameOf = setNames(ctx);
   const swapsOf = ({ home }: T): Swap[] => {
     const affected = movedElements(merged, home);
     return affected.size === 0 ? [] : swappedSets(merged, home, relations ??= [...all()], affected, nameOf);

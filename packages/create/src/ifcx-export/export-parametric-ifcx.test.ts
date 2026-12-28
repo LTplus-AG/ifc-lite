@@ -27,7 +27,10 @@ const storeyModel = (elements: Record<string, IfcxNode>, others: IfcxNode[] = []
 
 describe('exportParametricIfcx: the catalogue example of ifcx-param', () => {
   it.each(SCHEMAS)('writes types, occurrences, maps and places in %s', async schema => {
-    const { content, issues, entityCount } = await exportParametricIfcx([catalog], { schema });
+    // Exercise the older file format even after the catalogue vector gains port digests.
+    const undigested = structuredClone(catalog);
+    for (const { attributes } of undigested.data) delete (attributes?.['ifcxparam::derived'] as { portsDigest?: string } | undefined)?.portsDigest;
+    const { content, issues, entityCount } = await exportParametricIfcx([undigested], { schema });
     expect(content).toContain(schema === 'IFC4' ? "FILE_SCHEMA(('IFC4'));" : "FILE_SCHEMA(('IFC4X3_ADD2'));");
     expect(content).toContain(`FILE_DESCRIPTION(('ViewDefinition [${schema === 'IFC4' ? 'ReferenceView_V1.2' : 'ReferenceView'}]'),'2;1');`);
     expect(content).toContain("FILE_NAME('example-catalog-products.ifc','2026-12-04T00:00:00Z',");
@@ -60,8 +63,9 @@ describe('exportParametricIfcx: the catalogue example of ifcx-param', () => {
 
     // Nothing is dropped, and what later parts of the mapping write is reported until they do.
     expect(dropped(issues)).toEqual([]);
-    expect(new Set(issues.map(({ code }) => code))).toEqual(new Set(['notMapped']));
-    expect(issues.filter(({ message }) => message.includes('ports'))).toHaveLength(4);
+    expect(new Set(issues.map(({ code }) => code))).toEqual(new Set(['notMapped', 'port']));
+    expect(issues.filter(({ code, message }) => code === 'port' && message.includes('no digest'))).toHaveLength(4);
+    expect(issues.filter(({ code, message }) => code === 'notMapped' && message.includes('ports'))).toHaveLength(4);
     expect(issues.filter(({ message }) => message.includes('ifcxparam::catalog'))).toHaveLength(3);
   });
 
@@ -261,7 +265,7 @@ describe('exportParametricIfcx: types and structure', () => {
     const { content, issues } = await exportParametricIfcx([storeyModel({
       Generic: node('generic', 'IfcFlowTerminal'), Device: node('device', 'IfcEnergyConversionDevice'), Basin: node('basin', 'IfcSanitaryTerminal'),
     })], { schema });
-    expect(dropped(issues)).toEqual([['generic', 'classNotInSchema'], ['device', 'classNotInSchema']]);
+    expect(dropped(issues)).toEqual([['device', 'classNotInSchema'], ['generic', 'classNotInSchema']]);
     expect(content).toContain('=IFCSANITARYTERMINAL(');
   });
 
@@ -289,11 +293,11 @@ describe('exportParametricIfcx: types and structure', () => {
     ['a building without a storey', { B: 'b' }, [node('b', 'IfcBuilding', { children: { V: 'v' } }), node('v', 'IfcValve')], 1, [null]],
     ['a building with storeys', { B: 'b' }, [
       node('b', 'IfcBuilding', { children: { V: 'v', Two: 's2', One: 's1' } }), node('s1', 'IfcBuildingStorey'), node('s2', 'IfcBuildingStorey'), node('v', 'IfcValve'),
-    ], 2, ['Two']],
+    ], 2, ['One']],
     ['an element beside two buildings', { V: 'v', B: 'b', A: 'a' }, [
       node('a', 'IfcBuilding', { children: { One: 's1' } }), node('b', 'IfcBuilding', { children: { Two: 's2' } }),
       node('s1', 'IfcBuildingStorey'), node('s2', 'IfcBuildingStorey'), node('v', 'IfcValve'),
-    ], 2, ['Two'], 2],
+    ], 2, ['One'], 2],
     ['an element beside a building that is made and one of the file', { V: 'v', S: 's', T: 't' }, [
       node('t', 'IfcSite', { children: { B: 'b' } }), node('b', 'IfcBuilding', { children: { Two: 's2' } }), node('s2', 'IfcBuildingStorey'),
       node('s', 'IfcSite', { children: { One: 's1' } }), node('s1', 'IfcBuildingStorey'), node('v', 'IfcValve'),
@@ -333,7 +337,7 @@ describe('exportParametricIfcx: types and structure', () => {
 
 describe('exportParametricIfcx: strings and reports', () => {
   it('encodes names and texts, and a reader gets them back', async () => {
-    const names = ["Tür 'links' \\ #1);", 'Zeile\r\nzwei\tTab\u0000\u0007', '\u{1F3E0} 洗面器', '*/ENDSEC;'];
+    const names = ['*/ENDSEC;', "Tür 'links' \\ #1);", 'Zeile\r\nzwei\tTab\u0000\u0007', '\u{1F3E0} 洗面器'];
     const file = storeyModel(Object.fromEntries(names.map((name, i) =>
       [name, node(`v${i}`, 'IfcValve', { attributes: { 'ifcxparam::ifc': { occurrence: { Description: name } } } })])));
     const { content } = await exportParametricIfcx([file], { schema: 'IFC4' });

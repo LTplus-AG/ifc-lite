@@ -259,7 +259,9 @@ export class Pipeline {
 
   private present(moment: Moment | null): void {
     const { renderer, kept, finishQuad: { uniforms } } = this;
-    const over = kept && moment ? this.life.draw(renderer, kept.layer, kept.depth, this.size, moment) : null;
+    let over: Texture | null = null;
+    if (kept && moment) over = this.life.draw(renderer, kept.layer, kept.depth, this.size, moment);
+    else this.life.hide();
     uniforms.life.value = over;
     uniforms.lifeOn.value = over ? 1 : 0;
     this.toScreen(renderer, this.smooth);

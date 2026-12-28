@@ -92,21 +92,30 @@ export function discoverTopicMarkupPaths(zip: JSZip, root: string, warn: ReportW
   return topicFolders;
 }
 
-/** One folder on the way to a topic; `viewpoints` is set when it is a topic folder. */
+/** Indexed archive entries belonging to one topic folder. */
+export interface TopicFileIndex {
+  /** `.bcfv` entry paths under the topic folder, in archive order. */
+  viewpoints: string[];
+  /**
+   * Case-folded full archive path -> JSZip entry for O(1) topic-scoped lookup,
+   * or `null` when several entries differ only by case and none can be chosen.
+   */
+  entries: Map<string, JSZip.JSZipObject | null>;
+}
+
+/** One folder on the way to a topic; `index` is set when it is a topic folder. */
 interface TopicFolderNode {
   children: Map<string, TopicFolderNode>;
-  viewpoints?: string[];
+  index?: TopicFileIndex;
 }
 
 /**
- * The `.bcfv` entries under each topic folder, in archive order, from one pass
- * over the archive. An entry in a nested topic belongs to every topic folder
- * above it, as `startsWith` would match it. The walk reads each part of a path
- * once and stops at the first folder that leads to no topic, so neither a path
- * of thousands of segments nor deeply nested topics cost more than their names.
+ * Index `.bcfv` paths and lowercase entry lookups under each topic folder in a
+ * single pass over the archive. Stops at the first path segment leading to no
+ * topic so deep non-topic paths cost O(1).
  */
-export function indexTopicViewpointPaths(zip: JSZip, topicFolders: Iterable<string>): Map<string, string[]> {
-  const viewpointPaths = new Map<string, string[]>();
+export function indexTopicFiles(zip: JSZip, topicFolders: Iterable<string>): Map<string, TopicFileIndex> {
+  const result = new Map<string, TopicFileIndex>();
   const archive: TopicFolderNode = { children: new Map() };
   for (const folder of topicFolders) {
     let node = archive;
@@ -115,19 +124,42 @@ export function indexTopicViewpointPaths(zip: JSZip, topicFolders: Iterable<stri
       if (!child) node.children.set(segment, child = { children: new Map() });
       node = child;
     }
-    viewpointPaths.set(folder, node.viewpoints ??= []);
+    result.set(folder, node.index ??= { viewpoints: [], entries: new Map() });
   }
-  zip.forEach((relativePath) => {
-    // Case-insensitive like the markup.bcf match above: `viewpoint.BCFV` was silently lost.
-    if (!relativePath.toLowerCase().endsWith('.bcfv')) return;
+  zip.forEach((relativePath, entry) => {
+    if (entry.dir) return;
     let node: TopicFolderNode | undefined = archive;
     let start = 0;
+    let lowerPath: string | undefined;
+    let isBcfv = false;
     for (let end = relativePath.indexOf('/'); end !== -1; end = relativePath.indexOf('/', start)) {
       node = node.children.get(relativePath.slice(start, end));
       if (!node) return;
-      node.viewpoints?.push(relativePath);
+      if (node.index) {
+        if (lowerPath === undefined) {
+          lowerPath = relativePath.toLowerCase();
+          isBcfv = lowerPath.endsWith('.bcfv');
+        }
+        node.index.entries.set(lowerPath, node.index.entries.has(lowerPath) ? null : entry);
+        if (isBcfv) {
+          node.index.viewpoints.push(relativePath);
+        }
+      }
       start = end + 1;
     }
   });
+  return result;
+}
+
+/**
+ * The `.bcfv` entries under each topic folder, in archive order, from one pass
+ * over the archive.
+ */
+export function indexTopicViewpointPaths(zip: JSZip, topicFolders: Iterable<string>): Map<string, string[]> {
+  const indexed = indexTopicFiles(zip, topicFolders);
+  const viewpointPaths = new Map<string, string[]>();
+  for (const [folder, info] of indexed) {
+    viewpointPaths.set(folder, info.viewpoints);
+  }
   return viewpointPaths;
 }

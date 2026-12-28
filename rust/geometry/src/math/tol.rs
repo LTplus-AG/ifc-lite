@@ -13,12 +13,9 @@
 //!   used different values for what looks like one concept, there are two
 //!   constants (see "Open policy questions" below), not a silent unification.
 //! - **Every constant states its unit.** The unit tags are:
-//!   - *model units*: the IFC file's length unit (mm in a mm-authored file,
-//!     m in a metre file). A constant in model units means a different
-//!     physical distance per file. These are the scale-dependent tolerances
-//!     C3 reviews.
-//!   - *metres*: a physical distance, applied to data already scaled to
-//!     metres.
+//!   - *model units*: the IFC length unit (e.g. mm or m). C3 reviews these
+//!     tolerances because the physical distance varies with the file.
+//!   - *metres*: a physical distance after scaling to metres.
 //!   - *dimensionless*: a sine, cosine, ratio or parameter fraction.
 //!   - *radians*, *relative* (a fraction of a magnitude), *ulps* (a multiple
 //!     of f32 or f64 rounding error).
@@ -81,6 +78,9 @@ pub const AXIS_MIN_LEN: f64 = 1e-9;
 /// model units (length^2 for the edge cross product).
 pub const EDGE_CROSS_MIN_LEN: f64 = 1e-10;
 
+/// Opening halves (metres). One µm covers world-centre rounding before RTC
+/// subtraction, well below the cellular cut's 15 µm snap grid.
+pub(crate) const OPENING_JOIN_EPS_M: f64 = 1e-6;
 // Spatial probes use metre distances, barycentric slack, and the sine of a ray/face angle.
 pub(crate) const SPATIAL_PROBE_SURFACE_EPS_M: f64 = 1e-7;
 pub const SPATIAL_PROBE_FACE_OFFSET_M: f64 = 0.05;
@@ -203,13 +203,13 @@ pub const SAMPLE_COINCIDENT_SQ: f64 = 1e-12;
 /// end (1e-9 model units). Unit: length^2.
 pub const SAMPLE_END_COINCIDENT_SQ: f64 = 1e-18;
 
-/// A trim span of at most this is empty and falls back to the full domain.
-/// Unit: curve parameter units.
+/// Historical trim cutoff in parameter units. Any positive span can contain a bend.
 pub const TRIM_SPAN_MIN: f64 = 1e-12;
+/// Stop point inversion when its whole control box is this fraction of the curve size.
+pub(crate) const TRIM_SEARCH_REL: f64 = 1e-9;
 
-/// The last sampled parameter stays this far inside the span end so the
-/// evaluator never reads on the closing knot. Unit: absolute curve parameter
-/// units (not relative to the span; see the open policy questions).
+/// Untrimmed samples stay this far inside the closing knot.
+/// Unit: absolute curve parameter units.
 pub const PARAM_END_MARGIN: f64 = 1e-6;
 
 /// A B-spline basis value or knot-span denominator below this is zero. Unit:

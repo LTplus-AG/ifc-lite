@@ -13,7 +13,7 @@ use crate::generated::step_log_tables::TYPE_OBJECT_CLASSES;
 
 use super::base::{BaseSets, PSet};
 use super::cow::{attribute_edit, retain_reused_source_members, ReuseByName, SharedSetDetachments};
-use super::effective::psets_for;
+use super::unit_kind::edited_psets;
 use super::extract::extract_entity;
 use super::jsval::JsVal;
 use super::ledger::Kind;
@@ -130,7 +130,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         let sets = base.psets(&pass.overlay, entity);
         let (base_sets, live, unwritable) = live_set_members(pass, base, entity, sets, &offers);
         let relevant: Vec<PSet> =
-            psets_for(&pass.overlay, base_sets, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
+            edited_psets(&pass.overlay, base_sets, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
         let regenerated: HashSet<String> = relevant.iter().map(|s| s.name.clone()).collect();
         let populated: HashSet<String> = offers.iter().map(|(name, ..)| name.clone()).collect();
         let filled: HashSet<&str> = relevant.iter().filter(|s| !s.properties.is_empty()).map(|s| s.name.as_str()).collect();
@@ -177,7 +177,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         }
     }
 
-    for (entity, names) in quant_groups {
+    for (entity, mut names) in quant_groups {
         if pass.is_deleted(entity) {
             continue;
         }
@@ -185,6 +185,13 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
             pass.ledger.nominate(entity, Kind::QuantitySet);
         }
         let attachments: Vec<_> = index.attachments(entity).collect();
+
+        if pass.type_of(entity).is_some_and(|t| is_type_class(&t)) {
+            retain_changed_type_names(pass, entity, &mut names, &attachments)?;
+            if names.is_empty() {
+                continue;
+            }
+        }
         let copies = collect_quantity_sets(pass, base, entity, names, &attachments, &mut detachments)?;
         if !copies.is_empty() {
             out.new_qsets.push((entity, copies));
@@ -203,6 +210,28 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         pass.nominees.attribute.insert(*entity);
     }
     Ok(out)
+}
+
+fn retain_changed_type_names(
+    pass: &mut Pass<'_, '_>,
+    entity: u32,
+    names: &mut Vec<String>,
+    attachments: &[(u32, u32)],
+) -> Result<(), Unwritable> {
+    use super::type_quantity_projection::{project, sets_unchanged, Projection};
+    let own_ids = match pass.type_owned_ids.get(&entity) {
+        Some(ids) => ids.clone(),
+        None => type_owned_ids(pass, entity)?,
+    };
+    let affected = names.iter().map(String::as_str).collect();
+    let Projection { own_base, projected, resolved_edits } = project(pass, entity, &affected, &own_ids, attachments)?;
+    // Relationship changes were rejected during projection. Leave unchanged
+    // definitions alone so a no-op cannot mint a second set of GlobalIds.
+    names.retain(|name| {
+        (own_base.iter().any(|s| s.qset.name == *name) || projected.iter().any(|s| s.name == *name))
+            && !sets_unchanged(pass, entity, name, &own_base, &projected, &resolved_edits)
+    });
+    Ok(())
 }
 
 /// `getTypeOwnedHasPropertySetIds`: use the same list for replacement and

@@ -26,6 +26,8 @@ impl GeometryRouter {
             schema,
             processors: ProcessorRegistry::new(),
             mapped_item_cache: RefCell::new(FxHashMap::default()),
+            mapped_item_angle: std::cell::Cell::new(None),
+            mapped_source_class: None,
             shared_mapped_item_cache: None, // armed by `enable_shared_mapped_item_cache`
             accounted_mapped_cache: None,
             mapped_cache_accounts: RefCell::new(Vec::new()),

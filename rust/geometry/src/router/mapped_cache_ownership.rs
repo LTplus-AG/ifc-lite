@@ -84,7 +84,7 @@ impl GeometryRouter {
     /// per-element / per-batch router of ONE loaded model so a mapped source shared
     /// across owning elements is meshed once model-wide (#1623). Mirrors
     /// [`Self::new_dedup_cache`]. Keep one per model/pass: the cached meshes bake in
-    /// this pass's unit scale / tessellation quality.
+    /// this pass's units / tessellation quality.
     pub fn new_mapped_item_cache() -> SharedMappedItemCache {
         Arc::new(Mutex::new(rustc_hash::FxHashMap::default()))
     }
@@ -99,6 +99,7 @@ impl GeometryRouter {
         // A different cache is different configuration for outstanding work.
         self.execution_owner.changed();
         self.shared_mapped_item_cache = Some(cache);
+        self.mapped_source_class = None;
         self.accounted_mapped_cache = None;
     }
 
@@ -107,6 +108,7 @@ impl GeometryRouter {
     pub fn enable_accounted_mapped_item_cache(&mut self, cache: AccountedMappedItemCache) {
         self.execution_owner.changed();
         self.shared_mapped_item_cache = Some(Arc::clone(&cache.cache));
+        self.mapped_source_class = None;
         self.accounted_mapped_cache = Some(cache);
     }
 

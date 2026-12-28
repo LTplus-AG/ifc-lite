@@ -18,6 +18,12 @@ impl EntityDecoder<'_> {
         Some((self.cached_length_unit_scale()?, self.cached_plane_angle_to_radians()?))
     }
 
+    /// The plane-angle multiplier the caller seeded. `None` on a decoder that
+    /// resolves the file's own, whether or not it already has.
+    pub fn seeded_plane_angle(&self) -> Option<f64> {
+        self.plane_angle_to_radians_cache.filter(|_| self.unit_scales_seeded)
+    }
+
     /// A cached unit scale when it still answers for this decoder's mode: a
     /// seeded one always does; a resolved one only under the `strict_reals`
     /// mode it was resolved in. A lossless read keeps a value (an unusable

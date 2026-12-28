@@ -23,6 +23,7 @@ mod item_dedup_cache;
 pub(crate) mod layers;
 mod mapped_cache_ownership;
 pub(crate) mod mapped_item;
+mod mapped_source_class;
 pub(crate) mod processing;
 mod processor;
 mod product_admission;
@@ -49,6 +50,7 @@ pub use mapped_cache_ownership::AccountedMappedItemCache;
 pub use processor::GeometryProcessor;
 pub use transforms::local_frame_set_enabled_override;
 pub use voids::{take_bool2d_stats, take_prism_defers, take_prism_stats, RectParam};
+pub use mapped_source_class::MappedSourceClass;
 
 #[cfg(test)]
 mod tests;
@@ -93,6 +95,8 @@ static DEDUP_EXTRA_OVERRIDE: std::sync::atomic::AtomicI8 = std::sync::atomic::At
 /// — the wasm session drops this cache on a content swap AND on a
 /// `setTessellationQuality` change (which invalidates source-coord tessellation),
 /// exactly as the router's own `set_tessellation_quality` clears the RefCell.
+/// Projects of one file can differ in units: such a file needs one cache per unit
+/// class ([`MappedSourceClass`]).
 pub type SharedMappedItemCache = Arc<Mutex<FxHashMap<u32, Arc<Mesh>>>>;
 
 /// #1623 Phase 2 "don't-bake" instancing plan: `IfcRepresentationMap` express id ⇒
@@ -122,6 +126,10 @@ pub struct GeometryRouter {
     /// built per element, so this only dedups mapped sources WITHIN one element;
     /// the shared cache below promotes reuse to model-wide (#1623).
     mapped_item_cache: RefCell<FxHashMap<u32, Arc<Mesh>>>,
+    /// The seeded plane angle `mapped_item_cache` was filled under, as bits.
+    mapped_item_angle: std::cell::Cell<Option<u64>>,
+    /// Set by [`GeometryRouter::enable_mapped_source_class`].
+    mapped_source_class: Option<MappedSourceClass>,
     /// SHARED `IfcMappedItem` source cache (#1623). When present, takes precedence
     /// over the per-router `mapped_item_cache` so a source shared by many owning
     /// elements is meshed ONCE model-wide (the per-router RefCell above resets per

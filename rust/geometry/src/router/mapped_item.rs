@@ -77,6 +77,7 @@ impl GeometryRouter {
         budget: &mut LogicalBudget,
         cached: bool,
     ) -> SourceResult<(u32, MappedOccurrence)> {
+        self.admit_mapped_units(decoder)?;
         let source_entity = source::mapping_source(item, decoder)?;
         let source_id = source_entity.id;
 
@@ -129,6 +130,7 @@ impl GeometryRouter {
         >,
         decoder: &mut EntityDecoder,
     ) -> Result<StyledSource> {
+        self.admit_mapped_units(decoder)?;
         let source = source::mapping_source(item, decoder)?;
         let representation = source::mapped_representation(&source, decoder)?;
         // MappingTarget · MappingOrigin (#1985), scaled once for every use.
@@ -224,7 +226,7 @@ impl GeometryRouter {
             }
         }
         if let ([part], true) = (parts, instancing_enabled()) {
-            part.instance_meta = Some(InstanceMeta::instanceable(source_id as u128, local_rm));
+            part.instance_meta = Some(InstanceMeta::instanceable(self.mapped_rep_identity(source_id), local_rm));
         }
     }
 

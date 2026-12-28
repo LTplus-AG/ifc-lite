@@ -45,7 +45,8 @@ impl GeometryRouter {
     /// is a REPEATED (count >= 2) single-solid `IfcRepresentationMap` the armed
     /// plan lists. Returns that solid's id, the placeholder's `geometry_id`, so
     /// colour resolves EXACTLY as the flat/template sub-mesh. `None` with no
-    /// armed plan, so the flat output is unchanged.
+    /// armed plan, so the flat output is unchanged. `None` too in a unit class but
+    /// the first: finalize looks a source up by its bare id, in the first class.
     pub(super) fn dont_bake_solid(
         &self,
         source_id: u32,
@@ -55,7 +56,7 @@ impl GeometryRouter {
     ) -> Option<u32> {
         self.output_instancing_plan()
             .and_then(|plan| plan.get(&source_id).copied())
-            .filter(|&(count, _)| count >= 2)
+            .filter(|&(count, _)| count >= 2 && self.in_first_mapped_class())
             .and_then(|_| {
                 self.mapped_source_single_item(mapped_repr, decoder)
                     // #858: a solid carrying an IfcIndexedColourMap materializes

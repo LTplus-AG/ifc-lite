@@ -10,8 +10,8 @@ use ifc_lite_core::{DecodedEntity, EntityDecoder};
 use std::sync::Arc;
 
 /// High tag bit distinguishing direct-solid rep_identity (a 128-bit local-mesh
-/// content hash) from mapped-item rep_identity (a RepresentationMap entity id,
-/// always < 2^32), so the two id spaces can never collide in `collate_instances`.
+/// content hash) from mapped-item rep_identity (a RepresentationMap entity id
+/// in the low 32 bits, its unit class from bit 96), so the two id spaces can never collide in `collate_instances`.
 /// Bit 127 is set on direct-solid ids and clear on mapped ids; it costs one hash
 /// bit (127 effective), still content-addressing grade.
 const DIRECT_SOLID_TAG: u128 = 1u128 << 127;

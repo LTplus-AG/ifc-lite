@@ -259,14 +259,19 @@ pub(super) fn item_signature_after_failed_brep(
 
 /// Combine the pure structural item hash with the router parameters that change
 /// the MESHED output but live outside the IFC structure — tessellation quality
-/// (curved profiles tessellate finer at higher quality), unit scale, and RTC
+/// (curved profiles tessellate finer at higher quality), unit scale, the plane-angle
+/// unit the decoder was seeded with (projects of one file can differ), and RTC
 /// offset. Without this, a cache shared across routers — or one that outlives a
 /// `setTessellationQuality` change on the same worker — would serve a mesh built
 /// under different parameters (e.g. #976: every quality level returns the
 /// first-cached triangle count).
-pub fn key_with_params(structural: u128, quality_index: u8, unit_scale: f64, rtc: (f64, f64, f64)) -> u128 {
+pub fn key_with_params(structural: u128, quality_index: u8, unit_scale: f64, angle: Option<f64>, rtc: (f64, f64, f64)) -> u128 {
+    // One word for both zeros and one for every NaN. The RTC keeps its bits: the
+    // sign of a zero offset can reach a vertex.
+    let unit = |v: f64| if v.is_nan() { f64::NAN.to_bits() } else { (v + 0.0).to_bits() };
     let mut s = fold(structural, quality_index as u64);
-    s = fold(s, unit_scale.to_bits());
+    s = fold(s, unit(unit_scale));
+    s = angle.map_or(s, |angle| fold(s, unit(angle)));
     s = fold(s, rtc.0.to_bits());
     s = fold(s, rtc.1.to_bits());
     fold(s, rtc.2.to_bits())

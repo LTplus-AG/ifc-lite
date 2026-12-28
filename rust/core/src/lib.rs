@@ -81,6 +81,7 @@ pub mod limits;
 pub mod model_bounds;
 pub mod parser;
 pub mod project_locator;
+pub mod project_scopes;
 pub mod project_units;
 pub mod schema_family;
 pub mod schema_gen;
@@ -125,6 +126,7 @@ pub use parser::{
     EntityScanner, StepListItems, StepNumber, Token,
 };
 pub use project_locator::{find_project_id, find_project_ids};
+pub use project_scopes::ProjectScopes;
 pub use project_units::{
     measure::{measure_unit, MeasureUnit},
     project_unit_declaration, resolve_unit_by_ref, resolve_unit_wire, ProjectUnits, ResolvedUnit,

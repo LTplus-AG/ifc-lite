@@ -10,7 +10,35 @@
 
 import type { IDSBoundsConstraint } from '../types.js';
 import { matchDigitFacets } from './digit-facets.js';
-import { compareOrdered, readNumeric } from './xsd-order.js';
+import { compareOrdered, isIntegerBase, readNumeric } from './xsd-order.js';
+
+/** Count Unicode characters (code points, per XML Schema Part 2 #rf-length), not UTF-16 code units. */
+export function unicodeCharLength(text: string): number {
+  let count = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xD800 && code <= 0xDBFF && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xDC00 && next <= 0xDFFF) i++;
+    }
+    count++;
+  }
+  return count;
+}
+
+/** First integer bound outside JS safe-integer precision, when `constraint.base` is an XSD integer type. */
+export function firstUnsafeIntegerBound(
+  constraint: IDSBoundsConstraint,
+): { facet: string; value: number } | undefined {
+  if (!isIntegerBase(constraint.base)) return undefined;
+  for (const facet of ['minInclusive', 'maxInclusive', 'minExclusive', 'maxExclusive'] as const) {
+    const value = constraint[facet];
+    if (value !== undefined && !Number.isSafeInteger(value)) {
+      return { facet, value };
+    }
+  }
+  return undefined;
+}
 
 /**
  * The value a numeric bound compares against: a number as given, or a
@@ -71,23 +99,25 @@ export function matchBounds(
   if (constraint.unparseableFacets !== undefined && constraint.unparseableFacets.length > 0) {
     return false;
   }
+  if (firstUnsafeIntegerBound(constraint) !== undefined) {
+    return false;
+  }
 
   // String-length facets (xs:length / xs:minLength / xs:maxLength)
-  // operate on the textual length, not on numeric magnitude. When any
-  // of them are present, evaluate the length constraints first.
+  // operate on Unicode character count (code points), not UTF-16 code units.
   if (
     constraint.length !== undefined ||
     constraint.minLength !== undefined ||
     constraint.maxLength !== undefined
   ) {
-    const str = String(actualValue);
-    if (constraint.length !== undefined && str.length !== constraint.length) {
+    const charLen = unicodeCharLength(String(actualValue));
+    if (constraint.length !== undefined && charLen !== constraint.length) {
       return false;
     }
-    if (constraint.minLength !== undefined && str.length < constraint.minLength) {
+    if (constraint.minLength !== undefined && charLen < constraint.minLength) {
       return false;
     }
-    if (constraint.maxLength !== undefined && str.length > constraint.maxLength) {
+    if (constraint.maxLength !== undefined && charLen > constraint.maxLength) {
       return false;
     }
     // Length-only restrictions don't impose numeric bounds; if the

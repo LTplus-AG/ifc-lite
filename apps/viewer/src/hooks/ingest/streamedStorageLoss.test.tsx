@@ -19,6 +19,7 @@ import { Toaster } from '@/components/ui/toast.js';
 import { dismiss, getToasts } from '@/components/ui/toast-store.js';
 import { ViewportLoadErrorCard } from '@/components/viewer/ViewportLoadErrorCard.js';
 import { getGlobalRenderer, markGlobalRendererConfigured, setGlobalRendererRef } from '@/lib/renderer-ref.js';
+import { activityCanceller, useActivityJournal } from '@/lib/activity/activity-journal.js';
 import { EntityBlockIndex } from '@/lib/unbounded/entity-block-index.js';
 import { fnv1a64Ascii } from '@/lib/unbounded/sorted-guid-table.js';
 import { encodeTilePayload } from '@/lib/unbounded/tile-codec.js';
@@ -189,11 +190,11 @@ async function finish(): Promise<void> {
 }
 const draw = async () => { layer?.onCameraFrame?.([5, 5, 5], 1, 800); await quiet(); await quiet(); };
 
-/** What the user has in front of them. "Ready" is the status line of a viewer that is not loading. */
+/** The viewport and the foreground loading flag. The background index has its own activity. */
 function seen(page: HTMLElement) {
   const card = page.querySelector('[data-viewport-load-error-card]');
   return {
-    drawn: layer?.hasTile(1) ?? false, state: model()?.loadState, ready: !state().loading,
+    drawn: layer?.hasTile(1) ?? false, state: model()?.loadState, foregroundDone: !state().loading,
     says: card?.querySelector('p + p')?.textContent ?? null,
     retry: [...card?.querySelectorAll('button') ?? []].some((button) => button.textContent?.includes('Retry')),
     toasts: [...document.querySelectorAll('[data-toast-seq]')].map((row) => row.textContent),
@@ -205,7 +206,7 @@ const REFUSED = 'Adding federated models is unavailable in read-only streaming m
 /** The message about the lost files is there with its Retry, in place of the browser's own words. */
 function assertExplained(page: HTMLElement): void {
   const now = seen(page);
-  assert.ok(LOST.test(now.says ?? '') && now.retry && now.ready, `no message about the lost files: ${JSON.stringify(now)}`);
+  assert.ok(LOST.test(now.says ?? '') && now.retry && now.foregroundDone, `no message about the lost files: ${JSON.stringify(now)}`);
 }
 /** The refusal is told beside that message, not in its place. */
 function assertRefusalTold(page: HTMLElement): void {
@@ -227,6 +228,49 @@ async function run(stage: string, happens: () => unknown): Promise<HTMLElement> 
   await quiet();
   return shown;
 }
+
+function lastHarbourLoad() {
+  return useActivityJournal.getState().jobs.filter(job => job.kind === 'load' && job.subject === 'harbour.ifc').at(-1);
+}
+
+for (const end of ['index complete', 'model removed'] as const) {
+  it(`#14726 a refused add cannot finish the streamed load while the index is pending (${end})`, async () => {
+    page();
+    let resume!: () => void;
+    const paused = new Promise<void>(resolve => { resume = resolve; });
+    on['before the index'] = () => paused;
+    await act(async () => { await open(file(), { kind: 'primary', modelId: 'harbour' }); });
+    const job = lastHarbourLoad();
+    assert.ok(job);
+    const outcome = () => useActivityJournal.getState().jobs.find(row => row.id === job.id)?.outcome;
+    try {
+      assert.equal(model()?.metadataLoadState, 'bootstrapping');
+      assert.equal(state().loading, false, 'the foreground loader released its spinner');
+      assert.equal(job.outcome, 'running');
+      assert.equal(job.phase, 'Indexing IFC file…');
+      assert.equal(activityCanceller(job.id), null, 'the preview no longer owns Cancel');
+      await act(async () => { assert.equal(await refuse(), null); });
+      assert.equal(outcome(), 'running');
+      if (end === 'model removed') act(() => { state().clearAllModels(); });
+    } finally {
+      resume();
+    }
+    if (end === 'model removed') {
+      assert.equal(outcome(), 'cancelled');
+    } else {
+      await until('the background index is available', () => model()?.metadataLoadState === 'lazy');
+      assert.equal(outcome(), 'completed');
+      assert.equal(await store().findByGlobalIdAsync(GUID), WALL);
+    }
+  });
+}
+
+it('#14726 a storage failure during indexing fails the original load activity', async () => {
+  const shown = await run('during the index', losses['state changed']);
+  assertExplained(shown);
+  assert.equal(lastHarbourLoad()?.outcome, 'failed');
+  assert.match(lastHarbourLoad()?.detail ?? '', LOST);
+});
 
 for (const [loss, stage] of [
   ['files gone, open ones fail', 'before opening'], ['files gone, open ones fail', 'before the index'], ['files gone, open ones fail', 'after the index'],

@@ -40,6 +40,8 @@ use super::spatial::nth_attr;
 #[path = "retype.rs"]
 mod retype;
 use retype::Retype;
+#[path = "split_sets.rs"]
+mod split_sets;
 
 /// One relationship attribute whose entities carry a single-valued inverse:
 /// the entity named at `claimed` may be named there by at most one written rel
@@ -168,9 +170,9 @@ pub(super) struct ParentClaims {
     claimed: HashMap<&'static str, HashMap<u32, u32>>,
     /// Claimed through a single side (RelatingPropertyDefinition): the rel that owns each.
     owners: HashMap<&'static str, HashMap<u32, Owner>>,
-    /// Set → first emitted multi-set definer. Only overrides must stop here:
+    /// Sets an emitted multi-set definer names. Only overrides must stop here:
     /// ordinary definers can still combine their objects in settlement (#14665).
-    pub(super) split_sets: HashMap<u32, u32>,
+    pub(super) split_sets: split_sets::SplitSets,
     /// Final rel id → (partner index, ids a later, folded rel adds to its partner list).
     folds: HashMap<u32, (usize, Vec<u32>)>,
     /// Later rels withheld with partners no owner could take: final rel id → how many.
@@ -254,7 +256,7 @@ impl ParentClaims {
                     let foldable = matches!(read_side(&line, rule.partner), Some(Side::List(_))) && !rule.one_partner;
                     let Some(owner) = self.owners.entry(rule.inverse).or_default().get_mut(&entity) else {
                         if rel_type == "IFCRELOVERRIDESPROPERTIES"
-                            && self.split_sets.contains_key(&entity)
+                            && self.split_sets.contains(entity)
                         {
                             if !partners.is_empty() {
                                 self.unfolded.push((rel, partners.len()));
@@ -341,7 +343,7 @@ impl ParentClaims {
             // A later fold can still supply a missing required list member.
             owners.retain(|_, owner| owner.foldable || !omitted.contains(&owner.rel));
         }
-        self.split_sets.retain(|_, rel| !omitted.contains(rel));
+        self.split_sets.release(omitted);
         self.separate_ids.retain(|id| !omitted.contains(id));
         self.type_of_rel.retain(|rel, ty| !dropped(rel) && !omitted.contains(ty));
         self.release_retypes(omitted, &dropped);

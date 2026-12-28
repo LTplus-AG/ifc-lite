@@ -220,9 +220,13 @@ impl FacetedBrepPlan {
                 .collect()
         });
         let mut chunks = chunks.into_iter();
-        let mut result = chunks
-            .next()
-            .expect("parallel shell has at least one chunk");
+        let Some(mut result) = chunks.next() else {
+            return FaceResult {
+                positions: Vec::new(),
+                indices: Vec::new(),
+                refused: false,
+            };
+        };
         result
             .positions
             .reserve_exact(chunks.as_slice().iter().map(|c| c.positions.len()).sum());

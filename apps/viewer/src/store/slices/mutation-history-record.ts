@@ -15,7 +15,7 @@
  * discarded meanwhile.
  */
 
-import { generateChangeSetId, type ChangeSet, type Mutation, type MutationType } from '@ifc-lite/mutations';
+import { ChangeSetManager, generateChangeSetId, type ChangeSet, type Mutation, type MutationType } from '@ifc-lite/mutations';
 import type { ViewerState } from '../index.js';
 import { appendHistory } from './mutation-history-append.js';
 
@@ -175,9 +175,10 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-// JSON writes a NaN or Infinity quantity as null.
+// NaN and the infinities are values too: `ChangeSetManager` exports them (#15630).
+// Plain JSON, which the viewer and older versions write, holds null instead.
 function isQuantityValue(value: unknown): boolean {
-  return value === null || isFiniteNumber(value);
+  return value === null || typeof value === 'number';
 }
 
 function isPropertyValue(value: unknown): boolean {
@@ -186,7 +187,7 @@ function isPropertyValue(value: unknown): boolean {
     const entry = pending.pop();
     if (Array.isArray(entry)) {
       for (const member of entry) pending.push(member);
-    } else if (entry !== null && typeof entry !== 'string' && typeof entry !== 'boolean' && !isFiniteNumber(entry)) {
+    } else if (entry !== null && typeof entry !== 'string' && typeof entry !== 'boolean' && typeof entry !== 'number') {
       return false;
     }
   }
@@ -256,20 +257,21 @@ function isChangeSetMutation(value: unknown): value is Mutation {
 }
 
 /**
- * Read an exported change set file (`exportChangeSet`'s format). A new id
+ * Read an exported change set file, the viewer's (`exportChangeSet`) or that of
+ * `ChangeSetManager`, whose reader restores non-finite numbers. A new id
  * avoids clashing with the set it was exported from. Null when the text is
  * not a change set.
  */
 export function parseChangeSetFile(json: string): ChangeSet | null {
-  let data: unknown;
+  // The reader checks no field, so none is trusted before the checks below.
+  let changeSet: { name?: unknown; createdAt?: unknown; mutations?: unknown };
   try {
-    data = JSON.parse(json);
+    changeSet = new ChangeSetManager().importChangeSet(json);
   } catch (error) {
-    console.warn('Change set file is not JSON:', error);
+    console.warn('Not a change set file:', error);
     return null;
   }
-  const changeSet = (data as { changeSet?: { name?: unknown; createdAt?: unknown; mutations?: unknown } } | null)?.changeSet;
-  if (!changeSet || typeof changeSet.name !== 'string' || !Array.isArray(changeSet.mutations)
+  if (typeof changeSet.name !== 'string' || !Array.isArray(changeSet.mutations)
     || !changeSet.mutations.every(isChangeSetMutation)) return null;
   return {
     id: generateChangeSetId(),

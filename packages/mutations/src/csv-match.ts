@@ -26,6 +26,7 @@ import {
 } from './created-entity-attributes.js';
 import type { ModelSchema } from './schema-attribute-names.js';
 import type { PropertyValue } from './types.js';
+import { cellNumberKey, isNumberType, storedNumberKeys } from './csv-number-key.js';
 import { PARSE_INVALID, parseValue } from './csv-parse-value.js';
 
 /** A parsed CSV row. */
@@ -92,17 +93,13 @@ function addToIndex(index: Map<string, number[]>, key: string, expressId: number
  * `property` index (from the model's own stored values) and to key a
  * CSV cell parsed via {@link parseValue} against it, so e.g. a Boolean
  * property compares `"yes"` against `true` semantically instead of by raw
- * string identity, and a Real property compares `"60.0"` against `60`
- * numerically instead of failing a naive string `===`.
+ * string identity. Numbers have their own keys, see csv-number-key.ts.
  */
 function canonicalPropertyKey(value: PropertyValue, type: PropertyValueType): string {
   switch (type) {
     case PropertyValueType.Boolean:
     case PropertyValueType.Logical:
       return value ? 'true' : 'false';
-    case PropertyValueType.Real:
-    case PropertyValueType.Integer:
-      return String(Number(value));
     case PropertyValueType.List:
       // Preserve member boundaries (including literal semicolons) while comparing
       // scalar members as text across JSON arrays and semicolon-delimited cells.
@@ -111,6 +108,13 @@ function canonicalPropertyKey(value: PropertyValue, type: PropertyValueType): st
     default:
       return String(value);
   }
+}
+
+/** The key a CSV cell looks up as `type`; null for a value of that type that no stored one can equal. */
+function cellKey(cell: string, type: PropertyValueType): string | null | typeof PARSE_INVALID {
+  if (isNumberType(type)) return cellNumberKey(cell, type);
+  const parsed = parseValue(cell, type);
+  return parsed === PARSE_INVALID ? PARSE_INVALID : canonicalPropertyKey(parsed, type);
 }
 
 /**
@@ -258,10 +262,13 @@ function buildPropertyIndex(
         if (prop.value === null || prop.value === undefined) continue;
         valueTypes.add(prop.type);
         // Keyed by the property's OWN declared type, never the first one seen.
-        const key = typedKey(prop.type, canonicalPropertyKey(prop.value, prop.type));
-        if (keyed.has(key)) continue;
-        keyed.add(key);
-        addToIndex(index, key, expressId);
+        const canonical = isNumberType(prop.type) ? storedNumberKeys(prop.value) : [canonicalPropertyKey(prop.value, prop.type)];
+        for (const text of canonical) {
+          const key = typedKey(prop.type, text);
+          if (keyed.has(key)) continue;
+          keyed.add(key);
+          addToIndex(index, key, expressId);
+        }
       }
     }
   }
@@ -363,10 +370,10 @@ export function matchRowAgainstContext(
       const seen = new Set<number>();
       let parsedAny = false;
       for (const type of context.valueTypes) {
-        const parsed = parseValue(matchValue, type);
-        if (parsed === PARSE_INVALID) continue;
+        const key = cellKey(matchValue, type);
+        if (key === PARSE_INVALID) continue;
         parsedAny = true;
-        for (const id of context.index.get(typedKey(type, canonicalPropertyKey(parsed, type))) ?? []) {
+        for (const id of (key !== null && context.index.get(typedKey(type, key))) || []) {
           if (seen.has(id)) continue;
           seen.add(id);
           matchedEntityIds.push(id);

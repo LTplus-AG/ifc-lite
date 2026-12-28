@@ -12,7 +12,7 @@
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { PropertyValueType } from '@ifc-lite/data';
-import { MutablePropertyView, type Mutation } from '@ifc-lite/mutations';
+import { ChangeSetManager, MutablePropertyView, type Mutation } from '@ifc-lite/mutations';
 import { useViewerStore, type ViewerState } from '@/store/index.js';
 import { fixtureModel } from '@/test/store-fixture';
 import { markCostRelationshipMutation, pushCreateEntityUndo } from './mutation-cost-undo.js';
@@ -277,6 +277,22 @@ describe('change set actions (#6232 D4)', () => {
     assert.ok(imported);
     // The export is plain JSON, so non-finite numbers come back as null and every name survives.
     assert.deepEqual(store().changeSets.get(imported)?.mutations, JSON.parse(JSON.stringify(rows)));
+  });
+
+  it('imports the non-finite numbers of a ChangeSetManager export beside its other edits (#15630)', () => {
+    const base = { timestamp: 10, modelId: 'A', entityId: 4, psetName: 'Qto_Test' };
+    const mutations: Mutation[] = [
+      { ...base, id: 'inf', type: 'UPDATE_QUANTITY', propName: 'Length', oldValue: Number.NaN, newValue: Number.POSITIVE_INFINITY },
+      { ...base, id: 'nan', type: 'CREATE_QUANTITY', propName: 'Area', newValue: Number.NaN },
+      { ...base, id: 'real', type: 'UPDATE_PROPERTY', propName: 'Load', newValue: Number.NEGATIVE_INFINITY },
+      { ...base, id: 'name', type: 'UPDATE_ATTRIBUTE', attributeName: 'Name', newValue: 'Wall' },
+    ];
+    const manager = new ChangeSetManager();
+    const { id } = manager.createChangeSet('Shared');
+    for (const mutation of mutations) manager.addMutation(mutation);
+    const imported = store().importChangeSet(manager.exportChangeSet(id));
+    assert.ok(imported);
+    assert.deepEqual(store().changeSets.get(imported)?.mutations, mutations);
   });
 
   it('still refuses an empty IFC class or entity type on import (#10795 review)', () => {

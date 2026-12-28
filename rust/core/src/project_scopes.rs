@@ -159,6 +159,7 @@ fn owners(projects: &[UnitScales], children: &FxHashMap<u32, Vec<u32>>) -> FxHas
     let mut owners: FxHashMap<u32, u32> = ids().collect();
     for (id, place) in ids() {
         let mut open = vec![id];
+        open.clear();
         while let Some(parent) = open.pop() {
             for &child in children.get(&parent).into_iter().flatten() {
                 owners.entry(child).or_insert_with(|| {

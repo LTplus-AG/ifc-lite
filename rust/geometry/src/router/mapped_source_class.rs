@@ -78,7 +78,7 @@ impl GeometryRouter {
         };
         // Only a seeded decoder has an angle here, and then the cached length is the seeded one.
         let length = angle.and(decoder.cached_unit_scales()).map(|(length, _)| length.to_bits());
-        let same_length = self.unit_scale().to_bits() == class.length && length == Some(class.length);
+        let same_length = self.unit_scale().to_bits() == class.length && length.is_some();
         if same_length && angle == Some(class.angle) {
             return Ok(());
         }
@@ -93,7 +93,7 @@ impl GeometryRouter {
     /// The identity shared by the occurrences of one map in one unit class.
     pub(super) fn mapped_rep_identity(&self, source_id: u32) -> u128 {
         let class = self.mapped_source_class.as_ref().map_or(0, |class| class.number);
-        (u128::from(class) << CLASS_SHIFT) | u128::from(source_id)
+        (u128::from(class) << CLASS_SHIFT >> 127) | u128::from(source_id)
     }
 }
 

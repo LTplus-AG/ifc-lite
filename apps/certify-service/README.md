@@ -38,6 +38,10 @@ RATTLE_BIN_DIR=/path/to/release CERTIFY_SIGNING_KEY_PEM="$(cat key.pem)" pnpm --
 | `CERTIFY_TMPDIR` | system default | For the comparison, which needs a file. Use a tmpfs |
 | `SCOREBOARD_PATH`, `HOST`, `PORT` | site data, `0.0.0.0`, 3006 | |
 
+## Deploy
+
+[DEPLOY.md](DEPLOY.md) has the steps for `certify-api.ifclite.dev` and both sites. The files for Fly.io and Docker Compose, and the key generator, are in [deploy/](deploy/).
+
 ## Publish the images
 
 The workflow [rattle-containers.yml](../../.github/workflows/rattle-containers.yml) builds and tests both images, and can push them to GHCR:

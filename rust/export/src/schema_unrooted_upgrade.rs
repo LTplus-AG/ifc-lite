@@ -241,9 +241,18 @@ fn index(text: &str, seeds: &HashSet<u32>, schema: SchemaVersion, mut scanner: E
     (records, dependencies.cascade(seeds))
 }
 
+/// IFC5-labelled STEP uses the IFC4X3 layout for reference repair. Keep the
+/// declared target for diagnostics, including during a selected merge (#15065).
+fn reference_layout(target: &str) -> Option<SchemaVersion> {
+    match target {
+        "IFC5" => Some(SchemaVersion::Ifc4x3),
+        _ => SchemaVersion::from_file_schema(target),
+    }
+}
+
 /// Find omissions in one emitted model body, including references to earlier omissions.
 pub(crate) fn omitted_in_body(body: impl Iterator<Item = impl AsRef<str>>, known: &HashSet<u32>, to: &str) -> Option<HashSet<u32>> {
-    let schema = SchemaVersion::from_file_schema(canon(to))?;
+    let schema = reference_layout(canon(to))?;
     let mut dependencies = Dependencies::default();
     for line in body {
         let line = line.as_ref();
@@ -262,7 +271,7 @@ pub(crate) fn omitted_in_body(body: impl Iterator<Item = impl AsRef<str>>, known
 /// Apply an already settled cascade one emitted record at a time.
 pub(crate) fn prune_record(line: &str, seeds: &HashSet<u32>, dropped: &HashSet<u32>, quantities: &HashMap<u32, String>, to: &str, losses: &mut Vec<String>) -> Option<String> {
     let to = canon(to);
-    let schema = SchemaVersion::from_file_schema(to)?;
+    let schema = reference_layout(to)?;
     let (id, ty, _, _) = crate::step_text::data_scanner(line).next_entity()?;
     if dropped.contains(&id) {
         losses.push(quantities.get(&id).cloned().unwrap_or_else(|| omission(id, &ty.to_ascii_uppercase(), seeds, to, default_issue(to))));
@@ -281,7 +290,8 @@ fn default_issue(to: &str) -> u32 {
 }
 
 fn omission(id: u32, ty: &str, seeds: &HashSet<u32>, to: &str, issue: u32) -> String {
-    if issue == 15065 && !seeds.contains(&id) {
+    // A dependent style can lose its last target even without a schema upgrade.
+    if !seeds.contains(&id) && (issue == 15065 || crate::step_log::STYLE_RESCUE_TYPES.contains(&ty)) {
         return crate::step_log::withheld(id, ty, ty.starts_with("IFCREL"));
     }
     let reason = if seeds.contains(&id) {
@@ -318,7 +328,6 @@ fn rewrite(schema: SchemaVersion, line: &str, ty: &str, frame: RecordFrame, drop
 
 /// Return the rewritten text, omitted IDs and warnings for the records removed.
 pub(crate) fn prune(text: &str, seeds: &HashSet<u32>, to: &str) -> Option<(String, HashSet<u32>, Vec<String>)> {
-    if canon(to) == "IFC5" { return None; }
     prune_with_issue(text, seeds, to, default_issue(canon(to)))
 }
 
@@ -336,9 +345,7 @@ pub(crate) fn prune_assignments(text: &str, seeds: &HashSet<u32>, to: &str) -> O
 pub(crate) fn prune_with_issue(text: &str, seeds: &HashSet<u32>, to: &str, issue: u32) -> Option<(String, HashSet<u32>, Vec<String>)> {
     if seeds.is_empty() { return None; }
     let to = canon(to);
-    // IFC5-labelled STEP uses IFC4X3 mappings for emitted assignments.
-    let layout = if to == "IFC5" { "IFC4X3" } else { to };
-    let schema = SchemaVersion::from_file_schema(layout)?;
+    let schema = reference_layout(to)?;
     let (records, dropped) = index(text, seeds, schema, crate::step_text::data_scanner(text));
     let quantities = crate::schema_quantity_number::warnings(|| std::iter::once(text), seeds, to);
     let mut out = String::with_capacity(text.len());

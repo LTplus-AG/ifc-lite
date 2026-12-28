@@ -157,13 +157,28 @@ fn merged_logs_prune_only_the_edited_model_before_offsets_15065() {
 
 #[test]
 fn a_selected_merge_propagates_a_missing_style_target_without_a_log_15065() {
+    check_selected_merge(None);
+}
+
+#[test]
+fn selected_ifc5_merge_propagates_a_withheld_style_15065() {
+    check_selected_merge(Some("IFC5".into()));
+}
+
+fn check_selected_merge(schema: Option<String>) {
     let source = file("IFC4", &RECORDS.replace("IFCSTYLEDITEM(#10", "IFCSTYLEDITEM(#99"));
     let model = MergedModel { content: source.as_bytes(), id: "subset".into(), included: Some(vec![1, 16, 17]) };
-    let (out, stats) = export_merged_models(&[model], &MergedOptions::default());
+    let options = MergedOptions { schema, ..Default::default() };
+    let (out, stats) = export_merged_models(&[model], &options);
     let ids = assert_closed(&out, stats.written);
+    let target = options.schema.as_deref().unwrap_or("IFC4");
+    assert!(out.contains(&format!("FILE_SCHEMA(('{target}'));")), "{out}");
     assert!(out.contains("#16=IFCPRESENTATIONLAYERASSIGNMENT('Layer',$,(#11),$)"), "{out}");
     assert!(!ids.contains(&12) && !ids.contains(&17), "{out}");
-    assert!(stats.warnings.iter().any(|w| w.contains("Entity #12 (IfcStyledItem) was withheld")));
+    for (id, class) in [(12, "IfcStyledItem"), (17, "IfcPresentationLayerAssignment")] {
+        let message = format!("Entity #{id} ({class}) was withheld");
+        assert_eq!(stats.warnings.iter().filter(|w| w.contains(&message)).count(), 1, "{:?}", stats.warnings);
+    }
 }
 
 #[test]

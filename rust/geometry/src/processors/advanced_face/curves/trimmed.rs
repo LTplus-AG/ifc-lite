@@ -63,7 +63,7 @@ pub(in super::super) fn sample_bspline_trimmed(
     for (a, b) in spans {
         if a != b {
             let from = if points.is_empty() { start } else { at(a) };
-            points.extend(sample_between(&parsed, &from, a <= b, Some((a, b)), quality, tolerance));
+            points.extend(sample_between(&parsed, &from, a <= b, Some((a, b)), quality, tolerance, false));
         }
     }
     points.push(end);

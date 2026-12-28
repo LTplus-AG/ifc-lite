@@ -8,13 +8,14 @@
 //! #14115 B-spline profile work), whose profiles share this sampler.
 
 use super::super::curves::{sample_bspline_curve_polyline, sample_bspline_edge_curve};
-use super::{bend_test, chord_distance, nearest_log2, span_depths, turns_at};
+use super::{bend_test, chord_distance, nearest_log2, span_depths, turns_at, Corner};
 use crate::{Point3, TessellationQuality};
 use ifc_lite_core::EntityDecoder;
 
-/// [`super::with_knot_breaks`] on a curve that turns at every repeated knot.
+/// [`super::with_knot_breaks`] on a curve that turns at every repeated knot,
+/// with the grid where it finds more than the cap can keep.
 fn with_knot_breaks(grid: &[f64], knots: &[f64], degree: usize, cap: usize, bends: impl Fn(f64, f64, f64) -> bool) -> Vec<f64> {
-    super::with_knot_breaks(grid, knots, degree, cap, |_, _| true, bends)
+    super::with_knot_breaks(grid, knots, degree, cap, |_, _| Corner::Probed, bends).unwrap_or_else(|| grid.to_vec())
 }
 
 /// The curve bends off its chords at every knot and nowhere else.
@@ -448,6 +449,46 @@ fn only_a_turning_control_polygon_makes_a_corner() {
 
     // Only the corner is told apart, by its last knot index and multiplicity.
     let (grid, knots) = ([0.0, 0.5, 1.0], [0.0, 0.0, 0.0, 0.2, 0.2, 0.45, 0.45, 1.0, 1.0, 1.0]);
-    let kept = super::with_knot_breaks(&grid, &knots, 2, 128, |last, count| (last, count) == (6, 2), at_knots(&knots));
-    assert_eq!(kept, [0.0, 0.45, 1.0]);
+    let bends = at_knots(&knots);
+    let corner = |last, count| if (last, count) == (6, 2) { Corner::Probed } else { Corner::Smooth };
+    let kept = super::with_knot_breaks(&grid, &knots, 2, 128, corner, bends);
+    assert_eq!(kept.expect("one corner is within the cap"), [0.0, 0.45, 1.0]);
+}
+
+#[test]
+fn only_a_fallback_past_the_cap_is_told_apart_from_a_kept_grid() {
+    let grid = [0.0, 0.5, 1.0];
+    let corners = [0.0, 0.0, 0.1, 0.2, 1.0, 1.0];
+    let breaks = |cap: usize, bend: bool| {
+        super::with_knot_breaks(&grid, &corners, 1, cap, |_, _| Corner::Probed, |_, _, _| bend)
+    };
+    assert_eq!(breaks(3, true), None, "two corners past the cap");
+    assert_eq!(breaks(3, false), Some(grid.to_vec()), "nothing bends: the grid is the answer");
+}
+
+#[test]
+fn a_kept_corner_on_a_grid_parameter_stays_beside_its_neighbour() {
+    // 0.45 takes the slot of the grid's 0.5, itself a corner. Nothing bends
+    // off a chord, so only the corners' own claim keeps them.
+    let (grid, knots) = ([0.0, 0.25, 0.5, 0.75, 1.0], [0.0, 0.0, 0.45, 0.5, 1.0, 1.0]);
+    let breaks = |cap: usize| super::with_knot_breaks(&grid, &knots, 1, cap, |_, _| Corner::Kept, |_, _, _| false);
+    assert_eq!(breaks(128), Some(vec![0.0, 0.25, 0.45, 0.5, 0.75, 1.0]));
+    assert_eq!(breaks(2), None, "two kept corners need three segments");
+}
+
+#[test]
+fn a_lost_grid_sample_off_the_middle_of_its_span_is_kept() {
+    // Cubic with x = t. Corners at 0.49, 0.495 and 0.515; between the last two
+    // y is an S of height 0.29 whose middle, 0.505, is on its chord. The grid's
+    // 0.5, the only sample inside that span, gave its place to 0.49.
+    let content = "#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((0.163333333333333,0.333333333333333,0.));\n\
+#3=IFCCARTESIANPOINT((0.326666666666667,0.666666666666667,0.));\n#4=IFCCARTESIANPOINT((0.49,1.,0.));\n\
+#5=IFCCARTESIANPOINT((0.491666666666667,0.666666666666667,0.));\n#6=IFCCARTESIANPOINT((0.493333333333333,0.333333333333333,0.));\n\
+#7=IFCCARTESIANPOINT((0.495,0.,0.));\n#8=IFCCARTESIANPOINT((0.501666666666667,1.,0.));\n\
+#9=IFCCARTESIANPOINT((0.508333333333333,-1.,0.));\n#11=IFCCARTESIANPOINT((0.515,0.,0.));\n\
+#12=IFCCARTESIANPOINT((0.676666666666667,0.,0.));\n#13=IFCCARTESIANPOINT((0.838333333333333,0.,0.));\n\
+#14=IFCCARTESIANPOINT((1.,0.,0.));\n\
+#10=IFCBSPLINECURVEWITHKNOTS(3,(#1,#2,#3,#4,#5,#6,#7,#8,#9,#11,#12,#13,#14),.UNSPECIFIED.,.F.,.F.,(4,3,3,3,4),\
+(0.,0.49,0.495,0.515,1.));\n";
+    assert_near_any(&sample(content), [0.5, 0.28125]);
 }

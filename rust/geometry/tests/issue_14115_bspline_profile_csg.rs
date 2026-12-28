@@ -18,7 +18,8 @@
 
 use ifc_lite_core::EntityDecoder;
 use ifc_lite_geometry::kernel::mesh_volume::mesh_volume;
-use ifc_lite_geometry::{BoolFailureReason, GeometryRouter, Mesh};
+use ifc_lite_geometry::mesh_check::closed_or_hairline;
+use ifc_lite_geometry::{BoolFailureReason, GeometryRouter, Mesh, TessellationQuality};
 use std::f64::consts::FRAC_PI_4;
 
 /// The host box `#6`, the shared directions and the identity placement `#4`.
@@ -74,6 +75,8 @@ impl Meshed {
         let mesh = self.result.as_ref().unwrap_or_else(|error| {
             panic!("the item must mesh, not error: {error}; failures {:?}", self.failures)
         });
+        // An open mesh has no enclosed volume, only a number that may match one.
+        assert!(closed_or_hairline(mesh), "the mesh has an open boundary; failures {:?}", self.failures);
         mesh_volume(mesh)
     }
 
@@ -93,9 +96,14 @@ impl Meshed {
 
 /// Mesh representation item `#id` of `data` through a fresh router.
 fn mesh_item(data: &str, id: u32) -> Meshed {
+    mesh_item_at(data, id, TessellationQuality::Medium)
+}
+
+fn mesh_item_at(data: &str, id: u32, quality: TessellationQuality) -> Meshed {
     let mut decoder = EntityDecoder::new(data);
     let entity = decoder.decode_by_id(id).expect("the item decodes");
-    let router = GeometryRouter::new();
+    let mut router = GeometryRouter::new();
+    router.set_tessellation_quality(quality);
     let result = router.process_representation_item(&entity, &mut decoder);
     let failures = router.take_csg_failures().into_values().flatten().map(|f| f.reason).collect();
     Meshed { result, failures }
@@ -231,8 +239,7 @@ fn issue_14115_a_bspline_profile_gets_no_finer_above_medium() {
         router.set_tessellation_quality(quality);
         router.process_representation_item(&entity, &mut decoder).expect("the cutter meshes").vertex_count()
     };
-    use ifc_lite_geometry::TessellationQuality::{Highest, Medium};
-    assert_eq!(vertices(Highest), vertices(Medium));
+    assert_eq!(vertices(TessellationQuality::Highest), vertices(TessellationQuality::Medium));
 }
 
 #[test]
@@ -475,4 +482,108 @@ fn issue_14115_a_dropped_cutter_referenced_twice_drops_twice_and_is_not_a_cycle(
     meshed.assert_volume(16.0, 1e-6, "host kept through both references");
     // One record per dropped reference, and no cycle or EmptyOperand record.
     assert_eq!(meshed.failures, vec![BoolFailureReason::UnsupportedOperand("IfcExtrudedAreaSolid".into()); 2]);
+}
+
+/// `#90`: a profile extruded by 1 whose first segment is the polyline through
+/// `outline` written as a degree 1 B-spline, closed over the points `back`.
+fn polyline_as_bspline(outline: &[[f64; 2]], back: &[[f64; 2]]) -> String {
+    use std::fmt::Write;
+    let mut data = HOST.to_string();
+    for (i, [x, y]) in outline.iter().enumerate() {
+        writeln!(data, "#{}=IFCCARTESIANPOINT(({x:.12},{y:.12}));", 100 + i).expect("a string takes any text");
+    }
+    let list = |items: Vec<String>| items.join(",");
+    let last = outline.len() - 1;
+    let refs = list((0..=last).map(|i| format!("#{}", 100 + i)).collect());
+    let counts = list((0..=last).map(|i| if i == 0 || i == last { "2" } else { "1" }.to_string()).collect());
+    let knots = list((0..=last).map(|i| format!("{i}.")).collect());
+    let closing = [&outline[last..], back, &outline[..1]].concat();
+    let closing = list(closing.iter().map(|[x, y]| format!("({x:.12},{y:.12})")).collect());
+    write!(
+        data,
+        "#80=IFCBSPLINECURVEWITHKNOTS(1,({refs}),.UNSPECIFIED.,.F.,.F.,({counts}),({knots}),.UNSPECIFIED.);\n\
+#81=IFCCARTESIANPOINTLIST2D(({closing}));\n#82=IFCINDEXEDPOLYCURVE(#81,$,.F.);\n\
+#83=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#80);\n#84=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#82);\n\
+#85=IFCCOMPOSITECURVE((#83,#84),.F.);\n#86=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#85);\n\
+#90=IFCEXTRUDEDAREASOLID(#86,#4,#2,1.);\n"
+    )
+    .expect("a string takes any text");
+    data
+}
+
+/// `teeth` legs from (0, 0) along y = 0 to (`teeth`, 0), each rising or falling
+/// by `height` over one unit, closed over y = 2: area `(2 - height / 2) * teeth`,
+/// or 2 * `teeth` when every tooth is cut off.
+fn zigzag(teeth: u32, height: f64) -> String {
+    let outline: Vec<[f64; 2]> = (0..=teeth).map(|i| [f64::from(i), height * f64::from(i % 2)]).collect();
+    polyline_as_bspline(&outline, &[[f64::from(teeth), 2.0], [0.0, 2.0]])
+}
+
+#[test]
+fn issue_14115_a_bspline_that_would_lose_its_corners_is_refused() {
+    // 255 corners, more than one curve's 128 segments can keep. The sampler's
+    // plain grid stands on every 16th point, which cuts off every tooth. The
+    // lower teeth are within the turn a chord that long may take.
+    for (height, quality) in [
+        (1.0, TessellationQuality::Medium),
+        (0.5, TessellationQuality::Medium),
+        (1.0, TessellationQuality::Lowest),
+    ] {
+        let what = format!("teeth {height} high at {quality:?}");
+        let result = mesh_item_at(&zigzag(256, height), 90, quality).result;
+        let error = result.map(|_| ()).expect_err(&what).to_string();
+        assert!(error.contains("does not describe a profile segment"), "{what}: {error}");
+    }
+}
+
+#[test]
+fn issue_14115_no_tooth_is_lost_near_the_corner_cap() {
+    // A tooth close to a long chord of the plain grid passed the sampler's
+    // chord test, so it was left out without the cap being reached.
+    let result = mesh_item(&zigzag(129, 1.0), 90).result;
+    let error = result.map(|_| ()).expect_err("128 corners leave no segment for the last leg").to_string();
+    assert!(error.contains("does not describe a profile segment"), "{error}");
+    for (teeth, quality) in [(127, TessellationQuality::Medium), (63, TessellationQuality::Low)] {
+        // An odd zigzag ends on a tooth, so its closing polyline starts there.
+        let what = format!("{teeth} legs at {quality:?}");
+        mesh_item_at(&zigzag(teeth, 1.0), 90, quality).assert_volume(1.5 * f64::from(teeth), 1e-6, &what);
+    }
+}
+
+#[test]
+fn issue_14115_a_corner_on_a_grid_sample_is_not_lost_to_its_neighbour() {
+    // Legs of uneven length, one per knot, so the sampler's plain grid stands on
+    // every fourth or second corner. A neighbour took the place of such a corner
+    // and the long chord left over passed the chord test: areas 383 and 78.975.
+    // Each period is the (along, up) steps of its legs, repeated 16 times.
+    let steps: [&[[f64; 2]]; 2] = [&[[10.0, 0.0], [0.0, 0.2], [10.0, 0.0], [0.0, -0.2]], &[[4.0, 0.1], [0.5, -0.1]]];
+    for (period, area) in steps.into_iter().zip([352.0, 75.6]) {
+        let mut outline = vec![[0.0, 0.0]];
+        let (mut x, mut y) = (0.0, 0.0);
+        for [along, up] in period.iter().cycle().take(16 * period.len()) {
+            (x, y) = (x + along, y + up);
+            outline.push([x, y]);
+        }
+        let what = format!("{} uneven legs", 16 * period.len());
+        mesh_item(&polyline_as_bspline(&outline, &[[x, -1.0], [0.0, -1.0]]), 90).assert_volume(area, 1e-3, &what);
+    }
+}
+
+#[test]
+fn issue_14115_a_coarse_quality_does_not_cost_a_bspline_its_corners() {
+    // 39 corners are past the cap at `Lowest` and well within it at `Medium`.
+    for quality in [TessellationQuality::Medium, TessellationQuality::Lowest] {
+        mesh_item_at(&zigzag(40, 1.0), 90, quality).assert_volume(60.0, 1e-6, &format!("zigzag at {quality:?}"));
+    }
+}
+
+#[test]
+fn issue_14115_a_round_bspline_of_many_short_legs_still_reads() {
+    // Half a disc of radius 2 as 200 legs: more corners than the cap, but each
+    // so slight that the plain grid follows them within the chord test.
+    let outline: Vec<[f64; 2]> = (0..=200)
+        .map(|i| f64::from(i) * std::f64::consts::PI / 200.0)
+        .map(|angle| [2.0 * angle.cos(), 2.0 * angle.sin()])
+        .collect();
+    mesh_item(&polyline_as_bspline(&outline, &[]), 90).assert_volume(2.0 * std::f64::consts::PI, 0.05, "half disc");
 }

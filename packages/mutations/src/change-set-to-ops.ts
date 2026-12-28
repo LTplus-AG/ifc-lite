@@ -150,7 +150,8 @@ export function changeSetToOps(
     const perEntity = componentFor(entity);
     const existing = perEntity.get(componentKey);
     const values = existing === null || existing === undefined ? {} : existing;
-    values[member] = value;
+    // IFC member names are data, including "__proto__" on an ordinary object.
+    Object.defineProperty(values, member, { value, enumerable: true, writable: true, configurable: true });
     perEntity.set(componentKey, values);
   };
 

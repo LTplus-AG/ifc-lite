@@ -18,6 +18,7 @@ import { readSubjectWholeWithCache } from '../filter/read-subject.js';
 import type { RunCache } from './run-cache.js';
 import type { CompareRequirement } from '../rule-set/rule-set.js';
 import { OP_LABEL, type ValidationOpts } from './rule-engine-requirements.js';
+import { compareNumericSubjects, formatCompareSide } from './rule-engine-measure.js';
 import { baseRow, describeSubject } from './rule-engine-sets.js';
 import { maybeYieldChunk, finalProgress, type RuleEngineProgress } from './rule-engine-chunk.js';
 
@@ -62,29 +63,26 @@ export async function checkCompare(
 
     if (!left.present || !right.present) {
       reason = 'absent';
-      actual = `${left.present ? String(left.values[0]) : '""'} ⟂ ${right.present ? String(right.values[0]) : '""'}`;
+      actual = `${formatCompareSide(left)} ⟂ ${formatCompareSide(right)}`;
     } else if ((requirement.valueType ?? 'number') === 'date') {
-      const lv = String(left.values[0]);
-      const rv = String(right.values[0]);
-      actual = `${lv} ⟂ ${rv}`;
-      const leftTime = parseIsoDate(lv);
-      const rightTime = parseIsoDate(rv);
-      if (!Number.isFinite(leftTime) || !Number.isFinite(rightTime)) {
-        reason = 'notDate';
+      if (left.values.length > 1 || right.values.length > 1) {
+        reason = 'mismatch';
+        actual = `${formatCompareSide(left)} ⟂ ${formatCompareSide(right)}`;
       } else {
-        passed = numericOpMatches(requirement.op, leftTime, rightTime);
-        reason = passed ? undefined : 'mismatch';
+        const lv = String(left.values[0]);
+        const rv = String(right.values[0]);
+        actual = `${lv} ⟂ ${rv}`;
+        const leftTime = parseIsoDate(lv);
+        const rightTime = parseIsoDate(rv);
+        if (!Number.isFinite(leftTime) || !Number.isFinite(rightTime)) {
+          reason = 'notDate';
+        } else {
+          passed = numericOpMatches(requirement.op, leftTime, rightTime);
+          reason = passed ? undefined : 'mismatch';
+        }
       }
     } else {
-      const lv = Number(left.values[0]);
-      const rv = Number(right.values[0]);
-      actual = `${left.values[0]} ⟂ ${right.values[0]}`;
-      if (!Number.isFinite(lv) || !Number.isFinite(rv)) {
-        reason = 'notNumeric';
-      } else {
-        passed = numericOpMatches(requirement.op, lv, rv, opts);
-        reason = passed ? undefined : 'mismatch';
-      }
+      ({ passed, reason, actual } = compareNumericSubjects(left, right, requirement.op, opts));
     }
 
     entityResults.push(baseRow(el, passed, {

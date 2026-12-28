@@ -206,6 +206,17 @@ function applyMutation(
   resolver: EntityIdentityResolver,
   skipped: Mutation[]
 ): void {
+  function startSet(componentKey: string): void {
+    const overlay = mutation.setOverlay;
+    // A rename can mask a file set vacated by moving its last member.
+    // No whole-set deletion preceded it, so clear the base before writing.
+    if (overlay?.after.masked && !overlay.before.masked) {
+      deletedSets.set(entity, (deletedSets.get(entity) ?? new Set()).add(componentKey));
+    }
+    const perEntity = componentFor(entity);
+    perEntity.set(componentKey, editsKeptByNewSet(mutation, perEntity.get(componentKey)));
+  }
+
   switch (mutation.type) {
     case 'CREATE_PROPERTY':
     case 'UPDATE_PROPERTY':
@@ -240,8 +251,7 @@ function applyMutation(
         // so the whole set still vanished with zero trace for exactly the
         // empty-array case — the same #2263 shape surviving in a corner the
         // original fix didn't cover.
-        const perEntity = componentFor(entity);
-        perEntity.set(qsetComponentKey, editsKeptByNewSet(mutation, perEntity.get(qsetComponentKey)));
+        startSet(qsetComponentKey);
         for (const q of mutation.newValue as Array<{ name?: string; value?: PropertyValue }>) {
           if (q && typeof q.name === 'string') {
             setMember(entity, qsetComponentKey, q.name, q.value ?? null);
@@ -258,8 +268,7 @@ function applyMutation(
       if (mutation.psetName) {
         const componentKey = `pset:${mutation.psetName}`;
         // Materialize the (possibly empty) set.
-        const perEntity = componentFor(entity);
-        perEntity.set(componentKey, editsKeptByNewSet(mutation, perEntity.get(componentKey)));
+        startSet(componentKey);
         // `MutablePropertyView.createPropertySet()` (whole-pset creation, e.g.
         // `StoreEditor.addPropertySet`) records ONE CREATE_PROPERTY_SET mutation
         // for the whole set — `newValue` is the full properties array — and does

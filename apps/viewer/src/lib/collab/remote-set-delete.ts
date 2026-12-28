@@ -13,6 +13,7 @@ import { collabNotice } from './collab-notices.js';
 import { describeEdit, droppedEditKey, droppedEditsNotice } from './dropped-edits-notice.js';
 import type { ScalarValue } from './mutation-bridge.js';
 import { roomMutationViewFor, roomStoreFor } from './room-model-target.js';
+import { isWholeSetDelete } from './sent-rename-chains.js';
 import { dropSetEdits, type SetGroup } from './sent-edits.js';
 
 interface Replacement { value: unknown; type?: string; quantityType?: QuantityType; unit?: string }
@@ -103,6 +104,23 @@ function isPreservedByReplacement(
   return typeof remoteType === 'string' && (type === undefined || type.toUpperCase() === remoteType.toUpperCase());
 }
 
+function reapplyPropertyEdit(view: MutablePropertyView, n: Mutation): void {
+  if (!n.psetName) return;
+  if (n.type === 'DELETE_PROPERTY' && n.propName !== undefined) {
+    view.deleteProperty(n.entityId, n.psetName, n.propName, true);
+  } else if ((n.type === 'CREATE_PROPERTY' || n.type === 'UPDATE_PROPERTY') && n.propName !== undefined && n.newValue !== undefined) {
+    const unit = n.unitRemoved ? null : n.unit;
+    view.setProperty(n.entityId, n.psetName, n.propName, n.newValue, n.valueType, unit, true, n.dataType);
+  } else if (n.type === 'CREATE_PROPERTY_SET' && Array.isArray(n.newValue)) {
+    for (const row of n.newValue) {
+      const item = row as { name?: unknown; value?: Mutation['newValue']; type?: Mutation['valueType']; dataType?: string; unit?: Mutation['unit'] } | null;
+      if (typeof item?.name === 'string' && item.value !== undefined) {
+        view.setProperty(n.entityId, n.psetName, item.name, item.value, item.type, item.unit, true, item.dataType);
+      }
+    }
+  }
+}
+
 /** Roll back dropped sibling rename halves live so the view matches rebuild before any rebuild runs. */
 function rollbackDroppedSiblings(
   view: MutablePropertyView, history: readonly Mutation[], siblingDrops: readonly Mutation[], reverted: ReadonlySet<string>,
@@ -121,6 +139,10 @@ function rollbackDroppedSiblings(
       }
     } else if (later.length === 0 && m.setOverlay) {
       view.restoreSetOverlay(m.setOverlay.before);
+    } else if (m.type === 'DELETE_PROPERTY_SET' && m.setOverlay && !later.some((n) => isWholeSetDelete(n))) {
+      // Un-delete the source set and replay surviving later edits (e.g. a new member written after the rename).
+      view.restoreSetOverlay(m.setOverlay.before);
+      for (const n of later) reapplyPropertyEdit(view, n);
     } else if (m.type === 'CREATE_PROPERTY_SET' && Array.isArray(m.newValue)) {
       for (const row of m.newValue) {
         const name = (row as { name?: unknown } | null)?.name;

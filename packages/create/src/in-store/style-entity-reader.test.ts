@@ -113,6 +113,17 @@ it('#13360 code review round 8 finding 2 refuses unscannable renderings with a r
   expect(authored(rendering)?.attributes.slice(0, 4)).toEqual(['#30', null, 1, '.0.']);
 });
 
+it.each([true, false])('#14891 reads the latest exported name after a second edit (revision available: %s)', async revisioned => {
+  const { editor, store, view } = await fixture('IFC4');
+  // The viewer's overlay-only editor exposes a partial view without a revision.
+  if (!revisioned) Object.defineProperty(view, 'getMutationRevision', { value: undefined });
+  const read = createStyleEntityReader(store, editor, 'exported');
+  editor.setAttribute(25, 'Name', 'First');
+  expect(read(25)?.attributes[2]).toBe('First');
+  editor.setAttribute(25, 'Name', 'Second');
+  expect(read(25)?.attributes[2]).toBe('Second');
+});
+
 it('#13360 code review round 10 finding 1 returns the unedited source entity for edited unreadable source records', async () => {
   const { editor, store } = await fixture('IFC4', [
     '#50=IFCSURFACESTYLESHADING(#30,.0.);',

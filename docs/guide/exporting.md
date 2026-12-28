@@ -1517,6 +1517,12 @@ relationshipType }` records. This replaces the parsed `spatialHierarchy` for
 child links, so containment edits appear in the IFCX file. The writer reports
 an error if it detects an edited spatial relationship without these edges.
 
+`IfcxWriter` writes each property as `user::<Set>::<Name>`. The set name ends at
+the first `::`, so a property name may hold any text. A set name that contains
+`::`, ends in `:` or is empty follows a further `::`, with `:` as `%3A` and `%`
+as `%25`: property `C` of the set `A::B` is `user::::A%3A%3AB::C`. `parseUserKey`
+reads both forms, and the set opens as `User <Set>`.
+
 ### IFCX with parametric products to IFC4 or IFC4.3
 
 `exportParametricIfcx` in `@ifc-lite/create` writes an IFCX file with

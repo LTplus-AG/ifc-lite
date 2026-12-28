@@ -8,7 +8,7 @@
  */
 
 import { StringTable } from '@ifc-lite/data';
-import { extractProperties, isTypedPropertyValue, parseV5aKey, V5A_ATTR_PREFIX, type ComposedNode } from '@ifc-lite/ifcx';
+import { extractProperties, isTypedPropertyValue, parseUserKey, parseV5aKey, V5A_ATTR_PREFIX, type ComposedNode } from '@ifc-lite/ifcx';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { getEffectiveEntityIndex } from './effective-index.js';
@@ -68,7 +68,7 @@ function statedBy(key: string, value: unknown, source: Members, baseQuantities: 
   const node: ComposedNode = { path: '', attributes: new Map([[key, value]]), children: new Map() };
   const properties = extractProperties(new Map([['', node]]), new Map([['', 1]]), new StringTable()).getForEntity(1);
   const qualified = parseV5aKey(key);
-  const name = qualified?.name ?? key.slice(key.lastIndexOf('::') + 2);
+  const name = (qualified ?? parseUserKey(key))?.name ?? key.slice(key.lastIndexOf('::') + 2);
   // What gives no property is a quantity, or an attribute that is neither.
   const candidates = properties.length > 0 ? properties.flatMap((set) => set.properties.map((property): [string, string] => [set.name, property.name]))
     : (qualified ? [qualified.setName] : baseQuantities).map((set): [string, string] => [set, name]);

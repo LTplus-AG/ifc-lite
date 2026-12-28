@@ -7,7 +7,7 @@
  * Flattens ECS-style nodes into a composed tree structure
  */
 
-import type { IfcxFile, IfcxNode, ComposedNode } from './types.js';
+import { IFCLITE_ATTR, type IfcxFile, type IfcxNode, type ComposedNode } from './types.js';
 import { applyTombstones } from './tombstones.js';
 import { dropRemovedChildren, mergeChildren, mergeInherits, noLostEdges, noteLostAliases, type LostEdges } from './removed-children.js';
 import { rememberOwn, transferOwn, missingReferences } from './param/carrier.js';
@@ -150,14 +150,17 @@ function composeNode(
       const inherited = composeNode(inheritPath, preComposed, composed, new Set(visited));
       // Composed maps omit removals. Carry them across templates so a later
       // inherit can mask an earlier value and a stronger value can restore it.
+      // A deletion is about the template's own path and is never inherited (#15570).
       const parent = preComposed.get(inheritPath);
       if (parent?.removedAttributes) {
         for (const key of parent.removedAttributes) {
+          if (key === IFCLITE_ATTR.DELETED) continue;
           node.attributes.delete(key);
           (pre.removedAttributes ??= new Set()).add(key);
         }
       }
       for (const [key, value] of inherited.attributes) {
+        if (key === IFCLITE_ATTR.DELETED) continue;
         pre.removedAttributes?.delete(key);
         node.attributes.set(key, value);
       }

@@ -13,7 +13,7 @@ import type { DerivedEntities, EntityTable, PropertyTable, SpatialHierarchy } fr
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { IFCX_VERSION } from '@ifc-lite/data';
 import { ifcxPropertyValue, integerRounding, stringifyIfcx, type RoundedInteger } from './integer-json.js';
-import { USER_PREFIX } from './param/parameter-values.js';
+import { userPropertyKey } from './user-key.js';
 import { collectRequiredImports } from './writer-imports.js';
 import { writerEntities } from './writer-entities.js';
 import { hasSpatialRelationshipEdits, indexSpatialEdges } from './writer-spatial.js';
@@ -253,7 +253,7 @@ export class IfcxWriter {
     const source = mutationView && options.applyMutations !== false ? mutationView : properties;
     for (const pset of source?.getForEntity(entityId) ?? []) {
       for (const prop of pset.properties) {
-        result[`${USER_PREFIX}${pset.name}::${prop.name}`] = ifcxPropertyValue(prop.value, prop.type);
+        result[userPropertyKey(pset.name, prop.name)] = ifcxPropertyValue(prop.value, prop.type);
         const rounding = integerRounding(prop.value, prop.type, true);
         if (rounding) roundedIntegers.push({ entityId, psetName: pset.name, propertyName: prop.name, ...rounding });
       }

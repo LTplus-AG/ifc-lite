@@ -119,10 +119,14 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
       const displaced = mutation.displacedAttribute;
       if (displaced && 'index' in displaced) {
         view.setPositionalAttribute(mutation.entityId, displaced.index, displaced.value, true);
-      } else if (mutation.oldValue !== undefined && mutation.oldValue !== null) {
-        view.setAttribute(mutation.entityId, mutation.attributeName, String(mutation.oldValue), undefined, true);
-      } else {
+      } else if (
+        mutation.oldValue === undefined
+        || mutation.oldValue === null
+        || (mutation.oldFromFile && typeof mutation.oldValue === 'string' && mutation.oldValue.trim() === '$')
+      ) {
         view.removeAttributeMutation(mutation.entityId, mutation.attributeName);
+      } else {
+        view.setAttribute(mutation.entityId, mutation.attributeName, String(mutation.oldValue), undefined, true);
       }
     }
   } else if (mutation.type === 'UPDATE_POSITIONAL_ATTRIBUTE') {

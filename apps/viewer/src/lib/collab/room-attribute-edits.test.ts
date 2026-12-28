@@ -289,6 +289,74 @@ describe('attributes edited in a shared room (#14822)', () => {
     assert.deepEqual((await room.late()).wall().slice(0, 2), ['Newer edit', '']);
     assert.equal('Name' in attributes(room.doc), false);
   });
+
+  it('undoing an edit of a file attribute whose value is literal "$" restores "$" in the room doc instead of null (#14996 B2)', async () => {
+    const dollarStep = STEP.replace("'As drawn'", () => "'$'");
+    const store = await parse(dollarStep), doc: RoomDoc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
+    registerStoreSlot(store, SLOT);
+    await ownerShare(doc, blobs, [{
+      modelId: 'owner', name: 'walls.ifc', store, isIfcx: false, meshes: [], idOffset: 0,
+      schemaVersion: 'IFC4', fileName: 'walls.ifc', portableStepSource: new TextEncoder().encode(dollarStep),
+    }], new Map([['owner', SLOT]]));
+    let session!: CollabSession;
+    hook.__collabSessionCreated = (created) => {
+      session = created;
+      roomYjs.applyUpdate(created.doc as RoomDoc, roomYjs.encodeStateAsUpdate(doc));
+    };
+    await state().startCollab({ roomId: `attributes-${++rooms}`, role: 'editor' });
+    useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('owner'), ifcDataStore: store }), collabRoomModels: new Map([['owner', SLOT]]) });
+    modelEditTarget(state(), 'owner');
+    useViewerStore.setState({ editEnabled: true });
+    const wallId = entityForPath(store, path(WALL))!;
+    assert.ok(wallId);
+    assert.equal(store.getEntity(wallId)?.attributes[3], '$');
+
+    state().setAttribute('owner', wallId, 'Description', 'Text', '$');
+    const liveDoc = session.doc as RoomDoc;
+    assert.equal(attributes(liveDoc)['bsi::ifc::prop::Description'], 'Text');
+
+    state().undo('owner');
+    assert.deepEqual(attributes(liveDoc)['bsi::ifc::prop::Description'], { literal: '$' }, 'room undo restores literal "$", not null');
+    const rebuilt = await late({ doc: liveDoc, blobs });
+    assert.match(await exported(rebuilt.model), /'Wall','\$','Type A'/);
+  });
+
+  it('undo and redo after a local edit replaces a peer positional literal "$" keep { literal: "$" } in both session and room (#14996, #15337)', async () => {
+    const room = await join({ owner: true });
+    const wallId = room.id(WALL);
+    const view = state().getMutationView(room.modelId)!;
+
+    // Peer writes literal '$' under the canonical room key; owner receives it as positional { literal: '$' } on slot 3.
+    const peerDoc: RoomDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(room.doc));
+    collab.setAttribute(peerDoc, path(WALL), 'bsi::ifc::prop::Description', { literal: '$' });
+    roomYjs.applyUpdate(room.doc, roomYjs.encodeStateAsUpdate(peerDoc));
+    assert.deepEqual(view.getPositionalMutationsForEntity(wallId)?.get(3), { literal: '$' });
+
+    // Owner replaces the peer's literal '$' with 'Text'.
+    const edit = room.edit('Description', 'Text', '$');
+    assert.ok(edit);
+    assert.equal(edit.oldFromFile, undefined);
+    assert.deepEqual(edit.displacedAttribute, { index: 3, value: { literal: '$' } });
+    assert.equal(attributes(room.doc)['bsi::ifc::prop::Description'], 'Text');
+
+    // Undo restores positional { literal: '$' } locally and publishes { literal: '$' } (not null) to the room.
+    state().undo(room.modelId);
+    assert.deepEqual(view.getPositionalMutationsForEntity(wallId)?.get(3), { literal: '$' });
+    assert.deepEqual(attributes(room.doc)['bsi::ifc::prop::Description'], { literal: '$' });
+    assert.match(await exported((await room.late()).model), /'Wall','\$','Type A'/);
+
+    // Redo writes 'Text' back locally and to the room; a second undo restores { literal: '$' } again.
+    state().redo(room.modelId);
+    assert.deepEqual(view.getAttributeMutationsForEntity(wallId), [{ name: 'Description', value: 'Text' }]);
+    assert.equal(attributes(room.doc)['bsi::ifc::prop::Description'], 'Text');
+    assert.match(await exported((await room.late()).model), /'Wall','Text','Type A'/);
+
+    state().undo(room.modelId);
+    assert.deepEqual(view.getPositionalMutationsForEntity(wallId)?.get(3), { literal: '$' });
+    assert.deepEqual(attributes(room.doc)['bsi::ifc::prop::Description'], { literal: '$' });
+    assert.match(await exported((await room.late()).model), /'Wall','\$','Type A'/);
+  });
 });
 
 describe('an element of the file whose delete is undone in a shared room (#14773)', () => {

@@ -74,6 +74,26 @@ describe('withheld record cascade (#15065)', () => {
     expect(stats.warnings.filter((w) => w.includes('Entity #12 (IfcStyledItem) was withheld'))).toHaveLength(1);
   });
 
+  it('withholds a material definition whose only style is unreadable, and narrows a layer that also names a point', async () => {
+    const { store, view } = await openModel('IFC4', [
+      ...BASE_DATA,
+      "#50=IFCMATERIAL('Other',$,$);",
+      '#51=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#53),#50);',
+      '#52=IFCSTYLEDITEM($,(#13),.0.);', // .0. is not a STEP value, so the record does not scan
+      "#53=IFCSTYLEDREPRESENTATION(#2,'Style','Material',(#52));",
+      "#54=IFCPRESENTATIONLAYERASSIGNMENT('Mixed',$,(#52,#11),$);",
+    ]);
+    const { content, stats } = new StepExporter(store, view).export({ schema: 'IFC4' });
+    const text = new TextDecoder().decode(content);
+    expect(danglingRefs(text)).toEqual([]);
+    expect(text).toContain("#50=IFCMATERIAL('Other',$,$);");
+    expect(text).toContain("#54=IFCPRESENTATIONLAYERASSIGNMENT('Mixed',$,(#11),$);");
+    for (const [id, type] of [[51, 'IfcMaterialDefinitionRepresentation'], [52, 'IfcStyledItem'], [53, 'IfcStyledRepresentation']] as const) {
+      expect(text).not.toContain(`#${id}=`);
+      expect(stats.warnings.filter(w => w.includes(`Entity #${id} (${type}) was withheld`))).toHaveLength(1);
+    }
+  });
+
   it('reports one material downgrade warning for source and created users of a withheld relationship (#10911)', async () => {
     const { store, view } = await openModel('IFC4', [
       "#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,$,$);",

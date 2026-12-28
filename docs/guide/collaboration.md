@@ -105,6 +105,46 @@ and reconstructs the model:
     shared room as IFCX, with geometry streamed as content-addressed blobs. This
     works for both IFC5/IFCX rooms and legacy STEP (IFC2x3/IFC4) rooms.
 
+A recipient with the **Editor** role can add walls, slabs, columns and other
+elements with the modelling tools. They are written in the schema and the
+length unit of the shared file and stand in the frame of their storey, so the
+owner's IFC export has them like elements the owner added. Editors can place
+doors, windows and openings in walls whose placement and body the room
+contains. The opening follows the wall when it moves. Only the person who
+shared the file can place slab openings. Editors can assign materials and
+types to their new elements even after the room refreshes.
+
+If a colleague deletes the wall, replaces its placement or changes its body
+(even by editing the existing solid), the room keeps the opening and its door
+or window under their original paths. A notice names the hidden item. The IFC
+export omits it and lists it in the warnings. Undoing the wall change restores
+the same paths. A joiner can download a
+STEP file only if the room also has a portable source covering its edits.
+`IfcOwnerHistory` references to people, organisations and applications are
+stripped before records are written to the room (models with `IfcAnnotation`
+still upload the full portable STEP file to room storage).
+
+When a peer sends a property with an explicit unit, the owner’s IFC export
+keeps that unit. For example, a thickness of 250 mm stays 250 mm in a metre
+project. If the unit cannot be resolved, the viewer skips the property and
+reports it. Record numbers from the sender’s file cannot identify a unit
+in another model.
+
+An existing room is not backfilled when its owner reconnects: a room shared by
+an older version — or one whose shared file records were later damaged — tells
+joiners that the person who shared the model has to share it again in a **new
+room** before elements can be added. When the source file itself is the cause
+(an unreadable context or storey placement, a placement or context over 1,000
+records, or more than 5,000 shared file records in total), the tools say that
+the source file has to be corrected before sharing it again.
+
+A joiner’s STEP download starts from the shared file and can include a new
+wall when the room has all the records needed to reconstruct it. If the room
+changes a shared placement point, replaces a placement record or adds data
+that the download cannot reproduce, the viewer refuses the download.
+For example, a custom property set on a new wall can prevent a joiner from
+downloading the file. Ask the person who shared the file to export it.
+
 ## The room panel
 
 While you're in a room, the **Collaboration room** panel (a side panel in the

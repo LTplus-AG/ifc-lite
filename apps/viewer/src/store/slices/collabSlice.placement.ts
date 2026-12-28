@@ -7,6 +7,7 @@
 import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import { isStoreyLikeSpatialTypeName, RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { hostedRoomProducts } from '@/lib/collab/room-hosted';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
 import { hasOwnFile, placementIntoFile } from '@/lib/collab/placement-into-file';
 import { placementPoints, turnedWithModel, type Vec3 } from '@/lib/collab/placement-point';
@@ -120,6 +121,10 @@ export function reconcilePlacement(
   // Compare against the last accepted file yaw, including subthreshold edits.
   const pending = own ? null : placementChange(baseline, placement, last?.target ?? previous, last?.yaw);
   const saved = own ? null : savedCarry(doc, path, target, yawOf(placement) - yawOf(baseline));
+  // A cut's fill has a mesh of its own in the room. It stays in the wall on
+  // screen, so it takes the wall's displayed move, and that only once.
+  const hosted = hostedRoomProducts(store, path);
+  const shown = [entityId, ...hosted].map((id) => toGlobalIdFromModels(get().models, modelId, id));
   if (moving || pending || saved || fileMove?.some((value) => value !== 0)) {
     // If the native write was refused, retain its existing display-only move and notice.
     const state = get();
@@ -162,11 +167,11 @@ export function reconcilePlacement(
         if (!moving && !previous) appliedLoc.set(appliedKey, displayed);
       }
     }
-    const ids = Array.from(carried ?? [], (id) => toGlobalIdFromModels(state.models, modelId, id));
+    const ids = [...carried ?? []].filter((id) => !hosted.includes(id)).map((id) => toGlobalIdFromModels(state.models, modelId, id));
     if (moving && offset && offset.every((value, i) => value === move[i])) {
-      moveElementMeshes(state, modelId, [globalId, ...ids], move);
+      moveElementMeshes(state, modelId, [...shown, ...ids], move);
     } else {
-      if (moving) moveElementMeshes(state, modelId, [globalId], move);
+      if (moving) moveElementMeshes(state, modelId, shown, move);
       if (ids.length && offset?.some((value) => value !== 0)) moveElementMeshes(get(), modelId, ids, offset);
     }
     if (moving) appliedLoc.set(appliedKey, target);
@@ -177,7 +182,7 @@ export function reconcilePlacement(
     if (c) {
       const [x, y, z] = get().pendingMeshTranslations?.get(globalId) ?? [0, 0, 0]; // drawn before the turn
       const pivot = turnPoint(attempt, get(), modelId, store, entityId, globalId, placementApi.getPlacementPoint(doc, path), target) ?? [c.x + x, c.y + y, c.z + z];
-      get().setPendingMeshRotations(new Map([[globalId, { angle: yaw, pivot }]]));
+      get().setPendingMeshRotations(new Map(shown.map(id => [id, { angle: yaw, pivot }])));
       appliedYaw.set(appliedKey, targetYaw);
     }
   }

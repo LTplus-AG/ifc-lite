@@ -11,6 +11,7 @@
  * `docs/architecture/collaboration.md`.
  */
 
+import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
 import type { StateCreator } from 'zustand';
 // IMPORTANT: only *type* imports from '@ifc-lite/collab' at module scope so the
 // heavy collab runtime stays code-split out of the main bundle.
@@ -18,7 +19,6 @@ import type { LocalPlacement, ModelSlotRef, UserIdentity } from '@ifc-lite/colla
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ViewerState } from '../index.js';
 import { loadOrCreateIdentity } from '@/lib/collab/identity';
-import { pathForEntity } from '@/lib/collab/entity-paths';
 import {
   roomEditCounts,
   roomEntityTargetForPath,
@@ -29,7 +29,7 @@ import type { SentPart } from '@/lib/collab/sent-edits';
 import { roomSlotRef } from '@/lib/collab/model-slot-ref';
 import { beginCollabAttempt, liveCollabAttempt } from '@/lib/collab/session-attempt';
 import { resolve as translate } from '@/i18n/registry';
-import { dismiss, getToasts, toast } from '@/components/ui/toast-store';
+import { toast } from '@/components/ui/toast-store';
 import { toGlobalIdFromModels } from '../globalId.js';
 import type { CollabRole, CollabSessionRuntime, CollabSlice } from './collabSlice.types.js';
 import { readRoomEntityPlacement, reportUnpublishedRoomEdit, runMirrorEntityCreate } from './collabSlice.createMirror.js';
@@ -121,6 +121,9 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     }
 
     if (!current()) return;
+    // Record only visibility changes made by this observer. Undo must leave
+    // anything hidden by the person before the deletion hidden.
+    const hiddenByRoom = new Map<string, number>();
     const rejectRemoteWrite = (rejected: string) => {
       console.warn('[collab] rejected remote write:', rejected);
       set({ collabGeometryNotice: translate('notices.collab.editNotApplied', { reason: rejected }) });
@@ -137,10 +140,24 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     const detachRemoteApply = attachRemoteApply(apis.doc, session, (path) => roomEntityTargetForPath(get(), path), noteTheirs((modelId) => roomMutationViewFor(get(), modelId) ?? null, {
       isLocallyDeleted: (modelId, entityId) => roomMutationViewFor(get(), modelId)?.isDeleted(entityId) ?? false,
       onRejectedWrite: rejectRemoteWrite,
+      onPeerEdit: path => rt.invalidateHeldCreation(session, path),
+      onHostedWarnings: (previous, warnings) => {
+        const shown = get().collabGeometryNotice;
+        if (warnings.length) set({ collabGeometryNotice: warnings.join('\n') });
+        else if (shown && (previous.includes(shown) || shown === previous.join('\n'))) set({ collabGeometryNotice: null });
+      },
       onEntityCreate: ({ modelId, store }, entityPath, ifcClass, attributes, sourceExpressId) => {
         const view = roomMutationViewFor(get(), modelId);
         const write = view && rt.createRemoteOverlayEntity(store, view, entityPath, ifcClass, attributes, rejectRemoteWrite, sourceExpressId);
-        return write ? () => { write(); set((s) => ({ mutationVersion: s.mutationVersion + 1 })); } : null;
+        return write ? () => {
+          write();
+          const previous = hiddenByRoom.get(entityPath);
+          if (previous !== undefined && entityForPath(store, entityPath) !== null) {
+            get().showEntity(previous);
+            hiddenByRoom.delete(entityPath);
+          }
+          set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
+        } : null;
       },
       onProperty: (modelId, entityId, pset, prop, value, type, dataType, unit) => {
         const view = roomMutationViewFor(get(), modelId);
@@ -172,8 +189,12 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       onEntityDelete: (modelId, entityId) => {
         const store = roomStoreFor(get(), modelId);
         if (!store) return;
+        const path = pathForEntity(store, entityId);
+        // A held fill disappears from the projection but its original rows are still in the document.
+        if (path && session.doc.getMap('entities').has(path)) rt.holdHostedCreation(get(), session, modelId, entityId);
         if (!rt.deleteRemoteOverlayEntity(store, roomMutationViewFor(get(), modelId), entityId)) return;
         const globalId = toGlobalIdFromModels(get().models, modelId, entityId);
+        if (path && !get().hiddenEntities.has(globalId)) hiddenByRoom.set(path, globalId);
         get().hideEntities([globalId]);
         get().invalidateHistoryForEntity(modelId, entityId);
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
@@ -182,37 +203,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
 
     if (seed) rt.takeEarlierPlacements(get, apis, session.doc, onPlacement);
     const detachSpatial = rt.attachRoomSpatialContextMirror(api, session);
-    const roomAttribute = (path: string, name: string): unknown => {
-      const attrs = collabMod.getEntity(session.doc, path)?.get('attributes');
-      return typeof attrs === 'object' && attrs !== null && 'get' in attrs && typeof attrs.get === 'function'
-        ? attrs.get(name) : undefined;
-    };
-    const storeyNoticePrefix = `storey-move:${JSON.stringify(roomId)}:`;
-    const storeyNotices = rt.watchRoomStoreyNotices(session.doc, {
-      isStorey: (path) => {
-        const kind = roomAttribute(path, 'bsi::ifc::class');
-        return typeof kind === 'object' && kind !== null && 'code' in kind && kind.code === 'IfcBuildingStorey';
-      },
-      notify: (children, details) => {
-        if (!current() || get().collabSession !== session) return;
-        const name = children.length === 1 ? roomAttribute(children[0], 'bsi::ifc::prop::Name') : undefined;
-        const element = typeof name === 'string' && name.trim() ? name : translate('notices.edit.unnamedEntity');
-        const message = details?.more
-          ? (children.length === 0
-              ? translate('notices.collab.concurrentStoreyMovesTrimmed')
-              : children.length === 1
-                ? translate('notices.collab.concurrentStoreyMoveAndMore', { element })
-                : translate('notices.collab.concurrentStoreyMovesAndMore', { count: children.length }))
-          : (children.length === 1
-              ? translate('notices.collab.concurrentStoreyMove', { element })
-              : translate('notices.collab.concurrentStoreyMoves', { count: children.length }));
-        toast.info(message, undefined, 6000, storeyNoticePrefix + message);
-      },
-    });
-    attempt.onRetire(() => {
-      storeyNotices.detach();
-      for (const { id, key } of getToasts()) if (key?.startsWith(storeyNoticePrefix)) dismiss(id);
-    });
+    attempt.onRetire(rt.watchRoomStoreyToasts(session, collabMod, roomId, () => current() && get().collabSession === session));
     const stopWatch = watchUnsentEdits(api, () => toast.info(translate('notices.collab.editsNotShared')));
     attempt.onRetire(() => { detachRemoteApply(); detachSpatial(); stopWatch(); remoteSetDeleter.stop(); });
     rt.attachCollabAnnotations(attempt, session, apis, rt, get);
@@ -340,7 +331,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     return true;
   },
 
-  mirrorEntityCreate: (modelId, entityId, ifcType, guid, mesh, initialAttributes, sourceExpressId) => {
+  mirrorEntityCreate: (modelId, entityId, ifcType, guid, mesh, initialAttributes, sourceExpressId, host) => {
     const session = get().collabSession;
     const store = roomStoreFor(get(), modelId);
     const attempt = liveCollabAttempt();
@@ -354,7 +345,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     runMirrorEntityCreate({
       session, store, attempt, apis, getRuntime: () => collabSessionRuntime,
       setGeometryNotice: (msg) => set({ collabGeometryNotice: msg }),
-      entityId, ifcType, guid, mesh, point: collabSessionRuntime?.placementPoints(get(), modelId)(entityId) ?? null, initialAttributes, sourceExpressId,
+      entityId, ifcType, guid, mesh, point: collabSessionRuntime?.placementPoints(get(), modelId)(entityId) ?? null, initialAttributes, sourceExpressId, host,
     });
     if (pathForEntity(store, entityId)) took(get, modelId, store, entityId, { kind: 'record' });
   },

@@ -51,6 +51,7 @@ export function resolveHostAnchor(
     throw new Error(`resolveHostAnchor: host #${hostExpressId} has no IfcLocalPlacement to cut the opening in`);
   }
 
+  if (store.sharedFile && hostKind !== 'wall') throw new Error('In a shared file you can place openings only in walls.');
   let roofId: number | undefined;
   if (host.attributes[4] === PART_TYPE) {
     const owners = [...reader.ids('IFCRELAGGREGATES')].flatMap(id => {
@@ -61,7 +62,9 @@ export function resolveHostAnchor(
     if (owners.length !== 1) throw new Error('A roof plane opening requires one owning roof');
     roofId = owners[0];
   }
-  const storeyId = containingStorey(reader, roofId ?? hostExpressId);
+  // @raw-entity-enumeration-ok effective relations are read first; a joined room holds file containment only here, and authored hosts are registered in it
+  const storeyId = containingStorey(reader, roofId ?? hostExpressId)
+    ?? (store.sharedFile ? store.spatialHierarchy?.elementToStorey.get(roofId ?? hostExpressId) : null) ?? null;
   if (storeyId === null) {
     throw new Error(`resolveHostAnchor: host #${hostExpressId} is not contained in a spatial structure element (IfcRelContainedInSpatialStructure)`);
   }

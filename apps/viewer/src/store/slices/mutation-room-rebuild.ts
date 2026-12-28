@@ -8,12 +8,13 @@
  * The rebuilt model comes from the document, so the edit view of the old one has to go. The edits the document lacks are
  * applied again to the new view, each on the same element: found by its place in the room, and so are the records a
  * value refers to. A record the room never got is made again, under a new number. Their undo and redo steps come along;
- * those of edits the document holds go, as before.
+ * the author's own hosted creation steps refer to existing rows after a rebuild.
  */
 
 import type { MutablePropertyView, Mutation, IfcAttributeValue } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { StoreApi } from 'zustand';
+import { hostedHistory } from '@/lib/collab/room-hosted';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths.js';
 import { decodeRoomAttributeValue, encodeRoomAttributeValue, referencedExpressIds } from '@/lib/collab/entity-reference-wire.js';
 import { attributeNamesForStore, referenceAttributeSlotsForStore, roomAttributeEntityType } from '@/lib/collab/schema-attribute-names.js';
@@ -209,6 +210,9 @@ function restoreHistory(before: History, now: ViewerState, modelId: string, reco
  */
 export function rebuildKeepingEdits(api: StoreApi<ViewerState>, modelId: string, install: () => void): string[] {
   const get = api.getState, before = get(), old = before.getMutationView(modelId), from = before.models.get(modelId)?.ifcDataStore;
+  const session = before.collabSession;
+  const hosted = from?.sharedFile && session ? hostedHistory(from, session, before.undoStacks.get(modelId) ?? [], false) : [];
+  const removed = new Set(from?.sharedFile && session ? hostedHistory(from, session, before.redoStacks.get(modelId) ?? [], true) : []);
   const reverted = revertedMutationIds(api, modelId);
   const droppedBySet = old ? droppedByRemoteSetDelete(old, reverted) : [];
   const edits = old && from ? editsToCarry(old, from, reverted) : [];
@@ -217,7 +221,8 @@ export function rebuildKeepingEdits(api: StoreApi<ViewerState>, modelId: string,
   // Georeference edits stay with the model whatever its elements are numbered.
   before.clearMutationView(modelId, { keepGeoref: true });
   install();
-  const target = edits.length > 0 || undone.length > 0 ? modelEditTarget(get(), modelId) : null;
+  const target = edits.length > 0 || undone.length > 0 || hosted.length > 0 || removed.size > 0
+    ? modelEditTarget(get(), modelId) : null;
   const lost = (kept: ReadonlyMap<string, Mutation>): string[] => {
     if (!old || !from) return [];
     const byKey = new Map<string, string>();
@@ -236,6 +241,8 @@ export function rebuildKeepingEdits(api: StoreApi<ViewerState>, modelId: string,
   for (const [id, record] of applyEdits(target.view, edits.filter(({ mutation }) => mutation.type !== 'CREATE_ENTITY'), ids)) records.set(id, record);
   const redo = carryUndone(api, modelId, target.view, undone, ids, ({ id }) => !wasSent(old, id), before.mutationBatchTags);
   for (const id of records.keys()) if (!unsentIds.has(id)) records.delete(id);
+  for (const step of hosted) if (ids.idOf(step.entityId) === step.entityId) records.set(step.id, step);
+  for (const step of offered(before.redoStacks.get(modelId) ?? [], m => removed.has(m), before.mutationBatchTags)) redo.set(step.id, step);
   for (const { type, entityId } of records.values()) if (type === 'UPDATE_ENTITY_TYPE') syncTypeOverride(get, modelId, entityId);
   if (records.size > 0 || redo.size > 0) api.setState((now) => restoreHistory(before, now, modelId, records, redo));
   return lost(records);

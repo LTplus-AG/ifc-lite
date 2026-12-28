@@ -520,7 +520,9 @@ it('keeps a named reference list when a later joiner saves (#15337)', async () =
   const room = await join({ owner: true });
   const project = '0proj00000000000000000';
   assert.ok(room.edit('RepresentationContexts', '(#7,#70)', undefined, project));
-  assert.deepEqual(attributes(room.doc, project)['bsi::ifc::prop::RepresentationContexts'], ['#7', '#70']);
+  // The room holds the contexts of the file (#14903), so the list names them by their room path.
+  assert.deepEqual(attributes(room.doc, project)['bsi::ifc::prop::RepresentationContexts'],
+    ['ifc-lite-ref-7', 'ifc-lite-ref-70'].map((record) => ({ 'ifc-lite::entityPath': path(record) })));
   const { model } = await room.late();
   const step = await exported(model);
   assert.match(step, /#1=IFCPROJECT\([^;]*,\(#7,#70\),#9\);/);

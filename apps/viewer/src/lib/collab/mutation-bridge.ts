@@ -9,20 +9,20 @@
  * the lazy-loaded collab runtime. Paths match seedFromStep (#4444).
  */
 
-import { CARRY_KEY } from './placement-carry';
 export { propertyValueTypeFor } from './property-type';
+export { attachRemoteApply } from './remote-apply';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { PropertyValueType } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { CollabSession, CreateEntityOptions, LocalPlacement, QuantityDeclaration } from '@ifc-lite/collab';
 import { noteDeletedRoomEntity } from './deleted-room-entities';
-import { entityForPath, pathForEntity } from './entity-paths';
+import { pathForEntity } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
 import { listAttributeSlotsForStore, roomAttributeEntityType, roomSlotAttributeValue } from './schema-attribute-names';
 import { decodeRoomSlotValue } from './entity-reference-wire';
 import { refusedReferenceListText, rememberRoomList, roomAttributeEdit } from './attribute-edit-wire';
-import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
+import type { TombstoneGuardHandlers } from './remote-write-guard';
 import type { ReplacedSetValues } from './remote-set-delete';
 import {
   isSameIfcClassAttribute,
@@ -38,8 +38,6 @@ export {
   isUnchangedRemoteStructuredAttribute,
   type RemoteAttributePrevious,
 };
-import { attachQuantityTypesObserver, dispatchNewEntitySets, dispatchSetEvent, hasEntitySets } from './remote-apply-sets';
-import { replayEarlier, wholeSetEvents, type RoomChangeEvent } from './remote-set-events';
 
 /** The slice of the collab runtime this bridge needs (injected, never eager-imported). */
 export interface CollabDocApi {
@@ -234,6 +232,8 @@ export function applyRemoteAttribute(
  * `entityId` is an expressId in that model's id space.
  */
 export interface RemoteApplyHandlers extends TombstoneGuardHandlers {
+  onPeerEdit?(path: string): void;
+  onHostedWarnings?(previous: string[], warnings: string[]): void;
   /** Read the same overlay that receives the inbound writes. */
   viewForModel?(modelId: string): MutablePropertyView | null;
   /** Apply a remote property write to the local view (no undo tracking). */
@@ -281,118 +281,3 @@ export interface RoomEntityTarget {
  * event.
  */
 export type RoomEntityResolver = (entityPath: string) => RoomEntityTarget | null;
-
-/**
- * Observe remote (non-local) Y.Doc edits and dispatch property/attribute
- * changes to `handlers`. Returns a teardown. Yjs deep-observe `path` is keyed
- * from the `entities` map root: `[entityPath, 'attributes']` for attributes and
- * `[entityPath, 'psets', psetName]` for property sets. `earlier`: what came before, applied first (#15607).
- */
-export function attachRemoteApply(
-  api: CollabDocApi,
-  session: Pick<CollabSession, 'doc'>,
-  resolve: RoomEntityResolver,
-  unguardedHandlers: RemoteApplyHandlers,
-  earlier: readonly RoomChangeEvent[] = [],
-): () => void {
-  const handlers = guardTombstonedWrites(unguardedHandlers); // #5187: refuse writes to local tombstones
-  const entities = session.doc.getMap('entities');
-  let dispatchedQuantitiesInTxn: Set<string> | null = null;
-  let lastTxn: unknown = null;
-  const noteDispatched = (txn: unknown, entityPath: string, qset: string, qty: string) => {
-    if (txn !== lastTxn) { lastTxn = txn; dispatchedQuantitiesInTxn = new Set(); }
-    dispatchedQuantitiesInTxn!.add(JSON.stringify([entityPath, qset, qty]));
-  };
-
-  const apply = (events: readonly RoomChangeEvent[], txn: { readonly local: boolean }): void => {
-    for (const ev of events.length > 1 ? [...events.filter((e) => e.path.length === 0), ...events.filter((e) => e.path.length > 0)] : events) {
-      const path = ev.path;
-      // Handle top-level entity adds (two-pass so sibling refs resolve) and deletes on the `entities` root.
-      if (path.length === 0) {
-        const fill: Array<[RoomEntityTarget, string, (() => void)?]> = [];
-        for (const [entityPath, change] of ev.changes.keys) {
-          const hit = resolve(entityPath);
-          if (!hit) continue;
-          // An offline merge and undo can replace a space in one update. Yjs
-          // reports only the root key. Keep the live identity and read its sets
-          // after all sibling paths have been registered, just as for an add.
-          if (change.action === 'update') {
-            fill.push([hit, entityPath]);
-            continue;
-          }
-          if (change.action === 'add' && handlers.onEntityCreate) {
-            attemptNewElement(handlers, entityPath, () => {
-              const definition = remoteEntityDefinition(entities.get(entityPath));
-              const write = definition && handlers.onEntityCreate?.(hit, entityPath, definition.ifcClass,
-                definition.attributes, definition.sourceExpressId);
-              if (write) fill.push([hit, entityPath, write]);
-            });
-            continue;
-          }
-          if (change.action !== 'delete' || !handlers.onEntityDelete) continue;
-          const id = entityForPath(hit.store, entityPath);
-          if (id !== null) handlers.onEntityDelete(hit.modelId, id);
-        }
-        for (const [hit, entityPath, write] of fill) {
-          attemptNewElement(handlers, entityPath, () => {
-            write?.();
-            const entity = entities.get(entityPath);
-            if (!hasEntitySets(entity)) return;
-            if (!write && remoteEntityDefinition(entity)?.ifcClass.toUpperCase() !== 'IFCSPACE') return;
-            const id = entityForPath(hit.store, entityPath);
-            if (id === null) return;
-            const view = write ? null : unguardedHandlers.viewForModel?.(hit.modelId);
-            if (!write && !view) return; // No live overlay to compare against yet.
-            dispatchNewEntitySets(api, session.doc, handlers, entity, hit.modelId, id, entityPath,
-              (ep, qset, qty) => noteDispatched(txn, ep, qset, qty), view ? { store: hit.store, view } : undefined);
-          });
-        }
-        continue;
-      }
-      const entityPath = typeof path[0] === 'string' ? path[0] : undefined;
-      if (!entityPath) continue;
-      const hit = resolve(entityPath);
-      if (!hit) continue;
-      const { modelId, store } = hit;
-      const entityId = entityForPath(store, entityPath);
-      if (entityId === null) continue;
-      const target = ev.target as { get(key: string): unknown };
-
-      // The owner's accepted carry can arrive after the transform itself.
-      if (path[1] === 'meta' && ev.changes.keys.has(CARRY_KEY)) {
-        const placement = api.getEntityPlacement?.(session.doc, entityPath);
-        if (placement) handlers.onPlacement?.(modelId, entityId, placement);
-      } else if (path[1] === 'attributes' && path.length === 2) {
-        for (const [attrName, change] of ev.changes.keys) {
-          if (change.action === 'delete') continue;
-          if (attrName === api.XFORMOP_KEY) {
-            const placement = api.placementFromXformOp(target.get(attrName));
-            if (placement && handlers.onPlacement) handlers.onPlacement(modelId, entityId, placement);
-            continue;
-          }
-          // Preserve structured IFC values; the mutation view validates them against the schema.
-          if (change.action === 'update') {
-            handlers.onAttribute(modelId, entityId, attrName, target.get(attrName), { value: change.oldValue });
-          } else {
-            handlers.onAttribute(modelId, entityId, attrName, target.get(attrName));
-          }
-        }
-      } else if (path[1] === 'psets' || path[1] === 'quantities') {
-        dispatchSetEvent(api, session.doc, store, handlers, path, target, ev.changes, modelId, entityId, entityPath,
-          (ep, qset, qty) => noteDispatched(txn, ep, qset, qty));
-      }
-    }
-  };
-
-  const observer = (changes: readonly RoomChangeEvent[], txn: { readonly local: boolean }): void => {
-    if (!txn.local) apply(wholeSetEvents(changes), txn); // ignore our own writes (seed + outbound mirror)
-  };
-  replayEarlier(earlier, apply, (reason) => handlers.onRejectedWrite(reason)); // These say already which sets went as a whole.
-  entities.observeDeep(observer);
-  const detachQuantityTypes = attachQuantityTypesObserver(api, session.doc, resolve, handlers,
-    (txn, key) => txn === lastTxn && Boolean(dispatchedQuantitiesInTxn?.has(key)));
-  return () => {
-    entities.unobserveDeep(observer);
-    detachQuantityTypes();
-  };
-}

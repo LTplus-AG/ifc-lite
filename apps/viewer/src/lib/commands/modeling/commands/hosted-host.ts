@@ -108,6 +108,23 @@ function readTarget(s: ViewerState, modelId: string): ModelEditTarget | null {
   return cache.cold;
 }
 
+// A reconstructed room indexes containment in the hierarchy. The STEP byte
+// index used by the snap source is empty, so read the same host frames and
+// body spans the placement tool uses for fit checks.
+function sharedWallAxes(s: ViewerState, modelId: string, store: IfcDataStore, view: ModelEditTarget['view'], storeyId: number): WallAxis[] {
+  const reader = new AnchorEntityReader(store, view);
+  const axes: WallAxis[] = [];
+  for (const type of ['IFCWALL', 'IFCWALLSTANDARDCASE', 'IFCWALLELEMENTEDCASE']) {
+    for (const id of reader.ids(type)) {
+      // @raw-entity-enumeration-ok ids come from the effective reader; a joined room holds containment only here, and authored walls are registered in it
+      if (store.spatialHierarchy?.elementToStorey.get(id) !== storeyId) continue;
+      const host = readHost(s, modelId, id);
+      if (host) axes.push({ expressId: id, a: fromHostLocal(host, [host.x[0], 0]), b: fromHostLocal(host, [host.x[1], 0]) });
+    }
+  }
+  return axes;
+}
+
 function storeyAxes(s: ViewerState, modelId: string, storeyId: number): readonly WallAxis[] {
   const store = s.models.get(modelId)?.ifcDataStore;
   const view = readTarget(s, modelId)?.view;
@@ -115,7 +132,9 @@ function storeyAxes(s: ViewerState, modelId: string, storeyId: number): readonly
   const cache = cacheFor(store);
   const key = `${storeyId}:${s.mutationVersion}`;
   if (cache.axes?.key === key) return cache.axes.axes;
-  const axes = storeyWallAxes(store, view, storeyId);
+  const axes = store.sharedFile
+    ? sharedWallAxes(s, modelId, store, view, storeyId)
+    : storeyWallAxes(store, view, storeyId);
   cache.axes = { key, axes };
   return axes;
 }

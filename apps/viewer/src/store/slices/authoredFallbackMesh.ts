@@ -60,7 +60,7 @@ export async function remeshAuthoredElement(get: Get, modelId: string, entityId:
   const mesh = buildElementMesh({
     type: remembered.element.kind,
     globalId: toGlobalIdFromModels(state.models, modelId, entityId),
-    storeyElevation: dataStore.spatialHierarchy?.storeyElevations?.get(remembered.storeyExpressId) ?? 0,
+    storeyElevation: frame.elevation ?? (dataStore.spatialHierarchy?.storeyElevations?.get(remembered.storeyExpressId) ?? 0),
     payload: authoredElementMeshPayload(
       remembered.element,
       frame,

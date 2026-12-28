@@ -9,19 +9,18 @@
  * incremental quantity changes, and `quantityTypes` declarations.
  */
 
-import type { CollabSession, QuantityDeclaration } from '@ifc-lite/collab';
-import { validatePropertyDataType } from '@ifc-lite/export';
+import type { CollabSession, PropertyValue, QuantityDeclaration } from '@ifc-lite/collab';
 import { guessQuantityType } from '@ifc-lite/ifcx';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { QUANTITY_TYPES_MAP } from './deleted-room-entities.js';
 import { entityForPath } from './entity-paths.js';
-import { propertyValueTypeFor } from './property-type.js';
 import { liveRoomMembers } from './quantity-set-send.js';
+import { applyChangedProperty, type RemotePropertyValue } from './remote-create-data.js';
 import { declaredAs, namedUnitsOf, scaleOfNamedUnit } from './quantity-declaration.js';
 import { roomMutationViewFor, roomStoreFor, type RoomModelTargetState } from './room-model-target.js';
 import { replacedPsetValues, replacedQsetValues } from './remote-set-delete.js';
-import type { CollabDocApi, RemoteApplyHandlers, RoomEntityResolver, ScalarValue } from './mutation-bridge.js';
+import type { CollabDocApi, RemoteApplyHandlers, RoomEntityResolver, RoomEntityTarget } from './mutation-bridge.js';
 
 interface IterableMap {
   size?: number;
@@ -38,35 +37,6 @@ export function hasEntitySets(entity: unknown): boolean {
     (map?.get?.(bucket) as IterableMap | undefined)?.forEach?.((set) => { filled ||= ((set as IterableMap | undefined)?.size ?? 0) > 0; });
   }
   return filled;
-}
-
-/** Validate and forward one remote property entry. */
-export function dispatchRemoteProperty(
-  handlers: RemoteApplyHandlers,
-  modelId: string,
-  entityId: number,
-  pset: string,
-  prop: string,
-  value: ScalarValue,
-  dataType: string,
-  beforeApply?: () => void,
-  unit?: string,
-): void {
-  let declaration: ReturnType<typeof validatePropertyDataType>;
-  try {
-    declaration = validatePropertyDataType(value, dataType);
-  } catch {
-    console.warn('Rejected remote property with an invalid IFC declaration');
-    return;
-  }
-  beforeApply?.();
-  const valueType = dataType === 'IfcLogical' ? declaration.valueType : propertyValueTypeFor(dataType);
-  const normalizedUnit = typeof unit === 'string' && unit.length > 0 ? unit : undefined;
-  if (normalizedUnit !== undefined) {
-    handlers.onProperty(modelId, entityId, pset, prop, value, valueType, declaration.dataType, normalizedUnit);
-  } else {
-    handlers.onProperty(modelId, entityId, pset, prop, value, valueType, declaration.dataType);
-  }
 }
 
 /** Forward one remote quantity entry along with its current room declaration. */
@@ -93,11 +63,10 @@ export function dispatchRemoteQuantity(
 }
 
 /**
- * Apply initial sets on a new entity, or only changed members on a restored space.
- * In Yjs, sub-maps populated inside the same transaction as `entities.set(path, entity)`
- * emit only the root `path.length === 0` add event, never child map events.
+ * Apply the quantities an entity has in the room. In Yjs, sub-maps populated inside the same transaction as
+ * `entities.set(path, entity)` emit only the root `path.length === 0` add event, never child map events.
  */
-export function dispatchNewEntitySets(
+export function dispatchQuantitySets(
   api: CollabDocApi,
   doc: CollabSession['doc'],
   handlers: RemoteApplyHandlers,
@@ -105,26 +74,41 @@ export function dispatchNewEntitySets(
   modelId: string,
   entityId: number,
   entityPath: string,
-  noteQuantity?: (entityPath: string, qset: string, qty: string) => void,
-  restored?: { store: IfcDataStore; view: MutablePropertyView },
+  noteQuantity: (entityPath: string, qset: string, qty: string) => void,
+  previous?: ReturnType<typeof liveRoomMembers>,
 ): void {
-  const previous = restored && liveRoomMembers(restored.store, restored.view, entityId);
-  const map = entity as IterableMap | undefined;
-  const psets = map?.get?.('psets') as IterableMap | undefined;
-  psets?.forEach?.((setVal, psetName) => {
-    (setVal as IterableMap | undefined)?.forEach?.((v, prop) => {
-      const pv = v as { type?: string; value?: ScalarValue; unit?: string } | undefined;
-      if (!pv || previous?.sameProperty(psetName, prop, pv)) return;
-      dispatchRemoteProperty(handlers, modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel', undefined, pv.unit);
-    });
-  });
-  const quantities = map?.get?.('quantities') as IterableMap | undefined;
+  const quantities = (entity as IterableMap | undefined)?.get?.('quantities') as IterableMap | undefined;
   quantities?.forEach?.((setVal, qsetName) => {
     (setVal as IterableMap | undefined)?.forEach?.((v, qtyName) => {
-      noteQuantity?.(entityPath, qsetName, qtyName);
+      noteQuantity(entityPath, qsetName, qtyName);
       dispatchRemoteQuantity(api, doc, handlers, modelId, entityId, entityPath, qsetName, qtyName, v, previous);
     });
   });
+}
+
+/** Apply only the changed set members of a space that was replaced in one update. */
+export function dispatchNewEntitySets(
+  api: CollabDocApi,
+  doc: CollabSession['doc'],
+  handlers: RemoteApplyHandlers,
+  entity: unknown,
+  hit: RoomEntityTarget,
+  entityId: number,
+  entityPath: string,
+  rejectedUnits: string[],
+  noteQuantity: (entityPath: string, qset: string, qty: string) => void,
+  view: MutablePropertyView,
+): void {
+  const previous = liveRoomMembers(hit.store, view, entityId);
+  const psets = (entity as IterableMap | undefined)?.get?.('psets') as IterableMap | undefined;
+  psets?.forEach?.((setVal, psetName) => {
+    (setVal as IterableMap | undefined)?.forEach?.((v, prop) => {
+      const pv = v as RemotePropertyValue | undefined;
+      if (!pv || previous.sameProperty(psetName, prop, pv as Partial<PropertyValue>)) return;
+      applyChangedProperty(handlers, hit, entityId, psetName, prop, pv, rejectedUnits);
+    });
+  });
+  dispatchQuantitySets(api, doc, handlers, entity, hit.modelId, entityId, entityPath, noteQuantity, previous);
 }
 
 type ValidatedRemoteQuantity =
@@ -227,22 +211,23 @@ interface KeyChanges {
 export function dispatchSetEvent(
   api: CollabDocApi,
   doc: CollabSession['doc'],
-  store: IfcDataStore,
+  hit: RoomEntityTarget,
   handlers: RemoteApplyHandlers,
   path: readonly (string | number)[],
   target: IterableMap,
   changes: KeyChanges,
-  modelId: string,
   entityId: number,
   entityPath: string,
+  rejectedUnits: string[],
   noteQuantity: (entityPath: string, qset: string, qty: string) => void,
 ): void {
+  const { modelId, store } = hit;
   if (path[1] === 'psets' && path.length === 3 && typeof path[2] === 'string') {
     const psetName = path[2];
     for (const [prop, change] of changes.keys) {
       if (change.action === 'delete') { handlers.onPropertyDelete(modelId, entityId, psetName, prop); continue; }
-      const pv = target.get(prop) as { type?: string; value?: ScalarValue; unit?: string } | undefined;
-      if (pv) dispatchRemoteProperty(handlers, modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel', undefined, pv.unit);
+      const pv = target.get(prop) as RemotePropertyValue | undefined;
+      if (pv) applyChangedProperty(handlers, hit, entityId, psetName, prop, pv, rejectedUnits);
     }
   } else if (path[1] === 'psets' && path.length === 2) {
     for (const [psetName, change] of changes.keys) {
@@ -255,8 +240,8 @@ export function dispatchSetEvent(
         ? () => { if (!cleared) { cleared = true; handlers.onPsetDelete?.(modelId, entityId, psetName, replacedPsetValues(added)); } }
         : undefined;
       added?.forEach?.((v, prop) => {
-        const pv = v as { type?: string; value?: ScalarValue; unit?: string } | undefined;
-        if (pv) dispatchRemoteProperty(handlers, modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel', clearOnce, pv.unit);
+        const pv = v as RemotePropertyValue | undefined;
+        if (pv) applyChangedProperty(handlers, hit, entityId, psetName, prop, pv, rejectedUnits, clearOnce);
       });
     }
   } else if (path[1] === 'quantities' && path.length === 3 && typeof path[2] === 'string') {

@@ -179,7 +179,15 @@ export function noteTheirs(viewOf: (modelId: string) => MutablePropertyView | nu
     onQuantity: onQuantity && ((modelId, ...rest) => follow(modelId, () => onQuantity(modelId, ...rest))),
     onQuantityDelete: onQuantityDelete && ((modelId, ...rest) => follow(modelId, () => onQuantityDelete(modelId, ...rest))),
     onQsetDelete: onQsetDelete && ((modelId, ...rest) => follow(modelId, () => onQsetDelete(modelId, ...rest))),
-    onEntityDelete: onEntityDelete && ((modelId, ...rest) => follow(modelId, () => onEntityDelete(modelId, ...rest))),
+    onEntityDelete: onEntityDelete && ((modelId, id) => {
+      const view = viewOf(modelId);
+      if (!view?.hasNewEntity(id)) return follow(modelId, () => onEntityDelete(modelId, id));
+      // Removing an overlay creation purges its previous journal entries before
+      // appending the deletion. The old length can now be past the new end.
+      onEntityDelete(modelId, id);
+      const last = view.getMutations(Math.max(0, view.getMutationCount() - 1))[0];
+      if (last?.type === 'DELETE_ENTITY' && last.entityId === id) noteOrigin(view, [last.id], 'theirs');
+    }),
     onEntityCreate: onEntityCreate && ((target, ...rest) => {
       const write = follow(target.modelId, () => onEntityCreate(target, ...rest));
       return write && (() => follow(target.modelId, write));

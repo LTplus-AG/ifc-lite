@@ -6,7 +6,9 @@
  * The units one `IfcProject` declares, as its file means them: a later project
  * that declares no length unit has the units of the first project for every kind
  * it leaves out (#14634), the rule of `ProjectUnits.withFileUnits`. One with a
- * length unit, also one that cannot be read, stands for itself.
+ * length unit, also one that cannot be read, stands for itself. The first project
+ * is that of the file as loaded: once the session has deleted it, what a later one
+ * leaves out is not known, and never the metres of a project that moved up.
  */
 
 import {
@@ -31,18 +33,21 @@ const UNIT_TYPE_SETS: Readonly<Record<DimensionUnitType, ReadonlySet<string>>> =
 export class ProjectUnitReader {
   private readonly sourceUnits = new Map<number | undefined, ProjectUnits | null>();
   private readonly liveUnits = new Map<string, ProjectUnits | null>();
+  private readonly fileProject: number | undefined;
 
   /** `projects` are the live `IfcProject` ids in file order, or `null` when there are too many to look at. */
   constructor(
     private readonly store: IfcDataStore,
     private readonly view: MutablePropertyView | null | undefined,
-    private readonly projects: readonly number[] | null,
-  ) {}
+    projects: readonly number[] | null,
+  ) {
+    // @raw-entity-enumeration-ok the numbers of the file were written beside its own first project, also when that is deleted now
+    this.fileProject = store.entityIndex?.byType.get('IFCPROJECT')?.[0] ?? projects?.[0];
+  }
 
   /** The first project of the file, when `projectId` is a later one. */
   private firstProjectBefore(projectId: number | undefined): number | undefined {
-    const first = this.projects?.[0];
-    return projectId === undefined || projectId === first ? undefined : first;
+    return projectId === undefined || projectId === this.fileProject ? undefined : this.fileProject;
   }
 
   /** The units of a project in the file as it was loaded. */

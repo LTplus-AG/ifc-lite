@@ -25,6 +25,7 @@ import { zoneQuantitySources } from '@/lib/assistant/adapters/zone-volume-bases'
 import { buildElementsDataset } from '@/lib/charts/datasets/elements';
 import { resolveElementTagLabel } from '@/lib/drawing/element-tags';
 import { createProjectUnitListDataProvider, namedListSetReads } from '@/lib/lists/project-unit-quantities';
+import { entityUnitContexts } from '@/lib/units/entity-project-units';
 import { useViewerStore } from '@/store';
 import { entityRefToString } from '@/store/types';
 import { seedModel } from '@/test/properties-panel-harness.js';
@@ -246,5 +247,39 @@ describe('the other readers of one element (#14634)', () => {
       near(wall?.[column(fields[1])], 0.3, 'length');
     }
     assert.deepEqual(walls.map((wall) => wall?.[column(fields[2])]), ['0.3 m', '300 mm']);
+  });
+});
+
+describe('a later project once the session has deleted the first one, in millimetres (#14634)', () => {
+  const THIRD = 200;
+  /** The project of the file that is in millimetres is deleted. */
+  const withoutFirst = (store: IfcDataStore) => {
+    const view = new MutablePropertyView(store.properties, 'm');
+    view.setQuantityExtractor((id) => extractQuantitiesOnDemand(store, id));
+    view.deleteEntity(1);
+    return view;
+  };
+  const metres = { symbol: 'm', siScale: 1 };
+
+  it('has no known units when it declares no length unit, rather than metres', async () => {
+    for (const units of ['undeclared', 'angle only'] as const) {
+      const store = await parse(project(0, 'millimetre', 'millimetre'), project(SECOND, units, 'millimetre'));
+      const view = withoutFirst(store), contexts = entityUnitContexts(store, view);
+      for (const context of [contexts.of(SECOND + WALL), contexts.file]) assert.deepEqual([context.status, context.value], ['unavailable', null], units);
+      seedModel('m', 0, store, SECOND + WALL);
+      useViewerStore.setState({ mutationViews: new Map([['m', view]]) });
+      const source = zoneQuantitySources(useViewerStore.getState())({ modelId: 'm', expressId: SECOND + WALL });
+      assert.deepEqual([source.unitStatus, source.scale], ['unavailable', null], units);
+    }
+  });
+
+  it('keeps the units it declares, which then answer for the file, and lends them to no other project', async () => {
+    const store = await parse(
+      project(0, 'millimetre', 'millimetre'), project(SECOND, 'metre', 'metre'), project(THIRD, 'undeclared', 'millimetre'));
+    const before = entityUnitContexts(store, undefined);
+    assert.equal(before.of(THIRD + WALL).value?.resolvedForUnitType('LENGTHUNIT')?.symbol, 'mm');
+    const after = entityUnitContexts(store, withoutFirst(store));
+    for (const context of [after.of(SECOND + WALL), after.file]) assert.deepEqual(context.value?.resolvedForUnitType('LENGTHUNIT'), metres);
+    assert.equal(after.of(THIRD + WALL).status, 'unavailable');
   });
 });

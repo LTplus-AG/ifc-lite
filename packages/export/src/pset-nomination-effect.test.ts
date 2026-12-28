@@ -299,64 +299,31 @@ describe('a set edit that changes the file still counts', () => {
     expect(result.stats.modifiedEntityCount).toBe(1);
   });
 
-  it('an UNDONE quantity-set creation onto a name the source ALREADY uses keeps the source quantities, and counts', async () => {
-    // The edge the non-colliding undo above does not reach, and the one that
-    // disproves "a matched qset name is always regenerated".
-    //
+  it('an UNDONE quantity-set creation onto a name the source ALREADY uses leaves the source quantities alone, and claims nothing', async () => {
     // `setQuantity` then `removeQuantityMutation` is verbatim what
-    // `mutationSlice`'s undo runs on Ctrl+Z of a quantity creation. The
-    // append-only history still names `Qto_WallBaseQuantities` afterwards, so
-    // the skip loop matches it against the SOURCE set and withholds #60, #61
-    // and #62.
-    //
-    // This test used to pin the DROP that produced: `getQuantitiesForEntity`
-    // answered from the empty overlay alone, since no `quantityExtractor` was
-    // wired here and quantities — unlike `getForEntity`'s pset walk — had no
-    // other base to fall back on, so the generator wrote no replacement and the
-    // wall's quantities were simply gone. It was pinned "so the fix has a
-    // failing assertion to flip", and #2487 is that fix: the exporter now
-    // supplies the base itself from the store the view overlays, so the set
-    // resolves and IS regenerated.
+    // `mutationSlice`'s undo runs on Ctrl+Z of a quantity creation. The journal
+    // keeps the row, marked as undone. The export first dropped the source set
+    // for it (#2487), then wrote it again as new records. Now the set stays as
+    // the file has it (#15105), so there is no modification to count.
     const store = await parseBaseWithQto();
     const view = new MutablePropertyView(null, 'test-model');
     view.setOnDemandExtractor((id: number) => extractPropertiesOnDemand(store, id));
+    const save = () => {
+      const result = new StepExporter(store, view).export({ schema: 'IFC4' });
+      return { stats: result.stats, text: new TextDecoder().decode(result.content) };
+    };
+    const untouched = dataEntityLines(save().text);
+    expect(untouched.filter((line) => /^#6[012]=/.test(line))).toHaveLength(3);
+
     view.setQuantity(WALL_ID, 'Qto_WallBaseQuantities', 'GrossArea', 12.0, QuantityType.Area);
+    expect(save().text).toContain('GrossArea');
     view.removeQuantityMutation(WALL_ID, 'Qto_WallBaseQuantities', 'GrossArea');
 
-    const result = new StepExporter(store, view).export({ schema: 'IFC4' });
-    const text = new TextDecoder().decode(result.content);
-
-    // The FILE first, as everywhere in this file. The wall still has its
-    // quantity set, with the value the source declared and a relationship
-    // attaching it — nothing the user undid took the source data with it.
-    expect(text).toContain('IFCELEMENTQUANTITY');
-    expect(text).toContain("IFCQUANTITYVOLUME('NetVolume',$,$,1.5,$)");
-    expect(text).toMatch(/IFCRELDEFINESBYPROPERTIES\('[^']*',\$,\$,\$,\(#8\),#\d+\)/);
-    // The undone quantity itself is not in the file: the overlay is empty
-    // again, so the regenerated set holds the base's quantities and only those.
-    expect(text).not.toContain('GrossArea');
-
-    // It is genuinely REGENERATED rather than left standing: the source lines
-    // are withheld and replaced, which is what the withhold gate is for and
-    // what keeps the file from carrying two contradictory copies of one set.
-    expect(text).not.toContain('#60=IFCELEMENTQUANTITY');
-    // The replacement keeps the withheld records' GlobalIds (#12656), not their lines.
-    expect(text).not.toContain('#62=IFCRELDEFINESBYPROPERTIES');
-    expect(dataEntityLines(text).filter((l) => l.includes('IFCELEMENTQUANTITY'))).toHaveLength(1);
-    // ...so the file is NOT the untouched one, which is what the count below
-    // has to agree with. (Before #2487 this compared equal to
-    // `untouchedDataLines()` — the export of a file WITH the set produced
-    // exactly the file WITHOUT it.)
-    expect(dataEntityLines(text)).not.toEqual(await untouchedDataLines());
-
-    // ...and BECAUSE the file changed, this is a modification. Settling the qset
-    // kind from effect without recording the withheld half reports 0 here: a
-    // rewritten set under a header that claims nothing, which is the exact
-    // silent misreport this ledger exists to remove.
-    expect(result.stats.modifiedEntityCount).toBe(1);
-    expect(headerClaimedModifications(text)).toBe(
-      result.stats.newEntityCount + result.stats.modifiedEntityCount,
-    );
+    const { stats, text } = save();
+    expect(dataEntityLines(text)).toEqual(untouched);
+    expect(stats.modifiedEntityCount).toBe(0);
+    expect(stats.newEntityCount).toBe(0);
+    expect(headerClaimedModifications(text)).toBeNull();
   });
 });
 

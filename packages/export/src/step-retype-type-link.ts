@@ -7,8 +7,10 @@ import { skipStepTrivia } from './step-slot-grammar.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { retypeStepLine } from './retype.js';
+import { warningDetail, type WarningDetailSink } from './export-warning-details.js';
+import { warnAboutRecords, type WarningSink } from './record-warnings.js';
 
-export type RetypedAssignmentFilter = (line: string, id: number, warnings: string[]) => string | null;
+export type RetypedAssignmentFilter = (line: string, id: number, sink: WarningSink & WarningDetailSink) => string | null;
 
 // Frame an aggregate as a record so punctuation in comments stays trivia.
 const LIST_MARKER = '#0=IFCLIST';
@@ -67,7 +69,7 @@ export function createRetypedAssignmentFilter(
     return false;
   }
 
-  return (line, id, warnings) => {
+  return (line, id, sink) => {
     const record = readStepSlots(line);
     const typeId = relatingTypeRef(record?.slots[5]);
     const members = readListSlots(record?.slots[4]);
@@ -76,7 +78,7 @@ export function createRetypedAssignmentFilter(
     if (!originalType) return line;
     const currentType = emittedType(typeId, originalType);
     const typeChanged = originalType.toUpperCase() !== currentType;
-    const removed: string[] = [];
+    const removed: number[] = [];
     const retained = members.slots.filter(member => {
       const memberId = slotRef(member);
       if (memberId === null) return true;
@@ -85,17 +87,15 @@ export function createRetypedAssignmentFilter(
       const current = emittedType(memberId, original);
       if (!typeChanged && original.toUpperCase() === current) return true;
       if (compatible(original, originalType) !== true || compatible(current, currentType) !== false) return true;
-      removed.push(`#${memberId}`);
+      removed.push(memberId);
       return false;
     });
     if (removed.length === 0) return line;
 
-    const summary = `Relationship #${id} (IFCRELDEFINESBYTYPE) lost its type assignment to #${typeId} for ${removed.join(', ')} after retyping.`;
-    if (retained.length === 0) {
-      warnings.push(`${summary} The empty relationship was withheld.`);
-      return null;
-    }
-    warnings.push(summary);
+    const detail = warningDetail(retained.length === 0 ? 'typeAssignmentWithheld' : 'typeAssignmentLost', { id, target: typeId, ids: removed.map(member => `#${member}`).join(', ') });
+    warnAboutRecords(sink, removed, detail.message);
+    sink.warningDetails.push(detail);
+    if (retained.length === 0) return null;
     const slots = [...record.slots];
     slots[4] = `${members.prefix.slice(LIST_MARKER.length)}${retained.join(',')}${members.suffix.slice(0, -1)}`;
     return `${record.prefix}${slots.join(',')}${record.suffix}`;

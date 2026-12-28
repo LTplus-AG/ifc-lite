@@ -16,6 +16,7 @@ import { mainRteWgsl, mainShadowWgsl } from './main-rte-shadow.wgsl.js';
 import { meshUniformsWgsl } from './mesh-uniforms.wgsl.js';
 import { relativeToEyeWgsl } from './relative-to-eye.wgsl.js';
 import { specularWgsl } from './specular.wgsl.js';
+import { surfaceIdWriteWgsl } from './surface-id.wgsl.js';
 import { entityColorTableWgsl } from './entity-color-table.wgsl.js';
 import { depthNudgeWgsl } from './depth-nudge.wgsl.js';
 import { MESH_FLAG_ENTITY_VISIBILITY } from '../entity-visibility-table.js';
@@ -102,7 +103,7 @@ ${mainVertexWgsl}
           let b = f32(id & 255u) / 255.0;
           return vec4<f32>(r, g, b, 1.0);
         }
-
+${surfaceIdWriteWgsl}
         struct FragmentOutput {
           @location(0) color: vec4<f32>,
           @location(1) objectIdEncoded: vec4<f32>,
@@ -348,9 +349,10 @@ ${mainVertexWgsl}
             out.color = paintEntityOverride(out.color, entityOverride, irradiance, N);
           }
           out.objectIdEncoded = encodeId24(input.entityId);
-          if (rasterSceneLinear && entityOverride.a < 0.0) {
-            out.objectIdEncoded.a = reflectionRoughness;
-          }
+          // From the material, not from smoothN: the LOD1 faces of a terrain are the same surface.
+          // A selected tile stays an entity of its own to the edge pass.
+          let idRoughness = select(1.0, reflectionRoughness, rasterSceneLinear && entityOverride.a < 0.0);
+          out.objectIdEncoded.a = surfaceIdAlpha(idRoughness, uniforms.transmission.y > 0.5 && !isSelected);
           return out;
         }
       `;

@@ -9,6 +9,7 @@
 import { IfcTypeEnumFromString, isSpatialStructureType, walkPlacementChain } from '@ifc-lite/data';
 import { decodeStepStringLiteral } from '@ifc-lite/encoding';
 import { expandTypes, schemaFromIdentifier } from '@ifc-lite/parser';
+import { HOSTING_RELATION_TYPES } from './host-feature-relations.js';
 import { slotRef, stepString } from './schema-converter-structural-source.js';
 import { refsOutsideStrings, splitTopLevelArgs, STRUCTURE_RELATION_ATTRS, SubsetSelectionError } from './step-subset-relations.js';
 import { structureParents } from './step-subset-spatial-ancestors.js';
@@ -161,13 +162,13 @@ export function resolveStoreyArgument(token: string, parsed: ParsedStep, splitLi
 }
 
 const PART_WHOLE_RELATIONS = new Set(['IFCRELAGGREGATES', 'IFCRELNESTS']);
-const HOST_RELATIONS = new Set(['IFCRELVOIDSELEMENT', 'IFCRELFILLSELEMENT', 'IFCRELPROJECTSELEMENT', ...PART_WHOLE_RELATIONS]);
+const HOST_RELATIONS = new Set([...HOSTING_RELATION_TYPES, ...PART_WHOLE_RELATIONS]);
 
 /**
  * Opening -> host element (IfcRelVoidsElement), projection -> host
- * (IfcRelProjectsElement), filler -> opening
- * (IfcRelFillsElement), part -> whole (IfcRelAggregates / IfcRelNests under a
- * non-spatial whole). All five share the six-attribute shape with the relating
+ * (IfcRelProjectsElement), surface feature -> host (IfcRelAdheresToElement),
+ * filler -> opening (IfcRelFillsElement), part -> whole (IfcRelAggregates /
+ * IfcRelNests under a non-spatial whole). All of them share the six-attribute shape with the relating
  * object at index 4 and the related set at index 5. Relation records that do
  * not split into six attributes are skipped.
  */
@@ -225,20 +226,24 @@ export function storeyMembers(
   const hosts = hostOf(parsed);
   const owners = new Map<number, Set<number>>();
   // An opening, filler or assembly part has no spatial owner of its own; it
-  // takes its host's or whole's, so it travels with that element.
+  // takes its host's or whole's, so it travels with that element. Every element
+  // passed on the way up has the same answer, so a chain of hosts is walked once.
   const ownersOf = (id: number): Set<number> => {
-    const cached = owners.get(id);
-    if (cached) return cached;
-    const visited = new Set<number>();
+    const passed = new Set<number>();
     let at: number | undefined = id;
     let found = new Set<number>();
-    while (at !== undefined && !visited.has(at)) {
-      visited.add(at);
+    while (at !== undefined && !passed.has(at)) {
+      const known = owners.get(at);
+      if (known) {
+        found = known;
+        break;
+      }
+      passed.add(at);
       found = owningStoreys(at, parents, parsed);
       if (found.size > 0) break;
       at = hosts.get(at);
     }
-    owners.set(id, found);
+    for (const link of passed) owners.set(link, found);
     return found;
   };
   // A storey the selected one aggregates (a mezzanine, a split level) is part of it.
@@ -279,15 +284,20 @@ export function storeyMembers(
     if (owner.size === 0 && !hosts.has(id)) out.add(id);
   }
   // Unowned parts, openings and fillers of an element the placement pass took
-  // come with it, wherever they are placed (fixpoint: parts of parts).
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const [part, host] of hosts) {
-      if (out.has(part) || !out.has(host) || !isCandidate(part) || ownersOf(part).size > 0) continue;
+  // come with it, wherever they are placed. The queue also reaches parts of parts.
+  const partsOf = new Map<number, number[]>();
+  for (const [part, host] of hosts) {
+    const parts = partsOf.get(host);
+    if (parts) parts.push(part);
+    else partsOf.set(host, [part]);
+  }
+  const queue = [...out];
+  for (let head = 0; head < queue.length; head++) {
+    for (const part of partsOf.get(queue[head]) ?? []) {
+      if (out.has(part) || !isCandidate(part) || ownersOf(part).size > 0) continue;
       out.add(part);
-      grew = true;
+      queue.push(part);
     }
   }
-  return [...out];
+  return queue;
 }

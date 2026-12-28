@@ -17,11 +17,13 @@ export interface GeometryEntityReader {
 export type Vec3 = [number, number, number];
 export type Frame3 = { o: Vec3; x: Vec3; y: Vec3; z: Vec3 };
 
-/** Source extractors use numbers; overlay references use #id strings. */
+/** Source extractors use numbers; overlay references use #id strings. The export trims such a
+ * string and writes `#020` as it stands, and the parser reads that as 20, so both count here. */
 export function refId(value: unknown): number | null {
   if (typeof value === 'number' && Number.isInteger(value) && value > 0) return value;
-  if (typeof value === 'string' && /^#[1-9][0-9]*$/.test(value)) return Number(value.slice(1));
-  return null;
+  const token = typeof value === 'string' ? value.trim() : '';
+  const id = /^#[0-9]+$/.test(token) ? Number(token.slice(1)) : 0;
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
 export function num(value: unknown): number | null {

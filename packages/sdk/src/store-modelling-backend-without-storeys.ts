@@ -32,6 +32,7 @@ import {
   addMaterialLayerSetUsageToStore,
   addMaterialToStore,
   assignMaterialInStore,
+  assertElementUnit,
   assignTypeInStore,
   joinWallsInStore,
   resolveWallJoinAnchor,
@@ -80,7 +81,7 @@ export function createModellingStoreBackendWithoutStoreys(resolve: ModellingStor
   const editTarget = (model: CostStoreModelResolution) => ({ dataStore: model.store, view: model.mutationView, editor: model.editor, guidRandom: model.guidRandom });
   const authoring = (modelId: string) => {
     const model = resolve(modelId);
-    return { model, anchor: { ...resolveAuthoringAnchor(model.store, model.mutationView), ownerHistoryId: model.ownerHistoryId, guidRandom: model.guidRandom } };
+    return { model, anchor: Object.assign(resolveAuthoringAnchor(model.store, model.mutationView), { ownerHistoryId: model.ownerHistoryId, guidRandom: model.guidRandom }) };
   };
   /**
    * Refuse, before anything is written, a relating entity or an object that is
@@ -241,6 +242,10 @@ export function createModellingStoreBackendWithoutStoreys(resolve: ModellingStor
     assignMaterial(modelId: string, materialExpressId: number, objectExpressIds: number[]): EntityRef {
       const { model, anchor } = authoring(modelId);
       requireKinds(model, 'assignMaterial', [[[materialExpressId], ['IfcMaterialSelect']], [objectExpressIds, ['IfcObjectDefinition', 'IfcPropertyDefinition']]]);
+      // A layer set sizes what it is given to, so its lengths need the unit of the file (#14634); a plain material has none.
+      if (['IfcMaterialLayerSet', 'IfcMaterialLayerSetUsage'].some(kind => liveEntityConforms(model.store, materialExpressId, kind, model.mutationView))) {
+        assertElementUnit(model.store, model.mutationView, objectExpressIds);
+      }
       const existing = readRelatedLists(model.store, 'IfcRelAssociatesMaterial', model.mutationView);
       const rel = assignMaterialInStore(model.editor, anchor, materialExpressId, objectExpressIds, existing).relId;
       // A layer set given to an occurrence sizes it; given to a type, it sizes every occurrence the

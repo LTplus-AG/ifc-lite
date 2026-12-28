@@ -101,6 +101,12 @@ describe('STEP record reader', () => {
     expect(() => r.readStepRecord('#1=IFCX(1,,2);')).toThrow(r.StepRecordError);
   });
 
+  it('refuses a record wider than 256 attributes with a reason (#13610)', () => {
+    const record = (width: number) => `#1=IFCX(${Array(width).fill('$').join(',')});`;
+    expect(r.readStepRecord(record(256)).attributes).toHaveLength(256);
+    expect(() => r.readStepRecord(record(257))).toThrow(/more than 256 attributes/);
+  });
+
   it('splits records without being fooled by semicolons in strings or comments', () => {
     const text = "DATA;\n#1=IFCA('a;b');\n/* #9=IFCZ(); */#2=IFCB(#1);\nENDSEC;";
     expect([...r.splitStepRecords(text)].map((x) => [x.id, x.type])).toEqual([[1, 'IFCA'], [2, 'IFCB']]);

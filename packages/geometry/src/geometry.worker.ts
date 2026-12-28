@@ -20,7 +20,7 @@ import { traceGeometryWorkerMessage, meterTypedArrayArgs } from './worker-trace.
 import { WorkerApiReplay } from './worker-api-replay.js';
 import { handlePrefixScout, runInlineWarmup } from './worker-prefix-scout.js';
 import { isBlockedSourceTransfer } from './blocked-source-types.js';
-import { WorkerSparseSession, type BatchCallArgs, type GeometryWorkerSparseStatsMessage } from './geometry-worker-sparse.js';
+import { SparseSourceError, WorkerSparseSession, type BatchCallArgs, type GeometryWorkerSparseStatsMessage } from './geometry-worker-sparse.js';
 import type {
   GeometryWorkerErrorMessage,
   GeometryWorkerRequest,
@@ -166,6 +166,8 @@ async function processBatch(session: ProcessingSession, jobs: Uint32Array): Prom
       return;
     }
     if (numJobs === 1) {
+      // Reported as a load error (#15635): the source, not the element, is at fault.
+      if (err instanceof SparseSourceError) throw new Error(`entity #${jobs[0]}: ${msg}`, { cause: err });
       console.warn(`[Worker] Skipping entity #${jobs[0]}: ${msg}`);
       // Free the file-sized source before recovering the instance.
       freeWasmInstanceQuietly(api);

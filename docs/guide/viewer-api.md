@@ -318,6 +318,8 @@ console.log(`${viewer.clientCount()} browsers connected`);
 viewer.close();
 ```
 
+The server keeps serving the selected file, including edits saved in place. If you replace it with a different file, reopen the viewer to select that file. If your application already loaded the model, pass `filePath: null` and a `modelSource` with the resolved `path` and the `dev` and `ino` values from the original file handle's `stat({ bigint: true })`. If both are supplied, `modelSource` takes precedence over `filePath`. With neither source the viewer opens empty.
+
 `/api/create` answers 501 unless you pass a `createHandler` in the options. `onError` receives server errors such as `EADDRINUSE`. The returned server also exposes `createdSegments`, the IFC text of each `/api/create` call.
 
 **Exports:**

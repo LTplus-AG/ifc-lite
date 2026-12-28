@@ -73,6 +73,7 @@ impl Generator {
 
     fn insert_samples(&self, samples: &mut Vec<f64>) -> Result<()> {
         if matches!(self, Self::Polyline(_)) {
+            // The caller passes the trim ends, so there are at least two samples.
             let start = samples[0];
             let end = *samples.last().unwrap();
             self.point(start)?;

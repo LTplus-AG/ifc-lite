@@ -13,12 +13,9 @@
 //!   used different values for what looks like one concept, there are two
 //!   constants (see "Open policy questions" below), not a silent unification.
 //! - **Every constant states its unit.** The unit tags are:
-//!   - *model units*: the IFC file's length unit (mm in a mm-authored file,
-//!     m in a metre file). A constant in model units means a different
-//!     physical distance per file. These are the scale-dependent tolerances
-//!     C3 reviews.
-//!   - *metres*: a physical distance, applied to data already scaled to
-//!     metres.
+//!   - *model units*: the IFC length unit (e.g. mm or m). C3 reviews these
+//!     tolerances because the physical distance varies with the file.
+//!   - *metres*: a physical distance after scaling to metres.
 //!   - *dimensionless*: a sine, cosine, ratio or parameter fraction.
 //!   - *radians*, *relative* (a fraction of a magnitude), *ulps* (a multiple
 //!     of f32 or f64 rounding error).
@@ -35,9 +32,8 @@
 //!   large-coordinate files can miss coincidences. C3 decides whether
 //!   these become metres (scaled by `length_unit_scale`) or relative to the
 //!   coordinate magnitude.
-//! - [`PARTIAL_VOID_EPS`] and [`MIN_PROFILE_DIMENSION`] are 1e-3 *model
-//!   units* but are written (and were commented) as 1 mm: a micrometre in a
-//!   mm file. C3 decides whether they take `length_unit_scale`.
+//! - [`PARTIAL_VOID_EPS`] is 1e-3 *model units* but is written as 1 mm: a
+//!   micrometre in a mm file. C3 decides whether it takes `length_unit_scale`.
 //! - The `clash` crate keeps its own copies of [`F32_ULP_SCALE`] and
 //!   [`MIN_SIN_THETA`] (D21: clash does not depend on geometry). A test in
 //!   `tol_tests` reads clash's source and fails if either value moves.
@@ -79,6 +75,9 @@ pub const AXIS_MIN_LEN: f64 = 1e-9;
 /// model units (length^2 for the edge cross product).
 pub const EDGE_CROSS_MIN_LEN: f64 = 1e-10;
 
+/// Opening halves (metres). One µm covers world-centre rounding before RTC
+/// subtraction, well below the cellular cut's 15 µm snap grid.
+pub(crate) const OPENING_JOIN_EPS_M: f64 = 1e-6;
 // Spatial probes use metre distances, barycentric slack, and the sine of a ray/face angle.
 pub(crate) const SPATIAL_PROBE_SURFACE_EPS_M: f64 = 1e-7;
 pub const SPATIAL_PROBE_FACE_OFFSET_M: f64 = 0.05;
@@ -201,9 +200,10 @@ pub const SAMPLE_COINCIDENT_SQ: f64 = 1e-12;
 /// end (1e-9 model units). Unit: length^2.
 pub const SAMPLE_END_COINCIDENT_SQ: f64 = 1e-18;
 
-/// A trim span of at most this is empty and falls back to the full domain.
-/// Unit: curve parameter units, scaled by a domain shorter than one.
+/// Historical trim cutoff in parameter units. Any positive span can contain a bend.
 pub const TRIM_SPAN_MIN: f64 = 1e-12;
+/// Stop point inversion when its whole control box is this fraction of the curve size.
+pub(crate) const TRIM_SEARCH_REL: f64 = 1e-9;
 
 /// The last sampled surface parameter stays this far inside the span end so
 /// the evaluator never reads on the closing knot. Unit: parameter units,
@@ -286,12 +286,12 @@ pub const BSPLINE_INVERT_STEP_CONVERGED: f64 = 1e-13;
 /// Unit: radians.
 pub const ANGLE_EPS: f64 = 1e-6;
 
-/// A trim angle within this of a full turn is a full turn, and a latitude
-/// within this past a pole is the pole: about a millionth of a turn, the
-/// rounding of an angle written to six significant digits or converted by an
-/// eight-digit degree factor (360 x 0.017453293 is 1.7e-7 past a turn).
-/// Unit: radians.
-pub(crate) const SURFACE_ANGLE_LIMIT_EPS: f64 = std::f64::consts::TAU * 1e-6;
+/// Recognize rounded degree and gon factors such as 1.745E-2. Unit: relative.
+pub(crate) const PLANE_ANGLE_SCALE_REL: f64 = 1e-3;
+/// Allow six significant digits in an authored angle. Unit: fraction of a turn.
+pub(crate) const FULL_TURN_REL: f64 = 1e-6;
+/// Trim limits at a full turn or just beyond a pole use the same budget in radians.
+pub(crate) const SURFACE_ANGLE_LIMIT_EPS: f64 = std::f64::consts::TAU * FULL_TURN_REL;
 
 /// Arc end points closer than this fraction of `max(radius, 1)` are
 /// coincident, so the arc is a full circle. Unit: relative.
@@ -318,8 +318,9 @@ pub const CHORD_TOL_M: f64 = 5.0e-4;
 /// questions).
 pub const PARTIAL_VOID_EPS: f64 = 0.001;
 
-/// Smallest profile width or height that extrudes. Unit: model units,
-/// commented as 1 mm (see the open policy questions).
+/// Formerly the profile width or height below which the aspect-ratio limit on
+/// end caps did not apply. That limit is gone (#15210). Unit: model units.
+#[deprecated(note = "no longer used: every extrusion gets its end caps, whatever its proportions")]
 pub const MIN_PROFILE_DIMENSION: f64 = 0.001;
 
 /// An extrusion direction component below this is zero (the extrusion is

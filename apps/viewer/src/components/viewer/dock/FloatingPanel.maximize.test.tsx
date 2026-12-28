@@ -37,7 +37,7 @@ function mount(start: FloatingPanelState = START) {
         panel={panel} title="Clash" zIndex={1} bounds={null} area={area}
         onRect={(r) => setPanel((p) => ({ ...p, ...r }))}
         onSnap={(snap: SnapZone) => setPanel((p) => ({ ...p, snap }))}
-        onFocus={() => {}} onDock={() => {}} onClose={() => {}}
+        onFocus={() => {}} onDock={() => {}} onPopOut={() => {}} onClose={() => {}}
       >
         <div />
       </FloatingPanel>

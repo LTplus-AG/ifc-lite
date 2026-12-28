@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { stepText } from './_emit-helpers.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { expandAffectedSet, editOwnershipRefusal, effectiveReferencers } from '@ifc-lite/export';
@@ -15,6 +16,7 @@ import { objectPlacementOf, uprightFrame, unrotateBy, rotateBy } from './element
 import { axis3d, refId } from './host-geometry-frame.js';
 import { liveEntityConforms } from './resolve-relations.js';
 import { mirrorDoorHandedness } from './element-mirror-door.js';
+import { assertElementUnit } from './edit/element-unit-guard.js';
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 
 export interface MirrorElementsParams {
@@ -38,6 +40,7 @@ export function mirrorElementsInStore(store: IfcDataStore, editor: StoreEditor, 
     return [2 * dot * u[0] - p[0], 2 * dot * u[1] - p[1]];
   };
   return editor.runAtomic(draft => {
+    assertElementUnit(store, draft.getMutationView(), ids);
     if (ids.some(id => liveEntityConforms(store, id, 'IfcGrid', draft.getMutationView()))) {
       throw new Error('Mirror does not support grids');
     }
@@ -113,14 +116,14 @@ export function mirrorElementsInStore(store: IfcDataStore, editor: StoreEditor, 
       const shape = shapeId === null ? null : reader.entity(shapeId);
       if (shape && Array.isArray(shape.attributes[2])) {
         const reps = shape.attributes[2].map(ref => {
-          const rep = reader.entity(refId(ref) ?? -1);
+          const rep = reader.entity(refId(ref) ?? -1, 'copy');
           if (!rep) throw new Error('Mirror representation is unreadable');
           if (!Array.isArray(rep.attributes[3])) throw new Error('Mirror representation has no items');
-          const mappedRep = emit('IfcShapeRepresentation', [`#${refId(rep.attributes[0])}`, rep.attributes[1] as string, rep.attributes[2] as string, rep.attributes[3].map(item => `#${refId(item)}`)]);
+          const mappedRep = emit('IfcShapeRepresentation', [`#${refId(rep.attributes[0])}`, stepText(rep.attributes[1]), stepText(rep.attributes[2]), rep.attributes[3].map(item => `#${refId(item)}`)]);
           const map = emit('IfcRepresentationMap', [identity(), mappedRep]);
           const transform = emit('IfcCartesianTransformationOperator3D', [dir([1, 0, 0]), dir([0, -1, 0]), point([0, 0, 0]), { real: 1 }, dir([0, 0, 1])]);
           const item = emit('IfcMappedItem', [map, transform]);
-          return emit('IfcShapeRepresentation', [`#${refId(rep.attributes[0])}`, rep.attributes[1] as string, 'MappedRepresentation', [item]]);
+          return emit('IfcShapeRepresentation', [`#${refId(rep.attributes[0])}`, stepText(rep.attributes[1]), 'MappedRepresentation', [item]]);
         });
         draft.setPositionalAttribute(id, 6, emit('IfcProductDefinitionShape', [null, null, reps]));
         if (shapeId !== null) retireProductShape(store, draft, shapeId);

@@ -8,17 +8,36 @@ type Kind = SetOverlaySnapshot['kind'];
 export interface DetachedSet { kind: Kind; name: string; globalId: string; expressId?: number }
 export type DetachedSets = Map<number, Map<string, DetachedSet>>;
 
+/** What `deletePropertySet` deletes: without options every set of the name, or one source set. With
+ * `besidePredefined` the name may also be that of a predefined set, which then stays (#14924). */
+export type PropertySetDeletion = { globalId?: string; besidePredefined?: undefined } | { besidePredefined: true; globalId?: undefined };
+
+export function deletesByName(options: PropertySetDeletion | undefined): boolean {
+  if (options?.besidePredefined && options.globalId !== undefined) {
+    throw new TypeError('A set deletion takes either a GlobalId or besidePredefined, not both.');
+  }
+  return options === undefined || options.besidePredefined === true;
+}
+
 export function detachKey({ kind, name, globalId }: DetachedSet): string {
   return JSON.stringify([kind, name, globalId]);
 }
 
-function recordId(set: object): number | undefined {
+export function recordId(set: object): number | undefined {
   return 'expressId' in set && typeof set.expressId === 'number' && Number.isSafeInteger(set.expressId) && set.expressId > 0
     ? set.expressId : undefined;
 }
 
+/** A predefined or derived set stays visible even when a replay selected it (#13829) or
+ * deleted its name (#14963) before the extractor could tell what it was. */
+export function isReadOnly(kind: Kind, set: { name: string; globalId?: string; predefined?: boolean }): boolean {
+  return set.predefined === true
+    || (kind === 'property' && set.name === PARAMETER_VALUES_SET && set.globalId === PARAMETER_VALUES_SET);
+}
+
+/** `readOriginal` lists the sets as the file has them, for a selector without a record number. */
 export function attached<T extends { name: string; globalId?: string; predefined?: boolean }>(
-  masks: DetachedSets, id: number, kind: Kind, sets: T[], readOriginal: () => T[],
+  masks: DetachedSets, id: number, kind: Kind, sets: T[], readOriginal: () => readonly { name: string; globalId?: string; predefined?: boolean }[],
 ): T[] {
   const rows = masks.get(id);
   if (!rows) return sets;
@@ -31,11 +50,14 @@ export function attached<T extends { name: string; globalId?: string; predefined
   // The parser preserves the native record id even if both editable fields
   // change. Extractors without ids can only follow an unambiguous GlobalId.
   const resolved = new Set<string>();
+  // What a record is now decides, also when the session changed its class (#14736).
+  const readOnlyNow = new Map(sets.map(set => [recordId(set), isReadOnly(kind, set)]));
+  readOnlyNow.delete(undefined);
   const needOriginal = unresolved.size || sets.some(set => recordId(set) === undefined);
   for (const set of needOriginal ? readOriginal() : []) {
     if (!set.globalId) continue;
     const nativeId = recordId(set);
-    const match = !set.predefined && ((nativeId !== undefined && sourceIds.has(nativeId))
+    const match = !(readOnlyNow.get(nativeId) ?? isReadOnly(kind, set)) && ((nativeId !== undefined && sourceIds.has(nativeId))
       || unresolved.has(detachKey({ kind, name: set.name, globalId: set.globalId })));
     if (match && nativeId !== undefined) {
       sourceIds.add(nativeId);
@@ -47,7 +69,7 @@ export function attached<T extends { name: string; globalId?: string; predefined
   }
   for (const key of resolved) unresolved.delete(key);
   return sets.filter(set => {
-    if (set.predefined) return true;
+    if (isReadOnly(kind, set)) return true;
     const { name, globalId } = set;
     const nativeId = recordId(set);
     if (nativeId !== undefined && sourceIds.has(nativeId)) return false;
@@ -60,6 +82,15 @@ export function attached<T extends { name: string; globalId?: string; predefined
     }
     return !globalId || !sourceGuids.has(globalId);
   });
+}
+
+/** Whether a selector names only read-only sets, which `attached` never hides:
+ * it deletes nothing. Undefined if it names none of the sets. A selector with a
+ * record number names that record only, whatever its GlobalId is now. */
+export function selectsReadOnly(row: DetachedSet, sets: readonly { name: string; globalId?: string; predefined?: boolean }[]): boolean | undefined {
+  const named = sets.filter(set => row.expressId !== undefined ? recordId(set) === row.expressId
+    : set.name === row.name && set.globalId === row.globalId);
+  return named.length ? named.every(set => isReadOnly(row.kind, set)) : undefined;
 }
 
 export function detachedIds(masks: DetachedSets, id: number, kind: Kind, name: string) {
@@ -148,8 +179,10 @@ export function detachSet(
   const source = kind === 'property' ? ctx.sourcePropertySets(entityId) : ctx.sourceQuantitySets(entityId);
   const matches = source.filter(set => set.name === name && set.globalId === globalId);
   if (kind === 'property') {
-    // The derived set is named by its GlobalId; an ordinary namesake stays selectable. Covers replay too.
-    if (globalId === PARAMETER_VALUES_SET) refuseDerivedParameterValues(name, 'detach', source);
+    // The derived set is named by its GlobalId, so refuse it even before the
+    // extractor lists it; an ordinary namesake stays selectable. A replay keeps
+    // the entry, which attached() never applies: a refusal would drop the whole journal.
+    if (!replay) refuseDerivedParameterValues(name, 'detach', [{ name, globalId }]);
     // An unset predefined record may only be known to the name lookup.
     if (!matches.length || matches.some(set => 'predefined' in set && set.predefined)) ctx.refusePredefinedSet(entityId, name, 'detach');
   }
@@ -157,7 +190,7 @@ export function detachSet(
   // GlobalId. Defer when the extractor exposes no property sets, as before
   // installation, or on replay. Quantity extractors omit complex-only sets.
   if (kind === 'property' && !matches.length && source.length && !replay) {
-    throw new TypeError('No source set has this name and GlobalId.');
+    throw new TypeError('No source set with properties has this name and GlobalId.');
   }
   const before = ctx.captureSetOverlay(kind, entityId, name);
   const rows = ctx.detachedSets.get(entityId) ?? new Map<string, DetachedSet>();

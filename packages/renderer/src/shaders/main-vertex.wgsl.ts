@@ -160,8 +160,9 @@ export const mainVertexWgsl = `        struct VertexInput {
         // occurrence. The per-instance mat4 already folds SWAP * rel_k * T(origin)
         // (composed CPU-side, see instanced-render.ts), so it maps the template's
         // LOCAL vertex straight to WebGL Y-up world space — no uniforms.model.
-        // rel_k and SWAP are rigid (no scale), so the same matrix transforms
-        // normals. entityId + colour come per-occurrence from the instance buffer.
+        // entityId + colour come per-occurrence from the instance buffer.
+        // Normals take the inverse transpose, up to a positive factor: an alignment
+        // can scale plan and height differently (instance-normal-matrix.ts, #14909).
         @vertex
         fn vs_instanced(input: VertexInput, inst: InstanceInput) -> VertexOutput {
           var output: VertexOutput;
@@ -177,7 +178,9 @@ export const mainVertexWgsl = `        struct VertexInput {
           output.geometricDepth = output.position.z / output.position.w;
           output.position.z = nudgedClipZ(output.position, zHash, uniforms.viewProj);
           output.worldPos = worldPos.xyz;
-          output.normal = normalize((instMat * vec4<f32>(input.normal, 0.0)).xyz);
+          let normalX = cross(inst.m1.xyz, inst.m2.xyz);
+          let normalMat = mat3x3<f32>(normalX, cross(inst.m2.xyz, inst.m0.xyz), cross(inst.m0.xyz, inst.m1.xyz));
+          output.normal = normalize(select(1.0, -1.0, dot(inst.m0.xyz, normalX) < 0.0) * (normalMat * input.normal));
           output.entityId = inst.instEntityId;
           output.sectionEntityId = inst.instEntityId;
           output.color = inst.instColor;

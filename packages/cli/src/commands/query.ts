@@ -10,15 +10,16 @@
  * classifications, attributes, relationships, type properties.
  */
 
-import { SelectorUnsupportedError } from '@ifc-lite/sdk';
-import { createReadContext } from '../type-inherited-values.js';
-import { getFlag, hasFlag, fatal, validateLimit, positionals } from '../output.js';
+import { SelectorUnsupportedError } from '@ifc-lite/query';
+import { createReadOnlyInheritedContext } from '../type-inherited-values.js';
+import { getFlag, hasFlag, fatal, validateLimit, positionals, splitInlineValues } from '../output.js';
 import { sortEntities } from './query-aggregation.js';
 import { QUERY_VALUE_FLAGS } from './query-flags.js';
 import { resolveStoreyIds } from './query-storey.js';
 import { VALID_GROUP_BY_KEYS, outputCount, outputSum, outputAggregation, outputGroupBy, outputEntities } from './query-output.js';
 import { outputQuantityNames, outputPropertyNames, outputUniqueValues, outputSpatialTree } from './query-inspect.js';
 import { applyWhereFilter, parseWhereFilter, compareValues, normalizeBooleanValue } from './where-filter.js';
+import { resolveWhereFlag } from './where-parse.js';
 
 export { applyWhereFilter, parseWhereFilter, compareValues, normalizeBooleanValue };
 
@@ -39,7 +40,10 @@ export function normalizeTypeName(typeStr: string): string {
   }).join(',');
 }
 
-export async function queryCommand(args: string[]): Promise<void> {
+export async function queryCommand(rawArgs: string[]): Promise<void> {
+  const args = splitInlineValues(rawArgs, [...QUERY_VALUE_FLAGS]);
+  const propFilter = resolveWhereFlag(args, QUERY_VALUE_FLAGS);
+  const parsedWhere = propFilter !== undefined ? parseWhereFilter(propFilter) : undefined;
   const filePath = positionals(args, QUERY_VALUE_FLAGS)[0] || fatal('Usage: ifc-lite query <file.ifc> --type IfcWall [--props] [--limit N]');
 
   let type = getFlag(args, '--type');
@@ -54,7 +58,6 @@ export async function queryCommand(args: string[]): Promise<void> {
   // uncaught TypeError. Every one of them exited 0 with a wrong answer.
   const rowLimit = validateLimit(limit);
   const offset = validateLimit(getFlag(args, '--offset'), '--offset');
-  const propFilter = getFlag(args, '--where');
   // #4094: an IfcOpenShell-style selector, e.g. "IfcWall, Pset_WallCommon.
   // FireRating=2HR". Its classes union with the same `types` list --type
   // populates; its property comparisons AND with the query, as does --where's
@@ -81,25 +84,18 @@ export async function queryCommand(args: string[]): Promise<void> {
     type = normalizeTypeName(type);
   }
 
-  const { bim } = await createReadContext(filePath);
-
-  // --quantity-names: list available quantities per entity type
-  if (quantityNames) {
-    outputQuantityNames(bim, type, jsonOutput);
-    return;
+  // Validate required target selector for inspection modes before loading the file.
+  if (quantityNames && !type && !select) {
+    fatal('--quantity-names requires --type (e.g., --type IfcWall --quantity-names)');
+  }
+  if (propertyNames && !type && !select) {
+    fatal('--property-names requires --type (e.g., --type IfcWall --property-names)');
+  }
+  if (uniqueProp && !type && !select) {
+    fatal('--unique requires --type (e.g., --type IfcWall --unique material)');
   }
 
-  // --property-names: list available properties per entity type
-  if (propertyNames) {
-    outputPropertyNames(bim, type, jsonOutput);
-    return;
-  }
-
-  // B6/F8: --unique: distinct values for a property path, material, or storey
-  if (uniqueProp) {
-    outputUniqueValues(bim, type, uniqueProp, jsonOutput);
-    return;
-  }
+  const { bim } = await createReadOnlyInheritedContext(filePath);
 
   // Spatial tree mode
   if (spatial) {
@@ -124,6 +120,37 @@ export async function queryCommand(args: string[]): Promise<void> {
     }
   }
 
+  // Inspection modes (--quantity-names, --property-names, --unique) run over
+  // the filtered entity population so --storey, --select, and --where narrow
+  // both sampled schema views and distinct-value counts.
+  if (quantityNames || propertyNames || uniqueProp) {
+    const hasPostFilter = Boolean(storeyFilter) || parsedWhere !== undefined;
+    const needsFullSet = !quantityNames && !propertyNames;
+    let entities = hasPostFilter || needsFullSet
+      ? q.toArray()
+      : q.limit(50).toArray();
+    if (storeyFilter) {
+      const storeyIds = resolveStoreyIds(bim, storeyFilter);
+      entities = entities.filter(e => storeyIds.has(e.ref.expressId));
+    }
+    if (parsedWhere) {
+      entities = applyWhereFilter(entities, parsedWhere, bim);
+    }
+    const targetLabel = type ?? select!;
+    if (quantityNames) {
+      outputQuantityNames(bim, targetLabel, jsonOutput, entities);
+      return;
+    }
+    if (propertyNames) {
+      outputPropertyNames(bim, targetLabel, jsonOutput, entities);
+      return;
+    }
+    if (uniqueProp) {
+      outputUniqueValues(bim, targetLabel, uniqueProp, jsonOutput, entities);
+      return;
+    }
+  }
+
   // --storey filter: restrict to entities in a specific storey (or storeys
   // sharing a Name — see resolveStoreyIds).
   if (storeyFilter) {
@@ -133,9 +160,8 @@ export async function queryCommand(args: string[]): Promise<void> {
     let storeyEntities = baseEntities.filter(e => storeyIds.has(e.ref.expressId));
 
     // B3: Apply --where filter to storey-filtered entities (with quantity support)
-    if (propFilter) {
-      const parsed = parseWhereFilter(propFilter);
-      storeyEntities = applyWhereFilter(storeyEntities, parsed, bim);
+    if (parsedWhere) {
+      storeyEntities = applyWhereFilter(storeyEntities, parsedWhere, bim);
     }
 
     const sAggQty = sumQuantity ?? avgQuantity ?? minQuantity ?? maxQuantity;
@@ -179,11 +205,10 @@ export async function queryCommand(args: string[]): Promise<void> {
   }
 
   // --where filter: search both property sets and quantity sets (B3)
-  if (propFilter) {
-    const parsed = parseWhereFilter(propFilter);
+  if (parsedWhere) {
     // We need to do manual filtering to support quantity sets
     let entities = q.toArray();
-    entities = applyWhereFilter(entities, parsed, bim);
+    entities = applyWhereFilter(entities, parsedWhere, bim);
 
     const whereAggQty = sumQuantity ?? avgQuantity ?? minQuantity ?? maxQuantity;
     const whereAggMode: 'sum' | 'avg' | 'min' | 'max' | undefined = sumQuantity ? 'sum' : avgQuantity ? 'avg' : minQuantity ? 'min' : maxQuantity ? 'max' : undefined;

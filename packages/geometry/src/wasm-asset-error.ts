@@ -67,6 +67,8 @@ function messageOf(err: unknown): string {
  *  - Chromium: `Incorrect response MIME type. Expected 'application/wasm'.`
  *  - status-first variants: a `WebAssembly` compile that failed because the
  *    response was a non-OK HTTP status (the asset is simply gone).
+ *  - wasm-bindgen's own check of the response, which runs before any compile:
+ *    `failed to fetch Wasm: 404 Not Found fetching '…_bg.wasm'` (#14702).
  *  - the dynamic-import sibling: `Failed to fetch dynamically imported
  *    module … .wasm`.
  *
@@ -97,7 +99,7 @@ export function isWasmAssetUnavailableError(err: unknown): boolean {
   // hashed asset is missing after a redeploy.
   if (
     /wasm|webassembly/i.test(msg) &&
-    /HTTP status code is not ok|status code (?:4\d\d|5\d\d)|status (?:4\d\d|5\d\d)/i.test(msg)
+    /HTTP status code is not ok|failed to fetch wasm: [45]\d\d\b|status code (?:4\d\d|5\d\d)|status (?:4\d\d|5\d\d)/i.test(msg)
   ) {
     return true;
   }

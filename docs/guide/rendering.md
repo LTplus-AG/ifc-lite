@@ -329,6 +329,20 @@ camera.zoom(delta);             // Zoom in/out
 // camera.zoom(delta, false, x, y, w, h, false, renderer.raycastScene(x, y)?.intersection.point);
 ```
 
+To apply a view that takes time to compute, check first that nobody has moved
+the camera in the meantime:
+
+```typescript
+const before = camera.getMoveCount();
+const { min, max } = await computeBounds();  // your own slow work
+if (camera.getMoveCount() === before) {
+  await camera.frameBounds(min, max);
+}
+```
+
+An animation or inertia that is already running moves the view without raising
+the count; only new moves raise it.
+
 ## Section Planes
 
 Interactive model slicing with semantic axis names.
@@ -1566,6 +1580,18 @@ vertex/index allocation bounds and current colors. If replacement allocation
 fails, split batches remain drawable and the renderer reports a warning.
 Cohort metadata is cleared when its entities or scene are removed.
 
+## Retrying entity moves
+
+Use `Scene.demoteCompact({ ids })` to move only the selected entities off compact
+pages before editing them. Omitting the selection demotes all pages.
+
+A synchronous `Scene.withEntityMoves(save => …)` call groups translations and
+rotations with edits to meshes outside the scene. Call `save(mesh, rotates)`
+before changing each external mesh and return the number of moved entities.
+If a step throws, the scene restores the saved CPU arrays and defers GPU-only
+translations until a successful retry. Retry the same group to refresh any
+texture or instance uploads that had already reached the GPU.
+
 ## Model workspace translations
 
 `Renderer.setModelTranslation(modelIndex, [x, y, z])` sets an absolute manual
@@ -1586,6 +1612,19 @@ and composes with it (rotate about the pivot, then translate). It does not
 touch flat, authored, batched or point-cloud geometry — an instanced-only
 model's flat pieces, if any, must be rotated separately (e.g. by the caller's
 own bake).
+
+`Renderer.setModelInstanceFrame(modelIndex, { map })` draws a model's
+GPU-instanced occurrences in another frame, for a caller that rewrites the flat
+vertices itself, as the viewer does when it aligns a federated model. `map`
+takes a point of the model's own render frame to the new one, or returns `null`
+where it has no image; the frame applies before heading and translation, also to
+occurrences that arrive later, and `null` in place of the frame clears it. Frames
+compare by identity. Each occurrence keeps one affine transform, so for a map
+that is not affine ask `getScene().measureModelInstances(modelIndex, map,
+toleranceMetres)` first: it returns the mapped box, the estimated largest error and the
+entities with a part beyond the tolerance, and changes nothing. The estimate is
+exact or higher for a map that is at most quadratic over a part, and reads any
+further terms at the corners of the part's box only.
 
 For a separately streamed scan, call
 `Renderer.setPointCloudTranslation(handle, [x, y, z])`. Its manual translation

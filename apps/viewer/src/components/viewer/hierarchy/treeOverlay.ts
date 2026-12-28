@@ -15,8 +15,9 @@
  * enumerate authored entities and edited relationship endpoints (#5249).
  */
 
-import { normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { canonicalEntityType } from '@/lib/canonical-entity-type';
 
 /** Resolves a model's mutation view; absent or null means no edits to apply. */
 export type TreeOverlay = (modelId: string) => MutablePropertyView | null | undefined;
@@ -34,7 +35,7 @@ export function effectiveTreeType(
   if (!view) return parsedType;
   if (view.isDeleted(expressId)) return null;
   const retype = view.getEntityTypeMutation(expressId)?.newType;
-  return retype ? normalizeIfcTypeName(retype) : parsedType;
+  return retype ? canonicalEntityType(retype) : parsedType;
 }
 
 /** `modelId`'s view as a tree or chip reads it. Legacy single-store mode
@@ -57,6 +58,6 @@ export function effectiveRowType(
   expressId: number,
 ): string | null {
   const authored = view?.getNewEntity(expressId)?.type;
-  const parsedType = authored ? normalizeIfcTypeName(authored) : store.entities?.getTypeName(expressId);
+  const parsedType = authored ? canonicalEntityType(authored) : store.entities?.getTypeName(expressId);
   return effectiveTreeType(view, expressId, parsedType || 'Unknown');
 }

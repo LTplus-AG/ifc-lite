@@ -83,6 +83,7 @@ pub(super) fn request_digest(req: &ProcessingRequest) -> Result<[u8; 32], Bypass
         features,
         retain_meshes,
         instancing,
+        drop_non_finite,
         door_topology,
         spatial_topology: _,
         entity_ids,
@@ -129,6 +130,7 @@ pub(super) fn request_digest(req: &ProcessingRequest) -> Result<[u8; 32], Bypass
         h.u8(u8::from(*flag));
     }
     h.u8(u8::from(*instancing));
+    h.u8(u8::from(*drop_non_finite));
     match entity_ids {
         None => h.u8(0),
         Some(ids) => {
@@ -222,9 +224,9 @@ impl EngineIdentity {
     }
 
     /// Since this snapshot, input was refused through a process-wide refusal
-    /// channel a host reads after a load and a replay would not repeat: a scan
-    /// diagnostic through core's report sink (refused records, malformed file)
-    /// or a texture binary that does not decode exactly
+    /// channel a host reads after a load and a replay would not repeat: a
+    /// diagnostic through core's report sink (refused records, malformed file,
+    /// a unit with an unknown SI prefix, #14565) or a texture binary that does not decode exactly
     /// (`binary_textures_refused`, PR #9614 review 4, R4-1). Conservative:
     /// another pass's refusal also counts.
     pub(super) fn refusal_reported(&self) -> bool {

@@ -7,6 +7,7 @@ import { isEntityVisible } from '@ifc-lite/renderer/core';
 import type { MeshData, PointCloudAsset } from '@ifc-lite/geometry';
 import type { ViewerState } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
+import { hasCompleteOpfsFlatEvidence, opfsFlatOwnerIds } from '@/services/opfs-cache/opfs-analysis-backing';
 import { collectIfcBuildingStoreyElementsWithIfcSpace, selectedStoreyLocalId, spatialSubtreeRelationships } from '@/store/basketVisibleSet.refs';
 import { getLegacySourceMutationView } from '@/sdk/adapters/model-compat';
 
@@ -100,6 +101,13 @@ export function isVisibleResultEmpty(state: VisibleResultState, geometry: Effect
     if (!source) continue;
     for (const id of source.instancedGeometryHashes?.keys() ?? []) {
       if (isEntityVisible(id, hidden, isolated)) return false;
+    }
+    // The flat shapes of a reopened model are in its stored copy, which lists their owners: no need to guess below.
+    if (model.ifcDataStore) {
+      for (const id of opfsFlatOwnerIds(model.ifcDataStore)) {
+        if (isEntityVisible(toGlobalIdFromModels(state.models, model.id, id), hidden, isolated)) return false;
+      }
+      if (hasCompleteOpfsFlatEvidence(model.ifcDataStore)) continue;
     }
     if (source.totalTriangles > 0 && source.meshes.length === 0
       && !source.instancedGeometryHashes?.size && isolated?.size !== 0) return false;

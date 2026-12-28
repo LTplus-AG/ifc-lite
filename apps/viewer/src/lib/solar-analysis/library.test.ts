@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, test } from 'node:test';
 import { initSync } from '@ifc-lite/wasm/solar';
 import { IDBFactory } from 'fake-indexeddb';
+import { resolve as translate } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
 import { emptySurroundings, installSolarWorker } from '@/test/solar-worker-fixture';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
@@ -412,8 +413,9 @@ test('#14190 a study worker that fails or hangs fails the save with a message an
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const [fail, message] of [
     [worker => worker.onerror?.({ message: 'worker crashed' }), /worker crashed/],
-    // A script that cannot be loaded reports an event without a message.
-    [worker => worker.onerror?.({}), /could not be started/],
+    // A script that cannot be loaded reports an event without a message (#14702), a crash one that may be empty.
+    [worker => worker.onerror?.({}), new RegExp(translate('viewerShell.missingFile.message'))],
+    [worker => worker.onerror?.({ message: '' }), /could not be started/],
     [worker => worker.onmessageerror?.(), /unreadable message/],
     [() => t.mock.timers.tick(120_000), /stopped responding/],
   ] satisfies [Parameters<typeof failingWorker>[0], RegExp][]) {

@@ -28,6 +28,7 @@
  * Reads the source records, so only an unedited full export arms it. Twin of
  * `schema_port_links.rs`.
  */
+import { structuralLoss } from './export-warning-details.js';
 import { deterministicGlobalId } from '@ifc-lite/parser';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
 import { holdsValue, withoutComments } from './step-comment-skip.js';
@@ -119,7 +120,7 @@ export class PortLinks {
       linked = true;
     }
     const body = kept.length ? `${NESTS}(${args.slice(0, 5).join(',')},${related.leading}(${kept.join(',')})${related.trailing})` : null;
-    const losses = body === null && !linked && args.slice(1, 4).some(holdsValue) ? [METADATA_LOST] : [];
+    const losses = body === null && !linked && args.slice(1, 4).some(holdsValue) ? [structuralLoss('structPortLost', METADATA_LOST)] : [];
     return { body, losses };
   }
 

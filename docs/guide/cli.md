@@ -161,6 +161,8 @@ ifc-lite view model.ifc --port 3456 --no-open    # Fixed port, no auto-open
 ifc-lite view --empty --port 3456                 # Empty scene for live creation
 ```
 
+Refresh the page to see edits saved in place. If your editor replaces the file when saving, stop the viewer and run `ifc-lite view` again to open the new file.
+
 While running, type interactive commands (`colorize IfcWall red`, `isolate IfcSlab`, `view top`, `reset`) or send commands from another terminal:
 
 ```bash
@@ -474,6 +476,9 @@ ifc-lite export model.ifc --format 3dm --out model.3dm
 # OpenUSD (.usda) — a real Z-up USD stage (whole model; opens in usdview/Blender/Omniverse)
 ifc-lite export model.ifc --format usd --out model.usda
 
+# Phone-ready USDZ (.usdz) — uncompressed 64-byte-aligned Y-up package with textures
+ifc-lite export model.ifc --format usdz --units centimeters --out model.usdz
+
 # CityJSON 2.0 (.city.json) or CityJSONSeq (.city.jsonl) — buildings for city models / GIS,
 # in the model's EPSG CRS when its IfcMapConversion resolves (whole model)
 ifc-lite export model.ifc --format cityjson --out model.city.json
@@ -493,7 +498,7 @@ ifc-lite export model.ifc --format csv --out walls.csv
 
 | Flag | Description |
 |------|-------------|
-| `--format <fmt>` | `csv`, `json`, `ifc`, `obj`, `gltf`, `glb`, `jsonld`, `step`, `ifcx`, `usd`, `3dm`, `hbjson`, `dfjson`, `cityjson`, `cityjsonseq`, or `geoparquet` |
+| `--format <fmt>` | `csv`, `json`, `ifc`, `obj`, `gltf`, `glb`, `jsonld`, `step`, `ifcx`, `usd`, `usdz`, `3dm`, `hbjson`, `dfjson`, `cityjson`, `cityjsonseq`, or `geoparquet` |
 | `--type <T>` | Filter entities by type |
 | `--where <filter>` | Property filter: `PsetName.PropName=Value` |
 | `--storey <name>` | Filter to elements in a storey |
@@ -507,6 +512,7 @@ ifc-lite export model.ifc --format csv --out walls.csv
 | `--scale <step>` | `cityjson`/`cityjsonseq`: vertex grid in output units (default `0.001`, millimetres) |
 | `--blocks-only` | `cityjson`/`cityjsonseq`: buildings as LoD0/LoD1 only; rooms and elements keep their attributes but no geometry |
 | `--name-by-global-id` | `gltf`/`glb`: make each element one node named by its `GlobalId`, with its mesh parts as children |
+| `--units`, `--up-axis`, `--no-center`, `--no-textures` | `usdz`: output units (`centimeters`/`meters`), vertical axis (`Y`/`Z`), disable origin centering, or omit embedded textures |
 | `--out <file>` | Write to file instead of stdout |
 
 The CityJSON mapping, LoD claims and georeferencing rules are in the
@@ -651,7 +657,9 @@ ifc-lite extract-entities model.ifc --detect --report --json
 ifc-lite extract-entities model.ifc --type IfcStair --out stairs.ifc --view
 ```
 
-Selectors are combined. The standalone IFC includes the selected products, their referenced records, project context, spatial ancestors, openings and fillers. It retains materials, property and quantity sets, types, templates, classifications, documents, libraries and approvals. Shared relationships list only retained objects.
+Selectors are combined. The standalone IFC includes the selected products, their referenced records, project context, spatial ancestors, openings and fillers, projections and surface features. It retains materials, property and quantity sets, types, templates, classifications, documents, libraries and approvals. Shared relationships list only retained objects.
+
+If a damaged file names records that it does not have, the relationships between an element and its parts, openings and features leave those out. IFC2X3 requires an `OwnerHistory`: a relationship whose own is missing takes the one of its host, or keeps `$` if the host has none. The command warns about both on stderr.
 
 > **Review the file before sharing.** Extraction can retain identifying information in shared definitions, spatial ancestors, hosted elements, owner histories and the STEP header. Use `ifc-lite anonymize` to remove identifying data and inspect the result.
 
@@ -723,7 +731,9 @@ model: `--guid-map` writes it to a separate file, never into the exported
 | `--keep-names` | Keep `IfcRoot` `Name`/`LongName`/`Description`/`Tag` as authored instead of pseudonymizing them |
 | `--keep-other-names` | Keep `ObjectType`, `IfcProject.Phase`, and non-`IfcRoot` names (materials, surface styles, layers, profiles) as authored |
 | `--keep-currency` | Keep `IfcMonetaryUnit.Currency` as authored instead of rewriting it to USD |
-| `--no-rel-voids-element` | Don't expand to a selected opening's host element (`IfcRelVoidsElement`) |
+| `--no-rel-voids-element` | Don't expand between a selected host element and its openings (`IfcRelVoidsElement`) |
+| `--no-rel-projects-element` | Don't expand between a selected host element and its projections (`IfcRelProjectsElement`) |
+| `--no-rel-adheres-to-element` | Don't expand between a selected host element and its surface features (`IfcRelAdheresToElement`, IFC4X3) |
 | `--no-rel-fills-element` | Don't expand the filler<->opening<->host chain (`IfcRelFillsElement`) |
 | `--no-rel-defines-by-type` | Don't include a selected object's `IfcTypeObject` (`IfcRelDefinesByType`) |
 | `--no-rel-associates-material` | Don't include a selected object's material assignment (`IfcRelAssociatesMaterial`) |
@@ -1010,8 +1020,8 @@ echo '{"Start":[0,0,0],"End":[10,0,0],"Height":3,"Thickness":0.2}' \
 | `--project <str>` | Project name |
 | `--storey <str>` | Storey name |
 | `--elevation <N>` | Storey elevation |
-| `--pset <json>` | Add property set (JSON) |
-| `--qset <json>` | Add element quantity (JSON) |
+| `--pset <json>` | Add property set (JSON). Text under a numeric `Type` is written as the number it states and blank text as no value; any other text is an error, and so is a fraction, as text or as a number, under an integer type |
+| `--qset <json>` | Add element quantity (JSON). Each `Value` must be a finite number; anything else is an error. `Kind` is the quantity class, such as `IfcQuantityArea`. The file is IFC4, so an `IfcQuantityCount` can have a fraction |
 | `--material <json>` | Add material (JSON) |
 | `--color <r,g,b>` | Set color (0-1 per channel) |
 | `--from-json` | Read parameters from stdin JSON |
@@ -1059,6 +1069,8 @@ ifc-lite mutate model.ifc --type IfcWall --where "Pset_WallCommon.IsExternal=tru
 Supply at least one `--rename` or `--set`. Renames run in order before value edits. The first dot separates the set name from the member name. Spaces around each name are trimmed. Select the type object itself to edit its directly owned sets. Other owners of a shared set keep their original data.
 
 A move creates a missing destination set and removes an emptied source set. With `--type`, each rename skips owners missing its source set or property. The command reports each skip on stderr or in the JSON `skipped` array with the express ID and reason. The JSON `mutated` count includes each changed owner once. Later edits still apply to the full selection.
+
+Warnings of the export go to stderr, or to `stats.warnings` with `--json`. One of them names a value that was not written as given: a whole number from 1e21 cannot be written, so its property has no value in the file.
 
 With `--id`, a missing source is an error. Ambiguous sources, predefined sets and occupied destinations still stop the command before it writes output.
 
@@ -1220,6 +1232,7 @@ ifc-lite convert old-model.ifc --schema IFC4X3 --out modern.ifc
 ifc-lite convert model.ifc --schema IFC2X3 --out legacy.ifc --json
 ifc-lite convert model.ifc --schema IFC5 --out model.ifcx
 ifc-lite convert model.ifcx --schema IFC4 --out restored.ifc
+ifc-lite convert investigation.ags --out boreholes.ifc --json
 ```
 
 Selecting the loaded STEP schema saves the original STEP bytes, including the source header, when the source has a standard STEP terminator within the tail check (otherwise it falls back to the regular writer). Unfiltered `export --format ifc` preserves those bytes under the same conditions when the schema stays the same.
@@ -1234,11 +1247,16 @@ Handles entity type mapping automatically (e.g., `IfcWallStandardCase` → `IfcW
 
 | Flag | Description |
 |------|-------------|
-| `--schema <ver>` | Target schema: `IFC2X3`, `IFC4`, `IFC4X3`, `IFC5` (required) |
+| `--schema <ver>` | Target schema: `IFC2X3`, `IFC4`, `IFC4X3`, `IFC5` (required for IFC/IFCX; optional for AGS 4 files, which default to `IFC4X3`) |
+| `--crs <name>` | AGS 4 only: override or supply `IfcProjectedCRS.Name` (e.g. `EPSG:27700`) |
+| `--diameter <m>` | AGS 4 only: default borehole diameter in metres when `HDIA` is absent (default `0.15`) |
+| `--no-rebase` | AGS 4 only: keep raw map Eastings/Northings on borehole placements instead of rebasing into `IfcMapConversion` |
 | `--out <file>` | Output file (required) |
 | `--json` | Output conversion stats as JSON |
 
-With `--json`, stdout contains `file`, `sourceSchema`, `targetSchema`, `fileSize`,
+AGS 4 ground investigation inputs (`.ags` or `"GROUP",`-prefixed text) convert directly to IFC4X3 (`IfcBorehole` contained in `IfcSite`, aggregating `IfcGeotechnicalStratum` cylinder layers with materials, property sets for location/geology/samples/tests/water levels, base quantities, and `IfcProjectedCRS` + `IfcMapConversion` when a CRS is declared or passed via `--crs`). Every AGS 4 group present in the input that is not mapped is listed in `unusedGroups` (and stderr). Input size and cardinality limits are enforced with named `Ags4Error` failures. With `--json`, an AGS 4 conversion writes `file`, `sourceFormat` (`"AGS4"`), `targetSchema` (`"IFC4X3"`), `fileSize`, `coverage`, `crs`, `unusedGroups`, and `warnings` to stdout.
+
+For IFC/IFCX conversions, `--json` writes `file`, `sourceSchema`, `targetSchema`, `fileSize`,
 and a `lossReport` array. Each entry keeps its summary fields: `type`,
 `targetType`, `kind`, `count`, `expressIds`, and `droppedAttributes`. When records
 of one type have different conversion outcomes, the entry also includes
@@ -1326,6 +1344,59 @@ Membership comes from the schema inheritance chain, so an entity that is not an 
 
 ---
 
+### `git-diff` & `git-setup` — Semantic IFC Diffs in Git
+
+Configure a standard Git repository so `git diff` renders element-level semantic changes (attributes, property sets, quantities, materials, type assignments, classifications, spatial containment, GlobalId content matches, and IFC Z-up geometry/placement) instead of raw STEP line churn.
+
+```bash
+# Dry-run: print .gitattributes and git config snippet without writing
+ifc-lite git-setup
+
+# Write .gitattributes (*.ifc diff=ifc) and local .git/config (diff.ifc.command)
+ifc-lite git-setup --write
+
+# Override an existing conflicting .gitattributes rule or diff.ifc.command
+ifc-lite git-setup --write --force
+
+# Run directly on two files (or automatically via `git diff` after setup)
+ifc-lite git-diff old.ifc new.ifc
+ifc-lite git-diff old.ifc new.ifc --json
+```
+
+`git-setup` installs only the read-only external diff driver (`*.ifc diff=ifc` and `diff.ifc.command`). In `--global` mode, it updates the resolved user global attributes file (`core.attributesfile` via `git config --global --includes`, or Git's default `$XDG_CONFIG_HOME/git/attributes` / `~/.config/git/attributes` without rewriting `core.attributesfile`) and refuses to modify a system-configured shared attributes file. Before writing, it refuses symlinked `.gitattributes` targets, existing conflicting Git `diff` attributes on `sample.ifc`, tracked `.ifc` files, or narrower `.ifc` globs (such as `models/*.ifc`, `**/*.ifc`, `*.[iI][fF][cC]`, macros, and subfolder `.gitattributes`), and differing `diff.ifc.command` values unless `--force` is passed. It preserves non-UTF-8 bytes when appending, shell-quotes a single `--command` executable path containing spaces or metacharacters (multi-word `--command` values such as `node /path/cli.js` must quote their own arguments), and verifies the resulting `diff` attribute with `git check-attr`.
+
+`git-diff` accepts direct two-file calls (`<old.ifc> <new.ifc>`) as well as Git's 1-argument (unmerged/conflicted path during `git diff --cached`), 7-argument, and 9-argument (rename) external diff invocations, dispatching Git's fixed-arity calls before global CLI flag parsing so tracked filenames resembling options (such as `--out=x.ifc` or `--help`) work safely. Displacements are reported in IFC Z-up coordinates (`dx`, `dy`, `dz`). Uncompressed `.ifczip` size limits (`--max-bytes`, default 256 MiB) are enforced during ZIP extraction, Latin-1 STEP files are decoded without collapsing extended characters, and terminal control characters from model strings are escaped in human-readable output.
+
+**Git workflow notes and limits:**
+- **Patches (`git diff > file.patch`)**: with an external diff driver active, `git diff` emits the human-readable semantic report rather than a Git patch (`git apply` will skip the IFC change). Use `git diff --no-ext-diff > file.patch` whenever generating patches.
+- **`git show` and `git log -p`**: Git disables external diff drivers in `show` and `log` by default; pass `--ext-diff` (`git show --ext-diff`, `git log -p --ext-diff`) to view semantic IFC diffs there.
+- **Unreadable / oversized files**: a corrupt, non-STEP, or over-limit IFC file causes `git-diff` to exit 2, which stops Git from diffing subsequent files in the same `git diff` invocation.
+- **Comparison scope & tolerances**: `git-diff` compares elements, attributes, properties, quantities, materials, type assignments, classifications, spatial containment, and geometry; other IFC data (for example presentation styles/colours, `IfcMapConversion`, `FILE_SCHEMA`/STEP headers, `OwnerHistory`, groups/systems, property/pset descriptions, wall connections (`IfcRelConnectsPathElements`), document links, material layer flags such as `IsVentilated`, and reference-typed attributes) is not compared. Every report notes this scope, and when file bytes differ with no compared change, the output states it explicitly. Geometry hashes use a 1 mm quantization tolerance and quantities are rounded in base SI. Duplicate `GlobalId`s and geometry fallback are surfaced as warnings.
+
+---
+
+### `git-merge` — Semantic Three-Way IFC Merge Driver
+
+Three-way merge `.ifc` files semantically by `GlobalId` and content (`@ifc-lite/diff` + `@ifc-lite/merge`), isolating shared property/quantity sets via copy-on-write, renumbering merged STEP IDs sequentially (`#1..#N`), and running an independent post-merge verification pass before writing output.
+
+```bash
+# Run directly on three files
+ifc-lite git-merge base.ifc ours.ifc theirs.ifc --out merged.ifc
+ifc-lite git-merge base.ifc ours.ifc theirs.ifc --resolve ours --out merged.ifc
+
+# Configure Git to invoke `ifc-lite git-merge` for `*.ifc` merges
+git config merge.ifc.name "IFC semantic three-way merge driver"
+git config merge.ifc.driver "ifc-lite git-merge %O %A %B %L %P"
+# And add `*.ifc merge=ifc` to `.gitattributes` (alongside `*.ifc diff=ifc` if using `git-diff`)
+```
+
+- **Exit codes & working-tree safety**: follows Git's merge driver convention — `0` clean merge, `1` conflicts reported on stderr while keeping the working-tree IFC file valid and parseable (or without modifying the file when verification fails), `2` fatal input, schema, encoding, unit, or size/entity limit refusal without modifying `%A`. Fixed-arity Git driver calls (`%O %A %B %L %P`) are dispatched before global CLI flag parsing so tracked filenames resembling options (such as `--help` or `--out=x.ifc`) work safely.
+- **Independent post-merge verification**: before writing output, `git-merge` independently checks entity presence, IFC class, positional attribute slots, property/quantity/predefined sets, spatial/feature/type/material/classification relations, `IfcRelNests` order, unindexed `IfcRel*` (grouped per anchor), relation `Name`/`Description`, styles/layers/material properties, georeferencing, representation contexts, loose records, and structural/referential integrity — failing closed without writing if any checked edit is unaccounted for or any reference is broken. STEP `#id` numbering, `GlobalId` on content-realigned entities (keeps `ours` and warns when `theirs` re-GUIDed an element), `OwnerHistory`, `HEADER` metadata, and formatting whitespace are intentionally excluded.
+- **Carry-over & refusals**: colours, textures, layers, material properties, representation contexts, `IfcRelNests` child order, relationship `Name`/`Description` attributes, and predefined property sets (such as door linings) are merged along with the elements they describe. Changes that cannot be carried over safely (including models with duplicate identical representation contexts) are reported as conflicts. Zipped `.ifczip` archives and branches declaring different schemas, encodings, or project units are refused (exit `2`); STEP header metadata and `OwnerHistory` keep `ours`.
+- **`--resolve ours` / `--resolve theirs` & known limits**: `--resolve ours` keeps your branch on conflicts and omits newly-added `theirs` elements whose parent storey/host was deleted in `ours` (naming each omitted addition in a warning). `--resolve theirs` deletes what `theirs` deleted while keeping elements unique to `ours` (naming them in a warning; an opening/projection added by `ours` to a deleted host is deleted with it while a door/window in that opening stays, and the warning names both). Warnings are always printed to stderr even when conflicts remain (exit `1`). **Known limits:** under `--resolve theirs`, (1) when `ours` deleted an element and `theirs` changed a group, document, or wall-connection relation that still names it, `--resolve theirs` keeps `ours`'s relation, reports the conflict, and exits `1` (resolve that relation by hand); and (2) when both branches delete walls and also modify the same group or document relation, the independent verifier can fail closed (exit `1`, writing nothing so zero data is lost) rather than completing automatically.
+
+---
+
 ### `rekey` — Carry a Table Across a Revision
 
 Rewrite a CSV or JSON table keyed on one revision's element keys to the next revision, through a lineage `diff --lineage-out` (or the viewer) wrote.
@@ -1362,6 +1433,9 @@ ifc-lite validate model.ifc
 ifc-lite validate model.ifc --json
 ifc-lite validate model.ifc --express
 ifc-lite validate model.ifc --express --json
+ifc-lite validate model.ifc --verified --rattle-bin ./rattle/bin --json
+ifc-lite validate model.ifc --verified --rattle-bin ./rattle/bin --rattle-verify-sums ./rattle/bin/SHA256SUMS --json
+ifc-lite validate model.ifc --verified --rattle-docker ghcr.io/ltplus-ag/ifc-lite-rattle:latest --json
 ```
 
 Checks:
@@ -1393,17 +1467,39 @@ Without `--express`, `@ifc-lite/validate` is not imported or run, keeping the de
 
 Under `--express`, the original declared `FILE_SCHEMA` identifier is preserved in `schema` (and `express.schemaIdentifiers`), rather than replaced by a parser fallback. The `--json` output adds an `express` object carrying `status` (`valid`, `invalid`, `unsupported`, `not-evaluated`, or `error`), `valid`, `schema` (the bundled EXPRESS table name, `'unsupported'`, or `null` on runtime error), `schemaIdentifiers`, optional `schemaNote`, complete `findings` and `notEvaluated` arrays, `stats`, and optional `error`. Top-level `issues` (and human-readable text output) surface up to 50 EXPRESS findings (prioritizing `evaluation_error` findings) and up to 50 unevaluated rules plus a rollup issue when more exist, keeping text output bounded and preventing duplicate bloat while `express.findings` and `express.notEvaluated` remain complete in `--json`.
 
+With `--verified`, `validate` runs the formally verified Rattle programs on the same STEP bytes. They run natively on Linux x64 and cross-platform on macOS and Windows via Docker / WSL2 (`--rattle-docker <image>` or `IFC_LITE_RATTLE_DOCKER`, invoking `docker run --rm -i --network=none --read-only --platform=linux/amd64`). For native Linux x64 execution, the CLI looks in `--rattle-bin`, then `IFC_LITE_RATTLE_BIN`, then the optional `@ifc-lite/rattle-linux-x64` package, then `~/.cache/ifc-lite/rattle-bin`. Pass `--rattle-verify-sums <SHA256SUMS>` to verify every binary and bundle against a pinned `SHA256SUMS` manifest before execution. If the engine is missing the command exits `2`; `--fallback` runs the `--express` checks instead and marks the result as not verified (checksum or runtime errors are never hidden by `--fallback`).
+
+| Verified check | IFC4, IFC4X3 | IFC2X3 |
+|---|---|---|
+| STEP syntax, instance ids and references | yes | yes |
+| Attribute count, abstract entities, mandatory and derived attributes, sign rules, `GlobalId` form | yes | with `--rattle-schema IFC2X3_TC1.exp` |
+| `IfcShapeModel.WR11`, `INVERSE` and `UNIQUE` rules | yes | no |
+| Entity `WHERE` rules with a compiled program (651 of 652 in IFC4, 752 of 752 in IFC4X3) | with `ifc-where` and its bundle | no |
+| Attribute types: reference targets, scalars, enumerations, `SELECT` values, aggregates | with `ifc-type` and its bundle | no |
+| `IfcSingleProjectInstance` | yes | yes |
+| `IfcLocalPlacement` chains, composed exactly | yes | yes |
+
+The `--json` output adds a `verified` object with `status`, `findings`, `notEvaluated` and an `attestation`: the SHA-256 of the checked bytes and of each program, the state of each check, row counts, placement totals and `notCovered`, the rules this engine does not check. Rattle findings in `issues` have `source: "rattle"` and a `span` of byte offsets into the checked file. The proofs cover each program from input bytes to report. Starting the programs and naming their numbered rules is ordinary TypeScript.
+
+The bundles (`ifc4.wherebin`, `ifc4.where.json`, `ifc4.typebin` and their `ifc4x3` counterparts) belong in the same directory as the programs. If one is missing, the other checks still run and `attestation.checks` marks `entity-where` or `attribute-type` as `not-installed`. That does not change the exit code, so check it before relying on a valid result.
+
 Exit codes:
 
 - `0` — valid (all requested checks passed; under `--express`, the schema was supported and all rules evaluated cleanly)
 - `1` — invalid (structural and/or EXPRESS findings) or CLI usage error
-- `2` — under `--express`, validation could not run or evaluate completely (unreadable/non-STEP/truncated/unparseable input, unsupported or missing `FILE_SCHEMA`, unevaluated rules or `evaluation_error` findings, or a runtime validator error)
+- `2` — under `--express`, validation could not run or evaluate completely (unreadable/non-STEP/truncated/unparseable input, unsupported or missing `FILE_SCHEMA`, unevaluated rules or `evaluation_error` findings, or a runtime validator error); under `--verified`, also when the programs are missing without `--fallback`, fail, or leave a check undecided
 
 **Flags:**
 
 | Flag | Description |
 |------|-------------|
 | `--express` | Also run EXPRESS schema validation via `@ifc-lite/validate` |
+| `--verified` | Also run the formally verified Rattle engine (native Linux x64 or via `--rattle-docker`) |
+| `--rattle-bin <dir>` | Directory with the verified Linux x64 programs |
+| `--rattle-docker <image>` | Run the verified Linux x64 programs in an isolated Docker container (`--network=none --read-only --platform=linux/amd64`) |
+| `--rattle-verify-sums <file>` | Pin and verify Rattle binaries and bundles against a `SHA256SUMS` manifest before executing |
+| `--rattle-schema <file.exp>` | EXPRESS schema for the field checks; IFC2X3 needs `IFC2X3_TC1.exp` |
+| `--fallback` | Run the `--express` checks when the verified programs are missing |
 | `--json` | Full report as JSON |
 
 ---
@@ -1629,10 +1725,8 @@ const walls = bim.query().byType('IfcWall').toArray();
 console.log(`Found ${walls.length} walls`);
 
 for (const wall of walls) {
-  const props = bim.properties(wall.ref);
-  const psetCommon = props.find(p => p.name === 'Pset_WallCommon');
-  const isExternal = psetCommon?.properties.find(p => p.name === 'IsExternal');
-  console.log(`  ${wall.name}: external=${isExternal?.value ?? 'unknown'}`);
+  const isExternal = bim.property(wall.ref, 'Pset_WallCommon', 'IsExternal');
+  console.log(`  ${wall.name}: external=${isExternal ?? 'unknown'}`);
 }
 
 const storeys = bim.storeys();
@@ -1726,6 +1820,43 @@ input. File size usually drops on tessellation-heavy models (scans, CAD
 imports), but small parametric models can GROW in bytes, since verbose
 explicit tessellation replaces compact swept solids. Check the reported
 `trianglesBefore`/`trianglesAfter` and output size for your workload.
+
+### `param` - Catalogues for parametric definitions
+
+`param batch` writes the rows of a data package for a parametric definition
+([ifcx-param](https://github.com/LTplus-AG/ifcx-param)) as products in an IFCX file. Each row gives a type and
+one placed object with its geometry, side by side. The definition and the package are in the file, so it
+needs nothing from outside.
+
+```bash
+ifc-lite param batch valve/valve.json --package valve/valve-catalog.json --out valves.ifcx
+```
+
+| Option | Description |
+|--------|-------------|
+| `--package <file>` | The data package of the definition (required) |
+| `--rows <id,...>` | Write only these rows |
+| `--out <file.ifcx>` | The file. Without it nothing is written |
+| `--report <file>` | Write the report as JSON to a file |
+| `--json` | Print the report as JSON |
+
+A row that does not evaluate or cannot be meshed is refused and reported, and the others are written.
+A package with a fault, such as a value outside its range, is refused whole, also when `--rows` names only
+other rows. The report lists the checks that only warn for each row.
+
+A file splits at 2 million points or 500,000,000 UTF-8 bytes including its final newline.
+A single row must fit the byte limit. Each completed part replaces its destination atomically.
+If a later write fails, the error lists the completed paths. More rows go on in `valves.part2.ifcx`, `valves.part3.ifcx` and so
+on. Each file is complete, and the parts of one run stand beside each other when they are loaded together;
+the files of two runs overlap. A material comes from the row or from the default of the definition. The
+command supports definitions of ifcx-param 1.0 without nested products, slots, supplied meshes, lookup
+packages, a context or inputs that each occurrence sets, and refuses any other by name.
+
+The command refuses a definition or package with a `displayUnit` that does not fit its value, such as `kg` for a
+length.
+
+Exit codes: `0` every row was accepted, `1` at least one was refused, `2` nothing could
+be read.
 
 ### `gym` - Reset/Step/Reward Environment Loop
 
@@ -2153,8 +2284,11 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `run` | Execute a script against model |
 | `schema` | Dump SDK API schema (for LLM tools) |
 | `merge` | Merge multiple IFC files |
-| `convert` | Convert between IFC schema versions |
+| `convert` | Convert between IFC schemas (--schema required for IFC/IFCX) |
 | `diff` | Compare two IFC files |
+| `git-diff` | Git external diff driver (element-level IFC semantic diff; also accepts Git's 1/7/9-arg forms) |
+| `git-merge` | Git three-way merge driver for .ifc by GlobalId and content, with sequential ID renumbering |
+| `git-setup` | Print (or with --write, apply) Git .gitattributes & diff.ifc.command setup for .ifc files |
 | `rekey` | Carry a table keyed on old element keys across a revision |
 | `validate` | Structural validation checks (--express: IFC EXPRESS schema rules) |
 | `bsdd` | buildingSMART Data Dictionary lookup |
@@ -2175,6 +2309,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `ext` | Manage IFClite extensions: validate, init, keygen, pack, sign, verify, test, capabilities ("ext --help") |
 | `layer` | Layered change tracking over a local store (.ifc-lite/) |
 | `ref` | Manage named refs in the layer store |
+| `param` | Rows of a data package for a parametric definition (ifcx-param) as products in IFCX files ("param --help") |
 | `oci` | Publish an IFC file to an OCI registry (any model argument may also be oci://...) |
 | `gym` | reset/step/reward environment loop (JSONL over stdin/stdout) |
 | `delivery` | Repeatable delivery check (structural + IDS + rule sets) from a saved recipe |

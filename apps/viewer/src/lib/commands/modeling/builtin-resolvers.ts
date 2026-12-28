@@ -10,9 +10,10 @@
  * while wall-reading roof heights and commands load with the workspace/tools.
  */
 
+import { refusal } from '@/lib/refusal';
 import { setWorkplaneResolver } from './registry.js';
 import { buildStoreyWorkplane } from './workplane.js';
 
 setWorkplaneResolver((s, modelId, spec) => (spec.kind === 'storey'
   ? buildStoreyWorkplane(s, modelId, spec.storeyId, spec.offset)
-  : { refused: 'Section workplanes are not supported yet.' }));
+  : { refused: refusal('notices.edit.planeSection') }));

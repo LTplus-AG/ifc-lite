@@ -13,6 +13,8 @@ import { taskProductExpressIds, taskProductGlobalIds } from '@ifc-lite/parser';
 import type { ViewerState } from '@/store';
 import { taskFinishIso, taskStartIso } from '@/store/slices/schedule-task-dates';
 import { epochToIsoInRange } from '@/lib/schedule/date-range';
+import { resolveActiveDataStore } from '@/components/viewer/schedule/generate-schedule-helpers';
+import { isUnboundedStreamingStore } from '@/store/unboundedStreaming';
 import { evidenceRow, unavailableCapture, type EvidenceAdapter } from './types';
 
 const PRODUCT_SAMPLE = 10;
@@ -82,20 +84,30 @@ function summarize(s: ViewerState, data: ScheduleExtraction) {
   };
 }
 
+const NOT_READ = 'not-read-in-streaming-mode';
+
+/** The viewer reads no schedule from a streamed file, so none being loaded does not mean the file has none (#14837). */
+const notRead = (s: ViewerState): boolean => !s.scheduleData
+  && isUnboundedStreamingStore(resolveActiveDataStore(s.ifcDataStore, s.activeModelId, s.models));
+
 export const scheduleAdapter: EvidenceAdapter = {
   id: 'schedule', group: 'coordination', panelIds: ['gantt'],
   titleKey: 'workspacePanels.bottom.gantt', descriptionKey: 'assistantSources.schedule.description',
   rowMeaningKey: 'assistantSources.schedule.rows', unavailableKey: 'assistantSources.schedule.unavailable',
+  unavailableReason: summary => typeof summary === 'object' && summary !== null && 'status' in summary && summary.status === NOT_READ
+    ? { labelKey: 'unboundedStreaming.schedule.message', params: { task: 'IfcTask' } } : null,
   suggestionKeys: ['assistantSources.schedule.suggestSummary', 'assistantSources.schedule.suggestGaps'],
   readiness: s => s.scheduleData
     ? { status: { labelKey: 'assistantSources.schedule.ready', params: { count: s.scheduleData.tasks.length } }, ready: true }
-    : { status: { labelKey: 'assistantSources.schedule.none' }, ready: false },
+    : { status: { labelKey: notRead(s) ? 'unboundedStreaming.schedule.title' : 'assistantSources.schedule.none' }, ready: false },
   // Every schedule edit, extraction, generation and import replaces the extraction object; the summary also
   // reports the active work-schedule filter and the date range, so those are part of the identity.
-  identity: s => [s.scheduleData, s.activeWorkScheduleId, s.scheduleRange],
+  identity: s => [s.scheduleData, s.activeWorkScheduleId, s.scheduleRange, notRead(s)],
   capture: (s, limit) => {
     const data = s.scheduleData;
-    if (!data) return unavailableCapture();
+    if (!data) return unavailableCapture(notRead(s) ? { kind: 'schedule', status: NOT_READ,
+      note: 'The active model is open in read-only streaming mode, which reads no schedule. The file may contain IfcTask records. '
+        + 'Generating a schedule from this model is not available.' } : null);
     return {
       summary: summarize(s, data),
       rows: data.tasks.slice(0, limit).map(task => taskRow(s, task)),

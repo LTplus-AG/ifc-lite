@@ -20,9 +20,9 @@ import { ComparePanel } from './ComparePanel.js';
 const initial = useViewerStore.getState();
 afterEach(() => { cleanup(); act(() => useViewerStore.setState(initial, true)); });
 
-function mount(): HTMLElement {
+function mount(ids = ['model-a', 'model-b', 'model-c']): HTMLElement {
   act(() => useViewerStore.setState({
-    ...fixtureModels(fixtureModel('model-a'), fixtureModel('model-b'), fixtureModel('model-c')),
+    ...fixtureModels(...ids.map((id) => fixtureModel(id))),
     compareBaseModelId: null, compareHeadModelId: null, compareResult: null,
   }));
   return render(<ComparePanel />);
@@ -86,4 +86,34 @@ describe('Compare panel model pair', () => {
     await settle();
     assert.deepEqual(pair(root), ['model-b', 'model-c']);
   });
+
+  // #14576: the first loaded model is B, the one the repair used to hand to A.
+  for (const [side, gone, expected] of [
+    ['A', 'model-c', ['model-b', 'model-a']],
+    ['B', 'model-a', ['model-c', 'model-b']],
+  ] as const) {
+    it(`removing the model on side ${side} leaves the other side alone, with three models`, async () => {
+      const root = mount();
+      pick(root, 'A', 'model-c');
+      pick(root, 'B', 'model-a');
+      act(() => useViewerStore.getState().removeModel(gone));
+      await settle();
+      assert.deepEqual(pair(root), expected);
+    });
+  }
+
+  for (const [side, gone, expected] of [
+    ['A', 'model-a', ['model-d', 'model-b']],
+    ['B', 'model-b', ['model-a', 'model-d']],
+  ] as const) {
+    it(`removing the model on side ${side} of two leaves the other side alone when the next model loads`, async () => {
+      const root = mount(['model-a', 'model-b']);
+      assert.deepEqual(pair(root), ['model-a', 'model-b']);
+      act(() => useViewerStore.getState().removeModel(gone));
+      await settle();
+      act(() => useViewerStore.setState((s) => ({ models: new Map([...s.models, ['model-d', fixtureModel('model-d')]]) })));
+      await settle();
+      assert.deepEqual(pair(root), expected);
+    });
+  }
 });

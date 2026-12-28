@@ -2,6 +2,7 @@
 
 import { asSourceBytes, parseSourceHeader, STEP_TRIVIA, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { changedValueDetails } from './changed-integer-values.js';
 import { patchSourceProperty } from './step-source-property.js';
 import { hasGeorefEdits } from './step-coordinate-options.js';
 import type { StepExportOptions, StepExportResult } from './step-export-types.js';
@@ -48,10 +49,14 @@ export function trySourceSave(
   // is a source view, so copy it before returning a writable byte array.
   const hasEdits = applied !== null && applied.hasPendingChanges?.() !== false;
   if (!hasEdits && options.timeStamp !== undefined) return undefined;
-  const content = hasEdits
+  const saved = hasEdits
     ? patchSourceProperty(store, source, applied, options.timeStamp)
-    : source.isResident ? new Uint8Array(source.slice(0, source.byteLength)) : source.slice(0, source.byteLength);
-  if (!content) return undefined;
+    : {
+      content: source.isResident ? new Uint8Array(source.slice(0, source.byteLength)) : source.slice(0, source.byteLength),
+      changedValues: [],
+    };
+  if (!saved) return undefined;
+  const { content, changedValues } = saved;
   return {
     content,
     stats: {
@@ -59,8 +64,11 @@ export function trySourceSave(
       newEntityCount: 0,
       modifiedEntityCount: hasEdits ? 1 : 0,
       fileSize: content.byteLength,
-      warnings: [],
+      warnings: changedValues.map(({ message }) => message),
+      warningDetails: changedValueDetails(changedValues),
       georeferencingWarnings: [],
+      changedValues,
+      unitWarnings: [],
     },
   };
 }

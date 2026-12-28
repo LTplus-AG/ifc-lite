@@ -12,6 +12,8 @@ import {
   placementToMatrix,
   setEntityPlacement,
   getEntityPlacement,
+  getPlacementPoint,
+  setPlacementPoint,
   type LocalPlacement,
 } from '../src/doc/placement.js';
 
@@ -111,5 +113,22 @@ describe('placement on the Y.Doc', () => {
     expect(xform).toBeDefined();
     // Row 3 carries the translation.
     nearVec(xform!.transform[3], [9, 8, 7, 1]);
+  });
+
+  it('holds the point turns go about, changed by the last write and never in the snapshot', () => {
+    const doc = createCollabDoc();
+    createEntity(doc, '/wall-4', { ifcClass: 'IfcWall' });
+    expect(getPlacementPoint(doc, '/wall-4')).toBeNull();
+    setPlacementPoint(doc, '/wall-4', [1, 2, 3]);
+    setPlacementPoint(doc, '/wall-4', [4, 5.5, -6]);
+    expect(getPlacementPoint(doc, '/wall-4')).toEqual([4, 5.5, -6]);
+
+    let updates = 0;
+    doc.on('update', () => { updates++; });
+    setPlacementPoint(doc, '/wall-4', [4, 5.5, -6]); // the same again
+    setPlacementPoint(doc, '/wall-4', [Number.NaN, 0, 0]);
+    setPlacementPoint(doc, '/missing', [1, 1, 1]);
+    expect(updates).toBe(0);
+    expect(JSON.stringify(snapshotToIfcx(doc))).not.toContain('placementPoint');
   });
 });

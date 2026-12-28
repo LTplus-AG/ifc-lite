@@ -97,24 +97,24 @@ export function InfluxPanel() {
       if (current === generation.current) setBusy(false);
     }
   }
-  return <section aria-label={t('influx.title')} className="h-full overflow-auto p-4 space-y-4 text-sm">
-    <div className="flex items-center justify-between gap-2"><h2 className="font-semibold">{t('influx.title')}</h2><span className="rounded bg-muted px-2 py-1 text-xs">{t('influx.experimental')}</span></div>
+  return <section aria-label={t('influx.title')} className="h-full overflow-auto p-4 @max-3xs/panel:px-2 space-y-4 text-sm wrap-anywhere">
+    <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">{t('influx.title')}</h2><span className="rounded bg-muted px-2 py-1 text-xs">{t('influx.experimental')}</span></div>
     <p className="text-muted-foreground">{t('influx.help')}</p>
     <details open={!data} className="space-y-3">
       <summary className="cursor-pointer">{t('influx.experimental')}</summary>
       <div className="grid grid-cols-1 gap-2">
-        {textConfigFields.map(key => <label key={key} className="grid gap-1">{t(`influx.${key}`)}
-          <Input type={key === 'url' ? 'url' : 'text'} value={config[key]} onChange={event => change(key, event.target.value)} autoComplete="off" />
+        {textConfigFields.map(key => <label key={key} className="grid min-w-0 gap-1">{t(`influx.${key}`)}
+          <Input type={key === 'url' ? 'url' : 'text'} className="min-w-0" value={config[key]} onChange={event => change(key, event.target.value)} autoComplete="off" />
         </label>)}
-        <label className="grid gap-1">{t('influx.token')}<Input type="password" value={token} onChange={event => { invalidate(); setToken(event.target.value); }} autoComplete="off" /></label>
-        <div className="grid gap-1">{t('influx.matchAttribute')}
-          <SegmentedControl label={t('influx.matchAttribute')} value={config.matchAttribute} options={MATCH_ATTRIBUTES.map(value => ({ value, label: value }))} onValueChange={value => change('matchAttribute', value)} />
+        <label className="grid min-w-0 gap-1">{t('influx.token')}<Input type="password" className="min-w-0" value={token} onChange={event => { invalidate(); setToken(event.target.value); }} autoComplete="off" /></label>
+        <div className="grid min-w-0 gap-1">{t('influx.matchAttribute')}
+          <SegmentedControl className="min-w-0 max-w-full flex-wrap" label={t('influx.matchAttribute')} value={config.matchAttribute} options={MATCH_ATTRIBUTES.map(value => ({ value, label: value }))} onValueChange={value => change('matchAttribute', value)} />
         </div>
       </div>
     </details>
     <div className="grid grid-cols-1 gap-2">
-      <label className="grid gap-1">{t('influx.rangeStart')}<Input ref={startInput} type="datetime-local" value={rangeStart} onChange={event => { invalidate(); setRangeStart(event.target.value); }} /></label>
-      <label className="grid gap-1">{t('influx.rangeEnd')}<Input ref={endInput} type="datetime-local" value={rangeEnd} onChange={event => { invalidate(); setRangeEnd(event.target.value); }} /></label>
+      <label className="grid min-w-0 gap-1">{t('influx.rangeStart')}<Input ref={startInput} type="datetime-local" className="min-w-0 max-w-full" value={rangeStart} onChange={event => { invalidate(); setRangeStart(event.target.value); }} /></label>
+      <label className="grid min-w-0 gap-1">{t('influx.rangeEnd')}<Input ref={endInput} type="datetime-local" className="min-w-0 max-w-full" value={rangeEnd} onChange={event => { invalidate(); setRangeEnd(event.target.value); }} /></label>
     </div>
     <p className="text-xs text-muted-foreground">{t('influx.bounds')}</p>
     <Button onClick={() => void load()} disabled={busy}>{t(busy ? 'influx.loading' : 'influx.load')}</Button>

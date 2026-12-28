@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { gaussianReplyError, type GaussianFailureReply } from './gaussianFailure.js';
 import type { GaussianRangeSummarizer, GaussianSummaryPart } from './gaussianDecodeStream.js';
 
 /** Helper workers for the decode worker's summary pass: at most two, leaving cores for the page. */
@@ -20,10 +21,10 @@ function summarizeInHelper(file: File, start: number, end: number): Promise<Gaus
     const done = () => { worker.onmessage = worker.onerror = worker.onmessageerror = null; worker.terminate(); };
     worker.onerror = (event) => { event.preventDefault?.(); done(); resolve(null); };
     worker.onmessageerror = () => { done(); resolve(null); };
-    worker.onmessage = (event: MessageEvent<{ ok: true; part: GaussianSummaryPart } | { ok: false; reason: string }>) => {
+    worker.onmessage = (event: MessageEvent<{ ok: true; part: GaussianSummaryPart } | GaussianFailureReply>) => {
       done();
       if (event.data.ok) resolve(event.data.part);
-      else reject(new Error(event.data.reason));
+      else reject(gaussianReplyError(event.data));
     };
     try { worker.postMessage({ file, start, end }); } catch { done(); resolve(null); }
   });

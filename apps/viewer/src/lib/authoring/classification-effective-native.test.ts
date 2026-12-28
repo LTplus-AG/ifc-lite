@@ -113,16 +113,21 @@ test('#7131 source system Name edits update native memberships and undo returns 
   assert.equal(createListDataProvider(store, '', undefined, view).getClassifications?.(262)[0]?.system, 'CCI renamed 7131');
 });
 
-test('#7131 named and positional system edits use the native export precedence, regardless of edit order', async () => {
+test('#7131 named and positional system edits follow newest-edit-wins export parity (#15337)', async () => {
   const { store, view } = await authoredAssociation();
+  const checkParity = async (wantSystem: string) => {
+    const out = new StepExporter(store, view).export({ schema: 'IFC4', visibleOnly: false, hiddenEntityIds: new Set<number>() });
+    const text = typeof out.content === 'string' ? out.content : new TextDecoder().decode(out.content);
+    const reparsed = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+    const expected = extractClassificationsOnDemand(reparsed, 262);
+    assert.equal(expected[0]?.system, wantSystem);
+    assert.deepEqual(createLensDataProvider(useViewerStore.getState().models, null, useViewerStore.getState().mutationViews).getClassifications?.(262), expected);
+  };
   view.setPositionalAttribute(34, 3, 'CCI positional 7131');
   view.setAttribute(34, 'Name', 'CCI named 7131');
-  const out = new StepExporter(store, view).export({ schema: 'IFC4', visibleOnly: false, hiddenEntityIds: new Set<number>() });
-  const text = typeof out.content === 'string' ? out.content : new TextDecoder().decode(out.content);
-  const reparsed = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
-  const expected = extractClassificationsOnDemand(reparsed, 262);
-  assert.equal(expected[0]?.system, 'CCI positional 7131');
-  assert.deepEqual(createLensDataProvider(useViewerStore.getState().models, null, useViewerStore.getState().mutationViews).getClassifications?.(262), expected);
+  await checkParity('CCI named 7131');
+  view.setPositionalAttribute(34, 3, 'CCI positional 7131');
+  await checkParity('CCI positional 7131');
 });
 
 test('#7131 source reference and source recipient edits refresh native classification results', async () => {

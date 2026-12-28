@@ -8,9 +8,10 @@
  * {@link exportNativeIfcxToStep}.
  */
 
-import { escapeStepString, formatStepReal, getEntitiesIfc4Express, type IfcEntityInfo } from '@ifc-lite/data';
+import { escapeStepString, formatStepReal, getEntitiesIfc4Express, holdsInteger, largeIntegerDigits, type IfcEntityInfo } from '@ifc-lite/data';
 import { isValidIfcGuid, isValidUuid, uuidToIfcGuid } from '@ifc-lite/encoding';
 import { ATTR, blake3Digest, isTypedPropertyValue, type ComposedNode } from '@ifc-lite/ifcx';
+import { toStepInteger } from './step-serialization.js';
 
 export interface Ifc4ClassInfo { stepType: string; attrCount: number; isSpatial: boolean; }
 export interface ExactTriangleMesh { points: number[][]; faceVertexIndices: number[]; }
@@ -143,9 +144,13 @@ export function serializePropertyNominal(value: unknown): string | null {
   const raw = isTypedPropertyValue(value) ? value.value : value;
   const declaredType = isTypedPropertyValue(value) ? value.type.toUpperCase() : undefined;
   if (raw === null || raw === undefined) return null;
+  // `IfcInteger` has no upper bound: a declared one stays an integer, past 2^53 with its digits as text (#14585).
+  const digits = declaredType !== undefined && holdsInteger(declaredType) ? largeIntegerDigits(raw)
+    ?? (declaredType === 'IFCINTEGER' && typeof raw === 'number' && Number.isInteger(raw) ? toStepInteger(raw) : null) : null;
+  if (digits !== null) return `IFCINTEGER(${digits})`;
   if (typeof raw === 'boolean') return `IFCBOOLEAN(${raw ? '.T.' : '.F.'})`;
   if (typeof raw === 'number' && Number.isFinite(raw)) {
-    return (declaredType === 'IFCINTEGER' || declaredType === undefined) && Number.isInteger(raw) && Math.abs(raw) <= MAX_IFC_TIMESTAMP
+    return declaredType === undefined && Number.isInteger(raw) && Math.abs(raw) <= MAX_IFC_TIMESTAMP
       ? `IFCINTEGER(${raw})` : `IFCREAL(${formatStepReal(raw)})`;
   }
   if (typeof raw === 'string') {

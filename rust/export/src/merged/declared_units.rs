@@ -90,8 +90,9 @@ fn assigned_units(decoder: &mut EntityDecoder, project: u32) -> Option<Vec<u32>>
 }
 
 /// Whether every unit this one's scale is made of resolves, also the ones a
-/// conversion factor is given in. Core leaves out the elements of a derived unit
-/// that do not, and the product of the rest is not its scale.
+/// conversion factor is given in. Core refuses a derived unit with an element it
+/// cannot read, but it still sizes a length unit by its name when the unit's own
+/// factor cannot be read. The merge compares only what the file states.
 fn parts_resolve(decoder: &mut EntityDecoder, unit: u32) -> bool {
     let (mut pending, mut seen) = (vec![unit], HashSet::from([unit]));
     while let Some(id) = pending.pop() {

@@ -13,6 +13,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateFromSchema } from '../src/generator.js';
+import { readLayouts } from './rust-layout-tables.js';
 
 describe('generateFromSchema — CRLF line endings (#4220)', () => {
   let outputDir: string;
@@ -161,8 +162,7 @@ describe('generateFromSchema — supplemental Rust schemas (#4203)', () => {
       // @source-text-assertion-ok asserts on the real generator's emitted artifact, not unexecuted production source
       const parents = generatedSchema.match(/const KNOWN_PARENTS: \[u16; \d+\] = \[([^\]]+)\];/)?.[1].split(',').map((s) => Number(s.trim()));
       expect(parents?.[curveTag]).toBe(boundedTag);
-      // @source-text-assertion-ok asserts on the real generator's emitted artifact, not unexecuted production source
-      expect(generatedSchema).toContain('Self::IfcAlignmentCurve => &[],');
+      expect(readLayouts(generatedSchema).get('IfcAlignmentCurve')).toEqual({ names: [], flags: [] });
       // @source-text-assertion-ok asserts on the real generator's emitted artifact, not unexecuted production source
       expect(generatedSchema).not.toContain('    IfcLengthMeasure,');
       // @source-text-assertion-ok asserts on the real generator's emitted artifact, not unexecuted production source

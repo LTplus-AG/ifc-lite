@@ -101,6 +101,31 @@ impl HalfSpacePlan {
         Ok(clipped)
     }
 
+    /// False when no corner of `mesh` lies further on the kept side than f32
+    /// rounding can lift it. A corner is rounded twice: in the solid's own
+    /// system, where its coordinates are about the solid's size, and in place.
+    /// Not covered: a profile that lies far from its own origin and is moved back
+    /// by the position. It is rounded more coarsely than this, and nothing in
+    /// `mesh` tells.
+    pub(crate) fn leaves_a_solid(self, mesh: &Mesh) -> bool {
+        let Some(normal) = self.normal.try_normalize(1e-12) else { return true };
+        let kept = if self.agreement { normal } else { -normal };
+        let half_step = |c: f32| 0.5 * f64::from(c.abs().next_up() - c.abs());
+        let (min, max) = mesh.bounds();
+        let own = 3.0_f64.sqrt() * half_step((max - min).norm());
+        mesh.indices.iter().any(|&i| {
+            let at = i as usize * 3;
+            mesh.positions.get(at..at + 3).is_some_and(|p| {
+                let (mut height, mut slack) = (0.0, own);
+                for axis in 0..3 {
+                    height += (f64::from(p[axis]) - self.point[axis]) * kept[axis];
+                    slack += half_step(p[axis]) * kept[axis].abs();
+                }
+                height > slack
+            })
+        })
+    }
+
     pub(crate) fn components(self) -> (Point3<f64>, Vector3<f64>, bool) {
         (self.point, self.normal, self.agreement)
     }

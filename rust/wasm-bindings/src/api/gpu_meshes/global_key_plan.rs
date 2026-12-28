@@ -140,12 +140,37 @@ pub(super) fn voided_hosts(content: &[u8], void_rels: &[(u32, usize, usize)]) ->
         .collect()
 }
 
+/// Whether a world placement mirrors, so that a copy finished under it lists its
+/// triangles in the reverse of the shape's own order.
+pub(super) fn is_mirrored(world_row_major: &[f64; 16]) -> bool {
+    ifc_lite_geometry::is_mirroring(&ifc_lite_geometry::Matrix4::from_row_slice(world_row_major))
+}
+
+/// The finished `indices` in the order of the shape itself: every triangle
+/// reversed when the copy is `mirrored`, as [`to_local`] writes them.
+fn own_order(indices: &[u32], mirrored: bool) -> impl Iterator<Item = u32> + '_ {
+    (0..indices.len()).map(move |i| {
+        let whole = i - i % 3 + 2 < indices.len();
+        indices[match i % 3 {
+            1 if mirrored && whole => i + 1,
+            2 if mirrored => i - 1,
+            _ => i,
+        }]
+    })
+}
+
+/// Whether a finished copy lists the triangles of `template` (in its own
+/// order). A [`template_key`] is a hash, so a shared key alone does not say so.
+pub(super) fn same_triangles(template: &[u32], finished: &[u32], mirrored: bool) -> bool {
+    template.len() == finished.len() && own_order(finished, mirrored).eq(template.iter().copied())
+}
+
 /// Word-wise FNV-1a over a mesh's topology (vertex count, sub-mesh index,
 /// indices): deterministic on every target.
-fn topology_hash(vertex_count: usize, sub: usize, indices: &[u32]) -> u32 {
+fn topology_hash(vertex_count: usize, sub: usize, indices: impl Iterator<Item = u32>) -> u32 {
     let mut h = ifc_lite_core::hash::Fnv1a64::new();
     h.mix_word(vertex_count as u64).mix_word(sub as u64);
-    for &i in indices {
+    for i in indices {
         h.mix_word(u64::from(i));
     }
     let h = h.finish();
@@ -154,13 +179,19 @@ fn topology_hash(vertex_count: usize, sub: usize, indices: &[u32]) -> u32 {
 
 /// Template key of sub-mesh `sub` of a planned element: `hi` names the plan
 /// entry (a mapped source id, or [`KEY_PLAN_TAG`] | content-key plan index),
-/// `lo` the mesh's pre-placement identity `rep` folded with its topology.
-/// Occurrences of one plan entry that mesh differently (winding flipped by
-/// orientation under a mirroring placement, triangles dropped by the
-/// degenerate backstop, another material sub-mesh) get one template per
-/// variant, never a wrong one.
+/// `lo` the mesh's pre-placement identity `rep` folded with its topology in the
+/// order of the shape itself. A mirrored copy is the same shape and shares the
+/// key; occurrences of one plan entry that mesh differently (triangles dropped
+/// by the degenerate backstop, another material sub-mesh) get one template per
+/// variant. Two variants can still meet on one key, so whoever joins copies
+/// compares the triangles ([`same_triangles`]).
 pub(super) fn template_key(hi: u32, rep: u128, sub: usize, mesh: &ifc_lite_processing::MeshData) -> u64 {
-    ((hi as u64) << 32) | (super::prepass_affinity::fold_u128_to_u32(rep) ^ topology_hash(mesh.positions.len() / 3, sub, &mesh.indices)) as u64
+    let mirrored = mesh
+        .instance
+        .as_ref()
+        .is_some_and(|meta| is_mirrored(&ifc_lite_geometry::compose_instance_world_row_major(meta)));
+    let variant = topology_hash(mesh.positions.len() / 3, sub, own_order(&mesh.indices, mirrored));
+    ((hi as u64) << 32) | (super::prepass_affinity::fold_u128_to_u32(rep) ^ variant) as u64
 }
 
 /// The `hi` word of a content-key plan entry.
@@ -180,7 +211,9 @@ pub(super) fn post_rtc(world: &[f64; 16], rtc: [f64; 3]) -> [f64; 16] {
 
 /// `m` taken back through the placement `world_row_major` (pre-RTC, row-major):
 /// positions `W⁻¹ · (origin + p)` relative to the local bounding-box centre,
-/// which becomes the template origin; normals by `Wᵀ`, renormalized. `None`
+/// which becomes the template origin; normals by `Wᵀ`, renormalized; triangles
+/// reversed when `W` mirrors, so the template has the order of the shape itself
+/// and not of the mirrored copy it is taken from. `None`
 /// when `W` is singular or the mesh is empty.
 pub(super) fn to_local(
     m: &ifc_lite_processing::MeshData,
@@ -225,6 +258,7 @@ pub(super) fn to_local(
         out.normals.extend_from_slice(&[(v[0] * s) as f32, (v[1] * s) as f32, (v[2] * s) as f32]);
     }
     out.indices = m.indices.clone();
+    ifc_lite_geometry::rewind_if_mirrored(&mut out.indices, &w);
     Some(out)
 }
 

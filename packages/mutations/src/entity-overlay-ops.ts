@@ -2,23 +2,21 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * Entity-level overlay lifecycle helpers for `MutablePropertyView`:
- * positional attribute overrides, IFC class retype validation/writes,
- * forgotten-entity stash/unstash on create→delete→restore, per-entity change
- * probes, and full overlay clearing.
- */
+/** Positional edits, IFC retyping, change detection, restoring deleted creations,
+ * and clearing the overlay for MutablePropertyView. */
 
+import { copyOrder } from './list-edit-order.js';
 import type { DetachedSets } from './detached-sets.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
-import { purgeEntityHistory } from './indexed-mutation-history.js';
+import { readEntitySnapshot } from './entity-read-barrier.js';
+import { bumpHistoryRewrites, entityHistoryAnchors, historyRewriteCount, purgeEntityHistory, restoreEntityHistory } from './indexed-mutation-history.js';
 import type { ForgottenEntityOverlay } from './mutable-overlay-state.js';
 import type { NewEntityMap } from './new-entity-map.js';
+import type { ShapelessEdit } from './overlay-revisions.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
 import {
-  generateMutationId,
-  type AttributeMutation, type EntityTypeMutation, type IfcAttributeValue,
-  type Mutation, type PropertyMutation, type PropertyValue, type QuantityMutation,
+  attributeKey, generateMutationId, type AttributeMutation, type EntityTypeMutation, type IfcAttributeValue,
+  type Mutation, type NewEntity, type PropertyMutation, type PropertyValue, type QuantityMutation,
 } from './types.js';
 
 export interface EntityOverlayStateRefs {
@@ -32,6 +30,7 @@ export interface EntityOverlayStateRefs {
   attributeKeysByEntity: Map<number, Set<string>>;
   detachedSets: DetachedSets;
   deletedPsets: Set<string>;
+  blindPropertyEntities: Set<number>;
   deletedQsets: Set<string>;
   newPsets: Map<number, Map<string, PropertySet>>;
   newQsets: Map<number, Map<string, QuantitySet>>;
@@ -39,12 +38,14 @@ export interface EntityOverlayStateRefs {
   positionalAttrMutations: Map<number, Map<number, IfcAttributeValue>>;
   typeMutations: Map<number, EntityTypeMutation>;
   newEntities: NewEntityMap;
+  creationPositions: Map<number, number>;
   overriddenEntities: NewEntityMap;
   overriddenSourceIds: Set<number>;
   tombstones: Set<number>;
   forgottenCreatedEntities: Set<number>;
   forgottenEntityOverlay: Map<number, ForgottenEntityOverlay>;
   entityAliases: Map<number, number>;
+  nextAllocatedId: number;
   mutationHistory: Mutation[];
   setPropertyMutation: (entityId: number, key: string, mutation: PropertyMutation) => void;
   deletePropertyMutation: (entityId: number, key: string) => void;
@@ -52,10 +53,13 @@ export interface EntityOverlayStateRefs {
   deleteQuantityMutation: (entityId: number, key: string) => void;
   setAttributeMutation: (entityId: number, key: string, mutation: AttributeMutation) => void;
   deleteAttributeMutation: (entityId: number, key: string) => void;
-  markOverlayChanged: (entityId?: number) => void;
+  markOverlayChanged: (entityId?: number, shapeless?: ShapelessEdit) => void;
+  markAttributeChanged: (entityId: number, attribute: string | number) => void;
   indexAttributeOverride: (entityId: number) => void;
   replaceHistory: (next: Mutation[]) => void;
   resetExpressIdAllocator: () => void;
+  /** Use up one express id as a place after every record the overlay ever had. */
+  allocateCreationPosition: () => number;
 }
 
 /** Set a positional STEP argument override on an entity by zero-based index. */
@@ -64,34 +68,36 @@ export function writePositionalAttributeOverlay(
   entityId: number,
   index: number,
   value: IfcAttributeValue,
-  skipHistory: boolean,
+  skipHistory: boolean, name?: string,
 ): Mutation {
   if (!Number.isInteger(index) || index < 0) {
     throw new Error(`setPositionalAttribute: index must be a non-negative integer, got ${index}`);
   }
-  let entityMap = ctx.positionalAttrMutations.get(entityId);
-  if (!entityMap) {
-    entityMap = new Map();
-    ctx.positionalAttrMutations.set(entityId, entityMap);
-  }
+  const displaced = name === undefined ? undefined : ctx.attributeMutations.get(attributeKey(entityId, name));
+  if (name !== undefined && displaced) ctx.deleteAttributeMutation(entityId, attributeKey(entityId, name));
+  const entityMap = ctx.positionalAttrMutations.get(entityId) ?? new Map();
+  ctx.positionalAttrMutations.set(entityId, entityMap);
   const stored = snapshotAttributeValue(value);
   const oldValue = entityMap.has(index) ? entityMap.get(index)! : null;
+  const wasCleared = oldValue === null && entityMap.has(index);
   entityMap.set(index, stored);
   ctx.indexAttributeOverride(entityId);
-  ctx.markOverlayChanged(entityId);
+  ctx.markAttributeChanged(entityId, index);
 
   const id = generateMutationId();
   const timestamp = Date.now();
   // Each caller gets its own snapshots so the returned mutation and the journal entry never alias.
   const record = (): Mutation => ({
-    id,
-    type: 'UPDATE_POSITIONAL_ATTRIBUTE',
-    timestamp,
-    modelId: ctx.modelId,
-    entityId,
-    attributeName: `@${index}`,
+    id, type: 'UPDATE_POSITIONAL_ATTRIBUTE', timestamp,
+    modelId: ctx.modelId, entityId, attributeName: `@${index}`,
     oldValue: snapshotAttributeValue(oldValue) as PropertyValue,
     newValue: snapshotAttributeValue(stored) as PropertyValue,
+    ...(wasCleared ? { oldValueCleared: true as const } : {}),
+    ...copyOrder(displaced),
+    ...(name !== undefined && displaced ? { displacedAttribute: {
+      name, value: snapshotAttributeValue(displaced.value),
+      ...(displaced.oldValue !== undefined ? { oldValue: displaced.oldValue } : {}),
+    } } : {}),
   });
   if (!skipHistory) ctx.mutationHistory.push(record());
   return record();
@@ -144,12 +150,13 @@ export function writeEntityTypeOverlay(
     oldValue: prevEffective ?? null,
   };
   if (!skipHistory) ctx.mutationHistory.push(mutation);
-  return mutation;
+  return { ...mutation };
 }
 
 /** Stash and purge all live overlay entries for a created-then-deleted entity. */
-function stashAndPurgeEntityOverlay(ctx: EntityOverlayStateRefs, expressId: number): void {
+function stashAndPurgeEntityOverlay(ctx: EntityOverlayStateRefs, expressId: number, createdEntity?: NewEntity): void {
   const stash: ForgottenEntityOverlay = {
+    ...(createdEntity && { createdEntity }),
     propertyEntries: [],
     quantityEntries: [],
     attributeEntries: [],
@@ -213,26 +220,34 @@ function stashAndPurgeEntityOverlay(ctx: EntityOverlayStateRefs, expressId: numb
     ctx.deletedQsets.delete(key);
   }
 
+  stash.historyAnchors = entityHistoryAnchors(ctx.mutationHistory, expressId);
   stash.historyEntries = purgeEntityHistory(ctx.mutationHistory, expressId);
-
-  const hasStashedData =
-    stash.propertyEntries.length > 0 ||
-    stash.quantityEntries.length > 0 ||
-    stash.attributeEntries.length > 0 ||
-    stash.positionalAttrs !== null ||
-    stash.typeMutation !== null ||
-    stash.newPsets !== null ||
-    stash.newQsets !== null ||
-    stash.detachedSets !== undefined ||
-    stash.deletedPsetKeys.length > 0 ||
-    stash.deletedQsetKeys.length > 0 ||
-    stash.historyEntries.length > 0;
-  if (hasStashedData) ctx.forgottenEntityOverlay.set(expressId, stash);
+  bumpHistoryRewrites(ctx.mutationHistory, historyRewriteCount(ctx.mutationHistory) + 1);
+  ctx.forgottenEntityOverlay.set(expressId, stash);
   ctx.indexAttributeOverride(expressId);
 }
 
+/** Put an added record into the overlay. One that this overlay deleted returns to its
+ * old position with its edits (#14449); any other record goes to the end. */
+export function restoreEntityRecord(ctx: EntityOverlayStateRefs, entity: NewEntity): void {
+  const { expressId } = entity;
+  if (!ctx.newEntities.has(expressId) && !ctx.forgottenCreatedEntities.has(expressId) && !isAfterEveryRecord(ctx, expressId)) {
+    ctx.creationPositions.set(expressId, ctx.allocateCreationPosition());
+  }
+  ctx.newEntities.set(expressId, entity, ctx.creationPositions.get(expressId) ?? expressId);
+  ctx.tombstones.delete(expressId);
+  ctx.forgottenCreatedEntities.delete(expressId);
+  unstashEntityOverlay(ctx, expressId);
+}
+
+/** Whether the express id of a record new to the view already places it last, also after deleted records that may return. */
+function isAfterEveryRecord(ctx: EntityOverlayStateRefs, expressId: number): boolean {
+  return expressId > ctx.nextAllocatedId
+    || (ctx.forgottenCreatedEntities.size === 0 && expressId > ctx.newEntities.creationOrderEnd());
+}
+
 /** Restore stashed overlay entries when undoing deletion of a created entity. */
-export function unstashEntityOverlay(ctx: EntityOverlayStateRefs, expressId: number): void {
+function unstashEntityOverlay(ctx: EntityOverlayStateRefs, expressId: number): void {
   const stash = ctx.forgottenEntityOverlay.get(expressId);
   if (!stash) return;
   ctx.forgottenEntityOverlay.delete(expressId);
@@ -248,11 +263,8 @@ export function unstashEntityOverlay(ctx: EntityOverlayStateRefs, expressId: num
   for (const key of stash.deletedPsetKeys) ctx.deletedPsets.add(key);
   for (const key of stash.deletedQsetKeys) ctx.deletedQsets.add(key);
 
-  const filtered = ctx.mutationHistory.filter(
-    m => !(m.entityId === expressId && m.type === 'DELETE_ENTITY'),
-  );
-  if (stash.historyEntries.length > 0) filtered.push(...stash.historyEntries);
-  ctx.replaceHistory(filtered);
+  restoreEntityHistory(ctx.mutationHistory, expressId, stash.historyEntries);
+  bumpHistoryRewrites(ctx.mutationHistory, historyRewriteCount(ctx.mutationHistory) + 1);
 }
 
 /** Check whether a specific entity currently carries any live overlay change. */
@@ -294,12 +306,14 @@ export function clearAllOverlayState(ctx: EntityOverlayStateRefs): void {
   ctx.attributeKeysByEntity.clear();
   ctx.detachedSets.clear();
   ctx.deletedPsets.clear();
+  ctx.blindPropertyEntities.clear();
   ctx.deletedQsets.clear();
   ctx.newPsets.clear();
   ctx.newQsets.clear();
   ctx.positionalAttrMutations.clear();
   ctx.typeMutations.clear();
   ctx.newEntities.clear();
+  ctx.creationPositions.clear();
   ctx.overriddenEntities.clear();
   ctx.overriddenSourceIds.clear();
   ctx.tombstones.clear();
@@ -313,17 +327,20 @@ export function clearAllOverlayState(ctx: EntityOverlayStateRefs): void {
 /** Delete/tombstone a source or overlay-created entity. */
 export function deleteEntityOverlay(ctx: EntityOverlayStateRefs, expressId: number): boolean {
   if (ctx.newEntities.has(expressId)) {
+    const raw = ctx.newEntities.peek(expressId);
+    const created = raw ? readEntitySnapshot(raw) : undefined;
     ctx.newEntities.delete(expressId);
     ctx.markOverlayChanged(expressId);
     ctx.tombstones.add(expressId);
     ctx.forgottenCreatedEntities.add(expressId);
-    stashAndPurgeEntityOverlay(ctx, expressId);
+    stashAndPurgeEntityOverlay(ctx, expressId, created);
     ctx.mutationHistory.push({
       id: generateMutationId(),
       type: 'DELETE_ENTITY',
       timestamp: Date.now(),
       modelId: ctx.modelId,
       entityId: expressId,
+      undone: true, // Nothing is left to delete, and its number may be given again (#14640).
     });
     return true;
   }
@@ -340,15 +357,14 @@ export function deleteEntityOverlay(ctx: EntityOverlayStateRefs, expressId: numb
   return true;
 }
 
-/** Read current attribute overrides for one entity. */
 export function readAttributeMutationsForEntity(
   ctx: Pick<EntityOverlayStateRefs, 'attributeKeysByEntity' | 'attributeMutations'>,
-  entityId: number,
-): Array<{ name: string; value: string }> {
-  const result: Array<{ name: string; value: string }> = [];
+  entityId: number, includeEarlier = false,
+) {
+  const result: Array<{ name: string; value: string; earlierLists?: (IfcAttributeValue[] | string | null)[] }> = [];
   for (const key of ctx.attributeKeysByEntity.get(entityId) ?? []) {
     const mutation = ctx.attributeMutations.get(key);
-    if (mutation) result.push({ name: mutation.attribute, value: mutation.value });
+    if (mutation) result.push({ name: mutation.attribute, value: mutation.value, ...(includeEarlier && copyOrder(mutation)) });
   }
   return result;
 }

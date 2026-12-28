@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import proj4 from 'proj4';
 import { resolveProjectionId } from '@/lib/geo/reproject';
-import { geographicBox, projectedBox, requestCell, type RequestBox } from './request-boxes';
+import { endsAtLimit, geographicBox, projectedBox, requestCell, type RequestBox } from './request-boxes';
 
 const RADII = [100, 200, 300, 500];
 
@@ -26,10 +26,26 @@ test('the grid cell holds the site and is at least 100 m wide at every latitude'
     const [west, south, east, north] = requestCell(lon, lat);
     assert.ok(west <= lon && lon <= east && south <= lat && lat <= north, `${lon}, ${lat}`);
     const [perLon, perLat] = metresPerDegree(Math.max(Math.abs(south), Math.abs(north)));
-    // Only the rounding of the step to 0.0001° makes it wider.
-    assert.ok((east - west - 0.000101) * perLon < 101, `${lon}, ${lat}`);
+    // Only the rounding of the step to 0.0001° makes it wider, and next to ±180° the strip left over there.
+    assert.ok((east - west - 0.000101) * perLon < (Math.abs(lon) === 180 ? 202 : 101), `${lon}, ${lat}`);
     assert.ok((east - west) * perLon >= 100 && (north - south) * metresPerDegree(0)[1] >= 100 && perLat >= 100, `${lon}, ${lat}`);
   }
+});
+
+test('the cells next to ±180° do not overlap their neighbours', () => {
+  for (const lat of LATITUDES) for (const side of [-180, 180]) {
+    const cell = requestCell(side, lat);
+    const [inner, outer] = side < 0 ? [cell[2], cell[0]] : [cell[0], cell[2]];
+    assert.equal(outer, side, `${lat}`);
+    for (const part of [0.01, 0.5, 0.99]) assert.deepEqual(requestCell(inner + part * (outer - inner), lat), cell, `${lat}, ${side}`);
+    const neighbour = requestCell(inner - Math.sign(side) * 0.0001, lat);
+    assert.equal(side < 0 ? neighbour[0] : neighbour[2], inner, `${lat}, ${side}`);
+  }
+});
+
+test('a box that has to end at ±180° or at the northern or southern limit says so', () => {
+  for (const [lon, lat] of [[179.9995, -16.8], [-179.9995, -16.8], [0, 84], [0, -80]]) assert.ok(endsAtLimit(geographicBox(requestCell(lon, lat), 100)), `${lon}, ${lat}`);
+  for (const [lon, lat] of [[179.99, -16.8], [-179.99, -16.8], [0, 83.99], [0, -79.99], [0, 0]]) assert.ok(!endsAtLimit(geographicBox(requestCell(lon, lat), 500)), `${lon}, ${lat}`);
 });
 
 test('every site of a cell gets the same boxes, whatever the radius, and they hold the radius around it', () => {

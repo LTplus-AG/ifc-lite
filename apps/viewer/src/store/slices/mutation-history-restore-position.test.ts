@@ -1,0 +1,260 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #14449: undoing a delete used to append the restored records after every
+ * other added record, which also reordered the lines of the exported file.
+ */
+
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { StepExporter } from '@ifc-lite/export';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { activeChangesJsonMutations, changedEntityIds } from '@/components/viewer/export-changes-json';
+import { useViewerStore } from '@/store';
+import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
+import { fixtureStep, MODEL_ID, STOREY, seedModelingSession } from '@/test/modeling-session-fixture';
+
+const store = () => useViewerStore.getState();
+
+describe('undo of a delete keeps the order of added records (#14449)', () => {
+  let mesher: ReturnType<typeof installScriptedMesher>;
+  let view: MutablePropertyView;
+  let walls: number[];
+
+  beforeEach(async () => {
+    mesher = installScriptedMesher();
+    view = await seedModelingSession();
+    walls = [0, 1, 2, 3].map(i => {
+      const wall = store().addWall(MODEL_ID, STOREY, { Start: [0, i, 0], End: [5, i, 0], Thickness: 0.25, Height: 2.8 });
+      assert.ok('expressId' in wall, 'error' in wall ? wall.error : '');
+      return wall.expressId;
+    });
+    await settleRemesh();
+  });
+  afterEach(() => mesher.restore());
+
+  const records = () => view.getNewEntities().map(row => row.expressId);
+  /** Ids of the data lines, in file order. */
+  const exportedLines = () => {
+    const dataStore = store().models.get(MODEL_ID)!.ifcDataStore!;
+    const { content } = new StepExporter(dataStore, view).export({ schema: 'IFC4', applyMutations: true });
+    const text = typeof content === 'string' ? content : new TextDecoder().decode(content);
+    return [...text.matchAll(/^#(\d+)\s*=/gm)].map(match => Number(match[1]));
+  };
+  const snapshot = () => ({
+    records: records(),
+    lines: exportedLines(),
+    walls: Array.from(view.getNewEntitiesOfType('IfcWall'), row => row.expressId),
+    creationOrder: records().sort((a, b) => view.getNewEntityCreationOrder(a)! - view.getNewEntityCreationOrder(b)!),
+  });
+
+  /** Delete the walls as one undo step, the way a batch command records them. */
+  function removeInOneStep(ids: readonly number[]): void {
+    const before = store().undoStacks.get(MODEL_ID)?.length ?? 0;
+    for (const id of ids) assert.equal(store().removeEntity(MODEL_ID, id), true);
+    const written = (store().undoStacks.get(MODEL_ID) ?? []).slice(before);
+    store().tagMutationBatch(written.map(mutation => mutation.id), 'delete-walls');
+  }
+
+  for (const [name, picks] of [
+    ['the first wall', [0]],
+    ['a wall in the middle', [2]],
+    ['neighbouring walls in one step', [0, 1, 2]],
+    ['walls in one step, last one first', [3, 1, 0]],
+  ] as const) {
+    it(`restores ${name} in place, through undo, redo and undo`, () => {
+      const before = snapshot();
+      assert.deepEqual(before.creationOrder, before.records);
+      assert.deepEqual(before.walls, walls);
+
+      removeInOneStep(picks.map(i => walls[i]));
+      const deleted = snapshot();
+      assert.deepEqual(deleted.walls, walls.filter((_, i) => !(picks as readonly number[]).includes(i)));
+
+      store().undo(MODEL_ID);
+      assert.deepEqual(snapshot(), before, 'after undo');
+      store().redo(MODEL_ID);
+      assert.deepEqual(snapshot(), deleted, 'after redo');
+      store().undo(MODEL_ID);
+      assert.deepEqual(snapshot(), before, 'after the second undo');
+    });
+  }
+
+  it('redoing creations rebuilds the original order', () => {
+    const before = snapshot();
+    let steps = 0;
+    while (store().canUndo(MODEL_ID)) { store().undo(MODEL_ID); steps++; }
+    assert.equal(steps, walls.length);
+    // Undoing a creation removes everything it wrote, the placement and shape records too (#14700).
+    assert.deepEqual(records(), []);
+    for (let i = 0; i < steps; i++) store().redo(MODEL_ID);
+    assert.deepEqual(snapshot(), before);
+  });
+});
+
+// #14743: undoing an added element takes back every record that was made for it.
+
+const Position: [number, number, number] = [1, 1, 0];
+type Added = { expressId: number } | { error: string };
+const adds: Record<string, () => Added> = {
+  column: () => store().addColumn(MODEL_ID, STOREY, { Position, Width: 0.3, Depth: 0.4, Height: 3 }),
+  wall: () => store().addWall(MODEL_ID, STOREY, { Start: [0, 0, 0], End: [5, 0, 0], Thickness: 0.25, Height: 2.8 }),
+  door: () => store().addDoor(MODEL_ID, STOREY, { Position, Width: 0.9, Height: 2.1 }),
+  window: () => store().addWindow(MODEL_ID, STOREY, { Position, Width: 1.2, Height: 1.2 }),
+};
+
+describe('undo of an added element (#14743)', () => {
+  let mesher: ReturnType<typeof installScriptedMesher>;
+  let view: MutablePropertyView;
+  beforeEach(async () => { mesher = installScriptedMesher(); view = await seedModelingSession(); });
+  afterEach(() => mesher.restore());
+
+  const add = (make: () => Added): number => {
+    const added = make();
+    assert.ok('expressId' in added, JSON.stringify(added));
+    return added.expressId;
+  };
+  const session = () => ({
+    records: view.getNewEntities().map(({ expressId, type, attributes }) => ({ expressId, type, attributes })),
+    effective: view.getEffectiveChanges(),
+  });
+  /** What the two changes-only exports count as changed. */
+  const changes = () => ({
+    json: activeChangesJsonMutations(MODEL_ID, view.getMutations(), useViewerStore).length,
+    ifcx: changedEntityIds(MODEL_ID, view, useViewerStore).size,
+  });
+  const saved = () => {
+    const { content } = new StepExporter(store().models.get(MODEL_ID)!.ifcDataStore!, view).export({ schema: 'IFC4', applyMutations: true });
+    const text = typeof content === 'string' ? content : new TextDecoder().decode(content);
+    return text.split('\n').filter(line => /^#\d+\s*=/.test(line));
+  };
+  const count = (type: string) => view.getNewEntities().filter(row => row.type.toUpperCase() === type).length;
+
+  /** Undo, redo and undo `make`; each time the session and the saved file must be as before or after it. */
+  async function roundTrip(make: () => void): Promise<void> {
+    const start = session(), file = saved();
+    assert.deepEqual(changes(), { json: 0, ifcx: 0 });
+    make();
+    await settleRemesh();
+    const added = session(), addedFile = saved();
+    assert.ok(changes().json > 0 && changes().ifcx > 0);
+    for (const [direction, state, lines] of [['undo', start, file], ['redo', added, addedFile], ['undo', start, file]] as const) {
+      store()[direction](MODEL_ID);
+      await settleRemesh();
+      assert.deepEqual(session(), state, `the session after ${direction}`);
+      assert.deepEqual(saved(), lines, `the saved file after ${direction}`);
+      if (direction === 'undo') assert.deepEqual(changes(), { json: 0, ifcx: 0 }, 'no pending changes');
+    }
+    assert.equal(store().canUndo(MODEL_ID), false, 'the add was one step');
+  }
+
+  for (const [kind, make] of Object.entries(adds)) it(`removes the placement, shape and containment of a ${kind}`, () => roundTrip(() => {
+    add(make);
+    assert.equal(count('IFCRELCONTAINEDINSPATIALSTRUCTURE'), 1);
+    assert.ok(count('IFCPRODUCTDEFINITIONSHAPE') === 1 && count('IFCLOCALPLACEMENT') >= 1);
+  }));
+
+  it('removes a door in a wall with its opening', async () => {
+    const wall = add(adds.wall);
+    await settleRemesh();
+    const before = session();
+    const door = store().addHostedFill(MODEL_ID, wall, { kind: 'door', params: { Offset: 1, Width: 0.9, Height: 2.1 } });
+    assert.ok('expressId' in door, JSON.stringify(door));
+    assert.equal(count('IFCOPENINGELEMENT'), 1);
+    const after = session();
+    store().undo(MODEL_ID);
+    assert.deepEqual(session(), before);
+    store().redo(MODEL_ID);
+    assert.deepEqual(session(), after);
+  });
+
+  it('removes the placement made for a storey that had none', async () => {
+    view = await seedModelingSession({ step: fixtureStep({}).replace("'L0',$,$,#41,", "'L0',$,$,$,") });
+    await roundTrip(() => {
+      add(adds.column);
+      assert.match(String(view.getPositionalMutationsForEntity(STOREY)?.get(5)), /^#\d+$/);
+    });
+    assert.equal(view.getPositionalMutationsForEntity(STOREY), null);
+  });
+
+  it('removes only the last of two elements', () => {
+    add(adds.wall);
+    const first = session();
+    add(adds.column);
+    store().undo(MODEL_ID);
+    assert.deepEqual(session(), first);
+  });
+
+  it('keeps a shape that something else uses by then, and keeps it a change', () => {
+    const column = add(adds.column);
+    const shape = String(view.getNewEntity(column)!.attributes[6]);
+    // Written past the undo history, as a script does.
+    const other = view.createEntity('IFCCOLUMN', ['0aaaaaaaaaaaaaaaaaaaaa', null, 'copy', null, null, null, shape, null, null]).expressId;
+    const added = session();
+    store().undo(MODEL_ID);
+    const left = view.getNewEntities().map(({ expressId }) => expressId);
+    assert.ok(!left.includes(column) && left.includes(other) && left.includes(Number(shape.slice(1))));
+    assert.equal(count('IFCEXTRUDEDAREASOLID'), 1, 'and what the shape is made of');
+    assert.equal(count('IFCRELCONTAINEDINSPATIALSTRUCTURE'), 0);
+    for (const line of saved()) for (const [, id] of line.slice(line.indexOf('=')).matchAll(/#(\d+)/g)) {
+      assert.ok(saved().some(row => row.startsWith(`#${id}=`)), `#${id} of ${line} exists`);
+    }
+    assert.ok(activeChangesJsonMutations(MODEL_ID, view.getMutations(), useViewerStore).some(({ entityId }) => entityId === Number(shape.slice(1))));
+    assert.ok(changedEntityIds(MODEL_ID, view, useViewerStore).has(Number(shape.slice(1))), 'in the changes-only IFCX file as well');
+    store().redo(MODEL_ID);
+    assert.deepEqual(session(), added);
+  });
+
+  it('lists a record that outlasts its undo, and in the same export no direct edit that was undone (#14743, #14640)', () => {
+    const column = add(adds.column), shape = String(view.getNewEntity(column)!.attributes[6]), shapeId = Number(shape.slice(1));
+    view.createEntity('IFCCOLUMN', ['0aaaaaaaaaaaaaaaaaaaaa', null, 'copy', null, null, null, shape, null, null]);
+    // Past the undo history as well, and written back to what the file has.
+    view.setAttribute(STOREY, 'Name', 'direct', 'L0');
+    view.setAttribute(STOREY, 'Name', 'L0', undefined, true);
+    store().undo(MODEL_ID);
+    assert.ok(view.getNewEntity(shapeId) && !view.getNewEntity(column));
+    assert.ok(view.getMutations().some(({ entityId, undone }) => entityId === STOREY && undone));
+    const listed = activeChangesJsonMutations(MODEL_ID, view.getMutations(), useViewerStore);
+    const changed = changedEntityIds(MODEL_ID, view, useViewerStore);
+    for (const ids of [listed.map(({ entityId }) => entityId), [...changed]]) {
+      assert.deepEqual([shapeId, column, STOREY].map((id) => ids.includes(id)), [true, false, false]);
+    }
+    assert.ok(listed.every((mutation) => !('undone' in mutation)));
+  });
+
+  const addRoomWalls = () => {
+    const corners: [number, number, number][] = [[0, 0, 0], [4, 0, 0], [4, 3, 0], [0, 3, 0]];
+    corners.forEach((Start, i) => add(() => store().addWall(MODEL_ID, STOREY, { Start, End: corners[(i + 1) % 4], Thickness: 0.2, Height: 3 })));
+  };
+
+  it('takes back generated spaces with everything written for them, in one step (#14829)', () => {
+    addRoomWalls();
+    const before = session();
+    const result = store().generateSpacesFromWalls(MODEL_ID, STOREY);
+    assert.ok('emitted' in result && result.emitted.length === 1, JSON.stringify(result));
+    const after = session();
+    const sets = () => [...view.getForEntity(result.emitted[0].result.spaceId), ...view.getQuantitiesForEntity(result.emitted[0].result.spaceId)].map(({ name }) => name).sort();
+    const named = sets();
+    assert.ok(count('IFCRELSPACEBOUNDARY') > 0 && count('IFCEXTRUDEDAREASOLID') === 5);
+    assert.ok(named.includes('Pset_SpaceCommon') && named.includes('Qto_SpaceBaseQuantities'));
+    store().undo(MODEL_ID);
+    assert.deepEqual(session(), before);
+    store().redo(MODEL_ID);
+    assert.deepEqual(session(), after);
+    assert.deepEqual(sets(), named);
+  });
+
+  it('writes nothing when generating spaces fails halfway (#14829)', () => {
+    addRoomWalls();
+    const before = session(), steps = store().undoStacks.get(MODEL_ID)!.length;
+    let calls = 0;
+    // One GlobalId takes 16 numbers: the space is written, its first relationship is not.
+    const guidRandom = () => { if (++calls > 16) throw new Error('no more numbers'); return 0.5; };
+    assert.ok('error' in store().generateSpacesFromWalls(MODEL_ID, STOREY, { guidRandom }));
+    assert.equal(calls, 17, 'a space had been written');
+    assert.deepEqual(session(), before);
+    assert.equal(store().undoStacks.get(MODEL_ID)!.length, steps);
+  });
+});

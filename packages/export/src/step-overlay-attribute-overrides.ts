@@ -10,11 +10,14 @@
  * `step-attribute-mutations.ts` (#3184).
  */
 
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
-import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
+import { schemaAttributeNames } from './schema-attribute-names.js';
+import { earlierList } from './step-earlier-list.js';
 import { getRealTypedSlots } from './attribute-real-slots.js';
-import { serializeNamedAttribute, serializePositionalOverride } from './step-attribute-serializers.js';
+import { noteSlot, type RoundedSlots } from './rounded-records.js';
+import { noSuchAttribute, notANumber, serializeNamedAttribute, serializePositionalOverride, type OnRejected } from './step-attribute-serializers.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 
 /**
@@ -44,7 +47,10 @@ export function applyOverlayEntityOverrides(
   attributeOverrides: Map<string, string> | null,
   positionalOverrides: Map<number, IfcAttributeValue> | null,
   schemaVersion: IfcSchemaVersion,
-  onRejected?: (attrName: string, value: string) => void,
+  onRejected?: OnRejected,
+  rounded?: RoundedSlots,
+  countSchema?: IfcSchemaVersion,
+  source?: { view: MutablePropertyView | null; id: number },
 ): string {
   const parsed = splitTopLevelStepArguments(argsText);
   if (parsed === null) {
@@ -54,12 +60,14 @@ export function applyOverlayEntityOverrides(
     );
   }
   const args = parsed;
-  const attrNames = getAttributeNamesAcrossSchemas(entityType);
+  // By the schema of the file: IFC2X3 orders some classes differently (#14967).
+  const attrNames = schemaAttributeNames(entityType, schemaVersion);
 
   const named: Array<[number, string]> = [];
   for (const [attrName, value] of attributeOverrides ?? []) {
     const index = attrNames.indexOf(attrName);
     if (index >= 0) named.push([index, value]);
+    else onRejected?.(attrName, noSuchAttribute(value, entityType, schemaVersion));
   }
 
   // Grow to the class's FULL declared arity as soon as any override names a
@@ -88,18 +96,18 @@ export function applyOverlayEntityOverrides(
   // has taken args.length to at least that, so each one lands.
   const realSlots = getRealTypedSlots(entityType, schemaVersion);
   for (const [index, value] of named) {
-    const serialized = serializeNamedAttribute(
-      entityType,
-      index,
-      value,
-      args[index],
-      realSlots,
-    );
+    let reason: string | undefined;
+    const serialized = noteSlot(rounded, index, (note) =>
+      serializeNamedAttribute(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema, (r) => { reason = r; }));
     // Overlay-created entities take the same rejection: a non-numeric REAL is
     // invalid STEP whoever authored the record. The slot keeps the `$` this
     // path padded it with, rather than gaining a quoted string.
     if (serialized === null) {
-      onRejected?.(attrNames[index] ?? `#${index}`, value);
+      onRejected?.(attrNames[index], reason ?? notANumber(value, realSlots.has(index)));
+      const list = source && earlierList(source.view, source.id, entityType, schemaVersion, attrNames[index], index);
+      if (list !== undefined && !positionalOverrides?.has(index)) {
+        positionalOverrides = new Map(positionalOverrides).set(index, list);
+      }
       continue;
     }
     args[index] = serialized;
@@ -108,14 +116,12 @@ export function applyOverlayEntityOverrides(
   if (positionalOverrides && positionalOverrides.size > 0) {
     for (const [index, value] of positionalOverrides) {
       if (index < 0 || index >= args.length) continue;
-      args[index] = serializePositionalOverride(
-        entityType,
-        index,
-        value,
-        args[index],
-        realSlots,
-        schemaVersion,
-      );
+      let rejected: string | undefined;
+      const serialized = noteSlot(rounded, index, (note) =>
+        serializePositionalOverride(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema, (reason) => { rejected = reason; }, source));
+      if (rejected) onRejected?.(attrNames[index] ?? String(index), rejected);
+      if (serialized === null) continue;
+      args[index] = serialized;
     }
   }
 

@@ -234,6 +234,18 @@ export const miscPanelsBEn = {
     one: '"{name}": {count} type definition could not be read, so its type geometry was left out.',
     other: '"{name}": {count} type definitions could not be read, so their type geometry was left out.',
   },
+  "loadReportPanel.unreadableLength": "The length unit in \"{name}\" cannot be read. Its 3D geometry was not drawn. Its properties and hierarchy are still available.",
+  "loadReportPanel.invalidLengthFactor": "The length conversion factor in \"{name}\" is invalid. Its 3D geometry was not drawn. Its properties and hierarchy are still available.",
+  "loadReportPanel.refusedLength": "\"{name}\" has an unusable length unit. The unit cannot be read or its conversion factor is invalid. Its 3D geometry was not drawn. Its properties and hierarchy are still available.",
+  "loadReportPanel.unreadableProjectLength": "The length unit for project #{id} in \"{name}\" cannot be read. Check dimensions before using this model.",
+  // #14566: {units} lists each unit once, {drawn} is the one the 3D view uses. An unreadable first unit names none.
+  'loadReportPanel.mixedLengthUnits':
+    '"{name}" holds projects in different length units ({units}). The 3D view draws everything in one unit ({drawn}), so objects of projects in another unit can have the wrong size and position. To see them correctly, open the source files instead.',
+  'loadReportPanel.mixedAngleUnits':
+    '"{name}" holds projects in different angle units ({units}). The 3D view draws everything in one unit ({drawn}), so arcs and slopes of projects in another unit can be wrong. To see them correctly, open the source files instead.',
+  'loadReportPanel.mixedUnitsFirstUnreadable':
+    '"{name}" holds projects in different units ({units}), and the first project’s unit cannot be read. The 3D view uses one unit for the whole file, so objects can have the wrong size, position or shape.',
+  'loadReportPanel.unreadableUnit': 'unreadable unit',
 
   // ---- GeometryModeBanner.tsx ---------------------------------------------
   'geometryModeBanner.detailPinRemoved': 'Detail pin removed',
@@ -307,6 +319,11 @@ export const miscPanelsBEn = {
   'exportChangesButton.tooltipSingle': {
     one: 'Export modified IFC… with {count} change applied',
     other: 'Export modified IFC… with {count} changes applied',
+  },
+  'exportChangesButton.warningsTitle': 'Exported with warnings',
+  'exportChangesButton.warningsDescription': {
+    one: 'The export was saved, but it changed or left out something. It gave {countDisplay} warning:',
+    other: 'The export was saved, but it changed or left out something. It gave {countDisplay} warnings:',
   },
 
   // ---- SearchableSelect.tsx ---------------------------------------------------

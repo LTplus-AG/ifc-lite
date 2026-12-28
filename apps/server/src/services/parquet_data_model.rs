@@ -163,3 +163,9 @@ fn write_parquet_batch(batch: RecordBatch) -> Result<Vec<u8>, DataModelParquetEr
 #[cfg(test)]
 #[path = "parquet_data_model_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "parquet_data_model_refused_tests.rs"]
+mod refused_tests;
+#[cfg(test)]
+#[path = "parquet_data_model_units_tests.rs"]
+mod units_tests;

@@ -6,8 +6,8 @@
 //! ([`VoidContext`]), as an ordered chain of statically dispatched stages:
 //!
 //! - A, whole-host strategies on the host as it arrived, first acceptance
-//!   wins: Partition, ParamRect, Bool2d, Prism (`strategy::HOST_STAGES`). A residual a
-//!   strategy leaves is cut by recursion on its result.
+//!   wins (`strategy::HOST_STAGES`). VerticalRecess sees the original host.
+//!   Retries and residuals start at Partition, then ParamRect, Bool2d and Prism.
 //! - The origin/frame step: the host's world bounds are captured and host and
 //!   cutters are moved into one origin-0 frame.
 //! - B, frame-local: WallLocalFrame (with its snapped retry), the facet weld,
@@ -50,7 +50,10 @@ pub(crate) mod coaxial_union;
 // Native only: the wasm viewer's batch path never enables it (#11865).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod cut_cache;
+mod closed_cut;
+mod covered_host;
 mod cutter;
+mod flat_contact;
 mod flush;
 pub(crate) mod geom;
 mod malformed_opening_repair;
@@ -286,5 +289,7 @@ mod cut_effect_count_tests;
 mod single_cut_outcome_tests;
 #[cfg(test)]
 mod consumed_host_tests;
+#[cfg(test)]
+mod open_host_tests;
 #[cfg(test)]
 mod program_tests;

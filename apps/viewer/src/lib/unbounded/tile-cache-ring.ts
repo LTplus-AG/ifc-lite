@@ -45,7 +45,7 @@ function readSegHeaderGen(h: SyncAccessHandleLike): number {
   return dv.getUint32(0, true) === SEG_HEADER_MAGIC ? (dv.getUint32(4, true) >>> 0) : 0;
 }
 
-function isQuotaExceededError(err: unknown): boolean {
+export function isQuotaExceededError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const e = err as { name?: unknown; code?: unknown };
   return e.name === 'QuotaExceededError' || e.code === 22 || e.code === 1014;
@@ -171,8 +171,19 @@ export class SegmentedTileCacheRing {
     for (const h of this.handles) h.flush();
   }
 
+  /** Make the oldest segment the active one, empty. An empty one that cannot even take its header frees nothing: go on to the next oldest. */
   private rotateSegment(): boolean {
-    const victim = (this.activeSeg + 1) % this.handles.length;
+    const active = this.activeSeg;
+    for (let step = 1; step <= this.handles.length; step++) {
+      const victim = (active + step) % this.handles.length, wasEmpty = this.segSizes[victim]! <= SEG_HEADER_BYTES;
+      const recycled = this.recycleSegment(victim);
+      if (recycled !== 'no space') return recycled;
+      if (!wasEmpty) return false;
+    }
+    return false;
+  }
+
+  private recycleSegment(victim: number): boolean | 'no space' {
     const nextGen = ((this.segGens[victim]! + 1) >>> 0) || 1;
     const h = this.handles[victim]!;
     try {
@@ -193,9 +204,9 @@ export class SegmentedTileCacheRing {
       this.activeSeg = victim;
       this.segSizes[victim] = SEG_HEADER_BYTES;
       h.flush();
-    } catch {
+    } catch (err) {
       // swallow-ok: victim entries already invalidated with bumped generation; report rotation failure to caller
-      return false;
+      return isQuotaExceededError(err) && 'no space';
     }
     return true;
   }

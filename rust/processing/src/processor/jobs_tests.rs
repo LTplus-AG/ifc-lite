@@ -31,3 +31,23 @@ fn reentrant_job_uses_a_cold_context_memo_without_replacing_the_worker_memo() {
         });
     });
 }
+
+/// A mesh with its own origin has small positions wherever it is, so the range
+/// is that of origin + position.
+#[test]
+fn a_mesh_too_far_out_for_an_f32_goes_with_its_style_wherever_the_distance_is_stored() {
+    use crate::element::StyleSource;
+    let mesh = |id: u32, at: f32, origin: f64| {
+        let positions = vec![at, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let mut mesh = crate::MeshData::new(id, "IfcWall".into(), positions, vec![0.0; 9], vec![0, 1, 2], [1.0; 4]);
+        mesh.origin = [0.0, 0.0, origin];
+        mesh
+    };
+    let mut meshes = vec![mesh(1, 0.0, 0.0), mesh(2, 0.0, 1.0e39), mesh(3, f32::INFINITY, 0.0), mesh(4, 0.0, 2.6e6)];
+    let mut styles: Vec<StyleSource> = (1..=4).map(StyleSource::Style).collect();
+
+    assert!(drop_non_finite(&mut meshes, &mut styles));
+    assert_eq!(meshes.iter().map(|m| m.express_id).collect::<Vec<_>>(), [1, 4]);
+    assert!(matches!(styles[..], [StyleSource::Style(1), StyleSource::Style(4)]));
+    assert!(!drop_non_finite(&mut meshes, &mut styles));
+}

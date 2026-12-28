@@ -11,13 +11,17 @@
  */
 
 import { asSourceBytes, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
-import { IfcTypeEnum } from '@ifc-lite/data';
+import { IfcTypeEnum, PropertyValueType, type Property } from '@ifc-lite/data';
 import { ifcGuidToUuid, isValidIfcGuid } from '@ifc-lite/encoding';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { ATTR, IFCLITE_ATTR, V5A_ATTR_PREFIX, blake3Digest, composeIfcx, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
+import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
+import { ATTR, IFCLITE_ATTR, V5A_ATTR_PREFIX, blake3Digest, composeIfcx, ifcxPropertyValue, integerRounding, parseIfcxJson, parseV5aKey, stringifyIfcx, type IfcxFile, type IfcxNode, type RoundedInteger } from '@ifc-lite/ifcx';
 import type { Ifc5ExportOptions, Ifc5ExportResult } from './ifc5-exporter.js';
+import { setMemberKey } from './ifc5-export-helpers.js';
 import { IFCX_DOC_CHUNK_PREFIX, IFCX_DOC_PSET_NAME } from './ifcx-step-native.js';
+import { restoreIfc5Georeference } from './ifc5-georeference-nodes.js';
 import { utf8ByteLength } from './ifc5-step-roundtrip.js';
+import { unroundedPropertyValue } from './unrounded-property-value.js';
+import { refuseBlindSetEdits, storePropertyBase } from './step-overlay-property-base.js';
 import { withoutComments } from './step-comment-skip.js';
 
 interface StoredIfcxPayload {
@@ -26,6 +30,13 @@ interface StoredIfcxPayload {
   meshRefs?: Array<[number, number]>; guidToPath?: Record<string, string>;
   psetNameMap?: Record<string, Record<string, string>>; propKeyMap?: Record<string, Record<string, string>>;
   extraTopLevel?: Record<string, unknown>; data: IfcxNode[];
+}
+
+/** Name of the source set a selective detach picks: by record id once bound, otherwise by name and GlobalId. */
+function detachedSourceSetName(store: IfcDataStore, change: EffectiveChange): string | undefined {
+  return extractPropertiesOnDemand(store, change.entityId).find((set) => change.setExpressId !== undefined
+    ? 'expressId' in set && set.expressId === change.setExpressId
+    : set.name === change.setName && set.globalId === change.setGlobalId)?.name;
 }
 
 const ROOT_PROP_NAMES = new Set(['Name', 'Description', 'ObjectType']);
@@ -158,7 +169,7 @@ function parseStoredPayload(props: Array<{ name: string; value: unknown }>): { p
   if (indexedChunks.length === 0) return undefined;
   indexedChunks.sort((a, b) => a.idx - b.idx);
   for (let i = 0; i < indexedChunks.length; i++) if (indexedChunks[i].idx !== i) throw new Error(`Missing or duplicate chunk ${IFCX_DOC_CHUNK_PREFIX}${i} in ${IFCX_DOC_PSET_NAME}.`);
-  const parsed = JSON.parse(indexedChunks.map((c) => c.text).join('')) as StoredIfcxPayload;
+  const parsed = parseIfcxJson(indexedChunks.map((c) => c.text).join('')) as StoredIfcxPayload;
   if (!isPlainObject(parsed) || parsed.formatVersion !== 1 || !isPlainObject(parsed.header) || typeof parsed.header.ifcxVersion !== 'string'
     || !Array.isArray(parsed.imports) || !isPlainObject(parsed.schemas) || !Array.isArray(parsed.data)
     || (parsed.guidToPath !== undefined && !isPlainObject(parsed.guidToPath))
@@ -249,6 +260,15 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
     return mesh;
   };
 
+  // Only this session's edits are reported: the rest of the document goes back as it came.
+  const roundedIntegers: RoundedInteger[] = [];
+  const propertyPatch = (entityId: number, setName: string, key: string, prop: Pick<Property, 'name' | 'value' | 'type'>): unknown => {
+    const value = unroundedPropertyValue(dataStore, mutationView, entityId, setName, prop);
+    const rounding = integerRounding(value, prop.type, !key.startsWith(V5A_ATTR_PREFIX));
+    if (rounding) roundedIntegers.push({ entityId, psetName: setName, propertyName: prop.name, ...rounding });
+    return ifcxPropertyValue(value, prop.type) ?? null;
+  };
+
   let meshCount = 0, propertyCount = 0;
   const restoredData: IfcxNode[] = parsed.data.map((node, idx) => {
     const refId = meshRefByIndex.get(idx);
@@ -282,10 +302,14 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
       if (exact !== undefined) return exact;
       const rawPset = resolveRawPset(targetPath, setName), flatKey = `${ATTR.PROP_PREFIX}${propName}`;
       return rawPset === 'Pset_Ifc5Properties' && !ROOT_PROP_NAMES.has(propName) && composed.get(targetPath)?.attributes.has(flatKey)
-        ? flatKey : `${V5A_ATTR_PREFIX}${rawPset}::${propName}`;
+        ? flatKey : setMemberKey(rawPset, propName);
     };
     const rank = (kind: string): number => (kind === 'pset-deleted' ? 0 : kind === 'pset-added' ? 1 : 2);
     const orderedChanges = [...(mutationView.getEffectiveChanges?.() ?? [])].sort((a, b) => rank(a.kind) - rank(b.kind));
+
+    for (const id of new Set(orderedChanges.map(change => change.entityId))) {
+      if (!mutationView.isDeleted?.(id)) refuseBlindSetEdits(dataStore, mutationView, id, storePropertyBase(dataStore, mutationView, id));
+    }
 
     const patchesByPath = new Map<string, Record<string, unknown>>();
     for (const change of orderedChanges) {
@@ -303,17 +327,23 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
         if (change.deleted) patch[key] = null;
         else {
           const mut = mutationView.getPropertyMutation?.(change.entityId, change.setName, change.name);
-          patch[key] = mut ? (mut.value ?? null) : (change.newValue ?? null);
+          patch[key] = mut ? propertyPatch(change.entityId, change.setName, key, { name: change.name, value: mut.value ?? null, type: mut.valueType ?? PropertyValueType.String }) : (change.newValue ?? null);
         }
       } else if (change.kind === 'pset-added' && change.setName) {
         const pset = mutationView.getForEntity(change.entityId).find((s) => s.name === change.setName);
-        if (pset) for (const prop of pset.properties) patch[resolvePropKey(targetPath, change.setName, prop.name)] = prop.value ?? null;
+        if (pset) for (const prop of pset.properties) {
+          const key = resolvePropKey(targetPath, change.setName, prop.name);
+          patch[key] = propertyPatch(change.entityId, change.setName, key, prop);
+        }
       } else if (change.kind === 'pset-deleted' && change.setName) {
         // Members are keyed by set name. IFCX -> STEP gives each element unique
-        // set names, so a detach by GlobalId removes exactly that set (#13829).
-        const rawPset = resolveRawPset(targetPath, change.setName), prefix = `${V5A_ATTR_PREFIX}${rawPset}::`;
+        // set names, so a detach by GlobalId removes exactly that set. A replayed
+        // selector may match no set, and must then not remove a namesake (#13829).
+        const setName = change.setGlobalId === undefined ? change.setName : detachedSourceSetName(dataStore, change);
+        if (setName === undefined) continue;
+        const rawPset = resolveRawPset(targetPath, setName);
         for (const k of composed.get(targetPath)?.attributes.keys() ?? []) {
-          if (k.startsWith(prefix)) patch[k] = null;
+          if (parseV5aKey(k)?.setName === rawPset) patch[k] = null;
           else if (rawPset === 'Pset_Ifc5Properties' && k.startsWith(ATTR.PROP_PREFIX) && !ROOT_PROP_NAMES.has(k.slice(ATTR.PROP_PREFIX.length))) patch[k] = null;
         }
       } else {
@@ -327,9 +357,12 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
     ...(isPlainObject(parsed.extraTopLevel) ? parsed.extraTopLevel : {}),
     header: parsed.header, imports: parsed.imports, schemas: parsed.schemas, data: restoredData,
   };
-  const content = options.prettyPrint !== false ? JSON.stringify(file, null, 2) : JSON.stringify(file);
+  const georeference = restoreIfc5Georeference(dataStore, mutationView, options, file);
+  file.schemas = { ...file.schemas, ...georeference.schemas };
+  const content = stringifyIfcx(file, options.prettyPrint !== false);
   return {
     content,
-    stats: { nodeCount: restoredData.length, propertyCount, meshCount, fileSize: utf8ByteLength(content), skippedCount: 0, unrepresentedPropertySets: [], propertyCollisions: [] },
+    stats: { nodeCount: restoredData.length, propertyCount, meshCount, fileSize: utf8ByteLength(content), skippedCount: 0, unrepresentedPropertySets: [], propertyCollisions: [], roundedIntegers, leftOutElements: [], parametricDataLeftOut: [], globalIdsLeftOut: [], groupMembersLeftOut: [], quantitiesLeftOut: [],
+      georeferencingLeftOut: georeference.leftOut, propertiesLeftOut: [] },
   };
 }

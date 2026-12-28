@@ -150,7 +150,7 @@ describe('single-class enumeration reads the created-entity class index (#5413)'
     view.deleteEntity(a.expressId);
     expect(column()).toEqual([b.expressId]);
     view.restoreNewEntity(a);
-    expect(column()).toEqual([b.expressId, a.expressId]);
+    expect(column()).toEqual([a.expressId, b.expressId]); // Back in its old place (#14449).
     expect(ids(iterateEffectiveEntityIds(source(), view, ['IFCCOLUMN']))).toEqual(column());
     view.clear();
     expect(column()).toEqual([]);

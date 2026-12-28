@@ -141,6 +141,19 @@ test('an edit while the lazy loader is pending prevents dispatch after it become
   assert.equal(dispatched, 1, 'an unchanged anchor dispatches once when the loader is ready');
 });
 
+test('a store update that says nothing about the site does not cancel a load that was just asked for', async () => {
+  seed(swissModel('m', 1, 'LN02'));
+  const captured = await resolveSiteContextAnchor('m');
+  assert.ok(captured.ok);
+  let dispatched = 0;
+  const pending = runForCurrentSiteContextAnchor('m', captured, Promise.resolve(async () => { dispatched++; }));
+  // Lands while the click is still being checked, as a finished spatial index does.
+  await Promise.resolve();
+  useViewerStore.getState().updateModel('m', { collapsed: true });
+  await pending;
+  assert.equal(dispatched, 1);
+});
+
 
 function rectangle(): FederatedModel {
   const model = swissModel('m', 1, 'LN02');
@@ -164,10 +177,44 @@ test('rotating a rectangular subject at an unchanged centre refuses the captured
   assert.equal(dispatched, false);
 });
 
+/** `rectangle()`, 8 × 2 m, with its walls drawn at `degrees` to the model's axes. */
+function turnedRectangle(degrees: number): FederatedModel {
+  const model = rectangle();
+  const c = Math.cos(degrees * Math.PI / 180), s = Math.sin(degrees * Math.PI / 180);
+  const positions = model.geometryResult!.meshes[0].positions;
+  for (let i = 0; i < positions.length; i += 3) {
+    const x = positions[i], z = positions[i + 2];
+    positions[i] = x * c - z * s;
+    positions[i + 2] = x * s + z * c;
+  }
+  return model;
+}
+
+test('a building along the model axes is looked for by the same four corners as before (#14151)', async () => {
+  seed(rectangle());
+  const anchor = await resolveSiteContextAnchor('m');
+  assert.ok(anchor.ok && anchor.subject?.footprint, 'the anchor carries a footprint');
+  const corners = anchor.subject.footprint[0].map(({ x, y }) => [Math.round(x - 2_600_000), Math.round(y - 1_200_000)].join());
+  assert.deepEqual(new Set(corners), new Set(['-4,-1', '4,-1', '4,1', '-4,1']));
+  assert.equal(corners.length, 4);
+});
+
+test('a building turned against the model axes is looked for by its own outline, not by the box around it (#14151)', async () => {
+  seed(turnedRectangle(30));
+  const anchor = await resolveSiteContextAnchor('m');
+  assert.ok(anchor.ok && anchor.subject?.footprint, 'the anchor carries a footprint');
+  const [ring] = anchor.subject.footprint;
+  const area = Math.abs(ring.reduce((sum, p, i) => {
+    const q = ring[(i + 1) % ring.length];
+    return sum + (p.x - ring[0].x) * (q.y - ring[0].y) - (q.x - ring[0].x) * (p.y - ring[0].y);
+  }, 0)) / 2;
+  assert.ok(Math.abs(area - 16) < 0.05, `the building covers 16 m², its box 45 m²; got ${area}`);
+});
+
 test('changes during the footprint projection await refuse the entire result (#10481)', async () => {
   const model = rectangle(); seed(model);
   const pending = resolveSiteContextAnchor('m');
-  // The centre continuation runs first, then waits for the four footprint projections.
+  // The centre continuation runs first, then waits for the footprint projections.
   queueMicrotask(() => seed({ ...model, spatialReference: { ...model.spatialReference!, confidence: 'assumed' } }));
   assert.deepEqual(await pending, { ok: false, reason: 'stale' });
 });
@@ -238,4 +285,18 @@ test('non-Swiss IFC with a non-LN02 vertical datum resolves to outside-switzerla
   } finally {
     configureCrsLoaders(previous);
   }
+});
+
+test('a model without a placement is only called not georeferenced once it has been read in full', async () => {
+  const { ifcDataStore, ...unread } = fixtureModel('unplaced');
+  const reasonFor = async (model: object) => {
+    seed({ ...unread, ...model } as FederatedModel);
+    const anchor = await resolveSiteContextAnchor('unplaced');
+    return anchor.ok ? 'ok' : anchor.reason;
+  };
+  assert.equal(await reasonFor({ isUnboundedStreaming: true, loadState: 'complete', ifcDataStore }), 'streaming');
+  assert.equal(await reasonFor({ isUnboundedStreaming: true, loadState: 'streaming-geometry' }), 'streaming');
+  for (const loadState of ['pending', 'streaming-geometry', 'hydrating-metadata']) assert.equal(await reasonFor({ loadState }), 'loading');
+  assert.equal(await reasonFor({ loadState: 'complete', ifcDataStore }), 'not-georeferenced');
+  assert.equal(await reasonFor({ loadState: 'complete' }), 'not-georeferenced', 'a finished mesh or point cloud has no data store');
 });

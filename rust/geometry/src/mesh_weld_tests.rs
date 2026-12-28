@@ -359,3 +359,30 @@ fn weld_keys_are_quantised_without_libm_round() {
     assert_eq!(INLINE_ROUNDS.with(Cell::get) - before, 20, "five inline roundings per key");
     assert_eq!(welded.0.len(), 9, "the duplicate corner still merges");
 }
+
+/// #14048: a collinear sliver dropped by the cleanup leaves its far vertex
+/// unreferenced. The weld never compacts positions, so that vertex (and the
+/// extent it spans) survives a weld that does merge something.
+#[test]
+fn a_weld_preserves_vertices_orphaned_by_collinear_cleanup_14048() {
+    let mut mesh = crate::Mesh::new();
+    let points: [[f32; 3]; 6] = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0], // a duplicate of vertex 0, so the weld merges
+        [1000.0, 0.0, 0.0],
+        [500.0, 0.0, 0.0],
+    ];
+    for p in points {
+        mesh.positions.extend_from_slice(&p);
+        mesh.normals.extend_from_slice(&[0.0, 0.0, 1.0]);
+    }
+    mesh.indices.extend_from_slice(&[0, 1, 2, 3, 1, 2, 0, 4, 5]);
+    mesh.drop_thin_triangles(crate::kernel::mesh_bridge::SNAP_GRID);
+    assert_eq!(mesh.indices.len(), 6, "the collinear sliver is dropped");
+    assert!(weld(&mut mesh, None).is_none());
+    assert_eq!(mesh.positions.len(), 5 * 3, "one duplicate merged, nothing else removed");
+    assert_eq!(mesh.bounds().1.x, 1000.0, "the orphaned far vertex is still there");
+    assert!(mesh.positions.chunks_exact(3).any(|p| p == [500.0, 0.0, 0.0]));
+}

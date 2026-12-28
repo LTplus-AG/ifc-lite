@@ -13,13 +13,16 @@
 
 use ifc_lite_processing::{process, MeshData, ProcessingRequest, ProcessingResult};
 
-fn run() -> ProcessingResult {
+fn fixture() -> String {
     let path = format!(
         "{}/tests/fixtures/issue_8308_omitted_axis2_mirror.ifc",
         env!("CARGO_MANIFEST_DIR")
     );
-    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("read {path}: {e}"));
-    process(&bytes, &ProcessingRequest::default(), &mut ())
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path}: {e}"))
+}
+
+fn run() -> ProcessingResult {
+    process(fixture().as_bytes(), &ProcessingRequest::default(), &mut ())
 }
 
 fn mesh(res: &ProcessingResult, id: u32) -> &MeshData {
@@ -89,5 +92,52 @@ fn omitted_axis2_uses_the_projected_plus_y_default() {
             );
         }
         normals_follow_winding(m, id);
+    }
+}
+
+/// #14257: an Axis2 along +X beside Axis3 = (1,2,3) lies in the plane of Axis3 and
+/// the default Axis1, so it fixes nothing and the frame is Axis3 with Axis3 × Axis1.
+/// Written as (1E12,0,0) its projection is rounding alone, but longer than the
+/// absolute 1e-6 it was compared with: Y was that rounding and the solid was
+/// flattened to 3% of its volume. The magnitude of a direction carries no meaning.
+#[test]
+fn a_long_axis2_builds_the_frame_of_the_unit_one_14257() {
+    // Z = (1,2,3)/√14, X = +X projected on its plane, Y = Z × X.
+    let (n, m) = (14f64.sqrt(), 13f64.sqrt());
+    let (x, y, z) = (
+        [13. / (n * m), -2. / (n * m), -3. / (n * m)],
+        [0., 3. / m, -2. / m],
+        [1. / n, 2. / n, 3. / n],
+    );
+    let expected = [0, 1, 2].map(|k| x[k] * 27. / 70. + y[k] * 13. / 70. + z[k]);
+    let record = "#42=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#1,1.,#32);";
+    let source = fixture();
+    assert_eq!(
+        source.matches(record).count(),
+        1,
+        "the fixture's #42 operator moved"
+    );
+    for axis2 in ["1.,0.,0.", "1.E12,0.,0.", "1.E150,0.,0."] {
+        let content = source.replace(
+            record,
+            &format!(
+                "#33=IFCDIRECTION((1.,2.,3.));\n#34=IFCDIRECTION(({axis2}));\n\
+             #42=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,#34,#1,1.,#33);"
+            ),
+        );
+        let res = process(content.as_bytes(), &ProcessingRequest::default(), &mut ());
+        let m = mesh(&res, 102);
+        let (volume, centroid) = moments(m);
+        assert!(
+            (volume - 0.56).abs() < TOL,
+            "Axis2 ({axis2}): signed volume {volume}"
+        );
+        for k in 0..3 {
+            assert!(
+                (centroid[k] - expected[k]).abs() < TOL,
+                "Axis2 ({axis2}): {centroid:?}, expected {expected:?}"
+            );
+        }
+        normals_follow_winding(m, 102);
     }
 }

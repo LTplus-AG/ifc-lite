@@ -1,5 +1,33 @@
 # @ifc-lite/charts
 
+## 0.10.3
+
+### Patch Changes
+
+- [#15478](https://github.com/LTplus-AG/ifc-lite/pull/15478) [`ff1cb0d`](https://github.com/LTplus-AG/ifc-lite/commit/ff1cb0dcbb9c4a94474e425e864e30427a7bae77) Thanks [@louistrue](https://github.com/louistrue)! - Distinguish narrow histogram intervals in labels and colors.
+- Updated dependencies [[`73e4878`](https://github.com/LTplus-AG/ifc-lite/commit/73e48788f2f440f0af5d14c35a826f82db0381e3), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`48d81ec`](https://github.com/LTplus-AG/ifc-lite/commit/48d81ecef937d7f975effb62362c51b71e68490e), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`073f3a8`](https://github.com/LTplus-AG/ifc-lite/commit/073f3a872278878f8d0197622bde5755247bdb1e)]:
+  - @ifc-lite/rules@0.10.1
+  - @ifc-lite/data@7.5.2
+  - @ifc-lite/lens@2.2.5
+
+## 0.10.2
+
+### Patch Changes
+
+- Updated dependencies [[`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`6214c8f`](https://github.com/LTplus-AG/ifc-lite/commit/6214c8f1eb50141c2e661e8dcc068613bf19b120)]:
+  - @ifc-lite/data@7.5.1
+  - @ifc-lite/rules@0.10.0
+  - @ifc-lite/lens@2.2.4
+
+## 0.10.1
+
+### Patch Changes
+
+- Updated dependencies [[`8dc85ec`](https://github.com/LTplus-AG/ifc-lite/commit/8dc85ecc8138d5b57b471331b8762b4091e63f67), [`e54311a`](https://github.com/LTplus-AG/ifc-lite/commit/e54311a4feb9927c533b359fc09626910470020e), [`585a218`](https://github.com/LTplus-AG/ifc-lite/commit/585a218f5e222faa76812e835555912444fb1067), [`19b4682`](https://github.com/LTplus-AG/ifc-lite/commit/19b468269bb203514d7f782680088e94660bce6f), [`43be9b6`](https://github.com/LTplus-AG/ifc-lite/commit/43be9b6ddcce68b4236f74f1e796736ca3ef6bf5), [`7204068`](https://github.com/LTplus-AG/ifc-lite/commit/720406841cea4ed3728ee479889bc15a1ebde17a), [`6b8a864`](https://github.com/LTplus-AG/ifc-lite/commit/6b8a8640ef28133cd4543821271fdb7b0ec40832), [`e6631c0`](https://github.com/LTplus-AG/ifc-lite/commit/e6631c0433f63ddcd031911d3ad43bdc4b3da29a), [`b2fbbb9`](https://github.com/LTplus-AG/ifc-lite/commit/b2fbbb91476b3cd629d129e29355133dc9045878), [`aa12f19`](https://github.com/LTplus-AG/ifc-lite/commit/aa12f19f3677c87deef4f2f4941696bc8bead852), [`391a82e`](https://github.com/LTplus-AG/ifc-lite/commit/391a82e142d97d0ba9babe2c9fe73006adbd199a), [`0411e5a`](https://github.com/LTplus-AG/ifc-lite/commit/0411e5a21c1014af70bf78f7fb9f9653e7932a2e)]:
+  - @ifc-lite/data@7.5.0
+  - @ifc-lite/rules@0.9.0
+  - @ifc-lite/lens@2.2.3
+
 ## 0.10.0
 
 ### Minor Changes

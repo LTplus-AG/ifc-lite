@@ -212,7 +212,7 @@ async function drawChartBlock(doc: ReportDoc, block: ReportChartBlock, aggregati
     // full result, so `null` here can only be ChartCard's own catch — the
     // chart is broken, not merely empty of data. Same split as the
     // subtitle above (`compose.ts`), worded for the chart body.
-    const message = block.message ?? (aggregation === null ? 'This chart could not be aggregated — edit it and re-export.' : 'No data for this chart.');
+    const message = block.message ?? (aggregation === null ? 'This chart could not be aggregated — edit it and re-export.' : aggregation.unbucketed > 0 ? 'No rows could be charted.' : 'No data for this chart.');
     if (block.message) {
       drawChartSourceMessage(doc, message, block.chart, 8);
     } else doc.text(message, block.chart.x, block.chart.y + 14);
@@ -237,6 +237,21 @@ async function drawChartBlock(doc: ReportDoc, block: ReportChartBlock, aggregati
     }
   }
 
+  // The layout reserves 14 pt between the graphics and the bucket table.
+  // Keep counts separate because unsupported values can overlap either group.
+  if (aggregation) {
+    const { unbucketed, unmeasured = 0, unsupported = 0 } = aggregation;
+    const rows = (n: number) => `${n.toLocaleString()} row${n === 1 ? '' : 's'}`;
+    const omissions = [
+      unbucketed && `${rows(unbucketed)} not charted`,
+      unmeasured && `${rows(unmeasured)} without a measure`,
+      unsupported && `${rows(unsupported)} with unsupported values`,
+    ].filter(Boolean).join(' · ');
+    if (omissions) {
+      doc.setFontSize(8);
+      doc.text(omissions, block.table.x, block.table.y - 4);
+    }
+  }
   if (block.table.rows.length > 0) {
     doc.table({
       startY: block.table.y,

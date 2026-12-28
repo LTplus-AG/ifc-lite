@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { TessellationQuality } from '@ifc-lite/geometry';
+import type { Attribution } from '@ifc-lite/geodata-ch';
+import type { SiteContextIssue } from '@ifc-lite/site-context';
 import type { WorldwideAnchor } from '@/store/slices/siteContextSlice';
 import type { LandXmlGeorefAssumptions } from './ingest/landXmlGeorefAssumptions.js';
 
@@ -16,6 +18,8 @@ export interface CompositionReplacement {
   requireIdle?: boolean;
   /** Called only after this primary load has cleared the previous scene. */
   onPrimaryReset?: () => void;
+  /** What Retry on the error card does, when the caller decides again instead of repeating the load. */
+  retry?: () => Promise<unknown>;
 }
 
 export interface IfcxOverlayAddOptions extends CompositionReplacement {
@@ -23,6 +27,12 @@ export interface IfcxOverlayAddOptions extends CompositionReplacement {
   offerRetry?: boolean;
   /** Guard the exact base and selection after overlay reads, before replacing the scene. */
   beforePrimaryReset?: () => void;
+  /**
+   * Add the layers to the layer stack whichever model is active, and load the stack again in its place while other
+   * models are open, so that they stay open with their edits (#14633). `beforePrimaryReset` and `onPrimaryReset` are
+   * then not called: the scene is not replaced.
+   */
+  keepOtherModels?: boolean;
 }
 
 export interface ModelLoadOptions {
@@ -35,6 +45,8 @@ export interface ModelLoadOptions {
   retryOperation?: (() => void) | null;
   /** IFCX layers composed over the loaded file (its base layer), strongest last; set even when empty for a one-layer stack (#12217). */
   ifcxOverlays?: Array<{ buffer: ArrayBuffer; name: string }>;
+  /** Called with the step that shows the composed stack in the Layers panel, instead of taking it: the caller swaps the stack later (#14633). */
+  holdLayerStack?: (publish: () => void) => void;
   workflowOwner?: string;
   // Auto-retry-at-lower-detail (resource-retry.ts): when a resource-limit
   // failure re-invokes loadFile, it forces this tier and marks the attempt
@@ -79,6 +91,20 @@ export interface ModelLoadOptions {
   siteContextArrival?: SiteContextArrival;
 }
 
+/** Structured detail when a valid footprint preview has zero 3D geometry (missing source heights, empty area, or underground buildings only). */
+export interface EmptyFootprintPreviewDetail {
+  kind: 'buildings';
+  /** Why no buildings were placed; defaults to `'source-heights'` when omitted. */
+  reason?: 'source-heights' | 'no-buildings' | 'underground-only';
+  unplacedCount: number;
+  totalCount: number;
+  /** Number of underground buildings omitted when `reason === 'underground-only'`. */
+  undergroundCount?: number;
+  message: string;
+  issues: readonly SiteContextIssue[];
+  attribution: readonly Attribution[];
+}
+
 /** Which fetch run a site-context load belongs to, so the one arrival step can tell a live run from a cancelled one. */
 export interface SiteContextArrival {
   /** The run's identity in the slice (`siteContextAbort`). */
@@ -89,12 +115,18 @@ export interface SiteContextArrival {
   wholeCategory?: boolean;
   /** Recorded with the model, so a changed project location retires it from the moment it is registered. */
   worldwideAnchor?: WorldwideAnchor;
+  /** Recorded with a Swiss layer, so a later load can tell whether it asks for the same area. */
+  fetchedArea?: string;
   /** False once the run was cancelled, replaced or detached: its model is then not adopted. */
   isCurrent(): boolean;
+  /** Panel-owned handler when a valid footprint preview yields zero buildings (empty area, underground-only, or 0/N placed in source-heights mode). Return true if handled inline so global load-error UI is not shown. */
+  onEmptyFootprintPreview?: (detail: EmptyFootprintPreviewDetail) => boolean;
+  /** Asked before a layer with known gaps goes into the scene. Return true to leave it out: the panel then reports why. */
+  onIncompleteLayer?: (issues: readonly SiteContextIssue[]) => boolean;
 }
 
 /** Federation placement/display options share loader ownership and source handles. */
-export interface FederationAddModelOptions extends Pick<ModelLoadOptions, 'siteContextArrival' | 'sourceHandle' | 'retryOperation' | 'workflowOwner' | 'gaussianPlacement' | 'gaussianUpAxis' | 'gaussianAttribution' | 'gaussianReplacingModelId' | 'onGaussianBudgetReserved' | 'onGaussianLoadSettled'> {
+export interface FederationAddModelOptions extends Pick<ModelLoadOptions, 'ifcxOverlays' | 'holdLayerStack' | 'siteContextArrival' | 'sourceHandle' | 'retryOperation' | 'workflowOwner' | 'gaussianPlacement' | 'gaussianUpAxis' | 'gaussianAttribution' | 'gaussianReplacingModelId' | 'onGaussianBudgetReserved' | 'onGaussianLoadSettled'> {
   name?: string;
   modelId?: string;
   loadedAt?: number;

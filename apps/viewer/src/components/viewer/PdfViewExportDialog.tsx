@@ -65,7 +65,7 @@ import { downloadBlob } from '@/lib/export/download';
 import { toast } from '@/components/ui/toast';
 import { formatScaleFactorLabel, formatSheetScaleLabel } from '@ifc-lite/drawing-2d';
 import { collectViewMeshes } from '@/lib/export/view-pdf/collect-view-meshes';
-import { readViewZoom } from '@/lib/export/view-pdf/view-pdf-export-source';
+import { assertViewPdfSourceCurrent, readViewZoom } from '@/lib/export/view-pdf/view-pdf-export-source';
 import { resolveKeptHalfSpace } from '@/lib/export/view-pdf/view-section-plane';
 import {
   estimateViewPdfLayout,
@@ -105,7 +105,6 @@ interface PdfViewExportDialogProps {
 
 /** The drafting scales offered as presets, coarsest detail last. */
 const SCALE_PRESETS = [10, 20, 50, 100, 200, 500] as const;
-
 
 export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfViewExportDialogProps) {
   const { t } = useTranslation();
@@ -150,7 +149,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
   }, []);
 
   // Released CPU geometry (#10264) is read back first; resident geometry reads synchronously.
-  const { source, status: sourceStatus } = useViewPdfSource(open, [models, geometryResult, hiddenEntities, isolatedEntities, typeVisibility, structuralViewMode,
+  const { source, status: sourceStatus, reason: sourceReason } = useViewPdfSource(open, [models, geometryResult, hiddenEntities, isolatedEntities, typeVisibility, structuralViewMode,
     sectionPlane, selectedStoreys, classFilter, projectionMode, mutationVersion, mutationViews]);
 
   const camera = source?.camera ?? null;
@@ -239,6 +238,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
         const { produceNativeViewPdf } = await import('@/lib/export/native-view-pdf');
         const { result, blob } = await produceNativeViewPdf(pdfInput);
         if (hasUnboundedStreamingModel(useViewerStore.getState().models)) throw new Error(t(UNBOUNDED_READ_ONLY_REASON));
+        assertViewPdfSourceCurrent(source, useViewerStore.getState());
         downloadBlob(blob, result.filename); return result;
       });
       const result = await runExport({
@@ -306,7 +306,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
       icon={<FileText className="h-5 w-5" />}
       title={t('sheetsPdf.pdfView.dialogTitle')}
       description={t('sheetsPdf.pdfView.dialogDescription')}
-      contentClassName="sm:max-w-md overflow-hidden"
+      contentClassName="sm:max-w-md"
       cancelLabel={t('common.cancel')}
       exportLabel={t('sheetsPdf.pdfView.exportButton')}
       exportingLabel={phase ? `${phase}...` : t('sheetsPdf.pdfView.exportingLabel')}
@@ -343,7 +343,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
           <Label className="w-24" htmlFor="pdf-view-custom-scale">
             1 :
           </Label>
-          <div className="flex flex-1 flex-col gap-1">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
             <Input
               id="pdf-view-custom-scale"
               type="number"
@@ -370,7 +370,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
 
       <PdfViewPageNotices
         preview={preview}
-        oversize={oversize} sourceStatus={sourceStatus}
+        oversize={oversize} sourceStatus={sourceStatus} sourceReason={sourceReason}
         projectionMode={camera?.projectionMode ?? null}
         onSwitchToOrthographic={() => setProjectionMode('orthographic')}
         formatMm={formatMm}

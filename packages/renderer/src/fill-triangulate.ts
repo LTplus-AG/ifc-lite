@@ -35,18 +35,23 @@
  *      vertices coincident with the ear's own corners, which is exactly the
  *      bridge duplicate that used to deadlock the clipper.
  *
- * Everything is O(n²) in the ring's vertex count, which is fine: fill regions
- * and cut cross-sections are tens of vertices, not thousands.
+ * Most cut faces have a handful of corners, but a curved wall or slab can have
+ * hundreds, so ear clipping must not rescan the whole ring for every ear.
  */
 
 import { chooseBridgeAnchor } from './fill-bridge-anchor.js';
+import { earClipSmall } from './fill-ear-clip-small.js';
+import { earClipExact } from './fill-ear-clip.js';
 import {
-  orient,
+  AABB_MIN_SPAN,
+  AABB_PAD_REL,
+  isSafeCoord,
   pointOnSegment,
-  ringScale,
-  samePoint,
   type Pt,
 } from './fill-predicates.js';
+
+/** Corner count from which the indexed ear clipper pays for its set-up. */
+const SMALL_RING_THRESHOLD = 12;
 
 // Re-exported so consumers keep importing `Pt` alongside the triangulator they
 // already import; it is DEFINED in `fill-predicates.ts`, the leaf module, so
@@ -85,10 +90,43 @@ function pointInRing(p: Pt, ring: readonly Pt[]): boolean {
   return inside;
 }
 
+interface RingAabb {
+  minX: number; maxX: number; minZ: number; maxZ: number; pad: number; aabbSafe: boolean;
+}
+
+function computeRingAabb(ring: readonly Pt[]): RingAabb {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  let aabbSafe = true;
+  for (let i = 0; i < ring.length; i++) {
+    const x = ring[i].x, z = ring[i].z;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+    if (!isSafeCoord(x, z)) aabbSafe = false;
+  }
+  const span = (maxX - minX) + (maxZ - minZ);
+  return { minX, maxX, minZ, maxZ, pad: AABB_PAD_REL * span, aabbSafe: aabbSafe && span >= AABB_MIN_SPAN };
+}
+
 /** True when `p` lies on one of the ring's edges, endpoints included. */
-function pointOnRing(p: Pt, ring: readonly Pt[]): boolean {
+function pointOnRing(p: Pt, ring: readonly Pt[], aabbSafe: boolean): boolean {
+  const px = p.x, pz = p.z;
+  const checkAabb = aabbSafe && isSafeCoord(px, pz);
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    if (pointOnSegment(p, ring[i], ring[j], true)) return true;
+    const a = ring[i], b = ring[j];
+    if (checkAabb) {
+      const minX = a.x < b.x ? a.x : b.x, maxX = a.x > b.x ? a.x : b.x;
+      const minZ = a.z < b.z ? a.z : b.z, maxZ = a.z > b.z ? a.z : b.z;
+      const span = (maxX - minX) + (maxZ - minZ);
+      if (span >= AABB_MIN_SPAN) {
+        const pad = AABB_PAD_REL * span;
+        if (px < minX - pad || px > maxX + pad || pz < minZ - pad || pz > maxZ + pad) continue;
+      } else if (span === 0 && (px !== a.x || pz !== a.z)) {
+        continue;
+      }
+    }
+    if (pointOnSegment(p, a, b, true)) return true;
   }
   return false;
 }
@@ -99,9 +137,19 @@ function pointOnRing(p: Pt, ring: readonly Pt[]): boolean {
  * vertices and shared edge stretches (a hole flush against the boundary) are
  * skipped rather than decided.
  */
-function ringInsideRing(inner: readonly Pt[], outer: readonly Pt[]): boolean {
+function ringInsideRing(inner: readonly Pt[], outer: readonly Pt[], outerBox: RingAabb): boolean {
+  if (outerBox.aabbSafe && inner.length > 0) {
+    const x0 = inner[0].x, z0 = inner[0].z;
+    if (
+      isSafeCoord(x0, z0) &&
+      (x0 < outerBox.minX - outerBox.pad || x0 > outerBox.maxX + outerBox.pad ||
+        z0 < outerBox.minZ - outerBox.pad || z0 > outerBox.maxZ + outerBox.pad)
+    ) {
+      return false;
+    }
+  }
   for (const p of inner) {
-    if (pointOnRing(p, outer)) continue;
+    if (pointOnRing(p, outer, outerBox.aabbSafe)) continue;
     return pointInRing(p, outer);
   }
   return false;
@@ -125,18 +173,32 @@ export interface RingGroup {
  * which is why no explicit tree is built.
  */
 export function groupRingsByNesting(rings: readonly (readonly Pt[])[]): RingGroup[] {
-  const usable = rings.filter((r) => r.length >= 3).map((r) => r.slice());
-  const depth = usable.map((r, i) =>
-    usable.reduce((d, other, j) => (j !== i && ringInsideRing(r, other) ? d + 1 : d), 0),
-  );
+  const usable: Pt[][] = [];
+  for (let i = 0; i < rings.length; i++) {
+    if (rings[i].length >= 3) usable.push(rings[i].slice());
+  }
+  const k = usable.length;
+  if (k === 0) return [];
+  if (k === 1) return [{ outer: usable[0], holes: [] }];
+
+  const boxes = usable.map(computeRingAabb);
+  const depth = new Int32Array(k);
+  for (let i = 0; i < k; i++) {
+    let d = 0;
+    for (let j = 0; j < k; j++) {
+      if (j !== i && ringInsideRing(usable[i], usable[j], boxes[j])) d++;
+    }
+    depth[i] = d;
+  }
 
   const groups: RingGroup[] = [];
-  for (let i = 0; i < usable.length; i++) {
+  for (let i = 0; i < k; i++) {
     if (depth[i] % 2 !== 0) continue;
     const holes: Pt[][] = [];
-    for (let j = 0; j < usable.length; j++) {
-      if (j === i || depth[j] !== depth[i] + 1) continue;
-      if (ringInsideRing(usable[j], usable[i])) holes.push(usable[j]);
+    const childDepth = depth[i] + 1;
+    for (let j = 0; j < k; j++) {
+      if (j === i || depth[j] !== childDepth) continue;
+      if (ringInsideRing(usable[j], usable[i], boxes[i])) holes.push(usable[j]);
     }
     groups.push({ outer: usable[i], holes });
   }
@@ -205,15 +267,6 @@ export function joinHoles(outer: Pt[], holes: Pt[][]): Pt[] {
   return result;
 }
 
-function pointInTriangle(p: Pt, a: Pt, b: Pt, c: Pt): boolean {
-  const s1 = (p.x - c.x) * (a.z - c.z) - (a.x - c.x) * (p.z - c.z);
-  const s2 = (p.x - a.x) * (b.z - a.z) - (b.x - a.x) * (p.z - a.z);
-  const s3 = (p.x - b.x) * (c.z - b.z) - (c.x - b.x) * (p.z - b.z);
-  const hasNeg = s1 < 0 || s2 < 0 || s3 < 0;
-  const hasPos = s1 > 0 || s2 > 0 || s3 > 0;
-  return !(hasNeg && hasPos);
-}
-
 /**
  * Ear-clipping triangulation of a simple polygon (which may be a bridged
  * polygon-with-holes). Returns triangles as index triples into `ring`.
@@ -253,96 +306,13 @@ function pointInTriangle(p: Pt, a: Pt, b: Pt, c: Pt): boolean {
  * thread needs — is that it returns in bounded time, emits only vertices it
  * was given, and stays inside the input's own extent.
  * `fill-triangulate.test.ts` pins those.
+ *
+ * Rings below {@link SMALL_RING_THRESHOLD} corners take the plain loop; larger
+ * ones take `earClipExact`, which returns the same triangles in the same order
+ * without rescanning the ring for every ear.
  */
 export function earClip(ring: ReadonlyArray<Pt>): number[][] {
-  const n = ring.length;
-  if (n < 3) return [];
-  // No 3-vertex fast path: it returned the caller's index order unnormalised,
-  // so a clockwise TRIANGLE came back clockwise while a clockwise quad came
-  // back counter-clockwise. The winding-normalisation below costs nothing at
-  // n = 3 and makes every emitted triangle agree.
-
-  // Coordinate comparisons are measured against the ring's own extent, so the
-  // same ring triangulates identically whether it is stated in metres or in
-  // millimetres.
-  const scale = ringScale(ring);
-
-  // Walk the ring counter-clockwise so the ear test below has a fixed sign.
-  let area2 = 0;
-  for (let i = 0; i < n; i++) {
-    const a = ring[i];
-    const b = ring[(i + 1) % n];
-    area2 += a.x * b.z - b.x * a.z;
-  }
-  const indices: number[] = [];
-  for (let i = 0; i < n; i++) indices.push(area2 > 0 ? i : n - 1 - i);
-
-  const triangles: number[][] = [];
-  let safety = indices.length * indices.length;
-
-  while (indices.length > 3 && safety-- > 0) {
-    let found = false;
-    for (let i = 0; i < indices.length; i++) {
-      if (!isEar(ring, indices, i, scale)) continue;
-      const m = indices.length;
-      triangles.push([indices[(i + m - 1) % m], indices[i], indices[(i + 1) % m]]);
-      indices.splice(i, 1);
-      found = true;
-      break;
-    }
-    if (found) continue;
-
-    const degenerate = findZeroAreaVertex(ring, indices);
-    if (degenerate < 0) break; // see the note above on partial output
-    indices.splice(degenerate, 1);
-  }
-
-  if (indices.length === 3) {
-    triangles.push([indices[0], indices[1], indices[2]]);
-  }
-  return triangles;
-}
-
-function isEar(
-  ring: ReadonlyArray<Pt>,
-  indices: readonly number[],
-  i: number,
-  scale: number,
-): boolean {
-  const m = indices.length;
-  const ia = indices[(i + m - 1) % m];
-  const ib = indices[i];
-  const ic = indices[(i + 1) % m];
-  const a = ring[ia];
-  const b = ring[ib];
-  const c = ring[ic];
-
-  if (orient(a, b, c) <= 0) return false; // reflex or degenerate corner
-
-  for (let j = 0; j < m; j++) {
-    const ij = indices[j];
-    if (ij === ia || ij === ib || ij === ic) continue;
-    const p = ring[ij];
-    if (samePoint(p, a, scale) || samePoint(p, b, scale) || samePoint(p, c, scale)) continue;
-
-    const prev = ring[indices[(j + m - 1) % m]];
-    const next = ring[indices[(j + 1) % m]];
-    if (orient(prev, p, next) > 0) continue; // strictly convex — cannot obstruct
-
-    if (pointInTriangle(p, a, b, c)) return false;
-  }
-  return true;
-}
-
-function findZeroAreaVertex(ring: ReadonlyArray<Pt>, indices: readonly number[]): number {
-  const m = indices.length;
-  for (let i = 0; i < m; i++) {
-    const a = ring[indices[(i + m - 1) % m]];
-    const b = ring[indices[i]];
-    const c = ring[indices[(i + 1) % m]];
-    if (orient(a, b, c) === 0) return i;
-  }
-  return -1;
+  return ring.length < SMALL_RING_THRESHOLD ? earClipSmall(ring) : earClipExact(ring);
 }
 
 /**
@@ -364,6 +334,15 @@ export interface TriangulatedRings {
  * without holes are byte-identical to before #2516.
  */
 export function triangulateRings(rings: readonly (readonly Pt[])[]): TriangulatedRings {
+  if (rings.length === 1) {
+    const ring = rings[0];
+    if (ring.length < 3) return { points: [], triangles: [] };
+    const triangles = earClip(ring);
+    return triangles.length === 0
+      ? { points: [], triangles: [] }
+      : { points: ring.slice(), triangles };
+  }
+
   const points: Pt[] = [];
   const triangles: number[][] = [];
 

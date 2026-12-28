@@ -48,8 +48,8 @@ function occludingFaces(polygons: readonly DrawingPolygon[]): Face[] {
 
 /**
  * The faces whose boxes may meet a line's box, found by a grid over the faces' boxes built once per drawing, so a drawing of
- * thousands of lines and cut faces does not test every line against every face. `near` returns a superset of the faces the exact
- * box test keeps, in the faces' own order, so the test after it keeps the same faces in the same order as a scan of all of them.
+ * thousands of lines and cut faces does not test every line against every face. The cells hold a superset of the faces the exact
+ * box test keeps, so `near` returns the same faces in the same order as that test over all of them.
  */
 class FaceBoxGrid {
   private readonly cells: number[][];
@@ -91,7 +91,7 @@ class FaceBoxGrid {
   private cellX(x: number): number { return Math.max(0, Math.min(this.nx - 1, Math.floor((x - this.minX) / this.sizeX))); }
   private cellY(y: number): number { return Math.max(0, Math.min(this.ny - 1, Math.floor((y - this.minY) / this.sizeY))); }
 
-  /** The faces filed in the cells the box `lo`..`hi` (grown by the tolerance) meets, in the faces' order. */
+  /** The faces whose box meets the box `lo`..`hi` grown by the tolerance, in the faces' order. */
   near(lo: Point2D, hi: Point2D): Face[] {
     const stamp = ++this.stamp;
     const found: number[] = [];
@@ -101,7 +101,8 @@ class FaceBoxGrid {
         for (const i of this.cells[y * this.nx + x]) {
           if (this.seen[i] === stamp) continue;
           this.seen[i] = stamp;
-          found.push(i);
+          const f = this.faces[i];
+          if (f.max.x >= lo.x - t && f.min.x <= hi.x + t && f.max.y >= lo.y - t && f.min.y <= hi.y + t) found.push(i);
         }
       }
     }
@@ -110,12 +111,14 @@ class FaceBoxGrid {
   }
 }
 
-/** Distance from `p` to the segment `a`-`b`. */
-function segmentDistance(p: Point2D, a: Point2D, b: Point2D): number {
+/** Whether `p` lies within `tolerance` of the segment `a`-`b`. */
+function nearSegment(p: Point2D, a: Point2D, b: Point2D, tolerance: number): boolean {
   const dx = b.x - a.x, dy = b.y - a.y;
   const len2 = dx * dx + dy * dy;
   const t = len2 > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0;
-  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+  const ex = p.x - (a.x + t * dx), ey = p.y - (a.y + t * dy);
+  // `Math.hypot` is slow, and nearly every point is clearly further off: it decides only what is within a hair of the limit.
+  return !(ex * ex + ey * ey > 1.01 * tolerance * tolerance) && Math.hypot(ex, ey) <= tolerance;
 }
 
 /** Whether `p` is inside the face, further than `tolerance` from every ring (even-odd, so a hole is outside). */
@@ -125,7 +128,7 @@ function strictlyInside(face: Face, p: Point2D, tolerance: number): boolean {
   for (const ring of face.rings) {
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
       const a = ring[j], b = ring[i];
-      if (segmentDistance(p, a, b) <= tolerance) return false;
+      if (nearSegment(p, a, b, tolerance)) return false;
       if ((a.y > p.y) !== (b.y > p.y) && p.x < a.x + ((p.y - a.y) * (b.x - a.x)) / (b.y - a.y)) inside = !inside;
     }
   }
@@ -161,7 +164,7 @@ function crossings(face: Face, s: Point2D, e: Point2D, tolerance: number, out: n
   for (const ring of face.rings) {
     for (const v of ring) {
       const t = ((v.x - s.x) * rx + (v.y - s.y) * ry) / len2;
-      if (t > 0 && t < 1 && segmentDistance(v, s, e) <= tolerance) vertices.push(t);
+      if (t > 0 && t < 1 && nearSegment(v, s, e, tolerance)) vertices.push(t);
     }
   }
   out.push(...vertices);
@@ -202,7 +205,7 @@ export function dropInsideCutFaces(lines: readonly DrawingLine[], polygons: read
     const own = (f: Face) => onPlane && f.entityId === line.entityId && f.modelIndex === line.modelIndex;
     const lo = { x: Math.min(s.x, e.x), y: Math.min(s.y, e.y) }, hi = { x: Math.max(s.x, e.x), y: Math.max(s.y, e.y) };
     // Faces within the tolerance of the line, so the face on the far side of a seam the line runs on is one of them.
-    const near = grid.near(lo, hi).filter((f) => f.max.x >= lo.x - tolerance && f.min.x <= hi.x + tolerance && f.max.y >= lo.y - tolerance && f.min.y <= hi.y + tolerance);
+    const near = grid.near(lo, hi);
     if (near.length === 0) { out.push(line); continue; }
     const ts = [0, 1];
     for (const f of near) crossings(f, s, e, tolerance, ts);

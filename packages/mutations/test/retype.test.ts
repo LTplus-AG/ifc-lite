@@ -290,16 +290,16 @@ describe('MutablePropertyView.importMutations — skipped CREATE_ENTITY (#2044)'
       expect(warnSpy.mock.calls[0][0]).toContain('restoreNewEntity()');
       warnSpy.mockClear();
 
-      // The companion path (restoreNewEntity() before importMutations())
-      // still hits the same CREATE_ENTITY switch case unconditionally, so
-      // the warning fires here too — the README documents this ("only the
-      // console.warn ... still fires").
       const c = new MutablePropertyView(null, 'm1');
       c.setExpressIdWatermark(1000);
-      c.restoreNewEntity(a.getNewEntity(created.expressId)!);
+      c.restoreNewEntity(created);
       c.importMutations(json);
 
-      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).not.toHaveBeenCalled();
+      expect(c.getMutations().find(row => row.type === 'CREATE_ENTITY')).toMatchObject({
+        id: created.creationId,
+        entityId: created.expressId,
+      });
     } finally {
       warnSpy.mockRestore();
     }

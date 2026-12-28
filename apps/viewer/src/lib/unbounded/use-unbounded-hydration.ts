@@ -21,6 +21,7 @@ export interface HydrationChangeEvent {
 export interface AsyncHydratingDataStore {
   hydrateEntityAsync(expressId: number): Promise<unknown>;
   isEntityHydrated?: (expressId: number) => boolean;
+  isEntityUnread?: (expressId: number) => boolean;
   isEntitySetsTruncated?: (expressId: number) => boolean;
   hasOmittedPredefinedSets?: (expressId: number) => boolean;
   onHydrationChange?: (listener: (event?: HydrationChangeEvent) => void) => () => void;
@@ -33,9 +34,11 @@ export function isAsyncHydratingDataStore(value: unknown): value is AsyncHydrati
     && typeof (value as { hydrateEntityAsync?: unknown }).hydrateEntityAsync === 'function';
 }
 
-export function isUnboundedSetsTruncated(dataStore: unknown, expressId: number | null | undefined): boolean {
-  if (!expressId || !isAsyncHydratingDataStore(dataStore)) return false;
-  return Boolean(dataStore.isEntitySetsTruncated?.(expressId));
+/** What the panel says when the data of an object is missing, or a part of it. */
+export function unboundedGapNotice(dataStore: unknown, expressId: number | null | undefined) {
+  if (!expressId || !isAsyncHydratingDataStore(dataStore)) return null;
+  if (dataStore.isEntityUnread?.(expressId)) return 'properties.panel.recordUnreadNotice';
+  return dataStore.isEntitySetsTruncated?.(expressId) ? 'properties.panel.setsTruncatedNotice' : null;
 }
 
 export function hasUnboundedOmittedPredefinedSets(dataStore: unknown, expressId: number | null | undefined): boolean {

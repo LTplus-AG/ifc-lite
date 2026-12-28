@@ -16,6 +16,10 @@ use super::bspline_parse::{expand_knots, numbers, point_row};
 use super::curve_breaks::{bend_test, chord_distance, span_depths, turns_at, with_knot_breaks};
 use super::curve_refine::refine_span;
 
+pub(super) fn finite_point(p: &Point3<f64>) -> bool {
+    p.x.is_finite() && p.y.is_finite() && p.z.is_finite()
+}
+
 /// Extract a CartesianPoint's coordinates from a VertexPoint entity.
 pub(super) fn extract_vertex_coords(vertex: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<Point3<f64>> {
     let point_attr = vertex.get(slot::IfcVertexPoint::VERTEX_GEOMETRY.index())?;
@@ -312,14 +316,13 @@ fn sample_between(
     tolerance: f64,
 ) -> Vec<Point3<f64>> {
     let (t_min, t_max) = parsed.domain();
-
     // Restrict to the trim subrange when one was authored; degenerate or
     // out-of-span trims fall back to the full valid span.
     let (t_lo, t_hi) = match trim_range {
         Some((a, b)) => {
             let lo = a.min(b).max(t_min);
             let hi = a.max(b).min(t_max);
-            if hi - lo > tol::TRIM_SPAN_MIN * (t_max - t_min).min(1.0) { (lo, hi) } else { (t_min, t_max) }
+            if hi > lo { (lo, hi) } else { (t_min, t_max) }
         }
         None => (t_min, t_max),
     };
@@ -368,6 +371,9 @@ fn sample_between(
     }
     points
 }
+
+mod trimmed;
+pub(super) use trimmed::sample_bspline_trimmed;
 
 #[cfg(test)]
 #[path = "curves_tests.rs"]

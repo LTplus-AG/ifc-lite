@@ -21,9 +21,11 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useViewerStore } from '@/store';
 import { toast } from '@/components/ui/toast';
+import { useDialogs } from '@/components/ui/confirm-dialog';
 import { useTranslation } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import type { CollabRole } from '@/store/slices/collabSlice';
+import { editsLostByLeaving } from '@/store/slices/unsent-edit-leave';
 import { buildShareUrl, mintRoomToken } from '@/lib/collab/share-link';
 import { describeSeedPhase, isCollabSeedInFlight } from '@/lib/collab/seed-phase';
 import { peerViewpoint, type PeerCamera } from '@/lib/collab/peer-viewpoint';
@@ -166,6 +168,8 @@ export function RoomPanel({ onClose }: RoomPanelProps) {
   const kickPeer = useViewerStore((s) => s.kickPeer);
   const revokeCollabLink = useViewerStore((s) => s.revokeCollabLink);
 
+  const { confirmDialog } = useDialogs();
+
   const [copied, setCopied] = useState(false);
   const [revoked, setRevoked] = useState(false);
 
@@ -215,10 +219,21 @@ export function RoomPanel({ onClose }: RoomPanelProps) {
     if (!(await kickPeer(clientId))) toast.error(t('zonesPanel.roomPanel.removePeerFailed', { name }));
   }, [kickPeer, t]);
 
-  const handleLeave = useCallback(() => {
+  const handleLeave = useCallback(async () => {
+    const asked = useViewerStore.getState().collabSession;
+    const lost = editsLostByLeaving(useViewerStore);
+    if (lost > 0 && !(await confirmDialog({
+      title: t('zonesPanel.roomPanel.leaveUnsentTitle'),
+      description: t('zonesPanel.roomPanel.leaveUnsentDescription', { count: lost }),
+      confirmLabel: t('zonesPanel.roomPanel.leaveUnsentConfirm'),
+      destructive: true,
+    }))) return;
+    // The session may have ended, or another begun, also of the same room, while the question was open.
+    const now = useViewerStore.getState();
+    if (now.collabRoomId !== collabRoomId || now.collabSession !== asked) return;
     stopCollab();
     onClose();
-  }, [stopCollab, onClose]);
+  }, [confirmDialog, t, collabRoomId, stopCollab, onClose]);
 
   const jumpToPeer = useCallback(
     (camera: PeerCamera | undefined) => {
@@ -358,7 +373,7 @@ export function RoomPanel({ onClose }: RoomPanelProps) {
             variant="ghost"
             size="sm"
             className="h-8 flex-1 justify-start gap-2 text-destructive hover:text-destructive"
-            onClick={handleLeave}
+            onClick={() => void handleLeave()}
           >
             <LogOut className="size-3.5" />
             {seeding ? t('zonesPanel.roomPanel.leaveAbandonsUploadLabel') : t('zonesPanel.roomPanel.leaveRoomLabel')}

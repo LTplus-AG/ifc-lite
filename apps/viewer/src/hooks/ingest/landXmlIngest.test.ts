@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, it } from 'node:test';
+import { landXmlWarningText } from './landXmlWarningText.js';
 import assert from 'node:assert/strict';
 import { IfcAPI } from '@ifc-lite/wasm';
 import { FederationRegistry } from '@ifc-lite/renderer';
@@ -132,7 +133,7 @@ it('reports pipe mesh truncation even after ordinary warning capacity is exhaust
   const result = buildLandXmlPipeComponents(document, 1);
   assert.equal(result.components.length, 10_000);
   assert.equal(result.warnings.length, 1_000);
-  assert.match(result.warnings.at(-1) ?? '', /Stopped LandXML pipe rendering after 10000 meshes/);
+  assert.match(landXmlWarningText(result.warnings.at(-1) ?? ''), /Stopped LandXML pipe rendering after 10000 meshes/);
 });
 
 it('fragments high-valence component transfers below cursor credit without losing stable face provenance (#5050)', () => {
@@ -332,7 +333,7 @@ describe('LandXML 1.2 TIN ingest (#4937)', () => {
     assert.deepEqual(streamed.semanticDocument.rendering.surfaceCounts[0], {
       ...direct.semanticDocument.rendering.surfaceCounts[0], droppedReframeFaces: 1,
     });
-    assert.ok(streamed.warnings.some((warning) => /Skipped 1 degenerate face/.test(warning)));
+    assert.ok(streamed.warnings.map(landXmlWarningText).some((warning) => /Skipped 1 degenerate face/.test(warning)));
   });
 
   it('matches the direct frozen-frame warning after two real-WASM surface records are credited (#5161)', async () => {
@@ -373,7 +374,7 @@ describe('LandXML 1.2 TIN ingest (#4937)', () => {
       parsed, components, preflight, new Map(), skipped, pipes.warnings, pipes.droppedComponentCount,
     );
     assert.deepEqual(streamed.warnings, direct.warnings);
-    assert.ok(streamed.warnings.some((warning) => warning.includes('Egg pipe cross-section is retained but not rendered')));
+    assert.ok(streamed.warnings.map(landXmlWarningText).some((warning) => warning.includes('Egg pipe cross-section is retained but not rendered')));
   });
 
   it('loads persisted pre-triangulation surface records without new optional fields (#5043)', async () => {
@@ -592,7 +593,7 @@ describe('LandXML 1.2 TIN ingest (#4937)', () => {
     assert.equal(result.geometryResult.totalVertices, 3);
     assert.equal(result.geometryResult.totalTriangles, 1);
     assert.deepEqual(result.geometryResult.meshes[0].origin, [0, 0, 0]);
-    assert.ok(result.warnings.some((warning) => /Skipped 1 degenerate face/.test(warning)));
+    assert.ok(result.warnings.map(landXmlWarningText).some((warning) => /Skipped 1 degenerate face/.test(warning)));
   });
 
   it('preserves finite world bounds for a valid surface wider than 20 km', async () => {
@@ -625,7 +626,7 @@ describe('LandXML 1.2 TIN ingest (#4937)', () => {
       -5_100_000.5 - originShift.z,
     ]);
     assert.equal(result.geometryResult.coordinateInfo.originalBounds.max.x, 2_700_001);
-    assert.equal(result.warnings.some((warning) => /degenerate face|render frame/.test(warning)), false);
+    assert.equal(result.warnings.map(landXmlWarningText).some((warning) => /degenerate face|render frame/.test(warning)), false);
   });
 
   it('atomically refuses a source surface when one disconnected component misses the shared RTE envelope (#5161)', async () => {
@@ -886,7 +887,7 @@ describe('LandXML 1.2 TIN ingest (#4937)', () => {
     assertSectionNormals(ellipseMesh);
     const egg = await parseViewer(bytes(pipes.replace('<RectPipe width="2" height="10"/>', '<EggPipe span="2" height="10"/>')));
     assert.equal(egg.geometryResult.meshes.length, 0);
-    assert.ok(egg.warnings.some((warning) => warning.includes('Egg pipe cross-section is retained but not rendered')));
+    assert.ok(egg.warnings.map(landXmlWarningText).some((warning) => warning.includes('Egg pipe cross-section is retained but not rendered')));
   });
 
   it('keeps finite non-zero normals for representable micro-pipes (#5047)', async () => {
@@ -914,12 +915,12 @@ describe('LandXML 1.2 TIN ingest (#4937)', () => {
     assert.equal(parsed.pipeNetworks?.networks[0].pipes.length, 3, 'source semantics remain inspectable');
     const viewer = await parseViewer(bytes(pipes));
     assert.equal(viewer.geometryResult.meshes.length, 2, 'the valid sibling and ordinary complete pipe render');
-    assert.ok(viewer.warnings.some((warning) => warning.includes('bad-center') && warning.includes('every endpoint')));
+    assert.ok(viewer.warnings.map(landXmlWarningText).some((warning) => warning.includes('bad-center') && warning.includes('every endpoint')));
 
     const missingStart = pipes.replace('<Center>0 0 0</Center>', '<Center>0 0</Center>');
     const missingStartViewer = await parseViewer(bytes(missingStart));
     assert.equal(missingStartViewer.geometryResult.meshes.length, 1, 'a 2D start Center never creates a partial route');
-    assert.ok(missingStartViewer.warnings.some((warning) => warning.includes('bad-start')));
+    assert.ok(missingStartViewer.warnings.map(landXmlWarningText).some((warning) => warning.includes('bad-start')));
   });
 
   it('uses pipe-specific endpoint inverts when an authored structure Center is two-dimensional (#5047)', async () => {
@@ -944,8 +945,8 @@ describe('LandXML 1.2 TIN ingest (#4937)', () => {
     assert.equal(refusal.sourcePath, badPipe.sourcePath);
     const viewer = await parseViewer(bytes(pipes));
     assert.equal(viewer.geometryResult.meshes.length, 1, 'the valid no-invert sibling retains legitimate Center fallback');
-    assert.ok(viewer.warnings.some((warning) => warning.includes(`(${badPipe.sourceId})`) && warning.includes(refusal.code) && warning.includes(refusal.sourcePath)));
-    assert.ok(viewer.warnings.some((warning) => warning.includes('bad') && warning.includes('source semantic refusal')));
+    assert.ok(viewer.warnings.map(landXmlWarningText).some((warning) => warning.includes(`(${badPipe.sourceId})`) && warning.includes(refusal.code) && warning.includes(refusal.sourcePath)));
+    assert.ok(viewer.warnings.map(landXmlWarningText).some((warning) => warning.includes('bad') && warning.includes('source semantic refusal')));
   });
 
   it('keeps one-metre endpoint conflicts visible at huge elevations while exact duplicates remain valid (#5047)', async () => {
@@ -959,7 +960,7 @@ describe('LandXML 1.2 TIN ingest (#4937)', () => {
     )));
     const viewer = await parseViewer(bytes(conflict));
     assert.equal(viewer.geometryResult.meshes.length, 1, 'only the unaffected sibling renders');
-    assert.ok(viewer.warnings.some((warning) => warning.includes('P') && warning.includes('conflicting authored endpoint Invert elevations')));
+    assert.ok(viewer.warnings.map(landXmlWarningText).some((warning) => warning.includes('P') && warning.includes('conflicting authored endpoint Invert elevations')));
 
     const duplicates = base.replace('ELEVATION', '1000000000000000');
     const duplicateParsed = await parseDocument(duplicates);
@@ -978,6 +979,6 @@ describe('LandXML 1.2 TIN ingest (#4937)', () => {
     assert.ok(parsed.pipeNetworks?.refusals.some((item) => item.sourceId === badPipe.sourceId && item.message === 'an authored endpoint Invert is invalid'));
     const viewer = await parseViewer(bytes(pipes));
     assert.equal(viewer.geometryResult.meshes.length, 1, 'the bad pipe cannot silently route at Center elevation zero');
-    assert.ok(viewer.warnings.some((warning) => warning.includes('bad') && warning.includes('an authored endpoint Invert is invalid')));
+    assert.ok(viewer.warnings.map(landXmlWarningText).some((warning) => warning.includes('bad') && warning.includes('an authored endpoint Invert is invalid')));
   });
 });

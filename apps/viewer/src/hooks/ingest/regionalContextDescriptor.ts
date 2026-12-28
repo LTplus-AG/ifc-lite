@@ -4,7 +4,8 @@
 
 import { validateThreeDBagAreaBounds } from '@ifc-lite/site-context';
 import { validateFootprintRequest } from './footprintContextRequest';
-import { REGIONAL_AREA_PROVIDERS, type FootprintMassingMode, type RegionalAreaProvider, type RegionalContextRequest, type TerrainGroundGrid } from './regionalContextClient';
+import { REGIONAL_AREA_PROVIDERS, type FootprintMassingMode, type RegionalAreaProvider, type RegionalContextRequest } from './regionalContextClient';
+import type { TerrainGroundGrid } from './terrainGroundGrid';
 
 const VALID_MASSING_MODES: readonly FootprintMassingMode[] = ['planar', 'source-heights', 'estimated'];
 const MAX_GROUND_GRID_SIDE = 64;

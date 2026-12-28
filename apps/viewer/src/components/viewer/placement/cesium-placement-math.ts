@@ -9,7 +9,7 @@
  * `placement` panel's Georeference tab, #5505). Split out of the former
  * `CesiumPlacementEditor.tsx` monolith so both halves depend on one copy.
  */
-import type { MapConversion } from '@ifc-lite/parser';
+import { mapAxisPair, type MapConversion } from '@ifc-lite/parser';
 
 export function round2(value: number): number {
   return Math.round(value * 100) / 100;
@@ -41,7 +41,6 @@ export function normalizeDegrees(value: number): number {
 }
 
 export function axisAngleDegrees(conversion: Pick<MapConversion, 'xAxisAbscissa' | 'xAxisOrdinate'>): number {
-  return normalizeDegrees(
-    Math.atan2(conversion.xAxisOrdinate ?? 0, conversion.xAxisAbscissa ?? 1) * 180 / Math.PI,
-  );
+  const [abscissa, ordinate] = mapAxisPair(conversion.xAxisAbscissa, conversion.xAxisOrdinate);
+  return normalizeDegrees(Math.atan2(ordinate, abscissa) * 180 / Math.PI);
 }

@@ -373,6 +373,7 @@ pub(super) fn clip_triangle_with_epsilon(
             ])
         }
 
+        // `front_count` counts three vertices, so it is at most 3.
         _ => unreachable!(),
     }
 }

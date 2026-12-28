@@ -25,6 +25,8 @@ import {
 } from '@/lib/lists';
 import type { ListDefinition, ListGrouping } from '@/lib/lists';
 import { executeNativeList } from '@/lib/lists/execute-native-list';
+import { ListZoneGeometryChangedError } from '@/lib/zones/scene-drain-state';
+import { shownSaveFailure } from '@/lib/storage/save-result';
 import { carryListRun, listResultGrouping, listRunDefinition } from '@/lib/lists/run-provenance';
 import { beginActivity, finishActivity } from '@/lib/activity/activity-journal';
 import { analysisStampOf, useAnalysisStaleness } from '@/hooks/useAnalysisStaleness';
@@ -63,6 +65,7 @@ export function ListPanel() {
   const setListResult = useViewerStore((s) => s.setListResult);
   const setListExecuting = useViewerStore((s) => s.setListExecuting);
   const listError = useViewerStore((s) => s.listError);
+  const listErrorShown = useViewerStore((s) => s.listErrorShown);
   const setListError = useViewerStore((s) => s.setListError);
 
   // A draft handed off from "Create list" (search filter) opens straight into
@@ -121,7 +124,9 @@ export function ListPanel() {
         // column compileNameMatcher's ReDoS guard rejects. `view` stays put
         // (never reaches 'results'), so the error box renders over it.
         console.error('[Lists] Execution failed:', err);
-        detail = err instanceof Error ? err.message : String(err);
+        detail = err instanceof ListZoneGeometryChangedError
+          ? t('lists.panel.zoneGeometryChanged')
+          : err instanceof Error ? err.message : String(err);
         outcome = 'failed';
         setListError(detail);
       } finally {
@@ -268,7 +273,7 @@ export function ListPanel() {
       />
 
       {/* Rendered over whichever view is active — #4317. */}
-      {listError && <ListErrorBox message={listError} onDismiss={() => setListError(null)} />}
+      {listError && <ListErrorBox message={shownSaveFailure({ message: listError, shown: listErrorShown ?? undefined })} onDismiss={() => setListError(null)} />}
 
       {/* Content */}
       {view === 'library' && (

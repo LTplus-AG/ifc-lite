@@ -17,6 +17,7 @@ import { ViewportContainer } from './ViewportContainer';
 import {
   AnonymizedExportDialogHost,
   EntityContextMenuHost,
+  ExportChangesWarningsHost,
   ModelToolRailHost,
   SearchModalHost,
   TourHostLazy,
@@ -255,11 +256,10 @@ export function ViewerLayout() {
         <SearchModalHost />
         <TourHostLazy />
         <FlowStartupPrompt />
-        {/* Trigger-less: this instance exists so the entity context menu's
-            "Export anonymized…" (which only sets `anonymizedExportRequested`,
-            no trigger of its own) has a mounted dialog regardless of whether the export toolbar
-            dropdown is open. Same persistent host pattern as `FlavorDialogHost`; `toolbar/export-commands.ts` owns the `trigger` one. */}
+        {/* Mounted here so that they open while the export dropdown or the panel that asked for them is closed;
+            `toolbar/export-commands.ts` owns the anonymized export with a trigger. */}
         <AnonymizedExportDialogHost />
+        <ExportChangesWarningsHost />
         {/* The compact mobile controls (below or beside the viewport) and the desktop ribbon share command homes. */}
         <header>
         {safeMode && (

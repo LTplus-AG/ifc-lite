@@ -1,0 +1,8 @@
+diff --git a/packages/ifcx/src/param/export-product.ts b/packages/ifcx/src/param/export-product.ts
+--- a/packages/ifcx/src/param/export-product.ts
++++ b/packages/ifcx/src/param/export-product.ts
+@@ -156,3 +156,3 @@
+   }
+-  if (portsDigest === undefined) return withhold(portsDigest === undefined ? 'the record has no digest of them' : 'they do not match their digest');
++  if (!hasDigest(ports, portsDigest)) return withhold(portsDigest === undefined ? 'the record has no digest of them' : 'they do not match their digest');
+   return entries.flatMap(([id, value]) => {

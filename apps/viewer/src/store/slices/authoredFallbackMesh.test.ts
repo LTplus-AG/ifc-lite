@@ -15,6 +15,8 @@ import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { useViewerStore, type FederatedModel } from '@/store';
+import { pathForGuid, registerEntityPath } from '@/lib/collab/entity-paths';
+import { roomSlotRef } from '@/lib/collab/model-slot-ref';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { installScriptedMesher, settleRemesh, triangleFor } from '@/test/scripted-mesher';
 import { requestRemesh } from '@/lib/remesh/remesh-service';
@@ -181,8 +183,15 @@ describe('an added element has a mesh when the wasm re-mesh declines (#6232)', (
     assert.equal(meshesOf(5)[0], merged, 'the merged mesh is untouched');
   });
 
-  it('the fallback survives undo and redo, and so does the room', async () => {
+  it('the fallback survives undo and redo, and so does the room', async (t) => {
+    const initial = useViewerStore.getState();
+    t.after(() => useViewerStore.setState(initial, true));
     await seed({ frame: false });
+    useViewerStore.setState({
+      collabRoomId: 'room', collabRoomModels: new Map([[MODEL, roomSlotRef(0)]]), canCollabEdit: () => true,
+      mirrorEntityCreate: (_model, id, _type, key) => registerEntityPath(dataStore, id, pathForGuid(dataStore, key!)),
+      mirrorAttributeEdit: () => {}, mirrorEntityRemove: () => {},
+    });
     const id = await addWall();
     const drawn = [...meshesOf(id)[0].positions];
     useViewerStore.getState().undo(MODEL);

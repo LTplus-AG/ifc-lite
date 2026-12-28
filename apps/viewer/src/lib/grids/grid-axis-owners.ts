@@ -13,12 +13,26 @@
  * a grid's axes, and the overlay to drop them when their grid is hidden.
  */
 
+import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { derivedState } from '@/lib/derived-state';
-import { readEffectiveEntity } from '@/lib/effective-entity';
-import { asExpressIdRef } from '@/lib/placement-edit';
 import { isAsyncHydratingDataStore } from '@/lib/unbounded/use-unbounded-hydration';
+
+/** A value authored this session as `{ literal }` reads as its text, as in the parser's `resolveEffectiveEntityRecord`. */
+function readLiteral(value: unknown): unknown {
+  return value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string' ? value.literal : value;
+}
+
+/** Same ref decoding as `@ifc-lite/create`'s `asExpressIdRef`, kept local so grid reads stay off `@ifc-lite/create`. */
+function asExpressIdRef(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.startsWith('#')) {
+    const id = parseInt(value.slice(1), 10);
+    return Number.isFinite(id) ? id : null;
+  }
+  return null;
+}
 
 export interface GridAxisMember {
   expressId: number;
@@ -35,27 +49,73 @@ export interface GridAxisOwners {
 
 /** IfcGrid.UAxes, VAxes, WAxes: the same positions in every schema version. */
 const AXIS_LIST_SLOTS = [7, 8, 9] as const;
+const GRID_NAMED_SLOTS: Readonly<Record<string, number>> = { UAxes: 7, VAxes: 8, WAxes: 9 };
 
 const NO_GRIDS: GridAxisOwners = { axesOf: new Map(), gridOf: new Map() };
 
 const unedited = new WeakMap<IfcDataStore, GridAxisOwners>();
 
+/**
+ * Schema-free effective read of `IfcGrid` (slots 7/8/9) and `IfcGridAxis`
+ * (slot 0), matching `readEffectiveEntity` without pulling `ifc-schema.ts` /
+ * `schema-tables` into symbolic overlays or hierarchy trees.
+ */
+function readEffectiveGridOrAxis(
+  store: IfcDataStore,
+  entityId: number,
+  view: MutablePropertyView | null,
+): { type: string; attributes: unknown[] } | null {
+  if (view?.isDeleted?.(entityId)) return null;
+  const created = view?.readNewEntity?.(entityId) ?? view?.getNewEntity?.(entityId) ?? null;
+  const base = created ?? store.getEntity(entityId);
+  if (!base) return null;
+  if (!view) return base;
+  const retype = view.getEntityTypeMutation?.(entityId)?.newType;
+  const named = view.getAttributeMutationsForEntity?.(entityId) ?? [];
+  const positional = view.getPositionalMutationsForEntity?.(entityId);
+  if (!retype && named.length === 0 && (!positional || positional.size === 0)) return base;
+
+  const srcUpper = base.type.toUpperCase();
+  const effType = retype ?? base.type;
+  const effUpper = effType.toUpperCase();
+  const knownInSchema = (srcUpper in IFC_ENTITY_NAMES) && (effUpper in IFC_ENTITY_NAMES);
+  // Neither IfcGrid's axis lists nor IfcGridAxis.AxisTag exist on any other IFC class.
+  const attrs = (!retype || srcUpper === effUpper || !knownInSchema)
+    ? [...base.attributes]
+    : new Array<unknown>(Math.max(base.attributes.length, 10)).fill(null);
+
+  if (effUpper === 'IFCGRID') {
+    for (const { name, value } of named) {
+      const slot = GRID_NAMED_SLOTS[name];
+      if (slot !== undefined) attrs[slot] = value;
+    }
+  } else if (effUpper === 'IFCGRIDAXIS') {
+    for (const { name, value } of named) {
+      if (name === 'AxisTag') attrs[0] = value;
+    }
+  }
+  if (positional) {
+    for (const [slot, value] of positional) attrs[slot] = value;
+  }
+  return { type: effType, attributes: attrs };
+}
+
 function readOwners(store: IfcDataStore, view: MutablePropertyView | null): GridAxisOwners {
   const axesOf = new Map<number, readonly GridAxisMember[]>();
   const gridOf = new Map<number, number>();
   for (const { expressId: gridId } of iterateEffectiveEntityIds(store, view, ['IFCGRID'])) {
-    const grid = readEffectiveEntity(store, gridId, view);
+    const grid = readEffectiveGridOrAxis(store, gridId, view);
     if (!grid) continue;
     const axes: GridAxisMember[] = [];
     for (const slot of AXIS_LIST_SLOTS) {
       const list = grid.attributes[slot];
       if (!Array.isArray(list)) continue;
       for (const ref of list) {
-        const axisId = asExpressIdRef(ref);
+        const axisId = asExpressIdRef(readLiteral(ref));
         if (axisId === null || gridOf.has(axisId)) continue;
-        const axis = readEffectiveEntity(store, axisId, view);
+        const axis = readEffectiveGridOrAxis(store, axisId, view);
         if (axis?.type.toUpperCase() !== 'IFCGRIDAXIS') continue;
-        const tag = axis.attributes[0];
+        const tag = readLiteral(axis.attributes[0]);
         gridOf.set(axisId, gridId);
         axes.push({ expressId: axisId, AxisTag: typeof tag === 'string' ? tag : '' });
       }

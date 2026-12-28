@@ -29,6 +29,7 @@
 //! gate that replaces a hard dependency on the per-element local frame).
 
 use crate::mesh::Mesh;
+use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
 
 /// The kernel's canonical reconcile grid. Power of two ⇒ the snap is an exact
 /// f64 op ⇒ bit-deterministic native==wasm.
@@ -131,87 +132,11 @@ pub(crate) use param_stats::publish_param_fire;
 // The previous process-global atomic sink (`record_global` / `take_global_stats`)
 // was removed because it cross-contaminated concurrent loads.
 
-/// An axis-aligned box AABB extracted from a host mesh, plus a check that every
-/// face is axis-aligned (the precondition for the world-coord cut).
-struct AlignedBox {
-    min: [f64; 3],
-    max: [f64; 3],
-}
+mod host_box;
+use host_box::aligned_box;
 
-/// Verify `mesh` is an axis-aligned box (every triangle normal ≈ ±X/±Y/±Z, and
-/// the surface spans exactly the AABB on all 6 sides) and return its AABB.
-/// Conservative: any deviation ⇒ `None` ⇒ defer to the exact kernel.
-fn aligned_box(mesh: &Mesh) -> Option<AlignedBox> {
-    if mesh.indices.len() < 36 {
-        // a box is ≥ 12 triangles; fewer can't be a closed box
-        return None;
-    }
-    let p = |i: u32| -> [f64; 3] {
-        let b = i as usize * 3;
-        [
-            mesh.positions[b] as f64,
-            mesh.positions[b + 1] as f64,
-            mesh.positions[b + 2] as f64,
-        ]
-    };
-    let (mn_f, mx_f) = mesh.bounds();
-    let min = [mn_f.x as f64, mn_f.y as f64, mn_f.z as f64];
-    let max = [mx_f.x as f64, mx_f.y as f64, mx_f.z as f64];
-    // Degenerate extent on any axis ⇒ not a 3D box.
-    for k in 0..3 {
-        if max[k] - min[k] <= SNAP_GRID {
-            return None;
-        }
-    }
-    // Every triangle must be axis-aligned (normal along one axis) AND lie on the
-    // corresponding min or max face plane — i.e. the mesh is exactly the AABB
-    // shell, nothing protruding or interior.
-    const PLANE_TOL: f64 = 1e-4;
-    let mut seen_face = [false; 6]; // -x,+x,-y,+y,-z,+z
-    for tri in mesh.indices.chunks_exact(3) {
-        let (a, b, c) = (p(tri[0]), p(tri[1]), p(tri[2]));
-        let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-        let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-        let n = [
-            e1[1] * e2[2] - e1[2] * e2[1],
-            e1[2] * e2[0] - e1[0] * e2[2],
-            e1[0] * e2[1] - e1[1] * e2[0],
-        ];
-        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-        if len == 0.0 {
-            continue; // degenerate tri — ignore (hygiene drops it anyway)
-        }
-        // which axis is the normal along?
-        let mut axis = usize::MAX;
-        for k in 0..3 {
-            if (n[k].abs() / len) > 0.999 {
-                axis = k;
-            }
-        }
-        if axis == usize::MAX {
-            return None; // a non-axis-aligned face ⇒ not an aligned box
-        }
-        // all 3 verts must sit on the min or max plane of that axis
-        let on_min = a[axis] <= min[axis] + PLANE_TOL
-            && b[axis] <= min[axis] + PLANE_TOL
-            && c[axis] <= min[axis] + PLANE_TOL;
-        let on_max = a[axis] >= max[axis] - PLANE_TOL
-            && b[axis] >= max[axis] - PLANE_TOL
-            && c[axis] >= max[axis] - PLANE_TOL;
-        if on_min {
-            seen_face[axis * 2] = true;
-        } else if on_max {
-            seen_face[axis * 2 + 1] = true;
-        } else {
-            return None; // an interior / protruding triangle ⇒ not a clean box
-        }
-    }
-    if seen_face.iter().all(|&s| s) {
-        Some(AlignedBox { min, max })
-    } else {
-        None
-    }
-}
+/// Upper bound for both the placement-frame pair scan and the cellular cut.
+pub(crate) const MAX_FAST_OPENINGS: usize = 128;
 
 /// Result of the cut: a watertight `Mesh`, or `None` to defer to the exact
 /// kernel. `openings` are world AABBs (min,max) of axis-aligned rectangular
@@ -226,6 +151,20 @@ pub fn subtract_rect_openings(
     openings: &[([f64; 3], [f64; 3])],
     stats: &mut RectFastStats,
 ) -> Option<Mesh> {
+    subtract_rect_openings_from_world(host, host, openings, 0.0, stats)
+}
+
+/// [`subtract_rect_openings`] on a `host` the facet weld has put on the kernel's grid
+/// and operands that may have been turned into its frame. `unwelded` is the host the
+/// openings were made for; a face of it can be half a grid step away from the welded
+/// one. `world_rounding` is how far the `f32` they had in the world moves a face.
+pub(crate) fn subtract_rect_openings_from_world(
+    host: &Mesh,
+    unwelded: &Mesh,
+    openings: &[([f64; 3], [f64; 3])],
+    world_rounding: f64,
+    stats: &mut RectFastStats,
+) -> Option<Mesh> {
     if openings.is_empty() {
         stats.defer_no_openings += 1;
         return None;
@@ -234,7 +173,6 @@ pub fn subtract_rect_openings(
     // so a crafted host with thousands of tiny openings is O(N^3) -> unbounded
     // hang. 128 is far above any real wall (1-20 openings); defer the pathological
     // case to the exact kernel (bounded per-element, #1121) rather than hang.
-    const MAX_FAST_OPENINGS: usize = 128;
     // cells x openings. Real hosts stay tiny: across the 120-file IFC corpus
     // the largest firing is 1860 (a 20-window wall is ~1e4). A 128-opening
     // staggered curtain host is ~1.7e7 cells (257^3) but ~2e9 cells x openings.
@@ -260,17 +198,31 @@ pub fn subtract_rect_openings(
         .map(|k| bx.min[k].abs().max(bx.max[k].abs()))
         .fold(0.0f64, f64::max);
     let near_eps = (mag * (1.0 / 2_097_152.0)).max(SNAP_GRID);
+    // At most two f32 steps at that magnitude: rounding alone moves a face this far.
+    let rounding = world_rounding.max(mag * f64::from(f32::EPSILON));
+    // The faces the openings were made for decide whether one of them enters.
+    let (umin, umax) = unwelded.bounds();
+    let umin = [umin.x, umin.y, umin.z].map(f64::from);
+    let umax = [umax.x, umax.y, umax.z].map(f64::from);
 
     // Clamp every opening to the host shell (a cutter extended through the wall
-    // pokes past) and keep only those that overlap on all 3 axes. A
-    // non-overlapping opening is a no-op (the SILENT NO-OP case) — drop it.
+    // pokes past) and keep only those that overlap on all 3 axes. An opening
+    // that misses the host is a no-op (the SILENT NO-OP case) — drop it, also when
+    // it enters by no more than `rounding`: its face was put on the host's. Any
+    // other one within `near_eps` is too thin for this grid, but not nothing: defer.
     let smin = [snap(bx.min[0]), snap(bx.min[1]), snap(bx.min[2])];
     let smax = [snap(bx.max[0]), snap(bx.max[1]), snap(bx.max[2])];
     let mut clamped: Vec<[[f64; 3]; 2]> = Vec::with_capacity(openings.len());
     for (omn, omx) in openings {
+        // `max` and `min` below would replace a NaN bound by the host's edge.
+        if omn.iter().chain(omx).any(|c| c.is_nan()) {
+            stats.defer_near_edge += 1;
+            return None;
+        }
         let mut cmn = [0.0; 3];
         let mut cmx = [0.0; 3];
         let mut overlaps = true;
+        let mut misses = false;
         let mut covers_full = true;
         for k in 0..3 {
             cmn[k] = snap(omn[k].max(bx.min[k]));
@@ -278,6 +230,9 @@ pub fn subtract_rect_openings(
             if cmx[k] - cmn[k] <= near_eps {
                 overlaps = false;
             }
+            misses |= omx[k] <= omn[k]
+                || omx[k] - umin[k] <= rounding
+                || umax[k] - omn[k] <= rounding;
             // Does the clamped opening reach the host edge-to-edge on this axis?
             if cmn[k] > smin[k] + near_eps || cmx[k] < smax[k] - near_eps {
                 covers_full = false;
@@ -296,6 +251,9 @@ pub fn subtract_rect_openings(
         }
         if overlaps {
             clamped.push([cmn, cmx]);
+        } else if !misses {
+            stats.defer_near_edge += 1;
+            return None;
         }
     }
     if clamped.is_empty() {
@@ -342,14 +300,18 @@ pub fn subtract_rect_openings(
 /// Coplanar-merge an analytic cut, but never trade an exactly closed cut for an
 /// open one. Consolidation's size rules (needle, ring noise) drop the rim faces
 /// of a thin residual web, such as the ~40 um left between two openings an
-/// author kept apart (#7942), and tear the mesh open.
+/// author kept apart (#7942), and tear the mesh open. A cut with openings that
+/// touch along a line is closed but has four faces at that edge, so it is not
+/// [`strict_closed_mesh`]; there the merged mesh's directed edges must cancel.
 pub(crate) fn consolidate_keeping_closed(cut: Mesh) -> Mesh {
     use crate::exact_topology::strict_closed_mesh;
-    if !strict_closed_mesh(&cut) {
-        return crate::csg::ClippingProcessor::consolidate_coplanar(cut);
-    }
     let merged = crate::csg::ClippingProcessor::consolidate_coplanar(cut.clone());
-    if strict_closed_mesh(&merged) {
+    let closed = if strict_closed_mesh(&cut) {
+        strict_closed_mesh(&merged)
+    } else {
+        EdgeLedger::build(&merged, VertexKey::BitsZeroFolded, Degenerate::Reject).directed_closed()
+    };
+    if closed {
         merged
     } else {
         cut
@@ -388,134 +350,8 @@ fn dedup_axis(mut edges: Vec<f64>, near_eps: f64) -> Option<Vec<f64>> {
     Some(out)
 }
 
-struct Builder {
-    positions: Vec<f32>,
-    normals: Vec<f32>,
-    indices: Vec<u32>,
-}
-
-impl Builder {
-    fn vert(&mut self, p: [f64; 3], n: [f32; 3]) -> u32 {
-        let idx = (self.positions.len() / 3) as u32;
-        self.positions.push(p[0] as f32);
-        self.positions.push(p[1] as f32);
-        self.positions.push(p[2] as f32);
-        self.normals.extend_from_slice(&n);
-        idx
-    }
-    /// A planar quad (4 coplanar world corners in perimeter order) emitted with
-    /// the winding that makes its front face point along `n` — robust to the
-    /// handedness of the (u,v,w) axis assignment (e.g. a Y-through wall is a
-    /// left-handed frame, which would otherwise invert every face).
-    fn quad(&mut self, c: [[f64; 3]; 4], n: [f32; 3]) {
-        let e1 = [c[1][0] - c[0][0], c[1][1] - c[0][1], c[1][2] - c[0][2]];
-        let e2 = [c[2][0] - c[0][0], c[2][1] - c[0][1], c[2][2] - c[0][2]];
-        let cr = [
-            e1[1] * e2[2] - e1[2] * e2[1],
-            e1[2] * e2[0] - e1[0] * e2[2],
-            e1[0] * e2[1] - e1[1] * e2[0],
-        ];
-        let dot = cr[0] * n[0] as f64 + cr[1] * n[1] as f64 + cr[2] * n[2] as f64;
-        let o = if dot >= 0.0 { [0, 1, 2, 3] } else { [0, 3, 2, 1] };
-        let v0 = self.vert(c[o[0]], n);
-        let v1 = self.vert(c[o[1]], n);
-        let v2 = self.vert(c[o[2]], n);
-        let v3 = self.vert(c[o[3]], n);
-        self.indices.extend_from_slice(&[v0, v1, v2, v0, v2, v3]);
-    }
-}
-
-/// 3D cellular exposed-face extraction. `grid[axis]` is the sorted snapped grid
-/// lines on that axis. A cell is solid iff its centre lies outside every opening
-/// (it is always inside the host); emit every face of a solid cell that borders
-/// a void cell or the grid boundary, with the outward normal — skipping faces
-/// internal to the solid region. Watertight: a shared face between two solid
-/// cells is emitted by neither; every boundary face is emitted exactly once on
-/// the snapped grid, so reverse edges cancel bit-for-bit.
-fn build_cellular(grid: &[Vec<f64>; 3], openings: &[[[f64; 3]; 2]]) -> Mesh {
-    let nc = [grid[0].len() - 1, grid[1].len() - 1, grid[2].len() - 1];
-    let center = |axis: usize, i: usize| (grid[axis][i] + grid[axis][i + 1]) * 0.5;
-    // Each cell's solidity once (cells x openings), not once per neighbour
-    // query (7x that); indexed (i * ny + j) * nz + k, the loop order below.
-    let mut solid_cells = Vec::with_capacity(nc[0] * nc[1] * nc[2]);
-    for i in 0..nc[0] {
-        for j in 0..nc[1] {
-            for k in 0..nc[2] {
-                let p = [center(0, i), center(1, j), center(2, k)];
-                solid_cells.push(!openings.iter().any(|o| (0..3).all(|a| p[a] > o[0][a] && p[a] < o[1][a])));
-            }
-        }
-    }
-    let solid = |c: [usize; 3]| solid_cells[(c[0] * nc[1] + c[1]) * nc[2] + c[2]];
-    let mut b = Builder {
-        positions: Vec::new(),
-        normals: Vec::new(),
-        indices: Vec::new(),
-    };
-
-    for i in 0..nc[0] {
-        for j in 0..nc[1] {
-            for k in 0..nc[2] {
-                let cell = [i, j, k];
-                if !solid(cell) {
-                    continue;
-                }
-                for axis in 0..3 {
-                    let (a1, a2) = match axis {
-                        0 => (1usize, 2usize),
-                        1 => (0usize, 2usize),
-                        _ => (0usize, 1usize),
-                    };
-                    for &pos in &[false, true] {
-                        let exposed = if pos {
-                            cell[axis] == nc[axis] - 1 || !solid({
-                                let mut n = cell;
-                                n[axis] += 1;
-                                n
-                            })
-                        } else {
-                            cell[axis] == 0 || !solid({
-                                let mut n = cell;
-                                n[axis] -= 1;
-                                n
-                            })
-                        };
-                        if !exposed {
-                            continue;
-                        }
-                        let coord = grid[axis][cell[axis] + usize::from(pos)];
-                        let (lo1, hi1) = (grid[a1][cell[a1]], grid[a1][cell[a1] + 1]);
-                        let (lo2, hi2) = (grid[a2][cell[a2]], grid[a2][cell[a2] + 1]);
-                        let corner = |x1: f64, x2: f64| {
-                            let mut q = [0.0; 3];
-                            q[axis] = coord;
-                            q[a1] = x1;
-                            q[a2] = x2;
-                            q
-                        };
-                        let mut n = [0.0f32; 3];
-                        n[axis] = if pos { 1.0 } else { -1.0 };
-                        b.quad(
-                            [
-                                corner(lo1, lo2),
-                                corner(hi1, lo2),
-                                corner(hi1, hi2),
-                                corner(lo1, hi2),
-                            ],
-                            n,
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    let mut m = Mesh::new();
-    m.positions = b.positions;
-    m.normals = b.normals;
-    m.indices = b.indices;
-    m
-}
+mod cells;
+use cells::build_cellular;
 
 #[cfg(test)]
 #[path = "rect_fast_tests.rs"]

@@ -25,6 +25,7 @@ import { editOwnershipRefusal, expandAffectedSet } from '@ifc-lite/export';
 import { readPlacementLeaf, writeShiftedPlacement } from './storey/storey-placement.js';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import { axis3d, pointOf, refId } from './host-geometry-frame.js';
+import { elementUnitRefusal } from './edit/element-unit-guard.js';
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import type { EditTarget } from './edit/target.js';
 
@@ -157,6 +158,8 @@ function relaidRows(wall: CurtainWallParts, height: number, spec: CurtainWallGri
  */
 export function relayoutCurtainWallHeight(target: EditTarget, curtainWallId: number, height: number): CurtainWallRelayoutOutcome {
   if (!(Number.isFinite(height) && height > 0)) return { ok: false, reason: 'A curtain wall height must be greater than zero' };
+  const refusal = elementUnitRefusal(target.dataStore, target.view, curtainWallId);
+  if (refusal) return { ok: false, reason: refusal };
   const wall = readCurtainWallParts(target, curtainWallId);
   if (!wall) return { ok: false, reason: 'This curtain wall is not a mullion, transom and panel layout this editor can rebuild' };
   if (Math.abs(wall.height - height) < 1e-9) return { ok: true, remesh: [] };

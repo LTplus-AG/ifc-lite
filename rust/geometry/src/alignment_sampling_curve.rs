@@ -15,6 +15,7 @@ pub(super) fn validate_composite(curve: &DecodedEntity, decoder: &mut EntityDeco
 pub(super) fn validate_composite_with_budget(
     curve: &DecodedEntity, decoder: &mut EntityDecoder, max_work: usize,
 ) -> Result<()> {
+    let _budget = crate::curve_segment::budget::scope();
     let mut stack = vec![(curve.id, false)];
     let mut visited = HashSet::new();
     let mut work = 1usize;
@@ -57,7 +58,8 @@ pub(super) fn validate_composite_with_budget(
                 {
                     return Err(Error::geometry(format!("CurveSegment #{} missing finite start/length", id)));
                 }
-                let points = crate::curve_segment::sample_curve_segment(&item, decoder)
+                let points = crate::curve_segment::try_sample_curve_segment(&item, decoder)
+                    .transpose()?
                     .ok_or_else(|| Error::geometry(format!("CurveSegment #{} is unsupported or incomplete; sparse fallback refused", id)))?;
                 if points.len() < 2 || points.iter().any(|p| !p.iter().all(|v| v.is_finite())) {
                     return Err(Error::geometry(format!("Invalid sampled CurveSegment #{}", id)));

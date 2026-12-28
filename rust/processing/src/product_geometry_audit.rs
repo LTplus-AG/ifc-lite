@@ -25,12 +25,12 @@ impl ProductGeometryAudit {
 
     pub(crate) fn record(
         &self, id: u32, produced: &ProducedElementMeshes, lost_operands: bool,
-        decoder: &ifc_lite_core::EntityDecoder,
+        refused_input: bool,
         unsupported: &rustc_hash::FxHashMap<String, u64>,
     ) {
         let mut reasons = Vec::new();
         if !unsupported.is_empty() { reasons.push(format!("dropped representation items: {}", ifc_lite_geometry::format_unsupported_breakdown(unsupported))); }
-        if decoder.refused_records() > 0 { reasons.push("refused geometry input".into()); }
+        if refused_input { reasons.push("refused geometry input".into()); }
         if lost_operands || produced.csg_failures.values().any(|failures| !failures.is_empty()) { reasons.push("CSG diagnostic/fallback".into()); }
         if produced.degenerate_triangles_dropped > 0 { reasons.push("degenerate triangles dropped".into()); }
         if produced.meshes.is_empty() { reasons.push("no mesh output".into()); }

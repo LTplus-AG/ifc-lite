@@ -19,7 +19,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, chmodSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -289,5 +289,29 @@ test('--allow-raise without --update is rejected', () => {
     const r = run(root, '--allow-raise');
     assert.equal(r.status, 1);
     assert.match(r.stderr, /only means something with --update/);
+  });
+});
+
+test('standalone check-lint-ratchets invokes workspace oxlint directly without spawning pnpm', () => {
+  withTree(1, (root) => {
+    const trapDir = mkdtempSync(join(tmpdir(), 'ratchets-pnpm-trap-'));
+    try {
+      const trapPnpm = join(trapDir, 'pnpm');
+      writeFileSync(trapPnpm, '#!/usr/bin/env node\nconsole.error("UNEXPECTED_PNPM_INVOCATION");\nprocess.exit(99);\n');
+      chmodSync(trapPnpm, 0o755);
+      const env = { ...process.env, PATH: `${trapDir}:${process.env.PATH}` };
+      const seeded = spawnSync(process.execPath, [CHECKER, '--root', root, '--update', '--allow-raise'], {
+        encoding: 'utf8',
+        env,
+      });
+      assert.equal(seeded.status, 0, seeded.stderr);
+      assert.doesNotMatch(seeded.stderr, /UNEXPECTED_PNPM_INVOCATION/);
+
+      const checked = spawnSync(process.execPath, [CHECKER, '--root', root], { encoding: 'utf8', env });
+      assert.equal(checked.status, 0, checked.stderr);
+      assert.doesNotMatch(checked.stderr, /UNEXPECTED_PNPM_INVOCATION/);
+    } finally {
+      rmSync(trapDir, { recursive: true, force: true });
+    }
   });
 });

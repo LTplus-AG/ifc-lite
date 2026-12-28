@@ -14,9 +14,13 @@
 
 use super::Mesh;
 use crate::math::v3;
-use rustc_hash::{FxHashMap, FxHashSet};
+use plan::{Apex, Plan};
 
-type Key = [u32; 3];
+#[path = "mesh_tjunction_plan.rs"]
+mod plan;
+
+/// How often the pass over the folded edges may start again.
+const MAX_REPEAT_PASSES: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Repair { None, Watertight, ExactIndexed }
@@ -34,9 +38,11 @@ impl Mesh {
             return;
         }
         let vertex_count = self.positions.len() / 3;
+        let restored_set = self.restored_index_set();
+        let mut new_restored = Vec::new();
         let mut kept = Vec::with_capacity(self.indices.len());
         let mut slivers: Vec<[u32; 3]> = Vec::new();
-        for tri in self.indices.chunks_exact(3) {
+        for (n, tri) in self.indices.chunks_exact(3).enumerate() {
             if (tri[0] as usize) >= vertex_count
                 || (tri[1] as usize) >= vertex_count
                 || (tri[2] as usize) >= vertex_count
@@ -53,14 +59,31 @@ impl Mesh {
                 }
                 continue; // collinear / zero-area sliver
             }
+            if let Some(ref set) = restored_set {
+                if set.contains(&(n as u32)) {
+                    new_restored.push((kept.len() / 3) as u32);
+                }
+            }
             kept.extend_from_slice(tri);
         }
+        // The split below clears `plane_tags` on its own path too; surviving
+        // `restored_needles` are remapped across both compaction and splitting.
+        self.forget_plane_tags_unless(kept.len() == self.indices.len() / 3 * 3);
+        if restored_set.is_some() {
+            self.restored_needles = new_restored;
+        }
         if repair != Repair::None && !slivers.is_empty() {
-            split_across_dropped_slivers(self, &mut kept, &slivers, h_eps, repair);
+            split_across_dropped_slivers(
+                self,
+                &mut kept,
+                &slivers,
+                h_eps,
+                repair,
+                MAX_REPEAT_PASSES,
+            );
         }
         self.indices = kept;
     }
-
 }
 
 fn exact_collinear(points: [[f64; 3]; 3]) -> bool {
@@ -69,17 +92,6 @@ fn exact_collinear(points: [[f64; 3]; 3]) -> bool {
             let p = points.map(|p| [p[x], p[y]]);
             crate::math::geom2d::orientation(p[0], p[1], p[2]) == 0
         })
-}
-
-
-/// Canonical (sorted) form of an undirected edge.
-fn canon(a: Key, b: Key) -> (Key, Key) {
-    if a <= b { (a, b) } else { (b, a) }
-}
-
-fn key_of(mesh: &Mesh, i: u32) -> Key {
-    let b = i as usize * 3;
-    [mesh.positions[b].to_bits(), mesh.positions[b + 1].to_bits(), mesh.positions[b + 2].to_bits()]
 }
 
 pub(super) fn pos_of(mesh: &Mesh, i: u32) -> [f64; 3] {
@@ -97,37 +109,6 @@ pub(super) fn height(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Option<f64> {
     Some(v3::norm(v3::tri_normal(a, b, c)) / longest)
 }
 
-/// One dropped sliver's apex on its long edge.
-#[derive(Clone, Copy)]
-struct Apex {
-    key: Key,
-    /// Parameter along the canonical (min key → max key) long edge.
-    t: f64,
-    /// `(lo, hi, apex)` vertex indices of the sliver that contributed it,
-    /// `lo`/`hi` in canonical edge order, so a triangle sharing the sliver's
-    /// own edge indices can reuse the apex index.
-    source: (u32, u32, u32),
-    /// Joined to its neighbour on the long edge by an edge the output will
-    /// have; only such apexes are split at.
-    valid: bool,
-}
-
-/// A long edge and the apexes on it, sorted along the edge.
-struct LongEdge {
-    edge: (Key, Key),
-    apexes: Vec<Apex>,
-}
-
-impl LongEdge {
-    /// `edge.0, apex keys.., edge.1`.
-    fn chain(&self) -> Vec<Key> {
-        std::iter::once(self.edge.0)
-            .chain(self.apexes.iter().map(|a| a.key))
-            .chain(std::iter::once(self.edge.1))
-            .collect()
-    }
-}
-
 /// Split the kept triangles across the long edges of the dropped `slivers`.
 /// `kept` is rewritten in place; an apex copy (when normals differ) is
 /// appended to `mesh`.
@@ -137,120 +118,78 @@ fn split_across_dropped_slivers(
     slivers: &[[u32; 3]],
     h_eps: f64,
     repair: Repair,
+    max_repeat_passes: usize,
 ) {
-    // 1. Each T-vertex sliver names a long edge and an apex strictly inside
-    //    it. Coincident-pair needles (apex within `h_eps` of an end) are left
-    //    alone: their crack is sub-grid, and a split there would make a new
-    //    needle. Insertion order, never hash order, decides the output.
-    let mut long_edges: Vec<LongEdge> = Vec::new();
-    let mut index_of: FxHashMap<(Key, Key), usize> = FxHashMap::default();
-    for tri in slivers {
-        let p = tri.map(|i| pos_of(mesh, i));
-        let len = [v3::dist(p[0], p[1]), v3::dist(p[1], p[2]), v3::dist(p[2], p[0])];
-        let i = (0..3).fold(0, |m, e| if len[e] > len[m] { e } else { m });
-        let (a, c, m) = (tri[i], tri[(i + 1) % 3], tri[(i + 2) % 3]);
-        let (pa, pc, pm) = (p[i], p[(i + 1) % 3], p[(i + 2) % 3]);
-        if v3::dist(pa, pm) < h_eps || v3::dist(pc, pm) < h_eps {
-            continue;
-        }
-        let (ka, kc) = (key_of(mesh, a), key_of(mesh, c));
-        let (lo, hi, plo, phi) = if ka <= kc { (a, c, pa, pc) } else { (c, a, pc, pa) };
-        let d = [phi[0] - plo[0], phi[1] - plo[1], phi[2] - plo[2]];
-        let l2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-        let t = ((pm[0] - plo[0]) * d[0] + (pm[1] - plo[1]) * d[1] + (pm[2] - plo[2]) * d[2]) / l2;
-        if !(t > 0.0 && t < 1.0) {
-            continue;
-        }
-        let edge = canon(ka, kc);
-        let slot = *index_of.entry(edge).or_insert_with(|| {
-            long_edges.push(LongEdge { edge, apexes: Vec::new() });
-            long_edges.len() - 1
-        });
-        let apex = Apex { key: key_of(mesh, m), t, source: (lo, hi, m), valid: false };
-        let list = &mut long_edges[slot].apexes;
-        if !list.iter().any(|x| x.key == apex.key) {
-            list.push(apex);
-        }
-    }
-    if long_edges.is_empty() {
+    let Some(mut plan) = Plan::new(mesh, kept, slivers, h_eps, repair) else {
         return;
-    }
-    for le in &mut long_edges {
-        le.apexes.sort_by(|x, y| x.t.total_cmp(&y.t).then(x.key.cmp(&y.key)));
-    }
-
-    // Only vertices on some chain can take part in a split; mark them once so
-    // the rest of the mesh costs one key per vertex, not six per triangle.
-    let chain_keys: FxHashSet<Key> = long_edges.iter().flat_map(LongEdge::chain).collect();
-    let on_chain: Vec<bool> =
-        (0..mesh.positions.len() as u32 / 3).map(|i| chain_keys.contains(&key_of(mesh, i))).collect();
-
-    // 2. Only a real T-junction opens the surface: the apex is joined to its
-    //    neighbour in the chain A, M1, .., Mk, C by an edge that will exist in
-    //    the output — a kept triangle's edge, or the long edge of another
-    //    sliver that is itself being repaired (earcut fans a run of collinear
-    //    points into NESTED slivers: A-C split at M, then A-M split at M').
-    //    Grown to a fixpoint; it only ever adds edges, so it terminates. An
-    //    apex kept triangles merely touch elsewhere is left alone: splitting
-    //    A-C there would trade one open edge for two.
-    let mut joined: FxHashSet<(Key, Key)> = FxHashSet::default();
-    for t in kept.chunks_exact(3) {
-        for (u, v) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-            if on_chain[u as usize] && on_chain[v as usize] {
-                joined.insert(canon(key_of(mesh, u), key_of(mesh, v)));
-            }
-        }
-    }
-    let chains: Vec<Vec<Key>> = long_edges.iter().map(LongEdge::chain).collect();
-    loop {
-        let mut grew = false;
-        for (le, chain) in long_edges.iter_mut().zip(&chains) {
-            for i in 1..chain.len() - 1 {
-                let apex = &mut le.apexes[i - 1];
-                if !apex.valid
-                    && (joined.contains(&canon(chain[i - 1], chain[i]))
-                        || joined.contains(&canon(chain[i], chain[i + 1])))
-                {
-                    apex.valid = true;
-                    grew = true;
-                }
-            }
-            if le.apexes.iter().any(|a| a.valid) && joined.insert(le.edge) {
-                grew = true;
-            }
-        }
-        if !grew {
+    };
+    let mut restored = std::mem::take(&mut mesh.restored_needles);
+    let mut split = emit_all(mesh, &mut plan, kept, &mut restored, h_eps, repair);
+    // The folded edges get their own pass over that result, so every triangle
+    // still on one is split at the same list. If one of them refuses, the list
+    // goes and the pass starts again: splitting only its neighbours would open
+    // a solid that was closed. The number of repeat passes is limited; at the
+    // limit the first pass's result stays as it is.
+    for _ in 0..=max_repeat_passes {
+        if !plan.start_folded_pass() {
             break;
         }
-    }
-    let splits: FxHashMap<(Key, Key), Vec<Apex>> = long_edges
-        .into_iter()
-        .filter_map(|le| {
-            let valid: Vec<Apex> = le.apexes.into_iter().filter(|a| a.valid).collect();
-            (!valid.is_empty()).then_some((le.edge, valid))
-        })
-        .collect();
-    if splits.is_empty() {
-        return;
-    }
-
-    // 3. Re-emit the kept triangles, fanning each one that sits on a split edge.
-    let mut out: Vec<u32> = Vec::with_capacity(kept.len() + 6);
-    let mut split = false;
-    for tri in kept.chunks_exact(3) {
-        let tri = [tri[0], tri[1], tri[2]];
-        if tri.iter().filter(|&&i| on_chain[i as usize]).count() < 2 {
-            out.extend_from_slice(&tri); // no edge can lie on a long edge
-            continue;
+        let (positions, normals) = (mesh.positions.len(), mesh.normals.len());
+        let mut tris = kept.clone();
+        let mut tris_restored = restored.clone();
+        let folded_split = emit_all(mesh, &mut plan, &mut tris, &mut tris_restored, h_eps, repair);
+        if !plan.drop_refused() {
+            *kept = tris;
+            restored = tris_restored;
+            split |= folded_split;
+            break;
         }
-        split |= emit(mesh, &splits, tri, 0, h_eps, repair, &mut out);
+        mesh.positions.truncate(positions);
+        mesh.normals.truncate(normals);
     }
-    *kept = out;
+    mesh.restored_needles = restored;
     if split {
         // Triangle count and order changed: a stale tag would mis-bucket
         // `consolidate_coplanar` (see `Mesh::plane_tags`).
         mesh.plane_tags = None;
     }
+}
+
+/// Re-emit the kept triangles, fanning each one that sits on a split edge.
+/// Returns whether any was split, remapping `restored` markers to the emitted
+/// triangle indices.
+fn emit_all(
+    mesh: &mut Mesh,
+    plan: &mut Plan,
+    kept: &mut Vec<u32>,
+    restored: &mut Vec<u32>,
+    h_eps: f64,
+    repair: Repair,
+) -> bool {
+    let restored_set: Option<rustc_hash::FxHashSet<u32>> =
+        (!restored.is_empty()).then(|| restored.iter().copied().collect());
+    let mut out_restored = Vec::new();
+    let mut out: Vec<u32> = Vec::with_capacity(kept.len() + 6);
+    let mut split = false;
+    for (tri_idx, tri) in kept.chunks_exact(3).enumerate() {
+        let tri = [tri[0], tri[1], tri[2]];
+        let start = (out.len() / 3) as u32;
+        if tri.iter().filter(|&&i| plan.on_chain(i)).count() < 2 {
+            out.extend_from_slice(&tri); // no edge can lie on a long edge
+        } else {
+            split |= emit(mesh, plan, tri, 0, h_eps, repair, &mut out);
+        }
+        if let Some(ref set) = restored_set {
+            if set.contains(&(tri_idx as u32)) {
+                out_restored.extend(start..(out.len() / 3) as u32);
+            }
+        }
+    }
+    *kept = out;
+    if restored_set.is_some() {
+        *restored = out_restored;
+    }
+    split
 }
 
 /// Push `tri`, split along the first of its edges that carries apexes. Each
@@ -265,55 +204,63 @@ fn split_across_dropped_slivers(
 /// to remove.
 fn emit(
     mesh: &mut Mesh,
-    splits: &FxHashMap<(Key, Key), Vec<Apex>>,
+    plan: &mut Plan,
     tri: [u32; 3],
     depth: u32,
     h_eps: f64,
     repair: Repair,
     out: &mut Vec<u32>,
 ) -> bool {
-    if depth < 4 {
-        for e in 0..3 {
-            let (u, v, w) = (tri[e], tri[(e + 1) % 3], tri[(e + 2) % 3]);
-            let (ku, kv) = (key_of(mesh, u), key_of(mesh, v));
-            let Some(list) = splits.get(&canon(ku, kv)) else {
-                continue;
-            };
-            let forward = ku <= kv;
-            let (lo, hi) = if forward { (u, v) } else { (v, u) };
-            // Coordinate-only matches across another face may require a new
-            // vertex/normal/UV. Index-only cleanup cannot make that change.
-            if repair == Repair::ExactIndexed
-                && list.iter().any(|a| a.source.0 != lo || a.source.1 != hi)
-            {
-                continue;
-            }
-            let ordered: Vec<Apex> =
-                if forward { list.clone() } else { list.iter().rev().copied().collect() };
-            let pw = pos_of(mesh, w);
-            if repair == Repair::ExactIndexed && !pw.iter().all(|v| v.is_finite()) {
-                continue; // invalid geometry keeps the legacy index-only path
-            }
-            let mut points = vec![pos_of(mesh, u)];
-            points.extend(ordered.iter().map(|a| a.key.map(|c| f32::from_bits(c) as f64)));
-            points.push(pos_of(mesh, v));
-            if points.windows(2).any(|s| height(s[0], s[1], pw).is_none_or(|h| h < h_eps)) {
-                continue;
-            }
-            let mut chain = vec![u];
-            for apex in ordered {
-                chain.push(if repair == Repair::ExactIndexed {
-                    apex.source.2
-                } else {
-                    apex_vertex(mesh, &apex, lo, hi)
-                });
-            }
-            chain.push(v);
-            for s in chain.windows(2) {
-                emit(mesh, splits, [s[0], s[1], w], depth + 1, h_eps, repair, out);
-            }
-            return true;
+    for e in 0..3 {
+        let (u, v, w) = (tri[e], tri[(e + 1) % 3], tri[(e + 2) % 3]);
+        let Some((list, forward)) = plan.apexes(mesh, u, v) else {
+            continue;
+        };
+        let (lo, hi) = if forward { (u, v) } else { (v, u) };
+        // Coordinate-only matches across another face may require a new
+        // vertex/normal/UV. Index-only cleanup cannot make that change.
+        if repair == Repair::ExactIndexed
+            && list.iter().any(|a| a.source.0 != lo || a.source.1 != hi)
+        {
+            continue;
         }
+        let ordered: Vec<Apex> = if forward {
+            list.to_vec()
+        } else {
+            list.iter().rev().copied().collect()
+        };
+        let pw = pos_of(mesh, w);
+        if repair == Repair::ExactIndexed && !pw.iter().all(|v| v.is_finite()) {
+            continue; // invalid geometry keeps the legacy index-only path
+        }
+        let mut points = vec![pos_of(mesh, u)];
+        points.extend(
+            ordered
+                .iter()
+                .map(|a| a.key.map(|c| f32::from_bits(c) as f64)),
+        );
+        points.push(pos_of(mesh, v));
+        if depth == 4
+            || points
+                .windows(2)
+                .any(|s| height(s[0], s[1], pw).is_none_or(|h| h < h_eps))
+        {
+            plan.refuse(mesh, u, v);
+            continue;
+        }
+        let mut chain = vec![u];
+        for apex in ordered {
+            chain.push(if repair == Repair::ExactIndexed {
+                apex.source.2
+            } else {
+                apex_vertex(mesh, &apex, lo, hi)
+            });
+        }
+        chain.push(v);
+        for s in chain.windows(2) {
+            emit(mesh, plan, [s[0], s[1], w], depth + 1, h_eps, repair, out);
+        }
+        return true;
     }
     out.extend_from_slice(&tri);
     false
@@ -323,10 +270,13 @@ fn emit(
 /// `lo` → `hi` (canonical order). Reuses the sliver's own apex when the
 /// triangle shares the sliver's edge indices (same face, same attributes) or
 /// the mesh carries no normals; otherwise appends a copy at the apex's exact
-/// position with the normal interpolated along the edge.
+/// position with the normal interpolated along the edge. A position buffer
+/// that is not whole vertices takes the reuse path too: an index appended
+/// after its stray floats would name a vertex straddling them.
 fn apex_vertex(mesh: &mut Mesh, apex: &Apex, lo: u32, hi: u32) -> u32 {
     let has_normals = mesh.normals.len() == mesh.positions.len();
-    if !has_normals || (apex.source.0 == lo && apex.source.1 == hi) {
+    let whole_vertices = mesh.positions.len().is_multiple_of(3);
+    if !has_normals || !whole_vertices || (apex.source.0 == lo && apex.source.1 == hi) {
         return apex.source.2;
     }
     let n = |i: u32| {
@@ -338,7 +288,57 @@ fn apex_vertex(mesh: &mut Mesh, apex: &Apex, lo: u32, hi: u32) -> u32 {
     let len = (mix[0] * mix[0] + mix[1] * mix[1] + mix[2] * mix[2]).sqrt();
     let normal = if len > 1e-12 { mix.map(|c| c / len) } else { nl };
     let index = (mesh.positions.len() / 3) as u32;
-    mesh.positions.extend(apex.key.map(f32::from_bits));
+    // The source apex's own bits, not its key: the copy must be the
+    // same f32 point to bit-keyed consumers.
+    let source = apex.source.2 as usize * 3;
+    mesh.positions.extend_from_within(source..source + 3);
     mesh.normals.extend(normal.map(|c| c as f32));
     index
 }
+
+#[cfg(test)]
+mod restored_marker_tests {
+    use super::{split_across_dropped_slivers, Repair};
+    use crate::kernel::mesh_bridge::SNAP_GRID;
+    use crate::Mesh;
+
+    fn add_seam(mesh: &mut Mesh, z: f32, far: [f32; 2]) -> ([u32; 9], [u32; 3]) {
+        let v = mesh.vertex_count() as u32;
+        for [x, y, z] in [
+            [0.0, 0.0, z],
+            [1.0, 0.0, z],
+            [0.5, 0.0, z],
+            [0.5, 0.0, z + 1.0],
+            [0.0, -0.0, z],
+            [1.0, -0.0, z],
+            [far[0], far[1], z],
+        ] {
+            mesh.positions.extend([x, y, z]);
+            mesh.normals.extend([0.0, 0.0, 1.0]);
+        }
+        ([0, 2, 3, 2, 1, 3, 5, 4, 6].map(|i| i + v), [v, v + 1, v + 2])
+    }
+
+    /// Folded-pass rollback at limit `0` preserves `[2, 5]`; at limit `1`,
+    /// splitting face `2` fans it into `[2, 3]` and shifts face `5` to `6`.
+    #[test]
+    fn folded_rollback_preserves_and_remaps_restored_markers() {
+        let mut mesh = Mesh::new();
+        let (first, first_sliver) = add_seam(&mut mesh, 0.0, [0.5, -1.0]);
+        let (second, second_sliver) = add_seam(&mut mesh, 4.0, [3.0, -4.0 / 65536.0]);
+        let kept = [first, second].concat();
+        mesh.restored_needles = vec![2, 5];
+
+        let run = |limit| {
+            let (mut m, mut k) = (mesh.clone(), kept.clone());
+            split_across_dropped_slivers(&mut m, &mut k, &[first_sliver, second_sliver], SNAP_GRID, Repair::Watertight, limit);
+            m.restored_needles
+        };
+        assert_eq!(run(0), vec![2, 5], "rollback at limit 0 keeps original markers");
+        assert_eq!(run(1), vec![2, 3, 6], "split at limit 1 fans 2 -> [2, 3] and shifts 5 -> 6");
+    }
+}
+
+#[cfg(test)]
+#[path = "mesh_tjunction_tests.rs"]
+mod tests;

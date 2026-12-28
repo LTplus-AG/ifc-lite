@@ -54,7 +54,7 @@ import { hostViewSaveAvailable, subscribeHostViewSave } from '@/lib/host-view/ho
 import { photorealRequested, subscribePhotoreal } from '@/lib/photoreal/photoreal-state';
 
 const COMPACT_CAMERA_IDS = new Set(['zoomIn', 'zoomOut', 'rotateLeft', 'rotateRight']);
-const SITE_GROUP = ['view:site-context', 'view:flood-check'] as const;
+const SITE_GROUP = ['view:site', 'view:site-context', 'view:flood-check'] as const;
 const STRUCTURAL_GROUP = [
   'model:derive-structural',
   'vis:structural-both',
@@ -213,6 +213,7 @@ export function ViewTab() {
 
           <RibbonGroup label={t('ribbon.view.siteGroup')}>
             <RibbonSmallStack>
+              <RibbonCommandSmallButton commandId="view:site" icon={World} />
               <RibbonCommandSmallButton commandId="view:site-context" icon={SiteContext} disabled={!hasModels} />
               <RibbonCommandSmallButton commandId="view:flood-check" icon={FloodCheck} disabled={!hasModels} />
             </RibbonSmallStack>

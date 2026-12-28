@@ -35,7 +35,26 @@ pub(super) fn finish(mut repaired: Mesh, host: &Mesh) -> Option<Mesh> {
     if ledger.directed_closed() {
         return (!repaired.needs_degenerate_cleanup()).then_some(repaired);
     }
-    let [a, b] = edge?;
+    merge_ends(repaired, edge?, host)
+}
+
+/// Remove the slivers on the one sub-grid edge of a closed mesh and merge its
+/// ends, which keeps it closed (#14552).
+pub(super) fn collapse_short_edge(mut mesh: Mesh, host: &Mesh) -> Option<Mesh> {
+    let edge = short_edge(&mesh)?;
+    let marked = mesh.restored_index_set().unwrap_or_default();
+    let (mut kept, mut restored) = (Vec::with_capacity(mesh.indices.len()), Vec::new());
+    for (n, t) in mesh.indices.chunks_exact(3).enumerate() {
+        if edge.iter().all(|end| t.iter().any(|&i| point(&mesh, i) == *end)) { continue; }
+        if marked.contains(&(n as u32)) { restored.push((kept.len() / 3) as u32); }
+        kept.extend_from_slice(t);
+    }
+    (mesh.indices, mesh.restored_needles, mesh.plane_tags) = (kept, restored, None);
+    merge_ends(mesh, edge, host)
+}
+
+/// Move one end of `edge` onto the other, keeping an end that is a host vertex.
+fn merge_ends(mut repaired: Mesh, [a, b]: [[f32; 3]; 2], host: &Mesh) -> Option<Mesh> {
     let anchored = |p: [f32; 3]| host.positions.chunks_exact(3).any(|v| v == p);
     let (keep, drop) = match (anchored(a), anchored(b)) {
         (true, true) => return None,

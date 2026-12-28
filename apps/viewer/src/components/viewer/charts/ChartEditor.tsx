@@ -203,7 +203,7 @@ export function ChartEditor({ spec, datasets, onSave, onCancel, elementFieldCata
       onSubmit={(e) => {
         e.preventDefault();
         if (filterReading && !filterReading.ok) {
-          setFilterFeedback({ tone: 'error', lines: [filterReading.message] });
+          setFilterFeedback({ tone: 'error', lines: [filterReading.refusal] });
           return;
         }
         if (!valid) return;
@@ -263,7 +263,7 @@ export function ChartEditor({ spec, datasets, onSave, onCancel, elementFieldCata
                 }}>{t('chartEditor.selectorMode')}</Button>
                 <Button type="button" size="sm" variant={filterMode === 'rules' ? 'secondary' : 'ghost'} onClick={() => {
                   if (filterReading && !filterReading.ok) {
-                    setFilterFeedback({ tone: 'error', lines: [filterReading.message] });
+                    setFilterFeedback({ tone: 'error', lines: [filterReading.refusal] });
                     return;
                   }
                   if (filterMode === 'selector' && filterReading?.ok) setFilterGroups(filterReading.groups);
@@ -280,7 +280,7 @@ export function ChartEditor({ spec, datasets, onSave, onCancel, elementFieldCata
                     // visible while the user has already corrected the selector.
                     setFilterFeedback(null);
                   }}
-                  onBlur={() => setFilterFeedback(filterReading && !filterReading.ok ? { tone: 'error', lines: [filterReading.message] } : null)}
+                  onBlur={() => setFilterFeedback(filterReading && !filterReading.ok ? { tone: 'error', lines: [filterReading.refusal] } : null)}
                   placeholder={FILTER_PLACEHOLDER}
                   aria-label={t('chartEditor.sourceFilterAriaLabel')}
                   spellCheck={false}

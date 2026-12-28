@@ -5,11 +5,15 @@
 //! IFC interpretation of trimmed lines and circles, shared by analytic source
 //! descriptions and sampled mesh directrices. Sampling remains consumer-owned.
 
+mod selectors;
+
+pub(crate) use selectors::TrimSelectors;
+
 use crate::curve_source::{
     circle_basis, line_basis, mesh_line_basis, trim_angle, trim_point, CartesianTrimRead,
 };
 use crate::Result;
-use ifc_lite_core::{AttributeValue, DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 use std::f64::consts::TAU;
 
 #[derive(Clone, Copy)]
@@ -49,8 +53,7 @@ pub(crate) fn decode_trimmed_primitive(
     decoder: &mut EntityDecoder,
     recovery: TrimRecovery,
 ) -> Result<Option<TrimmedPrimitive>> {
-    let cartesian = trimmed.get(4).and_then(AttributeValue::as_enum) == Some("CARTESIAN");
-    let sense = trimmed.get_bool(3).unwrap_or(true);
+    let trims = TrimSelectors::read(trimmed);
     let point_policy = match recovery {
         TrimRecovery::RequireBoth => CartesianTrimRead::RequireValid,
         TrimRecovery::BasisDefaults => CartesianTrimRead::RecoverInvalid,
@@ -65,18 +68,18 @@ pub(crate) fn decode_trimmed_primitive(
                 }
             };
             let first = trim_point(
-                trimmed.get(1),
+                trims.first,
                 origin,
                 direction,
-                cartesian,
+                trims.cartesian,
                 point_policy,
                 decoder,
             )?;
             let second = trim_point(
-                trimmed.get(2),
+                trims.second,
                 origin,
                 direction,
-                cartesian,
+                trims.cartesian,
                 point_policy,
                 decoder,
             )?;
@@ -97,20 +100,20 @@ pub(crate) fn decode_trimmed_primitive(
         IfcType::IfcCircle => {
             let (center, normal, x_axis, y_axis, radius) = circle_basis(basis, decoder)?;
             let first = trim_angle(
-                trimmed.get(1),
+                trims.first,
                 center,
                 x_axis,
                 y_axis,
-                cartesian,
+                trims.cartesian,
                 point_policy,
                 decoder,
             )?;
             let second = trim_angle(
-                trimmed.get(2),
+                trims.second,
                 center,
                 x_axis,
                 y_axis,
-                cartesian,
+                trims.cartesian,
                 point_policy,
                 decoder,
             )?;
@@ -128,14 +131,14 @@ pub(crate) fn decode_trimmed_primitive(
             let sweep_angle = match recovery {
                 TrimRecovery::RequireBoth => {
                     let mut sweep = (end_angle - start_angle).rem_euclid(TAU);
-                    if !sense {
+                    if !trims.sense {
                         sweep -= TAU;
                     }
                     // IFC4.3 forbids cyclically equal trims on closed curves,
                     // but the existing analytic API recovered them as full
                     // turns. Retain that interpretation for authored files.
                     if sweep.abs() < 1e-12 {
-                        sweep = if sense { TAU } else { -TAU };
+                        sweep = if trims.sense { TAU } else { -TAU };
                     }
                     sweep
                 }
@@ -143,9 +146,9 @@ pub(crate) fn decode_trimmed_primitive(
                     // Preserve the mesh sampler's raw span and single seam wrap
                     // for malformed out-of-range/equal authored parameters.
                     let mut end = end_angle;
-                    if sense && end < start_angle {
+                    if trims.sense && end < start_angle {
                         end += TAU;
-                    } else if !sense && end > start_angle {
+                    } else if !trims.sense && end > start_angle {
                         end -= TAU;
                     }
                     end - start_angle

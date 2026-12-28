@@ -145,6 +145,7 @@ impl ClashSession {
                         bounds: [r.bounds.min[0], r.bounds.min[1], r.bounds.min[2], r.bounds.max[0], r.bounds.max[1], r.bounds.max[2]],
                     });
                 }
+                state.cache.count_shells(a_global, b_global);
             }
         }
         if st.scratch.tri_boxes.capacity() > 65_536 {

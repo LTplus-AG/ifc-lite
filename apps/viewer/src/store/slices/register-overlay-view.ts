@@ -6,6 +6,7 @@ import { prepareMutationViewMerge, type MutablePropertyView } from '@ifc-lite/mu
 import { isLegacySourceRef, LEGACY_MUTATION_MODEL_IDS } from '@/sdk/adapters/model-compat';
 import { mutationViewBaseStore } from '@/utils/configureMutationView';
 import type { ViewerState } from '../index.js';
+import { mergeReverted } from './mutation-inverse-registry.js';
 import { dropFromChangeSets } from './mutation-history-record.js';
 import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
 
@@ -58,5 +59,6 @@ export function registerOverlayView(
   for (const [id] of others) mutationViews.delete(id);
   const changeSets = dropFromChangeSets(state, discarded);
   merge.commit();
+  mergeReverted(primaryView, otherViews);
   return { mutationViews, storeEditors, ...history, ...changeSets, mutationVersion: state.mutationVersion + 1 };
 }

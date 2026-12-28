@@ -218,6 +218,7 @@ describe('reportRefusedLengthUnit (#7678)', () => {
     }
     assert.equal(notices.length, 1);
     assert.match(notices[0], /"tower\.ifc" has an unusable length unit/);
+    assert.match(notices[0], /cannot be read/i); // #15025: the event carries no reason.
     assert.match(notices[0], /properties and hierarchy are still available/);
   });
 

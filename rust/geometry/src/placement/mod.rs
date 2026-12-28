@@ -18,9 +18,11 @@
 mod chain;
 mod chain_walk;
 mod grid;
+mod grid_course;
 mod grid_frame;
 mod heading;
 pub(crate) mod linear;
+mod substitution;
 mod validate;
 mod validated_chain;
 #[cfg(test)]
@@ -43,6 +45,7 @@ mod mod_tests;
 
 pub use chain::{chain, resolve_chain, resolve_chain_relative, resolve_object_placement, Link, LinkKind};
 pub use heading::rotation_angle_about_z;
+pub(crate) use substitution::{note_axis_substitution, substituted_axes};
 pub use validate::{validate_chain, validate_spatial_frame, ChainPolicy};
 pub use validated_chain::ChainValidator;
 
@@ -89,7 +92,8 @@ impl From<PlacementError> for crate::Error {
 
 impl PlacementError {
     /// The refusals D15/D30 drop rather than keep at a fallback position:
-    /// input admission refused a real (`UnrepresentableReal`), a point or
+    /// input admission refused a real (`UnrepresentableReal`) or a record too
+    /// wide to build (`RecordTooWide`), a point or
     /// direction is malformed (`MalformedRecord`), or a mandatory attribute is
     /// missing. A dangling id, a wrong record type and a cycle are not.
     pub fn is_admission_refusal(&self) -> bool {
@@ -99,6 +103,7 @@ impl PlacementError {
                 | Self::Decode(
                     ifc_lite_core::Error::UnrepresentableReal(_)
                         | ifc_lite_core::Error::MalformedRecord(_)
+                        | ifc_lite_core::Error::RecordTooWide { .. }
                 )
         )
     }
@@ -175,6 +180,7 @@ impl Axis2Placement {
     /// The local-to-parent frame: [`build_axis2_matrix`] with the IFC defaults
     /// (+Z, +X) for an absent Axis or RefDirection.
     pub fn matrix(&self) -> Matrix4<f64> {
+        self.count_substitution();
         build_axis2_matrix(
             Point3::from(self.location),
             Vector3::from(self.axis.unwrap_or(Z)),

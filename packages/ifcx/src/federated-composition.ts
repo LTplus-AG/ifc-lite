@@ -15,7 +15,7 @@
  * - Inheritance is resolved across layer boundaries
  */
 
-import { type IfcxLayer, LayerStack } from './layer-stack.js';
+import { type IfcxLayer, LayerStack, layerPaths } from './layer-stack.js';
 import { PathIndex, composedPathIndex } from './path-resolver.js';
 import { resolveChildPaths } from './composition-paths.js';
 import { composeInheritance } from './federated-inheritance.js';
@@ -24,6 +24,7 @@ import { dropRemovedChildren, mergeChildren, mergeInherits, noLostEdges, noteLos
 import { recordLayerOpinions } from './opinions.js';
 import { rememberOwn, transferOwn } from './param/carrier.js';
 import { inheritsField } from './definitions.js';
+import { pathsLeftOut, reportLeftOut } from './child-names.js';
 import type {
   ComposeOptions, ComposedNodeWithSources, FederatedCompositionResult, PreComposedNode,
 } from './federated-types.js';
@@ -44,12 +45,26 @@ export function composeFederated(
   layerStack: LayerStack,
   options: ComposeOptions = {}
 ): FederatedCompositionResult {
+  return composeLayers(snapshotLayers(layerStack).layers, options);
+}
+
+/** Pin order, names and strength before calling user code. Parsed node indices
+ * and buffers are shared, just as they are when adding an overlay (#15115). */
+export function snapshotLayers(stack: LayerStack) {
+  const layers: IfcxLayer[] = [];
+  let totalSize = 0;
+  for (const layer of stack.getLayers()) {
+    totalSize += layer.buffer.byteLength;
+    if (layer.enabled) layers.push({ ...layer });
+  }
+  return { layers, totalSize };
+}
+
+export function composeLayers(layers: IfcxLayer[], options: ComposeOptions): FederatedCompositionResult {
   const { onProgress, maxInheritDepth = 10, retainOpinions = false } = options;
 
   onProgress?.('indexing', 0);
 
-  // Get enabled layers in strength order
-  const layers = layerStack.getEnabledLayers();
   if (layers.length === 0) {
     return {
       composed: new Map(),
@@ -70,13 +85,14 @@ export function composeFederated(
   // Phase 1: Collect and merge all nodes by path
   const preComposed = new Map<string, PreComposedNode>();
   const lostEdges = noLostEdges();
-  const allPaths = layerStack.getAllPaths();
+  const leftOut = pathsLeftOut(layers);
+  const allPaths = layerPaths(layers);
   let pathCount = 0;
   const totalPaths = allPaths.size;
 
   for (const path of allPaths) {
-    // Skip hierarchical paths - they're references, not definitions
-    if (path.includes('/')) continue;
+    // An entry whose path is made of child names is a reference, not a node.
+    if (leftOut.has(path)) continue;
 
     const pre = mergeNodesForPath(path, layers, retainOpinions, lostEdges);
     rememberOwn(pre, pre);
@@ -111,6 +127,7 @@ export function composeFederated(
 
   // Phase 3: Build composed tree
   const composed = new Map<string, ComposedNodeWithSources>();
+  reportLeftOut(composed, leftOut);
 
   for (const [path] of preComposed) {
     if (!composed.has(path)) {
@@ -153,7 +170,7 @@ function mergeNodesForPath(
 ): PreComposedNode {
   const result: PreComposedNode = {
     path,
-    children: {},
+    children: Object.create(null), // `__proto__` is a name like any other
     inherits: {},
     attributes: {},
     attributeSources: new Map(),

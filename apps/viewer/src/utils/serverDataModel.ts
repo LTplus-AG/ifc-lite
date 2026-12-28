@@ -18,6 +18,7 @@ import {
   comparePropertyValues,
   PropertyValueType,
   QuantityType,
+  largeIntegerDigits,
   type PropertyTable,
   type PropertySet,
   type PropertyValue,
@@ -44,6 +45,8 @@ export interface ServerParseResult {
   cache_key: string;
   metadata: {
     schema_version: string;
+    length_unit_scale?: number;
+    length_unit_refused?: number;
     coordinate_info?: {
       origin_shift?: [number, number, number];
       is_geo_referenced?: boolean;
@@ -122,7 +125,7 @@ export function convertServerDataModel(
     switch (p.property_type) {
       case 'boolean': type = PropertyValueType.Boolean; value = raw === 'true'; break;
       case 'logical': type = PropertyValueType.Logical; value = raw === 'true' ? true : raw === 'false' ? false : null; break;
-      case 'integer': type = PropertyValueType.Integer; value = raw === '' ? null : Number(raw); break;
+      case 'integer': type = PropertyValueType.Integer; value = raw === '' ? null : largeIntegerDigits(raw) ?? Number(raw); break;
       case 'real':
       case 'number': type = PropertyValueType.Real; value = raw === '' ? null : Number(raw); break;
       case 'null': type = PropertyValueType.String; value = null; break;
@@ -201,7 +204,9 @@ export function convertServerDataModel(
         for (const pset of psets) {
           if (psetName !== undefined && pset.pset_name !== psetName) continue;
           for (const prop of pset.properties) {
-            if (prop.property_name === propName && comparePropertyValues(materializeValue(prop), operator, value)) {
+            if (prop.property_name !== propName) continue;
+            const stored = materializeProp(prop);
+            if (comparePropertyValues(stored.value, operator, value, stored.type)) {
               matchingEntityIds.push(entityId);
               found = true;
               break;
@@ -305,12 +310,25 @@ export function convertServerDataModel(
     schemaVersion = 'IFC4';
   }
 
+  const rawLengthUnitScale = parseResult.metadata.length_unit_scale;
+  const projectCount = byType.get('IFCPROJECT')?.length ?? 0;
+  const lengthUnitScale =
+    projectCount <= 1
+    && parseResult.metadata.length_unit_refused == null
+    && typeof rawLengthUnitScale === 'number'
+    && Number.isFinite(rawLengthUnitScale)
+    && rawLengthUnitScale > 0
+      ? rawLengthUnitScale
+      : undefined;
+
   return {
     fileSize: file.size,
     schemaVersion,
     entityCount: dataModel.entities.size,
     parseTime: parseResult.stats.total_time_ms,
     source: EMPTY_SOURCE_BYTES,
+    sourceKind: 'tabular',
+    ...(lengthUnitScale !== undefined ? { lengthUnitScale } : { lengthUnitUnknown: true as const }),
     entityIndex: { byId: entityById, byType },
     strings,
     entities,

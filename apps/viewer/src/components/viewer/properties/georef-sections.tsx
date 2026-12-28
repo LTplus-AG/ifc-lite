@@ -112,14 +112,16 @@ export function ProjectedCrsSection({ mergedCRS, open, onToggle, editable, isMut
     <div>
       <PlainButton row
         onClick={onToggle}
-        className="flex items-center gap-2 px-3 py-1.5 hover:bg-muted border-b border-border"
+        className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-1.5 hover:bg-muted border-b border-border"
         aria-expanded={open}
       >
-        <ChevronRight className={`h-3 w-3 text-muted-foreground shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
-        <Globe className="h-3 w-3 text-muted-foreground shrink-0" />
-        <span className="text-xs font-semibold text-foreground flex-1 text-left">{t('properties.georef.projectedCrsHeading')}</span>
+        <span className="flex grow shrink basis-24 min-w-0 items-center gap-2">
+          <ChevronRight className={`h-3 w-3 text-muted-foreground shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
+          <Globe className="h-3 w-3 text-muted-foreground shrink-0" />
+          <span className="text-xs font-semibold text-foreground min-w-0 flex-1 break-words text-left">{t('properties.georef.projectedCrsHeading')}</span>
+        </span>
         {!open && mergedCRS.name && (
-          <span className="text-xs font-mono text-muted-foreground truncate max-w-1/2">{mergedCRS.name}</span>
+          <span className="text-xs font-mono text-muted-foreground truncate max-w-1/2 @max-3xs/panel:max-w-full">{mergedCRS.name}</span>
         )}
       </PlainButton>
       {open && (
@@ -173,12 +175,14 @@ export function MapConversionSection({
     <div>
       <PlainButton row
         onClick={onToggle}
-        className="flex items-center gap-2 px-3 py-1.5 hover:bg-muted border-b border-border"
+        className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-1.5 hover:bg-muted border-b border-border"
         aria-expanded={open}
       >
-        <ChevronRight className={`h-3 w-3 text-muted-foreground shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
-        <MapPin className="h-3 w-3 text-muted-foreground shrink-0" />
-        <span className="text-xs font-semibold text-foreground flex-1 text-left">{t('properties.georef.coordinateOperationHeading')}</span>
+        <span className="flex grow shrink basis-24 min-w-0 items-center gap-2">
+          <ChevronRight className={`h-3 w-3 text-muted-foreground shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
+          <MapPin className="h-3 w-3 text-muted-foreground shrink-0" />
+          <span className="text-xs font-semibold text-foreground min-w-0 flex-1 break-words text-left">{t('properties.georef.coordinateOperationHeading')}</span>
+        </span>
         {/* A COMPENSATED scale deviation gets no warning glyph: nothing is
             mis-sized here, and an amber flag on a non-problem is what made
             the real defect in #2526 easy to miss. */}
@@ -196,7 +200,7 @@ export function MapConversionSection({
           </Tooltip>
         )}
         {!open && (
-          <span className="text-xs font-mono text-muted-foreground">
+          <span className="text-xs font-mono text-muted-foreground max-w-full break-words">
             {t('properties.georef.eastingNorthingSummary', { easting: formatLocaleNumber(locale, mergedConversion.eastings, { maximumFractionDigits: 0 }), northing: formatLocaleNumber(locale, mergedConversion.northings, { maximumFractionDigits: 0 }) })}
           </span>
         )}
@@ -204,9 +208,9 @@ export function MapConversionSection({
       {open && (
         <div className="divide-y divide-border">
           <GeorefRow label="Type" value={coordinateOperationTypeLabel(mergedConversion.operation)} />
-          <GeorefRow label="Eastings" value={mergedConversion.eastings} suffix={mapUnitSuffix} isNumber editable={editable} isMutated={isMutated('mapConversion', 'eastings')} fieldEntity="mapConversion" fieldName="eastings" onSave={v => onSave('mapConversion', 'eastings', v)} />
-          <GeorefRow label="Northings" value={mergedConversion.northings} suffix={mapUnitSuffix} isNumber editable={editable} isMutated={isMutated('mapConversion', 'northings')} fieldEntity="mapConversion" fieldName="northings" onSave={v => onSave('mapConversion', 'northings', v)} />
-          <GeorefRow label="OrthogonalHeight" value={mergedConversion.orthogonalHeight} suffix={mapUnitSuffix} isNumber editable={editable} isMutated={isMutated('mapConversion', 'orthogonalHeight')} fieldEntity="mapConversion" fieldName="orthogonalHeight" onSave={v => onSave('mapConversion', 'orthogonalHeight', v)}>
+          <GeorefRow label="Eastings" value={mergedConversion.eastings} suffix={mapUnitSuffix} isNumber editable={editable} isMutated={isMutated('mapConversion', 'eastings')} unstated={mergedConversion.unstated?.includes('eastings')} fieldEntity="mapConversion" fieldName="eastings" onSave={v => onSave('mapConversion', 'eastings', v)} />
+          <GeorefRow label="Northings" value={mergedConversion.northings} suffix={mapUnitSuffix} isNumber editable={editable} isMutated={isMutated('mapConversion', 'northings')} unstated={mergedConversion.unstated?.includes('northings')} fieldEntity="mapConversion" fieldName="northings" onSave={v => onSave('mapConversion', 'northings', v)} />
+          <GeorefRow label="OrthogonalHeight" value={mergedConversion.orthogonalHeight} suffix={mapUnitSuffix} isNumber editable={editable} isMutated={isMutated('mapConversion', 'orthogonalHeight')} unstated={mergedConversion.unstated?.includes('orthogonalHeight')} fieldEntity="mapConversion" fieldName="orthogonalHeight" onSave={v => onSave('mapConversion', 'orthogonalHeight', v)}>
             <TerrainHeightButton modelId={modelId} editable={editable} onApply={onApplyTerrainHeight} />
           </GeorefRow>
           <GeorefRow label="XAxisAbscissa" value={mergedConversion.xAxisAbscissa} isNumber editable={editable} isMutated={isMutated('mapConversion', 'xAxisAbscissa')} fieldEntity="mapConversion" fieldName="xAxisAbscissa" onSave={v => onSave('mapConversion', 'xAxisAbscissa', v)} />

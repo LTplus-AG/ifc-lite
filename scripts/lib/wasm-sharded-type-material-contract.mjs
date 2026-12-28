@@ -24,6 +24,7 @@ const BUILT = MODULES.every((name) => existsSync(new URL(name, DIST)));
 const [{ ShardedPrepass }, { WorkerPrepass }, { dispatchWorkerShardScans }] = BUILT
   ? await Promise.all(MODULES.map((name) => import(new URL(name, DIST).href)))
   : [{}, {}, {}];
+const REBUILD = 'if the source is right, packages/geometry/dist is older than it: run `pnpm build`';
 
 const TYPE_ONLY = 100, OVERRIDDEN = 200, UNTYPED = 300, TYPE_WITHOUT_MATERIAL = 400;
 const TYPE_COLOUR = [204, 51, 102], OWN_COLOUR = [51, 102, 204];
@@ -102,6 +103,14 @@ function shardedStyles(IfcAPI, meta, sourceSessionId) {
   new Uint8Array(shared).set(FILE);
   const queue = [], posted = [];
   const pool = [0, 1].map((index) => ({ api: new IfcAPI(), prepass: new WorkerPrepass(), index }));
+  // The worker takes the byte-passing call whenever it cannot reuse its source, with the same result.
+  const finalizeCalls = { finalizePrepassStylesFromSource: 0, finalizePrepassStyles: 0 };
+  for (const { api } of pool) {
+    for (const name of Object.keys(finalizeCalls)) {
+      const call = api[name];
+      api[name] = (...args) => { finalizeCalls[name]++; return call.apply(api, args); };
+    }
+  }
   const workers = pool.map((worker) => ({ postMessage: (message) => queue.push([worker, message]) }));
   const unexpected = (reason) => { throw new Error(`the sharded pre-pass fell back: ${reason}`); };
   let payload, sharded;
@@ -129,8 +138,10 @@ function shardedStyles(IfcAPI, meta, sourceSessionId) {
       const [{ api, prepass, index }, message] = queue.shift();
       if (message.type === 'scan-shard') prepass.scan(api, message);
       else if (message.type === 'resolve-styles-shard') prepass.resolve(api, message);
-      else if (message.type === 'finalize-styles') prepass.finalize(api, message);
-      else throw new Error(`unexpected worker message ${message.type}`);
+      else if (message.type === 'finalize-styles') {
+        assert.ok(message.definesByTypeSpans, `the host sends no IfcRelDefinesByType spans; ${REBUILD}`);
+        prepass.finalize(api, message);
+      } else throw new Error(`unexpected worker message ${message.type}`);
       for (const reply of posted.splice(0)) {
         assert.equal(reply.error, undefined, `${reply.type} failed`);
         if (reply.type === 'shard-result') sharded.onShardResult(reply, index);
@@ -147,6 +158,9 @@ function shardedStyles(IfcAPI, meta, sourceSessionId) {
     for (const { api } of pool) { api.clearPrePassCache(); api.free(); }
   }
   assert.ok(payload, 'the sharded pre-pass must finalize its styles');
+  assert.deepEqual(finalizeCalls, sourceSessionId
+    ? { finalizePrepassStylesFromSource: 1, finalizePrepassStyles: 0 }
+    : { finalizePrepassStylesFromSource: 0, finalizePrepassStyles: 1 }, 'one finalize call, on the route under test');
   return payload;
 }
 
@@ -187,6 +201,7 @@ export function runShardedTypeMaterialContracts(IfcAPI, test, skip) {
   if (!BUILT) return skip(name, 'packages/geometry/dist missing, run `pnpm build`');
   for (const [route, session] of [['installed source', 'load'], ['passed bytes', undefined]]) {
     test(`${name}: ${route}`, () => {
+      assert.ok(ShardedPrepass && WorkerPrepass && dispatchWorkerShardScans, `the geometry build lacks an export; ${REBUILD}`);
       const serial = serialPrepass(IfcAPI);
       const expected = meshColours(IfcAPI, serial, serial.styles);
       // The reference itself, so equality below cannot hold between two uncoloured results.

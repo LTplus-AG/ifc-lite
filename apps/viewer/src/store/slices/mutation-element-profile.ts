@@ -25,22 +25,24 @@
  * anything else is refused with a reason, not guessed at.
  */
 
+import { modelUnavailable } from '../mutation-permission.js';
+import { editRefusal } from '@/lib/edit-refusals';
+import { refusalFrom, refused, type Refused } from '@/lib/refusal';
 import { emitProfileSection, toNativeLength, validateProfileSection, type ProfileSection, type SpatialAnchor } from '@ifc-lite/create';
 import type { ViewerState } from '../index.js';
+import { elementUnitRefusal } from '@/lib/element-unit-guard.js';
 import { getModelLengthUnitScale } from '@/lib/length-unit-scale.js';
 import { resolveLinearElementChain } from '@/lib/linear-element-edit.js';
 import { modelEditTarget, type ModelEditTarget } from './mutation-modelling-records.js';
 
 export type ElementProfileOutcome =
   | { readonly ok: true; readonly remesh: number[] }
-  | { readonly ok: false; readonly reason: string };
+  | Refused;
 
 /** IfcExtrudedAreaSolid.SweptArea; IfcRectangleProfileDef.XDim and YDim. */
 const SOLID_SWEPT_AREA = 0;
 const PROFILE_XDIM = 3;
 const PROFILE_YDIM = 4;
-
-const NOT_EDITABLE = 'This element is not a straight extrusion of a centred section, so its profile cannot be edited here';
 
 /**
  * The section `expressId` is extruded from, in metres: a `Rectangle` for a
@@ -69,7 +71,7 @@ const sameSection = (a: ProfileSection, b: ProfileSection): boolean => {
 
 export function setElementProfile(get: () => ViewerState, modelId: string, expressId: number, section: ProfileSection): ElementProfileOutcome {
   const target = modelEditTarget(get(), modelId);
-  if (!target) return { ok: false, reason: `No model loaded for id "${modelId}"` };
+  if (!target) return refused(modelUnavailable(modelId));
   return writeElementProfile(target, expressId, section, (updates) => get().setPositionalAttributesBatch(modelId, updates));
 }
 
@@ -77,9 +79,11 @@ export function setElementProfile(get: () => ViewerState, modelId: string, expre
 export function writeElementProfile(target: ModelEditTarget, expressId: number, section: ProfileSection,
   write: (updates: Array<{ entityId: number; index: number; value: number | string }>) => void,
 ): ElementProfileOutcome {
+  const otherUnit = elementUnitRefusal(target.dataStore, target.view, expressId);
+  if (otherUnit) return refused({ reason: otherUnit });
   const scale = getModelLengthUnitScale(target.dataStore);
   const chain = resolveLinearElementChain(target.dataStore, target.view, target.editor, expressId, scale);
-  if (!chain) return { ok: false, reason: NOT_EDITABLE };
+  if (!chain) return refused(editRefusal('editRefusal.profileNotEditable'));
   const unit = { schema: (target.dataStore.schemaVersion ?? 'IFC4') as SpatialAnchor['schema'], lengthUnitScale: scale };
   try {
     validateProfileSection(section, 'Profile');
@@ -100,7 +104,7 @@ export function writeElementProfile(target: ModelEditTarget, expressId: number, 
   try {
     profileId = emitProfileSection(target.editor, unit, section, 'Profile');
   } catch (error) {
-    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    return refused(refusalFrom(error));
   }
   write([{ entityId: chain.extrudedSolidId, index: SOLID_SWEPT_AREA, value: `#${profileId}` }]);
   return { ok: true, remesh: [expressId] };

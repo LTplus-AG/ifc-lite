@@ -78,6 +78,11 @@ export function packUnboundedClipUniforms(
   return { planeCount, clipBoxEnabled };
 }
 
+/** Whether anything cuts the model: the clip box, the section plane or a further plane. */
+export function isClipActive(clip: ExternalTileClipState | undefined): boolean {
+  return Boolean((clip?.clipBox && clip.clipBox.enabled !== false) || clip?.sectionPlane || (clip?.extraPlanes && clip.extraPlanes.length > 0));
+}
+
 /** CPU mirror of the WGSL `isClipped(eyePos, sectionExempt)` predicate for unit testing & verification. */
 export function isPointClipped(
   eyePos: readonly [number, number, number],
@@ -147,6 +152,17 @@ export interface VisibilityFilterState {
 
 export function emptyVisibilityState(): VisibilityFilterState {
   return { hiddenIds: null, isolatedIds: null, selectedIds: null, sectionExcludedIds: null };
+}
+
+/** Empty sets count as none, except for isolation: there an empty set shows nothing. */
+export function visibilityState(
+  hiddenIds?: ReadonlySet<number> | null, isolatedIds?: ReadonlySet<number> | null,
+  selectedIds?: ReadonlySet<number> | null, sectionExcludedIds?: ReadonlySet<number> | null,
+): VisibilityFilterState {
+  return {
+    hiddenIds: hiddenIds?.size ? hiddenIds : null, isolatedIds: isolatedIds ?? null,
+    selectedIds: selectedIds?.size ? selectedIds : null, sectionExcludedIds: sectionExcludedIds?.size ? sectionExcludedIds : null,
+  };
 }
 
 export function visibilityStatesEqual(a: VisibilityFilterState, b: VisibilityFilterState): boolean {

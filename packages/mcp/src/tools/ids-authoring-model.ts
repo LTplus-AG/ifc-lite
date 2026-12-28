@@ -15,22 +15,21 @@
  * do not change.
  */
 
-import { readFile } from 'node:fs/promises';
 import { IDSParseError, parseIDS, type IDSDocument } from '@ifc-lite/ids';
 import { diffIds } from '@ifc-lite/ids-authoring';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import type { ToolContext } from '../context.js';
-import { resolveSafePath } from '../safe-path.js';
+import { withSafeReads, type ReadText } from '../safe-read.js';
 import type { Tool } from './types.js';
 import { okResult } from './util.js';
 import { READ_ONLY } from './annotations.js';
 
-async function loadSide(input: Record<string, unknown>, side: 'before' | 'after', ctx: ToolContext): Promise<IDSDocument> {
+async function loadSide(input: Record<string, unknown>, side: 'before' | 'after', readText: ReadText): Promise<IDSDocument> {
   const inline = input[`${side}_xml`];
   const path = input[`${side}_path`];
   let xml: string;
   if (typeof inline === 'string') xml = inline;
-  else if (typeof path === 'string') xml = await readFile(await resolveSafePath(path, ctx, 'read'), 'utf-8');
+  else if (typeof path === 'string') xml = await readText(path);
   else throw new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message: `Provide ${side}_xml or ${side}_path.` });
   try {
     return parseIDS(xml);
@@ -55,12 +54,12 @@ const idsDiff: Tool = {
     },
     additionalProperties: false,
   },
-  async handler(input, ctx) {
-    const diff = diffIds(await loadSide(input, 'before', ctx), await loadSide(input, 'after', ctx));
+  handler: withSafeReads(async (input: Record<string, unknown>, _ctx: ToolContext, { text }) => {
+    const diff = diffIds(await loadSide(input, 'before', text), await loadSide(input, 'after', text));
     const head = diff.identical ? 'No changes.' : `${diff.entries.length} change(s):`;
     const lines = diff.entries.slice(0, 20).map((e) => `- ${e.text}`);
     return okResult([head, ...lines].join('\n'), { identical: diff.identical, entries: diff.entries });
-  },
+  }),
 };
 
 function notInThisRelease(name: string, engine: string): Tool['handler'] {

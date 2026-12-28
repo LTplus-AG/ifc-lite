@@ -16,6 +16,10 @@
 //! Entries cached before that sidecar existed have no job counts to replay;
 //! those fall back to counting emitted MESHES, which is the wrong unit but
 //! still monotonic and still ends at its own stated total.
+//!
+//! A hit does not repeat the parse's warning about refused records: the data
+//! model is extracted only on a parse, and the stored one has no list of them
+//! (#14738, `docs/guide/server.md`).
 
 use super::cache_keys::{
     cache_key_from_parts, has_current_data_model, has_cached_symbolic, has_parquet_metadata, is_file_digest,

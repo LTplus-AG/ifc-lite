@@ -17,6 +17,7 @@
  * half a pixel the drape is refused (§15.2 item 4).
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import type { GeoRasterPlacement, Parsed, RasterAffine } from './georaster.js';
 
 export interface DrapeProjection {
@@ -139,7 +140,7 @@ export function drapeProjection(
 ): Parsed<DrapeProjection> {
   const { width, height } = placement;
   if (!(Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0)) {
-    return { ok: false, reason: 'The image has no pixels.' };
+    return { ok: false, reason: translate('terrainImagery.failure.noPixels') };
   }
   const samples: Array<{ col: number; row: number; x: number; y: number }> = [];
   for (let i = 0; i < SAMPLES; i += 1) {
@@ -149,14 +150,14 @@ export function drapeProjection(
       const [ix, iy] = applyAffine(placement.affine, col, row);
       const [x, y] = toTerrain ? toTerrain(ix, iy) : [ix, iy];
       if (!Number.isFinite(x) || !Number.isFinite(y)) {
-        return { ok: false, reason: `The image corner at pixel (${col}, ${row}) does not reproject into ${terrainCrs}.` };
+        return { ok: false, reason: translate('terrainImagery.failure.cornerNotReprojected', { col, row, crs: terrainCrs }) };
       }
       samples.push({ col, row, x, y });
     }
   }
   const affine = toTerrain ? fitAffine(samples) : placement.affine;
   const projection = affine && orthogonalFromAffine(affine, width, height, terrainCrs);
-  if (!projection) return { ok: false, reason: `The image's placement in ${terrainCrs} is degenerate.` };
+  if (!projection) return { ok: false, reason: translate('terrainImagery.failure.degenerate', { crs: terrainCrs }) };
   let deviationPx = 0;
   for (const { col, row, x, y } of samples) {
     const [u, v] = drapeUv(projection, x, y);
@@ -165,9 +166,7 @@ export function drapeProjection(
   if (!(deviationPx <= MAX_DRAPE_DEVIATION_PX)) {
     return {
       ok: false,
-      reason: `The image is not planar in ${terrainCrs} to within half a pixel: its placement departs from the `
-        + `nearest planar one by ${deviationPx.toFixed(2)} px (a skewed geotransform, or a reprojection that curves `
-        + 'over this extent). Reproject the image to the terrain\'s CRS first, or use a smaller extent.',
+      reason: translate('terrainImagery.failure.notPlanar', { crs: terrainCrs, pixels: deviationPx.toFixed(2) }),
     };
   }
   return { ok: true, value: { ...projection, deviationPx } };

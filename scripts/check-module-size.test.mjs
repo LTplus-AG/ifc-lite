@@ -877,6 +877,37 @@ test('the last row can go, and a row added to an empty list is still judged (#13
   assert.match(added.out, /packages\/a\/big\.ts: .*measures 500/);
 });
 
+test('an empty Rust allowlist is audited on both sides (#13373)', () => {
+  const rustAllowlist = 'rust/processing/tests/module_size_allowlist.txt';
+  const empty = '# no rows left\n';
+  const row = '     500 rust/core/src/big.rs\n';
+  const rustTree = (rustList, lines) => {
+    const made = gitTree(
+      { 'packages/a/big.ts': 500 },
+      { allowlist: AUDIT_BASE, extraFiles: { [rustAllowlist]: rustList, 'rust/core/src/big.rs': source(lines) } },
+    );
+    made.git('update-ref', 'refs/remotes/origin/main', 'main');
+    made.git('checkout', '-q', '-b', 'feature');
+    return made;
+  };
+  const env = { CI: 'true' }; // An audit that cannot run must fail, not skip.
+
+  // HEAD empty: the split that removes the last row.
+  const last = rustTree(row, 500);
+  writeFileSync(join(last.dir, rustAllowlist), empty);
+  writeFileSync(join(last.dir, 'rust/core/src/big.rs'), source(300));
+  const removed = run(last.dir, null, { allowlistPath: last.allowlistPath, env });
+  assert.equal(removed.code, 0, removed.out);
+  assert.match(removed.out, /module_size_allowlist\.txt vs merge-base .*-1/);
+
+  // Base empty: a row added later is still judged against its file.
+  const later = rustTree(empty, 500);
+  writeFileSync(join(later.dir, rustAllowlist), row.replace('500', '520'));
+  const added = run(later.dir, null, { allowlistPath: later.allowlistPath, env });
+  assert.equal(added.code, 1, added.out);
+  assert.match(added.out, /rust\/core\/src\/big\.rs: .*measures 500/);
+});
+
 test('a tag or local branch named origin/main cannot shadow refs/remotes/origin/main in the audit', () => {
   const { dir, git, allowlistPath } = auditTree(
     { 'packages/a/big.ts': 500, 'packages/x/x.ts': 765 },

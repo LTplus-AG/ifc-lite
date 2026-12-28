@@ -23,6 +23,7 @@
  * a click reports that same reason.
  */
 
+import { quotedRefusalError } from '@/lib/refusal';
 import { toast } from '@/components/ui/toast';
 import type { TranslationKey } from '@/i18n';
 import { resolve as translate } from '@/i18n/registry';
@@ -122,11 +123,11 @@ function pointerMove(g: SplitGesture, s: { render?: Vec3 }, ctx: CommandContext)
 function commitSlab(g: SplitGesture & { target: NonNullable<SplitGesture['target']> }, store: CommandContext['get']): CommitResult {
   const { modelId, expressId } = g.target;
   const result = store().splitSlabByLine(modelId, expressId, [g.anchor![0], g.anchor![1]], [g.cursor![0], g.cursor![1]]);
-  if (!result.ok) throw new Error(translate('splitTool.failed', { reason: result.reason }));
+  if (!result.ok) throw quotedRefusalError('splitTool.failed', result);
   // Select whichever half the second click landed in.
   const right = store().readSlabFootprint(modelId, result.right.expressId);
   const inRight = right ? pointInPolygon(g.cursor![0], g.cursor![1], right.footprint) : false;
-  toast.success(`Slab split — ${shortcutLabel('edit.undo')} to undo`);
+  toast.success(translate('notices.split.slab', { shortcut: shortcutLabel('edit.undo') }));
   return splitCommit(modelId, expressId, result, inRight ? result.right.expressId : result.left.expressId);
 }
 
@@ -151,7 +152,7 @@ function commitLinear(g: SplitGesture & { target: NonNullable<SplitGesture['targ
   const distance = g.typed ?? g.hover!.distance;
   if (g.kind === 'wall') {
     const wall = store().splitWallAtDistance(modelId, expressId, distance);
-    if (!wall.ok) throw new Error(translate('splitTool.failed', { reason: wall.reason }));
+    if (!wall.ok) throw quotedRefusalError('splitTool.failed', wall);
     notifySplitCommitted(wall);
     const result = splitCommit(modelId, expressId, wall, wall.right.expressId);
     // The walls joined to either piece were cut again against it.
@@ -159,7 +160,7 @@ function commitLinear(g: SplitGesture & { target: NonNullable<SplitGesture['targ
     return { ...result, remesh: [...result.remesh, ...recut] };
   }
   const linear = store().splitLinearElementAtDistance(modelId, expressId, distance);
-  if (!linear.ok) throw new Error(translate('splitTool.failed', { reason: linear.reason }));
+  if (!linear.ok) throw quotedRefusalError('splitTool.failed', linear);
   notifySplitCommitted(linear);
   return splitCommit(modelId, expressId, linear, linear.right.expressId);
 }

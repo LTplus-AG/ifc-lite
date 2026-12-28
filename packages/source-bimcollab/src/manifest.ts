@@ -8,7 +8,7 @@ export const BIMCOLLAB_MANIFEST: PluginManifest = {
   // Authentication is supplied by the host's existing BCF session. No second login.
   auth: 'preferences', preferences: [],
   permissions: {
-    network: ['api.eu.bimcollab.com', '*.bimcollab.com'],
+    network: ['api.eu.bimcollab.com', 'api.uk.bimcollab.com', '*.bimcollab.com'],
     publicNetwork: ['*.blob.core.windows.net'],
     // No `relay` declaration: the host's relay rewrite maps one upstream prefix to
     // one path, but /api/bimcollab has two route families. The host injects a

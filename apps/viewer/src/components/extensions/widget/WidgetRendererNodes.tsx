@@ -54,7 +54,7 @@ export function RenderTable({ node, ctx }: { node: TableNode; ctx: WidgetRendere
   return (
     <ScrollArea className="max-h-72 rounded-md border">
       <table className="w-full text-xs">
-        <thead className="border-b bg-muted/40 sticky top-0">
+        <thead className="border-b bg-muted sticky top-0">
           <tr>
             {node.columns.map((c, i) => (
               <th

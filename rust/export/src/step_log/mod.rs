@@ -22,6 +22,9 @@
 //! - `overlay`: the replay (`applyMutationsBatch` + the view's setters);
 //! - `effective`: the merged sets (`getForEntity` / `getQuantitiesForEntity`);
 //! - `collect` / `generate`: the property-set phases of `StepExporter.export`;
+//! - `unit_kind`: the measure type and unit an edited property keeps;
+//! - `select_named` / `select_authored`: named and authored values in SELECT slots;
+//! - `relation_splits`: the property relations an edit takes elements off;
 //! - `attrs` / `nominal` / `lines` / `readers` / `units`: the serializers and
 //!   text readers those phases call;
 //! - `ledger`: the header's modification count;
@@ -30,6 +33,7 @@
 mod attrs;
 mod base;
 mod collect;
+mod counts;
 mod cow;
 mod created;
 mod effective;
@@ -39,6 +43,7 @@ pub(crate) use entities::is_entity_name;
 pub(crate) use nominal::{canonical_literal, check_literal_measure, check_real_measure, MeasureNumber};
 pub(crate) use retype::predefined_type_members;
 mod extract;
+mod finished;
 mod generate;
 mod georef;
 mod jsval;
@@ -47,18 +52,37 @@ mod ledger;
 mod lines;
 pub(crate) use lines::{read_slots, replace_argument};
 mod merged;
+mod named_units;
 mod nominal;
 mod overlay;
 mod pass;
 mod property_value;
+mod quantity_sources;
+mod quantity_unit_replay;
 mod readers;
 mod record;
+mod ref_lists;
 mod refilter;
+mod relation_split_ids;
+pub(crate) use relation_split_ids::split_global_id;
+mod relation_splits;
 mod refs;
 mod live_members;
+mod unit_kind;
 mod retype;
 mod replay;
+mod rounded;
+mod select_authored;
+mod select_named;
 mod source;
+mod type_owned_quantities;
+mod type_owned_quantities_base;
+mod type_owned_quantities_emit;
+mod type_owned_quantities_units;
+mod type_owner_rewrite;
+mod type_quantity_projection;
+mod unit_resolve;
+mod unit_writer;
 mod units;
 mod values;
 pub mod wire;
@@ -66,6 +90,7 @@ mod write;
 
 pub use wire::{GeorefMutations, LogMutation, LogNewEntity, MutationKind, MutationLog};
 pub use merged::export_merged_models_with_logs;
+pub(crate) use refilter::{withheld, STYLE_RESCUE_TYPES};
 pub use write::{export_step_with_log, export_step_with_log_to_writer, LogExportStats, StepCounters};
 
 #[cfg(test)]
@@ -98,7 +123,7 @@ pub(crate) fn scrub_boundaries(line: String, id: u32, schema: &str, left_out: &s
 pub(super) fn boundaries_left_out(pass: &pass::Pass<'_, '_>, src: &source::Source<'_>, collected: &collect::Collected, from: &str, to: &str) -> std::collections::HashSet<u32> {
     let edited: std::collections::HashSet<u32> = pass.modified_attributes.iter().map(|(id, _)| *id)
         .chain(pass.overlay.positional.keys().copied()).chain(pass.overlay.retype_order.iter().copied())
-        .chain(collected.new_psets.iter().map(|(host, ..)| *host)).chain(collected.new_qsets.iter().map(|(host, ..)| *host)).collect();
+        .chain(collected.new_psets.iter().map(|(host, ..)| *host)).chain(collected.new_qsets.iter().map(|(host, _)| *host)).collect();
     crate::schema_space_boundary::left_out(
         src.order.iter().filter(|id| !edited.contains(id) && pass.has(**id) && !pass.is_overlay_created(**id)).filter_map(|id| src.line(*id).map(|l| (*id, l))),
         crate::schema_convert::canon(from), crate::schema_convert::canon(to))

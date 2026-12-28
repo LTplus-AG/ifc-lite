@@ -152,14 +152,6 @@ pub(super) fn parse_opt_ref_at(body: &[u8], slot: usize) -> RefAttr {
     }
 }
 
-#[inline(never)]
-pub(super) fn parse_ref_at(body: &[u8], slot: usize) -> Option<u32> {
-    match parse_opt_ref_at(body, slot) {
-        RefAttr::Valid(id) => Some(id),
-        _ => None,
-    }
-}
-
 /// Extract all valid `u32` `#id` references from a list attribute `(#1, #2, ...)` or single `#1`,
 /// skipping STEP `/* ... */` comments and `'...'` string literals.
 #[inline(never)]

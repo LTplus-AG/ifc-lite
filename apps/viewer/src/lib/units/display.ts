@@ -22,7 +22,7 @@
 
 import { type Quantity, QuantityType } from '@ifc-lite/data';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
-import { measureUnit, quantitySiScale, type ProjectUnits } from '@ifc-lite/parser';
+import { measureUnit, projectUnitSiScale, quantitySiScale, type ProjectUnits, type ResolvedUnit } from '@ifc-lite/parser';
 import { alternativesForUnitType } from './alternatives.js';
 import { convertValue, resolveFromUnit } from './convert.js';
 
@@ -33,7 +33,9 @@ import { convertValue, resolveFromUnit } from './convert.js';
  * ratios, counts, ...).
  */
 export function formatMeasureUnit(dataType: string | undefined, projectUnits: ProjectUnits): string | null {
-  return dataType ? (projectUnits.unitForMeasure(dataType)?.symbol ?? null) : null;
+  const m = dataType ? measureUnit(dataType) : undefined;
+  if (!m || m.kind === 'dimensionless') return null;
+  return (m.kind === 'typed' ? knownProjectUnit(projectUnits, m) : projectUnits.monetary())?.symbol ?? null;
 }
 
 /** Maps a `QuantityType` (from `@ifc-lite/data`) to the unit-type token used
@@ -51,15 +53,22 @@ export const QUANTITY_TYPE_UNIT: Record<number, { unitType: string; defaultSymbo
   [QuantityType.Number]: null,
 };
 
+/** The project's unit of one kind, or its SI default; `null` when it cannot be read, or when the file leaves out an
+ *  area or volume unit next to a length unit that cannot be read (#14926). */
+export function knownProjectUnit(projectUnits: ProjectUnits, { unitType, defaultSymbol }: { unitType: string; defaultSymbol: string }): ResolvedUnit | null {
+  return Number.isNaN(projectUnitSiScale(projectUnits, unitType)) ? null : projectUnits.unitForType(unitType, defaultSymbol);
+}
+
 /**
  * Resolve the display unit symbol for a quantity's `QuantityType`. Returns
  * `null` for Count (and any unrecognized type); otherwise prefers the file's
- * declared unit for that unit-type and falls back to the SI default symbol.
+ * declared unit for that unit-type and falls back to the SI default symbol,
+ * unless the unit is known to be unreadable: then there is none to show.
  */
 export function formatQuantityUnit(quantityType: number, projectUnits: ProjectUnits): string | null {
   const entry = QUANTITY_TYPE_UNIT[quantityType];
   if (!entry) return null;
-  return projectUnits.resolvedForUnitType(entry.unitType)?.symbol ?? entry.defaultSymbol;
+  return knownProjectUnit(projectUnits, entry)?.symbol ?? null;
 }
 
 /** Result of resolving a value's display: the unit symbol to render (the
@@ -107,9 +116,10 @@ export function resolveMeasureDisplay(
     const option = optionId ? alternativesForUnitType(m.unitType).find((o) => o.id === optionId) : undefined;
     if (option) {
       // A typed measure resolves to the SI default when the file declares nothing,
-      // so null here is a declared unit with an unreadable scale (#4690): leave the
-      // value unconverted and unlabelled rather than treat it as SI (#9958).
-      const fileUnit = projectUnits.unitForMeasure(dataType!);
+      // so null here is a declared unit with an unreadable scale (#4690) or an
+      // omitted area/volume inheriting an unreadable length unit (#15057): leave
+      // the value unconverted and unlabelled rather than treat it as SI (#9958).
+      const fileUnit = knownProjectUnit(projectUnits, m);
       if (!fileUnit) return { unit: null, converted: null };
       const from = resolveFromUnit(m.unitType, fileUnit);
       return { unit: option.symbol, converted: convertValue(value, from, option) };
@@ -142,7 +152,8 @@ export function resolveQuantityDisplay(
     if (option) {
       const fileUnit = explicit && quantity
         ? { symbol: quantity.explicitUnit!, siScale: quantitySiScale(quantity, projectUnits) }
-        : projectUnits.resolvedForUnitType(entry.unitType) ?? { symbol: entry.defaultSymbol, siScale: 1.0 };
+        : knownProjectUnit(projectUnits, entry);
+      if (!fileUnit) return { unit: null, converted: null };
       const from = resolveFromUnit(entry.unitType, fileUnit);
       return { unit: option.symbol, converted: convertValue(value, from, option) };
     }

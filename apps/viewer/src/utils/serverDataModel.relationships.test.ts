@@ -245,3 +245,21 @@ describe('server-path relationship graph', () => {
     );
   });
 });
+
+it('lists the sets of an element in the order the file attaches them, each once (#14624)', () => {
+  const pset = (id: number) => [id, { pset_id: id, pset_name: 'Same', properties: [{ property_name: 'N', property_value: `v${id}`, property_type: 'IFCLABEL' }] }] as const;
+  const qset = (id: number) => [id, { qset_id: id, qset_name: `Qto${id}`, quantities: [{ quantity_name: 'V', quantity_value: id, quantity_type: 'volume' }] }] as const;
+  // Attached as 25, 21, 23 and 33, 31; #44 and #54 attach a set again.
+  const attached = [[50, 25], [40, 21], [41, 23], [44, 25], [52, 33], [42, 31], [54, 33]];
+  const { properties, quantities } = convertServerDataModel({
+    ...dataModel(),
+    propertySets: new Map([21, 23, 25].map(pset)),
+    quantitySets: new Map([31, 33].map(qset)),
+    relationships: [
+      ...RELATIONSHIPS,
+      ...attached.map(([rel_id, relating_id]) => ({ rel_type: 'IFCRELDEFINESBYPROPERTIES', relating_id, related_id: WALL, rel_id })),
+    ],
+  } as unknown as DataModel, parseResult, { size: 1 }, []);
+  assert.deepEqual(properties.getForEntity(WALL).map((set) => set.properties[0].value), ['v25', 'v21', 'v23']);
+  assert.deepEqual(quantities.getForEntity(WALL).map((set) => set.quantities[0].value), [33, 31]);
+});

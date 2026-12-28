@@ -11,8 +11,7 @@
  * native geometry preparation and registry/file-loading behavior.
  */
 
-import { constants } from 'node:fs';
-import { open, realpath, stat } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import { basename, dirname, join, parse, resolve, sep } from 'node:path';
 import { buildIfcxDataStore, IfcParser, validateStepInput, type IfcDataStore } from '@ifc-lite/parser';
 import { sourceModelIdentity } from '@ifc-lite/cache';
@@ -20,6 +19,7 @@ import { createBimContext, type BimContext } from '@ifc-lite/sdk';
 import type { LoadedModel, ModelRegistry } from './context.js';
 import { HeadlessLikeBackend } from './headless-backend.js';
 import { rememberLoadedSource } from './loaded-source.js';
+import { readRegularFile } from './open-file.js';
 
 export interface LoadIfcOptions {
   /** Override the registered model ID (default = file basename without extension). */
@@ -58,25 +58,10 @@ export async function loadIfcModel(filePath: string, opts: LoadIfcOptions = {}):
   // directories inside the roots while the load runs (that needs openat).
   const canonical = await realpath(absolute);
   if (hasAllowedPaths && !inRoots(canonical, realRoots)) throw outsideRoots(absolute);
-  // Refuse special files before opening them: opening a device can have side
-  // effects, and a FIFO with no writer blocks. Then open without blocking and
-  // without following a symlink swapped in since realpath, and check the
-  // opened descriptor again in case the path changed in between.
-  if (!(await stat(canonical)).isFile()) throw new Error(`Path '${absolute}' is not a regular file`);
-  const handle = await open(canonical, constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0));
-  let buffer: Buffer;
-  let identity: { path: string; dev: bigint; ino: bigint };
-  try {
-    const info = await handle.stat({ bigint: true });
-    if (!info.isFile()) throw new Error(`Path '${absolute}' is not a regular file`);
-    identity = { path: canonical, dev: info.dev, ino: info.ino };
-    buffer = await handle.readFile();
-  } finally {
-    await handle.close();
-  }
-  const loaded = await loadIfcModelFromBytes(buffer, basename(absolute), opts.modelId, absolute);
+  const { bytes, opened } = await readRegularFile(canonical, absolute);
+  const loaded = await loadIfcModelFromBytes(bytes, basename(absolute), opts.modelId, absolute);
   const model = { ...loaded, filePath: absolute };
-  rememberLoadedSource(model, identity);
+  rememberLoadedSource(model, { path: canonical, ...opened });
   return model;
 }
 

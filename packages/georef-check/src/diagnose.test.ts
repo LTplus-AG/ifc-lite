@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { crsRequirements, diagnoseGeoreference } from './diagnose.js';
 import { AREA_OF_USE_MARGIN_DEGREES } from './area.js';
 import { DOUBLE_GEOREF_RADIUS_METRES, UNIT_MISMATCH_MIN_UNIT_RATIO } from './position.js';
+import { rotationDegrees } from './context.js';
 import { FALSE_ORIGIN_RADIUS_METRES, SITE_CONTRADICTION_KM } from './detectors/site.js';
 import { SOURCE_SCALE_RELATIVE_TOLERANCE } from './detectors/consistency.js';
 import { UNEXPLAINED_SCALE_BAND } from './detectors/units.js';
@@ -152,6 +153,14 @@ describe('rotation', () => {
   it('unset axis means no turn and is fine', () => {
     expect(run(facts({}, { xAxisAbscissa: undefined, xAxisOrdinate: undefined })).findings).toEqual([]);
   });
+  it('one component alone is read as no turn, and reported when another reader would turn the model (#14849)', () => {
+    for (const lone of [{ xAxisAbscissa: undefined, xAxisOrdinate: 0.5 }, { xAxisAbscissa: -1, xAxisOrdinate: undefined }]) {
+      const stated = facts({}, lone);
+      expect(rotationDegrees(stated.entities!.operation!)).toBe(0);
+      expect(run(stated).findings.map((f) => f.code)).toEqual(['ROTATION_INVALID']);
+    }
+    expect(run(facts({}, { xAxisAbscissa: 1, xAxisOrdinate: undefined })).findings).toEqual([]);
+  });
   it(`TrueNorth within ${TRUE_NORTH_TOLERANCE_DEGREES}° of grid north (convergence) is fine; beyond is a contradiction`, () => {
     const theta = (20 * Math.PI) / 180;
     const op = { xAxisAbscissa: Math.cos(theta), xAxisOrdinate: Math.sin(theta) };
@@ -160,6 +169,20 @@ describe('rotation', () => {
     expect(has(facts({ trueNorth: northAt(70 + TRUE_NORTH_TOLERANCE_DEGREES - 1) }, op), 'TRUE_NORTH_CONTRADICTS_ROTATION')).toBe(false);
     const report = run(facts({ trueNorth: northAt(70 + TRUE_NORTH_TOLERANCE_DEGREES + 1) }, op));
     expect(report.findings.map((f) => [f.code, f.severity])).toEqual([['TRUE_NORTH_CONTRADICTS_ROTATION', 'warning']]);
+  });
+  it.each([
+    [170, 260, 20], // Grid north is at -80°, equivalent to 280°.
+    [-170, -80, 20],
+    [20, 112, 42], // Within 2° of an exact reversal.
+  ])('reports the measured gap for a %s° turn and TrueNorth at %s° from +X', (turn, north, gap) => {
+    const theta = (turn * Math.PI) / 180;
+    const angle = (north * Math.PI) / 180;
+    const [f] = run(facts(
+      { trueNorth: { x: Math.cos(angle), y: Math.sin(angle) } },
+      { xAxisAbscissa: Math.cos(theta), xAxisOrdinate: Math.sin(theta) },
+    )).findings;
+    expect([f.code, f.evidence.reversed, f.evidence.gapDegrees]).toEqual(['TRUE_NORTH_CONTRADICTS_ROTATION', true, gap]);
+    expect(f.message).toContain(`about ${gap}°`);
   });
   it('default TrueNorth beside a real turn is only info', () => {
     const theta = (20 * Math.PI) / 180;
@@ -175,6 +198,21 @@ describe('CRS', () => {
     if (f.entities?.operation) f.entities.operation = { ...f.entities.operation, eastings: 155_000, northings: 463_000 };
     expect(has(f, 'VERTICAL_DATUM_MISSING')).toBe(true);
     expect(has(f, 'VERTICAL_DATUM_MISSING', { crsCatalog: { lookup: (code) => ({ code, kind: 'compound' }) } })).toBe(false);
+  });
+  it('a code missing from the EPSG register is reported only by a catalogue that is a copy of the register', () => {
+    const named = (name: string, wellKnownText?: string) => {
+      const f = facts();
+      if (f.entities?.crs) f.entities.crs = { ...f.entities.crs, name, wellKnownText };
+      return f;
+    };
+    const lookup = (code: number) => (code === 2056 ? { code } : undefined);
+    const register = { crsCatalog: { isRegister: true, lookup } };
+    const finding = run(named('EPSG:999999'), register).findings.find((x) => x.code === 'CRS_CODE_NOT_LISTED');
+    expect(finding).toMatchObject({ severity: 'warning', evidence: { epsg: 999999 } });
+    expect(has(named('EPSG:2056'), 'CRS_CODE_NOT_LISTED', register)).toBe(false);
+    expect(has(named('EPSG:999999'), 'CRS_CODE_NOT_LISTED', { crsCatalog: { lookup } })).toBe(false);
+    expect(has(named('EPSG:999999'), 'CRS_CODE_NOT_LISTED')).toBe(false);
+    expect(has(named('EPSG:999999', 'PROJCS["Site grid"]'), 'CRS_CODE_NOT_LISTED', register)).toBe(false);
   });
   it('the EPSG code is read from a WKT when the Name is a label', () => {
     const f = facts();

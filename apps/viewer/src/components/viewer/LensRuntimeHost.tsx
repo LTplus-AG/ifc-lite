@@ -8,16 +8,29 @@
  * A lens stays active after its panel closes: its colours and hides are scene
  * state, not panel state. `useLens` (evaluation plus the sync of the lens's
  * hidden ids into the shared `hiddenEntities` channel) is therefore mounted
- * here, beside the layout, rather than in `LensPanel`, where it stopped the
- * moment the panel unmounted: a model loaded or edited afterwards was never
- * coloured or hidden by the lens that still claimed to be active.
+ * here, beside the layout, rather than in `LensPanel`. Cold boots with no
+ * active lens defer loading `useLens` (and `@ifc-lite/lens` / `@ifc-lite/rules`
+ * evaluation) until a lens is first activated, then stay latched for the rest
+ * of the session so deactivation teardown always runs.
  */
 
-import { useLens } from '@/hooks/useLens';
+import { Suspense } from 'react';
+import { lazyChunk } from '@/lib/lazy-chunk';
+import { useLatch } from '@/lib/use-latch';
+import { useViewerStore } from '@/store';
+
+const ActiveLensRuntime = lazyChunk(() =>
+  import('./ActiveLensRuntime').then((m) => ({ default: m.ActiveLensRuntime })),
+);
 
 /** A component rather than a bare `useLens()` in `ViewerLayout`, so a lens
  *  recompute re-renders nothing but this null host. */
-export function LensRuntimeHost(): null {
-  useLens();
-  return null;
+export function LensRuntimeHost() {
+  const active = useLatch(useViewerStore((s) => s.activeLensId !== null));
+  if (!active) return null;
+  return (
+    <Suspense fallback={null}>
+      <ActiveLensRuntime />
+    </Suspense>
+  );
 }

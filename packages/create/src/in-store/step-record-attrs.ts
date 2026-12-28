@@ -15,7 +15,8 @@
  * nested lists, with the session's positional edits and retype on top.
  */
 
-import { decodeStepStringLiteral, splitStepTopLevel } from '@ifc-lite/encoding';
+import { stepText } from './_emit-helpers.js';
+import { decodeStepStringLiteral, splitStepTopLevel, stepRecordWidthRefusal } from '@ifc-lite/encoding';
 import { serializeStepValue } from '@ifc-lite/export/step-records';
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -35,6 +36,8 @@ export function readFileRecord(store: IfcDataStore, view: MutablePropertyView, i
   if (open < 0 || close < open) return null;
   let attributes: IfcAttributeValue[];
   try {
+    const refusal = stepRecordWidthRefusal(text, open + 1);
+    if (refusal !== undefined) throw new Error(refusal);
     attributes = parseStepAttributeList(text.slice(open + 1, close));
   } catch (cause) {
     throw new Error(`Cannot copy STEP record #${id}`, { cause });
@@ -55,7 +58,7 @@ function parseStepToken(token: string): IfcAttributeValue {
   if (t === '*') return '*';
   if (/^#\d+$/.test(t)) return t;
   if (/^\.[A-Z0-9_]+\.$/i.test(t)) return t.toUpperCase();
-  if (t.startsWith("'") && t.endsWith("'") && t.length >= 2) return decodeStepStringLiteral(t.slice(1, -1));
+  if (t.startsWith("'") && t.endsWith("'") && t.length >= 2) return stepText(decodeStepStringLiteral(t.slice(1, -1)));
   if (t.startsWith('(') && t.endsWith(')')) return parseStepAttributeList(t.slice(1, -1));
   if (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t)) {
     const value = Number(t);
@@ -72,6 +75,7 @@ function parseStepToken(token: string): IfcAttributeValue {
     }
     const inner = parseStepToken(typed[2]);
     const value = inner !== null && typeof inner === 'object' && 'real' in inner ? inner.real
+      : inner !== null && typeof inner === 'object' && 'literal' in inner ? inner.literal
       : inner === '.T.' ? true : inner === '.F.' ? false : inner;
     if (Array.isArray(value)) {
       const name = typed[1].toUpperCase();

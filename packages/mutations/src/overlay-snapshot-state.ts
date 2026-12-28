@@ -3,9 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { detachKey, type DetachedSet } from './detached-sets.js';
 import type { OverlaySnapshot } from './cooperative-overlay-access.js';
+import { positionsFromListOrder, savedPositions } from './entity-order.js';
 import type { ForgottenEntityOverlay } from './mutable-overlay-state.js';
 import type { ForgottenEntityOverlayV1, OverlaySnapshotV1, PropertySnapshotRow, QuantitySnapshotRow } from './overlay-snapshot-types.js';
-import { attributeKey, propertyKey, quantityKey } from './types.js';
+import { overlayRowKey } from './overlay-row-key.js';
+import { attributeKey } from './types.js';
 
 function memberRows<T>(rows: Iterable<[string, T]>, targets: ReadonlyMap<string, readonly [string, string]>, idOf: (key: string) => number): Array<[number, string, string, T]> {
   return Array.from(rows, ([key, row]) => {
@@ -27,12 +29,14 @@ function forgottenRows(id: number, rows: ForgottenEntityOverlay, state: OverlayS
     createdSets: { property: [...(rows.newPsets?.values() ?? [])], quantity: [...(rows.newQsets?.values() ?? [])] },
     deletedSets: { property: rows.deletedPsetKeys.map(setName), quantity: rows.deletedQsetKeys.map(setName) },
     ...(rows.detachedSets && { detachedSets: [...rows.detachedSets.values()] }),
+    ...(rows.createdEntity && { createdEntity: rows.createdEntity }),
     journal: rows.historyEntries,
   };
 }
 
 export function snapshotRows(state: OverlaySnapshot): OverlaySnapshotV1['state'] {
   return {
+    attributeRows: 'effective', propertyRows: 'aligned',
     properties: memberRows(state.propertyMutations, state.propertyTargets, entityId),
     quantities: memberRows(state.quantityMutations, state.quantityTargets, entityId),
     attributes: [...state.attributeMutations].map(([key, row]) => [entityId(key), attributeName(key), row]),
@@ -48,7 +52,10 @@ export function snapshotRows(state: OverlaySnapshot): OverlaySnapshotV1['state']
       property: [...state.deletedPsets].map(key => [entityId(key), setName(key)]),
       quantity: [...state.deletedQsets].map(key => [entityId(key), setName(key)]),
     },
-    createdEntities: [...state.newEntities.values()], tombstones: [...state.tombstones], aliases: [...state.entityAliases],
+    createdEntities: [...state.newEntities.values()],
+    ...(state.creationPositions.size && { creationPositions: [...state.creationPositions] }),
+    ...(state.blindPropertyEntities.size && { blindPropertyEntities: [...state.blindPropertyEntities] }),
+    tombstones: [...state.tombstones], aliases: [...state.entityAliases],
     forgotten: [...state.forgottenCreatedEntities].map(id => ({ expressId: id, rows: state.forgottenEntityOverlay.has(id) ? forgottenRows(id, state.forgottenEntityOverlay.get(id)!, state) : null })),
   };
 }
@@ -65,12 +72,12 @@ function index(map: Map<number, Set<string>>, id: number, key: string): void {
 }
 function propertyRows(rows: PropertySnapshotRow[], state: OverlaySnapshot): Array<[string, PropertySnapshotRow[3]]> {
   return rows.map(([id, set, name, row]) => {
-    const key = propertyKey(id, set, name); state.propertyTargets.set(key, [set, name]); return [key, row];
+    const key = overlayRowKey(id, set, name); state.propertyTargets.set(key, [set, name]); return [key, row];
   });
 }
 function quantityRows(rows: QuantitySnapshotRow[], state: OverlaySnapshot): Array<[string, QuantitySnapshotRow[3]]> {
   return rows.map(([id, set, name, row]) => {
-    const key = quantityKey(id, set, name); state.quantityTargets.set(key, [set, name]); return [key, row];
+    const key = overlayRowKey(id, set, name); state.quantityTargets.set(key, [set, name]); return [key, row];
   });
 }
 
@@ -86,11 +93,17 @@ export function restoreRows(dto: OverlaySnapshotV1, state: OverlaySnapshot): Ove
   for (const [id, name] of dto.state.deletedSets.property) { const key = id + ':' + name; if (state.deletedPsets.has(key)) throw new Error('Duplicate set mask.'); state.deletedPsets.add(key); }
   for (const [id, name] of dto.state.deletedSets.quantity) { const key = id + ':' + name; if (state.deletedQsets.has(key)) throw new Error('Duplicate set mask.'); state.deletedQsets.add(key); }
   for (const [id, row] of dto.state.detachedSets ?? []) bucket(state.detachedSets, id, detachKey(row), row);
+  const live = dto.state.createdEntities.map(row => row.expressId), deleted = dto.state.forgotten.map(row => row.expressId);
+  const saved = dto.state.creationPositions;
+  const positions = saved ? savedPositions(saved, [...live, ...deleted]) : positionsFromListOrder(live, deleted);
+  for (const [id, position] of positions) { unique(state.creationPositions, id, position); state.positionFloor = Math.min(state.positionFloor, Math.floor(position)); }
   for (const row of dto.state.createdEntities) {
-    unique(state.newEntities, row.expressId, row);
+    if (state.newEntities.has(row.expressId)) throw new Error('Duplicate overlay snapshot target.');
+    state.newEntities.set(row.expressId, row, state.creationPositions.get(row.expressId) ?? row.expressId);
     state.nextAllocatedId = Math.max(state.nextAllocatedId, row.expressId);
   }
   for (const id of dto.state.tombstones) { if (state.tombstones.has(id) || state.newEntities.has(id)) throw new Error('Conflicting entity tombstone.'); state.tombstones.add(id); }
+  for (const id of dto.state.blindPropertyEntities ?? []) state.blindPropertyEntities.add(id);
   for (const [id, source] of dto.state.aliases) unique(state.entityAliases, id, source);
   for (const { expressId: id, rows } of dto.state.forgotten) {
     if (state.newEntities.has(id) || state.forgottenCreatedEntities.has(id)) throw new Error('Conflicting forgotten entity.');
@@ -103,6 +116,7 @@ export function restoreRows(dto: OverlaySnapshotV1, state: OverlaySnapshot): Ove
       newQsets: rows.createdSets.quantity.length ? new Map(rows.createdSets.quantity.map(row => [row.name, row])) : null,
       deletedPsetKeys: rows.deletedSets.property.map(name => id + ':' + name), deletedQsetKeys: rows.deletedSets.quantity.map(name => id + ':' + name),
       ...(rows.detachedSets && { detachedSets: new Map(rows.detachedSets.map(row => [detachKey(row), row])) }),
+      ...(rows.createdEntity && { createdEntity: rows.createdEntity }),
       historyEntries: rows.journal,
     });
     state.nextAllocatedId = Math.max(state.nextAllocatedId, id);

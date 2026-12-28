@@ -37,23 +37,6 @@ export function metersToMapUnits(
 }
 
 /**
- * Whether to REORDER terrain sampling to prefer an orthometric source
- * (Open-Meteo's bare-earth DEM) over the visible-surface / ellipsoidal ones.
- *
- * This is purely a terrain-sampling heuristic: a declared vertical datum is a
- * strong "this site cares about heights above sea level" signal, so we fetch
- * the orthometric DEM first. It does NOT decide whether the MODEL height gets
- * the geoid correction — that is `shouldApplyGeoidUndulation`, which defaults
- * on for every georeferenced model. (#1355 decoupled the two.)
- */
-export function shouldPreferOrthometricTerrain(
-  projectedCRS: Pick<ProjectedCRS, 'verticalDatum'> | undefined,
-): boolean {
-  const verticalDatum = projectedCRS?.verticalDatum?.trim();
-  return Boolean(verticalDatum && verticalDatum !== '$');
-}
-
-/**
  * Whether to convert the authored (orthometric) IFC altitude into the
  * ellipsoidal height Cesium expects by adding the EGM96 geoid undulation N.
  *
@@ -78,7 +61,6 @@ export function shouldApplyGeoidUndulation(
 
 export interface CesiumPlacementInput {
   coordinateInfo?: CoordinateInfo;
-  projectedCRS?: Pick<ProjectedCRS, 'verticalDatum'> | Pick<ProjectedCRS, 'mapUnitScale' | 'verticalDatum'>;
   ifcOriginHeight: number;
   terrainHeight: number | null;
   storeyElevations?: Map<number, number>;
@@ -94,7 +76,6 @@ export interface CesiumPlacementResult {
   ifcOriginHeight: number;
   placementHeight: number;
   terrainClipY: number | null;
-  preferOrthometricTerrain: boolean;
 }
 
 /**
@@ -111,7 +92,6 @@ export interface CesiumPlacementResult {
  */
 export function computeCesiumPlacement({
   coordinateInfo,
-  projectedCRS,
   ifcOriginHeight,
   terrainHeight,
   storeyElevations,
@@ -141,7 +121,6 @@ export function computeCesiumPlacement({
     ifcOriginHeight,
     placementHeight,
     terrainClipY: terrainClipY !== null && Number.isFinite(terrainClipY) ? terrainClipY : null,
-    preferOrthometricTerrain: shouldPreferOrthometricTerrain(projectedCRS),
   };
 }
 
@@ -197,23 +176,6 @@ export function computeOrthogonalHeightForBaseAltitude({
   return Math.round(
     metersToMapUnits(orthogonalHeightMeters, projectedCRS, lengthUnitScale) * 100,
   ) / 100;
-}
-
-/**
- * OrthogonalHeight-frame target for a sampled WORLD terrain altitude.
- *
- * The read path places the model base at `OrthogonalHeight + geoid undulation N`
- * (#1355), so to snap the base onto terrain whose ellipsoidal height is
- * `ellipsoidalTerrainHeight`, persist `ellipsoidalTerrainHeight - N`. With the
- * geoid correction off (heights already ellipsoidal) N is 0 and this is the
- * identity. Pass the result as `targetBaseAltitude` to
- * {@link computeOrthogonalHeightForBaseAltitude}. (#1456)
- */
-export function orthometricTargetForTerrain(
-  ellipsoidalTerrainHeight: number,
-  geoidUndulation: number,
-): number {
-  return ellipsoidalTerrainHeight - geoidUndulation;
 }
 
 export function computeIfcOriginHeight(

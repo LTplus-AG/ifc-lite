@@ -31,6 +31,7 @@ export {
 } from './persistence-codecs.js';
 import { downloadFile } from '../export/download.js';
 import { optionalLocalStorage, preserveUnreadableEntry } from '../storage/unreadable-entry.js';
+import { saveFailure, saveFailureOf, type SaveFailure, type SaveSubject } from '../storage/save-result.js';
 
 /**
  * Why a save was refused.
@@ -57,7 +58,7 @@ export type ClashSaveFailureReason =
 
 export type SaveResult =
   | { ok: true }
-  | { ok: false; reason: ClashSaveFailureReason; message: string };
+  | SaveFailure<ClashSaveFailureReason>;
 
 /**
  * Keys whose stored value we failed to read *and* failed to move aside. Both
@@ -74,12 +75,8 @@ function onReadFailure(key: string, cause: unknown): void {
 }
 
 /** A refusal to overwrite a value we could neither read nor preserve. */
-function refuseOverwrite(what: string): SaveResult {
-  return {
-    ok: false,
-    reason: 'unreadable',
-    message: `Stored ${what} could not be read and could not be backed up — they were left untouched.`,
-  };
+function refuseOverwrite(what: SaveSubject): SaveResult {
+  return saveFailureOf('unreadable', 'notices.save.blocked', what);
 }
 
 /** Read stored presets, accepting the versioned wrapper or a legacy bare array. */
@@ -185,20 +182,20 @@ export function presetsStoreIdentically(a: ClashPreset[], b: ClashPreset[]): boo
 
 /** Persist only custom presets + modified built-ins (quota-safe). */
 export function savePresets(presets: ClashPreset[]): SaveResult {
-  if (unwritableKeys.has(PRESETS_KEY)) return refuseOverwrite('clash rules');
+  if (unwritableKeys.has(PRESETS_KEY)) return refuseOverwrite('clashRules');
   const custom = presets.filter((p) => !p.builtin);
   if (custom.length > MAX_PRESETS) {
-    return { ok: false, reason: 'too_many', message: `Too many custom rules (max ${MAX_PRESETS}).` };
+    return saveFailure('too_many', 'notices.save.tooManyRules', { max: MAX_PRESETS });
   }
   const payload = presetsPayload(presets);
   if (payload === null) {
-    return { ok: false, reason: 'serialize', message: 'Could not serialize clash rules.' };
+    return saveFailureOf('serialize', 'notices.save.failed', 'clashRules');
   }
   try {
     localStorage.setItem(PRESETS_KEY, payload);
     return { ok: true };
   } catch {
-    return { ok: false, reason: 'quota', message: 'Browser storage is full — clash rules were not saved.' };
+    return saveFailureOf('quota', 'notices.save.full', 'clashRules');
   }
 }
 
@@ -274,12 +271,12 @@ export function settingsAlreadyStored(settings: ClashGlobalSettings): boolean {
 }
 
 export function saveSettings(settings: ClashGlobalSettings): SaveResult {
-  if (unwritableKeys.has(SETTINGS_KEY)) return refuseOverwrite('clash settings');
+  if (unwritableKeys.has(SETTINGS_KEY)) return refuseOverwrite('clashSettings');
   try {
     localStorage.setItem(SETTINGS_KEY, settingsPayload(settings));
     return { ok: true };
   } catch {
-    return { ok: false, reason: 'quota', message: 'Browser storage is full — clash settings were not saved.' };
+    return saveFailureOf('quota', 'notices.save.full', 'clashSettings');
   }
 }
 
@@ -304,12 +301,12 @@ export function loadReviews(): Map<string, ClashReview> {
 
 /** Persist reviews (default-state entries pruned, capped, quota-safe). */
 export function saveReviews(reviews: Map<string, ClashReview>): SaveResult {
-  if (unwritableKeys.has(REVIEWS_KEY)) return refuseOverwrite('clash reviews');
+  if (unwritableKeys.has(REVIEWS_KEY)) return refuseOverwrite('clashReviews');
   const entries: [string, ClashReview][] = [];
   for (const [key, review] of reviews) {
     if (!isMeaningfulReview(review)) continue;
     if (entries.length >= MAX_REVIEWS) {
-      return { ok: false, reason: 'too_many', message: `Too many clash reviews (max ${MAX_REVIEWS}).` };
+      return saveFailure('too_many', 'notices.save.tooManyReviews', { max: MAX_REVIEWS });
     }
     entries.push([key, review]);
   }
@@ -317,13 +314,13 @@ export function saveReviews(reviews: Map<string, ClashReview>): SaveResult {
   try {
     payload = encodeStoredReviews(entries);
   } catch {
-    return { ok: false, reason: 'serialize', message: 'Could not serialize clash reviews.' };
+    return saveFailureOf('serialize', 'notices.save.failed', 'clashReviews');
   }
   try {
     localStorage.setItem(REVIEWS_KEY, payload);
     return { ok: true };
   } catch {
-    return { ok: false, reason: 'quota', message: 'Browser storage is full; clash reviews were not saved.' };
+    return saveFailureOf('quota', 'notices.save.full', 'clashReviews');
   }
 }
 
@@ -351,21 +348,21 @@ export function loadExclusions(): ClashExclusionRule[] {
 
 /** Persist the exclusion rule list (capped, quota-safe). */
 export function saveExclusions(rules: readonly ClashExclusionRule[]): SaveResult {
-  if (unwritableKeys.has(EXCLUSIONS_KEY)) return refuseOverwrite('clash exclusions');
+  if (unwritableKeys.has(EXCLUSIONS_KEY)) return refuseOverwrite('clashExclusions');
   if (rules.length > MAX_EXCLUSIONS) {
-    return { ok: false, reason: 'too_many', message: `Too many clash exclusions (max ${MAX_EXCLUSIONS}).` };
+    return saveFailure('too_many', 'notices.save.tooManyExclusions', { max: MAX_EXCLUSIONS });
   }
   let payload: string;
   try {
     payload = JSON.stringify({ schemaVersion: SCHEMA_VERSION, exclusions: rules });
   } catch {
-    return { ok: false, reason: 'serialize', message: 'Could not serialize clash exclusions.' };
+    return saveFailureOf('serialize', 'notices.save.failed', 'clashExclusions');
   }
   try {
     localStorage.setItem(EXCLUSIONS_KEY, payload);
     return { ok: true };
   } catch {
-    return { ok: false, reason: 'quota', message: 'Browser storage is full — clash exclusions were not saved.' };
+    return saveFailureOf('quota', 'notices.save.full', 'clashExclusions');
   }
 }
 

@@ -62,6 +62,7 @@ export function createElementFamilyReader(
   definingTypeId: (expressId: number) => number,
   sourceProvider: ListDataProvider,
   mutationView?: MutablePropertyView,
+  namedQuantities?: (expressId: number, setName: string) => QuantitySet[] | undefined,
 ): ElementFamilyReader {
   const occurrenceQsets = new Map<number, QuantitySet[]>();
   const typeQsets = new Map<number, QuantitySet[]>();
@@ -89,12 +90,12 @@ export function createElementFamilyReader(
     let cached = occurrenceQsets.get(id);
     if (!cached) {
       const base = provider.getQuantitySets(id);
-      // A view built for a server-hydrated store has no quantity extractor and
-      // answers from the overlay alone, so the overlay is merged over the
+      // A view without a quantity extractor (e.g. a standalone view or streamed
+      // store) answers from the overlay alone, so the overlay is merged over the
       // provider's sets (minus the ones it deleted) rather than replacing
       // them: editing Qto_X.A must not make Qto_X.B or Qto_Y vanish
-      // (review find). A view with an extractor already includes the base, and
-      // the merge dedupes by set name.
+      // (review find). A view with an extractor (source-backed and server-parsed
+      // viewer views) already includes the base directly.
       cached = !mutationView ? base
         : mutationView.hasQuantityBase() ? mutationView.getQuantitiesForEntity(id)
           : overlayFirst(mutationView.getQuantitiesForEntity(id), base.filter((set) => !mutationView.isQuantitySetDeleted(id, set.name)));
@@ -107,9 +108,9 @@ export function createElementFamilyReader(
     if (typeId < 0) return [];
     let cached = typeQsets.get(typeId);
     if (!cached) {
-      // The overlay's extractor only knows occurrence-oriented sets, so the
-      // type's own HasPropertySets quantities come from the provider; an edit
-      // on the type object still wins by set name (review find).
+      // The provider also answers for a store the overlay has no base of. A
+      // view with a base lists the type's own sets too, so each set is taken
+      // once, by its name, and an edited one from the overlay (review find).
       const base = (provider.getTypeQuantitySets?.(id) ?? []).filter((set) => !mutationView?.isQuantitySetDeleted(typeId, set.name));
       const overlay = mutationView?.hasChanges(typeId) ? mutationView.getQuantitiesForEntity(typeId) : [];
       cached = overlay.length > 0 ? overlayFirst(overlay, base) : base;
@@ -132,7 +133,7 @@ export function createElementFamilyReader(
     return base ? explicitQuantityScale(base) : undefined;
   };
   const quantityFor = (id: number, qsetName: string, quantityName: string): FoundQuantity | undefined => {
-    const occurrence = findQuantityInSets(qsetsFor(id), qsetName, quantityName);
+    const occurrence = findQuantityInSets(occurrenceQsets.get(id) ?? namedQuantities?.(id, qsetName) ?? qsetsFor(id), qsetName, quantityName);
     if (occurrence) return { quantity: occurrence, fromType: false };
     // A quantity the overlay deleted from the occurrence stays missing: the
     // defining type's same-named quantity must not resurrect it (review find).

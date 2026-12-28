@@ -117,8 +117,6 @@ extra:
     - icon: fontawesome/brands/npm
       link: https://www.npmjs.com/org/ifc-lite
   generator: false
-  version:
-    provider: mike
 
 extra_css:
   - stylesheets/extra.css

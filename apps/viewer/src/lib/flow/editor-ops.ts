@@ -14,10 +14,12 @@
  */
 
 import { isAssignable, topologicalOrder, type FlowDocument, type FlowEdge, type FlowNode, type NodeDef, type NodeRegistry, type PortType, type TrackingMode, type Lacing } from '@ifc-lite/flow';
+import type { Refusal } from '@/lib/refusal';
+import { flowRefusal } from './flow-refusals';
 
 export interface ConnectResult {
   readonly doc: FlowDocument;
-  readonly error?: string;
+  readonly error?: Refusal;
 }
 
 function nodeDef(doc: FlowDocument, registry: NodeRegistry<unknown>, nodeId: string): NodeDef<unknown> | undefined {
@@ -95,17 +97,17 @@ export function portTypes(
 export function connect(doc: FlowDocument, registry: NodeRegistry<unknown>, edge: FlowEdge): ConnectResult {
   const [fromId, fromPort] = edge.from;
   const [toId, toPort] = edge.to;
-  if (fromId === toId) return { doc, error: 'a node cannot feed itself' };
+  if (fromId === toId) return { doc, error: flowRefusal('connect.self') };
   const { out, inp } = portTypes(doc, registry, fromId, fromPort, toId, toPort);
-  if (!out) return { doc, error: `no output "${fromPort}" on ${fromId}` };
-  if (!inp) return { doc, error: `no input "${toPort}" on ${toId}` };
-  if (!isAssignable(out, inp)) return { doc, error: `${out.kind} cannot feed ${inp.kind}` };
+  if (!out) return { doc, error: flowRefusal('connect.noOutput', { port: fromPort, node: fromId }) };
+  if (!inp) return { doc, error: flowRefusal('connect.noInput', { port: toPort, node: toId }) };
+  if (!isAssignable(out, inp)) return { doc, error: flowRefusal('connect.kinds', { from: out.kind, to: inp.kind }) };
   const edges = [...doc.edges.filter((e) => !(e.to[0] === toId && e.to[1] === toPort)), { from: [fromId, fromPort], to: [toId, toPort] } satisfies FlowEdge];
   const next = { ...doc, edges };
   try {
     topologicalOrder(next);
   } catch {
-    return { doc, error: 'that connection would create a cycle' };
+    return { doc, error: flowRefusal('connect.cycle') };
   }
   return { doc: next };
 }

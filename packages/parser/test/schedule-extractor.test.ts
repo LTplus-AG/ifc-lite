@@ -6,6 +6,7 @@ import { describe, it, expect } from 'vitest';
 import { extractScheduleOnDemand, parseIso8601Duration } from '../src/schedule-extractor.js';
 import type { IfcDataStore } from '../src/columnar-parser.js';
 import type { EntityRef } from '../src/types.js';
+import { serializeScheduleToStep } from '../src/schedule-serializer.js';
 
 /**
  * Minimal in-memory IfcDataStore builder for tests — mirrors the helper used in
@@ -209,6 +210,85 @@ describe('extractScheduleOnDemand', () => {
     expect(result.sequences[0].sequenceType).toBe('FINISH_START');
     expect(result.sequences[0].timeLagSeconds).toBe(2 * 86400);
     expect(result.sequences[0].timeLagDuration).toBe('P2D');
+  });
+
+  it('writes every lag as the source file gives it', () => {
+    for (const lag of [
+      'IFCRATIOMEASURE(0.5),.WORKTIME.', 'IFCRATIOMEASURE(-0.25),.ELAPSEDTIME.', 'IFCRATIOMEASURE(1.),.NOTDEFINED.', 'IFCRATIOMEASURE(0.),.WORKTIME.',
+      "IFCDURATION('P2D'),.ELAPSEDTIME.", "IFCDURATION('P2D'),.NOTDEFINED.", "IFCDURATION('-PT36H'),.WORKTIME.", "IFCDURATION('P1Y2M'),.WORKTIME.",
+      "IFCDURATION('two days'),.WORKTIME.",
+    ]) {
+      const source = extractScheduleOnDemand(buildStoreFromStep([
+        "#10=IFCTASK('pred-gid',$,'Predecessor',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+        "#11=IFCTASK('succ-gid',$,'Successor',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+        `#12=IFCLAGTIME($,$,$,${lag});`,
+        "#20=IFCRELSEQUENCE('seq-gid',$,$,$,#10,#11,#12,.FINISH_START.,$);",
+      ]));
+      const { lines, stats } = serializeScheduleToStep(source, { nextId: 100 });
+      const id = lines.map(line => new RegExp(`^#(\\d+)=IFCLAGTIME`).exec(line)?.[1]).find(Boolean);
+      expect(lines, lag).toContain(`#${id}=IFCLAGTIME($,$,$,${lag});`);
+      expect(lines.find(line => line.includes('IFCRELSEQUENCE')), lag).toContain(`,#${id},.FINISH_START.,$);`);
+      expect(stats, lag).toMatchObject({ lagTimes: 1, lagsNotWritten: 0 });
+    }
+  });
+
+  it('reads a ratio in exponent form, a bare duration and a lag without its kind of time', () => {
+    for (const [lag, written] of [
+      ['IFCRATIOMEASURE(5.E-1),.WORKTIME.', 'IFCRATIOMEASURE(0.5),.WORKTIME.'],
+      ['IFCRATIOMEASURE(-2.5E-07),.ELAPSEDTIME.', 'IFCRATIOMEASURE(-2.5E-7),.ELAPSEDTIME.'],
+      ["'P2D',.ELAPSEDTIME.", "IFCDURATION('P2D'),.ELAPSEDTIME."],
+      ["IFCDURATION('P2D'),$", "IFCDURATION('P2D'),.WORKTIME."],
+      ['IFCRATIOMEASURE(0.5),$', 'IFCRATIOMEASURE(0.5),.WORKTIME.'],
+    ]) {
+      const source = extractScheduleOnDemand(buildStoreFromStep([
+        "#10=IFCTASK('pred-gid',$,'Predecessor',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+        "#11=IFCTASK('succ-gid',$,'Successor',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+        `#12=IFCLAGTIME($,$,$,${lag});`,
+        "#20=IFCRELSEQUENCE('seq-gid',$,$,$,#10,#11,#12,.FINISH_START.,$);",
+      ]));
+      const { lines, stats } = serializeScheduleToStep(source, { nextId: 100 });
+      expect(lines.find(line => line.includes('IFCLAGTIME')), lag).toContain(`=IFCLAGTIME($,$,$,${written});`);
+      expect(stats, lag).toMatchObject({ lagTimes: 1, lagsNotWritten: 0 });
+    }
+  });
+
+  it('keeps the lag of both dependencies that share one IfcLagTime', () => {
+    const source = extractScheduleOnDemand(buildStoreFromStep([
+      ...['a', 'b', 'c'].map((name, i) => `#${10 + i}=IFCTASK('${name}-gid',$,'${name}',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);`),
+      '#15=IFCLAGTIME($,$,$,IFCRATIOMEASURE(0.5),.ELAPSEDTIME.);',
+      "#20=IFCRELSEQUENCE('ab-gid',$,$,$,#10,#11,#15,.FINISH_START.,$);",
+      "#21=IFCRELSEQUENCE('bc-gid',$,$,$,#11,#12,#15,.START_START.,$);",
+    ]));
+    expect(source.sequences.map(s => [s.timeLagRatio, s.timeLagDurationType])).toEqual([[0.5, 'ELAPSEDTIME'], [0.5, 'ELAPSEDTIME']]);
+    const { lines, stats } = serializeScheduleToStep(source, { nextId: 100 });
+    const again = extractScheduleOnDemand(buildStoreFromStep(lines));
+    expect(again.sequences.map(s => [s.sequenceType, s.timeLagRatio, s.timeLagDurationType])).toEqual([
+      ['FINISH_START', 0.5, 'ELAPSEDTIME'], ['START_START', 0.5, 'ELAPSEDTIME'],
+    ]);
+    expect(stats).toMatchObject({ sequences: 2, lagsNotWritten: 0 });
+  });
+
+  it('marks a lag it cannot read, and takes no lag for one', () => {
+    const lagOf = (timeLag: string, lagTime = '') => {
+      const { timeLagSeconds, timeLagDuration, timeLagRatio, timeLagUnsupported } = extractScheduleOnDemand(buildStoreFromStep([
+        "#10=IFCTASK('pred-gid',$,'Predecessor',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+        "#11=IFCTASK('succ-gid',$,'Successor',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+        ...(lagTime ? [`#12=IFCLAGTIME($,$,$,${lagTime},.WORKTIME.);`] : []),
+        `#20=IFCRELSEQUENCE('seq-gid',$,$,$,#10,#11,${timeLag},.FINISH_START.,$);`,
+      ])).sequences[0];
+      return { timeLagSeconds, timeLagDuration, timeLagRatio, timeLagUnsupported };
+    };
+    expect(lagOf('$')).toEqual({});
+    expect(lagOf('0.')).toEqual({});
+    // IFC2X3 gives seconds, or whatever the time unit of the project is.
+    expect(lagOf('3600.')).toEqual({ timeLagUnsupported: true });
+    expect(lagOf('#99')).toEqual({ timeLagUnsupported: true });
+    expect(lagOf('#12', '$')).toEqual({ timeLagUnsupported: true });
+    expect(lagOf('#12', "IFCDURATION('')")).toEqual({ timeLagUnsupported: true });
+    // A reference in place of the value, broken or to a record there is, is no ratio of 99900 or 1000 %.
+    for (const value of ['#999', '#10', '0.5']) expect(lagOf('#12', value), value).toEqual({ timeLagUnsupported: true });
+    expect(lagOf('#12', 'IFCLABEL(\'x\')')).toEqual({ timeLagUnsupported: true });
+    expect(lagOf('#12', 'IFCRATIOMEASURE(0.)')).toEqual({ timeLagRatio: 0 });
   });
 
   it('associates tasks with a work schedule via IfcRelAssignsToControl', () => {

@@ -28,12 +28,13 @@ import { useLoadWindowHold } from '@/hooks/loadWindow';
 import { ownedAggregationRelationships } from '@/utils/entity-ownership';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { toGlobalIdFromModels } from '@/store/globalId';
-import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
+import { getUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import type { EntityRef } from '@/store/types';
 import { getLegacyMutationView } from '@/sdk/adapters/model-compat';
 import { isStoreyLikeSpatialTypeName } from '@ifc-lite/data';
 import { effectiveContextType } from './EntityContextMenu.effective-selection';
 import { storeyContents } from '@/store/basketVisibleSet.refs';
+import { shownPhase } from '@/lib/file-opening-text';
 
 /** One loaded model's store paired with the geometry produced from it. */
 interface CountedModel {
@@ -76,7 +77,7 @@ export function StatusBar() {
   // had settled before keeps its count while another model loads.
   const loadHold = useLoadWindowHold();
   // A streamed model keeps no entity lists or meshes to count, so it never settles into a number.
-  const streaming = hasUnboundedStreamingModel(models);
+  const streaming = getUnboundedStreamingModel(models);
   const { countedModels, heldModels } = useMemo<{ countedModels: CountedModel[]; heldModels: number }>(() => {
     const { models, ifcDataStore, geometryResult } = countSource;
     if (models.size > 0) {
@@ -152,9 +153,10 @@ export function StatusBar() {
   // `activeStorey` disambiguates a single row and `selectedEntities` preserves
   // every constituent of a unified row whose local ids collide.
   //
-  // `byStorey` is the raw `IfcRelContainedInSpatialStructure` membership — no
-  // schema filter and no geometry filter — so counting its length answered a
-  // different question from every other "objects" number in the app, and a
+  // `byStorey` is the raw relationship membership (contained elements, and
+  // those the storey aggregates that nothing contains) — no schema filter and
+  // no geometry filter — so counting its length answered a different question
+  // from every other "objects" number in the app, and a
   // storey holding a group-artifact proxy with `Representation = $` read one
   // higher than the trees (#4655).
   const visibleElements = useMemo(() => {
@@ -227,10 +229,14 @@ export function StatusBar() {
     <footer className="h-7 px-3 border-t border-divider bg-panel flex items-center justify-between text-xs text-muted-foreground">
       {/* Left: Status */}
       <div className="flex items-center gap-3">
-        {/* A load error shows once, in the viewport's load-error card
-            (#5851) — not here too. */}
+        {/* The viewport card owns the explanation and Retry (#5851).
+            The preview can release the foreground spinner before indexing ends (#14726). */}
         {loading ? (
-          <span className="text-primary">{progress?.phase || t('shellChrome.statusBar.loadingFallback')}</span>
+          <span className="text-primary">{(progress && shownPhase(progress, t)) || t('shellChrome.statusBar.loadingFallback')}</span>
+        ) : streaming?.loadState === 'error' ? (
+          <span>{t('resultStatus.failed')}</span>
+        ) : streaming?.metadataLoadState === 'bootstrapping' ? (
+          <span className="text-primary">{t('fileOpening.phase.unboundedBuildingIndex')}</span>
         ) : (
           <span>{t('shellChrome.statusBar.ready')}</span>
         )}

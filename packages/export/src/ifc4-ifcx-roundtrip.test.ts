@@ -215,7 +215,40 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     expect(back.stats.entityCount).toBe(27);
     expect(Buffer.from(back.content).includes(Buffer.from([0xc4, 0xdf]))).toBe(true);
 
-    const deleted = JSON.parse(ifcx.content) as IfcxFile;
+    // Each wall has a node of its own, so an edit at the GlobalId is the first wall's.
+    const edited = JSON.parse(ifcx.content) as IfcxFile;
+    edited.data.push({ path: '3DqaUydM99ehywE4_2hm1u', attributes: { 'bsi::ifc::prop::Name': 'First wall' } });
+    const editedStep = Buffer.from(exportApi.exportIfcxToStep(edited).content).toString('latin1');
+    expect(editedStep).toMatch(/#17=IFCWALL\('3DqaUydM99ehywE4_2hm1u',#6,'First wall'/);
+    expect(editedStep).toMatch(/#27=IFCWALL\('3DqaUydM99ehywE4_2hm1u',#6,'DupGuidWall'/);
+
+    // A file written before #14869 has both walls at one path and their records in a chunk: an edit there names no wall.
+    const shared = JSON.parse(ifcx.content) as IfcxFile;
+    const chunked = shared.data.find((node) => node.attributes?.[IFCX_STEP_RECORDS])!.attributes![IFCX_STEP_RECORDS] as string[];
+    for (const node of shared.data) {
+      const instance = node.attributes?.[IFCX_STEP_INSTANCE] as { id: number; record: string } | undefined;
+      if (instance?.id !== 17 && instance?.id !== 27) continue;
+      // Before #14869 the writer used if (description), so #17's STEP '' was absent from
+      // both the node and the ambiguousPaths baseline. #15314 now preserves it as text.
+      if (instance.id === 17) {
+        expect(node.attributes!['bsi::ifc::prop::Description']).toBe('');
+        delete node.attributes!['bsi::ifc::prop::Description'];
+      }
+      chunked.push(`#${instance.id}=${instance.record}`);
+      delete node.attributes![IFCX_STEP_INSTANCE];
+      node.path = '3DqaUydM99ehywE4_2hm1u';
+    }
+    (shared.data.find((node) => node.attributes?.[IFCX_STEP_HEADER])!.attributes![IFCX_STEP_HEADER] as { ambiguousPaths?: object[] })
+      .ambiguousPaths = [{ path: '3DqaUydM99ehywE4_2hm1u', name: 'DupGuidWall' }];
+    const sharedContent = JSON.stringify(shared);
+    expect(exportApi.exportIfcxToStep(sharedContent).stats.entityCount).toBe(27);
+
+    // Adding even empty text to that shared path is an edit with no unique target.
+    const described = JSON.parse(sharedContent) as IfcxFile;
+    described.data.push({ path: '3DqaUydM99ehywE4_2hm1u', attributes: { 'bsi::ifc::prop::Description': '' } });
+    expect(() => exportApi.exportIfcxToStep(described)).toThrow(/attribute edits for chunked STEP entity/);
+
+    const deleted = JSON.parse(sharedContent) as IfcxFile;
     deleted.data.push({ path: '3DqaUydM99ehywE4_2hm1u', attributes: { [IFCLITE_ATTR.DELETED]: true } });
     expect(() => exportApi.exportIfcxToStep(deleted)).toThrow(/chunked STEP entity/);
 
@@ -226,7 +259,7 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     expect(() => new Ifc5Exporter(store, null, view).export({ preserveStep: true, applyMutations: true }))
       .toThrow(/Latin-1 source/);
 
-    const renamed = JSON.parse(ifcx.content) as IfcxFile;
+    const renamed = JSON.parse(sharedContent) as IfcxFile;
     const renameLayer = { path: '3DqaUydM99ehywE4_2hm1u', attributes: { 'bsi::ifc::prop::Name': 'Ambiguous' } };
     renamed.data.push(renameLayer);
     expect(() => exportApi.exportIfcxToStep(renamed)).toThrow(/attribute edits for chunked STEP entity/);

@@ -1,6 +1,7 @@
 {
   "apps/autodesk-service": 0,
   "apps/cloud-service": 0,
+  "apps/landing": 0,
   "apps/queue-bot": 0,
   "apps/report-service": 0,
   "apps/viewer": 0,
@@ -61,6 +62,7 @@
   "packages/pointcloud": 0,
   "packages/provenance": 0,
   "packages/query": 0,
+  "packages/rattle-linux-x64": 0,
   "packages/regex-guard": 0,
   "packages/renderer": 0,
   "packages/report-contract": 0,

@@ -68,6 +68,17 @@ export function collectSessionGpuParametric(session: object, source: object): vo
   st.items += count;
 }
 
+/** Move what `attempt` collected to `session`. */
+export function commitSessionGpuParametric(attempt: object, session: object): void {
+  const staged = sessionState.get(attempt);
+  if (!staged) return;
+  sessionState.delete(attempt);
+  const held = sessionState.get(session);
+  if (!held) { sessionState.set(session, staged); return; }
+  for (const blob of staged.blobs) held.blobs.push(blob);
+  held.items += staged.items;
+}
+
 export function hasSessionGpuParametric(session: object): boolean {
   const st = sessionState.get(session);
   return st !== undefined && st.blobs.length > 0;

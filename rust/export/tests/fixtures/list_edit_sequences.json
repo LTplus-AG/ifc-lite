@@ -1,0 +1,20 @@
+[
+  {
+    "name":"MiddleNames","index":3,"original":["A","B"],"token":"('A','B')",
+    "edits":{
+      "P":[["C","D"],"('C','D')"],"X":[["X"],"('X')"],"Z":[null,"$"],"S":["$","$"],
+      "E":["E",null],"F":["F",null],"C":["$","$"]
+    },
+    "prefixes":["PE","EP","EE","PC","CE","EZ","SE","PEE","EPE","PCF","PEX","CPE"],
+    "endings":["E","F","X","C"]
+  },
+  {
+    "name":"Roles","index":6,"original":["#11"],"token":"(#11)",
+    "edits":{
+      "P":[["#12"],"(#12)"],"X":[["#13"],"(#13)"],"R":["#018","(#18)"],
+      "E":["x",null],"F":["()",null],"C":["$","$"]
+    },
+    "prefixes":["PE","EP","PR","CR","RP","RE","PRE","PER","PCR","RPE","PEX"],
+    "endings":["E","F","X","R"]
+  }
+]

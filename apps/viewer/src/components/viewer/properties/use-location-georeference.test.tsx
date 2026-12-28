@@ -205,10 +205,17 @@ it('#6698 explicit millimetre/metre bridging is physical identity, while scale a
 it('#6698 malformed Scale and a reversed X axis are never classified as effective identity', async () => {
   const probe = harness({ ...NEUTRAL_UTM, coordinateInfo: MAP_ABSOLUTE_UTM });
   await waitFor(() => probe.read().locationKind === 'geometry', 'positive neutral control');
-  for (const change of [{ scale: Number.NaN }, { scale: -1, factorX: -1, factorY: -1, factorZ: -1 }, { xAxisAbscissa: -1 }, { xAxisAbscissa: 2 }, { xAxisOrdinate: 1 }]) {
+  for (const change of [{ scale: Number.NaN }, { scale: -1, factorX: -1, factorY: -1, factorZ: -1 }, { xAxisAbscissa: -1, xAxisOrdinate: 0 }, { xAxisAbscissa: 2, xAxisOrdinate: 0 }, { xAxisAbscissa: 0, xAxisOrdinate: 1 }]) {
     probe.update({ ...NEUTRAL_UTM, coordinateInfo: MAP_ABSOLUTE_UTM, conversion: { ...NEUTRAL_UTM.conversion!, ...change } });
     await waitFor(() => probe.read().locationKind === 'origin', 'invalid or nonneutral declarations must preserve origin display');
     assert.equal(probe.read().latLon!.lat, 0);
+  }
+  // One component alone is no rotation (#14849), so such a declaration is still the identity.
+  for (const lone of [{ xAxisAbscissa: -1 }, { xAxisOrdinate: 1 }]) {
+    probe.update({ ...NEUTRAL_UTM, coordinateInfo: MAP_ABSOLUTE_UTM, conversion: { ...NEUTRAL_UTM.conversion!, ...lone } });
+    await waitFor(() => probe.read().locationKind === 'geometry', 'a lone axis component is no rotation');
+    probe.update({ ...NEUTRAL_UTM, coordinateInfo: MAP_ABSOLUTE_UTM, conversion: { ...NEUTRAL_UTM.conversion!, scale: 2 } });
+    await waitFor(() => probe.read().locationKind === 'origin', 'back to a declaration that is no identity');
   }
   probe.update({ conversion: { ...NEUTRAL_UTM.conversion!, sourceCRS: 2, targetCRS: 4 },
     crs: { id: 4, name: 'EPSG:4326' }, coordinateInfo: MAP_ABSOLUTE_UTM });

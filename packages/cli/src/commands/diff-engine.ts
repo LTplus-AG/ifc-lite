@@ -39,7 +39,6 @@ import {
   EntityExtractor,
   extractAllEntityAttributes,
   extractClassificationsOnDemand,
-  extractProjectUnits,
   extractPropertiesOnDemand,
   extractQuantitiesOnDemand,
   extractTypeEntityOwnProperties,
@@ -48,13 +47,13 @@ import {
   getAttributeNamesAcrossSchemas,
   parseAuthoredKeySpec,
   spatialContainerPath,
-  quantitySiScale,
-  roundToScale,
   scaledPropertyValue,
+  scaledQuantityValue,
   type IfcDataStore,
   type ProjectUnits,
 } from '@ifc-lite/parser';
 import { classificationLabel } from './diff-classification-label.js';
+import { projectUnitsByEntity } from './diff-project-units.js';
 import { comparableEntities, type RootAttributes } from './diff-scope.js';
 
 /** Adapter handle threaded through the diff: the entity's express id. */
@@ -139,7 +138,7 @@ export function buildFileFingerprints(
   store: IfcDataStore,
   options: FingerprintAdapterOptions = {},
 ): EntityFingerprint<DiffRef>[] {
-  // Resolved once per store, not per entity: the same `IFCUNITASSIGNMENT` walk
+  // Resolved once per project, not per entity: the same `IFCUNITASSIGNMENT` walk
   // every property in the file would otherwise repeat, and both `quantitySiScale`
   // and `scaleMeasureValue` are pure over it. An IfcQuantityLength/Area/Volume
   // is stored in the project's raw author unit, exactly like a measure-typed
@@ -147,13 +146,13 @@ export function buildFileFingerprints(
   // otherwise a model re-authored in a different project length unit, with no
   // physical quantity actually changed, reports every quantified/measured
   // entity as `modified` (see `buildDataInput`'s scaling comment).
-  const units = extractProjectUnits(store.source, store.entityIndex);
+  const unitsOf = projectUnitsByEntity(store);
   const entities = [...comparableEntities(store)];
   const keys = resolveAuthoredKeys(store, entities, options);
   const fingerprints: EntityFingerprint<DiffRef>[] = [];
   const inputs: DataFingerprintInput[] = [];
   for (const { expressId, globalId, ifcType, source, isTypeObject } of entities) {
-    const input = buildDataInput(store, expressId, ifcType, source, isTypeObject, units);
+    const input = buildDataInput(store, expressId, ifcType, source, isTypeObject, unitsOf(expressId));
     inputs.push(input);
     const fingerprint: EntityFingerprint<DiffRef> = {
       key: keys.get(expressId) ?? globalId,
@@ -219,7 +218,7 @@ function buildDataInput(
   source: RootAttributes | undefined,
   /** `IfcTypeObject` subtype? Gates `Tag` into the fingerprint (issue #2021). */
   isTypeObject: boolean,
-  /** The file's declared units, resolved once by {@link buildFileFingerprints},
+  /** The units of the entity's own project, resolved once by {@link buildFileFingerprints},
    *  for scaling Qto_ Length/Area/Volume quantities and measure-typed Pset
    *  properties to base SI before hashing. */
   units: ProjectUnits,
@@ -243,7 +242,7 @@ function buildDataInput(
     name: set.name,
     properties: set.properties.map((property) => ({
       name: property.name,
-      value: scaledPropertyValue(property.value, property.dataType, units),
+      value: scaledPropertyValue(property.value, property.dataType, units, property, store),
     })),
   }));
 
@@ -258,7 +257,7 @@ function buildDataInput(
       // the viewer: re-exporting a model with sub-tolerance float jitter must
       // not flip the data hash on an otherwise identical element, which on
       // this path would cost the pair its match.
-      value: roundToScale(quantity.value * quantitySiScale(quantity, units)),
+      value: scaledQuantityValue(quantity, units),
     })),
   }));
 

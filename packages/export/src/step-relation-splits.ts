@@ -139,14 +139,24 @@ export function splitRelation(
  */
 function splitGlobalIds(taken: () => Iterable<string | null>): (original: string, part: DefinedRelation) => string {
   let used: Set<string | null> | undefined;
-  return (original, { related, setIds }) => {
-    used ??= new Set(taken());
-    const seed = `rel-split|${original}|${related.join()}|${setIds.join()}`;
-    let globalId = deterministicGlobalId(seed);
-    for (let n = 1; used.has(globalId); n++) globalId = deterministicGlobalId(`${seed}|${n}`);
-    used.add(globalId);
+  return (original, part) => {
+    const known = (used ??= new Set(taken()));
+    const globalId = splitGlobalId(id => known.has(id), original, part);
+    known.add(globalId);
     return globalId;
   };
+}
+
+/**
+ * The GlobalId of a relation split off `original`: named from it and from what the relation holds, so every
+ * export of a model writes the same one, and passed over while `isTaken` says a record has it. The one rule
+ * the merged exporter (`merged-relation-splits.ts`) and the Rust writers (`step_log::split_global_id`) share.
+ */
+export function splitGlobalId(isTaken: (globalId: string) => boolean, original: string, { related, setIds }: DefinedRelation): string {
+  const seed = `rel-split|${original}|${related.join()}|${setIds.join()}`;
+  let globalId = deterministicGlobalId(seed);
+  for (let n = 1; isTaken(globalId); n++) globalId = deterministicGlobalId(`${seed}|${n}`);
+  return globalId;
 }
 
 /** The text an authored value is written as: a plain string, or one marked as literal text (`stepString`). */
@@ -274,7 +284,7 @@ export function splitRelationsForIfc2x3(
 }
 
 /** Which relation of `merged` names which set, by the rule of {@link splitRelationsForIfc2x3}; a set in `wanted` goes to that relation. */
-function assignSets(merged: readonly MergedRelation[], wanted: ReadonlyMap<number, number>) {
+export function assignSets(merged: readonly MergedRelation[], wanted: ReadonlyMap<number, number>) {
   /** Set → the elements that carry it, and the first relation naming it. */
   const carried = new Map<number, { readonly related: Set<number>; readonly first: number }>();
   /** Relation → the set its own line names; and every set so named. */

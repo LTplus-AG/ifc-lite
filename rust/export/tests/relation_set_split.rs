@@ -8,8 +8,8 @@
 use std::collections::HashSet;
 
 use ifc_lite_export::{
-    deterministic_global_id, export_merged_with_stats, export_step_json_with_warnings,
-    export_step_with_diagnostics, MergedOptions, StepOptions,
+    deterministic_global_id, export_merged, export_merged_with_stats,
+    export_step_json_with_warnings, export_step_with_diagnostics, MergedOptions, StepOptions,
 };
 
 /// The GlobalId of record `n` of the model tagged `tag`.
@@ -285,6 +285,118 @@ fn mixed_definition_list_reaches_the_required_slot_diagnostic_14665() {
 }
 
 #[test]
+fn a_quantity_set_and_a_third_set_get_their_own_relation_14665() {
+    for schema in SCHEMAS {
+        for definition in [
+            "IFCPROPERTYSETDEFINITIONSET((#32,#12,#22))",
+            "(#32,#12,#22)",
+        ] {
+            let (text, _) = exported(&model(schema, 'A', definition));
+            let g = |n| guid('A', n);
+            expect_split(&text, &g(40), [&g(1), &g(2)], &[&g(32), &g(12), &g(22)]);
+        }
+    }
+}
+
+#[test]
+fn a_list_of_one_is_a_plain_reference_14665() {
+    for schema in SCHEMAS {
+        for definition in ["(#12)", "IFCPROPERTYSETDEFINITIONSET((#12))"] {
+            let (text, warnings) = exported(&model(schema, 'A', definition));
+            let g = |n| guid('A', n);
+            expect_split(&text, &g(40), [&g(1), &g(2)], &[&g(12)]);
+            assert_eq!(relations(&text).len(), 1, "{schema} {definition}");
+            assert!(
+                !warnings
+                    .iter()
+                    .any(|w| w.contains("RelatingPropertyDefinition")),
+                "{schema} {definition}: {warnings:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn same_file_shared_set_keeps_one_relation_per_set_14665() {
+    let extra = format!(
+        "#45=IFCRELDEFINESBYPROPERTIES('{}',#9,$,$,(#2),#22);\n",
+        guid('A', 45)
+    );
+    let source = model_with(
+        "IFC4",
+        'A',
+        &guid('A', 12),
+        &guid('A', 22),
+        &extra,
+        "IFCPROPERTYSETDEFINITIONSET((#12,#22))",
+    )
+    .replace(
+        "(#1,#2),IFCPROPERTYSETDEFINITIONSET",
+        "(#1),IFCPROPERTYSETDEFINITIONSET",
+    );
+    let (text, _) = exported(&source);
+    assert_valid_ifc2x3_relations(&text);
+    let rels = relations(&text);
+    assert_eq!(rels.len(), 2, "{text}");
+    assert_eq!(
+        rels[0],
+        Written {
+            guid: guid('A', 40),
+            related: vec![1],
+            set: "#12".into()
+        }
+    );
+    assert_eq!(
+        rels[1],
+        Written {
+            guid: guid('A', 45),
+            related: vec![1, 2],
+            set: "#22".into()
+        }
+    );
+}
+
+#[test]
+fn a_conversion_to_ifc4x3_keeps_the_typed_list_14665() {
+    let opts = StepOptions {
+        schema: Some("IFC4X3_ADD2".into()),
+        ..Default::default()
+    };
+    let source = model("IFC4", 'A', "IFCPROPERTYSETDEFINITIONSET((#12,#22))");
+    let (text, _, _) = export_step_with_diagnostics(source.as_bytes(), &opts).expect("exports");
+    assert_eq!(relations(&text).len(), 1, "{text}");
+    assert!(
+        text.contains("IFCPROPERTYSETDEFINITIONSET((#12,#22))"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_merge_writes_one_relation_per_set_for_every_model_14665() {
+    let (a, b) = (
+        model("IFC4", 'A', "IFCPROPERTYSETDEFINITIONSET((#12,#22))"),
+        model("IFC4X3_ADD2", 'B', "(#32,#12)"),
+    );
+    let (text, stats) = export_merged_with_stats(
+        &[a.as_bytes(), b.as_bytes()],
+        &MergedOptions {
+            schema: Some("IFC2X3".into()),
+            ..Default::default()
+        },
+    );
+    assert!(!text.is_empty(), "the merge is written");
+    let (ga, gb) = (|n| guid('A', n), |n| guid('B', n));
+    expect_split(&text, &ga(40), [&ga(1), &ga(2)], &[&ga(12), &ga(22)]);
+    expect_split(&text, &gb(40), [&gb(1), &gb(2)], &[&gb(32), &gb(12)]);
+    assert_eq!(relations(&text).len(), 4, "{text}");
+    let actual_entities = text.lines().filter(|line| line.starts_with('#')).count();
+    assert_eq!(
+        stats.written, actual_entities,
+        "stats.written matches emitted lines"
+    );
+}
+
+#[test]
 fn first_definer_beats_an_incompatible_override_in_either_set_position_14665() {
     let opts = MergedOptions {
         schema: Some("IFC2X3".into()),
@@ -362,5 +474,238 @@ fn first_definer_beats_an_incompatible_override_in_either_set_position_14665() {
                 out.lines().filter(|l| l.starts_with('#')).count()
             );
         }
+    }
+}
+
+#[test]
+fn a_merge_settles_unified_sets_across_multi_and_single_set_relations_14665() {
+    let shared_a = guid('S', 12);
+    let shared_b = guid('S', 22);
+    let opts = MergedOptions {
+        schema: Some("IFC2X3".into()),
+        ..Default::default()
+    };
+
+    // Case 1: Model A names (#12,#22), Model B names unified #22 alone.
+    let a = model_with(
+        "IFC4",
+        'A',
+        &shared_a,
+        &shared_b,
+        "",
+        "IFCPROPERTYSETDEFINITIONSET((#12,#22))",
+    );
+    let b = model_with("IFC4", 'B', &guid('B', 12), &shared_b, "", "#22");
+    let text = export_merged(&[a.as_bytes(), b.as_bytes()], &opts);
+    assert_valid_ifc2x3_relations(&text);
+    let (w_a1, w_a2, w_b1, w_b2) = (
+        id_of(&text, &guid('A', 1)),
+        id_of(&text, &guid('A', 2)),
+        id_of(&text, &guid('B', 1)),
+        id_of(&text, &guid('B', 2)),
+    );
+    let (s_a, s_b) = (
+        format!("#{}", id_of(&text, &shared_a)),
+        format!("#{}", id_of(&text, &shared_b)),
+    );
+    let rels = relations(&text);
+    assert_eq!(
+        rels.len(),
+        2,
+        "no duplicate relation for shared #22:\n{text}"
+    );
+    assert_eq!(
+        rels.iter().find(|r| r.set == s_a).unwrap().related,
+        vec![w_a1, w_a2]
+    );
+    assert_eq!(
+        rels.iter().find(|r| r.set == s_b).unwrap().related,
+        vec![w_a1, w_a2, w_b1, w_b2]
+    );
+
+    // Case 2: Model A names unified #12 alone, Model B names (#12,#22); #22 must not be dropped when #12 folds.
+    let a = model_with("IFC4", 'A', &shared_a, &guid('A', 22), "", "#12");
+    let b = model_with(
+        "IFC4",
+        'B',
+        &shared_a,
+        &shared_b,
+        "",
+        "IFCPROPERTYSETDEFINITIONSET((#12,#22))",
+    );
+    let text = export_merged(&[a.as_bytes(), b.as_bytes()], &opts);
+    assert_valid_ifc2x3_relations(&text);
+    let (w_a1, w_a2, w_b1, w_b2) = (
+        id_of(&text, &guid('A', 1)),
+        id_of(&text, &guid('A', 2)),
+        id_of(&text, &guid('B', 1)),
+        id_of(&text, &guid('B', 2)),
+    );
+    let (s_a, s_b) = (
+        format!("#{}", id_of(&text, &shared_a)),
+        format!("#{}", id_of(&text, &shared_b)),
+    );
+    let rels = relations(&text);
+    assert_eq!(
+        rels.len(),
+        2,
+        "Model B's #22 survives when #12 folds into Model A:\n{text}"
+    );
+    assert_eq!(
+        rels.iter().find(|r| r.set == s_a).unwrap().related,
+        vec![w_a1, w_a2, w_b1, w_b2]
+    );
+    assert_eq!(
+        rels.iter().find(|r| r.set == s_b).unwrap().related,
+        vec![w_b1, w_b2]
+    );
+
+    // Case 3: Both models name shared #22 as their second set (typed + bare).
+    let a = model_with(
+        "IFC4",
+        'A',
+        &guid('A', 12),
+        &shared_b,
+        "",
+        "IFCPROPERTYSETDEFINITIONSET((#12,#22))",
+    );
+    let b = model_with(
+        "IFC4X3_ADD2",
+        'B',
+        &guid('B', 12),
+        &shared_b,
+        "",
+        "(#32,#22)",
+    );
+    let text = export_merged(&[a.as_bytes(), b.as_bytes()], &opts);
+    assert_valid_ifc2x3_relations(&text);
+    let (w_a1, w_a2, w_b1, w_b2) = (
+        id_of(&text, &guid('A', 1)),
+        id_of(&text, &guid('A', 2)),
+        id_of(&text, &guid('B', 1)),
+        id_of(&text, &guid('B', 2)),
+    );
+    let s_b = format!("#{}", id_of(&text, &shared_b));
+    let rels = relations(&text);
+    assert_eq!(
+        rels.len(),
+        3,
+        "shared #22 gets one combined relation:\n{text}"
+    );
+    assert_eq!(
+        rels.iter().find(|r| r.set == s_b).unwrap().related,
+        vec![w_a1, w_a2, w_b1, w_b2]
+    );
+
+    // Case 4: Both models use a bare list for the exact same two shared sets.
+    let a = model_with("IFC4", 'A', &shared_a, &shared_b, "", "(#12,#22)");
+    let b = model_with("IFC4", 'B', &shared_a, &shared_b, "", "(#12,#22)");
+    let text = export_merged(&[a.as_bytes(), b.as_bytes()], &opts);
+    assert_valid_ifc2x3_relations(&text);
+    let (w_a1, w_a2, w_b1, w_b2) = (
+        id_of(&text, &guid('A', 1)),
+        id_of(&text, &guid('A', 2)),
+        id_of(&text, &guid('B', 1)),
+        id_of(&text, &guid('B', 2)),
+    );
+    let (s_a, s_b) = (
+        format!("#{}", id_of(&text, &shared_a)),
+        format!("#{}", id_of(&text, &shared_b)),
+    );
+    let rels = relations(&text);
+    assert_eq!(
+        rels.len(),
+        2,
+        "redundant Model B relation dropped, both walls kept on both sets:\n{text}"
+    );
+    assert_eq!(
+        rels.iter().find(|r| r.set == s_a).unwrap().related,
+        vec![w_a1, w_a2, w_b1, w_b2]
+    );
+    assert_eq!(
+        rels.iter().find(|r| r.set == s_b).unwrap().related,
+        vec![w_a1, w_a2, w_b1, w_b2]
+    );
+
+    // Case 5: Model A uses a 1-element bare list `(#12)`, Model B uses plain `#12`.
+    let a = model_with("IFC4", 'A', &shared_a, &guid('A', 22), "", "(#12)");
+    let b = model_with("IFC4", 'B', &shared_a, &guid('B', 22), "", "#12");
+    let text = export_merged(&[a.as_bytes(), b.as_bytes()], &opts);
+    assert_valid_ifc2x3_relations(&text);
+    let (w_a1, w_a2, w_b1, w_b2) = (
+        id_of(&text, &guid('A', 1)),
+        id_of(&text, &guid('A', 2)),
+        id_of(&text, &guid('B', 1)),
+        id_of(&text, &guid('B', 2)),
+    );
+    let rels = relations(&text);
+    assert_eq!(
+        rels.len(),
+        1,
+        "1-element bare list folds with plain ref:\n{text}"
+    );
+    assert_eq!(rels[0].related, vec![w_a1, w_a2, w_b1, w_b2]);
+}
+
+#[test]
+fn ifc4x3_pruned_quantity_number_set_keeps_sibling_pset_in_both_orders_14665() {
+    // #30 is an IFC4X3-only IfcQuantityNumber, so converting to IFC2X3 omits #30 and prunes empty #32.
+    // Both (#12,#32) and (#32,#12) must keep Pset_A (#12) attached and leave zero dangling references.
+    for definition in [
+        "IFCPROPERTYSETDEFINITIONSET((#12,#32))",
+        "IFCPROPERTYSETDEFINITIONSET((#32,#12))",
+        "(#12,#32)",
+        "(#32,#12)",
+    ] {
+        let source = model("IFC4X3_ADD2", 'A', definition).replace(
+            "#30=IFCQUANTITYLENGTH('Length',$,$,5.,$);",
+            "#30=IFCQUANTITYNUMBER('Ratio',$,$,0.5,$);",
+        );
+        let opts = MergedOptions {
+            schema: Some("IFC2X3".into()),
+            ..Default::default()
+        };
+        let (merged, stats) = export_merged_with_stats(&[source.as_bytes()], &opts);
+        assert_valid_ifc2x3_relations(&merged);
+        assert!(
+            !merged.contains("IFCQUANTITYNUMBER"),
+            "{definition}:\n{merged}"
+        );
+        assert!(
+            !merged.contains(&guid('A', 32)),
+            "empty quantity set pruned ({definition}):\n{merged}"
+        );
+        let pset_a = format!("#{}", id_of(&merged, &guid('A', 12)));
+        let walls = vec![id_of(&merged, &guid('A', 1)), id_of(&merged, &guid('A', 2))];
+        let rels = relations(&merged);
+        assert_eq!(
+            rels.len(),
+            1,
+            "only Pset_A relation survives ({definition}):\n{merged}"
+        );
+        assert_eq!(
+            (&rels[0].related, &rels[0].set),
+            (&walls, &pset_a),
+            "{definition}:\n{merged}"
+        );
+        let actual_entities = merged.lines().filter(|line| line.starts_with('#')).count();
+        assert_eq!(
+            stats.written, actual_entities,
+            "stats.written exact after split + pruning ({definition})"
+        );
+
+        // Plain Rust STEP export preserves Pset_A in both orders too.
+        let (plain, _) = exported(&source);
+        assert_valid_ifc2x3_relations(&plain);
+        let plain_rels = relations(&plain);
+        assert_eq!(
+            plain_rels.len(),
+            1,
+            "plain export keeps Pset_A only ({definition}):\n{plain}"
+        );
+        assert_eq!(
+            (&plain_rels[0].related, &plain_rels[0].set),
+            (&walls, &format!("#{}", id_of(&plain, &guid('A', 12))))
+        );
     }
 }

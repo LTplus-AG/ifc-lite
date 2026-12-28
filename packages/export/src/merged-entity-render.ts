@@ -26,6 +26,7 @@ import { rescaleEntityLengths, toStepRealScaled } from './unit-normalize.js';
 import { georefNormalizeCaveat, normalizeGeorefRecord, type GeorefNormalizePlan } from './merged-georef-normalize.js';
 import { listKeptContexts } from './merged-project-contexts.js';
 import { remapEntityText } from './merged-remap.js';
+import type { MergedRelationSplits } from './merged-relation-splits.js';
 import type { SharedProductShapes } from './merged-shared-shape.js';
 import type { MergedGuids } from './merged-content-guids.js';
 import {
@@ -60,6 +61,7 @@ export function renderMergedEntity(
   slotFill: Ifc2x3SlotFill,
   ifc4Slots: Ifc4SlotCheck,
   enums: EnumReconciliation,
+  splits: MergedRelationSplits,
   styles?: StyleFlatten,
 ): string | null {
   let entityText = decodeTypedPropertyRecord(source, entityRef, sourceSchema, targetSchema);
@@ -112,6 +114,9 @@ export function renderMergedEntity(
       ));
   }
 
+  // IFC2X3 names one property set per relation: a relation over several is cut to the first (#14665).
+  const cut = converting ? splits.cut(finalText) : null;
+  if (cut !== null) finalText = cut.line;
   if (converting) {
     const converted = convertStepLine(
       finalText, sourceSchema, targetSchema, undefined, slotFill, undefined, ifc4Slots, enums,
@@ -152,6 +157,7 @@ export function renderMergedEntity(
     }
   }
 
+  if (cut !== null) splits.note(localId + offset, cut.sets);
   return finalText;
 }
 
@@ -192,6 +198,7 @@ export function finishMergedEntityLines(
   slotFill: Ifc2x3SlotFill,
   ifc4Slots: Ifc4SlotCheck,
   enums: EnumReconciliation,
+  splits: MergedRelationSplits,
   upgradePruning: MergedUpgradePruning,
   sharedShapes: SharedProductShapes,
   guidToFinalId: MergedGuids,
@@ -208,6 +215,8 @@ export function finishMergedEntityLines(
   for (const warning of finishMergedConversion(allEntityLines, slotFill, ifc4Slots, enums, setup.parentClaims, warningDetails)) {
     normalizeWarnings.add(warning);
   }
+  // Split multi-set IFC2X3 relations before omission pruning so each set has its own relation (#14665).
+  splits.finish(allEntityLines, setup.nextAvailableId, normalizeWarnings);
   const { warnings: pruned, quantityWarnings } = upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId, warningDetails);
   const retyped = applyRetypes(allEntityLines, setup.parentClaims.retyped);
   for (const warning of [

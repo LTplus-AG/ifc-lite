@@ -25,7 +25,7 @@ export interface PointCloudStreamHost {
   pointCloudRenderer: PointCloudRenderer | null;
   pointCloudStreamEpoch: number;
   readonly pointCloudStreamEpochs: Map<number, number>;
-  readonly pickSources: { notePointClouds(): void };
+  readonly pickSources: { notePointClouds(): void; notePointCloudChunk(): void };
   readonly modelBoundsTracker: { expandForPointClouds(): void };
   readonly camera: { setSceneBounds(bounds: ModelBoundsBox | null): void };
   readonly modelBounds: ModelBoundsBox | null;
@@ -62,7 +62,7 @@ export function appendPointCloudChunk(
   host: PointCloudStreamHost, handle: PointCloudAssetHandle, chunk: PointCloudChunkInput, key?: string,
 ): void {
   const points = currentPointCloudStreamRenderer(host, handle);
-  if (chunk.pointCount > 0) host.pickSources.notePointClouds(); // first, so an upload that throws partway still counts
+  if (chunk.pointCount > 0) host.pickSources.notePointCloudChunk(); // first, so an upload that throws partway still counts
   points.appendChunk(handle, chunk, key);
   host.modelBoundsTracker.expandForPointClouds();
   host.camera.setSceneBounds(host.modelBounds);
@@ -78,7 +78,7 @@ export function removePointCloudChunk(host: PointCloudStreamHost, handle: PointC
   if (host.deviceLost || !host.pointCloudRenderer
     || host.pointCloudStreamEpochs.get(handle.id) !== host.pointCloudStreamEpoch) return 0;
   const removed = host.pointCloudRenderer.removeChunk(handle, key);
-  if (removed > 0) { host.pickSources.notePointClouds(); host.requestRender(); }
+  if (removed > 0) { host.pickSources.notePointCloudChunk(); host.requestRender(); }
   return removed;
 }
 

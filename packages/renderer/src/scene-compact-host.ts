@@ -50,7 +50,7 @@ export interface SceneCompactHost {
   appendToBatches(meshes: MeshData[], device: GPUDevice, pipeline: RenderPipeline, isStreaming: boolean, sourceCounted: boolean): void;
   /** `appendToBatches`' own per-mesh rule: whether it would skip `mesh` (placed origin past f32 range). */
   refusesBucketPath(mesh: MeshData): boolean;
-  bumpPickGeometryRevision(): void;
+  bumpPickGeometryRevision(hits?: 'void' | 'keep'): void;
   /** Bucket batches build LOD1 ranges (`Scene.setLodBuildsEnabled`): pages then build theirs (compact-lod.ts). */
   lodBuildsEnabled: boolean;
   /** The Scene's buckets (key, possibly with a `#N` overflow suffix): their f32 meshes. */

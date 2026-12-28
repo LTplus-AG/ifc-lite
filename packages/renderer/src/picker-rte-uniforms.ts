@@ -76,8 +76,10 @@ export function writeInstancedPickUniforms(
   clipFlags: Uint32Array,
   snapshot: RelativeToEyeSnapshot,
   clip?: PickClipState | null,
+  wholeIds = false,
 ): void {
   packPickUniforms(snapshot.getViewProjection().m, clip, scratch, clipFlags);
+  clipFlags[2] = wholeIds ? 1 : 0;
   const camera = snapshot.getCameraWorld();
   packRteClipBox(clip?.clipBox, camera, scratch, 16);
   if (clip?.sectionPlane) scratch[27] = rtePlaneDistance(clip.sectionPlane.distance, clip.sectionPlane.normal, camera);

@@ -229,7 +229,10 @@ test('publication names a value the file holds without its unit (#14672)', { ski
   await waitFor(() => !button(f.ui, 'Publish edited model').disabled, 'publication settles');
   assert.equal(f.manifests.size, 1, 'the warning does not stop the publication');
   assert.equal(kept.mock.callCount(), 1);
-  assert.match(String(kept.mock.calls[0].arguments[0]), /^1 warning: The unit "furlong" could not be written for Pset_New\.A of IfcWall/);
+  const warning = String(kept.mock.calls[0].arguments[0]);
+  assert.match(warning, /^1 warning: The unit "furlong" could not be written/);
+  assert.match(warning, /The project unit will apply/);
+  assert.match(warning, /Pset_New\.A .*IfcWall/);
 });
 
 test('failed sign-out remains retryable after a later 401 and panel remount (#8310)', { skip }, async context => {

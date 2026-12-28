@@ -15,16 +15,17 @@
  * The committed file is from commit 981a20665ea362847b6e8c68d38038a32daef5ae. Needs `python3`, or the one in PYTHON.
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { TAKES } from '../packages/create/src/ifcx-export/measures.ts';
 import { getPropertySetsIfc4 } from '../packages/data/src/ifc-schema/generated/psets-ifc4.ts';
 import { getPropertySetsIfc4x3 } from '../packages/data/src/ifc-schema/generated/psets-ifc4x3.ts';
 
+const SOURCE_COMMIT = '981a20665ea362847b6e8c68d38038a32daef5ae';
 const OUTPUT = new URL('../packages/create/src/generated/standard-set-corrections.ts', import.meta.url);
 const NOTICES = new URL('../packages/create/THIRD_PARTY_NOTICES.txt', import.meta.url);
-// The cells hold Python literals.
+// The cells hold Python literals. Read directly from the pinned git revision so local edits or another HEAD cannot alter provenance.
 const TEMPLATES = `
-import ast, csv, json, sys
+import ast, csv, io, json, subprocess, sys
 
 csv.field_size_limit(1 << 30)
 
@@ -32,17 +33,21 @@ def rule(p):
     data = p['data_type'] if isinstance(p['data_type'], dict) else {}
     return [p['property_type'], data.get('instance'), data.get('values')]
 
+repo, commit = sys.argv[1], sys.argv[2]
 result = {}
 for schema in ('IFC4', 'IFC4X3'):
-    with open(f'{sys.argv[1]}/features/resources/{schema}/pset_definitions.csv', encoding='utf-8') as file:
-        result[schema] = {
-            row['Name']: {
-                'template': row['template_type'],
-                'applies': ast.literal_eval(row['applicable_entities']),
-                'properties': {p['property_name']: rule(p) for p in ast.literal_eval(row['property_definitions'])},
-            }
-            for row in csv.DictReader(file)
+    text = subprocess.check_output(
+        ['git', '-C', repo, 'show', f'{commit}:features/resources/{schema}/pset_definitions.csv'],
+        text=True,
+    )
+    result[schema] = {
+        row['Name']: {
+            'template': row['template_type'],
+            'applies': ast.literal_eval(row['applicable_entities']),
+            'properties': {p['property_name']: rule(p) for p in ast.literal_eval(row['property_definitions'])},
         }
+        for row in csv.DictReader(io.StringIO(text))
+    }
 print(json.dumps(result))
 `;
 
@@ -96,20 +101,24 @@ function corrections(templates, table) {
   return sorted(result);
 }
 
-const templates = JSON.parse(execFileSync(process.env.PYTHON ?? 'python3', ['-c', TEMPLATES, process.argv[2]], { encoding: 'utf8', maxBuffer: 1 << 28 }));
+const repo = process.argv[2];
+if (!repo) {
+  throw new Error('Usage: node --import tsx scripts/generate-standard-set-corrections.mjs <checkout of ifc-gherkin-rules>');
+}
+const templates = JSON.parse(execFileSync(process.env.PYTHON ?? 'python3', ['-c', TEMPLATES, repo, SOURCE_COMMIT], { encoding: 'utf8', maxBuffer: 1 << 28 }));
 const tables = { IFC4: getPropertySetsIfc4(), IFC4X3: getPropertySetsIfc4x3() };
 const lines = Object.entries(tables).flatMap(([schema, table]) => [
   `  ${schema}: {`,
   ...Object.entries(corrections(templates[schema], table)).map(([name, correction]) => `    ${name}: ${JSON.stringify(correction)},`),
   '  },',
 ]);
-const licence = readFileSync(`${process.argv[2]}/LICENSE`, 'utf8').trim();
+const licence = execFileSync('git', ['-C', repo, 'show', `${SOURCE_COMMIT}:LICENSE`], { encoding: 'utf8' }).trim();
 writeFileSync(NOTICES, `Third-party notices of @ifc-lite/create
 
 The package itself is available under MPL-2.0.
 
 === buildingSMART/ifc-gherkin-rules ===
-Source: https://github.com/buildingSMART/ifc-gherkin-rules/tree/981a20665ea362847b6e8c68d38038a32daef5ae
+Source: https://github.com/buildingSMART/ifc-gherkin-rules/tree/${SOURCE_COMMIT}
 Scope: the table of standard property sets in dist/generated/standard-set-corrections.js, which is made from it
 
 ${licence}

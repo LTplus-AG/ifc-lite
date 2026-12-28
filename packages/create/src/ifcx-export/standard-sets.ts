@@ -20,6 +20,8 @@ export interface SetTarget {
   member: Member;
   /** The predefined type that is written, on the entity or on its type. */
   predefinedType: StepToken | undefined;
+  /** The user-defined object/element type name when `predefinedType` is `.USERDEFINED.`. */
+  objectType?: string;
 }
 
 export class StandardSets {
@@ -36,7 +38,7 @@ export class StandardSets {
   }
 
   /** The property to write a value as, or why the standard one does not take it. */
-  fit({ kind, value, part }: ExportValue, { set, name }: StandardProperty, { className, member, predefinedType }: SetTarget): Property | string {
+  fit({ kind, value, part }: ExportValue, { set, name }: StandardProperty, { className, member, predefinedType, objectType }: SetTarget): Property | string {
     const { schema } = this;
     const known = this.sets.get(set);
     const correction = Object.hasOwn(this.corrections, set) ? this.corrections[set] : undefined;
@@ -45,7 +47,11 @@ export class StandardSets {
     const classes = correction?.applies ?? known?.applicableEntities ?? [];
     const applies = classes.some(entry => {
       const [entity, predefined] = entry.split('/');
-      return schema.isA(className, entity.replace(/Type$/, '')) && (predefined === undefined || predefinedType === `.${predefined}.`);
+      if (!schema.isA(className, entity.replace(/Type$/, ''))) return false;
+      if (predefined === undefined) return true;
+      return /^[A-Z0-9_]+$/.test(predefined)
+        ? predefinedType === `.${predefined}.`
+        : predefinedType === '.USERDEFINED.' && objectType === predefined;
     });
     if (!applies) return `the set is not for ${className}${predefinedType ? ` with the predefined type ${predefinedType.slice(1, -1)}` : ''}`;
     if (correction?.only && correction.only !== member) return `the set is not for ${member === 'type' ? 'a type' : 'an occurrence'}`;

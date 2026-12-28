@@ -250,6 +250,22 @@ export function markRestored(history: Mutation[], entityId: number): void {
   }
 }
 
+/** Only a member supplied by a whole-set write or move needs a subsequent deletion.
+ * Resetting an independent edit still undoes that edit, even in an implicitly created set. */
+export function createdWithMember(overlay: Overlay, id: number, name: string, member: string, moved = false): boolean {
+  const set = overlay.newPsets.get(id)?.get(name);
+  if (!set) return false;
+  const supplied = moved || historyForMember(overlay.mutationHistory, id, name, member).some(row => {
+    const after = row.setOverlay?.after;
+    if (row.undone || row.type !== 'CREATE_PROPERTY_SET' || after?.kind !== 'property' || !after.created) return false;
+    return after.created.globalId === set.globalId && after.created.properties.some(p => p.name === member);
+  });
+  if (!supplied) return false;
+  // Resetting an override reveals the file member unless a whole-set deletion still masks it (#14668).
+  return overlay.deletedPsets.has(`${id}:${name}`) || !overlay.getBasePropertiesForEntity(id, key => key === name)
+    .some(base => !base.predefined && base.name === name && base.properties.some(prop => prop.name === member));
+}
+
 /** The records that a replay applies: all but the undone ones. A rename is a removal and a write per element, and
  * undone on that element only when both are: with one of them taken back, the renamed property still has its source. */
 export function recordsInEffect(rows: Mutation[]): Mutation[] {

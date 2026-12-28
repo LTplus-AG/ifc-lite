@@ -1563,6 +1563,15 @@ allocator and the mutation journal. It includes edits made with `skipHistory`.
 Source tables, extractors, derived indices, GPU meshes and Revert registries are
 not persisted. Restore rebuilds class and reference indices.
 
+New V1 snapshots mark `state.propertyRows` as `aligned`. When opening an older
+snapshot, restore can recover a missing member row from the matching set rename
+and missing SI scale and offset from a copied property's recorded origin. This
+preserves the values visible when the session was saved. Conflicting units still
+fail validation. Editing a sibling leaves recovery of a matching member intact.
+Resetting an override reveals the original file property if its set is unmasked.
+For a member supplied only by a set creation or rename, removal records a
+deletion so journal replay also leaves it out.
+
 ```ts
 import { MutablePropertyView, snapshotOverlay, restoreOverlay } from '@ifc-lite/mutations';
 

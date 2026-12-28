@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from './mutable-property-view.js';
+import { restoreOverlay, snapshotOverlay } from './overlay-snapshot.js';
+import type { OverlaySnapshotV1 } from './overlay-snapshot-types.js';
 import type { Mutation } from './types.js';
 
 const setName = 'Pset_WallCommon';
@@ -138,4 +140,34 @@ it('#15349 renumbers a copied set without borrowing the source rows’ SI metada
       expect(row?.renamedFrom).toBeUndefined();
     }
   }
+});
+
+it('#15349 upgrades copied V1 members whose SI metadata survived only on the origin rows', () => {
+  const { properties, journal } = copiedRename();
+  const options = { sourceContentHash: 'c'.repeat(64) };
+  const open = () => new MutablePropertyView(null, 'model');
+  const imported = open();
+  imported.importMutations(journal);
+  // Reproduce the c5e1a5c580df set reader's loss on import, before the V1 save.
+  const dto = JSON.parse(snapshotOverlay(imported, options)) as OverlaySnapshotV1;
+  Reflect.deleteProperty(dto.state, 'propertyRows');
+  const after = dto.journal[0].setOverlay!.after;
+  if (after.kind !== 'property' || !after.created) throw new Error('Expected the copied set');
+  const live = dto.state.createdSets.property[0][1];
+  for (const set of [live, after.created]) {
+    for (const prop of set.properties) {
+      delete prop.unitSiScale;
+      delete prop.unitSiOffset;
+    }
+  }
+  const bytes = JSON.stringify(dto);
+  const restored = open(), reopened = open(), replayed = open();
+  restoreOverlay(restored, bytes, options);
+  restoreOverlay(reopened, snapshotOverlay(restored, options), options);
+  replayed.importMutations(restored.exportMutations());
+  for (const view of [restored, reopened, replayed]) {
+    expect(view.getForEntity(owner)).toMatchObject([{ name: 'Moved', properties }]);
+  }
+  live.properties[0].unitSiScale = 1;
+  expect(() => restoreOverlay(open(), JSON.stringify(dto), options)).toThrow(/units conflict/);
 });

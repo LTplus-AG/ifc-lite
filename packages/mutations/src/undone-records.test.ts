@@ -227,6 +227,199 @@ it('reads the file once before and once after a write, however many edits there 
   expect(count(60)).toBe(count(6));
 });
 
+it.each(['original', 'edited', 'only'])('#15349 replays removal from an ordinary created set (%s member)', scenario => {
+  const view = open(), options = { sourceContentHash: 'c'.repeat(64) };
+  const members = [{ name: 'A', value: 1, type: Real }];
+  if (scenario !== 'only') members.push({ name: 'B', value: 2, type: Real });
+  view.createPropertySet(WALL, 'P', members);
+  if (scenario === 'edited') {
+    view.setProperty(WALL, 'P', 'A', 5, Real);
+    expect(view.getPropertyValue(WALL, 'P', 'A')).toBe(5);
+  }
+  view.removePropertyMutation(WALL, 'P', 'A');
+  const restored = open(), copy = open();
+  restoreOverlay(restored, snapshotOverlay(view, options), options);
+  copy.importMutations(view.exportMutations());
+  for (const session of [view, restored, copy]) {
+    expect(session.getPropertyValue(WALL, 'P', 'A')).toBeNull();
+    const set = session.getForEntity(WALL).find(item => item.name === 'P');
+    if (scenario === 'only') expect(set).toBeUndefined();
+    else expect(set?.properties).toMatchObject([{ name: 'B', value: 2 }]);
+    expectReplay(session);
+  }
+});
+
+it.each(['unmasked', 'masked'])('#15349 resets a created override (%s file set) (#14668)', mode => {
+  const view = open(), options = { sourceContentHash: 'd'.repeat(64) };
+  if (mode === 'masked') view.deletePropertySet(WALL, PSET);
+  view.createPropertySet(WALL, PSET, [{ name: 'Gap', value: 40, type: Real }]);
+  expect(view.getPropertyValue(WALL, PSET, 'Gap')).toBe(40);
+  view.removePropertyMutation(WALL, PSET, 'Gap');
+  const restored = open();
+  restoreOverlay(restored, snapshotOverlay(view, options), options);
+  for (const session of [view, restored]) {
+    expect(session.getPropertyValue(WALL, PSET, 'Gap')).toBe(mode === 'masked' ? null : 20);
+    expect(session.getMutations().some(row => row.type === 'DELETE_PROPERTY')).toBe(mode === 'masked');
+    expectReplay(session);
+  }
+});
+
+it('#15349 still resets independent edits without appending a deletion', () => {
+  const view = open();
+  view.setProperty(WALL, PSET, 'Gap', 40, Real);
+  view.removePropertyMutation(WALL, PSET, 'Gap');
+  expect(view.getPropertyValue(WALL, PSET, 'Gap')).toBe(20);
+  expect(view.getMutations().map(row => row.type)).toEqual(['UPDATE_PROPERTY']);
+  expectReplay(view);
+});
+
+it.each(['good', 'x'])('#15349 recovers a missing V1 rename row with sibling Note=%s', note => {
+  const source = open(), options = { sourceContentHash: 'b'.repeat(64) };
+  const moved = 'Moved';
+  source.renameProperty([WALL], { psetName: PSET }, { psetName: moved });
+  if (note === 'x') source.setProperty(WALL, moved, 'Note', note, Label);
+  // c5e1a5c580df removePropertyMutation forgot only the override. The saved created
+  // set still displayed Gap, and the original rename journal retained its file row.
+  const dto = JSON.parse(snapshotOverlay(source, options)) as OverlaySnapshotV1;
+  Reflect.deleteProperty(dto.state, 'propertyRows');
+  dto.state.properties = dto.state.properties.filter(([id, set, name]) => id !== WALL || set !== moved || name !== 'Gap');
+  const original = dto.journal.find(row => row.type === 'CREATE_PROPERTY_SET')?.setOverlay?.after;
+  if (original?.kind !== 'property') throw new Error('Expected the original rename');
+  expect(original.created?.properties.find(p => p.name === 'Note')?.value).toBe('good');
+  expect(dto.state.createdSets.property[0][1].properties.find(p => p.name === 'Note')?.value).toBe(note);
+  const bytes = JSON.stringify(dto);
+  const restored = open();
+  restoreOverlay(restored, bytes, options);
+  const reopened = open();
+  restoreOverlay(reopened, snapshotOverlay(restored, options), options);
+  for (const view of [restored, reopened]) {
+    expect(view.getPropertyMutation(WALL, moved, 'Gap')?.renamedFrom).toMatchObject({
+      psetName: PSET, sourceId: 101, property: { value: 20, unit: 'MILLIMETRE' },
+    });
+    expect(view.getPropertyValue(WALL, moved, 'Note')).toBe(note);
+    expect(view.getPropertyValue(WALL, moved, 'Gap')).toBe(20);
+    expect(shown(view)).toEqual(shown(source));
+    expectReplay(view);
+  }
+  reopened.removePropertyMutation(WALL, moved, 'Gap');
+  expect(reopened.getPropertyValue(WALL, moved, 'Gap')).toBeNull();
+  expectReplay(reopened);
+
+  const modern = JSON.parse(bytes) as OverlaySnapshotV1;
+  Object.assign(modern.state, { propertyRows: 'aligned' });
+  expect(() => restoreOverlay(open(), JSON.stringify(modern), options)).toThrow(/matching SET/);
+  dto.state.createdSets.property[0][1].properties.find(p => p.name === 'Gap')!.value = 99;
+  const untouched = open();
+  expect(() => restoreOverlay(untouched, JSON.stringify(dto), options)).toThrow(/matching SET/);
+  expect(shown(untouched)).toEqual(shown(open()));
+});
+
+it.each([
+  { scenario: 'edited member', set: 'Moved', name: 'Gap', value: 5 },
+  { scenario: 'added member', set: 'Moved', name: 'New', value: 1 },
+  { scenario: 'second rename', set: 'Final', name: 'Gap', value: 20 },
+])('#15349 reopens a V1 reset after a set rename ($scenario)', ({ set, name, value }) => {
+  const source = open(), options = { sourceContentHash: 'e'.repeat(64) };
+  source.renameProperty([WALL], { psetName: PSET }, { psetName: 'Moved' });
+  if (set === 'Final') source.renameProperty([WALL], { psetName: 'Moved' }, { psetName: set });
+  else source.setProperty(WALL, set, name, value, Real);
+
+  // Reconstruct c5e1a5c580df's reset. It removed only the row, leaving the
+  // member visible and the write live. It did not record inherited file units.
+  const dto = JSON.parse(snapshotOverlay(source, options)) as OverlaySnapshotV1;
+  Reflect.deleteProperty(dto.state, 'propertyRows');
+  const write = dto.journal.find(edit => edit.type === 'UPDATE_PROPERTY' && edit.propName === name);
+  if (write) {
+    delete write.unitFromFile;
+    delete write.unit;
+  }
+  dto.state.properties = dto.state.properties.filter(([id, pset, member]) => id !== WALL || pset !== set || member !== name);
+  const saved = dto.state.createdSets.property.find(([, item]) => item.name === set)?.[1].properties.find(p => p.name === name);
+  expect(saved?.value).toBe(value);
+  const restored = open();
+  restoreOverlay(restored, JSON.stringify(dto), options);
+  expect(restored.getPropertyValue(WALL, set, name)).toBe(value);
+  expect(restored.getPropertyMutation(WALL, set, name)).toMatchObject({ operation: 'SET', value, valueType: Real });
+  if (name === 'Gap') {
+    expect(restored.getPropertyMutation(WALL, set, name)?.renamedFrom).toMatchObject({
+      psetName: PSET, sourceId: 101, property: { value, unit: 'MILLIMETRE' },
+    });
+  }
+  expect(shown(restored)).toEqual(shown(source));
+  expectReplay(restored);
+
+  saved!.value = 99;
+  expect(() => restoreOverlay(open(), JSON.stringify(dto), options)).toThrow(/matching SET/);
+});
+
+// #15349. Reconstruct the unmarked c5e1a5c580df save after
+// removePropertyMutation. The old writer dropped only the destination row.
+// For a member move the null before row made the journal mark the write
+// and its later edits undone, leaving the paired source removal active.
+describe.each(['file', 'before', 'after', 'renamed', 'moved'])('legacy V1 member from %s', origin => {
+  it.each([false, true])('#15349 restores the value visible after reset (edited %s)', edited => {
+    const source = open(), options = { sourceContentHash: 'f'.repeat(64) };
+    const set = 'Moved', moved = origin === 'renamed' || origin === 'moved';
+    const name = moved ? 'Gap2' : origin === 'file' ? 'Gap' : 'New';
+    if (origin === 'before') source.setProperty(WALL, PSET, name, 1, Real);
+    source.renameProperty([WALL], { psetName: PSET }, { psetName: set });
+    if (origin === 'after') source.setProperty(WALL, set, name, 1, Real);
+    if (origin === 'moved') {
+      source.setProperty(WALL, 'Other', 'Keep', 10, Real);
+      source.setProperty(WALL, 'Other', 'Gap', 1, Real);
+    }
+    if (moved) {
+      source.renameProperty([WALL], { psetName: origin === 'moved' ? 'Other' : set, propName: 'Gap' },
+        { psetName: set, propName: name });
+    }
+    if (edited) source.setProperty(WALL, set, name, 2, Real);
+    const file = origin === 'file' || origin === 'renamed';
+    const value = edited ? 2 : file ? 20 : 1;
+    const dto = JSON.parse(snapshotOverlay(source, options)) as OverlaySnapshotV1;
+    Reflect.deleteProperty(dto.state, 'propertyRows');
+    dto.state.properties = dto.state.properties.filter(([id, pset, member]) => id !== WALL || pset !== set || member !== name);
+    for (const edit of dto.journal) {
+      if (edit.entityId !== WALL || edit.psetName !== set || edit.propName !== name) continue;
+      if (moved) edit.undone = true;
+      if (edit.type === 'UPDATE_PROPERTY' && edit.unitFromFile) {
+        delete edit.unitFromFile;
+        delete edit.unit;
+      }
+    }
+    const saved = dto.state.createdSets.property.find(([, item]) => item.name === set)?.[1].properties.find(p => p.name === name);
+    expect(saved?.value).toBe(value);
+    const restored = open();
+    restoreOverlay(restored, JSON.stringify(dto), options);
+    expect(restored.getPropertyValue(WALL, set, name)).toBe(value);
+    const row = restored.getPropertyMutation(WALL, set, name);
+    expect(row).toMatchObject({ operation: 'SET', value, valueType: Real });
+    if (file) {
+      expect(row?.renamedFrom).toMatchObject({
+        psetName: PSET, sourceId: 101, property: { name: 'Gap', value, unit: 'MILLIMETRE' },
+      });
+    } else expect(row?.renamedFrom).toBeUndefined();
+    expect(shown(restored)).toEqual(shown(source));
+    expectReplay(restored);
+    const reopened = open();
+    restoreOverlay(reopened, snapshotOverlay(restored, options), options);
+    expect(shown(reopened)).toEqual(shown(source));
+    expectReplay(reopened);
+
+    if (moved) {
+      const unpaired = structuredClone(dto);
+      const removal = unpaired.journal.find(edit => edit.type === 'DELETE_PROPERTY' && edit.renamedPath?.to.propName === name);
+      expect(removal).toBeDefined();
+      removal!.undone = true;
+      expect(() => restoreOverlay(open(), JSON.stringify(unpaired), options)).toThrow(/matching SET/);
+    }
+    Object.assign(dto.state, { propertyRows: 'aligned' });
+    expect(() => restoreOverlay(open(), JSON.stringify(dto), options)).toThrow(/matching SET/);
+    Reflect.deleteProperty(dto.state, 'propertyRows');
+    saved!.value = 99;
+    expect(() => restoreOverlay(open(), JSON.stringify(dto), options)).toThrow(/matching SET/);
+  });
+});
+
 it('#15349 restores a renamed set after removing a member override', () => {
   const view = open(), options = { sourceContentHash: 'a'.repeat(64) };
   const moved = 'Pset_Moved';
@@ -234,9 +427,13 @@ it('#15349 restores a renamed set after removing a member override', () => {
   expect(view.getPropertyValue(WALL, moved, 'Gap')).toBe(20);
   view.removePropertyMutation(WALL, moved, 'Gap');
 
-  const restored = open();
+  expectReplay(view);
+  const restored = open(), once = open(), twice = open();
   restoreOverlay(restored, snapshotOverlay(view, options), options);
-  for (const session of [view, restored]) {
+  expectReplay(restored);
+  once.importMutations(view.exportMutations());
+  twice.importMutations(once.exportMutations());
+  for (const session of [view, restored, once, twice]) {
     expect(session.getPropertyMutation(WALL, moved, 'Gap')).toBeUndefined();
     expect(session.getPropertyValue(WALL, moved, 'Gap')).toBeNull();
     expect(session.getForEntity(WALL)).toMatchObject([{

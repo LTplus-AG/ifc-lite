@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 280" role="img" aria-labelledby="title">
+<title id="title">ifc-rattle — formally verified IFC · 0 axioms</title>
+<rect width="960" height="280" rx="30" fill="#102b3a"/>
+<g transform="translate(38 14) scale(0.4921875)" stroke-linejoin="round" stroke-linecap="round">
+      <!-- isometric IFC block -->
+      <path d="M256 70 414 160 256 250 98 160Z" fill="#e9f8f3" stroke="#d8f3ec" stroke-width="18"/>
+      <path d="M98 160 256 250 256 438 98 347Z" fill="#27c69b" stroke="#d8f3ec" stroke-width="18"/>
+      <path d="M414 160 256 250 256 438 414 347Z" fill="#16a47f" stroke="#d8f3ec" stroke-width="18"/>
+      <!-- crisp structural bays -->
+      <path d="M177 205v187m158-187v187M177 205l79 45 79-45M177 299l79 46 79-46" fill="none" stroke="#d5fff0" stroke-width="12" opacity=".96"/>
+      <path d="M256 70v180" fill="none" stroke="#d8f3ec" stroke-width="12" opacity=".24"/>
+      <!-- the snake coils around the left edge; its tail rises into the rattle -->
+      <path d="M98 160C75 202 77 244 98 273c17 24 48 28 68 10 18-17 15-44-3-56-17-12-42-3-44 17-2 16 14 25 28 18" fill="none" stroke="#d8f3ec" stroke-width="34"/>
+      <path d="M98 160C75 202 77 244 98 273c17 24 48 28 68 10 18-17 15-44-3-56-17-12-42-3-44 17-2 16 14 25 28 18" fill="none" stroke="#32d6a8" stroke-width="23"/>
+      <!-- head peeking over the upper right corner, with a small friendly tongue -->
+      <path d="M334 119c10-30 42-43 70-27l27 16c10 6 12 19 5 28l-19 24c-9 12-25 15-39 10l-25-9c-16-6-24-25-19-42Z" fill="#32d6a8" stroke="#d8f3ec" stroke-width="13"/>
+      <circle cx="405" cy="119" r="5.8" fill="#d8f3ec" stroke="none"/>
+      <path d="M417 139q-10 8-19 3" fill="none" stroke="#d8f3ec" stroke-width="5"/>
+      <path d="M398 145l-3 8m3-8 5 6" fill="none" stroke="#ff6b78" stroke-width="3.5"/>
+      <!-- three gold rattle segments and a verification check at the left tail tip -->
+      <path d="M91 183c-11-20-18-39-25-57" fill="none" stroke="#d8f3ec" stroke-width="12"/>
+      <circle cx="83" cy="164" r="14" fill="#ffbf47" stroke="#d8f3ec" stroke-width="8"/>
+      <circle cx="73" cy="137" r="14" fill="#ffbf47" stroke="#d8f3ec" stroke-width="8"/>
+      <circle cx="64" cy="110" r="13" fill="#ffbf47" stroke="#d8f3ec" stroke-width="8"/>
+      <path d="m53 77 8 8 17-23" fill="none" stroke="#d8f3ec" stroke-width="12"/>
+      <path d="m53 77 8 8 17-23" fill="none" stroke="#ffbf47" stroke-width="6"/>
+    </g>
+<text x="318" y="135" fill="#f5faf8" font-family="Inter, Avenir Next, DejaVu Sans, sans-serif" font-size="72" font-weight="850" letter-spacing="-3">ifc<tspan fill="#20b98f">-</tspan>rattle</text>
+<path d="M320 163h78" stroke="#ffbf47" stroke-width="8" stroke-linecap="round"/>
+<text x="320" y="211" fill="#b5d4d2" font-family="Inter, Avenir Next, DejaVu Sans, sans-serif" font-size="24" font-weight="600" letter-spacing=".3">formally verified IFC <tspan fill="#ffbf47">·</tspan> 0 axioms</text>
+</svg>

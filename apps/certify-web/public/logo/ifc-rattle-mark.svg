@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+<title id="title">ifc-rattle mark</title><desc id="desc">A friendly teal snake coils around an isometric structural IFC cube. Three golden rattle segments and a verification check rise from its tail.</desc>
+<g transform="translate(0 0) scale(1.0)" stroke-linejoin="round" stroke-linecap="round">
+      <!-- isometric IFC block -->
+      <path d="M256 70 414 160 256 250 98 160Z" fill="#e9f8f3" stroke="#102b3a" stroke-width="18"/>
+      <path d="M98 160 256 250 256 438 98 347Z" fill="#27c69b" stroke="#102b3a" stroke-width="18"/>
+      <path d="M414 160 256 250 256 438 414 347Z" fill="#16a47f" stroke="#102b3a" stroke-width="18"/>
+      <!-- crisp structural bays -->
+      <path d="M177 205v187m158-187v187M177 205l79 45 79-45M177 299l79 46 79-46" fill="none" stroke="#d5fff0" stroke-width="12" opacity=".96"/>
+      <path d="M256 70v180" fill="none" stroke="#102b3a" stroke-width="12" opacity=".24"/>
+      <!-- the snake coils around the left edge; its tail rises into the rattle -->
+      <path d="M98 160C75 202 77 244 98 273c17 24 48 28 68 10 18-17 15-44-3-56-17-12-42-3-44 17-2 16 14 25 28 18" fill="none" stroke="#102b3a" stroke-width="34"/>
+      <path d="M98 160C75 202 77 244 98 273c17 24 48 28 68 10 18-17 15-44-3-56-17-12-42-3-44 17-2 16 14 25 28 18" fill="none" stroke="#32d6a8" stroke-width="23"/>
+      <!-- head peeking over the upper right corner, with a small friendly tongue -->
+      <path d="M334 119c10-30 42-43 70-27l27 16c10 6 12 19 5 28l-19 24c-9 12-25 15-39 10l-25-9c-16-6-24-25-19-42Z" fill="#32d6a8" stroke="#102b3a" stroke-width="13"/>
+      <circle cx="405" cy="119" r="5.8" fill="#102b3a" stroke="none"/>
+      <path d="M417 139q-10 8-19 3" fill="none" stroke="#102b3a" stroke-width="5"/>
+      <path d="M398 145l-3 8m3-8 5 6" fill="none" stroke="#ff6b78" stroke-width="3.5"/>
+      <!-- three gold rattle segments and a verification check at the left tail tip -->
+      <path d="M91 183c-11-20-18-39-25-57" fill="none" stroke="#102b3a" stroke-width="12"/>
+      <circle cx="83" cy="164" r="14" fill="#ffbf47" stroke="#102b3a" stroke-width="8"/>
+      <circle cx="73" cy="137" r="14" fill="#ffbf47" stroke="#102b3a" stroke-width="8"/>
+      <circle cx="64" cy="110" r="13" fill="#ffbf47" stroke="#102b3a" stroke-width="8"/>
+      <path d="m53 77 8 8 17-23" fill="none" stroke="#102b3a" stroke-width="12"/>
+      <path d="m53 77 8 8 17-23" fill="none" stroke="#ffbf47" stroke-width="6"/>
+    </g></svg>

@@ -52,6 +52,7 @@ export async function trustPage(): Promise<HTMLElement> {
   const { source, axioms, libraries, entryPoints, rules } = data;
   return h('div', { class: 'stack' },
     h('section', { class: 'hero' },
+      h('img', { src: '/logo/ifc-rattle-badge.svg', alt: 'ifc-rattle: Proved · 0 Axioms', width: '240', height: '86', style: 'display:block;margin-bottom:0.75rem;max-width:100%;height:auto' }),
       h('h1', {}, 'What is proved, and what is not'),
       h('p', { class: 'lead' }, 'The checks are written in Rattle, a language in which a program comes with a machine-checked proof about every possible input. This page lists the evidence and its limits.')),
     titleBlock([

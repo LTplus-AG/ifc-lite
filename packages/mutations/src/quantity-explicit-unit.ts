@@ -5,6 +5,7 @@
 import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
 import { replaceHistoryRow } from './indexed-mutation-history.js';
 import { findQuantityInBaseSets } from './base-qset-lookup.js';
+import { findNamedMember } from './overlay-member-index.js';
 import { ownUnitSize, sameUnitSize, symbolKeepsSize, type RecordedUnit } from './quantity-unit-size.js';
 import type { Mutation, QuantityMutation } from './types.js';
 
@@ -167,7 +168,7 @@ export function settlePendingQuantityUnits(
     if (rowScale !== undefined) row.unitSiScale = rowScale;
     else delete row.unitSiScale;
 
-    const authored = ctx.newQsets.get(entityId)?.get(qsetName)?.quantities.find(q => q.name === quantName);
+    const authored = findNamedMember(ctx.newQsets.get(entityId)?.get(qsetName)?.quantities, quantName);
     if (authored) authored.unit = unit;
 
     const m = latestHistory.get(targetKey(entityId, qsetName, quantName));

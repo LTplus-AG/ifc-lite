@@ -252,7 +252,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
   mirrorPropertyEdit: (modelId, entityId, psetName, propName, value, valueType, dataType) => {
     const session = get().collabSession, store = roomStoreFor(get(), modelId), docApi = liveCollabAttempt()?.apis?.doc, rt = collabSessionRuntime;
     if (!session || !store || !docApi || !rt) return;
-    if (!rt.mirrorProperty(docApi, session, store, entityId, psetName, propName, value, valueType, dataType)) return reportUnpublishedRoomEdit((msg) => set({ collabGeometryNotice: msg }), modelId, entityId, 'property');
+    const unit = get().getMutationView(modelId)?.getForEntity(entityId, undefined, { asked: (n) => n === psetName }).flatMap((s) => s.properties).find((p) => p.name === propName)?.unit;
+    if (!rt.mirrorProperty(docApi, session, store, entityId, psetName, propName, value, valueType, dataType, unit)) return reportUnpublishedRoomEdit((msg) => set({ collabGeometryNotice: msg }), modelId, entityId, 'property');
     took(get, modelId, store, entityId, { kind: 'property', set: psetName, name: propName });
     return true;
   },

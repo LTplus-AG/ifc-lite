@@ -272,7 +272,8 @@ async function setupSharedRoom(
       return ok;
     },
     mirrorPropertyEdit: (_model, entityId, pset, propName, value, valueType, dataType) => {
-      const ok = mirrorProperty(docApi, session, ownerStore, entityId, pset, propName, value, valueType, dataType);
+      const unit = useViewerStore.getState().getMutationView(MODEL)?.getForEntity(entityId, undefined, { asked: (n) => n === pset }).flatMap((s) => s.properties).find((p) => p.name === propName)?.unit;
+      const ok = mirrorProperty(docApi, session, ownerStore, entityId, pset, propName, value, valueType, dataType, unit);
       if (ok) noteSent(() => useViewerStore.getState().getMutationView(MODEL), ownerStore, entityId, { kind: 'property', set: pset, name: propName });
       return ok;
     },
@@ -1476,6 +1477,110 @@ describe('room outline updates and unit edge cases in a shared room (#14971)', (
       assert.deepEqual(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'GrossPlannedArea'), { type: 'IfcNotAType', value: 'x', source: 'manual' });
       assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea'), 77);
       assert.deepEqual(unsentEdits(room.ownerView, new Set()).map((m) => m.id), [unsentAProp.id, unsentAQty.id]);
+    } finally {
+      room.cleanup();
+    }
+  });
+
+  it('preserves a renamed property’s unit across a subsequent value-only edit on both peers', async () => {
+    const room = await setupSharedRoom([{ x0: 0, x1: 4, name: 'Room Rename Value Edit' }]);
+    try {
+      const [roomA] = room.spaceIds;
+      const roomAPath = pathForEntity(room.ownerStore, roomA)!;
+      const liveA = entityForPath(room.livePeerStore, roomAPath)!;
+      const propOf = (view: MutablePropertyView, id: number, name: string) =>
+        view.getForEntity(id).find((s) => s.name === 'Pset_SpaceCommon')?.properties.find((p) => p.name === name);
+
+      // Both peers have a unit-changing rename NetPlannedArea -> PlannedNet with explicit unit 'ft²'.
+      room.ownerView.renameProperty([roomA], { psetName: 'Pset_SpaceCommon', propName: 'NetPlannedArea' }, { psetName: 'Pset_SpaceCommon', propName: 'PlannedNet' });
+      room.ownerView.setProperty(roomA, 'Pset_SpaceCommon', 'PlannedNet', 12, PropertyValueType.Real, 'ft²');
+      room.livePeerView.renameProperty([liveA], { psetName: 'Pset_SpaceCommon', propName: 'NetPlannedArea' }, { psetName: 'Pset_SpaceCommon', propName: 'PlannedNet' });
+      room.livePeerView.setProperty(liveA, 'Pset_SpaceCommon', 'PlannedNet', 12, PropertyValueType.Real, 'ft²');
+
+      // Owner publishes the renamed set, then performs a value-only edit (no unit arg; retained via unitKept).
+      recordModellingEdit(useViewerStore, MODEL, (_methods, draft) => {
+        draft.getMutationView().setProperty(roomA, 'Pset_SpaceCommon', 'PlannedNet', 13, PropertyValueType.Real);
+      });
+      room.syncToPeer();
+      assert.equal(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'PlannedNet')?.unit, 'ft²');
+
+      useViewerStore.getState().setProperty(MODEL, roomA, 'Pset_SpaceCommon', 'PlannedNet', 15, PropertyValueType.Real);
+      room.syncToPeer();
+
+      assert.equal(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'PlannedNet')?.value, 15);
+      assert.equal(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'PlannedNet')?.unit, 'ft²');
+      assert.equal(propOf(room.ownerView, roomA, 'PlannedNet')?.value, 15);
+      assert.equal(propOf(room.ownerView, roomA, 'PlannedNet')?.unit, 'ft²');
+      assert.equal(propOf(room.livePeerView, liveA, 'PlannedNet')?.value, 15);
+      assert.equal(propOf(room.livePeerView, liveA, 'PlannedNet')?.unit, 'ft²');
+    } finally {
+      room.cleanup();
+    }
+  });
+
+  it('restores raw non-numeric quantity entries on rollback instead of deleting them', async () => {
+    const room = await setupSharedRoom([{ x0: 0, x1: 4, name: 'Room Raw Qty Rollback' }]);
+    try {
+      const [roomA] = room.spaceIds;
+      const roomAPath = pathForEntity(room.ownerStore, roomA)!;
+      const readRawQty = (name: string) => {
+        const entity = room.ownerDoc.getMap('entities').get(roomAPath) as { get(k: string): unknown } | undefined;
+        const qsets = entity?.get('quantities') as { get(k: string): unknown } | undefined;
+        const qset = qsets?.get('Qto_SpaceBaseQuantities') as { get(k: string): unknown } | undefined;
+        return qset?.get(name);
+      };
+      const writeRawQty = (name: string, raw: unknown, rawType?: unknown) => {
+        room.ownerDoc.transact(() => {
+          const entity = room.ownerDoc.getMap('entities').get(roomAPath) as { get(k: string): unknown };
+          const qsets = entity.get('quantities') as { get(k: string): unknown };
+          const qset = qsets.get('Qto_SpaceBaseQuantities') as { set(k: string, v: unknown): void };
+          qset.set(name, raw);
+          if (rawType !== undefined) {
+            room.ownerDoc.getMap('quantities.types').set(JSON.stringify([roomAPath, 'Qto_SpaceBaseQuantities', name]), rawType);
+          }
+        }, 'peer-raw');
+      };
+
+      // Case 1: overwrite non-numeric quantity then fail on a later quantity in the same batch.
+      writeRawQty('GrossFloorArea', 'unreadable-raw', { raw: 'custom-decl' });
+      assert.throws(() => {
+        recordModellingEdit(useViewerStore, MODEL, (_methods, draft) => {
+          draft.getMutationView().setQuantity(roomA, 'Qto_SpaceBaseQuantities', 'GrossFloorArea', 9.5, QuantityType.Area);
+          draft.getMutationView().setQuantity(roomA, 'Qto_SpaceBaseQuantities', 'NetFloorArea', Number.NaN, QuantityType.Area);
+        });
+      }, /non-finite/);
+      assert.equal(readRawQty('GrossFloorArea'), 'unreadable-raw');
+      assert.deepEqual(
+        room.ownerDoc.getMap('quantities.types').get(JSON.stringify([roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea'])),
+        { raw: 'custom-decl' },
+      );
+
+      // Case 2: delete the only entry in the qset (which drops the empty Y.Map) then fail after metadata publication.
+      room.ownerDoc.transact(() => {
+        const entity = room.ownerDoc.getMap('entities').get(roomAPath) as { get(k: string): unknown };
+        const qsets = entity.get('quantities') as { get(k: string): unknown };
+        const qset = qsets.get('Qto_SpaceBaseQuantities') as { keys(): IterableIterator<string>; delete(k: string): void };
+        for (const key of Array.from(qset.keys())) if (key !== 'GrossFloorArea') qset.delete(key);
+      }, 'peer-only-raw');
+      const originalRemove = useViewerStore.getState().mirrorEntityRemove;
+      useViewerStore.setState({
+        mirrorEntityRemove: () => { throw new Error('Injected removal failure after raw quantity delete'); },
+      });
+      try {
+        assert.throws(() => {
+          recordModellingEdit(useViewerStore, MODEL, (_methods, draft) => {
+            draft.getMutationView().deleteQuantity(roomA, 'Qto_SpaceBaseQuantities', 'GrossFloorArea');
+            draft.removeEntity(STOREY);
+          });
+        }, /Injected removal failure/);
+      } finally {
+        useViewerStore.setState({ mirrorEntityRemove: originalRemove });
+      }
+      assert.equal(readRawQty('GrossFloorArea'), 'unreadable-raw');
+      assert.deepEqual(
+        room.ownerDoc.getMap('quantities.types').get(JSON.stringify([roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea'])),
+        { raw: 'custom-decl' },
+      );
     } finally {
       room.cleanup();
     }

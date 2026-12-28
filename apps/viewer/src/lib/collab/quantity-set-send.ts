@@ -16,6 +16,7 @@ import { validatePropertyDataType } from '@ifc-lite/export';
 import { guessQuantityType } from '@ifc-lite/ifcx';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { FileUnit, IfcDataStore } from '@ifc-lite/parser';
+import { QUANTITY_TYPES_MAP } from './deleted-room-entities.js';
 import { pathForEntity } from './entity-paths.js';
 import { propertyValueTypeFor } from './property-type.js';
 import { declarationOf, withNamedUnit } from './quantity-declaration.js';
@@ -24,6 +25,7 @@ import { inUnitOfFile } from './room-units.js';
 
 type RoomDoc = CollabSession['doc'];
 interface RoomMap { get(key: string): unknown; entries(): IterableIterator<[string, unknown]> }
+interface RoomMutableMap extends RoomMap { set(key: string, value: unknown): void; delete(key: string): void }
 
 const PROPERTY_TYPE_NAMES: Record<number, string> = {
   [PropertyValueType.String]: 'IfcText',
@@ -40,12 +42,48 @@ const PROPERTY_TYPE_NAMES: Record<number, string> = {
 };
 
 export type SavedRoomEntry =
-  | { path: string; kind: 'quantity'; set: string; name: string; value: number | undefined; declaration?: QuantityDeclaration }
+  | {
+      path: string;
+      kind: 'quantity';
+      set: string;
+      name: string;
+      existed: boolean;
+      value: unknown;
+      declaration?: QuantityDeclaration;
+      rawTypeExisted: boolean;
+      rawType?: unknown;
+    }
   | { path: string; kind: 'property'; set: string; name: string; value: PropertyValue | undefined };
 
 export interface SetSyncResult {
   held: boolean;
   names: string[];
+}
+
+function restoreRawQuantityEntry(
+  doc: RoomDoc,
+  api: ReturnType<typeof roomPropertyApi>,
+  path: string,
+  setName: string,
+  name: string,
+  rawValue: unknown,
+  rawTypeExisted: boolean,
+  rawType: unknown,
+): void {
+  const entity = doc.getMap('entities').get(path) as RoomMap | undefined;
+  const qsets = entity?.get('quantities') as RoomMap | undefined;
+  let qset = qsets?.get(setName) as RoomMutableMap | undefined;
+  if (!qset) {
+    // Recreate the Y.Map sub-container through collab's own factory inside this
+    // atomic transaction, then immediately overwrite with the raw prior value.
+    api.setQuantityValue(doc, path, setName, name, 0);
+    qset = qsets?.get(setName) as RoomMutableMap | undefined;
+  }
+  qset?.set(name, structuredClone(rawValue));
+  const typeMap = doc.getMap(QUANTITY_TYPES_MAP);
+  const typeKey = JSON.stringify([path, setName, name]);
+  if (rawTypeExisted) typeMap.set(typeKey, structuredClone(rawType));
+  else typeMap.delete(typeKey);
 }
 
 /** Restore room properties and quantities recorded before an aborted transaction. */
@@ -55,8 +93,28 @@ export function rollbackRoomEntries(doc: RoomDoc, saved: readonly SavedRoomEntry
   for (const previous of [...saved].reverse()) {
     try {
       if (previous.kind === 'quantity') {
-        if (previous.value === undefined) api.deleteQuantityValue(doc, previous.path, previous.set, previous.name);
-        else api.setQuantityValue(doc, previous.path, previous.set, previous.name, previous.value, previous.declaration);
+        if (!previous.existed) {
+          api.deleteQuantityValue(doc, previous.path, previous.set, previous.name);
+          if (previous.rawTypeExisted) {
+            doc.getMap(QUANTITY_TYPES_MAP).set(
+              JSON.stringify([previous.path, previous.set, previous.name]),
+              structuredClone(previous.rawType),
+            );
+          }
+        } else if (typeof previous.value === 'number') {
+          api.setQuantityValue(doc, previous.path, previous.set, previous.name, previous.value, previous.declaration);
+          if (previous.declaration === undefined && previous.rawTypeExisted) {
+            doc.getMap(QUANTITY_TYPES_MAP).set(
+              JSON.stringify([previous.path, previous.set, previous.name]),
+              structuredClone(previous.rawType),
+            );
+          }
+        } else {
+          restoreRawQuantityEntry(
+            doc, api, previous.path, previous.set, previous.name,
+            previous.value, previous.rawTypeExisted, previous.rawType,
+          );
+        }
       } else if (previous.value === undefined) {
         api.deletePropertyValue(doc, previous.path, previous.set, previous.name);
       } else {
@@ -66,6 +124,37 @@ export function rollbackRoomEntries(doc: RoomDoc, saved: readonly SavedRoomEntry
       console.warn('[collab] could not restore shared set entry during rollback', rollbackError);
     }
   }
+}
+
+function recordQuantitySave(
+  doc: RoomDoc,
+  api: ReturnType<typeof roomPropertyApi>,
+  path: string,
+  qsetName: string,
+  name: string,
+  shared: ReadonlyMap<string, unknown>,
+  saved: SavedRoomEntry[],
+): void {
+  const existed = shared.has(name);
+  const rawValue = existed ? shared.get(name) : undefined;
+  const typeMap = doc.getMap(QUANTITY_TYPES_MAP);
+  const typeKey = JSON.stringify([path, qsetName, name]);
+  const rawTypeExisted = typeMap.has(typeKey);
+  const rawType = rawTypeExisted ? structuredClone(typeMap.get(typeKey)) : undefined;
+  const declaration = typeof rawValue === 'number'
+    ? api.declaredQuantity(doc, path, qsetName, name, rawValue)
+    : undefined;
+  saved.push({
+    path,
+    kind: 'quantity',
+    set: qsetName,
+    name,
+    existed,
+    value: existed ? structuredClone(rawValue) : undefined,
+    declaration,
+    rawTypeExisted,
+    rawType,
+  });
 }
 
 /**
@@ -170,20 +259,12 @@ export function mirrorQuantitySetInDoc(
         ? api.declaredQuantity(doc, path, qsetName, name, thereValue)
         : undefined;
       if (thereValue !== roomValue || !sameDeclaration(qsetName, name, thereDecl, declaration)) {
-        if (saved) {
-          const prev = typeof thereValue === 'number' ? thereValue : undefined;
-          saved.push({ path, kind: 'quantity', set: qsetName, name, value: prev, declaration: thereDecl });
-        }
+        if (saved) recordQuantitySave(doc, api, path, qsetName, name, shared, saved);
         api.setQuantityValue(doc, path, qsetName, name, roomValue, declaration);
       }
       names.push(name);
     } else if (shared.has(name)) {
-      const thereValue = shared.get(name);
-      if (saved) {
-        const prev = typeof thereValue === 'number' ? thereValue : undefined;
-        const thereDecl = prev !== undefined ? api.declaredQuantity(doc, path, qsetName, name, prev) : undefined;
-        saved.push({ path, kind: 'quantity', set: qsetName, name, value: prev, declaration: thereDecl });
-      }
+      if (saved) recordQuantitySave(doc, api, path, qsetName, name, shared, saved);
       api.deleteQuantityValue(doc, path, qsetName, name);
       names.push(name);
     } else {

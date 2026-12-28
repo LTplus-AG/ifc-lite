@@ -47,7 +47,7 @@ export interface CollabDocApi {
     path: string,
     pset: string,
     prop: string,
-    value: { type: string; value: string | number | boolean | null; source?: string },
+    value: { type: string; value: string | number | boolean | null; unit?: string; source?: string },
   ): void;
   deletePropertyValue(doc: CollabSession['doc'], path: string, pset: string, prop: string): boolean;
   setAttribute(doc: CollabSession['doc'], path: string, name: string, value: unknown): void;
@@ -90,14 +90,21 @@ export function mirrorProperty(
   value: unknown,
   valueType: PropertyValueType,
   dataType?: string,
+  unit?: string,
 ): boolean {
   const path = pathForEntity(store, entityId);
   if (!path || !api.hasEntity(session.doc, path)) return false;
   const scalar = toScalar(value);
   const type = dataType === undefined ? api.PROPERTY_TYPE_NAMES[valueType] ?? 'IfcLabel'
     : validatePropertyDataType(scalar, dataType).dataType;
+  const normalizedUnit = typeof unit === 'string' && unit.length > 0 ? unit : undefined;
   session.transact(() => {
-    api.setPropertyValue(session.doc, path, pset, prop, { type, value: scalar, source: 'manual' });
+    api.setPropertyValue(session.doc, path, pset, prop, {
+      type,
+      value: scalar,
+      ...(normalizedUnit !== undefined ? { unit: normalizedUnit } : {}),
+      source: 'manual',
+    });
   });
   return true;
 }

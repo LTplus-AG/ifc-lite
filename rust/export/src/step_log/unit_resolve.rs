@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use ifc_lite_core::project_units::measure::{measure_unit, MeasureUnit};
 use ifc_lite_core::project_units::symbols::{compose_derived, conversion_unit_symbol, si_unit_symbol_and_scale};
-use ifc_lite_core::US_SURVEY_FOOT_M;
+use ifc_lite_core::{slot, US_SURVEY_FOOT_M};
 
 use super::jsval::JsVal;
 use super::named_units::{
@@ -131,18 +131,18 @@ fn resolve_inner(
     let (ty, attrs) = read(id)?;
     match ty.as_str() {
         "IFCSIUNIT" => {
-            let unit_type = clean_enum(attrs.get(1))?;
-            let prefix = si_prefix_attr(attrs.get(2))?;
-            let name = attrs.get(3)?.as_str()?;
+            let unit_type = clean_enum(attrs.get(slot::IfcSIUnit::UNIT_TYPE.index()))?;
+            let prefix = si_prefix_attr(attrs.get(slot::IfcSIUnit::PREFIX.index()))?;
+            let name = attrs.get(slot::IfcSIUnit::NAME.index())?.as_str()?;
             let (symbol, si_scale) = si_unit_symbol_and_scale(name, prefix)?;
             Some(FileUnit { id, unit_type: Some(unit_type), symbol, si_scale, si_offset: None })
         }
         "IFCCONVERSIONBASEDUNIT" | "IFCCONVERSIONBASEDUNITWITHOFFSET" => {
             let with_offset = ty == "IFCCONVERSIONBASEDUNITWITHOFFSET";
-            let unit_type = clean_enum(attrs.get(1))?;
-            let name = attrs.get(2).and_then(JsVal::as_str).unwrap_or("");
+            let unit_type = clean_enum(attrs.get(slot::IfcConversionBasedUnit::UNIT_TYPE.index()))?;
+            let name = attrs.get(slot::IfcConversionBasedUnit::NAME.index()).and_then(JsVal::as_str).unwrap_or("");
             let factor_scale = attrs
-                .get(3)
+                .get(slot::IfcConversionBasedUnit::CONVERSION_FACTOR.index())
                 .and_then(ref_id)
                 .and_then(|mwu| conversion_factor_scale(read, mwu, with_offset, fallback_length_name, walk));
             let scale = factor_scale.or_else(|| {
@@ -154,7 +154,7 @@ fn resolve_inner(
             if !with_offset {
                 return Some(FileUnit { id, unit_type: Some(unit_type), symbol, si_scale: scale, si_offset: None });
             }
-            let offset = attrs.get(4)?.as_num()?;
+            let offset = attrs.get(slot::IfcConversionBasedUnitWithOffset::CONVERSION_OFFSET.index())?.as_num()?;
             if !offset.is_finite() {
                 return None;
             }
@@ -165,7 +165,7 @@ fn resolve_inner(
             Some(FileUnit { id, unit_type: Some(unit_type), symbol, si_scale: scale, si_offset: Some(si_offset) })
         }
         "IFCDERIVEDUNIT" => {
-            let unit_type = clean_enum(attrs.get(1))?;
+            let unit_type = clean_enum(attrs.get(slot::IfcDerivedUnit::UNIT_TYPE.index()))?;
             let elems = attrs.first()?.as_arr()?;
             let mut parts: Vec<(String, i32)> = Vec::new();
             let mut scale = 1.0_f64;
@@ -206,7 +206,7 @@ fn resolve_derived_element(
         return None;
     }
     let unit_ref = ref_id(attrs.first()?)?;
-    let exp = attrs.get(1).and_then(JsVal::as_num).map_or(1, |n| n.trunc() as i32);
+    let exp = attrs.get(slot::IfcDerivedUnitElement::EXPONENT.index()).and_then(JsVal::as_num).map_or(1, |n| n.trunc() as i32);
     let unit = resolve_walk(read, unit_ref, fallback_length_name, walk)?;
     Some((unit.symbol, unit.si_scale, exp))
 }
@@ -226,14 +226,14 @@ fn conversion_factor_scale(
         return None;
     }
     let value = measure_value(attrs.first())?;
-    let comp_ref = ref_id(attrs.get(1)?)?;
+    let comp_ref = ref_id(attrs.get(slot::IfcMeasureWithUnit::UNIT_COMPONENT.index())?)?;
     let (comp_ty, comp_attrs) = read(comp_ref)?;
     let comp_scale = if comp_ty == "IFCSIUNIT" {
         if !walk.charge() {
             return None;
         }
-        let prefix = si_prefix_attr(comp_attrs.get(2))?;
-        let name = comp_attrs.get(3)?.as_str()?;
+        let prefix = si_prefix_attr(comp_attrs.get(slot::IfcSIUnit::PREFIX.index()))?;
+        let name = comp_attrs.get(slot::IfcSIUnit::NAME.index())?.as_str()?;
         si_unit_symbol_and_scale(name, prefix)?.1
     } else if with_offset {
         return None;
@@ -300,6 +300,15 @@ pub(crate) fn find_file_unit(
     if agree { FoundUnit::One(first.id) } else { FoundUnit::Ambiguous }
 }
 
+// IfcDerivedUnit and IfcNamedUnit declare UnitType independently.
+pub(super) fn unit_type_slot(ty: &str) -> usize {
+    if ty == "IFCDERIVEDUNIT" {
+        slot::IfcDerivedUnit::UNIT_TYPE.index()
+    } else {
+        slot::IfcNamedUnit::UNIT_TYPE.index()
+    }
+}
+
 /// The project unit the raw source file declared for `measure`
 /// (`extractProjectUnits(store.source, store.entityIndex).unitForMeasure(measure)`).
 pub(crate) fn former_project_unit(src: &Source<'_>, measure: &str) -> Option<(String, f64)> {
@@ -311,7 +320,7 @@ pub(crate) fn former_project_unit(src: &Source<'_>, measure: &str) -> Option<(St
             let Some((ty, attrs)) = src.entity(id) else { continue };
             match ty.as_str() {
                 "IFCCONTEXTDEPENDENTUNIT" => {
-                    if let Some(ut) = clean_enum(attrs.get(1)) {
+                    if let Some(ut) = clean_enum(attrs.get(slot::IfcContextDependentUnit::UNIT_TYPE.index())) {
                         by_type.entry(ut).or_insert(None);
                     }
                 }
@@ -321,7 +330,7 @@ pub(crate) fn former_project_unit(src: &Source<'_>, measure: &str) -> Option<(St
                     }
                 }
                 "IFCSIUNIT" | "IFCCONVERSIONBASEDUNIT" | "IFCCONVERSIONBASEDUNITWITHOFFSET" | "IFCDERIVEDUNIT" => {
-                    let Some(ut) = clean_enum(attrs.get(1)) else { continue };
+                    let Some(ut) = clean_enum(attrs.get(unit_type_slot(&ty))) else { continue };
                     let resolved = resolve_unit_record(&|r| src.entity(r), id, true).map(|u| (u.symbol, u.si_scale));
                     by_type.entry(ut).or_insert(resolved);
                 }

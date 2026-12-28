@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::base::{qty, BaseSets, QSet, Quantity};
 use super::effective;
 use super::jsval::js_to_number;
-use super::overlay::{Op, Overlay};
+use super::overlay::{Op, Overlay, QuantMut};
 use super::wire::LogMutation;
 
 const PREFIXES: &[(&str, f64)] = &[
@@ -209,6 +209,32 @@ fn find_quantity_in_sets(sets: Vec<QSet>, set: &str, name: &str) -> Option<Quant
         .find_map(|s| s.quantities.into_iter().find(|q| q.name == name))
 }
 
+// Match quantity_sources::bring_together: a file namesake owns its edits.
+// Otherwise a renamed set still has its earlier unit decision under its file name.
+fn previous_edit<'a>(
+    o: &'a Overlay,
+    base: &BaseSets<'_, '_>,
+    sets: &[QSet],
+    e: u32,
+    set: &str,
+    name: &str,
+) -> Option<&'a QuantMut> {
+    let direct = o.quants.get(&(e, set.to_string(), name.to_string()));
+    if direct.is_some() || sets.iter().any(|s| s.name == set) {
+        return direct;
+    }
+    let slot = ifc_lite_core::slot::IfcElementQuantity::NAME.index();
+    let old = sets.iter().find(|s| {
+        s.source.is_some_and(|id| {
+            o.renames(id)
+                && s.quantities.iter().any(|q| q.name == name)
+                && !o.deleted_qsets.contains(&(e, s.name.clone()))
+                && base.live(o, id).is_some_and(|(_, attrs)| attrs.get(slot).and_then(|v| v.as_str()) == Some(set))
+        })
+    })?;
+    o.quants.get(&(e, old.name.clone(), name.to_string()))
+}
+
 /// Replay one `CREATE_QUANTITY` / `UPDATE_QUANTITY` record with full TS unit
 /// and quantity-kind parity (`replayQuantityMutation` -> `writeQuantityOverlay`).
 pub(super) fn apply_quantity_mutation(
@@ -225,20 +251,20 @@ pub(super) fn apply_quantity_mutation(
         .is_none()
         .then(|| find_quantity_in_sets(effective::qsets_for(o, base, e), set, name))
         .flatten();
-    let ty = m.quantity_type.map(|t| t as u8).or_else(|| current.as_ref().map(|q| q.ty)).unwrap_or(qty::COUNT);
-    let own = if o.deleted_qsets.contains(&(e, set.to_string())) {
-        None
-    } else {
-        find_quantity_in_sets(base.qsets(e), set, name)
-    };
-    let prev = o.quants.get(&(e, set.to_string(), name.to_string())).cloned();
-    let prev_active = prev.as_ref().filter(|q| q.op == Op::Set);
+    let sets = if o.deleted_qsets.contains(&(e, set.to_string())) { Vec::new() } else { base.qsets(e) };
+    let prev = previous_edit(o, base, &sets, e, set, name);
+    let prev_active = prev.filter(|q| q.op == Op::Set);
+    let ty = m.quantity_type.map(|t| t as u8)
+        .or_else(|| current.as_ref().map(|q| q.ty))
+        .or_else(|| prev_active.and_then(|q| q.quantity_type))
+        .unwrap_or(qty::COUNT);
+    let own = find_quantity_in_sets(sets, set, name);
     let authored_unit = o
         .new_qsets
         .get(&e)
         .and_then(|s| s.iter().filter(|q| q.name == set).find_map(|q| q.quantities.iter().find(|x| x.name == name)))
         .and_then(|x| x.unit.clone());
-    let before_named_unit = if prev.as_ref().is_some_and(|p| p.unit_removed) {
+    let before_named_unit = if prev.is_some_and(|p| p.unit_removed) {
         None
     } else {
         prev_active.and_then(|p| p.unit.clone()).or(authored_unit)
@@ -286,13 +312,13 @@ pub(super) fn apply_quantity_mutation(
             RequestedUnit::Inherit
         };
         let unit_removed = matches!(requested, RequestedUnit::Remove)
-            || (matches!(requested, RequestedUnit::Inherit) && prev.as_ref().is_some_and(|x| x.unit_removed));
+            || (matches!(requested, RequestedUnit::Inherit) && prev.is_some_and(|x| x.unit_removed));
         let effective_unit = match requested {
             RequestedUnit::Remove => None,
             RequestedUnit::Named(u) => Some(u.to_string()),
             RequestedUnit::Inherit => if unit_removed { None } else { before_named_unit },
         };
-        let carried_scale = matches!(requested, RequestedUnit::Inherit)
+        let carried_scale = m.unit.is_none()
             && !unit_removed
             && prev_active.is_some_and(|p| p.quantity_type == Some(ty) && p.unit == effective_unit);
         let row_si_scale = if carried_scale && own_unit_size(own.as_ref(), ty, effective_unit.as_deref()).is_none() {
@@ -308,10 +334,11 @@ pub(super) fn apply_quantity_mutation(
         ty,
         value: js_to_number(value),
         unit: effective_unit,
+        unit_si_scale: row_si_scale,
         explicit_unit: None,
         explicit_unit_si_scale: None,
         explicit_unit_unresolved: false,
     };
-    o.set_quantity(base, e, set, quantity, unit_removed, row_si_scale);
+    o.set_quantity(base, e, set, quantity, unit_removed);
     Ok(())
 }

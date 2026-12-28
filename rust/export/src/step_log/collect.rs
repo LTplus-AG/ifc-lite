@@ -219,7 +219,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         for (name, set, rel) in offers.iter().filter(|(name, ..)| regenerated.contains(name)) {
             reuse.offer(pass, entity, name, *set, *rel, live.get(name).map_or(&[], Vec::as_slice));
         }
-        let descriptions = super::units::collect_pset_descriptions(pass, &offers, &regenerated);
+        let descriptions = super::units::collect_pset_descriptions(pass, entity, &offers, &regenerated);
         if !relevant.is_empty() {
             out.new_psets.push((entity, relevant, reuse, descriptions));
         }

@@ -24,7 +24,7 @@ impl Overlay {
     /// `setQuantity`.
     pub(crate) fn set_quantity(
         &mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str,
-        quantity: Quantity, unit_removed: bool, unit_si_scale: Option<f64>,
+        quantity: Quantity, unit_removed: bool,
     ) {
         // A masked set must be recreated, not edited in place (#14918).
         let in_base = self.base_has_qset(base, e, set);
@@ -39,7 +39,10 @@ impl Overlay {
             }
         }
         let unit = (!unit_removed).then_some(quantity.unit).flatten();
-        let row = QuantMut { op: Op::Set, value: Some(quantity.value), quantity_type: Some(quantity.ty), unit, unit_removed, unit_si_scale };
+        let row = QuantMut {
+            op: Op::Set, value: Some(quantity.value), quantity_type: Some(quantity.ty),
+            unit, unit_removed, unit_si_scale: quantity.unit_si_scale,
+        };
         self.set_quant(e, set, &quantity.name, row);
         self.touch(e, set, true);
     }
@@ -52,7 +55,10 @@ impl Overlay {
             let value = m.get("value").map(js_to_number).unwrap_or(f64::NAN);
             let ty = m.get("quantityType").and_then(json_number).map_or(qty::COUNT, |n| n as u8);
             let unit = m.get("unit").and_then(Value::as_str).map(str::to_string);
-            quantities.push(Quantity { name, ty, value, unit, explicit_unit: None, explicit_unit_si_scale: None, explicit_unit_unresolved: false });
+            quantities.push(Quantity {
+                name, ty, value, unit, unit_si_scale: None, explicit_unit: None,
+                explicit_unit_si_scale: None, explicit_unit_unresolved: false,
+            });
         }
         self.put_new_qset(e, QSet { name: set.to_string(), source: None, quantities: quantities.clone() });
         for q in quantities {
@@ -85,7 +91,7 @@ impl Overlay {
     }
 
     /// Whether the log has given the set `id` a name so far.
-    fn renames(&self, id: u32) -> bool {
+    pub(super) fn renames(&self, id: u32) -> bool {
         let slot = ifc_lite_core::slot::IfcElementQuantity::NAME.index();
         self.attributes.get(&id).is_some_and(|a| a.iter().any(|(name, _)| name == "Name"))
             || self.positional.get(&id).is_some_and(|a| a.iter().any(|(index, _)| *index == slot))

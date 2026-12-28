@@ -16,7 +16,7 @@ use super::named_units::{same_scale, standard_unit, SCALE_TOLERANCE};
 use super::overlay::Overlay;
 use super::pass::Pass;
 use super::source::Source;
-use super::unit_resolve::{clean_enum, find_file_unit, resolve_unit_record, slot_ref_id, FileUnit, FoundUnit};
+use super::unit_resolve::{clean_enum, find_file_unit, resolve_unit_record, slot_ref_id, unit_type_slot, FileUnit, FoundUnit};
 
 pub(super) const UNIT_RECORDS: &[&str] = &[
     "IFCSIUNIT",
@@ -140,7 +140,7 @@ pub(super) fn fits(pass: &Pass<'_, '_>, id: u32, unit_type: Option<Option<&str>>
         return expected.is_none();
     }
     let Some(expected_ut) = expected else { return false };
-    clean_enum(attrs.get(1)).as_deref() == Some(expected_ut)
+    clean_enum(attrs.get(unit_type_slot(&ty))).as_deref() == Some(expected_ut)
 }
 
 fn is_length_unit_named_raw(pass: &Pass<'_, '_>, unit: u32, preferred: &str) -> bool {
@@ -224,7 +224,7 @@ pub(super) fn explicit_property_unit(
         "IFCPROPERTYBOUNDEDVALUE" => slot_ref_id(attrs.get(slot::IfcPropertyBoundedValue::UNIT.index())),
         "IFCPROPERTYSINGLEVALUE" => slot_ref_id(attrs.get(slot::IfcPropertySingleValue::UNIT.index())),
         "IFCPROPERTYLISTVALUE" => slot_ref_id(attrs.get(slot::IfcPropertyListValue::UNIT.index())),
-        "IFCPROPERTYENUMERATEDVALUE" => enumeration_unit_ref(base, o, attrs.get(3), data_type),
+        "IFCPROPERTYENUMERATEDVALUE" => enumeration_unit_ref(base, o, attrs.get(slot::IfcPropertyEnumeratedValue::ENUMERATION_REFERENCE.index()), data_type),
         _ => None,
     };
     let Some(unit_ref) = unit_ref else { return (None, None) };
@@ -251,7 +251,7 @@ fn enumeration_unit_ref(base: &BaseSets<'_, '_>, o: &Overlay, reference: Option<
     }
     let id = slot_ref_id(reference)?;
     if let Some((_, attrs)) = base.live(o, id).filter(|(ty, _)| ty == "IFCPROPERTYENUMERATION") {
-        return slot_ref_id(attrs.get(2));
+        return slot_ref_id(attrs.get(slot::IfcPropertyEnumeration::UNIT.index()));
     }
     matches!(kind, Some(MeasureUnit::Typed { .. } | MeasureUnit::Monetary)).then_some(id)
 }
@@ -259,18 +259,19 @@ fn enumeration_unit_ref(base: &BaseSets<'_, '_>, o: &Overlay, reference: Option<
 fn source_pset_description(pass: &Pass<'_, '_>, set_id: u32) -> Option<String> {
     let line = current_line(pass, set_id).ok()??;
     let (_, slots) = read_slots(&line)?;
-    Some(slots.get(3).cloned().unwrap_or_else(|| "$".to_string()))
+    Some(slots.get(slot::IfcPropertySet::DESCRIPTION.index()).cloned().unwrap_or_else(|| "$".to_string()))
 }
 
 /// Collect `Description` tokens of replaced source `IfcPropertySet`s (#14673 comment 1).
 pub(crate) fn collect_pset_descriptions(
     pass: &Pass<'_, '_>,
+    entity: u32,
     offers: &[(String, u32, Option<u32>)],
     regenerated: &HashSet<String>,
 ) -> HashMap<String, String> {
     let mut seen: HashMap<&str, (u32, Option<String>)> = HashMap::new();
     for (name, set_id, _) in offers {
-        if !regenerated.contains(name) {
+        if !regenerated.contains(name) || super::cow::is_deleted_self_set(pass, entity, name) {
             continue;
         }
         match seen.get_mut(name.as_str()) {
@@ -304,7 +305,7 @@ pub(super) fn source_quantity_units(pass: &Pass<'_, '_>, set_id: u32) -> HashMap
         };
         let Some((ty, mattrs)) = live_record(pass, member_id) else { continue };
         let Some(name) = mattrs.first().and_then(JsVal::as_str) else { continue };
-        let unit = match mattrs.get(2) {
+        let unit = match mattrs.get(slot::IfcPhysicalSimpleQuantity::UNIT.index()) {
             None | Some(JsVal::Null) => None,
             Some(JsVal::Num(n)) if n.is_finite() && *n >= 1.0 && n.fract() == 0.0 && *n <= u32::MAX as f64 => {
                 Some(Some(*n as u32))
@@ -328,7 +329,7 @@ pub(super) fn source_quantity_units(pass: &Pass<'_, '_>, set_id: u32) -> HashMap
 
 pub(super) fn describe_element(pass: &Pass<'_, '_>, entity_id: u32) -> String {
     let name = live_record(pass, entity_id)
-        .and_then(|(_, attrs)| attrs.get(2).and_then(JsVal::as_str).map(str::to_string))
+        .and_then(|(_, attrs)| attrs.get(slot::IfcRoot::NAME.index()).and_then(JsVal::as_str).map(str::to_string))
         .filter(|s| !s.is_empty());
     let ty = pass.type_of(entity_id).map(|u| ifc_lite_core::IfcType::from_str(&u).name().to_string()).unwrap_or_default();
     let label = match name {

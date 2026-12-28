@@ -293,7 +293,9 @@ fn streaming_writer_and_merged_export_match_unit_and_description_behavior() {
     m.id = "m0".to_string();
     let (merged, _) = export_merged_models_with_logs(&[m], &[Some(&log)], &MergedOptions::default()).unwrap();
     assert!(merged.contains("'Pset_WallCommon','Fire protection data',("), "merged dropped pset Description:\n{merged}");
-    assert!(merged.contains("=IFCQUANTITYLENGTH('Length',$,#"), "merged dropped quantity unit:\n{merged}");
+    let unit = length_unit(&merged, "Length", 35);
+    assert_eq!(referenced(&merged, unit), "IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);");
+    assert!(merged.contains("=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('4HR'),$);"), "{merged}");
 }
 
 #[test]
@@ -542,4 +544,80 @@ fn split_same_named_quantity_sets_keep_kind_and_unit_size_checks_on_later_set() 
     )
     .expect_err("split custom FOOT must refuse repeated named size conflict");
     assert!(err_repeated.to_string().contains("would have another size in this file"), "{err_repeated}");
+}
+
+// Follow the actual exported references. Merging can renumber every record.
+fn length_unit<'a>(out: &'a str, name: &str, value: u32) -> &'a str {
+    let prefix = format!("=IFCQUANTITYLENGTH('{name}',$,");
+    let suffix = format!(",{value}.,$);");
+    out.lines()
+        .find_map(|line| line.split_once(&prefix)?.1.strip_suffix(&suffix))
+        .unwrap_or_else(|| panic!("missing {name} = {value}:\n{out}"))
+}
+
+fn referenced<'a>(out: &'a str, reference: &str) -> &'a str {
+    assert!(reference.starts_with('#'), "expected a reference, got {reference}");
+    out.lines()
+        .find_map(|line| line.strip_prefix(reference)?.strip_prefix('='))
+        .unwrap_or_else(|| panic!("missing record {reference}:\n{out}"))
+}
+
+#[test]
+fn recorded_foot_scale_survives_projection_and_value_edits() {
+    // The second factor passes the rounded standard-name lookup but fails the
+    // tighter recorded-scale comparison. The source Length has no own unit.
+    for factor in ["0.5", "0.30480001"] {
+        let source = SOURCE
+            .replace("0.2286", factor)
+            .replace("'SPAN'", "'FOOT'")
+            .replace("'Length',$,#10,30.", "'Length',$,$,30.");
+        let log = r#"{"mutations":[
+            {"type":"UPDATE_QUANTITY","entityId":20,"psetName":"Qto_Own","propName":"Length","newValue":12,"quantityType":0,"unit":"ft","unitSiScale":0.3048},
+            {"type":"CREATE_QUANTITY","entityId":20,"psetName":"Qto_Own","propName":"Width","newValue":8,"quantityType":0,"unit":"ft","unitSiScale":0.3048},
+            {"type":"CREATE_QUANTITY","entityId":20,"psetName":"New","propName":"Span","newValue":3,"quantityType":0,"unit":"ft","unitSiScale":0.3048},
+            {"type":"UPDATE_QUANTITY","entityId":20,"psetName":"New","propName":"Span","newValue":4}
+        ]}"#;
+        let (out, warnings) = export_from(&source, log).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        for (name, value) in [("Length", 12), ("Width", 8), ("Span", 4)] {
+            let foot = referenced(&out, length_unit(&out, name, value));
+            let (_, measure) = foot.split_once(",.LENGTHUNIT.,'FOOT',").expect("foot conversion");
+            let record = referenced(&out, measure.strip_suffix(");").unwrap());
+            let metre = record
+                .strip_prefix("IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),")
+                .and_then(|s| s.strip_suffix(");"))
+                .unwrap_or_else(|| panic!("{name} used {record}"));
+            assert_eq!(referenced(&out, metre), "IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);");
+        }
+    }
+}
+
+#[test]
+fn recreated_property_set_does_not_copy_deleted_description() {
+    let (out, _) = export(
+        r#"{"mutations":[
+            {"type":"DELETE_PROPERTY_SET","entityId":20,"psetName":"Pset_WallCommon"},
+            {"type":"CREATE_PROPERTY_SET","entityId":20,"psetName":"Pset_WallCommon","newValue":[{"name":"NewRating","type":5,"value":"3HR"}]}
+        ]}"#,
+    );
+    let member = out.lines()
+        .find_map(|line| line.strip_suffix("=IFCPROPERTYSINGLEVALUE('NewRating',$,IFCLABEL('3HR'),$);"))
+        .expect("new member");
+    assert!(out.contains(&format!(",'Pset_WallCommon',$,({member}));")), "{out}");
+}
+
+#[test]
+fn removed_unit_survives_set_rename_until_explicitly_replaced() {
+    for (unit, expected) in [("", "$"), (r#","unit":"m""#, "#6")] {
+        let (out, warnings) = export(&format!(
+            r#"{{"mutations":[
+                {{"type":"UPDATE_QUANTITY","entityId":20,"psetName":"Qto_Own","propName":"Length","newValue":31,"quantityType":0,"unitRemoved":true}},
+                {{"type":"UPDATE_ATTRIBUTE","entityId":33,"attributeName":"Name","newValue":"R"}},
+                {{"type":"UPDATE_QUANTITY","entityId":20,"psetName":"R","propName":"Length","newValue":32,"quantityType":0{unit}}}
+            ]}}"#
+        ));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(out.contains(",'R','Measured','Standard',("), "{out}");
+        assert_eq!(length_unit(&out, "Length", 32), expected, "{out}");
+    }
 }

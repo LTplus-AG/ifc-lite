@@ -179,7 +179,9 @@ impl UnitWriter {
         if unit_id.is_none() {
             if let Some(name) = q.unit.as_deref().or(q.explicit_unit.as_deref()) {
                 let (measure, count_only) = quantity_unit_need(entity);
-                let si_scale = (q.explicit_unit.as_deref() == Some(name)).then_some(q.explicit_unit_si_scale).flatten();
+                let si_scale = q.unit_si_scale.or_else(|| {
+                    (q.explicit_unit.as_deref() == Some(name)).then_some(q.explicit_unit_si_scale).flatten()
+                });
                 let use_info = UnitUse {
                     measure,
                     si_scale,

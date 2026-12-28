@@ -79,6 +79,8 @@ pub(crate) struct Quantity {
     pub(crate) ty: u8,
     pub(crate) value: f64,
     pub(crate) unit: Option<String>,
+    /// Scale recorded for the overlay unit, independent of the file's explicit unit.
+    pub(crate) unit_si_scale: Option<f64>,
     pub(crate) explicit_unit: Option<String>,
     pub(crate) explicit_unit_si_scale: Option<f64>,
     pub(crate) explicit_unit_unresolved: bool,
@@ -300,12 +302,13 @@ impl<'s, 'a> BaseSets<'s, 'a> {
                 }
                 let value = raw.and_then(JsVal::as_num).unwrap_or(0.0);
                 let (explicit_unit, explicit_unit_si_scale, explicit_unit_unresolved) =
-                    super::units::quantity_explicit_unit(self.src, qattrs.get(2));
+                    super::units::quantity_explicit_unit(self.src, qattrs.get(slot::IfcPhysicalSimpleQuantity::UNIT.index()));
                 quantities.push(Quantity {
                     name: qname.to_string(),
                     ty: quantity_type_of(&qty_type),
                     value,
                     unit: None,
+                    unit_si_scale: None,
                     explicit_unit,
                     explicit_unit_si_scale,
                     explicit_unit_unresolved,

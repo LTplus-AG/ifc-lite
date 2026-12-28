@@ -2,10 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fromPositions } from '../math/aabb.js';
 import type { ClashElement, ClashRule, Vec3 } from '../types.js';
 import { testPair } from './narrow.js';
+import { findBuriedShellBounds } from './shells.js';
 import { TriMesh } from './tri-mesh.js';
 
 const BOX_INDICES = new Uint32Array([
@@ -145,5 +146,41 @@ describe('per-shell buried solid detection (#15596)', () => {
     const res = testPair(multiA, new TriMesh(multiA.positions, multiA.indices), hostB, new TriMesh(hostB.positions, hostB.indices), HARD_RULE, 0.001);
     expect(res?.status).toBe('hard');
     expect(res?.bounds).toEqual({ min: [0.75, 0.75, 0.75], max: [3.25, 3.25, 3.25] });
+  });
+
+  it('splits a one-shell mesh once and answers later checks without reading it', () => {
+    const host = multiBoxElement('B', [[[2, 2, 2], [2, 2, 2]]]);
+    const hostMesh = new TriMesh(host.positions, host.indices);
+    // Partly in the host box, so the first check has to split the mesh.
+    const box = multiBoxElement('S', [[[4, 2, 2], [0.5, 0.5, 0.5]]]);
+    const boxMesh = new TriMesh(box.positions, box.indices);
+    const triangleReads = vi.spyOn(boxMesh, 'triIndices');
+    const vertexReads = vi.spyOn(boxMesh, 'vertex');
+    const check = () => findBuriedShellBounds(boxMesh, hostMesh, host.bounds, box.bounds, host.bounds);
+
+    expect(check()).toBeNull();
+    expect(triangleReads).toHaveBeenCalledTimes(boxMesh.count);
+
+    triangleReads.mockClear();
+    vertexReads.mockClear();
+    expect(check()).toBeNull();
+    expect(triangleReads).not.toHaveBeenCalled();
+    expect(vertexReads).not.toHaveBeenCalled();
+  });
+
+  it('gives the same buried bounds on a repeat check, even after the caller changed the first result', () => {
+    const host = multiBoxElement('B', [[[2, 2, 2], [2, 2, 2]]]);
+    const hostMesh = new TriMesh(host.positions, host.indices);
+    const multi = multiBoxElement('A', [
+      [[1.5, 1.5, 1.5], [0.5, 0.5, 0.5]],
+      [[6.5, 1.5, 1.5], [0.5, 0.5, 0.5]],
+    ]);
+    const multiMesh = new TriMesh(multi.positions, multi.indices);
+    const check = () => findBuriedShellBounds(multiMesh, hostMesh, host.bounds, multi.bounds, host.bounds);
+
+    const first = check();
+    expect(first).toEqual({ min: [1, 1, 1], max: [2, 2, 2] });
+    if (first !== null) first.min[0] = -99;
+    expect(check()).toEqual({ min: [1, 1, 1], max: [2, 2, 2] });
   });
 });

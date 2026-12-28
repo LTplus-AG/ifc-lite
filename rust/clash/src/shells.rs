@@ -6,6 +6,7 @@
 //! Faithful port of `packages/clash/src/engine-ts/shells.ts`: union-find order,
 //! exact coordinate welding, probe order, and AABB bounds match bit-for-bit.
 
+use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
@@ -54,6 +55,21 @@ struct ShellComponent {
     bounds: Aabb,
     sum: Vec3,
     vertices: Vec<u32>,
+}
+
+/// The shells of one [`TriMesh`], split on first use and kept with the mesh, so
+/// a mesh that meets many hosts is welded once. Mirrors the TS `shellCache`.
+#[derive(Default)]
+pub(crate) struct ShellCache(OnceCell<Vec<ShellComponent>>);
+
+impl ShellCache {
+    /// Heap bytes held by the split; `0` until it has run.
+    pub(crate) fn mem_bytes(&self) -> usize {
+        let Some(shells) = self.0.get() else { return 0; };
+        let vertices: usize = shells.iter().map(|s| s.vertices.capacity()).sum();
+        shells.capacity() * std::mem::size_of::<ShellComponent>()
+            + vertices * std::mem::size_of::<u32>()
+    }
 }
 
 fn extract_shells(mesh: &TriMesh) -> Vec<ShellComponent> {
@@ -120,7 +136,24 @@ fn extract_shells(mesh: &TriMesh) -> Vec<ShellComponent> {
         }
         shell.vertices.push(i as u32);
     }
+    for shell in &mut shells {
+        shell.vertices.shrink_to_fit();
+    }
     shells
+}
+
+/// The shells of `mesh`, or none when no vertex lies in `outer_bounds`: then no
+/// shell fits inside either, and the split is not worth running. Once the split
+/// exists, the per-shell AABB test alone decides and no vertex is read.
+fn shells_near<'m>(mesh: &'m TriMesh, outer_bounds: &Aabb) -> &'m [ShellComponent] {
+    if let Some(shells) = mesh.shells.0.get() {
+        return shells;
+    }
+    let n_verts = mesh.vertex_count();
+    if !(0..n_verts).any(|i| point_in_aabb(outer_bounds, mesh.vertex(i as u32))) {
+        return &[];
+    }
+    mesh.shells.0.get_or_init(|| extract_shells(mesh))
 }
 
 fn shell_is_buried(
@@ -177,15 +210,8 @@ pub(crate) fn find_buried_shell_bounds(
     if inner.count == 0 || outer.count == 0 {
         return None;
     }
-    let n_verts = inner.vertex_count();
-    let any_inside = (0..n_verts).any(|i| point_in_aabb(outer_bounds, inner.vertex(i as u32)));
-    if !any_inside {
-        return None;
-    }
-
-    let shells = extract_shells(inner);
     let mut buried: Option<Aabb> = None;
-    for shell in &shells {
+    for shell in shells_near(inner, outer_bounds) {
         if !aabb_contains(outer_bounds, &shell.bounds) {
             continue;
         }
@@ -210,3 +236,7 @@ pub(crate) fn find_buried_shell_bounds(
     }
     buried
 }
+
+#[cfg(test)]
+#[path = "shells_tests.rs"]
+mod tests;

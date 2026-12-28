@@ -19,6 +19,12 @@ interface ShellComponent {
   vertices: number[];
 }
 
+/**
+ * The shells of each mesh, split on first use and kept as long as the mesh, so
+ * a mesh that meets many hosts is welded once. Mirrors the Rust `ShellCache`.
+ */
+const shellCache = new WeakMap<TriMesh, ShellComponent[]>();
+
 function pointInAabb(b: AABB, p: Vec3): boolean {
   return (
     p[0] >= b.min[0] && p[0] <= b.max[0] &&
@@ -137,6 +143,25 @@ function shellIsBuried(
 }
 
 /**
+ * The shells of `mesh`, or none when no vertex lies in `outerBounds`: then no
+ * shell fits inside either, and the split is not worth running. Once the split
+ * exists, the per-shell AABB test alone decides and no vertex is read.
+ */
+function shellsNear(mesh: TriMesh, outerBounds: AABB): readonly ShellComponent[] {
+  const cached = shellCache.get(mesh);
+  if (cached !== undefined) return cached;
+  const nVerts = mesh.vertexCount();
+  for (let i = 0; i < nVerts; i += 1) {
+    if (pointInAabb(outerBounds, mesh.vertex(i))) {
+      const shells = extractShells(mesh);
+      shellCache.set(mesh, shells);
+      return shells;
+    }
+  }
+  return [];
+}
+
+/**
  * Find the combined AABB of any disconnected shell of `inner` whose own AABB
  * lies inside `outerBounds` and whose solid is buried inside `outer` (#15596).
  */
@@ -148,23 +173,13 @@ export function findBuriedShellBounds(
   b: AABB,
 ): AABB | null {
   if (inner.count === 0 || outer.count === 0) return null;
-  const nVerts = inner.vertexCount();
-  let anyInside = false;
-  for (let i = 0; i < nVerts; i += 1) {
-    if (pointInAabb(outerBounds, inner.vertex(i))) {
-      anyInside = true;
-      break;
-    }
-  }
-  if (!anyInside) return null;
-
-  const shells = extractShells(inner);
   let buried: AABB | null = null;
-  for (const shell of shells) {
+  for (const shell of shellsNear(inner, outerBounds)) {
     if (!aabbContains(outerBounds, shell.bounds)) continue;
     if (!shellIsBuried(shell, inner, outer, a, b)) continue;
     if (buried === null) {
-      buried = shell.bounds;
+      // A copy: the caller keeps this box, and the cached shell must not change.
+      buried = { min: [...shell.bounds.min], max: [...shell.bounds.max] };
     } else {
       buried = {
         min: [

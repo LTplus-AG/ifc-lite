@@ -29,6 +29,7 @@ import {
   globalIdToExpressId as globalIdToExpressIdLookup,
 } from './bcfIdLookup';
 import { headerFilesForNativeViewpoints } from './bcf/header-for-viewpoints';
+import { bcfComponentBounds } from './bcf/component-bounds';
 import { bcfWorldOffset, renderFrameBounds, topicToRenderFrame } from './bcf/viewpoint-world-frame';
 import { SectionRestoreSession } from './bcf/section-restore';
 import { applyCameraState } from './bcf/apply-camera-state';
@@ -104,6 +105,8 @@ export function useBCF(options: UseBCFOptions = {}): UseBCFResult {
   const models = useViewerStore((s) => s.models);
   // Legacy single-model data store (used when models Map is empty)
   const ifcDataStore = useViewerStore((s) => s.ifcDataStore);
+  const mutationViews = useViewerStore((s) => s.mutationViews);
+  const mutationVersion = useViewerStore((s) => s.mutationVersion);
 
   /**
    * Get the canvas element (local ref or global)
@@ -161,9 +164,11 @@ export function useBCF(options: UseBCFOptions = {}): UseBCFResult {
    * Returns { expressId, modelId } or null if not found
    */
   const globalIdToExpressId = useCallback(
-    (globalIdString: string): { expressId: number; modelId: string } | null =>
-      globalIdToExpressIdLookup(globalIdString, models, ifcDataStore),
-    [models, ifcDataStore]
+    (globalIdString: string): { expressId: number; modelId: string } | null => {
+      void mutationVersion;
+      return globalIdToExpressIdLookup(globalIdString, models, ifcDataStore, mutationViews);
+    },
+    [models, ifcDataStore, mutationViews, mutationVersion]
   );
 
   /**
@@ -217,11 +222,7 @@ export function useBCF(options: UseBCFOptions = {}): UseBCFResult {
       const renderer = getRenderer();
       if (!renderer || topic.viewpoints.length === 0) return;
 
-      const boundsLookup = (ifcGuid: string): OverlayBBox | null => {
-        const result = globalIdToExpressId(ifcGuid);
-        if (!result) return null;
-        return renderer.getScene().getEntityBoundingBox(result.expressId);
-      };
+      const boundsLookup = (ifcGuid: string): OverlayBBox | null => bcfComponentBounds(renderer, globalIdToExpressId(ifcGuid));
 
       const markers = computeMarkerPositions([topicToRenderFrame(topic, getWorldOffset(), getBounds())], boundsLookup, {
         targetDistance: renderer.getCamera().getDistance(),

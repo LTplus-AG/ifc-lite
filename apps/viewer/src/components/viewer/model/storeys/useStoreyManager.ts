@@ -171,6 +171,7 @@ export function useStoreyRename(modelId: string | null) {
   const rename = useCallback((storeyId: number, name: string): boolean => {
     if (!modelId) return false;
     if (!name.trim()) { setError({ modelId, storeyId, ...refusal('storeyManager.invalid.name') }); return false; }
+    if (name.trim() === '$') { setError({ modelId, storeyId, ...refusal('properties.panel.attributeEditor.reservedDollar') }); return false; }
     const outcome = commitStoreyOp(useViewerStore, modelId, { kind: 'rename', storeyId, Name: name });
     setError(outcome.ok ? null : { modelId, storeyId, ...notApplied(outcome) });
     return outcome.ok;

@@ -42,7 +42,14 @@ import {
 } from './placement-core.js';
 import { clipPolygonByLine, type Point2D, type PolygonClipResult } from './polygon-clip.js';
 import { polygonArea } from '../polygon-2d.js';
-import { resolveSolidPositionXform, slabExtrusionFrame, type Xform2D } from './slab-edit-frame.js';
+import {
+  resolveProfilePosition2D,
+  resolveSolidPositionXform,
+  slabExtrusionFrame,
+  type ProfilePosition2D,
+  type Xform2D,
+} from './slab-edit-frame.js';
+import { readSingleBodyItemId } from './single-body-item.js';
 
 /**
  * Slab-like element types this module handles. Matches the STEP
@@ -108,24 +115,27 @@ export interface SlabEditChain {
  */
 function rectangleFootprint(
   placementOrigin: [number, number, number],
-  profileOrigin2D: [number, number],
+  profilePos: ProfilePosition2D,
   xdim: number,
   ydim: number,
   solidXform: Xform2D,
 ): Point2D[] {
-  // Rectangle corners in the profile coordinate system (centred on the
-  // profile origin), mapped through the solid Position into plan space,
-  // then offset by the slab's placement origin.
+  // Rectangle corners in profile-local coordinates, rotated and translated by
+  // IfcAxis2Placement2D (Location + RefDirection), mapped through the solid
+  // Position into plan space, then offset by the slab's placement origin.
   const [px, py] = placementOrigin;
-  const [cx, cy] = profileOrigin2D;
-  const corners: Point2D[] = [
-    [cx - xdim / 2, cy - ydim / 2],
-    [cx + xdim / 2, cy - ydim / 2],
-    [cx + xdim / 2, cy + ydim / 2],
-    [cx - xdim / 2, cy + ydim / 2],
+  const [ox, oy] = profilePos.origin;
+  const [ux, uy] = profilePos.axisX;
+  const hx = xdim / 2;
+  const hy = ydim / 2;
+  const localCorners: Point2D[] = [
+    [-hx, -hy],
+    [hx, -hy],
+    [hx, hy],
+    [-hx, hy],
   ];
-  return corners.map((c) => {
-    const [wx, wy] = solidXform(c);
+  return localCorners.map(([lx, ly]) => {
+    const [wx, wy] = solidXform([ox + lx * ux - ly * uy, oy + lx * uy + ly * ux]);
     return [px + wx, py + wy] as Point2D;
   });
 }
@@ -141,7 +151,6 @@ function polylineFootprint(
   editor: StoreEditor,
   polylineId: number,
   placementOrigin: [number, number, number],
-  profileOrigin2D: [number, number],
   solidXform: Xform2D,
 ): Point2D[] | null {
   const attrs = readAttributes(dataStore, view, editor, polylineId);
@@ -150,7 +159,6 @@ function polylineFootprint(
   const refList = attrs[0];
   if (!Array.isArray(refList) || refList.length < 3) return null;
   const [px, py] = placementOrigin;
-  const [cx, cy] = profileOrigin2D;
   const out: Point2D[] = [];
   for (const ref of refList) {
     const ptId = asExpressIdRef(ref);
@@ -164,7 +172,7 @@ function polylineFootprint(
     if (!coords) return null;
     // Point in profile CS → solid plan (Position translation + rotation)
     // → slab placement origin.
-    const [wx, wy] = solidXform([cx + coords[0], cy + coords[1]]);
+    const [wx, wy] = solidXform([coords[0], coords[1]]);
     out.push([px + wx, py + wy]);
   }
   // IfcPolyline for a closed profile may or may not repeat the
@@ -250,18 +258,9 @@ export function resolveSlabEditChain(
   if (!elementAttrs) return null;
   const productShapeId = asExpressIdRef(elementAttrs[6]);
   if (productShapeId === null) return null;
-  const productShapeAttrs = readAttributes(dataStore, view, editor, productShapeId);
-  if (!productShapeAttrs) return null;
-  const reps = productShapeAttrs[2];
-  if (!Array.isArray(reps) || reps.length === 0) return null;
-  const shapeRepId = asExpressIdRef(reps[0]);
-  if (shapeRepId === null) return null;
-  const shapeRepAttrs = readAttributes(dataStore, view, editor, shapeRepId);
-  if (!shapeRepAttrs) return null;
-  const items = shapeRepAttrs[3];
-  if (!Array.isArray(items) || items.length === 0) return null;
-  const solidId = bodyItemId ?? asExpressIdRef(items[0]);
-  if (solidId === null) return null;
+  const singleItemId = readSingleBodyItemId(dataStore, view, editor, productShapeId);
+  if (singleItemId === null) return null;
+  const solidId = bodyItemId ?? singleItemId;
   if (editor.getEntityType(solidId)?.toUpperCase() !== 'IFCEXTRUDEDAREASOLID') return null;
   const solidAttrs = readAttributes(dataStore, view, editor, solidId);
   if (!solidAttrs) return null;
@@ -293,26 +292,9 @@ export function resolveSlabEditChain(
   if (!profileAttrs) return null;
   const profileType = editor.getEntityType(profileId);
 
-  // Profile-local origin (IfcAxis2Placement2D.Location) — both
-  // profile kinds share this. May be null for the slot, in which
-  // case the spec defaults to origin = (0, 0).
-  const profilePosId = asExpressIdRef(profileAttrs[2]);
-  let profileOrigin2D: [number, number] = [0, 0];
-  if (profilePosId !== null) {
-    const profilePosAttrs = readAttributes(dataStore, view, editor, profilePosId);
-    if (profilePosAttrs) {
-      const profileOriginPtId = asExpressIdRef(profilePosAttrs[0]);
-      if (profileOriginPtId !== null) {
-        const profileOriginAttrs = readAttributes(dataStore, view, editor, profileOriginPtId);
-        if (profileOriginAttrs) {
-          const c = asCoordinateTriple(profileOriginAttrs[0]);
-          if (c) profileOrigin2D = [c[0], c[1]];
-        }
-      }
-    }
-  }
-
   if (profileType && profileType.toUpperCase() === 'IFCRECTANGLEPROFILEDEF') {
+    const profilePos = resolveProfilePosition2D(dataStore, view, editor, profileAttrs[2]);
+    if (!profilePos) return null;
     const xdim = profileAttrs[3];
     const ydim = profileAttrs[4];
     if (typeof xdim !== 'number' || typeof ydim !== 'number'
@@ -322,7 +304,7 @@ export function resolveSlabEditChain(
       placementOrigin,
       baseElevation,
       extrusionUp,
-      footprint: rectangleFootprint(placementOrigin, profileOrigin2D, xdim, ydim, solidXform),
+      footprint: rectangleFootprint(placementOrigin, profilePos, xdim, ydim, solidXform),
       extrudedSolidId: solidId,
       thickness: thicknessRaw,
       profileKind: 'rectangle',
@@ -332,7 +314,7 @@ export function resolveSlabEditChain(
     // OuterCurve at attr 2.
     const polylineId = asExpressIdRef(profileAttrs[2]);
     if (polylineId === null) return null;
-    const fp = polylineFootprint(dataStore, view, editor, polylineId, placementOrigin, profileOrigin2D, solidXform);
+    const fp = polylineFootprint(dataStore, view, editor, polylineId, placementOrigin, solidXform);
     if (!fp) return null;
     return scaleSlabChain({
       elementType,

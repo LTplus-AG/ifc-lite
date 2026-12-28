@@ -6,7 +6,8 @@
  * A body's outline in plan, one ring per extruded solid (#15251). A profile's
  * bounds can do with its points in any order; an outline needs the order in which
  * the curve runs through them, and must know of every hole. Where that is not
- * certain there is no outline, and only the bounds are known.
+ * certain there is no outline, and only the bounds are known. The outlines of a
+ * mesh are read in mesh-outline.ts.
  */
 
 import { num, refId, type GeometryEntityReader, type Vec3 } from './host-geometry-frame.js';
@@ -14,7 +15,14 @@ import { num, refId, type GeometryEntityReader, type Vec3 } from './host-geometr
 export type Point2 = [number, number];
 
 /** The outlines met while reading a body; not `complete` once a part of it has none. */
-export interface PlanOutlines { rings: Point2[][]; complete: boolean }
+export interface PlanOutlines {
+  rings: Point2[][];
+  complete: boolean;
+  /** How much of its meshes was read, each counted as often as the body has it. */
+  meshPoints: number;
+  meshFaces: number;
+  levelSides: number;
+}
 
 /** The most an arc turns between two points of its outline, and leaves their chord, as a part of its size. */
 const ARC_STEP = Math.PI / 36, ARC_SAG = 1e-4;
@@ -88,7 +96,7 @@ function alongSegments(points: readonly Point2[], segments: readonly unknown[], 
 export function profileRing(reader: GeometryEntityReader, profileId: number, points: Point2[]): Point2[] | null {
   const profile = reader.entity(profileId);
   const type = profile?.type.toUpperCase();
-  if (!profile || type === 'IFCRECTANGLEHOLLOWPROFILEDEF') return null;
+  if (!profile || type === 'IFCRECTANGLEHOLLOWPROFILEDEF' || type === 'IFCCIRCLEPROFILEDEF' || type === 'IFCCIRCLEHOLLOWPROFILEDEF') return null;
   if (type === 'IFCARBITRARYPROFILEDEFWITHVOIDS' && !(Array.isArray(profile.attributes[3]) && profile.attributes[3].length === 0)) return null;
   if (type !== 'IFCARBITRARYCLOSEDPROFILEDEF' && type !== 'IFCARBITRARYPROFILEDEFWITHVOIDS') return points;
   const curveId = refId(profile.attributes[2]), curve = curveId === null ? null : reader.entity(curveId);

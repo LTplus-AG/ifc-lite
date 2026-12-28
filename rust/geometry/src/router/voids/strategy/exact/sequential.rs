@@ -10,6 +10,7 @@ use crate::router::voids::admission::{
     aabb_engulfs, admit_cutter, cut_retains_triangles, min_opening_volume, CutterRejection, ENGULF_TOLERANCE_F32,
 };
 use crate::router::voids::covered_host::opening_covers_host;
+use crate::router::voids::geom::opening_engulfs_host_solid;
 use crate::router::voids::sweep::mesh_to_keep;
 use crate::router::voids::CutterKind;
 use crate::{GeometryRouter, Mesh};
@@ -106,7 +107,13 @@ impl ExactState {
                 // intersection, or bailed on a grazing/coplanar cutter.
                 let csg_unchanged = kept.is_none();
                 if let Some(csg_result) = kept {
-                    if cut_retains_triangles(self.triangles_before(result), &csg_result) {
+                    let retains = |before| cut_retains_triangles(before, &csg_result);
+                    // With every corner of the host inside the opening, only what
+                    // its notch leaves remains (#15296): few triangles are right
+                    // then, however many the host had.
+                    if retains(self.triangles_before(result))
+                        || (host_aabb_engulfed && retains(0) && opening_engulfs_host_solid(result, opening_mesh))
+                    {
                         *result = csg_result;
                         self.host_mutated = true;
                         csg_succeeded = true;

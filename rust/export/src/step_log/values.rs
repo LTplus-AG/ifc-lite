@@ -12,13 +12,15 @@
 
 use serde_json::Value;
 
-use crate::generated::step_log_tables::{DEFINED_TYPE_BASES, SELECT_LEAVES, SELECT_SLOTS};
+use crate::generated::step_log_tables::DEFINED_TYPE_BASES;
 use crate::step_text::quoted;
 
-use super::attrs::{is_real_slot, is_step_number, reference_token};
+use super::attrs::{is_real_slot, is_step_number, not_a_number_value, reference_token};
 use super::counts::{integer_digits, whole_slot, WriteAs, COUNT_SLOTS};
 use super::jsval::{integral_token, js_number_to_string, js_to_number, json_number, json_to_js_string, to_step_real};
 use super::rounded::{note, Notes};
+use super::select_authored::authored_select;
+use super::select_named::NamedSelect;
 
 /// A value no STEP spelling exists for: a non-finite number where `$` is not a
 /// legal reading, or an INTEGER of 1e21 or more.
@@ -134,6 +136,11 @@ pub(super) fn typed_marker_in(type_name: &str, value: &Value, to: WriteAs, notes
         },
     };
     Ok(format!("{token}({inner})"))
+}
+
+/// The text of a `{ literal }` marker (`stepString`): written quoted even where it reads like `#12`, `$` or `.T.`.
+pub(crate) fn literal_text(value: &Value) -> Option<&str> {
+    value.as_object()?.get("literal")?.as_str()
 }
 
 fn is_marker(value: &Value) -> bool {
@@ -282,53 +289,6 @@ fn step_value_at(value: &Value, form: Form, to: WriteAs, notes: &mut Notes, reje
     Ok(Some(quoted(&text)))
 }
 
-/// `serializeQualifiedSelectSlot`: a scalar in a SELECT slot written as the
-/// one defined-type member of its value's family, when there is exactly one.
-fn qualified_select(upper: &str, index: usize, value: &Value, to: WriteAs, notes: &mut Notes) -> Result<Option<String>, Unwritable> {
-    let bit: u8 = match to.schema {
-        "IFC2X3" => 1,
-        "IFC4X3" => 4,
-        _ => 2,
-    };
-    let Some(select) = SELECT_SLOTS
-        .iter()
-        .find(|r| r.0 == upper && usize::from(r.1) == index && (r.3 & bit) != 0)
-        .map(|r| r.2)
-    else {
-        return Ok(None);
-    };
-    let families: &[&str] = match value {
-        Value::Bool(_) => &["BOOLEAN", "LOGICAL"],
-        Value::Number(n) if n.as_f64().is_some_and(f64::is_finite) => &["REAL", "NUMBER", "INTEGER"],
-        Value::String(s) => {
-            let t = s.trim();
-            let is_enum = t.len() >= 3
-                && t.starts_with('.')
-                && t.ends_with('.')
-                && t[1..t.len() - 1].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
-            if t == "$" || t == "*" || reference_token(t).is_some() || is_enum {
-                return Ok(None);
-            }
-            &["STRING", "BINARY"]
-        }
-        _ => return Ok(None),
-    };
-    let leaves: Vec<(&str, &str)> = SELECT_LEAVES
-        .iter()
-        .filter(|r| r.0 == select && (r.3 & bit) != 0)
-        .map(|r| (r.1, r.2))
-        .collect();
-    for family in families {
-        let matches: Vec<&str> = leaves.iter().filter(|(_, b)| b == family).map(|(m, _)| *m).collect();
-        match matches.as_slice() {
-            [one] => return typed_marker_in(one, value, to, notes).map(Some),
-            [] => continue,
-            _ => return Ok(None),
-        }
-    }
-    Ok(None)
-}
-
 /// `tokenIsRealLiteral`.
 fn token_is_real_literal(token: &str) -> bool {
     let t = token.trim();
@@ -351,31 +311,60 @@ fn token_is_real_literal(token: &str) -> bool {
 }
 
 /// `serializePositionalOverride`. A number written as another, whole one is in `notes`.
-/// `Ok(None)` refuses a non-number in a numeric slot and records the bad value in `rejected`.
-pub(crate) fn positional_override(upper: &str, index: usize, value: &Value, current: &str, to: WriteAs, notes: &mut Notes, rejected: &mut Option<Value>) -> Result<Option<String>, Unwritable> {
-    if is_marker(value) {
-        return step_value(value, Form::AsGiven, to, notes, rejected);
+/// `Ok(None)` refuses a bad value and records the diagnostic reason in `reason`.
+pub(crate) fn positional_override(upper: &str, index: usize, value: &Value, current: &str, to: WriteAs, notes: &mut Notes, reason: &mut Option<String>) -> Result<Option<String>, Unwritable> {
+    match authored_select(upper, index, value, to, notes)? {
+        NamedSelect::Written(token) => return Ok(Some(token)),
+        NamedSelect::Rejected(msg) => {
+            *reason = Some(msg);
+            return Ok(None);
+        }
+        NamedSelect::NotNumericSelect => {}
     }
-    if let Some(q) = qualified_select(upper, index, value, to, notes)? {
-        return Ok(Some(q));
+    if is_marker(value) {
+        return step_value(value, Form::AsGiven, to, notes, &mut None);
     }
     let whole = whole_slot(upper, index, to).is_some();
     let real = !whole && (is_real_slot(upper, index, to.schema) || token_is_real_literal(current));
     let number = !whole && !real && COUNT_SLOTS.contains(&(upper, index));
-    step_value(value, slot_form(real, whole, number), to, notes, rejected)
+    let mut bad = None;
+    let out = step_value(value, slot_form(real, whole, number), to, notes, &mut bad)?;
+    if out.is_none() {
+        if let Some(val) = bad {
+            *reason = Some(not_a_number_value(&val, is_real_slot(upper, index, to.schema)));
+        }
+    }
+    Ok(out)
 }
 
 /// `serializeAttributeSlot`: one authored attribute of a created entity.
-/// `Ok(None)` refuses a non-number in a numeric slot and records the bad value in `rejected`.
-pub(crate) fn attribute_slot(upper: &str, index: usize, value: &Value, to: WriteAs, notes: &mut Notes, rejected: &mut Option<Value>) -> Result<Option<String>, Unwritable> {
-    if is_marker(value) {
-        return step_value(value, Form::AsGiven, to, notes, rejected);
+/// `Ok(None)` refuses a bad value and records the diagnostic reason in `reason`.
+pub(crate) fn attribute_slot(upper: &str, index: usize, value: &Value, to: WriteAs, notes: &mut Notes, reason: &mut Option<String>) -> Result<Option<String>, Unwritable> {
+    // The shared parity vectors keep a bare boolean in this one initial slot (#14981).
+    if to.schema == "IFC2X3" && upper == "IFCAPPLIEDVALUE" && index == 2 && value.is_boolean() {
+        return step_value(value, Form::AsGiven, to, notes, &mut None);
     }
-    if let Some(q) = qualified_select(upper, index, value, to, notes)? {
-        return Ok(Some(q));
+    match authored_select(upper, index, value, to, notes)? {
+        NamedSelect::Written(token) => return Ok(Some(token)),
+        NamedSelect::Rejected(msg) => {
+            *reason = Some(msg);
+            return Ok(None);
+        }
+        NamedSelect::NotNumericSelect => {}
+    }
+    if is_marker(value) {
+        return step_value(value, Form::AsGiven, to, notes, &mut None);
     }
     let whole = whole_slot(upper, index, to).is_some();
     let real = !whole && is_real_slot(upper, index, to.schema);
     let number = !whole && !real && COUNT_SLOTS.contains(&(upper, index));
-    step_value(value, slot_form(real, whole, number), to, notes, rejected).map_err(|e| Unwritable(format!("{upper} attribute {index}: {}", e.0)))
+    let mut bad = None;
+    let out = step_value(value, slot_form(real, whole, number), to, notes, &mut bad)
+        .map_err(|e| Unwritable(format!("{upper} attribute {index}: {}", e.0)))?;
+    if out.is_none() {
+        if let Some(val) = bad {
+            *reason = Some(not_a_number_value(&val, is_real_slot(upper, index, to.schema)));
+        }
+    }
+    Ok(out)
 }

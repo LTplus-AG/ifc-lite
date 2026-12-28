@@ -48,6 +48,7 @@ interface BCFPanelProps {
 export function BCFPanel({ onClose }: BCFPanelProps) {
   const assistant = useAssistantAction();
   const { t } = useTranslation();
+  const source = useViewerStore(s => s.bcfServerSource);
   const bcfOverlayVisible = useViewerStore((s) => s.bcfOverlayVisible);
   const toggleBcfOverlay = useViewerStore((s) => s.toggleBcfOverlay);
   const bcfServer = useBcfServerActions();
@@ -171,6 +172,7 @@ export function BCFPanel({ onClose }: BCFPanelProps) {
           // Scroll the form — the full field set + snapshot can exceed the panel.
           <div className="h-full overflow-auto">
             <BCFCreateTopicForm
+              extensions={source ? bcfProject?.extensions ?? {} : undefined}
               onSubmit={handleCreateTopic}
               onCancel={() => setShowCreateForm(false)}
               author={bcfAuthor}
@@ -185,6 +187,7 @@ export function BCFPanel({ onClose }: BCFPanelProps) {
           // viewpoints are managed from the detail view. (#1461)
           <div className="h-full overflow-auto">
             <BCFCreateTopicForm
+              extensions={source ? bcfProject?.extensions ?? {} : undefined}
               key={activeTopic.guid}
               onSubmit={handleEditTopic}
               onCancel={() => setShowEditForm(false)}
@@ -197,6 +200,7 @@ export function BCFPanel({ onClose }: BCFPanelProps) {
         ) : activeTopic ? (
           // Remounts per topic: an open delete question or a typed comment belongs to the topic it was started on.
           <BCFTopicDetail
+            serverStatuses={source ? bcfProject?.extensions?.topicStatuses : undefined}
             key={activeTopic.guid}
             topic={activeTopic}
             onBack={() => setActiveTopic(null)}

@@ -38,8 +38,6 @@ const heading = () => placementFor(useViewerStore.getState().modelPlacement, MOD
 
 it('#14787 placement.rotation answers once the reopened model has turned, and refuses with nothing changed when it cannot be read', async () => {
   await firstOpening();
-  const cpu = disk.files.get('cpu.bin');
-  assert.ok(cpu);
   disk.files.set('cpu.bin', new ArrayBuffer(64));
   await reopen();
   turnInstancedShapes();
@@ -52,7 +50,8 @@ it('#14787 placement.rotation answers once the reopened model has turned, and re
   assert.equal(heading(), 0);
 
   useViewerStore.setState({ editEnabled: false });
-  disk.files.set('cpu.bin', cpu);
+  // The refusal above evicted the corrupt snapshot entry; re-seed before the next reopen.
+  await firstOpening();
   await reopen();
   turnInstancedShapes();
   useViewerStore.setState({ editEnabled: true });

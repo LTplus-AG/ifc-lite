@@ -125,6 +125,7 @@ export function buildHelp(version: string): string {
     ext       <subcommand> [args]                Manage IFClite extensions: validate, init, keygen, pack, sign, verify, test, capabilities ("ext --help")
     layer     <publish|diff|merge|log|bake|...>    Layered change tracking over a local store (.ifc-lite/)
     ref       <list|create|move|protect>           Manage named refs in the layer store
+    param     batch <definition.json> --package F [--rows ID,...] [--out F.ifcx] [--report F]  Rows of a data package for a parametric definition (ifcx-param) as products in IFCX files ("param --help")
     oci       push <oci://host/repo:tag> <model.ifc>  Publish an IFC file to an OCI registry (any model argument may also be oci://...)
               [--overwrite] [--annotation key=value]... [--json]  replace an existing tag; extra manifest annotations
     gym       --model <file.ifc> | --seed <n>      reset/step/reward environment loop (JSONL over stdin/stdout)

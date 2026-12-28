@@ -55,6 +55,12 @@ function fill(len: number, seed: number): ArrayBuffer {
 }
 
 describe('buildGeometryCacheKey', () => {
+  it('misses caches from before source Description was populated (#14993)', () => {
+    assert.notStrictEqual(buildGeometryCacheKey(2048, 'abc', false), buildGeometryCacheKey(2048, 'abc', false, 30));
+    const key = buildOpfsOptionsKey({ mergeLayers: false, skipSmallCuts: false, tessellationTier: undefined, compact: false });
+    assert.match(key, /\|f31\|/);
+  });
+
   it('folds size, fingerprint and format version into the key', () => {
     const key = buildGeometryCacheKey(1024, 'abc123', false, 7);
     assert.strictEqual(key, 'ifc-1024-abc123-v7-g12');

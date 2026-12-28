@@ -10,6 +10,8 @@ import * as collab from '@ifc-lite/collab';
 import { QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { registerLocale, setLocale } from '@/i18n/registry.js';
+import { shownWarning } from '@/lib/export/shown-warning.js';
 import { exportModelStep } from '@/lib/export/model-step-export.js';
 import { ownerShare, joiner } from '@/test/collab-room-harness.js';
 import { pickElementQuantities } from '@/components/viewer/tools/measure-modes/quantities.js';
@@ -73,11 +75,11 @@ async function exported(store: IfcDataStore, edit?: (view: MutablePropertyView, 
   const view = new MutablePropertyView(store.properties, 'a');
   view.setQuantityExtractor((id) => store.quantities.getForEntity(id));
   edit?.(view, wallOf(store));
-  const { content, stats } = await exportModelStep({ modelId: 'a', dataStore: store, mutationView: view, scheduleState: null,
+  const { content, stats, shownWarnings } = await exportModelStep({ modelId: 'a', dataStore: store, mutationView: view, scheduleState: null,
     options: { schema: 'IFC4', applyMutations, includeGeometry: true } });
   const text = typeof content === 'string' ? content : new TextDecoder().decode(content);
   const records = [...text.matchAll(/=(IFCQUANTITY[A-Z]+\('[^']*',\$,[^)]*\));/g)].map(([, record]) => record!.replace(/,\$\)$/, ')'));
-  return { records: records.sort(), warnings: stats.warnings.filter((each) => each.includes('quantity value')), view, text };
+  return { shownWarnings, records: records.sort(), warnings: stats.warnings.filter((each) => each.includes('quantity value')), view, text };
 }
 
 describe('quantities of a shared file', () => {
@@ -325,6 +327,22 @@ describe('the file a joiner exports', () => {
     const { records, warnings } = await exported(store, (view, wall) => { view.setQuantity(wall, SET, 'Length', 3500, QuantityType.Length); });
     assert.deepEqual(records, ["IFCQUANTITYCOUNT('Pieces',$,#6,4.)", "IFCQUANTITYLENGTH('Length',$,$,3500.)"]);
     assert.deepEqual(warnings, []);
+  });
+
+  it('#14777 translates a missing quantity reason separately from its name', async () => {
+    const shared = await share(FILE);
+    oldWrite(shared.doc, shared.wall, 'Qto_Custom', 'Odd (kept)', 12);
+    const { shownWarnings } = await exported(await join(shared));
+    const tag = 'de';
+    registerLocale(tag, (await import(`../../i18n/locales/${tag}.ts`)).default);
+    try {
+      setLocale(tag);
+      const text = shownWarnings.map(line => shownWarning(line)).join(' ');
+      assert.match(text, /unbekanntem Typ.*#10 Qto_Custom.Odd \(kept\)/);
+      assert.doesNotMatch(text, /shared model|not known/);
+    } finally {
+      setLocale('en');
+    }
   });
 
   it('names every one of many, and none when the edits are not applied', async () => {

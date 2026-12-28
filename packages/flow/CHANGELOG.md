@@ -1,5 +1,13 @@
 # @ifc-lite/flow
 
+## 0.11.1
+
+### Patch Changes
+
+- [#15477](https://github.com/LTplus-AG/ifc-lite/pull/15477) [`ded16e4`](https://github.com/LTplus-AG/ifc-lite/commit/ded16e4ea887ac278f335c6b4d1d6ac8aeb72fb5) Thanks [@louistrue](https://github.com/louistrue)! - Identify a directed cycle without its downstream nodes.
+- Updated dependencies [[`943022b`](https://github.com/LTplus-AG/ifc-lite/commit/943022bec77b8cc75a1d4b5625c3c258ce14b511)]:
+  - @ifc-lite/encoding@2.6.1
+
 ## 0.11.0
 
 ### Minor Changes

@@ -228,6 +228,7 @@ export const featureRefusalsRu = {
   'featureRefusal.bcf.actionDenied': 'Сервер не разрешает действие «{action}» для этой темы.',
   'featureRefusal.bcf.confirmedAbsent': 'На сервере нет следов этой записи.',
   'featureRefusal.bcf.discarded': 'Обновление отброшено, потому что тема была изменена на сервере.',
+  'featureRefusal.bcf.matchesRejected': 'Все возможные совпадения исключены, запись закрыта. Повторно ничего не отправлялось.',
   'featureRefusal.bcf.interrupted': 'Страница была закрыта или перезагружена во время отправки.',
   'featureRefusal.bcf.receiptId': 'Ответ сервера BCF не содержит допустимого идентификатора.',
   'featureRefusal.bcf.receiptCredential': 'Ответ сервера BCF содержит учётные данные.',

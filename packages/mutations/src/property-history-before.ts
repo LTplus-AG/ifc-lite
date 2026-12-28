@@ -39,7 +39,11 @@ export function deletedPropertyBefore(prior: PropertyMutation | undefined, autho
 export function withFileUnit(origin: Origin, fileSets: readonly PropertySet[]): Origin {
   const file = fileSets.filter(set => set.name === origin.psetName && !set.predefined).flatMap(set => set.properties)
     .find(p => origin.sourceId === undefined ? p.name === origin.property.name : memberId(p) === origin.sourceId);
-  if (!file) return origin;
+  if (!file) {
+    if (!origin.unitChanged) return origin;
+    const { unit: _u, unitSiScale: _s, unitSiOffset: _o, ...rest } = origin.property;
+    return { ...origin, unitChanged: false, property: rest };
+  }
   const { unit, unitSiScale, unitSiOffset } = file;
   return { ...origin, unitChanged: false, property: { ...origin.property, unit, unitSiScale, unitSiOffset } };
 }

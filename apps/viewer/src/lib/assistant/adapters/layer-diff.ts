@@ -17,6 +17,7 @@
 import type { ViewerState } from '@/store';
 import type { LayerStackEntry } from '@/store/slices/layerStackSlice';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
+import { layerEntityId } from '@/lib/layers/stack';
 import { evidenceRow, unavailableCapture, type EvidenceAdapter } from './types';
 
 type ChangeKind = 'added' | 'modified' | 'deleted';
@@ -65,7 +66,7 @@ export const layerDiffAdapter: EvidenceAdapter = {
     const rows = [];
     for (const entry of diffEntries(s)) {
       if (rows.length >= limit) break;
-      const id = entry.change === 'deleted' ? undefined : s.layerStackPathToId?.get(entry.path);
+      const id = entry.change === 'deleted' ? undefined : layerEntityId(s, entry.path);
       const ref = id !== undefined ? resolveEntityRef(id) : null;
       rows.push(evidenceRow({ kind: 'layer-diff-entry', modelId: ref?.modelId ?? null, expressId: ref?.expressId ?? null, status: entry.change },
         { path: entry.path, change: entry.change, layerId: result.layerId, components: entry.components,

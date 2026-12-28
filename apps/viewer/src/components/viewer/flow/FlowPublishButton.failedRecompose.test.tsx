@@ -173,7 +173,6 @@ for (const mode of ['flow', 'viewer', 'session'] as const) {
   });
 }
 
-const CLOSES_MODELS = /would close the other open models\. Export the changes .*, then close them\./;
 /** #14706: refused once the layer is written, so it says that the layer is there. */
 const STORED = /published onto .* but not loaded, because another model was being opened .* already in that layer; publishing them again adds a second layer\./;
 const refSize = async () => (await getBrowserLayerStore()).getRef(DEFAULT_LOCAL_REF)?.layers.length ?? 0;
@@ -188,27 +187,6 @@ function openHouse(edited = true): void {
 }
 
 for (const mode of ['flow', 'viewer', 'session'] as const) {
-  it(`#14632 ${mode} publish is refused before anything is written while another model is open`, async (t: TestContext) => {
-    const modelId = await publishableRun(mode === 'flow');
-    if (mode === 'session') await editInSession(t);
-    const written = await refSize(), { collabDraftBaseline, ifcDataStore } = useViewerStore.getState();
-    act(() => openHouse());
-    if (mode === 'flow') {
-      const publish = [...document.querySelectorAll('button')].find((el) => el.textContent?.trim() === 'Publish');
-      assert.equal(publish?.disabled, true, 'Publish is disabled');
-      assert.match(document.body.textContent ?? '', CLOSES_MODELS);
-    } else {
-      await act(async () => assert.rejects(publishLocalLayerDraft(mode, 'Fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }), CLOSES_MODELS));
-    }
-    const state = useViewerStore.getState();
-    assert.deepEqual([...state.models.keys()], [modelId, 'house']);
-    assert.deepEqual([...state.undoStacks].map(([id, stack]) => [id, stack.length]), [[modelId, 1], ['house', 1]], 'the draft and the edit of the other model are still pending');
-    assert.equal(state.collabDraftBaseline, collabDraftBaseline, 'the session draft starts where it did');
-    assert.equal(state.ifcDataStore, ifcDataStore, 'nothing was loaded again');
-    assert.equal(state.layerStack.length, 1);
-    assert.equal(await refSize(), written, 'no layer was written');
-  });
-
   it(`#14632 a model added while ${mode} publish reloads the stack stays open`, async (t: TestContext) => {
     const modelId = await publishableRun(mode === 'flow');
     if (mode === 'session') await editInSession(t);
@@ -290,7 +268,7 @@ for (const mode of ['flow', 'viewer', 'session'] as const) {
   });
 }
 
-it('#14632 the draft section keeps its text and can publish again once the other model is closed', async () => {
+it('#14633 the draft section publishes beside another open model, and waits with its text while one is loading', async () => {
   await publishableRun(false);
   const section = render(<LayerDraftSection />);
   const publish = () => [...section.querySelectorAll('button')].find((el) => el.textContent?.trim() === 'Publish')!;
@@ -299,10 +277,7 @@ it('#14632 the draft section keeps its text and can publish again once the other
   assert.equal(publish().disabled, false);
 
   act(() => openHouse());
-  assert.equal(publish().disabled, true);
-  assert.match(section.querySelector('output')?.textContent ?? '', CLOSES_MODELS);
-  act(() => useViewerStore.getState().removeModel('house'));
-  await settle(); // the panels read a removal once it is complete
+  assert.equal(publish().disabled, false);
   assert.equal(section.querySelector('output'), null);
   act(() => useViewerStore.setState({ loading: true }));
   assert.equal(publish().disabled, true);

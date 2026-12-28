@@ -3,9 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { IfcQuery } from '@ifc-lite/query';
-import { extractProjectUnits, ProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
+import { ProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { currentProjectUnitContext } from '@/lib/units/current-project-unit-context';
+import { entityProjectUnits, entityUnitContexts } from '@/lib/units/entity-project-units';
 import type { EntityRef } from '@/store/types';
 import { effectiveSelectedClass } from './effectiveSelectedClass';
 import { propertyDisplayValue, quantityDisplayValue } from './propertyDisplayValue';
@@ -116,21 +116,27 @@ export function summarizeSelection(
   locale: string,
 ): SelectionSummary {
   const queries = new Map<string, IfcQuery | null>();
-  const units = new Map<string, { value: ProjectUnits; available: boolean }>();
+  const units = new Map<string, (expressId: number) => { value: ProjectUnits; available: boolean }>();
   const queryFor = (modelId: string, store: IfcDataStore | null) => {
     if (!queries.has(modelId)) queries.set(modelId, store ? new IfcQuery(store) : null);
     return queries.get(modelId) ?? null;
   };
-  const unitsFor = (modelId: string, store: IfcDataStore | null, view: MutablePropertyView | undefined) => {
-    if (!units.has(modelId)) {
-      const current = store && (store.schemaVersion === 'IFC5' || view) ? currentProjectUnitContext(store, view) : null;
-      units.set(modelId, {
-        value: current?.value ?? (current ? ProjectUnits.empty() : store?.source?.length && store.entityIndex
-          ? extractProjectUnits(store.source, store.entityIndex) : ProjectUnits.empty()),
-        available: current?.status !== 'unavailable',
-      });
+  const unitsFor = (modelId: string, store: IfcDataStore | null, view: MutablePropertyView | undefined, expressId: number) => {
+    let read = units.get(modelId);
+    if (!read) {
+      if (store && (store.schemaVersion === 'IFC5' || view)) {
+        const contexts = entityUnitContexts(store, view);
+        read = (id) => {
+          const current = contexts.of(id);
+          return { value: current.value ?? ProjectUnits.empty(), available: current.status !== 'unavailable' };
+        };
+      } else {
+        const declared = store && entityProjectUnits(store);
+        read = (id) => ({ value: declared?.of(id) ?? ProjectUnits.empty(), available: true });
+      }
+      units.set(modelId, read);
     }
-    return units.get(modelId)!;
+    return read(expressId);
   };
 
   const elements = refs.map((ref) => {
@@ -153,7 +159,7 @@ export function summarizeSelection(
     const source = sourceFor(ref.modelId);
     const store = source?.store ?? null;
     // Asked for by a value being formatted: reading a model's units walks its source.
-    const unitContext = () => unitsFor(ref.modelId, store, source?.view);
+    const unitContext = () => unitsFor(ref.modelId, store, source?.view, ref.expressId);
     const data = effectiveElementData(ref.expressId, queryFor(ref.modelId, store), source?.view, {
       attributes: !sharedAttributes.empty,
       psets: !sharedProperties.empty,

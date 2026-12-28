@@ -29,7 +29,7 @@ import { useTranslation } from '@/i18n';
 import { toast } from '@/components/ui/toast';
 import { buildExportFilename, downloadFile } from '@/lib/export/download';
 import { hasChangesToReview } from '@/lib/export/model-changes';
-import { buildChangedArtifacts, collectExportableModels, exportableChangeCount, withGeorefNotes, type ExportableModelsResult } from '@/lib/export/changed-artifacts';
+import { buildChangedArtifacts, collectExportableModels, exportableChangeCount, georefReviewNotes, withGeorefNotes, type ExportableModelsResult } from '@/lib/export/changed-artifacts';
 import { defaultBuildArtifactsDeps, leftOutNote, skipReason } from '@/lib/export/changed-model-export';
 import { reportChangesExport } from './ExportChangesWarnings';
 import {
@@ -82,7 +82,9 @@ function reviewGroupsEqual(a: ModelReviewGroup[], b: ModelReviewGroup[]): boolea
   for (let i = 0; i < a.length; i++) {
     const ga = a[i];
     const gb = b[i];
-    if (ga.modelId !== gb.modelId || ga.modelName !== gb.modelName || ga.unitemizedCount !== gb.unitemizedCount || ga.georefLeftOut !== gb.georefLeftOut || ga.scheduleLeftOut !== gb.scheduleLeftOut) {
+    if (ga.modelId !== gb.modelId || ga.modelName !== gb.modelName || ga.unitemizedCount !== gb.unitemizedCount
+      || ga.exportableCount !== gb.exportableCount || ga.omittedGeorefRecords !== gb.omittedGeorefRecords
+      || ga.georefLeftOut !== gb.georefLeftOut || ga.scheduleLeftOut !== gb.scheduleLeftOut) {
       return false;
     }
     if (ga.entities.length !== gb.entities.length) return false;
@@ -339,7 +341,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
   }
 
   const onlyLeftOut = totalCount === 0
-    ? [...new Set(changed.models.flatMap(model => [model.georefLeftOut, model.scheduleLeftOut].filter((key): key is NonNullable<typeof key> => key !== null)))].map(key => t(key)).join(' ')
+    ? [...new Set(changed.models.flatMap(model => [...georefReviewNotes(model), model.scheduleLeftOut].filter((key): key is NonNullable<typeof key> => key !== null)))].map(key => t(key)).join(' ')
     : '';
   const tooltip = onlyLeftOut || (modelCount > 1
     ? t('exportChangesButton.tooltipMulti', { models: modelCount, count: totalCount })

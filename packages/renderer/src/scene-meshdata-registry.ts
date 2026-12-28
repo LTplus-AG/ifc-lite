@@ -42,7 +42,7 @@ export function addMeshDataToScene(
   meshData: MeshData,
 ): void {
   meshData = scene.modelTranslations.placeMesh(meshData);
-  scene.bumpPickGeometryRevision();
+  scene.bumpPickGeometryRevision('keep');
   registerPlacedMesh(scene.meshDataMap, meshData, scene.boundingBoxes, scene.flatBoundsUnfolded);
 }
 

@@ -12,7 +12,7 @@ import { extractClassificationsOnDemand, extractAllMaterialsOnDemand, type IfcDa
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import {
   propertyCandidates, materialMatchCandidates, ownPropertySetsFor, quantitySetsFor, attributesFor,
-  mutatedAttributeValue, resolveEntityPredefinedType, isTypeObjectClass,
+  mutatedAttributeValue, pickPredefinedType, resolveEntityPredefinedType, isTypeObjectClass,
   ownTypeObjectPropertySetsFor, ownTypeObjectQuantitySetsFor,
 } from '@ifc-lite/rules';
 import type { PsetQtoSchema } from './filter-schema.js';
@@ -47,10 +47,10 @@ export function addMaterials(store: IfcDataStore, id: number, materials: Set<str
 }
 
 export function addPredefinedType(store: IfcDataStore, id: number, view: View, predefinedTypes: Set<string>): void {
-  const authored = view?.getNewEntity(id)
-    ? attributesFor(store, id, view).find((a) => a.name === 'PredefinedType')?.value
-    : mutatedAttributeValue(view ?? undefined, id, 'PredefinedType');
-  const pt = typeof authored === 'string' ? authored : resolveEntityPredefinedType(store, id);
+  // A retype can invalidate the old enum. An absent effective slot stays absent.
+  const pt = view && (view.getNewEntity(id) || view.getEntityTypeMutation?.(id))
+    ? pickPredefinedType(attributesFor(store, id, view))
+    : mutatedAttributeValue(view ?? undefined, id, 'PredefinedType') ?? resolveEntityPredefinedType(store, id);
   // USERDEFINED/NOTDEFINED carry no discriminating value - skip the noise.
   if (pt && pt !== 'USERDEFINED' && pt !== 'NOTDEFINED') predefinedTypes.add(pt);
 }

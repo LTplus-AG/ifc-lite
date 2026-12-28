@@ -98,6 +98,33 @@ describe('geometry_area in a unit that cannot be read (#14926)', () => {
     expect(JSON.stringify(unreadableTarget.content)).toContain('1 more has an area in a unit that cannot be converted');
   });
 
+  it('converts an element of another project of the file into the reported unit (#14634)', async () => {
+    const second = (units: string, value: string) => ({
+      extraLines: `#30=IFCPROJECT('0Proj000000000000000002',$,'Q',$,$,$,$,$,#31);
+#31=IFCUNITASSIGNMENT((${units}));
+#32=IFCBUILDING('0Build00000000000000032',$,'B',$,$,$,$,$,$,$,$,$);
+#33=IFCRELAGGREGATES('0Rel0000000000000000033',$,$,$,#30,(#32));
+#34=IFCRELCONTAINEDINSPATIALSTRUCTURE('0Rel0000000000000000034',$,$,$,(#20),#32);
+#35=${value};
+#36=IFCELEMENTQUANTITY('0Qset000000000000000036',$,'Qto_WallBaseQuantities',$,$,(#35));
+#37=IFCRELDEFINESBYPROPERTIES('0Rel0000000000000000037',$,$,$,(#20),#36);`,
+      expressIds: [10, 20],
+    });
+    const areas = await area('#3', undefined, second('#6', "IFCQUANTITYAREA('NetSideArea',$,$,3000000.,$)"));
+    expect(areas.structuredContent).toMatchObject({ counted: 2, unit: 'm²' });
+    expect((areas.structuredContent as { total: number }).total).toBeCloseTo(15, 6);
+    const volumes = await volume('#6', "#11=IFCQUANTITYVOLUME('NetVolume',$,$,2000000000.,$);", second('#3', "IFCQUANTITYVOLUME('NetVolume',$,$,1.,$)"));
+    expect(volumes.structuredContent).toMatchObject({ counted: 2, unit: 'mm³' });
+    expect((volumes.structuredContent as { total: number }).total / 3e9).toBeCloseTo(1, 9);
+    const unread = await area('#3', undefined, second('#4', "IFCQUANTITYAREA('NetSideArea',$,$,3.,$)"));
+    expect(unread.structuredContent).toMatchObject({ total: 12, counted: 1, unconvertibleExpressIds: [20], unit: 'm²' });
+    // Only a volume unit: areas are in the unit of the file, not in square metres.
+    const partial = await area('#6', undefined, second('#8', "IFCQUANTITYAREA('NetSideArea',$,$,3.,$)"));
+    expect(partial.structuredContent).toMatchObject({ total: 15, counted: 2, unit: 'mm²' });
+    const dangling = await area('#6', undefined, second('#999', "IFCQUANTITYAREA('NetSideArea',$,$,3.,$)"));
+    expect(dangling.structuredContent).toMatchObject({ total: 12, counted: 1, unconvertibleExpressIds: [20], unit: 'mm²' });
+  });
+
   it('ignores non-area/non-volume dimensions, rejects overflow, and distinguishes unconvertible from missing rows', async () => {
     // 1. A length quantity whose name ends in Area/Volume must not be treated as an area/volume or hide a later match.
     const wrongDimSkipped = await area(

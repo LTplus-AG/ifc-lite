@@ -370,12 +370,12 @@ pub(crate) fn apply_positional(
     let mut rejected = Vec::new();
     for (index, value) in positionals {
         if *index >= args.len() { continue; }
-        let mut bad = None;
-        match rounded.slot(*index, |notes| super::values::positional_override(upper, *index, value, &args[*index], to, notes, &mut bad)) {
+        let mut reason = None;
+        match rounded.slot(*index, |notes| super::values::positional_override(upper, *index, value, &args[*index], to, notes, &mut reason)) {
             Some(token) => { args[*index] = token; changed = true; }
-            None => if let Some(val) = bad {
+            None => if let Some(msg) = reason {
                 let name = names.get(*index).map_or_else(|| index.to_string(), |n| (*n).to_string());
-                rejected.push((name, not_a_number_value(&val, is_real_slot(upper, *index, to.schema))));
+                rejected.push((name, msg));
             },
         }
     }

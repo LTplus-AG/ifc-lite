@@ -17,6 +17,8 @@ export interface OpfsAnalysisBacking {
   flatEvidence: AnalysisEvidence['flat'];
   /** Secondary owners carried in colour-merged flat meshes' `entityIds`; absent on older/incomplete caches. */
   sharedFlatOwners?: Iterable<number>;
+  /** Original piece order for one local owner, without full CPU hydration. */
+  readOwner?(localId: number): Promise<MeshData[]>;
   readMeshes(options?: StoredReadOptions): Promise<MeshData[]>;
   /** The frame the stored meshes are in. */
   coordinateInfo?: CoordinateInfo;
@@ -82,6 +84,20 @@ export function getOpfsFlatBounds(store: IfcDataStore, localId: number): EntityW
 
 export function hasOpfsFlatEntity(store: IfcDataStore, localId: number): boolean {
   return flatBoundsById(store)?.has(localId) ?? false;
+}
+
+/** Local ids of the elements whose own flat shapes are in `store`'s OPFS copy: the `expressId`s its meshes had. Empty without a copy.
+ *  Reads row by row and builds no bounds table, so a caller that stops at the first match pays for that much only. */
+export function* opfsFlatEntityIds(store: IfcDataStore): IterableIterator<number> {
+  const entry = byStore.get(store);
+  if (entry?.bounds) yield* entry.bounds.keys();
+  else for (const { expressId } of entry?.backing.flatEvidence ?? []) yield expressId;
+}
+
+/** {@link opfsFlatEntityIds} and the elements that are only a part of a colour-merged flat mesh: all that the copy's flat meshes draw. */
+export function* opfsFlatOwnerIds(store: IfcDataStore): IterableIterator<number> {
+  yield* opfsFlatEntityIds(store);
+  yield* byStore.get(store)?.backing.sharedFlatOwners ?? [];
 }
 
 /** Whether `localId` is recorded as a secondary owner of a colour-merged flat mesh in `store`'s OPFS copy. */

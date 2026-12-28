@@ -198,11 +198,11 @@ export function SearchModalText({ results, availableModelIds, onClose }: SearchM
             {t(f.labelKey)}
           </PlainButton>
         ))}
-        {hasModelChips && (
+        {(hasModelChips || searchModelFilter !== null) && (
           <>
             <span className="mx-2 h-4 w-px bg-border" />
             <span className="mr-1 text-muted-foreground">{t('searchModal.text.modelsLabel')}</span>
-            {availableModelIds.map((id) => {
+            {hasModelChips && availableModelIds.map((id) => {
               const included = searchModelFilter === null || searchModelFilter.has(id);
               const model = models.get(id);
               const label = model?.name ?? id.slice(0, 6);

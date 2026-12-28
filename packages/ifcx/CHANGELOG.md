@@ -1,5 +1,31 @@
 # @ifc-lite/ifcx
 
+## 6.2.2
+
+### Patch Changes
+
+- [#15314](https://github.com/LTplus-AG/ifc-lite/pull/15314) [`476f276`](https://github.com/LTplus-AG/ifc-lite/commit/476f2766964c58a1186bcbafac545e74dc7b971e) Thanks [@louistrue](https://github.com/louistrue)! - Keep federated IFCX exports aligned with the layers that produced the model, even when progress callbacks add overlays. With all layers off, the viewer can still write newly created rows to JSON and IFCX. Exports that need STEP bytes refuse the retained IFCX base. Full and changes-only exports also honor clearing an already-empty IFCX `Description`, `ObjectType`, `Tag`, or `LongName`.
+
+- [#15504](https://github.com/LTplus-AG/ifc-lite/pull/15504) [`73e4878`](https://github.com/LTplus-AG/ifc-lite/commit/73e48788f2f440f0af5d14c35a826f82db0381e3) Thanks [@louistrue](https://github.com/louistrue)! - Preserve the difference between a missing `Name` and an explicitly empty name
+  when reopening IFCX. Attribute filters now read the same name as the dedicated
+  name filter, including readable containment labels, and can match nonempty
+  `Description` values.
+
+- [#15528](https://github.com/LTplus-AG/ifc-lite/pull/15528) [`2723100`](https://github.com/LTplus-AG/ifc-lite/commit/2723100e8a44e2f0b9547a7fdfdf6bc35c8426f0) Thanks [@louistrue](https://github.com/louistrue)! - When exporting with a mutation view, `IfcxWriter` now applies edits to
+  `GlobalId`, `Name` and `Description` on existing and newly created elements.
+  It uses the model's attribute order so IFC2X3 approvals keep their correct
+  names and descriptions.
+
+- [#15332](https://github.com/LTplus-AG/ifc-lite/pull/15332) [`013fac8`](https://github.com/LTplus-AG/ifc-lite/commit/013fac89e9c953026ea9232b940d2a65ee1ed4b3) Thanks [@louistrue](https://github.com/louistrue)! - The new piece of a split element carries the current name, including one changed in the session, and now also the description, object type and tag (the long name for a space). Previously it got the name from the file and none of the others.
+  
+  Newly created walls, slabs, beams, columns, members, plates, roofs, doors, windows, openings and spaces, split pieces included, now keep a name, description, object type, tag or long name that looks like a STEP reference (number sign and 12), an enumeration (`.A.`), a derived marker (`*`), or null (`$`), including in export warnings and tabular/IFCX exports. Previously such a text was saved as a reference, an enumeration, a derived value or nothing.
+  
+  `@ifc-lite/parser` now exports `SKIP_DISPLAY_ATTRS` so overlay attribute synthesis omits the same non-display slots as loaded entities.
+- Updated dependencies [[`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b), [`f2c7bca`](https://github.com/LTplus-AG/ifc-lite/commit/f2c7bca37fdb616b21038160dd0531fa6b5b911e), [`3b3372d`](https://github.com/LTplus-AG/ifc-lite/commit/3b3372d43c40c10a1571c87004eaa4bbb2d668c6), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b), [`943022b`](https://github.com/LTplus-AG/ifc-lite/commit/943022bec77b8cc75a1d4b5625c3c258ce14b511), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`bf91db1`](https://github.com/LTplus-AG/ifc-lite/commit/bf91db19cf557560160ad882a48e6d87cf3128d3)]:
+  - @ifc-lite/mutations@6.2.0
+  - @ifc-lite/data@7.5.2
+  - @ifc-lite/encoding@2.6.1
+
 ## 6.2.1
 
 ### Patch Changes

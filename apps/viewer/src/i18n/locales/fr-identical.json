@@ -243,6 +243,10 @@
     "value": "https://example.com/bcf",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
   },
+  "bcf.topicPublish.target": {
+    "value": "{project} · {server} · {user}",
+    "reason": "Composition of interpolated runtime target values separated by middle dots; no English prose."
+  },
   "bcfDrafts.topic.type": {
     "value": "Type",
     "reason": "French uses the same spelling « Type » for this contextual label; reviewed against its feature meaning."
@@ -2318,6 +2322,14 @@
   "exportCommands.cityjson.label": {
     "value": "CityJSON",
     "reason": "Canonical interoperable file format name and extension."
+  },
+  "exportWarning.unit.list": {
+    "value": "{units}, {next}",
+    "reason": "Composition of two already translated unit names separated by a comma; no English word is embedded."
+  },
+  "exportWarning.unit.volume": {
+    "value": "volume",
+    "reason": "The French word for this quantity is spelled like the English one."
   },
   "exportWarning.andAlso": {
     "value": "{line} {next}",

@@ -120,8 +120,12 @@ fn issue_14799_a_rest_only_the_kernel_erases_is_recorded() {
     for (what, solids, inner) in [
         // 5 micrometres of overlap between x = 0.999995 and 1.
         ("overlap below the grid", block(50, 0.999995, 1.0), "INTERSECTION.,#1,#50"),
-        // A layer of four steps, on the grid, is welded away.
-        ("layer in the weld", block(50, -1.0, 2.0 - 4.0 / 65536.0), "DIFFERENCE.,#1,#50"),
+        // A layer of two f32 steps is within the operands' rounding.
+        (
+            "layer in the weld",
+            block(50, -1.0, 2.0 - 2.0_f64.powi(-23)),
+            "DIFFERENCE.,#1,#50",
+        ),
         // A pyramid one f32 step high over the same outline.
         ("pyramid in the near band", fans, "DIFFERENCE.,#50,#60"),
     ] {

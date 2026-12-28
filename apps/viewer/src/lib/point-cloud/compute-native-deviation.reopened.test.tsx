@@ -1806,6 +1806,29 @@ it('#14770 COPC tile settling during a retry after a failed GPU run is coloured 
   assert.deepEqual(covered.at(-1), ['base', 'tile-during-retry'], 'tile-during-retry is coloured after retry settles');
 });
 
+it('#15335 a scan immediately after a turn uses the new flat and instanced positions before the next frame', async () => {
+  const stopSync = subscribeModelRotationSync();
+  try {
+    const scene = await firstOpening();
+    const { renderer } = installDeviationRenderer(scene);
+    turnInstancedShapes();
+    const straight = await computeNativeDeviation(renderer, 1.0);
+    assert.equal(straight.result.bounds?.max[0], 21);
+    await state().setModelRotation([MODEL], { angle: Math.PI / 2, pivot: [4, 0, 0] });
+    const early = await computeNativeDeviation(renderer, 1.0);
+    assert.equal(early.result.bounds?.max[0], 5);
+    rebuildScene();
+    const fresh = installDeviationRenderer(scene).renderer; // independent BVH from the rebuilt scene
+    const drawn = await fresh.computeDeviations({ maxRange: 1.0, forceRebuild: true });
+    assert.deepEqual(early.result.bounds, drawn.bounds);
+    assert.equal(early.result.bvhTriangles, drawn.bvhTriangles);
+  } finally {
+    stopSync();
+    modelRotationBaker.clear();
+    useViewerStore.setState({ modelPlacement: emptyPlacementState() });
+  }
+});
+
 it('#14787 a comparison started while a reopened model is being turned waits, and takes the model where it stands then', async () => {
   const turn = () => { void state().setModelRotation([MODEL], { angle: Math.PI / 2, pivot: [4, 0, 0] }); };
   const move = (scene: Scene) => {

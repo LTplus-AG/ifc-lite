@@ -12,6 +12,7 @@ use crate::depth::{
     depth_clash_result,
 };
 use crate::narrow_scan::{compute_contact_bounds, scan_triangle_pairs, ScanSummary};
+use crate::shells::find_buried_shell_bounds;
 use crate::tri_mesh::TriMesh;
 use crate::vec3::{mid, Vec3};
 
@@ -119,6 +120,12 @@ pub fn test_pair(
             overlap.center(),
             overlap,
         );
+    }
+
+    if signed_gap(aabb_a, aabb_b) < 0.0 {
+        if let Some(res) = classify_buried_shell(aabb_a, tri_a, aabb_b, tri_b, report_touch) {
+            return Some(res);
+        }
     }
 
     if scan.min_dist == f64::INFINITY {
@@ -242,6 +249,38 @@ fn classify_intersecting(
         point,
         contact_bounds,
     )
+}
+
+/// Returns `Some(result)` when a disconnected shell of either mesh is buried
+/// inside the other solid and clears the hard-clash depth floor (#15596).
+/// Returns `None` otherwise so a zero-thickness sheet cannot swallow clearance
+/// or shared-volume checks downstream.
+fn classify_buried_shell(
+    aabb_a: &Aabb,
+    tri_a: &TriMesh,
+    aabb_b: &Aabb,
+    tri_b: &TriMesh,
+    report_touch: bool,
+) -> Option<NarrowResult> {
+    let (buried_bounds, host_bounds) =
+        if let Some(b) = find_buried_shell_bounds(tri_a, tri_b, aabb_b, aabb_a, aabb_b) {
+            (b, aabb_b)
+        } else if let Some(b) = find_buried_shell_bounds(tri_b, tri_a, aabb_a, aabb_a, aabb_b) {
+            (b, aabb_a)
+        } else {
+            return None;
+        };
+    depth_clash_result(
+        None,
+        (-signed_gap(&buried_bounds, host_bounds)).max(0.0),
+        None,
+        aabb_a,
+        aabb_b,
+        report_touch,
+        buried_bounds.center(),
+        buried_bounds,
+    )
+    .filter(|res| res.status == ClashStatus::Hard)
 }
 
 fn is_enclosed(aabb_a: &Aabb, tri_a: &TriMesh, aabb_b: &Aabb, tri_b: &TriMesh) -> bool {

@@ -256,18 +256,7 @@ pub fn difference_all(a: &[Tri], comps: &[&[Tri]]) -> Option<(Vec<Tri>, bool)> {
     if comps.is_empty() {
         return Some((a.to_vec(), false));
     }
-    let arr = super::binary::arrange_components(a, comps);
-    // Hard conformity gate (unlike the binary `boolean`'s graceful degrade):
-    // an unrecovered constraint means some sub-triangle STRADDLES a cutter
-    // boundary and its centroid classification can silently over/under-cut
-    // (the #559171 batched-door family: the jamb never carved into the back
-    // face ⇒ −0.43 m³ and an open rim). The caller (`subtract_many`) then either
-    // accepts the volume-safe lenient batch or falls back to sequential.
-    if arr.unrecovered > 0 {
-        return None;
-    }
-    let result = classify_difference(&arr, a, comps);
-    (!super::super::budget::tripped()).then_some(result)
+    difference_capped(a, a.len(), comps)
 }
 
 /// Like [`difference_all`] but WITHOUT the conformity gate — returns the batched
@@ -294,6 +283,25 @@ pub fn difference_all_lenient_with_conformity(a: &[Tri], comps: &[&[Tri]]) -> (V
     let arr = super::binary::arrange_components(a, comps);
     let (tris, changed) = classify_difference(&arr, a, comps);
     (tris, changed, arr.unrecovered == 0 && !super::super::budget::tripped())
+}
+
+/// [`difference_all`] for an operand whose surface can be open: `a` is its `owned`
+/// triangles followed by the caps that close it, if any. The caps decide what is inside
+/// and end the cutter faces where the solid ends, but none of them is returned,
+/// so the result is open where the operand was.
+pub(crate) fn difference_capped(a: &[Tri], owned: usize, comps: &[&[Tri]]) -> Option<(Vec<Tri>, bool)> {
+    let arr = super::binary::arrange_capped(a, owned, comps);
+    // Hard conformity gate (unlike the binary `boolean`'s graceful degrade):
+    // an unrecovered constraint means some sub-triangle STRADDLES a cutter
+    // boundary and its centroid classification can silently over/under-cut
+    // (the #559171 batched-door family: the jamb never carved into the back
+    // face ⇒ −0.43 m³ and an open rim). The caller (`subtract_many`) then either
+    // accepts the volume-safe lenient batch or falls back to sequential.
+    if arr.unrecovered > 0 {
+        return None;
+    }
+    let result = classify_difference(&arr, a, comps);
+    (!super::super::budget::tripped()).then_some(result)
 }
 
 /// The shared tail of [`difference_all`] and [`difference_all_lenient`]:

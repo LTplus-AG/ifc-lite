@@ -121,6 +121,55 @@ fn an_opening_with_a_notch_does_not_cover_the_panel_14594() {
     }
 }
 
+/// The same two notches where no snap gets in the way, so every corner is inside.
+#[test]
+fn a_notch_between_the_corners_leaves_a_piece_of_the_panel_15296() {
+    let [_, authored, _] = panel_and_opening(43.9525, 0.0);
+    for y in [43.965, 43.9526] {
+        let notched = notched_opening(y);
+        assert!(opening_engulfs_host_solid(&authored, &notched), "premise: every corner is inside");
+        assert!(!covers(&authored, &authored, &notched), "notch up to {y} m");
+    }
+    // A notch that ends before the panel takes nothing from the cover.
+    assert!(covers(&authored, &authored, &notched_opening(43.94)));
+}
+
+fn prism(ring: &[[f64; 2]], z: f64, height: f64) -> Mesh {
+    let profile = Profile2D::new(ring.iter().map(|&[x, y]| Point2::new(x, y)).collect());
+    let up = nalgebra::Matrix4::new_translation(&Vector3::new(0.0, 0.0, z));
+    crate::extrusion::extrude_profile(&profile, height, Some(up)).expect("prism")
+}
+
+/// An L-shaped wall does not fill its bounds. A notch into one of its legs leaves a piece,
+/// a notch into the free corner between the legs leaves none.
+#[test]
+fn a_notch_counts_only_where_an_l_shaped_host_is_15296() {
+    let host = prism(&[[0.0, 0.0], [4.0, 0.0], [4.0, 1.0], [1.0, 1.0], [1.0, 4.0], [0.0, 4.0]], 0.0, 3.0);
+    let (low, high) = (-0.5, 4.5);
+    let into_the_leg =
+        [[low, low], [high, low], [high, high], [low, high], [low, 2.5], [0.5, 2.5], [0.5, 2.0], [low, 2.0]];
+    let beside_it = [[low, low], [high, low], [high, 2.0], [1.5, 2.0], [1.5, 2.5], [high, 2.5], [high, high], [low, high]];
+    for (ring, covered) in [(into_the_leg, false), (beside_it, true)] {
+        let opening = prism(&ring, -1.0, 5.0);
+        assert!(opening_engulfs_host_solid(&host, &opening), "premise: every corner is inside");
+        assert_eq!(covers(&host, &host, &opening), covered);
+    }
+}
+
+/// Faces of one part inside another, or on it, are no notch.
+#[test]
+fn an_opening_of_two_parts_still_covers_the_panel_15296() {
+    let [_, authored, _] = panel_and_opening(1.0, 0.0);
+    let part = |from: f64, to: f64| {
+        crate::GeometryRouter::make_box_mesh(Point3::new(from, 0.5, -1.0), Point3::new(to, 1.5, 3.0))
+    };
+    for seam in [3.0, 3.5] {
+        let mut opening = part(-1.0, seam);
+        opening.merge(&part(3.0, 6.0));
+        assert!(covers(&authored, &authored, &opening), "parts from 3 m and up to {seam} m");
+    }
+}
+
 #[test]
 fn only_a_closed_box_on_the_axes_fills_its_bounds_14594() {
     let [_, _, whole] = panel_and_opening(1.0, 0.0);

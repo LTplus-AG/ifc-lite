@@ -156,7 +156,7 @@ export function applySourceLineMutations(
   if (positionals && positionals.size > 0) {
     const beforePositionals = text;
     rounded ??= new Map();
-    text = applyPositionalMutations(text, positionals, workingType, sourceSchema, onRejected, rounded, countSchema);
+    text = applyPositionalMutations(text, positionals, workingType, sourceSchema, onRejected, rounded, countSchema, { view: mutationView, id: expressId });
     positional = text !== beforePositionals;
   }
   refuseUnwritable(rounded);
@@ -343,6 +343,7 @@ function applyPositionalMutations(
   onRejected: OnRejected | undefined,
   rounded: RoundedSlots,
   countSchema: IfcSchemaVersion | undefined,
+  source: { view: MutablePropertyView | null; id: number },
 ): string {
   const frame = stepRecordFrame(entityText);
   if (frame === null) return entityText;
@@ -356,16 +357,14 @@ function applyPositionalMutations(
   let changed = false;
   for (const [index, value] of positionals) {
     if (index < 0 || index >= args.length) continue;
-    let rejected: { value: unknown } | undefined;
+    let rejected: string | undefined;
     const serialized = noteSlot(rounded, index, (note) =>
-      serializePositionalOverride(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema, (bad) => { rejected = { value: bad }; }));
-    if (serialized === null) {
-      if (rejected) {
-        names ??= schemaAttributeNames(entityType, schemaVersion);
-        onRejected?.(names[index] ?? String(index), notANumber(rejected.value, realSlots.has(index)));
-      }
-      continue;
+      serializePositionalOverride(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema, (reason) => { rejected = reason; }, source));
+    if (rejected) {
+      names ??= schemaAttributeNames(entityType, schemaVersion);
+      onRejected?.(names[index] ?? String(index), rejected);
     }
+    if (serialized === null) continue;
     args[index] = serialized;
     changed = true;
   }

@@ -16,13 +16,14 @@ interface DrawingRtcState {
   key: string | null;
 }
 
-/** Subscribe to every publication channel that can settle drawing RTC provenance. */
+/** Subscribe to every publication channel that can settle drawing RTC provenance or placement edits. */
 export function useDrawingRtcContext(store: object | null): DrawingRtcState {
-  const { loading, geometryResult, models } = useViewerStore(
+  const { loading, geometryResult, models, mutationVersion } = useViewerStore(
     useShallow((state) => ({
       loading: state.loading,
       geometryResult: state.geometryResult,
       models: state.models,
+      mutationVersion: state.mutationVersion,
     })),
   );
 
@@ -30,6 +31,6 @@ export function useDrawingRtcContext(store: object | null): DrawingRtcState {
     if (!store) return { context: null, key: null };
     const context = roomDrawingRtcContext(store);
     return { context, key: roomDrawingContextKey(store, context) };
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- overlayRtcContextFor reads these from the live store; any of them can settle a pending frame
-  }, [store, loading, geometryResult, models]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- overlayRtcContextFor and roomDrawingContextKey read these from the live store
+  }, [store, loading, geometryResult, models, mutationVersion]);
 }

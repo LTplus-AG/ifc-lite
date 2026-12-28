@@ -94,7 +94,7 @@ export function resolveSplitTarget(
     const chain = resolveWallEditChain(dataStore, view, editor, expressId, lengthUnitScale);
     if (chain && Number.isFinite(chain.height) && chain.height > 0) target = { ok: true, kind: 'wall', chain };
   } else if (LINEAR_TYPES.has(stepType)) {
-    const chain = resolveLinearElementChain(dataStore, view, editor, expressId, lengthUnitScale);
+    const chain = resolveLinearElementChain(dataStore, view, editor, expressId, lengthUnitScale, { allowTapered: true });
     if (chain) target = { ok: true, kind: 'linear', chain };
   } else if (SLAB_TYPES.has(stepType)) {
     const chain = resolveSlabEditChain(dataStore, view, editor, expressId, lengthUnitScale);
@@ -139,7 +139,7 @@ function diagnoseBody(
   if (itemType === 'IFCMAPPEDITEM') return 'mapped';
   if (MESH_ITEMS.has(itemType)) return 'mesh';
   if (itemType === 'IFCBOOLEANCLIPPINGRESULT' || itemType === 'IFCBOOLEANRESULT') return 'boolean';
-  if (itemType === 'IFCEXTRUDEDAREASOLID') {
+  if (itemType === 'IFCEXTRUDEDAREASOLID' || itemType === 'IFCEXTRUDEDAREASOLIDTAPERED') {
     const profileId = asExpressIdRef(read(itemId)?.[0]);
     const profileType = profileId === null ? undefined : editor.getEntityType(profileId)?.toUpperCase();
     const handled = profileType === 'IFCRECTANGLEPROFILEDEF'

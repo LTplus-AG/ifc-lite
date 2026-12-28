@@ -9570,5 +9570,27 @@ wall joins. The compact index can skip unrelated source bytes directly from
 its type column. Keep every record of a matching ID in scan order because
 point lookups lose earlier duplicates. Reuse the existing live override and
 creation checks, and keep the complete scan when retypes can bring other
-classes into the result. Ownership checks still need the full inverse. Measure
-with a fresh store and a selection because reopening hides this cost.
+classes into the result. Ownership checks still need every class that can hold
+the record (see the next section). Measure with a fresh store and a selection
+because reopening hides this cost.
+
+## First move of an element (#15459)
+
+**Measured win, not the whole cost.** Copy-on-write placements (#15403) ask who
+else uses the placement, its axis, point and directions. The first question built
+the inverse of the whole file. The schema already says which classes can name such
+a record, so property, quantity, face and material records are never read. Classes
+missing from the schema tables are still read, which keeps vendor records safe.
+Only placement records are narrowed: a check on any other shared record, such as a
+wall axis on resize, still reads the whole file once per model.
+
+**Lesson:** the viewer keeps sources from 32 MiB in compressed blocks, and there
+the number of block inflations counts, not only the bytes read. One scan per target
+class read few records but inflated the file three times, because the block cache is
+smaller than the file. One scan for the whole placement chain inflates it once.
+
+**Rejected:** reusing one ref array and replacing the per-record `Set` in the scan.
+Repeated runs showed no gain.
+
+**Open:** placements stand all over a file, so nearly every block is still inflated
+once. Going lower needs the placement references kept from the parse.

@@ -54,6 +54,10 @@ export interface Ifc5GeoreferenceInput {
   applyMutations?: boolean;
   /** For a file laid over its source: only a georeferencing the edits change, and only what is left out of the edits. */
   changesOnly?: boolean;
+  /** For element-only IFCX review, report each omitted STEP coordinate operation, CRS or
+   * well-known text ID once, including unused alternatives. Unit and property edits can
+   * still affect exported values even when `leftOut` reports `recordEdits`. */
+  onOmittedRecord?: (entityId: number) => void;
 }
 
 type Edits = NonNullable<StepGeoreferencingOptions['georefMutations']>;
@@ -174,7 +178,7 @@ export function resolveIfc5Georeference(input: Ifc5GeoreferenceInput): Ifc5Geore
 }
 
 function resolve(
-  { dataStore, mutationView, georefMutations, changesOnly }: Ifc5GeoreferenceInput,
+  { dataStore, mutationView, georefMutations, changesOnly, onOmittedRecord }: Ifc5GeoreferenceInput,
   base: GeoreferenceInfo | null,
   source: GeoreferenceInfo | null,
   dropped: boolean,
@@ -189,7 +193,8 @@ function resolve(
     ]),
   };
   const edited = Object.keys({ ...edits.projectedCRS, ...edits.mapConversion }).length > 0;
-  if (editsGeoreferenceRecords(dataStore, mutationView, source, edited || dropped || Boolean(source?.mapConversion || source?.projectedCRS))) {
+  const inUse = edited || dropped || Boolean(source?.mapConversion || source?.projectedCRS);
+  if (editsGeoreferenceRecords(dataStore, mutationView, source, inUse, onOmittedRecord)) {
     return { leftOut: [{ reason: 'recordEdits', attributes: [] }] };
   }
   if (changesOnly && !edited && !dropped) return { leftOut: [] };

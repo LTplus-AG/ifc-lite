@@ -9,7 +9,7 @@ import { MergedExporter } from './merged-exporter.js';
 import type { MergeModelInput } from './merged-exporter-types.js';
 import { StepExporter, type StepExportOptions } from './step-exporter.js';
 
-const model = (extra: readonly string[] = [], schema = 'IFC4', prefix = '$') => new IfcParser().parseColumnar(new TextEncoder().encode(`ISO-10303-21;
+const model = (extra: readonly string[] = [], schema = 'IFC4', prefix = '$', units = '') => new IfcParser().parseColumnar(new TextEncoder().encode(`ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
 FILE_NAME('m.ifc','',(''),(''),'','','');
@@ -18,7 +18,7 @@ ENDSEC;
 DATA;
 #1=IFCPROJECT('0ProjectM000000000000m',$,'M',$,$,$,$,(#14),#9);
 #2=IFCSIUNIT(*,.LENGTHUNIT.,${prefix},.METRE.);
-#9=IFCUNITASSIGNMENT((#2));
+#9=IFCUNITASSIGNMENT((#2${units}));
 #10=IFCCARTESIANPOINT((0.,0.,0.));
 #13=IFCAXIS2PLACEMENT3D(#10,$,$);
 #14=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#13,$);
@@ -35,8 +35,8 @@ describe('stats.warningDetails (#14777)', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
   const cases: [string, readonly string[], StepExportOptions, object][] = [
-    ['a map unit that has no spelling', [], { schema: 'IFC4', georefMutations: { projectedCRS: { name: 'EPSG:1', mapUnit: 'YA"RD' }, mapConversion: POSITION } },
-      { code: 'georefMapUnit', params: { unit: 'YA"RD' } }],
+    ['a map unit that has no spelling', [], { schema: 'IFC4', georefMutations: { projectedCRS: { name: 'EPSG:1', mapUnit: 'VEN"DOR UNIT' }, mapConversion: POSITION } },
+      { code: 'georefMapUnit', params: { unit: 'VEN"DOR UNIT' } }],
     ['factors a schema has no class for', [], { schema: 'IFC4', georefMutations: { projectedCRS: { name: 'EPSG:1' }, mapConversion: { ...POSITION, factorX: 1, factorY: 1, factorZ: 1 } } },
       { code: 'georefScaledUndeclared', params: { schema: 'IFC4' } }],
     ['some of the factors', [], { schema: 'IFC4X3', georefMutations: { projectedCRS: { name: 'EPSG:1' }, mapConversion: { ...POSITION, factorX: 1 } } },
@@ -64,20 +64,20 @@ describe('stats.warningDetails (#14777)', () => {
   });
 
   it('a merge names the model, also when its name looks like a part of the line', async () => {
-    const edits: MergeModelInput['georefMutations'] = { projectedCRS: { name: 'EPSG:1', mapUnit: 'YARD' }, mapConversion: POSITION };
+    const edits: MergeModelInput['georefMutations'] = { projectedCRS: { name: 'EPSG:1', mapUnit: 'VENDOR UNIT' }, mapConversion: POSITION };
     const inputs: MergeModelInput[] = [
       { id: 'a', name: 'North: wing', dataStore: await model(), georefMutations: edits },
       { id: 'b', name: 'South', dataStore: await model(), georefMutations: { projectedCRS: { name: 'EPSG:1' } } },
     ];
     const { stats } = await new MergedExporter(inputs).exportAsync({ schema: 'IFC4' });
     expect(stats.warningDetails).toEqual([
-      { code: 'georefMapUnit', params: { unit: 'YARD' }, model: 'North: wing', message: expect.stringMatching(/^North: wing: Cannot express map unit "YARD"/) },
+      { code: 'georefMapUnit', params: { unit: 'VENDOR UNIT' }, model: 'North: wing', message: expect.stringMatching(/^North: wing: Cannot express map unit "VENDOR UNIT"/) },
       { code: 'georefNoPosition', editsLeftOut: true, model: 'South', message: 'South: Georeferencing edits were not written. Georeferencing was not exported: no position was given for the new IfcProjectedCRS.' },
     ]);
     for (const { message } of stats.warningDetails ?? []) expect(stats.warnings).toContain(message);
 
     const ifc2x3 = await new MergedExporter(inputs.slice(0, 1)).exportAsync({ schema: 'IFC2X3' });
-    expect(ifc2x3.stats.warningDetails).toMatchObject([{ code: 'georefIfc2x3', editsLeftOut: true, model: 'North: wing' }]);
+    expect(ifc2x3.stats.warningDetails).toContainEqual(expect.objectContaining({ code: 'georefIfc2x3', editsLeftOut: true, model: 'North: wing' }));
   });
 
   it('a merge that converts models to one length unit says which model each advisory is about', async () => {
@@ -104,5 +104,33 @@ describe('stats.warningDetails (#14777)', () => {
     }
     expect(warningDetail('mergeConversionScale', { ids: '#1, #2', model: 'b' }).message)
       .toBe('The viewer cannot show its map conversions #1, #2 (ids in "b") at their own scale in the merged unit, so their Scale is written as the IFC specification reads it.');
+  });
+
+  it('a merge of models with different units says how many models and which units', async () => {
+    const GRAM = '#3=IFCSIUNIT(*,.MASSUNIT.,$,.GRAM.);', KILOGRAM = '#3=IFCSIUNIT(*,.MASSUNIT.,.KILO.,.GRAM.);';
+    // Angles in degrees, with a value in them.
+    const DEGREES = ["#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", '#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);', '#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);',
+      '#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);', "#50=IFCPROPERTYSINGLEVALUE('Slope',$,IFCPLANEANGLEMEASURE(30.),$);"];
+    const first: MergeModelInput = { id: 'p', name: 'Primary', dataStore: await model([KILOGRAM], 'IFC4', '$', ',#3') };
+    const metres: MergeModelInput = { id: 'g', name: 'Grams', dataStore: await model([GRAM], 'IFC4', '$', ',#3') };
+    const millimetres: MergeModelInput = { id: 'm', name: 'Millimetres', dataStore: await model([KILOGRAM], 'IFC4', '.MILLI.', ',#3') };
+    const degrees: MergeModelInput = { id: 'd', name: 'Degrees', dataStore: await model([KILOGRAM, ...DEGREES], 'IFC4', '.MILLI.', ',#3,#4') };
+    const apart = (count: number, units: string, advice: string) => [
+      { code: 'mergeFederated', params: { count, units }, message: expect.any(String), also: [
+        { code: 'mergeSeveralProjects', params: { projects: count + 1 }, message: expect.any(String) },
+        { code: advice, message: expect.any(String) },
+      ] },
+    ];
+    for (const [models, expected] of [
+      [[first, metres], [{ code: 'mergeUnitsNotConverted', params: { count: 1, units: 'MASSUNIT' }, message: expect.any(String) }]],
+      [[first, millimetres], apart(1, 'length', 'mergeFederatedNormalize')],
+      [[first, millimetres, degrees], apart(2, 'length, plane angle', 'mergeFederatedAngle')],
+    ] as const) {
+      const merger = new MergedExporter([...models]);
+      for (const { stats } of [merger.export({ schema: 'IFC4' }), await merger.exportAsync({ schema: 'IFC4' })]) {
+        expect(stats.warningDetails).toEqual(expected);
+        expect(stats.warningDetails?.map(({ message }) => message)).toEqual(stats.warnings);
+      }
+    }
   });
 });

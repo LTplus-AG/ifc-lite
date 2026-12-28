@@ -13,8 +13,9 @@ import { localModelPath } from '../model-input.js';
 import { guardOutputs } from '../same-file.js';
 import { writeFile } from 'node:fs/promises';
 import { createHeadlessContext, scanCompletenessWarnings } from '../loader.js';
-import { getFlag, getAllFlags, hasFlag, fatal, printJson, positionals, parseExpressId } from '../output.js';
+import { getFlag, getAllFlags, hasFlag, fatal, printJson, positionals, parseExpressId, splitInlineValues } from '../output.js';
 import { createSourceMutationView } from './mutation-base.js';
+import { MUTATE_VALUE_FLAGS, parseWhereFilter, resolveWhereFlag } from './where-parse.js';
 import type { PropertyPath } from '@ifc-lite/mutations';
 import { compareFilterValue } from '@ifc-lite/query';
 import { StepExporter } from '@ifc-lite/export';
@@ -24,30 +25,8 @@ import type { EntityData } from '@ifc-lite/sdk';
 
 // Re-exported so `mutate.test.ts` keeps importing these straight from
 // `./mutate.js`; the implementation lives in the sibling module above.
-export { ATTRIBUTE_INDEX, applyAttributeMutations };
+export { ATTRIBUTE_INDEX, applyAttributeMutations, parseWhereFilter };
 export type { SkippedAttributeMutation };
-
-/**
- * Parse a --where filter string.
- */
-export function parseWhereFilter(filter: string): { psetName: string; propName: string; operator: string; value?: string } {
-  const dotIdx = filter.indexOf('.');
-  if (dotIdx <= 0) {
-    fatal(`Invalid --where syntax: "${filter}". Expected: PsetName.PropName[=Value]`);
-  }
-  const psetName = filter.slice(0, dotIdx);
-  const rest = filter.slice(dotIdx + 1);
-  for (const op of ['!=', '>=', '<=', '>', '<', '=', '~']) {
-    const opIdx = rest.indexOf(op);
-    if (opIdx > 0) {
-      const propName = rest.slice(0, opIdx);
-      const value = rest.slice(opIdx + op.length);
-      const mappedOp = op === '~' ? 'contains' : op;
-      return { psetName, propName, operator: mappedOp, value };
-    }
-  }
-  return { psetName, propName: rest, operator: 'exists' };
-}
 
 /**
  * Parse a --set value. Supports two forms:
@@ -103,8 +82,8 @@ export function coerceValue(value: string): { coerced: string | number | boolean
 export function matchesFilter(actual: unknown, operator: string, expected?: string): boolean {
   if (operator === 'exists') return actual != null;
   if (actual == null || expected == null) return false;
-  // Use query's equality before numeric ordering so identifiers like '001' and '1' stay distinct.
-  if (operator === '=' || operator === '!=') return compareFilterValue(actual, operator, expected);
+  // Use query's equality and regex matching before numeric ordering so identifiers like '001' and '1' stay distinct.
+  if (operator === '=' || operator === '!=' || operator === 'matches') return compareFilterValue(actual, operator, expected);
   const numActual = Number(actual);
   const numExpected = Number(expected);
   const isNumeric = !isNaN(numActual) && !isNaN(numExpected);
@@ -156,10 +135,10 @@ function parseRenameArg(input: string): { from: PropertyPath; to: PropertyPath }
   return { from: parse(paths[0]), to: parse(paths[1]) };
 }
 
-/** Flags that take a value: the value is never the model path (`--out x.ifc m.ifc`). */
-const MUTATE_VALUE_FLAGS = new Set(['--id', '--out', '--set', '--rename', '--type', '--where']);
-
-export async function mutateCommand(args: string[]): Promise<void> {
+export async function mutateCommand(rawArgs: string[]): Promise<void> {
+  const args = splitInlineValues(rawArgs, [...MUTATE_VALUE_FLAGS]);
+  const propFilter = resolveWhereFlag(args, MUTATE_VALUE_FLAGS);
+  const parsedWhere = propFilter !== undefined ? parseWhereFilter(propFilter) : undefined;
   const [filePath] = positionals(args, MUTATE_VALUE_FLAGS);
   if (!filePath) fatal('Usage: ifc-lite mutate <file.ifc> --id <N> (--set P=V | --rename Old=New) --out output.ifc');
 
@@ -169,7 +148,6 @@ export async function mutateCommand(args: string[]): Promise<void> {
   const renameStrs = getAllFlags(args, '--rename');
   const renames = renameStrs.map(parseRenameArg);
   const outPath = getFlag(args, '--out');
-  const propFilter = getFlag(args, '--where');
   const jsonOutput = hasFlag(args, '--json');
 
   if (!setStrs.length && !renames.length) fatal('--set or --rename is required.');
@@ -203,25 +181,24 @@ export async function mutateCommand(args: string[]): Promise<void> {
       process.stderr.write(`Note: Auto-corrected type "${trimmed}" → "${prefixed}"\n`);
       return prefixed;
     });
-    let q = bim.query().byType(...normalizedTypes);
-    if (propFilter) {
-      const parsed = parseWhereFilter(propFilter);
+    const q = bim.query().byType(...normalizedTypes);
+    if (parsedWhere) {
       // Try standard property where first
       const filtered = q.toArray().filter(e => {
         // Check property sets
         const psets = bim.properties(e.ref);
         for (const pset of psets) {
-          if (pset.name === parsed.psetName) {
-            const prop = pset.properties?.find(p => p.name === parsed.propName);
-            if (prop && matchesFilter(prop.value, parsed.operator, parsed.value)) return true;
+          if (pset.name === parsedWhere.psetName) {
+            const prop = pset.properties?.find(p => p.name === parsedWhere.propName);
+            if (prop && matchesFilter(prop.value, parsedWhere.operator, parsedWhere.value)) return true;
           }
         }
         // Fallback: check quantity sets (Qto_* aware)
         const qsets = bim.quantities(e.ref);
         for (const qset of qsets) {
-          if (qset.name === parsed.psetName) {
-            const qty = qset.quantities?.find(q => q.name === parsed.propName);
-            if (qty && matchesFilter(qty.value, parsed.operator, parsed.value)) return true;
+          if (qset.name === parsedWhere.psetName) {
+            const qty = qset.quantities?.find(q => q.name === parsedWhere.propName);
+            if (qty && matchesFilter(qty.value, parsedWhere.operator, parsedWhere.value)) return true;
           }
         }
         return false;

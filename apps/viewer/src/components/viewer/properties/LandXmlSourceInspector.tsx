@@ -15,7 +15,7 @@ import {
   type LandXmlSourceRecord,
   type LandXmlSourceRef,
 } from '@/hooks/ingest/landXmlSemantics';
-import { semanticDetailRows, semanticNavigationAt, semanticNavigationCount } from './landXmlSemanticInspection.js';
+import { semanticDetailRows, semanticNavigationAt, semanticNavigationCount, surfaceStateKeys } from './landXmlSemanticInspection.js';
 import { LandXmlAlignmentSourceInspector } from './LandXmlAlignmentSourceInspector.js';
 
 interface LandXmlSourceInspectorProps {
@@ -306,7 +306,7 @@ export function LandXmlSourceInspector({ models, selected, onSelect }: LandXmlSo
       </div>}
       <div className="space-y-2 p-4 text-xs text-muted-foreground">
         <p><span className="font-semibold">{t('properties.landXmlSource.kind')}:</span> {record.kind}</p>
-        {terrain && <p><span className="font-semibold">{t('properties.landXmlSource.renderState')}:</span> {record.surface.renderState}</p>}
+        {terrain && <p><span className="font-semibold">{t('properties.landXmlSource.renderState')}:</span> {t(surfaceStateKeys[record.surface.renderState])}</p>}
         {document && <p><span className="font-semibold">{t('properties.landXmlSource.capabilities')}:</span> {JSON.stringify(document.capabilities)}</p>}
         {document?.units && <p><span className="font-semibold">{t('properties.landXmlSource.units')}:</span> {t(
           document.units.assumed ? 'properties.landXmlSource.unitsAssumed' : 'properties.landXmlSource.unitsDeclared',

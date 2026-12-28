@@ -65,12 +65,12 @@ impl Ledger {
     }
 
     /// Distinct entities with at least one delivered nomination.
-    pub(crate) fn modified_count(&self) -> usize {
+    pub(crate) fn modified_count(&self, omitted: &HashSet<u32>) -> usize {
         let mut entities = HashSet::new();
         for (kind, ids) in &self.nominated {
             let delivered = self.delivered.get(kind);
             for id in ids {
-                if delivered.is_some_and(|d| d.contains(id)) {
+                if !omitted.contains(id) && delivered.is_some_and(|d| d.contains(id)) {
                     entities.insert(*id);
                 }
             }

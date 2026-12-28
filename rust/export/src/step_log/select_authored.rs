@@ -16,16 +16,6 @@ use super::select_named::{
 };
 use super::values::{typed_marker_in, typed_token, Unwritable};
 
-/// The attributes no schema declares OPTIONAL whose SELECT holds measures and no text: `(class, slot, schemas)`,
-/// with the schema bits of `SELECT_SLOTS`. Blank text clears any other measure. These have no unset form
-/// (`isOptionalSlot`).
-const REQUIRED_MEASURES: &[(&str, usize, u8)] = &[
-    ("IFCCURVESEGMENT", 2, 4),
-    ("IFCCURVESEGMENT", 3, 4),
-    ("IFCFILLAREASTYLEHATCHING", 1, 7),
-    ("IFCPOINTBYDISTANCEEXPRESSION", 0, 4),
-];
-
 fn qualified_select_in(
     leaves: &[(&str, &str)],
     value: &Value,
@@ -171,10 +161,6 @@ pub(super) fn authored_select(
     }
     if let Value::String(s) = effective {
         if is_qualifiable_string(s) && !leaves.iter().any(|(_, b)| matches!(*b, "STRING" | "BINARY")) {
-            let required = REQUIRED_MEASURES.iter().any(|r| r.0 == upper && r.1 == index && (r.2 & bit) != 0);
-            if required && s.trim().is_empty() {
-                return Ok(NamedSelect::Rejected(invalid_member(s, select)));
-            }
             return named_select(upper, index, s, to, notes);
         }
     }

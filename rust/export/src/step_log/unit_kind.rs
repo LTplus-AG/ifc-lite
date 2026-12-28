@@ -4,6 +4,7 @@
 //! What an edit does not name stays while the measure keeps its kind: 42 mm
 //! set to 45 is 45 mm, but set to a mass, to text or to a plain number it has
 //! no millimetres. Only a number takes over a unit, also from an empty value.
+//! A property that is cleared stays in its unit.
 //! A unit the edit names is written as named.
 
 use std::collections::{HashMap, HashSet};
@@ -90,24 +91,18 @@ impl Before<'_> {
     /// `keepsPropertyUnit`, for a unit the edit does not name.
     fn keeps_unit(&self, edit: &PropMut) -> bool {
         let next_family = edit.value_type.map_or_else(|| self.family(), family);
-        // An empty text is written `$`: the property was cleared and is still in its unit.
-        let cleared = next_family == pvt::STRING && edit.value.is_null();
+        // An empty number or text is written `$`: the property was cleared and is still in its unit, unless the
+        // edit names a measure of another kind. A text type names none.
+        let cleared = edit.value.is_null() && matches!(next_family, pvt::REAL | pvt::STRING);
         if next_family != pvt::REAL && !cleared {
             return false;
         }
-        let next = key(edit.data_type.as_deref());
-        if self.unset
-            && self.data_type.is_none()
-            && self.ty == pvt::STRING
-            && next_family == pvt::REAL
-            && next.as_deref().is_none_or(is_numeric)
-        {
+        let next = key(edit.data_type.as_deref()).filter(|k| !cleared || is_numeric(k));
+        if self.unset && self.data_type.is_none() && self.ty == pvt::STRING && next.as_deref().is_none_or(is_numeric) {
             return true;
         }
-        let same_family = next_family == self.family();
-        let Some(next) = next else { return same_family };
-        let Some(before) = key(self.data_type) else { return false };
-        (same_family || next_family == pvt::REAL) && kind(&before) == kind(&next)
+        let Some(next) = next else { return cleared || self.family() == pvt::REAL };
+        key(self.data_type).is_some_and(|before| kind(&before) == kind(&next))
     }
 }
 

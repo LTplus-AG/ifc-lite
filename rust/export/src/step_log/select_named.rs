@@ -199,6 +199,16 @@ pub(super) fn is_numeric_base(base: &str) -> bool {
     matches!(base, "REAL" | "NUMBER" | "INTEGER")
 }
 
+/// The attributes no schema declares OPTIONAL whose SELECT holds measures and no text: `(class, slot, schemas)`,
+/// with the schema bits of `SELECT_SLOTS`. These have no unset form (`isOptionalSlot`), so blank text is refused.
+/// It clears any other measure.
+const REQUIRED_MEASURES: &[(&str, usize, u8)] = &[
+    ("IFCCURVESEGMENT", 2, 4),
+    ("IFCCURVESEGMENT", 3, 4),
+    ("IFCFILLAREASTYLEHATCHING", 1, 7),
+    ("IFCPOINTBYDISTANCEEXPRESSION", 0, 4),
+];
+
 /// `serializeNamedSelectSlot`.
 pub(super) fn named_select(
     upper: &str,
@@ -218,6 +228,9 @@ pub(super) fn named_select(
     }
 
     let trimmed = value.trim();
+    if trimmed.is_empty() && REQUIRED_MEASURES.iter().any(|r| r.0 == upper && r.1 == index && (r.2 & bit) != 0) {
+        return Ok(NamedSelect::Rejected(invalid_member(value, select)));
+    }
     if trimmed.is_empty() || trimmed == "$" {
         return Ok(NamedSelect::Written("$".to_string()));
     }

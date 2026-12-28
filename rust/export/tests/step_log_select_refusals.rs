@@ -142,9 +142,12 @@ fn a_named_edit_of_a_measure_select_refuses_the_same_values() {
     let body = format!(
         "{GEOMETRY}#5=IFCCURVESEGMENT(.CONTINUOUS.,#8,IFCLENGTHMEASURE(1.),IFCPARAMETERVALUE(2.),#3);\n"
     );
-    for bad in [".T.", ".F.", ".U.", ".HIGH.", "true", "high", "#4", "IFCMASSMEASURE(3.)", "IFCLENGTHMEASURE('x')", "(1.,2.)"] {
+    for bad in [".T.", ".F.", ".U.", ".HIGH.", "true", "high", "#4", "IFCMASSMEASURE(3.)", "IFCLENGTHMEASURE('x')", "(1.,2.)", "", "  "] {
         let log = json!({
-            "mutations": [named(5, "SegmentStart", bad), named(100, "SegmentStart", bad)],
+            "mutations": [
+                named(5, "SegmentStart", bad), named(100, "SegmentStart", bad),
+                named(5, "SegmentLength", bad), named(100, "SegmentLength", bad),
+            ],
             "newEntities": [{ "expressId": 100, "type": "IfcCurveSegment",
                 "attributes": [".CONTINUOUS.", "#8", typed("IfcLengthMeasure", json!(1)), typed("IfcParameterValue", json!(2)), "#3"] }],
         });
@@ -155,8 +158,44 @@ fn a_named_edit_of_a_measure_select_refuses_the_same_values() {
                 let kept = format!("#{id}=IFCCURVESEGMENT(.CONTINUOUS.,#8,IFCLENGTHMEASURE(1.),IFCPARAMETERVALUE(2.),#3);");
                 assert_eq!(entity_line(&text, id), kept, "{bad} merge={merge}");
                 assert_refused(&warnings, id, "SegmentStart", &reason);
+                assert_refused(&warnings, id, "SegmentLength", &reason);
             }
         }
+    }
+}
+
+#[test]
+fn blank_text_in_a_named_edit_clears_only_an_optional_measure() {
+    let body = format!(
+        "{GEOMETRY}\
+         #5=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,IFCPARAMETERVALUE(0.25),IFCLENGTHMEASURE(3.),#4);\n\
+         #9=IFCCURVESEGMENT(.CONTINUOUS.,#8,IFCLENGTHMEASURE(1.),IFCPARAMETERVALUE(2.),#3);\n\
+         #11=IFCCURVESEGMENT(.CONTINUOUS.,#8,IFCLENGTHMEASURE(1.),IFCPARAMETERVALUE(2.),#3);\n"
+    );
+    let log = json!({ "mutations": [
+        named(5, "StartParam", "  "),
+        named(5, "EndParam", ""),
+        // The refused blank leaves the earlier edit in place.
+        named(9, "SegmentLength", "IFCLENGTHMEASURE(5.)"),
+        named(9, "SegmentLength", ""),
+        // `$` is an explicit clear, as in a positional edit.
+        named(11, "SegmentLength", "$"),
+    ] });
+    for merge in [false, true] {
+        let (text, warnings) = export("IFC4X3", &body, &log, merge);
+        assert_eq!(entity_line(&text, 5), "#5=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,$,$,#4);", "merge={merge}");
+        assert_eq!(
+            entity_line(&text, 9),
+            "#9=IFCCURVESEGMENT(.CONTINUOUS.,#8,IFCLENGTHMEASURE(1.),IFCLENGTHMEASURE(5.),#3);",
+            "merge={merge}"
+        );
+        assert_eq!(
+            entity_line(&text, 11),
+            "#11=IFCCURVESEGMENT(.CONTINUOUS.,#8,IFCLENGTHMEASURE(1.),$,#3);",
+            "merge={merge}"
+        );
+        assert_eq!(refused_warnings(&warnings).len(), 1, "merge={merge}: {warnings:#?}");
+        assert_refused(&warnings, 9, "SegmentLength", "\"\" is not a valid member of IfcCurveMeasureSelect");
     }
 }
 

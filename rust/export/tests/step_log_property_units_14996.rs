@@ -142,6 +142,24 @@ fn text_takes_over_no_unit_from_an_earlier_edit() {
 fn a_cleared_value_is_still_in_its_unit() {
     assert_eq!(edited("Width", json!(null), REAL, None, None), "$,#31");
     assert_eq!(edited("Blank", json!(null), STRING, None, None), "$,#31");
+    // Whatever it held before, and whether the caller calls the empty value a text or a number.
+    for name in ["Width", "PlainReal", "Lengths", "Range", "Blank", "Note", "Flag", "State"] {
+        for value_type in [STRING, LABEL, IDENTIFIER, TEXT, REAL, INTEGER] {
+            assert_eq!(edited(name, json!(null), value_type, None, None), "$,#31", "{name}, type {value_type}");
+        }
+    }
+    // Only a cleared text keeps it, not a text that holds something.
+    assert_eq!(edited("Width", json!("wide"), STRING, None, None), "IFCLABEL('wide'),$");
+}
+
+#[test]
+fn a_cleared_value_leaves_its_unit_only_for_another_kind_of_measure() {
+    // A text type names no measure, and the same kind of measure has the same unit.
+    assert_eq!(edited("Width", json!(null), STRING, Some("IFCLABEL"), None), "$,#31");
+    assert_eq!(edited("Width", json!(null), STRING, Some("IFCPOSITIVELENGTHMEASURE"), None), "$,#31");
+    assert_eq!(edited("Blank", json!(null), STRING, Some("IFCLENGTHMEASURE"), None), "$,#31");
+    assert_eq!(edited("Width", json!(null), REAL, Some("IFCMASSMEASURE"), None), "$,$");
+    assert_eq!(edited("Width", json!(null), STRING, Some("IFCMASSMEASURE"), None), "$,$");
 }
 
 #[test]

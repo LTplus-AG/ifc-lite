@@ -2,7 +2,7 @@
 
 Property editing and mutation tracking for IFClite. Edit IFC properties, quantities, and attributes in-place via an overlay pattern — original data stays read-only, changes export back to STEP. Supports undo / redo, change-set sharing, bulk updates, and CSV import.
 
-`MutablePropertyView.getQuantityMutation(entityId, qsetName, quantityName)` reads the current quantity override, including `unitRemoved`. It returns `undefined` when no override exists. Use this live state when retaining a source unit: an explicit removal must stay removed, including after an edit which omits its unit. The append-only mutation journal is unsuitable for current-state reads after Undo or `skipHistory` writes.
+`MutablePropertyView.getQuantityMutation(entityId, qsetName, quantityName)` reads the current quantity override, including `unitRemoved`. It returns `undefined` when no override exists. Use this live state when retaining a source unit: an explicit removal must stay removed, including after an edit which omits its unit. A view without a quantity reader does not know which sets the file has, so after `createQuantitySet` over a set added in the session it finds only the new members. If you read the sets of the file yourself, pass `{ includeReplaced: true }` as the last argument to get the replaced edits too. The append-only mutation journal is unsuitable for current-state reads after Undo or `skipHistory` writes.
 
 ## Installation
 

@@ -38,6 +38,7 @@ import { attributeLayout, removePositionalAttributeOverlay, writeAttributeOverla
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
 import { draftExpressIdLimit, giveExpressId, type DraftPurpose } from './express-id-watermark.js';
 import type { RecordedUnit } from './quantity-unit-size.js';
+import { isUnlistedProperty, isUnlistedQuantity } from './unlisted-rows.js';
 
 export type { AttributeExtractor } from './effective-changes.js';
 export type { NamedPropertyExtractor, PropertyExtractor, QuantityExtractor, QuantityBaseRevision } from './base-property-sets.js';
@@ -53,7 +54,6 @@ export class MutablePropertyView extends MutableOverlayState {
   private predefinedSetNames: PredefinedSetLookup | undefined;
   private readonly detaches = new EffectiveDetaches();
   protected override hasGlobalId(id: number): boolean { return this.createdHasGlobalId(id) ?? Boolean(this.attributeExtractor?.(id, 'GlobalId')); }
-
   constructor(private readonly baseTable: PropertyTable | null, private readonly modelId: string) {
     super();
     registerCooperativeOverlay(this, {
@@ -83,7 +83,6 @@ export class MutablePropertyView extends MutableOverlayState {
 
   /** Copy the effective overlay and its read configuration for inspection of this revision. */
   snapshotForInspection(): MutablePropertyView { return this.detachedReadView(this.copyOverlayState()); }
-
   private detachedReadView(state: ReturnType<MutableOverlayState['copyOverlayState']>): MutablePropertyView {
     const snapshot = new MutablePropertyView(this.baseTable, this.modelId);
     snapshot.onDemandExtractor = this.onDemandExtractor; snapshot.namedExtractor = this.namedExtractor;
@@ -164,7 +163,7 @@ export class MutablePropertyView extends MutableOverlayState {
     return withPredefined(this.sourcePropertySets(id, view), this.predefinedSetNames?.(this.resolveBaseEntityId(id), id, view));
   }
   /** The element's sets, edits applied. With `options.asked`, only those whose name it accepts; the others need not be decoded. */ getForEntity(entityId: number, baseProvider?: (baseId: number) => PropertySet[], options?: { asked?: (setName: string) => boolean }): OverlayPropertySet[] { return readPropertiesForEntity(this.overlayContext(), entityId, baseProvider, false, options?.asked); }
-  getPropertyValue(entityId: number, psetName: string, propName: string): PropertyValue | null { return readPropertyValue(this.overlayContext(), entityId, psetName, propName) ?? null; }
+  getPropertyValue(entityId: number, psetName: string, propName: string): PropertyValue | null { return isUnlistedProperty({ propertyMutations: this.propertyMutations, newPsets: this.newPsets }, () => this.overlayContext(), entityId, psetName, propName, this.hasPropertyBase()) ? null : readPropertyValue(this.overlayContext(), entityId, psetName, propName) ?? null; }
   /** Check an effective rename source, including empty sets and null-valued members. */
   propertyPathStatus(entityId: number, path: PropertyPath): 'present' | 'missing-property-set' | 'missing-property' { return resolvePropertyPath(this.overlayContext(), entityId, path).status; }
   /** Rename sets or rename/move members on all selected owners as one undo operation. */
@@ -202,7 +201,7 @@ export class MutablePropertyView extends MutableOverlayState {
   replayFileUnitProperty(mutation: Mutation, skipHistory = false): boolean {
     validatePropertyUnitMarks(mutation);
     const { entityId, psetName, propName } = mutation;
-    if (!psetName || !propName || !hasRenamedSource(this.getPropertyMutation(entityId, psetName, propName), this.mutationHistory, mutation)) return false;
+    if (!psetName || !propName || !hasRenamedSource(readPropertyMutation(this.propertyMutations, entityId, psetName, propName), this.mutationHistory, mutation)) return false;
     const replay = (view: MutablePropertyView) => replayFileUnitPropertyOverlay(view.overlayContext(), view.mutationHistory, mutation, skipHistory);
     return this.write(skipHistory, entityId, ['property', psetName, propName], () => skipHistory ? replay(this) : recordCompoundMutation(this, replay));
   }
@@ -322,7 +321,8 @@ export class MutablePropertyView extends MutableOverlayState {
   getMutations(since = 0): Mutation[] { return liveJournal(this.mutationHistory.slice(since), this.detachedSets); }
   getMutationCount(): number { return this.mutationHistory.length; }
   getMutationsForEntity(entityId: number): Mutation[] { return liveJournal(historyForEntity(this.mutationHistory, entityId), this.detachedSets); }
-  getPropertyMutation(entityId: number, psetName: string, propName: string): Readonly<PropertyMutation> | undefined { return readPropertyMutation(this.propertyMutations, entityId, psetName, propName); }
+  /** The edit of a property, if the list shows it. Without a reader, and while a record is replayed, the row as stored: an export with the file's own sets needs it (#14735). */ getPropertyMutation(entityId: number, psetName: string, propName: string, options?: { includeReplaced?: boolean }): Readonly<PropertyMutation> | undefined { return !options?.includeReplaced && this.replaying.id === null && this.hasPropertyBase() && isUnlistedProperty({ propertyMutations: this.propertyMutations, newPsets: this.newPsets }, () => this.overlayContext(), entityId, psetName, propName, true) ? undefined : readPropertyMutation(this.propertyMutations, entityId, psetName, propName); }
+  /** The edit of a quantity, if the list shows it. A caller that reads the sets of the file itself asks with `includeReplaced`: a view without a reader cannot tell that the file has a set created again (#14735). */ override getQuantityMutation(entityId: number, qsetName: string, quantityName: string, options?: { includeReplaced?: boolean }): ReturnType<MutableOverlayState['getQuantityMutation']> { return !options?.includeReplaced && isUnlistedQuantity({ quantityMutations: this.quantityMutations, newQsets: this.newQsets }, () => this.overlayContext(), entityId, qsetName, quantityName, this.quantityExtractor !== null) ? undefined : super.getQuantityMutation(entityId, qsetName, quantityName); }
   hasChanges(entityId?: number): boolean {
     return entityId === undefined ? this.hasPendingChanges() : hasEntityOverlayChanges({ ...this.overlayContext(), detachedSets: this.effectiveDetaches(entityId) }, entityId);
   }

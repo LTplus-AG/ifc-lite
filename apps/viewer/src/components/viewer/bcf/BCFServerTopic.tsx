@@ -93,7 +93,7 @@ function PublishTopic({ source, topic }: { source: PanelSource; topic: BCFTopic 
       {record && entry && (pending || record.batchId === source.id) && (
         <div>
           <p>{t('bcf.topicPublish.previous')}</p>
-          <ul><BCFOutboxEntry record={record} entry={entry} label={String(entry.payload.title)}
+          <ul><BCFOutboxEntry record={record} entry={entry} label={String(entry.payload.title ?? record.batchName ?? entry.topicGuid)}
             connection={connected ? connection : null} /></ul>
         </div>
       )}

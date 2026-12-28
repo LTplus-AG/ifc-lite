@@ -83,7 +83,7 @@ export interface OutboxEntry {
   dependsOn?: string;
   /** Draft comment id or viewpoint GUID this entry publishes. */
   subject?: string;
-  /** The exact request body, frozen when queued. */
+  /** The queued intent. For panel updates the sending claim records the merged owned fields. */
   payload: Record<string, unknown>;
   /** Connector + project + effect + payload identity; equal digests are the same intended write. */
   digest: string;

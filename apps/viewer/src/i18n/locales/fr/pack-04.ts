@@ -243,5 +243,5 @@ export const pack04Fr = {
   'bcfDrafts.attention.batch': 'Lot {name} → {project} sur {server}',
   'bcfDrafts.attention.flow': 'Écritures Flow → {project} sur {server}',
   'bcfDrafts.attention.panel': 'Sujet BCF {name} → {project} sur {server}',
-  'bcfDrafts.attention.panelReload': 'Pour publier à nouveau après un rechargement, chargez le projet en direct dans Serveur BCF et publiez depuis les détails du sujet.',
+  'bcfDrafts.attention.panelReload': 'Vérifiez le serveur avant d’effacer l’envoi en attente. Pour recréer un sujet absent après un rechargement, gardez le sujet local ouvert et chargez le même projet avec le même compte. Enregistrez d’abord les autres modifications locales. Publiez depuis les détails du sujet.',
 } satisfies Catalogue;

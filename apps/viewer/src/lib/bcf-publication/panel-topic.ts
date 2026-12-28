@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { BCFTopic } from '@ifc-lite/bcf';
+import type { BCFProject, BCFTopic } from '@ifc-lite/bcf';
 import { loadApi } from '../../services/bcf-server-session.js';
 import { digestStrings } from '../bcf-drafts/draft-footer.js';
 import { clipOutboxText } from './outbox-codec.js';
@@ -10,6 +10,27 @@ import { dispatchPublication, sameTarget, type DispatchReport, type PublicationC
 import { entryDigest, ownedFields, sameOwnedFields } from './outbox-plan.js';
 import { mutatePublication, withPanelLock } from './outbox-store.js';
 import type { BcfPublication, OutboxEntry, PublicationTarget } from './outbox-types.js';
+
+// Only a live pull of the same target can make a cleared local create publishable again.
+// Never add it to the server baseline: its next explicit publication is still a POST.
+export function keepClearedCreates(pulled: BCFProject, local: BCFProject | null, source: PanelSource,
+  records: BcfPublication[]): BCFProject {
+  if (!local || local.projectId !== source.target.projectId) return pulled;
+  let topics: Map<string, BCFTopic> | undefined;
+  for (const record of records) {
+    const [entry] = record.entries;
+    if (!entry || record.origin !== 'panel' || record.imported || record.entries.length !== 1
+      || entry.operation !== 'createTopic' || entry.state !== 'failed' || entry.receipt || entry.remoteTopicGuid
+      || (entry.failure?.code !== 'confirmed-absent' && entry.failure?.cause !== 'matches-rejected')
+      || record.target.projectId !== source.target.projectId || record.target.serverUrl !== source.target.serverUrl
+      || record.target.userId !== source.target.userId || record.id !== panelRecordId(source, entry.topicGuid)) continue;
+    const topic = local.topics.get(entry.topicGuid);
+    if (!topic || pulled.topics.has(topic.guid)) continue;
+    topics ??= new Map(pulled.topics);
+    topics.set(topic.guid, topic);
+  }
+  return topics ? { ...pulled, topics } : pulled;
+}
 
 /** Live pull only. The store replaces the topic map on edit, leaving this baseline intact. */
 export interface PanelSource {
@@ -66,12 +87,8 @@ function sameFieldValue(left: unknown, right: unknown): boolean {
   return JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
 }
 
-/**
- * Build an update payload by sending the user's local value only for fields
- * edited since the last confirmed local snapshot (`lastLocal`), keeping the
- * server `baseline` value for every unchanged field so server-added defaults
- * and colleague edits are preserved across title-only updates and retries.
- */
+// Keep intent sparse even when Overwrite is authorized. Untouched fields,
+// including the title, come from the fresh server topic at dispatch.
 function buildUpdatePayload(
   fields: OwnedFieldMap,
   currentLocal: Record<string, unknown>,
@@ -89,12 +106,8 @@ function buildUpdatePayload(
       } else if (hasFieldValue(baseline, field) && CLEARABLE_FIELDS.has(field)) {
         payload[field] = field === 'labels' ? [] : null;
       }
-    } else if (hasFieldValue(baseline, field)) {
-      const baseValue = baseline?.[field];
-      payload[field] = Array.isArray(baseValue) ? [...baseValue] : baseValue;
     }
   }
-  if (typeof payload.title !== 'string') payload.title = fields.title;
   return payload;
 }
 
@@ -147,7 +160,6 @@ async function publishLocked(id: string, source: PanelSource, topic: BCFTopic, c
       return null;
     }
     const operation = remoteTopicGuid ? 'updateTopic' : 'createTopic';
-    // PUT overlays the fresh GET; keep unchanged fields at baseline and apply only local edits/clears.
     const payload: Record<string, unknown> = operation === 'createTopic'
       ? { ...fields }
       : buildUpdatePayload(fields, currentLocal, lastLocal, baseline);
@@ -155,7 +167,7 @@ async function publishLocked(id: string, source: PanelSource, topic: BCFTopic, c
       id: entryId, topicGuid: topic.guid, operation, payload, remoteTopicGuid,
       baseline: baseline ? { ...baseline } : undefined, state: 'queued', attempts: 0, queuedAt: at,
       digest: entryDigest(target, operation, topic.guid, payload),
-      force: previous?.force && previous.state === 'queued' && sameOwnedFields(payload, previous.payload),
+      force: previous?.force && previous.state === 'queued' && JSON.stringify(payload) === JSON.stringify(previous.payload),
     };
     return {
       version: 1, id, origin: 'panel', batchId: source.id,

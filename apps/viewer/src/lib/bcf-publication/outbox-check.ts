@@ -282,17 +282,28 @@ export async function rejectCandidates(id: string, entryId: string, reviewed: Ou
   const fresh = checked.record.entries.find(item => item.id === entryId);
   if (checked.record.origin !== 'panel' || fresh?.check?.result !== 'ambiguous') return { ok: true, closed: false, matchesChanged: false };
   if (fresh.check.noteCode === 'list-incomplete') return { ok: true, closed: false, matchesChanged: false };
-  const seen = new Set(reviewed.candidates.map(item => JSON.stringify(item)));
-  if (fresh.check.candidates.some(item => !seen.has(JSON.stringify(item)))) return { ok: true, closed: false, matchesChanged: true };
+  const fingerprints = (check: OutboxCheck) => check.candidates.map(item => JSON.stringify(item)).sort();
+  const seen = fingerprints(reviewed);
+  const matchesReview = (check: OutboxCheck) => {
+    const stored = fingerprints(check);
+    return stored.length === seen.length && stored.every((item, index) => item === seen[index]);
+  };
+  if (!matchesReview(fresh.check)) return { ok: true, closed: false, matchesChanged: true };
   let applied = false;
+  let changed = false;
   const record = await mutatePublication(id, current => {
     const latest = current?.entries.find(item => item.id === entryId);
-    applied = !!current && !!latest && CHECKABLE.has(latest.state) && latest.check?.at === checked.check.at;
+    const check = latest?.check;
+    // Another tab can commit a different check in the same millisecond, even on a CAS retry.
+    changed = check?.result === 'ambiguous' && !matchesReview(check);
+    applied = current?.origin === 'panel' && !!latest && CHECKABLE.has(latest.state)
+      && check?.result === 'ambiguous' && check.at === checked.check.at && check.noteCode !== 'list-incomplete' && !changed;
     if (!applied || !current || !latest) return null;
     const { blocked: _blocked, check: _check, ...rest } = latest;
     const failure = ownFailure(now.toISOString(), { code: 'discarded', cause: 'matches-rejected' });
     return replaceEntry(current, { ...rest, state: 'failed', failure }, now.toISOString());
   });
+  if (changed && record) return { ok: true, closed: false, matchesChanged: true };
   return applied && record ? { ok: true, closed: true, matchesChanged: false } : { ok: false, reason: 'storage' };
 }
 

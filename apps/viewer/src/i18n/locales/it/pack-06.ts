@@ -250,5 +250,5 @@ export const pack06It = {
   'bcfDrafts.attention.batch': 'Lotto {name} → {project} su {server}',
   'bcfDrafts.attention.flow': 'Scritture di Flusso → {project} su {server}',
   'bcfDrafts.attention.panel': 'Topic BCF {name} → {project} su {server}',
-  'bcfDrafts.attention.panelReload': 'Per pubblicare di nuovo dopo un ricaricamento, carica il progetto live in Server BCF e pubblica dai dettagli dell’argomento.',
+  'bcfDrafts.attention.panelReload': 'Verifica il server prima di cancellare l’invio in sospeso. Per ricreare un argomento assente dopo un ricaricamento, tieni aperto l’argomento locale e carica lo stesso progetto con lo stesso account. Salva prima le altre modifiche locali. Pubblica dai dettagli dell’argomento.',
 } satisfies Catalogue;

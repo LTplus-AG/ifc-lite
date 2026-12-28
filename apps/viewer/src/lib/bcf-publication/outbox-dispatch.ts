@@ -24,7 +24,7 @@ import { ownFailure } from './outbox-text.js';
 import { RefusalError } from '../refusal.js';
 import { startupRefusal } from '../startup-refusals.js';
 export { classifyWriteError } from '@ifc-lite/flow-nodes/bcf-publication';
-import { confirmedOwnedFields, normalizeServerUrl, sameOwnedFields } from './outbox-plan.js';
+import { confirmedOwnedFields, entryDigest, normalizeServerUrl, sameOwnedFields, statedOwnedFields } from './outbox-plan.js';
 import { preflightPublication, type PreflightReport } from './outbox-preflight.js';
 import type { PublicationServerRules } from './outbox-server-rules.js';
 import { markBlocked, markDone, markFailed, markSending, markUncertain, replaceEntry, waitingOn } from './outbox-state.js';
@@ -75,7 +75,7 @@ function remoteTopic(record: BcfPublication, entry: OutboxEntry): { guid?: strin
   return { guid: dependency?.receipt?.remoteGuid, actions: dependency?.receipt?.topicActions };
 }
 
-type Prepared = { send: (request: BcfRequestOptions) => Promise<OutboxReceipt> } | { refuse: OutboxFailure } | { block: 'remote-conflict' };
+type Prepared = { panelPayload?: Record<string, unknown>; send: (request: BcfRequestOptions) => Promise<OutboxReceipt> } | { refuse: OutboxFailure } | { block: 'remote-conflict' };
 
 class InvalidReceiptIdError extends RefusalError {
   constructor() {
@@ -98,8 +98,8 @@ async function prepare(connection: PublicationConnection, record: BcfPublication
     refuse: ownFailure(at, { code: 'rejected', cause: 'payload-field', subject: field }),
   });
   // A topic write's receipt keeps what the server stored, the baseline of the next update's conflict check.
-  const topicReceipt = (written: BcfTopicDto): OutboxReceipt => ({ ...receipt(written.guid, written.authorization?.topic_actions),
-    fields: confirmedOwnedFields(written, entry.payload) });
+  const topicReceipt = (written: BcfTopicDto, sent = entry.payload): OutboxReceipt => ({ ...receipt(written.guid, written.authorization?.topic_actions),
+    fields: confirmedOwnedFields(written, sent) });
   if (entry.operation === 'createTopic') {
     if (typeof payload.title !== 'string') return invalidPayload('title');
     const write = { ...payload, title: payload.title };
@@ -124,16 +124,17 @@ async function prepare(connection: PublicationConnection, record: BcfPublication
     const refusal = denied('update', remote.authorization?.topic_actions);
     if (refusal) return refusal;
     if (!entry.force && !sameOwnedFields(remote, entry.baseline)) return { block: 'remote-conflict' };
-    if (typeof payload.title !== 'string') return invalidPayload('title');
-    // BIMcollab PUT replaces the topic. Keep other fields (including vendor
-    // extensions) from the fresh GET, without response-only `authorization` or
-    // persisting them in the outbox.
+    // BIMcollab replaces the topic. Only the local patch overrides the latest
+    // GET. Keep the sent owned fields for recovery, never vendor data or permissions.
     const { authorization: _authorization, ...remoteBody } = remote;
-    const write = { ...(record.origin === 'panel' ? remoteBody : {}), ...payload, title: payload.title };
-    return { send: async options => {
+    const body: Record<string, unknown> = record.origin === 'panel' ? { ...remoteBody, ...payload } : payload;
+    if (typeof body.title !== 'string') return invalidPayload('title');
+    const write = { ...body, title: body.title };
+    const panelPayload = record.origin === 'panel' ? statedOwnedFields(write) : undefined;
+    return { panelPayload, send: async options => {
       const written = await client.updateTopic(projectId, topicGuid, write, options);
       if (record.origin === 'panel' && written.guid !== topicGuid) throw new InvalidReceiptIdError();
-      return topicReceipt(written);
+      return topicReceipt(written, panelPayload);
     } };
   }
   if (entry.operation === 'createComment') {
@@ -199,7 +200,10 @@ export async function dispatchPublication(id: string, connection: PublicationCon
     const claimed = await mutatePublication(id, record => {
       if (options.canSend && !options.canSend()) return null;
       const latest = record?.entries.find(item => item.id === entryId);
-      return record && latest?.state === 'queued' ? replaceEntry(record, markSending(latest, at), at) : null;
+      if (!record || latest?.state !== 'queued') return null;
+      const payload = prepared.panelPayload;
+      const sending = payload ? { ...latest, payload, digest: entryDigest(record.target, latest.operation, latest.topicGuid, payload) } : latest;
+      return replaceEntry(record, markSending(sending, at), at);
     });
     if (claimed?.entries.find(item => item.id === entryId)?.state !== 'sending') return { ...report, stopped: 'storage' };
     if (options.canSend && !options.canSend()) {

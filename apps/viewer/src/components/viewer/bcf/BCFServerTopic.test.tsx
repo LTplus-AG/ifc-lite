@@ -10,9 +10,11 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { cleanup, click, render, type, waitFor } from '@/test/render.js';
+import { decodeBcfProject, encodeBcfProject } from '@/lib/bcf-project/project-codec';
+import { decodePublication } from '@/lib/bcf-publication/outbox-codec';
+import type { ContentRow } from '@/lib/storage/content-database';
 import { FolderOpfs } from '@/test/folder-opfs';
 import { checkEntry, requeueAfterCheck } from '@/lib/bcf-publication/outbox-check';
-import { publishPanelTopic } from '@/lib/bcf-publication/panel-topic';
 import { inFlightEntries, initializeBcfOutbox, readPublications, useBcfOutbox } from '@/lib/bcf-publication/outbox-store';
 import { clearBcfServerConfig, createConnectedClient, saveBcfServerConfig } from '@/services/bcf-server';
 import { useViewerStore } from '@/store';
@@ -276,19 +278,64 @@ test('#15513 denied update, concurrent edit and account switch cannot silently o
   assert.deepEqual(peer.writes, []);
 });
 
-test('#15513 post-reload outbox attention clears an absent panel write without a dead send-again action', async () => {
+async function authorizeOverwrite() {
+  press(update);
+  await waitFor(() => find('Overwrite with my update')?.disabled === false, 'conflict detected');
+  press('Overwrite with my update');
+  await waitFor(() => find(update)?.disabled === false, 'overwrite authorized');
+}
+
+test('#15513 overwriting a title keeps a colleague’s latest description even if the PUT receipt is lost', async () => {
+  const peer = await load();
+  act(() => state().updateTopic('a', { title: 'Local title' }));
+  peer.topics.set('a', { ...peer.topics.get('a'), description: 'Colleague edit' });
+  await authorizeOverwrite();
+  assert.deepEqual(peer.writes, []);
+  peer.topics.set('a', { ...peer.topics.get('a'), description: 'Latest edit' });
+  peer.loseResponse = true;
+  press(update);
+  await waitFor(() => find('Check server')?.disabled === false, 'lost PUT receipt');
+  assert.equal(peer.topics.get('a')?.title, 'Local title');
+  assert.equal(peer.topics.get('a')?.description, 'Latest edit');
+  press('Check server');
+  await waitFor(() => text().includes('Found on the server: a'), 'merged fields identify the committed update');
+  assert.deepEqual(peer.writes, ['PUT a']);
+});
+
+test('#15513 overwriting an explicit clear takes the title and unchanged status from the fresh GET', async () => {
+  const peer = await load();
+  act(() => state().updateTopic('a', { description: undefined }));
+  peer.topics.set('a', { ...peer.topics.get('a'), title: 'Remote title', topic_status: 'Closed' });
+  await authorizeOverwrite();
+  press(update);
+  await waitFor(() => text().includes('Server receipt a'), 'clear confirmed');
+  assert.equal(peer.topics.get('a')?.description, null);
+  assert.equal(peer.topics.get('a')?.title, 'Remote title');
+  assert.equal(peer.topics.get('a')?.topic_status, 'Closed');
+  assert.deepEqual(peer.writes, ['PUT a']);
+});
+
+test('#15513 a restored absent create survives a same-project pull and can be published explicitly', async () => {
   const peer = await load();
   addTopic();
   peer.dropBeforeCommit = true;
   press(create);
   await waitFor(() => !!find('Check server') && !find('Check server')?.disabled, 'uncertain panel write');
+  act(() => state().updateTopic('local', { description: 'Edited after sending' }));
   cleanup();
-  await state().clearBcfProject();
+  const project = state().bcfProject;
+  assert.ok(project);
+  const encoded = encodeBcfProject(project);
+  assert.ok(encoded.ok);
+  const restored = decodeBcfProject(encoded.data);
+  assert.ok(restored);
+  state().setBcfProject(restored);
+  assert.equal(state().bcfServerSource, null);
   await initializeBcfOutbox();
   render(<BCFDraftsDialog open onOpenChange={() => undefined} />);
   await waitFor(() => !!find('Check server') && !find('Check server')?.disabled, 'outbox attention ready');
   assert.ok(text().includes('BCF topic Door'));
-  assert.ok(text().includes('load the project live in BCF Server'));
+  assert.ok(text().includes('load the same project with the same account'));
   press('Check server');
   await waitFor(() => !!find('Clear pending write (no trace found)'), 'absent write can be cleared');
   assert.equal(find('Send again (no trace found)'), undefined);
@@ -297,7 +344,21 @@ test('#15513 post-reload outbox attention clears an absent panel write without a
   const cleared = (await readPublications())[0]?.entries[0];
   assert.equal(cleared?.state, 'failed');
   assert.equal(cleared?.failure?.code, 'confirmed-absent');
+  cleanup();
+  render(<BCFServerDialog open onOpenChange={() => undefined} />);
+  await waitFor(() => find('Load topics')?.disabled === false, 'same project available');
+  press('Load topics');
+  press('Replace and load');
+  await waitFor(() => !!state().bcfServerSource, 'live project loaded');
+  cleanup();
+  assert.equal(state().bcfProject?.topics.get('local')?.description, 'Edited after sending');
   assert.deepEqual(peer.writes, ['POST ']);
+  state().setActiveTopic('local');
+  render(<BCFPanel onClose={() => undefined} />);
+  press(create);
+  await waitFor(() => text().includes('Server receipt server-1'), 'restored topic published');
+  assert.equal(peer.topics.get('server-1')?.description, 'Edited after sending');
+  assert.deepEqual(peer.writes, ['POST ', 'POST ']);
 });
 
 test('#15513 titles over 200 characters publish cleanly with a clipped outbox batchName', async () => {
@@ -336,12 +397,9 @@ test('#15513 another tab cannot clear a live POST before its late receipt', asyn
   let release!: () => void;
   const peer = await load({}, new Promise<void>(resolve => { release = resolve; }));
   addTopic();
-  const source = state().bcfServerSource;
-  const topic = state().bcfProject?.topics.get('local');
-  assert.ok(source && topic);
   const connection = { client: await createConnectedClient(), serverUrl: config.serverUrl, userId: config.userId };
   const firstTab = navigator.locks;
-  const sending = publishPanelTopic(source, topic, connection);
+  press(create);
   try {
     await waitFor(() => peer.writes.length === 1, 'POST reached the server');
     const [record] = await readPublications();
@@ -356,10 +414,14 @@ test('#15513 another tab cannot clear a live POST before its late receipt', asyn
   } finally {
     switchTab(firstTab);
     release();
-    await assert.doesNotReject(sending);
   }
+  await waitFor(() => text().includes('Server receipt server-1') && find(update)?.disabled === false, 'late receipt confirmed');
   assert.equal((await pendingWrite())?.receipt?.remoteGuid, 'server-1');
-  await publishPanelTopic(source, { ...topic, title: 'Door moved' }, connection);
+  act(() => state().updateTopic('local', { title: 'Door moved' }));
+  press(update);
+  await waitFor(() => useBcfOutbox.getState().entries.some(
+    record => record.entries[0]?.operation === 'updateTopic' && record.entries[0]?.state === 'done',
+  ), 'update confirmed after late receipt');
   assert.deepEqual(peer.writes, ['POST ', 'PUT server-1']);
   assert.equal(peer.topics.get('server-1')?.title, 'Door moved');
 });
@@ -367,12 +429,9 @@ test('#15513 another tab cannot clear a live POST before its late receipt', asyn
 test('#15513 without cross-tab exclusion a panel publish leaves the outbox and server untouched', async () => {
   const peer = await load();
   addTopic();
-  const source = state().bcfServerSource;
-  const topic = state().bcfProject?.topics.get('local');
-  assert.ok(source && topic);
-  const connection = { client: await createConnectedClient(), serverUrl: config.serverUrl, userId: config.userId };
   Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined });
-  assert.equal(await publishPanelTopic(source, topic, connection), 'storage');
+  press(create);
+  await waitFor(() => text().includes('The publication plan could not be saved, so nothing was sent.'), 'storage refusal');
   assert.equal(await pendingWrite(), undefined);
   assert.deepEqual(peer.writes, []);
 });
@@ -432,6 +491,36 @@ test('#15513 ruling out every match closes a lost create without sending, and on
   assert.equal(peer.topics.get('server-2')?.title, 'Door level 2');
   assert.equal(peer.topics.get('older')?.title, 'Door');
   assert.equal(peer.topics.get('older')?.creation_author, 'colleague@example.org');
+});
+
+test('#15513 another tab can replace the candidate list within the same millisecond', async (t) => {
+  const peer = await createBesideNamesake();
+  const put = IDBObjectStore.prototype.put;
+  let replacedAt: string | undefined;
+  // Queue a second transaction behind the recheck, ahead of the closing read.
+  // Keep its timestamp identical and add a candidate the reviewer never saw.
+  t.mock.method(IDBObjectStore.prototype, 'put', function (this: IDBObjectStore, row: ContentRow, key?: IDBValidKey) {
+    const request = put.call(this, row, key);
+    const record = row.kind === 'bcfOutbox' && !replacedAt ? decodePublication(row.payload) : null;
+    const check = record?.entries[0]?.check;
+    if (check?.result === 'ambiguous') {
+      replacedAt = check.at;
+      check.candidates.push({ guid: 'newer', title: 'Door' });
+      const other = this.transaction.db.transaction('items', 'readwrite').objectStore('items');
+      put.call(other, { ...row, revision: row.revision + 1, payload: record });
+    }
+    return request;
+  });
+  press('None of these is ours');
+  await waitFor(() => text().includes('The matches on the server have changed') || find(create)?.disabled === false,
+    'decision on the replaced list');
+  const pending = await pendingWrite();
+  assert.ok(replacedAt);
+  assert.equal(pending?.state, 'uncertain');
+  assert.equal(pending?.check?.at, replacedAt);
+  assert.deepEqual(pending?.check?.candidates.map(item => item.guid), ['older', 'newer']);
+  assert.equal(find(create)?.disabled, true);
+  assert.deepEqual(peer.writes, ['POST ']);
 });
 
 test('#15513 a match that appears during the review keeps the write open until it was compared too', async () => {

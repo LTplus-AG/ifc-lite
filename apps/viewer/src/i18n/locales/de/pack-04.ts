@@ -261,5 +261,5 @@ export const pack04De = {
   'bcfDrafts.attention.batch': 'Stapel {name} → {project} auf {server}',
   'bcfDrafts.attention.flow': 'Flow-Schreibvorgänge → {project} auf {server}',
   'bcfDrafts.attention.panel': 'BCF-Thema {name} → {project} auf {server}',
-  'bcfDrafts.attention.panelReload': 'Um nach einem Neuladen erneut zu veröffentlichen, das Projekt live im BCF-Server laden und aus den Themendetails veröffentlichen.',
+  'bcfDrafts.attention.panelReload': 'Vor dem Löschen des ausstehenden Vorgangs den Server prüfen. Um nach einem Neuladen ein fehlendes Thema erneut zu erstellen, das lokale Thema geöffnet lassen und dasselbe Projekt mit demselben Konto laden. Andere lokale Änderungen vorher sichern. Das Thema über die Themendetails veröffentlichen.',
 } satisfies Catalogue;

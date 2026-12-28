@@ -68,7 +68,7 @@ function OutboxAttention({ excludeId }: { excludeId: string | null }) {
           )}
           <ul>{record.entries.filter(entry => entry.state === 'uncertain' || entry.state === 'blocked').map(entry => (
             <BCFOutboxEntry key={entry.id} record={record} entry={entry}
-              label={String(entry.payload.title ?? entry.payload.comment ?? entry.subject ?? entry.id)}
+              label={String(entry.payload.title ?? entry.payload.comment ?? entry.subject ?? (record.origin === 'panel' ? record.batchName : undefined) ?? entry.id)}
               connection={connection && sameTarget(record, connection) ? connection : null}
               allowOverwrite={record.origin !== 'panel'} />
           ))}</ul>

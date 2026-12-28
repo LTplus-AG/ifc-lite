@@ -153,5 +153,5 @@ export const bcfDraftsEn = {
   'bcfDrafts.attention.batch': 'Batch {name} → {project} on {server}',
   'bcfDrafts.attention.flow': 'Flow writes → {project} on {server}',
   'bcfDrafts.attention.panel': 'BCF topic {name} → {project} on {server}',
-  'bcfDrafts.attention.panelReload': 'To publish again after a reload, load the project live in BCF Server and publish from the topic details.',
+  'bcfDrafts.attention.panelReload': 'Clear the pending write only after checking the server. To retry a missing create after a reload, keep the local topic open and load the same project with the same account. Save other local work first. Publish from the topic details.',
 } satisfies Record<string, TranslationValue>;

@@ -45,6 +45,8 @@ import {
 } from '@/services/bcf-server';
 import { isBimcollabServerUrl } from '@ifc-lite/source-bimcollab/lite';
 import { isSameBcfAccount } from '@/services/bcf-server-config';
+import { readPublications } from '@/lib/bcf-publication/outbox-store';
+import { keepClearedCreates } from '@/lib/bcf-publication/panel-topic';
 import { BCFServerConnectForm } from './BCFServerConnectForm';
 
 interface BCFServerDialogProps {
@@ -174,7 +176,7 @@ export function BCFServerDialog({ open, onOpenChange }: BCFServerDialogProps) {
     const project = projects?.find((p) => p.project_id === selectedProjectId);
     const account = loadBcfServerConfig();
     if (!project || !account || !config || !isSameBcfAccount(config, account)) return;
-    // Loading replaces the panel's project wholesale; local topics may be
+    // Loading replaces the project except for cleared panel creates. Local topics may be
     // unexported work, so overwriting them needs an explicit second click.
     const localTopics = useViewerStore.getState().bcfProject?.topics.size ?? 0;
     if (localTopics > 0 && replaceCount === null) {
@@ -196,13 +198,19 @@ export function BCFServerDialog({ open, onOpenChange }: BCFServerDialogProps) {
           signal,
         );
         if (!isCurrent()) return;
+        const recover = isBimcollabServerUrl(account.serverUrl) && account.userId
+          && useViewerStore.getState().bcfProject?.projectId === project.project_id;
+        const records = recover ? await readPublications() : [];
+        if (!isCurrent()) return;
         const current = loadBcfServerConfig();
         if (!current || !isSameBcfAccount(account, current)) return;
         const { userId, serverUrl, clientId } = account;
-        setBcfProject(result.project, isBimcollabServerUrl(serverUrl) && userId ? {
+        const source = isBimcollabServerUrl(serverUrl) && userId ? {
           id: crypto.randomUUID(), clientId, topics: result.project.topics,
           target: { userId, serverUrl, projectId: project.project_id, projectName: project.name || project.project_id },
-        } : undefined);
+        } : undefined;
+        const local = useViewerStore.getState().bcfProject;
+        setBcfProject(source ? keepClearedCreates(result.project, local, source, records) : result.project, source);
         posthog.capture('bcf_server_synced', {
           topic_count: result.project.topics.size,
           warning_count: result.warnings.length,

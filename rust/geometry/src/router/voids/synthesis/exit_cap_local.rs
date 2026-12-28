@@ -22,7 +22,7 @@ pub(super) enum Contact {
 /// sample and the facet test draw the same line. Read at all eight corners of
 /// the frame box: on a turned frame `lo` and `hi` can both sit nearer the
 /// origin than a mixed corner (half as far at 45 degrees).
-pub(super) fn flush_band(f: &CutterFrame) -> f64 {
+pub(in super::super) fn flush_band(f: &CutterFrame) -> f64 {
     let corner = |i: usize| {
         let pick = |k: usize, lo: f64, hi: f64| if i >> k & 1 == 0 { lo } else { hi };
         f.point_at(pick(0, f.lo.x, f.hi.x), pick(1, f.lo.y, f.hi.y), pick(2, f.lo.z, f.hi.z))

@@ -202,9 +202,18 @@ pub(crate) fn body_representation(
 /// The mesh as one representation item, and the `RepresentationType` a
 /// shape holding it declares.
 pub(crate) fn mesh_item(emit: &mut Emit, m: &TriangleMesh) -> Result<(u32, &'static str), String> {
-    let closed = is_closed(m);
+    mesh_item_as(emit, m, is_closed(m))
+}
+
+/// Whether `schema` has tessellated geometry; without it a mesh is faces.
+pub(crate) fn is_tessellated(schema: &str) -> bool {
+    ifc_lite_core::attribute_names_for_schema(schema, "IFCTRIANGULATEDFACESET").is_some()
+}
+
+/// [`mesh_item`], written as closed or open as the caller says.
+pub(crate) fn mesh_item_as(emit: &mut Emit, m: &TriangleMesh, closed: bool) -> Result<(u32, &'static str), String> {
     let triangles = &m.triangles;
-    if ifc_lite_core::attribute_names_for_schema(emit.schema, "IFCTRIANGULATEDFACESET").is_some() {
+    if is_tessellated(emit.schema) {
         let coords = m
             .positions
             .iter()
@@ -260,7 +269,7 @@ pub(crate) fn mesh_item(emit: &mut Emit, m: &TriangleMesh) -> Result<(u32, &'sta
 /// opposite ways, pass the edge test and enclose nothing; a surface wound
 /// inward encloses a negative volume and is written open rather than as an
 /// inside-out solid.
-fn is_closed(m: &TriangleMesh) -> bool {
+pub(crate) fn is_closed(m: &TriangleMesh) -> bool {
     let mut edges: HashMap<(u32, u32), u32> = HashMap::new();
     for t in &m.triangles {
         for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {

@@ -187,7 +187,8 @@ impl ProfileProcessor {
             // Placement.Location), which the linear-placement sampler
             // interpolates between (#859).
             if segment.ifc_type == IfcType::IfcCurveSegment {
-                if let Some(points) = crate::curve_segment::sample_curve_segment(&segment, decoder)
+                if let Some(points) =
+                    crate::curve_segment::try_sample_curve_segment(&segment, decoder).transpose()?
                 {
                     for p in points {
                         if result.last().is_none_or(|last: &Point3<f64>| {

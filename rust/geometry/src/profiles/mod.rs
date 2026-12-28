@@ -353,6 +353,7 @@ impl ProfileProcessor {
     ) -> Result<Vec<Point3<f64>>> {
         self.active_quality.set(quality);
         self.curve_budget.set(MAX_CURVE_NODES);
+        let _budget = crate::curve_segment::budget::scope();
         self.get_curve_points_with_depth(curve, decoder, 0)
     }
 }

@@ -507,8 +507,8 @@ describe('#15110 remote quantity-set deletion with unsent edits in the set', () 
     const wall = room.id(WALL);
 
     assert.equal(room.qtyValue('Qto_Own', 'Length'), 5);
-    state().setQuantity(room.modelId, wall, 'Qto_Own', 'Height', 3, QuantityType.Length);
-    state().setQuantity(room.modelId, wall, 'Qto_Other', 'Area', 12, QuantityType.Area);
+    recordRun(state, room.modelId)([room.view().setQuantity(wall, 'Qto_Own', 'Height', 3, QuantityType.Length)]);
+    recordRun(state, room.modelId)([room.view().setQuantity(wall, 'Qto_Other', 'Area', 12, QuantityType.Area)]);
     assert.equal(room.qtyValue('Qto_Own', 'Height'), 3);
 
     room.peerBDeletesQset('Qto_Own', ['Length', 'Width']);
@@ -534,7 +534,7 @@ describe('#15110 remote quantity-set deletion with unsent edits in the set', () 
     const room = await joinTwoPeers(t);
     const wall = room.id(WALL);
 
-    state().setQuantity(room.modelId, wall, 'Qto_Own', 'Height', 3, QuantityType.Length);
+    recordRun(state, room.modelId)([room.view().setQuantity(wall, 'Qto_Own', 'Height', 3, QuantityType.Length)]);
     room.view().deleteEntity(wall);
     useViewerStore.setState({ collabGeometryNotice: null });
 
@@ -588,7 +588,7 @@ describe('#15110 remote quantity-set deletion with unsent edits in the set', () 
       const room = await joinTwoPeers(t);
       const wall = room.id(WALL);
 
-      state().setQuantity(room.modelId, wall, 'Qto_Own', 'Height', 3, QuantityType.Length);
+      recordRun(state, room.modelId)([room.view().setQuantity(wall, 'Qto_Own', 'Height', 3, QuantityType.Length)]);
       assert.equal(room.qtyValue('Qto_Own', 'Height'), 3);
 
       if (mode === 'one-txn') {
@@ -684,11 +684,11 @@ describe('#15110 remote quantity-set deletion with unsent edits in the set', () 
     const room = await joinTwoPeers(t);
     const wall = room.id(WALL);
 
-    state().setQuantity(room.modelId, wall, 'Qto_Own', 'Height', 3, QuantityType.Length);
+    recordRun(state, room.modelId)([room.view().setQuantity(wall, 'Qto_Own', 'Height', 3, QuantityType.Length)]);
     room.peerBDeletesQset('Qto_Own', ['Length', 'Width']);
     assert.equal(room.qsetNames().includes('Qto_Own'), false, 'live: Qto_Own deleted');
 
-    state().setQuantity(room.modelId, wall, 'Qto_Own', 'Height', 4, QuantityType.Length);
+    recordRun(state, room.modelId)([room.view().setQuantity(wall, 'Qto_Own', 'Height', 4, QuantityType.Length)]);
     const ownQto = () => room.view().getQuantitiesForEntity(room.id(WALL))
       .filter(({ name }) => name === 'Qto_Own')
       .map(({ quantities }) => quantities.map(({ name, value }) => [name, value]));
@@ -723,10 +723,10 @@ for (const explicit of [false, true]) {
     const wall = room.id(WALL), path = room.path(WALL), set = 'Qto_New';
     const height = () => room.view().getQuantitiesForEntity(wall)
       .find(q => q.name === set)?.quantities.find(q => q.name === 'Height');
-    state().createQuantitySet(room.modelId, wall, set, [
+    recordRun(state, room.modelId)([room.view().createQuantitySet(wall, set, [
       { name: 'Height', value: 4, quantityType: QuantityType.Length, unit: 'mm' },
       { name: 'Width', value: 1, quantityType: QuantityType.Length },
-    ]);
+    ])]);
     // Only Width reached the room. Removing it lets the peer replace the whole set in one transaction.
     room.docA.transact(() => collab.setQuantityValue(room.docA, path, set, 'Width', 1, { type: 'IfcQuantityLength' }));
     noteSent(room.view, room.dataStore(), wall, { kind: 'quantity', set, name: 'Width' });

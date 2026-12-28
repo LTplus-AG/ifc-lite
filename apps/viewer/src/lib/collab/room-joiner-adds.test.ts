@@ -26,6 +26,7 @@ import { storeyAuthoringFrame } from '@/lib/authoring/storey-authoring-frame.js'
 import { DOOR_PLACE, OPENING_PLACE, WINDOW_PLACE } from '@/lib/commands/modeling/commands/hosted-place.js';
 import type { CommandContext, Workplane } from '@/lib/commands/modeling/types.js';
 import { recordWallTop, resolveWallTop } from '@/lib/commands/modeling/wall-top.js';
+import { recordRun } from '@/lib/model-placement/history.js';
 import { createStoreAdapter } from '@/sdk/adapters/store-adapter.js';
 import type { AuthoredElement } from '@/store/slices/authoredElement.js';
 import { commitStoreyOp, storeyOpRefusals } from '@/store/slices/mutation-storey.js';
@@ -317,7 +318,7 @@ describe('someone who joined a shared room adds an element (#14903)', () => {
     const guid = await add(room, WALL, PLACED);
     assert.equal(editsLostByLeaving(useViewerStore), 0, 'sent joiner add is not unsent');
     await room.rebuilt();
-    state().setQuantity(room.modelId, room.id(guid), 'Qto', 'Length', 4.5, QuantityType.Length);
+    recordRun(state, room.modelId)([state().getMutationView(room.modelId)!.setQuantity(room.id(guid), 'Qto', 'Length', 4.5, QuantityType.Length)]);
     assert.equal(editsLostByLeaving(useViewerStore), 1);
     state().undo(room.modelId);
     assert.equal(editsLostByLeaving(useViewerStore), 0);

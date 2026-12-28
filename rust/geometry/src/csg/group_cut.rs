@@ -204,7 +204,9 @@ impl ClippingProcessor {
             // It proves neither containment nor closure.
             let check_shells = changed && chunk.len() > 1
                 && raw.triangle_count() == current.triangle_count().saturating_add(chunk_tris);
-            let (next, closed) = match self.accept_cut(raw, OPENING, check_shells) {
+            let single_batch = changed && live.len() <= MAX_CUTTERS_PER_ARRANGEMENT;
+            let made_from = single_batch.then_some((current, chunk));
+            let (next, closed) = match self.accept_cut(raw, OPENING, check_shells, made_from) {
                 Ok(accepted) => accepted,
                 Err(refused) => {
                     #[cfg(feature = "opening-perf-trace")]

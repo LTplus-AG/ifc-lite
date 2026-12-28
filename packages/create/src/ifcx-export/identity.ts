@@ -12,7 +12,12 @@ import { str, type StepToken } from './step-records.js';
  */
 export type Role =
   | '#site' | '#site/aggregates' | '#building' | '#building/aggregates' | '#storey' | '#storey/contains'
-  | '#declares' | '#aggregates' | '#contains' | '#definesByType';
+  | '#declares' | '#aggregates' | '#contains' | '#definesByType' | '#definesByProperties' | '#nestsPorts' | '#material' | '#library'
+  | `#classification/${number}` | `#pset/${string}` | `#port/${string}` | `#accessory/${string}`;
+
+/** Role of a property set: of a node, or of the entity with the role `of`, which is none. */
+export const propertySetRole = (name: string, of?: `#accessory/${string}` | `#port/${string}`): Role =>
+  (of === undefined ? `#pset/${name}` : of.startsWith('#port/') ? `${of}/pset` : `${of}/pset/${name}`);
 
 /** GlobalId of an entity that is no node: two exports of one model have the same ones. */
 export function roleGuid(anchor: string, role: Role): StepToken {

@@ -7,7 +7,9 @@
 //! doing so would enclose another area, so here it is refused.
 
 use super::bspline_budget::{curve_visits, note_curve_capped};
+use super::curve_breaks::{chord_distance, chord_test, turns_at, turns_past};
 use super::curves::{parse_bspline_curve, parse_curve_knots, sample_whole, BSplineCurve};
+use crate::math::tol;
 use crate::{Error, Point3, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
@@ -16,29 +18,65 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 /// surface-of-revolution profile and composite edges use.
 ///
 /// Refused: a degree or point count past its bound, too few points, knots
-/// that do not fit them, data that does not resolve, and a curve with a point
-/// that is not finite. `spend` charges the
-/// profile's traversal budget with the sampling work before any control point
-/// is read; a refusal there is reported through `take_curve_capped`, like the
-/// other bounds.
+/// that do not fit them, data that does not resolve, a curve with a point
+/// that is not finite, and one with more corners than one sampled curve can
+/// keep whose outline cuts one off. Below `Medium` such a curve is sampled
+/// again at `Medium`, which keeps more. `spend` charges the profile's
+/// traversal budget with the work of each sampling, the first before any
+/// control point is read; a refusal there, or for lost corners, is reported
+/// through `take_curve_capped`, like the other bounds.
 pub(crate) fn sample_bspline_profile_curve(
     curve: &DecodedEntity,
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
-    spend: impl FnOnce(u32) -> Result<()>,
+    spend: impl Fn(u32) -> Result<()>,
 ) -> Result<Vec<Point3<f64>>> {
     let degree = curve.attr(slot::IfcBSplineCurve::DEGREE).and_then(|a| a.as_float()).unwrap_or(3.0) as usize;
     let points = curve.attr(slot::IfcBSplineCurve::CONTROL_POINTS_LIST).and_then(|a| a.as_list()).map_or(0, <[_]>::len);
-    spend(curve_visits(degree, points)).inspect_err(|_| note_curve_capped())?;
-    parse_bspline_curve(curve, decoder)
+    let charge = || spend(curve_visits(degree, points)).inspect_err(|_| note_curve_capped());
+    let refused = || Error::geometry(format!("B-spline curve #{} does not describe a profile segment", curve.id));
+    charge()?;
+    let parsed = parse_bspline_curve(curve, decoder)
         .ok()
         .flatten()
         .filter(|parsed| has_consistent_knots(parsed) && has_positive_multiplicities(curve))
-        .and_then(|parsed| {
-            let points = sample_whole(&parsed, decoder, quality);
-            (points.len() >= 2 && !parsed.overflowed()).then_some(points)
-        })
-        .ok_or_else(|| Error::geometry(format!("B-spline curve #{} does not describe a profile segment", curve.id)))
+        .ok_or_else(refused)?;
+    let mut outline = sample_whole(&parsed, decoder, quality, true);
+    let medium = TessellationQuality::Medium;
+    if parsed.over_cap() && quality.density_factor() < medium.density_factor() {
+        charge()?;
+        outline = sample_whole(&parsed, decoder, medium, true);
+    }
+    if parsed.over_cap() && !keeps_corners(&parsed, &outline, medium.chord_tolerance(decoder.length_unit_scale())) {
+        note_curve_capped();
+        return Err(refused());
+    }
+    if outline.len() < 2 || parsed.overflowed() {
+        return Err(refused());
+    }
+    Ok(outline)
+}
+
+/// Whether `outline` passes every corner of `curve`, in order. At a knot of
+/// multiplicity `degree` the curve passes through a control point, and turns
+/// there when its control polygon does. A turn no sharper than one segment's
+/// may be chorded as the sampler chords an arc ([`chord_test`]); a sharper one
+/// must be within `tolerance`, however long the chord: the teeth of a zigzag
+/// are small beside a chord over many of them. Both lists are walked once.
+fn keeps_corners(curve: &BSplineCurve, outline: &[Point3<f64>], tolerance: f64) -> bool {
+    let (p, points, knots) = (curve.degree, &curve.control_points, &curve.knots);
+    let hair = tol::KNOT_MERGE_EPS * (knots[knots.len() - 1] - knots[0]).min(1.0);
+    let off_chord = chord_test(tolerance, TessellationQuality::Medium);
+    let sharp = tol::EDGE_SEGMENT_ANGLE.tan();
+    let mut chords = outline.windows(2).peekable();
+    (1..points.len() - 1).filter(|&i| knots[i + p] - knots[i + 1] <= hair && turns_at(points, i)).all(|i| {
+        let (at, is_sharp) = (&points[i], turns_past(points, i, sharp));
+        let cut = |chord: &&[Point3<f64>]| {
+            if is_sharp { chord_distance(at, &chord[0], &chord[1]) > tolerance } else { off_chord(at, &chord[0], &chord[1]) }
+        };
+        while chords.next_if(cut).is_some() {}
+        chords.peek().is_some()
+    })
 }
 
 /// Whether every authored knot counts at least once, the same rule: expanding

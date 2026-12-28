@@ -13,7 +13,7 @@ use std::cell::Cell;
 use super::bspline::evaluate_bspline_curve;
 use super::bspline_budget::{MAX_BSPLINE_CURVE_CONTROL_POINTS, MAX_BSPLINE_DEGREE, MAX_BSPLINE_EDGE_SEGMENTS};
 use super::bspline_parse::{expand_knots, numbers, point_row};
-use super::curve_breaks::{bend_test, chord_distance, span_depths, turns_at, with_knot_breaks};
+use super::curve_breaks::{bend_test, chord_test, span_depths, turns_at, turns_past, with_knot_breaks, Corner};
 use super::curve_refine::refine_span;
 
 /// Extract a CartesianPoint's coordinates from a VertexPoint entity.
@@ -146,6 +146,9 @@ pub(super) struct BSplineCurve {
     /// Set once [`Self::at`] gave a point that is not finite. The sampler
     /// skips a NaN, so its points alone do not show it.
     overflowed: Cell<bool>,
+    /// Whether the last sampling had more corners than its cap could keep and
+    /// fell back to the uniform grid, which may cut them.
+    over_cap: Cell<bool>,
 }
 
 impl BSplineCurve {
@@ -165,6 +168,10 @@ impl BSplineCurve {
 
     pub(super) fn overflowed(&self) -> bool {
         self.overflowed.get()
+    }
+
+    pub(super) fn over_cap(&self) -> bool {
+        self.over_cap.get()
     }
 }
 
@@ -228,7 +235,7 @@ pub(super) fn parse_bspline_curve(
     if knots.len() <= degree {
         return Ok(None);
     }
-    Ok(Some(BSplineCurve { degree, control_points, weights, knots, overflowed: Cell::new(false) }))
+    Ok(Some(BSplineCurve { degree, control_points, weights, knots, overflowed: Cell::new(false), over_cap: Cell::new(false) }))
 }
 
 /// Sample points along a B-spline curve edge.
@@ -261,7 +268,7 @@ pub(super) fn sample_bspline_edge_curve_range(
     Ok(match parse_bspline_curve(curve, decoder)? {
         Some(parsed) => {
             let tolerance = quality.chord_tolerance(decoder.length_unit_scale());
-            sample_between(&parsed, start, curve_forward, trim_range, quality, tolerance)
+            sample_between(&parsed, start, curve_forward, trim_range, quality, tolerance, false)
         }
         None => vec![*start],
     })
@@ -279,18 +286,20 @@ pub(super) fn sample_bspline_curve_polyline(
     let Some(parsed) = parse_bspline_curve(curve, decoder)? else {
         return Ok(Vec::new());
     };
-    Ok(sample_whole(&parsed, decoder, quality))
+    Ok(sample_whole(&parsed, decoder, quality, false))
 }
 
 /// A decoded curve sampled over its whole domain, both endpoints included.
+/// `exact_corners` as in [`sample_between`].
 pub(super) fn sample_whole(
     parsed: &BSplineCurve,
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
+    exact_corners: bool,
 ) -> Vec<Point3<f64>> {
     let (t_min, t_max) = parsed.domain();
     let tolerance = quality.chord_tolerance(decoder.length_unit_scale());
-    let mut points = sample_between(parsed, &parsed.at(t_min), true, None, quality, tolerance);
+    let mut points = sample_between(parsed, &parsed.at(t_min), true, None, quality, tolerance, exact_corners);
     let end = parsed.at(t_max);
     if points.last().is_none_or(|last| (last - end).norm_squared() >= tol::SAMPLE_END_COINCIDENT_SQ) {
         points.push(end);
@@ -303,6 +312,10 @@ pub(super) fn sample_whole(
 ///
 /// Sample in curve order and reverse only the interior when walking
 /// backwards, so adjacent faces share bit-identical edge points.
+///
+/// With `exact_corners` (an area profile) every corner sharper than one
+/// segment's turn is a sample. Otherwise a corner is one only where it clears
+/// the chord test, whose allowance grows with the chord.
 fn sample_between(
     parsed: &BSplineCurve,
     start: &Point3<f64>,
@@ -310,6 +323,7 @@ fn sample_between(
     trim_range: Option<(f64, f64)>,
     quality: TessellationQuality,
     tolerance: f64,
+    exact_corners: bool,
 ) -> Vec<Point3<f64>> {
     let (t_min, t_max) = parsed.domain();
 
@@ -334,17 +348,24 @@ fn sample_between(
     grid.extend((1..seeds).map(|i| t_lo + (t_hi - t_lo) * (i as f64 / seeds as f64)));
     grid.push(t_hi);
     let refine = tolerance.is_finite() && tolerance > 0.0;
-    // A circular arc turning by `step` has sagitta / chord = tan(step / 4) / 2.
-    let turn_ratio = (tol::EDGE_SEGMENT_ANGLE / quality.density_factor() / 4.0).tan() / 2.0;
-    let off_chord = |p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>| {
-        let sagitta = chord_distance(p, a, b);
-        sagitta > tolerance && sagitta > turn_ratio * (b - a).norm()
-    };
+    let off_chord = chord_test(tolerance, quality);
     let bends = bend_test(|t| parsed.at(t), &off_chord);
     // A knot repeated past the degree lets the curve jump, a corner anyway.
     let p = parsed.degree;
-    let corner = |last: usize, count: usize| count > p || turns_at(&parsed.control_points, last.saturating_sub(p));
-    let breaks = with_knot_breaks(&grid, &parsed.knots, p, cap, corner, |t, a, b| refine && bends(t, a, b));
+    let sharp = tol::EDGE_SEGMENT_ANGLE.tan();
+    let corner = |last: usize, count: usize| {
+        let (points, i) = (&parsed.control_points, last.saturating_sub(p));
+        if exact_corners && turns_past(points, i, sharp) {
+            Corner::Kept
+        } else if count > p || turns_at(points, i) {
+            Corner::Probed
+        } else {
+            Corner::Smooth
+        }
+    };
+    let kept = with_knot_breaks(&grid, &parsed.knots, p, cap, corner, |t, a, b| refine && bends(t, a, b));
+    parsed.over_cap.set(kept.is_none());
+    let breaks = kept.unwrap_or_else(|| grid.clone());
     let depths = if refine { span_depths(&breaks, cap, seeds, breaks != grid) } else { vec![0; breaks.len() - 1] };
 
     // Keep the authored vertex separate from the evaluated start used for

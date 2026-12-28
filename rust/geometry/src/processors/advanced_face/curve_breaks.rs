@@ -8,41 +8,55 @@
 use std::cell::Cell;
 
 use crate::math::tol;
-use crate::Point3;
+use crate::{Point3, TessellationQuality};
+
+/// What the curve does at a knot repeated `degree` times or more, where it
+/// passes through a control point.
+pub(super) enum Corner {
+    /// No corner: left to refinement.
+    Smooth,
+    /// A corner a chord may stand in for where the curve does not bend off it.
+    Probed,
+    /// A corner that is always a sample, one on a grid parameter too: left to
+    /// the grid, a neighbour could take that slot.
+    Kept,
+}
 
 /// `grid` (increasing, both ends of the sampled span) plus the knots strictly
 /// inside it that the grid would otherwise step over:
 ///
 /// - every knot where the curve turns a corner (multiplicity >= degree and
 ///   `corner(last, count)`, told the knot's last index and multiplicity): a
-///   chord across it cuts the corner. Smooth joints are left to refinement;
+///   chord across it cuts the corner;
 /// - both ends of a short knot span that holds no sample, which the grid
 ///   would chord whole, and its middle too when that bends.
 ///
-/// Each is kept only where the curve `bends` off the chord between the
-/// samples around it (`bends(t, a, b)`, the refinement's own test): a knot
-/// on a straight run, or a hair from a sample, adds nothing. Each kept knot
-/// takes the place of its nearest interior grid parameter when that one is
+/// Each but a [`Corner::Kept`] one is kept only where the curve `bends` off the
+/// chord between the samples around it (`bends(t, a, b)`, the refinement's own
+/// test): a knot on a straight run, or a hair from a sample, adds nothing. Each
+/// kept knot takes the place of its nearest interior grid parameter when that one is
 /// still the grid's, instead of joining beside it. A knot span that loses
-/// its grid parameter that way gets its ends and middle, where they bend.
+/// its grid parameters that way gets its ends and middle, and those
+/// parameters, where they bend.
 /// A curve with no bending corner and no bending knot span missing a grid
 /// parameter keeps its grid unchanged.
-/// More than `cap` candidate corners fall back to the grid before evaluation.
-/// More than `cap` spans fall back to the corners (with the spans they
-/// rob), and past that to the grid alone: the per-edge work bound holds.
+/// More than `cap` spans fall back to the corners (with the spans they rob).
+/// `None` past that, and for more than `cap` candidate corners, before any
+/// evaluation: the per-edge work bound holds, and only the grid is left, which
+/// may cut corners.
 pub(super) fn with_knot_breaks(
     grid: &[f64],
     knots: &[f64],
     degree: usize,
     cap: usize,
-    corner: impl Fn(usize, usize) -> bool,
+    corner: impl Fn(usize, usize) -> Corner,
     bends: impl Fn(f64, f64, f64) -> bool,
-) -> Vec<f64> {
+) -> Option<Vec<f64>> {
     let (lo, hi) = (grid[0], grid[grid.len() - 1]);
     // An overflowing knot range (a NaN or infinite grid end) has no order
     // to break the grid in.
     if !(lo.is_finite() && hi.is_finite() && lo < hi) {
-        return grid.to_vec();
+        return Some(grid.to_vec());
     }
     let distinct = distinct_knots(knots);
     // A rejected bend costs a full curve evaluation too. Check the budget
@@ -52,37 +66,43 @@ pub(super) fn with_knot_breaks(
         Some(*end)
     });
     let candidates = distinct.iter().zip(ends).filter_map(|(&(t, count), end)| {
-        let (a, b) = chord(t, grid).filter(|_| count >= degree && corner(end - 1, count))?;
-        Some((t, a, b))
+        if count < degree || t <= lo || t >= hi {
+            return None;
+        }
+        match corner(end - 1, count) {
+            Corner::Smooth => None,
+            Corner::Probed => chord(t, grid).map(|around| (t, Some(around))),
+            Corner::Kept => Some((t, None)),
+        }
     });
     if candidates.clone().nth(cap).is_some() {
-        return grid.to_vec();
+        return None;
     }
     let mut corners = Vec::new();
-    for (knot, a, b) in candidates {
-        if bends(knot, a, b) {
+    for (knot, probe) in candidates {
+        if probe.is_none_or(|(a, b)| bends(knot, a, b)) {
             corners.push(knot);
             if corners.len() >= cap {
-                return grid.to_vec();
+                return None;
             }
         }
     }
     let mut breaks = skipped_span_ends(&distinct, grid, cap, &bends);
     breaks.extend_from_slice(&corners);
     if breaks.is_empty() {
-        return grid.to_vec();
+        return Some(grid.to_vec());
     }
     settle(grid, breaks, &distinct, cap, &bends)
         // Over the cap: the corners, which a chord cuts worst, plus the ends
         // of any span a corner empties.
         .or_else(|| settle(grid, corners, &distinct, cap, &bends))
-        .unwrap_or_else(|| grid.to_vec())
 }
 
-/// `grid` with `breaks` joined ([`take_grid_slots`]), plus the bending ends
-/// and middle of any knot span that held a grid parameter and lost it to
-/// them (taking a slot robs at most one span): too short to refine, such a
-/// span would chord whatever the lost sample caught. `None` past `cap` spans.
+/// `grid` with `breaks` joined ([`take_grid_slots`]), plus the bending ends,
+/// middle and lost grid parameters of any knot span that held a grid parameter
+/// and lost every one to them: too short to refine, such a span would chord
+/// whatever the lost sample caught, which its middle can miss. A span that
+/// keeps a grid parameter is left to refinement. `None` past `cap` spans.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn settle(
     grid: &[f64],
@@ -109,7 +129,8 @@ fn settle(
         let (a, b) = (pair[0].0.max(lo), pair[1].0.min(hi));
         if holds(grid, a, b) && !holds(&merged[..original_len], a, b) {
             // Test against the same sorted prefix throughout this pass.
-            for t in [a, b, f64::midpoint(a, b)] {
+            let lost = &grid[grid.partition_point(|&t| t <= a)..grid.partition_point(|&t| t < b)];
+            for t in [a, b, f64::midpoint(a, b)].into_iter().chain(lost.iter().copied()) {
                 if chord(t, &merged[..original_len]).is_some_and(|(a, b)| bends(t, a, b)) {
                     merged.push(t);
                 }
@@ -121,10 +142,10 @@ fn settle(
     (merged.len() - 1 <= cap).then_some(merged)
 }
 
-// Share the existing f64 ordering used by B-spline trim and surface cuts.
+// Every parameter here is finite, so the crate's NaN-last order is the plain one.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn order(points: &mut Vec<f64>) {
-    points.sort_by(f64::total_cmp);
+    points.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b));
     points.dedup();
 }
 
@@ -193,6 +214,20 @@ pub(super) fn bend_test(
     }
 }
 
+/// Whether a point is off a chord (`p`, `a`, `b`) by more than `tolerance`
+/// and by more than the turn one segment of `quality` may take.
+pub(super) fn chord_test(
+    tolerance: f64,
+    quality: TessellationQuality,
+) -> impl Fn(&Point3<f64>, &Point3<f64>, &Point3<f64>) -> bool {
+    // A circular arc turning by `step` has sagitta / chord = tan(step / 4) / 2.
+    let turn_ratio = (tol::EDGE_SEGMENT_ANGLE / quality.density_factor() / 4.0).tan() / 2.0;
+    move |p, a, b| {
+        let sagitta = chord_distance(p, a, b);
+        sagitta > tolerance && sagitta > turn_ratio * (b - a).norm()
+    }
+}
+
 /// Distance from `p` to the segment `a`-`b`.
 pub(super) fn chord_distance(p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>) -> f64 {
     let ab = b - a;
@@ -228,6 +263,12 @@ fn distinct_knots(knots: &[f64]) -> Vec<(f64, usize)> {
 pub(super) fn turns_at(points: &[Point3<f64>], i: usize) -> bool {
     /// A hundredth of a circle edge's segment.
     const NOISE: f64 = 0.01 * tol::EDGE_SEGMENT_ANGLE;
+    turns_past(points, i, NOISE)
+}
+
+/// Whether the control polygon turns at its point `i` by more than the angle
+/// whose tangent is `limit`. An end, with no leg on one side, counts as a turn.
+pub(super) fn turns_past(points: &[Point3<f64>], i: usize, limit: f64) -> bool {
     let (Some(before), Some(at), Some(after)) = (i.checked_sub(1).and_then(|h| points.get(h)), points.get(i), points.get(i + 1))
     else {
         return true;
@@ -235,7 +276,7 @@ pub(super) fn turns_at(points: &[Point3<f64>], i: usize) -> bool {
     let (leg, next) = (at - before, after - at);
     let along = leg.dot(&next);
     // A leg of no length has no direction: count it as a turn.
-    !(along > 0.0 && leg.cross(&next).norm() <= NOISE * along)
+    !(along > 0.0 && leg.cross(&next).norm() <= limit * along)
 }
 
 /// Both ends, strictly inside the sampled span, of every knot span that is

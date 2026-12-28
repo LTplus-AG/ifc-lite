@@ -13,9 +13,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { locateRattleBinaries, RattleUnavailableError, type RattleAttestation, type RattleValidationReport } from '@ifc-lite/validate/rattle';
+import type { RattleAttestation, RattleOptions, RattleValidationReport } from '@ifc-lite/validate/rattle';
 import { buildCommandHelp } from '../help.js';
 import { validateCommand } from './validate.js';
+
+const RATTLE_SUBPATH = ['@ifc-lite/validate', 'rattle'].join('/');
+let rattleModule: typeof import('@ifc-lite/validate/rattle') | undefined;
+try {
+  rattleModule = await import(/* @vite-ignore */ RATTLE_SUBPATH) as typeof import('@ifc-lite/validate/rattle');
+} catch {
+  // Reverted tree without ./rattle subpath: live tests below skip while CLI tests still run and observe the revert.
+}
 
 const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
 const CORPUS = path('../../../validate/parity/corpus/');
@@ -49,7 +57,10 @@ async function run(args: string[], deps?: Parameters<typeof validateCommand>[1])
 
 afterEach(() => { process.exitCode = 0; });
 
-const { available, binaries, bundles } = locateRattleBinaries();
+const located = rattleModule?.locateRattleBinaries();
+const available = located?.available ?? false;
+const binaries = located?.binaries ?? {};
+const bundles = located?.bundles ?? {};
 
 describe.skipIf(!binaries['ifc-where'] || !binaries['ifc-type'] || Object.keys(bundles).length < 6)('validate --verified with the rule bundles', () => {
   it('reports all 170 AC20 failures and what it evaluated', async () => {
@@ -101,7 +112,7 @@ describe.skipIf(!available)('validate --verified with the verified programs', ()
   }, 60_000);
 
   it('exits 1 and lists each finding with its span, also next to --express', async () => {
-    const result = await run([BROKEN, '--verified', '--express', '--json', '--rattle-bin', locateRattleBinaries().binDir!]);
+    const result = await run([BROKEN, '--verified', '--express', '--json', '--rattle-bin', located!.binDir!]);
     expect(result.exitCode).toBe(1);
     const output = result.json();
     expect(output.express?.status).toBe('invalid');
@@ -122,7 +133,9 @@ describe.skipIf(!available)('validate --verified with the verified programs', ()
 });
 
 describe('validate --verified without the verified programs', () => {
-  const unavailable = { validateVerified: () => Promise.reject(new RattleUnavailableError('no programs here')) };
+  const unavailableError = (message: string) =>
+    rattleModule ? new rattleModule.RattleUnavailableError(message) : Object.assign(new Error(message), { name: 'RattleUnavailableError' });
+  const unavailable = { validateVerified: () => Promise.reject(unavailableError('no programs here')) };
 
   it('exits 2 with a remedy and no report', async () => {
     const empty = mkdtempSync(join(tmpdir(), 'rattle-cli-'));
@@ -144,11 +157,63 @@ describe('validate --verified without the verified programs', () => {
     expect((await run([BROKEN, '--verified', '--fallback', '--json'], unavailable)).exitCode).toBe(1);
   }, 60_000);
 
-  it('does not let --fallback hide a crashed engine', async () => {
+  it('does not let --fallback hide a crashed engine or integrity error', async () => {
     const result = await run([VALID, '--verified', '--fallback', '--json'], { validateVerified: () => Promise.reject(new Error('ifc-rel failed')) });
     expect(result.exitCode).toBe(2);
     expect(result.json()).toMatchObject({ valid: false, verified: { status: 'error', error: 'ifc-rel failed' } });
     expect(result.json().express).toBeUndefined();
+
+    const integrityErr = rattleModule
+      ? new rattleModule.RattleIntegrityError('SHA256SUMS mismatch')
+      : Object.assign(new Error('SHA256SUMS mismatch'), { name: 'RattleIntegrityError' });
+    const tampered = await run([VALID, '--verified', '--fallback', '--json'], { validateVerified: () => Promise.reject(integrityErr) });
+    expect(tampered.exitCode).toBe(2);
+    expect(tampered.json()).toMatchObject({ valid: false, verified: { status: 'error', error: 'SHA256SUMS mismatch' } });
+    expect(tampered.json().express).toBeUndefined();
+  });
+
+  it('forwards --rattle-docker and --rattle-verify-sums to the verified runner and prints transport metadata', async () => {
+    let seenOptions: RattleOptions | undefined;
+    const report = {
+      schema: 'IFC4_ADD2_TC1',
+      schemaIdentifiers: ['IFC4'],
+      valid: true,
+      findings: [],
+      notEvaluated: [],
+      attestation: {
+        engine: 'rattle',
+        transport: 'docker',
+        dockerImage: 'ghcr.io/ltplus-ag/ifc-lite-rattle:latest',
+        manifestSha256: 'a'.repeat(64),
+        sourceSha256: 'b'.repeat(64),
+        sourceBytes: 100,
+        schemaFamily: 'IFC4',
+        binariesUsed: [],
+        bundlesUsed: [],
+        checks: {
+          integrity: 'complete', 'field-ledger': 'complete', 'shape-wr11': 'complete', inverse: 'complete',
+          unique: 'complete', 'single-project': 'complete', placement: 'complete', 'entity-where': 'not-installed', 'attribute-type': 'not-installed',
+        },
+        notCovered: [],
+        counts: {
+          records: 1, fields: 1, abstract: 0, wrongArity: 0, failedFields: 0, signChecks: 0, findings: 0,
+          shapes: { checked: 0, violations: 0 }, inverse: { rules: 0, checked: 0, violations: 0 }, unique: { rules: 0, checked: 0, unset: 0, violations: 0 },
+        },
+        placements: { total: 0, rational: 0, irrational: 0, errors: 0, irrationalIds: [], errorIds: [] },
+        whereRulesCompiled: 0, whereApplications: 0, whereFailures: 0, whereUnknown: 0, typeSlotsChecked: 0, typeFailures: 0,
+      },
+    } as unknown as RattleValidationReport;
+    const result = await run(
+      [VALID, '--verified', '--rattle-docker', 'ghcr.io/ltplus-ag/ifc-lite-rattle:latest', '--rattle-verify-sums', '/tmp/SHA256SUMS'],
+      { validateVerified: (_src, opts) => { seenOptions = opts; return Promise.resolve(report); } },
+    );
+    expect(result.exitCode).toBe(0);
+    expect(seenOptions).toEqual({
+      dockerImage: 'ghcr.io/ltplus-ag/ifc-lite-rattle:latest',
+      verifySums: '/tmp/SHA256SUMS',
+    });
+    expect(result.stdout).toContain('Transport: docker (ghcr.io/ltplus-ag/ifc-lite-rattle:latest)');
+    expect(result.stdout).toContain(`Manifest SHA-256: ${'a'.repeat(64)}`);
   });
 
   it('caps listed findings and keeps the full set under verified', async () => {
@@ -159,9 +224,17 @@ describe('validate --verified without the verified programs', () => {
     expect(output.verified?.findings).toHaveLength(60);
   });
 
-  it('rejects engine flags without --verified and documents them', async () => {
+  it('rejects engine flags without --verified, rejects --rattle-bin + --rattle-docker together, and documents them', async () => {
     await expect(run([VALID, '--fallback'])).rejects.toThrow('exit 1');
+    await expect(run([VALID, '--rattle-docker', 'ghcr.io/ltplus-ag/ifc-lite-rattle:latest'])).rejects.toThrow('exit 1');
+    await expect(run([VALID, '--rattle-verify-sums', 'SHA256SUMS'])).rejects.toThrow('exit 1');
     await expect(run([VALID, '--verified', '--rattle-bin'])).rejects.toThrow('exit 1');
-    expect(buildCommandHelp('test', 'validate')).toContain('--rattle-bin');
+    await expect(run([VALID, '--verified', '--rattle-docker'])).rejects.toThrow('exit 1');
+    await expect(run([VALID, '--verified', '--rattle-verify-sums'])).rejects.toThrow('exit 1');
+    await expect(run([VALID, '--verified', '--rattle-bin', '/tmp/bin', '--rattle-docker', 'img:latest'])).rejects.toThrow('exit 1');
+    const help = buildCommandHelp('test', 'validate');
+    expect(help).toContain('--rattle-bin');
+    expect(help).toContain('--rattle-docker');
+    expect(help).toContain('--rattle-verify-sums');
   });
 });

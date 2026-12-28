@@ -17,6 +17,8 @@ const VERIFIED_ISSUE_CAP = 50;
 
 export interface VerifiedFlags {
   rattleBin?: string;
+  rattleDocker?: string;
+  rattleVerifySums?: string;
   rattleSchema?: string;
   fallback: boolean;
 }
@@ -56,6 +58,8 @@ export async function runVerifiedValidation(source: Uint8Array, flags: VerifiedF
     const validate = runner ?? (await import('@ifc-lite/validate/rattle')).validateWithRattle;
     const report = await validate(source, {
       ...(flags.rattleBin !== undefined ? { binDir: flags.rattleBin } : {}),
+      ...(flags.rattleDocker !== undefined ? { dockerImage: flags.rattleDocker } : {}),
+      ...(flags.rattleVerifySums !== undefined ? { verifySums: flags.rattleVerifySums } : {}),
       ...(flags.rattleSchema !== undefined ? { expressSchema: flags.rattleSchema } : {}),
     });
     const status = report.schema === 'unsupported' ? 'unsupported'
@@ -115,6 +119,12 @@ export function writeVerifiedTextHeader(verified: VerifiedSummary): void {
   }
   const { counts, placements } = attestation;
   process.stdout.write(`  Verified: ${verified.status} (${verified.schema}, ${counts.records} records, ${counts.fields} fields, ${counts.findings} finding(s))\n`);
+  if (attestation.transport === 'docker') {
+    process.stdout.write(`  Transport: docker (${attestation.dockerImage})\n`);
+  }
+  if (attestation.manifestSha256) {
+    process.stdout.write(`  Manifest SHA-256: ${attestation.manifestSha256}\n`);
+  }
   process.stdout.write(`  SHA-256: ${attestation.sourceSha256}\n`);
   process.stdout.write(`  Placements: ${placements.total} (${placements.rational} rational, ${placements.irrational} irrational, ${placements.errors} errors)\n`);
   const { checks } = attestation;

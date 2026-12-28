@@ -14,18 +14,40 @@ import { headerBoundaryReached } from '../runtime/step-reader.js';
 import {
   ledgerFindings, projectFinding, relationFindings, shapeFindings, type LedgerCounts, type RelationCounts,
 } from './findings.js';
+import {
+  createDockerRunner, RATTLE_DOCKER_BIN_DIR, resolveDockerImage, validateDockerImageRef, type DockerTransportOptions,
+} from './docker.js';
 import { Engine, type CheckResult, type RuleBundles } from './engine.js';
 import { refusalFindings } from './integrity.js';
-import { bundleNames, locateRattleBinaries, type RattleBinaries, type RattleBinaryName, type RattleBundleName } from './locate.js';
+import {
+  bundleNames, locateRattleBinaries, RATTLE_BINARIES, type RattleBinaries, type RattleBinaryName, type RattleBundleName,
+} from './locate.js';
+import {
+  formatManifestFailure, parseSha256Sums, RattleIntegrityError, verifyRattleManifest,
+} from './manifest.js';
 import { placementFindings, type PlacementCounts } from './placements.js';
 import { readParseReport } from './protocol.js';
 import { readWhereRules, typeFindings, whereFindings, type TypeCounts, type WhereCounts, type WhereRules } from './rules.js';
-import { RattleExecutionError, RattleUnavailableError, type ProgramResult } from './run.js';
+import { RattleExecutionError, RattleUnavailableError, type ProgramResult, type ProgramRunner } from './run.js';
 import { SourceIndex, type RattleCheck, type RattleFinding } from './source-index.js';
 
 export interface RattleOptions {
   /** Directory with the verified programs. See `locateRattleBinaries` for the default search. */
   binDir?: string;
+  /**
+   * Docker image carrying the verified Linux x64 programs (for example
+   * `ghcr.io/ltplus-ag/ifc-lite-rattle:latest`), enabling execution on macOS,
+   * Windows (Docker Desktop / WSL2), or Linux without local binaries.
+   * Defaults to `IFC_LITE_RATTLE_DOCKER` when neither `binDir` nor `IFC_LITE_RATTLE_BIN` is set.
+   */
+  dockerImage?: string;
+  /** Advanced Docker CLI overrides (binary path or spawn hook for testing). */
+  dockerTransport?: DockerTransportOptions;
+  /**
+   * `SHA256SUMS` manifest (file path or raw bytes) to verify local binaries and
+   * bundles against before executing any program. Throws `RattleIntegrityError` on mismatch.
+   */
+  verifySums?: string | Uint8Array;
   /**
    * EXPRESS schema (`.exp`) for the field ledger, as a path or its bytes. IFC2X3 needs
    * `IFC2X3_TC1.exp`; without this option it is looked up beside the programs.
@@ -34,6 +56,8 @@ export interface RattleOptions {
   /** Time limit for each program in milliseconds. A check that exceeds it is listed in `notEvaluated`. Default: 10 minutes. */
   timeoutMs?: number;
 }
+
+export type RattleTransport = 'local' | 'docker';
 
 /**
  * - `complete`: the program decided the whole file.
@@ -47,6 +71,12 @@ export type RattleCheckStatus = 'complete' | 'timed-out' | 'not-installed' | 're
 /** The totals of `ifc-where` and `ifc-type` are zero unless their check is `complete`. */
 export interface RattleAttestation extends WhereCounts, TypeCounts {
   engine: 'rattle';
+  /** How the verified Linux x64 programs were executed (`local` or `docker`). */
+  transport: RattleTransport;
+  /** OCI image reference when `transport === 'docker'`. */
+  dockerImage?: string;
+  /** SHA-256 of the `SHA256SUMS` manifest when checksum pinning was requested via `verifySums`. */
+  manifestSha256?: string;
   /** SHA-256 of the exact bytes the programs read. Every span is an offset into them. */
   sourceSha256: string;
   sourceBytes: number;
@@ -137,9 +167,17 @@ async function expressBytes(family: SchemaRelease, options: RattleOptions, binar
   return undefined;
 }
 
-function emptyAttestation(source: Buffer, schemaFamily: SchemaRelease | null): RattleAttestation {
+function emptyAttestation(
+  source: Buffer,
+  schemaFamily: SchemaRelease | null,
+  transport: RattleTransport,
+  dockerImage?: string,
+  manifestSha256?: string,
+): RattleAttestation {
   return {
-    engine: 'rattle', sourceSha256: sha256(source), sourceBytes: source.length, schemaFamily, binariesUsed: [], bundlesUsed: [],
+    engine: 'rattle', transport, ...(dockerImage !== undefined ? { dockerImage } : {}),
+    ...(manifestSha256 !== undefined ? { manifestSha256 } : {}),
+    sourceSha256: sha256(source), sourceBytes: source.length, schemaFamily, binariesUsed: [], bundlesUsed: [],
     checks: {
       integrity: 'unsupported', 'field-ledger': 'unsupported', 'shape-wr11': 'unsupported', inverse: 'unsupported',
       unique: 'unsupported', 'single-project': 'unsupported', placement: 'unsupported',
@@ -177,16 +215,66 @@ export interface RattleRun {
   where?: { rules: Set<string>; unknown: Set<string> };
 }
 
+interface ResolvedExecution {
+  transport: RattleTransport;
+  dockerImage?: string;
+  located: RattleBinaries;
+  runner?: ProgramRunner;
+  manifestSha256?: string;
+  pinnedHashes?: Map<string, string>;
+}
+
+async function resolveExecution(options: RattleOptions): Promise<ResolvedExecution> {
+  const configuredDocker = options.dockerImage !== undefined
+    ? resolveDockerImage(options.dockerImage)
+    : (options.binDir === undefined && !process.env.IFC_LITE_RATTLE_BIN ? resolveDockerImage(undefined) : undefined);
+
+  let sumsBytes: Uint8Array | undefined;
+  let sumsText: string | undefined;
+  let manifestSha256: string | undefined;
+  if (options.verifySums !== undefined) {
+    sumsBytes = typeof options.verifySums === 'string' ? await readFile(options.verifySums) : options.verifySums;
+    manifestSha256 = sha256(sumsBytes);
+    sumsText = new TextDecoder().decode(sumsBytes);
+  }
+
+  if (configuredDocker !== undefined) {
+    const dockerImage = validateDockerImageRef(configuredDocker);
+    const binaries: RattleBinaries['binaries'] = {};
+    for (const name of RATTLE_BINARIES) binaries[name] = `${RATTLE_DOCKER_BIN_DIR}/${name}`;
+    const pinnedHashes = sumsText !== undefined
+      ? new Map(parseSha256Sums(sumsText).map(entry => [entry.file, entry.sha256]))
+      : undefined;
+    return {
+      transport: 'docker',
+      dockerImage,
+      located: { available: true, binDir: RATTLE_DOCKER_BIN_DIR, binaries, bundles: {} },
+      runner: createDockerRunner(dockerImage, options.dockerTransport),
+      manifestSha256,
+      pinnedHashes,
+    };
+  }
+
+  const located = locateRattleBinaries(options.binDir);
+  if (!located.available) throw new RattleUnavailableError(located.reason ?? 'The verified Rattle programs are unavailable');
+  if (sumsText !== undefined) {
+    const requiredFiles = [...Object.keys(located.binaries), ...Object.keys(located.bundles)];
+    const check = await verifyRattleManifest(located.binDir!, sumsText, { requiredFiles });
+    if (!check.ok) throw new RattleIntegrityError(formatManifestFailure(check));
+  }
+  return { transport: 'local', located, manifestSha256 };
+}
+
 export async function runRattle(input: Uint8Array | string, options: RattleOptions = {}): Promise<RattleRun> {
   const started = Date.now();
   // A view, not a copy: callers must not change the bytes while the programs read them.
   const source = typeof input === 'string' ? Buffer.from(input, 'utf8') : Buffer.from(input.buffer, input.byteOffset, input.byteLength);
-  const located = locateRattleBinaries(options.binDir);
-  if (!located.available) throw new RattleUnavailableError(located.reason ?? 'The verified Rattle programs are unavailable');
+  const exec = await resolveExecution(options);
+  const { located, transport, dockerImage, runner, manifestSha256, pinnedHashes } = exec;
 
   const declared = declaredSchema(source);
   const family = declared === undefined ? undefined : releaseFor(declared);
-  const attestation = emptyAttestation(source, family ?? null);
+  const attestation = emptyAttestation(source, family ?? null, transport, dockerImage, manifestSha256);
   const schemaIdentifiers = declared === undefined ? [] : [declared];
   if (!family) {
     const message = `No verified rules for FILE_SCHEMA ${declared ?? '(missing)'}`;
@@ -207,7 +295,7 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   // IFC2X3 has no compiled tables, so only its field ledger can be checked, from the .exp file.
   const mode = family === 'IFC4' ? '4' : family === 'IFC4X3' ? '3' : undefined;
-  const engine = new Engine(located.binaries, source, timeoutMs);
+  const engine = new Engine(located.binaries, source, timeoutMs, runner);
   const bundles = await loadBundles(located, family, schema);
   const reports = await engine.collect(mode, express, bundles);
   const { parse: parsed, integrity, ledger, shapes, relations, project, placements, summary } = reports;
@@ -263,7 +351,9 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
 
   for (const finding of findings) finding.schema = schema.name;
   counts.findings = findings.length;
-  attestation.binariesUsed = await Promise.all([...engine.used].map(async ([name, path]) => ({ name, sha256: sha256(await readFile(path)) })));
+  attestation.binariesUsed = transport === 'docker'
+    ? [...engine.used.keys()].map(name => ({ name, sha256: pinnedHashes?.get(name) ?? `docker:${dockerImage}` }))
+    : await Promise.all([...engine.used].map(async ([name, path]) => ({ name, sha256: sha256(await readFile(path)) })));
   const report: RattleValidationReport = {
     schema: schema.name, schemaIdentifiers, valid: findings.length === 0 && notEvaluated.length === 0, findings, notEvaluated, attestation,
     stats: {

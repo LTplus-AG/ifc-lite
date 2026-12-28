@@ -1434,6 +1434,8 @@ ifc-lite validate model.ifc --json
 ifc-lite validate model.ifc --express
 ifc-lite validate model.ifc --express --json
 ifc-lite validate model.ifc --verified --rattle-bin ./rattle/bin --json
+ifc-lite validate model.ifc --verified --rattle-bin ./rattle/bin --rattle-verify-sums ./rattle/bin/SHA256SUMS --json
+ifc-lite validate model.ifc --verified --rattle-docker ghcr.io/ltplus-ag/ifc-lite-rattle:latest --json
 ```
 
 Checks:
@@ -1465,7 +1467,7 @@ Without `--express`, `@ifc-lite/validate` is not imported or run, keeping the de
 
 Under `--express`, the original declared `FILE_SCHEMA` identifier is preserved in `schema` (and `express.schemaIdentifiers`), rather than replaced by a parser fallback. The `--json` output adds an `express` object carrying `status` (`valid`, `invalid`, `unsupported`, `not-evaluated`, or `error`), `valid`, `schema` (the bundled EXPRESS table name, `'unsupported'`, or `null` on runtime error), `schemaIdentifiers`, optional `schemaNote`, complete `findings` and `notEvaluated` arrays, `stats`, and optional `error`. Top-level `issues` (and human-readable text output) surface up to 50 EXPRESS findings (prioritizing `evaluation_error` findings) and up to 50 unevaluated rules plus a rollup issue when more exist, keeping text output bounded and preventing duplicate bloat while `express.findings` and `express.notEvaluated` remain complete in `--json`.
 
-With `--verified`, `validate` runs the formally verified Rattle programs on the same STEP bytes. They run on Linux x64 and are not bundled. The CLI looks in `--rattle-bin`, then `IFC_LITE_RATTLE_BIN`, then the optional `@ifc-lite/verified-linux-x64` package. If they are missing the command exits `2`; `--fallback` runs the `--express` checks instead and marks the result as not verified.
+With `--verified`, `validate` runs the formally verified Rattle programs on the same STEP bytes. They run natively on Linux x64 and cross-platform on macOS and Windows via Docker / WSL2 (`--rattle-docker <image>` or `IFC_LITE_RATTLE_DOCKER`, invoking `docker run --rm -i --network=none --read-only --platform=linux/amd64`). For native Linux x64 execution, the CLI looks in `--rattle-bin`, then `IFC_LITE_RATTLE_BIN`, then the optional `@ifc-lite/rattle-linux-x64` package, then `~/.cache/ifc-lite/rattle-bin`. Pass `--rattle-verify-sums <SHA256SUMS>` to verify every binary and bundle against a pinned `SHA256SUMS` manifest before execution. If the engine is missing the command exits `2`; `--fallback` runs the `--express` checks instead and marks the result as not verified (checksum or runtime errors are never hidden by `--fallback`).
 
 | Verified check | IFC4, IFC4X3 | IFC2X3 |
 |---|---|---|
@@ -1492,8 +1494,10 @@ Exit codes:
 | Flag | Description |
 |------|-------------|
 | `--express` | Also run EXPRESS schema validation via `@ifc-lite/validate` |
-| `--verified` | Also run the formally verified Rattle engine (Linux x64) |
-| `--rattle-bin <dir>` | Directory with the verified programs |
+| `--verified` | Also run the formally verified Rattle engine (native Linux x64 or via `--rattle-docker`) |
+| `--rattle-bin <dir>` | Directory with the verified Linux x64 programs |
+| `--rattle-docker <image>` | Run the verified Linux x64 programs in an isolated Docker container (`--network=none --read-only --platform=linux/amd64`) |
+| `--rattle-verify-sums <file>` | Pin and verify Rattle binaries and bundles against a `SHA256SUMS` manifest before executing |
 | `--rattle-schema <file.exp>` | EXPRESS schema for the field checks; IFC2X3 needs `IFC2X3_TC1.exp` |
 | `--fallback` | Run the `--express` checks when the verified programs are missing |
 | `--json` | Full report as JSON |

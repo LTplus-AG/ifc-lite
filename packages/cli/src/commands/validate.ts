@@ -44,7 +44,7 @@ import {
   runVerifiedValidation, verifiedIssues, writeVerifiedTextHeader, type VerifiedFlags, type VerifiedIssue, type VerifiedRunner,
 } from './validate-verified.js';
 
-const USAGE = 'Usage: ifc-lite validate <file.ifc> [--express] [--verified [--rattle-bin <dir>] [--rattle-schema <file.exp>] [--fallback]] [--json]';
+const USAGE = 'Usage: ifc-lite validate <file.ifc> [--express] [--verified [--rattle-bin <dir> | --rattle-docker <image>] [--rattle-verify-sums <SHA256SUMS>] [--rattle-schema <file.exp>] [--fallback]] [--json]';
 
 /** Cap on individual EXPRESS findings copied into `issues` (matching `validation-issues.ts`); `express.findings` stays complete. */
 const EXPRESS_ISSUE_CAP = 50;
@@ -120,10 +120,13 @@ function parseValidateArgs(args: readonly string[]): ParsedValidateArgs {
         verified = true;
       } else if (arg === '--fallback') {
         flags.fallback = true;
-      } else if (arg === '--rattle-bin' || arg === '--rattle-schema') {
+      } else if (arg === '--rattle-bin' || arg === '--rattle-schema' || arg === '--rattle-docker' || arg === '--rattle-verify-sums') {
         const value = args[++i];
-        if (!value || value.startsWith('-')) fatal(`${arg} needs a path\n${USAGE}`);
-        flags[arg === '--rattle-bin' ? 'rattleBin' : 'rattleSchema'] = value;
+        if (!value || value.startsWith('-')) fatal(`${arg} needs a value\n${USAGE}`);
+        if (arg === '--rattle-bin') flags.rattleBin = value;
+        else if (arg === '--rattle-schema') flags.rattleSchema = value;
+        else if (arg === '--rattle-docker') flags.rattleDocker = value;
+        else flags.rattleVerifySums = value;
       } else {
         fatal(`Unknown option for validate: ${arg}\n${USAGE}`);
       }
@@ -133,8 +136,16 @@ function parseValidateArgs(args: readonly string[]): ParsedValidateArgs {
   }
 
   if (files.length !== 1 || !files[0]) fatal(USAGE);
-  if (!verified && (flags.fallback || flags.rattleBin !== undefined || flags.rattleSchema !== undefined)) {
-    fatal(`--rattle-bin, --rattle-schema and --fallback need --verified\n${USAGE}`);
+  const hasVerifiedOnlyFlag = flags.fallback
+    || flags.rattleBin !== undefined
+    || flags.rattleSchema !== undefined
+    || flags.rattleDocker !== undefined
+    || flags.rattleVerifySums !== undefined;
+  if (!verified && hasVerifiedOnlyFlag) {
+    fatal(`--rattle-bin, --rattle-docker, --rattle-verify-sums, --rattle-schema and --fallback need --verified\n${USAGE}`);
+  }
+  if (flags.rattleBin !== undefined && flags.rattleDocker !== undefined) {
+    fatal(`--rattle-bin and --rattle-docker cannot be used together\n${USAGE}`);
   }
   return { filePath: files[0], jsonOutput, express, ...(verified ? { verified: flags } : {}) };
 }

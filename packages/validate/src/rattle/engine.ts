@@ -12,7 +12,7 @@
 
 import type { RattleBinaries, RattleBinaryName } from './locate.js';
 import { WR11_REFUSAL } from './protocol.js';
-import { RattleExecutionError, RattleTimeoutError, runProgram, type ProgramResult } from './run.js';
+import { RattleExecutionError, RattleTimeoutError, runProgram, type ProgramResult, type ProgramRunner } from './run.js';
 
 /** Why a program gave no result at all. */
 export type NoResult = 'timed-out' | 'not-installed';
@@ -100,17 +100,24 @@ function splitCertificate({ stdout }: ProgramResult): CheckReports & { summary: 
   };
 }
 
+const localRunner: ProgramRunner = (_name, path, request, accepted, timeoutMs) => runProgram(path, request, accepted, timeoutMs);
+
 export class Engine {
   /** Programs started so far, with their paths. */
   readonly used = new Map<RattleBinaryName, string>();
 
-  constructor(private readonly programs: RattleBinaries['binaries'], private readonly source: Buffer, private readonly timeoutMs: number) {}
+  constructor(
+    private readonly programs: RattleBinaries['binaries'],
+    private readonly source: Buffer,
+    private readonly timeoutMs: number,
+    private readonly runner: ProgramRunner = localRunner,
+  ) {}
 
   private async run(name: RattleBinaryName, accepted: readonly number[], ...prefix: Array<string | Uint8Array>): Promise<ProgramResult> {
     const path = this.programs[name];
     if (!path) throw new RattleExecutionError(`${name} is not installed`);
     this.used.set(name, path);
-    return runProgram(path, [...prefix.map(part => (typeof part === 'string' ? Buffer.from(part) : part)), this.source], accepted, this.timeoutMs);
+    return this.runner(name, path, [...prefix.map(part => (typeof part === 'string' ? Buffer.from(part) : part)), this.source], accepted, this.timeoutMs);
   }
 
   /** Like `run`, for a check that may stay undecided without spoiling the others. */

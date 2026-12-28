@@ -5,6 +5,16 @@
 /** Runs one verified program: request on stdin, report on stdout, verdict in the exit status. */
 
 import { spawn } from 'node:child_process';
+import type { RattleBinaryName } from './locate.js';
+
+/** Runs one verified program by name/path using the stdin/stdout/exit-status protocol. */
+export type ProgramRunner = (
+  name: RattleBinaryName,
+  path: string,
+  request: readonly Uint8Array[],
+  accepted: readonly number[],
+  timeoutMs: number,
+) => Promise<ProgramResult>;
 
 /** The engine is not installed, or this platform cannot run it. */
 export class RattleUnavailableError extends Error {

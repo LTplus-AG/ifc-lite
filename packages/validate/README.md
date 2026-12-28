@@ -67,9 +67,15 @@ const result = IfcWall.safeParse({
 // result.error: IfcWall.CorrectPredefinedType (USERDEFINED needs an ObjectType)
 ```
 
-## Verified engine (Node, Linux x64)
+## Verified engine (Node: Linux x64 native, macOS/Windows via Docker)
 
-`@ifc-lite/validate/rattle` runs the formally verified Rattle programs on a file. They are not part of this package: pass `binDir`, set `IFC_LITE_RATTLE_BIN`, or install the optional `@ifc-lite/verified-linux-x64`. The other entries never import this one, so browsers and Workers are unaffected.
+`@ifc-lite/validate/rattle` runs the formally verified Rattle programs on a file. They are not bundled in this package:
+
+- **Linux x64 (native):** pass `binDir`, set `IFC_LITE_RATTLE_BIN`, install the optional `@ifc-lite/rattle-linux-x64` package, or download and verify a release into `~/.cache/ifc-lite/rattle-bin` with `installRattleBinaries({ releaseUrl, expectedSha256 })`.
+- **macOS & Windows (container transport):** pass `dockerImage` (or set `IFC_LITE_RATTLE_DOCKER`, e.g. `ghcr.io/ltplus-ag/ifc-lite-rattle:latest`) to execute the exact same static Linux x86-64 binaries inside `docker run --rm -i --network=none --read-only --platform=linux/amd64`.
+- **Checksum pinning:** pass `verifySums` (path or bytes of `SHA256SUMS`) or call `verifyRattleManifest(binDir, sha256sumsText)` to refuse tampered or mismatched binaries and bundles before execution.
+
+The package's other entries never import `./rattle`, so browsers and Workers stay free of Node built-ins.
 
 ```ts
 import { readFile } from 'node:fs/promises';
@@ -79,11 +85,13 @@ const source = await readFile('model.ifc');
 const engine = locateRattleBinaries();
 if (engine.available) {
   const report = await validateWithRattle(source);
-  console.log(report.valid, report.attestation.sourceSha256, report.attestation.notCovered);
+  console.log(report.valid, report.attestation.transport, report.attestation.sourceSha256, report.attestation.notCovered);
   const { agrees, onlyJs, onlyRattle } = await compareWithJsValidator(source);
   console.log(agrees, onlyJs, onlyRattle);
 } else {
-  console.log(engine.reason);
+  // On macOS/Windows, run the same verified Linux x64 binaries in Docker:
+  const report = await validateWithRattle(source, { dockerImage: 'ghcr.io/ltplus-ag/ifc-lite-rattle:latest' });
+  console.log(report.valid, report.attestation.transport, report.attestation.dockerImage);
 }
 ```
 

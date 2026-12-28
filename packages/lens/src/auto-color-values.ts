@@ -87,17 +87,15 @@ export function extractAutoColorValues(
     if (!cls || cls.length === 0) return [];
     const c = selectClassificationRef(cls, spec.psetName);
     if (!c) return [];
-    const codeParts: string[] = [];
-    if (c.system) codeParts.push(c.system);
-    if (c.identification) codeParts.push(c.identification);
-    const code = codeParts.join(': ');
+    const identification = c.identification?.trim();
+    const code = [c.system?.trim(), identification].filter(Boolean).join(': ');
     const name = c.name?.trim();
     const key = code || name || '';
     if (key === '') return [];
     // Append the name only when it adds information beyond the code: skip it when
     // it merely repeats the bare identification OR the full "System: Code" string
     // (some exports store the whole code in the name attribute).
-    const nameAddsInfo = !!name && name !== c.identification && name !== code;
+    const nameAddsInfo = !!name && name !== identification && name !== code;
     const label = code && nameAddsInfo ? `${code} (${name})` : key;
     return [{ key, label }];
   }

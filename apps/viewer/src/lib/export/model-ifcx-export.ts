@@ -13,6 +13,7 @@ import { rotateMesh, translateMesh } from '@/components/viewer/undrawn-moves';
 import { askedModel } from '@/lib/geometry-backing/asked-model';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { withInstancedMeshes, withReleasedExportGeometry } from '@/utils/instancedExport'; // not awaited: the model is bound when the export is asked for
+import { createAllLayersDisabledError, hasAllFederatedLayersDisabled } from './step-records-reason.js';
 type IfcxModelInput = {
   modelId: string; geometryResult: GeometryResult | null | undefined; idOffset: number; maxExpressId?: number;
   models: ReadonlyMap<string, FederatedModel>;
@@ -66,14 +67,14 @@ export async function withIfcxModelGeometry<T>(input: IfcxModelInput,
   const rendererModelIndex = modelIndices.assignedIndex(input.modelId);
   const assertAsked = askedModel(input.modelId);
   return withReleasedExportGeometry((context) => {
-    assertAsked();
+    const geometryResult = assertAsked(input.geometryResult);
     // A model the store knows always gets its own range; only the legacy single model (not in the map) keeps the
     // unscoped one, as before.
     const known = input.maxExpressId !== undefined || input.models.has(input.modelId);
     const range = known ? { modelId: input.modelId, idOffset: input.idOffset,
       maxExpressId: input.maxExpressId ?? input.models.get(input.modelId)?.maxExpressId ?? Number.MAX_SAFE_INTEGER - input.idOffset,
       rendererModelIndex } : null;
-    const collected = input.geometryResult ? withPendingExportPlacements(withInstancedMeshes(input.geometryResult, range, context), input.modelId) : input.geometryResult;
+    const collected = geometryResult ? withPendingExportPlacements(withInstancedMeshes(geometryResult, range, context), input.modelId) : geometryResult;
     return produce(collected);
   }, [input.modelId]);
 }
@@ -85,8 +86,13 @@ export async function exportModelIfcx(input: IfcxModelInput & {
   /** Loaded models, to resolve this model's renderer index: it separates a collab-joined model from one with an overlapping id range. */
   options: Ifc5ExportOptions;
 }) {
-  const write = (geometry: GeometryResult | null | undefined) =>
-    new Ifc5Exporter(input.dataStore, geometry, input.mutationView, input.idOffset).export(input.options);
+  const write = (geometry: GeometryResult | null | undefined) => {
+    const result = new Ifc5Exporter(input.dataStore, geometry, input.mutationView, input.idOffset).export(input.options);
+    if (result.stats.nodeCount === 0 && hasAllFederatedLayersDisabled(input.dataStore)) {
+      throw createAllLayersDisabledError();
+    }
+    return result;
+  };
   // A file without geometry needs no shape, so none is read, and one that cannot be read is no reason to refuse it (#14770).
   if (input.options.includeGeometry === false) return write(null);
   // Released CPU geometry (#10264) is read back first; resident geometry exports as before.

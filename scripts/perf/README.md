@@ -1214,6 +1214,19 @@ Both used to copy, freeze and measure every stored row and then trim the excess 
 
 Lesson: once #9855 holds the store's panel work behind the window, the after-load jobs most likely no longer start before interactive on a reopen. This was not traced on this build. Size a change of start order from a trace of the current main, not from a trace taken before the change it builds on landed. Uncapped floors on Pop (8-25%) cannot decide a 5-10% effect; time such changes capped.
 
+## Reopening a downloaded model (#15259)
+
+Keep the modification date unknown when a download becomes a File. Using
+the time of the download discarded the stored model on every repeat open.
+Verify the full source before displaying a stored model. The viewer load
+harness measured load completion only. Browser worker-pool and first-frame
+timings remain unverified.
+
+A matching sample alone can miss a same-length edit, and a later load can
+cancel background correction. The streamed index only has samples. Give
+each undated File its own folder so another tab can scan a fresh download
+while the original remains open.
+
 ## Cache-hit chunk decode on the workers (#9925) and lazy relationship maps (#9932, closed)
 
 **Rejected: decoding a cache hit's geometry chunks on the cache workers (#9925) makes the Holter snapshot reopen ~60 ms slower, not faster.**
@@ -9557,5 +9570,27 @@ wall joins. The compact index can skip unrelated source bytes directly from
 its type column. Keep every record of a matching ID in scan order because
 point lookups lose earlier duplicates. Reuse the existing live override and
 creation checks, and keep the complete scan when retypes can bring other
-classes into the result. Ownership checks still need the full inverse. Measure
-with a fresh store and a selection because reopening hides this cost.
+classes into the result. Ownership checks still need every class that can hold
+the record (see the next section). Measure with a fresh store and a selection
+because reopening hides this cost.
+
+## First move of an element (#15459)
+
+**Measured win, not the whole cost.** Copy-on-write placements (#15403) ask who
+else uses the placement, its axis, point and directions. The first question built
+the inverse of the whole file. The schema already says which classes can name such
+a record, so property, quantity, face and material records are never read. Classes
+missing from the schema tables are still read, which keeps vendor records safe.
+Only placement records are narrowed: a check on any other shared record, such as a
+wall axis on resize, still reads the whole file once per model.
+
+**Lesson:** the viewer keeps sources from 32 MiB in compressed blocks, and there
+the number of block inflations counts, not only the bytes read. One scan per target
+class read few records but inflated the file three times, because the block cache is
+smaller than the file. One scan for the whole placement chain inflates it once.
+
+**Rejected:** reusing one ref array and replacing the per-record `Set` in the scan.
+Repeated runs showed no gain.
+
+**Open:** placements stand all over a file, so nearly every block is still inflated
+once. Going lower needs the placement references kept from the parse.

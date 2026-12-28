@@ -100,7 +100,8 @@ export function defaultMapConversionFields(liveConversion?: MapConversion) {
     { field: 'orthogonalHeight', value: liveConversion?.orthogonalHeight ?? 0, oldValue: liveConversion?.orthogonalHeight },
     { field: 'xAxisAbscissa', value: liveConversion?.xAxisAbscissa ?? 1, oldValue: liveConversion?.xAxisAbscissa },
     { field: 'xAxisOrdinate', value: liveConversion?.xAxisOrdinate ?? 0, oldValue: liveConversion?.xAxisOrdinate },
-    { field: 'scale', value: liveConversion?.scale ?? 1, oldValue: liveConversion?.scale },
+    // The store computes Scale from the project and map units when creating a conversion (#14602).
+    ...(liveConversion?.scale === undefined ? [] : [{ field: 'scale', value: liveConversion.scale, oldValue: liveConversion.scale }]),
   ];
 }
 

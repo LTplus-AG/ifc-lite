@@ -28,7 +28,7 @@ import type { SentPart } from '@/lib/collab/sent-edits';
 import { roomSlotRef } from '@/lib/collab/model-slot-ref';
 import { beginCollabAttempt, liveCollabAttempt } from '@/lib/collab/session-attempt';
 import { resolve as translate } from '@/i18n/registry';
-import { toast } from '@/components/ui/toast';
+import { dismiss, getToasts, toast } from '@/components/ui/toast-store';
 import { toGlobalIdFromModels } from '../globalId.js';
 import type { CollabRole, CollabSessionRuntime, CollabSlice } from './collabSlice.types.js';
 import { readRoomEntityPlacement, reportUnpublishedRoomEdit, runMirrorEntityCreate } from './collabSlice.createMirror.js';
@@ -96,7 +96,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     });
     if (!bootstrapped || !current()) return;
 
-    const { session, apis, rt } = bootstrapped;
+    const { session, apis, rt, collabMod } = bootstrapped;
     if (seed) {
       // Loaded lazily so the collab feature stays code-split.
       const { parseIfcxViewerModel } = await import('@/hooks/ingest/viewerModelIngest');
@@ -139,10 +139,10 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         const write = view && rt.createRemoteOverlayEntity(store, view, entityPath, ifcClass, attributes, rejectRemoteWrite, sourceExpressId);
         return write ? () => { write(); set((s) => ({ mutationVersion: s.mutationVersion + 1 })); } : null;
       },
-      onProperty: (modelId, entityId, pset, prop, value, type, dataType) => {
+      onProperty: (modelId, entityId, pset, prop, value, type, dataType, unit) => {
         const view = roomMutationViewFor(get(), modelId);
         if (!view) return;
-        view.setProperty(entityId, pset, prop, value, type, undefined, false, dataType);
+        view.setProperty(entityId, pset, prop, value, type, unit === undefined ? null : unit, false, dataType);
         get().invalidateHistoryForEntity(modelId, entityId);
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
@@ -160,6 +160,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         get().invalidateHistoryForEntity(modelId, entityId);
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
+      ...rt.remoteQuantityHandlers(get, set, rejectRemoteWrite),
       onAttribute: (modelId, entityId, attrName, value, previous) => {
         const view = roomMutationViewFor(get(), modelId), store = roomStoreFor(get(), modelId);
         if (!view || !store) return;
@@ -183,6 +184,37 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
 
     if (seed) rt.takeEarlierPlacements(get, apis, session.doc, onPlacement);
     const detachSpatial = rt.attachRoomSpatialContextMirror(api, session);
+    const roomAttribute = (path: string, name: string): unknown => {
+      const attrs = collabMod.getEntity(session.doc, path)?.get('attributes');
+      return typeof attrs === 'object' && attrs !== null && 'get' in attrs && typeof attrs.get === 'function'
+        ? attrs.get(name) : undefined;
+    };
+    const storeyNoticePrefix = `storey-move:${JSON.stringify(roomId)}:`;
+    const storeyNotices = rt.watchRoomStoreyNotices(session.doc, {
+      isStorey: (path) => {
+        const kind = roomAttribute(path, 'bsi::ifc::class');
+        return typeof kind === 'object' && kind !== null && 'code' in kind && kind.code === 'IfcBuildingStorey';
+      },
+      notify: (children, details) => {
+        if (!current() || get().collabSession !== session) return;
+        const name = children.length === 1 ? roomAttribute(children[0], 'bsi::ifc::prop::Name') : undefined;
+        const element = typeof name === 'string' && name.trim() ? name : translate('notices.edit.unnamedEntity');
+        const message = details?.more
+          ? (children.length === 0
+              ? translate('notices.collab.concurrentStoreyMovesTrimmed')
+              : children.length === 1
+                ? translate('notices.collab.concurrentStoreyMoveAndMore', { element })
+                : translate('notices.collab.concurrentStoreyMovesAndMore', { count: children.length }))
+          : (children.length === 1
+              ? translate('notices.collab.concurrentStoreyMove', { element })
+              : translate('notices.collab.concurrentStoreyMoves', { count: children.length }));
+        toast.info(message, undefined, 6000, storeyNoticePrefix + message);
+      },
+    });
+    attempt.onRetire(() => {
+      storeyNotices.detach();
+      for (const { id, key } of getToasts()) if (key?.startsWith(storeyNoticePrefix)) dismiss(id);
+    });
     const stopWatch = watchUnsentEdits(api, () => toast.info(translate('notices.collab.editsNotShared')));
     attempt.onRetire(() => { detachRemoteApply(); detachSpatial(); stopWatch(); });
     rt.attachCollabAnnotations(attempt, session, apis, rt, get);
@@ -220,7 +252,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
   mirrorPropertyEdit: (modelId, entityId, psetName, propName, value, valueType, dataType) => {
     const session = get().collabSession, store = roomStoreFor(get(), modelId), docApi = liveCollabAttempt()?.apis?.doc, rt = collabSessionRuntime;
     if (!session || !store || !docApi || !rt) return;
-    if (!rt.mirrorProperty(docApi, session, store, entityId, psetName, propName, value, valueType, dataType)) return reportUnpublishedRoomEdit((msg) => set({ collabGeometryNotice: msg }), modelId, entityId, 'property');
+    const unit = get().getMutationView(modelId)?.getForEntity(entityId, undefined, { asked: (n) => n === psetName }).flatMap((s) => s.properties).find((p) => p.name === propName)?.unit;
+    if (!rt.mirrorProperty(docApi, session, store, entityId, psetName, propName, value, valueType, dataType, unit)) return reportUnpublishedRoomEdit((msg) => set({ collabGeometryNotice: msg }), modelId, entityId, 'property');
     took(get, modelId, store, entityId, { kind: 'property', set: psetName, name: propName });
     return true;
   },

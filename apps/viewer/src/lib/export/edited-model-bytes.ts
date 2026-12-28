@@ -19,6 +19,7 @@
  * (#14672); a caller that saves the bytes as the user's IFC file shows it.
  */
 
+import { requireStepExportBytes } from '@/lib/export/step-records-reason';
 import { StepExporter, type StepExportResult } from '@ifc-lite/export';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
@@ -26,6 +27,7 @@ import type { SchemaVersion } from '@/store/types';
 import { resolveEnergyExportMutationSource } from '@/components/viewer/energy-export-source';
 
 function editedSource(store: IfcDataStore, view: MutablePropertyView | null) {
+  requireStepExportBytes(store);
   return resolveEnergyExportMutationSource({
     mutationView: view,
     dataStore: store,

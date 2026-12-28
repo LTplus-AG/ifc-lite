@@ -22,6 +22,7 @@ import type { BootstrappedCollabSession, CollabSliceSet } from '@/store/slices/c
 
 type RoomIfcxParser = (buffer: ArrayBuffer, knownIds?: ReadonlyMap<string, number>) => Promise<ViewerModelPayload>;
 
+export { ROOM_STOREY_NOTICE_LIMIT, watchRoomStoreyNotices } from './room-storey-notices';
 export { attachRoomSpatialContextMirror } from './room-spatial-context-mirror';
 export {
   attachRemoteApply,
@@ -34,6 +35,7 @@ export {
   mirrorProperty,
   mirrorPropertyDelete,
 } from './mutation-bridge';
+export { applyRemoteQuantity, remoteQuantityHandlers } from './remote-apply-sets';
 export { mirrorPropertySet } from './property-set-send';
 export { createRemoteOverlayEntity, deleteRemoteOverlayEntity } from './remote-entity-create';
 export { seedGeometryToRoom } from './geometry-sync';

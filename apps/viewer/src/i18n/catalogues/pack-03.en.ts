@@ -184,6 +184,7 @@ export const pack03En = {
   'exportDialog.ifcxGeoref.invalid': 'The IFCX file gets no georeferencing: Scale must be above 0, no factor may be 0, the X axis needs a direction and every value must be a number.',
   'exportDialog.ifcxGeoref.factors': 'The IFCX file gets no georeferencing: the format has one scale, but the factors differ by axis.',
   'exportDialog.ifcxGeoref.recordEdits': 'The IFCX file gets no georeferencing: its IFC records were edited directly. Edit the georeferencing in the properties panel instead.',
+  'exportDialog.ifcxGeoref.unusedRecords': 'The IFCX file omits edits to unused georeferencing records.',
   'exportDialog.georefNotWrittenNote': 'Not all georeferencing edits can be written to the file.',
   'exportDialog.progressCount': '{processed} / {total} entities',
   'exportDialog.resultSuccessTitle': 'Success',

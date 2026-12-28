@@ -3,26 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Compact geometry store.
- *
- * Meshes the wasm encoder wrote as final 12-byte quantized records
- * (`@ifc-lite/geometry` compact-geometry.ts) are uploaded here as they arrive,
- * with no interleave, no quantize pass, no bounds walk and no finalize rebuild:
- *
- * - one bucket per (model, lattice level, cell, colour + finish). Every mesh of
- *   a level and cell shares its lattice window, so a bucket's vertex buffer is
- *   the plain concatenation of its meshes' records (`writeBuffer` straight from
- *   the transferred bytes, coalesced over contiguous runs);
- * - a bucket is a list of PAGES of at most 65,536 vertices, so every page
- *   draws with u16 indices (`BatchedMesh.indexFormat = 'uint16'`). The
- *   mesh-local u16 indices are rebased by the page's vertex base, the only
- *   per-element loop on the main thread (it reads indices, never vertices);
- * - pages grow by doubling with a GPU `copyBufferToBuffer` and are trimmed to
- *   their exact size when the stream ends;
- * - every page dequantizes against its model's bucket frame (compact-frames.ts), or
- *   else ONE store-wide origin, both on the 2^-9 m lattice: `quantized.min = window - origin`
- *   is an exact f32 multiple of its own step, so coincident points across pages stay
- *   bit-coincident as on the bucket path's quantized batches.
+ * Compact geometry store. Upload the wasm encoder's 12-byte records directly.
+ * Pages group meshes by model, lattice level, cell and finish. Each holds at
+ * most 65,536 vertices, so its indices are u16, rebased by the page vertex
+ * offset. Pages grow by doubling and are trimmed at stream end. Page origins
+ * snap to the model lattice so dequantization agrees with the bucket path.
  *
  * Pages are ordinary `BatchedMesh`es: the draw loop, lane picking, the entity
  * visibility and colour tables, highlight, shadows and section discard work on
@@ -198,6 +183,7 @@ export class CompactGeometryStore {
    * a page with no mesh left is destroyed. The vertex records stay until then.
    */
   retire(meshes: Iterable<MeshData>, device: GPUDevice): void {
+    this.finishRetirement();
     const slots: CompactSlot[] = [];
     const byPage = new Map<CompactPage, MeshData[]>();
     for (const mesh of meshes) {
@@ -216,6 +202,16 @@ export class CompactGeometryStore {
       this.stats.triangles -= slot.triangles;
     }
     if (slots.length === 0) return;
+    // Buckets already own these meshes. If clearing an index range fails, retry
+    // just those absolute writes, never the append or membership changes.
+    this.pendingRetirement = { slots, byPage, device };
+    this.finishRetirement();
+  }
+
+  private pendingRetirement?: { slots: CompactSlot[]; byPage: Map<CompactPage, MeshData[]>; device: GPUDevice };
+  finishRetirement(): void {
+    if (!this.pendingRetirement) return;
+    const { slots, byPage, device } = this.pendingRetirement;
     // A page every mesh left is destroyed whole; only the ranges of pages that keep drawing are rewritten.
     for (const slot of slots) {
       if (slot.page.meshes.size === 0) continue;
@@ -224,7 +220,9 @@ export class CompactGeometryStore {
       device.queue.writeBuffer(slot.page.batch.indexBuffer, slot.indexStart * 2, this.scratch, 0, slot.indexCount);
       this.stats.indexWrites++;
     }
-    for (const [page, left] of byPage) if (page.meshes.size === 0) this.destroyPage(page); else retirePageLod(this, page, left, device);
+    for (const [page, left] of byPage) if (page.meshes.size) retirePageLod(this, page, left, device);
+    for (const page of byPage.keys()) if (!page.meshes.size) this.destroyPage(page);
+    this.pendingRetirement = undefined;
     this.version++;
   }
 
@@ -278,6 +276,7 @@ export class CompactGeometryStore {
 
   /** Drop every page. `release = false` leaves their GPU buffers alone (their device is lost). */
   destroy(release = true): void {
+    this.pendingRetirement = undefined;
     if (release) for (const batch of this.batches) this.deps.destroyGpuResources(batch);
     this.batches.length = 0;
     this.pages.clear();

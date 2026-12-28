@@ -38,6 +38,7 @@ pub(super) struct ModelPass<'p, 'c> {
     pub(super) plan: &'p ModelPlan,
     pub(super) writes: Writes<'p>,
     pub(super) dropped_containers: Option<&'p HashSet<u32>>,
+    pub(super) missing: HashSet<u32>,
     pub(super) salt: &'p str,
     pub(super) source_schema: &'p str,
     pub(super) converting: bool,
@@ -75,6 +76,20 @@ impl<'r> MergeRun<'r> {
                 LineDecision::Skip => return Ok(()),
                 LineDecision::Rewrite(text) => pruned = Some(text),
                 LineDecision::Keep => {}
+            }
+        }
+        // A missing style target can also affect records emitted earlier.
+        // Track these omissions in merged id space for the final pass (#15065).
+        let ty = index.type_of.get(&id).map_or("", String::as_str);
+        if !pass.missing.is_empty() && crate::step_log::STYLE_RESCUE_TYPES.contains(&ty) {
+            let line = pruned.take().unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned());
+            match crate::step_log::scrub_omitted(line, id, crate::schema_convert::canon(pass.source_schema), &pass.missing) {
+                Ok(line) => pruned = Some(line),
+                Err(warning) => {
+                    self.upgrade.omitted.insert(id.saturating_add(offset));
+                    stats.warnings.push(format!("{}: {warning}", self.model_labels[pass.i]));
+                    return Ok(());
+                }
             }
         }
         if pass.flatten.drops(id) {
@@ -119,7 +134,6 @@ impl<'r> MergeRun<'r> {
         };
 
         if final_text.is_empty() && self.checks.boundaries.left_out(id.saturating_add(offset)) { self.upgrade.omitted.insert(id.saturating_add(offset)); }
-        let ty = index.type_of.get(&id).map_or("", String::as_str);
         let Some(final_text) = (!final_text.is_empty()).then_some(final_text).and_then(|t| self.parents.claim(ty, t, !pass.is_first && pass.compatible)) else { return Ok(()) }; // empty: not written (#10763)
         let final_text = self.reconcile_guid(setup, pass, id, ty, final_text);
 

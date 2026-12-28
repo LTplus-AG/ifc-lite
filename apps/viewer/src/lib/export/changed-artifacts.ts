@@ -27,22 +27,37 @@ export interface ExportableModel extends ChangedModelEntry {
   /** The note on georeferencing edits that the model's file does not hold, or not all of (#14804). */
   georefLeftOut: TranslationKey | null;
   georefWritten: boolean; // whether that file holds any of them
-  georefEdited: boolean; // whether `changeCount` includes a georeferencing edit
+  georefEdited: boolean; // separate georeferencing contribution to changeCount
+  /** Distinct edited records the IFCX writer omits entirely. */
+  omittedGeorefRecords?: number;
   /** The note on schedule edits that this model's IFCX file does not hold (#14804). */
   scheduleLeftOut: ScheduleRefusal | null;
 }
 
 export interface ExportableModelsResult extends ChangedModelsResult { models: ExportableModel[] }
 
+/** A partial CRS omission and a discarded alternate conversion are independent.
+ * A total refusal already explains why the file has no georeferencing. */
+export function georefReviewNotes(model: Pick<ExportableModel, 'georefLeftOut' | 'omittedGeorefRecords'>): TranslationKey[] {
+  const note = model.georefLeftOut;
+  if (!note) return [];
+  return note === 'exportDialog.ifcxGeoref.notCarried' && model.omittedGeorefRecords
+    ? [note, 'exportDialog.ifcxGeoref.unusedRecords'] : [note];
+}
+
 /** The changed models with what their files make of the georeferencing and schedule edits. */
 export function withGeorefNotes(changed: ChangedModelsResult, state: ChangesExportState): ExportableModelsResult {
   const leftOutSchedule = ifcxLeftOutSchedule(state, changed.scheduleTargetModelId);
   const models: ExportableModel[] = changed.models.map((entry) => {
-    const { edited, leftOut, written } = pendingGeoreferencing(entry.schemaVersion, entry.ifcDataStore, state.georefMutations.get(entry.id), state.mutationViews.get(entry.id));
+    const view = state.mutationViews.get(entry.id);
+    const { edited, written, leftOut: georefLeftOut, omittedGeorefRecords = 0 } = pendingGeoreferencing(
+      entry.schemaVersion, entry.ifcDataStore, state.georefMutations.get(entry.id), view, true,
+    );
     return {
       ...entry,
       georefEdited: edited,
-      georefLeftOut: leftOut,
+      omittedGeorefRecords,
+      georefLeftOut,
       georefWritten: written,
       scheduleLeftOut: leftOutSchedule?.id === entry.id ? leftOutSchedule.refusal : null,
     };
@@ -68,7 +83,7 @@ export const collectExportableModels = (state: ChangesExportState): ExportableMo
 
 /** The pending changes of one model that its exported file holds: the badge number, summed over the models. */
 export function exportableChangeCount(entry: ExportableModel): number {
-  return entry.changeCount - (entry.georefEdited && !entry.georefWritten ? 1 : 0);
+  return entry.changeCount - (entry.omittedGeorefRecords ?? 0) - (entry.georefEdited && !entry.georefWritten ? 1 : 0);
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -145,6 +160,7 @@ export interface ArtifactFile {
   /** See {@link ChangesExportArtifact}. */
   skippedCount: number; elementNotes: readonly string[]; warnings: readonly ExportWarning[];
   georefLeftOut: TranslationKey | null;
+  omittedGeorefRecords?: number;
   scheduleLeftOut: ScheduleRefusal | null;
 }
 
@@ -204,8 +220,8 @@ export async function buildChangedArtifacts(
     if (exportableChangeCount(entry) === 0) {
       const scheduleNote = entry.scheduleLeftOut ? say(refusal(entry.scheduleLeftOut)) : null;
       if (scheduleNote) scheduleRefused = scheduleNote;
-      const notes = [entry.georefLeftOut ? say(refusal(entry.georefLeftOut)) : null, scheduleNote]
-        .filter((note): note is NonNullable<typeof note> => note !== null);
+      const notes = georefReviewNotes(entry).map(note => say(refusal(note)));
+      if (scheduleNote) notes.push(scheduleNote);
       if (notes.length) skip(entry.name, notes, true);
       continue;
     }
@@ -279,10 +295,13 @@ export async function buildChangedArtifacts(
         changeCount,
         skippedCount: artifact.skippedCount ?? 0, elementNotes: artifact.elementNotes ?? [], warnings: artifact.warnings ?? [],
         georefLeftOut: entry.georefLeftOut,
+        ...(entry.omittedGeorefRecords && { omittedGeorefRecords: entry.omittedGeorefRecords }),
         scheduleLeftOut: entry.scheduleLeftOut,
       });
     } catch (err) {
-      const why = say(err instanceof Error ? refusalFrom(err) : refusal('bulkPropertyEditor.unknownError'));
+      const why = say(err instanceof Error && err.name === 'AllLayersDisabledError'
+        ? refusal('notices.export.allLayersDisabled')
+        : (err instanceof Error ? refusalFrom(err) : refusal('bulkPropertyEditor.unknownError')));
       // Another fault of the same model must not hide its refused schedule.
       const withSchedule = entry.id === scheduleTargetModelId || Boolean(entry.scheduleLeftOut);
       skip(entry.name, withSchedule && scheduleRefused ? [why, scheduleRefused] : [why]);

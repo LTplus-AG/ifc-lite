@@ -57,6 +57,7 @@ import { withoutComments } from './step-comment-skip.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 import { indexList, loopArea, patches, planFaces, readPoints, sameWinding, shell, type Face, type Point } from './schema-converter-tessellation-plan.js';
 import { MAP_LABEL, MAP_TYPES, omitResources, type MapType } from './schema-converter-tessellation-omit.js';
+import { codedLine, type ExportWarningDetail } from './export-warning-details.js';
 
 export const TRIANGULATED = 'IFCTRIANGULATEDFACESET';
 export const POLYGONAL = 'IFCPOLYGONALFACESET';
@@ -324,18 +325,29 @@ export class TessellationConversion {
   /** Records written so far, to append after the source records. */
   added(): string[] { return this.pending.splice(0); }
 
-  warnings(): string[] {
+  warnings(details: ExportWarningDetail[] = []): string[] {
     const out: string[] = [];
     if (this.brep + this.surface > 0) {
-      out.push(`${this.brep + this.surface} tessellated face set(s) were written without IfcTriangulatedFaceSet or IfcPolygonalFaceSet, which IFC2X3 lacks: ${this.brep} as IfcFacetedBrep, ${this.surface} as IfcFaceBasedSurfaceModel (#12565).`);
+      out.push(codedLine(details, 'faceSetsConverted', { count: this.brep + this.surface, brep: this.brep, surface: this.surface }));
     }
-    if (this.unset > 0) out.push(`${this.unset} face set(s) leave Closed unset and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).`);
-    if (this.opened > 0) out.push(`${this.opened} closed face set(s) lost a face or hole that may have had area, or kept faces that do not meet every edge once each way, and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).`);
-    if (this.split > 0) out.push(`${this.split} closed face set(s) hold faces that share no point and were written as IfcFaceBasedSurfaceModel, one IfcConnectedFaceSet per body, not as a solid: an IfcClosedShell is one connected shell (#12565).`);
-    const gone = [[this.normals, 'face set Normals'], ...MAP_TYPES.map((type) => [this.maps.get(type) ?? 0, MAP_LABEL[type]]), [this.tagLists, 'IfcCartesianPointList3D TagList']].filter(([n]) => (n as number) > 0);
-    if (gone.length > 0) out.push(`${gone.map(([n, what]) => `${n} ${what}`).join(', ')} dropped: IFC2X3 has no equivalent for a tessellated face set's normals, point labels, colours or textures (#12565).`);
-    if (this.degenerate > 0) out.push(`${this.degenerate} face(s) whose loop has fewer than three distinct points, or repeats one, were left out of their face set: IfcPolyLoop needs three, each once (#12565).`);
-    if (this.holes > 0) out.push(`${this.holes} inner loop(s) with fewer than three distinct points, or repeating one, were left out of their faces, which are written without that hole: IfcPolyLoop needs three, each once (#12565).`);
+    if (this.unset > 0) out.push(codedLine(details, 'faceSetsClosedUnset', { count: this.unset }));
+    if (this.opened > 0) out.push(codedLine(details, 'faceSetsOpened', { count: this.opened }));
+    if (this.split > 0) out.push(codedLine(details, 'faceSetsSplit', { count: this.split }));
+    // How many, what the English line calls them, and their IFC name.
+    const gone = ([
+      [this.normals, 'face set Normals', 'Normals'],
+      ...MAP_TYPES.map((type) => [this.maps.get(type) ?? 0, MAP_LABEL[type], MAP_LABEL[type]] as const),
+      [this.tagLists, 'IfcCartesianPointList3D TagList', 'IfcCartesianPointList3D.TagList'],
+    ] as const).filter(([n]) => n > 0);
+    if (gone.length > 0) {
+      out.push(codedLine(details, 'faceSetExtras', {
+        count: gone.reduce((sum, [n]) => sum + n, 0),
+        listEn: gone.map(([n, what]) => `${n} ${what}`).join(', '),
+        extras: gone.map(([n, , name]) => `${name} (${n})`).join(', '),
+      }));
+    }
+    if (this.degenerate > 0) out.push(codedLine(details, 'faceSetFaces', { count: this.degenerate }));
+    if (this.holes > 0) out.push(codedLine(details, 'faceSetHoles', { count: this.holes }));
     return out;
   }
 }

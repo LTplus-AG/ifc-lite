@@ -17,6 +17,8 @@
  * larger sources off-thread before calling `encodeOpfsSource`.
  */
 
+import { isAbortError } from '../../lib/runs/abort.js';
+import { isOutOfMemory } from './out-of-memory.js';
 import {
   contiguousSourceBytes,
   sourceBytesFromTransferable,
@@ -147,8 +149,9 @@ export function decodeOpfsSource(buffer: ArrayBuffer, verifyPayload = true): Ifc
         index: new Uint32Array(buffer, payloadStart + table.index[0], table.index[1] / 4),
         storedMask: new Uint8Array(buffer, payloadStart + table.storedMask[0], table.storedMask[1]),
       });
-    } catch {
-      // swallow-ok: corrupt block index/counts fall back to cache miss / fresh parse
+    } catch (error) {
+      if (isAbortError(error) || isOutOfMemory(error)) throw error;
+      // Corrupt block index/counts fall back to a fresh parse.
       return null;
     }
   }

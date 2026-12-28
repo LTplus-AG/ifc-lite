@@ -4,6 +4,7 @@
 
 import { withoutComments } from './step-comment-skip.js';
 import { isRootedType } from './merged-guid.js';
+import { codedLine, type ExportWarningDetail } from './export-warning-details.js';
 
 /** {@link isRootedType} per type name: `apply` asks once per converted line,
  *  and the inheritance walk allocates per step. */
@@ -63,12 +64,9 @@ export class OwnerHistoryFill {
 
   /** The warning for {@link unfilled}, or none when every slot was filled.
    *  Same text as the Rust twin's. */
-  unfilledWarnings(): string[] {
+  unfilledWarnings(details: ExportWarningDetail[] = []): string[] {
     if (this.unfilled === 0) return [];
-    return [
-      `${this.unfilled} record(s) keep $ in OwnerHistory, which IFC2X3 requires, because the ` +
-      'export writes no IfcOwnerHistory to point them at; the file is not valid IFC2X3 (#4686).',
-    ];
+    return [codedLine(details, 'requiredOwnerHistory', { count: this.unfilled })];
   }
 }
 

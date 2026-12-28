@@ -59,7 +59,7 @@ function sample() {
     inputsHash,
     outputDigest: { Body: outputDigest },
     sourceHash: hash('source'),
-    evaluator: 'fixture',
+    evaluator: 'fixture@1.0.0',
   };
   const profile = { representations: ['Body'] };
   const body = { path, attributes: { ...structuredClone(attributes), 'ifcxparam::baked': { outputDigest } } };

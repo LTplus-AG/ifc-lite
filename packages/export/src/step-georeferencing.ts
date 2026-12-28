@@ -23,6 +23,8 @@
  */
 
 import type { IfcDataStore, EntityExtractor } from '@ifc-lite/parser';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { linkConversionToCrs, refuseUnreachableCrsEdit, targetCrsOf } from './step-georef-target.js';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import { escapeStepString, textEdit, toStepReal } from './step-serialization.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
@@ -55,6 +57,7 @@ export interface GeorefLookupContext {
 }
 
 export interface GeorefContext extends GeorefLookupContext {
+  readonly mutationView: MutablePropertyView | null;
   /** `() => this.nextExpressId++` on the exporter. */
   readonly allocateExpressId: () => number;
   /** `options.deltaOnly === true`: the only option this phase reads beyond
@@ -98,9 +101,14 @@ export function applyGeoreferencingMutations(
     (typeName) => pass.effective.byType.get(typeName) ?? [],
   );
 
+  // A CRS edit is about the CRS the conversion targets; else the file's first (no conversion), or its only one, which the conversion without a live target then takes.
+  const targetCrsId = existingMcIds.length ? targetCrsOf(pass.effective, ctx, existingMcIds[0]) : undefined;
+  const editedCrsId = targetCrsId !== undefined && existingCrsIds?.includes(targetCrsId) ? targetCrsId : existingCrsIds?.[0];
+  if (gm.projectedCRS) refuseUnreachableCrsEdit(pass, ctx, existingMcIds[0], targetCrsId, existingCrsIds);
+
   // Modify existing IfcProjectedCRS
-  if (gm.projectedCRS && existingCrsIds?.length) {
-    const entityId = existingCrsIds[0];
+  if (gm.projectedCRS && editedCrsId !== undefined) {
+    const entityId = editedCrsId;
     if (!pass.modifiedAttributes.has(entityId)) {
       pass.modifiedAttributes.set(entityId, new Map());
     }
@@ -128,6 +136,7 @@ export function applyGeoreferencingMutations(
       changed = true;
     }
     if (changed) {
+      if (existingMcIds.length && targetCrsId !== entityId) linkConversionToCrs(pass, ctx.deltaOnly, existingMcIds[0], entityId);
       pass.modifiedEntities.add(entityId);
       // Queued as attribute edits, which only the source-iteration pass
       // writes — so under `deltaOnly` this nominates and settle decides.
@@ -166,17 +175,16 @@ export function applyGeoreferencingMutations(
     // FactorX/Y/Z exist only on IFC4X3's IfcMapConversionScaled. Editing them
     // on a plain IfcMapConversion would need a class change this branch does
     // not make, so it is refused rather than silently dropped.
-    const factors = requestedFactors(mc, pass);
-    if (factors) {
-      if (pass.effective.byType.get('IFCMAPCONVERSIONSCALED')?.includes(entityId)) {
-        // Raw values, like the six attributes above (and the Rust twin).
-        attrMap.set('FactorX', String(mc.factorX));
-        attrMap.set('FactorY', String(mc.factorY));
-        attrMap.set('FactorZ', String(mc.factorZ));
-        changed = true;
-      } else {
-        reportWarning(pass, 'georefFactorsOnUnscaled');
-      }
+    // Only an existing scaled conversion supplies omitted factors (#14852).
+    const scaled = pass.effective.byType.get('IFCMAPCONVERSIONSCALED')?.includes(entityId) === true;
+    const factors = requestedFactors(mc, pass, scaled);
+    if (factors && !scaled) reportWarning(pass, 'georefFactorsOnUnscaled');
+    else if (factors) {
+      const raw = [mc.factorX, mc.factorY, mc.factorZ];
+      (['FactorX', 'FactorY', 'FactorZ'] as const).forEach((name, i) => {
+        if (factors[i] !== null) attrMap.set(name, String(raw[i]));
+      });
+      changed = true;
     }
     if (changed) {
       pass.modifiedEntities.add(entityId);
@@ -209,8 +217,9 @@ export function applyGeoreferencingMutations(
     pass.newGeorefLines.push(`#${crsId}=IFCPROJECTEDCRS(${name},${desc},${datum},${vDatum},${proj},${zone},${mapUnitRef});`);
     pass.newEntityCount++;
 
-    if (gm.mapConversion) createMapConversion(pass, ctx, crsId, gm.mapConversion, gm.sourceCrs);
-    else if (!existingMcIds?.length && !gm.sourceCrs?.length) throw georefRefusal('georefNoPosition');
+    if (existingMcIds.length) linkConversionToCrs(pass, ctx.deltaOnly, existingMcIds[0], crsId);
+    else if (gm.mapConversion) createMapConversion(pass, ctx, crsId, gm.mapConversion, gm.sourceCrs);
+    else if (!gm.sourceCrs?.length) throw georefRefusal('georefNoPosition');
   } else if (gm.mapConversion && !existingMcIds?.length && existingCrsIds?.length) {
     // CRS exists but no MapConversion — create just the conversion
     createMapConversion(pass, ctx, existingCrsIds[0], gm.mapConversion, gm.sourceCrs);
@@ -263,19 +272,24 @@ function createMapConversion(pass: ExportPass, ctx: GeorefContext, crsId: number
 }
 
 /**
- * The requested FactorX/Y/Z, or `null` when none was asked for. A partial
- * triple is reported and treated as none: IfcMapConversionScaled has no
- * optional factor, and filling the gap with 1.0 would be a guessed scale.
+ * The requested FactorX/Y/Z, or `null` when none was asked for. A record that
+ * is `scaled` already states all three, so an edit may give some of them (the
+ * others come back as null and stay as they are). Otherwise a partial triple
+ * is reported and treated as none: IfcMapConversionScaled has no optional
+ * factor, and filling the gap with 1.0 would be a guessed scale. A factor that
+ * is not a finite number refuses all of them, in both cases.
  */
-function requestedFactors(mc: MapConversionRequest, sink: WarningDetailSink): [number, number, number] | null {
+function requestedFactors(mc: MapConversionRequest, sink: WarningDetailSink, scaled: boolean): (number | null)[] | null;
+function requestedFactors(mc: MapConversionRequest, sink: WarningDetailSink): number[] | null;
+function requestedFactors(mc: MapConversionRequest, sink: WarningDetailSink, scaled = false): (number | null)[] | null {
   const given = [mc.factorX, mc.factorY, mc.factorZ];
   // A null is a factor nobody gave (`Number(null)` is 0, a mandatory FactorX of 0).
   if (given.every((f) => f == null)) return null;
-  if (given.some((f) => f == null || !Number.isFinite(Number(f)))) {
+  if (given.some((f) => (f == null ? !scaled : !Number.isFinite(Number(f))))) {
     reportWarning(sink, 'georefPartialFactors');
     return null;
   }
-  return given.map(Number) as [number, number, number];
+  return given.map((f) => (f == null ? null : Number(f)));
 }
 
 /**

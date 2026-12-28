@@ -207,7 +207,7 @@ impl AlignmentCurve {
         alignment.vertical.clear();
         alignment.gradient = Some(profile);
         // A varying-Z base's spatial length is not a horizontal station.
-        let horizontal = station::authored_sampled_lengths(&base, &samples, decoder).horizontal;
+        let horizontal = station::authored_sampled_lengths(&base, &samples, decoder)?.horizontal;
         let authored = station::AuthoredLengths { horizontal, arc_3d: None };
         Ok(Some(StationCurve { curve: alignment, authored }))
     }
@@ -228,7 +228,7 @@ impl AlignmentCurve {
         let pts: Vec<(f64, f64, f64)> = samples.iter().map(|p| (p.x, p.y, p.z)).collect();
         Ok(Some(StationCurve {
             curve: Self::from_points(&pts)?,
-            authored: station::authored_sampled_lengths(curve, &samples, decoder),
+            authored: station::authored_sampled_lengths(curve, &samples, decoder)?,
         }))
     }
 

@@ -62,6 +62,7 @@ export type BulkAction =
        * does not declare it fails the run instead of being skipped.
        */
       attribute: string;
+      /** New value; pass `'$'` to clear an optional attribute to STEP unset (`$`). */
       value: string;
     }
   | {

@@ -11,7 +11,7 @@
  * person who shared the model that the room never saw stay as they are.
  */
 
-import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import type { LocalPlacement } from '@ifc-lite/collab';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import type { ViewerState } from '@/store/index.js';
@@ -26,28 +26,10 @@ import '@/lib/placement-edit.boot';
 import { placementChange, yawOf } from './placement-sweep.js';
 import { collectOwnershipConflicts } from './placement-conflict-graph.js';
 import type { RoomSymbolicSource } from './room-symbolic-source.js';
+import { isSharedSourcePlacement } from './source-placement-ownership.js';
 import { noteOrigin } from './sent-edits.js';
 
 type Vec3 = [number, number, number];
-
-const placedAt = new WeakMap<IfcDataStore, Map<number, number>>();
-
-/** How many elements of the file use this very placement as their own. */
-function elementsAt(store: IfcDataStore, placementId: number): number {
-  let counts = placedAt.get(store);
-  if (!counts) {
-    counts = new Map();
-    const extractor = new EntityExtractor(store.source);
-    // @raw-entity-enumeration-ok which records the file itself shares; an edit gives an element its own
-    for (const id of store.entities.expressId) {
-      // @raw-entity-enumeration-ok the same count, of the records in the file
-      const ref = store.entityIndex.byId.get(id), at = ref ? asExpressIdRef(extractor.extractEntity(ref)?.attributes?.[5]) : null;
-      if (at !== null) counts.set(at, (counts.get(at) ?? 0) + 1);
-    }
-    placedAt.set(store, counts);
-  }
-  return counts.get(placementId) ?? 0;
-}
 
 /** Whether edits of this model end up in an IFC file of its own. A model rebuilt from a room, or an IFCX file, has none. */
 export function hasOwnFile(store: IfcDataStore): boolean {
@@ -61,26 +43,26 @@ function ownAxes(store: IfcDataStore, view: MutablePropertyView, entityId: numbe
 }
 
 /** As `placementIntoFile`, for any store and the edits on it. */
-function writePlacement(
+export function writePlacement(
   store: IfcDataStore, view: MutablePropertyView, editor: StoreEditor, entityId: number, move: Readonly<Vec3>, yaw: number,
-  allowSharedLocalPlacement = false,
+  exportingSource = false,
   stayedFollowers?: Set<number>,
 ): number[] | null {
-  const chain = resolvePlacementChain(store, view, editor, entityId);
-  if (!chain || editor.getEntityType(chain.axisPlacementId)?.toUpperCase() !== 'IFCAXIS2PLACEMENT3D') return null;
-  if (!allowSharedLocalPlacement && !view.getNewEntity(chain.localPlacementId) && elementsAt(store, chain.localPlacementId) > 1) return null;
-  const axes = ownAxes(store, view, entityId), up = axes[2][1];
-  // The file turns an element about its parent's vertical axis, the room about the model's.
-  if (yaw !== 0 && Math.abs(Math.abs(up) - 1) > 1e-9) return null;
-  // The axes are orthonormal: projecting on them turns the move back.
-  const along = axes.map(([x, y, z]) => x * move[0] + y * move[1] + z * move[2]) as Vec3;
-  const native = pointToNative(store, along), next = chain.coordinates.map((value, i) => value + native[i]) as Vec3;
-  if (!next.every(Number.isFinite)) return null;
-  const hasMove = move.some((value) => value !== 0);
   try {
+    const chain = resolvePlacementChain(store, view, editor, entityId);
+    if (!chain || editor.getEntityType(chain.axisPlacementId)?.toUpperCase() !== 'IFCAXIS2PLACEMENT3D') return null;
+    const splitShared = !view.getNewEntity(chain.localPlacementId) && isSharedSourcePlacement(store, chain.localPlacementId);
+    const axes = ownAxes(store, view, entityId), up = axes[2][1];
+    // The file turns an element about its parent's vertical axis, the room about the model's.
+    if (yaw !== 0 && Math.abs(Math.abs(up) - 1) > 1e-9) return null;
+    // The axes are orthonormal: projecting on them turns the move back.
+    const along = axes.map(([x, y, z]) => x * move[0] + y * move[1] + z * move[2]) as Vec3;
+    const native = pointToNative(store, along), next = chain.coordinates.map((value, i) => value + native[i]) as Vec3;
+    if (!next.every(Number.isFinite)) return null;
+    const hasMove = move.some((value) => value !== 0);
     const committed = editor.runAtomic((draft) => {
       const edits = draft.getMutationView(), written: number[] = [];
-      if (allowSharedLocalPlacement) {
+      if (exportingSource || splitShared) {
         const owned = ensureOwnedPlacement(store, edits, draft, entityId, chain, {
           point: hasMove,
           refDirection: yaw !== 0,
@@ -119,7 +101,7 @@ function writePlacement(
 /**
  * Add `move` (metres, the model's axes, Y-up) and `yaw` to the element's own
  * placement. Answers the records it wrote or replaced, whose earlier edits
- * must not be undone any more, or null when nothing was written: no simple placement, or one it shares.
+ * must not be undone any more, or null when nothing was written: no simple placement or ambiguous ownership.
  *
  * The element gets its own point, axes and direction first. Files share those
  * records freely, and writing into one would move or turn the others too.

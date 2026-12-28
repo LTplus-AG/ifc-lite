@@ -100,6 +100,36 @@ function readBcfPartialBatch(error: unknown): { readonly count: number; readonly
   return { count, guids };
 }
 
+// #14777: no endpoint, response body or supplied field value enters the catalogue.
+function bcfNodeRefusal(error: unknown, reason: string): Refusal | undefined {
+  if (!(error instanceof Error) || !('bcfDiagnostic' in error)) return;
+  const data = error.bcfDiagnostic;
+  if (!data || typeof data !== 'object' || !('node' in data) || !('kind' in data)) return;
+  const { node, kind } = data;
+  if (node !== 'bcf.createTopic' && node !== 'bcf.addComment' && node !== 'bcf.listTopics') return;
+  if (kind === 'missingTitle' && node === 'bcf.createTopic') {
+    if (!('row' in data)) return detailedFlowRefusal(reason, 'bcf.missingTitle', { node });
+    const row = data.row;
+    if (typeof row === 'number' && Number.isSafeInteger(row) && row > 0) {
+      return detailedFlowRefusal(reason, 'bcf.missingRowTitle', { node, row });
+    }
+  }
+  if (kind === 'required' && 'field' in data) {
+    const field = data.field;
+    if (field === 'baseUrl' || field === 'projectId' || field === 'topicGuid' || field === 'comment') {
+      return detailedFlowRefusal(reason, 'bcf.required', { node, field });
+    }
+  }
+  if (kind === 'invalidBaseUrl') return detailedFlowRefusal(reason, 'bcf.invalidBaseUrl', { node });
+  if (kind === 'networkDenied') return detailedFlowRefusal(reason, 'bcf.networkDenied', { node });
+  if (kind === 'responseLimit' && 'maxBytes' in data) {
+    const limit = data.maxBytes;
+    if (typeof limit === 'number' && Number.isFinite(limit) && limit >= 0) {
+      return detailedFlowRefusal(reason, 'bcf.responseLimit', { node, limit });
+    }
+  }
+}
+
 /** The refusal behind anything a run threw. */
 export function flowRefusalFrom(error: unknown): Refusal {
   const own = refusalFrom(error);
@@ -115,6 +145,8 @@ export function flowRefusalFrom(error: unknown): Refusal {
   }
   const carried = error && typeof error === 'object' ? readStructuredRefusal(Reflect.get(error, 'refusal')) : undefined;
   if (carried?.message) return carried;
+  const diagnostic = bcfNodeRefusal(error, own.reason);
+  if (diagnostic) return diagnostic;
   if (error instanceof WorkflowBusy) return detailedFlowRefusal(own.reason, 'busy');
   if (error instanceof WorkflowResourceError) return detailedFlowRefusal(own.reason, 'resource', { kind: error.kind });
   if (error instanceof CheckpointError && error.code !== 'graph-changed' && error.code !== 'sources-changed') return detailedFlowRefusal(own.reason, `review.${error.code}`);

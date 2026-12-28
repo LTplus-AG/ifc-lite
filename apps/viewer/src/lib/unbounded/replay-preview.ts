@@ -41,7 +41,7 @@ export async function refreshReplayPreview(options: ReplayPreviewOptions): Promi
     corrected = await meshers.mesh({
       tileId: 0,
       productIds: scout.firstProductIds,
-      originYup: center(scout.window0BoundsMin, scout.window0BoundsMax),
+      originYup: center(scout.window0BoundsMin, scout.window0BoundsMax), discoverOrigin: true,
     }, signal);
     signal.throwIfAborted();
     const { buffer } = corrected;

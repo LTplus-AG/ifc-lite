@@ -99,6 +99,7 @@ function createElement(s: ViewerState, modelId: string, storey: number, element:
 function writeRow(tx: AuthoringTransaction, batch: ModelAuthoringBatch, row: AuthoringRow, refs: Map<string, string | number>, ids: Map<string, number>, written: Written): AppliedChange[] {
   const modelId = row.modelId!;
   const { op, resolved, before } = row;
+  const model = tx.store.models.get(modelId);
   const base = { index: row.index, op: op.op, modelId };
   const targetGid = 'target' in op && !('ref' in op.target) ? op.target.globalId : undefined;
   switch (op.op) {
@@ -113,17 +114,17 @@ function writeRow(tx: AuthoringTransaction, batch: ModelAuthoringBatch, row: Aut
     }
     case 'element.replace': return commitNativeReplacement(tx,batch,row,refs,ids,written);
     case 'stair.resize': case 'stair.delete': case 'railing.delete': case 'stair.replace': case 'railing.replace': {
-      const dataStore=tx.store.models.get(modelId)?.ifcDataStore;if(!dataStore)throw new Error('The native lifecycle source is unavailable');
-      const result=recordModellingEdit(tx.api,modelId,(_methods,editor)=>writeStairLifecycle(dataStore,editor,batch,op,resolved.target!,resolved.storey),tx.batchId);
+      const dataStore=model?.ifcDataStore;if(!dataStore)throw new Error('The native lifecycle source is unavailable');
+      const result=recordModellingEdit(tx.api,modelId,(_methods,editor)=>writeStairLifecycle(dataStore,editor,batch,op,resolved.target!,resolved.storey, model),tx.batchId);
       for(const id of result.deleted)completeEntityRemoval(tx.api.getState,tx.api.setState,modelId,id,tx.api.getState().removedNewEntities.get(`${modelId}:${id}`));
       written.created.push(...result.created);written.deleted.push(...result.deleted);written.remesh.push(...result.remesh);
       if('ref' in op&&result.root!==undefined){const view=tx.api.getState().mutationViews.get(modelId),made=view?.getNewEntity(result.root),gid=made?.attributes[0];if(typeof gid!=='string')throw new Error('The native replacement has no GlobalId');ids.set(op.ref,result.root);refs.set(op.ref,gid);completeStairRailingGeometry(tx.api,modelId,resolved.storey!,{expressId:result.root,...(result.created.length>1?{flightId:result.created[1]}:{})},op.op==='stair.replace'?'IFCSTAIR':'IFCRAILING',tx.batchId,false);return [{...base,globalId:gid,field:op.op==='stair.replace'?'IfcStair':'IfcRailing',before:op.target.globalId,after:op.params.Name??null}];}
       return [{...base,globalId:op.target.globalId,field:op.op==='stair.resize'?'Dimensions':op.target.ifcClass,before:op.op==='stair.resize'?JSON.stringify(op.expected):op.target.name,after:op.op==='stair.resize'?JSON.stringify(op.size):null}];
     }
     case 'curtainWall.create': {
-      const source = tx.store.models.get(modelId)?.ifcDataStore;
+      const source = model?.ifcDataStore;
       if (!source) throw new Error('The native curtain-wall source is unavailable');
-      const out = recordModellingEdit(tx.api, modelId, (_methods, editor) => writeCurtainWallCreation(source, editor, batch, op, resolved.storey!), tx.batchId);
+      const out = recordModellingEdit(tx.api, modelId, (_methods, editor) => writeCurtainWallCreation(source, editor, batch, op, resolved.storey!, model), tx.batchId);
       const globalId = tx.api.getState().mutationViews.get(modelId)?.getNewEntity(out.curtainWallId)?.attributes[0];
       if (typeof globalId !== 'string') throw new Error('The native curtain wall has no GlobalId');
       completeCurtainWallHierarchy(tx.api, modelId, resolved.storey!, out);
@@ -132,9 +133,9 @@ function writeRow(tx: AuthoringTransaction, batch: ModelAuthoringBatch, row: Aut
       return [{ ...base, globalId, field: 'IfcCurtainWall', before: null, after: JSON.stringify({ Name: op.params.Name ?? 'Curtain Wall', IfcMember: out.mullionIds.length + out.transomIds.length, IfcPlate: out.panelIds.length }) }];
     }
     case 'stair.create': case 'railing.create': {
-      const source = tx.store.models.get(modelId)?.ifcDataStore;
+      const source = model?.ifcDataStore;
       if (!source) throw new Error('The native creation source is unavailable');
-      const out = recordModellingEdit(tx.api, modelId, (_methods, editor) => writeStairCreation(source, editor, batch, op, resolved.storey!), tx.batchId);
+      const out = recordModellingEdit(tx.api, modelId, (_methods, editor) => writeStairCreation(source, editor, batch, op, resolved.storey!, model), tx.batchId);
       const globalId = tx.api.getState().mutationViews.get(modelId)?.getNewEntity(out.expressId)?.attributes[0];
       if (typeof globalId !== 'string') throw new Error('The native product has no GlobalId');
       completeStairRailingGeometry(tx.api, modelId, resolved.storey!, out, op.op === 'stair.create' ? 'IFCSTAIR' : 'IFCRAILING', tx.batchId, false);

@@ -31,6 +31,7 @@ import type { ModelSlotRef, StepSeedEntity, StepSeedSource } from '@ifc-lite/col
 import { LEGACY_ROOM_SLOT, roomSlotPath } from './model-slot-ref';
 import { declarationForSeed } from './quantity-declaration';
 import { inUnitOfFile, roomUnitsOf } from './room-units';
+import { canShareProperty } from './room-property-omissions';
 import { ifcClassUri } from './schema-attribute-names';
 
 const PROPERTY_TYPE_NAMES: Record<number, string> = {
@@ -89,6 +90,50 @@ function buildChildrenByPath(
   return byPath;
 }
 
+const STEP_TYPE_OWN_PSETS_PREFIX = 'stepTypeOwnPsets:';
+
+/** Record that a STEP model slot was seeded with `IfcTypeObject.HasPropertySets` (#15360). */
+export function markStepTypeOwnPsetsSeeded(
+  doc: { getMap<T>(name: string): { set(key: string, value: T): unknown } },
+  slot: ModelSlotRef = LEGACY_ROOM_SLOT,
+): void {
+  doc.getMap<unknown>('meta').set(`${STEP_TYPE_OWN_PSETS_PREFIX}${slot.slotId}`, true);
+}
+
+/** True when a STEP model slot was seeded by a version that populated `IfcTypeObject.HasPropertySets`. */
+export function hasStepTypeOwnPsetsSeeded(
+  doc: { getMap<T>(name: string): { get(key: string): T | undefined } },
+  slot: ModelSlotRef = LEGACY_ROOM_SLOT,
+): boolean {
+  return doc.getMap<unknown>('meta').get(`${STEP_TYPE_OWN_PSETS_PREFIX}${slot.slotId}`) === true;
+}
+
+/**
+ * Seed a STEP model slot and record that type-object own property sets were included.
+ * Both go out as one update: a second transaction is one more relay frame per
+ * model (#4444), and a guest could see the entities without the record.
+ */
+export function seedStepSlot<TDoc extends {
+  getMap<T>(name: string): { set(key: string, value: T): unknown };
+  transact(edit: () => void, origin: unknown): unknown;
+}>(
+  collab: {
+    SEED_ORIGIN: unknown;
+    seedFromStep(doc: TDoc, source: StepSeedSource, options: { slot: ModelSlotRef }): unknown;
+  },
+  doc: TDoc,
+  store: IfcDataStore,
+  fileName: string | undefined,
+  slot: ModelSlotRef,
+): void {
+  const source = buildStepSeedSource(store, fileName, slot);
+  // The outer origin wins, and undo must keep ignoring the seed.
+  doc.transact(() => {
+    collab.seedFromStep(doc, source, { slot });
+    markStepTypeOwnPsetsSeeded(doc, slot);
+  }, collab.SEED_ORIGIN);
+}
+
 /**
  * Adapt a parsed STEP `IfcDataStore` into an IFCX-native collab `StepSeedSource`.
  * `slot` is the room slot the model is shared into (#4444): every path the
@@ -109,6 +154,7 @@ export function buildStepSeedSource(
   const storeyElevations = store.spatialHierarchy?.storeyElevations, units = roomUnitsOf(store);
 
   function* iterate(): Generator<StepSeedEntity> {
+    let skippedNames = 0;
     // @raw-entity-enumeration-ok owner-seed passes the mutation-materialized, reparsed share snapshot, whose source index is complete.
     for (const [expressId, ref] of store.entityIndex.byId.entries()) {
       // Resolve EVERYTHING root-attribute-shaped from the columnar entity
@@ -156,14 +202,17 @@ export function buildStepSeedSource(
       // legal names such as "__proto__" as ordinary data.
       const psets: NonNullable<StepSeedEntity['psets']> = Object.create(null);
       for (const pset of extractPropertiesOnDemand(store, expressId)) {
+        if (pset.predefined) continue;
         for (const prop of pset.properties) {
           if (prop.value === null || prop.value === undefined) continue;
+          if (!canShareProperty(pset.name, prop.name)) { skippedNames++; continue; }
           const values = psets[pset.name] ?? (psets[pset.name] = Object.create(null));
           const exact = unroundedPropertyValue(store, null, expressId, pset.name, prop);
           const value = Array.isArray(exact) ? JSON.stringify(exact) : exact;
           values[prop.name] = {
             type: prop.dataType ?? PROPERTY_TYPE_NAMES[prop.type] ?? 'IfcLabel',
             value,
+            ...(prop.unit !== undefined ? { unit: prop.unit } : {}),
           };
         }
       }
@@ -207,6 +256,7 @@ export function buildStepSeedSource(
         children: childrenByPath.get(roomSlotPath(slot, guid)),
       };
     }
+    if (skippedNames) console.warn('[collab] Skipped properties with "::" in a set or member name:', skippedNames);
   }
 
   return {

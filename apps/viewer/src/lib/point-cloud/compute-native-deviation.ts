@@ -4,11 +4,14 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer/core';
 import { resolve } from '@/i18n/registry';
+import { wasHydratedFromStored } from '@/lib/geometry-backing/hydrate-stored-model';
 import {
   keepsFlatMeshesStored,
   ModelShapesChangedError,
   ModelShapesUnreadableError,
 } from '@/lib/geometry-backing/stored-flat-meshes';
+import { geometryAwaitingDraw } from '@/lib/geometry-backing/drawn-geometry-version';
+import { storedModelChangesSettled } from '@/lib/geometry-backing/stored-model-residency';
 import { awaitStoredSceneRead, storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
 import { useViewerStore, type ViewerState } from '@/store';
@@ -158,6 +161,9 @@ export async function computeNativeDeviation<R = NativeDeviationOutput>(
   const signal = options?.signal;
   signal?.throwIfAborted();
   if (storedSceneRead()) await awaitStoredSceneRead(signal);
+  // Before anything is fixed: a reopened model that is being turned is compared where it will stand (#14787).
+  const turning = storedModelChangesSettled(undefined, signal);
+  if (turning) (await turning)();
   signal?.throwIfAborted();
   const initialState = useViewerStore.getState();
   const stamp = captureAnalysisStamp(true);
@@ -173,7 +179,10 @@ export async function computeNativeDeviation<R = NativeDeviationOutput>(
   const pendingBeforeToken = identityToken(initialState.pendingMeshTranslations);
   const contentBefore = initialState.geometryContentVersion;
   const hasStoredModels = owners.some(keepsFlatMeshesStored);
-  const needsReadback = hasStoredModels || geometryReleased();
+  // Shapes that came in from a stored copy, or were turned in this wait, reach the scene only with its next frame. Nothing
+  // tells when that has happened, so they are always taken from the store (#14787).
+  const sceneMayLag = turning !== undefined || owners.some(({ ifcDataStore }) => wasHydratedFromStored(ifcDataStore));
+  const needsReadback = hasStoredModels || sceneMayLag || geometryReleased();
   const hasDeletedEntities = owners.some(
     (owner) => (initialState.getMutationView(owner.id)?.getTombstones().size ?? 0) > 0,
   );
@@ -234,7 +243,8 @@ export async function computeNativeDeviation<R = NativeDeviationOutput>(
     }
     signal?.throwIfAborted();
     assertCurrent(useViewerStore.getState());
-  } else if (hasDeletedEntities) {
+  } else if (hasDeletedEntities || geometryAwaitingDraw(renderer, contentBefore)) {
+    // A resident model can already be turned while the scene still has its old flat meshes (#15335).
     preparedMeshes = collectDeviationMeshes(initialState, { prepared: null });
   }
   signal?.throwIfAborted();

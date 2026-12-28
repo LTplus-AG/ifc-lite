@@ -97,7 +97,7 @@ export interface ResidentGpuBytes {
   batches: number;
   /** Individually hydrated meshes (selection/picking/fallback paths). */
   meshes: number;
-  /** Textured meshes, including an estimated 4 B/texel for the texture. */
+  /** Textured meshes, including an estimated 4 B/texel per distinct texture. */
   textured: number;
   /** Instanced templates: template geometry + per-occurrence instance and RTE-delta buffers. */
   instanced: number;
@@ -129,8 +129,11 @@ export function sumResidentGpuBytes(input: {
   for (const m of input.meshes) meshes += residentBatchBytes(m);
 
   let textured = 0;
+  const countedTextures = new Set<TexturedLike['texture']>();
   for (const t of input.textured) {
     textured += residentBatchBytes(t);
+    if (countedTextures.has(t.texture)) continue;
+    countedTextures.add(t.texture);
     textured += t.texture.width * t.texture.height * t.texture.depthOrArrayLayers * 4;
   }
 

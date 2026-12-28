@@ -11,7 +11,7 @@ pub(crate) use ellipse::{ellipse_arc_length, ellipse_local_sample};
 
 use super::station::{AuthoredLengths, ENDPOINT_REL_TOL};
 use super::station_map::{horizontal_length, spatial_length, AuthoredDomain};
-use crate::{Point3, Vector3};
+use crate::{Point3, Result, Vector3};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 pub(super) const MAX_LENGTH_DEPTH: u32 = 50;
@@ -28,9 +28,9 @@ pub(crate) fn authored_sampled_lengths(
     curve: &DecodedEntity,
     samples: &[Point3<f64>],
     decoder: &mut EntityDecoder,
-) -> AuthoredLengths {
+) -> Result<AuthoredLengths> {
     let Some(len) = authored_curve_length(curve, decoder) else {
-        return AuthoredLengths::default();
+        return Ok(AuthoredLengths::default());
     };
     let mut z_min = f64::INFINITY;
     let mut z_max = f64::NEG_INFINITY;
@@ -41,16 +41,16 @@ pub(crate) fn authored_sampled_lengths(
     let planar_horizontal = (z_max - z_min) <= ENDPOINT_REL_TOL * len;
     if planar_horizontal {
         // The 3D length is integrated over authored horizontal stations.
-        let horizontal = AuthoredDomain::mapped(curve, len, samples, horizontal_length, decoder);
-        return AuthoredLengths {
+        let horizontal = AuthoredDomain::mapped(curve, len, samples, horizontal_length, decoder)?;
+        return Ok(AuthoredLengths {
             horizontal: Some(horizontal),
             arc_3d: Some(AuthoredDomain::unmapped(len)),
-        };
+        });
     }
-    AuthoredLengths {
+    Ok(AuthoredLengths {
         horizontal: None,
-        arc_3d: Some(AuthoredDomain::mapped(curve, len, samples, spatial_length, decoder)),
-    }
+        arc_3d: Some(AuthoredDomain::mapped(curve, len, samples, spatial_length, decoder)?),
+    })
 }
 
 /// Exact analytic arc length of a bounded curve when every constituent

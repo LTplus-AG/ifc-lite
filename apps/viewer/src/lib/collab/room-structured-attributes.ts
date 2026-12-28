@@ -4,6 +4,7 @@
 
 import type { IfcAttributeValue } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { refusedReferenceListText } from './attribute-edit-wire.js';
 import { decodeRoomSlotValue, isCurveTrimAttribute } from './entity-reference-wire.js';
 import { attributeNamesForStore } from './schema-attribute-names.js';
 
@@ -40,6 +41,8 @@ export function hydrateStructuredEntityAttributes(
       const name = key.slice('bsi::ifc::prop::'.length);
       const index = names.indexOf(name);
       if (index < 0) continue;
+      // The named writer reports the refusal on save. Keep the parsed IFC value here.
+      if (refusedReferenceListText(store, base.type, index, value) !== undefined) continue;
       const trimReferenceType = isCurveTrimAttribute(base.type, name) ? referenceType : undefined;
       const decoded = decodeRoomSlotValue(store, base.type, index, value, trimReferenceType);
       if (!decoded.ok) {

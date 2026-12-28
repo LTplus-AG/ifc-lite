@@ -15,11 +15,11 @@ use super::authored_length::{
     MIN_LINE_SEGMENT_LENGTH,
 };
 use super::station::ENDPOINT_REL_TOL;
-use crate::curve_segment::{authored_segment_length, sample_curve_segment};
+use crate::curve_segment::{authored_segment_length, try_sample_curve_segment};
 use crate::math::tol;
 use crate::placement::Axis2Placement;
 use crate::profiles::ProfileProcessor;
-use crate::{Point3, TessellationQuality, Vector3};
+use crate::{Error, Point3, Result, TessellationQuality, Vector3};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcSchema, IfcType};
 
 /// Authored length of a sampled curve, with its station map when the chords
@@ -43,11 +43,11 @@ impl AuthoredDomain {
         samples: &[Point3<f64>],
         chord_length: fn(Vector3<f64>) -> f64,
         decoder: &mut EntityDecoder,
-    ) -> Self {
-        match StationMap::new(curve, length, samples, chord_length, decoder) {
+    ) -> Result<Self> {
+        Ok(match StationMap::new(curve, length, samples, chord_length, decoder)? {
             Some(map) => Self { length: map.stations.last().copied().unwrap_or(length), map: Some(map) },
             None => Self::unmapped(length),
-        }
+        })
     }
 
     /// The 3D domain of a sampled curve, or `None` without an authored length.
@@ -55,9 +55,11 @@ impl AuthoredDomain {
         curve: &DecodedEntity,
         samples: &[Point3<f64>],
         decoder: &mut EntityDecoder,
-    ) -> Option<Self> {
-        let length = authored_curve_length(curve, decoder)?;
-        Some(Self::mapped(curve, length, samples, spatial_length, decoder))
+    ) -> Result<Option<Self>> {
+        let Some(length) = authored_curve_length(curve, decoder) else {
+            return Ok(None);
+        };
+        Self::mapped(curve, length, samples, spatial_length, decoder).map(Some)
     }
 
     /// Distance along chords of total length `chord_total` for an admitted
@@ -98,7 +100,7 @@ impl StationMap {
         samples: &[Point3<f64>],
         chord_length: fn(Vector3<f64>) -> f64,
         decoder: &mut EntityDecoder,
-    ) -> Option<Self> {
+    ) -> Result<Option<Self>> {
         // Sum exactly as both evaluators do, so the vertices match theirs.
         let mut total = 0.0;
         let mut chords = vec![total];
@@ -110,14 +112,14 @@ impl StationMap {
             chords.push(total);
         }
         if !(total > 0.0 && length > total + ENDPOINT_REL_TOL * length) {
-            return None;
+            return Ok(None);
         }
         let whole = chords.len() - 1;
-        let stations = PieceWalker::pieces(curve, decoder)
+        let stations = PieceWalker::pieces(curve, decoder)?
             .and_then(|pieces| vertex_stations(&chords, &pieces))
             // Unknown segment ends: spread the whole length over all chords.
-            .or_else(|| vertex_stations(&chords, &[Piece { chords: whole, length }]))?;
-        Some(Self { stations, chords })
+            .or_else(|| vertex_stations(&chords, &[Piece { chords: whole, length }]));
+        Ok(stations.map(|stations| Self { stations, chords }))
     }
 
     fn chord_at(&self, station: f64) -> f64 {
@@ -189,13 +191,19 @@ struct PieceWalker<'a, 'src> {
     processor: ProfileProcessor,
     decoder: &'a mut EntityDecoder<'src>,
     budget: usize,
+    /// A clothoid past its integration limit. Other gaps only lose the segment ends.
+    refused: Option<Error>,
 }
 
 impl PieceWalker<'_, '_> {
-    fn pieces(curve: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<Vec<Piece>> {
+    fn pieces(curve: &DecodedEntity, decoder: &mut EntityDecoder) -> Result<Option<Vec<Piece>>> {
         let processor = ProfileProcessor::new(IfcSchema::new());
-        let mut walker = PieceWalker { processor, decoder, budget: MAX_LENGTH_NODES };
-        walker.curve(curve, 0).map(|walk| walk.pieces)
+        let mut walker = PieceWalker { processor, decoder, budget: MAX_LENGTH_NODES, refused: None };
+        let walk = walker.curve(curve, 0);
+        match walker.refused {
+            Some(error) => Err(error),
+            None => Ok(walk.map(|walk| walk.pieces)),
+        }
     }
 
     fn curve(&mut self, curve: &DecodedEntity, depth: u32) -> Option<Walk> {
@@ -245,8 +253,12 @@ impl PieceWalker<'_, '_> {
                     let length = authored_segment_length(&segment, self.decoder)?;
                     let mut chords = 0;
                     // The sampler drops a point that repeats the previous one.
-                    let points = match sample_curve_segment(&segment, self.decoder) {
-                        Some(points) => points,
+                    let points = match try_sample_curve_segment(&segment, self.decoder) {
+                        Some(Ok(points)) => points,
+                        Some(Err(error)) => {
+                            self.refused = Some(error);
+                            return None;
+                        }
                         None => self.marker_points(&segment)?,
                     };
                     for point in points {

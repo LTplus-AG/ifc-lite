@@ -7,6 +7,7 @@ import { it } from 'node:test';
 import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { remeshContextRoots } from '@ifc-lite/export';
+import { placementGraph } from '@/lib/model-placement/placement-dependents';
 import { expandAffectedSet } from './affected-set';
 
 // Parsed relationships are the dependency oracle, not a mocked export helper.
@@ -52,6 +53,16 @@ async function fixture() {
 
 const sorted = (ids: Set<number>) => [...ids].sort((a, b) => a - b);
 const guid = (n: number) => String(9000 + n).padStart(22, '0');
+
+it('a grid below a moved product carries its axis-bound column (#14992)', async () => {
+  const { store, view, editor } = await fixture();
+  const parent = editor.addEntity('IfcLocalPlacement', [null, null]).expressId;
+  const grid = editor.addEntity('IfcLocalPlacement', [`#${parent}`, null]).expressId;
+  editor.setPositionalAttribute(100, 5, `#${parent}`);
+  editor.setPositionalAttribute(200, 5, `#${grid}`);
+  assert.deepEqual(sorted(placementGraph(store, view).dependents([100])), [200, 205]);
+  assert.deepEqual([...placementGraph(store, view).carriers(205)], [200, 100]);
+});
 
 for (const target of ['source', 'overlay'] as const) {
   it(`#6592 ordinary ${target} remesh retains void/fill dependencies without extra full-overlay enumeration`, async () => {

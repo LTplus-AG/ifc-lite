@@ -228,6 +228,7 @@ export const featureRefusalsIt = {
   'featureRefusal.bcf.actionDenied': 'Il server non consente l’azione «{action}» su questo topic.',
   'featureRefusal.bcf.confirmedAbsent': 'Sul server non c’è traccia di questa scrittura.',
   'featureRefusal.bcf.discarded': 'L’aggiornamento è stato scartato perché il topic era stato modificato sul server.',
+  'featureRefusal.bcf.matchesRejected': 'Tutte le possibili corrispondenze sono state escluse: questa scrittura è chiusa. Non è stato inviato di nuovo nulla.',
   'featureRefusal.bcf.interrupted': 'La pagina è stata chiusa o ricaricata durante l’invio.',
   'featureRefusal.bcf.receiptId': 'La risposta del server BCF non contiene un identificatore valido.',
   'featureRefusal.bcf.receiptCredential': 'La risposta del server BCF contiene credenziali.',

@@ -63,8 +63,8 @@ function writeOnStorey<T>(
   if (!target) return failedEdit(modelUnavailable(modelId));
   try {
     return recordModellingEdit(store, modelId, (_methods, draft) => {
-      // A storey without an ObjectPlacement (optional in the schema) gets one at the origin.
-      ensureStoreyPlacement(target.dataStore, draft, storeyId);
+      // A storey without an ObjectPlacement (optional in the schema) gets one at its floor.
+      ensureStoreyPlacement(target.dataStore, draft, storeyId, get().models.get(modelId));
       return build(draft, resolveSpatialAnchor(target.dataStore, storeyId, draft.getMutationView()));
     });
   } catch (error) {

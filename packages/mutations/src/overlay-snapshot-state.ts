@@ -36,6 +36,7 @@ function forgottenRows(id: number, rows: ForgottenEntityOverlay, state: OverlayS
 
 export function snapshotRows(state: OverlaySnapshot): OverlaySnapshotV1['state'] {
   return {
+    attributeRows: 'effective', propertyRows: 'aligned',
     properties: memberRows(state.propertyMutations, state.propertyTargets, entityId),
     quantities: memberRows(state.quantityMutations, state.quantityTargets, entityId),
     attributes: [...state.attributeMutations].map(([key, row]) => [entityId(key), attributeName(key), row]),

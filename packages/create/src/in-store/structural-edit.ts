@@ -2,8 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { stepText } from './_emit-helpers.js';
 import type { IfcAttributeValue, StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { expressPrimitive } from './schema-attributes.js';
 import { structuralReader } from './_structural-graph.js';
 
 /** Exact EXPRESS attribute names in the model's schema. Geometry and owned
@@ -69,6 +71,9 @@ export function editStructuralEntityInStore(store: IfcDataStore, editor: StoreEd
       } else if (attr.type === 'IfcBoolean' || underlying === 'BOOLEAN') {
         if (typeof value !== 'boolean') throw new Error(`editStructuralEntity: ${name} requires a boolean`);
         encoded = value;
+      } else if (/^STRING\b/.test(expressPrimitive(graph.registry, attr.type))) {
+        if (typeof value !== 'string') throw new Error(`editStructuralEntity: ${name} requires a string`);
+        encoded = stepText(value);
       } else {
         if (typeof value !== 'string') throw new Error(`editStructuralEntity: ${name} requires a string`);
         if (/^#\d+$|^\.[A-Za-z_]+\.$|^'.*'$/s.test(value)) {

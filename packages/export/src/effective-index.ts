@@ -196,6 +196,8 @@ export function getEffectiveEntityIndex(
   dataStore: IfcDataStore,
   mutationView: MutablePropertyView | null | undefined,
   applyMutations: boolean,
+  // A reader without point lookups can share its per-export snapshot with the index.
+  retypeSnapshot?: ReadonlyMap<number, { newType: string }>,
 ): EffectiveEntityIndex {
   const base = getCompleteEntityIndex(dataStore);
   const view = applyMutations ? (mutationView ?? null) : null;
@@ -207,7 +209,7 @@ export function getEffectiveEntityIndex(
   const tombstones: ReadonlySet<number> =
     view && typeof view.getTombstones === 'function' ? view.getTombstones() : EMPTY_IDS;
   const retypes: ReadonlyMap<number, { newType: string }> =
-    view && typeof view.getTypeMutations === 'function' ? view.getTypeMutations() : EMPTY_RETYPES;
+    view && typeof view.getTypeMutations === 'function' ? retypeSnapshot ?? view.getTypeMutations() : EMPTY_RETYPES;
   if (created.size === 0 && tombstones.size === 0 && retypes.size === 0) {
     // @raw-entity-enumeration-ok canonical effective index uses source buckets only when no create/delete/retype changes exist
     return sourceOnly(base, dataStore.entityIndex.byType, view, dataStore.schemaVersion);

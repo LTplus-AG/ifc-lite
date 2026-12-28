@@ -223,6 +223,32 @@ describe('effective metadata across edits (#15259)', () => {
     expect(decode.mock.calls.filter(([ref]) => ref.expressId === 1)).toHaveLength(1);
   });
 
+  it('refreshes names once for reused and fresh rows across the 256-miss limit (#15344, #15357)', async () => {
+    const { store, view } = await fixture('Source wall', 256);
+    const { entities } = getSchemaRegistryForVersion('IFC4');
+    const wall = entities.IfcWall;
+    const read = (id: number) => effectiveMetadataRecord(store, id, view);
+    expect(read(1)?.names[2]).toBe('Name');
+    expect(read(2)?.names[2]).toBe('Name');
+    view.setAttribute(6, 'Name', 'Edited project');
+    try {
+      entities.IfcWall = {
+        ...wall,
+        allAttributes: wall.allAttributes?.map(a => a.name === 'Name' ? { ...a, name: 'UpdatedName' } : a),
+      };
+      const keys = vi.spyOn(Object, 'keys');
+      const decode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+      for (let id = 100; id < 355; id++) expect(read(id)?.attributes[2]).toBe('Extra wall');
+      expect(read(1)?.names[2]).toBe('UpdatedName');
+      expect(read(355)?.attributes[2]).toBe('Extra wall');
+      expect(read(2)?.names[2]).toBe('UpdatedName');
+      expect(decode.mock.calls.filter(([ref]) => ref.expressId <= 2).map(([ref]) => ref.expressId)).toEqual([2]);
+      expect(keys.mock.calls.filter(([target]) => Object.hasOwn(target, 'IfcWall'))).toHaveLength(1);
+    } finally {
+      entities.IfcWall = wall;
+    }
+  });
+
   it('releases the previous query when the new revision reads different rows', async () => {
     const { store, view } = await fixture('Source wall', 300);
     const decode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
@@ -253,5 +279,53 @@ describe('effective metadata across edits (#15259)', () => {
 
     // A read that skips an aggregate never provides the full row for later reads.
     expect(effectiveMetadataRecord(store, 3, view)?.attributes[4]).toEqual([[1], 2]);
+  });
+
+  it('never serves a kept record for an edited/renamed property set, renamed member, or retyped predefinedType (#14891)', async () => {
+    const bytes = new TextEncoder().encode([
+      'ISO-10303-21;',
+      'HEADER;',
+      "FILE_DESCRIPTION(('Test'),'2;1');",
+      "FILE_NAME('test.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+      "FILE_SCHEMA(('IFC4'));",
+      'ENDSEC;',
+      'DATA;',
+      "#1=IFCWALL('0000000000000000000001',$,'Source wall',$,$,$,$,$,.STANDARD.);",
+      "#2=IFCWALL('0000000000000000000002',$,'Untouched wall',$,$,$,$,$,.STANDARD.);",
+      "#10=IFCPROPERTYSINGLEVALUE('GrossPlannedArea',$,IFCREAL(12.),$);",
+      "#11=IFCPROPERTYSET('0000000000000000000011',$,'Pset_SpaceCommon','#12',(#10));",
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+    ].join('\n'));
+    const store = await new IfcParser().parseColumnar(bytes.buffer, { disableWorkerScan: true });
+    const view = new MutablePropertyView(store.properties, 'fixture');
+    const decode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+
+    // Warm revision-0 sourceRows cache for all four records.
+    expect(effectiveMetadataRecord(store, 1, view)?.attributes[8]).toBe('.STANDARD.');
+    expect(effectiveMetadataRecord(store, 2, view)?.attributes[2]).toBe('Untouched wall');
+    expect(effectiveMetadataRecord(store, 10, view)?.attributes[0]).toBe('GrossPlannedArea');
+    expect(effectiveMetadataRecord(store, 11, view)?.attributes.slice(2, 4)).toEqual(['Pset_SpaceCommon', '#12']);
+
+    // Rename and edit the cached property set and member, and retype the cached wall with a new predefinedType.
+    view.setAttribute(11, 'Name', 'Pset_CustomSpace');
+    view.setAttribute(11, 'Description', '');
+    view.setAttribute(10, 'Name', 'BudgetArea');
+    view.setEntityType(1, 'IfcWall', 'SHEAR');
+
+    expect(effectiveMetadataRecord(store, 11, view)?.attributes.slice(2, 4)).toEqual(['Pset_CustomSpace', '']);
+    expect(effectiveMetadataRecord(store, 10, view)?.attributes[0]).toBe('BudgetArea');
+    expect(effectiveMetadataRecord(store, 1, view)?.attributes[8]).toBe('.SHEAR.');
+    expect(effectiveMetadataRecord(store, 2, view)?.attributes[2]).toBe('Untouched wall');
+
+    // Cross-class retype with predefinedType also bypasses any kept source row.
+    view.setEntityType(1, 'IfcCovering', 'CLADDING');
+    const retyped = effectiveMetadataRecord(store, 1, view);
+    expect(retyped?.type).toBe('IfcCovering');
+    expect(retyped?.attributes[8]).toBe('.CLADDING.');
+
+    // Untouched sibling still reuses its kept source row without re-decoding.
+    expect(effectiveMetadataRecord(store, 2, view)?.attributes[2]).toBe('Untouched wall');
+    expect(decode.mock.calls.filter(([ref]) => ref.expressId === 2)).toHaveLength(1);
   });
 });

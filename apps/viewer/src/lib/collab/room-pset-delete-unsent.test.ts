@@ -1419,6 +1419,68 @@ describe('#15110 Pop A9 pre-MQ audit regressions', () => {
     assert.equal(state().collabGeometryNotice, null);
   });
 
+  it('replays a lone carried sent rename destination as a plain write on rebuild so wall2 rename is not poisoned (live and direct rebuild)', async (t) => {
+    for (const mode of ['live-delete', 'direct-rebuild'] as const) {
+      const room = await joinTwoPeers(t);
+      const wall1 = room.id(WALL);
+      const wall2 = room.id(WALL2);
+      const view = room.view();
+      // 1. wall1: unsent whole-set rename Pset_Second -> Pset_Else (vacating Pset_Second).
+      view.renameProperty([wall1], { psetName: 'Pset_Second' }, { psetName: 'Pset_Else' });
+      // 2. wall1 & wall2: cross-set rename Pset_Own.Note -> Pset_Second.MovedNote
+      //    (on wall1 this records a 1-row CREATE_PROPERTY_SET since Pset_Second was vacated).
+      view.renameProperty(
+        [wall1, wall2],
+        { psetName: 'Pset_Own', propName: 'Note' },
+        { psetName: 'Pset_Second', propName: 'MovedNote' },
+      );
+      // 3. User edits wall1 Pset_Second.MovedNote through the shared store:
+      //    covered() marks wall1's 1-row creation as 'sent', while removal of Pset_Own.Note stays unsent.
+      state().setProperty(room.modelId, wall1, 'Pset_Second', 'MovedNote', 'SharedEdit', PropertyValueType.Label);
+      assert.equal(collab.getPropertyValue(room.docA, room.path(WALL), 'Pset_Second', 'MovedNote')?.value, 'SharedEdit');
+
+      const warnings: unknown[][] = [];
+      t.mock.method(console, 'warn', (...args: unknown[]) => { warnings.push(args); });
+
+      // 4. Peer deletes Pset_Own on wall1, then model rebuilds.
+      if (mode === 'live-delete') {
+        room.peerBDeletesPset('Pset_Own', ['Status', 'Note']);
+        assert.equal(
+          state().collabGeometryNotice,
+          collabNotice.elementHistoryCleared(),
+          `${mode}: only history-cleared notice, no false loss notice for already-sent MovedNote`,
+        );
+        assert.equal(room.propValue('Pset_Second', 'MovedNote'), 'SharedEdit', `${mode}: live wall1 keeps SharedEdit`);
+        assert.equal(room.view().getPropertyValue(wall2, 'Pset_Second', 'MovedNote'), 'OtherInitial', `${mode}: live wall2 keeps MovedNote`);
+      } else {
+        const from = view.getMutationCount();
+        view.deletePropertySet(wall1, 'Pset_Own');
+        noteOrigin(view, view.getMutations(from).map(({ id }) => id), 'theirs');
+      }
+
+      useViewerStore.setState({ collabGeometryNotice: null });
+      await room.rebuildFromRoom();
+
+      assert.equal(
+        warnings.some((args) => args.some((a) => String(a).includes('could not be kept over a rebuild'))),
+        false,
+        `${mode}: rebuild must not fail wall2 rename with incomplete rename history: ${JSON.stringify(warnings)}`,
+      );
+      assert.equal(state().collabGeometryNotice, null, `${mode}: rebuild notice stays null`);
+      assert.equal(room.propValue('Pset_Second', 'MovedNote'), 'SharedEdit', `${mode}: rebuilt wall1 keeps SharedEdit`);
+      assert.equal(
+        room.view().getPropertyValue(room.id(WALL2), 'Pset_Second', 'MovedNote'),
+        'OtherInitial',
+        `${mode}: rebuilt wall2 keeps MovedNote`,
+      );
+      assert.equal(
+        room.view().getPropertyValue(room.id(WALL2), 'Pset_Own', 'Note'),
+        null,
+        `${mode}: rebuilt wall2 source Note moved away`,
+      );
+    }
+  });
+
   it('counts dropped unsent edits separately for two distinct walls with the same name (live and rebuild)', async (t) => {
     const room = await joinTwoPeers(t);
     // Give both walls the exact same display name 'Wall' via the room document so rebuild sees it too.

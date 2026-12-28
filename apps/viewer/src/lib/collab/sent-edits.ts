@@ -365,5 +365,20 @@ export function editsToCarry(view: MutablePropertyView, store: IfcDataStore, rev
     const sentNames = sentMembers.get(view)?.get(mutation.id);
     carried.push({ mutation, origin, ...(sentNames && { sentNames }) });
   }
-  return carried;
+  // Any carried `sent` rename half lacking its partner on the same entity (partner
+  // dropped live, dropped above, or sent without overlapping an unsent edit) must
+  // replay as a plain write so it cannot poison another owner's rename group.
+  const opCounts = new Map<string, number>();
+  for (const { mutation } of carried) {
+    if (!mutation.renamedPath) continue;
+    const key = `${mutation.entityId}:${mutation.renamedPath.operation}`;
+    opCounts.set(key, (opCounts.get(key) ?? 0) + 1);
+  }
+  return carried.map((each) => {
+    const { mutation, origin } = each;
+    if (origin !== 'sent' || !mutation.renamedPath) return each;
+    if (opCounts.get(`${mutation.entityId}:${mutation.renamedPath.operation}`) === 2) return each;
+    const { renamedPath: _rp, propertyRename: _pr, renameRemoval: _rr, ...plain } = mutation;
+    return { ...each, mutation: plain };
+  });
 }

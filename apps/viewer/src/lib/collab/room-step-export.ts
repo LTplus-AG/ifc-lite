@@ -9,25 +9,21 @@ import { getInheritanceChainAcrossSchemas, normalizeIfcTypeName, type IfcDataSto
 import type { IfcAttributeValue, Property, PropertyValue } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutations';
 import { roomSymbolicSource } from './room-symbolic-source';
-import { RoomExportQuantities } from './room-export-quantities';
+import { RoomExportQuantities, type RoomQuantityGroup } from './room-export-quantities';
 import { propertyValueTypeFor } from './mutation-bridge';
 import { conflictingSharedCoOwners, placementIntoSource, turnedAncestorAffectedEntities } from './placement-into-file';
 import { referenceList, refusedReferenceListText, roomListSourceMembers } from './attribute-edit-wire';
 import { decodeRoomSlotValue } from './entity-reference-wire';
 import { attributeNamesForStore, listAttributeSlotsForStore, referenceAttributeSlotsForStore, roomSlotAttributeValue } from './schema-attribute-names';
 import {
-  DUPLICATE_PROP_REASON,
-  LEGACY_ROOM_REASON,
-  filterReplayedPropertyMutations, snapshotRenameConflicts,
-  isAmbiguousPropertyTarget,
-  lastSeededProperty,
-  matchesSeededOriginal,
-  omittedPropertiesWarning,
-  type SourcePropertySets,
+  DUPLICATE_PROP_REASON, LEGACY_ROOM_REASON, filterReplayedPropertyMutations, snapshotRenameConflicts,
+  isAmbiguousPropertyTarget, lastSeededProperty, matchesSeededOriginal, type SourcePropertySets,
 } from './room-step-export-properties';
 import { canShareProperty, omitProperty, propertyUnitsOf, UNSEEDED_SET, UNSHARED_NAME, unsharedSetReason } from './room-property-omissions';
 
-export { omittedPropertiesWarning };
+export { omittedPropertiesWarning } from './room-step-export-properties';
+
+interface AttributeOmission { id: number; name: string; references: boolean; reason: string }
 
 export interface RoomStepExportSource {
   dataStore: IfcDataStore;
@@ -41,6 +37,8 @@ export interface RoomStepExportSource {
   omittedProperties?: readonly string[];
   /** Quantities that are not in the file as they are in the room, each with its reason. */
   omittedQuantities: readonly string[];
+  quantityGroups?: readonly RoomQuantityGroup[];
+  attributeOmissions?: readonly AttributeOmission[];
   attributeWarnings: readonly string[];
   resources?: { modelPath?: string; resources: ReadonlyMap<string, Uint8Array> };
 }
@@ -80,7 +78,7 @@ interface RoomSnapshot {
   propertyUnits: ReturnType<typeof propertyUnitsOf>;
   view: MutablePropertyView;
   quantities: RoomExportQuantities;
-  attributeWarnings: string[];
+  attributeOmissions: AttributeOmission[];
   legacyProtectedNames: Map<number, ReadonlySet<string>>;
   originalPsetsBySource: Map<number, SourcePropertySets>;
   snapshotWrittenProps: Map<string, Set<string>>;
@@ -202,7 +200,6 @@ function snapshotView(
   propertyOwners: ReadonlyMap<number, Mutation[]>,
   sourceIdByRoomId: ReadonlyMap<number, number>,
 ): RoomSnapshot {
-  const attributeWarnings: string[] = [];
   const view = createModelMutationView(portable.dataStore, modelId);
   const quantities = new RoomExportQuantities(roomStore, portable.dataStore, view);
   const editor = new StoreEditor(portable.dataStore, view);
@@ -216,7 +213,7 @@ function snapshotView(
   const omittedProperties = new Map<string, string>();
   const snapshot: RoomSnapshot = {
     propertyUnits: propertyUnitsOf(portable.dataStore),
-    view, quantities, attributeWarnings, legacyProtectedNames, originalPsetsBySource, snapshotWrittenProps, omittedProperties,
+    view, quantities, attributeOmissions: [], legacyProtectedNames, originalPsetsBySource, snapshotWrittenProps, omittedProperties,
   };
   const attrs = [
     ['Name', (id: number) => portable.dataStore.entities.getName(id)],
@@ -244,7 +241,7 @@ function snapshotView(
         const decoded = decodeRoomSlotValue(roomStore, type, index, value, undefined, portable.dataStore);
         if (!decoded.ok) {
           // Leave the source slot untouched, as room hydration does for invalid data.
-          attributeWarnings.push(`entity #${sourceId}: attribute ${name} not written - ${decoded.reason}`);
+          snapshot.attributeOmissions.push({ id: sourceId, name, references: decoded.expectedReferences === true, reason: decoded.reason });
           continue;
         }
         if (Array.isArray(decoded.value)) {
@@ -365,7 +362,7 @@ export function roomStepExportSource(
     }
   }
   const {
-    view, quantities, attributeWarnings, legacyProtectedNames, originalPsetsBySource, snapshotWrittenProps, omittedProperties,
+    view, quantities, attributeOmissions, legacyProtectedNames, originalPsetsBySource, snapshotWrittenProps, omittedProperties,
   } = snapshotView(roomStore, portable, modelId, omittedPlacements, localNamedEdits, stayedFollowers, propertyOwners, sourceIdByRoomId);
   const { mutations, clearAfterReplay } = filterReplayedPropertyMutations({
     rawEdits: quantities.takeEdits(roomView, liveEdits, sourceIdByRoomId),
@@ -393,7 +390,9 @@ export function roomStepExportSource(
     stayedFollowers,
     omittedProperties: [...omittedProperties.values()],
     omittedQuantities,
-    attributeWarnings,
+    quantityGroups: quantities.groups(),
+    attributeOmissions,
+    attributeWarnings: attributeOmissions.map(({ id, name, reason }) => `entity #${id}: attribute ${name} not written - ${reason}`),
     resources: portable.resources,
   };
 }

@@ -166,6 +166,8 @@ export class MergedExporter {
 
     const quantityWarnings = finishMergedEntityLines(allEntityLines, setup, slotFill, ifc4Slots, enums, upgradePruning, sharedShapes, guidToFinalId, normalizeWarnings, warningDetails);
     if (onProgress) onProgress({ phase: 'assembling', percent: 0.9, entitiesProcessed: allEntityLines.length, entitiesTotal: allEntityLines.length });
+    warningDetails.push(...enums.mergedScheduleDetails(), ...enums.structural.warningDetails());
+    for (const detail of upgradePruning.upgradeDetails) warningDetails.push(detail);
     const content = assembleStepBytes(header, placeObjectsForSchema(schema, allEntityLines));
 
     return {
@@ -324,6 +326,8 @@ export class MergedExporter {
 
     const quantityWarnings = finishMergedEntityLines(allEntityLines, setup, slotFill, ifc4Slots, enums, upgradePruning, sharedShapes, guidToFinalId, normalizeWarnings, baked.warningDetails);
     const changedValues = models.flatMap(({ id }) => (baked.changedValues.get(id) ?? []).map((change) => ({ ...change, finalId: change.recordId + setup.modelOffsets.get(id)! })));
+    baked.warningDetails.push(...enums.mergedScheduleDetails(), ...enums.structural.warningDetails());
+    for (const detail of upgradePruning.upgradeDetails) baked.warningDetails.push(detail);
     onProgress?.({ phase: 'assembling', percent: 0.9, entitiesProcessed: totalEntities, entitiesTotal: totalEntities });
     await yieldForPaint();
 

@@ -22,7 +22,9 @@ import type { CollabSession } from '@ifc-lite/collab';
 import { PropertyValueType } from '@ifc-lite/data';
 import { MergedExporter, StepExporter } from '@ifc-lite/export';
 import { EntityExtractor, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { getLocale, registerLocale, setLocale } from '@/i18n/registry.js';
 import { exportModelStep } from '@/lib/export/model-step-export.js';
+import { shownWarning } from '@/lib/export/shown-warning.js';
 import { useViewerStore } from '@/store';
 import { revertedMutationIds } from '@/store/slices/mutation-inverse-registry.js';
 import { modelEditTarget, recordModellingCommit } from '@/store/slices/mutation-modelling-records.js';
@@ -441,6 +443,30 @@ it('uses the new relationship class for positional reference lists (#15337)', as
   view.setEntityType(40, 'IfcRelAssignsToGroup');
   view.setPositionalAttribute(40, 4, ['#7']);
   assert.match(save(), /#40=IFCRELASSIGNSTOGROUP\([^;]*,\(#50\),\$,\$\);/);
+});
+
+it('keeps the unresolved room path in each translated attribute warning (#14777)', async () => {
+  const missing = '/m0/missing (north:2)';
+  const { room } = await renumberedRoom([{ 'ifc-lite::entityPath': missing }]);
+  const result = await exportModelStep({
+    modelId: 'renumbered', dataStore: room, scheduleState: null, options: { schema: 'IFC4', applyMutations: true },
+  });
+  const reason = `unresolved room reference: ${missing}`;
+  assert.ok(result.stats.warnings.includes(`entity #1: attribute RepresentationContexts not written - ${reason}`));
+  const previous = getLocale();
+  try {
+    const messages = new Set<string>();
+    for (const tag of ['en', 'de', 'fr', 'it', 'ru'] as const) {
+      if (tag !== 'en') registerLocale(tag, (await import(`../../i18n/locales/${tag}.ts`)).default);
+      setLocale(tag);
+      const line = result.shownWarnings.map(w => shownWarning(w)).find(text => text.includes('#1.RepresentationContexts'));
+      assert.ok(line && line.includes(reason), tag);
+      messages.add(line);
+    }
+    assert.equal(messages.size, 5);
+  } finally {
+    setLocale(previous);
+  }
 });
 
 for (const applyMutations of [true, false]) {

@@ -335,7 +335,7 @@ export function decodeRoomSlotValue(
   store: IfcDataStore, type: string, index: number, value: unknown, sourceMixedReferenceType?: (id: number) => string,
   slotStore: IfcDataStore = store,
 ):
-  { ok: true; value: IfcAttributeValue } | { ok: false; reason: string } {
+  { ok: true; value: IfcAttributeValue } | { ok: false; reason: string; expectedReferences?: true } {
   const decoded = decodeRoomAttributeValue(store, value);
   if (!decoded.ok) return decoded;
   // A portable export resolves paths in the room but validates against the file.
@@ -356,7 +356,7 @@ export function decodeRoomSlotValue(
     : Array.isArray(candidate) && (slot !== 'nonempty-list' || candidate.length > 0 || roomUnlink)
       && candidate.every(isReferenceToken);
   if (slot && !omitted && !matchesSlot) {
-    return { ok: false, reason: 'expected IFC references in this room attribute' };
+    return { ok: false, reason: 'expected IFC references in this room attribute', expectedReferences: true };
   }
   if (sourceMixedReferenceType) {
     if (isCurveTrimAttribute(type, name)) {

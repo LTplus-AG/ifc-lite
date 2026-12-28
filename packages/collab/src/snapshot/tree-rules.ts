@@ -57,23 +57,33 @@ export function roomTreeRules(doc: Y.Doc) {
   const metaOf = (path: string, key: string): unknown => part(path, ENTITY_KEY.META)?.get(key);
   const isNoted = (holder: string, name: string, child: string): boolean =>
     childHistoryMap(doc).get(JSON.stringify([holder, name, child])) === false;
+  const isRecordOnly = ({ path, parent, children }: { path: string; parent?: string; children: Iterable<string> }): boolean => {
+    const said = part(path, ENTITY_KEY.ATTRIBUTES)?._map.get(RELATING);
+    if (!said || parent === undefined) return false;
+    // Who also moved an edge there does write them, and did not know of this one.
+    const listed = new Set<unknown>(children);
+    for (const edge of part(parent, ENTITY_KEY.CHILDREN)?._map.values() ?? []) {
+      if (!edge.deleted && edge.id.client === said.id.client && listed.has(edge.content.getContent()[0])) return false;
+    }
+    return true;
+  };
   return {
     slotIdOfPath, referencePaths, smallest, winningHolder, containmentPath, historyFor,
     /** Whether someone added the entity in the session. Only the seeds say which schema an entity is from. */
     isAdded: (path: string): boolean => metaOf(path, 'schemaVersion') === undefined && metaOf(path, 'ifc-lite::sourceExpressId') === undefined,
     /** Whether that edge of an element from a STEP file was written in the session. An IFCX seed can leave the same note. */
     isPlaced: (holder: string, name: string, child: string): boolean => metaOf(child, 'schemaVersion') !== 'ifc5' && isNoted(holder, name, child),
+    /** Whether the writer who set `RelatingStructure` on this containment record wrote no matching child edge on its parent. */
+    isRecordOnly,
     /** Whether a containment record was given another parent by someone who knew the edge, but whose viewer writes none. */
     isMovedAfter(
-      { path, parent, children }: { path: string; parent?: string; children: Iterable<string> }, holder: string, name: string, child: string,
+      record: { path: string; parent?: string; children: Iterable<string> }, holder: string, name: string, child: string,
+      recordOnly?: boolean,
     ): boolean {
-      const said = part(path, ENTITY_KEY.ATTRIBUTES)?._map.get(RELATING), placed = part(holder, ENTITY_KEY.CHILDREN)?._map.get(name);
-      if (!said || !placed || parent === undefined) return false;
-      // Who also moved an edge there does write them, and did not know of this one.
-      const listed = new Set<unknown>(children);
-      for (const edge of part(parent, ENTITY_KEY.CHILDREN)?._map.values() ?? []) {
-        if (!edge.deleted && edge.id.client === said.id.client && listed.has(edge.content.getContent()[0])) return false;
-      }
+      const said = part(record.path, ENTITY_KEY.ATTRIBUTES)?._map.get(RELATING), placed = part(holder, ENTITY_KEY.CHILDREN)?._map.get(name);
+      if (!said || !placed || record.parent === undefined) return false;
+      if (recordOnly === false) return false;
+      if (recordOnly === undefined && !isRecordOnly(record)) return false;
       // A value has the one it replaced to its left. One written at the same time stands there too, but is not its origin.
       for (let at: Y.Item = said; at.left && at.origin && Y.compareIDs(at.origin, at.left.lastId); at = at.left) {
         if (at.left.id.client === placed.id.client || !isNoted(holder, name, child)) return true;

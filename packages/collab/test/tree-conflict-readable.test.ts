@@ -7,7 +7,7 @@
 import * as Y from 'yjs';
 import { describe, expect, it } from 'vitest';
 import {
-  createCollabDoc, createEntity, readableSnapshot,
+  createCollabDoc, createEntity, getEntity, readableSnapshot,
   removeChild, seedFromIfcx, seedFromStep, setAttribute, setChild, snapshotToIfcx,
 } from '../src/index.js';
 
@@ -145,6 +145,53 @@ describe('readableSnapshot tree conflict resolution (#14789)', () => {
       expect(holdersInSnapshot(doc, WALL_A)).toEqual([PART]);
       expect(recordsOf(doc, WALL_A)).toEqual([{ path: expect.stringMatching(NEW_PATH), parent: ref(PART), history: expected && ref(expected) }]);
       expect(recordsOf(doc, WALL_B)).toEqual([{ path: RECORD, parent: ref(S0), history: history && ref(history) }]);
+    }
+  });
+
+  it('preserves both original placements for an IFCX record-only element in two containment records', () => {
+    const doc = seedRoom();
+    const wall = '/m0/6wall00000000000000000';
+    const rel0 = '/m0/8relcon000000000000000', rel2 = '/m0/9relcon000000000000000';
+    seedFromIfcx(doc, {
+      ...snapshotToIfcx(doc),
+      data: [
+        { path: wall, attributes: { 'bsi::ifc::class': { code: 'IfcWall' } } },
+        { path: rel0, attributes: { 'bsi::ifc::class': { code: 'IfcRelContainedInSpatialStructure' }, [PARENT]: ref(S0), [LISTED]: [ref(wall)] } },
+        { path: rel2, attributes: { 'bsi::ifc::class': { code: 'IfcRelContainedInSpatialStructure' }, [PARENT]: ref(S2), [LISTED]: [ref(wall)] } },
+      ],
+    });
+    expect(holdersInSnapshot(doc, wall)).toEqual([S0, S2]);
+    expect(recordsOf(doc, wall).map(({ path, parent }) => [path, parent])).toEqual([[rel0, ref(S0)], [rel2, ref(S2)]]);
+  });
+
+  it('checks a multi-child record-only move once per record rather than once per child', () => {
+    const base = seedRoom();
+    const walls = Array.from({ length: 50 }, (_, i) => `/m0/bulk${String(i).padStart(18, '0')}`);
+    base.transact(() => {
+      for (const wall of walls) {
+        createEntity(base, wall, { ifcClass: 'IfcWall', stampCreatedAt: false });
+        setChild(base, S0, wall, wall);
+      }
+      setChild(base, S2, WALL_B, WALL_B);
+      contain(base, RECORD, S0, walls);
+    });
+    const moved = sent(base, (doc) => {
+      setAttribute(doc, RECORD, PARENT, ref(S1));
+      for (const wall of walls) move(doc, wall, S0, S1);
+    }, 100);
+    const later = merged(moved, sent(merged(moved), (doc) => {
+      setAttribute(doc, RECORD, PARENT, ref(S2));
+    }, 200));
+    const s2Children = getEntity(later, S2)?.get('children');
+    if (!(s2Children instanceof Y.Map)) throw new Error('expected S2 children map');
+    const origValues = s2Children._map.values.bind(s2Children._map);
+    let parentScans = 0;
+    s2Children._map.values = () => { parentScans += 1; return origValues(); };
+    try {
+      expect(holdersInSnapshot(later, walls[0])).toEqual([S2]);
+      expect(parentScans).toBe(1);
+    } finally {
+      s2Children._map.values = origValues;
     }
   });
 });

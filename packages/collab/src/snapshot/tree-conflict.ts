@@ -94,6 +94,12 @@ function readTree(file: IfcxFile) {
 export function resolveTreeConflicts(file: IfcxFile, known?: ReturnType<typeof roomTreeRules>): IfcxFile {
   const { paths, spatial, removed, histories, holdersOf, recordsOf, contained: named, recordedSlots, others } = readTree(file);
   const masks = new Map<string, Record<string, null>>(), leaving = new Map<number, string[]>(), added: IfcxNode[] = [];
+  const recordOnlyCache = new Map<TreeRecord, boolean>();
+  const isRecordOnly = (record: TreeRecord): boolean => {
+    let cached = recordOnlyCache.get(record);
+    if (cached === undefined) recordOnlyCache.set(record, cached = known!.isRecordOnly(record));
+    return cached;
+  };
   const letGo = (records: readonly TreeRecord[], child: string): void => records.forEach(({ index }) => append(leaving, index, child));
 
   for (const [child, edges] of holdersOf) {
@@ -106,7 +112,8 @@ export function resolveTreeConflicts(file: IfcxFile, known?: ReturnType<typeof r
       const kept = names.includes(child) ? child : smallest(names);
       for (const { holder, name } of edges) if (holder !== place || name !== kept) masks.set(holder, { ...masks.get(holder), [name]: null });
     } else if (known && spatial.has(place) && !spatial.has(child) && !records.some(({ parent }) => parent === place)) {
-      const later = records.filter((record) => record.contains && edges.some((edge) => known.isMovedAfter(record, edge.holder, edge.name, child)));
+      const later = records.filter((record) => record.contains && isRecordOnly(record)
+        && edges.some((edge) => known.isMovedAfter(record, edge.holder, edge.name, child, true)));
       if (later.length > 0) {
         for (const { holder, name } of edges) masks.set(holder, { ...masks.get(holder), [name]: null });
         place = smallest(later.map(({ parent }) => parent));
@@ -136,7 +143,7 @@ export function resolveTreeConflicts(file: IfcxFile, known?: ReturnType<typeof r
   // One added in the session has no edge: its records alone say where it is.
   for (const [child, records] of recordsOf) {
     const contained = records.filter(({ contains }) => contains);
-    if (holdersOf.has(child) || contained.length < 2) continue;
+    if (holdersOf.has(child) || contained.length < 2 || (!removed.has(child) && !contained.some(({ path }) => known?.isAdded(path)))) continue;
     const place = smallest(contained.map(({ parent }) => parent));
     letGo(contained.filter(({ parent }) => parent !== place), child);
   }

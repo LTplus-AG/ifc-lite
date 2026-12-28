@@ -11,7 +11,7 @@
 
 import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 import { getElementQuantityName, getPropertySetName, type PropertySetContext } from './step-property-set-readers.js';
-import { attributeEdit } from './step-native-set-record.js';
+import { attributeEdit, literalText } from './step-native-set-record.js';
 import { homesInOrder } from './step-relation-homes.js';
 import type { DefinedRelation } from './step-relation-splits.js';
 
@@ -160,13 +160,13 @@ type Place = readonly [relation: number, part: number];
 
 const isBefore = (a: Place, b: Place): boolean => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
 
-/** The warning for relation `relId`, which is not written, when that loses a Name or Description the session gave it; else `null`. */
+/** The warning for relation `relId`, which is not written, when that loses an IfcRoot attribute the session edited; else `null`. */
 export function droppedRelationEditWarning(ctx: PropertySetContext, relId: number): ExportWarningDetail | null {
   const view = ctx.mutationView;
   if (view === null) return null;
-  const lost = ([[2, 'Name'], [3, 'Description']] as const).flatMap(([slot, name]) => {
-    const value = attributeEdit(view, relId, slot, name);
-    return typeof value === 'string' && value !== '' ? [`${name} ${JSON.stringify(value)}`] : [];
+  const lost = ([[0, 'GlobalId'], [1, 'OwnerHistory'], [2, 'Name'], [3, 'Description']] as const).flatMap(([slot, name]) => {
+    const value = literalText(attributeEdit(view, relId, slot, name));
+    return value ? [`${name} ${JSON.stringify(value)}`] : [];
   });
   return lost.length === 0 ? null
     : warningDetail('relationEditDropped', { id: relId, edits: lost.join(', '), editsEn: `${lost.join(' and ')} ${lost.length > 1 ? 'were' : 'was'}` });

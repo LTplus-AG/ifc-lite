@@ -22,7 +22,7 @@ import { ReviewSignalError } from './pr-review-signal-error.mjs';
  * an error rather than a silent omission (see `expandJobNames`).
  *
  * @param {string} text - the workflow file's contents.
- * @returns {Array<{ key: string, name: string | null, matrix: Record<string, string[]> }>}
+ * @returns {Array<{ key: string, name: string | null, matrix: Record<string, string[]>, needs: string[] }>}
  */
 export function parseWorkflowJobs(text) {
   if (typeof text !== 'string' || text.trim() === '') {
@@ -62,7 +62,7 @@ export function parseWorkflowJobs(text) {
       const quoted = /^(['"])(.*)\1$/.exec(name);
       if (quoted) name = quoted[2];
     }
-    jobs.push({ key: starts[i].key, name, matrix: parseMatrix(block) });
+    jobs.push({ key: starts[i].key, name, matrix: parseMatrix(block), needs: parseNeeds(block) });
   }
 
   if (jobs.length === 0) {
@@ -72,6 +72,19 @@ export function parseWorkflowJobs(text) {
     );
   }
   return jobs;
+}
+
+/**
+ * A job's `needs:`, as job keys: one key or an inline list. Any other spelling
+ * reads as no needs, which only makes the poll wait as if nobody had asked.
+ *
+ * @param {string} block - one job's body.
+ * @returns {string[]}
+ */
+function parseNeeds(block) {
+  const m = /^ {4}needs:[ \t]*(?:\[([^\]\n]*)\]|([A-Za-z0-9_-]+))[ \t]*(?:#.*)?$/m.exec(block);
+  if (!m) return [];
+  return (m[1] ?? m[2]).split(',').map((v) => v.trim()).filter((v) => v !== '');
 }
 
 /**
@@ -113,7 +126,7 @@ function parseMatrix(block) {
  * @returns {{ template: string, names: string[] }} `template` equals the single
  *   name for a non-matrix job, and carries `${{ matrix.* }}` verbatim otherwise.
  */
-function jobCheckNames(job) {
+export function jobCheckNames(job) {
   const template = job.name ?? job.key;
   const keys = [...template.matchAll(/\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}/g)].map(
     (m) => m[1],

@@ -12,6 +12,7 @@ use crate::step_text::quoted;
 use super::lines::split_args;
 use super::pass::Pass;
 use super::refilter::filter_log_line;
+use super::relation_splits::{narrow, part_lines};
 use super::retype::retype_tokens;
 use super::rounded::Rounded;
 use super::values::{positional_override, Unwritable};
@@ -119,17 +120,21 @@ pub(crate) fn write_created(pass: &mut Pass<'_, '_>) -> Result<(), Unwritable> {
             args_text = overrides(pass, id, &args_text, &upper, &positionals, &mut rounded)?;
         }
         rounded.refuse_unwritable()?;
-        let Some(line) = super::cow::detach(pass, id, format!("#{id}={upper}({args_text});")) else { continue };
+        // Same copy-on-write narrowing as a source relation (#5794).
+        let whole = format!("#{id}={upper}({args_text});");
+        let Some(line) = narrow(pass, id, whole.clone(), true) else { continue };
         let line = match filter_log_line(pass, line, id, &upper) {
             Ok(line) => line,
             Err(warning) => {
-                if !pass.left_out.is_empty() { pass.withheld_created.push(id); }
+                pass.withheld_created.push(id);
                 pass.warnings.push(warning);
                 continue;
             }
         };
         rounded.report(pass, id, &upper);
+        let parts = part_lines(pass, id, &whole)?;
         pass.created_lines.push((id, line));
+        pass.created_lines.extend(parts);
         pass.new_entity_count += 1;
     }
     Ok(())

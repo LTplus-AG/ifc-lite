@@ -93,6 +93,31 @@ describe('BIMcollab source provider (fake transport only)', () => {
     expect(fetchPublic).toHaveBeenCalledWith(expect.stringContaining('https://storage.blob.core.windows.net/'), { signal });
     expect(onProgress).toHaveBeenLastCalledWith(3, 3);
   });
+  it('never turns a malformed link into a public request or an index lookup (#15514)', async () => {
+    for (const downloadUrl of [null, 'bad-link?sig=private', 'http://cdn.invalid/file', 'https://user:private@cdn.invalid/file']) {
+      const { ctx, fetchFn, fetchPublic } = setup();
+      fetchFn.mockResolvedValueOnce(json({ downloadUrl }));
+      const provider = new BimcollabProvider({ session, canFetchPublicHost: () => false });
+      await expect(provider.download(ctx, ref)).rejects.toThrow(/^BIMcollab returned an invalid HTTPS download URL\.$/);
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+      expect(fetchPublic).not.toHaveBeenCalled();
+    }
+  });
+  it('a blocked link cannot bypass disabled fallback, download permission or unique matching (#15514)', async () => {
+    for (const [enabled, records, message] of [
+      [false, [record], 'host is not allowed'],
+      [true, [{ ...record, allowDownload: false }], 'does not allow'],
+      [true, [record, { ...record, versionId: 43 }], 'cannot tell these documents apart'],
+    ] as const) {
+      const { ctx, fetchFn, fetchPublic } = setup({ records: [...records] });
+      fetchFn.mockResolvedValueOnce(json({ downloadUrl: 'https://cdn.invalid/file?sig=private' }));
+      const provider = new BimcollabProvider({ session, canFetchPublicHost: () => false, legacyDownloadFallback: enabled });
+      await expect(provider.download(ctx, ref)).rejects.toThrow(message);
+      expect(fetchPublic).not.toHaveBeenCalled();
+      if (!enabled) expect(fetchFn).toHaveBeenCalledTimes(1);
+      expect(fetchFn.mock.calls.some(([path]) => String(path).includes('/space/demo/download/'))).toBe(false);
+    }
+  });
   it('never attaches bearer credentials to a SAS URL in the concrete fetchPublic adapter', async () => {
     const { provider, ctx } = setup({ legacy: false });
     // Pass the provider's init through untouched, so a regression that adds

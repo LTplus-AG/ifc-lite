@@ -623,6 +623,29 @@ worker. A worker that times out or crashes is replaced on the next request. A
 failed worker start, or a definition whose evaluation killed the worker, fails
 at once for `retryAfterMs` (default 30 seconds) and is retried after that.
 
+The evaluator gets the nodes of an occurrence and the definitions, data packages
+and supplied meshes the file embeds. It checks the stored values before it
+evaluates: a value of the wrong kind, or values that no row of the catalog has,
+report `failed` with the code of ifcx-param, such as `valueType` or `rowNoMatch`,
+and the stored geometry stays.
+
+An evaluation that needs too much is `pending`, which is no error of the file:
+
+| Watchdog | Value | Option of `createIfcxEvaluator` |
+|----------|-------|---------------------------------|
+| Time for one occurrence | 30 s | `requestTimeoutMs` |
+| Time for all occurrences of a file | 120 s | `fileTimeoutMs` |
+| Start of the worker | 120 s | `startTimeoutMs` |
+| Memory one evaluation adds, without its bake | 384 MiB | none |
+
+The bake and its boolean operations have no memory watchdog. The output limit of
+ifcx-param and the operation budget of the geometry kernel bound them.
+
+The per-file limits of ifcx-param, such as 100,000 instances, count over all
+occurrences of a parse. Occurrences are evaluated in the order of their paths, so
+a per-file limit leaves the same ones `pending` each time. The watchdogs depend on
+the computer, and a worker that had to be replaced counts the limits from the start.
+
 For typed parametric occurrences, the reader checks authored input ownership
 before comparing input hashes. After those checks, a derived stamp that is
 present but is not a JSON object reports `invalidStamp`. With a valid pin,
@@ -632,7 +655,11 @@ a conditional bake that emitted no children. Required envelopes still apply.
 An inheritance cycle or a truncated inherited input reports `unverified` with
 that code and keeps the stored geometry without dispatching an evaluator.
 Two inheritance branches carrying a single ancestor’s input share one
-authored opinion. Separate authors conflict even when their values match.
+authored opinion when the reader checks a stored bake. Separate authors conflict
+even when their values match. An evaluation is stricter: ifcx-param refuses a
+value that two branches supply, also from a single ancestor, with
+`inheritsConflict`, and inheritance more than 8 edges deep with `unsupported`.
+Both report `failed` and keep the stored geometry.
 A forbidden type override or conflicting inherited
 input produces an invalid diagnostic and keeps the stored geometry. The reader
 also checks v1 output markers, content digests and node paths. Unlisted meshes in the
@@ -684,9 +711,9 @@ an incomplete request. An explicitly unsupported stamp language reports
 `unverified` and prevents evaluation. In both cases the reader keeps the
 stored geometry.
 
-Each occurrence reports at most one status. An occurrence whose stamps and
-digests match its inputs reports `unverified` without a code, because matching
-stamps do not show that the geometry follows from the inputs. With a code, a
+Each occurrence reports at most one status, and at most one fault of its stored
+ports beside it. An occurrence whose stamps and digests match its inputs reports
+`unverified` without a code, because matching stamps do not show that the geometry follows from the inputs. With a code, a
 check could not finish: `unverified` for the cases above, or `limitMesh` for a
 baked mesh of more than 1,000,000 points (50,000,000 in one file). An occurrence
 the evaluator refreshed is current and reports nothing. If the evaluator finds
@@ -695,6 +722,23 @@ occurrence reports `unverified` with code `outputDigest`. A bake whose digests d
 not match is `invalid`, also when the file does not hold its definition or
 another check could not finish. Baked geometry without a derived record is
 checked against its own marker, and is `invalid` on a node with a pin.
+
+A derived record of language `ifcx-param/1.0` may only hold the members the
+language gives it, each with its kind of value. Any other record is `invalid`
+with code `invalidStamp`, and `pointer` names the member at fault. The stored
+geometry stays. ifcx-param calls a missing member an error too. ifc-lite reports
+such a record as `unverified`, and can still evaluate the occurrence. The same
+holds for a record without ports whose definition, embedded in the file, declares
+some, and for one with ports whose definition declares none.
+
+The connection points in a record, its `ports`, are checked against the record's
+`portsDigest`, also when the definition is not in the file. A port with a wrong or
+missing member reports `portShape`, and ports whose digest differs or is missing
+report `portDigest`. Such an occurrence is reported twice, once for its ports and
+once for its status, because a fault in the ports changes neither the geometry nor
+its evaluation. Do not connect objects by the ports of such a record. The digest
+finds accidental edits only: it does not show who wrote the record. The ports of
+a record of another language, and of a node without a class, are not checked.
 
 The parse result exposes these reports in `paramDiagnostics`. When a stored
 bake fails its output digest check, the reader puts its meshes in

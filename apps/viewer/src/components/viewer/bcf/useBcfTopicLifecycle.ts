@@ -246,7 +246,8 @@ export function useBcfTopicLifecycle({
     (data: Partial<BCFTopic>) => {
       if (!activeTopicId) return;
       updateTopic(activeTopicId, {
-        title: data.title?.trim() || activeTopic?.title || t('bcf.panel.untitledTopic'),
+        // The form trims an edited title; one left alone keeps its spaces.
+        title: (data.title?.trim() && data.title) || activeTopic?.title || t('bcf.panel.untitledTopic'),
         description: data.description,
         topicType: data.topicType,
         topicStatus: data.topicStatus,

@@ -715,6 +715,41 @@ returns the STEP text as a string (defaults `schema` to the source model's own
 schema, so a round-trip preserves it; pass `schema` explicitly to convert.
 Prefer `StepExporter` and its `Uint8Array` output for very large files).
 
+#### Include simplified geometry with other edits
+
+After `session.simplify(expressIds)`, call `session.getSimplifiedGeometry()` to take a
+read-only snapshot of the current replacements. It copies the positions,
+triangle indices and colors without running simplification again. Positions
+are in each element's local IFC coordinates and file units. The snapshot is
+empty before the first successful simplification. A later `reset()` affects
+only future snapshots.
+
+Use the same model and local express IDs as the session. Start with a fully
+indexed IFC4 or IFC4X3 store and your existing mutation view. For IFC2X3,
+convert to IFC4 and reparse before applying edits. The tessellated replacement
+requires IFC4 or later.
+
+```typescript
+import { applySimplifiedGeometry, type DemeshSession, StepExporter } from '@ifc-lite/export';
+import { StoreEditor } from '@ifc-lite/mutations';
+
+function exportWithSimplifications(session: DemeshSession) {
+  const editor = new StoreEditor(dataStore, mutationView);
+  const report = applySimplifiedGeometry(dataStore, editor, session.getSimplifiedGeometry());
+  const result = new StepExporter(dataStore, mutationView).export({
+    schema: dataStore.schemaVersion, applyMutations: true,
+  });
+  return { report, result };
+}
+```
+
+This adds the replacements to the view alongside pending edits. Apply them
+once per export view and inspect `report.skipped` and `report.warnings`.
+An opening is kept if you moved it to another wall or edited the opening,
+its placement or its geometry. The simplified mesh can still contain the
+original cut. Check `report.warnings` before using the exported shape.
+Resetting the session does not undo edits already applied to a view.
+
 #### Whole-number properties
 
 A property such as `IfcInteger` holds whole numbers only. When an edited value
@@ -804,12 +839,22 @@ entry has the line as `message`, a `code`, and the values in it as `params`, suc
 georeferencing edits were not written, for the reason in `code`. In a merged export,
 `model` is the name in front of the line. A line of several sentences has the first
 as `code` and `params`, and the others in `also`, each with its own `code` and `params`.
-So far only warnings about georeferencing and map units have an entry, and in a merged
+
+Most lines about a schema conversion have an entry, such as `enumOmitted`, `valuesDropped`
+or `recordUndeclared`. So have the lines about records a merge combined, such as
+`mergeStoreysMoved` or `mergeShapesDiffer`, and about records left out of the file:
+`repeatedId`, `featureWithoutHost`, `relationshipWithheld` and `styleWithheld`. `count` is
+the number the line gives. A list such as `sites`, `ids` or `storeys` has no English words
+in it. Where the English line words the list differently, that text is in `listEn`.
+
+Warnings about georeferencing and map units have an entry too, and in a merged
 export the notes about the schema and the georeferencing of a model that was converted to
-the first model's length unit. The warnings that merged models have different units,
-whether a model was kept as its own project or a unit such as that of mass was not
-converted, have none. Neither have the reasons why `normalizeMapGeometry` left a model as
-it is. Show the English line for the others.
+the first model's length unit, and the warnings that merged models have different units.
+`mergeFederated` means that models were kept as their own projects: `count` is their
+number, and `units` lists `length`, `plane angle`, `area` or `volume`, separated by `, `.
+`mergeUnitsNotConverted` means that models were merged although units such as `MASSUNIT`
+differ; its `units` lists those IFC unit types. All other lines have no entry, such as the
+reasons why `normalizeMapGeometry` left a model as it is. Show the English line for them.
 
 Besides these, lines about single edits and records have an entry: values written rounded
 or left out (`propertyRounded`, `attributeNotWhole`), schedule records IFC4 has no place
@@ -1340,6 +1385,16 @@ spatial tree entities only; type objects (`IfcTypeObject` subtypes) and their
 own `HasPropertySets` property and quantity sets are omitted unless
 `onlyTreeEntities: false` is set (edited or explicitly isolated types are
 reported in `result.stats.leftOutElements`).
+
+To preview georeferencing edits for the default element-only export, pass
+`onOmittedRecord` to `resolveIfc5Georeference` with the same `dataStore`,
+`mutationView` and `georefMutations`. The callback receives each omitted STEP
+coordinate operation, CRS or well-known text ID once, including unused alternatives.
+The result's `leftOut` can report `recordEdits` without invoking the callback.
+For example, changing the project length unit from millimetres to centimetres
+prevents export of the map conversion, but a wall length of 2700.1 project units
+is still exported as 27.001 m. Unit assignments and IFC2X3 georeferencing
+properties can also affect exported values, so their edits still count.
 
 Each federated parse or overlay addition captures its enabled layers before
 reporting progress. An overlay added from a progress callback belongs to the
@@ -1984,20 +2039,19 @@ const saved = gp.exportStepWithWarnings(bytes, '', undefined, view.exportMutatio
 for (const warning of saved?.warnings ?? []) console.warn(warning);
 ```
 
-The output is byte-identical to `new StepExporter(store, view).export(...)`
-for the same edits, except the GlobalIds of the records the export generates
-(regenerated property and quantity sets and their relationships), which the
-Rust writer derives instead of drawing at random, and except for
-`IfcRelDefinesByProperties`. When one names several sets, only `StepExporter`
-splits it when an edit reaches one of its sets, and writes the list as
-`IFCPROPERTYSETDEFINITIONSET((#a,#b))` when the session created or edited the
-relation. In IFC2X3, `StepExporter` gives each set of such a relation a relation of its
-own, also when nobody edited it, while the Rust writer leaves the relation without
-a set and warns. `StepExporter` also joins the relations to one set that this export
-rewrites, including those that name a single set. Both writers keep the records of
-the source in the order of the file. The shared parity fixture
-`rust/export/tests/fixtures/step_log_parity_vectors.json` pins this from both
-sides. The log applies property and quantity edits (create, update, delete, whole-set
+Both mutation-log writers keep the source records in file order. When one
+`IfcRelDefinesByProperties` attaches several sets, editing a set on one object
+leaves the other objects on the original relation. The edited object keeps
+its unaffected sets through a relation beside the original. In IFC4 and IFC4X3,
+the writers use `IFCPROPERTYSETDEFINITIONSET` for multiple sets on a relation
+they create, edit or split. Filtering out a deleted set alone can leave a bare
+list in its original form. For IFC2X3 output the Rust mutation-log writer
+combines the owners of each affected set on a single relation.
+
+The shared fixture `rust/export/tests/fixtures/step_log_parity_vectors.json`
+compares the output with `new StepExporter(store, view).export(...)` byte for
+byte, allowing for generated GlobalIds. The Rust writer derives these IDs
+deterministically. The log applies property and quantity edits (create, update, delete, whole-set
 deletion), root-attribute and positional edits, retypes, entity deletion (with
 the same reference cleanup: list slots narrowed, relationships withheld) and
 created entities, whose payloads travel in the log's `newEntities` member

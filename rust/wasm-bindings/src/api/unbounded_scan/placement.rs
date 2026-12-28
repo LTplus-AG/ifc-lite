@@ -220,8 +220,10 @@ impl UnboundedStreamScannerCore {
         self.promote_shared_placements(out);
         let mut mat = [0.0f64; 12];
         for p in self.v(V_PRODUCTS).chunks_exact(PROD_STRIDE) {
-            let &[pid, rgba, place, rep, s_lo, s_hi, rlen, refused, flags] = p else { continue; };
-            let (mut cur, mut acc, mut unresolved) = (place, IDENTITY_AFFINE, if refused != 0 { pid } else { 0u32 });
+            let &[pid, rgba, place, rep, s_lo, s_hi, rlen, flags] = p else { continue; };
+            // A missing or refused ObjectPlacement has no parent to look up. Keep
+            // the product's own id until its mesh supplies bounds (#14994).
+            let (mut cur, mut acc, mut unresolved) = (place, IDENTITY_AFFINE, if place == 0 { pid } else { 0 });
             if unresolved == 0 {
                 for _ in 0..MAX_PLACEMENT_HOPS {
                     if cur == 0 { break; }

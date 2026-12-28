@@ -5,7 +5,7 @@
 /** Runs the world: one loop that wakes when something moves and sleeps when nothing does. */
 import type { WebGLRenderer } from 'three';
 import type { HoverPoint, World, WorldOptions, WorldState } from './api.js';
-import { allBuilt } from './building.js';
+import { allBuilt, isBusy, suit } from './building.js';
 import { ramp, type View } from './composer.js';
 import { watchContext } from './context-loss.js';
 import type { IfcFact, Mode } from './contract.js';
@@ -15,15 +15,15 @@ import { cardOf, Governor, sizeUp } from './governor.js';
 import { Hand } from './hand.js';
 import { STOPS } from './journey.js';
 import type { Moment } from './life/types.js';
+import { Modes } from './modes.js';
 import { Flight, Follow } from './motion.js';
 import { Parts } from './parts.js';
 import type { Plates } from './plates.js';
 import { COUNT, wrap } from './route.js';
 import { leanTo } from './scene.js';
 import { ScrollDriver, wayTo } from './scroll.js';
-import { opening, tell } from './state.js';
+import { opening, show, tell, whileOpen } from './state.js';
 
-const WIPE_SECONDS = 0.9;
 /** Milliseconds of loading work allowed inside one animation frame. */
 const WORK = 3.5;
 /** A picture this close to a stop may settle onto its exact rest pose. */
@@ -49,14 +49,11 @@ export class Engine implements World {
   private nudge = { x: 0, y: 0 };
   private settle = 0;
   private refine = 0;
-  private modeFrom: Mode = 'render';
-  private modeTo: Mode = 'render';
-  private wipe = 1;
+  private readonly modes = new Modes();
   private queued = 0;
   private last = 0;
   private gap = 0;
   private time = 0;
-  private heading = 1;
   private wanted = true;
   private covered = false;
   private lost = false;
@@ -65,10 +62,13 @@ export class Engine implements World {
   private opened = false;
   private breath = 0;
 
-  constructor(private readonly canvas: HTMLCanvasElement, private readonly renderer: WebGLRenderer, private readonly options: WorldOptions) {
+  constructor(private readonly canvas: HTMLCanvasElement, private readonly renderer: WebGLRenderer, private options: WorldOptions) {
+    this.options = options = whileOpen(this.watching.signal, options);
     const start = options.start ?? 0;
     this.eyes = new Eyes(options.onHover);
-    const machine = sizeUp(cardOf(renderer.getContext()), matchMedia('(pointer: coarse)').matches, Math.min(screen.width, screen.height));
+    const gpu = cardOf(renderer.getContext());
+    suit(renderer, gpu);
+    const machine = sizeUp(gpu, matchMedia('(pointer: coarse)').matches, Math.min(screen.width, screen.height));
     if (options.quality) machine.quality = machine.files = options.quality;
     this.still = options.reducedMotion ?? matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.governor = new Governor(machine, options.quality !== undefined);
@@ -79,9 +79,9 @@ export class Engine implements World {
     const sections = Array.from(options.sections ?? []);
     this.scroll = options.track
       ? new ScrollDriver(options.track, sections, start, {
-          onInput: () => this.endFlight(false),
+          onInput: () => { if (this.flight) { this.endFlight(false); this.say(); } }, // Maybe no picture follows.
           onRelocate: (laps) => this.relocate(laps),
-          onScroll: () => this.wake(),
+          onScroll: () => { this.state.scrolled = wrap(this.scroll?.p ?? start); this.wake(); },
           onJump: (stop) => { if (Math.abs(stop - this.follow.value) > 0.04) void this.fly(stop, { x: 0, y: 0 }, 0.8); },
         })
       : null;
@@ -99,7 +99,7 @@ export class Engine implements World {
 
   private build(): Parts {
     const { machine: { quality, files, software } } = this.governor;
-    return new Parts(this.renderer, { quality, files, calm: this.still || software, invalidate: this.invalidate, onLost: (stop) => this.options.onLost?.(stop) });
+    return new Parts(this.renderer, { quality, files, calm: this.still || software, invalidate: this.invalidate, onLost: (stop) => this.options.onLost?.(stop), onStuck: (error) => this.faults.end(error) });
   }
 
   private watch(): () => void {
@@ -115,11 +115,14 @@ export class Engine implements World {
         this.lost = true;
         // Everything on the GPU is gone already; let go of it while deleting is still a no-op.
         this.parts.dispose();
+        show(this.state, { shown: 'render', last: null });
+        this.say();
       },
       back: () => {
         // Start over with what is in the browser cache.
         this.parts = this.build();
-        this.lost = false;
+        this.modes.restart();
+        this.lost = this.unread = false;
         this.resume();
       },
       gone: () => this.options.onFail?.('The graphics context was lost.'),
@@ -134,7 +137,7 @@ export class Engine implements World {
 
   private wake(): void {
     clearTimeout(this.breath);
-    if (this.queued || this.lost || this.covered || document.hidden) return;
+    if (this.queued || this.lost || this.covered || document.hidden || this.watching.signal.aborted) return;
     const next = (): void => { this.queued = requestAnimationFrame((now) => this.frame(now)); };
     // A machine this slow would do nothing but draw. Leave it as long again for everything else on the page.
     if (this.gap > 120) this.queued = -window.setTimeout(next, Math.min(500, this.gap));
@@ -164,7 +167,7 @@ export class Engine implements World {
     const { streamer, plates } = this.parts;
     const p = this.position;
     const goal = this.flight?.goal ?? null;
-    streamer.update(this.still ? Math.round(p) : p, this.heading, goal);
+    streamer.update(this.still ? Math.round(p) : p, this.follow.heading, goal);
     plates.aspect = this.size.width / this.size.height;
     plates.plan(p, streamer, this.flight ? 0 : this.still ? 1 : this.settle);
     // Time runs on through the short wait before settling, so the water has to run on with it, or it would jump.
@@ -172,7 +175,8 @@ export class Engine implements World {
     this.wanted = false;
     if (draw) {
       this.draw(p, dt);
-      if (moved && this.governor.frame(gap, now)) this.invalidate();
+      // While new shaders are built the pace says nothing about how much this card can draw.
+      if (moved && !isBusy(this.renderer, performance.now()) && this.governor.frame(gap, now)) this.invalidate();
     } else if ((this.parts.pipeline.life.due(performance.now()) ?? Infinity) <= 4) {
       this.parts.pipeline.refresh(this.moment(p));
     }
@@ -194,7 +198,7 @@ export class Engine implements World {
     this.unread = false;
     this.eyes.measure(this.parts.pipeline, (luminance) => {
       this.state.luminance = luminance;
-      if (!this.covered) this.options.onFrame?.(this.state);
+      this.say();
     });
   }
 
@@ -216,11 +220,10 @@ export class Engine implements World {
 
   /** Moves everything on by one step. Returns whether the picture changes. */
   private move(now: number, dt: number): boolean {
-    const { hand, follow, scroll } = this;
+    const { hand, follow, scroll, flight } = this;
     let busy = false;
-    const before = this.position;
-    if (this.flight) {
-      const flight = this.flight;
+    const [before, from] = [this.position, follow.value];
+    if (flight) {
       const { p, nudge } = flight.step(dt);
       follow.jump(p);
       this.nudge = nudge;
@@ -240,61 +243,58 @@ export class Engine implements World {
       Math.min(1, Math.max(0, from + (up ? dt / rise : -dt / fall)));
     const settle = step(this.settle, calm, 1.4, 0.5);
     const near = wrap(Math.round(follow.value));
-    const exact = settle === 1 && !swaying && this.modeTo === 'render' && this.wipe === 1 && this.parts.plates.hasFull(near);
+    const exact = settle === 1 && !swaying && this.modes.plain && this.parts.plates.hasFull(near);
     const refine = step(this.refine, exact && calm, 0.9, 0.14);
-    const wipe = Math.min(1, this.wipe + dt / WIPE_SECONDS);
-    busy ||= swaying || settle !== this.settle || refine !== this.refine || wipe !== this.wipe;
-    this.settle = settle;
-    this.refine = refine;
-    this.wipe = wipe;
+    const { composer } = this.parts;
+    const turned = this.modes.step(dt, this.still, (mode) => composer.lacks(this.position, mode) ? null : composer.draws(mode), (mode) => composer.lacks(this.position, mode), (mode) => composer.has(this.position, mode));
+    busy ||= swaying || settle !== this.settle || refine !== this.refine || turned;
+    [this.settle, this.refine] = [settle, refine];
     this.time += this.still ? 0 : dt;
-    const change = this.position - before;
-    if (Math.abs(change) > 1e-7) this.heading = Math.sign(change);
-    return busy || change !== 0;
+    // Not that of the position: it is drawn to the nearest stop, and falls back from it when the visitor goes on.
+    follow.went(follow.value - from);
+    return busy || this.position !== before;
   }
 
   /** Something will start on its own soon, such as settling: keep going until then. Always ends by itself. */
   private waiting(now: number, plates: Plates): boolean {
     const near = Math.round(this.follow.value);
-    if (this.modeTo !== 'render' || Math.abs(this.follow.value - near) >= SETTLE) return false;
+    if (this.modes.chosen !== 'render' || Math.abs(this.follow.value - near) >= SETTLE) return false;
     if (this.settle === 1 && (this.refine === 1 || !plates.hasFull(wrap(near)))) return false;
     return (this.scroll?.quiet(now) ?? 1000) < 600 || this.hand.calm(now) < 1000 || this.settle < 1;
   }
 
   private tell(p: number): void {
-    const { width, height } = this.size;
+    const { size: { width, height }, laps, refine, flight, modes: { chosen: mode } } = this;
     tell(this.state, this.parts.streamer, {
-      p, height, aspect: width / height, laps: this.laps, mode: this.modeTo, refine: this.refine, start: this.options.start ?? 0,
+      p, height, aspect: width / height, laps, mode, refine, flying: flight !== null, start: this.options.start ?? 0,
     });
   }
 
+  /** How things are now. The page hears of it at once, unless it has no picture yet or something covers it. */
+  private say(): void {
+    this.tell(this.position);
+    if (this.opened && !this.covered) this.options.onFrame?.(this.state);
+  }
+
   private draw(p: number, dt: number): void {
-    const { pipeline, composer } = this.parts;
-    const { width, height } = this.size;
+    const { parts: { pipeline, composer }, size: { width, height }, refine, time, modes: { from: modeFrom, to: modeTo, wipe } } = this;
+    const picture = pipeline.canDraw ? composer.picture(p, { modeFrom, modeTo, wipe }) : null;
     this.tell(p);
     // With nothing to show, the page keeps its poster at first and the last picture later on. A new size would wipe it.
-    if (!composer.hasPicture(p)) {
-      if (this.opened) this.options.onFrame?.(this.state);
-      return;
-    }
-    const ratio = this.governor.ratio(width, height);
     Object.assign(pipeline.effects, this.governor.effects);
+    if (!picture) return this.say();
+    const ratio = this.governor.ratio(width, height);
     pipeline.setSize(Math.round(width * ratio), Math.round(height * ratio), ratio);
-    const { modeFrom, modeTo, wipe, refine, time } = this;
     const view: View = {
-      p, dt, time, modeFrom, modeTo, refine,
-      aspect: width / height,
-      orbit: this.hand.orbit,
-      nudge: this.nudge,
-      pointer: this.hand.pointer,
-      lap: this.state.lap,
-      wipe: ramp(0, 1, wipe),
+      p, dt, time, modeFrom, modeTo, refine, nudge: this.nudge, orbit: this.hand.orbit, pointer: this.hand.pointer,
+      aspect: width / height, lap: this.state.lap, wipe: ramp(0, 1, wipe),
     };
     pipeline.render(composer.compose(view), this.moment(p));
+    show(this.state, picture);
     this.pictured();
     // Only now is there a picture on the canvas: the page takes its poster away at the first call.
     this.opened = true;
-    this.options.onFrame?.(this.state);
+    this.say();
     this.drawn += 1;
     this.unread = true;
     if (this.drawn % 12 === 1) this.eyes.measure(pipeline, (luminance) => { this.state.luminance = luminance; });
@@ -317,10 +317,9 @@ export class Engine implements World {
   }
 
   setMode(mode: Mode): void {
-    if (mode === this.modeTo) return;
-    this.modeFrom = this.modeTo;
-    this.modeTo = mode;
-    this.wipe = this.still ? 1 : 0;
+    if (mode === this.modes.chosen) return;
+    this.modes.choose(mode);
+    this.say();
     this.invalidate();
   }
 
@@ -339,6 +338,7 @@ export class Engine implements World {
       this.flight = new Flight(this.position, goal, resolve, lean, seconds);
       this.settle = 0;
       this.scroll?.hold(true);
+      this.say(); // The next picture may be half a second away.
       this.wake();
     });
   }
@@ -356,8 +356,8 @@ export class Engine implements World {
     this.follow.jump(near);
     this.settle = this.refine = 0;
     this.scroll?.scrollTo(near);
-    // The page may ask where the visitor is before the next picture, which a hidden tab or a slow machine draws late.
-    this.tell(this.position);
+    // The page has to know where the visitor is before the next picture, which a hidden tab or a slow machine draws late.
+    this.say();
     this.invalidate();
   }
 
@@ -378,6 +378,7 @@ export class Engine implements World {
 
   setCovered(covered: boolean): void {
     this.covered = covered;
+    if (this.lost) this.say(); // No picture will.
     if (!covered) this.resume();
   }
 
@@ -386,12 +387,11 @@ export class Engine implements World {
     if (this.queued > 0) cancelAnimationFrame(this.queued);
     else clearTimeout(-this.queued);
     clearTimeout(this.breath);
-    this.covered = true;
     this.watching.abort();
     this.resize.disconnect();
     this.scroll?.dispose();
     this.hand.dispose();
-    void allBuilt().then(() => {
+    void allBuilt(this.renderer).then(() => {
       this.parts.dispose();
       this.renderer.dispose();
     });

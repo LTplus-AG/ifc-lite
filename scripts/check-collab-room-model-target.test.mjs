@@ -125,6 +125,18 @@ test('a placement by someone else must reach the named model, in the picture and
   }
 });
 
+test('resolving carried placements through the active model view fails the room-model guard (#14992)', () => {
+  const collabPlacement = replaceOnce(
+    realCollabPlacement,
+    'const c = getEntityCenter(roomMeshesFor(get(), modelId), globalId);',
+    'const c = getEntityCenter(roomMeshesFor(get(), modelId), globalId);\n'
+      + '    get().mutationViews.get(get().activeModelId ?? modelId);',
+  );
+  const { status, out } = runOn({ collabPlacement });
+  assert.equal(status, 1, out);
+  assert.match(out, /collab placement reconciler resolves the room's model as the ACTIVE model/);
+});
+
 test('the re-mesh geometry mirror must target the edited model (#6233, #6232)', () => {
   const remesh = replaceOnce(
     realRemesh,
@@ -217,21 +229,21 @@ test('a module split out of the slice later is scanned without editing the guard
 });
 
 test('a move published to the room must target the edited model (#10810)', () => {
-  const placement = replaceOnce(realPlacement, 'publishMove(get(), modelId, mutation, expressId, delta)', 'publishMove(get(), get().activeModelId, mutation, expressId, delta)');
+  const placement = replaceOnce(realPlacement, 'publishMove(get(), modelId, mutation, expressId, roomDelta, 0, mutationIds)', 'publishMove(get(), get().activeModelId, mutation, expressId, roomDelta, 0, mutationIds)');
   const { status, out } = runOn({ slice: { [PLACEMENT]: placement } });
   assert.equal(status, 1, out);
   assert.match(out, /mutationSlice\.placementActions\.ts:\d+: `mirrorPlacementEdit` is handed `get\(\)\.activeModelId`/);
 });
 
 test('a move published from a state other than get() must target the edited model too (#10810)', () => {
-  const placement = replaceOnce(realPlacement, 'publishMove(get(), modelId, mutation, expressId, delta)', 'publishMove(s, s.activeModelId, mutation, expressId, delta)');
+  const placement = replaceOnce(realPlacement, 'publishMove(get(), modelId, mutation, expressId, roomDelta, 0, mutationIds)', 'publishMove(s, s.activeModelId, mutation, expressId, roomDelta, 0, mutationIds)');
   const { status, out } = runOn({ slice: { [PLACEMENT]: placement } });
   assert.equal(status, 1, out);
   assert.match(out, /`mirrorPlacementEdit` is handed `s\.activeModelId`/);
 });
 
 test('removing one published move fails the mirrorPlacementEdit floor (#10810)', () => {
-  const placement = replaceOnce(realPlacement, 'publishMove(get(), modelId, mutation, expressId, delta)', 'void delta');
+  const placement = replaceOnce(realPlacement, 'publishMove(get(), modelId, mutation, expressId, roomDelta, 0, mutationIds)', 'void roomDelta');
   const { status, out } = runOn({ slice: { [PLACEMENT]: placement } });
   assert.equal(status, 1, out);
   assert.match(out, /`mirrorPlacementEdit` is called 3× in \S*\/mutationSlice\.placementActions\.ts, expected at least 4/);

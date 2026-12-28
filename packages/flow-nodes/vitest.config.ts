@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { configDefaults, defineConfig } from 'vitest/config';
+import { cgroupWorkerLimit } from '../../scripts/lib/vitest-workers.mjs';
 
 // The native BCF publication tests write real records to disk. Each write
 // fsyncs its file and directories, so a test makes hundreds of fsync calls,
@@ -17,6 +18,7 @@ const durable = ['src/bcf-publication-*.test.ts'];
 
 export default defineConfig({
   test: {
+    ...cgroupWorkerLimit(),
     reporters: [
       'default',
       ...(process.env.GITHUB_ACTIONS === 'true' ? ['github-actions'] : []),

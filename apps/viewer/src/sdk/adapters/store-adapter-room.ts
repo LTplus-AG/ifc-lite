@@ -22,6 +22,7 @@ import { storedSceneRead, storedSceneReadFor } from '@/lib/geometry-backing/stor
 import { buildStoreyWorkplane } from '@/lib/commands/modeling/workplane';
 import { expandAffectedSet } from '@/lib/remesh/affected-set';
 import { requestRemesh } from '@/lib/remesh/remesh-service';
+import { toGlobalIdFromModels } from '@/store/globalId';
 import { missingRoomWallGeometry, roomGeometryLease, type StoredRoomGeometry } from './store-adapter-room-geometry';
 import { nativeLengthUnitAvailable, readOnlyModelEditTarget } from '@/lib/actions/model-authoring-read-target';
 import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effective-selection';
@@ -100,7 +101,11 @@ function createNativeRoomService(store: StoreApi) {
       : ids;
     if (remeshIds.length) {
       const mesh = await requestRemesh(store.getState, model.modelId, remeshIds, 'shape');
-      if (mesh.status !== 'applied') throw new Error(`Room native geometry preparation ${mesh.status}; retry after the model finishes updating`);
+      const applied = mesh.status === 'applied' ? new Set(mesh.globalIds) : null;
+      const models = store.getState().models;
+      if (!applied || !remeshIds.every((id) => applied.has(toGlobalIdFromModels(models, model.modelId, id)))) {
+        throw new Error(`Room native geometry preparation ${mesh.status === 'applied' ? 'stale' : mesh.status}; retry after the model finishes updating`);
+      }
     }
     const state = store.getState(), plane = buildStoreyWorkplane(state, model.modelId, storeyId, 0);
     if ('refused' in plane) return {walls:[],factory:SpacePlateHandle,unavailable:plane.refused.reason};

@@ -15,24 +15,10 @@ import { provideCliAlignGeometry } from './headless-align-geometry.js';
 import { createStoreAuthoring } from './headless-backend-store-authoring.js';
 import { createStructuralAdapter } from './headless-backend-structural.js';
 import { createScheduleAdapter } from './headless-backend-schedule.js';
-import { exportHbjson, exportDfjson } from './energy-export.js';
+import { exportHbjson, exportDfjson, exportUsdz } from './energy-export.js';
+import { normalizePropertyValue } from './normalize-property-value.js';
 
 const MODEL_ID = 'default';
-
-function normalizePropertyValue(value: unknown): string | number | boolean | null {
-  if (value == null) return null;
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-    return value;
-  }
-  try {
-    return JSON.stringify(value);
-  } catch (err) {
-    // Cyclic structures or BigInt values that JSON.stringify can't handle —
-    // log so the CLI surface is debuggable and fall back to String coercion.
-    console.warn('[headless-backend] normalizePropertyValue: JSON.stringify failed', err);
-    return String(value);
-  }
-}
 
 export class HeadlessBackend implements BimBackend {
   readonly model: NonNullable<BimBackend['model']>;
@@ -81,6 +67,7 @@ export class HeadlessBackend implements BimBackend {
       ...this.shared.export,
       hbjson: name => exportHbjson(dataStore, this.mutationView, name ?? fallbackName),
       dfjson: name => exportDfjson(dataStore, this.mutationView, name ?? fallbackName),
+      usdz: options => exportUsdz(dataStore, this.mutationView, options ?? {}),
     };
   }
 

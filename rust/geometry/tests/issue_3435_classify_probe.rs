@@ -54,8 +54,6 @@
 //!   cargo test -p ifc-lite-geometry --features debug_geometry \
 //!     --test issue_3435_classify_probe -- --ignored --nocapture classify_probe
 
-mod census_golden;
-
 use ifc_lite_core::{build_entity_index, EntityDecoder, EntityScanner};
 use ifc_lite_geometry::{propagate_voids_to_parts, take_prism_stats, GeometryRouter, Mesh};
 use rustc_hash::FxHashMap;

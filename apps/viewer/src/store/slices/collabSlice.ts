@@ -28,7 +28,7 @@ import type { SentPart } from '@/lib/collab/sent-edits';
 import { roomSlotRef } from '@/lib/collab/model-slot-ref';
 import { beginCollabAttempt, liveCollabAttempt } from '@/lib/collab/session-attempt';
 import { resolve as translate } from '@/i18n/registry';
-import { toast } from '@/components/ui/toast';
+import { dismiss, getToasts, toast } from '@/components/ui/toast-store';
 import { toGlobalIdFromModels } from '../globalId.js';
 import type { CollabRole, CollabSessionRuntime, CollabSlice } from './collabSlice.types.js';
 import { readRoomEntityPlacement, reportUnpublishedRoomEdit, runMirrorEntityCreate } from './collabSlice.createMirror.js';
@@ -96,7 +96,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     });
     if (!bootstrapped || !current()) return;
 
-    const { session, apis, rt } = bootstrapped;
+    const { session, apis, rt, collabMod } = bootstrapped;
     if (seed) {
       // Loaded lazily so the collab feature stays code-split.
       const { parseIfcxViewerModel } = await import('@/hooks/ingest/viewerModelIngest');
@@ -160,9 +160,10 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         get().invalidateHistoryForEntity(modelId, entityId);
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
-      onAttribute: (modelId, entityId, attrName, value) => {
+      onAttribute: (modelId, entityId, attrName, value, previous) => {
         const view = roomMutationViewFor(get(), modelId), store = roomStoreFor(get(), modelId);
         if (!view || !store) return;
+        if (rt.isUnchangedRemoteAttribute(view, store, entityId, attrName, value, previous)) return;
         const rejected = rt.applyRemoteAttribute(view, store, entityId, attrName, value);
         if (rejected) return rejectRemoteWrite(rejected);
         get().invalidateHistoryForEntity(modelId, entityId);
@@ -182,6 +183,37 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
 
     if (seed) rt.takeEarlierPlacements(get, apis, session.doc, onPlacement);
     const detachSpatial = rt.attachRoomSpatialContextMirror(api, session);
+    const roomAttribute = (path: string, name: string): unknown => {
+      const attrs = collabMod.getEntity(session.doc, path)?.get('attributes');
+      return typeof attrs === 'object' && attrs !== null && 'get' in attrs && typeof attrs.get === 'function'
+        ? attrs.get(name) : undefined;
+    };
+    const storeyNoticePrefix = `storey-move:${JSON.stringify(roomId)}:`;
+    const storeyNotices = rt.watchRoomStoreyNotices(session.doc, {
+      isStorey: (path) => {
+        const kind = roomAttribute(path, 'bsi::ifc::class');
+        return typeof kind === 'object' && kind !== null && 'code' in kind && kind.code === 'IfcBuildingStorey';
+      },
+      notify: (children, details) => {
+        if (!current() || get().collabSession !== session) return;
+        const name = children.length === 1 ? roomAttribute(children[0], 'bsi::ifc::prop::Name') : undefined;
+        const element = typeof name === 'string' && name.trim() ? name : translate('notices.edit.unnamedEntity');
+        const message = details?.more
+          ? (children.length === 0
+              ? translate('notices.collab.concurrentStoreyMovesTrimmed')
+              : children.length === 1
+                ? translate('notices.collab.concurrentStoreyMoveAndMore', { element })
+                : translate('notices.collab.concurrentStoreyMovesAndMore', { count: children.length }))
+          : (children.length === 1
+              ? translate('notices.collab.concurrentStoreyMove', { element })
+              : translate('notices.collab.concurrentStoreyMoves', { count: children.length }));
+        toast.info(message, undefined, 6000, storeyNoticePrefix + message);
+      },
+    });
+    attempt.onRetire(() => {
+      storeyNotices.detach();
+      for (const { id, key } of getToasts()) if (key?.startsWith(storeyNoticePrefix)) dismiss(id);
+    });
     const stopWatch = watchUnsentEdits(api, () => toast.info(translate('notices.collab.editsNotShared')));
     attempt.onRetire(() => { detachRemoteApply(); detachSpatial(); stopWatch(); });
     rt.attachCollabAnnotations(attempt, session, apis, rt, get);
@@ -342,9 +374,11 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       setGeometryNotice: (msg) => set({ collabGeometryNotice: msg }),
       state: get(), modelId, entityId, meshes, point: rt.placementPoints(get(), modelId)(entityId), bakedPlacement,
     });
-    // A mesh made from the file is without the moves the file could not take: draw them again.
+    // A mesh made from the file is without the moves the file could not take: draw all of them again, and none twice (#14913).
     const path = rt.hasOwnFile(store) && pathForEntity(store, entityId), placement = path && attempt.apis?.placement.getEntityPlacement(session.doc, path);
-    if (placement) rt.reconcilePlacement(attempt, get, set, modelId, store, session.doc, entityId, placement);
+    if (!placement) return;
+    rt.movesInFile(get, modelId)(new Set([toGlobalIdFromModels(get().models, modelId, entityId)]));
+    rt.reconcilePlacement(attempt, get, set, modelId, store, session.doc, entityId, placement);
   },
 
   mirrorAnnotationUpsert: (annotation) => {

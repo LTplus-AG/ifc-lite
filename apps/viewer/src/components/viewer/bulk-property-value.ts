@@ -4,14 +4,36 @@
 
 import { PropertyValueType } from '@ifc-lite/data';
 import { resolve } from '@/i18n/registry';
+import type { TranslationKey } from '@/i18n';
 
 /** A parse failure retains semantic inputs so mounted UI can retranslate it live. */
-export type BulkParseResult = { ok: true; value: string | number | boolean } | {
-  ok: false;
-  message: string;
-  input: string;
-  typeKey: 'bulkPropertyEditor.real' | 'bulkPropertyEditor.integer';
-};
+export type BulkParseResult =
+  | { ok: true; value: string | number | boolean }
+  | {
+      ok: false;
+      message: string;
+      input: string;
+      typeKey: 'bulkPropertyEditor.real' | 'bulkPropertyEditor.integer';
+      reasonKey?: undefined;
+    }
+  | {
+      ok: false;
+      message: string;
+      input: string;
+      reasonKey: TranslationKey;
+    };
+
+/** Refuse a lone `$` in the viewer's Bulk Property Editor attribute field (#14996). */
+export function parseBulkSetAttributeValue(
+  targetValue: string,
+  t: typeof resolve = resolve,
+): { ok: true; value: string } | Extract<BulkParseResult, { ok: false; reasonKey: TranslationKey }> {
+  if (targetValue.trim() === '$') {
+    const reasonKey: TranslationKey = 'properties.panel.attributeEditor.reservedDollar';
+    return { ok: false, message: t(reasonKey), input: targetValue, reasonKey };
+  }
+  return { ok: true, value: targetValue };
+}
 
 /** Parse a SET_PROPERTY value without fabricating numeric zero on invalid input. */
 export function parseBulkSetPropertyValue(

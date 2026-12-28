@@ -10,7 +10,8 @@
  */
 
 import type { IfcEntity, PropertySet, PropertyValue } from './types.js';
-import { yieldForPaint } from '@ifc-lite/data';
+import { holdsInteger, yieldForPaint } from '@ifc-lite/data';
+import { isDecodedTyped, typedIntegerDigits } from './decoded-step-kind.js';
 
 export class PropertyExtractor {
   private entities: Map<number, IfcEntity>;
@@ -137,6 +138,12 @@ export class PropertyExtractor {
     if (typeof value === 'number' && value < 0) {
       // Negative numbers might be references in some contexts
       return { type: 'reference', value };
+    }
+
+    // Keep the legacy TYPE,value string, using the source digits before tuple coercion.
+    if (isDecodedTyped(value) && holdsInteger(value[0])) {
+      const digits = typedIntegerDigits(value);
+      if (digits !== null) return { type: 'string', value: `${value[0]},${digits}` };
     }
 
     return { type: 'string', value: String(value) };

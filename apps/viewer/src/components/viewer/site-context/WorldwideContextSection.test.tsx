@@ -24,6 +24,7 @@ import { resolve } from '@/i18n/registry';
 import { installWasmVersionSkewRecovery } from '@/lib/wasm-version-skew';
 import { installChunkVersionSkewRecovery } from '@/lib/chunk-version-skew';
 import { loadWorldwideContext } from '@/lib/site-context/worldwide-context-load';
+import { worldwideAnchorDeclaration } from '@/lib/site-context/worldwide-context-lifetime';
 import { clearWorldwideContextPlanCache, getWorldwideContextPlanSnapshot } from '@/lib/site-context/worldwide-context-plan';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.lazy';
@@ -107,6 +108,8 @@ class Loader {
   finished = 0;
   /** What every source remarks about its own data. */
   issues: SiteContextIssue[] = [];
+  /** What the next buildings lack: they arrive incomplete. */
+  gaps: string[] = [];
   /** The credit of every loaded layer, in place of a made-up one. */
   credit: { datasetId: string; text: string } | null = null;
   private readonly downloads = new Map<Kind, Deferred<void>>();
@@ -133,8 +136,11 @@ class Loader {
         options.onError?.(failure.message);
         return null;
       }
-      arriveInScene(id, kind, options.siteContextArrival, this.issues,
-        [{ ...this.credit ?? { datasetId: source.provider, text: `Loaded from ${source.provider}` }, licence: 'Test', termsUrl: 'https://example.com/', restrictions: [], termsVerifiedOn: null }]);
+      const gaps = kind === 'buildings' ? this.gaps.splice(0) : [];
+      const issues: SiteContextIssue[] = [...gaps.map(message => ({ code: 'gap', severity: 'warning' as const, message })), ...this.issues];
+      if (gaps.length && options.siteContextArrival?.onIncompleteLayer?.(issues)) return null;
+      arriveInScene(id, kind, options.siteContextArrival, issues,
+        [{ ...this.credit ?? { datasetId: source.provider, text: `Loaded from ${source.provider}` }, licence: 'Test', termsUrl: 'https://example.com/', restrictions: [], termsVerifiedOn: null }], !gaps.length);
       this.arrived.push(id);
       await this.next(this.arrivals, kind)?.promise;
       return id;
@@ -438,6 +444,88 @@ test('a measured layer is not replaced by the approximate source while its own s
   expectSceneMatchesCategories();
 });
 
+test('a complete measured layer is not replaced by an incomplete load of the same area (#15339)', async () => {
+  const { root, loader } = await openReady(await projectAt(PARIS));
+  await choose(root, 200);
+  await loadAll(root);
+  loader.gaps = ['HTTP 503 on page 3', '4 buildings have no detailed geometry'];
+  await loadAll(root);
+  assert.deepEqual(loader.calls.map(call => call.provider), Array(4).fill('ign-france'), 'the approximate source is not asked');
+  assert.deepEqual(scene().sort(), ['buildings-2', 'project', 'terrain-3']);
+  assert.deepEqual(issuesListed(root).at(-1), [resolve('featureRefusal.site.completeKept'), 'HTTP 503 on page 3', '4 buildings have no detailed geometry']);
+  expectSceneMatchesCategories();
+
+  // A wider area is not covered by the layer in the scene: part of it is better than nothing.
+  await choose(root, 300);
+  loader.gaps = ['HTTP 503 on page 4'];
+  await loadAll(root);
+  assert.deepEqual(scene().sort(), ['buildings-6', 'project', 'terrain-5']);
+  // An incomplete layer has nothing to protect: the next load replaces it, complete or not.
+  loader.gaps = ['HTTP 503 on page 5'];
+  await loadAll(root);
+  assert.deepEqual(scene().sort(), ['buildings-8', 'project', 'terrain-7']);
+  expectSceneMatchesCategories();
+});
+
+test('a layer is not kept for a model that moved to another place under the same georeference (#15385)', async () => {
+  const project = await projectAt(PARIS);
+  const { root, loader } = await openReady(project);
+  await loadAll(root);
+  const declared = worldwideAnchorDeclaration('project');
+  // As after turning the model around a far pivot: only its geometry is somewhere else.
+  const box = { min: { x: 800, y: 0, z: 0 }, max: { x: 820, y: 12, z: 20 } };
+  await act(() => state().updateModel('project', {
+    geometryResult: { ...project.geometryResult!, coordinateInfo: { ...COORDINATES, shiftedBounds: box, originalBounds: box } },
+  }));
+  await waitFor(() => canLoad(root), 'the new place is planned');
+  assert.equal(worldwideAnchorDeclaration('project'), declared);
+  assert.ok(root.textContent?.includes(next('siteContext.source.buildingsMeasured')), 'the panel offers the source for the new place');
+  loader.gaps = ['HTTP 503 on page 3'];
+  await loadAll(root);
+  assert.deepEqual(scene().sort(), ['buildings-4', 'project', 'terrain-3']);
+  expectSceneMatchesCategories();
+});
+
+test('moving the model in the workspace during a load ends it, and the loaded layers stay (#15385)', async () => {
+  const { root, loader } = await openReady(await projectAt(PARIS));
+  await loadAll(root);
+  const download = loader.holdDownload('terrain');
+  pressLoad(root);
+  await waitFor(() => loader.calls.length === 3, 'the terrain is requested again');
+  await act(() => {
+    state().openReposition(['project']);
+    state().previewModelTranslation([500, 0, 0]);
+    state().applyModelTranslation();
+  });
+  assert.equal(state().siteContextAbort?.signal.aborted ?? true, true, 'the load has ended');
+  await letGo(download, loader, 3);
+  await waitFor(() => state().siteContextAbort === null, 'the load is over');
+  assert.deepEqual(scene().sort(), ['buildings-2', 'project', 'terrain-1']);
+  expectSceneMatchesCategories();
+});
+
+test('a smaller area next door that reaches past the loaded metres is not covered (#15385)', async () => {
+  const project = await projectAt(PARIS);
+  const { root, loader } = await openReady(project);
+  await choose(root, 200);
+  await loadAll(root);
+  const loaded = getWorldwideContextPlanSnapshot('project', 200);
+  // One grid cell to the north: the WGS84 boxes still nest, the requested Lambert-93 boxes no longer do.
+  const box = { min: { x: 0, y: 0, z: -111 }, max: { x: 20, y: 12, z: -91 } };
+  await act(() => state().updateModel('project', {
+    geometryResult: { ...project.geometryResult!, coordinateInfo: { ...COORDINATES, shiftedBounds: box, originalBounds: box } },
+  }));
+  await choose(root, 100);
+  const plan = getWorldwideContextPlanSnapshot('project', 100);
+  assert.ok(loaded && plan);
+  assert.ok(loaded.bounds[1] <= plan.bounds[1] && loaded.bounds[3] >= plan.bounds[3], 'the WGS84 boxes nest');
+  assert.ok(plan.area.projected['EPSG:2154'][3] > loaded.area.projected['EPSG:2154'][3], 'the requested boxes do not');
+  loader.gaps = ['HTTP 503 on page 3'];
+  await loadAll(root);
+  assert.deepEqual(scene().sort(), ['buildings-4', 'project', 'terrain-3']);
+  expectSceneMatchesCategories();
+});
+
 test('a measured layer also stays when only an approximate source can be planned', async () => {
   const { root, loader } = await openReady(await projectAt(PARIS));
   await loadAll(root);
@@ -543,7 +631,7 @@ test('the panel credits the datum grid that places a Dutch project', async t => 
   assert.match(root.textContent ?? '', /Datum grid nl_nsgi_rdtrans2018\.tif[^·]*NSGI/);
 });
 
-test('a long list of issues is cut after ten, and says how many are left', async () => {
+test('a long list of issues is cut after ten, says how many are left, and shows them when asked', async () => {
   const { root } = await openReady(await projectAt(TOKYO));
   await loadAll(root);
   const messages = Array.from({ length: 13 }, (_, i) => `Issue ${i}`);
@@ -556,6 +644,10 @@ test('a long list of issues is cut after ten, and says how many are left', async
   const list = [...root.querySelectorAll('details')].find(element => element.textContent?.includes('Issue 0'));
   assert.deepEqual([...list?.querySelectorAll('p') ?? []].map(element => element.textContent),
     [...messages.slice(0, 10), resolve('siteContext.card.issuesMore').replace('{count}', '3')]);
+  const more = list?.querySelector('button');
+  assert.ok(more);
+  click(more);
+  assert.deepEqual([...list?.querySelectorAll('p') ?? []].map(element => element.textContent), messages);
 });
 
 test('surroundings that have to end at 180° longitude are marked as incomplete', async () => {

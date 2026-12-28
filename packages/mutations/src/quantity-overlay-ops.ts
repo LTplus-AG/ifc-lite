@@ -16,6 +16,7 @@ import { inheritedFileUnit, keptExplicitUnit, resolveRecordedQuantityUnit, settl
 export { settlePendingQuantityUnits };
 import { ownUnitSize, type RecordedUnit } from './quantity-unit-size.js';
 export { deleteQuantityOverlay, deleteQuantitySetOverlayOp } from './quantity-member-delete.js';
+import { findNamedMember, upsertNamedMember } from './overlay-member-index.js';
 import { overlayRowKey, overlayRowsOfSet } from './overlay-row-key.js';
 import { dropReplacedQuantities } from './replaced-set-members.js';
 import { historyRows, type QuantityRow } from './set-history-rows.js';
@@ -118,7 +119,7 @@ export function readQuantitiesForEntity(
           }
         }
       }
-      result.push(qset);
+      result.push({ ...qset, quantities: qset.quantities.map(q => ({ ...q })) });
     }
   }
 
@@ -223,10 +224,11 @@ export function writeQuantityOverlay(
   const fromFile = resolved?.fromFile ?? false;
   const unit = resolved ? resolved.unit : (requested as string | null | undefined);
 
+  const existingNewQset = ctx.newQsets.get(entityId)?.get(qsetName);
   const before = quantityHistoryBefore(
     existing,
     setMasked ? [] : baseQsets, // A new set takes nothing from the deleted one, no unit either (#14827).
-    ctx.newQsets.get(entityId)?.get(qsetName)?.quantities.find(q => q.name === quantName),
+    findNamedMember(existingNewQset?.quantities, quantName),
     qsetName,
     quantName,
     own,
@@ -246,7 +248,7 @@ export function writeQuantityOverlay(
     ? recordedScale : undefined;
 
   const qsetExistsInBase = !setMasked && baseQsets.some(q => q.name === qsetName);
-  const qsetExistsInNew = ctx.newQsets.get(entityId)?.has(qsetName);
+  const qsetExistsInNew = existingNewQset !== undefined;
 
   if (!qsetExistsInBase && !qsetExistsInNew) {
     let entityQsets = ctx.newQsets.get(entityId);
@@ -258,11 +260,8 @@ export function writeQuantityOverlay(
       name: qsetName,
       quantities: [{ name: quantName, type: qType, value, unit: effectiveUnit }],
     });
-  } else if (qsetExistsInNew) {
-    const qset = ctx.newQsets.get(entityId)!.get(qsetName)!;
-    const idx = qset.quantities.findIndex(q => q.name === quantName);
-    if (idx >= 0) qset.quantities[idx] = { name: quantName, type: qType, value, unit: effectiveUnit };
-    else qset.quantities.push({ name: quantName, type: qType, value, unit: effectiveUnit });
+  } else if (existingNewQset) {
+    upsertNamedMember(existingNewQset.quantities, { name: quantName, type: qType, value, unit: effectiveUnit });
   }
 
   ctx.setQuantityMutation(entityId, key, {

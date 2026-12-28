@@ -4,6 +4,7 @@
 
 import { configureAuthoredQuantityReader, refreshedBaseQuantitySets, withRefreshedBaseQuantities } from '@ifc-lite/create';
 import { isEditedQuantityRefreshEnabled } from '@/lib/quantities/edited-quantity-refresh';
+import { isUnboundedStreamingStore } from '@/store/unboundedStreaming';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { typeQuantityReader } from './type-quantity-base.js';
 import {
@@ -63,11 +64,17 @@ import {
   mutationViewBaseStore,
   mutationViewIdentity,
   registerMutationViewConfigurator,
+  setConfiguredReaders,
   setMutationViewBaseStore,
   snapshotMutationViewForInspection,
 } from './mutation-view-hooks.js';
 
 export { mutationViewBaseStore, mutationViewIdentity, snapshotMutationViewForInspection };
+
+// Both the list of sets to rewrite and the individual values must use the
+// same choice, even when the user toggles refresh between writer batches.
+const exportRefresh = new WeakMap<MutablePropertyView, boolean>();
+const refreshEnabled = (view: MutablePropertyView) => exportRefresh.get(view) ?? isEditedQuantityRefreshEnabled();
 
 /**
  * Configure a mutation view so its base reads match the viewer's property panel.
@@ -85,27 +92,36 @@ export function configureMutationView(
   dataStore: IfcDataStore
 ): void {
   setMutationViewBaseStore(mutationView, dataStore);
+  mutationView.setAttributeSource(dataStore);
   if (dataStore.source?.length > 0) {
-    mutationView.setOnDemandExtractor((id, current = mutationView, occurrenceId = id) => extractPropertiesOnDemand(dataStore, id, current, occurrenceId));
+    mutationView.setOnDemandExtractor((id, current = mutationView, occurrenceId = id, options) => extractPropertiesOnDemand(dataStore, id, current, occurrenceId, options), { readsByName: true });
     mutationView.setPredefinedSetNames((id, occurrenceId, current = mutationView) => extractPredefinedPropertySetRefs(dataStore, id, current, occurrenceId));
   }
 
   if (dataStore.source?.length > 0) {
     const typeQuantities = typeQuantityReader(dataStore);
+    mutationView.onExportSnapshot = snapshot => { exportRefresh.set(snapshot, isEditedQuantityRefreshEnabled()); };
     configureAuthoredQuantityReader(dataStore, mutationView, (entityId, view, occurrenceId) => {
       const ofType = typeQuantities(entityId, view);
       if (ofType) return ofType;
       const own = extractQuantitiesOnDemand(dataStore, entityId, view);
       if (own.length === 0) return own;
       // Opt-in (#9026): a loaded element's own set follows its edited geometry. A copy reads its source's sets as before.
-      return isEditedQuantityRefreshEnabled() && entityId === occurrenceId ? withRefreshedBaseQuantities(dataStore, view, entityId, own) : own;
+      return refreshEnabled(view) && entityId === occurrenceId ? withRefreshedBaseQuantities(dataStore, view, entityId, own) : own;
     });
     // The export writes a refreshed set as it writes an edited one, so the file says what the tab does.
-    mutationView.setQuantityBaseRevisions((view) => (isEditedQuantityRefreshEnabled() ? refreshedBaseQuantitySets(dataStore, view) : []));
+    mutationView.setQuantityBaseRevisions((view) => (refreshEnabled(view) ? refreshedBaseQuantitySets(dataStore, view) : []));
+  } else if (!isUnboundedStreamingStore(dataStore) && typeof dataStore.quantities?.getForEntity === 'function') {
+    // Server-parsed and other sourceless table-backed stores have no STEP source
+    // bytes, so wire their quantity table directly (#14667). Streamed models
+    // (`UnboundedDataStore`) hold only a bounded LRU cache in `quantities` and
+    // must keep `hasQuantityBase() === false`.
+    mutationView.setQuantityExtractor((entityId) => dataStore.quantities.getForEntity(entityId));
   }
 
   mutationView.setAttributeExtractor((entityId: number, attrName: string) =>
     resolveBaseAttributeValue(dataStore, entityId, attrName));
+  setConfiguredReaders(mutationView);
 }
 
 registerMutationViewConfigurator(configureMutationView);

@@ -8,7 +8,7 @@
  * hashing (`@noble/hashes/sha2`), JCS, embedded definitions, or quantity tables.
  */
 
-import { PARAMETER_VALUES_SET } from '@ifc-lite/mutations';
+import { PARAMETER_VALUES_SET } from '@ifc-lite/data';
 
 export const PARAM_BAKED = 'ifcxparam::baked';
 

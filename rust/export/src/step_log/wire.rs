@@ -77,9 +77,14 @@ impl MutationLog {
         self
     }
 
+    /// Rows still in effect. Raw getMutations() also contains undone rows.
+    pub(crate) fn active_mutations(&self) -> impl Iterator<Item = &LogMutation> {
+        self.mutations.iter().filter(|row| row.undone != Some(true))
+    }
+
     /// Whether the log asks for nothing at all.
     pub fn is_empty(&self) -> bool {
-        self.mutations.is_empty() && self.new_entities.is_empty() && self.georef_mutations.is_none()
+        self.active_mutations().next().is_none() && self.new_entities.is_empty() && self.georef_mutations.is_none()
     }
 }
 
@@ -115,6 +120,8 @@ pub enum MutationKind {
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct LogMutation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) undone: Option<bool>,
     #[serde(default)]
     pub id: String,
     #[serde(rename = "type")]
@@ -162,6 +169,7 @@ impl LogMutation {
     /// A record of `kind` against `entity_id`, every optional member unset.
     pub fn new(kind: MutationKind, entity_id: u32) -> Self {
         LogMutation {
+            undone: None,
             id: String::new(),
             kind,
             timestamp: 0.0,

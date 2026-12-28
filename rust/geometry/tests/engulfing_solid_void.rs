@@ -273,6 +273,26 @@ fn translated_full_cover_consumes_panel() {
     }
 }
 
+/// #14594: where the outer face lies halfway between two planes of the kernel grid,
+/// snapping moves it half a cell off the opening's face. The first two places do that in
+/// both frames, the others at most in world coordinates.
+#[test]
+fn a_full_cover_consumes_the_panel_wherever_it_stands() {
+    let halfway = ["475.00762939453125", "7975.00762939453125"];
+    let others = ["33000.", "43950.", "43952.5", "44000.", "50000.", "60000.", "70000.", "100000.", "900000."];
+    for y in halfway.into_iter().chain(others) {
+        let moved = TRANSLATED.replace("11119.9998883,43952.5231733", &format!("0.,{y}"));
+        for local in [true, false] {
+            let (mesh, consumed) = translated_cut(&moved, local);
+            assert!(
+                mesh.is_empty() && consumed,
+                "{y} mm, local={local}: {} triangles, consumed={consumed}",
+                mesh.triangle_count()
+            );
+        }
+    }
+}
+
 #[test]
 fn narrower_opening_preserves_both_millimetre_strips() {
     let narrow = TRANSLATED.replace("#93,5070.", "#93,5068.");

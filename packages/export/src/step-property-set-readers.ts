@@ -28,6 +28,7 @@ import { firstWrittenOwnerHistoryRef } from './schema-converter-owner-history.js
 import { nativeSetLine, decodeNativeSetLine, currentSetLine, currentSetName } from './step-native-set-record.js';
 import { frameArgs, stepRecordFrame, stepRecordHead } from './step-record-frame.js';
 import { withoutComments } from './step-comment-skip.js';
+import { readStepSlots } from './step-argument-parser.js';
 import type { SourceLineMutations } from './step-exporter.js';
 import type { UnitWriter } from './step-unit-reference.js';
 
@@ -167,6 +168,28 @@ export function entityLineText(ctx: PropertySetContext, entityId: number): strin
  */
 export const getPropertySetName = (ctx: PropertySetContext, psetId: number): string | null =>
   currentSetName(ctx, psetId, 'IFCPROPERTYSET');
+
+/** An empty source aggregate is distinct from an unreadable record or absent slot. */
+export function hasEmptySourceMembers(ctx: PropertySetContext, id: number, type: 'IFCPROPERTYSET' | 'IFCELEMENTQUANTITY'): boolean {
+  return hasEmptyMembers(entityLineText(ctx, id), type);
+}
+
+function hasEmptyMembers(line: string | null, type: 'IFCPROPERTYSET' | 'IFCELEMENTQUANTITY'): boolean {
+  const record = line === null ? null : readStepSlots(line);
+  const members = record?.slots[type === 'IFCPROPERTYSET' ? 4 : 5];
+  return record?.type === type && members !== undefined && /^\(\s*\)$/.test(withoutComments(members).trim());
+}
+
+/** A source-empty property set whose member list still writes as an empty aggregate. */
+export function remainsEmptySourcePropertySet(ctx: PropertySetContext, id: number): boolean {
+  if (!hasEmptySourceMembers(ctx, id, 'IFCPROPERTYSET')) return false;
+  try {
+    return hasEmptyMembers(currentSetLine(ctx, id), 'IFCPROPERTYSET');
+  } catch {
+    // swallow-ok: member collection reports an unwritable edit if the regenerated set still needs it.
+    return false;
+  }
+}
 
 /** The same for a quantity set: the name the session gives it, which an edit of its quantities goes by (#14842). */
 export const getElementQuantityName = (ctx: PropertySetContext, qsetId: number): string | null =>

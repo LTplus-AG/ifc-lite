@@ -4,20 +4,38 @@
 
 /** Writes of single attribute overrides, for `MutablePropertyView`. */
 
+import { resolveAttributeNames } from './schema-attribute-names.js';
+import { copyOrder, listOrderBefore } from './list-edit-order.js';
+import { sourceEntityRef } from './source-entity-index.js';
 import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
-import { attributeKey, generateMutationId, type AttributeMutation, type Mutation } from './types.js';
+import { attributeKey, generateMutationId, type AttributeMutation, type Mutation, type MutationStoreShape } from './types.js';
+
+/** Resolve only a known IFC layout when the model's schema is known. Without a bound store, slots stay independent. */
+export function attributeLayout(store: MutationStoreShape | undefined, id: number, editedType: string | null): readonly string[] | undefined {
+  if (!store) return undefined;
+  const type = editedType ?? (sourceEntityRef(store, id)?.type ?? store.entities?.getTypeName?.(id));
+  const schema = store.schemaVersion;
+  return type ? resolveAttributeNames(type, schema === 'IFC2X3' || schema === 'IFC4' || schema === 'IFC4X3' || schema === 'IFC5' ? schema : undefined) : undefined;
+}
 
 /** Set a named attribute override on an entity. */
 export function writeAttributeOverlay(
-  ctx: Pick<EntityOverlayStateRefs, 'modelId' | 'mutationHistory'>
+  ctx: Pick<EntityOverlayStateRefs, 'modelId' | 'mutationHistory' | 'positionalAttrMutations' | 'markAttributeChanged' | 'indexAttributeOverride' | 'attributeMutations'>
     & { setAttributeMutation(entityId: number, key: string, mutation: AttributeMutation): void },
-  entityId: number, attrName: string, value: string, oldValue: string | undefined, skipHistory: boolean,
+  entityId: number, attrName: string, value: string, oldValue: string | undefined, skipHistory: boolean, slot?: number, undo?: Mutation,
 ): Mutation {
   const storedValue = snapshotAttributeValue(value);
-  const storedOldValue = snapshotAttributeValue(oldValue);
-  ctx.setAttributeMutation(entityId, attributeKey(entityId, attrName), {
-    attribute: attrName, value: storedValue, oldValue: storedOldValue,
+  const key = attributeKey(entityId, attrName);
+  const previous = ctx.attributeMutations.get(key);
+  // Net changes compare with the file, while undo goes back just one edit.
+  const baseValue = previous ? previous.oldValue : oldValue;
+  const displaced = slot === undefined ? undefined : ctx.positionalAttrMutations.get(entityId)?.get(slot);
+  const hadOverride = previous !== undefined || (slot !== undefined && displaced !== undefined);
+  if (slot !== undefined && displaced !== undefined) removePositionalAttributeOverlay(ctx, entityId, slot);
+  ctx.setAttributeMutation(entityId, key, {
+    attribute: attrName, value: storedValue, oldValue: snapshotAttributeValue(baseValue),
+    ...listOrderBefore(previous, displaced, undo),
   });
   const id = generateMutationId();
   const timestamp = Date.now();
@@ -25,8 +43,11 @@ export function writeAttributeOverlay(
   const record = (): Mutation => ({
     id, type: 'UPDATE_ATTRIBUTE', timestamp,
     modelId: ctx.modelId, entityId, attributeName: attrName,
+    ...copyOrder(previous),
     newValue: snapshotAttributeValue(storedValue),
-    oldValue: snapshotAttributeValue(storedOldValue ?? null),
+    oldValue: snapshotAttributeValue(previous?.value ?? oldValue ?? null),
+    ...(!hadOverride ? { oldFromFile: true as const } : {}),
+    ...(slot !== undefined && displaced !== undefined ? { displacedAttribute: { index: slot, value: snapshotAttributeValue(displaced) } } : {}),
   });
   if (!skipHistory) ctx.mutationHistory.push(record());
   return record();

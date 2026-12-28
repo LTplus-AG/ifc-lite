@@ -11,6 +11,7 @@ import { sharesFromVolumes, type MaterialQuantity } from '@ifc-lite/lca';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { effectiveListTypeName } from '@/lib/lists/effective-provider-entities';
+import { editsCanReachMaterials } from '@/lib/material-edits';
 import { sharedEffectivePhysicalEntityIds } from '@/lib/physical-objects';
 import { getAllModelEntries, getLegacySourceMutationView, isLegacySourceRef } from '@/sdk/adapters/model-compat';
 import { toGlobalIdFromModels } from '@/store/globalId';
@@ -58,6 +59,29 @@ function cachesRelationships(store: IfcDataStore): boolean {
     && Boolean(store.relationships?.forward?.edgeRelIds) && typeof store.relationships?.inverse?.getEdges === 'function';
 }
 
+/**
+ * Whatever the shares of a model come from besides its edits: the reader, the federated
+ * offset, the classes a retype writes over the store's own, and the parts of the store that
+ * can be replaced in place (the parser keys its own relationship cache on the same ones).
+ */
+function shareInputs(store: IfcDataStore, read: ReadElementVolumes, offset: number): readonly unknown[] {
+  return [
+    read, offset, store.entities, store.entities.typeRevision, store.source, store.entityIndex, store.deferredEntityIndex,
+    store.relationships, store.selectionRelationshipIndex, store.onDemandQuantityMap, store.onDemandMaterialMap,
+  ];
+}
+
+/** The shares of each model as its file has them, without edits (#15259). Weakly keyed, so they go with the store. */
+const fileShares = new WeakMap<IfcDataStore, { inputs: readonly unknown[]; shares: readonly MaterialQuantity[] }>();
+
+/**
+ * Whether checking and reading the edited elements costs less than reading them all.
+ * After a bulk edit it does not, least of all when the file has to be read as well.
+ */
+function fewEdited(edited: number, all: number, fileKept: boolean): boolean {
+  return edited <= Math.max(10, all / (fileKept ? 4 : 20));
+}
+
 export function collectShares(
   models: readonly LcaModelInput[],
   mutationVersion: number,
@@ -65,16 +89,48 @@ export function collectShares(
 ): MaterialQuantity[] {
   const forward = new Map(models.map((m) => [m.modelId, m]));
   const out: MaterialQuantity[] = [];
-  for (const model of models) {
-    const ids = sharedEffectivePhysicalEntityIds(model.store, model.view, mutationVersion);
-    // The parser caches shared relationships per view and never for a null one, so
-    // an unedited model would decode a shared material or type once per element.
-    // One empty view for the pass keeps the read linear where the parser can
-    // cache; elsewhere null keeps its source-only path.
-    const readView = model.view ?? (cachesRelationships(model.store) ? new MutablePropertyView(null, model.modelId) : null);
-    const volumes = Array.from(ids, (id) => read(model.store, id, readView));
-    const shares = sharesFromVolumes(volumes, (id) => effectiveListTypeName(model.store, model.view ?? undefined, id) || undefined, (id) => toGlobalIdFromModels(forward, model.modelId, id));
-    for (const share of shares) out.push(share);
+  for (const { modelId, store, view } of models) {
+    const settled = cachesRelationships(store);
+    const sharesOf = (ids: Iterable<number>, from: MutablePropertyView | null): MaterialQuantity[] => {
+      // The parser caches shared relationships per view and never for a null one, so
+      // an unedited model would decode a shared material or type once per element.
+      // One empty view for the pass keeps the read linear where the parser can
+      // cache; elsewhere null keeps its source-only path.
+      const readView = from ?? (settled ? new MutablePropertyView(null, modelId) : null);
+      const volumes = Array.from(ids, (id) => read(store, id, readView));
+      return sharesFromVolumes(volumes, (id) => effectiveListTypeName(store, from ?? undefined, id) || undefined, (id) => toGlobalIdFromModels(forward, modelId, id));
+    };
+    const inputs = shareInputs(store, read, toGlobalIdFromModels(forward, modelId, 0));
+    let file = fileShares.get(store);
+    if (file && !(settled && file.inputs.every((input, i) => input === inputs[i]))) {
+      fileShares.delete(store);
+      file = undefined;
+    }
+    const ids = sharedEffectivePhysicalEntityIds(store, view, mutationVersion);
+    const editedIds = view?.getEditedEntityIds() ?? new Set<number>();
+    if (!settled || (view && (!fewEdited(editedIds.size, ids.size, Boolean(file)) || editsCanReachMaterials(store, view)))) {
+      for (const share of sharesOf(ids, view)) out.push(share);
+      continue;
+    }
+    if (!file) {
+      file = { inputs, shares: sharesOf(sharedEffectivePhysicalEntityIds(store, null, mutationVersion), null) };
+      fileShares.set(store, file);
+    }
+    // The edits left reach no other element, but an edited one is read again: the
+    // check compares quantities as shown, where a missing volume and one set to
+    // zero look the same.
+    const edited = new Map<number, MaterialQuantity[]>();
+    for (const share of sharesOf(editedIds, view)) {
+      const own = edited.get(share.elementId);
+      if (own) own.push(share);
+      else edited.set(share.elementId, [share]);
+    }
+    for (const share of file.shares) {
+      const own = edited.get(share.elementId);
+      if (!own) out.push(share);
+      // All of the element's shares take the place of its first one.
+      else for (const current of own.splice(0)) out.push(current);
+    }
   }
   return out;
 }

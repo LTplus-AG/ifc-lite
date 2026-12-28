@@ -56,8 +56,13 @@ describe('authored appearance graph cleanup #4243', () => {
     expect(f.collect().size).toBe(0);
     f.editor.setPositionalAttribute(15, 1, ['#14']);
     expect(f.collect()).toEqual(new Set([f.image, f.texture, f.style]));
-    // The actual STEP writer applies positional overrides after named overrides.
+    expect((await exportedEntity(f, 15)).attributes[1]).toEqual([14]);
+    // Newest edit wins across spellings (#15337): a later named Styles edit supersedes slot 1.
     f.editor.setAttribute(15, 'Styles', `#${f.style}`);
+    expect(f.collect().size).toBe(0);
+    expect((await exportedEntity(f, 15)).attributes[1]).toEqual([f.style]);
+    // And a later positional edit supersedes the named edit again, never collecting imported #14.
+    f.editor.setPositionalAttribute(15, 1, ['#14']);
     expect(f.collect()).toEqual(new Set([f.image, f.texture, f.style]));
     expect((await exportedEntity(f, 15)).attributes[1]).toEqual([14]);
   });

@@ -364,4 +364,46 @@ describe('DeviationComputer shared precision frame (#10094 item 1)', () => {
       assert.deepEqual(after.bounds, before.bounds, 'world-space bounds do not move with a cloud');
     } finally { computer.destroy(); }
   });
+
+  it('uses explicit opts.meshes and preserves the uploaded BVH and anchor across reuseBvh refreshes (#14770)', async () => {
+    const { computer, ctx, uploads, mesh } = fixture(2_600_000);
+    // Simulate a reopened OPFS scene whose flat meshes are not in Scene.forEachMeshData.
+    ctx.scene = { forEachMeshData: () => {} } as unknown as DeviationComputeContext['scene'];
+    try {
+      const first = await computer.compute({ meshes: [mesh as unknown as import('@ifc-lite/geometry').MeshData] }, ctx);
+      assert.equal(first.bvhTriangles, 1);
+      assert.ok(Math.abs(first.bounds!.min[0] - mesh.origin[0]) < 1e-6);
+
+      uploads.length = 0;
+      const refreshed = await computer.compute({ reuseBvh: true }, ctx);
+      assert.equal(refreshed.bvhTriangles, 1, 'reuseBvh keeps the BVH built from explicit meshes');
+      assert.equal(uploads.filter((data) => data.length === 12).length, 0, 'reuseBvh does not rebuild the BVH');
+      assert.deepEqual(refreshed.bounds, first.bounds, 'reuseBvh preserves the map-scale anchor');
+      const uniforms = uploads.filter((data) => data.length === 20);
+      assert.equal(uniforms.length, 2);
+      assert.ok(Math.abs(uniforms[0][12] - 0.01) < 1e-4, 'reused dispatch keeps the anchored relative translation');
+    } finally { computer.destroy(); }
+  });
+
+  it('rebuilds the BVH when a wall is remeshed keeping vertex 0, origin, IDs and lengths but moving its opposite end (#14770)', async () => {
+    const { computer, ctx, uploads, mesh } = fixture(0);
+    ctx.scene = { forEachMeshData: () => {} } as unknown as DeviationComputeContext['scene'];
+    try {
+      const first = await computer.compute({ meshes: [mesh as unknown as import('@ifc-lite/geometry').MeshData] }, ctx);
+      assert.equal(first.bounds!.max[1], 1);
+
+      // Keep vertex 0 (positions[0..2]), origin, expressId, modelIndex and buffer lengths identical;
+      // move vertex 2 (opposite end of the wall) from y=1 to y=9.
+      const remeshed = {
+        ...mesh,
+        positions: new Float32Array(mesh.positions),
+        indices: new Uint32Array(mesh.indices),
+      };
+      remeshed.positions[7] = 9;
+      uploads.length = 0;
+      const second = await computer.compute({ meshes: [remeshed as unknown as import('@ifc-lite/geometry').MeshData] }, ctx);
+      assert.ok(uploads.filter((data) => data.length === 12).length > 0, 'moving a non-zero vertex invalidates the fingerprint and rebuilds the BVH');
+      assert.equal(second.bounds!.max[1], 9, 'rebuilt BVH reports the remeshed wall bounds');
+    } finally { computer.destroy(); }
+  });
 });

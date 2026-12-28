@@ -16,12 +16,13 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { deletedRoomEntity } from '@/lib/collab/deleted-room-entities';
 import { collabNotice } from '@/lib/collab/collab-notices';
 import { pathForEntity } from '@/lib/collab/entity-paths';
-import type { BakedFilePlacement, CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
+import { filePlacementWithCarriedMove, type BakedFilePlacement, type CollabAttempt, type CollabAttemptApis } from '@/lib/collab/session-attempt';
 import { hasOwnFile } from '@/lib/collab/placement-into-file';
 import type { Vec3 } from '@/lib/collab/placement-point';
 import { withoutPlacement } from '@/lib/collab/unplaced-shape';
 import { displayedMove } from '@/lib/model-placement/displayed-move';
 import { standsAt } from '@/lib/model-placement/move-element';
+import { placementGraph } from '@/lib/model-placement/placement-dependents';
 import type { ViewerState } from '../index.js';
 import { toGlobalIdFromModels } from '../globalId.js';
 import type { FederatedModel } from '../types.js';
@@ -194,7 +195,7 @@ export function runMirrorEntityGeometry(params: {
   geom: CollabAttemptApis['geom'];
   getRuntime: () => CollabSessionRuntime | null;
   setGeometryNotice: (message: string) => void;
-  state: Pick<ViewerState, 'models' | 'modelPlacement' | 'setPendingMeshTranslations' | 'pendingElementMoves' | 'pendingMeshRotations'>;
+  state: Pick<ViewerState, 'models' | 'modelPlacement' | 'setPendingMeshTranslations' | 'pendingElementMoves' | 'pendingMeshRotations' | 'mutationViews'>;
   modelId: string;
   entityId: number;
   meshes: readonly MeshData[];
@@ -218,8 +219,8 @@ export function runMirrorEntityGeometry(params: {
   } else {
     // It has the moves that were in the file when it was meshed. Everyone applies all of them on top of the shape in the room (#14949).
     const placed = attempt.placementsFor(store);
-    const live = placed.file.get(entityId) ?? { move: [0, 0, 0], yaw: 0 };
-    const { move, yaw } = bakedPlacement ? bakedPlacement(attempt.roomId, entityId) : live;
+    const live = filePlacementWithCarriedMove(placed.file, entityId, placementGraph(store, state.mutationViews.get(modelId) ?? null).carriers);
+    const { move, yaw, ownMove } = bakedPlacement ? bakedPlacement(attempt.roomId, entityId) : live;
     const at = standsAt(state, modelId, globalId);
     const from: Vec3 | null = at && [at[0] - move[0], at[1] - move[1], at[2] - move[2]];
     const shown = displayedMove(state, modelId, move, from);
@@ -228,28 +229,27 @@ export function runMirrorEntityGeometry(params: {
     const meshPoint: Vec3 | null = point && [point[0] - drift[0], point[1] - drift[1], point[2] - drift[2]];
     shape = withoutPlacement(meshes, shown, yaw, meshPoint);
     start = meshPoint && [meshPoint[0] - shown[0], meshPoint[1] - shown[1], meshPoint[2] - shown[2]];
-    const queuedMove = state.pendingElementMoves?.get(globalId)?.inModel ?? [0, 0, 0];
-    const queuedYaw = state.pendingMeshRotations?.get(globalId)?.angle ?? 0;
-    placed.loc.set(entityId, [move[0] + queuedMove[0], move[1] + queuedMove[1], move[2] + queuedMove[2]]);
-    placed.yaw.set(entityId, yaw + queuedYaw);
+    placed.loc.set(entityId, ownMove);
+    placed.yaw.set(entityId, yaw);
     attempt.apis?.placement.setPlacementBaseline(session.doc, path, { location: [0, 0, 0] }); // where it has none yet
   }
+  const superseded = attempt.sendShape(path);
   void (async () => {
     try {
       const blobStore = await attempt.blobStore();
       const rt = getRuntime();
       if (!attempt.live || !rt) return;
       const report = await rt.seedGeometryToRoom(geom, session, blobStore, shape, () => path, {
-        replace: true,
+        replace: true, superseded,
         onReplace: () => { if (start) attempt.apis?.placement.setPlacementPoint(session.doc, path, start); },
       });
-      if (!attempt.live) return;
+      if (!attempt.live || superseded()) return;
       if (report.seeded === 0) {
         console.error('[collab] mirror resize geometry failed:', report);
         setGeometryNotice(collabNotice.updatedGeometryNotShared());
       }
     } catch (err) {
-      if (!attempt.live) return;
+      if (!attempt.live || superseded()) return;
       console.error('[collab] mirror resize geometry failed:', err);
       setGeometryNotice(collabNotice.updatedGeometryNotShared());
     }

@@ -32,8 +32,13 @@ export class Faults {
       const over = this.row >= ROW && now - this.since >= LONG;
       // Not every one of them: two seconds are more than a hundred frames.
       if (this.row === 1 || over) console.error('[world] a frame broke', error);
-      if (over) this.onEnd(`The picture cannot be drawn: ${error instanceof Error ? error.message : String(error)}`);
+      if (over) this.end(error);
       return !over;
     }
+  }
+
+  /** There will be no picture any more. */
+  end(error: unknown): void {
+    this.onEnd(`The picture cannot be drawn: ${error instanceof Error ? error.message : String(error)}`);
   }
 }

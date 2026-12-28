@@ -25,6 +25,7 @@ import { useViewerStore } from '@/store';
 import { discardInstancedShards } from '@/store/instancedShardQueue';
 import { getDefaultEdgeLockState } from '@/store/slices/measurementSlice';
 import { addStoredModel, disk, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser, wall } from '@/test/reopened-model-fixture';
+import { rebuildScene, turnModel } from '@/test/reopened-model-control';
 import { projectToCssScreen } from '@/utils/projectScreen';
 import { syncMeasureScreenCoords } from './measureHandlers.js';
 import { handlePointClick, hoverMeasurePointAt } from './measurePointMode.js';
@@ -217,26 +218,20 @@ describe('Measuring and snapping on reopened models (#14770)', () => {
     assert.equal(useViewerStore.getState().measurePointLast, null, 'never places a partial instanced hit on an unreadable model');
   });
 
-  it('refuses a turned reopened model instead of measuring unrotated stored shapes', async () => {
+  it('#14787 measures a turned reopened model where it is now', async () => {
     await firstOpening(OCCURRENCES);
-    const scene = await reopen();
-    scene.setModelRotation(0, Math.PI / 2, [0, 0, 0]);
-    useViewerStore.setState({
-      activeTool: 'measure',
-      measureMode: 'point',
-      measurePointLast: null,
-      modelPlacement: importPlacements(
-        emptyPlacementState(),
-        new Map([[MODEL, { translation: [0, 0, 0], rotation: { angle: Math.PI / 2, pivot: [0, 0, 0] }, locked: false }]]),
-      ),
-    });
-    const rig = wireRaycastRenderer([20.5, 0.5, 5], [20.5, 0.5, 0.5]);
-    const outcome = await feedReadbackAt(rig.renderer, 400, 300, {});
-    assert.equal(outcome, 'unavailable');
-    const harness = makeMeasureContext(rig.renderer, rig.camera, rig.canvas);
-    handlePointClick(harness.ctx, 400, 300);
-    await settleReadback();
-    assert.equal(useViewerStore.getState().measurePointLast, null);
+    await reopen();
+    await turnModel(MODEL, Math.PI);
+    rebuildScene(); // as the viewport does after a turn
+    useViewerStore.setState({ activeTool: 'measure', measureMode: 'point' });
+    // Wall 5 stood at x=[20..21], z=[0..1]: half a turn about the origin puts it at x=[-21..-20], z=[-1..0].
+    for (const [x, hit] of [[-20.5, true], [20.5, false]] as const) {
+      useViewerStore.setState({ measurePointLast: null });
+      const rig = wireRaycastRenderer([x, 0.5, 5], [x, 0.5, -0.5]);
+      handlePointClick(makeMeasureContext(rig.renderer, rig.camera, rig.canvas).ctx, 400, 300);
+      await settleReadback();
+      assert.equal(useViewerStore.getState().measurePointLast !== null, hit, `at x=${x}`);
+    }
   });
 
   it('ignores a hidden reopened model with an unreadable copy', async () => {

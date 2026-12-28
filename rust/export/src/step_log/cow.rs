@@ -133,6 +133,7 @@ impl SharedSetDetachments {
         pass: &mut Pass<'_, '_>,
         related_by_rel: &HashMap<u32, Vec<u32>>,
         rels_by_entity: &HashMap<u32, Vec<(u32, u32)>>,
+        aggregate_definitions: &HashMap<u32, Vec<u32>>,
     ) -> Result<(), super::values::Unwritable> {
         // Every touched set is a candidate; it is withheld only once no
         // surviving relation or type object names it (#9296, #12647).
@@ -167,6 +168,17 @@ impl SharedSetDetachments {
                 if !pass.skip.contains(&rel) {
                     still_named.insert(set);
                 }
+            }
+        }
+        for (&rel, sets) in aggregate_definitions {
+            if pass.skip.contains(&rel) {
+                continue;
+            }
+            let detached = pass.detached.get(&rel);
+            if related_by_rel[&rel].iter().any(|owner| {
+                !pass.is_omitted(*owner) && !detached.is_some_and(|ids| ids.contains(owner))
+            }) {
+                still_named.extend(sets.iter().copied().filter(|set| candidates.contains(set)));
             }
         }
         candidates.retain(|set| !still_named.contains(set));

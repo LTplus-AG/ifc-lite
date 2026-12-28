@@ -178,6 +178,40 @@ const KINDS: Record<string, [Edit, Edit]> = {
     v => { v.deleteEntity(v.getNewEntities()[0].expressId); }],
 };
 
+describe('attribute changes without a base reader (#15337, #15259)', () => {
+  it('drops a recorded A → B → A from net changes but keeps B for undo', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setAttribute(WALL, 'Name', 'B', 'A');
+    const restored = view.setAttribute(WALL, 'Name', 'A', 'B');
+    expect(restored.oldValue).toBe('B');
+    expect(view.getEffectiveChanges()).toEqual([]);
+  });
+
+  it('drops a relationship edit restored to its empty name without recording history', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setAttribute(88, 'Name', 'Pending', '');
+    view.setAttribute(88, 'Name', '', '', true);
+    expect(view.getEffectiveChanges(88)).toEqual([]);
+    expect(view.getEffectiveChanges()).toEqual([]);
+  });
+
+  it('undoes and redoes one edit at a time while comparing with the original name', () => {
+    const host = new Host(new MutablePropertyView(null, 'm'), true);
+    const changes = () => host.view.getEffectiveChanges(WALL).map(row => [row.previousValue, row.newValue]);
+    host.edit(view => view.setAttribute(WALL, 'Name', 'B', 'A'));
+    host.edit(view => view.setAttribute(WALL, 'Name', 'C'));
+    expect(changes()).toEqual([['A', 'C']]);
+    host.undo();
+    expect(changes()).toEqual([['A', 'B']]);
+    host.undo();
+    expect(changes()).toEqual([]);
+    host.redo();
+    expect(changes()).toEqual([['A', 'B']]);
+    host.redo();
+    expect(changes()).toEqual([['A', 'C']]);
+  });
+});
+
 describe('exported journal after undo and redo (#14640)', () => {
   it.each(Object.entries(KINDS))('gives the state of the session: %s', (_kind, edits) => {
     const host = new Host(), start = shown(host.view);

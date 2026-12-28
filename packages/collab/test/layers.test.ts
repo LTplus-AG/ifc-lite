@@ -33,7 +33,7 @@ describe('extractUserLayer', () => {
 
   it('excludes a second peer\'s edits — the single-client fixture above cannot observe this', () => {
     // With only one clientID ever touching `doc`, the test above passes
-    // whether or not `filterUpdateByClient` actually filters anything —
+    // whether or not extraction actually filters anything —
     // "everything belongs to the only client" is true either way. This
     // fixture needs two distinct clientIDs to discriminate "filtered
     // correctly" from "filtering is a no-op".
@@ -52,6 +52,29 @@ describe('extractUserLayer', () => {
     const wallNode = layer.data.find((n) => n.path === 'wall');
     expect(wallNode?.attributes?.Name).toBe('from-peer-A');
     expect(wallNode?.attributes?.Description).toBeUndefined();
+  });
+
+  it('keeps peer writes under another client’s maps without copying the owner’s values', () => {
+    const owner = createCollabDoc();
+    createEntity(owner, 'wall', { attributes: { Name: 'Owner', Description: 'Before' } });
+    createEntity(owner, 'untouched');
+    const peer = createCollabDoc();
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(owner));
+    const baseline = captureBaseline(peer);
+    setAttribute(peer, 'wall', 'Description', 'After');
+    setAttribute(peer, 'wall', 'ObjectType', 'Partition');
+    createEntity(peer, 'door');
+    Y.applyUpdate(owner, Y.encodeStateAsUpdate(peer, baseline));
+
+    for (const doc of [peer, owner]) {
+      const before = Y.encodeStateAsUpdate(doc);
+      const layer = extractUserLayer(doc, baseline, { clientId: peer.clientID });
+      expect(layer.data.map(node => node.path).sort()).toEqual(['door', 'wall']);
+      expect(layer.data.find(node => node.path === 'wall')?.attributes).toEqual({
+        Description: 'After', ObjectType: 'Partition',
+      });
+      expect(Y.encodeStateAsUpdate(doc)).toEqual(before);
+    }
   });
 
   it('puts an element someone added under the storey of someone else (#14791)', () => {

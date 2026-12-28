@@ -17,10 +17,11 @@ import type { EntityRef } from '@/store/types';
 import { effectiveElementData } from '@/components/viewer/properties/effectiveElementData';
 import type { QuantitySet } from '@/components/viewer/properties/encodingUtils';
 import { withInheritedTypeQuantities } from '@/lib/zones/inherited-quantities';
-import { allBasisBreakdowns, declaredVolumeBases, ZONE_QUANTITY_SET_NAME_PREFIX, validEntry, volumeBasisRatioNote } from '@/lib/zones';
+import { allBasisBreakdowns, declaredVolumeBases, ZONE_QUANTITY_SET_NAME_PREFIX, volumeBasisRatioNote } from '@/lib/zones';
+import { validFreshEntry } from '@/lib/zones/scene-drain-state';
 
 /** Shared public unit convention; unresolved declared units and unavailable context are distinct. */
-export const ZONE_VOLUME_UNIT_LIMITATIONS = 'When the project context is available but declares no VOLUMEUNIT, implicit declared bases retain the existing Properties card scale-1 SI default; an m3 label does not prove a declared file unit or a measured conversion. When its VOLUMEUNIT cannot be resolved, or the current project unit context is unavailable, implicit declared bases are withheld. A basis with an independently resolved explicit native Unit retains its measured SI conversion; an unresolved explicit Unit is reported as unavailable rather than given a scale-1 default.';
+export const ZONE_VOLUME_UNIT_LIMITATIONS = 'When the project context is available and declares no VOLUMEUNIT, implicit declared bases follow the cube of the project LENGTHUNIT (or m3 when no length unit is declared). When its VOLUMEUNIT (or derived LENGTHUNIT) cannot be resolved, or the current project unit context is unavailable, implicit declared bases are withheld. A basis with an independently resolved explicit native Unit retains its measured SI conversion; an unresolved explicit Unit is reported as unavailable rather than given a scale-1 default.';
 
 /** Declared shares belong to these exact native sources and overlay revisions,
  * including edits that do not publish a viewer mutationVersion. This walks
@@ -76,8 +77,9 @@ export function zoneQuantitySources(s: ViewerState) {
         (store, id) => extractTypeQuantitiesOnDemand(store as IfcDataStore, id)?.quantities as QuantitySet[] | undefined);
     const nativeQuantities = quantities.filter(set => !set.name.startsWith(ZONE_QUANTITY_SET_NAME_PREFIX));
     const projectUnits = source.units.status === 'available' ? source.units.value : null;
-    const volumeUnitUnknown = projectUnits !== null && Number.isNaN(projectUnitSiScale(projectUnits, 'VOLUMEUNIT'));
-    const scale = projectUnits && !volumeUnitUnknown ? projectUnits.resolvedForUnitType('VOLUMEUNIT')?.siScale ?? 1 : null;
+    const volumeScale = projectUnits ? projectUnitSiScale(projectUnits, 'VOLUMEUNIT') : Number.NaN;
+    const volumeUnitUnknown = projectUnits !== null && Number.isNaN(volumeScale);
+    const scale = projectUnits && !volumeUnitUnknown ? volumeScale : null;
     const unresolvedBases = new Set<'net' | 'gross' | 'unqualified'>();
     declaredVolumeBases(nativeQuantities, scale, unresolvedBases);
     return { quantities: nativeQuantities, scale,
@@ -101,7 +103,7 @@ export function selectedZoneVolumeBreakdowns(
   const relevant = s.zoneSets.filter(set => (s.zoneAssignments.get(globalId)?.[set.id]?.touchedZoneIds.length ?? 0) > 0);
   const volumeBases: Array<ReturnType<typeof allBasisBreakdowns>[number] & { zoneSetId: string; shareCount: number; unit: string; ratioNote: string | null }> = [];
   const zoneSets = relevant.slice(0, setLimit).map(set => {
-    const cache = validEntry(s.zoneApportionment, set);
+    const cache = validFreshEntry(s.zoneApportionment, set, s);
     const assignment = s.zoneAssignments.get(globalId)![set.id];
     const split = assignment.straddles ? cache?.byElement.get(globalId) : undefined;
     let wholeRefusal: ReturnType<typeof zoneFactsFor>['refusal'] = null;

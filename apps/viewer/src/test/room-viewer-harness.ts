@@ -59,20 +59,29 @@ function person(doc: RoomDoc, blobs: collab.MemoryBlobStore) {
 }
 
 /** The viewer store in a room where `file` was shared: as someone who joined, or with the file itself open, as the owner. */
-export async function joinRoom(file: string, { owner = false, shared = file, beforeJoin }: {
+export async function joinRoom(file: string, { owner = false, shared = file, beforeJoin, seededRoom }: {
   owner?: boolean;
+  /** Open a seeded room in another viewer with independent local edits. */
+  seededRoom?: { update: Uint8Array; blobs: collab.MemoryBlobStore };
   /** What the room got of the file, when the owner had edited it before. */
   shared?: string;
   /** Extra room state present before this viewer joins. */
   beforeJoin?: (doc: RoomDoc) => void;
 } = {}) {
-  const own = await parseStep(file), seeded = shared === file ? own : await parseStep(shared), owners: RoomDoc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
-  for (const store of new Set([own, seeded])) registerStoreSlot(store, SLOT);
-  await ownerShare(owners, blobs, [{
-    modelId: 'owner', name: 'walls.ifc', store: seeded, isIfcx: false, meshes: [], idOffset: 0,
-    schemaVersion: 'IFC4', fileName: 'walls.ifc',
-    ...(owner ? { portableStepSource: new TextEncoder().encode(shared) } : {}),
-  }], new Map([['owner', SLOT]]));
+  const own = await parseStep(file), owners: RoomDoc = collab.createCollabDoc();
+  const blobs = seededRoom?.blobs ?? new collab.MemoryBlobStore();
+  registerStoreSlot(own, SLOT);
+  if (seededRoom) {
+    roomYjs.applyUpdate(owners, seededRoom.update);
+  } else {
+    const seeded = shared === file ? own : await parseStep(shared);
+    if (seeded !== own) registerStoreSlot(seeded, SLOT);
+    await ownerShare(owners, blobs, [{
+      modelId: 'owner', name: 'walls.ifc', store: seeded, isIfcx: false, meshes: [], idOffset: 0,
+      schemaVersion: 'IFC4', fileName: 'walls.ifc',
+      ...(owner ? { portableStepSource: new TextEncoder().encode(shared) } : {}),
+    }], new Map([['owner', SLOT]]));
+  }
   beforeJoin?.(owners);
   let session!: CollabSession;
   hook.__collabSessionCreated = (created) => {

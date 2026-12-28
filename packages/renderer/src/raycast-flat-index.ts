@@ -7,6 +7,7 @@ import { BVH } from './bvh.js';
 import { visitMeshArrays, type CpuGeometryVisitor } from './cpu-geometry-visit.js';
 import type { Ray } from './raycaster.js';
 import type { SceneContents } from './scene-contents.js';
+import type { BoundingBox } from './scene-raycaster.js';
 
 /** Raycast-only capabilities; optional for existing custom SceneContents adapters. */
 export type RaycastScene = SceneContents & {
@@ -14,6 +15,7 @@ export type RaycastScene = SceneContents & {
   getTexturedMeshes?(): readonly Pick<MeshData, 'expressId' | 'modelIndex'>[];
   getPickGeometryRevision?(): number;
   getVisibleInstancedMeshDataPieces?(expressId: number): MeshData[] | undefined;
+  getUnfoldedFlatBounds?(expressId: number): BoundingBox | null;
   /** CPU geometry discarded by host eviction or explicit release. */
   onHostEviction?(listener: () => void): (() => void) | void;
 };

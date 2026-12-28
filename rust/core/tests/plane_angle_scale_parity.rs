@@ -16,15 +16,15 @@ use ifc_lite_core::{
 /// The `IFCPROJECT` of every case.
 const PROJECT: u32 = 1;
 
-/// Each case as its name, its file text and the size of its unit in radians.
-fn cases() -> Vec<(String, String, f64)> {
+/// Name, file, scale in radians and whether all SI prefixes are known.
+fn cases() -> Vec<(String, String, f64, bool)> {
     let cases = cases_in("cases");
     assert_eq!(cases.len(), 14, "the whole fixture");
     cases
 }
 
 /// The cases of the list `key`, see the fixture for what each one holds.
-fn cases_in(key: &str) -> Vec<(String, String, f64)> {
+fn cases_in(key: &str) -> Vec<(String, String, f64, bool)> {
     let doc: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/plane_angle_scale_vectors.json"))
             .expect("fixture is valid JSON");
@@ -46,7 +46,8 @@ fn cases_in(key: &str) -> Vec<(String, String, f64)> {
             let file = source
                 .replace("(#3)", assigned)
                 .replace("{units}", &lines(&case["units"]));
-            (name, file, case["radians"].as_f64().expect("a number"))
+            let known = case.get("unknownPrefix").is_none();
+            (name, file, case["radians"].as_f64().expect("a number"), known)
         })
         .collect()
 }
@@ -55,7 +56,7 @@ fn cases_in(key: &str) -> Vec<(String, String, f64)> {
 fn assert_all(read: impl Fn(&str) -> f64) {
     let wrong: Vec<String> = cases()
         .iter()
-        .filter_map(|(name, file, radians)| {
+        .filter_map(|(name, file, radians, _)| {
             let got = read(file);
             let agrees = (got / radians - 1.0).abs() < 1e-12;
             (!agrees).then(|| format!("{name}: got {got}, want {radians}"))
@@ -77,7 +78,7 @@ fn the_geometry_reader_takes_the_whole_unit_chain() {
 fn the_geometry_readers_agree_on_chains_without_a_displayed_unit() {
     let cases = cases_in("geometryCases");
     assert!(!cases.is_empty(), "the list has cases");
-    for (name, file, radians) in cases {
+    for (name, file, radians, _) in cases {
         let read = extract_plane_angle_to_radians(&mut EntityDecoder::new(&file), PROJECT);
         let import = UnitScales::resolve(
             file.as_bytes(),
@@ -129,12 +130,13 @@ fn the_early_reader_never_contradicts_the_whole_chain() {
 
 #[test]
 fn the_displayed_unit_has_the_scale_the_geometry_uses() {
-    assert_all(|file| {
-        ProjectUnits::resolve(&mut EntityDecoder::new(file), PROJECT)
-            .unit_for_measure("IFCPLANEANGLEMEASURE")
-            .expect("a declared unit")
-            .si_scale
-    });
+    for (name, file, radians, known) in cases() {
+        let unit = ProjectUnits::resolve(&mut EntityDecoder::new(&file), PROJECT)
+            .unit_for_measure("IFCPLANEANGLEMEASURE");
+        // Geometry assumes a scale for an unknown prefix. Display leaves the unit blank (#15057).
+        assert_eq!(unit.is_some(), known, "{name}");
+        assert!(unit.is_none_or(|unit| (unit.si_scale / radians - 1.0).abs() < 1e-12), "{name}");
+    }
 }
 
 /// A minute of 1/60 `DEGREE` whose degree has an unusable factor has no known

@@ -106,7 +106,8 @@ export function readStrings(reader: BufferReader): StringTable {
   // `fromArray`) would collapse the duplicate and shift EVERY later index on
   // reload — silently corrupting all StringTable-indexed lookups. `fromArray`
   // keeps every slot (positions intact); the on-disk shape is unchanged.
-  const decoder = new TextDecoder();
+  // Slots have no encoding signature. A leading U+FEFF belongs to the value.
+  const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
   const all: string[] = new Array(count);
   for (let i = 0; i < count; i++) {
     all[i] = decoder.decode(data.subarray(offsets[i], offsets[i + 1]));

@@ -16,6 +16,7 @@ import { createSchemaEntityNameSnapshot, EntityExtractor, getSchemaRegistryForVe
 import { iterateEffectiveEntities, type EffectiveEntityOverlay } from '@ifc-lite/data';
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import type { SpatialAnchor, SpatialAnchorSchema } from './anchor.js';
+import { copyPositionalValue } from './style-entity-reader.js';
 import { projectMeasureScales, readableMeasureScale, writableLengthUnitScale } from './project-measure-scales.js';
 
 export function resolveSpatialAnchor(
@@ -161,18 +162,26 @@ export class AnchorEntityReader {
     return this.schemaNames ??= createSchemaEntityNameSnapshot(getSchemaRegistryForVersion(schema === 'IFC2X3' ? schema : schema === 'IFC4X3' || schema === 'IFC5' ? 'IFC4X3' : 'IFC4'));
   }
 
-  entity(id: number): EffectiveEntityRecord | null {
+  /** For records that will be written again, preserve the distinction between
+   * an omitted attribute and literal text before markers are unwrapped. */
+  entity(id: number, mode?: 'copy'): EffectiveEntityRecord | null {
     if (this.view?.isDeleted(id)) return null;
     const created = this.view?.readNewEntity?.(id) ?? this.view?.getNewEntity(id);
     // @raw-entity-enumeration-ok point lookup after effective enumeration; source bytes are needed only for this candidate's attributes
     const ref = created ? undefined : this.store?.entityIndex.byId.get(id);
     const source = ref && this.extractor ? this.extractor.extractEntity(ref) : null;
-    const entity = created ?? source;
+    const entity = created && mode === 'copy'
+      ? { type: created.type, attributes: created.attributes.map(copyPositionalValue) }
+      : created ?? source;
     if (!entity) return null;
+    const positional = this.view?.getPositionalMutationsForEntity(id) ?? [];
     return resolveEffectiveEntityRecord(entity, {
       retype: this.view?.getEntityTypeMutation(id)?.newType,
-      named: this.view?.getAttributeMutationsForEntity(id).map(({ name, value }) => [name, value] as const) ?? [],
-      positional: this.view?.getPositionalMutationsForEntity(id) ?? [],
+      named: this.view?.getAttributeMutationsForEntity(id)
+        .map(({ name, value }) => [name, mode === 'copy' && value === '$' ? null : value] as const) ?? [],
+      positional: mode === 'copy'
+        ? [...positional].map(([index, value]) => [index, copyPositionalValue(value)] as const)
+        : positional,
     }, this.store?.schemaVersion, this.names());
   }
 }

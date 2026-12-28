@@ -34,6 +34,8 @@ interface SerializedColumns {
 export interface SerializedAnalysisEvidence {
   flat: SerializedColumns;
   instanced: SerializedColumns;
+  /** Secondary owners carried in colour-merged flat meshes' `entityIds` (absent on older caches). */
+  sharedFlatOwners?: PayloadRef;
 }
 
 const PLACEMENT_STRIDE = 7;
@@ -75,6 +77,14 @@ export function packAnalysisEvidence(
     }
     if (mesh.geometryVolume !== undefined) row.geometryVolume = mesh.geometryVolume;
   }
+  const sharedOwners = new Set<number>();
+  for (const mesh of meshes) {
+    if (!mesh.entityIds) continue;
+    for (let i = 0; i < mesh.entityIds.length; i++) {
+      const owner = mesh.entityIds[i];
+      if (!flat.has(owner)) sharedOwners.add(owner);
+    }
+  }
   const ids = new Set([
     ...(instanced.instancedGeometryHashes?.keys() ?? []),
     ...(instanced.instancedGeometryAabbs?.keys() ?? []),
@@ -86,7 +96,11 @@ export function packAnalysisEvidence(
     geometryAabb: instanced.instancedGeometryAabbs?.get(expressId),
     geometryVolume: instanced.instancedGeometryVolumes?.get(expressId),
   }));
-  return { flat: packColumns(flat.values(), flat.size, packer), instanced: packColumns(occurrences, occurrences.length, packer) };
+  return {
+    flat: packColumns(flat.values(), flat.size, packer),
+    instanced: packColumns(occurrences, occurrences.length, packer),
+    sharedFlatOwners: packer.place(Uint32Array.from(sharedOwners)),
+  };
 }
 
 function packColumns(rows: Iterable<FlatEvidence>, count: number, packer: PayloadPacker): SerializedColumns {
@@ -121,6 +135,8 @@ function packColumns(rows: Iterable<FlatEvidence>, count: number, packer: Payloa
 
 export interface AnalysisEvidence {
   flat: Iterable<FlatEvidence>;
+  /** Secondary owners carried in colour-merged flat meshes' `entityIds` (undefined on older caches). */
+  sharedFlatOwners?: Uint32Array;
   /** The occurrences' rows, and one map per column built straight from the stored column. */
   instanced: Iterable<Evidence> & { maps: EvidenceMaps };
 }
@@ -164,7 +180,16 @@ export function unpackAnalysisEvidence(buffer: ArrayBuffer, start: number, lengt
       previous = row;
     }
   }
-  return { flat: evidenceRows(flat, placement), instanced: Object.assign(evidenceRows(instanced), { maps: evidenceMaps(instanced) }) };
+  let sharedFlatOwners: Uint32Array | undefined;
+  if (packed.sharedFlatOwners !== undefined) {
+    if (!validPayloadRef(packed.sharedFlatOwners, length, 4)) return null;
+    sharedFlatOwners = new Uint32Array(buffer, start + packed.sharedFlatOwners[0], packed.sharedFlatOwners[1] / 4);
+  }
+  return {
+    flat: evidenceRows(flat, placement),
+    ...(sharedFlatOwners !== undefined ? { sharedFlatOwners } : {}),
+    instanced: Object.assign(evidenceRows(instanced), { maps: evidenceMaps(instanced) }),
+  };
 }
 
 function evidenceRows(columns: Columns, placement?: Float64Array): Iterable<FlatEvidence> {

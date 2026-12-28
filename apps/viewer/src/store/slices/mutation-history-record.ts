@@ -17,6 +17,7 @@
 
 import { generateChangeSetId, type ChangeSet, type Mutation, type MutationType } from '@ifc-lite/mutations';
 import type { ViewerState } from '../index.js';
+import { appendHistory } from './mutation-history-append.js';
 
 export const UNSAVED_CHANGE_SET_NAME = 'Unsaved changes';
 
@@ -45,12 +46,34 @@ export function newChangeSet(name: string): ChangeSet {
 /** Push `mutations` as the newest edit of `modelId`, and file them in the active change set. */
 export function recordHistory(s: HistoryState, modelId: string, mutations: readonly Mutation[]): HistoryPatch {
   return {
-    undoStacks: new Map(s.undoStacks).set(modelId, [...(s.undoStacks.get(modelId) ?? []), ...mutations]),
+    undoStacks: new Map(s.undoStacks).set(modelId, appendHistory(s.undoStacks.get(modelId) ?? [], mutations)),
     redoStacks: new Map(s.redoStacks).set(modelId, []),
     dirtyModels: new Set(s.dirtyModels).add(modelId),
     mutationVersion: s.mutationVersion + 1,
     ...fileInChangeSet(s, mutations),
   };
+}
+
+export interface HistoryEdit { modelId: string; mutation: Mutation }
+
+/** {@link recordHistory} for the edits of one action, in the order they were made and possibly to several models. */
+export function recordHistories(s: HistoryState, edits: readonly HistoryEdit[]): HistoryPatch {
+  const byModel = new Map<string, Mutation[]>();
+  for (const { modelId, mutation } of edits) {
+    const mutations = byModel.get(modelId);
+    if (mutations) mutations.push(mutation);
+    else byModel.set(modelId, [mutation]);
+  }
+  const undoStacks = new Map(s.undoStacks);
+  const redoStacks = new Map(s.redoStacks);
+  const dirtyModels = new Set(s.dirtyModels);
+  for (const [modelId, mutations] of byModel) {
+    undoStacks.set(modelId, appendHistory(undoStacks.get(modelId) ?? [], mutations));
+    redoStacks.set(modelId, []);
+    dirtyModels.add(modelId);
+  }
+  return { undoStacks, redoStacks, dirtyModels, mutationVersion: s.mutationVersion + 1,
+    ...fileInChangeSet(s, edits.map((edit) => edit.mutation)) };
 }
 
 /** File `mutations` in `targetId` if that set exists, else in the active set (started if there is none). */
@@ -66,7 +89,7 @@ function fileInChangeSet(s: ChangeSetState, mutations: readonly Mutation[], targ
       activeChangeSetId = target.id;
     }
   }
-  changeSets.set(target.id, { ...target, mutations: [...target.mutations, ...mutations] });
+  changeSets.set(target.id, { ...target, mutations: appendHistory(target.mutations, mutations) });
   for (const mutation of mutations) filedIn.set(mutation, target.id);
   return { changeSets, activeChangeSetId };
 }

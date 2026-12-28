@@ -115,6 +115,8 @@ export function effectiveCreatedRecord(
       args, type, named, positional, schema,
       reportRejected,
       rounded,
+      undefined,
+      { view, id: expressId },
     );
   }
   refuseUnwritable(rounded);

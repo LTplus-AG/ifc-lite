@@ -1,0 +1,32 @@
+{
+  "schema": "IFC4X3",
+  "classes": ["IFCSOLIDSTRATUM", "IFCVOIDSTRATUM", "IFCWATERSTRATUM"],
+  "source": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION((''),'2;1');",
+    "FILE_NAME('stratum.ifc','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4X3_ADD2'));",
+    "ENDSEC;",
+    "DATA;",
+    "#50=CLASS('0Stratum00000000000050',$,'Stratum','As drawn',$,$,$,$);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+  ],
+  "cases": [
+    {
+      "description": "Named latest",
+      "edits": [
+        { "type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 50, "attributeName": "@3", "newValue": "Raw older", "id": "edit-1", "timestamp": 1, "modelId": "stratum" },
+        { "type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "Description", "newValue": "Named latest", "id": "edit-2", "timestamp": 2, "modelId": "stratum" }
+      ]
+    },
+    {
+      "description": "Raw latest",
+      "edits": [
+        { "type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "Description", "newValue": "Named older", "id": "edit-3", "timestamp": 3, "modelId": "stratum" },
+        { "type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 50, "attributeName": "@3", "newValue": "Raw latest", "id": "edit-4", "timestamp": 4, "modelId": "stratum" }
+      ]
+    }
+  ]
+}

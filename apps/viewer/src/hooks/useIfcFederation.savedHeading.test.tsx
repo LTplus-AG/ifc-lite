@@ -9,12 +9,13 @@
  */
 
 import '@/test/setup-dom.js';
+import '@/test/placement-locks.js';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, it } from 'node:test';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { useModelPlacementPersistence } from '@/components/viewer/useModelPlacementPersistence';
-import { useModelRotationSync } from '@/components/viewer/useModelRotationSync';
+import { subscribeModelRotationSync } from '@/components/viewer/useModelRotationSync';
 import { PlacementFiles } from '@/components/viewer/reposition/PlacementFiles';
 import { makePlacementManifest, parsePlacementManifest, type PlacementManifest, type PlacementManifestEntry } from '@/lib/model-placement/manifest';
 import { placementFrameKey } from '@/lib/model-placement/persistence';
@@ -86,8 +87,8 @@ const loadFile: Parameters<typeof useIfcFederation>[0] = async (_file, target, o
   options?.onModelRegistered?.();
   await beforeConverged?.();
 };
-/** The hooks in the order the app has them (`useModelAssetsSync`): saving hears of a change before turning does. */
-function Probe() { useModelPlacementPersistence(); useModelRotationSync(); federation = useIfcFederation(loadFile); return null; }
+/** As the app has it (`useModelAssetsSync`). */
+function Probe() { useModelPlacementPersistence(subscribeModelRotationSync); federation = useIfcFederation(loadFile); return null; }
 
 const react = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }, kept = react.IS_REACT_ACT_ENVIRONMENT;
 beforeEach(() => { localStorage.clear(); beforeConverged = undefined; mapped = undefined; meshless = false; shift = 0; });
@@ -899,7 +900,8 @@ it('#14889 nothing is written over records that cannot be read, and the user is 
   state().setModelPositionLocked('far', true);
   await wait();
   assert.equal(localStorage.getItem(key()), damaged);
-  assert.ok(getToasts().some(({ message }) => message === translate('notices.placement.notSaved')));
+  assert.ok(getToasts().some(({ message, action }) => action && message ===
+    translate('notices.placement.affected', { count: 1 }) + ' ' + translate('notices.placement.partial')));
 });
 
 for (const [name, id, end, hashLater] of [
@@ -947,9 +949,8 @@ for (const [name, id, complete] of [['while it loads', 'blind', false], ['when i
   });
 }
 
-it('#14889 a heading of a model that is not drawn yet goes into a file with the frame its point is measured from', async () => {
-  await saveHeading();
-  await openWhileLoading('not drawn yet');
+/** The places in the file that the button of the panel saves. */
+async function exportFile(): Promise<PlacementManifestEntry[]> {
   let file: Blob | undefined;
   const before = URL.createObjectURL;
   URL.createObjectURL = (blob: Blob | MediaSource) => { file = blob as Blob; return 'blob:placements'; };
@@ -958,7 +959,57 @@ it('#14889 a heading of a model that is not drawn yet goes into a file with the 
     click([...ui.querySelectorAll('button')].find((one) => one.textContent === translate('repositionPanel.files.exportButton'))!);
   } finally { URL.createObjectURL = before; }
   assert.ok(file);
-  const entry = parsePlacementManifest(await file.text()).models.find((one) => one.sourceContentHash === 'house');
+  return parsePlacementManifest(await file.text()).models;
+}
+
+for (const [name, damage] of [['of another version', (text: string) => text.replace('"version":1', '"version":2')], ['no JSON', () => '{broken']] as const) {
+  it(`#14889 the user is told when a model is opened that its saved place cannot be read, which stays as it is: ${name}`, async () => {
+    await saveHeading();
+    const place = key(), damaged = damage(localStorage.getItem(place)!);
+    assert.notEqual(damaged, localStorage.getItem(place));
+    localStorage.setItem(place, damaged);
+    await open('house', 'far');
+    assert.equal(key(), place);
+    assert.deepEqual([corners(), heading().angle, localStorage.getItem(place)], [PLAIN, 0, damaged]);
+    const reason = name === 'no JSON' ? 'notices.placement.damaged' : 'notices.placement.newer';
+    assert.ok(getToasts().some(({ message, action }) => action && message.includes(translate(reason))));
+  });
+}
+
+it('#14889 the user is told when the browser refuses to store a place, and the next change saves it too', async (t) => {
+  await saveHeading();
+  const stored = localStorage.getItem(key());
+  const refused = t.mock.method(localStorage, 'setItem', () => { throw new DOMException('full', 'QuotaExceededError'); });
+  await turn(1);
+  assert.ok(refused.mock.callCount() > 0, 'the place was to be stored');
+  assert.deepEqual([heading().angle, localStorage.getItem(key())], [1, stored], 'it is shown, and what was saved stays');
+  assert.ok(getToasts().some(({ message }) => message === translate('notices.placement.notSaved')), 'the user is told');
+  refused.mock.restore();
+  state().setModelPositionLocked('far', true);
+  await wait();
+  assert.deepEqual([savedHouse()?.rotation?.angle, saved('far')?.locked], [1, true]);
+});
+
+for (const [name, prepare] of [
+  ['open twice', async () => { await open('house', 'far'); state().addModel({ ...model('copy', 5, null), sourceContentHash: 'house' }); await wait(); }],
+  ['saved where it cannot be drawn', async () => { rewrite({ pivotOffset: [1e200, 0, 0] }); await open('far', 'house'); }],
+] as const) {
+  it(`#14889 a file holds the place a model is shown at when its saved place is not used, which stays saved: ${name}`, async () => {
+    await saveHeading();
+    await prepare();
+    const stored = localStorage.getItem(key());
+    assert.deepEqual([corners(), heading().angle], [PLAIN, 0]);
+    const entries = (await exportFile()).filter((one) => one.sourceContentHash === 'house');
+    assert.equal(entries.length, name === 'open twice' ? 2 : 1);
+    for (const { translation, rotation, pivotOffset, locked } of entries) assert.deepEqual([translation, rotation?.angle, pivotOffset, locked], [[0, 0, 0], 0, undefined, false]);
+    assert.deepEqual([localStorage.getItem(key()), savedHouse()?.rotation?.angle], [stored, QUARTER]);
+  });
+}
+
+it('#14889 a heading of a model that is not drawn yet goes into a file with the frame its point is measured from', async () => {
+  await saveHeading();
+  await openWhileLoading('not drawn yet');
+  const entry = (await exportFile()).find((one) => one.sourceContentHash === 'house');
   assert.deepEqual([entry?.rotation, entry?.pivotOffset], [{ angle: QUARTER, pivot: PIVOT }, [FAR.x, FAR.y, FAR.z]]);
 });
 

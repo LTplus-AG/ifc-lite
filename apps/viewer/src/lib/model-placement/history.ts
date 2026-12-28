@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { Mutation } from '@ifc-lite/mutations';
 import type { ViewerState } from '@/store';
+import { isOutOfMemory } from '@/services/opfs-cache/out-of-memory';
 import { toast } from '@/components/ui/toast-store';
 import { resolve } from '@/i18n/registry';
 import { mutationDenialKey, transientMutationDenialReason } from '@/store/mutation-permission';
@@ -45,9 +46,15 @@ export function replayWorkspaceHistory(state: ViewerState, direction: 'undo' | '
   const candidates = [
     ...(placement ? [{ command: placement, replay: () => {
       const refusal = loadingPlacementRefusal(state.modelPlacement, placement.before.keys());
-      if (refusal) toast.info(refusal);
-      else if (direction === 'undo') state.undoModelTranslation();
-      else state.redoModelTranslation();
+      if (refusal) { toast.info(refusal); return; }
+      try {
+        if (direction === 'undo') state.undoModelTranslation();
+        else state.redoModelTranslation();
+      } catch (error) {
+        if (!isOutOfMemory(error)) throw error;
+        const model = [...placement.before.keys()].map(id => state.models.get(id)?.name ?? id).join(', ');
+        toast.error(resolve('modelLoad.storedTooLarge', { model }));
+      }
     } }] : []),
     ...(mutation && modelId ? [{ command: mutation, replay: () => replayFederatedMutationRun(state, modelId, direction) }] : []),
     ...(reference ? [{ command: reference, replay: () => state.replayAppearanceReference(direction) }] : []),

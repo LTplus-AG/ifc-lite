@@ -111,10 +111,11 @@ pub(crate) struct BaseSets<'s, 'a> {
     complex: OnceCell<ComplexValues>,
 }
 
-/// One entity's live property base at one overlay revision.
+/// One entity's live property base at one overlay revision and creation position.
 #[derive(Default)]
 struct Live {
     revision: u64,
+    pending_creations: usize,
     psets: Vec<PSet>,
     predefined: Vec<PredefinedSet>,
 }
@@ -128,6 +129,17 @@ mod live;
 pub(crate) use live::PredefinedSet;
 
 impl<'s, 'a> BaseSets<'s, 'a> {
+    /// The working class and source schema used to match a named edit to an argument slot.
+    pub(crate) fn attribute_class(&self, overlay: &Overlay, id: u32) -> Option<(String, &'static str)> {
+        let kind = overlay.retypes.get(&id).map(|(name, _)| name.as_str())
+            .or_else(|| overlay.created(id).map(|row| row.entity_type.as_str()));
+        let upper = match kind {
+            Some(name) => name.to_ascii_uppercase(),
+            None => self.src.type_of(id)?,
+        };
+        Some((upper, self.schema))
+    }
+
     pub(crate) fn new(src: &'s Source<'a>, schema: &'static str, wanted: &HashSet<u32>) -> Self {
         let qset_ids: HashSet<u32> = src.of_type("IFCELEMENTQUANTITY").iter().copied().collect();
         let mut rels_of: HashMap<u32, Vec<u32>> = HashMap::new();
@@ -172,7 +184,9 @@ impl<'s, 'a> BaseSets<'s, 'a> {
     }
 
     fn current(&mut self, o: &Overlay, id: u32) -> &Live {
-        if self.cache_p.get(&id).is_none_or(|hit| hit.revision != o.entity_revision) {
+        if self.cache_p.get(&id).is_none_or(|hit| {
+            hit.revision != o.entity_revision || hit.pending_creations != o.pending_creates.len()
+        }) {
             let live = self.read_live(o, id);
             self.cache_p.insert(id, live);
         }

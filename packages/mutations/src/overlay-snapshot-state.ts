@@ -29,12 +29,14 @@ function forgottenRows(id: number, rows: ForgottenEntityOverlay, state: OverlayS
     createdSets: { property: [...(rows.newPsets?.values() ?? [])], quantity: [...(rows.newQsets?.values() ?? [])] },
     deletedSets: { property: rows.deletedPsetKeys.map(setName), quantity: rows.deletedQsetKeys.map(setName) },
     ...(rows.detachedSets && { detachedSets: [...rows.detachedSets.values()] }),
+    ...(rows.createdEntity && { createdEntity: rows.createdEntity }),
     journal: rows.historyEntries,
   };
 }
 
 export function snapshotRows(state: OverlaySnapshot): OverlaySnapshotV1['state'] {
   return {
+    attributeRows: 'effective',
     properties: memberRows(state.propertyMutations, state.propertyTargets, entityId),
     quantities: memberRows(state.quantityMutations, state.quantityTargets, entityId),
     attributes: [...state.attributeMutations].map(([key, row]) => [entityId(key), attributeName(key), row]),
@@ -112,6 +114,7 @@ export function restoreRows(dto: OverlaySnapshotV1, state: OverlaySnapshot): Ove
       newQsets: rows.createdSets.quantity.length ? new Map(rows.createdSets.quantity.map(row => [row.name, row])) : null,
       deletedPsetKeys: rows.deletedSets.property.map(name => id + ':' + name), deletedQsetKeys: rows.deletedSets.quantity.map(name => id + ':' + name),
       ...(rows.detachedSets && { detachedSets: new Map(rows.detachedSets.map(row => [detachKey(row), row])) }),
+      ...(rows.createdEntity && { createdEntity: rows.createdEntity }),
       historyEntries: rows.journal,
     });
     state.nextAllocatedId = Math.max(state.nextAllocatedId, id);

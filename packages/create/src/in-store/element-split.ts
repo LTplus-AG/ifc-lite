@@ -8,9 +8,9 @@ import type { OrdinaryInStoreElement } from './ordinary-element.js';
 import { resolveSplitTarget, type SplitTarget } from './edit/split-target.js';
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import { effectiveStoreyId } from './edit/effective-storey.js';
-import { readPlacementAttributes } from './edit/placement-core.js';
 import { joinSplitMemberships } from './edit/split-memberships.js';
-import { deriveSplitGlobalId, globalIdTakenIn, keepAsText, type GlobalIdScope } from './edit/split-guid.js';
+import { readSplitSource, type SplitIdentity, type SplitSource } from './split-identity.js';
+import { deriveSplitGlobalId, globalIdTakenIn, type GlobalIdScope } from './edit/split-guid.js';
 import type { RandomSource } from '@ifc-lite/encoding';
 import type { AuthoringGuidOptions } from './anchor.js';
 import { splitWallDraft, splitLinearDraft } from './element-split-axis.js';
@@ -26,7 +26,12 @@ export interface SplitEnvironment {
   storeyExpressId: number;
   lengthUnitScale: number;
   newGlobalId: string;
-  name: string | undefined;
+  /** The source's current name and other descriptive attributes, for the new piece. */
+  identity: SplitIdentity;
+  /** The source's exported attributes, applied to the new product record on creation (#14891). */
+  source: SplitSource | null;
+  /** The source is a space outside the building, which the new piece's property set repeats. */
+  external: boolean;
   guidRandom?: RandomSource;
 }
 export interface ElementSplitResult {
@@ -69,16 +74,17 @@ export function splitElementsInStore(
     if (target.kind !== cut.kind) throw new Error('Split unavailable: kind');
     const storeyId = effectiveStoreyId(store, view, expressId);
     if (storeyId === undefined) throw new Error('Split unavailable: storey');
-    const attrs = readPlacementAttributes(store, view, draft, expressId);
+    const source = readSplitSource(store, draft, expressId), sourceGuid = source?.attributes[0];
     const env: SplitEnvironment = {
       dataStore: store, view, editor: draft, storeyExpressId: storeyId, lengthUnitScale: scale,
-      newGlobalId: deriveSplitGlobalId(typeof attrs?.[0] === 'string' ? attrs[0] : String(expressId),
+      newGlobalId: deriveSplitGlobalId(typeof sourceGuid === 'string' ? sourceGuid : String(expressId),
         globalIdTakenIn([{ dataStore: store, view }, ...(options.globalIdScopes ?? [])])),
-      name: typeof attrs?.[2] === 'string' ? attrs[2] : undefined,
+      identity: source?.identity ?? {},
+      source,
+      external: source?.attributes[9] === '.EXTERNAL.',
       guidRandom: options.guidRandom,
     };
     const result = splitDraft(env, expressId, target, cut);
-    keepAsText(draft, result.addedId, 2, env.name);
     joinSplitMemberships(store, draft, expressId, [result.addedId], { acrossAxis: cut.kind === 'linear', guidRandom: options.guidRandom });
     return result;
   }));

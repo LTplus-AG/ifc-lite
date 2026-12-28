@@ -74,7 +74,7 @@ export function ColumnHeaderMenu({
         <DropdownMenuCheckboxItem
           className="text-xs"
           checked={isSummed}
-          disabled={!isNumeric}
+          disabled={!isNumeric && !isSummed}
           onCheckedChange={onToggleSum}
         >
           <span className="flex items-center gap-2">

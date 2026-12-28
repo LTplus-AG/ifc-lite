@@ -17,11 +17,14 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { cleanup, click, render } from '@/test/render.js';
-import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { IfcParser, extractEntityAttributesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutations';
-import { StepExporter } from '@ifc-lite/export';
+import { Ifc5Exporter, StepExporter } from '@ifc-lite/export';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
+import { mergeAttributeMutations } from './overlayAttributes.js';
+import * as bulkValues from '../bulk-property-value.js';
+import { useStoreyRename } from '../model/storeys/useStoreyManager.js';
 
 // Guarded: the module is new in #5872. With the fix reverted it is absent, and
 // the tests must fail on an assertion (the revert oracle), not on a load error.
@@ -242,5 +245,158 @@ describe('attribute editor commits only real, valid changes (#5872)', () => {
     assert.deepEqual(judgeAttributeEdit('Name', 'Wall A ', 'Wall A', 1, owner), { kind: 'unchanged' });
     // A genuinely different free-text value keeps its intentional whitespace.
     assert.deepEqual(judgeAttributeEdit('Name', 'Wall B ', 'Wall A', 1, owner), { kind: 'commit', value: 'Wall B ' });
+  });
+
+  it('refuses a lone "$" in AttributeEditorField and BulkPropertyEditor without clearing, while empty input still clears (#14996)', () => {
+    const { judgeAttributeEdit } = editor();
+    const owner = () => -1;
+    assert.deepEqual(judgeAttributeEdit('Description', '$', 'Original description', 1, owner), {
+      kind: 'invalid',
+      messageKey: 'properties.panel.attributeEditor.reservedDollar',
+    });
+    assert.deepEqual(judgeAttributeEdit('Description', ' $ ', '', 1, owner), {
+      kind: 'invalid',
+      messageKey: 'properties.panel.attributeEditor.reservedDollar',
+    });
+    // Empty input still clears to STEP null sentinel `$`, and multi-character text containing `$` still commits.
+    assert.deepEqual(judgeAttributeEdit('Description', '', 'Original description', 1, owner), { kind: 'commit', value: '$' });
+    assert.deepEqual(judgeAttributeEdit('Description', '$100', 'Original description', 1, owner), { kind: 'commit', value: '$100' });
+
+    const container = mount('Description', 'Original description');
+    const input = openEditor(container, 'Original description');
+    type(input, '$');
+    key(input, 'Enter');
+    assert.match(container.querySelector('[role="alert"]')?.textContent ?? '', /reserved for clearing/i);
+    assert.equal(undo().length, 0, 'typing "$" records no mutation');
+
+    const parseAttr = (bulkValues as { parseBulkSetAttributeValue?: (v: string) => { ok: boolean; reasonKey?: string } }).parseBulkSetAttributeValue;
+    assert.ok(typeof parseAttr === 'function', 'bulk-property-value exports parseBulkSetAttributeValue');
+    assert.equal(parseAttr('$').ok, false);
+    assert.equal(parseAttr(' $ ').reasonKey, 'properties.panel.attributeEditor.reservedDollar');
+    assert.equal(parseAttr('$100').ok, true);
+  });
+
+  it('opens, shows, and exports a file that already contains literal "$" unchanged, and allows editing another attribute on the same element (#14996)', async () => {
+    const { judgeAttributeEdit } = editor();
+    const dollarIfc = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('dollar.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0Proj00000000000000001',$,'P',$,$,$,$,$,$);
+#2=IFCBUILDING('0Bldg00000000000000001',$,'B',$,$,$,$,$,.ELEMENT.,$,$,$);
+#3=IFCBUILDINGSTOREY('0Stry00000000000000001',$,'S',$,$,$,$,$,.ELEMENT.,0.);
+#4=IFCRELAGGREGATES('0RelA00000000000000001',$,$,$,#1,(#2));
+#5=IFCRELAGGREGATES('0RelA00000000000000002',$,$,$,#2,(#3));
+#6=IFCRELCONTAINEDINSPATIALSTRUCTURE('0RelC00000000000000001',$,$,$,(#10),#3);
+#10=IFCWALL('${GUID_A}',$,'Wall A','$',$,$,$,'T1',.STANDARD.);
+ENDSEC;
+END-ISO-10303-21;`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(dollarIfc).buffer as ArrayBuffer, { disableWorkerScan: true });
+    const view = new MutablePropertyView(store.properties, 'm');
+    const extracted = extractEntityAttributesOnDemand(store, 10);
+    const shownBefore = mergeAttributeMutations(
+      [
+        ...(extracted.name !== undefined ? [{ name: 'Name', value: extracted.name }] : []),
+        ...(extracted.description !== undefined ? [{ name: 'Description', value: extracted.description }] : []),
+      ],
+      view,
+      10,
+      'IfcWall',
+    );
+    assert.deepEqual(shownBefore, [{ name: 'Name', value: 'Wall A' }, { name: 'Description', value: '$' }]);
+
+    // Opening and leaving an existing literal "$" unchanged is not refused.
+    assert.deepEqual(judgeAttributeEdit('Description', '$', '$', 10, () => -1), { kind: 'unchanged' });
+
+    // Untouched STEP and IFCX export keep literal "$" intact.
+    const untouchedStep = new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+    assert.match(untouchedStep, /#10=IFCWALL\('0Wall00000000000000001',\$,'Wall A','\$'/);
+    const untouchedIfcx = new Ifc5Exporter(store, null, view).export({ includeGeometry: false, applyMutations: true });
+    assert.match(untouchedIfcx.content, /"bsi::ifc::prop::Description":\s*"\$"/);
+
+    // Editing another attribute (Name) on the same element succeeds and leaves Description = '$' untouched.
+    assert.deepEqual(judgeAttributeEdit('Name', 'Wall Renamed', 'Wall A', 10, () => -1), { kind: 'commit', value: 'Wall Renamed' });
+    view.setAttribute(10, 'Name', 'Wall Renamed', 'Wall A');
+    const editedStep = new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+    assert.match(editedStep, /#10=IFCWALL\('0Wall00000000000000001',\$,'Wall Renamed','\$'/);
+  });
+
+  it('editing a file attribute whose value is literal "$" and undoing restores literal "$" in panel, STEP, and IFCX (#14996 B2)', async () => {
+    const dollarIfc = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('dollar-undo.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0Proj00000000000000001',$,'P',$,$,$,$,$,$);
+#2=IFCBUILDING('0Bldg00000000000000001',$,'B',$,$,$,$,$,.ELEMENT.,$,$,$);
+#3=IFCBUILDINGSTOREY('0Stry00000000000000001',$,'S',$,$,$,$,$,.ELEMENT.,0.);
+#4=IFCRELAGGREGATES('0RelA00000000000000001',$,$,$,#1,(#2));
+#5=IFCRELAGGREGATES('0RelA00000000000000002',$,$,$,#2,(#3));
+#6=IFCRELCONTAINEDINSPATIALSTRUCTURE('0RelC00000000000000001',$,$,$,(#10),#3);
+#10=IFCWALL('${GUID_A}',$,'Wall A','$',$,$,$,'T1',.STANDARD.);
+ENDSEC;
+END-ISO-10303-21;`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(dollarIfc).buffer as ArrayBuffer, { disableWorkerScan: true });
+    const view = new MutablePropertyView(store.properties, 'm');
+    useViewerStore.setState({
+      ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+      mutationViews: new Map([['m', view]]),
+      undoStacks: new Map(),
+      redoStacks: new Map(),
+      dirtyModels: new Set(),
+      editEnabled: true,
+      collabRole: null,
+    });
+
+    const { AttributeEditorField } = editor();
+    const container = render(<AttributeEditorField modelId="m" entityId={10} attrName="Description" currentValue="$" />);
+    const input = openEditor(container, '$');
+    type(input, 'Text');
+    key(input, 'Enter');
+
+    const stepAfterEdit = new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+    assert.match(stepAfterEdit, /#10=IFCWALL\('0Wall00000000000000001',\$,'Wall A','Text'/);
+
+    // Undo must remove the override so literal '$' returns — never write '$' as the clear sentinel.
+    useViewerStore.getState().undo('m');
+    assert.deepEqual(view.getAttributeMutationsForEntity(10), [], 'undo drops the override instead of writing the "$" clear sentinel');
+    const extracted = extractEntityAttributesOnDemand(store, 10);
+    const shown = mergeAttributeMutations(
+      [{ name: 'Description', value: extracted.description ?? '' }],
+      view,
+      10,
+      'IfcWall',
+    );
+    assert.deepEqual(shown, [{ name: 'Description', value: '$' }]);
+
+    const stepAfterUndo = new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+    assert.match(stepAfterUndo, /#10=IFCWALL\('0Wall00000000000000001',\$,'Wall A','\$'/);
+    const ifcxAfterUndo = new Ifc5Exporter(store, null, view).export({ includeGeometry: false, applyMutations: true });
+    assert.match(ifcxAfterUndo.content, /"bsi::ifc::prop::Description":\s*"\$"/);
+
+    // Redo puts 'Text' back, and a second undo restores literal '$' again.
+    useViewerStore.getState().redo('m');
+    assert.deepEqual(view.getAttributeMutationsForEntity(10), [{ name: 'Description', value: 'Text' }]);
+    useViewerStore.getState().undo('m');
+    assert.deepEqual(view.getAttributeMutationsForEntity(10), []);
+  });
+
+  it('useStoreyRename refuses lone "$" with reservedDollar message and writes nothing (#14996 B1)', () => {
+    let api!: ReturnType<typeof useStoreyRename>;
+    function Probe() {
+      api = useStoreyRename('m');
+      return null;
+    }
+    render(<Probe />);
+    let ok = true;
+    act(() => { ok = api.rename(1, '$'); });
+    assert.equal(ok, false);
+    assert.equal(api.error?.message?.labelKey, 'properties.panel.attributeEditor.reservedDollar');
+    assert.equal(undo().length, 0);
   });
 });

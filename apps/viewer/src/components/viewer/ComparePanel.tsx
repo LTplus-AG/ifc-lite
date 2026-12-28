@@ -31,6 +31,7 @@ import { CompareRunControls } from './compare/CompareRunControls';
 import { SavedComparisonLibrary } from './compare/SavedComparisonLibrary';
 import { CompareExportBar } from './compare/CompareExportBar';
 const CompareAnalysisSections = lazyChunk(() => import('./compare/CompareAnalysisSections').then(module => ({ default: module.CompareAnalysisSections })));
+import { useAssistantAction } from './assistant/AssistantAction';
 import { AnalysisPanel, AnalysisStaleRegion } from './analysis/AnalysisPanel';
 import { AnalysisEmptyState } from './analysis/AnalysisEmptyState';
 import { loadDemoRevisions } from '@/lib/tours/demo-kit';
@@ -50,6 +51,7 @@ interface ComparePanelProps {
 }
 
 export function ComparePanel({ onClose }: ComparePanelProps) {
+  const assistant = useAssistantAction();
   const { t } = useTranslation();
 
   const liveModels = useViewerStore((s) => s.models);
@@ -238,6 +240,7 @@ export function ComparePanel({ onClose }: ComparePanelProps) {
 
   return (
     <AnalysisPanel
+      assistant={assistant}
       icon={<GitCompareArrows className="text-primary" />}
       title={t('comparePanel.panel.title')}
       onClose={onClose}

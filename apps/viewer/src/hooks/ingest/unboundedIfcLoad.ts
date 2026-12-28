@@ -170,7 +170,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
         unsubscribe = useViewerStore.subscribe(() => { if (!owns()) dispose(); });
       },
       onProgress(phase, percent) {
-        if (!published && isCurrent()) useViewerStore.getState().setProgress({ phase, percent });
+        if (!published && isCurrent()) useViewerStore.getState().setProgress({ ...phase, percent });
       },
       onUnshown(streamingUnshown) {
         if (owns()) useViewerStore.getState().updateModel(modelId, { streamingUnshown });
@@ -207,7 +207,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           args.publish();
         }
       },
-      onIndexComplete({ boundsMinYup, boundsMaxYup, oversizedIdCount, truncatedRecordCount, unreadStoreys, projectIds, frame }) {
+      onIndexComplete({ boundsMinYup, boundsMaxYup, oversizedIdCount, truncatedRecordCount, unreadStoreys, unresolvedDuplicates, projectIds, frame }) {
         if (!owns()) return dispose();
         const activeRenderer = session.getRenderer();
         const state = useViewerStore.getState();
@@ -230,6 +230,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           toast.info(resolve('notices.load.partialIndex', { oversized: oversizedIdCount, incomplete: truncatedRecordCount }));
         }
         if (unreadStoreys) toast.info(resolve('notices.load.unreadStoreys', { count: unreadStoreys }));
+        if (unresolvedDuplicates) toast.info(resolve('unboundedStreaming.warning.unresolvedDuplicates'));
         activeRenderer.requestRender();
         if (streamedStore) {
           reportMixedUnits(streamedStore, projectIds, frame).catch((error: unknown) => {

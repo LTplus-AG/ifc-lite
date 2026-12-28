@@ -80,17 +80,22 @@ export function resolveHostAnchor(
  * RelativePlacement. For an opening placed relative to its host, that is the
  * cut's extent in the host's frame, whatever profile or orientation the
  * authoring tool gave it. Null when the product has no readable body.
+ *
+ * A round profile has no outline here, so its body is unreadable by default:
+ * its bounding square would overstate the cut by 27% in net quantities. Set
+ * `allowCircleBoundingBox` only where the reach of the cut is all that counts.
  */
 export function placedBodyExtent(
   store: IfcDataStore,
   productId: number,
   view?: MutablePropertyView | null,
+  options: { readonly allowCircleBoundingBox?: boolean } = {},
 ): HostBounds | null {
   const reader = new AnchorEntityReader(store, view);
   const product = reader.entity(productId);
   if (!product) return null;
   const shapeId = refId(named(product, 'Representation', 6));
-  const local = shapeId === null ? null : bodyBounds(reader, shapeId);
+  const local = shapeId === null ? null : bodyBounds(reader, shapeId, undefined, options.allowCircleBoundingBox);
   const placementId = refId(named(product, 'ObjectPlacement', 5));
   const placement = placementId === null ? null : reader.entity(placementId);
   if (!local || placement?.type.toUpperCase() !== 'IFCLOCALPLACEMENT' || refId(placement.attributes[1]) === null) return null;
@@ -133,12 +138,12 @@ function containingStorey(reader: AnchorEntityReader, hostId: number): number | 
 // Body bounds
 // ---------------------------------------------------------------------------
 
-function bodyBounds(reader: AnchorEntityReader, productShapeId: number, outlines?: PlanOutlines): HostBounds | null {
-  const points = bodyPoints(reader, productShapeId, outlines);
+function bodyBounds(reader: AnchorEntityReader, productShapeId: number, outlines?: PlanOutlines, circleBox = false): HostBounds | null {
+  const points = bodyPoints(reader, productShapeId, outlines, circleBox);
   return points && boundsOf(points);
 }
 
-function bodyPoints(reader: AnchorEntityReader, productShapeId: number, outlines?: PlanOutlines): Vec3[] | null {
+function bodyPoints(reader: AnchorEntityReader, productShapeId: number, outlines?: PlanOutlines, circleBox = false): Vec3[] | null {
   const shape = reader.entity(productShapeId);
   const reps = shape ? shape.attributes[2] : null;
   if (!Array.isArray(reps)) return null;
@@ -157,7 +162,7 @@ function bodyPoints(reader: AnchorEntityReader, productShapeId: number, outlines
     if (!Array.isArray(items) || items.length === 0) return null;
     for (const item of items) {
       const itemId = refId(item);
-      if (itemId === null || !collectItemPoints(reader, itemId, points, outlines)) return null;
+      if (itemId === null || !collectItemPoints(reader, itemId, points, outlines, circleBox)) return null;
     }
   }
   return points.length === 0 ? null : points;
@@ -182,7 +187,7 @@ function boundsOf(points: readonly Vec3[]): HostBounds {
  * canonical Rust renderer. An iterative path set preserves two real instances of one map,
  * while a work/point budget also bounds acyclic fan-out (#6232 D5).
  */
-function collectItemPoints(reader: AnchorEntityReader, itemId: number, out: Vec3[], outlines?: PlanOutlines): boolean {
+function collectItemPoints(reader: AnchorEntityReader, itemId: number, out: Vec3[], outlines?: PlanOutlines, circleBox = false): boolean {
   const identity: Frame3 = { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
   const stack = [{ id: itemId, frame: identity, exit: false }];
   const path = new Set<number>();
@@ -221,7 +226,7 @@ function collectItemPoints(reader: AnchorEntityReader, itemId: number, out: Vec3
     let points = leaves.get(task.id);
     if (!points) {
       points = [];
-      if (type === 'IFCEXTRUDEDAREASOLID') solids.set(task.id, extrudedPoints(reader, item.attributes, points));
+      if (type === 'IFCEXTRUDEDAREASOLID') solids.set(task.id, extrudedPoints(reader, item.attributes, points, circleBox));
       else if (type === 'IFCTRIANGULATEDFACESET' || type === 'IFCPOLYGONALFACESET') {
         const list = refId(item.attributes[0]);
         const coords = list === null ? null : reader.entity(list)?.attributes[0];
@@ -292,9 +297,9 @@ export function mappedItemFrame(reader: GeometryEntityReader, attrs: readonly un
 
 /** IfcExtrudedAreaSolid: SweptArea(0), Position(1), ExtrudedDirection(2), Depth(3). Adds its
  * points to `out` and returns those of its outline in order, none if that is not known. */
-function extrudedPoints(reader: AnchorEntityReader, attrs: unknown[], out: Vec3[]): Vec3[] {
+function extrudedPoints(reader: AnchorEntityReader, attrs: unknown[], out: Vec3[], circleBox: boolean): Vec3[] {
   const profileId = refId(attrs[0]);
-  const outline = profileId === null ? null : profileOutline(reader, profileId);
+  const outline = profileId === null ? null : profileOutline(reader, profileId, circleBox);
   const depth = num(attrs[3]);
   const dir = pointOf(reader, attrs[2], 'IFCDIRECTION');
   if (profileId === null || !outline || depth === null || depth <= 0 || !dir) return [];
@@ -312,8 +317,8 @@ function extrudedPoints(reader: AnchorEntityReader, attrs: unknown[], out: Vec3[
   return ring ? points : [];
 }
 
-/** Profile outline in the solid's XY, after the profile's own Position. */
-function profileOutline(reader: AnchorEntityReader, profileId: number): Array<[number, number]> | null {
+/** Profile outline in the solid's XY, after the profile's own Position. A circle has one, its bounding square, only with `circleBox`. */
+function profileOutline(reader: AnchorEntityReader, profileId: number, circleBox: boolean): Array<[number, number]> | null {
   const profile = reader.entity(profileId);
   if (!profile) return null;
   const type = profile.type.toUpperCase();
@@ -328,6 +333,18 @@ function profileOutline(reader: AnchorEntityReader, profileId: number): Array<[n
       const y = sy * yd / 2;
       return [frame.o[0] + frame.x[0] * x - frame.x[1] * y, frame.o[1] + frame.x[1] * x + frame.x[0] * y];
     });
+  }
+  if (circleBox && (type === 'IFCCIRCLEPROFILEDEF' || type === 'IFCCIRCLEHOLLOWPROFILEDEF')) {
+    const r = num(profile.attributes[3]);
+    if (r === null || r <= 0) return null;
+    const frame = axis2d(reader, profile.attributes[2]);
+    if (!frame) return null;
+    return [
+      [frame.o[0] - r, frame.o[1] - r],
+      [frame.o[0] + r, frame.o[1] - r],
+      [frame.o[0] + r, frame.o[1] + r],
+      [frame.o[0] - r, frame.o[1] + r],
+    ];
   }
   if (type === 'IFCARBITRARYCLOSEDPROFILEDEF' || type === 'IFCARBITRARYPROFILEDEFWITHVOIDS') {
     const curveId = refId(profile.attributes[2]);

@@ -96,7 +96,7 @@ function alongSegments(points: readonly Point2[], segments: readonly unknown[], 
 export function profileRing(reader: GeometryEntityReader, profileId: number, points: Point2[]): Point2[] | null {
   const profile = reader.entity(profileId);
   const type = profile?.type.toUpperCase();
-  if (!profile || type === 'IFCRECTANGLEHOLLOWPROFILEDEF') return null;
+  if (!profile || type === 'IFCRECTANGLEHOLLOWPROFILEDEF' || type === 'IFCCIRCLEPROFILEDEF' || type === 'IFCCIRCLEHOLLOWPROFILEDEF') return null;
   if (type === 'IFCARBITRARYPROFILEDEFWITHVOIDS' && !(Array.isArray(profile.attributes[3]) && profile.attributes[3].length === 0)) return null;
   if (type !== 'IFCARBITRARYCLOSEDPROFILEDEF' && type !== 'IFCARBITRARYPROFILEDEFWITHVOIDS') return points;
   const curveId = refId(profile.attributes[2]), curve = curveId === null ? null : reader.entity(curveId);

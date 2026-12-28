@@ -58,6 +58,7 @@ pub(crate) struct Pass<'s, 'a> {
     pub(crate) type_owned_names: Vec<(u32, Vec<String>)>,
     pub(crate) type_owned_ids: HashMap<u32, Vec<u32>>,
     pub(crate) retained_empty_type_psets: HashMap<u32, HashSet<u32>>,
+    pub(crate) type_owned_quantities: super::type_owned_quantities::TypeOwnedQuantities,
     /// Generated property and quantity set records, `(id, line)`, in the
     /// source schema's layout: the writer converts them like any other.
     pub(crate) generated: Vec<(u32, String)>,
@@ -111,6 +112,7 @@ impl<'s, 'a> Pass<'s, 'a> {
             type_owned_names: Vec::new(),
             type_owned_ids: HashMap::new(),
             retained_empty_type_psets: HashMap::new(),
+            type_owned_quantities: Default::default(),
             generated: Vec::new(),
             anchored_generated: HashMap::new(),
             anchored_generated_set: HashSet::new(),

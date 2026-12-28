@@ -20,7 +20,7 @@ use crate::deterministic_global_id;
 use crate::step_text::quoted;
 
 use super::base::{qty, PSet};
-use super::collect::Collected;
+use super::collect::{Collected, CollectedQSets};
 use super::cow::{next_occurrence, ReuseByName};
 use super::enumerated::enumerated_tokens;
 use super::jsval::JsVal;
@@ -82,7 +82,7 @@ pub(crate) fn quantity_entity(ty: u8) -> &'static str {
 }
 
 /// A GlobalId for a record this export generates for `host`.
-fn global_id(pass: &Pass<'_, '_>, host: u32, id: u32) -> String {
+pub(super) fn global_id(pass: &Pass<'_, '_>, host: u32, id: u32) -> String {
     let host_guid = source_global_id(pass, host).unwrap_or_else(|| format!("#{host}"));
     deterministic_global_id(&format!("ifc-lite/step-log/{host_guid}/{id}"))
 }
@@ -331,16 +331,31 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
         owned_by_host.push((*host, owned));
     }
 
-    super::type_owner_rewrite::rewrite_type_owners(pass, &owned_by_host)?;
+    // Quantity generation precedes the shared HasPropertySets rewrite (#7355, #15104).
     for (host, qsets) in &collected.new_qsets {
-        if !pass.will_be_emitted(*host) { continue; }
-        let (lines, anchors) = qset_lines(pass, *host, qsets, &mut claimed)?;
-        if !lines.is_empty() { pass.ledger.record_emitted(*host, Kind::QuantitySet); }
-        let base = pass.generated.len();
-        for (anchor, offset) in anchors { pass.anchor_generated(anchor, base + offset); }
-        pass.new_entity_count += lines.len();
-        pass.generated.extend(lines);
+        if !pass.will_be_emitted(*host) {
+            continue;
+        }
+        match qsets {
+            CollectedQSets::Occurrence(copies) => {
+                let (lines, anchors) = qset_lines(pass, *host, copies, &mut claimed)?;
+                if !lines.is_empty() {
+                    pass.ledger.record_emitted(*host, Kind::QuantitySet);
+                }
+                let base = pass.generated.len();
+                for (anchor, offset) in anchors {
+                    pass.anchor_generated(anchor, base + offset);
+                }
+                pass.new_entity_count += lines.len();
+                pass.generated.extend(lines);
+            }
+            CollectedQSets::TypeOwned(plans) => {
+                super::type_owned_quantities_emit::emit_type_qsets(pass, *host, plans)?;
+            }
+        }
     }
+
+    super::type_owner_rewrite::rewrite_type_owners(pass, &owned_by_host)?;
     Ok(())
 }
 

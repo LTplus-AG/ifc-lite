@@ -24,7 +24,15 @@ use super::readers;
 use super::record::effective_record;
 use super::refs::authored_refs;
 use super::relation_splits::{split_for_ifc2x3, RelationIndex};
+use super::type_owned_quantities::{collect_type_quantity_sets, retain_type_quantity_members, TypeQuantityPlan};
 use super::values::Unwritable;
+
+/// Collected quantity sets for one entity, split between occurrence relations
+/// and direct `HasPropertySets` type ownership (#15104).
+pub(crate) enum CollectedQSets {
+    Occurrence(Vec<QuantityCopy>),
+    TypeOwned(Vec<TypeQuantityPlan>),
+}
 
 /// What the generation phase consumes.
 #[derive(Default)]
@@ -33,7 +41,7 @@ pub(crate) struct Collected {
     /// the source sets they replace (#12616).
     pub(crate) new_psets: Vec<(u32, Vec<PSet>, ReuseByName)>,
     /// Each host's regenerated quantity sets, each with the source set it replaces (#12656).
-    pub(crate) new_qsets: Vec<(u32, Vec<QuantityCopy>)>,
+    pub(crate) new_qsets: Vec<(u32, CollectedQSets)>,
 }
 
 /// `isTypeClass`.
@@ -173,7 +181,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         }
     }
 
-    for (entity, mut names) in quant_groups {
+    for (entity, names) in quant_groups {
         if pass.is_deleted(entity) {
             continue;
         }
@@ -181,23 +189,23 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
             pass.ledger.nominate(entity, Kind::QuantitySet);
         }
         let attachments: Vec<_> = index.attachments(entity).collect();
-
         if pass.type_of(entity).is_some_and(|t| is_type_class(&t)) {
-            retain_changed_type_names(pass, entity, &mut names, &attachments)?;
-            if names.is_empty() {
-                continue;
+            let plans = collect_type_quantity_sets(pass, entity, &names, &attachments, &mut detachments)?;
+            if !plans.is_empty() {
+                out.new_qsets.push((entity, CollectedQSets::TypeOwned(plans)));
             }
-        }
-        let copies = collect_quantity_sets(pass, base, entity, names, &attachments, &mut detachments)?;
-        if !copies.is_empty() {
-            out.new_qsets.push((entity, copies));
+        } else {
+            let copies = collect_quantity_sets(pass, base, entity, names, &attachments, &mut detachments)?;
+            if !copies.is_empty() {
+                out.new_qsets.push((entity, CollectedQSets::Occurrence(copies)));
+            }
         }
     }
 
     detachments.settle(pass, &index)?;
     split_for_ifc2x3(pass, &index);
     retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, reuse)| reuse));
-    retain_quantity_members(pass, &out.new_qsets);
+    retain_collected_qset_members(pass, &out.new_qsets);
 
     for (entity, _) in &attributes {
         if pass.is_overlay_created(*entity) || !pass.has_emittable_host_bytes(*entity) {
@@ -208,26 +216,13 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
     Ok(out)
 }
 
-fn retain_changed_type_names(
-    pass: &mut Pass<'_, '_>,
-    entity: u32,
-    names: &mut Vec<String>,
-    attachments: &[(u32, u32)],
-) -> Result<(), Unwritable> {
-    use super::type_quantity_projection::{project, sets_unchanged, Projection};
-    let own_ids = match pass.type_owned_ids.get(&entity) {
-        Some(ids) => ids.clone(),
-        None => type_owned_ids(pass, entity)?,
-    };
-    let affected = names.iter().map(String::as_str).collect();
-    let Projection { own_base, projected, resolved_edits } = project(pass, entity, &affected, &own_ids, attachments)?;
-    // Relationship changes were rejected during projection. Leave unchanged
-    // definitions alone so a no-op cannot mint a second set of GlobalIds.
-    names.retain(|name| {
-        (own_base.iter().any(|s| s.qset.name == *name) || projected.iter().any(|s| s.name == *name))
-            && !sets_unchanged(pass, entity, name, &own_base, &projected, &resolved_edits)
-    });
-    Ok(())
+fn retain_collected_qset_members(pass: &mut Pass<'_, '_>, new_qsets: &[(u32, CollectedQSets)]) {
+    for (_, qsets) in new_qsets {
+        match qsets {
+            CollectedQSets::Occurrence(copies) => retain_quantity_members(pass, copies),
+            CollectedQSets::TypeOwned(plans) => retain_type_quantity_members(pass, plans),
+        }
+    }
 }
 
 /// `getTypeOwnedHasPropertySetIds`: use the same list for replacement and

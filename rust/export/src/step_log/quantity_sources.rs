@@ -12,7 +12,6 @@
 use std::collections::HashSet;
 
 use super::base::{BaseSets, QSet, Quantity};
-use super::collect::is_type_class;
 use super::cow::{attribute_edit, SharedSetDetachments};
 use super::effective::qsets_for;
 use super::extract::{extract_entity, is_unrepresentable_numeric};
@@ -332,10 +331,7 @@ pub(crate) fn collect_quantity_sets(
         };
     }
     sets.retain(|s| names.contains(&s.name));
-    // TypeScript refuses an active edit that reaches a type object's related
-    // quantity set, so nothing of the source is kept for one here either.
-    let typed = pass.type_of(entity).is_some_and(|t| is_type_class(&t));
-    let pairs = if typed { vec![None; sets.len()] } else { pair(&sets, &sources) };
+    let pairs = pair(&sets, &sources);
 
     // A set of an element that is not written has nothing to refuse.
     let written = pass.will_be_emitted(entity);
@@ -352,7 +348,7 @@ pub(crate) fn collect_quantity_sets(
             if set.quantities.is_empty() && unpaired.iter().all(|&s| sources[s].empty) { continue; }
             let populated = sources.iter().any(|source| source.name == set.name && !source.empty);
             let unpaired: Vec<_> = unpaired.into_iter().filter(|&s| !populated || !sources[s].empty).collect();
-            let mut texts = unpaired.iter().filter(|_| !typed).map(|&s| text_of(sources[s].id)).collect::<Result<Vec<_>, _>>()?;
+            let mut texts = unpaired.iter().map(|&s| text_of(sources[s].id)).collect::<Result<Vec<_>, _>>()?;
             texts.dedup();
             let text = if texts.len() == 1 { texts.remove(0) } else { None };
             replaced.extend(unpaired);
@@ -393,8 +389,8 @@ pub(crate) fn collect_quantity_sets(
 
 /// `retainQuantityMembers`: a replaced set is withheld with all of its
 /// members, so the ones its copy names are written after all.
-pub(crate) fn retain_quantity_members(pass: &mut Pass<'_, '_>, sets: &[(u32, Vec<QuantityCopy>)]) {
-    for id in sets.iter().flat_map(|(_, copies)| copies).flat_map(|copy| &copy.members).filter_map(|m| m.id) {
+pub(crate) fn retain_quantity_members(pass: &mut Pass<'_, '_>, copies: &[QuantityCopy]) {
+    for id in copies.iter().flat_map(|copy| &copy.members).filter_map(|m| m.id) {
         pass.skip.remove(&id);
     }
 }

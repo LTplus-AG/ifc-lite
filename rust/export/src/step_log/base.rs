@@ -161,6 +161,7 @@ impl<'s, 'a> BaseSets<'s, 'a> {
                 }
             }
         }
+        super::type_owned_quantities::seed_type_qsets(src, wanted, &qset_ids, &mut qsets_of);
         BaseSets {
             src,
             schema,

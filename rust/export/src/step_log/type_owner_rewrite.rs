@@ -6,18 +6,30 @@ use super::lines::replace_argument;
 use super::pass::Pass;
 use super::values::Unwritable;
 
+/// Point every affected type object's `HasPropertySets` at both generated
+/// property sets and generated/copied quantity sets (`step-property-sets.ts`).
 pub(crate) fn rewrite_type_owners(
     pass: &mut Pass<'_, '_>,
     owned_by_host: &[(u32, Vec<(String, u32)>)],
 ) -> Result<(), Unwritable> {
-    for (host, names) in pass.type_owned_names.clone() {
+    let mut hosts: Vec<u32> = pass.type_owned_names.iter().map(|(h, _)| *h).collect();
+    for &host in &pass.type_owned_quantities.owners {
+        if !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    for host in hosts {
         if !pass.will_be_emitted(host) {
             continue;
         }
+        let pset_names = pass.type_owned_names.iter().find(|(h, _)| *h == host).map(|(_, n)| n.clone());
+        let has_pset = pset_names.is_some();
+        let has_qset = pass.type_owned_quantities.has_owner(host);
         let replacements =
             owned_by_host.iter().rev().find(|(h, _)| *h == host).map(|(_, r)| r.as_slice()).unwrap_or(&[]);
         let original = pass.type_owned_ids.get(&host).cloned().unwrap_or_default();
-        let resolved = resolve_owned(pass, host, &original, &names, replacements);
+        let prop_resolved = resolve_owned(pass, host, &original, pset_names.as_deref().unwrap_or(&[]), replacements);
+        let resolved = pass.type_owned_quantities.apply_resolved(host, prop_resolved);
         let emitted: Vec<u32> = resolved.iter().copied().filter(|&id| !pass.is_omitted(id)).collect();
         if pass.is_overlay_created(host) {
             let value = if emitted.is_empty() {
@@ -64,7 +76,12 @@ pub(crate) fn rewrite_type_owners(
         pass.rewritten_lines.push((host, line));
         if changed {
             if repointed {
-                pass.ledger.record_emitted(host, Kind::PropertySet);
+                if has_pset {
+                    pass.ledger.record_emitted(host, Kind::PropertySet);
+                }
+                if has_qset {
+                    pass.ledger.record_emitted(host, Kind::QuantitySet);
+                }
             }
             pass.ledger.record_line(host, &delivery);
             pass.nominees.nominate_delivered(&mut pass.ledger, host, &delivery);

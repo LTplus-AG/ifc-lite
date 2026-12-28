@@ -124,6 +124,7 @@ impl AlignmentCurve {
 
     pub(crate) fn uses_approximation(&self) -> bool {
         self.gradient.is_some()
+            || self.vertical.iter().any(segments::v_approximated)
             || self.horizontal.iter().any(|segment| {
                 matches!(
                     segment,

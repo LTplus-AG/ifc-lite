@@ -44,7 +44,17 @@ const TEXT = {
     : `The viewer cannot show its map conversion ${idsInModel(at)} at its own scale in the merged unit, so its Scale is written as the IFC specification reads it.`,
   mergeImplicitMapUnit: (at: IdsInModel) => `The map unit of ePSet_MapConversion ${idsInModel(at)} stays implicit, with no ePSet_ProjectedCRS or no MapUnit normalize could write; the viewer reads it as metres.`,
   mergeScaleLeft: (at: IdsInModel) => `Normalize could not rewrite the Scale property of ePSet_MapConversion ${idsInModel(at)}, so the viewer shows it at another scale in the merged unit.`,
+  // Merged models whose units differ, see `merged-unit-verdict.ts`. `units` is a list such as `length, plane angle`.
+  mergeFederated: ({ count, units }: UnitsOfModels) => `${count} model(s) had ${units} units differing from the first model and were federated as separate IfcProject roots, each with its own units.`,
+  // Sentences that follow `mergeFederated`: this one, then one of the two ways out
+  mergeSeveralProjects: ({ projects }: { projects: number }) => `The output therefore contains ${projects} IfcProject instances, which intentionally relaxes the IfcSingleProjectInstance rule (SIZEOF(IfcProject) <= 1). Some viewers only show the first project, or read every project in its units.`,
+  mergeFederatedNormalize: () => "Pass unitReconciliation:'normalize' to rescale them into one single-unit project when dimensional unit scales can be resolved, or 'assume-shared' when units are already normalised.",
+  mergeFederatedAngle: () => "unitReconciliation:'normalize' does not convert angles, so it keeps a model with another plane angle unit apart too. Export that model again in the first model's angle unit to merge it into one project.",
+  // Here `units` are IFC unit types such as `MASSUNIT`.
+  mergeUnitsNotConverted: ({ count, units }: UnitsOfModels) => `${count} model(s) were merged into the first model's project although these units differ: ${units}. The merge does not convert them, so the values are now read in the first model's units.`,
 };
+
+interface UnitsOfModels { count: number; units: string }
 
 /** Records of one model of a merge: `ids` as `#1, #2`, which are ids in that model and not in the merged file. */
 interface IdsInModel { ids: string; model: string }

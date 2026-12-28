@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * English texts of the exporter's warnings (#14777). Each `ExportWarningCode` of `@ifc-lite/export` has one, in the words of the package. Only the lines with a list of `ids` are worded for one record or more.
+ * English texts of the exporter's warnings (#14777). Each `ExportWarningCode` of `@ifc-lite/export` has one, in the words of the package. Only the lines with a list of `ids` are worded for one record or more. The lines about units of merged models name the choices of the export dialog instead of the options of the package.
  * Registered by `lib/export/export-warnings.ts`; loads with an export.
  */
 export const exportWarningsEn = {
@@ -36,4 +36,20 @@ export const exportWarningsEn = {
   'exportWarning.mergeConversionScale': 'The viewer cannot show map conversions of "{model}" at their own scale in the merged unit, so their Scale is written as the IFC specification reads it: {ids}.',
   'exportWarning.mergeImplicitMapUnit': 'The map unit of ePSet_MapConversion in "{model}" stays implicit, with no ePSet_ProjectedCRS or no MapUnit normalize could write; the viewer reads it as metres: {ids}.',
   'exportWarning.mergeScaleLeft': 'Normalize could not rewrite the Scale property of ePSet_MapConversion in "{model}", so the viewer shows it at another scale in the merged unit: {ids}.',
+  'exportWarning.mergeFederated': {
+    one: '{countDisplay} model has other units than the first model ({units}). It was kept apart, with its own units.',
+    other: '{countDisplay} models have other units than the first model ({units}). They were kept apart, each with its own units.',
+  },
+  'exportWarning.mergeSeveralProjects': 'The file therefore contains {projects} IfcProject instances, although IFC allows only one. Some programs only show the first project, or read every project in its units.',
+  'exportWarning.mergeFederatedNormalize': 'To write one project in the units of the first model, choose “Normalize to first model” under “Mixed units”. This converts models with another length unit, if their units can be read. If the values already share one unit, choose “Assume shared unit”.',
+  'exportWarning.mergeFederatedAngle': '“Normalize to first model” does not convert angles, so it keeps a model with another plane angle unit apart too. To merge that model into one project, export it again in the angle unit of the first model.',
+  'exportWarning.mergeUnitsNotConverted': {
+    one: '{countDisplay} model was merged into the project of the first model although these units differ: {units}. The merge does not convert them, so the values are now read in the units of the first model.',
+    other: '{countDisplay} models were merged into the project of the first model although these units differ: {units}. The merge does not convert them, so the values are now read in the units of the first model.',
+  },
+  'exportWarning.unit.length': 'length',
+  'exportWarning.unit.planeAngle': 'plane angle',
+  'exportWarning.unit.area': 'area',
+  'exportWarning.unit.volume': 'volume',
+  'exportWarning.unit.list': '{units}, {next}',
 } as const;

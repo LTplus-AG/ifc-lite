@@ -806,10 +806,12 @@ georeferencing edits were not written, for the reason in `code`. In a merged exp
 as `code` and `params`, and the others in `also`, each with its own `code` and `params`.
 So far only warnings about georeferencing and map units have an entry, and in a merged
 export the notes about the schema and the georeferencing of a model that was converted to
-the first model's length unit. The warnings that merged models have different units,
-whether a model was kept as its own project or a unit such as that of mass was not
-converted, have none. Neither have the reasons why `normalizeMapGeometry` left a model as
-it is. Show the English line for the others.
+the first model's length unit, and the warnings that merged models have different units.
+`mergeFederated` means that models were kept as their own projects: `count` is their
+number, and `units` lists `length`, `plane angle`, `area` or `volume`, separated by `, `.
+`mergeUnitsNotConverted` means that models were merged although units such as `MASSUNIT`
+differ; its `units` lists those IFC unit types. All other lines have no entry, such as the
+reasons why `normalizeMapGeometry` left a model as it is. Show the English line for them.
 
 #### Editing the coordinate reference system in STEP
 

@@ -254,6 +254,12 @@ impl SweptDiskSolidProcessor {
             return Ok(None);
         }
 
+        let mut curve_points = curve_points;
+        let tangents = super::tangents::SweepTangents::for_samples(
+            &directrix.ifc_type,
+            &mut curve_points,
+            tangents,
+        );
         let segments = quality.swept_disk_segments(radius * decoder.length_unit_scale());
         Ok(Some(SweptDiskPlan { curve_points, radius, inner_radius, segments, tangents, miter_chords, arc_tangents }))
     }

@@ -46,7 +46,7 @@ describe.skipIf(!RATTLE_BIN_DIR)('live certification', { timeout: 60_000 }, () =
     expect(receipt).toMatchObject({
       verdict: 'pass', findingsTotal: 0, model: { schema: 'IFC4_ADD2_TC1', declaredSchema: ['IFC4'], headerViewDefinition: 'ReferenceView_V1.2' },
       coverage: { whereCompiled: 651, whereTotal: 652, skippedRules: ['IfcTransformer.CorrectTypeAssigned'], notEvaluated: [] },
-      verifier: { rattleIfcCommit: '68c92451b1d6594ba06942672ac99d8b79bf429d', axioms: 0, total: true },
+      verifier: { rattleIfcCommit: '0becf0a6bddc3a60fad6b74ba4e0c8306f62bb62', axioms: 0, total: true },
     });
     expect(Object.keys(receipt.verifier.binarySha256s).sort()).toEqual(['ifc-certify', 'ifc-check', 'ifc-parse', 'ifc-type', 'ifc-where']);
 

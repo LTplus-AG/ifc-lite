@@ -2,28 +2,56 @@
    - License, v. 2.0. If a copy of the MPL was not distributed with this
    - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
-<title id="title">ifc-rattle mark</title><desc id="desc">A friendly teal snake coils around an isometric structural IFC cube. Three golden rattle segments and a verification check rise from its tail.</desc>
-<g transform="translate(0 0) scale(1.0)" stroke-linejoin="round" stroke-linecap="round">
-      <!-- isometric IFC block -->
-      <path d="M256 70 414 160 256 250 98 160Z" fill="#e9f8f3" stroke="#102b3a" stroke-width="18"/>
-      <path d="M98 160 256 250 256 438 98 347Z" fill="#27c69b" stroke="#102b3a" stroke-width="18"/>
-      <path d="M414 160 256 250 256 438 414 347Z" fill="#16a47f" stroke="#102b3a" stroke-width="18"/>
-      <!-- crisp structural bays -->
-      <path d="M177 205v187m158-187v187M177 205l79 45 79-45M177 299l79 46 79-46" fill="none" stroke="#d5fff0" stroke-width="12" opacity=".96"/>
-      <path d="M256 70v180" fill="none" stroke="#102b3a" stroke-width="12" opacity=".24"/>
-      <!-- the snake coils around the left edge; its tail rises into the rattle -->
-      <path d="M98 160C75 202 77 244 98 273c17 24 48 28 68 10 18-17 15-44-3-56-17-12-42-3-44 17-2 16 14 25 28 18" fill="none" stroke="#102b3a" stroke-width="34"/>
-      <path d="M98 160C75 202 77 244 98 273c17 24 48 28 68 10 18-17 15-44-3-56-17-12-42-3-44 17-2 16 14 25 28 18" fill="none" stroke="#32d6a8" stroke-width="23"/>
-      <!-- head peeking over the upper right corner, with a small friendly tongue -->
-      <path d="M334 119c10-30 42-43 70-27l27 16c10 6 12 19 5 28l-19 24c-9 12-25 15-39 10l-25-9c-16-6-24-25-19-42Z" fill="#32d6a8" stroke="#102b3a" stroke-width="13"/>
-      <circle cx="405" cy="119" r="5.8" fill="#102b3a" stroke="none"/>
-      <path d="M417 139q-10 8-19 3" fill="none" stroke="#102b3a" stroke-width="5"/>
-      <path d="M398 145l-3 8m3-8 5 6" fill="none" stroke="#ff6b78" stroke-width="3.5"/>
-      <!-- three gold rattle segments and a verification check at the left tail tip -->
-      <path d="M91 183c-11-20-18-39-25-57" fill="none" stroke="#102b3a" stroke-width="12"/>
-      <circle cx="83" cy="164" r="14" fill="#ffbf47" stroke="#102b3a" stroke-width="8"/>
-      <circle cx="73" cy="137" r="14" fill="#ffbf47" stroke="#102b3a" stroke-width="8"/>
-      <circle cx="64" cy="110" r="13" fill="#ffbf47" stroke="#102b3a" stroke-width="8"/>
-      <path d="m53 77 8 8 17-23" fill="none" stroke="#102b3a" stroke-width="12"/>
-      <path d="m53 77 8 8 17-23" fill="none" stroke="#ffbf47" stroke-width="6"/>
-    </g></svg>
+<title id="title">ifc-rattle</title>
+<desc id="desc">An emerald rattlesnake coils around an isometric structural frame. Three gold rings lead to a check in a diamond.</desc>
+<defs>
+  <linearGradient id="glass" x2=".32" y2="1">
+    <stop stop-color="#fbfffc"/><stop offset="1" stop-color="#91e6dd"/>
+  </linearGradient>
+  <linearGradient id="steel" x2="1" y2=".3">
+    <stop stop-color="#075569"/><stop offset="1" stop-color="#10283c"/>
+  </linearGradient>
+  <linearGradient id="coil" x1=".04" y1=".42" x2=".98" y2=".56">
+    <stop stop-color="#00b695"/><stop offset=".14" stop-color="#3ef4b2"/>
+    <stop offset=".46" stop-color="#0acb96"/><stop offset=".63" stop-color="#00ab8e"/>
+    <stop offset=".92" stop-color="#007f80"/><stop offset="1" stop-color="#14cbaa"/>
+  </linearGradient>
+  <linearGradient id="hood" x1=".07" y1=".76" x2=".75" y2=".42">
+    <stop stop-color="#00d898" stop-opacity="0"/><stop offset=".5" stop-color="#22efab"/><stop offset="1" stop-color="#12d298"/>
+  </linearGradient>
+  <linearGradient id="gold" x2=".15" y2="1">
+    <stop stop-color="#ffea90"/><stop offset=".55" stop-color="#ffc23a"/><stop offset="1" stop-color="#ff9521"/>
+  </linearGradient>
+</defs>
+<g stroke="#092739" stroke-linejoin="round" stroke-linecap="round">
+  <!-- Projection along the three principal axes -->
+  <path d="M237 35 417 139V370L237 474 57 370V139Z" fill="url(#steel)" stroke="#72c8c4" stroke-width="20"/>
+  <path d="M237 35 417 139V370L237 474 57 370V139Z" fill="url(#steel)" stroke-width="14"/>
+  <path d="M57 139 237 35 417 139 237 243Z" fill="url(#glass)" stroke-width="14"/>
+  <path d="M57 139 237 243V474L57 370Z" fill="#398c98" stroke-width="13"/>
+  <path d="M157 93 235 138M317 93 239 138" stroke="#41959d" stroke-width="6" opacity=".68"/>
+  <path d="M69 159 237 256 405 159M237 256V460M147 204V412M327 204V412" stroke="#8adbd4" stroke-width="10" fill="none" stroke-linecap="butt"/>
+  <!-- Broad outer coil and shaded lower edge -->
+  <path d="M185 117 74 181C7 220 10 286 75 324L198 395Q237 417 276 395L413 316C479 278 490 202 452 161L428 157V195Q428 224 375 254L253 324Q237 333 221 324L107 258Q89 248 108 237L205 183Q219 188 231 188L288 186Q305 185 315 176L336 158Q347 147 334 137L313 114Q302 101 285 96L254 86Q216 77 185 117Z" fill="#00636b" stroke-width="15"/>
+  <path d="M185 117 74 181C8 219 12 269 81 309L198 376Q237 399 276 376L413 297C464 267 474 203 448 163L428 160V195Q428 224 375 254L253 324Q237 333 221 324L107 258Q89 248 108 237L205 183Q219 188 231 188L288 186Q305 185 315 176L336 158Q347 147 334 137L313 114Q302 101 285 96L254 86Q216 77 185 117Z" fill="url(#coil)" stroke="none"/>
+  <path d="m104 287 19 2 11 16-19-2Zm36 20 19 2 11 16-19-2Zm36 21 19 2 11 16-19-2Z" fill="#006f68" stroke="none"/>
+  <path d="M185 117Q216 77 254 86L285 96Q302 101 313 114L334 137Q347 147 336 158L315 176Q305 185 288 186L231 188Q219 188 205 183L149 215 128 150Z" fill="url(#hood)" stroke="none"/>
+  <path d="M42 240Q48 208 82 189L191 126Q223 86 254 96L283 105Q243 96 216 116L199 135 84 201Q56 216 42 240M452 206Q442 228 385 264L259 337Q237 350 214 336L106 274 219 331Q237 341 254 331L379 259Q433 229 452 206" fill="#a0ffcf" stroke="none"/>
+  <!-- Wedge-shaped head and pale jaw -->
+  <path d="M198 150Q246 168 285 166L333 150 311 169Q303 178 289 179L231 181Q210 179 198 150Z" fill="#a8ffd2" stroke="none"/>
+  <path d="M220 152Q258 172 335 151" fill="none" stroke-width="8"/>
+  <path d="M223 114 268 119Q268 140 249 140Q232 140 223 114Z" fill="#092739" stroke-width="4"/>
+  <path d="m244 121 11 1-4 13Z" fill="#fff3a8" stroke="none"/>
+  <path d="m304 134 5 4" stroke-width="7"/>
+  <!-- Three gold segments end in a proof diamond. -->
+  <g transform="translate(443 166) rotate(6)" fill="url(#gold)" stroke-width="10">
+    <path d="M427 139Q442 139 460 144C484 149 480 181 458 180L427 176Z" transform="rotate(-6) translate(-443 -166)"/>
+    <path d="M413 127Q411 115 427 115L461 119C480 120 478 148 460 146L428 142Z" transform="rotate(-6) translate(-443 -166)"/>
+    <rect x="-24" y="-72" width="48" height="25" rx="12"/>
+    <g transform="rotate(-6 0 -108)">
+      <path d="m0-67-41-41 41-41 41 41Z"/>
+      <path d="m-15-108 10 10 18-20" fill="none" stroke-width="10"/>
+    </g>
+  </g>
+</g>
+</svg>

@@ -17,6 +17,7 @@ use crate::mesh::Mesh;
 mod batch_oracle;
 use batch_oracle::validate_lenient_batch;
 
+mod operand_pairs;
 mod batch_subtract;
 pub use batch_subtract::BatchSubtract;
 
@@ -212,6 +213,10 @@ pub(crate) fn subtract_with_change(host: &Mesh, cutter: &Mesh, opening: bool) ->
     let weld = if opening { promote_subtract_cutter_onto_host_faces } else { promote_cutter_verts_onto_host_faces };
     weld(&mut c, &h);
     if super::budget::tripped() { return (Mesh::new(), false, false); }
+    // Count the same snapped, welded boxes the arrangement will intersect.
+    if !opening && !operand_pairs::admit(&h, &c) {
+        return (Mesh::new(), false, false);
+    }
     let c = orient_outward(c);
     let (tris, changed, conforming) = difference_all_lenient_with_conformity(&h, &[&c]);
     (tris_to_mesh_without_plane_tags(&tris), changed, conforming)

@@ -100,20 +100,16 @@ The health answer must have `"ephemeralKey": false`, the commit from step 1 as `
 
 ## 4. Deploy the site
 
-1. In Vercel, import `LTplus-AG/ifc-lite` as a new project named `certify-web`. Set Root Directory to `apps/certify-web`, and keep access to files outside it on.
-2. In Settings > Environments > Production, set the branch to `production`. [vercel.json](../certify-web/vercel.json) turns off all others.
+1. In Vercel, import `LTplus-AG/ifc-lite` as a new project named `ifc-lite-certify`. Set Root Directory to `apps/certify-web`, and keep access to files outside it on.
+2. Keep Production Branch set to `main`. [vercel.json](../certify-web/vercel.json) enables automatic production deployments on every merge to `main` and turns off preview branches.
 3. Add both domains, and create the DNS records that Vercel shows. Neither domain may redirect to the other, because each one publishes the keys itself.
 
    ```bash
-   vercel domains add certify.ifclite.dev certify-web
-   vercel domains add certify.ifclite.com certify-web
+   vercel domains add certify.ifclite.dev ifc-lite-certify
+   vercel domains add certify.ifclite.com ifc-lite-certify
    ```
 
-4. Deploy `main` now, or wait for the nightly run. This also deploys the other Vercel projects of this repository.
-
-   ```bash
-   gh workflow run deploy-nightly.yml --repo LTplus-AG/ifc-lite --ref main
-   ```
+4. Every merge to `main` touching `apps/certify-web` (or its workspace dependencies) triggers a Vercel production deploy automatically.
 
 `vercel.json` forwards only `/.well-known/ifc-certify-keys.json` to `certify-api.ifclite.dev`. It does not forward `/api/*`: the browser uploads straight to the service, whose address is in [.env.production](../certify-web/.env.production). The service must therefore allow both sites as origins, which both files in `deploy/` do. Check both:
 

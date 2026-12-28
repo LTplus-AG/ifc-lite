@@ -1484,6 +1484,19 @@ does not change the file. `stats.meshCount` counts the mesh nodes written.
 A `changesOnly` file has no geometry, because its source keeps its own: with meshes
 in `geometryResult` it needs `includeGeometry: false`, or the export is refused.
 
+A full export of an IFCX file with ifcx-param data keeps that data (`ifcxparam::*`)
+for every parametric element the session did not change: its inputs, its stamps, its
+type, its stored shape and the definitions, so the file can be read again as
+parametric. Such an element has its placement as `usd::xformop` and its stored shape
+in child nodes, not a mesh at absolute coordinates. The stamps are checksums of the
+inputs and the shape, so after any edit of an element, also of a property, the file
+has none of this data for it. The same goes for an element that `geometryResult`
+shows in another place or shape than the stored one or with a texture, that has another
+mesh beside its stored shapes, or whose stamps do not fit its inputs, and for all elements when the project is not in the file, or with
+`includeGeometry: false`, `includeProperties: false`, `onlyTreeEntities: false` or a
+`stripPathPrefix` that changes their paths. `result.stats.parametricDataLeftOut`
+names each of them. They are written like any other element.
+
 The file has the georeferencing of the model as `ifclite::georeference::v1`, on the
 `IfcProject` node or on the node an IFCX source has it on. If the session deleted
 that node, a full file has it on the project. Edits passed as

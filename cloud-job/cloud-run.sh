@@ -68,7 +68,8 @@ if [ $MODE = rust ]; then
     [ $rc = 0 ] || grep -aE -A12 '^error|^ *(FAIL|SIGABRT|SIGKILL|TIMEOUT) \[' "$W/$n.log" | cut -c1-240 | head -60 >> "$R"; }
   run lockfile cargo metadata --locked --format-version 1 --no-deps
   run clippy cargo clippy --workspace --all-targets -- -D warnings
-  export CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_TEST_OPT_LEVEL=1 CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_PROFILE_TEST_DEBUG=line-tables-only
+rm -rf target; export CARGO_INCREMENTAL=0; df -h . | tail -1
+  export CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_TEST_OPT_LEVEL=1 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
   run nextest-run cargo nextest run "${PK[@]}" --profile ci
   run doctests cargo test "${PK[@]}" --doc
   # EXTRA="cmd;cmd": more commands on the candidate. RED=<commit> REDCMDS="cmd;cmd": base plus tests only, same target dir.

@@ -21,6 +21,7 @@ mod degenerate_check;
 mod group_cut;
 mod half;
 mod normals;
+mod open_host;
 pub(crate) mod plane_eps;
 mod topology_diagnostic;
 mod union;
@@ -167,7 +168,7 @@ pub struct ClippingProcessor {
     /// on the `processors/boolean` path, METRES on `router/layers`. See
     /// [`plane_eps`] for the frames, the sizing and the KNOWN LIMITATION.
     pub epsilon: f64,
-    /// Metres per caller unit, used only by the physical ring-width noise gate.
+    /// Metres per caller unit (consolidation, closure audit, and open-host recut).
     length_unit_scale: f64,
     /// Boolean / CSG failures recorded since the last `take_failures()`.
     /// Interior-mutable so the existing `&self` API stays unchanged.
@@ -364,7 +365,9 @@ impl ClippingProcessor {
             );
             return GroupCut::Rejected(GroupReject::BudgetTripped);
         }
-        let (result, closed) = match self.accept_cut(raw, opening, false) {
+        let (result, closed) = match self.accept_cut(
+            raw, opening, false, changed.then_some((host_mesh, &[opening_mesh][..])),
+        ) {
             Ok(accepted) => accepted,
             Err(refused) => return GroupCut::Rejected(refused),
         };

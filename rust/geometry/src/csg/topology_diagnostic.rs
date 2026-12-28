@@ -103,14 +103,31 @@ impl ClippingProcessor {
 
     /// One kernel cut with its faces merged and checked, and whether it is
     /// closed where that had to be measured.
+    ///
+    /// `check_shells` guards against seams when merging a batch. Only a changed
+    /// cut that fits in one arrangement supplies `made_from` for a second cut.
     pub(super) fn accept_cut(
-        &self, raw: Mesh, opening: bool, check_shells: bool,
+        &self, raw: Mesh, opening: bool, check_shells: bool, made_from: Option<(&Mesh, &[&Mesh])>,
     ) -> Result<(Mesh, Option<bool>), GroupReject> {
-        self.first_accepted(if opening {
+        let before = self.failure_count();
+        let accepted = self.first_accepted(if opening {
             self.consolidate_opening_cut(raw, check_shells)
         } else {
             CutCandidates { cut: self.consolidate_operand(raw), closed: None, spare: None }
-        })
+        });
+        let first = match &accepted {
+            _ if !opening => return accepted,
+            Ok((cut, closed)) if !cut.is_empty() && *closed != Some(true) => Some(cut),
+            Err(GroupReject::GateRejected) => None,
+            _ => return accepted,
+        };
+        match made_from.and_then(|(host, cutters)| self.recut_open_host(first, host, cutters)) {
+            Some(again) => {
+                self.truncate_failures(before);
+                Ok((again, None))
+            }
+            None => accepted,
+        }
     }
 
     /// The first candidate no check refuses. Where the spare is taken, the

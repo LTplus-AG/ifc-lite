@@ -17,6 +17,7 @@ import { loadStoreyAdapter } from '@/sdk/adapters/store-adapter-storey';
 import { createMainViewerToolHost } from '../main-viewer-host';
 import { dispatchMainViewerTool, type AgentToolResult } from '../main-viewer-dispatch';
 import { viewerOperation } from './registry';
+import { readArtifact } from './artifacts';
 import type { ToolHost } from '../types';
 import { BACK_WALL, GROUND_STOREY, SAMPLE_MODEL, seedAuthoringSample } from '@/test/authoring-sample-fixture';
 import { fixtureModel } from '@/test/store-fixture';
@@ -213,6 +214,41 @@ describe('authoring operations write the named target (#10793)', () => {
     assert.equal((await invoke('placement.rotation', { angle: 0.5, pivot: [0, 0, 0], placement_revision: revision })).isError, true);
     const after = useViewerStore.getState().modelPlacement;
     assert.deepEqual(after.preview?.modelIds, [OTHER]); assert.equal(after.placements.has(OTHER), false);
+  });
+
+  it('#14889 a model whose saved heading cannot be read before it has loaded is not moved, turned, locked, reset, imported or exported', async () => {
+    const s = useViewerStore.getState(), rotation = { angle: 1, pivot: [1, 2, 0] as const }, frame = placementFrameKey(s);
+    const modelPlacement = { ...s.modelPlacement, placements: new Map([[SAMPLE_MODEL, { translation: [0, 0, 0] as const, rotation, locked: false, unread: 'loading' as const }]]) };
+    useViewerStore.setState({ modelPlacement, models: new Map([...s.models, [OTHER, fixtureModel(OTHER)]]) });
+    const placement_revision = modelPlacement.revision;
+    const content = JSON.stringify({ version: 1, units: 'm', axes: 'engineering-z-up', frameKey: frame, models: [{ instanceId: SAMPLE_MODEL, sourceContentHash: null, translation: [0, 0, 0], locked: false }] });
+    for (const [id, input] of [
+      ['placement.translation.preview', { delta: [1, 0, 0], placement_revision }], ['placement.translation.preview', { delta: [1, 0, 0], model_ids: [SAMPLE_MODEL, OTHER], placement_revision }],
+      ['placement.rotation', { ...rotation, placement_revision }], ['placement.lock', { locked: true, placement_revision }],
+      ['placement.translation.action', { action: 'reset', placement_revision }],
+      ['placement.manifest.import', { content, bindings: [{ saved_instance_id: SAMPLE_MODEL, model_id: SAMPLE_MODEL }], placement_revision }], ['placement.manifest.export', {}],
+    ] as const) {
+      const result = await invoke(id, input);
+      assert.equal(result.errorCode, 'UNSUPPORTED_OPERATION', `${id}: ${result.text}`);
+      assert.match(result.text, /still loading/, id);
+      assert.equal(useViewerStore.getState().modelPlacement, modelPlacement, id);
+    }
+    useViewerStore.setState({ modelPlacement: { ...modelPlacement, placements: new Map([[SAMPLE_MODEL, { ...modelPlacement.placements.get(SAMPLE_MODEL)!, unread: 'failed' as const }]]) } });
+    assert.match((await invoke('placement.manifest.export')).text, /did not load completely/);
+  });
+
+  it('#14889 exports the heading of a model that is not drawn yet with the frame its point is measured from', async () => {
+    const s = useViewerStore.getState(), zero = { x: 0, y: 0, z: 0 }, box = { min: zero, max: zero }, sample = s.models.get(SAMPLE_MODEL)!, other = fixtureModel(OTHER);
+    const coordinateInfo = { originShift: zero, originalBounds: box, shiftedBounds: box, hasLargeCoordinates: true, wasmRtcOffset: { x: 100, y: 200, z: 300 } };
+    // As the store holds it: the top-level geometry is the active model's, and every model has the time it was loaded at.
+    useViewerStore.setState({ geometryResult: null,
+      models: new Map([[SAMPLE_MODEL, { ...sample, loadedAt: 1, geometryResult: null }], [OTHER, { ...other, loadedAt: 2, geometryResult: { meshes: [], totalTriangles: 0, totalVertices: 0, coordinateInfo } }]]),
+      modelPlacement: { ...s.modelPlacement, placements: new Map([[SAMPLE_MODEL, { translation: [0, 0, 0] as const, rotation: { angle: 1, pivot: [1, 2, 0] as const }, locked: false }]]) } });
+    const result = await invoke('placement.manifest.export');
+    assert.equal(result.isError, false, result.text);
+    const { data } = await readArtifact(host, (result.structured as { result: { artifact_id: string } }).result.artifact_id, 0, 65536);
+    const { models } = JSON.parse(Buffer.from(data, 'base64').toString('utf8')) as { models: Array<{ instanceId: string; pivotOffset?: number[] }> };
+    assert.deepEqual(models.find(({ instanceId }) => instanceId === SAMPLE_MODEL)?.pivotOffset, [100, 200, 300]);
   });
 
   it('#60 undo, redo and reset keep another model\'s preview', async () => {

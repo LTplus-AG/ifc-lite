@@ -17,6 +17,7 @@ import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { InstanceExtent, InstanceFrame, InstancePointMap, Renderer, SceneContents } from '@ifc-lite/renderer/core';
 import { moveShapes } from '@/lib/geometry-backing/shape-moves';
 import { currentLevel } from '@/lib/geometry-backing/stored-placement';
+import { instancesHalfPlaced, placeInstances } from '@/lib/model-placement/instance-turns';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { peekViewerStore } from '@/store/viewerStoreHandle';
 import { localIdInParseRange } from '@/store/globalId';
@@ -30,6 +31,13 @@ export interface ModelInstanceAlignment {
   readonly frame: InstanceFrame;
   /** Express ids, the model's own, of elements with a part too large for one transform; they are re-meshed as ordinary meshes. */
   readonly oversized: ReadonlySet<number>;
+  /**
+   * The model's own pre-alignment coordinate frame that `frame.map` expects as input (#15099).
+   * Kept immutable across later `convergeFederationRtcFrame` rebases of `preAlignment` so
+   * symbolic and alignment overlay parsers stay in the model's native small-coordinate frame
+   * instead of quantizing local coordinates against a distant foreign RTC anchor.
+   */
+  readonly sourceCoordinateInfo?: CoordinateInfo;
 }
 
 type AlignedModel = Pick<FederatedModel, 'instanceAlignment' | 'idOffset' | 'maxExpressId'>;
@@ -53,10 +61,14 @@ export class InstanceAlignmentPass {
   constructor(private readonly measure: MeasureInstances) {}
 
   /** Measure the occurrences under `map`; null refuses the alignment because one has no place in the target frame. */
-  stage(map: InstancePointMap): InstanceExtent | null {
+  stage(map: InstancePointMap, sourceCoordinateInfo?: CoordinateInfo): InstanceExtent | null {
     const extent = this.measure(map);
     if (extent.unmapped > 0) return null;
-    this.aligned = { frame: { map }, oversized: extent.oversized };
+    this.aligned = {
+      frame: { map },
+      oversized: extent.oversized,
+      ...(sourceCoordinateInfo ? { sourceCoordinateInfo: structuredClone(sourceCoordinateInfo) } : {}),
+    };
     return extent;
   }
 
@@ -90,8 +102,13 @@ export function drawInstancesAligned(
 ): void {
   const frame = model?.instanceAlignment?.frame ?? null, level = currentLevel();
   const before = level.size > 0 && model ? scene().getModelInstanceFrame?.(index) : undefined;
-  if (!model || before === undefined || before === frame) { target.setModelInstanceFrame?.(index, frame); return; }
-  withoutLifts(scene(), model, () => target.setModelInstanceFrame?.(index, frame));
+  const again = instancesHalfPlaced(index); // the scene may name this frame already, though not all shapes stand in it
+  const draw = () => placeInstances(index, () => scene()?.getModelInstanceFrame?.(index), () => {
+    if (again) target.setModelInstanceFrame?.(index, { map: frame?.map ?? ((x, y, z) => [x, y, z]) });
+    target.setModelInstanceFrame?.(index, frame);
+  });
+  if (!model || before === undefined || (before === frame && !again)) draw();
+  else withoutLifts(scene(), model, draw);
 }
 
 /** Run `apply` while the occurrences of `model` stand at their loaded heights. The lifts go back on along the axes that hold then. */

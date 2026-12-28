@@ -12,9 +12,8 @@ import type { PickResult } from '@ifc-lite/renderer';
 import type { MouseHandlerContext } from './mouseHandlerTypes.js';
 import { openContextMenuAt } from './contextMenuSelection.js';
 import { useViewerStore } from '@/store';
-import { toast } from '@/components/ui/toast';
 import { routeCommandPointer } from './commandPointer.js';
-import { runToolAt } from './toolTap.js';
+import { pickAppearanceFaceAt, runToolAt } from './toolTap.js';
 import { fieldTelemetry } from '@/lib/perf/fieldTelemetryLoader';
 import { raycastForPolylinePoint, isNearPolylineStart,
   isDuplicateClickPoint,
@@ -23,8 +22,6 @@ import { handlePointClick } from './measurePointMode.js';
 import { pressOutlivedReset } from './distanceClick.js';
 import { viaReadback } from './measureReadback.js';
 import { rememberVertexPress, unsnapFromPrevious } from './measurePress.js';
-import { pickViewportAppearanceFace, viewportFacePickError } from './appearance/face-mask/viewport-face-picker.js';
-import { resolve as translate } from '@/i18n/registry';
 import { refuseCaptureHeldPick } from '@/lib/viewport-capture';
 import { isGeometryRestoreHeld } from '@/lib/pick-gating';
 import { tryPhotorealFocusPick } from '@/lib/photoreal/photoreal-focus-picker';
@@ -65,8 +62,7 @@ export async function handleSelectionClick(ctx: MouseHandlerContext, e: MouseEve
   }
 
   if (tool === 'appearance-face') {
-    const message = viewportFacePickError(pickViewportAppearanceFace(renderer.raycastScene(x, y, ctx.getPickOptions())?.intersection ?? null));
-    if (message) toast.error(translate(message));
+    pickAppearanceFaceAt(renderer, canvas, x, y, ctx.getPickOptions, () => ctx.activeToolRef.current === 'appearance-face');
     return;
   }
 

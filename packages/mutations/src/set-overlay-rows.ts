@@ -29,7 +29,8 @@ export function readSetOverlay(value: unknown, kind: Kind, setName: string | und
     const parsed = name !== undefined && row ? read(row, name) : undefined;
     return parsed === undefined ? [] : [[prefix + name, parsed] as [string, M]];
   });
-  const base = { entityId, setName, masked };
+  // A mark that cannot be read counts as none.
+  const base = { entityId, setName, masked, ...(value.ownRows === true && { ownRows: true as const }) };
   const id = isRecord(created) && typeof created.globalId === 'string' ? created.globalId : undefined;
   let side: SetOverlaySnapshot, read: number;
   if (kind === 'property') {
@@ -41,7 +42,7 @@ export function readSetOverlay(value: unknown, kind: Kind, setName: string | und
     const quantities = quantityRows(members.map(row => isRecord(row) ? { ...row, quantityType: row.type } : row), setName)
       .map(({ quantityType, ...row }) => ({ ...row, type: quantityType }));
     read = quantities.length;
-    // A mark that cannot be read is left out: its row then counts as one that two sets can have.
+    // One that cannot be read is left out: its row then counts as one of this set.
     const otherSets = rows((row, name) => quantityEdit(row, name, setName), Array.isArray(value.otherSets) ? value.otherSets : []);
     side = { ...base, kind, entries: rows((row, name) => quantityEdit(row, name, setName)), ...(otherSets.length > 0 && { otherSets }),
       created: created === null ? null : { name: setName, ...(id !== undefined && { globalId: id }), quantities } };

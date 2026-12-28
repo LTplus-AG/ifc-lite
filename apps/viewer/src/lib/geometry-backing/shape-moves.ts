@@ -68,7 +68,7 @@ export function writeShapes<T>(beforeWrite: (mesh: MeshData) => void, apply: (be
   }
 }
 
-interface MovingScene {
+interface MovingScene extends Pick<SceneContents, 'withEntityMoves'> {
   isInstancedEntity?(id: number): boolean;
   /** A move as drawn, in the axes of the stored shard. */
   instancedSourceMove?(id: number, move: Move): Move | null;
@@ -85,11 +85,18 @@ export function moveShapes(
   // Asked first: only what the scene holds now is moved, and in the pose it has now.
   const instances = new Map<number, Move>();
   if (listeners.size > 0 && translations) for (const [id, move] of translations) if (scene.isInstancedEntity?.(id)) instances.set(id, scene.instancedSourceMove?.(id, move) ?? move);
-  try {
-    return writeShapes(beforeWrite, apply);
-  } finally {
-    if (instances.size > 0) for (const listener of listeners) listener.instancesMoved(instances);
-  }
+  const written = new Map<Float32Array, number>();
+  const run = (save?: (mesh: MeshData, rotates: boolean) => void) => apply(mesh => {
+    beforeWrite(mesh);
+    save?.(mesh, translations === null);
+    written.set(mesh.positions, mesh.expressId);
+  });
+  // The scene restores in-place writes on failure. Neither kind of stored shape
+  // has changed until the last occurrence and GPU-only move have committed.
+  const moved = scene.withEntityMoves ? scene.withEntityMoves(run) : run();
+  if (written.size > 0) for (const listener of listeners) listener.rewritten(written);
+  if (instances.size > 0) for (const listener of listeners) listener.instancesMoved(instances);
+  return moved;
 }
 
 /** Take elements out of the scene and tell the stored copy which of them had instances there. */

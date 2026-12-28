@@ -42,6 +42,7 @@ import { shownRefusal } from '@/lib/refusal';
 import { generateZonesFromStoreys } from '@/hooks/useZoneStoreyGeneration';
 import { selectElementsInZone } from '@/hooks/useZoneSelection';
 import { useZoneGeometrySplit } from '@/hooks/useZoneGeometrySplit';
+import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
 import { ZoneApportionSummary } from './ZoneApportionSummary';
 import { ZoneRow } from './ZoneRow';
 import { ZoneWriteBackControl } from './ZoneWriteBackControl';
@@ -56,6 +57,9 @@ export function ZonesPanel({ onClose }: ZonesPanelProps) {
   const zoneSets = useViewerStore((s) => s.zoneSets);
   const editingZone = useViewerStore((s) => s.editingZone);
   const zoneAssignmentTiming = useViewerStore((s) => s.zoneAssignmentTiming);
+  const models = useViewerStore((s) => s.models);
+  const modelPlacement = useViewerStore((s) => s.modelPlacement);
+  const displacedModel = [...models.values()].find((m) => storedShapesDisplaced({ modelPlacement }, m));
   const createZoneSet = useViewerStore((s) => s.createZoneSet);
   const removeZoneSet = useViewerStore((s) => s.removeZoneSet);
   const renameZoneSet = useViewerStore((s) => s.renameZoneSet);
@@ -141,12 +145,12 @@ export function ZonesPanel({ onClose }: ZonesPanelProps) {
         closeLabel={t('zonesPanel.header.closeLabel')}
       />
 
-      <div className="flex items-center gap-1.5 border-b p-2">
+      <div className="flex flex-wrap items-center gap-1.5 border-b p-2">
         <Input aria-label={t('zonesPanel.header.newSetPlaceholder')}
           value={newSetName}
           onChange={(e) => setNewSetName(e.target.value)}
           placeholder={t('zonesPanel.header.newSetPlaceholder')}
-          className="h-7 flex-1 text-xs"
+          className="h-7 min-w-0 grow shrink basis-28 text-xs"
           onKeyDown={(e) => { if (e.key === 'Enter') handleAddSet(); }}
         />
         <Button size="sm" className="h-7" onClick={handleAddSet}>
@@ -300,12 +304,21 @@ export function ZonesPanel({ onClose }: ZonesPanelProps) {
         ))}
       </div>
 
-      {zoneAssignmentTiming && (
-        <div className="border-t p-2 text-2xs text-muted-foreground">
-          {t('zonesPanel.assignmentTimingLine', {
-            elementCount: zoneAssignmentTiming.elementCount.toLocaleString(),
-            zoneSetCount: zoneAssignmentTiming.zoneSetCount, elapsedMs: zoneAssignmentTiming.elapsedMs.toFixed(1),
-          })}
+      {(zoneAssignmentTiming || displacedModel) && (
+        <div className="border-t p-2 text-2xs text-muted-foreground space-y-1">
+          {zoneAssignmentTiming && (
+            <div>
+              {t('zonesPanel.assignmentTimingLine', {
+                elementCount: zoneAssignmentTiming.elementCount.toLocaleString(),
+                zoneSetCount: zoneAssignmentTiming.zoneSetCount, elapsedMs: zoneAssignmentTiming.elapsedMs.toFixed(1),
+              })}
+            </div>
+          )}
+          {displacedModel && (
+            <div data-zones-displaced-warning className="text-status-warn">
+              {t('modelLoad.shapesDisplaced', { model: displacedModel.name })}
+            </div>
+          )}
         </div>
       )}
     </div>

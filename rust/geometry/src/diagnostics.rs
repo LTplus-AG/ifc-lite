@@ -74,15 +74,16 @@ impl fmt::Display for BoolOp {
 /// Why a boolean operation failed or was skipped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoolFailureReason {
-    /// HISTORICAL: at least one operand exceeded the deleted legacy BSP CSG
-    /// polygon cap. The pure-Rust exact kernel has no operand cap, so this is
-    /// no longer emitted by the boolean ops; the variant (and its JSON label)
-    /// is kept for the frozen diagnostics surface and void-router plumbing.
+    /// The cut used up a work limit of the kernel (`kernel::budget`, per boolean
+    /// or per element) and was dropped. Carries the triangle counts of its two
+    /// operands. The name and JSON label are from the deleted BSP kernel, which
+    /// had a polygon cap; they stay for the frozen diagnostics surface.
     OperandTooLarge {
         polys_a: usize,
         polys_b: usize,
     },
-    /// One or both operand meshes were empty before polygon extraction.
+    /// An operand mesh came out empty and nothing explains it. One that is empty
+    /// as authored, like the intersection of two solids apart, is no failure (#14799).
     EmptyOperand,
     /// Polygon extraction yielded an empty list (degenerate / non-finite vertices).
     DegenerateOperand,
@@ -219,7 +220,7 @@ impl fmt::Display for BoolFailureReason {
         match self {
             BoolFailureReason::OperandTooLarge { polys_a, polys_b } => write!(
                 f,
-                "operand polygon counts ({polys_a}, {polys_b}) exceed BSP cap"
+                "cut stopped at a work limit of the geometry kernel (operands of {polys_a} and {polys_b} triangles)"
             ),
             BoolFailureReason::EmptyOperand => f.write_str("operand mesh empty"),
             BoolFailureReason::DegenerateOperand => f.write_str("operand polygons degenerate"),

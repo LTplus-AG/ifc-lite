@@ -17,14 +17,28 @@ impl LogNewEntity {
     pub(crate) fn authored_line(&self, to: WriteAs) -> (String, Rounded) {
         let upper = self.entity_type.to_uppercase();
         let mut rounded = Rounded::default();
-        let args = self.authored_slots(&upper, to, &mut rounded);
+        let args = self.authored_slots(&upper, to, &mut rounded, &mut Vec::new());
         (format!("#{}={upper}({});", self.express_id, args.join(",")), rounded)
     }
 
-    /// The payload, slot by slot, as class `upper`.
-    pub(crate) fn authored_slots(&self, upper: &str, to: WriteAs, rounded: &mut Rounded) -> Vec<String> {
-        let slots = self.attributes.iter().enumerate();
-        slots.filter_map(|(index, value)| rounded.slot(index, |notes| attribute_slot(upper, index, value, to, notes).map(Some))).collect()
+    /// The payload, slot by slot, as class `upper`. Refused numeric slots become `$` and go to `rejected`.
+    pub(crate) fn authored_slots(&self, upper: &str, to: WriteAs, rounded: &mut Rounded, rejected: &mut Vec<(usize, Value)>) -> Vec<String> {
+        self.attributes
+            .iter()
+            .enumerate()
+            .map(|(index, value)| {
+                let mut bad = None;
+                match rounded.slot(index, |notes| attribute_slot(upper, index, value, to, notes, &mut bad)) {
+                    Some(token) => token,
+                    None => {
+                        if let Some(val) = bad {
+                            rejected.push((index, val));
+                        }
+                        "$".to_string()
+                    }
+                }
+            })
+            .collect()
     }
 }
 

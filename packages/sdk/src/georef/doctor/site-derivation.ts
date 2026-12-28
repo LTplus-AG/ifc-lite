@@ -15,6 +15,7 @@
  * RefElevation is derived only when the CRS states a VerticalDatum.
  */
 
+import { mapAxisPair } from '@ifc-lite/parser';
 import type { CrsCatalog, CrsRequirement, GeorefFacts, GeorefReport, OperationFact, CrsFact } from '@ifc-lite/georef-check';
 import type { CrsTransformer } from '@ifc-lite/geo';
 import type { GeorefSiteDerivation } from './types.js';
@@ -63,8 +64,7 @@ export function deriveSitePosition(
 
   const lengthScale = facts.lengthUnitScale > 0 ? facts.lengthUnitScale : 1;
   const mapUnit = crs?.mapUnitScale ?? catalog.lookup(requirement.epsg)?.unitScale ?? lengthScale;
-  const a0 = op.xAxisAbscissa ?? 1;
-  const b0 = op.xAxisOrdinate ?? 0;
+  const [a0, b0] = mapAxisPair(op.xAxisAbscissa, op.xAxisOrdinate);
   const length = Math.hypot(a0, b0) || 1;
   const [a, b] = [a0 / length, b0 / length];
   const scale = op.scale ?? 1;

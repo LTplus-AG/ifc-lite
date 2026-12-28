@@ -117,6 +117,18 @@ buffers can be transferred to the host with `postMessage`. Other outcomes are
 `load-error`, `evaluation-error` and `pending`, with a diagnostic message and
 the upstream error code and field path when available.
 
+To evaluate the parametric occurrences of a file, create one
+`IfcxParamFile(documents, meshes)` with the strings of its `ifcxparam::definition`
+and `ifcxparam::mesh` attributes, and call
+`evaluate(definitionDigest, path, nodesJson, profile)` for each occurrence, in the
+order of their paths. `nodesJson` holds the occurrence and every node it inherits
+from, by path, each with its own `attributes` and `inherits`. ifcx-param resolves
+the values itself, so it also checks their kinds, the row of a type node and the
+packages it pins. An error of a node has the registry code of ifcx-param and
+names the node and the key in its message. Loaded documents and the per-file
+limits last until `free()`. An evaluation that needs more than about 1 GiB, or a
+file past its limits, gives `pending`.
+
 ## IfcAPI Class
 
 Main entry point for WASM functionality.
@@ -457,6 +469,7 @@ The global instance plan is opt-in; nothing changes until it is installed.
 - To install the plan, a worker passes both columns to `setGlobalInstancePlan`, then calls `addGlobalKeyPlan` with each chunk's planned job ids and indices.
 - With the plan installed, `processGeometryBatchPartitioned*` meshes exactly as without it, so flat meshes and geometry fingerprints are unchanged. It instances the planned geometry whatever the batch holds.
 - The shard appends an `IFNL` key trailer after the data pools: the magic, a u32 template count, then one u64 key per template record as (hi, lo) u32 words. Records sharing a key across shards of one model are one template, and every keyed record carries its geometry. Readers that predate the trailer ignore it.
+- Every shard of `processGeometryBatchPartitioned*` ends with an `IFNO` own-order mark, with or without a plan: the magic and a u32 version (1). It states that every template lists its triangles in the order of the shape itself. An occurrence whose transform mirrors (negative determinant) has them reversed, with the second and third corner swapped. A copy whose stored f32 transform is too flat to tell stays in the flat meshes. A shard without the mark does not say which order its mirrored occurrences need. Readers that predate the mark ignore it.
 - `setGpuParametricEnabled(true)` enables `IFGP` v1 descriptors for eligible standalone `IfcExtrudedAreaSolid`, `IfcSweptDiskSolid`, `IfcRevolvedAreaSolid` and `IfcSurfaceCurveSweptAreaSolid` elements. The default is `false`. Unsupported elements and `processGeometryBatchInstanced` continue to use CPU meshing.
 - When enabled, call `takeGpuParametric(): Uint8Array` on the `MeshCollection` returned by `processGeometryBatch` or the `PartitionedBatch` returned by `processGeometryBatchPartitioned` before freeing it. Emitted elements are absent from the CPU meshes. The first call transfers the descriptors and subsequent calls return an empty array. Disable the flag and reprocess the batch to obtain CPU meshes if GPU processing fails.
 - An `IFGP` record whose kind has bit 31 set carries the item's authored metallic and roughness as two little-endian f32 values before its geometry payload, NaN when a lane is not authored. Its payload length includes these 8 bytes. A GPU product takes its colour and finish with the CPU precedence: the item's own style, then a single material colour, then the element style. Products with several material colours or several solid records, and extrusions whose CPU mesh would open at a nearly collinear profile vertex that GPU sanitizing drops, stay on the CPU.

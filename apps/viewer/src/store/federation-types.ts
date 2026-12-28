@@ -225,6 +225,14 @@ export interface FederatedModel extends ModelLoadReportFields {
    */
   preAlignment?: PreAlignmentSnapshot;
   /**
+   * The model's original pre-rebase coordinate frame, recorded once when
+   * `convergeFederationRtcFrame` first rebases the model or its `preAlignment`
+   * onto a shared federation RTC anchor (#15099). Kept immutable across anchor
+   * switches and subsequent realignments so overlay parsers stay in the model's
+   * native small-coordinate frame instead of quantizing against a distant anchor.
+   */
+  nativeCoordinateInfo?: CoordinateInfo;
+  /**
    * The anchor placement this model's geometry was re-baked into, set with a
    * `same-crs` or `reprojected` status and absent otherwise. Pinning another
    * anchor moves no mesh until a re-align, so anything placed next to the

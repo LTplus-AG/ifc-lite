@@ -23,7 +23,7 @@ export function detachKey({ kind, name, globalId }: DetachedSet): string {
   return JSON.stringify([kind, name, globalId]);
 }
 
-function recordId(set: object): number | undefined {
+export function recordId(set: object): number | undefined {
   return 'expressId' in set && typeof set.expressId === 'number' && Number.isSafeInteger(set.expressId) && set.expressId > 0
     ? set.expressId : undefined;
 }
@@ -35,8 +35,9 @@ export function isReadOnly(kind: Kind, set: { name: string; globalId?: string; p
     || (kind === 'property' && set.name === PARAMETER_VALUES_SET && set.globalId === PARAMETER_VALUES_SET);
 }
 
+/** `readOriginal` lists the sets as the file has them, for a selector without a record number. */
 export function attached<T extends { name: string; globalId?: string; predefined?: boolean }>(
-  masks: DetachedSets, id: number, kind: Kind, sets: T[], readOriginal: () => T[],
+  masks: DetachedSets, id: number, kind: Kind, sets: T[], readOriginal: () => readonly { name: string; globalId?: string; predefined?: boolean }[],
 ): T[] {
   const rows = masks.get(id);
   if (!rows) return sets;
@@ -49,11 +50,14 @@ export function attached<T extends { name: string; globalId?: string; predefined
   // The parser preserves the native record id even if both editable fields
   // change. Extractors without ids can only follow an unambiguous GlobalId.
   const resolved = new Set<string>();
+  // What a record is now decides, also when the session changed its class (#14736).
+  const readOnlyNow = new Map(sets.map(set => [recordId(set), isReadOnly(kind, set)]));
+  readOnlyNow.delete(undefined);
   const needOriginal = unresolved.size || sets.some(set => recordId(set) === undefined);
   for (const set of needOriginal ? readOriginal() : []) {
     if (!set.globalId) continue;
     const nativeId = recordId(set);
-    const match = !isReadOnly(kind, set) && ((nativeId !== undefined && sourceIds.has(nativeId))
+    const match = !(readOnlyNow.get(nativeId) ?? isReadOnly(kind, set)) && ((nativeId !== undefined && sourceIds.has(nativeId))
       || unresolved.has(detachKey({ kind, name: set.name, globalId: set.globalId })));
     if (match && nativeId !== undefined) {
       sourceIds.add(nativeId);
@@ -81,14 +85,12 @@ export function attached<T extends { name: string; globalId?: string; predefined
 }
 
 /** Whether a selector names only read-only sets, which `attached` never hides:
- * it deletes nothing. One that names no listed set may still select a record. */
-export function selectsReadOnly(row: DetachedSet, sets: readonly { name: string; globalId?: string; predefined?: boolean }[]): boolean {
-  const named = sets.filter(set => {
-    const nativeId = recordId(set);
-    return row.expressId !== undefined && nativeId !== undefined ? nativeId === row.expressId
-      : set.name === row.name && set.globalId === row.globalId;
-  });
-  return named.length > 0 && named.every(set => isReadOnly(row.kind, set));
+ * it deletes nothing. Undefined if it names none of the sets. A selector with a
+ * record number names that record only, whatever its GlobalId is now. */
+export function selectsReadOnly(row: DetachedSet, sets: readonly { name: string; globalId?: string; predefined?: boolean }[]): boolean | undefined {
+  const named = sets.filter(set => row.expressId !== undefined ? recordId(set) === row.expressId
+    : set.name === row.name && set.globalId === row.globalId);
+  return named.length ? named.every(set => isReadOnly(row.kind, set)) : undefined;
 }
 
 export function detachedIds(masks: DetachedSets, id: number, kind: Kind, name: string) {

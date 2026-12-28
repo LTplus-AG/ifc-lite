@@ -36,6 +36,13 @@ view.getPropertyValue(wallExpressId, 'Pset_WallCommon', 'FireRating'); // 'REI 1
 
 ### Store-level edits
 
+`StoreEditor` binds the model schema and entity index to its mutation view.
+If you use a `MutablePropertyView` directly, call `view.setAttributeSource(dataStore)`
+before editing or importing a journal that addresses IFC attributes by both
+name and STEP slot. The latest successful write to the same attribute wins.
+`getAttributeSlotNames(entityId)` provides the effective class's names in STEP
+argument order when the layout is known.
+
 For raw STEP edits — adding entities, deleting them, overriding positional
 arguments on entities without symbolic attribute names — pair the view with
 a `StoreEditor`:
@@ -203,8 +210,10 @@ view) **before** calling `importMutations`:
 Native `createEntity()` records carry `creationId`, matching their original
 `CREATE_ENTITY` mutation UUID. This is provenance metadata, not an IFC
 attribute. Preserve the original token when cloning an original record for
-undo or recovery. A tokenless replacement body cannot borrow an old journal
-entry as identity, even if its express ID and fields match.
+undo or recovery. Importing a journal with a matching token retains the
+creation row in its original order and reports no skipped-creation warning.
+A tokenless replacement body cannot
+borrow an old journal entry as identity, even if its express ID and fields match.
 
 ```typescript
 const json = view.exportMutations();
@@ -226,6 +235,10 @@ journal. Both calls take a digest of every source byte, computed by the
 caller. A restore onto a different source throws `OverlaySourceMismatchError`.
 The destination overlay must be empty (no edits and no history); otherwise
 `restoreOverlay` throws unless you pass `replace: true`, which discards them.
+
+Snapshots preserve the effective named and positional attribute edits, including
+edits that overlap only after an IFC class change. When an older snapshot's
+overlap cannot be resolved safely, restore keeps both edits and logs a warning.
 
 ```typescript
 import { restoreOverlay, snapshotOverlay } from '@ifc-lite/mutations';

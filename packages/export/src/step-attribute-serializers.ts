@@ -13,9 +13,9 @@
 import type { NoteWhole } from './rounded-records.js';
 import { IFC_ENTITY_NAMES, isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
-import { getEnumTypedSlots, getStringTypedSlots, serializeEnumToken, serializeStringSlot } from './attribute-slot-types.js';
-import { getWholeTypedSlots, isTypedMarker, typeRegistry } from './attribute-real-slots.js';
-import { serializeQualifiedSelectSlot } from './select-qualification.js';
+import { getAggregateSlots, getEnumTypedSlots, getNonemptyListSlots, getOptionalListSlots, getRefListTypedSlots, getStringTypedSlots, serializeEnumToken, serializeStringSlot } from './attribute-slot-types.js';
+import { getWholeTypedSlots, isLiteralMarker, isTypedMarker, notANumberReason, typeRegistry } from './attribute-real-slots.js';
+import { serializeNamedSelectSlot, serializeQualifiedSelectSlot } from './select-qualification.js';
 import {
   toStepReal,
   serializeAttributeValue,
@@ -28,9 +28,38 @@ import type { IfcSchemaVersion } from './schema-converter.js';
 /** Told of an attribute edit that was not written, and why. The reason starts with the value. */
 export type OnRejected = (attrName: string, reason: string) => void;
 
-/** The reason for a value {@link serializeNamedAttribute} refuses. */
-export function notANumber(value: string, real: boolean): string {
-  return `${JSON.stringify(value)} is not a number and the slot ${real ? 'is REAL-typed' : 'holds numbers only'}`;
+/** The reason for a value {@link serializeNamedAttribute} or {@link serializePositionalOverride} refuses. */
+export function notANumber(value: unknown, real: boolean): string {
+  return notANumberReason(value, real);
+}
+
+/** The reason for a value refused by a schema LIST/SET/ARRAY entity-reference slot (#15337). */
+export function invalidRefList(value: string): string {
+  return `${JSON.stringify(value)} is not a valid STEP reference list`;
+}
+
+function normalizeStepRef(token: string): string | null {
+  if (!/^#\d+$/.test(token)) return null;
+  return token.replace(/^#0+(?=\d)/, '#');
+}
+
+function serializeRefListSlot(value: string): string | null {
+  const trimmed = value.trim();
+  if (trimmed === '*') return '*';
+  const single = normalizeStepRef(trimmed);
+  if (single !== null) return `(${single})`;
+  if (trimmed.startsWith('(') && trimmed.endsWith(')')) {
+    const inner = trimmed.slice(1, -1).trim();
+    if (inner === '') return '()';
+    const items: string[] = [];
+    for (const part of inner.split(',')) {
+      const normalized = normalizeStepRef(part.trim());
+      if (normalized === null) return null;
+      items.push(normalized);
+    }
+    return `(${items.join(',')})`;
+  }
+  return null;
 }
 
 /** The reason for a name the class does not have in the schema of the file (#14967). */
@@ -68,9 +97,44 @@ export function serializeNamedAttribute(
   schemaVersion: IfcSchemaVersion,
   note?: NoteWhole,
   countSchema?: IfcSchemaVersion,
+  onReason?: (reason: string) => void,
 ): string | null {
+  // The named API supplies a string. Only a list of references has an
+  // unambiguous spelling here. Other lists need a positional array (#15337).
+  if (getAggregateSlots(entityType, schemaVersion).has(index)) {
+    const refuse = (reason: string) => onReason?.(`${reason}. An earlier value may be missing if the edit history is incomplete.`);
+    const points = entityType.toUpperCase() === 'IFCOFFSETCURVEBYDISTANCES' && index === 1;
+    const trimmed = value.trim();
+    if (trimmed === '' || trimmed === '$') {
+      if (getOptionalListSlots(entityType, schemaVersion).has(index)) return '$';
+      refuse(`${JSON.stringify(value)} cannot clear a required list`);
+      return null;
+    }
+    if (!points && getRefListTypedSlots(entityType, schemaVersion).has(index)) {
+      const token = serializeRefListSlot(value);
+      if (token === '()' && getNonemptyListSlots(entityType, schemaVersion).has(index)) {
+        refuse(`${JSON.stringify(value)} is empty and this list requires entries`);
+        return null;
+      }
+      if (token === null) refuse(invalidRefList(value));
+      return token;
+    }
+    // Retain the diagnostic for refused numeric edits and OffsetValues (#15069).
+    if ((points || realSlots.has(index)) && !Number.isFinite(Number(value))) refuse(notANumber(value, true));
+    else refuse(`${JSON.stringify(value)} is not a STEP list; use a positional array`);
+    return null;
+  }
   if (getEnumTypedSlots(entityType, schemaVersion).has(index)) return serializeEnumToken(value);
   if (getStringTypedSlots(entityType, schemaVersion).has(index)) return serializeStringSlot(value);
+  const selectResult = serializeNamedSelectSlot(entityType, index, value, {
+    note,
+    registry: typeRegistry(schemaVersion, countSchema),
+  });
+  if (selectResult.kind === 'written') return selectResult.token;
+  if (selectResult.kind === 'rejected') {
+    onReason?.(selectResult.reason);
+    return null;
+  }
   if (realSlots.has(index)) {
     const trimmed = value.trim();
     if (trimmed === '') return '$';
@@ -88,6 +152,7 @@ export function serializeNamedAttribute(
     // carry, which is the exact misreport #2723/#2724/#2726 were written to
     // pin. The caller turns this into a warning, so a dropped edit is visible
     // rather than inferred from absence.
+    onReason?.(notANumber(value, true));
     return null;
   }
   const whole = getWholeTypedSlots(entityType, schemaVersion, countSchema).get(index) === 'scalar';
@@ -97,9 +162,15 @@ export function serializeNamedAttribute(
     if (trimmed === '') return '$';
     if (trimmed === '$' || trimmed === '*') return trimmed;
     // Text is refused as in a REAL slot, and the slot stays as it was (#15053).
-    if (!isCompleteStepNumericLiteral(trimmed)) return null;
+    if (!isCompleteStepNumericLiteral(trimmed)) {
+      onReason?.(notANumber(value, false));
+      return null;
+    }
     // No double holds `1e400`: refused, as in a REAL slot.
-    if (!whole && !Number.isFinite(Number(trimmed))) return null;
+    if (!whole && !Number.isFinite(Number(trimmed))) {
+      onReason?.(notANumber(value, false));
+      return null;
+    }
     // Only a number tells how to write another one: `$` would have it quoted.
     if (!whole) return serializeAttributeValue(value, isCompleteStepNumericLiteral(currentToken.trim()) ? currentToken : '0.', note);
     const digits = stepIntegerDigits(trimmed);
@@ -128,11 +199,26 @@ export function serializePositionalOverride(
   schemaVersion: IfcSchemaVersion,
   note?: NoteWhole,
   countSchema?: IfcSchemaVersion,
-): string {
+  onRejected?: (value: unknown) => void,
+): string | null {
   const form = { note, registry: typeRegistry(schemaVersion, countSchema) };
-  if (isTypedMarker(value)) return serializeSlotValue(value, form);
+  if (isTypedMarker(value) && !isLiteralMarker(value)) return serializeSlotValue(value, form);
   const qualified = serializeQualifiedSelectSlot(entityType, index, value, form);
   if (qualified !== null) return qualified;
   const whole = getWholeTypedSlots(entityType, schemaVersion, countSchema).has(index);
-  return serializeSlotValue(value, { ...form, real: !whole && (realSlots.has(index) || tokenIsRealLiteral(currentToken)), whole });
+  const real = !whole && (realSlots.has(index) || tokenIsRealLiteral(currentToken));
+  const number = !whole && !real && getWholeTypedSlots(entityType, schemaVersion, 'IFC4X3').has(index);
+  let rejected: { value: unknown } | undefined;
+  const token = serializeSlotValue(value, {
+    ...form,
+    real,
+    whole,
+    number,
+    reject: (bad) => { if (!rejected) rejected = { value: bad }; },
+  });
+  if (rejected) {
+    onRejected?.(rejected.value);
+    return null;
+  }
+  return token;
 }

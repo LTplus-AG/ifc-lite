@@ -108,8 +108,6 @@ describe('whole-number properties changed by a STEP export (#14819)', () => {
     ['1e-400', '0'],
     ['9007199254740993.0', '9007199254740992'],
     ['0x20000000000001', '9007199254740992'],
-    ['', '0'],
-    ['  ', '0'],
   ])('lists the text %j, written as %s', async (value, digits) => {
     const { written, warnings } = await exportInteger(value);
 
@@ -117,7 +115,7 @@ describe('whole-number properties changed by a STEP export (#14819)', () => {
     expect(warnings).toEqual([expect.stringContaining(`${JSON.stringify(value)} was written as ${digits}`)]);
   });
 
-  it.each([1e21, -1e21, 1.5e300, Number.POSITIVE_INFINITY, Number.NaN, 'about 3'])(
+  it.each([1e21, -1e21, 1.5e300, Number.POSITIVE_INFINITY, Number.NaN, 'about 3', '', '  '])(
     'lists %s, for which no value is written',
     async (value) => {
       const { written, warnings } = await exportInteger(value);
@@ -128,6 +126,22 @@ describe('whole-number properties changed by a STEP export (#14819)', () => {
       expect(warnings[0]).toContain('#10');
     },
   );
+
+  it('names blank text in an Integer property and says nothing for a blank Real (#14650)', async () => {
+    for (const blank of ['', '  ', '\t\n', '\uFEFF']) {
+      const integer = await exportInteger(blank);
+      expect(integer.written).toBe('$');
+      expect(integer.warnings).toEqual([
+        `Property 'New' in 'Pset_A' of #10 (0000000000000000000010): ${JSON.stringify(blank)} cannot be written as a whole number, so the property was written without a value.`,
+      ]);
+
+      const { store, view } = await open();
+      view.setProperty(WALL, 'Pset_A', 'Length', blank, PropertyValueType.Real);
+      const { content, stats } = new StepExporter(store, view).export({ schema: 'IFC4' });
+      expect(text(content)).toContain("IFCPROPERTYSINGLEVALUE('Length',$,$,$);");
+      expect(stats.warnings).toEqual([]);
+    }
+  });
 
   it('keeps the fraction of a type that allows one, and lists nothing', async () => {
     const { written, warnings } = await exportInteger(2.5, 'Pieces');

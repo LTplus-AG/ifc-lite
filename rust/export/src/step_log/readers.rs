@@ -112,6 +112,19 @@ pub(crate) fn element_quantity_name(line: &str) -> Option<String> {
     quoted_third(line, "IFCELEMENTQUANTITY")
 }
 
+/// An explicit empty source aggregate, never a missing or unreadable slot.
+pub(crate) fn has_empty_source_members(line: &str, class: &str, slot: usize) -> bool {
+    let Some(frame) = record_frame(line) else { return false };
+    if !frame.head.type_name(line).eq_ignore_ascii_case(class) {
+        return false;
+    }
+    let Some(slots) = crate::step_slot::slots_of(frame.args(line)) else { return false };
+    slots.get(slot).is_some_and(|slot| {
+        let slot = uncommented(slot);
+        slot.trim().strip_prefix('(').and_then(|s| s.strip_suffix(')')).is_some_and(|s| s.trim().is_empty())
+    })
+}
+
 /// `getPropertyIdsInSet`: `/\(\s*(#[^)]+)\s*\)\s*$/` over the record's
 /// argument list (its frame, #7682), the members of its closing list.
 pub(crate) fn property_ids_in_set(line: &str) -> Vec<u32> {
@@ -228,8 +241,8 @@ pub(crate) fn owner_history_ref(line: &str) -> Option<u32> {
     line[digits..i].parse().ok()
 }
 
-/// `authoredEntityRefs` over an authored string value: exactly one `#<id>`,
-/// canonically spelled, or nothing.
+/// `authoredEntityRefs` over an authored string value: exactly one `#<id>` in
+/// every spelling the writer takes for a reference (`#0028` is record 28), or nothing.
 pub(crate) fn authored_entity_refs(value: &str) -> Vec<u32> {
     let t = value.trim();
     let Some(digits) = t.strip_prefix('#') else { return Vec::new() };
@@ -237,7 +250,7 @@ pub(crate) fn authored_entity_refs(value: &str) -> Vec<u32> {
         return Vec::new();
     }
     match digits.parse::<u32>() {
-        Ok(id) if id > 0 && id.to_string() == digits => vec![id],
+        Ok(id) if id > 0 => vec![id],
         _ => Vec::new(),
     }
 }

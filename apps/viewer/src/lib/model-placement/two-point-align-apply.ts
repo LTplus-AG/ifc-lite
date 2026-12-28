@@ -4,7 +4,7 @@
 
 import { addTranslation, assertRenderableTranslation, subtractTranslation } from './translation.js';
 import { normalizeAngle, workspacePointToModelFrame, ZERO_ROTATION, type ModelRotation } from './rotation.js';
-import { cancelPlacement, commitPlacements, placementFor, type ModelPlacement, type PlacementState } from './state.js';
+import { cancelPlacement, commitPlacements, placementFor, turnedPlacement, type ModelPlacement, type PlacementState } from './state.js';
 import type { TwoPointAlignment } from './two-point-align.js';
 
 /** A net heading below this is pick noise (float32 mesh vertices put ~1e-8 rad on
@@ -60,7 +60,7 @@ export function alignPlacements(
     assertRenderableTranslation(translation);
     assertRenderableTranslation(pivot);
     const rotation: ModelRotation = angle === 0 ? ZERO_ROTATION : { angle, pivot };
-    after.set(id, { ...placement, translation, rotation });
+    after.set(id, turnedPlacement(placement, translation, rotation));
   }
   return commitPlacements(cancelPlacement(state), before, after);
 }

@@ -24,6 +24,7 @@ export type UnboundedStorageFailureReason =
   | 'sync-access-unsupported'
   | 'storage-failed'
   | 'storage-full'
+  | 'already-open'
   | 'quota-unavailable'
   | 'private-browsing-or-tiny-quota'
   | 'insufficient-disk-quota';

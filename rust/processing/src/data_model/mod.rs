@@ -4,6 +4,7 @@
 
 //! Data model extraction service - extracts properties, relationships, and spatial hierarchy.
 
+mod aggregate_parent;
 mod classifications;
 mod documents;
 mod jobs;
@@ -29,11 +30,13 @@ mod scan;
 mod slots;
 mod spatial;
 mod types;
+mod units;
 
 pub(crate) use material_rows::extract_materials_from_spans;
 pub(crate) use property_value::property_reference_label;
 pub use rooted::DataModelEntities;
 pub use spatial::extract_elevation_if_storey;
+pub(crate) use aggregate_parent::AggregateParents;
 pub use types::*;
 
 use classifications::extract_classifications;
@@ -243,6 +246,14 @@ where
     // needs the extracted row, so it runs here -- on the narrowed table rather
     // than on every instance in the file. A no-op for `All`.
     options.entities.apply(&mut model);
+    units::fill_units(
+        content,
+        &entity_index,
+        &buckets.project_libraries,
+        &model.relationships,
+        &mut model.property_sets,
+        &mut model.quantity_sets,
+    );
     DataModelExtraction { model, total_entities }
 }
 

@@ -159,6 +159,8 @@ export interface InstancedRenderTemplate {
   positions: Float32Array;
   normals: Float32Array;
   indices: Uint32Array;
+  /** Whether `indices` are in the order of the shape itself (`DecodedInstancedShard.ownOrder`). */
+  ownOrder?: boolean;
   /** Template local origin (f64), folded into each instance matrix. */
   origin: [number, number, number];
   /** Interleaved instance data: per occurrence mat4(64B) + entityId(4B) + rgba(16B) + flags(4B). */
@@ -246,7 +248,7 @@ export function prepareInstancedRender(shard: DecodedInstancedShard): InstancedR
     const { positions, normals, indices, origin } = templates[t];
     const buffer = new ArrayBuffer(count * INSTANCE_STRIDE_BYTES);
     const prepared: InstancedRenderTemplate = {
-      templateIndex: t, positions, normals, indices, origin,
+      templateIndex: t, positions, normals, indices, ownOrder: shard.ownOrder, origin,
       instanceBuffer: buffer,
       instanceCount: count,
       entityIds: new Uint32Array(count),

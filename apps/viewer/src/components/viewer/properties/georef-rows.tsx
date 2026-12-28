@@ -89,6 +89,8 @@ export interface GeorefRowProps {
   isNumber?: boolean;
   editable?: boolean;
   isMutated?: boolean;
+  /** True when the displayed value (e.g. 0) is an unstated placeholder, so confirming the seeded value still saves. */
+  unstated?: boolean;
   fieldEntity?: string;
   fieldName?: string;
   onSave?: (value: string | number) => void;
@@ -96,7 +98,7 @@ export interface GeorefRowProps {
   children?: React.ReactNode;
 }
 
-export function GeorefRow({ label, value, defaultValue, suffix, isComputed, isNumber, editable, isMutated, fieldEntity, fieldName, onSave, children }: GeorefRowProps) {
+export function GeorefRow({ label, value, defaultValue, suffix, isComputed, isNumber, editable, isMutated, unstated, fieldEntity, fieldName, onSave, children }: GeorefRowProps) {
   const { t, locale } = useTranslation();
   const [editing, setEditing] = useState(false), [editValue, setEditValue] = useState('');
   const seededValue = useRef(''); // a commit still equal to the seed is a no-op, never a re-parse of a rounded display string
@@ -128,7 +130,7 @@ export function GeorefRow({ label, value, defaultValue, suffix, isComputed, isNu
   const commitEdit = useCallback((overrideValue?: string) => {
     if (!onSave) { setEditing(false); return; }
     const trimmed = (overrideValue ?? editValue).trim();
-    if ((!trimmed && !hint.isSelect) || trimmed === seededValue.current.trim()) { setEditing(false); return; }
+    if ((!trimmed && !hint.isSelect) || (!unstated && trimmed === seededValue.current.trim())) { setEditing(false); return; }
     if (isNumber) {
       const num = parseLocaleNumber(locale, trimmed);
       if (num === null) { setEditing(false); return; }
@@ -137,7 +139,7 @@ export function GeorefRow({ label, value, defaultValue, suffix, isComputed, isNu
       onSave(trimmed);
     }
     setEditing(false);
-  }, [editValue, isNumber, locale, onSave, hint.isSelect]);
+  }, [editValue, isNumber, locale, onSave, hint.isSelect, unstated]);
 
   const cancelEdit = useCallback(() => {
     setEditing(false);

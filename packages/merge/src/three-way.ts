@@ -40,6 +40,8 @@ import {
   projectStackStates,
   snapshotOf,
 } from './component-state.js';
+import { commonPrefixLength3, projectStacks } from './prefix-projection.js';
+import { compareRelationPseudo } from './layer-equality.js';
 import { opsForComponentChange } from './component-ops.js';
 import { escalateShadowedConflicts } from './shadow-escalation.js';
 
@@ -55,41 +57,35 @@ export interface ThreeWayInputs {
 }
 
 export function planThreeWayMerge(inputs: ThreeWayInputs): MergePlan {
-  // Fast path (05 §5.7): when both sides extend the ancestor stack, only
-  // suffix-touched paths can differ — project those instead of folding
-  // and hashing the full model three times. Falls back to the reference
-  // extraction for tombstone-bearing stacks (subtree shadowing is global)
-  // and for unrelated stacks. Equivalence is enforced by the differential
-  // fuzz in fast-path-differential.test.ts.
-  if (sharesAncestorPrefix(inputs.ours, inputs.ancestor) && sharesAncestorPrefix(inputs.theirs, inputs.ancestor)) {
-    const projected = projectStackStates(
-      inputs.ancestor,
-      inputs.ours.slice(inputs.ancestor.length),
-      inputs.theirs.slice(inputs.ancestor.length)
-    );
-    if (projected) return planFromStates(projected.a, projected.o, projected.t);
+  // Fast path (05 §5.7): when all three stacks share a non-empty prefix,
+  // project only affected paths (including tombstone/subtree closures)
+  // instead of folding and hashing the full model three times. Falls back
+  // to the reference extraction only when the stacks share no prefix.
+  // Equivalence is enforced by fast-path-differential.test.ts.
+  const k = commonPrefixLength3(inputs.ancestor, inputs.ours, inputs.theirs);
+  if (k > 0) {
+    if (k === inputs.ancestor.length) {
+      const projected = projectStackStates(
+        inputs.ancestor,
+        inputs.ours.slice(k),
+        inputs.theirs.slice(k)
+      );
+      return planFromStates(projected.a, projected.o, projected.t);
+    }
+    // Common prefix is shorter than ancestor (e.g. CLI `layer revert`,
+    // where `theirs` is the stack before the reverted layer).
+    const { sides } = projectStacks(inputs.ancestor.slice(0, k), [
+      inputs.ancestor.slice(k),
+      inputs.ours.slice(k),
+      inputs.theirs.slice(k),
+    ]);
+    return planFromStates(sides[0], sides[1], sides[2]);
   }
   return planFromStates(
     extractStackState(inputs.ancestor),
     extractStackState(inputs.ours),
     extractStackState(inputs.theirs)
   );
-}
-
-/**
- * True when `stack` starts with the ancestor's layers: same documents by
- * reference, or by content address (equal blake3 ids imply identical
- * canonical bytes; non-blake3 test ids only count when reference-equal).
- */
-function sharesAncestorPrefix(stack: readonly IfcxFile[], ancestor: readonly IfcxFile[]): boolean {
-  if (stack.length < ancestor.length) return false;
-  for (let i = 0; i < ancestor.length; i++) {
-    if (stack[i] === ancestor[i]) continue;
-    const id = ancestor[i].header.id;
-    if (id.startsWith('blake3:') && stack[i].header.id === id) continue;
-    return false;
-  }
-  return true;
 }
 
 export function planFromStates(a: StackState, o: StackState, t: StackState): MergePlan {
@@ -174,6 +170,11 @@ function componentsEqual(
     const other = y.get(key);
     if (!other) return false;
     if (other === attrs) continue;
+    const rel = compareRelationPseudo(key, other, attrs);
+    if (rel !== undefined) {
+      if (!rel) return false;
+      continue;
+    }
     if (!attrsEqual(other, attrs, hashOf)) return false;
   }
   return true;
@@ -186,23 +187,27 @@ function mergeEntity(
   tEntity: EntityState | undefined,
   hashOf: HashOf
 ): EntityMergeResult {
+  // Fast exit when all three sides share the exact same EntityState ref.
+  if (aEntity === oEntity && aEntity === tEntity) return { ops: [], conflicts: [], touched: 0 };
+
   const aAlive = alive(aEntity);
   const oAlive = alive(oEntity);
   const tAlive = alive(tEntity);
-  const aComponents = componentsOf(aEntity);
-  const oComponents = componentsOf(oEntity);
-  const tComponents = componentsOf(tEntity);
 
   // Both sides agree the entity is gone (or never both created it): fold.
   // Component edits under a double-sided tombstone are unobservable and
   // fold with the deletion.
   if (!oAlive && !tAlive) return { ops: [], conflicts: [], touched: aAlive ? 1 : 0 };
 
+  const aComponents = componentsOf(aEntity);
+  const oComponents = oEntity === aEntity ? aComponents : componentsOf(oEntity);
+  const tComponents = tEntity === aEntity ? aComponents : componentsOf(tEntity);
+
   // A change is a component edit OR an alive-state flip: a resurrection
   // carries no component delta but is still a change (05 §5.3) — comparing
   // components alone would silently drop it (or worse, re-delete it).
-  const oChanged = oAlive !== aAlive || !componentsEqual(aComponents, oComponents, hashOf);
-  const tChanged = tAlive !== aAlive || !componentsEqual(aComponents, tComponents, hashOf);
+  const oChanged = oEntity !== aEntity && (oAlive !== aAlive || !componentsEqual(aComponents, oComponents, hashOf));
+  const tChanged = tEntity !== aEntity && (tAlive !== aAlive || !componentsEqual(aComponents, tComponents, hashOf));
 
   // Theirs didn't touch it (same alive-state, same components as the
   // ancestor): whatever ours did stands. Covers ours-only adds, edits,
@@ -303,13 +308,16 @@ function mergeEntity(
     // Reference equality first (shared objects from the projection fast
     // path); only genuinely diverging references pay for hashing.
     if (aAttrs === oAttrs && aAttrs === tAttrs) continue;
-    const oChanged = aAttrs === oAttrs ? false : !attrsEqual(aAttrs, oAttrs, hashOf);
-    const tChanged = aAttrs === tAttrs ? false : !attrsEqual(aAttrs, tAttrs, hashOf);
+    const oRel = compareRelationPseudo(key, aAttrs, oAttrs);
+    const tRel = compareRelationPseudo(key, aAttrs, tAttrs);
+    const oChanged = aAttrs === oAttrs ? false : oRel !== undefined ? !oRel : !attrsEqual(aAttrs, oAttrs, hashOf);
+    const tChanged = aAttrs === tAttrs ? false : tRel !== undefined ? !tRel : !attrsEqual(aAttrs, tAttrs, hashOf);
     if (!oChanged && !tChanged) continue;
     touched += 1;
 
     if (oChanged && !tChanged) continue; // keep ours
-    if (oChanged && tChanged && (oAttrs === tAttrs || attrsEqual(oAttrs, tAttrs, hashOf))) continue; // fold
+    const otRel = compareRelationPseudo(key, oAttrs, tAttrs);
+    if (oChanged && tChanged && (oAttrs === tAttrs || (otRel !== undefined ? otRel : attrsEqual(oAttrs, tAttrs, hashOf)))) continue; // fold
 
     if (!oChanged && tChanged) {
       ops.push(...opsForComponentChange(path, key, aAttrs, tAttrs, oAttrs));
@@ -348,7 +356,9 @@ function opsForComponentDelta(
     const aAttrs = ancestor.get(key);
     const tAttrs = theirs.get(key);
     if (aAttrs === tAttrs) continue;
-    if (aAttrs !== undefined && tAttrs !== undefined && attrsEqual(aAttrs, tAttrs, hashOf)) continue;
+    const rel = compareRelationPseudo(key, aAttrs, tAttrs);
+    if (rel === true) continue;
+    if (rel === undefined && aAttrs !== undefined && tAttrs !== undefined && attrsEqual(aAttrs, tAttrs, hashOf)) continue;
     ops.push(...opsForComponentChange(path, key, aAttrs, tAttrs, ours.get(key)));
   }
   return ops;

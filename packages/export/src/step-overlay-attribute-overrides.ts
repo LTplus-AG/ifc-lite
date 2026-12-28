@@ -10,9 +10,11 @@
  * `step-attribute-mutations.ts` (#3184).
  */
 
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
 import { schemaAttributeNames } from './schema-attribute-names.js';
+import { earlierList } from './step-earlier-list.js';
 import { getRealTypedSlots } from './attribute-real-slots.js';
 import { noteSlot, type RoundedSlots } from './rounded-records.js';
 import { noSuchAttribute, notANumber, serializeNamedAttribute, serializePositionalOverride, type OnRejected } from './step-attribute-serializers.js';
@@ -48,6 +50,7 @@ export function applyOverlayEntityOverrides(
   onRejected?: OnRejected,
   rounded?: RoundedSlots,
   countSchema?: IfcSchemaVersion,
+  source?: { view: MutablePropertyView | null; id: number },
 ): string {
   const parsed = splitTopLevelStepArguments(argsText);
   if (parsed === null) {
@@ -93,13 +96,18 @@ export function applyOverlayEntityOverrides(
   // has taken args.length to at least that, so each one lands.
   const realSlots = getRealTypedSlots(entityType, schemaVersion);
   for (const [index, value] of named) {
+    let reason: string | undefined;
     const serialized = noteSlot(rounded, index, (note) =>
-      serializeNamedAttribute(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema));
+      serializeNamedAttribute(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema, (r) => { reason = r; }));
     // Overlay-created entities take the same rejection: a non-numeric REAL is
     // invalid STEP whoever authored the record. The slot keeps the `$` this
     // path padded it with, rather than gaining a quoted string.
     if (serialized === null) {
-      onRejected?.(attrNames[index], notANumber(value, realSlots.has(index)));
+      onRejected?.(attrNames[index], reason ?? notANumber(value, realSlots.has(index)));
+      const list = source && earlierList(source.view, source.id, entityType, schemaVersion, attrNames[index], index);
+      if (list !== undefined && !positionalOverrides?.has(index)) {
+        positionalOverrides = new Map(positionalOverrides).set(index, list);
+      }
       continue;
     }
     args[index] = serialized;
@@ -108,8 +116,14 @@ export function applyOverlayEntityOverrides(
   if (positionalOverrides && positionalOverrides.size > 0) {
     for (const [index, value] of positionalOverrides) {
       if (index < 0 || index >= args.length) continue;
-      args[index] = noteSlot(rounded, index, (note) =>
-        serializePositionalOverride(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema));
+      let rejected: { value: unknown } | undefined;
+      const serialized = noteSlot(rounded, index, (note) =>
+        serializePositionalOverride(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema, (bad) => { rejected = { value: bad }; }));
+      if (serialized === null) {
+        if (rejected) onRejected?.(attrNames[index] ?? String(index), notANumber(rejected.value, realSlots.has(index)));
+        continue;
+      }
+      args[index] = serialized;
     }
   }
 

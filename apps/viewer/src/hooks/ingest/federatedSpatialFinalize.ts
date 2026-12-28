@@ -20,6 +20,7 @@ import { applyLandXmlRenderedLineUpdates, buildLandXmlRenderedLineUpdates } from
 import type { FederatedLandXmlStreamingFinalization } from './federatedLandXmlStreaming';
 import { unknownVerticalPolicy, type LandXmlGeorefAssumption, type LandXmlGeorefAssumptions } from './landXmlGeorefAssumptions';
 import { landXmlAssumptionsApplied } from './sourceSpatialReference';
+import { loadPhase } from '@/lib/file-opening-text';
 
 export interface FederatedSpatialFinalizeResult {
   preAlignment?: PreAlignmentSnapshot;
@@ -198,7 +199,7 @@ export async function finalizeFederatedSpatialPlacement(options: {
     const unknownVertical = options.landXmlDocument ? unknownVerticalPolicy(options.landXmlAssumptions)
       : parsed && reference ? ifcUnknownVerticalPolicy(parsed.spatialReference, reference.spatialReference, assumeIfcSharedVertical) : 'refuse';
     if (!reference || !parsed) return { reference, parsed, unknownVertical, status: parsed ? 'anchor' as const : 'none' as const };
-    options.setProgress({ phase: 'Aligning georeferenced model', percent: 90 });
+    options.setProgress({ ...loadPhase('aligning'), percent: 90 });
     // Before anything is moved. A reference that changes during the load is noticed below, like one that changes during a download.
     const { measureShardBytes } = await import('@/lib/geo/instance-measure');
     captured ??= capturePreAlignment(options.geometry);

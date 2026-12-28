@@ -11,6 +11,7 @@ import {
   type PropertyValue,
 } from './schema.js';
 import { noteChild } from './child-history.js';
+import { declareQuantity, forgetQuantity, type QuantityDeclaration } from './quantity-types.js';
 import { assertStructuredName, getEntity } from './entity-core.js';
 import { isOlderAttributeEdit } from '../snapshot/older-attribute-edits.js';
 
@@ -197,6 +198,8 @@ export function setQuantityValue(
   qsetName: string,
   qtyName: string,
   value: number,
+  /** What the number measures. Without it, whatever was noted before no longer holds. */
+  declaration?: QuantityDeclaration,
 ): void {
   assertStructuredName('quantity set name', qsetName);
   assertStructuredName('quantity name', qtyName);
@@ -210,6 +213,8 @@ export function setQuantityValue(
     qsets.set(qsetName, qset);
   }
   qset.set(qtyName, value);
+  if (declaration) declareQuantity(doc, path, qsetName, qtyName, value, declaration);
+  else forgetQuantity(doc, path, qsetName, qtyName);
 }
 
 export function deleteQuantityValue(
@@ -224,6 +229,7 @@ export function deleteQuantityValue(
   const qset = qsets?.get(qsetName);
   if (!qset || !qset.has(qtyName)) return false;
   qset.delete(qtyName);
+  forgetQuantity(doc, path, qsetName, qtyName);
   // Clean up empty qsets, mirroring deletePropertyValue.
   if (qset.size === 0) qsets!.delete(qsetName);
   return true;

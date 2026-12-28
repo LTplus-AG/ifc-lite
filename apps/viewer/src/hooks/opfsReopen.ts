@@ -20,10 +20,8 @@ import { useViewerStore } from '../store/index.js';
 import { instancedShardRevision, noteInstancedShardsWithdrawn } from '../store/instancedShardModels.js';
 import { forgetStoredOccurrences, instancedShardModelRemoved, instancedShardSupplyToken } from '../store/instancedShardQueue.js';
 import {
-  clearDirectSnapshotOwner,
-  fitCameraToSnapshot,
-  registerDirectSnapshotOwner,
-  type SnapshotCameraFit,
+  clearDirectSnapshotOwner, fitCameraToSnapshot,
+  registerDirectSnapshotOwner, type SnapshotCameraFit,
 } from '../components/viewer/sceneSnapshotOwnership.js';
 import { clearSnapshotTypeIndex, installSnapshotTypeIndex } from '../components/viewer/snapshot-type-index.js';
 import { TypeHiddenIndex } from '../components/viewer/type-hidden-index.js';
@@ -31,6 +29,7 @@ import { storedSceneDrawn } from '../lib/geometry-backing/stored-scene-read.js';
 import { publishMetadataAtMark } from '../lib/geometry-restore-gate.js';
 import { recordFirstVisible } from '../lib/perf/loadTrace.js';
 import { runAfterModelSettled } from '../lib/perf/afterLoad.js';
+import { placementSourceIdentity } from '@/lib/model-placement/source-identity';
 import { startLoadSourceIdentity } from '@/lib/model-placement/loaded-source-identity';
 import { captureModelLoaded, snapshotFromGeometry } from '../utils/loadTelemetry.js';
 import { reportRenderStats } from '../utils/renderStatsReport.js';
@@ -39,23 +38,21 @@ import { getGlobalRenderer } from '../lib/renderer-ref.js';
 import { buildGeometryCacheKey, buildOpfsOptionsKey } from './geometryCacheKey.js';
 import { compactGeometryExpected } from '../utils/compactGeometryLoad.js';
 import { resolveLoadTessellationTier } from '../store/constants.js';
-import { decideCacheHit } from './cacheTier.js';
+import { checkCacheSource } from './cacheTier.js';
 import { holdStoredModel } from './ingest/storedModelUse.js';
 import { attestAdoptedShards, commitOpfsSceneSnapshot, waitRendererReady } from './sceneSnapshotLoad.js';
 import { computeHeadHash, type OpfsManifestEntry } from '../services/opfs-cache/opfs-format.js';
+import { isAbortError } from '../lib/runs/abort.js';
+import { isOutOfMemory } from '../services/opfs-cache/out-of-memory.js';
 import {
-  deleteOpfsSnapshotEntry,
-  isDefiniteOpfsMissSync,
-  lookupOpfsSnapshot,
-  peekOpfsMtimeCandidate,
-  readOpfsSnapshotFiles,
-  touchOpfsEntry,
-  type RetainedOpfsRead,
+  deleteOpfsSnapshotEntry, isDefiniteOpfsMissSync, lookupOpfsSnapshot, peekOpfsMtimeCandidate,
+  readOpfsSnapshotFiles, touchOpfsEntry, type RetainedOpfsRead,
 } from '../services/opfs-cache/opfs-store.js';
 import { decodeOpfsGpuSnapshot } from '../services/opfs-cache/opfs-gpu-codec.js';
-import { backOpfsAnalysis, decodeOpfsSections, needsWorldView, opfsGeometryResult, seedOpfsSymbolicFlat, type OpfsSections } from './opfsReopenSections.js';
+import type { OpfsSections } from './opfsReopenSections.js';
 import { endUnusedOpfsRead, exceedsBufferLimit, policyNeedsQuantized, policyOfKey, readStoredCopy } from './opfsReopenRead.js';
 import { registerOpfsFastReopen, type OpfsFastReopenHookParams } from './opfsReopenBridge.js';
+import { loadPhase } from '@/lib/file-opening-text';
 
 const OPFS_MIN_BYTES = 4096;
 const OPFS_MAX_BYTES = 400 * 1024 * 1024;
@@ -101,11 +98,12 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
   let retainedRead: RetainedOpfsRead | null = null;
   let sceneRead: ReturnType<typeof storedSceneDrawn> | undefined; // ends the wait of whoever needs the drawn model's shapes
   const loading = new AbortController();
+  let interrupted = false;
 
   const cleanupOnMiss = async (purge: boolean) => {
     if (committedAdoption) { clearDirectSnapshotOwner({ modelId, adoption: committedAdoption }); noteInstancedShardsWithdrawn(modelId, committedShards); forgetStoredOccurrences(modelId, committedFor); }
     if (typeToken) clearSnapshotTypeIndex(typeToken);
-    if (!purge || !matchedEntry) return;
+    if (!purge || !matchedEntry || retainedRead?.interrupted()) return;
     const { key, dirName } = matchedEntry;
     matchedEntry = null; // nothing left for the late check
     await deleteOpfsSnapshotEntry(key, dirName);
@@ -121,7 +119,6 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       mergeLayers: mergeLayersAtLoad, skipSmallCuts: skipSmallCutsAtLoad, tessellationTier: loadTessellationTier, compact,
     });
 
-    // Speculatively start OPFS worker SyncAccessHandle read in parallel with 4 KB header check!
     const specEntry = peekOpfsMtimeCandidate(file, optKey(compactKey))
       ?? (compactKey ? peekOpfsMtimeCandidate(file, optKey(false)) : null);
     retainedRead = specEntry ? readOpfsSnapshotFiles(specEntry) : null;
@@ -158,15 +155,16 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     }
     matchedEntry = entry;
 
-    const { serve, revalidateAgainst } = decideCacheHit({
+    const { serve, revalidateAgainst, confirmedHash } = await checkCacheSource({
       sourceDecoupled: true,
       storedMtime: Number.isFinite(entry.lastModified) ? entry.lastModified : undefined,
       freshMtime: file.lastModified,
       fullSourceHash: entry.fullSourceHash,
-    });
+    }, () => placementSourceIdentity(file, isStale));
+    if (isStale()) return 'stale';
     if (!serve) {
       console.warn(`[OPFS Cache] stale entry (source changed) — purging "${file.name}"`);
-      await deleteOpfsSnapshotEntry(entry.key, entry.dirName);
+      matchedEntry = null; await deleteOpfsSnapshotEntry(entry.key, entry.dirName);
       return 'miss';
     }
 
@@ -181,6 +179,10 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     const georefModPromise = importOptionalChunk(() => import('../lib/geo/georef-diagnosis.js'), error => {
       console.warn('[OPFS Cache] Georeference facts unavailable:', error);
     });
+    // Never rejects: a chunk that does not load gives null, and says nothing about the stored copy, which stays.
+    const sectionsModPromise = importOptionalChunk(() => import('./opfsReopenSections.js'), error => {
+      console.warn('[OPFS Cache] Metadata decoder unavailable; reading the file instead:', error);
+    });
     let supply: ReturnType<typeof instancedShardSupplyToken> | null = null;
     const begin = () => {
       try { beginLoad(true); } catch (err) { beginLoadThrew = true; throw err; }
@@ -188,8 +190,8 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     };
     if (drawFirst) begin(); // the store reset renders while the worker reads
     const decodeMetadata = async (): Promise<OpfsSections | null> => {
-      const [metaBuf, sourceBuf] = await metadata;
-      return metaBuf && sourceBuf && !isStale() ? decodeOpfsSections(metaBuf, sourceBuf, file.name, trace) : null;
+      const [[metaBuf, sourceBuf], sectionsMod] = await Promise.all([metadata, sectionsModPromise]);
+      return sectionsMod && metaBuf && sourceBuf && !isStale() ? sectionsMod.decodeOpfsSections(metaBuf, sourceBuf, file.name, trace) : null;
     };
 
     const [gpuBuf, renderer, fileHeld] = await Promise.all([needed(trace.span('cache.snapshotRead', () => stream.gpu)), waitRendererReady(() => unreadable() || refused || isStale(), trace), holding]);
@@ -229,12 +231,14 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     let sections = drawFirst ? null : await decodeMetadata();
     if (isStale()) return 'stale';
     if (!drawFirst) {
-      if (!sections) {
-        await cleanupOnMiss(true);
+      const sectionsMod = await sectionsModPromise;
+      if (isStale()) return 'stale';
+      if (!sections || !sectionsMod) {
+        await cleanupOnMiss(sectionsMod !== null);
         return 'miss';
       }
       // Cesium needs CPU meshes. Keep authored World View models on the ordinary mesh-supplying path.
-      if (needsWorldView(sections)) return 'miss';
+      if (sectionsMod.needsWorldView(sections)) return 'miss';
     }
     const pickingReady = await trace.span('cache.pickingReady', () => renderer.prepareDirectSnapshotPicking(decodedGpu.instancedShards.length > 0));
     if (!pickingReady) return isStale() ? 'stale' : 'miss';
@@ -264,7 +268,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       return modelGone() ? 'stale' : 'miss';
     }
 
-    setProgress({ phase: 'Loading from cache', percent: 15 });
+    setProgress({ ...loadPhase('fromCache'), percent: 15 });
     setGeometryResult(null);
     committedAdoption = commitOpfsSceneSnapshot(renderer, device, pipeline, decodedGpu, modelId, trace);
     committedShards = instancedShardRevision(modelId); committedFor = owned;
@@ -273,7 +277,10 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       return 'miss';
     }
     registerDirectSnapshotOwner({ modelId, adoption: committedAdoption, fit: host, typeToken: snapshotTypeToken });
-    updateModel(modelId, { sourceFingerprint: `${file.name}:${entry.sampledFingerprint}` });
+    updateModel(modelId, {
+      sourceFingerprint: `${file.name}:${entry.sampledFingerprint}`,
+      ...(confirmedHash && { sourceContentHash: confirmedHash }),
+    });
     trace.milestone('scene.snapshotAdopted');
 
     const camera = renderer.getCamera();
@@ -289,23 +296,25 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       if (document.visibilityState !== 'hidden') await firstVisible.then(yieldToTask);
       sections = await decodeMetadata();
     }
+    const sectionsMod = await sectionsModPromise;
     let lost = adoptionLost();
-    if (lost) { await cleanupOnMiss(lost === 'miss' && !sections); return lost; } // a corrupt copy goes either way
-    if (!sections || (drawFirst && needsWorldView(sections))) {
+    if (lost) { await cleanupOnMiss(lost === 'miss' && !sections && sectionsMod !== null); return lost; } // a corrupt copy goes either way
+    if (!sectionsMod) { await cleanupOnMiss(false); return 'miss'; }
+    if (!sections || (drawFirst && sectionsMod.needsWorldView(sections))) {
       await cleanupOnMiss(true); // corrupt, or an entry that wrongly says it has no World View: kept, it would draw and withdraw on every open
       return 'miss';
     }
     const { dataStore, hasGeorefFacts, georefFacts } = sections;
-    const geometryResult = trace.span('cache.geometryResult', () => opfsGeometryResult(sections));
+    const geometryResult = trace.span('cache.geometryResult', () => sectionsMod.opfsGeometryResult(sections));
     if (hasGeorefFacts) {
       const georefMod = await georefModPromise;
       lost = adoptionLost();
       if (lost) { await cleanupOnMiss(false); return lost; }
       georefMod?.seedCachedGeorefFacts(dataStore, georefFacts ?? null);
     }
-    const afterPublish = seedOpfsSymbolicFlat(sections);
+    const afterPublish = sectionsMod.seedOpfsSymbolicFlat(sections);
     const adoptedEntry = entry;
-    backOpfsAnalysis(dataStore, sections, adoptedEntry);
+    sectionsMod.backOpfsAnalysis(dataStore, sections, adoptedEntry);
 
     // Geometry, metadata, registry and load end go out in one synchronous block: React renders the finished model once.
     let totalMs: number | null = null;
@@ -328,7 +337,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
           publish();
           trace.milestone('cache.storeReady');
           totalMs = trace.finish({ journey: 'J2', loadPath: 'cache', cacheTier: 'opfs' });
-          trace.span('load.settleUi', () => settleLoadUi({ phase: 'Complete', percent: 100 }));
+          trace.span('load.settleUi', () => settleLoadUi({ ...loadPhase('complete'), percent: 100 }));
         },
       },
       decodedGpu.instancedShards,
@@ -346,20 +355,22 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     }, snapshotFromGeometry(fileSizeMB, geometryResult), trace);
     void reportRenderStats({ fileName: file.name, fileSizeMB, isStale: () => isStale() });
 
-    const supersession = watchLoadSupersession('any');
-    runAfterModelSettled(
-      { job: 'opfs-revalidate', modelId, store: dataStore },
-      () => {
-        if (isStale()) { supersession.stop(); return; }
-        const identity = startLoadSourceIdentity(modelId, file, isStale);
-        void revalidateServedCacheHit({
-          file, target, modelId, identity, cacheKey: adoptedEntry.key, expectedHash: revalidateAgainst,
-          supersession,
-          deleteEntry: () => deleteOpfsSnapshotEntry(adoptedEntry.key, adoptedEntry.dirName),
-        });
-      },
-      () => supersession.stop(),
-    );
+    if (!confirmedHash) {
+      const supersession = watchLoadSupersession('any');
+      runAfterModelSettled(
+        { job: 'opfs-revalidate', modelId, store: dataStore },
+        () => {
+          if (isStale()) { supersession.stop(); return; }
+          const identity = startLoadSourceIdentity(modelId, file, isStale);
+          void revalidateServedCacheHit({
+            file, target, modelId, identity, cacheKey: adoptedEntry.key, expectedHash: revalidateAgainst,
+            supersession,
+            deleteEntry: () => deleteOpfsSnapshotEntry(adoptedEntry.key, adoptedEntry.dirName),
+          });
+        },
+        () => supersession.stop(),
+      );
+    }
     if (useViewerStore.getState().models.get(modelId)?.ifcDataStore === dataStore) {
       const release = stream.release;
       const unsubscribe = useViewerStore.subscribe(state => {
@@ -375,10 +386,12 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       await cleanupOnMiss(false); // do not purge a valid OPFS entry on a beforePrimaryReset guard refusal
       throw err;
     }
-    console.warn(`[OPFS Cache] Instant reopen failed for "${file.name}"; falling back to cold parse:`, err);
-    await cleanupOnMiss(true);
-    return 'miss';
+    interrupted = isAbortError(err) || isOutOfMemory(err);
+    if (!isAbortError(err)) console.warn(`[OPFS Cache] Instant reopen failed for "${file.name}"; falling back to cold parse:`, err);
+    await cleanupOnMiss(!interrupted);
+    return isStale() ? 'stale' : 'miss';
   } finally {
+    if (matchedEntry && (interrupted || retainedRead?.interrupted()) && !isStale()) params.keepStoredCopy?.();
     loading.abort(); sceneRead?.(false); if (retainedRead) endUnusedOpfsRead(retainedRead, matchedEntry);
   }
 }

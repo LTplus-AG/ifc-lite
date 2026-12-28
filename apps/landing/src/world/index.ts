@@ -7,9 +7,9 @@
  *
  *   const world = createWorld(canvas, { track, sections, onFrame, onHover, onFail });
  *
- * onFrame(state) runs with every drawn picture: { p, stop, t, lap, metresPerPixel, scaleDenominator, ink,
- * luminance, ready, progress, resting, mode, quality }. setMode, flyTo, setPosition, pick, inspect,
- * luminanceIn, setCovered and dispose steer it. Types and comments are in api.ts; what a level hands in is in contract.ts.
+ * onFrame(state) runs with every drawn picture, and when a flight, a jump or a choice begins: { p, stop, t, lap,
+ * metresPerPixel, scaleDenominator, ink, luminance, ready, progress, resting, mode, quality }. setMode, flyTo,
+ * setPosition, pick, inspect, luminanceIn, setCovered and dispose steer it. Types and comments are in api.ts; what a level hands in is in contract.ts.
  *
  * With a `track` the page's own scrolling moves the camera (scroll.ts). Nothing is drawn while nothing changes.
  */
@@ -43,5 +43,7 @@ export function createWorld(canvas: HTMLCanvasElement, options: WorldOptions = {
       state: { ...opening(options.start ?? 0, 'low'), metresPerPixel: 0, scaleDenominator: 0 },
     };
   }
+  // three would ask after every new shader whether it is sound, and the page waits for each answer.
+  renderer.debug.checkShaderErrors = import.meta.env.DEV;
   return new Engine(canvas, renderer, options);
 }

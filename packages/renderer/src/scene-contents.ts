@@ -121,7 +121,7 @@ export interface SceneContents {
     trace?: LoadTrace,
   ): Promise<void>;
   isFinalizeInProgress(): boolean;
-  setEphemeralStreamingMode(enabled: boolean): void;
+  setEphemeralStreamingMode(enabled: boolean, consolidate?: boolean): void;
   /** Stop the current stream's fragment pass after about `maxIndices` (a cache hit); finalize first draws the rest. */
   limitStreamingFragments(maxIndices: number): void;
   isEphemeralStreaming(): boolean;
@@ -145,7 +145,7 @@ export interface SceneContents {
   commitDirectSnapshot?(adoption: object, modelIndex?: number): boolean;
   hasDirectSnapshot?(): boolean;
   setDirectSnapshotHidden?(hidden: boolean): boolean;
-  clearDirectSnapshot?(): void;
+  clearDirectSnapshot?(keepInstanced?: boolean): void;
 
   // ─── Geometry read-back ──────────────────────────────────────────────
   getMeshes(): Mesh[];
@@ -276,6 +276,13 @@ export interface SceneContents {
 
   // ─── Authoring mutations ─────────────────────────────────────────────
   removeMeshesForEntities(expressIds: Iterable<number>): number;
+  /**
+   * Draw the named entities' compact meshes from buckets, as an edit of them needs. An edit does this itself; call it
+   * first where nothing may have changed yet if memory runs out in it. Optional so other implementers keep compiling.
+   */
+  demoteCompact?(selection?: { ids: Iterable<number> }): boolean;
+  /** Run synchronous element moves together. Call save before writing any additional flat arrays outside the scene. */
+  withEntityMoves?(apply: (save: (mesh: MeshData, rotates: boolean) => void) => number): number;
   /** `beforeWrite` observes a flat piece immediately before its vertex buffers change. */
   translateMeshesForEntities(updates: Map<number, [number, number, number]>, beforeWrite?: (mesh: MeshData) => void): number;
   /** Move only the entity's GPU-instanced occurrences. Optional so other `SceneContents` implementers keep compiling. */

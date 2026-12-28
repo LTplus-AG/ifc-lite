@@ -88,7 +88,7 @@ export function ValidationPanelEmpty({
   const { t } = useTranslation();
 
   return (
-    <div className="flex flex-col" {...tourAnchor(TOUR_ANCHORS.validationEntry)}>
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" {...tourAnchor(TOUR_ANCHORS.validationEntry)}>
       <section className={ENTRY_CARD} aria-label={t('validationPanel.entry.idsTitle')}>
         <EntryHeading icon={<ClipboardCheck />} title={t('validationPanel.entry.idsTitle')} description={t('validationPanel.entry.idsDescription')} />
         <div className={ENTRY_ACTIONS}>

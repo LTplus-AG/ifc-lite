@@ -10,10 +10,10 @@ import { setImmediate } from 'node:timers/promises';
 import { Camera, type Renderer } from '@ifc-lite/renderer';
 import type { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
+import { OpfsRequestError } from './opfs-storage-error.js';
 import { encodeTilePayload, type UnboundedTileMeta } from './tile-codec.js';
 import type { UnboundedDataStore } from './unbounded-data-store.js';
 import { bindTileLayerIndex } from './unbounded-layer-binding.js';
-import type { RecyclingMesherPool } from './unbounded-mesher-pool.js';
 
 type Vec = [number, number, number];
 /** The one element of a tile. */
@@ -26,12 +26,12 @@ const encoded = (tileId: number, at: number) => encodeTilePayload({
 });
 
 /** Tiles 1 to 40 share one box at 1000 m, and 41 to 80 another at 5000 m, as in dense buildings. The GPU holds `room` of them. */
-function viewer(room = 96, lookup?: () => Promise<Uint32Array>) {
+function viewer(room = 96, lookup?: () => Promise<Uint32Array>, onStorageLost: (error: Error) => void = assert.fail) {
   const at = (id: number) => id > 40 ? 5000 : 1000;
   const tiles: UnboundedTileMeta[] = Array.from({ length: 80 }, (_, i) => ({
     tileId: i + 1, min: [at(i + 1), 0, 0], max: [at(i + 1) + 20, 20, 20], productCount: 1, sampleProductId: element(i + 1), rgba8: 0,
   }));
-  const visible = new Set<number>(), reads: number[] = [], warnings: string[] = [], session = new AbortController(), camera = new Camera();
+  const visible = new Set<number>(), reads: number[] = [], warnings: string[] = [], warningErrors: Error[] = [], session = new AbortController(), camera = new Camera();
   let onFrame: ((eye: Vec, fovY: number, height: number) => void) | undefined, now = 0;
   const store: Pick<UnboundedDataStore, 'productBounds'> = { productBounds: null };
   const layer = {
@@ -45,7 +45,7 @@ function viewer(room = 96, lookup?: () => Promise<Uint32Array>) {
     },
     fitsBeside: () => true, isFull: () => visible.size >= room, memoryFreed: async () => false,
   };
-  const meshers: Pick<RecyclingMesherPool, 'mesh'> = {
+  const meshers: Parameters<typeof bindTileLayerIndex>[0]['meshers'] = {
     async mesh({ tileId, productIds }) {
       const ids = [...productIds].map(id => id - 1000);
       return { buffer: encoded(tileId, at(ids[0]!)), missingDependencies: 0, missingProducts: new Uint32Array(), failedProducts: new Uint32Array() };
@@ -54,12 +54,12 @@ function viewer(room = 96, lookup?: () => Promise<Uint32Array>) {
   bindTileLayerIndex({
     layer: layer as unknown as UnboundedTileLayer, renderer: { getCamera: () => camera, requestRender() {} } as unknown as Renderer,
     isActiveLayer: () => true, store: store as UnboundedDataStore, tiles, boundsMinYup: [0, 0, 0], boundsMaxYup: [5020, 20, 20],
-    meshers: meshers as RecyclingMesherPool,
+    meshers,
     opfs: {
       async readCachedTile(id) { reads.push(id); await setImmediate(); return encoded(id, at(id)); },
       findTilesForProducts: lookup ?? (async ids => Uint32Array.from([...ids].flatMap(id => [id - 1000, id]))),
     } as OpfsStorageClient,
-    signal: session.signal, onWarning: error => warnings.push(error.message), onStorageLost: assert.fail,
+    signal: session.signal, onWarning: error => { warnings.push(error.message); warningErrors.push(error); }, onStorageLost,
   });
   const rest = async () => { for (let i = 0; i < 400; i++) await setImmediate(); };
   /** The camera stands at `x` and looks along the row. Returns the tiles read for it. */
@@ -83,7 +83,7 @@ function viewer(room = 96, lookup?: () => Promise<Uint32Array>) {
     assert.ok(box);
     return look(box.min[0] - 20);
   };
-  return { look, frame, rest, store, visible, warnings, close: () => session.abort() };
+  return { look, frame, rest, store, visible, warnings, warningErrors, close: () => session.abort() };
 }
 
 describe('the tiles of framed elements', () => {
@@ -178,9 +178,20 @@ describe('the tiles of framed elements', () => {
   });
 
   it('are not needed to frame: a failed lookup is a warning', async () => {
-    const { frame, warnings, visible, close } = viewer(10, async () => { throw new Error('no table'); });
+    const { frame, warnings, warningErrors, visible, close } = viewer(10, async () => { throw new Error('no table'); });
     await frame([21]);
     assert.deepEqual([warnings, visible.size], [['no table'], 10]);
+    assert.equal(warningErrors[0]?.name, 'FramedLookupError');
+    close();
+  });
+
+  it('lost storage during a lookup ends the session instead of warning', async () => {
+    const lost: Error[] = [];
+    const error = new OpfsRequestError('gone', 'findTilesForProducts', 'NotReadableError');
+    const { frame, warnings, close } = viewer(10, async () => { throw error; }, err => lost.push(err));
+    await frame([21]);
+    assert.deepEqual(warnings, []);
+    assert.deepEqual(lost, [error]);
     close();
   });
 });

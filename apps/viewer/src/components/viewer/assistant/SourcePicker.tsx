@@ -61,9 +61,9 @@ export function SourcePicker({ current, onAttach, onCancel }: {
       setError(failure instanceof Error ? failure.message : String(failure));
     }
   };
-  return <div className="p-3 space-y-2 text-xs">
-    <div className="flex items-baseline justify-between gap-2">
-      <p className="font-semibold">{t('assistant.pickTitle')}</p>
+  return <div className="p-3 @max-3xs/panel:px-2 space-y-2 text-xs wrap-anywhere">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+      <p className="min-w-0 break-words font-semibold">{t('assistant.pickTitle')}</p>
       {onCancel && <Button variant="ghost" size="sm" className="h-7 px-2" onClick={onCancel}>{t('assistant.cancel')}</Button>}
     </div>
     <p className="text-muted-foreground">{t('assistant.pickHint')}</p>
@@ -79,13 +79,13 @@ export function SourcePicker({ current, onAttach, onCancel }: {
             if (!state) return null;
             const title = t(adapter.titleKey);
             return <li key={source} data-source={source} className="rounded border border-border p-2 space-y-1.5" aria-current={source === current || undefined}>
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="font-semibold">{title}</span>
-                <span className={state.ready ? 'text-right text-ok' : 'text-right text-muted-foreground'}>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                <span className="min-w-0 break-words font-semibold">{title}</span>
+                <span className={state.ready ? 'min-w-0 break-words text-right @max-3xs/panel:text-left text-ok' : 'min-w-0 break-words text-right @max-3xs/panel:text-left text-muted-foreground'}>
                   {t(state.status.labelKey, state.status.params)}
                 </span>
               </div>
-              <p className="text-muted-foreground">{t(adapter.descriptionKey)}</p>
+              <p className="break-words text-muted-foreground">{t(adapter.descriptionKey)}</p>
               <div className="flex flex-wrap gap-1">
                 {state.actions.discuss && <Button size="sm" className="h-7" aria-label={t('assistant.pickDiscussLabel', { source: title })} onClick={() => onAttach(source)}>
                   <MessageSquare className="h-3 w-3 mr-1" />{t('assistant.pickDiscuss')}

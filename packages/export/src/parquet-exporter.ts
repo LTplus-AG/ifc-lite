@@ -4,18 +4,19 @@
 
 /** Parquet exporter for ara3d BOS-compatible format */
 
-import type { IfcDataStore } from '@ifc-lite/parser';
+import type { EffectiveRelationshipOverlay, IfcDataStore } from '@ifc-lite/parser';
 import type { GeometryResult } from '@ifc-lite/geometry';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { EntityFlags, IFC_ENTITY_NAMES, exactTypeName } from '@ifc-lite/data';
+import type { EntityTypeMutation, MutablePropertyView } from '@ifc-lite/mutations';
+import { EntityFlags, IFC_ENTITY_NAMES, exactTypeName, PropertyValueType, readIntegerColumns } from '@ifc-lite/data';
 import { getEffectiveEntityIndex, type EffectiveEntityIndex } from './effective-index.js';
 import { parquetSourceSpatialRows, parquetSpatialRows } from './parquet-spatial-rows.js';
-import { columnsToParquet } from './columns-to-parquet.js';
+import { columnsToParquet, propertiesToParquet } from './columns-to-parquet.js';
 import { PARQUET_UINT32_COLUMNS } from './parquet-uint32-columns.js';
 import { writePropertiesOnDemand, writeQuantitiesOnDemand } from './parquet-exporter-ondemand.js';
 import { propertyValueTypeToString, quantityTypeToString } from './parquet-type-strings.js';
 import { appendCreatedParquetEntityRows } from './parquet-created-entity-rows.js';
-import { parquetRelationshipRows } from './parquet-relationship-rows.js';
+import { createRetypeLookup, createSchemaSlotLookup, effectiveSourceRootFields, originalSourceType } from './effective-root-fields.js';
+import { parquetRelationshipOverlay, parquetRelationshipRows } from './parquet-relationship-rows.js';
 import { buildIndexBufferColumns, buildMeshColumns, buildVertexBufferColumns } from './parquet-geometry-tables.js';
 import { buildParquetMetadata } from './parquet-metadata.js';
 
@@ -55,7 +56,7 @@ export class ParquetExporter {
      * `null` when no overlay was supplied, so every writer below takes the
      * unfiltered fast path.
      */
-    private getEffective(): EffectiveEntityIndex | null {
+    private getEffective(retypes?: ReadonlyMap<number, EntityTypeMutation>): EffectiveEntityIndex | null {
         if (!this.mutationView) return null;
         // Derived per call, never memoised. The overlay is a LIVE view the
         // caller still holds: caching it here made a second export replay the
@@ -63,7 +64,7 @@ export class ParquetExporter {
         // so external usage IS the contract and "construct once, export, edit,
         // export again" is ordinary — there is no call site we control that
         // would make staleness unreachable. (#2111 review)
-        return getEffectiveEntityIndex(this.store, this.mutationView, true);
+        return getEffectiveEntityIndex(this.store, this.mutationView, true, retypes);
     }
 
     /**
@@ -78,7 +79,8 @@ export class ParquetExporter {
         files.set('Properties.parquet', await this.writeProperties(count => { propertyCount = count; }));
         files.set('Quantities.parquet', await this.writeQuantities());
         const effective = this.getEffective();
-        const relationshipRows = parquetRelationshipRows(this.store, this.mutationView, effective);
+        const overlay = this.mutationView && parquetRelationshipOverlay(this.store, this.mutationView, effective);
+        const relationshipRows = parquetRelationshipRows(this.store, this.mutationView, effective, overlay);
         files.set('Relationships.parquet', await this.toParquet(relationshipRows));
         files.set('Strings.parquet', await this.writeStrings());
 
@@ -91,7 +93,7 @@ export class ParquetExporter {
 
         // Spatial hierarchy
         if (this.store.spatialHierarchy || effective) {
-            files.set('SpatialHierarchy.parquet', await this.writeSpatialHierarchy(relationshipRows, effective));
+            files.set('SpatialHierarchy.parquet', await this.writeSpatialHierarchy(relationshipRows, effective, overlay));
         }
 
         // Metadata
@@ -123,7 +125,8 @@ export class ParquetExporter {
 
     private async writeEntities(): Promise<Uint8Array> {
         const { entities, strings } = this.store;
-        const effective = this.getEffective();
+        const retypes = createRetypeLookup(this.mutationView);
+        const effective = this.getEffective(retypes.snapshot);
 
         const expressId = Array.from(entities.expressId);
         const columns = {
@@ -166,7 +169,25 @@ export class ParquetExporter {
             DefinedByType: Array.from(entities.definedByType),
             GeometryIndex: Array.from(entities.geometryIndex),
         };
-        appendCreatedParquetEntityRows(columns, this.store, this.mutationView, effective);
+        if (this.mutationView && effective) {
+            const slotsOf = createSchemaSlotLookup(this.store.schemaVersion);
+            for (let i = 0; i < expressId.length; i++) {
+                const id = expressId[i];
+                if (effective.isDeleted(id)) continue;
+                const sourceType = originalSourceType(this.store, id, exactTypeName(entities, id));
+                const fields = effectiveSourceRootFields(id, sourceType, columns.Type[i], {
+                    globalId: columns.GlobalId[i],
+                    name: columns.Name[i],
+                    description: columns.Description[i],
+                    objectType: columns.ObjectType[i],
+                }, this.mutationView, retypes.get(id), slotsOf, this.store.schemaVersion);
+                columns.GlobalId[i] = fields.globalId;
+                columns.Name[i] = fields.name;
+                columns.Description[i] = fields.description;
+                columns.ObjectType[i] = fields.objectType;
+            }
+            appendCreatedParquetEntityRows(columns, this.store, this.mutationView, effective, retypes.get);
+        }
         // Source rows retain their columnar order; live creations follow in
         // allocation order. Tombstones are filtered from both domains.
         const keep = effective ? columns.ExpressId.map((id) => !effective.isDeleted(id)) : null;
@@ -210,17 +231,21 @@ export class ParquetExporter {
         const keep = effective ? entityId.map((id) => !effective.isDeleted(id)) : null;
         onCount?.(keep ? keep.filter(Boolean).length : entityId.length);
 
-        return this.toParquet(filterColumns({
+        return propertiesToParquet(filterColumns({
             EntityId: entityId,
             PsetName: mapTypedArray(properties.psetName, i => strings.get(i)),
             PsetGlobalId: mapTypedArray(properties.psetGlobalId, i => strings.get(i)),
             PropName: mapTypedArray(properties.propName, i => strings.get(i)),
             PropType: mapTypedArray(properties.propType, t => propertyValueTypeToString(t)),
             ValueString: mapTypedArray(properties.valueString, i => i >= 0 && i < strings.count ? strings.get(i) : null),
-            ValueReal: Array.from(properties.valueReal),
-            ValueInt: Array.from(properties.valueInt),
+            // #14585 stores wide Integer rows in the real or string column.
+            // Only the typed reader knows which of the three holds the value.
+            ValueReal: Array.from(properties.valueReal, (v, i) =>
+                properties.propType[i] === PropertyValueType.Integer ? null : v),
+            ValueInt: Array.from(properties.propType, (type, i) =>
+                type === PropertyValueType.Integer ? readIntegerColumns(properties, i, strings) : 0),
             ValueBool: mapTypedArray(properties.valueBool, v => v === 255 ? null : v === 1),
-        }, keep), new Set(['ValueReal']));
+        }, keep));
     }
 
     private async writeQuantities(): Promise<Uint8Array> {
@@ -304,10 +329,11 @@ export class ParquetExporter {
     private async writeSpatialHierarchy(
         relationships: ReturnType<typeof parquetRelationshipRows>,
         effective: EffectiveEntityIndex | null,
+        overlay: EffectiveRelationshipOverlay | null,
     ): Promise<Uint8Array> {
         let rows;
-        if (effective) {
-            rows = parquetSpatialRows(relationships, effective);
+        if (effective && overlay) {
+            rows = parquetSpatialRows(this.store, overlay, relationships, effective);
         } else {
             if (!this.store.spatialHierarchy) {
                 throw new Error('Spatial hierarchy not available');

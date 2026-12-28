@@ -32,10 +32,9 @@ import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { createHash } from 'node:crypto';
 import { IfcParser, assertParsedEntities, unwrapIfcZipView, type IfcDataStore } from '@ifc-lite/parser';
-import { createDataAccessor } from '@ifc-lite/ids/bridge';
-import { IDSNamespace } from '../namespaces/ids.js';
-import { sourceModelIdentity } from '@ifc-lite/cache';
-import { computeValidationIssues, type ValidationIssue } from './validation-issues.js';
+import { readTextFile, type ReadText } from './delivery-recipe.js';
+import { computeValidationIssues } from './compute-validation-issues.js';
+import type { ValidationIssue } from './validation-issues.js';
 
 export type CheckStatus = 'pass' | 'fail' | 'error';
 
@@ -93,6 +92,7 @@ export async function loadModelForDelivery(
   }
 
   const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const { sourceModelIdentity } = await import('@ifc-lite/cache');
   const sourceFingerprint = sourceModelIdentity(name, bytes);
 
   const parser = new IfcParser();
@@ -283,16 +283,20 @@ function summarizeIdsReport(report: IdsValidateReport): IdsReportSummary {
  * set) makes the check `error` too, as an unevaluable rule does in
  * `runRulesCheck`, with the validator's reasons.
  */
-export async function runIdsCheck(modelPath: string, store: IfcDataStore, idsPath: string): Promise<IdsCheckResult> {
+export async function runIdsCheck(modelPath: string, store: IfcDataStore, idsPath: string, readText: ReadText = readTextFile): Promise<IdsCheckResult> {
   const base = { type: 'ids' as const, model: modelPath, source: idsPath };
 
   let idsContent: string;
   try {
-    idsContent = await readFile(idsPath, 'utf-8');
+    idsContent = await readText(idsPath);
   } catch (err) {
     return { ...base, status: 'error', error: `could not be read: ${(err as Error).message}` };
   }
 
+  const [{ IDSNamespace }, { createDataAccessor }] = await Promise.all([
+    import('../namespaces/ids.js'),
+    import('@ifc-lite/ids/bridge'),
+  ]);
   const ids = new IDSNamespace();
   let idsDoc: unknown;
   try {

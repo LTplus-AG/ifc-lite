@@ -16,6 +16,7 @@ import { trackExportCompleted } from '@/lib/analytics';
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { downloadBlob } from '@/lib/export/download';
 import { getEffectiveGeoreference } from '@/lib/geo/effective-georef';
+import { shownWarning } from '@/lib/export/shown-warning';
 import { cityJsonEngine, cityJsonFilename, produceNativeCityJson, type CityJsonEngine } from '@/lib/export/native-cityjson';
 import { hasGeorefEdits, isStepSourceModel, writesSessionGeoref } from './step-export-source';
 import { ExportDialogShell, type ExportDialogShellResult } from './ExportDialogShell';
@@ -57,11 +58,11 @@ export function CityJsonExportDialog({ surface, trigger }: { surface: ExportSurf
       const message = t('cityJsonExport.exported');
       // Keep diagnostics visible and bounded; retain the full list inline.
       if (result.warnings.length) {
-        const warnings = result.warnings.slice(0, 5).map((w) => w.slice(0, 300)).join('\n');
+        const warnings = result.shownWarnings.slice(0, 5).map((w) => shownWarning(w, t).slice(0, 300)).join('\n');
         toast.info(t('cityJsonExport.warnings', { warnings, count: String(result.warnings.length) }));
       } else toast.success(message);
       trackExportCompleted({ surface, format: sequence ? 'cityjsonseq' : 'cityjson', size_kb: Math.round(blob.size / 1024) });
-      return { success: true, message, warnings: result.warnings };
+      return { success: true, message, warnings: result.shownWarnings };
     } catch (error) {
       // A failed chunk load has no refusal parser yet; it is still a failed export, not an escaped rejection.
       const reason = engine?.cityJsonRefusalReason(error) ?? null;

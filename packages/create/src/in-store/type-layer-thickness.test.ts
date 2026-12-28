@@ -22,10 +22,10 @@ import { retargetInheritingLayerUsagesInStore, typeLayerScopeInStore } from './t
 import { addHostedElementInStore } from './hosted-element.js';
 
 /** A 6 x 4 m room of four joined 0.2 m walls, two of them typed by one wall type, and its generated room. */
-async function typedRoom(schema: 'IFC4' | 'IFC2X3' = 'IFC4') {
+async function typedRoom(schema: 'IFC4' | 'IFC2X3' = 'IFC4', rewrite: (step: string) => string = step => step) {
   const c = new IfcCreator({ Schema: schema });
   const storey = c.addIfcBuildingStorey({ Name: 'Ground', Elevation: 0 });
-  const { store } = await parseModel(new TextEncoder().encode(c.toIfc().content), { disableWorkerScan: true });
+  const { store } = await parseModel(new TextEncoder().encode(rewrite(c.toIfc().content)), { disableWorkerScan: true });
   const view = new MutablePropertyView(null, 'm'), editor = new StoreEditor(store, view);
   const spatial = resolveSpatialAnchor(store, storey, view);
   const corners = [[0, 0], [6, 0], [6, 4], [0, 4]] as const;
@@ -99,6 +99,20 @@ describe('a layered type drives its occurrences, and what they bound follows (#9
     const applied = m.layerType(.36);
     expect(new Set(applied)).toEqual(new Set(impact.remesh));
     expect(m.net()).toBeCloseTo(impact.rooms[0].netFloorArea.after!, 9);
+  });
+
+  it('keeps a room in the project area unit through a new wall thickness, and previews it in m² (#14947)', async () => {
+    const m = await typedRoom('IFC4', step => {
+      const inSquareMillimetres = step.replace(/(IFCSIUNIT\(\*,\.AREAUNIT\.,)\$/, '$1.MILLI.');
+      expect(inSquareMillimetres).not.toBe(step);
+      return inSquareMillimetres;
+    });
+    expect(m.net()).toBeCloseTo(5.8 * 3.8 * 1e6, 3);
+    const [room] = previewTypeLayerImpact(m.target, m.type, .3).rooms;
+    expect(room.netFloorArea.before).toBeCloseTo(5.8 * 3.8, 6);
+    expect(room.netFloorArea.after).toBeCloseTo(5.75 * 3.75, 6);
+    m.layerType(.3);
+    expect(m.net()).toBeCloseTo(5.75 * 3.75 * 1e6, 3);
   });
 
   it('counts an occurrence with its own material out of the preview', async () => {

@@ -27,6 +27,7 @@
  * (`@ifc-lite/parser` / `@ifc-lite/data` resolve to their `dist/`).
  */
 
+import { aggregateVectors } from './lib/step-log-aggregate-vectors.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -59,7 +60,7 @@ const OUT_REL = 'rust/export/src/generated/step_log_tables.rs';
 const src = async (rel) => import(pathToFileURL(join(ROOT, rel)).href);
 
 const { attrIndex } = await src('packages/export/src/subset-entity-reader.ts');
-const { getEnumTypedSlots, getStringTypedSlots } = await src('packages/export/src/attribute-slot-types.ts');
+const { getAggregateSlots, getOptionalListSlots, getNonemptyListSlots, getEnumTypedSlots, getRefListTypedSlots, getStringTypedSlots } = await src('packages/export/src/attribute-slot-types.ts');
 const { getRealTypedSlots, getWholeTypedSlots } = await src('packages/export/src/attribute-real-slots.ts');
 const { declaredNominalValueType, CONSTRAINED_IFC_VALUE_MEMBERS } = await src(
   'packages/export/src/declared-property-type.ts',
@@ -166,12 +167,11 @@ for (const upper of [...universe.keys()].sort()) {
     const n = getAttributeNamesForSchema(type, v);
     return n.length > 0 ? n : null;
   });
-  const enums = mask(getEnumTypedSlots(type), type);
-  const strings = mask(getStringTypedSlots(type), type);
-  const reals = ['IFC2X3', 'IFC4', 'IFC4X3'].map((v) => mask(getRealTypedSlots(type, v), type));
-  if (names.every((n) => n === null) && registryNames.every((n) => n === null) && enums === 0n && strings === 0n && reals.every((r) => r === 0n)) continue;
+  const perSchema = (slots) => ['IFC2X3', 'IFC4', 'IFC4X3'].map((v) => mask(slots(type, v), type));
+  const [enums, strings, reals, refLists, aggregates, optional, nonempty] = [getEnumTypedSlots, getStringTypedSlots, getRealTypedSlots, getRefListTypedSlots, getAggregateSlots, getOptionalListSlots, getNonemptyListSlots].map(perSchema);
+  if (names.every((n) => n === null) && registryNames.every((n) => n === null) && [...enums, ...strings, ...reals, ...refLists, ...aggregates].every((m) => m === 0n)) continue;
   rows.push(
-    `    (${JSON.stringify(upper)}, [${[...names, ...registryNames].map(listIndex).join(', ')}], &SlotMasks { enums: ${enums}, strings: ${strings}, reals: [${reals.join(', ')}] }),`,
+    `    (${JSON.stringify(upper)}, [${[...names, ...registryNames].map(listIndex).join(', ')}], &SlotMasks { enums: [${enums.join(', ')}], strings: [${strings.join(', ')}], reals: [${reals.join(', ')}], ref_lists: [${refLists.join(', ')}], aggregates: [${aggregates.join(', ')}], optional_lists: [${optional.join(', ')}], nonempty_lists: [${nonempty.join(', ')}] }),`,
   );
 }
 
@@ -203,9 +203,10 @@ retypeRows.sort();
 
 // Select qualification (`select-qualification.ts`): non-aggregate SELECT slots
 // and each select's defined-type leaves across IFC2X3, IFC4 and IFC4X3 (#14981).
-const { selectSlotRows, selectLeafRows } = selectQualificationRows({
+const { selectSlotRows, selectLeafRows, selectEntityBearingRows } = selectQualificationRows({
   getSchemaRegistryForVersion,
   getSelectDefinedLeaves,
+  getSelectMembers,
 });
 const definedBaseRows = Object.keys(SCHEMA_REGISTRY.types)
   .map((t) => [t, resolveExpressBase(t)])
@@ -265,12 +266,16 @@ ${listRows.join('\n')}
 /// Index into [\`NAME_LISTS\`], or none.
 pub const NONE: u16 = u16::MAX;
 
-/// Shared masks for serializing named edits. Identical masks have one static representation.
+/// Shared masks for serializing named edits, each for IFC2X3, IFC4 and IFC4X3.
+/// Identical masks have one static representation.
 pub struct SlotMasks {
-    pub enums: u64,
-    pub strings: u64,
-    /// REAL slots in IFC2X3, IFC4 and IFC4X3.
+    pub enums: [u64; 3],
+    pub strings: [u64; 3],
     pub reals: [u64; 3],
+    pub ref_lists: [u64; 3],
+    pub aggregates: [u64; 3],
+    pub optional_lists: [u64; 3],
+    pub nonempty_lists: [u64; 3],
 }
 
 /// Uppercase type, name lists (four attrIndex and three registry columns), and slot types.
@@ -298,6 +303,12 @@ ${selectSlotRows.join('\n')}
 /// sorted by SELECT, members in the registries' order. Mask bits: 1 = IFC2X3, 2 = IFC4, 4 = IFC4X3.
 pub static SELECT_LEAVES: &[(&str, &str, &str, u8)] = &[
 ${selectLeafRows.join('\n')}
+];
+
+/// \`(SELECT, schema mask)\` for every SELECT in \`SELECT_SLOTS\` that admits at
+/// least one entity reference member (#14985), sorted. Mask bits: 1 = IFC2X3, 2 = IFC4, 4 = IFC4X3.
+pub static SELECT_ENTITY_BEARING: &[(&str, u8)] = &[
+${selectEntityBearingRows.join('\n')}
 ];
 
 /// \`(defined type, EXPRESS base)\` (\`resolveExpressBase\`), sorted.
@@ -370,20 +381,20 @@ ${leaves.join('\n')}
 ${dimensionalSection}
 `;
 
-const outPath = join(ROOT, OUT_REL);
-if (process.argv.includes('--check')) {
-  let current = '';
-  try {
-    current = readFileSync(outPath, 'utf8');
-  } catch {
-    current = '';
+const files = [
+  [OUT_REL, text],
+  ['rust/export/tests/fixtures/step_log_aggregates.json', aggregateVectors(registries, resolveExpressBase)],
+];
+for (const [path, contents] of files) {
+  const outPath = join(ROOT, path);
+  if (process.argv.includes('--check')) {
+    if (readFileSync(outPath, 'utf8') !== contents) {
+      console.error(`${path} is stale; run: node scripts/generate-step-log-tables.mjs`);
+      process.exit(1);
+    }
+    console.log(`${path} is up to date.`);
+  } else {
+    writeFileSync(outPath, contents);
+    console.log(`wrote ${path}`);
   }
-  if (current !== text) {
-    console.error(`${OUT_REL} is stale; run: node scripts/generate-step-log-tables.mjs`);
-    process.exit(1);
-  }
-  console.log(`${OUT_REL} is up to date (${rows.length} types, ${lists.size} name lists, ${leaves.length} IfcValue members).`);
-} else {
-  writeFileSync(outPath, text);
-  console.log(`wrote ${OUT_REL} (${rows.length} types, ${lists.size} name lists, ${leaves.length} IfcValue members)`);
 }

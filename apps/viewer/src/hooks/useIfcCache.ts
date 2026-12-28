@@ -29,6 +29,7 @@ import { getCached, setCached, deleteCached, writeOfHit, type CacheResult } from
 import { recordFirstVisible } from '../lib/perf/loadTrace.js';
 import { publishMetadataAtMark } from '../lib/geometry-restore-gate.js';
 import { yieldForPaint } from '@ifc-lite/data';
+import { loadPhase } from '@/lib/file-opening-text';
 
 const cacheMiss = (): CacheLoadResult => ({ success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0 });
 const loadCacheRuntime = () => import('./ifcCacheRuntime.js').catch((error: unknown) => {
@@ -137,7 +138,7 @@ export function useIfcCache() {
       // A newer load can own active-model progress after the lookup or runtime import.
       if (isStale?.()) return cacheMiss();
 
-      setProgress({ phase: 'Loading from cache', percent: 10 });
+      setProgress({ ...loadPhase('fromCache'), percent: 10 });
 
       // Reset geometry first so Viewport detects this as a new file
       setGeometryResult(null);
@@ -209,7 +210,7 @@ export function useIfcCache() {
               if (i === 0) firstVisible = recordFirstVisible(trace, trace.milestone('geometry.firstAppend')); // every load: ifc_model_loaded reads it (#6961)
               if ((i & 3) === 3 || i === open.chunks.length - 1) {
                 setProgress({
-                  phase: 'Loading geometry from cache',
+                  ...loadPhase('geometryFromCache'),
                   percent: 20 + Math.round((70 * (i + 1)) / open.chunks.length),
                 });
               }
@@ -282,7 +283,7 @@ export function useIfcCache() {
 
       trace.milestone('cache.storeReady'); // #6961: spatial tree and properties are queryable from here
       if (!earlyPublished) trace.milestone('load.metadataInteractive'); // no stored scene: the mark is the whole load
-      setProgress({ phase: 'Complete (from cache)', percent: 100 });
+      setProgress({ ...loadPhase('completeFromCache'), percent: 100 });
       const totalCacheTime = performance.now() - cacheLoadStart;
       console.log(`[useIfcCache] ✓ ${fileName} (cached) → ${meshCount} meshes | ${totalCacheTime.toFixed(0)}ms`);
       adopted = null; // served: Scene sync owns the adoption now

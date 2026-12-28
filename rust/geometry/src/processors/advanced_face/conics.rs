@@ -164,11 +164,6 @@ impl Conic {
     }
 }
 
-/// A turn stated against the walking direction is a whole one within this, two
-/// pi written to eight significant digits. Anything further off is the short
-/// arc across the zero angle. Unit: radians.
-const STATED_TURN_EPS: f64 = 1e-8;
-
 /// The angle a conic sweeps between two parameters `stated` file units apart,
 /// walked up when `forward`, else down. Two points that nearly meet may be a
 /// whole turn or a sliver; parameters say which, so a short arc of a large
@@ -180,22 +175,27 @@ fn swept_angle(stated: f64, to_radians: f64, forward: bool) -> f64 {
     use std::f64::consts::TAU;
     let stated = if forward { stated } else { -stated };
     let turn = stated * to_radians;
+    if !turn.is_finite() {
+        return turn;
+    }
     let units = TAU / to_radians;
-    let turns = if (units - units.round()).abs() < 0.01 {
-        stated / units.round()
+    // Count whole turns in the file unit when it names an integral number
+    // of them per revolution. A rounded degree conversion must still make
+    // 360 -> 0 a circle in either direction.
+    let period = if units.round() > 0.0 && (units - units.round()).abs() < 0.01 {
+        units.round()
     } else {
-        turn / TAU
+        units
     };
-    // With the walk, slightly more than a turn is a rounded turn. Against it, the
-    // same difference is a short arc across the zero angle.
-    let slack = if turn > 0.0 {
-        tol::SURFACE_ANGLE_LIMIT_EPS
-    } else {
-        STATED_TURN_EPS
-    };
-    let whole = turns.round() != 0.0 && (turns - turns.round()).abs() * TAU <= slack;
-    if whole || stated == 0.0 {
+    // Only round a sweep stated WITH the walk. Against it, even a tiny
+    // positive remainder is an explicit interval across zero (#14574).
+    let turns = stated / period;
+    let rounded_turn = turns.round() >= 1.0
+        && (turns - turns.round()).abs() * TAU <= tol::SURFACE_ANGLE_LIMIT_EPS;
+    if stated % period == 0.0 || rounded_turn {
         TAU
+    } else if stated < 0.0 {
+        stated.rem_euclid(period) * to_radians
     } else {
         turn.rem_euclid(TAU)
     }

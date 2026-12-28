@@ -16,18 +16,70 @@
  * TYPE-inherited property (`mergeInheritedPropertySets` has no delete
  * concept) remain base-store-only; both are follow-up scope.
  */
-import { extractPropertiesOnDemand, extractQuantitiesOnDemand, extractAllEntityAttributes, type IfcDataStore } from '@ifc-lite/parser';
+import {
+  extractPropertiesOnDemand, extractQuantitiesOnDemand, extractAllEntityAttributes,
+  extractTypeEntityOwnProperties, extractTypeEntityOwnQuantities, getInheritanceChainAcrossSchemas, normalizeIfcTypeName, type IfcDataStore,
+} from '@ifc-lite/parser';
+import type { PropertyValueType, QuantitySet } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { AttrRows } from './filter-match.js';
 import { createdFilterRecord } from './effective-filter-fields.js';
 
 type PsetSets = ReturnType<typeof extractPropertiesOnDemand>;
 
+const MAX_TYPE_OBJECT_CLASS_CACHE = 2_048;
+const typeObjectClassCache = new Map<string, boolean>();
+
+/** True when `ifcType` inherits from `IfcTypeObject` (e.g. `IfcWallType`, `IfcDoorStyle`). */
+export function isTypeObjectClass(ifcType: string): boolean {
+  if (!ifcType) return false;
+  let cached = typeObjectClassCache.get(ifcType);
+  if (cached === undefined) {
+    cached = getInheritanceChainAcrossSchemas(normalizeIfcTypeName(ifcType)).includes('IfcTypeObject');
+    if (typeObjectClassCache.size < MAX_TYPE_OBJECT_CLASS_CACHE) typeObjectClassCache.set(ifcType, cached);
+  }
+  return cached;
+}
+
 /** The occurrence's own property sets, WITH mutations applied when a
  *  `mutationView` is present — the same call `element-field-reader.ts`'s
- *  `setsFor` makes for the Elements chart's own field column. */
-export function ownPropertySetsFor(store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined): PsetSets {
-  return mutationView ? mutationView.getForEntity(expressId) : extractPropertiesOnDemand(store, expressId);
+ *  `setsFor` makes for the Elements chart's own field column. With
+ *  `options.asked`, the view leaves out the sets whose name it refuses. */
+export function ownPropertySetsFor(store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined, options: { asked?: (setName: string) => boolean } | undefined): PsetSets;
+/** All sets. Stays the last form, as in `extractPropertiesOnDemand`. */
+export function ownPropertySetsFor(store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined): PsetSets;
+export function ownPropertySetsFor(store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined, options?: { asked?: (setName: string) => boolean }): PsetSets {
+  if (!mutationView) return extractPropertiesOnDemand(store, expressId);
+  return options ? mutationView.getForEntity(expressId, undefined, options) : mutationView.getForEntity(expressId);
+}
+
+/** A type object's own property sets (`HasPropertySets` + `IfcRelDefinesByProperties`),
+ *  with live edits applied when `mutationView` has pending changes — identical
+ *  with and without an untouched view (#15341). */
+export function ownTypeObjectPropertySetsFor(
+  store: IfcDataStore,
+  expressId: number,
+  mutationView: MutablePropertyView | undefined,
+): PsetSets {
+  if (mutationView?.isDeleted(expressId)) return [];
+  if (!mutationView?.hasPendingChanges()) {
+    return store.source && store.source.length > 0 && store.sourceKind !== 'tabular'
+      ? extractTypeEntityOwnProperties(store, expressId)
+      : store.properties?.getForEntity?.(expressId) ?? [];
+  }
+  return mutationView.getForEntity(expressId, (baseId) => extractTypeEntityOwnProperties(store, baseId, mutationView).map((set) => {
+    const out = {
+      ...set,
+      globalId: set.globalId ?? '',
+      properties: set.properties.map((prop) => {
+        const entry = { ...prop, type: prop.type as PropertyValueType };
+        if ('expressId' in prop) Object.defineProperty(entry, 'expressId', { value: prop.expressId });
+        return entry;
+      }),
+    };
+    if ('expressId' in set) Object.defineProperty(out, 'expressId', { value: set.expressId });
+    return out;
+  }));
 }
 
 /** `typeBasePsets` (the defining TYPE object's own property sets, as
@@ -68,17 +120,54 @@ function overlayFirstQtySets(overlay: QtySets, base: QtySets): QtySets {
 }
 
 /** The occurrence's quantity sets, WITH mutations applied when present. A
- *  `mutationView` built for a server-hydrated store (no quantity extractor,
- *  `!hasQuantityBase()`) answers `getQuantitiesForEntity` from its overlay
- *  ALONE, which would otherwise make an edited quantity's siblings — or an
- *  untouched quantity set — vanish from a selector's reads; merge the base
- *  back in for that case instead of trusting the overlay as the whole set. */
+ *  `mutationView` without a quantity extractor (`!hasQuantityBase()`, e.g. a
+ *  standalone view or a streamed store) answers `getQuantitiesForEntity` from
+ *  its overlay ALONE, which would otherwise make an edited quantity's siblings
+ *  — or an untouched quantity set — vanish from a selector's reads; merge the
+ *  base back in for that case instead of trusting the overlay as the whole set. */
 export function quantitySetsFor(store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined): QtySets {
   if (!mutationView) return extractQuantitiesOnDemand(store, expressId);
   const overlay = mutationView.getQuantitiesForEntity(expressId);
   if (mutationView.hasQuantityBase()) return overlay;
   const base = extractQuantitiesOnDemand(store, expressId).filter((set) => !mutationView.isQuantitySetDeleted(expressId, set.name));
   return overlayFirstQtySets(overlay, base);
+}
+
+/** A type object's own quantity sets (`HasPropertySets` + `IfcRelDefinesByProperties`),
+ *  with live edits applied when `mutationView` has pending changes — identical
+ *  with and without an untouched view (#15341). */
+export function ownTypeObjectQuantitySetsFor(
+  store: IfcDataStore,
+  expressId: number,
+  mutationView: MutablePropertyView | undefined,
+): QtySets {
+  if (mutationView?.isDeleted(expressId)) return [];
+  const baseOf = (baseId: number): QtySets => {
+    if (!store.source?.length || store.sourceKind === 'tabular') {
+      return store.quantities?.getForEntity?.(baseId) ?? [];
+    }
+    if (!mutationView?.hasPendingChanges()) {
+      return extractTypeEntityOwnQuantities(store, baseId);
+    }
+    return extractTypeEntityOwnQuantities(store, baseId, mutationView, { strict: false });
+  };
+  if (!mutationView?.hasPendingChanges()) return baseOf(expressId);
+  return mutationView.getQuantitiesForEntity(expressId, (baseId) => baseOf(baseId) as QuantitySet[]);
+}
+
+// Reopened IFCX has entity columns but no STEP records. Read the same Name as
+// the dedicated rule, including explicit empty text and resolved edge labels.
+function sourceAttributeRows(store: IfcDataStore, expressId: number): AttrRows {
+  if (store.sourceKind !== 'tabular' || store.schemaVersion !== 'IFC5') {
+    return extractAllEntityAttributes(store, expressId);
+  }
+  const rows: AttrRows[number][] = [];
+  const name = store.entities.getNameOrUndefined(expressId);
+  if (name !== undefined) rows.push({ name: 'Name', value: name });
+  // The Description column also returns '' for a missing value.
+  const description = store.entities.getDescription(expressId);
+  if (description !== '') rows.push({ name: 'Description', value: description });
+  return rows;
 }
 
 /** The occurrence's root attributes, an edited one overriding its base value
@@ -93,7 +182,7 @@ export function attributesFor(store: IfcDataStore, expressId: number, mutationVi
         ? [{ name, value }] : [];
     });
   }
-  const base = extractAllEntityAttributes(store, expressId);
+  const base = sourceAttributeRows(store, expressId);
   const edits = mutationView?.getAttributeMutationsForEntity(expressId);
   if (!edits || edits.length === 0) return base;
   const merged = new Map<string, AttrRows[number]>();

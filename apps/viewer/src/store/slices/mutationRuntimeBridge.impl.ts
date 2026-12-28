@@ -9,8 +9,10 @@
  * constants from `@ifc-lite/parser` and `@ifc-lite/export`.
  */
 
-export { effectiveMetadataRecord } from '@ifc-lite/parser';
+export { effectiveMetadataRecord, extractClassificationSystemsOnDemand } from '@ifc-lite/parser';
 export { effectiveMutationRelationships } from '@/sdk/adapters/query-overlay-relations';
 export { editsGeoreferencing } from '@/lib/geo/georef-changes';
 export { planAuthoredResourceCleanup } from '@ifc-lite/export';
 export { moveInModelAxes } from '@/lib/model-placement/parent-axes';
+export { readStoreyInventory } from '@ifc-lite/create';
+export { storeyAttachmentDisplay } from '@/lib/actions/storey-attachment-display';

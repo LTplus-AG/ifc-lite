@@ -44,6 +44,7 @@ import type { ToolContext } from '../context.js';
 import type { Tool } from './types.js';
 import { okResult } from './util.js';
 import { loadIdsXml } from './validation.js';
+import { withSafeReads, type ReadText } from '../safe-read.js';
 import { READ_ONLY } from './annotations.js';
 import { idsOpsInputSchema } from './ids-ops-schema.js';
 
@@ -65,7 +66,7 @@ function parseError(err: unknown): never {
 }
 
 /** `doc` when given, else the IDS in `ids_xml` / `ids_path`, else `fallback` (or an error). */
-async function loadDocument(input: Record<string, unknown>, ctx: ToolContext, fallback?: () => StudioDocument): Promise<StudioDocument> {
+async function loadDocument(input: Record<string, unknown>, readText: ReadText, fallback?: () => StudioDocument): Promise<StudioDocument> {
   if (input.doc !== undefined) {
     try {
       return parseStudioDocument(input.doc);
@@ -74,7 +75,7 @@ async function loadDocument(input: Record<string, unknown>, ctx: ToolContext, fa
     }
   }
   if (fallback && input.ids_xml === undefined && input.ids_path === undefined) return fallback();
-  const xml = await loadIdsXml(input, ctx);
+  const xml = await loadIdsXml(input, readText);
   try {
     return readStudioDocument(xml);
   } catch (err) {
@@ -104,8 +105,8 @@ const idsAudit: Tool = {
   description: 'Conformance audit of an IDS file: XML and XSD shape, IFC entity/property names, restriction coherence. Answers "is this a valid IDS 1.0 file?". No model needed.',
   scope: 'validate',
   inputSchema: { type: 'object', properties: { ...XML_INPUT }, additionalProperties: false },
-  async handler(input, ctx) {
-    const report = await auditIDSDocument(await loadIdsXml(input, ctx));
+  handler: withSafeReads(async (input: Record<string, unknown>, _ctx: ToolContext, read) => {
+    const report = await auditIDSDocument(await loadIdsXml(input, read.text));
     const counts = { error: 0, warning: 0, info: 0 };
     for (const issue of report.issues) counts[issue.severity]++;
     return okResult(`IDS audit: ${report.status} (${counts.error} errors, ${counts.warning} warnings, ${counts.info} info).`, {
@@ -113,7 +114,7 @@ const idsAudit: Tool = {
       counts,
       issues: report.issues,
     });
-  },
+  }),
 };
 
 const idsLint: Tool = {
@@ -131,13 +132,13 @@ const idsLint: Tool = {
     },
     additionalProperties: false,
   },
-  async handler(input, ctx) {
-    const doc = await loadDocument(input, ctx);
+  handler: withSafeReads(async (input: Record<string, unknown>, _ctx: ToolContext, read) => {
+    const doc = await loadDocument(input, read.text);
     const severity = input.severity as Record<string, LintSeverity | 'off'> | undefined;
     const summary = await lintSummary(doc, { rules: input.rules as string[] | undefined, severity });
     const { counts } = summary;
     return okResult(`IDS lint: ${counts.error} errors, ${counts.warning} warnings, ${counts.info} info.`, { docId: doc.docId, ...summary });
-  },
+  }),
 };
 
 const idsRead: Tool = {
@@ -146,10 +147,10 @@ const idsRead: Tool = {
     'Read IDS XML into a Studio document (JSON with a stable UUID for every specification, facet and constraint). Pass the returned `doc` to ids_apply_ops, ids_lint and ids_write. Reading the same XML twice gives the same ids.',
   scope: 'read',
   inputSchema: { type: 'object', properties: { ...XML_INPUT }, additionalProperties: false },
-  async handler(input, ctx) {
-    const doc = await loadDocument(input, ctx);
+  handler: withSafeReads(async (input: Record<string, unknown>, _ctx: ToolContext, read) => {
+    const doc = await loadDocument(input, read.text);
     return okResult(`Read "${doc.ids.info.title}": ${doc.ids.specifications.length} specification(s).`, { doc, outline: outline(doc) });
-  },
+  }),
 };
 
 function opsInputSchema(): JsonSchema {
@@ -181,8 +182,8 @@ const idsApplyOps: Tool = {
     'Change an IDS document by applying typed operations. Every op is validated and the batch is checked by the grounding gate against the IFC schema tables (entities, predefined types, attributes, property sets, properties, enumerations, data types). A refused batch changes nothing and returns each problem with a path and ranked candidates in `details.issues`; fix the names and resend the whole batch. An unknown `kind` or a malformed `opId` is refused earlier by input validation (`details.errors`). Starts from `doc`, from the XML, or from an empty document. Returns the new `doc` and its lint diagnostics.',
   scope: 'read',
   inputSchema: opsInputSchema(),
-  async handler(input, ctx) {
-    const doc = await loadDocument(input, ctx, () => createStudioDocument({ title: typeof input.title === 'string' ? input.title : '' }));
+  handler: withSafeReads(async (input: Record<string, unknown>, _ctx: ToolContext, read) => {
+    const doc = await loadDocument(input, read.text, () => createStudioDocument({ title: typeof input.title === 'string' ? input.title : '' }));
     const result = applyOpsGated(doc, input.ops, await createGateContext());
     if (!result.ok) {
       throw new ToolExecutionError({
@@ -197,7 +198,7 @@ const idsApplyOps: Tool = {
       `Applied ${result.applied.length} op(s). Lint: ${lint.counts.error} errors, ${lint.counts.warning} warnings, ${lint.counts.info} info.`,
       { doc: result.doc, applied: result.applied.length, touched: result.touched, lint },
     );
-  },
+  }),
 };
 
 const idsWrite: Tool = {
@@ -206,8 +207,8 @@ const idsWrite: Tool = {
     'Serialise a Studio document to IDS 1.0 XML and return it as `xml`; writes no file. The XML is read back to prove nothing was lost and audited; a document with audit errors is refused. Also returns the studio.json sidecar that keeps node ids next to the XML.',
   scope: 'read',
   inputSchema: { type: 'object', properties: { doc: DOC_INPUT }, required: ['doc'], additionalProperties: false },
-  async handler(input, ctx) {
-    const doc = await loadDocument(input, ctx);
+  handler: withSafeReads(async (input: Record<string, unknown>, _ctx: ToolContext, read) => {
+    const doc = await loadDocument(input, read.text);
     const out = writeStudioDocument(doc, writeIdsXml);
     if (!out.ok) {
       throw new ToolExecutionError({
@@ -231,7 +232,7 @@ const idsWrite: Tool = {
       sidecar: serializeSidecar(createSidecar(doc, out.xml)),
       audit: { status: audit.status, issues: audit.issues },
     });
-  },
+  }),
 };
 
 export const idsAuthoringTools: Tool[] = [idsAudit, idsLint, idsRead, idsApplyOps, idsWrite];

@@ -18,12 +18,13 @@ import { extractGeoreference } from './georeference.js';
 import { ATTR, SPATIAL_TYPES, isTypedPropertyValue, parseV5aKey } from './types.js';
 import { quantityTypeOf } from './quantity-records.js';
 import { extractEntities } from './entity-extractor.js';
+import { guessQuantityType } from './quantity-type-guess.js';
 import { extractProperties, mirroredFlatPropertyKeys, routesToQuantityTable } from './property-extractor.js';
 import { extractImportedScene } from './imported-scene.js';
 import { buildHierarchy } from './hierarchy-builder.js';
 import { IFCX_LENGTH_UNIT_SCALE } from './units.js';
 import { withoutStatedValues } from './param/parameter-values.js';
-import { materialAssociations, typeAssociations, typeDefinitions } from './definitions.js';
+import { ifcClassCode, materialAssociations, typeAssociations, typeDefinitions } from './definitions.js';
 import {
   StringTable,
   RelationshipGraphBuilder,
@@ -32,7 +33,7 @@ import {
 } from '@ifc-lite/data';
 import type { QuantityTable, RelationshipGraph } from '@ifc-lite/data';
 import type { FederatedCompositionResult } from './federated-composition.js';
-import type { LayerStack } from './layer-stack.js';
+import type { IfcxLayer, LayerStack } from './layer-stack.js';
 import type { AttributeOpinions } from './opinions.js';
 import { embeddedDefinitionReader } from './param/embedded-definitions.js';
 import type { ParamDiagnostic } from './param/evaluator.js';
@@ -126,11 +127,17 @@ export async function finalizeIfcx(
  */
 export async function finalizeFederatedResult(
   layerStack: LayerStack,
+  layers: readonly IfcxLayer[],
   compositionResult: FederatedCompositionResult,
   totalSize: number,
   startTime: number,
   options: FederatedParseOptions
 ): Promise<FederatedIfcxParseResult> {
+  // Export consumes the exact composition inputs in weakest-first order.
+  const composedLayers = [...layers]
+    .reverse()
+    .map(({ buffer, name }) => ({ buffer, name }));
+
   // Convert composed nodes to standard ComposedNode format for extractors
   const composed = new Map<string, ComposedNode>();
   for (const [path, node] of compositionResult.composed) {
@@ -149,7 +156,7 @@ export async function finalizeFederatedResult(
   }
   if (options.retainOpinions) attributeOpinions ??= new Map();
 
-  return {
+  const result: FederatedIfcxParseResult = {
     ...core,
     // Measured after pathToLayers and attributeOpinions, so it covers the federated fields.
     parseTime: performance.now() - startTime,
@@ -163,6 +170,11 @@ export async function finalizeFederatedResult(
     pathToLayers,
     ...(attributeOpinions ? { attributeOpinions } : {}),
   };
+  Object.defineProperty(result, Symbol.for('ifc-lite.ifcx.composedLayers'), {
+    value: composedLayers,
+    enumerable: false,
+  });
+  return result;
 }
 
 /**
@@ -264,8 +276,8 @@ function determineRelationshipType(
   parent: ComposedNode,
   child: ComposedNode
 ): RelationshipType {
-  const parentClass = (parent.attributes.get(ATTR.CLASS) as { code?: string })?.code;
-  const childClass = (child.attributes.get(ATTR.CLASS) as { code?: string })?.code;
+  const parentClass = ifcClassCode(parent);
+  const childClass = ifcClassCode(child);
 
   // Spatial containment
   if (isSpatialElement(parentClass) && !isSpatialElement(childClass)) {
@@ -298,31 +310,12 @@ function buildQuantities(
 ): QuantityTable {
   const builder = new QuantityTableBuilder(strings);
 
-  // Map property names to quantity types
-  const LENGTH_NAME_RE = /(Length|Width|Height|Depth|Thickness|Perimeter|Radius|Diameter)$/;
-  const getQuantityType = (propName: string, qtoSet: boolean): number => {
-    // Volume types
-    if (propName === 'Volume' || propName.endsWith('Volume')) return 2; // QuantityType.Volume
-    // Area types
-    if (propName === 'Area' || propName.endsWith('Area')) return 1; // QuantityType.Area
-    // Count types
-    if (propName === 'Count' || propName.endsWith('Count')) return 3; // QuantityType.Count
-    // Weight types
-    if (propName === 'Weight' || propName === 'Mass' ||
-        propName.endsWith('Weight') || propName.endsWith('Mass')) return 4; // QuantityType.Weight
-    if (LENGTH_NAME_RE.test(propName)) return 0; // QuantityType.Length
-    // Standard Qto_* members are dimension-like by convention; a custom
-    // set's unrecognized numeric (FireResistance: 60) must not pick up a
-    // fabricated length unit in the viewer — Count renders unitless.
-    return qtoSet ? 0 : 3;
-  };
-
   for (const node of composed.values()) {
     const expressId = pathToId.get(node.path);
     if (expressId === undefined) continue;
 
     // Get the IFC class to use as context for qset naming
-    const ifcClass = (node.attributes.get(ATTR.CLASS) as { code?: string })?.code;
+    const ifcClass = ifcClassCode(node);
     const qsetName = ifcClass ? `Qto_${ifcClass.replace('Ifc', '')}BaseQuantities` : 'BaseQuantities';
     const attributes = withoutStatedValues(node.attributes);
     const mirrored = mirroredFlatPropertyKeys(attributes); // #5376: a flat mirror of a qualified value
@@ -343,7 +336,7 @@ function buildQuantities(
         qsetName: v5a ? v5a.setName : qsetName,
         qsetGlobalId: '', // IFCX's flat model has no qset GlobalId; parity with property-extractor.ts's psetGlobalId.
         quantityName: propName,
-        quantityType: (v5a ? quantityTypeOf(value) : undefined) ?? getQuantityType(propName, v5a ? v5a.setName.startsWith('Qto_') : true),
+        quantityType: (v5a ? quantityTypeOf(value) : undefined) ?? guessQuantityType(propName, v5a?.setName ?? 'Qto_'),
         value: effective as number,
         ...(isTypedPropertyValue(value) && value.unit ? { unitSymbol: value.unit } : {}),
       });

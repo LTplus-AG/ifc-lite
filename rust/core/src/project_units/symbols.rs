@@ -9,7 +9,7 @@
 //! Mirrored by the TypeScript `packages/parser/src/project-units.ts` and pinned
 //! by the shared parity vectors.
 
-use crate::units::get_si_prefix_multiplier;
+use crate::unit_labels::si_prefix_ignore_ascii_case;
 
 /// Symbol for an SI prefix as it prepends a unit symbol (`k`, `m`, `\u{00B5}`, ...).
 /// Unknown / empty prefix yields the empty string.
@@ -33,39 +33,48 @@ pub struct SiUnitName {
 
 /// Resolve an `IfcSIUnitName` enum token to its symbol descriptor.
 pub fn si_unit_name(name: &str) -> Option<SiUnitName> {
+    si_unit_definition(name).map(|(descriptor, _)| descriptor)
+}
+
+/// The IfcUnitEnum kind implied by an IfcSIUnitName.
+pub(super) fn si_unit_kind(name: &str) -> Option<&'static str> {
+    si_unit_definition(name).map(|(_, kind)| kind)
+}
+
+fn si_unit_definition(name: &str) -> Option<(SiUnitName, &'static str)> {
     let n = name.trim().trim_matches('.').to_ascii_uppercase();
-    let d = |symbol| SiUnitName { symbol, prefix_power: 1, base_scale: 1.0 };
+    let d = |symbol, kind| (SiUnitName { symbol, prefix_power: 1, base_scale: 1.0 }, kind);
     Some(match n.as_str() {
-        "METRE" => d("m"),
-        "SQUARE_METRE" => SiUnitName { symbol: "m\u{00B2}", prefix_power: 2, base_scale: 1.0 },
-        "CUBIC_METRE" => SiUnitName { symbol: "m\u{00B3}", prefix_power: 3, base_scale: 1.0 },
-        "GRAM" => SiUnitName { symbol: "g", prefix_power: 1, base_scale: 1e-3 },
-        "SECOND" => d("s"),
-        "AMPERE" => d("A"),
-        "KELVIN" => d("K"),
-        "MOLE" => d("mol"),
-        "CANDELA" => d("cd"),
-        "RADIAN" => d("rad"),
-        "STERADIAN" => d("sr"),
-        "HERTZ" => d("Hz"),
-        "NEWTON" => d("N"),
-        "PASCAL" => d("Pa"),
-        "JOULE" => d("J"),
-        "WATT" => d("W"),
-        "COULOMB" => d("C"),
-        "VOLT" => d("V"),
-        "FARAD" => d("F"),
-        "OHM" => d("\u{03A9}"),
-        "SIEMENS" => d("S"),
-        "WEBER" => d("Wb"),
-        "TESLA" => d("T"),
-        "HENRY" => d("H"),
-        "DEGREE_CELSIUS" => d("\u{00B0}C"),
-        "LUMEN" => d("lm"),
-        "LUX" => d("lx"),
-        "BECQUEREL" => d("Bq"),
-        "GRAY" => d("Gy"),
-        "SIEVERT" => d("Sv"),
+        "METRE" => d("m", "LENGTHUNIT"),
+        "SQUARE_METRE" => (SiUnitName { symbol: "m\u{00B2}", prefix_power: 2, base_scale: 1.0 }, "AREAUNIT"),
+        "CUBIC_METRE" => (SiUnitName { symbol: "m\u{00B3}", prefix_power: 3, base_scale: 1.0 }, "VOLUMEUNIT"),
+        "GRAM" => (SiUnitName { symbol: "g", prefix_power: 1, base_scale: 1e-3 }, "MASSUNIT"),
+        "SECOND" => d("s", "TIMEUNIT"),
+        "AMPERE" => d("A", "ELECTRICCURRENTUNIT"),
+        "KELVIN" => d("K", "THERMODYNAMICTEMPERATUREUNIT"),
+        "MOLE" => d("mol", "AMOUNTOFSUBSTANCEUNIT"),
+        "CANDELA" => d("cd", "LUMINOUSINTENSITYUNIT"),
+        "RADIAN" => d("rad", "PLANEANGLEUNIT"),
+        "STERADIAN" => d("sr", "SOLIDANGLEUNIT"),
+        "HERTZ" => d("Hz", "FREQUENCYUNIT"),
+        "NEWTON" => d("N", "FORCEUNIT"),
+        "PASCAL" => d("Pa", "PRESSUREUNIT"),
+        "JOULE" => d("J", "ENERGYUNIT"),
+        "WATT" => d("W", "POWERUNIT"),
+        "COULOMB" => d("C", "ELECTRICCHARGEUNIT"),
+        "VOLT" => d("V", "ELECTRICVOLTAGEUNIT"),
+        "FARAD" => d("F", "ELECTRICCAPACITANCEUNIT"),
+        "OHM" => d("\u{03A9}", "ELECTRICRESISTANCEUNIT"),
+        "SIEMENS" => d("S", "ELECTRICCONDUCTANCEUNIT"),
+        "WEBER" => d("Wb", "MAGNETICFLUXUNIT"),
+        "TESLA" => d("T", "MAGNETICFLUXDENSITYUNIT"),
+        "HENRY" => d("H", "INDUCTANCEUNIT"),
+        "DEGREE_CELSIUS" => d("\u{00B0}C", "THERMODYNAMICTEMPERATUREUNIT"),
+        "LUMEN" => d("lm", "LUMINOUSFLUXUNIT"),
+        "LUX" => d("lx", "ILLUMINANCEUNIT"),
+        "BECQUEREL" => d("Bq", "RADIOACTIVITYUNIT"),
+        "GRAY" => d("Gy", "ABSORBEDDOSEUNIT"),
+        "SIEVERT" => d("Sv", "DOSEEQUIVALENTUNIT"),
         _ => return None,
     })
 }
@@ -74,14 +83,15 @@ pub fn si_unit_name(name: &str) -> Option<SiUnitName> {
 ///
 /// `symbol` prepends the prefix symbol to the base (`c` + `m\u{00B2}` -> `cm\u{00B2}`);
 /// `si_scale` folds `base_scale * prefix_multiplier^prefix_power` (so `cm\u{00B2}`
-/// is `(10^-2)^2 = 1e-4`, `kg` is `1e-3 * 10^3 = 1.0`).
+/// is `(10^-2)^2 = 1e-4`, `kg` is `1e-3 * 10^3 = 1.0`). `None` for a name or a
+/// prefix IFC does not define: read as the base unit, 2700 `.BANANA.` metres
+/// would pass for 2700 m.
 pub fn si_unit_symbol_and_scale(name: &str, prefix: Option<&str>) -> Option<(String, f64)> {
     let base = si_unit_name(name)?;
     let (prefix_sym, prefix_mult) = match prefix {
-        // Folded once, so the symbol and the factor always name the same prefix.
         Some(p) => {
-            let p = p.trim().trim_matches('.').to_ascii_uppercase();
-            (si_prefix_symbol(&p), get_si_prefix_multiplier(&p))
+            let row = si_prefix_ignore_ascii_case(p.trim().trim_matches('.'))?;
+            (row.symbol, row.factor)
         }
         None => ("", 1.0),
     };
@@ -159,6 +169,30 @@ pub fn compose_derived(elements: &[(String, i32)]) -> String {
     }
 }
 
+/// Derive an omitted area (`power = 2`) or volume (`power = 3`) unit from the
+/// project's length unit (#14995). Mirrors `derivedLengthPowerUnit` in
+/// `packages/parser/src/project-units-symbols.ts`.
+pub(crate) fn derived_length_power_unit(
+    symbol: &str,
+    si_scale: f64,
+    power: i32,
+    default_symbol: &str,
+) -> Option<(String, f64)> {
+    if si_scale == 1.0 && symbol == "m" {
+        return Some((default_symbol.to_string(), 1.0));
+    }
+    let scale = si_scale.powi(power);
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    let sym = if symbol.is_empty() {
+        String::new()
+    } else {
+        format!("{symbol}{}", superscript(power.unsigned_abs()))
+    };
+    Some((sym, scale))
+}
+
 /// Unicode superscript for an exponent MAGNITUDE (1 renders as empty).
 ///
 /// Takes the magnitude as `u32`, which is what the caller already has from
@@ -228,6 +262,12 @@ mod tests {
         let (sym, scale) = si_unit_symbol_and_scale("CUBIC_METRE", Some("MILLI")).unwrap();
         assert_eq!(sym, "mm\u{00B3}");
         assert!((scale - 1e-9).abs() < 1e-24, "expected 1e-9 (cubed), got {scale}");
+    }
+
+    #[test]
+    fn unknown_prefix_has_no_scale() {
+        assert_eq!(si_unit_symbol_and_scale("METRE", Some("BANANA")), None);
+        assert_eq!(si_unit_symbol_and_scale("METRE", None), Some(("m".to_string(), 1.0)));
     }
 
     #[test]

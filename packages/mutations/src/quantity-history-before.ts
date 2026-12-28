@@ -17,7 +17,7 @@ export function quantityHistoryBefore(
   quantName: string,
   /** The quantity as the file states it; none when its set was deleted. */
   own: Quantity | undefined,
-): { oldValue: number | null; isUpdate: boolean; oldQuantityType?: number; oldUnit: string | null; oldUnitFromFile?: Mutation['oldUnitFromFile']; oldUnitSiScale?: number; oldUnitRemoved?: true; namedUnit?: string } {
+): { oldValue: number | null; isUpdate: boolean; deleted: boolean; oldQuantityType?: number; oldUnit: string | null; oldUnitFromFile?: Mutation['oldUnitFromFile']; oldUnitSiScale?: number; oldUnitRemoved?: true; namedUnit?: string } {
   // Get old value for undo and to determine CREATE vs UPDATE. An overlay
   // mutation (a prior edit this session) wins; otherwise fall back to the
   // base quantity's own value — `qsetExistsInBase` alone is not enough,
@@ -26,6 +26,9 @@ export function quantityHistoryBefore(
   // quantity reported `oldValue: null` (UPDATE_QUANTITY with nothing to
   // restore), which is exactly the null the viewer's undo handler treats
   // as "nothing to revert to" — undo silently did nothing (#2297 shape).
+  // A quantity deleted in this session is not there: writing it again creates it,
+  // and undo deletes it again (#14666).
+  const deleted = existingMutation?.operation === 'DELETE';
   const quantity = authoredQuantity ?? findQuantityInBaseSets(baseQsets, qsetName, quantName);
   const namedUnit = existingMutation?.unitRemoved ? undefined : existingMutation?.unit ?? quantity?.unit;
   const oldQuantityType = existingMutation?.quantityType ?? quantity?.type;
@@ -45,7 +48,8 @@ export function quantityHistoryBefore(
   const oldUnitRemoved = existingMutation?.unitRemoved === true && !pendingFromFile;
   return {
     oldValue: existingMutation ? existingMutation.value ?? null : quantity?.value ?? null,
-    isUpdate: existingMutation !== undefined || quantity !== undefined,
+    isUpdate: !deleted && (existingMutation !== undefined || quantity !== undefined),
+    deleted,
     oldQuantityType,
     oldUnit,
     oldUnitSiScale,

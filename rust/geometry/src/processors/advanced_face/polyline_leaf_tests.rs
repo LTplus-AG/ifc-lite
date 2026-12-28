@@ -551,3 +551,101 @@ fn point_trims_near_domain_ends_keep_their_own_knots_14574() {
         }
     }
 }
+
+#[test]
+fn distinct_parameters_a_few_nanoradians_across_zero_keep_the_short_arc_14574() {
+    let (a, b) = (std::f64::consts::TAU - 4e-9, 1e-9);
+    for conic in ["IFCCIRCLE(#1,1.E6)", "IFCELLIPSE(#1,2.E6,1.E6)"] {
+        for (from, to, sense) in [(a, b, 'T'), (b, a, 'F')] {
+            let source = format!(
+                "#10=IFCCARTESIANPOINT((0.,0.,0.));#1=IFCAXIS2PLACEMENT3D(#10,$,$);#2={conic};\
+                 #40=IFCTRIMMEDCURVE(#2,(IFCPARAMETERVALUE({from:.17E})),(IFCPARAMETERVALUE({to:.17E})),.{sense}.,.PARAMETER.);"
+            );
+            let points = sample(&source, 40).unwrap();
+            let length: f64 = points.windows(2).map(|w| (w[1] - w[0]).norm()).sum();
+            assert!((length - 0.005).abs() < 1e-8, "{conic} {sense}: {length}");
+            assert!(points.len() >= 3 && points.iter().all(|p| p.x > 999_999.));
+        }
+    }
+}
+
+#[test]
+fn nonzero_knot_intervals_below_the_absolute_cutoff_keep_the_bend_14574() {
+    let knots = "0.,0.5,0.5000000000002,0.5000000000004,1.";
+    for trims in [
+        "(IFCPARAMETERVALUE(0.5)),(IFCPARAMETERVALUE(0.5000000000004)),.T.,.PARAMETER.",
+        "(IFCPARAMETERVALUE(0.5000000000004)),(IFCPARAMETERVALUE(0.5)),.F.,.PARAMETER.",
+        "(#2),(#4),.T.,.CARTESIAN.",
+        "(#4),(#2),.F.,.CARTESIAN.",
+    ] {
+        assert_trim_keeps_bend(knots, trims);
+    }
+}
+
+#[test]
+fn equal_parameters_on_an_open_spline_have_no_interior_14574() {
+    let source = "#1=IFCCARTESIANPOINT((1.,2.,0.));#2=IFCCARTESIANPOINT((3.,4.,0.));\
+        #11=IFCBSPLINECURVEWITHKNOTS(1,(#1,#2),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\
+        #40=IFCTRIMMEDCURVE(#11,(IFCPARAMETERVALUE(0.5)),(IFCPARAMETERVALUE(0.5)),.T.,.PARAMETER.);";
+    assert_eq!(sample(source, 40).unwrap(), vec![Point3::new(2., 3., 0.); 2]);
+}
+
+#[test]
+fn point_trim_keeps_the_first_lobe_of_a_cubic_with_competing_minima_14574() {
+    // x = 1000(t-.05)(t-.48)(t-.9), y = 10(t-.05). Only .05 hits #5.
+    // Refining solely around the best grid sample (.5) loses the first lobe.
+    for trims in ["(#5),(#4),.T.", "(#4),(#5),.F."] {
+        let source = format!(
+            "#1=IFCCARTESIANPOINT((-21.6,-0.5,0.));#2=IFCCARTESIANPOINT((145.4,2.8333333333333335,0.));\
+             #3=IFCCARTESIANPOINT((-164.26666666666668,6.166666666666667,0.));#4=IFCCARTESIANPOINT((49.4,9.5,0.));\
+             #5=IFCCARTESIANPOINT((0.,0.,0.));\
+             #11=IFCBSPLINECURVEWITHKNOTS(3,(#1,#2,#3,#4),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.);\
+             #40=IFCTRIMMEDCURVE(#11,{trims},.CARTESIAN.);"
+        );
+        let points = sample(&source, 40).unwrap();
+        assert!(points.iter().any(|p| p.x > 20. && p.y < 3.), "{trims}: {points:?}");
+        assert!(points.iter().all(|p| p.y >= -1e-6));
+    }
+}
+
+#[test]
+fn rational_point_trims_on_both_sides_of_a_simple_knot_follow_the_same_subcurve_14574() {
+    // #5 and #6 are the rational curve at .5 and 2. The two spans have
+    // different widths and share a knot with multiplicity below the degree.
+    let source = "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCCARTESIANPOINT((3.,6.,0.));\
+        #3=IFCCARTESIANPOINT((6.,0.,0.));#4=IFCCARTESIANPOINT((9.,6.,0.));\
+        #5=IFCCARTESIANPOINT((2.7,4.8,0.));#6=IFCCARTESIANPOINT((5.785714285714286,3.,0.));\
+        #11=IFCRATIONALBSPLINECURVEWITHKNOTS(2,(#1,#2,#3,#4),.UNSPECIFIED.,.F.,.F.,(3,1,3),(0.,1.,3.),.UNSPECIFIED.,(1.,2.,1.,1.));\
+        #40=IFCTRIMMEDCURVE(#11,(#5),(#6),.T.,.CARTESIAN.);\
+        #41=IFCTRIMMEDCURVE(#11,(IFCPARAMETERVALUE(0.5)),(IFCPARAMETERVALUE(2.)),.T.,.PARAMETER.);";
+    let points = sample(source, 40).unwrap();
+    assert!(points.len() > 2 && points.iter().all(|p| p.x > 2.69 && p.x < 5.79));
+    assert_near(&points, &sample(source, 41).unwrap(), "weighted nonuniform spans");
+}
+
+#[test]
+fn point_trim_reports_only_an_unfinished_search_14574() {
+    use super::super::take_curve_capped;
+    // Legal degree and point count. Every span's box contains #3 but
+    // the curve stays on the diagonal until the last span. By contrast
+    // the first parameter already hits #1 so all later spans can be pruned.
+    let count = 5000;
+    let spans = count - 64;
+    let mut controls = ["#1", "#2"].into_iter().cycle().take(count - 1).collect::<Vec<_>>();
+    controls.push("#3");
+    let mults = (0..=spans).map(|i| if i == 0 || i == spans { "65" } else { "1" }).collect::<Vec<_>>();
+    let knots = (0..=spans).map(|i| format!("{i}.")).collect::<Vec<_>>();
+    let basis = format!(
+        "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCCARTESIANPOINT((1.,1.,0.));#3=IFCCARTESIANPOINT((0.,1.,0.));\
+         #11=IFCBSPLINECURVEWITHKNOTS(64,({}),.UNSPECIFIED.,.F.,.F.,({}),({}),.UNSPECIFIED.);",
+        controls.join(","), mults.join(","), knots.join(",")
+    );
+    take_curve_capped();
+    for (target, capped) in [(3, true), (1, false)] {
+        let source = format!("{basis}#40=IFCTRIMMEDCURVE(#11,(#{target}),(IFCPARAMETERVALUE(0.)),.F.,.CARTESIAN.);");
+        let points = sample(&source, 40).unwrap();
+        assert_eq!(take_curve_capped(), capped, "target #{target}");
+        assert_eq!(points.first().unwrap().y, if target == 3 { 1. } else { 0. });
+        assert_eq!(points.last().unwrap(), &Point3::origin());
+    }
+}

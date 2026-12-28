@@ -30,7 +30,19 @@ export function finishEphemeralStreamingInScene(scene: SceneBatchLayer, bridge: 
   bridge.setStreamingFragmentIndexBudget(scene, Number.POSITIVE_INFINITY);
   scene.modelTranslations.forgetPlacements(); // before the early return: a rolled-back pass placed meshes too
   if (scene.streamingFragments.length === 0) {
+    // Prune empty bucket shells created by a rolled-back ephemeral pass in one linear pass without touching retained buckets.
+    const removed = new Set<string>();
+    for (const [key, bucket] of scene.buckets) {
+      if (bucket.meshData.length === 0 && bucket.batchedMesh === null) {
+        scene.buckets.delete(key);
+        removed.add(key);
+      }
+    }
+    if (removed.size > 0) {
+      for (const [base, active] of scene.activeBucketKey) if (removed.has(active)) scene.activeBucketKey.delete(base);
+    }
     scene.ephemeralStreamingMode = false;
+    scene.ephemeralConsolidate = false;
     return;
   }
 
@@ -65,6 +77,7 @@ export function finishEphemeralStreamingInScene(scene: SceneBatchLayer, bridge: 
   scene.dropAllPartialCaches();
   scene.geometryReleased = true;
   scene.ephemeralStreamingMode = false;
+  scene.ephemeralConsolidate = false;
   for (const listener of scene.hostEvictionListeners) listener();
 }
 
@@ -285,7 +298,8 @@ export function createBatchedMeshInScene(
   );
   if (!origin) throw new Error('Unable to resolve a topology-safe GPU frame for mesh geometry.');
   const onMerged = scene.snapshots.mergedSink(bucketKey, scene.nextBatchId);
-  const fragmentOf = bucketKey === undefined && !scene.ephemeralStreamingMode ? ownerKey : undefined;
+  const consolidateEphemeral = scene.ephemeralStreamingMode && scene.ephemeralConsolidate;
+  const fragmentOf = bucketKey === undefined && (!scene.ephemeralStreamingMode || consolidateEphemeral) ? ownerKey : undefined;
   let kept: ArrayBuffer | Float32Array | undefined; // a fragment's bytes, for a capture's assembled batch
   bridge.setCodecDevice(scene, device);
   const result = (bucketKey !== undefined && scene.streamWork.assemble(meshes, color, device, pipeline,
@@ -298,9 +312,10 @@ export function createBatchedMeshInScene(
       origin,
       quantized: quantization,
       lod: scene.lodBuildsEnabled,
-      onMerged: onMerged ?? (fragmentOf !== undefined && scene.snapshots.capturing ? (bytes) => { kept = bytes.vertexData; } : undefined),
+      onMerged: onMerged ?? (!scene.ephemeralStreamingMode && fragmentOf !== undefined && scene.snapshots.capturing ? (bytes) => { kept = bytes.vertexData; } : undefined),
       arenaCopySource: scene.arenaCopySource,
       ...(fragmentOf !== undefined ? { lattice: scene.streamWork.latticeFor(fragmentOf), copySource: true } : {}),
+      ...(consolidateEphemeral ? { indexCopySource: true } : {}),
     }, bucketKey);
   scene.nextBatchId++;
   if (kept) scene.streamWork.keepBytes(result, kept);

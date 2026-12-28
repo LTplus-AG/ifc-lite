@@ -8,3 +8,4 @@ export { effectiveCreatedRecord, effectiveSourceRecord } from './effective-sourc
 export { serializeStepValue } from './step-serialization.js';
 export { HOST_FEATURE_RELATIONS, type HostFeatureRelation } from './host-feature-relations.js';
 export { unroundedPropertyValue } from './unrounded-property-value.js';
+export { stepArgumentListOpenInBytes } from './step-record-frame.js';

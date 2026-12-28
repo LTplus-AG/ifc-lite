@@ -16,7 +16,7 @@ import { extractGeoreferencingOnDemand, parseSourceHeader, type IfcDataStore } f
 import { mapStepSchema } from '@/lib/export/artifact-naming';
 import type { GeorefMutationDataLike } from './effective-georef';
 import {
-  allFactors, changesGeoreferencing, CONVERSIONS, editsGeoreferencing, FACTORS, firstRecord, scales, writesGeoreferencing, type DeletedEntities,
+  changesGeoreferencing, CONVERSIONS, editedRecord, editsGeoreferencing, FACTORS, isScaled, scales, takesFactors, writesGeoreferencing, type SessionEdits,
 } from './georef-changes';
 import { asInFile, editsOfFile, pendingGeorefFields } from './pending-georef-fields';
 
@@ -27,7 +27,7 @@ import { asInFile, editsOfFile, pendingGeorefFields } from './pending-georef-fie
  * into one.
  */
 function losesValues(
-  schemaVersion: string, dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, view: DeletedEntities,
+  schemaVersion: string, dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, view: SessionEdits,
 ): boolean {
   const unit = edits?.projectedCRS?.mapUnit;
   if (unit && !isExpressibleMapUnit(unit)) return true;
@@ -35,9 +35,9 @@ function losesValues(
   if (FACTORS.every(field => edited?.[field] === undefined)) return false;
   const shown = scales(dataStore ? extractGeoreferencingOnDemand(dataStore)?.mapConversion : undefined);
   if (FACTORS.every(field => (edited?.[field] ?? shown[field]) === shown[field])) return false;
-  if (!allFactors(edited)) return true;
-  const record = firstRecord(dataStore, view, CONVERSIONS);
-  if (record) return record.type.toUpperCase() !== 'IFCMAPCONVERSIONSCALED';
+  const record = editedRecord(dataStore, view, CONVERSIONS);
+  if (!takesFactors(record, edited)) return true;
+  if (record) return !isScaled(record);
   // The export keeps the file's own FILE_SCHEMA (IFC4X3_RC4, say) unless it converts to another schema.
   const target = mapStepSchema(schemaVersion);
   const header = dataStore?.schemaVersion !== target ? undefined
@@ -58,12 +58,20 @@ export const ifcxGeorefNotes = (leftOut: readonly Ifc5GeoreferenceLeftOut[]): Tr
 export function ifcxGeorefEdits(dataStore: IfcDataStore | null | undefined, pending: GeorefMutationDataLike | undefined): GeorefMutationDataLike | undefined {
   const edits = editsOfFile(dataStore, pending);
   if (!changesGeoreferencing(dataStore, edits, 'IFC5')) return undefined;
-  const inEffect: { mapConversion: Record<string, unknown>; projectedCRS: Record<string, unknown> } = { mapConversion: {}, projectedCRS: {} };
+  type ExplicitField = NonNullable<GeorefMutationDataLike['explicitMapConversion']>[number];
+  const inEffect: { mapConversion: Record<string, unknown>; projectedCRS: Record<string, unknown>; explicitMapConversion?: ExplicitField[] } = { mapConversion: {}, projectedCRS: {} };
   const file = dataStore ? extractGeoreferencingOnDemand(asInFile(dataStore)) : null;
+  const explicit: ExplicitField[] = [];
   for (const { entity, field, value } of pendingGeorefFields(dataStore, edits)) {
     // A factor of 0 is shown as 1, which an undone edit leaves behind.
-    if (value !== 1 || !file?.mapConversion?.zeroFactors?.some((name) => name === field)) inEffect[entity][field] = value;
+    if (value !== 1 || !file?.mapConversion?.zeroFactors?.some((name) => name === field)) {
+      inEffect[entity][field] = value;
+      if (entity === 'mapConversion' && edits?.explicitMapConversion?.includes(field as ExplicitField)) {
+        explicit.push(field as ExplicitField);
+      }
+    }
   }
+  if (explicit.length) inEffect.explicitMapConversion = explicit;
   return inEffect;
 }
 

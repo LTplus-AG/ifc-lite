@@ -13,8 +13,8 @@
  * importing the exact same building blocks those commands use and keeping
  * one warm GeometryProcessor per process:
  *
- *   - schema: `computeValidationIssues()` from packages/cli's validate.ts -
- *     the literal function `ifc-lite validate` calls, not a reimplementation.
+ *   - schema: `computeValidationIssues()` from packages/sdk's headless/delivery -
+ *     the checks `ifc-lite validate` runs, not a reimplementation.
  *   - clash: `GeometryProcessor.process()` + `elementsFromStep()` +
  *     `createClashEngine().run()` - the same pipeline clash.ts drives, with
  *     the same discipline-matrix rules PLUS one World-Gym rule
@@ -55,7 +55,7 @@ let elementsFromStep;
 let EntityNode;
 try {
   ({ loadIfcBytes } = await import('../../../packages/cli/dist/loader.js'));
-  ({ computeValidationIssues } = await import('../../../packages/cli/dist/commands/validate.js'));
+  ({ computeValidationIssues } = await import('../../../packages/sdk/dist/headless/delivery.js'));
   ({ GeometryProcessor } = await import('../../../packages/geometry/dist/index.js'));
   ({ createClashEngine, disciplineMatrixRules } = await import('../../../packages/clash/dist/index.js'));
   ({ elementsFromStep } = await import('../../../packages/clash/dist/adapters/step.js'));

@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { resolveTransformOperation, type CrsEngine } from '@ifc-lite/geo';
-import { contextSnapshotFromCityModel, type CityModelData, type CityModelSource } from './city-model.js';
+import { contextSnapshotFromCityModel, decoderIssues, type CityModelData, type CityModelSource } from './city-model.js';
+import { validateContextSnapshot } from './snapshot-validate.js';
 import {
   decodeWkbPolygons,
   extractExplicitPolygons,
@@ -33,6 +34,7 @@ function admit(value: unknown): CityModelData {
     const entry = object(diagnostic, 'diagnostic');
     string(entry.code, 'diagnostic.code'); string(entry.message, 'diagnostic.message');
     if (entry.object_id !== null) string(entry.object_id, 'diagnostic.object_id');
+    if (entry.count !== undefined) { finite(entry.count, 'diagnostic.count'); check(Number.isSafeInteger(entry.count) && entry.count >= 0, 'Invalid diagnostic count'); }
   }
   let scalars = 0;
   for (const value of features) {
@@ -347,26 +349,39 @@ export async function contextSnapshotFromFootprintIntermediate(
       ? `OPT-IN MASSING PREVIEW (${extrudedCount} extruded, ${estimatedCount} visibly estimated, ${groundedCount} seated on sampled terrain): Missing heights remain unmeasured; horizontal conversion accuracy is unestablished.`
       : `OPT-IN MASSING PREVIEW (${extrudedCount} extruded, ${estimatedCount} visibly estimated): Z=0 base plane is not measured ground elevation. Missing heights remain unmeasured; horizontal conversion accuracy is unestablished.`
     : 'VISUALIZATION PLANE ONLY: Z=0 is not ground height or measured elevation. Vertical CRS and source heights are unknown; no extrusion or trusted analysis placement. Horizontal conversion accuracy is unestablished.';
+  const attribution = typeof model.metadata.attribution === 'string' && model.metadata.attribution
+    ? [{ datasetId: source.id, text: model.metadata.attribution,
+      licence: typeof model.metadata.license === 'string' ? model.metadata.license : '',
+      termsUrl: typeof model.metadata.terms_url === 'string' ? model.metadata.terms_url : '',
+      restrictions: ['Prepared artifact usage rights require independent review.'], termsVerifiedOn: null }] : [];
   const snapshot = await contextSnapshotFromCityModel({ ...model, metadata: { ...model.metadata, referenceSystem: targetCrs }, features,
     diagnostics: [...model.diagnostics, ...refusals, ...(externalParents ? [{ code: 'footprint-parent-outside-selection', object_id: null,
       message: 'Some source parents lie outside this selection; exact references are preserved in source_parents, without fabricating parent geometry.' }] : []), { code: 'footprint-visualization-plane-only', object_id: null, message: warning }] }, {
     ...source, format: 'FootprintPreview',
     release: typeof model.metadata.release === 'string' ? model.metadata.release : null,
-    attribution: typeof model.metadata.attribution === 'string' && model.metadata.attribution
-      ? [{ datasetId: source.id, text: model.metadata.attribution,
-        licence: typeof model.metadata.license === 'string' ? model.metadata.license : '',
-        termsUrl: typeof model.metadata.terms_url === 'string' ? model.metadata.terms_url : '',
-        restrictions: ['Prepared artifact usage rights require independent review.'], termsVerifiedOn: null }] : [],
+    attribution,
     originalFrame: { crs: 'EPSG:4326', verticalCrs: null, horizontalUnitToMetres: null, verticalUnitToMetres: null, axes: ['east', 'north', 'up'] },
     operation: { kind: 'converted', description: `${operation.operation.description}; ${warning}`, accuracyMetres: null },
     provenance: { originalMetadata: model.metadata, transformOperation: JSON.parse(JSON.stringify(operation.operation)) },
   });
+  let originReason = warning;
+  if (snapshot.layers.length === 0) {
+    const emptyIssues = decoderIssues(model.diagnostics);
+    if (!emptyIssues.length) emptyIssues.push({ code: 'footprint-buildings-empty', severity: 'info', message: 'No building footprints in this area.' });
+    originReason = emptyIssues[0].message;
+    snapshot.layers.push({
+      kind: 'buildings', complete: false, attribution, features: [],
+      issues: [{ code: 'source-terms-unknown', severity: 'warning', message: 'The source declaration does not establish all usage rights. Check the original source terms.' }, ...emptyIssues],
+      coverage: { status: 'unknown', requestedExtent: null, receivedExtent: null, reasons: emptyIssues.map(issue => issue.message) },
+    });
+  }
   for (const layer of snapshot.layers) for (const feature of layer.features) {
     if (replacedByParts.has(feature.sourceObjectId ?? '')) feature.mesh = null;
   }
   for (const layer of snapshot.layers) {
     layer.issues.push({ code: 'context-heights-approximate', severity: 'warning', message: 'Buildings stand on context terrain, not on surveyed ground.' });
   }
-  snapshot.originHeight = { terrainHeight: null, reason: warning };
+  snapshot.originHeight = { terrainHeight: null, reason: originReason };
+  if (features.length === 0) validateContextSnapshot(snapshot);
   return snapshot;
 }

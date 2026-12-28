@@ -9,22 +9,93 @@ import type { SymbolicDrawingLine } from '@/lib/overlay-parse/symbolic-drawing-l
 import { getLegacyMutationView } from '@/sdk/adapters/model-compat';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
-import { displayedTranslation } from '@/lib/model-placement/state';
-import { toRenderTranslation } from '@/lib/model-placement/translation';
+import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
+import { buildRenderPointTransform, overlayAlignmentMap, overlaySourceCoordinateInfo, type RenderPointTransform } from '@/lib/model-placement/render-point-transform';
+
+type ViewerModelPlacement = ReturnType<typeof useViewerStore.getState>['modelPlacement'];
 
 /**
  * The model the symbolic stream was parsed from (`store`): its id, for the global ids the
- * hidden set holds, and its displayed translation in the render frame, which the cutter's
- * meshes already carry and the overlay applies through `placedSymbols`.
+ * hidden set holds, and its workspace placement transform (alignment, manual turn and
+ * manual translation), which the cutter's meshes already carry and the overlay applies
+ * through `placedSymbols`.
  */
 function gridOwner(
-  { models, modelPlacement }: ReturnType<typeof useViewerStore.getState>,
+  { models, modelPlacement: livePlacement }: ReturnType<typeof useViewerStore.getState>,
   store: object | null,
-): { modelId: string; visible: boolean; offset: [number, number, number] } {
+  modelPlacement: ViewerModelPlacement = livePlacement,
+): { modelId: string; visible: boolean; transform: RenderPointTransform | null; fallbackY: number } {
   for (const [modelId, model] of models) {
-    if (model.ifcDataStore === store) return { modelId, visible: model.visible !== false, offset: toRenderTranslation(displayedTranslation(modelPlacement, modelId)) };
+    if (model.ifcDataStore === store) {
+      const bounds = overlaySourceCoordinateInfo(model)?.shiftedBounds;
+      const fallbackY = bounds && Number.isFinite(bounds.min.y) && Number.isFinite(bounds.max.y)
+        ? (bounds.min.y + bounds.max.y) * 0.5
+        : 0;
+      return {
+        modelId,
+        visible: model.visible !== false,
+        transform: buildRenderPointTransform({
+          alignmentMap: overlayAlignmentMap(model),
+          rotation: placementFor(modelPlacement, modelId).rotation,
+          translation: displayedTranslation(modelPlacement, modelId),
+        }),
+        fallbackY,
+      };
+    }
   }
-  return { modelId: 'legacy', visible: true, offset: [0, 0, 0] };
+  return { modelId: 'legacy', visible: true, transform: null, fallbackY: 0 };
+}
+
+/**
+ * Map non-grid symbolic drawing lines (endpoints and slab-filter centroids) from the
+ * model's immutable native parse frame into its current live render frame (#15099).
+ *
+ * `IfcGridAxis` lines are left untouched; `drawingWithGrid` transforms them once from
+ * the native stream so grid axes are never double-transformed.
+ */
+export function placeDrawingSymbolicLines(
+  symbolicLines: readonly SymbolicDrawingLine[],
+  store: object | null,
+  modelPlacement?: ViewerModelPlacement,
+): SymbolicDrawingLine[] {
+  if (symbolicLines.length === 0) return symbolicLines as SymbolicDrawingLine[];
+  const { transform, fallbackY } = gridOwner(useViewerStore.getState(), store, modelPlacement);
+  if (!transform) return symbolicLines as SymbolicDrawingLine[];
+  const placed: SymbolicDrawingLine[] = [];
+  for (const line of symbolicLines) {
+    if (line.ifcType === 'IfcGridAxis') {
+      placed.push(line);
+      continue;
+    }
+    const yRef = line.worldY ?? fallbackY;
+    const start = transform(line.line.start.x, yRef, line.line.start.y);
+    const end = transform(line.line.end.x, yRef, line.line.end.y);
+    if (!start || !end) continue;
+    let worldX = line.worldX;
+    let worldY = line.worldY;
+    let worldZ = line.worldZ;
+    if (line.worldX !== undefined && line.worldZ !== undefined) {
+      const centroid = transform(line.worldX, yRef, -line.worldZ);
+      if (centroid) {
+        worldX = centroid[0];
+        if (line.worldY !== undefined) worldY = centroid[1];
+        worldZ = -centroid[2];
+      }
+    } else if (line.worldY !== undefined) {
+      worldY = (start[1] + end[1]) * 0.5;
+    }
+    placed.push({
+      ...line,
+      line: {
+        start: { x: start[0], y: start[2] },
+        end: { x: end[0], y: end[2] },
+      },
+      worldX,
+      worldY,
+      worldZ,
+    });
+  }
+  return placed;
 }
 
 /**
@@ -81,13 +152,15 @@ export function drawingWithGrid(
     hiddenIds: ReadonlySet<number>;
     /** The data store the symbolic stream was parsed from. */
     store: IfcDataStore | null;
+    /** Placement snapshot captured at the start of the cut so grid and geometry agree. */
+    modelPlacement?: ViewerModelPlacement;
   },
 ): Drawing2D {
   if (view.custom || symbolicLines.length === 0) return drawing;
   const owned: Drawing2D = { ...drawing, gridSymbols: [] };
   const state = useViewerStore.getState();
   if (state.typeVisibility?.ifcGrid === false) return owned;
-  const { modelId, visible, offset: [dx, dy, dz] } = gridOwner(state, view.store);
+  const { modelId, visible, transform } = gridOwner(state, view.store, view.modelPlacement);
   if (!visible) return owned;
   // Hides and lens hides apply, as on the 3D grid overlay.
   const isHidden = (expressId: number) => {
@@ -96,10 +169,30 @@ export function drawingWithGrid(
   };
   const mutationView = modelId === 'legacy' ? getLegacyMutationView(state.mutationViews) : state.mutationViews.get(modelId);
   const hidden = view.store ? gridLineHidden(view.store, mutationView, isHidden) : isHidden;
-  const shift = (p: GridAxisWorld['start']) => ({ x: p.x + dx, y: p.y + dy, z: p.z + dz });
-  const axes = gridAxesFromLines(symbolicLines)
-    .filter((axis) => !hidden(axis.entityId))
-    .map((axis) => ({ ...axis, start: shift(axis.start), via: axis.via?.map(shift), end: shift(axis.end) }));
+  const mapPoint = (p: GridAxisWorld['start']): GridAxisWorld['start'] | null => {
+    if (!transform) return p;
+    const mapped = transform(p.x, p.y, p.z);
+    return mapped ? { x: mapped[0], y: mapped[1], z: mapped[2] } : null;
+  };
+  const axes: GridAxisWorld[] = [];
+  for (const axis of gridAxesFromLines(symbolicLines)) {
+    if (hidden(axis.entityId)) continue;
+    const start = mapPoint(axis.start);
+    const end = mapPoint(axis.end);
+    if (!start || !end) continue;
+    let via: GridAxisWorld['via'];
+    if (axis.via) {
+      via = [];
+      let ok = true;
+      for (const point of axis.via) {
+        const mapped = mapPoint(point);
+        if (!mapped) { ok = false; break; }
+        via.push(mapped);
+      }
+      if (!ok) continue;
+    }
+    axes.push({ ...axis, start, via, end });
+  }
   if (axes.length === 0) return owned;
   if (view.axis === 'y') return withGridSymbols(owned, planGridSymbols(axes, view.flipped));
   const elevation = {

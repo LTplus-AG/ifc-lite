@@ -293,7 +293,8 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
 
 !!! tip "Reading back an edit you just made"
     A `model_id` names a *session*, not a file. `entity_set_property`,
-    `entity_set_attribute`, `entity_create` and `entity_delete` queue their edits
+    `entity_set_attribute` (where passing `"$"` clears an optional attribute to
+    STEP unset), `entity_create` and `entity_delete` queue their edits
     in an overlay that only reaches disk at `export_ifc` / `model_save`, so the
     read tools fold that overlay in and answer about the model as the session
     has it.

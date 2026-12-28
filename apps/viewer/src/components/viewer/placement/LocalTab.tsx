@@ -32,6 +32,7 @@ import { useInstancedMembershipRevision } from '@/hooks/useSceneTriangleCounts';
 import { frameModels } from '@/lib/model-placement/scene';
 import { useRepositionRuntime, type RepositionRuntime } from '@/lib/model-placement/reposition-runtime';
 import { openRepositionModels } from '@/lib/model-placement/commands';
+import { whenPlacementCommitted } from '../reposition/placement-commit';
 import { RotationControls } from '../reposition/RotationControls';
 import { TwoPointAlignPanel } from '../reposition/TwoPointAlignPanel';
 import { PlacementFiles } from '../reposition/PlacementFiles';
@@ -133,6 +134,11 @@ export function LocalTab() {
 
   const preview = placement.preview;
   const delta = preview?.delta ?? [0, 0, 0];
+  /** Runs a command that the store can refuse, and shows why. */
+  const run = (action: (state: ReturnType<typeof useViewerStore.getState>) => void) => {
+    try { action(useViewerStore.getState()); runtime.setError(''); }
+    catch (error) { runtime.setError(error instanceof Error ? error.message : String(error)); }
+  };
 
   return (
     <section aria-label={t('repositionPanel.title')} className="flex flex-col gap-3 text-xs">
@@ -161,7 +167,7 @@ export function LocalTab() {
                 action: t(placementFor(placement, id).locked ? 'repositionPanel.unlockAction' : 'repositionPanel.lockAction'),
                 name: model.name,
               })}
-              onClick={() => useViewerStore.getState().setModelPositionLocked(id, !placementFor(placement, id).locked)}
+              onClick={() => run((state) => state.setModelPositionLocked(id, !placementFor(placement, id).locked))}
             >
               {t(placementFor(placement, id).locked ? 'repositionPanel.statusLocked' : 'repositionPanel.statusUnlocked')}
             </Button>
@@ -274,15 +280,15 @@ export function LocalTab() {
       <div className="flex flex-wrap gap-1">
         <Button size="sm" disabled={!runtime.canApply} onClick={runtime.apply}>{t('repositionPanel.applyButton')}</Button>
         <Button size="sm" variant="outline" disabled={!!historyDenial || !placement.undo.length} title={historyTitle}
-          onClick={() => useViewerStore.getState().undoModelTranslation()}>
+          onClick={() => run((state) => state.undoModelTranslation())}>
           {t('repositionPanel.undoButton')}
         </Button>
         <Button size="sm" variant="outline" disabled={!!historyDenial || !placement.redo.length} title={historyTitle}
-          onClick={() => useViewerStore.getState().redoModelTranslation()}>
+          onClick={() => run((state) => state.redoModelTranslation())}>
           {t('repositionPanel.redoButton')}
         </Button>
         <Button size="sm" variant="outline" disabled={!runtime.selected.length || runtime.selected.some((id) => placementFor(placement, id).locked)}
-          onClick={() => useViewerStore.getState().resetModelTranslations(runtime.selected)}>{t('repositionPanel.resetButton')}</Button>
+          onClick={() => run((state) => whenPlacementCommitted(state.resetModelTranslations(runtime.selected), () => {}, runtime.setError))}>{t('repositionPanel.resetButton')}</Button>
       </div>
 
       <PlacementFiles />

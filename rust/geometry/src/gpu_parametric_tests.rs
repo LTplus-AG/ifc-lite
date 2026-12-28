@@ -710,6 +710,17 @@ DATA;
 #36=IFCCARTESIANPOINT((-0.01,1000.));
 #37=IFCCARTESIANPOINT((-1000.,1000.));
 #38=IFCPOLYLINE((#30,#31,#32,#33,#34,#35,#36,#37,#30));
+#40=IFCCARTESIANPOINT((200.,0.));
+#41=IFCCARTESIANPOINT((200.,0.01));
+#42=IFCCARTESIANPOINT((0.,0.01));
+#43=IFCPOLYLINE((#20,#40,#41,#42,#20));
+#44=IFCCARTESIANPOINT((200.,1.));
+#45=IFCCARTESIANPOINT((0.,1.));
+#46=IFCPOLYLINE((#20,#40,#44,#45,#20));
+#47=IFCAXIS2PLACEMENT2D(#20,#48);
+#48=IFCDIRECTION((1.,0.002));
+#49=IFCAXIS2PLACEMENT2D(#20,#50);
+#50=IFCDIRECTION((0.6,0.8));
 ENDSEC;
 END-ISO-10303-21;");
     let router = GeometryRouter::with_scale_and_rtc(0.001, (0.0, 0.0, rtc_z));
@@ -792,17 +803,91 @@ fn arbitrary_ring_that_rounds_shut_after_world_placement_falls_back_12952() {
 }
 
 #[test]
-fn analytic_profiles_with_collapsed_bores_or_omitted_caps_fall_back_12952() {
+fn analytic_profiles_with_collapsed_bores_fall_back_12952() {
     let pipe = "IFCCIRCLEHOLLOWPROFILEDEF(.AREA.,$,$,10000.,9999.8)";
     assert!(!extrusion_admission(pipe, [8_192_000.; 2], 0., 1., 1000., 0.).0);
+}
+
+/// A strip longer than 10000 times its width is an ordinary box on both
+/// paths. The CPU mesh used to have no caps, so the GPU record was refused.
+#[test]
+fn a_long_thin_strip_has_caps_on_both_paths() {
     for strip in [
         "IFCRECTANGLEPROFILEDEF(.AREA.,$,$,20000.,1.)",
         "IFCRECTANGLEPROFILEDEF(.AREA.,$,$,10000.0001,1.)",
     ] {
         let (admitted, mesh) = extrusion_admission(strip, [0.; 2], 0., 1., 1000., 0.);
-        assert!(!admitted);
-        assert_eq!(mesh.indices.len(), 24, "CPU only makes the four side walls");
+        assert!(admitted, "{strip}");
+        assert_eq!(mesh.indices.len(), 36, "{strip}: a closed box");
     }
+}
+
+/// Source hygiene drops CPU triangles lower than 15.26 micrometres; the shader
+/// draws all twelve of a box. A solid that loses faces that way stays on the
+/// CPU, whichever side is thin and whatever its proportions.
+#[test]
+fn a_solid_that_loses_faces_to_cpu_cleanup_stays_on_the_cpu_15210() {
+    let rect = |x: f64, y: f64| format!("IFCRECTANGLEPROFILEDEF(.AREA.,$,$,{x:?},{y:?})");
+    let ring = |id: u32| format!("IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#{id})");
+    for (profile, dz, depth, closed) in [
+        (rect(200., 0.01), 1., 100., false),  // 20000:1
+        (rect(50., 0.01), 1., 100., false),   // 5000:1
+        (rect(400., 200.), 1., 0.01, false),  // thin along the sweep
+        (rect(400., 200.), 0.05, 0.1, false), // 0.1 long, but it rises by less than 0.01
+        (ring(43), 1., 100., false),          // the 0.01 strip as a drawn contour
+        (rect(200., 0.02), 1., 100., true),   // just above the cleanup limit
+        (rect(200., 1.), 1., 100., true),
+        (ring(46), 1., 100., true),           // the 1 mm strip as a drawn contour
+    ] {
+        let (admitted, mesh) = extrusion_admission(&profile, [0.; 2], 0., dz, depth, 0.);
+        assert_eq!(crate::exact_topology::strict_closed_mesh(&mesh), closed, "{profile} dz {dz} depth {depth}: CPU");
+        assert_eq!(admitted, closed, "{profile} dz {dz} depth {depth}: GPU");
+        assert_eq!(mesh.indices.len() == 36, closed, "{profile} dz {dz} depth {depth}: CPU triangles");
+    }
+}
+
+/// Profiles over 10000:1 were never GPU records while the CPU left out their
+/// caps. Each may be one now only if its CPU mesh is closed. Widths alone do
+/// not show that: the fillets of the 0.1 strip have 2.6 micrometre chords. Nor
+/// does a bounding box: turned by 0.002, the 0.4 strip has one of 480:1.
+#[test]
+fn elongated_profiles_reach_the_gpu_only_with_a_closed_cpu_mesh_15210() {
+    for filleted in [
+        "IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,$,1200.,0.1,0.01)",
+        "IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,#47,4800.,0.4,0.14)",
+        // Just over the probe's own limit of 1000:1, and just under it in f32.
+        "IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,$,100.000001,0.1,0.01)",
+    ] {
+        let (admitted, mesh) = extrusion_admission(filleted, [0.; 2], 0., 1., 100., 0.);
+        assert!(!crate::exact_topology::strict_closed_mesh(&mesh), "{filleted}: CPU cleanup opens it");
+        assert!(!admitted, "{filleted}");
+    }
+
+    let (mut on_gpu, mut opened) = (0, 0);
+    let sizes = [0.02, 0.05, 0.1, 0.4, 0.5, 1., 2., 5.];
+    for (t, position) in sizes.iter().flat_map(|&t| ["$", "#47", "#49"].map(|p| (t, p))) {
+        let long = 12_000. * t;
+        for profile in [
+            format!("IFCRECTANGLEPROFILEDEF(.AREA.,$,{position},{long:?},{t:?})"),
+            format!("IFCRECTANGLEPROFILEDEF(.AREA.,$,{position},{t:?},{long:?})"),
+            format!("IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,{position},{long:?},{t:?},{:?})", t * 0.1),
+            format!("IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,{position},{t:?},{long:?},{:?})", t * 0.4),
+            format!("IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,{position},{long:?},{t:?},{:?})", t * 0.35),
+            format!("IFCRECTANGLEHOLLOWPROFILEDEF(.AREA.,$,{position},{long:?},{t:?},{:?},$,$)", t * 0.2),
+            format!("IFCISHAPEPROFILEDEF(.AREA.,$,{position},{t:?},{long:?},{:?},{:?},$)", t * 0.2, t * 0.2),
+            format!("IFCLSHAPEPROFILEDEF(.AREA.,$,{position},{long:?},{t:?},{:?},$,$,$)", t * 0.2),
+            format!("IFCUSHAPEPROFILEDEF(.AREA.,$,{position},{long:?},{t:?},{:?},{:?},$,$,$)", t * 0.2, t * 0.2),
+            format!("IFCTSHAPEPROFILEDEF(.AREA.,$,{position},{long:?},{t:?},{:?},{:?},$,$,$,$,$)", t * 0.2, t * 0.2),
+            format!("IFCCSHAPEPROFILEDEF(.AREA.,$,{position},{long:?},{t:?},{:?},{:?},$)", t * 0.2, t * 0.3),
+        ] {
+            let (admitted, mesh) = extrusion_admission(&profile, [0.; 2], 0., 1., 100., 0.);
+            let closed = crate::exact_topology::strict_closed_mesh(&mesh);
+            assert!(closed || !admitted, "{profile}: closed on the GPU, open on the CPU");
+            on_gpu += usize::from(admitted);
+            opened += usize::from(!closed);
+        }
+    }
+    assert!(on_gpu > 0 && opened > 0, "both outcomes must occur: {on_gpu} on the GPU, {opened} opened");
 }
 
 #[test]
@@ -889,6 +974,36 @@ fn an_incomplete_cpu_cap_on_a_sanitized_ring_stays_on_cpu() {
         let (accepted, cpu) = wall_admission(&kept, false, per_metre);
         assert!(crate::exact_topology::strict_closed_mesh(&cpu));
         assert!(accepted, "{per_metre} units per metre");
+    }
+}
+
+/// Sanitizing drops a vertex that turns by less than a millionth. Over 200 m
+/// that hides a peak of 40 micrometres, 1 % of a 4 mm strip. Both meshes are
+/// closed, so only the size of the change tells them apart. The CPU keeps it.
+#[test]
+fn a_contour_that_sanitizing_changes_visibly_stays_on_cpu_15210() {
+    let strip = |half: f64, bottom: f64, top: f64| {
+        [[-100., -half], [0., -half - bottom], [100., -half], [100., half], [0., half + top], [-100., half]]
+    };
+    for per_metre in [1., 1000.] {
+        for (half, bottom, top, on_gpu) in [
+            (0.002, 0., 0.00004, false),
+            (0.002, 0., -0.00004, false),
+            (0.002, -0.00004, 0.00004, false), // a dent and a bump: the area stays the same
+            (10., 0., 0.00004, true),          // the same peak on a 20 m wide slab
+        ] {
+            let ring = strip(half, bottom, top);
+            // The straight side's middle vertex would open the CPU cap.
+            let ring: Vec<_> = ring.into_iter().filter(|p| p[0] != 0. || p[1].abs() != half).collect();
+            let (accepted, cpu) = wall_admission(&ring, false, per_metre);
+            let what = format!("half {half}, bottom {bottom}, top {top}, {per_metre} units per metre");
+            assert!(crate::exact_topology::strict_closed_mesh(&cpu), "{what}: the closure probe must not decide this");
+            assert_eq!(accepted, on_gpu, "{what}");
+            // What the GPU would draw: the rectangle without the peaks.
+            let volume = crate::router::voids::geom::mesh_signed_volume(&cpu).abs();
+            let record = 200. * 2. * half * 3.3;
+            assert!(!accepted || (volume / record - 1.).abs() < 0.001, "{what}: CPU {volume}, GPU {record}");
+        }
     }
 }
 

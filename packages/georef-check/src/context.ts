@@ -8,6 +8,7 @@
  * positions in metres.
  */
 
+import { mapAxisPair } from '@ifc-lite/parser';
 import { builtInExtent, resolveCrs, type ResolvedCrs } from './crs.js';
 import type {
   CrsCatalogEntry,
@@ -174,8 +175,7 @@ export function crsChange(crs: CrsFact | undefined, attribute: string, value: Fi
 
 /** The horizontal rotation of an operation in degrees (anticlockwise from map east), or undefined when it is not a usable direction. */
 export function rotationDegrees(op: OperationFact): number | undefined {
-  const a = op.xAxisAbscissa ?? 1;
-  const b = op.xAxisOrdinate ?? 0;
+  const [a, b] = mapAxisPair(op.xAxisAbscissa, op.xAxisOrdinate);
   if (!Number.isFinite(a) || !Number.isFinite(b) || Math.hypot(a, b) === 0) return undefined;
   return (Math.atan2(b, a) * 180) / Math.PI;
 }

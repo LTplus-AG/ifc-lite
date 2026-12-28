@@ -34,6 +34,7 @@ import { getLegacyMutationView } from '@/sdk/adapters/model-compat';
 import { isStoreyLikeSpatialTypeName } from '@ifc-lite/data';
 import { effectiveContextType } from './EntityContextMenu.effective-selection';
 import { storeyContents } from '@/store/basketVisibleSet.refs';
+import { shownPhase } from '@/lib/file-opening-text';
 
 /** One loaded model's store paired with the geometry produced from it. */
 interface CountedModel {
@@ -152,9 +153,10 @@ export function StatusBar() {
   // `activeStorey` disambiguates a single row and `selectedEntities` preserves
   // every constituent of a unified row whose local ids collide.
   //
-  // `byStorey` is the raw `IfcRelContainedInSpatialStructure` membership — no
-  // schema filter and no geometry filter — so counting its length answered a
-  // different question from every other "objects" number in the app, and a
+  // `byStorey` is the raw relationship membership (contained elements, and
+  // those the storey aggregates that nothing contains) — no schema filter and
+  // no geometry filter — so counting its length answered a different question
+  // from every other "objects" number in the app, and a
   // storey holding a group-artifact proxy with `Representation = $` read one
   // higher than the trees (#4655).
   const visibleElements = useMemo(() => {
@@ -230,7 +232,7 @@ export function StatusBar() {
         {/* A load error shows once, in the viewport's load-error card
             (#5851) — not here too. */}
         {loading ? (
-          <span className="text-primary">{progress?.phase || t('shellChrome.statusBar.loadingFallback')}</span>
+          <span className="text-primary">{(progress && shownPhase(progress, t)) || t('shellChrome.statusBar.loadingFallback')}</span>
         ) : (
           <span>{t('shellChrome.statusBar.ready')}</span>
         )}

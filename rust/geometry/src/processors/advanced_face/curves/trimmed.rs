@@ -17,7 +17,8 @@ use ifc_lite_core::{DecodedEntity, EntityDecoder};
 /// file gives beside a selected point is not used: the two may disagree, and
 /// the curve would run past its own end and back (#14574). An unusable basis
 /// leaves the chord between two authored points, and nothing where only its
-/// parameters could have placed the ends.
+/// parameters could have placed the ends. An inconsistent knot count or
+/// an unordered or empty domain cannot define the spans for projection.
 pub(in super::super) fn sample_bspline_trimmed(
     curve: &DecodedEntity,
     (first, second): (TrimBound, TrimBound),
@@ -25,7 +26,7 @@ pub(in super::super) fn sample_bspline_trimmed(
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
 ) -> Result<Vec<Point3<f64>>, Refused> {
-    let Some(parsed) = parse_bspline_curve(curve, decoder)? else {
+    let Some(parsed) = parse_bspline_curve(curve, decoder)?.filter(BSplineCurve::has_valid_spans) else {
         return Ok(match (first, second) {
             (TrimBound::Point(first), TrimBound::Point(second)) => {
                 vec![first.into(), second.into()]
@@ -34,25 +35,25 @@ pub(in super::super) fn sample_bspline_trimmed(
         });
     };
     let (lo, hi) = parsed.domain();
+    let at = parsed.evaluator(true);
     let on_curve = |bound| match bound {
         TrimBound::Point(p) => (nearest_parameter(&parsed, &p.into()), p.into()),
         TrimBound::Parameter(t) => {
             let t = t.max(lo).min(hi);
-            (t, parsed.at(t))
+            (t, at(t))
         }
     };
     let ((from, start), (to, end)) = (on_curve(first), on_curve(second));
-    let closed = (parsed.at(lo) - parsed.at(hi)).norm() <= tol::ARC_COINCIDENT_REL * extent(&parsed);
-    if !closed && (from - to).abs() <= tol::TRIM_SPAN_MIN {
+    let closed = (at(lo) - at(hi)).norm() <= tol::ARC_COINCIDENT_REL * extent(&parsed);
+    if !closed && from == to {
         return Ok(vec![start, end]); // Nothing lies between them.
     }
     // On a closed curve the sense decides the way round, over the seam if need be.
     let over_seam = closed && if sense { from >= to } else { from <= to };
     let (before, after) = if sense { (hi, lo) } else { (lo, hi) };
-    let empty = |(a, b): (f64, f64)| (a - b).abs() <= tol::TRIM_SPAN_MIN;
     let spans = if !over_seam {
         [(from, to), (to, to)]
-    } else if empty((from, before)) && empty((after, to)) {
+    } else if from == before && after == to {
         [(after, before), (to, to)] // From the seam to itself: the whole curve.
     } else {
         [(from, before), (after, to)]
@@ -60,8 +61,8 @@ pub(in super::super) fn sample_bspline_trimmed(
     let tolerance = quality.chord_tolerance(decoder.length_unit_scale());
     let mut points = Vec::new();
     for (a, b) in spans {
-        if !empty((a, b)) {
-            let from = if points.is_empty() { start } else { parsed.at(a) };
+        if a != b {
+            let from = if points.is_empty() { start } else { at(a) };
             points.extend(sample_between(&parsed, &from, a <= b, Some((a, b)), quality, tolerance));
         }
     }
@@ -75,110 +76,219 @@ fn extent(parsed: &BSplineCurve) -> f64 {
     parsed.control_points.iter().map(|p| (p - first).norm()).fold(0.0, f64::max)
 }
 
-/// Work units ([`SpanSurface::evaluation_work`]) one point search may take. It
-/// stops there with the nearest place found so far, so its cost stays small at any
-/// degree and count `parse_bspline_curve` admits. A cubic span takes about 2,500,
-/// so every cubic curve is searched whole.
-const MAX_SEARCH_WORK: u64 = 40_000_000;
+impl BSplineCurve {
+    // Each nonempty span k uses exactly the controls k-degree..=k. The
+    // convex hull bound below needs ordered knots and positive weights.
+    fn has_valid_spans(&self) -> bool {
+        self.knots.len() == self.control_points.len() + self.degree + 1
+            && self.knots.iter().all(|t| t.is_finite())
+            && self.knots.windows(2).all(|w| w[0] <= w[1])
+            && self.domain().0 < self.domain().1
+    }
 
-/// Where the curve passes `p`, or comes closest to it: the first of equally near
-/// places. Every knot span is searched on its own, however short, the nearest one
-/// first; a span lies within the box of its control points, so most are left out
-/// unseen.
+    // A curve is a surface with a single row. Its local basis divides by
+    // every nonzero knot difference. Use it for trims with tiny knot spans
+    // that the full table treats as zero, without changing untrimmed meshes.
+    pub(super) fn evaluator(&self, trimmed: bool) -> impl Fn(f64) -> Point3<f64> + '_ {
+        let narrow = trimmed
+            && self.knots.windows(2).any(|w| w[1] > w[0] && w[1] - w[0] < tol::BASIS_EPS)
+            && self.has_valid_spans();
+        let curve = SpanSurface {
+            degrees: (0, self.degree),
+            control_points: std::slice::from_ref(&self.control_points),
+            columns: self.control_points.len(),
+            knots: (&[0.0, 1.0], &self.knots),
+            weights: self.weights.as_ref().map(std::slice::from_ref),
+        };
+        move |t| if narrow { curve.jet(0.5, t).point } else { self.at(t) }
+    }
+}
+
+/// One positive-weight control point. Interpolating in homogeneous space
+/// keeps both the rational curve and its convex hull property.
+#[derive(Clone, Copy)]
+struct Pole {
+    point: Point3<f64>,
+    weight: f64,
+}
+
+impl Pole {
+    fn blend(self, other: Self, t: f64) -> Self {
+        if t == 0.0 {
+            return self;
+        }
+        if t == 1.0 {
+            return other;
+        }
+        if self.weight == other.weight {
+            return Self { point: self.point.lerp(&other.point, t), weight: self.weight };
+        }
+        // Rescale before weighting so uniformly tiny weights still interpolate.
+        let scale = self.weight.max(other.weight);
+        let left = (1.0 - t) * (self.weight / scale);
+        let right = t * (other.weight / scale);
+        let weight = left + right;
+        Self { point: self.point.lerp(&other.point, right / weight), weight: weight * scale }
+    }
+}
+
+/// Clamp a single span at both ends by knot insertion. The right edge
+/// of the first de Boor triangle is the control polygon after inserting
+/// the left knot. The left edge of the second gives the Bézier segment.
+fn bezier_span(curve: &BSplineCurve, k: usize) -> Vec<Pole> {
+    let (degree, knots) = (curve.degree, &curve.knots);
+    let (a, b) = (knots[k], knots[k + 1]);
+    let mut row: Vec<_> = (k - degree..=k)
+        .map(|i| Pole {
+            point: curve.control_points[i],
+            weight: curve.weights.as_ref().map_or(1.0, |w| w[i]),
+        })
+        .collect();
+    let mut segment = row.clone();
+    for level in 1..=degree {
+        for j in (level..=degree).rev() {
+            let lo = knots[k - degree + j];
+            let hi = knots[k + 1 + j - level];
+            row[j] = row[j - 1].blend(row[j], (a - lo) / (hi - lo));
+        }
+        segment[degree - level] = row[degree];
+    }
+    for level in 1..=degree {
+        for j in (level..=degree).rev() {
+            let hi = knots[k + 1 + j - level];
+            segment[j] = segment[j - 1].blend(segment[j], (b - a) / (hi - a));
+        }
+    }
+    segment
+}
+
+/// De Casteljau subdivision. Both children include the exact split point.
+fn bisect(mut left: Vec<Pole>) -> (Vec<Pole>, Vec<Pole>) {
+    let mut right = left.clone();
+    let last = left.len() - 1;
+    for level in 1..=last {
+        for j in (level..=last).rev() {
+            left[j] = left[j - 1].blend(left[j], 0.5);
+        }
+        right[last - level] = left[last];
+    }
+    (left, right)
+}
+
+/// Per trim point, charge one square of the control count per triangle
+/// (two for extracting a span, one for splitting it). Initial box scans
+/// are bounded by the parser's degree and control count limits.
+const MAX_SEARCH_WORK: usize = 40_000_000;
+
+struct Search {
+    target: Point3<f64>,
+    parameter: f64,
+    distance_sq: f64,
+    resolution_sq: f64,
+    remaining: usize,
+}
+
+impl Search {
+    fn consider(&mut self, t: f64, point: Point3<f64>) {
+        let d = (point - self.target).norm_squared();
+        if d < self.distance_sq || (d == self.distance_sq && t < self.parameter) {
+            self.parameter = t;
+            self.distance_sq = d;
+        }
+    }
+
+    fn excluded(&self, a: f64, lower: f64) -> bool {
+        lower > self.distance_sq + self.resolution_sq || (self.distance_sq == 0.0 && a >= self.parameter)
+    }
+
+    // Only charge a span or child once it passes the distance bound.
+    fn charge(&mut self, triangles: usize) -> bool {
+        if self.remaining < triangles {
+            super::super::bspline_budget::note_curve_capped();
+            return false;
+        }
+        self.remaining -= triangles;
+        true
+    }
+
+    /// A single knot span can have several distance minima. Visit the
+    /// nearer child first, but keep its sibling until its own control box
+    /// excludes it. Stop at spatial resolution or adjacent parameters.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn visit(&mut self, a: f64, b: f64, segment: Vec<Pole>) -> bool {
+        let bounds = |poles: &[Pole]| Aabb3::from_points(poles.iter().map(|c| c.point.coords.into()));
+        let mut pending = vec![(a, b, bounds(&segment), segment)];
+        while let Some((a, b, hull, poles)) = pending.pop() {
+            if self.excluded(a, box_distance_squared(&hull, &self.target)) {
+                continue;
+            }
+            self.consider(a, poles[0].point);
+            self.consider(b, poles[poles.len() - 1].point);
+            let mid = a.midpoint(b);
+            let size: f64 = (0..3).map(|i| (hull.max[i] - hull.min[i]).powi(2)).sum();
+            if mid == a || mid == b || size <= self.resolution_sq {
+                continue;
+            }
+            // If the whole hull lies beyond an endpoint's perpendicular
+            // plane, no interior point can be nearer. Keep ties at the
+            // right endpoint open in case an earlier parameter also fits.
+            let first = poles[0].point;
+            let last = poles[poles.len() - 1].point;
+            if poles.iter().all(|q| (q.point - first).dot(&(first - self.target)) >= 0.0)
+                || poles[..poles.len() - 1].iter().all(|q| (q.point - last).dot(&(last - self.target)) > 0.0)
+            {
+                continue;
+            }
+            if !self.charge(1) {
+                return false;
+            }
+            let (left, right) = bisect(poles);
+            self.consider(mid, right[0].point);
+            let l = (a, mid, bounds(&left), left);
+            let r = (mid, b, bounds(&right), right);
+            if box_distance_squared(&l.2, &self.target) <= box_distance_squared(&r.2, &self.target) {
+                pending.extend([r, l]);
+            } else {
+                pending.extend([l, r]);
+            }
+        }
+        true
+    }
+}
+
+/// Search the nearest control box first to seed a distance bound, then
+/// every other nonempty knot span that can still contain a closer point.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn nearest_parameter(parsed: &BSplineCurve, p: &Point3<f64>) -> f64 {
-    let (lo, _) = parsed.domain();
     let (degree, knots) = (parsed.degree, &parsed.knots);
-    let count = knots.len() - degree - 1;
-    let near = tol::ARC_COINCIDENT_REL * 1e-3;
-    let same = (near * extent(parsed)).powi(2);
-    // A curve is a surface of one row, evaluated without its whole basis.
-    let curve = SpanSurface {
-        degrees: (0, degree),
-        control_points: std::slice::from_ref(&parsed.control_points),
-        columns: count,
-        knots: (&[0.0, 1.0], knots),
-        weights: parsed.weights.as_ref().map(std::slice::from_ref),
+    let spans = || (degree..parsed.control_points.len()).filter(|&k| knots[k] < knots[k + 1]);
+    let bound = |k: usize| {
+        let poles = &parsed.control_points[k - degree..=k];
+        let hull = Aabb3::from_points(poles.iter().map(|c| c.coords.into()));
+        box_distance_squared(&hull, p)
     };
-
-    let spans = || (degree..count).filter(|&k| knots[k + 1] - knots[k] > tol::BASIS_EPS);
-    let bound = |k: usize| box_distance_squared(controls(parsed, k), p);
-    let Some((nearest, _)) = spans()
-        .map(|k| (k, bound(k)))
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-    else {
-        return lo;
+    let mut search = Search {
+        target: *p,
+        parameter: parsed.domain().0,
+        distance_sq: f64::INFINITY,
+        resolution_sq: (tol::TRIM_SEARCH_REL * extent(parsed)).powi(2),
+        remaining: MAX_SEARCH_WORK / (degree + 1).pow(2),
     };
-    let samples = 2 * degree + 2;
-    let per_span = (samples + 2 + 2 * REFINEMENTS) as u64 * curve.evaluation_work();
-    let mut left = (MAX_SEARCH_WORK / per_span).max(1);
-    let mut best = (lo, f64::INFINITY);
-    // Seed the distance bound first, charging each searched span just once.
+    let Some((nearest, _)) = spans().map(|k| (k, bound(k))).min_by(|a, b| a.1.total_cmp(&b.1)) else {
+        return search.parameter;
+    };
     for k in std::iter::once(nearest).chain(spans().filter(|&k| k != nearest)) {
-        if left == 0 {
-            break;
-        }
-        if bound(k) > best.1 + same {
+        if search.excluded(knots[k], bound(k)) {
             continue;
         }
-        left -= 1;
-        let (t, distance) = nearest_in_span(&curve, (knots[k], knots[k + 1]), p, samples);
-        if distance < best.1 - same || (distance <= best.1 + same && t < best.0) {
-            best = (t, distance);
+        if !search.charge(2) || !search.visit(knots[k], knots[k + 1], bezier_span(parsed, k)) {
+            break;
         }
     }
-    // The search includes the endpoints. Snapping again by parameter distance
-    // alone can cross several short spans and move far in space (#14574).
-    best.0
+    search.parameter
 }
 
-/// Thirds a bracket is narrowed by, to about 1e-10 of its width.
-const REFINEMENTS: usize = 56;
-
-/// The nearest place to `p` within one knot span, and its squared distance.
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-fn nearest_in_span(
-    curve: &SpanSurface<'_>,
-    (from, to): (f64, f64),
-    p: &Point3<f64>,
-    samples: usize,
-) -> (f64, f64) {
-    let off = |t: f64| (curve.jet(0.5, t).point - p).norm_squared();
-    let grid = |i: usize| if i == samples { to } else { from + (to - from) * (i as f64 / samples as f64) };
-    let mut best = (0, f64::INFINITY);
-    for i in 0..=samples {
-        let distance = off(grid(i));
-        if distance < best.1 {
-            best = (i, distance);
-        }
-    }
-    let (mut a, mut b) = (grid(best.0.saturating_sub(1)), grid((best.0 + 1).min(samples)));
-    for _ in 0..REFINEMENTS {
-        let third = (b - a) / 3.0;
-        if off(a + third) <= off(b - third) {
-            b -= third;
-        } else {
-            a += third;
-        }
-    }
-    let t = 0.5 * (a + b);
-    let distance = off(t);
-    // A sample that is as good is exact: a trim point is often a knot.
-    if distance < best.1 {
-        (t, distance)
-    } else {
-        (grid(best.0), best.1)
-    }
-}
-
-/// The control points that shape the knot span `k`.
-fn controls(parsed: &BSplineCurve, k: usize) -> &[Point3<f64>] {
-    let count = parsed.control_points.len();
-    &parsed.control_points[(k - parsed.degree).min(count)..(k + 1).min(count)]
-}
-
-fn box_distance_squared(points: &[Point3<f64>], p: &Point3<f64>) -> f64 {
-    let bounds = Aabb3::from_points(points.iter().map(|c| c.coords.into()));
+fn box_distance_squared(bounds: &Aabb3, p: &Point3<f64>) -> f64 {
     (0..3)
         .map(|i| (bounds.min[i] - p[i]).max(p[i] - bounds.max[i]).max(0.0).powi(2))
         .sum()

@@ -53,6 +53,28 @@ export function recordHistory(s: HistoryState, modelId: string, mutations: reado
   };
 }
 
+export interface HistoryEdit { modelId: string; mutation: Mutation }
+
+/** {@link recordHistory} for the edits of one action, in the order they were made and possibly to several models. */
+export function recordHistories(s: HistoryState, edits: readonly HistoryEdit[]): HistoryPatch {
+  const byModel = new Map<string, Mutation[]>();
+  for (const { modelId, mutation } of edits) {
+    const mutations = byModel.get(modelId);
+    if (mutations) mutations.push(mutation);
+    else byModel.set(modelId, [mutation]);
+  }
+  const undoStacks = new Map(s.undoStacks);
+  const redoStacks = new Map(s.redoStacks);
+  const dirtyModels = new Set(s.dirtyModels);
+  for (const [modelId, mutations] of byModel) {
+    undoStacks.set(modelId, [...(undoStacks.get(modelId) ?? []), ...mutations]);
+    redoStacks.set(modelId, []);
+    dirtyModels.add(modelId);
+  }
+  return { undoStacks, redoStacks, dirtyModels, mutationVersion: s.mutationVersion + 1,
+    ...fileInChangeSet(s, edits.map((edit) => edit.mutation)) };
+}
+
 /** File `mutations` in `targetId` if that set exists, else in the active set (started if there is none). */
 function fileInChangeSet(s: ChangeSetState, mutations: readonly Mutation[], targetId?: string): ChangeSetPatch {
   if (mutations.length === 0) return {};

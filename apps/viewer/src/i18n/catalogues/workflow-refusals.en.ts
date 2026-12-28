@@ -139,4 +139,22 @@ export const workflowRefusalsEn = {
   'workflowRefusal.review.digest-mismatch': 'The approval belongs to a different proposal.',
   'workflowRefusal.review.not-owner': 'Another tab or run is using this proposal, or too much time has passed.',
   'workflowRefusal.review.conflict': 'The proposal kept changing while it was being saved.',
+  // Why a Flow BCF write was refused or left with an unknown outcome (#14777)
+  'workflowRefusal.bcf.journalCredential': 'BCF publication refused: generated journal metadata contains a credential.',
+  'workflowRefusal.bcf.noSafeEntryId': 'BCF publication refused: no credential-free journal identifier was available.',
+  'workflowRefusal.bcf.invalidIntent': 'BCF publication refused: invalid intent; credentials must not enter durable state.',
+  'workflowRefusal.bcf.unresolved': '{node}: an identical earlier write to {host} has an unknown outcome. Open {dialog} and check the server before running this node again.',
+  'workflowRefusal.bcf.storageRefused': '{node}: the write intent could not be recorded in browser storage, so nothing was sent.',
+  'workflowRefusal.bcf.outcomeUnknown.createTopic': '{node}: outcome unknown — the server may have applied this topic creation ({detail}). It is recorded in {dialog}; check the server there before running this node again.',
+  'workflowRefusal.bcf.outcomeUnknown.createComment': '{node}: outcome unknown — the server may have applied this comment ({detail}). It is recorded in {dialog}; check the server there before running this node again.',
+  'workflowRefusal.bcf.missingTitle': '{node}: Enter a topic title.',
+  'workflowRefusal.bcf.missingRowTitle': '{node}: Enter a title in row {row}.',
+  'workflowRefusal.bcf.required': '{node}: Fill in the {field} parameter.',
+  'workflowRefusal.bcf.invalidBaseUrl': '{node}: Enter a valid URL for baseUrl.',
+  'workflowRefusal.bcf.responseLimit': '{node}: The response exceeded {limit} bytes. Increase maxBytes or request fewer topics.',
+  'workflowRefusal.bcf.networkDenied': '{node}: Network policy blocked the request or response. Check HTTPS and the network.fetch permission for the host.',
+  'workflowRefusal.bcf.partialBatch': {
+    one: 'bcf.createTopic: failed after creating {count} topic [{guids}]: {reason}',
+    other: 'bcf.createTopic: failed after creating {count} topics [{guids}]: {reason}',
+  },
 } as const;

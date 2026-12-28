@@ -297,19 +297,18 @@ fn sample_between(
     tolerance: f64,
 ) -> Vec<Point3<f64>> {
     let (t_min, t_max) = parsed.domain();
-
     // Restrict to the trim subrange when one was authored; degenerate or
     // out-of-span trims fall back to the full valid span.
     let (t_lo, t_hi) = match trim_range {
         Some((a, b)) => {
             let lo = a.min(b).max(t_min);
             let hi = a.max(b).min(t_max);
-            if hi - lo > tol::TRIM_SPAN_MIN { (lo, hi) } else { (t_min, t_max) }
+            if hi > lo { (lo, hi) } else { (t_min, t_max) }
         }
         None => (t_min, t_max),
     };
-
-    let samples = chord_samples(parsed, t_lo, t_hi, quality, tolerance);
+    let at = parsed.evaluator(trim_range.is_some());
+    let samples = chord_samples(parsed.control_points.len(), t_lo, t_hi, quality, tolerance, &at);
     // Trimmed samples already exclude the end. An absolute margin can erase
     // the whole trim (#14574). Keep the historical clamp for untrimmed edges.
     let limit = if trim_range.is_some() { t_hi } else { t_hi - tol::PARAM_END_MARGIN };
@@ -317,7 +316,7 @@ fn sample_between(
     let mut prev = samples[0].1;
     for &(t, p) in &samples[1..samples.len() - 1] {
         let clamped = t.min(limit).max(t_lo);
-        let pt = if clamped == t { p } else { parsed.at(clamped) };
+        let pt = if clamped == t { p } else { at(clamped) };
         if (pt - prev).norm_squared() >= tol::SAMPLE_COINCIDENT_SQ {
             interior.push(pt);
             prev = pt;
@@ -348,28 +347,29 @@ fn sample_between(
 /// direction asks. A span whose midpoint happens to sit on its chord (an S
 /// over one grid span) keeps its grid chord, as every span did before.
 fn chord_samples(
-    parsed: &BSplineCurve,
+    count: usize,
     t_lo: f64,
     t_hi: f64,
     quality: TessellationQuality,
     tolerance: f64,
+    at: &impl Fn(f64) -> Point3<f64>,
 ) -> Vec<(f64, Point3<f64>)> {
-    let seeds = scale_segments(parsed.control_points.len() * 2, 4, 16, quality);
+    let seeds = scale_segments(count * 2, 4, 16, quality);
     let cap = scale_segments(MAX_BSPLINE_EDGE_SEGMENTS, 1, MAX_BSPLINE_EDGE_SEGMENTS, quality);
     let max_depth = if tolerance.is_finite() && tolerance > 0.0 { (cap / seeds).max(1).ilog2() } else { 0 };
     // A circular arc turning by `step` has sagitta / chord = tan(step / 4) / 2.
     let turn_ratio = (tol::EDGE_SEGMENT_ANGLE / quality.density_factor() / 4.0).tan() / 2.0;
     let grid = |i: usize| t_lo + (t_hi - t_lo) * (i as f64 / seeds as f64);
 
-    let mut samples = vec![(t_lo, parsed.at(t_lo))];
+    let mut samples = vec![(t_lo, at(t_lo))];
     for i in 1..=seeds {
         let (lo, p_lo) = samples[samples.len() - 1];
         let hi = grid(i);
-        let mut pending = vec![(lo, p_lo, hi, parsed.at(hi), 0u32)];
+        let mut pending = vec![(lo, p_lo, hi, at(hi), 0u32)];
         while let Some((lo, p_lo, hi, p_hi, depth)) = pending.pop() {
             if depth < max_depth {
                 let mid = 0.5 * (lo + hi);
-                let p_mid = parsed.at(mid);
+                let p_mid = at(mid);
                 let sagitta = chord_distance(&p_mid, &p_lo, &p_hi);
                 if sagitta > tolerance && sagitta > turn_ratio * (p_hi - p_lo).norm() {
                     pending.push((mid, p_mid, hi, p_hi, depth + 1));

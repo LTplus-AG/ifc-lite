@@ -48,6 +48,11 @@ import type { MeshData } from '@ifc-lite/geometry';
 export function applyFederationOffsetToMesh(mesh: MeshData, idOffset: number): void {
   if (idOffset <= 0) return;
   mesh.expressId = mesh.expressId + idOffset;
+  if (mesh.entityIds && mesh.entityIds.length > 0) {
+    const shifted = new Uint32Array(mesh.entityIds.length);
+    for (let i = 0; i < mesh.entityIds.length; i++) shifted[i] = mesh.entityIds[i] + idOffset;
+    mesh.entityIds = shifted;
+  }
   if (mesh.textureRef) {
     mesh.textureRef = { ...mesh.textureRef, textureId: mesh.textureRef.textureId + idOffset };
   }

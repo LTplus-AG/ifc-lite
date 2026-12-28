@@ -9,11 +9,13 @@
 export * from './types.js';
 export {
   MutablePropertyView,
+  type NamedPropertyExtractor,
   type PropertyExtractor,
   type QuantityExtractor,
   type QuantityBaseRevision,
   type AttributeExtractor,
 } from './mutable-property-view.js';
+export type { PredefinedSetLookup, PredefinedSetRef } from './effective-detaches.js';
 export { OVERLAY_BYTE_OFFSET } from './overlay-constants.js';
 export {
   StoreEditor,
@@ -73,6 +75,11 @@ export type { EntityOperation, EntityOperationEffect, EntityPreparationOptions, 
 
 export { snapshotOverlay, restoreOverlay, OverlaySourceMismatchError } from './overlay-snapshot.js';
 export { overlayRestoreCount } from './overlay-restores.js';
+export {
+  journalRewriteCount,
+  forgottenCreatedEntities,
+  type ForgottenCreatedEntitySnapshot,
+} from './overlay-ownership-state.js';
 export type { OverlaySnapshotV1, OverlaySnapshotHistory, OverlaySnapshotOptions, OverlayRestoreOptions, OverlayRestoreResult } from './overlay-snapshot-types.js';
 
 export type { EntityChangeTracker } from './overlay-change-tracker.js';

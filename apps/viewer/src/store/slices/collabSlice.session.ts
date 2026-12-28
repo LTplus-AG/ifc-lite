@@ -205,6 +205,7 @@ export async function bootstrapCollabSession(params: {
     iterEntities: (doc) => collabMod.iterEntities(doc),
     getEntityPlacement: (doc, path) => collabMod.getEntityPlacement(doc, path),
     getPlacementBaseline: (doc, path) => collabMod.getPlacementBaseline(doc, path),
+    getPlacementPoint: (doc, path) => collabMod.getPlacementPoint(doc, path),
   };
   attempt.setBlobStoreFactory(() => rt.createSharedBlobStore(collabMod, collabServerUrl(), token));
   return { session, collabMod, apis, rt, sweepApi };

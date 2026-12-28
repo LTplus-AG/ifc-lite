@@ -53,6 +53,19 @@ fn shape_fallbacks_match_serialize_property_value() {
     assert_eq!(serialize_nominal_value(&json!("X"), pvt::STRING, Some("IFCACMEWIDGETCODE")), "IFCLABEL('X')");
 }
 
+/// (#14650) `Number('')` is 0, a value nobody entered.
+#[test]
+fn blank_text_in_a_numeric_property_states_no_number_14650() {
+    for (ty, zero) in [(pvt::REAL, "IFCREAL(0.)"), (pvt::INTEGER, "IFCINTEGER(0)")] {
+        for blank in ["", "  ", "\t\n", "\u{feff}"] {
+            assert_eq!(serialize_property_value(&json!(blank), ty), "$", "{ty} {blank:?}");
+            assert_eq!(serialize_nominal_value(&json!(blank), ty, Some("IFCNUMERICMEASURE")), "$", "{ty} {blank:?}");
+        }
+        assert_eq!(serialize_property_value(&json!("0"), ty), zero);
+        assert_eq!(serialize_property_value(&json!(0), ty), zero);
+    }
+}
+
 /// (#8142)
 #[test]
 fn a_real_exponent_needs_its_decimal_point() {
@@ -126,6 +139,25 @@ fn typed_marker_refuses_a_type_name_that_breaks_out_of_the_attribute_list() {
         assert!(typed_marker(bad, &json!("x")).is_err(), "{bad:?} must be refused");
     }
     assert_eq!(typed_marker("IfcLabel", &json!("x")).unwrap(), "IFCLABEL('x')");
+}
+
+#[test]
+fn typed_segments_are_lists_of_positive_safe_indices_15337() {
+    use super::super::values::typed_marker;
+    assert_eq!(typed_marker("IfcLineIndex", &json!([2, 3])).unwrap(), "IFCLINEINDEX((2,3))");
+    assert_eq!(typed_marker("ArcIndex", &json!([1, 2.0, 3])).unwrap(), "IFCARCINDEX((1,2,3))");
+    assert_eq!(typed_marker("LineIndex", &json!([1, 2, 9_007_199_254_740_991u64])).unwrap(),
+        "IFCLINEINDEX((1,2,9007199254740991))");
+    for (name, indices) in [
+        ("IfcLineIndex", json!([1])), ("IfcArcIndex", json!([1, 2])),
+        ("IfcArcIndex", json!([1, 2, 3, 4])), ("IfcLabel", json!([1, 2])),
+        ("IfcLineIndex", json!([0, 2])), ("IfcLineIndex", json!([1, -1])),
+        ("IfcLineIndex", json!([1, 2.5])), ("IfcArcIndex", json!([1, "2", 3])),
+        ("IfcLineIndex", json!([1, 9_007_199_254_740_992u64])),
+    ] {
+        let err = typed_marker(name, &indices).unwrap_err();
+        assert_eq!(err.0, format!("Cannot write {}: expected positive integer segment indices", name.to_uppercase()));
+    }
 }
 
 #[test]

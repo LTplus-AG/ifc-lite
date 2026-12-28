@@ -40,8 +40,8 @@ fn parquet_cache_key_matches_writer_format() {
                 mode.cache_key_suffix(),
                 quality_cache_suffix(quality)
             );
-            let writer_parquet_key = format!("{}-parquet-v16", writer_cache_key);
-            let writer_metadata_key = format!("{}-parquet-metadata-v10", writer_cache_key);
+            let writer_parquet_key = format!("{}-parquet-v20", writer_cache_key);
+            let writer_metadata_key = format!("{}-parquet-metadata-v13", writer_cache_key);
 
             assert_eq!(
                 parquet_cache_key(hash, mode, quality, ParquetLayout::Flat, false),
@@ -81,11 +81,11 @@ fn the_two_layouts_never_share_a_cache_entry() {
             let flat = parquet_cache_key("deadbeef", mode, quality, ParquetLayout::Flat, false);
             let shared = parquet_cache_key("deadbeef", mode, quality, ParquetLayout::SharedShapes, false);
             assert!(
-                flat.ends_with("-parquet-v16"),
+                flat.ends_with("-parquet-v20"),
                 "the default layout needs its own namespace: {flat}"
             );
             assert!(
-                shared.ends_with("-parquet-v17"),
+                shared.ends_with("-parquet-v21"),
                 "the opt-in layout needs its own namespace: {shared}"
             );
             assert_ne!(flat, shared);
@@ -101,7 +101,7 @@ fn the_two_layouts_never_share_a_cache_entry() {
 /// (content-hash) sharing stage, so the schema this namespace holds changed
 /// even though `rot0..rot8` did not -- a warm cache would otherwise keep
 /// serving the pre-fix, uncollated bytes under the old `-parquet-v6` key
-/// forever. `Flat` has a number of its own, `-parquet-v16`.
+/// forever. `Flat` has a number of its own, `-parquet-v20`.
 #[test]
 fn issue_5130_shared_shapes_geometry_key_is_not_the_pre_collation_one() {
     let shared = parquet_cache_key(
@@ -110,7 +110,7 @@ fn issue_5130_shared_shapes_geometry_key_is_not_the_pre_collation_one() {
         TessellationQuality::Medium,
         ParquetLayout::SharedShapes, false);
     assert!(
-        shared.ends_with("-parquet-v17"),
+        shared.ends_with("-parquet-v21"),
         "shared shapes must use their current key, not one from before #5130: {shared}"
     );
     let flat = parquet_cache_key(
@@ -119,7 +119,7 @@ fn issue_5130_shared_shapes_geometry_key_is_not_the_pre_collation_one() {
         TessellationQuality::Medium,
         ParquetLayout::Flat, false);
     assert!(
-        flat.ends_with("-parquet-v16"),
+        flat.ends_with("-parquet-v20"),
         "the flat layout has a number of its own: {flat}"
     );
 }
@@ -148,13 +148,13 @@ fn parquet_cache_key_default_filter_uses_default_suffix() {
         OpeningFilterMode::Default,
         TessellationQuality::Medium,
         ParquetLayout::Flat, false);
-    assert_eq!(key, "abc-default-parquet-v16");
+    assert_eq!(key, "abc-default-parquet-v20");
     let key = parquet_cache_key(
         "abc",
         OpeningFilterMode::Default,
         TessellationQuality::High,
         ParquetLayout::Flat, false);
-    assert_eq!(key, "abc-default-qhigh-parquet-v16");
+    assert_eq!(key, "abc-default-qhigh-parquet-v20");
 }
 
 /// The JSON `ParseResponse` cache must NOT be keyed by the bare request key
@@ -166,7 +166,7 @@ fn parquet_cache_key_default_filter_uses_default_suffix() {
 fn json_response_cache_key_is_versioned_and_distinct() {
     let request_key = "0ab20f4e4014-default";
     let json_key = json_response_cache_key(request_key);
-    assert_eq!(json_key, format!("{request_key}-json-v13"));
+    assert_eq!(json_key, format!("{request_key}-json-v16"));
     assert_ne!(json_key, request_key, "must retire the unversioned entries");
     assert_ne!(json_key, symbolic_cache_key(request_key));
 }
@@ -185,7 +185,7 @@ fn symbolic_cache_key_matches_writer_format() {
         let writer_cache_key = format!("{}-{}", hash, mode.cache_key_suffix());
         assert_eq!(
             symbolic_cache_key(&writer_cache_key),
-            format!("{}-symbolic-v9", writer_cache_key)
+            format!("{}-symbolic-v11", writer_cache_key)
         );
     }
 }
@@ -193,7 +193,7 @@ fn symbolic_cache_key_matches_writer_format() {
 #[test]
 fn symbolic_cache_key_default_filter() {
     let key = symbolic_cache_key("abc-default");
-    assert_eq!(key, "abc-default-symbolic-v9");
+    assert_eq!(key, "abc-default-symbolic-v11");
 }
 
 /// Round-trips a non-empty `SymbolicData` through `cache_symbolic_data` /
@@ -324,13 +324,13 @@ fn request_cache_key_separates_content_filter_and_quality() {
     assert_ne!(other, request_cache_key(data, &default_query, TessellationQuality::default()));
 }
 
-/// A v15 sidecar lacks containers too large to read (#14718).
+/// A v19 sidecar lacks the property and quantity unit columns (#15311).
 #[test]
 fn data_model_cache_key_is_versioned_and_retires_the_previous_payload() {
     let request_key = "0ab20f4e4014-default";
     let key = data_model_cache_key(request_key, crate::services::DataModelEntities::All);
-    assert_eq!(key, format!("{request_key}-datamodel-v16"));
-    assert_ne!(key, format!("{request_key}-datamodel-v15"));
+    assert_eq!(key, format!("{request_key}-datamodel-v20"));
+    assert_ne!(key, format!("{request_key}-datamodel-v19"));
     assert_ne!(
         key,
         format!("{request_key}-datamodel-v5"),
@@ -348,8 +348,8 @@ fn issue_6034_data_model_variants_are_separate_entries_under_one_version() {
     let request_key = "0ab20f4e4014-default";
     let all = data_model_cache_key(request_key, DataModelEntities::All);
     let rooted = data_model_cache_key(request_key, DataModelEntities::Rooted);
-    assert_eq!(all, format!("{request_key}-datamodel-v16"));
-    assert_eq!(rooted, format!("{request_key}-datamodel-rooted-v16"));
+    assert_eq!(all, format!("{request_key}-datamodel-v20"));
+    assert_eq!(rooted, format!("{request_key}-datamodel-rooted-v20"));
     assert_ne!(all, rooted);
 }
 
@@ -387,13 +387,13 @@ fn derived_keys_never_collide_with_each_other() {
 fn issue_14048_the_mesh_keys_are_raised_together() {
     let seed = "0ab20f4e4014-default";
     let raised: Vec<(String, i64)> = [
-        (json_response_cache_key(seed), 11, 1),
+        (json_response_cache_key(seed), 12, 1),
         (parquet_geometry_key(seed, ParquetLayout::Flat), 12, 2),
         (parquet_geometry_key(seed, ParquetLayout::SharedShapes), 13, 2),
-        (parquet_metadata_key(seed), 8, 1),
+        (parquet_metadata_key(seed), 9, 1),
         (super::stream_progress::stream_progress_cache_key(seed), 3, 1),
         (parquet_optimized_cache_key(seed), 5, 1),
-        (parquet_optimized_metadata_cache_key(seed), 6, 1),
+        (parquet_optimized_metadata_cache_key(seed), 7, 1),
     ]
     .into_iter()
     .map(|(key, common, step)| {
@@ -433,7 +433,7 @@ fn quality_suffix_is_empty_only_for_the_default_level() {
 /// The optimized-Parquet route got a key of its own with #3889. Its whole
 /// point is that it is a DIFFERENT namespace from the flat route's: the two
 /// emit different payloads, so a hit on one must never satisfy the other.
-/// Deriving the optimized key from the flat one (or reusing `-parquet-v17`)
+/// Deriving the optimized key from the flat one (or reusing `-parquet-v21`)
 /// would put a quantized, deduplicated payload where a client expecting flat
 /// meshes reads it.
 #[test]
@@ -443,11 +443,11 @@ fn optimized_parquet_keys_are_a_distinct_namespace_from_the_flat_route() {
 
     assert_eq!(
         parquet_optimized_cache_key(&seed),
-        format!("{seed}-parquet-optimized-v7")
+        format!("{seed}-parquet-optimized-v9")
     );
     assert_eq!(
         parquet_optimized_metadata_cache_key(&seed),
-        format!("{seed}-parquet-optimized-metadata-v8")
+        format!("{seed}-parquet-optimized-metadata-v11")
     );
 
     // Neither optimized key may equal, or be a prefix-shadow of, the flat pair.

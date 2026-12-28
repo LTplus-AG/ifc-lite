@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import 'fake-indexeddb/auto';
 import '@/test/setup-dom.js';
+import 'fake-indexeddb/auto';
 import '@/lib/placement-edit.boot';
 import { after, before, describe, it } from 'node:test';
 import { readFile } from 'node:fs/promises';

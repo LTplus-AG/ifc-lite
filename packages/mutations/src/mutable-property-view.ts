@@ -349,8 +349,8 @@ export class MutablePropertyView extends MutableOverlayState {
     const data = JSON.parse(json, decodeNonFiniteNumbers);
     if (data.mutations && Array.isArray(data.mutations)) this.applyMutations(data.mutations);
   }
-  private refusePredefinedSet(entityId: number, psetName: string, action: string, propName?: string, preferOrdinary = false): void {
-    const baseSets = this.getBasePropertiesForEntity(entityId);
+  private refusePredefinedSet(entityId: number, psetName: string, action: string, propName?: string, preferOrdinary = false, preloadedBaseSets?: PropertySet[]): void {
+    const baseSets = preloadedBaseSets ?? (this.getBasePropertiesForEntity === readBaseSets ? this.baseSets(entityId, name => name === psetName) : this.getBasePropertiesForEntity(entityId));
     refuseDerivedParameterValues(psetName, action, baseSets);
     const predefined = predefinedNames(this.predefinedSetNames?.(this.resolveBaseEntityId(entityId), entityId, this));
     if (!baseSets.some(set => set.predefined && set.name === psetName)
@@ -376,7 +376,7 @@ export class MutablePropertyView extends MutableOverlayState {
       sourcePropertySets: id => this.sourcePropertySets(id), listedInFile: id => this.listedSets(id, true),
       originalPropertySets: id => this.sourcePropertySets(id, new MutablePropertyView(this.baseTable, this.modelId)),
       originalQuantitySets: id => this.sourceQuantitySets(id, new MutablePropertyView(this.baseTable, this.modelId)),
-      refusePredefinedSet: (id, p, a, prop, pref) => this.refusePredefinedSet(id, p, a, prop, pref),
+      refusePredefinedSet: (id, p, a, prop, pref, base) => this.refusePredefinedSet(id, p, a, prop, pref, base),
       setPropertyMutation: (id, k, m, t?: readonly [string, string]) => this.setPropertyMutation(id, k, m, t),
       deletePropertyMutation: (id, k) => this.deletePropertyMutation(id, k),
       setQuantityMutation: (id, k, m, t?: readonly [string, string]) => this.setQuantityMutation(id, k, m, t),

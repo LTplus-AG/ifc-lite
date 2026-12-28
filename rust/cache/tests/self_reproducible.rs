@@ -98,3 +98,8 @@ fn issue_9584_entity_count_is_the_file_wide_scan_not_the_rooted_row_count() {
     assert_eq!(u64::from(header_count), stats.entity_count, "header carries the scan total");
     assert_ne!(u64::from(header_count), stats.entity_rows, "header must not carry the row count");
 }
+
+#[test]
+fn format_version_matches_v31_contract() {
+    assert_eq!(FORMAT_VERSION, 31);
+}

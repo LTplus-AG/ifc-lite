@@ -5,12 +5,15 @@
 /** Placements of a shared room, taken into the picture and into the edits of the model it was shared from. */
 
 import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
-import { RelationshipType } from '@ifc-lite/data';
+import { isStoreyLikeSpatialTypeName, RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
 import { hasOwnFile, placementIntoFile } from '@/lib/collab/placement-into-file';
 import { placementPoints, turnedWithModel, type Vec3 } from '@/lib/collab/placement-point';
 import { guestCarries, savedCarry, rememberCarry } from '@/lib/collab/placement-carry';
+import { effectiveSpatialMembers, originalType } from '@/lib/effective-spatial-members';
+import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effective-selection';
+import { ownedAggregationRelationships } from '@/utils/entity-ownership';
 import { placementGraph } from '@/lib/model-placement/placement-dependents';
 import { guestChildren, roomPlacementCarriers } from '@/lib/collab/placement-dependents';
 import { placementChange, rendererDeltaForPlacement, yawOf } from '@/lib/collab/placement-sweep';
@@ -172,7 +175,7 @@ export function reconcilePlacement(
   // land and peers receive updated 3D geometry and `meta.placementPoint` (#14913).
   // Always pass `entityId` as explicit `primaryId` so `requestRemesh` refuses
   // whole when a colour-merged host has unmerged fillings, even when extra
-  // storey/assembly dependents (`IfcRelAggregates` / `byStorey`) are included.
+  // storey/assembly dependents (aggregate parts or current storey members) are included.
   if (fileResult) {
     const view = get().mutationViews.get(modelId) ?? null;
     const hosted = expandAffectedSet(store, view, [entityId], 'hostsChanged');
@@ -199,8 +202,12 @@ function structuralDependents(
     seen.add(id);
     extra.push(id);
   };
-  for (const id of store.spatialHierarchy?.byStorey.get(entityId) ?? []) add(id);
-  for (const id of store.relationships?.getRelated(entityId, RelationshipType.Aggregates, 'forward') ?? []) add(id);
+  if (store.spatialHierarchy && (isStoreyLikeSpatialTypeName(originalType(store, view, entityId))
+    || isStoreyLikeSpatialTypeName(effectiveContextType(store, view, entityId)))) {
+    for (const id of effectiveSpatialMembers(store, view, entityId)) add(id);
+  }
+  const relationships = ownedAggregationRelationships(store, view);
+  for (const id of relationships?.getRelated(entityId, RelationshipType.Aggregates, 'forward') ?? []) add(id);
   return extra;
 }
 

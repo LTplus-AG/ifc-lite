@@ -133,7 +133,7 @@ impl Body<'_> {
         model_labels: &[String],
         stats: &mut MergedStats,
     ) -> Option<HashSet<u32>> {
-        if seeds.is_empty() || crate::schema_convert::canon(schema) == "IFC5" {
+        if seeds.is_empty() {
             return None;
         }
         let dropped = upgrade::omitted_in_body(self.lines(), seeds, schema)?;

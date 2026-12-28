@@ -13,7 +13,7 @@ import type { IfcxFile } from './types.js';
 import type { IfcxParseResult, IfcxParseOptions } from './parse-result.js';
 export type { IfcxParseResult, IfcxParseOptions } from './parse-result.js';
 export type {
-  EvaluationMesh, EvaluationRequest, EvaluationResult, Evaluator, ParamDiagnostic,
+  EvaluationFile, EvaluationMesh, EvaluationRequest, EvaluationResult, Evaluator, ParamDiagnostic,
 } from './param/evaluator.js';
 import { composeIfcx } from './composition.js';
 import { finalizeIfcx, finalizeFederatedResult } from './finalize.js';

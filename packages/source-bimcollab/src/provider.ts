@@ -15,9 +15,25 @@ export interface BimcollabProviderOptions {
   readonly transport?: BimcollabTransport;
   readonly relayBaseUrl?: string;
   readonly legacyDownloadFallback?: boolean;
+  /** Host preflight for signed links. A true result still requires ctx.fetchPublic approval. */
+  readonly canFetchPublicHost?: (hostname: string) => boolean;
 }
 const enc = encodeURIComponent;
 const ROOT = 'root';
+
+function downloadLink(raw: unknown): URL {
+  // A URL parser error can include the signed input. Only surface a fixed message.
+  const invalid = 'BIMcollab returned an invalid HTTPS download URL.';
+  if (typeof raw !== 'string') throw new Error(invalid);
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error(invalid);
+  }
+  if (url.protocol !== 'https:' || url.username || url.password) throw new Error(invalid);
+  return url;
+}
 
 export class BimcollabProvider implements FileSourceProvider {
   readonly manifest = BIMCOLLAB_MANIFEST;
@@ -92,20 +108,30 @@ export class BimcollabProvider implements FileSourceProvider {
   async download(ctx: PluginContext, ref: SourceFileRef, options?: DownloadOptions): Promise<ArrayBuffer> {
     options?.signal?.throwIfAborted();
     options?.onPhase?.('preparing');
-    let response: Response;
-    try {
-      const path = ref.revisionId ? `document-versions/${enc(ref.revisionId)}/download` : `documents/${enc(ref.fileId)}/download`;
-      const result = await this.json<{ downloadUrl: string }>(ctx, path, options?.signal);
-      const url = new URL(result.downloadUrl);
-      if (url.protocol !== 'https:' || url.username || url.password) throw new Error('BIMcollab returned an invalid HTTPS download URL.');
-      response = await checked(await ctx.fetchPublic(url.href, { signal: options?.signal }));
-    } catch (error) {
-      if (!(error instanceof BimcollabHttpError) || !error.downloadUnavailable || this.options.legacyDownloadFallback === false) throw error;
-      response = await this.fallback(ctx, ref, options?.signal);
-    }
+    const response = await checked(await this.downloadResponse(ctx, ref, options?.signal));
     options?.signal?.throwIfAborted();
     options?.onPhase?.('downloading');
-    return readWithProgress(await checked(response), options?.onProgress);
+    return readWithProgress(response, options?.onProgress);
+  }
+  private async downloadResponse(ctx: PluginContext, ref: SourceFileRef, signal?: AbortSignal): Promise<Response> {
+    const path = ref.revisionId ? `document-versions/${enc(ref.revisionId)}/download` : `documents/${enc(ref.fileId)}/download`;
+    let result: { downloadUrl: string | null };
+    try {
+      result = await this.json(ctx, path, signal);
+    } catch (error) {
+      if (!(error instanceof BimcollabHttpError) || !error.downloadUnavailable || this.options.legacyDownloadFallback === false) throw error;
+      return this.fallback(ctx, ref, signal);
+    }
+    signal?.throwIfAborted();
+    const url = downloadLink(result?.downloadUrl);
+    if (this.options.canFetchPublicHost?.(url.hostname) === false) {
+      // The link is unusable (#15514). Independently resolve the original file
+      // through the connected space. Never send the link to the relay.
+      if (this.options.legacyDownloadFallback === false) throw new Error('BIMcollab download host is not allowed.');
+      return this.fallback(ctx, ref, signal);
+    }
+    // A failure from storage is not a Documents API "no download URL" response.
+    return ctx.fetchPublic(url.href, { signal });
   }
   private async fallback(ctx: PluginContext, ref: SourceFileRef, signal?: AbortSignal) {
     const rows = await this.structure(ctx, signal);

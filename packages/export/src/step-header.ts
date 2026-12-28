@@ -108,8 +108,8 @@ export function* assembleExportResult(pass: ExportPass): Generator<void, StepExp
   // the header merely used to claim otherwise.
   const { modifiedEntityCount, warnings: deltaWarnings } = pass.modifications.settle();
   pass.warnings.push(...deltaWarnings);
-  pass.warnings.push(...pass.slotFill.warnings());
-  pass.warnings.push(...pass.ifc4Slots.warnings(), ...pass.enums.warnings());
+  pass.warnings.push(...pass.slotFill.warnings(pass.warningDetails));
+  pass.warnings.push(...pass.ifc4Slots.warnings(pass.warningDetails), ...pass.enums.warnings(pass.warningDetails));
 
   // Assemble final file as Uint8Array chunks to avoid V8 string length limit.
   // The header is built last so its provenance item reflects the real count.

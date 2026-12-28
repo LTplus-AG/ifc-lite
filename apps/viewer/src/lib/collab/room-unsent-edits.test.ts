@@ -531,15 +531,17 @@ describe('what the other tools write in a room (#14866)', () => {
     assert.equal(quantity(room), 4);
   });
 
-  it('a modelling command that also measures: its quantities are kept, its other edits are the room\'s', async (t) => {
+  it('a modelling command that also measures: its quantities and attributes are sent, while unsent edits are kept', async (t) => {
     const room = await join(t);
     recordModellingEdit(useViewerStore, room.modelId, (_methods, draft) => {
       draft.setPositionalAttribute(room.id(WALL), 3, 'Measured');
       draft.getMutationView().setQuantity(room.id(WALL), 'Qto', 'Length', 9, QuantityType.Length);
+      draft.getMutationView().setEntityType(room.id(WALL), 'IFCCOLUMN', null);
     });
-    assert.deepEqual(unsent(room), ['Qto']);
+    assert.deepEqual(unsent(room), ['UPDATE_ENTITY_TYPE']);
     await room.rebuild();
     assert.equal(quantity(room), 9);
     assert.equal(room.view().getMutationCount(), 1);
+    assert.equal(room.view().getEntityTypeMutation(room.id(WALL))?.newType, 'IFCCOLUMN');
   });
 });

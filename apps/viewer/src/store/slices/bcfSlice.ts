@@ -8,6 +8,7 @@
  * Manages BCF topics, comments, and viewpoints.
  */
 
+import type { PanelSource } from '../../lib/bcf-publication/panel-topic.js';
 import type { StateCreator } from 'zustand';
 import { safeStorageGet, safeStorageSet } from '../../utils/safeStorage.js';
 import type {
@@ -25,6 +26,7 @@ import { createBcfAutosave, type BcfAutosaveStatus } from '../../lib/bcf-project
 export interface BCFSliceState {
   /** Current BCF project */
   bcfProject: BCFProject | null;
+  bcfServerSource: PanelSource | null;
   bcfAutosaveStatus: BcfAutosaveStatus;
   /** Currently active topic GUID */
   activeTopicId: string | null;
@@ -44,7 +46,7 @@ export interface BCFSliceState {
 
 export interface BCFSlice extends BCFSliceState {
   // Project actions
-  setBcfProject: (project: BCFProject | null) => void;
+  setBcfProject: (project: BCFProject | null, source?: PanelSource) => void;
   clearBcfProject: () => Promise<boolean>;
   initializeBcfAutosave: () => Promise<boolean>;
   flushBcfAutosave: () => Promise<boolean>;
@@ -96,7 +98,7 @@ const getDefaultBcfAuthor = (): string => {
 
 export const createBcfSlice: StateCreator<BCFSlice, [], [], BCFSlice> = (set, get) => {
   const autosave = createBcfAutosave(() => get().bcfProject,
-    bcfProject => set({ bcfProject, activeTopicId: null, activeViewpointId: null }),
+    bcfProject => set({ bcfProject, bcfServerSource: null, activeTopicId: null, activeViewpointId: null }),
     bcfAutosaveStatus => set({ bcfAutosaveStatus }));
   const editProject = (edit: (state: BCFSlice) => Partial<BCFSlice>) => {
     const before = get().bcfProject;
@@ -104,16 +106,17 @@ export const createBcfSlice: StateCreator<BCFSlice, [], [], BCFSlice> = (set, ge
     if (before !== get().bcfProject) autosave.changed();
   };
   const clearBcfProject = () => autosave.clear(() => {
-    set({ bcfProject: null, activeTopicId: null, activeViewpointId: null, bcfError: null });
+    set({ bcfProject: null, bcfServerSource: null, activeTopicId: null, activeViewpointId: null, bcfError: null });
   });
-  const setBcfProject = (bcfProject: BCFProject | null) => {
+  const setBcfProject = (bcfProject: BCFProject | null, source?: PanelSource) => {
     if (!bcfProject) { void clearBcfProject(); return; }
-    set({ bcfProject, activeTopicId: null, activeViewpointId: null, bcfError: null });
+    set({ bcfProject, bcfServerSource: source ?? null, activeTopicId: null, activeViewpointId: null, bcfError: null });
     autosave.changed(true);
   };
   return {
     // Initial state
     bcfProject: null,
+    bcfServerSource: null,
     bcfAutosaveStatus: 'idle',
     activeTopicId: null,
     activeViewpointId: null,

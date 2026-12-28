@@ -6,6 +6,7 @@ import { splitTopLevelStepArguments } from './step-argument-parser.js';
 import { frameArgs, stepRecordFrame } from './step-record-frame.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 import { IFC4_REQUIRED_SLOTS, IFC4X3_REQUIRED_SLOTS, type Ifc4RequiredSlot, type Ifc4RequiredSlotRow } from './generated/ifc4-required-slots.js';
+import { codedLine, type ExportWarningDetail } from './export-warning-details.js';
 
 /** A target whose required slots are counted. */
 export type RequiredSlotTarget = 'IFC4' | 'IFC4X3';
@@ -55,11 +56,9 @@ export class Ifc4SlotCheck {
   private readonly requiredUnfilled: Record<RequiredSlotTarget, number> = { IFC4: 0, IFC4X3: 0 };
 
   /** One warning per target with a slot left `$`, in the exporters' warning channel. */
-  warnings(): string[] {
+  warnings(details: ExportWarningDetail[] = []): string[] {
     return (Object.entries(this.requiredUnfilled) as [RequiredSlotTarget, number][]).filter(([, count]) => count > 0).map(([target, count]) =>
-      `${count} slot(s) keep $ where ${target} requires a value and the source offers none ` +
-      '(the converter does not invent measures, labels, identifiers, references, flags or enums); ' +
-      `the file is not valid ${target} (${target === 'IFC4' ? '#5202' : '#11135'}).`);
+      codedLine(details, 'requiredUnfilled', { count, schema: target }));
   }
 
   /**

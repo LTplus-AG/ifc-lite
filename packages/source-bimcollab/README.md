@@ -97,7 +97,15 @@ Listings page incrementally (maximum 100 raw documents); filtered pages may be
 empty with a continuation cursor. Search runs `searchText` over the project level, then each phase, paging one container after another; every hit carries its real container.
 Archived and confidential records are excluded. Revisions use public GUIDs.
 
-On the specific public download-unavailable 404, the default fallback reads the
+If the Documents API reports that no download URL is available (404), the provider
+tries the connected space's web app. The viewer also uses this route when the
+API returns a valid HTTPS link outside the host's public download allowlist.
+It discards that link and looks up the original document independently. Other
+hosts can supply `canFetchPublicHost(hostname)` to opt into the same behavior.
+Returning true still requires `ctx.fetchPublic` to authorize the request.
+Invalid links, storage errors and failed public requests do not trigger a retry.
+
+The fallback reads the
 web-app indexes of numeric locations 1–100 in parallel batches (an empty location
 reads like a missing one, so all are read), keeps every row belonging
 to the project (by project name, or by phase name for phase-attached documents)
@@ -113,8 +121,7 @@ document's current version; an older revision downloads only if the public
 endpoint serves it, and is otherwise refused (never substituted). An index the
 user is refused (403) or that does not exist (404) counts as an empty location;
 a 401 surfaces as re-authentication, and any other index failure aborts the
-fallback. The fallback is on unless
-`legacyDownloadFallback` is `false`; set that once BIMcollab fixes its public endpoint.
+fallback. Set `legacyDownloadFallback` to `false` to disable both fallback cases.
 
 For Node/CLI, inject `new DirectBimcollabTransport(fetchFn)`. The optional second
 argument pins a region by its origin, `https://api.eu.bimcollab.com` or

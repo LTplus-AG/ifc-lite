@@ -150,22 +150,19 @@ export function generatePropertySetEntities(
   sourceText?: ReadonlyMap<string, SourceSetText>,
   sourceEnums?: ReadonlyMap<string, ReadonlyMap<string, SourceEnumeration>>,
   target: IfcSchemaVersion = ctx.dataStore.schemaVersion,
-): { lines: string[]; count: number; generatedTypeOwnedPsetIds: Map<string, number>; changedValues: ChangedValue[]; memberCopies: MemberCopy[] } {
+): { lines: string[]; count: number; generatedTypeOwnedPsetIds: Map<string, number[]>; changedValues: ChangedValue[]; memberCopies: MemberCopy[] } {
   const lines: string[] = [];
   const changedValues: ChangedValue[] = [];
   const memberCopies: MemberCopy[] = [];
   let count = 0;
-  const generatedTypeOwnedPsetIds = new Map<string, number>();
+  const generatedTypeOwnedPsetIds = new Map<string, number[]>();
   const ownerHistoryRef = resolveOwnerHistoryRef(ctx, entityId, willBeEmitted, effective);
 
   for (const pset of psets) {
     // `HasProperties` is declared `SET [1:?] OF IfcProperty` in every bundled
     // schema (IFC2X3/IFC4/IFC4X3) — not OPTIONAL, so `$` is as wrong as `()`.
-    // A caller is entitled to create a pset with zero properties as a
-    // placeholder to fill in later (`createPropertySet`/`addPropertySet`
-    // document this explicitly, and `change-set-to-ops.ts` has dedicated
-    // handling for it) — that is a legitimate mutations-layer state, just one
-    // with no valid STEP representation. Writing NEITHER the
+    // An empty placeholder is valid during editing but has no STEP
+    // representation. Writing NEITHER the
     // `IFCPROPERTYSET` NOR its `IFCRELDEFINESBYPROPERTIES` is the only
     // schema-valid choice; skipping before allocating any express id also
     // keeps the id sequence free of gaps for a record that was never emitted
@@ -276,7 +273,9 @@ export function generatePropertySetEntities(
     lines.push(psetLine);
 
     if (typeOwnedPsetNames?.has(pset.name)) {
-      generatedTypeOwnedPsetIds.set(pset.name, psetId);
+      const ids = generatedTypeOwnedPsetIds.get(pset.name);
+      if (ids) ids.push(psetId);
+      else generatedTypeOwnedPsetIds.set(pset.name, [psetId]);
     } else {
       // Create IfcRelDefinesByProperties to link pset to entity
       const relId = ctx.allocateExpressId();

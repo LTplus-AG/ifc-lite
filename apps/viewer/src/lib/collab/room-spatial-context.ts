@@ -8,14 +8,17 @@ import type { AABB, CoordinateInfo, RtcFrame, Vec3 } from '@ifc-lite/geometry';
 import type { CollabSession, ModelSlot } from '@ifc-lite/collab';
 import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
 import { positionCompletion } from '@/lib/geo/complete-position';
-import { foreignPositionFields, getEffectiveGeoreference, getIfcLengthUnitScale, type GeorefMutationDataLike } from '@/lib/geo/effective-georef';
+import { foreignPositionFields, getEffectiveGeoreference, getIfcLengthUnitScale, inferMapUnitScale, type GeorefMutationDataLike } from '@/lib/geo/effective-georef';
 import { markGeoreferenceStated, markGeoreferenceUnstated } from '@/lib/geo/georef-edit-refusal';
 import { collabNotice, isRoomNoticeError, roomNoticeError } from './collab-notices';
 import { roomSymbolicSource } from './room-symbolic-source';
 
+// Older snapshots omit the marker. Never infer authorship from a numeric unit ratio.
+type RoomGeoreference = GeoreferenceInfo & { implicitScale?: boolean };
+
 interface RoomSpatialContext {
   version: 1;
-  georeferencing: GeoreferenceInfo | null;
+  georeferencing: RoomGeoreference | null;
   coordinateInfo?: CoordinateInfo;
   lengthUnitScale: number;
 }
@@ -123,7 +126,7 @@ function parseProjectedCrs(value: unknown): ProjectedCRS | null {
     ...(wellKnownText.value !== undefined ? { wellKnownText: wellKnownText.value } : {}),
   };
 }
-function parseGeoreference(value: unknown): { ok: true; value: GeoreferenceInfo | null } | { ok: false } {
+function parseGeoreference(value: unknown): { ok: true; value: RoomGeoreference | null } | { ok: false } {
   if (value === null) return { ok: true, value: null };
   if (!record(value) || typeof value.hasGeoreference !== 'boolean') return { ok: false };
   let source: SupportedGeorefSource | undefined;
@@ -137,6 +140,8 @@ function parseGeoreference(value: unknown): { ok: true; value: GeoreferenceInfo 
     if (!parsed) return { ok: false };
     mapConversion = parsed;
   }
+  if (value.implicitScale !== undefined && typeof value.implicitScale !== 'boolean') return { ok: false };
+  if (value.implicitScale && mapConversion?.scale === undefined) return { ok: false };
   let projectedCRS: ProjectedCRS | undefined;
   if (value.projectedCRS !== undefined) {
     const parsed = parseProjectedCrs(value.projectedCRS);
@@ -154,6 +159,7 @@ function parseGeoreference(value: unknown): { ok: true; value: GeoreferenceInfo 
     ok: true,
     value: {
       hasGeoreference: value.hasGeoreference,
+      ...(value.implicitScale ? { implicitScale: true } : {}),
       ...(source !== undefined ? { source } : {}),
       ...(mapConversion !== undefined ? { mapConversion } : {}),
       ...(projectedCRS !== undefined ? { projectedCRS } : {}),
@@ -233,8 +239,12 @@ export function createRoomSpatialContext(
   mutations?: GeorefMutationDataLike,
 ): Record<string, unknown> {
   const effective = getEffectiveGeoreference(store, frame, mutations);
-  const original = extractGeoreferencingOnDemand(store);
+  const original: RoomGeoreference | null = extractGeoreferencingOnDemand(store);
+  const implicitScale = mutations?.mapConversion?.scale === undefined
+    ? original?.implicitScale
+    : mutations.implicitMapConversion?.includes('scale') && !mutations.explicitMapConversion?.includes('scale');
   const georeferencing = effective ? {
+    ...(implicitScale ? { implicitScale: true } : {}),
     hasGeoreference: effective.hasGeoreference,
     mapConversion: effective.mapConversion,
     projectedCRS: effective.projectedCRS,
@@ -252,7 +262,7 @@ export function createRoomSpatialContext(
  * inventing a conversion; a recipient with no such source record needs an explicit complete position for export.
  */
 export function receivedGeorefMutations(
-  georeferencing: Pick<GeoreferenceInfo, 'mapConversion' | 'projectedCRS'>,
+  georeferencing: Pick<RoomGeoreference, 'mapConversion' | 'projectedCRS' | 'implicitScale'>,
   store?: IfcDataStore | null,
   view?: { isDeleted(id: number): boolean },
 ): GeorefMutationDataLike {
@@ -266,6 +276,18 @@ export function receivedGeorefMutations(
   const sourceGeo = store?.sourceGeoreferencing !== undefined
     ? store.sourceGeoreferencing
     : (store ? extractGeoreferencingOnDemand(store) : null);
+  // The restored store already carries the unreadable unit. Replaying its display label as an edit
+  // would turn a peer's datum change into a choice of METRE and replace the native STEP reference.
+  const sourceCrs = sourceGeo?.projectedCRS;
+  const roomCrs = pending.projectedCRS;
+  // A guest can join during a pick and remember that pick as the source. A readable label marked
+  // unresolved is still a fallback after undo; an actual edit to a readable unit clears that marker.
+  if (roomCrs?.mapUnitResolved === false && (inferMapUnitScale(roomCrs.mapUnit) !== undefined
+    || (sourceCrs?.mapUnitResolved === false && roomCrs.mapUnit === sourceCrs.mapUnit))) {
+    pending.projectedCRS = { ...roomCrs };
+    delete pending.projectedCRS.mapUnit;
+    delete pending.projectedCRS.mapUnitResolved;
+  }
   const sourceMap = sourceGeo?.mapConversion;
   const sourceUnstated = sourceMap?.unstated ?? [];
   const foreign = foreignPositionFields(sourceGeo, georeferencing.projectedCRS);
@@ -276,7 +298,8 @@ export function receivedGeorefMutations(
       && !roomUnstated.includes(field)
       && (sourceUnstated.includes(field) || foreign.includes(field) || roomMap[field] !== sourceMap?.[field]))
     : [];
-  const implicit = [...new Set([...roomUnstated, ...completion.map(({ field }) => field)])];
+  const implicit: (keyof MapConversion)[] = [...new Set([...roomUnstated, ...completion.map(({ field }) => field)])];
+  if (georeferencing.implicitScale && roomMap?.scale !== undefined) implicit.push('scale');
   return {
     ...pending,
     mapConversion,

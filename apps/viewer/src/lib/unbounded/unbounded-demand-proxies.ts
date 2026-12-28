@@ -66,12 +66,17 @@ export class DemandProxies {
   private readonly samples = new Map<number, Box[]>();
   private readonly refusedIds = new Set<number>();
   private readonly extra: Box[] = [];
+  private readonly empty = new Set<number>();
+  private readonly retired = new Set<number>();
+  private changed = false;
 
   constructor(private readonly tiles: readonly UnboundedTileMeta[], private readonly options: DemandLayer) {
     options.signal.addEventListener('abort', () => {
       this.samples.clear();
       this.refusedIds.clear();
       this.extra.length = 0;
+      this.empty.clear();
+      this.retired.clear();
     }, { once: true });
   }
 
@@ -90,6 +95,20 @@ export class DemandProxies {
     this.samples.set(tile.tileId, boxes);
   }
 
+  /** A base box represents every split sibling. Incomplete and failed reads
+   * cannot prove it empty. Rebuild both draw and pick lists once at idle. */
+  completeEmpty(tile: UnboundedTileMeta, parts?: readonly UnboundedTileMeta[]): void {
+    const root = parts?.[0] ?? tile;
+    if (root.suppressHlod || !this.options.layer.setHlodBoxes) return;
+    if (parts) {
+      this.empty.add(tile.tileId);
+      if (!parts.every(part => this.empty.has(part.tileId))) return;
+      for (const part of parts) this.empty.delete(part.tileId);
+    }
+    this.retired.add(root.tileId);
+    this.changed = true;
+  }
+
   refused(id: number): void {
     if (this.samples.has(id)) this.refusedIds.add(id);
   }
@@ -99,7 +118,7 @@ export class DemandProxies {
    * Attempted tiles require an explicit full-pool refusal. */
   settle(targets: readonly UnboundedTileMeta[], attempted: ReadonlySet<number>, unread: ReadonlySet<number>, failed: ReadonlySet<number>): void {
     const { layer, hlod } = this.options;
-    if (!this.samples.size) return;
+    if (!this.samples.size && !this.changed) return;
     const before = this.extra.length;
     for (const { tileId: id } of targets) {
       const boxes = this.samples.get(id);
@@ -110,10 +129,11 @@ export class DemandProxies {
       this.samples.delete(id);
     }
     this.refusedIds.clear();
-    if (this.extra.length === before) return;
+    if (this.extra.length === before && !this.changed) return;
+    this.changed = false;
     const base = hlod?.boxes ?? this.tiles.filter(t => !t.suppressHlod);
     try {
-      layer.setHlodBoxes?.([...base, ...this.extra], hlod?.origin ?? [0, 0, 0]);
+      layer.setHlodBoxes?.([...base.filter(box => !this.retired.has(box.tileId)), ...this.extra], hlod?.origin ?? [0, 0, 0]);
     } catch (error) {
       // A rejected proxy list must not interrupt demand or retry on every pump.
       this.extra.length = before;

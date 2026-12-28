@@ -30,7 +30,7 @@ import type { ViewerState } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { collectIfcBuildingStoreyElementsWithIfcSpace } from '@/store/basketVisibleSet';
 import { effectiveScheduleGroups } from '@/lib/effective-spatial-groups';
-import { modelStoreys } from '@/lib/commands/modeling/workspace-storeys';
+import { modelStoreys, storeyRise } from '@/lib/commands/modeling/workspace-storeys';
 import type { AggregationRelationships } from '@/utils/aggregation';
 import type { StoreyContextMode } from '@/store/slices/storeyContextSlice';
 
@@ -63,7 +63,7 @@ export function liveStoreyMembers(
 
 /**
  * Global ids of every element on a storey of the session model whose live
- * elevation is above the session storey's, or `null` when the context is off
+ * height is above the session storey's, or `null` when the context is off
  * (outside the workspace, "Show all", Solo active, no storey).
  */
 export function storeyContextAboveIds(s: StoreyContextState): Set<number> | null {
@@ -75,7 +75,7 @@ export function storeyContextAboveIds(s: StoreyContextState): Set<number> | null
   const storeys = modelStoreys(s, session.modelId);
   const active = storeys.find((storey) => storey.expressId === session.storeyId);
   if (!active) return null;
-  const above = storeys.filter((storey) => storey.elevation > active.elevation).map((storey) => storey.expressId);
+  const above = storeys.filter((storey) => storeyRise(active, storey) > 1e-6).map((storey) => storey.expressId);
   const ids = new Set<number>();
   for (const members of liveStoreyMembers(store, s.mutationViews.get(session.modelId), above).values()) {
     for (const id of members) ids.add(toGlobalIdFromModels(s.models, session.modelId, id));

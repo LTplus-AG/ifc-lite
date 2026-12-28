@@ -10,8 +10,9 @@
 
 import { leftOutDetail, type ExportWarningDetail } from '@ifc-lite/export';
 import { exportWarningsEn } from '@/i18n/catalogues/export-warnings.en';
+import type { TranslationKey } from '@/i18n';
 import { registerEnglish } from '@/i18n/registry';
-import { refusal, RefusalError, type Refusal } from '../refusal';
+import { refusal, RefusalError, type Refusal, type RefusalMessage } from '../refusal';
 import type { ExportWarning } from './shown-warning';
 
 registerEnglish(exportWarningsEn);
@@ -22,9 +23,30 @@ export function warningOfModel(model: string, warning: ExportWarning): ExportWar
   return { reason: `${model}: ${warning.reason}`, message: { labelKey: 'exportWarning.ofModel', params: { model, warning } } };
 }
 
-function fromDetail({ message, code, params, editsLeftOut, model, also = [] }: ExportWarningDetail): ExportWarning {
+/** The units in which the exporter compares the models of a merge, by its names for them. */
+const UNIT_NAMES = new Map<string, TranslationKey>([
+  ['length', 'exportWarning.unit.length'],
+  ['plane angle', 'exportWarning.unit.planeAngle'],
+  ['area', 'exportWarning.unit.area'],
+  ['volume', 'exportWarning.unit.volume'],
+]);
+
+/** A list of the exporter such as `length, plane angle`, with each unit in the language of the viewer. */
+function unitList(units: string): Refusal {
+  return units.split(', ').map((name): Refusal => {
+    const labelKey = UNIT_NAMES.get(name);
+    return { reason: name, ...(labelKey && { message: { labelKey } }) };
+  }).reduce((units, next) => ({ reason: `${units.reason}, ${next.reason}`, message: { labelKey: 'exportWarning.unit.list', params: { units, next } } }));
+}
+
+/** The values of a warning. Only `mergeFederated` has words of the exporter among them; other unit types are IFC names. */
+const shownParams = ({ code, params }: ExportWarningDetail): RefusalMessage['params'] =>
+  code === 'mergeFederated' && params ? { ...params, units: unitList(String(params.units)) } : params;
+
+function fromDetail(detail: ExportWarningDetail): ExportWarning {
+  const { message, code, editsLeftOut, model, also = [] } = detail;
   const reason = model === undefined ? message : message.slice(model.length + 2);
-  const first: Refusal = { reason, message: { labelKey: `exportWarning.${code}`, params } };
+  const first: Refusal = { reason, message: { labelKey: `exportWarning.${code}`, params: shownParams(detail) } };
   const line = also.reduce<Refusal>((before, next) => ({ reason, message: { labelKey: 'exportWarning.andAlso', params: {
     line: before, next: { reason: next.message, message: { labelKey: `exportWarning.${next.code}`, params: next.params } },
   } } }), first);

@@ -227,6 +227,7 @@ const shape = {
   'bcf.actionDenied': ['action'],
   'bcf.confirmedAbsent': [],
   'bcf.discarded': [],
+  'bcf.matchesRejected': [],
   'bcf.interrupted': [],
   'bcf.receiptId': [],
   'bcf.receiptCredential': [],

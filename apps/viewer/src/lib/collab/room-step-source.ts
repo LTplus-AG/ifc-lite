@@ -117,6 +117,8 @@ export interface RoomEntityReads {
   declaredQuantities?: () => readonly DeclaredQuantity[];
   /** False once the room has an entity the reconstruction lacks, or the other way round. */
   sameEntities?: () => boolean;
+  /** True when the room slot was seeded with `IfcTypeObject.HasPropertySets` (#15360). */
+  typeOwnPsetsSeeded?: () => boolean;
 }
 
 /** Bind cached portable rows to one current reconstruction's synthetic ids. */
@@ -124,7 +126,10 @@ export function bindRoomStepSource(
   parsed: ParsedRoomStepSource,
   slot: ModelSlotRef & { movesAlong?: 'model' },
   roomPathToId: ReadonlyMap<string, number>,
-  { placementForPath, baselineForPath, pointForPath, pointProvenanceForPath, structuredForPath, declaredQuantities, sameEntities }: RoomEntityReads = {},
+  {
+    placementForPath, baselineForPath, pointForPath, pointProvenanceForPath,
+    structuredForPath, declaredQuantities, sameEntities, typeOwnPsetsSeeded,
+  }: RoomEntityReads = {},
 ): RoomSymbolicSource {
   const ownerIds = new Map<number, number>(), paths = new Map<number, string>();
   for (const expressId of parsed.seededIds) {
@@ -158,9 +163,15 @@ export function bindRoomStepSource(
     }
     return { placements, baselines, points, pointCarrierYaws, nativePoints, structuredPsets, structuredQuantities, structuredAttributes };
   };
-  const source: RoomSymbolicSource = { ...parsed, ownerIds, movesAlongModel: slot.movesAlong === 'model', ...readRoom() };
+  const source: RoomSymbolicSource = {
+    ...parsed,
+    ownerIds,
+    movesAlongModel: slot.movesAlong === 'model',
+    typeOwnPsetsSeeded: typeOwnPsetsSeeded?.() === true,
+    ...readRoom(),
+  };
   source.current = () => sameEntities?.() === false ? null
-    : { ...source, ...readRoom(), quantityNotes: declaredQuantities && notesByEntity(declaredQuantities(), paths) };
+    : { ...source, ...readRoom(), typeOwnPsetsSeeded: typeOwnPsetsSeeded?.() === true, quantityNotes: declaredQuantities && notesByEntity(declaredQuantities(), paths) };
   return source;
 }
 

@@ -42,6 +42,8 @@ export interface RoomSymbolicSource {
   originShift?: { readonly x: number; readonly y: number; readonly z: number };
   /** Legacy IFC Z-up `wasmRtcOffset` preserved only when `wasmRtcFrame` is absent (#14913). */
   legacyRtcOffset?: { readonly x: number; readonly y: number; readonly z: number };
+  /** True when the room slot was seeded by a version that populated `IfcTypeObject.HasPropertySets` (#15360). */
+  typeOwnPsetsSeeded?: boolean;
   /** Original IFCZIP resources needed by relative IfcImageTexture URLs. */
   resources?: { modelPath?: string; resources: ReadonlyMap<string, Uint8Array> };
   /**

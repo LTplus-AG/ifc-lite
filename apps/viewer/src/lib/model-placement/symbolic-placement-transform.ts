@@ -187,6 +187,7 @@ function buildRoomChainContext(source: RoomSymbolicSource, explicitFrame?: RtcFr
   for (const [owner, current] of source.placements) {
     const baseline = source.baselines.get(owner);
     if (!baseline || !source.ownerIds.has(owner)) continue;
+    // Match rendererDeltaForPlacement even in legacy rooms. Rotating only the 2D move would detach symbols from meshes.
     const x = current.location[0] - baseline.location[0];
     const y = -(current.location[1] - baseline.location[1]);
     const worldY = current.location[2] - baseline.location[2];
@@ -197,6 +198,7 @@ function buildRoomChainContext(source: RoomSymbolicSource, explicitFrame?: RtcFr
   if (activeByOwner.size === 0 && !(source.pointCarrierYaws?.size && (source.nativePoints?.size || source.points?.size))) return null;
 
   const store = source.dataStore;
+  // @raw-entity-enumeration-ok Check only whether the immutable portable STEP source has an index for baseline placements.
   const hasStep = Boolean(store?.entityIndex?.byId);
   const unitScale = store?.lengthUnitScale ?? 1;
   const baseCache: WorldPlacementCache = new Map();

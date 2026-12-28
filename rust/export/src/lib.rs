@@ -66,6 +66,7 @@ mod openings;
 #[cfg(feature = "parquet-bos")]
 mod parquet_bos;
 mod rooms;
+mod relation_set_split;
 mod relation_settlement;
 pub mod rooted_type;
 mod scene_input;

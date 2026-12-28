@@ -60,6 +60,7 @@ mod record;
 mod ref_lists;
 mod refilter;
 mod relation_split_ids;
+pub(crate) use relation_split_ids::split_global_id;
 mod relation_splits;
 mod refs;
 mod live_members;

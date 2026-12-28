@@ -94,16 +94,25 @@ describe('stats.warningDetails of edits and of an anonymized export (#14777)', (
 
   it('exports more changed values than a call takes arguments, in one model and in a merge', async () => {
     const count = 150_000;
-    const { store, view } = await model(["#22=IFCPROPERTYLISTVALUE('Steps',$,(IFCINTEGER(1)),$);"]);
-    view.setPositionalAttribute(22, 2, Array.from({ length: count }, (_, i) => ({ typed: { type: 'IfcInteger', value: i + 0.5 } })));
+    // ListPositions is a LIST OF IfcInteger. One declaration covers every
+    // member, so this needs no per-value typed wrappers in memory or in STEP.
+    const { store, view } = await model(['#22=IFCREFERENCE($,$,$,(1),$);']);
+    view.setPositionalAttribute(22, 3, Array.from({ length: count }, (_, i) => i + 0.5));
     const merged = new MergedExporter([{ id: 'a', name: 'First', dataStore: store, mutationView: view }, { id: 'b', name: 'Second', dataStore: (await model([])).store }]);
-    for (const { stats } of [new StepExporter(store, view).export({ schema: 'IFC4' }), await merged.exportAsync({ schema: 'IFC4' })]) {
+    // The merge exports the edited model before reparsing it. Observe that
+    // real single-model result instead of exporting all 150,000 edits twice.
+    const bake = vi.spyOn(StepExporter.prototype, 'export');
+    const together = await merged.exportAsync({ schema: 'IFC4' });
+    const single = bake.mock.results[0];
+    if (single?.type !== 'return') throw new Error('Expected the edited model to be exported before merging');
+    for (const [stats, modelName] of [[single.value.stats, undefined], [together.stats, 'First']] as const) {
       const details = stats.warningDetails ?? [];
       expect(stats.warnings).toHaveLength(count);
       expect(details).toHaveLength(count);
-      for (const index of [0, count - 1]) {
+      for (const index of [0, count / 2, count - 1]) {
         expect(details[index].message).toBe(stats.warnings[index]);
-        expect(details[index].params).toMatchObject({ value: `${index}.5` });
+        expect(details[index].model).toBe(modelName);
+        expect(details[index].params).toMatchObject({ attribute: 'ListPositions', value: `${index}.5`, written: String(index + 1) });
       }
     }
   });

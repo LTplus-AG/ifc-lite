@@ -22,6 +22,8 @@
 //! - `overlay`: the replay (`applyMutationsBatch` + the view's setters);
 //! - `effective`: the merged sets (`getForEntity` / `getQuantitiesForEntity`);
 //! - `collect` / `generate`: the property-set phases of `StepExporter.export`;
+//! - `unit_kind`: the measure type and unit an edited property keeps;
+//! - `select_named` / `select_authored`: named and authored values in SELECT slots;
 //! - `relation_splits`: the property relations an edit takes elements off;
 //! - `attrs` / `nominal` / `lines` / `readers` / `units`: the serializers and
 //!   text readers those phases call;
@@ -66,9 +68,11 @@ pub(crate) use relation_split_ids::split_global_id;
 mod relation_splits;
 mod refs;
 mod live_members;
+mod unit_kind;
 mod retype;
 mod replay;
 mod rounded;
+mod select_authored;
 mod select_named;
 mod source;
 mod unit_resolve;

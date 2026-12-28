@@ -22,11 +22,11 @@ fn needs_member_type(value: &str, select: &str) -> String {
     format!("{} needs a member type for {select}", Value::from(value))
 }
 
-fn invalid_member(value: &str, select: &str) -> String {
+pub(super) fn invalid_member(value: &str, select: &str) -> String {
     format!("{} is not a valid member of {select}", Value::from(value))
 }
 
-fn schema_bit(schema: &str) -> u8 {
+pub(super) fn schema_bit(schema: &str) -> u8 {
     match schema {
         "IFC2X3" => 1,
         "IFC4X3" => 4,
@@ -34,14 +34,14 @@ fn schema_bit(schema: &str) -> u8 {
     }
 }
 
-fn has_entity_member(select: &str, bit: u8) -> bool {
+pub(super) fn has_entity_member(select: &str, bit: u8) -> bool {
     SELECT_ENTITY_BEARING
         .binary_search_by(|r| r.0.cmp(select))
         .ok()
         .is_some_and(|i| (SELECT_ENTITY_BEARING[i].1 & bit) != 0)
 }
 
-fn normalize_ref(trimmed: &str) -> String {
+pub(super) fn normalize_ref(trimmed: &str) -> String {
     let digits = trimmed[1..].trim_start_matches('0');
     if digits.is_empty() {
         "#0".to_string()
@@ -137,7 +137,7 @@ fn parse_explicit(
     }
 }
 
-fn qualifying_member<'a>(leaves: &[(&'a str, &str)], families: &[&str]) -> Option<&'a str> {
+pub(super) fn qualifying_member<'a>(leaves: &[(&'a str, &str)], families: &[&str]) -> Option<&'a str> {
     for family in families {
         let mut found = None;
         let mut count = 0usize;
@@ -157,17 +157,46 @@ fn qualifying_member<'a>(leaves: &[(&'a str, &str)], families: &[&str]) -> Optio
     None
 }
 
-fn is_ref(trimmed: &str) -> bool {
+pub(super) fn is_ref(trimmed: &str) -> bool {
     trimmed.len() >= 2 && trimmed.starts_with('#') && trimmed[1..].bytes().all(|b| b.is_ascii_digit())
 }
 
-fn is_enum_token(trimmed: &str) -> bool {
+pub(super) fn is_enum_token(trimmed: &str) -> bool {
     trimmed.len() >= 3
         && trimmed.starts_with('.')
         && trimmed.ends_with('.')
         && trimmed[1..trimmed.len() - 1]
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+pub(super) fn select_name(upper: &str, index: usize, bit: u8) -> Option<&'static str> {
+    SELECT_SLOTS
+        .iter()
+        .find(|r| r.0 == upper && usize::from(r.1) == index && (r.3 & bit) != 0)
+        .map(|r| r.2)
+}
+
+pub(super) fn select_leaves(select: &str, bit: u8) -> Vec<(&'static str, &'static str)> {
+    SELECT_LEAVES
+        .iter()
+        .filter(|r| r.0 == select && (r.3 & bit) != 0)
+        .map(|r| (r.1, r.2))
+        .collect()
+}
+
+pub(super) fn is_qualifiable_string(s: &str) -> bool {
+    let t = s.trim();
+    t != "$" && t != "*" && !is_ref(t) && !is_enum_token(t)
+}
+
+/// Whether slot `index` of class `upper` holds a SELECT in `schema`.
+pub(super) fn is_select_slot(upper: &str, index: usize, schema: &str) -> bool {
+    select_name(upper, index, schema_bit(schema)).is_some()
+}
+
+pub(super) fn is_numeric_base(base: &str) -> bool {
+    matches!(base, "REAL" | "NUMBER" | "INTEGER")
 }
 
 /// `serializeNamedSelectSlot`.
@@ -179,19 +208,11 @@ pub(super) fn named_select(
     notes: &mut Notes,
 ) -> Result<NamedSelect, Unwritable> {
     let bit = schema_bit(to.schema);
-    let Some(select) = SELECT_SLOTS
-        .iter()
-        .find(|r| r.0 == upper && usize::from(r.1) == index && (r.3 & bit) != 0)
-        .map(|r| r.2)
-    else {
+    let Some(select) = select_name(upper, index, bit) else {
         return Ok(NamedSelect::NotNumericSelect);
     };
-    let leaves: Vec<(&str, &str)> = SELECT_LEAVES
-        .iter()
-        .filter(|r| r.0 == select && (r.3 & bit) != 0)
-        .map(|r| (r.1, r.2))
-        .collect();
-    let has_numeric = leaves.iter().any(|(_, b)| matches!(*b, "REAL" | "NUMBER" | "INTEGER"));
+    let leaves = select_leaves(select, bit);
+    let has_numeric = leaves.iter().any(|(_, b)| is_numeric_base(b));
     if !has_numeric {
         return Ok(NamedSelect::NotNumericSelect);
     }

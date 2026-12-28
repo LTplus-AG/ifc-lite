@@ -13,7 +13,7 @@ use crate::generated::step_log_tables::TYPE_OBJECT_CLASSES;
 
 use super::base::{BaseSets, PSet};
 use super::cow::{attribute_edit, retain_reused_source_members, ReuseByName, SharedSetDetachments};
-use super::effective::psets_for;
+use super::unit_kind::edited_psets;
 use super::extract::extract_entity;
 use super::jsval::JsVal;
 use super::ledger::Kind;
@@ -130,7 +130,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         let sets = base.psets(&pass.overlay, entity);
         let (base_sets, live, unwritable) = live_set_members(pass, base, entity, sets, &offers);
         let relevant: Vec<PSet> =
-            psets_for(&pass.overlay, base_sets, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
+            edited_psets(&pass.overlay, base_sets, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
         let regenerated: HashSet<String> = relevant.iter().map(|s| s.name.clone()).collect();
         let populated: HashSet<String> = offers.iter().map(|(name, ..)| name.clone()).collect();
         let filled: HashSet<&str> = relevant.iter().filter(|s| !s.properties.is_empty()).map(|s| s.name.as_str()).collect();

@@ -17,6 +17,7 @@ import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
 import { drawnMeshPointToWorkspacePoint } from '@/lib/model-placement/rotation';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
+import { storedFlatRenderBox } from '@/lib/geometry-backing/stored-flat-evidence';
 import { fromRenderTranslation, toRenderTranslation } from '@/lib/model-placement/translation';
 import { planSelectionTransform, type ElementTransformOp } from '@/lib/element-transform/commit';
 import type { Vec2 } from '@/lib/snap/types';
@@ -75,11 +76,20 @@ function meshesOf(s: ViewerState, selection: TransformSelection): MeshData[] {
   return meshes.filter((m) => ids.has(m.expressId));
 }
 
-/** The render-space centre of the selection's bounding box (null without meshes). */
+/**
+ * The render-space centre of the selection's bounding box (null without geometry). The handles beside it start the
+ * command that reads the shapes of a reopened model, so here the boxes of its stored copy count too (#14770).
+ */
 export function selectionRenderCentre(s: ViewerState, selection: TransformSelection): Vec3 | null {
   const toRender = toRenderFor(s, selection.modelId);
   const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
-  for (const mesh of meshesOf(s, selection)) {
+  const meshes = meshesOf(s, selection), meshed = new Set(meshes.map((mesh) => mesh.expressId));
+  const placed = toRenderTranslation(displayedTranslation(s.modelPlacement, selection.modelId));
+  for (const id of selection.movedGlobalIds) {
+    const box = meshed.has(id) ? undefined : storedFlatRenderBox(s, selection.modelId, id);
+    for (let k = 0; box && k < 3; k++) { min[k] = Math.min(min[k], box.min[k] + placed[k]); max[k] = Math.max(max[k], box.max[k] + placed[k]); }
+  }
+  for (const mesh of meshes) {
     const p = mesh.positions;
     for (let i = 0; i + 2 < p.length; i += 3) {
       const r = toRender(mesh, p[i], p[i + 1], p[i + 2]);

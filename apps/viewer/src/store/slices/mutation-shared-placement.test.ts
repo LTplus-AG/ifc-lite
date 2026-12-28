@@ -64,6 +64,12 @@ import { newStorey } from '../../../../../packages/create/src/in-store/wall-join
 import { duplicateInStore } from '../../../../../packages/create/src/in-store/duplicate.js';
 
 const state = () => useViewerStore.getState();
+/** Undo the newest step there is. The first press only says so when a peer ended a newer one (#14874). */
+const undoOlderStep = () => {
+  const depth = () => state().undoStacks.get(WALL_MODEL)?.length, before = depth();
+  state().undo(WALL_MODEL);
+  if (depth() === before) state().undo(WALL_MODEL);
+};
 
 function close(actual: readonly number[] | null | undefined, expected: readonly number[], tol = 1e-5, label = ''): void {
   assert.ok(actual && actual.length === expected.length, `${label}: expected [${expected}], got ${JSON.stringify(actual)}`);
@@ -357,7 +363,7 @@ END-ISO`);
         // 2. Colleague edits B -> drops B's local move from undo stack.
         state().invalidateHistoryForEntity(WALL_MODEL, 90);
         // 3. Undo pops A's move: A MUST return to its original position, NOT B's +5m position!
-        state().undo(WALL_MODEL);
+        undoOlderStep();
         const after = movedProducts(before, worldOrigins(await parseStep(exportLiveStep(WALL_MODEL))));
         assert.deepEqual([...after.keys()], [90], `${label}: only B (#90) stays moved after undoing A`);
         close(after.get(90), [5, 0, 0], 1e-5, label);
@@ -366,7 +372,7 @@ END-ISO`);
         assert.equal(state().rotateEntity(WALL_MODEL, WALL, Math.PI / 2).ok, true, label);
         assert.equal(state().rotateEntity(WALL_MODEL, 90, -Math.PI / 2).ok, true, label);
         state().invalidateHistoryForEntity(WALL_MODEL, 90);
-        state().undo(WALL_MODEL);
+        undoOlderStep();
         close(state().readEntityRotation(WALL_MODEL, WALL)?.refDirection, [1, 0, 0], 1e-5, `${label} rotate A restored`);
         close(state().readEntityRotation(WALL_MODEL, 90)?.refDirection, [0, -1, 0], 1e-5, `${label} rotate B kept`);
       } finally {
@@ -731,12 +737,12 @@ END-ISO`);
           }
           if (history.length > 0) {
             const popped = history.pop()!;
-            state().undo(WALL_MODEL);
+            undoOlderStep();
             expectedPos.set(popped.id, popped.prev);
           }
         } else if (history.length > 0) {
           const popped = history.pop()!;
-          state().undo(WALL_MODEL);
+          undoOlderStep();
           expectedPos.set(popped.id, popped.prev);
         }
         const origins = worldOrigins(await parseStep(exportLiveStep(WALL_MODEL)));
@@ -898,7 +904,7 @@ END-ISO`);
       assert.equal(state().rotateEntity(WALL_MODEL, copyId, Math.PI / 2).ok, true);
       assert.equal(state().rotateEntity(WALL_MODEL, WALL, -Math.PI / 2).ok, true);
       state().invalidateHistoryForEntity(WALL_MODEL, WALL);
-      state().undo(WALL_MODEL);
+      undoOlderStep();
 
       const reparsed = await parseStep(exportLiveStep(WALL_MODEL));
       const reader = new AnchorEntityReader(reparsed, null);
@@ -1327,7 +1333,7 @@ END-ISO`);
       // Peer renames #50 -> clears #50's move/rotate from owner's undo stack.
       state().invalidateHistoryForEntity(WALL_MODEL, WALL);
       // Owner presses Undo -> restores deleted #95.
-      state().undo(WALL_MODEL);
+      undoOlderStep();
       const reopened = await parseStep(exportLiveStep(WALL_MODEL));
       const reader = new AnchorEntityReader(reopened, null);
       const lp95 = refId(reader.entity(95)?.attributes[5])!;
@@ -1373,7 +1379,7 @@ END-ISO`);
         assert.equal(state().removeEntity(WALL_MODEL, 95), true);
         assert.equal(state().translateEntity(WALL_MODEL, WALL, [1, 0, 0]).ok, true);
         state().invalidateHistoryForEntity(WALL_MODEL, WALL);
-        state().undo(WALL_MODEL);
+        undoOlderStep();
         if (order === 'after-undo') assert.equal(state().translateEntity(WALL_MODEL, 96, [0, 1, 0]).ok, true);
         const guest = joiner(state().collabSession!.doc, await liveCollabAttempt()!.blobStore(), `bfol-guest-${order}`);
         try {
@@ -1436,7 +1442,7 @@ END-ISO`);
     assert.equal(state().removeEntity(WALL_MODEL, 95), true);
     assert.equal(state().translateEntity(WALL_MODEL, WALL, [2, 0, 0]).ok, true);
     state().invalidateHistoryForEntity(WALL_MODEL, WALL);
-    state().undo(WALL_MODEL);
+    undoOlderStep();
     const afterUndoOwnedDel = worldOrigins(await parseStep(exportLiveStep(WALL_MODEL)));
     close(afterUndoOwnedDel.get(WALL), [4, 1, 0]);
     close(afterUndoOwnedDel.get(96), [4, 1, 0]);

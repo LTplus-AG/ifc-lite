@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Mutation } from '@ifc-lite/mutations';
+import { overlap, plainName, type EditPlace } from '@/lib/collab/sent-edits.js';
 import { movedEntityOf } from './mutation-room-history.js';
 
 /** The slot in which a relationship lists its children. An element has one place in the tree, so it is in one list. */
@@ -11,6 +12,22 @@ const CHILD_LISTS: ReadonlyMap<string, string> = new Map([
   ['IFCRELAGGREGATES', '@5'],
   ['IFCRELNESTS', '@5'],
 ]);
+
+const VALUE_EDITS: ReadonlySet<Mutation['type']> = new Set([
+  'CREATE_PROPERTY', 'UPDATE_PROPERTY', 'DELETE_PROPERTY', 'CREATE_PROPERTY_SET', 'DELETE_PROPERTY_SET',
+  'CREATE_QUANTITY', 'UPDATE_QUANTITY', 'DELETE_QUANTITY', 'DELETE_QUANTITY_SET', 'UPDATE_ATTRIBUTE',
+]);
+
+/**
+ * The named value or set an edit writes and replays on its own; null for one that reaches further, as a rename does.
+ * One with a `setOverlay` replays every value of its set, also when it deleted a single quantity.
+ */
+function ownPlace(mutation: Mutation): EditPlace | null {
+  const { type, psetName: set, propName: name, attributeName } = mutation;
+  if (!VALUE_EDITS.has(type) || mutation.renamedPath || mutation.propertyRename || mutation.renameRemoval || mutation.rows) return null;
+  if (type !== 'UPDATE_ATTRIBUTE') return { group: type.includes('QUANTITY') ? 'quantity' : 'property', set, name: mutation.setOverlay ? undefined : name };
+  return attributeName && attributeName[0] !== '@' ? { group: 'attribute', name: plainName(attributeName) } : null;
+}
 
 /**
  * The history a peer's edit of `entityId` ends. Stacks replay from their end.
@@ -27,14 +44,17 @@ const CHILD_LISTS: ReadonlyMap<string, string> = new Map([
  * steps beneath it that write the same list go too: they would bring back an element that has moved on since.
  * When the step that adds or deletes the relationship goes, so does everything beneath it on that relationship: it
  * would run on a record that is not there, and only the other half of the move would take effect.
+ *
+ * With `place`, the peer changed that one value only. A step that writes another value of the element stays (#14874),
+ * unless its other records on the element clash: half an action on one element is not taken back.
  */
 export function historyEndedByPeer(
   stacks: ReadonlyArray<readonly Mutation[]>, tags: ReadonlyMap<string, string>, entityId: number,
-  typeOf: (entityId: number) => string | undefined,
+  typeOf: (entityId: number) => string | undefined, place?: EditPlace,
 ): ReadonlySet<Mutation> {
   const ended = new Set<Mutation>();
-  const hit = (m: Mutation) => m.entityId === entityId || movedEntityOf(m) === entityId;
-  if (!stacks.some((stack) => stack.some(hit))) return ended;
+  const onElement = (m: Mutation) => m.entityId === entityId || movedEntityOf(m) === entityId;
+  if (!stacks.some((stack) => stack.some(onElement))) return ended;
 
   const listSlots = new Map<number, string | undefined>();
   const listSlotOf = (id: number) => {
@@ -56,6 +76,14 @@ export function historyEndedByPeer(
     const tag = tags.get(m.id);
     if (tag !== undefined && (addsOrDeletes(m) || movedEntityOf(m) !== undefined || writesList(m))) whole.add(tag);
   }
+
+  const clashes = (m: Mutation) => {
+    if (!onElement(m)) return false;
+    const own = place && movedEntityOf(m) === undefined && !writesList(m) ? ownPlace(m) : null;
+    return !own || !place || overlap(own, place);
+  };
+  const clashing = new Set(stacks.flat().filter(clashes).map((m) => tags.get(m.id) ?? m.id));
+  const hit = (m: Mutation) => onElement(m) && clashing.has(tags.get(m.id) ?? m.id);
 
   const endedBatches = new Set<string>();
   // Ending a batch can end members above the one that caused it, whose lists reach further steps: repeat until settled.

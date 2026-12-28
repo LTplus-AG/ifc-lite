@@ -50,6 +50,8 @@ export const noticesEn = {
   'notices.collab.elementHistoryCleared': 'A collaborator changed an element. Its local undo and redo history was cleared.',
   'notices.collab.undoNotShared': 'Your undo was applied locally, but could not be shared with the room.',
   'notices.collab.redoNotShared': 'Your redo was applied locally, but could not be shared with the room.',
+  'notices.collab.undoStepGone': 'A collaborator changed what your last edit changed, so that edit can no longer be undone. Undo again to take back the edit before it.',
+  'notices.collab.redoStepGone': 'A collaborator changed what the next edit changes, so that edit can no longer be redone. Redo again to go on with the edit after it.',
   'notices.collab.editNotShared': 'An edit could not be shared with the room.',
   'notices.collab.newElementNotShared': 'The new element could not be shared with the room.',
   'notices.collab.updatedGeometryNotShared': 'The updated geometry could not be shared with the room.',

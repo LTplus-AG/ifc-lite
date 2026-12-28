@@ -51,6 +51,8 @@ export const noticesIt = {
   'notices.collab.elementHistoryCleared': 'Un collaboratore ha modificato un elemento. La cronologia locale di annullamento e ripristino è stata cancellata.',
   'notices.collab.undoNotShared': 'L’annullamento è stato applicato in locale, ma non è stato condiviso con la stanza.',
   'notices.collab.redoNotShared': 'Il ripristino è stato applicato in locale, ma non è stato condiviso con la stanza.',
+  'notices.collab.undoStepGone': 'Un collaboratore ha modificato ciò che riguardava la tua ultima modifica, che non può più essere annullata. Annulla di nuovo per tornare indietro sulla modifica precedente.',
+  'notices.collab.redoStepGone': 'Un collaboratore ha modificato ciò che riguarda la prossima modifica, che non può più essere ripristinata. Ripristina di nuovo per passare alla modifica successiva.',
   'notices.collab.editNotShared': 'Non è stato possibile condividere una modifica con la stanza.',
   'notices.collab.newElementNotShared': 'Non è stato possibile condividere il nuovo elemento con la stanza.',
   'notices.collab.updatedGeometryNotShared': 'Non è stato possibile condividere la geometria aggiornata con la stanza.',

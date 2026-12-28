@@ -18,6 +18,7 @@ import { StyleFlatten } from './schema-style-flatten.js';
 import { isStepValue, skipStepTrivia } from './step-slot-grammar.js';
 import { recordsNamedBy } from './record-warnings.js';
 import { isOmittedQuantityNumber, omittedQuantityWarnings, omitsQuantityNumber } from './quantity-number-omission.js';
+import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 
 type OutputRecord = { id: number; type: string; line: string; raw: string; frame: StepRecordFrame | null };
 type Attribute = { optional: boolean; isList: boolean; isSet: boolean; arrayBounds?: readonly [number, number] };
@@ -201,7 +202,7 @@ function rewrite(rec: OutputRecord, dropped: ReadonlySet<number>, to: RegistrySc
 }
 
 /** A line about an omitted record, and the kept records it matters to: the elements of its set or relation. */
-type PruneWarning = { message: string; recordIds: readonly number[]; quantityId?: number };
+type PruneWarning = { line: string | ExportWarningDetail; recordIds: readonly number[]; quantityId?: number };
 
 /** Quantity warnings need the model labels and the values before records are pruned. */
 interface PruneSeeds {
@@ -225,10 +226,9 @@ function pruneUpgrade(lines: string[], { ids: seeds, details, labels }: PruneSee
     if (rec && dropped.has(rec.id)) {
       onOmitted?.(rec.id);
       const quantityWarning = quantities.warnings.get(rec.id);
-      const reason = seeds.has(rec.id) ? `the ${to} schema does not declare its type` : `a required ${to} attribute lost a reference`;
-      const message = quantityWarning ?? `#${rec.id} (${rec.type}) was omitted because ${reason} (#${issue}).`;
+      const line = quantityWarning ?? warningDetail(seeds.has(rec.id) ? 'recordUndeclared' : 'recordLostReference', { id: rec.id, type: rec.type, schema: to, issue });
       const recordIds = quantities.owners.get(rec.id) ?? (rec.type.startsWith('IFCREL') ? recordsNamedBy(rec.line, (id) => dropped.has(id)) : []);
-      warnings.push({ message, recordIds, quantityId: quantityWarning === undefined ? undefined : rec.id });
+      warnings.push({ line, recordIds, quantityId: quantityWarning === undefined ? undefined : rec.id });
     } else {
       lines[next++] = rec ? rewrite(rec, dropped, layout) : lines[index];
     }
@@ -287,12 +287,15 @@ export class MergedUpgradePruning {
     lines: string[],
     claims?: InverseClaims,
     guids?: { releaseOmitted?(omitted: ReadonlySet<number>): void },
+    details: ExportWarningDetail[] = [],
   ): { warnings: string[]; quantityWarnings: string[] } {
     const pruned = new Set<number>();
     const warnings: string[] = [];
     const quantityWarnings: string[] = [];
     if (this.target !== 'IFC5') {
-      for (const { message, quantityId } of pruneUpgrade(lines, this.seeds, this.target, id => pruned.add(id))) {
+      for (const { line, quantityId } of pruneUpgrade(lines, this.seeds, this.target, id => pruned.add(id))) {
+        const message = typeof line === 'string' ? line : line.message;
+        if (typeof line !== 'string') details.push(line);
         if (quantityId === undefined) warnings.push(message);
         else {
           const label = this.seeds.labels.get(quantityId);

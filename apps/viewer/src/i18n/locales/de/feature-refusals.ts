@@ -228,6 +228,7 @@ export const featureRefusalsDe = {
   'featureRefusal.bcf.actionDenied': 'Der Server erlaubt die Aktion „{action}“ bei diesem Thema nicht.',
   'featureRefusal.bcf.confirmedAbsent': 'Auf dem Server gibt es keine Spur dieses Schreibvorgangs.',
   'featureRefusal.bcf.discarded': 'Die Aktualisierung wurde verworfen, weil das Thema auf dem Server geändert worden war.',
+  'featureRefusal.bcf.matchesRejected': 'Alle möglichen Treffer wurden ausgeschlossen, der Schreibvorgang ist geschlossen. Es wurde nichts erneut gesendet.',
   'featureRefusal.bcf.interrupted': 'Die Seite wurde während des Sendens geschlossen oder neu geladen.',
   'featureRefusal.bcf.receiptId': 'Die Antwort des BCF-Servers enthält keine gültige Kennung.',
   'featureRefusal.bcf.receiptCredential': 'Die Antwort des BCF-Servers enthält Zugangsdaten.',

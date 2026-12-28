@@ -48,7 +48,7 @@ for (const mode of ['positional', 'named', 'both'] as const) {
   }
 }
 
-it('#14804 keeps the entity count for a property edit alongside a raw override', async (t) => {
+it('#14804 omits the whole conversion even with a property beside its raw override', async (t) => {
   const initial = useViewerStore.getState();
   t.after(() => { useViewerStore.setState(initial); });
   const store = await parseStep(new TextEncoder().encode(source));
@@ -58,7 +58,10 @@ it('#14804 keeps the entity count for a property edit alongside a raw override',
   view.setPositionalAttribute(36, 2, 2600500);
   view.setProperty(36, 'Survey', 'Status', 'Checked');
   const { models } = withGeorefNotes(collectChangedModels(state), state);
-  assert.deepEqual(models.map(exportableChangeCount), [1]);
+  assert.deepEqual(models.map(exportableChangeCount), [0]);
+  const { files, skipped } = await buildChangedArtifacts(state, defaultBuildArtifactsDeps);
+  assert.equal(files.length, 0);
+  assert.deepEqual(skipped.map(item => item.deliberate), [true]);
   assert.equal(models[0].georefLeftOut, 'exportDialog.ifcxGeoref.recordEdits');
 });
 

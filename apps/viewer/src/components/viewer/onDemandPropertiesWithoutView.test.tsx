@@ -185,13 +185,19 @@ describe('#15360 Seam 1: viewer readers read on-demand STEP properties/quantitie
     ['mixed', STEP_NESTED, [[WALL_ID, 'Pset_WallCommon', 'FireRating', 'EI60'], wallType]],
     ['types only', STEP_TYPE_ONLY, [[56, 'Door Lining', 'LiningDepth', 100], wallType]],
   ] as const) {
-    it(`JSON export and properties.inherited.read agree across view states (${label})`, async () => {
+    it(`JSON export, viewer SDK and properties.inherited.read agree across view states (${label})`, async () => {
       const store = await parseStep(step);
       if (step === STEP_TYPE_ONLY) assert.equal(store.onDemandPropertyMap?.size ?? 0, 0);
       for (const { stage, view } of readStates(store, step === STEP_NESTED)) {
         const rows = buildCommandPaletteJsonEntities(store, view);
-        const host = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) }));
+        const bim = createBimContext({ backend: new LocalBackend(useViewerStore) });
+        const host = createMainViewerToolHost(useViewerStore, bim);
         for (const [id, setName, member, value] of cases) {
+          if (id === WALL_TYPE_ID) {
+            const sets = bim.properties({ modelId: MODEL_ID, expressId: id });
+            assert.deepEqual(sets.map(set => set.name), [setName], stage);
+            assert.equal(sets[0].properties.find(prop => prop.name === member)?.value, value, stage);
+          }
           const exported = rows.find(row => row.expressId === id);
           assert.ok(exported);
           const data = answer<{ properties: ListedSet[]; inherited: { psets: ListedSet[] } | null }>(

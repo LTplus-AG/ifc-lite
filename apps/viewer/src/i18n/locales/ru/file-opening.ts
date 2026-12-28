@@ -48,6 +48,7 @@ export const fileOpeningRu = {
   'fileOpening.phase.pointsLoaded': 'Загрузка точек ({loaded} / {total})',
   'fileOpening.phase.pointsComplete': 'Загрузка точек завершена',
   'fileOpening.phase.unboundedHeader': 'Чтение заголовка IFC и первых элементов…',
+  'fileOpening.phase.unboundedBuildingIndex': 'Индексация файла IFC…',
   'fileOpening.phase.unboundedIndexing': { one: 'Индексация ({countDisplay} сущность)…', few: 'Индексация ({countDisplay} сущности)…', many: 'Индексация ({countDisplay} сущностей)…', other: 'Индексация ({countDisplay} сущности)…' },
   'fileOpening.phase.unboundedMergeIndex': 'Объединение внешних индексов OPFS…',
   // Why a load failed (`lib/load-error-message.ts`). `subject` is the quoted file name or `theModel`

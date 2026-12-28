@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { RoomStepExportSource } from '../collab/room-step-export';
+import { omittedPropertiesWarning, type RoomStepExportSource } from '../collab/room-step-export';
 import { omittedPlacementsWarning, stayedFollowersWarning } from '../collab/placement-into-file';
 import { omittedQuantitiesWarning } from '../collab/room-export-quantities';
 import type { Refusal } from '../refusal';
@@ -53,11 +53,12 @@ export function roomAttributeWarnings(source: RoomStepExportSource, model?: stri
   });
 }
 
-/** Match the merge's order: placements, quantities, then attributes labelled by model. */
+/** Match the merge's order: placements, properties, quantities, then attributes labelled by model. */
 export function shownRoomWarnings(sources: ReadonlyMap<string, RoomStepExportSource>): ExportWarning[] {
   const models = [...sources.values()];
   return [
     ...models.flatMap(roomPlacementWarnings),
+    ...models.flatMap(source => omittedPropertiesWarning(source.omittedProperties)),
     ...models.flatMap(roomQuantityWarnings),
     ...[...sources].flatMap(([model, source]) => roomAttributeWarnings(source, model)),
   ];

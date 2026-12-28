@@ -220,6 +220,13 @@ impl<'r> MergeRun<'r> {
             plan: &plan,
             writes,
             dropped_containers,
+            // A selection reserves missing ids for renumbering too. Only the
+            // selected closure enumerates every such reference (#15065).
+            missing: if model.included.is_some() {
+                included.iter().copied().filter(|id| !index.type_of.contains_key(id)).collect()
+            } else {
+                HashSet::new()
+            },
             salt: &salt,
             source_schema: &source_schema,
             converting,

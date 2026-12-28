@@ -22,7 +22,8 @@ use super::pass::Pass;
 use super::quantity_sources::{collect_quantity_sets, retain_quantity_members, QuantityCopy};
 use super::readers;
 use super::record::effective_record;
-use super::refs::{authored_refs, record_refs, Slot};
+use super::refs::authored_refs;
+use super::relation_splits::{split_for_ifc2x3, RelationIndex};
 use super::values::Unwritable;
 
 /// What the generation phase consumes.
@@ -57,55 +58,6 @@ fn groups(pass: &Pass<'_, '_>, quantity: bool) -> Vec<(u32, Vec<String>)> {
     out
 }
 
-/// entity -> `(relationship, set)` pairs.
-type RelsByEntity = HashMap<u32, Vec<(u32, u32)>>;
-
-#[derive(Default)]
-struct RelationIndex {
-    by_entity: RelsByEntity,
-    related_by_rel: HashMap<u32, Vec<u32>>,
-    /// Definitions that also need to be checked before withholding a set.
-    aggregate_definitions: HashMap<u32, Vec<u32>>,
-}
-
-fn rel_index(pass: &Pass<'_, '_>) -> RelationIndex {
-    let mut index = RelationIndex::default();
-    for rel in pass.of_type("IFCRELDEFINESBYPROPERTIES") {
-        let edited = pass.overlay.has_record_edits(rel);
-        let direct = if edited { None } else {
-            pass.src.line(rel).and_then(|line| {
-                readers::related_property_set(&line).map(|set| (set, readers::related_entities(&line)))
-            })
-        };
-        let (set, related) = match direct {
-            Some((set, related)) => (Some(set), related),
-            None => {
-                let Some(record) = effective_record(pass, rel) else { continue };
-                let (Some(related), Some(definition)) = (record.named("RelatedObjects"), record.named("RelatingPropertyDefinition")) else {
-                    continue;
-                };
-                let sets = record_refs(definition);
-                let set = sets.first().copied();
-                if set.is_none() { continue; }
-                // Collection edits to a relationship with multiple definitions
-                // need to split the relationship (#14625). Here the full list
-                // is used to retain sets the relationship still names.
-                if !edited || sets.len() > 1 {
-                    index.aggregate_definitions.insert(rel, sets);
-                }
-                (set.filter(|_| edited), record_refs(related))
-            }
-        };
-        if let Some(set) = set {
-            for &entity in &related {
-                index.by_entity.entry(entity).or_default().push((rel, set));
-            }
-        }
-        index.related_by_rel.insert(rel, related);
-    }
-    index
-}
-
 /// An edit of a regenerated set that the writer cannot spell is an error, as
 /// `getPropertyIdsInSet` throws on it.
 pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> Result<Collected, Unwritable> {
@@ -120,10 +72,10 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
 
     let prop_groups = groups(pass, false);
     let quant_groups = groups(pass, true);
-    let RelationIndex { by_entity: rels, related_by_rel, aggregate_definitions } = rel_index(pass);
-    for (&rel, related) in &related_by_rel {
-        if !related.is_empty() && related.iter().all(|&id| pass.is_deleted(id)) {
-            pass.skip.insert(rel);
+    let index = RelationIndex::build(pass);
+    for (rel, relation) in index.iter() {
+        if !relation.related.is_empty() && relation.related.iter().all(|&id| pass.is_deleted(id)) {
+            pass.skip.insert(*rel);
         }
     }
     // A shared set reached by an edit is only withheld once nothing else is
@@ -151,7 +103,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         let mut empty_offers = Vec::new();
         let mut removed_empty_owned = HashSet::new();
         let mut detached = Vec::new();
-        let related = rels.get(&entity).into_iter().flatten().map(|&(rel, set)| (set, Some(rel)));
+        let related = index.attachments(entity).map(|(rel, set)| (set, Some(rel)));
         for (set, rel) in related.chain(owned.iter().copied().map(|set| (set, None))) {
             if empty_deletions.is_some_and(|attachments| attachments.contains(&(set, rel))) {
                 detached.push((set, rel));
@@ -228,13 +180,15 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         if !pass.is_overlay_created(entity) && pass.has_emittable_host_bytes(entity) {
             pass.ledger.nominate(entity, Kind::QuantitySet);
         }
-        let copies = collect_quantity_sets(pass, base, entity, names, rels.get(&entity).map_or(&[], Vec::as_slice), &mut detachments)?;
+        let attachments: Vec<_> = index.attachments(entity).collect();
+        let copies = collect_quantity_sets(pass, base, entity, names, &attachments, &mut detachments)?;
         if !copies.is_empty() {
             out.new_qsets.push((entity, copies));
         }
     }
 
-    detachments.settle(pass, &related_by_rel, &rels, &aggregate_definitions)?;
+    detachments.settle(pass, &index)?;
+    split_for_ifc2x3(pass, &index);
     retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, reuse)| reuse));
     retain_quantity_members(pass, &out.new_qsets);
 
@@ -282,11 +236,7 @@ pub(crate) fn type_owned_ids(pass: &Pass<'_, '_>, entity: u32) -> Result<Vec<u32
 fn member_ids(pass: &Pass<'_, '_>, container: u32, ty: &str) -> Vec<u32> {
     let (name, slot) = if ty == "IFCPROPERTYSET" { ("HasProperties", 4) } else { ("Quantities", 5) };
     if pass.is_overlay_created(container) {
-        let Some(record) = effective_record(pass, container) else { return Vec::new() };
-        return match record.named(name) {
-            Some(Slot::Authored(v)) => authored_refs(v),
-            _ => Vec::new(),
-        };
+        return effective_record(pass, container).and_then(|record| record.named(name).map(authored_refs)).unwrap_or_default();
     }
     if let Some((_, v)) = pass.overlay.positionals(container).iter().find(|(i, _)| *i == slot) {
         return authored_refs(v);

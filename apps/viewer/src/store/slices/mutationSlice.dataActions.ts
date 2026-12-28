@@ -13,8 +13,7 @@ import { getLegacySourceMutationView, getModelForRef, isLegacySourceRef, LEGACY_
 import type { Mutation } from '@ifc-lite/mutations';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { validatePropertyDataType } from '@ifc-lite/export';
-import type { MapConversion } from '@ifc-lite/parser';
-import { positionCompletion } from '@/lib/geo/complete-position.js';
+import { prepareGeorefWrite } from './georef-write.js';
 import { georefEditRefusal } from '@/lib/geo/georef-edit-refusal.js';
 import { pruneStashByModel } from './mutation-mesh-stash.js';
 import { mirroredSession, propertyBefore, rememberPublishedEdit } from './mutation-room-history.js';
@@ -32,11 +31,12 @@ import {
   applyMapConversionOrigin,
   readMapConversionOrigin,
   recordGeorefFieldOrigin,
+  clearGeorefFieldOnUndo,
   type MapConversionField,
   type MapConversionOrigin,
 } from './georef-explicit-notes.js';
 import { getOrCreateStoreEditor, writeView, type MutationGet, type MutationSet } from './mutationSlice.editor.js';
-import type { GeorefMutationData, MutationSlice } from './mutationSlice.types.js';
+import type { MutationSlice } from './mutationSlice.types.js';
 
 type DataActions = Pick<MutationSlice,
   | 'editTogether' | 'setGeorefField' | 'setGeorefFields' | 'getGeorefMutations' | 'getMutationView' | 'registerMutationView'
@@ -59,7 +59,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
     return get().setGeorefFields(modelId, entity, [{ field, value, oldValue }]);
   },
 
-  setGeorefFields: (modelId, entity, fields, batch) => {
+  setGeorefFields: (modelId, entity, fields, batch, options) => {
     if (fields.length === 0) return null;
     // Resolves the ids that stand for a store without a model row too: what the file states is read, never assumed (#14848).
     const dataStore = getModelForRef(get(), modelId)?.ifcDataStore;
@@ -69,35 +69,9 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
     set((state) => {
       const newGeorefMuts = new Map(state.georefMutations);
       const modelMuts = { ...newGeorefMuts.get(modelId) };
-      const entityMuts = { ...modelMuts[entity] } as Record<string, unknown>;
-      for (const entry of fields) {
-        entityMuts[entry.field] = entry.value;
-      }
-      // An edit that leaves the map position incomplete completes it here, in the same undo step (see complete-position.ts).
-      type Written = {
-        entity: 'projectedCRS' | 'mapConversion';
-        field: string;
-        value: string | number;
-        oldValue?: string | number;
-        origin?: MapConversionOrigin | 'preserve';
-      };
-      const written: Written[] = fields.map((f) => ({
-        entity,
-        ...f,
-        ...(entity === 'mapConversion' ? { origin: f.explicit === false ? ('preserve' as const) : ('explicit' as const) } : {}),
-      }));
-      const pending = { ...modelMuts, [entity]: entityMuts } as GeorefMutationData;
-      const completion = positionCompletion(dataStore, pending, view);
-      const conversionMuts = { ...(entity === 'mapConversion' ? entityMuts : modelMuts.mapConversion) } as Record<string, unknown>;
-      for (const done of completion) {
-        conversionMuts[done.field] = done.value;
-        written.push({ entity: 'mapConversion', field: done.field, value: done.value, origin: 'implicit' });
-      }
-      const nextModelMuts: GeorefMutationData = {
-        ...modelMuts,
-        [entity]: entityMuts,
-        ...(completion.length ? { mapConversion: conversionMuts as Partial<MapConversion> } : {}),
-      };
+      const { written, nextModelMuts, clearOnUndo } = prepareGeorefWrite(
+        dataStore, view, modelMuts, entity, fields, options?.keepPlace === true,
+      );
 
       // Track undo
       const nextMutations: Mutation[] = written.map(entry => {
@@ -113,6 +87,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
           propName: entry.field,
           psetName: entry.entity,
         };
+        if (clearOnUndo(entry)) clearGeorefFieldOnUndo(mutation);
         if (entry.entity === 'mapConversion' && entry.origin) {
           const mapField = entry.field as MapConversionField;
           const prev = readMapConversionOrigin(nextModelMuts, mapField);

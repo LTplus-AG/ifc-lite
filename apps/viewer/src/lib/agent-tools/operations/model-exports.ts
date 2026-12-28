@@ -5,7 +5,7 @@ import { useViewerStore } from '@/store';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { resolveEnglish as t } from '@/i18n/registry';
 import { isFeatureEnabled } from '@/lib/features';
-import { buildChangedArtifacts, collectExportableModels, exportableChangeCount } from '@/lib/export/changed-artifacts';
+import { buildChangedArtifacts, collectExportableModels, exportableChangeCount, georefReviewNotes } from '@/lib/export/changed-artifacts';
 import { defaultBuildArtifactsDeps } from '@/lib/export/changed-model-export';
 import { zipArtifacts } from '@/lib/export/artifact-bundle';
 import { englishWarning } from '@/lib/export/shown-warning';
@@ -42,7 +42,7 @@ export const modelExportOperations = [
     };
     const changed = collectExportableModels(state).models;
     if (!changed.some(model => exportableChangeCount(model) > 0)) {
-      const notes = [...new Set(changed.flatMap(model => [model.georefLeftOut, model.scheduleLeftOut].filter((note): note is NonNullable<typeof note> => note !== null)))];
+      const notes = [...new Set(changed.flatMap(model => [...georefReviewNotes(model), model.scheduleLeftOut].filter((note): note is NonNullable<typeof note> => note !== null)))];
       throw unavailable(`No models have pending exportable changes.${notes.map(note => ` ${t(note)}`).join('')}`);
     }
     const result = await buildChangedArtifacts(state, defaultBuildArtifactsDeps);

@@ -44,6 +44,7 @@ import { readStepSlots, replaceStepArgument, splitStepListBody, unwrapStepListSl
 import { withoutComments } from './step-comment-skip.js';
 import { stepRecordId } from './step-record-frame.js';
 import { isStepSpaceCode } from './step-slot-grammar.js';
+import { codedLine, shortList, type ExportWarningDetail } from './export-warning-details.js';
 
 /** `IfcProduct.ObjectPlacement` and `.Representation`, the same slots in IFC2X3, IFC4 and IFC4X3. */
 export const PLACEMENT_SLOT = 5;
@@ -235,21 +236,21 @@ export class SharedProductShapes {
   }
 
   /** One line when repeated products' shape or placement went unused, or none. */
-  warnings(): string[] {
+  warnings(details: ExportWarningDetail[] = []): string[] {
     if (this.differing.size === 0) return [];
-    const named = [...this.differing].slice(0, NAMED_GUIDS).join(', ');
-    const more = this.differing.size > NAMED_GUIDS ? ` and ${this.differing.size - NAMED_GUIDS} more` : '';
-    const noun = this.differing.size === 1 ? 'product' : 'products';
-    return [`${this.differing.size} ${noun} shared by GlobalId differ in shape or placement between models; the first model's was kept and the other is not used (GlobalIds: ${named}${more}).`];
+    const named = [...this.differing].slice(0, NAMED_GUIDS), more = this.differing.size - named.length;
+    return [codedLine(details, 'mergeShapesDiffer', {
+      count: this.differing.size, listEn: `${named.join(', ')}${more > 0 ? ` and ${more} more` : ''}`, guids: shortList(named, more),
+    })];
   }
 
   /**
    * After every model is written: withhold the shapes and placements of the products dropped as repeats that no written record
    * still names (`withholdOrphanedShapes`), then the warnings.
    */
-  finish(lines: string[]): string[] {
+  finish(lines: string[], details?: ExportWarningDetail[]): string[] {
     withholdOrphanedShapes(lines, this.dropped);
-    return this.warnings();
+    return this.warnings(details);
   }
 
   /** Whether a unified repeat's shape can be adopted onto `prior` without mutating state (for `planModel`, #13132). */

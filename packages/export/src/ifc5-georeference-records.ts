@@ -10,11 +10,14 @@
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { georefPsetKey, type GeoreferenceInfo, type IfcDataStore } from '@ifc-lite/parser';
+import { ifc5ClassKind } from './ifc5-left-out.js';
 import { isIfcxStore } from './ifc5-ifcx-compose.js';
 
 const CONVERSIONS = ['IFCMAPCONVERSION', 'IFCMAPCONVERSIONSCALED', 'IFCRIGIDOPERATION'];
 const SYSTEMS = ['IFCPROJECTEDCRS', 'IFCGEOGRAPHICCRS'];
 const TEXT = 'IFCWELLKNOWNTEXT', PROPERTY_SET = 'IFCPROPERTYSET';
+
+const DIRECT = new Set([...CONVERSIONS, ...SYSTEMS, TEXT]);
 
 /** The records read, each with the attributes that matter, by name and by index; `null` stands for all of them. */
 type Reads = Map<number, readonly string[] | null>;
@@ -90,31 +93,69 @@ const isGeorefSet = (name: unknown): boolean => typeof name === 'string' && geor
  */
 export function editsGeoreferenceRecords(
   dataStore: IfcDataStore, view: MutablePropertyView | null | undefined, source: GeoreferenceInfo | null, inUse: boolean,
+  onOmittedRecord?: (entityId: number) => void,
 ): boolean {
   if (typeof view?.getEditedEntityIds !== 'function') return false;
-  if ([...CONVERSIONS, ...SYSTEMS, TEXT].some((type) => !view.getNewEntitiesOfType(type).next().done)) return true;
-  if (isIfcxStore(dataStore)) return false; // IFCX stores georeferencing on a node, without STEP records.
+  // Any changed dependency can invalidate georeferencing. Only direct records
+  // disappear entirely. Units and properties also feed values on IFCX nodes.
+  let edited = false;
+  const omitted = new Set<number>();
+  const recordDirect = (id: number, type: string): void => {
+    if (!onOmittedRecord || omitted.has(id)) return;
+    const effective = view.getEntityTypeMutation(id)?.newType ?? type;
+    // A record retyped as an element can still carry edits on its own node.
+    if (ifc5ClassKind(effective, dataStore.schemaVersion) === 'element') return;
+    omitted.add(id);
+    onOmittedRecord(id);
+  };
+  for (const type of DIRECT) {
+    for (const entity of view.getNewEntitiesOfType(type)) {
+      if (!onOmittedRecord) return true;
+      edited = true;
+      recordDirect(entity.expressId, type);
+    }
+  }
+  if (isIfcxStore(dataStore)) return edited; // IFCX stores georeferencing on a node, without STEP records.
   const hasConversion = CONVERSIONS.includes(sourceType(dataStore, source?.mapConversion?.id));
   const hasSystem = SYSTEMS.includes(sourceType(dataStore, source?.projectedCRS?.id));
   // A record of a kind that gave no value can give one after an edit.
   const kinds = new Set([TEXT, ...(hasConversion ? [] : CONVERSIONS), ...(hasSystem ? [] : SYSTEMS)]);
   const readsSets = !hasConversion && !hasSystem;
-  if (readsSets) for (const { attributes } of view.getNewEntitiesOfType(PROPERTY_SET)) if (isGeorefSet(attributes[2])) return true;
+  if (readsSets) {
+    for (const entity of view.getNewEntitiesOfType(PROPERTY_SET)) {
+      if (!isGeorefSet(entity.attributes[2])) continue;
+      if (!onOmittedRecord) return true;
+      edited = true;
+    }
+  }
   const reads = inUse ? recordsRead(dataStore, source) : new Map<number, readonly string[] | null>();
   let properties: Set<number> | undefined;
 
   for (const id of view.getEditedEntityIds()) {
     const type = sourceType(dataStore, id), names = reads.get(id);
-    if (names !== undefined || kinds.has(type)) {
-      if (view.getEffectiveChanges(id).some(({ name }) => !names || names.includes(name ?? ''))) return true;
+    if (names !== undefined || kinds.has(type) || (onOmittedRecord && DIRECT.has(type))) {
+      const changes = view.getEffectiveChanges(id);
+      if (!changes.length) continue;
+      const matches = ({ name }: { name?: string }) => !names || names.includes(name ?? '');
+      const affected = (names !== undefined || kinds.has(type)) && changes.some(matches);
+      if (affected) {
+        if (!onOmittedRecord) return true;
+        edited = true;
+      }
+      if (DIRECT.has(type)) recordDirect(id, type);
     }
     if (!readsSets) continue;
     if (type === PROPERTY_SET || type.startsWith('IFCPROPERTY')) {
       const changes = view.getEffectiveChanges(id);
-      if (changes.some(({ name, newValue }) => type === PROPERTY_SET && (name === 'Name' || name === '@2') && isGeorefSet(newValue))) return true;
-      if (changes.length && (properties ??= propertyRecords(dataStore)).has(id)) return true;
+      const renamed = changes.some(({ name, newValue }) => type === PROPERTY_SET && (name === 'Name' || name === '@2') && isGeorefSet(newValue));
+      if (!renamed && !(changes.length && (properties ??= propertyRecords(dataStore)).has(id))) continue;
+      if (!onOmittedRecord) return true;
+      edited = true;
     } else if ([...view.getForEntity(id), ...view.getBasePropertiesForEntity(id)].some(({ name }) => isGeorefSet(name))
-      && view.getEffectiveChanges(id).some(({ setName }) => isGeorefSet(setName))) return true;
+      && view.getEffectiveChanges(id).some(({ setName }) => isGeorefSet(setName))) {
+      if (!onOmittedRecord) return true;
+      edited = true;
+    }
   }
-  return false;
+  return edited;
 }

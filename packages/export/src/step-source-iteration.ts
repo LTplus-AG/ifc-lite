@@ -59,7 +59,7 @@ import { narrowNonRelPositionalRefLists } from './nonrel-positional-ref-narrowin
 import { STYLE_RESCUE_TYPES } from './style-closure.js';
 import { getNonRelRefListTypes } from './nonrel-ref-list-types.js';
 import { isTypeClass, narrowTypeOwnedPsetLine } from './type-owned-psets.js';
-import { styleEntityWithheldWarning } from './step-export-types.js';
+import { styleEntityWithheldWarning, type relationshipWithheldWarning } from './step-export-types.js';
 import { applySourceLineMutationsReported } from './step-attribute-mutations.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { convertStepLineFlattening } from './schema-style-flatten.js'; import { noteRoundedRecord } from './rounded-records.js';
@@ -105,7 +105,7 @@ export interface SourceIterationContext {
    *  a pure string formatter with no pass dependency, but a second reader —
    *  the still-inline overlay-created-entities / type-rewrite block — so it
    *  is injected here rather than duplicated or moved. */
-  readonly relationshipWithheldWarning: (expressId: number, type: string) => string;
+  readonly relationshipWithheldWarning: typeof relationshipWithheldWarning;
 }
 
 /**

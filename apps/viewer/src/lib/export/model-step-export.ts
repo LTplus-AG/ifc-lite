@@ -9,6 +9,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { prepareAppearanceSerialization } from '../appearance/serialization.js';
 import { hasScheduleChangesForModel, spliceScheduleIntoExport, type ExportResultLike, type ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
 
+import { omittedPropertiesWarning } from '@/lib/collab/room-step-export.js';
 import { roomPlacementWarnings, roomQuantityWarnings, roomAttributeWarnings } from './room-warnings';
 import { englishWarning } from './shown-warning';
 import { statsAfterSectionCut } from './section-warnings.js';
@@ -65,7 +66,12 @@ export async function exportModelStep(input: {
     ? spliceScheduleIntoExport(exported, modelId, dataStore, schedule, options.schema, view)
     : exported;
   const missing = options.applyMutations === false ? undefined : portable;
-  const room = missing ? [...roomPlacementWarnings(missing), ...roomQuantityWarnings(missing), ...roomAttributeWarnings(missing)] : [];
+  const room = missing ? [
+    ...roomPlacementWarnings(missing),
+    ...omittedPropertiesWarning(missing.omittedProperties),
+    ...roomQuantityWarnings(missing),
+    ...roomAttributeWarnings(missing),
+  ] : [];
   const shownWarnings = [...exportWarnings(stats), ...room];
   stats = { ...stats, warnings: [...stats.warnings, ...room.map(englishWarning)] };
   return {

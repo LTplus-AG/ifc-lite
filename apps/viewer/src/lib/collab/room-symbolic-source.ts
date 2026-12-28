@@ -30,6 +30,8 @@ export interface RoomSymbolicSource {
   quantityNotes?: QuantityNotes;
   /** Canonical CRDT root attributes, excluding IFCX display projections. */
   structuredAttributes: ReadonlyMap<number, Readonly<Record<string, unknown>>>;
+  /** True when the room slot was seeded by a version that populated `IfcTypeObject.HasPropertySets` (#15360). */
+  typeOwnPsetsSeeded?: boolean;
   /** Original IFCZIP resources needed by relative IfcImageTexture URLs. */
   resources?: { modelPath?: string; resources: ReadonlyMap<string, Uint8Array> };
   /**

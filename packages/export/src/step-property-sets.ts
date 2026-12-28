@@ -96,7 +96,7 @@ export function* generatePropertyAndQuantitySetEntities(
     pass.changedValues.push(...generated.changedValues);
   };
   // Generate new property entities for mutations (these REPLACE the skipped ones)
-  const generatedTypeOwnedPsetIds = new Map<number, Map<string, number>>();
+  const generatedTypeOwnedPsetIds = new Map<number, Map<string, number[]>>();
   // A copied record needs a readable, schema-eligible source, but only a
   // direct reference needs the original id to be emitted as well (#5794).
   const canReferenceSourceMember = (id: number, copying = false): boolean =>

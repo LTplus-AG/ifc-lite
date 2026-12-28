@@ -4,10 +4,11 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { getProvenance, IFCLITE_ATTR } from '@ifc-lite/ifcx';
+import { PropertyValueType } from '@ifc-lite/data';
+import { composeIfcx, getProvenance, IFCLITE_ATTR } from '@ifc-lite/ifcx';
 import type { IfcxFile } from '@ifc-lite/ifcx';
 import { extractStackState } from '@ifc-lite/merge';
-import type { ChangeSetOp, Mutation } from '@ifc-lite/mutations';
+import { MutablePropertyView, type ChangeSetOp, type Mutation } from '@ifc-lite/mutations';
 import { BrowserLayerStore } from './browser-store.js';
 import { buildDeltaNodes, publishViewerDraft } from './publish.js';
 
@@ -77,6 +78,42 @@ describe('publishViewerDraft (#1717 V2)', () => {
     const state = extractStackState([base, stored]);
     const pset = state.get('wall-guid-1')?.components.get('pset:Pset_FireSafety');
     assert.deepStrictEqual(pset?.[FIRE], { type: 'IfcLabel', value: 'REI90' });
+  });
+
+  it('replaces a vacated set without reviving its moved member on composition (#14735)', async () => {
+    const view = new MutablePropertyView(null, 'model-1');
+    const width = { name: 'Width', type: PropertyValueType.Integer, value: 35 };
+    const label = { name: 'Label', type: PropertyValueType.String, value: 'Wall' };
+    const old = { name: 'Old', type: PropertyValueType.Integer, value: 0 };
+    view.setOnDemandExtractor(() => [
+      { name: 'Common', properties: [width, label] },
+      { name: 'Other', properties: [old] },
+    ]);
+    view.renameProperty([2], { psetName: 'Other', propName: 'Old' }, { psetName: 'Moved', propName: 'Old' });
+    view.renameProperty([2], { psetName: 'Common' }, { psetName: 'Other' });
+
+    const key = (set: string, member: string) => `bsi::ifc::v5a::${set}::${member}`;
+    const base = makeBase();
+    const path = 'wall-guid-1';
+    base.data = [{ path, attributes: {
+      'bsi::ifc::class': { code: 'IfcWall', uri: 'u' },
+      [key('Common', 'Width')]: { type: 'IfcInteger', value: 35 },
+      [key('Common', 'Label')]: { type: 'IfcLabel', value: 'Wall' },
+      [key('Other', 'Old')]: { type: 'IfcInteger', value: 0 },
+    } }];
+    const { file } = publishViewerDraft({
+      store: await BrowserLayerStore.open(), stackFiles: [base], mutations: view.getMutations(),
+      pathOf: id => id === 2 ? path : undefined, intent: 'Move and rename', authorPrincipal: 'louis', refName: 'local',
+    });
+    assert.strictEqual(file.data.find(node => node.path === path)?.attributes?.[key('Other', 'Old')], null);
+    const attrs = composeIfcx({ ...base, data: [...base.data, ...file.data] }).get(path)?.attributes;
+    assert.ok(attrs);
+    assert.strictEqual(attrs.has(key('Other', 'Old')), false);
+    assert.strictEqual(attrs.has(key('Common', 'Width')), false);
+    assert.strictEqual(attrs.has(key('Common', 'Label')), false);
+    assert.deepStrictEqual(attrs.get(key('Moved', 'Old')), { type: 'IfcInteger', value: 0 });
+    assert.deepStrictEqual(attrs.get(key('Other', 'Width')), { type: 'IfcInteger', value: 35 });
+    assert.deepStrictEqual(attrs.get(key('Other', 'Label')), { type: 'IfcLabel', value: 'Wall' });
   });
 
   it('orders published nodes by path regardless of the mutation arrival order', async () => {

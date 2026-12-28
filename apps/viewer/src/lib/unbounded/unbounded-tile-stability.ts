@@ -17,11 +17,16 @@ type Point = readonly [number, number, number];
 interface StickyAnchor { readonly eye: Point; readonly forward?: Point; readonly orthoHalfHeight?: number }
 
 const samePoint = (a?: Point, b?: Point) => a === b || !!a && !!b && a.every((v, i) => Object.is(v, b[i]));
-const sameLens = (a?: DemandLens, b?: DemandLens) => a === b || !!a && !!b && samePoint(a.up, b.up)
-  && Object.is(a.fovY, b.fovY) && Object.is(a.aspect, b.aspect) && Object.is(a.orthoHalfHeight, b.orthoHalfHeight);
+const sameOptics = (a?: DemandLens, b?: DemandLens) => a === b || !!a && !!b && samePoint(a.up, b.up)
+  && Object.is(a.fovY, b.fovY) && Object.is(a.orthoHalfHeight, b.orthoHalfHeight);
+
+/** Resizing changes the viewport and aspect, even if the camera has not moved or zoomed. */
+export function sameCamera(a: DemandView, eye: Point, forward?: Point, lens?: DemandLens): boolean {
+  return samePoint(eye, a.eye) && samePoint(forward, a.forward) && sameOptics(lens, a.lens);
+}
 
 export function sameDemandView(a: DemandView | undefined, eye: Point, height: number, forward?: Point, lens?: DemandLens): boolean {
-  return !!a && a.height === height && samePoint(eye, a.eye) && samePoint(forward, a.forward) && sameLens(lens, a.lens);
+  return !!a && a.height === height && Object.is(a.lens?.aspect, lens?.aspect) && sameCamera(a, eye, forward, lens);
 }
 
 /** Waits for the GPU, but not longer than for the end of the session. `false` when there is nothing to wait for. */

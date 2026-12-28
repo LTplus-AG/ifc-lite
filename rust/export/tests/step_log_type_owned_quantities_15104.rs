@@ -688,3 +688,82 @@ fn a_related_set_attached_twice_does_not_block_an_owned_edit() {
         assert!(err.to_string().contains("Relationship-attached Type quantity edits are unsupported"), "{err}");
     }
 }
+
+const DETACH: &str = r#"{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":10,"attributeName":"@5","newValue":null}"#;
+const RENAME: &str = r#"{"type":"UPDATE_ATTRIBUTE","entityId":20,"attributeName":"Name","newValue":"Q2"}"#;
+const EDIT_LENGTH: &str = r#"{"type":"UPDATE_QUANTITY","entityId":10,"psetName":"Q1","propName":"Length","newValue":9,"quantityType":0}"#;
+const CREATE_WIDTH: &str = r#"{"type":"CREATE_QUANTITY","entityId":10,"psetName":"Q1","propName":"Width","newValue":2,"quantityType":0}"#;
+
+/// Type #10 owns set #20 `Q1`, which holds `Length` 4.
+fn export_owned(edits: &[&str]) -> (String, ifc_lite_export::LogExportStats) {
+    let source = ifc4(
+        "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'Type A',$,$,(#20),$,$,$,.STANDARD.);\n\
+#21=IFCQUANTITYLENGTH('Length',$,$,4.,$);\n\
+#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Q1',$,$,(#21));\n",
+    );
+    export(&source, &format!(r#"{{"mutations":[{}]}}"#, edits.join(",")), &StepOptions::default())
+}
+
+fn assert_type_lists(out: &str, sets: &str) {
+    let line = format!("#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'Type A',$,$,{sets},$,$,$,.STANDARD.);");
+    assert!(out.contains(&line), "{line}\n{out}");
+}
+
+#[test]
+fn a_quantity_created_after_its_type_set_was_detached_gets_a_new_set_15104() {
+    let (out, stats) = export_owned(&[DETACH, CREATE_WIDTH]);
+    assert!(stats.warnings.is_empty(), "{:?}", stats.warnings);
+    assert!(out.contains("#22=IFCQUANTITYLENGTH('Width',$,$,2.,$);"), "{out}");
+    assert!(out.contains(",$,'Q1',$,$,(#22));"), "{out}");
+    assert_type_lists(&out, "(#23)");
+}
+
+#[test]
+fn a_quantity_created_after_its_type_set_was_renamed_gets_a_new_set_15104() {
+    let (out, stats) = export_owned(&[RENAME, CREATE_WIDTH]);
+    assert!(stats.warnings.is_empty(), "{:?}", stats.warnings);
+    assert!(out.contains("#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Q2',$,$,(#21));"), "{out}");
+    assert!(out.contains("#22=IFCQUANTITYLENGTH('Width',$,$,2.,$);"), "{out}");
+    assert!(out.contains(",$,'Q1',$,$,(#22));"), "{out}");
+    assert_type_lists(&out, "(#20,#23)");
+}
+
+#[test]
+fn detaching_an_edited_type_set_does_not_write_it_again_15104() {
+    let (out, _) = export_owned(&[EDIT_LENGTH, DETACH]);
+    assert!(!out.contains("#22="), "no record is added:\n{out}");
+    assert!(!out.contains(",9.,"), "{out}");
+    assert_type_lists(&out, "$");
+}
+
+#[test]
+fn renaming_an_edited_type_set_does_not_add_one_under_the_old_name_15104() {
+    let (out, _) = export_owned(&[EDIT_LENGTH, RENAME]);
+    assert!(out.contains("#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Q2',$,$,(#21));"), "{out}");
+    assert!(out.contains("#21=IFCQUANTITYLENGTH('Length',$,$,4.,$);"), "{out}");
+    assert!(!out.contains("#22="), "no record is added:\n{out}");
+    assert_type_lists(&out, "(#20)");
+}
+
+#[test]
+fn a_set_made_after_a_detachment_leaves_out_earlier_edits_15104() {
+    let (out, stats) = export_owned(&[EDIT_LENGTH, DETACH, CREATE_WIDTH]);
+    assert!(stats.warnings.is_empty(), "{:?}", stats.warnings);
+    assert!(!out.contains(",9.,"), "{out}");
+    assert!(out.contains("#22=IFCQUANTITYLENGTH('Width',$,$,2.,$);"), "{out}");
+    assert!(out.contains(",$,'Q1',$,$,(#22));"), "{out}");
+    assert_type_lists(&out, "(#23)");
+}
+
+#[test]
+fn a_quantity_made_after_a_detachment_does_not_take_the_old_unit_15104() {
+    // The project uses metres and the detached length states millimetres.
+    let source = type_in_metre_project(&format!(
+        "{MILLIMETRES}#21=IFCQUANTITYLENGTH('Length',$,#40,4000.,$);\n\
+#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Q1',$,$,(#21));\n"
+    ))
+    .replace("'Basic Wall',$,$,$,", "'Basic Wall',$,$,(#20),");
+    let (out, stats) = export(&source, &format!(r#"{{"mutations":[{DETACH},{EDIT_LENGTH}]}}"#), &StepOptions::default());
+    assert!(stats.warnings.is_empty(), "{:?}", stats.warnings);
+    assert!(out.contains("=IFCQUANTITYLENGTH('Length',$,$,9.,$);"), "{out}");
+}

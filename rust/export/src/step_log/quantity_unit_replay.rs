@@ -251,10 +251,13 @@ pub(super) fn apply_quantity_mutation(
     } else {
         base.unit_qsets(e)
     };
+    // A set the type object lost has no kind or unit left to give (#15104).
+    let mut attached = sets.clone();
+    attached.retain(|s| s.name == set && base.still_has_qset(o, e, s));
     let current = m
         .quantity_type
         .is_none()
-        .then(|| find_quantity_in_sets(effective::qsets_for(o, &sets, e), set, name))
+        .then(|| find_quantity_in_sets(effective::qsets_for(o, &attached, e), set, name))
         .flatten();
     let prev = previous_edit(o, base, &sets, e, set, name);
     let prev_active = prev.filter(|q| q.op == Op::Set);
@@ -262,7 +265,7 @@ pub(super) fn apply_quantity_mutation(
         .or_else(|| current.as_ref().map(|q| q.ty))
         .or_else(|| prev_active.and_then(|q| q.quantity_type))
         .unwrap_or(qty::COUNT);
-    let own = find_quantity_in_sets(sets, set, name);
+    let own = find_quantity_in_sets(attached, set, name);
     let authored_unit = o
         .new_qsets
         .get(&e)

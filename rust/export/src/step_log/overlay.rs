@@ -216,8 +216,10 @@ impl Overlay {
     }
 
     /// Whether `set` is in `e`'s quantity base and not masked by a `deleteQuantitySet` (#14918).
+    /// A set the type object owns must still be listed under that name (#15104).
     pub(crate) fn base_has_qset(&self, base: &mut BaseSets<'_, '_>, e: u32, set: &str) -> bool {
-        !self.deleted_qsets.contains(&(e, set.to_string())) && base.qsets(e).iter().any(|q| q.name == set)
+        !self.deleted_qsets.contains(&(e, set.to_string()))
+            && base.qsets(e).iter().any(|q| q.name == set && base.still_has_qset(self, e, q))
     }
 
     /// Whether `set` in `e`'s unmasked quantity base has member `name`.

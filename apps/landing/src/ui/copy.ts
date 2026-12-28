@@ -23,6 +23,8 @@ async function copy(button: HTMLElement, text: string): Promise<void> {
   }
   setTimeout(() => {
     button.replaceChildren(...label);
+    // The command can change width when the phone rotates.
+    button.style.removeProperty('min-width');
     said.textContent = '';
     delete button.dataset.busy;
   }, 1600);

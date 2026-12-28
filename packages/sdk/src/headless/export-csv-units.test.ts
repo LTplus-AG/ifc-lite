@@ -724,7 +724,7 @@ describe('headless CSV targetUnits matrix (#15257)', () => {
       } finally { session.close(); }
     }
 
-    // C3: P1 (mm, omitted A/V) & P2 (UnitsInContext = $) -> Wall1: '24', Wall2: '', 1 omitted.
+    // C3: P1 (mm, omitted A/V) & P2 (UnitsInContext = $) -> P2 is in mm too (#14634): both '24', 0 warnings.
     {
       const step = buildStep(`#1=IFCPROJECT('0ProjC3A00000000000001',$,'P1',$,$,$,$,(#3),#10);
 #2=IFCPROJECT('0ProjC3B00000000000001',$,'P2',$,$,$,$,(#3),$);
@@ -744,7 +744,7 @@ describe('headless CSV targetUnits matrix (#15257)', () => {
 #53=IFCRELDEFINESBYPROPERTIES('0RdC3A0000000000000001',$,$,$,(#50),#52);
 #55=IFCRELCONTAINEDINSPATIALSTRUCTURE('0RcC3A0000000000000001',$,$,$,(#50),#30);
 #60=IFCWALL('0WlC3B0000000000000001',$,'Wall2',$,$,#6,$,$,.SOLIDWALL.);
-#61=IFCQUANTITYAREA('GrossSideArea',$,$,24.,$);
+#61=IFCQUANTITYAREA('GrossSideArea',$,$,24000000.,$);
 #62=IFCELEMENTQUANTITY('0QtC3B0000000000000001',$,'Qto_WallBaseQuantities',$,$,(#61));
 #63=IFCRELDEFINESBYPROPERTIES('0RdC3B0000000000000001',$,$,$,(#60),#62);
 #65=IFCRELCONTAINEDINSPATIALSTRUCTURE('0RcC3B0000000000000001',$,$,$,(#60),#40);`);
@@ -759,9 +759,9 @@ describe('headless CSV targetUnits matrix (#15257)', () => {
         });
         expect(parseCsvRows(csv)).toEqual([
           { Name: 'Wall1', 'Qto_WallBaseQuantities.GrossSideArea (m²)': '24' },
-          { Name: 'Wall2', 'Qto_WallBaseQuantities.GrossSideArea (m²)': '' },
+          { Name: 'Wall2', 'Qto_WallBaseQuantities.GrossSideArea (m²)': '24' },
         ]);
-        expect(warnings).toEqual(['CSV export omitted 1 quantity value with an unreadable unit.']);
+        expect(warnings).toEqual([]);
       } finally { session.close(); }
     }
 

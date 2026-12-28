@@ -21,8 +21,9 @@ import { toGlobalIdFromModels } from '@/store/globalId';
 import { stringToEntityRef, type EntityRef } from '@/store/types';
 import { createElementFieldReader, type ResolvedElementFieldValue } from '@/lib/charts/element-field-reader';
 import { resolveFieldCell, resolveFieldColumnUnit } from '@/lib/charts/element-field-units';
-import { effectiveStoreyResolver, extractProjectUnits, type ProjectUnits } from '@ifc-lite/parser';
+import { effectiveStoreyResolver, type ProjectUnits } from '@ifc-lite/parser';
 import type { ColumnDefinition } from '@ifc-lite/lists';
+import { entityProjectUnits, type EntityUnits } from '@/lib/units/entity-project-units';
 import { resolveListColumnUnits } from '@/lib/units/list-column-units';
 import { effectiveChartEntities } from './effective-elements';
 import { effectiveSpatialContext } from '@/lib/effective-storey';
@@ -96,9 +97,13 @@ export function buildElementsDataset(
     ...(field.dataType ? { dataType: field.dataType } : {}),
   }));
   const modelUnits = new Map<string, ProjectUnits>();
+  const entityUnits = new Map<string, EntityUnits<ProjectUnits>>();
   for (const model of state.models.values()) {
     const store = model.ifcDataStore;
-    if (store?.source?.length && store.entityIndex) modelUnits.set(model.id, extractProjectUnits(store.source, store.entityIndex));
+    if (!store?.source?.length || !store.entityIndex) continue;
+    const units = entityProjectUnits(store, state.mutationViews.get(model.id));
+    entityUnits.set(model.id, units);
+    modelUnits.set(model.id, units.file);
   }
   const resolver = resolveListColumnUnits(unitColumns, modelUnits, state.unitDisplayOverrides);
   const resolvedFields = fields.map((field, index) => {
@@ -121,8 +126,9 @@ export function buildElementsDataset(
     const modelId = model.id;
     const reader = resolvedFields.length > 0 ? createElementFieldReader(store, state.mutationViews.get(modelId), resolvedFields) : undefined;
     const mutationView = state.mutationViews.get(modelId);
-    const convert = (cell: ResolvedElementFieldValue, field: ElementFieldBinding, index = fieldIndex.get(elementFieldColumnId(field)) ?? -1) =>
-      index < 0 ? cell : resolveFieldCell(cell, { field, index, columnUnit: resolvedFields[index].unit, modelId, projectUnits: modelUnits.get(modelId), resolver });
+    const convert = (expressId: number, cell: ResolvedElementFieldValue, field: ElementFieldBinding, index = fieldIndex.get(elementFieldColumnId(field)) ?? -1) =>
+      index < 0 ? cell : resolveFieldCell(cell, { field, index, columnUnit: resolvedFields[index].unit, modelId,
+        projectUnits: entityUnits.get(modelId)?.of(expressId), fileUnits: modelUnits.get(modelId), resolver });
     let liveRow: { id: number; cells: Map<string, ReturnType<typeof convert>> } | undefined;
     const bindingModel = { id: modelId, name: model.name ?? modelId, store, view: mutationView };
     // Build parent maps on the first included row of this synchronous scan.
@@ -148,7 +154,7 @@ export function buildElementsDataset(
           if (mutationView && repeatsPropertySet) {
             // One element's cells, read together. The scan is synchronous, so no edit falls between them.
             if (liveRow?.id !== expressId) {
-              const cells = reader.readRow(expressId, rowFields, convert);
+              const cells = reader.readRow(expressId, rowFields, (cell, rowField) => convert(expressId, cell, rowField));
               liveRow = { id: expressId, cells: new Map(rowKeys.map((rowKey, i) => [rowKey, cells[i]])) };
             }
             const cell = liveRow.cells.get(key);
@@ -158,7 +164,7 @@ export function buildElementsDataset(
           const cell = !mutationView && fieldIndex.size > 1
             ? reader.readRowField(expressId, field, key === lastField)
             : reader.readResolved(expressId, field);
-          return convert(cell, field, index);
+          return convert(expressId, cell, field, index);
         },
       } : {}),
     });

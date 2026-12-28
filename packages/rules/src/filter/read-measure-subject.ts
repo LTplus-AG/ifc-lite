@@ -159,9 +159,9 @@ function readProperty(
     for (const p of named.flatMap((property) => complexMembers(property, subject.memberPath))) {
       // Every candidate of a list, enumerated or table value (#5475); they
       // share the property's unit.
-      const unit = p.unit ?? projectUnitSymbol(store, p.dataType);
+      const unit = p.unit ?? projectUnitSymbol(store, p.dataType, expressId);
       // A unit with an offset (°F) has no SI factor alone: the value stays as written.
-      const siScale = p.unit !== undefined ? ownUnitSiScale(store, { ...p, unit: p.unit }) : projectSiScale(store, p.dataType);
+      const siScale = p.unit !== undefined ? ownUnitSiScale(store, { ...p, unit: p.unit }) : projectSiScale(store, p.dataType, expressId);
       const dim = measureDimension(p.dataType);
       displayValues.push(stringifyValue(p.value));
       displayValueUnits.push(unit);
@@ -233,8 +233,8 @@ function readQuantity(
       values.push(q.value);
       // An explicit `IfcPhysicalSimpleQuantity.Unit` overrides the project
       // assignment, for display as much as for the check.
-      valueUnits.push(q.explicitUnit ?? projectUnitSymbol(store, measureType));
-      valueSiScales.push(quantityValueSiScale(store, q));
+      valueUnits.push(q.explicitUnit ?? projectUnitSymbol(store, measureType, expressId));
+      valueSiScales.push(quantityValueSiScale(store, q, expressId));
       valueDimensions.push(measureDimension(measureType));
     }
   }

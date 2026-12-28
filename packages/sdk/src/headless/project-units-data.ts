@@ -15,7 +15,6 @@
 import { edgeSurvives, iterateEffectiveEntities, RelationshipType } from '@ifc-lite/data';
 import {
   declaredProjectUnits,
-  extractProjectUnits,
   ProjectUnits,
   projectUnitSiScale,
   readCurrentProjectUnits,
@@ -25,20 +24,13 @@ import {
 } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { ProjectUnitData, ProjectUnitsData } from '../types.js';
+import { ProjectUnitReader, type DimensionUnitType } from './project-unit-reader.js';
+
+export type { DimensionUnitType };
 
 type RelatedLookup = NonNullable<Parameters<typeof resolveOwningIfcProjectId>[1]>;
 
-export type DimensionUnitType = 'LENGTHUNIT' | 'AREAUNIT' | 'VOLUMEUNIT' | 'MASSUNIT' | 'TIMEUNIT';
-
 const MAX_PROJECTS = 64;
-
-const UNIT_TYPE_SETS: Readonly<Record<DimensionUnitType, ReadonlySet<string>>> = {
-  LENGTHUNIT: new Set(['LENGTHUNIT']),
-  AREAUNIT: new Set(['AREAUNIT']),
-  VOLUMEUNIT: new Set(['VOLUMEUNIT']),
-  MASSUNIT: new Set(['MASSUNIT']),
-  TIMEUNIT: new Set(['TIMEUNIT']),
-};
 
 const SI_DEFAULT_SYMBOL: Readonly<Record<DimensionUnitType, string>> = {
   LENGTHUNIT: 'm',
@@ -127,8 +119,7 @@ export class ProjectUnitResolver {
   readonly projects: number[] | null;
   private readonly hasEdits: boolean;
   private readonly stated: ProjectUnits | undefined;
-  private readonly sourceUnits = new Map<number | undefined, ProjectUnits | null>();
-  private readonly liveUnits = new Map<string, ProjectUnits | null>();
+  private readonly reader: ProjectUnitReader;
   private readonly anyExplicit = new Map<DimensionUnitType, boolean>();
   private readonly dimCache = new Map<string, ProjectUnitData>();
   private readonly agreedCache = new Map<DimensionUnitType, ProjectUnitData>();
@@ -138,50 +129,20 @@ export class ProjectUnitResolver {
     private readonly view?: MutablePropertyView | null,
   ) {
     this.projects = effectiveProjectIds(store, view);
+    this.reader = new ProjectUnitReader(store, view, this.projects);
     this.hasEdits = Boolean(view?.hasPendingChanges());
     this.stated = store.entityIndex ? declaredProjectUnits(store.entityIndex) : undefined;
   }
 
-  private readSourceProjectUnits(projectId: number | undefined): ProjectUnits | null {
-    if (!this.sourceUnits.has(projectId)) {
-      if (!this.store.source?.length) {
-        this.sourceUnits.set(projectId, null);
-      } else {
-        try {
-          this.sourceUnits.set(projectId, extractProjectUnits(this.store.source, this.store.entityIndex, projectId));
-        } catch {
-          // swallow-ok: unreadable project units are surfaced as `{ unresolved: true }`
-          this.sourceUnits.set(projectId, null);
-        }
-      }
-    }
-    return this.sourceUnits.get(projectId) ?? null;
-  }
-
-  private readLiveProjectUnits(projectId: number | undefined, unitType: DimensionUnitType): ProjectUnits | null {
-    const key = `${projectId ?? ''}|${unitType}`;
-    if (!this.liveUnits.has(key)) {
-      const current = readCurrentProjectUnits(
-        this.store,
-        this.view ?? undefined,
-        projectId,
-        UNIT_TYPE_SETS[unitType],
-      );
-      this.liveUnits.set(key, current.status === 'available' ? current.value : null);
-    }
-    return this.liveUnits.get(key) ?? null;
-  }
-
   private readUnits(projectId: number | undefined, unitType: DimensionUnitType): ProjectUnits | null {
-    return this.hasEdits
-      ? this.readLiveProjectUnits(projectId, unitType)
-      : this.readSourceProjectUnits(projectId);
+    return this.hasEdits ? this.reader.live(projectId, unitType) : this.reader.source(projectId);
   }
 
   /**
-   * In a multi-project file, a project that omits `UnitsInContext` (or omits a
-   * dimension) must not silently default to SI `1` if another project declares
-   * a unit for that dimension (or `LENGTHUNIT` for derived area/volume).
+   * In a multi-project file, a dimension that a project leaves out, and does not
+   * have from the first project either ({@link ProjectUnitReader}), must not
+   * silently default to SI `1` if another project declares a unit for it (or
+   * `LENGTHUNIT` for derived area/volume).
    */
   private allowsOmittedDefault(unitType: DimensionUnitType): boolean {
     if (!this.projects || this.projects.length <= 1) return true;
@@ -227,17 +188,17 @@ export class ProjectUnitResolver {
     }
     const allowDefault = this.allowsOmittedDefault(unitType);
     if (!this.hasEdits) {
-      const units = this.readSourceProjectUnits(projectId);
+      const units = this.reader.source(projectId);
       if (!units) return { unresolved: true };
       return resolveDimensionFromUnits(units, unitType, allowDefault);
     }
-    const own = this.readLiveProjectUnits(projectId, unitType);
+    const own = this.reader.live(projectId, unitType);
     if (!own) return { unresolved: true };
     if (own.resolvedForUnitType(unitType) !== undefined || (unitType !== 'AREAUNIT' && unitType !== 'VOLUMEUNIT')) {
       return resolveDimensionFromUnits(own, unitType, allowDefault);
     }
     if (!own.isOmitted(unitType)) return { unresolved: true };
-    const lengthUnits = this.readLiveProjectUnits(projectId, 'LENGTHUNIT');
+    const lengthUnits = this.reader.live(projectId, 'LENGTHUNIT');
     if (!lengthUnits) return { unresolved: true };
     return resolveDimensionFromUnits(lengthUnits, unitType, allowDefault);
   }
@@ -269,7 +230,7 @@ export class ProjectUnitResolver {
   originalDimensionForProject(projectId: number | undefined, unitType: DimensionUnitType): ProjectUnitData {
     if (this.stated) return resolveDimensionFromUnits(this.stated, unitType, true);
     if (this.store.schemaVersion === 'IFC5') return resolveDimensionFromUnits(ProjectUnits.empty(), unitType, true);
-    const units = this.readSourceProjectUnits(projectId);
+    const units = this.reader.source(projectId);
     return units ? resolveDimensionFromUnits(units, unitType, true) : { unresolved: true };
   }
 }

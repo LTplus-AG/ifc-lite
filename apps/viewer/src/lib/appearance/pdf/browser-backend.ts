@@ -138,9 +138,8 @@ export function browserPdfBackend(): PdfEngineBackend {
       const factory = new CanvasFactory(),
         target = factory.create(width, height);
       return {
-        // PDF.js types expose DOM canvas only; its CanvasGraphics consumes the shared 2D API.
-        canvas: target.canvas as unknown as HTMLCanvasElement,
-        context: target.context as unknown as CanvasRenderingContext2D,
+        canvas: target.canvas,
+        context: target.context,
         async png() {
           return new Uint8Array(
             await (

@@ -73,6 +73,11 @@ export function serializeAttributeSlot(
   onRejected?: OnSlotRejected,
 ): string {
   const form = { note, registry: typeRegistry(version, countSchema) };
+  // Shared STEP log parity (#14981) preserves bare booleans in the initial
+  // IFC2X3 IfcAppliedValue.AppliedValue slot. Keep positional edits strict.
+  if (version === 'IFC2X3' && entityType.toUpperCase() === 'IFCAPPLIEDVALUE' && index === 2 && typeof value === 'boolean') {
+    return serializeSlotValue(value, form);
+  }
   const qualified = serializeAuthoredSelectSlot(entityType, index, value, form);
   if (qualified.kind === 'written') return qualified.token;
   if (qualified.kind === 'rejected') {

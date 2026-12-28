@@ -10,6 +10,7 @@
  * `step-attribute-mutations.ts` (#3184).
  */
 
+import { earlierSelect, type SelectSource } from './step-earlier-select.js';
 import type { NoteWhole } from './rounded-records.js';
 import { IFC_ENTITY_NAMES, isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
@@ -200,13 +201,14 @@ export function serializePositionalOverride(
   note?: NoteWhole,
   countSchema?: IfcSchemaVersion,
   onRejected?: (reason: string) => void,
+  source?: SelectSource,
 ): string | null {
   const form = { note, registry: typeRegistry(schemaVersion, countSchema) };
   const qualified = serializeAuthoredSelectSlot(entityType, index, value, form);
   if (qualified.kind === 'written') return qualified.token;
   if (qualified.kind === 'rejected') {
     onRejected?.(qualified.reason);
-    return null;
+    return earlierSelect(source, entityType, index, value, form);
   }
   if (isTypedMarker(value) && !isLiteralMarker(value)) return serializeSlotValue(value, form);
   const whole = getWholeTypedSlots(entityType, schemaVersion, countSchema).has(index);

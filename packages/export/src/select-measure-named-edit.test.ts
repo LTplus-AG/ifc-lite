@@ -296,6 +296,116 @@ describe.each(['alone', 'in a merge'] as const)('positional and initial measures
   ];
   const solid = 'IFCFIXEDREFERENCESWEPTAREASOLID';
 
+  it.each([true, false])('refuses boolean %s as a descriptive curve width (#14996)', async (value) => {
+    let added = 0;
+    const { text, warnings } = await exportDoc('IFC4', [
+      "#2=IFCCURVESTYLE('s',$,IFCPOSITIVELENGTHMEASURE(0.5),$,$);",
+    ], v => {
+      added = v.createEntity('IfcCurveStyle', ['new', null, null, null, null]).expressId;
+      for (const id of [2, added]) v.setPositionalAttribute(id, 2, value);
+    }, how);
+    expect(parseLineAttrs(text, 2, 'IFCCURVESTYLE')[2]).toEqual(['IFCPOSITIVELENGTHMEASURE', 0.5]);
+    expect(parseLineAttrs(text, added, 'IFCCURVESTYLE')[2]).toBeNull();
+    for (const id of [2, added]) {
+      expect(warnings.filter(w => w.includes(`entity #${id}: attribute CurveWidth not written`))).toHaveLength(1);
+    }
+  });
+
+  it.each([false, true])('recovers a measure after undo, with undone retype %s (#14996)', async (retype) => {
+    let added = 0;
+    const { text, warnings } = await exportDoc('IFC4X3', [
+      ...geometry,
+      '#5=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,IFCPARAMETERVALUE(0.25),$,#4);',
+    ], v => {
+      const original = 'IfcFixedReferenceSweptAreaSolid';
+      added = v.createEntity(original, [
+        '#2', null, '#3', { typed: { type: 'IfcParameterValue', value: 0.25 } }, null, '#4',
+      ]).expressId;
+      for (const id of [5, added]) {
+        const wrong = { typed: { type: 'IfcLabel', value: 'wrong' } };
+        v.setPositionalAttribute(id, 3, { typed: { type: 'IfcLengthMeasure', value: 4 } });
+        v.setPositionalAttribute(id, 3, wrong);
+        const edit = v.setPositionalAttribute(id, 3, { typed: { type: 'IfcLengthMeasure', value: 5 } });
+        v.replayRecord(edit, 'undo', () => v.setPositionalAttribute(id, 3, wrong, true));
+        if (retype) {
+          const change = v.setEntityType(id, 'IfcSurfaceCurveSweptAreaSolid', null, original);
+          v.replayRecord(change, 'undo', () => v.removeTypeMutation(id));
+        }
+      }
+    }, how);
+    for (const id of [5, added]) {
+      expect(parseLineAttrs(text, id, solid)[3]).toEqual(['IFCLENGTHMEASURE', 4]);
+      expect(warnings.filter(w => w.includes(`entity #${id}: attribute StartParam not written`))).toHaveLength(1);
+    }
+  });
+
+  it('keeps the last writable scalar and an explicit clear across refused edits (#14996)', async () => {
+    let added = 0;
+    const { text, warnings } = await exportDoc('IFC4X3', [
+      ...geometry,
+      '#5=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,IFCPARAMETERVALUE(0.25),IFCLENGTHMEASURE(3.),#4);',
+    ], v => {
+      added = v.createEntity('IfcFixedReferenceSweptAreaSolid', [
+        '#2', null, '#3', null, { typed: { type: 'IfcLengthMeasure', value: 3 } }, '#4',
+      ]).expressId;
+      for (const id of [5, added]) {
+        v.setPositionalAttribute(id, 3, { typed: { type: 'IfcLengthMeasure', value: 4 } });
+        v.setPositionalAttribute(id, 3, { typed: { type: 'IfcLabel', value: 'wrong' } });
+        v.setPositionalAttribute(id, 3, 2);
+        v.setPositionalAttribute(id, 4, null);
+        v.setPositionalAttribute(id, 4, [1, 2]);
+      }
+    }, how);
+    for (const id of [5, added]) {
+      expect(parseLineAttrs(text, id, solid).slice(3, 5)).toEqual([['IFCLENGTHMEASURE', 4], null]);
+      for (const name of ['StartParam', 'EndParam']) {
+        expect(warnings.filter(w => w.includes(`entity #${id}: attribute ${name} not written`))).toHaveLength(1);
+      }
+    }
+  });
+
+  it('refuses non-members on source, initial and edited scalar slots (#14996)', async () => {
+    const invalid = ['.T.', '.F.', '.U.', true, [1, 2], { typed: { type: 'IfcLabel', value: 'wrong' } }];
+    const added: number[] = [];
+    const { text, warnings } = await exportDoc('IFC4X3', [
+      ...geometry,
+      ...invalid.map((_, i) =>
+        `#${10 + i}=IFCCURVESEGMENT(.CONTINUOUS.,#8,IFCLENGTHMEASURE(1.),IFCPARAMETERVALUE(2.),#3);`),
+    ], v => {
+      for (const [i, bad] of invalid.entries()) {
+        v.setPositionalAttribute(10 + i, 2, bad);
+        const id = v.createEntity('IfcCurveSegment', [
+          '.CONTINUOUS.', '#8', bad, { typed: { type: 'IfcParameterValue', value: 2 } }, '#3',
+        ]).expressId;
+        v.setPositionalAttribute(id, 3, bad);
+        added.push(id);
+      }
+    }, how);
+    for (const [i, id] of added.entries()) {
+      expect(parseLineAttrs(text, 10 + i, 'IFCCURVESEGMENT')[2]).toEqual(['IFCLENGTHMEASURE', 1]);
+      expect(parseLineAttrs(text, id, 'IFCCURVESEGMENT').slice(2, 4)).toEqual([null, ['IFCPARAMETERVALUE', 2]]);
+    }
+    expect(warnings.filter(w => w.includes('not written') && w.includes('IfcCurveMeasureSelect')))
+      .toHaveLength(3 * invalid.length);
+  });
+
+  it('qualifies dotted booleans and preserves LOGICAL unknown only where permitted (#14996)', async () => {
+    const { text, warnings } = await exportDoc('IFC4', [
+      "#5=IFCBOUNDARYNODECONDITION('bc',$,$,IFCBOOLEAN(.T.),$,$,$);",
+      "#6=IFCPROPERTYSINGLEVALUE('test',$,$,$);",
+    ], v => {
+      v.setPositionalAttribute(5, 1, '.T.');
+      v.setPositionalAttribute(5, 2, '.F.');
+      v.setPositionalAttribute(5, 3, '.U.');
+      v.setPositionalAttribute(6, 2, '.U.');
+    }, how);
+    expect(text).toContain("IFCBOUNDARYNODECONDITION('bc',IFCBOOLEAN(.T.),IFCBOOLEAN(.F.),IFCBOOLEAN(.T.),");
+    expect(text).toContain("IFCPROPERTYSINGLEVALUE('test',$,IFCLOGICAL(.U.),$)");
+    expect(warnings.filter(w => w.includes('not written'))).toEqual([
+      expect.stringContaining('TranslationalStiffnessZ'),
+    ]);
+  });
+
   it('retains previous members and omits only refused initial slots', async () => {
     let segment = 0;
     let created = 0;

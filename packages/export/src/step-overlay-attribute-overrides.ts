@@ -118,11 +118,9 @@ export function applyOverlayEntityOverrides(
       if (index < 0 || index >= args.length) continue;
       let rejected: string | undefined;
       const serialized = noteSlot(rounded, index, (note) =>
-        serializePositionalOverride(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema, (reason) => { rejected = reason; }));
-      if (serialized === null) {
-        if (rejected) onRejected?.(attrNames[index] ?? String(index), rejected);
-        continue;
-      }
+        serializePositionalOverride(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema, (reason) => { rejected = reason; }, source));
+      if (rejected) onRejected?.(attrNames[index] ?? String(index), rejected);
+      if (serialized === null) continue;
       args[index] = serialized;
     }
   }

@@ -27,15 +27,12 @@
  * not auto-qualified.
  */
 
-import { IFC_ENTITY_NAMES, isCompleteStepNumericLiteral } from '@ifc-lite/data';
+import { getSelectSlots, isOptionalSlot, isSelectType } from './select-slot-schema.js';
+import { isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { ifc4Registry } from './ifc4-registry.js';
 import type { IfcAttributeValue, SchemaRegistry } from '@ifc-lite/parser';
 import { resolveExpressBase, serializeTypedMarker, type SlotForm } from './step-serialization.js';
-
-function isSelectType(type: string, registry: SchemaRegistry = ifc4Registry()): boolean {
-  return Object.prototype.hasOwnProperty.call(registry.selects, type);
-}
 
 function isDefinedType(type: string, registry: SchemaRegistry = ifc4Registry()): boolean {
   return Object.prototype.hasOwnProperty.call(registry.types, type);
@@ -90,38 +87,6 @@ export function getSelectDefinedLeaves(selectName: string, registry: SchemaRegis
   }
   cache.set(selectName, leaves);
   return leaves;
-}
-
-// Memoized, per registry, `ENTITY` → Map<slotIndex, selectName> for scalar
-// (non-aggregate) slots whose declared type is a SELECT.
-const selectSlotCache = new WeakMap<SchemaRegistry, Map<string, Map<number, string>>>();
-
-function getSelectSlots(entityType: string, registry: SchemaRegistry = ifc4Registry()): Map<number, string> {
-  let cache = selectSlotCache.get(registry);
-  if (!cache) selectSlotCache.set(registry, (cache = new Map()));
-  const key = entityType.toUpperCase();
-  const cached = cache.get(key);
-  if (cached) return cached;
-  const slots = new Map<number, string>();
-  const canonical = IFC_ENTITY_NAMES[key] ?? entityType;
-  const entity = Object.prototype.hasOwnProperty.call(registry.entities, canonical)
-    ? registry.entities[canonical]
-    : undefined;
-  const attrs = entity?.allAttributes ?? entity?.attributes ?? [];
-  attrs.forEach((attr, i) => {
-    // Only scalar SELECT slots — an aggregate of a select carries a list value
-    // and is left to the default serializer.
-    if (!attr.isArray && !attr.isList && !attr.isSet && isSelectType(attr.type, registry)) {
-      slots.set(i, attr.type);
-    }
-  });
-  cache.set(key, slots);
-  return slots;
-}
-
-function isOptionalSlot(entityType: string, index: number, registry: SchemaRegistry): boolean {
-  const entity = registry.entities[IFC_ENTITY_NAMES[entityType.toUpperCase()] ?? entityType];
-  return (entity?.allAttributes ?? entity?.attributes)?.[index]?.optional === true;
 }
 
 /**
@@ -207,6 +172,39 @@ export function serializeAuthoredSelectSlot(
   const registry = form.registry ?? ifc4Registry();
   const select = getSelectSlots(entityType, registry).get(index);
   if (!select) return { kind: 'not-numeric-select' };
+  // Some other SELECTs admit aggregate members (e.g. IfcPropertySetDefinitionSet).
+  // Only measure SELECTs here require a primitive or entity alternative.
+  if (value !== null && (typeof value === 'boolean' || Array.isArray(value)
+    || (typeof value === 'object' && 'typed' in value)
+    || (typeof value === 'string' && /^\.[A-Z0-9_]+\.$/i.test(value.trim())))) {
+    const leaves = getSelectDefinedLeaves(select, registry);
+    if ([...leaves.values()].some(base => NUMERIC_BASES.has(base))) {
+      if (typeof value === 'string' || typeof value === 'boolean') {
+        return serializeNamedSelectSlot(entityType, index, typeof value === 'boolean' ? (value ? '.T.' : '.F.') : value, form);
+      }
+      if (Array.isArray(value)) return { kind: 'rejected', reason: invalidSelectMember('list', select) };
+      const { type, value: inner } = value.typed;
+      const upper = type.toUpperCase();
+      const token = upper.startsWith('IFC') ? upper : 'IFC' + upper;
+      // Preserve the writer's hard failure for a malformed STEP identifier.
+      if (!/^IFC[A-Z][A-Z0-9_]*$/.test(token)) return { kind: 'not-numeric-select' };
+      const member = [...leaves.keys()].find(name => name.toUpperCase() === token);
+      if (!member || Array.isArray(inner)) return { kind: 'rejected', reason: invalidSelectMember(type, select) };
+      const base = leaves.get(member)!;
+      if ((base === 'BOOLEAN' || base === 'LOGICAL') && typeof inner === 'string'
+        && !/^(?:true|false|t|f|0|1|\.[tf]\.)$/i.test(inner.trim())
+        && !(base === 'LOGICAL' && /^(?:unknown|u|\.u\.)$/i.test(inner.trim()))) {
+        return { kind: 'rejected', reason: invalidSelectMember(inner, select) };
+      }
+      // Let the typed writer throw its shared STEP error for non-finite
+      // conversions (#7679). Only reject coercible but invalid inputs here.
+      if (NUMERIC_BASES.has(base) && Number.isFinite(Number(inner))
+        && (typeof inner === 'boolean' || !isCompleteStepNumericLiteral(String(inner).trim()))) {
+        return { kind: 'rejected', reason: invalidSelectMember(String(inner), select) };
+      }
+      return { kind: 'written', token: serializeTypedMarker(member, inner, form) };
+    }
+  }
   if (typeof value === 'string') {
     const reference = selectReference(value, select, registry);
     if (reference) return reference;

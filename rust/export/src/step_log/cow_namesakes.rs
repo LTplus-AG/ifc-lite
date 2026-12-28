@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::super::base::{PSet, HAS_PROPERTIES_SLOT};
 use super::super::extract::extract_entity;
+use super::super::generate::source_global_id;
 use super::super::jsval::JsVal;
 use super::super::live_members::{current_line, set_member_ids, LiveMember};
 use super::super::pass::Pass;
@@ -50,6 +51,11 @@ fn current_global_id(pass: &Pass<'_, '_>, set: u32) -> Option<String> {
         .and_then(JsVal::as_str)
         .filter(|guid| ifc_lite_core::guid::is_global_id_shaped(guid))
         .map(str::to_string)
+}
+
+/// The GlobalId source set `set` had in the file, when it is well formed.
+fn saved_global_id(pass: &Pass<'_, '_>, set: u32) -> Option<String> {
+    source_global_id(pass, set).filter(|guid| ifc_lite_core::guid::is_global_id_shaped(guid))
 }
 
 /// The members of source set `set`, or none when the session changed which
@@ -137,6 +143,14 @@ pub(crate) fn namesake_sources(
             .filter_map(|source| current_global_id(pass, source.set))
             .collect();
         if ids.iter().collect::<HashSet<_>>().len() < sources.len() {
+            continue;
+        }
+        let mut seen_saved = HashSet::new();
+        if sources
+            .iter()
+            .filter_map(|source| saved_global_id(pass, source.set))
+            .any(|saved| !seen_saved.insert(saved))
+        {
             continue;
         }
         let same_name: Vec<&PSet> = base.iter().filter(|set| set.name == name).collect();

@@ -756,6 +756,46 @@
      ]
     }
    ]
+  },
+  {
+   "name": "element, both sets with one GlobalId, second set GlobalId edited: a property of the first set",
+   "source": "element, both sets with one GlobalId",
+   "mutations": [
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 15,
+     "attributeName": "GlobalId",
+     "newValue": "0psets2000000000000002"
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 20,
+     "psetName": "Pset_Same",
+     "propName": "PropA",
+     "newValue": "a2",
+     "valueType": 0,
+     "oldValue": "a"
+    }
+   ],
+   "expected": [
+    {
+     "attached": "relationship",
+     "globalId": "<new>",
+     "description": "$",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('a2'),$)"
+     ]
+    },
+    {
+     "attached": "relationship",
+     "globalId": "<new>",
+     "description": "$",
+     "members": [
+      "IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('b'),$)",
+      "IFCPROPERTYSINGLEVALUE('Shared',$,IFCTEXT('second'),$)"
+     ]
+    }
+   ]
   }
  ]
 }

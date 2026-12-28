@@ -20,7 +20,7 @@ import type { LiveMember } from './step-pset-live-members.js';
 import { readLeadingGuid } from './merged-guid.js';
 import { attributeEdit, currentSetLine } from './step-native-set-record.js';
 import { editedSourceEnumerations } from './step-property-set-enumerations.js';
-import { type PropertySetContext, getSourcePropertyIdsInSet } from './step-property-set-readers.js';
+import { type PropertySetContext, entityLineText, getSourcePropertyIdsInSet } from './step-property-set-readers.js';
 import { sourceSetText } from './step-property-set-source-text.js';
 import { editedSourceMemberUnits, unmodifiedSourceMembers } from './step-pset-copy-on-write.js';
 import { reusedMember } from './step-renamed-members.js';
@@ -45,6 +45,12 @@ function currentGlobalId(ctx: PropertySetContext, setId: number): string | null 
   }
 }
 
+/** The GlobalId source set `setId` had in the file; null when absent or malformed. */
+function savedGlobalId(ctx: PropertySetContext, setId: number): string | null {
+  const line = entityLineText(ctx, setId);
+  return line === null ? null : readLeadingGuid(line);
+}
+
 /** Set name → GlobalId → source set, for every name that several distinct source sets share. */
 function sourcesByGlobalId(
   ctx: PropertySetContext, view: MutablePropertyView, entityId: number,
@@ -64,11 +70,18 @@ function sourcesByGlobalId(
     // A set made anew after a deletion of the name replaces none of them.
     if (sets.size < 2 || view.isPropertySetDeleted?.(entityId, name)) continue;
     const byGlobalId = new Map<string, SourceInstance>();
+    const seenSaved = new Set<string>();
+    let repeatedSaved = false;
     for (const source of sets.values()) {
       const globalId = currentGlobalId(ctx, source.setId);
       if (globalId !== null) byGlobalId.set(globalId, source);
+      const saved = savedGlobalId(ctx, source.setId);
+      if (saved !== null) {
+        if (seenSaved.has(saved)) repeatedSaved = true;
+        else seenSaved.add(saved);
+      }
     }
-    if (byGlobalId.size === sets.size) found.set(name, byGlobalId);
+    if (!repeatedSaved && byGlobalId.size === sets.size) found.set(name, byGlobalId);
   }
   return found;
 }

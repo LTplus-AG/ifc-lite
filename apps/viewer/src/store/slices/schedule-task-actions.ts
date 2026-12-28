@@ -24,7 +24,7 @@ import {
   dropTaskProducts,
 } from './schedule-edit-helpers.js';
 import { taskFinishEpoch, taskStartIso, plannedEditBase } from './schedule-task-dates.js';
-import { computeScheduleRange } from './schedule-selectors.js';
+import { collectTaskDeletionPlan, computeScheduleRange } from './schedule-selectors.js';
 import {
   commitEdit,
   pickExistingFields,
@@ -175,20 +175,7 @@ export function createScheduleTaskActions(set: ScheduleSet, get: ScheduleGet): S
       pushScheduleSnapshot(get, set, `Delete task: ${target.name || 'untitled'}`);
       const next = cloneExtraction(current);
 
-      // Cycle-safe BFS across descendants.
-      const byId = new Map(next.tasks.map(t => [t.globalId, t] as const));
-      const doomedIds = new Set<string>();
-      const queue: string[] = [globalId];
-      while (queue.length > 0) {
-        const g = queue.shift()!;
-        if (doomedIds.has(g)) continue;
-        doomedIds.add(g);
-        const task = byId.get(g);
-        if (!task) continue;
-        for (const child of task.childGlobalIds) {
-          if (!doomedIds.has(child)) queue.push(child);
-        }
-      }
+      const { doomedIds } = collectTaskDeletionPlan(next.tasks, globalId);
 
       for (const t of next.tasks) {
         if (doomedIds.has(t.globalId)) continue;

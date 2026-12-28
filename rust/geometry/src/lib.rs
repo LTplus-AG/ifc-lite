@@ -275,6 +275,7 @@ pub use processors::{
 };
 pub use alignment::{AlignmentCurve, AlignmentFrame};
 pub use alignment_axis::locate_axis_curve;
+pub use curve_segment::budget::with_alignment_sampling_budget;
 pub use alignment_sampling::{
     sample_alignment_axes, AlignmentAxis, AlignmentSample, AlignmentSamplingDiagnostic,
     AlignmentSamplingDiagnosticCode, AlignmentSamplingOptions, AlignmentSamplingReport,

@@ -130,23 +130,29 @@ export interface StoreRoomPlacements {
 }
 
 /** The baked model-space move includes its inherited part. Room bookkeeping still records each edit only on its owner. */
-type BakedPlacement = FilePlacement & { ownMove: FilePlacement['move'] };
+type BakedPlacement = FilePlacement & { ownMove: FilePlacement['move']; carrierYaws: Array<[number, number]> };
 export type BakedFilePlacement = (roomId: string, entityId: number) => BakedPlacement;
 
 const ZERO_FILE_PLACEMENT: FilePlacement = { move: [0, 0, 0], yaw: 0 };
 const rememberedByStore = new WeakMap<IfcDataStore, Map<string, StoreRoomPlacements>>();
 
-/** Own room placement plus translations inherited through the file's placement chain. */
+/** Own room placement plus translations and per-carrier yaws inherited through the file's placement chain. */
 export function filePlacementWithCarriedMove(
   file: ReadonlyMap<number, FilePlacement>, id: number, carriers: (id: number) => Iterable<number>,
 ): BakedPlacement {
   const own = file.get(id) ?? ZERO_FILE_PLACEMENT;
   const move: FilePlacement['move'] = [...own.move];
+  const carrierYaws: Array<[number, number]> = [];
   if (file.size > 0) for (const parent of carriers(id)) {
-    const carried = file.get(parent)?.move;
-    if (carried) for (let axis = 0; axis < 3; axis++) move[axis] += carried[axis];
+    const carried = file.get(parent);
+    if (!carried) continue;
+    for (let axis = 0; axis < 3; axis++) move[axis] += carried.move[axis];
+    if (Math.abs(Math.atan2(Math.sin(carried.yaw), Math.cos(carried.yaw))) > 1e-4) {
+      carrierYaws.push([parent, carried.yaw]);
+    }
   }
-  return { move, yaw: own.yaw, ownMove: [...own.move] };
+  carrierYaws.sort((a, b) => a[0] - b[0]);
+  return { move, yaw: own.yaw, ownMove: [...own.move], carrierYaws };
 }
 
 /**
@@ -160,7 +166,7 @@ export function snapshotFilePlacements(
   carriers: (id: number) => Iterable<number>,
 ): BakedFilePlacement {
   const rooms = rememberedByStore.get(store);
-  const empty = (): BakedPlacement => ({ move: [0, 0, 0], yaw: 0, ownMove: [0, 0, 0] });
+  const empty = (): BakedPlacement => ({ move: [0, 0, 0], yaw: 0, ownMove: [0, 0, 0], carrierYaws: [] });
   if (!rooms || rooms.size === 0) return empty;
   const ids = [...entityIds];
   const captured = new Map<string, Map<number, BakedPlacement>>();
@@ -171,7 +177,9 @@ export function snapshotFilePlacements(
   }
   return (roomId, entityId) => {
     const found = captured.get(roomId)?.get(entityId);
-    return found ? { move: [...found.move], yaw: found.yaw, ownMove: [...found.ownMove] } : empty();
+    return found
+      ? { move: [...found.move], yaw: found.yaw, ownMove: [...found.ownMove], carrierYaws: found.carrierYaws.map(([p, y]) => [p, y]) }
+      : empty();
   };
 }
 

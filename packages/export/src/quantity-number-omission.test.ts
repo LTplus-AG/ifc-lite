@@ -193,6 +193,15 @@ describe('an IFC4X3 file that holds IfcQuantityNumber, converted to an older sch
           `${prefix}Quantity 'Only' in 'Qto_Only' of #8 (${WALL}): 3 was left out, because ${schema} has no IfcQuantityNumber.`,
           `${prefix}Quantity 'Nested' in 'Qto_Type' of #33 (0OSuGGYUFyIf0LtE29OSuI): 7 was left out, because ${schema} has no IfcQuantityNumber.`,
         ]));
+        // #14777 A merge has to use the exact model-prefixed line, also for nested quantities.
+        const details = stats.warningDetails?.filter(d => String(d.code).startsWith('quantity')) ?? [];
+        expect(details.map(d => d.message)).toEqual(stats.warnings.filter(line => line.includes('has no IfcQuantityNumber')));
+        expect(details.map(d => [d.code, d.model, d.params?.name])).toEqual([
+          ['quantityShared', prefix ? 'm' : undefined, 'Ratio'],
+          ['quantityOwned', prefix ? 'm' : undefined, 'Only'],
+          ['quantityOwned', prefix ? 'm' : undefined, 'Nested'],
+        ]);
+        expect(details[0].params).toMatchObject({ holder: "'Qto_Mixed'", owner: `#8 (${WALL})`, others: 1, schema, value: '0.5' });
         expectNoDanglingReference(text);
       }
 
@@ -304,4 +313,15 @@ describe('an IFC4X3 file that holds IfcQuantityNumber, converted to an older sch
       `b: Quantity 'Ratio' in 'Qto_File' of #8 (${WALL}): 0.5 was left out, because IFC4 has no IfcQuantityNumber.`,
     ]);
   });
+});
+
+it('#14777 a quantity without an owner keeps the holder or its own record number', async () => {
+  const store = await parse(file('IFC4X3', `#10=IFCQUANTITYNUMBER('Single',$,$,0.25,$);
+#20=IFCQUANTITYNUMBER('Inside',$,$,0.75,$);
+#21=IFCELEMENTQUANTITY('0OSuGGYUFyIf0LtE29OSuN',$,'Area',$,$,(#20));`));
+  const { stats } = new StepExporter(store).export({ schema: 'IFC4' });
+  expect(stats.warningDetails).toEqual(expect.arrayContaining([
+    expect.objectContaining({ code: 'quantityAlone', params: { name: 'Single', value: '0.25', id: 10, schema: 'IFC4' } }),
+    expect.objectContaining({ code: 'quantityHeld', params: { name: 'Inside', value: '0.75', holder: "'Area'", schema: 'IFC4' } }),
+  ]));
 });

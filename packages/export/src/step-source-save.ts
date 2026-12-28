@@ -2,6 +2,7 @@
 
 import { asSourceBytes, parseSourceHeader, STEP_TRIVIA, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { changedValueDetails } from './changed-integer-values.js';
 import { patchSourceProperty } from './step-source-property.js';
 import { hasGeorefEdits } from './step-coordinate-options.js';
 import type { StepExportOptions, StepExportResult } from './step-export-types.js';
@@ -64,6 +65,7 @@ export function trySourceSave(
       modifiedEntityCount: hasEdits ? 1 : 0,
       fileSize: content.byteLength,
       warnings: changedValues.map(({ message }) => message),
+      warningDetails: changedValueDetails(changedValues),
       georeferencingWarnings: [],
       changedValues,
       unitWarnings: [],

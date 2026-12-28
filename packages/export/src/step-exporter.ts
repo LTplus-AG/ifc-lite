@@ -19,7 +19,7 @@ import { needsConversion, type IfcSchemaVersion } from './schema-converter.js';
 import { getCompleteEntityIndex, scanMaxExpressId } from './entity-iteration.js';
 import { createSourceRefReader } from './source-ref-bounds.js';
 import { writeSourceEntityLines } from './step-source-iteration.js';
-import { reportRoundedRecords } from './rounded-records.js';
+import { reportFinishedRecords } from './step-late-warnings.js';
 import { writeOverlayCreatedEntities } from './step-overlay-entities.js';
 import { cascadeWithheldRecords } from './step-withheld-cascade.js';
 import { convertAppendedLines, generatePropertyAndQuantitySetEntities } from './step-property-sets.js';
@@ -268,7 +268,7 @@ export class StepExporter {
     normalizeCoordinateMetadata(pass, options, () => allocatedExpressId(this.nextExpressId++));
     const countedRanges = yield* cascadeWithheldRecords(pass, [...generatedRanges, [appendedStart, pass.entities.length]]);
     this.nextExpressId = yield* finishStepConversion(pass, this.nextExpressId, countedRanges, options.keepQuantityNumbers, applyMutations ? this.mutationView?.getTypeMutations?.() : undefined);
-    reportRoundedRecords(pass);
+    reportFinishedRecords(pass);
     return { pass };
   }
 

@@ -5,11 +5,11 @@
 import { attached, deletesByName, detachSet, liveJournal, type DetachContext, type DetachedSets, type PropertySetDeletion } from './detached-sets.js';
 import { batchOverlayChanges, registerOverlayOrigin, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
 import { historyForEntity } from './indexed-mutation-history.js';
-import { recordIfRenamed } from './compound-recording.js';
-import { journalToExport, markRestored, replayRecorded, type Replaying, restoreSetRecorded, writeUnrecorded, type JournalScope } from './settled-journal.js';
+import { recordCompoundMutation, recordIfRenamed } from './compound-recording.js';
+import { createdWithMember, journalToExport, markRestored, replayRecorded, type Replaying, restoreSetRecorded, writeUnrecorded, type JournalScope } from './settled-journal.js';
 import { renamePropertyOnOwners } from './rename-owners.js';
 import { resolvePropertyPath } from './rename-property.js';
-import { restorePropertyRow } from './property-replay.js';
+import { hasRenamedSource, replayFileUnitPropertyOverlay, restorePropertyRow, validatePropertyUnitMarks, validateRestoredCreatedSets } from './property-replay.js';
 import { countOverlayRestores, overlayRestoreCount, returnToOverlayRestoreCount } from './overlay-restores.js';
 import { assertSynchronousEdit } from './synchronous-edit.js';
 import { runSparseAtomic } from './sparse-atomic.js';
@@ -27,7 +27,7 @@ import { collectEffectiveChanges, type AttributeExtractor } from './effective-ch
 import { replayOverlayMutations } from './apply-mutations.js';
 import type { Overlay } from './settled-journal-slots.js';
 import { MutableOverlayState } from './mutable-overlay-state.js';
-import { createPropertySetOverlay, deletePropertySetOverlay, readPropertiesForEntity,
+import { createPropertySetOverlay, deletePropertySetOverlay, readPropertiesForEntity, removeCreatedProperty,
   readPropertyMutation, readPropertyValue, removePropertyOverlay, writePropertyOverlay, type OverlayPropertySet } from './property-overlay-ops.js';
 import { createQuantitySetOverlay, deleteQuantityOverlay, deleteQuantitySetOverlayOp,
   readQuantitiesForEntity, removeQuantityMutationOverlay, settlePendingQuantityUnits, writeQuantityOverlay } from './quantity-overlay-ops.js';
@@ -64,6 +64,7 @@ export class MutablePropertyView extends MutableOverlayState {
       attributeLayout: (id, type) => attributeLayout(this.attributeSource, id, type),
       rebuild: snapshot => {
         const draft = this.detachedReadView(snapshot);
+        validateRestoredCreatedSets(draft.overlayContext());
         draft.configureExpressIdAllocator(() => this.expressIdFloor(), undefined, draftExpressIdLimit(this.expressIdLimit, 'trial'));
         for (const id of draft.getAttributeOverrideEntityIds()) draft.indexAttributeOverride(id);
         return draft.overlayState();
@@ -165,9 +166,7 @@ export class MutablePropertyView extends MutableOverlayState {
   /** The element's sets, edits applied. With `options.asked`, only those whose name it accepts; the others need not be decoded. */ getForEntity(entityId: number, baseProvider?: (baseId: number) => PropertySet[], options?: { asked?: (setName: string) => boolean }): OverlayPropertySet[] { return readPropertiesForEntity(this.overlayContext(), entityId, baseProvider, false, options?.asked); }
   getPropertyValue(entityId: number, psetName: string, propName: string): PropertyValue | null { return readPropertyValue(this.overlayContext(), entityId, psetName, propName) ?? null; }
   /** Check an effective rename source, including empty sets and null-valued members. */
-  propertyPathStatus(entityId: number, path: PropertyPath): 'present' | 'missing-property-set' | 'missing-property' {
-    return resolvePropertyPath(this.overlayContext(), entityId, path).status;
-  }
+  propertyPathStatus(entityId: number, path: PropertyPath): 'present' | 'missing-property-set' | 'missing-property' { return resolvePropertyPath(this.overlayContext(), entityId, path).status; }
   /** Rename sets or rename/move members on all selected owners as one undo operation. */
   renameProperty(entityIds: Iterable<number>, from: PropertyPath, to: PropertyPath): void { renamePropertyOnOwners(this, entityIds, from, to, draft => draft.overlayContext()); }
   private readonly replaying: Replaying = { id: null, revision: () => this.getMutationRevision(), attributeLayout: id => this.getAttributeSlotNames(id) };
@@ -176,14 +175,9 @@ export class MutablePropertyView extends MutableOverlayState {
    * wrote before it threw stays, so a host that can fail halfway runs this inside `runAtomic`. */
   replayRecord<T>(record: Mutation, direction: 'undo' | 'redo', write: (known?: boolean) => T): T { return replayRecorded(() => this.mutationHistory, () => this.overlayContext(), record, direction, write, this.replaying); }
   /** Every edit passes here: one that is not recorded may undo or redo a recorded one (#14640). */
-  private write<T>(unrecorded: boolean, entityId: number, scope: JournalScope, edit: () => T, special?: 'forgets'): T {
-    return unrecorded && this.replaying.id === null ? writeUnrecorded(() => this.overlayContext(), entityId, scope, edit, special) : edit();
-  }
-  override restoreSetOverlay(snapshot: SetOverlaySnapshot): void {
-    restoreSetRecorded(() => this.mutationHistory, () => this.overlayContext(), snapshot, () => super.restoreSetOverlay(snapshot), this.replaying);
-  }
-  setProperty(
-    entityId: number, psetName: string, propName: string, value: PropertyValue,
+  private write<T>(unrecorded: boolean, entityId: number, scope: JournalScope, edit: () => T, special?: 'forgets'): T { return unrecorded && this.replaying.id === null ? writeUnrecorded(() => this.overlayContext(), entityId, scope, edit, special) : edit(); }
+  override restoreSetOverlay(snapshot: SetOverlaySnapshot): void { restoreSetRecorded(() => this.mutationHistory, () => this.overlayContext(), snapshot, () => super.restoreSetOverlay(snapshot), this.replaying); }
+  setProperty(entityId: number, psetName: string, propName: string, value: PropertyValue,
     valueType: PropertyValueType = PropertyValueType.String, unit?: string | null, skipHistory: boolean = false, dataType?: string,
   ): Mutation {
     return this.write(skipHistory, entityId, ['property', psetName, propName], () => recordIfRenamed(this, entityId, psetName, propName, skipHistory,
@@ -193,12 +187,26 @@ export class MutablePropertyView extends MutableOverlayState {
     return this.write(skipHistory, entityId, ['property', psetName, propName], () => recordIfRenamed(this, entityId, psetName, propName, skipHistory,
       view => removePropertyOverlay(view.overlayContext(), entityId, psetName, propName, skipHistory)));
   }
-  /** Drop the edit or deletion of a property, not recorded, so that the file's own shows again (#14668). */
-  removePropertyMutation(entityId: number, psetName: string, propName: string): void { if (this.getPropertyMutation(entityId, psetName, propName)) this.write(true, entityId, ['property', psetName, propName], () => this.deletePropertyMutation(entityId, overlayRowKey(entityId, psetName, propName))); }
+  /** A reset normally reveals the file (#14668). Record removal of a member the set creation or rename replays (#15349). */
+  removePropertyMutation(entityId: number, psetName: string, propName: string): void {
+    const row = this.getPropertyMutation(entityId, psetName, propName);
+    if (this.replaying.id === null && row?.operation === 'SET' && createdWithMember(this.overlayContext(), entityId, psetName, propName, row.renameDestination)) {
+      this.deleteProperty(entityId, psetName, propName);
+    } else if (row) this.write(true, entityId, ['property', psetName, propName], () => {
+      if (row.operation === 'SET') removeCreatedProperty(this.newPsets, entityId, psetName, propName);
+      this.deletePropertyMutation(entityId, overlayRowKey(entityId, psetName, propName));
+    });
+  }
   /** Undo or redo one record that keeps its rows, not recorded (#14640). */
   restoreRenamedRow(mutation: Mutation, side: 'before' | 'after'): void { this.write(true, mutation.entityId, ['property', mutation.psetName ?? '', mutation.propName], () => restorePropertyRow(this.overlayContext(), mutation, side)); }
-  createPropertySet(
-    entityId: number, psetName: string,
+  replayFileUnitProperty(mutation: Mutation, skipHistory = false): boolean {
+    validatePropertyUnitMarks(mutation);
+    const { entityId, psetName, propName } = mutation;
+    if (!psetName || !propName || !hasRenamedSource(this.getPropertyMutation(entityId, psetName, propName), this.mutationHistory, mutation)) return false;
+    const replay = (view: MutablePropertyView) => replayFileUnitPropertyOverlay(view.overlayContext(), view.mutationHistory, mutation, skipHistory);
+    return this.write(skipHistory, entityId, ['property', psetName, propName], () => skipHistory ? replay(this) : recordCompoundMutation(this, replay));
+  }
+  createPropertySet(entityId: number, psetName: string,
     properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>, besidePredefined = false,
   ): Mutation { return createPropertySetOverlay(this.overlayContext(), entityId, psetName, properties, undefined, besidePredefined); }
   deletePropertySet(entityId: number, psetName: string, options?: PropertySetDeletion): Mutation {
@@ -276,9 +284,7 @@ export class MutablePropertyView extends MutableOverlayState {
   *readNewEntityKinds(type?: string): IterableIterator<{ expressId: number; type: string }> {
     for (const row of type === undefined ? this.newEntities.peekValues() : this.newEntities.peekOfType(type)) yield { expressId: row.expressId, type: row.type };
   }
-  getCreatedExpressIdBounds(): { lowest: number; highest: number } {
-    return computeCreatedExpressIdBounds(this.newEntities, this.forgottenCreatedEntities);
-  }
+  getCreatedExpressIdBounds(): { lowest: number; highest: number } { return computeCreatedExpressIdBounds(this.newEntities, this.forgottenCreatedEntities); }
   hasNewEntity(id: number): boolean { return this.newEntities.has(id); }
   getNewEntityCount(): number { return this.newEntities.size; }
   getNewEntityCreationOrder(id: number): number | null { if (!this.newEntities.has(id)) return null; const order = this.newEntities.positionOf(id); return Number.isFinite(order) ? order : null; }
@@ -316,9 +322,7 @@ export class MutablePropertyView extends MutableOverlayState {
   getMutations(since = 0): Mutation[] { return liveJournal(this.mutationHistory.slice(since), this.detachedSets); }
   getMutationCount(): number { return this.mutationHistory.length; }
   getMutationsForEntity(entityId: number): Mutation[] { return liveJournal(historyForEntity(this.mutationHistory, entityId), this.detachedSets); }
-  getPropertyMutation(entityId: number, psetName: string, propName: string): Readonly<PropertyMutation> | undefined {
-    return readPropertyMutation(this.propertyMutations, entityId, psetName, propName);
-  }
+  getPropertyMutation(entityId: number, psetName: string, propName: string): Readonly<PropertyMutation> | undefined { return readPropertyMutation(this.propertyMutations, entityId, psetName, propName); }
   hasChanges(entityId?: number): boolean {
     return entityId === undefined ? this.hasPendingChanges() : hasEntityOverlayChanges({ ...this.overlayContext(), detachedSets: this.effectiveDetaches(entityId) }, entityId);
   }

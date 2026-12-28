@@ -5,24 +5,25 @@
 import {
   extractGeoreferencingOnDemand,
   extractLengthUnitScale,
+  inferMapUnitScaleFromLabel,
   type GeoreferenceInfo,
   type IfcDataStore,
   type MapConversion,
   type ProjectedCRS,
 } from '@ifc-lite/parser';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
-import { inferMapUnitScale } from './geo-scale';
 
 export {
   detectScaleUnitMismatch,
   getEffectiveHorizontalScale,
-  inferMapUnitScale,
   type ScaleUnitMismatch,
 } from './geo-scale';
 
 export interface GeorefMutationDataLike {
   projectedCRS?: Partial<ProjectedCRS>;
   mapConversion?: Partial<MapConversion>;
+  explicitMapConversion?: readonly (keyof MapConversion)[];
+  implicitMapConversion?: readonly (keyof MapConversion)[];
 }
 
 export interface EffectiveGeoreference extends GeoreferenceInfo {
@@ -106,6 +107,18 @@ export function getIfcLengthUnitScale(dataStore: IfcDataStore | null | undefined
   return extractLengthUnitScale(dataStore.source, dataStore.entityIndex);
 }
 
+/** Units the readers know but the STEP export cannot write: it leaves the MapUnit out, so the viewer must not convert to them. */
+const NOT_WRITTEN: readonly number[] = [0.0254, 0.9144, 1609.344]; // inch, yard, mile
+
+/**
+ * Metres per unit of a MapUnit name, matched whole by the readers' table: `DECAMETRE` is 10, not the 1 of the `METRE` it
+ * contains, and `SQUARE METRE` is no length (#14602). `fallback` for a name that is not known or cannot be written.
+ */
+export function inferMapUnitScale(mapUnit: string | undefined, fallback?: number): number | undefined {
+  const metres = inferMapUnitScaleFromLabel(mapUnit);
+  return metres === undefined || NOT_WRITTEN.includes(metres) ? fallback : metres;
+}
+
 export function mergeProjectedCRS(
   original: ProjectedCRS | undefined,
   mutations: Partial<ProjectedCRS> | undefined,
@@ -133,9 +146,10 @@ export function mergeProjectedCRS(
   // absent path (scale 1). A non-empty but unparseable MapUnit keeps today's
   // length-unit fallback.
   //
-  // An undo leaves the old values behind as pending ones, and those are no edits: the unit keeps the scale of the file,
-  // and the reference system what else the file says about it (#14805).
-  const unitEdited = mutations?.mapUnit !== undefined && mutations.mapUnit !== original?.mapUnit;
+  // An unchanged unit keeps the file's scale (#14805). An unreadable unit can also display as METRE:
+  // explicitly choosing METRE replaces that fallback, even though the label is identical.
+  const unitEdited = mutations?.mapUnit !== undefined
+    && (mutations.mapUnit !== original?.mapUnit || original?.mapUnitResolved === false);
   const renamed = mutations?.name !== undefined && mutations.name !== original?.name;
   const mapUnitScale = unitEdited
     ? inferMapUnitScale(mapUnit, mapUnit ? lengthUnitScale : undefined)
@@ -197,22 +211,46 @@ const POSITION = ['eastings', 'northings', 'orthogonalHeight'] as const;
 
 /**
  * The coordinates that nobody stated, which the merge shows as 0 (#14805). An edit that says what is shown anyway, as
- * an undo leaves it behind, states none. `foreign`: the original is in degrees of another reference system.
+ * an undo leaves it behind, states none unless explicitly supplied (#15192). `foreign`: the original is in degrees of
+ * another reference system.
  */
-function unstatedPosition(original: MapConversion | undefined, mutations: Partial<MapConversion> | undefined, foreign: readonly string[] = []): NonNullable<MapConversion['unstated']> {
+function unstatedPosition(
+  original: MapConversion | undefined,
+  mutations: Partial<MapConversion> | undefined,
+  foreign: readonly string[] = [],
+  explicit: readonly (keyof MapConversion)[] = [],
+  implicit: readonly (keyof MapConversion)[] = [],
+): NonNullable<MapConversion['unstated']> {
   return POSITION.filter((field) => {
+    if (implicit.includes(field) && (foreign.includes(field) || original?.unstated?.includes(field) === true)) return true;
     const value = mutations?.[field] ?? original?.[field];
     if (typeof value !== 'number' || !Number.isFinite(value)) return true;
+    if (explicit.includes(field) && mutations?.[field] !== undefined) return false;
     return value === original?.[field] && (foreign.includes(field) || original.unstated?.includes(field) === true);
   });
+}
+
+/** Coordinates of `original` that belong to a geographic/site source and lose meaning when renamed to another CRS. */
+export function foreignPositionFields(
+  original: Pick<GeoreferenceInfo, 'source' | 'projectedCRS' | 'mapConversion'> | null | undefined,
+  projectedCRS: Pick<ProjectedCRS, 'name'> | undefined,
+): readonly string[] {
+  if (!original || projectedCRS?.name === original.projectedCRS?.name) return [];
+  if (original.source === 'siteLocation' || (original.projectedCRS?.kind === 'geographic' && original.mapConversion?.orthogonalHeight)) {
+    return POSITION;
+  }
+  return original.projectedCRS?.kind === 'geographic' ? POSITION.slice(0, 2) : [];
 }
 
 export function mergeMapConversion(
   original: MapConversion | undefined,
   mutations: Partial<MapConversion> | undefined,
+  explicit?: readonly (keyof MapConversion)[],
+  implicit?: readonly (keyof MapConversion)[],
+  foreign: readonly string[] = [],
 ): MapConversion | undefined {
   if (!original && !mutations) return undefined;
-  const unstated = unstatedPosition(original, mutations);
+  const unstated = unstatedPosition(original, mutations, foreign, explicit, implicit);
   const zeroFactors = original?.zeroFactors?.filter((field) => (mutations?.[field] ?? 1) === 1); // shown as 1
   return {
     id: original?.id ?? 0,
@@ -279,16 +317,15 @@ export function getEffectiveGeoreference(
       lengthUnitScale,
     );
   }
-  const mapConversion = mergeMapConversion(original?.mapConversion, mutations?.mapConversion);
-
   // Another name does not move the point: until they are edited, the degrees are no position in the new system, and nor
   // is a height in the unit of the old one, unless it is 0.
-  const degrees = original?.source === 'siteLocation' || (original?.projectedCRS?.kind === 'geographic' && original.mapConversion?.orthogonalHeight)
-    ? POSITION : original?.projectedCRS?.kind === 'geographic' ? POSITION.slice(0, 2) : [];
-  if (mapConversion && degrees.length && projectedCRS?.name !== original?.projectedCRS?.name) {
-    const unstated = unstatedPosition(original?.mapConversion, mutations?.mapConversion, degrees);
-    if (unstated.length) mapConversion.unstated = unstated;
-  }
+  const mapConversion = mergeMapConversion(
+    original?.mapConversion,
+    mutations?.mapConversion,
+    mutations?.explicitMapConversion,
+    mutations?.implicitMapConversion,
+    foreignPositionFields(original, projectedCRS),
+  );
 
   if (!projectedCRS && !mapConversion) return null;
   return {
@@ -302,12 +339,15 @@ export function getEffectiveGeoreference(
   };
 }
 
-/** Display suffix for the map unit declared by an IfcProjectedCRS. */
-export function mapUnitDisplaySuffix(unit: string | undefined): 'm' | 'mm' | 'ftUS' | 'ft' {
-  const mapUnit = unit?.toUpperCase();
-  if (!mapUnit) return 'm';
-  if (/^MILLI(?:METRE|METER)S?$/.test(mapUnit)) return 'mm';
-  if (mapUnit.includes('US') && mapUnit.includes('FOOT')) return 'ftUS';
-  if (mapUnit.includes('FOOT') || mapUnit.includes('FEET')) return 'ft';
-  return 'm';
+const UNIT_SUFFIXES: ReadonlyArray<readonly [number, string]> = [
+  [1, 'm'], [0.001, 'mm'], [0.01, 'cm'], [1000, 'km'],
+  [0.0254, 'in'], [0.3048, 'ft'], [0.9144, 'yd'], [1609.344, 'mi'], [1200 / 3937, 'ftUS'],
+];
+
+/** Display suffix for the map unit declared by an IfcProjectedCRS; a unit without a common abbreviation shows by name. */
+export function mapUnitDisplaySuffix(unit: string | undefined): string {
+  if (!unit) return 'm';
+  const metres = inferMapUnitScaleFromLabel(unit);
+  if (metres === undefined) return unit;
+  return UNIT_SUFFIXES.find(([scale]) => Math.abs(metres - scale) <= 1e-12 * scale)?.[1] ?? unit;
 }

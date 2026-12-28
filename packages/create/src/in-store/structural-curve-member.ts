@@ -30,7 +30,7 @@ import type { StoreEditor } from '@ifc-lite/mutations';
 import { vecCross, vecNorm, assertFinitePoint3 } from '../ifc-creator-math.js';
 import type { Point3D } from '../types.js';
 import { toNativePoint3, type SpatialAnchor } from './anchor.js';
-import { emitLocalPlacement, ownerHistoryRef, productGuid } from './_emit-helpers.js';
+import { emitLocalPlacement, ownerHistoryRef, productGuid, stepText } from './_emit-helpers.js';
 
 export type StructuralCurveMemberType =
   | 'RIGID_JOINED_MEMBER' | 'PIN_JOINED_MEMBER' | 'CABLE' | 'TENSION_MEMBER'
@@ -133,9 +133,9 @@ export function addStructuralCurveMemberToStore(
   const attrs: Parameters<StoreEditor['addEntity']>[1] = [
     productGuid(params, anchor.guidRandom),
     ownerHistoryRef(anchor.ownerHistoryId),
-    params.Name ?? 'Structural Curve Member',
-    params.Description ?? null,
-    params.ObjectType ?? null,
+    stepText(params.Name ?? 'Structural Curve Member'),
+    stepText(params.Description),
+    stepText(params.ObjectType),
     `#${placementId}`,
     `#${productShapeId}`,
     `.${predefinedType}.`,

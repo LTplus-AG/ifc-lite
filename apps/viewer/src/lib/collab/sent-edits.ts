@@ -10,16 +10,19 @@
  * counts as not sent, so a kind nobody thought of, or a send that was refused, is carried over a rebuild and not lost.
  */
 
-import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
+import { propertyKey, quantityKey, type MutablePropertyView, type Mutation } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { RemoteApplyHandlers } from './mutation-bridge';
-import { attributeNamesForStore } from './schema-attribute-names';
+import { attributeNamesForStore, roomAttributeEntityType } from './schema-attribute-names';
 
 /** What a send put into the document. */
 export type SentPart =
   | { kind: 'property'; set: string; name: string }
   | { kind: 'property-set'; set: string }
+  | { kind: 'property-set-detach'; set: string; globalId: string; expressId?: number }
   | { kind: 'quantity'; set: string; name: string }
+  | { kind: 'quantity-set'; set: string }
+  | { kind: 'quantity-set-detach'; set: string; globalId: string; expressId?: number }
   | { kind: 'attribute'; name: string }
   | { kind: 'record' };
 
@@ -37,8 +40,30 @@ const plainName = (name: string): string => name.startsWith(PROPERTY) ? name.sli
 export function editedAttribute(mutation: Mutation, view: MutablePropertyView, store: IfcDataStore): string | undefined {
   const { attributeName, entityId } = mutation;
   if (attributeName?.[0] !== '@') return attributeName === undefined ? undefined : plainName(attributeName);
-  const type = view.getNewEntityType(entityId) ?? store.entities.getTypeName(entityId);
+  const type = roomAttributeEntityType(store, view, entityId);
   return attributeNamesForStore(store, type)[Number(attributeName.slice(1))] ?? attributeName;
+}
+
+// Whole-set creations have one history ID but can reach the room in separate sends.
+const sentMembers = new WeakMap<MutablePropertyView, Map<string, ReadonlySet<string>>>();
+
+interface CreatedMember {
+  name: string; value: Mutation['newValue']; dataType?: string;
+  type?: Mutation['valueType']; quantityType?: Mutation['quantityType']; unit?: Mutation['unit'];
+}
+
+function createdMembers({ type, propName, newValue }: Mutation): CreatedMember[] | undefined {
+  if (propName !== undefined || (type !== 'CREATE_PROPERTY_SET' && type !== 'CREATE_QUANTITY')) return undefined;
+  // The mutation history stores the rows of a created set in the single-value field.
+  const rows: unknown[] = Array.isArray(newValue) ? newValue : [];
+  return rows.filter((row): row is CreatedMember =>
+    !!row && typeof row === 'object' && 'name' in row && typeof row.name === 'string' && 'value' in row);
+}
+
+export function rememberSentMembers(view: MutablePropertyView, id: string, names: ReadonlySet<string>): void {
+  let index = sentMembers.get(view);
+  if (!index) sentMembers.set(view, index = new Map());
+  index.set(id, names);
 }
 
 /** The members a whole-set edit wrote. */
@@ -51,19 +76,43 @@ function covered(parts: readonly SentPart[], mutation: Mutation, view: MutablePr
   const sent = (kind: 'property' | 'quantity', name: string | undefined): boolean =>
     parts.some((part) => part.kind === kind && part.set === set && part.name === name);
   const wholeSet = (): boolean => parts.some((part) => part.kind === 'property-set' && part.set === set);
+  const wholeQset = (): boolean => parts.some((part) => part.kind === 'quantity-set' && part.set === set);
+  const detachedSet = (kind: 'property-set-detach' | 'quantity-set-detach'): boolean => parts.some((part) => (
+    part.kind === kind
+    && part.set === set
+    && (part.expressId !== undefined && mutation.setExpressId !== undefined
+      ? part.expressId === mutation.setExpressId
+      : mutation.setGlobalId !== undefined && part.globalId === mutation.setGlobalId)
+  ));
+  const coveredCreated = (group: SetGroup): boolean => {
+    const rows = createdMembers(mutation);
+    if (!rows?.length) return false;
+    const names = new Set(sentMembers.get(view)?.get(mutation.id));
+    for (const { name } of rows) if (sent(group, name)) names.add(name);
+    if (names.size) rememberSentMembers(view, mutation.id, names);
+    return rows.every((row) => names.has(row.name));
+  };
   switch (type) {
     case 'CREATE_ENTITY': case 'DELETE_ENTITY': return parts.some(({ kind }) => kind === 'record');
     case 'CREATE_PROPERTY': case 'UPDATE_PROPERTY': case 'DELETE_PROPERTY': return sent('property', propName) || wholeSet();
-    case 'CREATE_PROPERTY_SET': case 'DELETE_PROPERTY_SET': {
+    case 'CREATE_PROPERTY_SET': return wholeSet() || coveredCreated('property');
+    case 'DELETE_PROPERTY_SET': {
       if (wholeSet()) return true;
       const members = membersOf(mutation);
       return members.length > 0 && members.every((name) => sent('property', name));
     }
+    case 'DETACH_PROPERTY_SET': return wholeSet() || detachedSet('property-set-detach');
     case 'CREATE_QUANTITY': case 'UPDATE_QUANTITY': case 'DELETE_QUANTITY': {
+      if (wholeQset()) return true;
       if (propName !== undefined) return sent('quantity', propName);
+      return coveredCreated('quantity');
+    }
+    case 'DELETE_QUANTITY_SET': {
+      if (wholeQset()) return true;
       const members = membersOf(mutation);
       return members.length > 0 && members.every((name) => sent('quantity', name));
     }
+    case 'DETACH_QUANTITY_SET': return wholeQset() || detachedSet('quantity-set-detach');
     case 'UPDATE_ATTRIBUTE': case 'UPDATE_POSITIONAL_ATTRIBUTE': {
       const own = editedAttribute(mutation, view, store);
       return parts.some((part) => part.kind === 'attribute' && plainName(part.name) === own);
@@ -78,6 +127,9 @@ export function noteOrigin(view: MutablePropertyView, ids: Iterable<string>, ori
   if (!notes) origins.set(view, notes = new Map());
   for (const id of ids) if (!notes.has(id)) notes.set(id, origin);
 }
+
+// History must never replay a change received from another editor.
+export const sentByUs = (view: MutablePropertyView, id: string): boolean => origins.get(view)?.get(id) === 'sent';
 
 function settle(notes: readonly SentNote[]): void {
   const byEntity = new Map<number, SentNote[]>();
@@ -125,13 +177,16 @@ export function noteTheirs(viewOf: (modelId: string) => MutablePropertyView | nu
     try { return run(); }
     finally { if (view) noteOrigin(view, view.getMutations(from).map(({ id }) => id), 'theirs'); }
   };
-  const { onPsetDelete, onQsetDelete, onEntityDelete, onEntityCreate } = handlers;
+  const { onPsetDelete, onQuantity, onQuantityDelete, onQsetDelete, onEntityDelete, onEntityCreate } = handlers;
   return {
     ...handlers,
+    viewForModel: viewOf,
     onProperty: (modelId, ...rest) => follow(modelId, () => handlers.onProperty(modelId, ...rest)),
     onPropertyDelete: (modelId, ...rest) => follow(modelId, () => handlers.onPropertyDelete(modelId, ...rest)),
     onAttribute: (modelId, ...rest) => follow(modelId, () => handlers.onAttribute(modelId, ...rest)),
     onPsetDelete: onPsetDelete && ((modelId, ...rest) => follow(modelId, () => onPsetDelete(modelId, ...rest))),
+    onQuantity: onQuantity && ((modelId, ...rest) => follow(modelId, () => onQuantity(modelId, ...rest))),
+    onQuantityDelete: onQuantityDelete && ((modelId, ...rest) => follow(modelId, () => onQuantityDelete(modelId, ...rest))),
     onQsetDelete: onQsetDelete && ((modelId, ...rest) => follow(modelId, () => onQsetDelete(modelId, ...rest))),
     onEntityDelete: onEntityDelete && ((modelId, ...rest) => follow(modelId, () => onEntityDelete(modelId, ...rest))),
     onEntityCreate: onEntityCreate && ((target, ...rest) => {
@@ -178,30 +233,71 @@ const matchesSet = (mutation: Mutation, entityId: number, group: SetGroup, set: 
   mutation.entityId === entityId && mutation.psetName === set
   && mutation.type.includes(group === 'property' ? 'PROPERTY' : 'QUANTITY');
 
-function scanSetEdits(
-  mutations: readonly Mutation[],
-  notes: ReadonlyMap<string, EditOrigin> | undefined,
-  entityId: number,
-  group: SetGroup,
-  set: string,
-  reverted: ReadonlySet<string>,
-): { toDrop: string[]; lost: Mutation[] } {
-  const toDrop: string[] = [];
-  let lost: Mutation[] = [];
+function pruneLostForCreate(
+  lost: Map<string, Mutation>, mutation: Mutation, group: SetGroup, set: string,
+): void {
+  const after = mutation.setOverlay?.after;
+  if (!after || after.kind !== group || after.setName !== set) {
+    lost.clear();
+    return;
+  }
+  if (!lost.size) return;
+  const kept = new Set<string>();
+  for (const [key, row] of after.entries) if (row.operation === 'SET') kept.add(key);
+  const keyOf = group === 'property' ? propertyKey : quantityKey;
+  for (const name of lost.keys()) if (!kept.has(keyOf(after.entityId, set, name))) lost.delete(name);
+}
+
+function scanOneSet(
+  mutations: readonly Mutation[], view: MutablePropertyView, entityId: number, group: SetGroup, set: string,
+  reverted: ReadonlySet<string>, toDrop: string[], onlyOps?: ReadonlySet<string>, collectedOps?: Set<string>,
+): Mutation[] {
+  const lost = new Map<string, Mutation>(), notes = origins.get(view);
   for (const mutation of mutations) {
     if (reverted.has(mutation.id) || !matchesSet(mutation, entityId, group, set)) continue;
     const origin = notes?.get(mutation.id);
     if (origin === 'dropped') continue;
-    if (origin === undefined) toDrop.push(mutation.id);
-    if (isWholeSetDelete(mutation)) {
-      lost = [];
-    } else if (isMemberDelete(mutation)) {
-      if (mutation.propName !== undefined) lost = lost.filter((each) => each.propName !== mutation.propName);
-    } else if (origin === undefined && !isSetRemoval(mutation)) {
-      lost.push(mutation);
-    } else if (origin === 'sent' && mutation.propName !== undefined) {
-      lost = lost.filter((each) => each.propName !== mutation.propName);
+    if (collectedOps && origin !== 'theirs' && mutation.renamedPath) collectedOps.add(mutation.renamedPath.operation);
+    const dropping = origin === undefined && (!onlyOps || (mutation.renamedPath !== undefined && onlyOps.has(mutation.renamedPath.operation)));
+    if (dropping) toDrop.push(mutation.id);
+    if (isWholeSetDelete(mutation)) { lost.clear(); continue; }
+    const rows = createdMembers(mutation);
+    if (rows && origin !== 'theirs') {
+      pruneLostForCreate(lost, mutation, group, set);
+      const sent = sentMembers.get(view)?.get(mutation.id);
+      for (const row of rows) {
+        if (!dropping || sent?.has(row.name)) { lost.delete(row.name); continue; }
+        lost.set(row.name, { ...mutation, propName: row.name, newValue: row.value,
+          valueType: row.type, dataType: row.dataType, quantityType: row.quantityType, unit: row.unit });
+      }
+      continue;
     }
+    const name = mutation.propName;
+    if (name === undefined) continue;
+    if (dropping && !isMemberDelete(mutation) && !isSetRemoval(mutation)) lost.set(name, mutation);
+    else if (isMemberDelete(mutation) || origin === 'sent' || (onlyOps && origin === undefined && !isSetRemoval(mutation))) lost.delete(name);
+  }
+  return [...lost.values()];
+}
+
+function scanSetEdits(
+  mutations: readonly Mutation[], view: MutablePropertyView, entityId: number, group: SetGroup, set: string,
+  reverted: ReadonlySet<string>,
+): { toDrop: string[]; lost: Mutation[] } {
+  const toDrop: string[] = [], droppedOps = new Set<string>(), notes = origins.get(view);
+  const lost = scanOneSet(mutations, view, entityId, group, set, reverted, toDrop, undefined, droppedOps);
+  if (droppedOps.size > 0) {
+    // A cross-set rename pairs two sets under one `renamedPath.operation`. Drop
+    // any unsent sibling half too so rebuild never sees a lone `renamedPath`.
+    const siblings = new Set<string>();
+    const token = group === 'property' ? 'PROPERTY' : 'QUANTITY';
+    for (const m of mutations) {
+      if (!reverted.has(m.id) && m.entityId === entityId && m.psetName && m.psetName !== set
+        && m.type.includes(token) && notes?.get(m.id) === undefined && m.renamedPath && droppedOps.has(m.renamedPath.operation)) {
+        siblings.add(m.psetName);
+      }
+    }
+    for (const sibling of siblings) lost.push(...scanOneSet(mutations, view, entityId, group, sibling, reverted, toDrop, droppedOps));
   }
   return { toDrop, lost };
 }
@@ -216,8 +312,10 @@ export function dropSetEdits(
   group: SetGroup,
   set: string,
   reverted: ReadonlySet<string>,
+  limit?: number,
 ): Mutation[] {
-  const { toDrop, lost } = scanSetEdits(view.getMutations(), origins.get(view), entityId, group, set, reverted);
+  const history = limit === undefined ? view.getMutations() : view.getMutations().slice(0, limit);
+  const { toDrop, lost } = scanSetEdits(history, view, entityId, group, set, reverted);
   if (toDrop.length > 0) noteOrigin(view, toDrop, 'dropped');
   return lost;
 }
@@ -233,14 +331,15 @@ export function droppedByRemoteSetDelete(view: MutablePropertyView, reverted: Re
     const mutation = all[index];
     if (reverted.has(mutation.id) || notes?.get(mutation.id) !== 'theirs' || !isWholeSetDelete(mutation) || !mutation.psetName) continue;
     const group: SetGroup = mutation.type === 'DELETE_QUANTITY_SET' ? 'quantity' : 'property';
-    for (const dropped of scanSetEdits(all.slice(0, index), notes, mutation.entityId, group, mutation.psetName, reverted).lost) {
-      if (!seen.has(dropped.id)) { seen.add(dropped.id); lost.push(dropped); }
+    for (const dropped of scanSetEdits(all.slice(0, index), view, mutation.entityId, group, mutation.psetName, reverted).lost) {
+      const key = JSON.stringify([dropped.id, dropped.propName]);
+      if (!seen.has(key)) { seen.add(key); lost.push(dropped); }
     }
   }
   return lost;
 }
 
-export interface CarriedEdit { mutation: Mutation; origin?: EditOrigin }
+export interface CarriedEdit { mutation: Mutation; origin?: EditOrigin; sentNames?: ReadonlySet<string> }
 
 /**
  * What a rebuild must apply again, in order: every edit the document does not hold, and the later writes to the same
@@ -252,7 +351,7 @@ export function editsToCarry(view: MutablePropertyView, store: IfcDataStore, rev
   if (unsent.size === 0) return [];
   const notes = origins.get(view);
   let carried: CarriedEdit[] = [];
-  const places = new Map<number, Array<{ place: EditPlace; local: boolean; unsent: boolean }>>();
+  const places = new Map<number, Array<{ place: EditPlace; local: boolean; unsent: boolean; renameOp?: string }>>();
   for (const mutation of view.getMutations()) {
     if (reverted.has(mutation.id)) continue;
     const origin = notes?.get(mutation.id);
@@ -261,17 +360,25 @@ export function editsToCarry(view: MutablePropertyView, store: IfcDataStore, rev
     const own = places.get(mutation.entityId) ?? [];
     const place = placeOf(mutation, view, store);
     if (origin === 'theirs' && isWholeSetDelete(mutation)) {
-      places.set(mutation.entityId, own.filter((each) => !overlap(each.place, place)));
-      carried = carried.filter((each) => each.mutation.entityId !== mutation.entityId || !overlap(placeOf(each.mutation, view, store), place));
+      const droppedOps = new Set<string>();
+      for (const each of carried) {
+        if (each.mutation.entityId === mutation.entityId && overlap(placeOf(each.mutation, view, store), place) && each.mutation.renamedPath) {
+          droppedOps.add(each.mutation.renamedPath.operation);
+        }
+      }
+      places.set(mutation.entityId, own.filter((each) => !overlap(each.place, place) && !(each.renameOp && droppedOps.has(each.renameOp))));
+      carried = carried.filter((each) => each.mutation.entityId !== mutation.entityId
+        || (!overlap(placeOf(each.mutation, view, store), place) && !(each.mutation.renamedPath && droppedOps.has(each.mutation.renamedPath.operation))));
       continue;
     }
     if (origin !== undefined) {
       const earlier = own.filter((each) => overlap(each.place, place));
       if (earlier.length === 0 || (origin === 'theirs' && earlier.filter((each) => each.local).at(-1)?.unsent)) continue;
     }
-    own.push({ place, local: origin !== 'theirs', unsent: origin === undefined });
+    own.push({ place, local: origin !== 'theirs', unsent: origin === undefined, renameOp: mutation.renamedPath?.operation });
     places.set(mutation.entityId, own);
-    carried.push({ mutation, origin });
+    const sentNames = sentMembers.get(view)?.get(mutation.id);
+    carried.push({ mutation, origin, ...(sentNames && { sentNames }) });
   }
   return carried;
 }

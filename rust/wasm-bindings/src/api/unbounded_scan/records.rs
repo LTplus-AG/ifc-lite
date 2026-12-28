@@ -132,11 +132,12 @@ impl UnboundedStreamScannerCore {
         let id = self.rec_id as u32;
 
         // Monotonic-run block splitting: flush cleanly on any ID decrease, an oversized
-        // (>256 KiB) record, or a combined span > u32::MAX (e.g. >4 GiB comment gap).
+        // (>256 KiB) record or an oversized gap. Keep multi-record blocks
+        // small enough for the overlapping-range duplicate check (#14979).
         if self.cur_block_active
             && (id <= self.cur_block_max_id
                 || rec_bytes > BLOCK_TARGET_BYTES
-                || end_abs.saturating_sub(self.cur_block_start) > u64::from(u32::MAX))
+                || self.rec_start.saturating_sub(self.cur_block_end) > BLOCK_TARGET_BYTES)
         {
             self.flush_cur_block(out);
         }
@@ -225,20 +226,19 @@ impl UnboundedStreamScannerCore {
         if !geometric && !spatial { return; }
         match parse_opt_ref_at(body, slot::IfcProduct::REPRESENTATION.index()) {
             RefAttr::Valid(rep_id) => {
-                let (place_id, refused) = match parse_opt_ref_at(body, slot::IfcProduct::OBJECT_PLACEMENT.index()) {
-                    RefAttr::Valid(p) => (p, 0u32),
-                    RefAttr::Absent => (0u32, 0u32),
+                let place_id = match parse_opt_ref_at(body, slot::IfcProduct::OBJECT_PLACEMENT.index()) {
+                    RefAttr::Valid(p) => p,
+                    RefAttr::Absent => 0,
                     RefAttr::Refused => {
                         if !counted { out.truncated_record_count += 1; }
-                        (0u32, 1u32)
+                        0
                     }
                 };
                 let ty = std::mem::replace(&mut self.rec_ifc_type, IfcType::IfcCartesianPoint);
                 let flags = if ty.is_subtype_of(IfcType::IfcStructuralMember) { PRODUCT_MEMBER } else { 0 };
                 self.v_extend(V_PRODUCTS, &[
                     id, default_rgba8_for_type(ty), place_id, rep_id,
-                    self.rec_start as u32, (self.rec_start >> 32) as u32, rec_len, refused,
-                    flags,
+                    self.rec_start as u32, (self.rec_start >> 32) as u32, rec_len, flags,
                 ]);
             }
             RefAttr::Refused if !counted => out.truncated_record_count += 1,

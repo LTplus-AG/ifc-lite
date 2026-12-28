@@ -29,6 +29,7 @@ import {
 } from './scene-instanced-lifecycle.js';
 import { releaseInstanceVertices } from './scene-model-translation.js';
 import { unionInstancedWorldAabb as unionInstanceBounds } from './scene-instance-bounds.js';
+import { worldAabbFromPieces } from './scene-geometry.js';
 
 const EMPTY_INSTANCED_TEMPLATES: readonly InstancedTemplateGPU[] = [];
 
@@ -205,6 +206,12 @@ export abstract class SceneInstanceLayer extends SceneCore {
   getInstancedEntityBounds(expressId: number): BoundingBox | null {
     if (!this.instancedEntityMap.has(expressId) || this.instanceSuppression.has(expressId)) return null;
     return this.boundingBoxes.get(expressId) ?? null;
+  }
+
+  /** The flat pieces' box while `getInstancedEntityBounds` still leaves it out: a later `getEntityBoundingBox`
+   *  folds it in without a new revision. Reads only. */
+  getUnfoldedFlatBounds(expressId: number): BoundingBox | null {
+    return this.flatBoundsUnfolded.has(expressId) ? worldAabbFromPieces(this.meshDataMap.get(expressId), expressId) : null;
   }
 
   snapOccurrences() {

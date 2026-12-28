@@ -23,15 +23,23 @@
 import type { IfcAttributeValue, SchemaRegistry } from '@ifc-lite/parser';
 import { getAttributeNamesForSchema, getSchemaRegistryForVersion } from '@ifc-lite/parser';
 import { IFC_ENTITY_NAMES, getAttributeXsdTypes } from '@ifc-lite/data';
+import { schemaAttributeNames } from './schema-attribute-names.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { resolveExpressBase, serializeSlotValue } from './step-serialization.js';
 import { noteSlot, type NoteWhole, type RoundedSlots } from './rounded-records.js';
-import { serializeQualifiedSelectSlot } from './select-qualification.js';
+import { serializeAuthoredSelectSlot } from './select-qualification.js';
+
+/** Told of an attribute edit or creation slot that was not written, and why. */
+export type OnSlotRejected = (attrName: string, reason: string) => void;
+
+/** The reason a numeric slot refuses a non-numeric value (#15053, #15069). */
+export function notANumberReason(value: unknown, real: boolean): string {
+  return `${JSON.stringify(value)} is not a number and the slot ${real ? 'is REAL-typed' : 'holds numbers only'}`;
+}
 
 /**
  * True for the write-only `{ real }` / `{ typed }` markers — an explicit caller
- * intent that `serializeStepValue` handles directly and that must bypass the
- * schema-driven SELECT/REAL inference below.
+ * intent that bypasses ordinary slot formatting after SELECT qualification.
  */
 export function isTypedMarker(value: IfcAttributeValue): boolean {
   return (
@@ -40,6 +48,11 @@ export function isTypedMarker(value: IfcAttributeValue): boolean {
     !Array.isArray(value) &&
     ('real' in value || 'typed' in value || 'literal' in value)
   );
+}
+
+/** True for `{ literal }` (`stepString`): quoted text that is never valid in a numeric slot (#15069). */
+export function isLiteralMarker(value: IfcAttributeValue): value is { literal: string } {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && 'literal' in value;
 }
 
 /**
@@ -57,15 +70,42 @@ export function serializeAttributeSlot(
   version: IfcSchemaVersion,
   note?: NoteWhole,
   countSchema?: IfcSchemaVersion,
+  onRejected?: OnSlotRejected,
 ): string {
   const form = { note, registry: typeRegistry(version, countSchema) };
-  if (isTypedMarker(value)) return serializeSlotValue(value, form);
-  const qualified = serializeQualifiedSelectSlot(entityType, index, value, form);
-  if (qualified !== null) return qualified;
+  // Shared STEP log parity (#14981) preserves bare booleans in the initial
+  // IFC2X3 IfcAppliedValue.AppliedValue slot. Keep positional edits strict.
+  if (version === 'IFC2X3' && entityType.toUpperCase() === 'IFCAPPLIEDVALUE' && index === 2 && typeof value === 'boolean') {
+    return serializeSlotValue(value, form);
+  }
+  const qualified = serializeAuthoredSelectSlot(entityType, index, value, form);
+  if (qualified.kind === 'written') return qualified.token;
+  if (qualified.kind === 'rejected') {
+    onRejected?.(schemaAttributeNames(entityType, version)[index] ?? String(index), qualified.reason);
+    return '$';
+  }
+  if (isTypedMarker(value) && !isLiteralMarker(value)) return serializeSlotValue(value, form);
+  const real = getRealTypedSlots(entityType, version).has(index);
+  const whole = getWholeTypedSlots(entityType, version, countSchema).has(index);
+  const number = !whole && !real && getWholeTypedSlots(entityType, version, 'IFC4X3').has(index);
+  const pending: Array<[unknown, string | null]> = [];
+  let rejected: { value: unknown } | undefined;
   try {
-    return serializeSlotValue(value, {
-      ...form, real: getRealTypedSlots(entityType, version).has(index), whole: getWholeTypedSlots(entityType, version, countSchema).has(index),
+    const token = serializeSlotValue(value, {
+      ...form,
+      note: note ? (given, digits) => pending.push([given, digits]) : undefined,
+      real,
+      whole,
+      number,
+      reject: (bad) => { if (!rejected) rejected = { value: bad }; },
     });
+    if (rejected) {
+      const name = schemaAttributeNames(entityType, version)[index] ?? String(index);
+      onRejected?.(name, notANumberReason(rejected.value, real));
+      return '$';
+    }
+    for (const [given, digits] of pending) note?.(given, digits);
+    return token;
   } catch (error) {
     // Name the record the unwritable value came from (#5217).
     throw new Error(`${entityType} attribute ${index}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
@@ -96,6 +136,17 @@ function toDataSchemaVersion(v: IfcSchemaVersion): 'IFC2X3' | 'IFC4' | 'IFC4X3' 
 // collapse to one entry.
 const realSlotCache = new Map<string, Set<number>>();
 
+/** Whether `type` is a REAL/NUMBER primitive or defined type (or aggregate of one) in `registry`. */
+function isRealDeclaredType(type: string, registry: SchemaRegistry): boolean {
+  const member = type.replace(/(\[\])+$/, '');
+  const upper = member.toUpperCase();
+  if (upper === 'REAL' || upper === 'NUMBER') return true;
+  const base = resolveExpressBase(member, registry);
+  if (base === 'REAL' || base === 'NUMBER') return true;
+  const aggregate = /^(?:LIST|ARRAY|SET|BAG)\b.* OF (\w+)$/.exec(registry.types[member] ?? '');
+  return aggregate !== null && isRealDeclaredType(aggregate[1], registry);
+}
+
 /**
  * The set of zero-based positional attribute indices on `entityType` whose
  * declared type is unambiguously REAL-backed: `xs:double`, and NOT also
@@ -118,9 +169,22 @@ export function getRealTypedSlots(entityType: string, version: IfcSchemaVersion)
   // attribute in some places (#14967). A class that schema does not have
   // resolves across the bundled schemas.
   const names = getAttributeNamesForSchema(entityType, dataVersion);
-  const registry = getSchemaRegistryForVersion(dataVersion);
-  const { entities, selects } = registry;
-  const declared = entities[IFC_ENTITY_NAMES[upperType] ?? entityType]?.allAttributes;
+  const canonical = IFC_ENTITY_NAMES[upperType] ?? entityType;
+  let registry = getSchemaRegistryForVersion(dataVersion);
+  let declared = registry.entities[canonical]?.allAttributes;
+  if (!declared) {
+    // A class absent from `dataVersion` resolved `names` across bundled schemas;
+    // read its declared attribute types from the schema that defines it (#15069).
+    for (const fallback of ['IFC4X3', 'IFC4', 'IFC2X3'] as const) {
+      if (fallback === dataVersion) continue;
+      const alt = getSchemaRegistryForVersion(fallback);
+      if (alt.entities[canonical]?.allAttributes) {
+        registry = alt;
+        declared = alt.entities[canonical].allAttributes;
+        break;
+      }
+    }
+  }
   const slots = new Set<number>();
   for (let i = 0; i < names.length; i++) {
     const xsd = getAttributeXsdTypes(dataVersion, upperType, names[i]);
@@ -128,11 +192,10 @@ export function getRealTypedSlots(entityType: string, version: IfcSchemaVersion)
     const own = declared?.[i];
     // The XSD table also lists `xs:integer` for some lengths, such as the Width of an L profile (#14996).
     if (!xsd.includes('xs:integer') || (own && resolveExpressBase(own.type, registry) === 'REAL')) {
-      // The XSD writes the numbers of a point list in place; in STEP the slot is a reference to it. A list
-      // of such records stays refused, as one edit by name cannot give a list.
-      // A scalar SELECT slot needs a member type name (`IFCLENGTHMEASURE(1.5)`), never a bare REAL (#14985).
-      if (own && !own.isList && !own.isSet && !own.isArray
-        && (Object.hasOwn(entities, own.type) || Object.hasOwn(selects, own.type))) continue;
+      // Only genuinely REAL/NUMBER-backed slots belong here: XSD also lists `xs:double` for
+      // entity/SELECT/STRING slots (`IfcOffsetCurveByDistances.OffsetValues`,
+      // `Ifc*Texture.Parameter`, IFC4X3 point-list refs, #14985, #15069).
+      if (own && !isRealDeclaredType(own.type, registry)) continue;
       slots.add(i);
     }
   }
@@ -219,6 +282,7 @@ export function serializeEntityArgs(
   version: IfcSchemaVersion,
   rounded?: RoundedSlots,
   countSchema?: IfcSchemaVersion,
+  onRejected?: OnSlotRejected,
 ): string {
-  return values.map((value, i) => noteSlot(rounded, i, (note) => serializeAttributeSlot(entityType, i, value, version, note, countSchema))).join(',');
+  return values.map((value, i) => noteSlot(rounded, i, (note) => serializeAttributeSlot(entityType, i, value, version, note, countSchema, onRejected))).join(',');
 }

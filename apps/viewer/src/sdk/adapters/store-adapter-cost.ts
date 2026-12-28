@@ -2,16 +2,20 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import type { MutablePropertyView, NewEntity, StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { createCostStoreBackend, EntityRef } from '@ifc-lite/sdk';
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
 import { encodeRoomAttributeValue, normalizeStepRealAttribute, referencedExpressIds } from '@/lib/collab/entity-reference-wire.js';
 import { pathForEntity } from '@/lib/collab/entity-paths.js';
+import { rollbackRoomEntries, type SavedRoomEntry } from '@/lib/collab/quantity-set-send.js';
 import { rememberRoomAttributes } from '@/lib/collab/room-attribute-restore.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
+import { mirrorTreeMoves } from '@/lib/collab/room-tree-moves.js';
+import { isTreeRelation, treeBefore } from '@/lib/collab/tree-relations.js';
 import { getMutationViewForModel, normalizeMutationModelId } from './mutation-view.js';
 import { ensureSourceRoomEntities } from './store-adapter-collab.js';
+import { collectOverlayMetadataDelta, mirrorOverlayMetadataDelta } from './store-adapter-metadata.js';
 import type { StoreApi } from './types.js';
 import { mutationDenial } from '../../store/mutation-permission.js';
 
@@ -21,23 +25,28 @@ export interface OverlaySnapshot {
   created: ReadonlySet<number>;
   deleted: ReadonlySet<number>;
   positional: ReadonlyMap<number, string>;
+  /** The added records that place elements in the tree: an edit can leave nothing of one. */
+  relations: ReadonlyMap<number, NewEntity>;
+  seenMutations: ReadonlySet<string>;
 }
 
 export function snapshotOverlay(view: MutablePropertyView | null): OverlaySnapshot {
-  if (!view) return { created: new Set(), deleted: new Set(), positional: new Map() };
-  const positional = new Map<number, string>();
+  if (!view) return { created: new Set(), deleted: new Set(), positional: new Map(), relations: new Map(), seenMutations: new Set() };
+  const positional = new Map<number, string>(), added = view.getNewEntities(), mutations = view.getMutations();
   const ids = new Set([
-    ...view.getNewEntities().map(entity => entity.expressId),
-    ...view.getMutations().map(mutation => mutation.entityId),
+    ...added.map(entity => entity.expressId),
+    ...mutations.map(mutation => mutation.entityId),
   ]);
   for (const id of ids) {
     const entries = [...(view.getPositionalMutationsForEntity(id) ?? [])];
     if (entries.length > 0) positional.set(id, JSON.stringify(entries));
   }
   return {
-    created: new Set(view.getNewEntities().map(entity => entity.expressId)),
+    created: new Set(added.map(entity => entity.expressId)),
     deleted: new Set(view.getTombstones()),
     positional,
+    relations: new Map(added.filter(({ type }) => isTreeRelation(type)).map(entity => [entity.expressId, entity])),
+    seenMutations: new Set(mutations.map(mutation => mutation.id)),
   };
 }
 
@@ -89,15 +98,23 @@ export function mirrorStoreOverlayDelta(
       }
     }
   }
-  if (created.length + removed.length + edits.length === 0) return;
+  const metadata = collectOverlayMetadataDelta(view, before.seenMutations, dataStore);
+  for (const id of metadata.entityIds) roots.add(id);
+  if (created.length + removed.length + edits.length === 0 && metadata.entityIds.size === 0) return;
   const editedIds = [...new Set(edits.map(edit => edit.id))];
   const alreadyMaterialized = new Set(editedIds.filter(id => pathForEntity(dataStore, id) !== null));
-  // One room transaction: what was sent before a refusal is taken back before anyone sees it (#14700). A removal
-  // cannot be, so those go last.
+  const tree = treeBefore(dataStore, {
+    isDeleted: id => before.deleted.has(id),
+    getNewEntity: id => before.relations.get(id),
+    getPositionalMutationsForEntity: id => new Map<number, unknown>(JSON.parse(before.positional.get(id) ?? '[]')),
+  }, [...created, ...editedIds, ...removed]);
+  // One room transaction: what was sent before a refusal is taken back before anyone sees it (#14700).
   let failure: unknown;
   const published = ensureSourceRoomEntities(store, modelId, editor, roots, dataStore, undefined, () => {
     // What the room held, not what the file says: that can name records the room never got.
     const restore = [...alreadyMaterialized].map(id => rememberRoomAttributes(state.collabSession, dataStore, id));
+    let takeBackMoves = () => {}, tried = 0;
+    const savedMetadata: SavedRoomEntry[] = [];
     try {
       if (created.length > 0) afterCreate?.();
       for (const id of editedIds) {
@@ -111,9 +128,23 @@ export function mirrorStoreOverlayDelta(
           throw new Error(`bim.store: the ${label} edit on #${id}.${name} could not be published to the room`);
         }
       }
-      for (const id of removed) state.mirrorEntityRemove(modelId, id);
+      mirrorOverlayMetadataDelta(store, modelId, dataStore, view, metadata, label, savedMetadata);
+      // Before the removals: a storey takes the places of all it still holds with it.
+      takeBackMoves = mirrorTreeMoves(state, modelId, dataStore, view, tree);
+      for (const id of removed) {
+        tried += 1;
+        state.mirrorEntityRemove(modelId, id);
+      }
     } catch (error) {
       failure = error;
+      // First what is gone, for the rest to go back to. The one that failed too: it can have left the room before it did.
+      for (const id of removed.slice(0, tried).reverse()) {
+        try { state.mirrorEntityRestore(modelId, id); }
+        catch (restoreError) { console.error(`could not bring back #${id}`, restoreError); }
+      }
+      try { takeBackMoves(); }
+      catch (restoreError) { console.error('could not take back where the moved elements belong', restoreError); }
+      if (state.collabSession) rollbackRoomEntries(state.collabSession.doc, savedMetadata);
       for (const putBack of restore) putBack();
       throw error;
     }

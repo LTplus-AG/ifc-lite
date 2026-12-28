@@ -24,6 +24,7 @@ import { refusal, refusalFrom } from '../refusal';
 import { viewerIssue } from './shown-issue';
 import { siteContextFileName } from './site-context-glb';
 import { siteContextModelName } from './site-context-model';
+import { declaredPlacement, watchModelPlace } from './worldwide-context-lifetime';
 
 export type SiteContextAddModel = (file: File, options: { name: string; siteContextArrival: SiteContextArrival; onError: (message: string) => void }) => Promise<string | null>;
 
@@ -42,6 +43,15 @@ export interface LoadSiteContextOptions {
   drapeImagery?: (modelId: string, signal: AbortSignal) => Promise<void>;
 }
 
+/**
+ * The position and area a run asks for, or null where the model states no CRS id. The placement reference counts too:
+ * it decides where a layer is drawn.
+ */
+function swissContextArea({ anchorModelId, centre, radius }: LoadSiteContextOptions): string | null {
+  const declared = declaredPlacement(anchorModelId);
+  return declared && JSON.stringify([anchorModelId, declared, centre.x.toFixed(1), centre.y.toFixed(1), radius]);
+}
+
 const isAbort = (error: unknown): boolean => error instanceof DOMException && error.name === 'AbortError';
 
 export async function loadSiteContext(options: LoadSiteContextOptions): Promise<void> {
@@ -57,16 +67,41 @@ export async function loadSiteContext(options: LoadSiteContextOptions): Promise<
   // A run detached by the slice (its anchor model removed, all models cleared) is aborted
   // here, by the run itself: a teardown only drops the handle, since it may not act (#10481 review).
   let settled = false;
-  const unsubscribe = useViewerStore.subscribe((state) => {
-    if (!settled && state.siteContextAbort !== abort && !abort.signal.aborted) abort.abort();
+  const place = watchModelPlace(options.anchorModelId);
+  const unsubscribe = useViewerStore.subscribe((state, previous) => {
+    if (settled || abort.signal.aborted) return;
+    // What is on its way belongs to the place the model had: once it moves, none of it may come in.
+    if (state.siteContextAbort !== abort) abort.abort();
+    else place.follow(state, previous, () => { if (!settled) abort.abort(); });
   });
   const started = performance.now();
+  const fetchedArea = swissContextArea(options);
   const drape = options.drapeImagery
     ?? (async (modelId: string, signal: AbortSignal) => (await import('./site-context-imagery')).drapeSiteContextTerrain(modelId, { imagery: true }, signal));
 
   // This run's identity is its controller: it writes only while it is the current run, so a
   // cancelled, replaced or detached run never touches a newer run's state (#10481 review).
-  const current = (): boolean => !abort.signal.aborted && store().isSiteContextRunCurrent(abort);
+  const current = (): boolean => {
+    if (abort.signal.aborted || !store().isSiteContextRunCurrent(abort)) return false;
+    if (!settled && place.hasMoved()) abort.abort();
+    return !abort.signal.aborted;
+  };
+
+  const drapeWhenAsked = async (kind: SiteContextLayerKind, modelId: string): Promise<void> => {
+    if (kind !== 'terrain' || !options.imagery) return;
+    try {
+      await drape(modelId, abort.signal);
+    } catch (error) {
+      if (isAbort(error) || !current()) return;
+      console.error('[site-context] imagery drape failed:', error);
+      const terrain = store().siteContextCategories.terrain;
+      store().setSiteContextCategory(abort, 'terrain', {
+        // A layer kept because its reload was incomplete stays a failed reload.
+        status: terrain?.status === 'error' ? 'error' : 'partial',
+        issues: [...(terrain?.issues ?? []), viewerIssue('imagery-failed', 'warning', featureRefusal('site.imageryFailed', { reason: refusalFrom(error) }))],
+      });
+    }
+  };
 
   const loadCategory = async (category: SiteContextCategoryMessage): Promise<void> => {
     if (!current()) return;
@@ -76,11 +111,22 @@ export async function loadSiteContext(options: LoadSiteContextOptions): Promise<
       store().setSiteContextCategory(abort, kind, { status: 'error' });
       return;
     }
+    const loadedId = store().siteContextCategories[kind]?.modelId;
+    const loaded = loadedId ? store().siteContextModels.get(loadedId) : undefined;
+    if (!category.complete && loadedId && loaded?.complete && fetchedArea !== null && loaded.fetchedArea === fetchedArea) {
+      // A source that stops partway is no reason to replace a complete layer by a part of it.
+      store().setSiteContextCategory(abort, kind, {
+        status: 'error', attribution: loaded.attribution,
+        issues: [viewerIssue('site-context-load-failed', 'error', featureRefusal('site.completeKept')), ...category.issues, ...loaded.issues],
+      });
+      if (!loaded.imagery) await drapeWhenAsked(kind, loadedId);
+      return;
+    }
     // The shared load step (`adoptSiteContextModel`, on every path) replaces the earlier
     // model of this kind once the new one is in, and points the category at it; this run
     // only says which run the arrival belongs to (#10481 review).
     const file = new File([category.bytes.slice().buffer], siteContextFileName(kind));
-    const siteContextArrival = { run: abort, anchorModelId: options.anchorModelId, isCurrent: current };
+    const siteContextArrival = { run: abort, anchorModelId: options.anchorModelId, isCurrent: current, ...(fetchedArea ? { fetchedArea } : {}) };
     let modelId: string | null;
     let reason = '';
     try {
@@ -117,18 +163,7 @@ export async function loadSiteContext(options: LoadSiteContextOptions): Promise<
     }
     // Whether the layer was complete is this run's to say (the shared step has no run status).
     store().setSiteContextCategory(abort, kind, { status: categoryStatusOf(true, category.complete), modelId, anchorModelId: options.anchorModelId });
-    if (kind !== 'terrain' || !options.imagery) return;
-    try {
-      await drape(modelId, abort.signal);
-    } catch (error) {
-      if (isAbort(error) || !current()) return;
-      console.error('[site-context] imagery drape failed:', error);
-      const terrain = store().siteContextCategories.terrain;
-      store().setSiteContextCategory(abort, 'terrain', {
-        status: 'partial',
-        issues: [...(terrain?.issues ?? []), viewerIssue('imagery-failed', 'warning', featureRefusal('site.imageryFailed', { reason: refusalFrom(error) }))],
-      });
-    }
+    await drapeWhenAsked(kind, modelId);
   };
 
   // Categories load one after another in arrival order, never interleaved.

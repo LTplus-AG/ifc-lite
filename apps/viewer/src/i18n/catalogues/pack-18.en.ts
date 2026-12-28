@@ -42,6 +42,9 @@ export const pack18En = {
   'hierarchy.node.action.isolate': 'Isolate',
   'hierarchy.node.action.filter': 'Filter by this',
   'hierarchy.node.action.solo': 'Solo storey',
+  'hierarchy.node.action.soloSelected': 'Solo selected storeys',
+  'hierarchy.node.action.addToSolo': 'Add to Solo',
+  'hierarchy.node.action.removeFromSolo': 'Remove from Solo',
   'hierarchy.node.actionAriaLabel': '{action} {name}',
   'hierarchy.node.actionsAriaLabel': 'Actions for {name}',
   'hierarchy.node.nameAndSecondaryTitle': '{name} - {secondaryName}',
@@ -147,6 +150,7 @@ export const pack18En = {
   'hierarchy.panel.grouping.presentationLayersTooltip': 'Presentation layers',
   'hierarchy.panel.loadingPresentationLayers': 'Loading presentation layers…',
   'hierarchy.panel.presentationLayersError': 'Unable to load presentation layers',
+  'hierarchy.panel.groupingError': 'Unable to load this grouping',
   'hierarchy.panel.noPresentationLayersTitle': 'No presentation layers',
   'hierarchy.panel.noPresentationLayersHint': 'This model has no presentation layer assignments with product members.',
   // HierarchyPanel: Groups-tab sub-filter chips

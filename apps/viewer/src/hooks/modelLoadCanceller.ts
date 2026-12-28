@@ -24,13 +24,18 @@ import { rememberModelLoaded } from '@/lib/model-load-history';
 import { markModelLoadEnded } from './modelLoadEnd.js';
 import { clearDirectScoutOnCancel } from './ingest/earlyScoutSlot.js';
 import { getViewerStoreApi } from '@/store';
+import type { FederatedModel } from '@/store/types';
 import { selectActiveLoadProgress, selectLoadCanceller } from '@/store/slices/loadingSlice';
 import { beginActivity, discardActivity, finishActivity, updateActivity } from '@/lib/activity/activity-journal';
 import type { TranslationKey } from '@/i18n';
+import { loadPhase } from '@/lib/file-opening-text';
 
 type LoadOutcome = { outcome: 'completed' | 'failed' | 'cancelled'; detail?: string; detailKey?: TranslationKey };
 
+type StreamedModel = Pick<FederatedModel, 'id' | 'ifcDataStore'>;
+
 interface LoadActivity {
+  streamedModel?: StreamedModel;
   subject: string;
   published?: boolean;
   result: (cancelRequested: boolean) => LoadOutcome;
@@ -40,9 +45,37 @@ interface LoadActivity {
   interrupt?: () => void;
 }
 
+/**
+ * The preview releases the foreground loader so it can be used immediately.
+ * Keep just its activity running until the same store has its index (#14726).
+ * A refused add has its own job. A replacement can reuse the model id.
+ */
+function finishAfterIndex(jobId: string, { id, ifcDataStore }: StreamedModel): void {
+  const store = getViewerStoreApi();
+  const { phase, message } = loadPhase('unboundedBuildingIndex');
+  updateActivity(jobId, { cancel: null, phase, phaseMessage: message });
+  const check = () => {
+    const current = store.getState().models.get(id);
+    if (!current?.isUnboundedStreaming || current.ifcDataStore !== ifcDataStore) {
+      stop();
+      finishActivity(jobId, 'cancelled');
+    } else if (current.loadState === 'error' || current.metadataLoadState === 'error') {
+      stop();
+      finishActivity(jobId, 'failed', { detail: current.loadError ?? undefined });
+    } else if (current.metadataLoadState === 'lazy') {
+      stop();
+      rememberModelLoaded();
+      finishActivity(jobId, 'completed');
+    }
+  };
+  const stop = store.subscribe(check);
+  check();
+}
+
 /** Per-load publication and error evidence; shared UI flags cannot settle a file. */
 export function createModelLoadActivity(subject: string) {
   return {
+    streamedModel: undefined as StreamedModel | undefined,
     subject, published: false, completedWithoutModel: false, cancelled: false, handedOff: false, error: undefined as string | undefined,
     interrupt: undefined as (() => void) | undefined,
     fail(message: string): string {
@@ -93,7 +126,7 @@ export async function handOffToRetry(
 type LoadProgress = ReturnType<typeof selectActiveLoadProgress>;
 
 /** The terminal progress of a load that ran to its end (#1570: picking reads `percent < 100`). */
-export const LOAD_COMPLETE: NonNullable<LoadProgress> = { phase: 'Complete', percent: 100 };
+export const LOAD_COMPLETE: NonNullable<LoadProgress> = { ...loadPhase('complete'), percent: 100 };
 
 /**
  * End the shared load UI for a path that holds no canceller of its own: a
@@ -196,8 +229,12 @@ export function installModelLoadCanceller(
     else if (jobId && activity) {
       // Superseded (Cancel, or a new primary load): the load did not run to an end of its own.
       const { outcome, detail, detailKey } = abandoned ? { outcome: 'cancelled' as const } : activity.result(cancelRequested);
-      if (outcome === 'completed' && activity.published !== false) rememberModelLoaded();
-      finishActivity(jobId, outcome, { ...(detail ? { detail } : {}), ...(detailKey ? { detailKey } : {}) });
+      if (outcome === 'completed' && activity.streamedModel) {
+        finishAfterIndex(jobId, activity.streamedModel);
+      } else {
+        if (outcome === 'completed' && activity.published !== false) rememberModelLoaded();
+        finishActivity(jobId, outcome, { ...(detail ? { detail } : {}), ...(detailKey ? { detailKey } : {}) });
+      }
     }
     pendingLoads.delete(abandon);
     pendingAdmissions.delete(abandon);
@@ -281,7 +318,8 @@ export function installModelLoadCanceller(
       // Shared status-bar progress belongs only to its current owner. Another
       // federated run must never overwrite this file's phase or finish it.
       if (state.activeLoadCanceller === cancel && jobId) {
-        updateActivity(jobId, { phase: selectActiveLoadProgress(state)?.phase });
+        const progress = selectActiveLoadProgress(state);
+        updateActivity(jobId, { phase: progress?.phase, phaseMessage: progress?.message });
       }
     });
   }

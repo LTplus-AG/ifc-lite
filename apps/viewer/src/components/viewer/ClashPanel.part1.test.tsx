@@ -56,9 +56,11 @@ describe('ClashPanel Part 1 extracted UI sections', () => {
   it('switches detection mode to clearance and reveals the clearance gap input', () => {
     useViewerStore.setState({ clashResult: null, clashRawResult: null, clashMode: 'hard' });
     const root = render(<ClashPanel />);
-    const clearanceBtn = [...root.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'clearance');
+    const hardBtn = [...root.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Hard');
+    const clearanceBtn = [...root.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Clearance');
     const gapLabel = () => [...root.querySelectorAll('label')].find((l) => /^Gap/i.test(l.textContent?.trim() ?? ''));
-    assert.ok(clearanceBtn, 'expected clearance mode toggle button');
+    assert.ok(hardBtn, 'expected localized Hard mode toggle button');
+    assert.ok(clearanceBtn, 'expected localized Clearance mode toggle button');
     assert.equal(gapLabel(), undefined, 'hard mode must not show the clearance gap input');
 
     click(clearanceBtn);

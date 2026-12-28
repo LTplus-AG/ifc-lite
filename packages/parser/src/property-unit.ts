@@ -45,7 +45,8 @@ export function resolvePropertyUnit(
   const unitIndex = type === 'IFCPROPERTYBOUNDEDVALUE' ? 4
     : type === 'IFCPROPERTYSINGLEVALUE' || type === 'IFCPROPERTYLISTVALUE' ? 3 : -1;
   const raw = attributes[unitIndex];
-  const unitRef = view || readRecord ? propertyReference(raw) ?? undefined : unitIndex >= 0 && typeof raw === 'number' ? raw : undefined;
+  const own = view || readRecord ? propertyReference(raw) ?? undefined : unitIndex >= 0 && typeof raw === 'number' ? raw : undefined;
+  const unitRef = type === 'IFCPROPERTYENUMERATEDVALUE' ? enumerationUnitRef(store, extractor, attributes[3], dataType, view, readRecord) : own;
   if (unitRef === undefined) return undefined;
 
   // @raw-entity-enumeration-ok unit resolver follows this property's explicit source unit reference
@@ -60,4 +61,20 @@ export function resolvePropertyUnit(
   if (!entry || !compatible) return { symbol: `#${unitRef}` };
   const { symbol, siScale, siOffset } = entry.resolved;
   return siOffset !== undefined ? { symbol, siScale, siOffset } : { symbol, siScale };
+}
+
+/** An enumerated value has its unit in the `IfcPropertyEnumeration` it was picked from (#14990). */
+function enumerationUnitRef(
+  store: IfcDataStore, extractor: EntityExtractor, reference: unknown, dataType: string | undefined,
+  view: MetadataReadView | undefined, readRecord: UnitEntityReader | undefined,
+): number | undefined {
+  // Most enumerations hold labels, which have no unit: their record need not be read.
+  const kind = dataType ? measureUnit(dataType)?.kind : undefined;
+  if (dataType && !kind && dataType !== 'IFCREAL' && dataType !== 'IFCINTEGER') return undefined;
+  const id = propertyReference(reference);
+  if (id === null) return undefined;
+  const enumeration = readRecord ? readRecord(id) : propertyRecord(store, id, view, extractor);
+  if (enumeration?.type.toUpperCase() === 'IFCPROPERTYENUMERATION') return propertyReference(enumeration.attributes[2]) ?? undefined;
+  // What it says about the unit is lost, so the number of a measure must not count as one in the project's unit.
+  return kind === 'typed' || kind === 'monetary' ? id : undefined;
 }

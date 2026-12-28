@@ -21,6 +21,7 @@ import { findReferenceSpatialModel } from './federationAlign';
 import { canonicalRendererPlacement } from './federationCanonicalReference';
 import type { PointCloudFormat } from './pointCloudIngest';
 import { hasUsableLasWktFrame, spatialReferenceFromLasBlob, spatialReferenceFromSourceMetadata } from './sourceSpatialReference';
+import { fileOpeningText, loadPhase } from '@/lib/file-opening-text';
 
 export function pointCloudSpatialReferenceFromMetadata(
   format: PointCloudFormat,
@@ -121,10 +122,10 @@ export function settlePointCloudLoadFailure(err: unknown, opts: PointCloudLoadFa
     opts.showLoadError(
       kind === 'invalid_input' || kind === 'file_unreadable'
         ? formatLoadError(err, opts.fileName, 'ifc_model_load')
-        : `${opts.format.toUpperCase()} parsing failed: ${message}`,
+        : fileOpeningText('error.parsing', { format: opts.format.toUpperCase(), reason: message }),
       kind === 'file_unreadable' ? 'file_unreadable' : `${opts.format}_parse_failed`,
     );
   }
   opts.onSettled?.();
-  opts.settleLoadUi(isAbort ? { phase: 'Cancelled', percent: 0 } : null);
+  opts.settleLoadUi(isAbort ? { ...loadPhase('cancelled'), percent: 0 } : null);
 }

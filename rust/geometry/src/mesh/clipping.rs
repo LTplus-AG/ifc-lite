@@ -47,9 +47,16 @@ impl Mesh {
             x >= lo[0] && x <= hi[0] && y >= lo[1] && y <= hi[1] && z >= lo[2] && z <= hi[2]
         };
         let tri_count = self.indices.len() / 3;
+        let restored_set = self.restored_index_set();
+        let mut new_restored = Vec::new();
         let mut kept: Vec<u32> = Vec::with_capacity(self.indices.len());
-        for t in self.indices.chunks_exact(3) {
+        for (n, t) in self.indices.chunks_exact(3).enumerate() {
             if inside(t[0]) && inside(t[1]) && inside(t[2]) {
+                if let Some(ref set) = restored_set {
+                    if set.contains(&(n as u32)) {
+                        new_restored.push((kept.len() / 3) as u32);
+                    }
+                }
                 kept.extend_from_slice(t);
             }
         }
@@ -60,6 +67,9 @@ impl Mesh {
             return 0;
         }
         self.forget_plane_tags_unless(false);
+        if restored_set.is_some() {
+            self.restored_needles = new_restored;
+        }
         // Compact: remap referenced vertices, drop orphans.
         let has_normals = self.normals.len() == self.positions.len();
         let mut remap: Vec<i32> = vec![-1; self.positions.len() / 3];

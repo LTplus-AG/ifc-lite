@@ -22,16 +22,20 @@ import type { BootstrappedCollabSession, CollabSliceSet } from '@/store/slices/c
 
 type RoomIfcxParser = (buffer: ArrayBuffer, knownIds?: ReadonlyMap<string, number>) => Promise<ViewerModelPayload>;
 
+export { ROOM_STOREY_NOTICE_LIMIT, watchRoomStoreyNotices } from './room-storey-notices';
 export { attachRoomSpatialContextMirror } from './room-spatial-context-mirror';
 export {
   attachRemoteApply,
   applyRemoteAttribute,
+  isUnchangedRemoteAttribute,
+  isUnchangedRemoteClassAttribute,
   mirrorAttribute,
   mirrorEntityDelete,
   mirrorPlacement,
   mirrorProperty,
   mirrorPropertyDelete,
 } from './mutation-bridge';
+export { applyRemoteQuantity, remoteQuantityHandlers } from './remote-apply-sets';
 export { mirrorPropertySet } from './property-set-send';
 export { createRemoteOverlayEntity, deleteRemoteOverlayEntity } from './remote-entity-create';
 export { createRemoteSetDeleter } from './remote-set-delete';
@@ -55,6 +59,7 @@ export { bindRoomPropertyApi } from './room-property-api';
 export { watchUnsentEdits } from '@/store/slices/unsent-edit-watch';
 export { hasOwnFile } from './placement-into-file';
 export { placementPoints } from './placement-point';
+export { movesInFile } from '@/lib/model-placement/move-element';
 export {
   applyCollabRotateEntity,
   applyCollabTranslateEntity,

@@ -9,11 +9,12 @@
  * data. Nothing is fetched before the user chooses to load.
  */
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { Suspense, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { Mountain } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { isFeatureEnabled } from '@/lib/features';
+import { lazyChunk } from '@/lib/lazy-chunk';
 import { useViewerStore } from '@/store';
 import { useIfc } from '@/hooks/useIfc';
 import { crsNetworkStarts, restartCrsNetwork, subscribeCrsNetworkStarts } from '@/lib/geo/crs-network';
@@ -22,11 +23,14 @@ import {
   captureSiteContextAnchorInputs,
   resolveSiteContextAnchor,
   siteContextAnchorInputsCurrent,
+  siteContextPlacementKey,
   type SiteContextAnchor,
 } from '@/lib/site-context/site-context-anchor';
 import { RegionalCoverageSummary } from './RegionalCoverageSummary';
-import { SwissLayersPanel, type SwissContextLoader } from './SwissLayersPanel';
-import { WorldwideContextSection } from './WorldwideContextSection';
+import type { SwissContextLoader } from './SwissLayersPanel';
+
+const SwissLayersPanel = lazyChunk(() => import('./SwissLayersPanel').then((m) => ({ default: m.SwissLayersPanel })));
+const WorldwideContextSection = lazyChunk(() => import('./WorldwideContextSection').then((m) => ({ default: m.WorldwideContextSection })));
 
 const importContextLoader: SwissContextLoader = () => import('@/lib/site-context/site-context-fetch');
 
@@ -39,9 +43,15 @@ const importContextLoader: SwissContextLoader = () => import('@/lib/site-context
  * out is tried again whenever the projection engine starts over.
  */
 export function useSiteContextAnchor(modelId: string): SiteContextAnchor | null {
-  const models = useViewerStore((s) => s.models);
-  const mutations = useViewerStore((s) => s.georefMutations);
-  const override = useViewerStore((s) => s.anchorModelIdOverride);
+  // Subscribe to potential changes, but restart only for effective inputs.
+  // An unrelated edit may also create the model's first mutation view.
+  useViewerStore((s) => s.models);
+  useViewerStore((s) => s.georefMutations);
+  const placementKey = useViewerStore((s) => siteContextPlacementKey(s, modelId));
+  const view = useViewerStore((s) => s.getMutationView(modelId));
+  const subscribe = useCallback((notify: () => void) => view?.subscribeOverlayChanges(notify) ?? (() => {}), [view]);
+  useSyncExternalStore(subscribe, () => view?.getMutationRevision() ?? 0);
+  useViewerStore((s) => s.anchorModelIdOverride);
   const inputs = captureSiteContextAnchorInputs(modelId);
   const starts = useSyncExternalStore(subscribeCrsNetworkStarts, crsNetworkStarts);
   const [result, setResult] = useState<{ inputs: typeof inputs; starts: number; anchor: SiteContextAnchor | null } | null>(null);
@@ -53,7 +63,8 @@ export function useSiteContextAnchor(modelId: string): SiteContextAnchor | null 
       (error: unknown) => { console.warn('[site-context] anchor resolution failed:', error); if (live) setResult({ inputs: captured, starts, anchor: null }); },
     );
     return () => { live = false; };
-  }, [modelId, models, mutations, override, inputs.placement, starts]);
+  }, [modelId, placementKey, inputs.placement, inputs.hasModel, inputs.geometry, inputs.data,
+    inputs.shapeView, inputs.shapeRevision, inputs.egid, starts]);
   if (!result || result.inputs.modelId !== modelId || !siteContextAnchorInputsCurrent(result.inputs)) return null;
   const retrying = result.starts !== starts && result.anchor?.ok === false && result.anchor.reason === 'position-unknown';
   return retrying ? { ok: false, reason: 'loading' } : result.anchor;
@@ -94,9 +105,9 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
         </h3>
       </div>
       {anchor.ok ? (
-        <SwissLayersPanel modelId={modelId} anchor={anchor} addModel={addModel} removeModel={removeModel} loadContext={loadContext} />
+        <Suspense fallback={null}><SwissLayersPanel modelId={modelId} anchor={anchor} addModel={addModel} removeModel={removeModel} loadContext={loadContext} /></Suspense>
       ) : anchor.reason === 'outside-switzerland' ? (
-        <WorldwideContextSection modelId={modelId} addModel={addModel} removeModel={removeModel} onConfirmVerticalDatum={onConfirmVerticalDatum} />
+        <Suspense fallback={null}><WorldwideContextSection modelId={modelId} addModel={addModel} removeModel={removeModel} onConfirmVerticalDatum={onConfirmVerticalDatum} /></Suspense>
       ) : anchor.reason === 'loading' || anchor.reason === 'streaming' ? (
         <p className="text-xs text-muted-foreground" data-testid="site-context-waiting" data-reason={anchor.reason}>
           {t(anchor.reason === 'loading' ? 'siteContext.worldwide.planning' : 'unboundedStreaming.readOnlyReason')}
@@ -112,7 +123,9 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
         <>
           <div className="space-y-1" data-testid="site-context-refusal" data-reason={anchor.reason}>
             <p className="text-xs text-warn">
-              {anchor.reason === 'height-datum'
+              {anchor.reason === 'shapes-unreadable'
+                ? (anchor.detail ?? '')
+                : anchor.reason === 'height-datum'
                 ? t('siteContext.refusal.heightDatum', { datum: anchor.detail ?? '' })
                 : anchor.reason === 'height-unknown' ? t('siteContext.refusal.heightUnknown')
                 : anchor.reason === 'unknown-crs'

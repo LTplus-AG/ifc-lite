@@ -6,7 +6,8 @@ import type { OverlaySnapshot } from './cooperative-overlay-access.js';
 import { positionsFromListOrder, savedPositions } from './entity-order.js';
 import type { ForgottenEntityOverlay } from './mutable-overlay-state.js';
 import type { ForgottenEntityOverlayV1, OverlaySnapshotV1, PropertySnapshotRow, QuantitySnapshotRow } from './overlay-snapshot-types.js';
-import { attributeKey, propertyKey, quantityKey } from './types.js';
+import { overlayRowKey } from './overlay-row-key.js';
+import { attributeKey } from './types.js';
 
 function memberRows<T>(rows: Iterable<[string, T]>, targets: ReadonlyMap<string, readonly [string, string]>, idOf: (key: string) => number): Array<[number, string, string, T]> {
   return Array.from(rows, ([key, row]) => {
@@ -28,12 +29,14 @@ function forgottenRows(id: number, rows: ForgottenEntityOverlay, state: OverlayS
     createdSets: { property: [...(rows.newPsets?.values() ?? [])], quantity: [...(rows.newQsets?.values() ?? [])] },
     deletedSets: { property: rows.deletedPsetKeys.map(setName), quantity: rows.deletedQsetKeys.map(setName) },
     ...(rows.detachedSets && { detachedSets: [...rows.detachedSets.values()] }),
+    ...(rows.createdEntity && { createdEntity: rows.createdEntity }),
     journal: rows.historyEntries,
   };
 }
 
 export function snapshotRows(state: OverlaySnapshot): OverlaySnapshotV1['state'] {
   return {
+    attributeRows: 'effective',
     properties: memberRows(state.propertyMutations, state.propertyTargets, entityId),
     quantities: memberRows(state.quantityMutations, state.quantityTargets, entityId),
     attributes: [...state.attributeMutations].map(([key, row]) => [entityId(key), attributeName(key), row]),
@@ -68,12 +71,12 @@ function index(map: Map<number, Set<string>>, id: number, key: string): void {
 }
 function propertyRows(rows: PropertySnapshotRow[], state: OverlaySnapshot): Array<[string, PropertySnapshotRow[3]]> {
   return rows.map(([id, set, name, row]) => {
-    const key = propertyKey(id, set, name); state.propertyTargets.set(key, [set, name]); return [key, row];
+    const key = overlayRowKey(id, set, name); state.propertyTargets.set(key, [set, name]); return [key, row];
   });
 }
 function quantityRows(rows: QuantitySnapshotRow[], state: OverlaySnapshot): Array<[string, QuantitySnapshotRow[3]]> {
   return rows.map(([id, set, name, row]) => {
-    const key = quantityKey(id, set, name); state.quantityTargets.set(key, [set, name]); return [key, row];
+    const key = overlayRowKey(id, set, name); state.quantityTargets.set(key, [set, name]); return [key, row];
   });
 }
 
@@ -111,6 +114,7 @@ export function restoreRows(dto: OverlaySnapshotV1, state: OverlaySnapshot): Ove
       newQsets: rows.createdSets.quantity.length ? new Map(rows.createdSets.quantity.map(row => [row.name, row])) : null,
       deletedPsetKeys: rows.deletedSets.property.map(name => id + ':' + name), deletedQsetKeys: rows.deletedSets.quantity.map(name => id + ':' + name),
       ...(rows.detachedSets && { detachedSets: new Map(rows.detachedSets.map(row => [detachKey(row), row])) }),
+      ...(rows.createdEntity && { createdEntity: rows.createdEntity }),
       historyEntries: rows.journal,
     });
     state.nextAllocatedId = Math.max(state.nextAllocatedId, id);

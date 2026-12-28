@@ -55,8 +55,8 @@ fn set_record(id: u32, guid: &str, owner: &str, class: &str, name: &str, text: &
 /// The generated property-set lines, and the ids of the sets written for a
 /// type object's own names.
 type PsetLines = (Vec<Line>, Vec<(String, u32)>);
-/// Generated quantity-set lines, and `(anchor_rel_id, line_offset)` pairs for in-place relation ordering.
-type QsetLines = (Vec<Line>, Vec<(u32, usize)>);
+/// Generated quantity-set lines and the source positions of their relationships.
+type QsetLines = (Vec<Line>, Vec<((u32, bool), usize)>);
 
 /// `HAS_PROPERTY_SETS_SLOT`.
 const HAS_PROPERTY_SETS_SLOT: usize = slot::IfcTypeObject::HAS_PROPERTY_SETS.index();
@@ -269,7 +269,7 @@ fn qset_lines(
             lines.push((id, format!("#{id}={entity}({},$,$,{value}{formula});", quoted(&q.name))));
             append_reference(&mut refs, id);
         }
-        if refs.is_empty() {
+        if refs.is_empty() && !qset.preserve_empty_source {
             continue;
         }
         let set_id = pass.allocate()?;
@@ -278,22 +278,21 @@ fn qset_lines(
         lines.push(set_record(set_id, &guid, &owner, "IFCELEMENTQUANTITY", &qset.name, qset.text.as_deref().unwrap_or("$,$"), &refs));
         let rel_id = pass.allocate()?;
         let guid = set_global_id(pass, claimed, kept, Part::Rel, host, rel_id);
-        if let Some(anchor) = qset.anchor_rel.filter(|&a| pass.src.has(a)) { anchors.push((anchor, lines.len())); }
+        if let Some(anchor) = qset.anchor_rel.filter(|&(id, _)| pass.src.has(id)) { anchors.push((anchor, lines.len())); }
         lines.push(defines_by_properties(rel_id, &guid, &owner, host, set_id));
     }
     Ok((lines, anchors))
 }
 
 /// `resolveTypeOwnedPsetIds`.
-fn resolve_owned(pass: &Pass<'_, '_>, original: &[u32], affected: &[String], replacements: &[(String, u32)]) -> Vec<u32> {
+fn resolve_owned(pass: &Pass<'_, '_>, owner: u32, original: &[u32], affected: &[String], replacements: &[(String, u32)]) -> Vec<u32> {
     let mut resolved = Vec::new();
     let mut used: HashSet<&str> = HashSet::new();
     for &set in original {
-        let name = current_set_name(pass, set).filter(|n| !n.is_empty());
+        let name = if pass.retained_empty_type_psets.get(&owner).is_some_and(|ids| ids.contains(&set)) { None } else { current_set_name(pass, set) };
         if let Some(name) = name.filter(|n| affected.contains(n)) {
             if let Some((n, id)) = replacements.iter().find(|(n, _)| *n == name) {
-                resolved.push(*id);
-                used.insert(n.as_str());
+                if used.insert(n.as_str()) { resolved.push(*id); }
             }
             continue;
         }
@@ -332,7 +331,7 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
         }
         let replacements = owned_by_host.iter().rev().find(|(h, _)| *h == host).map(|(_, r)| r.clone()).unwrap_or_default();
         let original = pass.type_owned_ids.get(&host).cloned().unwrap_or_default();
-        let resolved = resolve_owned(pass, &original, &names, &replacements);
+        let resolved = resolve_owned(pass, host, &original, &names, &replacements);
         let emitted: Vec<u32> = resolved.iter().copied().filter(|&id| !pass.is_omitted(id)).collect();
         if pass.is_overlay_created(host) {
             let value = if emitted.is_empty() {

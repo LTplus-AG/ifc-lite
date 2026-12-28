@@ -7,7 +7,7 @@
 use super::refused::RefusedRecords;
 use super::jobs::SplitDecoder;
 use super::types::{EntityJob, Quantity, QuantitySet};
-use ifc_lite_core::{slot, DecodedEntity};
+use ifc_lite_core::{slot, AttributeValue, DecodedEntity};
 use rayon::prelude::*;
 use std::sync::Arc;
 
@@ -101,5 +101,12 @@ fn extract_quantity_value(entity: &DecodedEntity) -> Option<Quantity> {
         quantity_name,
         quantity_value,
         quantity_type: quantity_type.to_string(),
+        unit_scale: None,
+        unit_status: None,
+        unit_symbol: None,
+        unit_ref: entity.get_ref(slot::IfcPhysicalSimpleQuantity::UNIT.index()),
+        invalid_unit_ref: entity
+            .get(slot::IfcPhysicalSimpleQuantity::UNIT.index())
+            .is_some_and(|unit| !matches!(unit, AttributeValue::Null) && unit.as_entity_ref().is_none()),
     })
 }

@@ -16,9 +16,9 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { StoreApi } from 'zustand';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths.js';
 import { decodeRoomAttributeValue, encodeRoomAttributeValue, referencedExpressIds } from '@/lib/collab/entity-reference-wire.js';
-import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
-import { describeEdit } from '@/lib/collab/dropped-edits-notice.js';
-import { droppedByRemoteSetDelete, editedAttribute, editsToCarry, noteOrigin, wasSent, type CarriedEdit } from '@/lib/collab/sent-edits.js';
+import { attributeNamesForStore, referenceAttributeSlotsForStore, roomAttributeEntityType } from '@/lib/collab/schema-attribute-names.js';
+import { describeEdit, droppedEditKey } from '@/lib/collab/dropped-edits-notice.js';
+import { droppedByRemoteSetDelete, editedAttribute, editsToCarry, noteOrigin, rememberSentMembers, wasSent, type CarriedEdit } from '@/lib/collab/sent-edits.js';
 import type { ViewerState } from '../index.js';
 import { applyUndoToView, syncTypeOverride } from './mutation-history-apply.js';
 import { fileLike } from './mutation-history-record.js';
@@ -49,7 +49,7 @@ class Renumbering {
     return decoded.ok ? { value: decoded.value } : undefined;
   }
 
-  typeOf(id: number): string { return this.old.getNewEntityType(id) ?? this.from.entities.getTypeName(id); }
+  typeOf(id: number): string { return roomAttributeEntityType(this.from, this.old, id); }
 
   /** The edit for the new model as `view` has it so far, without what the new view works out itself. */
   edit(mutation: Mutation, view: MutablePropertyView): Mutation | null {
@@ -107,12 +107,13 @@ function applyEdits(view: MutablePropertyView, edits: readonly CarriedEdit[], id
     try { view.applyMutations(next as Mutation[]); }
     catch (error) { refused(error); continue; }
     const written = view.getMutations(from);
-    group.forEach(({ mutation, origin }, index) => {
+    group.forEach(({ mutation, origin, sentNames }, index) => {
       const record = written.length === group.length ? written[index]
         : written.find((each) => sameEdit(each, next[index]!) && ![...records.values()].includes(each));
       if (!record) return;
       records.set(mutation.id, record);
       if (origin) noteOrigin(view, [record.id], origin);
+      if (sentNames) rememberSentMembers(view, record.id, sentNames);
     });
   }
   return records;
@@ -217,16 +218,24 @@ export function rebuildKeepingEdits(api: StoreApi<ViewerState>, modelId: string,
   before.clearMutationView(modelId, { keepGeoref: true });
   install();
   const target = edits.length > 0 || undone.length > 0 ? modelEditTarget(get(), modelId) : null;
-  const lost = (kept: ReadonlyMap<string, Mutation>): string[] => old && from ? [...new Set([
-    ...droppedBySet,
-    ...edits.filter(({ mutation }) => unsentIds.has(mutation.id) && !kept.has(mutation.id)).map(({ mutation }) => mutation),
-  ].map((mutation) => describeEdit(mutation, old, from)))] : [];
+  const lost = (kept: ReadonlyMap<string, Mutation>): string[] => {
+    if (!old || !from) return [];
+    const byKey = new Map<string, string>();
+    for (const mutation of [
+      ...droppedBySet,
+      ...edits.filter(({ mutation }) => unsentIds.has(mutation.id) && !kept.has(mutation.id)).map(({ mutation }) => mutation),
+    ]) {
+      const key = droppedEditKey(modelId, mutation);
+      if (!byKey.has(key)) byKey.set(key, describeEdit(mutation, old, from));
+    }
+    return [...byKey.values()];
+  };
   if (!target || !old || !from) return lost(new Map());
   const ids = new Renumbering(from, target.dataStore, old);
   const records = createRecords(target, edits, old, ids);
   for (const [id, record] of applyEdits(target.view, edits.filter(({ mutation }) => mutation.type !== 'CREATE_ENTITY'), ids)) records.set(id, record);
   const redo = carryUndone(api, modelId, target.view, undone, ids, ({ id }) => !wasSent(old, id), before.mutationBatchTags);
-  for (const id of [...records.keys()]) if (!unsentIds.has(id)) records.delete(id);
+  for (const id of records.keys()) if (!unsentIds.has(id)) records.delete(id);
   for (const { type, entityId } of records.values()) if (type === 'UPDATE_ENTITY_TYPE') syncTypeOverride(get, modelId, entityId);
   if (records.size > 0 || redo.size > 0) api.setState((now) => restoreHistory(before, now, modelId, records, redo));
   return lost(records);

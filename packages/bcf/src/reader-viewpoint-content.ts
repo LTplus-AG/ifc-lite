@@ -10,6 +10,7 @@
  * calls into {@link parseViewpointContent}.
  */
 
+import { extractAttr } from './reader-markup.js';
 import { extractElement } from './xml-text.js';
 import type {
   BCFViewpoint,
@@ -28,9 +29,9 @@ import { parseComponents } from './reader-components.js';
  * Parse viewpoint XML content
  */
 export function parseViewpointContent(content: string, versionId: '2.1' | '3.0'): BCFViewpoint | null {
-  // Extract viewpoint GUID from root element (Guid can be anywhere in the tag)
-  const guidMatch = content.match(/<VisualizationInfo[^>]+Guid="([^"]+)"/);
-  const guid = guidMatch?.[1] || crypto.randomUUID?.() || `vp-${Date.now()}`;
+  // Use the same decoded key as markup.bcf for snapshot and comment links.
+  const attrs = content.match(/<VisualizationInfo\b((?:[^>"']|"[^"]*"|'[^']*')*)>/);
+  const guid = extractAttr(attrs?.[1] ?? '', 'Guid') || crypto.randomUUID?.() || `vp-${Date.now()}`;
 
   // Parse perspective camera
   const perspectiveCamera = parsePerspectiveCamera(content);

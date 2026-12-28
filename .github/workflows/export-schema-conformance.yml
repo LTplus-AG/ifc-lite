@@ -142,10 +142,17 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v5
         with:
           python-version: "3.12"
+          cache: 'pip'
+          cache-dependency-path: tools/ifcopenshell_reference/requirements.lock
 
       - name: Install ifcopenshell + pytest (express_rules needs pytest's assertion rewriter)
         run: pip install -r tools/ifcopenshell_reference/requirements.lock
@@ -253,10 +260,17 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v5
         with:
           python-version: "3.12"
+          cache: 'pip'
+          cache-dependency-path: tools/ifcopenshell_reference/requirements.lock
 
       - name: Install ifcopenshell + pytest
         run: pip install -r tools/ifcopenshell_reference/requirements.lock

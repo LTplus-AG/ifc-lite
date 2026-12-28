@@ -3,14 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { TreeNode } from './types';
-import { isClassificationRow } from './classificationTreeBuilder';
+import { isClassificationRow } from './isClassificationRow';
 import { isLayerSubgroup } from './nodeVisibility';
-import { Eye, ListFilter, MoreHorizontal, SquareStack } from 'lucide-react';
+import { Eye, Layers, ListFilter, Minus, MoreHorizontal, Plus, SquareStack } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 
-export type HierarchyRowAction = 'isolate' | 'filter' | 'solo';
+export type HierarchyRowAction = 'isolate' | 'filter' | 'solo' | 'soloSelected' | 'addToSolo' | 'removeFromSolo';
 
 interface HierarchyRowActionsProps {
   name: string;
@@ -20,7 +20,7 @@ interface HierarchyRowActionsProps {
   onAction: (action: HierarchyRowAction) => void;
 }
 
-const ICONS = { isolate: Eye, filter: ListFilter, solo: SquareStack } as const;
+const ICONS = { isolate: Eye, filter: ListFilter, solo: SquareStack, soloSelected: Layers, addToSolo: Plus, removeFromSolo: Minus } as const;
 
 /** Row actions are explicit; a row click or Enter only selects entities. */
 export function HierarchyRowActions({ name, actions, open, onOpenChange, onAction }: HierarchyRowActionsProps) {

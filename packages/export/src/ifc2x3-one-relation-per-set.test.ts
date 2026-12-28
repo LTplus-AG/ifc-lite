@@ -140,6 +140,29 @@ describe.each(['IFC4', 'IFC4X3'] as const)('#14635 an %s session saved as IFC2X3
     expect(values(file, 1)).toEqual(['x', 'b']);
   });
 
+  it('settles created relations and checks swaps in overlay order (#15532)', async () => {
+    const s = await open(model(schema).replace("'B',$,(#12)", "'A',$,(#12)"));
+    // Wall #2 alone reads b before a. By number both walls would read a before b.
+    for (const [id, wall, set] of [[103, 1, 11], [101, 1, 13], [102, 2, 13], [100, 2, 11]] as const) {
+      s.view.restoreNewEntity({ expressId: id, type: 'IfcRelDefinesByProperties',
+        attributes: [guid(id), null, null, null, [`#${wall}`], `#${set}`] });
+    }
+    const { content, stats } = new StepExporter(s.store, s.view).export({ schema: 'IFC2X3', applyMutations: true });
+    expect(relations(new TextDecoder().decode(content))).toEqual([kept(103, [1, 2], 11), kept(101, [1, 2], 13)]);
+    expect(stats.warnings.filter(w => w.includes('changed places'))).toEqual([expect.stringContaining('changed places on #2.')]);
+  });
+
+  it('reports the edited GlobalId and OwnerHistory of a joined relation (#15532)', async () => {
+    const s = await open(model(schema, rel(20, [1], [11]), rel(21, [2], [11])));
+    s.view.setAttribute(21, 'GlobalId', guid(121));
+    s.editor.setPositionalAttribute(21, 1, '#95');
+    const { content, stats } = new StepExporter(s.store, s.view).export({ schema: 'IFC2X3', applyMutations: true });
+    expect(relations(new TextDecoder().decode(content))).toEqual([kept(20, [1, 2], 11)]);
+    expect(stats.warnings.filter(w => w.includes('was joined'))).toEqual([
+      `IFC2X3 lets only one relation name a set, so #21 was joined with another relation. Its edited GlobalId "${guid(121)}" and OwnerHistory "#95" were not written.`,
+    ]);
+  });
+
   it('two sets with different names can change places', async () => {
     // Wall #2 names #13 first, so #20 takes it for wall #1 too, ahead of its set #11.
     const s = await open(model(schema, rel(20, [2], [13]), rel(30, [1], [11]), rel(40, [1], [13])));

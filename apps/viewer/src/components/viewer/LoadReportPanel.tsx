@@ -100,9 +100,9 @@ function ModelReportCard({
   const status = statusLabel(report);
   return (
     <div className="border-b p-3">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 @max-3xs/panel:flex-wrap">
         <span className="truncate text-sm font-medium">{report.name}</span>
-        <span className={cn('shrink-0 text-2xs font-medium', status.className)}>{t(status.labelKey)}</span>
+        <span className={cn('shrink-0 text-2xs font-medium @max-3xs/panel:max-w-full', status.className)}>{t(status.labelKey)}</span>
       </div>
       <div className="mt-0.5 text-2xs text-muted-foreground">
         {[report.schemaVersion, report.loadFormat, report.loadPath].filter(Boolean).join(' · ')}

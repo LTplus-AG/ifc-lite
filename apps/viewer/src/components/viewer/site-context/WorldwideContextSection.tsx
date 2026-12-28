@@ -98,7 +98,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
   const plannedFrom = (kind: typeof KINDS[number]) => {
     const source = loadedFrom(kind);
     const choice = choices.find(layer => layer.kind === kind);
-    return isKeptLayer(source, modelId, worldwideAnchorDeclaration(modelId), radius) || (source?.approximate && choice?.approximatePreview) ? undefined : choice;
+    return (plan && isKeptLayer(source, modelId, worldwideAnchorDeclaration(modelId), plan.area)) || (source?.approximate && choice?.approximatePreview) ? undefined : choice;
   };
   const planSources = plan ? [...plan.streetscape.queries, { provider: 'osm' as const, ...plan.streetscapeFallback }] : [];
   /** Placing the site, and what is loaded around it, relies on the grids of all these systems. */

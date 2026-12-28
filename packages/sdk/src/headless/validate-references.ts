@@ -9,7 +9,7 @@
  */
 
 import { asSourceBytes, type IfcDataStore, type EntityRef, type IfcSourceBytes } from '@ifc-lite/parser';
-import { stepArgumentListOpenInBytes } from '@ifc-lite/export';
+import { stepArgumentListOpenInBytes } from '@ifc-lite/export/step-records';
 
 /** One `#N` reference whose target expressId does not exist in the file. */
 export interface DanglingReference {

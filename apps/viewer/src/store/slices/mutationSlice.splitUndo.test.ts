@@ -33,6 +33,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import { IfcParser } from '@ifc-lite/parser';
+import { StepExporter } from '@ifc-lite/export';
 // #6592: ancestor validation also reads the parsed storey's placement; use the real app reader.
 import '@/lib/placement-edit.boot';
 import { MutablePropertyView } from '@ifc-lite/mutations';
@@ -164,6 +165,39 @@ describe('undoing a wall split (#4925)', () => {
     assertTriangleInvariant('after redo');
     assert.deepEqual(meshedIds(), [sourceId, newId].sort((a, b) => a - b), 'redo: back to the split state');
     assert.equal(useViewerStore.getState().canRedo(MODEL_ID), false, 'redo stack drained');
+  });
+
+  it('#14891 undo and redo of a split keep the reassigned PredefinedType on the new piece', async () => {
+    const s = useViewerStore.getState();
+    const wall = s.addWall(MODEL_ID, STOREY, { Start: [0, 0, 0], End: [5, 0, 0], Thickness: 0.25, Height: 2.8 });
+    assert.ok('expressId' in wall, `addWall failed: ${'error' in wall ? wall.error : ''}`);
+    const sourceId = wall.expressId;
+    const view = useViewerStore.getState().mutationViews.get(MODEL_ID)!;
+    view.setEntityType(sourceId, 'IfcWall', 'PARTITIONING');
+    await settleRemesh();
+
+    const exportAttr8 = (id: number): string | undefined => {
+      const dataStore = useViewerStore.getState().models.get(MODEL_ID)!.ifcDataStore!;
+      const text = new TextDecoder().decode(new StepExporter(dataStore, view).export({ schema: 'IFC4', applyMutations: true }).content);
+      const line = text.split('\n').find(row => row.startsWith(`#${id}=`));
+      return line?.replace(/^[^(]*\(|\);$/g, '').split(',')[8];
+    };
+
+    const split = useViewerStore.getState().splitWallAtDistance(MODEL_ID, sourceId, 2);
+    assert.ok(split.ok, `split failed: ${split.ok ? '' : split.reason}`);
+    if (!split.ok) return;
+    const newId = split.left.expressId;
+    await settleRemesh();
+    assert.equal(exportAttr8(sourceId), '.PARTITIONING.', 'split keeps source PredefinedType');
+    assert.equal(exportAttr8(newId), '.PARTITIONING.', 'split copies PredefinedType onto new piece');
+
+    useViewerStore.getState().undo(MODEL_ID);
+    assert.equal(exportAttr8(sourceId), '.PARTITIONING.', 'undo keeps source PredefinedType');
+    assert.equal(exportAttr8(newId), undefined, 'undo removes the new piece');
+
+    useViewerStore.getState().redo(MODEL_ID);
+    assert.equal(exportAttr8(sourceId), '.PARTITIONING.', 'redo keeps source PredefinedType');
+    assert.equal(exportAttr8(newId), '.PARTITIONING.', 'redo restores PredefinedType on the new piece');
   });
 });
 

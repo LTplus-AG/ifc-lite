@@ -220,6 +220,26 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
     expect(diagnostics.some((d) => /3/.test(d))).toBe(true);
   });
 
+  it('reads only quoted Description slots in both source layouts (#14993)', async () => {
+    const text = SAMPLE_IFC.replace('#200=IFCPRODUCTDEFINITIONSHAPE', `#300=IFCWALL('0000000000000000000300',$,'A, B',/* , 'wrong' */'O''Brien \\X2\\00FC\\X0\\',$,$,$,$,$);
+#301=IFCWALL(/* comment */'0000000000000000000301',$,'Other','#12',$,$,$,$,$);
+#302=IFCMATERIAL('Steel','Grade','Category');
+#303=IFCWALL('0000000000000000000303',$,'Empty',$,'Wrong',$,$,$,$);
+#304=IFCBUILDINGSTOREY('0000000000000000000304',$,'Storey','Floor',$,$,$,$,.ELEMENT.,0.);
+#200=IFCPRODUCTDEFINITIONSHAPE`);
+    const { raw, preScannedEntityIndex } = buildPreScannedIndex(text);
+    const source = sourceBytesFromTransferable({
+      kind: 'blocked', ...packLz4Blocks(raw, 128), blockSize: 128, totalLength: raw.length, contentKey: 'description',
+    });
+    const materialize = vi.spyOn(source, 'materialize');
+    for (const input of [raw.buffer.slice(0), source]) {
+      const { entities } = await new IfcParser().parseColumnar(input, { disableWorkerScan: true, preScannedEntityIndex });
+      expect([300, 301, 302, 303, 304].map(id => entities.getDescription(id)))
+        .toEqual(["O'Brien ü", '#12', 'Grade', '', 'Floor']);
+    }
+    expect(materialize).not.toHaveBeenCalled();
+  });
+
   it('keeps contiguous precedence when a duplicate id needs the comment fallback (#13008)', async () => {
     const text = SAMPLE_IFC.replace('#200=IFCPRODUCTDEFINITIONSHAPE', "#300=IFCWALL(/*c*/'0000000000000000000300',$,'First',$,$,$,$,$);\n#300=IFCWALL('0000000000000000000301',$,'Second',$,$,$,$,$);\n#200=IFCPRODUCTDEFINITIONSHAPE");
     const { raw, preScannedEntityIndex } = buildPreScannedIndex(text);

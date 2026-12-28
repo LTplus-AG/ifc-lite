@@ -32,10 +32,11 @@ import { pathInRoomSlot, roomModelIdFor, roomModelNameFor } from './model-slot-r
 import { RoomEntityIds } from './room-entity-ids';
 import { dropReplacedMeshes, geometryCount, sameShapes, shapesIn, slotGeometry } from './room-slot-shapes';
 import type { ParsedRoomStepSource } from './room-step-source';
-import { applyRoomSpatialContext } from './room-spatial-context';
+import { applyRoomSpatialContext, currentSpatialFacts } from './room-spatial-context';
 import { applyRoomUnits } from './room-units';
 import { applyRoomQuantityTypes } from './room-quantity-types';
 import { attachRoomStepSource } from './room-step-attach';
+import { hasStepTypeOwnPsetsSeeded } from './step-seed';
 import { cleanupRoomModels } from './room-reconstruct-cleanup';
 import { hydrateStructuredEntityAttributes } from './room-structured-attributes';
 import { droppedEditsNotice } from './dropped-edits-notice';
@@ -168,6 +169,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
             structuredForPath,
             declaredQuantities: () => collab.listDeclaredQuantities(session.doc),
             sameEntities: () => { const now = pathsOf(slot); return now.size === shown.size && [...now].every(path => shown.has(path)); },
+            typeOwnPsetsSeeded: () => hasStepTypeOwnPsetsSeeded(session.doc, slot),
           },
           live,
         });
@@ -216,7 +218,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
       const diagnostics = hydrateStructuredEntityAttributes(payload.dataStore, payload.pathToId, structuredForPath);
       for (const diagnostic of diagnostics) deps.notify(collabNotice.roomAttribute(diagnostic));
     }
-    applyRoomSpatialContext(payload, slot, deps.notify);
+    applyRoomSpatialContext(payload, currentSpatialFacts(session.doc, slot), deps.notify);
     applyRoomUnits(payload.dataStore, slot);
     applyRoomQuantityTypes(payload.dataStore, payload.pathToId, declared);
     registerStoreSlot(payload.dataStore, slot);

@@ -152,7 +152,7 @@ export const Checkbox = React.forwardRef<HTMLInputElement, CheckboxProps>(
           )}
           {...props}
         />
-        <span className="text-sm">
+        <span className="text-sm @max-3xs/panel:min-w-0 @max-3xs/panel:wrap-anywhere">
           <span id={labelId}>{label}</span>
           {description && <span id={descriptionId} className="block text-xs text-muted-foreground">{description}</span>}
         </span>

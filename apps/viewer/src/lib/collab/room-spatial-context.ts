@@ -5,15 +5,19 @@
 /** #6499: immutable spatial facts belong to the model slot, not its GUID roots. */
 import { computeTransformMatrix, extractGeoreferencingOnDemand, type GeoreferenceInfo, type IfcDataStore, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
 import type { AABB, CoordinateInfo, RtcFrame, Vec3 } from '@ifc-lite/geometry';
-import type { ModelSlot } from '@ifc-lite/collab';
+import type { CollabSession, ModelSlot } from '@ifc-lite/collab';
 import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
 import { positionCompletion } from '@/lib/geo/complete-position';
-import { getEffectiveGeoreference, getIfcLengthUnitScale, type GeorefMutationDataLike } from '@/lib/geo/effective-georef';
+import { foreignPositionFields, getEffectiveGeoreference, getIfcLengthUnitScale, inferMapUnitScale, type GeorefMutationDataLike } from '@/lib/geo/effective-georef';
+import { markGeoreferenceStated, markGeoreferenceUnstated } from '@/lib/geo/georef-edit-refusal';
 import { collabNotice, isRoomNoticeError, roomNoticeError } from './collab-notices';
+
+// Older snapshots omit the marker. Never infer authorship from a numeric unit ratio.
+type RoomGeoreference = GeoreferenceInfo & { implicitScale?: boolean };
 
 interface RoomSpatialContext {
   version: 1;
-  georeferencing: GeoreferenceInfo | null;
+  georeferencing: RoomGeoreference | null;
   coordinateInfo?: CoordinateInfo;
   lengthUnitScale: number;
 }
@@ -121,7 +125,7 @@ function parseProjectedCrs(value: unknown): ProjectedCRS | null {
     ...(wellKnownText.value !== undefined ? { wellKnownText: wellKnownText.value } : {}),
   };
 }
-function parseGeoreference(value: unknown): { ok: true; value: GeoreferenceInfo | null } | { ok: false } {
+function parseGeoreference(value: unknown): { ok: true; value: RoomGeoreference | null } | { ok: false } {
   if (value === null) return { ok: true, value: null };
   if (!record(value) || typeof value.hasGeoreference !== 'boolean') return { ok: false };
   let source: SupportedGeorefSource | undefined;
@@ -135,6 +139,8 @@ function parseGeoreference(value: unknown): { ok: true; value: GeoreferenceInfo 
     if (!parsed) return { ok: false };
     mapConversion = parsed;
   }
+  if (value.implicitScale !== undefined && typeof value.implicitScale !== 'boolean') return { ok: false };
+  if (value.implicitScale && mapConversion?.scale === undefined) return { ok: false };
   let projectedCRS: ProjectedCRS | undefined;
   if (value.projectedCRS !== undefined) {
     const parsed = parseProjectedCrs(value.projectedCRS);
@@ -152,6 +158,7 @@ function parseGeoreference(value: unknown): { ok: true; value: GeoreferenceInfo 
     ok: true,
     value: {
       hasGeoreference: value.hasGeoreference,
+      ...(value.implicitScale ? { implicitScale: true } : {}),
       ...(source !== undefined ? { source } : {}),
       ...(mapConversion !== undefined ? { mapConversion } : {}),
       ...(projectedCRS !== undefined ? { projectedCRS } : {}),
@@ -231,8 +238,12 @@ export function createRoomSpatialContext(
   mutations?: GeorefMutationDataLike,
 ): Record<string, unknown> {
   const effective = getEffectiveGeoreference(store, frame, mutations);
-  const original = extractGeoreferencingOnDemand(store);
+  const original: RoomGeoreference | null = extractGeoreferencingOnDemand(store);
+  const implicitScale = mutations?.mapConversion?.scale === undefined
+    ? original?.implicitScale
+    : mutations.implicitMapConversion?.includes('scale') && !mutations.explicitMapConversion?.includes('scale');
   const georeferencing = effective ? {
+    ...(implicitScale ? { implicitScale: true } : {}),
     hasGeoreference: effective.hasGeoreference,
     mapConversion: effective.mapConversion,
     projectedCRS: effective.projectedCRS,
@@ -250,17 +261,49 @@ export function createRoomSpatialContext(
  * inventing a conversion; a recipient with no such source record needs an explicit complete position for export.
  */
 export function receivedGeorefMutations(
-  georeferencing: Pick<GeoreferenceInfo, 'mapConversion' | 'projectedCRS'>,
+  georeferencing: Pick<RoomGeoreference, 'mapConversion' | 'projectedCRS' | 'implicitScale'>,
   store?: IfcDataStore | null,
   view?: { isDeleted(id: number): boolean },
-) {
+): GeorefMutationDataLike {
   const pending = { mapConversion: georeferencing.mapConversion, projectedCRS: georeferencing.projectedCRS };
   const completion = positionCompletion(store, pending, view, { inheritSourcePosition: false });
+  const mapConversion = completion.length
+    ? { ...pending.mapConversion, ...Object.fromEntries(completion.map(({ field, value }) => [field, value])) }
+    : pending.mapConversion;
+  const roomMap = georeferencing.mapConversion;
+  const roomUnstated = roomMap?.unstated ?? [];
+  const sourceGeo = store?.sourceGeoreferencing !== undefined
+    ? store.sourceGeoreferencing
+    : (store ? extractGeoreferencingOnDemand(store) : null);
+  // The restored store already carries the unreadable unit. Replaying its display label as an edit
+  // would turn a peer's datum change into a choice of METRE and replace the native STEP reference.
+  const sourceCrs = sourceGeo?.projectedCRS;
+  const roomCrs = pending.projectedCRS;
+  // A guest can join during a pick and remember that pick as the source. A readable label marked
+  // unresolved is still a fallback after undo; an actual edit to a readable unit clears that marker.
+  if (roomCrs?.mapUnitResolved === false && (inferMapUnitScale(roomCrs.mapUnit) !== undefined
+    || (sourceCrs?.mapUnitResolved === false && roomCrs.mapUnit === sourceCrs.mapUnit))) {
+    pending.projectedCRS = { ...roomCrs };
+    delete pending.projectedCRS.mapUnit;
+    delete pending.projectedCRS.mapUnitResolved;
+  }
+  const sourceMap = sourceGeo?.mapConversion;
+  const sourceUnstated = sourceMap?.unstated ?? [];
+  const foreign = foreignPositionFields(sourceGeo, georeferencing.projectedCRS);
+  const positionFields = ['eastings', 'northings', 'orthogonalHeight'] as const;
+  const explicit = roomMap
+    ? positionFields.filter((field) =>
+      finite(roomMap[field])
+      && !roomUnstated.includes(field)
+      && (sourceUnstated.includes(field) || foreign.includes(field) || roomMap[field] !== sourceMap?.[field]))
+    : [];
+  const implicit: (keyof MapConversion)[] = [...new Set([...roomUnstated, ...completion.map(({ field }) => field)])];
+  if (georeferencing.implicitScale && roomMap?.scale !== undefined) implicit.push('scale');
   return {
     ...pending,
-    mapConversion: completion.length
-      ? { ...pending.mapConversion, ...Object.fromEntries(completion.map(({ field, value }) => [field, value])) }
-      : pending.mapConversion,
+    mapConversion,
+    ...(explicit.length ? { explicitMapConversion: explicit } : {}),
+    ...(implicit.length ? { implicitMapConversion: implicit } : {}),
   };
 }
 
@@ -308,17 +351,40 @@ export function restoreRoomSpatialFacts(store: IfcDataStore, context: RoomSpatia
   // The nodes of the file that carry it, which an export has to use again (#14805).
   if (georef && previous?.ifcxPaths) georef.ifcxPaths = previous.ifcxPaths;
   store.georeferencing = georef;
+  markGeoreferenceStated(store);
   store.lengthUnitScale = context.lengthUnitScale;
 }
 
-export function applyRoomSpatialContext(payload: ViewerModelPayload, slot: ModelSlot, notify: (message: string) => void): void {
+/** Stores rebuilt from the room: they know the position only from its facts, unlike the owner's, who can write damaged ones again. */
+const rebuiltFromRoom = new WeakSet<IfcDataStore>();
+
+/** The facts of a room model became unreadable or went away: until readable ones arrive nobody may edit from the old ones. True when that applies. */
+export function forgetRoomSpatialFacts(store: IfcDataStore | null): boolean {
+  if (!store || !rebuiltFromRoom.has(store)) return false;
+  markGeoreferenceUnstated(store);
+  return true;
+}
+
+/** What the room says at this moment. A slot listed when a rebuild began can be older: the facts may have changed while it ran. */
+export function currentSpatialFacts(doc: CollabSession['doc'], { slotId }: ModelSlot): { spatialContext?: unknown } {
+  return { spatialContext: doc.getMap<{ spatialContext?: unknown } | undefined>('models').get(slotId)?.spatialContext };
+}
+
+export function applyRoomSpatialContext(payload: ViewerModelPayload, slot: { spatialContext?: unknown }, notify: (message: string) => void): void {
+  rebuiltFromRoom.add(payload.dataStore);
   try {
     const decoded = decodeRoomSpatialContext(slot.spatialContext);
     const context = decoded ? structuredClone(decoded) : undefined;
-    if (!context) return;
+    if (!context) {
+      // Neither the room nor an attached file says: an edit would be completed with 0 (#14602).
+      if (payload.dataStore.georeferencing === undefined) markGeoreferenceUnstated(payload.dataStore);
+      return;
+    }
     restoreRoomSpatialFacts(payload.dataStore, context);
     if (context.coordinateInfo) payload.geometryResult.coordinateInfo = context.coordinateInfo;
   } catch (error) {
+    // Also with the file attached: the owner may have changed its position since.
+    markGeoreferenceUnstated(payload.dataStore);
     if (!isRoomNoticeError(error)) console.warn('[collab] room spatial context could not be applied:', error);
     notify(isRoomNoticeError(error) ? error.message : collabNotice.spatialNotApplied());
   }

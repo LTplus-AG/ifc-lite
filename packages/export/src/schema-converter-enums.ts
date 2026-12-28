@@ -36,7 +36,9 @@ import { IndexedCurveConversion } from './schema-converter-indexed-curves.js';
 import { readStepSlots, splitTopLevelStepArguments } from './step-argument-parser.js';
 import { breaksUserDefinedRule, userDefinedRule } from './schema-converter-userdefined.js';
 import { isUnset } from './schema-converter-userdefined-label.js';
+import { LegacyScheduleLosses } from './schema-converter-legacy-losses.js';
 import { resolveMissingEnumMember, type EnumPolicyAttribute } from './schema-enum-policy.js';
+import { codedLine, type ExportWarningCode, type ExportWarningDetail } from './export-warning-details.js';
 
 interface TargetEntity {
   readonly attributes: readonly EnumPolicyAttribute[];
@@ -69,12 +71,12 @@ const ENUM_TOKEN = /^\s*\.([A-Z0-9_]+)\.\s*$/i;
 /** Outcomes that lose the source's meaning, or keep an invalid value. */
 type Loss = 'userdefined-label-occupied' | 'notdefined' | 'omit' | 'refuse';
 
-const LOSS_TEXT: Record<Loss, string> = {
-  'userdefined-label-occupied': 'written as .USERDEFINED. but the label slot already held a value, so the member name was not kept',
-  notdefined: 'written as .NOTDEFINED.',
-  omit: 'written as $ (the attribute is optional in the target)',
-  refuse: 'KEPT as written, so the file is not valid against its header; the target schema offers no value for it',
-};
+const LOSS_WARNING = {
+  'userdefined-label-occupied': 'enumLabelOccupied',
+  notdefined: 'enumNotDefined',
+  omit: 'enumOmitted',
+  refuse: 'enumKept',
+} as const satisfies Record<Loss, ExportWarningCode>;
 
 /** Enum reconciliation for one export: rewrites, and counts what it lost. */
 export class EnumReconciliation {
@@ -96,6 +98,9 @@ export class EnumReconciliation {
   readonly boundaries = new SpaceBoundaryElements();
   /** Tessellated face sets written as faceted breps or surface models for IFC2X3 (#12565). */
   readonly tessellation = new TessellationConversion();
+
+  /** Upgraded IFC2X3 records of the types in `LEGACY_LOSSES`, by type. */
+  private readonly legacyLosses = new LegacyScheduleLosses();
 
   constructor(deferConversions = false, structural = new StructuralDiagnostics()) {
     this.structural = structural;
@@ -140,7 +145,7 @@ export class EnumReconciliation {
         const head = stepRecordHead(source);
         const original = head && source.slice(head.typeStart, head.typeEnd).toUpperCase();
         const attrs = original && original !== type ? attrNameTable(from)?.get(original) : undefined;
-        if (attrs?.length === 9 && attrs[index] === 'PredefinedType') where += ` (source ${original}.PredefinedType)`;
+        if (attrs?.length === 9 && attrs[index] === 'PredefinedType') where += ` (← ${original}.PredefinedType)`;
       }
       switch (resolution.kind) {
         case 'userdefined':
@@ -168,18 +173,28 @@ export class EnumReconciliation {
   }
 
   /** One warning per loss kind, naming what it happened to (#5365). */
-  warnings(): string[] {
-    const out: string[] = [...this.tessellation.warnings()];
+  warnings(details: ExportWarningDetail[] = []): string[] {
+    const out: string[] = [...this.tessellation.warnings(details)];
     for (const [loss, where] of this.losses) {
       // Every site is named: distinct sites are bounded by the ledger, so none is elided.
       const total = [...where.values()].reduce((a, b) => a + b, 0);
-      out.push(`${total} enum value(s) the target schema does not define were ${LOSS_TEXT[loss]}: ${[...where.keys()].join(', ')} (#5365).`);
+      out.push(codedLine(details, LOSS_WARNING[loss], { count: total, sites: [...where.keys()].join(', ') }));
     }
     if (this.unlabelled.size > 0) {
       const total = [...this.unlabelled.values()].reduce((a, b) => a + b, 0);
-      out.push(`${total} record(s) say .USERDEFINED. without the label their rule needs; none is invented: ${[...this.unlabelled.keys()].join(', ')} (#10780).`);
+      out.push(codedLine(details, 'userDefinedNoLabel', { count: total, types: [...this.unlabelled.keys()].join(', ') }));
     }
-    return [...out, ...this.documents.warnings(), ...this.georef.warnings(), ...this.forms.warnings(), ...this.materials.warnings(), ...this.boundaries.warnings(), ...this.structural.warnings(), ...this.curves.warnings(), ...this.typedProperties.warnings()]; // curves where the Rust twin puts them
+    return [...out, ...this.documents.warnings(details), ...this.georef.warnings(details), ...this.forms.warnings(details), ...this.materials.warnings(details), ...this.boundaries.warnings(details), ...this.structural.warnings(), ...this.curves.warnings(details), ...this.typedProperties.warnings(details)]; // curves where the Rust twin puts them
+  }
+
+  /** Count an upgraded IFC2X3 record if any of its target-less own slots holds a value. */
+  countLegacyLoss(type: string, args: readonly string[]): void {
+    this.legacyLosses.record(type, args);
+  }
+
+  /** One line for each of these types. Apart from `warnings`, so that it can stand before messages about single records. */
+  legacyLossWarnings(): string[] {
+    return this.legacyLosses.warnings();
   }
 
   private record(loss: Loss, where: string): void {

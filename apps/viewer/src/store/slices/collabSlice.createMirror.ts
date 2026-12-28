@@ -113,20 +113,20 @@ export function runMirrorEntityCreate(params: {
   apis.placement.setPlacementBaseline(session.doc, path, { location: [0, 0, 0] });
   if (point) apis.placement.setPlacementPoint(session.doc, path, point);
   if (mesh && attempt.hasBlobStore()) {
-    const geom = apis.geom;
+    const geom = apis.geom, superseded = attempt.sendShape(path);
     void (async () => {
       try {
         const blobStore = await attempt.blobStore();
         const rt = getRuntime();
         if (!attempt.live || !rt) return;
-        const report = await rt.seedGeometryToRoom(geom, session, blobStore, [mesh], () => path);
-        if (!attempt.live) return;
+        const report = await rt.seedGeometryToRoom(geom, session, blobStore, [mesh], () => path, { superseded });
+        if (!attempt.live || superseded()) return;
         if (report.seeded === 0) {
           console.error('[collab] mirror create geometry failed:', report);
           setGeometryNotice(collabNotice.newElementNotShared());
         }
       } catch (err) {
-        if (!attempt.live) return;
+        if (!attempt.live || superseded()) return;
         console.error('[collab] mirror create geometry failed:', err);
         setGeometryNotice(collabNotice.newElementNotShared());
       }

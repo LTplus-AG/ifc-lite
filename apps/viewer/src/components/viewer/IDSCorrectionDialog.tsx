@@ -163,46 +163,48 @@ export function IDSCorrectionDialog({
       const accessor = createDataAccessor(dataStore, modelId, mutationView);
       const applied: CorrectionApplyResult[] = [];
 
-      for (const expressId of ids) {
-        const existing = accessor.getPropertyValue(
-          expressId,
-          activeRequirement.target.psetName,
-          activeRequirement.target.propName,
-        );
-        const valueType = inferValueType(existing?.dataType, activeRequirement.facetDataType);
-
-        let value: string | number | boolean;
-        try {
-          value = parseCorrectionValue(rawValue, valueType);
-        } catch (err) {
-          applied.push({
+      useViewerStore.getState().editTogether(() => {
+        for (const expressId of ids) {
+          const existing = accessor.getPropertyValue(
             expressId,
-            applied: false,
-            ...failedEdit(err instanceof CorrectionValueError ? err.refusal : featureRefusal('correction.invalid')),
-          });
-          continue;
+            activeRequirement.target.psetName,
+            activeRequirement.target.propName,
+          );
+          const valueType = inferValueType(existing?.dataType, activeRequirement.facetDataType);
+
+          let value: string | number | boolean;
+          try {
+            value = parseCorrectionValue(rawValue, valueType);
+          } catch (err) {
+            applied.push({
+              expressId,
+              applied: false,
+              ...failedEdit(err instanceof CorrectionValueError ? err.refusal : featureRefusal('correction.invalid')),
+            });
+            continue;
+          }
+
+          // Convert the user-typed, IDS-facing (base-SI) value into the raw
+          // frame the model stores — see idsCorrectionScale.ts for why.
+          const dataType = existing?.dataType || activeRequirement.facetDataType;
+          value = scaleCorrectionForWrite(dataStore, expressId, activeRequirement.target, dataType, value);
+
+          const result = applyPropertyCorrection(
+            {
+              setProperty: (entityId, pset, prop, v, vt, dt) =>
+                setStoreProperty(modelId, entityId, pset, prop, v, vt, dt),
+              getPropertyValue: (entityId, pset, prop) =>
+                mutationView!.getPropertyValue(entityId, pset, prop),
+            },
+            expressId,
+            activeRequirement.target,
+            value,
+            valueType,
+            dataType,
+          );
+          applied.push(result);
         }
-
-        // Convert the user-typed, IDS-facing (base-SI) value into the raw
-        // frame the model stores — see idsCorrectionScale.ts for why.
-        const dataType = existing?.dataType || activeRequirement.facetDataType;
-        value = scaleCorrectionForWrite(dataStore, expressId, activeRequirement.target, dataType, value);
-
-        const result = applyPropertyCorrection(
-          {
-            setProperty: (entityId, pset, prop, v, vt, dt) =>
-              setStoreProperty(modelId, entityId, pset, prop, v, vt, dt),
-            getPropertyValue: (entityId, pset, prop) =>
-              mutationView!.getPropertyValue(entityId, pset, prop),
-          },
-          expressId,
-          activeRequirement.target,
-          value,
-          valueType,
-          dataType,
-        );
-        applied.push(result);
-      }
+      });
 
       setResults(applied);
 
@@ -237,6 +239,7 @@ export function IDSCorrectionDialog({
       expressIds: failedEntities.map((e) => e.expressId).filter((id) => effectiveSelection.has(id)) }));
   };
 
+  const resultsById = useMemo(() => new Map(results?.map((r) => [r.expressId, r])), [results]);
   const appliedCount = results?.filter((r) => r.applied).length ?? 0;
   const failedCount = results ? results.length - appliedCount : 0;
 
@@ -312,7 +315,7 @@ export function IDSCorrectionDialog({
               <ScrollArea className="border rounded-md max-h-48">
                 <div className="divide-y">
                   {failedEntities.map((entity) => {
-                    const result = results?.find((r) => r.expressId === entity.expressId);
+                    const result = resultsById.get(entity.expressId);
                     return (
                       <label
                         key={entity.expressId}

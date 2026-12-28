@@ -18,9 +18,12 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { encodeSceneSnapshot, federationRegistry, type RenderPipeline, type Renderer, type SceneSnapshot } from '@ifc-lite/renderer';
 import { Scene } from '../../../../packages/renderer/src/scene.js';
+import { getGlobalRenderer } from '../lib/renderer-ref.js';
 import { sceneSnapshotKey } from '../components/viewer/sceneSnapshotOwnership.js';
 import { acknowledgeSnapshotTypeIndex, snapshotTypeIndex, subscribeSnapshotTypeIndex } from '../components/viewer/snapshot-type-index.js';
 import { TypeHiddenIndex } from '../components/viewer/type-hidden-index.js';
+import { syncModelPlacements } from '../components/viewer/useModelPlacementSync.js';
+import { subscribeModelRotationSync, withModelRotationsUnbaked } from '../components/viewer/useModelRotationSync.js';
 import { buildGeometryCacheKey, buildOpfsOptionsKey } from './geometryCacheKey.js';
 import { tryOpfsFastReopen } from './opfsReopen.js';
 import { setGlobalRendererRef } from './useBCF.js';
@@ -28,12 +31,15 @@ import { buildStoreyWorkplane } from '../lib/commands/modeling/workplane.js';
 import { assertBoundInPlace, bindStoredModels, ModelShapesChangedError } from '../lib/geometry-backing/stored-flat-meshes.js';
 import { storedSceneDrawn } from '../lib/geometry-backing/stored-scene-read.js';
 import { endGeometryRestore } from '../lib/geometry-restore-gate.js';
-import { emptyPlacementState, importPlacements } from '../lib/model-placement/state.js';
+import { modelIndices } from '../lib/model-placement/model-indices.js';
+import { modelRotationBaker } from '../lib/model-placement/rotation-bake.js';
+import { emptyPlacementState, importPlacements, placementFor } from '../lib/model-placement/state.js';
 import { toRenderTranslation } from '../lib/model-placement/translation.js';
 import { setRemeshClientFactory } from '../lib/remesh/remesh-service.js';
 import { clearModelLayouts } from '../lib/rooms/room-layout.js';
+import { subscribeStoredRoomMeshes } from '../lib/rooms/stored-room-meshes.js';
 import { ensureSpaceWasm } from '../lib/rooms/space-wasm.js';
-import { clearStoreyRoomsCache, storeyRoomGeometryIds, storeyRooms, type StoreyRooms } from '../lib/rooms/storey-rooms.js';
+import { clearStoreyRoomsCache, storeyRoomGeometryIds, storeyRooms, storeyWalls, type StoreyRooms } from '../lib/rooms/storey-rooms.js';
 import { prepareNativeRoomCommand } from '../sdk/adapters/store-adapter-room.js';
 import { encodeOpfsCpuGeometry } from '../services/opfs-cache/opfs-cpu-geometry.js';
 import { computeHeadHash, OPFS_SNAPSHOT_FORMAT_VERSION, type OpfsManifestEntry } from '../services/opfs-cache/opfs-format.js';
@@ -42,22 +48,23 @@ import type { OpfsWorkerRequest, OpfsWorkerResponse } from '../services/opfs-cac
 import { encodeOpfsMeta } from '../services/opfs-cache/opfs-meta-codec.js';
 import { encodeOpfsSource } from '../services/opfs-cache/opfs-source-codec.js';
 import { resolveLoadTessellationTier } from '../store/constants.js';
-import { useViewerStore } from '../store/index.js';
+import { useViewerStore, type FederatedModel } from '../store/index.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
 import { BOX, corners, ensureRoomWasm, wallMesh } from '../test/room-walls-fixture.js';
+import { shapes, turnModel } from '../test/reopened-model-control.js';
 import { fixtureModel, fixtureModels } from '../test/store-fixture.js';
 import { configureMutationView } from '../utils/configureMutationView.js';
 
 Object.assign(globalThis, { GPUBufferUsage: { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256 } });
 
 const MODEL = 'rooms-reopen';
+const OTHER = 'rooms-other';
+type InstanceAlignment = NonNullable<FederatedModel['instanceAlignment']>;
 const STOREY = 10;
 const BOUNDS = { min: { x: -1, y: 0, z: -6 }, max: { x: 9, y: 3, z: 1 } };
 const frame = { x: 0, y: 0, z: 0, needsShift: false };
 const coordinateInfo = { wasmRtcFrame: frame, originShift: { x: 0, y: 0, z: 0 }, originalBounds: BOUNDS, shiftedBounds: BOUNDS, hasLargeCoordinates: false };
 const COMMAND = { action: 'auto', weld: 0.05, minArea: 0.3, boundary: 'inner', height: 3, z: 0, namePattern: 'Room {n}' } as const;
-const DISPLACED = /“rooms-reopen” was turned, or moved to line up with another model/;
-
 const device = {
   limits: { maxBufferSize: 1 << 28, maxStorageBufferBindingSize: 1 << 28 },
   createBuffer: ({ size }: GPUBufferDescriptor) => ({ size, destroy() {} }),
@@ -140,6 +147,7 @@ function show(scene: Scene): void {
   setGlobalRendererRef({ current: {
     isReady: () => true, isGpuTessellationEnabled: () => false, getCanvas: () => null, clearCaches() {}, requestRender() {}, getFrameStats: () => null,
     setModelRotation: (index: number, yaw: number, pivot: [number, number, number]) => { scene.setModelRotation(index, yaw, pivot); },
+    setModelInstanceFrame: (index: number, drawn: Parameters<Scene['setModelInstanceFrame']>[1]) => { scene.setModelInstanceFrame(index, drawn); },
     getGPUDevice: () => device, getPipeline: () => pipeline, getScene: () => scene,
     getCamera: () => new Proxy({}, { get: () => () => {} }), prepareDirectSnapshotPicking: async () => true,
   } as unknown as Renderer });
@@ -159,6 +167,17 @@ function publish(ifcDataStore: IfcDataStore, geometryResult: GeometryResult, edi
   });
 }
 
+/** Instanced shards store template geometry in producer-native IFC Z-up; the renderer applies `(x, y, z) -> (x, z, -y)` on upload. */
+const repeatedWalls = (walls: readonly MeshData[], idOffset = 0) => encodeInstancedShard(
+  walls.map(({ positions, normals, indices }) => ({
+    positions: Float32Array.from(positions, (value, i) => (i % 3 === 1 ? -positions[i + 1] : i % 3 === 2 ? positions[i - 1] : value)),
+    normals, indices, origin: [0, 0, 0] as [number, number, number],
+  })),
+  walls.map((wall, templateIndex) => ({
+    templateIndex, entityId: wall.expressId + idOffset, color: [0.8, 0.8, 0.8, 1] as [number, number, number, number], transform: [...IDENTITY],
+  })),
+);
+
 async function openFirstTime(opts: { ifcText?: string; flatCount?: number; wallTypes?: readonly string[] } = {}): Promise<void> {
   const ifcText = opts.ifcText ?? IFC_TEXT;
   const flatCount = opts.flatCount ?? 3;
@@ -168,27 +187,7 @@ async function openFirstTime(opts: { ifcText?: string; flatCount?: number; wallT
   const walls = allWalls().map((w, i) => (opts.wallTypes?.[i] ? { ...w, ifcType: opts.wallTypes[i] } : w));
   const flatMeshes = walls.slice(0, flatCount);
   const instancedWalls = walls.slice(flatCount);
-  // Instanced shards store template geometry in producer-native IFC Z-up; the
-  // renderer applies SWAP_ZUP_TO_YUP `(x, y, z) -> (x, z, -y)` on upload.
-  const shards = instancedWalls.length > 0
-    ? [encodeInstancedShard(
-        instancedWalls.map((instancedWall) => {
-          const zUpPositions = new Float32Array(instancedWall.positions.length);
-          for (let i = 0; i < instancedWall.positions.length; i += 3) {
-            zUpPositions[i] = instancedWall.positions[i];
-            zUpPositions[i + 1] = -instancedWall.positions[i + 2];
-            zUpPositions[i + 2] = instancedWall.positions[i + 1];
-          }
-          return { positions: zUpPositions, normals: instancedWall.normals, indices: instancedWall.indices, origin: [0, 0, 0] as [number, number, number] };
-        }),
-        instancedWalls.map((instancedWall, idx) => ({
-          templateIndex: idx,
-          entityId: instancedWall.expressId,
-          color: [0.8, 0.8, 0.8, 1] as [number, number, number, number],
-          transform: [...IDENTITY],
-        })),
-      )]
-    : [];
+  const shards = instancedWalls.length > 0 ? [repeatedWalls(instancedWalls)] : [];
   const scene = newScene();
   let snapshot: SceneSnapshot | undefined;
   scene.captureNextFinalize((captured) => { snapshot = captured; });
@@ -265,10 +264,6 @@ async function reopenFromOpfs(): Promise<Scene> {
   return scene;
 }
 
-const turn = (angle: number) => useViewerStore.setState({
-  modelPlacement: importPlacements(emptyPlacementState(), new Map([[MODEL, { translation: [0, 0, 0], rotation: { angle, pivot: [0, 0, 0] }, locked: false }]])),
-});
-
 before(installBrowser);
 after(restoreBrowser);
 beforeEach(() => {
@@ -276,6 +271,7 @@ beforeEach(() => {
   clearModelLayouts(MODEL);
   clearStoreyRoomsCache();
   setRemeshClientFactory(null);
+  useViewerStore.setState({ appliedEntityLevelOffsets: new Map() });
 });
 
 it('#14770 assistant rooms find the same room on a reopened model without remeshing or keeping flat meshes in memory', async (t) => {
@@ -312,24 +308,38 @@ it('#14770 assistant rooms find the same room on a reopened model without remesh
   }
 });
 
-it('#14770 assistant rooms refuse a turned or unreadable reopened model, and invalidate a held preparation on turn', async (t) => {
+it('#14770, #14787 assistant rooms work on a turned reopened model like on a first opening, refuse an unreadable one, and invalidate a held preparation on turn', async (t) => {
   if (!ensureRoomWasm(t)) return;
+  setRemeshClientFactory(async () => ({ // an ordinary model's walls are meshed anew first
+    alive: true, setConfig() {}, dispose() {},
+    styleWire: async () => ({ styleIds: new Uint32Array(), styleColors: new Uint8Array(), materialElementIds: new Uint32Array(), materialColorCounts: new Uint32Array(), materialColors: new Uint8Array() }),
+    remesh: async () => ({ meshes: allWalls(), csgFailures: 0, ms: { prepass: 0, produce: 0 } }),
+  }));
+  const outline = async () => {
+    const room = await prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND);
+    try { return room.result.candidates.map(({ inner }) => corners(inner)); } finally { room.dispose(); }
+  };
   await openFirstTime();
+  const expected = await outline();
+  assert.equal(expected.length, 1);
+  for (const open of [openFirstTime, reopenFromOpfs]) {
+    await open();
+    await turnModel(MODEL, Math.PI / 2);
+    assert.deepEqual(await outline(), expected, `${open.name}: in the storey's own plan a turn changes nothing`);
+    modelRotationBaker.clear();
+  }
+
   await reopenFromOpfs();
-
-  turn(Math.PI / 2);
-  await assert.rejects(prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND), DISPLACED);
-
-  turn(0);
   const held = await prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND);
   try {
-    turn(Math.PI / 4);
+    await turnModel(MODEL, Math.PI / 4);
     assert.throws(() => held.validate(), /changed|turned|moved/i);
     assert.throws(() => held.commit(), /changed|turned|moved/i);
   } finally {
     held.dispose();
   }
 
+  modelRotationBaker.clear();
   disk.files.set('cpu.bin', new ArrayBuffer(64));
   await reopenFromOpfs();
   await assert.rejects(prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND), /“rooms-reopen” could not be read/);
@@ -363,14 +373,22 @@ it('#14770 interactive storeyRooms reads reopened walls on demand and reports lo
   assert.equal(ready.rooms.length, 1);
   assert.deepEqual(corners(ready.rooms[0].inner), corners(firstRooms.rooms[0].inner));
 
-  turn(Math.PI / 2);
-  const displaced = storeyRooms(useViewerStore.getState(), MODEL, STOREY, planeReopened);
-  assert.equal(displaced.status, 'unavailable');
-  assert.match(displaced.reason, DISPLACED);
-
-  turn(0);
-  const recovered = storeyRooms(useViewerStore.getState(), MODEL, STOREY, planeReopened);
-  assert.equal(recovered.status, 'ready');
+  // Turned, it gives the rooms a first opening gives.
+  const turnedRooms = async () => {
+    await turnModel(MODEL, Math.PI / 2);
+    clearStoreyRoomsCache();
+    const plane = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
+    assert.ok(!('refused' in plane));
+    const found = storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane);
+    assert.equal(found.status, 'ready');
+    return found.rooms.map(({ inner }) => corners(inner));
+  };
+  const turned = await turnedRooms();
+  assert.deepEqual(turned, [corners(firstRooms.rooms[0].inner)], 'in the storey\'s own plan a turn changes nothing');
+  modelRotationBaker.clear();
+  await openFirstTime();
+  assert.deepEqual(await turnedRooms(), turned);
+  modelRotationBaker.clear();
 
   disk.files.set('cpu.bin', new ArrayBuffer(64));
   await reopenFromOpfs();
@@ -584,6 +602,319 @@ it('#14770 all-instanced reopened model keeps exact room outlines when rotated a
   } finally {
     prepared.dispose();
   }
+});
+
+it('#14787 repeated walls of a turned model give the same room while the models are being aligned again', async (t) => {
+  if (!ensureRoomWasm(t)) return;
+  await ensureSpaceWasm();
+  await openFirstTime({ flatCount: 0 });
+  await reopenFromOpfs();
+  await turnModel(MODEL, Math.PI / 2, [2, 1, 0]);
+  const plane = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
+  assert.ok(!('refused' in plane));
+  const found = async (kept = false) => {
+    if (!kept) clearStoreyRoomsCache(); // as in a Room tool that is opened now
+    const rooms = storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane);
+    assert.equal(rooms.status, 'ready');
+    return { walls: rooms.walls, rooms: rooms.rooms.map(({ inner }) => corners(inner)) };
+  };
+  const before = await found();
+  assert.deepEqual([before.walls, before.rooms.length], [4, 1]);
+  // A re-align takes the turns out of the drawn shapes, and waits in between (for a coordinate system, for instance).
+  assert.deepEqual(await withModelRotationsUnbaked(() => found()), before, 'during');
+  assert.deepEqual(await found(true), before, 'what the tool keeps from then');
+  assert.deepEqual(await found(), before, 'afterwards');
+  await assert.rejects(withModelRotationsUnbaked(() => Promise.reject(new Error('no coordinate system'))), /no coordinate system/);
+  assert.deepEqual(await found(), before, 'after one that failed');
+});
+
+it('#14787 memory that runs out at the end of a re-align does not displace a room, and the repeated walls are turned again with the next change', async (t) => {
+  if (!ensureRoomWasm(t)) return;
+  await ensureSpaceWasm();
+  await openFirstTime(); // three ordinary walls and a repeated one
+  await reopenFromOpfs();
+  await turnModel(MODEL, Math.PI / 2, [2, 1, 0]);
+  const plane = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
+  assert.ok(!('refused' in plane));
+  const room = () => {
+    clearStoreyRoomsCache();
+    const rooms = storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane);
+    assert.equal(rooms.status, 'ready');
+    return [rooms.walls, ...rooms.rooms.map(({ inner }) => corners(inner))];
+  };
+  const before = room(), drawn = await shapes();
+  assert.equal(before.length, 2, 'one room');
+  const stop = subscribeModelRotationSync(), clone = globalThis.structuredClone;
+  const failing = t.mock.method(globalThis, 'structuredClone', (value: unknown) => clone(value));
+  try {
+    await assert.rejects(withModelRotationsUnbaked(async () => {
+      failing.mock.mockImplementation(() => { throw new RangeError('Array buffer allocation failed'); });
+    }), RangeError);
+    assert.notDeepEqual(await shapes(), drawn, 'the model stands unturned');
+    assert.deepEqual(room(), before);
+    failing.mock.restore();
+    useViewerStore.getState().updateModel(MODEL, {});
+    assert.deepEqual(await shapes(), drawn, 'all walls are turned again');
+    assert.deepEqual(room(), before);
+  } finally { failing.mock.restore(); stop(); }
+});
+
+/** Two turned models of repeated walls only. Rooms are read with what the tool kept, unless `fresh`. */
+async function twoTurnedModels() {
+  await openFirstTime({ flatCount: 0 });
+  const scene = await reopenFromOpfs();
+  const { models } = useViewerStore.getState(), first = models.get(MODEL)!;
+  federationRegistry.registerModel(MODEL, 25);
+  const idOffset = federationRegistry.registerModel(OTHER, 25);
+  const other = { ...fixtureModel(OTHER, { idOffset }), ifcDataStore: { ...first.ifcDataStore! }, maxExpressId: 25,
+    geometryResult: { meshes: [], coordinateInfo, totalVertices: 0, totalTriangles: 0 } };
+  useViewerStore.setState({ models: new Map(models).set(OTHER, other) });
+  scene.addInstancedShard(device, decodeInstancedShard(repeatedWalls(allWalls(), idOffset)), modelIndices(useViewerStore.getState().models).get(OTHER)!);
+  await turnModel(MODEL, Math.PI / 2, [2, 1, 0]);
+  await turnModel(OTHER, Math.PI / 6, [1, 3, 0]);
+  const planes = new Map([MODEL, OTHER].map((id) => [id, buildStoreyWorkplane(useViewerStore.getState(), id, STOREY, 0)]));
+  const room = (id: string, fresh = false) => {
+    if (fresh) clearStoreyRoomsCache();
+    const plane = planes.get(id)!;
+    assert.ok(!('refused' in plane));
+    const found = storeyRooms(useViewerStore.getState(), id, STOREY, plane);
+    return found.status === 'ready' ? { walls: found.walls, rooms: found.rooms.map(({ inner }) => corners(inner)) } : found.status;
+  };
+  const indices = [MODEL, OTHER].map((id) => modelIndices(useViewerStore.getState().models).get(id)!);
+  const headings = () => indices.map((index) => scene.getModelRotation(index));
+  return { scene, indices, room, headings, planes };
+}
+
+for (const [when, fail] of [
+  ['a re-align', () => withModelRotationsUnbaked(async () => {})],
+  ['an ordinary turn', async () => useViewerStore.getState().setModelRotation([MODEL, OTHER], { angle: 1, pivot: [4, 4, 0] })],
+] as const) {
+  for (const halfway of [false, true]) {
+    it(`#14787 memory that runs out ${halfway ? 'within' : 'before'} the second of two models at the end of ${when} displaces no room, then or later`, async (t) => {
+      if (!ensureRoomWasm(t)) return;
+      await ensureSpaceWasm();
+      const { scene, indices, room, headings } = await twoTurnedModels();
+      const before = room(MODEL, true);
+      assert.ok(typeof before !== 'string');
+      assert.deepEqual([before.walls, before.rooms.length], [4, 1]);
+      assert.deepEqual(room(OTHER, true), before);
+      const stop = subscribeModelRotationSync(), turn = scene.setModelRotation.bind(scene);
+      const placed = (scene as unknown as { modelTranslations: { placeInstances(...args: unknown[]): boolean } }).modelTranslations;
+      const place = placed.placeInstances.bind(placed);
+      let full = false, shapesTurned = 0;
+      t.mock.method(scene, 'setModelRotation', (...args: Parameters<Scene['setModelRotation']>) => {
+        full = args[0] === indices[1] && args[1] !== 0;
+        shapesTurned = 0;
+        if (full && !halfway) throw new RangeError('Array buffer allocation failed');
+        return turn(...args);
+      });
+      t.mock.method(placed, 'placeInstances', (...args: unknown[]) => {
+        if (full && ++shapesTurned === 3) throw new RangeError('Array buffer allocation failed');
+        return place(...args);
+      });
+      try {
+        await assert.rejects(fail, RangeError);
+        for (const fresh of [false, true]) {
+          assert.deepEqual(room(MODEL, fresh), before, 'the model that was turned');
+          assert.deepEqual(room(OTHER, fresh), halfway ? 'unavailable' : before, 'the one that was not, or only in part');
+        }
+        room(MODEL); // the tool keeps the last one it was asked for
+        t.mock.restoreAll();
+        useViewerStore.getState().updateModel(OTHER, {});
+        assert.deepEqual(headings().map((yaw) => yaw?.angle), [MODEL, OTHER].map((id) => useViewerStore.getState().modelPlacement.placements.get(id)?.rotation.angle));
+        for (const id of [MODEL, OTHER, MODEL]) for (const fresh of [false, true]) assert.deepEqual(room(id, fresh), before, `${id} after the next change`);
+      } finally { t.mock.restoreAll(); stop(); }
+    });
+  }
+}
+
+it('#14787 a turn that is taken back only in part when memory runs out is taken back completely with the next change', async (t) => {
+  if (!ensureRoomWasm(t)) return;
+  await ensureSpaceWasm();
+  const { scene, room, headings, planes } = await twoTurnedModels();
+  const before = room(OTHER, true);
+  assert.ok(typeof before !== 'string');
+  const placed = (scene as unknown as { modelTranslations: { placeInstances(...args: unknown[]): boolean } }).modelTranslations;
+  const place = placed.placeInstances.bind(placed), stop = subscribeModelRotationSync();
+  let shapesTurned = 0;
+  t.mock.method(placed, 'placeInstances', (...args: unknown[]) => {
+    if (++shapesTurned === 3) throw new RangeError('Array buffer allocation failed');
+    return place(...args);
+  });
+  try {
+    assert.throws(() => useViewerStore.setState(({ modelPlacement }) => {
+      const placements = new Map(modelPlacement.placements), other = placements.get(OTHER)!;
+      placements.set(OTHER, { ...other, rotation: { angle: 0, pivot: [0, 0, 0] } });
+      return { modelPlacement: { ...modelPlacement, placements, revision: modelPlacement.revision + 1 } };
+    }), RangeError);
+    assert.equal(headings()[1], null, 'the scene names no turn already');
+    planes.set(OTHER, buildStoreyWorkplane(useViewerStore.getState(), OTHER, STOREY, 0)); // it stands with the heading
+    assert.equal(room(OTHER), 'unavailable');
+    t.mock.restoreAll();
+    useViewerStore.getState().updateModel(OTHER, {});
+    for (const fresh of [false, true]) assert.deepEqual(room(OTHER, fresh), before);
+  } finally { t.mock.restoreAll(); stop(); }
+});
+
+const moved: InstanceAlignment = { frame: { map: (x, y, z) => [x + 100, y, z] }, oversized: new Set() };
+/** Exploded view lifts the storey by half a metre: in the scene, and in the record of what the scene holds. */
+function liftStorey(): void {
+  const scene = getGlobalRenderer()?.getScene(), walls = [21, 22, 23, 24];
+  for (const id of walls) assert.ok(scene?.translateInstancedEntity?.(id, [0, 0.5, 0]));
+  useViewerStore.setState({ appliedEntityLevelOffsets: new Map([[MODEL, { store: useViewerStore.getState().models.get(MODEL)!.ifcDataStore!,
+    offsets: new Map(walls.map((id) => [id, 0.5])), geometryRefs: new Map() }]]) });
+}
+const aligned = (instanceAlignment: InstanceAlignment | undefined) => () => useViewerStore.getState().updateModel(MODEL, { instanceAlignment });
+for (const [what, before, change] of [
+  ['the frame of another reference model', () => {}, aligned(moved)],
+  ['its own frame again', aligned(moved), aligned(undefined)],
+  ['the frame of another reference model, with its storey lifted in Exploded view,', liftStorey, aligned(moved)],
+  ['another place', () => {}, () => useViewerStore.setState(({ modelPlacement }) => ({ modelPlacement: { ...modelPlacement, revision: modelPlacement.revision + 1,
+    placements: new Map([[MODEL, { ...placementFor(modelPlacement, MODEL), translation: [30, 0, 0] as [number, number, number] }]]) } }))],
+] as const) {
+  it(`#14787 an unturned model whose repeated walls got only in part to ${what} has no rooms until the next change completes it`, async (t) => {
+    if (!ensureRoomWasm(t)) return;
+    await ensureSpaceWasm();
+    /** The walls and the drawn shapes at the end; with `full`, memory runs out at the third wall of the change. */
+    const run = async (full: boolean) => {
+      await openFirstTime({ flatCount: 0 });
+      const scene = await reopenFromOpfs(), renderer = getGlobalRenderer();
+      assert.ok(renderer);
+      Object.assign(renderer, { setModelTranslation: scene.setModelTranslation.bind(scene) });
+      const stopTurns = subscribeModelRotationSync();
+      const stopMoves = useViewerStore.subscribe((state, previous) => { syncModelPlacements(renderer, state, modelIndices(state.models), previous); });
+      try {
+        before();
+        const plane = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
+        assert.ok(!('refused' in plane));
+        const walls = () => storeyWalls(useViewerStore.getState(), MODEL, STOREY, plane).map((wall) => wall.corners);
+        const status = () => storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane).status;
+        const read = async () => { // the stored copy is read first
+          for (let i = 0; i < 100 && status() === 'loading'; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+          return walls();
+        };
+        assert.deepEqual([(await read()).length, status()], [4, 'ready']);
+        if (full) {
+          const placed = (scene as unknown as { modelTranslations: { placeInstances(...args: unknown[]): boolean } }).modelTranslations;
+          const place = placed.placeInstances.bind(placed);
+          let placings = 0;
+          t.mock.method(placed, 'placeInstances', (...args: unknown[]) => {
+            if (++placings === 3) throw new RangeError('Array buffer allocation failed');
+            return place(...args);
+          });
+          assert.throws(change, RangeError);
+          for (let i = 0; i < 2; i++) { // what the tool kept, and a tool opened now
+            assert.deepEqual([await read(), status()], [[], 'unavailable']);
+            clearStoreyRoomsCache();
+          }
+          await read();
+          t.mock.restoreAll();
+        } else change();
+        useViewerStore.getState().updateModel(MODEL, {});
+        const kept = walls();
+        clearStoreyRoomsCache();
+        assert.deepEqual(await read(), kept);
+        return { kept, drawn: await shapes() };
+      } finally { t.mock.restoreAll(); stopMoves(); stopTurns(); }
+    };
+    const expected = await run(false);
+    assert.equal(expected.kept.length, 4);
+    assert.deepEqual(await run(true), expected);
+  });
+}
+
+for (const [what, fail] of [
+  ['before the first of two models is moved', 'offset before'],
+  ['while the first of two models is moved', 'offset halfway'],
+  ['while they are turned in the same step, and again with the next move', 'turn'],
+] as const) {
+  it(`#14787 memory that runs out ${what} leaves no model at an old place after the next change`, async (t) => {
+    if (!ensureRoomWasm(t)) return;
+    await ensureSpaceWasm();
+    const { scene, indices } = await twoTurnedModels(), renderer = getGlobalRenderer();
+    assert.ok(renderer);
+    const move = scene.setModelTranslation.bind(scene), turn = scene.setModelRotation.bind(scene);
+    let full = false;
+    Object.assign(renderer, { setModelTranslation: (...args: Parameters<Scene['setModelTranslation']>) => {
+      if (full && fail !== 'offset halfway') throw new RangeError('Array buffer allocation failed');
+      return move(...args);
+    }, setPointCloudTranslation: ({ id }: { id: number }, offset: readonly number[]) => { clouds.set(id, offset); } });
+    const clouds = new Map<number, readonly number[]>();
+    [MODEL, OTHER].forEach((id, i) => useViewerStore.getState().updateModel(id, { pointCloudHandleId: 70 + i })); // each has a scan too
+    const placed = (scene as unknown as { modelTranslations: { placeInstances(...args: unknown[]): boolean } }).modelTranslations;
+    const place = placed.placeInstances.bind(placed);
+    let placings = 0;
+    t.mock.method(placed, 'placeInstances', (...args: unknown[]) => {
+      if (full && fail === 'offset halfway' && ++placings === 3) throw new RangeError('Array buffer allocation failed');
+      return place(...args);
+    });
+    t.mock.method(scene, 'setModelRotation', (...args: Parameters<Scene['setModelRotation']>) => {
+      if (full && fail === 'turn') throw new RangeError('Array buffer allocation failed');
+      return turn(...args);
+    });
+    const stopTurns = subscribeModelRotationSync();
+    const stopMoves = useViewerStore.subscribe((state, previous) => {
+      if (state.modelPlacement !== previous.modelPlacement) syncModelPlacements(renderer, state, modelIndices(state.models), previous);
+    });
+    const change = (x: number, angle?: number) => useViewerStore.setState(({ modelPlacement }) => ({ modelPlacement: { ...modelPlacement, revision: modelPlacement.revision + 1,
+      placements: new Map([MODEL, OTHER].map((id) => {
+        const now = placementFor(modelPlacement, id);
+        return [id, { ...now, translation: [x, 0, 0] as [number, number, number], rotation: angle === undefined ? now.rotation : { ...now.rotation, angle } }];
+      })) } }));
+    try {
+      full = true;
+      assert.throws(() => change(30, fail === 'turn' ? 1 : undefined), RangeError);
+      if (fail === 'turn') assert.throws(() => change(35), RangeError); // not told of the first offset, and now this one
+      full = false;
+      useViewerStore.getState().updateModel(OTHER, {}); // no move: the offsets are made good all the same
+      const { placements } = useViewerStore.getState().modelPlacement;
+      for (const [i, id] of [MODEL, OTHER].entries()) {
+        const { translation, rotation } = placements.get(id)!;
+        assert.deepEqual(scene.getModelTranslation(indices[i]).map((v) => v || 0), toRenderTranslation(translation).map((v) => v || 0), `${id} is drawn at its place`);
+        assert.deepEqual(clouds.get(70 + i)?.map((v) => v || 0), toRenderTranslation(translation).map((v) => v || 0), `and so is the scan of ${id}`);
+        assert.equal(scene.getModelRotation(indices[i])?.angle, rotation.angle);
+      }
+      const drawn = await shapes();
+      stopMoves();
+      stopTurns();
+      // The same end without a failure, in a new scene.
+      const { modelPlacement } = useViewerStore.getState();
+      t.mock.restoreAll();
+      const other = await twoTurnedModels();
+      const again = getGlobalRenderer()!;
+      Object.assign(again, { setModelTranslation: other.scene.setModelTranslation.bind(other.scene) });
+      useViewerStore.setState({ modelPlacement });
+      syncModelPlacements(again, useViewerStore.getState(), modelIndices(useViewerStore.getState().models));
+      assert.deepEqual(drawn, await shapes());
+    } finally { full = false; t.mock.restoreAll(); stopMoves(); stopTurns(); }
+  });
+}
+
+it('#14787 a Room tool that is open while the reference model changes does not keep repeated walls at their old place', async (t) => {
+  if (!ensureRoomWasm(t)) return;
+  await ensureSpaceWasm();
+  const { room } = await twoTurnedModels();
+  const plane = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
+  assert.ok(!('refused' in plane));
+  const walls = () => storeyWalls(useViewerStore.getState(), MODEL, STOREY, plane).map((wall) => wall.corners);
+  const old = walls();
+  assert.equal(old.length, 4);
+  let told = 0;
+  const stop = subscribeModelRotationSync(), leave = subscribeStoredRoomMeshes(() => { told++; });
+  try {
+    await withModelRotationsUnbaked(async () => {
+      useViewerStore.getState().updateModel(MODEL, { instanceAlignment: { frame: { map: (x, y, z) => [x + 100, y, z] }, oversized: new Set() } });
+      useViewerStore.setState(({ modelPlacement }) => ({ modelPlacement: { ...modelPlacement, revision: modelPlacement.revision + 1 } })); // as `commitRealignmentFrame` does
+      assert.deepEqual([room(MODEL), walls()], ['unavailable', []], 'not drawn in the new frame yet');
+      told = 0;
+    });
+    assert.ok(told > 0, 'the tool reads again');
+    const kept = walls();
+    clearStoreyRoomsCache();
+    assert.deepEqual(kept, walls());
+    assert.equal(kept.length, 4);
+    assert.notDeepEqual(kept, old);
+  } finally { leave(); stop(); }
 });
 
 it('#14770 reassigning a stored flat proxy to IfcWall refreshes the cached room subset without remeshing', async (t) => {

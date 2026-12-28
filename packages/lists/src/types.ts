@@ -8,6 +8,8 @@ import type { DiscoveredColumns } from './result-types.js';
 import type { IfcTypeEnum, PropertySet, QuantitySet } from '@ifc-lite/data';
 import type { CapturedEntityScope, CustomGroupingRef, FilterGroup, ListConditionOperator, ListConditionSource } from '@ifc-lite/rules';
 
+export type ListPropertySet = Pick<PropertySet, 'name' | 'properties'>;
+
 // ============================================================================
 // Data Provider Interface
 // ============================================================================
@@ -62,6 +64,10 @@ export interface ListDataProvider {
   getPropertySets(expressId: number): PropertySet[];
   /** Get all quantity sets for an entity (handles on-demand extraction) */
   getQuantitySets(expressId: number): QuantitySet[];
+  /** Exact-name lookup for occurrence property sets, in full-read order. Return undefined to use the full read. */
+  getPropertySetsByName?(expressId: number, setName: string): ListPropertySet[] | undefined;
+  /** Exact-name lookup for occurrence quantity sets, in full-read order. Return undefined to use the full read. */
+  getQuantitySetsByName?(expressId: number, setName: string): QuantitySet[] | undefined;
 
   /**
    * Property sets inherited from the element's IfcTypeProduct (via

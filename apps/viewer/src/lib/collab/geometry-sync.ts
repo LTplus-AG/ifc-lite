@@ -171,6 +171,7 @@ export async function seedGeometryToRoom(
   // 3. Record geometry + refs in the doc, for the blobs that landed: local Yjs
   //    ops (fast), batched into a single transaction so peers receive one
   //    update instead of thousands.
+  if (opts.superseded?.()) refs.length = 0;
   session.transact(() => {
     for (const { hash, textureHash } of refs) {
       api.createGeometry(session.doc, hash, {

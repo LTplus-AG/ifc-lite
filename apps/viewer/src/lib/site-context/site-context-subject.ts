@@ -16,11 +16,25 @@
  * closer than element placements, which miss everything but the origins.
  */
 
+import { iterateEffectiveEntities, type PropertySet } from '@ifc-lite/data';
 import { localViewerToProjected, type MeshData } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { FederatedModel } from '@/store';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { createPerPsetPropertyReader } from '@/lib/onDemandPsetReader';
+import { useViewerStore, type FederatedModel } from '@/store';
 import { totalYupOffset } from '@/lib/geo/coordinate-frame';
 import type { ModelSpatialPlacement } from '@/hooks/ingest/federationAlign';
+import {
+  assertBoundInPlace,
+  bindStoredModels,
+  keepsFlatMeshesStored,
+  liveFlatMeshesForCpu,
+  mergeStoredFlatMeshes,
+  ModelShapesChangedError,
+  readStoredFlatMeshes,
+  whileBound,
+} from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedSceneReadFor } from '@/lib/geometry-backing/stored-scene-read';
 
 /** Types whose meshes are not the building's own envelope. */
 const NOT_THE_BUILDING = new Set([
@@ -29,11 +43,34 @@ const NOT_THE_BUILDING = new Set([
 /** Property names that carry the Swiss federal building identifier. */
 const EGID_PROPERTY = /^(egid|gwr_?egid|egid_?gwr)$/i;
 
+function hasRawPropertyRecordChanges(view: MutablePropertyView): boolean {
+  if (view.getNewEntityCount() > 0 || view.getTombstones().size > 0 || view.getTypeMutations().size > 0) return true;
+  if (view.getAttributeMutationsByEntity().size > 0) return true;
+  for (const id of view.getEditedEntityIds()) {
+    if (view.getPositionalMutationsForEntity(id)) return true;
+  }
+  return false;
+}
+
 /** The EGID an `IfcBuilding` of the model states in any property set, as a string of digits. */
-export function modelEgid(dataStore: IfcDataStore | null | undefined): string | undefined {
+export function modelEgid(
+  dataStore: IfcDataStore | null | undefined,
+  view?: MutablePropertyView | null,
+): string | undefined {
   if (!dataStore) return undefined;
-  for (const building of dataStore.getEntitiesByType('IfcBuilding')) {
-    for (const set of dataStore.properties.getForEntity(building.expressId)) {
+  const rawRecordEdits = view ? hasRawPropertyRecordChanges(view) : false;
+  let readSource: ((id: number) => PropertySet[]) | null = null;
+  const checkedSourceSets = new Set<PropertySet>();
+  for (const building of iterateEffectiveEntities(dataStore, view, ['IfcBuilding'])) {
+    const useSourceCache = !view || (!rawRecordEdits && !view.hasChanges(building.expressId));
+    const sets = useSourceCache
+      ? (readSource ??= createPerPsetPropertyReader(dataStore))(building.expressId)
+      : view.getForEntity(building.expressId);
+    for (const set of sets) {
+      if (useSourceCache) {
+        if (checkedSourceSets.has(set)) continue;
+        checkedSourceSets.add(set);
+      }
       for (const property of set.properties) {
         if (!EGID_PROPERTY.test(property.name)) continue;
         const value = String(property.value ?? '').trim();
@@ -107,12 +144,41 @@ export function buildingPlanOutline(meshes: readonly MeshData[]): Array<[number,
   return ring.length >= 3 ? ring : null;
 }
 
+const pendingStoredReads = new WeakMap<IfcDataStore, Promise<MeshData[] | null>>();
+
+function readStoredFlatMeshesShared(model: FederatedModel): Promise<MeshData[] | null> {
+  const store = model.ifcDataStore;
+  if (!store) return readStoredFlatMeshes(model);
+  const existing = pendingStoredReads.get(store);
+  if (existing) return existing;
+  const run = readStoredFlatMeshes(model);
+  pendingStoredReads.set(store, run);
+  const forget = () => { if (pendingStoredReads.get(store) === run) pendingStoredReads.delete(store); };
+  void run.then(forget, forget);
+  return run;
+}
+
+async function buildingMeshesForFootprint(model: FederatedModel): Promise<readonly MeshData[]> {
+  const unread = storedSceneReadFor(model.id);
+  if (unread) await unread;
+  const current = useViewerStore.getState().models.get(model.id);
+  if (!current) throw new ModelShapesChangedError(model);
+  const resident = current.geometryResult?.meshes ?? [];
+  if (!keepsFlatMeshesStored(current)) return liveFlatMeshesForCpu(useViewerStore.getState(), current.id, resident);
+  const bound = bindStoredModels([current.id]);
+  return whileBound(bound, async () => {
+    const stored = await readStoredFlatMeshesShared(current);
+    assertBoundInPlace(bound);
+    return stored ? mergeStoredFlatMeshes(useViewerStore.getState(), current.id, stored, resident) : resident;
+  });
+}
+
 /**
  * The building's footprint as one ring in the frame's projected CRS (easting,
  * northing), corners in order. Heights are irrelevant to the match.
  */
-export function modelFootprint(model: FederatedModel, frame: ModelSpatialPlacement): Array<[number, number]> | null {
-  const outline = buildingPlanOutline(model.geometryResult?.meshes ?? []);
+export async function modelFootprint(model: FederatedModel, frame: ModelSpatialPlacement): Promise<Array<[number, number]> | null> {
+  const outline = buildingPlanOutline(await buildingMeshesForFootprint(model));
   if (!outline) return null;
   const offset = totalYupOffset(frame.coordinateInfo);
   const corners: Array<[number, number]> = [];

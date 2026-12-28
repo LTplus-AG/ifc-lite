@@ -8,9 +8,11 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { resolve } from '@/i18n/registry';
-import { IfcParser, type GeoreferenceInfo } from '@ifc-lite/parser';
+import { IfcParser, extractGeoreferencingOnDemand, type GeoreferenceInfo } from '@ifc-lite/parser';
 import { readFile } from 'node:fs/promises';
-import { cleanup, click, render, settle, type, waitFor } from '@/test/render.js';
+import { exportText, model, parse } from '@/test/georef-roundtrip-fixture';
+import { rawMapConversionScale } from '@/test/ifc-definition-position';
+import { cleanup, click, press, render, settle, type, waitFor } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { stubTerrainTiles } from '@/test/terrain-tiles.js';
 import { useViewerStore } from '@/store';
@@ -38,8 +40,11 @@ async function choose(label: string) {
 
 async function open(coordinateInfo?: CoordinateInfo, storeyElevations?: Map<number, number>) {
   markMapWebglUnsupported('probe_no_context');
-  const file = await readFile(new URL('../../../../public/samples/hello-wall.ifc', import.meta.url));
-  const data = await new IfcParser().parseColumnar(Uint8Array.from(file).buffer, { disableWorkerScan: true });
+  // The panel is told the project is in millimetres, so the file has to say so too: the store reads the unit from it.
+  const file = (await readFile(new URL('../../../../public/samples/hello-wall.ifc', import.meta.url), 'utf8'))
+    .replace('IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)', 'IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)');
+  const data = await new IfcParser().parseColumnar(new TextEncoder().encode(file).buffer as ArrayBuffer, { disableWorkerScan: true });
+  assert.equal(data.lengthUnitScale, 0.001);
   useViewerStore.setState({
     ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: data }),
     editEnabled: false, workspaceMode: 'view', georefMutations: new Map(),
@@ -79,6 +84,11 @@ it('#14151 previews Paris in View, then saves a complete projected position in o
   assert.ok(Math.abs((placement?.mapConversion?.eastings ?? 0) - 648237) < 20);
   assert.ok(Math.abs((placement?.mapConversion?.northings ?? 0) - 6862272) < 20);
   assert.match(ui.textContent ?? '', /EPSG:2154/);
+  // The Scale was worked out, not typed: it follows a map unit chosen later (#14602).
+  act(() => { state.setGeorefField('m', 'projectedCRS', 'mapUnit', 'FOOT'); });
+  assert.ok(Math.abs((useViewerStore.getState().georefMutations.get('m')?.mapConversion?.scale ?? 0) - 0.001 / 0.3048) < 1e-12);
+  act(() => state.undo('m'));
+  assert.equal(useViewerStore.getState().georefMutations.get('m')?.mapConversion?.scale, 0.001);
   act(() => state.undo('m'));
   await settle();
   assert.equal(useViewerStore.getState().georefMutations.size, 0);
@@ -219,4 +229,66 @@ it('#14679 heights marked as ellipsoidal in one model leave a height picked for 
   assert.equal(await pick('b'), 408.5);
   store.setCesiumSourceModelId('a');
   assert.equal(useViewerStore.getState().cesiumHeightsAreEllipsoidal, true, 'and the mark is still there on return');
+});
+
+it('#14848 says that the georeferencing is unknown, and offers no edit, when the file of the model cannot be read', async () => {
+  const model = fixtureModel('m');
+  assert.ok(model.ifcDataStore);
+  const show = (georeferencing: null | undefined, schemaVersion = 'IFC4', enableEditing = true) => {
+    useViewerStore.setState({ ...fixtureModels({ ...model, ifcDataStore: { ...model.ifcDataStore!, georeferencing } }), georefMutations: new Map() });
+    return render(<GeoreferencingPanel georef={null} modelId="m" schemaVersion={schemaVersion} enableEditing={enableEditing} />);
+  };
+  const unknown = show(undefined);
+  assert.ok(unknown.textContent?.includes(resolve('properties.georef.unknownInFile')));
+  assert.equal(button('Add Georeferencing'), undefined);
+  cleanup();
+  const readOnly = show(undefined, 'IFC4', false);
+  assert.ok(readOnly.textContent?.includes(resolve('properties.georef.unknownInFile')), 'also when editing is off');
+  assert.ok(!readOnly.textContent?.includes(resolve('properties.georef.noGeoreferencing')));
+  cleanup();
+  const oldSchema = show(undefined, 'IFC2X3');
+  assert.ok(oldSchema.textContent?.includes(resolve('properties.georef.unknownInFile')));
+  assert.ok(oldSchema.textContent?.includes(resolve('properties.georef.unsupportedSchemaNotice')), 'and what the schema cannot store');
+  cleanup();
+  const none = show(null);
+  assert.ok(!none.textContent?.includes(resolve('properties.georef.unknownInFile')));
+  assert.ok(button('Add Georeferencing'), 'a model known to have none can take one');
+});
+
+it('#14602 "Add coordinates" on a CRS-only millimetre model bridges millimetres to the metre map unit', async () => {
+  markMapWebglUnsupported('probe_no_context');
+  const data = await parse(model({ unit: 'mm', georef: "#69=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#70=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#69);" }));
+  useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: data }), editEnabled: true, georefMutations: new Map() });
+  render(<GeoreferencingPanel georef={extractGeoreferencingOnDemand(data)} modelId="m" schemaVersion="IFC4" enableEditing lengthUnitScale={0.001} />);
+  await choose('Add Coordinates');
+  assert.equal(rawMapConversionScale(await exportText('m', data)), '0.001', 'the Scale argument in the file: 1 is 1000 times too large in every other tool');
+});
+
+it('#14602 picking an EPSG code in the panel converts a millimetre position, and a typed Scale is saved', async () => {
+  markMapWebglUnsupported('probe_no_context');
+  const data = await parse(model({ unit: 'mm', georef: `#69=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#70=IFCPROJECTEDCRS('EPSG:21781',$,$,$,$,$,#69);
+#72=IFCMAPCONVERSION(#20,#70,2600000000.,1200000000.,400000.,1.,0.,1.);` }));
+  useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: data }), editEnabled: true, georefMutations: new Map() });
+  const ui = render(<GeoreferencingPanel georef={extractGeoreferencingOnDemand(data)} modelId="m" schemaVersion="IFC4" enableEditing lengthUnitScale={0.001} />);
+  await choose('EPSG');
+  const input = document.body.querySelector<HTMLInputElement>('[role="dialog"] input');
+  assert.ok(input);
+  type(input, '2056');
+  await choose('2056');
+  await settle();
+  assert.equal(rawMapConversionScale(await exportText('m', data)), '0.001', 'the Scale argument in the file');
+  const { eastings, northings, orthogonalHeight, scale } = useViewerStore.getState().georefMutations.get('m')?.mapConversion ?? {};
+  assert.deepEqual({ eastings, northings, orthogonalHeight, scale }, { eastings: 2600000, northings: 1200000, orthogonalHeight: 400, scale: 0.001 });
+  // The repair in the issue: Scale is a row the user can type 0.001 into.
+  await choose(resolve('properties.georef.coordinateOperationHeading'));
+  const row = [...ui.querySelectorAll('button')].find((b) => b.getAttribute('aria-label')?.startsWith('Scale:'));
+  assert.ok(row, 'editable Scale row');
+  click(row);
+  const field = [...ui.querySelectorAll('input')].find((el) => el.getAttribute('aria-label') === 'Scale');
+  assert.ok(field);
+  type(field, '0.002');
+  press(field, 'Enter');
+  await settle();
+  assert.equal(useViewerStore.getState().georefMutations.get('m')?.mapConversion?.scale, 0.002);
 });

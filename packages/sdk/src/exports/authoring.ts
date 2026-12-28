@@ -37,6 +37,8 @@ export {
   analyzeSpatialTopology,
   findSpatialTopologyRoute,
 } from '../door-topology.js';
+export { resolveModelProjectUnits } from '../headless/project-units-data.js';
+export { createEntityUnitsResolver, createStoreQuantityMapper } from '../headless/quantity-unit-mapper.js';
 export type {
   DoorTopologyStatus,
   DoorTopologyEvidence,

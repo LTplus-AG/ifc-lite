@@ -19,7 +19,13 @@
  */
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import type { EntityRef, PropertySetData, QuantitySetData } from '@ifc-lite/sdk';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import {
+  createStoreQuantityMapper,
+  type EntityRef,
+  type PropertySetData,
+  type QuantitySetData,
+} from '@ifc-lite/sdk';
 
 export function overlayProperties(view: MutablePropertyView | null, ref: EntityRef): PropertySetData[] | undefined {
   if (!view) return undefined;
@@ -31,11 +37,16 @@ export function overlayProperties(view: MutablePropertyView | null, ref: EntityR
   }));
 }
 
-export function overlayQuantities(view: MutablePropertyView | null, ref: EntityRef): QuantitySetData[] | undefined {
+export function overlayQuantities(
+  store: IfcDataStore,
+  view: MutablePropertyView | null,
+  ref: EntityRef,
+): QuantitySetData[] | undefined {
   if (!view) return undefined;
   if (view.isDeleted(ref.expressId)) return [];
+  const mapQuantity = createStoreQuantityMapper(store, view);
   return view.getQuantitiesForEntity(ref.expressId).map((qset) => ({
     name: qset.name,
-    quantities: qset.quantities.map((q) => ({ name: q.name, type: q.type, value: q.value })),
+    quantities: qset.quantities.map((q) => mapQuantity(q, ref.expressId, qset.name)),
   }));
 }

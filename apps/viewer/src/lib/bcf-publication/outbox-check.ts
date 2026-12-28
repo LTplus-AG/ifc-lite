@@ -22,6 +22,7 @@
 
 import type { BcfCommentDto, BcfTopicDto } from '@ifc-lite/bcf-api';
 import { parseDraftFooter } from '../bcf-drafts/draft-footer.js';
+import { clipOutboxText, isValidOutboxGuid, MAX_OUTBOX_CANDIDATE_TEXT, MAX_OUTBOX_DATE } from './outbox-codec.js';
 import { checkNote, ownFailure } from './outbox-text.js';
 import { commentMarker, ownedFields, sameOwnedFields, statedOwnedFields } from './outbox-plan.js';
 import { markDone, replaceEntry, requeue } from './outbox-state.js';
@@ -98,21 +99,54 @@ async function allTopics(connection: PublicationConnection, projectId: string): 
   return { topics, complete: false };
 }
 
-const candidateOf = (item: BcfTopicDto | BcfCommentDto): OutboxCandidate => ({ guid: item.guid,
-  ...('topic_type' in item || 'title' in item ? { fields: statedOwnedFields(item) } : {}),
-  ...('title' in item && item.title ? { title: item.title } : {}),
-  ...('creation_author' in item && item.creation_author ? { author: item.creation_author } : {}),
-  ...('author' in item && item.author ? { author: item.author } : {}),
-  ...('creation_date' in item && item.creation_date ? { date: item.creation_date } : {}),
-  ...('date' in item && item.date ? { date: item.date } : {}) });
+const cleanCandidateText = (value: string | null | undefined, max: number): string | undefined => {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? clipOutboxText(trimmed, max) : undefined;
+};
+
+const candidateOf = (item: BcfTopicDto | BcfCommentDto): OutboxCandidate | null => {
+  if (!isValidOutboxGuid(item.guid)) return null;
+  const title = 'title' in item ? cleanCandidateText(item.title, MAX_OUTBOX_CANDIDATE_TEXT) : undefined;
+  const rawAuthor = 'creation_author' in item && item.creation_author?.trim() ? item.creation_author
+    : 'author' in item ? item.author : undefined;
+  const author = cleanCandidateText(rawAuthor, MAX_OUTBOX_CANDIDATE_TEXT);
+  const rawDate = 'creation_date' in item && item.creation_date?.trim() ? item.creation_date
+    : 'date' in item ? item.date : undefined;
+  const date = cleanCandidateText(rawDate, MAX_OUTBOX_DATE);
+  return {
+    guid: item.guid,
+    ...('topic_type' in item || 'title' in item ? { fields: statedOwnedFields(item) } : {}),
+    ...(title ? { title } : {}),
+    ...(author ? { author } : {}),
+    ...(date ? { date } : {}),
+  };
+};
+const candidatesOf = (items: ReadonlyArray<BcfTopicDto | BcfCommentDto>): OutboxCandidate[] =>
+  items.flatMap(item => { const found = candidateOf(item); return found ? [found] : []; });
+
+/** The most candidates one check records and shows. */
+const MAX_CANDIDATES = 50;
 
 const noted = (noteCode: NonNullable<OutboxCheck['noteCode']>, fields?: Record<string, unknown>): Pick<OutboxCheck, 'note' | 'noteCode'> =>
   ({ note: checkNote(noteCode, fields).reason, noteCode });
 
 function verdict(strong: OutboxCandidate[], weak: OutboxCandidate[], at: string, noteCode?: OutboxCheck['noteCode']): OutboxCheck {
   if (strong.length === 1 && weak.length === 0) return { at, result: 'committed', candidates: strong };
-  const candidates = [...strong, ...weak].slice(0, 50);
+  const candidates = [...strong, ...weak].slice(0, MAX_CANDIDATES);
   return { at, result: candidates.length ? 'ambiguous' : 'absent', candidates, ...(noteCode ? noted(noteCode) : {}) };
+}
+
+function safeVerdict(
+  strongItems: ReadonlyArray<BcfTopicDto | BcfCommentDto>,
+  weakItems: ReadonlyArray<BcfTopicDto | BcfCommentDto>,
+  at: string,
+  noteCode?: OutboxCheck['noteCode'],
+): OutboxCheck {
+  if (strongItems.some(item => !isValidOutboxGuid(item.guid)) || weakItems.some(item => !isValidOutboxGuid(item.guid))) {
+    return { at, result: 'unavailable', candidates: [] };
+  }
+  return verdict(candidatesOf(strongItems), candidatesOf(weakItems), at, noteCode);
 }
 
 export async function lookupEntry(connection: PublicationConnection, record: BcfPublication, entry: OutboxEntry,
@@ -130,13 +164,22 @@ export async function lookupEntry(connection: PublicationConnection, record: Bcf
         const footer = parseDraftFooter(topic.description ?? undefined);
         return footer && sent && footer.topicGuid === sent.topicGuid && footer.digest === sent.digest;
       });
-      const strong = ours.filter(topic => author(topic.creation_author)).map(candidateOf);
-      const weak = ours.filter(topic => !author(topic.creation_author)).map(candidateOf);
-      return listed(verdict(strong, weak, at, weak.length ? 'other-author' : undefined));
+      const strong = ours.filter(topic => author(topic.creation_author));
+      const weak = ours.filter(topic => !author(topic.creation_author));
+      return listed(safeVerdict(strong, weak, at, weak.length ? 'other-author' : undefined));
+    }
+    // Ordinary panel topics carry no hidden marker. Even a unique title
+    // match needs human confirmation. Do not rule one out by clock or author.
+    if (record.origin === 'panel') {
+      const title = String(entry.payload.title).trim();
+      const matches = topics.filter(topic => topic.title?.trim() === title);
+      // Matches can only be ruled out when all are shown, so say when the server may hold more.
+      const allShown = complete && matches.length <= MAX_CANDIDATES;
+      return listed(safeVerdict([], matches, at, allShown ? undefined : 'list-incomplete'));
     }
     const weak = topics.filter(topic => topic.title === entry.payload.title && author(topic.creation_author)
-      && withinWindow(topic.creation_date, entry, now)).map(candidateOf);
-    return listed(verdict([], weak, at, 'flow-title'));
+      && withinWindow(topic.creation_date, entry, now));
+    return listed(safeVerdict([], weak, at, 'flow-title'));
   }
   const dependency = record.entries.find(item => item.id === entry.dependsOn);
   const topicGuid = entry.remoteTopicGuid ?? dependency?.receipt?.remoteGuid;
@@ -144,7 +187,9 @@ export async function lookupEntry(connection: PublicationConnection, record: Bcf
   if (entry.operation === 'createViewpoint') {
     try {
       const found = await connection.client.getViewpoint(projectId, topicGuid, String(entry.payload.guid));
-      return { at, result: 'committed', candidates: [{ guid: found.guid }] };
+      return isValidOutboxGuid(found.guid)
+        ? { at, result: 'committed', candidates: [{ guid: found.guid }] }
+        : { at, result: 'unavailable', candidates: [] };
     } catch (error) {
       const status = error instanceof Error ? (error as Error & { status?: unknown }).status : undefined;
       if (status === 404) return { at, result: 'absent', candidates: [] };
@@ -153,18 +198,23 @@ export async function lookupEntry(connection: PublicationConnection, record: Bcf
   }
   if (entry.operation === 'updateTopic') {
     const remote = await connection.client.getTopic(projectId, topicGuid);
-    if (sameOwnedFields(remote, entry.payload)) return { at, result: 'committed', candidates: [candidateOf(remote)] };
+    // Matching fields cannot substitute for the identity of the topic we updated.
+    if (remote.guid !== topicGuid) return { at, result: 'unavailable', candidates: [], ...noted('topic-unknown') };
+    const remoteCandidate = candidatesOf([remote]);
+    if (sameOwnedFields(remote, entry.payload)) return remoteCandidate.length
+      ? { at, result: 'committed', candidates: remoteCandidate }
+      : { at, result: 'unavailable', candidates: [] };
     if (entry.baseline && sameOwnedFields(remote, entry.baseline)) return { at, result: 'absent', candidates: [] };
-    return { at, result: 'ambiguous', candidates: [candidateOf(remote)], ...noted('topic-differs', ownedFields(remote)) };
+    return { at, result: 'ambiguous', candidates: remoteCandidate, ...noted('topic-differs', ownedFields(remote)) };
   }
   const comments = await connection.client.getComments(projectId, topicGuid);
   const text = String(entry.payload.comment ?? '');
   if (record.origin === 'draft' && entry.subject) {
     const ours = comments.filter(comment => comment.comment?.includes(commentMarker(entry.subject ?? '')));
-    return verdict(ours.filter(comment => author(comment.author)).map(candidateOf), ours.filter(comment => !author(comment.author)).map(candidateOf), at);
+    return safeVerdict(ours.filter(comment => author(comment.author)), ours.filter(comment => !author(comment.author)), at);
   }
-  return verdict([], comments.filter(comment => comment.comment === text && author(comment.author)
-    && withinWindow(comment.date, entry, now)).map(candidateOf), at,
+  return safeVerdict([], comments.filter(comment => comment.comment === text && author(comment.author)
+    && withinWindow(comment.date, entry, now)), at,
     'flow-comment');
 }
 
@@ -215,9 +265,52 @@ export async function resolveWithCandidate(id: string, entryId: string, remoteGu
   return applied ? record : null;
 }
 
+export type RejectOutcome = { ok: true; closed: boolean; matchesChanged: boolean } | Extract<CheckOutcome, { ok: false }>;
+
 /**
- * Requeue only after a fresh check found no trace. A Flow entry is closed as
- * `confirmed-absent` instead, which releases its digest so the node may run again.
+ * The user compared every recorded candidate of a panel write and none is
+ * theirs. A title match by someone else would otherwise hold the topic for
+ * good. The server is checked again first: a write that arrived meanwhile, or
+ * a match the user has not seen, keeps the entry open for another look. So
+ * does an incomplete list: the lost write may be a match it does not show. The
+ * entry is closed, never queued: only a new click on publish sends anything.
+ */
+export async function rejectCandidates(id: string, entryId: string, reviewed: OutboxCheck, connection: PublicationConnection,
+  now = new Date()): Promise<RejectOutcome> {
+  const checked = await checkEntry(id, entryId, connection, now);
+  if (!checked.ok) return checked;
+  const fresh = checked.record.entries.find(item => item.id === entryId);
+  if (checked.record.origin !== 'panel' || fresh?.check?.result !== 'ambiguous') return { ok: true, closed: false, matchesChanged: false };
+  if (fresh.check.noteCode === 'list-incomplete') return { ok: true, closed: false, matchesChanged: false };
+  const fingerprints = (check: OutboxCheck) => check.candidates.map(item => JSON.stringify(item)).sort();
+  const seen = fingerprints(reviewed);
+  const matchesReview = (check: OutboxCheck) => {
+    const stored = fingerprints(check);
+    return stored.length === seen.length && stored.every((item, index) => item === seen[index]);
+  };
+  if (!matchesReview(fresh.check)) return { ok: true, closed: false, matchesChanged: true };
+  let applied = false;
+  let changed = false;
+  const record = await mutatePublication(id, current => {
+    const latest = current?.entries.find(item => item.id === entryId);
+    const check = latest?.check;
+    // Another tab can commit a different check in the same millisecond, even on a CAS retry.
+    changed = check?.result === 'ambiguous' && !matchesReview(check);
+    applied = current?.origin === 'panel' && !!latest && CHECKABLE.has(latest.state)
+      && check?.result === 'ambiguous' && check.at === checked.check.at && check.noteCode !== 'list-incomplete' && !changed;
+    if (!applied || !current || !latest) return null;
+    const { blocked: _blocked, check: _check, ...rest } = latest;
+    const failure = ownFailure(now.toISOString(), { code: 'discarded', cause: 'matches-rejected' });
+    return replaceEntry(current, { ...rest, state: 'failed', failure }, now.toISOString());
+  });
+  if (changed && record) return { ok: true, closed: false, matchesChanged: true };
+  return applied && record ? { ok: true, closed: true, matchesChanged: false } : { ok: false, reason: 'storage' };
+}
+
+/**
+ * Requeue only after a fresh check found no trace. Flow and panel entries are
+ * closed as `confirmed-absent` instead: Flow releases its digest, and panel
+ * topics are published from live topic details rather than a batch queue.
  */
 export async function requeueAfterCheck(id: string, entryId: string, connection: PublicationConnection, now = new Date()): Promise<CheckOutcome> {
   const checked = await checkEntry(id, entryId, connection, now);
@@ -225,8 +318,9 @@ export async function requeueAfterCheck(id: string, entryId: string, connection:
   const record = await mutatePublication(id, current => {
     const latest = current?.entries.find(item => item.id === entryId);
     if (!current || !latest || latest.check?.result !== 'absent' || !CHECKABLE.has(latest.state)) return null;
-    const next = current.origin === 'flow'
-      ? { ...latest, state: 'failed' as const, failure: ownFailure(now.toISOString(), { code: 'confirmed-absent' }) }
+    const { blocked: _blocked, ...rest } = latest;
+    const next = current.origin === 'flow' || current.origin === 'panel'
+      ? { ...rest, state: 'failed' as const, failure: ownFailure(now.toISOString(), { code: 'confirmed-absent' }) }
       : requeue(latest);
     return replaceEntry(current, next, now.toISOString());
   });

@@ -106,11 +106,12 @@ test('both arms of a conditional label are counted, in JSX text and in a policed
   assert.equal(countLiterals(`<div className={on ? 'a' : 'b'} />`), 0);
 });
 
+/** Fixtures are assembled so the test source itself carries no `${` in a plain string (oxlint no-template-curly-in-string). */
+const hole = (name) => '$' + '{' + name + '}';
+
 test('static concatenation and template-literal text are counted as copy (#4973 review)', () => {
   assert.deepEqual(findLiterals(`<b>{'Save ' + 'changes'}</b>`).map((l) => l.text), ['Save', 'changes']);
   assert.equal(countLiterals(`<b>{'Count: ' + n}</b>`), 1);
-  // Fixtures are assembled so the test source itself carries no `${` in a plain string (oxlint no-template-curly-in-string).
-  const hole = (name) => '$' + '{' + name + '}';
   assert.equal(countLiterals('<a aria-label={`View ' + hole('path') + '`} />'), 1);
   assert.equal(countLiterals('<a title={`' + hole('a') + hole('b') + '`} />'), 0);
 });
@@ -241,6 +242,11 @@ test('a helper that passes its message on to a toast counts', () => {
   assert.deepEqual(notices(`notifyCommandRefusal('Cannot split this wall')`), ['Cannot split this wall']);
   assert.deepEqual(notices(`notifyDeviceHealth('error', 'The device was lost.')`), ['The device was lost.']);
   assert.deepEqual(notices(`notifyDeviceHealth('error', translate('notices.gpu.lost'))`), []);
+  assert.deepEqual(notices('showLoadError(`GLB parsing failed: ' + hole('message') + '`, "glb_parse_failed")').length, 1); // #14777
+  assert.deepEqual(notices("showLoadError(state.setError, state.setLastLoadRetry, 'No model in this link', 'no_model', null)"), ['No model in this link'], 'the one of lib/analytics');
+  assert.deepEqual(notices("showLoadError(setError, setLastLoadRetry, t('a'), 'no_model', retry); showLoadError(t('a'), 'no_model', () => load('again now'))"), []);
+  assert.deepEqual(notices("reportFederationError('No files provided', 'no_files', null)"), ['No files provided']);
+  assert.deepEqual(notices("showLoadError(fileOpeningText('error.parsing', { format: 'GLB', reason }), 'glb_parse_failed')"), []);
 });
 
 test('shorthand properties and an action in a variable are found', () => {
@@ -544,6 +550,40 @@ test('walk() never descends into a directory symlink, even a non-looping one', (
     assert.equal(res.status, 0, res.stderr);
     const baseline = JSON.parse(readFileSync(join(dir, 'scripts', 'i18n-literals-baseline.json'), 'utf8'));
     assert.deepEqual(baseline, {}, 'the symlinked directory\'s content must not be counted at all');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('THROWN_RE flags plain thrown English in gaussian ingest, IDS BCF viewpoints, and run-information-check (#14777)', () => {
+  const { dir, componentsDir } = makeTree();
+  try {
+    writeComponent(componentsDir, 'Clean.tsx', 'export const C = () => <div><span>IfcWall</span></div>;');
+    const writeSrc = (rel, content) => {
+      const full = join(dir, 'apps', 'viewer', 'src', rel);
+      mkdirSync(join(full, '..'), { recursive: true });
+      writeFileSync(full, content);
+    };
+    const thrown = "export function f() { throw new Error('Malformed glTF splat header.'); }\n";
+    writeSrc('hooks/ingest/gaussianGltf.ts', thrown);
+    // Prefix-similar files must NOT be excluded — only the exact two worker-side English tables are.
+    writeSrc('hooks/ingest/gaussianFailureDialog.ts', thrown);
+    writeSrc('hooks/ingest/gaussianGltfFailureBanner.ts', thrown);
+    writeSrc('hooks/ingest/gaussianFailure.ts', thrown);
+    writeSrc('hooks/ingest/gaussianGltfFailure.ts', thrown);
+    writeSrc('hooks/ids/idsBcfViewpoints.ts', "export function g() { throw new Error('Cannot capture IDS BCF snapshots.'); }\n");
+    writeSrc('lib/validation/run-information-check.ts', "export function h() { throw new Error('Cannot validate edited model.'); }\n");
+
+    const res = run(['--root', dir, '--update', '--allow-raise'], dir);
+    assert.equal(res.status, 0, res.stderr);
+    const baseline = JSON.parse(readFileSync(join(dir, 'scripts', 'i18n-literals-baseline.json'), 'utf8'));
+    assert.deepEqual(baseline, {
+      'apps/viewer/src/hooks/ids/idsBcfViewpoints.ts': 1,
+      'apps/viewer/src/hooks/ingest/gaussianFailureDialog.ts': 1,
+      'apps/viewer/src/hooks/ingest/gaussianGltf.ts': 1,
+      'apps/viewer/src/hooks/ingest/gaussianGltfFailureBanner.ts': 1,
+      'apps/viewer/src/lib/validation/run-information-check.ts': 1,
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

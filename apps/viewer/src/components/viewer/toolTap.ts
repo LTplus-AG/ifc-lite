@@ -10,9 +10,13 @@
  */
 
 import type { MouseHandlerContext } from './mouseHandlerTypes.js';
+import { viaSurfaceReadback } from './measureReadback.js';
 import { markTouchSelection } from './referenceSelection.js';
 import { useViewerStore } from '@/store';
 import { fromGlobalIdFromModels } from '@/store/globalId';
+import { toast } from '@/components/ui/toast';
+import { resolve as translate } from '@/i18n/registry';
+import { pickViewportAppearanceFace, viewportFacePickError } from './appearance/face-mask/viewport-face-picker.js';
 import { disarmWalkStartPick, startWalkAt, walkStartStore } from './walk/walkStart.js';
 
 /**
@@ -36,30 +40,58 @@ function facingCamera(n: Vec3, p: Vec3, cam: Vec3): Vec3 {
   return { x: sign * n.x, y: sign * n.y, z: sign * n.z };
 }
 
+/** Viewport appearance face pick routed through on-demand readback for both mouse clicks and touch taps. */
+export function pickAppearanceFaceAt(
+  renderer: MouseHandlerContext['renderer'],
+  canvas: MouseHandlerContext['canvas'],
+  x: number,
+  y: number,
+  getPickOptions: MouseHandlerContext['getPickOptions'],
+  isActive: () => boolean,
+): void {
+  const run = () => {
+    const message = viewportFacePickError(pickViewportAppearanceFace(
+      renderer.raycastScene(x, y, getPickOptions())?.intersection ?? null,
+    ));
+    if (message) toast.error(translate(message));
+  };
+  if (viaSurfaceReadback({ renderer, canvas, visibility: getPickOptions }, x, y, isActive, run)) return;
+  run();
+}
+
 export function pickSectionFaceAt(ctx: MouseHandlerContext, x: number, y: number): void {
   const { renderer } = ctx;
-  const hit = renderer.raycastScene(x, y, {
-    hiddenIds:   ctx.hiddenEntitiesRef.current,
-    isolatedIds: ctx.isolatedEntitiesRef.current,
-  });
-  if (hit?.intersection) {
-    const p = hit.intersection.point;
-    // The cut keeps the side facing the user.
-    const n = facingCamera(hit.intersection.normal, p, renderer.getCamera().getPosition());
-    const bounds = ctx.modelBoundsRef?.current;
-    ctx.setSectionPlaneFromFace?.(
-      [n.x, n.y, n.z],
-      [p.x, p.y, p.z],
-      bounds ? {
-        min: [bounds.min.x, bounds.min.y, bounds.min.z],
-        max: [bounds.max.x, bounds.max.y, bounds.max.z],
-      } : undefined,
-    );
-  } else {
-    // Missed geometry — disarm so the user isn't stuck in pick mode
-    // after an errant background click.
-    ctx.setSectionPickMode?.(false);
-  }
+  const run = () => {
+    const hit = renderer.raycastScene(x, y, {
+      hiddenIds:   ctx.hiddenEntitiesRef.current,
+      isolatedIds: ctx.isolatedEntitiesRef.current,
+    });
+    if (hit?.intersection) {
+      const p = hit.intersection.point;
+      // The cut keeps the side facing the user.
+      const n = facingCamera(hit.intersection.normal, p, renderer.getCamera().getPosition());
+      const bounds = ctx.modelBoundsRef?.current;
+      ctx.setSectionPlaneFromFace?.(
+        [n.x, n.y, n.z],
+        [p.x, p.y, p.z],
+        bounds ? {
+          min: [bounds.min.x, bounds.min.y, bounds.min.z],
+          max: [bounds.max.x, bounds.max.y, bounds.max.z],
+        } : undefined,
+      );
+    } else {
+      // Missed geometry — disarm so the user isn't stuck in pick mode
+      // after an errant background click.
+      ctx.setSectionPickMode?.(false);
+    }
+  };
+  if (viaSurfaceReadback(
+    { renderer, canvas: ctx.canvas, visibility: () => ({ hiddenIds: ctx.hiddenEntitiesRef.current, isolatedIds: ctx.isolatedEntitiesRef.current }) },
+    x, y,
+    () => ctx.activeToolRef.current === 'section' && ctx.sectionPickModeRef?.current === true,
+    run,
+  )) return;
+  run();
 }
 
 /**
@@ -68,22 +100,32 @@ export function pickSectionFaceAt(ctx: MouseHandlerContext, x: number, y: number
  * in space.
  */
 function dropAnnotationPin(ctx: MouseHandlerContext, x: number, y: number): void {
-  const store = useViewerStore.getState();
-  // In a shared room, only commenter/editor/admin may drop pins (solo allowed).
-  if (!store.canCollabComment()) return;
-  const intersection = ctx.renderer.raycastScene(x, y, ctx.getPickOptions())?.intersection;
-  if (!intersection) return;
-  // Federated models: resolve which model the hit globalId belongs to, so the
-  // annotation carries enough context to render its popover header. With no
-  // models loaded the lookup is the legacy sentinel ('legacy', globalId).
-  const modelLookup = store.resolveGlobalIdFromModels(intersection.expressId)
-    ?? fromGlobalIdFromModels(store.models, intersection.expressId);
-  store.beginDraft(
-    { x: intersection.point.x, y: intersection.point.y, z: intersection.point.z },
-    // No lookup means no loaded model owns the hit: anchor no entity (#11527).
-    modelLookup ? modelLookup.expressId : null,
-    modelLookup?.modelId ?? null,
-  );
+  if (!useViewerStore.getState().canCollabComment()) return;
+  const run = () => {
+    const store = useViewerStore.getState();
+    // In a shared room, only commenter/editor/admin may drop pins (solo allowed).
+    if (!store.canCollabComment()) return;
+    const intersection = ctx.renderer.raycastScene(x, y, ctx.getPickOptions())?.intersection;
+    if (!intersection) return;
+    // Federated models: resolve which model the hit globalId belongs to, so the
+    // annotation carries enough context to render its popover header. With no
+    // models loaded the lookup is the legacy sentinel ('legacy', globalId).
+    const modelLookup = store.resolveGlobalIdFromModels(intersection.expressId)
+      ?? fromGlobalIdFromModels(store.models, intersection.expressId);
+    store.beginDraft(
+      { x: intersection.point.x, y: intersection.point.y, z: intersection.point.z },
+      // No lookup means no loaded model owns the hit: anchor no entity (#11527).
+      modelLookup ? modelLookup.expressId : null,
+      modelLookup?.modelId ?? null,
+    );
+  };
+  if (viaSurfaceReadback(
+    { renderer: ctx.renderer, canvas: ctx.canvas, visibility: () => ctx.getPickOptions() },
+    x, y,
+    () => ctx.activeToolRef.current === 'annotate',
+    run,
+  )) return;
+  run();
 }
 
 /** True while "Walk from a point" waits for its spot on the Select tool. */
@@ -97,19 +139,28 @@ function isWalkStartPick(tool: string): boolean {
  * Section face-pick miss does, so a stray click does not leave the pick armed.
  */
 function pickWalkStart(ctx: MouseHandlerContext, x: number, y: number): void {
-  const hit = ctx.renderer.raycastScene(x, y, ctx.getPickOptions())?.intersection;
-  if (!hit) {
-    disarmWalkStartPick();
-    return;
-  }
-  const p = hit.point;
-  const cam = ctx.renderer.getCamera().getPosition();
-  // A wall pick backs off on the side it was clicked from.
-  startWalkAt({
-    point: { x: p.x, y: p.y, z: p.z },
-    normal: facingCamera(hit.normal, p, cam),
-    look: { x: p.x - cam.x, y: p.y - cam.y, z: p.z - cam.z },
-  });
+  const run = () => {
+    const hit = ctx.renderer.raycastScene(x, y, ctx.getPickOptions())?.intersection;
+    if (!hit) {
+      disarmWalkStartPick();
+      return;
+    }
+    const p = hit.point;
+    const cam = ctx.renderer.getCamera().getPosition();
+    // A wall pick backs off on the side it was clicked from.
+    startWalkAt({
+      point: { x: p.x, y: p.y, z: p.z },
+      normal: facingCamera(hit.normal, p, cam),
+      look: { x: p.x - cam.x, y: p.y - cam.y, z: p.z - cam.z },
+    });
+  };
+  if (viaSurfaceReadback(
+    { renderer: ctx.renderer, canvas: ctx.canvas, visibility: () => ctx.getPickOptions() },
+    x, y,
+    () => isWalkStartPick(ctx.activeToolRef.current),
+    run,
+  )) return;
+  run();
 }
 
 /**

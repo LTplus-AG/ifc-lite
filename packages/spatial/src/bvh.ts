@@ -30,6 +30,13 @@ export interface MeshWithBounds {
  */
 const SLAB_MARGIN = 1 + 2 ** -40;
 
+// Preserve the two divisions (including underflow). Only a normalized zero
+// is parallel. A nonzero component can itself have an infinite reciprocal.
+function inverseDirection(component: number, length: number): number | null {
+  const normalized = component / length;
+  return normalized === 0 ? null : 1 / normalized;
+}
+
 export class BVH {
   private root: BVHNode | null = null;
   private meshes: MeshWithBounds[] = [];
@@ -113,15 +120,15 @@ export class BVH {
     const results: number[] = [];
     if (!this.root) return results;
     
-    // Normalize direction
+    // Normalize and invert once for the entire traversal.
     const len = Math.sqrt(direction[0] ** 2 + direction[1] ** 2 + direction[2] ** 2);
-    const dir: [number, number, number] = [
-      direction[0] / len,
-      direction[1] / len,
-      direction[2] / len,
-    ];
-    
-    this.raycastNode(this.root, origin, dir, results);
+    this.raycastNode(
+      this.root, origin,
+      inverseDirection(direction[0], len),
+      inverseDirection(direction[1], len),
+      inverseDirection(direction[2], len),
+      results,
+    );
     return results;
   }
 
@@ -257,11 +264,12 @@ export class BVH {
     }
     
     if (node.meshIndices) {
-      // Leaf node - check all meshes
-      for (const idx of node.meshIndices) {
-        if (AABBUtils.intersects(this.meshes[idx].bounds, queryBounds)) {
-          results.push(this.meshes[idx].expressId);
-        }
+      // splitNode stores exactly one mesh per leaf. Its bounds already
+      // passed the node test unless the caller replaced them after build.
+      const mesh = this.meshes[node.meshIndices[0]];
+      const bounds = mesh.bounds;
+      if (bounds === node.bounds || AABBUtils.intersects(bounds, queryBounds)) {
+        results.push(mesh.expressId);
       }
     } else {
       // Internal node - recurse
@@ -273,24 +281,23 @@ export class BVH {
   private raycastNode(
     node: BVHNode,
     origin: [number, number, number],
-    direction: [number, number, number],
+    invX: number | null, invY: number | null, invZ: number | null,
     results: number[]
   ): void {
-    if (!this.rayIntersectsAABB(origin, direction, node.bounds)) {
+    if (!this.rayIntersectsAABB(origin, invX, invY, invZ, node.bounds)) {
       return;
     }
-    
+
     if (node.meshIndices) {
-      // Leaf node - check all meshes
-      for (const idx of node.meshIndices) {
-        if (this.rayIntersectsAABB(origin, direction, this.meshes[idx].bounds)) {
-          results.push(this.meshes[idx].expressId);
-        }
+      const mesh = this.meshes[node.meshIndices[0]];
+      const bounds = mesh.bounds;
+      if (bounds === node.bounds || this.rayIntersectsAABB(origin, invX, invY, invZ, bounds)) {
+        results.push(mesh.expressId);
       }
     } else {
       // Internal node - recurse
-      if (node.left) this.raycastNode(node.left, origin, direction, results);
-      if (node.right) this.raycastNode(node.right, origin, direction, results);
+      if (node.left) this.raycastNode(node.left, origin, invX, invY, invZ, results);
+      if (node.right) this.raycastNode(node.right, origin, invX, invY, invZ, results);
     }
   }
   
@@ -301,11 +308,10 @@ export class BVH {
     }
     
     if (node.meshIndices) {
-      // Leaf node - check all meshes
-      for (const idx of node.meshIndices) {
-        if (FrustumUtils.isAABBVisible(frustum, this.meshes[idx].bounds)) {
-          results.push(this.meshes[idx].expressId);
-        }
+      const mesh = this.meshes[node.meshIndices[0]];
+      const bounds = mesh.bounds;
+      if (bounds === node.bounds || FrustumUtils.isAABBVisible(frustum, bounds)) {
+        results.push(mesh.expressId);
       }
     } else {
       // Internal node - recurse
@@ -316,7 +322,7 @@ export class BVH {
   
   private rayIntersectsAABB(
     origin: [number, number, number],
-    direction: [number, number, number],
+    invX: number | null, invY: number | null, invZ: number | null,
     aabb: AABB
   ): boolean {
     // Simplified ray-AABB intersection (slab method)
@@ -324,7 +330,8 @@ export class BVH {
     let tmax = Infinity;
     
     for (let i = 0; i < 3; i++) {
-      if (direction[i] === 0) {
+      const invD = i === 0 ? invX : i === 1 ? invY : invZ;
+      if (invD === null) {
         // Ray is parallel to this axis' slab; reject if origin is outside it.
         // Avoids 0 * Infinity = NaN poisoning tmin/tmax below.
         if (origin[i] < aabb.min[i] || origin[i] > aabb.max[i]) {
@@ -332,12 +339,13 @@ export class BVH {
         }
         continue;
       }
-      const invD = 1.0 / direction[i];
       let t0 = (aabb.min[i] - origin[i]) * invD;
       let t1 = (aabb.max[i] - origin[i]) * invD;
-      
+
       if (invD < 0) {
-        [t0, t1] = [t1, t0];
+        const swap = t0;
+        t0 = t1;
+        t1 = swap;
       }
       
       tmin = Math.max(tmin, t0);

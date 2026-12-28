@@ -77,6 +77,30 @@ export interface GridPointFactors {
 /** Half-length (projected metres) of the central-difference probe. */
 const PROBE_STEP_M = 10;
 
+/** {@link computeGridPointFactors} with a CRS-to-WGS84 transform the caller already has. */
+export function computeGridPointFactorsWith(
+  forwardToWgs84: (point: [number, number]) => [number, number],
+  easting: number,
+  northing: number,
+): GridPointFactors | null {
+  const d = PROBE_STEP_M;
+  const [lonS, latS] = forwardToWgs84([easting, northing - d]);
+  const [lonN, latN] = forwardToWgs84([easting, northing + d]);
+  const [lonW, latW] = forwardToWgs84([easting - d, northing]);
+  const [lonE, latE] = forwardToWgs84([easting + d, northing]);
+  if (![lonS, latS, lonN, latN, lonW, latW, lonE, latE].every(Number.isFinite)) return null;
+  const north = enuStep(lonS, latS, lonN, latN);
+  const east = enuStep(lonW, latW, lonE, latE);
+  const northLength = Math.hypot(north.east, north.north);
+  const eastLength = Math.hypot(east.east, east.north);
+  if (!(northLength > 0) || !(eastLength > 0)) return null;
+  return {
+    // grid-north's bearing measured from true north is atan2(east, north) = -gamma.
+    gamma: Math.atan2(-north.east, north.north),
+    pointScale: Math.sqrt(((2 * d) / northLength) * ((2 * d) / eastLength)),
+  };
+}
+
 /**
  * Convergence and point scale at a projected point by central differences
  * through proj4, measured with the WGS84 meridian (M) and prime-vertical (N)
@@ -90,23 +114,8 @@ const PROBE_STEP_M = 10;
  * `scripts/geo/generate-proj-oracle.py`).
  */
 export function computeGridPointFactors(projDef: string, easting: number, northing: number): GridPointFactors | null {
-  const def = projectedDefinitionInMetres(projDef);
-  const d = PROBE_STEP_M;
-  const [lonS, latS] = proj4(def, 'WGS84', [easting, northing - d]);
-  const [lonN, latN] = proj4(def, 'WGS84', [easting, northing + d]);
-  const [lonW, latW] = proj4(def, 'WGS84', [easting - d, northing]);
-  const [lonE, latE] = proj4(def, 'WGS84', [easting + d, northing]);
-  if (![lonS, latS, lonN, latN, lonW, latW, lonE, latE].every(Number.isFinite)) return null;
-  const north = enuStep(lonS, latS, lonN, latN);
-  const east = enuStep(lonW, latW, lonE, latE);
-  const northLength = Math.hypot(north.east, north.north);
-  const eastLength = Math.hypot(east.east, east.north);
-  if (!(northLength > 0) || !(eastLength > 0)) return null;
-  return {
-    // grid-north's bearing measured from true north is atan2(east, north) = -gamma.
-    gamma: Math.atan2(-north.east, north.north),
-    pointScale: Math.sqrt(((2 * d) / northLength) * ((2 * d) / eastLength)),
-  };
+  const converter = proj4(projectedDefinitionInMetres(projDef), 'WGS84');
+  return computeGridPointFactorsWith((point) => converter.forward(point), easting, northing);
 }
 
 /**

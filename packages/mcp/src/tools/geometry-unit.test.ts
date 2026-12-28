@@ -12,10 +12,18 @@ import { fullScope } from '../auth/scope.js';
 import { loadIfcModel } from '../loader.js';
 import { geometryTools } from './geometry.js';
 
-async function area(units: string) {
+async function measure(
+  toolName: 'geometry_area' | 'geometry_volume',
+  units: string,
+  quantity = "#11=IFCQUANTITYAREA('NetSideArea',$,$,12.,$);",
+  options: { extraLines?: string; qsetMembers?: string; expressIds?: number[] } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), 'ifc-lite-unit-'));
   try {
     const file = join(dir, 'model.ifc');
+    const qsetMembers = options.qsetMembers ?? '#11';
+    const extraLines = options.extraLines ?? '';
+    const expressIds = options.expressIds ?? [10];
     await writeFile(file, `ISO-10303-21;
 HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('t','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
 DATA;
@@ -24,10 +32,16 @@ DATA;
 #3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
 #4=IFCCONTEXTDEPENDENTUNIT(#5,.AREAUNIT.,'patch');
 #5=IFCDIMENSIONALEXPONENTS(2,0,0,0,0,0,0);
+#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
+#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);
+#9=IFCCONTEXTDEPENDENTUNIT(#5,.VOLUMEUNIT.,'bucket');
 #10=IFCWALL('0Wall000000000000000001',$,'W',$,$,$,$,$,$);
-#11=IFCQUANTITYAREA('NetSideArea',$,$,12.,$);
-#12=IFCELEMENTQUANTITY('0Qset000000000000000001',$,'Qto_WallBaseQuantities',$,$,(#11));
+#20=IFCWALL('0Wall000000000000000002',$,'W2',$,$,$,$,$,$);
+${quantity}
+#12=IFCELEMENTQUANTITY('0Qset000000000000000001',$,'Qto_WallBaseQuantities',$,$,(${qsetMembers}));
 #13=IFCRELDEFINESBYPROPERTIES('0Rel0000000000000000001',$,$,$,(#10),#12);
+${extraLines}
 ENDSEC;
 END-ISO-10303-21;
 `);
@@ -35,10 +49,13 @@ END-ISO-10303-21;
     registry.add(await loadIfcModel(file, { modelId: 'm' }));
     const ctx = { registry, scope: fullScope(), config: DEFAULT_CONFIG, progress: NOOP_PROGRESS, log: SILENT_LOGGER,
       signal: new AbortController().signal } as unknown as ToolContext;
-    const tool = geometryTools.find(({ name }) => name === 'geometry_area')!;
-    return await tool.handler({ express_ids: [10] }, ctx);
+    const tool = geometryTools.find(({ name }) => name === toolName)!;
+    return await tool.handler({ express_ids: expressIds }, ctx);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
+
+const area = (units: string, quantity?: string, options?: Parameters<typeof measure>[3]) => measure('geometry_area', units, quantity, options);
+const volume = (units: string, quantity: string, options?: Parameters<typeof measure>[3]) => measure('geometry_volume', units, quantity, options);
 
 describe('geometry_area in a unit that cannot be read (#14926)', () => {
   it('does not call the number square metres', async () => {
@@ -46,5 +63,107 @@ describe('geometry_area in a unit that cannot be read (#14926)', () => {
     expect(unknown.structuredContent).toMatchObject({ total: 12, unit: null });
     expect(JSON.stringify(unknown.content)).toContain('in a unit that the file declares but that cannot be read');
     expect((await area('#3')).structuredContent).toMatchObject({ total: 12, unit: 'm²' });
+  });
+
+  it('derives mm² when AREAUNIT is omitted next to LENGTHUNIT = mm (#14995)', async () => {
+    expect((await area('#6')).structuredContent).toMatchObject({ total: 12, unit: 'mm²' });
+  });
+
+  it('converts explicit-unit quantities into the reported project unit and excludes unresolved overrides', async () => {
+    const explicitArea = await area('#6', "#11=IFCQUANTITYAREA('NetSideArea',$,#7,12.,$);");
+    expect(explicitArea.structuredContent).toMatchObject({ total: 12_000_000, counted: 1, unit: 'mm²' });
+    const explicitVol = await volume('#6', "#11=IFCQUANTITYVOLUME('NetVolume',$,#8,2.,$);");
+    const volBody = explicitVol.structuredContent as { total: number; counted: number; unit: string | null };
+    expect(volBody).toMatchObject({ counted: 1, unit: 'mm³' });
+    expect(volBody.total).toBeCloseTo(2_000_000_000, 3);
+    const unresolved = await area('#6', "#11=IFCQUANTITYAREA('NetSideArea',$,#4,12.,$);");
+    expect(unresolved.structuredContent).toMatchObject({
+      total: 0,
+      counted: 0,
+      unconvertible: 1,
+      unconvertibleExpressIds: [10],
+      unit: 'mm²',
+      results: [{ expressId: 10, area: null, unconvertible: true }],
+    });
+    expect(JSON.stringify(unresolved.content)).toContain('1 more has an area in a unit that cannot be converted');
+    const unreadableTarget = await area('#3,#4', "#11=IFCQUANTITYAREA('NetSideArea',$,#7,12.,$);");
+    expect(unreadableTarget.structuredContent).toMatchObject({
+      total: 0,
+      counted: 0,
+      unconvertible: 1,
+      unconvertibleExpressIds: [10],
+      unit: null,
+      results: [{ expressId: 10, area: null, unconvertible: true }],
+    });
+    expect(JSON.stringify(unreadableTarget.content)).toContain('1 more has an area in a unit that cannot be converted');
+  });
+
+  it('ignores non-area/non-volume dimensions, rejects overflow, and distinguishes unconvertible from missing rows', async () => {
+    // 1. A length quantity whose name ends in Area/Volume must not be treated as an area/volume or hide a later match.
+    const wrongDimSkipped = await area(
+      '#6',
+      "#11=IFCQUANTITYLENGTH('PerimeterOfArea',$,#3,12.,$);\n#14=IFCQUANTITYAREA('NetSideArea',$,#7,3.,$);",
+      { qsetMembers: '#11,#14' },
+    );
+    expect(wrongDimSkipped.structuredContent).toMatchObject({ total: 3_000_000, counted: 1, unit: 'mm²' });
+    const wrongVolDimSkipped = await volume(
+      '#6',
+      "#11=IFCQUANTITYLENGTH('DepthOfVolume',$,#3,12.,$);\n#14=IFCQUANTITYVOLUME('NetVolume',$,#8,2.,$);",
+      { qsetMembers: '#11,#14' },
+    );
+    const wrongVolBody = wrongVolDimSkipped.structuredContent as { total: number; counted: number; unit: string | null };
+    expect(wrongVolBody).toMatchObject({ counted: 1, unit: 'mm³' });
+    expect(wrongVolBody.total).toBeCloseTo(2_000_000_000, 3);
+
+    // 2. Overflowing conversion (1e304 m² -> mm²) is rejected as unconvertible, and overflowing sum reports total: null.
+    const convOverflow = await area('#6', "#11=IFCQUANTITYAREA('NetSideArea',$,#7,1.0E+304,$);");
+    expect(convOverflow.structuredContent).toMatchObject({
+      total: 0,
+      counted: 0,
+      unconvertible: 1,
+      unconvertibleExpressIds: [10],
+      unit: 'mm²',
+      results: [{ expressId: 10, area: null, unconvertible: true }],
+    });
+    const sumOverflow = await area(
+      '#3',
+      "#11=IFCQUANTITYAREA('NetSideArea',$,$,1.0E+308,$);",
+      {
+        extraLines: "#21=IFCQUANTITYAREA('NetSideArea',$,$,1.0E+308,$);\n#22=IFCELEMENTQUANTITY('0Qset000000000000000002',$,'Qto_WallBaseQuantities',$,$,(#21));\n#23=IFCRELDEFINESBYPROPERTIES('0Rel0000000000000000002',$,$,$,(#20),#22);",
+        expressIds: [10, 20],
+      },
+    );
+    expect(sumOverflow.structuredContent).toMatchObject({ total: null, counted: 2, unit: 'm²' });
+    expect(JSON.stringify(sumOverflow.content)).toContain('total = overflow (m²)');
+
+    // 3. Mixed selection distinguishes unconvertible (#10) from missing Qto (#20) for both area and volume.
+    const mixedArea = await area('#6', "#11=IFCQUANTITYAREA('NetSideArea',$,#4,12.,$);", { expressIds: [10, 20] });
+    expect(mixedArea.structuredContent).toMatchObject({
+      total: 0,
+      counted: 0,
+      unconvertible: 1,
+      unconvertibleExpressIds: [10],
+      unit: 'mm²',
+      results: [
+        { expressId: 10, area: null, unconvertible: true },
+        { expressId: 20, area: null },
+      ],
+    });
+    expect('unconvertible' in ((mixedArea.structuredContent as { results: Array<Record<string, unknown>> }).results[1])).toBe(false);
+
+    const mixedVol = await volume('#6', "#11=IFCQUANTITYVOLUME('NetVolume',$,#9,2.,$);", { expressIds: [10, 20] });
+    expect(mixedVol.structuredContent).toMatchObject({
+      total: 0,
+      counted: 0,
+      unconvertible: 1,
+      unconvertibleExpressIds: [10],
+      unit: 'mm³',
+      results: [
+        { expressId: 10, volume: null, unconvertible: true },
+        { expressId: 20, volume: null },
+      ],
+    });
+    expect('unconvertible' in ((mixedVol.structuredContent as { results: Array<Record<string, unknown>> }).results[1])).toBe(false);
+    expect(JSON.stringify(mixedVol.content)).toContain('1 more has a volume in a unit that cannot be converted');
   });
 });

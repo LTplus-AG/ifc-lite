@@ -21,9 +21,6 @@ import { AssistantAction } from '@/components/viewer/assistant/AssistantAction';
 import { summarizeSelection, type SummaryRow } from './selectionSummary';
 import { selectOnlyEntity } from './useSelectAssembly';
 
-/** Element rows listed before the rest collapse into "N more elements". */
-const ELEMENT_LIST_LIMIT = 50;
-
 function Section({ id, icon, title, count, children }: { id: string; icon: ReactNode; title: string; count: number; children: ReactNode }) {
   return (
     <PersistentCollapsible id={`summary-${id}`} className="border-b">
@@ -88,7 +85,6 @@ export function SelectionSummaryPanel({ models, ifcDataStore }: { models: Map<st
     // eslint-disable-next-line react-hooks/exhaustive-deps
   ), [selectedEntitiesSet, models, ifcDataStore, mutationViews, mutationVersion, unitDisplayOverrides, locale]);
 
-  const shownElements = summary.elements.slice(0, ELEMENT_LIST_LIMIT);
   const propertyRowCount = summary.properties.reduce((n, g) => n + g.rows.length, 0);
   const quantityRowCount = summary.quantities.reduce((n, g) => n + g.rows.length, 0);
   const groupHeading = (name: string) => (
@@ -158,7 +154,7 @@ export function SelectionSummaryPanel({ models, ifcDataStore }: { models: Map<st
           </Section>
         )}
         <Section id="elements" icon={<MousePointer2 className="h-4 w-4 text-muted-foreground" />} title={t('properties.summary.elementsHeading')} count={summary.total}>
-          {shownElements.map((element) => (
+          {summary.elements.map((element) => (
             <PlainButton row
               key={`${element.ref.modelId}:${element.ref.expressId}`}
               aria-label={t('properties.summary.selectOnly', { name: element.name })}
@@ -169,9 +165,9 @@ export function SelectionSummaryPanel({ models, ifcDataStore }: { models: Map<st
               <span className="shrink-0 font-mono text-xs text-muted-foreground">{element.className}</span>
             </PlainButton>
           ))}
-          {summary.total > shownElements.length && (
+          {summary.total > summary.elements.length && (
             <p className="px-3 py-1.5 text-xs text-muted-foreground">
-              {t('properties.summary.moreElements', localeCount(locale, summary.total - shownElements.length))}
+              {t('properties.summary.moreElements', localeCount(locale, summary.total - summary.elements.length))}
             </p>
           )}
         </Section>

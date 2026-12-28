@@ -19,7 +19,7 @@ import {
   generateSpacesFromWalls,
   type GenerateSpacesResult,
 } from '@ifc-lite/create';
-import { registerAuthoredElement } from '@/utils/spatialHierarchy.js';
+import { authoredElementName, registerAuthoredElement } from '@/utils/spatialHierarchy.js';
 import type { AuthoredElement } from './authoredElement.js';
 import { completeAuthoredGeometry } from './authoredGeometryCompletion.js';
 import { authoredDataStore } from './authoredTreeEntry.js';
@@ -58,7 +58,7 @@ function runInStoreElementBuilder(
     const prepareAnchor = (draft: StoreEditor) => {
       // Preserve the UI's existing optional-placement policy, but include its
       // helper writes in the same transaction as the builder (#6232 D5).
-      ensureStoreyPlacement(dataStore, draft, storeyExpressId);
+      ensureStoreyPlacement(dataStore, draft, storeyExpressId, get().models.get(modelId));
       return resolveSpatialAnchor(dataStore, storeyExpressId, draft.getMutationView());
     };
     entityId = recordResolvedModellingCommit(api, target, (editor) => element.kind === 'door'
@@ -110,8 +110,7 @@ function recordAuthoredElementIn(
     // Name lives on the overlay record (attrs[2] = Name for every IfcRoot
     // subtype), not the columnar parse, so the tree label reads the authored
     // name ("Space 1") rather than falling back to the type.
-    const rawName = view.getNewEntity(entityId)?.attributes?.[2];
-    const name = typeof rawName === 'string' ? rawName : '';
+    const name = authoredElementName(view.getNewEntity(entityId));
     registerAuthoredElement(dataStore.spatialHierarchy, storeyExpressId, entityId, ifcType, name);
   }
 

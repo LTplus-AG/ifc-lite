@@ -99,6 +99,17 @@ describe('the units of a shared file', () => {
     assert.equal(quantitySiScale({ name: 'Length', value: 3000, type: QuantityType.Length }, units), 0.001);
   });
 
+  it('keeps an unreadable SI prefix out of a joiner’s totals while preserving a known area (#15057)', async () => {
+    const step = ifc(MM.replace('.MILLI.', '.BANANA.'), '3000.', '#21=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);')
+      .replace('((#3))', '((#3,#21))');
+    const [store] = await join(await room(seed('a', await parse(step))));
+    assert.equal(shown(store!, { LENGTHUNIT: 'mm' }), '3000 null');
+    const units = extractProjectUnits(store!.source, store!.entityIndex);
+    const convert = siConverterFor(units);
+    assert.ok(Number.isNaN(convert({ name: 'Length', value: 3000, type: QuantityType.Length })));
+    assert.equal(convert({ name: 'Area', value: 12, type: QuantityType.Area }), 12);
+  });
+
   it('keeps a conversion unit: ten feet are ten feet', async () => {
     const owner = await parse(ifc(FEET, '10.'));
     const [store] = await join(await room(seed('a', owner)));
@@ -382,7 +393,12 @@ describe('the units of a shared file', () => {
     const sets = (type: QuantityType) => [{ name: 'Q', quantities: [{ name: 'X', type, value: 3000 }] }];
     const length = pickElementQuantities(sets(QuantityType.Length), toSi);
     assert.deepEqual([length.unreadable, length.picked[0]?.value], [0, 3]);
-    assert.deepEqual(pickElementQuantities(sets(QuantityType.Area), toSi), { picked: [], unreadable: 1 });
+    // Omitted AREAUNIT derives mm² from LENGTHUNIT = mm (#14995); an undeclared weight or unreadable area stays unknown.
+    const area = pickElementQuantities(sets(QuantityType.Area), toSi);
+    assert.deepEqual([area.unreadable, area.picked[0]?.value], [0, 0.003]);
+    assert.deepEqual(pickElementQuantities(sets(QuantityType.Weight), toSi), { picked: [], unreadable: 1 });
+    const [unread] = await join(await room(seed('a', await parse(ifc(MM, '3000.', LOCAL_AREA).replace('((#3))', '((#3,#21))')))));
+    assert.deepEqual(pickElementQuantities(sets(QuantityType.Area), siConverterFor(extractProjectUnits(unread!.source, unread!.entityIndex))), { picked: [], unreadable: 1 });
   });
 
   it('are no longer known once the unit assignment of the project is taken away or replaced', async () => {

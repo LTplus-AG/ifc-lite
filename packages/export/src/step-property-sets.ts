@@ -77,13 +77,14 @@ export function convertAppendedLines(pass: ExportPass, options: StepExportOption
   });
 }
 
-export function generatePropertyAndQuantitySetEntities(
+export function* generatePropertyAndQuantitySetEntities(
   pass: ExportPass,
   options: StepExportOptions,
   exporter: PropertySetContext,
   mayNameOmittedRefs = false,
   isOmittedFromOutput?: (id: number) => boolean,
-): void {
+): Generator<void, void> {
+  let processed = 0;
   const units = createUnitWriter(exporter, pass);
   const ctx: PropertySetContext = { ...exporter, units, targetSchema: pass.schema };
   // The units a set names are written ahead of it.
@@ -95,7 +96,7 @@ export function generatePropertyAndQuantitySetEntities(
     pass.changedValues.push(...generated.changedValues);
   };
   // Generate new property entities for mutations (these REPLACE the skipped ones)
-  const generatedTypeOwnedPsetIds = new Map<number, Map<string, number>>();
+  const generatedTypeOwnedPsetIds = new Map<number, Map<string, number[]>>();
   // A copied record needs a readable, schema-eligible source, but only a
   // direct reference needs the original id to be emitted as well (#5794).
   const canReferenceSourceMember = (id: number, copying = false): boolean =>
@@ -107,6 +108,7 @@ export function generatePropertyAndQuantitySetEntities(
   const keptGlobalIds = (host: number, replaces: SourceSetIds) =>
     options.freshEditedSetGlobalIds || pass.isOverlayCreated(host) ? undefined : keptSourceGlobalIds(pass, ctx, replaces, claimedGlobalIds);
   for (const { entityId, psets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText } of pass.newPropertySets) {
+    if ((++processed & 31) === 0) yield;
     // Nothing may be emitted FOR an entity that gets no defining line —
     // see `willBeEmitted` (#1978, #2030, #2012).
     if (!pass.willBeEmitted(entityId)) continue;
@@ -140,6 +142,7 @@ export function generatePropertyAndQuantitySetEntities(
 
   // Type quantity generation precedes the shared HasPropertySets rewrite (#7355).
   for (const collected of pass.newQuantitySets) {
+    if ((++processed & 31) === 0) yield;
     const { entityId, qsets, sourceSets, replaces, sourceText, members } = collected;
     if (!pass.willBeEmitted(entityId)) continue;
     const typeOwned = pass.typeOwnedQuantityIdsByEntity.has(entityId);
@@ -149,7 +152,7 @@ export function generatePropertyAndQuantitySetEntities(
       const generated = source
         ? generateTypeQuantityCopy(pass, freshGlobalId, ctx, entityId, qset, source)
         : generateQuantitySetEntities(ctx, entityId, [qset], pass.willBeEmitted, pass.effective, freshGlobalId, typeOwned, sourceText, keptGlobalId,
-          keptUnits(qset), pass.countSchema, members, canReferenceSourceMember);
+          keptUnits(qset), pass.countSchema, members, canReferenceSourceMember, collected.preserveEmptySource);
       // Generated quantity records are written in the source schema's layout.
       // One conversion site serves occurrence, new Type and copied Type sets (#7378).
       append(generated);
@@ -179,6 +182,7 @@ export function generatePropertyAndQuantitySetEntities(
   // with an empty replacement map.
   const typeOwners = new Set([...pass.typeOwnedPsetNamesByEntity.keys(), ...pass.typeOwnedQuantityIdsByEntity.keys()]);
   for (const entityId of typeOwners) {
+    if ((++processed & 31) === 0) yield;
     const typeOwnedPsetNames = pass.typeOwnedPsetNamesByEntity.get(entityId) ?? new Set<string>();
     const modificationKinds: ModificationKind[] = [];
     if (pass.typeOwnedPsetNamesByEntity.has(entityId)) modificationKinds.push('property-set');
@@ -190,7 +194,7 @@ export function generatePropertyAndQuantitySetEntities(
       pass.typeOwnedPsetIdsByEntity.get(entityId) ?? [],
       typeOwnedPsetNames,
       generatedTypeOwnedPsetIds.get(entityId) ?? new Map(),
-      (psetId) => getPropertySetName(ctx, psetId),
+      (psetId) => pass.retainedEmptyTypePsets.get(entityId)?.has(psetId) ? null : getPropertySetName(ctx, psetId),
     );
     const quantityReplacements = pass.typeOwnedQuantityIdsByEntity.get(entityId);
     const resolved = propertyResolved.flatMap(id => {

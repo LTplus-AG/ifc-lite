@@ -19,6 +19,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { Scene } from './scene.js';
+import { planInstancedGhosting } from './instanced-ghost-plan.js';
+import { INSTANCE_COLOR_OFFSET, INSTANCE_STRIDE_BYTES } from './instanced-render.js';
 import { DEFAULT_GHOST_ALPHA } from './overlay-routing.js';
 import type { DecodedInstancedShard } from '@ifc-lite/geometry';
 import type { RenderPipeline } from './pipeline.js';
@@ -92,6 +94,114 @@ function sceneWith(ids: number[]) {
   scene.addInstancedShard(device, shard(ids), 0);
   return { scene, device, writes };
 }
+
+/** One template so that a write's byte offset identifies the occurrence. */
+function repeatedShard(count: number): DecodedInstancedShard {
+  const base = shard([1]);
+  const instance = base.instances[0]!;
+  return { ...base, instances: Array.from({ length: count }, (_, i) => ({ ...instance, entityId: i + 1 })) };
+}
+
+describe('instanced X-Ray on camera frames (#2606)', () => {
+  it('skips the 100k-id plan and its per-id map entries for unchanged exemptions', () => {
+    const { device } = fakeDevice();
+    // Count writes without retaining an extra copy of the upload and 99,998 colours.
+    let writes = 0;
+    device.queue.writeBuffer = () => { writes++; };
+    const scene = new Scene();
+    scene.addInstancedShard(device, repeatedShard(100_000), 0);
+    const entities = scene.instancedEntityMap;
+    const keys = entities.keys.bind(entities);
+    const has = entities.has.bind(entities);
+    let walks = 0, probes = 0;
+    entities.keys = () => { walks++; return keys(); };
+    entities.has = (id) => { probes++; return has(id); };
+    const mark = writes;
+    scene.setInstancedGhosting(new Set([1, 2]), new Set([2]), 0.25);
+    assert.equal(walks, 1);
+    assert.equal(writes - mark, 99_998);
+    assert.equal(scene.instancedGhosted.size, 99_998);
+
+    const afterFade = writes;
+    walks = probes = 0;
+    // Fresh sets, different order, overlapping selection and an id from a flat batch.
+    scene.setInstancedGhosting(new Set([2, 1, 200_000]), new Set([2]), 0.25, new Map());
+    assert.equal(walks, 0);
+    assert.equal(probes, 3);
+    assert.equal(writes, afterFade);
+    assert.equal(scene.hasTransparentInstances(), true);
+    scene.clear();
+  });
+
+  it('matches the full planner in map order and colour writes across edits and overrides', () => {
+    const { device, writes } = fakeDevice();
+    const scene = new Scene();
+    scene.addInstancedShard(device, repeatedShard(6), 0);
+    const except = new Set([1, 2]);
+    const selected = new Set([2, 3]);
+    const overrides = new Map<number, number>();
+    let current = new Map<number, number>();
+    let dirty = true;
+    function frame(ghostExceptIds: Set<number> | null = except, ghostAlpha = 0.25) {
+      const plan = planInstancedGhosting({
+        ghostExceptIds, selectedIds: selected, overrides, ghostAlpha, dirty, current,
+        instancedIds: scene.instancedEntityMap,
+      });
+      const mark = writes.length;
+      scene.setInstancedGhosting(ghostExceptIds, selected, ghostAlpha, overrides);
+      const expected = [...plan.toRestore, ...plan.toFade].map(id => ({
+        offset: (id - 1) * INSTANCE_STRIDE_BYTES + INSTANCE_COLOR_OFFSET,
+        data: [0.4, 0.5, 0.6, plan.next.get(id) ?? 1].map(F32),
+      }));
+      assert.deepEqual(writes.slice(mark), expected);
+      if (plan.changed) current = plan.next;
+      dirty = false;
+      assert.deepEqual([...scene.instancedGhosted], [...current]);
+      assert.equal(scene.hasTransparentInstances(), current.size !== 0);
+    }
+    frame();
+    scene.setInstancedVisibility(new Set([4]), new Set([1, 3, 4]));
+    frame();
+    except.delete(1); except.add(5); // same size, different solid id
+    frame();
+    selected.delete(3); selected.add(4);
+    frame();
+    selected.clear(); // no newly exempt id, only the count catches this
+    frame();
+    overrides.set(3, 0.5);
+    frame();
+    overrides.clear();
+    frame();
+    frame(except, 0.75);
+    frame(except, 0.99);
+    frame(new Set());
+    frame(null);
+    frame(new Set());
+    scene.clear();
+  });
+
+  it('rejects stale membership after removal even when the faded count still fits', () => {
+    const { scene, device, writes } = sceneWith([1, 2]);
+    scene.addInstancedShard(device, shard([3]), 1);
+    scene.setInstancedGhosting(new Set([1]), null, 0.25);
+    scene.removeInstancedTemplatesForModel(1);
+    const mark = writes.length;
+    // Formerly {2,3}, now {1,2}. Neither set intersects the empty exemption.
+    scene.setInstancedGhosting(new Set(), null, 0.25);
+    assert.deepEqual([...scene.instancedGhosted.keys()], [1, 2]);
+    assert.deepEqual(alphasSince(writes, mark), [0.25]);
+    scene.clear();
+    const cleared = writes.length;
+    scene.setInstancedGhosting(new Set(), null, 0.25);
+    assert.equal(writes.length, cleared);
+    assert.equal(scene.hasTransparentInstances(), false);
+    scene.addInstancedShard(device, shard([1, 2]), 0);
+    const reloaded = writes.length;
+    scene.setInstancedGhosting(new Set(), null, 0.25);
+    assert.deepEqual(alphasSince(writes, reloaded), [0.25, 0.25]);
+    scene.clear();
+  });
+});
 
 describe('setInstancedGhosting (#2606)', () => {
   it('fades occurrences outside the except-set to the ghost alpha', () => {

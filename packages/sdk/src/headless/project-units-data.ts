@@ -52,6 +52,9 @@ const OWNERSHIP_RECORDS: ReadonlySet<string> = new Set([
   'IFCRELCONTAINEDINSPATIALSTRUCTURE',
   'IFCRELAGGREGATES',
   'IFCRELNESTS',
+  'IFCRELVOIDSELEMENT',
+  'IFCRELFILLSELEMENT',
+  'IFCRELDECLARES',
   'IFCRELDEFINESBYTYPE',
 ]);
 
@@ -59,6 +62,9 @@ const OWNERSHIP_REL_TYPE: Readonly<Record<string, RelationshipType>> = {
   IFCRELCONTAINEDINSPATIALSTRUCTURE: RelationshipType.ContainsElements,
   IFCRELAGGREGATES: RelationshipType.Aggregates,
   IFCRELNESTS: RelationshipType.Aggregates,
+  IFCRELVOIDSELEMENT: RelationshipType.VoidsElement,
+  IFCRELFILLSELEMENT: RelationshipType.FillsElement,
+  IFCRELDECLARES: RelationshipType.Declares,
   IFCRELDEFINESBYTYPE: RelationshipType.DefinesByType,
 };
 

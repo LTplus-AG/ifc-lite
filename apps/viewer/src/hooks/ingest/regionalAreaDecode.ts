@@ -15,6 +15,12 @@ export async function decodeRegionalArea(request: RegionalAreaRequest): Promise<
       return catalog.loadEnglandContext({ bounds });
     case 'pdok-ahn':
       return catalog.loadDutchTerrain({ bounds });
+    case 'bev-als':
+      return catalog.loadAustriaTerrain({ bounds });
+    case 'bev-als-trieste':
+      return catalog.loadAustriaTerrain({ bounds, heights: 'EPSG:5778' });
+    case 'bev-als-vienna':
+      return catalog.loadAustriaTerrain({ bounds, heights: 'EPSG:8881' });
     case 'ign-france':
       return catalog.fetchFranceContext({ bounds, layers: [layer] });
     case 'berlin-lod2': {

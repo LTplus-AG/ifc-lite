@@ -29,6 +29,8 @@ export const EXPORT_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '--format', '--out', '--type', '--columns', '--separator', '--limit', '--where',
   '--units', '--coordinates', '--layers', '--properties', '--3dm-version',
   '--storey', '--name', '--schema', '--scale', '--kernel', '--retained-engine', '--retained-report', '--up-axis',
+  '--latitude', '--longitude', '--elevation', '--date', '--sky', '--north', '--ground-reflectance',
+  '--turbidity', '--horizontal-illuminance', '--workplane-height', '--grid-spacing', '--wall-offset', '--glazing-transmittance',
 ]);
 
 /** Flags of `schedule` that take a value: the value is never the model path. */

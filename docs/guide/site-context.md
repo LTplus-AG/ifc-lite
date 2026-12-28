@@ -53,6 +53,7 @@ and the model declares its height reference:
 | Switzerland | swissBUILDINGS3D | swissALTI3D | up to 500 m | LN02 (EPSG:5728) |
 | Netherlands | 3DBAG LoD2.2 | AHN4 | up to 500 m | NAP (EPSG:5709) |
 | Mainland France | IGN BD TOPO | IGN RGE ALTI | up to 500 m | IGN69 (EPSG:5720) |
+| Austria | worldwide source | BEV airborne laser scanning, 1 m to 4 m | up to 500 m | Trieste heights (EPSG:5778), Wiener Null in Vienna (EPSG:8881) or EVRF2000 Austria (EPSG:9274) |
 | Berlin | LoD2 | DGM1 | up to 300 m | DHHN2016 (EPSG:7837) |
 | England | worldwide source | Environment Agency LiDAR | up to 300 m | ODN (EPSG:5701) |
 | Helsinki | worldwide source | elevation model 2021 | up to 300 m | N2000 (EPSG:3900) |
@@ -67,6 +68,13 @@ to 100 m wide and leaves wider ones open. The panel says so beside the layer, an
 lists the share of the area. If the Dutch terrain cannot be loaded, the viewer loads the
 worldwide terrain instead and says so.
 
+Austrian projects mostly use the Trieste heights (EPSG:5778) or, in Vienna, Wiener
+Null (EPSG:8881). The BEV publishes its terrain in EVRF2000 heights, up to half a
+metre away. For such a project the terrain, never the model, is converted with the
+BEV's official height grid (Höhen-Grid, stated accuracy 5 cm); the panel says so beside
+the layer and credits the grid. Ground outside the grid stays open. Without the grid
+the worldwide terrain stands in, marked as approximate.
+
 ### Declaring a height reference
 
 If the IFC names no height reference, the panel can offer to declare one, for example
@@ -74,6 +82,9 @@ If the IFC names no height reference, the panel can offer to declare one, for ex
 The button writes the name into the model. It does not convert the model's heights and
 does not move the model. If the heights use another reference, convert them in the
 authoring tool first.
+
+An Austrian project that names no height reference is offered all three to declare,
+Wiener Null only in Vienna.
 
 In Switzerland, an IFC model that names no height reference is taken as LN02, and the panel
 says so. A model that names another one is refused, because the height systems are not mixed.
@@ -178,8 +189,8 @@ Outside Switzerland, **Site plan** also draws a 2D plan of streets, water,
 bridges, trees and vegetation around the site, with a cross at the project centre. The plan
 is a drawing in the panel. On loaded terrain its roads are also drawn in 3D, as described
 below; its other layers stay in the plan. In the Netherlands and Helsinki it also draws
-building outlines. It is on by default. The panel lists the services it will ask, with their licences, under **Data** before you load.
-Untick it to ask none of them.
+building outlines. It is on by default. The panel lists the services it will ask, with
+their licences, under **Data** before you load. Untick it to ask none of them.
 
 | Site | Services |
 |---|---|

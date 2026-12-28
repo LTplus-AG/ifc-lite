@@ -15,6 +15,7 @@ test('the coverage list names only what the viewer can load', () => {
     netherlands: ['terrain', 'buildings'],
     england: ['terrain'],
     france: ['terrain', 'buildings'],
+    austria: ['terrain'],
     berlin: ['terrain', 'buildings'],
     helsinki: ['terrain'],
     global: ['terrain', 'buildings'],
@@ -27,6 +28,7 @@ test('an entry named after a country is offered all over it, not only in its bes
     ['netherlands', 'Groningen', 6.5665, 53.2194], ['netherlands', 'Middelburg', 3.6136, 51.4988],
     ['england', 'Manchester', -2.2426, 53.4808], ['england', 'Plymouth', -4.1427, 50.3755],
     ['france', 'Marseille', 5.3698, 43.2965], ['france', 'Brest', -4.4861, 48.3904],
+    ['austria', 'Bregenz', 9.7471, 47.503], ['austria', 'Graz', 15.4395, 47.0707],
   ] as const) {
     const { crs, verticalCrs } = systems[id];
     assert.ok(verticalCrs && regionalHeightCandidates(around(lon, lat), crs).includes(verticalCrs), city);
@@ -40,12 +42,23 @@ test('regionalHeightCandidates lists regional datums first, then EPSG:3855', () 
   assert.deepEqual(regionalHeightCandidates(around(4.8922, 52.3731), 'EPSG:28992'), ['EPSG:5709', 'EPSG:3855']);
   assert.deepEqual(regionalHeightCandidates(around(-0.1246, 51.5007), 'EPSG:27700'), ['EPSG:5701', 'EPSG:3855']);
   assert.deepEqual(regionalHeightCandidates(around(139.6917, 35.6895), 'EPSG:32654'), ['EPSG:3855']);
-  assert.deepEqual(regionalHeightCandidates(around(16.3731, 48.2085), 'EPSG:31256'), ['EPSG:3855'], 'nothing the viewer loads in Vienna uses its own datum');
+});
+
+test('an Austrian project is offered the heights it is likely to have before those of the terrain model', () => {
+  // Trieste heights are for cadastre and construction, EVRF2000 for geodesy; Vienna has a system of its own.
+  assert.deepEqual(regionalHeightCandidates(around(15.4395, 47.0707), 'EPSG:31256'), ['EPSG:5778', 'EPSG:9274', 'EPSG:3855'], 'Graz');
+  assert.deepEqual(regionalHeightCandidates(around(9.7471, 47.503), 'EPSG:31254'), ['EPSG:5778', 'EPSG:9274', 'EPSG:3855'], 'Bregenz');
+  assert.deepEqual(regionalHeightCandidates(around(16.3731, 48.2085), 'EPSG:31256'), ['EPSG:5778', 'EPSG:8881', 'EPSG:9274', 'EPSG:3855'], 'Vienna');
+  for (const datum of ['EPSG:5778', 'EPSG:8881', 'EPSG:9274']) {
+    assert.deepEqual(regionalHeightCandidates(around(16.3731, 48.2085), 'EPSG:31256', datum), [datum], 'a federation keeps the heights of its reference model');
+  }
+  assert.deepEqual(regionalHeightCandidates(around(15.4395, 47.0707), 'EPSG:31256', 'EPSG:8881'), [], 'Wiener Null ends at the city');
 });
 
 test('a neighbouring country is not offered the height reference of a source that reaches past its border', () => {
   for (const [city, lon, lat, crs] of [
     ['Antwerp', 4.4025, 51.2194, 'EPSG:31370'], ['Duisburg', 6.7623, 51.4344, 'EPSG:25832'],
+    ['Bratislava', 17.1077, 48.1486, 'EPSG:5514'], ['Lindau', 9.6843, 47.5460, 'EPSG:25832'],
     ['Brussels', 4.3517, 50.8503, 'EPSG:31370'], ['Aachen', 6.0839, 50.7753, 'EPSG:25832'],
   ] as const) assert.deepEqual(regionalHeightCandidates(around(lon, lat), crs), ['EPSG:3855'], city);
   assert.deepEqual(regionalHeightCandidates(around(2.2945, 48.8584), 'EPSG:3949'), ['EPSG:5720', 'EPSG:3855'], 'Paris in Lambert CC49');

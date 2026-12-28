@@ -176,6 +176,7 @@ The customisation system itself does not make network calls. The default local-f
    - Berlin: the state's geodata service (`gdi.berlin.de`)
    - Helsinki: City of Helsinki (`kartta.hel.fi`)
    - England: Environment Agency terrain on Source Cooperative (`data.source.coop`)
+   - Austria: terrain of the Bundesamt für Eich- und Vermessungswesen, and its height grid, one file for the whole country (`data.bev.gv.at`)
 
    The requests for terrain, buildings and site plan go out only when you choose **Load site context**, **Load Estimated 3D** or **Load Flat 2D**, or open a context source file. A panel request names a box around the site, or the map tiles and file ranges that cover it. The box depends only on the radius and on the grid cell the site lies in. The cell is at least 100 m wide and the same for every source and radius, so the requests do not carry the building's exact position, not even together. No model file, property value or GlobalId is sent. The `privacy.third-party` feature turns this off as well. A deployment can replace the two worldwide sources with its own service (`VITE_ELEVATION_SERVICE_URL`, `VITE_FOOTPRINT_SERVICE_URL`).
 

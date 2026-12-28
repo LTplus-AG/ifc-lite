@@ -23,7 +23,7 @@ The same controls are in the **Properties** panel: select the model and choose *
 2. The 3D globe opens (**Place on 3D globe**). Click a region to zoom in, then click the site to preview the **model centre**. Confirm with **Place and refine in 3D**. Close the globe to use a map or surveyed coordinates instead.
 3. On the map, place the **project origin** at the suggested pin, search for an address, or click a point on the map. For surveyed coordinates, expand **Enter exact origin coordinates** and enter **Easting**, **Northing** and **Elevation** in the displayed map unit. City pins offer the ground height for local Z = 0. Disable it to start at zero, which is also the start when there is no terrain data; the panel then says why. Check the height and vertical datum before using the placement for analysis.
 4. Confirm the position. This writes it to the open model and opens the Model workspace. Cancelling the preview leaves the file untouched. A single Undo removes the new placement.
-5. Choose **Adjust placement in 3D** to move and rotate the model in World View. The panel changes to its **Placement** tab. Refine the values under **Georeference** and choose **Set as georeference**.
+5. Choose **Adjust placement in 3D** to move and rotate the model in World View. From Site, the panel changes to its **Placement** tab. From Properties with Site closed, the standalone **Placement** panel opens on its **Georeference** tab. Refine the values under **Georeference** and choose **Set as georeference**.
 
 To load terrain and neighbouring buildings around a positioned model, open **Site → Layers**. Loading sends a box around the site to the listed providers. See [Site Context](site-context.md) for the available data, its limits and the messages in the panel.
 

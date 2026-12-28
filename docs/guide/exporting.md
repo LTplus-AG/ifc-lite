@@ -1738,8 +1738,109 @@ console.log(report.valid, report.upAxis, report.metersPerUnit);
 ```
 
 Also available via the SDK (`bim.export.usdz(options)`), MCP (`export_usdz`), and the viewer's
-USD export dialog (`USDA` / `USDZ` selector). A missing texture image stops the export with an error
-that names the file. Put the IFC file and its images into one `.ifczip` to include them.
+USD export dialog (`USDA` / `USDZ` selector). For UV-mapped meshes, a missing texture image stops
+the export with an error that names the file (meshes without UV coordinates export with a solid
+colour and record a warning in `result.warnings`; inspect export warnings after export). Put the
+IFC file and its images into one `.ifczip` to include them.
+
+## Radiance Daylight Simulation Export
+
+Export an IFC model for daylight simulation as a complete set of **Radiance** files:
+
+- `materials.rad` — linear-light RGB reflectance (`plastic`, `metal`), transmittance (`trans`),
+  and glazing (`glass` with transmittance-to-transmissivity conversion) from IFC surface styles
+  and optical properties.
+- `geometry.rad` and `glazing.rad` — Z-up metric `polygon` geometry with glazing separated for
+  daylight workflows (`IfcSpace`, opening volumes, `IfcVirtualElement`, `IfcAnnotation`, and
+  `IfcGrid` excluded from solid geometry). Simple closed planar window panes and stacked or
+  coplanar multi-pane glazing units within one element are simplified to single mid-plane `glass`
+  surfaces when 2D triangle-clipping coverage (within 0.1 mm edge tolerance) confirms the kept
+  part covers the removed part — preserving cutouts, rotated skylights, diagonal panes, and bent
+  bay legs; non-planar closed glazing solids split transmittance (`sqrt(T)`), and when sampled
+  normal rays detect overlapping glazing layers across surviving parts (or self-overlapping open
+  glazing parts), all parts are kept and a warning is emitted.
+  Georeferenced models are exported in the engine's shifted local coordinates (near the origin)
+  rather than large map coordinates, and image textures are not exported (each surface uses its
+  uniform material reflectance or transmittance).
+- `sky.rad` — CIE clear, CIE overcast, or uniform sky, with a `solar` source for the clear
+  sky when the sun is above the horizon, computed from site latitude/longitude (`IfcSite` or explicit
+  coordinates), site elevation (`IfcSite.RefElevation` when using the model's site, or `0` when
+  explicit coordinates are supplied without `elevation`), timestamp (`Date` or ISO-8601 string with
+  explicit `Z` or `±HH:MM` timezone), and True North offset.
+- `grids/<space>.pts` — per-`IfcSpace` workplane sensor grids (`px py pz nx ny nz`) sampled
+  across all floor faces (including split-level floors) at configurable workplane height, spacing,
+  and wall offset.
+- `scene.rif` — Radiance control file tying the scene together.
+
+For directory output, choose a **new or empty directory**. The CLI refuses a nonempty
+directory, including one from a previous export, to preserve existing files and avoid
+mixing old sensor grids with the new scene.
+
+```bash
+# Write Radiance files to a directory or a single .zip bundle
+ifc-lite export model.ifc --format radiance --latitude 47.3769 --longitude 8.5417 --date 2026-06-21T12:00:00Z --out ./daylight-scene
+ifc-lite export model.ifc --format radiance --sky cie-overcast --grid-spacing 0.5 --out daylight.zip
+ifc-lite export model.ifc --format radiance --sky uniform --horizontal-illuminance 10000 --out uniform.zip
+```
+
+```typescript
+import { exportRadianceFromIfc, packRadianceBundle, parseRadianceBundle } from '@ifc-lite/export';
+
+const rad = await exportRadianceFromIfc(bytes, {
+  latitude: 47.3769,
+  longitude: 8.5417,
+  date: '2026-06-21T12:00:00Z',
+  skyType: 'cie-clear',
+  turbidity: 3,
+  workplaneHeight: 0.8,
+  gridSpacing: 0.5,
+  wallOffset: 0.5,
+});
+
+const zip = packRadianceBundle(rad);
+await saveFile('daylight.zip', zip);
+const reopened = parseRadianceBundle(zip);
+console.log(reopened.materials.length, Object.keys(reopened.grids).length);
+```
+
+Each sky takes its brightness from a different input:
+
+| Sky | Brightness comes from | Extra option |
+|---|---|---|
+| `cie-clear` (default) | Sun altitude and turbidity, with a direct sun | `turbidity`: Linke turbidity (original Kasten scale), 1.5 to 8.5, default 3 (typical for Europe) |
+| `cie-overcast` | Sun altitude, no direct sun | none |
+| `uniform` | The illuminance you supply, no direct sun | `horizontalIlluminance`: lux on an unobstructed horizontal plane, required |
+
+An option that the chosen sky does not use is refused. The CIE intermediate sky is not supported.
+For `cie-clear`, `turbidity` uses the original Kasten Linke turbidity scale (default 3, accepted
+range 1.5–8.5). Solar altitudes outside 2°–75° or turbidity values outside 2.01–5.56 add a warning
+noting that zenith or direct-beam radiance is clamped or extrapolated.
+
+Photometric values are converted to Radiance radiance using the 179 lm/W luminous efficacy
+convention. Multiply simulated irradiance by 179 to obtain illuminance in lux; Radiance tools such
+as `falsecolor` apply the same factor by default.
+
+!!! note
+    The sky values represent daylight (photometric lux scaled by 179 lm/W). Although Radiance reports
+    them in W/m², do not use them for solar heat gain. The generated bundles have not yet been run
+    through an installed `oconv`/`rtrace` Radiance toolchain in CI.
+
+The ground reflects 20 % of the daylight by default. Set `groundReflectance` for another ground, for
+example snow. Visible light transmittance (VLT) properties are read from occurrence property sets
+first and then inherited type property sets (e.g. `IfcWindowType`). Opaque-only `IfcPlate`
+elements with an explicit VLT are exported as glazing; opaque-only `IfcDoor` elements with a VLT
+remain opaque and emit a warning; opaque-only `IfcWindow` and `IfcCurtainWall` elements without any
+transparent sibling sub-mesh fall back to `defaultGlazingTransmittance` (default 0.65) with a
+warning noting that total transmission is approximate because frames could not be separated.
+
+Also available via the SDK (`bim.export.radiance(options)`), MCP (`export_radiance`), and the
+viewer's Energy & Daylight export dialog, which always writes the clear sky with the default
+turbidity.
+
+The viewer dialog shows the date and place it writes. The date and time come from the sun study. The
+place comes from the sun study for the model the study uses, and from its own `IfcSite` for any other
+model. A model without coordinates gets the default place, Zurich, and the dialog says so. After the
+export, the dialog lists any warnings, for example a sun below the horizon.
 
 ## LandXML (terrain) Export
 

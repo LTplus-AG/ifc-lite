@@ -154,3 +154,4 @@ export { streetscapeCredits, type StreetscapeCreditProvider } from './providers/
 export { nearCountry } from './providers/country-outline.js';
 export { loadEnglandContext } from './providers/england-context.js';
 export { loadDutchTerrain } from './providers/dutch-ahn.js';
+export { loadAustriaTerrain } from './providers/austria-bev.js';

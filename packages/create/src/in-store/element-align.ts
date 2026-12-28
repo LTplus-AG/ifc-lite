@@ -46,8 +46,12 @@ export function alignElementsInStore(
     const [u, v] = alignShift(params.mode, boxes.get(params.reference)!, boxes.get(id)!);
     return { id, shift: [u, v] };
   });
+  const graph = placementGraph(input.dataStore, input.view);
   for (const move of requested) {
-    for (const id of expandAffectedSet(input.dataStore, input.view, [move.id], 'hostsChanged')) {
+    // A wall below an assembly carries its opening even when a separately
+    // targeted door also brings that opening into the plan (#14992).
+    const below = graph.dependents([move.id], { includeSharedPlacement: false });
+    for (const id of expandAffectedSet(input.dataStore, input.view, [move.id, ...below], 'hostsChanged')) {
       if (moving.has(move.id)) movingAffected.add(id);
       if (id === params.reference && movingAffected.has(id)) throw new Error('The Align reference would move with a target');
       const prior = shifts.get(id);
@@ -56,7 +60,7 @@ export function alignElementsInStore(
     }
     shifts.set(move.id, move.shift);
   }
-  if (placementGraph(input.dataStore, input.view).dependents(movingAffected).has(params.reference)) {
+  if (graph.dependents(movingAffected).has(params.reference)) {
     throw new Error('The Align reference would move with a target');
   }
   const joinedEnds = new Map<string, [number, number]>();

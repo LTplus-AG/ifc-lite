@@ -4,16 +4,16 @@
 
 /**
  * The official area sources behind the worldwide panel, one layer per request: IGN (France),
- * Berlin buildings and ground, and the ground of Helsinki, England and the Netherlands. Only the network is replaced; the source
- * readers and the WASM decoder are the real ones, and the French, Finnish and Dutch answers are
- * recorded ones.
+ * Berlin buildings and ground, and the ground of Helsinki, England, the Netherlands and Austria. Only the
+ * network is replaced; the source readers and the WASM decoder are the real ones, and the French, Finnish
+ * and Dutch answers are recorded ones.
  */
 
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { crc32, deflateRawSync } from 'node:zlib';
+import { crc32, deflateRawSync, gunzipSync } from 'node:zlib';
 import { encodeContextSnapshotGlb, type ContextSnapshot } from '@ifc-lite/site-context';
 import { IfcAPI, initSync } from '@ifc-lite/wasm';
 import { decodeRegionalArea } from './regionalAreaDecode';
@@ -367,8 +367,84 @@ test('Dutch ground is drawn at its NAP heights, closed under buildings, and says
   await assertEncodes(snapshot);
 });
 
+// ---- Austria ---------------------------------------------------------------
+
+const VIENNA: Bounds = [4_794_126, 2_808_668, 4_794_326, 2_808_868];
+
+/** The BEV's files, and a Höhen-Grid of -0.463 m everywhere, the value of the worked example in EPSG:9275. */
+function serveBevFiles(t: TestContext) {
+  const file = Uint8Array.from(gunzipSync(recorded('bev-dtm-file.tif.gz')));
+  const hosts = new Set<string>();
+  t.mock.method(globalThis, 'fetch', async (input: string | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    hosts.add(url.host);
+    if (url.pathname === '/download/Hoehen_Grid/Hoehen_Grid_GeoTIFF.zip') return new Response(recorded('bev-height-grid.zip'));
+    const range = /^bytes=(\d+)-(\d+)$/.exec(new Headers(init?.headers).get('range') ?? '');
+    if (!range) return new Response(null, { headers: { etag: '"file"', 'content-length': String(file.length) } });
+    const body = file.slice(Number(range[1]), Number(range[2]) + 1);
+    return new Response(body, { status: 206, headers: {
+      etag: '"file"', 'content-length': String(body.length), 'content-range': `bytes ${range[1]}-${range[2]}/${file.length}`,
+    } });
+  });
+  return hosts;
+}
+
+test('Austrian ground is drawn at its published heights, and what is missing stays open and is named', async t => {
+  const hosts = serveBevFiles(t);
+  const whole = (await decodeRegionalArea({ provider: 'bev-als', layer: 'terrain', bounds: VIENNA })).layers[0];
+  assert.deepEqual([...hosts], ['data.bev.gv.at']);
+  assert.equal(triangles(whole), 200 * 200 * 2);
+  assert.equal(whole.complete, true);
+
+  // The file repeats its one block, in which the sample at row 20 and column 110 is missing.
+  const [e, n] = [4_750_000 + 90 * 512 + 110, 2_850_000 - 82 * 512 - 20];
+  const snapshot = await decodeRegionalArea({ provider: 'bev-als', layer: 'terrain', bounds: [e - 50, n - 50, e + 50, n + 50] });
+  assert.deepEqual([snapshot.frame.crs, snapshot.frame.verticalCrs], ['EPSG:3035', 'EPSG:9274']);
+  const [layer] = snapshot.layers;
+  assert.ok(!drawnPoints(layer).some(point => point[0] === e && point[1] === n), 'nothing is drawn at the missing sample');
+  assert.ok(range(drawnPoints(layer), 2)[0] >= 150);
+  assert.deepEqual([layer.complete, layer.coverage.status], [false, 'partial']);
+  assert.deepEqual(layer.issues.map(issue => [issue.code, issue.count]), [['bev-ground-missing', 1]]);
+  await assertEncodes(snapshot);
+});
+
+test('Austrian ground comes in the heights of the project, and says so', async t => {
+  const hosts = serveBevFiles(t);
+  const published = await decodeRegionalArea({ provider: 'bev-als', layer: 'terrain', bounds: VIENNA });
+  for (const [provider, verticalCrs, up] of [['bev-als-trieste', 'EPSG:5778', 0.463], ['bev-als-vienna', 'EPSG:8881', 0.463 - 156.68]] as const) {
+    const snapshot = await decodeRegionalArea({ provider, layer: 'terrain', bounds: VIENNA });
+    assert.equal(snapshot.frame.verticalCrs, verticalCrs);
+    assert.ok(Math.abs((snapshot.originHeight?.terrainHeight ?? NaN) - (published.originHeight?.terrainHeight ?? NaN) - up) < 1e-3, provider);
+    const [layer] = snapshot.layers;
+    assert.equal(layer.complete, true);
+    assert.deepEqual(layer.issues.map(issue => issue.code), ['bev-heights-converted']);
+    await assertEncodes(snapshot);
+  }
+  assert.deepEqual([...hosts], ['data.bev.gv.at']);
+});
+
+test('what goes wrong with the Austrian terrain is named in one sentence', async t => {
+  const reasons: string[] = [];
+  const load = async (bounds: Bounds, reply: (url: URL) => Response) => {
+    const { requested } = serve(t, reply);
+    await assert.rejects(decodeRegionalArea({ provider: 'bev-als', layer: 'terrain', bounds }), (error: Error) => reasons.push(error.message) > 0);
+    t.mock.restoreAll();
+    return requested.length;
+  };
+  // Beyond the last file nothing is asked for.
+  assert.equal(await load([4_920_000, 2_810_000, 4_920_200, 2_810_200], () => new Response(null)), 0);
+  await load(VIENNA, () => new Response(null));
+  await load(VIENNA, () => { throw new TypeError('Failed to fetch'); });
+  assert.deepEqual(reasons, [
+    'The Austrian terrain model (BEV) does not cover this area.',
+    'The Austrian terrain (BEV) was not loaded: The BEV sent a raster that cannot be used (no file length or version).',
+    'The Austrian terrain (BEV) was not loaded: The BEV could not be reached (Failed to fetch).',
+  ]);
+});
+
 // ---- A service that does not answer ----------------------------------------
 
+const BEV_DOWN = [{ layer: 'terrain' as const, bounds: VIENNA, says: /The Austrian terrain \(BEV\) was not loaded: The BEV answered with HTTP 503/ }];
 /** Areas no other test loads: IGN keeps complete answers for the session. */
 const UNREACHABLE: Record<RegionalAreaProvider, Array<Omit<RegionalAreaRequest, 'provider'> & { says: RegExp }>> = {
   'ign-france': [
@@ -379,6 +455,7 @@ const UNREACHABLE: Record<RegionalAreaProvider, Array<Omit<RegionalAreaRequest, 
   'berlin-dgm1': [{ layer: 'terrain', bounds: BERLIN, says: /Berlin DGM fallback unavailable: .*503/ }],
   'england-cog': [{ layer: 'terrain', bounds: [530_900, 179_900, 531_100, 180_100], says: /503/ }],
   'pdok-ahn': [{ layer: 'terrain', bounds: DELFT, says: /The Dutch terrain \(AHN\) was not loaded: PDOK answered with HTTP 503/ }],
+  'bev-als': BEV_DOWN, 'bev-als-trieste': BEV_DOWN, 'bev-als-vienna': BEV_DOWN,
   helsinki: [{ layer: 'terrain', bounds: HELSINKI, says: /Helsinki elevation unavailable: source-unavailable/ }],
 };
 

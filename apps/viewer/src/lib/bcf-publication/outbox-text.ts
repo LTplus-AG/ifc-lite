@@ -44,6 +44,7 @@ export function failureRefusal({ code, cause, subject = '', status, message }: P
   if (cause === 'server-denied') {
     return subject ? startupRefusal('bcf.serverDenied', { host: subject }) : startupRefusal('bcf.serverErrorNoHost');
   }
+  if (cause === 'matches-rejected') return startupRefusal('bcf.matchesRejected');
   if (code === 'interrupted') return startupRefusal('bcf.interrupted');
   if (code === 'confirmed-absent') return startupRefusal('bcf.confirmedAbsent');
   if (code === 'discarded') return startupRefusal('bcf.discarded');

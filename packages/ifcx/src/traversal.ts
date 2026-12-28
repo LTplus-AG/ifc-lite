@@ -29,13 +29,13 @@ export function findTraversalSeeds(composed: Map<string, ComposedNode>): Compose
 
   for (const root of roots) {
     seeds.push(root);
-    markReachable(root, reachable, new Set([root.path]));
+    markReachable(root, reachable);
   }
 
   for (const node of composed.values()) {
     if (reachable.has(node.path)) continue;
     seeds.push(node);
-    markReachable(node, reachable, new Set([node.path]));
+    markReachable(node, reachable);
   }
 
   return seeds;
@@ -54,9 +54,10 @@ export function getFrameLineage(frame: TraversalFrame): TraversalFrame[] {
   const lineage: TraversalFrame[] = [];
   let current: TraversalFrame | null = frame;
   while (current) {
-    lineage.unshift(current);
+    lineage.push(current);
     current = current.parent;
   }
+  lineage.reverse();
   return lineage;
 }
 
@@ -66,14 +67,29 @@ export function getNodeLineage(frame: TraversalFrame): ComposedNode[] {
 
 export function collectIncomingEdgeNames(composed: Map<string, ComposedNode>): Map<string, string[]> {
   const incomingNames = new Map<string, string[]>();
+  const seenByPath = new Map<string, Set<string>>();
 
   for (const node of composed.values()) {
     for (const [edgeName, child] of node.children) {
-      const names = incomingNames.get(child.path) ?? [];
-      if (!names.includes(edgeName)) {
+      const names = incomingNames.get(child.path);
+      if (!names) {
+        incomingNames.set(child.path, [edgeName]);
+        continue;
+      }
+      if (names.length === 1) {
+        if (names[0] === edgeName) continue;
+        names.push(edgeName);
+        continue;
+      }
+      let seen = seenByPath.get(child.path);
+      if (!seen) {
+        seen = new Set(names);
+        seenByPath.set(child.path, seen);
+      }
+      if (!seen.has(edgeName)) {
+        seen.add(edgeName);
         names.push(edgeName);
       }
-      incomingNames.set(child.path, names);
     }
   }
 
@@ -160,18 +176,21 @@ export function buildReachableAttributeIndex(
 }
 
 function markReachable(
-  node: ComposedNode,
-  reachable: Set<string>,
-  path: Set<string>
+  start: ComposedNode,
+  reachable: Set<string>
 ): void {
-  if (reachable.has(node.path)) return;
-  reachable.add(node.path);
+  if (reachable.has(start.path)) return;
+  reachable.add(start.path);
 
-  for (const child of node.children.values()) {
-    if (path.has(child.path)) continue;
-    const childPath = new Set(path);
-    childPath.add(child.path);
-    markReachable(child, reachable, childPath);
+  const stack: ComposedNode[] = [start];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node) continue;
+    for (const child of node.children.values()) {
+      if (reachable.has(child.path)) continue;
+      reachable.add(child.path);
+      stack.push(child);
+    }
   }
 }
 
@@ -192,9 +211,10 @@ function traverse(
   visit(frame);
 
   for (const [childEdgeName, child] of node.children) {
-    if (path.has(child.path)) continue;
-    const childPath = new Set(path);
-    childPath.add(child.path);
-    traverse(child, frame, childEdgeName, childPath, visit);
+    const childPath = child.path;
+    if (path.has(childPath)) continue;
+    path.add(childPath);
+    traverse(child, frame, childEdgeName, path, visit);
+    path.delete(childPath);
   }
 }

@@ -31,13 +31,12 @@
  * in the IFC schema tables.
  */
 
+import { realRtcAnchorOf } from '@ifc-lite/geometry/world-frame';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import type { FederatedModel } from '@/store/types';
 import { resolveProductPlacementMeters, type ProductPlacement } from './product-origin';
-
-/** Heights closer than this are the same height (metres). */
-const SAME_HEIGHT = 1e-3;
-const same = (a: number, b: number) => Math.abs(a - b) <= SAME_HEIGHT;
+import { placeholderDatum, placeholderHeight, spatialParents } from '../../../../../packages/create/src/in-store/storey/placeholder-storeys.js';
 
 /** Attribute slots of the records a placement chain is made of; the same in every IFC schema. */
 const PLACEMENT_SLOTS: Readonly<Record<string, readonly string[]>> = {
@@ -91,23 +90,6 @@ type SpatialRoot = NonNullable<IfcDataStore['spatialHierarchy']>['project'];
 const NO_STOREYS: ParsedFile = { found: new Map(), unplaced: new Map(), parents: new Map() };
 const parsedFiles = new WeakMap<IfcDataStore, { root: SpatialRoot | undefined; inputs: readonly number[]; file: ParsedFile }>();
 
-/** World height of the frame a storey is placed in. */
-const anchorZ = ({ origin, localZ }: ProductPlacement) => origin.z - localZ;
-const sameSpot = (a: ProductPlacement, b: ProductPlacement) =>
-  a.parentId === b.parentId && same(a.local.x, b.local.x) && same(a.local.y, b.local.y);
-
-function spatialParents(root: SpatialRoot | undefined): Map<number, number> {
-  const parents = new Map<number, number>(), open = root ? [root] : [];
-  for (let node = open.pop(); node; node = open.pop()) {
-    for (const child of node.children) {
-      if (parents.has(child.expressId)) continue;
-      parents.set(child.expressId, node.expressId);
-      open.push(child);
-    }
-  }
-  return parents;
-}
-
 /** The storeys of the parsed file, with the placeholders marked. */
 function parsedFileOf(store: IfcDataStore): ParsedFile {
   const elevations = store.spatialHierarchy?.storeyElevations, root = store.spatialHierarchy?.project;
@@ -131,57 +113,12 @@ function parsedFileOf(store: IfcDataStore): ParsedFile {
     if (scope) scope.push(storey);
     else scopes.set(key, [storey]);
   }
-  for (const scope of scopes.values()) markPlaceholders(scope);
+  for (const scope of scopes.values()) {
+    for (const storey of scope) storey.datum = placeholderDatum(storey, scope);
+  }
   const file: ParsedFile = { found, unplaced, parents };
   parsedFiles.set(store, { root, inputs, file });
   return file;
-}
-
-/** Mark the storeys of one scope that sit on one origin although their Elevations differ. */
-function markPlaceholders(scope: readonly ParsedStorey[]): void {
-  // Only a storey that adds no height of its own can be a placeholder.
-  const level = scope.filter(({ placement }) => same(placement.localZ, 0));
-  const placed = scope.filter((storey) => !level.includes(storey));
-  for (const storey of level) {
-    const group = level.filter((other) => sameSpot(other.placement, storey.placement));
-    if (group.every((other) => same(other.elevation, storey.elevation))) continue;
-    storey.datum = datumOfGroup(group.map((other) => other.elevation), storey.placement.origin.z, placed);
-  }
-}
-
-/** What `Elevation` counts from in a group of placeholders that all sit at world height `z`. */
-function datumOfGroup(elevations: readonly number[], z: number, placed: readonly ParsedStorey[]): number {
-  // The storey at Elevation 0 stands on the shared origin.
-  if (elevations.some((elevation) => same(elevation, 0))) return -z;
-  // Elevations written as world heights already.
-  if (elevations.some((elevation) => same(elevation, z))) return 0;
-  // Otherwise the placed storeys of the same building show the datum, if they agree on one.
-  const [datum, ...rest] = placed.map((storey) => storey.elevation - storey.placement.origin.z);
-  return datum !== undefined && rest.every((other) => same(other, datum)) ? datum : -z;
-}
-
-/** Height of a placeholder now: where the file puts it, plus what this session moved. */
-function placeholderHeight(parsed: ParsedStorey, datum: number, now: ProductPlacement, elevation: number): number {
-  // A re-level writes the same step to the placement and the Elevation: count it once.
-  const own = same(elevation, parsed.elevation) ? now.localZ - parsed.placement.localZ : elevation - parsed.elevation;
-  return parsed.elevation - datum + own + anchorZ(now) - anchorZ(parsed.placement);
-}
-
-/**
- * Height of a storey added in this session. It copies the placement of the
- * storey it was added next to and lifts it by the Elevation step, so next to a
- * placeholder it is off by the same amount. When the storeys it can have been
- * copied from disagree, its own placement decides.
- */
-function addedHeight(parsed: ParsedStoreys, now: ProductPlacement, elevation: number): number {
-  let height: number | undefined;
-  for (const { elevation: stated, placement, datum } of parsed.values()) {
-    if (!sameSpot(placement, now) || !same(stated - placement.localZ, elevation - now.localZ)) continue;
-    const answer = datum === undefined ? now.origin.z : elevation - datum + anchorZ(now) - anchorZ(placement);
-    if (height !== undefined && !same(height, answer)) return now.origin.z;
-    height = answer;
-  }
-  return height ?? now.origin.z;
 }
 
 /**
@@ -234,11 +171,17 @@ function statedHeight(store: IfcDataStore, live: IfcDataStore, { found, unplaced
   return elevation - datum + (frame && now !== undefined && Number.isFinite(now) ? now - frame.z : 0);
 }
 
+/** An unanchored Elevation is already net of the file's RTC height (see loadedFloorY).
+ * Only restore that height for comparisons or writes in the original IFC frame. */
+export function storeyRtcZ(model: FederatedModel | undefined): number {
+  const source = model?.preAlignment ? { loadedAt: model.loadedAt, geometryResult: model.preAlignment } : model;
+  return realRtcAnchorOf(source)?.z ?? 0;
+}
+
 /**
  * World height in metres of each storey floor in `elevations` (its live
- * Elevation, metres), all in one frame. A storey is left out when no storey of
- * its building and nothing above it has a readable placement: then callers
- * fall back to its Elevation.
+ * Elevation, metres). Without a placed sibling or ancestor, keep the relative
+ * Elevation unless the caller supplies the file's RTC height.
  *
  * World means before the renderer's offsets: subtract all of
  * `totalYupOffset(coordinateInfo).y` to draw at one.
@@ -247,6 +190,7 @@ export function placedStoreyHeights(
   store: IfcDataStore,
   view: MutablePropertyView | null | undefined,
   elevations: ReadonlyMap<number, number>,
+  rtcZ = 0,
 ): Map<number, number> {
   const out = new Map<number, number>();
   if (typeof store.getEntity !== 'function') return out;
@@ -256,8 +200,16 @@ export function placedStoreyHeights(
     if (!now || !Number.isFinite(now.origin.z)) {
       const height = statedHeight(store, live, file, id, elevation);
       if (height !== undefined) out.set(id, height);
+      else if (rtcZ) out.set(id, elevation + rtcZ);
     } else if (storey?.datum !== undefined) out.set(id, placeholderHeight(storey, storey.datum, now, elevation));
-    else out.set(id, !storey && view?.readNewEntity(id) ? addedHeight(file.found, now, elevation) : now.origin.z);
+    else out.set(id, now.origin.z);
   }
   return out;
+}
+
+/** The same reference floor for a new storey and the first product drawn on one. */
+export function referenceFloor(
+  store: IfcDataStore, view: MutablePropertyView, id: number, elevation: number, model: FederatedModel | undefined,
+): number | undefined {
+  return placedStoreyHeights(store, view, new Map([[id, elevation]]), storeyRtcZ(model)).get(id);
 }

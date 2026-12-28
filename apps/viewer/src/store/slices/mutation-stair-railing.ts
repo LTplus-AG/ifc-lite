@@ -80,8 +80,8 @@ function write(
     written = recordModellingEdit(store, modelId, (_methods, draft) => {
       const target = modelEditTarget(get(), modelId);
       if (!target) throw new Error(`No model loaded for id "${modelId}"`);
-      // A storey with no placement of its own still takes elements: give it the origin one.
-      ensureStoreyPlacement(target.dataStore, draft, storeyId);
+      // A storey with no placement of its own still takes elements: give it one at its floor.
+      ensureStoreyPlacement(target.dataStore, draft, storeyId, get().models.get(modelId));
       return build(draft, resolveSpatialAnchor(target.dataStore, storeyId, draft.getMutationView()));
     });
   } catch (error) {

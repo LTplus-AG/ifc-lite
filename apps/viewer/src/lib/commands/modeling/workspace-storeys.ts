@@ -13,7 +13,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { derivedState } from '@/lib/derived-state';
 import type { ViewerState } from '@/store';
 import { effectiveStoreyElevation, effectiveStoreyIds } from '@/lib/commands/modeling/effective-storeys';
-import { placedStoreyHeights } from '@/lib/geo/storey-heights';
+import { placedStoreyHeights, storeyRtcZ } from '@/lib/geo/storey-heights';
 import { effectiveTreeEntityName } from '@/components/viewer/hierarchy/effectiveTreeEntityName';
 import { resolveWorkplane } from './registry.js';
 
@@ -23,7 +23,7 @@ export interface WorkspaceStorey {
   readonly name: string;
   /** `IfcBuildingStorey.Elevation` in metres, as authored this session: the value to show, not to measure with. */
   readonly elevation: number;
-  /** World height of the floor in metres (#15348); null when neither a storey of its building nor anything above it is placed. */
+  /** World height of the floor in metres (#15348); null for a relative Elevation without a datum. */
   readonly placedHeight: number | null;
 }
 
@@ -45,12 +45,12 @@ export const storeyAbove = (storeys: readonly WorkspaceStorey[], from: Workspace
 
 /** A model's storeys, lowest first. */
 export function modelStoreys(s: Pick<ViewerState, 'models' | 'mutationViews'>, modelId: string): WorkspaceStorey[] {
-  const store = s.models.get(modelId)?.ifcDataStore;
+  const model = s.models.get(modelId), store = model?.ifcDataStore;
   if (!store) return [];
-  const view = s.mutationViews.get(modelId);
+  const view = s.mutationViews.get(modelId), rtcZ = storeyRtcZ(model);
   const derive = (view: MutablePropertyView | undefined) => {
     const elevations = new Map(effectiveStoreyIds(store, view).map((id) => [id, effectiveStoreyElevation(store, view, id)]));
-    const heights = placedStoreyHeights(store, view, elevations);
+    const heights = placedStoreyHeights(store, view, elevations, rtcZ);
     return [...elevations]
       .map(([expressId, elevation]): WorkspaceStorey => ({
         modelId,
@@ -62,7 +62,7 @@ export function modelStoreys(s: Pick<ViewerState, 'models' | 'mutationViews'>, m
       }))
       .sort((a, b) => heightKey(a) - heightKey(b) || a.elevation - b.elevation || a.expressId - b.expressId);
   };
-  return view ? derivedState(store, view, `storeys:${modelId}`, derive) : derive(view);
+  return view ? derivedState(store, view, `storeys:${modelId}:${rtcZ}`, derive) : derive(view);
 }
 
 /** Models the workspace can open on: the ones carrying parsed IFC data. */

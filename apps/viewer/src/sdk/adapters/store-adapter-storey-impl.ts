@@ -14,7 +14,7 @@
 import { planStoreyAdd, planStoreyDelete, planStoreyLevelEdit, readStoreyInventory, suggestStorey, summarizeStoreys } from '@ifc-lite/create';
 import type { createModellingStoreBackend, EntityRef } from '@ifc-lite/sdk';
 import { modelEditTarget } from '@/store/slices/mutation-modelling-records';
-import { commitStoreyOp, type StoreyOp } from '@/store/slices/mutation-storey';
+import { commitStoreyOp, storeyAddOptions, type StoreyOp } from '@/store/slices/mutation-storey';
 import { deleteStorey } from '@/lib/storeys/storey-actions';
 import { attachWallTop } from '@/components/viewer/model-inspector/wall-constraint-edits';
 import type { StoreApi } from './types.js';
@@ -50,7 +50,11 @@ export function storeyMethods(store: StoreApi): StoreyMethods {
       if (outcome.storeyId === null) throw new Error('bim.store.addStorey: the storey was not written');
       return { modelId: normalized, expressId: outcome.storeyId };
     },
-    planAddStorey: (modelId, params) => planStoreyAdd(inventory(modelId), params),
+    planAddStorey(modelId, params) {
+      const state = store.getState();
+      const model = state.models.get(normalizeMutationModelId(state, modelId));
+      return planStoreyAdd(inventory(modelId), params, storeyAddOptions(model));
+    },
     setTopConstraint(ref, constraint) {
       // The Model inspector's own write: one undo step, mirrored attachment properties, re-meshed (#10793).
       const normalized = normalizeMutationModelId(store.getState(), ref.modelId);

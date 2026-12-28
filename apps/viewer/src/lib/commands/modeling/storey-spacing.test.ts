@@ -12,7 +12,14 @@ import '@/test/setup-dom.js';
 import '@/lib/placement-edit.boot';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { addStoreyInStore } from '@ifc-lite/create';
+import { StepExporter } from '@ifc-lite/export';
 import type { MeshData } from '@ifc-lite/geometry';
+import { StoreEditor } from '@ifc-lite/mutations';
+import type { ModelAuthoringBatch } from '@/lib/actions/model-authoring';
+import { draftAuthoringOperation } from '@/lib/actions/model-authoring-native';
+import { commitStoreyOp } from '@/store/slices/mutation-storey';
+import { resolveProductOriginMeters } from '@/lib/geo/product-origin';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { pickTopStorey } from '@/store/levelDisplay';
 import { MODEL_ID, seedModelingSession } from '@/test/modeling-session-fixture';
@@ -173,6 +180,129 @@ describe('a storey without a placement is measured in the frame of the placed on
     s().setAuthoringDefaults({ wallTop: 'storeyAbove' });
     return view;
   };
+
+  const floorY = (id: number) => {
+    const plane = buildStoreyWorkplane(s(), MODEL_ID, id, 0);
+    assert.ok(isWorkplane(plane));
+    return plane.localToRender([0, 0, 0])[1];
+  };
+
+  async function reopen() {
+    const state = s(), source = state.models.get(MODEL_ID)!.ifcDataStore!;
+    const { content } = new StepExporter(source, state.mutationViews.get(MODEL_ID)!).export({ schema: 'IFC4', applyMutations: true });
+    await seedModelingSession({ step: new TextDecoder().decode(content) });
+    return s().models.get(MODEL_ID)!.ifcDataStore!;
+  }
+
+  for (const unit of ['metre', 'millimetre'] as const) {
+    it(`keeps the first wall on the inferred floor through STEP export in a ${unit} file`, async () => {
+      await open([{ z: 0, elevation: 0 }, { z: null, elevation: 3 }], { buildingZ: 400, unit });
+      useViewerStore.setState({ models: new Map([[MODEL_ID, drawnAt(400)]]) });
+      near(floorY(storeyId(1)), 3, 'preview');
+      const wall = addWall(1, 2);
+      near(floorY(storeyId(1)), 3, 'after the first wall');
+      const parsed = await reopen();
+      near(resolveProductOriginMeters(parsed, wall)?.z, 403, 'reopened wall in world metres');
+      near(floorY(storeyId(1)), 403, 'reopened workplane before RTC');
+    });
+  }
+
+  const secondBuilding = () => placedStoreysStep([{ z: 0, elevation: 0 }, { z: null, elevation: 3, building: 1 }], { buildingZ: 400 })
+    .replace("'B1',$,$,#511,", () => "'B1',$,$,$,");
+
+  it('uses the file RTC for a second building without any placement, even after the list was cached', async () => {
+    const view = await seedModelingSession({ step: secondBuilding() });
+    assert.deepEqual(order(), [storeyId(1), storeyId(0)], 'without RTC the relative floor remains at 3');
+    useViewerStore.setState({ models: new Map([[MODEL_ID, drawnAt(400)]]) });
+    assert.deepEqual(order(), [storeyId(0), storeyId(1)]);
+    near(floorY(storeyId(1)) - floorY(storeyId(0)), 3, 'drawn rise');
+    near(stairRise({ get: s, modelId: MODEL_ID, storeyId: storeyId(0), workplane: null }).rise, 3, 'stair rise');
+    const target = levelTargetOf(MODEL_ID, s().models, 5, view, undefined);
+    assert.equal(target?.storeys.get(storeyId(0)), undefined);
+    near(target?.storeys.get(storeyId(1)), 2, 'lift to a 5 m gap');
+    // The displayed federation frame belongs to another model. Measurements
+    // within this file still use its own source RTC, without the origin shift.
+    const coordinateInfo = { ...drawnAt(400).geometryResult!.coordinateInfo, originShift: { x: 0, y: 17, z: 0 } };
+    const aligned: FederatedModel = {
+      ...drawnAt(900), id: 'aligned',
+      preAlignment: { coordinateInfo, positions: [], normals: [], origins: [], geometryAabbs: [], instancedGeometryAabbs: undefined },
+    };
+    const models = new Map([[MODEL_ID, drawnAt(0)], ['aligned', aligned]]);
+    near(levelTargetOf('aligned', models, 5, undefined, undefined)?.storeys.get(storeyId(1)), 2, 'original model frame');
+    const wall = addWall(1, 2);
+    near(floorY(storeyId(1)), 3, 'materialized fallback floor');
+    near(resolveProductOriginMeters(await reopen(), wall)?.z, 403, 'wall in the second building');
+  });
+
+  it('places a native wall on the drawn floor of an unanchored second building', async () => {
+    const view = await seedModelingSession({ step: secondBuilding() });
+    useViewerStore.setState({ models: new Map([[MODEL_ID, drawnAt(400)]]) });
+    const source = s().models.get(MODEL_ID)!.ifcDataStore!;
+    const batch: ModelAuthoringBatch = {
+      version: 1, kind: 'model.authoring', units: 'm', frame: 'storey-local', title: 'First wall',
+      operations: [{
+        op: 'element.create', ref: 'wall', ifcClass: 'IfcWall', name: 'B1 wall',
+        storey: { globalId: String(storeyId(1)).padStart(22, '0') },
+        params: { start: [0, 0, 0], end: [4, 0, 0], thickness: 0.2, height: 2 },
+      }],
+    };
+    const refs = new Map<string, number>();
+    const row = { index: 0, op: batch.operations[0], resolved: { storey: storeyId(1) } };
+    new StoreEditor(source, view).runAtomic(draft => draftAuthoringOperation(batch, source, MODEL_ID, draft, row, refs, undefined, s()));
+    near(floorY(storeyId(1)), 3, 'native draft floor');
+    const wall = refs.get('wall');
+    assert.ok(wall !== undefined);
+    near(resolveProductOriginMeters(await reopen(), wall)?.z, 403, 'native wall after STEP reopen');
+  });
+
+  it('adds a floor in the unplaced building before the first wall, preserving order through STEP', async () => {
+    await seedModelingSession({ step: secondBuilding() });
+    useViewerStore.setState({ models: new Map([[MODEL_ID, drawnAt(400)]]) });
+    near(floorY(storeyId(1)), 3, 'unplaced reference');
+    const result = commitStoreyOp(useViewerStore, MODEL_ID, {
+      kind: 'add', params: { Name: 'S2', Elevation: 6, referenceStoreyId: storeyId(1) },
+    });
+    if (!result.ok) assert.fail(result.reason);
+    const id = result.storeyId;
+    assert.ok(id !== null);
+    const expected = [storeyId(0), storeyId(1), id];
+    assert.deepEqual(order(), expected);
+    near(modelStoreys(s(), MODEL_ID).find(row => row.expressId === id)?.placedHeight, 406, 'live world Z');
+    near(floorY(id), 6, 'live workplane');
+    const parsed = await reopen();
+    assert.deepEqual(order(), expected);
+    near(floorY(storeyId(1)), 403, 'reopened reference before RTC');
+    near(resolveProductOriginMeters(parsed, id)?.z, 406, 'saved world Z');
+  });
+
+  it('adds above a re-levelled placeholder using the original datum exactly once', async () => {
+    const view = await openMixed([{ z: 0, elevation: 0 }, { z: 0, elevation: 3 }]);
+    view.setPositionalAttribute(storeyId(1) + 3, 0, [0, 0, 0.5]);
+    view.setPositionalAttribute(storeyId(1), 9, 3.5);
+    near(floorY(storeyId(1)), 3.5, 'edited reference');
+    const source = s().models.get(MODEL_ID)!.ifcDataStore!;
+    const { storeyId: id } = addStoreyInStore(source, new StoreEditor(source, view), {
+      Name: 'S2', Elevation: 6, referenceStoreyId: storeyId(1),
+    });
+    assert.deepEqual(order(), [storeyId(0), storeyId(1), id]);
+    near(modelStoreys(s(), MODEL_ID).find(row => row.expressId === id)?.placedHeight, 406, 'live world Z');
+    near(floorY(id), 6, 'live workplane');
+    const parsed = await reopen();
+    near(resolveProductOriginMeters(parsed, id)?.z, 406, 'saved world Z');
+    near(floorY(id), 406, 'reopened workplane before RTC');
+  });
+
+  it('writes the actual floor when adding above a shared placeholder origin', async () => {
+    const view = await openMixed([{ z: 0, elevation: 0 }, { z: 0, elevation: 3 }]);
+    const source = s().models.get(MODEL_ID)!.ifcDataStore!;
+    const added = addStoreyInStore(source, new StoreEditor(source, view), {
+      Name: 'S2', Elevation: 6, referenceStoreyId: storeyId(1),
+    });
+    near(floorY(added.storeyId), 6, 'live workplane');
+    const parsed = await reopen();
+    near(resolveProductOriginMeters(parsed, added.storeyId)?.z, 406, 'saved placement');
+    near(floorY(added.storeyId), 406, 'reopened workplane before RTC');
+  });
 
   it('keeps the order and the 3 m between the two', async () => {
     await openMixed();

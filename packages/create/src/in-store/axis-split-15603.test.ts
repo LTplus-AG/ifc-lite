@@ -117,6 +117,7 @@ function makeTaperedBeam(s: Session, startW: number, startH: number, endW: numbe
     length,
     `#${endProfileId}`,
   ]).expressId;
+  s.editor.setPositionalAttribute(beam.shapeRepId, 2, 'AdvancedSweptSolid');
   s.editor.setPositionalAttribute(beam.shapeRepId, 3, [`#${taperedSolidId}`]);
   s.editor.removeEntity(beam.solidId);
   return { beamId: beam.beamId, solidId: taperedSolidId, shapeRepId: beam.shapeRepId };
@@ -126,14 +127,15 @@ function readTaperedRectSolid(store: IfcDataStore, view: MutablePropertyView, ed
   const attrs = readAttributes(store, view, editor, elementId)!;
   const shapeId = asExpressIdRef(attrs[6])!;
   const reps = readAttributes(store, view, editor, shapeId)![2] as unknown[];
-  const items = readAttributes(store, view, editor, asExpressIdRef(reps[0])!)![3] as unknown[];
-  const solidId = asExpressIdRef(items[0])!;
+  const rep = readAttributes(store, view, editor, asExpressIdRef(reps[0])!)!;
+  const solidId = asExpressIdRef((rep[3] as unknown[])[0])!;
   const solidType = editor.getEntityType(solidId)?.toUpperCase();
   const solid = readAttributes(store, view, editor, solidId)!;
   const startProf = readAttributes(store, view, editor, asExpressIdRef(solid[0])!)!;
   const endProfId = asExpressIdRef(solid[4]);
   const endProf = endProfId === null ? null : readAttributes(store, view, editor, endProfId);
   return {
+    representationType: rep[2],
     solidType,
     depth: solid[3] as number,
     startX: startProf[3] as number,
@@ -415,6 +417,10 @@ describe('#15604 tapered linear element quantities and split interpolation', () 
     const rightSolid = readTaperedRectSolid(s.store, s.view, s.editor, split.rightId);
     expect(leftSolid.solidType).toBe('IFCEXTRUDEDAREASOLIDTAPERED');
     expect(rightSolid.solidType).toBe('IFCEXTRUDEDAREASOLIDTAPERED');
+    // The kept piece keeps its type; the added one must not stay a `SweptSolid`.
+    expect(split.leftId).toBe(beamId);
+    expect(leftSolid.representationType).toBe('AdvancedSweptSolid');
+    expect(rightSolid.representationType).toBe('AdvancedSweptSolid');
     expect(leftSolid.depth).toBeCloseTo(4, 9);
     expect(leftSolid.startX).toBeCloseTo(0.2, 9);
     expect(leftSolid.startY).toBeCloseTo(0.2, 9);
@@ -445,6 +451,8 @@ describe('#15604 tapered linear element quantities and split interpolation', () 
     const reRight = readTaperedRectSolid(reopened, reopenedView, reopenedEditor, split.rightId);
     expect(reLeft.solidType).toBe('IFCEXTRUDEDAREASOLIDTAPERED');
     expect(reRight.solidType).toBe('IFCEXTRUDEDAREASOLIDTAPERED');
+    expect(reLeft.representationType).toBe('AdvancedSweptSolid');
+    expect(reRight.representationType).toBe('AdvancedSweptSolid');
     expect(reLeft.endX!).toBeCloseTo(1 / 3, 6);
     expect(reRight.startX).toBeCloseTo(1 / 3, 6);
   });
@@ -460,6 +468,9 @@ describe('#15604 tapered linear element quantities and split interpolation', () 
       distance: 2,
     });
     expect(split.rightId).toBe(beamId);
+    for (const id of [split.leftId, split.rightId]) {
+      expect(readTaperedRectSolid(s.store, s.view, s.editor, id).representationType).toBe('AdvancedSweptSolid');
+    }
     const leftVol = quantityMap(deriveBaseQuantitySet(s.store, s.view, split.leftId)).GrossVolume;
     const rightVol = quantityMap(deriveBaseQuantitySet(s.store, s.view, split.rightId)).GrossVolume;
     expect(leftVol + rightVol).toBeCloseTo(0.68, 9);

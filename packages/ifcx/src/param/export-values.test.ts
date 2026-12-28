@@ -88,6 +88,19 @@ it('reports an input whose value is not of its type, and a stored one that the d
   assert.deepEqual(issues('t').map(message => /count|odd|gone/.exec(message)?.[0]).sort(), ['count', 'gone', 'odd']);
 });
 
+it('rejects a quantity default whose unit dimension disagrees with the declared input type', () => {
+  const { type, issues } = read({
+    inputs: {
+      ImpellerDiameter: { type: 'length', default: { q: '2', u: 'kg' } },
+      count: { type: 'integer', default: { q: '2', u: 'm' } },
+      ratio: { type: 'dimensionless', default: { q: '2', u: '1' } },
+      flow: { type: 'volumetricFlow', default: { q: '3600', u: 'l/h' } },
+    },
+  });
+  assert.deepEqual(brief(type.values), [['flow', 'volumetricFlow', 0.001], ['ratio', 'dimensionless', 2]]);
+  assert.deepEqual(issues('t'), ['The default of ImpellerDiameter cannot be read', 'The default of count cannot be read']);
+});
+
 it('reads a material as its code and a slot as the definition in it', () => {
   const material = (path: string, code: string, uri: string): IfcxNode => ({ path, attributes: { 'bsi::ifc::material': { code, uri } } });
   const { type, issues } = read({
@@ -206,8 +219,10 @@ it('tells the kind of an expression', () => {
 
 it('reads a quantity literal as the nearest double', () => {
   assert.equal(quantityLiteral({ q: '0.3', u: 'm' }), 0.3);
-  assert.equal(quantityLiteral({ q: '32', u: 'mm' }), 0.032);
-  assert.equal(quantityLiteral({ q: '-90', u: 'deg' }), -Math.PI / 2);
+  assert.equal(quantityLiteral({ q: '32', u: 'mm' }, 'length'), 0.032);
+  assert.equal(quantityLiteral({ q: '-90', u: 'deg' }, 'angle'), -Math.PI / 2);
+  assert.equal(quantityLiteral({ q: '2', u: 'kg' }, 'length'), undefined);
+  assert.equal(quantityLiteral({ q: '-90', u: 'deg' }, 'length'), undefined);
   for (const bad of [{ q: '1', u: 'furlong' }, { q: '1e3', u: 'm' }, { q: 1, u: 'm' }, { q: '1' }, 'x', undefined]) assert.equal(quantityLiteral(bad), undefined);
 });
 

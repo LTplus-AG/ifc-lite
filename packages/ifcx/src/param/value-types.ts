@@ -82,18 +82,23 @@ function toDouble(numerator: bigint, denominator: bigint): number {
   return Number(`${scaled / denominator}${more ? '1' : ''}e${-zeros - (more ? 1 : 0)}`);
 }
 
-/** The SI number of a literal such as `{ q: '600', u: 'mm' }`, rounded once, or `undefined` when it is none. */
-export function quantityLiteral(literal: unknown): number | undefined {
+/** The SI number of a literal such as `{ q: '600', u: 'mm' }`, rounded once, or `undefined` when it is none or has another dimension. */
+export function quantityLiteral(literal: unknown, expected?: QuantityKind): number | undefined {
   const { q, u } = paramRecord(literal) ?? {};
   const [, minus, whole, fraction = ''] = (typeof q === 'string' && DECIMAL.exec(q)) || [];
   if (whole === undefined || whole.length + fraction.length > MAX_DIGITS || typeof u !== 'string') return undefined;
   let value: number;
-  if (u === 'deg') value = Number(`${whole}.${fraction}`) * DEGREE;
-  else {
+  let dimension: Dimension;
+  if (u === 'deg') {
+    value = Number(`${whole}.${fraction}`) * DEGREE;
+    dimension = QUANTITIES.angle;
+  } else {
     const unit = unitOf(u);
     if (!unit) return undefined;
+    dimension = unit[2];
     value = toDouble(BigInt(whole + fraction) * unit[0], 10n ** BigInt(fraction.length) * unit[1]);
   }
   if (!Number.isFinite(value)) return undefined;
+  if (expected !== undefined && !sameDimension(dimension, QUANTITIES[expected])) return undefined;
   return value === 0 || !minus ? value : -value;
 }

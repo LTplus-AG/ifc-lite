@@ -93,11 +93,12 @@ function kindOfJson(value: unknown): ValueKind | undefined {
   return typeof value === 'boolean' || typeof value === 'string' ? typeof value as 'boolean' | 'string' : undefined;
 }
 
-function defaultOf(value: unknown): unknown {
+function defaultOf(value: unknown, type: unknown): unknown {
   const record = paramRecord(value);
   if (!record) return value;
-  if (Object.hasOwn(record, 'q')) return quantityLiteral(record);
-  return Object.hasOwn(record, 'enum') ? record.member : value;
+  if (Object.hasOwn(record, 'q')) return isQuantity(type) ? quantityLiteral(record, type) : undefined;
+  if (Object.hasOwn(record, 'enum')) return Object.hasOwn(paramRecord(type) ?? {}, 'enum') ? record.member : undefined;
+  return value;
 }
 
 class ValueReader {
@@ -172,7 +173,7 @@ class ValueReader {
     const { type, part } = declaration;
     const slot = Object.hasOwn(paramRecord(type) ?? {}, 'slot');
     const stored = inputs.get(`ifcxparam::${slot ? 'slot' : 'value'}::${definitionKeyOf(definition.id)}::${id}`);
-    const value = stored ?? defaultOf(declaration.default);
+    const value = stored ?? defaultOf(declaration.default, type);
     if (value === undefined || value === null) {
       if (declaration.default !== undefined && declaration.default !== null) this.report('value', `The default of ${id} cannot be read`);
       return [];

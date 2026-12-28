@@ -29,7 +29,7 @@ import { assertNoCaseOnlyGuidClashes, bcfGuid } from './xsd-guid.js';
 import { viewpointFileName, type ViewpointFileName } from './writer-viewpoint-filename.js';
 import { BcfArchive, sanitizeZipComponent } from './writer-archive.js';
 import { writeComponents } from './writer-components.js';
-import { resolveSnapshotBytes, snapshotExt, writeMarkupFile } from './writer-markup.js';
+import { isSnapshotOnlyViewpoint, resolveSnapshotBytes, snapshotExt, writeMarkupFile } from './writer-markup.js';
 
 /**
  * Write a BCFProject to a .bcfzip file
@@ -178,6 +178,15 @@ async function writeViewpointFiles(
   // wrote into the markup reference, so the two can never disagree.
   const filename = fileNames.viewpointFile;
   const snapshotName = `${fileNames.snapshotBase}.${snapshotExt(viewpoint)}`;
+
+  // BCF 3.0 snapshot-only viewpoint (no visualization-info content): markup
+  // omitted `<Viewpoint>`, so write only the snapshot file and skip `.bcfv` (#15599).
+  if (isSnapshotOnlyViewpoint(viewpoint, snapshot, version)) {
+    if (snapshot !== undefined) {
+      zip.file(`${folderName}/${snapshotName}`, snapshot);
+    }
+    return;
+  }
 
   // Write viewpoint XML - use buildingSMART standard format
   let content = `<?xml version="1.0" encoding="UTF-8"?>

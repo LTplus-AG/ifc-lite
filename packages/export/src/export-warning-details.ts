@@ -9,6 +9,8 @@
  * the text: a unit or model name from the user can hold anything.
  */
 
+import { LOSS_TEXT } from './export-loss-texts.js';
+
 const FACTORS_NOT_WRITTEN = 'The factors were not written.';
 const WITHHELD = 'was withheld from the export: it names at least one entity that has no line in this export, in a slot with no spelling for an omitted reference (a single-valued attribute, or a set whose every member is omitted).';
 
@@ -89,6 +91,7 @@ const TEXT = {
   georefFactorsOnUnscaled: () => `Cannot write FactorX/FactorY/FactorZ onto an existing IfcMapConversion: they exist only on IfcMapConversionScaled, and this edit does not change the class. ${FACTORS_NOT_WRITTEN}`,
   georefScaledUndeclared: ({ schema }: { schema: string }) => `Cannot write IfcMapConversionScaled into a file declaring FILE_SCHEMA ${schema}: that schema does not declare it (only IFC4X3 / IFC4X3_ADD2 do). FactorX/FactorY/FactorZ were not written, and the IfcMapConversion was written without them.`,
   georefMapUnit: ({ unit }: { unit: string }) => `Cannot express map unit ${JSON.stringify(unit)} as an IfcNamedUnit: only metres (with any SI prefix), FOOT and US SURVEY FOOT are supported. IfcProjectedCRS.MapUnit was left unset rather than declared as metres.`,
+  ...LOSS_TEXT,
   // Map units that `normalizeMapUnitsToMetres` left as they are
   mapUnitsTargetNotCrs: ({ id }: { id: number }) => mapUnitsKept(id, 'the target is not a retained IfcProjectedCRS'),
   mapUnitsUnreadableOperation: ({ id }: { id: number }) => mapUnitsKept(id, 'a retained coordinate operation cannot be parsed safely'),
@@ -239,6 +242,13 @@ export function codedLine<C extends ExportWarningCode>(details: ExportWarningDet
 /** One line of several sentences: `first`, then `also`. */
 export function withMoreSentences(first: ExportWarningDetail, also: readonly ExportWarningDetail[]): ExportWarningDetail {
   return also.length === 0 ? first : { ...first, message: [first, ...also].map(({ message }) => message).join(' '), also };
+}
+
+/** Adds the warning to both lists. */
+export function addWarning<C extends ExportWarningCode>(sink: WarningDetailSink, code: C, ...args: ParamsOf<C>): void {
+  const detail = warningDetail(code, ...args);
+  sink.warnings.push(detail.message);
+  sink.warningDetails.push(detail);
 }
 
 /** Adds the warning to the pass and to the console. */

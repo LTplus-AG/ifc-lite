@@ -873,6 +873,20 @@ number, and `units` lists `length`, `plane angle`, `area` or `volume`, separated
 differ; its `units` lists those IFC unit types. All other lines have no entry, such as the
 reasons why `normalizeMapGeometry` left a model as it is. Show the English line for them.
 
+Besides these, lines about single edits and records have an entry: values written rounded
+or left out (`propertyRounded`, `attributeNotWhole`), schedule records IFC4 has no place
+for (`scheduleNotConverted`, `scheduleAsTask`), edits a delta cannot carry
+(`deltaAttributes`), and relationships that lost an element or a name (`typeAssignmentLost`,
+`relationEditDropped`).
+
+In `exportAnonymizedSubset`, codes for warnings specific to anonymization start with
+`anonymize`. The function also appends any entries from `exportResult.stats.warningDetails`
+to `stats.warningDetails`. Those entries keep their regular export warning codes.
+
+A value whose name ends in `En` holds English words for the English line,
+and another value gives the same without words. The lines about quantities left out have no
+entry, nor have the lines about schedule records in a merged export.
+
 #### Editing the coordinate reference system in STEP
 
 For a model with an `IfcMapConversion`, a projected CRS edit in

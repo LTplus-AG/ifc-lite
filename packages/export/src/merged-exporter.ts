@@ -331,14 +331,17 @@ export class MergedExporter {
     onProgress?.({ phase: 'assembling', percent: 0.9, entitiesProcessed: totalEntities, entitiesTotal: totalEntities });
     await yieldForPaint();
 
+    const placed = placeObjectsForSchema(schema, allEntityLines);
+    const changes = changesInFile(changedValues, allEntityLines, schema, ({ finalId }) => finalId);
+    for (const { detail } of changes) if (detail) baked.warningDetails.push(detail);
     return {
       header,
-      allEntityLines: placeObjectsForSchema(schema, allEntityLines),
+      allEntityLines: placed,
       unitWarnings,
       normalizedModelCount,
       normalizeWarnings,
       warningDetails: baked.warningDetails,
-      changedValueWarnings: [...quantityWarnings, ...changesInFile(changedValues, allEntityLines, schema, ({ finalId }) => finalId).map(({ message }) => message)],
+      changedValueWarnings: [...quantityWarnings, ...changes.map(({ message }) => message)],
       droppedContainerCount: containerDrops?.count ?? 0,
       totalEntities,
     };

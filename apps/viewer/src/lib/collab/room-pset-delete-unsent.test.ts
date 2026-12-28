@@ -144,10 +144,14 @@ async function joinTwoPeers(t: TestContext) {
     .find(({ name }) => name === set)?.quantities.find(({ name }) => name === qty)?.value ?? null;
   const activeUnsent = () => unsentEdits(view(), revertedMutationIds(useViewerStore, modelId));
 
+  const localTransact = (edit: (doc: RoomDoc) => void) => {
+    sessionA.transact(() => edit(sessionA.doc as RoomDoc));
+  };
+
   return {
     modelId, id, path, toasts, docA: sessionA.doc as RoomDoc, view, dataStore,
     psetNames, qsetNames, propValue, qtyValue, activeUnsent,
-    peerBTransact, peerBDeletesPset, peerBDeletesQset, rebuildFromRoom,
+    localTransact, peerBTransact, peerBDeletesPset, peerBDeletesQset, rebuildFromRoom,
   };
 }
 
@@ -1170,6 +1174,249 @@ describe('#15110 Pop A9 pre-MQ audit regressions', () => {
     assert.equal(room.propValue('Pset_Own', 'Extra'), 'KeepExtra', 'rebuild keeps Extra');
     assert.equal(room.propValue('Pset_Second', 'Status'), null);
     assert.equal(room.propValue('Pset_Second', 'Note'), null);
+  });
+
+  it('keeps a later unsent rename hop when hop 1 destination was already sent (both halves sent or dest-only sent), while still dropping when only source was sent', async (t) => {
+    for (const mode of ['both-sent', 'dest-only-sent', 'source-only-sent'] as const) {
+      const room = await joinTwoPeers(t);
+      const wall1 = room.id(WALL);
+      const view = room.view();
+      view.renameProperty(
+        [wall1],
+        { psetName: 'Pset_Own', propName: 'Note' },
+        { psetName: 'Pset_Second', propName: 'MovedNote' },
+      );
+      if (mode === 'both-sent' || mode === 'dest-only-sent') {
+        room.localTransact((doc) => {
+          collab.setPropertyValue(doc, room.path(WALL), 'Pset_Second', 'MovedNote', { type: 'IfcLabel', value: 'Initial' });
+          if (mode === 'both-sent') collab.deletePropertyValue(doc, room.path(WALL), 'Pset_Own', 'Note');
+        });
+        noteSent(room.view, room.dataStore(), wall1, { kind: 'property', set: 'Pset_Second', name: 'MovedNote' });
+        if (mode === 'both-sent') noteSent(room.view, room.dataStore(), wall1, { kind: 'property', set: 'Pset_Own', name: 'Note' });
+      } else {
+        room.localTransact((doc) => {
+          collab.deletePropertyValue(doc, room.path(WALL), 'Pset_Own', 'Note');
+        });
+        noteSent(room.view, room.dataStore(), wall1, { kind: 'property', set: 'Pset_Own', name: 'Note' });
+      }
+      // Hop 2 is unsent in all modes.
+      view.renameProperty(
+        [wall1],
+        { psetName: 'Pset_Second', propName: 'MovedNote' },
+        { psetName: 'Pset_Third', propName: 'Final' },
+      );
+
+      const warnings: unknown[][] = [];
+      t.mock.method(console, 'warn', (...args: unknown[]) => { warnings.push(args); });
+
+      room.peerBDeletesPset('Pset_Own', mode === 'dest-only-sent' ? ['Status', 'Note'] : ['Status']);
+
+      const expectedSurvives = mode !== 'source-only-sent';
+      assert.equal(
+        state().collabGeometryNotice,
+        expectedSurvives ? null : droppedEditsNotice(['Wall (Pset_Third.Final)']),
+        `${mode}: live notice`,
+      );
+      assert.equal(room.propValue('Pset_Third', 'Final'), expectedSurvives ? 'Initial' : null, `${mode}: live Final`);
+      assert.equal(room.propValue('Pset_Second', 'MovedNote'), null, `${mode}: live MovedNote`);
+      assert.equal(room.activeUnsent().length, expectedSurvives ? 2 : 0, `${mode}: active unsent count`);
+
+      useViewerStore.setState({ collabGeometryNotice: null });
+      await room.rebuildFromRoom();
+
+      assert.equal(
+        warnings.some((args) => args.some((a) => String(a).includes('could not be kept over a rebuild'))),
+        false,
+        `${mode}: rebuild must not warn: ${JSON.stringify(warnings)}`,
+      );
+      assert.equal(room.propValue('Pset_Third', 'Final'), expectedSurvives ? 'Initial' : null, `${mode}: rebuilt Final`);
+      assert.equal(room.propValue('Pset_Second', 'MovedNote'), null, `${mode}: rebuilt MovedNote`);
+      assert.equal(state().collabGeometryNotice, null, `${mode}: rebuild notice`);
+
+      // Also check the direct-view rebuild path (bypassing live dropSetEdits).
+      const direct = await joinTwoPeers(t);
+      const dw1 = direct.id(WALL);
+      direct.view().renameProperty([dw1], { psetName: 'Pset_Own', propName: 'Note' }, { psetName: 'Pset_Second', propName: 'MovedNote' });
+      if (mode === 'both-sent' || mode === 'dest-only-sent') {
+        direct.localTransact((doc) => {
+          collab.setPropertyValue(doc, direct.path(WALL), 'Pset_Second', 'MovedNote', { type: 'IfcLabel', value: 'Initial' });
+          if (mode === 'both-sent') collab.deletePropertyValue(doc, direct.path(WALL), 'Pset_Own', 'Note');
+        });
+        noteSent(direct.view, direct.dataStore(), dw1, { kind: 'property', set: 'Pset_Second', name: 'MovedNote' });
+        if (mode === 'both-sent') noteSent(direct.view, direct.dataStore(), dw1, { kind: 'property', set: 'Pset_Own', name: 'Note' });
+      } else {
+        direct.localTransact((doc) => {
+          collab.deletePropertyValue(doc, direct.path(WALL), 'Pset_Own', 'Note');
+        });
+        noteSent(direct.view, direct.dataStore(), dw1, { kind: 'property', set: 'Pset_Own', name: 'Note' });
+      }
+      direct.view().renameProperty([dw1], { psetName: 'Pset_Second', propName: 'MovedNote' }, { psetName: 'Pset_Third', propName: 'Final' });
+      const from = direct.view().getMutationCount();
+      direct.view().deletePropertySet(dw1, 'Pset_Own');
+      noteOrigin(direct.view(), direct.view().getMutations(from).map(({ id }) => id), 'theirs');
+      useViewerStore.setState({ collabGeometryNotice: null });
+      await direct.rebuildFromRoom();
+      assert.equal(
+        state().collabGeometryNotice,
+        expectedSurvives ? null : droppedEditsNotice(['Wall (Pset_Third.Final)']),
+        `${mode}: direct rebuild notice`,
+      );
+      assert.equal(direct.propValue('Pset_Third', 'Final'), expectedSurvives ? 'Initial' : null, `${mode}: direct rebuilt Final`);
+    }
+  });
+
+  it('drops a dependent whole-set rename after a member rename to a new set on the deleted owner while keeping wall2 Final intact', async (t) => {
+    const room = await joinTwoPeers(t);
+    const wall1 = room.id(WALL);
+    const wall2 = room.id(WALL2);
+    const view = room.view();
+    // Member rename into a brand-new set (recorded as CREATE_PROPERTY), then whole-set rename to Pset_Final.
+    view.renameProperty([wall1, wall2], { psetName: 'Pset_Own', propName: 'Note' }, { psetName: 'Pset_New', propName: 'X' });
+    view.renameProperty([wall1, wall2], { psetName: 'Pset_New' }, { psetName: 'Pset_Final' });
+
+    const warnings: unknown[][] = [];
+    t.mock.method(console, 'warn', (...args: unknown[]) => { warnings.push(args); });
+
+    room.peerBDeletesPset('Pset_Own', ['Status', 'Note']);
+
+    assert.equal(state().collabGeometryNotice, droppedEditsNotice(['Wall (Pset_Final.X)']));
+    assert.deepEqual(room.activeUnsent().map((m) => m.entityId), [wall2, wall2, wall2, wall2]);
+    // Live state on wall1 and wall2 BEFORE rebuild.
+    assert.equal(room.propValue('Pset_Own', 'Note'), null);
+    assert.equal(room.propValue('Pset_New', 'X'), null);
+    assert.equal(room.psetNames().includes('Pset_New'), false, 'live wall1 does not leave empty Pset_New behind');
+    assert.equal(room.propValue('Pset_Final', 'X'), null, 'live wall1 drops Pset_Final.X before rebuild');
+    assert.equal(room.psetNames().includes('Pset_Final'), false, 'live wall1 drops Pset_Final before rebuild');
+    assert.equal(room.view().getPropertyValue(wall2, 'Pset_Final', 'X'), 'OtherInitial', 'live wall2 keeps Pset_Final.X');
+
+    useViewerStore.setState({ collabGeometryNotice: null });
+    await room.rebuildFromRoom();
+
+    assert.equal(
+      warnings.some((args) => args.some((a) => String(a).includes('could not be kept over a rebuild'))),
+      false,
+      `rebuild must not warn or poison wall2: ${JSON.stringify(warnings)}`,
+    );
+    assert.equal(room.propValue('Pset_New', 'X'), null);
+    assert.equal(room.propValue('Pset_Final', 'X'), null);
+    assert.equal(room.view().getPropertyValue(room.id(WALL2), 'Pset_New', 'X'), null);
+    assert.equal(room.view().getPropertyValue(room.id(WALL2), 'Pset_Final', 'X'), 'OtherInitial', 'wall2 Final.X survives rebuild');
+    assert.equal(state().collabGeometryNotice, null);
+
+    // Direct-view rebuild path.
+    const direct = await joinTwoPeers(t);
+    const dw1 = direct.id(WALL);
+    const dw2 = direct.id(WALL2);
+    direct.view().renameProperty([dw1, dw2], { psetName: 'Pset_Own', propName: 'Note' }, { psetName: 'Pset_New', propName: 'X' });
+    direct.view().renameProperty([dw1, dw2], { psetName: 'Pset_New' }, { psetName: 'Pset_Final' });
+    const from = direct.view().getMutationCount();
+    direct.view().deletePropertySet(dw1, 'Pset_Own');
+    noteOrigin(direct.view(), direct.view().getMutations(from).map(({ id }) => id), 'theirs');
+    useViewerStore.setState({ collabGeometryNotice: null });
+    await direct.rebuildFromRoom();
+    assert.equal(state().collabGeometryNotice, droppedEditsNotice(['Wall (Pset_Final.X)']));
+    assert.equal(direct.propValue('Pset_Final', 'X'), null);
+    assert.equal(direct.view().getPropertyValue(direct.id(WALL2), 'Pset_Final', 'X'), 'OtherInitial');
+  });
+
+  it('drops a dependent whole-set rename of an existing set containing a dropped member rename, preserving surviving Tag live and on rebuild', async (t) => {
+    const room = await joinTwoPeers(t);
+    // Give wall2 its own Pset_Second.Tag in the room so both walls participate in Pset_Second -> Pset_Final.
+    room.peerBTransact((doc) => {
+      collab.setPropertyValue(doc, room.path(WALL2), 'Pset_Second', 'Tag', { type: 'IfcLabel', value: 'T2' });
+    });
+    await room.rebuildFromRoom();
+    useViewerStore.setState({ collabGeometryNotice: null });
+
+    const wall1 = room.id(WALL);
+    const wall2 = room.id(WALL2);
+    const view = room.view();
+    view.renameProperty([wall1, wall2], { psetName: 'Pset_Own', propName: 'Note' }, { psetName: 'Pset_Second', propName: 'MovedNote' });
+    view.renameProperty([wall1, wall2], { psetName: 'Pset_Second' }, { psetName: 'Pset_Final' });
+
+    const warnings: unknown[][] = [];
+    t.mock.method(console, 'warn', (...args: unknown[]) => { warnings.push(args); });
+
+    room.peerBDeletesPset('Pset_Own', ['Status', 'Note']);
+
+    assert.equal(
+      state().collabGeometryNotice,
+      droppedEditsNotice(['Wall (Pset_Final.Tag)', 'Wall (Pset_Final.MovedNote)']),
+      'live notice reports dropped whole-set rename members',
+    );
+    // Live BEFORE rebuild: wall1 restores Pset_Second.Tag only and drops Pset_Final; wall2 keeps Pset_Final.
+    assert.equal(room.propValue('Pset_Second', 'Tag'), 'T1', 'live wall1 restores surviving Tag in Pset_Second');
+    assert.equal(room.propValue('Pset_Second', 'MovedNote'), null, 'live wall1 drops MovedNote');
+    assert.equal(room.propValue('Pset_Final', 'Tag'), null, 'live wall1 drops Pset_Final.Tag');
+    assert.equal(room.propValue('Pset_Final', 'MovedNote'), null, 'live wall1 drops Pset_Final.MovedNote');
+    assert.equal(room.view().getPropertyValue(wall2, 'Pset_Final', 'Tag'), 'T2');
+    assert.equal(room.view().getPropertyValue(wall2, 'Pset_Final', 'MovedNote'), 'OtherInitial');
+
+    useViewerStore.setState({ collabGeometryNotice: null });
+    await room.rebuildFromRoom();
+
+    assert.equal(
+      warnings.some((args) => args.some((a) => String(a).includes('could not be kept over a rebuild'))),
+      false,
+      `rebuild must not warn: ${JSON.stringify(warnings)}`,
+    );
+    // Rebuilt state matches live state exactly on both walls.
+    assert.equal(room.propValue('Pset_Second', 'Tag'), 'T1');
+    assert.equal(room.propValue('Pset_Second', 'MovedNote'), null);
+    assert.equal(room.propValue('Pset_Final', 'Tag'), null);
+    assert.equal(room.propValue('Pset_Final', 'MovedNote'), null);
+    assert.equal(room.view().getPropertyValue(room.id(WALL2), 'Pset_Final', 'Tag'), 'T2');
+    assert.equal(room.view().getPropertyValue(room.id(WALL2), 'Pset_Final', 'MovedNote'), 'OtherInitial');
+    assert.equal(state().collabGeometryNotice, null);
+  });
+
+  it('does not replay an earlier peer-dropped sibling edit back live when a second peer set deletion restores the source set', async (t) => {
+    const room = await joinTwoPeers(t);
+    // Seed Pset_C.x on wall1 in the room so peer B can delete Pset_C, then Pset_Second.
+    room.peerBTransact((doc) => {
+      collab.setPropertyValue(doc, room.path(WALL), 'Pset_C', 'x', { type: 'IfcLabel', value: 'FromC' });
+    });
+    await room.rebuildFromRoom();
+    useViewerStore.setState({ collabGeometryNotice: null });
+
+    const wall1 = room.id(WALL);
+    const view = room.view();
+    // Free Pset_Second, rename whole Pset_Own -> Pset_Second (A -> B), then rename Pset_C.x -> Pset_Own.y (C.x -> A.y).
+    view.deletePropertySet(wall1, 'Pset_Second');
+    view.renameProperty([wall1], { psetName: 'Pset_Own' }, { psetName: 'Pset_Second' });
+    view.renameProperty([wall1], { psetName: 'Pset_C', propName: 'x' }, { psetName: 'Pset_Own', propName: 'y' });
+    // Also add an unrelated surviving property to Pset_Own to exercise the replay-later branch too.
+    view.setProperty(wall1, 'Pset_Own', 'Extra', 'KeepExtra', PropertyValueType.Label);
+
+    // 1st peer delete: Peer B deletes Pset_C -> C.x -> Pset_Own.y is dropped and rolled back live.
+    room.peerBDeletesPset('Pset_C', ['x']);
+    assert.equal(state().collabGeometryNotice, droppedEditsNotice(['Wall (Pset_Own.y)']));
+    assert.equal(room.propValue('Pset_Own', 'y'), null, 'live after 1st delete: Pset_Own.y is rolled back');
+    assert.equal(room.propValue('Pset_Own', 'Extra'), 'KeepExtra');
+
+    // 2nd peer delete: Peer B deletes Pset_Second (B) -> restores Pset_Own (A) + Extra, must NOT resurrect dropped Pset_Own.y!
+    useViewerStore.setState({ collabGeometryNotice: null });
+    room.peerBDeletesPset('Pset_Second', ['Tag']);
+    assert.equal(
+      state().collabGeometryNotice,
+      droppedEditsNotice(['Wall (Pset_Second.Status)', 'Wall (Pset_Second.Note)']),
+      '2nd delete notice reports only Pset_Second rename members, not already-dropped Pset_Own.y',
+    );
+    assert.equal(room.propValue('Pset_Own', 'Status'), 'New', 'live after 2nd delete: Status restored');
+    assert.equal(room.propValue('Pset_Own', 'Note'), 'Initial', 'live after 2nd delete: Note restored');
+    assert.equal(room.propValue('Pset_Own', 'Extra'), 'KeepExtra', 'live after 2nd delete: surviving Extra replayed');
+    assert.equal(room.propValue('Pset_Own', 'y'), null, 'live after 2nd delete: earlier dropped Pset_Own.y must NOT return');
+    assert.equal(room.propValue('Pset_Second', 'Status'), null);
+
+    // Rebuild must match live state identically.
+    useViewerStore.setState({ collabGeometryNotice: null });
+    await room.rebuildFromRoom();
+    assert.equal(room.propValue('Pset_Own', 'Status'), 'New');
+    assert.equal(room.propValue('Pset_Own', 'Note'), 'Initial');
+    assert.equal(room.propValue('Pset_Own', 'Extra'), 'KeepExtra');
+    assert.equal(room.propValue('Pset_Own', 'y'), null, 'rebuilt: earlier dropped Pset_Own.y stays gone');
+    assert.equal(room.propValue('Pset_Second', 'Status'), null);
+    assert.equal(state().collabGeometryNotice, null);
   });
 
   it('counts dropped unsent edits separately for two distinct walls with the same name (live and rebuild)', async (t) => {

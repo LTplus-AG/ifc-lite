@@ -14,7 +14,7 @@ import { describeEdit, droppedEditKey, droppedEditsNotice } from './dropped-edit
 import type { ScalarValue } from './mutation-bridge.js';
 import { roomMutationViewFor, roomStoreFor } from './room-model-target.js';
 import { isWholeSetDelete } from './sent-rename-chains.js';
-import { dropSetEdits, type SetGroup } from './sent-edits.js';
+import { dropSetEdits, wasDropped, type SetGroup } from './sent-edits.js';
 
 interface Replacement { value: unknown; type?: string; quantityType?: QuantityType; unit?: string }
 export type ReplacedSetValues = ReadonlyMap<string, Replacement>;
@@ -38,7 +38,10 @@ export function replacedPsetValues(map: unknown): ReplacedSetValues | undefined 
     const value = pv.value ?? null;
     let dataType: string;
     try { dataType = validatePropertyDataType(value, pv.type ?? 'IfcLabel').dataType; }
-    catch { return; }
+    catch {
+      // swallow-ok: an invalid remote declaration is refused by remote apply and cannot preserve an unsent edit.
+      return;
+    }
     const unit = typeof pv.unit === 'string' && pv.unit.length > 0 ? pv.unit : undefined;
     values.set(k, { value, type: dataType, unit });
   });
@@ -131,7 +134,7 @@ function rollbackDroppedSiblings(
     const m = siblingDrops[i]!;
     if (!m.psetName || !m.type.includes('PROPERTY')) continue;
     const index = history.indexOf(m);
-    const later = history.slice(index + 1).filter((n) => !reverted.has(n.id) && !droppedIds.has(n.id)
+    const later = history.slice(index + 1).filter((n) => !reverted.has(n.id) && !droppedIds.has(n.id) && !wasDropped(view, n.id)
       && n.entityId === m.entityId && n.psetName === m.psetName && n.type.includes('PROPERTY'));
     if (m.propName !== undefined) {
       if (!later.some((n) => n.propName === undefined || n.propName === m.propName)) {

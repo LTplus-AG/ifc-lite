@@ -53,6 +53,7 @@ export function collectDroppedRenameOps(
   group: SetGroup,
   set: string,
   reverted: ReadonlySet<string>,
+  sentNamesOf?: (id: string) => ReadonlySet<string> | undefined,
 ): Set<string> {
   const token = group === 'property' ? 'PROPERTY' : 'QUANTITY';
   const ops = new Set<string>();
@@ -78,18 +79,25 @@ export function collectDroppedRenameOps(
     const to = m.renamedPath?.to;
     if (!to) return;
     if (m.type === 'CREATE_PROPERTY_SET') {
-      const state = ensure(to.psetName);
-      state.whole = true;
-      for (const row of createdMembers(m) ?? []) state.props.add(row.name);
-      if (to.propName !== undefined) state.props.add(to.propName);
-    } else if (m.type === 'CREATE_PROPERTY' && to.propName !== undefined) {
+      const rows = createdMembers(m) ?? [];
+      const sent = sentNamesOf?.(m.id);
+      const unsentRows = sent ? rows.filter((row) => !sent.has(row.name)) : rows;
+      if (unsentRows.length > 0 || (to.propName !== undefined && !sent?.has(to.propName))) {
+        const state = ensure(to.psetName);
+        if (!sent || sent.size === 0) state.whole = true;
+        for (const row of unsentRows) state.props.add(row.name);
+        if (to.propName !== undefined && !sent?.has(to.propName)) state.props.add(to.propName);
+      }
+    } else if ((m.type === 'CREATE_PROPERTY' || m.type === 'UPDATE_PROPERTY') && to.propName !== undefined) {
       ensure(to.psetName).props.add(to.propName);
     }
   };
   const isMissingFrom = (from: { psetName: string; propName?: string }): boolean => {
     const state = missing.get(from.psetName);
     if (!state) return false;
-    return from.propName === undefined ? state.whole : (state.whole || state.props.has(from.propName));
+    return from.propName === undefined
+      ? (state.whole || state.props.size > 0)
+      : (state.whole || state.props.has(from.propName));
   };
 
   for (const m of active) {
@@ -98,8 +106,12 @@ export function collectDroppedRenameOps(
       const { from, operation } = m.renamedPath;
       if (ops.has(operation) || isMissingFrom(from)) {
         ops.add(operation);
-        recordMissingDestination(m);
-        continue;
+        // Only an unsent destination half disappears when this rename drops;
+        // an already-sent destination still exists in the room for later hops.
+        if (origin === undefined) {
+          recordMissingDestination(m);
+          continue;
+        }
       }
     }
     if (!m.psetName) continue;
@@ -109,6 +121,11 @@ export function collectDroppedRenameOps(
     if (rows) {
       state.whole = false;
       for (const row of rows) state.props.delete(row.name);
+    } else if (isWholeSetDelete(m)) {
+      missing.delete(m.psetName);
+      continue;
+    } else if (isMemberDelete(m) && m.propName !== undefined) {
+      state.props.delete(m.propName);
     } else if ((m.type === 'CREATE_PROPERTY' || m.type === 'UPDATE_PROPERTY') && m.propName !== undefined) {
       state.whole = false;
       state.props.delete(m.propName);

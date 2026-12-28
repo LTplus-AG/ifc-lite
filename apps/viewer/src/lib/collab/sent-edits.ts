@@ -190,6 +190,9 @@ export function noteTheirs(viewOf: (modelId: string) => MutablePropertyView | nu
 /** Whether the document took this edit, or it came from there. */
 export const wasSent = (view: MutablePropertyView, id: string): boolean => origins.get(view)?.has(id) ?? false;
 
+/** Whether an earlier peer set deletion already dropped this unsent edit. */
+export const wasDropped = (view: MutablePropertyView, id: string): boolean => origins.get(view)?.get(id) === 'dropped';
+
 /** The edits in effect, from record `since` on, that the document does not hold. A Room layout step writes no IFC data. */
 export function unsentEdits(view: MutablePropertyView, reverted: ReadonlySet<string>, since = 0): Mutation[] {
   const notes = origins.get(view);
@@ -259,8 +262,10 @@ function scanSetEdits(
   mutations: readonly Mutation[], view: MutablePropertyView, entityId: number, group: SetGroup, set: string,
   reverted: ReadonlySet<string>, siblingDrops?: Mutation[],
 ): { toDrop: string[]; lost: Mutation[] } {
-  const toDrop: string[] = [], notes = origins.get(view);
-  const droppedOps = collectDroppedRenameOps(mutations, (id) => notes?.get(id), entityId, group, set, reverted);
+  const toDrop: string[] = [], notes = origins.get(view), sentById = sentMembers.get(view);
+  const droppedOps = collectDroppedRenameOps(
+    mutations, (id) => notes?.get(id), entityId, group, set, reverted, (id) => sentById?.get(id),
+  );
   const lost = scanOneSet(mutations, view, entityId, group, set, reverted, toDrop);
   if (droppedOps.size > 0) {
     // Drop unsent sibling halves of directly and transitively affected cross-set
@@ -341,10 +346,14 @@ export function editsToCarry(view: MutablePropertyView, store: IfcDataStore, rev
     const place = placeOf(mutation, view, store);
     if (origin === 'theirs' && isWholeSetDelete(mutation) && mutation.psetName) {
       const group: SetGroup = mutation.type === 'DELETE_QUANTITY_SET' ? 'quantity' : 'property';
-      const droppedOps = collectDroppedRenameOps(all.slice(0, index), (id) => notes?.get(id), mutation.entityId, group, mutation.psetName, reverted);
-      places.set(mutation.entityId, own.filter((each) => !overlap(each.place, place) && !(each.renameOp && droppedOps.has(each.renameOp))));
+      const sentById = sentMembers.get(view);
+      const droppedOps = collectDroppedRenameOps(
+        all.slice(0, index), (id) => notes?.get(id), mutation.entityId, group, mutation.psetName, reverted, (id) => sentById?.get(id),
+      );
+      places.set(mutation.entityId, own.filter((each) => !overlap(each.place, place) && !(each.unsent && each.renameOp && droppedOps.has(each.renameOp))));
       carried = carried.filter((each) => each.mutation.entityId !== mutation.entityId
-        || (!overlap(placeOf(each.mutation, view, store), place) && !(each.mutation.renamedPath && droppedOps.has(each.mutation.renamedPath.operation))));
+        || (!overlap(placeOf(each.mutation, view, store), place)
+          && !(each.origin === undefined && each.mutation.renamedPath && droppedOps.has(each.mutation.renamedPath.operation))));
       continue;
     }
     if (origin !== undefined) {

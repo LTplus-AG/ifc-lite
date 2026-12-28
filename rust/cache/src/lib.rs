@@ -133,6 +133,9 @@ pub struct CacheStats {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum CacheError {
+    /// A cache cannot mark a project length unit as unreadable.
+    #[error("This file's length unit cannot be read (IfcProject #{0}).")]
+    UnreadableLengthUnit(u32),
     /// Section and chunk offsets and lengths are u32, so a cache this large
     /// cannot be addressed. Refused, never wrapped; the streaming writer
     /// refuses as soon as the geometry it has spooled crosses the bound.

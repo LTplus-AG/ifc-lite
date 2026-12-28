@@ -105,9 +105,23 @@ function ruler(): string {
   return `<ol>${labels.join('')}</ol><div class="marks" aria-hidden="true">${marks.join('')}<i class="hand"></i></div>`;
 }
 
+/** Small line drawings printed with the index, so opening it never fetches the ten stills. */
+const drawings: Record<string, string> = {
+  site: 'M1 23 13 8l5 6 6-9 15 18H1Zm7-9 5 1 2-4m3 3 5-2 3 2 3-3M10 23l8-9 9 9',
+  city: 'M1 24h38M4 24V13h7v11m0-16h9v16M11 8v16m9-7h7V5h8v19M14 12h3m-3 4h3m-3 4h3M30 9h2m-2 4h2m-2 4h2',
+  building: 'M4 21V8l20-5 12 5v13l-12 4zM24 3v22M4 12l20-3 12 3M4 17l20-1 12 1M10 7v15m7-17v18m13-17v17',
+  storey: 'M3 4h34v20H3zM3 13h7m4 0h9v-3m0-6v3m0 6h14M14 4v9m5 0v4m0 4v3M3 17h5v7',
+  space: 'M3 3h34v22H3zM3 3l10 6h14l10-6M3 25l10-6V9m14 0v10l10 6m-24-6h14M17 19v-7h6v7',
+  node: 'M16 3h8v7h13v8H24v7h-8v-7H3v-8h13zM12 10v8m16-8v8M16 7h8m-8 14h8M6 14h3m22 0h3m-13-2v4m-2-2h4',
+  bolt: 'M3 9l4-4h5v18H7l-4-4zM3 10h9m-9 8h9m0-8h23l2 2v4l-2 2H12m9-8-3 8m7-8-3 8m7-8-3 8m7-8-3 8',
+  mesh: 'M2 20 9 6l15-3 14 13-13 9zM2 20l15-6L9 6m8 8 7-11 1 22-8-11 21 2',
+  point: 'M20 2v24M3 14h34M8 23 32 5M26 14a6 6 0 1 1-12 0 6 6 0 1 1 12 0',
+  bits: 'M3 4h34v20H3zM3 9h34M11 9v15m9-15v15m9-15v15M5 14h4m4 0h4m5 0h5m4 0h4M5 19h4m4 0h4m5 0h5m4 0h4',
+};
+
 const register = (): string => STOPS.map(({ id, ifc }, index) => `<li>
   <span class="n">${String(index + 1).padStart(2, '0')}</span>
-  <a class="t" href="#${id}">${TITLES[index]}</a>
+  <a class="t" href="#${id}"><svg aria-hidden="true" viewBox="0 0 40 28"><path d="${drawings[id]}"/></svg>${TITLES[index]}</a>
   <code>${ifc}</code><span class="s">${size(index)}</span>
   <span class="d">${DEPTHS.map((d) => `<a href="#${id}-${d.id}" aria-label="${d.label}: ${TITLES[index]}">${d.label}</a>`).join(' ')}</span></li>`).join('\n');
 

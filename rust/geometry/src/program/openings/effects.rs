@@ -68,10 +68,14 @@ impl EffectSet {
 
     /// Reached kernel failures stay evidence when the geometry cannot be
     /// accepted; every other effect of the rejected host is dropped.
-    pub(crate) fn publish_failures(mut self, router: &GeometryRouter) {
+    pub(crate) fn failures_only(mut self) -> Self {
         self.0
             .retain(|effect| matches!(effect, Effect::Failures(..)));
-        self.publish(router);
+        self
+    }
+
+    pub(crate) fn publish_failures(self, router: &GeometryRouter) {
+        self.failures_only().publish(router);
     }
 
     /// Name the work limits that refused cuts of `host`. They are evidence

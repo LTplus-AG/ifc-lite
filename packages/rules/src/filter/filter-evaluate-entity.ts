@@ -44,7 +44,7 @@ import {
   type QtyRows,
 } from './filter-match.js';
 import { defaultStoreyName, storeyMatchesRefs } from './filter-storey.js';
-import { resolveEntityPredefinedType } from './entity-predefined-type.js';
+import { pickPredefinedType, resolveEntityPredefinedType } from './entity-predefined-type.js';
 import { matchGroupRule } from './filter-group-rule.js';
 import { matchModelFactRule } from './filter-model-fact.js';
 import { matchListConditionRule, type ListConditionMatcher } from './filter-list-condition.js';
@@ -297,6 +297,10 @@ function evaluateRule(
       return setOpMatches(rule.op, fields.ifcType, rule.values);
     case 'predefinedType': {
       // No columnar accessor - resolve from the source buffer, per-store (#1462). A live edit (#4946) wins.
+      if (ctx.mutationView?.getEntityTypeMutation?.(expressId)) {
+        const attrs = attrsFor?.() ?? attributesFor(ctx.store, expressId, ctx.mutationView);
+        return setOpMatches(rule.op, pickPredefinedType(attrs) ?? '', rule.values);
+      }
       const pt = mutatedAttributeValue(ctx.mutationView, expressId, 'PredefinedType')
         ?? ctx.options.predefinedTypeOf?.(expressId)
         ?? resolveEntityPredefinedType(ctx.store, expressId)

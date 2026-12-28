@@ -177,7 +177,8 @@ export function attributesFor(store: IfcDataStore, expressId: number, mutationVi
   if (!mutationView) return sourceAttributeRows(store, expressId);
   const created = createdFilterRecord(store, mutationView, expressId);
   const edits = mutationView.getAttributeMutationsForEntity(expressId);
-  const text = rootTextEdits(store, mutationView, expressId, created?.names, edits);
+  const base = created ? [] : sourceAttributeRows(store, expressId);
+  const text = rootTextEdits(store, mutationView, expressId, created?.names, edits, base);
   if (created) {
     return created.names.flatMap<AttrRows[number]>((name, index) => {
       if (text?.has(name)) {
@@ -189,7 +190,6 @@ export function attributesFor(store: IfcDataStore, expressId: number, mutationVi
         ? [{ name, value }] : [];
     });
   }
-  const base = sourceAttributeRows(store, expressId);
   const retypeSlots = resolvedRetypeSlots(store, mutationView, expressId);
   if (!edits.length && !text?.size && !retypeSlots) return base;
   const merged = new Map<string, AttrRows[number]>();

@@ -12,6 +12,7 @@ import {
 } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { Ifc5EntityRow } from './ifc5-effective-rows.js';
+import { getEnumTypedSlots, serializeEnumToken } from './attribute-slot-types.js';
 import { originalSourceType } from './effective-root-fields.js';
 
 function literalString(value: unknown): string | undefined {
@@ -20,21 +21,34 @@ function literalString(value: unknown): string | undefined {
 }
 
 /** Decode a raw named-attribute edit value: `'$'` is the STEP unset sentinel, matching `namedMetadataValue`. */
-export function namedEditString(value: unknown): string {
+export function namedEditString(value: unknown, enumeration = false): string {
   const literal = literalString(value);
   if (literal !== undefined) return literal;
-  return typeof value === 'string' && value !== '$' ? value : '';
+  if (typeof value !== 'string' || value === '$') return '';
+  if (!enumeration) return value;
+  const token = serializeEnumToken(value);
+  if (token === '$' || token === '*') return '';
+  return token.startsWith("'") ? value.trim() : token;
 }
 
 // Creation payloads and positional writes are inputs to serializeSlotValue,
 // not pre-quoted STEP. Apostrophes are data. Only literal markers turn bare
 // reference, enum, derived and unset tokens into text.
-export function positionalEditString(value: unknown): string {
+export function positionalEditString(value: unknown, enumeration = false): string {
   const literal = literalString(value);
   if (literal !== undefined) return literal;
   if (typeof value !== 'string') return '';
   const token = value.trim();
-  return token === '$' || token === '*' || /^#\d+$/.test(token) || /^\.[A-Z0-9_]+\.$/i.test(token) ? '' : value;
+  if (/^\.[A-Z0-9_]+\.$/i.test(token)) return enumeration ? token.toUpperCase() : '';
+  return token === '$' || token === '*' || /^#\d+$/.test(token) ? '' : value;
+}
+
+// Name is normally text, but IfcSIUnit.Name is an enumeration. Use the
+// same declared slot and named-token serializer as the STEP writer.
+function enumSlot(type: string, schema: string | undefined, index: number): boolean {
+  const version = schema === 'IFC5' ? 'IFC4X3' : schema;
+  const family = version === 'IFC2X3' || version === 'IFC4X3' ? version : 'IFC4';
+  return index >= 0 && getEnumTypedSlots(type, family).has(index);
 }
 
 export function schemaSlots(type: string, schemaVersion: string | undefined): readonly string[] {
@@ -60,15 +74,22 @@ export function createdRawRecord(
   for (const { name, value } of view.getAttributeMutationsForEntity?.(id) ?? []) {
     const index = names.indexOf(name);
     // Named STRING edits are quoted on save, except for the clear sentinel.
-    if (index >= 0) attributes[index] = value === '$' ? null : { literal: value };
+    if (index >= 0) {
+      const text = name === 'Name' ? namedEditString(value, enumSlot(type, schemaVersion, index)) : value;
+      attributes[index] = value === '$' ? null : { literal: text };
+    }
   }
   for (const [index, value] of view.getPositionalMutationsForEntity?.(id) ?? []) attributes[index] = value;
   return { type, names, attributes };
 }
 
-function createdFields(names: readonly string[], attributes: readonly unknown[]): Pick<Ifc5EntityRow, 'globalId' | 'name' | 'description'> {
+function createdFields(
+  type: string, schema: string | undefined, names: readonly string[], attributes: readonly unknown[],
+): Pick<Ifc5EntityRow, 'globalId' | 'name' | 'description'> {
   const field = (name: string): string => positionalEditString(attributes[names.indexOf(name)]);
-  return { globalId: field('GlobalId'), name: field('Name'), description: field('Description') };
+  const index = names.indexOf('Name');
+  const name = positionalEditString(attributes[index], enumSlot(type, schema, index));
+  return { globalId: field('GlobalId'), name, description: field('Description') };
 }
 
 export function resolvedSchemaSlots(type: string, schemaVersion: string | undefined): readonly string[] | undefined {
@@ -100,7 +121,9 @@ function editedFields(
     if (!targetSlots.includes('Description')) values.description = '';
   }
   const set = (name: string, value: unknown, byPosition: boolean): void => {
-    const val = byPosition ? positionalEditString(value) : namedEditString(value);
+    const enumeration = name === 'Name' && enumSlot(type, schemaVersion,
+      (targetSlots ?? view.getAttributeSlotNames?.(id) ?? schemaSlots(type, schemaVersion)).indexOf(name));
+    const val = byPosition ? positionalEditString(value, enumeration) : namedEditString(value, enumeration);
     if (name === 'GlobalId') values.globalId = val;
     if (name === 'Name') values.name = val;
     if (name === 'Description') values.description = val;
@@ -166,7 +189,7 @@ export function ifc5EntityRows(store: IfcDataStore, mutationView: MutablePropert
     if (!created || !view) continue;
     const record = createdRawRecord(created, view, entity.expressId, store.schemaVersion);
     const names = record.names.length > 0 ? record.names : getAttributeNamesAcrossSchemas(record.type);
-    result.push({ expressId: entity.expressId, type: entity.type, ...createdFields(names, record.attributes) });
+    result.push({ expressId: entity.expressId, type: entity.type, ...createdFields(record.type, store.schemaVersion, names, record.attributes) });
   }
   return result;
 }

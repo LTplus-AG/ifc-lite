@@ -194,7 +194,8 @@ export function readSubjectWithCache(subject: Subject, ctx: ReadSubjectContext, 
       return fromStrings([store.entities.getTypeName(expressId)]);
     case 'predefinedType': {
       if (ctx.mutationView) {
-        const edited = mutatedAttributeValue(ctx.mutationView, expressId, 'PredefinedType');
+        const edited = ctx.mutationView.getEntityTypeMutation?.(expressId)
+          ? undefined : mutatedAttributeValue(ctx.mutationView, expressId, 'PredefinedType');
         if (edited !== undefined) {
           const trimmed = edited.trim();
           return fromStrings([trimmed.length > 0 && trimmed !== '$' && trimmed !== '*' ? trimmed : undefined]);

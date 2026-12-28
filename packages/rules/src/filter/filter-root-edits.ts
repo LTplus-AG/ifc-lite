@@ -5,8 +5,10 @@
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { resolveSchemaEntityAttributeNames, schemaEntityAttributeNames } from '@ifc-lite/data';
 import {
-  getAttributeNamesForSchema, getAttributeTypeForSchema, normalizeIfcTypeName, type IfcDataStore,
+  getAttributeNamesForSchema, getAttributeTypeForSchema, normalizeIfcTypeName, resolveEffectiveEntityRecord, type IfcDataStore,
 } from '@ifc-lite/parser';
+import { pickPredefinedType } from './entity-predefined-type.js';
+import type { AttrRows } from './filter-match.js';
 import { effectiveFilterFields, type EffectiveFilterFields } from './effective-filter-fields.js';
 
 const rootText = new Set(['GlobalId', 'Name', 'Description', 'ObjectType']);
@@ -66,13 +68,16 @@ function slotText(value: unknown): string | undefined {
 }
 
 /** Missing key means keep the source. A present key with undefined clears it.
- * Read the raw payload before a resolved record loses literal provenance. */
+ * Read the raw payload before a resolved record loses literal provenance.
+ * Only attributesFor supplies source rows. Name and GlobalId reads can
+ * skip the PredefinedType domain check and reuse their columnar values. */
 export function rootTextEdits(
   store: IfcDataStore,
   view: MutablePropertyView,
   id: number,
   createdNames?: readonly string[],
   named = view.getAttributeMutationsForEntity(id),
+  source?: AttrRows,
 ): Map<string, string | undefined> | undefined {
   const created = view.readNewEntity ? view.readNewEntity(id) : view.getNewEntity?.(id);
   const positional = view.getPositionalMutationsForEntity?.(id);
@@ -94,6 +99,41 @@ export function rootTextEdits(
     edits.set('Name', rawName === undefined ? undefined : namedEnumValue(rawName));
   }
   if (!created && !positional?.size && !retype) return edits;
+
+  if (retype && source && slots.includes('PredefinedType')) {
+    // Carry only the old enum into the parser's target-domain check. The
+    // source reader strips its dots. Leave labels empty so only a custom
+    // retype can replace the original ObjectType or ElementType below.
+    const sourceType = created?.type ?? sourceTypeOf(store, id);
+    const attributes: unknown[] = [];
+    if (!retype.predefinedType) {
+      const index = getAttributeNamesForSchema(sourceType, store.schemaVersion).indexOf('PredefinedType');
+      if (index >= 0) {
+        const previous = pickPredefinedType(source);
+        attributes[index] = created ? positionalEnumValue(created.attributes[index]) : previous && `.${previous}.`;
+      }
+    }
+    const record = resolveEffectiveEntityRecord(
+      { type: sourceType, attributes },
+      { retype: retype.newType, predefinedType: retype.predefinedType, named: [], positional: [] },
+      store.schemaVersion,
+    );
+    for (const field of ['PredefinedType', 'ObjectType', 'ElementType']) {
+      const slot = slots.indexOf(field);
+      if (slot < 0) continue;
+      const override = named.find(edit => edit.name === field);
+      const value = record.attributes[record.names.indexOf(field)];
+      if (field === 'PredefinedType') {
+        const token = positional?.has(slot) ? positionalEnumValue(positional.get(slot))
+          : override ? namedEnumValue(override.value) : positionalEnumValue(value);
+        edits.set(field, token?.replace(/^\.|\.$/g, ''));
+      } else if (positional?.has(slot)) {
+        edits.set(field, slotText(positional.get(slot)));
+      } else if (!override && typeof value === 'string') {
+        edits.set(field, value);
+      }
+    }
+  }
 
   if (created) {
     if (retype && resolvedSlots === undefined) {

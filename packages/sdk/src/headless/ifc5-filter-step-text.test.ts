@@ -88,13 +88,51 @@ END-ISO-10303-21;`;
       }
     }
   }
-  return { id, names, applicable, editor, compare };
+  return { store, view, id, names, applicable, editor, compare };
 }
 
 describe('Ifc5Exporter and live filters match saved STEP (#14993)', () => {
   const slots: IfcAttributeValue[] = ['New', "'A'", ...['$', '*', '#12', "'A'"].map(stepString), null, '$', '*', '#12'];
   for (const created of [false, true]) {
     const label = created ? 'created' : 'file';
+    it(`${label} wall treats a dotted Name as text only with a literal marker`, async () => {
+      const { id, names, editor, compare } = await fixture('IFC4', created);
+      editor.setPositionalAttribute(id, names.indexOf('Name'), ' .second. ');
+      compare({ Name: undefined });
+      editor.setPositionalAttribute(id, names.indexOf('Name'), stepString(' .second. '));
+      compare({ Name: ' .second. ' });
+    });
+
+    for (const predefinedType of ['CustomForm', 'COLUMN']) {
+      it(`${label} wall retyped to a column with ${predefinedType} matches saved STEP`, async () => {
+        const { store, view, id, editor } = await fixture('IFC4', created);
+        expect(editor.setEntityType(id, 'IfcColumn', { predefinedType })).toBe(true);
+        const ctx = { store, expressId: id, mutationView: view };
+        const opts = { mutationView: view, candidateExpressIds: [id] };
+        const symbol = predefinedType === 'COLUMN' ? 'COLUMN' : 'USERDEFINED';
+        function check(labelText: string, expectedSymbol = symbol) {
+          const step = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+          expect(new TextDecoder().decode(step.content)).toContain(
+            `#${id}=IFCCOLUMN('${original}',$,'Old','Old text','${labelText}',$,$,$,.${expectedSymbol}.);`,
+          );
+          const attrs = attributesFor(store, id, view);
+          expect(attrs.find(attr => attr.name === 'ObjectType')?.value).toBe(labelText);
+          expect(readSubject({ kind: 'attribute', name: 'ObjectType' }, ctx).values).toEqual([labelText]);
+          expect(readSubject({ kind: 'predefinedType' }, ctx).values).toEqual([expectedSymbol]);
+          const rules = [Rule.attribute('ObjectType', 'eq', labelText), Rule.predefinedType([expectedSymbol])];
+          expect(evaluateFilterRules('m', store, rules, 'AND', opts).map(row => row.expressId)).toEqual([id]);
+        }
+        check(predefinedType === 'COLUMN' ? 'Old type' : predefinedType);
+        editor.setAttribute(id, 'ObjectType', 'Named');
+        check('Named');
+        const names = getAttributeNamesForSchema('IfcColumn', 'IFC4');
+        editor.setPositionalAttribute(id, names.indexOf('ObjectType'), 'By slot');
+        check('By slot');
+        editor.setPositionalAttribute(id, names.indexOf('PredefinedType'), '.COLUMN.');
+        check('By slot', 'COLUMN');
+      });
+    }
+
     it(`${label} wall retains an unedited Description through a Name edit`, async () => {
       const { id, editor, compare } = await fixture('IFC4', created);
       compare();
@@ -248,6 +286,31 @@ END-ISO-10303-21;`;
       expect(attributesFor(store, id, view).filter(attr => attr.name === 'Name').map(attr => attr.value)).toEqual(['.SECOND.']);
       expect(readSubject({ kind: 'name' }, { store, expressId: id, mutationView: view }).values).toEqual(['.SECOND.']);
       expect(evaluateFilterRules('m', store, [Rule.name('eq', '.SECOND.')], 'AND', opts).map(row => row.expressId)).toEqual([id]);
+    });
+  }
+
+  for (const byName of [false, true]) {
+    it(`exports the created IfcSIUnit Name enum edited by ${byName ? 'name' : 'slot'} to IFC5`, async () => {
+      const { store, view, editor } = await fixture('IFC4', false);
+      const id = editor.addEntity('IfcSIUnit', ['*', '.LENGTHUNIT.', null, '.METRE.']).expressId;
+      const names = getAttributeNamesForSchema('IfcSIUnit', 'IFC4');
+      editor.setPositionalAttribute(id, names.indexOf('UnitType'), '.TIMEUNIT.');
+      if (byName) editor.setAttribute(id, 'Name', ' .second. ');
+      else editor.setPositionalAttribute(id, names.indexOf('Name'), ' .second. ');
+
+      const step = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+      expect(new TextDecoder().decode(step.content)).toContain(`#${id}=IFCSIUNIT(*,.TIMEUNIT.,$,.SECOND.);`);
+      expect(readSubject({ kind: 'name' }, { store, expressId: id, mutationView: view }).values).toEqual(['.SECOND.']);
+      const out = new Ifc5Exporter(store, null, view).export({
+        onlyTreeEntities: false, includeGeometry: false, includeProperties: false, applyMutations: true,
+      });
+      const file: { data: Node[] } = JSON.parse(out.content);
+      const units = file.data.filter(node => {
+        const cls = node.attributes?.['bsi::ifc::class'];
+        return cls && typeof cls === 'object' && 'code' in cls && cls.code === 'IfcSIUnit';
+      });
+      expect(units).toHaveLength(1);
+      expect(units[0].attributes?.['bsi::ifc::prop::Name']).toBe('.SECOND.');
     });
   }
 

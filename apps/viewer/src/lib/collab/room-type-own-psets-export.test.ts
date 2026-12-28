@@ -233,10 +233,11 @@ describe('#15360 Commit 2: room STEP export preserves legacy type HasPropertySet
     assert.deepEqual(members('PropB'), [['PropB', 'Changed'], ['SameKey', 'FromRel']]);
   });
 
+  const widthStep = STEP.replace("#60=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCREAL(0.24),$);",
+    "#110=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n#60=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(250),#110);");
+
   it('delivers a type property in explicit millimetres in a metre project (#15360)', async () => {
-    const step = STEP.replace("#60=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCREAL(0.24),$);",
-      "#110=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n#60=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(250),#110);");
-    const { doc, blobs, slot } = await shareRoom(step);
+    const { doc, blobs, slot } = await shareRoom(widthStep);
     const guest = joiner(doc, blobs, 'explicit-unit');
     try {
       await guest.reconstructor.reconstruct();
@@ -251,6 +252,42 @@ describe('#15360 Commit 2: room STEP export preserves legacy type HasPropertySet
       guest.reconstructor.teardown();
     }
   });
+
+  for (const [value, unit, expected, expectedUnit] of [
+    [250, 'm', 250, 'm'], [0.25, 'm', 0.25, 'm'],
+    [300, undefined, 300, 'mm'], [123, 'bogus', 250, 'mm'],
+  ] as const) {
+    it(`exports a guest snapshot with Width = ${value} ${unit ?? '(legacy)'} over 250 mm (#15360)`, async () => {
+      const { doc, blobs, slot } = await shareRoom(widthStep);
+      collab.setPropertyValue(doc, `${slot.pathPrefix}/${WALL_TYPE_GUID}`, 'Pset_WallTypeOwn', 'Width',
+        { type: 'IfcLengthMeasure', value, ...(unit === undefined ? {} : { unit }) });
+      const saved = await exportStepFromRoom(doc, blobs, 'guest-width');
+      const width = saved.psetsForGuid(WALL_TYPE_GUID).find(set => set.name === 'Pset_WallTypeOwn')
+        ?.properties.find(prop => prop.name === 'Width');
+      assert.equal(width?.value, expected);
+      assert.equal(width?.unit, expectedUnit);
+      assert.equal(width?.dataType?.toUpperCase(), 'IFCLENGTHMEASURE');
+      if (unit === 'bogus') assert.ok(saved.omittedProperties.some(message => message.includes('Pset_WallTypeOwn.Width')));
+      else assert.deepEqual(saved.omittedProperties, []);
+    });
+  }
+
+  for (const snapshot of [true, false]) {
+    it(`keeps an unseen namesake after a ${snapshot ? 'snapshot' : 'local'} removal (#15360)`, async () => {
+      const name = 'Pset_DoorPartialNull';
+      const step = STEP.replace('Pset_DoorAllNull', name);
+      const { doc, blobs, slot } = await shareRoom(step);
+      if (snapshot) assert.ok(collab.deletePropertyValue(doc, `${slot.pathPrefix}/${DOOR_TYPE_GUID}`, name, 'Present'));
+      const saved = await exportStepFromRoom(doc, blobs, 'unseeded-namesake', snapshot ? undefined : (view, idOf) => {
+        view.deletePropertySet(idOf(DOOR_TYPE_GUID), name);
+      });
+      const sets = saved.psetsForGuid(DOOR_TYPE_GUID).filter(set => set.name === name);
+      assert.deepEqual(sets.find(set => set.globalId === '0psetd2000000000000000')?.properties.map(p => [p.name, p.value]),
+        [['OnlyEmpty', null]]);
+      assert.equal(sets.find(set => set.globalId === '0psetd1000000000000000')?.properties.find(p => p.name === 'Present')?.value, 'x');
+      assert.ok(saved.omittedProperties.some(message => message.includes(name) && message.includes('no values')));
+    });
+  }
 
   it('legacy room seeded without type HasPropertySets preserves own sets on absence, partial edit (a), same-named related set (b), and related removal (c)', async () => {
     const { doc, blobs, slot } = await shareRoom();

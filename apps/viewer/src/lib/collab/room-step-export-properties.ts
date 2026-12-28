@@ -12,7 +12,7 @@ import { roundedPropertyValue, type Property, type PropertyValue } from '@ifc-li
 import { PROPERTY_TYPE_NAMES } from '@ifc-lite/ifcx';
 import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { detachedMembers, hasUnsharedProperty, omissionKey, omitProperty, SkippedRenames, UNSHARED_NAME } from './room-property-omissions';
+import { detachedMembers, omissionKey, omitProperty, SkippedRenames, UNSEEDED_SET, UNSHARED_NAME, unsharedSetReason } from './room-property-omissions';
 
 export const DUPLICATE_PROP_REASON = 'the set or property name appears more than once';
 export const LEGACY_ROOM_REASON = 'the shared model is from an older version, kept as in the file';
@@ -30,6 +30,8 @@ export function valuesEqual(left: PropertyValue, right: PropertyValue): boolean 
 }
 
 export function propertyEqual(left: Property, right: Property): boolean {
+  // Older rooms sent no unit. Only an explicit room unit can override the source.
+  if (left.unit !== undefined && left.unit !== right.unit) return false;
   if (Array.isArray(right.value) && typeof left.value === 'string') {
     return left.value === JSON.stringify(right.value);
   }
@@ -38,11 +40,7 @@ export function propertyEqual(left: Property, right: Property): boolean {
       === (right.dataType ?? PROPERTY_TYPE_NAMES[right.type])?.toUpperCase();
 }
 
-/**
- * Resolve the original property that `step-seed.ts` seeded for `(psetName, propName)`:
- * skip read-only predefined sets and null/undefined values, then keep the last match
- * because `step-seed.ts` overwrites `values[prop.name]` set by set.
- */
+// step-seed.ts skips predefined sets and null values, then keeps the last matching member.
 export function lastSeededProperty(
   originalPsets: SourcePropertySets,
   psetName: string,
@@ -114,7 +112,8 @@ function hasMultipleSetsWithName(originalPsets: SourcePropertySets, psetName: st
 function renameConflict(
   sets: SourcePropertySets, { from, to }: NonNullable<Mutation['renamedPath']>, touched?: string[],
 ): string | undefined {
-  if (from.propName === undefined && hasUnsharedProperty(sets, from.psetName)) return UNSHARED_NAME;
+  const unshared = from.propName === undefined && unsharedSetReason(sets, from.psetName);
+  if (unshared) return unshared;
   if ([from, to].some(({ psetName, propName }) => hasMultipleSetsWithName(sets, psetName)
     || (propName !== undefined && isAmbiguousPropertyTarget(sets, psetName, propName)))
     || touched?.some(name => isAmbiguousPropertyTarget(sets, to.psetName, name))) {
@@ -298,7 +297,7 @@ export function filterReplayedPropertyMutations(input: {
         ? LEGACY_ROOM_REASON
         : renameConflict(originalPsets, rename, created?.touched);
       if (blocked.skipRename(sourceId, rename, reason, vacated.has(key), created?.written ?? [])) {
-        if (reason === UNSHARED_NAME && mutation.type === 'DELETE_PROPERTY_SET') discardWrites(sourceId, rename.from.psetName);
+        if ((reason === UNSHARED_NAME || reason === UNSEEDED_SET) && mutation.type === 'DELETE_PROPERTY_SET') discardWrites(sourceId, rename.from.psetName);
         continue;
       }
     } else if (blocked.skipEdit(sourceId, mutation)) {
@@ -369,17 +368,15 @@ export function filterReplayedPropertyMutations(input: {
     }
 
     // A local whole-set removal must not erase members that never reached the room.
-    if (psetName !== undefined && (mutation.type === 'DELETE_PROPERTY_SET' || mutation.type === 'DETACH_PROPERTY_SET')
-      && hasUnsharedProperty(originalPsets, psetName, mutation.type === 'DETACH_PROPERTY_SET' ? mutation.setGlobalId : undefined)) {
+    if (psetName !== undefined && (mutation.type === 'DELETE_PROPERTY_SET' || mutation.type === 'DETACH_PROPERTY_SET')) {
       const selected = mutation.type === 'DETACH_PROPERTY_SET' ? mutation.setGlobalId : undefined;
-      discardWrites(sourceId, psetName, selected === undefined ? undefined : detachedMembers(originalPsets, psetName, selected));
-      omitProperty(omittedProperties, sourceId, psetName, UNSHARED_NAME);
-      continue;
-    }
-
-    // Only accepted removals change later ambiguity checks. A detachment
-    // selects one GlobalId. Deletion by name removes all ordinary namesakes.
-    if (psetName && (mutation.type === 'DELETE_PROPERTY_SET' || mutation.type === 'DETACH_PROPERTY_SET')) {
+      const reason = unsharedSetReason(originalPsets, psetName, selected);
+      if (reason) {
+        discardWrites(sourceId, psetName, selected === undefined ? undefined : detachedMembers(originalPsets, psetName, selected));
+        omitProperty(omittedProperties, sourceId, psetName, reason);
+        continue;
+      }
+      // Only accepted removals change which namesakes can claim later edits.
       remaining.set(sourceId, originalPsets.filter(set => set.name !== psetName
         || ('predefined' in set && set.predefined)
         || (mutation.type === 'DETACH_PROPERTY_SET' && set.globalId !== mutation.setGlobalId)));

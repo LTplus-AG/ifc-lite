@@ -25,7 +25,7 @@ import {
   omittedPropertiesWarning,
   type SourcePropertySets,
 } from './room-step-export-properties';
-import { canShareProperty, hasUnsharedProperty, omitProperty, UNSHARED_NAME } from './room-property-omissions';
+import { canShareProperty, omitProperty, propertyUnitsOf, UNSEEDED_SET, UNSHARED_NAME, unsharedSetReason } from './room-property-omissions';
 
 export { omittedPropertiesWarning };
 
@@ -77,6 +77,7 @@ function sourceEdit(mutation: Mutation, file: IfcDataStore, ids: ReadonlyMap<num
 }
 
 interface RoomSnapshot {
+  propertyUnits: ReturnType<typeof propertyUnitsOf>;
   view: MutablePropertyView;
   quantities: RoomExportQuantities;
   attributeWarnings: string[];
@@ -101,12 +102,8 @@ function reconcileOwnerProperties(
   const rawType = portable.dataStore.entityIndex.byId.get(sourceId)?.type
     ?? portable.dataStore.entities.getTypeName(sourceId);
   const isType = getInheritanceChainAcrossSchemas(normalizeIfcTypeName(rawType)).includes('IfcTypeObject');
-  // Predefined sets (IfcDoorLiningProperties, etc.) are read-only and cannot be
-  // deleted via deletePropertySet. Rooms seeded before #15360 never populated
-  // IfcTypeObject.HasPropertySets into the room doc (only IfcRelDefinesByProperties
-  // sets in onDemandPropertyMap). Skip set and property deletions for unseeded own
-  // sets — and for any same-named set on that type — so edits, same-named related
-  // sets, or by-name deletions never erase unseeded HasPropertySets on legacy rooms.
+  // Older rooms shared only related sets. A deletion by name must also protect
+  // any type-owned namesake missing from that seed (#15360).
   const legacyRelatedIds = isType && !portable.typeOwnPsetsSeeded
     ? new Set(portable.dataStore.onDemandPropertyMap?.get(sourceId) ?? [])
     : null;
@@ -143,10 +140,11 @@ function reconcileOwnerProperties(
       }
       continue;
     }
-    if (!current && !hasUnsharedProperty(originalPsets, pset.name)) {
-      // The room only holds ordinary property sets; delete beside any same-named predefined set (#15360).
-      view.deletePropertySet(sourceId, pset.name, { besidePredefined: true });
-      continue;
+    if (!current) {
+      const reason = unsharedSetReason(originalPsets, pset.name);
+      if (reason === UNSEEDED_SET) omitProperty(omittedProperties, sourceId, pset.name, reason);
+      else if (!reason) view.deletePropertySet(sourceId, pset.name, { besidePredefined: true });
+      if (reason !== UNSHARED_NAME) continue;
     }
     for (const prop of pset.properties) {
       if (prop.value === null || prop.value === undefined) continue;
@@ -177,16 +175,14 @@ function reconcileOwnerProperties(
       omitProperty(omittedProperties, sourceId, psetName, DUPLICATE_PROP_REASON, propName);
       continue;
     }
-    view.setProperty(
-      sourceId,
-      psetName,
-      propName,
-      value.value,
-      declaration?.valueType ?? original?.type ?? current.type,
-      original?.unit ?? value.unit,
-      false,
-      declaration?.dataType,
-    );
+    const unit = value.unit === original?.unit ? undefined : value.unit;
+    if (unit !== undefined && (typeof unit !== 'string' || !unit.trim()
+      || snapshot.propertyUnits.choose(unit, { measure: current.dataType }).kind === 'unwritable')) {
+      omitProperty(omittedProperties, sourceId, psetName, 'unit cannot be written to STEP', propName);
+      continue;
+    }
+    view.setProperty(sourceId, psetName, propName, scalar, declaration?.valueType ?? original?.type ?? current.type,
+      unit, false, declaration?.dataType);
     const setKey = `${sourceId}:${psetName}`;
     let written = snapshotWrittenProps.get(setKey);
     if (!written) snapshotWrittenProps.set(setKey, written = new Set());
@@ -217,6 +213,7 @@ function snapshotView(
   const snapshotWrittenProps = new Map<string, Set<string>>();
   const omittedProperties = new Map<string, string>();
   const snapshot: RoomSnapshot = {
+    propertyUnits: propertyUnitsOf(portable.dataStore),
     view, quantities, attributeWarnings, legacyProtectedNames, originalPsetsBySource, snapshotWrittenProps, omittedProperties,
   };
   const attrs = [

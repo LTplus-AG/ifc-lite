@@ -200,16 +200,28 @@ pub(crate) fn assigned_length(
 }
 
 /// Explicit unit of a source quantity (`quantity-collect.ts`).
-pub(super) fn quantity_explicit_unit(src: &Source<'_>, slot_val: Option<&JsVal>) -> (Option<String>, Option<f64>, bool) {
+pub(super) fn quantity_explicit_unit(
+    src: &Source<'_>,
+    qty_ty: u8,
+    slot_val: Option<&JsVal>,
+    fallback_length_name: bool,
+) -> (Option<String>, Option<f64>, bool) {
     let Some(val) = slot_val.filter(|v| !matches!(v, JsVal::Null)) else {
         return (None, None, false);
     };
     let Some(unit_ref) = slot_ref_id(Some(val)) else {
         return (None, None, true);
     };
-    match resolve_unit_record(&|id| src.entity(id), unit_ref, true) {
-        Some(unit) => (Some(unit.symbol), Some(unit.si_scale), false),
-        None => (None, None, true),
+    let expected = super::type_owned_quantities_units::expected_unit_type(qty_ty);
+    match resolve_unit_record(&|id| src.entity(id), unit_ref, fallback_length_name) {
+        Some(unit)
+            if expected.is_none_or(|e| unit.unit_type.as_deref() == Some(e))
+                && unit.si_scale.is_finite()
+                && unit.si_scale > 0.0 =>
+        {
+            (Some(unit.symbol), Some(unit.si_scale), false)
+        }
+        _ => (None, None, true),
     }
 }
 

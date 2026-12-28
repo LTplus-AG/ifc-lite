@@ -55,7 +55,7 @@ impl BaseSets<'_, '_> {
         let mut sets: Vec<QSet> = refs(attrs.get(slot::IfcTypeObject::HAS_PROPERTY_SETS.index()))
             .into_iter()
             .filter(|&set| own.insert(set) && self.src.type_of(set).as_deref() == Some("IFCELEMENTQUANTITY"))
-            .filter_map(|set| self.read_qset(set))
+            .filter_map(|set| self.read_qset_with(set, false))
             .collect();
         sets.extend(attached.into_iter().filter(|set| set.source.is_none_or(|id| !own.contains(&id))));
         sets

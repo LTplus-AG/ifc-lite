@@ -167,7 +167,9 @@ fn pset_lines(
             continue;
         }
         let mut refs = String::new();
-        let source = reuse.get(&pset.name);
+        let source = reuse.source_of(pset);
+        // A related set stays related beside an own set of its name (#15377).
+        let type_owned: &[String] = if source.is_some_and(|source| source.related_only) { &[] } else { type_owned };
         let mut occurrences = HashMap::new();
         for prop in &pset.properties {
             // An unedited property keeps its source atom, and with it its IFC
@@ -214,10 +216,7 @@ fn pset_lines(
         let desc = descriptions.get(&pset.name).map_or("$", String::as_str);
         lines.push(set_record(set_id, &guid, &owner, "IFCPROPERTYSET", &pset.name, desc, &refs));
         if type_owned.contains(&pset.name) {
-            match owned_ids.iter_mut().find(|(n, _)| *n == pset.name) {
-                Some(entry) => entry.1 = set_id,
-                None => owned_ids.push((pset.name.clone(), set_id)),
-            }
+            owned_ids.push((pset.name.clone(), set_id));
         } else {
             let rel_id = pass.allocate()?;
             let guid = set_global_id(pass, claimed, kept, Part::Rel, host, rel_id);
@@ -294,8 +293,9 @@ pub(super) fn resolve_owned(
     for &set in original {
         let name = if pass.retained_empty_type_psets.get(&owner).is_some_and(|ids| ids.contains(&set)) { None } else { current_set_name(pass, set) };
         if let Some(name) = name.filter(|n| affected.contains(n)) {
-            if let Some((n, id)) = replacements.iter().find(|(n, _)| *n == name) {
-                if used.insert(n.as_str()) { resolved.push(*id); }
+            if let Some((n, _)) = replacements.iter().find(|(n, _)| *n == name) {
+                // Every set written under the name, where its first source set was (#15377).
+                if used.insert(n.as_str()) { resolved.extend(replacements.iter().filter(|(r, _)| r == n).map(|(_, id)| *id)); }
             }
             continue;
         }

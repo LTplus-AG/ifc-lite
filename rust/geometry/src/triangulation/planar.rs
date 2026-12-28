@@ -56,8 +56,12 @@ impl PlanarScratch {
             match axis_earcut_into(outer, &normal, &mut self.flat) {
                 Ok(axis) if zero_area_triangles(outer, &axis) > 0 => {
                     match self.project_and_clip(outer, holes, &normal) {
-                        Ok(newell) if zero_area_triangles(outer, &newell)
-                            < zero_area_triangles(outer, &axis) => Ok(newell),
+                        Ok(newell)
+                            if zero_area_triangles(outer, &newell)
+                                < zero_area_triangles(outer, &axis) =>
+                        {
+                            Ok(newell)
+                        }
                         _ => Ok(axis),
                     }
                 }

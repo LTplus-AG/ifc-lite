@@ -22,10 +22,10 @@ mod planar;
 mod quad;
 mod refined;
 
-pub(crate) use planar::{corners_losing_an_edge, PlanarScratch};
 pub use planar::{
     calculate_polygon_normal, project_to_2d, project_to_2d_with_basis, triangulate_planar_face,
 };
+pub(crate) use planar::{corners_losing_an_edge, PlanarScratch};
 use quad::quad_indices;
 pub use quad::quad_split_3d;
 pub use refined::{triangulate_polygon_with_holes_refined_bounded, EARCUT_FALLBACK_MAX_VERTICES};

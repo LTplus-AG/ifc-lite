@@ -4,9 +4,9 @@
 //! Loop admission/refusals stay in lowering; triangulation refusals are emitted
 //! on the evaluating thread. RTC is removed before f32 output narrowing.
 use super::super::advanced_face::note_face_refused;
-use super::super::helpers::{read_loop_points_by_id, FaceData};
 #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
 use super::super::helpers::FaceResult;
+use super::super::helpers::{read_loop_points_by_id, FaceData};
 use super::faceted::FacetedBrepProcessor;
 use crate::{Error, Mesh, Point3, Result};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
@@ -177,18 +177,22 @@ impl FacetedBrepPlan {
     pub(crate) fn evaluate(self) -> Mesh {
         let rtc = self.rtc_file_units.unwrap_or((0.0, 0.0, 0.0));
         #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
-        let result = if self.faces.len() < PAR_FACE_THRESHOLD {
+        let mut result = if self.faces.len() < PAR_FACE_THRESHOLD {
             FacetedBrepProcessor::triangulate_faces(&self.faces, rtc)
         } else {
             self.triangulate_parallel(rtc)
         };
         #[cfg(all(target_arch = "wasm32", not(feature = "wasm-threads")))]
-        let result = FacetedBrepProcessor::triangulate_faces(&self.faces, rtc);
+        let mut result = FacetedBrepProcessor::triangulate_faces(&self.faces, rtc);
 
         // Refusals are recorded once per item and type, on this thread.
         if result.refused {
             note_face_refused(&IfcType::IfcFace);
         }
+        // Resource accounting charges capacity (#7955): hand on exact buffers.
+        // A no-op when every face is hole-free and emits n-2 triangles.
+        result.positions.shrink_to_fit();
+        result.indices.shrink_to_fit();
         Mesh {
             positions: result.positions,
             indices: result.indices,
@@ -205,20 +209,32 @@ impl FacetedBrepPlan {
         // While waiting, this worker may run another element's job; isolate
         // its resource state (#7955).
         let chunks: Vec<FaceResult> = crate::resource::detached(|| {
-            let chunk_size = self.faces.len().div_ceil(4 * rayon::current_num_threads()).max(16);
+            let chunk_size = self
+                .faces
+                .len()
+                .div_ceil(4 * rayon::current_num_threads())
+                .max(16);
             self.faces
                 .par_chunks(chunk_size)
                 .map(|faces| FacetedBrepProcessor::triangulate_faces(faces, rtc))
                 .collect()
         });
         let mut chunks = chunks.into_iter();
-        let mut result = chunks.next().expect("parallel shell has at least one chunk");
-        result.positions.reserve(chunks.as_slice().iter().map(|c| c.positions.len()).sum());
-        result.indices.reserve(chunks.as_slice().iter().map(|c| c.indices.len()).sum());
+        let mut result = chunks
+            .next()
+            .expect("parallel shell has at least one chunk");
+        result
+            .positions
+            .reserve_exact(chunks.as_slice().iter().map(|c| c.positions.len()).sum());
+        result
+            .indices
+            .reserve_exact(chunks.as_slice().iter().map(|c| c.indices.len()).sum());
         for chunk in chunks {
             let base = (result.positions.len() / 3) as u32;
             result.positions.extend(chunk.positions);
-            result.indices.extend(chunk.indices.into_iter().map(|i| base + i));
+            result
+                .indices
+                .extend(chunk.indices.into_iter().map(|i| base + i));
             result.refused |= chunk.refused;
         }
         result

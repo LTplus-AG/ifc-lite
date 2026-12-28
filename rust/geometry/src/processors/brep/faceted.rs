@@ -60,7 +60,12 @@ impl FacetedBrepProcessor {
                 result.refused = true;
                 continue;
             };
-            result.indices.extend(indices.into_iter().map(|i| base + i as u32));
+            result
+                .indices
+                .extend(indices.into_iter().map(|i| base + i as u32));
+            // The sizing pass skips holed faces: grow once for all their rings.
+            let points = ring.len() + face.hole_points.iter().map(Vec::len).sum::<usize>();
+            result.positions.reserve(points * 3);
             // Subtract RTC in f64 before narrowing, including every hole.
             push_rebased(&mut result.positions, ring, rtc);
             for hole in &face.hole_points {

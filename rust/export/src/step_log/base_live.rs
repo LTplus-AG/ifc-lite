@@ -22,7 +22,7 @@ use super::super::extract::extract_entity;
 use super::super::jsval::JsVal;
 use super::super::overlay::Overlay;
 use super::super::pass::{apply_record_edits, RecordEdits};
-use super::{refs, BaseSets, Live, PSet, HAS_PROPERTIES_SLOT};
+use super::{definition_refs, refs, BaseSets, Live, PSet, HAS_PROPERTIES_SLOT};
 
 /// `PREDEFINED_PROPERTY_SET_CLASSES`.
 const PREDEFINED_CLASSES: [&str; 4] =
@@ -97,7 +97,7 @@ impl BaseSets<'_, '_> {
         }
         let mut related = Vec::new();
         for rel in self.property_relations(o, id) {
-            let defs = self.live(o, rel).map(|(_, a)| refs(a.get(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index())));
+            let defs = self.live(o, rel).map(|(_, a)| definition_refs(a.get(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index())));
             related.extend(defs.unwrap_or_default().into_iter().map(|set| (set, rel)));
         }
         (own, related)

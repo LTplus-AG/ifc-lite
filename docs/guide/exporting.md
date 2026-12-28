@@ -2030,20 +2030,19 @@ const saved = gp.exportStepWithWarnings(bytes, '', undefined, view.exportMutatio
 for (const warning of saved?.warnings ?? []) console.warn(warning);
 ```
 
-The output is byte-identical to `new StepExporter(store, view).export(...)`
-for the same edits, except the GlobalIds of the records the export generates
-(regenerated property and quantity sets and their relationships), which the
-Rust writer derives instead of drawing at random, and except for
-`IfcRelDefinesByProperties`. When one names several sets, only `StepExporter`
-splits it when an edit reaches one of its sets, and writes the list as
-`IFCPROPERTYSETDEFINITIONSET((#a,#b))` when the session created or edited the
-relation. In IFC2X3, `StepExporter` gives each set of such a relation a relation of its
-own, also when nobody edited it, while the Rust writer leaves the relation without
-a set and warns. `StepExporter` also joins the relations to one set that this export
-rewrites, including those that name a single set. Both writers keep the records of
-the source in the order of the file. The shared parity fixture
-`rust/export/tests/fixtures/step_log_parity_vectors.json` pins this from both
-sides. The log applies property and quantity edits (create, update, delete, whole-set
+Both mutation-log writers keep the source records in file order. When one
+`IfcRelDefinesByProperties` attaches several sets, editing a set on one object
+leaves the other objects on the original relation. The edited object keeps
+its unaffected sets through a relation beside the original. In IFC4 and IFC4X3,
+the writers use `IFCPROPERTYSETDEFINITIONSET` for multiple sets on a relation
+they create, edit or split. Filtering out a deleted set alone can leave a bare
+list in its original form. For IFC2X3 output the Rust mutation-log writer
+combines the owners of each affected set on a single relation.
+
+The shared fixture `rust/export/tests/fixtures/step_log_parity_vectors.json`
+compares the output with `new StepExporter(store, view).export(...)` byte for
+byte, allowing for generated GlobalIds. The Rust writer derives these IDs
+deterministically. The log applies property and quantity edits (create, update, delete, whole-set
 deletion), root-attribute and positional edits, retypes, entity deletion (with
 the same reference cleanup: list slots narrowed, relationships withheld) and
 created entities, whose payloads travel in the log's `newEntities` member

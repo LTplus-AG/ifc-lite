@@ -39,9 +39,8 @@ import {
   seedFailureMessage,
   writeGeometrySeedMarker,
 } from './geometry-seed-signal';
-import { restateQuantityTypes } from './room-quantity-types';
 import { createRoomSpatialContext } from './room-spatial-context';
-import { seedStepSlot } from './step-seed';
+import { seedSlotStructure } from './owner-seed-structure';
 import { roomUnitsOf } from './room-units';
 import { collabNotice } from './collab-notices';
 import { pathForEntity } from './entity-paths';
@@ -244,17 +243,7 @@ async function seedModel(
       stepSourceBlobHash,
       stepSourceFormat: model.portableStepSourceFormat,
     }));
-    if (model.isIfcx) {
-      // IFC5: seed natively from the model's own IFCX bytes. The STEP path
-      // (buildStepSeedSource) can't read an IFCX-origin store (no
-      // entityIndex.byId / GUIDs) and would seed zero entities.
-      // Whole-file consumer: the IFCX seed re-parses the source.
-      const bytes = store.source;
-      if (bytes.length > 0) collab.seedFromIfcx(doc, bytes.materialize(), { slot });
-      restateQuantityTypes(collab, doc, slot, store);
-    } else {
-      seedStepSlot(collab, doc, store, model.name, slot);
-    }
+    seedSlotStructure(collab, doc, model, slot);
   }
 
   // On every run: the store of a second share is another one, and edits find their element by these paths (#14948).

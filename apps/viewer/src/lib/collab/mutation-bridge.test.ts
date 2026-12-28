@@ -525,22 +525,13 @@ describe('mutation-bridge attachRemoteApply (inbound)', () => {
   /**
    * Mirror image of the "brand new pset" case above, fixed via `onPsetDelete`
    * (audit round 20 follow-up, maintainer-approved API addition on PR #2189).
-   * `deletePropertyValue` (packages/collab/src/doc/entity.ts) deletes the
-   * whole Pset map when its last property is removed
-   * (`if (pset.size === 0) psets!.delete(psetName)`), so deleting the LAST
-   * property of a Pset collapses to a single `'delete'` event on the `psets`
-   * map itself (`path.length === 2`), never on the (now-removed) pset map at
-   * `path.length === 3`.
-   *
-   * By the time that event is observed, Yjs has already detached the removed
-   * map: `oldValue.forEach` yields 0 entries, `.size` is 0, `.toJSON()` is
-   * `{}`. The deleted property's name is therefore unavailable by design —
-   * `onPropertyDelete(entityId, pset, prop)` cannot be called for it. Instead
+   * `deletePropertyValue` keeps the Pset map when its last property goes
+   * (#15606), so the event names that property. An older viewer deletes the map
+   * itself, and then the name is gone. Either way nothing of the set is left, so
    * `attachRemoteApply` emits `onPsetDelete(entityId, pset)`, and the consumer
-   * drops the entire set for that (entityId, pset) rather than trying to
-   * replay a per-property delete it has no name for.
+   * drops the entire set for that (entityId, pset), also members only it has.
    */
-  it('dispatches a remote pset property delete that empties (and removes) the pset to onPsetDelete', () => {
+  it('dispatches a remote pset property delete that empties the pset to onPsetDelete', () => {
     const doc = createCollabDoc();
     createEntity(doc, '/wallA', { ifcClass: 'IfcWall' });
     setPropertyValue(doc, '/wallA', 'Pset_WallCommon', 'IsExternal', { type: 'IfcBoolean', value: true });
@@ -553,10 +544,9 @@ describe('mutation-bridge attachRemoteApply (inbound)', () => {
     });
 
     teardown();
-    // The CRDT correctly reflects the delete (and cascades the now-empty pset)...
+    // The CRDT correctly reflects the delete...
     assert.strictEqual(getPropertyValue(doc, '/wallA', 'Pset_WallCommon', 'IsExternal'), undefined);
-    // ...and the live-sync handler is told to drop the whole set, since the
-    // property name that was deleted is unrecoverable at this point.
+    // ...and the live-sync handler is told to drop the whole set.
     assert.strictEqual(handlers.calls.length, 1);
     assert.deepEqual(handlers.calls[0], {
       fn: 'onPsetDelete',

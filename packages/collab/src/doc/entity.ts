@@ -10,7 +10,6 @@
  */
 
 import type * as Y from 'yjs';
-import { SPACE_QUANTITIES } from './entity-core.js';
 import {
   ENTITY_KEY,
   entitiesMap,
@@ -104,6 +103,8 @@ export function entityToJSON(entity: Y.Map<unknown>): {
   const psetsJson: Record<string, Record<string, PropertyValue>> = Object.create(null);
   if (psets) {
     for (const [psetName, pset] of psets.entries()) {
+      // An empty set is synchronization state, not IFC data: its map stays for what peers add to it (#15606).
+      if (pset.size === 0) continue;
       const props: Record<string, PropertyValue> = Object.create(null);
       for (const [propName, val] of pset.entries()) {
         props[propName] = val;
@@ -115,8 +116,7 @@ export function entityToJSON(entity: Y.Map<unknown>): {
   const quantitiesJson: Record<string, Record<string, number>> = Object.create(null);
   if (quantities) {
     for (const [qsetName, qset] of quantities.entries()) {
-      // An empty space container is synchronization state, not IFC data.
-      if (qsetName === SPACE_QUANTITIES && qset.size === 0) continue;
+      if (qset.size === 0) continue;
       const qtys: Record<string, number> = Object.create(null);
       for (const [qtyName, val] of qset.entries()) {
         qtys[qtyName] = val;

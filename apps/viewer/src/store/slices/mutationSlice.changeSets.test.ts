@@ -13,11 +13,13 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { PropertyValueType } from '@ifc-lite/data';
 import { ChangeSetManager, MutablePropertyView, type Mutation } from '@ifc-lite/mutations';
+import { createStore } from 'zustand/vanilla';
 import { useViewerStore, type ViewerState } from '@/store/index.js';
 import { fixtureModel } from '@/test/store-fixture';
 import { markCostRelationshipMutation, pushCreateEntityUndo } from './mutation-cost-undo.js';
 import { recordHistory } from './mutation-history-record.js';
 import { mutationsSince, undoStackLengths } from './mutation-batch-tags.js';
+import { createMutationSlice as createColdMutationSlice } from './mutationSlice.lazy.js';
 
 const UNSAVED_CHANGE_SET_NAME = 'Unsaved changes';
 const initial = useViewerStore.getState();
@@ -275,8 +277,37 @@ describe('change set actions (#6232 D4)', () => {
     useViewerStore.setState({ changeSets: new Map([['source', { id: 'source', name: 'Own export', createdAt: 9, mutations: rows as unknown as Mutation[], applied: false }]]) });
     const imported = store().importChangeSet(store().exportChangeSet('source')!);
     assert.ok(imported);
-    // The export is plain JSON, so non-finite numbers come back as null and every name survives.
-    assert.deepEqual(store().changeSets.get(imported)?.mutations, JSON.parse(JSON.stringify(rows)));
+    assert.deepEqual(store().changeSets.get(imported)?.mutations, rows, 'every number and name survives');
+  });
+
+  it('keeps non-finite and finite numbers when an imported set is exported again (#15630)', () => {
+    const base = { timestamp: 10, modelId: 'A', entityId: 4, psetName: 'Qto_Test' };
+    const mutations: Mutation[] = [
+      { ...base, id: 'nan', type: 'UPDATE_QUANTITY', propName: 'Area', oldValue: Number.NEGATIVE_INFINITY, newValue: Number.NaN },
+      { ...base, id: 'inf', type: 'UPDATE_QUANTITY', propName: 'Length', oldValue: 5, newValue: Number.POSITIVE_INFINITY },
+      { ...base, id: 'neg', type: 'CREATE_QUANTITY', propName: 'Depth', newValue: Number.NEGATIVE_INFINITY },
+      { ...base, id: 'five', type: 'CREATE_QUANTITY', propName: 'Count', newValue: 5 },
+    ];
+    let id = 'source';
+    useViewerStore.setState({ changeSets: new Map([[id, { id, name: 'Saved', createdAt: 9, mutations, applied: false }]]) });
+    for (let round = 1; round <= 2; round++) {
+      const json = store().exportChangeSet(id);
+      assert.ok(json);
+      const file: { version: number; changeSet: { id: string; name: string; createdAt: number } } = JSON.parse(json);
+      assert.deepEqual([file.version, file.changeSet.id, file.changeSet.name, file.changeSet.createdAt], [1, id, 'Saved', 9]);
+      const imported = store().importChangeSet(json);
+      assert.ok(imported);
+      assert.deepEqual(store().changeSets.get(imported)?.mutations, mutations, `round ${round}`);
+      id = imported;
+    }
+    assert.equal(store().exportChangeSet('missing'), null);
+  });
+
+  it('refuses to export a set without the authoring runtime rather than lose its numbers (#15630)', () => {
+    const cold = createStore<ViewerState>((...args) => ({ ...createColdMutationSlice(...args) } as ViewerState));
+    assert.equal(cold.getState().exportChangeSet('missing'), null);
+    cold.setState({ changeSets: new Map([['s', { id: 's', name: 'S', createdAt: 1, mutations: [], applied: false }]]) });
+    assert.throws(() => cold.getState().exportChangeSet('s'), /not loaded yet \(exportChangeSet\)/);
   });
 
   it('imports the non-finite numbers of a ChangeSetManager export beside its other edits (#15630)', () => {

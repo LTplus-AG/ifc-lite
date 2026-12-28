@@ -37,18 +37,28 @@ function exactInteger(text: string): bigint | null {
 }
 
 /**
- * The keys of a number the model holds. A double beyond 2^53 has two: its exact
- * value, and the shorter text it is printed as, which a sheet written from the
- * model carries (2^60 prints as 1152921504606847000).
+ * The keys of a number the model holds: its exact value and, for a double
+ * beyond 2^53, the other integer it is printed as, which a sheet written from
+ * the model carries (2^60 prints as 1152921504606847000). `printed` may be the
+ * exact value of another number, so it only counts where `unclaimed`.
  */
-export function storedNumberKeys(value: PropertyValue): string[] {
+export function storedNumberKeys(value: PropertyValue): { exact: string; printed: string | null } {
   const digits = largeIntegerDigits(value);
-  if (digits !== null) return [BigInt(digits).toString()];
+  if (digits !== null) return { exact: BigInt(digits).toString(), printed: null };
   const number = Number(value);
-  if (!Number.isInteger(number) || Number.isSafeInteger(number)) return [String(number)];
+  if (!Number.isInteger(number) || Number.isSafeInteger(number)) return { exact: String(number), printed: null };
   const exact = BigInt(number).toString();
   const printed = exactInteger(String(number))?.toString() ?? exact;
-  return printed === exact ? [exact] : [exact, printed];
+  return { exact, printed: printed === exact ? null : printed };
+}
+
+/** A double's `printed` key, held back until every exact key is known. */
+export interface PrintedNumber { type: PropertyValueType; printed: string; expressId: number }
+
+/** The printed keys that are not the exact value of any number, Real or Integer: one cell must not name two integers. */
+export function unclaimed(printed: readonly PrintedNumber[], hasExact: (type: NumberType, key: string) => boolean): PrintedNumber[] {
+  return printed.filter((entry) => !hasExact(PropertyValueType.Real, entry.printed)
+    && !hasExact(PropertyValueType.Integer, entry.printed));
 }
 
 /**

@@ -175,8 +175,8 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-// NaN and the infinities are values too: `ChangeSetManager` exports them (#15630).
-// Plain JSON, which the viewer and older versions write, holds null instead.
+// NaN and the infinities are values too, and a change set file holds them (#15630).
+// Files of older versions have null instead.
 function isQuantityValue(value: unknown): boolean {
   return value === null || typeof value === 'number';
 }
@@ -256,11 +256,20 @@ function isChangeSetMutation(value: unknown): value is Mutation {
     && hasMutationFields(row.type as MutationType, row);
 }
 
+/** The file of a change set, as `ChangeSetManager` writes it: plain JSON would turn NaN and the infinities into null (#15630). */
+export function writeChangeSetFile(changeSet: ChangeSet): string {
+  const manager = new ChangeSetManager();
+  const copy = manager.createChangeSet(changeSet.name);
+  // The manager keeps its own id for the copy, while the file names the set's.
+  const key = copy.id;
+  Object.assign(copy, changeSet);
+  return manager.exportChangeSet(key);
+}
+
 /**
- * Read an exported change set file, the viewer's (`exportChangeSet`) or that of
- * `ChangeSetManager`, whose reader restores non-finite numbers. A new id
- * avoids clashing with the set it was exported from. Null when the text is
- * not a change set.
+ * Read a file of {@link writeChangeSetFile} or `ChangeSetManager`, whose
+ * reader restores non-finite numbers. A new id avoids clashing with the set
+ * it was exported from. Null when the text is not a change set.
  */
 export function parseChangeSetFile(json: string): ChangeSet | null {
   // The reader checks no field, so none is trusted before the checks below.

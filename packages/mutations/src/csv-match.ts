@@ -4,9 +4,7 @@
 
 /**
  * Row-matching strategies for `CsvConnector` (#5167 task 3.1), split into a
- * sibling module so `csv-connector.ts` stays within its module-size budget
- * (see AGENTS.md's ~400-line rule; `csv-connector.ts` is already allowlisted
- * at its current size and must not grow past it).
+ * sibling module so `csv-connector.ts` stays within its module-size budget.
  *
  * The index built here replaces a full linear scan of every entity FOR EVERY
  * CSV ROW (`O(rows × entities)`, ~2.5 billion comparisons for a 5k-row CSV
@@ -26,7 +24,7 @@ import {
 } from './created-entity-attributes.js';
 import type { ModelSchema } from './schema-attribute-names.js';
 import type { PropertyValue } from './types.js';
-import { cellNumberKey, isNumberType, storedNumberKeys } from './csv-number-key.js';
+import { cellNumberKey, isNumberType, storedNumberKeys, unclaimed, type PrintedNumber } from './csv-number-key.js';
 import { PARSE_INVALID, parseValue } from './csv-parse-value.js';
 
 /** A parsed CSV row. */
@@ -229,12 +227,8 @@ function buildSimpleIndex(
  * rule) — so this is that contract's from-scratch equivalent, kept in sync
  * by intent rather than import. See `scripts/check-pset-name-find*.mjs`.
  *
- * The type used to compare a CSV cell against a stored value is read off
- * the FIRST matching property instance found (`valueType`, returned
- * alongside the index): the match strategy names a (psetName, propName)
- * pair, not a type, and a model where that pair legitimately carries
- * different declared types across entities isn't something a single CSV
- * match column can support.
+ * The strategy names a (psetName, propName) pair, not a type, so every declared
+ * type found is returned as `valueTypes`, and a CSV cell is tried as each.
  */
 function buildPropertyIndex(
   entities: EntityTable,
@@ -243,6 +237,7 @@ function buildPropertyIndex(
 ): { index: Map<string, number[]>; valueTypes: PropertyValueType[] } {
   const index = new Map<string, number[]>();
   const valueTypes = new Set<PropertyValueType>();
+  const printedNumbers: PrintedNumber[] = [];
 
   // See `effectiveCandidates` (#5198). `getForEntity` answers an
   // overlay-created entity's psets as well as a source entity's.
@@ -262,15 +257,19 @@ function buildPropertyIndex(
         if (prop.value === null || prop.value === undefined) continue;
         valueTypes.add(prop.type);
         // Keyed by the property's OWN declared type, never the first one seen.
-        const canonical = isNumberType(prop.type) ? storedNumberKeys(prop.value) : [canonicalPropertyKey(prop.value, prop.type)];
-        for (const text of canonical) {
-          const key = typedKey(prop.type, text);
-          if (keyed.has(key)) continue;
-          keyed.add(key);
-          addToIndex(index, key, expressId);
-        }
+        const { exact, printed } = isNumberType(prop.type) ? storedNumberKeys(prop.value)
+          : { exact: canonicalPropertyKey(prop.value, prop.type), printed: null };
+        if (printed !== null) printedNumbers.push({ type: prop.type, printed, expressId });
+        const key = typedKey(prop.type, exact);
+        if (keyed.has(key)) continue;
+        keyed.add(key);
+        addToIndex(index, key, expressId);
       }
     }
+  }
+  for (const { type, printed, expressId } of unclaimed(printedNumbers, (kind, key) => index.has(typedKey(kind, key)))) {
+    const key = typedKey(type, printed);
+    if (index.get(key)?.at(-1) !== expressId) addToIndex(index, key, expressId);
   }
 
   return {

@@ -72,6 +72,28 @@ describe('matching CSV rows on numbers beyond 2^53', () => {
     expect(matched(keys, '1000000000000000000000')).toEqual([18]);
   });
 
+  // 2^60 is 1152921504606846976, but prints as the integer another wall holds.
+  it('gives a printed double up to the element that holds exactly that integer', () => {
+    const integer = (value: PropertyValue): Key => ({ value, type: PropertyValueType.Integer });
+    const double = 2 ** 60;
+    const printed = String(double);
+    expect(printed).toBe('1152921504606847000');
+    for (const [rounded, exact] of [
+      [integer(double), integer(printed)],
+      [{ value: double }, numeric(printed)],
+      [{ value: double }, integer(printed)],
+      [integer(double), numeric(printed)],
+    ]) {
+      expect(matched([rounded, exact], printed)).toEqual([18]);
+      expect(matched([exact, rounded], printed)).toEqual([17]);
+      expect(matched([rounded, exact], '1152921504606846976')).toEqual([17]);
+    }
+    const stats = connector(integer(double), integer(printed)).import(`Key,Note\n${printed},approved`, mapping);
+    expect(stats).toMatchObject({ matchedRows: 1, mutationsCreated: 1, warnings: [], errors: [] });
+    // The same double twice is a real ambiguity, and both still match.
+    expect(matched([integer(double), integer(double)], printed)).toEqual([17, 18]);
+  });
+
   it('still compares ordinary numbers by value', () => {
     const keys: Key[] = [{ value: 60 }, { value: 0.1 }, { value: 0 }, { value: -2.5 }];
     expect(matched(keys, '60.0')).toEqual([17]);

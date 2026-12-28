@@ -103,8 +103,8 @@ export function whereFindings(index: SourceIndex, { rules }: WhereRules, report:
   return { counts, unknown };
 }
 
-/** Ledger verdicts that already say the value has the wrong form: unset, misplaced `*`, not a decimal, not a GlobalId. */
-const LEDGER_COVERS_TYPE = new Set([1, 2, 5, 7]);
+/** Ledger verdicts that already report the field failure: unset, misplaced `*`, positive-ratio/sign bounds, not a decimal, not a GlobalId. */
+const LEDGER_COVERS_TYPE = new Set([1, 2, 3, 4, 5, 7]);
 
 export interface TypeCounts {
   typeSlotsChecked: number;

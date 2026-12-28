@@ -26,7 +26,7 @@ export interface Trust {
 const BOUNDARY: Array<[string, string]> = [
   ['Rattle’s proof checker, compiler and standard library', 'A mistake there could accept a wrong proof or miscompile a program. The version is pinned.'],
   ['The Linux kernel and the processor', 'The proofs are about the machine code on an ideal x86-64 machine. A program can still run out of memory.'],
-  ['The rule tables', 'A Python script translated the WHERE rules from the EXPRESS schema. Tests cover it, but nothing proves the translation.'],
+  ['The rule tables', 'The shipped .wherebin (1,403 of 1,404) and .typebin bundles are compiled directly from the .exp schemas by the total Rattle compilers ifc-expwhere and ifc-exptype (zero Python). Complex predicate patterns and schema-function checksums in expwhere are tested in addition to their structural proofs.'],
   ['The specifications', 'The proofs show that the programs meet their specifications. That a specification says what the IFC standard means is for people to review.'],
   ['The adapter', 'Ordinary TypeScript starts the programs, names their numbered rules and writes the messages. It cross-checks their totals.'],
   ['This service', 'Its signature says that this service ran those programs. If you do not want to rely on that, run the same binaries yourself.'],

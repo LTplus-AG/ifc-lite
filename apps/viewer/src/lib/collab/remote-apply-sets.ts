@@ -17,6 +17,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { QUANTITY_TYPES_MAP } from './deleted-room-entities.js';
 import { entityForPath } from './entity-paths.js';
 import { propertyValueTypeFor } from './property-type.js';
+import { liveRoomMembers } from './quantity-set-send.js';
 import { declaredAs, namedUnitsOf, scaleOfNamedUnit } from './quantity-declaration.js';
 import { roomMutationViewFor, roomStoreFor, type RoomModelTargetState } from './room-model-target.js';
 import type { CollabDocApi, RemoteApplyHandlers, RoomEntityResolver, ScalarValue } from './mutation-bridge.js';
@@ -75,6 +76,7 @@ export function dispatchRemoteQuantity(
   qset: string,
   qty: string,
   value: unknown,
+  previous?: ReturnType<typeof liveRoomMembers>,
 ): void {
   if (!handlers.onQuantity) return;
   if (typeof value !== 'number' || !Number.isFinite(value)) {
@@ -82,11 +84,12 @@ export function dispatchRemoteQuantity(
     return;
   }
   const declaration = api.declaredQuantity?.(doc, entityPath, qset, qty, value);
+  if (previous?.sameQuantity(qset, qty, value, declaration)) return;
   handlers.onQuantity(modelId, entityId, qset, qty, value, declaration);
 }
 
 /**
- * Apply initial `psets` and `quantities` carried on a newly added remote entity.
+ * Apply initial sets on a new entity, or only changed members on a restored space.
  * In Yjs, sub-maps populated inside the same transaction as `entities.set(path, entity)`
  * emit only the root `path.length === 0` add event, never child map events.
  */
@@ -99,13 +102,15 @@ export function dispatchNewEntitySets(
   entityId: number,
   entityPath: string,
   noteQuantity?: (entityPath: string, qset: string, qty: string) => void,
+  restored?: { store: IfcDataStore; view: MutablePropertyView },
 ): void {
+  const previous = restored && liveRoomMembers(restored.store, restored.view, entityId);
   const map = entity as IterableMap | undefined;
   const psets = map?.get?.('psets') as IterableMap | undefined;
   psets?.forEach?.((setVal, psetName) => {
     (setVal as IterableMap | undefined)?.forEach?.((v, prop) => {
       const pv = v as { type?: string; value?: ScalarValue; unit?: string } | undefined;
-      if (!pv) return;
+      if (!pv || previous?.sameProperty(psetName, prop, pv)) return;
       dispatchRemoteProperty(handlers, modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel', undefined, pv.unit);
     });
   });
@@ -113,7 +118,7 @@ export function dispatchNewEntitySets(
   quantities?.forEach?.((setVal, qsetName) => {
     (setVal as IterableMap | undefined)?.forEach?.((v, qtyName) => {
       noteQuantity?.(entityPath, qsetName, qtyName);
-      dispatchRemoteQuantity(api, doc, handlers, modelId, entityId, entityPath, qsetName, qtyName, v);
+      dispatchRemoteQuantity(api, doc, handlers, modelId, entityId, entityPath, qsetName, qtyName, v, previous);
     });
   });
 }

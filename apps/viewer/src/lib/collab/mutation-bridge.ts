@@ -232,6 +232,8 @@ export function applyRemoteAttribute(
  * `entityId` is an expressId in that model's id space.
  */
 export interface RemoteApplyHandlers extends TombstoneGuardHandlers {
+  /** Read the same overlay that receives the inbound writes. */
+  viewForModel?(modelId: string): MutablePropertyView | null;
   /** Apply a remote property write to the local view (no undo tracking). */
   onProperty(modelId: string, entityId: number, pset: string, prop: string, value: ScalarValue, type: PropertyValueType, dataType?: string, unit?: string): void;
   /** Apply a remote property deletion. */
@@ -309,10 +311,17 @@ export function attachRemoteApply(
       const path = ev.path;
       // Handle top-level entity adds (two-pass so sibling refs resolve) and deletes on the `entities` root.
       if (path.length === 0) {
-        const fill: Array<[RoomEntityTarget, string, () => void]> = [];
+        const fill: Array<[RoomEntityTarget, string, (() => void)?]> = [];
         for (const [entityPath, change] of ev.changes.keys) {
           const hit = resolve(entityPath);
           if (!hit) continue;
+          // An offline merge and undo can replace a space in one update. Yjs
+          // reports only the root key. Keep the live identity and read its sets
+          // after all sibling paths have been registered, just as for an add.
+          if (change.action === 'update') {
+            fill.push([hit, entityPath]);
+            continue;
+          }
           if (change.action === 'add' && handlers.onEntityCreate) {
             attemptNewElement(handlers, entityPath, () => {
               const definition = remoteEntityDefinition(entities.get(entityPath));
@@ -328,12 +337,16 @@ export function attachRemoteApply(
         }
         for (const [hit, entityPath, write] of fill) {
           attemptNewElement(handlers, entityPath, () => {
-            write();
+            write?.();
             const entity = entities.get(entityPath);
             if (!hasEntitySets(entity)) return;
+            if (!write && remoteEntityDefinition(entity)?.ifcClass.toUpperCase() !== 'IFCSPACE') return;
             const id = entityForPath(hit.store, entityPath);
-            if (id !== null) dispatchNewEntitySets(api, session.doc, handlers, entity, hit.modelId, id, entityPath,
-              (ep, qset, qty) => noteDispatched(txn, ep, qset, qty));
+            if (id === null) return;
+            const view = write ? null : unguardedHandlers.viewForModel?.(hit.modelId);
+            if (!write && !view) return; // No live overlay to compare against yet.
+            dispatchNewEntitySets(api, session.doc, handlers, entity, hit.modelId, id, entityPath,
+              (ep, qset, qty) => noteDispatched(txn, ep, qset, qty), view ? { store: hit.store, view } : undefined);
           });
         }
         continue;

@@ -146,6 +146,7 @@ export function noteTheirs(viewOf: (modelId: string) => MutablePropertyView | nu
   const { onPsetDelete, onQuantity, onQuantityDelete, onQsetDelete, onEntityDelete, onEntityCreate } = handlers;
   return {
     ...handlers,
+    viewForModel: viewOf,
     onProperty: (modelId, ...rest) => follow(modelId, () => handlers.onProperty(modelId, ...rest)),
     onPropertyDelete: (modelId, ...rest) => follow(modelId, () => handlers.onPropertyDelete(modelId, ...rest)),
     onAttribute: (modelId, ...rest) => follow(modelId, () => handlers.onAttribute(modelId, ...rest)),

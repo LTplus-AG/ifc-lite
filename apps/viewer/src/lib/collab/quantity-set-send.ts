@@ -13,15 +13,16 @@
 import type { CollabSession, PropertyValue, QuantityDeclaration, SlotUnits } from '@ifc-lite/collab';
 import { PropertyValueType, type Property, type Quantity } from '@ifc-lite/data';
 import { validatePropertyDataType } from '@ifc-lite/export';
+import { unroundedPropertyValue } from '@ifc-lite/export/step-records';
 import { guessQuantityType } from '@ifc-lite/ifcx';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { FileUnit, IfcDataStore } from '@ifc-lite/parser';
 import { QUANTITY_TYPES_MAP } from './deleted-room-entities.js';
 import { pathForEntity } from './entity-paths.js';
 import { propertyValueTypeFor } from './property-type.js';
-import { declarationOf, withNamedUnit } from './quantity-declaration.js';
+import { declarationOf, namedUnitsOf, withNamedUnit } from './quantity-declaration.js';
 import { roomPropertyApi } from './room-property-api.js';
-import { inUnitOfFile } from './room-units.js';
+import { inUnitOfFile, roomUnitsOf } from './room-units.js';
 
 type RoomDoc = CollabSession['doc'];
 interface RoomMap { get(key: string): unknown; entries(): IterableIterator<[string, unknown]> }
@@ -199,6 +200,52 @@ function propertyAgrees(
     : there.type.toUpperCase() === dataType.toUpperCase();
 }
 
+function quantityForRoom(quantity: Quantity, units: SlotUnits | undefined, named: readonly FileUnit[], scale?: number) {
+  const normalized = withNamedUnit(quantity, named, scale);
+  const converted = inUnitOfFile(normalized, units);
+  const declaration = converted === null ? declarationOf(normalized)
+    : declarationOf({ name: normalized.name, type: normalized.type, value: converted });
+  return { roomValue: converted ?? normalized.value, declaration };
+}
+
+/** Snapshot the live members before applying a replacement. STEP seeding writes
+ * the last member of each name, even across several sets of the same name.
+ * Reapplying its display text would turn an untouched list into a scalar. */
+export function liveRoomMembers(store: IfcDataStore, view: MutablePropertyView, id: number) {
+  const key = (set: string, name: string) => JSON.stringify([set, name]);
+  const properties = new Map<string, Property>();
+  const quantities = new Map<string, Quantity>();
+  for (const set of view.getForEntity(id)) {
+    for (const prop of set.properties) {
+      if (prop.value !== null && prop.value !== undefined) properties.set(key(set.name, prop.name), prop);
+    }
+  }
+  for (const set of view.getQuantitiesForEntity(id)) {
+    for (const qty of set.quantities) quantities.set(key(set.name, qty.name), qty);
+  }
+  const units = roomUnitsOf(store), named = namedUnitsOf(store);
+  return {
+    sameProperty(set: string, name: string, there: Partial<PropertyValue>) {
+      const prop = properties.get(key(set, name));
+      if (!prop) return false;
+      // STEP seeds omit property units. A manual write can explicitly clear one.
+      const seeded = there.source === undefined && there.unit === undefined && !view.getPropertyMutation(id, set, name);
+      return propertyAgrees(there, {
+        ...prop, value: unroundedPropertyValue(store, view, id, set, prop),
+        dataType: prop.dataType ?? PROPERTY_TYPE_NAMES[prop.type] ?? 'IfcLabel',
+        unit: seeded ? undefined : prop.unit,
+      });
+    },
+    sameQuantity(set: string, name: string, value: number, there: QuantityDeclaration | undefined) {
+      const qty = quantities.get(key(set, name));
+      if (!qty || !Number.isFinite(value)) return false;
+      const edit = view.getQuantityMutation(id, set, name);
+      const { roomValue, declaration } = quantityForRoom(qty, units, named, edit?.unitSiScale);
+      return roomValue === value && sameDeclaration(set, name, there, declaration);
+    },
+  };
+}
+
 function roomSubMap(doc: RoomDoc, path: string, bucket: 'psets' | 'quantities', setName: string): Map<string, unknown> {
   const entity = doc.getMap('entities').get(path) as RoomMap | undefined;
   const set = (entity?.get(bucket) as RoomMap | undefined)?.get(setName) as RoomMap | undefined;
@@ -244,16 +291,10 @@ export function mirrorQuantitySetInDoc(
     const quantity = wanted.get(name);
     if (quantity) {
       const edit = view.getQuantityMutation(entityId, qsetName, name);
-      const normalized = withNamedUnit(quantity, namedUnits, edit?.unitSiScale);
-      const converted = inUnitOfFile(normalized, units);
-      const roomValue = converted ?? normalized.value;
+      const { roomValue, declaration } = quantityForRoom(quantity, units, namedUnits, edit?.unitSiScale);
       if (!Number.isFinite(roomValue)) {
         throw new Error(`Quantity #${entityId} ${qsetName}.${name} has a non-finite value`);
       }
-      const declaration = converted !== null
-        ? declarationOf({ name: normalized.name, type: normalized.type, value: converted })
-        : declarationOf(normalized);
-
       const thereValue = shared.get(name);
       const thereDecl = typeof thereValue === 'number'
         ? api.declaredQuantity(doc, path, qsetName, name, thereValue)

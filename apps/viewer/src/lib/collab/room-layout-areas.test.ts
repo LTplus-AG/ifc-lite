@@ -46,7 +46,7 @@ import { createRemoteOverlayEntity, deleteRemoteOverlayEntity } from './remote-e
 import { bindRoomPropertyApi } from './room-property-api.js';
 import { roomUnitsOf } from './room-units.js';
 import { collabAttemptApis, type CollabAttempt } from './session-attempt.js';
-import { noteSent, unsentEdits } from './sent-edits.js';
+import { noteSent, noteTheirs, unsentEdits } from './sent-edits.js';
 
 const MODEL = 'owner-model';
 const ROOM_ID = 'room-14971';
@@ -313,7 +313,7 @@ async function setupSharedRoom(
   registerStoreSlot(livePeerStore, SLOT);
   const livePeerView = createModelMutationView(livePeerStore, 'live-peer');
   const livePeerRejected: string[] = [];
-  const detachLivePeer = attachRemoteApply(docApi, fakeSession(peerDoc), () => ({ modelId: 'live-peer', store: livePeerStore }), {
+  const detachLivePeer = attachRemoteApply(docApi, fakeSession(peerDoc), () => ({ modelId: 'live-peer', store: livePeerStore }), noteTheirs(() => livePeerView, {
     isLocallyDeleted: (_m, id) => livePeerView.isDeleted(id),
     onRejectedWrite: (reason) => livePeerRejected.push(reason),
     onEntityCreate: (target, path, ifcClass, attributes, source) =>
@@ -336,7 +336,7 @@ async function setupSharedRoom(
       if (reason) livePeerRejected.push(reason);
     },
     onEntityDelete: (_m, id) => { deleteRemoteOverlayEntity(livePeerStore, livePeerView, id); },
-  });
+  }));
 
   // Peer B: a persistent joiner running `createRoomReconstructor`.
   const peerJoiner = joiner(peerDoc, blobs, ROOM_ID);
@@ -564,6 +564,115 @@ describe('splitting a room in a shared room (#14971)', () => {
 });
 
 describe('merging two rooms in a shared room (#14971)', () => {
+  function addRightMetadata(text: string): string {
+    const right = /^#(\d+)=IFCSPACE\([^\n]*?'Right',/im.exec(text);
+    assert.ok(right);
+    const last = Math.max(...[...text.matchAll(/^#(\d+)=/gm)].map(match => Number(match[1])));
+    // The room carries only the display text of the list and the last
+    // NetPlannedArea. Neither is an edit to the original STEP records.
+    const rows = [
+      `#${last + 1}=IFCPROPERTYLISTVALUE('Finishes',$,(IFCLABEL('A'),IFCLABEL('B')),$);`,
+      `#${last + 2}=IFCPROPERTYSET('2BBBBBBBBBBBBBBBBBBB01',$,'Pset_Finishes',$,(#${last + 1}));`,
+      `#${last + 3}=IFCRELDEFINESBYPROPERTIES('2BBBBBBBBBBBBBBBBBBB02',$,$,$,(#${right[1]}),#${last + 2});`,
+      `#${last + 4}=IFCPROPERTYSINGLEVALUE('NetPlannedArea',$,IFCREAL(99.),$);`,
+      `#${last + 5}=IFCPROPERTYSET('2BBBBBBBBBBBBBBBBBBB03',$,'Pset_SpaceCommon',$,(#${last + 4}));`,
+      `#${last + 6}=IFCRELDEFINESBYPROPERTIES('2BBBBBBBBBBBBBBBBBBB04',$,$,$,(#${right[1]}),#${last + 5});`,
+    ];
+    return text.replace('ENDSEC;\nEND-ISO', [...rows, 'ENDSEC;\nEND-ISO'].join('\n'));
+  }
+
+  // A layout rewrite materializes GUID-less profile records that the portable
+  // STEP source cannot cover. Also exercise the same merge metadata and removal
+  // without rewriting geometry, so both participants can export the original file.
+  for (const mode of ['layout', 'metadata'] as const) {
+    it(`#14971 reconciles restored Right in one offline merge/undo update (${mode})`, async () => {
+      const room = await setupSharedRoom([
+        { x0: 0, x1: 2.5, name: 'Left' },
+        { x0: 2.5, x1: 4, name: 'Right' },
+      ], mode === 'metadata' ? { rewrite: addRightMetadata } : {});
+      try {
+        const [left, right] = room.spaceIds;
+        const path = pathForEntity(room.ownerStore, right);
+        assert.ok(path);
+        const liveId = entityForPath(room.livePeerStore, path);
+        assert.ok(liveId !== null);
+        const common = 'Pset_SpaceCommon', qto = 'Qto_SpaceBaseQuantities';
+        const live = () => readRoomNumbers(room.livePeerStore, room.livePeerView, liveId).summary;
+        assert.equal(live().GrossPlannedArea, 4.5);
+        if (mode === 'metadata') {
+          assert.equal(collab.getPropertyValue(room.peerDoc, path, 'Pset_Finishes', 'Finishes')?.value, 'A, B');
+          assert.equal(collab.getPropertyValue(room.peerDoc, path, common, 'NetPlannedArea')?.value, 99);
+        }
+        if (mode === 'layout') {
+          const merged = syncLayoutEdit(useViewerStore, MODEL,
+            [candidateFor(1, 0, 2.5, left), candidateFor(2, 2.5, 4, right)], [layoutFace(1, 0, 4)], STOREY);
+          assert.deepEqual(merged.deleted, [right]);
+        } else {
+          recordModellingEdit(useViewerStore, MODEL, (_methods, draft) => {
+            draft.getMutationView().setQuantity(left, qto, 'GrossFloorArea', 12, QuantityType.Area);
+            draft.removeEntity(right);
+          });
+        }
+        assert.equal(collab.hasEntity(room.ownerDoc, path), false);
+        useViewerStore.getState().undo(MODEL);
+        assert.ok(collab.hasEntity(room.ownerDoc, path));
+        useViewerStore.getState().setProperty(MODEL, right, common, 'GrossPlannedArea', 200, PropertyValueType.Real);
+        // No type-map event to rescue a missed quantity on the replaced root.
+        collab.setQuantityValue(room.ownerDoc, path, qto, 'GrossFloorArea', 8);
+
+        const actions: string[] = [];
+        room.peerDoc.getMap('entities').observe(event => {
+          const change = event.changes.keys.get(path);
+          if (change) actions.push(change.action);
+        });
+        // joinFresh delivers exactly one Yjs update to the STEP-backed live
+        // observer (the owner's path), then reconstructs a new recipient.
+        const { model } = await room.joinFresh();
+        assert.deepEqual(actions, ['update']);
+        assert.equal(entityForPath(room.livePeerStore, path), liveId);
+        assert.ok(model.ifcDataStore);
+        const fresh = readRoomNumbers(model.ifcDataStore, null, localIdOf(model, path)).summary;
+        assert.equal(fresh.GrossPlannedArea, 200);
+        assert.equal(fresh.GrossFloorArea, 8);
+        assert.equal(live().GrossPlannedArea, 200, 'live Right must receive the offline planned area');
+        assert.deepEqual(live(), fresh);
+
+        const checkStep = async (modelId: string, dataStore: IfcDataStore, mutationView?: MutablePropertyView) => {
+          const { content } = await exportModelStep({
+            modelId, dataStore, mutationView, scheduleState: null,
+            options: { schema: 'IFC4', applyMutations: true, includeGeometry: true },
+          });
+          const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : content;
+          const saved = await new IfcParser().parseColumnar(Uint8Array.from(bytes).buffer, { disableWorkerScan: true });
+          registerStoreSlot(saved, SLOT);
+          const spaces = [...saved.entities.expressId].filter(id => saved.entities.getTypeName(id) === 'IfcSpace');
+          assert.equal(spaces.length, 2, modelId);
+          const matches = spaces.filter(id => pathForEntity(saved, id) === path);
+          assert.equal(matches.length, 1, modelId);
+          const [id] = matches;
+          assert.deepEqual(saved.getProperties(id).filter(s => s.name === common)
+            .flatMap(s => s.properties.filter(p => p.name === 'GrossPlannedArea').map(p => p.value)), [200], modelId);
+          assert.deepEqual(saved.getQuantities(id).filter(s => s.name === qto)
+            .flatMap(s => s.quantities.filter(q => q.name === 'GrossFloorArea').map(q => q.value)), [8], modelId);
+          if (mode === 'metadata' && mutationView) {
+            const sets = saved.getProperties(id);
+            const finishes = sets.filter(s => s.name === 'Pset_Finishes')
+              .flatMap(s => s.properties.filter(p => p.name === 'Finishes'));
+            assert.deepEqual(finishes.map(p => [p.structure, p.values]), [['list', ['A', 'B']]], 'live STEP retains IfcPropertyListValue');
+            const net = sets.filter(s => s.name === common)
+              .map(s => s.properties.find(p => p.name === 'NetPlannedArea')?.value);
+            assert.deepEqual(net.sort(), [4.5, 99], 'live STEP retains both same-named properties');
+            assert.equal(mutationView.getQuantityMutation(liveId, qto, 'Height'), undefined, 'unchanged Height was not rewritten');
+          }
+        };
+        await checkStep('live-peer', room.livePeerStore, room.livePeerView);
+        if (mode === 'metadata') await checkStep(model.id, model.ifcDataStore);
+      } finally {
+        room.cleanup();
+      }
+    });
+  }
+
   it('sends the merged outline and combined areas/volume, and undo restores both rooms with their quantity types and units', async () => {
     const room = await setupSharedRoom([
       { x0: 0, x1: 2.5, name: 'Left' },

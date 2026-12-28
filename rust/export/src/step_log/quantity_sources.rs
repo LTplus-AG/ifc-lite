@@ -27,6 +27,7 @@ use super::values::Unwritable;
 
 #[path = "quantity_order.rs"]
 mod order;
+use order::{claimant, pair, renamed_claimant};
 
 /// `IfcPhysicalQuantity.Name`, `IfcPhysicalSimpleQuantity.Unit`, and the value of every simple quantity.
 const NAME_SLOT: usize = 0;
@@ -48,6 +49,10 @@ pub(crate) struct QuantityCopy {
     pub(crate) members: Vec<QuantityMember>,
     pub(crate) preserve_empty_source: bool,
     pub(crate) replaces: Option<(u32, Vec<u32>)>,
+    /// Source set id for preserving edited quantities' `Unit` (`None` when recreated over a deleted set).
+    pub(crate) source_units_set: Option<u32>,
+    /// Original file name when the source set was renamed in the session.
+    pub(crate) source_file_name: Option<String>,
     /// Source relation and whether to emit before its first surviving set (#15056).
     pub(crate) anchor_rel: Option<(u32, bool)>,
 }
@@ -88,22 +93,6 @@ fn source_sets(pass: &Pass<'_, '_>, rels: &[(u32, u32)], sets: &[QSet]) -> Vec<S
     found
 }
 
-/// Which of the sets the log gave `name` an edit under it is about, where no set of
-/// the file claims it: the first one with the quantity, or else the first one.
-fn renamed_claimant(sources: &[SourceSet], name: &str, quantity: &str) -> Option<u32> {
-    let mut named = sources.iter().filter(|s| s.renamed && s.name == name);
-    let first = named.clone().next()?;
-    Some(named.find(|s| s.members.iter().any(|m| m == quantity)).unwrap_or(first).id)
-}
-
-/// The set an edit under `name` is about: the base has file names,
-/// and gives a member to the first set of that name that has it.
-fn claimant(base: &[QSet], sources: &[SourceSet], name: &str, quantity: &str) -> Option<u32> {
-    let mut named = base.iter().filter(|s| s.name == name);
-    let Some(first) = named.clone().next() else { return renamed_claimant(sources, name, quantity) };
-    named.find(|s| s.quantities.iter().any(|q| q.name == quantity)).unwrap_or(first).source
-}
-
 /// `withCurrentSetNames`: the base reads the file, so a renamed set still has
 /// its old name there and the edits under the new name stand in a second set.
 fn bring_together(pass: &Pass<'_, '_>, entity: u32, base: &[QSet], sources: &[SourceSet], sets: &mut Vec<QSet>, names: &mut Vec<String>) {
@@ -138,23 +127,6 @@ fn bring_together(pass: &Pass<'_, '_>, entity: u32, base: &[QSet], sources: &[So
             names.push(source.name.clone());
         }
     }
-}
-
-/// `pairSources`: the source of each set, by its record, and by name where
-/// that leaves one set and one source of the name.
-fn pair(sets: &[QSet], sources: &[SourceSet]) -> Vec<Option<usize>> {
-    let mut pairs: Vec<Option<usize>> =
-        sets.iter().map(|set| sources.iter().position(|s| set.source == Some(s.id) && s.name == set.name)).collect();
-    for (at, set) in sets.iter().enumerate() {
-        if pairs[at].is_some() || sets.iter().zip(&pairs).filter(|(other, paired)| paired.is_none() && other.name == set.name).count() > 1 {
-            continue;
-        }
-        let mut free = (0..sources.len()).filter(|&s| sources[s].name == set.name && !pairs.contains(&Some(s)));
-        if let (Some(only), None) = (free.next(), free.next()) {
-            pairs[at] = Some(only);
-        }
-    }
-    pairs
 }
 
 /// `quantityRecord`: class and attributes of a simple quantity.
@@ -254,7 +226,7 @@ fn members_of(
             .is_some_and(|n| pass.is_deleted(n as u32));
         let untouched = !unit_deleted
             && match edit_of(&row.name) {
-                Some(edit) => !edit.names_unit && ty == quantity_entity(row.ty) && value.is_some() && numeric == Some(row.value),
+                Some(edit) => edit.unit.is_none() && !edit.unit_removed && ty == quantity_entity(row.ty) && value.is_some() && numeric == Some(row.value),
                 None => value == Some(row.value) || value_of(in_file.as_ref()) == Some(row.value),
             };
         changed |= !untouched;
@@ -352,7 +324,16 @@ pub(crate) fn collect_quantity_sets(
             texts.dedup();
             let text = if texts.len() == 1 { texts.remove(0) } else { None };
             replaced.extend(unpaired);
-            copies.push(QuantityCopy { name: set.name.clone(), text, members: rows_alone(set), replaces: None, anchor_rel: None, preserve_empty_source: false });
+            copies.push(QuantityCopy {
+                name: set.name.clone(),
+                text,
+                members: rows_alone(set),
+                preserve_empty_source: false,
+                replaces: None,
+                source_units_set: None,
+                source_file_name: None,
+                anchor_rel: None,
+            });
             copy_sources.push(None);
             continue;
         };
@@ -374,7 +355,17 @@ pub(crate) fn collect_quantity_sets(
         replaced.insert(at);
         let members = plan.map_or_else(|| rows_alone(set), |(members, _)| members);
         let text = text_of(source.id)?;
-        copies.push(QuantityCopy { name: set.name.clone(), text, members, replaces: Some((source.id, source.rels.clone())), anchor_rel: None, preserve_empty_source: false });
+        copies.push(QuantityCopy {
+            name: set.name.clone(),
+            text,
+            members,
+            preserve_empty_source: false,
+            replaces: Some((source.id, source.rels.clone())),
+            source_units_set: (!source.deleted).then_some(source.id),
+            source_file_name: (!source.deleted && source.file_name != set.name)
+                .then(|| source.file_name.clone()),
+            anchor_rel: None,
+        });
         copy_sources.push(Some(at));
     }
     order::place_copies(&sources, &mut replaced, &mut copies, copy_sources, text_of)?;

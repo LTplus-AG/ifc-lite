@@ -23,6 +23,8 @@ pub(crate) struct Pass<'s, 'a> {
     pub(crate) src: &'s Source<'a>,
     /// Source schema family (`IFC2X3` / `IFC4` / `IFC4X3` / `IFC5`).
     pub(crate) schema: &'static str,
+    /// Target schema family governing count rounding and `IfcQuantityNumber` omission.
+    pub(crate) count_schema: &'static str,
     /// The finished file holds counts as whole numbers only (#14817): its schema decides, in a merge the merged file's.
     pub(crate) whole_counts: bool,
     pub(crate) overlay: Overlay,
@@ -91,6 +93,7 @@ impl<'s, 'a> Pass<'s, 'a> {
         Pass {
             src,
             schema,
+            count_schema: schema,
             whole_counts: super::counts::are_whole(schema),
             overlay,
             ledger: Ledger::default(),

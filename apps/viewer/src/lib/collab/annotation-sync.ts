@@ -94,7 +94,9 @@ export interface AnnotationInboundCtx {
 /**
  * Observe the room's annotations and reflect peers' pins into the local slice.
  * Skips our own writes (`txn.local`) and never overwrites a locally-authored pin
- * with its echo. Does an initial pull so a late joiner sees existing pins.
+ * with its echo. A pin a peer deletes goes here too, whoever wrote it; one of
+ * ours that has not reached the room yet stays. Does an initial pull so a late
+ * joiner sees existing pins.
  * Returns a teardown.
  */
 export function attachAnnotationInbound(
@@ -105,11 +107,16 @@ export function attachAnnotationInbound(
   const doc = session.doc;
   const map = api.annotationsMap(doc);
 
+  /** The pins the room had after the last change, ours included. */
+  let inRoom: ReadonlySet<string> = new Set();
+
   const apply = (isLocalTxn: boolean) => {
-    if (isLocalTxn) return; // our own mirror writes — ignore (no echo)
-    const myId = ctx.myId();
     const remote = new Map<string, CrdtAnnotationRecord>();
     for (const r of api.iterAnnotations(doc)) remote.set(r.id, r);
+    const before = inRoom;
+    inRoom = new Set(remote.keys());
+    if (isLocalTxn) return; // our own mirror writes — ignore (no echo)
+    const myId = ctx.myId();
     const local = ctx.getLocal();
     for (const r of remote.values()) {
       const incoming = recordToAnnotation(r, myId);
@@ -123,9 +130,9 @@ export function attachAnnotationInbound(
       ctx.upsertRemote(incoming);
     }
     for (const [id, a] of local) {
-      // Remove a pin that's gone from the room — but only peer-authored ones, so
-      // a brief CRDT lag can't wipe your own just-created pin before it round-trips.
-      if (a.remote && !remote.has(id)) ctx.removeRemote(id);
+      // Gone from the room. One of our own pins was deleted by a peer only if this
+      // change took it out: before that it may just not have reached the room yet.
+      if (!remote.has(id) && (a.remote || before.has(id))) ctx.removeRemote(id);
     }
   };
 

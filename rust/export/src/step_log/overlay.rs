@@ -22,7 +22,6 @@ use serde_json::Value;
 
 use super::base::{pvt, BaseSets, PSet, Prop, QSet};
 use super::jsval::{json_number, json_to_js_string};
-pub(crate) use super::quantity_replay::QuantMut;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Op {
@@ -37,6 +36,16 @@ pub(crate) struct PropMut {
     pub(crate) value_type: Option<u8>,
     pub(crate) unit: Option<String>,
     pub(crate) data_type: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct QuantMut {
+    pub(crate) op: Op,
+    pub(crate) value: Option<f64>,
+    pub(crate) quantity_type: Option<u8>,
+    pub(crate) unit: Option<String>,
+    pub(crate) unit_removed: bool,
+    pub(crate) unit_si_scale: Option<f64>,
 }
 
 /// A set-level history entry: which name an entity touched, and whether the
@@ -316,7 +325,7 @@ impl Overlay {
             let ty = m.get("type").and_then(json_number).map_or(pvt::STRING, |n| n as u8);
             let unit = m.get("unit").and_then(Value::as_str).map(str::to_string);
             let data_type = m.get("dataType").and_then(Value::as_str).map(str::to_string);
-            properties.push(Prop { name, ty, value, unit, data_type });
+            properties.push(Prop { name, ty, value, unit, unit_si_scale: None, data_type });
         }
         self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), properties: properties.clone() });
         for p in properties {
@@ -377,15 +386,5 @@ impl Overlay {
             Some(slot) => slot.1 = value,
             None => attrs.push((name.to_string(), value)),
         }
-    }
-
-    /// Fail closed on unit-bearing quantities written into a deleted set until
-    /// #14673 implements quantity unit serialization (avoids silent project-unit scaling).
-    pub(crate) fn reject_deleted_qset_unit(&self, e: u32, set: &str, name: &str, unit: Option<&str>) -> Result<(), String> {
-        let Some(unit) = unit.map(str::trim).filter(|u| !u.is_empty()) else { return Ok(()); };
-        if self.deleted_qsets.contains(&(e, set.to_string())) {
-            return Err(format!("entity #{e}: quantity {set}.{name} written into a deleted set with unit {unit:?} is not supported until #14673"));
-        }
-        Ok(())
     }
 }

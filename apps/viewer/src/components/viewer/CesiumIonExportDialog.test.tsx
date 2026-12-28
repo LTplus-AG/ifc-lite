@@ -129,8 +129,11 @@ test('#14672 a value saved without its unit is reported with the upload and does
   type(document.querySelector<HTMLInputElement>('#ion-token')!, 'private-test-token');
   click(button('Upload'));
   await waitFor(() => !!sent, 'the warning must not stop the upload');
-  await waitFor(() => !!document.body.textContent?.includes('The unit "furlong" could not be written for Pset_New.A of IfcWall'), 'the warning must be shown');
-  assert.ok(document.body.textContent?.includes('Submitted for tiling'));
+  await waitFor(() => !!document.querySelector('[data-export-dialog-shell]')?.textContent?.includes('Submitted for tiling'), 'the upload must succeed');
+  const warning = document.querySelector('[data-export-dialog-shell] details li')?.textContent ?? '';
+  assert.match(warning, /The unit "furlong" could not be written/);
+  assert.match(warning, /The project unit will apply/);
+  assert.match(warning, /Pset_New\.A .*IfcWall "Wall A" \(#\d+\)/);
 });
 
 test('#10647 georef notice cannot close the dialog while an upload runs', async () => {

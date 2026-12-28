@@ -34,12 +34,15 @@ pub(crate) enum CollectedQSets {
     TypeOwned(Vec<TypeQuantityPlan>),
 }
 
+/// One host's regenerated property sets, reusable source atoms, and preserved set Descriptions.
+pub(crate) type RegeneratedPSetEntry = (u32, Vec<PSet>, ReuseByName, HashMap<String, String>);
+
 /// What the generation phase consumes.
 #[derive(Default)]
 pub(crate) struct Collected {
-    /// Each host's regenerated sets, with the source atoms they may reuse and
-    /// the source sets they replace (#12616).
-    pub(crate) new_psets: Vec<(u32, Vec<PSet>, ReuseByName)>,
+    /// Each host's regenerated sets, with the source atoms they may reuse, the
+    /// source sets they replace (#12616), and preserved set Descriptions (#14673).
+    pub(crate) new_psets: Vec<RegeneratedPSetEntry>,
     /// Each host's regenerated quantity sets, each with the source set it replaces (#12656).
     pub(crate) new_qsets: Vec<(u32, CollectedQSets)>,
 }
@@ -176,11 +179,36 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         for (name, set, rel) in offers.iter().filter(|(name, ..)| regenerated.contains(name)) {
             reuse.offer(pass, entity, name, *set, *rel, live.get(name).map_or(&[], Vec::as_slice));
         }
+        let descriptions = super::units::collect_pset_descriptions(pass, entity, &offers, &regenerated);
         if !relevant.is_empty() {
-            out.new_psets.push((entity, relevant, reuse));
+            out.new_psets.push((entity, relevant, reuse, descriptions));
         }
     }
 
+    out.new_qsets = collect_host_qsets(pass, base, &index, quant_groups, &mut detachments)?;
+
+    detachments.settle(pass, &index)?;
+    split_for_ifc2x3(pass, &index);
+    retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, reuse, _)| reuse));
+    retain_collected_qset_members(pass, &out.new_qsets);
+
+    for (entity, _) in &attributes {
+        if pass.is_overlay_created(*entity) || !pass.has_emittable_host_bytes(*entity) {
+            continue;
+        }
+        pass.nominees.attribute.insert(*entity);
+    }
+    Ok(out)
+}
+
+fn collect_host_qsets(
+    pass: &mut Pass<'_, '_>,
+    base: &mut BaseSets<'_, '_>,
+    index: &RelationIndex,
+    quant_groups: Vec<(u32, Vec<String>)>,
+    detachments: &mut SharedSetDetachments,
+) -> Result<Vec<(u32, CollectedQSets)>, Unwritable> {
+    let mut out = Vec::new();
     for (entity, names) in quant_groups {
         if pass.is_deleted(entity) {
             continue;
@@ -190,28 +218,16 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         }
         let attachments: Vec<_> = index.attachments(entity).collect();
         if pass.type_of(entity).is_some_and(|t| is_type_class(&t)) {
-            let plans = collect_type_quantity_sets(pass, entity, &names, &attachments, &mut detachments)?;
+            let plans = collect_type_quantity_sets(pass, entity, &names, &attachments, detachments)?;
             if !plans.is_empty() {
-                out.new_qsets.push((entity, CollectedQSets::TypeOwned(plans)));
+                out.push((entity, CollectedQSets::TypeOwned(plans)));
             }
         } else {
-            let copies = collect_quantity_sets(pass, base, entity, names, &attachments, &mut detachments)?;
+            let copies = collect_quantity_sets(pass, base, entity, names, &attachments, detachments)?;
             if !copies.is_empty() {
-                out.new_qsets.push((entity, CollectedQSets::Occurrence(copies)));
+                out.push((entity, CollectedQSets::Occurrence(copies)));
             }
         }
-    }
-
-    detachments.settle(pass, &index)?;
-    split_for_ifc2x3(pass, &index);
-    retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, reuse)| reuse));
-    retain_collected_qset_members(pass, &out.new_qsets);
-
-    for (entity, _) in &attributes {
-        if pass.is_overlay_created(*entity) || !pass.has_emittable_host_bytes(*entity) {
-            continue;
-        }
-        pass.nominees.attribute.insert(*entity);
     }
     Ok(out)
 }

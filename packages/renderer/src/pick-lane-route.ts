@@ -127,6 +127,19 @@ export function laneRouteMeshes(scene: Pick<Scene, 'getMeshes'>, options?: PickO
     && isEntityVisible(mesh.expressId, options?.hiddenIds, options?.isolatedIds));
 }
 
+/**
+ * Whether the CPU raycast has exact triangles for everything mesh-like the
+ * scene draws, given that the scene as a whole keeps its CPU geometry. Released
+ * instances, buckets moved to disk and `Renderer.addMesh` geometry have none.
+ */
+export function cpuRaycastCoversMeshes(
+  scene: Pick<Scene, 'getMeshes'> & Partial<Pick<Scene, 'getReleasedInstanceModelIndices' | 'coldBuckets'>>,
+  options?: PickOptions,
+): boolean {
+  return !scene.getReleasedInstanceModelIndices?.().length && !scene.coldBuckets?.size
+    && laneRouteMeshes(scene, options).length === 0;
+}
+
 /** The one model index every entry names, or undefined when none or several. */
 function soleModelIndex(indices: Iterable<number | undefined>): number | undefined {
   let found: number | undefined;

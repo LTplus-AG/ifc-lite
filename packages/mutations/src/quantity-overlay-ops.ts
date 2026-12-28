@@ -17,7 +17,7 @@ export { settlePendingQuantityUnits };
 import { ownUnitSize, type RecordedUnit } from './quantity-unit-size.js';
 export { deleteQuantityOverlay, deleteQuantitySetOverlayOp } from './quantity-member-delete.js';
 import { findNamedMember, upsertNamedMember } from './overlay-member-index.js';
-import { overlayRowKey, overlayRowPrefix } from './overlay-row-key.js';
+import { overlayRowKey, overlayRowsOfSet } from './overlay-row-key.js';
 import { dropReplacedQuantities } from './replaced-set-members.js';
 import { historyRows, type QuantityRow } from './set-history-rows.js';
 import {
@@ -209,7 +209,8 @@ export function writeQuantityOverlay(
   const key = overlayRowKey(entityId, qsetName, quantName);
   const baseQsets = ctx.getBaseQuantitiesForEntity(entityId);
 
-  const own = ctx.deletedQsets.has(`${entityId}:${qsetName}`) ? undefined : findQuantityInBaseSets(baseQsets, qsetName, quantName);
+  const setMasked = ctx.deletedQsets.has(`${entityId}:${qsetName}`);
+  const own = setMasked ? undefined : findQuantityInBaseSets(baseQsets, qsetName, quantName);
   const existing = ctx.quantityMutations.get(key);
   const hasSource = ctx.hasQuantityBase();
   let effectiveRecorded = typeof requested === 'object' && requested !== null ? requested : undefined;
@@ -226,7 +227,7 @@ export function writeQuantityOverlay(
   const existingNewQset = ctx.newQsets.get(entityId)?.get(qsetName);
   const before = quantityHistoryBefore(
     existing,
-    baseQsets,
+    setMasked ? [] : baseQsets, // A new set takes nothing from the deleted one, no unit either (#14827).
     findNamedMember(existingNewQset?.quantities, quantName),
     qsetName,
     quantName,
@@ -246,7 +247,7 @@ export function writeQuantityOverlay(
   const rowSiScale = effectiveUnit !== undefined && ownUnitSize(own, qType, effectiveUnit) === undefined
     ? recordedScale : undefined;
 
-  const qsetExistsInBase = baseQsets.some(q => q.name === qsetName);
+  const qsetExistsInBase = !setMasked && baseQsets.some(q => q.name === qsetName);
   const qsetExistsInNew = existingNewQset !== undefined;
 
   if (!qsetExistsInBase && !qsetExistsInNew) {
@@ -330,10 +331,5 @@ export function removeQuantityMutationOverlay(
     entityQsets.delete(qsetName);
     if (entityQsets.size === 0) ctx.newQsets.delete(entityId);
   }
-  deleteRowsOfSet(ctx, entityId, qsetName);
-}
-
-function deleteRowsOfSet(ctx: QuantityOverlayContext, entityId: number, qsetName: string): void {
-  const prefix = overlayRowPrefix(entityId, qsetName);
-  for (const key of ctx.quantityKeysByEntity.get(entityId) ?? []) if (key.startsWith(prefix)) ctx.deleteQuantityMutation(entityId, key);
+  for (const key of overlayRowsOfSet(ctx.quantityKeysByEntity.get(entityId), entityId, qsetName)) ctx.deleteQuantityMutation(entityId, key);
 }

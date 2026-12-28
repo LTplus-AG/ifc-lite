@@ -85,7 +85,11 @@ class DiskWorker {
   postMessage(request: OpfsWorkerRequest) {
     const { id } = request;
     const send = (data: OpfsWorkerResponse) => this.onmessage?.({ data });
-    if (request.kind === 'deleteEntry') disk.deleted.push(request.expectedDirName);
+    if (request.kind === 'deleteEntry') {
+      disk.deleted.push(request.expectedDirName);
+      const entry = disk.entries[request.key];
+      if (entry && (!request.expectedDirName || entry.dirName === request.expectedDirName)) delete disk.entries[request.key];
+    }
     if (request.kind === 'reclaimGeneration') disk.released++;
     if (request.kind === 'readFiles' && request.files.includes(disk.tooLarge)) {
       queueMicrotask(() => { // the files before it have arrived

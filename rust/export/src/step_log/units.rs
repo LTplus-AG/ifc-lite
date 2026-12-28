@@ -1,23 +1,36 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Unit-name normalisation and the project length-unit lookup
-//! (`step-map-unit.ts`), plus `conversionUnitSymbol` (`project-units-symbols.ts`).
-//!
-//! A regenerated property resolves an explicit unit from its symbol only when
-//! that names one of the project's length units, read with the session's edits
-//! as `unitChoices` does (#15062); everything else is written `$` (#14673),
-//! except that an edited member whose edit named no unit keeps its source
-//! `Unit` reference (`edited_source_member_units`).
+//! Unit-name normalisation (`step-map-unit.ts`), live unit-context helpers,
+//! and property/quantity explicit-unit readers shared across `step_log`.
 
+use std::collections::{HashMap, HashSet};
+
+use ifc_lite_core::project_units::measure::{measure_unit, MeasureUnit};
 use ifc_lite_core::slot;
 
-use super::base::refs;
+use super::base::{refs, BaseSets};
 use super::extract::extract_entity;
 use super::jsval::JsVal;
+use super::lines::read_slots;
 use super::live_members::current_line;
+use super::named_units::{same_scale, standard_unit, SCALE_TOLERANCE};
+use super::overlay::Overlay;
 use super::pass::Pass;
+use super::source::Source;
+use super::unit_resolve::{clean_enum, find_file_unit, resolve_unit_record, slot_ref_id, unit_type_slot, FileUnit, FoundUnit};
 
-/// `conversionUnitSymbol`: the one implementation lives in core (EXPORT-STEP-20).
-pub(crate) use ifc_lite_core::project_units::symbols::conversion_unit_symbol;
+pub(super) const UNIT_RECORDS: &[&str] = &[
+    "IFCSIUNIT",
+    "IFCCONVERSIONBASEDUNIT",
+    "IFCCONVERSIONBASEDUNITWITHOFFSET",
+    "IFCDERIVEDUNIT",
+    "IFCMONETARYUNIT",
+];
+pub(super) const NAMED_UNIT_RECORDS: &[&str] = &[
+    "IFCSIUNIT",
+    "IFCCONVERSIONBASEDUNIT",
+    "IFCCONVERSIONBASEDUNITWITHOFFSET",
+];
+const NO_DIMENSION: &str = "USERDEFINED";
 
 fn tokens(label: &str) -> Vec<String> {
     label
@@ -61,19 +74,15 @@ pub(crate) fn normalize_map_unit_name(unit_name: &str) -> String {
         return exact;
     }
     for suffix in ["S", "ES"] {
-        if let Some(stem) = key.strip_suffix(suffix) {
-            if let Some(singular) = canonical(stem) {
-                return singular;
-            }
+        if let Some(singular) = key.strip_suffix(suffix).and_then(canonical) {
+            return singular;
         }
     }
     normalized
 }
 
-/// Record `id` as the export writes it (`propertyRecord` with the view): with
-/// the session's edits, or created by it (#15062). A deleted record, and one
-/// that cannot be read or written, is no unit.
-fn live_record(pass: &Pass<'_, '_>, id: u32) -> Option<(String, Vec<JsVal>)> {
+/// Record `id` as the export writes it (`propertyRecord` with the view).
+pub(super) fn live_record(pass: &Pass<'_, '_>, id: u32) -> Option<(String, Vec<JsVal>)> {
     if pass.is_deleted(id) {
         return None;
     }
@@ -81,126 +90,26 @@ fn live_record(pass: &Pass<'_, '_>, id: u32) -> Option<(String, Vec<JsVal>)> {
     extract_entity(&line).map(|(_, ty, attrs)| (ty, attrs))
 }
 
-/// `assignedUnits`: the units the project assigns now. Of several projects the
-/// first in the file counts, created ones last.
-fn assigned_units(pass: &Pass<'_, '_>) -> Option<Vec<u32>> {
+/// `assignedUnits`: the units the project assigns now (first project in file order).
+pub(super) fn assigned_units(pass: &Pass<'_, '_>) -> Option<Vec<u32>> {
     let place = |id: u32| (pass.src.span(id).map_or(usize::MAX, |(start, _)| start), id);
     let project = pass.of_type("IFCPROJECT").into_iter().min_by_key(|&id| place(id))?;
-    Some(units_in_context(project, |id| live_record(pass, id)))
+    Some(
+        units_in_context(project, |id| live_record(pass, id))
+            .into_iter()
+            .filter(|&id| !pass.is_deleted(id))
+            .collect(),
+    )
 }
 
 /// The ids in the unit assignment of `project`, each record read by `record`.
-fn units_in_context(project: u32, record: impl Fn(u32) -> Option<(String, Vec<JsVal>)>) -> Vec<u32> {
+pub(super) fn units_in_context(project: u32, record: impl Fn(u32) -> Option<(String, Vec<JsVal>)>) -> Vec<u32> {
     let listed = |id: u32, slot: usize| record(id).map(|(_, attrs)| refs(attrs.get(slot))).unwrap_or_default();
     let assignment = listed(project, slot::IfcProject::UNITS_IN_CONTEXT.index());
     assignment.first().map(|&id| listed(id, slot::IfcUnitAssignment::UNITS.index())).unwrap_or_default()
 }
 
-/// `ROUNDED_FACTOR` (`named-units.ts`): files round factors to about seven
-/// digits, while the US survey foot is 2e-6 off the international foot and is
-/// not one.
-const ROUNDED_FACTOR: f64 = 1e-7;
-
-pub(super) fn same_scale(a: f64, b: f64) -> bool {
-    (a - b).abs() <= ROUNDED_FACTOR * a.abs().max(b.abs())
-}
-
-/// `nameKey` (`named-units.ts`): plain ASCII words, normalized for standard
-/// unit name lookup (`METER` -> `METRE`, separators collapsed to single spaces).
-fn standard_name_key(raw: &str) -> Option<String> {
-    let upper = raw.trim().to_ascii_uppercase();
-    let first = upper.as_bytes().first().copied()?;
-    if !first.is_ascii_alphabetic()
-        || !upper
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || matches!(b, b' ' | b'_' | b'.' | b'-'))
-    {
-        return None;
-    }
-    let mut collapsed = String::with_capacity(upper.len());
-    let mut prev_space = false;
-    for b in upper.bytes() {
-        if matches!(b, b' ' | b'_' | b'.' | b'-') {
-            if !prev_space {
-                collapsed.push(' ');
-                prev_space = true;
-            }
-        } else {
-            collapsed.push(b as char);
-            prev_space = false;
-        }
-    }
-    let trimmed = collapsed.trim().replace("METER", "METRE");
-    (!trimmed.is_empty()).then_some(trimmed)
-}
-
-/// Expected SI scale in metres when raw `unit_name` names a standard length
-/// unit by case-sensitive symbol (`mm`, `ft`, `m`, `µm`, `in`, `yd`, `mi`, ...)
-/// or by name (`FOOT`, `MILLIMETRE`, `US SURVEY FOOT`, ...) as `standardUnit`
-/// (`named-units.ts`) does; `None` for custom or non-standard names.
-fn standard_length_si_scale(raw: &str) -> Option<f64> {
-    // 1. Case-sensitive symbols (`symbolKey` + `bySymbol` in `named-units.ts`).
-    let sym = raw.trim().replace('\u{03BC}', "\u{00B5}");
-    match sym.as_str() {
-        "m" => return Some(1.0),
-        "in" => return Some(0.0254),
-        "ft" => return Some(0.3048),
-        "yd" => return Some(0.9144),
-        "mi" => return Some(1609.344),
-        _ => {}
-    }
-    if let Some(prefix_sym) = sym.strip_suffix('m') {
-        if let Some(row) = ifc_lite_core::SI_PREFIXES.iter().find(|p| p.symbol == prefix_sym) {
-            return Some(row.factor);
-        }
-    }
-    // 2. Re-ordered US survey foot spellings (`foot (US survey)`).
-    let trimmed = raw.trim();
-    if !trimmed.is_empty()
-        && trimmed
-            .bytes()
-            .all(|b| b.is_ascii_alphabetic() || matches!(b, b' ' | b'_' | b'.' | b',' | b'(' | b')' | b'-'))
-        && normalize_map_unit_name(trimmed) == "US SURVEY FOOT"
-    {
-        return Some(ifc_lite_core::US_SURVEY_FOOT_M);
-    }
-    // 3. Standard names (`nameKey` + `byName` in `named-units.ts`, plus `/[A-Z]{3}S$/` plural S).
-    let key = standard_name_key(trimmed)?;
-    let match_name = |candidate: &str| -> Option<f64> {
-        if candidate == "METRE" {
-            return Some(1.0);
-        }
-        if let Some(prefix) = candidate.strip_suffix("METRE") {
-            let prefix = prefix.strip_suffix(' ').unwrap_or(prefix);
-            if !prefix.is_empty() {
-                if let Some(mult) = ifc_lite_core::units::try_si_prefix_multiplier(prefix) {
-                    return Some(mult);
-                }
-            }
-        }
-        match candidate {
-            "INCH" | "INCHES" => Some(0.0254),
-            "FOOT" | "FEET" => Some(0.3048),
-            "US SURVEY FOOT" | "USSURVEYFOOT" => Some(ifc_lite_core::US_SURVEY_FOOT_M),
-            "YARD" => Some(0.9144),
-            "MILE" => Some(1609.344),
-            _ => None,
-        }
-    };
-    if let Some(scale) = match_name(&key) {
-        return Some(scale);
-    }
-    let bytes = key.as_bytes();
-    if bytes.len() >= 4
-        && bytes[bytes.len() - 1] == b'S'
-        && bytes[bytes.len() - 4..bytes.len() - 1].iter().all(u8::is_ascii_uppercase)
-    {
-        return match_name(&key[..key.len() - 1]);
-    }
-    None
-}
-
-fn measure_value(val: Option<&JsVal>) -> Option<f64> {
+pub(super) fn measure_value(val: Option<&JsVal>) -> Option<f64> {
     let n = match val? {
         JsVal::Num(n) => *n,
         JsVal::Arr(items) if items.len() == 2 => items[1].as_num()?,
@@ -209,128 +118,235 @@ fn measure_value(val: Option<&JsVal>) -> Option<f64> {
     (n.is_finite() && n > 0.0).then_some(n)
 }
 
-/// Live SI scale in metres of a length unit record (with session edits applied),
-/// bounded iteratively against cycles and deep conversion chains.
-fn live_length_unit_si_scale(pass: &Pass<'_, '_>, start: u32) -> Option<f64> {
-    const MAX_DEPTH: usize = 16;
-    let mut factor = 1.0_f64;
-    let mut current = start;
-    let mut seen = Vec::with_capacity(MAX_DEPTH);
-    while seen.len() < MAX_DEPTH {
-        if seen.contains(&current) {
-            return None;
-        }
-        seen.push(current);
-        let (ty, attrs) = live_record(pass, current)?;
-        let token = |s: usize| attrs.get(s).and_then(JsVal::as_str).map(|v| v.replace('.', "").to_uppercase()).unwrap_or_default();
-        match ty.as_str() {
-            "IFCSIUNIT" => {
-                if token(slot::IfcNamedUnit::UNIT_TYPE.index()) != "LENGTHUNIT"
-                    || token(slot::IfcSIUnit::NAME.index()) != "METRE"
-                {
-                    return None;
-                }
-                let prefix = token(slot::IfcSIUnit::PREFIX.index());
-                let mult = if prefix.is_empty() {
-                    1.0
-                } else {
-                    ifc_lite_core::units::try_si_prefix_multiplier(&prefix)?
-                };
-                let scale = factor * mult;
-                return (scale.is_finite() && scale > 0.0).then_some(scale);
-            }
-            "IFCCONVERSIONBASEDUNIT" => {
-                if token(slot::IfcNamedUnit::UNIT_TYPE.index()) != "LENGTHUNIT" {
-                    return None;
-                }
-                let mwu_id = *refs(attrs.get(slot::IfcConversionBasedUnit::CONVERSION_FACTOR.index())).first()?;
-                let (mwu_ty, mwu_attrs) = live_record(pass, mwu_id)?;
-                if mwu_ty != "IFCMEASUREWITHUNIT" {
-                    return None;
-                }
-                let step_val = measure_value(mwu_attrs.get(slot::IfcMeasureWithUnit::VALUE_COMPONENT.index()))?;
-                factor *= step_val;
-                if !factor.is_finite() || factor <= 0.0 {
-                    return None;
-                }
-                current = *refs(mwu_attrs.get(slot::IfcMeasureWithUnit::UNIT_COMPONENT.index())).first()?;
-            }
-            _ => return None,
-        }
-    }
-    None
+/// `neededUnitType`: `None` = any, `Some(None)` = monetary, `Some(Some(ut))` = typed.
+pub(super) fn needed_unit_type(measure: Option<&str>) -> Option<Option<&'static str>> {
+    let kind = measure.and_then(measure_unit)?;
+    Some(match kind {
+        MeasureUnit::Typed { unit_type, .. } => Some(unit_type),
+        MeasureUnit::Monetary => None,
+        MeasureUnit::Dimensionless => Some(NO_DIMENSION),
+    })
 }
 
-/// `isLengthUnitNamed` over the live record of `unit`, plus the standard-unit
-/// scale check (`assignedLength` / `findFileUnit` in `unit-choice.ts`) so a
-/// record renamed to a standard unit name or symbol with a different size is
-/// rejected.
-fn is_length_unit_named(pass: &Pass<'_, '_>, unit: u32, preferred: &str, expected_scale: Option<f64>) -> bool {
-    let Some((ty, attrs)) = live_record(pass, unit) else { return false };
-    let token = |slot: usize| attrs.get(slot).and_then(JsVal::as_str).map(|s| s.replace('.', "").to_uppercase()).unwrap_or_default();
-    if token(slot::IfcNamedUnit::UNIT_TYPE.index()) != "LENGTHUNIT" {
+/// Whether live record `id` is a unit whose stated `UnitType` fits `unit_type`.
+pub(super) fn fits(pass: &Pass<'_, '_>, id: u32, unit_type: Option<Option<&str>>, named_only: bool) -> bool {
+    let Some((ty, attrs)) = live_record(pass, id) else { return false };
+    let allowed = if named_only { NAMED_UNIT_RECORDS } else { UNIT_RECORDS };
+    if ty != "IFCCONTEXTDEPENDENTUNIT" && !allowed.contains(&ty.as_str()) {
         return false;
     }
-    let name_matches = match ty.as_str() {
+    let Some(expected) = unit_type else { return true };
+    if ty == "IFCMONETARYUNIT" {
+        return expected.is_none();
+    }
+    let Some(expected_ut) = expected else { return false };
+    clean_enum(attrs.get(unit_type_slot(&ty))).as_deref() == Some(expected_ut)
+}
+
+fn is_length_unit_named_raw(pass: &Pass<'_, '_>, unit: u32, preferred: &str) -> bool {
+    let Some((ty, attrs)) = live_record(pass, unit) else { return false };
+    if clean_enum(attrs.get(slot::IfcNamedUnit::UNIT_TYPE.index())).as_deref() != Some("LENGTHUNIT") {
+        return false;
+    }
+    match ty.as_str() {
         "IFCSIUNIT" => {
-            let name = format!("{}{}", token(slot::IfcSIUnit::PREFIX.index()), token(slot::IfcSIUnit::NAME.index()));
-            normalize_map_unit_name(&name) == preferred
+            let prefix = clean_enum(attrs.get(slot::IfcSIUnit::PREFIX.index())).unwrap_or_default();
+            let name = clean_enum(attrs.get(slot::IfcSIUnit::NAME.index())).unwrap_or_default();
+            normalize_map_unit_name(&format!("{prefix}{name}")) == preferred
         }
         "IFCCONVERSIONBASEDUNIT" => attrs
             .get(slot::IfcConversionBasedUnit::NAME.index())
             .and_then(JsVal::as_str)
             .is_some_and(|name| normalize_map_unit_name(name) == preferred),
         _ => false,
-    };
-    if !name_matches {
-        return false;
-    }
-    match expected_scale {
-        Some(expected) => live_length_unit_si_scale(pass, unit).is_some_and(|actual| same_scale(actual, expected)),
-        None => true,
     }
 }
 
-/// Normalised lookup key and optional standard SI scale for raw `unit_name`,
-/// enforcing the `unit-choice.ts` guard that non-standard inputs rewritten by
-/// `normalize_map_unit_name` (such as `metre/s` -> `METRE`) are rejected.
-fn unit_lookup_key(unit_name: &str) -> Option<(String, Option<f64>)> {
-    let preferred = normalize_map_unit_name(unit_name);
-    if preferred.is_empty() {
+/// `unitChoices.assignedLength` (`unit-choice.ts`), also used by `enumerated.rs`.
+pub(crate) fn assigned_length(
+    pass: &Pass<'_, '_>,
+    unit_name: &str,
+    measure: Option<&str>,
+    si_scale: Option<f64>,
+) -> Option<u32> {
+    let needed = needed_unit_type(measure);
+    if !matches!(needed, None | Some(Some("LENGTHUNIT"))) {
         return None;
     }
-    let expected = standard_length_si_scale(unit_name);
-    if expected.is_none() {
-        let collapsed = unit_name.trim().to_uppercase().split_whitespace().collect::<Vec<_>>().join(" ");
-        if preferred != collapsed {
-            return None;
+    let name = normalize_map_unit_name(unit_name);
+    let standard = standard_unit(unit_name, Some("LENGTHUNIT"));
+    let collapsed = unit_name.trim().to_uppercase().split_whitespace().collect::<Vec<_>>().join(" ");
+    if standard.is_none() && name != collapsed {
+        return None;
+    }
+    let id = assigned_units(pass)?.into_iter().find(|&each| is_length_unit_named_raw(pass, each, &name))?;
+    let own = resolve_unit_record(&|r| live_record(pass, r), id, false);
+    if standard.is_some() || si_scale.is_some() {
+        let one: Vec<FileUnit> = own.into_iter().collect();
+        return matches!(find_file_unit(&one, unit_name, Some(Some("LENGTHUNIT")), si_scale), FoundUnit::One(_))
+            .then_some(id);
+    }
+    let Some(own) = own else {
+        return Some(id);
+    };
+    let all_same = UNIT_RECORDS
+        .iter()
+        .flat_map(|ty| pass.of_type(ty))
+        .filter_map(|r| resolve_unit_record(&|x| live_record(pass, x), r, false))
+        .filter(|u| u.unit_type.as_deref() == Some("LENGTHUNIT") && normalize_map_unit_name(&u.symbol) == name)
+        .all(|u| same_scale(u.si_scale, own.si_scale, SCALE_TOLERANCE));
+    all_same.then_some(id)
+}
+
+/// Explicit unit of a source quantity (`quantity-collect.ts`).
+pub(super) fn quantity_explicit_unit(
+    src: &Source<'_>,
+    qty_ty: u8,
+    slot_val: Option<&JsVal>,
+    fallback_length_name: bool,
+) -> (Option<String>, Option<f64>, bool) {
+    let Some(val) = slot_val.filter(|v| !matches!(v, JsVal::Null)) else {
+        return (None, None, false);
+    };
+    let Some(unit_ref) = slot_ref_id(Some(val)) else {
+        return (None, None, true);
+    };
+    let expected = super::type_owned_quantities_units::expected_unit_type(qty_ty);
+    match resolve_unit_record(&|id| src.entity(id), unit_ref, fallback_length_name) {
+        Some(unit)
+            if expected.is_none_or(|e| unit.unit_type.as_deref() == Some(e))
+                && unit.si_scale.is_finite()
+                && unit.si_scale > 0.0 =>
+        {
+            (Some(unit.symbol), Some(unit.si_scale), false)
+        }
+        _ => (None, None, true),
+    }
+}
+
+/// Explicit `Unit` symbol and SI scale `resolvePropertyUnit` reports (#14673).
+pub(super) fn explicit_property_unit(
+    base: &BaseSets<'_, '_>,
+    o: &Overlay,
+    ty: &str,
+    attrs: &[JsVal],
+    data_type: Option<&str>,
+) -> (Option<String>, Option<f64>) {
+    let unit_ref = match ty {
+        "IFCPROPERTYBOUNDEDVALUE" => slot_ref_id(attrs.get(slot::IfcPropertyBoundedValue::UNIT.index())),
+        "IFCPROPERTYSINGLEVALUE" => slot_ref_id(attrs.get(slot::IfcPropertySingleValue::UNIT.index())),
+        "IFCPROPERTYLISTVALUE" => slot_ref_id(attrs.get(slot::IfcPropertyListValue::UNIT.index())),
+        "IFCPROPERTYENUMERATEDVALUE" => enumeration_unit_ref(base, o, attrs.get(slot::IfcPropertyEnumeratedValue::ENUMERATION_REFERENCE.index()), data_type),
+        _ => None,
+    };
+    let Some(unit_ref) = unit_ref else { return (None, None) };
+    let resolved = resolve_unit_record(&|id| base.live(o, id), unit_ref, false);
+    let measure = data_type.and_then(measure_unit);
+    let compatible = match (&resolved, measure) {
+        (Some(u), Some(MeasureUnit::Typed { unit_type, .. })) => u.unit_type.as_deref() == Some(unit_type),
+        (Some(u), Some(MeasureUnit::Monetary)) => u.unit_type.is_none(),
+        (Some(_), _) => true,
+        (None, _) => false,
+    };
+    match resolved.filter(|_| compatible) {
+        Some(u) => (Some(u.symbol), Some(u.si_scale)),
+        None => (Some(format!("#{unit_ref}")), None),
+    }
+}
+
+fn enumeration_unit_ref(base: &BaseSets<'_, '_>, o: &Overlay, reference: Option<&JsVal>, data_type: Option<&str>) -> Option<u32> {
+    let kind = data_type.and_then(measure_unit);
+    if data_type.is_some_and(|dt| {
+        kind.is_none() && !dt.eq_ignore_ascii_case("IFCREAL") && !dt.eq_ignore_ascii_case("IFCINTEGER")
+    }) {
+        return None;
+    }
+    let id = slot_ref_id(reference)?;
+    if let Some((_, attrs)) = base.live(o, id).filter(|(ty, _)| ty == "IFCPROPERTYENUMERATION") {
+        return slot_ref_id(attrs.get(slot::IfcPropertyEnumeration::UNIT.index()));
+    }
+    matches!(kind, Some(MeasureUnit::Typed { .. } | MeasureUnit::Monetary)).then_some(id)
+}
+
+fn source_pset_description(pass: &Pass<'_, '_>, set_id: u32) -> Option<String> {
+    let line = current_line(pass, set_id).ok()??;
+    let (_, slots) = read_slots(&line)?;
+    Some(slots.get(slot::IfcPropertySet::DESCRIPTION.index()).cloned().unwrap_or_else(|| "$".to_string()))
+}
+
+/// Collect `Description` tokens of replaced source `IfcPropertySet`s (#14673 comment 1).
+pub(crate) fn collect_pset_descriptions(
+    pass: &Pass<'_, '_>,
+    entity: u32,
+    offers: &[(String, u32, Option<u32>)],
+    regenerated: &HashSet<String>,
+) -> HashMap<String, String> {
+    let mut seen: HashMap<&str, (u32, Option<String>)> = HashMap::new();
+    for (name, set_id, _) in offers {
+        if !regenerated.contains(name) || super::cow::is_deleted_self_set(pass, entity, name) {
+            continue;
+        }
+        match seen.get_mut(name.as_str()) {
+            None => {
+                seen.insert(name.as_str(), (*set_id, source_pset_description(pass, *set_id)));
+            }
+            Some((first_id, desc)) if *first_id != *set_id => {
+                let other = source_pset_description(pass, *set_id);
+                if desc.is_none() || *desc != other {
+                    *desc = None;
+                }
+            }
+            Some(_) => {}
         }
     }
-    Some((preferred, expected))
+    seen.into_iter().filter_map(|(k, (_, v))| v.map(|d| (k.to_string(), d))).collect()
 }
 
-/// `assignedLength`: the length unit the project assigns now whose name
-/// normalises to `unit_name` (matching scale when `unit_name` is a standard
-/// length unit name or symbol), if any. The project, its assignment and the
-/// units are read with the session's edits (#15062). Without a project there is
-/// none.
-pub(crate) fn find_length_unit_reference(unit_name: &str, pass: &Pass<'_, '_>) -> Option<u32> {
-    let (preferred, expected) = unit_lookup_key(unit_name)?;
-    assigned_units(pass)?.into_iter().find(|&unit| is_length_unit_named(pass, unit, &preferred, expected))
+pub(super) struct SourceQtyUnit {
+    pub(super) types: HashSet<String>,
+    pub(super) unit: Option<Option<u32>>,
 }
 
-/// The unit a value that names `unit_name` refers to: the project's, else one
-/// the project assigned in the opened file. The session can take that one out
-/// of the assignment, but the record stays and still is the unit named (#15062).
-pub(crate) fn find_value_unit_reference(unit_name: &str, pass: &Pass<'_, '_>) -> Option<u32> {
-    let (preferred, expected) = unit_lookup_key(unit_name)?;
-    let former = || {
-        let project = pass.src.of_type("IFCPROJECT").first();
-        project.map(|&id| units_in_context(id, |record| pass.src.entity(record))).unwrap_or_default()
+pub(super) fn source_quantity_units(pass: &Pass<'_, '_>, set_id: u32) -> HashMap<String, SourceQtyUnit> {
+    let mut out: HashMap<String, SourceQtyUnit> = HashMap::new();
+    let Some((_, attrs)) = live_record(pass, set_id) else { return out };
+    let Some(JsVal::Arr(members)) = attrs.get(slot::IfcElementQuantity::QUANTITIES.index()) else { return out };
+    for member in members {
+        let Some(member_id) = member.as_num().filter(|&n| n >= 1.0 && n.fract() == 0.0).map(|n| n as u32) else {
+            continue;
+        };
+        let Some((ty, mattrs)) = live_record(pass, member_id) else { continue };
+        let Some(name) = mattrs.first().and_then(JsVal::as_str) else { continue };
+        let unit = match mattrs.get(slot::IfcPhysicalSimpleQuantity::UNIT.index()) {
+            None | Some(JsVal::Null) => None,
+            Some(JsVal::Num(n)) if n.is_finite() && *n >= 1.0 && n.fract() == 0.0 && *n <= u32::MAX as f64 => {
+                Some(Some(*n as u32))
+            }
+            Some(_) => Some(None),
+        };
+        match out.get_mut(name) {
+            Some(known) => {
+                known.types.insert(ty);
+                if known.unit.is_some() || unit.is_some() {
+                    known.unit = Some(None);
+                }
+            }
+            None => {
+                out.insert(name.to_string(), SourceQtyUnit { types: HashSet::from([ty]), unit });
+            }
+        }
+    }
+    out
+}
+
+pub(super) fn describe_element(pass: &Pass<'_, '_>, entity_id: u32) -> String {
+    let name = live_record(pass, entity_id)
+        .and_then(|(_, attrs)| attrs.get(slot::IfcRoot::NAME.index()).and_then(JsVal::as_str).map(str::to_string))
+        .filter(|s| !s.is_empty());
+    let ty = pass.type_of(entity_id).map(|u| ifc_lite_core::IfcType::from_str(&u).name().to_string()).unwrap_or_default();
+    let label = match name {
+        Some(n) => format!("{ty} {}", serde_json::to_string(&n).unwrap_or_else(|_| format!("\"{n}\""))),
+        None => ty,
     };
-    let units = assigned_units(pass)?;
-    units
-        .into_iter()
-        .chain(std::iter::once_with(former).flatten())
-        .find(|&unit| is_length_unit_named(pass, unit, &preferred, expected))
+    format!("{label} (#{entity_id})").trim_start().to_string()
 }

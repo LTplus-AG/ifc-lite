@@ -58,6 +58,7 @@ import {
 } from './reference-collector.js';
 import { applyPlacementAnonymization } from './anonymize-placement.js';
 import { applyScrub } from './anonymize-scrub.js';
+import { addWarning, type WarningDetailSink } from './export-warning-details.js';
 import { StepExporter } from './step-exporter.js';
 import type { AnonymizeOptions, AnonymizeResult } from './anonymize-types.js';
 import { isPropertySetDefinitionClass } from './type-owned-psets.js';
@@ -130,18 +131,15 @@ function dropExcludedPropertyReferences(
   excludedIds: ReadonlySet<number>,
   view: MutablePropertyView,
   schema: ReturnType<typeof stepSourceSchema>,
-): { droppedIds: number[]; warnings: string[] } {
+): { droppedIds: number[] } & WarningDetailSink {
   const droppedIds: number[] = [];
-  const warnings: string[] = [];
+  const sink: WarningDetailSink = { warnings: [], warningDetails: [] };
 
   for (const id of closureIds) {
     if ((index.typeOf(id) ?? '') !== 'IFCPROPERTYREFERENCEVALUE') continue;
     const record = readEntityArgs(store, index, id);
     if (!record) {
-      warnings.push(
-        `IfcPropertyReferenceValue #${id}: its source record could not be read, `
-          + 'so PropertyReference was not changed or reported as dropped.',
-      );
+      addWarning(sink, 'anonymizeReferenceUnreadable', { id });
       continue;
     }
 
@@ -155,7 +153,7 @@ function dropExcludedPropertyReferences(
     droppedIds.push(id);
   }
 
-  return { droppedIds, warnings };
+  return { droppedIds, ...sink };
 }
 
 /**
@@ -327,6 +325,12 @@ export function exportAnonymizedSubset(
         ...scrubResult.warnings,
         ...propertyReferenceResult.warnings,
         ...exportResult.stats.warnings,
+      ],
+      warningDetails: [
+        ...placementResult.warningDetails,
+        ...scrubResult.warningDetails,
+        ...propertyReferenceResult.warningDetails,
+        ...(exportResult.stats.warningDetails ?? []),
       ],
     },
   };

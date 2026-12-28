@@ -55,16 +55,36 @@ fn type_in_metre_project(extra: &str) -> String {
 }
 
 #[test]
-fn recreating_a_deleted_type_set_still_refuses_a_row_unit() {
-    // #14918: the deleted-set guard also applies to whole-set creation.
+fn recreating_a_deleted_type_set_keeps_the_row_unit() {
+    // #14918, #14673: the set made again after a deletion keeps the unit it names.
     let source = type_in_metre_project(MILLIMETRES);
     let delete = r#"{"type":"DELETE_QUANTITY_SET","entityId":10,"psetName":"Q_New"}"#;
-    let log = MutationLog::from_json(&format!(r#"{{"mutations":[{CREATE_LENGTH_SET},{delete},{CREATE_LENGTH_SET}]}}"#))
-        .unwrap();
-    let err = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::InvalidInput);
-    let msg = err.to_string();
-    assert!(msg.contains("Q_New.Length") && msg.contains("mm") && msg.contains("#14673"), "{msg}");
+    let log = format!(r#"{{"mutations":[{CREATE_LENGTH_SET},{delete},{CREATE_LENGTH_SET}]}}"#);
+    let (out, stats) = export(&source, &log, &StepOptions::default());
+    assert!(stats.warnings.is_empty(), "{:?}", stats.warnings);
+    assert_eq!(out.matches("=IFCQUANTITYLENGTH('Length',$,#40,10.,$);").count(), 1, "{out}");
+}
+
+#[test]
+fn a_changed_type_owned_quantity_keeps_the_unit_of_the_file() {
+    // The project uses metres. The type states its length in a foot of 0.3 m,
+    // which no standard unit matches, so only record #42 can carry it.
+    let source = type_in_metre_project(
+        "#40=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n\
+#41=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3),#1);\n\
+#42=IFCCONVERSIONBASEDUNIT(#40,.LENGTHUNIT.,'FOOT',#41);\n\
+#21=IFCQUANTITYLENGTH('Length',$,#42,30.,$);\n\
+#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Q1',$,$,(#21));\n",
+    )
+    .replace("'Basic Wall',$,$,$,", "'Basic Wall',$,$,(#20),");
+    for unit in ["", r#","unit":"ft","unitFromFile":true,"unitSiScale":0.3"#] {
+        let log = format!(
+            r#"{{"mutations":[{{"type":"UPDATE_QUANTITY","entityId":10,"psetName":"Q1","propName":"Length","oldValue":30,"newValue":31,"quantityType":0{unit}}}]}}"#
+        );
+        let (out, stats) = export(&source, &log, &StepOptions::default());
+        assert!(stats.warnings.is_empty(), "{:?}", stats.warnings);
+        assert!(out.contains("=IFCQUANTITYLENGTH('Length',$,#42,31.,$);"), "{unit}: {out}");
+    }
 }
 
 #[test]
@@ -536,7 +556,8 @@ fn unit_preservation_removal_noop_and_warnings_on_type_owned_quantities() {
 fn cross_file_unit_without_a_matching_reference_warns_or_refuses() {
     let opts = StepOptions::default();
 
-    // Cross-file unitFromFile:true onto a metre file whose quantity has $ (no mm record) warns instead of silently writing 9000 m.
+    // Cross-file standard unitFromFile:true onto a metre file synthesizes the missing mm unit (#14673);
+    // a non-standard unit absent from the file warns instead of silently writing 9000 m.
     let metre_only = ifc4(
         "#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
 #2=IFCUNITASSIGNMENT((#1));\n\
@@ -545,14 +566,24 @@ fn cross_file_unit_without_a_matching_reference_warns_or_refuses() {
 #21=IFCQUANTITYLENGTH('Length',$,$,4.,$);\n\
 #20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Q1',$,$,(#21));\n",
     );
-    let (out_warn, stats_warn) = export(
+    let (out_synth, stats_synth) = export(
         &metre_only,
         r#"{"mutations":[{"type":"UPDATE_QUANTITY","entityId":10,"psetName":"Q1","propName":"Length","oldValue":4000,"newValue":9000,"quantityType":0,"unit":"mm","unitFromFile":true,"unitSiScale":0.001}]}"#,
         &opts,
     );
+    assert!(stats_synth.warnings.is_empty(), "{:?}", stats_synth.warnings);
+    assert!(out_synth.contains("#22=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);"), "{out_synth}");
+    assert!(out_synth.contains("#23=IFCQUANTITYLENGTH('Length',$,#22,9000.,$);"), "{out_synth}");
+    assert!(out_synth.find("#22=").unwrap() < out_synth.find("#23=").unwrap(), "{out_synth}");
+
+    let (out_warn, stats_warn) = export(
+        &metre_only,
+        r#"{"mutations":[{"type":"UPDATE_QUANTITY","entityId":10,"psetName":"Q1","propName":"Length","oldValue":4000,"newValue":9000,"quantityType":0,"unit":"SPAN","unitFromFile":true}]}"#,
+        &opts,
+    );
     assert!(out_warn.contains("#22=IFCQUANTITYLENGTH('Length',$,$,9000.,$);"), "{out_warn}");
     assert!(
-        stats_warn.warnings.iter().any(|w| w.contains(r#"The unit "mm" could not be written"#)),
+        stats_warn.warnings.iter().any(|w| w.contains(r#"The unit "SPAN" could not be written"#)),
         "{:?}",
         stats_warn.warnings
     );
@@ -582,7 +613,16 @@ fn whole_type_set_keeps_the_row_unit_through_a_value_update() {
     assert!(stats.warnings.is_empty(), "{:?}", stats.warnings);
     assert!(out.contains("=IFCQUANTITYLENGTH('Length',$,#40,12.,$);"), "{out}");
 
+    // Standard unit absent from a metre project is synthesized before the quantity (#14673).
     let (out, stats) = export(&type_in_metre_project(""), &create, &opts);
-    assert!(out.contains("=IFCQUANTITYLENGTH('Length',$,$,10.,$);"), "{out}");
-    assert!(stats.warnings.iter().any(|w| w.contains(r#"The unit "mm" could not be written"#)), "{:?}", stats.warnings);
+    assert!(stats.warnings.is_empty(), "{:?}", stats.warnings);
+    assert!(out.contains("#11=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);"), "{out}");
+    assert!(out.contains("#12=IFCQUANTITYLENGTH('Length',$,#11,10.,$);"), "{out}");
+    assert!(out.find("#11=").unwrap() < out.find("#12=").unwrap(), "{out}");
+
+    // Unknown unit cannot be synthesized: writes $ and warns.
+    let create_bad = create.replace(r#""unit":"mm""#, r#""unit":"furlongs""#);
+    let (out_bad, stats_bad) = export(&type_in_metre_project(""), &create_bad, &opts);
+    assert!(out_bad.contains("=IFCQUANTITYLENGTH('Length',$,$,10.,$);"), "{out_bad}");
+    assert!(stats_bad.warnings.iter().any(|w| w.contains(r#"The unit "furlongs" could not be written"#)), "{:?}", stats_bad.warnings);
 }

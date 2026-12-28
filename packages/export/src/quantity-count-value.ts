@@ -13,7 +13,8 @@
 import type { Quantity } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { getWholeTypedSlots } from './attribute-real-slots.js';
-import { changedValueMessage, isGivenValue, type ChangedValue } from './changed-integer-values.js';
+import { changedValue, elementLabel, givenText, isGivenValue, type ChangedValue } from './changed-integer-values.js';
+import { warningDetail } from './export-warning-details.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { quantityTypeToIfcType, stepIntegerDigits, toStepReal } from './step-serialization.js';
 
@@ -45,9 +46,8 @@ export function changedCount(
   if (!isWholeCount(quantity, target)) return null;
   const written = quantityValueToken(quantity, target);
   if (isGivenValue(quantity.value, written)) return null;
-  const globalId = store.entities.getGlobalId(entityId);
-  const where = `Quantity '${quantity.name}' in '${setName}' of #${entityId}${globalId ? ` (${globalId})` : ''}`;
-  return { entityId, recordId, attribute: 'CountValue', written, message: changedValueMessage(where, quantity.value, written, 'quantity') };
+  return changedValue({ entityId, recordId, attribute: 'CountValue', written },
+    warningDetail('quantityRounded', { name: quantity.name, set: setName, element: elementLabel(store, entityId), value: givenText(quantity.value), written }));
 }
 
 /** A regenerated property's `NominalValue` token, with an `IfcCountMeasure` as whole digits where `target` wants them. */

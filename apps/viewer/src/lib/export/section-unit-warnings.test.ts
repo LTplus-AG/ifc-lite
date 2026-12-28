@@ -6,6 +6,9 @@
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
+import { registerLocale, setLocale } from '@/i18n/registry.js';
+import { exportWarnings } from './export-warnings.js';
+import { shownWarning } from './shown-warning.js';
 import { readFileSync } from 'node:fs';
 import { before, test } from 'node:test';
 import { PropertyValueType } from '@ifc-lite/data';
@@ -87,6 +90,17 @@ test('a section export says which elements of a unit warning it kept, and drops 
   assert.deepEqual(read(whole.warnings), Object.entries(VALUES).map(([unit, ids]) => [unit, `${ids.length * 2}`, '']).sort());
 
   const stats = await run(left);
+  // #14777 Appending the section summary must keep the original warning translatable.
+  const tag = 'de';
+  registerLocale(tag, (await import(`../../i18n/locales/${tag}.ts`)).default);
+  try {
+    setLocale(tag);
+    const line = exportWarnings(stats).map(w => shownWarning(w)).find(text => text.includes('furlong')) ?? '';
+    assert.match(line, /Projekteinheit.*4 von 6.*#51, #52, #53/);
+    assert.doesNotMatch(line, /The unit|section kept|could not be written/);
+  } finally {
+    setLocale('en');
+  }
   assert.deepEqual(read(stats.warnings), AFTER);
   // The ion upload compares the two lists, and a reader of the ids looks a line up by its text.
   assert.deepEqual(stats.unitWarnings, stats.warnings);

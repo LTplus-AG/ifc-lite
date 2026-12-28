@@ -1015,10 +1015,20 @@ END-ISO-10303-21;`;
   });
 
   it('#13360 review round 4 finding 4b drops non-IfcColourRgb refs and bare slot-7 numbers in renderingSelect', async () => {
-    const { editor, store, save } = await glassFixture('IFC4');
-    editor.setPositionalAttribute(46, 7, 5);
-    editor.setPositionalAttribute(46, 2, '#5');
-    setMaterialColorInStore(editor, store, 40, '#abc');
+    // Author the malformed slot-7 bare number in source STEP directly: #14996 refuses invalid positional SELECT overrides on edit.
+    const { editor, view, store, save } = await fixture('IFC4', `
+#40=IFCMATERIAL('Glass',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#45),$);
+#45=IFCSURFACESTYLE('Glazing',.POSITIVE.,(#46));
+#46=IFCSURFACESTYLERENDERING(#30,0.7,#5,$,$,$,#30,5,.GLASS.);`);
+    const { surfaceStyleId } = setMaterialColorInStore(editor, store, 40, '#abc');
+    const [renderingRef] = view.getNewEntity(surfaceStyleId)!.attributes[2] as string[];
+    const createdRendering = view.getNewEntity(Number(renderingRef.slice(1)))!;
+    expect(createdRendering.attributes[2]).toBeNull();
+    expect(createdRendering.attributes[6]).toBe('#30');
+    expect(createdRendering.attributes[7]).toBeNull();
     const reopened = (await open(save())).store;
     const { shading } = appearance(reopened, 40);
     expect(shading.attributes[2]).toBeNull();
@@ -1027,20 +1037,40 @@ END-ISO-10303-21;`;
   });
 
   it('#13360 mutant M5a drops an IfcColourRgb reference in SpecularHighlight slot 7 (PRRT_kwDOQ3UF-87Dj5yS)', async () => {
-    const { editor, store, save } = await glassFixture('IFC4');
-    const highlightRgb = editor.addEntity('IfcColourRgb', [null, 0.2, 0.4, 0.6]).expressId;
-    expect(highlightRgb).not.toBe(30);
-    editor.setPositionalAttribute(46, 7, `#${highlightRgb}`);
-    setMaterialColorInStore(editor, store, 40, '#abc');
+    // Author the malformed slot-7 IfcColourRgb reference in source STEP directly and check the created overlay before StepExporter runs.
+    const { editor, view, store, save } = await fixture('IFC4', `
+#40=IFCMATERIAL('Glass',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#45),$);
+#45=IFCSURFACESTYLE('Glazing',.POSITIVE.,(#46));
+#46=IFCSURFACESTYLERENDERING(#30,0.7,IFCNORMALISEDRATIOMEASURE(0.8),$,$,$,#30,#47,.GLASS.);
+#47=IFCCOLOURRGB($,0.2,0.4,0.6);`);
+    const { surfaceStyleId } = setMaterialColorInStore(editor, store, 40, '#abc');
+    const [renderingRef] = view.getNewEntity(surfaceStyleId)!.attributes[2] as string[];
+    const createdRendering = view.getNewEntity(Number(renderingRef.slice(1)))!;
+    expect(createdRendering.attributes[6]).toBe('#30');
+    expect(createdRendering.attributes[7]).toBeNull();
     const reopened = (await open(save())).store;
     const { shading } = appearance(reopened, 40);
     expect(shading.attributes[6]).toBe(30);
     expect(shading.attributes[7]).toBeNull();
   });
 
+  it('#14996 preserves original SpecularHighlight when a rejected bare number or ref edit targets slot 7', async () => {
+    for (const bad of [9, '#30'] as const) {
+      const { editor, store, save } = await glassFixture('IFC4');
+      editor.setPositionalAttribute(46, 7, bad);
+      const before = appearance((await open(save())).store, 40).shading.attributes[7];
+      expect(before).toEqual(['IFCSPECULAREXPONENT', 5]);
+      setMaterialColorInStore(editor, store, 40, '#abc');
+      expect(appearance((await open(save())).store, 40).shading.attributes[7]).toEqual(['IFCSPECULAREXPONENT', 5]);
+    }
+  });
+
   it('#13360 code review round 6 finding 3 refuses an unwritable created rendering instead of losing SELECT factors', async () => {
     const { editor, store, view } = await glassFixture('IFC4');
-    const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, 1, '.0.']).expressId;
+    const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, 1, null, null, null, null, null, '.0.']).expressId;
     editor.setAttribute(rendering, 'Transparency', '0.4');
     editor.setPositionalAttribute(45, 2, [`#${rendering}`]);
     const state = () => [

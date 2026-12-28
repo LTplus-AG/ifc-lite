@@ -17,6 +17,7 @@ import {
   percentToWorld,
   sectionAxisRange,
   storeyCutElevation,
+  storeyCutPosition,
   worldToPercent,
 } from './section-distance.js';
 
@@ -101,5 +102,26 @@ describe('collectStoreys', () => {
 
   it('a plan cut sits 1.2 m above the floor', () => {
     assert.equal(storeyCutElevation({ elevation: 2.8 }), 4);
+  });
+
+  it('#15587 excludes hidden models before storey deduplication so shorter hidden names cannot shift the cut', () => {
+    const models = new Map([
+      ['a', { visible: true, ifcDataStore: ds([[1, 'Ground floor', 0.0]]) }],
+      ['b', { visible: false, ifcDataStore: ds([[2, 'GF', 0.2]]) }],
+    ]);
+    const storeys = collectStoreys(models, null);
+    assert.deepEqual(storeys.map((s) => [s.name, s.elevation, s.modelId]), [
+      ['Ground floor', 0.0, 'a'],
+    ]);
+    const range = sectionAxisRange(box([0, 0, 0], [10, 4, 10]), 'down')!;
+    assert.equal(storeyCutPosition(storeys[0], range), 30);
+  });
+
+  it('#15587 returns no storeys when every federated model is hidden without falling back to legacy', () => {
+    const models = new Map([
+      ['a', { visible: false, ifcDataStore: ds([[1, 'Hidden floor', 0.0]]) }],
+    ]);
+    const legacy = ds([[9, 'Legacy floor', 1.5]]);
+    assert.deepEqual(collectStoreys(models, legacy), []);
   });
 });

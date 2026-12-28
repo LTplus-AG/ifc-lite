@@ -19,7 +19,7 @@ use super::jsval::JsVal;
 use super::pass::Pass;
 use super::source::Source;
 use super::type_owned_quantities_base::{strict_ref_list, BaseUnitInfo, MAX_TYPE_QUANTITY_REFS};
-use super::type_owned_quantities_units::{edit_changes_unit, TypeQuantityEdit};
+use super::type_owned_quantities_units::{edit_changes_unit, same_quantities, TypeQuantityEdit};
 use super::type_quantity_projection::{project, sets_unchanged, type_set_line, Projection};
 use super::values::Unwritable;
 
@@ -241,7 +241,7 @@ pub(crate) fn collect_type_quantity_sets(
                 let same_kind = base_quantities.iter().find(|b| b.name == q.name).is_some_and(|b| b.ty == q.ty);
                 edit_changes_unit(e, base_units.get(&q.name), same_kind)
             });
-            if base_quantities == qset.quantities && !unit_changed {
+            if same_quantities(&base_quantities, &qset.quantities) && !unit_changed {
                 continue;
             }
             replacements.insert(src.set_id, None);

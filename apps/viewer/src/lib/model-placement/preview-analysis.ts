@@ -4,6 +4,7 @@
 import type { ViewerState } from '@/store';
 import { placementFor } from './state';
 import { placementMoved, staleMeasurementIds } from './spatial-invalidation';
+import { equalRotation } from './rotation';
 import { equalTranslation } from './translation';
 
 // A deviation computation overwrites GPU buffers even if its result is later
@@ -23,8 +24,12 @@ export function createPreviewAnalysis() {
         state.mutationVersion === base.mutationVersion && state.georefMutations === base.georefMutations &&
         state.pointCloudAlignmentEnabled === base.pointCloudAlignmentEnabled &&
         state.modelPlacement.realignedFrameKey === base.modelPlacement.realignedFrameKey;
-      const committed = [...state.models.keys()].some((id) => !equalTranslation(
-        placementFor(state.modelPlacement, id).translation, placementFor(base.modelPlacement, id).translation));
+      const committed = [...state.models.keys()].some((id) => {
+        const current = placementFor(state.modelPlacement, id);
+        const initial = placementFor(base.modelPlacement, id);
+        return !equalTranslation(current.translation, initial.translation)
+          || !equalRotation(current.rotation, initial.rotation);
+      });
       if (!sameContext || committed) saved = null;
       else if (!placementMoved(state, base)) {
         const writesUnchanged = saved.writes === (deviationWrites.get(renderer) ?? 0);

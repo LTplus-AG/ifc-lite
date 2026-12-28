@@ -38,9 +38,9 @@ export function overlayPropertyBase(
   ctx: PropertySetContext, entityId: number,
   relationships: readonly { psetId: number }[] | undefined,
 ): { properties: PropertySet[]; quantities: QuantitySet[] } | undefined {
-  // @raw-entity-enumeration-ok immutable source membership only; these definitions are parsed below before the current overlay is applied.
+  // @raw-entity-enumeration-ok immutable source membership and authored property sets; these definitions are parsed below before the current overlay is applied.
   const ids = [...new Set(relationships?.map(rel => rel.psetId))]
-    .filter(id => ctx.dataStore.entityIndex.byId.has(id));
+    .filter(id => ctx.dataStore.entityIndex.byId.has(id) || Boolean(ctx.mutationView?.getNewEntity?.(id)));
   if (!ids.length) return undefined;
   const source = { ...ctx.dataStore,
     onDemandPropertyMap: new Map([[entityId, ids]]),

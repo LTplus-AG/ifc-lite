@@ -19,9 +19,9 @@ use ifc_lite_core::slot;
 use crate::deterministic_global_id;
 use crate::step_text::quoted;
 
-use super::base::{qty, PSet};
-use super::collect::{Collected, CollectedQSets};
-use super::cow::{next_occurrence, ReuseByName};
+use super::base::qty;
+use super::collect::{Collected, CollectedQSets, RegeneratedPSetEntry};
+use super::cow::next_occurrence;
 use super::enumerated::enumerated_tokens;
 use super::jsval::JsVal;
 use super::ledger::Kind;
@@ -29,7 +29,7 @@ use super::live_members::current_set_name;
 use super::nominal::serialize_nominal_value_with_override;
 use super::pass::Pass;
 use super::quantity_sources::QuantityCopy;
-use super::units::find_value_unit_reference;
+use super::unit_writer::UnitWriter;
 use super::values::Unwritable;
 
 /// A generated record: its id (for the converter) and its line.
@@ -148,23 +148,17 @@ pub(super) fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
     }
 }
 
-/// `findUnitId`.
-fn unit_token(pass: &Pass<'_, '_>, unit: Option<&str>) -> String {
-    let Some(unit) = unit.filter(|u| !u.is_empty()) else { return "$".to_string() };
-    find_value_unit_reference(unit, pass)
-        .map_or_else(|| "$".to_string(), |id| format!("#{id}"))
-}
-
 /// `generatePropertySetEntities`: the lines, and the ids of the sets written
 /// for a type object's own (`HasPropertySets`) names.
 fn pset_lines(
     pass: &mut Pass<'_, '_>,
-    host: u32,
-    psets: &[PSet],
+    entry: &RegeneratedPSetEntry,
     type_owned: &[String],
-    reuse: &ReuseByName,
     claimed: &mut HashSet<u32>,
+    units: &mut UnitWriter,
 ) -> Result<PsetLines, Unwritable> {
+    let (host, psets, reuse, descriptions) = entry;
+    let host = *host;
     let mut lines = Vec::new();
     let mut owned_ids: Vec<(String, u32)> = Vec::new();
     let owner = pass.owner_history_token(host);
@@ -198,16 +192,12 @@ fn pset_lines(
             let explicit_dt = enum_source.and_then(|s| s.declared_data_type.as_ref()).map_or_else(|| pass.overlay.prop_data_type(host, &pset.name, &prop.name), Option::as_deref);
             let value = serialize_nominal_value_with_override(&prop.value, prop.ty, prop.data_type.as_deref(), explicit_dt);
             let value = super::counts::property_token(pass, host, id, &pset.name, prop, value);
-            // A unit the edit did not name stays the source member's own
-            // `Unit` reference; `unit_token` resolves length units only. The
-            // collector only records such members, whatever symbol the overlay carries.
-            // An edited name has no reusable members, so it shares `occurrences` with them.
             let source_unit = next_occurrence(source.map(|entry| &entry.members.units), &mut occurrences, &prop.name)
                 .flatten()
                 .filter(|&u| pass.will_be_emitted(u) && !pass.skip.contains(&u));
             let unit = match source_unit {
                 Some(u) => format!("#{u}"),
-                None => unit_token(pass, prop.unit.as_deref()),
+                None => units.resolve_property_unit(pass, host, &pset.name, prop, &value)?,
             };
             // A list value is an `IfcPropertyListValue`; `()` is `$` (#5794).
             let (entity, value) = match value.as_str() {
@@ -221,7 +211,8 @@ fn pset_lines(
         let set_id = pass.allocate()?;
         let kept = source.map(|source| (source.set, source.rels.as_slice()));
         let guid = set_global_id(pass, claimed, kept, Part::Set, host, set_id);
-        lines.push(set_record(set_id, &guid, &owner, "IFCPROPERTYSET", &pset.name, "$", &refs));
+        let desc = descriptions.get(&pset.name).map_or("$", String::as_str);
+        lines.push(set_record(set_id, &guid, &owner, "IFCPROPERTYSET", &pset.name, desc, &refs));
         if type_owned.contains(&pset.name) {
             match owned_ids.iter_mut().find(|(n, _)| *n == pset.name) {
                 Some(entry) => entry.1 = set_id,
@@ -240,12 +231,13 @@ fn pset_lines(
 /// (`Formula` only where the source schema declares it); the writer converts
 /// them to the target with every other record (#7378, #7682).
 fn qset_lines(
-    pass: &mut Pass<'_, '_>, host: u32, qsets: &[QuantityCopy], claimed: &mut HashSet<u32>,
+    pass: &mut Pass<'_, '_>, host: u32, qsets: &[QuantityCopy], claimed: &mut HashSet<u32>, units: &mut UnitWriter,
 ) -> Result<QsetLines, Unwritable> {
     let (mut lines, mut anchors) = (Vec::new(), Vec::new());
     let owner = pass.owner_history_token(host);
     for qset in qsets {
         let mut refs = String::new();
+        let mut set_lines = Vec::new();
         for member in &qset.members {
             // A quantity nobody edited stays the record of the file, a complex one with all it holds (#15056).
             if let Some(id) = member.id.filter(|&id| pass.will_be_emitted(id) && !pass.skip.contains(&id)) {
@@ -253,8 +245,9 @@ fn qset_lines(
                 continue;
             }
             let Some(q) = &member.row else { continue };
-            let id = pass.allocate()?;
             let entity = quantity_entity(q.ty);
+            let unit = units.resolve_quantity_unit(pass, host, qset, q, entity)?;
+            let id = pass.allocate()?;
             // Formula was added in IFC4; the canonical schema registry also
             // drives the TypeScript writer (#7378).
             let formula = if ifc_lite_core::attribute_names_for_schema(pass.schema, entity)
@@ -266,19 +259,23 @@ fn qset_lines(
                 ""
             };
             let value = super::counts::quantity_token(pass, host, id, &qset.name, q)?;
-            lines.push((id, format!("#{id}={entity}({},$,$,{value}{formula});", quoted(&q.name))));
+            set_lines.push((id, format!("#{id}={entity}({},$,{unit},{value}{formula});", quoted(&q.name))));
             append_reference(&mut refs, id);
         }
+        lines.extend(units.take_lines());
         if refs.is_empty() && !qset.preserve_empty_source {
             continue;
         }
         let set_id = pass.allocate()?;
         let kept = qset.replaces.as_ref().map(|(set, rels)| (*set, rels.as_slice()));
         let guid = set_global_id(pass, claimed, kept, Part::Set, host, set_id);
-        lines.push(set_record(set_id, &guid, &owner, "IFCELEMENTQUANTITY", &qset.name, qset.text.as_deref().unwrap_or("$,$"), &refs));
+        set_lines.push(set_record(set_id, &guid, &owner, "IFCELEMENTQUANTITY", &qset.name, qset.text.as_deref().unwrap_or("$,$"), &refs));
         let rel_id = pass.allocate()?;
         let guid = set_global_id(pass, claimed, kept, Part::Rel, host, rel_id);
-        if let Some(anchor) = qset.anchor_rel.filter(|&(id, _)| pass.src.has(id)) { anchors.push((anchor, lines.len())); }
+        lines.extend(set_lines);
+        if let Some(anchor) = qset.anchor_rel.filter(|&(id, _)| pass.src.has(id)) {
+            anchors.push((anchor, lines.len()));
+        }
         lines.push(defines_by_properties(rel_id, &guid, &owner, host, set_id));
     }
     Ok((lines, anchors))
@@ -316,19 +313,23 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
     let mut owned_by_host: Vec<(u32, Vec<(String, u32)>)> = Vec::new();
     // Source sets and relations whose GlobalId a copy has already kept (#12616).
     let mut claimed: HashSet<u32> = HashSet::new();
-    for (host, psets, reuse) in &collected.new_psets {
-        if !pass.will_be_emitted(*host) {
+    let mut units = UnitWriter::new();
+    for entry in &collected.new_psets {
+        let host = entry.0;
+        if !pass.will_be_emitted(host) {
             continue;
         }
         let owned_names =
-            pass.type_owned_names.iter().find(|(e, _)| e == host).map(|(_, n)| n.clone()).unwrap_or_default();
-        let (lines, owned) = pset_lines(pass, *host, psets, &owned_names, reuse, &mut claimed)?;
+            pass.type_owned_names.iter().find(|(e, _)| *e == host).map(|(_, n)| n.clone()).unwrap_or_default();
+        let (lines, owned) = pset_lines(pass, entry, &owned_names, &mut claimed, &mut units)?;
+        let unit_lines = units.take_lines();
         if !lines.is_empty() {
-            pass.ledger.record_emitted(*host, Kind::PropertySet);
+            pass.ledger.record_emitted(host, Kind::PropertySet);
         }
-        pass.new_entity_count += lines.len();
+        pass.new_entity_count += unit_lines.len() + lines.len();
+        pass.generated.extend(unit_lines);
         pass.generated.extend(lines);
-        owned_by_host.push((*host, owned));
+        owned_by_host.push((host, owned));
     }
 
     // Quantity generation precedes the shared HasPropertySets rewrite (#7355, #15104).
@@ -338,7 +339,7 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
         }
         match qsets {
             CollectedQSets::Occurrence(copies) => {
-                let (lines, anchors) = qset_lines(pass, *host, copies, &mut claimed)?;
+                let (lines, anchors) = qset_lines(pass, *host, copies, &mut claimed, &mut units)?;
                 if !lines.is_empty() {
                     pass.ledger.record_emitted(*host, Kind::QuantitySet);
                 }
@@ -350,11 +351,12 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
                 pass.generated.extend(lines);
             }
             CollectedQSets::TypeOwned(plans) => {
-                super::type_owned_quantities_emit::emit_type_qsets(pass, *host, plans)?;
+                super::type_owned_quantities_emit::emit_type_qsets(pass, &mut units, *host, plans)?;
             }
         }
     }
 
+    pass.warnings.extend(units.warnings(pass));
     super::type_owner_rewrite::rewrite_type_owners(pass, &owned_by_host)?;
     Ok(())
 }

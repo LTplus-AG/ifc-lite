@@ -31,6 +31,8 @@ const TRACKED: &[&str] = &[
     "IFCSIUNIT",
     "IFCCONVERSIONBASEDUNIT",
     "IFCCONVERSIONBASEDUNITWITHOFFSET",
+    "IFCDERIVEDUNIT",
+    "IFCMONETARYUNIT",
 ];
 
 pub(crate) struct Source<'a> {

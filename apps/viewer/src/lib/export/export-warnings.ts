@@ -14,6 +14,7 @@ import type { TranslationKey } from '@/i18n';
 import { registerEnglish } from '@/i18n/registry';
 import { refusal, RefusalError, type Refusal, type RefusalMessage } from '../refusal';
 import type { ExportWarning } from './shown-warning';
+import type { SectionWarningDetail } from './section-warnings';
 
 registerEnglish(exportWarningsEn);
 
@@ -55,11 +56,22 @@ function fromDetail(detail: ExportWarningDetail): ExportWarning {
 }
 
 /** The lines of `stats.warnings` in their order. A line without a code stays the exporter's English. */
-export function exportWarnings(stats: { warnings: readonly string[]; warningDetails?: readonly ExportWarningDetail[] }): ExportWarning[] {
-  const details = new Map(stats.warningDetails?.map((detail) => [detail.message, detail]));
-  return stats.warnings.map((line) => {
-    const detail = details.get(line);
-    return detail ? fromDetail(detail) : line;
+export function exportWarnings(stats: { warnings: readonly string[]; warningDetails?: readonly SectionWarningDetail[] }): ExportWarning[] {
+  // Equal lines can name different fields when names contain the words between them.
+  // Keep their order. One deduplicated detail may still describe several copies.
+  const details = new Map<string, { lines: SectionWarningDetail[]; index: number }>();
+  for (const detail of stats.warningDetails ?? []) {
+    const group = details.get(detail.message);
+    if (group) group.lines.push(detail);
+    else details.set(detail.message, { lines: [detail], index: 0 });
+  }
+  return stats.warnings.map<ExportWarning>((line) => {
+    const group = details.get(line);
+    if (!group) return line;
+    const detail = group.lines[Math.min(group.index++, group.lines.length - 1)];
+    const warning = fromDetail(detail);
+    if (!detail.section || typeof warning === 'string') return warning;
+    return { reason: line, message: { labelKey: 'exportWarning.sectionKept', params: { warning, ...detail.section } } };
   });
 }
 

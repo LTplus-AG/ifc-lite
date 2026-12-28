@@ -17,7 +17,7 @@ Everything here is agent-written; there is no AI-disclosure rule. Submitters mus
 
 **Default lane: a PR closes an issue carrying the `ready` label.** `ready` means the maintainer has decided it is in scope, wanted now, and scoped. `scripts/check-issue-queue.mjs` checks this and **prints its own mode**; read that line, not this one, because no prose here tracks a config key. The escape hatch is the `unqueued` label, applied by the maintainer.
 
-Filing issues is welcome and unrestricted: an audit producing twenty good issue reports is a real contribution. Filing is not claiming, and an unlabelled issue is not a work item.
+Group related findings into one issue by subsystem or defect class, or fix small related defects in one combined PR. Never flood GitHub with single-finding audit issues or scripted `gh issue create` loops. Keep unvetted notes in local scratch; ask the maintainer before filing a large batch. Filing is not claiming, and an unlabelled issue is not a work item.
 
 **One defect class per issue, one issue per PR.** A defect class found once and paid for N times is N review contexts for one decision: nine separate PRs once landed one state-reset class, one call site at a time. Fix the class. Above roughly 1,500 changed lines, stack PRs against the same issue rather than shipping one unreviewable diff.
 

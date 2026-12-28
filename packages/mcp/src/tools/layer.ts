@@ -23,6 +23,7 @@ import {
   publishLayer,
   setAttribute,
   snapshotToIfcx,
+  structuredAttributeKey,
 } from '@ifc-lite/collab';
 import { parseScopeClaims } from '@ifc-lite/extensions';
 import { ATTR, composeIfcx, isTypedPropertyValue, parseV5aKey, type TypedPropertyValue } from '@ifc-lite/ifcx';
@@ -46,15 +47,6 @@ import {
 } from './layer-ops.js';
 import type { DraftOpInput } from './layer-ops.js';
 import { DESTRUCTIVE_NOT_IDEMPOTENT, EDIT } from './annotations.js';
-
-/**
- * Attribute key a `set_property` op writes. Carries the Pset/Qto name so
- * the merge engine groups it under `pset:<name>` and publish-time
- * verification re-derives `model.mutate:<name>` from the key.
- */
-function psetAttributeKey(pset: string, prop: string): string {
-  return `bsi::ifc::v5a::${pset}::${prop}`;
-}
 
 /**
  * Canonical wire shape for property values (#1031): scalars are wrapped
@@ -247,10 +239,13 @@ const draftApplyOps: Tool = {
             break;
           case 'set_property':
             requireEntity(draft, op, index);
+            // The key carries the Pset/Qto name, so the merge engine groups it
+            // under `pset:<name>` and publish-time verification re-derives
+            // `model.mutate:<name>` from it.
             setAttribute(
               draft.doc,
               op.path,
-              psetAttributeKey(op.pset as string, op.prop as string),
+              structuredAttributeKey(op.pset as string, op.prop as string),
               typedPropertyRecord(op.value),
             );
             break;

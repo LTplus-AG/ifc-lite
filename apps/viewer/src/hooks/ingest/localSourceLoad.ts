@@ -145,7 +145,12 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
       const outcome = await loadUnboundedIfc({
         file, modelId, signal: metadataAbort.signal, isCurrent, onError: showLoadError, settle: () => settleLoadUi(),
         fallbackAllowed: streamingMode === 'optional', begin: () => initializeModel('unbounded'),
-        publish: () => { activity.published = true; trace.finish({ loadPath: 'wasm' }); settleLoadUi(LOAD_COMPLETE); },
+        publish: () => {
+          activity.published = true;
+          activity.streamedModel = useViewerStore.getState().models.get(modelId);
+          trace.finish({ loadPath: 'wasm' });
+          settleLoadUi(LOAD_COMPLETE);
+        },
       });
       if (outcome === 'handled') return;
     }

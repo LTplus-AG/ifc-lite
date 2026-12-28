@@ -17,9 +17,9 @@ use super::ledger::Kind;
 use super::lines::{read_slots, replace_argument};
 use super::pass::Pass;
 use super::type_owned_quantities::{TypeQuantityPlan, TypeQuantitySource};
-use super::type_owned_quantities_units::{edit_changes_unit, resolve_file_unit_edit, TypeQuantityEdit};
+use super::type_owned_quantities_units::{edit_changes_unit, edited_quantity_unit, UnitDecision};
 use super::type_quantity_projection::type_set_line;
-use super::type_quantity_unit_output::{edited_quantity_unit, unit_token_for, warn_dropped_native_unit, UnitDecision};
+use super::unit_writer::UnitWriter;
 use super::values::Unwritable;
 
 type EmittedSet = (Vec<(u32, String)>, u32);
@@ -32,22 +32,15 @@ fn has_formula_slot(schema: &str, entity: &str) -> bool {
 
 fn generate_atom(
     pass: &mut Pass<'_, '_>,
+    units: &mut UnitWriter,
     host: u32,
     set_name: &str,
     q: &Quantity,
-    edit: Option<&TypeQuantityEdit>,
 ) -> Result<(u32, String), Unwritable> {
-    let id = pass.allocate()?;
     let target_type = quantity_entity(q.ty);
+    let unit = units.resolve_new_quantity_unit(pass, host, set_name, q, target_type)?;
+    let id = pass.allocate()?;
     let formula = if has_formula_slot(pass.schema, target_type) { ",$" } else { "" };
-    let unit = match edit
-        .filter(|e| !e.unit_removed && !e.unit_from_file_unused)
-        .and_then(|e| e.unit.as_deref().map(|u| (u, e.unit_si_scale)))
-        .filter(|(u, _)| !u.is_empty())
-    {
-        Some((named, si_scale)) => unit_token_for(pass, host, (set_name, &q.name), target_type, named, si_scale),
-        None => "$".to_string(),
-    };
     let val = quantity_token(pass, host, id, set_name, q)?;
     Ok((id, format!("#{id}={target_type}({},$,{unit},{val}{formula});", quoted(&q.name))))
 }
@@ -56,6 +49,7 @@ fn generate_atom(
 /// Description, Formula and opaque physical quantities keep their source IDs.
 fn generate_copy(
     pass: &mut Pass<'_, '_>,
+    units: &mut UnitWriter,
     host: u32,
     qset: &QSet,
     source: &TypeQuantitySource,
@@ -96,7 +90,7 @@ fn generate_copy(
                 let same_kind = base.is_some_and(|b| q.ty == b.ty);
                 base.is_none_or(|b| q.ty != b.ty || q.value != b.value)
                     || edit.is_some_and(|e| edit_changes_unit(e, source.base_units.get(&q.name), same_kind))
-                    || (simple && edit.is_some_and(|e| e.unit_removed || e.unit_from_file_unused) && has_native_unit)
+                    || (simple && edit.is_some_and(|e| e.unit_removed) && has_native_unit)
             });
         if !changed {
             member_ids.push(id);
@@ -111,40 +105,37 @@ fn generate_copy(
         }
         let target_type = quantity_entity(q.ty);
         let same_kind = ty == target_type;
-        let new_id = pass.allocate()?;
-        let val_token = quantity_token(pass, host, new_id, &qset.name, q)?;
         let slot_err = || Unwritable("Type quantity copy cannot preserve its native STEP slots".into());
-        let mut copy = replace_argument(&line, 3, &val_token).ok_or_else(slot_err)?;
+        let mut copy = line;
         let symbol = source.base_units.get(&q.name).and_then(|u| u.symbol.as_deref());
+        let subject = format!("{}.{}", qset.name, q.name);
         match edited_quantity_unit(edit, same_kind, symbol) {
             UnitDecision::Kept => {}
             UnitDecision::Removed => copy = replace_argument(&copy, 2, "$").ok_or_else(slot_err)?,
             UnitDecision::Dropped => {
                 if has_native_unit {
-                    warn_dropped_native_unit(pass, host, &qset.name, &q.name, target_type, native_unit);
+                    let native_id = native_unit
+                        .and_then(JsVal::as_num)
+                        .and_then(|n| (n.is_finite() && n.fract() == 0.0 && (1.0..=u32::MAX as f64).contains(&n)).then_some(n as u32));
+                    units.report_dropped_unit(pass, host, subject, target_type, native_id);
                     copy = replace_argument(&copy, 2, "$").ok_or_else(slot_err)?;
                 }
             }
             UnitDecision::Named(named) => {
-                let unit_token = unit_token_for(
-                    pass,
-                    host,
-                    (&qset.name, &q.name),
-                    target_type,
-                    named,
-                    edit.and_then(|e| e.unit_si_scale),
-                );
+                let unit_token = units.resolve_named_quantity_unit(pass, host, subject, target_type, named, q.unit_si_scale)?;
                 copy = replace_argument(&copy, 2, &unit_token).ok_or_else(slot_err)?;
             }
         }
+        let new_id = pass.allocate()?;
+        let val_token = quantity_token(pass, host, new_id, &qset.name, q)?;
+        copy = replace_argument(&copy, 3, &val_token).ok_or_else(slot_err)?;
         let (_, slots) =
             read_slots(&copy).ok_or_else(|| Unwritable("Type quantity edited copy has invalid native slots".into()))?;
         lines.push((new_id, format!("#{new_id}={target_type}({});", slots.join(","))));
         member_ids.push(new_id);
     }
     for q in remaining {
-        let edit = source.edits.get(&q.name);
-        let (new_id, line) = generate_atom(pass, host, &qset.name, q, edit)?;
+        let (new_id, line) = generate_atom(pass, units, host, &qset.name, q)?;
         lines.push((new_id, line));
         member_ids.push(new_id);
     }
@@ -163,15 +154,16 @@ fn generate_copy(
     Ok((lines, set_id))
 }
 
-fn generate_new(pass: &mut Pass<'_, '_>, host: u32, qset: &QSet) -> Result<Option<EmittedSet>, Unwritable> {
+fn generate_new(
+    pass: &mut Pass<'_, '_>,
+    units: &mut UnitWriter,
+    host: u32,
+    qset: &QSet,
+) -> Result<Option<EmittedSet>, Unwritable> {
     let mut lines = Vec::new();
     let mut member_ids = Vec::new();
     for q in &qset.quantities {
-        let edit = match pass.overlay.quants.get(&(host, qset.name.clone(), q.name.clone())) {
-            Some(m) => Some(resolve_file_unit_edit(host, &qset.name, &q.name, q.ty, m, None)?),
-            None => None,
-        };
-        let (id, line) = generate_atom(pass, host, &qset.name, q, edit.as_ref())?;
+        let (id, line) = generate_atom(pass, units, host, &qset.name, q)?;
         lines.push((id, line));
         member_ids.push(id);
     }
@@ -190,28 +182,33 @@ fn generate_new(pass: &mut Pass<'_, '_>, host: u32, qset: &QSet) -> Result<Optio
 /// Emit every type-owned quantity set for `host` and record replacement/added IDs.
 pub(crate) fn emit_type_qsets(
     pass: &mut Pass<'_, '_>,
+    units: &mut UnitWriter,
     host: u32,
     plans: &[TypeQuantityPlan],
 ) -> Result<(), Unwritable> {
     for plan in plans {
         match &plan.source {
             Some(source) => {
-                let (lines, set_id) = generate_copy(pass, host, &plan.qset, source)?;
+                let (lines, set_id) = generate_copy(pass, units, host, &plan.qset, source)?;
+                let unit_lines = units.take_lines();
                 if !lines.is_empty() {
                     pass.ledger.record_emitted(host, Kind::QuantitySet);
                 }
-                pass.new_entity_count += lines.len();
+                pass.new_entity_count += unit_lines.len() + lines.len();
+                pass.generated.extend(unit_lines);
                 pass.generated.extend(lines);
                 if let Some(map) = pass.type_owned_quantities.replacements.get_mut(&host) {
                     map.insert(source.set_id, Some(set_id));
                 }
             }
             None => {
-                if let Some((lines, set_id)) = generate_new(pass, host, &plan.qset)? {
+                if let Some((lines, set_id)) = generate_new(pass, units, host, &plan.qset)? {
+                    let unit_lines = units.take_lines();
                     if !lines.is_empty() {
                         pass.ledger.record_emitted(host, Kind::QuantitySet);
                     }
-                    pass.new_entity_count += lines.len();
+                    pass.new_entity_count += unit_lines.len() + lines.len();
+                    pass.generated.extend(unit_lines);
                     pass.generated.extend(lines);
                     pass.type_owned_quantities.added.entry(host).or_default().push(set_id);
                 }

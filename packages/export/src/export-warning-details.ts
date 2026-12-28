@@ -9,11 +9,73 @@
  * the text: a unit or model name from the user can hold anything.
  */
 
+import { LOSS_TEXT } from './export-loss-texts.js';
+
 const FACTORS_NOT_WRITTEN = 'The factors were not written.';
 const WITHHELD = 'was withheld from the export: it names at least one entity that has no line in this export, in a slot with no spelling for an omitted reference (a single-valued attribute, or a set whose every member is omitted).';
 
+type QuantityLoss = { name: string; value: string; schema: string };
+type HeldQuantity = QuantityLoss & { holder: string };
+type OwnedQuantity = HeldQuantity & { owner: string };
+
+const structuralLine = ({ lineEn }: { lineEn: string; total: number }) => lineEn;
+type ScheduleLine = { type: string; lineEn: string; total: number; attributes: string };
+type LostUnit = { total: number; examples: string; namedEn: string; remaining: number };
+
+function unitLoss(what: string, { total, namedEn, remaining }: LostUnit): string {
+  const more = remaining ? ` and ${remaining} more` : '';
+  return `${what} could not be written for `
+    + `${total === 1 ? namedEn : `${total} values: ${namedEn}${more}`}. `
+    + `${total === 1 ? 'The value was' : 'The values were'} saved without a unit and will be read in the project's unit.`;
+}
+
+function quantityLoss({ name, value, schema }: QuantityLoss, place: string): string {
+  return `Quantity '${name}' ${place}: ${value} was left out, because ${schema} has no IfcQuantityNumber.`;
+}
+
 /** The English line of each warning, by its code. */
 const TEXT = {
+  structLink: structuralLine,
+  structAssign: structuralLine,
+  structSlot: structuralLine,
+  structDirections: structuralLine,
+  structMissing: structuralLine,
+  structInvalid: structuralLine,
+  structAxis: structuralLine,
+  structDestabilizing: structuralLine,
+  structAxisSaved: structuralLine,
+  structCauseMany: structuralLine,
+  structCauseUp: structuralLine,
+  structCauseDown: structuralLine,
+  structCauseKept: structuralLine,
+  structLoadGroup: structuralLine,
+  structLoadCase: structuralLine,
+  structPlacement: structuralLine,
+  structThicknessLost: structuralLine,
+  structThicknessUp: structuralLine,
+  structThicknessDown: structuralLine,
+  structPortLost: structuralLine,
+  structPorts: structuralLine,
+  structVaryUp: structuralLine,
+  structVaryDown: structuralLine,
+  structConfig: structuralLine,
+  mergeTaskFields: ({ lineEn }: ScheduleLine) => lineEn,
+  mergeScheduleFields: ({ lineEn }: ScheduleLine) => lineEn,
+  unwrittenUnit: (u: LostUnit & { unit: string }) => unitLoss(`The unit ${u.unit}`, u),
+  unreadableUnit: (u: LostUnit) => unitLoss('A unit without a readable name', u),
+  typeSetNoSource: ({ id }: { id: number }) =>
+    `Type object #${id}: no source bytes were available to rewrite, so its `
+    + 'property-set change was not applied and no line was written for it.',
+  typeSetNoSlot: ({ id, slot }: { id: number; slot: number }) =>
+    `Type object #${id}: its source line does not parse as a STEP record with a `
+    + `HasPropertySets slot (slot ${slot}), so its property-set change was `
+    + 'not applied. The line was kept as it stands, carrying the session\'s other edits, rather '
+    + 'than dropped — but any replacement property set this export generated for it is '
+    + 'unreferenced. Repair the record in the source file and export again.',
+  quantityAlone: (q: QuantityLoss & { id: number }) => quantityLoss(q, `(#${q.id})`),
+  quantityHeld: (q: HeldQuantity) => quantityLoss(q, `in ${q.holder}`),
+  quantityOwned: (q: OwnedQuantity) => quantityLoss(q, `in ${q.holder} of ${q.owner}`),
+  quantityShared: (q: OwnedQuantity & { others: number }) => quantityLoss(q, `in ${q.holder} of ${q.owner} and ${q.others} more`),
   // Georeferencing edits the export refused or wrote only in part
   georefNoContext: () => 'Cannot create IfcMapConversion: no IfcGeometricRepresentationContext is available to reference as SourceCRS. The IfcProjectedCRS is unaffected.',
   // Worded for a file without an IfcProjectedCRS; `georefNoContext` is for one that has it, but no context.
@@ -29,6 +91,7 @@ const TEXT = {
   georefFactorsOnUnscaled: () => `Cannot write FactorX/FactorY/FactorZ onto an existing IfcMapConversion: they exist only on IfcMapConversionScaled, and this edit does not change the class. ${FACTORS_NOT_WRITTEN}`,
   georefScaledUndeclared: ({ schema }: { schema: string }) => `Cannot write IfcMapConversionScaled into a file declaring FILE_SCHEMA ${schema}: that schema does not declare it (only IFC4X3 / IFC4X3_ADD2 do). FactorX/FactorY/FactorZ were not written, and the IfcMapConversion was written without them.`,
   georefMapUnit: ({ unit }: { unit: string }) => `Cannot express map unit ${JSON.stringify(unit)} as an IfcNamedUnit: only metres (with any SI prefix), FOOT and US SURVEY FOOT are supported. IfcProjectedCRS.MapUnit was left unset rather than declared as metres.`,
+  ...LOSS_TEXT,
   // Map units that `normalizeMapUnitsToMetres` left as they are
   mapUnitsTargetNotCrs: ({ id }: { id: number }) => mapUnitsKept(id, 'the target is not a retained IfcProjectedCRS'),
   mapUnitsUnreadableOperation: ({ id }: { id: number }) => mapUnitsKept(id, 'a retained coordinate operation cannot be parsed safely'),
@@ -181,6 +244,13 @@ export function withMoreSentences(first: ExportWarningDetail, also: readonly Exp
   return also.length === 0 ? first : { ...first, message: [first, ...also].map(({ message }) => message).join(' '), also };
 }
 
+/** Adds the warning to both lists. */
+export function addWarning<C extends ExportWarningCode>(sink: WarningDetailSink, code: C, ...args: ParamsOf<C>): void {
+  const detail = warningDetail(code, ...args);
+  sink.warnings.push(detail.message);
+  sink.warningDetails.push(detail);
+}
+
 /** Adds the warning to the pass and to the console. */
 export function reportWarning<C extends ExportWarningCode>(sink: WarningDetailSink, code: C, ...args: ParamsOf<C>): void {
   const detail = warningDetail(code, ...args);
@@ -209,4 +279,11 @@ export function leftOutDetail(line: string, error: unknown): ExportWarningDetail
 /** `details` for the lines of one model of a merge, each written as `<label>: <line>`. */
 export function modelWarningDetails(label: string, details: readonly ExportWarningDetail[] = []): ExportWarningDetail[] {
   return details.map((detail) => ({ ...detail, message: `${label}: ${detail.message}`, model: label }));
+}
+
+/** Carry the original writer text through both individual and counted conversion losses. */
+export function structuralLoss(
+  code: Extract<ExportWarningCode, `struct${string}`>, message: string, values: Record<string, string> = {},
+): ExportWarningDetail {
+  return warningDetail(code, { ...values, lineEn: message, total: 1 });
 }

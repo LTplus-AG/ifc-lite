@@ -22,9 +22,12 @@
 //! - `overlay`: the replay (`applyMutationsBatch` + the view's setters);
 //! - `effective`: the merged sets (`getForEntity` / `getQuantitiesForEntity`);
 //! - `collect` / `generate`: the property-set phases of `StepExporter.export`;
+//! - `unit_kind`: the measure type and unit an edited property keeps;
+//! - `select_named` / `select_authored`: named and authored values in SELECT slots;
 //! - `relation_splits`: the property relations an edit takes elements off;
 //! - `attrs` / `nominal` / `lines` / `readers` / `units`: the serializers and
 //!   text readers those phases call;
+//! - `reattach`: property sets deleted by name and attached again later;
 //! - `ledger`: the header's modification count;
 //! - `write`: the driver.
 
@@ -58,6 +61,7 @@ mod property_value;
 mod quantity_sources;
 mod quantity_unit_replay;
 mod readers;
+mod reattach;
 mod record;
 mod ref_lists;
 mod refilter;
@@ -66,11 +70,19 @@ pub(crate) use relation_split_ids::split_global_id;
 mod relation_splits;
 mod refs;
 mod live_members;
+mod unit_kind;
 mod retype;
 mod replay;
 mod rounded;
+mod select_authored;
 mod select_named;
 mod source;
+mod type_owned_quantities;
+mod type_owned_quantities_base;
+mod type_owned_quantities_emit;
+mod type_owned_quantities_units;
+mod type_owner_rewrite;
+mod type_quantity_projection;
 mod unit_resolve;
 mod unit_writer;
 mod units;

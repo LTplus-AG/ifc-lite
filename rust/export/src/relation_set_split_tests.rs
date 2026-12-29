@@ -181,3 +181,47 @@ fn settle_merges_shared_set_between_multi_and_single_relations_14665() {
         Some(relation_with(45, GUID2, "#1,#2", "#22").as_str())
     );
 }
+
+#[test]
+fn settle_counts_sets_with_no_id_left_14665() {
+    let records = vec![RelationRecord {
+        id: 40,
+        line: relation("(#12,#22,#32)"),
+        multi_sets: None,
+    }];
+    let plan = settle(
+        &records,
+        &HashSet::new(),
+        true,
+        |_| None,
+        HashSet::new,
+        &mut IdAllocator::after(u32::MAX - 1),
+    );
+    assert_eq!(plan.keep[&40].added.len(), 1);
+    assert!(plan.keep[&40].added[0]
+        .1
+        .starts_with("#4294967295=IFCRELDEFINESBYPROPERTIES("));
+    assert!(plan
+        .warnings
+        .iter()
+        .any(|w| w.contains("1 property set(s)")));
+    assert_eq!(refused_warning(0), None);
+}
+
+#[test]
+fn set_name_from_line_reads_pset_and_quantity_names_14665() {
+    assert_eq!(
+        set_name_from_line("#12=IFCPROPERTYSET('1DDDDDDDDDDDDDDDDDDD12',#9,'Pset_A',$,(#10));"),
+        Some("property sets named \"Pset_A\"".to_owned()),
+    );
+    assert_eq!(
+        set_name_from_line(
+            "#32=IFCELEMENTQUANTITY('1DDDDDDDDDDDDDDDDDDD32',#9,/* c */'Qto_C',$,$,(#30));"
+        ),
+        Some("quantity sets named \"Qto_C\"".to_owned()),
+    );
+    assert_eq!(
+        set_name_from_line("#1=IFCWALL('1AAAAAAAAAAAAAAAAAAAA1',$,'Wall',$,$,$,$,$,$);"),
+        None
+    );
+}

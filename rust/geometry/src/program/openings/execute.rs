@@ -199,7 +199,7 @@ pub(crate) fn execute(
             }
             let measure = (context.rect_opening_count() > 0)
                 .then(|| CutMeasure::new(&mesh));
-            let cut = crate::router::voids::closed_cut::cut(&execution, mesh, context, id);
+            let cut = execution.cut_original_host(mesh, context, id);
             if let Some(measure) = measure.filter(|_| execution.effects.borrow().attempted_rectangular_cut()) {
                 let unchanged = measure.is_some_and(|before| before.matches(&cut));
                 execution.push(Effect::MeasuredRectangularCut(id, unchanged));

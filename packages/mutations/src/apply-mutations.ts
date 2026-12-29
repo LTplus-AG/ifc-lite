@@ -13,6 +13,7 @@ import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import type { QuantityType } from '@ifc-lite/data';
 import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-replay.js';
 import { replayedPropertyUnit, shouldReplayRenamedOverlay, validatePropertyUnitMarks } from './property-replay.js';
+import { restoredCreations } from './restored-creations.js';
 import { replayQuantityMutation } from './quantity-replay.js';
 import { recordsInEffect } from './settled-journal.js';
 import { recordRestoredCreation } from './retained-journal-rows.js';
@@ -375,7 +376,7 @@ export function replayOverlayMutations(
   ensureQuantityDeletion: Parameters<typeof applyMutationsBatch>[4],
   markPropertyDeleted: (mutation: Mutation) => void,
 ): void {
-  const revision = context().markOverlayChanged;
+  const revision = context().markOverlayChanged, creationOf = restoredCreations(mutations);
   for (const mutation of mutations) revision(mutation.entityId);
   applyMutationsBatch(target, mutations,
     id => context().newEntities.has(id),
@@ -385,7 +386,7 @@ export function replayOverlayMutations(
     (id, kind, name, guid, record) => detachSet({ ...context(), refusePredefinedSet: () => {} }, id, kind, name, guid, record, true),
     mutation => {
       const { mutationHistory, modelId, newEntities } = context();
-      return recordRestoredCreation(mutationHistory, mutation, newEntities.peek(mutation.entityId), modelId);
+      return recordRestoredCreation(mutationHistory, mutation, creationOf(mutation, newEntities.peek(mutation.entityId)), modelId);
     },
     markPropertyDeleted,
   );

@@ -20,6 +20,7 @@ import { asRef, createStyleEntityReader, refList } from './style-entity-reader.j
 import type { SourceAttributes, SourceAssociation, Vec3 } from './duplicate.js';
 import { deletedDefinitions } from './deleted-definitions.js';
 import { sourceAssociationCandidates, sourceSpatialContext } from './source-relationships.js';
+import { assertElementUnit } from './edit/element-unit-guard.js';
 import { writableLengthUnitScale } from './project-measure-scales.js';
 
 /**
@@ -94,6 +95,7 @@ export function resolveDuplicateSource(
   if (editor?.getMutationView().isDeleted(sourceExpressId)) {
     throw new Error(`resolveDuplicateSource: entity #${sourceExpressId} was deleted`);
   }
+  assertElementUnit(store, editor?.getMutationView(), sourceExpressId);
   const extractor = new EntityExtractor(store.source);
   // With a session editor, every record is read as the next export writes it:
   // an element created this session (it has no source bytes) and a moved one

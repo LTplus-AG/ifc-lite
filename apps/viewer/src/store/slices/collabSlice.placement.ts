@@ -7,10 +7,12 @@
 import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import { isStoreyLikeSpatialTypeName, RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { hostedRoomProducts } from '@/lib/collab/room-hosted';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
 import { hasOwnFile, placementIntoFile } from '@/lib/collab/placement-into-file';
 import { placementPoints, turnedWithModel, type Vec3 } from '@/lib/collab/placement-point';
 import { guestCarries, savedCarry, rememberCarry } from '@/lib/collab/placement-carry';
+import { movesStoredShapes, takeOnceRead } from '@/lib/collab/placement-when-read';
 import { effectiveSpatialMembers, originalType } from '@/lib/effective-spatial-members';
 import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effective-selection';
 import { ownedAggregationRelationships } from '@/utils/entity-ownership';
@@ -18,7 +20,7 @@ import { placementGraph } from '@/lib/model-placement/placement-dependents';
 import { guestChildren, roomPlacementCarriers } from '@/lib/collab/placement-dependents';
 import { placementChange, rendererDeltaForPlacement, yawOf } from '@/lib/collab/placement-sweep';
 import { roomEntityTargetForPath, roomMeshesFor, roomMutationViewFor } from '@/lib/collab/room-model-target';
-import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
+import type { CollabAttempt, CollabAttemptApis, FilePlacement } from '@/lib/collab/session-attempt';
 import { displayedMove } from '@/lib/model-placement/displayed-move';
 import { moveElementMeshes, standsAt } from '@/lib/model-placement/move-element';
 import { moveInModelAxes } from '@/lib/model-placement/parent-axes';
@@ -54,6 +56,7 @@ export function yawAlongModel(state: ViewerState, modelId: string, entityId: num
  * Make the picture, and the edits where the model has a file of its own, hold
  * `placement`. Only what was added since the last time is applied to both.
  * `entityId` is in `modelId`'s id space and `modelId` is a room model.
+ * `mayRead` false: do it with the shapes that are in memory.
  */
 export function reconcilePlacement(
   attempt: CollabAttempt,
@@ -64,6 +67,7 @@ export function reconcilePlacement(
   doc: CollabSession['doc'],
   entityId: number,
   placement: LocalPlacement,
+  mayRead = true,
 ): void {
   const placementApi = attempt.apis?.placement;
   if (!placementApi) return;
@@ -96,6 +100,15 @@ export function reconcilePlacement(
   const change = placementChange(baseline, placement, previous, appliedYaw.get(appliedKey));
   // Finite targets can still differ by more than a finite renderer delta.
   if (change && (!change.move.every(Number.isFinite) || !Number.isFinite(change.targetYaw))) return;
+  if (placed && mayRead && (change || missingInFile(placed.file.get(entityId), baseline, placement)) && movesStoredShapes(get(), modelId, store, entityId)) {
+    takeOnceRead(attempt, modelId, entityId, (read) => {
+      const now = attempt.apis?.placement.getEntityPlacement(doc, path);
+      if (!now) return; // deleted meanwhile
+      reconcilePlacement(attempt, get, set, modelId, store, doc, entityId, now, read);
+      set({ mutationVersion: get().mutationVersion + 1 });
+    });
+    return;
+  }
   const move: Vec3 = change?.move ?? [0, 0, 0];
   const moving = move.some((value) => value !== 0);
 
@@ -108,6 +121,10 @@ export function reconcilePlacement(
   // Compare against the last accepted file yaw, including subthreshold edits.
   const pending = own ? null : placementChange(baseline, placement, last?.target ?? previous, last?.yaw);
   const saved = own ? null : savedCarry(doc, path, target, yawOf(placement) - yawOf(baseline));
+  // A cut's fill has a mesh of its own in the room. It stays in the wall on
+  // screen, so it takes the wall's displayed move, and that only once.
+  const hosted = hostedRoomProducts(store, path);
+  const shown = [entityId, ...hosted].map((id) => toGlobalIdFromModels(get().models, modelId, id));
   if (moving || pending || saved || fileMove?.some((value) => value !== 0)) {
     // If the native write was refused, retain its existing display-only move and notice.
     const state = get();
@@ -150,11 +167,11 @@ export function reconcilePlacement(
         if (!moving && !previous) appliedLoc.set(appliedKey, displayed);
       }
     }
-    const ids = Array.from(carried ?? [], (id) => toGlobalIdFromModels(state.models, modelId, id));
+    const ids = [...carried ?? []].filter((id) => !hosted.includes(id)).map((id) => toGlobalIdFromModels(state.models, modelId, id));
     if (moving && offset && offset.every((value, i) => value === move[i])) {
-      moveElementMeshes(state, modelId, [globalId, ...ids], move);
+      moveElementMeshes(state, modelId, [...shown, ...ids], move);
     } else {
-      if (moving) moveElementMeshes(state, modelId, [globalId], move);
+      if (moving) moveElementMeshes(state, modelId, shown, move);
       if (ids.length && offset?.some((value) => value !== 0)) moveElementMeshes(get(), modelId, ids, offset);
     }
     if (moving) appliedLoc.set(appliedKey, target);
@@ -165,7 +182,7 @@ export function reconcilePlacement(
     if (c) {
       const [x, y, z] = get().pendingMeshTranslations?.get(globalId) ?? [0, 0, 0]; // drawn before the turn
       const pivot = turnPoint(attempt, get(), modelId, store, entityId, globalId, placementApi.getPlacementPoint(doc, path), target) ?? [c.x + x, c.y + y, c.z + z];
-      get().setPendingMeshRotations(new Map([[globalId, { angle: yaw, pivot }]]));
+      get().setPendingMeshRotations(new Map(shown.map(id => [id, { angle: yaw, pivot }])));
       appliedYaw.set(appliedKey, targetYaw);
     }
   }
@@ -240,6 +257,10 @@ function turnPoint(
   return [at[0] + x, at[1] + y, at[2] + z];
 }
 
+/** What `placement` adds to what the file has of it. */
+const missingInFile = (has: FilePlacement | undefined, baseline: LocalPlacement, placement: LocalPlacement) =>
+  placementChange(baseline, placement, has?.reference ?? has?.move, has?.yaw);
+
 type ReconcileFileResult = { move: Vec3; remeshCause: EditCause };
 
 /** The file's half of `reconcilePlacement`: all that is missing in it, or nothing and a message. */
@@ -250,7 +271,7 @@ function reconcileFile(
 ): ReconcileFileResult | null {
   const { file } = attempt.placementsFor(store), { placementLeftOut } = attempt;
   const has = file.get(entityId);
-  const change = placementChange(baseline, placement, has?.reference ?? has?.move, has?.yaw);
+  const change = missingInFile(has, baseline, placement);
   const actual: Vec3 = has?.move ?? [0, 0, 0];
   const step = change && translationStep(change, actual);
   const written = change && step && step.every(Number.isFinite) && placementIntoFile(get, modelId, entityId, step, change.yaw);

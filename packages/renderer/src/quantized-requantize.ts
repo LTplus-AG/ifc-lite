@@ -16,7 +16,7 @@ import type { BatchedMesh } from './types.js';
 interface BucketsView {
   buckets: ReadonlyMap<string, { meshData: readonly unknown[]; batchedMesh: BatchedMesh | null }>;
   pendingBatchKeys: Set<string>;
-  bumpPickGeometryRevision(): void;
+  bumpPickGeometryRevision(hits: 'keep'): void;
 }
 
 /** How long a deferred requantize waits before it looks again for a scene with no stream or finalize. */
@@ -71,6 +71,6 @@ export function requantizeEarlyBatches(
     const next = view.buckets.get(key)?.batchedMesh;
     if (next && next.id !== oldId) requantizedFromId.set(next, oldId);
   }
-  view.bumpPickGeometryRevision(); // hover and selection copies snap to the lattice of the batch they cover
+  view.bumpPickGeometryRevision('keep'); // hover and selection copies snap to the lattice of the batch they cover
   return marked;
 }

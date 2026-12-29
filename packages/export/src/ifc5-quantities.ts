@@ -18,7 +18,8 @@
 import { QuantityType, type Quantity } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { QUANTITY_TYPE_NAMES, V5A_ATTR_PREFIX, parseV5aKey, type TypedPropertyValue } from '@ifc-lite/ifcx';
+import { QUANTITY_TYPE_NAMES, parseV5aKey, type TypedPropertyValue } from '@ifc-lite/ifcx';
+import { setMemberKey } from './ifc5-export-helpers.js';
 import { isIfcxStore } from './ifc5-ifcx-compose.js';
 import { Ifc5QuantityReader, type QuantityOrigin } from './ifc5-quantity-read.js';
 import { Ifc5QuantityUnits, SI_UNITS } from './ifc5-quantity-units.js';
@@ -99,7 +100,7 @@ export class Ifc5QuantityWriter {
 
   private writeOne(attributes: Record<string, unknown>, entityId: number, setName: string, quantity: Quantity, origins: readonly QuantityOrigin[]): Ifc5LeftOutQuantity['reason'] | null {
     const { name, type } = quantity;
-    const key = `${V5A_ATTR_PREFIX}${setName}::${name}`;
+    const key = setMemberKey(setName, name);
     const parsed = parseV5aKey(key);
     if (!Number.isFinite(quantity.value) || parsed?.setName !== setName || parsed.name !== name) return 'not-writable';
     const converted = this.converted(entityId, quantity, origins);

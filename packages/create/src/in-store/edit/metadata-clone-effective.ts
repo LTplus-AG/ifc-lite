@@ -64,7 +64,7 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
   const writes = targets.length * (properties.reduce((sum, set) => sum + 1 + set.members.length
     + set.members.filter(property => property.dataType !== undefined).length, 0)
     + quantities.reduce((sum, set) => sum + 1 + set.members.length
-      + set.members.filter(quantity => view.getQuantityMutation(source, set.name, quantity.name)?.unitRemoved).length, 0)
+      + set.members.filter(quantity => view.getQuantityMutation(source, set.name, quantity.name, { includeReplaced: true })?.unitRemoved).length, 0)
     + changes.filter(change => change.deleted || change.setGlobalId !== undefined).length);
   const total = (writesByEditor.get(editor) ?? 0) + writes;
   if (total > MAX_EFFECTIVE_METADATA_WRITES) throw new Error('Effective metadata cloning exceeds 10000 writes in one operation; no metadata is silently omitted');

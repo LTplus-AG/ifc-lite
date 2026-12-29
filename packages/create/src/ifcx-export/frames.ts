@@ -57,6 +57,11 @@ export class Placements {
     });
   }
 
+  /** A local placement with its axes given, both of length 1. */
+  at(relativeTo: StepToken | undefined, origin: readonly number[], z: readonly number[], x: readonly number[]): StepToken {
+    return this.records.add('IfcLocalPlacement', { PlacementRelTo: relativeTo, RelativePlacement: this.axes(origin, z, x) });
+  }
+
   private axes(origin: readonly number[], z: readonly number[], x: readonly number[]): StepToken {
     const { records } = this;
     return records.add('IfcAxis2Placement3D', {

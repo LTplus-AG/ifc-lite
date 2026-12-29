@@ -135,6 +135,9 @@ pub(crate) use param_stats::publish_param_fire;
 mod host_box;
 use host_box::aligned_box;
 
+/// Upper bound for both the placement-frame pair scan and the cellular cut.
+pub(crate) const MAX_FAST_OPENINGS: usize = 128;
+
 /// Result of the cut: a watertight `Mesh`, or `None` to defer to the exact
 /// kernel. `openings` are world AABBs (min,max) of axis-aligned rectangular
 /// cutters. Handles WINDOWS, DOORS (flush to an edge), recesses, and overlapping
@@ -170,7 +173,6 @@ pub(crate) fn subtract_rect_openings_from_world(
     // so a crafted host with thousands of tiny openings is O(N^3) -> unbounded
     // hang. 128 is far above any real wall (1-20 openings); defer the pathological
     // case to the exact kernel (bounded per-element, #1121) rather than hang.
-    const MAX_FAST_OPENINGS: usize = 128;
     // cells x openings. Real hosts stay tiny: across the 120-file IFC corpus
     // the largest firing is 1860 (a 20-window wall is ~1e4). A 128-opening
     // staggered curtain host is ~1.7e7 cells (257^3) but ~2e9 cells x openings.

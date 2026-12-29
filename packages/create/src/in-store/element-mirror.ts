@@ -16,6 +16,7 @@ import { objectPlacementOf, uprightFrame, unrotateBy, rotateBy } from './element
 import { axis3d, refId } from './host-geometry-frame.js';
 import { liveEntityConforms } from './resolve-relations.js';
 import { mirrorDoorHandedness } from './element-mirror-door.js';
+import { assertElementUnit } from './edit/element-unit-guard.js';
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 
 export interface MirrorElementsParams {
@@ -39,6 +40,7 @@ export function mirrorElementsInStore(store: IfcDataStore, editor: StoreEditor, 
     return [2 * dot * u[0] - p[0], 2 * dot * u[1] - p[1]];
   };
   return editor.runAtomic(draft => {
+    assertElementUnit(store, draft.getMutationView(), ids);
     if (ids.some(id => liveEntityConforms(store, id, 'IfcGrid', draft.getMutationView()))) {
       throw new Error('Mirror does not support grids');
     }

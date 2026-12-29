@@ -33,9 +33,20 @@ pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext, ele
     // per-host diagnostic matches what the exact/rect paths record.
     let prism_bounds = world_host_bounds(host);
     let prism_tris_before = host.triangle_count();
+    if let Some(mesh) = super::inner::shared_cavity(execution, host, ctx) {
+        execution.record_host_cut_effect(
+            element_id, prism_tris_before, mesh.triangle_count(), ctx.rect_opening_count(), prism_bounds,
+        );
+        return Some(Cut::Whole { mesh, residual: None });
+    }
     match execution.try_prism_cut_guarded(host, ctx)? {
-        PrismCut::Direct(mesh, residual) => {
+        PrismCut::Direct(mut mesh, residual) => {
             if residual.is_none() {
+                if super::super::flat_contact::split_recess(host, ctx) {
+                    if let Some(repaired) = PrismCut::repair_interface(execution, host, &mesh, ctx) {
+                        mesh = repaired;
+                    }
+                }
                 // Same per-host cut-effect snapshot the exact path records, so
                 // prism-cut hosts aren't missing from the diagnostics. With a
                 // residual, the recursive exact pass records the (final) one itself.

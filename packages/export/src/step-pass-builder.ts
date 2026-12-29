@@ -42,7 +42,6 @@ import { computeWithheldRefIds } from './schema-untranslatable.js';
 import { warnAboutRecords } from './record-warnings.js';
 import { StyleFlatten } from './schema-style-flatten.js';
 import { prepareSourceConversion } from './step-pass-source-conversion.js';
-
 import { createRetypedAssignmentFilter } from './step-retype-type-link.js';
 
 /**
@@ -95,6 +94,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     sourceHeader,
     schemaToken,
     omittedTypeAssignments: new Set(),
+    withheldRecordIds: new Set(), sourceSplitIds: new Set(),
     filterRetypedAssignment: applyMutations && mutationView?.getTypeMutations?.().size
       ? createRetypedAssignmentFilter(sourceSchema, effective, dataStore.source)
       : undefined,

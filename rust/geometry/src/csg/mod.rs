@@ -18,9 +18,11 @@ pub use census::{reset_csg_census, take_csg_census, CsgCensus, CsgCensusContext,
 use census::record_csg_op;
 mod consolidate;
 mod degenerate_check;
+mod finer_cut;
 mod group_cut;
 mod half;
 mod normals;
+mod open_host;
 pub(crate) mod plane_eps;
 mod topology_diagnostic;
 mod union;
@@ -167,7 +169,7 @@ pub struct ClippingProcessor {
     /// on the `processors/boolean` path, METRES on `router/layers`. See
     /// [`plane_eps`] for the frames, the sizing and the KNOWN LIMITATION.
     pub epsilon: f64,
-    /// Metres per caller unit, used only by the physical ring-width noise gate.
+    /// Metres per caller unit (consolidation, closure audit, and open-host recut).
     length_unit_scale: f64,
     /// Boolean / CSG failures recorded since the last `take_failures()`.
     /// Interior-mutable so the existing `&self` API stays unchanged.
@@ -307,14 +309,6 @@ impl ClippingProcessor {
         self.subtract_single(host_mesh, opening_mesh, true)
     }
 
-    /// Boolean DIFFERENCE operand: the same cut, validation, gates and failure records
-    /// as [`Self::subtract_mesh`], preserving pre-#6940 welding. The extended-opening
-    /// guard changed 21 elements in two of 121 models: 11 improved, 7 worsened, 3 unchanged.
-    /// Twenty had no openings and escaped that census. Keep operand semantics unchanged.
-    pub fn subtract_operand(&self, base_mesh: &Mesh, operand_mesh: &Mesh) -> GroupCut {
-        self.subtract_single(base_mesh, operand_mesh, false)
-    }
-
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn subtract_single(&self, host_mesh: &Mesh, opening_mesh: &Mesh, opening: bool) -> GroupCut {
         #[cfg(feature = "opening-perf-trace")]
@@ -364,7 +358,9 @@ impl ClippingProcessor {
             );
             return GroupCut::Rejected(GroupReject::BudgetTripped);
         }
-        let (result, closed) = match self.accept_cut(raw, opening, false) {
+        let (result, closed) = match self.accept_cut(
+            raw, opening, false, changed.then_some((host_mesh, &[opening_mesh][..])),
+        ) {
             Ok(accepted) => accepted,
             Err(refused) => return GroupCut::Rejected(refused),
         };

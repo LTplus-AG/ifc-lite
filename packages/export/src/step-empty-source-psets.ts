@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { recordsInEffect, type Mutation } from '@ifc-lite/mutations';
+import { recordsInEffect, type Mutation, type NewEntity } from '@ifc-lite/mutations';
 import { decodeIfcString } from '@ifc-lite/encoding';
 import { serializeStringSlot } from './attribute-slot-types.js';
 import { serializeNamedAttribute, serializePositionalOverride } from './step-attribute-serializers.js';
@@ -29,10 +29,22 @@ interface RecordSlots {
 export interface EmptyPropertySetDeletions {
   attachments: Map<number, Map<number | undefined, Set<number>>>;
   emptyOnly: Map<number, Set<string>>;
+  /** Attachments written after a deletion of the name their set has (#15365). */
+  reattached: Map<number, Map<number | undefined, Set<number>>>;
 }
 
 function deletionName(row: Mutation): string | undefined {
   return row.type === 'DELETE_PROPERTY_SET' && row.setGlobalId === undefined ? row.psetName : undefined;
+}
+
+/** The row that created `body`: the one its token names. An older payload without
+ * a token takes the only creation row of its id, unless that row records another
+ * class. A body with no such row existed before the journal. */
+function creationRow(body: NewEntity | undefined, rows: readonly Mutation[]): Mutation | undefined {
+  if (!body) return undefined;
+  if (body.creationId) return rows.find(row => row.id === body.creationId);
+  const [row] = rows;
+  return rows.length === 1 && (row.attributeName ?? body.type).trim().toUpperCase() === body.type.trim().toUpperCase() ? row : undefined;
 }
 
 function editedSlot(record: RecordSlots, row: Mutation): number {
@@ -54,7 +66,7 @@ function stepName(slot: string | undefined): string | null {
  * name-wide delete. Capture the source attachments that exist at the delete row. */
 export function* emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mutation[]): Generator<void, EmptyPropertySetDeletions> {
   let processed = 0;
-  const result: EmptyPropertySetDeletions = { attachments: new Map(), emptyOnly: new Map() };
+  const result: EmptyPropertySetDeletions = { attachments: new Map(), emptyOnly: new Map(), reattached: new Map() };
   if (!mutations.some(row => !row.undone && deletionName(row) !== undefined)) return result;
   const active = recordsInEffect(mutations);
   const related = new Map<number, Set<number>>();
@@ -62,19 +74,38 @@ export function* emptyPropertySetDeletions(ctx: PropertySetContext, mutations: M
 
   const made = new Map((ctx.mutationView?.getNewEntities?.() ?? []).map(entity => [entity.expressId, entity]));
   const pending = new Map<number, string>();
+  const creations = new Map<number, Mutation[]>();
   for (const row of active) {
-    if (row.type === 'CREATE_ENTITY' && made.get(row.entityId)?.creationId === row.id) pending.set(row.entityId, row.id);
+    if (row.type !== 'CREATE_ENTITY') continue;
+    const rows = creations.get(row.entityId);
+    if (rows) rows.push(row);
+    else creations.set(row.entityId, [row]);
   }
+  for (const [id, rows] of creations) {
+    const row = creationRow(made.get(id), rows);
+    if (row) pending.set(id, row.id);
+  }
+  const deletedNames = new Map<number, Set<string>>();
   const changed = new Map<number, RecordSlots>();
   const schema = ctx.dataStore.schemaVersion;
   const sourceSchema = schema === 'IFC2X3' || schema === 'IFC4X3' || schema === 'IFC5' ? schema : 'IFC4';
   const realSlots = new Set<number>(); // Ownership slots contain references.
 
-  // A later explicit write restores just the listed empty attachments. Keep
+  // A later explicit write restores just the listed attachments. Keep
   // the deletion for other owners, other relationships and unlisted sets.
   function restore(owner: number, relation: number | undefined, sets: readonly number[]): void {
+    const names = deletedNames.get(owner);
+    if (!names) return;
     const deleted = result.attachments.get(owner)?.get(relation);
-    if (deleted?.size) for (const set of sets) deleted.delete(set);
+    for (const id of sets) {
+      deleted?.delete(id);
+      const set = read(id);
+      const name = set?.type === PROPERTY_SET ? stepName(set.slots[NAME]) : null;
+      if (name === null || !names.has(name)) continue;
+      const relations = result.reattached.get(owner) ?? new Map<number | undefined, Set<number>>();
+      relations.set(relation, (relations.get(relation) ?? new Set<number>()).add(id));
+      result.reattached.set(owner, relations);
+    }
   }
 
   function updateLink(id: number, record: RecordSlots, slot: number, row: Mutation): void {
@@ -96,9 +127,11 @@ export function* emptyPropertySetDeletions(ctx: PropertySetContext, mutations: M
       // RelatingPropertyDefinition can name one set or a list of sets.
       const sets = slotReferences(written);
       for (const owner of slotReferences(record.slots[MEMBERS])) restore(owner, id, sets);
-    } else if (positional && Array.isArray(value)) {
+    } else {
+      // A positional array or a named list such as '(#31)'. An array with an entry that is
+      // no reference restores nothing; the named writer has refused such a list above.
       const ids = slotReferences(written);
-      if (ids.length !== value.length) return;
+      if (positional && (!Array.isArray(value) || ids.length !== value.length)) return;
       if (record.type === RELATION) {
         const sets = slotReferences(record.slots[DEFINITIONS]);
         for (const owner of ids) restore(owner, id, sets);
@@ -129,9 +162,13 @@ export function* emptyPropertySetDeletions(ctx: PropertySetContext, mutations: M
   function attachCreatedRelation(id: number): void {
     const record = read(id);
     if (record?.type !== RELATION) return;
-    for (const owner of slotReferences(record.slots[MEMBERS])) related.get(owner)?.add(id);
+    const sets = slotReferences(record.slots[DEFINITIONS]);
+    for (const owner of slotReferences(record.slots[MEMBERS])) {
+      related.get(owner)?.add(id);
+      restore(owner, id, sets);
+    }
   }
-  // Legacy restored bodies without a creation row are present at the start.
+  // Legacy restored bodies without a known creation row are present at the start.
   for (const [id, entity] of made) {
     if (!pending.has(id) && entity.type.toUpperCase() === RELATION) attachCreatedRelation(id);
   }
@@ -160,6 +197,8 @@ export function* emptyPropertySetDeletions(ctx: PropertySetContext, mutations: M
       if (isTypeClass(owner?.type ?? '')) add(slotReferences(owner?.slots[DEFINITIONS]));
       for (const rel of related.get(id) ?? []) add(slotReferences(read(rel)?.slots[DEFINITIONS]), rel);
 
+      deletedNames.set(id, (deletedNames.get(id) ?? new Set<string>()).add(name));
+      const reattached = result.reattached.get(id);
       const emptyOnly = result.emptyOnly.get(id) ?? new Set<string>();
       const attachments = result.attachments.get(id) ?? new Map<number | undefined, Set<number>>();
       let empty = false;
@@ -167,6 +206,7 @@ export function* emptyPropertySetDeletions(ctx: PropertySetContext, mutations: M
       for (const [setId, relations] of candidates) {
         const set = read(setId);
         if (set?.type !== PROPERTY_SET || stepName(set.slots[NAME]) !== name) continue;
+        for (const rel of relations) reattached?.get(rel)?.delete(setId);
         const sourceEmpty = fileEmpty.get(setId) ?? hasEmptySourceMembers(ctx, setId, PROPERTY_SET);
         fileEmpty.set(setId, sourceEmpty);
         const members = unwrapReferenceListSlot(set.slots[MEMBERS] ?? '');
@@ -202,7 +242,12 @@ export function* emptyPropertySetDeletions(ctx: PropertySetContext, mutations: M
     if (type === record.type && !takesSlot) continue;
     // The writer applies positional edits after named edits. A shadowed
     // named reference cannot restore an attachment deleted in between.
-    if (row.type === 'UPDATE_ATTRIBUTE' && record.positional?.has(slot)) continue;
+    // One that replaced the positional edit is what the writer saves.
+    if (row.type === 'UPDATE_ATTRIBUTE' && record.positional?.has(slot)) {
+      const displaced = row.displacedAttribute;
+      if (!displaced || !('index' in displaced) || displaced.index !== slot) continue;
+      record.positional.delete(slot);
+    }
     if (record.type === RELATION) {
       for (const owner of slotReferences(record.slots[MEMBERS])) related.get(owner)?.delete(id);
     }

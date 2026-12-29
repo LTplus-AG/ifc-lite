@@ -96,6 +96,24 @@ export class ProjectUnits {
     return this.notes.written?.get(unitType) ?? this.notes.written?.get('') ?? '';
   }
 
+  /**
+   * These units, of a later project, as its file means them: a project that declares no length unit does not say that
+   * its numbers are metres, so `file`, the units of the file's first project, answers for every kind it leaves out. One
+   * with a length unit, also one that cannot be read, stands for itself. The rule of the geometry engine's material
+   * layers (#15025) and of the IDS reader.
+   */
+  withFileUnits(file: ProjectUnits): ProjectUnits {
+    if (this === file || this.unreadable === 'rest' || !this.isOmitted('LENGTHUNIT')) return this;
+    if (this.byType.size === 0 && this.unreadable.size === 0 && !this.monetaryUnit) return file;
+    const byType = new Map(file.byType);
+    for (const kind of this.unreadable) byType.set(kind, null);
+    for (const [kind, unit] of this.byType) byType.set(kind, unit);
+    const written = new Map(file.notes.written);
+    for (const [kind, text] of this.notes.written ?? []) if (kind) written.set(kind, text);
+    const unreadable = file.unreadable === 'rest' ? 'rest' : new Set([...file.unreadable, ...this.unreadable]);
+    return new ProjectUnits(byType, this.monetaryUnit ?? file.monetaryUnit, unreadable, { written });
+  }
+
   monetary(): ResolvedUnit | null {
     return this.monetaryUnit;
   }

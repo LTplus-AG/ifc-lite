@@ -9,6 +9,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { prepareAppearanceSerialization } from '../appearance/serialization.js';
 import { hasScheduleChangesForModel, spliceScheduleIntoExport, type ExportResultLike, type ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
 
+import { hostedWarnings } from '@/lib/collab/room-hosted';
 import { omittedPropertiesWarning } from '@/lib/collab/room-step-export.js';
 import { roomPlacementWarnings, roomQuantityWarnings, roomAttributeWarnings } from './room-warnings';
 import { englishWarning } from './shown-warning';
@@ -66,14 +67,15 @@ export async function exportModelStep(input: {
     ? spliceScheduleIntoExport(exported, modelId, dataStore, schedule, options.schema, view)
     : exported;
   const missing = options.applyMutations === false ? undefined : portable;
+  const hosted = options.applyMutations === false ? [] : hostedWarnings(input.dataStore);
   const room = missing ? [
     ...roomPlacementWarnings(missing),
     ...omittedPropertiesWarning(missing.omittedProperties),
     ...roomQuantityWarnings(missing),
     ...roomAttributeWarnings(missing),
   ] : [];
-  const shownWarnings = [...exportWarnings(stats), ...room];
-  stats = { ...stats, warnings: [...stats.warnings, ...room.map(englishWarning)] };
+  const shownWarnings = [...exportWarnings(stats), ...hosted, ...room];
+  stats = { ...stats, warnings: [...stats.warnings, ...hosted, ...room.map(englishWarning)] };
   return {
     content: spliced.content,
     scheduleRefused: spliced.scheduleRefused,

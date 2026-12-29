@@ -95,7 +95,7 @@ export abstract class RendererOverlaySurface extends RendererPicking {
      * An empty array clears too, but `null` skips building the pipelines.
      *
      * Every channel is an independent buffer with its own visibility, so
-     * setting one leaves the other three untouched. All four share the colour
+     * setting one leaves the others untouched. All of them share the colour
      * set by `Renderer.setOverlayTheme`'s `overlayLine` field; label colour is per-text via
      * `SymbolicTextInput.color` on `uploadAnnotationTexts3D`.
      *
@@ -106,7 +106,8 @@ export abstract class RendererOverlaySurface extends RendererPicking {
      * `grid` (IfcGridAxis, #967) and `dxf` (the DXF reference layer, #2043) do
      * NOT: they are reference layers that routinely extend past the model
      * envelope, so growing the bounds would reframe the camera whenever one
-     * was ticked on. The rule is "does this content DEFINE the model's
+     * was ticked on. `roads` does not either: the terrain under it already has
+     * its own extent. The rule is "does this content DEFINE the model's
      * extent", NOT "is it behind a visibility toggle" — annotations sit behind
      * `ifcAnnotationsVisible` too.
      *

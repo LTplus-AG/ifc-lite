@@ -11,6 +11,8 @@ use super::outline::trim_polyline;
 use super::ProfileProcessor;
 #[path = "directrix_gradient.rs"]
 mod gradient;
+#[path = "directrix_length.rs"]
+mod length;
 pub(crate) use gradient::CurveMeasure;
 use crate::tessellation::TessellationQuality;
 use crate::{Error, Point3, Result, Vector3};
@@ -31,6 +33,8 @@ impl ProfileProcessor {
     ///
     ///   - `IfcGradientCurve`: the `BaseCurve` parameter, with the elevation
     ///     of its vertical profile (see [`Self::get_directrix_samples`]).
+    ///
+    /// A bound given as a length is converted first (`directrix_length.rs`).
     ///
     /// Any other directrix (an `IfcTrimmedCurve` carries its own Trim1/Trim2,
     /// so a redundant solid-level range is a no-op; a spline's knot-based
@@ -88,7 +92,7 @@ impl ProfileProcessor {
     /// to the conic's domain end at one full turn). A range whose end precedes
     /// its start wraps forward through the 0/360° seam; a range longer than
     /// one turn is one turn.
-    fn get_conic_points_trimmed(
+    pub(super) fn get_conic_points_trimmed(
         &self,
         conic: &DecodedEntity,
         decoder: &mut EntityDecoder,

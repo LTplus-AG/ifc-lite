@@ -573,7 +573,7 @@ END-ISO-10303-21;
       });
     }
 
-    // Secondary project with unset UnitsInContext ($) next to a mm project must never default to 1.0 m.
+    // Secondary project with unset UnitsInContext ($) next to a mm project is in mm (#14634), and must never default to 1.0 m.
     const unsetSecondary = multiProjectIfc.replace(
       "#11=IFCPROJECT('0hqIFTRjfV6AWq_bMtnZw2',$,'Secondary-m',$,$,$,$,$,#16);",
       "#11=IFCPROJECT('0hqIFTRjfV6AWq_bMtnZw2',$,'Secondary-none',$,$,$,$,$,$);",
@@ -581,7 +581,7 @@ END-ISO-10303-21;
     const unsetStore = await parse(unsetSecondary);
     const unsetBim = createBimContext({ backend: new HeadlessLikeBackend(unsetStore, 'unset.ifc', 'm-unset') });
     assert.deepEqual(unsetBim.quantities({ modelId: 'm-unset', expressId: 19 })[0]?.quantities[0], {
-      name: 'Height', type: QuantityType.Length, value: 3, explicitUnitUnresolved: true,
+      name: 'Height', type: QuantityType.Length, value: 3, explicitUnit: 'mm', explicitUnitSiScale: 0.001,
     });
     assert.deepEqual(unsetBim.quantities({ modelId: 'm-unset', expressId: 7 })[0]?.quantities[0], {
       name: 'Height', type: QuantityType.Length, value: 3000, explicitUnit: 'mm', explicitUnitSiScale: 0.001,

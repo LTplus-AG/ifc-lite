@@ -10,6 +10,7 @@ import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, type I
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, restoreOverlay, snapshotOverlay } from '@ifc-lite/mutations';
 import { StepExporter } from '@ifc-lite/export';
+import { copiedUnits } from './copied-quantity-unit.js';
 import { copyProductInStore, createCopyContext } from './copy-product.js';
 import { cloneElementMetadata } from './edit/metadata-clone.js';
 
@@ -423,4 +424,16 @@ it.each([
     expect(quantities).toHaveLength(COUNT + 1);
     expect(quantities.filter(q => q.unit === unit)).toHaveLength(COUNT);
   }
+});
+
+it('knows a removed unit after the set was created again without a reader (#14735)', async () => {
+  const { store } = await open();
+  const view = new MutablePropertyView(null, 'm');
+  view.setQuantity(WALL, 'Qto_Own', 'Length', 3, QuantityType.Length, null);
+  view.createQuantitySet(WALL, 'Qto_Own', [{ name: 'Width', value: 5, quantityType: QuantityType.Length }]);
+  // A copy lists the sets of the file with the edits of the session on top.
+  const set = view.getQuantitiesForEntity(WALL, () => extractQuantitiesOnDemand(store, WALL)).find(({ name }) => name === 'Qto_Own')!;
+  const length = set.quantities.find(({ name }) => name === 'Length')!;
+  expect(length.value).toBe(3);
+  expect(copiedUnits(store, view, WALL).quantity(set, length)).toBeNull();
 });

@@ -27,6 +27,7 @@ import { recordMutationBatch } from './mutation-history-replay.js';
 import { historyRecorder } from './mutation-held-history.js';
 import { dropFromChangeSets, recordHistory } from './mutation-history-record.js';
 import { positionalMutations } from './mutation-positional-batch.js';
+import { shareQuantities } from './mutation-quantity-room.js';
 import {
   applyMapConversionOrigin,
   readMapConversionOrigin,
@@ -249,18 +250,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
 
   // Quantity Mutations
   setQuantity: (modelId, entityId, qsetName, quantName, value, quantityType = QuantityType.Count, unit) => {
-    // Same gate as setProperty/setAttribute/createPropertySet, for the reason
-    // spelled out there: a viewer-role user must not accumulate local-only
-    // edits that silently never reach the room. This was missing here, so a
-    // read-only participant's quantity edits committed locally, marked the
-    // model dirty and entered their undo stack.
-    //
-    // NOTE the sync half of that comment is NOT yet true for quantities even
-    // for an editor: there is no `mirrorQuantityEdit`, and `attachRemoteApply`
-    // has no `quantities` arm, so a quantity edit still reaches no peer. That
-    // is a separate, larger gap — see the tests below and the PR discussion.
-    // Gating here at least stops an unauthorised writer, and stops the local
-    // state diverging further than it already does.
+    // Shared mutation gate before the local commit — see setProperty.
     if (!canMutateData(get(), modelId)) return null;
     const view = get().getMutationView(modelId);
     if (!view) return null;
@@ -268,12 +258,13 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
     const mutation = view.setQuantity(entityId, qsetName, quantName, value, quantityType, unit);
 
     record(modelId, mutation);
+    shareQuantities(set, get, modelId, mutation);
 
     return mutation;
   },
 
   createQuantitySet: (modelId, entityId, qsetName, quantities) => {
-    // See setQuantity above — same omission, same reason.
+    // Shared mutation gate before the local commit — see setProperty.
     if (!canMutateData(get(), modelId)) return null;
     const view = get().getMutationView(modelId);
     if (!view) return null;
@@ -281,6 +272,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
     const mutation = view.createQuantitySet(entityId, qsetName, quantities);
 
     set((state) => recordHistory(state, modelId, [mutation]));
+    shareQuantities(set, get, modelId, mutation);
 
     return mutation;
   },

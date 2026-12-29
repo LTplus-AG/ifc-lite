@@ -13,18 +13,27 @@ use crate::generated::step_log_tables::TYPE_OBJECT_CLASSES;
 
 use super::base::{BaseSets, PSet};
 use super::cow::{attribute_edit, retain_reused_source_members, ReuseByName, SharedSetDetachments};
-use super::effective::psets_for;
+use super::unit_kind::edited_psets;
 use super::extract::extract_entity;
 use super::jsval::JsVal;
 use super::ledger::Kind;
-use super::live_members::{current_line, current_set_name, live_set_members, refuse_unwritable_members};
+use super::live_members::{current_line, live_set_members, refuse_unwritable_members};
 use super::pass::Pass;
 use super::quantity_sources::{collect_quantity_sets, retain_quantity_members, QuantityCopy};
 use super::readers;
+use super::reattach::Offers;
 use super::record::effective_record;
 use super::refs::authored_refs;
 use super::relation_splits::{split_for_ifc2x3, RelationIndex};
+use super::type_owned_quantities::{collect_type_quantity_sets, retain_type_quantity_members, TypeQuantityPlan};
 use super::values::Unwritable;
+
+/// Collected quantity sets for one entity, split between occurrence relations
+/// and direct `HasPropertySets` type ownership (#15104).
+pub(crate) enum CollectedQSets {
+    Occurrence(Vec<QuantityCopy>),
+    TypeOwned(Vec<TypeQuantityPlan>),
+}
 
 /// One host's regenerated property sets, reusable source atoms, and preserved set Descriptions.
 pub(crate) type RegeneratedPSetEntry = (u32, Vec<PSet>, ReuseByName, HashMap<String, String>);
@@ -36,7 +45,7 @@ pub(crate) struct Collected {
     /// source sets they replace (#12616), and preserved set Descriptions (#14673).
     pub(crate) new_psets: Vec<RegeneratedPSetEntry>,
     /// Each host's regenerated quantity sets, each with the source set it replaces (#12656).
-    pub(crate) new_qsets: Vec<(u32, Vec<QuantityCopy>)>,
+    pub(crate) new_qsets: Vec<(u32, CollectedQSets)>,
 }
 
 /// `isTypeClass`.
@@ -100,49 +109,14 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         });
         let type_owner = pass.type_of(entity).is_some_and(|t| is_type_class(&t));
         let owned = if type_owner { type_owned_ids(pass, entity)? } else { Vec::new() };
-        let empty_deletions = pass.overlay.deleted_empty_pset_attachments.get(&entity);
-        let mut rel_defined = HashSet::new();
-        let mut offers: Vec<(String, u32, Option<u32>)> = Vec::new();
-        let mut empty_offers = Vec::new();
-        let mut removed_empty_owned = HashSet::new();
-        let mut detached = Vec::new();
-        let related = index.attachments(entity).map(|(rel, set)| (set, Some(rel)));
-        for (set, rel) in related.chain(owned.iter().copied().map(|set| (set, None))) {
-            if empty_deletions.is_some_and(|attachments| attachments.contains(&(set, rel))) {
-                detached.push((set, rel));
-                if rel.is_none() { removed_empty_owned.insert(set); }
-                continue;
-            }
-            let Some(name) = current_set_name(pass, set).filter(|n| !n.is_empty()) else { continue };
-            if rel.is_some() { rel_defined.insert(name.clone()); }
-            if !names.contains(&name) { continue; }
-            let slot = slot::IfcPropertySet::HAS_PROPERTIES.index();
-            let empty = |line: &str| readers::has_empty_source_members(line, "IFCPROPERTYSET", slot);
-            if pass.src.line(set).as_deref().is_some_and(empty)
-                && (!pass.overlay.has_record_edits(set) || current_line(pass, set).ok().flatten().as_deref().is_some_and(empty))
-            {
-                empty_offers.push((name, set, rel));
-            } else {
-                detached.push((set, rel));
-                offers.push((name, set, rel));
-            }
-        }
+        let mut sorted = Offers::sort(pass, &index, entity, &names, &owned);
         let sets = base.psets(&pass.overlay, entity);
-        let (base_sets, live, unwritable) = live_set_members(pass, base, entity, sets, &offers);
-        let relevant: Vec<PSet> =
-            psets_for(&pass.overlay, base_sets, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
+        let (base_sets, mut live, mut unwritable) = live_set_members(pass, base, entity, sets, &sorted.sources);
+        let mut relevant: Vec<PSet> =
+            edited_psets(&pass.overlay, base_sets, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
         let regenerated: HashSet<String> = relevant.iter().map(|s| s.name.clone()).collect();
-        let populated: HashSet<String> = offers.iter().map(|(name, ..)| name.clone()).collect();
-        let filled: HashSet<&str> = relevant.iter().filter(|s| !s.properties.is_empty()).map(|s| s.name.as_str()).collect();
-        let mut retained_empty_owned = HashSet::new();
-        for (name, set, rel) in empty_offers {
-            if filled.contains(name.as_str()) && !populated.contains(&name) {
-                detached.push((set, rel));
-                offers.push((name, set, rel));
-            } else if rel.is_none() {
-                retained_empty_owned.insert(set);
-            }
-        }
+        sorted.settle(pass, base, entity, &mut relevant, &mut live, &mut unwritable);
+        let Offers { sources: offers, detached, removed_empty_owned, retained_empty_owned, rel_defined, .. } = sorted;
         for (set, rel) in detached {
             if let Some(rel) = rel {
                 detachments.detach(rel, set, entity);
@@ -177,24 +151,12 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         }
     }
 
-    for (entity, names) in quant_groups {
-        if pass.is_deleted(entity) {
-            continue;
-        }
-        if !pass.is_overlay_created(entity) && pass.has_emittable_host_bytes(entity) {
-            pass.ledger.nominate(entity, Kind::QuantitySet);
-        }
-        let attachments: Vec<_> = index.attachments(entity).collect();
-        let copies = collect_quantity_sets(pass, base, entity, names, &attachments, &mut detachments)?;
-        if !copies.is_empty() {
-            out.new_qsets.push((entity, copies));
-        }
-    }
+    out.new_qsets = collect_host_qsets(pass, base, &index, quant_groups, &mut detachments)?;
 
     detachments.settle(pass, &index)?;
     split_for_ifc2x3(pass, &index);
     retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, reuse, _)| reuse));
-    retain_quantity_members(pass, &out.new_qsets);
+    retain_collected_qset_members(pass, &out.new_qsets);
 
     for (entity, _) in &attributes {
         if pass.is_overlay_created(*entity) || !pass.has_emittable_host_bytes(*entity) {
@@ -203,6 +165,46 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         pass.nominees.attribute.insert(*entity);
     }
     Ok(out)
+}
+
+fn collect_host_qsets(
+    pass: &mut Pass<'_, '_>,
+    base: &mut BaseSets<'_, '_>,
+    index: &RelationIndex,
+    quant_groups: Vec<(u32, Vec<String>)>,
+    detachments: &mut SharedSetDetachments,
+) -> Result<Vec<(u32, CollectedQSets)>, Unwritable> {
+    let mut out = Vec::new();
+    for (entity, names) in quant_groups {
+        if pass.is_deleted(entity) {
+            continue;
+        }
+        if !pass.is_overlay_created(entity) && pass.has_emittable_host_bytes(entity) {
+            pass.ledger.nominate(entity, Kind::QuantitySet);
+        }
+        let attachments: Vec<_> = index.attachments(entity).collect();
+        if pass.type_of(entity).is_some_and(|t| is_type_class(&t)) {
+            let plans = collect_type_quantity_sets(pass, entity, &names, &attachments, detachments)?;
+            if !plans.is_empty() {
+                out.push((entity, CollectedQSets::TypeOwned(plans)));
+            }
+        } else {
+            let copies = collect_quantity_sets(pass, base, entity, names, &attachments, detachments)?;
+            if !copies.is_empty() {
+                out.push((entity, CollectedQSets::Occurrence(copies)));
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn retain_collected_qset_members(pass: &mut Pass<'_, '_>, new_qsets: &[(u32, CollectedQSets)]) {
+    for (_, qsets) in new_qsets {
+        match qsets {
+            CollectedQSets::Occurrence(copies) => retain_quantity_members(pass, copies),
+            CollectedQSets::TypeOwned(plans) => retain_type_quantity_members(pass, plans),
+        }
+    }
 }
 
 /// `getTypeOwnedHasPropertySetIds`: use the same list for replacement and

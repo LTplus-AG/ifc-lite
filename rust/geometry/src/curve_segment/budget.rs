@@ -107,7 +107,15 @@ pub(super) fn count_integrated(n: usize) {
 mod tests {
     use crate::sample_alignment_axes;
 
+    // Of an 8 m segment: 8 steps to the start, 2 at station zero, then 8
+    // intervals of 4.
+    const PASS: usize = 8 + 2 + 8 * 4;
+
     fn scan(length: &str) -> crate::AlignmentSamplingReport {
+        scan_uses(length, "#24,#24")
+    }
+
+    fn scan_uses(length: &str, uses: &str) -> crate::AlignmentSamplingReport {
         let data = format!(
             "ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4X3_ADD2'));ENDSEC;DATA;
 #1=IFCPROJECT('p',$,$,$,$,$,$,$,#2);
@@ -115,7 +123,7 @@ mod tests {
 #10=IFCCARTESIANPOINT((0.,0.));#13=IFCAXIS2PLACEMENT2D(#10,$);
 #17=IFCCLOTHOID(#13,100.);
 #24=IFCCURVESEGMENT(.CONTINUOUS.,#13,IFCLENGTHMEASURE(2.),IFCLENGTHMEASURE({length}),#17);
-#25=IFCCOMPOSITECURVE((#24,#24),.F.);
+#25=IFCCOMPOSITECURVE(({uses}),.F.);
 #26=IFCSHAPEREPRESENTATION($,'Axis',$,(#25));
 #27=IFCPRODUCTDEFINITIONSHAPE($,$,(#26));
 #28=IFCALIGNMENT('a',$,'Road',$,$,$,#27,$);
@@ -155,9 +163,7 @@ ENDSEC;END-ISO-10303-21;"
 
     #[test]
     fn issue_15107_charge_validation_and_every_use_across_axes() {
-        // 8 steps to the start, 2 at station zero, then 8 intervals of 4.
         // Each axis validates the ID once and draws both occurrences.
-        const PASS: usize = 8 + 2 + 8 * 4;
         super::NEXT_LIMIT.set(Some(5 * PASS));
         let report = scan("8.");
         assert_eq!(super::INTEGRATED.get(), 5 * PASS);
@@ -169,6 +175,23 @@ ENDSEC;END-ISO-10303-21;"
             .any(|d| { d.express_id == Some(29) && d.message.contains("Clothoid scan budget") }));
 
         assert_eq!(scan("8.").axes.len(), 2);
+        assert_eq!(super::INTEGRATED.get(), 6 * PASS);
+    }
+
+    // The jump back between the two uses above makes the chords longer than
+    // the curve. A single use is measurably shorter and needs a station map.
+    #[test]
+    fn issue_15022_an_exhausted_station_map_refuses_the_axis() {
+        super::NEXT_LIMIT.set(Some(2 * PASS));
+        let report = scan_uses("8.", "#24");
+        assert_eq!(super::INTEGRATED.get(), 2 * PASS);
+        assert!(report.axes.is_empty());
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|d| { d.express_id == Some(28) && d.message.contains("Clothoid scan budget") }));
+
+        assert_eq!(scan_uses("8.", "#24").axes.len(), 2);
         assert_eq!(super::INTEGRATED.get(), 6 * PASS);
     }
 

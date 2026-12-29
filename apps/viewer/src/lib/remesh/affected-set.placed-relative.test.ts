@@ -26,7 +26,7 @@ import { composeWorldPlacement } from '@/lib/compare/worldPlacement';
 import { commitElementAlignment, commitElementTransform } from '@/lib/element-transform/commit';
 import { planElementTransform } from '@/lib/element-transform/plan';
 import { ELEMENT_MOVE } from '@/lib/commands/modeling/commands/element-move';
-import { transformedGhosts } from '@/lib/commands/modeling/commands/element-transform-shared';
+import { readTransformSelection, transformedGhosts } from '@/lib/commands/modeling/commands/element-transform-shared';
 import { buildStoreyWorkplane, isWorkplane } from '@/lib/commands/modeling/workplane';
 import { whenSceneSettled } from '@/lib/scene-settled';
 import { useViewerStore } from '@/store';
@@ -216,19 +216,44 @@ it('the Move command writes a wall and what stands on it once when both are sele
   assert.deepEqual(plan.roots.map((root) => root.expressId).sort((a, b) => a - b), [WALL, DOOR]);
 });
 
-for (const selected of [[WALL], [WINDOW, WALL], [WALL, WINDOW]]) {
-  it(`Move preview agrees with the saved placements through undo and redo for ${selected} (#14992)`, async () => {
-    await seed();
+// Put the wall below a carrier and place the second filling on its opening
+// too. In the original fixture that door stands independently on the storey.
+const CARRIER = 180;
+function underCarrier(step: string, kind: 'assembly' | 'slab'): string {
+  const product = kind === 'assembly'
+    ? "IFCELEMENTASSEMBLY('2cUkl32yn9qRSPvBJVy180',$,'Frame',$,$,#181,$,$,$,.NOTDEFINED.)"
+    : "IFCSLAB('2cUkl32yn9qRSPvBJVy180',$,'Floor',$,$,#181,#80,$,.FLOOR.)";
+  return step.replace('#50,#110', '#180,#50,#110')
+    .replace('#51=IFCLOCALPLACEMENT(#41,', '#51=IFCLOCALPLACEMENT(#181,')
+    .replace('#161=IFCLOCALPLACEMENT(#41,', '#161=IFCLOCALPLACEMENT(#151,')
+    .replace('ENDSEC;\nEND-ISO', `#180=${product};
+#181=IFCLOCALPLACEMENT(#41,#182);
+#182=IFCAXIS2PLACEMENT3D(#183,$,$);
+#183=IFCCARTESIANPOINT((1.,0.,0.));
+ENDSEC;\nEND-ISO`);
+}
+
+const wallChain = [WALL, WINDOW, HANDLE, SHELF];
+const carriedChain = [CARRIER, ...wallChain, OPENING, 150, DOOR];
+const moveCases: { selected: number[]; ids: number[]; fixed: number[]; carrier?: 'assembly' | 'slab' }[] = [
+  ...[[WALL], [WINDOW, WALL], [WALL, WINDOW]].map(selected => ({ selected, ids: wallChain, fixed: [CHAIR] })),
+  { selected: [WINDOW], ids: [OPENING, WINDOW, HANDLE], fixed: [WALL, SHELF, DOOR, CHAIR] },
+  { selected: [CARRIER], ids: carriedChain, fixed: [CHAIR], carrier: 'assembly' },
+  { selected: [CARRIER], ids: carriedChain, fixed: [CHAIR], carrier: 'slab' },
+  { selected: [WINDOW, CARRIER], ids: carriedChain, fixed: [CHAIR], carrier: 'assembly' },
+];
+for (const { selected, ids, fixed, carrier } of moveCases) {
+  it(`Move preview agrees with the saved placements through undo and redo for ${selected} ${carrier ?? 'on storey'} (#14992)`, async () => {
+    await seed(step => carrier ? underCarrier(step, carrier) : step);
     const plane = buildStoreyWorkplane(state(), WALL_MODEL, 40, 0);
     assert.ok(isWorkplane(plane));
-    const ids = [WALL, WINDOW, HANDLE, SHELF];
-    const position = () => savedPlacementX([...ids, CHAIR]);
+    const position = () => savedPlacementX([...ids, ...fixed]);
     const before = await position();
     const { models } = state(), model = models.get(WALL_MODEL)!, geometry = model.geometryResult!;
     const globalId = (id: number) => toGlobalIdFromModels(models, WALL_MODEL, id);
     // Anchor each mesh's first vertex at its original placement along the move axis.
     const template = geometry.meshes[0];
-    const meshes = [...ids, CHAIR].map((id, i) => ({
+    const meshes = [...ids, ...fixed].map((id, i) => ({
       ...template, expressId: globalId(id),
       positions: template.positions.map((v, j) => j % 3 === 0 ? v - template.positions[0] + before[i] : v),
     }));
@@ -249,17 +274,50 @@ for (const selected of [[WALL], [WINDOW, WALL], [WALL, WINDOW]]) {
       WALL_MODEL, selection.ids, op,
     );
     for (const id of ids) assert.equal(selection.movedGlobalIds.filter(value => value === globalId(id)).length, 1);
-    assert.ok(!selection.movedGlobalIds.includes(globalId(CHAIR)));
+    for (const id of fixed) assert.ok(!selection.movedGlobalIds.includes(globalId(id)));
     assert.deepEqual(preview, before.slice(0, ids.length).map(x => x + 1));
-    const expected = [...preview, before[ids.length]];
-    assert.deepEqual(await position(), expected, 'saved placements match the preview and the chair stays put');
+    const expected = [...preview, ...before.slice(ids.length)];
+    assert.deepEqual(await position(), expected, 'saved placements match the preview and unrelated placements stay put');
     assert.deepEqual(missing(result.remesh, ids), []);
+    if (selected.length === 1 && selected[0] === WINDOW) {
+      const { dataStore, view } = target();
+      assert.ok(expandAffectedSet(dataStore, view, result.remesh, 'shape').has(WALL), 'recut the stationary wall');
+    }
     state().undo(WALL_MODEL);
     assert.deepEqual(await position(), before, 'Undo restores the complete chain');
     state().redo(WALL_MODEL);
     assert.deepEqual(await position(), expected, 'Redo reproduces the preview');
   });
 }
+
+it('Move honours a filling reassigned to a separate placement after load (#14992)', async () => {
+  await seed(step => underCarrier(step, 'assembly'));
+  const { dataStore, view } = target();
+  // The source places both fillings below the wall. The effective second
+  // filling now stands on the storey, beyond the assembly's placement chain.
+  new StoreEditor(dataStore, view).setPositionalAttribute(173, 5, `#${CHAIR}`);
+  const plane = buildStoreyWorkplane(state(), WALL_MODEL, 40, 0);
+  assert.ok(isWorkplane(plane));
+  const ids = [...carriedChain, CHAIR];
+  const before = await savedPlacementX(ids);
+  assert.throws(() => commitElementTransform(
+    { api: useViewerStore, modelId: WALL_MODEL, storeyId: 40, workplane: plane, batchId: newMutationBatchId(), get store() { return state(); } },
+    WALL_MODEL, [CARRIER], { kind: 'move', from: plane.localToRender([0, 0, 0]), to: plane.localToRender([1, 0, 0]) },
+  ), /shared occurrences/);
+  assert.deepEqual(await savedPlacementX(ids), before);
+});
+
+it('reading a selection for transform handles does not scan the source placement graph (#14992)', async t => {
+  await seed();
+  const id = toGlobalIdFromModels(state().models, WALL_MODEL, WINDOW);
+  useViewerStore.setState({ selectedEntityId: id, selectedEntityIds: new Set([id]) });
+  const index = target().dataStore.entityIndex.byId;
+  const walk = t.mock.method(index, Symbol.iterator);
+  assert.deepEqual(readTransformSelection(state())?.ids, [WINDOW]);
+  assert.equal(walk.mock.callCount(), 0);
+  assert.ok(readTransformSelection(state(), 'move')?.movedGlobalIds.includes(toGlobalIdFromModels(state().models, WALL_MODEL, HANDLE)));
+  assert.ok(walk.mock.callCount() > 0, 'the cold command exercises the instrumented index');
+});
 
 it('Move refuses a chair sharing the wall placement itself, without writing either product (#14992)', async () => {
   await seed(step => step.replace('#141,#80', '#51,#80'));

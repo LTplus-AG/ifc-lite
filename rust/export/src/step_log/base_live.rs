@@ -12,6 +12,7 @@
 //! guard only (`extractPredefinedPropertySetNames`): an edit of one is refused.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 use ifc_lite_core::slot;
 
@@ -22,7 +23,7 @@ use super::super::extract::extract_entity;
 use super::super::jsval::JsVal;
 use super::super::overlay::Overlay;
 use super::super::pass::{apply_record_edits, RecordEdits};
-use super::{definition_refs, refs, BaseSets, Live, PSet, HAS_PROPERTIES_SLOT};
+use super::{definition_refs, refs, BaseSets, Live, PSet, QSet, HAS_PROPERTIES_SLOT};
 
 /// `PREDEFINED_PROPERTY_SET_CLASSES`.
 const PREDEFINED_CLASSES: [&str; 4] =
@@ -42,6 +43,24 @@ pub(crate) struct PredefinedSet {
 }
 
 impl BaseSets<'_, '_> {
+    /// The quantity sets whose units a replayed edit of `id` can repeat: those
+    /// a type object lists in `HasPropertySets`, then those relations attach (#15104).
+    pub(crate) fn unit_qsets(&mut self, id: u32) -> Vec<QSet> {
+        let attached = self.qsets(id);
+        if !self.src.type_of(id).is_some_and(|ty| is_type_class(&ty)) {
+            return attached;
+        }
+        let Some((_, attrs)) = self.src.entity(id) else { return attached };
+        let mut own = HashSet::new();
+        let mut sets: Vec<QSet> = refs(attrs.get(slot::IfcTypeObject::HAS_PROPERTY_SETS.index()))
+            .into_iter()
+            .filter(|&set| own.insert(set) && self.src.type_of(set).as_deref() == Some("IFCELEMENTQUANTITY"))
+            .filter_map(|set| self.read_qset_with(set, false))
+            .collect();
+        sets.extend(attached.into_iter().filter(|set| set.source.is_none_or(|id| !own.contains(&id))));
+        sets
+    }
+
     /// `effectiveMetadataRecord`: record `id` (UPPER class, attributes) as the
     /// view reads it now, `None` once deleted or unreadable.
     pub(crate) fn live(&self, o: &Overlay, id: u32) -> Option<(String, Vec<JsVal>)> {

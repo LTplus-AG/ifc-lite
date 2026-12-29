@@ -8,14 +8,14 @@
  */
 
 import { StringTable } from '@ifc-lite/data';
-import { extractProperties, isTypedPropertyValue, parseUserKey, parseV5aKey, V5A_ATTR_PREFIX, type ComposedNode } from '@ifc-lite/ifcx';
+import { extractProperties, isTypedPropertyValue, parseUserKey, parseV5aKey, type ComposedNode } from '@ifc-lite/ifcx';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { getEffectiveEntityIndex } from './effective-index.js';
 import {
   createIfc5RootAttributeReader, IFCX_ROOT_ATTR_KEYS, isIfcxRootText, type Ifc5RootAttributeReader, type Ifc5RootAttributes,
 } from './ifc5-effective-rows.js';
-import { IFC5_KNOWN_PROP_NAMES } from './ifc5-export-helpers.js';
+import { IFC5_KNOWN_PROP_NAMES, setMemberKey } from './ifc5-export-helpers.js';
 import { projectsAsOpened } from './ifc5-project-units.js';
 import { filterProjectedIfcxRootPsets, isStepTypeObject, readPsetsForIfc5, writePsetProperties } from './ifc5-pset-properties.js';
 import { Ifc5PropertyUnits } from './ifc5-property-units.js';
@@ -159,7 +159,7 @@ export function removedValues(
             || (repeats !== undefined && edited.names.has(repeats)));
           const lost = stated.filter(([set, name]) => !current.has(set, name));
           // The new value of an edited member is in the file under this exporter's own key.
-          const replaced = stated.length > 0 && stated.every(([set, name]) => !current.isSame(source, set, name) && Object.hasOwn(attributes, `${V5A_ATTR_PREFIX}${set}::${name}`));
+          const replaced = stated.length > 0 && stated.every(([set, name]) => !current.isSame(source, set, name) && Object.hasOwn(attributes, setMemberKey(set, name)));
           if (outdated || replaced || (lost.length > 0 && (lost.length === stated.length || !onlyKnown)) || (repeats !== undefined && !current.hasValue(repeats, value))) gone.push(key);
         }
       }

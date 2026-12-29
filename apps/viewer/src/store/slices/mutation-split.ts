@@ -18,6 +18,7 @@ import type { StoreEditor } from '@ifc-lite/mutations';
 import type { ViewerState } from '../index.js';
 import { toGlobalIdFromModels } from '../globalId.js';
 import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
+import { elementUnitRefusal } from '@/lib/element-unit-guard.js';
 import { getModelLengthUnitScale } from '@/lib/length-unit-scale.js';
 import { resolveSplitTarget, splitChainOfKind } from '@/lib/split-target.js';
 import { effectiveStoreyId } from '@/lib/effective-storey.js';
@@ -43,6 +44,8 @@ function splitGate(
   const editor = view ? editorFor(modelId) : null;
   const dataStore = get().models.get(modelId)?.ifcDataStore;
   if (!view || !editor || !dataStore) return refused(modelUnavailable(modelId));
+  const otherUnit = elementUnitRefusal(dataStore, view, expressId);
+  if (otherUnit) return refused({ reason: otherUnit });
   // The Split button's predicate (`readSplitTarget`) — the two cannot disagree.
   const lengthUnitScale = getModelLengthUnitScale(dataStore);
   const gate = splitChainOfKind(resolveSplitTarget(dataStore, view, editor, expressId, lengthUnitScale), kind);

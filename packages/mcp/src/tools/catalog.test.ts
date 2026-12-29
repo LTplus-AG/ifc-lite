@@ -123,7 +123,9 @@ describe('tool catalog', () => {
     expect(paramBytes).toBeLessThanOrEqual(8_000);
     const usdzBytes = wireBytes(['export_usdz']);
     expect(usdzBytes).toBeLessThanOrEqual(1_500);
-    const addedBytes = scriptingBytes + healthBytes + topologyBytes + paramBytes + usdzBytes;
+    const radianceBytes = wireBytes(['export_radiance']);
+    expect(radianceBytes).toBeLessThanOrEqual(2_400);
+    const addedBytes = scriptingBytes + healthBytes + topologyBytes + paramBytes + usdzBytes + radianceBytes;
     expect(bytes - addedBytes - transformBytes).toBeLessThanOrEqual(135_000);
     expect(bytes - addedBytes).toBeLessThanOrEqual(TOOLS_LIST_BUDGET);
   });

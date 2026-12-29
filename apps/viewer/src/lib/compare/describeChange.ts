@@ -20,7 +20,6 @@ import { RelationshipType } from '@ifc-lite/data';
 import {
   extractAllEntityAttributes,
   extractAllMaterialsOnDemand,
-  extractProjectUnits,
   scaledPropertyValue,
   scaledQuantityValue,
   type IfcDataStore,
@@ -29,6 +28,7 @@ import { lensMaterialNames } from '@ifc-lite/rules';
 import { getViewerState } from '@/store/viewerStoreHandle';
 import type { FederatedModel } from '../../store/types.js';
 import type { CompareRef } from './buildFingerprints.js';
+import { projectUnitsByEntity } from '../units/entity-owner-units.js';
 import { isGeometricDataName } from './geometricData.js';
 import { compareProperties, compareQuantities } from './comparePropertySets.js';
 import {
@@ -132,7 +132,7 @@ const shownNumber = (value: unknown, compared: unknown): unknown =>
   typeof value === 'number' && typeof compared === 'string' ? compared : value;
 
 function extractData(store: IfcDataStore, localId: number): ExtractedData {
-  const units = extractProjectUnits(store.source, store.entityIndex);
+  const units = projectUnitsByEntity(store)(localId);
   const attributes = new Map<string, unknown>();
   attributes.set('Name', store.entities.getName(localId) || undefined);
   attributes.set('Description', store.entities.getDescription(localId) || undefined);

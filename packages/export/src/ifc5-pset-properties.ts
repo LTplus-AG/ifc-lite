@@ -44,7 +44,7 @@ import {
   type ComposedNode, type RoundedInteger, type TypedPropertyValue,
 } from '@ifc-lite/ifcx';
 import type { Ifc5LeftOutProperty, Ifc5PropertyUnits, UnitProperty } from './ifc5-property-units.js';
-import { IFC5_KNOWN_PROP_NAMES, recordIfEmptyPset, type UnrepresentedPropertySet } from './ifc5-export-helpers.js';
+import { IFC5_KNOWN_PROP_NAMES, recordIfEmptyPset, setMemberKey, type UnrepresentedPropertySet } from './ifc5-export-helpers.js';
 import { isIfcxStore, isStepBackedStore } from './ifc5-ifcx-compose.js';
 import { ifcxOwnsRootProperty, isIfcxRootText } from './ifc5-effective-rows.js';
 import { asMetadataReadView, copySetIdentity, refuseBlindSetEdits, storePropertyBase } from './step-overlay-property-base.js';
@@ -343,7 +343,7 @@ export function writePsetProperties(
         attributes[`${EXPORTED_VALUES_PREFIX}${prop.name}`] = value;
       } else if (!onlyKnownProperties) {
         const typed: TypedPropertyValue = isTypedPropertyValue(value) ? value : { type: typeNameOf(type, prop.dataType, value), value: typedScalar(value), ...(unit ? { unit } : {}) };
-        attributes[`${V5A_ATTR_PREFIX}${pset.name}::${prop.name}`] = typed;
+        attributes[setMemberKey(pset.name, prop.name)] = typed;
       }
       if (known) {
         const flatKey = `bsi::ifc::prop::${prop.name}`;

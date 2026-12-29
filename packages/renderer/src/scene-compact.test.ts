@@ -1068,6 +1068,25 @@ describe('compact meshes in the scene', () => {
     assert.deepEqual(pagedAndDecodes(scene), { paged: 2, decodes: {} });
   });
 
+  it('keep a pick in flight when they only move to buckets, and void it when one is removed (#15593)', async () => {
+    const gpu = fakeGpu();
+    const paged = async () => {
+      const scene = await newScene();
+      upload(scene, gpu, compactBatch([{ expressId: 1, at: [0, 0, 0], size: 1, color: GREY }, { expressId: 2, at: [3, 0, 0], size: 1, color: GREY }]));
+      assert.deepEqual(entitiesOf(pages(scene)), [1, 2], 'setup: both draw from pages');
+      return { scene, identity: scene.getPickIdentityRevision(), geometry: scene.getPickGeometryRevision() };
+    };
+    const moved = await paged();
+    assert.equal(moved.scene.demoteCompact(), true);
+    assert.deepEqual(entitiesOf(buckets(moved.scene)), [1, 2]);
+    assert.ok(moved.scene.getPickGeometryRevision() > moved.geometry, 'cached picks are still rebuilt');
+    assert.equal(moved.scene.getPickIdentityRevision(), moved.identity, 'the same elements, in other buffers');
+
+    const removed = await paged();
+    removed.scene.removeMeshesForEntities([1]);
+    assert.ok(removed.scene.getPickIdentityRevision() > removed.identity);
+  });
+
   it('decode the waiting queue to buckets when the probe finds no quantized pipelines', async () => {
     const gpu = fakeGpu(), scene = new Scene();
     await loadCompactPages();

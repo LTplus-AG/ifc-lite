@@ -15,11 +15,11 @@
 import type { RelativeToEyeSnapshot } from './relative-to-eye.js';
 import type { PickClipState } from './pick-types.js';
 import type { PickResult } from './pick-resolve.js';
-import { bindSectionExclusions, sectionExclusions, withSectionExclusions } from './section-exclusions.js';
+import { bindSectionExclusions, withSectionExclusions } from './section-exclusions.js';
 import { EXTRA_CLIP_BYTES } from './extra-clip-planes.js';
 import { packFlatPickFrame } from './picker-rte-uniforms.js';
 import { lanePickShaderWgsl } from './picker-shaders.js';
-import { EntityVisibilityCache } from './entity-visibility-table.js';
+import type { PickVisibility } from './pick-visibility.js';
 
 /** Vertex layouts that carry the entity lane: 28-byte flat, 36-byte textured, 12-byte quantized. */
 export type LanePickLayout = 'flat' | 'textured' | 'quantized';
@@ -39,10 +39,8 @@ export interface LanePickDraw {
 }
 
 /** What a pick asks the batch pass to draw, and how to finish an entity sample. */
-export interface LanePickInput {
+export interface LanePickInput extends PickVisibility {
   draws: readonly LanePickDraw[];
-  hiddenIds?: ReadonlySet<number>;
-  isolatedIds?: ReadonlySet<number> | null;
   /**
    * Completes a single-click hit whose sample named its entity directly (a
    * batch lane or an instanced occurrence): model and representation item.
@@ -66,7 +64,6 @@ export class LanePickPass {
   private readonly stride: number;
   private slots: LaneSlots | null = null;
   private bindGroup: GPUBindGroup | null = null;
-  private readonly visibilityCache = new EntityVisibilityCache();
   private readonly frame = new Float32Array(48);
   private readonly clipFlags = new Uint32Array(this.frame.buffer, 44 * 4, 4);
   private readonly dynamicOffset = new Uint32Array(1);
@@ -144,29 +141,18 @@ export class LanePickPass {
   }
 
   /**
-   * Write this pick's hide/isolate image into the shared table. False when the
-   * table cannot hold it yet: a larger table may be pending
-   * (`visibilityPending`), so `Picker` awaits that before encoding.
-   */
-  writeVisibility(input: LanePickInput): boolean {
-    return sectionExclusions(this.device).writeVisibility(this.visibilityCache.resolve(input.hiddenIds, input.isolatedIds));
-  }
-
-  /** Write shared storage before any bind group referencing it enters the pick pass. */
-  prepareVisibility(input: LanePickInput): void {
-    if (!this.writeVisibility(input)) throw new RangeError('Pick visibility ids exceed the GPU visibility table (storage limit or rejected allocation)');
-  }
-
-  /**
    * Encode every draw of `input` into `pass`. Returns the number drawn. A draw
    * outside the snapshot's camera-relative envelope is skipped, exactly as the
    * colour pass skips it, so the pick never sees what the frame cannot show.
+   * The caller has already written the request's hide/isolate table
+   * (`PickVisibilityTable`).
    */
   encode(
     pass: GPURenderPassEncoder,
     input: LanePickInput,
     snapshot: RelativeToEyeSnapshot,
     clip: PickClipState | null | undefined,
+    wholeIds = false,
   ): number {
     if (input.draws.length === 0) return 0;
     const slots = this.ensureSlots(input.draws.length);
@@ -184,6 +170,7 @@ export class LanePickPass {
       if (drawn === 0) {
         first = offset;
         packFlatPickFrame(this.frame, this.clipFlags, IDENTITY, snapshot, clip);
+        this.clipFlags[2] = wholeIds ? 1 : 0;
       }
       this.clipFlags[1] = draw.anchor;
       // Same-type set preserves the anchor's raw u32 bits, including NaN payloads.

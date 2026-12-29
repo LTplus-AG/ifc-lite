@@ -21,6 +21,7 @@ import { createSourceRefReader } from './source-ref-bounds.js';
 import { writeSourceEntityLines } from './step-source-iteration.js';
 import { reportFinishedRecords } from './step-late-warnings.js';
 import { writeOverlayCreatedEntities } from './step-overlay-entities.js';
+import { cascadeWithheldRecords } from './step-withheld-cascade.js';
 import { convertAppendedLines, generatePropertyAndQuantitySetEntities } from './step-property-sets.js';
 import { placeAnchoredQuantityRelations } from './step-quantity-set-sources.js';
 import {
@@ -265,9 +266,8 @@ export class StepExporter {
 
     // Complete map metadata adaptation before optional Rust planning and assembly.
     normalizeCoordinateMetadata(pass, options, () => allocatedExpressId(this.nextExpressId++));
-    this.nextExpressId = yield* finishStepConversion(pass, this.nextExpressId, [
-      ...generatedRanges, [appendedStart, pass.entities.length],
-    ], options.keepQuantityNumbers, applyMutations ? this.mutationView?.getTypeMutations?.() : undefined);
+    const countedRanges = yield* cascadeWithheldRecords(pass, [...generatedRanges, [appendedStart, pass.entities.length]]);
+    this.nextExpressId = yield* finishStepConversion(pass, this.nextExpressId, countedRanges, options.keepQuantityNumbers, applyMutations ? this.mutationView?.getTypeMutations?.() : undefined);
     reportFinishedRecords(pass);
     return { pass };
   }

@@ -9,6 +9,15 @@ import type { QuantityNotes } from './room-quantity-types';
 import type { FlatSymbolic } from '@/lib/overlay-parse/symbolic-flat';
 import { placeRoomChainSymbolic } from '@/lib/model-placement/symbolic-placement-transform';
 
+export interface RoomStepAddition {
+  path: string;
+  ifcClass: string;
+  attributes: Record<string, unknown>;
+  placement?: LocalPlacement;
+  baseline?: LocalPlacement;
+  hasPoint?: boolean;
+}
+
 export interface RoomSymbolicSource {
   dataStore: IfcDataStore;
   source: IfcSourceBytes;
@@ -16,6 +25,19 @@ export interface RoomSymbolicSource {
   seededIds: ReadonlySet<number>;
   /** Portable STEP owner expressId → reconstructed room expressId. */
   ownerIds: ReadonlyMap<number, number>;
+  /** File walls deleted in the room whose hosted additions are held back. */
+  deletedHosts?: ReadonlySet<number>;
+  /** The same for records without a GlobalId that the room holds as the file does (#14903). */
+  sharedRecords?: ReadonlyMap<number, number>;
+  /** Room expressIds of all that the file does not seed, with the id in the file for a record that is the file's own
+   *  and null for what was added in the room, by anyone (#14992). Moves are carried along by this. */
+  added?: ReadonlyMap<number, number | null>;
+  /** Those of `added` with null that are complete STEP rows, for an export. References still use room paths. */
+  additions?: ReadonlyMap<number, RoomStepAddition>;
+  /** Shared file records in the room that no longer match the source file, by their id in the file (#14903). */
+  changedSharedRecords?: ReadonlySet<number>;
+  /** The elements that refer to another placement record in the room than in the file, by their id in the file (#14903). */
+  otherPlacements?: ReadonlySet<number>;
   /** Current room placements, keyed in portable STEP id space. */
   placements: ReadonlyMap<number, LocalPlacement>;
   /** Mesh-bake placements used as the origin for room move/rotation deltas. */

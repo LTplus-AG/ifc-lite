@@ -84,4 +84,15 @@ describe('a wall made twice as high (#14883)', () => {
     scaleWallQuantities(store, view, WALL, 2);
     expect(values()).toMatchObject({ GrossSideArea: 600000, NetSideArea: 55 });
   });
+
+  it('keeps a removed unit removed after the set was created again in a view without a reader (#14735)', async () => {
+    const { store } = await open();
+    const view = new MutablePropertyView(null, 'm');
+    // 30 is in the project's unit from here on, not in the square centimetres of the file.
+    view.setQuantity(WALL, WALL_QTO, 'GrossSideArea', 30, QuantityType.Area, null);
+    view.createQuantitySet(WALL, WALL_QTO, [{ name: 'GrossFootprintArea', value: 4, quantityType: QuantityType.Area }]);
+    scaleWallQuantities(store, view, WALL, 2);
+    const [set] = view.getQuantitiesForEntity(WALL, id => extractQuantitiesOnDemand(store, id));
+    expect(Object.fromEntries(set.quantities.map(q => [q.name, q.value]))).toMatchObject({ GrossSideArea: 60, NetSideArea: 55, GrossFootprintArea: 4 });
+  });
 });

@@ -149,6 +149,21 @@ function projectUnits(store: IfcDataStore, id: number, baseId: number, cache: Vo
     }
     const cached = cache.units.get(project);
     if (cached) return cached;
+    let result = readMaterialUnits(store, project, view);
+    const own = project ?? index.byType.get('IFCPROJECT')?.[0];
+    // @raw-entity-enumeration-ok the first project of the file as loaded; when it is deleted now, its units are refused
+    const first = store.entityIndex.byType.get('IFCPROJECT')?.[0] ?? own;
+    if (own !== first && result.lengthUnits?.isOmitted('LENGTHUNIT')) {
+        // A project without a length unit is read in the units of the file, as in `ProjectUnits.withFileUnits`.
+        const file = readMaterialUnits(store, first, view);
+        const ownVolume = result.volumeRefused || result.volumeUnits?.resolvedForUnitType('VOLUMEUNIT') !== undefined;
+        result = ownVolume ? { ...file, volumeUnits: result.volumeUnits, volumeRefused: result.volumeRefused } : file;
+    }
+    cache.units.set(project, result);
+    return result;
+}
+
+function readMaterialUnits(store: IfcDataStore, project: number | undefined, view?: MetadataReadView): ResolvedMaterialUnits {
     const volumeCurrent = readCurrentProjectUnits(store, view, project, volumeUnitTypes);
     const hasExplicitVolume = volumeCurrent.status === 'available'
         && volumeCurrent.value?.resolvedForUnitType('VOLUMEUNIT') !== undefined;
@@ -161,9 +176,7 @@ function projectUnits(store: IfcDataStore, id: number, baseId: number, cache: Vo
     const lengthUnits = lengthCurrent.status === 'available' ? lengthCurrent.value : null;
     const lengthRefused = lengthCurrent.status === 'unavailable'
         || (lengthUnits !== null && Number.isNaN(projectUnitSiScale(lengthUnits, 'LENGTHUNIT')));
-    const result: ResolvedMaterialUnits = { volumeUnits, volumeRefused, lengthUnits, lengthRefused };
-    cache.units.set(project, result);
-    return result;
+    return { volumeUnits, volumeRefused, lengthUnits, lengthRefused };
 }
 
 const emptyUnits = ProjectUnits.empty();

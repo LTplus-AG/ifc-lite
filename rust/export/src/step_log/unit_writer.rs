@@ -168,35 +168,46 @@ impl UnitWriter {
 
     /// Resolve a regenerated quantity's `Unit` token (`#id` or `$`).
     pub(crate) fn resolve_quantity_unit(
-        &mut self,
-        pass: &mut Pass<'_, '_>,
-        host: u32,
-        qset: &QuantityCopy,
-        q: &Quantity,
-        entity: &str,
+        &mut self, pass: &mut Pass<'_, '_>, host: u32, qset: &QuantityCopy, q: &Quantity, entity: &str,
     ) -> Result<String, Unwritable> {
-        let mut unit_id = self.kept_quantity_unit(pass, host, qset, q, entity);
-        if unit_id.is_none() {
-            if let Some(name) = q.unit.as_deref().or(q.explicit_unit.as_deref()) {
-                let (measure, count_only) = quantity_unit_need(entity);
-                let si_scale = q.unit_si_scale.or_else(|| {
-                    (q.explicit_unit.as_deref() == Some(name)).then_some(q.explicit_unit_si_scale).flatten()
-                });
-                let use_info = UnitUse {
-                    measure,
-                    si_scale,
-                    count_only,
-                    named_only: true,
-                    subject: format!("{}.{}", qset.name, q.name),
-                    entity_id: host,
-                    quantity_type: Some(entity),
-                };
-                unit_id = self.reference(pass, name, use_info)?;
-            } else if q.explicit_unit_unresolved && !Self::left_out(pass, Some(entity)) {
-                self.lose(UNREADABLE, format!("{}.{}", qset.name, q.name), host);
-            }
+        if let Some(u) = self.kept_quantity_unit(pass, host, qset, q, entity) {
+            return Ok(format!("#{u}"));
         }
-        Ok(unit_id.map_or_else(|| "$".to_string(), |u| format!("#{u}")))
+        self.resolve_new_quantity_unit(pass, host, &qset.name, q, entity)
+    }
+
+    /// Resolve a named `Unit` token (`#id` or `$`) for a quantity of `entity` (`quantityUnitReference`).
+    pub(crate) fn resolve_named_quantity_unit(
+        &mut self, pass: &mut Pass<'_, '_>, host: u32, subject: String, entity: &str, name: &str, si_scale: Option<f64>,
+    ) -> Result<String, Unwritable> {
+        let (measure, count_only) = quantity_unit_need(entity);
+        let use_info = UnitUse { measure, si_scale, count_only, named_only: true, subject, entity_id: host, quantity_type: Some(entity) };
+        Ok(self.reference(pass, name, use_info)?.map_or_else(|| "$".to_string(), |u| format!("#{u}")))
+    }
+
+    /// Resolve a newly emitted quantity's `Unit` token (`#id` or `$`) (`generateQuantityAtom`).
+    pub(crate) fn resolve_new_quantity_unit(
+        &mut self, pass: &mut Pass<'_, '_>, host: u32, set_name: &str, q: &Quantity, entity: &str,
+    ) -> Result<String, Unwritable> {
+        if let Some(name) = q.unit.as_deref().or(q.explicit_unit.as_deref()) {
+            let si_scale = q.unit_si_scale.or_else(|| {
+                (q.explicit_unit.as_deref() == Some(name)).then_some(q.explicit_unit_si_scale).flatten()
+            });
+            return self.resolve_named_quantity_unit(pass, host, format!("{set_name}.{}", q.name), entity, name, si_scale);
+        }
+        if q.explicit_unit_unresolved && !Self::left_out(pass, Some(entity)) {
+            self.lose(UNREADABLE, format!("{set_name}.{}", q.name), host);
+        }
+        Ok("$".to_string())
+    }
+
+    /// Record a source quantity unit dropped because its quantity kind changed (`reportDropped`).
+    pub(crate) fn report_dropped_unit(&mut self, pass: &Pass<'_, '_>, host: u32, subject: String, entity: &str, unit_id: Option<u32>) {
+        if Self::left_out(pass, Some(entity)) {
+            return;
+        }
+        let symbol = unit_id.and_then(|u| resolve_unit_record(&|r| live_record(pass, r), u, false)).map(|u| u.symbol);
+        self.lose(symbol.as_deref().unwrap_or(UNREADABLE), subject, host);
     }
 
     fn reference(&mut self, pass: &mut Pass<'_, '_>, name: &str, u: UnitUse<'_>) -> Result<Option<u32>, Unwritable> {
@@ -330,9 +341,8 @@ impl UnitWriter {
         if matches_type {
             return unit.filter(|&u| can_name(pass, u));
         }
-        if edit.is_some() && !Self::left_out(pass, Some(ifc_type)) {
-            let symbol = unit.and_then(|u| resolve_unit_record(&|r| live_record(pass, r), u, false)).map(|u| u.symbol);
-            self.lose(symbol.as_deref().unwrap_or(UNREADABLE), format!("{}.{}", qset.name, q.name), host);
+        if edit.is_some() {
+            self.report_dropped_unit(pass, host, format!("{}.{}", qset.name, q.name), ifc_type, unit);
         }
         None
     }

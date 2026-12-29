@@ -36,6 +36,7 @@ import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import * as collabRuntime from './collab-session-runtime.js';
 import { entityForPath, pathForEntity, registerStoreSlot } from './entity-paths.js';
+import { bindFileRecords } from './file-records.js';
 import { roomSlotRef } from './model-slot-ref.js';
 import {
   applyRemoteAttribute, attachRemoteApply, mirrorAttribute, mirrorEntityDelete,
@@ -311,6 +312,8 @@ async function setupSharedRoom(
   // Peer A: a live viewer holding the model via `attachRemoteApply` (same path a room owner uses when a peer edits).
   const livePeerStore = await new IfcParser().parseColumnar(bytes.slice().buffer as ArrayBuffer, { disableWorkerScan: true });
   registerStoreSlot(livePeerStore, SLOT);
+  // As the viewer does for whoever has the file: the room holds some of its records already (#14903).
+  bindFileRecords(peerDoc, collab, SLOT, livePeerStore, undefined);
   const livePeerView = createModelMutationView(livePeerStore, 'live-peer');
   const livePeerRejected: string[] = [];
   const livePropertyWrites: string[] = [];

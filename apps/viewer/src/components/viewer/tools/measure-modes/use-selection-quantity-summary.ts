@@ -9,8 +9,9 @@ import { useViewerStore } from '@/store';
 import { useIfc } from '@/hooks/useIfc';
 import { stringToEntityRef, type EntityRef } from '@/store/types';
 import { toGlobalIdFromModels } from '@/store/globalId';
-import { extractMaterialPropertiesOnDemand, extractProjectUnits, ProjectUnits, type IfcDataStore, type extractQuantitiesOnDemand } from '@ifc-lite/parser';
+import { extractMaterialPropertiesOnDemand, type ProjectUnits, type IfcDataStore, type extractQuantitiesOnDemand } from '@ifc-lite/parser';
 import { geometryVolumesSurviveAlignment } from '@/lib/compare/alignmentTrust';
+import { entityProjectUnits, type EntityUnits } from '@/lib/units/entity-project-units';
 import { pickElementQuantities, rollupQuantities, rollupGeometryVolumes, rollupMeshArea, MEASURABLE_QUANTITY_TYPES, type PickedQuantity } from './quantities';
 import { collectMeshAreas, type MeshAreaEntry } from './mesh-area';
 import {
@@ -200,11 +201,11 @@ export function useSelectionQuantitySummary() {
       plan: storedAreaPlan,
     });
 
-    const unitsCache = new Map<string, ProjectUnits>();
-    // Per model, not per element: resolving MASSDENSITYUNIT walks the unit
+    const unitsCache = new Map<string, EntityUnits<ProjectUnits>>();
+    // Per project, not per element: resolving MASSDENSITYUNIT walks the unit
     // assignment, and a 5000-element selection would otherwise redo it 5000
-    // times for the one answer its model can give.
-    const densityConverters = new Map<string, (value: number) => number>();
+    // times for the one answer its project can give.
+    const densityConverters = new Map<ProjectUnits, (value: number) => number>();
     const typeCaches = new Map<string, Map<number, ReturnType<typeof extractQuantitiesOnDemand>>>();
     const perElement: PickedQuantity[][] = [];
     const geometryVolumes: Array<number | undefined> = [];
@@ -229,17 +230,17 @@ export function useSelectionQuantitySummary() {
         continue;
       }
 
-      let units = unitsCache.get(ref.modelId);
-      if (!units) {
-        units = store.source?.length && store.entityIndex
-          ? extractProjectUnits(store.source, store.entityIndex)
-          : ProjectUnits.empty();
-        unitsCache.set(ref.modelId, units);
+      const view = mutationViews.get(ref.modelId === 'legacy' ? '__legacy__' : ref.modelId);
+      let entityUnits = unitsCache.get(ref.modelId);
+      if (!entityUnits) {
+        entityUnits = entityProjectUnits(store, view);
+        unitsCache.set(ref.modelId, entityUnits);
       }
-      let densityToSi = densityConverters.get(ref.modelId);
+      const units = entityUnits.of(ref.expressId);
+      let densityToSi = densityConverters.get(units);
       if (!densityToSi) {
         densityToSi = densitySiConverterFor(units);
-        densityConverters.set(ref.modelId, densityToSi);
+        densityConverters.set(units, densityToSi);
       }
       let typeCache = typeCaches.get(ref.modelId);
       if (!typeCache) {
@@ -248,7 +249,7 @@ export function useSelectionQuantitySummary() {
       }
 
       const { picked, unreadable } = pickElementQuantities(
-        quantitySetsFor(store, ref.expressId, typeCache, mutationViews.get(ref.modelId === 'legacy' ? '__legacy__' : ref.modelId)),
+        quantitySetsFor(store, ref.expressId, typeCache, view),
         siConverterFor(units),
       );
       if (unreadable > 0) unknownUnits += 1;
@@ -297,7 +298,7 @@ export function useSelectionQuantitySummary() {
                 // project density library to fall back to (see the module's
                 // `derived-library-density`, which no call site can reach yet).
                 //
-                // Gated on the SAME condition as `extractProjectUnits` above,
+                // Gated on the SAME condition as `entityProjectUnits` above,
                 // and for the same reason: material properties live in
                 // `IfcMaterialProperties` entities that are only reachable by
                 // reading attributes out of the STEP source through

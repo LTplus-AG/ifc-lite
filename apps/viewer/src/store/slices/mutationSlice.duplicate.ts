@@ -15,6 +15,7 @@ import { geometryForOwningModel } from '../owningModelMeshes.js';
 import { effectiveStoreyId } from '@/lib/effective-storey';
 import { extentAlong, storeyMoveInModel } from '@/lib/model-placement/copy-offset';
 import { alignedMove } from '@/lib/model-placement/displayed-move';
+import { storedFlatRenderBox } from '@/lib/geometry-backing/stored-flat-evidence';
 import { modelRotationBaker } from '../../lib/model-placement/rotation-bake.js';
 import { revealAddedGeometryInModelView } from './authoredGeometryCompletion.js';
 import { copyElements, copySources, withHostedFillings } from '@/lib/commands/modeling/copy-elements';
@@ -102,7 +103,9 @@ export const createDuplicateActions = (set: MutationSet, get: MutationGet, api: 
     const owningMeshes = owningGeometry?.meshes.filter((m) => shownSet.has(m.expressId)).map((m) => modelRotationBaker.inModelFrame(m));
     const meshed = new Set(owningMeshes?.map((m) => m.expressId));
     const boxes = shownGlobalIds.flatMap((id) => {
-      const box = meshed.has(id) || !owningGeometry ? undefined : modelRotationBaker.instancedBoundsInModelFrame(owningGeometry, id);
+      const box = meshed.has(id) || !owningGeometry ? undefined
+        : storedFlatRenderBox(state, modelId, id) // its mesh is in the stored copy of a reopened model (#14770)
+          ?? modelRotationBaker.instancedBoundsInModelFrame(owningGeometry, id);
       return box && [...box.min, ...box.max].every(Number.isFinite) ? [box] : [];
     });
     // The copy is offset along the axes of its storey, and those may be turned in the model, and

@@ -291,6 +291,7 @@ pub(in crate::router::voids) fn point_inside_mesh(mesh: &Mesh, point: Point3<f64
 /// Tests the opening's REAL solid, not just its AABB, so it does NOT fire when
 /// the opening's bounding box engulfs the host but its actual profile excludes
 /// it — there the host vertices fall outside the opening solid and it is kept.
+/// A notch between the vertices is not seen here, see `covered_host` (#15296).
 pub(in crate::router::voids) fn opening_engulfs_host_solid(host: &Mesh, opening: &Mesh) -> bool {
     if host.indices.is_empty() || opening.indices.is_empty() {
         return false;
@@ -301,21 +302,7 @@ pub(in crate::router::voids) fn opening_engulfs_host_solid(host: &Mesh, opening:
     if !point_inside_mesh(opening, host_centroid) {
         return false;
     }
-    // Inset each host vertex by a fixed absolute distance toward the centroid
-    // before testing containment. Vertices on a face coincident with the
-    // opening boundary must land strictly inside; for a truly engulfing opening
-    // even sub-millimetre distances suffice. Using 0.1 % of the host's smallest
-    // extent (clamped to [1e-5, 1e-3] model units) keeps the inset smaller than
-    // any real gap between a non-engulfing opening and the host, preventing
-    // false positives on near-complete openings that leave a narrow border.
-    let inset = {
-        let bounds = Aabb3f32::from_positions(&host.positions);
-        let (mn, mx) = (bounds.min, bounds.max);
-        let min_extent = (0..3)
-            .map(|i| (mx[i] - mn[i]) as f64)
-            .fold(f64::INFINITY, f64::min);
-        (min_extent * 0.001).clamp(1e-5, 1e-3)
-    };
+    let inset = corner_inset(host);
     for v in host.positions.chunks_exact(3) {
         let vertex = Point3::new(v[0] as f64, v[1] as f64, v[2] as f64);
         let to_centroid = host_centroid - vertex;
@@ -344,6 +331,21 @@ pub(in crate::router::voids) fn opening_engulfs_host_solid(host: &Mesh, opening:
         }
     }
     true
+}
+
+/// How far [`opening_engulfs_host_solid`] moves each host vertex toward the
+/// centroid before testing containment. Vertices on a face coincident with the
+/// opening boundary must land strictly inside; for a truly engulfing opening
+/// even sub-millimetre distances suffice. Using 0.1 % of the host's smallest
+/// extent (clamped to [1e-5, 1e-3] model units) keeps the inset smaller than
+/// any real gap between a non-engulfing opening and the host, preventing
+/// false positives on near-complete openings that leave a narrow border.
+pub(in crate::router::voids) fn corner_inset(host: &Mesh) -> f64 {
+    let bounds = Aabb3f32::from_positions(&host.positions);
+    let min_extent = (0..3)
+        .map(|i| (bounds.max[i] - bounds.min[i]) as f64)
+        .fold(f64::INFINITY, f64::min);
+    (min_extent * 0.001).clamp(1e-5, 1e-3)
 }
 
 /// Centroid (vertex average) of a mesh, or `None` when it has no vertices.

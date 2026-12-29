@@ -192,7 +192,7 @@ export class SceneCompact {
       if (pieces) pieces.push(source); else this.byId.set(source.expressId, [source]);
     }
     this.scene.triangleCounts.uploaded(queue);
-    this.scene.bumpPickGeometryRevision();
+    this.scene.bumpPickGeometryRevision('keep');
     // After the pages: a throw here (a bucket's GPU build) leaves these in their buckets, pending, and the pages drawn.
     // Before the trim: its shared-bucket check (compact-lod.ts) must find them.
     this.toBuckets(decoded);
@@ -257,8 +257,8 @@ export class SceneCompact {
 
   private chosen(selection: Selection): Array<[MeshData, MeshData]> { return chosenMembers(this.members, this.byId, selection); }
 
-  /** Take members off the books and retire their page ranges. `settling`: a settle's own move, which its LOD build already expects. */
-  private unpage(sources: readonly MeshData[], settling = false): void {
+  /** Take members off the books and retire their page ranges. `settling`: a settle's own move, which its LOD build already expects. `hits`: 'keep' when buckets draw them from now on. */
+  private unpage(sources: readonly MeshData[], settling: boolean, hits: 'void' | 'keep'): void {
     for (const source of sources) {
       this.members.delete(source);
       const pieces = this.byId.get(source.expressId);
@@ -269,7 +269,7 @@ export class SceneCompact {
     // Their groups' boxes and LOD shrink: a drain builds the pages holding them again (all of them, when a build was under way).
     if (this.scene.lodBuildsEnabled && !settling) this.retired = this.lod || this.retired === 'all' ? 'all' : new Set([...(this.retired ?? []), ...sources]);
     this.lod = null;
-    this.scene.bumpPickGeometryRevision();
+    this.scene.bumpPickGeometryRevision(hits);
     this.store.retire(sources, this.gpu!.device);
   }
 
@@ -353,7 +353,7 @@ export class SceneCompact {
       throw failure;
     }
     // Buckets hold them now (their batches built, or pending like any bucket whose build failed): their page ranges go.
-    this.unpage(sources, settling);
+    this.unpage(sources, settling, 'keep');
     if (failed) throw failure;
   }
 
@@ -363,7 +363,7 @@ export class SceneCompact {
     const selection = { ids: new Set(ids) };
     this.queue.remove((mesh) => selection.ids.has(mesh.expressId)); // uploaded later, the entity would come back
     const sources = this.chosen(selection).map(([source]) => source);
-    if (sources.length > 0) this.unpage(sources);
+    if (sources.length > 0) this.unpage(sources, false, 'void');
   }
 
   /** The GPU device is lost, and every page with it. The paged meshes are queued again, still compact, and upload to the next device at its first `drain`. Nothing here touches the lost device. */

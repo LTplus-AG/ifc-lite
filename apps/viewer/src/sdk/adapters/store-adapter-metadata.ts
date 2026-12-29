@@ -252,18 +252,19 @@ function recordTouchedSet(
   if (detach) delta.detaches.push(detach);
 }
 
-/** Collect every touched property/quantity member since `beforeSeen` on live entities. */
+/** Collect every touched property/quantity member since `beforeSeen`, or of just `mutations`, on live entities. */
 export function collectOverlayMetadataDelta(
   view: MutablePropertyView,
   beforeSeen: ReadonlySet<string>,
   dataStore?: IfcDataStore,
+  mutations: readonly Mutation[] = view.getMutations(),
 ): OverlayMetadataDelta {
   const entityIds = new Set<number>();
   const propertySets = new Map<number, Map<string, TouchedSetDelta>>();
   const quantitySets = new Map<number, Map<string, TouchedSetDelta>>();
   const entries: Array<{ mutation: Mutation; names: readonly string[] }> = [];
 
-  for (const mutation of view.getMutations()) {
+  for (const mutation of mutations) {
     if (beforeSeen.has(mutation.id)) continue;
     const { entityId, psetName, type } = mutation;
     if (!psetName || view.isDeleted(entityId)) continue;
@@ -294,7 +295,7 @@ export function collectOverlayMetadataDelta(
  * state in `saved` for rollback and tagging mirrored mutations for undo/redo.
  */
 export function mirrorOverlayMetadataDelta(
-  store: StoreApi,
+  store: Pick<StoreApi, 'getState'>,
   modelId: string,
   dataStore: IfcDataStore,
   view: MutablePropertyView,

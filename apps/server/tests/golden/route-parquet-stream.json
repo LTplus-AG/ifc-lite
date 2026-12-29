@@ -11,8 +11,8 @@
       "bytes": 441281
     },
     "BIMcollab_STR_IFC2X3": {
-      "fnv1a64": "28ba3487fd16311e",
-      "bytes": 172913
+      "fnv1a64": "3df3e5d990184a26",
+      "bytes": 172821
     },
     "IfcOpenHouse_IFC4": {
       "fnv1a64": "1c89fe41c5b65b00",
@@ -27,8 +27,8 @@
       "bytes": 12793
     },
     "signal_IFC4X3_ADD2": {
-      "fnv1a64": "d2b1afe73d70b047",
-      "bytes": 183867
+      "fnv1a64": "5e4a33fd15879bc7",
+      "bytes": 184377
     }
   }
 }

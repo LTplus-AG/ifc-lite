@@ -16,7 +16,6 @@ import { toGlobalIdFromModels } from '../globalId.js';
 import { placementGraph } from '@/lib/model-placement/placement-dependents';
 import { moveElementMeshes } from '@/lib/model-placement/move-element';
 import { moveInModelAxes } from '@/lib/model-placement/parent-axes';
-import { opfsPlacementRefusal } from '@/lib/model-placement/opfs-edit-admission';
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
 import { remeshGridPlacementAfterCommit } from './mutation-grid-remesh';
 import { formatPlacementRefusal, notifyLeftBehindFollowers, presentEntityRotation, rotateStepEntity, writeOwnedPosition, writeOwnedTranslation } from './mutation-rotate-entity.js';
@@ -30,7 +29,8 @@ import {
   resolveRotationState,
 } from '@/lib/placement-edit.js';
 import { getModelLengthUnitScale, pointToMetres, pointToNative } from '@/lib/length-unit-scale.js';
-import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
+import { modelUnavailable } from '../mutation-permission.js';
+import { placementEditRefusal } from './mutation-placement-refusal.js';
 import { getOrCreateStoreEditor, writeView, type MutationApi, type MutationGet, type MutationSet } from './mutationSlice.editor.js';
 import type { MutationSlice } from './mutationSlice.types.js';
 
@@ -72,7 +72,7 @@ function wasHungUnderOriginalLp(
 export const createPlacementActions = (set: MutationSet, get: MutationGet, api: MutationApi): PlacementActions => ({
   translateEntity: (modelId, expressId, delta, batchId) => {
     // Shared mutation gate also protects geometry writes.
-    const denial = mutationRefusal(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
+    const denial = placementEditRefusal(get(), modelId, expressId);
     if (denial) return refused(denial);
     // Read the existing placement chain WITHOUT committing the edit
     // yet — we'll route the actual write through `setPositionalAttribute`
@@ -173,7 +173,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
   },
 
   setEntityPosition: (modelId, expressId, position) => {
-    const denial = mutationRefusal(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
+    const denial = placementEditRefusal(get(), modelId, expressId);
     if (denial) return refused(denial);
     const view = writeView(get, modelId);
     if (!view) return refused(modelUnavailable(modelId));
@@ -283,7 +283,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
   },
 
   rotateEntity: (modelId, expressId, deltaYaw) => {
-    const denial = mutationRefusal(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
+    const denial = placementEditRefusal(get(), modelId, expressId);
     if (denial) return refused(denial);
     const origUp = moveInModelAxes(get(), modelId, expressId, [0, 0, 1], true)[1];
     const updated = rotateWithGeneratedRooms(api, modelId, expressId, deltaYaw);

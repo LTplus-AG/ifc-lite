@@ -8,15 +8,22 @@ use super::geom::{mesh_is_closed_exact, mesh_signed_volume, opening_engulfs_host
 use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::{Mesh, Point3};
 
+mod opening_rest;
+use opening_rest::opening_leaves_part;
+
 /// Whether `opening`, with these bounds, contains the whole host.
 ///
 /// `host` is what the cut works on. Snapping moved its faces up to half a kernel
 /// cell off faces of the opening that they coincide with. In `authored`, the host
 /// before that, they still coincide (#14594). A wider tolerance for `host` instead
 /// would swallow a real strip of one cell.
+///
+/// The corners of the host prove nothing about a notch between them, so an opening that
+/// has them all inside is searched for one (#15296).
 pub(super) fn opening_covers_host(host: &Mesh, authored: &Mesh, opening: &Mesh, bounds: (Point3<f32>, Point3<f32>)) -> bool {
     let ([ax, ay, az], [bx, by, bz]) = (bounds.0.into(), bounds.1.into());
-    opening_engulfs_host_solid(host, opening) || box_covers(authored, opening, [ax, ay, az, bx, by, bz])
+    (opening_engulfs_host_solid(host, opening) && !opening_leaves_part(host, opening))
+        || box_covers(authored, opening, [ax, ay, az, bx, by, bz])
 }
 
 /// Whether `opening` is a box on the axes that contains `authored`, and with it

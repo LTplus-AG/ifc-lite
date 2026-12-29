@@ -32,13 +32,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
 import { seedGeometryToRoom, type CollabGeomApi, type SeedGeometryReport } from './geometry-sync';
-import {
-  classifySeed,
-  interruptedSeedMarker,
-  markerFromReport,
-  seedFailureMessage,
-  writeGeometrySeedMarker,
-} from './geometry-seed-signal';
+import { classifySeed, interruptedSeedMarker, markerFromReport, seedFailureMessage, writeGeometrySeedMarker } from './geometry-seed-signal';
 import { createRoomSpatialContext } from './room-spatial-context';
 import { seedSlotStructure } from './owner-seed-structure';
 import { roomUnitsOf } from './room-units';
@@ -48,6 +42,7 @@ import { pathInRoomSlot } from './model-slot-ref';
 import { seedPhaseFromOutcome, type CollabSeedProgress } from './seed-phase';
 import { assertPortableSourceHash, assertPortableSourceSize, DEFAULT_UPLOAD_RETRIES, DEFAULT_UPLOAD_RETRY_DELAYS_MS, putBlobWithRetry } from './blob-upload';
 import { registerIfcxSeedStore, registerLiveSeedStore } from './owner-seed-paths';
+import { bindFileRecords } from './file-records';
 import type { Vec3 } from './placement-point';
 
 const MAX_PORTABLE_STEP_SOURCE_BYTES = 96 * 1024 * 1024;
@@ -105,7 +100,7 @@ export type OwnerSeedRuntime = Pick<
   | 'seedFromStep' | 'SEED_ORIGIN'
   | 'createModelSlot'
   | 'getModelSlot'
-  | 'iterEntities'
+  | 'iterEntities' | 'createEntity' | 'setAttribute'
   | 'hasEntity'
   | 'getGeometryRef'
   | 'prefixPathForSlot' | 'getQuantityValue' | 'setQuantityValue'
@@ -249,6 +244,7 @@ async function seedModel(
   // On every run: the store of a second share is another one, and edits find their element by these paths (#14948).
   const pathInRoom = (path: string): string => collab.prefixPathForSlot(slot, path);
   if (model.isIfcx) registerIfcxSeedStore(store, pathInRoom, (path) => pathInRoomSlot(slot, path) && collab.hasEntity(doc, path));
+  else bindFileRecords(doc, collab, slot, store, model.liveStore);
 
   if (slotHasGeometry(deps, slot)) return { report: null, wrote };
   const opts = {

@@ -5,6 +5,7 @@
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { roomStepExportSource, type RoomStepExportSource } from '@/lib/collab/room-step-export';
+import { hostedWarnings } from '@/lib/collab/room-hosted';
 import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
 import { featureRefusal } from '@/lib/feature-refusals';
 import { refusalFrom, shownRefusal } from '@/lib/refusal';
@@ -21,7 +22,7 @@ export type StepRecordsRefusal = 'roomMoved' | 'noRecords';
 
 /** A refusal, not a crash. User-facing wording lives in the `exportDialog.stepRecords.*` catalogue keys. */
 export class StepRecordsUnavailableError extends Error {
-  constructor(readonly reason: StepRecordsRefusal, readonly modelName?: string) {
+  constructor(readonly reason: StepRecordsRefusal, readonly modelName?: string, readonly omissions: string[] = []) {
     super(reason === 'roomMoved'
       ? 'The shared model no longer matches the IFC file it was shared from'
       : 'The model has no IFC STEP records to export from');
@@ -36,7 +37,7 @@ export function exportFailureMessage(
   fallbackModelName = '',
 ): string {
   if (error instanceof StepRecordsUnavailableError) {
-    return t(`exportDialog.stepRecords.${error.reason}`, { model: error.modelName ?? fallbackModelName });
+    return [t(`exportDialog.stepRecords.${error.reason}`, { model: error.modelName ?? fallbackModelName }), ...error.omissions].join('\n');
   }
   if (error instanceof Error && error.name === 'AllLayersDisabledError') {
     return t('notices.export.allLayersDisabled', { model: fallbackModelName });
@@ -59,8 +60,8 @@ export function stepExportSource(
 ): RoomStepExportSource | null {
   const portable = roomStepExportSource(store, view, modelId);
   if (portable) return portable;
-  if (roomSymbolicSource(store)) throw new StepRecordsUnavailableError('roomMoved', modelName);
+  if (roomSymbolicSource(store)) throw new StepRecordsUnavailableError('roomMoved', modelName, hostedWarnings(store));
   const reason = stepRecordsUnavailableReason(store);
-  if (reason) throw new StepRecordsUnavailableError(reason, modelName);
+  if (reason) throw new StepRecordsUnavailableError(reason, modelName, hostedWarnings(store));
   return null;
 }

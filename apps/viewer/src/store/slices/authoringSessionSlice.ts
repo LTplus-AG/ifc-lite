@@ -25,6 +25,7 @@ import type { ViewerState } from '../index.js';
 import { defineSliceTeardown } from '../teardown.js';
 import { isFeatureEnabled } from '@/lib/features';
 import { hasUnboundedStreamingModel } from '../unboundedStreaming.js';
+import { endCommandShapes, readCommandShapes } from '../../lib/geometry-backing/tool-shapes.js';
 import { modelWorkspaceTarget } from '@/lib/commands/modeling/workspace-target';
 import { getModelingCommand, resolveRoofHeight, resolveWorkplane } from '@/lib/commands/modeling/registry';
 import {
@@ -164,6 +165,12 @@ function launch(set: Set, get: Get, api: StoreApi<ViewerState>, id: CommandId): 
       onExit: () => get().endCommand('cancel'),
     },
   );
+  // A reopened model has the shapes this works on in its stored copy. A command measures as it starts, so it starts
+  // again with them there; a gesture that has begun goes on instead (#14770).
+  readCommandShapes(api, id, session.modelId, () => {
+    const now = get().session;
+    if (now?.entry === session.entry && now.activeCommandId === id && now.phase === 'idle') launch(set, get, api, id);
+  });
 }
 
 /** A layout pick changes the session object without changing the drawing context. */
@@ -199,6 +206,7 @@ function syncRuntime(api: StoreApi<ViewerState>): void {
         return;
       }
     }
+    if (prev.session?.activeCommandId && s.session?.activeCommandId !== prev.session.activeCommandId) endCommandShapes();
     const running = getCommandRuntime().command;
     const commandTool = s.activeTool === 'command';
     if (running && (!commandTool || s.session?.activeCommandId !== running.id)) endCommandRuntime();

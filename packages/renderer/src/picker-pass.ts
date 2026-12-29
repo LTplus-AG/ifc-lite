@@ -52,6 +52,8 @@ export interface PickPassInput {
   readonly instancePoolProvider: (() => GpuInstancePool | null) | null;
   readonly readRegion?: { x: number; y: number; width: number; height: number };
   readonly externalPrePass?: ExternalPickRectPrePass;
+  /** Write only the ids too wide for their sample, whole (`pick-sample.ts`). */
+  readonly wholeIds?: boolean;
 }
 
 export interface PickPassResult {
@@ -196,14 +198,13 @@ export class PickerPass {
   encode(input: PickPassInput): PickPassResult {
     const {
       width, height, meshes, viewProj, pointNodes, pointSizing, instancedTemplates,
-      clip, pointRteSnapshot, lanes, lanePass, instancePoolProvider, readRegion, externalPrePass,
+      clip, pointRteSnapshot, lanes, lanePass, instancePoolProvider, readRegion, externalPrePass, wholeIds,
     } = input;
 
     // Batches are drawn whole, so they need the pass and the RTE frame they project in.
     if (lanes && lanes.draws.length > 0 && (!lanePass || !pointRteSnapshot)) {
       throw new Error('Batch pick requested without its pipelines or an RTE snapshot; check canPickLanes first.');
     }
-    if (lanes) lanePass?.prepareVisibility(lanes);
     const targets = this.ensureTargets(width, height);
     // WebGPU texture views can't be reused after submit, so build fresh ones.
     const colorView = targets.color.createView();
@@ -234,8 +235,8 @@ export class PickerPass {
     if (readRegion) pass.setScissorRect(readRegion.x, readRegion.y, readRegion.width, readRegion.height);
 
     this.drawFlatMeshes(pass, meshes, viewProj, clip, pointRteSnapshot);
-    if (lanes && pointRteSnapshot) lanePass?.encode(pass, lanes, pointRteSnapshot, clip);
-    this.drawInstanced(pass, instancePool, instancedTemplates, pointRteSnapshot, clip);
+    if (lanes && pointRteSnapshot) lanePass?.encode(pass, lanes, pointRteSnapshot, clip, wholeIds);
+    this.drawInstanced(pass, instancePool, instancedTemplates, pointRteSnapshot, clip, wholeIds);
 
     // Point nodes only exist where point-cloud support is installed (the root
     // entry), which is also what provides the point picker.
@@ -246,7 +247,7 @@ export class PickerPass {
       this.pointPicker.drawIntoPass(pass, pointNodes, viewProj, { width, height }, {
         sizeMode: sz.sizeMode, worldRadius: sz.worldRadius, pointSizePx: sz.pointSizePx,
         clickTolerancePx: sz.clickTolerancePx ?? 2,
-      }, clip?.sectionPlane ?? null, pointRteSnapshot, clip?.clipBox ?? null, clip?.extraPlanes ?? null);
+      }, clip?.sectionPlane ?? null, pointRteSnapshot, clip?.clipBox ?? null, clip?.extraPlanes ?? null, wholeIds);
     }
     pass.end();
     return { encoder, targets, extReadback };
@@ -321,18 +322,18 @@ export class PickerPass {
     instancedTemplates: readonly InstancedTemplateGPU[] | undefined,
     pointRteSnapshot: RelativeToEyeSnapshot | undefined,
     clip?: PickClipState | null,
+    wholeIds?: boolean,
   ): void {
     // GPU-instanced occurrences — drawn into the SAME r32uint + depth target so
-    // occlusion is shared with flat meshes/points. The shader writes
-    // (bit30 | express id) per occurrence; the decoder returns the entity.
+    // occlusion is shared with flat meshes/points (sample: `pick-sample.ts`).
     if (instancePool && this.instancedPickPipeline && this.instancedPickBindGroup && pointRteSnapshot) {
-      this.bindInstancedPipeline(pass, pointRteSnapshot, clip);
+      this.bindInstancedPipeline(pass, pointRteSnapshot, clip, wholeIds);
       instancePool.draw(pass);
     }
     const directTemplates = instancePool ? instancedTemplates?.filter((template) => template.poolGroup === undefined) : instancedTemplates;
     if (directTemplates && directTemplates.length > 0 && this.instancedPickPipeline && this.instancedPickBindGroup && pointRteSnapshot) {
       const instanceRuns = uploadInstancedRteDeltas(this.device, directTemplates, pointRteSnapshot.getCameraWorld());
-      this.bindInstancedPipeline(pass, pointRteSnapshot, clip);
+      this.bindInstancedPipeline(pass, pointRteSnapshot, clip, wholeIds);
       for (const [i, it] of directTemplates.entries()) {
         pass.setVertexBuffer(0, it.vertexBuffer);
         pass.setVertexBuffer(1, it.instanceBuffer);
@@ -343,8 +344,8 @@ export class PickerPass {
     }
   }
 
-  private bindInstancedPipeline(pass: GPURenderPassEncoder, pointRteSnapshot: RelativeToEyeSnapshot, clip?: PickClipState | null): void {
-    writeInstancedPickUniforms(this.device, this.instancedUniformBuffer, this.instancedUniformScratch, this.instancedClipFlags, pointRteSnapshot, clip);
+  private bindInstancedPipeline(pass: GPURenderPassEncoder, pointRteSnapshot: RelativeToEyeSnapshot, clip?: PickClipState | null, wholeIds?: boolean): void {
+    writeInstancedPickUniforms(this.device, this.instancedUniformBuffer, this.instancedUniformScratch, this.instancedClipFlags, pointRteSnapshot, clip, wholeIds);
     pass.setPipeline(this.instancedPickPipeline!);
     bindSectionExclusions(pass, this.device, 1);
     pass.setBindGroup(0, this.instancedPickBindGroup!);

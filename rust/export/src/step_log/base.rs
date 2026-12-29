@@ -168,6 +168,7 @@ impl<'s, 'a> BaseSets<'s, 'a> {
                 }
             }
         }
+        super::type_owned_quantities::seed_type_qsets(src, wanted, &qset_ids, &mut qsets_of);
         BaseSets {
             src,
             schema,
@@ -291,6 +292,10 @@ impl<'s, 'a> BaseSets<'s, 'a> {
 
     /// `readQuantitySet`, with `collectQuantitiesFromRefs`.
     fn read_qset(&self, qid: u32) -> Option<QSet> {
+        self.read_qset_with(qid, true)
+    }
+
+    fn read_qset_with(&self, qid: u32, fallback_length_name: bool) -> Option<QSet> {
         let (_, attrs) = self.src.entity(qid)?;
         let name = attrs.get(slot::IfcElementQuantity::NAME.index()).and_then(JsVal::as_str).unwrap_or("").to_string();
         let mut quantities = Vec::new();
@@ -315,11 +320,16 @@ impl<'s, 'a> BaseSets<'s, 'a> {
                     continue;
                 }
                 let value = raw.and_then(JsVal::as_num).unwrap_or(0.0);
-                let (explicit_unit, explicit_unit_si_scale, explicit_unit_unresolved) =
-                    super::units::quantity_explicit_unit(self.src, qattrs.get(slot::IfcPhysicalSimpleQuantity::UNIT.index()));
+                let qty_ty = quantity_type_of(&qty_type);
+                let (explicit_unit, explicit_unit_si_scale, explicit_unit_unresolved) = super::units::quantity_explicit_unit(
+                    self.src,
+                    qty_ty,
+                    qattrs.get(slot::IfcPhysicalSimpleQuantity::UNIT.index()),
+                    fallback_length_name,
+                );
                 quantities.push(Quantity {
                     name: qname.to_string(),
-                    ty: quantity_type_of(&qty_type),
+                    ty: qty_ty,
                     value,
                     unit: None,
                     unit_si_scale: None,
@@ -333,7 +343,7 @@ impl<'s, 'a> BaseSets<'s, 'a> {
     }
 }
 
-fn quantity_value_slot(upper: &str) -> usize {
+pub(super) fn quantity_value_slot(upper: &str) -> usize {
     match upper {
         "IFCQUANTITYLENGTH" => slot::IfcQuantityLength::LENGTH_VALUE.index(),
         "IFCQUANTITYAREA" => slot::IfcQuantityArea::AREA_VALUE.index(),

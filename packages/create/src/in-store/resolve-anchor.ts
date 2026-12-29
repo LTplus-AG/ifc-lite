@@ -13,10 +13,11 @@
  */
 
 import { createSchemaEntityNameSnapshot, EntityExtractor, getSchemaRegistryForVersion, resolveEffectiveEntityRecord, type EffectiveEntityRecord, type IfcDataStore, type SchemaEntityNameSnapshot } from '@ifc-lite/parser';
-import { iterateEffectiveEntities, type EffectiveEntityOverlay } from '@ifc-lite/data';
+import { iterateEffectiveEntities, recordSchemaOf, type EffectiveEntityOverlay } from '@ifc-lite/data';
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import type { SpatialAnchor, SpatialAnchorSchema } from './anchor.js';
 import { copyPositionalValue } from './style-entity-reader.js';
+import { assertElementUnit } from './edit/element-unit-guard.js';
 import { projectMeasureScales, readableMeasureScale, writableLengthUnitScale } from './project-measure-scales.js';
 
 export function resolveSpatialAnchor(
@@ -24,6 +25,8 @@ export function resolveSpatialAnchor(
   storeyExpressId: number,
   view?: MutablePropertyView | null,
 ): SpatialAnchor {
+  // Everything is authored in the first project's unit, so nothing may go into a project that has another one.
+  assertElementUnit(store, view, storeyExpressId);
   // Builder params are metres; the file may not be (e.g. millimetre Revit
   // exports). Resolve the length-unit scale here so builders can emit
   // coordinates in the file's native unit — mirrors the read-side
@@ -40,6 +43,13 @@ export function resolveSpatialAnchor(
   const rootContextId = reader.rootContextId();
   const bodyContextId = reader.contextId('body', rootContextId);
   if (bodyContextId === null) {
+    // Shared by an older version, or by an owner whose file has records that could not be read.
+    if (store.sharedFile?.fileUnavailable) {
+      throw new Error('People who joined cannot add elements on this storey because the shared file’s placement or context records could not be read or exceed the sharing limit. Correct the source file before sharing it again.');
+    }
+    if (store.sharedFile) {
+      throw new Error('This shared model is missing the file records needed to add elements. The person who shared it has to share it again in a new room before you can add elements here.');
+    }
     throw new Error('resolveSpatialAnchor: no IfcGeometricRepresentationContext (or Body subcontext) found in store');
   }
 
@@ -54,7 +64,7 @@ export function resolveSpatialAnchor(
     throw new Error(`resolveSpatialAnchor: storey #${storeyExpressId} has no resolvable IfcLocalPlacement`);
   }
 
-  const schema = (store.schemaVersion ?? 'IFC4') as SpatialAnchorSchema;
+  const schema = (recordSchemaOf(store) ?? 'IFC4') as SpatialAnchorSchema;
 
   // Unlike IFC4+, IfcRoot.OwnerHistory is MANDATORY in IFC2X3. Every builder
   // (addWallToStore, addBeamToStore, ...) blindly emits `$` when
@@ -104,8 +114,18 @@ export class AnchorEntityReader {
   }
 
   *ids(type: string): IterableIterator<number> {
+    const seen = new Set<number>();
     for (const { expressId } of iterateEffectiveEntities(this.store ?? { entityIndex: { byType: new Map(), byId: new Map() } }, this.view, [type])) {
+      seen.add(expressId);
       yield expressId;
+    }
+    const shared = this.store?.sharedFile?.records;
+    if (!shared) return;
+    const target = type.toUpperCase();
+    for (const [expressId, record] of shared) {
+      if (seen.has(expressId) || this.view?.isDeleted(expressId)) continue;
+      const effectiveType = (this.view?.getEntityTypeMutation(expressId)?.newType ?? record.type).toUpperCase();
+      if (effectiveType === target) yield expressId;
     }
   }
 
@@ -158,7 +178,7 @@ export class AnchorEntityReader {
   }
 
   private names(): SchemaEntityNameSnapshot {
-    const schema = this.store?.schemaVersion;
+    const schema = this.store ? recordSchemaOf(this.store) : undefined;
     return this.schemaNames ??= createSchemaEntityNameSnapshot(getSchemaRegistryForVersion(schema === 'IFC2X3' ? schema : schema === 'IFC4X3' || schema === 'IFC5' ? 'IFC4X3' : 'IFC4'));
   }
 
@@ -169,7 +189,7 @@ export class AnchorEntityReader {
     const created = this.view?.readNewEntity?.(id) ?? this.view?.getNewEntity(id);
     // @raw-entity-enumeration-ok point lookup after effective enumeration; source bytes are needed only for this candidate's attributes
     const ref = created ? undefined : this.store?.entityIndex.byId.get(id);
-    const source = ref && this.extractor ? this.extractor.extractEntity(ref) : null;
+    const source = ref && this.extractor ? this.extractor.extractEntity(ref) : this.store?.sharedFile?.records.get(id);
     const entity = created && mode === 'copy'
       ? { type: created.type, attributes: created.attributes.map(copyPositionalValue) }
       : created ?? source;
@@ -182,6 +202,6 @@ export class AnchorEntityReader {
       positional: mode === 'copy'
         ? [...positional].map(([index, value]) => [index, copyPositionalValue(value)] as const)
         : positional,
-    }, this.store?.schemaVersion, this.names());
+    }, this.store ? recordSchemaOf(this.store) : undefined, this.names());
   }
 }

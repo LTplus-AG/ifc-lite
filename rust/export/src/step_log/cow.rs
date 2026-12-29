@@ -22,6 +22,7 @@ use super::live_members::LiveMember;
 use super::pass::Pass;
 use super::readers;
 use super::relation_splits::{split_relation, DetachedBySet, RelationIndex, SplitIds};
+use super::unit_kind::record_keeps_unit;
 
 /// `IfcPropertyEnumeration.EnumerationValues`: a positional edit of this slot
 /// changes what the enumeration allows.
@@ -308,6 +309,7 @@ pub(crate) fn edited_source_enumerations(pass: &Pass<'_, '_>, entity: u32, set_n
 /// reference as its record carries it, for every member the session EDITED without naming a unit of its
 /// own. An edit changes the value, not the unit it is measured in, and a
 /// regenerated member can only name a length unit from the symbol it carries.
+/// An edit to another kind of measure, or to text, leaves the unit behind (#14996).
 /// A repeated name lists every live occurrence in set order, `None` where that
 /// occurrence carries no unit to keep, as the rows list them.
 pub(crate) fn edited_source_member_units(pass: &Pass<'_, '_>, entity: u32, set_name: &str, members: &[LiveMember]) -> HashMap<String, Vec<Option<u32>>> {
@@ -317,11 +319,13 @@ pub(crate) fn edited_source_member_units(pass: &Pass<'_, '_>, entity: u32, set_n
         if edit.unit.is_some() {
             continue;
         }
-        let slot = match m.ty.to_uppercase().as_str() {
+        let ty = m.ty.to_uppercase();
+        let slot = match ty.as_str() {
             "IFCPROPERTYBOUNDEDVALUE" => Some(4),
             "IFCPROPERTYSINGLEVALUE" | "IFCPROPERTYLISTVALUE" => Some(3),
             _ => None,
         };
+        let slot = slot.filter(|_| record_keeps_unit(&ty, &m.attrs, edit));
         let unit = slot.and_then(|s| m.attrs.get(s)?.as_num()).map(|n| n as u32);
         units.entry(m.name.clone()).or_default().push(unit);
     }
@@ -352,7 +356,12 @@ impl ReuseByName {
     #[inline(never)] // Kept out of line for the engine WASM size (#12655).
     pub(crate) fn offer(&mut self, pass: &Pass<'_, '_>, entity: u32, name: &str, set: u32, rel: Option<u32>, live: &[LiveMember]) {
         if let Some(members) = self.note(name, set, rel) {
-            if !is_deleted_self_set(pass, entity, name) {
+            if is_deleted_self_set(pass, entity, name) {
+                // A restored set gives just the members the session's own set left out (`merge_restored`, #15365).
+                for member in live.iter().filter(|_| pass.overlay.attachments.is_restored(entity, (set, rel))) {
+                    members.atoms.entry(member.name.clone()).or_default().push(member.id);
+                }
+            } else {
                 members.atoms = unmodified_source_members(pass, entity, name, live);
                 members.enums = edited_source_enumerations(pass, entity, name, live);
                 members.units = edited_source_member_units(pass, entity, name, live);

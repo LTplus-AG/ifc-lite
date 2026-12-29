@@ -28,6 +28,7 @@ mod param_rect;
 mod partition;
 mod prism;
 mod rect_fast;
+mod vertical_recess;
 mod wall_local_frame;
 
 /// A whole-host strategy, tried on the host as it reached
@@ -40,17 +41,24 @@ pub(super) enum HostStage {
     Prism,
 }
 
-/// The order of stage A. Partition may forward one body to the remaining
-/// strategies. The first completed cut ends stage A.
-/// Reordering this list changes which cut a host gets, and so its geometry
-/// and diagnostics: it is a determinism-contract change, not a refactor
-/// (`docs/architecture/mesh-determinism.md`).
-pub(super) const HOST_STAGES: [HostStage; 4] = [
-    HostStage::Partition,
-    HostStage::ParamRect,
-    HostStage::Bool2d,
-    HostStage::Prism,
-];
+/// Only the original host can prove a recess from both authored layers.
+/// Once the retry transaction starts, a partition, residual or bounds
+/// retry must never be mistaken for that original pair (#14853).
+struct HostStages {
+    original: fn(&Mesh, &VoidContext, crate::TessellationQuality) -> Option<Mesh>,
+    retryable: [HostStage; 4],
+}
+
+/// Stage A order is part of the geometry and diagnostics contract.
+const HOST_STAGES: HostStages = HostStages {
+    original: vertical_recess::cut,
+    retryable: [
+        HostStage::Partition,
+        HostStage::ParamRect,
+        HostStage::Bool2d,
+        HostStage::Prism,
+    ],
+};
 
 /// A completed cut, or one shell to pass to the remaining stages of this cut.
 enum Cut {
@@ -59,13 +67,25 @@ enum Cut {
 }
 
 impl Execution {
+    /// Try the authored section before capturing the first retryable cut.
+    pub(crate) fn cut_original_host(&self, host: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {
+        if let Some(mesh) = (HOST_STAGES.original)(&host, ctx, self.tessellation_quality) {
+            self.record_host_cut_effect(
+                element_id, host.triangle_count(), mesh.triangle_count(),
+                ctx.rect_opening_count(), super::world_host_bounds(&host),
+            );
+            return mesh;
+        }
+        super::closed_cut::cut(self, host, ctx, element_id)
+    }
+
     /// Apply the classified openings before changing the host's coordinate frame.
     pub(crate) fn apply_void_context(&self, mut mesh: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {
         let mut preserved = None;
         let settled = std::cell::OnceCell::new();
         let mut ctx = ctx;
         let result = 'cut: {
-            for stage in HOST_STAGES {
+            for stage in HOST_STAGES.retryable {
                 // The stages before the prism read the authored boxes.
                 if let HostStage::Prism = stage {
                     let authored = ctx;

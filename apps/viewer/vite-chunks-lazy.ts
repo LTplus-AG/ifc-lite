@@ -57,7 +57,7 @@ export const parserCoreModules = [
   'schedule-task-products', 'schedule-types',
   'source-bytes-contract', 'source-bytes', 'source-compress', 'source-header',
   'step-entity-parameters', 'step-lexing', 'step-ref-attribute', 'step-trivia',
-  'synthetic-data-store', 'table-data-store-accessors', 'tabular-data-store',
+  'survey-length-units', 'synthetic-data-store', 'table-data-store-accessors', 'tabular-data-store',
   'unit-by-name', 'unit-extractor', 'unit-record-text', 'unit-record-type', 'wasm-source-limit',
 ] as const;
 export const parserCoreChunkGroup = packageCoreGroup('parser-core', 'parser', parserCoreModules);

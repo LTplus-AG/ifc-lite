@@ -13,6 +13,7 @@ import { readSplitSource, type SplitIdentity, type SplitSource } from './split-i
 import { deriveSplitGlobalId, globalIdTakenIn, type GlobalIdScope } from './edit/split-guid.js';
 import type { RandomSource } from '@ifc-lite/encoding';
 import type { AuthoringGuidOptions } from './anchor.js';
+import { assertElementUnit } from './edit/element-unit-guard.js';
 import { splitWallDraft, splitLinearDraft } from './element-split-axis.js';
 import { splitSlabDraft } from './element-split-slab.js';
 
@@ -68,6 +69,7 @@ export function splitElementsInStore(
   if (new Set(requests.map(request => request.expressId)).size !== requests.length) throw new Error('Split targets must be unique');
   return editor.runAtomic(draft => requests.map(({ expressId, cut }) => {
     const view = draft.getMutationView();
+    assertElementUnit(store, view, expressId);
     const scale = getModelLengthUnitScale(store);
     const target = resolveSplitTarget(store, view, draft, expressId, scale);
     if (!target.ok) throw new Error(`Split unavailable: ${target.code}`);

@@ -1002,3 +1002,71 @@ fn budget_aborted_partition_cover_retains_failure_provenance_7607() {
     assert!(matches!(result, BatchSubtract::Nonconforming),
         "a tripped batch must be rejected before fresh oracle budgets can validate it: {result:?}");
 }
+
+/// #14931. The Cartesian product has 589,824 pairs, but only the two
+/// innermost cubes meet. Each of three host faces meets two cutter faces,
+/// each contributing 2 × 2 triangle pairs. Both endpoints cost one visit.
+#[test]
+fn sparse_operand_pairs_use_the_actual_overlap_count_14931() {
+    use crate::kernel::budget::{self, incidence_work};
+
+    let cubes = |origin: f64, step: f64| {
+        let mut tris = Vec::new();
+        for i in 0..64 {
+            let lo = origin + step * f64::from(i);
+            tris.extend(cube_mesh(lo, lo + 2.0));
+        }
+        tris_to_mesh(&tris)
+    };
+    let host = cubes(0.0, 4.0);
+    let cutter = cubes(1.0, -4.0);
+    let _scope = budget::enter_element();
+    incidence_work::with_limit(48, || {
+        let result = subtract(&host, &cutter);
+        assert!(!budget::tripped());
+        let volume = mesh_volume(&result);
+        assert!((volume - 511.0).abs() < 1e-5, "64 cubes minus one unit, got {volume}");
+    });
+    incidence_work::with_limit(47, || {
+        let result = subtract(&host, &cutter);
+        assert!(result.indices.is_empty(), "a refused cut must not return a partial mesh");
+        assert!(budget::tripped());
+        let refusal = incidence_work::refusal().expect("pair work exceeded the cut limit");
+        assert_eq!((refusal.limit, refusal.reached), (47, 48));
+        assert_eq!(budget::count(), 0);
+    });
+}
+
+/// #14931. Exercise only admission. Distant cubes trigger the large-product
+/// path without adding any overlapping boxes. The one nearby cutter face
+/// lies in z = x and its box meets all four faces. Only three count.
+#[test]
+fn operand_pair_guard_keeps_touches_slab_uncertainty_and_collapsed_faces_14931() {
+    use crate::kernel::budget::{self, incidence_work};
+
+    let g = SNAP_GRID;
+    let mut host = vec![
+        // One vertex on the plane, the other two strictly above it.
+        [[0.0, 0.0, 0.0], [0.25, 0.0, 0.75], [0.0, 0.25, 0.5]],
+        // All strictly above, but within the kernel's snap-noise slab.
+        [[0.0, 0.0, g], [2.0 * g, 0.0, 3.0 * g], [0.0, 2.0 * g, 3.0 * g]],
+        // No supporting plane. Separation in the other direction is insufficient.
+        [[0.0, 0.0, 0.5], [0.0, 0.25, 0.5], [0.0, 0.5, 0.5]],
+        // Coplanar and inside the cutter's box, but beyond its slanted edge.
+        [[1.0, 0.0, 1.0], [1.0, 0.5, 1.0], [0.75, 1.0, 0.75]],
+    ];
+    let mut cutter = vec![[[-1.0, -1.0, -1.0], [1.0, -1.0, 1.0], [0.0, 1.0, 0.0]]];
+    for i in 1..=61 {
+        let offset = 4.0 * f64::from(i);
+        host.extend(cube_mesh(offset, offset + 1.0));
+        cutter.extend(cube_mesh(-offset - 1.0, -offset));
+    }
+    let _scope = budget::enter_element();
+    incidence_work::with_limit(5, || {
+        let result = subtract(&tris_to_mesh(&host), &tris_to_mesh(&cutter));
+        assert!(result.indices.is_empty());
+        let refusal = incidence_work::refusal().expect("the three contacts must count");
+        assert_eq!((refusal.limit, refusal.reached), (5, 6));
+        assert_eq!(budget::count(), 0);
+    });
+}

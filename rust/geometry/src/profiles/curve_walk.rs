@@ -106,6 +106,9 @@ impl ProfileProcessor {
                 self.process_composite_curve_3d_with_depth(curve, decoder, depth)
             }
             IfcType::IfcCircle => self.process_circle_3d(curve, decoder),
+            // On its own 3D placement and closed, like a circle: the 2D fallback
+            // below puts it at z = 0 and leaves out the last interval (#15567).
+            IfcType::IfcEllipse => self.get_conic_points_trimmed(curve, decoder, None, None),
             IfcType::IfcIndexedPolyCurve => {
                 // Native 3D path: handles both IfcCartesianPointList2D (z=0) and
                 // IfcCartesianPointList3D, and fits arc segments in the plane of

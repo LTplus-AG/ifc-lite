@@ -43,10 +43,10 @@ ENDSEC;
 END-ISO-10303-21;
 `));
 type Georef = NonNullable<StepExportOptions['georefMutations']>;
-const YARDS: Georef = { projectedCRS: { name: 'EPSG:2056', mapUnit: 'YARD' }, mapConversion: { eastings: 1, northings: 2, orthogonalHeight: 3 } };
+const UNSUPPORTED: Georef = { projectedCRS: { name: 'EPSG:2056', mapUnit: 'VENDOR UNIT' }, mapConversion: { eastings: 1, northings: 2, orthogonalHeight: 3 } };
 const NO_POSITION: Georef = { projectedCRS: { name: 'EPSG:2056' } };
-const YARD_EN = 'Cannot express map unit "YARD" as an IfcNamedUnit: only metres (with any SI prefix), FOOT and US SURVEY FOOT are supported. IfcProjectedCRS.MapUnit was left unset rather than declared as metres.';
-const YARD_DE = 'Die Karteneinheit „YARD“ lässt sich nicht als IfcNamedUnit schreiben: Unterstützt werden nur Meter (mit jedem SI-Präfix), FOOT und US SURVEY FOOT. IfcProjectedCRS.MapUnit blieb leer, statt fälschlich Meter anzugeben.';
+const UNSUPPORTED_EN = 'Cannot express map unit "VENDOR UNIT" as an IfcNamedUnit: only metres (with any SI prefix), INCH, FOOT, YARD, MILE, US SURVEY FOOT and the survey units EPSG names (such as CLARKE\'S LINK) are supported. IfcProjectedCRS.MapUnit was left unset rather than declared as metres.';
+const UNSUPPORTED_DE = 'Die Karteneinheit „VENDOR UNIT“ lässt sich nicht als IfcNamedUnit schreiben: Unterstützt werden nur Meter (mit jedem SI-Präfix), INCH, FOOT, YARD, MILE, US SURVEY FOOT sowie die von EPSG benannten Vermessungseinheiten (z. B. CLARKE\'S LINK). IfcProjectedCRS.MapUnit blieb leer, statt fälschlich Meter anzugeben.';
 const none = { hidden: new Map<string, Set<number>>(), isolated: new Map<string, Set<number> | null>() };
 
 const exportStep = async (georefMutations: Georef) => exportModelStep({
@@ -54,18 +54,18 @@ const exportStep = async (georefMutations: Georef) => exportModelStep({
 });
 
 test('#14777 a listed warning of an export follows the language, its English stays', async () => {
-  const { stats, shownWarnings } = await exportStep(YARDS);
-  assert.deepEqual(stats.warnings, [YARD_EN]);
-  assert.deepEqual(shownWarnings.map(englishWarning), [YARD_EN]);
+  const { stats, shownWarnings } = await exportStep(UNSUPPORTED);
+  assert.deepEqual(stats.warnings, [UNSUPPORTED_EN]);
+  assert.deepEqual(shownWarnings.map(englishWarning), [UNSUPPORTED_EN]);
   const root = render(<ExportWarningDetails warnings={[...shownWarnings, 'Another line of the exporter.']} open />);
   const lines = () => [...root.querySelectorAll('li')].map((line) => line.textContent);
-  assert.deepEqual(lines(), [YARD_EN, 'Another line of the exporter.']);
+  assert.deepEqual(lines(), [UNSUPPORTED_EN, 'Another line of the exporter.']);
   act(() => setLocale('de'));
-  assert.deepEqual(lines(), [YARD_DE, 'Another line of the exporter.']);
+  assert.deepEqual(lines(), [UNSUPPORTED_DE, 'Another line of the exporter.']);
   for (const tag of ['fr', 'it', 'ru']) {
     act(() => setLocale(tag));
-    assert.notEqual(lines()[0], YARD_EN, tag);
-    assert.match(lines()[0] ?? '', /YARD.*IfcNamedUnit.*MapUnit/, tag);
+    assert.notEqual(lines()[0], UNSUPPORTED_EN, tag);
+    assert.match(lines()[0] ?? '', /VENDOR UNIT.*IfcNamedUnit.*MapUnit/, tag);
   }
 });
 
@@ -91,10 +91,10 @@ test('#14777 a refused export of georeferencing edits says why in the language o
 
 test('#14777 a merge names the model in front of the translated warning, cropped or not', async () => {
   const inputs: MergeModelInput[] = [
-    { id: 'a', name: 'Nord: Haus', dataStore: await store(), georefMutations: YARDS },
+    { id: 'a', name: 'Nord: Haus', dataStore: await store(), georefMutations: UNSUPPORTED },
     { id: 'b', name: 'Süd', dataStore: await store(), georefMutations: NO_POSITION },
   ];
-  const german = [`Nord: Haus: ${YARD_DE}`,
+  const german = [`Nord: Haus: ${UNSUPPORTED_DE}`,
     'Süd: Die Änderungen an der Georeferenzierung wurden nicht geschrieben. Für das neue IfcProjectedCRS wurde keine Position angegeben.'];
   setLocale('de');
   const merged = await new MergedExporter(inputs).exportAsync({ schema: 'IFC4' });
@@ -102,7 +102,7 @@ test('#14777 a merge names the model in front of the translated warning, cropped
   for (const shown of [exportWarnings(merged.stats), cropped.shownWarnings]) {
     assert.deepEqual(shown.map((warning) => shownWarning(warning)).filter((line) => german.includes(line)), german);
   }
-  assert.ok(cropped.warnings.includes(`Nord: Haus: ${YARD_EN}`), 'scripts read English');
+  assert.ok(cropped.warnings.includes(`Nord: Haus: ${UNSUPPORTED_EN}`), 'scripts read English');
 });
 
 test('#14777 a merge into one length unit names the model and every sentence in the language', async () => {
@@ -166,9 +166,9 @@ test('#14777 an export through STEP bytes says in the language what happened to 
   setLocale('de');
   const shown = async (schemaVersion: 'IFC4' | 'IFC2X3', georef: Georef) =>
     (await resolveStepExportSource({ ...model, schemaVersion }, () => null, georef)).shownWarnings.map((warning) => shownWarning(warning));
-  assert.deepEqual(await shown('IFC4', YARDS), [YARD_DE]);
+  assert.deepEqual(await shown('IFC4', UNSUPPORTED), [UNSUPPORTED_DE]);
   assert.deepEqual(await shown('IFC4', NO_POSITION), [`${left} Für das neue IfcProjectedCRS wurde keine Position angegeben.`]);
-  assert.deepEqual(await shown('IFC2X3', YARDS), [left]);
+  assert.deepEqual(await shown('IFC2X3', UNSUPPORTED), [left]);
 });
 
 test('#14777 quantity and set names are data, even when two different pairs give the same English line', async () => {

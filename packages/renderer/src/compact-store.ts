@@ -19,6 +19,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { COMPACT_RECORD_BYTES as RECORD_BYTES, compactRow, compactStep, type CompactRef } from '@ifc-lite/geometry/compact';
 import type { BatchedMesh } from './types.js';
 import type { RenderPipeline } from './pipeline.js';
+import { bulkRetirement, retireEntries, retireEntry } from './compact-retirement.js';
 import type { CompactPageDeps } from './compact-page-deps.js';
 import type { PageFrameOf } from './compact-frames.js';
 import { dropPageLod, MAX_PAGE_VERTICES, padded as paddedCount, retirePageLod, type PageLod } from './compact-lod.js';
@@ -186,6 +187,7 @@ export class CompactGeometryStore {
     this.finishRetirement();
     const slots: CompactSlot[] = [];
     const byPage = new Map<CompactPage, MeshData[]>();
+    const bulk = bulkRetirement(meshes);
     for (const mesh of meshes) {
       const slot = this.slots.get(mesh);
       if (!slot) continue;
@@ -193,15 +195,14 @@ export class CompactGeometryStore {
       slots.push(slot);
       const list = byPage.get(slot.page);
       if (list) list.push(mesh); else byPage.set(slot.page, [mesh]);
-      const { batch } = slot.page;
-      const at = batch.expressIds.indexOf(mesh.expressId);
-      if (at >= 0) { batch.expressIds.splice(at, 1); batch.modelIndices?.splice(at, 1); batch.entryRevision!++; }
+      if (!bulk) retireEntry(slot.page.batch, mesh.expressId);
       slot.page.meshes.delete(mesh);
       this.stats.meshes--;
       this.stats.vertices -= slot.vertexCount;
       this.stats.triangles -= slot.triangles;
     }
     if (slots.length === 0) return;
+    if (bulk) for (const [page, left] of byPage) retireEntries(page.batch, left);
     // Buckets already own these meshes. If clearing an index range fails, retry
     // just those absolute writes, never the append or membership changes.
     this.pendingRetirement = { slots, byPage, device };

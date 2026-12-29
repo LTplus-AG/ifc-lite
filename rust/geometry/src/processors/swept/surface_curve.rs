@@ -144,6 +144,9 @@ impl SurfaceCurveSweptAreaSolidProcessor {
             return Ok(None);
         }
 
+        let tangents =
+            super::tangents::SweepTangents::for_samples(&directrix.ifc_type, &mut points, tangents);
+
         // --- Slot 5: the section roll, in the same (placed) frame as `points` ------
         // A round section centred on the directrix is the same at any roll: it
         // keeps the RMF, so round sweeps (the #1485 duct elbows) stay unchanged.

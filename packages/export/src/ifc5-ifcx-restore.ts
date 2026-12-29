@@ -14,8 +14,9 @@ import { asSourceBytes, extractPropertiesOnDemand, type IfcDataStore } from '@if
 import { IfcTypeEnum, PropertyValueType, type Property } from '@ifc-lite/data';
 import { ifcGuidToUuid, isValidIfcGuid } from '@ifc-lite/encoding';
 import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
-import { ATTR, IFCLITE_ATTR, V5A_ATTR_PREFIX, blake3Digest, composeIfcx, ifcxPropertyValue, integerRounding, parseIfcxJson, stringifyIfcx, type IfcxFile, type IfcxNode, type RoundedInteger } from '@ifc-lite/ifcx';
+import { ATTR, IFCLITE_ATTR, V5A_ATTR_PREFIX, blake3Digest, composeIfcx, ifcxPropertyValue, integerRounding, parseIfcxJson, parseV5aKey, stringifyIfcx, type IfcxFile, type IfcxNode, type RoundedInteger } from '@ifc-lite/ifcx';
 import type { Ifc5ExportOptions, Ifc5ExportResult } from './ifc5-exporter.js';
+import { setMemberKey } from './ifc5-export-helpers.js';
 import { IFCX_DOC_CHUNK_PREFIX, IFCX_DOC_PSET_NAME } from './ifcx-step-native.js';
 import { restoreIfc5Georeference } from './ifc5-georeference-nodes.js';
 import { utf8ByteLength } from './ifc5-step-roundtrip.js';
@@ -301,7 +302,7 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
       if (exact !== undefined) return exact;
       const rawPset = resolveRawPset(targetPath, setName), flatKey = `${ATTR.PROP_PREFIX}${propName}`;
       return rawPset === 'Pset_Ifc5Properties' && !ROOT_PROP_NAMES.has(propName) && composed.get(targetPath)?.attributes.has(flatKey)
-        ? flatKey : `${V5A_ATTR_PREFIX}${rawPset}::${propName}`;
+        ? flatKey : setMemberKey(rawPset, propName);
     };
     const rank = (kind: string): number => (kind === 'pset-deleted' ? 0 : kind === 'pset-added' ? 1 : 2);
     const orderedChanges = [...(mutationView.getEffectiveChanges?.() ?? [])].sort((a, b) => rank(a.kind) - rank(b.kind));
@@ -340,9 +341,9 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
         // selector may match no set, and must then not remove a namesake (#13829).
         const setName = change.setGlobalId === undefined ? change.setName : detachedSourceSetName(dataStore, change);
         if (setName === undefined) continue;
-        const rawPset = resolveRawPset(targetPath, setName), prefix = `${V5A_ATTR_PREFIX}${rawPset}::`;
+        const rawPset = resolveRawPset(targetPath, setName);
         for (const k of composed.get(targetPath)?.attributes.keys() ?? []) {
-          if (k.startsWith(prefix)) patch[k] = null;
+          if (parseV5aKey(k)?.setName === rawPset) patch[k] = null;
           else if (rawPset === 'Pset_Ifc5Properties' && k.startsWith(ATTR.PROP_PREFIX) && !ROOT_PROP_NAMES.has(k.slice(ATTR.PROP_PREFIX.length))) patch[k] = null;
         }
       } else {

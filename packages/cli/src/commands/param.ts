@@ -10,15 +10,17 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { loadEvaluator } from '../param/evaluator.js';
 import { DOC_ID, NAMESPACE } from '../param-etim/definition.js';
 import { forTerminal, shown } from '../param/finding.js';
+import { firstOf } from '../param-etim/findings.js';
+import { PART, readPartNames } from '../param-etim/packages.js';
 import { ANSWERS_FORMAT, importEtim, mergeAnswers, NOT_TESTED, readAnswers, readRowIds, type Answer, type ImportReport, type ImportRequest } from '../param-etim/import.js';
 import { InputError, readJson } from '../param/json-input.js';
 import { MAX_CATALOGUE_BYTES, MAX_CATALOGUE_DEPTH } from '../param-etim/xchange.js';
-import { guardOutputs } from '../same-file.js';
+import { guardOutputs, isSameFile } from '../same-file.js';
 import { BATCH_HELP, batchCommand } from './param-batch.js';
 import { withOutputWriter } from './param-output.js';
 import { parseOptions, type Options } from './param-options.js';
@@ -51,7 +53,18 @@ export const PARAM_HELP = `
     --answers F             Remember accepted readings in F for each maker and class, and use those in it
     --row-ids F             JSON object of product number to row id. A product of another package may be
                             given as "<package id>#<row>", to name it as a successor
-    --out DIR               Write the definition copy, the package and import-report.json there.
+    --split-by NAME         Write one package for each value of an input of the definition or of an ETIM feature:
+                            EF000040 of the product class, EF000040@0 of port 0 of the modelling class.
+                            The id of a part is <package id>/<value>. Choose what a product never changes
+    --part VALUE=NAME[,...] Name the part of a value, such as EV000460=stainless-steel. A value with capitals or a
+                            point needs a name. Values with one name go into one package. A name may not be another
+                            value of the file, unless that one is named too (11=11). The report lists the
+                            names used: give the same ones for the next release
+    --previous F[,F...]     Packages of the last release. A row that was in another part is refused. If a row has to
+                            move, keep it in the earlier package as discontinued, with the successor
+                            "<package id>#<row>", and name that package here. The import does not write that row;
+                            the report lists it with all rows and packages that are not there any more
+    --out DIR               Write the definition copy, the packages and import-report.json there.
                             Without it nothing is written but the file of --answers
     --json                  Print the report as JSON
 
@@ -59,7 +72,7 @@ export const PARAM_HELP = `
 
 const VALUE_FLAGS = [
   '--definition', '--profile', '--package-version', '--licence', '--output-grant', '--id', '--uri', '--namespace',
-  '--definition-licence', '--maker', '--accept', '--answers', '--row-ids', '--out',
+  '--definition-licence', '--maker', '--accept', '--answers', '--row-ids', '--split-by', '--part', '--previous', '--out',
 ] as const;
 type ImportOptions = Options<(typeof VALUE_FLAGS)[number]>;
 
@@ -83,12 +96,33 @@ function copyOptions(options: ImportOptions): ImportRequest['copy'] {
   };
 }
 
+/** Protect earlier packages even when the filesystem preserves a different spelling. */
+function earlierPackages(dir: string, stem: string, planned: ReadonlySet<string>, savedAnswers?: string): string[] {
+  const whole = `${stem}.json`;
+  const wholePath = join(dir, whole);
+  const retained: string[] = [];
+  if (!planned.has(whole) && wholePath !== savedAnswers && existsSync(wholePath)) retained.push(wholePath);
+
+  const prefix = `${stem}.`;
+  for (const entry of readdirSync(dir)) {
+    const name = entry.toLowerCase();
+    if (!name.startsWith(prefix) || !name.endsWith('.json') || planned.has(name)) continue;
+    if (!PART.test(name.slice(prefix.length, -'.json'.length))) continue;
+    const path = join(dir, entry);
+    if (entry !== name && !isSameFile(path, join(dir, name))) continue;
+    // Exclude only the directory entry read as answers. Another hard link is still protected.
+    if (path !== savedAnswers) retained.push(path);
+  }
+  return retained.sort();
+}
+
 function importCommand(options: ImportOptions): Promise<number> {
   const paths = { definition: options.needed('--definition'), profile: options.needed('--profile') };
   const versions = { version: form('--package-version', options.needed('--package-version'), VERSION, '2026.1.0'), licence: options.needed('--licence'), outputGrant: options.needed('--output-grant') };
   const copy = copyOptions(options);
   const answersPath = options.value('--answers');
   const rowIdsPath = options.value('--row-ids');
+  const previousPaths = options.list('--previous');
   const out = options.value('--out');
   const catalogue = readJson(options.file, MAX_CATALOGUE_BYTES, MAX_CATALOGUE_DEPTH);
   const hadAnswers = answersPath !== undefined && existsSync(answersPath);
@@ -100,6 +134,7 @@ function importCommand(options: ImportOptions): Promise<number> {
     names: { catalogue: options.file, ...paths },
     maker: options.value('--maker'),
     copy, package: versions, accept: options.list('--accept'), answers,
+    splitBy: options.value('--split-by'), partNames: readPartNames(options.list('--part')), previous: previousPaths.map((name) => ({ name, value: readJson(name).value })),
     rowIds: rowIdsPath === undefined ? new Map() : readRowIds(readJson(rowIdsPath).value, rowIdsPath),
   };
   return loadEvaluator().then((evaluator) => {
@@ -109,19 +144,23 @@ function importCommand(options: ImportOptions): Promise<number> {
     const report = withOutputWriter(written, (write) => {
       const plan: [flag: string, path: string, text: string][] = [];
       const preview = { ...result.report, source };
-      let retainedPackage: string | undefined;
+      let retainedPackages: string[] = [];
       if (out !== undefined) {
         mkdirSync(out, { recursive: true });
         // Resolve symlinks before join can collapse a following "..".
         const dir = realpathSync.native(out);
-        const packagePath = join(dir, `${result.packageId.split('/').at(-1)!}.json`);
+        // A package in the family valve-catalog with part dn100 becomes valve-catalog.dn100.json.
+        const stem = result.family.split('/').at(-1)!;
+        const fileOf = (id: string) => `${stem}${id.slice(result.family.length).replace('/', '.')}.json`;
+        const packages = new Set(result.files?.packages.map(({ id }) => fileOf(id)));
+        // Following an answers symlink here would exempt its target from the output guards.
+        const saved = hadAnswers && lstatSync(answersPath).isFile() ? realpathSync.native(answersPath) : undefined;
+        retainedPackages = earlierPackages(dir, stem, packages, saved);
+        if (retainedPackages.length > 0) preview.notes.push(`${firstOf(retainedPackages)}: of an earlier import and not changed by this one`);
         if (result.files) {
           const name = result.report.definition.id.split('/').at(-1)!;
           if (result.files.definition !== null) plan.push(['the definition', join(dir, `${name}.json`), result.files.definition]);
-          plan.push(['the package', packagePath, result.files.package]);
-        } else if (existsSync(packagePath)) {
-          retainedPackage = packagePath;
-          preview.notes.push(`${packagePath} is of an earlier import and was not changed. No product of this import is in it`);
+          for (const { id, text } of result.files.packages) plan.push([`the package ${id}`, join(dir, fileOf(id)), text]);
         }
         plan.push(['the report', join(dir, 'import-report.json'), `${JSON.stringify(preview, null, 2)}\n`]);
       } else {
@@ -137,7 +176,7 @@ function importCommand(options: ImportOptions): Promise<number> {
       // Reserve --answers even when there are no new answers. Only its own update
       // may replace it, never the report, definition or package.
       const outputs = Object.fromEntries(plan.map(([what, path]) => [what, path]));
-      guardOutputs([options.file, paths.definition, paths.profile, rowIdsPath, retainedPackage], { ...outputs, '--answers': answersPath },
+      guardOutputs([options.file, paths.definition, paths.profile, rowIdsPath, ...previousPaths, ...retainedPackages], { ...outputs, '--answers': answersPath },
         (message) => { throw new InputError(message); });
       if (answersPath !== undefined && result.answers.length > 0) {
         plan.push(['--answers', answersPath, `${JSON.stringify({ format: ANSWERS_FORMAT, answers: mergeAnswers(answers, result.answers) }, null, 2)}\n`]);
@@ -158,6 +197,7 @@ function summary(report: ImportReport, written: readonly string[]): string {
     report.notice, '',
     `${report.rows.length - counts.refused} of ${report.rows.length} products of ${shown(report.manufacturer)} accepted for ${report.definition.id}@${report.definition.version}`,
   ];
+  if (report.packages.length > 1) lines.push(...report.packages.map((p) => `  ${p.id}: ${p.rows} rows`));
   if (counts.otherMakers > 0) lines.push(`${counts.otherMakers} products of other makers left out`);
   if (counts.otherClasses > 0) lines.push(`${counts.otherClasses} products of other classes left out`);
   for (const q of report.questions) lines.push('', `Question for ${q.rows} products: ${q.reading}`, `  ${q.note}`, `  If this holds for them, import again with ${q.answer}`);
@@ -180,7 +220,7 @@ export async function paramCommand(args: string[]): Promise<void> {
     return;
   }
   try {
-    if (action === 'import-etim') process.exitCode = await importCommand(parseOptions(rest, VALUE_FLAGS, ['--accept'], 'xChange file'));
+    if (action === 'import-etim') process.exitCode = await importCommand(parseOptions(rest, VALUE_FLAGS, ['--accept', '--part', '--previous'], 'xChange file'));
     else if (action === 'batch') process.exitCode = await batchCommand(rest);
     else throw new InputError(`${action === undefined ? 'name an action' : `unknown action ${action}`}: import-etim or batch`);
   } catch (error) {

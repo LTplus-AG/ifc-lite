@@ -25,7 +25,7 @@ export const BATCH_HELP = `
 
   Rows that do not fit into one file go on in F.part2.ifcx, F.part3.ifcx and so on. Each file is
   complete, and the parts of one run stand beside each other when they are loaded together. The
-  files of two runs overlap.
+  files of two runs overlap. A split catalogue takes one run for each of its packages.
 
     --package F             Data package of the definition
     --rows ID[,ID...]       Write only these rows

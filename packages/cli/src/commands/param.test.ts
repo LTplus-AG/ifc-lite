@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { catalogue, product } from '../../test/param-etim/catalogue.js';
+import { at, catalogue, product } from '../../test/param-etim/catalogue.js';
 import type { Kind } from '../../test/param/package.js';
 import { takesOut } from '../out-flag-commands.js';
 import { paramCommand } from './param.js';
@@ -95,18 +95,52 @@ describe('ifc-lite param import-etim (LTplus-AG/ifcx-param#94)', () => {
     expect(readdirSync(out)).toEqual([]);
   });
 
-  it('protects a previous package named like the refusal report', async () => {
+  it.each(['valve-catalog.saved.answers.json', 'valve-catalog.saved.json', 'valve-catalog.json'])('reuses %s without exempting its hard links (ifcx-param#94)', async (fileName) => {
+    const out = join(dir, 'out');
+    const answers = join(out, fileName);
+    const flags = options({ answers, 'split-by': 'diameter' });
+    expect(await run([...flags, '--accept', 'inlet'])).toBe(0);
+    const saved = readFileSync(answers, 'utf8');
+    writeFileSync(join(out, 'valve-catalog.other.notes.json'), 'unrelated');
+    expect(await run(flags)).toBe(0);
+    expect(stdout).not.toContain('earlier import');
+    expect(readFileSync(answers, 'utf8')).toBe(saved);
+
+    linkSync(answers, join(out, 'valve-catalog.200.json'));
+    expect(await run([...flags, '--accept', 'inlet'])).toBe(2);
+    expect(stderr).toContain('would overwrite');
+    expect(readFileSync(answers, 'utf8')).toBe(saved);
+  });
+
+  it.skipIf(process.platform === 'win32')('protects a retained part reached through an answers symlink (ifcx-param#94)', async () => {
+    const out = join(dir, 'out');
+    const earlier = join(out, 'valve-catalog.200.json');
+    const flags = options({ 'split-by': 'diameter' });
+    expect(await run([...flags, '--answers', earlier, '--accept', 'inlet'])).toBe(0);
+    const alias = join(out, 'answers.json');
+    symlinkSync(earlier, alias);
+    const report = join(out, 'import-report.json');
+    writeFileSync(report, 'previous report');
+    expect(await run([...flags, '--answers', alias, '--accept', 'inlet'])).toBe(2);
+    expect(stderr).toContain('would overwrite');
+    expect(readFileSync(report, 'utf8')).toBe('previous report');
+  });
+
+  it.each(['import-report.json', 'IMPORT-REPORT.JSON'])('protects a previous package named %s from the refusal report (ifcx-param#94)', async (fileName) => {
     expect(await run([...options(), '--accept', 'inlet'])).toBe(0);
     const definition = join(dir, 'out', 'valve.json');
     const maker = JSON.parse(readFileSync(definition, 'utf8'));
     maker.tables.products.catalog = 'muster.example/air/import-report';
     writeFileSync(definition, JSON.stringify(maker));
-    const retained = join(dir, 'out', 'import-report.json');
+    const out = join(dir, 'refusal');
+    mkdirSync(out);
+    const retained = join(out, fileName);
     writeFileSync(retained, 'previous catalogue');
+    const collides = existsSync(join(out, 'import-report.json'));
     expect(await run(options({
-      definition, id: undefined, uri: undefined, namespace: undefined, 'definition-licence': undefined,
-    }))).toBe(2);
-    expect(stderr).toContain('would overwrite');
+      out, definition, id: undefined, uri: undefined, namespace: undefined, 'definition-licence': undefined,
+    }))).toBe(collides ? 2 : 1);
+    if (collides) expect(stderr).toContain('would overwrite');
     expect(readFileSync(retained, 'utf8')).toBe('previous catalogue');
   });
 
@@ -149,7 +183,56 @@ describe('ifc-lite param import-etim (LTplus-AG/ifcx-param#94)', () => {
     expect(await run([...options(), '--accept', 'inlet'])).toBe(0);
     expect(stdout).not.toContain('earlier import');
     expect(await run(options())).toBe(1);
-    expect(stdout).toContain('valve-catalog.json is of an earlier import and was not changed');
+    expect(stdout).toContain('valve-catalog.json: of an earlier import and not changed');
+  });
+
+  it.each(['valve-catalog.200.json', 'VALVE-CATALOG.200.JSON'])('protects an earlier part %s aliased by a new part (ifcx-param#94)', async (fileName) => {
+    const out = join(dir, 'out');
+    mkdirSync(out);
+    const earlier = join(out, fileName);
+    writeFileSync(earlier, 'previous part');
+    linkSync(earlier, join(out, 'valve-catalog.180.json'));
+    const isPart = existsSync(join(out, 'valve-catalog.200.json'));
+    expect(await run([...options({ 'split-by': 'diameter' }), '--accept', 'inlet'])).toBe(isPart ? 2 : 0);
+    if (isPart) {
+      expect(stderr).toContain('would overwrite');
+      expect(readdirSync(out).sort()).toEqual([fileName, 'valve-catalog.180.json'].sort());
+    }
+    expect(readFileSync(earlier, 'utf8')).toBe('previous part');
+  });
+
+  it('writes a file for each part of a split catalogue, and compares them with the last release', async () => {
+    const out = join(dir, 'out');
+    expect(await run([...options(), '--accept', 'inlet'])).toBe(0);
+    stdout = '';
+    expect(await run([...options({ 'split-by': 'diameter' }), '--accept', 'inlet'])).toBe(0);
+    expect(readdirSync(out).sort()).toEqual(['import-report.json', 'valve-catalog.180.json', 'valve-catalog.json', 'valve.json']);
+    expect(JSON.parse(readFileSync(join(out, 'valve-catalog.180.json'), 'utf8'))).toMatchObject({ id: 'muster.example/air/valve-catalog/180', for: 'muster.example/air/valve' });
+    expect(stdout).toContain('valve-catalog.json: of an earlier import and not changed');
+
+    const [part, whole] = ['valve-catalog.180.json', 'valve-catalog.json'].map((name) => join(out, name)) as [string, string];
+    const again = (previous: string) => run([...options({ 'split-by': 'diameter', out: join(dir, 'next') }), '--accept', 'inlet', '--previous', previous]);
+    expect(await again(part)).toBe(0);
+    expect(await again(whole)).toBe(1);
+    expect(stdout).toContain('muster.example/air/valve-catalog/180#V_180');
+    // The last release is an input, which the import does not write over.
+    const text = readFileSync(part, 'utf8');
+    expect(await run([...options({ 'split-by': 'diameter' }), '--accept', 'inlet', '--previous', part])).toBe(2);
+    expect(stderr).toContain('would overwrite');
+    expect(readFileSync(part, 'utf8')).toBe(text);
+
+    expect(await run([...options({ 'split-by': 'plate', out: join(dir, 'named') }), '--accept', 'inlet', '--part', '0.6=thin', '--part', '1=thick,2=thick'])).toBe(0);
+    expect(readdirSync(join(dir, 'named')).sort()).toEqual(['import-report.json', 'valve-catalog.thin.json', 'valve.json']);
+    expect(stdout).toContain('no product has: "1", "2"');
+
+    stdout = '';
+    const at200 = product('duct-valve', 'V-200', 2, (p) => { at(p, 'EF000015', 0).EtimValueNumeric = '200'; });
+    writeFileSync(join(dir, 'in.json'), JSON.stringify(catalogue([product('duct-valve', 'V-180', 1), at200])));
+    await run([...options({ 'split-by': 'EF000015@0', out: undefined }), '--accept', 'inlet']);
+    expect(stdout).toMatch(/valve-catalog\/180: 1 rows\n.*valve-catalog\/200: 1 rows/);
+
+    await paramCommand(['batch', join(out, 'valve.json'), '--package', part, '--out', join(dir, 'valves.ifcx')]);
+    expect(process.exitCode).toBe(0);
   });
 
   it('prints the report as JSON and says in the help what was not tested', async () => {

@@ -123,7 +123,7 @@ impl Overlay {
         self.entity_revision += 1;
         // A class choice displaces the named edit. With no choice, keep
         // the last one, validating it as a named attribute on a new class.
-        let mut choice = predefined.filter(|value| !value.is_empty());
+        let mut choice = predefined.filter(|value| super::retype::has_class_choice(value));
         if choice.is_some() {
             if let Some(edits) = self.attributes.get_mut(&id) {
                 edits.retain(|(name, _)| name != "PredefinedType");

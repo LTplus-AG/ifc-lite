@@ -221,7 +221,7 @@ export class Ifc5Exporter {
 
       // Root text and the effective class choice (#15115, #15380)
       const effectivePredefined = resolveIfc5Predefined(row, root, options.applyMutations !== false ? this.mutationView : null, sourceSchema, ifcxNode, warnings);
-      writeIfc5RootAttributes(attributes, root, effectivePredefined, options.changesOnly === true, Boolean(ifcxNode), row.classObjectType);
+      writeIfc5RootAttributes(attributes, root, effectivePredefined, options.changesOnly === true, Boolean(ifcxNode), row.classLabel);
 
       // Properties
       if (options.includeProperties !== false) {

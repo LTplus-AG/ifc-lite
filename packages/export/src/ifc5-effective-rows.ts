@@ -25,14 +25,15 @@ export interface Ifc5EntityRow {
   description: string;
   /** An explicit clear is null. A row without an edit that its class can hold leaves it to the source (#15380). */
   predefinedType?: string | null;
-  /** Free-text ObjectType fallback when a class choice maps to USERDEFINED (#15380). */
-  classObjectType?: string;
+  /** Free-text label when a class choice maps to USERDEFINED (#15380). */
+  classLabel?: { name: 'ObjectType' | 'ElementType'; value: string };
 }
 
 /** Root-level string attributes carried on IFCX nodes beyond `Name` (#15115). `undefined` marks absent/cleared; `''` keeps an explicit empty source value. */
 export interface Ifc5RootAttributes {
   description: string | undefined;
   objectType: string | undefined;
+  elementType?: string;
   tag: string | undefined;
   longName: string | undefined;
   predefinedType?: string | null;
@@ -42,6 +43,7 @@ export interface Ifc5RootAttributes {
 export const IFCX_ROOT_ATTR_KEYS = {
   description: 'bsi::ifc::prop::Description',
   objectType: 'bsi::ifc::prop::ObjectType',
+  elementType: 'bsi::ifc::prop::ElementType',
   tag: 'bsi::ifc::prop::Tag',
   longName: 'bsi::ifc::prop::LongName',
   predefinedType: 'bsi::ifc::prop::PredefinedType',
@@ -50,6 +52,7 @@ export const IFCX_ROOT_ATTR_KEYS = {
 /** Root attribute keys not declared in buildingSMART's official `prop@v5a.ifcx` schema. */
 const EXTENSION_ROOT_ATTR_KEYS = [
   IFCX_ROOT_ATTR_KEYS.objectType,
+  IFCX_ROOT_ATTR_KEYS.elementType,
   IFCX_ROOT_ATTR_KEYS.tag,
   IFCX_ROOT_ATTR_KEYS.longName,
   IFCX_ROOT_ATTR_KEYS.predefinedType,
@@ -71,6 +74,7 @@ function rootAttributesFromCreated(names: readonly string[], attributes: readonl
   return {
     description: pick('Description'),
     objectType: pick('ObjectType'),
+    elementType: pick('ElementType'),
     tag: pick('Tag'),
     longName: pick('LongName'),
   };
@@ -126,6 +130,7 @@ function rootAttributesFromRecord(
   return {
     description: pick('Description'),
     objectType: pick('ObjectType'),
+    elementType: pick('ElementType'),
     tag: pick('Tag'),
     longName: pick('LongName'),
     predefinedType: pick('PredefinedType'),
@@ -146,6 +151,7 @@ function applyRootMutations(
     const val = (byPosition ? positionalEditString(value) : namedEditString(value)) || undefined;
     if (name === 'Description') values.description = val;
     else if (name === 'ObjectType') values.objectType = val;
+    else if (name === 'ElementType') values.elementType = val;
     else if (name === 'Tag') values.tag = val;
     else if (name === 'LongName') values.longName = val;
   };
@@ -180,12 +186,13 @@ function applyProjectedRootPropertyEdits(
   schemaVersion: string | undefined,
 ): Ifc5RootAttributes {
   const values = { ...base };
-  const apply = (field: 'description' | 'objectType' | 'tag' | 'longName', name: string): void => {
+  const apply = (field: 'description' | 'objectType' | 'elementType' | 'tag' | 'longName', name: string): void => {
     const edit = projectedRootEdit(view, id, name, type, node, schemaVersion);
     if (edit !== undefined) values[field] = edit || undefined;
   };
   apply('description', 'Description');
   apply('objectType', 'ObjectType');
+  apply('elementType', 'ElementType');
   apply('tag', 'Tag');
   apply('longName', 'LongName');
   // `predefinedType` stays that of the source: `resolveIfc5Predefined` checks its edit against the class (#15380).
@@ -215,7 +222,7 @@ export interface Ifc5RootAttributeReader {
 }
 
 /**
- * Reads `Description`, `ObjectType`, `Tag`, and `LongName` on demand for emitted nodes
+ * Reads `Description`, `ObjectType`, `ElementType`, `Tag`, and `LongName` on demand for emitted nodes
  * and changes-only removal checks, avoiding extra parsing for omitted entities (#15115).
  */
 export function createIfc5RootAttributeReader(
@@ -255,6 +262,7 @@ export function createIfc5RootAttributeReader(
     return {
       description: ifcxText(IFCX_ROOT_ATTR_KEYS.description, store.entities.getDescription(id) || ''),
       objectType: ifcxText(IFCX_ROOT_ATTR_KEYS.objectType, store.entities.getObjectType(id) || ''),
+      elementType: ifcxText(IFCX_ROOT_ATTR_KEYS.elementType, ''),
       tag: ifcxText(IFCX_ROOT_ATTR_KEYS.tag, ''),
       longName: ifcxText(IFCX_ROOT_ATTR_KEYS.longName, ''),
       predefinedType: ifcxText(IFCX_ROOT_ATTR_KEYS.predefinedType, ''),
@@ -319,23 +327,24 @@ export function writeIfc5RootAttributes(
   predefinedType?: string | null,
   changesOnly = false,
   isIfcxSource = false,
-  classObjectType?: string,
+  classLabel?: Ifc5EntityRow['classLabel'],
 ): void {
   const writtenPredefined = predefinedType !== undefined
     ? (predefinedType ?? undefined)
     : (!changesOnly && isIfcxSource && typeof root.predefinedType === 'string' ? root.predefinedType : undefined);
   if (writtenPredefined !== undefined) attributes[IFCX_ROOT_ATTR_KEYS.predefinedType] = writtenPredefined;
   if (root.description !== undefined) attributes[IFCX_ROOT_ATTR_KEYS.description] = root.description;
-  // The free text belongs to USERDEFINED, not to a later edit of the property.
-  const objectType = (predefinedType === 'USERDEFINED' ? classObjectType : undefined) ?? root.objectType;
-  if (objectType !== undefined) attributes[IFCX_ROOT_ATTR_KEYS.objectType] = objectType;
+  if (root.objectType !== undefined) attributes[IFCX_ROOT_ATTR_KEYS.objectType] = root.objectType;
+  if (root.elementType !== undefined) attributes[IFCX_ROOT_ATTR_KEYS.elementType] = root.elementType;
+  // Only apply the class label while its USERDEFINED choice is effective.
+  if (predefinedType === 'USERDEFINED' && classLabel) attributes[`bsi::ifc::prop::${classLabel.name}`] = classLabel.value;
   if (root.tag !== undefined) attributes[IFCX_ROOT_ATTR_KEYS.tag] = root.tag;
   if (root.longName !== undefined) attributes[IFCX_ROOT_ATTR_KEYS.longName] = root.longName;
 }
 
 /**
  * Inline IFCX schema entries for emitted root attributes that buildingSMART's
- * `prop@v5a.ifcx` does not declare (`ObjectType`, `Tag`, `LongName`, `PredefinedType`), so output
+ * `prop@v5a.ifcx` does not declare (`ObjectType`, `ElementType`, `Tag`, `LongName`, `PredefinedType`), so output
  * files stay schema-valid without adding unused schema noise (#15115).
  */
 export function ifc5RootAttributeSchemas(

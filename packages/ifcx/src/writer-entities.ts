@@ -18,7 +18,7 @@ export interface WriterEntity {
   name: string;
   description: string;
   predefinedType?: string;
-  objectType?: string;
+  classLabel?: { name: 'ObjectType' | 'ElementType'; value: string };
 }
 
 // Creation payloads and positional edits use STEP tokens. A literal marker
@@ -58,11 +58,11 @@ function applyAttributes(
   row.globalId = read('GlobalId', row.globalId);
   row.name = read('Name', row.name);
   row.description = read('Description', row.description);
-  // An edit of ObjectType itself wins over the free text of a class choice, as in STEP (#15380).
-  const classObjectType = (label: string | undefined): string | undefined => {
-    const slot = slots?.indexOf('ObjectType') ?? -1;
+  // An explicit label edit wins over the free text of a class choice, as in STEP (#15380).
+  const classLabel = (name: 'ObjectType' | 'ElementType', label: string): string | undefined => {
+    const slot = slots?.indexOf(name) ?? -1;
     if (slot >= 0 && positional?.has(slot)) return slotText(positional.get(slot)) || undefined;
-    const edit = named?.find(change => change.name === 'ObjectType');
+    const edit = named?.find(change => change.name === name);
     if (!edit) return label;
     return edit.value === '$' ? undefined : edit.value || undefined;
   };
@@ -86,7 +86,11 @@ function applyAttributes(
       continue;
     }
     if (res.predefinedType) row.predefinedType = res.predefinedType;
-    if (res.objectTypeAttribute === 'ObjectType') row.objectType = classObjectType(res.objectType);
+    const name = res.objectTypeAttribute;
+    if (name && res.objectType !== undefined) {
+      const value = classLabel(name, res.objectType);
+      if (value !== undefined) row.classLabel = { name, value };
+    }
     break;
   }
 }
@@ -97,7 +101,8 @@ export function rootAttributeSchemas(rows: readonly WriterEntity[]): Record<stri
     ({ [`bsi::ifc::prop::${name}`]: { value: { dataType: 'String', optional: true } } });
   return {
     ...(rows.some(row => row.predefinedType !== undefined) && declare('PredefinedType')),
-    ...(rows.some(row => row.objectType !== undefined) && declare('ObjectType')),
+    ...(rows.some(row => row.classLabel?.name === 'ObjectType') && declare('ObjectType')),
+    ...(rows.some(row => row.classLabel?.name === 'ElementType') && declare('ElementType')),
   };
 }
 

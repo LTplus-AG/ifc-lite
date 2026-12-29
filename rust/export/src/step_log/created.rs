@@ -120,7 +120,7 @@ pub(crate) fn write_created(pass: &mut Pass<'_, '_>) -> Result<(), Unwritable> {
         let mut positionals = pass.overlay.positionals(id).to_vec();
         if let Some((class, _)) = &retype {
             let (kept, refused) = super::retype::positionals_after(pass.schema, class, &positionals);
-            pass.warnings.extend(refused.map(|reason| format!("entity #{id}: attribute PredefinedType not written - {reason}")));
+            pass.warnings.extend(refused.into_iter().map(|reason| format!("entity #{id}: attribute PredefinedType not written - {reason}")));
             positionals = kept.into_owned();
         }
         if let Some(value) = pass.overlay_type_owned.iter().find(|(e, _)| *e == id).map(|(_, v)| v.clone()) {

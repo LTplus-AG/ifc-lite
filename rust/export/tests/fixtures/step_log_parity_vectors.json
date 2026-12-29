@@ -4860,6 +4860,59 @@
    ]
   },
   {
+   "name": "whitespace-class-choice-clears-bound-slot",
+   "why": "#15380: Whitespace explicitly clears the choice and displaces the earlier slot, even when both classes use slot 8.",
+   "source": "replay-overlay",
+   "bindAttributeSource": true,
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "oldValue": null,
+      "attributeName": "@8",
+      "newValue": ".ROOF."
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_ENTITY_TYPE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "oldValue": null,
+      "entityType": "IfcSlab",
+      "predefinedType": "   ",
+      "newValue": "IfcSlab"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 1 modification'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCSLAB('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+    "#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#11=IFCUNITASSIGNMENT((#10));",
+    "#20=IFCPROPERTYSINGLEVALUE('Empty',$,$,$);",
+    "#21=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);",
+    "#22=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#20,#21));",
+    "#23=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#22);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "warnings": []
+  },
+  {
    "name": "retype-with-predefined",
    "why": "UPDATE_ENTITY_TYPE to a class whose enum has the requested member: attributes re-laid-out by name.",
    "source": "walls",

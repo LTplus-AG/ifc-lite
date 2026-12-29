@@ -90,13 +90,17 @@ export function resolvedSchemaSlots(type: string, schemaVersion: string | undefi
   return resolveSchemaEntityAttributeNames(type, schema);
 }
 
-/** Whether the session edits ObjectType itself. Such an edit wins over the free text of a class choice, as in STEP (#15380). */
-function editsObjectType(view: MutablePropertyView, id: number, slots: readonly string[], schemaVersion: string | undefined): boolean {
-  const slot = slots.indexOf('ObjectType');
-  return (view.getAttributeMutationsForEntity?.(id) ?? []).some(({ name }) => name === 'ObjectType')
-    || (slot >= 0 && view.getPositionalMutationsForEntity?.(id)?.has(slot) === true)
-    // An IFCX source also shows its root text as a property, and an edit there reaches the root.
-    || (schemaVersion === 'IFC5' && Boolean(view.getPropertyMutation?.(id, 'IFC Properties', 'ObjectType')));
+// A named, positional or projected root edit takes priority over the class label (#15380).
+function classLabel(
+  res: PredefinedTypeResolution | undefined, view: MutablePropertyView, id: number, slots: readonly string[], schemaVersion: string | undefined,
+): Ifc5EntityRow['classLabel'] {
+  if (!res?.objectTypeAttribute || res.objectType === undefined) return undefined;
+  const name = res.objectTypeAttribute;
+  const slot = slots.indexOf(name);
+  if ((view.getAttributeMutationsForEntity?.(id) ?? []).some(edit => edit.name === name)
+    || (slot >= 0 && view.getPositionalMutationsForEntity?.(id)?.has(slot))
+    || (schemaVersion === 'IFC5' && view.getPropertyMutation?.(id, 'IFC Properties', name))) return undefined;
+  return { name, value: res.objectType };
 }
 
 /** A slot value as the text to check. One that is not text is no enum value, and is refused as in STEP. */
@@ -124,7 +128,7 @@ function firstWritable(
   return undefined;
 }
 
-type RowFields = Pick<Ifc5EntityRow, 'globalId' | 'name' | 'description' | 'predefinedType' | 'classObjectType'>;
+type RowFields = Pick<Ifc5EntityRow, 'globalId' | 'name' | 'description' | 'predefinedType' | 'classLabel'>;
 
 function createdFields(
   id: number,
@@ -154,11 +158,11 @@ function createdFields(
   if (slot >= 0 && authoredText) edits.push({ raw: authoredText, kind: 'source' });
   const res = firstWritable(id, type, edits, schemaVersion, warnings);
   const predefinedType = res?.predefinedType;
-  const classObjectType = res?.objectTypeAttribute === 'ObjectType' && !editsObjectType(view, id, names, schemaVersion) ? res.objectType : undefined;
+  const label = classLabel(res, view, id, names, schemaVersion);
   return {
     globalId: field('GlobalId'), name, description: field('Description'),
     predefinedType,
-    ...(classObjectType !== undefined ? { classObjectType } : {}),
+    ...(label && { classLabel: label }),
   };
 }
 
@@ -212,7 +216,8 @@ function editedFields(
   const res = firstWritable(id, type, edits, schemaVersion, warnings);
   if (res) {
     values.predefinedType = res.predefinedType ?? null;
-    if (res.objectTypeAttribute === 'ObjectType' && !editsObjectType(view, id, slots, schemaVersion)) values.classObjectType = res.objectType;
+    const label = classLabel(res, view, id, slots, schemaVersion);
+    if (label) values.classLabel = label;
   }
   return values;
 }

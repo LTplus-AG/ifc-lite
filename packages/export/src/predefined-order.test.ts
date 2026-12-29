@@ -212,6 +212,36 @@ it('reports a choice the next class cannot hold across STEP, IFCX, IFC5 and publ
   }
 });
 
+it('writes the ElementType of source and created type objects after a retype (#15380)', async () => {
+  const typeSource = source.replace(/^#20=.*;$/m,
+    `#20=IFCWALLTYPE('${guid}',$,'Wall type',$,$,$,$,$,'Original',.STANDARD.);`);
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(typeSource).buffer);
+  const view = open();
+  view.setAttributeSource(store);
+  const made = '0000000000000000000030';
+  const created = view.createEntity('IFCWALLTYPE', [made, null, 'Type', null, null, null, null, null, 'Original', '.STANDARD.']);
+  view.setEntityType(20, 'IfcSlabType', 'CustomDeck', 'IfcWallType');
+  view.setEntityType(created.expressId, 'IfcSlabType', 'CreatedDeck', 'IfcWallType');
+  const element = 'bsi::ifc::prop::ElementType';
+  const checkLabels = (sourceLabel: string, createdLabel: string) => {
+    const ifcx = new IfcxWriter({ entities: store.entities, strings: store.strings, mutationView: view }).export();
+    const ifc5 = new Ifc5Exporter(store, null, view).export({ onlyTreeEntities: false });
+    for (const { content } of [ifcx, ifc5]) {
+      const file: { schemas: Record<string, unknown> } = JSON.parse(content);
+      expect(file.schemas[element]).toEqual({ value: { dataType: 'String', optional: true } });
+      for (const [path, label] of [[guid, sourceLabel], [made, createdLabel]] as const) {
+        const attributes = ifcxAttributes(content, path);
+        expect(attributes).toMatchObject({ 'bsi::ifc::prop::PredefinedType': 'USERDEFINED', [element]: label });
+        expect(attributes?.['bsi::ifc::prop::ObjectType']).toBeUndefined();
+      }
+    }
+  };
+  checkLabels('CustomDeck', 'CreatedDeck');
+  view.setAttribute(20, 'ElementType', 'Named');
+  view.setPositionalAttribute(created.expressId, 8, 'By slot');
+  checkLabels('Named', 'By slot');
+});
+
 it('normalizes dotted/lowercase tokens and maps free-text class choices to USERDEFINED + ObjectType across writers (#15380)', async () => {
   const store = await parse();
   const free = open();

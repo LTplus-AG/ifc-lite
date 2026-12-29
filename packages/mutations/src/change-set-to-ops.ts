@@ -22,28 +22,19 @@
 
 import { blake3 } from '@noble/hashes/blake3.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
-import { PredefinedTypeFold } from './change-set-predefined.js';
-import type { ModelSchema } from './schema-attribute-names.js';
+import { PredefinedTypeFold, type PredefinedSource } from './change-set-predefined.js';
 import { recordsInEffect } from './settled-journal.js';
 import { ownRows } from './stored-set-rows.js';
 import type { ChangeSet, Mutation, PropertyValue } from './types.js';
 
 /** Adapter over the store's id table, supplied by the caller at freeze time. */
-export interface EntityIdentityResolver {
+export interface EntityIdentityResolver extends PredefinedSource {
   /** The entity's IFC `GlobalId`, when present and trusted. */
   globalIdOf(expressId: number): string | undefined;
-  /** IFC type name, used by the content-derived fallback. */
-  ifcTypeOf?(expressId: number): string | undefined;
   /** Stable spatial parent path (e.g. `/project/storey-EG`). */
   spatialParentPathOf?(expressId: number): string | undefined;
   /** Entity `Name`, used by the content-derived fallback. */
   nameOf?(expressId: number): string | undefined;
-  /** Source `PredefinedType` before this change set, when known (#15380). */
-  predefinedTypeOf?(expressId: number): string | undefined;
-  /** `PredefinedType` published in earlier layers not yet in the base stack (#15380). */
-  publishedPredefinedTypeOf?(expressId: number): string | undefined;
-  /** Source model schema for `PredefinedType` and positional slot resolution (default `'IFC4'`). */
-  schemaVersion?: ModelSchema;
 }
 
 /** Identity-map entry mirroring `ifclite::provenance.identity_map`. */

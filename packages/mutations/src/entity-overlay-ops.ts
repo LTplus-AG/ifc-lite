@@ -130,9 +130,12 @@ export function writeEntityTypeOverlay(
     );
   }
 
+  // Only an absent or zero-length string omits the choice. Whitespace is an
+  // explicit clear after enum normalization and displaces a bound edit (#15380).
+  const choice = predefinedType || null;
   const slot = positionalSlot ?? (ctx.positionalAttrMutations.has(entityId)
-    ? supersededSlot(ctx.attributeLayout?.(entityId), predefinedType ? null : ctx.attributeLayout?.(entityId, trimmed)) : undefined);
-  const mutation = recordClass(ctx, entityId, trimmed, predefinedType || null, oldType, skipHistory, slot);
+    ? supersededSlot(ctx.attributeLayout?.(entityId), choice ? null : ctx.attributeLayout?.(entityId, trimmed)) : undefined);
+  const mutation = recordClass(ctx, entityId, trimmed, choice, oldType, skipHistory, slot);
   // The caller may edit the result, including the nested undo state (#15380, #15403).
   return skipHistory ? mutation : snapshotAttributeValue(mutation);
 }

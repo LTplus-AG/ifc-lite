@@ -17,9 +17,13 @@ import type { Mutation, PropertyValue } from './types.js';
 /** What the fold needs to know about the base. */
 export interface PredefinedSource {
   ifcTypeOf?(expressId: number): string | undefined;
+  /** Source choice before this change set. */
   predefinedTypeOf?(expressId: number): string | undefined;
-  /** `PredefinedType` published by earlier layers of this session not yet in the base stack (#15380). */
-  publishedPredefinedTypeOf?(expressId: number): string | undefined;
+  /** Earlier session layers outside the base stack (#15380). null means cleared, undefined means untouched. */
+  publishedPredefinedTypeOf?(expressId: number): string | null | undefined;
+  /** Base text (null if absent) to restore when this session supersedes a published class label. */
+  classLabelFallbackOf?(expressId: number, label: 'ObjectType' | 'ElementType'): string | null | undefined;
+  /** Model schema for validation and positional slots (default IFC4). */
   schemaVersion?: ModelSchema;
 }
 
@@ -94,25 +98,28 @@ export class PredefinedTypeFold {
   finish(coreOf: (entity: string) => Readonly<CoreValues> | null | undefined, set: (entity: string, member: string, value: PropertyValue | null) => void, skipped: Mutation[]): void {
     const { schemaVersion } = this.source;
     for (const [entity, { expressId, className = '', retyped, choice }] of this.entities) {
-      if (choice) {
-        const found = resolvePredefinedTypeChoice(className, choice.value, choice.kind, schemaVersion);
-        if (!found.warning) {
-          set(entity, 'PredefinedType', found.predefinedType ?? null);
-          const label = found.objectTypeAttribute;
-          if (label && found.objectType !== undefined && !this.editsLabel(coreOf(entity), className, label)) set(entity, label, found.objectType);
-          continue;
-        }
-        skipped.push(choice.mutation);
+      if (!choice && !retyped) continue;
+      const found = choice && resolvePredefinedTypeChoice(className, choice.value, choice.kind, schemaVersion);
+      // Opinions compose per key. A new enum alone cannot retract an earlier free-text label.
+      for (const label of ['ObjectType', 'ElementType'] as const) {
+        const value = found?.objectTypeAttribute === label ? found.objectType : this.source.classLabelFallbackOf?.(expressId, label);
+        if (value !== undefined && !this.editsLabel(coreOf(entity), className, label)) set(entity, label, value);
       }
-      if (!retyped) continue;
-      const base = this.source.predefinedTypeOf?.(expressId);
-      const baseValue = base ? resolvePredefinedTypeChoice(className, base, 'source', schemaVersion).predefinedType : undefined;
-      if (baseValue === null) {
-        set(entity, 'PredefinedType', null);
+      if (found && !found.warning) {
+        set(entity, 'PredefinedType', found.predefinedType ?? null);
         continue;
       }
+      if (choice) skipped.push(choice.mutation);
+      const base = this.source.predefinedTypeOf?.(expressId);
+      const baseValue = base ? resolvePredefinedTypeChoice(className, base, 'source', schemaVersion).predefinedType : undefined;
       const published = this.source.publishedPredefinedTypeOf?.(expressId);
-      if (published && resolvePredefinedTypeChoice(className, published, 'source', schemaVersion).predefinedType === null) {
+      // A rejected last choice supersedes even a *legal* earlier choice. A bare
+      // class change alone can carry a compatible value forward.
+      const superseded = published !== undefined && published !== (baseValue ?? null)
+        && (choice !== undefined || (
+          published !== null && resolvePredefinedTypeChoice(className, published, 'source', schemaVersion).predefinedType === null
+        ));
+      if ((retyped && baseValue === null) || superseded) {
         set(entity, 'PredefinedType', baseValue ?? null);
       }
     }

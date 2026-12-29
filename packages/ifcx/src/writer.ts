@@ -220,7 +220,7 @@ export class IfcxWriter {
       }
 
       if (row.predefinedType !== undefined) attributes['bsi::ifc::prop::PredefinedType'] = row.predefinedType;
-      if (row.objectType !== undefined) attributes['bsi::ifc::prop::ObjectType'] = row.objectType;
+      if (row.classLabel) attributes[`bsi::ifc::prop::${row.classLabel.name}`] = row.classLabel.value;
 
       // Add properties if requested
       if (options.includeProperties !== false) {

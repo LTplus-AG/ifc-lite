@@ -28,6 +28,7 @@ import type { IfcxFile, IfcxNode } from '@ifc-lite/ifcx';
 import { extractStackState } from '@ifc-lite/merge';
 import { changeSetToOps } from '@ifc-lite/mutations';
 import type { ChangeSet, ChangeSetOp, Mutation, PropertyValue } from '@ifc-lite/mutations';
+import { classCode, publishedClassAttributes } from './published-class-attributes';
 import { deletedMembers } from './deleted-members';
 import type { BrowserLayerStore } from './browser-store';
 
@@ -270,22 +271,28 @@ export function publishViewerDraft(init: PublishDraftInit): PublishDraftResult {
     (m) => m.type === 'UPDATE_ENTITY_TYPE' || m.type === 'UPDATE_POSITIONAL_ATTRIBUTE' || (m.type === 'UPDATE_ATTRIBUTE' && m.attributeName === 'PredefinedType'),
   );
   const baseState = needsBaseState && init.stackFiles.length > 0 ? extractStackState(init.stackFiles) : null;
-  const earlierState = needsBaseState && earlierFiles.length > 0 ? extractStackState(earlierFiles) : null;
-  const predefinedTypeIn = (state: ReturnType<typeof extractStackState> | null, expressId: number): string | undefined => {
-    if (!state) return undefined;
+  const earlier = publishedClassAttributes(needsBaseState ? earlierFiles : [], (id) => init.pathOf(id));
+  const baseText = (expressId: number, name: string): string | undefined => {
     const path = init.pathOf(expressId);
-    const value = path ? state.get(path)?.components.get('attr:prop:PredefinedType')?.[`${ATTR.PROP_PREFIX}PredefinedType`] : undefined;
+    const value = path ? baseState?.get(path)?.components.get(`attr:prop:${name}`)?.[`${ATTR.PROP_PREFIX}${name}`] : undefined;
     return typeof value === 'string' ? value : undefined;
   };
   const { ops: allOps, identityMap, unresolved, skipped } = changeSetToOps(changeSet, {
     globalIdOf: (expressId) => init.pathOf(expressId),
     ifcTypeOf: (expressId) => {
+      const published = earlier(expressId)?.ifcType;
+      if (published !== undefined) return published;
       const path = init.pathOf(expressId);
-      const cls = path ? baseState?.get(path)?.components.get('attr:class')?.[ATTR.CLASS] : undefined;
-      return cls && typeof cls === 'object' && 'code' in cls && typeof cls.code === 'string' ? cls.code : undefined;
+      return path ? classCode(baseState?.get(path)?.components.get('attr:class')?.[ATTR.CLASS]) : undefined;
     },
-    predefinedTypeOf: (expressId) => predefinedTypeIn(baseState, expressId),
-    publishedPredefinedTypeOf: (expressId) => predefinedTypeIn(earlierState, expressId),
+    predefinedTypeOf: (expressId) => baseText(expressId, 'PredefinedType'),
+    publishedPredefinedTypeOf: (expressId) => earlier(expressId)?.PredefinedType,
+    classLabelFallbackOf: (expressId, label) => {
+      const published = earlier(expressId);
+      if (published?.PredefinedType !== 'USERDEFINED' || typeof published[label] !== 'string') return undefined;
+      const base = baseText(expressId, label);
+      return published[label] === base ? undefined : base ?? null;
+    },
     // A layer stack is IFC5, whose classes and values are those of IFC4X3 (#15380).
     schemaVersion: 'IFC5',
   });

@@ -162,6 +162,58 @@ describe('publishing a deletion that others need (#14827)', () => {
     assert.equal(mine.shared(FIRE), undefined);
   });
 
+  it('restores the base label or masks a published class label after an enum replaces it (#15380)', async () => {
+    const objectType = 'bsi::ifc::prop::ObjectType';
+    for (const base of ['Old', undefined]) {
+      const mine = await session(base ? { [objectType]: base } : {});
+      mine.edit(mine.view.setEntityType(ID, 'IfcSlab', 'MyRoof'));
+      mine.publish();
+      assert.equal(mine.shared(objectType), 'MyRoof');
+      mine.edit(mine.view.setAttribute(ID, 'PredefinedType', 'FLOOR'));
+      mine.publish();
+      assert.equal(mine.shared(PREDEFINED), 'FLOOR');
+      assert.equal(mine.shared(objectType), base);
+    }
+    const explicit = await session({ [objectType]: 'Old' });
+    explicit.edit(explicit.view.setEntityType(ID, 'IfcSlab', 'MyRoof'));
+    explicit.publish();
+    explicit.edit(explicit.view.setAttribute(ID, 'ObjectType', 'Mine'), explicit.view.setAttribute(ID, 'PredefinedType', 'FLOOR'));
+    explicit.publish();
+    assert.equal(explicit.shared(objectType), 'Mine');
+  });
+
+  it('a rejected last edit supersedes even a valid earlier publish (#15380)', async () => {
+    for (const base of ['NOTDEFINED', undefined]) {
+      const mine = await session(base ? { [PREDEFINED]: base } : {});
+      mine.edit(mine.view.setEntityType(ID, 'IfcSlab', 'ROOF'));
+      mine.publish();
+      assert.equal(mine.shared(PREDEFINED), 'ROOF');
+      mine.edit(mine.view.setAttribute(ID, 'PredefinedType', 'COLUMN'));
+      assert.equal(mine.publish().skippedCount, 1);
+      assert.equal(mine.shared(PREDEFINED), base);
+    }
+  });
+
+  it('restores a valid base after a published clear and a rejected PredefinedType edit (#15380)', async () => {
+    const mine = await session({ [PREDEFINED]: 'NOTDEFINED' });
+    mine.edit(mine.view.setEntityType(ID, 'IfcSlab', '   '));
+    assert.equal(mine.publish().skippedCount, 0);
+    assert.equal(mine.shared(PREDEFINED), undefined);
+
+    mine.edit(mine.view.setAttribute(ID, 'PredefinedType', 'COLUMN'));
+    assert.equal(mine.publish().skippedCount, 1);
+    assert.equal(mine.shared(PREDEFINED), 'NOTDEFINED');
+  });
+
+  it('leaves another layer’s value alone when this session never published a PredefinedType (#15380)', async () => {
+    const mine = await session({ [PREDEFINED]: 'NOTDEFINED' });
+    mine.edit(mine.view.setEntityType(ID, 'IfcSlab'));
+    mine.publish();
+    mine.edit(mine.view.setAttribute(ID, 'PredefinedType', 'COLUMN'));
+    assert.equal(mine.publish().skippedCount, 1);
+    assert.equal(mine.shared(PREDEFINED, { [PREDEFINED]: 'ROOF' }), 'ROOF');
+  });
+
   it('clears an incompatible PredefinedType published before a later class change (#15380)', async () => {
     const mine = await session();
     mine.edit(mine.view.setAttribute(ID, 'PredefinedType', 'SOLIDWALL'));
@@ -192,6 +244,25 @@ describe('publishing a deletion that others need (#14827)', () => {
     assert.equal(mine.publish().skippedCount, 1);
     assert.deepEqual(mine.shared(CLASS), { code: 'IfcSlab' });
     assert.equal(mine.shared(PREDEFINED), 'NOTDEFINED');
+  });
+
+  it('validates PredefinedType against a class published in an earlier layer before falling back to base (#15380)', async () => {
+    const accepted = await session();
+    accepted.edit(accepted.view.setEntityType(ID, 'IfcSlab'));
+    assert.equal(accepted.publish().skippedCount, 0);
+    accepted.pending.length = 0;
+    accepted.edit(accepted.view.setAttribute(ID, 'PredefinedType', 'ROOF'));
+    assert.equal(accepted.publish().skippedCount, 0);
+    assert.equal(accepted.shared(PREDEFINED), 'ROOF');
+
+    const rejected = await session();
+    rejected.edit(rejected.view.setEntityType(ID, 'IfcSlab'));
+    assert.equal(rejected.publish().skippedCount, 0);
+    rejected.pending.length = 0;
+    rejected.edit(rejected.view.setAttribute(ID, 'PredefinedType', 'SOLIDWALL'));
+    rejected.mark();
+    assert.equal(rejected.publish().skippedCount, 1);
+    assert.equal(rejected.shared(PREDEFINED), undefined);
   });
 
   it('deletes it when the published value was undone and another one written', async () => {

@@ -144,3 +144,35 @@ fn slot_edit_follows_predefined_type_to_another_slot_15380() {
     let line = file.lines().find(|s| s.starts_with("#30=")).unwrap();
     assert_eq!(line, "#30=IFCWINDOW('0000000000000000000030',$,'Made',$,$,$,$,$,2.5,$,.SKYLIGHT.,$,$);");
 }
+
+#[test]
+fn uppercase_retype_warnings_use_canonical_class_name_15380() {
+    let ifc4 = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#20=IFCWALL('0GUID00000000000000020',$,'Wall',$,$,$,$,$,.STANDARD.);\nENDSEC;\nEND-ISO-10303-21;\n";
+    let log4 = MutationLog::from_json(&json!({
+        "mutations": [
+            {"type":"UPDATE_ATTRIBUTE","entityId":20,"attributeName":"PredefinedType","newValue":"ROOF"},
+            {"type":"UPDATE_ENTITY_TYPE","entityId":20,"entityType":"IFCCOLUMN"}
+        ]
+    }).to_string()).unwrap();
+    let (_, stats4) = export_step_with_log(ifc4.as_bytes(), &StepOptions::default(), &log4).unwrap();
+    assert!(
+        stats4.warnings.iter().any(|w| w == r#"entity #20: attribute PredefinedType not written - "ROOF" is not a PredefinedType of IfcColumn in IFC4"#),
+        "{:?}",
+        stats4.warnings,
+    );
+
+    let ifc2x3 = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n\
+#20=IFCWALL('0GUID00000000000000020',$,'Wall',$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;\n";
+    let log2x3 = MutationLog::from_json(&json!({
+        "mutations": [
+            {"type":"UPDATE_ENTITY_TYPE","entityId":20,"entityType":"IFCCOLUMN","predefinedType":"PILASTER"}
+        ]
+    }).to_string()).unwrap();
+    let (_, stats2x3) = export_step_with_log(ifc2x3.as_bytes(), &StepOptions::default(), &log2x3).unwrap();
+    assert!(
+        stats2x3.warnings.iter().any(|w| w == r#"entity #20: attribute PredefinedType not written - "PILASTER" cannot be written — IfcColumn has no PredefinedType attribute in IFC2X3"#),
+        "{:?}",
+        stats2x3.warnings,
+    );
+}

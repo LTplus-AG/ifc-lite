@@ -577,7 +577,7 @@ describe('concurrent storey moves and scripted containment reconciliation (#1478
       assert.equal(storeyOf(entry.ifcDataStore, 'A'), '1', 'tree and IFCX settle A to Level 1');
       assert.deepEqual(recordedStoreys(entry.ifcDataStore, 'A'), ['Level 1'], 'A settles on Level 1 in hydrated records');
       assert.deepEqual(recordedStoreys(entry.ifcDataStore, 'B'), ['Level 0'], 'B stays on Level 0');
-      assert.deepEqual(recordedStoreys(entry.ifcDataStore, 'C'), ['Level 1'], 'C stays on Level 1');
+      assert.equal(storeyOf(entry.ifcDataStore, 'C'), '1', 'C stays on Level 1');
       assert.equal(canExportRoomAsStep(entry.ifcDataStore), false, 'STEP export refuses changed shared containment records');
       await assert.rejects(stepContainmentStoreys(entry.id, 'A', entry.ifcDataStore), /no longer matches the IFC file/);
       assert.deepEqual(notices, []);

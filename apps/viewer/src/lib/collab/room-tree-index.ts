@@ -239,8 +239,8 @@ export class RoomTreeIndex {
   }
 
   /** Whether `record` gave `child` another storey after its edge was written, by someone whose viewer writes none. */
-  isMovedAfter(record: TreeRecord, place: string, child: string): boolean {
-    return [...this.holdersOf(child).get(place) ?? []].some((name) => this.rules.isMovedAfter(record, place, name, child));
+  isMovedAfter(record: TreeRecord, place: string, child: string, recordOnly?: boolean): boolean {
+    return [...this.holdersOf(child).get(place) ?? []].some((name) => this.rules.isMovedAfter(record, place, name, child, recordOnly));
   }
 
   /** The name for a new edge: that of the seed, the child's path, unless something else has it there. */

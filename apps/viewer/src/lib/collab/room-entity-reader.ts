@@ -5,6 +5,7 @@
 /** How the reconstruct reads a room: the snapshot its models are built from, and single entities. */
 
 import type { CollabSession, ModelSlot } from '@ifc-lite/collab';
+import { pathInRoomSlot } from './model-slot-ref';
 import { snapshotForRecipient } from './room-property-snapshot';
 import { keepTreeReferences, withTreeReferences, type TreeReferences } from './room-tree-records';
 
@@ -14,6 +15,7 @@ type RoomReadRuntime = Pick<typeof import('@ifc-lite/collab'),
 export function createRoomEntityReader(doc: CollabSession['doc'], collab: RoomReadRuntime, notify: (message: string) => void) {
   const references: TreeReferences = new Map();
   const rawAtSnapshot = new Map<string, Readonly<Record<string, string | undefined>>>();
+  const dropped = new Set<string>();
   /** An entity as the document has it. */
   const structuredForPath = (path: string) => {
     const entity = collab.getEntity(doc, path), json = entity && collab.entityToJSON(entity);
@@ -32,13 +34,29 @@ export function createRoomEntityReader(doc: CollabSession['doc'], collab: RoomRe
   };
   return {
     settledEntityForPath,
+    /** Tree relationship records of `slot` that conflict resolution dropped from the last snapshot (#14789). */
+    droppedTreeRecordsForSlot: (slot: ModelSlot): readonly string[] => [...dropped].filter((path) => pathInRoomSlot(slot, path)),
     /** The same, with its place in the tree as the last snapshot has it (#14789). */
     settledForPath: (path: string) => withTreeReferences(structuredForPath(path), references.get(path)),
     /** One slot, with the records and held elements that its model goes without (#14903). */
     snapshot: (slot: ModelSlot) => {
-      const snapshot = snapshotForRecipient(collab.readableSnapshot(collab.snapshotToIfcx(doc, { slot }), doc), notify);
-      const next: TreeReferences = new Map();
+      const raw = collab.snapshotToIfcx(doc, { slot });
+      const snapshot = snapshotForRecipient(collab.readableSnapshot(raw, doc), notify);
+      const before: TreeReferences = new Map(), next: TreeReferences = new Map();
+      keepTreeReferences(before, raw.data);
       keepTreeReferences(next, snapshot.data);
+      for (const path of [...references.keys()]) {
+        if (pathInRoomSlot(slot, path) && !next.has(path)) {
+          references.delete(path);
+          rawAtSnapshot.delete(path);
+        }
+      }
+      for (const path of [...dropped]) {
+        if (pathInRoomSlot(slot, path)) dropped.delete(path);
+      }
+      for (const path of before.keys()) {
+        if (!next.has(path)) dropped.add(path);
+      }
       for (const [path, settled] of next) {
         references.set(path, settled);
         const current = structuredForPath(path);

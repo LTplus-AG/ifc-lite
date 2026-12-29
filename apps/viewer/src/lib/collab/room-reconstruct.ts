@@ -163,6 +163,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
             pointForPath: path => sweepApi.getPlacementPoint(session.doc, path),
             pointProvenanceForPath: path => savedPlacementPointProvenance(session.doc, path),
             structuredForPath: reader.settledEntityForPath, heldWalls: new Set([...held.values()].map(host => host.wall)),
+            droppedRecordPaths: () => reader.droppedTreeRecordsForSlot(slot),
             declaredQuantities: () => collab.listDeclaredQuantities(session.doc),
             sameEntities: () => { const now = pathsOf(slot); return now.size === shown.size && [...now].every(path => shown.has(path)); },
             typeOwnPsetsSeeded: () => hasStepTypeOwnPsetsSeeded(session.doc, slot),

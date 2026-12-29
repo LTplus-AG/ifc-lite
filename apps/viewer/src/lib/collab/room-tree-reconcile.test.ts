@@ -542,7 +542,19 @@ describe('concurrent storey moves and scripted containment reconciliation (#1478
     }
   });
 
-  it('exports settled containment in STEP for a read-only late joiner when concurrent moves leave pre-conflict records', async () => {
+  it('refuses portable STEP export for a read-only late joiner when settled containment diverges from shared file records', async () => {
+    const fileContainmentAttributes = (
+      globalId: string, parent: string, children: readonly string[],
+    ): Record<string, unknown> => ({
+      'bsi::ifc::class': { code: 'IfcRelContainedInSpatialStructure' },
+      'bsi::ifc::prop::GlobalId': globalId,
+      'bsi::ifc::prop::OwnerHistory': ref(roomPath('ifc-lite-ref-2')),
+      'bsi::ifc::prop::Name': null,
+      'bsi::ifc::prop::Description': null,
+      'bsi::ifc::prop::RelatedElements': children.map(ref),
+      'bsi::ifc::prop::RelatingStructure': ref(parent),
+    });
+
     const stepThreeRels = stepFile([
       ...HEADER_RECORDS,
       '#63=IFCLOCALPLACEMENT(#20,#6);',
@@ -558,33 +570,172 @@ describe('concurrent storey moves and scripted containment reconciliation (#1478
     for (const update of [base.update, u1, u2]) roomYjs.applyUpdate(doc, update);
     const before = roomYjs.encodeStateAsUpdate(doc);
     const { reconstructor, store, notices } = joiner(doc, base.blobs, 'reader');
-    await reconstructor.reconstruct();
-    const entry = [...store.get().models.values()][0];
-    assert.ok(entry?.ifcDataStore);
-    assert.equal(storeyOf(entry.ifcDataStore, 'A'), '1', 'tree and IFCX settle A to Level 1');
-    assert.equal(canExportRoomAsStep(entry.ifcDataStore), true, 'STEP export stays available');
-    assert.deepEqual(await stepContainmentStoreys(entry.id, 'A', entry.ifcDataStore), ['Level 1'], 'A in STEP matches settled storey');
-    assert.deepEqual(await stepContainmentStoreys(entry.id, 'B', entry.ifcDataStore), ['Level 0'], 'B stays on Level 0 in STEP');
-    assert.deepEqual(await stepContainmentStoreys(entry.id, 'C', entry.ifcDataStore), ['Level 1'], 'C stays on Level 1 in STEP');
-    assert.deepEqual(await stepContainmentStoreys(entry.id, 'D', entry.ifcDataStore), ['Level 2'], 'D stays on Level 2 in STEP');
-    assert.deepEqual(notices, []);
-    assert.deepEqual(roomYjs.encodeStateAsUpdate(doc), before, 'read-only late joiner writes nothing');
-    reconstructor.teardown();
+    try {
+      await reconstructor.reconstruct();
+      const entry = [...store.get().models.values()][0];
+      assert.ok(entry?.ifcDataStore);
+      assert.equal(storeyOf(entry.ifcDataStore, 'A'), '1', 'tree and IFCX settle A to Level 1');
+      assert.deepEqual(recordedStoreys(entry.ifcDataStore, 'A'), ['Level 1'], 'A settles on Level 1 in hydrated records');
+      assert.deepEqual(recordedStoreys(entry.ifcDataStore, 'B'), ['Level 0'], 'B stays on Level 0');
+      assert.deepEqual(recordedStoreys(entry.ifcDataStore, 'C'), ['Level 1'], 'C stays on Level 1');
+      assert.equal(canExportRoomAsStep(entry.ifcDataStore), false, 'STEP export refuses changed shared containment records');
+      await assert.rejects(stepContainmentStoreys(entry.id, 'A', entry.ifcDataStore), /no longer matches the IFC file/);
+      assert.deepEqual(notices, []);
+      assert.deepEqual(roomYjs.encodeStateAsUpdate(doc), before, 'read-only late joiner writes nothing');
+    } finally {
+      reconstructor.teardown();
+    }
 
-    // Also when the original relationship record in the doc still holds its pre-conflict file list.
-    const unchangedDoc: RoomDoc = collab.createCollabDoc();
-    for (const update of [base.update, u1]) roomYjs.applyUpdate(unchangedDoc, update);
-    unchangedDoc.transact(() => {
-      collab.setAttribute(unchangedDoc, roomPath('0relcon000000000000000'), 'bsi::ifc::prop::RelatingStructure', ref(roomPath(STOREYS['Level 0'])));
-      collab.setAttribute(unchangedDoc, roomPath('0relcon000000000000000'), 'bsi::ifc::prop::RelatedElements', [ref(roomPath(WALLS.A)), ref(roomPath(WALLS.B))]);
+    // When a shared containment record is unchanged in the raw doc but settled differently by conflict resolution.
+    const stepDualContainment = stepFile([
+      ...HEADER_RECORDS,
+      "#41=IFCRELCONTAINEDINSPATIALSTRUCTURE('0relcon000000000000000',#2,$,$,(#50,#51),#30);",
+      "#42=IFCRELCONTAINEDINSPATIALSTRUCTURE('1relcon000000000000000',#2,$,$,(#50,#52),#31);",
+    ]);
+    const baseDual = await seedBase(stepDualContainment);
+    const dualDoc: RoomDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(dualDoc, baseDual.update);
+    dualDoc.transact(() => {
+      collab.createEntity(dualDoc, RECORD, {
+        ifcClass: 'IfcRelContainedInSpatialStructure',
+        attributes: fileContainmentAttributes('0relcon000000000000000', roomPath(STOREYS['Level 0']), [roomPath(WALLS.A), roomPath(WALLS.B)]),
+        meta: { 'ifc-lite::sourceExpressId': 41 },
+        stampCreatedAt: false,
+      });
+      collab.createEntity(dualDoc, roomPath('ifc-lite-ref-42'), {
+        ifcClass: 'IfcRelContainedInSpatialStructure',
+        attributes: fileContainmentAttributes('1relcon000000000000000', roomPath(STOREYS['Level 1']), [roomPath(WALLS.A), roomPath(WALLS.C)]),
+        meta: { 'ifc-lite::sourceExpressId': 42 },
+        stampCreatedAt: false,
+      });
     });
-    const unchangedJoiner = joiner(unchangedDoc, base.blobs, 'reader-unchanged');
-    await unchangedJoiner.reconstructor.reconstruct();
-    const unchangedEntry = [...unchangedJoiner.store.get().models.values()][0];
-    assert.ok(unchangedEntry?.ifcDataStore);
-    assert.equal(canExportRoomAsStep(unchangedEntry.ifcDataStore), true, 'STEP export stays available for unchanged-in-doc record');
-    assert.deepEqual(await stepContainmentStoreys(unchangedEntry.id, 'A', unchangedEntry.ifcDataStore), ['Level 1'], 'A is not exported on Level 0');
-    assert.deepEqual(await stepContainmentStoreys(unchangedEntry.id, 'B', unchangedEntry.ifcDataStore), ['Level 0'], 'B stays on Level 0');
-    unchangedJoiner.reconstructor.teardown();
+    const dualJoiner = joiner(dualDoc, baseDual.blobs, 'reader-unchanged');
+    try {
+      await dualJoiner.reconstructor.reconstruct();
+      const baseline = [...dualJoiner.store.get().models.values()][0];
+      assert.ok(baseline?.ifcDataStore);
+      assert.equal(canExportRoomAsStep(baseline.ifcDataStore), true, 'baseline unchanged shared records stay STEP-exportable');
+      assert.deepEqual(await stepContainmentStoreys(baseline.id, 'A', baseline.ifcDataStore), ['Level 0', 'Level 1']);
+
+      // Remove only the Level 0 tree edge; #41 in the raw doc still holds the original file list.
+      dualDoc.transact(() => { collab.removeChild(dualDoc, roomPath(STOREYS['Level 0']), roomPath(WALLS.A)); });
+      await dualJoiner.reconstructor.reconstruct();
+      const settled = [...dualJoiner.store.get().models.values()][0];
+      assert.ok(settled?.ifcDataStore);
+      assert.equal(storeyOf(settled.ifcDataStore, 'A'), '1', 'tree and IFCX settle A to Level 1');
+      assert.deepEqual(recordedStoreys(settled.ifcDataStore, 'A'), ['Level 1'], 'settled record drops A from Level 0');
+      assert.deepEqual(recordedStoreys(settled.ifcDataStore, 'B'), ['Level 0'], 'B stays on Level 0');
+      assert.equal(canExportRoomAsStep(settled.ifcDataStore), false, 'STEP export refuses unchanged-in-doc record settled by snapshot');
+      await assert.rejects(stepContainmentStoreys(settled.id, 'A', settled.ifcDataStore), /no longer matches the IFC file/);
+      assert.deepEqual(dualJoiner.notices, []);
+    } finally {
+      dualJoiner.reconstructor.teardown();
+    }
+
+    // When conflict resolution drops an unchanged-in-doc shared record completely (no remaining members, no new record).
+    const stepSoloDual = stepFile([
+      ...HEADER_RECORDS,
+      "#41=IFCRELCONTAINEDINSPATIALSTRUCTURE('0relcon000000000000000',#2,$,$,(#50),#30);",
+      "#42=IFCRELCONTAINEDINSPATIALSTRUCTURE('1relcon000000000000000',#2,$,$,(#50,#51,#52),#31);",
+    ]);
+    const baseSolo = await seedBase(stepSoloDual);
+    const soloDoc: RoomDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(soloDoc, baseSolo.update);
+    soloDoc.transact(() => {
+      collab.createEntity(soloDoc, RECORD, {
+        ifcClass: 'IfcRelContainedInSpatialStructure',
+        attributes: fileContainmentAttributes('0relcon000000000000000', roomPath(STOREYS['Level 0']), [roomPath(WALLS.A)]),
+        meta: { 'ifc-lite::sourceExpressId': 41 },
+        stampCreatedAt: false,
+      });
+      collab.createEntity(soloDoc, roomPath('ifc-lite-ref-42'), {
+        ifcClass: 'IfcRelContainedInSpatialStructure',
+        attributes: fileContainmentAttributes('1relcon000000000000000', roomPath(STOREYS['Level 1']), [roomPath(WALLS.A), roomPath(WALLS.B), roomPath(WALLS.C)]),
+        meta: { 'ifc-lite::sourceExpressId': 42 },
+        stampCreatedAt: false,
+      });
+    });
+    const soloJoiner = joiner(soloDoc, baseSolo.blobs, 'reader-dropped');
+    try {
+      await soloJoiner.reconstructor.reconstruct();
+      const baseline = [...soloJoiner.store.get().models.values()][0];
+      assert.ok(baseline?.ifcDataStore);
+      assert.equal(canExportRoomAsStep(baseline.ifcDataStore), true, 'baseline solo-dual shared records stay STEP-exportable');
+
+      soloDoc.transact(() => { collab.removeChild(soloDoc, roomPath(STOREYS['Level 0']), roomPath(WALLS.A)); });
+      await soloJoiner.reconstructor.reconstruct();
+      const settled = [...soloJoiner.store.get().models.values()][0];
+      assert.ok(settled?.ifcDataStore);
+      assert.equal(entityForPath(settled.ifcDataStore, RECORD), null, 'emptied containment record is dropped from reconstructed model');
+      assert.equal(storeyOf(settled.ifcDataStore, 'A'), '1', 'tree and IFCX settle A to Level 1');
+      assert.deepEqual(recordedStoreys(settled.ifcDataStore, 'A'), ['Level 1'], 'A remains on Level 1');
+      assert.equal(canExportRoomAsStep(settled.ifcDataStore), false, 'STEP export refuses when conflict resolution drops a shared record');
+      await assert.rejects(stepContainmentStoreys(settled.id, 'A', settled.ifcDataStore), /no longer matches the IFC file/);
+      assert.deepEqual(soloJoiner.notices, []);
+    } finally {
+      soloJoiner.reconstructor.teardown();
+    }
+  });
+
+  it('checks a multi-child record-only move once per record rather than once per child during live reconciliation', async () => {
+    const bulkWalls = Array.from({ length: 50 }, (_, i) => ({
+      id: 100 + i,
+      guid: `bulk${String(i).padStart(18, '0')}`,
+    }));
+    const bulkStep = stepFile([
+      ...HEADER_RECORDS,
+      ...bulkWalls.flatMap(({ id, guid }) => [
+        `#${id + 100}=IFCLOCALPLACEMENT(#20,#6);`,
+        `#${id}=IFCWALL('${guid}',$,'W${id}',$,$,#${id + 100},$,$,$);`,
+      ]),
+      `#41=IFCRELCONTAINEDINSPATIALSTRUCTURE('0relcon000000000000000',#2,$,$,(${bulkWalls.map(({ id }) => `#${id}`).join(',')}),#30);`,
+    ]);
+    const base = await seedBase(bulkStep);
+    const room = await joinRoom(bulkStep, { owner: true, seededRoom: base });
+    if (room.doc.clientID === 100 || room.doc.clientID === 200) room.doc.clientID = 300;
+    const [s0, s1, s2] = ['Level 0', 'Level 1', 'Level 2'].map((name) => roomPath(STOREYS[name]));
+    const wallPaths = bulkWalls.map(({ guid }) => roomPath(guid));
+
+    const moverDoc: RoomDoc = collab.createCollabDoc();
+    moverDoc.clientID = 100;
+    roomYjs.applyUpdate(moverDoc, roomYjs.encodeStateAsUpdate(room.doc));
+    moverDoc.transact(() => {
+      collab.createEntity(moverDoc, RECORD, {
+        ifcClass: 'IfcRelContainedInSpatialStructure',
+        attributes: containmentAttributes(s1, wallPaths, roomPath('ifc-lite-ref-2')),
+        meta: { 'ifc-lite::sourceExpressId': 41 },
+        stampCreatedAt: false,
+      });
+      for (const wall of wallPaths) {
+        collab.setChild(moverDoc, s1, wall, wall);
+        collab.removeChild(moverDoc, s0, wall);
+      }
+      collab.setChild(moverDoc, s2, roomPath(WALLS.B), roomPath(WALLS.B));
+    });
+    roomYjs.applyUpdate(room.doc, roomYjs.encodeStateAsUpdate(moverDoc));
+
+    const recordOnlyPeer: RoomDoc = collab.createCollabDoc();
+    recordOnlyPeer.clientID = 200;
+    roomYjs.applyUpdate(recordOnlyPeer, roomYjs.encodeStateAsUpdate(room.doc));
+    recordOnlyPeer.transact(() => {
+      collab.setAttribute(recordOnlyPeer, RECORD, 'bsi::ifc::prop::RelatingStructure', ref(s2));
+    });
+    const recordOnlyUpdate = roomYjs.encodeStateAsUpdate(recordOnlyPeer);
+
+    const s2Children = collab.getEntity(room.doc, s2)?.get('children');
+    const s2Map = s2Children && typeof s2Children === 'object' && '_map' in s2Children && s2Children._map instanceof Map
+      ? s2Children._map : null;
+    assert.ok(s2Map, 'S2 children map exists');
+    const origValues = s2Map.values.bind(s2Map);
+    let parentScans = 0;
+    s2Map.values = () => { parentScans += 1; return origValues(); };
+    try {
+      roomYjs.applyUpdate(room.doc, recordOnlyUpdate);
+    } finally {
+      s2Map.values = origValues;
+    }
+    assert.equal(parentScans, 1, 'isRecordOnly scans S2 children once per record instead of once per child');
+    assert.deepEqual(olderViewerHolders(room.doc, wallPaths[0]), [s2]);
+    assert.deepEqual(olderViewerHolders(room.doc, wallPaths[49]), [s2]);
   });
 });

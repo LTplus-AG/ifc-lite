@@ -43,6 +43,14 @@ const RELATING = `${PROPERTY}RelatingStructure`;
 function planFor(index: RoomTreeIndex, { touched, named }: TreeDelta): Plan {
   const plan: Plan = { keep: [], cut: [], records: [] };
   const leaving = new Map<TreeRecord, Set<string>>(), created: RecordEdit[] = [], taken = new Set<string>(), followed = new Set<string>();
+  const recordOnlyCache = new Map<TreeRecord, boolean>();
+  const isRecordOnly = (record: TreeRecord): boolean => {
+    const cached = recordOnlyCache.get(record);
+    if (cached !== undefined) return cached;
+    const result = index.rules.isRecordOnly(record);
+    recordOnlyCache.set(record, result);
+    return result;
+  };
   let others: unknown[] | undefined;
   const { containmentPath, historyFor, referencePaths, smallest, winningHolder } = index.rules;
 
@@ -65,7 +73,9 @@ function planFor(index: RoomTreeIndex, { touched, named }: TreeDelta): Plan {
     // Someone whose viewer writes no edges moved it since: the tree follows. Their record is written anew along with the
     // edge, so that the next such move shows that it came after this one too.
     const later = !lost && holders.size === 1 && named.has(child) && index.isSpatial(place) && !index.isSpatial(child)
-      && !records.some(({ parent }) => parent === place) ? records.filter((record) => record.contains && index.isMovedAfter(record, place, child)) : [];
+      && !records.some(({ parent }) => parent === place)
+      ? records.filter((record) => record.contains && isRecordOnly(record) && index.isMovedAfter(record, place, child, true))
+      : [];
     if (later.length > 0) {
       for (const [holder, own] of held) for (const name of own) plan.cut.push({ holder, name });
       place = smallest(later.flatMap(({ parent }) => parent ?? []));

@@ -16,7 +16,7 @@ export interface ScoutUnitScales {
   planeAngleToRadians: number;
   /** The length unit is declared, but a conversion factor is unusable or its units lead to no metre, so the size of the model is unknown. */
   lengthUnitRefused: boolean;
-  /** A length reference fell outside the scout windows. Only the full index can settle it. */
+  /** The scout needs the full index to settle the project or a length reference. */
   lengthUnitPending?: true;
   /** What the parser assumed about these units, for instance about an SI prefix that IFC does not define (#14565). */
   unitReports: string[];
@@ -109,8 +109,10 @@ export function declaredUnitScale(records: ReadonlyMap<number, UnitRecord>, proj
   return guessed ? undefined : angle;
 }
 
-/** @param whole The records are those of the whole file, so a missing one is missing in the file. */
-export function scoutUnitScales(found: ReadonlyMap<number, DecodedStepRecord>, whole: boolean): ScoutUnitScales {
+/** Indexed replay has checked every project ID, but without a project it only follows units seeded by the scout. */
+export function scoutUnitScales(
+  found: ReadonlyMap<number, DecodedStepRecord>, coverage: 'windows' | 'whole' | 'indexed',
+): ScoutUnitScales {
   const records = new Map<number, UnitRecord>(found);
   // Records made up here must not get the number of one that the file has, or only names.
   let taken: Set<number> | undefined;
@@ -131,6 +133,7 @@ export function scoutUnitScales(found: ReadonlyMap<number, DecodedStepRecord>, w
   }
   // Without the project, every assignment counts, and without one of those every unit.
   const known = project !== undefined;
+  const whole = coverage === 'whole' || (coverage === 'indexed' && known);
   const units = (assigned.length ? assigned : loose).map(id => `#${id}`).join(',');
   const root = project ?? add('IFCPROJECT', `($,$,$,$,$,$,$,$,#${add('IFCUNITASSIGNMENT', `((${units}))`)})`);
 
@@ -159,8 +162,9 @@ export function scoutUnitScales(found: ReadonlyMap<number, DecodedStepRecord>, w
   let lengthWarning: string | undefined;
   const length = read((bytes, index, id) => resolveLengthUnit(bytes, index, id,
     message => { lengthReport = message; }, message => { lengthWarning = message; }));
-  // An earlier missing assignment can precede a usable unit. Keep the estimate until the index settles precedence.
-  const lengthPending = !whole && (source.missed || usedNameAtGap);
+  // A synthetic assignment can resolve without a single miss while the real project lies between the windows.
+  const missingProject = coverage === 'windows' && !known;
+  const lengthPending = missingProject || (!whole && (source.missed || usedNameAtGap));
   const lengthScale = !whole && source.lastMissed ? 1 : length.scale;
   if (!lengthPending) {
     if (lengthWarning) console.warn(lengthWarning);

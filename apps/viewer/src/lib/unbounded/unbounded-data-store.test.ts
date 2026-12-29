@@ -865,6 +865,40 @@ ${afterScout ? '' : "#9=IFCLABEL('Force a third natural block');\n"}ENDSEC;END-I
     assert.match((await store.fetchStepRecord(100))?.body ?? '', /'Final wall'/);
   });
 
+  it('refuses a cube whose project and cyclic length chain lie between the scout windows (#15458)', async t => {
+    const wasm = await import('@ifc-lite/wasm');
+    wasm.initSync({ module: readFileSync(replayWasm) });
+    const { scoutFile } = await import('./unbounded-file-scan.js');
+    const { scanWithDuplicateReplay } = await import('./unbounded-duplicate-replay.js');
+    const fixtures = new URL('../../../../../rust/core/tests/fixtures/', import.meta.url);
+    const { cube }: { cube: string[] } = JSON.parse(readFileSync(new URL('offset_length_15457.json', fixtures), 'utf8'));
+    const { refused }: { refused: Record<string, string> } = JSON.parse(
+      readFileSync(new URL('length_chain_15458.json', fixtures), 'utf8'),
+    );
+    const cycle = refused['two units defined through each other'];
+    assert.ok(cycle);
+    const geometryStart = cube.findIndex(line => line.startsWith('#20='));
+    const geometry = cube.slice(geometryStart, cube.lastIndexOf('ENDSEC;'));
+    // Keep the context at #20 and move the project and units after the cube and filler points.
+    const project = cube.slice(cube.indexOf('DATA;') + 1, geometryStart).join('\n')
+      .replace('{unit}', cycle).replace(/#(\d+)/g, (ref, id: string) => id === '20' ? ref : `#${100 + Number(id)}`);
+    const spaces = ' '.repeat(1024 * 1024);
+    const points = Array.from({ length: 16 }, (_, i) => `${spaces}#${51 + i}=IFCCARTESIANPOINT((0.,0.,0.));\n`);
+    const file = new File([header, geometry.join('\n'), ...points, project, spaces.repeat(5), 'ENDSEC;END-ISO-10303-21;'], 'cube.ifc');
+    const scout = await scoutFile(file);
+    assert.ok(scout.firstProductIds.includes(50));
+    assert.equal(scout.lengthUnitPending, true);
+    const warn = t.mock.method(console, 'warn', (..._args: unknown[]) => undefined);
+    const host = new MemoryOpfsHost();
+    const scanned = scanWithDuplicateReplay(file, scout, () => host.getKeyDir('cube', true), async scan => {
+      let next = await scan.next();
+      while (!next.done) next = await scan.next();
+      return next.value;
+    }, async () => assert.fail('an unusable scale must stop before rebuilding tiles'));
+    await assert.rejects(scanned, { name: 'UnusableLengthUnitError' });
+    assert.ok(warn.mock.calls.some(call => String(call.arguments[0]).includes('cannot be followed to metres')));
+  });
+
   it('resolves a length component beyond both scout slices even without duplicates (#15458)', async t => {
     const wasm = await import('@ifc-lite/wasm');
     wasm.initSync({ module: readFileSync(replayWasm) });

@@ -156,7 +156,7 @@ async function resolveOldReference(
     units.set(id, rec);
     for (const ref of projectUnitReferences(rec)) enqueue(ref);
   }
-  return scoutUnitScales(units, hasProject);
+  return scoutUnitScales(units, 'indexed');
 }
 
 /** Ground-truth oracle: full scan of masked bytes choosing the earliest surviving IFCPROJECT by byte offset. */
@@ -172,7 +172,6 @@ function oracleUnits(model: BuiltModel) {
     },
   });
   const units = new Map<number, DecodedStepRecord>();
-  const hasProject = earliestProject !== undefined;
   const pending = new Set<number>();
   let projectAssignment: number | undefined;
   if (earliestProject) {
@@ -189,7 +188,7 @@ function oracleUnits(model: BuiltModel) {
     units.set(id, rec);
     for (const ref of projectUnitReferences(rec)) pending.add(ref);
   }
-  return scoutUnitScales(units, hasProject);
+  return scoutUnitScales(units, 'indexed');
 }
 
 async function* yieldIds(ids: readonly number[]) {
@@ -236,6 +235,17 @@ function buildVirtualBudgetModel(specs: ReadonlyArray<{ minId: number; maxId: nu
 }
 
 describe('replay unit search (#14979)', () => {
+  it('settles the fallback after the index confirms there is no project (#15458)', async () => {
+    for (const [unit, expected] of [['', 1], ['#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);', 0.001]] as const) {
+      const model = buildBlockedModel([['#1=IFCCARTESIANPOINT((0.,0.,0.));', ...(unit ? [unit] : [])]]);
+      const units = await resolveReplayUnits(model.projectIds, () => yieldIds(model.scoutSeeds), model.blocks, model.read);
+      assert.equal(units.lengthUnitPending, undefined);
+      assert.equal(units.lengthUnitRefused, false);
+      assert.equal(units.lengthScale, expected);
+      assert.equal(units.planeAngleToRadians, Math.PI / 180);
+    }
+  });
+
   it('skips later oversized non-project redefinition for both projectIds orders (case a)', async () => {
     const model = buildVirtualBudgetModel([
       {

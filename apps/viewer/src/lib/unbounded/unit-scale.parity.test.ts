@@ -180,15 +180,22 @@ describe('units of a streamed file (#14664)', () => {
     assert.deepEqual([[project, two, degree], [two, degree]].map(records => read([], records).lengthScale), [1, 1]);
   });
 
-  it('takes the units it can find when the project lies in neither slice', () => {
+  it('keeps units provisional when the project lies in neither slice (#15458)', () => {
+    assert.equal(read([], []).lengthUnitPending, true);
     const length = chain('LENGTHUNIT', 'METRE');
     const assigned = read([], length.slice(1));
+    assert.equal(assigned.lengthUnitPending, true);
     // It cannot know that the project has no angle unit.
     assert.deepEqual([assigned.lengthScale, assigned.planeAngleToRadians], [8, Math.PI / 180]);
     const zero = [...length.slice(1, 3), '#4=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.),#80);', length.at(-1)!];
-    assert.equal(read([], zero).lengthUnitRefused, true);
+    const pending = read([], zero);
+    assert.equal(pending.lengthUnitPending, true);
+    assert.equal(pending.lengthUnitRefused, false);
+    const whole = (records: string[]) => detectUnitsFromHeadTail(enc.encode(header + records.join('\n') + 'ENDSEC;'), new Uint8Array());
+    assert.equal(whole(zero).lengthUnitPending, undefined);
+    assert.equal(whole(zero).lengthUnitRefused, true);
     // A unit that nothing assigns may be that of one property.
-    assert.equal(read([], zero.slice(1)).lengthUnitRefused, false);
+    assert.equal(whole(zero.slice(1)).lengthUnitRefused, false);
   });
 
   it('knows that a project without an angle unit uses the radian once it has seen all of its units', () => {

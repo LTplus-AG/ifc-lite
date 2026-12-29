@@ -55,7 +55,7 @@ and the model declares its height reference:
 | Mainland France | IGN BD TOPO | IGN RGE ALTI | up to 500 m | IGN69 (EPSG:5720) |
 | Austria | worldwide source | BEV airborne laser scanning, 1 m to 4 m | up to 500 m | Trieste heights (EPSG:5778), Wiener Null in Vienna (EPSG:8881) or EVRF2000 Austria (EPSG:9274) |
 | Berlin | LoD2 | DGM1 | up to 300 m | DHHN2016 (EPSG:7837) |
-| England | worldwide source | Environment Agency LiDAR | up to 300 m | ODN (EPSG:5701) |
+| England | worldwide source, [missing heights measured](#measured-building-heights-in-england) | Environment Agency LiDAR, 1 m up to 300 m, 2 m at 500 m | up to 500 m | ODN (EPSG:5701) |
 | Helsinki | worldwide source | elevation model 2021 | up to 300 m | N2000 (EPSG:3900) |
 
 All other places use the worldwide sources for both layers. Where detailed buildings stand on
@@ -117,7 +117,7 @@ sources:
 
 | Choice | Result |
 |---|---|
-| **Estimated 3D** (default) | Uses the recorded height. Where none is recorded, it uses 3.2 m per recorded floor, or 9 m if the floors are not recorded either. |
+| **Estimated 3D** (default) | Uses the recorded height. Where none is recorded, it [measures](#measured-building-heights-in-england) the height in England, or otherwise uses 3.2 m per recorded floor, or 9 m if the floors are not recorded either. |
 | **Source heights** | Raises only buildings with a recorded height. |
 | **Flat 2D** | Draws outlines only. |
 
@@ -150,6 +150,33 @@ Footprints that cannot be placed vertically are left out and reported.
 - Each layer has its own show/hide box, its source credits under **Data** and its gaps
   under **Issues**. Read the issues before you interpret a gap or judge shadows.
 - Changing the model's georeference or closing the model removes the loaded surroundings.
+
+#### Measured building heights in England
+
+With **Estimated 3D** and the detailed terrain of England (heights in ODN), the
+viewer measures the buildings that have no recorded height. It reads the Environment Agency's
+lidar surface model, which includes buildings and trees, for the area of the loaded terrain. The
+height is the median of the surface inside the outline, at least 1 m from its edge, above the
+ground the building stands on. A recorded height is never replaced.
+
+- The panel says beside the buildings how many heights were measured and how many estimated. In
+  Properties, `height_provenance` is `measured-surface-model` for a measured height,
+  `source-attribute-relative` for a recorded and `estimated-massing` for an estimated one.
+  `measured_height_m` and `measured_height_samples` give the result, `height_not_measured` the
+  reason why there is none.
+- A height is estimated as before if fewer than four samples lie inside the outline, if less
+  than a tenth of the outline was surveyed, or if the result is below 2.5 m or above 350 m. If the
+  surface model cannot be read, all missing heights are estimated and the panel says why.
+- At a radius of 500 m the terrain has a height every 2 m, averaged from the 1 m survey, and the
+  panel says so beside the layer. The surface model is still read at 1 m, so buildings are measured
+  as finely as at a smaller radius. Terrain and surface together are a download of up to about 15 MB
+  there.
+- The surveys are from 11 November 2016 to 5 May 2022. A building that is newer, or was altered
+  since, has a wrong height or an estimated one. Trees over a low roof make it too high.
+- Every building stays a block with one flat top. A pitched roof ends at about half its height.
+
+Load the terrain first or together with the buildings. On the worldwide terrain,
+which the viewer uses if the detailed one cannot be loaded, heights are estimated.
 
 ### Messages about missing data
 
@@ -534,7 +561,7 @@ required before placing it with another model. A single-building response does
 not certify neighborhood coverage.
 
 `fetchThreeDBagArea`, `fetchFranceContext`, `fetchBerlinLod2`, `fetchBerlinDgm1`,
-`loadEnglandContext` and `loadHelsinkiTerrain` read a bounded area from the sources behind the viewer's
+`loadEnglandContext`, `loadEnglandSurface` and `loadHelsinkiTerrain` read a bounded area from the sources behind the viewer's
 [worldwide surroundings](#worldwide-surroundings). The
 [package README](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/site-context#readme)
 has the frames and limits of these readers. The catalogue also lists Vienna's buildings

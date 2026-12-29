@@ -929,19 +929,20 @@ fn a_long_thin_strip_has_caps_on_both_paths() {
     }
 }
 
-/// Source hygiene drops CPU triangles lower than 15.26 micrometres; the shader
-/// draws all twelve of a box. A solid that loses faces that way stays on the
-/// CPU, whichever side is thin and whatever its proportions.
+/// Source hygiene keeps authored sub-grid faces whose triangles resolve a
+/// corner (`height >= shortest / 2`, #14343), so thin orthogonal boxes stay
+/// closed on both CPU and GPU. A slanted solid whose side triangles fall below
+/// that angle still loses faces on the CPU and stays on the CPU.
 #[test]
 fn a_solid_that_loses_faces_to_cpu_cleanup_stays_on_the_cpu_15210() {
     let rect = |x: f64, y: f64| format!("IFCRECTANGLEPROFILEDEF(.AREA.,$,$,{x:?},{y:?})");
     let ring = |id: u32| format!("IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#{id})");
     for (profile, dz, depth, closed) in [
-        (rect(200., 0.01), 1., 100., false),  // 20000:1
-        (rect(50., 0.01), 1., 100., false),   // 5000:1
-        (rect(400., 200.), 1., 0.01, false),  // thin along the sweep
-        (rect(400., 200.), 0.05, 0.1, false), // 0.1 long, but it rises by less than 0.01
-        (ring(43), 1., 100., false),          // the 0.01 strip as a drawn contour
+        (rect(200., 0.01), 1., 100., true),   // 20000:1, resolved right corners (#14343)
+        (rect(50., 0.01), 1., 100., true),    // 5000:1, resolved right corners (#14343)
+        (rect(400., 200.), 1., 0.01, true),   // thin along the sweep, resolved right corners
+        (rect(400., 200.), 0.05, 0.1, false), // 0.1 long, rises < 0.01 at < 30°: CPU drops sides
+        (ring(43), 1., 100., true),           // the 0.01 strip as a drawn contour (#14343)
         (rect(200., 0.02), 1., 100., true),   // just above the cleanup limit
         (rect(200., 1.), 1., 100., true),
         (ring(46), 1., 100., true),           // the 1 mm strip as a drawn contour

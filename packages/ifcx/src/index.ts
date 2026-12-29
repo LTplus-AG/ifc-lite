@@ -15,6 +15,9 @@ export type { IfcxParseResult, IfcxParseOptions } from './parse-result.js';
 export type {
   EvaluationFile, EvaluationMesh, EvaluationRequest, EvaluationResult, Evaluator, ParamDiagnostic,
 } from './param/evaluator.js';
+export type {
+  ParametricEvaluation, ParametricOccurrence, ParametricPin, ParametricScene, ParametricType,
+} from './param/parametric-scene.js';
 import { composeIfcx } from './composition.js';
 import { finalizeIfcx, finalizeFederatedResult } from './finalize.js';
 import { safeUtf8Decode } from '@ifc-lite/data';

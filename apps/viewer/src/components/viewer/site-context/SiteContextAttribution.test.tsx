@@ -85,6 +85,20 @@ test('the credit of the Austrian terrain links to its official page and to its l
     [attribution[0].termsUrl, 'https://creativecommons.org/licenses/by/4.0/', attribution[1].termsUrl, 'https://creativecommons.org/licenses/by/4.0/']);
 });
 
+test('buildings measured by lidar credit the Environment Agency, its official record and its licence', () => {
+  const licence = 'https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/';
+  const text = '© Environment Agency copyright and/or database right 2022. All rights reserved. Lidar surface model (first return), surveyed 2016 to 2022';
+  const buildings = { ...fixtureModel('buildings'), visible: true };
+  useViewerStore.setState({ models: new Map([[buildings.id, buildings]]) });
+  useViewerStore.getState().registerSiteContextModel(buildings.id, { kind: 'buildings', attribution: [{ ...IMAGE_CREDIT, text, licence: 'Open Government Licence v3.0', termsUrl: licence }], issues: [], complete: true, origin: [0, 0, 0] });
+  const root = render(<><ViewportHud /><SiteContextAttribution /></>);
+  const credit = root.querySelector('[data-testid="site-context-attribution"]');
+  assert.equal(credit?.textContent, `${text} · OGL v3.0`);
+  const links = [...credit?.querySelectorAll('a') ?? []].map(link => link.getAttribute('href'));
+  assert.match(links[0] ?? '', /^https:\/\/www\.data\.gov\.uk\/dataset\/.*first-return-digital-surface-model/);
+  assert.equal(links[1], licence);
+});
+
 test('messages in the viewport stay above the credits, at any height of theirs, and come down when they go', () => {
   const original = globalThis.ResizeObserver;
   const { innerHeight } = window;

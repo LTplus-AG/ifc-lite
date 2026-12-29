@@ -63,6 +63,7 @@ export { planElevationWindowCoverage } from './providers/elevation-coverage.js';
 export { freezeContextSnapshot, verifyFrozenContextSnapshot } from './frozen.js';
 
 export { contextSnapshotFromFootprintIntermediate, type FootprintMassingOptions } from './footprint-preview.js';
+export type { MeasuredSurface } from './measured-heights.js';
 
 export { readElevationMosaic, splitDatelineBounds } from './providers/elevation-mosaic.js';
 export type { ElevationMosaicGap, ElevationMosaicResult } from './providers/elevation-mosaic.js';
@@ -155,3 +156,4 @@ export { nearCountry } from './providers/country-outline.js';
 export { loadEnglandContext } from './providers/england-context.js';
 export { loadDutchTerrain } from './providers/dutch-ahn.js';
 export { loadAustriaTerrain } from './providers/austria-bev.js';
+export { ENGLAND_TERRAIN_DATASET_ID, loadEnglandSurface } from './providers/england-surface.js';

@@ -207,8 +207,9 @@ export function summarize(plan, rawSamples, { floors = null } = {}) {
         verdicts[key] = key === FRAME_KEY ? frameMarkVerdict(v0, rows)
           : key === METADATA_FRAME_KEY ? metadataMarkVerdict(v0, rows)
             : unmeasured && !v0.regression ? { ...v0, verdict: 'inconclusive: not measured on any sample (see measurement errors)' } : v0;
-        // An A/A cell with a busy sample gives no floor: an inflated floor would hide later regressions.
-        laneFloors[key] = sides.base.underLoad + sides.branch.underLoad > 0 ? null : aaNoiseFloor(pairs, { seed: 0x5eed });
+        // Busy hosts and incomplete browser marks cannot calibrate a later comparison.
+        const missingMark = (key === FRAME_KEY || key === METADATA_FRAME_KEY) && rows.some((r) => r.ok && !Number.isFinite(r[key]));
+        laneFloors[key] = missingMark || sides.base.underLoad + sides.branch.underLoad > 0 ? null : aaNoiseFloor(pairs);
       }
       // Reopens: the identity pass (load-scoreboard-identity.mjs) verifies them against their own cold open.
       const timed = outputVerdict(sides.base.fingerprints, sides.branch.fingerprints);

@@ -35,6 +35,9 @@ fn inconsistent_edges(positions: &[f32], origin: [f64; 3], indices: &[u32]) -> u
     let mut dir: HashMap<((i64, i64, i64), (i64, i64, i64)), u32> = HashMap::new();
     for t in indices.chunks_exact(3) {
         let (a, b, c) = (key(t[0]), key(t[1]), key(t[2]));
+        if a == b || b == c || c == a {
+            continue; // thinner than this grid, so its two long edges are one here
+        }
         for e in [(a, b), (b, c), (c, a)] {
             *dir.entry(e).or_insert(0) += 1;
         }

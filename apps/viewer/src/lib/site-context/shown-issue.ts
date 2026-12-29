@@ -15,7 +15,7 @@ import { getLocale } from '@/i18n';
 import { featureRefusal } from '../feature-refusals';
 import { shownRefusal, type Refusal, type Translate } from '../refusal';
 import { issueText } from './issue-messages';
-import { FOOTPRINT_GROUND_UNAVAILABLE, FOOTPRINT_PREVIEW_UNPLACED, FOOTPRINT_SOURCE_HEIGHTS_EMPTY } from './site-context-issue-codes';
+import { BUILDING_HEIGHTS_NOT_MEASURED, FOOTPRINT_GROUND_UNAVAILABLE, FOOTPRINT_PREVIEW_UNPLACED, FOOTPRINT_SOURCE_HEIGHTS_EMPTY } from './site-context-issue-codes';
 
 export interface ViewerSiteIssue extends SiteContextIssue { refusals?: readonly Refusal[] }
 
@@ -23,10 +23,23 @@ export interface ViewerSiteIssue extends SiteContextIssue { refusals?: readonly 
 export const viewerIssue = (code: string, severity: SiteContextIssue['severity'], ...refusals: Refusal[]): ViewerSiteIssue =>
   ({ code, severity, message: refusals.map(refusal => refusal.reason).join(' '), refusals });
 
-function byCode({ code, count }: SiteContextIssue): Refusal | null {
+/** The counts come out of the message, which `creditMeasuredHeights` of the package writes. */
+function heightsMeasured(message: string): Refusal | null {
+  const [, name, measured, estimated] = /\((.+)\): (\d+)\. .*: (\d+)\.$/.exec(message) ?? [];
+  return name ? featureRefusal('site.heightsMeasured', { name, measured, estimated }) : null;
+}
+
+/** What follows the first colon: the names of the tiles and the answer of the server, which stay as they are. */
+const cause = (message: string) => ({ reason: /: (.*)$/s.exec(message)?.[1] ?? message });
+
+function byCode({ code, count, message }: SiteContextIssue): Refusal | null {
   switch (code) {
     case 'context-subject-ambiguous': return featureRefusal('site.subjectAmbiguous');
     case 'elevation-provider-fallback': return featureRefusal('site.elevationFallback');
+    case 'building-heights-measured': return heightsMeasured(message);
+    case 'building-heights-surface-gaps': return featureRefusal('site.heightsSurfaceGaps', cause(message));
+    case BUILDING_HEIGHTS_NOT_MEASURED: return featureRefusal('site.heightsNotMeasured', cause(message));
+    case 'england-terrain-2m': return featureRefusal('site.englandTwoMetres');
     case FOOTPRINT_GROUND_UNAVAILABLE: return count === undefined ? featureRefusal('site.groundMissingEmpty') : featureRefusal('site.groundMissing', { count });
     case FOOTPRINT_PREVIEW_UNPLACED:
     case FOOTPRINT_SOURCE_HEIGHTS_EMPTY: return count === undefined ? null : featureRefusal('site.unplaced', { count });

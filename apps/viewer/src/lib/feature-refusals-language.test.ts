@@ -225,6 +225,9 @@ it('#14777 a map address and a site context issue are worded in the chosen langu
   const stored = { code: 'footprint-preview-unplaced', severity: 'warning' as const, message: '2 footprints lacked a sample.', count: 2 };
   assert.match(shownIssue(stored, resolve), /^2 Gebäudeumrisse fehlen in der 3D-Vorschau/);
   assert.equal(shownIssue({ code: 'other', severity: 'info', message: 'As written.' }, resolve), 'As written.');
+  const gaps = 'The lidar surface has gaps here, so more building heights are estimated: TQ38se_FZ_DSM_1m: HTTP 404';
+  assert.equal(shownIssue({ code: 'building-heights-surface-gaps', severity: 'warning', message: gaps }, resolve),
+    'Das Lidar-Oberflächenmodell hat hier Lücken, darum sind mehr Gebäudehöhen geschätzt: TQ38se_FZ_DSM_1m: HTTP 404', 'the cause is kept');
   setLocale('en');
   assert.equal(shownIssue(stored, resolve), stored.message);
 });

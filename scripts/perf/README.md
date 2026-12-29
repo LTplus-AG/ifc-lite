@@ -1812,8 +1812,12 @@ metric and the run's own floor. The run's own floor is one robust standard
 deviation (interquartile range / 1.349) of what the run can see: each side's
 relative scatter and the scatter of the paired per-round differences. An A/A
 run's floor also includes its own |gain|. A change counts only when
-|gain| >= 2 x floor, with at least 5 successful samples per side; fewer than
-3 samples is never summarized as a median. A branch with more failed loads
+|gain| >= 2 x floor, with at least 5 complete pairs for that metric. Only
+rounds with finite measurements on both sides enter the verdict medians,
+spreads, bootstrap and A/A floor. If a successful browser sample lacks a
+frame or reopen metadata mark, the A/A report withholds the floor for that
+mark. Other metrics keep their own floors. The report still counts all failed loads
+and lists individual observations below 3 samples. A branch with more failed loads
 than the base is a regression. The timed A/A of the baseline picked this
 estimator. A range or a 5-round paired bootstrap let one outlier hide a
 consistent +37% regression. A median absolute deviation read bimodal metrics
@@ -7817,6 +7821,12 @@ Quantities are compared as read, not through `getEffectiveChanges()`, which leav
 **Measured win on loaded models, CPU time of `collectShares`, no browser run.** The LCA panel read the materials and quantities of every element again when it was opened and after every edit. The shares of the file are now kept per model, weakly. While `editsCanReachMaterials` is false, only the edited elements are read again; any other edit reads its own model in full, and the other models of a federation keep theirs. An edit that can reach materials, and the first opening, cost what they did. So does a bulk edit: checking and reading a large part of the elements next to the file costs more than one full read, so above a limit (`fewEdited`) the old read is used.
 
 **Lesson:** a check that was proven for one reader does not hold for the next. This check compares quantities as shown, where a missing volume and a volume set to zero look the same; `extractMaterialVolumes` tells them apart. Reading the edited elements again closes that gap for any reader, without a longer list of conditions. What is kept is read without edits, or a pending one would outlive its undo. Measure a short path with every element edited as well: the first version lost there.
+
+## First LCA assessment (#15259)
+
+**Responsiveness win in the mounted panel under Node, with a cached synthetic edition.** The first assessment now pauses between element reads. The longest gap between timer callbacks fell substantially on Schependomlaan. The same pass runs synchronously for the agent tools and for edits once the table is visible. Only a complete file read enters the cache. The panel checks the model, view, edit revision and replaceable store inputs before resuming and publishing.
+
+**Lesson:** measure the time to the first total as well as the longest gap. Starting a timer after each slice added that delay to the whole action. Start it before reading, so its delay overlaps the work. The slice budget cannot interrupt a single parser call, conversion to shares, calculation or rendering. The timer measures opportunities to run other tasks. Browser frame times remain unmeasured.
 
 ## Opt-in alignment section worker (#6603)
 

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * What an exporter needs from a composed IFCX file with ifcx-param data, read without an evaluator. This is the only
+ * What an exporter needs from a composed IFCX file with ifcx-param data. This is the only
  * place that knows the carrier keys for an export. The IFC side is in `@ifc-lite/create`.
  */
 
@@ -12,8 +12,10 @@ import { composeIfcx } from '../composition.js';
 import { composeFederated } from '../federated-composition.js';
 import { LayerStack } from '../layer-stack.js';
 import { ATTR, type ComposedNode, type IfcxFile } from '../types.js';
-import { checkBakedNodes, outputFaultReader } from './baked-nodes.js';
+import { checkExportBakes } from './baked-nodes.js';
 import { ownKeys } from './carrier.js';
+import type { DefinitionEvaluator } from './definition-evaluator.js';
+import { evaluateInstances, type ExportInstance } from './export-evaluation.js';
 import { definedMaterial } from './default-material.js';
 import { embeddedDefinitionReader, type EmbeddedDefinition } from './embedded-definitions.js';
 import { danglingEdges, ignoredNodes, IFC_ATTRIBUTES, layersOfNodes, ROW, TYPE_NAME, unwrittenContent, type NodeRole } from './export-accounting.js';
@@ -77,6 +79,8 @@ function readType(
 ): ExportType {
   const definition = pinnedDefinition(node, context.getDefinition);
   if (!definition) report('unresolvedDefinition', UNRESOLVED);
+  const own = ownKeys(node);
+  const name = own.has(TYPE_NAME) ? text(node.attributes.get(TYPE_NAME)) : undefined;
   const catalog = readCatalog(node, report);
   const pin = text(paramRecord(node.attributes.get(PARAM_REF))?.definition);
   const { values, fault } = readValues({ node, inputs: typeInputs(node), taken }, definition, ['type'], context, report);
@@ -85,14 +89,14 @@ function readType(
     path: node.path,
     className,
     order,
-    name: text(node.attributes.get(TYPE_NAME)) ?? text(node.attributes.get(ROW))
+    name: name ?? text(node.attributes.get(ROW))
       ?? pin?.replace(/@[^@]*$/, '') ?? edgeName ?? node.path,
     tag: catalog.articleNumber,
     row: text(node.attributes.get(ROW)),
-    catalog, classifications: readClassifications(node, report),
+    catalog, classifications: own.has('ifcxparam::classification') ? readClassifications(node, report) : [],
     library: libraryOf(node, catalog.uri), material: node.inherits?.material,
     values, fault: conflict === undefined ? fault : { code: 'value', message: `Two edges of the type say different things: ${conflict}` },
-    attributes: stated(node, 'type'),
+    attributes: own.has(IFC_ATTRIBUTES) ? stated(node, 'type') : {},
   };
 }
 
@@ -119,7 +123,13 @@ function accessoryRole(node: ComposedNode): 'document' | 'material' | undefined 
 /** The type nodes with their class. A node with a derived record is an occurrence, whatever else it holds. */
 function typeNodesOf(composed: ReadonlyMap<string, ComposedNode>): Map<string, string | undefined> {
   const isOccurrence = (node: ComposedNode | undefined): boolean => !!node?.attributes.has(PARAM_DERIVED) && ownKeys(node).has(PARAM_DERIVED);
-  return new Map([...typeNodes(composed)].filter(([path]) => !isOccurrence(composed.get(path))));
+  const types = typeNodes(composed);
+  for (const [path] of types) {
+    const node = composed.get(path);
+    if (isOccurrence(node)) types.delete(path);
+    else if (node && !ownKeys(node).has(ATTR.CLASS)) types.set(path, undefined);
+  }
+  return types;
 }
 
 interface Frame {
@@ -148,14 +158,14 @@ function byCodePoint(a: string, b: string): number {
 function elementReader(
   composed: ReadonlyMap<string, ComposedNode>,
   taken: Map<string, Set<string>>,
+  instances: ExportInstance[] | undefined,
   setRole: (path: string, role: NodeRole) => void,
   report: (path: string, effect: ExportIssue['effect']) => Report,
 ) {
   const typeClasses = typeNodesOf(composed);
   const getDefinition = embeddedDefinitionReader(composed);
   const context = valueContext(composed, getDefinition);
-  const bakes = checkBakedNodes(composed);
-  const faultOf = outputFaultReader(composed);
+  const { bakes, faultOf } = checkExportBakes(composed);
   /** The definition of an element, or of the nearest one above it that has one. */
   const enclosing = new Map<ExportElement, EmbeddedDefinition | undefined>();
 
@@ -212,7 +222,7 @@ function elementReader(
     const { values, fault } = readValues({ node, inputs, type: typeNode, otherType }, definition, typePath ? ['instance'] : ['type', 'instance'], context, lost);
     const element: ExportElement = {
       path: node.path, name, className, order: visits, matrix, host, spatial,
-      fault: typeFault(node, className) ?? instanceFault(node, composed, definition, inputs, !!typeNode) ?? fault,
+      fault: typeFault(node, className) ?? instanceFault(node, composed, definition, inputs, typeNode) ?? fault,
       values, ports: readPorts(node, lost),
       material: node.inherits?.material,
       library: typePath || !own.has(PARAM_REF) ? undefined : libraryOf(node, definition?.uri),
@@ -220,6 +230,7 @@ function elementReader(
       parametric: node.attributes.has(PARAM_REF) || node.attributes.has(PARAM_DERIVED),
       typePath, attributes: stated(node, 'occurrence'), meshes: [], envelopeKinds: envelopeKinds(definition),
     };
+    instances?.push({ element, node, inputs });
     enclosing.set(element, definition ?? (host && enclosing.get(host)));
     const outputs = addBakedMeshes(element, node, bakes.get(node), faultOf, lost, output => definedMaterial(output, definition, inputs, composed));
     for (const output of outputs) setRole(node.children.get(output)?.path ?? node.path, 'geometry');
@@ -238,6 +249,18 @@ function elementReader(
  * the nodes come from the first layer that has them.
  */
 export function readExportScene(layers: readonly IfcxFile[]): ExportScene {
+  return readScene(layers).scene;
+}
+
+/** Add evaluated solids only to verified geometry and flag any stale occurrences. */
+export async function readEvaluatedExportScene(layers: readonly IfcxFile[], evaluator: DefinitionEvaluator): Promise<ExportScene> {
+  const instances: ExportInstance[] = [];
+  const { scene, project, getDefinition } = readScene(layers, instances);
+  await evaluateInstances(instances, project, getDefinition, evaluator, scene.issues);
+  return scene;
+}
+
+function readScene(layers: readonly IfcxFile[], instances?: ExportInstance[]) {
   const composed = compose(layers);
   const order = fileOrder(layers);
   const orderOf = (path: string): number => order.get(path) ?? order.size;
@@ -264,7 +287,7 @@ export function readExportScene(layers: readonly IfcxFile[]): ExportScene {
   const setRole = (path: string, role: NodeRole): void => { if (!roles.has(path)) roles.set(path, role); };
   /** What the occurrences of a type have from it and nowhere else. */
   const taken = new Map<string, Set<string>>();
-  const { readElement, typeClasses, context } = elementReader(composed, taken, setRole, report);
+  const { readElement, typeClasses, context } = elementReader(composed, taken, instances, setRole, report);
 
   /** Nodes that the walk below has reached, so the place in the tree of the one it is at. */
   let visits = 0;
@@ -340,7 +363,7 @@ export function readExportScene(layers: readonly IfcxFile[]): ExportScene {
     // A node without a place in the file is a stand-in for one that an edge names, which is reported below.
     if (!order.has(path)) continue;
     if (typeClasses.has(path)) {
-      const className = classOf(node);
+      const className = typeClasses.get(path) && classOf(node);
       if (className && node.attributes.has(PARAM_REF)) {
         roles.set(path, 'type');
         scene.types.push(readType(node, className, scene.types.length, typeNames.get(path), taken.get(path) ?? new Set(), context, report(path, 'loss')));
@@ -371,5 +394,5 @@ export function readExportScene(layers: readonly IfcxFile[]): ExportScene {
   for (const { path, edge, target } of danglingEdges(layers, composed, order)) {
     report(path, 'loss')('notMapped', `${edge} leads to ${target}, which the file does not hold`);
   }
-  return scene;
+  return { scene, project, getDefinition: context.getDefinition };
 }

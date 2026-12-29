@@ -1261,6 +1261,12 @@ ifc-lite convert products.ifcx --schema IFC4X3 --ifcx-mode=products --out produc
 
 The [product writer](exporting.md#ifcx-with-parametric-products-to-ifc4-or-ifc43) uses the geometry stored in [ifcx-param](https://www.npmjs.com/package/ifcx-param) files. It reports omissions such as colours, georeferencing and openings on stderr or in the JSON `warnings` array. Each warning gives the node path. The prefix `dropped` means a whole node was omitted, `loss` means a detail changed or was omitted, and `notice` gives additional information.
 
+Product export uses the stored triangles by default. To evaluate the embedded definitions and write extrusions and revolutions, add `--ifcx-geometry solids`. When a representation needs a boolean operation or a supplied mesh, the writer keeps its stored triangles and reports why. A source hash mismatch excludes the occurrence from the file.
+
+```bash
+ifc-lite convert products.ifcx --schema IFC4X3 --ifcx-mode products --ifcx-geometry solids --out solids.ifc
+```
+
 Handles entity type mapping automatically (e.g., `IfcWallStandardCase` → `IfcWall` when upgrading from IFC2X3 to IFC4). An IFC4X3 target is declared as `FILE_SCHEMA(('IFC4X3_ADD2'))`, the ISO 16739-1:2024 identifier for the layouts ifc-lite writes (see [which schema identifier is written](exporting.md#which-schema-identifier-is-written)).
 
 **Flags:**
@@ -1269,6 +1275,7 @@ Handles entity type mapping automatically (e.g., `IfcWallStandardCase` → `IfcW
 |------|-------------|
 | `--schema <ver>` | Target schema: `IFC2X3`, `IFC4`, `IFC4X3`, `IFC5` (required for IFC/IFCX; optional for AGS 4 files, which default to `IFC4X3`) |
 | `--ifcx-mode <mode>` | For an IFCX file to IFC: `embed` (default) or `products` |
+| `--ifcx-geometry <geometry>` | With `--ifcx-mode products`, choose `stored` (default) or `solids` |
 | `--crs <name>` | AGS 4 only: override or supply `IfcProjectedCRS.Name` (e.g. `EPSG:27700`) |
 | `--diameter <m>` | AGS 4 only: default borehole diameter in metres when `HDIA` is absent (default `0.15`) |
 | `--no-rebase` | AGS 4 only: keep raw map Eastings/Northings on borehole placements instead of rebasing into `IfcMapConversion` |

@@ -216,8 +216,7 @@ function verifyOutput(node: ComposedNode, name: string, expected: unknown, verif
  * What is wrong with one output of a node, for a reader that keeps the others when `checkBakedNodes` finds an error. It
  * is `usable` when the stored bytes match their digest and only a template is missing.
  */
-export function outputFaultReader(scene: ReadonlyMap<string, ComposedNode>, limits: PointLimits = INTAKE_LIMITS.limitMesh) {
-  const verifyChild = childVerifier(scene, limits);
+export function outputFaultReader(verifyChild: ChildVerifier) {
   return (node: ComposedNode, name: string, expected: unknown): { error: CarrierError; usable: boolean } | undefined => {
     try {
       const { inheritedOutput, incomplete } = verifyOutput(node, name, expected, verifyChild);
@@ -265,7 +264,16 @@ export function checkBakedNodes(
   scene: ReadonlyMap<string, ComposedNode>,
   limits: PointLimits = INTAKE_LIMITS.limitMesh,
 ): Map<ComposedNode, BakedNodeCheck> {
+  return checkNodes(scene, childVerifier(scene, limits));
+}
+
+/** Retrying individual outputs must share the original file budget and verified children. */
+export function checkExportBakes(scene: ReadonlyMap<string, ComposedNode>, limits: PointLimits = INTAKE_LIMITS.limitMesh) {
   const verifyChild = childVerifier(scene, limits);
+  return { bakes: checkNodes(scene, verifyChild), faultOf: outputFaultReader(verifyChild) };
+}
+
+function checkNodes(scene: ReadonlyMap<string, ComposedNode>, verifyChild: ChildVerifier) {
   const checks = new Map<ComposedNode, BakedNodeCheck>();
   const recorded = new Set<ComposedNode>();
   for (const node of scene.values()) {

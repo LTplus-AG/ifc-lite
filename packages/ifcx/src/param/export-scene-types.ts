@@ -37,6 +37,8 @@ export type ExportIssueCode =
   | 'geometryNotVerified'
   /** Geometry with no place in the output. */
   | 'geometryNotWritten'
+  /** Geometry that is written as the stored triangles, where the export was asked for solids. */
+  | 'storedGeometry'
   /** Colours, georeferencing, edges that lead nowhere and other content with no row in the mapping. */
   | 'notMapped'
   /** A transform that is no rotation, mirror and translation. */
@@ -55,6 +57,24 @@ export type ExportIssueCode =
   | 'noStorey'
   /** A string longer than its IFC type allows. */
   | 'stringLength';
+
+/** A closed curve in the plane of a profile, counter-clockwise. */
+export type ExportOutline =
+  | { kind: 'polygon'; points: readonly (readonly [number, number])[] }
+  /** `start` is a point on the circle. */
+  | { kind: 'circle'; center: readonly [number, number]; start: readonly [number, number]; radius: number };
+
+/** A solid in the frame of the element. Its first outline is the outer one, and a second one is a hole in it. */
+export type ExportSolid = {
+  /** Where the plane of the profile lies: rotation and translation. */
+  matrix: Matrix;
+  outlines: readonly ExportOutline[];
+} & (
+  /** Along z. */
+  | { kind: 'extrusion'; depth: number }
+  /** Around y by the right-hand rule, in radians, `2 * Math.PI` at most. */
+  | { kind: 'revolution'; angle: number }
+);
 
 /** Triangles of one IFCX node, in the frame of the element that shows them. */
 export interface ExportMesh {
@@ -76,6 +96,8 @@ export interface ExportMesh {
   points: readonly (readonly number[])[];
   /** Flat triplets of zero-based point indices. */
   indices: readonly number[];
+  /** The same geometry as evaluated solids. All meshes of a representation have them, or none. */
+  solids?: readonly ExportSolid[];
 }
 
 export interface ExportNode {

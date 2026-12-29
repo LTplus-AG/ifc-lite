@@ -207,9 +207,10 @@ test('SiteContextSection shows regional coverage before placement', async () => 
   const coverage = root.querySelector('[data-testid="regional-coverage-summary"]');
   assert.ok(coverage, 'regional coverage must be visible before placement');
   assert.ok(coverage.hasAttribute('open'), 'the coverage list is open');
-  assert.ok(coverage.querySelector('[data-region="amsterdam"]'), 'amsterdam is listed');
-  assert.ok(coverage.querySelector('[data-region="london"]'), 'london is listed');
-  assert.ok(coverage.querySelector('[data-region="paris"]'), 'paris is listed');
+  assert.ok(coverage.querySelector('[data-region="netherlands"]'), 'netherlands is listed');
+  assert.ok(coverage.querySelector('[data-region="england"]'), 'england is listed');
+  assert.ok(coverage.querySelector('[data-region="france"]'), 'france is listed');
+  assert.ok(coverage.querySelector('[data-region="austria"]'), 'austria is listed');
   assert.ok(coverage.querySelector('[data-region="switzerland"]'), 'switzerland is listed');
   assert.ok(coverage.querySelector('[data-region="global"]'), 'global is listed');
   const text = coverage.textContent ?? '';

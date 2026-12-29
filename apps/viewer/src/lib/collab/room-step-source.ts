@@ -14,7 +14,7 @@
 import { IfcParser, unwrapIfcZipWithResources, type IfcDataStore } from '@ifc-lite/parser';
 import type { BlobStore, DeclaredQuantity, LocalPlacement, ModelSlotRef, PropertyValue as CollabPropertyValue } from '@ifc-lite/collab';
 import { roomSlotPath } from './model-slot-ref';
-import { fileRecordId, isFileRecordUnchanged, isPlacementUnchanged } from './file-records';
+import { fileRecordId, isFileRecordUnchanged, isPlacementUnchanged, OPENING_HOST_CLASS } from './file-records';
 import { notesByEntity } from './room-quantity-types';
 import type { RoomStepAddition, RoomSymbolicSource } from './room-symbolic-source';
 import { collabNotice, roomNoticeError } from './collab-notices';
@@ -53,7 +53,7 @@ async function fetchSource(store: BlobStore, hash: string): Promise<Uint8Array> 
   );
 }
 
-export type ParsedRoomStepSource = Omit<RoomSymbolicSource, 'ownerIds' | 'current' | 'quantityNotes' | keyof RoomNow>;
+export type ParsedRoomStepSource = Omit<RoomSymbolicSource, 'ownerIds' | 'added' | 'current' | 'quantityNotes' | keyof RoomNow>;
 
 type RoomNow = Pick<
   RoomSymbolicSource,
@@ -147,7 +147,14 @@ export function bindRoomStepSource(
     const targetId = roomPathToId.get(path);
     if (targetId !== undefined) ownerIds.set(expressId, targetId);
     else if (heldWalls?.has(path) && !structuredForPath?.(path)
-      && /^IfcWall(StandardCase|ElementedCase)?$/i.test(parsed.dataStore.entities.getTypeName(expressId))) deletedHosts.add(expressId);
+      && OPENING_HOST_CLASS.test(parsed.dataStore.entities.getTypeName(expressId))) deletedHosts.add(expressId);
+  }
+  // The one place that says what was added in the room. `additions` below takes from it what an export can write.
+  const seeded = new Set(paths.values()), added = new Map<number, number | null>();
+  for (const [path, roomId] of roomPathToId) {
+    if (seeded.has(path)) continue;
+    const sourceId = structuredForPath?.(path)?.meta?.['ifc-lite::sourceExpressId'];
+    added.set(roomId, typeof sourceId === 'number' ? sourceId : null);
   }
   const readRoom = (): RoomNow => {
     const placements = new Map<number, LocalPlacement>(), baselines = new Map<number, LocalPlacement>();
@@ -185,9 +192,8 @@ export function bindRoomStepSource(
       }
     }
     const additions = new Map<number, RoomStepAddition>();
-    const covered = new Set([...ownerIds.values(), ...sharedRecords.values()]);
     for (const [path, id] of roomPathToId) {
-      if (covered.has(id)) continue;
+      if (added.get(id) !== null) continue; // an element or a record of the file
       const row = structuredForPath?.(path);
       if (!row || Object.keys(row.psets).length || Object.keys(row.quantities).length) continue;
       const code = (row.attributes['bsi::ifc::class'] as { code?: unknown } | undefined)?.code;
@@ -213,6 +219,7 @@ export function bindRoomStepSource(
     ...parsed,
     ownerIds,
     deletedHosts,
+    added,
     movesAlongModel: slot.movesAlong === 'model',
     typeOwnPsetsSeeded: typeOwnPsetsSeeded?.() === true,
     ...readRoom(),

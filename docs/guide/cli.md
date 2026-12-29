@@ -479,6 +479,9 @@ ifc-lite export model.ifc --format usd --out model.usda
 # Phone-ready USDZ (.usdz) — uncompressed 64-byte-aligned Y-up package with textures
 ifc-lite export model.ifc --format usdz --units centimeters --out model.usdz
 
+# Radiance daylight simulation bundle (directory or .zip with .rad, sky.rad, .pts, .rif)
+ifc-lite export model.ifc --format radiance --latitude 47.3769 --longitude 8.5417 --date 2026-06-21T12:00:00Z --out daylight.zip
+
 # CityJSON 2.0 (.city.json) or CityJSONSeq (.city.jsonl) — buildings for city models / GIS,
 # in the model's EPSG CRS when its IfcMapConversion resolves (whole model)
 ifc-lite export model.ifc --format cityjson --out model.city.json
@@ -498,7 +501,7 @@ ifc-lite export model.ifc --format csv --out walls.csv
 
 | Flag | Description |
 |------|-------------|
-| `--format <fmt>` | `csv`, `json`, `ifc`, `obj`, `gltf`, `glb`, `jsonld`, `step`, `ifcx`, `usd`, `usdz`, `3dm`, `hbjson`, `dfjson`, `cityjson`, `cityjsonseq`, or `geoparquet` |
+| `--format <fmt>` | `csv`, `json`, `ifc`, `obj`, `gltf`, `glb`, `jsonld`, `step`, `ifcx`, `usd`, `usdz`, `radiance`, `3dm`, `hbjson`, `dfjson`, `cityjson`, `cityjsonseq`, or `geoparquet` |
 | `--type <T>` | Filter entities by type |
 | `--where <filter>` | Property filter: `PsetName.PropName=Value` |
 | `--storey <name>` | Filter to elements in a storey |
@@ -513,7 +516,10 @@ ifc-lite export model.ifc --format csv --out walls.csv
 | `--blocks-only` | `cityjson`/`cityjsonseq`: buildings as LoD0/LoD1 only; rooms and elements keep their attributes but no geometry |
 | `--name-by-global-id` | `gltf`/`glb`: make each element one node named by its `GlobalId`, with its mesh parts as children |
 | `--units`, `--up-axis`, `--no-center`, `--no-textures` | `usdz`: output units (`centimeters`/`meters`), vertical axis (`Y`/`Z`), disable origin centering, or omit embedded textures |
-| `--out <file>` | Write to file instead of stdout |
+| `--latitude`, `--longitude`, `--elevation`, `--date`, `--sky`, `--north`, `--ground-reflectance` | `radiance`: site coordinates, elevation (m), UTC/offset ISO-8601 timestamp, sky (`cie-clear`/`cie-overcast`/`uniform`), True North offset, and ground reflectance (default 0.2) |
+| `--turbidity`, `--horizontal-illuminance` | `radiance`: Linke turbidity of `cie-clear` on the original Kasten scale (1.5 to 8.5, default 3; warns outside 2.01 to 5.56, a range derived from the aerosol limit of Molineaux et al. 1995); horizontal illuminance in lux, required for `uniform` |
+| `--workplane-height`, `--grid-spacing`, `--wall-offset`, `--glazing-transmittance` | `radiance`: per-space `.pts` sensor grid geometry and default glazing visual transmittance |
+| `--out <file>` | Write to file (or directory for `--format radiance`) instead of stdout |
 
 The CityJSON mapping, LoD claims and georeferencing rules are in the
 [exporting guide](exporting.md#cityjson-export); the GeoParquet columns and CRS
@@ -1504,6 +1510,26 @@ Exit codes:
 
 ---
 
+### `verify-receipt` - Verify a Signed Receipt
+
+Check that a receipt from [certify.ifclite.dev](https://certify.ifclite.dev) is genuine and belongs to your file:
+
+```bash
+ifc-lite verify-receipt model.receipt.json model.ifc
+ifc-lite verify-receipt model.receipt.json model.ifc --json
+ifc-lite verify-receipt model.receipt.json model.ifc --pubkey ifc-certify-keys.json
+```
+
+The command hashes the file on your computer and sends nothing. Without `--pubkey` it downloads the public keys, and only from `certify.ifclite.dev` or `certify.ifclite.com`. With `--pubkey` it works offline and accepts any issuer whose key you pass. The value is a file or a key: PEM, JWK, a key set or base64url.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | The receipt is genuine and is about this exact file |
+| `1` | The receipt was changed, has another signer, or is about another file |
+| `2` | No answer: a file cannot be read, the keys cannot be loaded, or the command is wrong |
+
+Exit code `0` does not mean that the model passed. Read the verdict in the output: `pass`, `fail`, `incomplete` or `unsupported`.
+
 ### `bsdd` — buildingSMART Data Dictionary
 
 Query the bSDD API for IFC class information, property sets, and search.
@@ -2271,7 +2297,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `query` | Query entities by type/properties/quantities |
 | `structural` | Read analysis models, members, connections, loads, reactions and physical links |
 | `props` | All properties for a single entity |
-| `export` | Export data / geometry / energy / city model |
+| `export` | Export data / geometry / daylight / energy / city model |
 | `schedule` | Tabular schedule of one class (csv/json/md/html) or IFC 4D task schedule report |
 | `diagnose-geometry` | CSG / opening diagnostics (failures, classification) |
 | `extract-entities` | Isolate entities into a small, viewable standalone IFC |
@@ -2291,6 +2317,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `git-setup` | Print (or with --write, apply) Git .gitattributes & diff.ifc.command setup for .ifc files |
 | `rekey` | Carry a table keyed on old element keys across a revision |
 | `validate` | Structural validation checks (--express: IFC EXPRESS schema rules) |
+| `verify-receipt` | Check a signed receipt of certify.ifclite.dev against the IFC file (exit 0 genuine / 1 not genuine / 2 no answer) |
 | `bsdd` | buildingSMART Data Dictionary lookup |
 | `stats` | Model KPIs and health check (areas m2, volumes m3, in SI; unreadable units left out) |
 | `lca` | Life cycle assessment (GWP, UBP, primary energy) via KBOB from lcadata.ch |

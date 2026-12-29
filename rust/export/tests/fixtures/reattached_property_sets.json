@@ -1,0 +1,1379 @@
+{
+ "header": [
+  "ISO-10303-21;",
+  "HEADER;",
+  "FILE_DESCRIPTION((''),'2;1');",
+  "FILE_NAME('','',(''),(''),'','','');",
+  "FILE_SCHEMA(('IFC4'));",
+  "ENDSEC;",
+  "DATA;",
+  "#1=IFCPROJECT('1A00000000000000000001',$,'Project',$,$,$,$,$,$);",
+  "#10=IFCWALL('1A00000000000000000010',$,'Wall',$,$,$,$,$,$);"
+ ],
+ "footer": [
+  "ENDSEC;",
+  "END-ISO-10303-21;"
+ ],
+ "sources": {
+  "empty type": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);"
+  ],
+  "empty occurrence": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,());",
+   "#42=IFCRELDEFINESBYPROPERTIES('1A00000000000000000042',$,$,$,(#10),#41);"
+  ],
+  "empty with another owner": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,());",
+   "#42=IFCRELDEFINESBYPROPERTIES('1A00000000000000000042',$,$,$,(#60),#41);",
+   "#60=IFCWALL('1A00000000000000000060',$,'Other wall',$,$,$,$,$,$);"
+  ],
+  "filled type": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,(#33,#34));",
+   "#33=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+   "#34=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('c'),$);",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);"
+  ],
+  "filled occurrence": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,(#33,#34));",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#33=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+   "#34=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('c'),$);",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43));",
+   "#42=IFCRELDEFINESBYPROPERTIES('1A00000000000000000042',$,$,$,(#10),#41);",
+   "#43=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('other'),$);"
+  ],
+  "filled with another owner": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,(#33,#34));",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#33=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+   "#34=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('c'),$);",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43));",
+   "#42=IFCRELDEFINESBYPROPERTIES('1A00000000000000000042',$,$,$,(#60),#41);",
+   "#43=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('other'),$);",
+   "#60=IFCWALL('1A00000000000000000060',$,'Other wall',$,$,$,$,$,$);"
+  ],
+  "filled shared by a wall and a type": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,(#33,#34));",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#33=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+   "#34=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('c'),$);",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);"
+  ],
+  "filled type with a description": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P','Checked on site',(#33,#34));",
+   "#33=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+   "#34=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('c'),$);",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);"
+  ]
+ },
+ "cases": [
+  {
+   "name": "the type lists its empty set again",
+   "source": "empty type",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "@5",
+     "newValue": [
+      "#31"
+     ]
+    }
+   ],
+   "sets": {
+    "#50": [
+     []
+    ]
+   },
+   "keep": [
+    "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+    "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);"
+   ],
+   "gone": []
+  },
+  {
+   "name": "the type lists its filled set again",
+   "source": "filled type",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "@5",
+     "newValue": [
+      "#31"
+     ]
+    }
+   ],
+   "sets": {
+    "#50": [
+     [
+      "#33",
+      "#34"
+     ]
+    ]
+   },
+   "keep": [
+    "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,(#33,#34));",
+    "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);",
+    "#33=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+    "#34=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('c'),$);"
+   ],
+   "gone": []
+  },
+  {
+   "name": "RelatedObjects restores one empty set and leaves its namesake deleted",
+   "source": "empty occurrence",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "@4",
+     "newValue": [
+      "#10"
+     ]
+    }
+   ],
+   "sets": {
+    "#10": [
+     []
+    ]
+   },
+   "keep": [
+    "#31=",
+    "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);"
+   ],
+   "gone": [
+    "#41=",
+    "#42="
+   ]
+  },
+  {
+   "name": "RelatingPropertyDefinition restores one empty set by position",
+   "source": "empty occurrence",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "@5",
+     "newValue": "#31"
+    }
+   ],
+   "sets": {
+    "#10": [
+     []
+    ]
+   },
+   "keep": [
+    "#31=",
+    "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);"
+   ],
+   "gone": [
+    "#41=",
+    "#42="
+   ]
+  },
+  {
+   "name": "RelatingPropertyDefinition restores one empty set by name",
+   "source": "empty occurrence",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "RelatingPropertyDefinition",
+     "newValue": "#31"
+    }
+   ],
+   "sets": {
+    "#10": [
+     []
+    ]
+   },
+   "keep": [
+    "#31=",
+    "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);"
+   ],
+   "gone": [
+    "#41=",
+    "#42="
+   ]
+  },
+  {
+   "name": "RelatedObjects restores one filled set and leaves its namesake deleted",
+   "source": "filled occurrence",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "@4",
+     "newValue": [
+      "#10"
+     ]
+    }
+   ],
+   "sets": {
+    "#10": [
+     [
+      "#33",
+      "#34"
+     ]
+    ]
+   },
+   "keep": [
+    "#31=",
+    "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);"
+   ],
+   "gone": [
+    "#41=",
+    "#42="
+   ]
+  },
+  {
+   "name": "RelatingPropertyDefinition restores one filled set by position",
+   "source": "filled occurrence",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "@5",
+     "newValue": "#31"
+    }
+   ],
+   "sets": {
+    "#10": [
+     [
+      "#33",
+      "#34"
+     ]
+    ]
+   },
+   "keep": [
+    "#31=",
+    "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);"
+   ],
+   "gone": [
+    "#41=",
+    "#42="
+   ]
+  },
+  {
+   "name": "RelatingPropertyDefinition restores one filled set by name",
+   "source": "filled occurrence",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "RelatingPropertyDefinition",
+     "newValue": "#31"
+    }
+   ],
+   "sets": {
+    "#10": [
+     [
+      "#33",
+      "#34"
+     ]
+    ]
+   },
+   "keep": [
+    "#31=",
+    "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);"
+   ],
+   "gone": [
+    "#41=",
+    "#42="
+   ]
+  },
+  {
+   "name": "HasPropertySets lists the empty set again by name",
+   "source": "empty type",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "HasPropertySets",
+     "newValue": "(#31)"
+    }
+   ],
+   "sets": {
+    "#50": [
+     []
+    ]
+   },
+   "keep": [
+    "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+    "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);"
+   ],
+   "gone": []
+  },
+  {
+   "name": "HasPropertySets lists the filled set again by name",
+   "source": "filled type",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "HasPropertySets",
+     "newValue": "(#31)"
+    }
+   ],
+   "sets": {
+    "#50": [
+     [
+      "#33",
+      "#34"
+     ]
+    ]
+   },
+   "keep": [
+    "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,(#33,#34));",
+    "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);",
+    "#33=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+    "#34=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('c'),$);"
+   ],
+   "gone": []
+  },
+  {
+   "name": "HasPropertySets names the filled set as a single reference",
+   "source": "filled type",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "HasPropertySets",
+     "newValue": "#31"
+    }
+   ],
+   "sets": {
+    "#50": [
+     [
+      "#33",
+      "#34"
+     ]
+    ]
+   },
+   "keep": [
+    "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,(#33,#34));",
+    "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);",
+    "#33=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+    "#34=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('c'),$);"
+   ],
+   "gone": []
+  },
+  {
+   "name": "RelatedObjects restores one empty set by name",
+   "source": "empty occurrence",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "RelatedObjects",
+     "newValue": "(#10)"
+    }
+   ],
+   "sets": {
+    "#10": [
+     []
+    ]
+   },
+   "keep": [
+    "#31=",
+    "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);"
+   ],
+   "gone": [
+    "#41=",
+    "#42="
+   ]
+  },
+  {
+   "name": "RelatedObjects restores one filled set by name",
+   "source": "filled occurrence",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "RelatedObjects",
+     "newValue": "(#10)"
+    }
+   ],
+   "sets": {
+    "#10": [
+     [
+      "#33",
+      "#34"
+     ]
+    ]
+   },
+   "keep": [
+    "#31=",
+    "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);"
+   ],
+   "gone": [
+    "#41=",
+    "#42="
+   ]
+  },
+  {
+   "name": "HasPropertySets by name replaces an earlier positional edit and restores the filled set",
+   "source": "filled type",
+   "edits": [
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "@5",
+     "newValue": [
+      "#31"
+     ]
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "HasPropertySets",
+     "newValue": "(#31)"
+    }
+   ],
+   "sets": {
+    "#50": [
+     [
+      "#33",
+      "#34"
+     ]
+    ]
+   },
+   "keep": [
+    "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,(#33,#34));",
+    "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);",
+    "#33=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+    "#34=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('c'),$);"
+   ],
+   "gone": []
+  },
+  {
+   "name": "RelatedObjects by name replaces an earlier positional edit and restores one filled set",
+   "source": "filled occurrence",
+   "edits": [
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "@4",
+     "newValue": [
+      "#10"
+     ]
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "RelatedObjects",
+     "newValue": "(#10)"
+    }
+   ],
+   "sets": {
+    "#10": [
+     [
+      "#33",
+      "#34"
+     ]
+    ]
+   },
+   "keep": [
+    "#31=",
+    "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);"
+   ],
+   "gone": [
+    "#41=",
+    "#42="
+   ]
+  },
+  {
+   "name": "RelatingPropertyDefinition by name replaces an earlier positional edit and restores one filled set",
+   "source": "filled occurrence",
+   "edits": [
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "@5",
+     "newValue": "#31"
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "RelatingPropertyDefinition",
+     "newValue": "#31"
+    }
+   ],
+   "sets": {
+    "#10": [
+     [
+      "#33",
+      "#34"
+     ]
+    ]
+   },
+   "keep": [
+    "#31=",
+    "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);"
+   ],
+   "gone": [
+    "#41=",
+    "#42="
+   ]
+  },
+  {
+   "name": "a refused RelatedObjects list restores nothing",
+   "source": "filled occurrence",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "RelatedObjects",
+     "newValue": "(#10,P)"
+    }
+   ],
+   "sets": {
+    "#10": []
+   },
+   "keep": [],
+   "gone": [
+    "#31=",
+    "#32=",
+    "#41=",
+    "#42="
+   ]
+  },
+  {
+   "name": "another deletion after the type listed the filled set",
+   "source": "filled type",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "@5",
+     "newValue": [
+      "#31"
+     ]
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    }
+   ],
+   "sets": {
+    "#50": []
+   },
+   "keep": [],
+   "gone": [
+    "#31=",
+    "#33=",
+    "#34="
+   ]
+  },
+  {
+   "name": "another deletion after the relationship was written",
+   "source": "filled with another owner",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "@4",
+     "newValue": [
+      "#10"
+     ]
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    }
+   ],
+   "sets": {
+    "#10": [],
+    "#60": [
+     [
+      "#43"
+     ]
+    ]
+   },
+   "keep": [
+    "#41=",
+    "#42="
+   ],
+   "gone": [
+    "#31=",
+    "#32="
+   ]
+  },
+  {
+   "name": "the type restores a shared filled set for itself alone",
+   "source": "filled shared by a wall and a type",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "@5",
+     "newValue": [
+      "#31"
+     ]
+    }
+   ],
+   "sets": {
+    "#10": [],
+    "#50": [
+     [
+      "#33",
+      "#34"
+     ]
+    ]
+   },
+   "keep": [
+    "#31="
+   ],
+   "gone": [
+    "#32="
+   ]
+  },
+  {
+   "name": "a relationship created after the deletion attaches another filled set",
+   "source": "filled with another owner",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "id": "c1",
+     "type": "CREATE_ENTITY",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    }
+   ],
+   "sets": {
+    "#10": [
+     [
+      "#43"
+     ]
+    ],
+    "#60": [
+     [
+      "#43"
+     ]
+    ]
+   },
+   "keep": [
+    "#41=",
+    "#42=",
+    "#61="
+   ],
+   "gone": [
+    "#31=",
+    "#32="
+   ],
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#41"
+     ],
+     "creationId": "c1"
+    }
+   ]
+  },
+  {
+   "name": "a relationship created before the deletion loses its filled set",
+   "source": "filled with another owner",
+   "edits": [
+    {
+     "id": "c1",
+     "type": "CREATE_ENTITY",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    }
+   ],
+   "sets": {
+    "#10": [],
+    "#60": [
+     [
+      "#43"
+     ]
+    ]
+   },
+   "keep": [
+    "#41=",
+    "#42="
+   ],
+   "gone": [
+    "#31=",
+    "#32=",
+    "#61="
+   ],
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#41"
+     ],
+     "creationId": "c1"
+    }
+   ]
+  },
+  {
+   "name": "a property written after the type listed its set joins that set",
+   "source": "filled type",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "@5",
+     "newValue": [
+      "#31"
+     ]
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 50,
+     "psetName": "P",
+     "propName": "B",
+     "newValue": "b",
+     "valueType": 0
+    }
+   ],
+   "sets": {
+    "#50": [
+     [
+      "#33",
+      "#34",
+      "IFCLABEL('b')"
+     ]
+    ]
+   },
+   "keep": [
+    "#33=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+    "#34=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('c'),$);"
+   ],
+   "gone": [
+    "#31="
+   ]
+  },
+  {
+   "name": "a restored set that takes in a written property keeps its description",
+   "source": "filled type with a description",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "@5",
+     "newValue": [
+      "#31"
+     ]
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 50,
+     "psetName": "P",
+     "propName": "B",
+     "newValue": "b",
+     "valueType": 0
+    }
+   ],
+   "sets": {
+    "#50": [
+     [
+      "#33",
+      "#34",
+      "IFCLABEL('b')"
+     ]
+    ]
+   },
+   "keep": [
+    "#33=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+    "#34=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('c'),$);"
+   ],
+   "gone": [
+    "#31="
+   ],
+   "text": [
+    "$,'P','Checked on site',(#"
+   ]
+  },
+  {
+   "name": "a property written before the relationship was restored joins its set",
+   "source": "filled with another owner",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 10,
+     "psetName": "P",
+     "propName": "B",
+     "newValue": "b",
+     "valueType": 0
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "@4",
+     "newValue": [
+      "#10"
+     ]
+    }
+   ],
+   "sets": {
+    "#10": [
+     [
+      "#33",
+      "#34",
+      "IFCLABEL('b')"
+     ]
+    ],
+    "#60": [
+     [
+      "#43"
+     ]
+    ]
+   },
+   "keep": [
+    "#33=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+    "#34=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('c'),$);"
+   ],
+   "gone": [
+    "#31=",
+    "#32="
+   ]
+  },
+  {
+   "name": "a property of the restored set written again has the written value",
+   "source": "filled type",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "@5",
+     "newValue": [
+      "#31"
+     ]
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 50,
+     "psetName": "P",
+     "propName": "A",
+     "newValue": "new",
+     "valueType": 0
+    }
+   ],
+   "sets": {
+    "#50": [
+     [
+      "#34",
+      "IFCLABEL('new')"
+     ]
+    ]
+   },
+   "keep": [
+    "#34=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('c'),$);"
+   ],
+   "gone": [
+    "#31="
+   ]
+  },
+  {
+   "name": "a saved relationship with the token of its creation row",
+   "source": "empty with another owner",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "id": "c1",
+     "type": "CREATE_ENTITY",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    }
+   ],
+   "sets": {
+    "#10": [
+     []
+    ],
+    "#60": [
+     []
+    ]
+   },
+   "keep": [
+    "#41=",
+    "#42=",
+    "#61="
+   ],
+   "gone": [
+    "#31=",
+    "#32="
+   ],
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#41"
+     ],
+     "creationId": "c1"
+    }
+   ]
+  },
+  {
+   "name": "a saved relationship without a token takes its only creation row",
+   "source": "empty with another owner",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "id": "c1",
+     "type": "CREATE_ENTITY",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    }
+   ],
+   "sets": {
+    "#10": [
+     []
+    ],
+    "#60": [
+     []
+    ]
+   },
+   "keep": [
+    "#41=",
+    "#42=",
+    "#61="
+   ],
+   "gone": [
+    "#31=",
+    "#32="
+   ],
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#41"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a saved relationship without a token takes a creation row that names no class",
+   "source": "empty with another owner",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "id": "c1",
+     "type": "CREATE_ENTITY",
+     "entityId": 61
+    }
+   ],
+   "sets": {
+    "#10": [
+     []
+    ],
+    "#60": [
+     []
+    ]
+   },
+   "keep": [
+    "#41=",
+    "#42=",
+    "#61="
+   ],
+   "gone": [
+    "#31=",
+    "#32="
+   ],
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#41"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a saved relationship without a token still follows a deletion after its creation",
+   "source": "empty with another owner",
+   "edits": [
+    {
+     "id": "c1",
+     "type": "CREATE_ENTITY",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    }
+   ],
+   "sets": {
+    "#10": [],
+    "#60": [
+     []
+    ]
+   },
+   "keep": [
+    "#41=",
+    "#42="
+   ],
+   "gone": [
+    "#31=",
+    "#32=",
+    "#61="
+   ],
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#41"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a saved relationship with another token existed before the log",
+   "source": "empty with another owner",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "id": "c1",
+     "type": "CREATE_ENTITY",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    }
+   ],
+   "sets": {
+    "#10": [],
+    "#60": [
+     []
+    ]
+   },
+   "keep": [
+    "#41=",
+    "#42="
+   ],
+   "gone": [
+    "#31=",
+    "#32=",
+    "#61="
+   ],
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#41"
+     ],
+     "creationId": "other"
+    }
+   ]
+  },
+  {
+   "name": "a saved relationship without a token and with two creation rows existed before the log",
+   "source": "empty with another owner",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "id": "c1",
+     "type": "CREATE_ENTITY",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    },
+    {
+     "id": "c2",
+     "type": "CREATE_ENTITY",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    }
+   ],
+   "sets": {
+    "#10": [],
+    "#60": [
+     []
+    ]
+   },
+   "keep": [
+    "#41=",
+    "#42="
+   ],
+   "gone": [
+    "#31=",
+    "#32=",
+    "#61="
+   ],
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#41"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a saved relationship without a token does not take the creation of another class",
+   "source": "empty with another owner",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "id": "c1",
+     "type": "CREATE_ENTITY",
+     "entityId": 61,
+     "attributeName": "IfcWall"
+    }
+   ],
+   "sets": {
+    "#10": [],
+    "#60": [
+     []
+    ]
+   },
+   "keep": [
+    "#41=",
+    "#42="
+   ],
+   "gone": [
+    "#31=",
+    "#32=",
+    "#61="
+   ],
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#41"
+     ]
+    }
+   ]
+  }
+ ]
+}

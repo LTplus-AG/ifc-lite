@@ -1,0 +1,148 @@
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+
+# Deploy certify
+
+| Address | What runs there |
+|---|---|
+| `certify-api.ifclite.dev` | [certify-service](README.md), on Fly.io or with Docker Compose |
+| `certify.ifclite.dev`, `certify.ifclite.com` | [certify-web](../certify-web/README.md), on Vercel |
+
+Run every command from the repository root, after this service is on `main`. The commands use `gh`, `jq`, `curl` and Node.
+
+## 1. Publish the images
+
+The programs come from [ifc-rattle v0.1.0](https://github.com/LTplus-AG/ifc-rattle/releases/tag/v0.1.0), commit `3661df5a9b2f2c6bd1f1944317291a7e4bc30fce`. The workflow runs from `main` only.
+
+```bash
+gh workflow run rattle-containers.yml --repo LTplus-AG/ifc-lite --ref main \
+  -f rattle_release_url=https://github.com/LTplus-AG/ifc-rattle/releases/download/v0.1.0/rattle-ifc-linux-x86_64.tar.gz \
+  -f rattle_tarball_sha256=f8fafaeccd5b170315601399237b54907950e0e072b621bcc73083c0850dc7e3 \
+  -f image_tag=v0.1.0 \
+  -f publish=true
+```
+
+This publishes `ghcr.io/ltplus-ag/ifc-lite-rattle:v0.1.0` and `ghcr.io/ltplus-ag/ifc-lite-certify-service:v0.1.0`. New GHCR packages are private, and Fly.io pulls only public images. When the run is green, an administrator makes both packages public in their settings. Then check the build provenance:
+
+```bash
+gh attestation verify oci://ghcr.io/ltplus-ag/ifc-lite-certify-service:v0.1.0 --repo LTplus-AG/ifc-lite
+```
+
+## 2. Make the signing key
+
+```bash
+node apps/certify-service/deploy/keygen.mjs --out ~/certify-keys
+```
+
+| File | Content |
+|---|---|
+| `certify-signing-key.pem` | The private key, for Fly.io |
+| `certify.env` | The same key as `CERTIFY_SIGNING_KEY_PEM`, for Docker Compose. `CERTIFY_SIGNING_KEY_ID` is only for your own checks |
+| `ifc-certify-keys.json` | The public keys, as the service will publish them |
+
+Keep a copy of the private key in a password manager, and never commit it. To replace a key later, see [Change the key](README.md#change-the-key).
+
+## 3. Deploy the service
+
+Choose one of the two hosts.
+
+### Fly.io
+
+App names are unique across Fly.io. If `ifclite-certify-api` is taken, change `app` in [fly.toml](deploy/fly.toml) and the commands below.
+
+```bash
+fly apps create ifclite-certify-api
+cat ~/certify-keys/certify-signing-key.pem | fly secrets set --app ifclite-certify-api CERTIFY_SIGNING_KEY_PEM=-
+fly deploy --config apps/certify-service/deploy/fly.toml
+fly certs add certify-api.ifclite.dev --app ifclite-certify-api
+```
+
+Create the DNS records that the last command prints, and wait until `fly certs check certify-api.ifclite.dev --app ifclite-certify-api` succeeds. Do not put another proxy in front, or change `TRUST_PROXY_HOPS` with it.
+
+### Docker Compose
+
+Point the DNS record of `certify-api.ifclite.dev` to the host, and copy `certify.env` there. Then:
+
+```bash
+docker compose --env-file ~/certify-keys/certify.env -f apps/certify-service/deploy/docker-compose.yml up -d --wait
+```
+
+The service listens on `127.0.0.1:3006` only. Caddy adds TLS with this Caddyfile:
+
+```caddyfile
+certify-api.ifclite.dev {
+	reverse_proxy 127.0.0.1:3006
+}
+```
+
+With Nginx, the defaults refuse files over 1 MB and write uploads to disk, so set all of these:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3006;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    client_max_body_size 50m;
+    proxy_request_buffering off;
+    proxy_http_version 1.1;
+    proxy_read_timeout 180s;
+}
+```
+
+### Check it
+
+```bash
+curl -fsS https://certify-api.ifclite.dev/api/health | jq
+curl -fsS https://certify-api.ifclite.dev/.well-known/ifc-certify-keys.json | jq -S . | diff - <(jq -S . ~/certify-keys/ifc-certify-keys.json) && echo "key OK"
+```
+
+The health answer must have `"ephemeralKey": false`, the commit from step 1 as `rattleIfcCommit`, and your key id as `keyId`.
+
+## 4. Deploy the site
+
+1. In Vercel, import `LTplus-AG/ifc-lite` as a new project named `ifc-lite-certify`. Set Root Directory to `apps/certify-web`, and keep access to files outside it on.
+2. Keep Production Branch set to `main`. [vercel.json](../certify-web/vercel.json) enables automatic production deployments on every merge to `main` and turns off preview branches.
+3. Add both domains, and create the DNS records that Vercel shows. Neither domain may redirect to the other, because each one publishes the keys itself.
+
+   ```bash
+   vercel domains add certify.ifclite.dev ifc-lite-certify
+   vercel domains add certify.ifclite.com ifc-lite-certify
+   ```
+
+4. Every merge to `main` touching `apps/certify-web` (or its workspace dependencies) triggers a Vercel production deploy automatically.
+
+`vercel.json` forwards only `/.well-known/ifc-certify-keys.json` to `certify-api.ifclite.dev`. It does not forward `/api/*`: the browser uploads straight to the service, whose address is in [.env.production](../certify-web/.env.production). The service must therefore allow both sites as origins, which both files in `deploy/` do. Check both:
+
+```bash
+for site in https://certify.ifclite.dev https://certify.ifclite.com; do
+  curl -fsS "$site/.well-known/ifc-certify-keys.json" | jq -r '.keys[].kid'
+  curl -fsS -D - -o /dev/null -H "Origin: $site" https://certify-api.ifclite.dev/api/health | grep -i access-control-allow-origin
+done
+```
+
+## 5. Smoke-test, then npm
+
+Sign a real file, and verify the receipt without the network:
+
+```bash
+curl -fsS --data-binary @apps/certify-web/public/samples/clean-ifc4.ifc \
+  'https://certify-api.ifclite.dev/api/certify?format=receipt' > /tmp/clean.receipt.json
+npx @ifc-lite/cli@latest verify-receipt /tmp/clean.receipt.json apps/certify-web/public/samples/clean-ifc4.ifc \
+  --pubkey ~/certify-keys/ifc-certify-keys.json
+```
+
+The command prints `GENUINE` and exits with 0. It needs the first CLI release after 0.58.0. Until then, use `https://certify.ifclite.dev/verify`. Also upload a file at `https://certify.ifclite.dev`, which tests CORS and the content security policy.
+
+### `@ifc-lite/rattle-linux-x64`
+
+The site does not need this package. It is `private` today, and [release.yml](../../.github/workflows/release.yml) does not put the programs into its `bin/`, so a release now would publish it empty. In one pull request:
+
+1. Make the release copy the 30 programs, the 6 rule tables and `SHA256SUMS` of the pinned release into `packages/rattle-linux-x64/bin/`, and stop if one is missing.
+2. In its `package.json`, remove `private` and add `"publishConfig": { "access": "public" }`. Add the name to [npm-trusted-publishers.json](../../scripts/npm-trusted-publishers.json).
+3. Before the merge, a maintainer with npm 2FA runs this on that branch, with npm 11.15 or later. It publishes a placeholder and sets up trusted publishing (OIDC) for `release.yml`. Run it without `--execute` first to see what it does.
+
+   ```bash
+   node scripts/bootstrap-npm-package.mjs @ifc-lite/rattle-linux-x64 --execute
+   ```
+
+The next release then publishes the package without a token. Merge soon after: npm drops a new trusted publisher that has not published within 2 days.

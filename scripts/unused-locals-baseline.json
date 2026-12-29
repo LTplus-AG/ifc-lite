@@ -1,5 +1,7 @@
 {
   "apps/autodesk-service": 0,
+  "apps/certify-service": 0,
+  "apps/certify-web": 0,
   "apps/cloud-service": 0,
   "apps/landing": 0,
   "apps/queue-bot": 0,
@@ -17,6 +19,7 @@
   "packages/bcf-api": 0,
   "packages/brand": 0,
   "packages/cache": 0,
+  "packages/certify-receipt": 0,
   "packages/charts": 0,
   "packages/clash": 0,
   "packages/cli": 0,

@@ -35,26 +35,39 @@ export function placementGraph(store: IfcDataStore, view: MutablePropertyView | 
 
   return {
     /** Products that share a target's placement or stand below it, excluding the targets. */
-    dependents(ids: Iterable<number>, { includeSharedPlacement = true } = {}): Set<number> {
+    dependents(ids: Iterable<number>, options: {
+      includeSharedPlacement?: boolean;
+      /** Label placement descendants by the root whose edit they inherit, for multi-root transforms. */
+      rootByProduct?: Map<number, number>;
+    } = {}): Set<number> {
+      const { includeSharedPlacement = true, rootByProduct } = options;
+      const rootByPlacement = rootByProduct ? new Map<number, number>() : undefined;
       const roots = new Set(ids), found = new Set<number>(), seen = new Set<number>();
       const grids = new Set<number>(), rootPlacements = new Set<number>();
       const queue: number[] = [];
-      const enqueue = (id: number) => { if (!seen.has(id)) { seen.add(id); queue.push(id); } };
+      const enqueue = (id: number, root: number | undefined) => {
+        if (seen.has(id)) return;
+        seen.add(id);
+        if (root !== undefined) rootByPlacement?.set(id, root);
+        queue.push(id);
+      };
       for (const root of roots) {
         const { object: placement, type } = row(root);
         if (placement !== null && !view?.isDeleted(placement)) {
           rootPlacements.add(placement);
-          enqueue(placement);
+          enqueue(placement, root);
         }
         if (type === 'IFCGRID' && !view?.isDeleted(root)) grids.add(root);
       }
       for (let i = 0; i < queue.length; i++) {
         const placement = queue[i];
+        const root = rootByPlacement?.get(placement);
         for (const id of referrers(placement)) {
           const { object, parent, type } = row(id);
-          if (parent === placement) enqueue(id);
+          if (parent === placement) enqueue(id, root);
           if (object !== placement || roots.has(id) || (!includeSharedPlacement && rootPlacements.has(placement))) continue;
           found.add(id);
+          if (root !== undefined) rootByProduct?.set(id, root);
           if (type === 'IFCGRID') grids.add(id);
         }
       }

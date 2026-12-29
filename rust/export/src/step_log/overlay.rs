@@ -72,8 +72,7 @@ pub(crate) struct Overlay {
     pub(crate) props: HashMap<(u32, String, String), PropMut>,
     pub(crate) new_psets: HashMap<u32, Vec<PSet>>,
     pub(crate) deleted_psets: HashSet<(u32, String)>,
-    /// Owner -> (source set, defining relation; none for a direct type attachment).
-    pub(crate) deleted_empty_pset_attachments: HashMap<u32, HashSet<(u32, Option<u32>)>>,
+    pub(crate) attachments: super::reattach::AttachmentEdits,
     pub(crate) empty_only_pset_deletions: HashSet<(u32, String)>,
     pub(crate) quant_keys: HashMap<u32, Vec<(String, String)>>,
     pub(crate) quants: HashMap<(u32, String, String), QuantMut>,
@@ -361,9 +360,7 @@ impl Overlay {
         } else {
             self.empty_only_pset_deletions.remove(&name_key);
         }
-        if !empty_attachments.is_empty() {
-            self.deleted_empty_pset_attachments.entry(e).or_default().extend(empty_attachments);
-        }
+        self.delete_attachments(base, e, set, empty_attachments);
         if !base_sets.is_empty() {
             self.deleted_psets.insert(name_key);
         }

@@ -36,6 +36,7 @@ import type { WallAxis } from '@/lib/snap/sources/semantic';
 import type { ViewerState } from '@/store';
 import type { CommandContext, Vec3 } from '../types.js';
 import { inConvexOutline, inRing, wallOutline } from './hosted-wall-outline.js';
+import { slabReader } from './shared-slab-reader.js';
 
 /** A wall for any hosted fill, or a horizontal slab for a bare opening; metres. */
 export interface HostHit {
@@ -189,8 +190,8 @@ function readHostUncached(s: ViewerState, modelId: string, expressId: number): H
   const span = (i: number) => [bounds.min[i] * k, bounds.max[i] * k] as const;
   let footprint: Vec2[] | undefined;
   if (anchor.hostKind === 'slab') {
-    const editor = target?.editor;
-    if (!view || !editor) return null;
+    if (!view || !target) return null;
+    const editor = slabReader(store, target.editor);
     const chain = resolveSlabEditChain(store, view, editor, expressId, k);
     if (!chain) return null;
     if (chain.baseElevation === null) {
@@ -257,7 +258,8 @@ function slabCandidates(ctx: Pick<CommandContext, 'get' | 'modelId' | 'storeyId'
   if (cache.slabs?.key !== key) {
     const reader = new AnchorEntityReader(store, view);
     const hosts: HostHit[] = [];
-    const spatial = effectiveSpatialContext(store, view);
+    // As for the walls above, a joined room holds containment only in the hierarchy.
+    const spatial = store.sharedFile ? null : effectiveSpatialContext(store, view);
     const ids = ['IFCSLAB', 'IFCSLABSTANDARDCASE', 'IFCSLABELEMENTEDCASE'].flatMap(type => [...reader.ids(type)]);
     for (const id of ids) {
       if (effectiveStoreyId(store, id, spatial) !== ctx.storeyId) continue;

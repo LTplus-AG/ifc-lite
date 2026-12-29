@@ -22,6 +22,11 @@ mod plan;
 /// How often the pass over the folded edges may start again.
 const MAX_REPEAT_PASSES: usize = 8;
 
+/// Recursion cap for nested T-junction splits inside [`emit`]. Real walls with
+/// long runs of collinear boundary vertices can nest binary earcut fans deeper
+/// than 4 levels (#14763).
+const MAX_SPLIT_DEPTH: u32 = 64;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Repair { None, Watertight, ExactIndexed }
 
@@ -192,9 +197,10 @@ fn emit_all(
     split
 }
 
-/// Push `tri`, split along the first of its edges that carries apexes. Each
-/// level consumes one of the triangle's original edges, so three levels cover
-/// every edge; the cap is a backstop, not a limit real input reaches.
+/// Push `tri`, split along the first of its edges that carries apexes. A
+/// nested collinear earcut fan can cascade across multiple split edges, so
+/// [`MAX_SPLIT_DEPTH`] is a cycle backstop rather than a shallow cut-off
+/// (#14763).
 ///
 /// A split whose pieces would include a sub-grid sliver is refused and the
 /// triangle kept whole (the T-junction stays). That happens when the
@@ -233,18 +239,20 @@ fn emit(
         if repair == Repair::ExactIndexed && !pw.iter().all(|v| v.is_finite()) {
             continue; // invalid geometry keeps the legacy index-only path
         }
-        let mut points = vec![pos_of(mesh, u)];
-        points.extend(
-            ordered
-                .iter()
-                .map(|a| a.key.map(|c| f32::from_bits(c) as f64)),
-        );
-        points.push(pos_of(mesh, v));
-        if depth == 4
-            || points
+        let refused = depth == MAX_SPLIT_DEPTH || {
+            let mut points = Vec::with_capacity(ordered.len() + 2);
+            points.push(pos_of(mesh, u));
+            points.extend(
+                ordered
+                    .iter()
+                    .map(|a| a.key.map(|c| f32::from_bits(c) as f64)),
+            );
+            points.push(pos_of(mesh, v));
+            points
                 .windows(2)
                 .any(|s| height(s[0], s[1], pw).is_none_or(|h| h < h_eps))
-        {
+        };
+        if refused {
             plan.refuse(mesh, u, v);
             continue;
         }

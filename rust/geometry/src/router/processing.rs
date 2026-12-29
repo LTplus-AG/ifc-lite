@@ -52,6 +52,10 @@ pub(crate) enum SourceHygiene {
     /// Boolean inputs also split exactly collinear cap seams at an existing
     /// same-face apex index, without changing vertex arrays (#7292).
     BooleanOperand,
+    /// Void hosts run [`Mesh::clean_degenerate_exact_indexed`] first and,
+    /// when that opens a closed host, retry with watertight T-junction repair
+    /// (#14763).
+    VoidHost,
 }
 
 impl SourceHygiene {
@@ -66,6 +70,7 @@ impl SourceHygiene {
             Self::Watertight => mesh.clean_degenerate_watertight(),
             Self::IndexOnly => mesh.clean_degenerate(),
             Self::BooleanOperand => mesh.clean_degenerate_exact_indexed(),
+            Self::VoidHost => mesh.clean_degenerate_void_host(),
         }
     }
 }

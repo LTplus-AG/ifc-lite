@@ -17,6 +17,8 @@ import { captureAnalysisStamp, isAnalysisStale, type AnalysisStamp } from '@/hoo
 import { isNativeWorkflowBusy } from '../flow/run-session';
 import { sameModelEvidence } from '@/lib/model-evidence-inputs';
 import { evaluatorModelsFromState, definedModelTagIdsOf } from '../model-tags/evaluator-models';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { RefusalError } from '@/lib/refusal';
 import { runIdsCheck } from '../validation/run-ids-check';
 import { runInformationCheck } from '../validation/run-information-check';
 
@@ -79,11 +81,11 @@ function addResult(checks: DryRunCheck[], index: number, result: SpecificationRe
 }
 
 function begin(kind: DryRun['kind'], subject: unknown): DryRun {
-  if (isNativeWorkflowBusy()) throw new Error('A workflow is running; wait or cancel it before a dry run.');
+  if (isNativeWorkflowBusy()) throw new RefusalError(featureRefusal('checks.workflowBusyDryRun'));
   const state = useViewerStore.getState();
-  if (state.models.size === 0) throw new Error('Load a model to dry-run the draft.');
+  if (state.models.size === 0) throw new RefusalError(featureRefusal('draft.noModel'));
   // A run over models without parsed data would check nothing and still look complete.
-  if (![...state.models.values()].some(model => model.ifcDataStore)) throw new Error('No loaded model has parsed data to dry-run the draft on.');
+  if (![...state.models.values()].some(model => model.ifcDataStore)) throw new RefusalError(featureRefusal('draft.noModelData'));
   return { kind, subject: JSON.stringify(subject), stamp: captureAnalysisStamp(), models: state.models,
     checkedModels: [], skippedModels: [], checks: [] };
 }

@@ -8,8 +8,10 @@
  * live overlay, STEP export (with sibling pset rewrite), and reopen.
  *
  * Serialized overlays (`snapshotOverlay`/`restoreOverlay`) do not persist
- * in-memory compound records; unrecorded raw `UPDATE_PROPERTY` replay refuses
- * incompatible value/type pairs atomically rather than corrupting exports.
+ * in-memory compound records, but each record names the type and unit before
+ * its edit (#14668). In a history of an earlier version, without them, raw
+ * `UPDATE_PROPERTY` replay refuses incompatible value/type pairs atomically
+ * rather than corrupting exports.
  */
 
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -19,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PropertyValueType } from '@ifc-lite/data';
 import { StepExporter } from '@ifc-lite/export';
-import { MutablePropertyView, restoreOverlay, snapshotOverlay } from '@ifc-lite/mutations';
+import { MutablePropertyView, restoreOverlay, snapshotOverlay, type OverlaySnapshotV1 } from '@ifc-lite/mutations';
 import { IfcParser, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { EntityNode } from '@ifc-lite/query';
 import { fullScope } from '../auth/scope.js';
@@ -35,6 +37,13 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '../../../..');
 const FZK_FIXTURE = resolve(REPO_ROOT, 'apps/viewer/public/_fixtures/AC20-FZK-Haus.ifc');
 const SNAPSHOT_HASH = 'a'.repeat(64);
+
+/** The snapshot as an earlier version wrote it: records without the type and unit before the edit (#14668). */
+function earlierVersion(snapshot: string): string {
+  const saved = JSON.parse(snapshot) as OverlaySnapshotV1;
+  for (const row of saved.journal) { delete row.oldFromFile; delete row.oldValueType; delete row.oldUnit; }
+  return JSON.stringify(saved);
+}
 
 const SYNTHETIC_IFC = `ISO-10303-21;
 HEADER;
@@ -350,7 +359,35 @@ describe('MCP undo of type-changing, unit-bearing, null, repeated, same-type, ba
   });
 });
 
-describe('serialized-overlay undo limitation and fail-closed raw replay', () => {
+describe('undo in a restored overlay (#14668)', () => {
+  it('brings back value, type and unit of edited and deleted properties', async () => {
+    const store = await parseStep(SYNTHETIC_IFC);
+    const open = () => {
+      const view = new MutablePropertyView(store.properties, 'm');
+      view.setOnDemandExtractor((id, current = view, occ = id) => extractPropertiesOnDemand(store, id, current, occ));
+      return view;
+    };
+    const view = open(), set = 'Pset_WallCommon', before = structuredClone(view.getForEntity(10));
+    view.setProperty(10, set, 'FireRating', 90, PropertyValueType.Integer);
+    view.setProperty(10, set, 'ClearHeight', 'high', PropertyValueType.Label);
+    view.setProperty(10, set, 'ClearHeight', 3, PropertyValueType.Real, 'MILLIMETRE');
+    view.deleteProperty(10, set, 'ClearHeight');
+    const restored = open();
+    restoreOverlay(restored, snapshotOverlay(view, { sourceContentHash: SNAPSHOT_HASH }), { sourceContentHash: SNAPSHOT_HASH });
+    const row = () => restored.getForEntity(10)[0].properties.find(p => p.name === 'ClearHeight');
+    expect(undoPendingMutations(restored, 1)).toBe(1);
+    expect(row()).toMatchObject({ value: 3, type: PropertyValueType.Real, unit: 'MILLIMETRE' });
+    expect(undoPendingMutations(restored, 1)).toBe(1);
+    expect(row()).toMatchObject({ value: 'high', type: PropertyValueType.Label });
+    expect(undoPendingMutations(restored, 2)).toBe(2);
+    expect(restored.getForEntity(10)).toEqual(before);
+    const save = (from: MutablePropertyView) => new TextDecoder().decode(new StepExporter(store, from).export({ schema: 'IFC4', applyMutations: true }).content);
+    const records = (text: string) => text.split('\n').filter(line => line.includes('IFCPROPERTY'));
+    expect(records(save(restored))).toEqual(records(save(open())));
+  });
+});
+
+describe('fail-closed raw replay of a history of an earlier version', () => {
   it('refuses unrecorded type-changing replay after overlay snapshot/restore without corrupting state', async () => {
     const { ctx, model } = await openSession(syntheticPath);
     await call(ctx, 'entity_set_property', {
@@ -364,7 +401,7 @@ describe('serialized-overlay undo limitation and fail-closed raw replay', () => 
     });
 
     // Round-trip through serialized OverlaySnapshotV1 (drops in-memory compound records).
-    const snapshot = snapshotOverlay(model.backend.getMutationView()!, { sourceContentHash: SNAPSHOT_HASH });
+    const snapshot = earlierVersion(snapshotOverlay(model.backend.getMutationView()!, { sourceContentHash: SNAPSHOT_HASH }));
     const store = await parseStep(SYNTHETIC_IFC);
     const restored = new MutablePropertyView(store.properties, 'm');
     restored.setOnDemandExtractor((id, current = restored, occ = id) => extractPropertiesOnDemand(store, id, current, occ));
@@ -407,7 +444,7 @@ describe('serialized-overlay undo limitation and fail-closed raw replay', () => 
     const liveView = model.backend.getMutationView()!;
     liveView.setProperty(10, 'Pset_WallCommon', 'LogicalUnknown', true, PropertyValueType.Logical);
 
-    const snapshot = snapshotOverlay(liveView, { sourceContentHash: SNAPSHOT_HASH });
+    const snapshot = earlierVersion(snapshotOverlay(liveView, { sourceContentHash: SNAPSHOT_HASH }));
     const store = await parseStep(SYNTHETIC_IFC);
     const restored = new MutablePropertyView(store.properties, 'm');
     restored.setOnDemandExtractor((id, current = restored, occ = id) => extractPropertiesOnDemand(store, id, current, occ));
@@ -523,6 +560,32 @@ describe('serialized-overlay undo limitation and fail-closed raw replay', () => 
     });
   });
 
+  it('restores exact wide Integer digits but refuses a label atomically in legacy undo (#14356)', async () => {
+    const digits = '100000000000000000001'; // Number would lose the last digit.
+    const store = await parseStep(SYNTHETIC_IFC.replace("IFCLABEL('W-01')", `IFCINTEGER(${digits})`));
+    const open = () => {
+      const view = new MutablePropertyView(store.properties, 'm');
+      view.setOnDemandExtractor((id, current = view, occ = id) => extractPropertiesOnDemand(store, id, current, occ));
+      return view;
+    };
+    const view = open(), set = 'Pset_WallCommon';
+    view.setProperty(10, set, 'FireRating', 90, PropertyValueType.Integer);
+    view.setProperty(10, set, 'Reference', 2, PropertyValueType.Integer);
+    const source = { sourceContentHash: SNAPSHOT_HASH };
+    const restored = open();
+    restoreOverlay(restored, earlierVersion(snapshotOverlay(view, source)), source);
+
+    const before = restored.getMutations();
+    expect(() => undoPendingMutations(restored, 2)).toThrow(/FireRating/);
+    expect(restored.getMutations()).toEqual(before);
+    expect(restored.getPropertyValue(10, set, 'FireRating')).toBe(90);
+    expect(restored.getPropertyValue(10, set, 'Reference')).toBe(2);
+    expect(undoPendingMutations(restored, 1)).toBe(1);
+    expect(restored.getPropertyValue(10, set, 'Reference')).toBe(digits);
+    const step = new StepExporter(store, restored).export({ schema: 'IFC4', applyMutations: true });
+    expect(new TextDecoder().decode(step.content)).toContain(`IFCINTEGER(${digits})`);
+  });
+
   it('refuses restored ±1e21 Real->Integer raw undo atomically while allowing adjacent ±1e20 under Integer and ±1e21 under Real (#14356)', async () => {
     const bigRealIfc = `ISO-10303-21;
 HEADER;
@@ -555,7 +618,7 @@ END-ISO-10303-21;
     view.setProperty(10, 'Pset_WallCommon', 'AdjNeg', -2, PropertyValueType.Integer);
     view.setProperty(10, 'Pset_WallCommon', 'SameRealPos', 2.5, PropertyValueType.Real);
 
-    const snapshot = snapshotOverlay(view, { sourceContentHash: SNAPSHOT_HASH });
+    const snapshot = earlierVersion(snapshotOverlay(view, { sourceContentHash: SNAPSHOT_HASH }));
     const restoredStore = await parseStep(bigRealIfc);
     const restored = new MutablePropertyView(restoredStore.properties, 'm');
     restored.setOnDemandExtractor((id, current = restored, occ = id) => extractPropertiesOnDemand(restoredStore, id, current, occ));
@@ -583,8 +646,8 @@ END-ISO-10303-21;
     expect(undoPendingMutations(restored, 3)).toBe(3);
     expect(restored.getMutations()).toEqual(beforeMulti.slice(0, 3));
     expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'SameRealPos')).toBe(1e21);
-    expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'AdjPos')).toBe(1e20);
-    expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'AdjNeg')).toBe(-1e20);
+    expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'AdjPos')).toBe('100000000000000000000');
+    expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'AdjNeg')).toBe('-100000000000000000000');
 
     const exported = new TextDecoder().decode(new StepExporter(restoredStore, restored).export({ schema: 'IFC4', applyMutations: true }).content);
     expect(exported).toContain("IFCPROPERTYSINGLEVALUE('AdjPos',$,IFCINTEGER(100000000000000000000),$)");
@@ -607,7 +670,7 @@ END-ISO-10303-21;
     const posView = new MutablePropertyView(sourceStore.properties, 'm');
     posView.setOnDemandExtractor((id, current = posView, occ = id) => extractPropertiesOnDemand(sourceStore, id, current, occ));
     posView.setProperty(10, 'Pset_WallCommon', 'BigPos', 1, PropertyValueType.Integer);
-    const posSnap = snapshotOverlay(posView, { sourceContentHash: SNAPSHOT_HASH });
+    const posSnap = earlierVersion(snapshotOverlay(posView, { sourceContentHash: SNAPSHOT_HASH }));
     const posStore = await parseStep(bigRealIfc);
     const posRestored = new MutablePropertyView(posStore.properties, 'm');
     posRestored.setOnDemandExtractor((id, current = posRestored, occ = id) => extractPropertiesOnDemand(posStore, id, current, occ));

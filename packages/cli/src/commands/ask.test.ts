@@ -17,7 +17,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const createHeadlessContext = vi.hoisted(() => vi.fn());
-vi.mock('../loader.js', () => ({ createHeadlessContext }));
+vi.mock('../loader.js', () => ({ createHeadlessContext, createReadOnlyContext: createHeadlessContext }));
 
 const { askCommand, RECIPES } = await import('./ask.js');
 

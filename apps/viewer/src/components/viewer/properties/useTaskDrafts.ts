@@ -18,7 +18,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ScheduleTaskInfo } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
-import { parseIsoDate } from '@/store/slices/schedule-edit-helpers';
+import { extractIsoOffset, parseIsoDate } from '@/store/slices/schedule-edit-helpers';
 import { taskStartIso, taskExplicitFinishIso, taskDurationIso } from '@/store/slices/schedule-task-dates';
 
 export type TaskDraftField = 'name' | 'identification' | 'start' | 'finish' | 'duration';
@@ -66,7 +66,7 @@ export function useTaskDrafts(taskGlobalId: string, task: ScheduleTaskInfo | nul
 
   const edit = (field: TaskDraftField, value: string) => {
     setState((s) => ({ ...s, drafts: { ...s.drafts, [field]: value } }));
-    const patch = timePatch(field, value);
+    const patch = timePatch(field, value, task);
     if (!patch) {
       // A cleared date segment supersedes the pending value for that input.
       if ((field === 'start' || field === 'finish') && pending.current?.field === field) {
@@ -97,9 +97,16 @@ export function useTaskDrafts(taskGlobalId: string, task: ScheduleTaskInfo | nul
 }
 
 /** The store patch a time draft commits; null for a text field or an incomplete time value. */
-function timePatch(field: TaskDraftField, value: string): TimePatch | null {
-  if (field === 'start') return value ? { scheduleStart: `${value}:00` } : null;
-  if (field === 'finish') return value ? { scheduleFinish: `${value}:00` } : null;
+function timePatch(field: TaskDraftField, value: string, task: ScheduleTaskInfo | null): TimePatch | null {
+  if (field === 'start' || field === 'finish') {
+    if (!value) return null;
+    const withSeconds = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) ? `${value}:00` : value;
+    const startIso = task ? taskStartIso(task) : undefined;
+    const finishIso = task ? taskExplicitFinishIso(task) : undefined;
+    const sourceIso = field === 'start' ? (startIso ?? finishIso) : (finishIso ?? startIso);
+    const iso = extractIsoOffset(value) ? withSeconds : `${withSeconds}${extractIsoOffset(sourceIso)}`;
+    return field === 'start' ? { scheduleStart: iso } : { scheduleFinish: iso };
+  }
   if (field !== 'duration') return null;
   const days = parseFloat(value);
   return Number.isFinite(days) && days >= 0 ? { scheduleDuration: daysToIso(days) } : null;

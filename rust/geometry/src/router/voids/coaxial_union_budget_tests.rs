@@ -26,11 +26,13 @@ fn prepass_recording(spend: u64, back: f64) -> (Vec<bool>, u64, usize) {
     budget::begin();
     (0..spend).for_each(|_| budget::note_escalation());
     set_enabled_override(Some(true));
+    let unsplit = host.triangle_count();
     execution.coaxial_union_prepass(
         &mut host,
         &[&first, &second],
         &mut consumed,
         &mut mutated,
+        unsplit,
         &clipper,
     );
     set_enabled_override(None);
@@ -111,12 +113,14 @@ fn issue_14136_a_cluster_too_large_to_align_is_left_to_the_exact_path() {
     let clipper = ClippingProcessor::new();
     budget::begin();
     budget::note_escalation();
+    let tri_before = result.triangle_count();
     execution.cut_overlapping_cluster(
         &mut result,
         &cands,
         &members,
         &mut consumed,
         &mut mutated,
+        tri_before,
         &clipper,
     );
     assert_eq!(budget::count(), 1, "no boolean began");

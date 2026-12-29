@@ -9,8 +9,8 @@
  */
 
 import { Mountain, X } from 'lucide-react';
-import { SWISS_CONTEXT_CATALOG, type SiteContextLayerKind } from '@ifc-lite/site-context';
-import { useTranslation } from '@/i18n';
+import { SWISS_CONTEXT_CATALOG, type SiteContextLayerKind, type SiteContextProgress } from '@ifc-lite/site-context';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { useViewerStore } from '@/store';
 import type { FederationAddModelOptions } from '@/hooks/modelLoadOptions';
@@ -20,6 +20,7 @@ import { formatFileSize } from '@/lib/recent-files';
 import {
   SITE_CONTEXT_CATEGORIES,
   SITE_CONTEXT_RADII,
+  siteContextCategoryFor,
   type SiteContextCategoryStatus,
   type SiteContextRadius,
 } from '@/store/slices/siteContextSlice';
@@ -29,6 +30,8 @@ import {
 } from '@/lib/site-context/site-context-anchor';
 import { CONTEXT_VISUAL_STYLES, type ContextVisualStyle } from '@/lib/site-context/context-lookdev';
 import { applySiteContextVisualStyle } from '@/lib/site-context/apply-lookdev-style';
+import { shownIssue } from '@/lib/site-context/shown-issue';
+import { IssueList } from './IssueList';
 import { LabeledChoice } from './LabeledChoice';
 import { WorldContextToggle } from './WorldContextToggle';
 
@@ -45,6 +48,13 @@ const CATEGORY_KEY = {
   buildings: 'siteContext.category.buildings',
   vegetation: 'siteContext.category.vegetation',
 } as const satisfies Record<SiteContextLayerKind, string>;
+
+/** The package reports its stage in English; the panel words it. */
+const STAGE_KEY: Record<SiteContextProgress['stage'], TranslationKey> = {
+  'terrain-grid': 'siteContext.worldwide.loadingTerrain', 'terrain-mesh': 'featureRefusal.site.stage.terrainMesh',
+  parcel: 'featureRefusal.site.stage.parcel', oereb: 'featureRefusal.site.stage.oereb',
+  buildings: 'siteContext.worldwide.loadingBuildings', vegetation: 'featureRefusal.site.stage.vegetation', done: 'featureRefusal.site.stage.done',
+};
 
 const STATUS_KEY = {
   idle: 'siteContext.status.idle',
@@ -86,8 +96,9 @@ export function SwissLayersPanel({
   const contextModels = useViewerStore((s) => s.siteContextModels);
   const progress = useViewerStore((s) => s.siteContextProgress);
   const running = useViewerStore((s) => s.siteContextAbort !== null);
-  const stats = useViewerStore((s) => s.siteContextStats);
-  const error = useViewerStore((s) => s.siteContextError);
+  const ownRun = useViewerStore((s) => s.siteContextRunModelId === modelId);
+  const stats = useViewerStore((s) => (ownRun ? s.siteContextStats : null));
+  const error = useViewerStore((s) => (ownRun ? s.siteContextError : null));
   const visualStyle = useViewerStore((s) => s.siteContextVisualStyle);
   const otherAnchorName = useViewerStore((s) => {
     const other = Object.values(s.siteContextCategories).find(
@@ -99,9 +110,19 @@ export function SwissLayersPanel({
   const { radius, categories: selected, imagery } = useViewerStore((s) => s.swissContextChoice);
   const choose = useViewerStore((s) => s.setSwissContextChoice);
 
+  const failureOf = (kind: SiteContextLayerKind) => {
+    const record = siteContextCategoryFor(categories[kind], modelId);
+    return record?.status === 'error' && record.issues[0] ? shownIssue(record.issues[0], t) : undefined;
+  };
+  /** One outage fails several layers for one reason, which is said once. */
+  const newFailureOf = (kind: SiteContextLayerKind) => {
+    const failure = failureOf(kind);
+    return failure !== error && SITE_CONTEXT_CATEGORIES.find((other) => failureOf(other) === failure) === kind ? failure : undefined;
+  };
+
   const start = () => {
     const attempt = ++latestAttempt;
-    useViewerStore.getState().setSiteContextError(null, null);
+    useViewerStore.getState().setSiteContextError(null, modelId, null);
     void runForCurrentSiteContextAnchor(
       modelId,
       anchor,
@@ -121,7 +142,7 @@ export function SwissLayersPanel({
         ),
     ).catch((failure: unknown) => {
       console.warn('[site-context] load failed:', failure);
-      if (attempt === latestAttempt) useViewerStore.getState().setSiteContextError(null, failure instanceof Error ? failure.message : String(failure));
+      if (attempt === latestAttempt) useViewerStore.getState().setSiteContextError(null, modelId, failure instanceof Error ? failure.message : String(failure));
     });
   };
 
@@ -152,10 +173,12 @@ export function SwissLayersPanel({
       <fieldset className="min-w-0 space-y-3" disabled={running}>
         <legend className="text-xs text-muted-foreground">{t('siteContext.section.categories')}</legend>
         {SITE_CONTEXT_CATEGORIES.map((kind) => {
-          const result = categories[kind];
-          const loaded = result?.modelId ? models.get(result.modelId) : undefined;
+          const record = categories[kind];
+          const result = siteContextCategoryFor(record, modelId);
+          const loaded = record?.modelId ? models.get(record.modelId) : undefined;
+          const failure = newFailureOf(kind);
           // The category forgets its credits when a load starts, while its layer is still in the scene.
-          const inScene = contextModels.get(result?.modelId ?? '')?.attribution;
+          const inScene = contextModels.get(record?.modelId ?? '')?.attribution;
           const credits = inScene?.length ? inScene : defaultSwissAttribution(kind);
           return (
             <div key={kind} className="min-w-0 space-y-1">
@@ -171,17 +194,9 @@ export function SwissLayersPanel({
                   </span>
                 )}
               </div>
-              {result?.status === 'error' && result.issues[0] && (
-                <p role="alert" className="text-2xs text-error break-words">{result.issues[0].message}</p>
-              )}
-              {result?.status !== 'error' && result?.issues.length ? (
-                <details className="text-2xs text-muted-foreground break-words">
-                  <summary>{t('siteContext.card.issues')} ({result.issues.length})</summary>
-                  {[...new Set(result.issues.map((issue) => issue.message))]
-                    .slice(0, 10)
-                    .map((message) => <p key={message}>{message}</p>)}
-                </details>
-              ) : null}
+              {failure && <p role="alert" className="text-2xs text-error break-words">{failure}</p>}
+              {/* The first issue of a failed layer is its alert. */}
+              <IssueList summary={t('siteContext.card.issues')} messages={result?.issues.map((issue) => shownIssue(issue, t)).filter((message) => message !== failureOf(kind)) ?? []} />
               {credits?.length ? (
                 <details className="text-2xs text-muted-foreground break-words">
                   <summary>{t('siteContext.card.attribution')}</summary>
@@ -197,7 +212,7 @@ export function SwissLayersPanel({
               ) : null}
               {loaded && (
                 <Checkbox
-                  containerClassName="text-xs"
+                  containerClassName="ml-6 text-xs"
                   label={t('siteContext.worldwide.showLayer', { layer: t(CATEGORY_KEY[kind]) })}
                   checked={loaded.visible}
                   onCheckedChange={(checked) => useViewerStore.getState().setModelVisibility(loaded.id, checked)}
@@ -253,7 +268,7 @@ export function SwissLayersPanel({
           </Button>
         )}
       </div>
-      {progress && <output className="block text-xs text-muted-foreground">{progress.message}</output>}
+      {progress && <output className="block text-xs text-muted-foreground">{t(STAGE_KEY[progress.stage])}</output>}
       {error && <p role="alert" className="text-xs text-error break-words">{error}</p>}
       {stats && (
         <p className="text-xs text-muted-foreground">

@@ -6,6 +6,17 @@ import { solarReviewIt } from './it/solar-review';
 import type { Catalogue } from '../registry';
 import { paramDefinitionIt } from './it/param-definition';
 import { siteLayersIt } from './it/site-layers';
+import { noticesIt } from './it/notices';
+import { editRefusalsIt } from './it/edit-refusals';
+import { featureRefusalsIt } from './it/feature-refusals';
+import { storageRefusalsIt } from './it/storage-refusals';
+import { workflowRefusalsIt } from './it/workflow-refusals';
+import { readingRefusalsIt } from './it/reading-refusals';
+import { panelHintsIt } from './it/panel-hints';
+import { terrainRefusalsIt } from './it/terrain-refusals';
+import { exportWarningsIt } from './it/export-warnings';
+import { fileOpeningIt } from './it/file-opening';
+import { captureValidationRefusalsIt } from './it/capture-validation-refusals';
 import { productEditorIt } from './it/product-editor';
 import { ifcrenderIt } from './it/ifcrender';
 import { pack01It } from './it/pack-01';
@@ -127,4 +138,15 @@ export default {
   ...lcaPanelIt,
   ...paramDefinitionIt,
   ...siteLayersIt,
+  ...noticesIt,
+  ...editRefusalsIt,
+  ...featureRefusalsIt,
+  ...storageRefusalsIt,
+  ...workflowRefusalsIt,
+  ...readingRefusalsIt,
+  ...panelHintsIt,
+  ...terrainRefusalsIt,
+  ...exportWarningsIt,
+  ...fileOpeningIt,
+  ...captureValidationRefusalsIt,
 } satisfies Catalogue;

@@ -32,6 +32,8 @@ import {
 import type { FederatedModel } from '../../store/types.js';
 import type { CompareResult } from '../../store/slices/compareSlice.js';
 import { computeFullSourceHashFromBlob } from '../../utils/sourceContentHash.js';
+import { featureRefusal } from '../feature-refusals.js';
+import { failedEdit, type FailedEdit } from '../refusal.js';
 import { downloadBlob, sanitizeFilename } from '../export/download.js';
 import { acceptedSignatures, claimSignature } from './acceptedIdentity.js';
 
@@ -58,23 +60,21 @@ export function modelDigest(model: FederatedModel): Promise<string | null> {
 export async function comparedModelIdentities(
   result: Pick<CompareResult, 'baseModelId' | 'headModelId'>,
   models: ReadonlyMap<string, FederatedModel>,
-): Promise<{ base: ModelIdentity; head: ModelIdentity } | { error: string }> {
+): Promise<{ base: ModelIdentity; head: ModelIdentity } | FailedEdit> {
   const out: Partial<Record<'base' | 'head', ModelIdentity>> = {};
   for (const [side, id] of [['base', result.baseModelId], ['head', result.headModelId]] as const) {
     const model = models.get(id);
-    if (!model) return { error: `Version ${side === 'base' ? 'A' : 'B'} is no longer loaded.` };
+    if (!model) return failedEdit(featureRefusal('sidecar.notLoaded', { version: side === 'base' ? 'A' : 'B' }));
     const hash = await modelDigest(model);
     if (!hash) {
-      return {
-        error: `Cannot digest ${model.name}: the file bytes are not available (restored from cache or composed), so the sidecar cannot be pinned to it.`,
-      };
+      return failedEdit(featureRefusal('sidecar.noBytes', { name: model.name }));
     }
     out[side] = { hash, path: model.name };
   }
   try {
     await initDiff();
   } catch (error) {
-    return { error: `Cannot prepare comparison sidecar: ${error instanceof Error ? error.message : String(error)}` };
+    return failedEdit(featureRefusal('sidecar.prepare', { reason: error instanceof Error ? error.message : String(error) }));
   }
   return { base: out.base!, head: out.head! };
 }
@@ -143,7 +143,7 @@ export function readIdentityMapSidecar(
   // scheme (or GlobalId vs an authored one) is refused with the mismatch
   // rather than silently applied under the wrong reading of `base`/`here`.
   keyProperty?: string,
-): { entries: IdentityMapEntry[] } | { error: string } {
+): { entries: IdentityMapEntry[] } | FailedEdit {
   let sidecar;
   try {
     sidecar = parseIdentityMapSidecar(text);
@@ -151,7 +151,7 @@ export function readIdentityMapSidecar(
     return { error: (err as Error).message };
   }
   const mismatches = identityMapSidecarMismatches(sidecar, { ...identities, keyProperty });
-  if (mismatches.length > 0) return { error: `Sidecar refused: ${mismatches.join('; ')}` };
+  if (mismatches.length > 0) return failedEdit(featureRefusal('sidecar.refused', { reason: mismatches.join('; ') }));
   return { entries: sidecar.entries };
 }
 

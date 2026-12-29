@@ -4,11 +4,14 @@ import { escapeStepString, RelationshipType, safeUtf8Decode } from '@ifc-lite/da
 import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { changedIntegerProperty, type ChangedValue } from './changed-integer-values.js';
 import { serializeNominalValue } from './declared-property-type.js';
+import { wholeCountMeasure } from './quantity-count-value.js';
 import { getCompleteEntityIndex } from './entity-iteration.js';
 import { createSourceRefReader } from './source-ref-bounds.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { skipStepComment, withoutComments } from './step-comment-skip.js';
+import { sourceSlotKeepsUnit } from './step-property-unit-compat.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 
 interface PropertyPatch { offset: number; length: number; bytes: Uint8Array; }
@@ -42,10 +45,11 @@ function privateSourceRecords(bytes: Uint8Array, setId: number, propertyId: numb
 }
 
 /** A single live SET of an existing private IfcPropertySingleValue keeps its
- * identities, updating only FILE_NAME's timestamp and NominalValue. */
+ * identities, updating only FILE_NAME's timestamp and NominalValue. The
+ * change names the value if it is not written as given (#14819). */
 export function patchSourceProperty(
   store: IfcDataStore, source: IfcSourceBytes, view: MutablePropertyView, timeStamp?: string,
-): Uint8Array | undefined {
+): { content: Uint8Array; changedValues: ChangedValue[] } | undefined {
   // The display-oriented effective diff can hide a second mutation whose
   // value string stayed the same while its IFC type changed. Check the
   // stored overlay groups before using the diff to locate the property.
@@ -61,7 +65,7 @@ export function patchSourceProperty(
   const properties = sets.length === 1 ? sets[0].properties.filter((property) => property.name === name) : [];
   if (properties.length !== 1) return undefined;
   const [property] = properties;
-  const replacement = serializeNominalValue(property.value, property.type, property.dataType);
+  const replacement = wholeCountMeasure(serializeNominalValue(property.value, property.type, property.dataType), store.schemaVersion);
   if (replacement.startsWith('(')) return undefined;
 
   const index = getCompleteEntityIndex(store);
@@ -100,6 +104,7 @@ export function patchSourceProperty(
   if (matches.length !== 1) return undefined;
   const [{ id, member }] = matches;
   if (member.record.type !== 'IFCPROPERTYSINGLEVALUE' || member.record.slots.length !== 4) return undefined;
+  if (withoutComments(member.record.slots[3]) !== '$' && !sourceSlotKeepsUnit(member.record.slots[2], mutation.valueType, mutation.value)) return undefined;
 
   const patch = propertyPatch(source, member, replacement);
   if (!patch) return undefined;
@@ -115,7 +120,8 @@ export function patchSourceProperty(
     const content = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
     let dst = 0;
     for (const part of parts) { content.set(part, dst); dst += part.length; }
-    return content;
+    const changed = changedIntegerProperty(store, entityId, id, setName, property, replacement);
+    return { content, changedValues: changed === null ? [] : [changed] };
   });
 }
 

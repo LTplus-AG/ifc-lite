@@ -6,7 +6,8 @@ import { ALIGN_MODES, alignMoves, alignShift, type AlignMode, type PlanBox } fro
 import { expandAffectedSet } from '@ifc-lite/export';
 import { readWallJoinRels } from './wall-join-read.js';
 import { effectiveStoreyId } from './edit/effective-storey.js';
-import { planElementTransform } from './element-transform-plan.js';
+import { planPlacementTransform } from './element-transform-plan.js';
+import { placementGraph } from './edit/placement-graph.js';
 import { transformElementsInStore, type ElementTransformInput, type ElementTransformResult } from './element-transform-edit.js';
 
 export interface ElementAlignParams {
@@ -29,7 +30,7 @@ export function alignElementsInStore(
     if (!box || ![...box.min, ...box.max, box.z0, box.z1].every(Number.isFinite)
       || box.min[0] > box.max[0] || box.min[1] > box.max[1] || box.z0 > box.z1) throw new Error(`Align requires current native geometry for #${id}`);
   }
-  const plan = planElementTransform({ ...input, selected: params.targets, storeyOf: input.storeyOf ?? (id => effectiveStoreyId(input.dataStore, input.view, id) ?? null) });
+  const plan = planPlacementTransform({ ...input, selected: params.targets, storeyOf: input.storeyOf ?? (id => effectiveStoreyId(input.dataStore, input.view, id) ?? null) }, () => 'move');
   // A selected host governs dependants below its placement: aligning the
   // child independently would move its cut twice or detach it from the host.
   const moves = alignMoves({ ...params, carried: plan.carried, boxes });
@@ -45,8 +46,12 @@ export function alignElementsInStore(
     const [u, v] = alignShift(params.mode, boxes.get(params.reference)!, boxes.get(id)!);
     return { id, shift: [u, v] };
   });
+  const graph = placementGraph(input.dataStore, input.view);
   for (const move of requested) {
-    for (const id of expandAffectedSet(input.dataStore, input.view, [move.id], 'hostsChanged')) {
+    // A wall below an assembly carries its opening even when a separately
+    // targeted door also brings that opening into the plan (#14992).
+    const below = graph.dependents([move.id], { includeSharedPlacement: false });
+    for (const id of expandAffectedSet(input.dataStore, input.view, [move.id, ...below], 'hostsChanged')) {
       if (moving.has(move.id)) movingAffected.add(id);
       if (id === params.reference && movingAffected.has(id)) throw new Error('The Align reference would move with a target');
       const prior = shifts.get(id);
@@ -54,6 +59,9 @@ export function alignElementsInStore(
       shifts.set(id, move.shift);
     }
     shifts.set(move.id, move.shift);
+  }
+  if (graph.dependents(movingAffected).has(params.reference)) {
+    throw new Error('The Align reference would move with a target');
   }
   const joinedEnds = new Map<string, [number, number]>();
   for (const rel of readWallJoinRels(input.dataStore, input.view)) {

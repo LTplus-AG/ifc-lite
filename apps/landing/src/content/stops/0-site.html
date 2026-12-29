@@ -1,0 +1,33 @@
+<!-- This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<title>IFC, all the way down.</title>
+<lead>
+  <p>Open-source tools to read, view, query, edit and check IFC building models. In the browser, in Node, in Rust.</p>
+</lead>
+<acts>
+  <p class="acts"><a class="btn main" href="https://ifclite.com">Open the viewer</a> <button class="btn mono" type="button" data-copy="npx create-ifc-lite my-viewer --template react" title="npx create-ifc-lite my-viewer --template react" aria-label="Copy command: npx create-ifc-lite my-viewer --template react">npx create-ifc-lite<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3"/></svg></button></p>
+</acts>
+<what>
+  <dl class="rows">
+    <div><dt>Reads</dt><dd>IFC2X3, IFC4 and IFC4X3. IFC5 (IFCX) is in beta.</dd></div>
+    <div><dt>Runs in</dt><dd>Browser, Node, Rust, Python and the terminal.</dd></div>
+    <div><dt>Costs</dt><dd>Nothing. Open source under MPL-2.0.</dd></div>
+  </dl>
+</what>
+<how>
+  <x-code lang="sh" title="A viewer of your own">
+npx create-ifc-lite my-viewer --template react
+cd my-viewer && npm ci && npm run dev
+  </x-code>
+  <x-code lang="sh" title="A question to a file, nothing to install">
+npx @ifc-lite/cli info model.ifc
+  </x-code>
+  <p class="more"><a href="/docs/guide/quickstart/">Quick start</a> <a href="/docs/guide/installation/">Installation</a></p>
+</how>
+<proof>
+  <dl class="nums">
+    <div><dt>{{packages.count}}</dt><dd>packages on npm, plus Rust crates and a Python wheel</dd></div>
+    <div><dt>MPL-2.0</dt><dd>use it in closed products, share changes to its own files</dd></div>
+  </dl>
+  <p>Development, issues and test results are public.</p>
+  <p class="more"><a href="https://github.com/LTplus-AG/ifc-lite">GitHub</a> <a href="https://github.com/LTplus-AG/ifc-lite/issues">Issues</a> <a href="https://discord.gg/NtGyhM9pCX">Discord</a></p>
+</proof>

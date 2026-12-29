@@ -69,7 +69,7 @@ export function SemanticProfileControls({ profile, onProfile, onError }: Semanti
       downloadFile(JSON.stringify({ profile, artifacts }, null, 2), 'semantic-profile.json', 'application/json');
     } catch (error) { onError(error instanceof Error ? error.message : String(error)); }
   }
-  return <details className="rounded border border-border p-2">
+  return <details className="rounded border border-border p-2 @max-3xs/panel:px-1">
     <summary>{t('semantic.profileControls')}</summary>
     <p className="my-2 break-all text-sm">{profile.id} · {profile.version}</p>
     <label className="block text-sm">{t('semantic.profileDefinition')}<Textarea className="bg-background" rows={6} value={definition} onChange={event => setDefinition(event.target.value)} /></label>

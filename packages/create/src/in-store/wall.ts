@@ -37,6 +37,7 @@ import {
   emitRectangleProfile,
   ownerHistoryRef,
   productGuid,
+  stepText,
 } from './_emit-helpers.js';
 import { wallBodyOutline, type WallAlignment, type WallEndCut, type WallJoinWall } from './wall-join.js';
 
@@ -243,12 +244,12 @@ export function addWallToStore(
   const wallAttrs: Array<unknown> = [
     productGuid(params, anchor.guidRandom),
     ownerHistoryRef(ownerHistoryId),
-    params.Name ?? 'Wall',
-    params.Description ?? null,
-    params.ObjectType ?? null,
+    stepText(params.Name ?? 'Wall'),
+    stepText(params.Description),
+    stepText(params.ObjectType),
     `#${placementId}`,
     `#${productShapeId}`,
-    params.Tag ?? null,
+    stepText(params.Tag),
   ];
   if ((anchor.schema ?? 'IFC4') !== 'IFC2X3') {
     // Default to NOTDEFINED so we don't make a semantic claim about

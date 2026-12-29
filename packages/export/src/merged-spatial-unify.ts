@@ -12,7 +12,7 @@ import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { refList, singleRef } from './merged-empty-containers-refs.js';
 import type { MergeSetup, MergeStoreAccess, RootContainerLookup, SpatialLookup } from './merged-exporter-types.js';
 import { globalIdOfToken } from './merged-guid.js';
-import { byUniqueGuid, matchStoreys, type ModelStoreys } from './merged-storey-match.js';
+import { byUniqueGuid, matchStoreys, type ModelStoreys, type MovedStorey } from './merged-storey-match.js';
 import { stepArgumentListOpen } from './step-record-frame.js';
 import { parseStepNumber } from './step-slot-grammar.js';
 
@@ -213,7 +213,7 @@ export function unifySpatialEntities(
   skipEntityIds: Set<number>,
   mergeModes: Pick<MergeSetup, 'mergeSites' | 'mergeBuildings' | 'mergeStoreys'>,
   access: SpatialStoreAccess,
-): { moved: Map<number, string>; apart: Set<number> } {
+): { moved: Map<number, MovedStorey>; apart: Set<number> } {
   const rootMatches = (typeUpper: string, first: RootContainerLookup, mode: 'single' | 'by-name' | undefined) =>
     matchRootContainers(access.findEntitiesByType(dataStore, typeUpper), dataStore, first, mode, access.extractStepAttribute);
   const sites = rootMatches('IFCSITE', lookup.sites, mergeModes.mergeSites);

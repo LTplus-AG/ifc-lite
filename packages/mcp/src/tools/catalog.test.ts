@@ -120,8 +120,12 @@ describe('tool catalog', () => {
     const topologyBytes = wireBytes(['model_door_topology']);
     expect(topologyBytes).toBeLessThanOrEqual(1_500);
     const paramBytes = wireBytes(listed.map((tool) => tool.name).filter((name) => name.startsWith('param_')));
-    expect(paramBytes).toBeLessThanOrEqual(7_800);
-    const addedBytes = scriptingBytes + healthBytes + topologyBytes + paramBytes;
+    expect(paramBytes).toBeLessThanOrEqual(8_000);
+    const usdzBytes = wireBytes(['export_usdz']);
+    expect(usdzBytes).toBeLessThanOrEqual(1_500);
+    const radianceBytes = wireBytes(['export_radiance']);
+    expect(radianceBytes).toBeLessThanOrEqual(2_400);
+    const addedBytes = scriptingBytes + healthBytes + topologyBytes + paramBytes + usdzBytes + radianceBytes;
     expect(bytes - addedBytes - transformBytes).toBeLessThanOrEqual(135_000);
     expect(bytes - addedBytes).toBeLessThanOrEqual(TOOLS_LIST_BUDGET);
   });

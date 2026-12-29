@@ -59,18 +59,25 @@ fn a_load_error_lists_the_errors_and_locates_the_first() {
     assert!(message.ends_with("; and 1 more"), "{message}");
 
     // An unsupported member is no load error, but the message counts it too.
-    let with_unsupported = definition.replacen(r#""ops":[{"#, r#""ops":[{"emit":false,"#, 1);
+    let with_unsupported = definition
+        .replacen(r#""ops":[{"#, &format!(r#""ops":[{{"clips":{CLIPS},"#), 1)
+        .replace("ifcx-param/1.0", CLIPS_SINCE);
     assert_ne!(with_unsupported, definition);
     let json = load_diagnostic(&with_unsupported);
     let message = json["message"].as_str().unwrap();
     assert!(message.ends_with("; and 2 more"), "{message}");
 }
 
-/// The fixture with `count` ops that use `emit: false`, which is not supported yet.
+/// `clips` is a member of language 1.2 that ifcx-param does not evaluate yet.
+const CLIPS: &str = r#"{"args":[true],"op":"lit"}"#;
+const CLIPS_SINCE: &str = "ifcx-param/1.2";
+
+/// The fixture with `count` ops that use `clips`.
 fn with_unsupported_ops(count: usize) -> String {
     let Value::Object(mut root) = parse(FIXTURE).unwrap() else {
         panic!("the fixture is an object")
     };
+    root.insert("language".into(), Value::String(CLIPS_SINCE.into()));
     let Some(Value::Array(representations)) = root.get_mut("representations") else {
         panic!("the fixture has representations")
     };
@@ -83,7 +90,7 @@ fn with_unsupported_ops(count: usize) -> String {
     let Value::Object(op) = &mut ops[0] else {
         panic!("an op is an object")
     };
-    op.insert("emit".into(), Value::Bool(false));
+    op.insert("clips".into(), parse(CLIPS).unwrap());
     let copy = op.clone();
     ops.extend((1..count).map(|i| {
         let mut op = copy.clone();
@@ -98,7 +105,7 @@ fn with_unsupported_ops(count: usize) -> String {
 fn an_unsupported_member_reports_code_unsupported() {
     let json = load_diagnostic(&with_unsupported_ops(1));
     assert_eq!(json["code"], "unsupported", "{json}");
-    assert_eq!(json["path"], "#/representations/0/ops/0/emit", "{json}");
+    assert_eq!(json["path"], "#/representations/0/ops/0/clips", "{json}");
 }
 
 /// ifcx-param lists 1,000 unsupported members at most, so a full list gives a lower bound.
@@ -121,3 +128,16 @@ fn a_value_out_of_range_names_its_input() {
     assert_eq!(json["code"], "range", "{json}");
     assert_eq!(json["path"], "#/inputs/depth", "{json}");
 }
+
+/// A plate with a round hole: a `difference` through the ifc-lite kernel.
+#[test]
+fn a_difference_bakes() {
+    let definition = include_str!("../../ifcx-kernel/tests/fixtures/drilled-plate.json");
+    let (_, bake) = evaluate_slice(definition, "{}", &[]).unwrap();
+    let body = &bake.children()["Body"];
+    assert_eq!(body.output_digest, DRILLED_PLATE);
+}
+
+/// The one `rust/ifcx-kernel/tests/booleans` pins.
+const DRILLED_PLATE: &str =
+    "sha256-6a1297d2f5017040e204d22bfba2e4b000c588602faa1d9e633c01fb24a750ca";

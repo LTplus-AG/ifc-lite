@@ -2,10 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { BlobStore, LocalPlacement, ModelSlot, PropertyValue as CollabPropertyValue } from '@ifc-lite/collab';
+import type { BlobStore, ModelSlot } from '@ifc-lite/collab';
 import { extractGeoreferencingOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
-import { bindRoomStepSource, loadRoomStepSource, type ParsedRoomStepSource } from './room-step-source';
+import { bindRoomStepSource, loadRoomStepSource, type ParsedRoomStepSource, type RoomEntityReads } from './room-step-source';
 import { registerRoomSymbolicSource } from './room-symbolic-source';
 import { roomGeoreference } from './room-spatial-context';
 import { modelAppearanceAssets } from '@/lib/appearance/model-assets';
@@ -18,13 +18,8 @@ export async function attachRoomStepSource(options: {
   slot: ModelSlot;
   blobStore: BlobStore;
   sources: Map<string, Promise<ParsedRoomStepSource>>;
-  placementForPath: (path: string) => LocalPlacement | undefined;
-  baselineForPath: (path: string) => LocalPlacement | undefined;
-  structuredForPath: (path: string) => {
-    attributes: Record<string, unknown>;
-    psets: Record<string, Record<string, CollabPropertyValue>>;
-    quantities: Record<string, Record<string, number>>;
-  } | undefined;
+  /** How the document is read, now and again for a file. */
+  reads: RoomEntityReads;
   live: () => boolean;
 }): Promise<void> {
   const { payload, slot } = options;
@@ -60,8 +55,10 @@ export async function attachRoomStepSource(options: {
       REGISTERED_RESOURCES.set(parsed.dataStore, registered);
     }
   }
-  registerRoomSymbolicSource(payload.dataStore, bindRoomStepSource(
-    parsed, slot, payload.pathToId, options.placementForPath, options.baselineForPath,
-    options.structuredForPath,
-  ));
+  const bound = bindRoomStepSource(parsed, slot, payload.pathToId, options.reads);
+  const ci = payload.geometryResult.coordinateInfo;
+  bound.rtcFrame = ci?.wasmRtcFrame;
+  bound.originShift = ci?.originShift;
+  bound.legacyRtcOffset = ci?.wasmRtcFrame ? undefined : ci?.wasmRtcOffset;
+  registerRoomSymbolicSource(payload.dataStore, bound);
 }

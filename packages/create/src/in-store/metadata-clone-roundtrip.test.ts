@@ -25,6 +25,7 @@ it.each(['wall', 'space'] as const)('#6232 persisted %s split keeps actual Pset/
   editor.addQuantitySet(id, 'Qto_ImportedAudit', [{ name: 'DeclaredCount', quantityType: 'COUNT', value: 17 }]);
   const exported = () => new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content;
   store = await parse(exported()); view = new MutablePropertyView(null, 'm'); editor = new StoreEditor(store, view);
+  view.setOnDemandExtractor((entity, current = view, occurrence = entity) => extractPropertiesOnDemand(store, entity, current, occurrence));
   const properties = extractPropertiesOnDemand(store, id), quantities = extractQuantitiesOnDemand(store, id);
   expect(properties.length).toBeGreaterThan(0);
   expect(quantities.length).toBeGreaterThan(0);
@@ -34,12 +35,20 @@ it.each(['wall', 'space'] as const)('#6232 persisted %s split keeps actual Pset/
   const reparsed = await parse(exported());
   const sourceProperties = extractPropertiesOnDemand(reparsed, id), addedProperties = extractPropertiesOnDemand(reparsed, result.addedId);
   const sourceQuantities = extractQuantitiesOnDemand(reparsed, id), addedQuantities = extractQuantitiesOnDemand(reparsed, result.addedId);
+  // The source space keeps its own two sets, with the areas of what is left of it: 6 x 6 of 8 x 6 (#14893, #14921).
+  const left: Record<string, number> = { GrossPlannedArea: 36, NetPlannedArea: 36, GrossFloorArea: 36, NetFloorArea: 36, GrossPerimeter: 24, NetPerimeter: 24, GrossVolume: 108 };
+  const members = (list: readonly { name: string; type: number; value: unknown }[] | undefined, changed: Record<string, number> = {}) =>
+    list?.map(({ name, type, value }) => ({ name, type, value: changed[name] ?? value }));
   for (const set of properties) {
-    expect(sourceProperties.find(actual => actual.globalId === set.globalId)).toEqual(set);
+    const actual = sourceProperties.find(candidate => candidate.globalId === set.globalId);
+    if (set.name === 'Pset_SpaceCommon') expect(members(actual?.properties)).toEqual(members(set.properties, left));
+    else expect(actual).toEqual(set);
     if (set.name !== 'Pset_SpaceCommon') expect(addedProperties.find(actual => actual.globalId === set.globalId)).toEqual(set);
   }
   for (const set of quantities) {
-    expect(sourceQuantities.find(actual => actual.globalId === set.globalId)).toEqual(set);
+    const actual = sourceQuantities.find(candidate => candidate.globalId === set.globalId);
+    if (set.name === 'Qto_SpaceBaseQuantities') expect(members(actual?.quantities)).toEqual(members(set.quantities, left));
+    else expect(actual).toEqual(set);
     if (set.name !== 'Qto_SpaceBaseQuantities') expect(addedQuantities.find(actual => actual.globalId === set.globalId)).toEqual(set);
   }
   if (kind === 'space') {

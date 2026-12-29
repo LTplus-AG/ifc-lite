@@ -21,6 +21,7 @@ import { editOwnershipRefusal, expandAffectedSet } from '@ifc-lite/export';
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import type { EditTarget } from './edit/target.js';
 import { applyFrame, inverseFrame, placementRelativeTo, pointOf, refId, type Vec3 } from './host-geometry-frame.js';
+import { elementUnitRefusal } from './edit/element-unit-guard.js';
 import { AnchorEntityReader } from './resolve-anchor.js';
 
 const TOLERANCE = 0.02;
@@ -118,6 +119,8 @@ export function railingsOnStair(target: EditTarget, stair: StairExtent, candidat
  * owns the atomic transaction; returns the reason when it cannot be written.
  */
 export function refitStairRailing(target: EditTarget, railingId: number, before: StairExtent, after: Pick<StairExtent, 'run' | 'rise'>): string | null {
+  const refusal = elementUnitRefusal(target.dataStore, target.view, railingId);
+  if (refusal) return refusal;
   const reader = new AnchorEntityReader(target.dataStore, target.view);
   const stairPlacementId = refId(reader.entity(before.stairId)?.attributes[5]);
   const found = stairPlacementId === null ? null : onStair(target, railingId, stairPlacementId, before);

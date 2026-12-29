@@ -9,8 +9,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { downloadBlob, sanitizeFilename } from '@/lib/export/download';
-import { makePlacementManifest, parsePlacementManifest, type PlacementManifest } from '@/lib/model-placement/manifest';
-import { placementFrameKey } from '@/lib/model-placement/persistence';
+import { parsePlacementManifest, type PlacementManifest } from '@/lib/model-placement/manifest';
+import { placementFrameKey, workspacePlacementManifest } from '@/lib/model-placement/persistence';
+import { placementExportRefusal } from '@/lib/model-placement/loading-refusal';
+import { whenPlacementCommitted } from './placement-commit';
 
 /** Imported files are validated before offering an explicit instance mapping. */
 export function PlacementFiles() {
@@ -38,8 +40,10 @@ export function PlacementFiles() {
   return <details className="border-t pt-2 text-xs"><summary>{t('repositionPanel.files.summary')}</summary>
     <p className="text-muted-foreground">{t('repositionPanel.files.intro')}</p>
     <Button size="sm" variant="outline" onClick={() => {
-      const state = useViewerStore.getState();
-      const value = makePlacementManifest(state.models, state.modelPlacement.placements, placementFrameKey(state));
+      const state = useViewerStore.getState(), refusal = placementExportRefusal(state);
+      setError(refusal ?? '');
+      if (refusal) return;
+      const value = workspacePlacementManifest(state);
       downloadBlob(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }), `${sanitizeFilename('model-placements')}.json`);
       trackExportCompleted({ format: 'json', surface: 'placement_panel' });
     }}>{t('repositionPanel.files.exportButton')}</Button>
@@ -58,8 +62,9 @@ export function PlacementFiles() {
       <Button size="sm" variant="outline" onClick={() => {
         try {
           if (manifest.models.some((entry) => !bindings.get(entry.instanceId))) throw new Error('Map every saved instance before importing.');
-          useViewerStore.getState().importModelPlacements(manifest, bindings);
-          setManifest(null); setError(''); setStatus(t('repositionPanel.files.statusImported'));
+          whenPlacementCommitted(useViewerStore.getState().importModelPlacements(manifest, bindings), () => {
+            setManifest(null); setError(''); setStatus(t('repositionPanel.files.statusImported'));
+          }, (message) => { setStatus(''); setError(message); });
         } catch (err) { setStatus(''); setError(err instanceof Error ? err.message : String(err)); }
       }}>{t('repositionPanel.files.importButton')}</Button>
     </fieldset>}

@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { resolve as translate } from '@/i18n/registry';
 import type { BCFViewpoint } from '@ifc-lite/bcf';
 import { extractViewpointState, viewpointFromWorld } from '@ifc-lite/bcf';
 import type { Renderer } from '@ifc-lite/renderer';
@@ -21,7 +22,7 @@ export function applyNativeBcfViewpoint(viewpoint: BCFViewpoint, renderer: Rende
   const { setSelectedEntityId, setSelectedEntityIds, setSelectedEntity, addEntitiesToSelection, clearEntitySelection, setHiddenEntities, setIsolatedEntities } = store;
   const getBounds = () => renderFrameBounds(models);
   const getWorldOffset = () => bcfWorldOffset(models, store.geometryResult);
-  const globalIdToExpressId = (guid: string) => lookup(guid, models, store.ifcDataStore);
+  const globalIdToExpressId = (guid: string) => lookup(guid, models, store.ifcDataStore, store.mutationViews);
   if (!renderer) {
     console.warn('[useBCF] Cannot apply viewpoint: no renderer');
     return;
@@ -48,7 +49,7 @@ export function applyNativeBcfViewpoint(viewpoint: BCFViewpoint, renderer: Rende
   const cuts = viewpointSectionPlanes?.filter((plane) => plane.enabled) ?? [];
   if (cuts.length > MAX_SECTION_PLANES) {
     console.warn(`[useBCF] The viewpoint has ${cuts.length} clipping planes; showing the first ${MAX_SECTION_PLANES}.`);
-    toast.info(`This viewpoint has ${cuts.length} clipping planes; the first ${MAX_SECTION_PLANES} are shown.`);
+    toast.info(translate('notices.bcf.tooManyCuts', { total: cuts.length, shown: MAX_SECTION_PLANES }));
   }
   if (cuts.length > 0) {
     showSectionCuts(useViewerStore.getState, cuts.slice(0, MAX_SECTION_PLANES));
@@ -71,16 +72,18 @@ export function applyNativeBcfViewpoint(viewpoint: BCFViewpoint, renderer: Rende
       if (!result) continue;
       // result.expressId is already the federation-offset global id.
       globalIds.push(result.expressId);
-      // Reverse the offset with the SAME store `models` map the forward
-      // mapping used, not the renderer singleton, so refs can never desync
-      // from globalIds if the registry lags the store.
-      const localRef = resolveEntityRef(result.expressId);
+      // Keep the resolved model binding so overlay-allocated ids remain
+      // scoped to their owning model even when model ranges overlap.
+      const localRef = result.modelId === 'legacy'
+        ? resolveEntityRef(result.expressId)
+        : (store.resolveGlobalIdInModel(result.modelId, result.expressId) ?? resolveEntityRef(result.expressId));
       if (localRef) refs.push(localRef);
     }
 
+    // Reset both channels before applying matches so an unresolvable
+    // viewpoint clears stale selection rather than retaining the previous one (#15586).
+    clearEntitySelection();
     if (globalIds.length > 0) {
-      // Reset both channels, then apply the full multi-model selection.
-      clearEntitySelection();
       setSelectedEntityIds(globalIds);
       if (refs.length > 0) addEntitiesToSelection(refs);
       // Pin the primary selection to the first element for consistent
@@ -124,9 +127,7 @@ export function applyNativeBcfViewpoint(viewpoint: BCFViewpoint, renderer: Rende
       // isolation channel off and say why, so the camera and selection
       // the viewpoint DOES carry still land on a visible model.
       setIsolatedEntities(null);
-      toast.info(
-        "Viewpoint visibility not applied: none of its elements are in the loaded model."
-      );
+      toast.info(translate('notices.bcf.visibilityNotApplied'));
     } else {
       // #3338: a viewpoint guid may name a geometry-less assembly whose parts carry the mesh.
       const resolver = useViewerStore.getState().cameraCallbacks.resolveHighlightIds;
@@ -143,7 +144,13 @@ export function applyNativeBcfViewpoint(viewpoint: BCFViewpoint, renderer: Rende
     }
 
     if (hiddenExpressIds.size > 0) {
-      setHiddenEntities(hiddenExpressIds);
+      // #15588: mirror isolation (#3338) — a hidden guid may name a geometry-less
+      // assembly whose rendered parts carry the mesh ids checked by the renderer.
+      const resolver = useViewerStore.getState().cameraCallbacks.resolveHighlightIds;
+      setHiddenEntities(new Set(resolvePresentationIds(resolver, [...hiddenExpressIds])));
+    } else {
+      // Clear stale visibility state when no hidden exception resolves in the loaded models.
+      setHiddenEntities(new Set());
     }
   } else {
     // Clear all visibility state if viewpoint has none

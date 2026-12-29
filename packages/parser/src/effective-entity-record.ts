@@ -2,8 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { IfcAttributeValue } from '@ifc-lite/data';
-import { getAttributeNamesForSchema, normalizeIfcTypeName } from './ifc-schema.js';
+import { getEntitiesIfc2x3, getEntitiesIfc4Express, getEntitiesIfc4x3, type IfcAttributeValue } from '@ifc-lite/data';
+import { carryIntegerDigits } from './decoded-step-kind.js';
+import { normalizeIfcTypeName, resolveAttributeNamesForSchema } from './ifc-schema.js';
+import { schemaFromIdentifier } from './schema-family.js';
 import type { SchemaEntityNameSnapshot } from './schema-entity-name.js';
 
 /** Check a row up front and each aggregate before allocating its copy. The
@@ -15,6 +17,8 @@ export type MaterializationGuard = (attributes: readonly unknown[]) => (array: r
 export interface EntityRecordEdits {
   /** Class a queued `setEntityType` gives the entity, when present. */
   retype?: string;
+  /** Optional `PredefinedType` carried by a queued `setEntityType` (#14891, #14993). */
+  predefinedType?: string | null;
   named: Iterable<readonly [string, unknown]>;
   positional: Iterable<readonly [number, IfcAttributeValue | unknown]>;
 }
@@ -43,18 +47,97 @@ export function retypedAttributes(
   snapshot?: SchemaEntityNameSnapshot,
 ): unknown[] {
   if (effectiveType.toUpperCase() === sourceType.toUpperCase()) return [...attributes];
-  const sourceNames = getAttributeNamesForSchema(sourceType, schemaVersion, snapshot);
-  if (sourceNames.length === 0) return [...attributes];
+  const sourceNames = resolveAttributeNamesForSchema(sourceType, schemaVersion, snapshot);
+  if (sourceNames === undefined) return [...attributes];
   const byName = new Map(sourceNames.map((name, index) => [name, attributes[index]]));
   return targetNames.map((name) => byName.get(name) ?? null);
 }
 
+type RetypeSchema = 'IFC2X3' | 'IFC4' | 'IFC4X3';
+let predefinedTypeMaps: Record<RetypeSchema, Map<string, readonly string[]>> | undefined;
+
+function getPredefinedTypeMaps(): Record<RetypeSchema, Map<string, readonly string[]>> {
+  if (predefinedTypeMaps === undefined) {
+    const build = (list: ReadonlyArray<{ name: string; predefinedTypes: readonly string[] }>) => {
+      const map = new Map<string, readonly string[]>();
+      for (const entity of list) map.set(entity.name.toUpperCase(), entity.predefinedTypes);
+      return map;
+    };
+    predefinedTypeMaps = {
+      IFC2X3: build(getEntitiesIfc2x3()),
+      IFC4: build(getEntitiesIfc4Express()),
+      IFC4X3: build(getEntitiesIfc4x3()),
+    };
+  }
+  return predefinedTypeMaps;
+}
+
+function lookupPredefinedTypes(schemaVersion: string | undefined, type: string): readonly string[] | undefined {
+  const detected = schemaVersion === undefined ? undefined : schemaFromIdentifier(schemaVersion);
+  const schema: RetypeSchema = detected === 'IFC2X3' ? 'IFC2X3'
+    : detected === 'IFC4X3' || detected === 'IFC5' ? 'IFC4X3' : 'IFC4';
+  const upper = type.toUpperCase();
+  const maps = getPredefinedTypeMaps();
+  return maps[schema].get(upper) ?? maps.IFC4.get(upper);
+}
+
+function enumSymbol(token: string): string | null {
+  const trimmed = token.trim();
+  return trimmed.length >= 2 && trimmed.startsWith('.') && trimmed.endsWith('.')
+    ? trimmed.slice(1, -1)
+    : null;
+}
+
+/**
+ * Mirror `retypeArgTokens`'s `PredefinedType` rule 1:1 (#14891, #14993):
+ * apply a known enum symbol as `.SYM.`, fall back an unknown non-empty value
+ * to `.USERDEFINED.` plus `ObjectType` / `ElementType`, or clear an
+ * out-of-domain carried enum to `null` when no override is given.
+ */
+function applyRetypePredefinedType(
+  attributes: unknown[],
+  targetNames: readonly string[],
+  effectiveType: string,
+  predefinedType: string | null | undefined,
+  schemaVersion: string | undefined,
+): void {
+  const predefinedIdx = targetNames.indexOf('PredefinedType');
+  if (predefinedIdx < 0) return;
+  const domain = lookupPredefinedTypes(schemaVersion, effectiveType);
+  if (!domain) return;
+  while (attributes.length < targetNames.length) attributes.push(null);
+  if (predefinedType != null && predefinedType !== '') {
+    const sym = (enumSymbol(predefinedType) ?? predefinedType).trim().toUpperCase();
+    if (domain.includes(sym)) {
+      attributes[predefinedIdx] = `.${sym}.`;
+    } else {
+      attributes[predefinedIdx] = '.USERDEFINED.';
+      const labelIdx = targetNames.indexOf('ObjectType') >= 0
+        ? targetNames.indexOf('ObjectType')
+        : targetNames.indexOf('ElementType');
+      if (labelIdx >= 0) attributes[labelIdx] = predefinedType;
+    }
+  } else {
+    const current = attributes[predefinedIdx];
+    const carried = typeof current === 'string' ? enumSymbol(current) : null;
+    if (carried !== null && !domain.includes(carried)) attributes[predefinedIdx] = null;
+  }
+}
+
+function normalizePositionalToken(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  const token = value.trim();
+  if (token === '$' || token === '*') return token;
+  return /^\.[A-Z0-9_]+\.$/i.test(token) ? token.toUpperCase() : value;
+}
+
 /**
  * One entity record as export will write it: retype first (name-based
- * re-layout), then named edits resolved against the effective class, then
- * positional edits (which win over a named edit to the same slot). Every read
- * surface (CLI, MCP, viewer) must describe a created or edited entity
- * through this, or it disagrees with the saved file (#5009 review).
+ * re-layout plus `PredefinedType` normalization/sanitization), then named
+ * edits resolved against the effective class, then positional edits (which win
+ * over a named edit to the same slot). Every read surface (CLI, MCP, viewer)
+ * must describe a created or edited entity through this, or it disagrees with
+ * the saved file (#5009 review).
  */
 export function resolveEffectiveEntityRecord(
   entity: { type: string; attributes: readonly unknown[] },
@@ -64,15 +147,25 @@ export function resolveEffectiveEntityRecord(
   beforeMaterialize?: MaterializationGuard,
 ): EffectiveEntityRecord {
   const type = edits.retype ? normalizeIfcTypeName(edits.retype) : entity.type;
-  const names = getAttributeNamesForSchema(type, schemaVersion, snapshot);
-  const attributes = names.length > 0
-    ? retypedAttributes(entity.type, entity.attributes, type, names, schemaVersion, snapshot)
-    : [...entity.attributes];
+  const resolvedNames = resolveAttributeNamesForSchema(type, schemaVersion, snapshot);
+  const names = resolvedNames ?? [];
+  let attributes: unknown[];
+  if (edits.retype && resolvedNames !== undefined) {
+    const sourceNames = resolveAttributeNamesForSchema(entity.type, schemaVersion, snapshot);
+    if (sourceNames === undefined) {
+      attributes = [...entity.attributes];
+    } else {
+      attributes = retypedAttributes(entity.type, entity.attributes, type, resolvedNames, schemaVersion, snapshot);
+      applyRetypePredefinedType(attributes, resolvedNames, type, edits.predefinedType, schemaVersion);
+    }
+  } else {
+    attributes = [...entity.attributes];
+  }
   for (const [name, value] of edits.named) {
     const index = names.indexOf(name);
     if (index >= 0) attributes[index] = value;
   }
-  for (const [index, value] of edits.positional) attributes[index] = value;
+  for (const [index, value] of edits.positional) attributes[index] = normalizePositionalToken(value);
   const checkArray = beforeMaterialize?.(attributes);
   return { type, attributes: literalReadValues(attributes, checkArray), names };
 }
@@ -98,6 +191,7 @@ function literalReadValues(values: unknown[], checkArray?: ReturnType<Materializ
           copies.set(value, copy);
           const converted = source === values ? convertedValues.get(value) : undefined;
           if (converted) convertedValues.set(copy, converted);
+          carryIntegerDigits(value, copy);
           pending.push({ source: value, target: copy });
         }
         target[index] = copy;

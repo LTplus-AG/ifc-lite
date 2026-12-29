@@ -19,11 +19,12 @@
  */
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as gate from './check-codegen-sync.mjs';
+import { mirrorSubset } from './lib/codegen-parser-mirror.mjs';
 import { skipUnlessCommand } from './lib/host-preconditions.mjs';
 
 const { diffDirs, listFilesRecursive, buildCodegen, runCodegenCli, runDataGenerator, runAllTargets } = gate;
@@ -147,6 +148,29 @@ describe('real codegen generator — determinism', { skip: !existsSync(join(ROOT
       rmSync(out1, { recursive: true, force: true });
       rmSync(out2, { recursive: true, force: true });
     }
+  });
+});
+
+describe('mirrorSubset — the parser mirrors that share the IFC4 decoder', () => {
+  const dir = mktemp('ifclite-codegen-sync-test-mirror-');
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  const ifc4 = join(dir, 'ifc4');
+  const ifc4x3 = join(dir, 'ifc4x3');
+  writeTree(ifc4, { 'schema-registry.ts': 'ifc4\n', 'schema-registry-decoder.ts': 'decoder\n' });
+
+  test('expects the registry and the re-export, and fires when the committed re-export was changed by hand', () => {
+    writeTree(ifc4x3, { 'schema-registry.ts': 'ifc4x3\n', 'schema-registry-decoder.ts': 'decoder\n' });
+    const subset = join(dir, 'subset');
+    mirrorSubset(ifc4x3, ifc4, subset);
+    const committed = join(ROOT, 'packages/parser/src/generated/ifc4x3');
+    assert.deepEqual(diffDirs(subset, committed), { ok: false, missing: [], extra: [], differing: ['schema-registry.ts'] });
+    appendFileSync(join(subset, 'schema-registry-decoder.ts'), '// by hand\n');
+    assert.deepEqual(diffDirs(subset, committed).differing, ['schema-registry-decoder.ts', 'schema-registry.ts']);
+  });
+
+  test('refuses a schema whose decoder is not the one the mirrors share', () => {
+    writeTree(ifc4x3, { 'schema-registry.ts': 'ifc4x3\n', 'schema-registry-decoder.ts': 'another decoder\n' });
+    assert.throws(() => mirrorSubset(ifc4x3, ifc4, join(dir, 'refused')), /can no longer share one/);
   });
 });
 

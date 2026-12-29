@@ -8,6 +8,8 @@
  * (the toast offers Draw on), or open the storey manager.
  */
 
+import { notApplied } from '@/lib/storeys/storey-text';
+import { refusalFrom, shownRefusal } from '@/lib/refusal';
 import { Plus, SlidersHorizontal } from 'lucide-react';
 import { useViewerStore, type ViewerState } from '@/store';
 import { useTranslation } from '@/i18n';
@@ -46,7 +48,7 @@ export function StoreyPickerActions() {
       const reference = topReference(now, modelId);
       if (reference === undefined) return;
       const outcome = addStoreyKeepingSession(modelId, reference, 'above', (index) => t('storeyManager.fallbackName', { index }));
-      if (!outcome.ok) toast.error(t('storeyManager.refusal.other', { reason: outcome.reason }));
+      if (!outcome.ok) toast.error(shownRefusal(notApplied(outcome), t));
       else if (outcome.storeyId !== null) {
         const createdId = outcome.storeyId;
         const level = modelStoreys(useViewerStore.getState(), modelId).find(s => s.expressId === createdId);
@@ -55,7 +57,7 @@ export function StoreyPickerActions() {
         }, storeyUndoAction(modelId)], `storey-added:${modelId}`);
       }
     }, (error: unknown) => {
-      toast.error(t('storeyManager.refusal.other', { reason: error instanceof Error ? error.message : String(error) }));
+      toast.error(shownRefusal(notApplied(refusalFrom(error)), t));
     });
   };
 

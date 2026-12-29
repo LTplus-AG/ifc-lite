@@ -22,6 +22,7 @@ import { removePointCloudScanCache } from './pointCloudScanCache.js';
 import { stopCopcLodStream } from './copc/copcLodStream.js';
 import { hasRegisteredPointCloudAlignment, unregisterPointCloudAlignment, type PointCloudSourceUnit } from './pointCloudAlignment.js';
 import type { LoadBranchContext } from './modelFinalize.js';
+import { loadPhase } from '@/lib/file-opening-text';
 
 export interface PointCloudModelLoadOptions extends LoadBranchContext {
   format: PointCloudFormat;
@@ -39,7 +40,7 @@ export async function loadPointCloudModel(opts: PointCloudModelLoadOptions): Pro
   const updatePointCloudError = (loadError: string) => updateModel(modelId, { loadState: 'error', loadError });
   const renderer = await pointCloudRenderer({ isStale, showLoadError, settleLoadUi, updateModelError: updatePointCloudError });
   if (!renderer) return;
-  setProgress({ phase: `Streaming ${format.toUpperCase()}`, percent: 5 });
+  setProgress({ ...loadPhase('pointCloud', { format: format.toUpperCase() }), percent: 5 });
   const blob = file;
   const incCount = useViewerStore.getState().incrementPointCloudAssetCount;
   const setClassCounts = useViewerStore.getState().setPointCloudClassCounts;

@@ -1,0 +1,1130 @@
+{
+ "header": [
+  "ISO-10303-21;",
+  "HEADER;",
+  "FILE_DESCRIPTION((''),'2;1');",
+  "FILE_NAME('','',(''),(''),'','','');",
+  "FILE_SCHEMA(('IFC4'));",
+  "ENDSEC;",
+  "DATA;",
+  "#1=IFCPROJECT('1A00000000000000000001',$,'Project',$,$,$,$,$,$);",
+  "#10=IFCWALL('1A00000000000000000010',$,'Wall',$,$,$,$,$,$);"
+ ],
+ "footer": [
+  "ENDSEC;",
+  "END-ISO-10303-21;"
+ ],
+ "sources": {
+  "property single occurrence": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);"
+  ],
+  "property mixed occurrence": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43));",
+   "#42=IFCRELDEFINESBYPROPERTIES('1A00000000000000000042',$,$,$,(#10),#41);",
+   "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('A'),$);"
+  ],
+  "property two empty occurrence": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,());",
+   "#42=IFCRELDEFINESBYPROPERTIES('1A00000000000000000042',$,$,$,(#10),#41);"
+  ],
+  "property single type": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);"
+  ],
+  "property mixed type": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43));",
+   "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('A'),$);",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31,#41),$,$,$,.STANDARD.);"
+  ],
+  "property two empty type": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,());",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31,#41),$,$,$,.STANDARD.);"
+  ],
+  "property single shared": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);"
+  ],
+  "property mixed shared": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43));",
+   "#42=IFCRELDEFINESBYPROPERTIES('1A00000000000000000042',$,$,$,(#10),#41);",
+   "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('A'),$);",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31,#41),$,$,$,.STANDARD.);"
+  ],
+  "property two empty shared": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,());",
+   "#42=IFCRELDEFINESBYPROPERTIES('1A00000000000000000042',$,$,$,(#10),#41);",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31,#41),$,$,$,.STANDARD.);"
+  ],
+  "quantity single occurrence": [
+   "#31=IFCELEMENTQUANTITY('1A00000000000000000031',$,'Q',$,$,());",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);"
+  ],
+  "quantity mixed occurrence": [
+   "#31=IFCELEMENTQUANTITY('1A00000000000000000031',$,'Q',$,$,());",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#41=IFCELEMENTQUANTITY('1A00000000000000000041',$,'Q',$,$,(#43));",
+   "#42=IFCRELDEFINESBYPROPERTIES('1A00000000000000000042',$,$,$,(#10),#41);",
+   "#43=IFCQUANTITYLENGTH('Length',$,$,3.,$);"
+  ],
+  "quantity two empty occurrence": [
+   "#31=IFCELEMENTQUANTITY('1A00000000000000000031',$,'Q',$,$,());",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#41=IFCELEMENTQUANTITY('1A00000000000000000041',$,'Q',$,$,());",
+   "#42=IFCRELDEFINESBYPROPERTIES('1A00000000000000000042',$,$,$,(#10),#41);"
+  ],
+  "quantity single shared": [
+   "#31=IFCELEMENTQUANTITY('1A00000000000000000031',$,'Q',$,$,());",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);"
+  ],
+  "quantity mixed shared": [
+   "#31=IFCELEMENTQUANTITY('1A00000000000000000031',$,'Q',$,$,());",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#41=IFCELEMENTQUANTITY('1A00000000000000000041',$,'Q',$,$,(#43));",
+   "#42=IFCRELDEFINESBYPROPERTIES('1A00000000000000000042',$,$,$,(#10),#41);",
+   "#43=IFCQUANTITYLENGTH('Length',$,$,3.,$);",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31,#41),$,$,$,.STANDARD.);"
+  ],
+  "quantity two empty shared": [
+   "#31=IFCELEMENTQUANTITY('1A00000000000000000031',$,'Q',$,$,());",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#41=IFCELEMENTQUANTITY('1A00000000000000000041',$,'Q',$,$,());",
+   "#42=IFCRELDEFINESBYPROPERTIES('1A00000000000000000042',$,$,$,(#10),#41);",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31,#41),$,$,$,.STANDARD.);"
+  ],
+  "property empty-only delete then populated name arrives": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'Other',$,(#43));",
+   "#42=IFCRELDEFINESBYPROPERTIES('1A00000000000000000042',$,$,$,(#10),#41);",
+   "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('A'),$);"
+  ],
+  "types that swap ownership": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,());",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);",
+   "#60=IFCWALLTYPE('1A00000000000000000060',$,'Another type',$,$,(#41),$,$,$,.STANDARD.);"
+  ],
+  "shared empty set filled later": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);",
+   "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('A'),$);"
+  ],
+  "filled set shared by two walls": [
+   "#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43));",
+   "#42=IFCRELDEFINESBYPROPERTIES('1A00000000000000000042',$,$,$,(#10,#11),#41);",
+   "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('A'),$);"
+  ],
+  "property shared through a typed definition list": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),IFCPROPERTYSETDEFINITIONSET((#31,#41)));",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'Q',$,());"
+  ],
+  "property occurrence with another owner": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,());",
+   "#42=IFCRELDEFINESBYPROPERTIES('1A00000000000000000042',$,$,$,(#60),#41);",
+   "#60=IFCWALL('1A00000000000000000060',$,'Other wall',$,$,$,$,$);"
+  ]
+ },
+ "cases": [
+  {
+   "name": "property single occurrence owner #10 edit",
+   "source": "property single occurrence",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "P",
+     "type": "UPDATE_PROPERTY",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    }
+   ],
+   "occurrence": [
+    "IFCLABEL('B')"
+   ],
+   "ownerType": [],
+   "keepGuids": [
+    "1A00000000000000000031",
+    "1A00000000000000000032"
+   ]
+  },
+  {
+   "name": "property mixed occurrence owner #10 edit",
+   "source": "property mixed occurrence",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "P",
+     "type": "UPDATE_PROPERTY",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    }
+   ],
+   "occurrence": [
+    "empty",
+    "IFCLABEL('B')"
+   ],
+   "ownerType": [],
+   "keepGuids": []
+  },
+  {
+   "name": "property two empty occurrence owner #10 edit",
+   "source": "property two empty occurrence",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "P",
+     "type": "UPDATE_PROPERTY",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    }
+   ],
+   "occurrence": [
+    "IFCLABEL('B')"
+   ],
+   "ownerType": [],
+   "keepGuids": []
+  },
+  {
+   "name": "property mixed occurrence owner #10 delete",
+   "source": "property mixed occurrence",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "P",
+     "type": "DELETE_PROPERTY_SET"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "keepGuids": []
+  },
+  {
+   "name": "property mixed occurrence owner #10 undo",
+   "source": "property mixed occurrence",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "P",
+     "type": "DELETE_PROPERTY_SET",
+     "undone": true
+    }
+   ],
+   "occurrence": [
+    "empty",
+    "IFCLABEL('A')"
+   ],
+   "ownerType": [],
+   "keepGuids": []
+  },
+  {
+   "name": "property single type owner #50 edit",
+   "source": "property single type",
+   "edits": [
+    {
+     "entityId": 50,
+     "psetName": "P",
+     "type": "UPDATE_PROPERTY",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "IFCLABEL('B')"
+   ],
+   "keepGuids": [
+    "1A00000000000000000031"
+   ]
+  },
+  {
+   "name": "property mixed type owner #50 edit",
+   "source": "property mixed type",
+   "edits": [
+    {
+     "entityId": 50,
+     "psetName": "P",
+     "type": "UPDATE_PROPERTY",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "empty",
+    "IFCLABEL('B')"
+   ],
+   "keepGuids": []
+  },
+  {
+   "name": "property two empty type owner #50 edit",
+   "source": "property two empty type",
+   "edits": [
+    {
+     "entityId": 50,
+     "psetName": "P",
+     "type": "UPDATE_PROPERTY",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "IFCLABEL('B')"
+   ],
+   "keepGuids": []
+  },
+  {
+   "name": "property mixed type owner #50 delete",
+   "source": "property mixed type",
+   "edits": [
+    {
+     "entityId": 50,
+     "psetName": "P",
+     "type": "DELETE_PROPERTY_SET"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "keepGuids": []
+  },
+  {
+   "name": "property mixed type owner #50 undo",
+   "source": "property mixed type",
+   "edits": [
+    {
+     "entityId": 50,
+     "psetName": "P",
+     "type": "DELETE_PROPERTY_SET",
+     "undone": true
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "empty",
+    "IFCLABEL('A')"
+   ],
+   "keepGuids": []
+  },
+  {
+   "name": "property single shared owner #10 edit",
+   "source": "property single shared",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "P",
+     "type": "UPDATE_PROPERTY",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    }
+   ],
+   "occurrence": [
+    "IFCLABEL('B')"
+   ],
+   "ownerType": [
+    "empty"
+   ],
+   "keepGuids": []
+  },
+  {
+   "name": "property mixed shared owner #10 edit",
+   "source": "property mixed shared",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "P",
+     "type": "UPDATE_PROPERTY",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    }
+   ],
+   "occurrence": [
+    "empty",
+    "IFCLABEL('B')"
+   ],
+   "ownerType": [
+    "empty",
+    "IFCLABEL('A')"
+   ],
+   "keepGuids": []
+  },
+  {
+   "name": "property two empty shared owner #10 edit",
+   "source": "property two empty shared",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "P",
+     "type": "UPDATE_PROPERTY",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    }
+   ],
+   "occurrence": [
+    "IFCLABEL('B')"
+   ],
+   "ownerType": [
+    "empty",
+    "empty"
+   ],
+   "keepGuids": []
+  },
+  {
+   "name": "property mixed shared owner #10 delete",
+   "source": "property mixed shared",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "P",
+     "type": "DELETE_PROPERTY_SET"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "empty",
+    "IFCLABEL('A')"
+   ],
+   "keepGuids": []
+  },
+  {
+   "name": "property mixed shared owner #10 undo",
+   "source": "property mixed shared",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "P",
+     "type": "DELETE_PROPERTY_SET",
+     "undone": true
+    }
+   ],
+   "occurrence": [
+    "empty",
+    "IFCLABEL('A')"
+   ],
+   "ownerType": [
+    "empty",
+    "IFCLABEL('A')"
+   ],
+   "keepGuids": []
+  },
+  {
+   "name": "property single shared owner #50 edit",
+   "source": "property single shared",
+   "edits": [
+    {
+     "entityId": 50,
+     "psetName": "P",
+     "type": "UPDATE_PROPERTY",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    }
+   ],
+   "occurrence": [
+    "empty"
+   ],
+   "ownerType": [
+    "IFCLABEL('B')"
+   ],
+   "keepGuids": []
+  },
+  {
+   "name": "property mixed shared owner #50 edit",
+   "source": "property mixed shared",
+   "edits": [
+    {
+     "entityId": 50,
+     "psetName": "P",
+     "type": "UPDATE_PROPERTY",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    }
+   ],
+   "occurrence": [
+    "empty",
+    "IFCLABEL('A')"
+   ],
+   "ownerType": [
+    "empty",
+    "IFCLABEL('B')"
+   ],
+   "keepGuids": []
+  },
+  {
+   "name": "property two empty shared owner #50 edit",
+   "source": "property two empty shared",
+   "edits": [
+    {
+     "entityId": 50,
+     "psetName": "P",
+     "type": "UPDATE_PROPERTY",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    }
+   ],
+   "occurrence": [
+    "empty",
+    "empty"
+   ],
+   "ownerType": [
+    "IFCLABEL('B')"
+   ],
+   "keepGuids": []
+  },
+  {
+   "name": "property mixed shared owner #50 delete",
+   "source": "property mixed shared",
+   "edits": [
+    {
+     "entityId": 50,
+     "psetName": "P",
+     "type": "DELETE_PROPERTY_SET"
+    }
+   ],
+   "occurrence": [
+    "empty",
+    "IFCLABEL('A')"
+   ],
+   "ownerType": [],
+   "keepGuids": []
+  },
+  {
+   "name": "property mixed shared owner #50 undo",
+   "source": "property mixed shared",
+   "edits": [
+    {
+     "entityId": 50,
+     "psetName": "P",
+     "type": "DELETE_PROPERTY_SET",
+     "undone": true
+    }
+   ],
+   "occurrence": [
+    "empty",
+    "IFCLABEL('A')"
+   ],
+   "ownerType": [
+    "empty",
+    "IFCLABEL('A')"
+   ],
+   "keepGuids": []
+  },
+  {
+   "name": "quantity single occurrence owner #10 edit",
+   "source": "quantity single occurrence",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "Q",
+     "type": "UPDATE_QUANTITY",
+     "propName": "Length",
+     "newValue": 7,
+     "quantityType": 0
+    }
+   ],
+   "occurrence": [
+    ",7"
+   ],
+   "ownerType": [],
+   "keepGuids": [
+    "1A00000000000000000031",
+    "1A00000000000000000032"
+   ]
+  },
+  {
+   "name": "quantity mixed occurrence owner #10 edit",
+   "source": "quantity mixed occurrence",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "Q",
+     "type": "UPDATE_QUANTITY",
+     "propName": "Length",
+     "newValue": 7,
+     "quantityType": 0
+    }
+   ],
+   "occurrence": [
+    "empty",
+    ",7"
+   ],
+   "ownerType": [],
+   "keepGuids": []
+  },
+  {
+   "name": "quantity two empty occurrence owner #10 edit",
+   "source": "quantity two empty occurrence",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "Q",
+     "type": "UPDATE_QUANTITY",
+     "propName": "Length",
+     "newValue": 7,
+     "quantityType": 0
+    }
+   ],
+   "occurrence": [
+    ",7"
+   ],
+   "ownerType": [],
+   "keepGuids": []
+  },
+  {
+   "name": "quantity mixed occurrence owner #10 delete",
+   "source": "quantity mixed occurrence",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "Q",
+     "type": "DELETE_QUANTITY_SET"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "keepGuids": []
+  },
+  {
+   "name": "quantity mixed occurrence owner #10 undo",
+   "source": "quantity mixed occurrence",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "Q",
+     "type": "DELETE_QUANTITY_SET",
+     "undone": true
+    }
+   ],
+   "occurrence": [
+    "empty",
+    ",3"
+   ],
+   "ownerType": [],
+   "keepGuids": []
+  },
+  {
+   "name": "quantity single shared owner #10 edit",
+   "source": "quantity single shared",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "Q",
+     "type": "UPDATE_QUANTITY",
+     "propName": "Length",
+     "newValue": 7,
+     "quantityType": 0
+    }
+   ],
+   "occurrence": [
+    ",7"
+   ],
+   "ownerType": [
+    "empty"
+   ],
+   "keepGuids": []
+  },
+  {
+   "name": "quantity mixed shared owner #10 edit",
+   "source": "quantity mixed shared",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "Q",
+     "type": "UPDATE_QUANTITY",
+     "propName": "Length",
+     "newValue": 7,
+     "quantityType": 0
+    }
+   ],
+   "occurrence": [
+    "empty",
+    ",7"
+   ],
+   "ownerType": [
+    "empty",
+    ",3"
+   ],
+   "keepGuids": []
+  },
+  {
+   "name": "quantity two empty shared owner #10 edit",
+   "source": "quantity two empty shared",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "Q",
+     "type": "UPDATE_QUANTITY",
+     "propName": "Length",
+     "newValue": 7,
+     "quantityType": 0
+    }
+   ],
+   "occurrence": [
+    ",7"
+   ],
+   "ownerType": [
+    "empty",
+    "empty"
+   ],
+   "keepGuids": []
+  },
+  {
+   "name": "quantity mixed shared owner #10 delete",
+   "source": "quantity mixed shared",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "Q",
+     "type": "DELETE_QUANTITY_SET"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "empty",
+    ",3"
+   ],
+   "keepGuids": []
+  },
+  {
+   "name": "quantity mixed shared owner #10 undo",
+   "source": "quantity mixed shared",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "Q",
+     "type": "DELETE_QUANTITY_SET",
+     "undone": true
+    }
+   ],
+   "occurrence": [
+    "empty",
+    ",3"
+   ],
+   "ownerType": [
+    "empty",
+    ",3"
+   ],
+   "keepGuids": []
+  },
+  {
+   "name": "property empty-only delete then populated name arrives",
+   "source": "property empty-only delete then populated name arrives",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "P",
+     "type": "DELETE_PROPERTY_SET"
+    },
+    {
+     "entityId": 41,
+     "attributeName": "Name",
+     "newValue": "P",
+     "type": "UPDATE_ATTRIBUTE"
+    }
+   ],
+   "occurrence": [
+    "IFCLABEL('A')"
+   ],
+   "ownerType": [],
+   "keepGuids": [
+    "1A00000000000000000041",
+    "1A00000000000000000042"
+   ],
+   "keepRecords": [
+    "#41=",
+    "#42="
+   ]
+  },
+  {
+   "name": "property only empty set deleted by name",
+   "source": "property single occurrence",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "keepGuids": []
+  },
+  {
+   "name": "property added to the only empty set then removed",
+   "source": "property single occurrence",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "P",
+     "type": "UPDATE_PROPERTY",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    },
+    {
+     "type": "DELETE_PROPERTY",
+     "entityId": 10,
+     "psetName": "P",
+     "propName": "Reference"
+    }
+   ],
+   "occurrence": [
+    "empty"
+   ],
+   "ownerType": [],
+   "keepGuids": [
+    "1A00000000000000000031",
+    "1A00000000000000000032"
+   ]
+  },
+  {
+   "name": "an empty set newly attached to a type survives an earlier delete",
+   "source": "types that swap ownership",
+   "edits": [
+    {
+     "entityId": 50,
+     "type": "DELETE_PROPERTY_SET",
+     "psetName": "P"
+    },
+    {
+     "entityId": 50,
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "attributeName": "@5",
+     "newValue": [
+      "#41"
+     ]
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "empty"
+   ],
+   "keepGuids": [
+    "1A00000000000000000041"
+   ]
+  },
+  {
+   "name": "the wall stays detached when a type fills its shared source set",
+   "source": "shared empty set filled later",
+   "edits": [
+    {
+     "entityId": 10,
+     "type": "DELETE_PROPERTY_SET",
+     "psetName": "P"
+    },
+    {
+     "entityId": 31,
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "attributeName": "@4",
+     "newValue": [
+      "#43"
+     ]
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "IFCLABEL('A')"
+   ],
+   "keepGuids": [
+    "1A00000000000000000031"
+   ]
+  },
+  {
+   "name": "a type-owned filled set can be deleted without a property base",
+   "source": "property mixed type",
+   "edits": [
+    {
+     "entityId": 50,
+     "type": "DELETE_PROPERTY_SET",
+     "psetName": "P"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "keepGuids": [],
+   "noPropertyBase": true
+  },
+  {
+   "name": "an occurrence-owned filled set can be deleted without a property base",
+   "source": "property mixed occurrence",
+   "edits": [
+    {
+     "entityId": 10,
+     "type": "DELETE_PROPERTY_SET",
+     "psetName": "P"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "keepGuids": [],
+   "noPropertyBase": true
+  },
+  {
+   "name": "a manual add and delete on a filled shared set uses the same copy on write",
+   "source": "filled set shared by two walls",
+   "edits": [
+    {
+     "entityId": 10,
+     "type": "UPDATE_PROPERTY",
+     "psetName": "P",
+     "propName": "Extra",
+     "newValue": "X",
+     "valueType": 0
+    },
+    {
+     "entityId": 10,
+     "type": "DELETE_PROPERTY",
+     "psetName": "P",
+     "propName": "Extra"
+    }
+   ],
+   "occurrence": [
+    "IFCLABEL('A')"
+   ],
+   "ownerType": [],
+   "keepGuids": [
+    "1A00000000000000000041"
+   ],
+   "isolatedOccurrence": true
+  },
+  {
+   "name": "the arriving populated name keeps its records after an empty-only add and delete",
+   "source": "property empty-only delete then populated name arrives",
+   "edits": [
+    {
+     "entityId": 10,
+     "type": "UPDATE_PROPERTY",
+     "psetName": "P",
+     "propName": "Extra",
+     "newValue": "X",
+     "valueType": 0
+    },
+    {
+     "entityId": 10,
+     "psetName": "P",
+     "type": "DELETE_PROPERTY_SET"
+    },
+    {
+     "entityId": 41,
+     "attributeName": "Name",
+     "newValue": "P",
+     "type": "UPDATE_ATTRIBUTE"
+    }
+   ],
+   "occurrence": [
+    "IFCLABEL('A')"
+   ],
+   "ownerType": [],
+   "keepGuids": [
+    "1A00000000000000000041",
+    "1A00000000000000000042"
+   ],
+   "keepRecords": [
+    "#41=",
+    "#42="
+   ]
+  },
+  {
+   "name": "an explicit empty member edit keeps the empty namesake beside a filled set",
+   "source": "property mixed occurrence",
+   "edits": [
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 31,
+     "attributeName": "@4",
+     "newValue": []
+    },
+    {
+     "entityId": 10,
+     "psetName": "P",
+     "type": "UPDATE_PROPERTY",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    }
+   ],
+   "occurrence": [
+    "empty",
+    "IFCLABEL('B')"
+   ],
+   "ownerType": [],
+   "keepGuids": [],
+   "keepRecords": [
+    "#31=",
+    "#32="
+   ]
+  },
+  {
+   "name": "deleting the type attachment preserves the occurrence typed definition list",
+   "source": "property shared through a typed definition list",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    }
+   ],
+   "occurrence": [
+    "empty",
+    "empty"
+   ],
+   "ownerType": [],
+   "keepGuids": [],
+   "keepRecords": [
+    "#31=",
+    "#32=",
+    "#41="
+   ]
+  },
+  {
+   "name": "a native relationship created after deletion attaches the other empty set",
+   "source": "property occurrence with another owner",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "CREATE_ENTITY",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    }
+   ],
+   "occurrence": [
+    "empty"
+   ],
+   "ownerType": [],
+   "keepGuids": [],
+   "keepRecords": [
+    "#41=",
+    "#42=",
+    "#61="
+   ],
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#41"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a native relationship created before deletion detaches from the edited wall",
+   "source": "property occurrence with another owner",
+   "edits": [
+    {
+     "type": "CREATE_ENTITY",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "keepGuids": [],
+   "keepRecords": [
+    "#41=",
+    "#42="
+   ],
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#41"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a new relationship reattaches the same empty set after deletion",
+   "source": "property occurrence with another owner",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "CREATE_ENTITY",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    }
+   ],
+   "occurrence": [
+    "empty"
+   ],
+   "ownerType": [],
+   "keepGuids": [],
+   "keepRecords": [
+    "#31=",
+    "#61="
+   ],
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#31"
+     ]
+    }
+   ]
+  }
+ ]
+}

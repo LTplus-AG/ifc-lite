@@ -68,6 +68,9 @@ function buildSlice(canEdit: boolean, editedModelId = 'm1') {
     mirrorPropertyDelete: (modelId: unknown) => {
       mirrors.push({ name: 'mirrorPropertyDelete', modelId });
     },
+    mirrorPropertySet: (modelId: unknown) => {
+      mirrors.push({ name: 'mirrorPropertySet', modelId });
+    },
     mirrorAttributeEdit: (modelId: unknown) => {
       mirrors.push({ name: 'mirrorAttributeEdit', modelId });
     },
@@ -173,13 +176,15 @@ describe('mutationSlice — collab role gate on property mutations', () => {
  * that reaches for it turns these red.
  */
 describe('mutationSlice — mirrors are handed the EDITED model, not the active one', () => {
-  it('setProperty / deleteProperty / setAttribute each forward their own modelId', () => {
+  it('setProperty / deleteProperty / setAttribute / createPropertySet / deletePropertySet each forward their own modelId', () => {
     const { mirrors, state } = buildSlice(true, 'edited');
     const s = state();
 
     s.setProperty('edited', 1, 'Pset_Test', 'P', 'v');
     s.deleteProperty('edited', 1, 'Pset_Test', 'P');
     s.setAttribute('edited', 1, 'Name', 'x');
+    s.createPropertySet('edited', 1, 'Pset_New', []);
+    s.deletePropertySet('edited', 1, 'Pset_New');
 
     assert.deepStrictEqual(
       mirrors,
@@ -187,6 +192,8 @@ describe('mutationSlice — mirrors are handed the EDITED model, not the active 
         { name: 'mirrorPropertyEdit', modelId: 'edited' },
         { name: 'mirrorPropertyDelete', modelId: 'edited' },
         { name: 'mirrorAttributeEdit', modelId: 'edited' },
+        { name: 'mirrorPropertySet', modelId: 'edited' },
+        { name: 'mirrorPropertySet', modelId: 'edited' },
       ],
       'each mirror must receive the model the edit was made on',
     );
@@ -219,9 +226,9 @@ describe('mutationSlice — mirrors are handed the EDITED model, not the active 
   /**
    * `readCollabPlacement` is the placement half of the same rule, and the one
    * that was ungated when this PR was first pushed. `readEntityPosition` is the
-   * GizmoOverlay's "is this entity movable?" gate and `readEntityRotation` the
-   * rotate card's, so handing either the ACTIVE model would put the move gizmo
-   * on a PRIVATE model's entities — and dragging it runs the write.
+   * edit card's "is this entity movable?" gate and `readEntityRotation` the
+   * rotate card's, so handing either the ACTIVE model would offer the move on
+   * a PRIVATE model's entities — and using it runs the write.
    *
    * Both reach the collab fallback here because the model has no registered
    * `ifcDataStore`, which is the real "no STEP chain" branch: with no store
@@ -251,28 +258,12 @@ describe('mutationSlice — mirrors are handed the EDITED model, not the active 
 });
 
 /**
- * `setQuantity` / `createQuantitySet` carried NEITHER the `canCollabEdit()`
- * gate NOR a `mirror*` call, unlike every other mutation kind above.
- *
- * The gate half is fixed: they now reject a viewer-role writer like their
- * siblings. `setProperty`'s own comment gives the reason -- a viewer-role user
- * must not accumulate local-only edits that silently never reach the room.
- *
- * The MIRROR half is NOT fixed and is pinned as a known gap. There is no
- * `mirrorQuantityEdit` in this codebase at all, and `attachRemoteApply`'s
- * inbound observer has no branch for the CRDT's `quantities` map key (only
- * `attributes` and `psets`), even though `packages/collab`'s schema defines
- * `ENTITY_KEY.QUANTITIES` with working `setQuantityValue`/`deleteQuantityValue`
- * accessors. So an EDITOR's quantity edit still reaches no peer: no error, no
- * warning, nothing observable short of comparing Qtos across peers by hand.
- *
- * Wiring that is a multi-file feature (bridge `CollabDocApi` +
- * `RemoteApplyHandlers` + `attachRemoteApply` + `collabSlice` + this slice),
- * so it is documented here rather than half-built. The second test pins the
- * current no-mirror behaviour so closing the gap is a visible, deliberate
- * diff against this file.
+ * `setQuantity` / `createQuantitySet` once carried neither the `canCollabEdit()`
+ * gate nor a send, unlike every other mutation kind above. What the room gets of
+ * them, with undo and redo, is tested on a real room document in
+ * `lib/collab/room-unsent-edits.test.ts` (#14866).
  */
-describe('mutationSlice -- quantity mutations are role-gated; mirroring is a known gap', () => {
+describe('mutationSlice -- quantity mutations are gated on the role and on the model of the room', () => {
   it('viewer role: quantity writes are rejected, like every other mutation kind', () => {
     const { spy, state } = buildSlice(false);
     const s = state();
@@ -290,14 +281,18 @@ describe('mutationSlice -- quantity mutations are role-gated; mirroring is a kno
     assert.deepStrictEqual(spy.calls, []);
   });
 
-  it('editor role: quantity writes commit locally but still mirror nothing (known gap)', () => {
-    const { spy, state } = buildSlice(true);
+  it('editor role: quantities of a model that is not in the room stay local', () => {
+    const { spy, state } = buildSlice(true, 'private');
+    const touched = () => { throw new Error('the room was reached'); };
+    Object.assign(state(), {
+      collabRoomId: 'room',
+      collabRoomModels: new Map([['shared', { slotId: 'm0', pathPrefix: '/m0' }]]),
+      collabSession: { get doc() { return touched(); }, transact: touched },
+    });
     const s = state();
-    assert.notStrictEqual(s.setQuantity('m1', 1, 'Qto_WallBaseQuantities', 'Length', 3), null);
-    assert.deepStrictEqual(spy.calls, ['setQuantity'], 'local view IS written');
-    // No `mirror*` action exists for quantities to call, so there is nothing
-    // to assert was invoked. That absence IS the gap: a remote peer never
-    // sees this edit.
+    assert.notStrictEqual(s.setQuantity('private', 1, 'Qto_WallBaseQuantities', 'Length', 3), null);
+    assert.notStrictEqual(s.createQuantitySet('private', 1, 'Qto_New', [{ name: 'Length', value: 3, quantityType: 0 }]), null);
+    assert.deepStrictEqual(spy.calls, ['setQuantity', 'createQuantitySet'], 'local view IS written');
   });
 });
 
@@ -363,7 +358,7 @@ describe('mutationSlice -- every writer is role-gated, not just the sampled ones
 
     assert.deepStrictEqual(
       s.duplicateEntity('m1', 1),
-      { error: ROLE_REASON },
+      { error: ROLE_REASON, message: { labelKey: 'mutationPermission.roleRequired' } },
       'duplicateEntity creates an entity, like the gated addWall/addColumn',
     );
 
@@ -375,7 +370,7 @@ describe('mutationSlice -- every writer is role-gated, not just the sampled ones
     for (const [name, res] of splits) {
       assert.deepStrictEqual(
         res,
-        { ok: false, reason: ROLE_REASON },
+        { ok: false, reason: ROLE_REASON, message: { labelKey: 'mutationPermission.roleRequired' } },
         `${name} must be gated like its resizeWall sibling, and say so`,
       );
     }

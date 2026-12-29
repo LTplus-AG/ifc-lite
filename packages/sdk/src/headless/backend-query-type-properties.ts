@@ -7,6 +7,7 @@ import { extractTypePropertiesOnDemand, extractTypeQuantitiesOnDemand } from '@i
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { EntityRef, TypePropertiesData } from '../types.js';
+import { createStoreQuantityMapper } from './quantity-unit-mapper.js';
 
 /**
  * `typeProperties(ref)` for the headless query adapter: the property sets and
@@ -43,17 +44,21 @@ export function createTypePropertiesReader(
       })),
     };
     if (typeQuantities) {
+      const mapQuantity = createStoreQuantityMapper(store, view ?? null);
       result.quantities = typeQuantities.quantities.map((qset) => ({
         name: qset.name,
-        quantities: qset.quantities.map((q) => ({ name: q.name, type: q.type, value: q.value })),
+        quantities: qset.quantities.map((q) => mapQuantity(q, ref.expressId, qset.name)),
       }));
     }
     return result;
   }
 
+  // @raw-entity-enumeration-ok multi-project stores cannot cache type quantities across occurrences of different projects
+  const isMultiProject = (store.entityIndex?.byType.get('IFCPROJECT')?.length ?? 0) > 1;
+
   return (ref) => {
     const view = liveView();
-    const typeId = view
+    const typeId = view || isMultiProject
       ? undefined
       : store.relationships?.getRelated(ref.expressId, RelationshipType.DefinesByType, 'inverse')[0];
     if (typeId !== undefined && byType.has(typeId)) return byType.get(typeId) ?? null;

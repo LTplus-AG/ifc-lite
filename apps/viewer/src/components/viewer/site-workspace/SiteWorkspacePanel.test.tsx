@@ -13,6 +13,7 @@ import { resolve } from '@/i18n/registry';
 import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
 import { markMapWebglUnsupported, resetMapWebglSupportForTests } from '@/lib/geo/map-webgl-support';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { stubTerrainTiles } from '@/test/terrain-tiles';
 import { resetFeaturesForTest } from '@/lib/features';
 import { isSurfaceCommandAvailable } from '@/components/viewer/surface-command-features';
 import { SURFACE_COMMANDS } from '@/components/viewer/surface-command-registry';
@@ -139,6 +140,16 @@ describe('Site workspace navigation', () => {
     assert.equal(useViewerStore.getState().cesiumDataSource, other === 'osmMap' ? 'osm-map' : 'osm-buildings');
   });
 
+  it('says that the base map needs the 3D World, and offers to turn it on', () => {
+    useViewerStore.setState({ cesiumAvailable: true, cesiumEnabled: false });
+    const ui = render(<MapDisplayPanel />);
+    const hint = resolve('siteContext.world3d.baseMapHint');
+    assert.equal(ui.textContent?.includes(hint), true, 'the hint is shown');
+    click(ui.querySelector('button[aria-pressed="false"]')!);
+    assert.equal(useViewerStore.getState().cesiumEnabled, true);
+    assert.equal(ui.textContent?.includes(hint), false);
+  });
+
   it('allows declaring a vertical datum in Layers tab immediately after assigning a mutation-only CRS on a formerly ungeoreferenced IFC', async () => {
     proj4.defs('EPSG:2154', '+proj=lcc +lat_0=46.5 +lon_0=3 +lat_1=49 +lat_2=44 +x_0=700000 +y_0=6600000 +ellps=GRS80 +units=m');
     const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 20, y: 12, z: 20 } };
@@ -174,6 +185,7 @@ describe('Site workspace navigation', () => {
       { field: 'xAxisOrdinate', value: 0 },
       { field: 'scale', value: 1 },
     ]);
+    act(() => useViewerStore.getState().exitModelWorkspace());
 
     const ui = render(<SiteWorkspacePanel onClose={() => undefined} />);
     click(ui.querySelector<HTMLButtonElement>('#site-workspace-tab-layers')!);
@@ -186,6 +198,8 @@ describe('Site workspace navigation', () => {
     click(declareBtn);
     await settle();
     assert.equal(useViewerStore.getState().georefMutations.get(host.id)?.projectedCRS?.verticalDatum, 'EPSG:5720');
+    const { editEnabled, workspaceMode } = useViewerStore.getState();
+    assert.deepEqual({ editEnabled, workspaceMode }, { editEnabled: false, workspaceMode: 'view' }, 'a declaration does not start modelling');
   });
 
   it('Location puts the ground floor, not the basement, on the terrain', () => {
@@ -225,13 +239,10 @@ describe('Site workspace navigation', () => {
 
   it('a place picked for one model is dropped, not applied, when another model is chosen', async () => {
     markMapWebglUnsupported('probe_no_context');
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      const url = String(input instanceof Request ? input.url : input);
+    const tiles = stubTerrainTiles(408, { other: (url) => {
       if (url.startsWith('https://nominatim.openstreetmap.org/search')) return Response.json([{ lat: '47.3769', lon: '8.5417', display_name: 'Zurich HB' }]);
-      if (url.startsWith('https://api.open-meteo.com/v1/elevation')) return Response.json({ elevation: [408] });
       return new Response('', { status: 404 });
-    }) as typeof fetch;
+    } });
     try {
       const first = { ...fixtureModel('a.ifc'), schemaVersion: 'IFC4' as const };
       const second = { ...fixtureModel('b.ifc', { idOffset: 1_000_000 }), schemaVersion: 'IFC4' as const };
@@ -259,7 +270,7 @@ describe('Site workspace navigation', () => {
       assert.equal(useViewerStore.getState().georefMutations.get(second.id)?.mapConversion?.eastings, 500000);
     } finally {
       resetMapWebglSupportForTests();
-      globalThis.fetch = originalFetch;
+      tiles.restore();
     }
   });
 

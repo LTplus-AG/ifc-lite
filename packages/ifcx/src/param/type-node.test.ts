@@ -137,6 +137,15 @@ it('ifcx-param#34 a classless *Type target under a classed ancestor is not drawn
   ]), ['part@0', 'wall@0']);
 });
 
+it('a StandardCase class is typed by the type class of its base', async () => {
+  const wall = { [CLASS]: { code: 'IfcWallStandardCase' } };
+  assert.deepEqual(drawn(await parseIfcx(buffer([
+    { path: 'type', attributes: { ...wall, [MESH]: triangle } },
+    { path: 'project', children: { A: 'a' }, attributes: { [CLASS]: { code: 'IfcProject' } } },
+    { path: 'a', inherits: { wallStandardCaseType: 'type' }, attributes: { ...wall, ...at(10) } },
+  ]))), ['a@10']);
+});
+
 it('ifcx-param#34 an element whose class has no type class keeps its geometry', async () => {
   for (const attributes of [{ 'ifcxparam::row': 'B600' }, {}]) {
     assert.deepEqual(await read([

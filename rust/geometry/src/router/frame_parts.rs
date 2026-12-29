@@ -92,6 +92,28 @@ pub(crate) fn mesh_bounds(mesh: &Mesh) -> [f32; 6] {
     bounds
 }
 
+/// The box around `positions` as `[min; 3]` and `[max; 3]`, `None` without any.
+#[inline]
+pub(crate) fn position_extent(positions: &[f32]) -> Option<[f32; 6]> {
+    if positions.is_empty() {
+        return None;
+    }
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for chunk in positions.chunks_exact(3) {
+        for k in 0..3 {
+            let value = chunk[k];
+            if value < min[k] {
+                min[k] = value;
+            }
+            if value > max[k] {
+                max[k] = value;
+            }
+        }
+    }
+    Some([min[0], min[1], min[2], max[0], max[1], max[2]])
+}
+
 pub(crate) fn union_bounds(accumulator: &mut Option<[f32; 6]>, incoming: [f32; 6]) {
     if let Some(bounds) = accumulator {
         for axis in 0..3 {
@@ -205,6 +227,7 @@ impl SourceParts {
                 output.push(Mesh::new());
             }
             for SourcePart { mut mesh, bounds } in self.parts {
+                mesh.drop_duplicate_restored_needles();
                 mesh.local_bounds = bounds;
                 output.push(mesh);
             }
@@ -217,6 +240,7 @@ impl SourceParts {
             .parts
             .into_iter()
             .map(|SourcePart { mut mesh, bounds }| {
+                mesh.drop_duplicate_restored_needles();
                 mesh.local_bounds = bounds;
                 mesh
             })
@@ -249,6 +273,7 @@ impl GeometryRouter {
         };
         for (mut part, bounds) in far_parts.into_parts() {
             part.local_bounds = bounds;
+            part.drop_duplicate_restored_needles();
             hygiene.for_router(self).apply(&mut part);
             self.place_mesh(&mut part, placement);
             if accounted {
@@ -259,6 +284,7 @@ impl GeometryRouter {
         if rebased.positions.is_empty() {
             return Ok(parts);
         }
+        rebased.drop_duplicate_restored_needles();
         hygiene.for_router(self).apply(&mut rebased);
         self.place_mesh(&mut rebased, placement);
         // Mesh::merge accounts for each mesh's f64 origin. Keep the local
@@ -276,6 +302,7 @@ impl GeometryRouter {
                 } else {
                     part.merge(&rebased);
                 }
+                part.drop_duplicate_restored_needles();
                 if let Some(bounds) = rebased_bounds {
                     union_bounds(&mut part.local_bounds, bounds);
                 }

@@ -1,0 +1,93 @@
+{
+  "site-city-wide": [
+    {"name": "mountains", "at": 0.68, "window": [0.55, 0.1, 0.1, 0.1]},
+    {"name": "headland", "at": 0.68, "window": [0.42, 0.35, 0.1, 0.1]},
+    {"name": "town", "at": 0.68, "window": [0.3, 0.7, 0.25, 0.25], "only": "colour", "note": "the photograph gets houses and trees"},
+    {"name": "sun on the lake", "at": 0.88, "window": [0.68, 0.6, 0.2, 0.2], "limits": {"colour": 8}, "note": "waves are smaller near by"}
+  ],
+  "site-city-phone": [
+    {"name": "mountains", "at": 0.68, "window": [0.5, 0.14, 0.12, 0.06]},
+    {"name": "headland", "at": 0.68, "window": [0.4, 0.25, 0.05, 0.05]},
+    {"name": "town", "at": 0.68, "window": [0.5, 0.75, 0.2, 0.2], "only": "colour", "note": "the photograph gets houses and trees"}
+  ],
+  "city-building-wide": [
+    {"name": "house behind", "at": 0.82, "window": [0.706, 0.283, 0.051, 0.028], "only": "colour", "note": "trees stand before its lower part"},
+    {"name": "house in the west", "at": 0.82, "window": [0.151, 0.3, 0.046, 0.097], "limits": {"colour": 8}, "note": "its windows are darker near by"},
+    {"name": "house uphill", "at": 0.82, "window": [0.1405, 0.13, 0.093, 0.045], "only": "colour", "note": "its windows are baked, so softer"},
+    {"name": "lawn and path", "at": 0.82, "window": [0.8, 0.56, 0.2, 0.035], "limits": {"size": 0.03}},
+    {"name": "quay", "at": 0.82, "window": [0.86, 0.62, 0.15, 0.04], "only": "colour", "note": "the wall gets its stones"},
+    {"name": "boats", "at": 0.82, "window": [0.48, 0.63, 0.12, 0.03], "only": "colour", "note": "they get oars, ropes and fenders"},
+    {"name": "mirror image", "at": 0.82, "window": [0.4, 0.75, 0.15, 0.08]},
+    {"name": "lake", "at": 0.82, "window": [0.5, 0.9, 0.1, 0.1]}
+  ],
+  "city-building-phone": [
+    {"name": "house uphill", "at": 0.82, "window": [0.12, 0.055, 0.05, 0.04], "only": "colour", "note": "its windows are baked, so softer"},
+    {"name": "quay and boats", "at": 0.82, "window": [0.6, 0.484, 0.15, 0.015], "only": "colour", "note": "the wall gets its stones, the boats oars and ropes"},
+    {"name": "water at the quay", "at": 0.82, "window": [0.5, 0.54, 0.2, 0.03]},
+    {"name": "lake", "at": 0.82, "window": [0.5, 0.75, 0.2, 0.1]}
+  ],
+  "building-storey-wide": [
+    {"name": "staircase", "at": 0.8, "window": [0.42, 0.42, 0.1, 0.1], "only": "colour", "limits": {"colour": 8}, "note": "the storeys above have gone, so daylight falls in"},
+    {"name": "rooms", "at": 0.8, "window": [0.33, 0.5, 0.12, 0.12], "only": "colour", "limits": {"colour": 8}, "note": "the storeys above have gone, so daylight falls in"},
+    {"name": "tree", "at": 0.8, "window": [0.8, 0.14, 0.13, 0.13]},
+    {"name": "lawn", "at": 0.8, "window": [0.85, 0.8, 0.15, 0.15]}
+  ],
+  "building-storey-phone": [
+    {"name": "rooms", "at": 0.8, "window": [0.35, 0.16, 0.09, 0.09], "only": "colour", "limits": {"colour": 8}, "note": "the storeys above have gone, so daylight falls in"},
+    {"name": "tree", "at": 0.8, "window": [0.47, 0.43, 0.06, 0.06]},
+    {"name": "terrace", "at": 0.8, "window": [0.8, 0.25, 0.08, 0.15]}
+  ],
+  "storey-space-wide": [
+    {"name": "chair and table", "at": 0.517, "window": [0.485, 0.42, 0.13, 0.09], "limits": {"colour": 12}, "note": "the room has a ceiling, so it is darker in there"},
+    {"name": "floor of the room", "at": 0.517, "window": [0.38, 0.46, 0.09, 0.04], "only": "colour", "limits": {"colour": 30}, "note": "under the open sky and under a ceiling; its light changes slowly"},
+    {"name": "windows and railing", "at": 0.439, "window": [0.57, 0.37, 0.09, 0.12]},
+    {"name": "far shore", "at": 0.87, "window": [0.75, 0.35, 0.1, 0.1], "limits": {"colour": 14}, "note": "a frame and a column of the room stand before it"}
+  ],
+  "storey-space-phone": [
+    {"name": "chair and table", "at": 0.517, "window": [0.4, 0.24, 0.08, 0.05]},
+    {"name": "windows and railing", "at": 0.517, "window": [0.72, 0.19, 0.08, 0.05], "limits": {"size": 0.02, "colour": 10}, "note": "the terrace is brighter from the room"},
+    {"name": "far shore", "at": 0.87, "window": [0.76, 0.4, 0.045, 0.05]}
+  ],
+  "space-node-wide": [
+    {"name": "web", "at": 0.73, "window": [0.36, 0.35, 0.13, 0.13], "only": "colour", "note": "soft shadows only, no edge to measure from"},
+    {"name": "end plate and bolts", "at": 0.73, "window": [0.53, 0.3, 0.05, 0.24], "limits": {"colour": 12}, "note": "the gloss is baked for each place to rest"},
+    {"name": "column", "at": 0.73, "window": [0.51, 0.88, 0.1, 0.1], "only": "colour", "limits": {"colour": 15}, "note": "the gloss is baked for each place to rest"}
+  ],
+  "space-node-phone": [
+    {"name": "web", "at": 0.7, "window": [0.27, 0.35, 0.1, 0.15], "only": "colour", "note": "soft shadows only, no edge to measure from"},
+    {"name": "end plate and bolts", "at": 0.7, "window": [0.72, 0.38, 0.07, 0.22], "limits": {"colour": 12}, "note": "the gloss is baked for each place to rest"}
+  ],
+  "node-bolt-wide": [
+    {"name": "hero bolt", "at": 0.46, "window": [0.487, 0.412, 0.09, 0.09]},
+    {"name": "plate", "at": 0.54, "window": [0.52, 0.75, 0.13, 0.2], "only": "colour"}
+  ],
+  "node-bolt-phone": [
+    {"name": "hero bolt", "at": 0.46, "window": [0.51, 0.354, 0.07, 0.07], "limits": {"size": 0.06, "turn": 1}, "note": "measured by its shading, and the bevel gets darker"},
+    {"name": "plate", "at": 0.46, "window": [0.63, 0.61, 0.1, 0.1], "only": "colour"}
+  ],
+  "bolt-mesh-wide": [
+    {"name": "head", "at": 0.46, "window": [0.5, 0.5, 0.4, 0.4], "limits": {"colour": 14}, "note": "the metal goes dark for the triangles"}
+  ],
+  "bolt-mesh-phone": [
+    {"name": "head", "at": 0.46, "window": [0.5, 0.5, 0.3, 0.3], "limits": {"colour": 14}, "note": "the metal goes dark for the triangles"}
+  ],
+  "mesh-point-wide": [
+    {"name": "ball", "only": "colour", "at": 0.657, "window": [0.505, 0.39, 0.022, 0.022]}
+  ],
+  "mesh-point-phone": [
+    {"name": "ball", "only": "colour", "at": 0.657, "window": [0.425, 0.377, 0.02, 0.02]}
+  ],
+  "point-bits-wide": [
+    {"name": "top of the die", "at": 0.737, "window": [0.5, 0.4, 0.25, 0.25], "limits": {"apart": 9}, "note": "the blocks stand above the picture of them"}
+  ],
+  "point-bits-phone": [
+    {"name": "top of the die", "at": 0.737, "window": [0.5, 0.47, 0.2, 0.2], "limits": {"apart": 9}, "note": "the blocks stand above the picture of them"}
+  ],
+  "bits-site-wide": [
+    {"name": "plains with their towns", "at": 0.5, "window": [0.5, 0.6, 0.3, 0.2]},
+    {"name": "lamps near the rim", "at": 0.5, "window": [0.74, 0.32, 0.12, 0.08], "only": "colour", "limits": {"colour": 10}, "note": "lamps of a picture and lamps drawn one by one"}
+  ],
+  "bits-site-phone": [
+    {"name": "lakes", "at": 0.5, "window": [0.5, 0.45, 0.12, 0.12], "only": "colour", "limits": {"colour": 10}, "note": "lamps of a picture and lamps drawn one by one"}
+  ]
+}

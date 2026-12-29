@@ -148,6 +148,25 @@ describe('resolveSafePath', () => {
       }
     });
 
+    it.each(['read', 'write'] as const)('names the path given, not the file its link leads to, on %s', async (mode) => {
+      const [allowed, project] = [join(scratch, 'allowed'), join(scratch, 'tower-project')];
+      for (const folder of [allowed, project]) await mkdir(folder);
+      const source = join(project, 'tower.ifc');
+      await writeFile(source, 'a model');
+      const [file, folder] = [join(allowed, 'file.ifc'), join(allowed, 'folder')];
+      await symlink(source, file);
+      await symlink(project, folder);
+      const ctx = {
+        config: { allowedPaths: [allowed] }, scope: { ...fullScope(), modelIds: ['other'] },
+        registry: { list: () => [{ id: 'tower', filePath: source }] },
+      };
+      for (const path of [file, join(folder, 'tower.ifc')]) {
+        const error = await resolveSafePath(path, ctx, mode).then(() => null, (e: unknown) => e as ToolExecutionError);
+        expect(error?.message).toBe(`Path '${path}' is outside allowed roots`);
+        expect(JSON.stringify(error?.toToolResult())).not.toContain('tower-project');
+      }
+    });
+
     it('accepts a file inside an allowed root that is itself a symlink', async () => {
       // Operator passes --allow <link>; the link points at the real workspace
       // dir. Files inside should be accepted even though their realpath lives

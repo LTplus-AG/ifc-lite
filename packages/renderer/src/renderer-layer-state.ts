@@ -47,6 +47,7 @@ import { InteractionEffectsGovernor } from './interaction-effects-governor.js';
 import { LastingVisibility, VisibilityEpochTracker } from './visibility-epoch.js';
 import { ModelBoundsTracker, type ModelBoundsBox } from './model-bounds-tracker.js';
 import { FullDetailBatches } from './full-detail-batches.js';
+import { EntityLayers } from './entity-layers.js';
 import type { FrameStats } from './render-stats.js';
 import type { SkyPass } from './sky-pass.js';
 import type { ShadowPass } from './shadow-pass.js';
@@ -140,6 +141,7 @@ export abstract class RendererState {
     /* @internal */ protected readonly hoverMeshes = new HoverMeshCache();
     /* @internal */ protected readonly hoverBatches = new HoverBatches();
     /* @internal */ protected readonly fullDetail = new FullDetailBatches(); // highlighted entities' batches: never LOD1 or HLOD, so the highlight ties with them
+    /* @internal */ protected readonly entityLayers = new EntityLayers(); // opacities of batches without CPU pieces (#14772)
     /* @internal */ protected readonly warnedHighlightUploads = new Set<string>();
     /** Device px per CSS px in the drawing buffer; CSS-px sizes scale by it (#5383). */
     /* @internal */ protected pixelRatio = 1;
@@ -368,6 +370,7 @@ export abstract class RendererState {
         this.scene = new Scene(() => this.requestRender(), (withInstanced) => this.picker?.canPickLanes(withInstanced) === true, (error) => this.reportUploadLoss(error));
         this.pickingManager = new PickingManager(this.camera, this.scene, null, this.canvas, (meshData: MeshData) => this.createMeshFromData(meshData));
         this.pickingManager.setAnnotationPickProvider((x, y, width, height, options, clip) => this.parkedPipeline ? null : this.overlays.annotationPicker.pick(this.camera, x, y, width, height, options, clip));
+        this.pickingManager.setPickSourceRevision(() => this.pickSources.identityRevision());
         this.raycastEngine = new RaycastEngine(this.camera, this.scene, this.canvas);
         this.raycastEngine.viewStampExtra = () => String(this._pickClipRevision.revision); // a section change exposes other surfaces
         this._recoveryHost = this.createRecoveryHost();

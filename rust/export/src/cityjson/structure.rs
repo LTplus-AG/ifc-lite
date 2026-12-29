@@ -19,6 +19,8 @@ use std::collections::{HashMap, HashSet};
 
 use ifc_lite_core::IfcType;
 
+use crate::model::EntityRow;
+
 /// The CityJSON type a product maps to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -70,6 +72,8 @@ pub(super) struct Structure {
     pub nodes: Vec<Node>,
     /// Elements found in the spatial tree outside every building.
     pub outside_buildings: usize,
+    /// Syntax-error spatial containers reached during the walk (descent stopped).
+    pub blocked_containers: Vec<u32>,
 }
 
 #[derive(Clone, Default)]
@@ -105,9 +109,15 @@ pub(super) fn element_kind(t: &IfcType) -> Option<Kind> {
 }
 
 /// Walk the spatial tree from `project`. `type_of` names each product's
-/// class; `children` is the merged aggregation/containment map.
-pub(super) fn walk(project: Option<u32>, children: &HashMap<u32, Vec<u32>>, type_of: &HashMap<u32, IfcType>) -> Structure {
-    let mut out = Structure { nodes: Vec::new(), outside_buildings: 0 };
+/// class; `children` is the merged aggregation/containment map; `blocked` holds
+/// syntax-error containers where descent stops without fabricating a City Object.
+pub(super) fn walk(
+    project: Option<u32>,
+    children: &HashMap<u32, Vec<u32>>,
+    type_of: &HashMap<u32, IfcType>,
+    blocked: &HashSet<u32>,
+) -> Structure {
+    let mut out = Structure { nodes: Vec::new(), outside_buildings: 0, blocked_containers: Vec::new() };
     // A tree in a valid file; the visited set bounds a malformed one (a
     // product aggregated twice, or a cycle) to one visit per product.
     let mut seen: HashSet<u32> = HashSet::new();
@@ -117,8 +127,14 @@ pub(super) fn walk(project: Option<u32>, children: &HashMap<u32, Vec<u32>>, type
     // buildings: every product that is nobody's child is a root.
     if roots.is_empty() {
         let child_ids: HashSet<u32> = children.values().flatten().copied().collect();
-        let mut orphans: Vec<u32> = type_of.keys().copied().filter(|id| !child_ids.contains(id)).collect();
+        let mut orphans: Vec<u32> = type_of
+            .keys()
+            .chain(blocked.iter())
+            .copied()
+            .filter(|id| !child_ids.contains(id))
+            .collect();
         orphans.sort_unstable();
+        orphans.dedup();
         roots = orphans;
     }
     for root in roots.into_iter().rev() {
@@ -126,6 +142,10 @@ pub(super) fn walk(project: Option<u32>, children: &HashMap<u32, Vec<u32>>, type
     }
     while let Some((id, ctx)) = stack.pop() {
         if !seen.insert(id) {
+            continue;
+        }
+        if blocked.contains(&id) {
+            out.blocked_containers.push(id);
             continue;
         }
         // A non-product (the project) or an unreadable id: walked through.
@@ -168,6 +188,47 @@ pub(super) fn walk(project: Option<u32>, children: &HashMap<u32, Vec<u32>>, type
                     stack.push((kid, next.clone()));
                 }
             }
+        }
+    }
+    out
+}
+
+/// City Object ids: the IFC `GlobalId` when it is present and unique, else
+/// `ifc-<express id>`.
+pub(super) fn object_ids(nodes: &[Node], rows: &HashMap<u32, &EntityRow>) -> HashMap<u32, String> {
+    let gid = |id: u32| rows.get(&id).and_then(|r| r.global_id.as_deref()).filter(|g| !g.is_empty());
+    let mut count: HashMap<&str, usize> = HashMap::new();
+    for n in nodes {
+        if let Some(g) = gid(n.id) {
+            *count.entry(g).or_default() += 1;
+        }
+    }
+    nodes
+        .iter()
+        .map(|n| {
+            let id = match gid(n.id) {
+                Some(g) if count[g] == 1 && !g.starts_with("ifc-") => g.to_string(),
+                _ => format!("ifc-{}", n.id),
+            };
+            (n.id, id)
+        })
+        .collect()
+}
+
+/// Each top-level building's `IfcSite` row (its spatial parent), for `EGRID`.
+pub(super) fn site_rows<'a>(
+    children: &HashMap<u32, Vec<u32>>,
+    rows: &HashMap<u32, &'a EntityRow>,
+    nodes: &[Node],
+) -> HashMap<u32, &'a EntityRow> {
+    let buildings: HashSet<u32> = nodes.iter().filter(|n| n.kind == Kind::Building).map(|n| n.id).collect();
+    let mut out = HashMap::new();
+    for (parent, kids) in children {
+        let Some(row) = rows.get(parent).filter(|r| IfcType::from_str(&r.ifc_type).is_subtype_of(IfcType::IfcSite)) else {
+            continue;
+        };
+        for kid in kids.iter().filter(|k| buildings.contains(k)) {
+            out.insert(*kid, *row);
         }
     }
     out

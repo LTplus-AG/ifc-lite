@@ -15,6 +15,7 @@
  * Each outline is one transaction, one undo step.
  */
 
+import { quotedRefusalError } from '@/lib/edit-refusals';
 import { roofGhostMeshes } from './roof-place-ghost.js';
 import { nextRoof, roofEdgeSlopes } from './roof-place-params.js';
 import { SlabPlaceBar } from '@/components/viewer/tools/command/PlacementBars';
@@ -131,7 +132,7 @@ export const SLAB_PLACE: ModelingCommand<SlabPlaceGesture> = {
     const made = cls === 'roof'
       ? tx.store.addRoof(tx.modelId, tx.storeyId, footprintRoof ? { ...params, EdgeSlopes: slopes, Overhang: g.roof.overhang } : params)
       : BUILDERS[cls](tx.store)(tx.modelId, tx.storeyId, params);
-    if ('error' in made) throw new Error(`Couldn't add the ${cls}: ${made.error}`);
+    if ('error' in made) throw quotedRefusalError(`editRefusal.add.${cls}`, made);
     return { created: [made.expressId], authored: [made.expressId], deleted: [], remesh: [made.expressId], select: [made.expressId] };
   },
   afterCommit: (g) => ({ ...initSlabGesture(g.mode), roof: nextRoof(g.roof) }),

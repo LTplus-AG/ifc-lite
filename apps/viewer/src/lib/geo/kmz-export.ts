@@ -15,11 +15,15 @@ import { getMapUnitScale } from './cesium-placement';
 import { mergeMapConversion, mergeProjectedCRS, resolveEpsetMapUnitScale } from './effective-georef';
 import { resolveMapUnitToMetreScale } from './geo-scale';
 import { withInstancedMeshes, withReleasedExportGeometry, type InstancedModelRange } from '../../utils/instancedExport.js';
+import { askedModel } from '../geometry-backing/asked-model';
+import { bindStoredModels, whileBound } from '../geometry-backing/stored-flat-meshes';
+import { storedModelChangesSettled } from '../geometry-backing/stored-model-residency';
 import { effectiveMapConversionForGeometry } from './map-absolute';
 import { reprojectToLatLon } from './reproject';
 import { buildKmz, type KmzAltitudeMode, type KmzProcessor } from './kmz-exporter';
 import { suggestAbsoluteAltitudeForKmz } from './kmz-altitude-hint';
 import { totalYupOffset } from './coordinate-frame';
+import { createAllLayersDisabledError, hasAllFederatedLayersDisabled } from '@/lib/export/step-records-reason';
 import { sanitizeFilename, stripExtension } from '@/lib/export/download';
 
 /** The KMZ document's name: the model's file name without its extension. Every KMZ export names it this way (#12221). */
@@ -223,24 +227,34 @@ export async function buildKmzForResolvedGeoref(
   createProcessor?: () => KmzProcessor,
 ): Promise<Uint8Array | KmzBuildError> {
   // Released CPU geometry (#10264) is read back first; resident geometry is unchanged.
-  const meshes = await withReleasedExportGeometry((context) =>
-    withInstancedMeshes(input.geometryResult, input.instancedModelRange, context).meshes as MeshData[],
-  input.instancedModelRange?.modelId ? [input.instancedModelRange.modelId] : undefined, input.geometryResult);
+  const scope = input.instancedModelRange?.modelId ? [input.instancedModelRange.modelId] : undefined;
+  let { coordinateInfo } = input;
+  const assertAsked = askedModel(input.instancedModelRange?.modelId);
+  const turning = scope && storedModelChangesSettled(new Set(scope));
+  if (turning) (await turning)();
+  const bound = bindStoredModels(scope); // checked again once the file is written: the reprojection and the engine take a while
+  const meshes = await withReleasedExportGeometry((context) => {
+    const geometryResult = assertAsked(input.geometryResult);
+    if (geometryResult !== input.geometryResult) coordinateInfo = geometryResult.coordinateInfo; // it may stand in another frame since
+    return withInstancedMeshes(geometryResult, input.instancedModelRange, context).meshes as MeshData[];
+  }, scope, turning ? undefined : input.geometryResult);
   if (!meshes.length) return 'no-geometry';
-  const { conversion, crs, coordinateInfo, lengthUnitScale } = input;
-  const latLon = await reprojectToLatLon(conversion, crs, coordinateInfo, lengthUnitScale);
-  if (!latLon) return 'unprojectable';
-  const heading = resolveKmzHeading(conversion, crs, lengthUnitScale, coordinateInfo);
-  const opts = {
-    latLon,
-    altitude: resolveKmzAltitude(conversion, crs, lengthUnitScale, coordinateInfo),
-    xAxisAbscissa: heading.xAxisAbscissa,
-    xAxisOrdinate: heading.xAxisOrdinate,
-    meshes,
-    name: input.name,
-    altitudeMode: input.altitudeMode,
-  };
-  return createProcessor ? buildKmz(opts, createProcessor) : buildKmz(opts);
+  const { conversion, crs, lengthUnitScale } = input;
+  return whileBound(bound, async () => {
+    const latLon = await reprojectToLatLon(conversion, crs, coordinateInfo, lengthUnitScale);
+    if (!latLon) return 'unprojectable';
+    const heading = resolveKmzHeading(conversion, crs, lengthUnitScale, coordinateInfo);
+    const opts = {
+      latLon,
+      altitude: resolveKmzAltitude(conversion, crs, lengthUnitScale, coordinateInfo),
+      xAxisAbscissa: heading.xAxisAbscissa,
+      xAxisOrdinate: heading.xAxisOrdinate,
+      meshes,
+      name: input.name,
+      altitudeMode: input.altitudeMode,
+    };
+    return createProcessor ? buildKmz(opts, createProcessor) : buildKmz(opts);
+  });
 }
 
 /**
@@ -260,6 +274,7 @@ export async function buildKmzForModel(
   // report "no geometry" for a model that exports fine — the same
   // flat-list-is-not-the-model mistake this function was fixed for (#2577).
   // `buildKmzForResolvedGeoref` makes that call against the COMPLETE set.
+  if (hasAllFederatedLayersDisabled(input.dataStore)) throw createAllLayersDisabledError();
   const resolved = resolveKmzGeoreference(input.dataStore, input.mutations);
   if (!resolved) return 'not-georeferenced';
   const { conversion, crs, scale } = resolved;

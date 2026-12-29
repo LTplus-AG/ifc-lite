@@ -150,6 +150,8 @@ function* buildPageLods(
   pages?: (page: CompactPage) => boolean,
 ): Generator<void, void, void> {
   const { simplify, lodCellSize, lodMinTriangles, lodMaxKeptFraction } = deps.bucket;
+  // Parts are written by group key, not in arrival order: a see-through page blends with itself (#14934).
+  const rank = new Map([...groups.keys()].sort().map((key, i) => [groups.get(key)!, i]));
   const groupOf = new Map<MeshData, Group>();
   for (const group of groups.values()) for (const mesh of group.members) groupOf.set(mesh, group);
   // Allocated by the first page that clusters: positions and lanes, and the records' own u16 nodes.
@@ -172,8 +174,8 @@ function* buildPageLods(
     if (!whole || byGroup.size === 0) continue;
     const plan: PagePlan = { page, parts: [] };
     let decoded = false;
-    for (const [group, meshes] of byGroup) {
-      meshes.sort((a, b) => a.expressId - b.expressId); // stable: an entity's meshes keep their order
+    for (const [group, meshes] of [...byGroup].sort((a, b) => rank.get(a[0])! - rank.get(b[0])!)) {
+      meshes.sort(comparePieces);
       let lod1: Uint16Array | null = null, records: Uint8Array | null = null;
       const runs: EntityRun[] = [];
       if (!group.move && group.kept >= 0 && group.triangles >= lodMinTriangles) {
@@ -215,6 +217,19 @@ function* buildPageLods(
     else { dropPageLod(store, plan.page); written.push(...fresh); }
     yield;
   }
+}
+
+/** By entity, and an entity's own meshes by what their rows hold: 0 only for two that draw the same (#14934). */
+function comparePieces(a: MeshData, b: MeshData): number {
+  if (a.expressId !== b.expressId) return a.expressId - b.expressId;
+  const x = compactRow(a.compact!), y = compactRow(b.compact!);
+  if (x.vertexCount !== y.vertexCount || x.indexCount !== y.indexCount) return x.vertexCount - y.vertexCount || x.indexCount - y.indexCount;
+  const p = a.compact!.payload, q = b.compact!.payload;
+  for (let i = 0, from = x.vertexStart * COMPACT_RECORD_BYTES, to = y.vertexStart * COMPACT_RECORD_BYTES; i < x.vertexCount * COMPACT_RECORD_BYTES; i++) {
+    if (p.records[from + i] !== q.records[to + i]) return p.records[from + i] - q.records[to + i];
+  }
+  for (let i = 0; i < x.indexCount; i++) if (p.indices[x.indexStart + i] !== q.indices[y.indexStart + i]) return p.indices[x.indexStart + i] - q.indices[y.indexStart + i];
+  return 0;
 }
 
 /** Positions (page frame), lanes and u16 nodes of `page`'s records, at their page vertex numbers. */

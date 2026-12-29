@@ -5,6 +5,7 @@
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { ifcToViewerAxes, totalYupOffset } from '../lib/geo/coordinate-frame.js';
+import { overlaySourceCoordinateInfo } from '@/lib/model-placement/render-point-transform';
 import { useViewerStore } from '@/store';
 import type { ElevationRebase } from '../lib/overlay-parse/symbolic-parse.js';
 
@@ -33,7 +34,9 @@ export function elevationRebaseFor(store: IfcDataStore): ElevationRebase {
   for (const [, model] of state.models) {
     if (model.ifcDataStore !== store) continue;
     ownedByModel = true;
-    info = model.geometryResult?.coordinateInfo ?? null;
+    // Aligned models rebase parsed elevations in their own pre-alignment frame
+    // so `instanceAlignment.frame.map` applies the reference shift once (#15099).
+    info = overlaySourceCoordinateInfo(model) ?? null;
     break;
   }
   if (!ownedByModel && state.ifcDataStore === store) info = state.geometryResult?.coordinateInfo ?? null;

@@ -13,6 +13,7 @@ import { getGlobalRenderer } from '@/hooks/useBCF';
 import { prepareCapturedRegion } from '@/lib/appearance/capture/source';
 import { modelAppearanceAssets } from '@/lib/appearance/model-assets';
 import { createIfcFromCapturedMesh, type CapturedMeshSource } from '@/lib/appearance/create-captured-mesh';
+import { useOpenModels } from '../toolbar/useOpenModels';
 import { useIfcAuthoringTarget } from './useIfcAuthoringTarget';
 import { AppearanceMeshPreview } from './AppearanceMeshPreview';
 import { Button } from '@/components/ui/button';
@@ -48,7 +49,8 @@ export function AppearanceCapturePanel() {
   const models = useViewerStore(state => state.models), selected = useViewerStore(state => state.selectedEntityId);
   const room = useViewerStore(state => state.collabRoomId);
   const placement = useViewerStore(state => state.modelPlacement);
-  const { addModel, loadFile, loadFilesSequentially, loading } = useIfc();
+  const { addModel, loadFile, loadFilesSequentially, loadFederatedIfcx, loading } = useIfc();
+  const { openOrAdd } = useOpenModels({ loadFile, loadFilesSequentially, loadFederatedIfcx });
   const target = useIfcAuthoringTarget();
   const denialReason = useMutationDenialReason(target.modelId || undefined);
   const candidates = useMemo(() => nativeCapturedSurfaces(models).map(item => ({...item,
@@ -76,11 +78,8 @@ export function AppearanceCapturePanel() {
   const scanInput = useRef<HTMLInputElement>(null);
   const routeScanFiles = useCallback((files: File[]) => {
     setTranslatedMessage('appearance.capture.loadingScan'); setError(false);
-    // Bundle preparation awaits before routing, so decide from the store now:
-    // a model loaded meanwhile is added to, not replaced.
-    if (useViewerStore.getState().models.size === 0 && files.length === 1) void loadFile(files[0]);
-    else void loadFilesSequentially(files);
-  }, [loadFile, loadFilesSequentially, setTranslatedMessage]);
+    void openOrAdd(files).then((opened) => { if (!opened) setMessage(null); });
+  }, [openOrAdd, setTranslatedMessage]);
   const prepareAndLoadScan = usePreparedModelFileRoute(routeScanFiles);
   const [imagesSettled, setImagesSettled] = useState(0);
   const [seenSurface, setSeenSurface] = useState<{

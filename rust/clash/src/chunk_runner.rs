@@ -175,6 +175,7 @@ impl ChunkWorker {
                     r.bounds.max[0], r.bounds.max[1], r.bounds.max[2],
                 ]);
             }
+            cache.count_shells(a, b);
             remaining_uses[a as usize] -= 1;
             if remaining_uses[a as usize] == 0 { cache.remove(a); }
             if a != b {

@@ -26,15 +26,17 @@ pub(super) fn subtract(
     result: &mut Mesh,
     cands: &[UnionCand],
     members: &[usize],
+    tri_before: usize,
     clipper: &ClippingProcessor,
 ) -> bool {
-    rolled_back(clipper, || subtract_union(result, cands, members, clipper))
+    rolled_back(clipper, || subtract_union(result, cands, members, tri_before, clipper))
 }
 
 fn subtract_union(
     result: &mut Mesh,
     cands: &[UnionCand],
     members: &[usize],
+    tri_before: usize,
     clipper: &ClippingProcessor,
 ) -> bool {
     #[cfg(feature = "opening-perf-trace")]
@@ -71,7 +73,7 @@ fn subtract_union(
         crate::opening_perf_trace::record(|c| c.coaxial_subtract_refusals = c.coaxial_subtract_refusals.saturating_add(1));
         return false;
     };
-    let accepted = accept_cut(result, cut, f64::INFINITY);
+    let accepted = accept_cut(result, cut, tri_before, f64::INFINITY);
     #[cfg(feature = "opening-perf-trace")]
     crate::opening_perf_trace::record(|c| c.coaxial_commits = c.coaxial_commits.saturating_add(u64::from(accepted)));
     accepted

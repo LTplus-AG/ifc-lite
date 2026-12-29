@@ -169,6 +169,8 @@ describe('convertServerDataModel', () => {
           { property_name: 'IsExternal', property_value: 'true', property_type: 'boolean', data_type: 'IFCBOOLEAN' },
           { property_name: 'U', property_value: '0.24', property_type: 'real', data_type: 'IFCTHERMALTRANSMITTANCEMEASURE' },
           { property_name: 'Manufacturer', property_value: 'ACME', property_type: 'string', data_type: 'IFCLABEL' },
+          { property_name: 'Tag', property_value: '1234567890123456789', property_type: 'integer', data_type: 'IFCINTEGER' },
+          { property_name: 'Count', property_value: '4294967297', property_type: 'integer', data_type: 'IFCINTEGER' },
           { property_name: 'Deflection', property_value: 'Table (1 rows)', property_type: 'string', data_type_mixed: true, values: ['1', '10'] },
         ] }],
       ]),
@@ -199,6 +201,9 @@ describe('convertServerDataModel', () => {
     assert.equal(byName('U').value, 0.24);
     assert.equal(byName('U').dataType, 'IFCTHERMALTRANSMITTANCEMEASURE');
     assert.equal(byName('Manufacturer').value, 'ACME');
+    // #14585: a double cannot hold it, so it stays text, as the STEP parser's digits do.
+    assert.equal(byName('Tag').value, '1234567890123456789');
+    assert.equal(byName('Count').value, 4294967297);
     // #5224: a table's explicit "no single dataType" survives; others don't gain it.
     assert.equal(byName('Deflection').dataTypeMixed, true);
     assert.equal(byName('Deflection').dataType, undefined);
@@ -337,9 +342,11 @@ describe('convertServerDataModel', () => {
           { property_name: 'FireRating', property_value: '60', property_type: 'integer', data_type: 'IFCINTEGER' },
           { property_name: 'Reference', property_value: 'W-01', property_type: 'string', data_type: 'IFCLABEL' },
           { property_name: 'IsExternal', property_value: 'true', property_type: 'boolean', data_type: 'IFCBOOLEAN' },
+          { property_name: 'Serial', property_value: '9007199254740993', property_type: 'integer', data_type: 'IFCINTEGER' },
         ] }],
         [31, { pset_id: 31, pset_name: 'Pset_WallCommon', properties: [
           { property_name: 'FireRating', property_value: '90', property_type: 'integer', data_type: 'IFCINTEGER' },
+          { property_name: 'Serial', property_value: '9007199254740993', property_type: 'string', data_type: 'IFCLABEL' },
         ] }],
       ]),
       quantitySets: new Map(),
@@ -387,6 +394,12 @@ describe('convertServerDataModel', () => {
       store.properties.findByProperty('IsExternal', '=', true, 'Pset_WallCommon'),
       [10],
     );
+    // An integer beyond 2^53 compares by its digits, and a label with those digits is text (#14585).
+    const serial = (op: string, value: unknown) =>
+      store.properties.findByProperty('Serial', op, value as never, 'Pset_WallCommon').sort();
+    assert.deepEqual(serial('=', 9007199254740992), []);
+    assert.deepEqual(serial('>', 9007199254740992), [10]);
+    assert.deepEqual(serial('=', '9007199254740993'), [10, 11]);
   });
 
   it('whereProperty filters a server-converted store through the on-demand path (#577)', () => {
@@ -965,4 +978,24 @@ END-ISO-10303-21;`;
   const facet = { type: 'material' as const, value: { type: 'simpleValue' as const, value: 'Material #86' } };
   assert.equal(checkMaterialFacet(facet, 28, createDataAccessor(raw)).passed, true);
   assert.equal(checkMaterialFacet(facet, 28, createDataAccessor(server)).passed, true);
+});
+
+it('server hydration puts a space nested in a zone on the storey above both (#14643)', () => {
+  const model: DataModel = {
+    entities: ServerEntityIndex.fromRows([]), propertySets: new Map(), quantitySets: new Map(),
+    relationships: [], classifications: [], materials: [], documents: [],
+    spatialHierarchy: {
+      nodes: [
+        { entity_id: 1, parent_id: 0, level: 0, path: 'P', type_name: 'IFCPROJECT', children_ids: [2, 5], element_ids: [] },
+        { entity_id: 2, parent_id: 1, level: 1, path: 'P/L1', type_name: 'IFCBUILDINGSTOREY', name: 'Level 1', children_ids: [3], element_ids: [] },
+        { entity_id: 3, parent_id: 2, level: 2, path: 'P/L1/Zone', type_name: 'IFCSPATIALZONE', name: 'Zone A', children_ids: [4], element_ids: [] },
+        { entity_id: 4, parent_id: 3, level: 3, path: 'P/L1/Zone/Room', type_name: 'IFCSPACE', name: 'Room', children_ids: [], element_ids: [] },
+        { entity_id: 5, parent_id: 1, level: 1, path: 'P/Loose', type_name: 'IFCSPACE', name: 'Loose', children_ids: [], element_ids: [] },
+      ], project_id: 1, element_to_storey: new Map(), element_to_building: new Map(),
+      element_to_site: new Map(), element_to_space: new Map(),
+    },
+  };
+
+  const { elementToStorey } = convertServerDataModel(model, parseResult, { size: 1 }, []).spatialHierarchy!;
+  assert.deepEqual([...elementToStorey].sort(([a], [b]) => a - b), [[3, 2], [4, 2]]);
 });

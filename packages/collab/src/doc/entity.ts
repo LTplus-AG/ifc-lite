@@ -96,15 +96,15 @@ export function entityToJSON(entity: Y.Map<unknown>): {
   const attributes: Record<string, unknown> = {};
   if (attrs) for (const [k, v] of attrs.entries()) attributes[k] = v;
 
-  const childrenJson: Record<string, string> = {};
-  if (children) for (const [k, v] of children.entries()) childrenJson[k] = v;
-
-  const inheritsJson: Record<string, string> = {};
-  if (inherits) for (const [k, v] of inherits.entries()) inheritsJson[k] = v;
+  // `fromEntries` keeps an edge that is called `__proto__`.
+  const childrenJson: Record<string, string> = Object.fromEntries(children?.entries() ?? []);
+  const inheritsJson: Record<string, string> = Object.fromEntries(inherits?.entries() ?? []);
 
   const psetsJson: Record<string, Record<string, PropertyValue>> = Object.create(null);
   if (psets) {
     for (const [psetName, pset] of psets.entries()) {
+      // An empty set is synchronization state, not IFC data: its map stays for what peers add to it (#15606).
+      if (pset.size === 0) continue;
       const props: Record<string, PropertyValue> = Object.create(null);
       for (const [propName, val] of pset.entries()) {
         props[propName] = val;
@@ -116,6 +116,7 @@ export function entityToJSON(entity: Y.Map<unknown>): {
   const quantitiesJson: Record<string, Record<string, number>> = Object.create(null);
   if (quantities) {
     for (const [qsetName, qset] of quantities.entries()) {
+      if (qset.size === 0) continue;
       const qtys: Record<string, number> = Object.create(null);
       for (const [qtyName, val] of qset.entries()) {
         qtys[qtyName] = val;

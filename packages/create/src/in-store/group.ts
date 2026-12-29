@@ -1,6 +1,8 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { recordSchemaOf } from '@ifc-lite/data';
+import { stepText } from './_emit-helpers.js';
 import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import { StoreEditor, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -40,7 +42,7 @@ function text(value: unknown, name: string): void {
 
 function members(graph: GroupGraph, values: readonly GroupRootIdentity[], groupId?: number): number[] {
   if (!Array.isArray(values) || values.length > GROUP_GRAPH_LIMITS.members) throw new Error('Group membership budget exceeded or list missing');
-  const registry = schemaRegistry(graph.store.schemaVersion as 'IFC4' | 'IFC4X3', 'IfcGroup');
+  const registry = schemaRegistry(recordSchemaOf(graph.store) as 'IFC4' | 'IFC4X3', 'IfcGroup');
   const ids = values.map(value => {
     if (!value || !Number.isSafeInteger(value.expressId) || typeof value.GlobalId !== 'string') throw new Error('Group member identity is missing');
     const root = graph.root(value.expressId, value.GlobalId);
@@ -70,7 +72,8 @@ function newGuid(graph: GroupGraph, reserved: ReadonlySet<string> = new Set(), s
 
 function owner(graph: GroupGraph, id: number | null): string | null {
   if (id === null) return null;
-  if (graph.entities.get(id)?.type.toUpperCase() !== 'IFCOWNERHISTORY') throw new Error('Group OwnerHistory is not live in this source');
+  const type = graph.entities.get(id)?.type ?? graph.store.sharedFile?.records.get(id)?.type;
+  if (type?.toUpperCase() !== 'IFCOWNERHISTORY') throw new Error('Group OwnerHistory is not live in this source');
   return `#${id}`;
 }
 
@@ -108,7 +111,7 @@ export function addGroupToStore(context: GroupStoreContext, params: GroupInStore
     const GlobalId = params.GlobalId ?? newGuid(graph, undefined, guidSourceOf(context)); graph.availableGuid(GlobalId);
     const history = owner(graph, context.ownerHistoryId);
     const relationGuid = ids.length ? newGuid(graph, new Set([GlobalId]), guidSourceOf(context)) : undefined;
-    const expressId = editor.addEntity('IfcGroup', [GlobalId, history, params.Name, params.Description ?? null, params.ObjectType ?? null]).expressId;
+    const expressId = editor.addEntity('IfcGroup', [GlobalId, history, stepText(params.Name), stepText(params.Description), stepText(params.ObjectType)]).expressId;
     if (relationGuid) editor.addEntity('IfcRelAssignsToGroup', [relationGuid, history, null, null, ids.map(id => `#${id}`), null, `#${expressId}`]);
     return { expressId, GlobalId };
   });
@@ -137,7 +140,7 @@ export function updateGroupInStore(context: GroupStoreContext, expected: GroupSn
     const history = owner(graph, context.ownerHistoryId);
     const relationGuid = ids.length && keep === undefined ? newGuid(graph, undefined, guidSourceOf(context)) : undefined;
     for (const [name, index] of [['Name', 2], ['Description', 3], ['ObjectType', 4]] as const) {
-      if (patch[name] !== undefined) editor.setPositionalAttribute(current.expressId, index, patch[name]);
+      if (patch[name] !== undefined) editor.setPositionalAttribute(current.expressId, index, stepText(patch[name]));
     }
     for (const id of removed) editor.removeEntity(id);
     if (keep !== undefined) editor.setPositionalAttribute(keep, 4, ids.map(id => `#${id}`));
@@ -160,7 +163,7 @@ export function removeGroupInStore(context: GroupStoreContext, expected: GroupSn
       const relating = referenceId(entity.attributes[6]);
       if (relating === null) throw new Error('Incoming group membership has an unreadable owner');
       graph.root(relating);
-      if (!conformsTo(schemaRegistry(graph.store.schemaVersion as 'IFC4' | 'IFC4X3', 'IfcGroup'), graph.entities.get(relating)!.type, 'IfcGroup', graph.schemaNames)) throw new Error('Incoming membership owner is not an IfcGroup');
+      if (!conformsTo(schemaRegistry(recordSchemaOf(graph.store) as 'IFC4' | 'IFC4X3', 'IfcGroup'), graph.entities.get(relating)!.type, 'IfcGroup', graph.schemaNames)) throw new Error('Incoming membership owner is not an IfcGroup');
       graph.root(id);
       const raw = entity.attributes[4];
       if (!Array.isArray(raw) || raw.length > GROUP_GRAPH_LIMITS.members) throw new Error('Incoming group membership is incomplete');
@@ -168,7 +171,7 @@ export function removeGroupInStore(context: GroupStoreContext, expected: GroupSn
       if (ids.some(value => value === null) || new Set(ids).size !== ids.length || !ids.includes(current.expressId)) throw new Error('Incoming group membership is unreadable');
       ids.forEach(value => {
         const member = graph.root(value!);
-        if (!conformsTo(schemaRegistry(graph.store.schemaVersion as 'IFC4' | 'IFC4X3', 'IfcGroup'), graph.entities.get(member.expressId)!.type, 'IfcObjectDefinition', graph.schemaNames)) {
+        if (!conformsTo(schemaRegistry(recordSchemaOf(graph.store) as 'IFC4' | 'IFC4X3', 'IfcGroup'), graph.entities.get(member.expressId)!.type, 'IfcObjectDefinition', graph.schemaNames)) {
           throw new Error('Incoming group membership has an invalid object definition');
         }
       });

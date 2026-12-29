@@ -9,6 +9,7 @@
  * overlay, so a type or relationship authored earlier in the session counts.
  */
 
+import { recordSchemaOf } from '@ifc-lite/data';
 import { relatingValue, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { SpatialAnchorSchema } from './anchor.js';
@@ -16,21 +17,19 @@ import type { ExistingRelatedList } from './cost.js';
 import type { AuthoringAnchor } from './element-type.js';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import { refId } from './host-geometry-frame.js';
-import { safeLengthUnitScale } from './length-unit-scale.js';
+import { writableLengthUnitScale } from './project-measure-scales.js';
 import { conformsTo, schemaRegistry } from './schema-attributes.js';
 
 /** Owner history, schema and length unit of a model, with the same IFC2X3 owner-history rule as `resolveSpatialAnchor`. */
 export function resolveAuthoringAnchor(store: IfcDataStore, view?: MutablePropertyView | null): AuthoringAnchor {
   const reader = new AnchorEntityReader(store, view);
   const ownerHistoryId = reader.ids('IFCOWNERHISTORY').next().value ?? null;
-  const schema = (store.schemaVersion ?? 'IFC4') as SpatialAnchorSchema;
+  const schema = (recordSchemaOf(store) ?? 'IFC4') as SpatialAnchorSchema;
   if (schema === 'IFC2X3' && ownerHistoryId === null) {
     throw new Error('resolveAuthoringAnchor: IFC2X3 requires IfcOwnerHistory, but the store has none');
   }
-  const lengthUnitScale = store.source.byteLength > 0
-    ? safeLengthUnitScale(store.source, store.entityIndex, 'resolveAuthoringAnchor') ?? 1.0
-    : 1.0;
-  return { ownerHistoryId, schema, lengthUnitScale };
+  // Read when a length is written, so a shared model whose unit is not known still takes what has none.
+  return { ownerHistoryId, schema, get lengthUnitScale() { return writableLengthUnitScale(store, 'resolveAuthoringAnchor'); } };
 }
 
 /** Every live `IfcRelDefinesByType` / `IfcRelAssociatesMaterial`: RelatedObjects (slot 4) and the relating side (slot 5). */
@@ -74,6 +73,6 @@ export function liveEntityConforms(
 ): boolean {
   const type = liveEntityType(store, id, view);
   if (type === null) return false;
-  const schema = (store.schemaVersion ?? 'IFC4') as SpatialAnchorSchema;
+  const schema = (recordSchemaOf(store) ?? 'IFC4') as SpatialAnchorSchema;
   return conformsTo(schemaRegistry(schema, 'liveEntityConforms'), type, expected);
 }

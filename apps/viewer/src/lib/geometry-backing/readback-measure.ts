@@ -13,6 +13,9 @@ import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { useViewerStore } from '@/store';
 import { activeGeometryBackingTap } from './backing-debug-hook';
 import { ReadbackRaycastFeeder, type FeedOutcome } from './readback-raycast-feeder';
+import { hasVisibleStoredFlatModels, sceneHoldsReleasedShapes } from './scene-released';
+import { feedStoredMeasureReadback, storedMeasureFeeder } from './stored-measure-readback';
+import { storedSceneRead } from './stored-scene-read';
 
 const feeders = new WeakMap<Renderer, ReadbackRaycastFeeder>();
 
@@ -35,6 +38,7 @@ export function readbackFeeder(renderer: Renderer): ReadbackRaycastFeeder {
     useViewerStore.subscribe((state, previous) => {
       // And on a hide/isolate change: a surface shown again in front was not fed (r4651015157).
       if (state.models !== previous.models || state.geometryContentVersion !== previous.geometryContentVersion
+        || state.appliedEntityLevelOffsets !== previous.appliedEntityLevelOffsets
         || state.hiddenEntities !== previous.hiddenEntities || state.isolatedEntities !== previous.isolatedEntities) owned.clear();
     });
     // Fed pieces are placed at the scene's placement when they were read. A renderer-side placement change
@@ -49,7 +53,17 @@ export function readbackFeeder(renderer: Renderer): ReadbackRaycastFeeder {
 }
 
 /** Lease and hand the geometry under (x, y) to the renderer's raycast. */
-export function feedReadbackAt(renderer: Renderer, x: number, y: number,
+export async function feedReadbackAt(renderer: Renderer, x: number, y: number,
   visibility: { hiddenIds?: ReadonlySet<number>; isolatedIds?: ReadonlySet<number> | null }): Promise<FeedOutcome> {
+  if (!sceneHoldsReleasedShapes(renderer)) return feedStoredMeasureReadback(renderer);
+  await activeGeometryBackingTap()?.replacements.ready(); // a copy that is not completed yet answers nothing (#15013)
   return readbackFeeder(renderer).prepare(x, y, visibility);
+}
+
+/** Whether a resolved `'fed'` or `'resident'` readback is still current on `renderer` before acting. */
+export function readbackStillCurrent(renderer: Renderer, outcome: 'fed' | 'resident'): boolean {
+  if (storedSceneRead()) return false;
+  if (sceneHoldsReleasedShapes(renderer)) return readbackFeeder(renderer).isCurrent(outcome);
+  if (outcome === 'resident') return !hasVisibleStoredFlatModels();
+  return storedMeasureFeeder(renderer).isInstalled();
 }

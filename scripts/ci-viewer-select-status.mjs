@@ -53,7 +53,8 @@
  *               rerun remedy if the cancelled attempt is still newest and
  *               its status is pending, missing, or a superseded success.
  *               An existing failure or the latest attempt's success stands.
- *               A recorded no-op edit keeps the earlier verdict. Mergify
+ *               A recorded no-op edit keeps the earlier verdict, and so does a
+ *               run cancelled before its first job was created. Mergify
  *               queue drafts can receive failure on their own SHA, which
  *               the queue's merge conditions do not consult.
  *
@@ -270,6 +271,9 @@ async function postCancellation(env) {
   if (jobs.find(({ name }) => name === 'Detect changes')?.steps?.some(
     ({ name, conclusion }) => name === 'Record no-op edit decision' && conclusion === 'success',
   )) return 0;
+  // Cancelled while still waiting for its turn (every PR text edit queues a run
+  // behind the one in flight): no job ran, so the verdict on this sha stands.
+  if (jobs.length === 0 && current?.state === 'success') return 0;
 
   // The API lists by run creation. A rerun can start after a higher run ID.
   // The status writers share a concurrency group through this check and POST.

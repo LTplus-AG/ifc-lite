@@ -14,7 +14,7 @@
  */
 
 import { type ModelTagOp } from './model-tag.js';
-import { groupRule, type GroupRule } from './filter-group-rule.js';
+import { groupRule, type GroupRule } from './filter-group-rule-shape.js';
 import type { PropertyReadOptions, SubjectReadOptions } from './subject-read-options.js';
 import { modelFactRule, type ModelFactRule } from './filter-model-fact.js';
 import { listConditionRule, type ListConditionRule } from './filter-list-condition.js';
@@ -338,7 +338,7 @@ export const Rule = {
 
 // ── JSON guards (`filter-rule-guards.ts`, re-exported for existing imports) ─
 export { isFilterRule, parseFilterRules } from './filter-rule-guards.js';
-export type { GroupRule } from './filter-group-rule.js';
+export type { GroupRule } from './filter-group-rule-shape.js';
 export type { ModelFactRule } from './filter-model-fact.js';
 export type { ListConditionRule } from './filter-list-condition.js';
 export type { CustomGroupingRule } from './filter-custom-grouping.js';

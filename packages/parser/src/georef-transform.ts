@@ -13,10 +13,19 @@
 import type { MapConversion, GeoreferenceInfo } from './georef-extractor.js';
 
 /**
+ * The direction of the local X axis as the model states it: `[XAxisAbscissa, XAxisOrdinate]`, or `[1, 0]`, no rotation,
+ * unless BOTH are stated. IFC gives neither a default, so a lone component says nothing about the turn: filling in the
+ * other one gives a rotation the file never stated (#14048, #14849). Neither normalised nor checked for a usable length.
+ */
+export function mapAxisPair(xAxisAbscissa: number | null | undefined, xAxisOrdinate: number | null | undefined): [number, number] {
+  return xAxisAbscissa == null || xAxisOrdinate == null ? [1, 0] : [xAxisAbscissa, xAxisOrdinate];
+}
+
+/**
  * Compute 4x4 transformation matrix from local to world coordinates
  */
 export function computeTransformMatrix(mapConversion: MapConversion): number[] {
-  const { eastings, northings, orthogonalHeight, xAxisAbscissa, xAxisOrdinate, scale } = mapConversion;
+  const { eastings, northings, orthogonalHeight, scale } = mapConversion;
 
   // Default scale to 1.0 if not specified
   const s = scale || 1.0;
@@ -25,10 +34,8 @@ export function computeTransformMatrix(mapConversion: MapConversion): number[] {
   const sz = s * (mapConversion.factorZ ?? 1.0);
 
   // Compute rotation angle from X-axis direction
-  let angle = 0;
-  if (xAxisAbscissa !== undefined && xAxisOrdinate !== undefined) {
-    angle = Math.atan2(xAxisOrdinate, xAxisAbscissa);
-  }
+  const [xAxisAbscissa, xAxisOrdinate] = mapAxisPair(mapConversion.xAxisAbscissa, mapConversion.xAxisOrdinate);
+  const angle = Math.atan2(xAxisOrdinate, xAxisAbscissa);
 
   const cos = Math.cos(angle);
   const sin = Math.sin(angle);

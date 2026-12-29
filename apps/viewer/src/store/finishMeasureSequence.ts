@@ -14,13 +14,19 @@
  * drop anything.
  */
 
+import { resolve as translate } from '@/i18n/registry';
+import { handleChunkImportError } from '@/lib/lazy-chunk';
 import { useViewerStore } from './index.js';
 import { MIN_RADIUS_POINTS } from '@/components/viewer/tools/measure-modes/radius';
 
 /** The toast for a finish with too few points: shared by every finish gesture. */
 export function toastTooFewPoints(kind: 'polyline' | 'radius'): void {
-  const message = kind === 'polyline' ? 'Polyline needs at least 2 points' : `Radius needs at least ${MIN_RADIUS_POINTS} points`;
-  void import('@/components/ui/toast').then(({ toast }) => toast.error(message));
+  const message = kind === 'polyline'
+    ? translate('notices.measure.polylineTooShort')
+    : translate('notices.measure.radiusTooShort', { minimum: MIN_RADIUS_POINTS });
+  void import('@/components/ui/toast')
+    .then(({ toast }) => toast.error(message))
+    .catch((error: unknown) => handleChunkImportError(error, 'ui/toast'));
 }
 
 /** Finish the open polyline as an open length. False when none is open. */

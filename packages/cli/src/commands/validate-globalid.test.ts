@@ -21,7 +21,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
-import { computeValidationIssues } from './validate.js';
+import { computeValidationIssues } from '@ifc-lite/sdk/headless/delivery';
 
 function buildIfc(schema: string, dataLines: string[]): string {
   return [

@@ -21,6 +21,8 @@ import type { StateCreator } from 'zustand';
 import type { Zone, ZoneSet, ZoneAssignmentsByElement } from '../../lib/zones/types.js';
 import type { ZoneApportionmentEntry } from '../../lib/zones/apportionment-cache.js';
 import { serializeZoneSets, parseZoneSetFile } from '../../lib/zones/persistence.js';
+import { startupFailure } from '../../lib/startup-refusals.js';
+import type { FailedResult } from '../../lib/refusal.js';
 import { isConvexFootprint, normalizePrismBounds } from '../../lib/zones/prism.js';
 import { defineSliceTeardown, notApplicable } from '../teardown.js';
 
@@ -106,7 +108,7 @@ export interface ZonesSlice {
    *  recompute by being merged into the new one. */
   setZoneApportionment: (setId: string, entry: ZoneApportionmentEntry) => void;
   exportZoneSetsJSON: () => string;
-  importZoneSetsJSON: (json: string) => { ok: true } | { ok: false; error: string };
+  importZoneSetsJSON: (json: string) => { ok: true } | FailedResult;
   clearAllZoneSets: () => void;
 }
 
@@ -280,10 +282,10 @@ export const createZonesSlice: StateCreator<ZonesSlice, [], [], ZonesSlice> = (s
       // Keep the structured user-facing error, but never swallow silently
       // (house rule): the console carries the actual parse failure.
       console.warn('[zones] failed to parse imported zone-set JSON', error);
-      return { ok: false, error: 'Not valid JSON.' };
+      return startupFailure('notJson');
     }
     const result = parseZoneSetFile(parsed);
-    if (!result.ok) return { ok: false, error: result.error };
+    if (!result.ok) return result;
     set((state) => {
       savePersistedZoneSets(result.zoneSets);
       // Import replaces every set — clear an edit session unless the imported

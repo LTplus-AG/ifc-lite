@@ -21,6 +21,8 @@ const SCOPES = {
 
 let session: Awaited<ReturnType<typeof liveToolSession>>;
 let basin: string;
+/** The flex cases of that example, which a release of the package may add to. */
+let cases: number;
 
 const structured = (r: CallToolResult) => r.structuredContent as Record<string, unknown>;
 const texts = (r: CallToolResult) => r.content.map((c) => ('text' in c ? c.text : ''));
@@ -29,6 +31,7 @@ beforeAll(async () => {
   // Read-only on purpose: every tool must work without the mutate scope.
   session = await liveToolSession(0, true);
   basin = structured(await session.call('param_examples', { id: BASIN })).doc as string;
+  cases = (JSON.parse(basin) as { flex: unknown[] }).flex.length;
 });
 
 describe('param_* tools over MCP', () => {
@@ -42,7 +45,7 @@ describe('param_* tools over MCP', () => {
   it('checks a clean definition and repeats the structured result as JSON text', async () => {
     const r = await session.call('param_check', { doc: basin });
     expect(r.isError).toBeFalsy();
-    expect(structured(r)).toMatchObject({ ok: true, diagnostics: [], summary: { inputs: 7, cases: 3 } });
+    expect(structured(r)).toMatchObject({ ok: true, diagnostics: [], summary: { inputs: 7, cases } });
     expect(JSON.parse(texts(r).at(-1)!)).toEqual(structured(r));
   });
 
@@ -61,6 +64,24 @@ describe('param_* tools over MCP', () => {
     const bare = await at(700);
     expect(bare.ok).toBe(false);
     expect(bare.warnings).toHaveLength(1);
+  });
+
+  it('flexes with a row of the definition, and leaves a row of a catalog package unresolved without a bundle', async () => {
+    const width = (q: string) => ({ q, u: 'mm' });
+    const doc = JSON.parse(basin) as Record<string, unknown>;
+    doc.tables = { sizes: { columns: { width: { role: 'input' } }, rows: { W700: { width: width('700') } } } };
+    const flex = async (args: Record<string, unknown>) => {
+      const r = await session.call('param_flex', { doc, ...args });
+      expect(r.isError).toBeFalsy();
+      return structured(r);
+    };
+    expect(await flex({ row: 'W700' })).toMatchObject({ ok: true, properties: { 'bsi::ifc::prop::Width': 0.7 } });
+    expect(await flex({ row: 'W1' })).toMatchObject({ ok: false, diagnostics: [{ diagnostic: { code: 'rowUnknown' } }] });
+    expect(await flex({ row: 'W700', values: { width: width('600') } })).toMatchObject({ ok: false, diagnostics: [{ diagnostic: { code: 'rowNoMatch' } }] });
+    // Its own table names a catalog package.
+    expect(await flex({ doc: basin, row: 'B700' })).toMatchObject({ ok: false, diagnostics: [{ diagnostic: { code: 'unresolved' } }] });
+    const pack = { form: 'source', kind: 'package', id: 'example.org/x', version: '1.0.0', for: BASIN, columns: {}, rows: {} };
+    expect(structured(await session.call('param_check', { doc: pack }))).toMatchObject({ ok: false, diagnostics: [{ diagnostic: { code: 'unresolved', path: '#/for' } }] });
   });
 
   it('refuses a patch that does not apply, naming the operation', async () => {
@@ -83,7 +104,7 @@ describe('param_* tools over MCP', () => {
     const oversized = await session.call('param_check', { doc: JSON.stringify({ form: 'source', id: 'x'.repeat(4_194_304) }) });
     expect(oversized.isError).toBeFalsy();
     expect(structured(oversized)).toMatchObject({ ok: false, diagnostics: [{ diagnostic: { code: 'limitEmbedded' } }] });
-    expect(structured(await session.call('param_cases', { doc: basin }))).toMatchObject({ ok: true, summary: { cases: 3, passed: 3 } });
+    expect(structured(await session.call('param_cases', { doc: basin }))).toMatchObject({ ok: true, summary: { cases, passed: cases } });
   });
 
   it('survives a document nested far past the limit, given as an object', async () => {

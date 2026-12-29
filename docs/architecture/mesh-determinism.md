@@ -61,7 +61,7 @@ openings the disjoint batch plans, and on an open host the malformed recut and
 the flap clip give different meshes in either order. So the order is owned in
 exactly one place per stage, and nowhere else:
 
-- stage A: the `strategy::HOST_STAGES` array;
+- stage A: the `strategy::HOST_STAGES` table, with the original host checked once before the retryable stages;
 - stage B: the statement order of `Execution::cut_in_frame`;
 - stage C: the statement order of `ExactTail::run`;
 - stage D: the statement order of `post::finish`.
@@ -92,9 +92,11 @@ also comes with the re-pin below.
   harness equalizes it by forcing the flag ON on every target via
   `ifc_lite_geometry::local_frame_set_enabled_override(Some(true))`, so the
   pinned bytes are the local-frame output (per-element f64 `origin` +
-  element-local f32 positions). Native default output (absolute f32 coords)
-  is a different, internally deterministic encoding of the same geometry and
-  is NOT what the manifest pins.
+  element-local f32 positions). Native default output (absolute f32 coords,
+  local-frame only for meshes 1 km or more from the frame origin) is a
+  different, internally deterministic encoding of the same geometry and is NOT
+  what the manifest pins. Opening cutters do not follow the flag: on every
+  target they are absolute f32 near the frame origin and framed from 1 km out.
 - `OpeningFilterMode::Default`, default streaming options, no env overrides
   (`IFC_LITE_RECT_FAST`, `IFC_LITE_DISABLE_DEGENERATE_BACKSTOP` etc. unset).
 

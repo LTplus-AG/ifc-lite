@@ -58,6 +58,12 @@ pub fn parse_indices_direct(bytes: &[u8]) -> Vec<u32> {
 /// last `))`: an IFC4X3 `TagList` after it ends in `))` and its digits became phantom
 /// vertices (core review behind #4577, finding 6). `None` when attribute 0 is not a list
 /// or the list is refused as corrupt (#5266).
+///
+/// Reads a record over the bounds in [`crate::limits`] too (#14546). They keep
+/// a small file from growing into huge token lists; this builds one flat number
+/// per coordinate written, so its memory grows in proportion to the list's bytes,
+/// by a small fixed factor. A refusal here would only take away a shape that can
+/// be drawn.
 #[inline]
 pub fn extract_coordinate_list_from_entity(bytes: &[u8]) -> Option<Vec<f32>> {
     coordinates::try_parse_coordinates_direct(coordinate_list_span(bytes)?)

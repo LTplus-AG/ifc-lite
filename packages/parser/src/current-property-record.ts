@@ -4,6 +4,7 @@
 import type { IfcAttributeValue, PropertySet, RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { EntityExtractor, type IfcEntity } from './entity-extractor.js';
+import { typedIntegerDigits } from './decoded-step-kind.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 
@@ -39,4 +40,14 @@ export function propertyRecord(store: IfcDataStore, id: number, view?: MetadataR
   }
   const ref = getEntityRefFromStore(store, id);
   return ref && store.source.length ? (extractor ?? new EntityExtractor(store.source)).extractEntity(ref) : null;
+}
+
+/**
+ * The digits of the integer that `IfcPropertySingleValue` record `id` holds,
+ * edits in `view` included, when it is beyond 2^53 and reads as a rounded
+ * number (#14585). `null` for any other record.
+ */
+export function singleValueIntegerDigits(store: IfcDataStore, id: number, view?: MetadataReadView): string | null {
+  const record = propertyRecord(store, id, view);
+  return record?.type.toUpperCase() === 'IFCPROPERTYSINGLEVALUE' ? typedIntegerDigits(record.attributes?.[2]) : null;
 }

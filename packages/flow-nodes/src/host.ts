@@ -87,6 +87,12 @@ export interface FlowHost {
    */
   readonly networkTransport?: FetchTransport;
   /**
+   * Gets the warnings of each `bim.export.ifc()` call of a Script node, besides
+   * the run's log. The viewer shows its notice with this: its Flow panel lists
+   * only the errors of a run.
+   */
+  readonly onExportWarnings?: (warnings: readonly string[]) => void;
+  /**
    * Durable path for `bcf.*` writes (see `bcf-write-gateway.ts`). A host
    * that supplies it records each write's intent and receipt and refuses to
    * resend one with an unknown outcome; without it, writes go straight to

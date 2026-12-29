@@ -19,6 +19,7 @@
  * undo step, so a later level edit lays it out again; a typed height makes it fixed.
  */
 
+import { quotedRefusalError } from '@/lib/edit-refusals';
 import { CurtainWallPlaceBar } from '@/components/viewer/tools/command/CurtainWallPlaceBar';
 import { CurtainWallPlaceScene } from '@/components/viewer/tools/command/CurtainWallPlaceScene';
 import { CurtainWallPlacePlan } from '@/components/viewer/tools/command/CurtainWallPlacePlan';
@@ -119,7 +120,7 @@ export const CURTAINWALL_PLACE: ModelingCommand<CurtainWallGesture> = {
     const plan = planCurtainWall(drawn.g, planeZ(tx.workplane));
     if (!plan.ok || tx.storeyId === null) throw new Error('No curtain wall to place');
     const made = addCurtainWallIn(useViewerStore, tx.modelId, tx.storeyId, plan.params);
-    if ('error' in made) throw new Error(`Couldn't add the curtain wall: ${made.error}`);
+    if ('error' in made) throw quotedRefusalError('editRefusal.add.curtainWall', made);
     // The attachment is part of the same undo step as the curtain wall.
     if (drawn.top.attachTo) recordWallTop(tx.store, tx.modelId, made.expressId, drawn.top.attachTo);
     // The curtain wall has no body of its own; its parts are what is meshed.

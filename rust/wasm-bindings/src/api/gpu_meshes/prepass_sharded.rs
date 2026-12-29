@@ -171,8 +171,8 @@ impl IfcAPI {
         crate::api::set_js_prop(&result, "starts", &starts);
         crate::api::set_js_prop(&result, "lengths", &lengths);
         // Per-record prepass class (PREPASS_CLASS_*): styled items plus the
-        // colour-map/material/void/fills/aggregate support classes are tagged,
-        // letting the host extract every span list resolveStyledItemsShard +
+        // colour-map/material/void/fills/aggregate/defines-by-type support classes
+        // are tagged, letting the host extract every span list resolveStyledItemsShard +
         // finalizePrepassStyles need from the stitched columns without waiting
         // for the serial pre-pass scan.
         crate::api::set_js_prop(&result, "classes", &js_sys::Uint8Array::from(classes.as_slice()));

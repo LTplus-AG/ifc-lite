@@ -44,6 +44,7 @@ describe('PR mapping', () => {
     const q = buildWorldQuery({ labels: ['queue'], extraPrs: [], controlIssue: 0, firstPage: true, pageSize: 5 });
     expect(q).toContain('... on CheckRun { databaseId name status conclusion startedAt completedAt }');
     expect(q).toContain('reviewDecision');
+    expect(q).toContain('stack { id }');
     expect(CONTEXTS_PAGE_QUERY).toContain('... on CheckRun { databaseId name status conclusion startedAt completedAt }');
   });
 
@@ -51,6 +52,13 @@ describe('PR mapping', () => {
     expect(toPrState(rawPr(1, { reviewDecision: 'CHANGES_REQUESTED' })).changesRequested).toBe(true);
     for (const reviewDecision of ['APPROVED', 'REVIEW_REQUIRED', null, undefined] as const) {
       expect(toPrState(rawPr(1, { reviewDecision })).changesRequested).toBeUndefined();
+    }
+  });
+
+  it('maps non-null GraphQL stack to inGitHubStack without flagging standalone PRs', () => {
+    expect(toPrState(rawPr(1, { stack: { id: 'PRS_kwDOQ3UF-84AWY7y' } })).inGitHubStack).toBe(true);
+    for (const stack of [null, undefined] as const) {
+      expect(toPrState(rawPr(1, { stack })).inGitHubStack).toBeUndefined();
     }
   });
 

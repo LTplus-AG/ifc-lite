@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { useViewerStore } from '@/store';
+import { memberKey } from './memberKey';
 
 /**
  * One-shot "jump to the property I just added in bSDD" focus (issue #1107).
@@ -38,7 +39,7 @@ export function usePendingPropertyFocus(
   } else if (matchingFocus && matchingFocus !== consumedFocus) {
     setConsumedFocus(matchingFocus);
     if (find !== '') setFind('');
-    const key = `${matchingFocus.entityId}:${matchingFocus.psetName}:${matchingFocus.propName}`;
+    const key = `${matchingFocus.entityId}:${memberKey(matchingFocus.psetName, matchingFocus.propName)}`;
     if (focusedPropKey !== key) setFocusedPropKey(key);
   } else if (!pendingPropertyFocus && consumedFocus !== null) {
     setConsumedFocus(null);
@@ -72,8 +73,8 @@ export function usePendingPropertyFocus(
     const raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => {
         let el: Element | null = null;
-        document.querySelectorAll('[data-prop-key]').forEach((node) => {
-          if (node.getAttribute('data-prop-key') === focusedPropKey) el = node;
+        document.querySelectorAll('[data-prop-focus-key]').forEach((node) => {
+          if (node.getAttribute('data-prop-focus-key') === focusedPropKey) el = node;
         });
         if (el) {
           const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;

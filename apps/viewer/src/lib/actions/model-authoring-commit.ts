@@ -1,6 +1,8 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { editRefusal } from '@/lib/edit-refusals';
+import { refusal, RefusalError } from '@/lib/refusal';
 import { addGridIn } from '@/store/slices/mutation-curtain-grid';
 import { addGridColumnIn } from '@/store/slices/mutation-grid-column';
 import { gridBindingForDraft } from './model-authoring-grid-native';
@@ -36,13 +38,14 @@ import { buildStoreyWorkplane, isWorkplane } from '@/lib/commands/modeling/workp
 import { commitElementAlignment, commitElementTransform, planSelectionTransform } from '@/lib/element-transform/commit';
 import { writeReviewedStoreyReassignment } from './model-authoring-storey-reassignment';
 import { writeNativeSplit } from './model-authoring-split';
+import { authoredText } from '@/utils/authoredText';
 import { recordModellingEdit, recordModellingCommit } from '@/store/slices/mutation-modelling-records';
 import { takeLayerFollow, type LayerFollow } from '@/lib/authoring/material-layers';
 import { reportLayerFollow } from '@/lib/authoring/layer-follow-report';
 import { toMetres, type AuthoringOp, type ModelAuthoringBatch } from './model-authoring';
 import { authoredElementOf, hostedSpecOf, idOf, writeRelation, writeNativeTypeDetach } from './model-authoring-native';
 import { previewModelAuthoring, type AuthoringRow, type ModelAuthoringPreview } from './model-authoring-preview';
-import { undoBatch, type AppliedChange, type CommitOutcome, type ModelChangeReceipt } from './model-change-commit';
+import { commitRefused, undoBatch, type AppliedChange, type CommitOutcome, type ModelChangeReceipt } from './model-change-commit';
 import { commitElementSize } from '@/lib/element-size-commit';
 import { setElementProfile } from '@/store/slices/mutation-element-profile';
 import { writeCurtainWallCreation } from './model-authoring-curtain-wall-native';
@@ -57,7 +60,6 @@ import { sizeInMetres } from './model-authoring-size-params';
 import { profileInMetres } from './model-authoring-shape-params';
 import { addClassificationInDraft } from '@/lib/authoring/associations';
 import { classificationInput, classificationLabel } from './model-authoring-classification';
-import { resolveEnglish } from '@/i18n/registry';
 
 /** Rows that will be written: approved, ready, and every creation they use is written too. */
 export function writableRows(preview: ModelAuthoringPreview, approved: ReadonlySet<number>): AuthoringRow[] {
@@ -89,7 +91,7 @@ function createElement(s: ViewerState, modelId: string, storey: number, element:
     case 'member': out = s.addMember(modelId, storey, element.params); break;
     case 'space': out = s.addSpace(modelId, storey, element.params); break;
   }
-  if ('error' in out) throw new Error(out.error);
+  if ('error' in out) throw new RefusalError(out);
   return out.expressId;
 }
 
@@ -97,6 +99,7 @@ function createElement(s: ViewerState, modelId: string, storey: number, element:
 function writeRow(tx: AuthoringTransaction, batch: ModelAuthoringBatch, row: AuthoringRow, refs: Map<string, string | number>, ids: Map<string, number>, written: Written): AppliedChange[] {
   const modelId = row.modelId!;
   const { op, resolved, before } = row;
+  const model = tx.store.models.get(modelId);
   const base = { index: row.index, op: op.op, modelId };
   const targetGid = 'target' in op && !('ref' in op.target) ? op.target.globalId : undefined;
   switch (op.op) {
@@ -105,23 +108,23 @@ function writeRow(tx: AuthoringTransaction, batch: ModelAuthoringBatch, row: Aut
       if (!dataStore) throw new Error('The native model source is unavailable');
       recordModellingEdit(tx.api, modelId, (_methods, draft) => {
         const outcome = addClassificationInDraft(dataStore, draft, resolved.target!, classificationInput(op, dataStore.schemaVersion));
-        if (!outcome.ok) throw new Error(resolveEnglish(outcome.reasonKey));
+        if (!outcome.ok) throw new RefusalError(refusal(outcome.reasonKey));
       }, tx.batchId);
       return [{ ...base, globalId: op.target.globalId, field: 'Classification', before: null, after: classificationLabel(op) }];
     }
     case 'element.replace': return commitNativeReplacement(tx,batch,row,refs,ids,written);
     case 'stair.resize': case 'stair.delete': case 'railing.delete': case 'stair.replace': case 'railing.replace': {
-      const dataStore=tx.store.models.get(modelId)?.ifcDataStore;if(!dataStore)throw new Error('The native lifecycle source is unavailable');
-      const result=recordModellingEdit(tx.api,modelId,(_methods,editor)=>writeStairLifecycle(dataStore,editor,batch,op,resolved.target!,resolved.storey),tx.batchId);
+      const dataStore=model?.ifcDataStore;if(!dataStore)throw new Error('The native lifecycle source is unavailable');
+      const result=recordModellingEdit(tx.api,modelId,(_methods,editor)=>writeStairLifecycle(dataStore,editor,batch,op,resolved.target!,resolved.storey, model),tx.batchId);
       for(const id of result.deleted)completeEntityRemoval(tx.api.getState,tx.api.setState,modelId,id,tx.api.getState().removedNewEntities.get(`${modelId}:${id}`));
       written.created.push(...result.created);written.deleted.push(...result.deleted);written.remesh.push(...result.remesh);
       if('ref' in op&&result.root!==undefined){const view=tx.api.getState().mutationViews.get(modelId),made=view?.getNewEntity(result.root),gid=made?.attributes[0];if(typeof gid!=='string')throw new Error('The native replacement has no GlobalId');ids.set(op.ref,result.root);refs.set(op.ref,gid);completeStairRailingGeometry(tx.api,modelId,resolved.storey!,{expressId:result.root,...(result.created.length>1?{flightId:result.created[1]}:{})},op.op==='stair.replace'?'IFCSTAIR':'IFCRAILING',tx.batchId,false);return [{...base,globalId:gid,field:op.op==='stair.replace'?'IfcStair':'IfcRailing',before:op.target.globalId,after:op.params.Name??null}];}
       return [{...base,globalId:op.target.globalId,field:op.op==='stair.resize'?'Dimensions':op.target.ifcClass,before:op.op==='stair.resize'?JSON.stringify(op.expected):op.target.name,after:op.op==='stair.resize'?JSON.stringify(op.size):null}];
     }
     case 'curtainWall.create': {
-      const source = tx.store.models.get(modelId)?.ifcDataStore;
+      const source = model?.ifcDataStore;
       if (!source) throw new Error('The native curtain-wall source is unavailable');
-      const out = recordModellingEdit(tx.api, modelId, (_methods, editor) => writeCurtainWallCreation(source, editor, batch, op, resolved.storey!), tx.batchId);
+      const out = recordModellingEdit(tx.api, modelId, (_methods, editor) => writeCurtainWallCreation(source, editor, batch, op, resolved.storey!, model), tx.batchId);
       const globalId = tx.api.getState().mutationViews.get(modelId)?.getNewEntity(out.curtainWallId)?.attributes[0];
       if (typeof globalId !== 'string') throw new Error('The native curtain wall has no GlobalId');
       completeCurtainWallHierarchy(tx.api, modelId, resolved.storey!, out);
@@ -130,9 +133,9 @@ function writeRow(tx: AuthoringTransaction, batch: ModelAuthoringBatch, row: Aut
       return [{ ...base, globalId, field: 'IfcCurtainWall', before: null, after: JSON.stringify({ Name: op.params.Name ?? 'Curtain Wall', IfcMember: out.mullionIds.length + out.transomIds.length, IfcPlate: out.panelIds.length }) }];
     }
     case 'stair.create': case 'railing.create': {
-      const source = tx.store.models.get(modelId)?.ifcDataStore;
+      const source = model?.ifcDataStore;
       if (!source) throw new Error('The native creation source is unavailable');
-      const out = recordModellingEdit(tx.api, modelId, (_methods, editor) => writeStairCreation(source, editor, batch, op, resolved.storey!), tx.batchId);
+      const out = recordModellingEdit(tx.api, modelId, (_methods, editor) => writeStairCreation(source, editor, batch, op, resolved.storey!, model), tx.batchId);
       const globalId = tx.api.getState().mutationViews.get(modelId)?.getNewEntity(out.expressId)?.attributes[0];
       if (typeof globalId !== 'string') throw new Error('The native product has no GlobalId');
       completeStairRailingGeometry(tx.api, modelId, resolved.storey!, out, op.op === 'stair.create' ? 'IFCSTAIR' : 'IFCRAILING', tx.batchId, false);
@@ -141,7 +144,7 @@ function writeRow(tx: AuthoringTransaction, batch: ModelAuthoringBatch, row: Aut
     }
     case 'hosted.edit': {
       const refusal = hostedFillRefusal(tx.api.getState(), modelId);
-      if (refusal) throw new Error(refusal);
+      if (refusal) throw new RefusalError(refusal);
       const source = tx.api.getState().models.get(modelId)?.ifcDataStore;
       if (!source) throw new Error('The native hosted source is unavailable');
       const read = recordModellingEdit(tx.api, modelId, (_methods, draft) => writeHostedEdit(batch, source, draft, resolved.target!, op.expected, op.edit, op.target.globalId), tx.batchId);
@@ -173,7 +176,7 @@ function writeRow(tx: AuthoringTransaction, batch: ModelAuthoringBatch, row: Aut
       const outcome = op.op === 'element.resize'
         ? commitElementSize(tx.api, modelId, resolved.target!, sizeInMetres(op.size, batch.units))
         : setElementProfile(() => tx.store, modelId, resolved.target!, profileInMetres(op.Profile, batch.units));
-      if (!outcome.ok) throw new Error(outcome.reason);
+      if (!outcome.ok) throw new RefusalError(outcome);
       written.remesh.push(...outcome.remesh);
       return [{ ...base, globalId: op.target.globalId, field: op.op === 'element.resize' ? 'Dimensions' : 'Profile',
         before: JSON.stringify(op.expected),
@@ -185,7 +188,7 @@ function writeRow(tx: AuthoringTransaction, batch: ModelAuthoringBatch, row: Aut
       const out = op.op === 'grid.create'
         ? addGridIn(tx.api, modelId, resolved.storey!, gridParamsInMetres(op.params, batch.units))
         : addGridColumnIn(tx.api, modelId, resolved.storey!, gridColumnParamsInMetres(op.params, batch.units), gridBindingForDraft(r.dataStore, r.editor, op, resolved.grid!, ids, resolved.storey!));
-      if ('error' in out) throw new Error(out.error);
+      if ('error' in out) throw new RefusalError(out);
       const globalId = tx.api.getState().mutationViews.get(modelId)?.getNewEntity(out.expressId)?.attributes[0];
       if (typeof globalId !== 'string') throw new Error('The created native grid product has no GlobalId');
       ids.set(op.ref, out.expressId); refs.set(op.ref, globalId); written.created.push(out.expressId);
@@ -205,7 +208,7 @@ function writeRow(tx: AuthoringTransaction, batch: ModelAuthoringBatch, row: Aut
       const out = 'params' in op
         ? recordModellingEdit(tx.api, modelId, (_methods, draft) => writeSlabOpening(batch, op, tx.store.models.get(modelId)!.ifcDataStore!, draft, host, globalId), tx.batchId)
         : tx.store.addHostedFill(modelId, host, hostedSpecOf(batch, op, globalId), tx.batchId);
-      if ('error' in out) throw new Error(out.error);
+      if ('error' in out) throw new RefusalError(out);
       if (op.ref) { ids.set(op.ref, out.expressId); refs.set(op.ref, globalId); }
       written.created.push(out.expressId); written.remesh.push(out.expressId, out.openingId, out.hostId);
       return [{ ...base, globalId, field: op.kind === 'opening' ? 'IfcOpeningElement' : op.kind === 'door' ? 'IfcDoor' : 'IfcWindow', before: null, after: op.name ?? op.kind }];
@@ -221,7 +224,8 @@ function writeRow(tx: AuthoringTransaction, batch: ModelAuthoringBatch, row: Aut
         if (!entity || typeof globalId !== 'string') throw new Error('A native copy has no GlobalId');
         const ref = copyRefs(op)[i];
         ids.set(ref, id); refs.set(ref, globalId);
-        return { ...base, globalId, field: entity.type, before: null, after: typeof entity.attributes[2] === 'string' ? entity.attributes[2] : null };
+        const name = authoredText(entity.attributes[2]);
+        return { ...base, globalId, field: entity.type, before: null, after: typeof name === 'string' ? name : null };
       });
     }
     case 'material.layers': {
@@ -342,7 +346,7 @@ export function commitModelAuthoring(
     if (!outcome.ok || !outcome.batchId) {
       // Keep a multi-model batch all-or-nothing: revert models already committed.
       for (const committed of [...batches].reverse()) undoBatch(store, committed.batchId);
-      return { ok: false, reason: 'refused', detail: outcome.ok ? 'Nothing was written' : outcome.reason };
+      return commitRefused(outcome.ok ? editRefusal('editRefusal.nothingWritten') : outcome);
     }
     batches.push({ modelId, batchId: outcome.batchId });
     applied.push(...done);

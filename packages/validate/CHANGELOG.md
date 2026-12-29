@@ -1,5 +1,19 @@
 # @ifc-lite/validate
 
+## 0.2.0
+
+### Minor Changes
+
+- [#13610](https://github.com/LTplus-AG/ifc-lite/pull/13610) [`abb035d`](https://github.com/LTplus-AG/ifc-lite/commit/abb035d6c943f971b45c005c3d38a39de9963ca0) Thanks [@louistrue](https://github.com/louistrue)! - A STEP record that holds more than 256 attributes, or more than 16,777,216 values counting every list member, is refused with an error that names it and the limit. The Rust decoder and the TypeScript readers refuse at the same width, and the Rust decoder counts the record with its other refused records. No IFC entity has more than 27 attributes, and one face set may still hold about 4 million triangles. `@ifc-lite/encoding` exports the check as `stepRecordWidthRefusal`.
+  
+  Breaking for a record over either limit: copying it in `@ifc-lite/create` and `readStepRecord` in `@ifc-lite/validate` now throw, and so does `planSectionExport` in `@ifc-lite/wasm` for a file that holds one.
+
+### Patch Changes
+
+- [#14662](https://github.com/LTplus-AG/ifc-lite/pull/14662) [`21dd95a`](https://github.com/LTplus-AG/ifc-lite/commit/21dd95a4576447897c05427aab9c30f5df04ae79) Thanks [@louistrue](https://github.com/louistrue)! - Clearer validation messages that show the actual value. A `GlobalId` finding now says how many characters the value has, or which character is not allowed. A derived attribute's finding shows what the record holds in place of `*`. Findings for abstract entity types and unset mandatory attributes name the type or attribute and what is expected. Rule ids are unchanged.
+- Updated dependencies [[`abb035d`](https://github.com/LTplus-AG/ifc-lite/commit/abb035d6c943f971b45c005c3d38a39de9963ca0)]:
+  - @ifc-lite/encoding@2.6.0
+
 ## 0.1.4
 
 ### Patch Changes

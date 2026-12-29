@@ -8,6 +8,8 @@
  * session on a live storey, and making a new storey the one being drawn on.
  */
 
+import { modelUnavailable } from '@/store/mutation-permission';
+import { refused } from '@/lib/refusal';
 import {
   planStoreyDelete, readStoreyInventory, storeyDeletePlanSignature, suggestStorey, summarizeStoreys,
   type StoreyDeleteMode, type StoreyDeletePlan, type StoreySuggestion, type StoreySummary,
@@ -48,7 +50,7 @@ export function addStoreyNextTo(
   fallbackName: (index: number) => string,
 ): StoreyOpOutcome {
   const suggestion = storeySuggestion(store.getState(), modelId, referenceId, side, fallbackName);
-  if (!suggestion) return { ok: false, reason: `No model loaded for id "${modelId}"`, refusals: [] };
+  if (!suggestion) return { ...refused(modelUnavailable(modelId)), refusals: [] };
   const outcome = commitStoreyOp(store, modelId, {
     kind: 'add', params: { Name: suggestion.Name, Elevation: suggestion.Elevation, referenceStoreyId: referenceId },
   });

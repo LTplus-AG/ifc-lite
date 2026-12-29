@@ -7,6 +7,7 @@
  * and authoring write imports so boot-time keyboard wiring stays lightweight.
  */
 
+import type { Refused } from '@/lib/refusal';
 import type { ViewerState } from '@/store';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import type { Vec3 } from './types.js';
@@ -19,7 +20,7 @@ export interface CopyClipboard {
   readonly base: Vec3;
 }
 
-export type CopyVerdict = { ok: true; count: number } | { ok: false; reason: string } | { ok: false; reason: null };
+export type CopyVerdict = { ok: true; count: number } | Refused | { ok: false; reason: null };
 export type CopySelectionRunner = (s: ViewerState, modelId: string, selectedIds?: readonly number[]) => CopyVerdict;
 
 let clipboard: CopyClipboard | null = null;

@@ -14,6 +14,8 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
+import { statsAfterSectionCut } from './section-warnings';
+import { englishWarning, type ExportWarning } from './shown-warning';
 import { rotateWorkspacePoint, workspacePointToModelFrame } from '@/lib/model-placement/rotation';
 
 type State = ReturnType<typeof useViewerStore.getState>;
@@ -59,20 +61,20 @@ type MergeVisibility = { hidden: Map<string, Set<number>>; isolated: Map<string,
 
 /** Crop each source before merging; visibility is consumed in the original source namespace.
  * The merge never sees a cropped source's export warnings, so they are returned here,
- * each named for its model since two sources can report the same line (#10606), the way the merge names its own. */
+ * in English and as the user reads them, each named for its model since two sources can report the same line (#10606), the way the merge names its own. */
 export async function sectionMergeInputs(
   inputs: MergeModelInput[],
   visibility: MergeVisibility,
   schema: IfcSchemaVersion,
   optionsFor: (modelId: string) => SectionExportOptions | undefined,
-): Promise<{ inputs: MergeModelInput[]; visibility: MergeVisibility; warnings: string[] }> {
+): Promise<{ inputs: MergeModelInput[]; visibility: MergeVisibility; warnings: string[]; shownWarnings: ExportWarning[] }> {
   const result: MergeModelInput[] = [];
-  const warnings: string[] = [];
+  const shownWarnings: ExportWarning[] = [];
   const remainingVisibility = { hidden: new Map(visibility.hidden), isolated: new Map(visibility.isolated) };
   for (const input of inputs) {
     const options = optionsFor(input.id);
     if (!options) { result.push(input); continue; }
-    const { StepExporter, mergeWarningLabel } = await import('./step-export-runtime');
+    const { StepExporter, editsLeftOut, exportWarnings, mergeWarningLabel, warningOfModel } = await import('./step-export-runtime');
     const label = mergeWarningLabel(input, inputs);
     const crop = (georefMutations: MergeModelInput['georefMutations']) => new StepExporter(input.dataStore, input.mutationView).exportAsync({
       schema, visibleOnly: true, hiddenEntityIds: visibility.hidden.get(input.id), isolatedEntityIds: visibility.isolated.get(input.id),
@@ -82,11 +84,11 @@ export async function sectionMergeInputs(
     // As the merge bake does: an edit the exporter refuses (IFC2X3, a partial position) is left out and named.
     const source = await crop(input.georefMutations).catch((error: unknown) => {
       if (!input.georefMutations || !isGeorefRefusal(error)) throw error;
-      warnings.push(`${label}: Georeferencing edits were not written. ${error.message}`);
+      shownWarnings.push(warningOfModel(label, editsLeftOut(`Georeferencing edits were not written. ${error.message}`, error)));
       return crop(undefined);
     });
-    for (const warning of source.stats.warnings) warnings.push(`${label}: ${warning}`);
     const cropped = await exportSectionedStep(source.content, options);
+    for (const warning of exportWarnings(statsAfterSectionCut(source.stats, source.content, cropped.content))) shownWarnings.push(warningOfModel(label, warning));
     const buffer = new ArrayBuffer(cropped.content.byteLength);
     new Uint8Array(buffer).set(cropped.content);
     // The cropped bytes carry the edits, so the merge must not apply them again.
@@ -96,5 +98,5 @@ export async function sectionMergeInputs(
     remainingVisibility.hidden.delete(input.id);
     remainingVisibility.isolated.delete(input.id);
   }
-  return { inputs: result, visibility: remainingVisibility, warnings };
+  return { inputs: result, visibility: remainingVisibility, warnings: shownWarnings.map(englishWarning), shownWarnings };
 }

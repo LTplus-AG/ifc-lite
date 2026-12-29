@@ -357,20 +357,26 @@ it('only describes translation and height when map-absolute geometry disables th
 });
 
 /** The panel on the saved georeference, which changes with every apply and undo, as in the app. */
-function SavedGeoreference() {
+function SavedGeoreference({ file = conversion }: { file?: MapConversion }) {
   const saved = useViewerStore(state => state.georefMutations.get('m')?.mapConversion);
-  const current = useMemo<MapConversion>(() => ({ ...conversion, ...saved }), [saved]);
+  const current = useMemo<MapConversion>(() => ({ ...file, ...saved }), [file, saved]);
   const props = { modelId: 'm', mapConversion: current, baseMapConversion: current, projectedCRS: projected };
   return <><GeoreferenceTab {...props} /><CesiumPlacementGizmo {...props} /></>;
 }
 
-async function applyNudgeEast() {
+async function applyChange(label: 'Nudge east' | 'Rotate positive one degree', file: MapConversion) {
   seed();
-  const ui = render(<SavedGeoreference />);
-  await waitFor(() => ui.querySelector('[aria-label="Nudge east"]') !== null, 'projected nudge is available');
-  click(ui.querySelector('[aria-label="Nudge east"]')!);
+  useViewerStore.getState().beginCesiumPlacementDraft('m', file);
+  const ui = render(<SavedGeoreference file={file} />);
+  await waitFor(() => ui.querySelector(`[aria-label="${label}"]`) !== null, 'the projected controls are available');
+  click(ui.querySelector(`[aria-label="${label}"]`)!);
   click(Array.from(ui.querySelectorAll('button')).find(button => button.textContent?.includes('Set as georeference'))!);
   await settle();
+  return ui;
+}
+
+async function applyNudgeEast(file: MapConversion = conversion) {
+  const ui = await applyChange('Nudge east', file);
   assert.equal(useViewerStore.getState().cesiumPlacementDraft?.eastings, 6, 'the next draft starts from the applied move');
   return ui;
 }
@@ -392,3 +398,27 @@ it('keeps a pending change through an undo of the applied move (#14151)', async 
   await settle();
   assert.equal(useViewerStore.getState().cesiumPlacementDraft?.eastings, 7, 'the edited draft stays as it is');
 });
+
+for (const axis of [{ xAxisAbscissa: -1 }, { xAxisOrdinate: 1 }, {}]) {
+  const { xAxisAbscissa: _abscissa, xAxisOrdinate: _ordinate, scale: _scale, id: _id, sourceCRS: _source, targetCRS: _target, ...position } = conversion;
+  const file: MapConversion = { ...position, ...axis, id: 1, sourceCRS: 2, targetCRS: 3 };
+  const pending = () => useViewerStore.getState().georefMutations.get('m')?.mapConversion;
+
+  it(`a move writes no axis value over a file that states ${JSON.stringify(axis)}, nor does its undo (#14849)`, async () => {
+    await applyNudgeEast(file);
+    assert.deepEqual(pending(), { ...position, eastings: 6 });
+    act(() => useViewerStore.getState().undo('m'));
+    await settle();
+    assert.deepEqual(pending(), position);
+  });
+
+  it(`undoing an applied turn adds no axis value to a file that states ${JSON.stringify(axis)} (#14814)`, async () => {
+    await applyChange('Rotate positive one degree', file);
+    const turned = pending();
+    assert.ok(Math.abs((turned?.xAxisOrdinate ?? 0) - Math.sin(Math.PI / 180)) < 1e-9, 'one degree from no rotation');
+    assert.ok(Math.abs((turned?.xAxisAbscissa ?? 0) - Math.cos(Math.PI / 180)) < 1e-9);
+    act(() => useViewerStore.getState().undo('m'));
+    await settle();
+    assert.deepEqual(pending(), { ...position, ...axis });
+  });
+}

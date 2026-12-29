@@ -6,7 +6,12 @@ import { agentBridgeMessageParameters } from './agent-bridge-catalogue-shape';
 import { a2uiMessageParameters } from './a2ui-catalogue-shape';
 import { renderPanelMessageParameters } from './render-panel-catalogue-shape';
 import { paramDefinitionMessageParameters } from './param-definition-catalogue-shape';
+import { editRefusalMessageParameters } from './edit-refusals-catalogue-shape';
+import { featureRefusalMessageParameters } from './feature-refusals-catalogue-shape';
+import { storageRefusalMessageParameters } from './storage-refusals-catalogue-shape';
+import { reasonMessageParameters } from './reason-catalogues-shape';
 import { registryCatalogueShape } from './registry-catalogue-shape';
+import { siteRoadsShape } from './site-roads-catalogue-shape';
 import { structuralDeriveShape, type StructuralDeriveKey } from './structural-derive-catalogue-shape';
 import type { flowReviewEn } from './catalogues/flow-review.en';
 type ReviewKey = keyof typeof flowReviewEn extends `flowReview.${infer Key}` ? Key : never;
@@ -352,11 +357,19 @@ export function lazyMessageParameters(key: string): readonly string[] | null {
   if (Object.hasOwn(retainedCatalogueShape, key)) {
     return retainedCatalogueShape[key as keyof typeof retainedCatalogueShape];
   }
-  if (Object.hasOwn(registryCatalogueShape, key)) {
-    return registryCatalogueShape[key as keyof typeof registryCatalogueShape];
-  }
+  if (Object.hasOwn(registryCatalogueShape, key)) return registryCatalogueShape[key as keyof typeof registryCatalogueShape];
+  if (Object.hasOwn(siteRoadsShape, key)) return siteRoadsShape[key as keyof typeof siteRoadsShape];
   if (key.startsWith('paramDefinition.')) {
     return paramDefinitionMessageParameters(key.slice('paramDefinition.'.length));
+  }
+  if (key.startsWith('editRefusal.')) {
+    return editRefusalMessageParameters(key.slice('editRefusal.'.length));
+  }
+  if (key.startsWith('featureRefusal.')) {
+    return featureRefusalMessageParameters(key.slice('featureRefusal.'.length));
+  }
+  if (key.startsWith('storageRefusal.')) {
+    return storageRefusalMessageParameters(key.slice('storageRefusal.'.length));
   }
   if (key.startsWith('flowReview.')) {
     const tail = key.slice('flowReview.'.length);
@@ -382,5 +395,6 @@ export function lazyMessageParameters(key: string): readonly string[] | null {
     const tail = key.slice('reviewWorkspace.'.length);
     return Object.hasOwn(reviewMessageShape, tail) ? reviewMessageShape[tail as WorkspaceReviewKey] : null;
   }
-  return a2uiMessageParameters(key) ?? renderPanelMessageParameters(key);
+  const reason = reasonMessageParameters(key);
+  return reason !== undefined ? reason : a2uiMessageParameters(key) ?? renderPanelMessageParameters(key);
 }

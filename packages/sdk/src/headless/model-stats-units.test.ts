@@ -103,6 +103,14 @@ describe('computeModelStats converts area and volume to SI (#12374)', () => {
     expect((await stats(IMPERIAL_UNITS)).validation.unresolvedQuantityUnits).toBe(0);
   });
 
+  it('leaves a quantity in a project unit that cannot be read out of the totals and counts it (#14926)', async () => {
+    const { quantities, validation } = await stats(SI_UNITS, true, (ifc) => ifc.replace('#12=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);', "#12=IFCCONTEXTDEPENDENTUNIT($,.AREAUNIT.,'patch');"));
+    expect(quantities.totalWallArea).toBe(0); // not 100 m2
+    expect(quantities.totalFloorArea).toBe(2); // its own Unit can be read
+    expect(quantities.totalVolume).toBe(13);
+    expect(validation.unresolvedQuantityUnits).toBe(2); // the wall and the window area
+  });
+
   it('derives area from the length unit when the project declares no area unit', async () => {
     const { quantities } = await stats(MILLI_UNITS, true, (ifc) => ifc.replace("'GrossSideArea',$,$,100.", "'GrossSideArea',$,$,1000000."));
     expect(quantities.totalWallArea).toBe(1); // 1e6 mm2 = 1 m2: a zero or wrong-exponent conversion fails
@@ -214,6 +222,28 @@ END-ISO-10303-21;
     expect(afterMove.quantities.sourceUnits?.totalVolume).toBeUndefined();
     expect(afterMove.quantities.sourceUnits?.grossFloorArea).toEqual(['m²', 'square foot']);
     expect(afterMove.quantities.sourceUnits?.totalFloorArea).toEqual(['mm²']);
+  });
+
+  it('reads a later project without a length unit in the units of the file, not in SI (#14634)', async () => {
+    const { quantities, validation } = await stats(MILLI_UNITS, true, (ifc) => ifc
+      .replace("'GrossSideArea',$,$,100.", "'GrossSideArea',$,$,7000000.")
+      .replace('ENDSEC;\nEND-ISO', `#70=IFCPROJECT('0000000000000000000070',#5,'Q',$,$,$,$,$,$);
+#71=IFCBUILDING('0000000000000000000071',#5,'B',$,$,$,$,$,.ELEMENT.,$,$,$);
+#72=IFCRELAGGREGATES('0000000000000000000072',#5,$,$,#70,(#71));
+#73=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000073',#5,$,$,(#40),#71);
+ENDSEC;\nEND-ISO`));
+    expect(quantities.totalWallArea).toBe(7); // 7e6 mm2, not 7e6 m2
+    expect(validation.unresolvedQuantityUnits).toBe(0);
+  });
+
+  it('keeps the area unit a later project declares when that project declares no length unit (#14634)', async () => {
+    const { quantities } = await stats(IMPERIAL_UNITS, true, (ifc) => ifc.replace('ENDSEC;\nEND-ISO', `#70=IFCPROJECT('0000000000000000000070',#5,'Q',$,$,$,$,$,#74);
+#71=IFCBUILDING('0000000000000000000071',#5,'B',$,$,$,$,$,.ELEMENT.,$,$,$);
+#72=IFCRELAGGREGATES('0000000000000000000072',#5,$,$,#70,(#71));
+#73=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000073',#5,$,$,(#40),#71);
+#74=IFCUNITASSIGNMENT((#12));
+ENDSEC;\nEND-ISO`));
+    expect(quantities.totalWallArea).toBe(100); // 100 m2, not 100 ft2
   });
 
   it('counts same-named omitted members in different quantity sets separately', async () => {

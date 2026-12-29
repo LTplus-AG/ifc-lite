@@ -19,6 +19,8 @@ import { clearStudy, updateStudy, useAnalysis } from '@/lib/solar-analysis/sessi
 import type { Study } from '@/lib/solar-analysis/types';
 import { toGlobalIdFromModels, useViewerStore } from '@/store';
 import { studyShadowsEnabled } from '@/store/slices/solarSlice';
+import { resolve } from '@/i18n/registry';
+import { __resetStaleDeploymentForTests, reportStaleDeployment } from '@/lib/stale-deployment';
 import { IDBFactory } from 'fake-indexeddb';
 import { cleanup, click, render, settle, type } from '@/test/render.js';
 import { deleteStudy, loadStudy, saveStudy } from '@/lib/solar-analysis/library';
@@ -51,6 +53,16 @@ function roofStudy(): Study {
     spec: { width: 0.1, height: 0.1, watts: 100, count: 1, margin: 0, gap: 0 },
     placements: [], excluded: [], pinned: [],
   };
+}
+
+/** A missing chunk says so. The reload is offered only once a newer version is known (#14702). */
+function assertMissingChunkRecovery(root: HTMLElement) {
+  const alert = root.querySelector('[role="alert"]');
+  assert.ok(alert);
+  assert.ok(alert.textContent?.includes(resolve('viewerShell.missingFile.message')));
+  assert.equal(alert.querySelector('button'), null);
+  act(() => reportStaleDeployment());
+  assert.ok(button(root, 'Reload'));
 }
 
 function button(root: HTMLElement, label: string) {
@@ -304,7 +316,9 @@ test('#13857 unloading the last model keeps the unsaved study and layout', async
   assert.equal(useAnalysisHost.getState().showing, false);
 });
 
-test('#13857 a rejected solar study chunk leaves the viewport mounted with reload recovery', async () => {
+test('#13857 a rejected solar study chunk leaves the viewport mounted with reload recovery', async t => {
+  t.after(__resetStaleDeploymentForTests);
+  t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 503 }));
   const BrokenStudy = lazy(async () => {
     throw new Error('Failed to fetch dynamically imported module: SolarStudyActive.js');
   });
@@ -315,14 +329,13 @@ test('#13857 a rejected solar study chunk leaves the viewport mounted with reloa
   const viewport = root.querySelector('canvas');
   assert.ok(viewport);
   await act(async () => { await settle(); });
+  assertMissingChunkRecovery(root);
   assert.equal(root.querySelector('canvas'), viewport);
-  const alert = root.querySelector('[role="alert"]');
-  assert.ok(alert);
-  assert.ok(alert.querySelector('button'));
-  assert.match(alert.textContent ?? '', /reload/i);
 });
 
-test('#13857 map load failures expose recovery with and without the toolbar', () => {
+test('#13857 map load failures expose recovery with and without the toolbar', t => {
+  t.after(__resetStaleDeploymentForTests);
+  t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 503 }));
   function BrokenMap(): never {
     throw new Error('Failed to fetch dynamically imported module: SolarMap.js');
   }
@@ -330,12 +343,10 @@ test('#13857 map load failures expose recovery with and without the toolbar', ()
     const root = render(<SolarChunkBoundary toolbar={enabled ? <span>Playback</span> : null}>
       <BrokenMap />
     </SolarChunkBoundary>);
-    const alert = root.querySelector('[role="alert"]');
-    assert.ok(alert);
-    assert.ok(alert.querySelector('button'));
-    assert.match(alert.textContent ?? '', /reload/i);
+    assertMissingChunkRecovery(root);
     assert.equal(root.textContent?.includes('Playback'), enabled);
     cleanup();
+    __resetStaleDeploymentForTests();
   }
 });
 

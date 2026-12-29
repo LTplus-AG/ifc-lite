@@ -161,4 +161,71 @@ describe('collectMeshAreas', () => {
     const result = collectMeshAreas([meshes]);
     assert.strictEqual(result.has(1), false);
   });
+
+  it('sums a shared colour-merged piece and a dedicated piece under the same occurrenceKey (#14770)', () => {
+    // Shared piece: owner 1 has a 3x4 right triangle (6 m²), owner 2 has a 2x5 right triangle (5 m²).
+    const shared = {
+      expressId: 1,
+      occurrenceKey: 'wall',
+      positions: [0, 0, 0, 3, 0, 0, 0, 4, 0, 10, 0, 0, 12, 0, 0, 10, 5, 0],
+      indices: [0, 1, 2, 3, 4, 5],
+      entityIds: [1, 1, 1, 2, 2, 2],
+    };
+    // Dedicated piece for owner 1 under the same occurrenceKey: 2x4 right triangle (4 m²).
+    const own = {
+      expressId: 1,
+      occurrenceKey: 'wall',
+      positions: [0, 0, 0, 2, 0, 0, 0, 4, 0],
+      indices: [0, 1, 2],
+    };
+    for (const order of [[shared, own], [own, shared]]) {
+      const result = collectMeshAreas([order]);
+      assert.ok(Math.abs((result.get(1)?.area ?? NaN) - 10) < 1e-9, `expected 10 m², got ${result.get(1)?.area}`);
+      assert.ok(Math.abs((result.get(2)?.area ?? NaN) - 5) < 1e-9, `expected 5 m², got ${result.get(2)?.area}`);
+      assert.strictEqual(result.get(1)?.incomplete, false);
+      assert.strictEqual(result.get(2)?.incomplete, false);
+    }
+  });
+
+  it('sums two shared colour-merged pieces for the same owner and occurrenceKey (#14770)', () => {
+    const sharedA = {
+      expressId: 1,
+      occurrenceKey: 'wall',
+      positions: [0, 0, 0, 3, 0, 0, 0, 4, 0, 10, 0, 0, 12, 0, 0, 10, 5, 0], // owner 1: 6, owner 2: 5
+      indices: [0, 1, 2, 3, 4, 5],
+      entityIds: [1, 1, 1, 2, 2, 2],
+    };
+    const sharedB = {
+      expressId: 3,
+      occurrenceKey: 'wall',
+      positions: [0, 0, 0, 2, 0, 0, 0, 4, 0, 20, 0, 0, 22, 0, 0, 20, 3, 0], // owner 1: 4, owner 3: 3
+      indices: [0, 1, 2, 3, 4, 5],
+      entityIds: [1, 1, 1, 3, 3, 3],
+    };
+    const result = collectMeshAreas([[sharedA, sharedB]]);
+    assert.ok(Math.abs((result.get(1)?.area ?? NaN) - 10) < 1e-9, `expected 10 m², got ${result.get(1)?.area}`);
+    assert.ok(Math.abs((result.get(2)?.area ?? NaN) - 5) < 1e-9);
+    assert.ok(Math.abs((result.get(3)?.area ?? NaN) - 3) < 1e-9);
+  });
+
+  it('keeps two occurrences of the same entity apart when each combines shared and dedicated pieces (#14770)', () => {
+    const occ = (key: string) => [
+      {
+        expressId: 1,
+        occurrenceKey: key,
+        positions: [0, 0, 0, 3, 0, 0, 0, 4, 0, 10, 0, 0, 12, 0, 0, 10, 5, 0], // owner 1: 6, owner 2: 5
+        indices: [0, 1, 2, 3, 4, 5],
+        entityIds: [1, 1, 1, 2, 2, 2],
+      },
+      {
+        expressId: 1,
+        occurrenceKey: key,
+        positions: [0, 0, 0, 2, 0, 0, 0, 4, 0], // owner 1: 4
+        indices: [0, 1, 2],
+      },
+    ];
+    const result = collectMeshAreas([[...occ('occ-1'), ...occ('occ-2')]]);
+    assert.ok(Math.abs((result.get(1)?.area ?? NaN) - 10) < 1e-9, `expected single-occurrence 10 m², got ${result.get(1)?.area}`);
+    assert.ok(Math.abs((result.get(2)?.area ?? NaN) - 5) < 1e-9, `expected single-occurrence 5 m², got ${result.get(2)?.area}`);
+  });
 });

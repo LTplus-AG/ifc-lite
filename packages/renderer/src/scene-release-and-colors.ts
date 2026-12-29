@@ -10,18 +10,18 @@ import { createSceneBatch } from './scene-batch-upload.js';
 import { BATCH_CONSTANTS } from './constants.js';
 import { cachedWorldAabb, topologySafeBatchOrigin } from './scene-geometry.js';
 import { LATTICE_KEY_SUFFIX } from './scene-bucket-routing.js';
-import type { Scene } from './scene.js';
+import type { SceneBatchLayer } from './scene-batch-layer.js';
 
 export interface SceneReleaseAndColorsBridge {
-  setStreamingFragmentIndexBudget(scene: Scene, value: number): void;
-  freeCodec(scene: Scene): void;
-  setCodecDevice(scene: Scene, device: GPUDevice): void;
-  markBucketDirty(scene: Scene, key: string): void;
-  sharedFrame(scene: Scene, modelIndex: number, meshes: readonly MeshData[]): [number, number, number] | undefined;
+  setStreamingFragmentIndexBudget(scene: SceneBatchLayer, value: number): void;
+  freeCodec(scene: SceneBatchLayer): void;
+  setCodecDevice(scene: SceneBatchLayer, device: GPUDevice): void;
+  markBucketDirty(scene: SceneBatchLayer, key: string): void;
+  sharedFrame(scene: SceneBatchLayer, modelIndex: number, meshes: readonly MeshData[]): [number, number, number] | undefined;
 }
 
 /** Finalize ephemeral streaming mode by caching world AABBs and releasing CPU geometry. */
-export function finishEphemeralStreamingInScene(scene: Scene, bridge: SceneReleaseAndColorsBridge): void {
+export function finishEphemeralStreamingInScene(scene: SceneBatchLayer, bridge: SceneReleaseAndColorsBridge): void {
   scene.instancePool.trim();
   scene.compact?.demote(); // pages cannot follow this: draw from buckets first
   scene.snapshots.dropCapture();
@@ -30,7 +30,19 @@ export function finishEphemeralStreamingInScene(scene: Scene, bridge: SceneRelea
   bridge.setStreamingFragmentIndexBudget(scene, Number.POSITIVE_INFINITY);
   scene.modelTranslations.forgetPlacements(); // before the early return: a rolled-back pass placed meshes too
   if (scene.streamingFragments.length === 0) {
+    // Prune empty bucket shells created by a rolled-back ephemeral pass in one linear pass without touching retained buckets.
+    const removed = new Set<string>();
+    for (const [key, bucket] of scene.buckets) {
+      if (bucket.meshData.length === 0 && bucket.batchedMesh === null) {
+        scene.buckets.delete(key);
+        removed.add(key);
+      }
+    }
+    if (removed.size > 0) {
+      for (const [base, active] of scene.activeBucketKey) if (removed.has(active)) scene.activeBucketKey.delete(base);
+    }
     scene.ephemeralStreamingMode = false;
+    scene.ephemeralConsolidate = false;
     return;
   }
 
@@ -41,7 +53,7 @@ export function finishEphemeralStreamingInScene(scene: Scene, bridge: SceneRelea
   // so caching the inverted-empty sentinel here would publish a geometry-less
   // entity to every CPU consumer with a garbage box (#2480).
   for (const [expressId, pieces] of scene.meshDataMap) {
-    cachedWorldAabb(expressId, pieces, scene.boundingBoxes);
+    cachedWorldAabb(expressId, pieces, scene.boundingBoxes, scene.flatBoundsUnfolded);
   }
 
   scene.modelTranslations.retainEntityBounds(scene.meshDataMap);
@@ -50,7 +62,8 @@ export function finishEphemeralStreamingInScene(scene: Scene, bridge: SceneRelea
   scene.buckets.clear();
   scene.meshDataBucket = new Map();
   scene.meshDataMap.clear();
-  scene.bumpPickGeometryRevision();
+  scene.flatBoundsUnfolded.clear();
+  scene.bumpPickGeometryRevision('keep');
   // Keep occurrence transforms for placement; release heavy template vertices.
   scene.releaseInstancedCpuGeometry();
   scene.activeBucketKey.clear();
@@ -64,11 +77,12 @@ export function finishEphemeralStreamingInScene(scene: Scene, bridge: SceneRelea
   scene.dropAllPartialCaches();
   scene.geometryReleased = true;
   scene.ephemeralStreamingMode = false;
+  scene.ephemeralConsolidate = false;
   for (const listener of scene.hostEvictionListeners) listener();
 }
 
 /** Release JS-side CPU mesh geometry arrays after GPU batches have been built. */
-export function releaseGeometryDataInScene(scene: Scene): void {
+export function releaseGeometryDataInScene(scene: SceneBatchLayer): void {
   scene.compact?.demote(); // pages cannot follow this: draw from buckets first
   if (scene.geometryReleased) return;
   if (scene.instanceSuppression.retained) {
@@ -94,14 +108,15 @@ export function releaseGeometryDataInScene(scene: Scene): void {
   // Same rule as `finishEphemeralStreaming`: an entity with no usable vertex
   // gets no entry rather than the inverted-empty sentinel (#2480).
   for (const [expressId, pieces] of scene.meshDataMap) {
-    cachedWorldAabb(expressId, pieces, scene.boundingBoxes);
+    cachedWorldAabb(expressId, pieces, scene.boundingBoxes, scene.flatBoundsUnfolded);
   }
 
   scene.modelTranslations.retainEntityBounds(scene.meshDataMap);
   scene.modelTranslations.forgetPlacements(); // placed copies share the source arrays
   // 2. Clear the heavy data structures — typed arrays become GC-eligible
   scene.meshDataMap.clear();
-  scene.bumpPickGeometryRevision();
+  scene.flatBoundsUnfolded.clear();
+  scene.bumpPickGeometryRevision('keep');
   // Keep occurrence transforms for placement; release heavy template vertices.
   scene.releaseInstancedCpuGeometry();
   // Clear meshData arrays in each bucket (typed arrays become GC-eligible)
@@ -132,14 +147,14 @@ export function releaseGeometryDataInScene(scene: Scene): void {
 }
 
 /** True when Scene holds no CPU-side flat, queued, compact, pending, fragment, or instanced template pieces. */
-function holdsNoCpuPiece(scene: Scene): boolean {
+function holdsNoCpuPiece(scene: SceneBatchLayer): boolean {
   return scene.meshDataMap.size === 0 && !scene.hasQueuedMeshes() && !scene.compact?.meshCount
     && scene.pendingBatchKeys.size === 0 && scene.streamingFragments.length === 0 && !scene.instanceSuppression.retained
     && scene.instancedTemplateCpu.every((template) => !template || template.positions.length === 0);
 }
 
 /** Whether JS geometry data has been released (GPU-resident mode, including released-recovery awaiting rebuild). */
-export function isGeometryDataReleasedInScene(scene: Scene): boolean {
+export function isGeometryDataReleasedInScene(scene: SceneBatchLayer): boolean {
   // A released recovery's reset, and any reshape since, clears the flag: content awaiting its rebuild
   // still reads released while it holds no CPU piece and a release would not refuse (#12259).
   return scene.geometryReleased || (scene.releasedMembership?.awaitsRebuild(scene) === true && holdsNoCpuPiece(scene));
@@ -147,7 +162,7 @@ export function isGeometryDataReleasedInScene(scene: Scene): boolean {
 
 /** Update colors for existing meshes, move them between buckets, and rebuild affected GPU batches. */
 export function updateMeshColorsInScene(
-  scene: Scene,
+  scene: SceneBatchLayer,
   bridge: SceneReleaseAndColorsBridge,
   updates: Map<number, [number, number, number, number]>,
   device: GPUDevice,
@@ -253,7 +268,7 @@ export function updateMeshColorsInScene(
 
 /** Upload `meshes` as one GPU batch with model-local frame resolution and quantization policy (#4832). */
 export function createBatchedMeshInScene(
-  scene: Scene,
+  scene: SceneBatchLayer,
   bridge: SceneReleaseAndColorsBridge,
   meshes: MeshData[],
   color: [number, number, number, number],
@@ -283,7 +298,8 @@ export function createBatchedMeshInScene(
   );
   if (!origin) throw new Error('Unable to resolve a topology-safe GPU frame for mesh geometry.');
   const onMerged = scene.snapshots.mergedSink(bucketKey, scene.nextBatchId);
-  const fragmentOf = bucketKey === undefined && !scene.ephemeralStreamingMode ? ownerKey : undefined;
+  const consolidateEphemeral = scene.ephemeralStreamingMode && scene.ephemeralConsolidate;
+  const fragmentOf = bucketKey === undefined && (!scene.ephemeralStreamingMode || consolidateEphemeral) ? ownerKey : undefined;
   let kept: ArrayBuffer | Float32Array | undefined; // a fragment's bytes, for a capture's assembled batch
   bridge.setCodecDevice(scene, device);
   const result = (bucketKey !== undefined && scene.streamWork.assemble(meshes, color, device, pipeline,
@@ -296,9 +312,10 @@ export function createBatchedMeshInScene(
       origin,
       quantized: quantization,
       lod: scene.lodBuildsEnabled,
-      onMerged: onMerged ?? (fragmentOf !== undefined && scene.snapshots.capturing ? (bytes) => { kept = bytes.vertexData; } : undefined),
+      onMerged: onMerged ?? (!scene.ephemeralStreamingMode && fragmentOf !== undefined && scene.snapshots.capturing ? (bytes) => { kept = bytes.vertexData; } : undefined),
       arenaCopySource: scene.arenaCopySource,
       ...(fragmentOf !== undefined ? { lattice: scene.streamWork.latticeFor(fragmentOf), copySource: true } : {}),
+      ...(consolidateEphemeral ? { indexCopySource: true } : {}),
     }, bucketKey);
   scene.nextBatchId++;
   if (kept) scene.streamWork.keepBytes(result, kept);

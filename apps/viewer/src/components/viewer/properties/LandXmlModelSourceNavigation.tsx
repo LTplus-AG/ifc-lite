@@ -4,6 +4,7 @@
 
 import { useMemo, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
+import { surfaceStateKeys } from './landXmlSemanticInspection.js';
 import { LandXmlPager } from './LandXmlPager.js';
 import { useChanged } from '@/hooks/useChanged';
 import { useTranslation } from '@/i18n';
@@ -190,7 +191,7 @@ export function LandXmlModelSourceNavigation({ modelId, document, selected, onSe
 
   return <>
     <NavigationSection title={t('properties.modelMetadata.sourceSurfaceRecords')}>
-      {surfaces.map((surface) => <RecordButton key={surface.sourceId} item={{ label: `${surface.kind}: ${surface.name}`, sourceId: surface.sourceId, detail: surface.renderState }} modelId={modelId} selected={selected} onSelect={onSelect} />)}
+      {surfaces.map((surface) => <RecordButton key={surface.sourceId} item={{ label: `${surface.kind}: ${surface.name}`, sourceId: surface.sourceId, detail: t(surfaceStateKeys[surface.renderState]) }} modelId={modelId} selected={selected} onSelect={onSelect} />)}
       <LandXmlPager page={page} pages={pages} setPage={setSurfacePage} />
     </NavigationSection>
     <NavigationSection title={t('properties.modelMetadata.sourceOverlays')}>

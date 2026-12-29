@@ -645,6 +645,35 @@
         assert!(negative.0.z < wall_min.z && negative.1.z > wall_max.z);
     }
 
+    /// The extension closes a gap through the wall's thickness only. Each
+    /// opening floats inside a 5 x 0.2 x 3 m wall along its own direction.
+    /// The chase is longer than the wall is high, the case that used to be
+    /// stretched from floor to ceiling (advanced_model #555452).
+    #[test]
+    fn extension_runs_through_the_wall_thickness_only() {
+        let router = crate::router::GeometryRouter::new();
+        let wall_min = Point3::new(0.0, 0.0, 0.0);
+        let wall_max = Point3::new(5.0, 0.2, 3.0);
+        for (what, min, max, dir, extended) in [
+            ("chase along the height", [0.5, 0.0, 2.5], [4.5, 0.1, 2.6], Vector3::z(), false),
+            ("slot along the length", [2.0, 0.0, -0.5], [2.1, 0.2, 5.5], Vector3::x(), false),
+            ("window short of both faces", [1.0, 0.01, 1.0], [2.0, 0.19, 2.0], Vector3::y(), true),
+            ("box embedded in the wall", [1.0, 0.05, 1.0], [1.1, 0.15, 1.1], Vector3::y(), false),
+        ] {
+            let (min, max) = (Point3::from(min), Point3::from(max));
+            for dir in [dir, -dir] {
+                let (lo, hi) =
+                    router.extend_opening_along_direction(min, max, wall_min, wall_max, dir);
+                if extended {
+                    assert!(lo.y < wall_min.y && hi.y > wall_max.y, "{what}: {lo:?}..{hi:?}");
+                    assert_eq!((lo.x, lo.z, hi.x, hi.z), (min.x, min.z, max.x, max.z), "{what}");
+                } else {
+                    assert_eq!((lo, hi), (min, max), "{what}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn test_extend_opening_skipped_when_opening_pokes_past_wall() {
         // Regression for issue #832: a 1×1×0.2 m opening offset so its

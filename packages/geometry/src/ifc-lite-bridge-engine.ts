@@ -103,6 +103,19 @@ export abstract class IfcLiteBridgeEngine {
   }
 
   /**
+   * After a mesh load failed on `api`: when `error` is a runtime trap, drop the
+   * handle it was taken on, so the next `init()` builds a fresh one (#15636).
+   * Returns whether it was a trap; the handle's caches went with it, and no
+   * further call on `api` is safe. A handle already replaced leaves its
+   * successor alone.
+   */
+  retireTrappedApi(api: IfcAPI, error: unknown): boolean {
+    if (!this.isWasmRuntimeError(error)) return false;
+    if (this[HANDLE] === api) this.recordWasmRuntimeTrap();
+    return true;
+  }
+
+  /**
    * Initialize IFC-Lite WASM
    * The WASM binary is automatically resolved from the same location as the JS module
    */

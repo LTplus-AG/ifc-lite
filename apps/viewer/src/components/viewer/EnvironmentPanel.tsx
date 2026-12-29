@@ -20,11 +20,12 @@
  * open/collapse state; the sidebar shows or hides the whole panel.
  */
 
-import { Map as MapIcon, Sun, X } from 'lucide-react';
+import { Map as MapIcon, Sun } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { IconButton } from '@/components/ui/icon-button';
+import { PanelHeader } from '@/components/ui/panel-header';
 import { useViewerStore } from '@/store';
 import { isFeatureEnabled } from '@/lib/features';
+import { handleChunkImportError } from '@/lib/lazy-chunk';
 import { useEffectiveSkyEnabled } from '@/hooks/useEffectiveSkyEnabled';
 import { LIGHTING_PRESETS, LIGHTING_PRESET_ORDER, isLightingPresetId } from '@/lib/lighting-presets';
 import { LightingTrimControls } from './LightingTrimControls';
@@ -54,17 +55,12 @@ export function EnvironmentPanel({ onClose }: EnvironmentPanelProps) {
 
   return (
     <div className="flex h-full flex-col">
-      {/* House header — icon, title, close, the same shape as every other
-          docked side panel (Location zones, Load report, Cost). */}
-      <div className="flex items-center gap-2 border-b p-3">
-        <Sun className="h-4 w-4 text-muted-foreground" />
-        <span className="flex-1 text-sm font-medium">{t('viewportLighting.sunSkyPanel.header.title')}</span>
-        {onClose && (
-          <IconButton label={t('viewportLighting.sunSkyPanel.header.closeTitle')} className="h-6 w-6" onClick={onClose}>
-            <X className="h-3.5 w-3.5" />
-          </IconButton>
-        )}
-      </div>
+      <PanelHeader
+        icon={<Sun />}
+        title={t('viewportLighting.sunSkyPanel.header.title')}
+        onClose={onClose}
+        closeLabel={t('viewportLighting.sunSkyPanel.header.closeTitle')}
+      />
 
       <div className="flex-1 overflow-y-auto p-2 flex flex-col gap-2 text-xs">
         <SolarStudyControls />
@@ -94,7 +90,11 @@ export function EnvironmentPanel({ onClose }: EnvironmentPanelProps) {
                 variant="outline"
                 size="sm"
                 className="h-7 self-start px-2 text-xs"
-                onClick={() => { void import('@/lib/site-context/site-context-command').then(({ openSiteWorkspace }) => openSiteWorkspace('map')); }}
+                onClick={() => {
+                  void import('@/lib/site-context/site-context-command')
+                    .then(({ openSiteWorkspace }) => openSiteWorkspace('map'))
+                    .catch((error: unknown) => handleChunkImportError(error, 'site-context-command'));
+                }}
               >
                 <MapIcon className="h-3 w-3" />{t('viewportLighting.sunSkyPanel.cesium.baseMapLabel')}
               </Button>

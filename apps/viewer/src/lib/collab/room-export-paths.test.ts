@@ -26,6 +26,11 @@ describe('roomExportPathPrefix (#4444)', () => {
     assert.equal(roomExportPathPrefix(state, 'room:ab12cd34ef56:m10'), '/m10');
   });
 
+  it('takes the slash as well where the slot keeps the paths of its file verbatim (#14966)', () => {
+    const models = new Map([[roomModelIdFor('r1', 'm0'), { ...roomSlotRef(0), paths: 'verbatim' as const }]]);
+    assert.equal(roomExportPathPrefix({ collabRoomId: 'r1', collabRoomModels: models }, 'room:r1:m0'), '/m0/');
+  });
+
   it("leaves an owner's own models alone even though they are in a room slot", () => {
     // The owner shared two files: the loader's ids, seeded into m0 and m1.
     const state = {

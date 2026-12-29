@@ -158,6 +158,14 @@ describe('IDS property scale on a multi-IFCPROJECT (federated-merge) file', () =
     expect(width?.value).toBe(0.3);
   });
 
+  it('leaves a length raw when the owning project declares a unit with an unknown prefix (#15057)', async () => {
+    // Declared but unreadable is not absent: the first project's millimetre is not this project's unit either.
+    const ifc = IFC.replace('#12=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#12=IFCSIUNIT(*,.LENGTHUNIT.,.BANANA.,.METRE.);');
+    const accessor = createDataAccessor(await parseIfc(ifc));
+    const pset = accessor.getPropertySets(19).find((p) => p.name === 'Pset_WallCommon');
+    expect(pset?.properties.find((p) => p.name === 'Width')?.value).toBe(0.4);
+  });
+
   it('passes a >=200mm requirement for a second-project wall authored at 400mm', async () => {
     const store = await parseIfc(IFC);
     const accessor = createDataAccessor(store);

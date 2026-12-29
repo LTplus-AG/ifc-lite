@@ -10,7 +10,7 @@
  * rather than pre-building all data upfront during initial parse.
  */
 
-import { readPropertySets, readTypeProperties } from './current-property-sets.js';
+import { readPropertySets, readTypeProperties, typeOwnPropertySetIds, typeRelatedPropertyIds } from './current-property-sets.js';
 import { propertyRecord, propertyReference } from './current-property-record.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
@@ -161,23 +161,29 @@ export function extractPsetMemberRows(
     });
 }
 
-/** Extract property sets from IDs, shared by instance- and type-level extraction. */
+/** Extract property sets from IDs, shared by instance- and type-level extraction. An ordinary set whose name `asked` refuses is left out before its members are read. */
 export function extractPsetsFromIds(
     store: IfcDataStore,
     extractor: EntityExtractor,
     psetIds: number[], view?: MetadataReadView,
-    includePredefined = true,
+    includePredefined = true, asked?: (setName: string) => boolean,
 ): Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }> {
     const result: Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }> = [];
 
     for (const psetId of psetIds) {
-        if (!view) {
-            const refClass = getEntityRefFromStore(store, psetId)?.type.toUpperCase();
-            if (!refClass || (refClass !== 'IFCPROPERTYSET' && (!includePredefined || !PREDEFINED_PROPERTY_SET_CLASSES.has(refClass)))) {
+        let psetEntity: IfcEntity | null;
+        if (view) {
+            psetEntity = propertyRecord(store, psetId, view, extractor);
+        } else {
+            // Reuse the source reference for decoding after the class check (#15360).
+            const ref = getEntityRefFromStore(store, psetId);
+            if (!ref || !store.source.length) continue;
+            const refClass = ref.type.toUpperCase();
+            if (refClass !== 'IFCPROPERTYSET' && (!includePredefined || !PREDEFINED_PROPERTY_SET_CLASSES.has(refClass))) {
                 continue;
             }
+            psetEntity = extractor.extractEntity(ref);
         }
-        const psetEntity = propertyRecord(store, psetId, view, extractor);
         const psetClass = psetEntity?.type.toUpperCase();
         if (includePredefined && psetClass && PREDEFINED_PROPERTY_SET_CLASSES.has(psetClass)) {
             const predefined = extractedPredefinedSet(store, psetId, psetClass, psetEntity?.attributes);
@@ -188,6 +194,7 @@ export function extractPsetsFromIds(
         const psetAttrs = psetEntity.attributes || [];
         const psetGlobalId = typeof psetAttrs[0] === 'string' ? psetAttrs[0] : undefined;
         const psetName = typeof psetAttrs[2] === 'string' ? psetAttrs[2] : ''; // not `PropertySet #<id>` (#3530)
+        if (asked && !asked(psetName)) continue;
         const hasProperties = psetAttrs[4];
 
         const properties: Array<ExtractedProperty> = [];
@@ -220,17 +227,6 @@ export function extractPsetsFromIds(
 // ============================================================================
 // Type Property Extraction
 // ============================================================================
-
-function typeRelatedPropertyIds(store: IfcDataStore, typeId: number): number[] {
-    const fromMap = store.onDemandPropertyMap?.get(typeId) ?? [];
-    const fromRel = store.relationships?.getRelated(typeId, RelationshipType.DefinesByProperties, 'inverse') ?? [];
-    if (fromRel.length === 0) return fromMap;
-    const ids = [...fromMap];
-    for (const id of fromRel) {
-        if (!ids.includes(id)) ids.push(id);
-    }
-    return ids;
-}
 
 /**
  * Extract type-level properties for a single entity ON-DEMAND.
@@ -277,11 +273,10 @@ export function extractTypePropertiesOnDemand(
     const ownPsetIds = new Set<number>();
 
     // Source 1: HasPropertySets attribute on the type entity (index 5 for IfcTypeObject subtypes)
-    // Works for both IFC2X3 and IFC4
+    // Works for both IFC2X3 and IFC4; reads raw STEP references so quoted strings and typed payloads are rejected (#15341).
     if (typeEntity) {
-        const hasPropertySets = typeEntity.attributes?.[5];
-        if (Array.isArray(hasPropertySets)) {
-            for (const id of hasPropertySets) if (typeof id === 'number') ownPsetIds.add(id);
+        for (const id of typeOwnPropertySetIds(extractor, typeRef)) ownPsetIds.add(id);
+        if (ownPsetIds.size > 0) {
             for (const pset of extractPsetsFromIds(store, extractor, [...ownPsetIds], undefined, includePredefined)) {
                 seenPsetKeys.add(setIdentityKey(pset));
                 allPsets.push(pset);
@@ -321,6 +316,13 @@ export function extractTypeEntityOwnProperties(
         const sets = readPropertySets(store, typeEntityId, view);
         return includePredefined ? sets : sets.filter((s) => !s.predefined);
     }
+    return extractSourceTypeProperties(store, typeEntityId, includePredefined);
+}
+
+/** Source half shared with viewless reads that can skip unrequested sets before decoding. */
+export function extractSourceTypeProperties(
+    store: IfcDataStore, typeEntityId: number, includePredefined: boolean, asked?: (setName: string) => boolean,
+): TypePropertyInfo['properties'] {
     // @raw-entity-enumeration-ok the caller selected this one source type entity by id
     const ref = store.entityIndex.byId.get(typeEntityId);
     if (!ref || !store.source?.length) return [];
@@ -333,11 +335,10 @@ export function extractTypeEntityOwnProperties(
     const seenPsetKeys = new Set<string>();
     const ownPsetIds = new Set<number>();
 
-    // Source 1: HasPropertySets attribute (index 5 for IfcTypeObject subtypes)
-    const hasPropertySets = typeEntity.attributes?.[5];
-    if (Array.isArray(hasPropertySets)) {
-        for (const id of hasPropertySets) if (typeof id === 'number') ownPsetIds.add(id);
-        for (const pset of extractPsetsFromIds(store, extractor, [...ownPsetIds], undefined, includePredefined)) {
+    // Source 1: HasPropertySets attribute (index 5 for IfcTypeObject subtypes), reading raw STEP references (#15341).
+    for (const id of typeOwnPropertySetIds(extractor, ref)) ownPsetIds.add(id);
+    if (ownPsetIds.size > 0) {
+        for (const pset of extractPsetsFromIds(store, extractor, [...ownPsetIds], undefined, includePredefined, asked)) {
             seenPsetKeys.add(setIdentityKey(pset));
             allPsets.push(pset);
         }
@@ -347,7 +348,7 @@ export function extractTypeEntityOwnProperties(
     const typePsetIds = typeRelatedPropertyIds(store, typeEntityId);
     if (typePsetIds.length > 0) {
         appendSetsFromSecondSource(allPsets, ownPsetIds, seenPsetKeys, typePsetIds,
-            (ids) => extractPsetsFromIds(store, extractor, ids, undefined, includePredefined));
+            (ids) => extractPsetsFromIds(store, extractor, ids, undefined, includePredefined, asked));
     }
 
     return allPsets;

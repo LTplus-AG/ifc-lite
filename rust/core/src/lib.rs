@@ -99,7 +99,7 @@ mod schema_registry_tests;
 pub use attribute_slot::{AttrKind, AttrSlot};
 pub use columnar_index::{ColumnLengthMismatch, ColumnarEntityIndex, SpanBeyondU32};
 pub use compatibility::{is_exporter_stratum_alias, EXPORTER_STRATUM_ALIASES};
-pub use decoder::{build_entity_index, EntityDecoder, EntityIndex, GridAxisIndex};
+pub use decoder::{build_entity_index, EntityDecoder, EntityIndex, GridAxisIndex, ReadFailures};
 pub use dense_index::DenseEntityIndex;
 pub use error::{Error, RecordWidthLimit, Result};
 pub use fast_parse::{
@@ -119,7 +119,7 @@ pub use georef::{
 pub use limits::{RtcVerdict, MAX_CONTEXT_DEPTH, MAX_MAPPED_ITEM_DEPTH, MAX_PLACEMENT_DEPTH};
 pub use model_bounds::{scan_model_bounds, scan_placement_bounds, ModelBounds};
 pub use parser::{
-    declared_schema_bounded, entity_count, find_keyword, keyword_ends_with, keyword_eq, keyword_starts_with,
+    declared_schema_bounded, emit_report, entity_count, find_keyword, hold_reports, keyword_ends_with, keyword_eq, keyword_starts_with,
     nth_attribute_is_present, oversized_id_report, parse_entity, parse_step_real, read_step_number, report_malformed_records,
     report_oversized_ids, report_scan_diagnostics, scan_report_events, set_report_sink, skip_step_comment,
     EntityScanner, StepListItems, StepNumber, Token,
@@ -127,7 +127,8 @@ pub use parser::{
 pub use project_locator::{find_project_id, find_project_ids};
 pub use project_units::{
     measure::{measure_unit, MeasureUnit},
-    resolve_unit_by_ref, ProjectUnits, ResolvedUnit, UnitScales,
+    project_unit_declaration, resolve_unit_by_ref, resolve_unit_wire, ProjectUnits, ResolvedUnit,
+    UnitScales, UnitWire,
 };
 pub use schema_family::SchemaFamily;
 pub use schema_gen::{AttributeValue, DecodedEntity, GeometryCategory, IfcSchema, ProfileCategory};
@@ -139,7 +140,7 @@ pub use schema_helpers::{
 pub use step_encoding::{decode_ifc_string, decode_step_binary, optional_text};
 pub use streaming::{parse_stream, ParseEvent, StreamConfig};
 pub use unit_labels::{
-    infer_map_unit_scale, is_us_survey_foot_key, is_us_survey_foot_tokens, si_prefix, SiPrefix, SI_PREFIXES,
+    infer_map_unit_scale, is_us_survey_foot_key, is_us_survey_foot_tokens, si_prefix, survey_length_unit, SiPrefix, SI_PREFIXES,
     US_SURVEY_FOOT_M,
 };
 pub use units::{

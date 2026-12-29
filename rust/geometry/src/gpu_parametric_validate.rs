@@ -201,7 +201,7 @@ pub(crate) fn is_placed_parametric_non_degenerate_in_f32(
 }
 
 #[inline(never)]
-fn sanitize_ring_2d(raw: &[Point2<f64>]) -> Vec<Point2<f64>> {
+fn sanitize_ring_2d(raw: &[Point2<f64>], verify_wire: bool) -> Vec<Point2<f64>> {
     if raw.len() < 3 {
         return Vec::new();
     }
@@ -240,6 +240,8 @@ fn sanitize_ring_2d(raw: &[Point2<f64>]) -> Vec<Point2<f64>> {
     if m < 3 {
         return Vec::new();
     }
+    // Allow for Math.hypot vs sqrt rounding at the renderer's turn threshold.
+    let turn_eps = tol::CURVE_JUNCTION_EPS * if verify_wire { 1.0 + 16.0 * f64::EPSILON } else { 1.0 };
     let mut out = Vec::with_capacity(m);
     for i in 0..m {
         let a = dedup[if i == 0 { m - 1 } else { i - 1 }];
@@ -248,12 +250,16 @@ fn sanitize_ring_2d(raw: &[Point2<f64>]) -> Vec<Point2<f64>> {
         let (e1x, e1y, e2x, e2y) = (b.x - a.x, b.y - a.y, c.x - b.x, c.y - b.y);
         let l1 = (e1x * e1x + e1y * e1y).sqrt();
         let l2 = (e2x * e2x + e2y * e2y).sqrt();
-        if l1 > 0.0 && l2 > 0.0 && (e1x * e2y - e1y * e2x).abs() <= tol::CURVE_JUNCTION_EPS * l1 * l2 && e1x * e2x + e1y * e2y > 0.0 {
+        if l1 > 0.0 && l2 > 0.0 && (e1x * e2y - e1y * e2x).abs() <= turn_eps * l1 * l2 && e1x * e2x + e1y * e2y > 0.0 {
             continue;
         }
         out.push(b);
     }
-    if out.len() >= 3 { out } else { dedup }
+    if verify_wire || out.len() >= 3 { out } else { dedup }
+}
+
+pub(crate) fn stable_wire_ring(ring: &[Point2<f64>]) -> bool {
+    sanitize_ring_2d(ring, true).len() == ring.len()
 }
 
 #[inline(never)]
@@ -354,7 +360,7 @@ pub(crate) fn validate_profile_2d(
     if profile.outer.len() < 3 || profile.holes.len() > GPU_MAX_HOLES {
         return None;
     }
-    let outer = sanitize_ring_2d(&profile.outer);
+    let outer = sanitize_ring_2d(&profile.outer, false);
     if outer.len() < 3 || outer.len() > max_total_pts {
         return None;
     }
@@ -373,7 +379,7 @@ pub(crate) fn validate_profile_2d(
         if raw_h.is_empty() {
             continue;
         }
-        let cleaned = sanitize_ring_2d(raw_h);
+        let cleaned = sanitize_ring_2d(raw_h, false);
         let next_holes = holes.len() + 1;
         let next_pts = total_pts + cleaned.len();
         let next_bridged = next_pts + if bridges_caps { 2 * next_holes } else { 0 };

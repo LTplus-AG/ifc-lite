@@ -6,6 +6,7 @@
 
 use super::mesh_point;
 use super::NORMALIZE_EPSILON;
+use crate::kernel::arrangement::exact_ray_hits_tri;
 use crate::math::aabb::Aabb3f32;
 use crate::math::v3::{self, V3};
 use crate::{Mesh, Point3, Vector3};
@@ -50,6 +51,83 @@ pub(crate) fn ray_triangle_param(
         return None;
     }
     Some(v3::dot(e2, qvec) * inv_det)
+}
+
+/// The forward ray whose crossings are counted, with everything that is the same for
+/// each triangle. The slack of [`ray_triangle_param`] accepts a shared edge from both
+/// sides, which counts one crossing twice, so within the slack of an edge the exact
+/// side decides.
+/// [`PARITY_RAY_DIR`] is a decimal fraction, so real coordinates can get there.
+/// The slack is a share of the triangle, and rounding is a larger share of a thin
+/// one: it grows as the determinant shrinks. That covers the rounding while an edge
+/// length times the distance from `origin` to a corner stays below about 5e5 m²; beyond
+/// that the quick test may differ from the exact one. Below `det_eps`, and at zero,
+/// the quotients are noise and the exact test decides alone.
+///
+/// The distance to the hit is a length, not a share, and has its own bound. Its numerator is
+/// `(c-a) . ((origin-a) x (b-a))`, and all its roundings together stay below 48 units of
+/// 2^-53, or 5.4e-15, times the lengths of the three. Below 1e-14 times that product,
+/// the exact test decides whether the hit is ahead of the origin or behind it.
+///
+/// The ray starts [`Self::SKIN`] ahead of the point it is asked for. A probe on a face of the
+/// solid is off it by its own rounding, and the sign of that must not decide.
+pub(crate) struct ParityRay {
+    origin: V3,
+    far: V3,
+    dir: V3,
+    det_min: f64,
+}
+
+impl ParityRay {
+    /// In metres. Moving the start keeps the quick and the exact test on one rule.
+    const SKIN: f64 = 1e-9;
+
+    pub(crate) fn new(point: V3, dir: V3, det_eps: f64) -> Self {
+        let origin = v3::add(point, v3::scale(dir, Self::SKIN));
+        // The exact test takes the line through `far`, which is rounded. Both must see one line.
+        let far = v3::add(origin, dir);
+        Self { origin, far, dir: v3::sub(far, origin), det_min: det_eps.max(f64::MIN_POSITIVE) }
+    }
+
+    /// Whether the ray crosses `t`. The steps are those of [`ray_triangle_param`].
+    #[inline]
+    pub(crate) fn crosses(&self, t: &[V3; 3]) -> bool {
+        const SLACK: f64 = 1e-9;
+        let [a, b, c] = *t;
+        let (e1, e2) = (v3::sub(b, a), v3::sub(c, a));
+        let pvec = v3::cross(self.dir, e2);
+        let det = v3::dot(e1, pvec);
+        if det.abs() >= self.det_min {
+            // From 1 on, the quotient is not above `SLACK`.
+            let slack = if det.abs() >= 1.0 { SLACK } else { SLACK / det.abs() };
+            let inv_det = 1.0 / det;
+            let tvec = v3::sub(self.origin, a);
+            let u = v3::dot(tvec, pvec) * inv_det;
+            if !(-slack..=1.0 + slack).contains(&u) {
+                return false;
+            }
+            let qvec = v3::cross(tvec, e1);
+            let v = v3::dot(self.dir, qvec) * inv_det;
+            if v < -slack || u + v > 1.0 + slack {
+                return false;
+            }
+            if u.min(v).min(1.0 - u - v) > slack {
+                let dist = v3::dot(e2, qvec) * inv_det;
+                let size = v3::norm(e1) * v3::norm(e2) * v3::norm(tvec);
+                if dist.abs() * det.abs() > 1e-14 * size {
+                    return dist > 0.0;
+                }
+            }
+        }
+        self.crosses_exactly(t)
+    }
+
+    #[cold]
+    fn crosses_exactly(&self, t: &[V3; 3]) -> bool {
+        let [a, b, c] = *t;
+        // Two equal corners span no area, so no line passes all three edges on one side.
+        a != b && b != c && c != a && exact_ray_hits_tri(self.origin, self.far, t)
+    }
 }
 
 /// Whether the infinite line through `point` along `axis` crosses any
@@ -177,6 +255,7 @@ const PARITY_DIR_A: Vector3<f64> =
 const PARITY_DIR_B: Vector3<f64> = Vector3::new(-0.412_889_7, 0.734_115_3, -0.538_662_1);
 
 fn parity_along(mesh: &Mesh, point: Point3<f64>, dir: Vector3<f64>) -> bool {
+    let ray = ParityRay::new(point.into(), dir.into(), 1e-9);
     let mut crossings = 0usize;
     for tri in mesh.indices.chunks_exact(3) {
         let (Some(a), Some(b), Some(c)) = (
@@ -186,28 +265,15 @@ fn parity_along(mesh: &Mesh, point: Point3<f64>, dir: Vector3<f64>) -> bool {
         ) else {
             continue;
         };
-        if let Some(t) = ray_triangle_param(
-            point.into(),
-            dir.into(),
-            a.into(),
-            b.into(),
-            c.into(),
-            1e-9,
-            1e-9,
-        ) {
-            if t > 1e-9 {
-                crossings += 1;
-            }
-        }
+        let tri = [a.into(), b.into(), c.into()];
+        crossings += usize::from(ray.crosses(&tri));
     }
     crossings % 2 == 1
 }
 
 /// Forward-ray crossing parity: `true` when `point` lies inside the closed
 /// `mesh`. Casts a ray in a fixed off-axis direction and counts triangle
-/// crossings ahead of the origin — an odd count means inside. The skewed
-/// direction keeps the ray from grazing axis-aligned shared edges/vertices
-/// (the common case for box cutters), so the parity stays reliable.
+/// crossings ahead of the origin — an odd count means inside.
 pub(in crate::router::voids) fn point_inside_mesh(mesh: &Mesh, point: Point3<f64>) -> bool {
     parity_along(mesh, point, PARITY_DIR_A)
 }
@@ -225,6 +291,7 @@ pub(in crate::router::voids) fn point_inside_mesh(mesh: &Mesh, point: Point3<f64
 /// Tests the opening's REAL solid, not just its AABB, so it does NOT fire when
 /// the opening's bounding box engulfs the host but its actual profile excludes
 /// it — there the host vertices fall outside the opening solid and it is kept.
+/// A notch between the vertices is not seen here, see `covered_host` (#15296).
 pub(in crate::router::voids) fn opening_engulfs_host_solid(host: &Mesh, opening: &Mesh) -> bool {
     if host.indices.is_empty() || opening.indices.is_empty() {
         return false;
@@ -235,21 +302,7 @@ pub(in crate::router::voids) fn opening_engulfs_host_solid(host: &Mesh, opening:
     if !point_inside_mesh(opening, host_centroid) {
         return false;
     }
-    // Inset each host vertex by a fixed absolute distance toward the centroid
-    // before testing containment. Vertices on a face coincident with the
-    // opening boundary must land strictly inside; for a truly engulfing opening
-    // even sub-millimetre distances suffice. Using 0.1 % of the host's smallest
-    // extent (clamped to [1e-5, 1e-3] model units) keeps the inset smaller than
-    // any real gap between a non-engulfing opening and the host, preventing
-    // false positives on near-complete openings that leave a narrow border.
-    let inset = {
-        let bounds = Aabb3f32::from_positions(&host.positions);
-        let (mn, mx) = (bounds.min, bounds.max);
-        let min_extent = (0..3)
-            .map(|i| (mx[i] - mn[i]) as f64)
-            .fold(f64::INFINITY, f64::min);
-        (min_extent * 0.001).clamp(1e-5, 1e-3)
-    };
+    let inset = corner_inset(host);
     for v in host.positions.chunks_exact(3) {
         let vertex = Point3::new(v[0] as f64, v[1] as f64, v[2] as f64);
         let to_centroid = host_centroid - vertex;
@@ -278,6 +331,21 @@ pub(in crate::router::voids) fn opening_engulfs_host_solid(host: &Mesh, opening:
         }
     }
     true
+}
+
+/// How far [`opening_engulfs_host_solid`] moves each host vertex toward the
+/// centroid before testing containment. Vertices on a face coincident with the
+/// opening boundary must land strictly inside; for a truly engulfing opening
+/// even sub-millimetre distances suffice. Using 0.1 % of the host's smallest
+/// extent (clamped to [1e-5, 1e-3] model units) keeps the inset smaller than
+/// any real gap between a non-engulfing opening and the host, preventing
+/// false positives on near-complete openings that leave a narrow border.
+pub(in crate::router::voids) fn corner_inset(host: &Mesh) -> f64 {
+    let bounds = Aabb3f32::from_positions(&host.positions);
+    let min_extent = (0..3)
+        .map(|i| (bounds.max[i] - bounds.min[i]) as f64)
+        .fold(f64::INFINITY, f64::min);
+    (min_extent * 0.001).clamp(1e-5, 1e-3)
 }
 
 /// Centroid (vertex average) of a mesh, or `None` when it has no vertices.

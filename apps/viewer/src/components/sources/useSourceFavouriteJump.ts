@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { resolve as translate } from '@/i18n/registry';
 import { useEffect, useRef } from 'react';
 import type { SourceContainer, SourceFile, SourceProject } from '@ifc-lite/plugin-api';
 import { toast } from '@/components/ui/toast';
@@ -138,7 +139,7 @@ export function useSourceFavouriteJump({
       // folder" on a file that is right there is the worse of the two failures.
       if (filesHaveMore) return;
       pendingRef.current = null;
-      toast.info('That file is no longer in this folder');
+      toast.info(translate('notices.sources.fileGone'));
       return;
     }
     pendingRef.current = null;

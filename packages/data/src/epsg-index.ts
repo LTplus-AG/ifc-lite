@@ -13,13 +13,39 @@ let epsgByCodePromise: Promise<ReadonlyMap<string, EpsgIndexEntry>> | null = nul
 let epsgDatasetVersionPromise: Promise<string> | null = null;
 
 function normalizeQuery(query: string): string {
-  return query.trim().toLowerCase();
+  // The index holds bare codes, so "EPSG:2056" has to search for "2056".
+  return query.trim().toLowerCase().replace(/^epsg[\s:]*(?=\d+$)/, '');
 }
 
 function normalizeLimit(limit: number | undefined, fallback = 25): number {
   const numericLimit = typeof limit === 'number' ? limit : Number(limit);
   if (!Number.isFinite(numericLimit)) return fallback;
   return Math.max(1, Math.floor(numericLimit));
+}
+
+const REGION = /^(africa|arctic|asia|caribbean|central america|europe|latin america|north america|oceania|south america|world)$/;
+/** EPSG shortens these two in the area of use. */
+const COUNTRY_SHORT: Readonly<Record<string, string>> = {
+  'united kingdom': 'uk', 'great britain': 'uk', 'united states': 'usa', 'united states of america': 'usa',
+};
+
+/** Split the same way for both sides, so a name that contains "and" (Bosnia and Herzegovina) still matches whole. */
+function countryList(text: string): string {
+  return `|${text.split(/[,;()]|\band\b/).map(name => name.trim()).join('|')}|`;
+}
+
+/**
+ * How well the area of use answers a country name. EPSG writes it as "Netherlands",
+ * "Europe - Liechtenstein and Switzerland" or "USA - Indiana - Switzerland": the
+ * country comes first, after an optional region. Deeper parts are not countries.
+ */
+function scoreCountry(entry: EpsgIndexEntry, query: string): number {
+  const parts = entry.area.toLowerCase().split(' - ');
+  if (parts.length > 1 && REGION.test(parts[0])) parts.shift();
+  if (!countryList(parts[0]).includes(countryList(COUNTRY_SHORT[query] ?? query))) return 0;
+  // A system to draw in, for the whole country, is the likely intent. Both outweigh the country in the name.
+  const whole = parts.length === 1 || /^(onshore$|britain and ukcs\b)/.test(parts[1]);
+  return 400 + (entry.kind === 'Projected' ? 250 : 0) + (whole ? 250 : 0);
 }
 
 function scoreEntry(entry: EpsgIndexEntry, query: string): number {
@@ -44,10 +70,12 @@ function scoreEntry(entry: EpsgIndexEntry, query: string): number {
     else if (aliasLower.includes(query)) score += 100;
   }
 
+  score += scoreCountry(entry, query);
   if (entry.searchText.includes(query)) score += 50;
   if (tokens.length > 1 && tokenMatches === tokens.length) score += 120;
   else score += tokenMatches * 20;
-  if (!entry.deprecated) score += 10;
+  // Only orders real matches: on its own it would make every current entry a result.
+  if (score > 0 && !entry.deprecated) score += 10;
 
   return score;
 }

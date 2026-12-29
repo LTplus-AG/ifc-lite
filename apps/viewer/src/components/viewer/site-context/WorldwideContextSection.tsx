@@ -8,18 +8,17 @@
  * through the canonical `addModel(file)` (`useIfcLoader.loadFile`) pipeline.
  */
 
-import { Fragment, useCallback, useState, useSyncExternalStore } from 'react';
+import { Fragment, useCallback, useSyncExternalStore } from 'react';
 import { Mountain, Scissors } from 'lucide-react';
 import { FOOTPRINT_PREVIEW_ADAPTER_ID, streetscapeCredits } from '@ifc-lite/site-context';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useViewerStore } from '@/store';
-import { SITE_CONTEXT_RADII, type SiteContextRadius } from '@/store/slices/siteContextSlice';
+import { SITE_CONTEXT_RADII, siteContextCategoryFor, type SiteContextRadius } from '@/store/slices/siteContextSlice';
 import type { FederationAddModelOptions } from '@/hooks/modelLoadOptions';
 import { CONTEXT_VISUAL_STYLES, type ContextVisualStyle } from '@/lib/site-context/context-lookdev';
 import { applySiteContextVisualStyle } from '@/lib/site-context/apply-lookdev-style';
-import { cutAnchorFootprintFromTerrain } from '@/lib/site-context/cut-terrain-footprint';
 import type { FootprintMassingMode } from '@/hooks/ingest/regionalContextClient';
 import {
   getWorldwideContextPlanSnapshot,
@@ -30,14 +29,22 @@ import {
 } from '@/lib/site-context/worldwide-context-plan';
 import { PLAN_SOURCE_EPSG } from '@/lib/site-context/streetscape-plan';
 import { datumGridCredits } from '@/lib/geo/datum-grid-credits';
-import { FOOTPRINT_SOURCE_HEIGHTS_EMPTY, loadWorldwideContext } from '@/lib/site-context/worldwide-context-load';
+import { loadWorldwideContext } from '@/lib/site-context/worldwide-context-load';
+import {
+  FOOTPRINT_SOURCE_HEIGHTS_EMPTY,
+  OVERTURE_BUILDINGS_EMPTY,
+  OVERTURE_BUILDINGS_UNDERGROUND_ONLY,
+} from '@/lib/site-context/site-context-snapshot';
+import { shownIssue } from '@/lib/site-context/shown-issue';
 import { isKeptLayer, worldwideAnchorDeclaration } from '@/lib/site-context/worldwide-context-lifetime';
 import { IssueList } from './IssueList';
 import { LabeledChoice } from './LabeledChoice';
+import { PadCutFailure, usePadCut } from './PadCutFailure';
 import { RegionalCoverageSummary } from './RegionalCoverageSummary';
 import { RestoreContextBuildings } from './ContextBuildingVisibility';
 import { StreetscapeCredit, StreetscapeReach } from './StreetscapeCredit';
 import { StreetscapePlanView } from './StreetscapePlanView';
+import { useHeightLabel } from './useHeightLabel';
 import { WorldContextToggle } from './WorldContextToggle';
 
 const STYLE_LABEL_KEY = {
@@ -50,6 +57,12 @@ const MASSING_OPTIONS = [
   { value: 'source-heights', labelKey: 'siteContext.massing.sourceHeights' },
   { value: 'estimated', labelKey: 'siteContext.massing.estimated' },
   { value: 'planar', labelKey: 'siteContext.massing.planar' },
+] as const;
+/** What a reader must know before trusting the ground, said beside the layer and not only in the list of issues. */
+const GROUND_NOTICES = [
+  ['ahn-ground-interpolated', 'siteContext.worldwide.groundInterpolated'],
+  ['ahn-ground-missing', 'siteContext.worldwide.groundMissing'],
+  ['bev-ground-missing', 'siteContext.worldwide.groundMissing'],
 ] as const;
 const KINDS = ['terrain', 'buildings'] as const;
 const SOURCE_KEY = {
@@ -65,6 +78,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
   onConfirmVerticalDatum?: (verticalCrs: string) => void;
 }) {
   const { t } = useTranslation();
+  const heightLabel = useHeightLabel();
   const models = useViewerStore(s => s.models);
   const categories = useViewerStore(s => s.siteContextCategories);
   const visualStyle = useViewerStore(s => s.siteContextVisualStyle);
@@ -75,9 +89,8 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
   const streetPlan = useViewerStore(s => s.siteStreetscapePlan);
   const { radius, kinds, massing, sitePlan } = useViewerStore(s => s.worldwideContextChoice);
   const choose = useViewerStore(s => s.setWorldwideContextChoice);
-  const [cutting, setCutting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const key = useViewerStore(() => worldwideContextPlanKey(modelId, radius));
+  const { cutting, cutBuildingPad, cutFailure } = usePadCut(modelId, key, running);
   const subscribe = useCallback((listener: () => void) => subscribeWorldwideContextPlan(modelId, radius, listener, key), [modelId, radius, key]);
   const planStatus = useSyncExternalStore(subscribe, useCallback(() => getWorldwideContextPlanStatus(key), [key]));
   const plan = useSyncExternalStore(
@@ -93,7 +106,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
   const plannedFrom = (kind: typeof KINDS[number]) => {
     const source = loadedFrom(kind);
     const choice = choices.find(layer => layer.kind === kind);
-    return isKeptLayer(source, modelId, worldwideAnchorDeclaration(modelId), radius) || (source?.approximate && choice?.approximatePreview) ? undefined : choice;
+    return (plan && isKeptLayer(source, modelId, worldwideAnchorDeclaration(modelId), plan.area)) || (source?.approximate && choice?.approximatePreview) ? undefined : choice;
   };
   const planSources = plan ? [...plan.streetscape.queries, { provider: 'osm' as const, ...plan.streetscapeFallback }] : [];
   /** Placing the site, and what is loaded around it, relies on the grids of all these systems. */
@@ -103,18 +116,6 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
   ]) : [];
   const busy = running || cutting;
   const terrain = categories.terrain?.modelId;
-
-  const cutBuildingPad = async () => {
-    setCutting(true);
-    setError(null);
-    try {
-      await cutAnchorFootprintFromTerrain(modelId);
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
-    } finally {
-      setCutting(false);
-    }
-  };
 
   const retry = (
     <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-2xs" disabled={busy} onClick={() => retryWorldwideContextPlan(modelId, radius, key)}>
@@ -135,15 +136,15 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
       {plan && (
         <>
           <p className="text-xs text-muted-foreground">
-            {plan.lat.toFixed(4)}°, {plan.lon.toFixed(4)}° · {plan.crs}{plan.verticalCrs && ` / ${plan.verticalCrs}`}
+            {plan.lat.toFixed(4)}°, {plan.lon.toFixed(4)}° · {plan.crs}{plan.verticalCrs && ` / ${heightLabel(plan.verticalCrs)}`}
           </p>
           {!plan.verticalCrs && <p className="text-xs text-warn">{t('siteContext.worldwide.heightRequired')}</p>}
           {onConfirmVerticalDatum && !!plan.heightReferences?.length && (
             <div className="space-y-1" data-testid="worldwide-confirm-height">
               <div className="flex flex-wrap gap-1">
                 {plan.heightReferences.map(crs => (
-                  <Button key={crs} type="button" size="sm" variant="outline" className="h-6 px-2 text-2xs" disabled={busy} onClick={() => onConfirmVerticalDatum(crs)}>
-                    {t('siteContext.worldwide.confirmHeight', { crs })}
+                  <Button key={crs} type="button" size="sm" variant="outline" className="h-auto min-h-6 whitespace-normal px-2 py-0.5 text-left text-2xs" disabled={busy} onClick={() => onConfirmVerticalDatum(crs)}>
+                    {t('siteContext.worldwide.confirmHeight', { crs: heightLabel(crs) })}
                   </Button>
                 ))}
               </div>
@@ -161,8 +162,9 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
             <legend className="text-xs text-muted-foreground">{t('siteContext.section.categories')}</legend>
             {KINDS.map(kind => {
               const choice = choices.find(layer => layer.kind === kind);
-              const result = categories[kind];
-              const loaded = result?.modelId ? models.get(result.modelId) : undefined;
+              const record = categories[kind];
+              const result = siteContextCategoryFor(record, modelId);
+              const loaded = record?.modelId ? models.get(record.modelId) : undefined;
               const source = loadedFrom(kind);
               const unavailable = plan.unavailable.includes(kind);
               const planned = plannedFrom(kind);
@@ -179,6 +181,9 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
               const footprints = [choice, choice?.fallback].find(layer => layer?.dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID);
               const unplacedIssue = kind === 'buildings' && footprints && result?.status !== 'error'
                 ? result?.issues.find(issue => issue.code === FOOTPRINT_SOURCE_HEIGHTS_EMPTY)
+                : undefined;
+              const emptyAreaIssue = kind === 'buildings' && footprints && result?.status !== 'error'
+                ? result?.issues.find(issue => issue.code === OVERTURE_BUILDINGS_EMPTY || issue.code === OVERTURE_BUILDINGS_UNDERGROUND_ONLY)
                 : undefined;
               const loadFootprintsAs = (mode: FootprintMassingMode) => {
                 if (!footprints) return;
@@ -210,16 +215,34 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
                     </div>
                   )}
                   {source?.standsIn && <p className="text-2xs text-warn">{t('siteContext.worldwide.standsIn')}</p>}
-                  {result && !(result.status === 'idle' && unplacedIssue) && (
+                  {GROUND_NOTICES.map(([code, key]) => inScene(kind)?.issues.some(issue => issue.code === code)
+                    && <p key={code} className="text-2xs text-warn">{t(key)}</p>)}
+                  {inScene(kind)?.issues.some(issue => issue.code === 'bev-heights-converted') && plan.verticalCrs
+                    && <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.heightsConverted', { crs: heightLabel(plan.verticalCrs) })}</p>}
+                  {result && !(result.status === 'idle' && (unplacedIssue || emptyAreaIssue)) && (
                     <output className="block text-2xs text-muted-foreground">{t(`siteContext.status.${result.status}`)}</output>
                   )}
                   {result?.status === 'error' && <p role="alert" className="text-2xs text-error">{t('siteContext.worldwide.loadFailed')}</p>}
+                  {emptyAreaIssue && (
+                    <div
+                      data-testid="worldwide-footprints-empty-area-notice"
+                      className="rounded border border-border p-1.5 text-2xs text-muted-foreground break-words"
+                    >
+                      <output className="block text-foreground">
+                        {emptyAreaIssue.code === OVERTURE_BUILDINGS_EMPTY
+                          ? t('siteContext.worldwide.noBuildingsInArea')
+                          : typeof emptyAreaIssue.count === 'number' && emptyAreaIssue.count > 0
+                            ? t('siteContext.worldwide.undergroundBuildingsOnly', { count: emptyAreaIssue.count })
+                            : emptyAreaIssue.message}
+                      </output>
+                    </div>
+                  )}
                   {unplacedIssue && (
                     <div
                       data-testid="worldwide-footprints-unplaced-notice"
                       className="rounded border border-border p-1.5 space-y-1 text-2xs text-muted-foreground break-words"
                     >
-                      <output className="block text-foreground">{unplacedIssue.message}</output>
+                      <output className="block text-foreground">{shownIssue(unplacedIssue, t)}</output>
                       <p>{t(loaded ? 'siteContext.worldwide.sourceHeightsKeptPreviousHint' : 'siteContext.worldwide.sourceHeightsEmptyHint')}</p>
                       <div className="flex flex-wrap gap-1">
                         <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-2xs" data-testid="worldwide-try-estimated-3d" disabled={busy} onClick={() => loadFootprintsAs('estimated')}>
@@ -231,7 +254,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
                       </div>
                     </div>
                   )}
-                  <IssueList summary={t('siteContext.card.issues')} messages={result?.issues.filter(issue => issue !== unplacedIssue).map(issue => issue.message) ?? []} />
+                  <IssueList summary={t('siteContext.card.issues')} messages={result?.issues.filter(issue => issue !== unplacedIssue && issue !== emptyAreaIssue).map(issue => shownIssue(issue, t)) ?? []} />
                   {credits.size > 0 && (
                     <details className="text-2xs text-muted-foreground break-words">
                       <summary>{t('siteContext.card.attribution')}</summary>
@@ -249,7 +272,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
                   {loaded && (
                     <>
                       <Checkbox
-                        containerClassName="text-xs"
+                        containerClassName="ml-6 text-xs"
                         label={t('siteContext.worldwide.showLayer', { layer: t(`siteContext.category.${kind}`) })}
                         checked={loaded.visible}
                         onCheckedChange={checked => useViewerStore.getState().setModelVisibility(loaded.id, checked)}
@@ -328,7 +351,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
               </details>
             </div>
           )}
-          {error && <p role="alert" className="text-xs text-error">{error}</p>}
+          {cutFailure !== null && <PadCutFailure failure={cutFailure} />}
           {KINDS.some(kind => loadedFrom(kind)?.approximate || plannedFrom(kind)?.approximatePreview) && <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.caveat')}</p>}
           <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.privacy')}</p>
           {grids.length > 0 && (

@@ -13,6 +13,7 @@ import type { MergedBatchBytes } from './scene-snapshot-batches.js';
 import { meshUniformArena, type MeshUniformSlot } from './mesh-uniform-arena.js';
 import type { BatchQuantization } from './scene-derived-batches.js';
 import { laneIdsOf } from './batch-entities.js';
+import { entityIndexOrder } from './entity-index-order.js';
 import {
   simplifyIndicesByClustering,
   lodCellSizeForBounds,
@@ -52,6 +53,8 @@ export function createSceneBatch(
     lattice?: LatticeFrame;
     /** The vertex buffer can be copied from (a fragment a finalize may assemble from). */
     copySource?: boolean;
+    /** The CPU-uploaded index buffer can be copied/rebased on the GPU (consolidatable replay fragments only, #15080). */
+    indexCopySource?: boolean;
     /** Vertex and index buffers can be copied from (draw-stream arenas, `Scene.setDrawStreamArena`). */
     arenaCopySource?: boolean;
   },
@@ -63,7 +66,9 @@ export function createSceneBatch(
   // coords → seam/end-cap z-fighting. A shared origin makes every coincident
   // world point relativize identically → no seam z-fight, and the model
   // sits at most ±(model extent) from it (f32-precise at building scale).
-  const merged = mergeGeometry(meshDataArray, options.origin);
+  // A fragment keeps the order it arrived in: a finalize assembles from it and orders the whole batch.
+  const order = options.copySource ? null : entityIndexOrder(meshDataArray);
+  const merged = mergeGeometry(meshDataArray, options.origin, order);
   const expressIds = meshDataArray.map((m) => m.expressId);
   // Parallel to `expressIds` (same index = same source piece) so picking
   // can scope each batch ENTRY to its own model — batches group by colour,
@@ -116,7 +121,7 @@ export function createSceneBatch(
     if (codec) {
       [vertexBuffer, indexBuffer, quantized, quantizedData, lod1IndexBuffer, lod1IndexCount] = codec.batch(
         device, meshDataArray, merged, wantsQuant, lodIndices, options,
-        quantizeInterleaved, createStaticGpuBuffer, allocated,
+        quantizeInterleaved, createStaticGpuBuffer, allocated, order,
       );
     } else {
       quantizedData = wantsQuant ? quantizeInterleaved(merged.vertexData, fPV, options.lattice) : null;
@@ -128,7 +133,8 @@ export function createSceneBatch(
       } else {
         vertexBuffer = track(createStaticGpuBuffer(device, merged.vertexData, vertexUsage));
       }
-      indexBuffer = track(createStaticGpuBuffer(device, merged.indices, GPUBufferUsage.INDEX | arenaUsage));
+      const indexUsage = GPUBufferUsage.INDEX | (options.indexCopySource ? GPUBufferUsage.COPY_SRC | GPUBufferUsage.STORAGE : 0) | arenaUsage;
+      indexBuffer = track(createStaticGpuBuffer(device, merged.indices, indexUsage));
       if (lodIndices) {
         lod1IndexBuffer = track(createStaticGpuBuffer(device, lodIndices, GPUBufferUsage.INDEX | arenaUsage));
         lod1IndexCount = lodIndices.length;

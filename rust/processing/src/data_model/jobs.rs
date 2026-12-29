@@ -11,6 +11,7 @@
 //! built a fresh decoder (an `Arc` clone and an empty cache) per job; a rayon
 //! split now owns one ([`SplitDecoder`]).
 
+use super::refused::RefusedRecords;
 use super::types::EntityJob;
 use ifc_lite_core::{EntityDecoder, EntityIndex};
 use std::sync::Arc;
@@ -24,6 +25,7 @@ pub(super) struct JobBuckets<'j, 'a> {
     pub(super) rel_materials: Vec<&'j EntityJob<'a>>,
     pub(super) rel_classifications: Vec<&'j EntityJob<'a>>,
     pub(super) rel_documents: Vec<&'j EntityJob<'a>>,
+    pub(super) project_libraries: Vec<u32>,
 }
 
 impl<'j, 'a> JobBuckets<'j, 'a> {
@@ -33,6 +35,10 @@ impl<'j, 'a> JobBuckets<'j, 'a> {
         let mut buckets = Self::default();
         for job in jobs {
             let name = job.type_name;
+            if name.eq_ignore_ascii_case("IFCPROJECTLIBRARY") {
+                buckets.project_libraries.push(job.id);
+                continue;
+            }
             let bucket = if name.eq_ignore_ascii_case("IFCPROPERTYSET") {
                 &mut buckets.property_sets
             } else if name.eq_ignore_ascii_case("IFCELEMENTQUANTITY") {
@@ -71,6 +77,7 @@ pub(super) struct SplitDecoder<'a> {
     decoder: EntityDecoder<'a>,
     shadowed: Option<EntityDecoder<'a>>,
     served: u32,
+    refused: Option<&'a RefusedRecords>,
 }
 
 impl<'a> SplitDecoder<'a> {
@@ -81,7 +88,15 @@ impl<'a> SplitDecoder<'a> {
             decoder: EntityDecoder::with_arc_index(content, index.clone()),
             shadowed: None,
             served: 0,
+            refused: None,
         }
+    }
+
+    /// Hand every record the split leaves out to `refused` (#14546, #14600).
+    pub(super) fn reporting_to(mut self, refused: &'a RefusedRecords) -> Self {
+        refused.watch(&mut self.decoder);
+        self.refused = Some(refused);
+        self
     }
 
     /// The decoder for `job`'s record and the references it follows.
@@ -89,7 +104,12 @@ impl<'a> SplitDecoder<'a> {
         if self.index.get(&job.id).is_some_and(|&(start, _)| start == job.start) {
             return self.next_lookup();
         }
-        self.shadowed.insert(EntityDecoder::with_arc_index(self.content, self.index.clone()))
+        self.report(self.shadowed.as_ref());
+        let mut decoder = EntityDecoder::with_arc_index(self.content, self.index.clone());
+        if let Some(refused) = self.refused {
+            refused.watch(&mut decoder);
+        }
+        self.shadowed.insert(decoder)
     }
 
     /// The decoder for a pass that only resolves ids through the index.
@@ -100,6 +120,19 @@ impl<'a> SplitDecoder<'a> {
         }
         self.served += 1;
         &mut self.decoder
+    }
+
+    fn report(&self, decoder: Option<&EntityDecoder>) {
+        if let (Some(refused), Some(decoder)) = (self.refused, decoder) {
+            refused.collect(decoder);
+        }
+    }
+}
+
+impl Drop for SplitDecoder<'_> {
+    fn drop(&mut self) {
+        self.report(Some(&self.decoder));
+        self.report(self.shadowed.as_ref());
     }
 }
 

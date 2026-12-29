@@ -39,6 +39,9 @@ export interface Section2DOverlayGpuResources {
   readonly linePipeline: GPURenderPipeline;
   readonly capLinePipeline: GPURenderPipeline;
   readonly linePipelineDescriptor: Section2DLinePipelineDescriptor;
+  readonly lineFragment: GPUFragmentState;
+  /** The line descriptor's layout and the clip block as group 1. */
+  readonly clippedPipelineLayout: GPUPipelineLayout;
   readonly bindGroupLayout: GPUBindGroupLayout;
   readonly uniformBuffer: GPUBuffer;
   readonly bindGroup: GPUBindGroup;
@@ -194,6 +197,8 @@ export function createSection2DOverlayGpuResources(
     linePipeline,
     capLinePipeline,
     linePipelineDescriptor,
+    lineFragment,
+    clippedPipelineLayout: capPipelineLayout,
     bindGroupLayout,
     uniformBuffer,
     bindGroup,

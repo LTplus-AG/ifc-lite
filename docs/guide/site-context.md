@@ -47,8 +47,9 @@ A detailed regional source is used where the model declares the same height syst
 
 | Area | Buildings | Terrain | Height system |
 |---|---|---|---|
-| Netherlands | 3DBAG LoD2.2 | worldwide source | NAP (EPSG:5709) |
+| Netherlands | 3DBAG LoD2.2 | AHN4 via PDOK, gaps under buildings and on water up to 100 m interpolated | NAP (EPSG:5709) |
 | Mainland France | IGN BD TOPO | IGN RGE ALTI | IGN69 (EPSG:5720) |
+| Austria | worldwide source | BEV airborne laser scanning, 1 m to 4 m | Trieste heights (EPSG:5778), Wiener Null in Vienna (EPSG:8881) or EVRF2000 Austria (EPSG:9274) |
 | Berlin, radius up to 300 m | LoD2 | DGM1 | DHHN2016 (EPSG:7837) |
 | England, radius up to 300 m | worldwide source | Environment Agency LiDAR | ODN (EPSG:5701) |
 | Helsinki, radius up to 300 m | worldwide source | elevation model 2021 | N2000 (EPSG:3900) |
@@ -62,6 +63,13 @@ estimates missing heights, **Source heights** raises only buildings with a recor
 height, and **Flat 2D** draws outlines. Footprints that cannot be placed vertically
 are left out and reported.
 
+- Austrian projects mostly use the Trieste heights (EPSG:5778) or, in Vienna, Wiener Null (EPSG:8881). The BEV
+  publishes its terrain in EVRF2000 heights, up to half a metre away. For such a project the terrain, never the
+  model, is converted with the BEV's official height grid (Höhen-Grid, stated accuracy 5 cm); the panel says so beside
+  the layer and credits the grid. Ground outside the grid stays open. Without the grid the worldwide terrain stands in,
+  marked as approximate.
+- An Austrian project that names no height system is offered all three to declare, Wiener Null only in Vienna. Declare
+  the one its heights already use; it is written to the exported IFC.
 - Under **Data**, each detailed source names the one that is asked if it fails, before you
   load. Where the site or a source is placed with a national datum grid, the panel credits
   that grid below **Load site context**.
@@ -124,6 +132,17 @@ could not be worked out is named with **Try again**. The Dutch layers need the
 datum grid of their coordinate system. When it does not download they are left out and say
 why, because they would lie beside their true position. The plan carries no measured heights
 and casts no shadows.
+
+With terrain loaded, the plan's roads are also drawn on it in 3D: dark grey on
+a plain ground, light with a dark edge on aerial images. Borders between neighbouring road areas,
+such as a lane and its footway, are left out, so that only the outline of the road remains. The
+lines follow the surface and stop where it has a gap or ends. Bridges and tunnel sections stay in the 2D plan, since their
+height is not the terrain's. Helsinki's own data does not say which roads lie on the ground, so
+the roads on its terrain come from OpenFreeMap. The Site panel can hide the roads. It also says
+what is missing from them: bridges and tunnels, gaps in the terrain, and, in a very dense area,
+how far from the site the drawing reaches, as the nearest roads are drawn first. The lines are
+for orientation only: they are not part of a model, an export or a measurement. Switzerland has
+no site plan, so its terrain shows no roads.
 
 ### Surface runoff
 
@@ -651,11 +670,6 @@ public networks and `privacy.third-party`, carry approximate EGM2008/source-datu
 warnings, and make no guarantee of universal coverage, unlimited traffic, or zero
 upstream cost.
 
-Esri World Imagery draping outside Switzerland is **off by default** until Esri's
-terms are confirmed; a deployment opts in only by setting
-`VITE_ESRI_WORLD_IMAGERY=confirmed`, which displays Esri's required attribution
-while imagery is draped. Swiss swisstopo imagery is unaffected.
-
 When an operator configures `VITE_ELEVATION_SERVICE_URL` to a scoped relay route
 (for example `/api/context/elevation` or a trusted HTTPS prefix; HTTP allowed for
 localhost development), the browser uses that service instead of direct public
@@ -701,6 +715,19 @@ fallback; if terrain ground is unavailable, 3D placement is suppressed with an
 explicit warning instead of placing buildings at Z=0 while retaining any
 existing placed layers, and Flat 2D plan mode remains available), and preserving
 ODbL 1.0 attribution and source records.
+
+When an area contains no above-ground Overture buildings, `readOvertureFootprints`
+resolves with an explicit empty `context-footprint-intermediate-v1` result
+(`features: []`, `complete: true`) carrying a structured diagnostic —
+`overture-buildings-empty` when no buildings exist in the query box, or
+`overture-buildings-underground-only` (with a positive integer `count`) when only
+underground buildings were omitted — rather than throwing an exception. In the
+viewer, the Worldwide panel shows a localized inline notice scoped to the
+requesting model without error reporting or hiding any retained buildings layer,
+and skips terrain lookup when there are no footprints to seat; standalone
+dropped empty `.context.glb` files still fail with `no-geometry` instead of
+loading an empty model. Real Overture failures (network/HTTP errors, missing or
+duplicate IDs, unreadable geometry, or request/row caps) still fail and report.
 
 An `IfcLiteContextSource` descriptor can also target an operator's bounded local
 GeoParquet preparation service when the host configures

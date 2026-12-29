@@ -684,7 +684,7 @@ dependencies = [
  "futures",
  "hex",
  "libc",
- "memmap2 0.5.10",
+ "memmap2",
  "miette",
  "reflink-copy",
  "serde",
@@ -934,8 +934,6 @@ dependencies = [
  "num-traits",
  "oorandom",
  "page_size",
- "plotters",
- "rayon",
  "regex",
  "serde",
  "serde_json",
@@ -1788,13 +1786,12 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-cache"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "ifc-lite-core",
  "ifc-lite-geometry",
  "ifc-lite-processing",
  "ifc-lite-testkit",
- "memmap2 0.9.12",
  "miniz_oxide 0.9.1",
  "rayon",
  "thiserror 2.0.21",
@@ -1803,7 +1800,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-city-model"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "ifc-lite-geometry",
  "nalgebra",
@@ -1815,11 +1812,11 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-clash"
-version = "37.0.0"
+version = "40.2.0"
 
 [[package]]
 name = "ifc-lite-cloud-import"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "gltf",
  "nalgebra",
@@ -1829,7 +1826,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-context"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "hex",
  "ifc-lite-geometry",
@@ -1843,7 +1840,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-core"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "bytemuck",
  "fast-float2",
@@ -1861,7 +1858,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-diff"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "ryu-js",
  "serde",
@@ -1870,7 +1867,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-diff-wasm"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "ifc-lite-diff",
  "js-sys",
@@ -1881,7 +1878,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-export"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "arrow",
  "bytemuck",
@@ -1905,7 +1902,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-ffi"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "ifc-lite-processing",
  "ifc-lite-testkit",
@@ -1917,7 +1914,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-geometry"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "approx",
  "bnum",
@@ -1948,7 +1945,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-geometry-runtime"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "ifc-lite-core",
  "ifc-lite-geometry",
@@ -1956,7 +1953,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-geoparquet-wasm"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "ifc-lite-export",
  "js-sys",
@@ -1965,7 +1962,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-git"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "blake3",
  "ifc-lite-diff",
@@ -1974,7 +1971,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-ifcx-kernel"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "ifc-lite-geometry",
  "ifcx-param",
@@ -1987,7 +1984,7 @@ version = "0.1.0"
 
 [[package]]
 name = "ifc-lite-landxml"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "geometry-predicates",
  "ifc-lite-geometry",
@@ -2000,7 +1997,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-processing"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "ifc-lite-core",
  "ifc-lite-geometry",
@@ -2021,7 +2018,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-render-optics-wasm"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "ifc-lite-core",
  "ifc-lite-processing",
@@ -2030,7 +2027,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-retained-native"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "ifc-lite-core",
  "ifc-lite-geometry",
@@ -2044,7 +2041,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-rhino-wasm"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "ifc-lite-export",
  "js-sys",
@@ -2054,7 +2051,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-semantic-wasm"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "oxigraph",
  "serde",
@@ -2066,7 +2063,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-server"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "anyhow",
  "arrow",
@@ -2109,7 +2106,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-solar"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "earcutr",
  "serde",
@@ -2119,14 +2116,14 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-testkit"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "ifc-lite-geometry",
 ]
 
 [[package]]
 name = "ifc-lite-wasm"
-version = "37.0.0"
+version = "40.2.0"
 dependencies = [
  "console_error_panic_hook",
  "ifc-lite-city-model",
@@ -2155,9 +2152,9 @@ dependencies = [
 
 [[package]]
 name = "ifcx-param"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d04b4b8e90ee7793e8bd24ea58f2a36c25f8bdae2c3e4d497680cdfb31c109da"
+checksum = "1d79ae6931a2f3f4f1be293e83a5102028dd970ba15ca626a9248285638f6403"
 dependencies = [
  "unicode-normalization",
 ]
@@ -2444,15 +2441,6 @@ name = "memmap2"
 version = "0.5.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "83faa42c0a078c393f6b29d5db232d8be22776a891f8f56e5284faee4a20b327"
-dependencies = [
- "libc",
-]
-
-[[package]]
-name = "memmap2"
-version = "0.9.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
 dependencies = [
  "libc",
 ]
@@ -2933,34 +2921,6 @@ name = "pkg-config"
 version = "0.3.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19f132c84eca552bf34cab8ec81f1c1dcc229b811638f9d283dceabe58c5569e"
-
-[[package]]
-name = "plotters"
-version = "0.3.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5aeb6f403d7a4911efb1e33402027fc44f29b5bf6def3effcc22d7bb75f2b747"
-dependencies = [
- "num-traits",
- "plotters-backend",
- "plotters-svg",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "plotters-backend"
-version = "0.3.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df42e13c12958a16b3f7f4386b9ab1f3e7933914ecea48da7139435263a4172a"
-
-[[package]]
-name = "plotters-svg"
-version = "0.3.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "51bae2ac328883f7acdfea3d66a7c35751187f870bc81f94563733a154d7a670"
-dependencies = [
- "plotters-backend",
-]
 
 [[package]]
 name = "png"

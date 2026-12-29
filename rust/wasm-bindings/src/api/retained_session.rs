@@ -159,7 +159,8 @@ fn parse_options(options: &RetainedRunOptions) -> Result<(ModelOptions, bool), J
         let ids = ids
             .dyn_into::<Uint32Array>()
             .map_err(|_| JsValue::from_str("ids must be a Uint32Array"))?;
-        Some(ids.to_vec().into_iter().collect())
+        // Copied by its internal length, as in `js_sequence::invalid`.
+        Some(Uint32Array::new(&ids).to_vec().into_iter().collect())
     };
     Ok((
         ModelOptions {

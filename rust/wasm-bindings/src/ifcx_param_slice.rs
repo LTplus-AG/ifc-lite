@@ -42,7 +42,7 @@ export interface IfcxParamBakedChild {
 }
 "#;
 
-/// Evaluate an ifcx-param 0.4.0 slice definition and bake the requested representations.
+/// Evaluate an ifcx-param 0.5.0 slice definition and bake the requested representations.
 /// `valuesJson` is an object of stored input values. Mesh buffers are owned by JS and
 /// contain flat XYZ coordinates in the occurrence frame and flat triangle indices.
 #[wasm_bindgen(js_name = evaluateIfcxParamSlice, unchecked_return_type = "IfcxParamSliceResult")]
@@ -83,16 +83,16 @@ pub(crate) fn evaluate_slice(
     Ok((evaluation, bake))
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub(crate) struct Diagnostic {
-    status: &'static str,
-    message: String,
+    pub(crate) status: &'static str,
+    pub(crate) message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    code: Option<&'static str>,
+    pub(crate) code: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    path: Option<String>,
+    pub(crate) path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    at: Option<String>,
+    pub(crate) at: Option<String>,
 }
 
 /// How many load errors a diagnostic message lists before it counts the rest.
@@ -102,7 +102,7 @@ const LISTED_LOAD_ERRORS: usize = 10;
 const LOAD_LIST_CAP: usize = 1_000;
 
 impl Diagnostic {
-    fn new(status: &'static str, message: String) -> Self {
+    pub(crate) fn new(status: &'static str, message: String) -> Self {
         Self {
             status,
             message,
@@ -112,7 +112,7 @@ impl Diagnostic {
         }
     }
 
-    fn located(mut self, code: Option<&'static str>, path: String) -> Self {
+    pub(crate) fn located(mut self, code: Option<&'static str>, path: String) -> Self {
         self.code = code;
         self.path = Some(path);
         self
@@ -121,7 +121,7 @@ impl Diagnostic {
     /// The first invalid member by field path locates the diagnostic and leads the message; an
     /// unsupported member does so only when nothing is invalid, since it is no error of the
     /// document. The message lists the first [`LISTED_LOAD_ERRORS`] errors and counts the rest.
-    fn load(errors: LoadErrors) -> Self {
+    pub(crate) fn load(errors: LoadErrors) -> Self {
         // The total counts the invalid members, past the 1,000 the list holds too. Unsupported
         // ones are only known from the list, so a full list of them gives a lower bound.
         let unsupported = errors
@@ -165,7 +165,7 @@ impl Diagnostic {
     }
 
     /// A watchdog stopped the work: the instance is neither evaluated nor wrong.
-    fn pending(self, path: String) -> Self {
+    pub(crate) fn pending(self, path: String) -> Self {
         Self {
             status: "pending",
             ..self
@@ -185,7 +185,7 @@ impl Diagnostic {
         }
     }
 
-    fn evaluation(error: Failure) -> Self {
+    pub(crate) fn evaluation(error: Failure) -> Self {
         let mut diagnostic = Self::new("evaluation-error", error.to_string());
         match error {
             Failure::Evaluation { code, path, at, .. } => {
@@ -230,7 +230,7 @@ impl Diagnostic {
         }
     }
 
-    fn bake(error: BakeError) -> Self {
+    pub(crate) fn bake(error: BakeError) -> Self {
         let diagnostic = Self::new("evaluation-error", error.to_string());
         match error {
             BakeError::Evaluation { code, path } => diagnostic.located(Some(code), path),
@@ -238,7 +238,7 @@ impl Diagnostic {
                 code: Some("limitOutput"),
                 ..diagnostic
             },
-            BakeError::Rejected { path, .. } => diagnostic.located(None, path),
+            BakeError::Rejected { path, .. } => diagnostic.located(Some("kernelBoolean"), path),
             BakeError::Pending { path } => diagnostic.pending(path),
             _ => diagnostic,
         }
@@ -249,8 +249,9 @@ fn field_path(section: &str, name: &str) -> String {
     format!("#/{section}/{}", name.replace('~', "~0").replace('/', "~1"))
 }
 
-fn success(evaluation: &Evaluation, bake: &Bake) -> Result<JsValue, JsValue> {
-    let records = jcs::canonical_string(evaluation.records()).map_err(|error| error.to_string())?;
+pub(crate) fn success(evaluation: &Evaluation, bake: &Bake) -> Result<JsValue, JsValue> {
+    let records =
+        jcs::canonical_string(&evaluation.records()).map_err(|error| error.to_string())?;
     parse_records_into(&records)?;
     let records = take_records();
     let children = Array::new();
@@ -266,47 +267,17 @@ fn success(evaluation: &Evaluation, bake: &Bake) -> Result<JsValue, JsValue> {
 }
 
 fn baked_child(name: &str, child: &BakedChild) -> Result<JsValue, JsValue> {
-    let invalid_mesh = || JsValue::from_str("Invalid mesh in ifcx-param bake output");
-    let Some(Value::Object(mesh)) = child.attributes.get("usd::usdgeom::mesh") else {
-        return Err(invalid_mesh());
-    };
-    let (Some(Value::Array(points)), Some(Value::Array(faces))) =
-        (mesh.get("points"), mesh.get("faceVertexIndices"))
-    else {
-        return Err(invalid_mesh());
-    };
-    let mut positions = Vec::with_capacity(3 * points.len());
-    for point in points {
-        let Value::Array(coords) = point else {
-            return Err(invalid_mesh());
-        };
-        let [Value::Number(x), Value::Number(y), Value::Number(z)] = coords.as_slice() else {
-            return Err(invalid_mesh());
-        };
-        positions.extend([*x, *y, *z]);
-    }
-    let mut indices = Vec::with_capacity(faces.len());
-    for index in faces {
-        // The bake writer stores u32 indices as exact f64 values.
-        let Value::Number(index) = index else {
-            return Err(invalid_mesh());
-        };
-        indices.push(*index as u32);
-    }
+    let positions = child.mesh.points.as_flattened();
+    let indices = child.mesh.triangles.as_flattened();
     let mesh = object([
-        ("positions", Float64Array::from(positions.as_slice()).into()),
-        ("indices", Uint32Array::from(indices.as_slice()).into()),
+        ("positions", Float64Array::from(positions).into()),
+        ("indices", Uint32Array::from(indices).into()),
     ])?;
-    let invisible = matches!(
-        child.attributes.get("usd::usdgeom::visibility"),
-        Some(Value::Object(visibility))
-            if matches!(visibility.get("visibility"), Some(Value::String(value)) if value == "invisible")
-    );
     object([
         ("name", name.into()),
         ("path", child.path.as_str().into()),
         ("outputDigest", child.output_digest.as_str().into()),
-        ("invisible", invisible.into()),
+        ("invisible", child.envelope.into()),
         ("mesh", mesh),
     ])
 }

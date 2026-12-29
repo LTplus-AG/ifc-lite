@@ -46,7 +46,7 @@ export function ShadowControls() {
 
   return (
     <div className="flex flex-col gap-1 pt-2 border-t">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           {t('viewportLighting.shadowControls.title')}
         </span>
@@ -60,7 +60,7 @@ export function ShadowControls() {
       {enabled && (
         <>
           <div className="flex flex-col gap-0.5">
-            <span className="flex justify-between text-xs uppercase tracking-wider text-muted-foreground">
+            <span className="flex flex-wrap justify-between gap-x-2 text-xs uppercase tracking-wider text-muted-foreground">
               <span>{t('viewportLighting.shadowControls.softnessLabel')}</span>
               <PlainButton
                 onClick={() => setSunAngle(0.53)}

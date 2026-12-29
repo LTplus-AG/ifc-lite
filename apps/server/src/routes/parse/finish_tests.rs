@@ -43,7 +43,7 @@ ENDSEC;
 END-ISO-10303-21;
 "#;
 
-async fn post(label: &str, uri: &str, content: &[u8]) -> Vec<u8> {
+pub(super) async fn post(label: &str, uri: &str, content: &[u8]) -> Vec<u8> {
     let state = test_state(label).await;
     let (content_type, body) = multipart_body(content);
     let request = Request::builder()
@@ -58,7 +58,7 @@ async fn post(label: &str, uri: &str, content: &[u8]) -> Vec<u8> {
 }
 
 /// Every mesh object in a JSON parse body or an SSE stream's batch events.
-fn mesh_objects(body: &[u8], sse: bool) -> Vec<Value> {
+pub(super) fn mesh_objects(body: &[u8], sse: bool) -> Vec<Value> {
     let text = std::str::from_utf8(body).unwrap();
     let docs: Vec<Value> = if sse {
         text.lines()

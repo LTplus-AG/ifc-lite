@@ -6,7 +6,7 @@
  * @ifc-lite/data - Columnar data structures
  */
 
-export { IFCX_VERSION } from './ifcx-version.js';
+export { IFCX_VERSION, PARAMETER_VALUES_SET } from './ifcx-version.js';
 export { StringTable } from './string-table.js';
 export { EntityTableBuilder, entityTableFromColumns, entityTableToColumns } from './entity-table.js';
 export { exactTypeName, exactNameOfRow } from './exact-type-name.js';
@@ -14,6 +14,7 @@ export type { ExactTypeNameSource } from './exact-type-name.js';
 export { resolvedTypeName } from './resolved-type-name.js';
 export type { EntityTable, EntityTableColumns } from './entity-table.js';
 export { PropertyTableBuilder, propertyTableFromColumns, propertyTableToColumns, comparePropertyValues } from './property-table.js';
+export { readIntegerColumns } from './property-table-value.js';
 export { groupPropertySetsByInstance } from './group-property-sets.js';
 export type { PropertyTable, PropertyTableColumns, PropertySet, Property, PropertyValue } from './property-table.js';
 export { QuantityTableBuilder, quantityTableFromColumns, quantityTableToColumns } from './quantity-table.js';
@@ -54,7 +55,8 @@ export { firstProjAxis } from './axis2-placement.js';
 // The one PlacementRelTo chain walker (#7791): iterative, visited set, no depth cap.
 export { walkPlacementChain } from './placement-chain.js';
 export type { PlacementChain, PlacementChainEnd, PlacementChainOptions } from './placement-chain.js';
-export type { IfcStoreBase, IfcSourceHeader } from './data-store.js';
+export type { IfcStoreBase, IfcSourceHeader, SharedFileRecords } from './data-store.js';
+export { recordSchemaOf } from './data-store.js';
 export { getAggregatedChildren, collectAggregatedDescendants } from './decomposition.js';
 export type { DecompositionRelationships } from './decomposition.js';
 export { collectSpatialAncestors } from './ancestor-lookup.js';
@@ -77,6 +79,7 @@ export {
   escapeStepString,
 } from './step-serializers.js';
 export { isCompleteStepNumericLiteral } from './step-numeric-literal.js';
+export { holdsInteger, largeIntegerDigits, roundedPropertyValue } from './large-integer.js';
 export {
   fileSchemaIdentifier,
   validateStepTargetSchema,
@@ -143,6 +146,11 @@ export {
 } from './ifc-schema/index.js';
 export { getAttributeXsdTypes } from './ifc-schema/attribute-xsd-types.js';
 export { expandTypeNamesToDescendants } from './ifc-schema/descendants.js';
+export {
+  getNonEntityTypeNamesUpper,
+  schemaEntityAttributeNames,
+  resolveSchemaEntityAttributeNames,
+} from './ifc-schema/entity-attribute-names.js';
 
 // Raw bundled entity tables — exposed so synchronous consumers (parser
 // categorizer, geometry routers) can walk the inheritance chain across

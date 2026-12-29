@@ -15,7 +15,7 @@
 
 import type { BcfTopicDto, BcfTopicWriteDto } from '@ifc-lite/bcf-api';
 import type { Cell, Column, Row, Table } from '@ifc-lite/flow';
-import { BCF_CONNECTION_PARAMS, bcfClientFor, requiredString, withBcfErrors } from './bcf-client.js';
+import { BCF_CONNECTION_PARAMS, bcfClientFor, bcfNodeError, requiredString, withBcfErrors } from './bcf-client.js';
 import { sendBcfWrite, type BcfWriteIntent } from './bcf-write-gateway.js';
 import { ANY_ITEM, ANY_LIST, SCALAR_ITEM, SCALAR_LIST, TABLE_ITEM, type FlowNodeDef } from './host.js';
 import { tableOf } from './table-nodes.js';
@@ -69,10 +69,14 @@ function labelsOf(v: unknown): string[] | undefined {
 }
 
 /** Topic fields from the node's params, each overridden by a non-empty cell of `row` when one is given. */
-function topicWrite(params: Readonly<Record<string, unknown>>, row: Readonly<Record<string, Cell>> | undefined, where: string): BcfTopicWriteDto {
+function topicWrite(params: Readonly<Record<string, unknown>>, row: Readonly<Record<string, Cell>> | undefined, rowNumber?: number): BcfTopicWriteDto {
   const pick = (column: string, param: string): string | undefined => text(row?.[column]) ?? text(params[param]);
   const title = pick('title', 'title');
-  if (!title) throw new Error(`bcf.createTopic: ${where} has no title`);
+  if (!title) {
+    const where = rowNumber === undefined ? 'the node' : `row ${rowNumber}`;
+    throw bcfNodeError('bcf.createTopic', `${where} has no title`,
+      { kind: 'missingTitle', ...(rowNumber === undefined ? {} : { row: rowNumber }) });
+  }
   const out: { -readonly [K in keyof BcfTopicWriteDto]: BcfTopicWriteDto[K] } = { title };
   const description = pick('description', 'description');
   const type = pick('type', 'type');
@@ -150,8 +154,8 @@ export const bcfNodes: FlowNodeDef[] = [
       const { client, projectId } = bcfClientFor(ctx, 'bcf.createTopic', p);
       const target = writeTarget(p, projectId);
       const writes = i.rows === undefined
-        ? [topicWrite(p, undefined, 'the node')]
-        : tableOf(i.rows).rows.map((row, idx) => topicWrite(p, row, `row ${idx + 1}`));
+        ? [topicWrite(p, undefined)]
+        : tableOf(i.rows).rows.map((row, idx) => topicWrite(p, row, idx + 1));
       const topics: BcfTopicDto[] = [];
       for (const write of writes) {
         try {
@@ -160,8 +164,14 @@ export const bcfNodes: FlowNodeDef[] = [
         } catch (err) {
           // Name what already exists on the server, so a rerun does not duplicate it blindly.
           if (topics.length === 0) throw err;
-          const done = topics.map((t) => t.guid).join(', ');
-          throw new Error(`bcf.createTopic: failed after creating ${topics.length} topic(s) [${done}]: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+          const guids = topics.map((t) => t.guid);
+          const done = guids.join(', ');
+          const wrapped = new Error(
+            `bcf.createTopic: failed after creating ${topics.length} topic(s) [${done}]: ${err instanceof Error ? err.message : String(err)}`,
+            { cause: err },
+          );
+          Object.assign(wrapped, { bcfPartialBatch: { count: topics.length, guids } });
+          throw wrapped;
         }
       }
       ctx.log('info', `created ${topics.length} topic(s)`);

@@ -417,6 +417,17 @@ In the IFClite viewer, BCF is integrated through the BCF panel:
 6. **Create Topics** - Select entities, position camera, and create new issues
 7. **Export BCF** - Save the project as a `.bcf` file for sharing. Activity records archive writing and browser publication, including failure details. Closing the panel leaves the native export running; this writer does not support Cancel.
 
+### Send a topic to BIMcollab
+
+1. Open **BCF Server**, sign in to your BIMcollab space, choose a project and select **Load topics**. Export any local work you want to keep before replacing it. A file import or restored autosave has no live destination, even if its project ID matches.
+2. Create a topic or open one and choose **Edit topic**. To close an issue, select the closing status offered by the project, such as **Closed**. Saving edits or selecting a status changes your local copy.
+3. Check the project, space and account in the topic details. Select **Create on BIMcollab** or **Publish changes to BIMcollab**. This sends the selected topic's fields. Local comments, viewpoints, attachments and deletions stay local.
+4. Look for **Confirmed** and the server ID under **Last publication**. Subsequent changes use that ID. IFClite checks the latest topic before updating and retains extra fields from that response because [BIMcollab replaces the issue on PUT](https://helpcenter.bimcollab.com/en/articles/870666-connection-api-behavior-compared-to-the-bcf-api-standard).
+
+If a project rejects a value, edit it using the [project's allowed values](https://helpcenter.bimcollab.com/en/articles/870646-getting-started-with-the-connection-api). If access is denied, check the signed-in account and ask the project administrator about create, update or status permissions. Then publish again. If a colleague has changed the topic, check their version before deciding whether to overwrite it. **Overwrite with my update** authorizes the next publish of the same edits. The panel applies only the fields you changed or cleared to the latest server topic. To take their version, keep it on the server and reload the project after saving any other local work.
+
+If the result is unknown, use **Check server** before trying again. Verify the ID, author and date before choosing **This is ours** for a possible match. A title alone cannot identify a write. If you compared every match and none is yours, choose **None of these is ours**. IFClite checks the server once more, then closes the pending write without sending anything. If the server may hold more matches than the list shows, the write stays open instead. After it is closed, publish again from the topic details if you still want the topic there. If there is no trace, choose **Clear pending write (no trace found)** and then publish again from the topic details. After a reload, check and clear pending decisions in **BCF drafts & publication**. For a missing create, keep the restored local project open and save other local work first. Load the same project with the same account in **BCF Server**. The panel keeps the cleared local topic if its GUID is absent from the server. Open its details and select **Create on BIMcollab** to send it. Loading alone sends nothing.
+
 ## BCF drafts and publication
 
 The viewer drafts BCF topics from reviewed clash work and publishes them through a durable outbox (#6896). Open it with the checklist button in the BCF panel header.

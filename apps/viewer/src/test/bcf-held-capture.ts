@@ -42,6 +42,7 @@ export function installHeldCapture(): HeldCapture {
   };
   const renderer = {
     renderWithResult: () => true,
+    pendingFrameTables: () => null,
     requestRender: () => {},
     getGPUDevice: () => ({ queue: { onSubmittedWorkDone: () => hold
       ? new Promise<void>((resolve, reject) => { gates.push({ resolve, reject }); })

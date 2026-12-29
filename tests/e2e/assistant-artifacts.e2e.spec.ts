@@ -16,6 +16,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ViewerState } from '../../apps/viewer/src/store';
 import { ViewerBenchmarkPage } from '../benchmark/viewer-benchmark-page';
 import { loadThroughViewer } from './federation-control-triplet.helpers';
+import { interceptFromStart } from './request-interception';
 
 declare global {
   var __ifc_lite_viewer_store__: { getState(): ViewerState };
@@ -51,8 +52,9 @@ async function store<T>(page: Page, read: (state: ViewerState) => T): Promise<T>
 }
 
 test('assistant artifact proposals are reviewed by the native engines and saved into native libraries', async ({ page }, testInfo) => {
+  await interceptFromStart(page);
   const viewer = new ViewerBenchmarkPage(page);
-  await viewer.setup();
+  await viewer.setup({ until: 'file-input' });
   await loadThroughViewer(page, `${SAMPLES}/building-architecture.ifc`, 1, 120_000);
   await loadThroughViewer(page, `${SAMPLES}/hello-wall.ifc`, 2, 120_000);
   // Load-report evidence is pinned to the federation; wait until post-load bookkeeping stops replacing it.
@@ -72,7 +74,8 @@ test('assistant artifact proposals are reviewed by the native engines and saved 
     await route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\ndata: [DONE]\n\n` });
   });
   // The first-visit privacy notice would cover the screenshots.
-  await page.getByRole('button', { name: 'Dismiss notification', exact: true }).first().click();
+  await page.locator('[data-toast-seq]').filter({ has: page.getByRole('button', { name: 'Privacy settings', exact: true }) })
+    .getByRole('button', { name: 'Dismiss notification', exact: true }).click();
   await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().openPanelInHome('loadReport'));
   await page.getByRole('region', { name: 'Load report', exact: true }).getByRole('button', { name: 'Discuss with AI', exact: true }).click();
   const assistant = page.getByRole('region', { name: 'Assistant', exact: true });

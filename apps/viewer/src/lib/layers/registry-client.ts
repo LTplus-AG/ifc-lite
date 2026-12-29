@@ -13,7 +13,7 @@
  * preview flag, and per-conflict resolutions.
  */
 
-import type { IfcxFile } from '@ifc-lite/ifcx';
+import { stringifyIfcx, type IfcxFile } from '@ifc-lite/ifcx';
 import type { MergeConflict, MergePlan, RefEntry } from '@ifc-lite/merge';
 import { collabServerUrl } from '@/lib/collab/config';
 
@@ -106,15 +106,16 @@ export class LayerRegistryClient {
     return this.denied;
   }
 
-  private async fetchRegistry(method: string, path: string, body?: unknown): Promise<Response> {
+  private async fetchRegistry(method: string, path: string, body?: unknown, rawBody?: string): Promise<Response> {
     if (this.denied) throw new RegistryError(401, 'Layer registry is unavailable.');
+    const payload = rawBody ?? (body !== undefined ? JSON.stringify(body) : undefined);
     const response = await fetch(`${this.base}${path}`, {
       method,
       headers: {
-        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+        ...(payload !== undefined ? { 'content-type': 'application/json' } : {}),
         ...(this.token ? { authorization: `Bearer ${this.token}` } : {}),
       },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      ...(payload !== undefined ? { body: payload } : {}),
     });
     if (response.status === 401) {
       // A read-only principal can receive 401 for a write and still read.
@@ -129,12 +130,18 @@ export class LayerRegistryClient {
     return response;
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await this.fetchRegistry(method, path, body);
+  private async request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    options?: { rawBody?: string; loadParser?: () => Promise<(text: string) => unknown> },
+  ): Promise<T> {
+    const res = await this.fetchRegistry(method, path, body, options?.rawBody);
     const text = await res.text();
+    const parse = text && options?.loadParser ? await options.loadParser() : JSON.parse;
     let parsed: unknown;
     try {
-      parsed = text ? JSON.parse(text) : {};
+      parsed = text ? parse(text) : {};
     } catch {
       parsed = { error: text };
     }
@@ -151,12 +158,14 @@ export class LayerRegistryClient {
     return this.request('GET', '/layers');
   }
 
-  pullLayer(id: string): Promise<IfcxFile> {
-    return this.request('GET', `/layers/${encodeURIComponent(id)}`);
+  async pullLayer(id: string): Promise<IfcxFile> {
+    return this.request('GET', `/layers/${encodeURIComponent(id)}`, undefined, {
+      loadParser: async () => (await import('@ifc-lite/ifcx')).parseIfcxLayerJson,
+    });
   }
 
   pushLayer(file: IfcxFile): Promise<{ id: string }> {
-    return this.request('POST', '/layers', file);
+    return this.request('POST', '/layers', undefined, { rawBody: stringifyIfcx(file, false) });
   }
 
   listRefs(): Promise<{ refs: Record<string, RefEntry> }> {

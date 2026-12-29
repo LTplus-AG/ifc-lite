@@ -23,7 +23,10 @@
  * verifies parsed type members against the immutable source before writing.
  */
 
+import { stepText } from './_emit-helpers.js';
+import { copiedAttributes } from './schema-attributes.js';
 import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
+import { IfcTypeEnumFromString, isSpatialStructureType } from '@ifc-lite/data';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcAttributeValue } from '@ifc-lite/mutations';
 import { validateTypeMembers } from './duplicate-type-members.js';
@@ -67,8 +70,9 @@ export interface SourceAssociation {
    * Every definition when `RelatingPropertyDefinition` is an
    * `IfcPropertySetDefinitionSet` (`(#a,#b)` or the typed
    * `IFCPROPERTYSETDEFINITIONSET((#a,#b))`), first member first. Omitted for a
-   * single reference. The replayed rel writes `#N` for one member and
-   * `(#a,#b)` for several.
+   * single reference. The replayed rel holds `#N` for one member and a plain
+   * list for several, which STEP export writes as the typed set, or as one
+   * relation per set in IFC2X3 (#14588).
    */
   relatingExpressIds?: readonly number[];
   /**
@@ -81,7 +85,7 @@ export interface SourceAssociation {
   relatedIds?: readonly number[];
 }
 
-/** `#N` for one relating entity, `['#a','#b']` for an IfcPropertySetDefinitionSet. */
+/** `#N` for one relating entity, `['#a','#b']` for an IfcPropertySetDefinitionSet; STEP export spells its type (#14588). */
 function relatingReference(assoc: SourceAssociation): string | string[] {
   const ids = assoc.relatingExpressIds && assoc.relatingExpressIds.length > 0
     ? assoc.relatingExpressIds
@@ -184,6 +188,10 @@ export function duplicateInStore(
   source: SourceAttributes,
   options: DuplicateInStoreOptions = {},
 ): DuplicateBuildResult {
+  const upperType = source.type.toUpperCase();
+  if (upperType === 'IFCEXTERNALSPATIALELEMENT' || isSpatialStructureType(IfcTypeEnumFromString(upperType))) {
+    throw new Error(`duplicateInStore: spatial structure entity ${source.type} cannot be duplicated (use addStoreyInStore for storeys)`);
+  }
   if (source.onGridPlacement) {
     throw new Error('duplicateInStore: the source sits straight on an IfcGridPlacement; place the duplicate (as the copy path does) before writing it');
   }
@@ -251,7 +259,7 @@ export function duplicateInStore(
   // cloned[6] (Representation) intentionally untouched — share geometry.
   // cloned[7] (Tag) — leave the source tag; STEP allows duplicate tags.
 
-  const duplicate = editor.addEntity(source.type, cloned);
+  const duplicate = editor.addEntity(source.type, copiedAttributes(source.type, cloned, source.schema ?? editor.getSchemaVersion()));
 
   // 5. Optional: new IfcRelContainedInSpatialStructure anchoring the
   //    new entity to the same storey. Skipped when the source had no
@@ -287,8 +295,8 @@ export function duplicateInStore(
       const rel = editor.addEntity(assoc.relType, [
         generateIfcGuid(options.guidRandom),                                // GlobalId
         assoc.ownerHistoryId !== null ? `#${assoc.ownerHistoryId}` : null,  // OwnerHistory
-        assoc.name,                                                         // Name (parsed; may be null)
-        assoc.description,                                                  // Description
+        stepText(assoc.name),                                               // Name (parsed; may be null)
+        stepText(assoc.description),                                        // Description
         [`#${duplicate.expressId}`],                                        // RelatedObjects
         relatingReference(assoc),                                           // Relating*
       ]);

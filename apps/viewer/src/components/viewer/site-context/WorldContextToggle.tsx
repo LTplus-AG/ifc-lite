@@ -17,7 +17,8 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 
 type WorldTileChoice = 'google-photorealistic' | 'osm-buildings';
 
-export function WorldContextToggle() {
+/** `forBaseMap`: beside the base map's own source list, so it says what the switch is for instead of repeating the sources. */
+export function WorldContextToggle({ forBaseMap = false }: { forBaseMap?: boolean }) {
   const { t } = useTranslation();
   const cesiumAvailable = useViewerStore((s) => s.cesiumAvailable);
   const cesiumEnabled = useViewerStore((s) => s.cesiumEnabled);
@@ -51,7 +52,8 @@ export function WorldContextToggle() {
         <Globe className="h-3 w-3 shrink-0" />
         {t('siteContext.world3d.toggle')}
       </Button>
-      {cesiumEnabled && (
+      {forBaseMap && !cesiumEnabled && <p className="text-2xs text-muted-foreground">{t('siteContext.world3d.baseMapHint')}</p>}
+      {!forBaseMap && cesiumEnabled && (
         <SegmentedControl
           label={t('siteContext.world3d.source')}
           size="sm"

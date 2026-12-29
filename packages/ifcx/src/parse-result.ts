@@ -5,7 +5,7 @@
 import type { DerivedEntities, StringTable, SpatialHierarchy, EntityTable, PropertyTable, QuantityTable, RelationshipGraph } from '@ifc-lite/data';
 import type { MeshData } from './geometry-extractor.js';
 import type { PointCloudExtraction } from './pointcloud-extractor.js';
-import type { extractGeoreference } from './georeference.js';
+import type { IfcxGeoreference } from './georeference.js';
 import type { Evaluator, ParamDiagnostic } from './param/evaluator.js';
 
 /**
@@ -50,7 +50,9 @@ export interface IfcxParseResult {
   /** Parse time in milliseconds */
   parseTime: number;
   /** Canonical IFC EXPRESS attributes carried by the IFCX georeference extension. */
-  georeferencing?: ReturnType<typeof extractGeoreference>;
+  georeferencing?: IfcxGeoreference;
+  /** Paths of the nodes that carry it; an inheriting node carries a copy. */
+  georeferencePaths?: string[];
 }
 
 export interface IfcxParseOptions {
@@ -60,5 +62,11 @@ export interface IfcxParseOptions {
   evaluator?: Evaluator;
   /** Parametric occurrences that are stale, unresolved, invalid, failed, pending or unverified. */
   onParamDiagnostic?: (diagnostic: ParamDiagnostic) => void;
+  /**
+   * The ids earlier versions of this document were given, by path. A path in here keeps its id, any other gets a
+   * number above all of them, so the id of a deleted entity is never given out again. For the next version, add the
+   * result's `pathToId` to what was passed in. Each id is a whole number from 1 to 2147483647 and is given once.
+   */
+  knownIds?: ReadonlyMap<string, number>;
 }
 

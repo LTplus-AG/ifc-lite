@@ -61,7 +61,7 @@ export interface LayerStackSlice {
    * for non-federated (STEP / single-file / GLB) models.
    */
   layerStack: LayerStackEntry[];
-  /** path → expressId for the current composition (3D selection bridge). */
+  /** path → the composition's own expressId. For selection in 3D go through `layerEntityId` (`lib/layers/stack.ts`). */
   layerStackPathToId: Map<string, number> | null;
   /** The composed model the stack belongs to; removing it clears the stack. */
   layerStackModelId: string | null;

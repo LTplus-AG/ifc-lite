@@ -282,6 +282,17 @@ export const pack25Fr = {
     many: '« {name} » : {count} de définitions de type n’ont pas pu être lues ; leur géométrie de type a donc été omise.',
     other: '« {name} » : {count} définitions de type n’ont pas pu être lues ; leur géométrie de type a donc été omise.',
   },
+  "loadReportPanel.unreadableLength": "Impossible de lire l’unité de longueur de « {name} ». La géométrie 3D ne s’affiche pas. Les propriétés et la hiérarchie restent disponibles.",
+  "loadReportPanel.invalidLengthFactor": "Le facteur de conversion des longueurs de « {name} » est invalide. La géométrie 3D ne s’affiche pas. Les propriétés et la hiérarchie restent disponibles.",
+  "loadReportPanel.refusedLength": "L’unité de longueur de « {name} » est illisible ou son facteur de conversion est invalide. La géométrie 3D ne s’affiche pas. Les propriétés et la hiérarchie restent disponibles.",
+  "loadReportPanel.unreadableProjectLength": "Impossible de lire l’unité de longueur du projet nº {id} dans « {name} ». Vérifiez les dimensions avant d’utiliser le modèle.",
+  'loadReportPanel.mixedLengthUnits':
+    '« {name} » contient des projets dans des unités de longueur différentes ({units}). La vue 3D dessine tout dans une seule unité ({drawn}) ; les objets des projets dans une autre unité peuvent donc avoir une taille et une position incorrectes. Pour les voir correctement, ouvrez plutôt les fichiers source.',
+  'loadReportPanel.mixedAngleUnits':
+    '« {name} » contient des projets dans des unités d’angle différentes ({units}). La vue 3D dessine tout dans une seule unité ({drawn}) ; les arcs et les pentes des projets dans une autre unité peuvent donc être incorrects. Pour les voir correctement, ouvrez plutôt les fichiers source.',
+  'loadReportPanel.mixedUnitsFirstUnreadable':
+    '« {name} » contient des projets dans des unités différentes ({units}), et l’unité du premier projet est illisible. La vue 3D utilise une seule unité pour tout le fichier ; les objets peuvent donc avoir une taille, une position ou une forme incorrecte.',
+  'loadReportPanel.unreadableUnit': 'unité illisible',
   // ---- GeometryModeBanner.tsx
   'geometryModeBanner.detailPinRemoved': 'Épingle de détail supprimée',
   'geometryModeBanner.fastEnabled': 'Géométrie rapide activée',
@@ -343,6 +354,12 @@ export const pack25Fr = {
     one: 'Exporter l’IFC modifié… avec {count} modification appliquée',
     many: 'Exporter l’IFC modifié… avec {count} de modifications appliquées',
     other: 'Exporter l’IFC modifié… avec {count} modifications appliquées',
+  },
+  'exportChangesButton.warningsTitle': 'Exporté avec des avertissements',
+  'exportChangesButton.warningsDescription': {
+    one: 'L’export a été enregistré, mais il a modifié ou omis des données. {countDisplay} avertissement :',
+    many: 'L’export a été enregistré, mais il a modifié ou omis des données. {countDisplay} avertissements :',
+    other: 'L’export a été enregistré, mais il a modifié ou omis des données. {countDisplay} avertissements :',
   },
   // ---- SearchableSelect.tsx
   'searchableSelect.defaultPlaceholder': 'Sélectionner…',

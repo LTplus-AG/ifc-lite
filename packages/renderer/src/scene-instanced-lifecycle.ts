@@ -12,19 +12,21 @@ import { materializeInstances } from './scene-instance-materialization.js';
 import { destroyInstancedTemplateGpu, type InstancedOccurrence, type InstancedTemplateGPU } from './scene-instance-types.js';
 import { uploadInstancedTemplate } from './scene-instance-upload.js';
 import { applyInstancedOccurrenceOverride, type SceneInstancedAppearanceState } from './scene-instanced-appearance.js';
-import type { Scene } from './scene.js';
+import { unionBox } from './released-entity-bounds.js';
+import { worldAabbFromPieces } from './scene-geometry.js';
+import type { SceneInstanceLayer } from './scene-instance-layer.js';
 
 export interface SceneInstancedLifecycleBridge {
-  instancedVisible(scene: Scene): boolean;
-  tombstonedTemplates(scene: Scene): Set<number>;
-  instancedAppearance(scene: Scene): SceneInstancedAppearanceState;
-  setInstancedGhostDirty(scene: Scene, value: boolean): void;
-  setLastInstancedVisibilityVersion(scene: Scene, version: number): void;
-  clearInstancedSelectedItem(scene: Scene): void;
-  setInstancedGhostTransparent(scene: Scene, value: boolean): void;
-  onGeometryChanged(scene: Scene): void;
-  bumpInstancedEntityRevision(scene: Scene): void;
-  setCodecDevice(scene: Scene, device: GPUDevice): void;
+  instancedVisible(scene: SceneInstanceLayer): boolean;
+  tombstonedTemplates(scene: SceneInstanceLayer): Set<number>;
+  instancedAppearance(scene: SceneInstanceLayer): SceneInstancedAppearanceState;
+  setInstancedGhostDirty(scene: SceneInstanceLayer, value: boolean): void;
+  setLastInstancedVisibilityVersion(scene: SceneInstanceLayer, version: number): void;
+  clearInstancedSelectedItem(scene: SceneInstanceLayer): void;
+  setInstancedGhostTransparent(scene: SceneInstanceLayer, value: boolean): void;
+  onGeometryChanged(scene: SceneInstanceLayer): void;
+  bumpInstancedEntityRevision(scene: SceneInstanceLayer): void;
+  setCodecDevice(scene: SceneInstanceLayer, device: GPUDevice): void;
 }
 
 /**
@@ -37,7 +39,7 @@ export interface SceneInstancedLifecycleBridge {
  * cannot shrink to reflect occurrences that no longer exist. Deletes the
  * entry outright if no surviving occurrence has a finite local box (#2073).
  */
-function recomputeInstancedWorldAabb(scene: Scene, eid: number, occurrences: InstancedOccurrence[]): void {
+function recomputeInstancedWorldAabb(scene: SceneInstanceLayer, eid: number, occurrences: InstancedOccurrence[]): void {
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
   let any = false;
@@ -70,8 +72,9 @@ function recomputeInstancedWorldAabb(scene: Scene, eid: number, occurrences: Ins
 }
 
 /** Free every instanced template owned by `modelIndex`, pruning occurrences and updating shared bounds (#2073). */
-export function removeInstancedTemplatesForModelIn(scene: Scene, bridge: SceneInstancedLifecycleBridge, modelIndex: number): number {
+export function removeInstancedTemplatesForModelIn(scene: SceneInstanceLayer, bridge: SceneInstancedLifecycleBridge, modelIndex: number): number {
   scene.keyedInstancing.removeModel(modelIndex);
+  scene.modelTranslations.setInstanceFrame(modelIndex, null); // placed nothing but these; a next upload sets its own (#14862)
   if (scene.instanceSuppression.forgetModel(modelIndex)) {
     bridge.bumpInstancedEntityRevision(scene);
     bridge.onGeometryChanged(scene);
@@ -111,6 +114,16 @@ export function removeInstancedTemplatesForModelIn(scene: Scene, bridge: SceneIn
       // is a union that also covered the freed occurrences — recompute it
       // from exactly the survivors rather than leave it oversized.
       recomputeInstancedWorldAabb(scene, eid, kept);
+      if (scene.meshDataMap.has(eid) && scene.boundingBoxes.has(eid)) {
+        scene.flatBoundsUnfolded.add(eid);
+      } else {
+        scene.flatBoundsUnfolded.delete(eid);
+        const releasedFlat = !scene.meshDataMap.has(eid) ? scene.modelTranslations.releasedEntityBounds(eid) : undefined;
+        if (releasedFlat) {
+          const current = scene.boundingBoxes.get(eid);
+          scene.boundingBoxes.set(eid, current ? unionBox(current, releasedFlat) : releasedFlat);
+        }
+      }
       continue;
     }
     // Last occurrence gone: the id is no longer instanced at all.
@@ -119,10 +132,18 @@ export function removeInstancedTemplatesForModelIn(scene: Scene, bridge: SceneIn
     scene.instancedSelected.delete(eid);
     scene.instancedHidden.delete(eid);
     scene.instancedOverridden.delete(eid);
-    // Only drop the cached box when the id has no flat geometry either — a
-    // mixed id's box is owned by the flat-removal path (removeMeshesForEntity),
-    // which clears it on its own schedule.
-    if (!scene.meshDataMap.has(eid)) {
+    // Drop the removed occurrence's contribution: recompute from surviving flat
+    // pieces (or released flat bounds after CPU release) when present, or drop
+    // the cached box when instanced-only (#2073, #15027).
+    scene.flatBoundsUnfolded.delete(eid);
+    const flatPieces = scene.meshDataMap.get(eid);
+    const validFlat = flatPieces?.filter((piece) => Boolean(piece?.positions || piece?.compact));
+    const flatBox = validFlat && validFlat.length > 0
+      ? worldAabbFromPieces(validFlat, eid)
+      : (!flatPieces ? scene.modelTranslations.releasedEntityBounds(eid) : null);
+    if (flatBox) {
+      scene.boundingBoxes.set(eid, flatBox);
+    } else if (!flatPieces) {
       scene.boundingBoxes.delete(eid);
     }
   }
@@ -137,11 +158,12 @@ export function removeInstancedTemplatesForModelIn(scene: Scene, bridge: SceneIn
 
 /** Upload an already-decoded IFNS instancing shard for `modelIndex`, preserving late selection/override state. */
 export function addInstancedShardIn(
-  scene: Scene,
+  scene: SceneInstanceLayer,
   bridge: SceneInstancedLifecycleBridge,
   device: GPUDevice,
   shard: DecodedInstancedShard,
   modelIndex = 0,
+  upcoming = 0,
 ): void {
   if (shard.instances.some((instance) => scene.instanceSuppression.owns(instance.entityId))) {
     throw new Error('Cannot append geometry to a retained appearance occurrence');
@@ -150,8 +172,9 @@ export function addInstancedShardIn(
   scene.bumpPickGeometryRevision();
   const prepared = prepareInstancedRender(shard);
   scene.instancePool.setOnPipelineRejected((rejectedDevice) => recoverGpuInstancePoolRejection(scene, rejectedDevice));
-  if (scene.instancePool.wantsEngage(prepared.reduce((n, t) => n + t.instanceCount, 0))) {
-    engageGpuInstancePool(scene, device); // a requested pool crossed its threshold
+  const incoming = prepared.reduce((n, t) => n + t.instanceCount, 0);
+  if (scene.instancePool.wantsEngage(incoming, upcoming)) {
+    engageGpuInstancePool(scene, device, upcoming); // a requested pool crossed its threshold
   }
   // Selected ids whose occurrences arrived in THIS shard (selection recorded
   // before the shard streamed in) — their flags are written after upload.
@@ -165,7 +188,8 @@ export function addInstancedShardIn(
   // Keyed records (global instance plan) join one model-wide slot per key; the rest upload one template each.
   // Keyed slots and the GPU instance pool are separate opt-ins; with the pool on, records upload as before.
   const keyedEligible = !!shard.templateKeys && !scene.instancePool.enabled
-    && scene.modelTranslations.get(modelIndex).every((v) => v === 0) && !scene.modelTranslations.getYaw(modelIndex);
+    && scene.modelTranslations.get(modelIndex).every((v) => v === 0) && !scene.modelTranslations.getYaw(modelIndex)
+    && !scene.modelTranslations.getInstanceFrame(modelIndex);
   const routed = scene.keyedInstancing.route(shard, prepared, modelIndex, keyedEligible);
   const previousSize = scene.instancedEntityMap.size;
   bridge.setCodecDevice(scene, device);
@@ -213,7 +237,7 @@ export function addInstancedShardIn(
 }
 
 /** Drawn templates holding an occurrence of `expressId` (optionally scoped to `modelIndex`, #5745). */
-export function getInstancedTemplatesOfIn(scene: Scene, bridge: SceneInstancedLifecycleBridge, expressId: number, modelIndex?: number): InstancedTemplateGPU[] {
+export function getInstancedTemplatesOfIn(scene: SceneInstanceLayer, bridge: SceneInstancedLifecycleBridge, expressId: number, modelIndex?: number): InstancedTemplateGPU[] {
   if (!bridge.instancedVisible(scene)) return [];
   const hidden = scene.snapshots.directHiddenModelIndices();
   const hasPool = scene.instancePool.pool !== null;
@@ -224,7 +248,7 @@ export function getInstancedTemplatesOfIn(scene: Scene, bridge: SceneInstancedLi
 }
 
 /** Retain one model-owned occurrence for reversible appearance replacement. */
-export function retainInstancedOccurrenceIn(scene: Scene, expressId: number, modelIndex: number) {
+export function retainInstancedOccurrenceIn(scene: SceneInstanceLayer, expressId: number, modelIndex: number) {
   const occurrences = scene.instancedEntityMap.get(expressId);
   if (
     scene.geometryReleased || scene.finalizeInProgress || scene.streamingFragments.length
@@ -238,7 +262,7 @@ export function retainInstancedOccurrenceIn(scene: Scene, expressId: number, mod
 }
 
 /** Yield visible instanced occurrence descriptors for snapping. */
-export function* snapOccurrencesIn(scene: Scene, bridge: SceneInstancedLifecycleBridge) {
+export function* snapOccurrencesIn(scene: SceneInstanceLayer, bridge: SceneInstancedLifecycleBridge) {
   if (!bridge.instancedVisible(scene)) return;
   const hidden = scene.snapshots.directHiddenModelIndices();
   for (const [expressId, occurrences] of scene.instancedEntityMap) {
@@ -252,7 +276,7 @@ export function* snapOccurrencesIn(scene: Scene, bridge: SceneInstancedLifecycle
 
 /** Lazily materialize per-occurrence world-space MeshData for an instanced entity. */
 export function getInstancedMeshDataPiecesIn(
-  scene: Scene,
+  scene: SceneInstanceLayer,
   expressId: number,
   excludeModels?: ReadonlySet<number> | null,
 ): MeshData[] | undefined {
@@ -263,7 +287,7 @@ export function getInstancedMeshDataPiecesIn(
 }
 
 /** Destroy every GPU-instanced template's buffers and reset all instanced bookkeeping. */
-export function destroyAllInstancedTemplatesIn(scene: Scene, bridge: SceneInstancedLifecycleBridge): void {
+export function destroyAllInstancedTemplatesIn(scene: SceneInstanceLayer, bridge: SceneInstancedLifecycleBridge): void {
   for (const it of scene.instancedTemplates) {
     if (it) destroyInstancedTemplateGpu(it);
   }

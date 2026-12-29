@@ -60,8 +60,9 @@ export function effectiveGroupIds(
 function scalar(value: IfcAttributeValue | undefined): string | undefined {
   if (typeof value === 'string') return value || undefined;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  if (value && typeof value === 'object' && !Array.isArray(value) && 'typed' in value) {
-    return scalar(value.typed.value);
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    if ('literal' in value && typeof value.literal === 'string') return value.literal || undefined;
+    if ('typed' in value) return scalar(value.typed.value);
   }
   return undefined;
 }

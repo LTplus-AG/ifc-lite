@@ -81,6 +81,12 @@ export interface SandboxConfig {
    * Re-checked on every call regardless of the coarse `semantic` permission flag.
    */
   semantic?: { grants: readonly Capability[]; runner?: SemanticRuleRunner };
+  /**
+   * Also gets the warnings of each `bim.export.ifc()` call of a script, once per
+   * call and only if there are any. They are in the script's log either way; a
+   * host that does not show that log uses this to tell the user.
+   */
+  onExportWarnings?: (warnings: readonly string[]) => void;
 }
 
 /** Result of script execution */

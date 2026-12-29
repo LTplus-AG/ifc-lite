@@ -94,6 +94,8 @@ beforeAll(async () => {
   tmp = await mkdtemp(join(tmpdir(), 'ifc-lite-mcp-model-scope-'));
   await writeFile(join(tmp, 'alpha.ifc'), minimalModel(guid('ALPH')), 'utf-8');
   await writeFile(join(tmp, 'beta.ifc'), minimalModel(guid('BETA')), 'utf-8');
+  // Loaded by no test beforehand: `alpha` may be replaced from it, but not from the file of `beta`.
+  await writeFile(join(tmp, 'gamma.ifc'), minimalModel(guid('GAMA')), 'utf-8');
 });
 
 afterAll(async () => {
@@ -172,14 +174,14 @@ describe('a token narrowed to one model', () => {
     expect(ctx.registry.get('beta')).toBe(before);
     // Counter-example: its own model can be replaced, since NARROWED carries admin.
     const original = ctx.registry.get('alpha');
-    const ok = await call('model_load', { file_path: join(tmp, 'beta.ifc'), model_id: 'alpha' });
+    const ok = await call('model_load', { file_path: join(tmp, 'gamma.ifc'), model_id: 'alpha' });
     expect((ok.structuredContent as { id: string }).id).toBe('alpha');
     const replaced = ctx.registry.get('alpha');
     expect(replaced).not.toBe(original);
-    expect(replaced?.filePath).toMatch(/beta\.ifc$/);
-    // The payload, not only the metadata: alpha now holds beta's project.
+    expect(replaced?.filePath).toMatch(/gamma\.ifc$/);
+    // The payload, not only the metadata: alpha now holds gamma's project.
     const projects = await call('query_entities', { model_id: 'alpha', type: 'IfcProject' });
-    expect((projects.structuredContent as { entities: Array<{ globalId?: string }> }).entities.map((e) => e.globalId)).toEqual([guid('BETA')]);
+    expect((projects.structuredContent as { entities: Array<{ globalId?: string }> }).entities.map((e) => e.globalId)).toEqual([guid('GAMA')]);
   });
 
   // #11534: model_unload checks the allowlist against the live scope too.
@@ -195,11 +197,11 @@ describe('a token narrowed to one model', () => {
     const load = tool('model_load');
     let live: AuthScope = NARROWED;
     const before = ctx.registry.get('alpha');
-    const pending = load.handler({ file_path: join(tmp, 'beta.ifc'), model_id: 'alpha' }, { ...ctx, currentScope: () => live });
+    const pending = load.handler({ file_path: join(tmp, 'gamma.ifc'), model_id: 'alpha' }, { ...ctx, currentScope: () => live });
     live = { ...NARROWED, scopes: [] };
     await expect(pending).rejects.toThrow(/no longer has read scope/);
     const abort = new AbortController();
-    const cancelled = load.handler({ file_path: join(tmp, 'beta.ifc'), model_id: 'alpha' }, { ...ctx, signal: abort.signal });
+    const cancelled = load.handler({ file_path: join(tmp, 'gamma.ifc'), model_id: 'alpha' }, { ...ctx, signal: abort.signal });
     abort.abort();
     await expect(cancelled).rejects.toThrow(/cancelled/);
     expect(ctx.registry.get('alpha')).toBe(before);
@@ -210,7 +212,7 @@ describe('a token narrowed to one model', () => {
     const load = tool('model_load');
     let live: AuthScope = NARROWED;
     const revoking = { ...ctx, currentScope: () => live, scope: NARROWED };
-    const pending = load.handler({ file_path: join(tmp, 'beta.ifc'), model_id: 'alpha' }, revoking);
+    const pending = load.handler({ file_path: join(tmp, 'gamma.ifc'), model_id: 'alpha' }, revoking);
     live = { ...NARROWED, modelIds: ['gamma'] }; // alpha revoked before the parse finishes (an empty list means all)
     const before = ctx.registry.get('alpha');
     await expect(pending).rejects.toThrow(/not permitted for this token/);
@@ -283,7 +285,7 @@ describe('unsaved edits survive a narrowed session', () => {
   it('refuses to unload or replace the edited model without mutate', async () => {
     const edited = ctx.registry.get('alpha');
     await expect(call('model_unload', { model_id: 'alpha' })).rejects.toThrow(/unsaved edits/);
-    await expect(call('model_load', { file_path: join(tmp, 'beta.ifc'), model_id: 'alpha' })).rejects.toThrow(/unsaved edits/);
+    await expect(call('model_load', { file_path: join(tmp, 'gamma.ifc'), model_id: 'alpha' })).rejects.toThrow(/unsaved edits/);
     expect(ctx.registry.get('alpha')).toBe(edited);
     // The edit itself survives, not only the registry entry.
     const walls = await call('query_entities', { model_id: 'alpha', type: 'IfcWall' });

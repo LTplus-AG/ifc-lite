@@ -12,6 +12,7 @@
 
 import type { ComposedNode, IfcxNode } from './types.js';
 import type { IfcxLayer } from './layer-stack.js';
+import { nameStarts, pathsLeftOut, slashNodes } from './child-names.js';
 
 /**
  * Parsed path components.
@@ -52,17 +53,20 @@ export class PathIndex {
   /** Parent UUID -> (child name -> child UUID) */
   private childNameIndex = new Map<string, Map<string, string>>();
 
+  /** The nodes with a slash in their own path. */
+  private slashed = slashNodes([]);
+
   /**
    * Build index from layers.
    */
-  buildIndex(layers: IfcxLayer[]): void {
+  buildIndex(layers: IfcxLayer[], leftOut: ReadonlySet<string> = pathsLeftOut(layers)): void {
     this.clear();
 
     // First pass: collect all direct path definitions
     for (const layer of layers) {
       for (const [path, nodes] of layer.nodesByPath) {
-        // Skip non-UUID paths for now (they're hierarchical references)
-        if (path.includes('/')) continue;
+        // Skip paths made of child names (they're hierarchical references)
+        if (leftOut.has(path)) continue;
 
         let entry = this.byUuid.get(path);
         if (!entry) {
@@ -93,6 +97,8 @@ export class PathIndex {
         }
       }
     }
+
+    this.slashed = slashNodes(this.byUuid.keys());
 
     // Second pass: build hierarchical path index
     this.buildHierarchicalIndex();
@@ -174,6 +180,18 @@ export class PathIndex {
       return path;
     }
 
+    const child = (parent: string, name: string) => this.childNameIndex.get(parent)?.get(name);
+    const starts = [...nameStarts(path, this.slashed)];
+    // The names start below a node with a slash in its path. The cache may hold
+    // a shorter start under the same path, or nothing, so walk.
+    if (starts.length > 1) {
+      for (const start of starts) {
+        const found = walkChildPath(start, child);
+        if (found) return found;
+      }
+      return null;
+    }
+
     // Try hierarchical path
     const resolved = this.byHierarchy.get(path);
     if (resolved) {
@@ -181,7 +199,7 @@ export class PathIndex {
     }
 
     // Try parsing and walking
-    return walkChildPath(path, (parent, name) => this.childNameIndex.get(parent)?.get(name));
+    return starts.length ? walkChildPath(starts[0], child) : null;
   }
 
   /**
@@ -220,6 +238,7 @@ export class PathIndex {
     this.byUuid.clear();
     this.byHierarchy.clear();
     this.childNameIndex.clear();
+    this.slashed = slashNodes([]);
   }
 
   /**
@@ -246,8 +265,7 @@ export class PathIndex {
 }
 
 // Follow only the authored segments. This bounds the walk even for cyclic child graphs.
-function walkChildPath(path: string, child: (parent: string, name: string) => string | null | undefined) {
-  const { root, segments } = parsePath(path);
+function walkChildPath({ root, segments }: Pick<ParsedPath, 'root' | 'segments'>, child: (parent: string, name: string) => string | null | undefined) {
   if (!segments.length) return null;
   let current = root;
   for (const segment of segments) {
@@ -309,7 +327,7 @@ export function composedPathIndex(layers: IfcxLayer[], composed: ReadonlyMap<str
       nodesByPath.set(path, [{ path, children }]);
     }
     return { ...layer, nodesByPath };
-  }));
+  }), new Set());
   return index;
 }
 

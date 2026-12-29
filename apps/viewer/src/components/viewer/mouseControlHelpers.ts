@@ -15,6 +15,9 @@ import type { Renderer } from '@ifc-lite/renderer';
 import type { MouseHandlerContext } from './mouseHandlerTypes.js';
 import type { MouseState, UseMouseControlsParams } from './useMouseControls.types.js';
 import { getEntityCenter } from '../../utils/viewportUtils.js';
+import { storedShapeOutOfPlace } from '@/lib/geometry-backing/stored-flat-evidence';
+import { resolveEntityRef } from '@/store/resolveEntityRef';
+import { createPlacedEntityBoundsLookup } from '@/lib/model-placement/selection-bounds';
 import { focusedClashOrbitPivot, sceneAnchorOrbitPivot } from './orbitPivot.js';
 import type { orbitPivotStore } from './orbitPivotStore.js';
 import { emitCameraInteracted } from '@/lib/tours/events';
@@ -102,6 +105,13 @@ export interface OrbitPivotDownArgs {
   isPendingCurrent: (pending: PendingOrbitPivot) => boolean;
 }
 
+/** The centre of an element whose shape is only in the stored copy of a reopened model, unless that model was moved since (#14770). */
+function storedEntityCenter(id: number): { x: number; y: number; z: number } | null {
+  if (storedShapeOutOfPlace(useViewerStore.getState(), resolveEntityRef(id).modelId, id)) return null;
+  const box = createPlacedEntityBoundsLookup(null)(id);
+  return box && { x: (box.min.x + box.max.x) / 2, y: (box.min.y + box.max.y) / 2, z: (box.min.z + box.max.z) / 2 };
+}
+
 /**
  * Set orbit pivot to the 3D point under the cursor (clash pair → surface hit /
  * depth probe → selected entity center → scene anchor) and register async
@@ -127,7 +137,7 @@ export function resolveOrbitPivotOnDown(args: OrbitPivotDownArgs): void {
       orbitPivot = hit;
     } else if (p.selectedEntityIdRef.current) {
       // No geometry under cursor but object selected — use its center
-      orbitPivot = getEntityCenter(p.geometryRef.current, p.selectedEntityIdRef.current);
+      orbitPivot = getEntityCenter(p.geometryRef.current, p.selectedEntityIdRef.current) ?? storedEntityCenter(p.selectedEntityIdRef.current);
     } else {
       // No geometry hit or large model — anchor the pivot to the scene centre.
       orbitPivot = sceneAnchorOrbitPivot(camera, cx, cy, rect.width, rect.height);

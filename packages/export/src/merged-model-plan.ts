@@ -7,7 +7,7 @@
  * empty-container drop planning, finalization, and statistics assembly for `MergedExporter`.
  */
 
-import { asSourceBytes } from '@ifc-lite/parser';
+import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
 import { needsConversion, type IfcSchemaVersion } from './schema-converter.js';
 import { classifyEntityTypeConversion } from './schema-conversion-loss-report.js';
 import { getCompleteEntityIndex, getMaxExpressId, inSourceOrder, type CompleteEntityIndex } from './entity-iteration.js';
@@ -37,6 +37,23 @@ import { differingUnits, droppedUnits } from './merged-unit-verdict.js';
 import { holdsValueIn, type ValueUnit } from './merged-unit-values.js';
 
 import { validateStepTargetSchema } from '@ifc-lite/data';
+
+/** Entity types forming shared infrastructure (deduplicated across models). */
+const SHARED_INFRASTRUCTURE_TYPES = new Set([
+  'IFCUNITASSIGNMENT',
+  'IFCGEOMETRICREPRESENTATIONCONTEXT',
+  'IFCGEOMETRICREPRESENTATIONSUBCONTEXT',
+]);
+
+function findInfrastructureEntities(dataStore: IfcDataStore): Map<string, number[]> {
+  const result = new Map<string, number[]>();
+  for (const type of SHARED_INFRASTRUCTURE_TYPES) {
+    // @raw-entity-enumeration-ok infrastructure lookup receives a baked/reparsed merge input
+    const ids = dataStore.entityIndex.byType.get(type) ?? [];
+    if (ids.length > 0) result.set(type, [...ids]);
+  }
+  return result;
+}
 
 function canUnifyConvertedType(type: string, from: IfcSchemaVersion, to: IfcSchemaVersion): boolean {
   const { targetType, kind } = classifyEntityTypeConversion(type, from, to);
@@ -75,7 +92,7 @@ export function buildMergeSetup(
   const firstModel = models[0];
   const primaryScale = resolveUnitScale(firstModel);
   const firstModelOffset = modelOffsets.get(firstModel.id)!;
-  const firstModelInfraMap = access.findInfrastructureEntities(firstModel.dataStore);
+  const firstModelInfraMap = findInfrastructureEntities(firstModel.dataStore);
   const primaryUnits = options.unitReconciliation === 'normalize'
     ? readProfileProjectUnits(firstModel.dataStore)
     : undefined;
@@ -234,7 +251,7 @@ export function planMergedContainerDrops(
     if (index > 0 && mode.compatible) {
       const offset = setup.modelOffsets.get(model.id)!;
       planInfrastructureUnify(
-        model.dataStore, access.findInfrastructureEntities(model.dataStore), setup.firstModelInfraMap,
+        model.dataStore, findInfrastructureEntities(model.dataStore), setup.firstModelInfraMap,
         primaryContext, setup.firstModelOffset, setup.assumeShared ? setup.primaryScale : resolveUnitScale(model),
         infraRemap, new Set(), offset,
       );
@@ -317,7 +334,7 @@ export function planMergedModel(
     }
     const offset = setup.modelOffsets.get(model.id)!;
     const kept = planInfrastructureUnify(
-      model.dataStore, access.findInfrastructureEntities(model.dataStore), setup.firstModelInfraMap,
+      model.dataStore, findInfrastructureEntities(model.dataStore), setup.firstModelInfraMap,
       setup.firstModelContext, setup.firstModelOffset, setup.assumeShared ? setup.primaryScale : resolveUnitScale(model),
       sharedRemap, skipEntityIds, offset,
     );

@@ -135,3 +135,63 @@ it('#7251 native copy refuses aggregate effective metadata work atomically inste
   const retry = copyBatchInStore(store, editor, [id], [{ offset: [0, 3, 0] }])[0].copyId;
   expect(extractPropertiesOnDemand(await parse(saved()), retry).find(set => set.name === 'Pset_BoundedClone')?.properties).toEqual(properties);
 });
+
+it('#14891 split carries an edited file property onto the new wall even when the view has no property reader', async () => {
+  const bytes = await readFile(new URL('../../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url));
+  const parse = (data: Uint8Array) => new IfcParser().parseColumnar(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer, { disableWorkerScan: true });
+  let store = await parse(bytes), view = new MutablePropertyView(null, 'm'), editor = new StoreEditor(store, view);
+  const id = addOrdinaryElementInStore(editor, resolveSpatialAnchor(store, 42, view), { kind: 'wall', params: { Start: [0, 5, 0], End: [8, 5, 0], Thickness: .2, Height: 3 } });
+  editor.addPropertySet(id, 'Pset_WallCommon', [
+    { name: 'FireRating', value: 'EI30', type: 'LABEL' },
+    { name: 'Note', value: 'x', type: 'LABEL' },
+  ]);
+  const save = () => new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content;
+  store = await parse(save());
+  // No property reader installed on this view.
+  view = new MutablePropertyView(null, 'm');
+  editor = new StoreEditor(store, view);
+  view.setProperty(id, 'Pset_WallCommon', 'FireRating', 'EI60', PropertyValueType.Label);
+  const { addedId } = splitElementInStore(store, editor, id, { kind: 'wall', distance: 2 });
+  const after = await parse(save());
+  const sourceSets = extractPropertiesOnDemand(after, id).filter(set => set.name === 'Pset_WallCommon');
+  expect(sourceSets, `Pset_WallCommon count on #${id}`).toHaveLength(1);
+  expect(sourceSets[0].properties.find(p => p.name === 'FireRating')?.value, `FireRating on #${id}`).toBe('EI60');
+  const addedSets = extractPropertiesOnDemand(after, addedId).filter(set => set.name === 'Pset_WallCommon');
+  expect(addedSets, `Pset_WallCommon count on #${addedId}`).toHaveLength(1);
+  expect(addedSets[0].properties.find(p => p.name === 'FireRating')?.value, `FireRating on #${addedId}`).toBe('EI60');
+  expect(addedSets[0].properties.find(p => p.name === 'Note')?.value, `Note on #${addedId}`).toBe('x');
+});
+
+it('#14891 split carries an edited property from a multi-set relation when the view uses an id-only reader', async () => {
+  const bytes = await readFile(new URL('../../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url));
+  const parse = (data: Uint8Array) => new IfcParser().parseColumnar(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer, { disableWorkerScan: true });
+  let store = await parse(bytes), view = new MutablePropertyView(null, 'm'), editor = new StoreEditor(store, view);
+  const id = addOrdinaryElementInStore(editor, resolveSpatialAnchor(store, 42, view), { kind: 'wall', params: { Start: [0, 5, 0], End: [8, 5, 0], Thickness: .2, Height: 3 } });
+  const baseText = new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+  const multiSetStep = baseText.replace('ENDSEC;\nEND-ISO', [
+    "#9101=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('EI30'),$);",
+    "#9102=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('x'),$);",
+    "#9103=IFCPROPERTYSET('0multiSetA000000000001',$,'Pset_A',$,(#9101,#9102));",
+    "#9104=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('yes'),$);",
+    "#9105=IFCPROPERTYSET('0multiSetB000000000002',$,'Pset_B',$,(#9104));",
+    `#9106=IFCRELDEFINESBYPROPERTIES('0multiSetRel0000000003',$,$,$,(#${id}),IFCPROPERTYSETDEFINITIONSET((#9103,#9105)));`,
+    'ENDSEC;\nEND-ISO',
+  ].join('\n'));
+  store = await parse(new TextEncoder().encode(multiSetStep));
+  view = new MutablePropertyView(null, 'm');
+  // Id-only reader (ignores overlay relationship edits).
+  view.setOnDemandExtractor(target => extractPropertiesOnDemand(store, target));
+  editor = new StoreEditor(store, view);
+  view.setProperty(id, 'Pset_A', 'FireRating', 'EI60', PropertyValueType.Label);
+  const { addedId } = splitElementInStore(store, editor, id, { kind: 'wall', distance: 2 });
+  const after = await parse(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+  for (const target of [id, addedId]) {
+    const setsA = extractPropertiesOnDemand(after, target).filter(set => set.name === 'Pset_A');
+    const setsB = extractPropertiesOnDemand(after, target).filter(set => set.name === 'Pset_B');
+    expect(setsA, `Pset_A count on #${target}`).toHaveLength(1);
+    expect(setsA[0].properties.find(p => p.name === 'FireRating')?.value, `FireRating on #${target}`).toBe('EI60');
+    expect(setsA[0].properties.find(p => p.name === 'Note')?.value, `Note on #${target}`).toBe('x');
+    expect(setsB, `Pset_B count on #${target}`).toHaveLength(1);
+    expect(setsB[0].properties.find(p => p.name === 'Keep')?.value, `Keep on #${target}`).toBe('yes');
+  }
+});

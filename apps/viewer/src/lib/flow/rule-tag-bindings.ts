@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { normalizeModelTagName, type ModelTag, type RuleBlock, type RuleSetFile } from '@ifc-lite/rules';
+import { flowError } from './flow-refusals';
 
 /** Visit the native AST locations that hold model tags. Subject names,
  * property values and model fingerprints are never candidates for remapping. */
@@ -26,7 +27,7 @@ function visitTagLists(file: RuleSetFile, visit: (ids: string[]) => void): void 
       case 'unique': case 'compare': case 'unit': break;
       default: {
         const unknown: never = requirement;
-        throw new Error(`Unsupported requirement: ${String(unknown)}`);
+        throw flowError('requirement', { kind: String(unknown) });
       }
     }
   }
@@ -50,22 +51,22 @@ export function remapRuleTags(
   const replacements = new Map<string, string>();
   for (const oldId of collectRuleTagIds(ruleSet)) {
     if (!Object.hasOwn(bindings, oldId)) {
-      if (!vocabulary.has(oldId)) throw new Error(`Model tag "${oldId}" requires a name mapping`);
+      if (!vocabulary.has(oldId)) throw flowError('tag.unmapped', { tag: oldId });
       replacements.set(oldId, oldId);
       continue;
     }
     const name = bindings[oldId];
     const normalized = normalizeModelTagName(name);
     const matches = [...vocabulary].filter(([, tag]) => normalizeModelTagName(tag.name) === normalized);
-    if (!normalized || matches.length === 0) throw new Error(`Mapped model tag "${name}" does not exist`);
-    if (matches.length > 1) throw new Error(`Mapped model tag "${name}" is ambiguous`);
+    if (!normalized || matches.length === 0) throw flowError('tag.missing', { tag: name });
+    if (matches.length > 1) throw flowError('tag.ambiguous', { tag: name });
     replacements.set(oldId, matches[0][0]);
   }
   const cloned = structuredClone(ruleSet);
   visitTagLists(cloned, (ids) => {
     for (let index = 0; index < ids.length; index++) {
       const mapped = replacements.get(ids[index]);
-      if (mapped === undefined) throw new Error(`Model tag "${ids[index]}" requires a name mapping`);
+      if (mapped === undefined) throw flowError('tag.unmapped', { tag: ids[index] });
       ids[index] = mapped;
     }
   });

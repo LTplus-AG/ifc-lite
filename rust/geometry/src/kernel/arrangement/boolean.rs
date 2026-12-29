@@ -4,12 +4,13 @@
 
 use super::super::broadphase::tris_aabb;
 use super::super::interner::{Interner, Vid};
+use super::super::near_band::NearBand;
 use super::super::rational::point_of;
 use super::classify::{
-    boolean_vids, boolean_vids_components, cross3, rotate_min_first, sub_f64, to_f64_pt,
+    boolean_vids, boolean_vids_components, cross3, dot3, rotate_min_first, sub_f64, to_f64_pt,
     BComponents,
 };
-use super::ray_parity::{operand_extent, point_inside, ray_dir};
+use super::ray_parity::{exact_seg_touches_tri, operand_extent, point_inside, ray_dir};
 use super::{arrange, arrange_many, Arrangement, BoolOp, Tri};
 use num_traits::ToPrimitive;
 
@@ -63,6 +64,7 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
     // against it below (an O(N) rescan repeated per-probe, not just per-mesh).
     let aabbs: Vec<_> = meshes.iter().map(|m| tris_aabb(m)).collect();
     let mut f64_cache: Vec<Option<[f64; 3]>> = vec![None; arr.interner.len()];
+    let bands: Vec<_> = meshes.iter().map(|m| NearBand::from_tris(m)).collect();
     // Owner map: oriented (winding-preserving) Vid key → lowest mesh index that
     // KEEPS that face. A later mesh's identical co-oriented copy is dropped.
     let mut owner: HashMap<[Vid; 3], usize> = HashMap::new();
@@ -81,15 +83,28 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
                 (p0[2] + p1[2] + p2[2]) / 3.0,
             ];
             let n = cross3(sub_f64(p1, p0), sub_f64(p2, p0));
-            // outer side just past the face along +n
-            let outer = offset_point(c, n, exts[k]);
-            // on the union boundary iff the outer side is outside ALL other meshes
-            let on_boundary = (0..meshes.len())
-                .filter(|&m| m != k)
-                .all(|m| {
-                    !ray_may_hit_aabb(outer, exts[m], aabbs[m])
-                        || !point_inside(outer, meshes[m], exts[m], aabbs[m])
-                });
+            // on the union boundary iff the outer side, just past the face along
+            // +n, is outside ALL other meshes. Far from the origin this step can
+            // cross a real gap into the next mesh, so the face also stays where the
+            // way out is free of that mesh for one near-coplanar band: a wider gap
+            // is real. The band is the pair's own, so no third mesh widens it.
+            let step = exts[k] * (1.0 / 1_048_576.0);
+            let outer = offset_point(c, n, step);
+            let on_boundary = (0..meshes.len()).filter(|&m| m != k).all(|m| {
+                let holds = |p| {
+                    ray_may_hit_aabb(p, exts[m], aabbs[m]) && point_inside(p, meshes[m], exts[m], aabbs[m])
+                };
+                !holds(outer) || {
+                    // A face without area has no way out. Only a safeguard: its band
+                    // would be infinite or not a number, so never below the step.
+                    let nn = dot3(n, n);
+                    nn > 0.0 && {
+                        let band = (bands[k].with(&bands[m]).scaled_band2(n, nn) / nn).sqrt();
+                        let near = offset_point(c, n, band);
+                        band < step && !holds(c) && !meshes[m].iter().any(|t| exact_seg_touches_tri(c, near, t))
+                    }
+                }
+            });
             let mut keep_this = on_boundary;
             if keep_this {
                 let key = rotate_min_first(tri);
@@ -145,12 +160,11 @@ fn ray_may_hit_aabb(p: [f64; 3], far_l: f64, (lo, hi): ([f64; 3], [f64; 3])) -> 
 
 /// Step `step·n̂` off `c` along the unit-normalised `dir`. Deterministic FMA-free
 /// f64 (mirrors [`solid_side`]'s probe).
-fn offset_point(c: [f64; 3], dir: [f64; 3], far_l: f64) -> [f64; 3] {
+fn offset_point(c: [f64; 3], dir: [f64; 3], step: f64) -> [f64; 3] {
     let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
     if len == 0.0 {
         return c;
     }
-    let step = far_l * (1.0 / 1_048_576.0);
     [
         c[0] + dir[0] / len * step,
         c[1] + dir[1] / len * step,
@@ -242,18 +256,7 @@ pub fn difference_all(a: &[Tri], comps: &[&[Tri]]) -> Option<(Vec<Tri>, bool)> {
     if comps.is_empty() {
         return Some((a.to_vec(), false));
     }
-    let arr = super::binary::arrange_components(a, comps);
-    // Hard conformity gate (unlike the binary `boolean`'s graceful degrade):
-    // an unrecovered constraint means some sub-triangle STRADDLES a cutter
-    // boundary and its centroid classification can silently over/under-cut
-    // (the #559171 batched-door family: the jamb never carved into the back
-    // face ⇒ −0.43 m³ and an open rim). The caller (`subtract_many`) then either
-    // accepts the volume-safe lenient batch or falls back to sequential.
-    if arr.unrecovered > 0 {
-        return None;
-    }
-    let result = classify_difference(&arr, a, comps);
-    (!super::super::budget::tripped()).then_some(result)
+    difference_capped(a, a.len(), comps)
 }
 
 /// Like [`difference_all`] but WITHOUT the conformity gate — returns the batched
@@ -280,6 +283,25 @@ pub fn difference_all_lenient_with_conformity(a: &[Tri], comps: &[&[Tri]]) -> (V
     let arr = super::binary::arrange_components(a, comps);
     let (tris, changed) = classify_difference(&arr, a, comps);
     (tris, changed, arr.unrecovered == 0 && !super::super::budget::tripped())
+}
+
+/// [`difference_all`] for an operand whose surface can be open: `a` is its `owned`
+/// triangles followed by the caps that close it, if any. The caps decide what is inside
+/// and end the cutter faces where the solid ends, but none of them is returned,
+/// so the result is open where the operand was.
+pub(crate) fn difference_capped(a: &[Tri], owned: usize, comps: &[&[Tri]]) -> Option<(Vec<Tri>, bool)> {
+    let arr = super::binary::arrange_capped(a, owned, comps);
+    // Hard conformity gate (unlike the binary `boolean`'s graceful degrade):
+    // an unrecovered constraint means some sub-triangle STRADDLES a cutter
+    // boundary and its centroid classification can silently over/under-cut
+    // (the #559171 batched-door family: the jamb never carved into the back
+    // face ⇒ −0.43 m³ and an open rim). The caller (`subtract_many`) then either
+    // accepts the volume-safe lenient batch or falls back to sequential.
+    if arr.unrecovered > 0 {
+        return None;
+    }
+    let result = classify_difference(&arr, a, comps);
+    (!super::super::budget::tripped()).then_some(result)
 }
 
 /// The shared tail of [`difference_all`] and [`difference_all_lenient`]:

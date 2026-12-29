@@ -27,7 +27,7 @@ const T_EPS: f64 = 1.0e-6;
 /// a genuine hairline stays inside the slack the collinearity grouping allows.
 const GAP_TOL: f64 = COLLINEAR_TOL;
 /// More unmatched directed edges than this is way past hairline territory.
-const MAX_UNMATCHED: usize = 64;
+pub(crate) const MAX_UNMATCHED: usize = 64;
 
 /// An unmatched directed edge `(a, b)` with its positive net count.
 pub(super) type Unmatched = (Key3, Key3, i64);

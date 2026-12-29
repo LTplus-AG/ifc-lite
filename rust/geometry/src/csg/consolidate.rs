@@ -161,11 +161,14 @@ impl ClippingProcessor {
         Self::consolidate_coplanar_with_unit_scale(mesh, self.length_unit_scale)
     }
 
-    /// [`Self::consolidate`] for a caller that keeps `mesh`; `None` where
-    /// `mesh` itself is the result.
-    pub(super) fn consolidated(&self, mesh: &Mesh) -> Option<Mesh> {
+    /// The merged cut of an opening, or of an `IfcBooleanResult` step, for a
+    /// caller that keeps `mesh`; `None` where `mesh` itself is the result. Boolean
+    /// steps receive source hygiene after scaling to metres; openings instead
+    /// retain represented closed subgrid boundaries.
+    pub(super) fn consolidated(&self, mesh: &Mesh, opening: bool) -> Option<Mesh> {
+        let usage = if opening { ConsolidationUse::ClosedOutput } else { ConsolidationUse::BooleanOperand };
         Self::consolidate_closing_gaps_borrowed(mesh, self.length_unit_scale, true, true,
-            ConsolidationUse::ClosedOutput, true, None).map(|outcome| outcome.mesh)
+            usage, true, None).map(|outcome| outcome.mesh)
     }
 
     fn consolidate_coplanar_with_unit_scale(mesh: Mesh, length_unit_scale: f64) -> Mesh {
@@ -180,18 +183,18 @@ impl ClippingProcessor {
             ConsolidationUse::ClosedOutput, true, Some(host))
     }
 
-    /// IFC boolean operands receive source hygiene after scaling to metres;
-    /// void outputs instead retain represented closed subgrid boundaries.
-    pub(super) fn consolidate_operand(&self, mesh: Mesh) -> Mesh {
-        Self::consolidate_with_use(mesh, self.length_unit_scale, true, true,
-            ConsolidationUse::BooleanOperand, true)
-    }
-
     fn consolidate_with_supported_cells(mesh: Mesh, length_unit_scale: f64, preserve_supported: bool, preserve_folds: bool, prism_host: Option<&Mesh>) -> Mesh {
         Self::consolidate_closing_gaps(mesh, length_unit_scale, preserve_supported, preserve_folds,
             ConsolidationUse::ClosedOutput, true, prism_host).mesh
     }
 
+    #[cfg(test)]
+    pub(super) fn consolidate_operand(&self, mesh: Mesh) -> Mesh {
+        Self::consolidate_with_use(mesh, self.length_unit_scale, true, true,
+            ConsolidationUse::BooleanOperand, true)
+    }
+
+    #[cfg(any(test, feature = "csg_manifold_gate"))]
     fn consolidate_with_use(mesh: Mesh, length_unit_scale: f64, preserve_supported: bool,
         preserve_folds: bool, usage: ConsolidationUse, preserve_connected: bool) -> Mesh {
         Self::consolidate_closing_gaps(mesh, length_unit_scale, preserve_supported, preserve_folds,

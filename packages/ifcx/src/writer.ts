@@ -13,7 +13,7 @@ import type { DerivedEntities, EntityTable, PropertyTable, SpatialHierarchy } fr
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { IFCX_VERSION } from '@ifc-lite/data';
 import { ifcxPropertyValue, integerRounding, stringifyIfcx, type RoundedInteger } from './integer-json.js';
-import { userPropertyKey } from './user-key.js';
+import { sourceKey } from './property-origins.js';
 import { collectRequiredImports } from './writer-imports.js';
 import { writerEntities } from './writer-entities.js';
 import { hasSpatialRelationshipEdits, indexSpatialEdges } from './writer-spatial.js';
@@ -259,9 +259,13 @@ export class IfcxWriter {
     );
     // The mutation view is the effective state; the table is the file's.
     const psets = useView ? mutationView.getForEntity(entityId, base && (() => base)) : properties?.getForEntity(entityId) ?? [];
+    const sourceId = useView ? mutationView.resolveBaseEntityId?.(entityId) ?? entityId : entityId;
     for (const pset of psets) {
       for (const prop of pset.properties) {
-        result[userPropertyKey(pset.name, prop.name)] = ifcxPropertyValue(prop.value, prop.type);
+        const key = sourceKey(properties ?? this.data.entities, sourceId, pset.name, prop.name);
+        if (key === undefined) continue;
+        if (Object.hasOwn(result, key)) throw new Error(`Ambiguous IFCX property ${key} on #${entityId}`);
+        result[key] = ifcxPropertyValue(prop.value, prop.type);
         const rounding = integerRounding(prop.value, prop.type, true);
         if (rounding) roundedIntegers.push({ entityId, psetName: pset.name, propertyName: prop.name, ...rounding });
       }

@@ -56,6 +56,8 @@ export interface DrapeRaster {
   texture: (border: readonly [number, number, number]) => Promise<DrapeTexture>;
   /** Optional last-moment gate right before writing to the GPU and store. */
   canApply?: (model: FederatedModel) => boolean;
+  /** Optional synchronous hook invoked right after the drape is stored, before the render is requested. */
+  onApplied?: (modelId: string, drape: TerrainImageryDrape) => void;
 }
 
 export interface DrapeOutcome {
@@ -162,7 +164,14 @@ async function planModel(
 }
 
 /** Swap the terrain's meshes for textured copies, on the GPU and in the store. */
-function applyDrape(model: FederatedModel, plan: TerrainDrapePlan, texture: DrapeTexture, drape: TerrainImageryDrape): void {
+function applyDrape(
+  model: FederatedModel,
+  plan: TerrainDrapePlan,
+  texture: DrapeTexture,
+  drape: TerrainImageryDrape,
+  onAdopted: () => void,
+  onApplied?: DrapeRaster['onApplied'],
+): void {
   const renderer = getGlobalRenderer();
   if (!renderer || !renderer.isReady()) throw new Error(translate('terrainImagery.failure.notReady'));
   const modelIndex = modelIndices(useViewerStore.getState().models).get(model.id) ?? 0;
@@ -195,6 +204,8 @@ function applyDrape(model: FederatedModel, plan: TerrainDrapePlan, texture: Drap
   renderer.getScene().removeMeshesForEntities(gpu.map((mesh) => mesh.expressId));
   const uploaded = renderer.addMeshes(gpu, false);
   if (!uploaded.ok) throw new Error(translate('terrainImagery.failure.uploadFailed', { reason: uploaded.reason }));
+  // The bitmap is now retained by the live GPU/store meshes: a throwing hook or render must not close it.
+  onAdopted();
   const next = { ...geometry, meshes };
   const state = useViewerStore.getState();
   if (state.geometryResult === geometry) state.setGeometryResult(model.id, next);
@@ -203,6 +214,7 @@ function applyDrape(model: FederatedModel, plan: TerrainDrapePlan, texture: Drap
     if (state.siteContextModels.get(model.id)?.imagery) state.updateSiteContextModel(model.id, { imagery: undefined });
     clearSavedSiteContextImagery(model.id);
   }
+  onApplied?.(model.id, drape);
   renderer.requestRender();
 }
 
@@ -222,30 +234,35 @@ export async function drapeRasterOnTerrains(raster: DrapeRaster, modelIds?: read
   const first = accepted[0].planned as { ok: true; value: { plan: TerrainDrapePlan } };
   const colour = flatColour(accepted[0].model, first.value.plan);
   const texture = await raster.texture(colour);
-  const sha256 = raster.image ? await computeFullSourceHash(raster.image.bytes) : null;
-  const textureId = nextTextureId++;
-  for (const { model, planned: result } of accepted) {
-    if (!result.ok) continue;
-    const [gsdU, gsdV] = groundSampleDistance(result.value.drape.projection);
-    const drape: TerrainImageryDrape = {
-      ...result.value.drape,
-      textureId,
-      flatColour: colour,
-      displayedGsd: Math.max(
-        (gsdU * raster.placement.width) / texture.imageWidth, (gsdV * raster.placement.height) / texture.imageHeight,
-      ),
-      ...(raster.image && sha256 ? { image: { ...raster.image, sha256 } } : {}),
-    };
-    // The CRS and the texture took time: a terrain that left meanwhile must not come back into the scene.
-    const current = useViewerStore.getState().models.get(model.id);
-    const geometry = current?.geometryResult;
-    if (!geometry || geometry !== model.geometryResult || (raster.canApply && !raster.canApply(current))) {
-      const message = translate('terrainImagery.report.notDraped', { model: model.name, reason: translate('terrainImagery.failure.terrainChanged') });
-      outcomes.push({ modelId: model.id, modelName: model.name, outdated: true, result: { ok: false, message } });
-      continue;
+  let adopted = false;
+  try {
+    const sha256 = raster.image ? await computeFullSourceHash(raster.image.bytes) : null;
+    const textureId = nextTextureId++;
+    for (const { model, planned: result } of accepted) {
+      if (!result.ok) continue;
+      const [gsdU, gsdV] = groundSampleDistance(result.value.drape.projection);
+      const drape: TerrainImageryDrape = {
+        ...result.value.drape,
+        textureId,
+        flatColour: colour,
+        displayedGsd: Math.max(
+          (gsdU * raster.placement.width) / texture.imageWidth, (gsdV * raster.placement.height) / texture.imageHeight,
+        ),
+        ...(raster.image && sha256 ? { image: { ...raster.image, sha256 } } : {}),
+      };
+      // The CRS and the texture took time: a terrain that left meanwhile must not come back into the scene.
+      const current = useViewerStore.getState().models.get(model.id);
+      const geometry = current?.geometryResult;
+      if (!geometry || geometry !== model.geometryResult || (raster.canApply && !raster.canApply(current))) {
+        const message = translate('terrainImagery.report.notDraped', { model: model.name, reason: translate('terrainImagery.failure.terrainChanged') });
+        outcomes.push({ modelId: model.id, modelName: model.name, outdated: true, result: { ok: false, message } });
+        continue;
+      }
+      applyDrape(model, result.value.plan, texture, drape, () => { adopted = true; }, raster.onApplied);
+      outcomes.push({ modelId: model.id, modelName: model.name, result: { ok: true, value: drape } });
     }
-    applyDrape(model, result.value.plan, texture, drape);
-    outcomes.push({ modelId: model.id, modelName: model.name, result: { ok: true, value: drape } });
+  } finally {
+    if (!adopted) texture.bitmap.close?.();
   }
   return outcomes;
 }

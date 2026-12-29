@@ -19,7 +19,7 @@ import {
   MAX_MOSAIC_TILES_PER_SIDE, xyzPlacement, xyzTileRange, type PlanBounds, type TileRange,
 } from '@/lib/terrain-imagery/tile-source.js';
 import { useViewerStore } from '@/store';
-import { drapeRasterOnTerrains } from './terrainImageryDrape.js';
+import { drapeRasterOnTerrains, type DrapeOutcome } from './terrainImageryDrape.js';
 import { siteContextTerrainCrs } from './terrainImageryPlan.js';
 import { fetchBitmap, lonLatBounds, rangeIsPlanar, stitchTiles, terrainPlanBounds, TileServerAnswer } from './terrainImageryTiles.js';
 
@@ -58,8 +58,11 @@ async function draw(context: OffscreenCanvasRenderingContext2D, source: Official
   const image = await fetchBitmap(source.url
     .replace('{bbox}', [affine.c, affine.f + affine.e * height, affine.c + affine.a * width, affine.f].join(','))
     .replace('{width}', String(width)).replace('{height}', String(height)));
-  context.drawImage(image, 0, 0);
-  image.close();
+  try {
+    context.drawImage(image, 0, 0);
+  } finally {
+    image.close();
+  }
 }
 
 /** The image of `source` over `box` at the sharpest level it has, or `null` where it has none. */
@@ -104,22 +107,28 @@ export async function drapeOfficialAerialImages(modelId: string, wanted: () => b
       if (typeof ranges === 'string') return failure(ranges);
       const image = await fetchImage(source, ranges, box.value, check);
       if (!image) continue;
-      check();
       const { bitmap, placement } = image;
-      const [outcome] = await drapeRasterOnTerrains({
-        name: source.attribution.text, source: 'tiles', placement,
-        canApply: (current) => wanted() && !hasOwnImage(current.terrainImagery),
-        texture: async (border) => borderedTexture(bitmap, placement.width, placement.height, border),
-      }, [modelId]);
-      bitmap.close();
+      let outcome: DrapeOutcome | undefined;
+      let credited = false;
+      try {
+        check();
+        [outcome] = await drapeRasterOnTerrains({
+          name: source.attribution.text, source: 'tiles', placement,
+          canApply: (current) => wanted() && useViewerStore.getState().siteContextModels.has(modelId) && !hasOwnImage(current.terrainImagery),
+          onApplied: (appliedModelId, drape) => {
+            useViewerStore.getState().updateSiteContextModel(appliedModelId, {
+              imagery: { attribution: source.attribution, groundSampleDistance: drape.displayedGsd },
+            });
+            credited = true;
+          },
+          texture: async (border) => borderedTexture(bitmap, placement.width, placement.height, border),
+        }, [modelId]);
+      } finally {
+        bitmap.close();
+      }
       if (!outcome || outcome.outdated) return 'changed';
       if (!outcome.result.ok) return failure(outcome.result.message);
-      const latest = useViewerStore.getState();
-      if (!wanted() || !latest.siteContextModels.has(modelId) || hasOwnImage(latest.models.get(modelId)?.terrainImagery)) return 'changed';
-      latest.updateSiteContextModel(modelId, {
-        imagery: { attribution: source.attribution, groundSampleDistance: outcome.result.value.displayedGsd },
-      });
-      return 'draped';
+      return credited ? 'draped' : 'changed';
     }
   } catch (error) {
     if (error instanceof NoLongerWanted) return 'changed';

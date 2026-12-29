@@ -35,12 +35,19 @@ const MAX_EMPTY_SHARE = 0.005;
 /** The part of the tile range's image that the terrain covers, in pixels: `[left, top, right, bottom]`. */
 export function terrainPixels([west, south, east, north]: PlanBounds, range: TileRange): [number, number, number, number] {
   const size = 256 * 2 ** range.zoom;
+  const maxWidth = (range.xMax - range.xMin + 1) * 256;
+  const maxHeight = (range.yMax - range.yMin + 1) * 256;
   const x = (lon: number) => ((lon + 180) / 360) * size - range.xMin * 256;
   const y = (lat: number) => {
     const radians = (lat * Math.PI) / 180;
     return ((1 - Math.log(Math.tan(radians) + 1 / Math.cos(radians)) / Math.PI) / 2) * size - range.yMin * 256;
   };
-  return [Math.floor(x(west)), Math.floor(y(north)), Math.ceil(x(east)), Math.ceil(y(south))];
+  return [
+    Math.max(0, Math.min(maxWidth, Math.floor(x(west)))),
+    Math.max(0, Math.min(maxHeight, Math.floor(y(north)))),
+    Math.max(0, Math.min(maxWidth, Math.ceil(x(east)))),
+    Math.max(0, Math.min(maxHeight, Math.ceil(y(south)))),
+  ];
 }
 
 /** Whether `pixels` (RGBA, `width` wide) are plainly empty: all white, or all black. JPEG leaves such squares exact. */
@@ -57,8 +64,21 @@ function isEmptyCell(pixels: Uint8ClampedArray, width: number, left: number, top
 }
 
 /** Whether a real image covers `[left, top, right, bottom]` of the canvas. A box of one single colour is none either. */
-export function hasImage(context: OffscreenCanvasRenderingContext2D, [left, top, right, bottom]: readonly [number, number, number, number]): boolean {
+export function hasImage(
+  context: OffscreenCanvasRenderingContext2D,
+  [rawLeft, rawTop, rawRight, rawBottom]: readonly [number, number, number, number],
+): boolean {
+  const maxWidth = context.canvas?.width;
+  const maxHeight = context.canvas?.height;
+  const left = Math.max(0, maxWidth !== undefined ? Math.min(maxWidth, rawLeft) : rawLeft);
+  const top = Math.max(0, maxHeight !== undefined ? Math.min(maxHeight, rawTop) : rawTop);
+  const right = maxWidth !== undefined ? Math.min(maxWidth, rawRight) : rawRight;
+  const bottom = maxHeight !== undefined ? Math.min(maxHeight, rawBottom) : rawBottom;
   const width = right - left;
+  const totalHeight = bottom - top;
+  if (width <= 0 || totalHeight <= 0) return false;
+  // Score only full CELL x CELL squares when at least one fits so 1px–15px edge slivers cannot reject a valid photo.
+  const fullCellsOnly = width >= CELL && totalHeight >= CELL;
   let cells = 0, empty = 0;
   let first: number | null = null;
   let oneColour = true;
@@ -71,9 +91,12 @@ export function hasImage(context: OffscreenCanvasRenderingContext2D, [left, top,
       first ??= colour;
       oneColour = colour === first;
     }
+    if (fullCellsOnly && height < CELL) continue;
     for (let x = 0; x < width; x += CELL) {
+      const cellRight = Math.min(x + CELL, width);
+      if (fullCellsOnly && cellRight - x < CELL) continue;
       cells += 1;
-      if (isEmptyCell(data, width, x, 0, Math.min(x + CELL, width), height)) empty += 1;
+      if (isEmptyCell(data, width, x, 0, cellRight, height)) empty += 1;
     }
   }
   return !oneColour && empty <= cells * MAX_EMPTY_SHARE;

@@ -49,6 +49,10 @@ let onDownload: () => void;
 let holdDownload: Promise<void> | null;
 /** Runs when the finished image is prepared for the GPU. */
 let onTexture: () => void;
+/** Runs when the renderer requests a render. */
+let onRender: () => void;
+let sourceBitmaps: { created: number; closed: number };
+let textureBitmaps: { created: number; closed: number };
 let open: number;
 
 const zoomOf = (url: URL) => Number(url.searchParams.get('TILEMATRIX') ?? /\/(\d+)\/\d+\/\d+(\.jpeg)?$/.exec(url.pathname)?.[1] ?? NaN);
@@ -61,6 +65,17 @@ const hasTexture = () => terrain()?.geometryResult?.meshes.some(mesh => mesh.tex
 const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
 /** Loaded late, so that this file also runs without the module under test. Settles once every import asked for before it has. */
 const lateModule = () => { const path = './officialAerialImages'; return import(path).catch(() => undefined); };
+type CoverageModule = {
+  hasImage: (context: OffscreenCanvasRenderingContext2D, rect: readonly [number, number, number, number]) => boolean;
+  terrainPixels: (
+    bounds: readonly [number, number, number, number],
+    range: { zoom: number; xMin: number; xMax: number; yMin: number; yMax: number },
+  ) => [number, number, number, number];
+};
+const lateCoverage = (): Promise<CoverageModule | undefined> => {
+  const path = '../../lib/terrain-imagery/official-imagery-coverage';
+  return import(path).catch(() => undefined);
+};
 
 /** Until nothing has been asked for, answered or drawn for a while. The import keeps a busy computer from looking like that. */
 async function quiet(): Promise<void> {
@@ -135,7 +150,16 @@ class PaintedCanvas {
       },
     };
   }
-  transferToImageBitmap() { return { close() {} }; }
+  transferToImageBitmap() {
+    const bucket = this.width % 256 === 2 ? textureBitmaps : sourceBitmaps;
+    bucket.created += 1;
+    let closed = false;
+    return {
+      close() {
+        if (!closed) { closed = true; bucket.closed += 1; }
+      },
+    };
+  }
 }
 
 before(async () => {
@@ -146,7 +170,9 @@ before(async () => {
 beforeEach(() => {
   resetFeaturesForTest({ default: 'all' });
   requested = []; uploads = []; messages = []; notices = []; status = 200; open = 0;
-  answer = () => 'photo'; onDownload = () => {}; holdDownload = null; onTexture = () => {};
+  answer = () => 'photo'; onDownload = () => {}; holdDownload = null; onTexture = () => {}; onRender = () => {};
+  sourceBitmaps = { created: 0, closed: 0 };
+  textureBitmaps = { created: 0, closed: 0 };
   toast.error = (message: string) => { messages.push(message); };
   toast.info = (message: string) => { notices.push(message); };
   globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -163,7 +189,7 @@ beforeEach(() => {
   globalThis.createImageBitmap = (async (blob: Blob) => ({ picture: await blob.text(), close() {} })) as unknown as typeof globalThis.createImageBitmap;
   globalThis.OffscreenCanvas = PaintedCanvas as unknown as typeof globalThis.OffscreenCanvas;
   setGlobalRendererRef({ current: {
-    isReady: () => true, requestRender() {}, getScene: () => ({ removeMeshesForEntities() {} }),
+    isReady: () => true, requestRender() { onRender(); }, getScene: () => ({ removeMeshesForEntities() {} }),
     addMeshes: (meshes: MeshData[]) => { uploads.push(meshes); return { ok: true }; },
   } as unknown as Renderer });
 });
@@ -442,4 +468,85 @@ test('a user image draped after official images clears their credit in the card 
   assert.equal(root.querySelector('[data-testid="site-context-attribution"]'), null, 'viewport stays clear of the old provider');
   assert.ok(!(root.textContent ?? '').includes('Beeldmateriaal.nl'), 'card stays clear of the old provider');
   assert.match(root.textContent ?? '', /own\.tif/, 'card still shows the user image');
+});
+
+test('hasImage accepts a 109x109 photo with a white or black bottom-right corner sliver and clamps out-of-bounds crops', async () => {
+  const coverage = await lateCoverage();
+  assert.ok(coverage, 'coverage module loaded');
+  const makeContext = (sliverColour: 0 | 255 | null) => ({
+    canvas: { width: 256, height: 256 },
+    getImageData: (left: number, top: number, width: number, height: number) => {
+      const data = new Uint8ClampedArray(width * height * 4);
+      for (let row = 0; row < height; row += 1) {
+        for (let col = 0; col < width; col += 1) {
+          const x = left + col;
+          const y = top + row;
+          const i = (row * width + col) * 4;
+          const outOfBounds = x < 0 || y < 0 || x >= 256 || y >= 256;
+          const inSliver = sliverColour !== null && x >= 96 && x < 109 && y >= 96 && y < 109;
+          const value = outOfBounds ? 0 : inSliver ? sliverColour : 90 + ((x * 7 + y * 13) % 60);
+          data[i] = value;
+          data[i + 1] = value;
+          data[i + 2] = value;
+          data[i + 3] = outOfBounds ? 0 : 255;
+        }
+      }
+      return { data };
+    },
+  }) as unknown as OffscreenCanvasRenderingContext2D;
+
+  for (const sliverColour of [255, 0] as const) {
+    assert.equal(coverage.hasImage(makeContext(sliverColour), [0, 0, 109, 109]), true, `109x109 photo with ${sliverColour} bottom-right sliver`);
+  }
+  const photo = makeContext(null);
+  assert.equal(coverage.hasImage(photo, [0, 0, 257, 257]), true, 'out-of-bounds right/bottom crop clamped to canvas');
+  assert.equal(coverage.hasImage(photo, [-1, -1, 257, 257]), true, 'out-of-bounds crop clamped on all sides');
+  assert.equal(coverage.hasImage(photo, [256, 0, 257, 109]), false, 'crop past canvas edge is empty');
+  assert.equal(coverage.hasImage(photo, [50, 50, 50, 100]), false, 'zero-width crop is empty');
+  assert.deepEqual(
+    coverage.terrainPixels([-181, -86, 181, 86], { zoom: 0, xMin: 0, xMax: 0, yMin: 0, yMax: 0 }),
+    [0, 0, 256, 256],
+    'terrainPixels clamps to the tile canvas',
+  );
+});
+
+test('closes stitched and bordered bitmaps when cancelled during preparation or when drawing throws', async () => {
+  loadTerrain('utrecht');
+  onTexture = () => { applySiteContextVisualStyle('architectural-clay'); };
+  await natural();
+  assert.equal(sourceBitmaps.created, 1, 'stitched bitmap was created');
+  assert.equal(sourceBitmaps.closed, 1, 'stitched bitmap was closed on cancellation');
+  assert.equal(textureBitmaps.created, 1, 'bordered bitmap was created');
+  assert.equal(textureBitmaps.closed, 1, 'un-adopted bordered bitmap was closed on outdated skip');
+  assert.ok(!hasTexture() && !imagery());
+
+  sourceBitmaps = { created: 0, closed: 0 };
+  textureBitmaps = { created: 0, closed: 0 };
+  onTexture = () => { throw new Error('no memory left'); };
+  loadTerrain('utrecht');
+  await natural();
+  assert.equal(sourceBitmaps.created, 1, 'stitched bitmap was created before throw');
+  assert.equal(sourceBitmaps.closed, 1, 'stitched bitmap was closed after texture throw');
+  assert.equal(textureBitmaps.created, 0);
+  assert.deepEqual(messages, ['no memory left']);
+});
+
+test('official attribution is attached atomically before render so a style switch preserves the credit', async () => {
+  loadTerrain('utrecht');
+  let creditAtRender: string | undefined;
+  let switched = false;
+  onRender = () => {
+    if (switched || !hasTexture()) return;
+    switched = true;
+    creditAtRender = imagery()?.attribution.text;
+    applySiteContextVisualStyle('architectural-clay');
+  };
+  await natural();
+  assert.equal(creditAtRender, 'Beeldmateriaal.nl', 'credit is already set before requestRender fires');
+  assert.ok(!hasTexture() && !imagery(), 'clay style stripped both texture and credit');
+
+  applySiteContextVisualStyle('satellite-natural');
+  await quiet();
+  assert.ok(hasTexture(), 'cached official texture returns with Natural');
+  assert.equal(imagery()?.attribution.text, 'Beeldmateriaal.nl', 'cached official credit returns with Natural');
 });

@@ -20,10 +20,12 @@ registerEnglish(siteIssuesEn);
 
 type IssueKey = keyof typeof siteIssuesEn;
 
-/** Placeholders for amounts, which also choose the plural form. Any other holds text. */
+/** Placeholders for amounts, which also choose the plural form. */
 const AMOUNTS: ReadonlySet<string> = new Set([
-  'count', 'total', 'matches', 'extruded', 'estimated', 'grounded', 'spacing', 'status', 'windows', 'requests',
+  'count', 'total', 'extruded', 'estimated', 'grounded', 'spacing', 'status', 'windows', 'requests',
 ]);
+/** Placeholders for comma-separated numeric totals (e.g. "12" or "12, 14"), kept as written text. */
+const AMOUNT_LISTS: ReadonlySet<string> = new Set(['matches']);
 
 interface Pattern {
   key: IssueKey;
@@ -41,7 +43,11 @@ function issuePatterns(): Pattern[] {
     const source = siteIssuesEn[key].split(/\{(\w+)\}/).map((part, index) => {
       if (index % 2 === 0) return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       names.push(part);
-      return AMOUNTS.has(part) ? '(\\d+(?:\\.\\d+)?)' : '(.+)';
+      return AMOUNTS.has(part)
+        ? '(\\d+(?:\\.\\d+)?)'
+        : AMOUNT_LISTS.has(part)
+          ? '(\\d+(?:,\\s*\\d+)*)'
+          : '(.+)';
     }).join('');
     return { key, names, source, whole: new RegExp(`^${source}$`, 's') };
   });
@@ -52,7 +58,11 @@ function translate({ key, names }: Pattern, values: readonly string[], t: Transl
   const params: Record<string, TranslationParameter> = {};
   names.forEach((name, index) => {
     // A cause can be one of these messages itself.
-    params[name] = AMOUNTS.has(name) ? Number(values[index]) : issueText(values[index], t);
+    params[name] = AMOUNTS.has(name)
+      ? Number(values[index])
+      : AMOUNT_LISTS.has(name)
+        ? values[index]
+        : issueText(values[index], t);
   });
   return t(key, params);
 }
@@ -70,7 +80,7 @@ export function issueText(message: string, t: Translate = resolve): string {
   // A failed load reports the failures of all its sources in one text.
   let text = message;
   for (const pattern of issuePatterns()) {
-    if (isCause(pattern.key) || pattern.names.some(name => !AMOUNTS.has(name))) continue;
+    if (isCause(pattern.key) || pattern.names.some(name => !AMOUNTS.has(name) && !AMOUNT_LISTS.has(name))) continue;
     text = text.replace(new RegExp(pattern.source, 'g'), (...match: string[]) => translate(pattern, match.slice(1, 1 + pattern.names.length), t));
   }
   return text;

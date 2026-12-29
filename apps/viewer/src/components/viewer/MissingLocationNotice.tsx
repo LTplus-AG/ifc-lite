@@ -31,12 +31,19 @@ export function MissingLocationNotice() {
   const siteContextModels = useViewerStore(s => s.siteContextModels);
   const georefMutations = useViewerStore(s => s.georefMutations);
   const loading = useViewerStore(s => s.loading);
+  const activeModelId = useViewerStore(s => s.activeModelId);
+  const selectedModelId = useViewerStore(s => s.selectedModelId);
   const busyElsewhere = useViewerStore(s => s.workspaceMode !== 'view' || isSiteWorkspaceOpen(s));
   const canPlace = useSyncExternalStore(subscribeFeatureSelection, () => isFeatureEnabled('edit.placement') && isFeatureEnabled('edit.model'));
-  const modelId = useMemo(
-    () => dismissed ? null : unlocatedModel({ models, siteContextModels, georefMutations, loading }),
-    [dismissed, models, siteContextModels, georefMutations, loading],
-  );
+  const modelId = useMemo(() => {
+    if (dismissed) return null;
+    const candidate = unlocatedModel({ models, siteContextModels, georefMutations, loading });
+    if (!candidate) return null;
+    const preferred = [activeModelId, selectedModelId].find(
+      id => id !== null && models.has(id) && !siteContextModels.has(id),
+    );
+    return preferred && models.get(preferred)?.ifcDataStore ? preferred : candidate;
+  }, [dismissed, models, siteContextModels, georefMutations, loading, activeModelId, selectedModelId]);
   if (!modelId || busyElsewhere || !canPlace) return null;
 
   const dismiss = () => {

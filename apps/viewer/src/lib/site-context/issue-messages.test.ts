@@ -83,3 +83,16 @@ test('an EPSG code and a tile name are not numbers to be rounded or counted', ()
   assert.ok(show('The layer could not be placed: the datum grid of EPSG:28992 is not available.').includes('EPSG:28992'), 'the code is kept');
   assert.ok(show('LoD2 catalogue has no tile 0390_5818.').includes('0390_5818'), 'the tile name is kept');
 });
+
+test('BAG count remarks translate single and comma-separated totals in whole and combined messages', () => {
+  for (const matches of ['12', '12, 14']) {
+    const message = `BAG reported ${matches} matches but returned 10 distinct buildings.`;
+    for (const locale of Object.keys(LOCALES)) {
+      setLocale(locale);
+      const expected = resolve('siteContext.issue.plan.bagCount', { matches, count: 10 });
+      assert.equal(show(message), expected, `${locale} whole (${matches})`);
+      assert.notEqual(show(message), message, `${locale} translated (${matches})`);
+      assert.equal(show(`connection reset ${message}`), `connection reset ${expected}`, `${locale} fallback (${matches})`);
+    }
+  }
+});

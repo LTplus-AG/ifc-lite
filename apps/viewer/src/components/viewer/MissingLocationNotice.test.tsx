@@ -129,3 +129,26 @@ test('the hint has its own line above the model, outside the area that holds the
   assert.ok(root.querySelector('header')?.contains(hint), 'it belongs to the header');
   assert.equal(root.querySelector('main')?.contains(hint), false, 'it is not over the model');
 });
+
+test('switching the active or selected unlocated model updates which model Add location opens', async () => {
+  const root = renderViewerLayout();
+  show(await openFile('first', 'none'), await openFile('second', 'none'));
+  assert.ok(shown(root), 'the hint shows for the unlocated federation');
+  act(() => useViewerStore.setState({ activeModelId: 'second' }));
+  const add = button(root, 'Add location');
+  assert.ok(add, 'the way to add a location is offered');
+  click(add);
+  assert.deepEqual([getSiteWorkspaceRequest().tab, getSiteWorkspaceRequest().modelId], ['location', 'second']);
+  assert.equal(pendingGeorefSectionFocus()?.section, 'addGeoref');
+});
+
+test('switching selectedModelId when no model is active updates which unlocated model Add location opens', async () => {
+  const root = renderViewerLayout();
+  show(await openFile('first', 'none'), await openFile('second', 'none'));
+  act(() => useViewerStore.setState({ activeModelId: null, selectedModelId: 'second' }));
+  const add = button(root, 'Add location');
+  assert.ok(add, 'the way to add a location is offered');
+  click(add);
+  assert.deepEqual([getSiteWorkspaceRequest().tab, getSiteWorkspaceRequest().modelId], ['location', 'second']);
+  assert.equal(pendingGeorefSectionFocus()?.section, 'addGeoref');
+});

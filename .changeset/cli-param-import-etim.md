@@ -2,4 +2,4 @@
 "@ifc-lite/cli": patch
 ---
 
-Check ETIM reference profiles against their parametric definitions, including each input’s unit, feature and port.
+Validate ETIM xChange 2.0 products and prepare data package rows for parametric definitions. Refuse incomplete rows and reuse a saved reading only for the same manufacturer, class, version and question.

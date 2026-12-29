@@ -1590,6 +1590,32 @@ the first `::`, so a property name may hold any text. A set name that contains
 as `%25`: property `C` of the set `A::B` is `user::::A%3A%3AB::C`. `parseUserKey`
 reads both forms, and the set opens as `User <Set>`.
 
+### Editing parametric IFCX objects in a draft
+
+Use `viewParamDraft(content, paths)` from `@ifc-lite/ifcx` to list the storeys,
+types and embedded definitions and preview selected occurrences. Supply
+`content.stack` in layer order, weakest first. Add either `content.draft` for
+the overlay nodes or `content.state` for a complete IFCX file.
+
+Call `await applyParamDraftOps(content, ops, host)` to prepare one batch of edits.
+A `place` operation takes a storey path, a position and either a type path or a
+definition. Positions are in metres in the storey's local frame with Z up.
+Rotation is in degrees counterclockwise from above. Use `set_inputs` with input
+ids and SI numbers or quantities such as `{ q: '900', u: 'mm' }` for a length.
+A null input resets the value where the underlying layers permit it.
+
+Both operations require a `ParamWriterHost` with compatible value and geometry
+evaluators. To embed a new definition, supply its `canonical` checker too.
+The writer records package digests by input table name. A catalog reference
+alone adds no package dependency. A `move` or `delete` needs no evaluator.
+
+The caller owns the draft. Apply the returned `nodes`, `removed` paths and
+`schemas` together, or use `layer` as the replacement overlay when working with
+draft nodes. Nothing is published. A refused operation rejects the whole batch
+with a `ParamDraftError` whose `index` is zero-based. Supply `content.isCurrent`
+to detect a model or draft change during evaluation and check the same revision
+again just before installing the result.
+
 ### IFCX with parametric products to IFC4 or IFC4.3
 
 `exportParametricIfcx` in `@ifc-lite/create` writes an IFCX file with

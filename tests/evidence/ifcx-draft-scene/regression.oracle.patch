@@ -1,7 +1,8 @@
 diff --git a/packages/ifcx/src/param/writer/draft-ops.ts b/packages/ifcx/src/param/writer/draft-ops.ts
 --- a/packages/ifcx/src/param/writer/draft-ops.ts
 +++ b/packages/ifcx/src/param/writer/draft-ops.ts
-@@ -69,2 +69,3 @@
-   const layer = content.state ? [] : scene.changes('stack').nodes;
-+  checkRevision(content, Math.max(0, ops.length - 1));
-   return { applied, nodes, removed, schemas, layer };
+@@ -70,3 +70,3 @@
+ function checkRevision(content: ParamDraftContent, index: number): void {
+-  if (index > 0 && content.isCurrent && !content.isCurrent()) {
++  if (content.isCurrent && !content.isCurrent()) {
+     throw new ParamDraftError(index, 'The model or draft has changed', 'stale');

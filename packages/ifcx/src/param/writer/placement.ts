@@ -56,6 +56,12 @@ function stored(rows: Matrix, origin: readonly number[]): Matrix {
   return matrix.map(row => row.map(value => value + 0)); // normalise negative zero
 }
 
+export function placedAt(position: ParamPoint, rotation = 0): Matrix {
+  if (position === undefined) throw new ParamWriteError('An occurrence needs a position');
+  checked(position, rotation);
+  return stored(rotated(rotation), position);
+}
+
 /** Metres in the storey frame, Z up. Rotation in degrees counter-clockwise from above. */
 export interface Move { position?: ParamPoint; rotation?: number; storey?: string }
 

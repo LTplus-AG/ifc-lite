@@ -179,7 +179,7 @@ export class FilePersistence implements Persistence {
     }
     const header = Buffer.alloc(4);
     header.writeUInt32LE(update.byteLength, 0);
-    const body = Buffer.concat([header, Buffer.from(update)]);
+    const body = Buffer.concat([header, update]);
     await fs.promises.appendFile(file, body);
   }
 
@@ -188,7 +188,7 @@ export class FilePersistence implements Persistence {
     const tmp = `${file}.tmp`;
     const header = Buffer.alloc(4);
     header.writeUInt32LE(mergedState.byteLength, 0);
-    await fs.promises.writeFile(tmp, Buffer.concat([header, Buffer.from(mergedState)]));
+    await fs.promises.writeFile(tmp, Buffer.concat([header, mergedState]));
     await fs.promises.rename(tmp, file);
     // The compacted snapshot supersedes any pre-encoding log; remove it so a
     // future load can't fall back to stale state.

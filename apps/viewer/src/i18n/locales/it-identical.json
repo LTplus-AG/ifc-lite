@@ -1803,6 +1803,10 @@
     "value": "Austria",
     "reason": "siteContext.coverage.region.austria: country name, spelled the same in Italian."
   },
+  "siteContext.coverage.region.vienna": {
+    "value": "Vienna (Austria)",
+    "reason": "siteContext.coverage.region.vienna: city and country name, spelled the same in Italian."
+  },
   "siteContext.plan.label": {
     "value": "{layer} · {count}",
     "reason": "The placeholders already contain localized labels and counts."

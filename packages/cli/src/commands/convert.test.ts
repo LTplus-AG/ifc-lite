@@ -3,11 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, readFile, writeFile, stat, rm } from 'node:fs/promises';
+import { link, mkdtemp, readFile, writeFile, stat, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { analyzeConversionLoss } from '@ifc-lite/export';
-import { IFCX_GEOREFERENCE } from '@ifc-lite/ifcx';
+import { IFCX_GEOREFERENCE, type IfcxFile } from '@ifc-lite/ifcx';
 import { loadIfcFile } from '../loader.js';
 import { convertCommand } from './convert.js';
 
@@ -462,6 +462,128 @@ END-ISO`));
       captureStdout(); captureStderr();
       await convertCommand([ifc4x3Out, '--schema', 'IFC5', '--out', backFrom4x3, '--json']);
       expect(JSON.parse(await readFile(backFrom4x3, 'utf-8'))).toEqual(nativeDoc);
+    });
+  });
+
+  describe('--ifcx-mode', () => {
+    const catalog = new URL('../../../../tests/vectors/ifcx-param/catalog-products.ifcx', import.meta.url);
+    async function convert(...flags: string[]): Promise<{ text: string; report: { warnings: string[]; sourceSchema: string; targetSchema: string; fileSize: number }; out: string; dir: string }> {
+      captureStdout();
+      captureStderr();
+      const { dir } = await makeInput();
+      const src = join(dir, 'catalog.ifcx');
+      const out = join(dir, 'out.ifc');
+      await writeFile(src, await readFile(catalog));
+      await convertCommand([...flags, src, '--out', out, '--json']);
+      return { text: await readFile(out, 'utf-8'), report: JSON.parse(stdoutBuf), out, dir };
+    }
+
+    it('embeds the IFCX document unless told otherwise, so that it can be restored', async () => {
+      const { text, out, dir } = await convert('--schema', 'IFC4');
+      expect(text).toContain('IfcLite_IfcxDocument');
+      expect((await convert('--schema', 'IFC4', '--ifcx-mode', 'embed')).text).toContain('IfcLite_IfcxDocument');
+      const back = join(dir, 'back.ifcx');
+      await convertCommand([out, '--schema', 'IFC5', '--out', back, '--json']);
+      expect(JSON.parse(await readFile(back, 'utf-8'))).toEqual(JSON.parse(await readFile(catalog, 'utf-8')));
+    });
+
+    it.each([
+      ['IFC4', ['--ifcx-mode', 'products']],
+      ['IFC4X3', ['--ifcx-mode=products']],
+    ])('writes product types, occurrences and ports as %s', async (schema, flags) => {
+      const { text, report } = await convert('--schema', schema, ...flags);
+      expect(text).toContain(schema === 'IFC4' ? "FILE_SCHEMA(('IFC4'))" : "FILE_SCHEMA(('IFC4X3_ADD2'))");
+      expect(text.match(/=IFC(?:SANITARYTERMINAL|PIPEFITTING)TYPE\(/g)).toHaveLength(3);
+      expect(text.match(/=IFC(?:SANITARYTERMINAL|PIPEFITTING)\(/g)).toHaveLength(4);
+      expect(text.match(/=IFCDISTRIBUTIONPORT\(/g)).toHaveLength(14);
+      expect(text).not.toContain('IfcLite_IfcxDocument');
+      expect(report).toMatchObject({ sourceSchema: 'IFC5', targetSchema: schema, fileSize: Buffer.byteLength(text), warnings: [] });
+    });
+
+    it('reports the path of each occurrence whose ports lack a digest', async () => {
+      captureStdout();
+      captureStderr();
+      const { dir, src } = await makeInput();
+      const out = join(dir, 'out.ifc');
+      const document = JSON.parse(await readFile(catalog, 'utf8')) as IfcxFile;
+      const paths: string[] = [];
+      for (const { attributes, path } of document.data) {
+        const derived = attributes?.['ifcxparam::derived'] as { portsDigest?: string } | undefined;
+        if (derived?.portsDigest) {
+          paths.push(path);
+          delete derived.portsDigest;
+        }
+      }
+      await writeFile(src, JSON.stringify(document));
+      await convertCommand([src, '--schema=IFC4', '--ifcx-mode=products', `--out=${out}`, '--json']);
+      expect(await readFile(out, 'utf8')).not.toContain('=IFCDISTRIBUTIONPORT(');
+      const { warnings } = JSON.parse(stdoutBuf) as { warnings: string[] };
+      expect(warnings).toHaveLength(4);
+      for (const path of paths) expect(warnings).toContainEqual(expect.stringContaining(`loss ${path}: The ports are left out`));
+    });
+
+    it('refuses an output linked to the input and leaves the IFCX bytes intact', async () => {
+      captureStderr();
+      const { dir, src } = await makeInput();
+      const out = join(dir, 'linked.ifc');
+      const original = await readFile(catalog);
+      await writeFile(src, original);
+      await link(src, out);
+      await expect(convertCommand([src, '--ifcx-mode=products', '--schema=IFC4X3', `--out=${out}`])).rejects.toThrow();
+      expect(stderrBuf).toContain('would overwrite the input file');
+      expect(await readFile(src)).toEqual(original);
+    });
+
+    it.each([
+      ['another mode after an equals sign', ['--schema', 'IFC4', '--ifcx-mode=both'], '--ifcx-mode must be embed or products'],
+      ['nothing after an equals sign', ['--schema', 'IFC4', '--ifcx-mode='], '--ifcx-mode must be embed or products'],
+      ['another mode', ['--schema', 'IFC4', '--ifcx-mode', 'both'], '--ifcx-mode must be embed or products'],
+      ['no mode', ['--schema', 'IFC4', '--ifcx-mode'], '--ifcx-mode must be embed or products'],
+      ['conflicting modes', ['--schema', 'IFC4', '--ifcx-mode=embed', '--ifcx-mode', 'products'], 'Pass --ifcx-mode only once'],
+      ['IFC5 pass-through', ['--schema', 'IFC5', '--ifcx-mode=products'], '--ifcx-mode products writes IFC4 or IFC4X3'],
+      ['an unsupported revision', ['--schema', 'IFC4X3_RC1', '--ifcx-mode=products'], '--ifcx-mode products writes IFC4 or IFC4X3'],
+      ['a schema it cannot write', ['--schema', 'IFC2X3', '--ifcx-mode', 'products'], '--ifcx-mode products writes IFC4 or IFC4X3'],
+    ])('rejects %s and writes nothing', async (_, flags, message) => {
+      captureStderr();
+      const { dir } = await makeInput();
+      const src = join(dir, 'catalog.ifcx');
+      await writeFile(src, await readFile(catalog));
+      const out = join(dir, 'out.ifc');
+      await expect(convertCommand([src, '--out', out, ...flags])).rejects.toThrow();
+      expect(stderrBuf).toContain(message);
+      await expect(stat(out)).rejects.toThrow();
+    });
+
+    it.each(['embed', 'products'])('refuses explicit %s mode on STEP without replacing the output', async mode => {
+      captureStderr();
+      const { dir, src } = await makeInput();
+      const out = join(dir, 'existing.ifc');
+      await writeFile(out, 'previous export');
+      await expect(convertCommand([src, '--schema', 'IFC4', `--ifcx-mode=${mode}`, '--out', out])).rejects.toThrow();
+      expect(stderrBuf).toContain('--ifcx-mode needs an IFCX file');
+      expect(await readFile(out, 'utf8')).toBe('previous export');
+    });
+
+    it('rejects products before dispatching AGS input to its own writer', async () => {
+      captureStderr();
+      const { dir, src } = await makeInput();
+      await writeFile(src, '"GROUP","PROJ"\n');
+      const out = join(dir, 'out.ifc');
+      await expect(convertCommand([src, '--out', out, '--schema=IFC4X3', '--ifcx-mode=products'])).rejects.toThrow();
+      expect(stderrBuf).toContain('--ifcx-mode needs an IFCX file');
+      await expect(stat(out)).rejects.toThrow();
+    });
+
+    it('leaves an existing output intact if the product writer rejects the project', async () => {
+      captureStderr();
+      const { dir } = await makeInput();
+      const src = join(dir, 'empty.ifcx');
+      const out = join(dir, 'out.ifc');
+      await writeFile(src, '{"header":{"ifcxVersion":"ifcx_alpha"},"data":[]}');
+      await writeFile(out, 'previous export');
+      await expect(convertCommand([src, '--out', out, '--schema', 'IFC4', '--ifcx-mode', 'products'])).rejects.toThrow();
+      expect(stderrBuf).toMatch(/Cannot convert .*IfcProject/);
+      expect(await readFile(out, 'utf8')).toBe('previous export');
     });
   });
 });

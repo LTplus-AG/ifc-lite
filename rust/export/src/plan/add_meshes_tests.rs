@@ -95,11 +95,16 @@ fn occurrences_of_a_type_show_each_mesh_in_its_own_colour() {
 #[test]
 fn one_open_mesh_makes_every_ifc2x3_item_a_surface_model() {
     let source = storey_with_typed_wall("IFC2X3");
-    for (second, breps, surfaces, kind) in [(at(3.0), 2, 0, "'Body','Brep'"), (open_at(3.0), 0, 2, "'Body','SurfaceModel'")] {
+    let shells = |out: &[u8]| (count(out, "IFCCLOSEDSHELL"), count(out, "IFCOPENSHELL"));
+    let before = shells(&source);
+    for (second, breps, surfaces, (closed, open), kind) in
+        [(at(3.0), 2, 0, (2, 0), "'Body','Brep'"), (open_at(3.0), 0, 2, (1, 1), "'Body','SurfaceModel'")]
+    {
         let meshes = vec![styled(at(0.0), FRAME, 0.0), styled(second, GLASS, 0.7)];
         let (out, report) = run(&source, vec![add(window(1, Representation::Meshes(meshes)))]);
         assert_valid(&out, &report, "IFC2X3");
         assert_eq!((count(&out, "IFCFACETEDBREP"), count(&out, "IFCSHELLBASEDSURFACEMODEL")), (breps, surfaces), "{kind}");
+        assert_eq!(shells(&out), (before.0 + closed, before.1 + open), "{kind}: each shell says whether it is closed");
         assert!(String::from_utf8_lossy(&out).contains(kind), "{kind}");
         assert_frame_and_glass(&out, id_in(&out, gid(1)), 0.0, kind);
     }

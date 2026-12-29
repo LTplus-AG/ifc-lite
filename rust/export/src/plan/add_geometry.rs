@@ -8,7 +8,7 @@
 use super::add_profile::profile;
 use super::add_types::{Extrusion, Representation, StyledMesh};
 use super::placement::fmt;
-use super::tessellation::{body_representation, body_shape, is_closed, is_tessellated, mesh_item, mesh_item_as, styled_item, validate_colour, validate_mesh, Emit};
+use super::tessellation::{body_representation, body_shape, is_closed, mesh_item, mesh_item_as, styled_item, validate_colour, validate_mesh, Emit};
 use super::types::SurfaceColour;
 
 /// Build the product's shape, returning the `IfcProductDefinitionShape` id,
@@ -57,15 +57,14 @@ fn body_items(emit: &mut Emit, rep: &Representation) -> Result<Option<(Vec<u32>,
 
 /// One item per mesh, each followed by its own style. IFC2X3 allows one kind
 /// of item per representation, so there one open mesh makes all of them
-/// surface models.
+/// surface models, a closed one still of a closed shell.
 fn styled_mesh_items(emit: &mut Emit, meshes: &[StyledMesh]) -> Result<(Vec<u32>, &'static str), String> {
     let closed: Vec<bool> = meshes.iter().map(|m| is_closed(&m.mesh)).collect();
     let all_closed = closed.iter().all(|&c| c);
-    let tessellated = is_tessellated(emit.schema);
     let mut items = Vec::with_capacity(meshes.len());
     let mut rep_type = None;
     for (m, closed) in meshes.iter().zip(closed) {
-        let (item, kind) = mesh_item_as(emit, &m.mesh, if tessellated { closed } else { all_closed })?;
+        let (item, kind) = mesh_item_as(emit, &m.mesh, closed, all_closed)?;
         if let Some(c) = &m.style {
             styled_item(emit, item, c)?;
         }

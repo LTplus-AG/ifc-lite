@@ -9207,6 +9207,13 @@
   "@ifc-lite/param-runtime": [
     "createIfcxEvaluator: function"
   ],
+  "@ifc-lite/param-runtime/local": [
+    "LocalKernel: interface",
+    "LocalValues: type",
+    "ValuesEvaluator: interface",
+    "createLocalParamHost: function",
+    "createLocalValues: function"
+  ],
   "@ifc-lite/parser": [
     "AttributeOpinion: interface",
     "AttributeOpinions: type",

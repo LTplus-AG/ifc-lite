@@ -9,6 +9,7 @@
  */
 
 import { pruneStashByModel } from './mutation-mesh-stash.js';
+import { markGaps } from './mutation-history-gap.js';
 import { historyEndedByPeer } from './mutation-peer-conflicts.js';
 import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
 import { clearViewAndTypeOverrides } from './mutation-history-apply.js';
@@ -41,12 +42,13 @@ export const createHistoryActions = (set: MutationSet, get: MutationGet, api: Mu
     return stack ? stack.length > 0 : false;
   },
 
-  invalidateHistoryForEntity: (modelId, entityId) => set((s) => {
+  invalidateHistoryForEntity: (modelId, entityId, place) => set((s) => {
     // An added record that was undone or deleted is only in the stash.
     const recordOf = (id: number) => s.mutationViews.get(modelId)?.getNewEntity(id) ?? s.removedNewEntities.get(`${modelId}:${id}`)
       ?? getModelForRef(s, modelId)?.ifcDataStore?.getEntity?.(id);
-    const ended = historyEndedByPeer([s.undoStacks.get(modelId) ?? [], s.redoStacks.get(modelId) ?? []], s.mutationBatchTags, entityId,
-      (id) => recordOf(id)?.type);
+    const stacks = [s.undoStacks.get(modelId) ?? [], s.redoStacks.get(modelId) ?? []];
+    const ended = historyEndedByPeer(stacks, s.mutationBatchTags, entityId, (id) => recordOf(id)?.type, place);
+    for (const stack of stacks) markGaps(stack, ended, s.mutationBatchTags);
     const patch = invalidateHistoryPatch(s.undoStacks, s.redoStacks, s.mutationBatchTags, s.mutationMeshTranslations, modelId,
       (m) => ended.has(m));
     // Whatever the patch removed from this model's undo stack also leaves its change sets.

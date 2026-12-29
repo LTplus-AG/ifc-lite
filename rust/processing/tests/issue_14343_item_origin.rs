@@ -75,24 +75,26 @@ fn model() -> String {
 }
 
 /// Which items' cleaned meshes an arrangement must equal, merged.
-/// Direct boolean items get `#14444` straight-point folding before cleanup;
-/// mapped boolean items do not, so the two have distinct references.
-#[derive(Clone, Copy, PartialEq)]
-enum Part { Beam, MappedBeam, Box, GridBox }
-use Part::{Beam, Box as Corner, GridBox, MappedBeam};
+/// Direct booleans (#14444) and boolean-only mapped sources (#14833) fold
+/// straight points before cleanup; a mixed mapped source (`#332`, `#342`) does
+/// not fold on the merged path, so it has its own reference.
+#[derive(Clone, Copy)]
+enum Part { Beam, Box, Mixed }
+use Part::{Beam, Box as Corner, Mixed};
 
-const ITEMS: [(&str, &[Part]); 8] = [
+const ITEMS: [(&str, &[Part]); 9] = [
     ("#38", &[Beam]),
     ("#129", &[Corner]),
-    ("#322", &[MappedBeam]),
+    ("#322", &[Beam]),
     ("#38,#129", &[Beam, Corner]),
     ("#129,#38", &[Corner, Beam]),
     // The second product to use a source takes it from the mapped cache.
-    ("#312,#322", &[Corner, MappedBeam]),
-    ("#322,#312", &[MappedBeam, Corner]),
+    ("#312,#322", &[Corner, Beam]),
+    ("#322,#312", &[Beam, Corner]),
     // One mapped item is one mark: a source that holds a boolean item keeps
     // the grid-based cleanup for all of it, nested sources included.
-    ("#332,#342", &[MappedBeam, GridBox, MappedBeam, GridBox]),
+    ("#332", &[Mixed]),
+    ("#332,#342", &[Mixed, Mixed]),
 ];
 
 #[test]
@@ -108,15 +110,14 @@ fn mapped_and_mixed_bodies_clean_each_item_by_its_own_origin() {
         router.process_element(&element, &mut decoder).unwrap()
     };
     let meshes: Vec<Mesh> = (0..ITEMS.len()).map(&mut merged).collect();
-    let (beam, corner, mapped_beam) = (&meshes[0], &meshes[1], &meshes[2]);
-    assert_eq!((corner.triangle_count(), thin(beam), thin(mapped_beam)), (14, 0, 0));
+    let (beam, corner, mixed) = (&meshes[0], &meshes[1], &meshes[7]);
+    assert_eq!((corner.triangle_count(), thin(beam), thin(mixed)), (14, 0, 0));
     assert!(thin(corner) > 0, "the box's short edge is below the grid");
     for ((items, parts), mesh) in ITEMS.iter().zip(&meshes) {
         let expected = parts.iter().fold((0, 0), |(triangles, slim), part| match part {
             Beam => (triangles + beam.triangle_count(), slim),
-            MappedBeam => (triangles + mapped_beam.triangle_count(), slim),
             Corner => (triangles + 14, slim + thin(corner)),
-            GridBox => (triangles + 12, slim),
+            Mixed => (triangles + mixed.triangle_count(), slim),
         });
         assert_eq!((mesh.triangle_count(), thin(mesh)), expected, "items {items}");
     }
@@ -128,20 +129,13 @@ fn mapped_and_mixed_bodies_clean_each_item_by_its_own_origin() {
         let mut own = styled.meshes.iter().filter(|m| m.express_id == product && m.geometry_item_id == Some(item));
         own.next().map(|m| m.indices.len() / 3).expect("the item's own product")
     };
-    let (direct_beam, mapped_beam_tris, corner_tris) = (alone(500, 38), alone(520, 38), alone(510, 129));
-    assert_eq!(corner_tris, 14);
+    let expected = HashMap::from([(38, alone(500, 38)), (129, alone(510, 129))]);
+    assert_eq!(expected[&129], 14);
     // The beam file's own product, #15, is placed elsewhere and not compared.
     let own: Vec<_> = styled.meshes.iter().filter(|mesh| mesh.express_id >= 500).collect();
-    assert_eq!(own.len(), 15, "one mesh per reached item");
+    assert_eq!(own.len(), 17, "one mesh per reached item");
     for mesh in own {
         let item = mesh.geometry_item_id.expect("per-item meshes");
-        let idx = ((mesh.express_id - 500) / 10) as usize;
-        let expected = match item {
-            129 => corner_tris,
-            38 if ITEMS[idx].1.contains(&Beam) => direct_beam,
-            38 => mapped_beam_tris,
-            other => panic!("unexpected item #{other} on #{}", mesh.express_id),
-        };
-        assert_eq!(mesh.indices.len() / 3, expected, "#{} #{item}", mesh.express_id);
+        assert_eq!(mesh.indices.len() / 3, expected[&item], "#{} #{item}", mesh.express_id);
     }
 }

@@ -25,6 +25,7 @@ use crate::math::v3;
 use crate::mesh_check::{signed_volume, surface_area, Degenerate, EdgeLedger, VertexKey};
 use crate::union_find::UnionFind;
 use crate::Mesh;
+use ifc_lite_core::{DecodedEntity, IfcType};
 use rustc_hash::FxHashMap;
 
 /// Edges up to this length are folded even when no triangle on them is thin,
@@ -52,6 +53,11 @@ type Corner = [Point; 3];
 /// tried in this order, so no choice depends on the order of the triangles or on
 /// their start corners.
 type Edge = [Point; 3];
+
+/// Whether `item` is meshed by a boolean, so its result can hold such points.
+pub(crate) fn is_boolean(item: &DecodedEntity) -> bool {
+    item.ifc_type.is_subtype_of(IfcType::IfcBooleanResult) || item.ifc_type == IfcType::IfcCsgSolid
+}
 
 /// Fold redundant points of `mesh` (metres) if the source cleanup would
 /// otherwise open it. Leaves every other mesh bit for bit as it was.

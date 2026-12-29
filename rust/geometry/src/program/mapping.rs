@@ -20,6 +20,7 @@
 //! each level's recovery check in turn.
 use super::inner::{ProgramError, ProgramStage};
 use super::inner_cache::{CacheControl, CacheReply};
+use super::boolean::{fold_straight_points, is_boolean};
 use super::item::{ItemControl, ItemStep};
 use crate::processors::texture::ResolvedTextureMap;
 use crate::router::frame_parts::SourceParts;
@@ -147,7 +148,7 @@ impl ChildControl {
             }
             Self::Cache(_) => {
                 let authored = crate::source_origin::plain_item_authored(&item.ifc_type, router);
-                Merging::Styled(item.id, mesh, authored)
+                Merging::Styled { id: item.id, mesh, boolean: is_boolean(item), authored }
             }
         }
     }
@@ -170,9 +171,9 @@ enum Merging {
     Nested(Vec<Mesh>),
     /// A textured face set with its UVs (#961, #1781).
     Textured(u32, Mesh, Vec<f32>),
-    /// A styled plain item's mesh, kept under its own id, and whether it is an
-    /// authored surface (`crate::source_origin`).
-    Styled(u32, Mesh, bool),
+    /// A styled plain item's mesh, kept under its own id, whether it is a
+    /// boolean (#14833), and whether it is an authored surface (`crate::source_origin`).
+    Styled { id: u32, mesh: Mesh, boolean: bool, authored: bool },
 }
 
 enum Placing {
@@ -319,6 +320,20 @@ pub(super) struct MappingControl<'a> {
     /// The structural member the walk meshes for, whose items take the
     /// member rule (#9668). See [`Self::shares_sources`].
     member: Option<&'a ifc_lite_core::DecodedEntity>,
+    folding: Folding,
+}
+
+/// Whether the walk folds the straight edges of mapped booleans for the
+/// watertight cleanup (#14833). It does so in the source's own frame, where the
+/// points of an edge are still on one line; a mapping rounds them off it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Folding {
+    Off,
+    /// Each boolean of a styled source, on its own.
+    Items,
+    /// A merged occurrence whose source holds nothing but booleans: its items
+    /// are one mesh, so they are folded together or not at all.
+    Source,
 }
 
 impl<'a> MappingControl<'a> {
@@ -361,6 +376,8 @@ mod stop;
 
 #[path = "mapping_execute.rs"]
 mod execute;
+#[path = "mapping_place.rs"]
+mod place;
 #[path = "mapping_affine.rs"]
 mod affine;
 

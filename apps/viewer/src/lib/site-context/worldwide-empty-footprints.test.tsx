@@ -13,7 +13,9 @@ import {
   WORLDWIDE_CONTEXT_CATALOG,
   type ContextSnapshot,
 } from '@ifc-lite/site-context';
-import { resolve } from '@/i18n/registry';
+import { act } from 'react';
+import de from '@/i18n/locales/de';
+import { registerLocale, resolve, setLocale } from '@/i18n/registry';
 import { cleanup, click, render, settle, waitFor } from '@/test/render';
 import { fixtureModel } from '@/test/store-fixture';
 import { resetFeaturesForTest } from '@/lib/features';
@@ -293,7 +295,7 @@ test('loadWorldwideContext preserves terrain, previously valid buildings layer, 
     verticalCrs: null,
     placementKey: `${anchor.id}:EPSG:2154:none`,
     layers: [{ kind: 'buildings', dataset: footprintDataset, bounds: [2.36, 48.85, 2.37, 48.86], approximatePreview: true }],
-    unavailable: [],
+    unavailable: [], detailedWithin: {},
     streetscape: { queries: [], unplaced: [] },
     streetscapeFallback: { bounds: [2.36, 48.85, 2.37, 48.86] },
   };
@@ -357,7 +359,7 @@ test('a failed preferred source stays reported when its footprint fallback comes
     verticalCrs: null,
     placementKey: captureSiteContextAnchorInputs(anchor.id).placement,
     layers: [{ ...footprints, fallback: footprints }],
-    unavailable: [],
+    unavailable: [], detailedWithin: {},
     streetscape: { queries: [], unplaced: [] },
     streetscapeFallback: { bounds },
   };
@@ -424,6 +426,10 @@ test('WorldwideContextSection displays inline 0/119 reason and explicit Estimate
   const notice = root.querySelector('[data-testid="worldwide-footprints-unplaced-notice"]');
   assert.ok(notice, 'the notice is shown');
   assert.match(notice.textContent ?? '', /119 footprints lacked a usable ground sample or height/);
+  registerLocale('de', de);
+  act(() => setLocale('de'));
+  assert.match(notice.textContent ?? '', /119 Grundrisse haben keine brauchbare/, 'the notice speaks the language of the user');
+  act(() => setLocale('en'));
   assert.ok(root.querySelector('[data-testid="worldwide-try-estimated-3d"]'), 'Estimated 3D is offered');
   assert.ok(root.querySelector('[data-testid="worldwide-try-flat-2d"]'), 'Flat 2D is offered');
   assert.equal(invokedMassings.length, 0, 'rendering the notice must never auto-load or silently estimate');

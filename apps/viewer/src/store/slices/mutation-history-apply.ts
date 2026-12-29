@@ -20,6 +20,7 @@ import { authoredDataStore, syncAuthoredTreeEntry } from './authoredTreeEntry.js
 import { mirrorCreateEntityRedo, mirrorSourceEntityRestore } from './mutation-cost-undo.js';
 import { mayBeDrawn, stashAndPruneEntityMesh, restoreStashedEntityMesh } from './mutation-mesh-stash.js';
 import { readEffectiveEntity } from '@/lib/effective-entity';
+import { undoPropertyEdit } from './mutation-property-undo.js';
 import { isTargetTombstoned } from './mutation-redo-remote-guard.js';
 import { moveElementMeshes } from '@/lib/model-placement/move-element';
 import { forgetReverted } from './mutation-inverse-registry.js';
@@ -109,7 +110,7 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     // A whole-set edit carries its set's overlay rows from right before (#5965).
     view.restoreSetOverlay(mutation.setOverlay.before);
   } else if (mutation.type === 'CREATE_PROPERTY' || mutation.type === 'UPDATE_PROPERTY' || mutation.type === 'DELETE_PROPERTY') {
-    replayPropertyMutation(view, mutation, 'undo', true);
+    undoPropertyEdit(view, mutation);
   } else if (mutation.type === 'CREATE_QUANTITY' && !mutation.propName) {
     // A whole set from a record without a snapshot.
     view.removeQuantityMutation(mutation.entityId, mutation.psetName!);

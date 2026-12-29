@@ -14,6 +14,7 @@ import type { SiteContextIssue } from '@ifc-lite/site-context';
 import { getLocale } from '@/i18n';
 import { featureRefusal } from '../feature-refusals';
 import { shownRefusal, type Refusal, type Translate } from '../refusal';
+import { issueText } from './issue-messages';
 import { FOOTPRINT_GROUND_UNAVAILABLE, FOOTPRINT_PREVIEW_UNPLACED, FOOTPRINT_SOURCE_HEIGHTS_EMPTY } from './site-context-issue-codes';
 
 export interface ViewerSiteIssue extends SiteContextIssue { refusals?: readonly Refusal[] }
@@ -36,6 +37,9 @@ function byCode({ code, count }: SiteContextIssue): Refusal | null {
 export function shownIssue(issue: ViewerSiteIssue, t: Translate): string {
   // The English message can say more than its code does, such as the provider's own error.
   if (getLocale() === 'en') return issue.message;
-  const refusals = issue.refusals ?? [byCode(issue) ?? { reason: issue.message }];
-  return refusals.map(refusal => shownRefusal(refusal, t)).join(' ');
+  if (issue.refusals) {
+    return issue.refusals.map(refusal => (refusal.message ? shownRefusal(refusal, t) : issueText(refusal.reason, t))).join(' ');
+  }
+  const matched = byCode(issue);
+  return matched ? shownRefusal(matched, t) : issueText(issue.message, t);
 }

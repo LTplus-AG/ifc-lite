@@ -9,6 +9,7 @@ import { exportWarningMessageParameters } from './export-warnings-catalogue-shap
 import { terrainRefusalMessageParameters } from './terrain-refusals-catalogue-shape';
 import { fileOpeningMessageParameters } from './file-opening-catalogue-shape';
 import { captureValidationRefusalMessageParameters } from './capture-validation-refusals-shape';
+import { siteIssuesMessageParameters } from './site-issues-catalogue-shape';
 
 /** Startup validation metadata for three lazy catalogues (#14911); checked against them in tests. */
 const workflowRefusals = {
@@ -238,5 +239,6 @@ export function reasonMessageParameters(key: string): readonly string[] | null |
   if (key.startsWith('terrainRefusal.')) return terrainRefusalMessageParameters(key.slice(15));
   if (key.startsWith('exportWarning.')) return exportWarningMessageParameters(key.slice(14));
   if (key.startsWith('captureValidationRefusal.')) return captureValidationRefusalMessageParameters(key.slice(25));
+  if (key.startsWith('siteContext.issue.')) return siteIssuesMessageParameters(key.slice(18));
   return fileOpeningMessageParameters(key);
 }

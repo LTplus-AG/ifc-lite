@@ -349,7 +349,7 @@ export const pack40De = {
   "siteContext.snapshot.declarations": "Dies sind Angaben aus der Datei. Unbekannte Nutzungsrechte erteilen keine Erlaubnis; vor Analyse oder Export die Nutzungsbedingungen prüfen. Lageoperationen und Genauigkeit wurden nicht unabhängig verifiziert.",
   "siteContext.card.freeze": "Offline-Paket einfrieren",
   "siteContext.card.freezeDone": "Eingefrorener Snapshot und Manifest heruntergeladen.",
-  "siteContext.worldwide.heightRequired": "Für die korrekte Höhe der Umgebung muss der Höhenbezug des Projekts unter Georeferenzierung bestätigt werden.",
+  "siteContext.worldwide.heightRequired": "Für die korrekte Höhe der Umgebung muss der Höhenbezug des Projekts im Bereich „Standort“ bestätigt werden.",
   "siteContext.worldwide.coverageUnconfirmed": "Abdeckung wird beim Laden geprüft",
   "siteContext.worldwide.noCompatibleSource": "Für dieses Gebiet und diesen Radius gibt es keine kompatible Quelle.",
   "siteContext.worldwide.showLayer": "{layer} in 3D sichtbar",

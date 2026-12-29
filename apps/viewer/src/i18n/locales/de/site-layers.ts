@@ -106,4 +106,11 @@ export const siteLayersDe = {
   "siteContext.roads.unstated": "Nicht gezeichnet, weil die Quelle nicht angibt, ob die Straße auf dem Boden liegt: {count}",
   "siteContext.roads.none": "Auf dem Gelände sind keine Straßen gezeichnet.",
   "siteContext.roads.failed": "Die Straßen konnten nicht auf das Gelände gelegt werden.",
+  "siteContext.worldwide.detailedWithin": "{source}: verfügbar bis zu einem Radius von {radius} m.",
+  "siteContext.worldwide.unknownCrs": "{crs} ist kein bekanntes Karten-Koordinatensystem, daher lässt sich die Position des Projekts nicht ermitteln. Im Bereich „Standort“ korrigieren.",
+  "siteContext.worldwide.openLocation": "Standort öffnen",
+  "siteContext.noLocation.title": "Standort des Modells",
+  "siteContext.noLocation.text": "Dieses Modell hat keinen Standort. Mit einem Standort erscheint es auf der Karte und in seiner Umgebung.",
+  "siteContext.noLocation.add": "Standort hinzufügen",
+  "siteContext.noLocation.dismiss": "Hinweis zum Standort ausblenden",
 } as const;

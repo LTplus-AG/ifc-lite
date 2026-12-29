@@ -3,7 +3,7 @@
 //! each validated reply is installed and the next step selected.
 use super::super::inner::ProgramError;
 use super::{
-    Action, ChildControl, Event, MappingControl, MappingOutput, MappingValue, Merged, Merging,
+    fold_straight_points, Action, ChildControl, Event, Folding, MappingControl, MappingOutput, MappingValue, Merged, Merging,
     Place, Placeholder, Placing, Reached, Sink, TypeMapRoot, Walk,
 };
 use crate::{router::mapped_item::MappedOccurrence, source_origin::plain_item_authored};
@@ -56,7 +56,10 @@ impl<'a> MappingControl<'a> {
                     Merged::Styled(meshes)
                 }
             }
-            Merging::Styled(id, mut mesh, authored) => {
+            Merging::Styled { id, mut mesh, boolean, authored } => {
+                if boolean && self.folding != Folding::Off {
+                    fold_straight_points(&mut mesh);
+                }
                 if nested {
                     router.keep_rebase_in_origin(&mut mesh);
                 }
@@ -85,25 +88,6 @@ impl<'a> MappingControl<'a> {
             GeometryRouter::retag_dont_bake_template(meshes.subs_mut(*start), level.source_id, level.transform.as_ref());
         }
         Ok(MappingValue::StyledFinished(meshes))
-    }
-
-    /// Place an occurrence's source-coords parts by its mapping.
-    pub(super) fn place(place: Place, router: &GeometryRouter) -> MappingValue {
-        let Place { parts, item_id, source_id, transform, truncated } = place;
-        let value = match parts {
-            Placing::Retained(values) => return Self::place_retained_mapping(item_id, source_id, transform, *values),
-            Placing::Cached(mesh) => router.clone_cached_mesh(&mesh).map(|mesh| vec![mesh]),
-            Placing::Walked(parts) => Ok(parts),
-        };
-        let value = value.map(|mut parts| {
-            router.place_mapped_parts(source_id, &mut parts, transform.as_ref());
-            parts
-        });
-        MappingValue::Placed {
-            item_id,
-            truncated,
-            value,
-        }
     }
 
     /// Push a don't-bake occurrence's placeholder directly:

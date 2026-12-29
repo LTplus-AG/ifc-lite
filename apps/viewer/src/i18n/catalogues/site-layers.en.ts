@@ -101,4 +101,11 @@ export const siteLayersEn = {
   'terrainImagery.background.noCrs': 'The orthophoto has no EPSG coordinate system; supply its .prj or .aux.xml.',
   'terrainImagery.background.modelsChanged': 'The models changed while the orthophoto was loading. Open the image again.',
   'terrainImagery.background.noCanvas': 'This browser cannot prepare orthophoto imagery.',
+  'siteContext.worldwide.detailedWithin': '{source}: available up to a radius of {radius} m.',
+  'siteContext.worldwide.unknownCrs': '{crs} is not a known map coordinate system, so the project’s position cannot be worked out. Correct it under Site → Location.',
+  'siteContext.worldwide.openLocation': 'Open Location',
+  'siteContext.noLocation.title': 'Model location',
+  'siteContext.noLocation.text': 'This model has no location. Add one to see it on the map and in its surroundings.',
+  'siteContext.noLocation.add': 'Add location',
+  'siteContext.noLocation.dismiss': 'Dismiss location hint',
 } as const satisfies Record<string, TranslationValue>;

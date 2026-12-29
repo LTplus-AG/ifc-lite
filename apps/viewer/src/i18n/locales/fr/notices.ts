@@ -51,6 +51,8 @@ export const noticesFr = {
   'notices.collab.elementHistoryCleared': 'Un collaborateur a modifié un élément. Son historique local d’annulation et de rétablissement a été effacé.',
   'notices.collab.undoNotShared': 'Votre annulation a été appliquée localement, mais n’a pas pu être partagée avec la salle.',
   'notices.collab.redoNotShared': 'Votre rétablissement a été appliqué localement, mais n’a pas pu être partagé avec la salle.',
+  'notices.collab.undoStepGone': 'Un collaborateur a modifié ce que votre dernière modification concernait : elle ne peut plus être annulée. Annulez à nouveau pour revenir sur la modification précédente.',
+  'notices.collab.redoStepGone': 'Un collaborateur a modifié ce que la prochaine modification concerne : elle ne peut plus être rétablie. Rétablissez à nouveau pour passer à la modification suivante.',
   'notices.collab.editNotShared': 'Une modification n’a pas pu être partagée avec la salle.',
   'notices.collab.newElementNotShared': 'Le nouvel élément n’a pas pu être partagé avec la salle.',
   'notices.collab.updatedGeometryNotShared': 'La géométrie mise à jour n’a pas pu être partagée avec la salle.',

@@ -25,8 +25,8 @@
  *    measure, which is in SI units (`ifc5-property-units.ts`). It has no official schema, which is
  *    why the default (`onlyKnownProperties: true`, official keys only) does
  *    not write it. The one exception is the set of a parametric object's
- *    stored inputs: the file carries no parametric data, so it must not claim
- *    that reserved name and gets the `user::` form `IfcxWriter` writes.
+ *    stored inputs, when the file has the object without its parametric data: it
+ *    must not claim that reserved name and gets the `user::` form `IfcxWriter` writes.
  *
  * An integer beyond 2^53 keeps every digit under both keys (#14585): as text in
  * the typed record, and as a bare JSON number under the flat and `user::` keys,

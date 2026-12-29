@@ -105,14 +105,15 @@ ENDSEC;
 END-ISO-10303-21;`;
 
 /**
- * `source` plus a second, distinct `setName` on the wall. Two same-named source
- * sets on one element turn member reuse off for that name (#5794), so every
+ * `source` plus a second, distinct `setName` on the wall, with the GlobalId of
+ * the first. Nothing tells the two apart then, which turns member reuse off for
+ * that name (#5794, #15377), so every
  * untouched member of the first set goes back through `serializeNominalValue`
  * and its `dataType` — the path these tests pin.
  */
 function withSecondSameNamedSet(source: string, setName: string): string {
   return source.replace('ENDSEC;\nEND-ISO', [
-    `#90=IFCPROPERTYSET('0OSuGGYUFyIf0LtE29OSu9',$,'${setName}',$,(#91));`,
+    `#90=IFCPROPERTYSET('0OSuGGYUFyIf0LtE29OSuQ',$,'${setName}',$,(#91));`,
     "#91=IFCPROPERTYSINGLEVALUE('Other',$,IFCLABEL('o'),$);",
     "#92=IFCRELDEFINESBYPROPERTIES('0OSuGGYUFyIf0LtE29OSu8',$,$,$,(#8),#90);",
     'ENDSEC;\nEND-ISO',
@@ -320,7 +321,7 @@ describe('a constrained declared type is not reused for a value it cannot hold',
     const store = await parse(withSecondSameNamedSet(CONSTRAINED_IFC, 'Pset_Constrained'));
     const view = sourceBackedView(store);
     // One in-range edit; the other five are untouched neighbours, regenerated
-    // because the second same-named set turns reuse off. Without this the test above is satisfied by a gate that refuses every
+    // because the second set of that name and GlobalId turns reuse off. Without this the test above is satisfied by a gate that refuses every
     // constrained member outright — which would re-inflict #2482 on the entire
     // constrained half of `IfcValue`.
     view.setProperty(WALL_ID, 'Pset_Constrained', 'Thickness', 7.5, PropertyValueType.Real);

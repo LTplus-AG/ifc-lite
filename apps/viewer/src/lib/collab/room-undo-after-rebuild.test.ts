@@ -498,6 +498,7 @@ describe('a move after the model was built again (#14874)', () => {
   it('a gap sitting on an absorbed move record still reports after a rebuild', async () => {
     const room = await join();
     addMine(room);
+    room.peer((doc) => collab.setEntityPlacement(doc, roomPath(MINE), { location: [1, 2, 0] }));
     const before = place(room.doc);
     setStatus(room, WALL, 'Mine');
     assert.ok(state().rotateEntity(room.modelId, room.id(MINE), 0.5).ok);
@@ -523,6 +524,7 @@ describe('a move after the model was built again (#14874)', () => {
   it('a durable split sitting on an absorbed move record keeps same-tag runs separate after a rebuild', async () => {
     const room = await join();
     addMine(room);
+    room.peer((doc) => collab.setEntityPlacement(doc, roomPath(MINE), { location: [1, 2, 0] }));
     const before = place(room.doc);
     setStatus(room, WALL, 'SameTag');
     const older = state().undoStacks.get(room.modelId)!.at(-1)!;

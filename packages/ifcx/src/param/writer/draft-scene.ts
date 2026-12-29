@@ -110,11 +110,7 @@ export class DraftScene {
     const gone = new Set(removed);
     const data = this.state ? this.state.data.filter(node => !gone.has(node.path)) : this.stack.flatMap(file => file.data);
     try {
-      this.composed = composeNodes(data.concat(nodes), (path, active) => {
-        if (active.has(path) || active.size >= 256) {
-          throw new ParamWriteError(`Cannot edit a cyclic or deeply nested scene at ${path}`, 'unsupported');
-        }
-      });
+      this.composed = composeNodes(data.concat(nodes), 256);
     } catch (error) {
       // Path resolution also bounds the work of following aliases.
       if (error instanceof RangeError) throw new ParamWriteError(error.message, 'unsupported');

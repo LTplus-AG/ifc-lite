@@ -158,6 +158,8 @@ it('ifcx-param#95 a preview includes the material of a nested slot and its image
   ];
   const { file: preview } = viewParamDraft({ stack: [base], draft }, ['a']);
   assert.deepEqual(preview.data.map(node => node.path).filter(path => ['oak', 'image'].includes(path)).sort(), ['image', 'oak']);
+  assert.deepEqual(preview.data.find(node => node.path === 'oak')?.attributes?.display, { image: { ref: 'image' } });
+  assert.equal(preview.data.find(node => node.path === 'image')?.attributes?.data, 'pixels');
 });
 
 it('ifcx-param#95 a delete cannot tombstone a wall reached by a child path outside the edited branch', () => {
@@ -196,10 +198,22 @@ it('ifcx-param#95 reparenting allocates a new edge when a template already suppl
   assert.equal(scene.get('ground')?.children.has('Shelf'), false);
 });
 
-it('ifcx-param#95 refuses an unsafe composition depth before returning edits', () => {
-  const chain = Array.from({ length: 1000 }, (_, i) => ({ path: `link${i}`, children: { Next: `link${i + 1}` } }));
-  assert.throws(() => applyParamDraftOps({ stack: [base, file(chain)] }, [move]), refused(0, 'unsupported'));
-});
+// #15899 A cached subtree still contributes its full height to a later parent.
+for (const edge of ['children', 'inherits'] as const) {
+  it(`ifcx-param#95 enforces the 256-node limit for ${edge} in either file order`, () => {
+    const chain: IfcxNode[] = Array.from({ length: 256 }, (_, i) => ({
+      path: `link${i}`, ...(i < 255 ? { [edge]: { Next: `link${i + 1}` } } : {}),
+    }));
+    const extra = { path: 'parent', [edge]: { Next: 'link0' } };
+    for (const data of [chain, [...chain].reverse()]) {
+      assert.deepEqual(applyParamDraftOps({ stack: [base, room, file(data)] }, [move]).nodes,
+        [{ path: 'a', attributes: { [ATTR.TRANSFORM]: frame(2, 99, 3) } }]);
+    }
+    for (const data of [[extra, ...chain], [...chain].reverse().concat(extra)]) {
+      assert.throws(() => applyParamDraftOps({ stack: [base, room, file(data)] }, [move]), refused(0, 'unsupported'));
+    }
+  });
+}
 
 it('ifcx-param#95 refuses to strand a shared bake reached through the edge being removed', () => {
   const stack = [base, file([{ path: 'b', children: { Body: 'ground/Shelf/Body' } }])];

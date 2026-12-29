@@ -40,9 +40,9 @@ export function composeIfcx(file: IfcxFile): Map<string, ComposedNode> {
 }
 
 // A writer must not make decisions from the stubs that a tolerant read returns at a cycle.
-type CheckVisit = (path: string, active: ReadonlySet<string>) => void;
+type DepthLimit = { maxDepth: number; heights: Map<string, number> };
 
-export function composeNodes(data: readonly IfcxNode[], checkVisit?: CheckVisit): Map<string, ComposedNode> {
+export function composeNodes(data: readonly IfcxNode[], maxDepth?: number): Map<string, ComposedNode> {
   // Phase 1: Group nodes by path
   const nodesByPath = new Map<string, IfcxNode[]>();
   for (const node of data) {
@@ -69,9 +69,10 @@ export function composeNodes(data: readonly IfcxNode[], checkVisit?: CheckVisit)
   // Phase 3: Resolve inherits and build tree
   const composed = new Map<string, ComposedNode>();
   const visited = new Set<string>();
+  const limit = maxDepth === undefined ? undefined : { maxDepth, heights: new Map<string, number>() };
   for (const path of preComposed.keys()) {
     if (!composed.has(path)) {
-      composeNode(path, preComposed, composed, visited, checkVisit);
+      composeNode(path, preComposed, composed, visited, limit);
     }
   }
 
@@ -126,15 +127,19 @@ function composeNode(
   preComposed: Map<string, PreComposedNode>,
   composed: Map<string, ComposedNode>,
   visited: Set<string>,
-  checkVisit?: CheckVisit,
+  limit?: DepthLimit,
 ): ComposedNode {
+  // Count the entire suffix on a cache hit, even when the file lists a child
+  // before its parents. A missing reference contributes one leaf.
+  if (limit && (visited.has(path) || visited.size + (limit.heights.get(path) ?? 1) > limit.maxDepth)) {
+    throw new RangeError(`Cannot edit a cyclic or deeply nested scene at ${path}`);
+  }
   // Already composed?
   const existing = composed.get(path);
   if (existing) {
     return existing;
   }
 
-  checkVisit?.(path, visited);
   // Cycle detection: break the cycle gracefully instead of aborting the parse.
   // (Mirrors federated-composition.ts and traversal.ts, which both tolerate cycles.)
   if (visited.has(path)) {
@@ -159,10 +164,12 @@ function composeNode(
       return node;
     }
 
+    let height = 1;
     const links = inheritsField(pre.inherits);
     for (const inheritPath of Object.values(links.inherits ?? {})) {
       if (inheritPath) {
-        const inherited = composeNode(inheritPath, preComposed, composed, visited, checkVisit);
+        const inherited = composeNode(inheritPath, preComposed, composed, visited, limit);
+        if (limit) height = Math.max(height, 1 + (limit.heights.get(inheritPath) ?? 1));
         // Composed maps omit removals. Carry them across templates so a later
         // inherit can mask an earlier value and a stronger value can restore it.
         // A deletion is about the template's own path and is never inherited (#15570).
@@ -214,7 +221,8 @@ function composeNode(
         node.children.delete(name);
       } else if (childPath) {
         pre.removedChildren?.delete(name);
-        const child = composeNode(childPath, preComposed, composed, visited, checkVisit);
+        const child = composeNode(childPath, preComposed, composed, visited, limit);
+        if (limit) height = Math.max(height, 1 + (limit.heights.get(childPath) ?? 1));
         node.children.set(name, child);
       }
     }
@@ -222,6 +230,7 @@ function composeNode(
     transferOwn(pre, node, pre.removedAttributes);
     Object.assign(node, links);
 
+    limit?.heights.set(path, height);
     composed.set(path, node);
     return node;
   } finally {

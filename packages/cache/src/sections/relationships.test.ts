@@ -13,7 +13,7 @@
  * typeIndex, InstancedShards) already does on the equivalent corruption.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { RelationshipGraphBuilder, RelationshipType, edgeSurvives } from '@ifc-lite/data';
 import { BufferWriter, BufferReader } from '../utils/buffer-utils.js';
 import { readRelationships, writeRelationships } from './relationships.js';
@@ -259,4 +259,51 @@ describe('shadowed-rel-ids trailer corruption guard (#3782 round 3)', () => {
     });
     expect(() => readRelationships(new BufferReader(buf), 18)).toThrow(/Corrupt cache RelationshipGraph/);
   });
+});
+
+it('answers target-only cache queries without materializing relationship metadata (#15259)', () => {
+  const builder = new RelationshipGraphBuilder();
+  const contains = RelationshipType.ContainsElements;
+  const aggregates = RelationshipType.Aggregates;
+  const targets = Array.from({ length: 128 }, (_, i) => 500 - i);
+  for (const target of targets) {
+    builder.addEdge(20, target, contains, 1000 + target);
+    builder.addEdge(20, target, contains, 2000 + target);
+  }
+  builder.addEdge(20, 500, aggregates, 3000);
+  builder.addEdge(21, 500, contains, 3001);
+  const original = builder.build();
+  const writer = new BufferWriter();
+  writeRelationships(writer, original);
+  const bytes = writer.build();
+  const graph = readRelationships(new BufferReader(bytes), 18);
+
+  // Count actual full edges returned by the reader, including the shadow
+  // lists it copies. Each membership probe previously built all 128 edges.
+  const forward = vi.spyOn(graph.forward, 'getEdges');
+  const inverse = vi.spyOn(graph.inverse, 'getEdges');
+  let materialized: number;
+  try {
+    for (const target of targets) expect(graph.hasRelationship(20, target, contains)).toBe(true);
+    expect(graph.hasRelationship(20, 499, aggregates)).toBe(false);
+    expect(graph.hasRelationship(20, 500)).toBe(true);
+    expect(graph.hasRelationship(20, 999)).toBe(false);
+    expect(graph.hasRelationship(999, 500)).toBe(false);
+    expect(graph.getRelated(20, contains, 'forward')).toEqual(targets);
+    expect(graph.getRelated(500, contains, 'inverse')).toEqual([20, 21]);
+    expect(graph.forward.getTargets(20)).toEqual([...targets, 500]);
+    expect(graph.forward.getTargets(999)).toEqual([]);
+    expect(graph.inverse.getTargets(499, aggregates)).toEqual([]);
+    materialized = [...forward.mock.results, ...inverse.mock.results]
+      .reduce((sum, result) => sum + (result.type === 'return' ? result.value.length : 0), 0);
+  } finally {
+    forward.mockRestore();
+    inverse.mockRestore();
+  }
+
+  expect(graph.getRelationshipsBetween(20, 500)).toEqual(original.getRelationshipsBetween(20, 500));
+  const replay = new BufferWriter();
+  writeRelationships(replay, graph);
+  expect(new Uint8Array(replay.build())).toEqual(new Uint8Array(bytes));
+  expect(materialized).toBe(0);
 });

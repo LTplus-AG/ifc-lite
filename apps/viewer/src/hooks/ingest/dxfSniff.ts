@@ -4,6 +4,7 @@
 
 /** Lightweight DXF filename sniffing kept separate from `@ifc-lite/drawing-2d`. */
 
+import { resolve as translate } from '@/i18n/registry';
 import { toast } from '@/components/ui/toast';
 
 export function isDxfFileName(name: string): boolean {
@@ -28,6 +29,6 @@ export function ingestDxfFilesLazily(files: File[]): void {
     .catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       console.error('[dxf] Failed to load DXF importer:', error);
-      toast.error(`DXF import failed: ${message}`);
+      toast.error(translate('notices.dxf.failed', { reason: message }));
     });
 }

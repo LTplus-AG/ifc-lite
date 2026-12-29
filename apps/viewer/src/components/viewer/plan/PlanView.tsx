@@ -30,6 +30,7 @@ import { useCallback, useMemo, useRef, useState, type PointerEvent as ReactPoint
 import { useViewerStore } from '@/store';
 import type { ModelLayout } from '@/store/slices/authoringSessionSidebar';
 import { useTranslation } from '@/i18n';
+import '@/lib/commands/modeling/builtin-resolvers';
 import { resolveWorkplane } from '@/lib/commands/modeling/registry';
 import { commandPointerCancel, getCommandRuntime, useCommandRuntime } from '@/lib/commands/modeling/runtime';
 import type { Workplane } from '@/lib/commands/modeling/types';
@@ -73,24 +74,29 @@ const selecting = () => useViewerStore.getState().activeTool === 'select';
 /** The session's resolved workplane and its storey's wall axes, kept current through edits. */
 function usePlanFrame(): { plane: Workplane | null; axes: WallAxis[] } {
   const session = useViewerStore((s) => s.session);
+  const modelId = session?.modelId ?? null;
+  const storeyId = session?.storeyId ?? null;
+  const workplane = session?.workplane ?? null;
   const models = useViewerStore((s) => s.models);
+  const mutationView = useViewerStore((s) => (modelId === null ? undefined : s.mutationViews.get(modelId)));
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const placement = useViewerStore((s) => s.modelPlacement);
   const plane = useMemo(() => {
     void models; void placement; // a reload or a model move re-resolves the frame
-    if (!session?.workplane) return null;
-    const built = resolveWorkplane(useViewerStore.getState(), session.modelId, session.workplane);
+    if (modelId === null || !workplane) return null;
+    const built = resolveWorkplane(useViewerStore.getState(), modelId, workplane);
     return 'refused' in built ? null : built;
-  }, [session?.modelId, session?.workplane, models, placement]);
+  }, [modelId, workplane, models, placement]);
   const axes = useMemo(() => {
     void mutationVersion; // walls drawn or moved
-    if (!session || session.storeyId === null) return [];
+    void mutationView; // live view registered or replaced
+    if (modelId === null || storeyId === null) return [];
     const s = useViewerStore.getState();
-    const store = s.models.get(session.modelId)?.ifcDataStore;
-    const view = s.mutationViews.get(session.modelId);
-    if (!store || !view) return [];
-    return storeyWallAxes(store, view, session.storeyId);
-  }, [session?.modelId, session?.storeyId, models, mutationVersion]);
+    const store = s.models.get(modelId)?.ifcDataStore;
+    if (!store) return [];
+    return storeyWallAxes(store, s.mutationViews.get(modelId), storeyId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the model is read from the store, so models is its change key after a reload.
+  }, [modelId, storeyId, models, mutationView, mutationVersion]);
   return { plane, axes };
 }
 
@@ -264,7 +270,7 @@ export function PlanView({ layout, headerHost, hidden = false }: { layout: Model
   const Plan = command?.hud.Plan;
   const project = useCallback((p: Vec2) => (fit ? toScreen(fit, p) : ([0, 0] as const)), [fit]);
 
-  const header = <PlanHeader layout={layout} grid={grid} onToggleGrid={() => setGrid((g) => !g)} onFit={refit} loading={cut.loading} simplified={cut.simplified} failed={cut.failed} onRetry={cut.retry} />;
+  const header = <PlanHeader layout={layout} grid={grid} onToggleGrid={() => setGrid((g) => !g)} onFit={refit} loading={cut.loading} simplified={cut.simplified} failed={cut.failed} failureReason={cut.failureReason} onRetry={cut.retry} />;
 
   return (
     <section data-plan-view data-plan-cut-ms={cut.ms === null ? undefined : Math.round(cut.ms)} aria-label={t('modelWorkspace.plan.title')} className="flex h-full w-full flex-col bg-background">

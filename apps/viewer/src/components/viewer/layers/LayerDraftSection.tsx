@@ -20,6 +20,8 @@ import { toast } from '@/components/ui/toast';
 import { DEFAULT_LOCAL_REF } from '@/lib/layers/browser-store';
 import { publishLocalLayerDraft } from '@/lib/layers/draft-workflow';
 import { pendingCompositionMutations } from '@/lib/layers/pending';
+import { publishBlocker } from '@/lib/layers/publish-scope';
+import { LayerNotLoaded } from '@/lib/layers/layer-not-loaded';
 import { Users } from 'lucide-react';
 
 const AUTHOR_STORAGE_KEY = 'ifc-lite:layer-author';
@@ -47,6 +49,7 @@ export function LayerDraftSection() {
   const [intent, setIntent] = useState('');
   const [author, setAuthor] = useState(storedAuthor);
   const [busy, setBusy] = useState(false);
+  const blocker = useViewerStore((s) => (busy ? undefined : publishBlocker(s))); // while publishing, the load is its own
 
   const pendingCount = useMemo(() => {
     void mutationVersion;
@@ -98,11 +101,11 @@ export function LayerDraftSection() {
         }),
       );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
+      toast.error(err instanceof LayerNotLoaded ? t('layersPanel.draft.storedNotLoaded', { ref: DEFAULT_LOCAL_REF }) : err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
-  }, [intent, author, addIfcxOverlays]);
+  }, [intent, author, addIfcxOverlays, t]);
 
   const publishSession = useCallback(async () => {
     const state = useViewerStore.getState();
@@ -125,11 +128,11 @@ export function LayerDraftSection() {
         }),
       );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
+      toast.error(err instanceof LayerNotLoaded ? t('layersPanel.draft.storedNotLoaded', { ref: DEFAULT_LOCAL_REF }) : err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
-  }, [intent, author, addIfcxOverlays]);
+  }, [intent, author, addIfcxOverlays, t]);
 
   if (stackSize === 0) return null;
 
@@ -177,7 +180,7 @@ export function LayerDraftSection() {
               <Button
                 size="sm"
                 className="h-7 gap-1 px-2 text-2xs"
-                disabled={busy || intent.trim().length === 0}
+                disabled={busy || blocker !== undefined || intent.trim().length === 0}
                 onClick={() => void publish()}
               >
                 <UploadCloud className="size-3" aria-hidden />
@@ -185,6 +188,7 @@ export function LayerDraftSection() {
               </Button>
             )}
           </div>
+          {blocker && <output className="block text-2xs text-warn">{t(blocker)}</output>}
           {pendingCount > 0 && (
             <p className="text-2xs text-muted-foreground">
               {t('layersPanel.draft.localRefNote', { ref: DEFAULT_LOCAL_REF })}
@@ -196,7 +200,7 @@ export function LayerDraftSection() {
                 size="sm"
                 variant="outline"
                 className="h-7 gap-1 self-start px-2 text-2xs"
-                disabled={busy || intent.trim().length === 0}
+                disabled={busy || blocker !== undefined || intent.trim().length === 0}
                 onClick={() => void publishSession()}
               >
                 <Users className="size-3" aria-hidden />

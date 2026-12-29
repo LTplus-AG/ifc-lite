@@ -17,8 +17,11 @@ const MODEL = 'm1';
 
 function buildSlice() {
   const view = new MutablePropertyView(null, MODEL);
+  const model = fixtureModel(MODEL);
+  // Every real store reads records; the one of this fixture has none.
+  Object.assign(model.ifcDataStore!, { getEntity: () => null });
   let state: Record<string, unknown> = {
-    models: new Map([[MODEL, fixtureModel(MODEL)]]),
+    models: new Map([[MODEL, model]]),
     editEnabled: true,
     activeModelId: MODEL,
     mutationViews: new Map([[MODEL, view]]),
@@ -30,11 +33,13 @@ function buildSlice() {
     removedMeshes: new Map(),
     dirtyModels: new Set(),
     mutationVersion: 0,
+    collabRoomId: null, // No room is open.
     canCollabEdit: () => true,
     mirrorPropertyEdit: () => {},
     mirrorPropertyDelete: () => {},
     mirrorAttributeEdit: () => {},
     mirrorEntityRemove: () => {},
+    mirrorEntityRestore: () => false,
     setPendingMeshTranslations: () => {},
   };
   const setState = (partial: unknown) => {
@@ -195,5 +200,16 @@ describe('redo vs. an inbound remote edit (#5223)', () => {
       'undo must not write onto an entity a peer has since deleted — the value must be untouched, not reverted to null',
     );
     assert.equal(view.isDeleted(1), true, 'the tombstone itself is untouched by the skipped undo');
+  });
+
+  it('undo and redo of a delete work in a store without the visibility actions (#13379)', () => {
+    const { view, state } = buildSlice();
+    view.deleteEntity(1);
+    state().undoStacks.set(MODEL, [{ id: 'd1', type: 'DELETE_ENTITY', timestamp: 0, modelId: MODEL, entityId: 1 }]);
+    state().undo(MODEL);
+    assert.equal(view.isDeleted(1), false);
+    assert.equal(state().canRedo(MODEL), true);
+    state().redo(MODEL);
+    assert.equal(view.isDeleted(1), true);
   });
 });

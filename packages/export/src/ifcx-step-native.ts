@@ -38,7 +38,7 @@ function pushMap<K, V>(map: Map<K, V[]>, key: K, val: V): void {
 }
 
 /** Convert a native IFCX file (without STEP provenance) to a schema-valid IFC4 STEP model. */
-export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: string } = {}): IfcxToStepResult {
+export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: string; schemaToken?: string } = {}): IfcxToStepResult {
   const composed = composeIfcx(file);
   const classTable = getIfc4ClassTable();
   const usedGuids = new Set<string>();
@@ -352,7 +352,7 @@ export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: st
   const docPsetId = emit(`IFCPROPERTYSET('${deterministicGuid(`ifcx-doc-pset:${file.header.id}`, usedGuids)}',#${ownerId},'${IFCX_DOC_PSET_NAME}',$,(${chunkPropIds.map((id) => `#${id}`).join(',')}));`);
   emit(`IFCRELDEFINESBYPROPERTIES('${deterministicGuid(`ifcx-doc-rel:${file.header.id}`, usedGuids)}',#${ownerId},$,$,(#${projectId}),#${docPsetId});`);
 
-  const content = encodeStepDocument(lines, stamp, author);
+  const content = encodeStepDocument(lines, stamp, author, options.schemaToken);
   return {
     content, sourceSchema: 'IFC5', targetSchema: 'IFC4', encoding: 'utf8',
     stats: { entityCount: lines.length, reconciledEditCount: 0, deletedEntityCount: 0, fileSize: content.byteLength, warnings: [] },

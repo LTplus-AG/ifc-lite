@@ -24,6 +24,7 @@ import {
   type CapabilityRisk,
   type RiskTier,
 } from '@ifc-lite/extensions';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';
@@ -149,11 +150,9 @@ export function PlanCard({ plan, onApprove, onCancel, readOnly }: PlanCardProps)
                 className="flex items-start gap-2 text-xs rounded-md border bg-muted/30 px-2 py-1.5"
               >
                 {!readOnly && (
-                  <input
-                    type="checkbox"
-                    className="mt-0.5"
+                  <Checkbox
                     checked={draft.capabilities.includes(risk.capability.raw)}
-                    onChange={() => toggleCapability(risk.capability.raw)}
+                    onCheckedChange={() => toggleCapability(risk.capability.raw)}
                     aria-label={t('extensionsPanels.planCard.toggleCapabilityAriaLabel', { raw: risk.capability.raw })}
                   />
                 )}

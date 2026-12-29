@@ -207,7 +207,7 @@ fn test_triangulate_with_multiple_holes() {
     assert_eq!(indices.len() % 3, 0);
 }
 
-/// `triangulate_polygon_with_holes_refined`, normal path: the returned
+/// `triangulate_polygon_with_holes_refined_bounded`, normal path: the returned
 /// vertex list starts with exactly the input vertices (`outer ++ holes`;
 /// Steiner points only after them), every index is in range, and — with
 /// boundary splits off — every hole-ring constraint edge survives as an
@@ -227,7 +227,7 @@ fn test_refined_vertex_layout_and_hole_constraints() {
         Point2::new(3.0, 7.0),
     ];
     let (pts, idx) =
-        triangulate_polygon_with_holes_refined(&outer, std::slice::from_ref(&hole)).unwrap();
+        triangulate_polygon_with_holes_refined_bounded(&outer, std::slice::from_ref(&hole), usize::MAX).unwrap();
 
     let n_input = outer.len() + hole.len();
     assert!(pts.len() >= n_input, "input vertices must all be present");
@@ -259,7 +259,7 @@ fn test_refined_vertex_layout_and_hole_constraints() {
     }
 }
 
-/// `triangulate_polygon_with_holes_refined`, degenerate path: a fully
+/// `triangulate_polygon_with_holes_refined_bounded`, degenerate path: a fully
 /// collinear outer ring is declined by the CDT (its closing constraint
 /// passes through the intermediate vertices and cannot be recovered), so the
 /// function must bail to the earcut/fan fallback and still return `Ok` with
@@ -275,7 +275,7 @@ fn test_refined_collinear_outer_falls_back() {
         Point2::new(2.0, 0.0),
         Point2::new(3.0, 0.0),
     ];
-    let (pts, idx) = triangulate_polygon_with_holes_refined(&outer, &[])
+    let (pts, idx) = triangulate_polygon_with_holes_refined_bounded(&outer, &[], usize::MAX)
         .expect("degenerate input must fall back, not error");
     assert_eq!(pts.len(), outer.len(), "fallback must return the input vertex set");
     for (i, p) in outer.iter().enumerate() {
@@ -286,8 +286,8 @@ fn test_refined_collinear_outer_falls_back() {
 }
 
 /// Past the earcut limit, a ring the quality CDT declines is refused; at the
-/// limit it still reaches earcut, and the unbounded function keeps using earcut
-/// at any size.
+/// limit it still reaches earcut, and an unlimited bound keeps using earcut at
+/// any size.
 #[test]
 fn test_refined_bounded_keeps_large_declined_rings_away_from_earcut() {
     let collinear = |n: usize| (0..n).map(|i| Point2::new(i as f64, 0.0)).collect::<Vec<_>>();
@@ -296,7 +296,7 @@ fn test_refined_bounded_keeps_large_declined_rings_away_from_earcut() {
     let past = collinear(limit + 1);
     assert!(triangulate_polygon_with_holes_refined_bounded(&at, &[], limit).is_ok());
     assert!(triangulate_polygon_with_holes_refined_bounded(&past, &[], limit).is_err());
-    assert!(triangulate_polygon_with_holes_refined(&past, &[]).is_ok());
+    assert!(triangulate_polygon_with_holes_refined_bounded(&past, &[], usize::MAX).is_ok());
     let mut hole = collinear(2);
     hole.push(Point2::new(0.5, 0.5));
     let outer = collinear(limit - 2);
@@ -625,4 +625,24 @@ fn planar_face_keeps_the_projection_with_fewer_zero_area_ears() {
         signed += cross.dot(&normal) / normal.norm();
     }
     assert!((signed - normal.norm()).abs() < 1e-9, "covers {signed} of {}", normal.norm());
+}
+
+#[test]
+fn vertical_face_projects_its_hole_in_the_outer_frame_13373() {
+    let ring = |x0, z0, x1, z1| {
+        [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
+            .map(|(x, z)| Point3::new(x, 12., z))
+    };
+    let outer = ring(20., -2., 26., 2.);
+    let hole = ring(21., -1., 23., 1.);
+    let indices = triangulate_planar_face(&outer, &[hole.to_vec()]).unwrap();
+    let points = [outer, hole].concat();
+    let mut area = 0.0;
+    for tri in indices.chunks_exact(3) {
+        let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| points[i as usize]);
+        let normal = (b - a).cross(&(c - a));
+        assert!(normal.y < 0., "outer winding must be retained");
+        area -= 0.5 * normal.y;
+    }
+    assert_eq!(area, 20.0);
 }

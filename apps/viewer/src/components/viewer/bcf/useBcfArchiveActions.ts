@@ -53,7 +53,7 @@ export function useBcfArchiveActions(bcfProject: BCFProject | null, getDefaultPr
         if (isCurrent()) setBcfLoading(false);
       }
     });
-  }, [releaseImport, runImport, setBcfProject, setBcfLoading, setBcfError]);
+  }, [releaseImport, runImport, setBcfProject, setBcfLoading, setBcfError, t]);
 
   const handleImport = useCallback(async (e: ChangeEvent<HTMLInputElement>) => {
     await handleImportFile(e.target.files?.[0]);
@@ -84,7 +84,7 @@ export function useBcfArchiveActions(bcfProject: BCFProject | null, getDefaultPr
         setBcfLoading(false);
       }
     });
-  }, [runExport, bcfProject, setBcfLoading, setBcfError, getDefaultProjectName]);
+  }, [runExport, bcfProject, setBcfLoading, setBcfError, getDefaultProjectName, t]);
 
   return { fileInputRef, handleImport, handleImportClick, handleExport, exporting: exportFlight.busy };
 }

@@ -6,6 +6,7 @@
  *  row in it. Shared so every section reads the same. */
 
 import type { ReactNode } from 'react';
+import { Radio } from '@/components/ui/radio';
 import { ACTIVE_STATE_CLASS } from '@/components/ui/active-state';
 
 export function SettingsGroup({ title, children }: { title: string; children: ReactNode }) {
@@ -68,13 +69,12 @@ export function SettingsChoice<T extends string>({ id, label, value, options, on
             value === option.value ? ACTIVE_STATE_CLASS : 'text-muted-foreground hover:bg-muted hover:text-foreground'
           }`}
         >
-          <input
-            type="radio"
+          <Radio
             name={id}
             value={option.value}
             checked={value === option.value}
             onChange={() => onChange(option.value)}
-            className="sr-only"
+            className="sr-only size-px"
           />
           {option.label}
         </label>

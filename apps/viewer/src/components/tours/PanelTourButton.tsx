@@ -11,6 +11,7 @@
  */
 
 import { GraduationCap } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import { startTour } from '@/lib/tours/controller';
@@ -27,8 +28,7 @@ export function PanelTourButton({ panelId }: { panelId: WorkspacePanelId }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button
-          type="button"
+        <PlainButton
           data-chrome-btn
           data-no-drag
           aria-label={t('tours.panelTourButton.startAriaLabel', { title: tour.title })}
@@ -36,7 +36,7 @@ export function PanelTourButton({ panelId }: { panelId: WorkspacePanelId }) {
           className="h-5 w-5 inline-flex items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
         >
           <GraduationCap className="h-3.5 w-3.5" />
-        </button>
+        </PlainButton>
       </TooltipTrigger>
       <TooltipContent side="bottom">{t('tours.panelTourButton.tooltip', { title: tour.title, count: tour.minutes })}</TooltipContent>
     </Tooltip>

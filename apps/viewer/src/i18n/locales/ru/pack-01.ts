@@ -205,6 +205,8 @@ export const pack01Ru = {
   "anonymizedExport.relations.connectedAriaLabel": "Связанные элементы",
   "anonymizedExport.relations.connectedDepthLabel": "Связанные, глубина",
   "anonymizedExport.relations.openingsLabel": "Проёмы",
+  "anonymizedExport.relations.projectionsLabel": "Выступы",
+  "anonymizedExport.relations.surfaceFeaturesLabel": "Элементы поверхности",
   "anonymizedExport.relations.fillingsLabel": "Заполнения проёмов и основа",
   "anonymizedExport.relations.aggregatesLabel": "Агрегация и вложенность (родители/потомки)",
   "anonymizedExport.relations.typeObjectsLabel": "Объекты типов",
@@ -225,7 +227,7 @@ export const pack01Ru = {
   "anonymizedExport.typeCategoryBar.blockedTitle": "Заблокировано — нажмите, чтобы включить",
   "anonymizedExport.typeCategoryBar.includedTitle": "Включено — нажмите, чтобы заблокировать",
   "anonymizedExport.dialog.title": "Экспорт анонимизированного подмножества",
-  "anonymizedExport.dialog.description": "Экспортируются объекты, выделенные на 3D-виде справа. Анонимизируются только выбранные категории; категории с настройкой «Сохранить» сохраняют исходные значения. Локальные преобразования сохраняются.",
+  "anonymizedExport.dialog.description": "Экспортируются объекты, выделенные на 3D-виде. Анонимизируются только выбранные категории; категории с настройкой «Сохранить» сохраняют исходные значения. Локальные преобразования сохраняются.",
   "anonymizedExport.dialog.otherModelSeedsExcluded": {
     one: "{count} выбранный объект из других моделей не включён",
     few: "{count} выбранных объекта из других моделей не включены",

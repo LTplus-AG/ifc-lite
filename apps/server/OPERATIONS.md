@@ -264,7 +264,7 @@ takes the `cache_key` a parse returned (`{sha256}-{opening_filter}`, plus
 `-q{quality}` for a non-default tessellation quality), the same key
 `GET /api/v1/cache/{cache_key}` takes, and removes every cache entry derived
 from the source file that key names (the
-request, `-json-v2`, `-parquet-vN`, `-parquet-metadata-vN` and `-symbolic-v1`
+request, `-json-vN`, `-parquet-vN`, `-parquet-metadata-vN` and `-symbolic-vN`
 entries, across every opening-filter/tessellation-quality combination) and
 reclaims any content blob none of them, or any unrelated entry, still
 references. It

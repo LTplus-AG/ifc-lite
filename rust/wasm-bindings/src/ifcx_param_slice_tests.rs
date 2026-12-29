@@ -83,3 +83,15 @@ fn a_charge_names_its_input() {
     assert_eq!(given["path"], "#/inputs/a~1b~0c", "{given}");
     assert!(charge(None).get("path").is_none());
 }
+
+/// A boolean the kernel rejects is an evaluation error with its registry code.
+#[test]
+fn a_rejected_boolean_reports_its_code() {
+    let json = json(Diagnostic::bake(BakeError::Rejected {
+        path: "#/representations/0/ops/2/of".into(),
+        reason: "ifc-lite boolean: the result is not closed".into(),
+    }));
+    assert_eq!(json["status"], "evaluation-error", "{json}");
+    assert_eq!(json["code"], "kernelBoolean", "{json}");
+    assert_eq!(json["path"], "#/representations/0/ops/2/of", "{json}");
+}

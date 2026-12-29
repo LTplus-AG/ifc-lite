@@ -6,20 +6,36 @@
 //! the outgoing fan around a vertex. Split out of `mod.rs` for the
 //! module-size ratchet; `SpacePlate::face_half_edges` / `vertex_fan`
 //! construct them.
+//!
+//! Both stop after one step per half-edge in the plate (#14048). An intact
+//! cycle is never longer, so the bound only matters if an edit has left a
+//! `next`/`twin` chain that never returns to its start; then a walk ends
+//! instead of looping forever.
 
 use super::{HalfEdgeId, SpacePlate};
 
 /// Iterator over the half-edges of one face cycle.
 pub(super) struct FaceWalk<'a> {
-    pub(super) plate: &'a SpacePlate,
-    pub(super) start: Option<HalfEdgeId>,
-    pub(super) cur: Option<HalfEdgeId>,
+    plate: &'a SpacePlate,
+    start: Option<HalfEdgeId>,
+    cur: Option<HalfEdgeId>,
+    steps: usize,
+}
+
+impl<'a> FaceWalk<'a> {
+    pub(super) fn new(plate: &'a SpacePlate, start: Option<HalfEdgeId>) -> Self {
+        Self { plate, start, cur: None, steps: 0 }
+    }
 }
 
 impl Iterator for FaceWalk<'_> {
     type Item = HalfEdgeId;
     fn next(&mut self) -> Option<HalfEdgeId> {
         let start = self.start?;
+        self.steps += 1;
+        if self.steps > self.plate.half_edges.len() {
+            return None;
+        }
         let cur = match self.cur {
             None => start,
             Some(c) => {
@@ -37,9 +53,16 @@ impl Iterator for FaceWalk<'_> {
 
 /// Iterator over the outgoing half-edges around a vertex (twin → next).
 pub(super) struct VertexFan<'a> {
-    pub(super) plate: &'a SpacePlate,
-    pub(super) start: Option<HalfEdgeId>,
-    pub(super) cur: Option<HalfEdgeId>,
+    plate: &'a SpacePlate,
+    start: Option<HalfEdgeId>,
+    cur: Option<HalfEdgeId>,
+    steps: usize,
+}
+
+impl<'a> VertexFan<'a> {
+    pub(super) fn new(plate: &'a SpacePlate, start: Option<HalfEdgeId>) -> Self {
+        Self { plate, start, cur: None, steps: 0 }
+    }
 }
 
 impl Iterator for VertexFan<'_> {
@@ -47,6 +70,10 @@ impl Iterator for VertexFan<'_> {
     fn next(&mut self) -> Option<HalfEdgeId> {
         let start = self.start?;
         loop {
+            self.steps += 1;
+            if self.steps > self.plate.half_edges.len() {
+                return None;
+            }
             let cur = match self.cur {
                 None => start,
                 Some(c) => {

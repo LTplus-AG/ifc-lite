@@ -13,6 +13,7 @@ import { NON_MODEL_REASONS, type NonModelReason } from '@/lib/non-model-reasons'
 import { detectFormat } from '@ifc-lite/parser';
 import { detectPointCloudFormat } from './pointCloudFormat';
 import { FORMAT_HEAD_BYTES, headIsZip } from './sourceBuffers';
+import { contextJsonKind } from './contextJson';
 
 /** Scan complete small JSON bodies and sniff HTML or XML roots within this prefix. */
 const NON_MODEL_SCAN_BYTES = 64 * 1024;
@@ -182,6 +183,7 @@ function jsonReason(body: string, ifcxName: boolean): NonModelReason | null {
     return null;
   }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return NON_MODEL_REASONS.json;
+  if (contextJsonKind(value)) return null; // authoritative context decoder validates the complete source
   // A glTF document is JSON with asset.version: a model, however small, never an error response.
   if (typeof (value as { asset?: { version?: unknown } }).asset?.version === 'string') return null;
   if (!('header' in value)) return NON_MODEL_REASONS.json;

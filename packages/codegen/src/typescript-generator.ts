@@ -19,7 +19,7 @@ import {
   generateEnums,
   generateSelectTypes,
 } from './typescript-type-emitters.js';
-import { generateSchemaRegistry } from './typescript-schema-registry.js';
+import { generateSchemaRegistryModules, type SchemaRegistryModules } from './typescript-schema-registry.js';
 
 export interface GeneratedCode {
   entities: string;       // Entity interfaces
@@ -33,13 +33,25 @@ export interface GeneratedCode {
  * Generate all TypeScript code from EXPRESS schema
  */
 export function generateTypeScript(schema: ExpressSchema): GeneratedCode {
-  return {
+  return generateTypeScriptWithRegistry(schema).code;
+}
+
+/**
+ * {@link generateTypeScript} plus the registry's modules, so a caller that also
+ * writes the split files does not build the registry a second time.
+ */
+export function generateTypeScriptWithRegistry(
+  schema: ExpressSchema
+): { code: GeneratedCode; registryModules: SchemaRegistryModules } {
+  const registryModules = generateSchemaRegistryModules(schema);
+  const code: GeneratedCode = {
     entities: generateEntityInterfaces(schema),
     types: generateTypeAliases(schema),
     enums: generateEnums(schema),
     selects: generateSelectTypes(schema),
-    schemaRegistry: generateSchemaRegistry(schema),
+    schemaRegistry: registryModules.selfContained,
   };
+  return { code, registryModules };
 }
 
 /**

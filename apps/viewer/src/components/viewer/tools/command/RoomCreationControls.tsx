@@ -5,6 +5,7 @@
 /** Room creation settings retained when the old panel is removed (#6232/#6531). */
 import { useState } from 'react';
 import { getSchemaRegistryForVersion } from '@ifc-lite/parser';
+import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import type { CommandHudProps } from '@/lib/commands/modeling/types';
 import { initRoomEdit, type RoomPlaceGesture } from '@/lib/commands/modeling/commands/room-place-gesture';
@@ -19,6 +20,7 @@ function roomClassification(schema: string) {
 }
 
 const inputClass = 'min-w-0 flex-1 rounded-sm border border-border bg-background px-1.5 py-0.5 text-xs';
+const textInputClass = `h-auto ${inputClass}`;
 
 export function RoomCreationControls({ gesture, ctx }: CommandHudProps<RoomPlaceGesture>) {
   const { t } = useTranslation();
@@ -29,8 +31,8 @@ export function RoomCreationControls({ gesture, ctx }: CommandHudProps<RoomPlace
     <div className="flex flex-col gap-1.5 border-t border-border pt-1.5" data-room-creation-options>
       <label className="flex items-center justify-between gap-2 text-xs">
         <span>{t('roomTool.options.minArea')}</span>
-        <input
-          className={inputClass} type="number" min={0.001} step={0.1} value={area ?? gesture.minArea}
+        <Input
+          className={textInputClass} type="number" min={0.001} step={0.1} value={area ?? gesture.minArea}
           onChange={(event) => setArea(event.target.value)}
           onBlur={() => {
             const value = Number(area);
@@ -44,7 +46,7 @@ export function RoomCreationControls({ gesture, ctx }: CommandHudProps<RoomPlace
       </label>
       <label className="flex items-center justify-between gap-2 text-xs">
         <span>{t('roomTool.options.namePattern')}</span>
-        <input className={inputClass} value={gesture.namePattern} onChange={(event) => setRoomGesture(ctx, (g) => ({ ...g, namePattern: event.target.value }))} />
+        <Input className={textInputClass} value={gesture.namePattern} onChange={(event) => setRoomGesture(ctx, (g) => ({ ...g, namePattern: event.target.value }))} />
       </label>
       <p className="text-2xs text-muted-foreground">{t('roomTool.options.nameHint', { token: '{n}' })}</p>
       <label className="flex items-center justify-between gap-2 text-xs">
@@ -57,7 +59,7 @@ export function RoomCreationControls({ gesture, ctx }: CommandHudProps<RoomPlace
       {gesture.PredefinedType === 'USERDEFINED' && (
         <label className="flex items-center justify-between gap-2 text-xs">
           <span>{t('roomTool.options.objectType')}</span>
-          <input className={inputClass} value={gesture.ObjectType} onChange={(event) => setRoomGesture(ctx, (g) => ({ ...g, ObjectType: event.target.value }))} />
+          <Input className={textInputClass} value={gesture.ObjectType} onChange={(event) => setRoomGesture(ctx, (g) => ({ ...g, ObjectType: event.target.value }))} />
         </label>
       )}
     </div>

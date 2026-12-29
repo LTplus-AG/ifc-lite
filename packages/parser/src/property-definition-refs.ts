@@ -21,10 +21,13 @@
  * (`property-definition-refs.parity.test.ts`).
  *
  * Semantics, identical to Rust:
- *  - A typed value `NAME(a, b)` is the list `[NAME, a, b]`. It is unwrapped to
- *    its set only when NAME is exactly `IFCPROPERTYSETDEFINITIONSET`
- *    (case-insensitive) and it has ONE argument that is itself a list. Every
- *    other shape keeps its direct arguments as the members.
+ *  - A typed value `NAME(a, b)` names references only when NAME is exactly
+ *    `IFCPROPERTYSETDEFINITIONSET` (case-insensitive). With ONE argument that
+ *    is itself a list it is unwrapped to that set; otherwise its direct
+ *    arguments are the members (`IFCPROPERTYSETDEFINITIONSET(#20)`). Any
+ *    other typed value names none, whether it wraps a set (`IFCOTHERSET((#20))`)
+ *    or one reference (`IFCLABEL(#20)`), alone or inside the definition set
+ *    (`IFCPROPERTYSETDEFINITIONSET(IFCLABEL(#20))`, #14169).
  *  - Members that are not entity references are skipped; nothing is read out
  *    of a nested list, a typed value or a string literal.
  *  - No references at all, or a record that does not tokenize (unbalanced
@@ -34,6 +37,7 @@
  *    of the record.
  */
 
+import { isDecodedTyped } from './decoded-step-kind.js';
 import { readRefId, skipCommas } from './columnar-parser-attributes.js';
 import { findArgumentListOpen } from './step-record-boundary.js';
 import { isKeywordByte, isSpaceByte, opensComment, skipGap as skipTrivia, skipStringLiteral } from './step-lexing.js';
@@ -132,13 +136,6 @@ function readValue(buffer: Uint8Array, pos: number, end: number, depth: number, 
     return next;
 }
 
-/** The items a list-like value holds; a typed value's name is not a reference. */
-function itemsOf(value: Value): Value[] | null {
-    if (Array.isArray(value)) return value;
-    if (typeof value === 'object') return value.args;
-    return null;
-}
-
 /**
  * Entity ids named by the attribute value starting at `pos`, in written order
  * (a repeated id stays repeated, like Rust's `get_refs`; the store boundary
@@ -182,8 +179,10 @@ export function readPropertyDefinitionValue(
     } else if (Array.isArray(value)) {
         members = value;
     } else {
-        const only = value.args.length === 1 ? itemsOf(value.args[0]) : null;
-        members = value.definitionSet && only ? only : value.args;
+        // Only the definition set is unwrapped, and only round a set or its direct
+        // arguments: any other typed value, outside or inside it, names no reference (#14169).
+        const only = value.args.length === 1 && Array.isArray(value.args[0]) ? value.args[0] : null;
+        members = !value.definitionSet ? [] : only ?? value.args;
     }
     const ids: number[] = [];
     // A typed value other than a definition set (`IFCLABEL(#24,#25)`) is no reference list:
@@ -204,9 +203,12 @@ function numericRef(value: unknown): number | null {
 /**
  * The same read over an already DECODED attribute value, for the readers that
  * hold `entity.attributes[5]` rather than record bytes. A decoded typed value
- * is `[NAME, ...args]` (`EntityExtractor` mirrors the Rust tokenizer), so the
- * rule is the byte reader's: unwrap `[IFCPROPERTYSETDEFINITIONSET, [set]]`,
- * otherwise keep the direct members; skip anything that is not a reference.
+ * is `[NAME, value]` (`EntityExtractor` mirrors the Rust tokenizer), so the
+ * rule is the byte reader's: unwrap `[IFCPROPERTYSETDEFINITIONSET, [set]]` to
+ * the set and `[IFCPROPERTYSETDEFINITIONSET, ref]` to the reference, read no
+ * reference from any other typed value, outside or inside the definition set
+ * (#14169), and otherwise keep the direct members; skip anything that is not
+ * a reference.
  *
  * `readRef` says what a reference looks like in the caller's values: the
  * default accepts the parsed numeric ids; a caller whose records also carry
@@ -217,6 +219,11 @@ function numericRef(value: unknown): number | null {
  * as `[20,1500,22]`; the byte reader and Rust give `[20,22]`). A caller whose
  * values may hold such scalars passes a `readRef` that also checks the number
  * names an entity, as `current-type-quantities.ts` does.
+ *
+ * EntityExtractor preserves the STEP kind of ambiguous pairs (#14169).
+ * Caller-built or copied arrays without that provenance retain the IFC name
+ * convention, so only the original decoded arrays distinguish every wrapper
+ * from a list starting with the same text.
  */
 export function propertyDefinitionRefsOfValue(
     value: unknown,
@@ -225,11 +232,14 @@ export function propertyDefinitionRefsOfValue(
     const single = readRef(value);
     if (single !== null) return [single];
     if (!Array.isArray(value)) return [];
-    const wrapped = value.length === 2
-        && typeof value[0] === 'string'
-        && value[0].toUpperCase() === KEYWORD
-        && Array.isArray(value[1]);
-    const members: unknown[] = wrapped ? value[1] : value;
+    let members: unknown[] = value;
+    if (isDecodedTyped(value)) {
+        // A typed value: only the definition set names references, and not
+        // through another typed value inside it (#14169).
+        const inner = value[1];
+        if (value[0].toUpperCase() !== KEYWORD || isDecodedTyped(inner)) return [];
+        members = Array.isArray(inner) ? inner : [inner];
+    }
     const ids: number[] = [];
     for (const member of members) {
         const id = readRef(member);

@@ -128,6 +128,8 @@ await (await import('./lib/wasm-scan-refusal-contracts.mjs')).runScanRefusalCont
 await (await import('./lib/wasm-extrusion-bridge-contracts.mjs')).runExtrusionBridgeContracts(test, ROOT_DIR); // #6306
 await (await import('./lib/rhino-export-contract.mjs')).runRhinoExportContracts(api, test, skip, ROOT_DIR); // Rhino .3dm, hello-wall
 (await import('./lib/usd-export-contract.mjs')).runUsdExportContracts(api, test, skip, ROOT_DIR);
+await (await import('./lib/wasm-simplified-getters-contract.mjs')).runSimplifiedGettersContract(test, ROOT_DIR); // #14200, fixture-free
+await (await import('./lib/wasm-room-corner-limit-contract.mjs')).runRoomCornerLimitContract(test, ROOT_DIR); // #14200, fixture-free
 if (!COLUMN_AVAILABLE) {
   skip('IFC-backed WASM contracts', `column fixture missing — ${FIXTURES_HINT}`);
   const summary = await drainAndFinish({ api, minExecuted: 1, finish: finishContractRun });

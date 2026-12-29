@@ -1,12 +1,12 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { planContext } from './plan.js';
 import { planReceivedTerrainCoverage, type ReceivedTerrainCoverage } from './coverage.js';
 import { SWISS_CONTEXT_CATALOG } from '../providers/swiss-catalog.js';
 import type { ContextBounds, ContextDatasetDescriptor } from '../catalog/types.js';
+import { skipWithoutContextWasm } from '../../../tiles3d/test/context-wasm.js';
 
 const bounds: ContextBounds = [8.54, 47.37, 8.55, 47.38];
 const east: ContextBounds = [8.545, 47.37, 8.55, 47.38];
@@ -21,8 +21,7 @@ const plan = planContext({ bounds, layers: ['terrain'] }, {
 function evidence(dataset: string, regions: ContextBounds[], state: ReceivedTerrainCoverage['state'] = 'complete'): ReceivedTerrainCoverage {
   return { datasetKey: `${dataset}/terrain`, sourceId: `${dataset}@release-v1`, compatibilityKey: key, state, regions };
 }
-const hasRuntime = existsSync(new URL('../../../tiles3d/dist/metadata-wasm/ifc_lite_context_bg.wasm', import.meta.url));
-describe.skipIf(!hasRuntime)('P3 received terrain assembly (build context WASM to enable)', () => {
+describe.skipIf(skipWithoutContextWasm())('P3 received terrain assembly', () => {
   it('uses actual WASM to preserve east-side regional preference after a west-only baseline patch', async () => {
     const result = await planReceivedTerrainCoverage(bounds, plan, key, [evidence('base', [bounds]), evidence('regional', [east])]);
     expect(result.issues).toEqual([]);

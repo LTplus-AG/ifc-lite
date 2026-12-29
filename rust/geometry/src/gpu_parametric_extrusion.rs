@@ -5,9 +5,7 @@
 use super::profiles::ParametricProfileSpec;
 use crate::gpu_parametric_wire::{eval_placed_f32, is_affine_invertible_f32, mat4_to_affine3x4, GpuParametricKind};
 use crate::math::{geom2d::{on_segment, segments_intersect}, v2::{point_in_polygon, point_segment_distance}};
-use crate::processors::extrusion::plan::ExtrusionPlan;
 use crate::profile::Profile2D;
-use crate::router::processing::SourceHygiene;
 use crate::{coord_is_large, GeometryRouter};
 use nalgebra::{Matrix4, Point2, Point3, Vector3};
 
@@ -22,8 +20,9 @@ pub(super) fn extrusion_rounding_bound(
     half_extents: Vector3<f64>,
     unit_scale: f64,
 ) -> Option<Vector3<f64>> {
-    // CPU extrusion transforms preserve index order under reflection. The
-    // compute shader flips winding there, so this IFC element must use CPU.
+    // The compute shader flips winding under any reflection. The CPU does so
+    // where a mapping is applied, not in the extrusion's own transform, and the
+    // two orders are not compared, so a reflected element stays on the CPU.
     if !(placed.fixed_view::<3, 3>(0, 0).determinant() > 0.0)
         || !is_affine_invertible_f32(&mat4_to_affine3x4(placed))
         || !(unit_scale as f32).is_normal()
@@ -55,27 +54,6 @@ pub(super) fn same_sampled_contours(cpu: &Profile2D, gpu: &Profile2D) -> bool {
     same_ring(&cpu.outer, &gpu.outer)
         && cpu_holes.clone().count() == gpu.holes.len()
         && cpu_holes.zip(&gpu.holes).all(|(cpu, gpu)| same_ring(cpu, gpu))
-}
-
-/// Whether the CPU mesh of this extrusion stays closed after source hygiene.
-///
-/// GPU sanitizing drops nearly collinear ring vertices that the CPU keeps on
-/// its side walls. Its ear-clipped cap can then carry a sliver at such a
-/// vertex, which source hygiene removes, leaving three open CPU edges where the
-/// GPU mesh is closed. Callers ask only when sanitizing changed a ring.
-pub(super) fn cpu_extrusion_closes(plan: &ExtrusionPlan, router: &GeometryRouter) -> bool {
-    plan.evaluate().is_ok_and(|mut mesh| {
-        // Hygiene's sliver cut is absolute, so it must see metres, as the CPU
-        // item path scales before it. A far raw-coordinate item may also be
-        // rebased there, which this probe cannot repeat: it stays on the CPU.
-        crate::router::processing::finish_item_mesh(&mut mesh, router.unit_scale(), None);
-        let far = |p: &[f32]| crate::coord_is_large((f64::from(p[0]), f64::from(p[1]), f64::from(p[2])));
-        if router.has_rtc_offset() && mesh.positions.chunks_exact(3).any(far) {
-            return false;
-        }
-        SourceHygiene::Watertight.for_router(router).apply(&mut mesh);
-        crate::exact_topology::strict_closed_mesh(&mesh)
-    })
 }
 
 /// Compare the actual rounding steps for translated, axis-aligned rectangles.
@@ -239,9 +217,9 @@ pub(super) fn parametric_widths(spec: &ParametricProfileSpec, depth: f64) -> Vec
     Vector3::new(x, y, depth)
 }
 
-type Ring = Vec<[f64; 2]>;
+pub(super) type Ring = Vec<[f64; 2]>;
 
-fn ring_edges(ring: &[[f64; 2]]) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ {
+pub(super) fn ring_edges(ring: &[[f64; 2]]) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ {
     ring.iter().copied().zip(ring.iter().copied().cycle().skip(1))
 }
 
@@ -325,8 +303,19 @@ pub(super) fn profile_widths(profile: &Profile2D, cx: f64, cy: f64) -> Option<([
 
 #[cfg(test)]
 mod tests {
-    use super::{profile_widths, Profile2D};
-    use nalgebra::Point2;
+    use super::{extrusion_rounding_bound, profile_widths, Profile2D};
+    use nalgebra::{Matrix4, Point2, Vector3};
+
+    #[test]
+    fn a_reflected_placement_stays_on_the_cpu_12952() {
+        // The CPU mesher keeps index order under a reflection; the shader
+        // flips it. A placed frame with det <= 0 must not reach the GPU.
+        let half = Vector3::new(1., 1., 1.);
+        let id = Matrix4::identity();
+        assert!(extrusion_rounding_bound(&id, &id, &id, half, 1.).is_some());
+        let mirror = Matrix4::new_nonuniform_scaling(&Vector3::new(1., 1., -1.));
+        assert!(extrusion_rounding_bound(&id, &id, &mirror, half, 1.).is_none());
+    }
 
     #[test]
     fn ambiguous_polygon_topologies_do_not_get_gpu_caps_12952() {

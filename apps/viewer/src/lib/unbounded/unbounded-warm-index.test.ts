@@ -3,9 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
+import { GEOMETRY_OUTPUT_REVISION } from '../../hooks/geometryCacheKey.js';
 import { EntityBlockIndex, serializeBlocksToBuffer } from './entity-block-index.js';
-import { UNBOUNDED_MANIFEST_VERSION, type UnboundedManifest } from './opfs-storage-host.js';
+import { isValidUnboundedManifest, UNBOUNDED_MANIFEST_VERSION, type UnboundedManifest } from './opfs-storage-host.js';
 import { serializeTilesMeta } from './tile-codec.js';
 import { UnboundedDataStore } from './unbounded-data-store.js';
 import { serializeSpatialTree } from './unbounded-spatial-tree.js';
@@ -18,7 +19,8 @@ function warmRecord() {
   index.appendBatch(one, one, Uint32Array.of(55), Uint32Array.of(0), Uint32Array.of(20));
   const empty = { count: 0, fences: [] };
   const manifest: UnboundedManifest = {
-    version: UNBOUNDED_MANIFEST_VERSION, fingerprint: 'key', fileName: 'wall.ifc', fileSize: 104, lastModified: 0,
+    version: UNBOUNDED_MANIFEST_VERSION, geometryRevision: GEOMETRY_OUTPUT_REVISION,
+    fingerprint: 'key', fileName: 'wall.ifc', fileSize: 104, lastModified: 0,
     schema: 'IFC4', stripeHashes: ['0123456789abcdef'], lengthScale: 0.001, planeAngleToRadians: Math.PI / 180,
     knownRepMapIds: [0xffffffff], rtcZup: [0, 0, 0], needsShift: false,
     boundsMinYup: [0, 0, 0], boundsMaxYup: [1, 1, 1], tileCount: 1,
@@ -54,6 +56,36 @@ describe('streaming cache boundary (#13165)', () => {
     assert.notEqual(key, await streamingFileKey(file('B')));
   });
 
+  for (const date of [0, undefined]) {
+    it(`#15259 gives each file with an unknown date (${date}) its own key`, async () => {
+      const file = () => Object.defineProperty(new File(['same bytes'], 'model.ifc'), 'lastModified', { value: date });
+      const a = file();
+      assert.equal(await streamingFileKey(a), await streamingFileKey(a));
+      assert.notEqual(await streamingFileKey(a), await streamingFileKey(file()));
+    });
+  }
+
+  it('rebuilds an index from before the lookup of placements', () => {
+    const { manifest } = warmRecord();
+    assert.equal(isValidUnboundedManifest(manifest, manifest.fileSize, manifest.lastModified), true);
+    // Version 3, in viewer 18.0.0, has a tile at the origin for each product whose placement the scanner could not follow.
+    assert.equal(isValidUnboundedManifest({ ...manifest, version: 3 }, manifest.fileSize, manifest.lastModified), false);
+  });
+
+  it('repeats what the scan reported about the units, which a saved index does not read again (#14664)', () => {
+    const warm = warmRecord();
+    const warn = mock.method(console, 'warn', () => undefined);
+    const open = (unitReports?: string[]) => {
+      warn.mock.resetCalls();
+      const hit = decodeWarmIndex({ ...warm, manifest: { ...warm.manifest, unitReports } }, 'key');
+      return [hit !== null, ...warn.mock.calls.map(call => (call.arguments as unknown[])[0])];
+    };
+    const reports = ['units: Unrecognized SI prefix "BANANA"', 'units: Unrecognized SI prefix "CHERRY"'];
+    assert.deepEqual([open(reports), open([]), open()], [[true, ...reports], [true], [true]]);
+    for (const damaged of [[7], 7, {}, null]) assert.deepEqual(open(damaged as unknown as string[]), [false]);
+    warn.mock.restore();
+  });
+
   it('checks the coordinate frame, STEP preamble, index offsets and tile counts before hydration', () => {
     const warm = warmRecord();
     const hit = decodeWarmIndex(warm, 'key');
@@ -67,6 +99,18 @@ describe('streaming cache boundary (#13165)', () => {
       assert.equal(decodeWarmIndex({ ...warm, manifest: { ...warm.manifest, ...patch } }, 'key'), null);
     }
     assert.equal(decodeWarmIndex({ ...warm, spatialTreeBuf: new ArrayBuffer(0) }, 'key'), null);
+  });
+
+  it('takes an index whose blocks were joined back from the disk (#14661)', () => {
+    const warm = warmRecord(), index = new EntityBlockIndex(64, 4);
+    // Ids that go down, and far lower ones behind them.
+    const ids = Uint32Array.of(9005, 9004, 9003, 3, 2, 1);
+    index.appendBatch(ids, ids, ids.map((_, i) => 10 * i), new Uint32Array(6), new Uint32Array(6).fill(10));
+    const blocks = decodeWarmIndex({ ...warm, blocksBuf: serializeBlocksToBuffer(index.finalize()) }, 'key')?.result.blocks;
+    assert.ok(blocks);
+    // Four blocks were full. The last two came after that.
+    assert.deepEqual([...blocks.minIds], [1, 2, 3, 9003]);
+    assert.deepEqual(EntityBlockIndex.fromSerialized(blocks).findSpansForId(9004), [{ start: 0, byteLength: 30 }]);
   });
 
   it('requests a rebuild for a changed stripe exactly once, while cancellation leaves the cache alone', async () => {

@@ -23,6 +23,7 @@
 import { trackExportCompleted } from '@/lib/analytics';
 import type { GeometryDiagnostics, TessellationQuality } from '@ifc-lite/geometry';
 import type { FederatedModel } from '../store/types';
+import type { MixedProjectUnits } from './units/mixed-project-units';
 import { modelSource } from './model-source-format';
 import { buildExportFilename, downloadFile } from './export/download';
 
@@ -50,6 +51,10 @@ export interface ModelLoadReportFields {
    *  not be decoded (F2, #8341), from the geometry stream's `complete` event.
    *  `undefined` = unknown (older wasm, cache/server/GLB/IFCX), never "none". */
   omittedTypeRecords?: number;
+  /** Units in which the file's projects differ although the whole file is drawn
+   *  in the first project's (#14566). Absent or empty = none found; a server
+   *  load has no source to read them from. */
+  mixedProjectUnits?: MixedProjectUnits[];
 }
 
 /**
@@ -66,10 +71,12 @@ export function buildModelLoadReportPatch(
   format: string,
   patch?: Pick<ModelLoadReportFields, 'loadPath' | 'tessellationTier' | 'skipSmallCuts'>,
   omittedTypeRecords?: number,
+  mixedProjectUnits?: MixedProjectUnits[],
 ): ModelLoadReportFields {
   return {
     diagnostics: loadDiagnostics,
     omittedTypeRecords,
+    mixedProjectUnits,
     loadFormat: format,
     loadPath: patch?.loadPath,
     tessellationTier: patch?.tessellationTier,
@@ -121,6 +128,8 @@ export interface LoadReportSummary {
   diagnostics: GeometryDiagnostics | null;
   /** See `ModelLoadReportFields.omittedTypeRecords`; the panel words it per locale. */
   omittedTypeRecords: number | undefined;
+  /** See `ModelLoadReportFields.mixedProjectUnits`; the panel words it per locale. */
+  mixedProjectUnits: MixedProjectUnits[];
   /** Actionable, human-readable lines — each names what happened AND what a
    *  user can do about it. Empty when nothing diagnostic-worthy was found. */
   actions: string[];
@@ -161,9 +170,8 @@ function buildActions(model: FederatedModel, d: GeometryDiagnostics | null): str
     const refusals = d.totalBudgetRefusals ?? d.budgetRefusals?.length ?? 0;
     if (refusals > 0) {
       actions.push(
-        `${refusals} work budget refusal(s) stopped representation expansion — ` +
-          'these elements are missing or incomplete in the 3D view; inspect the affected ' +
-          'entities and simplify their mapped representations in the source model.',
+        `${refusals} work budget refusal(s) — elements may be missing or incomplete in the 3D view. ` +
+          'Check the affected entities and simplify their mapped representations or openings in the source model.',
       );
     }
     if ((d.oversizedRefDrops ?? 0) > 0) {
@@ -233,6 +241,7 @@ export function buildLoadReport(model: FederatedModel): LoadReportSummary {
   const actions = buildActions(model, d);
   const affectedEntities = buildAffectedEntities(model, d);
   const omittedTypeRecords = model.omittedTypeRecords;
+  const mixedProjectUnits = model.mixedProjectUnits ?? [];
   const source = modelSource(model);
   return {
     modelId: model.id,
@@ -248,10 +257,11 @@ export function buildLoadReport(model: FederatedModel): LoadReportSummary {
     diagnosticsAvailable,
     diagnostics: d,
     omittedTypeRecords,
+    mixedProjectUnits,
     actions,
     affectedEntities,
     isClean: diagnosticsAvailable && actions.length === 0 && affectedEntities.length === 0
-      && !hasOmittedTypeRecords({ omittedTypeRecords }),
+      && !hasOmittedTypeRecords({ omittedTypeRecords }) && mixedProjectUnits.length === 0,
   };
 }
 
@@ -279,6 +289,7 @@ export function buildLoadReportJSON(reports: readonly LoadReportSummary[]): Reco
       diagnosticsAvailable: r.diagnosticsAvailable,
       diagnostics: r.diagnostics,
       omittedTypeRecords: r.omittedTypeRecords,
+      mixedProjectUnits: r.mixedProjectUnits,
       actions: r.actions,
       affectedEntities: r.affectedEntities,
       isClean: r.isClean,

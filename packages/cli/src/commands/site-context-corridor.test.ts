@@ -6,7 +6,10 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { skipWithoutContextWasm } from '../../../tiles3d/test/context-wasm.js';
 import { siteContextCommand } from './site-context.js';
+
+const skipContextWasm = skipWithoutContextWasm();
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -28,7 +31,7 @@ describe('CLI --plan-corridor and --import-footprints --massing via real Rust WA
     },
   });
 
-  it('plans a southern-hemisphere corridor per frame and writes chainage receipts', async () => {
+  it.skipIf(skipContextWasm)('plans a southern-hemisphere corridor per frame and writes chainage receipts', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ifc-cli-corridor-'));
     dirs.push(dir);
     const reqPath = join(dir, 'corridor.json');
@@ -52,7 +55,7 @@ describe('CLI --plan-corridor and --import-footprints --massing via real Rust WA
     }
   });
 
-  it('refuses to relabel one axis into a second frame (#14197)', async () => {
+  it.skipIf(skipContextWasm)('refuses to relabel one axis into a second frame (#14197)', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ifc-cli-corridor-'));
     dirs.push(dir);
     const reqPath = join(dir, 'corridor.json');

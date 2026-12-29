@@ -289,3 +289,58 @@ fn pathological_ragged_row_count_fails_fast_not_hangs() {
         "ragged-row grid must fail within the deterministic bound, took {elapsed:?}"
     );
 }
+
+/// A quarter-cylinder face over x, y >= 0, z in [0, 3] on `surface` (#10).
+fn cylinder_face(surface: &str) -> String {
+    format!("#1=IFCADVANCEDFACE((#2),#10,.T.);#2=IFCFACEOUTERBOUND(#3,.T.);\n\
+        #3=IFCEDGELOOP((#21,#22,#23,#24));\n\
+        #21=IFCORIENTEDEDGE(*,*,#51,.T.);#22=IFCORIENTEDEDGE(*,*,#52,.T.);\n\
+        #23=IFCORIENTEDEDGE(*,*,#53,.T.);#24=IFCORIENTEDEDGE(*,*,#54,.T.);\n\
+        #51=IFCEDGECURVE(#31,#32,$,.T.);#52=IFCEDGECURVE(#32,#33,$,.T.);\n\
+        #53=IFCEDGECURVE(#33,#34,$,.T.);#54=IFCEDGECURVE(#34,#31,$,.T.);\n\
+        #31=IFCVERTEXPOINT(#41);#32=IFCVERTEXPOINT(#42);#33=IFCVERTEXPOINT(#43);#34=IFCVERTEXPOINT(#44);\n\
+        #41=IFCCARTESIANPOINT((2.,0.,0.));#42=IFCCARTESIANPOINT((0.,2.,0.));\n\
+        #43=IFCCARTESIANPOINT((0.,2.,3.));#44=IFCCARTESIANPOINT((2.,0.,3.));\n\
+        #11=IFCAXIS2PLACEMENT3D(#12,$,$);#12=IFCCARTESIANPOINT((0.,0.,0.));{surface}")
+}
+
+fn lower_cylinder(surface: &str) -> Result<Option<CylinderPlan>> {
+    let source = cylinder_face(surface);
+    let mut decoder = EntityDecoder::new(&source);
+    let face = decoder.decode_by_id(1).unwrap();
+    let surface = decoder.decode_by_id(10).unwrap();
+    let _ = crate::processors::take_face_refused();
+    lower_cylindrical(&face, &surface, &mut decoder, TessellationQuality::Medium, (0.0, 0.0, 0.0))
+}
+
+#[test]
+fn a_cylinder_whose_radius_is_not_a_positive_length_refuses_its_face_counted_a068() {
+    assert!(lower_cylinder("#10=IFCCYLINDRICALSURFACE(#11,2.);").unwrap().is_some());
+    assert!(crate::processors::take_face_refused().is_empty());
+    // Zero divided the height-segment count by zero; a negative radius drew
+    // the patch on the far side of the axis from its bounds; a missing one
+    // was refused without counting it, so the face vanished silently.
+    for surface in [
+        "#10=IFCCYLINDRICALSURFACE(#11,0.);",
+        "#10=IFCCYLINDRICALSURFACE(#11,-2.);",
+        "#10=IFCCYLINDRICALSURFACE(#11,$);",
+    ] {
+        assert!(lower_cylinder(surface).is_err(), "{surface}");
+        assert_eq!(crate::processors::take_face_refused(), [ifc_lite_core::IfcType::IfcAdvancedFace], "{surface}");
+    }
+}
+
+#[test]
+fn a_cylinder_whose_position_does_not_resolve_refuses_its_face_counted_a068() {
+    assert!(lower_cylinder("#10=IFCCYLINDRICALSURFACE(#999,2.);").is_err());
+    assert_eq!(crate::processors::take_face_refused(), [ifc_lite_core::IfcType::IfcAdvancedFace]);
+}
+
+#[test]
+fn missing_cylinder_placement_is_a_counted_refusal_14118() {
+    for position in ["$", "42."] {
+        let surface = format!("#10=IFCCYLINDRICALSURFACE({position},2.);");
+        assert!(lower_cylinder(&surface).is_err(), "{surface}");
+        assert_eq!(crate::processors::take_face_refused(), [ifc_lite_core::IfcType::IfcAdvancedFace]);
+    }
+}

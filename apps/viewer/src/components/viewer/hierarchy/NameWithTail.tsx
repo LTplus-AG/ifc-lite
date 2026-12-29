@@ -30,7 +30,7 @@ export function NameWithTail({ name, className }: { name: string; className?: st
   const [head, tail] = splitNameForMiddleEllipsis(name);
   if (!tail) return <span className={cn('min-w-0 truncate', className)}>{name}</span>;
   return (
-    <span className={cn('flex min-w-0', className)}>
+    <span className={cn('flex min-w-0 overflow-hidden', className)}>
       <span className="min-w-0 truncate">{head}</span>
       <span className="shrink-0 whitespace-pre">{tail}</span>
     </span>

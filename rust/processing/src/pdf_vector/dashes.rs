@@ -29,6 +29,82 @@ pub(super) fn supported(commands: &[f64], _close_last: bool, pattern: &[f64]) ->
     true
 }
 
+/// The effective even pattern: PDF repeats an odd dash array once.
+fn even(pattern: &[f64]) -> Vec<f64> {
+    let mut effective = pattern.to_vec();
+    if effective.len() % 2 == 1 {
+        effective.extend_from_slice(pattern);
+    }
+    effective
+}
+
+/// Pattern index and its remaining length at the start of a subpath. Phase is
+/// normalized over the cycle of `pattern`, which callers pass already in its
+/// effective even form.
+fn start(pattern: &[f64], phase: f64) -> (usize, f64) {
+    let cycle: f64 = pattern.iter().sum();
+    let mut offset = phase.rem_euclid(cycle);
+    let mut index = 0;
+    while offset >= pattern[index] {
+        offset -= pattern[index];
+        index = (index + 1) % pattern.len();
+    }
+    (index, pattern[index] - offset)
+}
+
+/// Length of the closed ring through `points`, closing edge included.
+fn perimeter(points: &[Point]) -> f64 {
+    (0..points.len())
+        .map(|i| {
+            let [a, b] = [points[i], points[(i + 1) % points.len()]];
+            (b[0] - a[0]).hypot(b[1] - a[1])
+        })
+        .sum()
+}
+
+/// Visit each straight subpath as `(points, closed)`. After `h` the current
+/// point only starts a new subpath if a segment follows. Qualification and
+/// expansion share this walk, so they always see the same subpaths.
+fn walk(
+    commands: &[f64],
+    close_last: bool,
+    mut visit: impl FnMut(&[Point], bool) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut points = Vec::new();
+    let mut just_closed = false;
+    let mut cursor = 0;
+    while cursor < commands.len() {
+        match commands[cursor] {
+            0. => {
+                visit(&points, false)?;
+                points.clear();
+                points.push([commands[cursor + 1], commands[cursor + 2]]);
+                cursor += 3;
+                just_closed = false;
+            }
+            1. => {
+                points.push([commands[cursor + 1], commands[cursor + 2]]);
+                cursor += 3;
+                just_closed = false;
+            }
+            4. => {
+                if !just_closed {
+                    visit(&points, true)?;
+                }
+                points.truncate(1);
+                cursor += 1;
+                just_closed = true;
+            }
+            _ => return Err("Planner invariant: unsupported dashed PDF path reached expansion".into()),
+        }
+    }
+    if just_closed {
+        Ok(())
+    } else {
+        visit(&points, close_last)
+    }
+}
+
 /// A capped closed dash whose first on interval covers the whole perimeter has
 /// coincident, independently capped ends. The general open-stroke contour is
 /// self-touching there, so this remains an explicit topology omission until it
@@ -39,67 +115,93 @@ pub(super) fn has_capped_loop(
     pattern: &[f64],
     phase: f64,
 ) -> bool {
-    let mut effective = pattern.to_vec();
-    if effective.len() % 2 == 1 {
-        effective.extend_from_slice(pattern);
-    }
-    let cycle: f64 = effective.iter().sum();
-    let mut offset = phase.rem_euclid(cycle);
-    let mut index = 0;
-    while offset >= effective[index] {
-        offset -= effective[index];
-        index = (index + 1) % effective.len();
-    }
-    if index % 2 == 1 {
-        return false;
-    }
-    let first_on_left = effective[index] - offset;
-    let qualifies = |points: &[[f64; 2]], closed: bool| {
-        if !closed || points.len() < 2 {
-            return false;
+    let (index, first_on_left) = start(&even(pattern), phase);
+    let mut found = false;
+    // An unsupported opcode ends the walk early; `supported` refuses those
+    // paths before any seam check runs.
+    let _ = walk(commands, close_last, |points, closed| {
+        if index % 2 == 1 || !closed || points.len() < 2 {
+            return Ok(());
         }
         let points = if points.first() == points.last() {
             &points[..points.len() - 1]
         } else {
             points
         };
-        let perimeter = (0..points.len())
-            .map(|i| {
-                let [a, b] = [points[i], points[(i + 1) % points.len()]];
-                (b[0] - a[0]).hypot(b[1] - a[1])
-            })
-            .sum::<f64>();
+        let perimeter = perimeter(points);
         let error = 32.
             * f64::EPSILON
             * perimeter.abs().max(first_on_left.abs())
             * points.len() as f64;
-        perimeter.is_finite()
-            && (perimeter <= first_on_left || (perimeter - first_on_left).abs() <= error)
-    };
-    let mut points = Vec::new();
-    let mut cursor = 0;
-    while cursor < commands.len() {
-        match commands[cursor] {
-            0. => {
-                points.clear();
-                points.push([commands[cursor + 1], commands[cursor + 2]]);
-                cursor += 3;
-            }
-            1. => {
-                points.push([commands[cursor + 1], commands[cursor + 2]]);
-                cursor += 3;
-            }
-            4. => {
-                if qualifies(&points, true) {
-                    return true;
-                }
-                points.truncate(1);
-                cursor += 1;
-            }
-            _ => return false,
-        }
+        found |= perimeter.is_finite()
+            && (perimeter <= first_on_left || (perimeter - first_on_left).abs() <= error);
+        Ok(())
+    });
+    found
+}
+
+/// Check the expanded coordinates, after the planner's own boundary snaps.
+/// A geometry error belongs to the planner. Running out of preparation work
+/// must refuse the page here: the planner starts with a fresh allowance.
+pub(super) fn has_coincident_caps(
+    commands: &[f64],
+    close_last: bool,
+    pattern: &[f64],
+    phase: f64,
+    join_seam: bool,
+    round_cap: bool,
+    remaining: &mut u64,
+) -> Result<bool, String> {
+    if !join_seam && has_capped_loop(commands, close_last, pattern, phase) {
+        return Ok(true);
     }
-    qualifies(&points, close_last)
+    let effective = even(pattern);
+    let mut found = false;
+    walk(commands, close_last, |points, closed| {
+        let Some(first) = points.first().filter(|_| closed && !found) else {
+            return Ok(());
+        };
+        found = if points.iter().all(|p| p == first) {
+            // PDF 32000 8.5.3.2 paints a degenerate closed subpath as a dot
+            // under round caps. Expansion has no run for it, so the planner
+            // would drop that dot silently.
+            round_cap
+        } else {
+            let n = points.len() as f64;
+            let ring = perimeter(points);
+            let magnitude = points.iter().flatten().fold(0_f64, |m, c| m.max(c.abs()));
+            // Interpolation rounds coordinates. Only the length sum accumulates
+            // error across edges. Neither comparison depends on the unused
+            // part of the pattern, which can be much larger than the page.
+            let endpoint_error = 4. * f64::EPSILON * magnitude;
+            let length_error = n * (endpoint_error + 4. * f64::EPSILON * ring);
+            // A run that folds back at a hairpin vertex can also end where it
+            // started; only one that wraps the whole ring has coincident caps.
+            let meets = |run: &DashRun| match run.points.as_slice() {
+                [a, _, .., b] if !run.closed => {
+                    let length: f64 = run
+                        .points
+                        .windows(2)
+                        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                        .sum();
+                    (b[0] - a[0]).hypot(b[1] - a[1]) <= endpoint_error && ring - length <= length_error
+                }
+                _ => false,
+            };
+            match subpath(points, true, join_seam, &effective, phase, remaining) {
+                Ok(runs) => runs.iter().any(meets),
+                Err(DashError::Geometry(_)) => false,
+                Err(DashError::Budget(_)) => return Err("PDF dash seam checks exceed shared work budget".into()),
+            }
+        };
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+enum DashError {
+    Budget(String),
+    Geometry(&'static str),
 }
 
 #[derive(Debug, PartialEq)]
@@ -113,10 +215,10 @@ fn point_at(a: Point, b: Point, distance: f64, length: f64) -> Point {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
 }
 
-fn finish(run: &mut Vec<Point>, runs: &mut Vec<Vec<Point>>) -> Result<(), String> {
+fn finish(run: &mut Vec<Point>, runs: &mut Vec<Vec<Point>>) -> Result<(), DashError> {
     if run.len() > 1 {
         if runs.len() == MAX_DASH_RUNS {
-            return Err("PDF dashed stroke exceeds 1024 visible run pieces".into());
+            return Err(DashError::Geometry("PDF dashed stroke exceeds 1024 visible run pieces"));
         }
         runs.push(std::mem::take(run));
     }
@@ -130,7 +232,7 @@ fn finish(run: &mut Vec<Point>, runs: &mut Vec<Vec<Point>>) -> Result<(), String
 fn subpath(
     points: &[Point], closed: bool, join_seam: bool, pattern: &[f64], phase: f64,
     remaining: &mut u64,
-) -> Result<Vec<DashRun>, String> {
+) -> Result<Vec<DashRun>, DashError> {
     let points = if closed && points.len() > 1 && points.first() == points.last() {
         &points[..points.len() - 1]
     } else {
@@ -141,15 +243,9 @@ fn subpath(
     }
     let cycle: f64 = pattern.iter().sum();
     if !cycle.is_finite() || cycle <= 0. {
-        return Err("PDF dash cycle exceeds numeric range".into());
+        return Err(DashError::Geometry("PDF dash cycle exceeds numeric range"));
     }
-    let mut offset = phase.rem_euclid(cycle);
-    let mut pattern_index = 0;
-    while offset >= pattern[pattern_index] {
-        offset -= pattern[pattern_index];
-        pattern_index = (pattern_index + 1) % pattern.len();
-    }
-    let mut dash_left = pattern[pattern_index] - offset;
+    let (mut pattern_index, mut dash_left) = start(pattern, phase);
     let starts_on = pattern_index % 2 == 0;
     let mut run = Vec::new();
     let segment_count = points.len() - usize::from(!closed);
@@ -159,14 +255,14 @@ fn subpath(
         let [a, b] = [points[i], points[(i + 1) % points.len()]];
         let length = (b[0] - a[0]).hypot(b[1] - a[1]);
         if !length.is_finite() || length == 0. {
-            return Err("PDF dashed stroke has a zero-length segment".into());
+            return Err(DashError::Geometry("PDF dashed stroke has a zero-length segment"));
         }
         let mut travelled = 0.;
         while travelled < length {
             // Charge before each output decision. Tiny patterns over long
             // segments terminate on the shared page budget without allocating
             // an attacker-controlled number of runs.
-            charge(remaining, 8)?;
+            charge(remaining, 8).map_err(DashError::Budget)?;
             decisions = decisions.saturating_add(1);
             let segment_left = length - travelled;
             // `dash_left` and `segment_left` arrive through independent chains
@@ -187,7 +283,7 @@ fn subpath(
             if coincident_boundary
                 && progress_error * 4. >= dash_left.abs().min(segment_left.abs())
             {
-                return Err("PDF dash boundary is unresolved at numeric precision".into());
+                return Err(DashError::Geometry("PDF dash boundary is unresolved at numeric precision"));
             }
             let step = if coincident_boundary {
                 segment_left
@@ -195,7 +291,7 @@ fn subpath(
                 dash_left.min(segment_left)
             };
             if step <= 0. || travelled + step == travelled {
-                return Err("PDF dash cannot advance at numeric precision".into());
+                return Err(DashError::Geometry("PDF dash cannot advance at numeric precision"));
             }
             let start = point_at(a, b, travelled, length);
             travelled += step;
@@ -247,58 +343,16 @@ pub(super) fn expand(
     if pattern.is_empty() || pattern.iter().any(|length| !length.is_finite() || *length <= 0.) {
         return Err("Planner invariant: unsupported PDF dash pattern reached expansion".into());
     }
-    let mut effective = pattern.to_vec();
-    if effective.len() % 2 == 1 {
-        effective.extend_from_slice(pattern);
-    }
+    let effective = even(pattern);
     let mut runs = Vec::new();
-    let mut points = Vec::new();
-    let mut just_closed = false;
-    let mut cursor = 0;
-    while cursor < commands.len() {
-        match commands[cursor] {
-            0. => {
-                append_subpath(
-                    &mut runs,
-                    subpath(&points, false, false, &effective, phase, remaining)?,
-                )?;
-                points.clear();
-                points.push([commands[cursor + 1], commands[cursor + 2]]);
-                cursor += 3;
-                just_closed = false;
-            }
-            1. => {
-                points.push([commands[cursor + 1], commands[cursor + 2]]);
-                cursor += 3;
-                just_closed = false;
-            }
-            4. => {
-                if !just_closed {
-                    append_subpath(
-                        &mut runs,
-                        subpath(&points, true, join_seam, &effective, phase, remaining)?,
-                    )?;
-                }
-                points.truncate(1);
-                cursor += 1;
-                just_closed = true;
-            }
-            _ => return Err("Planner invariant: unsupported dashed PDF path reached expansion".into()),
-        }
-    }
-    if !just_closed {
-        append_subpath(
-            &mut runs,
-            subpath(
-                &points,
-                close_last,
-                join_seam,
-                &effective,
-                phase,
-                remaining,
-            )?,
-        )?;
-    }
+    walk(commands, close_last, |points, closed| {
+        let next = subpath(points, closed, join_seam, &effective, phase, remaining)
+            .map_err(|error| match error {
+                DashError::Budget(message) => message,
+                DashError::Geometry(message) => message.into(),
+            })?;
+        append_subpath(&mut runs, next)
+    })?;
     Ok(runs)
 }
 

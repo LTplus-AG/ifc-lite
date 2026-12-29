@@ -134,17 +134,20 @@ impl PropertyDecoder {
     }
 
     /// Decode one `IfcPropertySet`. `None` when `HasProperties` (attribute 4)
-    /// is absent or a member list does not resolve; a member that is not in
-    /// scope, or does not decode, is left out and the set keeps the rest.
+    /// is absent or not a list; a member that is not in scope, is not a
+    /// reference, or does not decode (a dangling id) is left out and the set
+    /// keeps the rest, as `properties::extract_properties` and the browser do.
     ///
     /// Complex properties are charged to the budget in the order the sets
     /// are decoded, so the property a budget cuts is the same on every run
     /// for one decoding order.
     pub fn decode_set(&mut self, decoder: &mut EntityDecoder, def: &DecodedEntity) -> Option<PropertySetRow> {
         let name = def.string_at(slot::IfcPropertySet::NAME).map(str::to_string);
-        let members = decoder.resolve_ref_list(def.attr(slot::IfcPropertySet::HAS_PROPERTIES)?).ok()?;
+        let refs = def.attr(slot::IfcPropertySet::HAS_PROPERTIES)?.as_list()?;
         let mut properties = Vec::new();
-        for member in &members {
+        for id in refs.iter().filter_map(|item| item.as_entity_ref()) {
+            let Ok(member) = decoder.decode_by_id(id) else { continue };
+            let member = &member;
             let Some(kind) = PropertyKind::of(&member.ifc_type) else { continue };
             if self.scope == PropertyScope::SingleValueOnly && kind != PropertyKind::Single {
                 continue;

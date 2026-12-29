@@ -9,6 +9,7 @@ import { Picker } from './picker.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { RenderOptions, BatchedMesh, Mesh } from './types.js';
 import type { Scene } from './scene.js';
+import { decodeSceneSnapshot, encodeSceneSnapshot, type SceneSnapshot } from './scene-snapshot.js';
 import { replayReleasedGeometry } from './released-geometry-replay-lazy.js';
 import { OpaqueVisibilityPass } from './opaque-visibility-pass.js';
 import { mainShaderSource } from './shaders/main.wgsl.js';
@@ -17,10 +18,14 @@ import { DEFAULT_GHOST_ALPHA } from './overlay-routing.js';
 import { rteFrustum, sourceFrustumFromRte } from './rte-frustum.js';
 import { rteRelativePositionF32 } from './relative-to-eye.js';
 import { MESH_UNIFORM_BYTES, MESH_UNIFORM_OFFSET } from './mesh-rte-uniforms.js';
-import type { MeshUniformSlot } from './mesh-uniform-arena.js';
+import { meshUniformArena, type MeshUniformSlot } from './mesh-uniform-arena.js';
 import { sectionExclusions } from './section-exclusions.js';
-import { MESH_FLAG_ENTITY_VISIBILITY } from './entity-visibility-table.js';
+import { entityVisibleInImage, MESH_FLAG_ENTITY_VISIBILITY } from './entity-visibility-table.js';
 import type { GaussianBackend } from './gaussian/gaussian-backend.js';
+
+// The stub pipeline cannot build the draw stream, which starts once a scene held for `settleMs`: stop the clock,
+// so that a slow machine draws the same frames as a fast one.
+mock.method(performance, 'now', () => 0);
 
 async function requireColorTable() {
     const module = await import('./entity-color-table.js').catch(() => null);
@@ -767,6 +772,73 @@ describe('canonical render submission result (#6709)', () => {
     });
 });
 
+it('a scene that cannot rebuild its instances sends the renderer to device recovery (#13378)', () => {
+    const h = makeHarness();
+    const lost: string[] = [];
+    h.renderer.onDeviceLost((info) => { lost.push(info.message); });
+    assert.equal(h.renderer.isDeviceLost(), false);
+    sceneOf(h).reportInstanceRecoveryFailure!(new Error('out of memory'));
+    assert.deepEqual(lost, ['out of memory']);
+    assert.equal(h.renderer.isDeviceLost(), true);
+    h.renderer.destroy();
+});
+
+describe('renderer members with no other test (#13378)', () => {
+    it('model bounds let go of a cleared point cloud', () => {
+        const h = makeHarness();
+        assert.ok(h.renderer.loadGeometry([triangle(1, GREY)]).ok);
+        const before = structuredClone(h.renderer.getModelBounds());
+        assert.ok(before);
+        h.renderer.addPointClouds([{ expressId: 42, chunk: {
+            pointCount: 1, positions: new Float32Array([900, 0, 0]), bbox: { min: [900, 0, 0], max: [900, 0, 0] },
+        } }]);
+        assert.notDeepEqual(h.renderer.getModelBounds(), before, 'precondition: the points widened the bounds');
+        h.renderer.clearPointClouds();
+        assert.deepEqual(h.renderer.getModelBounds(), before);
+        h.renderer.destroy();
+    });
+
+    it('counts a frame that fails before it encodes as skipped', () => {
+        const h = makeHarness();
+        const warn = mock.method(console, 'warn', () => {});
+        const camera = mock.method(h.renderer.getCamera(), 'getViewProjMatrix', () => { throw new Error('boom in setup'); });
+        assert.equal(h.renderer.renderWithResult(), false);
+        assert.equal(h.renderer.getDiagnostics().skips, 1);
+        camera.mock.restore(); warn.mock.restore();
+        h.render();
+        assert.equal(h.stats.submissions, 1);
+        assert.equal(h.renderer.getDiagnostics().skips, 1);
+        h.renderer.destroy();
+    });
+
+    it('a new theme repaints the clash colours already shown, and asks for a frame', () => {
+        const h = makeHarness();
+        assert.ok(h.renderer.loadGeometry([triangle(1, GREY)]).ok);
+        const theme = h.renderer['overlayTheme'];
+        sceneOf(h).setColorOverrides(new Map([[1, [...theme.clashA]]]), h.renderer['device'].getDevice(), h.renderer['pipeline'] as never);
+        h.renderer.consumeRenderRequest();
+        h.renderer.setOverlayTheme({ ...theme, clashA: [0, 1, 0, 1] });
+        assert.deepEqual(sceneOf(h).getColorOverrides()?.get(1), [0, 1, 0, 1]);
+        assert.equal(h.renderer.consumeRenderRequest(), true);
+        h.renderer.setOverlayTheme(h.renderer['overlayTheme']);
+        assert.equal(h.renderer.consumeRenderRequest(), true, 'also with nothing to repaint');
+        h.renderer.destroy();
+    });
+
+    it('hands the clash contact lines to the overlays, and clears them', () => {
+        const h = makeHarness();
+        const shown: unknown[] = [];
+        mock.method(h.renderer['overlays'], 'setClashContactLines', (lines: unknown) => { shown.push(lines); });
+        const lines = { vertices: new Float32Array([0, 0, 0, 1, 0, 0]) };
+        h.renderer.setClashContactLines(lines);
+        h.renderer.setClashContactLines(null);
+        assert.equal(shown.length, 2);
+        assert.equal(shown[0], lines);
+        assert.equal(shown[1], null);
+        h.renderer.destroy();
+    });
+});
+
 // #9002: render() is what notes the pick clip, so a cut change moves
 // getPickClipRevision() (the viewer's Measure Point Live reading, #8886). A
 // capture render's cleared or swapped clip is restored by the next frame, so it
@@ -803,6 +875,17 @@ describe('pick clip revision wiring (#9002)', () => {
         h.render(cut(2));
         assert.strictEqual(h.renderer.getPickClipRevision(), before);
         assert.notStrictEqual(during, before, 'a reading taken during the capture would survive the restore');
+    });
+
+    it('pieces read back for a ray stop answering it once the cut changes (#13378)', () => {
+        const h = makeHarness();
+        h.render(cut(2));
+        h.renderer.setReadbackRaycastMeshes([triangle(1, GREY)], { x: 100, y: 100 });
+        h.render(cut(2));
+        assert.strictEqual(h.renderer.readbackRaycastCovers(100, 100), true, 'precondition: the same view and cut');
+        h.render(cut(3));
+        assert.strictEqual(h.renderer.readbackRaycastCovers(100, 100), false, 'the new cut exposes other surfaces');
+        h.renderer.destroy();
     });
 
     it('a real cut change across a capture still bumps the revision', () => {
@@ -1019,23 +1102,24 @@ describe('renderFrame wiring into the frame-setup helpers (#14180)', () => {
         assert.deepEqual(culled[0], eyeFrustum.planes);
     });
 
-    it('renders through the two hosts it built, not through new ones (#14248)', () => {
+    it('renders through the hosts it built, not through new ones (#14248)', () => {
         const h = makeHarness();
         const fields = h.renderer as unknown as Record<string, object>;
-        const reads = { _frameVisibilityHost: 0, _framePassesHost: 0 };
-        for (const name of ['_frameVisibilityHost', '_framePassesHost'] as const) {
+        const reads = { _frameVisibilityHost: 0, _framePassesHost: 0, _frameEncodeHost: 0 };
+        for (const name of ['_frameVisibilityHost', '_framePassesHost', '_frameEncodeHost'] as const) {
             fields[name] = new Proxy(fields[name], { get(host, member) { reads[name]++; return Reflect.get(host, member); } });
         }
         try {
             h.render();
             assert.ok(reads._frameVisibilityHost > 0, 'the visibility step reads the cached host');
             assert.ok(reads._framePassesHost > 0, 'the passes step reads the cached host');
+            assert.ok(reads._frameEncodeHost > 0, 'the main and post passes read the cached host');
         } finally {
             h.renderer.destroy();
         }
     });
 
-    it('builds its two hosts once, and every member keeps reading and writing the live renderer (#14207)', () => {
+    it('builds its hosts once, and every member keeps reading and writing the live renderer (#14207)', () => {
         const h = makeHarness();
         const fields = h.renderer as unknown as Record<string, unknown>;
         // Members whose renderer field has another name; the rest are called the same.
@@ -1047,9 +1131,10 @@ describe('renderFrame wiring into the frame-setup helpers (#14180)', () => {
             activePickSection: '_activePickSection', sectionExcludedIds: '_sectionExcludedIds', gpuVisibility: '_gpuVisibility',
             activePickExtraPlanes: '_activePickExtraPlanes', activePickClipBox: '_activePickClipBox',
         };
-        const hosts = [fields._frameVisibilityHost, fields._framePassesHost] as Record<string, unknown>[];
+        const names = ['_frameVisibilityHost', '_framePassesHost', '_frameEncodeHost'];
+        const hosts = names.map((name) => fields[name]) as Record<string, unknown>[];
         h.render();
-        assert.deepEqual([fields._frameVisibilityHost === hosts[0], fields._framePassesHost === hosts[1]], [true, true]);
+        assert.deepEqual(names.map((name, i) => fields[name] === hosts[i]), [true, true, true]);
         try {
             for (const host of hosts) {
                 for (const [member, { get, set, value }] of Object.entries(Object.getOwnPropertyDescriptors(host))) {
@@ -1067,6 +1152,261 @@ describe('renderFrame wiring into the frame-setup helpers (#14180)', () => {
         } finally {
             h.renderer.destroy();
         }
+    });
+});
+
+describe('renderFrame hands its targets and results from step to step (#13378)', () => {
+    /** Answers these pipeline getters instead of the harness's (which has no MSAA). */
+    function withPipeline(h: Harness, answers: Record<string, unknown>) {
+        const fields = h.renderer as unknown as Record<string, object>;
+        fields.pipeline = new Proxy(fields.pipeline, { get: (target, key) => (key in answers ? answers[key as string] : Reflect.get(target, key)) });
+    }
+    const MSAA_VIEW = { label: 'msaa' } as unknown as GPUTextureView;
+    const withMsaa = (h: Harness) => withPipeline(h, { getSampleCount: () => 4, getMultisampleTextureView: () => MSAA_VIEW, getDepthFormat: () => 'depth24plus-stencil8' });
+    /** The colour attachment of the frame's (first) main pass, which also writes object ids. */
+    const mainColour = (h: Harness) => [...h.stats.renderPasses.find((p) => [...p.descriptor.colorAttachments].length === 2)!.descriptor.colorAttachments][0]!;
+
+    it('draws into the MSAA target, and leaves the resolve to an external layer when there is one', () => {
+        const seed = (h: Harness) => {
+            sceneOf(h).appendToBatches([triangle(1, GREY), triangle(2, [0.2, 0.4, 0.8, 0.5])], h.renderer['device'].getDevice(), h.renderer['pipeline'] as never, false);
+            for (const b of sceneOf(h).getBatchedMeshes()) b.bounds = undefined;
+        };
+        const alone = makeHarness();
+        withMsaa(alone);
+        seed(alone);
+        alone.render({ clearColor: [0.25, 0.5, 0.75, 1] });
+        const { view, resolveTarget, storeOp, clearValue } = mainColour(alone);
+        assert.deepEqual(clearValue, { r: 0.25, g: 0.5, b: 0.75, a: 1 });
+        assert.equal(view, MSAA_VIEW);
+        assert.equal(resolveTarget, alone.stats.canvasViews[0]);
+        assert.equal(storeOp, 'discard');
+
+        const h = makeHarness();
+        withMsaa(h);
+        seed(h);
+        const encoded: { stage: unknown; colorView: unknown; resolveTarget: unknown }[] = [];
+        h.renderer.setExternalTileLayer({
+            supportsStageSplit: true,
+            encode: ({ stage, colorView, resolveTarget: resolve }) => { encoded.push({ stage, colorView, resolveTarget: resolve }); return { drawCalls: 5, triangles: 0, resolved: true }; },
+            pick: async () => null, getResidentGpuBytes: () => 0, getTriangleCount: () => 0, destroy() {},
+        });
+        h.render();
+        assert.equal(h.renderer.getDiagnostics().lastError, '');
+        assert.equal(mainColour(h).resolveTarget, undefined);
+        assert.equal(mainColour(h).storeOp, 'store');
+        assert.equal(encoded.length, 2);
+        assert.deepEqual(encoded.map((e) => e.stage), ['opaque', 'transparent'], 'the opaque stage goes in before the glass, the rest after the pass');
+        assert.ok(encoded.every((e) => e.colorView === MSAA_VIEW));
+        assert.equal(encoded[0].resolveTarget, undefined);
+        assert.equal(encoded[1].resolveTarget, h.stats.canvasViews[0]);
+        assert.equal(h.renderer.getFrameStats()!.drawCalls, alone.renderer.getFrameStats()!.drawCalls + 10, 'both stages count');
+        alone.renderer.destroy();
+        h.renderer.destroy();
+    });
+
+    it('follows the canvas layout before it draws, and counts one skip for a frame it cannot draw', () => {
+        const h = makeHarness();
+        const canvas = h.renderer.getCanvas();
+        const device = h.renderer['device'];
+        const steps: string[] = [];
+        mock.method(h.renderer.getCamera(), 'setAspect', (aspect: number) => { steps.push(`aspect ${aspect}`); });
+        mock.method(device, 'configureContext', () => { steps.push(`configure ${canvas.width}x${canvas.height}`); });
+        withPipeline(h, { resize: (width: number, height: number) => { steps.push(`resize ${width}x${height}`); } });
+        const layout = (width: number, height: number) => { canvas.getBoundingClientRect = () => ({ width, height }) as DOMRect; };
+
+        layout(300, 200);
+        h.render();
+        assert.deepEqual(steps.slice(0, 3), ['aspect 1.5', 'configure 300x200', 'resize 300x200']);
+        assert.equal(h.stats.submissions, 1);
+        assert.equal(h.renderer.getDiagnostics().skips, 0);
+
+        layout(300, 5);
+        assert.equal(h.renderer.renderWithResult(), false);
+        assert.equal(h.renderer.getDiagnostics().skips, 1, 'a collapsed canvas');
+        assert.equal(canvas.height, 200, 'keeps the buffer it had');
+
+        layout(300, 200);
+        const context = mock.method(device, 'ensureContext', () => false);
+        assert.equal(h.renderer.renderWithResult(), false);
+        assert.equal(h.renderer.getDiagnostics().skips, 2, 'a context that is not ready');
+        assert.equal(h.stats.submissions, 1);
+        context.mock.restore();
+        h.render({ maxPixelRatio: 0.5 });
+        assert.equal(h.stats.submissions, 2);
+        assert.deepEqual([canvas.width, canvas.height, h.renderer['pixelRatio']], [150, 100, 0.5]);
+        h.renderer.destroy();
+    });
+
+    it('gives the overlays this frame\'s bounds and clip, and runs EDL only over points it drew', () => {
+        const h = makeHarness();
+        h.renderer.setModelBounds(UNIT_BOUNDS);
+        h.renderer.addPointClouds([{ expressId: 42, chunk: {
+            pointCount: 1, positions: new Float32Array([0, 0, 0]),
+            bbox: { min: [0, 0, 0], max: [0, 0, 0] },
+        } }]);
+        h.renderer.setEdlOptions({ enabled: true });
+        type OverlayFrame = { modelBounds: unknown; primaryPlane: { flipped: boolean } | null; clip: { sectionPlane: unknown; clipBox: unknown }; canvasWidth: number };
+        const drawn: OverlayFrame[] = [];
+        mock.method(h.renderer['overlays'], 'draw', (_pass: unknown, frame: OverlayFrame) => { drawn.push(frame); });
+        const clipBox = { enabled: true, min: [-1, -1, -1] as [number, number, number], max: [1, 1, 1] as [number, number, number] };
+
+        h.render({ sectionPlane: { axis: 'down', position: 50, enabled: true, flipped: true }, clipBox, hiddenIds: new Set([42]) });
+        assert.equal(h.renderer['postPasses'], null, 'an empty frame builds no post passes');
+        assert.deepEqual(drawn[0].modelBounds, h.renderer.getModelBounds());
+        assert.equal(drawn[0].primaryPlane?.flipped, true);
+        assert.ok(drawn[0].clip.sectionPlane);
+        assert.deepEqual(drawn[0].clip.clipBox, clipBox);
+        assert.equal(drawn[0].canvasWidth, 256);
+
+        h.render();
+        const chain = h.renderer['postPasses'];
+        assert.ok(chain, 'drawn points are enough to build them');
+        const posted: { edl: unknown; outlineTheme?: unknown }[] = [];
+        mock.method(chain, 'encode', (frame: { edl: unknown; outlineTheme?: unknown }) => { posted.push(frame); });
+        h.render();
+        h.render({ hiddenIds: new Set([42]) });
+        assert.deepStrictEqual(posted.map((frame) => frame.edl), [h.renderer['edlOptions'], null]);
+        assert.equal(posted[0].outlineTheme, h.renderer['overlayTheme']);
+        assert.deepStrictEqual([drawn[1].primaryPlane, drawn[1].clip.sectionPlane, drawn[1].clip.clipBox], [null, null, null]);
+        h.renderer.destroy();
+    });
+
+    it('keeps the sky pass, and gives the resolve and the outline what the frame drew', () => {
+        const h = makeHarness();
+        seedBatches(h);
+        const environment = { skyEnabled: true };
+        h.render({ environment });
+        const sky = h.renderer['skyPass'];
+        assert.ok(sky);
+        const resolved: unknown[][] = [];
+        (h.renderer as unknown as Record<string, unknown>).rasterResolve = {
+            jitter: () => [0, 0], sceneView: () => ({}), clearColor: (colour: unknown) => colour, submitted: () => false, destroy() {},
+            encodeTemporal: (...args: unknown[]) => { resolved.push(args); return undefined; }, encode() {},
+        };
+        const posted: { selectionOutline: { selected: Mesh[] } }[] = [];
+        mock.method(h.renderer['postPasses']!, 'encode', (frame: { selectionOutline: { selected: Mesh[] } }) => { posted.push(frame); });
+        const before = h.renderer['_visibilityVersion'];
+        h.render({ environment, selectedId: 1, hiddenIds: new Set([3]) });
+        assert.equal(h.renderer['skyPass'], sky, 'built once');
+        assert.equal(posted[0].selectionOutline.selected.length, 1);
+        const [, , , samples, visibilityVersion, , , options, drawnEnvironment] = resolved[0];
+        assert.deepEqual([samples, visibilityVersion], [1, before + 1]);
+        assert.equal((options as RenderOptions).selectedId, 1);
+        assert.equal((drawnEnvironment as { skyEnabled: boolean }).skyEnabled, true);
+        h.renderer.destroy();
+    });
+
+    it('leaves the MSAA resolve to the splat pass, which continues the main pass\'s targets', () => {
+        const draw = (msaa: boolean) => {
+            const h = makeHarness();
+            if (msaa) withMsaa(h);
+            seedBatches(h);
+            const layer = h.renderer['gaussianLayer'];
+            const encoded: { colorView: unknown; resolveTarget?: unknown; sampleCount: number }[] = [];
+            mock.method(layer, 'frameReady', () => true);
+            mock.method(layer, 'glassRecorder', () => null);
+            mock.method(layer, 'encode', (frame: typeof encoded[number]) => { encoded.push(frame); });
+            h.render();
+            assert.equal(h.renderer.getDiagnostics().lastError, '');
+            const { view, resolveTarget, storeOp } = mainColour(h);
+            assert.deepStrictEqual([resolveTarget, storeOp], [undefined, 'store'], 'the main pass keeps its samples');
+            assert.equal(encoded.length, 1);
+            assert.equal(encoded[0].colorView, view);
+            const result = { view, canvas: h.stats.canvasViews[0], ...encoded[0] };
+            h.renderer.destroy();
+            return result;
+        };
+        const multi = draw(true);
+        assert.equal(multi.view, MSAA_VIEW);
+        assert.equal(multi.resolveTarget, multi.canvas);
+        assert.equal(multi.sampleCount, 4);
+        const single = draw(false);
+        assert.equal(single.view, single.canvas);
+        assert.equal(single.resolveTarget, undefined);
+    });
+
+    it('leaves the MSAA resolve to the splat pass when an external layer draws before it', () => {
+        const h = makeHarness();
+        withMsaa(h);
+        seedBatches(h);
+        const encoded: { by: string; colorView: unknown; resolveTarget: unknown }[] = [];
+        h.renderer.setExternalTileLayer({
+            encode: ({ colorView, resolveTarget }) => { encoded.push({ by: 'tiles', colorView, resolveTarget }); return { drawCalls: 1, triangles: 0, resolved: true }; },
+            pick: async () => null, getResidentGpuBytes: () => 0, getTriangleCount: () => 0, destroy() {},
+        });
+        const layer = h.renderer['gaussianLayer'];
+        mock.method(layer, 'frameReady', () => true);
+        mock.method(layer, 'glassRecorder', () => null);
+        mock.method(layer, 'encode', ({ colorView, resolveTarget }: { colorView: unknown; resolveTarget?: unknown }) => { encoded.push({ by: 'splats', colorView, resolveTarget }); });
+        h.render();
+        assert.equal(h.renderer.getDiagnostics().lastError, '');
+        assert.deepEqual(encoded.map((e) => e.by), ['tiles', 'splats']);
+        assert.ok(encoded.every((e) => e.colorView === MSAA_VIEW));
+        assert.equal(encoded[0].resolveTarget, undefined, 'the tiles keep the samples the splats blend over');
+        assert.ok(h.stats.canvasViews[0]);
+        assert.equal(encoded[1].resolveTarget, h.stats.canvasViews[0]);
+        h.renderer.destroy();
+    });
+
+    it('culls the instances again for the colour view, unless an orthographic frame did and drew no shadows since', () => {
+        const h = makeHarness();
+        seedBatches(h);
+        h.renderer.setModelBounds(UNIT_BOUNDS);
+        const culls: string[] = [];
+        // The frame's pool: records who culls it, and answers every other call with nothing to draw.
+        const pool = new Proxy({} as Record<string | symbol, unknown>, { get: (_target, key) => key === 'cull'
+            ? (_encoder: unknown, _params: unknown, _timestamps: unknown, view?: unknown) => { culls.push(view === undefined ? 'colour' : 'shadow'); } : () => undefined });
+        const scene = sceneOf(h);
+        mock.method(scene, 'getInstancedTemplates', () => [{ poolGroup: 0 }]);
+        mock.method(scene, 'getGpuInstancePool', () => pool);
+        mock.method(scene, 'setGpuPoolHover', () => {});
+        const frame = (mode: 'perspective' | 'orthographic', enabled: boolean) => {
+            h.renderer.getCamera().setProjectionMode(mode);
+            culls.length = 0;
+            h.render({ sunShadows: { enabled } });
+            assert.equal(h.renderer.getDiagnostics().lastError, '');
+            return [...culls];
+        };
+        assert.deepEqual(frame('perspective', false), ['colour']);
+        assert.deepEqual(frame('orthographic', false), ['colour'], 'the cull ahead of the frame still holds');
+        assert.deepEqual(frame('orthographic', true), ['colour', 'shadow', 'colour'], 'the shadow view replaced it');
+        h.renderer.destroy();
+    });
+
+    it('draws no points, reference images or overlays while a pipeline is parked', () => {
+        const h = makeHarness();
+        h.renderer.addPointClouds([{ expressId: 42, chunk: {
+            pointCount: 1, positions: new Float32Array([0, 0, 0]),
+            bbox: { min: [0, 0, 0], max: [0, 0, 0] },
+        } }]);
+        const drawn: string[] = [];
+        mock.method(h.renderer['pointCloudRenderer']!, 'draw', () => { drawn.push('points'); return true; });
+        mock.method(h.renderer['referenceImages'], 'draw', () => { drawn.push('images'); });
+        mock.method(h.renderer['overlays'], 'draw', () => { drawn.push('overlays'); });
+        const fields = h.renderer as unknown as Record<string, unknown>;
+        fields.parkedPipeline = { destroy() {} };
+        h.render();
+        assert.equal(h.stats.submissions, 1);
+        assert.deepEqual(drawn, []);
+        fields.parkedPipeline = null;
+        h.render();
+        assert.deepEqual(drawn, ['points', 'images', 'overlays']);
+        h.renderer.destroy();
+    });
+
+    it('describes the captured frame in a diagnostic capture', async () => {
+        const h = makeHarness();
+        withMsaa(h);
+        seedBatches(h);
+        const pending = h.renderer.captureColorFrame(true);
+        h.render();
+        const metadata = (await pending)?.metadata as { sampleCount: number; useMSAA: boolean; gaussianPass: boolean; viewport: number[]; passes: unknown[]; postpass: { edl: unknown } } | undefined;
+        assert.ok(metadata);
+        assert.deepEqual([metadata.sampleCount, metadata.useMSAA, metadata.gaussianPass], [4, true, false]);
+        assert.deepEqual(metadata.viewport, [0, 0, 256, 256]);
+        assert.ok(metadata.passes.length > 0, 'the pass trace recorded before it is kept');
+        assert.deepEqual(metadata.postpass.edl, h.renderer['edlOptions']);
+        h.renderer.destroy();
     });
 });
 
@@ -2073,7 +2413,7 @@ describe('sub-batch residency: a parent drawn only as X-Ray or promotion subsets
             });
         });
 
-        describe('a transparent batch with mixed promotion that cannot be partitioned draws whole (#9220)', () => {
+        describe('a transparent batch with mixed promotion that cannot be partitioned draws from its own buffers (#9220, #14772)', () => {
             /** The pipeline of every colour-pass draw from `vertexBuffer`, in order. */
             const pipelinesDrawing = (h: Harness, vertexBuffer: GPUBuffer): unknown[] => {
                 const out: unknown[] = [];
@@ -2084,14 +2424,6 @@ describe('sub-batch residency: a parent drawn only as X-Ray or promotion subsets
                     if (c.op === 'drawIndexed' && h.stats.draws[draw++] === vertexBuffer) out.push(pipeline);
                 }
                 return out;
-            };
-            /** Indices the colour pass drew from `batch` and every sub-batch cut from it (any slot). */
-            const indicesDrawnFrom = (h: Harness, batch: BatchedMesh): number => {
-                const scene = sceneOf(h);
-                const subs = subBatchKeys(h)
-                    .filter((k) => k === `${batch.colorKey}:${batch.id}` || k.startsWith(`${batch.colorKey}:${batch.id}:`))
-                    .map((k) => scene['partialBatchCache'].get(scene['partialBatchCacheKeys'].get(k)!) as BatchedMesh);
-                return [batch, ...subs].reduce((n, b) => n + b.indexCount * pipelinesDrawing(h, b.vertexBuffer).length, 0);
             };
             const clearFrame = (h: Harness) => { h.stats.draws.length = 0; h.stats.commands.length = 0; };
             /**
@@ -2111,7 +2443,7 @@ describe('sub-batch residency: a parent drawn only as X-Ray or promotion subsets
                 return glass;
             };
 
-            it('under geometryReleased, a transparent batch with one promoted member still draws, whole', () => {
+            it('under geometryReleased, the promoted member draws solid and the rest at its native routing', () => {
                 const h = makeHarness();
                 seedBatches(h);
                 const scene = sceneOf(h);
@@ -2120,12 +2452,11 @@ describe('sub-batch residency: a parent drawn only as X-Ray or promotion subsets
                 assert.strictEqual(scene.isGeometryDataReleased(), true, 'setup: released');
                 clearFrame(h);
                 h.render({});
-                assert.deepStrictEqual(pipelinesDrawing(h, glass.vertexBuffer), [TRANSPARENT_PIPELINE], 'drawn once, whole, at its native routing');
-                assert.strictEqual(indicesDrawnFrom(h, glass), 6, 'both triangles');
+                assert.deepStrictEqual(pipelinesDrawing(h, glass.vertexBuffer), [OPAQUE_PIPELINE, TRANSPARENT_PIPELINE], 'one draw per layer (entity-layers.ts)');
                 assert.strictEqual(scene['partialBatchCache'].size, 0, 'no sub-batch asked for: there is no CPU geometry to cut one from');
             });
 
-            it('a colour-merged piece in a fully visible batch is drawn exactly once, and the batch keeps its own buffers', () => {
+            it('a colour-merged piece in a fully visible batch is drawn by layers, and the batch keeps its own buffers', () => {
                 const h = makeHarness();
                 seedBatches(h);
                 const scene = sceneOf(h);
@@ -2136,15 +2467,14 @@ describe('sub-batch residency: a parent drawn only as X-Ray or promotion subsets
                 for (let i = 0; i < IDLE_FRAMES; i++) frame(h, {});
                 clearFrame(h);
                 h.render({});
-                assert.strictEqual(indicesDrawnFrom(h, glass), 6, 'each triangle once: the merged piece is not drawn again');
-                assert.deepStrictEqual(pipelinesDrawing(h, glass.vertexBuffer), [TRANSPARENT_PIPELINE], 'whole, at its native routing');
+                assert.deepStrictEqual(pipelinesDrawing(h, glass.vertexBuffer), [OPAQUE_PIPELINE, TRANSPARENT_PIPELINE], 'the promoted entity, then the rest');
                 assert.strictEqual(scene['partialBatchCache'].size, 0);
                 assert.notStrictEqual(glass.gpuResident, false, 'the whole draw reads its own buffers, so they stay');
                 assert.strictEqual(scene.getBatchedMeshes().find((b) => b.expressIds.includes(4)), glass, 'never rebuilt');
                 assert.strictEqual(rebuilds.n, 0, 'no evict/rebuild cycle');
             });
 
-            it('under hide, a batch with a colour-merged piece is drawn whole, once, under the visibility test (#10264 S2)', () => {
+            it('under hide, a batch with a colour-merged piece is drawn by layers, each under the visibility test (#10264 S2)', () => {
                 const h = makeHarness();
                 seedBatches(h);
                 const scene = sceneOf(h);
@@ -2153,9 +2483,10 @@ describe('sub-batch residency: a parent drawn only as X-Ray or promotion subsets
                 h.render({ hiddenIds: new Set([6]) });
                 assert.deepStrictEqual(subBatchKeys(h).filter((k) => k.startsWith(`${glass.colorKey}:${glass.id}`)), [], 'no sub-batch at all');
                 assert.strictEqual(scene['partialBatchCache'].size, 0);
-                assert.deepStrictEqual(pipelinesDrawing(h, glass.vertexBuffer), [TRANSPARENT_PIPELINE], 'one draw, at its native routing');
-                assert.strictEqual(indicesDrawnFrom(h, glass), glass.indexCount, 'the merged piece once; the lane test drops entity 6');
-                assert.strictEqual(visibilityTested(h, glass), true);
+                assert.deepStrictEqual(pipelinesDrawing(h, glass.vertexBuffer), [OPAQUE_PIPELINE, TRANSPARENT_PIPELINE], 'the promoted entity, then the rest');
+                const layers = h.renderer['entityLayers']['splits'].flatMap((split) => split.layers ?? []);
+                assert.deepStrictEqual(layers.map((layer) => [...layer.part.expressIds]), [[4], [5]], 'the lane test drops entity 6');
+                for (const { slot } of layers) assert.strictEqual(visibilityTested(h, { ...glass, uniformSlot: slot }), true);
             });
 
             it('regression guard: a partitionable transparent batch under hide still splits by promotion', () => {
@@ -2324,6 +2655,58 @@ describe('hydrated selection meshes across renders', () => {
         h.render({ selectedId: 50 });
         hydrated = scene.getMeshes().filter((m) => m.hydrated && m.expressId === 50);
         assert.strictEqual(hydrated.length, 2, 'whole-product selection hydrates every piece');
+    });
+});
+
+describe('the copies a pick makes of a small model are not drawn (#14925)', () => {
+    const GLASS: [number, number, number, number] = [0.5, 0.7, 0.9, 0.3];
+    function smallModel(): Harness {
+        const h = makeHarness();
+        const scene = sceneOf(h);
+        scene.appendToBatches([triangle(1, GREY), triangle(2, GREY), triangle(3, GLASS), triangle(4, GLASS)],
+            h.renderer['device'].getDevice(), h.renderer['pipeline'] as never, false);
+        for (const b of scene.getBatchedMeshes()) b.bounds = undefined;
+        h.renderer['pickingManager'].setPicker(new Picker(h.renderer['device'], 256, 256));
+        return h;
+    }
+    const drawn = (h: Harness, options: RenderOptions): { buffers: unknown[]; calls: number } => {
+        h.stats.draws.length = 0;
+        h.render(options);
+        return { buffers: [...h.stats.draws], calls: h.renderer.getFrameStats()!.drawCalls };
+    };
+
+    for (const [name, options] of [
+        ['glass', {}],
+        ['X-Ray', { ghostExceptIds: new Set([2]) }],
+        ['X-Ray with a selected element', { ghostExceptIds: new Set([2]), selectedId: 1 }],
+        ['X-Ray with hidden elements', { ghostExceptIds: new Set([2]), hiddenIds: new Set([4]) }],
+    ] as [string, RenderOptions][]) {
+        it(`a frame after a pick draws what it drew before: ${name}`, async () => {
+            const h = smallModel();
+            drawn(h, options); // makes the highlight of a selected element
+            const before = drawn(h, options);
+            await h.renderer.pick(10, 10, { hiddenIds: options.hiddenIds });
+            assert.ok(sceneOf(h).getMeshes().filter((m) => m.hydrated).length >= 3, 'setup: the pick made its copies');
+            assert.deepEqual(drawn(h, options), before);
+        });
+    }
+
+    it('see-through meshes added by the caller are still drawn beside batches', () => {
+        const h = smallModel();
+        const own = makeHarness();
+        own.renderer.createMeshFromData(triangle(9, GLASS));
+        const { hydrated: _copy, ...authored } = sceneOf(own).getMeshes()[0]!;
+        const before = drawn(h, {}).calls;
+        h.renderer.addMesh(authored);
+        const after = drawn(h, {});
+        assert.equal(after.calls, before + 1);
+        assert.ok(after.buffers.includes(authored.vertexBuffer));
+    });
+
+    it('a scene of copies alone, without batches, is still drawn', () => {
+        const h = makeHarness();
+        h.renderer.createMeshFromData(triangle(9, GLASS));
+        assert.equal(drawn(h, {}).calls, 1);
     });
 });
 
@@ -3478,11 +3861,10 @@ describe('X-Ray fades the entity, not its colour batch (#4129)', () => {
         );
     });
 
-    it('falls back to the whole batch when its geometry cannot be partitioned', () => {
+    it('fades only the named entity when the batch geometry cannot be partitioned (#14772)', () => {
         // A colour-merged piece carries many entities in ONE MeshData tagged per
         // vertex, so it cannot be handed to one subset without handing it to the
-        // other too. The documented degradation is the pre-#4129 fade, never
-        // missing or double-drawn geometry.
+        // other too. The GPU tells the entities apart by their vertex tag.
         const h = makeHarness();
         const scene = sceneOf(h);
         const device = h.renderer['device'].getDevice();
@@ -3497,8 +3879,282 @@ describe('X-Ray fades the entity, not its colour batch (#4129)', () => {
         h.render({ transparencyOverrides: new Map([[1, 0.18]]) });
 
         assert.strictEqual(scene['partialBatchCache'].size, 0);
-        assert.ok(h.stats.draws.includes(batch.vertexBuffer), 'geometry must not go missing');
-        assertAlpha(h, batch.uniformSlot, 0.18, 'batch-wide minimum, as documented');
+        assert.strictEqual(h.stats.draws.filter((d) => d === batch.vertexBuffer).length, 2, 'one draw of its own buffers per opacity');
+        const layers = h.renderer['entityLayers']['splits'][0]!.layers!;
+        assert.deepStrictEqual(layers.map((layer) => [...layer.part.expressIds]), [[1], [2]]);
+        assertAlpha(h, layers[0]!.slot, 0.18);
+        assertAlpha(h, layers[1]!.slot, 1, 'its batchmate stays solid');
+    });
+});
+
+/**
+ * #14772: a model reopened from its stored copy draws from GPU buffers alone,
+ * so its batches cannot be cut into sub-batches. The fade must still land on
+ * the same entities as on the first opening, where they can.
+ */
+describe('X-Ray on a reopened model matches the first opening (#14772)', () => {
+    const GLASS: [number, number, number, number] = [0.5, 0.7, 0.9, 0.3];
+    interface Group { color: [number, number, number, number]; ids: number[] }
+    const MODEL: Group[] = [{ color: GREY, ids: [1, 2, 3, 4] }, { color: RED, ids: [5, 6] }, { color: GLASS, ids: [7, 8, 9] }];
+
+    function open(h: Harness, groups: Group[]): Harness {
+        const scene = sceneOf(h);
+        scene.appendToBatches(groups.flatMap((g) => g.ids.map((id) => triangle(id, g.color))),
+            h.renderer['device'].getDevice(), h.renderer['pipeline'] as never, false);
+        for (const b of scene.getBatchedMeshes()) b.bounds = undefined;
+        return h;
+    }
+
+    /** What the first opening of `groups` leaves in the store, through its bytes. */
+    async function store(groups: Group[]): Promise<SceneSnapshot> {
+        const h = makeHarness(), scene = sceneOf(h);
+        const device = h.renderer['device'].getDevice(), pipeline = h.renderer['pipeline'] as never;
+        const stored: SceneSnapshot[] = [];
+        scene.captureNextFinalize((snapshot) => { stored.push(snapshot); }, (reason) => assert.fail(`not captured: ${reason}`));
+        scene.clearFlatGeometry();
+        scene.queueMeshes(groups.flatMap((g) => g.ids.map((id) => triangle(id, g.color))));
+        for (let pass = 0; scene.hasQueuedMeshes(); pass++) { assert.ok(pass < 1000, 'the queue drains'); scene.flushPending(device, pipeline, 0); }
+        await scene.finalizeStreamingAsync(device, pipeline);
+        assert.equal(stored.length, 1, 'setup: captured');
+        const read = decodeSceneSnapshot(await encodeSceneSnapshot(stored[0]!).arrayBuffer());
+        assert.ok(read);
+        return read;
+    }
+
+    async function reopen(h: Harness, groups: Group[]): Promise<Harness> {
+        h.renderer['pickerReady'] = true;
+        const scene = sceneOf(h);
+        const adoption = scene.adoptSceneSnapshot(await store(groups), h.renderer['device'].getDevice(), h.renderer['pipeline'] as never);
+        assert.ok(adoption);
+        assert.equal(await h.renderer.prepareDirectSnapshotPicking(false), true);
+        assert.equal(scene.commitDirectSnapshot(adoption), true);
+        for (const b of scene.getBatchedMeshes()) { b.bounds = undefined; assert.equal(scene.canPartitionBatch(b), false, 'setup: no shapes in memory'); }
+        return h;
+    }
+
+    const words = (bytes: Uint8Array | undefined): Uint32Array => new Uint32Array((bytes ?? new Uint8Array()).slice().buffer);
+
+    /**
+     * What a frame shows of each entity: the pipeline, opacity and colour-override
+     * bits of every draw whose fragments keep it, read from the bytes the shader
+     * reads. `order` is the sequence of draws: the pipeline and the entities kept.
+     */
+    function picture(h: Harness, options: RenderOptions): { shown: Record<number, string[]>; order: string[] } {
+        const scene = sceneOf(h);
+        h.stats.commands.length = 0;
+        h.render(options);
+        const shared = sectionExclusions(h.renderer['device'].getDevice()).bindGroup;
+        let entityTables: unknown = shared;
+        /** The hide/isolate table the current draw reads: the shared one, or a layer's own. */
+        const visibility = (): Uint32Array => {
+            const { buffer, offset = 0, size } = [...(entityTables as GPUBindGroupDescriptor).entries].find((e) => e.binding === 1)!.resource as GPUBufferBinding;
+            assert.equal(offset % 256, 0, 'a bindable offset');
+            return words(h.stats.gpuBytes.get(buffer)?.slice(offset, size && offset + size));
+        };
+        const batches = [...scene.getBatchedMeshes(), ...scene['partialBatchCache'].values()];
+        const shown: Record<number, string[]> = {};
+        const order: string[] = [];
+        let pipeline = '', uniforms: GPUBufferBinding | null = null;
+        for (const c of h.stats.commands) {
+            if (c.op === 'setPipeline') pipeline = (c.pipeline as { label: string }).label;
+            if (c.op === 'setBindGroup' && c.index === 0) uniforms = [...c.bindGroup!.entries][0]!.resource as GPUBufferBinding;
+            if (c.op === 'setBindGroup' && c.index === 3) entityTables = c.bindGroup;
+            const batch = c.op === 'drawIndexed' ? batches.find((b) => b.vertexBuffer === c.vertexBuffer) : undefined;
+            if (!batch) continue;
+            const block = words(h.stats.gpuBytes.get(uniforms!.buffer)!.slice(uniforms!.offset!, uniforms!.offset! + uniforms!.size!));
+            const flags = block.subarray(MESH_UNIFORM_OFFSET.flags, MESH_UNIFORM_OFFSET.flags + 4);
+            const alpha = new Float32Array(block.buffer)[35]!.toFixed(3);
+            const table = visibility();
+            const kept = batch.expressIds.filter((id) => (flags[0]! & MESH_FLAG_ENTITY_VISIBILITY) === 0 || entityVisibleInImage(table, id));
+            order.push(`${pipeline}: ${kept}`);
+            for (const id of kept) {
+                (shown[id] ??= []).push(`${pipeline} ${alpha} override:${block[MESH_UNIFORM_OFFSET.overrideParams + 1]}`);
+            }
+        }
+        assert.equal(entityTables, shared, 'whatever is drawn next reads the shared table again');
+        return { shown, order };
+    }
+
+    const SCENARIOS: { name: string; options: RenderOptions; colors?: [number, [number, number, number, number]][] }[] = [
+        { name: 'fade the rest', options: { ghostExceptIds: new Set([2, 5, 8]) } },
+        { name: 'fade named elements', options: { transparencyOverrides: new Map([[1, 0.18], [7, 0.1]]) } },
+        { name: 'several opacities in one colour', options: { transparencyOverrides: new Map([[1, 0.18], [2, 0.5], [3, 0.7]]) } },
+        { name: 'fade the rest, one element selected', options: { ghostExceptIds: new Set([2]), selectedId: 4 } },
+        { name: 'fade the rest, elements hidden', options: { ghostExceptIds: new Set([2, 8]), hiddenIds: new Set([3, 8]) } },
+        { name: 'fade the rest, elements isolated', options: { ghostExceptIds: new Set([2]), isolatedIds: new Set([1, 2, 3, 6]) } },
+        { name: 'fade the rest, elements coloured', options: { ghostExceptIds: new Set([2]) }, colors: [[1, [1, 0, 0, 1]], [2, [0, 1, 0, 1]], [8, [0, 0, 1, 1]]] },
+        { name: 'a coloured element also faded by name', options: { transparencyOverrides: new Map([[1, 0.18]]) }, colors: [[1, [1, 0, 0, 1]], [7, [1, 0, 0, 1]]] },
+        { name: 'coloured glass, no X-Ray', options: {}, colors: [[7, [1, 0, 0, 1]]] },
+        { name: 'no X-Ray', options: {} },
+    ];
+    for (const { name, options, colors } of SCENARIOS) {
+        it(name, async () => {
+            const [first, again] = [open(makeHarness(), MODEL), await reopen(makeHarness(), MODEL)].map((h) => {
+                if (colors) sceneOf(h).setColorOverrides(new Map(colors), h.renderer['device'].getDevice(), h.renderer['pipeline'] as never);
+                return picture(h, options);
+            });
+            for (const draws of Object.values(first!.shown)) assert.equal(draws.length, 1, 'setup: each visible entity once');
+            assert.deepEqual(again, first);
+        });
+    }
+
+    it('whatever order the colours of the stored copy had arrived in (#14934)', async () => {
+        const options: RenderOptions = { ghostExceptIds: new Set([2, 5, 8]) };
+        const first = picture(open(makeHarness(), MODEL), options);
+        assert.deepEqual(picture(await reopen(makeHarness(), [...MODEL].reverse()), options), first);
+    });
+
+    it('the chosen elements stay solid and only the rest is faded', async () => {
+        const { shown } = picture(await reopen(makeHarness(), MODEL), { ghostExceptIds: new Set([2]) });
+        assert.deepEqual(shown[2], ['opaque 1.000 override:0']);
+        for (const id of [1, 3, 4, 5, 6, 7, 8, 9]) assert.deepEqual(shown[id], ['ghost 0.120 override:0'], `entity ${id}`);
+    });
+
+    it('a reopened model beside a freshly opened one', async () => {
+        const FRESH: Group[] = [{ color: GREY, ids: [1_000_001, 1_000_002] }];
+        const options: RenderOptions = { ghostExceptIds: new Set([2, 1_000_002]) };
+        const h = open(await reopen(makeHarness(), MODEL), FRESH);
+        const { shown } = picture(h, options);
+        assert.deepEqual(shown, { ...picture(open(makeHarness(), MODEL), options).shown, ...picture(open(makeHarness(), FRESH), options).shown });
+    });
+
+    it('see-through parts blend in batch order, whichever batches have shapes in memory', () => {
+        const options: RenderOptions = { ghostExceptIds: new Set([2, 5]) };
+        const [cut, mixed] = [false, true].map((merged) => {
+            const h = makeHarness();
+            const grey = [1, 2, 3].map((id) => triangle(id, GREY));
+            if (merged) (grey[0] as MeshData).entityIds = new Uint32Array([1, 1, 1]); // cannot be cut (#14772)
+            sceneOf(h).appendToBatches([...grey, ...[4, 5, 6].map((id) => triangle(id, RED))], h.renderer['device'].getDevice(), h.renderer['pipeline'] as never, false);
+            for (const b of sceneOf(h).getBatchedMeshes()) b.bounds = undefined;
+            return picture(h, options).order;
+        });
+        assert.deepEqual(cut, ['opaque: 2', 'opaque: 5', 'ghost: 1,3', 'ghost: 4,6']);
+        assert.deepEqual(mixed, cut);
+    });
+
+    const liveSlots = (h: Harness): number => meshUniformArena(h.renderer['device'].getDevice()!, MESH_UNIFORM_BYTES).liveSlots;
+
+    it('closing the last model returns every uniform block and table', async () => {
+        const h = await reopen(makeHarness(), MODEL);
+        const xray: RenderOptions = { ghostExceptIds: new Set([2]) };
+        picture(h, xray);
+        assert.equal(h.renderer['entityLayers']['splits'].length, 1, 'setup');
+        sceneOf(h).clear();
+        h.render(xray);
+        assert.equal(h.renderer['entityLayers']['splits'].length, 0);
+        assert.equal(liveSlots(h), 0);
+        const tables = sectionExclusions(h.renderer['device'].getDevice());
+        assert.deepEqual([tables['layerImage'], tables['layerGroups'].size, tables['layerTable']!['image']], [null, 0, null], 'only the shared GPU buffer stays');
+    });
+
+    it('destroying the renderer returns them too', async () => {
+        const h = await reopen(makeHarness(), MODEL);
+        picture(h, { ghostExceptIds: new Set([2]) });
+        h.renderer.destroy();
+        assert.equal(h.renderer['entityLayers']['splits'].length, 0);
+    });
+
+    it('a frame without X-Ray neither makes nor binds a table of its own', async () => {
+        const h = await reopen(makeHarness(), MODEL);
+        picture(h, { hiddenIds: new Set([3]) });
+        const tables = sectionExclusions(h.renderer['device'].getDevice()), shared = tables.bindGroup;
+        assert.equal(tables['layerTable'], null);
+        assert.ok(h.stats.commands.every((c) => c.op !== 'setBindGroup' || c.index !== 3 || c.bindGroup === shared as unknown));
+    });
+
+    it('fading all but a few elements uploads those few, not the whole colour group', async () => {
+        const many = Array.from({ length: 5000 }, (_, i) => i + 1);
+        const h = await reopen(makeHarness(), [{ color: GREY, ids: many }]);
+        const { shown } = picture(h, { ghostExceptIds: new Set([7, 9]) });
+        assert.deepEqual([shown[7], shown[8]], [['opaque 1.000 override:0'], ['ghost 0.120 override:0']]);
+        assert.ok(h.renderer['entityLayers']['splits'][0]!.image.length <= 128, 'two short lists, aligned');
+    });
+
+    it('reads no shapes back, uploads the ids once per change and frees its uniform blocks', async () => {
+        const h = await reopen(makeHarness(), MODEL);
+        const scene = sceneOf(h);
+        const arena = () => meshUniformArena(h.renderer['device'].getDevice()!, MESH_UNIFORM_BYTES).liveSlots;
+        const whole = picture(h, {});
+        const slots = arena();
+        const xray: RenderOptions = { ghostExceptIds: new Set([2]) };
+        picture(h, xray);
+        assert.equal(scene['partialBatchCache'].size, 0);
+        assert.equal(scene['meshDataMap'].size, 0);
+        assert.equal(arena(), slots + 2, 'one block for each of the two opacities of the grey batch');
+        const writes = h.stats.writes.length, buffers = h.stats.createdBuffers.length;
+        picture(h, { ghostExceptIds: new Set([2]) });
+        assert.equal(h.stats.writes.length, writes, 'a still frame uploads nothing');
+        assert.equal(h.stats.createdBuffers.length, buffers);
+        picture(h, { ghostExceptIds: new Set([1]) });
+        assert.equal(arena(), slots + 2, 'the superseded blocks are returned');
+        assert.deepEqual(picture(h, {}), whole);
+        assert.equal(arena(), slots, 'and all of them once X-Ray is off');
+    });
+
+    it('while the id table is too small the batch is drawn whole and a frame is asked for', async () => {
+        const many = Array.from({ length: 40_000 }, (_, i) => i + 1);
+        const h = await reopen(makeHarness(), [{ color: GREY, ids: many }]);
+        const xray: RenderOptions = { ghostExceptIds: new Set(many.slice(20_000)) };
+        h.renderer['_renderRequested'] = false;
+        assert.deepEqual(picture(h, xray).order, [`transparent: ${many}`]);
+        const complete = h.renderer.pendingFrameTables();
+        await h.settle(); await h.settle(); await h.settle();
+        assert.equal(h.renderer['_renderRequested'], true);
+        assert.equal(await complete, true, 'the next frame can be right');
+        const { shown } = picture(h, xray);
+        assert.deepEqual([shown[1], shown[40_000]], [['ghost 0.120 override:0'], ['opaque 1.000 override:0']]);
+        assert.equal(h.renderer.pendingFrameTables(), null, 'this frame is');
+    });
+
+    it('a frame that leaves partly hidden batches out says so until the hide table fits', async () => {
+        const many = Array.from({ length: 40_000 }, (_, i) => i + 1);
+        const h = await reopen(makeHarness(), [{ color: GREY, ids: many }]);
+        const options: RenderOptions = { hiddenIds: new Set(many.slice(20_000)) };
+        assert.deepEqual(picture(h, options).order, []);
+        assert.equal(await h.renderer.pendingFrameTables(), true);
+        assert.equal(picture(h, options).shown[1]?.length, 1);
+        assert.equal(h.renderer.pendingFrameTables(), null);
+    });
+
+    for (const refused of [false, true]) {
+        it(`temporal smoothing never blends in a frame whose id table was ${refused ? 'refused' : 'too small'}`, async () => {
+            const h = makeHarness(true, 1);
+            h.renderer['pipeline'] = null;
+            h.renderer['device'].init = async () => { /* stub is already initialized */ };
+            h.renderer['overlays'].init = () => { /* skip the browser-only text atlas */ };
+            try {
+                await h.renderer.init();
+                const many = Array.from({ length: 40_000 }, (_, i) => i + 1);
+                open(h, [{ color: GREY, ids: many }]);
+                sceneOf(h).canPartitionBatch = () => false;
+                h.renderer.setRasterResolveOptions({ temporalAA: true });
+                const xray: RenderOptions = { ghostExceptIds: new Set(many.slice(20_000)) };
+                if (refused) h.knobs.scopeOutcome = async (filter) => filter === 'out-of-memory' ? { message: 'refused' } as GPUError : null;
+                /** Whether the frame was complete, and whether it blended in the one before. */
+                const frame = (): [boolean, boolean] => {
+                    h.render(xray);
+                    return [h.renderer.pendingFrameTables() === null, h.renderer['rasterResolve']!['temporal']!['reusedHistory']];
+                };
+                assert.deepEqual(frame(), [false, false]);
+                await h.renderer.pendingFrameTables();
+                h.renderer['_renderRequested'] = false;
+                assert.deepEqual(frame(), [!refused, false], 'starts afresh');
+                assert.equal(h.renderer['_renderRequested'], !refused, 'a frame that cannot get better asks for no further one');
+                assert.deepEqual(frame(), [!refused, !refused], 'complete frames blend as ever');
+            } finally { h.renderer.destroy(); }
+        });
+    }
+
+    it('a table WebGPU refuses is reported as never coming', async () => {
+        const many = Array.from({ length: 40_000 }, (_, i) => i + 1);
+        const h = await reopen(makeHarness(), [{ color: GREY, ids: many }]);
+        const xray: RenderOptions = { ghostExceptIds: new Set(many.slice(20_000)) };
+        h.knobs.scopeOutcome = async (filter) => filter === 'out-of-memory' ? { message: 'refused' } as GPUError : null;
+        picture(h, xray);
+        assert.equal(await h.renderer.pendingFrameTables(), false);
+        h.knobs.scopeOutcome = null;
+        picture(h, xray);
+        assert.equal(await h.renderer.pendingFrameTables(), false, 'and stays so while the same table is asked for');
     });
 });
 
@@ -3531,6 +4187,19 @@ describe('sun shadow pass (#2670 review)', () => {
             1,
             'enabling shadows must encode the depth pre-pass exactly once',
         );
+    });
+
+    it('fits the shadow map to what the scene draws, with no model bounds set or with ones that cover only a part', () => {
+        for (const tracked of [null, { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } }]) {
+            const h = makeHarness();
+            const { grey, red } = seedBatches(h);
+            grey.bounds = { min: [-300, 0, -300], max: [0, 40, 0] };
+            red.bounds = { min: [0, 0, 0], max: [300, 40, 300] };
+            if (tracked) h.renderer.setModelBounds(tracked);
+            h.render({ sunShadows: { enabled: true } });
+            assert.equal(h.stats.passes.includes('shadow-depth-pass'), true, 'shadows are drawn');
+            assert.deepEqual(h.renderer['_framePassesHost'].getDrawnBounds(), { min: { x: -300, y: 0, z: -300 }, max: { x: 300, y: 40, z: 300 } });
+        }
     });
 
     it('an incoming external layer restores SDR and notifies the Live owner once (#13687)', async () => {
@@ -4386,4 +5055,59 @@ describe('#8564 review: draw order around transparent IFC', () => {
         }
     });
 
+});
+
+describe('the frame draws in an order that does not depend on the load (#14934)', () => {
+    it('for see-through and opaque batches, whatever order they arrived in', () => {
+        const colours: [number, number, number, number][] = [[0.2, 0.4, 0.8, 0.5], [0.9, 0.4, 0.1, 0.5], GREY, [1, 0, 0, 1]];
+        const parts = colours.map((colour, i) => triangle(i + 1, colour));
+        const drawn = (order: readonly MeshData[]): number[] => {
+            const h = makeHarness();
+            try {
+                const scene = sceneOf(h);
+                for (const part of order) scene.appendToBatches([part], h.renderer['device'].getDevice(), h.renderer['pipeline'] as never, false);
+                h.stats.draws.length = 0;
+                h.render();
+                const entityOf = new Map<unknown, number>(scene.getBatchedMeshes().map((batch) => [batch.vertexBuffer, batch.expressIds[0]!]));
+                return h.stats.draws.flatMap((buffer) => entityOf.get(buffer) ?? []);
+            } finally {
+                h.renderer.destroy();
+            }
+        };
+        const first = drawn(parts);
+        assert.equal(new Set(first).size, parts.length, 'every batch is drawn');
+        assert.deepEqual(drawn([...parts].reverse()), first);
+        assert.deepEqual(drawn([parts[2]!, parts[0]!, parts[3]!, parts[1]!]), first);
+    });
+
+    it('drops the cached draw order when the scene empties onto the fallback path', () => {
+        const h = makeHarness();
+        try {
+            const scene = sceneOf(h);
+            scene.appendToBatches([triangle(1, GREY)], h.renderer['device'].getDevice(), h.renderer['pipeline'] as never, false);
+            h.render();
+            const [batch] = scene.getBatchedMeshes();
+            assert.ok(batch, 'the batched frame recorded one batch');
+
+            let modelReads = 0;
+            const originalModels = batch.modelIndices;
+            Object.defineProperty(batch, 'modelIndices', {
+                configurable: true,
+                get() { modelReads++; return originalModels; },
+            });
+
+            h.render();
+            assert.equal(modelReads, 0, 'the cached draw order reuses the batch while it stays in the scene');
+
+            const realGetBatches = scene.getBatchedMeshes.bind(scene);
+            scene.getBatchedMeshes = () => [];
+            h.render(); // empty scene takes the individual-mesh fallback
+
+            scene.getBatchedMeshes = realGetBatches;
+            h.render();
+            assert.ok(modelReads > 0, 'the empty fallback cleared the cached draw order instead of retaining removed batches');
+        } finally {
+            h.renderer.destroy();
+        }
+    });
 });

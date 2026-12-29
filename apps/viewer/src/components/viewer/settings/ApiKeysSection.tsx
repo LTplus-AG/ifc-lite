@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { isIfcRenderEnabled } from '@/lib/ifcrender/availability';
 import type { KeyProvider } from '@/lib/settings/open-settings';
 import { GeminiCredentialForm } from './GeminiCredentialForm';
@@ -169,8 +170,7 @@ function ProviderTab({ provider, savedKey, savedWorkspaceId = '', requestSource 
 
       {/* Walkthrough */}
       <div className="rounded-md border bg-muted/20">
-        <button
-          type="button"
+        <PlainButton
           onClick={() => setWalkthroughOpen((v) => !v)}
           aria-expanded={walkthroughOpen}
           aria-controls={`byok-walkthrough-${provider}`}
@@ -178,7 +178,7 @@ function ProviderTab({ provider, savedKey, savedWorkspaceId = '', requestSource 
         >
           <span className="font-medium">{t('chatByok.keyModal.walkthroughToggle')}</span>
           {walkthroughOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-        </button>
+        </PlainButton>
         {walkthroughOpen && (
           <div id={`byok-walkthrough-${provider}`} className="border-t p-3 space-y-2.5 text-xs">
             <ol className="space-y-2 list-decimal list-inside text-muted-foreground">

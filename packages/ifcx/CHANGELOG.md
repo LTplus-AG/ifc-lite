@@ -1,5 +1,156 @@
 # @ifc-lite/ifcx
 
+## 6.2.2
+
+### Patch Changes
+
+- [#15314](https://github.com/LTplus-AG/ifc-lite/pull/15314) [`476f276`](https://github.com/LTplus-AG/ifc-lite/commit/476f2766964c58a1186bcbafac545e74dc7b971e) Thanks [@louistrue](https://github.com/louistrue)! - Keep federated IFCX exports aligned with the layers that produced the model, even when progress callbacks add overlays. With all layers off, the viewer can still write newly created rows to JSON and IFCX. Exports that need STEP bytes refuse the retained IFCX base. Full and changes-only exports also honor clearing an already-empty IFCX `Description`, `ObjectType`, `Tag`, or `LongName`.
+
+- [#15504](https://github.com/LTplus-AG/ifc-lite/pull/15504) [`73e4878`](https://github.com/LTplus-AG/ifc-lite/commit/73e48788f2f440f0af5d14c35a826f82db0381e3) Thanks [@louistrue](https://github.com/louistrue)! - Preserve the difference between a missing `Name` and an explicitly empty name
+  when reopening IFCX. Attribute filters now read the same name as the dedicated
+  name filter, including readable containment labels, and can match nonempty
+  `Description` values.
+
+- [#15528](https://github.com/LTplus-AG/ifc-lite/pull/15528) [`2723100`](https://github.com/LTplus-AG/ifc-lite/commit/2723100e8a44e2f0b9547a7fdfdf6bc35c8426f0) Thanks [@louistrue](https://github.com/louistrue)! - When exporting with a mutation view, `IfcxWriter` now applies edits to
+  `GlobalId`, `Name` and `Description` on existing and newly created elements.
+  It uses the model's attribute order so IFC2X3 approvals keep their correct
+  names and descriptions.
+
+- [#15332](https://github.com/LTplus-AG/ifc-lite/pull/15332) [`013fac8`](https://github.com/LTplus-AG/ifc-lite/commit/013fac89e9c953026ea9232b940d2a65ee1ed4b3) Thanks [@louistrue](https://github.com/louistrue)! - The new piece of a split element carries the current name, including one changed in the session, and now also the description, object type and tag (the long name for a space). Previously it got the name from the file and none of the others.
+  
+  Newly created walls, slabs, beams, columns, members, plates, roofs, doors, windows, openings and spaces, split pieces included, now keep a name, description, object type, tag or long name that looks like a STEP reference (number sign and 12), an enumeration (`.A.`), a derived marker (`*`), or null (`$`), including in export warnings and tabular/IFCX exports. Previously such a text was saved as a reference, an enumeration, a derived value or nothing.
+  
+  `@ifc-lite/parser` now exports `SKIP_DISPLAY_ATTRS` so overlay attribute synthesis omits the same non-display slots as loaded entities.
+- Updated dependencies [[`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b), [`f2c7bca`](https://github.com/LTplus-AG/ifc-lite/commit/f2c7bca37fdb616b21038160dd0531fa6b5b911e), [`3b3372d`](https://github.com/LTplus-AG/ifc-lite/commit/3b3372d43c40c10a1571c87004eaa4bbb2d668c6), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b), [`943022b`](https://github.com/LTplus-AG/ifc-lite/commit/943022bec77b8cc75a1d4b5625c3c258ce14b511), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`bf91db1`](https://github.com/LTplus-AG/ifc-lite/commit/bf91db19cf557560160ad882a48e6d87cf3128d3)]:
+  - @ifc-lite/mutations@6.2.0
+  - @ifc-lite/data@7.5.2
+  - @ifc-lite/encoding@2.6.1
+
+## 6.2.1
+
+### Patch Changes
+
+- [#15438](https://github.com/LTplus-AG/ifc-lite/pull/15438) [`e3b2404`](https://github.com/LTplus-AG/ifc-lite/commit/e3b2404639d113f366da3576e90c21ace5626cbf) Thanks [@louistrue](https://github.com/louistrue)! - Skip unchanged occurrence-spelled `bsi::ifc::class` updates on IFCX type nodes (e.g. `hello-wall.ifcx` `IfcWindow` typed as `IfcWindowType`) when no local type override exists, and guard `@ifc-lite/ifcx` class-code reads against non-string `bsi::ifc::class.code` values so malformed room snapshots never crash reconstruction with `toUpperCase is not a function`.
+- Updated dependencies [[`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`b6d413a`](https://github.com/LTplus-AG/ifc-lite/commit/b6d413ac6a7c4222abfb74ca6b1f5813276a0f39), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`a1c70ab`](https://github.com/LTplus-AG/ifc-lite/commit/a1c70ab08e765604feb2a962903ffa844df2897d)]:
+  - @ifc-lite/data@7.5.1
+  - @ifc-lite/mutations@6.1.0
+
+## 6.2.0
+
+### Minor Changes
+
+- [#15100](https://github.com/LTplus-AG/ifc-lite/pull/15100) [`7204068`](https://github.com/LTplus-AG/ifc-lite/commit/720406841cea4ed3728ee479889bc15a1ebde17a) Thanks [@louistrue](https://github.com/louistrue)! - Keep every digit of an integer property beyond 2^53 in IFCX files.
+  
+  `1234567890123456789` was written to IFCX as `1234567890123456800`, without a warning. A pset-qualified key now holds the digits as text, so no JSON reader rounds them, and an official flat key holds the exact JSON number. The IFCX reader keeps the digits of both, so IFC to IFCX and back gives the same integer. `stats.roundedIntegers` lists each such integer that a reader with 64-bit floats will round, and each one that was already rounded in the session, and `ifc-lite convert` prints them. The Rust exporter's JSON, JSON-LD and IFCX files keep the digits too, also in bounded and list values, and so do rooms seeded from an IFC file.
+  
+  `PropertyTable` and `Property.value` can now return a string for a property of type `Integer`: the digits of an integer beyond 2^53, which a number cannot hold. Smaller integers stay numbers. For arithmetic, `roundedPropertyValue` gives such a value as the nearest number; lists use it, so sums, sorting and number columns still count these integers. Filters compare such a value exactly: `'9007199254740993'` is greater than `9007199254740992`, not equal to it. To name an integer beyond 2^53 in a filter, give its digits as a string. `comparePropertyValues` takes the property's type as an optional fourth argument for this; without it, digits are text.
+  
+  Integers between 2^31 and 2^53 from an IFCX file no longer wrap around to another number in the property table or the cache.
+  
+  Lists and charts in the viewer count an integer beyond 2^53 as a rounded number and show it rounded. The property panel shows every digit for IFCX files and models from the server; for a STEP file it shows the rounded number, as before. The IFCX and STEP exports write every digit.
+
+- [#15075](https://github.com/LTplus-AG/ifc-lite/pull/15075) [`ab9fe96`](https://github.com/LTplus-AG/ifc-lite/commit/ab9fe968ef7f5173c0988ec939787530cf7736cb) Thanks [@louistrue](https://github.com/louistrue)! - An IFCX export writes the georeferencing of the model, with the edits of the session over it. Before, neither was in the file. The offsets and the scale are converted to metres, the unit of IFCX geometry. A changes-only file holds an edited georeferencing, also when that is the only edit.
+  
+  `Ifc5Exporter` takes the edits as `georefMutations`. What the format cannot hold, such as a reference system without an EPSG code or an incomplete map conversion, is left out and named with the reason in `stats.georeferencingLeftOut`. The viewer and `ifc-lite convert --schema IFC5` show it. `resolveIfc5Georeference` gives the same answer before an export. A georeferencing that a shared room cleared stays out of the file, and a changes-only file takes it away from its source.
+  
+  `@ifc-lite/ifcx` exports `checkIfcxGeoreference`, the rule of its reader, for writers, and `parseIfcx` returns the paths of the nodes that carry the value as `georeferencePaths`. In `@ifc-lite/parser`, `MapConversion.unstated` names the coordinates the file does not state, which are still read as 0, `MapConversion.zeroFactors` names factors the file states as 0, `IfcDataStore.sourceGeoreferencing` keeps what the file states where a shared room replaced `georeferencing`, and `GeoreferenceInfo.ifcxPaths` holds those paths.
+
+- [#15085](https://github.com/LTplus-AG/ifc-lite/pull/15085) [`4fd67d7`](https://github.com/LTplus-AG/ifc-lite/commit/4fd67d703c3baaefc5536a92c2c4628ecca67d83) Thanks [@louistrue](https://github.com/louistrue)! - `parseIfcx` and `parseFederatedIfcx` take `knownIds`: the ids earlier versions of the document were given, by path. An entity at a known path keeps its id, and the id of a deleted one is never given out again. Ids that are given twice, or that do not fit, are refused with the reason. `resolveNodePaths` resolves edges that name their target by a path (`project/level`), as composition does.
+
+- [#15167](https://github.com/LTplus-AG/ifc-lite/pull/15167) [`26ea119`](https://github.com/LTplus-AG/ifc-lite/commit/26ea119d488633443fa8281048d63eb2f889e6d0) Thanks [@louistrue](https://github.com/louistrue)! - IFCX layer files keep every digit of large integers beyond 2^53 ([#15106](https://github.com/LTplus-AG/ifc-lite/issues/15106)). Adds `parseIfcxLayerJson` to `@ifc-lite/ifcx` and updates layer hashing (`canonicalizeLayer` / `computeLayerId`), the CLI layer commands (`layer publish`, `load`, `push`, `bake`), the collab-server layer registry (HTTP and disk store), and the viewer's layer registry client and store to agree on exact JSON integer literals while preserving `blake3` layer ID compatibility with existing stored numeric typed records.
+
+- [#15002](https://github.com/LTplus-AG/ifc-lite/pull/15002) [`43be9b6`](https://github.com/LTplus-AG/ifc-lite/commit/43be9b6ddcce68b4236f74f1e796736ca3ef6bf5) Thanks [@louistrue](https://github.com/louistrue)! - An IFCX export contains the quantities of the elements. They were left out before, and the export did not say so. With `onlyKnownProperties: false` (also used by "Export modified IFC" and `ifc-lite convert`) every quantity is written with its set, type and unit, and is the same after the file is opened again. By default only the quantities the official IFC5 schema has a name for are written, as for properties. Values from a STEP file are written in SI units, since IFCX has no project units: 3000 mm become 3 m.
+  
+  `Ifc5ExportResult.stats.quantitiesLeftOut` lists each quantity that is not in the file and why. The viewer's export messages, the agent operation `exports.changedModels` and `ifc-lite convert` name them. IFCX files read a value of type `IfcQuantityLength`, `IfcQuantityArea` and so on as a quantity of that type, in any set.
+
+- [#15228](https://github.com/LTplus-AG/ifc-lite/pull/15228) [`fc8c5b9`](https://github.com/LTplus-AG/ifc-lite/commit/fc8c5b91755af1f8ab0e27bfc76bd9d74aa88009) Thanks [@louistrue](https://github.com/louistrue)! - A quantity keeps what it measures when a file is shared in a room. A quantity named `Duration` that is a time in the file is a time for everyone, and no longer a length because of its name. A quantity whose own unit cannot be converted into the unit of the file is in the room again, shown in its own unit, or without a unit if that is not known. It keeps this when someone who joined shares the model again.
+  
+  When someone who joined exports the model as IFC, an added or changed quantity is written with its type and in the unit of the file. If the file has no readable unit of that kind, the quantity is written with the unit it was given. If the type or the unit is not known, or the element has the set or the quantity more than once under that name, the change is not written, the file keeps what it had, and the export names every such quantity. This also holds for a merged export.
+  
+  Edits to quantities still stay on the device where they are made; the viewer says so.
+  
+  New in `@ifc-lite/collab`: `declaredQuantity`, `listDeclaredQuantities`, an optional declaration for `setQuantityValue`, and `quantityTypes` for `seedFromStep`. New in `@ifc-lite/ifcx`: `guessQuantityType`.
+
+### Patch Changes
+
+- [#15324](https://github.com/LTplus-AG/ifc-lite/pull/15324) [`e54311a`](https://github.com/LTplus-AG/ifc-lite/commit/e54311a4feb9927c533b359fc09626910470020e) Thanks [@louistrue](https://github.com/louistrue)! - Read `PARAMETER_VALUES_SET` from `@ifc-lite/data` so importing `@ifc-lite/ifcx` (and `@ifc-lite/parser`) does not eagerly load `@ifc-lite/mutations`.
+
+- [#15002](https://github.com/LTplus-AG/ifc-lite/pull/15002) [`43be9b6`](https://github.com/LTplus-AG/ifc-lite/commit/43be9b6ddcce68b4236f74f1e796736ca3ef6bf5) Thanks [@louistrue](https://github.com/louistrue)! - The IFCX export writes every element of the model, wherever it hangs, except openings; type objects are not written either. It left out, without a word, what hangs directly on the project or on a bridge of an IFCX file, and in any file what has no container or parent: walls without relations, doors that only fill an opening, groups, and the parts of an assembly outside the building. Such an element is now written at the top of the file, next to the project, and gets no storey or building it does not have. What the file says bounds a space is written as such, and no longer moves a wall out of its storey. Elements in a loop of relations and elements that share a GlobalId are written too.
+  
+  `Ifc5Exporter` names what it does not write: `stats.leftOutElements` lists the openings and the type objects that the session changed. `stats.parametricDataLeftOut` lists the elements that lose the parametric data of their IFCX source. `ifc-lite convert --schema IFC5` prints the openings as a warning.
+  
+  The new option `changesOnly` writes a file that is laid over its source: it changes the place of an element in the tree only if the session created or moved it. An element of the source keeps its GlobalId there, and `stats.globalIdsLeftOut` names those whose edited GlobalId is not in the file. `changesOnly` cannot be combined with `preserveStep`.
+  
+  An element below an IFCX node without a class, such as a plain transform, now has a parent in the relationships of the parsed file. `DerivedEntities.parametric` lists the entities of an IFCX file that have parametric data, their own or their type's.
+  
+  `MutablePropertyView.getEditedEntityIds()` lists the entities that a session's edits name.
+
+- [#15002](https://github.com/LTplus-AG/ifc-lite/pull/15002) [`43be9b6`](https://github.com/LTplus-AG/ifc-lite/commit/43be9b6ddcce68b4236f74f1e796736ca3ef6bf5) Thanks [@louistrue](https://github.com/louistrue)! - IFCX files whose node paths contain a slash can be used as layers. `parseFederatedIfcx` and `addIfcxOverlay` left out every such node, without a message. A layer entry that names a child by the names that lead to it, such as `wall/Window` for a node with another path, is still left out, now with a warning that names it. References by child names also work below a node with a slash in its own path, such as `/wall/Window`. An export of several layers says which layers hold a node it leaves out because it is not below the project.
+
+- [#15011](https://github.com/LTplus-AG/ifc-lite/pull/15011) [`82dc066`](https://github.com/LTplus-AG/ifc-lite/commit/82dc0669508826ab0792fc144e76ffcc17c29f72) Thanks [@louistrue](https://github.com/louistrue)! - A space inside another space now has a storey as soon as the file is opened ([#14643](https://github.com/LTplus-AG/ifc-lite/issues/14643)).
+  
+  `spatialHierarchy.elementToStorey` maps an `IfcSpace` or `IfcSpatialZone` nested in other spaces to the storey above them. Before, it mapped only the spaces a storey holds directly, so splitting a nested room was refused until some other edit was pending. A space that is part of the building and only contained in a storey is on that storey. The IFCX hierarchy does the same for nested spaces, and so does the server's data model, whose `element_to_storey` table now also lists spaces. There, too, a space held by an `IfcRelNests` counts like an aggregated one. The server still reads at most 100 levels of nesting.
+  
+  `effectiveStoreyId` and `effectiveStoreyResolver` now settle malformed files as the parsed model does. A space with several parents follows the first one declared. An element in spaces on several storeys goes to the lowest storey express id, and a storey that contains it directly still wins. A storey of the file that is not connected to the project never counts. `effectiveStoreyId` returns `undefined` for the elements on such a storey. A storey created in the session counts while it or the new building above it has no parent yet, also when its building was deleted in the session. For this, `EffectiveSpatialContext` has a new optional function `isCreated`. A caller that builds its own context and leaves it out gets no storey for a new storey until the storey is connected to the project.
+  
+  `resolveDuplicateSource` follows the same rule. A storey of the file that is not connected to the project counts once a relationship added in the session connects it.
+  
+  The server parses a file again the next time a client uploads it, so that its rooms get their storeys. A model opened only by its hash answers `404` until you upload the original file again.
+- Updated dependencies [[`9a6894c`](https://github.com/LTplus-AG/ifc-lite/commit/9a6894c5d801618bd8509c6d2a415d6cd21cecc1), [`8dc85ec`](https://github.com/LTplus-AG/ifc-lite/commit/8dc85ecc8138d5b57b471331b8762b4091e63f67), [`91abf09`](https://github.com/LTplus-AG/ifc-lite/commit/91abf09a707f30f6f4370313000728d7721e1d41), [`51c7e9f`](https://github.com/LTplus-AG/ifc-lite/commit/51c7e9f2ec56b1acdaa722bc6c384894fed1a44e), [`e54311a`](https://github.com/LTplus-AG/ifc-lite/commit/e54311a4feb9927c533b359fc09626910470020e), [`585a218`](https://github.com/LTplus-AG/ifc-lite/commit/585a218f5e222faa76812e835555912444fb1067), [`2221947`](https://github.com/LTplus-AG/ifc-lite/commit/2221947e014c798534558c4c40fe6ed7b8ad1c7e), [`43be9b6`](https://github.com/LTplus-AG/ifc-lite/commit/43be9b6ddcce68b4236f74f1e796736ca3ef6bf5), [`7204068`](https://github.com/LTplus-AG/ifc-lite/commit/720406841cea4ed3728ee479889bc15a1ebde17a), [`6b8a864`](https://github.com/LTplus-AG/ifc-lite/commit/6b8a8640ef28133cd4543821271fdb7b0ec40832), [`d8f61cf`](https://github.com/LTplus-AG/ifc-lite/commit/d8f61cf6d048996427e35553ebb2cc9ceced1f98), [`d0dabad`](https://github.com/LTplus-AG/ifc-lite/commit/d0dabadc69cf3b1d8376878723e054ae8d2fa128), [`56bb5ed`](https://github.com/LTplus-AG/ifc-lite/commit/56bb5ed989d262d5ddc771d118588e80532648be), [`91abf09`](https://github.com/LTplus-AG/ifc-lite/commit/91abf09a707f30f6f4370313000728d7721e1d41), [`4fd67d7`](https://github.com/LTplus-AG/ifc-lite/commit/4fd67d703c3baaefc5536a92c2c4628ecca67d83), [`e54311a`](https://github.com/LTplus-AG/ifc-lite/commit/e54311a4feb9927c533b359fc09626910470020e), [`4fd67d7`](https://github.com/LTplus-AG/ifc-lite/commit/4fd67d703c3baaefc5536a92c2c4628ecca67d83), [`d0dabad`](https://github.com/LTplus-AG/ifc-lite/commit/d0dabadc69cf3b1d8376878723e054ae8d2fa128), [`b3a4cdf`](https://github.com/LTplus-AG/ifc-lite/commit/b3a4cdf4c7c5bd0cc9f4ea8cef9d00d2710157c6), [`3da1bf3`](https://github.com/LTplus-AG/ifc-lite/commit/3da1bf3531d3ba8c956a7c3cb041b5d5c09f35e1), [`91abf09`](https://github.com/LTplus-AG/ifc-lite/commit/91abf09a707f30f6f4370313000728d7721e1d41), [`c840877`](https://github.com/LTplus-AG/ifc-lite/commit/c840877bd2897968801e161c0f5c828b703a0221), [`3da1bf3`](https://github.com/LTplus-AG/ifc-lite/commit/3da1bf3531d3ba8c956a7c3cb041b5d5c09f35e1), [`0678e1a`](https://github.com/LTplus-AG/ifc-lite/commit/0678e1a4611eb97f3fa516ce07f1b5ebee78543c), [`e6631c0`](https://github.com/LTplus-AG/ifc-lite/commit/e6631c0433f63ddcd031911d3ad43bdc4b3da29a), [`a5a04ba`](https://github.com/LTplus-AG/ifc-lite/commit/a5a04bab03c9ccbf5ca9b39d5d4069990a8993e3), [`660691c`](https://github.com/LTplus-AG/ifc-lite/commit/660691c7eae62aa37b6aebf006eee7c0fb322b17), [`3da1bf3`](https://github.com/LTplus-AG/ifc-lite/commit/3da1bf3531d3ba8c956a7c3cb041b5d5c09f35e1), [`d0dabad`](https://github.com/LTplus-AG/ifc-lite/commit/d0dabadc69cf3b1d8376878723e054ae8d2fa128), [`d0dabad`](https://github.com/LTplus-AG/ifc-lite/commit/d0dabadc69cf3b1d8376878723e054ae8d2fa128), [`8160a2d`](https://github.com/LTplus-AG/ifc-lite/commit/8160a2d80eafbc9e155ac67734747dc65a50e08f), [`0411e5a`](https://github.com/LTplus-AG/ifc-lite/commit/0411e5a21c1014af70bf78f7fb9f9653e7932a2e)]:
+  - @ifc-lite/mutations@6.0.0
+  - @ifc-lite/data@7.5.0
+
+## 6.1.0
+
+### Minor Changes
+
+- [#14551](https://github.com/LTplus-AG/ifc-lite/pull/14551) [`b7fa513`](https://github.com/LTplus-AG/ifc-lite/commit/b7fa5135d63a83cf61e92de8297e7ee8b57143a2) Thanks [@louistrue](https://github.com/louistrue)! - Export IFCX files with ifcx-param data as IFC4 and IFC4.3.
+  
+  `exportParametricIfcx` in `@ifc-lite/create` writes product types, occurrences, stored geometry, placements and the spatial structure, with the same GlobalIds in every export, and reports everything it leaves out. Properties, catalogue entries, ports, materials and classifications are not written yet, and are reported. `readExportScene` in `@ifc-lite/ifcx` reads the content for it. The IFCX reader now also recognises a type node of a `StandardCase` class, such as `IfcWallStandardCase`, and no longer draws it as an element. That is a node which another one inherits as its type, or which has `ifcxparam::row` or `ifcxparam::catalog` and no type of its own.
+
+### Patch Changes
+
+- Updated dependencies [[`9680385`](https://github.com/LTplus-AG/ifc-lite/commit/96803856f2cec6334b03d58940fbbcd227c5d40e), [`ed705ee`](https://github.com/LTplus-AG/ifc-lite/commit/ed705ee86f3a3ff82811a324d909b0a70bd04360), [`ed705ee`](https://github.com/LTplus-AG/ifc-lite/commit/ed705ee86f3a3ff82811a324d909b0a70bd04360), [`937944f`](https://github.com/LTplus-AG/ifc-lite/commit/937944f4ee0945d28587a3f9c68a8735d69f5c1c), [`e38c3e4`](https://github.com/LTplus-AG/ifc-lite/commit/e38c3e4cbfed6ab7984b27fb3f7e645bd9124e20), [`abb035d`](https://github.com/LTplus-AG/ifc-lite/commit/abb035d6c943f971b45c005c3d38a39de9963ca0), [`c51fccd`](https://github.com/LTplus-AG/ifc-lite/commit/c51fccdf2b60421e3733751f24f6f499434f2d29), [`90d0b37`](https://github.com/LTplus-AG/ifc-lite/commit/90d0b379b5dedb62433dbbf73eb48c8750bd1af6), [`1a8894e`](https://github.com/LTplus-AG/ifc-lite/commit/1a8894e89962f17e7cb0e0801db3bfd713a0a631)]:
+  - @ifc-lite/mutations@5.3.0
+  - @ifc-lite/data@7.4.1
+  - @ifc-lite/encoding@2.6.0
+  - @ifc-lite/pointcloud@0.16.3
+
+## 6.0.0
+
+### Major Changes
+
+- [#14357](https://github.com/LTplus-AG/ifc-lite/pull/14357) [`18bded3`](https://github.com/LTplus-AG/ifc-lite/commit/18bded39c271d6d39ed986be95ba06a098b9c4ab) Thanks [@louistrue](https://github.com/louistrue)! - Report stored IFCX bake digest failures while retaining the layer. Keep mismatched meshes visible for inspection and separate from geometry available to analysis and export.
+  
+  Breaking change for IFCX readers. The `meshes` array no longer includes stored geometry that fails its output digest check. To display all geometry, render `displayOnlyMeshes ?? []` alongside `meshes` and use `paramDiagnostics` to warn about affected objects. Keep analysis and export on `meshes` alone.
+
+### Minor Changes
+
+- [#14254](https://github.com/LTplus-AG/ifc-lite/pull/14254) [`52c36b6`](https://github.com/LTplus-AG/ifc-lite/commit/52c36b6ed3864244d463837f57652c86958041d2) Thanks [@louistrue](https://github.com/louistrue)! - IFCX type nodes of every class the IFC schema gives a type class, MEP included, are read as types (`IfcValveType`, `IfcPipeFittingType`), related to their occurrences by `IfcRelDefinesByType` and kept out of the spatial tree. The stored input values of a parametric object show as one `IfcxParam_Values` property set on the type and on each occurrence, with the IFC measure type where the file embeds the pinned definition; other `ifcxparam::` keys no longer show as properties. The set is read-only: `MutablePropertyView` refuses to change it, and `draftApplyOps` now rejects `set_property`/`set_attribute` on `IfcxParam_Values`. An IFCX export writes it as an ordinary `User IfcxParam_Values` set. `PropertyTable` rows can carry an IFC measure type. The `IfcxParam_Values` set is new, so existing callers that never wrote that name are not broken.
+
+- [#14261](https://github.com/LTplus-AG/ifc-lite/pull/14261) [`b4492f3`](https://github.com/LTplus-AG/ifc-lite/commit/b4492f381a94978b819f58e82362807f8fb9788a) Thanks [@louistrue](https://github.com/louistrue)! - Read parametric IFCX as the ifcx-param 1.0 draft defines it.
+  
+  - Geometry on a type node is no longer drawn as a placed object. Occurrences still draw what they inherit. A classless `*Type` target under a classed ancestor is a type as well, so its mesh is not drawn twice.
+  - `ParamDiagnostic` has the status `unverified`: the stored bake was not evaluated by this reader. It has no code when every stamp and digest matches. Checks that could not finish used to report `pending` with code `unverified`; they now report `unverified` with that code, or `limitMesh` for a baked mesh over the point limit.
+  - Each occurrence reports at most one status. One that the evaluator refreshed reports none.
+  - A bake whose digests do not match is reported as `invalid` also when the file does not hold its definition.
+  - A digest mismatch is reported before any check that could not finish. Baked geometry without a derived record is checked too.
+  - An evaluation that has the stored source hash but other geometry is reported as `unverified` with code `outputDigest`.
+  - An inherited input that cannot be evaluated now reports `stale` with code `unverified`.
+  - A missing definition is still `unresolved`, now with a code when the stored bake could not be checked either.
+
+### Patch Changes
+
+- [#14482](https://github.com/LTplus-AG/ifc-lite/pull/14482) [`afb9c14`](https://github.com/LTplus-AG/ifc-lite/commit/afb9c146532c42aa0b8be830def74f3623642773) Thanks [@louistrue](https://github.com/louistrue)! - A child removed with a `null` edge now leaves the composed model with its subtree. `composeIfcx` and `composeFederated`, and with them `parseIfcx`, `parseFederatedIfcx`, `addIfcxOverlay` and `bakeLayers`, used to turn it into a root, so it was still listed and drawn. The final result decides: a node goes when nothing holds it any more and every edge it lost was lost to an explicit `null`. It stays when any edge still holds it, when its edge is set again or when it moved to another parent, and a node that never had a parent stays a root. A child displaced by another target on one of its edges always stays, so separate files that use one edge name for different children keep both. A child whose former parents all hang below it now is the new root, not a removed node. A type or material definition stays while a remaining node inherits it.
+
+- [#14358](https://github.com/LTplus-AG/ifc-lite/pull/14358) [`9c7ec9b`](https://github.com/LTplus-AG/ifc-lite/commit/9c7ec9b01590e506c84a940ef5853bfecb8a6125) Thanks [@louistrue](https://github.com/louistrue)! - Share embedded definition validation between IFCX properties and evaluation. Keep derived parameter values read-only while allowing ordinary property sets of the same name.
+
+- [#14378](https://github.com/LTplus-AG/ifc-lite/pull/14378) [`93ef908`](https://github.com/LTplus-AG/ifc-lite/commit/93ef908ca5484e8f7788f1c33b6e84a0d4475498) Thanks [@louistrue](https://github.com/louistrue)! - Use IFCX's SI unit context for typed measures without reading a STEP project unit assignment. Preserve authored unit symbols on typed properties and quantities.
+- Updated dependencies [[`52c36b6`](https://github.com/LTplus-AG/ifc-lite/commit/52c36b6ed3864244d463837f57652c86958041d2), [`9c7ec9b`](https://github.com/LTplus-AG/ifc-lite/commit/9c7ec9b01590e506c84a940ef5853bfecb8a6125), [`93ef908`](https://github.com/LTplus-AG/ifc-lite/commit/93ef908ca5484e8f7788f1c33b6e84a0d4475498), [`ccb7fdb`](https://github.com/LTplus-AG/ifc-lite/commit/ccb7fdb514d0de9e0110e45325feba1841fe4faf), [`999d6ed`](https://github.com/LTplus-AG/ifc-lite/commit/999d6ed9a16497b2c085141693b2a91b35b99d0d), [`82000b1`](https://github.com/LTplus-AG/ifc-lite/commit/82000b159d84657af4af53111fc3c773b01803bf), [`2ef7bf9`](https://github.com/LTplus-AG/ifc-lite/commit/2ef7bf911fe350d6500d1c633910534d35bd4a1d), [`4091ebb`](https://github.com/LTplus-AG/ifc-lite/commit/4091ebb49cbb6709fb9a4d082747cff54d974c82)]:
+  - @ifc-lite/data@7.4.0
+  - @ifc-lite/mutations@5.2.0
+  - @ifc-lite/pointcloud@0.16.2
+
 ## 5.0.0
 
 ### Major Changes

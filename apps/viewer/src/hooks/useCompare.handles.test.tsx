@@ -194,7 +194,7 @@ describe('resident compare ownership (#8042 A2)', () => {
       return original(...args);
     });
     await act(async () => { await hook.runComparison(); });
-    assert.match(useViewerStore.getState().compareError ?? '', /geometry kept changing/);
+    assert.match(useViewerStore.getState().compareError?.reason ?? '', /geometry kept changing/);
     assert.equal(creates.mock.callCount(), 6);
     assert.equal(frees.mock.callCount(), 6);
   });
@@ -202,7 +202,7 @@ describe('resident compare ownership (#8042 A2)', () => {
   it('rolls back the base handle if head preparation throws', async () => {
     creates.mock.mockImplementationOnce(() => { throw new Error('head allocation failed'); }, 1);
     await act(async () => { await hook.runComparison(); });
-    assert.match(useViewerStore.getState().compareError ?? '', /head allocation failed/);
+    assert.match(useViewerStore.getState().compareError?.reason ?? '', /head allocation failed/);
     assert.equal(creates.mock.callCount(), 2);
     assert.equal(frees.mock.callCount(), 1);
   });

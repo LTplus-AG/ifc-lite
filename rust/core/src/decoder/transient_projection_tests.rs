@@ -115,3 +115,26 @@ fn transient_string_projection_preserves_alias_cache_precedence_3987() {
     assert_eq!(decoder.decode_string_by_id_transient(99, 2).unwrap_err().to_string(), "Parse error at position 0: Entity #99 not found");
     assert_eq!(decoder.cache_size(), 2);
 }
+
+/// #13610: every way into the decoder refuses a record too wide to build and
+/// counts it, strict or not, so the refusal reaches the load's diagnostics
+/// rather than passing as a record that was never there.
+#[test]
+fn every_decode_path_refuses_and_counts_a_record_too_wide_13610() {
+    let source = format!("#1=IFCWALL({});", vec!["$"; 257].join(","));
+    type Decode = fn(&mut EntityDecoder, usize) -> crate::Result<()>;
+    let paths: [(&str, Decode); 5] = [
+        ("decode_by_id", |d, _| d.decode_by_id(1).map(drop)),
+        ("decode_at", |d, end| d.decode_at(0, end).map(drop)),
+        ("decode_at_with_id", |d, end| d.decode_at_with_id(1, 0, end).map(drop)),
+        ("decode_at_uncached", |d, end| d.decode_at_uncached(0, end).map(drop)),
+        ("transient", |d, _| d.decode_string_by_id_transient(1, 2).map(drop)),
+    ];
+    for (name, decode) in paths {
+        let mut decoder = indexed(source.as_bytes());
+        let error = decode(&mut decoder, source.len()).unwrap_err();
+        assert!(error.to_string().contains("#1 holds more than 256 attributes"), "{name}: {error}");
+        assert_eq!(decoder.refused_record_ids(), vec![1], "{name}");
+        assert_eq!(decoder.cache_size(), 0, "{name}");
+    }
+}

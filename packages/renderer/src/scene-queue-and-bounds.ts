@@ -62,15 +62,20 @@ export function flushPendingInScene(
   trace?: LoadTrace,
   deterministicUploads = false,
 ): boolean {
-  const compacted = scene.compact?.drain(device, pipeline, budgetMs) ?? false;
+  const start = performance.now();
+  const deadline = deterministicUploads || budgetMs <= 0 ? Infinity : start + budgetMs;
+  const compacted = scene.compact?.drain(device, pipeline, budgetMs, deadline) ?? false;
   if (compacted && !scene.snapshots.hydrating && scene.compact && !scene.compact.unsettled) {
     scene.snapshots.clearAdoptedCompactBatches();
   }
+  // Page uploads and flat batches share a frame. Even after an overrun,
+  // flushQueuedMeshes advances one chunk so a busy page stream cannot starve it.
+  const remaining = compacted && !deterministicUploads ? Math.max(0, budgetMs - (performance.now() - start)) : budgetMs;
   const result = flushQueuedMeshes(scene.meshQueue, scene.meshQueueReadIndex, (chunk, nextReadIndex) => {
     scene.meshQueueReadIndex = nextReadIndex;
     scene.appendToBatches(chunk, device, pipeline, true, true);
     scene.triangleCounts.uploaded(chunk);
-  }, { budgetMs, trace, deterministicUploads, maxIndicesPerAppend: bridge.maxIndicesPerAppend() });
+  }, { budgetMs: remaining, trace, deterministicUploads, maxIndicesPerAppend: bridge.maxIndicesPerAppend() });
   scene.meshQueue = result.queue;
   scene.meshQueueReadIndex = result.readIndex;
   return result.processed > 0 || compacted;
@@ -115,10 +120,19 @@ export function createStreamingFragmentsInScene(
       );
       scene.batchedMeshes.push(fragment);
       scene.streamingFragments.push(fragment);
-      scene.bumpPickGeometryRevision();
-      // Ephemeral mode registers no meshes to filter, and keeps no geometry alive.
-      if (!scene.ephemeralStreamingMode) scene.fragmentPieces.record(fragment, chunk, sourceOf);
-      if (!scene.ephemeralStreamingMode && !chunk.some((piece) => sourceOf.has(piece))) scene.streamWork.record(fragment, chunk);
+      scene.bumpPickGeometryRevision('keep');
+      // Ephemeral mode registers no meshes to filter, and keeps no geometry alive —
+      // consolidatable replays record only the fragment's vertex count for GPU merge (#15080).
+      if (scene.ephemeralStreamingMode) {
+        if (scene.ephemeralConsolidate) {
+          let vertexCount = 0;
+          for (const piece of chunk) vertexCount += piece.positions.length / 3;
+          scene.streamWork.recordEphemeral(fragment, vertexCount);
+        }
+      } else {
+        scene.fragmentPieces.record(fragment, chunk, sourceOf);
+        if (!chunk.some((piece) => sourceOf.has(piece))) scene.streamWork.record(fragment, chunk);
+      }
     }
   }
 }
@@ -151,6 +165,6 @@ export function getEntityBoundingBoxInScene(
   expressId: number,
 ): BoundingBox | null {
   const cpu = scene.instanceSuppression.has(expressId) && !scene.meshDataMap.has(expressId)
-    ? null : cachedWorldAabb(expressId, scene.meshDataMap.get(expressId), scene.boundingBoxes);
+    ? null : cachedWorldAabb(expressId, scene.meshDataMap.get(expressId), scene.boundingBoxes, scene.flatBoundsUnfolded);
   return bridge.gpuBatches(scene).mergeEntityBounds(expressId, cpu);
 }

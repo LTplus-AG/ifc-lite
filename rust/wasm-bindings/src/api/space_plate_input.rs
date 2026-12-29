@@ -4,13 +4,7 @@
 
 //! The `JsValue`-free core of [`super::space_plate`]: the build/edit entry
 //! points' input decoding, option resolution, and the `EditError` ->
-//! stable-code table.
-//!
-//! Not everything that decodes a wire buffer for space-plate lives here.
-//! `add_face` still decodes its own coords inline in `space_plate.rs`, inside
-//! the `#[wasm_bindgen]` method, and is untested. Moving it is a separate
-//! change; this doc says so rather than letting the module name imply a
-//! coverage it does not have.
+//! stable-code table. `addFace`'s ring core is the child module [`ring`].
 //!
 //! Split out of `space_plate.rs` because extracting these for direct testing
 //! pushed that file past the 400-line module-size ratchet. The ratchet's rule
@@ -21,9 +15,8 @@
 
 use ifc_lite_geometry::space_dcel::{BuildOptions, EditError, InputSegment};
 
-#[cfg(test)]
-#[path = "space_plate_tests.rs"]
-mod tests;
+#[path = "space_plate_ring.rs"]
+pub(crate) mod ring;
 
 /// Hard DoS ceiling on arrangement input size. The T-junction resolve is ~O(n^2)
 /// after the per-sweep-splits fix; these bounds keep even adversarial input to a
@@ -116,5 +109,9 @@ pub(crate) fn edit_error_parts(e: EditError) -> (&'static str, &'static str) {
         EditError::VertexNotDissolvable => ("VertexNotDissolvable", "this node joins three or more walls"),
         EditError::InvalidPolygon => ("InvalidPolygon", "a room needs a simple ring of 3+ points enclosing real area"),
         EditError::NonFiniteCoordinate => ("NonFiniteCoordinate", "a coordinate is not a finite number"),
+        EditError::TooManyVertices => (
+            "TooManyVertices",
+            "a room outline can have at most 16384 corners, and this edit would go past that",
+        ),
     }
 }

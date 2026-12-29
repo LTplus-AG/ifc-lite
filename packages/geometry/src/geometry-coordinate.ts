@@ -10,6 +10,7 @@
  * building rotation into coordinate info.
  */
 
+import { freeWasmInstanceQuietly } from './wasm-instance-free.js';
 import type { MeshData, CoordinateInfo } from './types.js';
 import type { DynamicBatchConfig } from './index.js';
 import { extractGeometryFingerprints } from './geometry-fingerprints.js';
@@ -51,6 +52,7 @@ export function convertMeshCollectionToBatch(
   collection: import('@ifc-lite/wasm').MeshCollection,
 ): MeshData[] {
   const batch: MeshData[] = [];
+  let converted = false;
 
   try {
     // Per-entity geometry hashes + world boxes — only populated when hashing
@@ -61,16 +63,21 @@ export function convertMeshCollectionToBatch(
       const mesh = collection.get(i);
       if (!mesh) continue;
 
+      let read = false;
       try {
         const fingerprint = geometryFingerprints.get(mesh.expressId);
         const { meshData } = readWasmMeshData(mesh, { fingerprint });
         batch.push(meshData);
+        read = true;
       } finally {
-        mesh.free();
+        if (read) mesh.free();
+        else freeWasmInstanceQuietly(mesh);
       }
     }
+    converted = true;
   } finally {
-    collection.free();
+    if (converted) collection.free();
+    else freeWasmInstanceQuietly(collection);
   }
 
   return batch;

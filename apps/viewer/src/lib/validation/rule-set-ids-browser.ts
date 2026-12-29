@@ -20,6 +20,8 @@ import {
   type RuleSetToIdsResult,
   type EvaluatorModel,
 } from '@ifc-lite/rules';
+import { featureFailure } from '../feature-refusals';
+import type { FailedResult } from '../refusal';
 import { downloadFile, sanitizeFilename } from '../export/download.js';
 
 /** The IDS `ifcVersion` value for each loadable model schema. IFC5 has none. */
@@ -62,7 +64,7 @@ export function exportRuleSetAsIds(
 
 export type IdsImportOutcome =
   | { ok: true; result: IdsToRuleSetResult }
-  | { ok: false; error: string };
+  | FailedResult;
 
 /** Read + parse a picked `.ids` file and convert its simple specifications. Never rejects. */
 export async function importIdsFileAsRuleSet(file: File): Promise<IdsImportOutcome> {
@@ -70,12 +72,12 @@ export async function importIdsFileAsRuleSet(file: File): Promise<IdsImportOutco
   try {
     text = await file.text();
   } catch (err) {
-    return { ok: false, error: `Failed to read "${file.name}": ${(err as Error).message}` };
+    return featureFailure('checks.fileUnreadBecause', { file: file.name, reason: (err as Error).message });
   }
   try {
     return { ok: true, result: idsToRuleSet(parseIDS(text)) };
   } catch (err) {
     const detail = err instanceof IDSParseError ? (err.details ?? err.message) : (err as Error).message;
-    return { ok: false, error: `"${file.name}" is not a readable IDS file: ${detail}` };
+    return featureFailure('checks.idsUnreadable', { file: file.name, reason: detail });
   }
 }

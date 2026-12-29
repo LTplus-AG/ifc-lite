@@ -8,8 +8,12 @@
  * `image` bytes, so the export has nothing to ship (§15.2 item 7).
  */
 
+import { resolve as translate } from '@/i18n/registry';
+import { projectionRefusalText } from '@/lib/terrain-imagery/projection-refusal.js';
 import proj4 from 'proj4';
+import { localViewerToProjected } from '@ifc-lite/geometry';
 import type { FederatedModel } from '@/store';
+import { totalYupOffset } from '@/lib/geo/coordinate-frame.js';
 import { resolveProjectionOperation } from '@/lib/geo/reproject.js';
 import type { GeoRasterPlacement, Parsed } from '@/lib/terrain-imagery/georaster.js';
 import { borderedTexture } from '@/lib/terrain-imagery/raster-texture.js';
@@ -18,10 +22,12 @@ import {
   type PlanBounds, type TileSourceSpec,
 } from '@/lib/terrain-imagery/tile-source.js';
 import { drapeRasterOnTerrains, type DrapeOutcome } from './terrainImageryDrape.js';
-import { terrainCrsOf } from './terrainImageryPlan.js';
+import { siteContextTerrainCrs, terrainCrsOf } from './terrainImageryPlan.js';
 
 /** The plan extent of a terrain's rendered surfaces, native units, easting/northing. */
-export function terrainPlanBounds(model: Pick<FederatedModel, 'landXmlDocument'>): PlanBounds | null {
+export function terrainPlanBounds(
+  model: Pick<FederatedModel, 'landXmlDocument' | 'geometryResult' | 'spatialReference' | 'preAlignment'>,
+): PlanBounds | null {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const surface of model.landXmlDocument?.surfaces ?? []) {
     if (surface.renderState !== 'rendered') continue;
@@ -30,7 +36,31 @@ export function terrainPlanBounds(model: Pick<FederatedModel, 'landXmlDocument'>
       minY = Math.min(minY, point.northing); maxY = Math.max(maxY, point.northing);
     }
   }
-  return Number.isFinite(minX) ? [minX, minY, maxX, maxY] : null;
+  if (Number.isFinite(minX)) return [minX, minY, maxX, maxY];
+
+  const ref = model.spatialReference;
+  const geometry = model.geometryResult;
+  if (!ref?.horizontal?.id || !geometry) return null;
+  const coordInfo = model.preAlignment?.coordinateInfo ?? geometry.coordinateInfo;
+  const yupOffset = totalYupOffset(coordInfo);
+  for (let i = 0; i < geometry.meshes.length; i += 1) {
+    const mesh = geometry.meshes[i]!;
+    if (mesh.material?.roughness === 0.97) continue;
+    const positions = model.preAlignment?.positions[i] ?? mesh.positions;
+    const origin = model.preAlignment ? model.preAlignment.origins[i] : mesh.origin;
+    const ox = origin ? origin[0] : 0;
+    const oy = origin ? origin[1] : 0;
+    const oz = origin ? origin[2] : 0;
+    for (let v = 0; v < positions.length; v += 3) {
+      const projected = localViewerToProjected(ref, [ox + positions[v]!, oy + positions[v + 1]!, oz + positions[v + 2]!], yupOffset);
+      if (!projected) continue;
+      if (projected[0] < minX) minX = projected[0];
+      if (projected[0] > maxX) maxX = projected[0];
+      if (projected[1] < minY) minY = projected[1];
+      if (projected[1] > maxY) maxY = projected[1];
+    }
+  }
+  return Number.isFinite(minX) && minX < maxX && minY < maxY ? [minX, minY, maxX, maxY] : null;
 }
 
 /**
@@ -78,7 +108,7 @@ async function fetchBitmap(url: string): Promise<ImageBitmap> {
 /** The tile mosaic over `bounds` (terrain CRS), stitched onto one canvas. */
 async function xyzMosaic(spec: Extract<TileSourceSpec, { kind: 'xyz' }>, terrainCrs: string, bounds: PlanBounds) {
   const operation = await resolveProjectionOperation(terrainCrs);
-  if (operation.kind === 'refused') return { ok: false as const, reason: `${terrainCrs} cannot be resolved (${operation.reason.replace(/-/g, ' ')}).` };
+  if (operation.kind === 'refused') return { ok: false as const, reason: translate('terrainImagery.failure.crsUnresolved', { crs: terrainCrs, reason: projectionRefusalText(operation.reason) }) };
   const toLonLat = proj4(operation.definition, 'EPSG:4326');
   const [minX, minY, maxX, maxY] = bounds;
   const corners = [[minX, minY], [maxX, minY], [maxX, maxY], [minX, maxY]].map((corner) => toLonLat.forward(corner) as number[]);
@@ -89,12 +119,12 @@ async function xyzMosaic(spec: Extract<TileSourceSpec, { kind: 'xyz' }>, terrain
   const columns = range.xMax - range.xMin + 1;
   const rows = range.yMax - range.yMin + 1;
   if (columns > MAX_MOSAIC_TILES_PER_SIDE || rows > MAX_MOSAIC_TILES_PER_SIDE) {
-    return { ok: false as const, reason: `Zoom ${spec.zoom} needs ${columns} × ${rows} tiles over this terrain; choose a lower zoom.` };
+    return { ok: false as const, reason: translate('terrainImagery.failure.tooManyTiles', { zoom: spec.zoom, columns, rows }) };
   }
   const placement = xyzPlacement(range);
   const canvas = new OffscreenCanvas(placement.width, placement.height);
   const context = canvas.getContext('2d');
-  if (!context) return { ok: false as const, reason: 'This browser cannot compose a tile mosaic (no 2D canvas).' };
+  if (!context) return { ok: false as const, reason: translate('terrainImagery.failure.noCanvas') };
   const jobs: Array<Promise<void>> = [];
   for (let x = range.xMin; x <= range.xMax; x += 1) {
     for (let y = range.yMin; y <= range.yMax; y += 1) {
@@ -112,10 +142,10 @@ async function xyzMosaic(spec: Extract<TileSourceSpec, { kind: 'xyz' }>, terrain
 export async function drapeTileSource(model: FederatedModel, spec: TileSourceSpec): Promise<Parsed<DrapeOutcome[]>> {
   const invalid = validateTileSource(spec);
   if (invalid) return { ok: false, reason: invalid };
-  const crs = terrainCrsOf(model.landXmlDocument ?? {});
+  const crs = model.landXmlDocument ? terrainCrsOf(model.landXmlDocument) : siteContextTerrainCrs(model.spatialReference);
   if (!crs.ok) return crs;
   const bounds = terrainPlanBounds(model);
-  if (!bounds) return { ok: false, reason: 'The terrain has no rendered surface to request imagery for.' };
+  if (!bounds) return { ok: false, reason: translate('terrainImagery.failure.noSurface') };
   let source: Parsed<{ bitmap: ImageBitmap; placement: GeoRasterPlacement }>;
   try {
     if (spec.kind === 'xyz') {
@@ -131,15 +161,14 @@ export async function drapeTileSource(model: FederatedModel, spec: TileSourceSpe
       // A WMS drape is requested in the terrain's own CRS (§15.1): a server
       // that does not offer it says so with InvalidSRS (1.1.1) / InvalidCRS (1.3.0).
       const crsHint = spec.kind === 'wms' && /^Invalid(SRS|CRS)$/i.test(error.code ?? '')
-        ? ` This WMS does not serve ${crs.value}; a WMS drape is requested in the terrain's own CRS, so use a service that offers it.`
+        ? ` ${translate('terrainImagery.failure.wmsCrs', { crs: crs.value })}`
         : '';
-      return { ok: false, reason: `The imagery server refused the request: ${error.message.replace(/\.$/, '')}.${crsHint}` };
+      return { ok: false, reason: translate('terrainImagery.failure.refused', { error: error.message.replace(/\.$/, '') }) + crsHint };
     }
     // No answer at all: a cross-origin refusal surfaces as a bare TypeError from fetch.
     return {
       ok: false,
-      reason: `The tiles could not be fetched (${error instanceof Error ? error.message : String(error)}). `
-        + 'The server must allow cross-origin requests from this viewer.',
+      reason: translate('terrainImagery.failure.fetchFailed', { error: error instanceof Error ? error.message : String(error) }),
     };
   }
   if (!source.ok) return source;

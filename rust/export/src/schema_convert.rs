@@ -10,7 +10,7 @@ use ifc_lite_core::SchemaFamily;
 
 use crate::schema_ifc2x3_slots::Ifc2x3SlotFill;
 use crate::schema_enum::ConversionChecks;
-use crate::schema_plan::{plan_for, Adjust, Plan};
+use crate::schema_plan::{is_facility_target, plan_for, Adjust, Plan};
 use crate::schema_unrepresented::{product_proxy, resolve_unrepresented_entity, UnrepresentedEntityError};
 use crate::step_slot::{slot_is, split_top_level_args};
 
@@ -208,6 +208,7 @@ fn convert_record(
     };
 
     if let Some(c) = checks.as_deref_mut() {
+        if cfrom == "IFC2X3" && matches!(cto, "IFC4" | "IFC4X3") { c.count_legacy_loss(&entity_type, &args); }
         c.structural.varying.require_constant_load(express_id, &entity_type, &args)?;
         if let Some((body, dropped)) = c.structural.rewrite(express_id, &entity_type, &args) {
             c.attribute_values_dropped += dropped;
@@ -279,8 +280,8 @@ fn convert_record(
                 // `GridFrames` already wrote this one in the target's layout.
                 Adjust::ByName(_, tgt) if &*entity_type == crate::schema_grid_frames::GRID_PLACEMENT && args.len() == tgt.len() => Cow::Borrowed(attrs),
                 Adjust::ByName(src, tgt) => {
-                    if new_type == "IFCBUILDINGSTOREY" {
-                        if let Some(c) = checks.as_deref_mut() { c.forms.omit_storey_attributes(&entity_type, &args, src, tgt); }
+                    if is_facility_target(new_type) {
+                        if let Some(c) = checks.as_deref_mut() { c.forms.omit_facility_attributes(&entity_type, &args, src, tgt); }
                     }
                     lost += values_without_a_name(&args, src, tgt, cause_carried);
                     Cow::Owned(remap_attrs_by_name(&args, src, tgt))

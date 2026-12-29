@@ -12,7 +12,6 @@
     "packages/diff/test/oracle/**",
     "tests/extensions/canaries/**",
     "docs/javascripts/**",
-    "apps/landing/app.jsx",
     "apps/viewer-embed/public/**"
   ],
   "ignoreBinaries": ["wasm-pack", "rustup"],
@@ -32,6 +31,9 @@
     },
     "packages/mcp": {
       "entry": ["src/apps/a2ui/app.ts", "src/test/*.mjs", "release/build.mjs"]
+    },
+    "apps/landing": {
+      "entry": ["level.html", "src/*-harness.ts", "scripts/*.mjs", "world/**/*.mjs", "world/tools/*.ts"]
     },
     "apps/viewer-embed": {
       "ignoreDependencies": ["@ifc-lite/.+", "zustand"]

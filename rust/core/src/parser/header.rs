@@ -11,7 +11,7 @@ use std::borrow::Cow;
 mod scan;
 
 pub use scan::{close_paren, find_keyword_then, KeywordHit, Then};
-pub(crate) use scan::is_ident;
+pub(crate) use scan::{data_keyword, is_ident};
 
 /// The scan window for the source header: the bounded header readers and the
 /// scanner's first `DATA;` search read this far (F4-2). Real headers are under
@@ -86,7 +86,9 @@ pub fn declared_schemas(content: &[u8]) -> Vec<String> {
 fn schema_values_before_section(content: &[u8], fallback: usize) -> Vec<String> {
     let boundary = [
         find_keyword_then(content, b"ENDSEC", Then::Semicolon),
-        find_keyword_then(content, b"DATA", Then::ParenOrSemicolon),
+        // The scanner's marker rule: `#7=DATA('x');` before `HEADER;` is a
+        // record, not the end of the header (#14168).
+        data_keyword(content),
     ]
     .into_iter()
     .flatten()

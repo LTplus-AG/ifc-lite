@@ -144,6 +144,7 @@ export function useDrawingViewModel() {
   const overrideEngine = useMemo(() => {
     const rules = getActiveOverrideRules();
     return new GraphicOverrideEngine(rules);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- getActiveOverrideRules is a stable store action that reads the preset, the custom rules and the switch
   }, [getActiveOverrideRules, activePresetId, customOverrideRules, overridesEnabled]);
 
   // Build entity color map from mesh material colors (for "Use IFC Materials" mode)

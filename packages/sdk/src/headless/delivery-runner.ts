@@ -4,13 +4,14 @@
 
 import { loadModelForDelivery, runStructuralCheck, runIdsCheck, runRulesCheck, type IdsCheckResult, type RulesCheckResult, type StructuralCheckResult } from './delivery-checks.js';
 import { buildDeliveryReport, type DeliveryModelEntry, type DeliveryCheckResult } from './delivery-report.js';
-import type { ResolvedDeliveryRecipe } from './delivery-recipe.js';
+import { readTextFile, type ReadText, type ResolvedDeliveryRecipe } from './delivery-recipe.js';
 
-/** Evaluate one resolved delivery recipe using the supplied model opener. */
+/** Evaluate one resolved delivery recipe using the supplied model opener and, for the IDS and rules files, `readText`. */
 export async function runDeliveryRecipe(
   recipe: ResolvedDeliveryRecipe,
   version: string,
   load = loadModelForDelivery,
+  readText: ReadText = readTextFile,
 ) {
   const models: DeliveryModelEntry[] = [];
   const checks: DeliveryCheckResult[] = [];
@@ -58,11 +59,11 @@ export async function runDeliveryRecipe(
       checks.push(runStructuralCheck(declaredPath, loaded.store));
     }
     for (let j = 0; j < recipe.resolvedIds.length; j++) {
-      const result = await runIdsCheck(declaredPath, loaded.store, recipe.resolvedIds[j]);
+      const result = await runIdsCheck(declaredPath, loaded.store, recipe.resolvedIds[j], readText);
       checks.push({ ...result, source: recipe.ids[j] });
     }
     for (let j = 0; j < recipe.resolvedRules.length; j++) {
-      const result = await runRulesCheck(declaredPath, loaded.store, recipe.resolvedRules[j], loaded.sourceFingerprint);
+      const result = await runRulesCheck(declaredPath, loaded.store, recipe.resolvedRules[j], loaded.sourceFingerprint, readText);
       checks.push({ ...result, source: recipe.rules[j] });
     }
   }

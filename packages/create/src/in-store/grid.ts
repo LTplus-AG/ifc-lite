@@ -263,13 +263,22 @@ export interface GridPlacementResult {
   refDirectionId: number | null;
 }
 
-function assertIntersection(editor: StoreEditor, params: GridIntersectionParams, name: string, op: string): void {
+/** The live class of a record. A model rebuilt from a shared room has it in its shared records, not in the STEP index. */
+function liveClass(editor: StoreEditor, id: number, sourceStore?: IfcDataStore): string | undefined {
+  const type = editor.getEntityType(id);
+  if (type !== undefined || editor.getMutationView().isDeleted(id)) return type;
+  return sourceStore?.sharedFile?.records.get(id)?.type;
+}
+
+function assertIntersection(
+  editor: StoreEditor, params: GridIntersectionParams, name: string, op: string, sourceStore?: IfcDataStore,
+): void {
   if (!Array.isArray(params?.Axes) || params.Axes.length !== 2 || params.Axes[0] === params.Axes[1]) {
     throw new Error(`${op}: ${name}.Axes must be two different IfcGridAxis ids`);
   }
   for (const id of params.Axes) {
-    const type = editor.getEntityType(id);
-    if (type !== 'IfcGridAxis') throw new Error(`${op}: #${id} is ${type ?? 'not an entity'}, not an IfcGridAxis`);
+    const type = liveClass(editor, id, sourceStore);
+    if (type?.toUpperCase() !== 'IFCGRIDAXIS') throw new Error(`${op}: #${id} is ${type ?? 'not an entity'}, not an IfcGridAxis`);
   }
   const offsets = params.Offsets;
   if (offsets !== undefined && (!Array.isArray(offsets) || offsets.length < 2 || offsets.length > 3 || !offsets.every(Number.isFinite))) {
@@ -297,7 +306,7 @@ export function gridIntersectionPlacement(
   const registry = schemaRegistry(anchor.schema, op);
   const isIfc2x3 = registry.name.toUpperCase() === 'IFC2X3';
   const isIfc4x3 = registry.name.toUpperCase().startsWith('IFC4X3');
-  assertIntersection(editor, params, 'Location', op);
+  assertIntersection(editor, params, 'Location', op, sourceStore);
   const owner = assertGridIntersectionOwner(editor, params.Axes, params.GridPlacementId, op, sourceStore);
   const ref = params.RefDirection;
   const refIsVector = Array.isArray(ref);
@@ -309,14 +318,14 @@ export function gridIntersectionPlacement(
       }
       if (isIfc2x3) throw new Error(`${op}: IFC2X3 orients a grid placement only by a second intersection, not a direction`);
     } else {
-      assertIntersection(editor, ref as GridIntersectionParams, 'RefDirection', op);
+      assertIntersection(editor, ref as GridIntersectionParams, 'RefDirection', op, sourceStore);
       const directionOwner = assertGridIntersectionOwner(editor, (ref as GridIntersectionParams).Axes, undefined, op, sourceStore);
       if (directionOwner.gridId !== owner.gridId) throw new Error(`${op}: RefDirection axes must belong to the location's grid`);
     }
   }
   if (params.GridPlacementId !== undefined && isIfc4x3) {
-    const type = editor.getEntityType(params.GridPlacementId);
-    if (type === undefined || !type.endsWith('Placement')) {
+    const type = liveClass(editor, params.GridPlacementId, sourceStore);
+    if (type === undefined || !type.toUpperCase().endsWith('PLACEMENT')) {
       throw new Error(`${op}: GridPlacementId #${params.GridPlacementId} is ${type ?? 'not an entity'}, not an object placement`);
     }
   }

@@ -40,7 +40,7 @@ function isValidRenamedPath(path: NonNullable<Mutation['renamedPath']>): boolean
 
 function matchesRemovalRole(row: Mutation, from: PropertyPath): boolean {
   if (from.propName === undefined) {
-    return row.type === 'DELETE_PROPERTY_SET' && row.psetName === from.psetName && row.propName === undefined;
+    return row.type === 'DELETE_PROPERTY_SET' && row.setGlobalId === undefined && row.psetName === from.psetName && row.propName === undefined;
   }
   return row.type === 'DELETE_PROPERTY' && row.psetName === from.psetName && row.propName === from.propName;
 }
@@ -160,8 +160,8 @@ export class SkippedRenames {
 
   /** A deletion ends a skipped destination's lifetime. Suppress the deletion
    * itself for a skipped set or member. */
-  shouldSkip({ entityId, psetName, propName, type }: Mutation): boolean {
-    if (!psetName || !type.includes('PROPERTY')) return false;
+  shouldSkip({ entityId, psetName, propName, type, setGlobalId }: Mutation): boolean {
+    if (setGlobalId !== undefined || !psetName || !type.includes('PROPERTY')) return false;
     const sets = this.paths.get(entityId);
     const members = sets?.get(psetName);
     if (!members) return false;

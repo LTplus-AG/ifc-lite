@@ -18,6 +18,8 @@ import {
   snapshotOf,
 } from './component-state.js';
 import type { StackState } from './component-state.js';
+import { commonPrefixLength, projectStacks } from './prefix-projection.js';
+import { compareRelationPseudo } from './layer-equality.js';
 
 export interface ModifiedEntity {
   path: string;
@@ -59,7 +61,7 @@ export function diffStackStates(from: StackState, to: StackState): StackDiff {
 
     const fromEntity = from.get(path);
     const toEntity = to.get(path);
-    if (!fromEntity || !toEntity) continue;
+    if (!fromEntity || !toEntity || fromEntity === toEntity) continue;
     const fromComponents = componentEntries(fromEntity);
     const toComponents = componentEntries(toEntity);
     const keys = [...new Set<string>([...fromComponents.keys(), ...toComponents.keys()])].sort();
@@ -68,6 +70,11 @@ export function diffStackStates(from: StackState, to: StackState): StackDiff {
       const a = fromComponents.get(key);
       const b = toComponents.get(key);
       if (a === b) continue;
+      const rel = compareRelationPseudo(key, a, b);
+      if (rel !== undefined) {
+        if (!rel) changed.push(key);
+        continue;
+      }
       const aHash = a === undefined ? undefined : snapshotOf(a).hash;
       const bHash = b === undefined ? undefined : snapshotOf(b).hash;
       // Hash equality alone would trust a `stableHash` collision as "no
@@ -83,5 +90,10 @@ export function diffStackStates(from: StackState, to: StackState): StackDiff {
 
 /** Diff two ordered layer lists (`from` is the base side). */
 export function diffLayerStacks(from: readonly IfcxFile[], to: readonly IfcxFile[]): StackDiff {
+  const k = commonPrefixLength(from, to);
+  if (k > 0) {
+    const { sides } = projectStacks(from.slice(0, k), [from.slice(k), to.slice(k)]);
+    return diffStackStates(sides[0], sides[1]);
+  }
   return diffStackStates(extractStackState(from), extractStackState(to));
 }

@@ -10,11 +10,13 @@
  * screen-space edge pass (edge-pass.ts), not from this shader (#5746).
  */
 import { diffuseIrradianceWgsl } from './diffuse-irradiance.wgsl.js';
+import { atmosphereFogWgsl } from './atmosphere-fog.wgsl.js';
 import { colorTransferWgsl } from './color-transfer.wgsl.js';
 import { mainRteWgsl, mainShadowWgsl } from './main-rte-shadow.wgsl.js';
 import { meshUniformsWgsl } from './mesh-uniforms.wgsl.js';
 import { relativeToEyeWgsl } from './relative-to-eye.wgsl.js';
 import { specularWgsl } from './specular.wgsl.js';
+import { surfaceIdWriteWgsl } from './surface-id.wgsl.js';
 import { entityColorTableWgsl } from './entity-color-table.wgsl.js';
 import { depthNudgeWgsl } from './depth-nudge.wgsl.js';
 import { MESH_FLAG_ENTITY_VISIBILITY } from '../entity-visibility-table.js';
@@ -74,6 +76,8 @@ export const mainShaderSource = `
           sunSoftness: f32,
           iblEnabled: f32, _pad2: f32,
           ibl: array<vec4f, 9>,
+          fogColor: vec3<f32>,          // linear sky horizon radiance for atmospheric fog
+          fogDensity: f32,              // 0 when sky is off
         }
         @binding(0) @group(1) var<uniform> env: Environment;
         ${diffuseIrradianceWgsl}
@@ -85,6 +89,7 @@ export const mainShaderSource = `
         const IRRADIANCE_CALIBRATION: f32 = ${IRRADIANCE_CALIBRATION};
         const TRANSLUCENT_OPACITY_SCALE: f32 = ${TRANSLUCENT_OPACITY_SCALE};
         ${colorTransferWgsl}
+        ${atmosphereFogWgsl}
         ${specularWgsl}
         ${entityColorTableWgsl}
 
@@ -98,7 +103,7 @@ ${mainVertexWgsl}
           let b = f32(id & 255u) / 255.0;
           return vec4<f32>(r, g, b, 1.0);
         }
-
+${surfaceIdWriteWgsl}
         struct FragmentOutput {
           @location(0) color: vec4<f32>,
           @location(1) objectIdEncoded: vec4<f32>,
@@ -142,64 +147,29 @@ ${mainVertexWgsl}
           if (sectionClipped(fragmentPos, input.sectionEntityId)) { discard; }
           ${FRAGMENT_DISCARDS_END}
 
-          // Compute normal via derivative-based flat shading.
-          //
-          // Industry-standard solution for BIM/CAD viewers — what
-          // Three.js (material.flatShading = true), Autodesk Forge,
-          // Speckle, and xeokit all do for opaque surfaces. Rationale:
-          //
-          //   * BIM geometry is overwhelmingly flat surfaces (walls,
-          //     slabs, roofs, beams), and CSG operations (opening
-          //     subtraction, layer slicing) emit those surfaces as
-          //     dense strips of coplanar triangles. Per-vertex normal
-          //     averaging gives a SLIGHTLY-different normal at each
-          //     vertex due to f32 noise from boolean output; the
-          //     boundary between strips then reads as a visible darker/
-          //     brighter scar line — the horizontal striations on
-          //     walls, stripes on roofs, visible triangulation reports
-          //     across every CSG kernel we have tried (legacy BSP,
-          //     Manifold).
-          //   * cross(dpdx, dpdy) of world position evaluates to the EXACT
-          //     face normal in the fragment shader. Every fragment on a flat
-          //     face, across an arbitrarily fine triangulation, gets the
-          //     IDENTICAL normal, so coplanar splits become invisible by
-          //     construction. No CPU-side welding, smooth-grouping, or coplanar-face merging
-          //     fixes the symptom as cleanly.
-          //
-          // Trade-off: genuinely curved surfaces (cylinder tessellations, BSpline
-          // approximations) shade with visible facets. For BIM that's acceptable:
-          // curved surfaces are < 5 % of typical model triangle count and the faceting
-          // matches CAD-tool (Revit, ArchiCAD) on-screen behaviour at default quality.
-          //
-          // We still fall back to the vertex normal when derivatives are unavailable
-          // (dpdx / dpdy collapse to zero: practically never on real geometry).
+          // Flat derivative normal by default (coplanar BIM/CSG scar-line fix); meshes opting
+          // into smoothNormals (uniforms.transmission.y > 0.5, e.g. terrain) keep interpolated vertex normals.
           let faceN = cross(dpdx(fragmentPos), dpdy(fragmentPos));
           let fLen2 = dot(faceN, faceN);
           let lod1Face = input.leadNormal.w > 1.5;
-          let vN = select(input.normal, input.leadNormal.xyz, input.leadNormal.w > 0.5 && !lod1Face); // the vertex normal
+          let smoothN = uniforms.transmission.y > 0.5 && !lod1Face;
+          let vN = select(input.normal, input.leadNormal.xyz, input.leadNormal.w > 0.5 && !lod1Face);
+          let vLen2 = dot(vN, vN);
           var N: vec3<f32>;
-          if (fLen2 > 1e-10) {
+          if (smoothN && vLen2 > 1e-6) {
+            N = vN * inverseSqrt(vLen2);
+          } else if (fLen2 > 1e-10) {
             N = faceN * inverseSqrt(fLen2);
+          } else if (vLen2 > 1e-6) {
+            N = vN * inverseSqrt(vLen2);
           } else {
-            // Degenerate derivative: fall back to the vertex normal if populated, else +Y.
-            N = vN;
-            let nLen2 = dot(N, N);
-            if (nLen2 > 1e-6) {
-              N = N * inverseSqrt(nLen2);
-            } else {
-              N = vec3<f32>(0.0, 1.0, 0.0);
-            }
+            N = vec3<f32>(0.0, 1.0, 0.0);
           }
 
-          // Orient N: its DIRECTION is exact on coplanar strips (the scar-line fix), but its
-          // SIGN flips per quad at grazing angles (diagonal bands on flat walls/slabs), so the
-          // quad-noise-free vertex normal orients it, unless missing or near-perpendicular.
-          // A LOD1 face's vertex normals are other faces' (clustering moved its corners: a thin
-          // slab's top took its underside's and read dark from above), so it uses the view:
-          // cross(dpdx, dpdy) points away from the eye on every visible face.
+          // Orient flat derivative normal with vertex normal (or view for LOD1 faces).
           let alignDot = dot(N, vN);
           if (lod1Face && fLen2 > 1e-10) { N = -N; }
-          else if (alignDot * alignDot > 0.03 * dot(vN, vN)) { N = N * sign(alignDot); }
+          else if (!smoothN && alignDot * alignDot > 0.03 * vLen2) { N = N * sign(alignDot); }
 
           // Lighting environment — sun/hemisphere/exposure come from the
           // global env uniform. The fill follows the sun (it bounces in from
@@ -361,6 +331,9 @@ ${mainVertexWgsl}
             }
           }
 
+          // Subtle atmospheric horizon fog when procedural sky is enabled (no-op when sky is off).
+          color = applyAtmosphereFog(color, input.eyePos, env.fogColor, env.fogDensity, env.exposure);
+
           // Hue-preserving highlight roll-off (color-transfer.wgsl.ts). No
           // contrast curve and no saturation boost: an authored colour lit at
           // unit irradiance leaves here unchanged unless it is brighter than
@@ -376,9 +349,10 @@ ${mainVertexWgsl}
             out.color = paintEntityOverride(out.color, entityOverride, irradiance, N);
           }
           out.objectIdEncoded = encodeId24(input.entityId);
-          if (rasterSceneLinear && entityOverride.a < 0.0) {
-            out.objectIdEncoded.a = reflectionRoughness;
-          }
+          // From the material, not from smoothN: the LOD1 faces of a terrain are the same surface.
+          // A selected tile stays an entity of its own to the edge pass.
+          let idRoughness = select(1.0, reflectionRoughness, rasterSceneLinear && entityOverride.a < 0.0);
+          out.objectIdEncoded.a = surfaceIdAlpha(idRoughness, uniforms.transmission.y > 0.5 && !isSelected);
           return out;
         }
       `;

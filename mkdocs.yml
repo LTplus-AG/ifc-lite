@@ -117,8 +117,6 @@ extra:
     - icon: fontawesome/brands/npm
       link: https://www.npmjs.com/org/ifc-lite
   generator: false
-  version:
-    provider: mike
 
 extra_css:
   - stylesheets/extra.css
@@ -164,6 +162,7 @@ nav:
     - Georeferencing: guide/georeferencing.md
     - LandXML: guide/landxml.md
     - Site Context (Switzerland): guide/site-context.md
+    - Site Context (Berlin): guide/berlin-context.md
     - Rhino .3dm: guide/rhino-3dm.md
     - Gaussian Splat Captures: guide/gaussian-captures.md
     - BCF Collaboration: guide/bcf.md
@@ -275,6 +274,7 @@ nav:
     - Rendering Pipeline: architecture/rendering-pipeline.md
     - Relative-to-Eye Rendering: architecture/renderer-relative-to-eye.md
     - Coordinate Handling: architecture/coordinate-handling.md
+    - Worldwide Context: architecture/worldwide-context.md
     - Federation: architecture/federation.md
     - Ingest and federation cleanup: architecture/architecture-cleanup-hillclimb.md
     - Codebase Architecture Overhaul RFC: architecture/codebase-overhaul-rfc.md

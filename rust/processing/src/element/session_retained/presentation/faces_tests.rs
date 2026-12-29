@@ -94,3 +94,29 @@ fn issue_14048_an_uncut_planeless_sliver_row_still_gets_unit_normals() {
     }
     assert_eq!(part.faces.as_ref().unwrap().table.iter().map(|k| k.role.as_str()).collect::<Vec<_>>(), ["row(0)", "row(1)"]);
 }
+
+#[test]
+fn issue_14203_face_matches_are_admitted_before_growth_and_refunded_on_refusal() {
+    use super::super::face_attribution::candidates;
+    use resource::{Dimension, ExecutionAccount, ExecutionPolicy, ProgramStop, ResourceLimits};
+
+    // One triangle on five coincident wall caps. Growth from 2 to 4 matches
+    // needs both buffers briefly. Growth from 4 to 8 must stop at this limit.
+    let operands = vec![host(); 5];
+    let cap = [[1., 0.5, 3.], [3., 0.5, 3.], [2., 1.5, 3.]];
+    let width = std::mem::size_of::<(Choice, bool)>() as u64;
+    let account = ExecutionAccount::new(ExecutionPolicy::Bounded(ResourceLimits {
+        live_bytes: Some(6 * width), ..Default::default()
+    }));
+    let four = account.scope(|| candidates(&operands[..4], &cap, 0.001)).unwrap();
+    assert_eq!(four.matches.len(), 4);
+    assert_eq!(account.usage().peak_live_bytes, 6 * width);
+    assert_eq!(account.usage().live_bytes, 4 * width);
+    drop(four);
+    assert_eq!(account.usage().live_bytes, 0);
+
+    let failure = account.scope(|| candidates(&operands, &cap, 0.001)).unwrap_err();
+    assert!(matches!(failure, Halt::Stopped(ProgramStop::ResourceRefused(r)) if r.dimension == Dimension::LiveBytes));
+    assert_eq!(account.usage().peak_live_bytes, 6 * width);
+    assert_eq!(account.usage().live_bytes, 0, "the rejected triangle keeps no match backing");
+}

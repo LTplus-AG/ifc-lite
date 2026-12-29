@@ -9,22 +9,35 @@
 import type { IfcDataStore, IfcSourceBytes, ProjectUnits } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { CompleteEntityIndex, ExportEntityRef } from './entity-iteration.js';
+import type { ExportWarningDetail } from './export-warning-details.js';
 import type { StepGeoreferencingOptions } from './step-coordinate-options.js';
 import type { InheritedUnits } from './merged-inherited-units.js';
+import type { DeclaredUnits } from './merged-declared-units.js';
+import type { ComparedUnit } from './merged-unit-verdict.js';
 import type { PrimaryContextState } from './merged-context.js';
 import type { MintedRecords, GeorefNormalizePlan } from './merged-georef-normalize.js';
 import type { WrittenApplications } from './merged-application.js';
 import type { ModelOrigin } from './merged-content-guids.js';
 import type { InverseClaims } from './merged-inverse-claims.js';
+import type { ModelStoreys, MovedStorey } from './merged-storey-match.js';
 
 /** Lookup tables for matching spatial entities from the first model. */
 export interface SpatialLookup {
-  sitesByName: Map<string, number>;
-  buildingsByName: Map<string, number>;
-  storeysByName: Map<string, number>;
-  storeysByElevation: Array<{ expressId: number; elevation: number }>;
-  siteIds: number[];
-  buildingIds: number[];
+  sites: RootContainerLookup;
+  /** By type: `IFCBUILDING` and the IFC4X3 facilities. */
+  facilities: ReadonlyMap<string, RootContainerLookup>;
+  storeys: ModelStoreys;
+}
+
+/** The first model's containers of one type. */
+export interface RootContainerLookup {
+  ids: number[];
+  /** Lowercased, in record order. */
+  byName: Map<string, number[]>;
+  /** Those whose GlobalId no other of these has. */
+  byGuid: Map<string, number>;
+  /** Every GlobalId, also a repeated one. */
+  guids: ReadonlySet<string | null>;
 }
 
 /** Shared, model-independent state computed once per merge. */
@@ -36,6 +49,8 @@ export interface MergeSetup {
   firstModelContext: PrimaryContextState;
   applications: WrittenApplications;
   keptContexts: number[];
+  /** The later storeys that joined one at another height, for the warning. */
+  movedStoreys: MovedStorey[];
   minted: MintedRecords;
   firstProjectIds: number[];
   spatialLookup: SpatialLookup;
@@ -43,6 +58,8 @@ export interface MergeSetup {
   parentClaims: InverseClaims;
   primaryScale: number;
   primaryUnits?: ProjectUnits;
+  /** The first model's units as the merge compares them, unless it compares none. */
+  primaryDeclared?: DeclaredUnits;
   assumeShared: boolean;
   normalize: boolean;
   mergeSites?: 'single' | 'by-name';
@@ -60,6 +77,12 @@ export type ModelMode = {
   areaFactor: number;
   volumeFactor: number;
   effectiveScale: number;
+  /** The units that keep an incompatible model apart. */
+  differing?: readonly ComparedUnit[];
+  /** How many projects a federated model has. */
+  projects?: number;
+  /** The unit types in which a compatible model differs, whose values are merged unconverted. */
+  dropped?: readonly string[];
 } & (
   | {
       normalized: true;
@@ -89,6 +112,7 @@ export interface ModelVisibility {
   included: Set<number>;
   hiddenProductIds: ReadonlySet<number>;
   selectedIds: ReadonlySet<number> | null;
+  excludedHostedFeatureIds?: ReadonlySet<number>;
 }
 
 /**
@@ -97,7 +121,6 @@ export interface ModelVisibility {
  */
 export interface MergeStoreAccess {
   findEntitiesByType: (dataStore: IfcDataStore, typeUpper: string) => number[];
-  findInfrastructureEntities: (dataStore: IfcDataStore) => Map<string, number[]>;
   extractStepAttribute: (expressId: number, dataStore: IfcDataStore, attrIndex: number) => string | null;
   computeIncludedEntityIds: (
     model: MergeModelInput,
@@ -126,7 +149,7 @@ export interface MergeModelInput {
 /** Options for merged STEP export. */
 export interface MergeExportOptions {
   /** IFC schema version for the output file (any version, will convert if needed) */
-  schema: 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
+  schema: import('@ifc-lite/data').StepTargetIdentifier;
   description?: string;
   author?: string;
   organization?: string;
@@ -163,7 +186,10 @@ export interface MergeExportResult {
     federatedModelCount: number;
     normalizedModelCount: number;
     droppedContainerCount: number;
+    /** Also the only place a merge lists the whole numbers it wrote rounded (#14819): it has no `changedValues`, as an id alone does not say which model it is from. */
     warnings: string[];
+    /** As in `StepExportResult`: which warning a line is and the values in it (#14777). */
+    warningDetails?: ExportWarningDetail[];
   };
 }
 

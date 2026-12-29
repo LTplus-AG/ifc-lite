@@ -37,18 +37,19 @@ export function splitTopLevelAttributes(attrsRaw: string, maxReferenceId?: numbe
  * (`remapRenamedAttributesByName`) instead of leaving the line's attributes
  * untouched under the new type name.
  *
- * This is deliberately an allowlist, not "every rename that fails the
- * strict-prefix test": `convertStepLine`'s existing behaviour for a rename
- * whose lists aren't prefix-related is to leave the attributes alone
- * (`IFCBRIDGE` → `IFCBUILDING` is pinned exactly that way in
- * `schema-converter.test.ts`, since `IfcBuilding` predates the IFC4X3
- * facility types and the two attribute vocabularies mostly don't correspond
- * by name either — a by-name remap there would silently `$`-out most of an
- * `IfcBuilding` line). Only IFCDOORTYPE/IFCWINDOWTYPE → IFCDOORSTYLE/
- * IFCWINDOWSTYLE are added here: verified case by case (see the entry in
- * `IFC4_TO_IFC2X3` in `schema-converter.ts`) to share a genuine
- * IfcTypeProduct-derived attribute vocabulary with their IFC2X3 target,
- * where before this fix every door/window TYPE object fell through to
+ * Facility (`IFCBUILDING`) and facility-part (`IFCBUILDINGSTOREY`) targets are
+ * reconciled by name separately via {@link isFacilityTarget} (all share
+ * `GlobalId` through `CompositionType`, write `$` for target-only elevation
+ * and address slots, and report populated dropped `PredefinedType`/`UsageType`
+ * attributes). This set remains a reviewed allowlist for other non-prefix
+ * renames: unrelated renames outside both sets (e.g. `IFCCHIMNEY` →
+ * `IFCBUILDINGELEMENTPROXY`) still pass through positionally for enum
+ * reconciliation.
+ *
+ * `IFCDOORTYPE`/`IFCWINDOWTYPE` → `IFCDOORSTYLE`/`IFCWINDOWSTYLE` are verified
+ * case by case (see `IFC4_TO_IFC2X3` in `schema-converter.ts`) to share a
+ * genuine IfcTypeProduct-derived attribute vocabulary with their IFC2X3
+ * target, where before this fix every door/window TYPE object fell through to
  * `resolveUnrepresentedEntity` and was replaced by an IFCPROXY with a
  * freshly minted GlobalId — losing the door/window's own identity, Name
  * and property-set associations even though IFC2X3 has a real (if
@@ -68,6 +69,16 @@ export const BY_NAME_ATTR_REMAP_TYPES = new Set([
   'IFCSTRUCTURALCURVEACTION',
   'IFCSTRUCTURALSURFACEACTION',
 ]);
+
+/**
+ * Spatial target types reconciled by name when an IFC4X3 facility or facility
+ * part renames into them (`IFCBRIDGE`/`IFCROAD`/`IFCRAILWAY`/`IFCMARINEFACILITY`
+ * → `IFCBUILDING`; `IFCFACILITYPART*`/`IFC*PART` → `IFCBUILDINGSTOREY`).
+ * Twin of Rust `schema_plan::is_facility_target`.
+ */
+export function isFacilityTarget(entityType: string): boolean {
+  return entityType === 'IFCBUILDING' || entityType === 'IFCBUILDINGSTOREY';
+}
 
 /**
  * True for an IfcGridPlacement record still in its source layout on a

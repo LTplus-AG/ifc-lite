@@ -1,5 +1,31 @@
 # @ifc-lite/server-client
 
+## 6.5.0
+
+### Minor Changes
+
+- [#15421](https://github.com/LTplus-AG/ifc-lite/pull/15421) [`95d5f86`](https://github.com/LTplus-AG/ifc-lite/commit/95d5f869271620b62a08b4d21ed83d5fd353b6ab) Thanks [@louistrue](https://github.com/louistrue)! - The server now sends declared area, volume, time and mass unit scales, and each quantity or numeric property carries its unit scale, status and symbol. An undeclared unit is reported as undeclared rather than as the SI default. Cache keys for JSON, Parquet metadata and the data model move one version; geometry keys stay.
+
+## 6.4.3
+
+### Patch Changes
+
+- [#15050](https://github.com/LTplus-AG/ifc-lite/pull/15050) [`d09038f`](https://github.com/LTplus-AG/ifc-lite/commit/d09038fb1de9de55077253a1fa30e5656a8a639c) Thanks [@louistrue](https://github.com/louistrue)! - A grid axis is drawn along its curve. An arc was drawn as its chord, an axis of several segments as one straight line, and an axis on a trimmed or composite curve was missing, in 3D, in plan and section drawings, and in the SVG and DXF exports. Each axis is limited to 4,096 points. `GridAxis` and `GridAxisJs` have a new `points` with the whole course; `start` and `end` stay its ends, and `parseGridLines` gives a curved axis several segments. `GridAxisWorld` and `GridSymbol` have an optional `via` with the points between the ends, and `gridSymbolPath` gives the whole path.
+  
+  In the viewer, modeling tools snap to straight axes only and now say how many axes of the storey they leave out. A grid placed this session is listed in By Class with its axes, and hiding it there takes its lines off the screen.
+
+## 6.4.2
+
+### Patch Changes
+
+- [#14769](https://github.com/LTplus-AG/ifc-lite/pull/14769) [`10133b1`](https://github.com/LTplus-AG/ifc-lite/commit/10133b1aa015ea0b3110ab035ed7ce052559174f) Thanks [@louistrue](https://github.com/louistrue)! - The README says what to do when a server upgrade makes a model opened by its hash answer `404`: upload the original file to the server again.
+
+## 6.4.1
+
+### Patch Changes
+
+- [#14495](https://github.com/LTplus-AG/ifc-lite/pull/14495) [`c441728`](https://github.com/LTplus-AG/ifc-lite/commit/c4417286daacb29af8d5ca99a921c3eba3b05c57) Thanks [@louistrue](https://github.com/louistrue)! - `GeometryDiagnostics.schemaVersion` moves from 6 to 7 and the `getPipelineDiagnostics()` report from 2 to 3. `totalCsgFailures` and `failuresByReason` now count a failed boolean item once for every product that uses it, and `productsWithFailures` counts those products, so numbers from earlier versions can be lower for the same model. A product placed from an `IfcMappedItem` source or instanced template that another product meshed does not repeat the failures inside it, and a failed boolean inside an `IfcCsgSolid` raises the totals only. No field is added, renamed or removed ([#4083](https://github.com/LTplus-AG/ifc-lite/issues/4083), [#14192](https://github.com/LTplus-AG/ifc-lite/issues/14192), [#14193](https://github.com/LTplus-AG/ifc-lite/issues/14193)).
+
 ## 6.4.0
 
 ### Minor Changes

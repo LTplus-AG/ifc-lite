@@ -4,7 +4,7 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createCollabDoc, entityToJSON, getEntity, snapshotToIfcx } from '@ifc-lite/collab';
-import { computeStackHash } from '@ifc-lite/ifcx';
+import { composeIfcx, computeStackHash } from '@ifc-lite/ifcx';
 import type { IfcxFile } from '@ifc-lite/ifcx';
 import {
   createLayerWorkspace,
@@ -74,6 +74,32 @@ describe('seedDraftDoc', () => {
       seedDraftDoc(replay, [snapshot]);
       expect(snapshotToIfcx(replay).data.find(node => node.path === 'known')?.attributes?.['ifclite::meta'])
         .toEqual(provenance);
+    } finally {
+      doc.destroy();
+      replay.destroy();
+    }
+  });
+
+  it('keeps a child that a later layer removed out of the model (#14465)', () => {
+    const base = layer([
+      { path: 'storey', children: { wall: 'wall' } },
+      { path: 'wall', attributes: { Name: 'W1' }, children: { opening: 'opening' } },
+      { path: 'opening', attributes: { Name: 'O1' } },
+      { path: 'slab', attributes: { Name: 'S1' } },
+    ]);
+    const removal = layer([{ path: 'storey', children: { wall: null } }]);
+    const paths = (data: IfcxFile['data']) => [...composeIfcx(layer(data)).keys()].sort();
+    const doc = createCollabDoc({ gc: false });
+    const replay = createCollabDoc({ gc: false });
+    try {
+      seedDraftDoc(doc, [base, removal]);
+      const snapshot = snapshotToIfcx(doc);
+      expect(paths([...base.data, ...removal.data])).toEqual(['slab', 'storey']);
+      expect(paths(snapshot.data)).toEqual(['slab', 'storey']);
+      seedDraftDoc(replay, [snapshot]);
+      expect(paths(snapshotToIfcx(replay).data)).toEqual(['slab', 'storey']);
+      seedDraftDoc(replay, [layer([{ path: 'storey', children: { wall: 'wall' } }])]);
+      expect(paths(snapshotToIfcx(replay).data)).toEqual(['opening', 'slab', 'storey', 'wall']);
     } finally {
       doc.destroy();
       replay.destroy();

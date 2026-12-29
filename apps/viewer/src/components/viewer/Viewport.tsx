@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { releaseContextBudgetsAfterRendererDestroyed } from '@/lib/site-context/context-budget-session';
 
 /**
  * 3D viewport component
@@ -25,7 +26,7 @@ import { forgetAppliedRenderPaths } from '../../utils/hugeGeometryConfig.js';
 import { isGpuTessellationEnabled } from '../../utils/gpuTessellationConfig.js';
 import { hasPendingMeasurementState } from '../../utils/viewportUtils.js';
 import { registerAgentViewportHost } from '@/lib/agent-bridge/viewport-host';
-import { setGlobalCanvasRef, setGlobalRendererRef, markGlobalRendererConfigured, clearGlobalRefs } from '@/lib/renderer-ref';
+import { setGlobalCanvasRef, setGlobalRendererRef, markGlobalRendererConfigured, markGlobalRendererFailed, clearGlobalRefs } from '@/lib/renderer-ref';
 import { clearViewportDebugHooks } from '@/lib/viewport-debug-hooks';
 import { useTranslation } from '@/i18n';
 import { SceneOverlayRoot } from '@/components/viewport-ui/scene/SceneOverlayRoot';
@@ -48,6 +49,8 @@ import { createViewportCameraCallbacks } from './viewport/viewport-camera-callba
 import { useViewportLighting } from './viewport/useViewportLighting.js';
 import { useViewportControllerRefs } from './viewport/useViewportControllerRefs.js';
 import { useViewportRuntimeHooks } from './viewport/useViewportRuntimeHooks.js';
+import { startupRefusal } from '@/lib/startup-refusals';
+import { refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 
 interface ViewportProps {
   geometry: MeshData[] | null;
@@ -87,7 +90,7 @@ export function Viewport({
   const annotationLineVertexCountRef = useRef(0);
   const [isInitialized, setIsInitialized] = useState(false);
   const [gpuRecoveryEpoch, setGpuRecoveryEpoch] = useState(0);
-  const [initError, setInitError] = useState<string | null>(null);
+  const [initError, setInitError] = useState<Refusal | null>(null);
   const [rectSelection, setRectSelection] = useState<RectSelectionRect | null>(null);
   const { t } = useTranslation();
 
@@ -186,7 +189,7 @@ export function Viewport({
   // opens before the asynchronous device initialization fails.
   const captureRendererFailure = useEffectEvent(() => {
     const status = prewarming ? 'prewarm-failed' : 'active-failed';
-    return () => onRendererHealthChange?.(status);
+    return () => { onRendererHealthChange?.(status); return status; };
   });
   const reportRendererReady = useEffectEvent(() => onRendererHealthChange?.('ready'));
   const retirePrewarm = useEffectEvent(() => {
@@ -266,16 +269,19 @@ export function Viewport({
       renderCurrent();
     }).catch((err) => {
       if (aborted) return;
-      const message = err instanceof Error ? err.message : 'Failed to initialize 3D renderer';
-      console.error('[Viewport] Renderer init failed:', message);
-      setInitError(message);
-      rendererFailed();
+      const refusal = err instanceof Error ? refusalFrom(err) : startupRefusal('start.renderer');
+      console.error('[Viewport] Renderer init failed:', refusal.reason);
+      setInitError(refusal);
+      // A speculative viewport is replaced by a fresh one, so a load that waits keeps waiting.
+      if (rendererFailed() === 'active-failed') markGlobalRendererFailed(renderer, refusal.reason);
     });
 
     return () => {
       aborted = true;
       unregisterAgentViewport();
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- The frame to cancel is the latest one, not the one at setup.
       if (refs.animationFrameRef.current !== null) {
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- As above: the latest frame.
         cancelAnimationFrame(refs.animationFrameRef.current);
       }
       if (resizeObserver) {
@@ -284,12 +290,14 @@ export function Viewport({
       unsubscribeViewportHealth?.();
       setIsInitialized(false);
       rendererRef.current = null;
+      const disposedScene = renderer.getScene();
       renderer.destroy();
+      releaseContextBudgetsAfterRendererDestroyed(disposedScene, new Set(useViewerStore.getState().models.keys()));
       forgetAppliedRenderPaths();
       clearGlobalRefs();
       clearViewportDebugHooks();
     };
-    // Note: selectedEntityId is intentionally NOT in dependencies
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- One renderer per canvas: a re-run destroys it and drops the model. The callbacks read refs.
   }, [setSelectedEntityId]);
 
   useViewportRuntimeHooks({
@@ -326,7 +334,7 @@ export function Viewport({
               </svg>
             </div>
             <p className="font-semibold text-sm">{t('viewportLighting.viewport.renderFailed.title')}</p>
-            <p className="text-xs text-muted-foreground">{initError}</p>
+            <p className="text-xs text-muted-foreground">{shownRefusal(initError, t)}</p>
             <p className="text-xs text-muted-foreground">{t('viewportLighting.viewport.renderFailed.browserHint')}</p>
           </div>
         </div>

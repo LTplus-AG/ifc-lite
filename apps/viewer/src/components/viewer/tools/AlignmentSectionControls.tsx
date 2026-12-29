@@ -36,6 +36,7 @@ export function AlignmentSectionControls() {
       expressId: row.expressId,
       Name: effectiveListStringAttribute(store, view, row.expressId, 'Name', () => store.entities.getName(row.expressId)),
     }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a mutation view is edited in place, so only version shows that an alignment was added, renamed or deleted.
   }, [models, modelId, legacyStore, legacyGeometry, views, version]);
 
   if (!tool.choosing && !binding) return null;

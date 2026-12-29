@@ -16,6 +16,8 @@ import { adoptCompactMeshes, compactHydrationStats, loadCompactGeometry, type Co
 import { loadCompactPages } from './compact-page-deps.js';
 import { Scene } from './scene.js';
 import type { RenderPipeline } from './pipeline.js';
+import { uploadIndividualMesh } from './individual-mesh-upload.js';
+import { hydratePickMeshes, planPickMeshHydration } from './pick-mesh-budget.js';
 import { colorSaltByte, packEntityLane } from './scene-geometry.js';
 import { decodeSceneSnapshot, encodeSceneSnapshot, type SceneSnapshot } from './scene-snapshot.js';
 import type { BatchedMesh } from './types.js';
@@ -35,11 +37,14 @@ const BLUE: Rgba = [0, 0, 1, 1];
 
 interface FakeBuffer { size: number; data: Uint8Array; destroyed: boolean; destroy(): void }
 
-function fakeGpu(): { device: GPUDevice; pipeline: RenderPipeline } {
+function fakeGpu(): { device: GPUDevice; pipeline: RenderPipeline; buffers: FakeBuffer[] } {
+  const buffers: FakeBuffer[] = [];
   const device = {
     limits: { maxBufferSize: 1 << 30, maxStorageBufferBindingSize: 1 << 30 },
     createBuffer(descriptor: GPUBufferDescriptor): FakeBuffer {
-      return { size: descriptor.size, data: new Uint8Array(descriptor.size), destroyed: false, destroy() { this.destroyed = true; } };
+      const buf: FakeBuffer = { size: descriptor.size, data: new Uint8Array(descriptor.size), destroyed: false, destroy() { this.destroyed = true; } };
+      buffers.push(buf);
+      return buf;
     },
     createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}), createShaderModule: () => ({}), createComputePipeline: () => ({}),
     pushErrorScope() {}, popErrorScope: async () => null,
@@ -64,7 +69,7 @@ function fakeGpu(): { device: GPUDevice; pipeline: RenderPipeline } {
       submit(commands: Array<Array<() => void>>) { for (const copies of commands) for (const copy of copies) copy(); },
     },
   } as unknown as GPUDevice;
-  return { device, pipeline: { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) } as unknown as RenderPipeline };
+  return { device, pipeline: { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) } as unknown as RenderPipeline, buffers };
 }
 
 interface Box { expressId: number; at: [number, number, number]; color: Rgba }
@@ -150,16 +155,28 @@ const decoded = (): number => compactHydrationStats().meshes - decodedBefore;
 await loadCompactGeometry();
 
 /** The cold load: queue, drain, finalize with a capture armed. Returns the snapshot, its sources and the scene. */
-async function coldLoad(meshes: MeshData[], gpu: ReturnType<typeof fakeGpu>) {
+async function coldLoad(meshes: MeshData[], gpu: ReturnType<typeof fakeGpu>, beforeFinalize: (scene: Scene) => void = () => {}) {
   const scene = await newScene();
   const out: { captured: { snapshot: SceneSnapshot; sources: readonly MeshData[]; unchanged: () => boolean } | null; dropped: string | null } = { captured: null, dropped: null };
   scene.captureNextFinalize((snapshot, sources, unchanged) => { out.captured = { snapshot, sources, unchanged }; }, (reason) => { out.dropped = reason; });
   scene.clearFlatGeometry();
   scene.queueMeshes(meshes);
   flushAll(scene, gpu);
+  beforeFinalize(scene);
   await scene.finalizeStreamingAsync(gpu.device, gpu.pipeline);
   flushAll(scene, gpu);
   return { scene, ...out };
+}
+
+/** What a click or hover pick on a small model leaves in the scene: one hydrated copy per piece (`PickingManager.pickRoute`). */
+function pickOnce(scene: Scene, gpu: ReturnType<typeof fakeGpu>): void {
+  const plan = planPickMeshHydration(scene);
+  assert.equal(plan.overBudget, false, 'fixture: small enough for individual pick meshes');
+  assert.equal(hydratePickMeshes(scene, plan, (piece) => {
+    const { expressId, modelIndex, color } = piece;
+    scene.addMesh({ expressId, modelIndex, color, hydrated: true, ...uploadIndividualMesh(gpu.device, piece, scene.getIndividualMeshFrame(piece)) });
+    return { ok: true, value: undefined };
+  }), true);
 }
 
 describe('finished-scene snapshot of a compact load', () => {
@@ -223,6 +240,27 @@ describe('finished-scene snapshot of a compact load', () => {
     }
   });
 
+  it('#14580 a pick between the last upload and the finalize does not cost the load its snapshot', async () => {
+    const gpu = fakeGpu();
+    const plain = await coldLoad(load(), gpu);
+    const picked = await coldLoad(load(), gpu, (scene) => pickOnce(scene, gpu));
+    assert.equal(picked.scene.getMeshes().length, 5, 'the pick copies are still in the scene');
+    assert.equal(picked.dropped, null);
+    assert.ok(picked.captured, 'the copies duplicate pieces the snapshot already holds');
+    assert.deepEqual(picked.captured.snapshot, plain.captured!.snapshot, 'and leave no trace in it');
+    assert.equal(picked.captured.unchanged(), true);
+  });
+
+  it('an individual mesh that is scene geometry of its own is still not captured', async () => {
+    const gpu = fakeGpu();
+    const out = await coldLoad(load(), gpu, (scene) => {
+      const own = triangle(50, 8, RED);
+      scene.addMesh({ expressId: 50, modelIndex: 0, color: RED, ...uploadIndividualMesh(gpu.device, own, scene.getIndividualMeshFrame(own)) });
+    });
+    assert.equal(out.captured, null, 'a reopen from the snapshot would lose #50');
+    assert.equal(out.dropped, 'not-exact');
+  });
+
   it('a paged mesh traded for another after the swap (same count on pages) changes the captured scene', async () => {
     const gpu = fakeGpu();
     const { scene, captured } = await coldLoad(load(), gpu);
@@ -255,6 +293,52 @@ describe('finished-scene snapshot of a compact load', () => {
     assert.deepEqual(scene.getEntityBoundingBox(12), { min: { x: 2, y: 0, z: 0 }, max: { x: 3, y: 1, z: 1 } });
   });
 
+  /** The stored scene drawn on its own, as a reopen from the browser's stored copy does: no source mesh is ever supplied. */
+  async function directReopen(gpu: ReturnType<typeof fakeGpu>, snapshot: SceneSnapshot): Promise<Scene> {
+    const scene = await newScene();
+    const adoption = scene.adoptSceneSnapshot(await roundTrip(snapshot), gpu.device, gpu.pipeline);
+    assert.ok(adoption && scene.commitDirectSnapshot(adoption, 0));
+    return scene;
+  }
+  const byId = (counts: ReadonlyMap<number, number> | null) => counts && [...counts].sort(([a], [b]) => a - b);
+
+  it('#14759 a scene drawn from its stored copy counts the triangles the first opening counted', async () => {
+    const gpu = fakeGpu();
+    const { scene: first, captured } = await coldLoad(load(), gpu);
+    const expected = [[1, 1], [2, 1], [11, 12], [12, 12], [13, 12]];
+    assert.deepEqual(byId(first.getTriangleCounts()), expected);
+    decodedBefore = compactHydrationStats().meshes;
+    const scene = await directReopen(gpu, captured!.snapshot);
+    assert.deepEqual(byId(scene.getTriangleCounts()), expected, 'bucket pieces and paged compact meshes');
+    assert.equal(decoded(), 0, 'counted from the stored table');
+    scene.removeMeshesForEntity(11);
+    assert.equal(scene.getTriangleCounts()?.has(11), false, 'a removed element no longer counts');
+  });
+
+  it('#14759 counts a stored scene together with a model loaded beside it, and after either one is removed', async () => {
+    const gpu = fakeGpu();
+    const { captured } = await coldLoad(load(), gpu);
+    const stored = [[1, 1], [2, 1], [11, 12], [12, 12], [13, 12]];
+    const second = { ...f32Box({ expressId: 101, at: [9, 0, 0], color: RED }), modelIndex: 1 };
+    const mixed = async () => {
+      const scene = await directReopen(gpu, captured!.snapshot);
+      scene.clearFlatGeometryForRebuild([second], new Set([0, 1]));
+      scene.queueMeshes([second]);
+      flushAll(scene, gpu);
+      assert.deepEqual(byId(scene.getTriangleCounts()), [...stored, [101, 12]]);
+      return scene;
+    };
+    const keepsStored = await mixed();
+    keepsStored.clearFlatGeometryForRebuild([], new Set([0]));
+    assert.deepEqual(byId(keepsStored.getTriangleCounts()), stored, 'the second model is gone');
+
+    const keepsSecond = await mixed();
+    keepsSecond.clearFlatGeometryForRebuild([second], new Set([1]));
+    keepsSecond.queueMeshes([second]);
+    flushAll(keepsSecond, gpu);
+    assert.deepEqual(byId(keepsSecond.getTriangleCounts()), [[101, 12]], 'the stored model is gone');
+  });
+
   it('an all-compact load (nothing to rebuild) ends its capture with a drop, never leaving it armed for a later finalize', async () => {
     const gpu = fakeGpu();
     const grey = [{ expressId: 11, at: [0, 0, 0], color: GREY }, { expressId: 12, at: [2, 0, 0], color: GREY }] as const satisfies readonly Box[];
@@ -265,7 +349,7 @@ describe('finished-scene snapshot of a compact load', () => {
     assert.equal(scene['snapshots'].capturing, false, 'nothing left armed for a later finalize to complete');
   });
 
-  it('an all-compact load whose every group moves to buckets (exact f32, LOD builds off) ends its capture at that finalize', async () => {
+  it('an all-compact load whose every group moves to buckets (exact f32, LOD builds off) is captured, and reopens with those buckets', async () => {
     const gpu = fakeGpu();
     // One grey group spanning 101 m: past the quantized extent, so its bucket batch stays exact f32 and the settle moves it.
     const far = [{ expressId: 11, at: [0, 0, 0], color: GREY }, { expressId: 12, at: [100, 0, 0], color: GREY }] as const satisfies readonly Box[];
@@ -273,9 +357,21 @@ describe('finished-scene snapshot of a compact load', () => {
     assert.equal(scene.getCompactStats()?.decodes.exact, 2, 'the settle moved both');
     assert.deepEqual(pages(scene), []);
     assert.deepEqual(ids(buckets(scene)), [11, 12]);
-    assert.equal(captured, null);
-    assert.equal(dropped, 'not-exact', 'its owner is told at this finalize');
+    assert.equal(dropped, null);
+    assert.ok(captured, 'the finalize rebuilt exactly the pieces the settle moved');
+    assert.deepEqual([...captured.snapshot.paged], []);
     assert.equal(scene['snapshots'].capturing, false, 'nothing left armed for a later finalize to complete');
+
+    const reopen = await newScene();
+    const adoption = reopen.adoptSceneSnapshot(await roundTrip(captured.snapshot), gpu.device, gpu.pipeline)!;
+    assert.ok(adoption);
+    const drawn = (of: Scene) => buckets(of).map((batch) => [batch.colorKey, batch.expressIds, batch.origin, batch.indexCount,
+      (batch.vertexBuffer as unknown as FakeBuffer).data, (batch.indexBuffer as unknown as FakeBuffer).data]);
+    assert.deepEqual(drawn(reopen), drawn(scene), 'the stored batches are the ones the load drew');
+    assert.equal(reopen.hydrateSceneSnapshot(adoption, far.map(f32Box)), true);
+    flushAll(reopen, gpu);
+    assert.deepEqual(ids(buckets(reopen)), [11, 12]);
+    assert.deepEqual(pages(reopen), []);
   });
 
   it('an all-compact load whose meshes are still queued for pages (admission pending) also ends its capture', async () => {
@@ -569,5 +665,33 @@ describe('direct scene snapshot lifecycle, compact pages, and federated ownershi
     target.setInstancedVisibility(null, null); assert.deepEqual(bitCalls, [[0, POOL_STATE_USER_HIDDEN, false]]);
     const revBeforeClear = target.getPickGeometryRevision(); target.clearDirectSnapshot();
     assert.ok(target.getPickGeometryRevision() > revBeforeClear);
+  });
+
+  it('#14770 clearDirectSnapshot(true) drops direct flat batches while keeping GPU-instanced templates alive', async () => {
+    const gpu = fakeGpu(), target = await newScene(); assert.equal(target.setGpuInstancing(true, 0), true);
+    const cold = await roundTrip((await coldLoad(pair(), fakeGpu())).captured!.snapshot);
+    const adoption = target.adoptSceneSnapshot(cold, gpu.device, gpu.pipeline);
+    assert.ok(adoption && target.commitDirectSnapshot(adoption, 0));
+    const directBatches = target.getBatchedMeshes().slice();
+    assert.ok(directBatches.length > 0, 'direct snapshot has GPU batches');
+    const batchOwned = new Set<object>(directBatches.flatMap((b) =>
+      [b.vertexBuffer, b.indexBuffer, b.lod1IndexBuffer, b.lod1VertexBuffer].filter((buf): buf is GPUBuffer => Boolean(buf))));
+    const snapshotBuffers = gpu.buffers.filter((b) => batchOwned.has(b));
+    assert.ok(snapshotBuffers.length >= directBatches.length * 2, 'direct snapshot allocated batch vertex and index GPU buffers');
+    const beforeInstanced = gpu.buffers.length;
+    target.addInstancedShard(gpu.device, instShard(10, 500), 0);
+    const instancedBuffers = gpu.buffers.slice(beforeInstanced);
+    assert.ok(instancedBuffers.length > 0, 'instanced shard allocated GPU buffers');
+    assert.equal(target.hasDirectSnapshot(), true);
+    assert.equal(target.isInstancedEntity(500), true);
+    const revBefore = target.getPickGeometryRevision();
+    target.clearDirectSnapshot(true);
+    assert.equal(target.hasDirectSnapshot(), false);
+    assert.equal(target.getBatchedMeshes().length, 0);
+    assert.ok(snapshotBuffers.every((b) => b.destroyed), 'direct snapshot GPU buffers were destroyed');
+    assert.ok(instancedBuffers.every((b) => !b.destroyed), 'instanced shard GPU buffers remain alive');
+    assert.equal(target.isInstancedEntity(500), true, 'instanced templates survive direct-snapshot hydration');
+    assert.deepEqual(target.getInstancedModelIndices(), [0]);
+    assert.ok(target.getPickGeometryRevision() > revBefore);
   });
 });

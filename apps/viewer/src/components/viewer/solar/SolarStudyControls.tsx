@@ -28,7 +28,7 @@ export function SolarStudyControls() {
 
   return (
     <section aria-labelledby={titleId} className="flex flex-col gap-3 border-t pt-2">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 id={titleId} className="text-xs font-semibold">{t('viewportLighting.sunSkyPanel.sunStudy.title')}</h3>
         <Button type="button" variant="toggle" size="segment" className="min-h-7" aria-labelledby={titleId} aria-pressed={enabled} onClick={toggleStudy}>
           {enabled ? t('viewportLighting.sunSkyPanel.sunStudy.on') : t('viewportLighting.sunSkyPanel.sunStudy.off')}

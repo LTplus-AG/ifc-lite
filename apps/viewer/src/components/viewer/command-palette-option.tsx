@@ -4,6 +4,7 @@
 
 /** Palette command controls: registered rows take an id; runtime rows carry their own content. */
 import { useId } from 'react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { MatchHighlight } from '@/components/ui/match-highlight';
 import { LockKeyhole } from 'lucide-react';
 import { useTranslation } from '@/i18n';
@@ -66,7 +67,7 @@ function OptionChrome({ owner, icon: Icon, label, detail, disabled, reason, stat
   return (
     // Focus stays on the combobox; pointer activation still uses the native click.
     // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
-    <button id={id ?? fallbackId} type="button" role="option" tabIndex={-1} data-index={index}
+    <PlainButton row id={id ?? fallbackId} role="option" tabIndex={-1} data-index={index}
       data-command-id={registered ? owner.commandId : undefined}
       data-runtime-source={registered ? undefined : owner.runtimeSource}
       data-runtime-command-id={registered ? undefined : owner.runtimeCommandId}
@@ -74,7 +75,7 @@ function OptionChrome({ owner, icon: Icon, label, detail, disabled, reason, stat
       aria-selected={selected}
       aria-disabled={disabled || undefined}
       aria-describedby={reason ? reasonId : undefined}
-      className={cn('relative flex items-start gap-3 w-full px-3 py-2 text-left text-sm',
+      className={cn('relative flex items-start gap-3 px-3 py-2 text-sm transition-none',
         selected && 'before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:rounded-full',
         selected ? (disabled ? 'bg-accent before:bg-muted-foreground' : 'bg-active-surface before:bg-active') : 'hover:bg-accent/50',
         disabled ? 'text-muted-foreground cursor-not-allowed' : 'text-foreground')}
@@ -84,7 +85,7 @@ function OptionChrome({ owner, icon: Icon, label, detail, disabled, reason, stat
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-3">
           <span data-command-label className="min-w-0 flex-1 break-words sm:truncate"><MatchHighlight text={label} query={disabled ? '' : query} /></span>
-          <span className="flex max-w-[55%] shrink-0 items-center justify-end gap-2 text-xs text-muted-foreground">
+          <span className="flex max-w-11/20 shrink-0 items-center justify-end gap-2 text-xs text-muted-foreground">
             {categoryLabel && <span className="truncate">{categoryLabel}</span>}
             {state && <span className="shrink-0">{state}</span>}
             {shortcut && <kbd className="hidden sm:inline-flex h-5 min-w-5 items-center justify-center rounded border bg-muted px-1.5 text-xs font-medium shrink-0">
@@ -98,7 +99,7 @@ function OptionChrome({ owner, icon: Icon, label, detail, disabled, reason, stat
         </span>}
         {detail && <span className="mt-0.5 block text-xs text-muted-foreground break-words">{detail}</span>}
       </span>
-    </button>
+    </PlainButton>
   );
 }
 

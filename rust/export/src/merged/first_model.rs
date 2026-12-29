@@ -20,7 +20,7 @@ pub(super) struct FirstModelFacts {
 }
 
 impl FirstModelFacts {
-    pub(super) fn build(first_model: &MergedModel) -> Self {
+    pub(super) fn build(first_model: &MergedModel, primary_scale: f64) -> Self {
         // `None`: the emit loop re-resolves model 0 at i == 0 and is the scan
         // that gets reported (CodeRabbit, PR #3766).
         let first = ModelIndex::build(first_model.content);
@@ -32,13 +32,7 @@ impl FirstModelFacts {
             .filter(|(_, id)| first_included.contains(id))
             .map(|(&ty, &id)| (ty, id))
             .collect();
-        let first_order: Vec<u32> =
-            first.order.iter().copied().filter(|id| first_included.contains(id)).collect();
-        let spatial_lookup = SpatialLookup::build(
-            &first_order,
-            &|id| first.line_str(id),
-            &|id| first.type_of.get(&id).cloned(),
-        );
+        let spatial_lookup = SpatialLookup::build(&first, |id| first_included.contains(&id), primary_scale);
         Self { canonical_project, first_infra, spatial_lookup }
     }
 }

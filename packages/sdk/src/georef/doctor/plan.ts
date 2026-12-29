@@ -124,6 +124,7 @@ function buildWrite(apply: Write, report: GeorefCheckReport, options: GeorefFixP
     fill('ProjectedCRS', 'MapUnit', null);
   }
   const input = { ...(Object.keys(crs).length ? { ProjectedCRS: crs } : {}), ...(Object.keys(mc).length ? { MapConversion: mc } : {}) };
+  // May still miss values: `needs` lists them, and the write API refuses an incomplete `set`.
   const write = apply.via === 'georef.set'
     ? { via: 'georef.set' as const, input: input as unknown as Extract<GeorefPlannedWrite, { via: 'georef.set' }>['input'] }
     : { via: 'georef.update' as const, input };

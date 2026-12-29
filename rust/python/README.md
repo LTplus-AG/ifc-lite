@@ -354,8 +354,9 @@ a physical section area. Each source sweep separately carries
 radius, centreline length and bend angles, geometric checks, and reusable
 `source` identity. For complete paths, radii are effective world values in
 metres; an unsupported transform retains source radii in metres and does not
-establish a world circular radius. If a file's unit conversion makes a radius
-non-finite, the binding raises `ValueError` instead of returning JSON `null`.
+establish a world circular radius. If a file's unit conversion leaves a radius
+unrepresentable in metres, the row has no sweeps and its
+`geometry_unavailable_reason` says so; JSON never carries a `null` radius.
 Mapped repetitions remain separate, while repeated
 uses of one representation map share a source key. If the independent definition
 output budget is exhausted, `source` is `None` with a row diagnostic; the
@@ -675,7 +676,12 @@ biquadratic-parabola transition approximations. Horizontal distance is measured
 in the alignment-local XY plane even if placement tilts it in world space.
 Existing renderer alignment lines are unchanged.
 
-Sampling includes both endpoints. Per-axis and total bounds may coarsen spacing
+Sampling includes both endpoints. For a supported curved base, the final
+station uses the authored horizontal length even when the tessellated chords
+are slightly shorter. The final XY position stays at the last chord endpoint.
+On a gradient curve, elevation follows the grade at the authored station.
+
+Per-axis and total bounds may coarsen spacing
 and report that action; later axes are omitted with diagnostics when fewer than
 two samples remain. Bounds must be between 2 and 1,000,000 and spacing must be
 finite and positive. Failed axes also spend the total frame-evaluation budget, so a late invalid

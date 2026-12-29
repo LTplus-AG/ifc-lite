@@ -9,6 +9,7 @@
  * never leaves partial meshes, transfers, or byte counts in a retryable session.
  */
 
+import { freeWasmInstanceQuietly } from './wasm-instance-free.js';
 import { attachCanonicalMeshMetadata } from './canonical-mesh-metadata.js';
 import type { EntityGeometryFingerprint } from './geometry-fingerprints.js';
 import { readSpecularMaterial } from './mesh-specular.js';
@@ -50,9 +51,8 @@ export interface ReadWasmMeshOptions {
   /** Pre-extracted whole-entity fingerprint for `mesh.expressId`, if hashing is enabled. */
   fingerprint?: EntityGeometryFingerprint;
   /**
-   * When supplied (worker path), owned geometry + texture ArrayBuffers are appended
-   * here for zero-copy `postMessage` transfer and the returned `meshBytes` includes
-   * geometry + texture byte counts.
+   * Worker texture transfers. packFlatBatch queues geometry once it knows
+   * which meshes travel whole. meshBytes still counts both kinds of data.
    */
   transfers?: ArrayBuffer[];
 }
@@ -128,11 +128,11 @@ export function readWasmMeshData(
 
   let meshBytes = positions.byteLength + normals.byteLength + indices.byteLength;
   if (options.transfers) {
-    options.transfers.push(
-      ownedWasmBuffer(positions),
-      ownedWasmBuffer(normals),
-      ownedWasmBuffer(indices),
-    );
+    // Validate ownership while a failure still discards the staged batch.
+    // Packed meshes only transfer the batch streams, never these buffers.
+    ownedWasmBuffer(positions);
+    ownedWasmBuffer(normals);
+    ownedWasmBuffer(indices);
   }
   meshBytes += attachMeshTexture(mesh, meshData, options.transfers);
 
@@ -148,6 +148,7 @@ export interface TakeableMeshCollection {
 
 export interface StagedMeshBatch {
   meshes: MeshData[];
+  /** UVs and texture pixels only. Geometry stays on the meshes until packing. */
   transfers: ArrayBuffer[];
   meshBytes: number;
   flatMeshedIds: Set<number>;
@@ -172,6 +173,7 @@ export function stageMeshCollection(
   for (let i = 0; i < collection.length; i++) {
     const mesh = collection.takeMesh(i);
     if (!mesh) continue;
+    let read = false;
     try {
       const fingerprint = fingerprints.get(mesh.expressId);
       const { meshData, meshBytes: addedBytes } = readWasmMeshData(mesh, {
@@ -182,8 +184,10 @@ export function stageMeshCollection(
       flatMeshedIds.add(meshData.expressId);
       meshes.push(meshData);
       meshBytes += addedBytes;
+      read = true;
     } finally {
-      mesh.free();
+      if (read) mesh.free();
+      else freeWasmInstanceQuietly(mesh);
     }
   }
 

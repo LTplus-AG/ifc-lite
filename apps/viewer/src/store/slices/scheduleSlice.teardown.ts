@@ -13,11 +13,11 @@
  * `schedule-edit-helpers.ts` is the same slice's existing precedent for a
  * sibling module of this slice.
  *
- * Every value below is the slice's own initial value (`scheduleSlice.ts`
- * lines 378-385), which already matched what `resetViewerState` restated.
+ * Every value below is the slice's own initial value (`scheduleSlice.ts`).
  */
 
 import { defineSliceTeardown, notApplicable } from '../teardown.js';
+import { noSchedule } from './schedule-owner.js';
 
 /**
  * Schedule (4D) — drop panel + data; definitions are re-extracted on next load.
@@ -42,17 +42,17 @@ export const scheduleTeardown = defineSliceTeardown(
     'expandedTaskGlobalIds',
     'hoveredTaskGlobalId',
     'selectedTaskGlobalIds',
+    'scheduleSourceModelId',
+    'scheduleIsEdited',
+    'scheduleUndoStack',
+    'scheduleRedoStack',
+    'scheduleTransaction',
   ],
   {
     'session-reset': () => ({
       ganttPanelVisible: false,
       generateScheduleDialogOpen: false,
-      scheduleData: null,
-      scheduleRange: null,
-      activeWorkScheduleId: '',
-      expandedTaskGlobalIds: new Set<string>(),
-      hoveredTaskGlobalId: null,
-      selectedTaskGlobalIds: new Set<string>(),
+      ...noSchedule(),
     }),
     'model-removed': notApplicable,
     'all-models-cleared': notApplicable,

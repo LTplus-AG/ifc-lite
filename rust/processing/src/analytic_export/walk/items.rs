@@ -96,13 +96,30 @@ impl<'a> WalkState<'a> {
             return;
         }
         product.emitted_segments += disk.segments.len();
-        if let Some(view) = &self.definitions {
+        // Sources keep raw file units, so capture one before materialising.
+        let source = self.definitions.as_ref().map(|view| {
             let key = view.key(source_context(&node), item_id);
-            product
-                .pending_sources
-                .entry(key.clone())
-                .or_insert_with(|| SweptDiskDefinition::from_disk(key.clone(), &disk));
+            // A key committed by an earlier product is never published again.
+            if !self.known_sources.contains(&key) {
+                product
+                    .pending_sources
+                    .entry(key.clone())
+                    .or_insert_with(|| SweptDiskDefinition::from_disk(key.clone(), &disk));
+            }
+            key
+        });
+        if let Err(reason) = materialize_disk(&mut disk, &node.transform, self.unit_scale) {
+            self.result.diagnostics.push(format!(
+                "product #{}, solid #{item_id}: {reason}",
+                product.id
+            ));
+            product.failed = true;
+            return;
+        }
+        if let Some(key) = source {
             let world_from_source = source_matrix(&node.transform, self.unit_scale);
+            // An instance without a matrix stays unsupported even where the
+            // flattened world description is complete.
             let status = if world_from_source.is_none() {
                 AnalyticStatus::Unsupported(
                     "occurrence transform has non-finite coordinates".into(),
@@ -121,10 +138,6 @@ impl<'a> WalkState<'a> {
                 status,
             });
         }
-        materialize_disk(&mut disk, &node.transform, self.unit_scale);
-        if let Some(instance) = product.pending_instances.last_mut() {
-            instance.status = disk.status.clone();
-        }
         product.descriptions.push(SweptDiskOccurrence {
             solid_id: item_id,
             directrix_id: disk.directrix_id,
@@ -139,8 +152,8 @@ impl<'a> WalkState<'a> {
 
     fn visit_extrusion(&mut self, product: &mut ProductWalk, node: WalkItem) {
         let item_id = node.item.id;
-        let raw = if let Some(source) = self.extrusion_cache.get(&item_id) {
-            source.clone()
+        let (raw, segments) = if let Some(source) = self.extrusion_cache.get(&item_id) {
+            (source.clone(), profile_segment_count(source))
         } else {
             let source = extract_analytic_extrusion(&node.item, &mut self.decoder);
             let segments = profile_segment_count(&source);
@@ -150,9 +163,8 @@ impl<'a> WalkState<'a> {
                 self.cached_profile_segments += segments;
                 self.extrusion_cache.insert(item_id, source.clone());
             }
-            source
+            (source, segments)
         };
-        let segments = profile_segment_count(&raw);
         if segments > MAX_VISITED_ITEMS.saturating_sub(product.emitted_profile_segments) {
             self.result.diagnostics.push(format!(
                 "product #{}: extrusion profile output exceeds work budget",
@@ -167,10 +179,13 @@ impl<'a> WalkState<'a> {
             .as_ref()
             .expect("extrusion collection requested");
         let key = view.key(source_context(&node), item_id);
-        product
-            .pending_extrusion_sources
-            .entry(key.clone())
-            .or_insert_with(|| ExtrusionDefinition::from_source(key.clone(), &raw));
+        // A key committed by an earlier product is never published again.
+        if !self.known_extrusions.contains(&key) {
+            product
+                .pending_extrusion_sources
+                .entry(key.clone())
+                .or_insert_with(|| ExtrusionDefinition::from_source(key.clone(), &raw));
+        }
         let world_from_source = source_matrix(&node.transform, self.unit_scale);
         let status = match world_from_source {
             None => AnalyticStatus::Unsupported(

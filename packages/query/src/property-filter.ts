@@ -37,7 +37,7 @@ export function matchesPsetFilter(
     if (pset.name !== psetName) continue;
     for (const prop of pset.properties) {
       if (prop.name !== propName) continue;
-      if (comparePropertyValues(prop.value, operator, value)) return true;
+      if (comparePropertyValues(prop.value, operator, value, prop.type)) return true;
     }
   }
   return false;

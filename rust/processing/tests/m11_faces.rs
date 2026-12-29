@@ -316,7 +316,7 @@ fn issue_14048_rows_without_a_plane_attribute_nothing() {
     // z = 0 facing +Z through the anchor vertex: only the old fallback plane ever held it.
     let stray = tri([2., 2., 0.], [3., 2., 0.], [2., 3., 0.], [0., 0., 1.]);
     let set = [set];
-    assert_eq!(candidates(&set, &stray, CHORD).map_err(proof), Err(Unproven::Unattributed { entity: Some(7) }));
+    assert_eq!(candidates(&set, &stray, CHORD).map(drop).map_err(proof), Err(Unproven::Unattributed { entity: Some(7) }));
     // The real row still attributes its own triangle.
     assert_eq!(key(&set, tri([0.7, 0.7, 1.], [0.9, 0.6, 1.], [0.8, 0.9, 1.], [0., 0., 1.])), Ok((7, "row(1)".into())));
 }
@@ -406,4 +406,9 @@ fn issue_14048_row_extent_scans_charge_the_product_budget() {
     let list = account.scope(|| candidates(&set, &corners, CHORD)).map_err(proof).unwrap();
     assert_eq!(list.matches, vec![((0, 0), false)], "on the row's plane, outside its pieces");
     assert!(account.usage().work >= 256, "every piece scanned is charged: {}", account.usage().work);
+    // #14203. Even a candidate that misses the row's footprint occupies a
+    // match slot until the caller finishes resolving this kernel face.
+    assert_eq!(account.usage().live_bytes, std::mem::size_of::<(Choice, bool)>() as u64);
+    drop(list);
+    assert_eq!(account.usage().live_bytes, 0);
 }

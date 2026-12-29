@@ -52,6 +52,8 @@ import {
   type CsvColumn,
   type MatchType,
 } from './data-connector-helpers';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 import { importCsvDraft } from './import-csv-draft';
 import { useDataConnectorModel } from './useDataConnectorModel';
 
@@ -98,7 +100,7 @@ export function DataConnector(props: ToolDialogProps) {
   const [importStats, setImportStats] = useState<ImportStats | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [importProgress, setImportProgress] = useState<ImportProgress | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Refusal | null>(null);
   // Track whether config changed since last import (disables button after success)
   const [importDirty, setImportDirty] = useState(true);
   // Reviewed import (P15): the conversion under review and an AI-drafted mapping being edited.
@@ -136,7 +138,7 @@ export function DataConnector(props: ToolDialogProps) {
 
       const parsed = parseCsvDraft(text);
       if (!parsed.ok) {
-        setError(parsed.error);
+        setError(parsed.refusal);
         return;
       }
       setParsedRows(parsed.rows);
@@ -222,7 +224,7 @@ export function DataConnector(props: ToolDialogProps) {
     try {
       const dataMapping = buildDataMapping();
       if (!dataMapping) {
-        setError('Invalid mapping configuration');
+        setError(featureRefusal('csv.mapping'));
         setIsProcessing(false);
         return;
       }
@@ -234,7 +236,7 @@ export function DataConnector(props: ToolDialogProps) {
       setMatchResults(preview.matches);
     } catch (err) {
       console.error('Preview failed:', err);
-      setError(`Preview failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      setError(featureRefusal('csv.previewFailed', { reason: refusalFrom(err) }));
     } finally {
       setIsProcessing(false);
     }
@@ -262,7 +264,7 @@ export function DataConnector(props: ToolDialogProps) {
     setReview(tableToModelChanges(useViewerStore.getState(), { modelId: selectedModelId, rows: tableRows, mapping }));
   }, [reviewKey, matchColumn, mappings, fileName, selectedModelId, tableRows, t]);
   const { suggesting, handleSuggest } = useTableSuggestion({ isDraftCurrent, selectedModelId, headers, tableRows,
-    setAiMapping, setError, t });
+    setAiMapping, setError });
 
   // Scroll to bottom of the body area — double rAF ensures DOM is painted
   const scrollToBottom = useCallback(() => {
@@ -324,7 +326,7 @@ export function DataConnector(props: ToolDialogProps) {
               selectedModelId={selectedModelId}
               hasConnector={!!csvConnector}
               fileName={fileName}
-              error={error}
+              error={error && shownRefusal(error, t)}
               onModelChange={handleModelChange}
               onFileSelect={handleFileSelect}
             />

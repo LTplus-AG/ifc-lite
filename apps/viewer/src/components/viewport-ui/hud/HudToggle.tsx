@@ -4,6 +4,7 @@
 
 import type { MouseEvent, ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import { PlainButton } from '@/components/ui/plain-button';
 
 export interface HudToggleProps {
   pressed: boolean;
@@ -26,8 +27,7 @@ export interface HudToggleProps {
  */
 export function HudToggle({ pressed, onPressedChange, icon, children, title, disabled, className, ...rest }: HudToggleProps) {
   return (
-    <button
-      type="button"
+    <PlainButton
       aria-pressed={pressed}
       aria-label={rest['aria-label']}
       title={title}
@@ -43,7 +43,7 @@ export function HudToggle({ pressed, onPressedChange, icon, children, title, dis
     >
       {icon}
       {children}
-    </button>
+    </PlainButton>
   );
 }
 

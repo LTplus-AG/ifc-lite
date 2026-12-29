@@ -19,7 +19,7 @@ import { describeUnsupportedFormat } from './unsupportedFormat';
 export function reportFileOpenRejected(files: File[]): void {
   const { modelFiles } = splitDxfFiles(files);
   if (modelFiles.length === 0) return;
-  const explained = modelFiles.find((f) => describeUnsupportedFormat(f.name));
+  const explained = modelFiles.map(({ name }) => ({ name, reason: describeUnsupportedFormat(name) })).find(({ reason }) => reason);
   trackUiEvent('file_open_rejected', { reason: explained ? 'unsupported_format' : 'unrecognized_format' });
-  if (explained) toast.error(`${explained.name}: ${describeUnsupportedFormat(explained.name)}`);
+  if (explained?.reason) toast.error(`${explained.name}: ${explained.reason}`);
 }

@@ -51,12 +51,12 @@ const GLASS_ROUGHNESS = 0.05;
 export function packMeshMaterial(
   out: Float32Array,
   authoredAlpha = 1,
-  material?: Partial<Pick<Material, 'metallic' | 'roughness'>>,
+  material?: Partial<Pick<Material, 'metallic' | 'roughness' | 'smoothNormals'>>,
 ): void {
   const glass = authoredAlpha < OPAQUE_ALPHA_CUTOFF;
   const at = MESH_UNIFORM_OFFSET.metallicRoughness;
   out[at] = material?.metallic ?? DEFAULT_MATERIAL_METALLIC;
   out[at + 1] = material?.roughness ?? (glass ? GLASS_ROUGHNESS : DEFAULT_MATERIAL_ROUGHNESS);
   out[at + 2] = glass ? 1 : 0;
-  out[at + 3] = 0;
+  out[at + 3] = material?.smoothNormals ? 1 : 0;
 }

@@ -8,7 +8,8 @@
  * population for "Select all matching".
  */
 
-import { useCallback, useEffect, useReducer, useRef } from 'react';
+import { useCallback, useReducer, useRef } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { EMPTY_SELECTION, reduceSelection, type ResultSelection, type SelectionAction } from '@/lib/result/selection-model';
 
 export interface ResultSelectionControls {
@@ -32,11 +33,7 @@ export function useResultSelection({ populationTotal, resolvePopulation, populat
   const requests = useRef(state.requests);
   requests.current = state.requests;
 
-  const first = useRef(true);
-  useEffect(() => {
-    if (first.current) { first.current = false; return; }
-    dispatch({ type: 'populationChanged' });
-  }, [populationKey]);
+  if (useChanged([populationKey])) dispatch({ type: 'populationChanged' });
 
   const selectPopulation = useCallback(() => {
     const request = requests.current + 1;

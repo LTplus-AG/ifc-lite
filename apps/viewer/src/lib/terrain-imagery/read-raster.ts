@@ -10,9 +10,11 @@
  * — the raster is never placed by its pixel bounds.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import {
   crsFromWkt, geoTiffAffine, geoTiffCrs, parseWorldFile, wktFromAuxXml,
   type GeoRasterPlacement, type Parsed,
+  NO_CRS_SOURCE,
 } from './georaster.js';
 import type { GeoRasterBundle } from './raster-bundle.js';
 
@@ -52,8 +54,9 @@ export function webImageSize(bytes: Uint8Array): { width: number; height: number
 
 function budget(width: number, height: number): string | null {
   return width * height > MAX_DRAPE_MEGAPIXELS * 1_000_000
-    ? `The image is ${width} × ${height} px (${((width * height) / 1e6).toFixed(0)} MP); the drape decodes at most `
-      + `${MAX_DRAPE_MEGAPIXELS} MP. Downsample it first.`
+    ? translate('terrainImagery.failure.imageTooLarge', {
+      width, height, megapixels: ((width * height) / 1e6).toFixed(0), limit: MAX_DRAPE_MEGAPIXELS,
+    })
     : null;
 }
 
@@ -118,17 +121,16 @@ async function crsOfSidecar(bundle: GeoRasterBundle): Promise<{ crs: string | nu
     const crs = wkt ? crsFromWkt(wkt) : null;
     if (crs) return { crs, source: file.name };
   }
-  return { crs: null, source: bundle.crsFiles[0]?.name ?? 'none' };
+  return { crs: null, source: bundle.crsFiles[0]?.name ?? NO_CRS_SOURCE };
 }
 
 async function readWebImage(bundle: GeoRasterBundle, bytes: Uint8Array): Promise<Parsed<LoadedGeoRaster>> {
   const size = webImageSize(bytes);
-  if (!size) return { ok: false, reason: `${bundle.name} is not a PNG or JPEG image.` };
+  if (!size) return { ok: false, reason: translate('terrainImagery.failure.notAnImage', { image: bundle.name }) };
   if (!bundle.worldFile) {
     return {
       ok: false,
-      reason: `${bundle.name} has no world file beside it (${bundle.name.replace(/\.[^.]+$/, '')}.pgw / .jgw / .wld), `
-        + 'so there is nothing to place it by. A texture for a glTF must be selected together with its .gltf.',
+      reason: translate('terrainImagery.failure.noWorldFile', { image: bundle.name, stem: bundle.name.replace(/\.[^.]+$/, '') }),
     };
   }
   const affine = parseWorldFile(await bundle.worldFile.text());
@@ -154,7 +156,7 @@ async function readGeoTiff(bundle: GeoRasterBundle, bytes: Uint8Array): Promise<
   try {
     tiff = await fromArrayBuffer(buffer);
   } catch (error) {
-    return { ok: false, reason: `${bundle.name} is not a readable TIFF: ${error instanceof Error ? error.message : String(error)}` };
+    return { ok: false, reason: translate('terrainImagery.failure.notATiff', { image: bundle.name, reason: error instanceof Error ? error.message : String(error) }) };
   }
   const image = await tiff.getImage(0);
   const directory = image.fileDirectory;
@@ -188,7 +190,7 @@ async function readGeoTiff(bundle: GeoRasterBundle, bytes: Uint8Array): Promise<
       placement: {
         width, height, affine: affine.value,
         crs: keyed ?? sidecar?.crs ?? null,
-        crsSource: keyed ? 'GeoTIFF GeoKeys' : sidecar?.source ?? 'none',
+        crsSource: keyed ? 'GeoTIFF GeoKeys' : sidecar?.source ?? NO_CRS_SOURCE,
         placement: tagged.ok ? 'GeoTIFF' : 'world file',
       },
     },

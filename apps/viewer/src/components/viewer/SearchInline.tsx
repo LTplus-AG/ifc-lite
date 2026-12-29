@@ -23,15 +23,21 @@
  *                           inside other editable surfaces)
  */
 
-import { useRef } from 'react';
+import { Suspense, useRef } from 'react';
 import { Search, X, SlidersHorizontal } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
+import { lazyChunk } from '@/lib/lazy-chunk';
 import { shortcutLabel } from '@/lib/commands/shortcut-label';
 import { useTranslation } from '@/i18n';
-import { VimCycleHint, RecentsPopoverBody, SearchPopoverBody } from './SearchInlinePopoverBody';
+import { VimCycleHint, RecentsPopoverBody } from './SearchInlineHints';
 import { useInlineSearchController } from './useInlineSearchController';
+
+const SearchPopoverBody = lazyChunk(() =>
+  import('./SearchInlinePopoverBody').then((m) => ({ default: m.SearchPopoverBody })),
+);
 
 /** `compact`: the 28px field the ribbon's 32px tab strip hosts (#8802 R1). */
 export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
@@ -100,8 +106,7 @@ export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
           {/* Always-visible filter entry shows the rule count and a quick-clear. */}
           <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
             {hasFilters && (
-              <button
-                type="button"
+              <PlainButton
                 aria-label={t('searchModal.inline.clearFiltersAriaLabel')}
                 title={t('searchModal.inline.clearFiltersAriaLabel')}
                 onMouseDown={(e) => e.preventDefault()}
@@ -109,10 +114,9 @@ export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
                 className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <X className="h-3.5 w-3.5" />
-              </button>
+              </PlainButton>
             )}
-            <button
-              type="button"
+            <PlainButton
               aria-label={hasFilters ? t('searchModal.inline.advancedFilterActiveAriaLabel', { count: activeRuleCount }) : t('searchModal.inline.advancedFilter')}
               aria-pressed={hasFilters}
               title={t('searchModal.inline.advancedFilterTitle', { keys: shortcutLabel('search.openAdvanced') })}
@@ -120,7 +124,7 @@ export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
               onClick={openAdvancedFilter}
               className={cn(
                 // Height-only hit-slop to 24px (#5826); `inset-x-0` avoids the 2px neighbour gap.
-                'relative flex items-center gap-1 rounded px-1.5 py-1 text-xs transition-colors after:absolute after:inset-x-0 after:-top-px after:-bottom-px after:content-[""] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+                'relative flex items-center gap-1 rounded px-1.5 py-1 text-xs transition-colors after:absolute after:inset-x-0 after:-top-px after:-bottom-px after:content-[""]',
                 hasFilters
                   ? 'bg-primary/10 text-primary hover:bg-primary/15'
                   : 'text-muted-foreground hover:bg-muted hover:text-foreground',
@@ -130,7 +134,7 @@ export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
               {hasFilters && (
                 <span className="font-mono text-2xs font-semibold leading-none">{activeRuleCount}</span>
               )}
-            </button>
+            </PlainButton>
           </div>
           {/* Vim cycle hint — shows below the input whenever a cycle is active
               and the popover is closed. Clicking it exits the cycle. */}
@@ -186,18 +190,20 @@ export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
             onPick={handlePickRecent}
             onClear={handleClearRecents}
           />
-        ) : (
-          <SearchPopoverBody
-            results={results}
-            query={searchQuery}
-            highlightIndex={searchHighlightIndex}
-            modelsCount={modelsCount}
-            indexingCount={indexingCount}
-            onSelect={(r, i, additive) => commitResult(r, i, additive)}
-            onHover={(i) => setSearchHighlightIndex(i)}
-            onOpenAdvanced={openAdvancedSearch}
-          />
-        )}
+        ) : showPopover ? (
+          <Suspense fallback={null}>
+            <SearchPopoverBody
+              results={results}
+              query={searchQuery}
+              highlightIndex={searchHighlightIndex}
+              modelsCount={modelsCount}
+              indexingCount={indexingCount}
+              onSelect={(r, i, additive) => commitResult(r, i, additive)}
+              onHover={(i) => setSearchHighlightIndex(i)}
+              onOpenAdvanced={openAdvancedSearch}
+            />
+          </Suspense>
+        ) : null}
       </PopoverContent>
     </Popover>
   );

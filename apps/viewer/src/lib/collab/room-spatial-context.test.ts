@@ -8,7 +8,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as collab from '@ifc-lite/collab';
-import { IfcParser, EMPTY_SOURCE_BYTES, extractGeoreferencingOnDemand } from '@ifc-lite/parser';
+import { buildIfcxDataStore, IfcParser, EMPTY_SOURCE_BYTES, extractGeoreferencingOnDemand, parseIfcx } from '@ifc-lite/parser';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import { getEffectiveGeoreference } from '@/lib/geo/effective-georef.js';
 import { totalYupOffset } from '@/lib/geo/coordinate-frame.js';
@@ -16,7 +16,7 @@ import { hasUsableMapGeoref, viewerPointToProjected } from '@/lib/geo/pick-to-ge
 import { buildShareSeed } from './share-scope.js';
 import { buildGeometryResultFromMeshes } from './geometry-sync.js';
 import { roomSlotRef } from './model-slot-ref.js';
-import { createRoomSpatialContext, decodeRoomSpatialContext } from './room-spatial-context.js';
+import { createRoomSpatialContext, decodeRoomSpatialContext, restoreRoomSpatialFacts } from './room-spatial-context.js';
 import { ownerShare, joiner, geomApi, sweepApi, roomYjs as Y } from '@/test/collab-room-harness.js';
 import type { FederatedModel } from '@/store/types.js';
 import { useViewerStore, type ViewerState } from '@/store/index.js';
@@ -25,7 +25,7 @@ import { createDataSlice } from '@/store/slices/dataSlice.js';
 import { createModelSlice } from '@/store/slices/modelSlice.js';
 import { createMutationSlice } from '@/store/slices/mutationSlice.js';
 import { createCollabSlice } from '@/store/slices/collabSlice.js';
-import { StepExporter } from '@ifc-lite/export';
+import { Ifc5Exporter, StepExporter } from '@ifc-lite/export';
 import type { Mutation } from '@ifc-lite/mutations';
 import { attachRoomSpatialContextMirror } from './room-spatial-context-mirror.js';
 import { createRoomReconstructor } from './room-reconstruct.js';
@@ -372,6 +372,22 @@ describe('room spatial context (#6499)', () => {
       stopOwner(); stopWriter(); doc.off('update', sendOwner); writerDoc.off('update', sendWriter);
       reconstructed.reconstructor.teardown(); ownerSession.dispose(); writerSession.dispose();
     }
+  });
+
+  it('an IFCX file keeps its georeferencing on the node it has it on, with the value of the room (#14805)', async () => {
+    const node = (path: string, code: string, children = {}, more = {}) => ({ path, children, attributes: { 'bsi::ifc::class': { code, uri: 'u' }, ...more } });
+    const place = { IfcProjectedCRS: { Name: 'EPSG:2056', MapUnit: 'METRE' },
+      IfcMapConversion: { Eastings: 2600000, Northings: 1200000, OrthogonalHeight: 450, XAxisAbscissa: 1, XAxisOrdinate: 0, Scale: 1 } };
+    const text = JSON.stringify({ header: { id: 'x', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'a', timestamp: 't' }, imports: [], schemas: {},
+      data: [node('/m1/project', 'IfcProject', { site: '/m1/site' }), node('/m1/site', 'IfcSite', {}, { 'ifclite::georeference::v1': place })] });
+    const bytes = new TextEncoder().encode(text).buffer as ArrayBuffer;
+    const store = buildIfcxDataStore(await parseIfcx(bytes), bytes), context = decodeRoomSpatialContext(createRoomSpatialContext(store, undefined, { mapConversion: { eastings: 2600500 } }));
+    assert.ok(context);
+    restoreRoomSpatialFacts(store, context);
+    const { data } = JSON.parse(new Ifc5Exporter(store).export({ stripPathPrefix: '/m1' }).content) as { data: Array<{ path: string; attributes?: Record<string, typeof place> }> };
+    const carriers = data.filter(({ attributes }) => attributes?.['ifclite::georeference::v1']);
+    assert.deepEqual(carriers.map(({ path }) => path), ['/site']);
+    assert.equal(carriers[0].attributes!['ifclite::georeference::v1'].IfcMapConversion.Eastings, 2600500);
   });
 
   it('old persisted slots retain zero coordinates and never invent a CRS', async () => {

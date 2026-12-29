@@ -123,6 +123,10 @@ const DEFAULT_DIVIDER_TYPES = new Set([
   'ifcrailing',
 ]);
 
+export function isDefaultRoomDivider(type: string): boolean {
+  return DEFAULT_DIVIDER_TYPES.has(type.toLowerCase());
+}
+
 export function extractWallSegmentsForStorey(
   store: IfcDataStore,
   storeyExpressId: number,

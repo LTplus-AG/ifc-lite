@@ -1,5 +1,17 @@
 # @ifc-lite/a2ui
 
+## 0.4.0
+
+### Minor Changes
+
+- [#14299](https://github.com/LTplus-AG/ifc-lite/pull/14299) [`5337a03`](https://github.com/LTplus-AG/ifc-lite/commit/5337a031e5482b72424e042a1232401fca32f160) Thanks [@louistrue](https://github.com/louistrue)! - Align the IFC catalog and MCP consumer on A2UI web core 0.18.0 with agent
+  0.4.0. The agent now validates nested renderer calls and rejects out-of-scope
+  `@index` calls in v1.0 surfaces.
+
+### Patch Changes
+
+- [#14479](https://github.com/LTplus-AG/ifc-lite/pull/14479) [`af7b38c`](https://github.com/LTplus-AG/ifc-lite/commit/af7b38cde93fc52de17ffcaabfb4bb1152c85e2b) Thanks [@louistrue](https://github.com/louistrue)! - Declare public npm access and the source repository in the package manifest, as every other published package does. npm and the release both check them.
+
 ## 0.3.0
 
 ### Minor Changes

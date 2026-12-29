@@ -50,6 +50,14 @@ pub(crate) enum Plan {
     Write { renamed: Option<&'static str>, adjust: Adjust, replaced: Option<usize> },
 }
 
+/// Spatial target types reconciled by name when an IFC4X3 facility or facility
+/// part renames into them (`IFCBRIDGE`/`IFCROAD`/`IFCRAILWAY`/`IFCMARINEFACILITY`
+/// -> `IFCBUILDING`; `IFCFACILITYPART*`/`IFC*PART` -> `IFCBUILDINGSTOREY`).
+/// Twin of TypeScript `schema-converter-attr-remap.ts::isFacilityTarget`.
+pub(crate) fn is_facility_target(entity_type: &str) -> bool {
+    matches!(entity_type, "IFCBUILDING" | "IFCBUILDINGSTOREY")
+}
+
 /// The [`Plan`] for `entity_type` (uppercase) between two different canonical
 /// schemas. Same checks in the same order as the TypeScript twin's
 /// `convertRecord`: proxy list, representation, then the prefix rules (source
@@ -81,7 +89,7 @@ fn plan_and_route(entity_type: &str, cfrom: &'static str, cto: &'static str) -> 
         (Some(src), Some(tgt), _) if is_strict_attr_prefix(entity_type, tgt, src) => Adjust::Trim(tgt.len()),
         (Some(src), Some(tgt), _) if is_strict_attr_prefix(entity_type, src, tgt) => Adjust::Pad(tgt.len()),
         (Some(src), Some(tgt), _) if new_type != entity_type
-            && (new_type == "IFCBUILDINGSTOREY" || BY_NAME_ATTR_REMAP_TYPES.contains(&entity_type) || (cto == "IFC2X3" && crate::schema_mep::ifc2x3_type(entity_type).is_some())) => {
+            && (is_facility_target(new_type) || BY_NAME_ATTR_REMAP_TYPES.contains(&entity_type) || (cto == "IFC2X3" && crate::schema_mep::ifc2x3_type(entity_type).is_some())) => {
             Adjust::ByName(src, tgt)
         }
         // The name stays, but IFC4X3 puts the inherited `PlacementRelTo` first,
@@ -164,6 +172,7 @@ mod tests {
             ("IFCALIGNMENT", "IFC4X3", "IFC4"),
             ("IFCALIGNMENT", "IFC4X3", "IFC5"),
             ("IFCDOORTYPE", "IFC4", "IFC2X3"),
+            ("IFCBRIDGE", "IFC4X3", "IFC4"),
             ("IFCTRIANGULATEDFACESET", "IFC4", "IFC2X3"),
         ] {
             let want = plan_for(ty, from, to);
@@ -175,6 +184,7 @@ mod tests {
         assert_eq!(plan_for("IFCALIGNMENT", "IFC4X3", "IFC4"), Plan::ProductProxy);
         assert_eq!(plan_for("IFCALIGNMENT", "IFC4X3", "IFC5"), Plan::Write { renamed: None, adjust: Adjust::Keep, replaced: None });
         assert!(matches!(plan_for("IFCDOORTYPE", "IFC4", "IFC2X3"), Plan::Write { renamed: Some("IFCDOORSTYLE"), adjust: Adjust::ByName(..), replaced: None }));
+        assert!(matches!(plan_for("IFCBRIDGE", "IFC4X3", "IFC4"), Plan::Write { renamed: Some("IFCBUILDING"), adjust: Adjust::ByName(..), replaced: None }));
         assert_eq!(plan_for("IFCTRIANGULATEDFACESET", "IFC4", "IFC2X3"), Plan::Unrepresented);
     }
 }

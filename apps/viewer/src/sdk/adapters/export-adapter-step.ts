@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { validateStepTargetSchema, type StepTargetIdentifier } from '@ifc-lite/data';
 import type { StepExporter, StepExportOptions } from '@ifc-lite/export';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { iterateEffectiveEntityIds } from '@ifc-lite/mutations';
@@ -15,23 +16,31 @@ import { getMutationViewForModel } from './mutation-view.js';
 import { spliceScheduleIntoExport } from './export-schedule-splice.js';
 import { viewerDrawingAnnotations } from '@/lib/export/viewer-drawing-annotations';
 import { isEntityRefArray, normalizeRefs } from './export-entity-refs.js';
+import { showExportWarnings } from './export-warnings-notice.js';
 
 /** Options for IFC STEP export */
 interface IfcExportOptions {
-  schema?: 'IFC2X3' | 'IFC4' | 'IFC4X3';
+  schema?: StepTargetIdentifier;
   filename?: string;
   includeMutations?: boolean;
   visibleOnly?: boolean;
+  onWarnings?: (warnings: readonly string[]) => void;
+}
+
+/** The caller gets only the file's text, so the export's warnings go to `onWarnings`, or on screen and to the console (#14882). */
+function reportWarnings(warnings: readonly string[], onWarnings: IfcExportOptions['onWarnings']): void {
+  if (warnings.length > 0) (onWarnings ?? showExportWarnings)(warnings);
 }
 
 /** Validate that a value is an IfcExportOptions object. */
 function isIfcExportOptions(v: unknown): v is IfcExportOptions {
   if (v === null || typeof v !== 'object') return false;
   const options = v as IfcExportOptions;
-  if (options.schema !== undefined && options.schema !== 'IFC2X3' && options.schema !== 'IFC4' && options.schema !== 'IFC4X3') return false;
+  if (options.schema !== undefined && typeof options.schema !== 'string') return false;
   if (options.filename !== undefined && typeof options.filename !== 'string') return false;
   if (options.includeMutations !== undefined && typeof options.includeMutations !== 'boolean') return false;
   if (options.visibleOnly !== undefined && typeof options.visibleOnly !== 'boolean') return false;
+  if (options.onWarnings !== undefined && typeof options.onWarnings !== 'function') return false;
   return true;
 }
 
@@ -81,8 +90,9 @@ export function createStepExportMethod(store: StoreApi, getWriter: () => typeof 
       throw new Error('export.ifc: first argument must be an array of entity references');
     }
     if (!isIfcExportOptions(candidateOptions)) {
-      throw new Error('export.ifc: second argument must be { schema?: IFC2X3|IFC4|IFC4X3, filename?: string, includeMutations?: boolean, visibleOnly?: boolean }');
+      throw new Error('export.ifc: second argument must be { schema?: a supported STEP family or revision, filename?: string, includeMutations?: boolean, visibleOnly?: boolean, onWarnings?: (warnings: readonly string[]) => void }');
     }
+    const targetSchema = validateStepTargetSchema(candidateOptions.schema);
     const refs = rawRefs == null ? null : normalizeRefs(rawRefs);
     if (refs?.length === 0) {
       throw new Error('export.ifc: expected at least one entity reference');
@@ -141,7 +151,7 @@ export function createStepExportMethod(store: StoreApi, getWriter: () => typeof 
       : undefined;
 
     const exportOptions: StepExportOptions = {
-      schema: options.schema ?? model.ifcDataStore.schemaVersion,
+      schema: targetSchema?.normalized ?? model.ifcDataStore.schemaVersion,
       includeGeometry: true,
       includeProperties: true,
       includeQuantities: true,
@@ -159,12 +169,13 @@ export function createStepExportMethod(store: StoreApi, getWriter: () => typeof 
     // in lockstep with the viewer's ExportDialog / ExportChangesButton
     // so bugs can't differ across surfaces.
     const exportResult = exporter.export(exportOptions);
-    const spliced = spliceScheduleIntoExport(exportResult, modelId, model.ifcDataStore as IfcDataStore, {
+    reportWarnings(exportResult.stats.warnings, options.onWarnings);
+    const spliced = options.includeMutations === false ? exportResult : spliceScheduleIntoExport(exportResult, modelId, model.ifcDataStore as IfcDataStore, {
       scheduleData: state.scheduleData ?? null,
       scheduleIsEdited: state.scheduleIsEdited === true,
       scheduleSourceModelId: state.scheduleSourceModelId ?? null,
       loadedModelCount: state.models?.size,
-    });
+    }, exportOptions.schema, mutationView);
     return packagePortableIfc(modelId, spliced.content, serialized.resources).content;
   };
 }

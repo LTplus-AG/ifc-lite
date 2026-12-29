@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<ids xmlns="http://standards.buildingsmart.org/IDS" xmlns:xs="http://www.w3.org/2001/XMLSchema"
+     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://standards.buildingsmart.org/IDS http://standards.buildingsmart.org/IDS/1.0/ids.xsd">
+  <info>
+    <title>Terrace: information requirements for the building permit model</title>
+    <version>1.0</version>
+    <date>2026-12-01</date>
+    <milestone>Building permit</milestone>
+  </info>
+  <specifications>
+    <specification name="Floor slabs state their fire rating" ifcVersion="IFC4X3_ADD2" identifier="slab-fire-rating"
+        description="Every floor slab carries Pset_SlabCommon.FireRating." instructions="Use the classes REI 60 or REI 90.">
+      <applicability minOccurs="1" maxOccurs="unbounded">
+        <entity>
+          <name><simpleValue>IFCSLAB</simpleValue></name>
+          <predefinedType><simpleValue>FLOOR</simpleValue></predefinedType>
+        </entity>
+      </applicability>
+      <requirements>
+        <property dataType="IFCLABEL" cardinality="required">
+          <propertySet><simpleValue>Pset_SlabCommon</simpleValue></propertySet>
+          <baseName><simpleValue>FireRating</simpleValue></baseName>
+          <value>
+            <xs:restriction base="xs:string">
+              <xs:enumeration value="REI 60"/>
+              <xs:enumeration value="REI 90"/>
+            </xs:restriction>
+          </value>
+        </property>
+      </requirements>
+    </specification>
+    <specification name="Walls state whether they carry load" ifcVersion="IFC4X3_ADD2" identifier="wall-load-bearing"
+        description="Every wall carries Pset_WallCommon.LoadBearing.">
+      <applicability minOccurs="1" maxOccurs="unbounded">
+        <entity><name><simpleValue>IFCWALL</simpleValue></name></entity>
+      </applicability>
+      <requirements>
+        <property dataType="IFCBOOLEAN" cardinality="required">
+          <propertySet><simpleValue>Pset_WallCommon</simpleValue></propertySet>
+          <baseName><simpleValue>LoadBearing</simpleValue></baseName>
+        </property>
+      </requirements>
+    </specification>
+    <specification name="Rooms have a number and a use" ifcVersion="IFC4X3_ADD2" identifier="room-name"
+        description="Name is the room number, LongName its use.">
+      <applicability minOccurs="1" maxOccurs="unbounded">
+        <entity><name><simpleValue>IFCSPACE</simpleValue></name></entity>
+      </applicability>
+      <requirements>
+        <attribute cardinality="required">
+          <name><simpleValue>Name</simpleValue></name>
+          <value><xs:restriction base="xs:string"><xs:pattern value="(EG|OG[1-4])\.[0-9]{2}"/></xs:restriction></value>
+        </attribute>
+        <attribute cardinality="required"><name><simpleValue>LongName</simpleValue></name></attribute>
+      </requirements>
+    </specification>
+    <specification name="Structural elements have a material" ifcVersion="IFC4X3_ADD2" identifier="structure-material"
+        description="Columns and beams name their material.">
+      <applicability minOccurs="1" maxOccurs="unbounded">
+        <entity><name><xs:restriction base="xs:string"><xs:enumeration value="IFCCOLUMN"/><xs:enumeration value="IFCBEAM"/></xs:restriction></name></entity>
+      </applicability>
+      <requirements><material cardinality="required"/></requirements>
+    </specification>
+  </specifications>
+</ids>

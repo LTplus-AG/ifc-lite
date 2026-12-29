@@ -104,12 +104,16 @@ export function useDxfUnderlaysForDrawing(params: {
   flipped: boolean;
   coordinateInfo: GeometryResult['coordinateInfo'] | undefined;
 }): readonly DxfUnderlayRenderData[] {
-  const { enabled, sectionAxis, isCustomPlane, flipped, coordinateInfo } = params;
+  const { plane, enabled, sectionAxis, isCustomPlane, flipped, coordinateInfo } = params;
   const models = useViewerStore(s => s.models), placement = useViewerStore(s => s.modelPlacement);
   const dxfUnderlays = useViewerStore((s) => s.dxfUnderlays);
   const { transform: mapToWorld, available: georeferenceAvailable } = useDxfMapToWorldTransform();
 
-  return useMemo(() => prepareDxfUnderlaysForDrawing(params, { transform: mapToWorld, available: georeferenceAvailable }), [enabled, sectionAxis, isCustomPlane, flipped, coordinateInfo, dxfUnderlays, mapToWorld, georeferenceAvailable, params.plane, models, placement]);
+  return useMemo(() => prepareDxfUnderlaysForDrawing(
+    { plane, enabled, sectionAxis, isCustomPlane, flipped, coordinateInfo },
+    { transform: mapToWorld, available: georeferenceAvailable },
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the underlays and the models and placement that frame them are read from the live store
+  ), [enabled, sectionAxis, isCustomPlane, flipped, coordinateInfo, dxfUnderlays, mapToWorld, georeferenceAvailable, plane, models, placement]);
 }
 
 /**
@@ -164,5 +168,6 @@ export function useDxfUnderlays3DLines(
       ? []
       : 'localVertices' in payload ? [payload] : payload);
     return coalesceAnchoredLinePartitions(partitions);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- dxfReferenceRenderBasis reads the models and placement from the live store
   }, [dxfUnderlays, coordinateInfo, mapToWorld, georeferenceAvailable, models, placement]);
 }

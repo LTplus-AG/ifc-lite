@@ -5,8 +5,9 @@ AppearanceAssetInventory. It does not create IFC annotations, reference planes,
 semantic objects, or calibrated IFC projections. Those consume the returned
 source metadata through the existing authoring workflow.
 
-Development requires Node 22.13 or newer within Node 22, or Node 24, matching
-the PDF.js engine requirement and the repository's supported Node versions.
+Development requires Node 22.22.3 or newer within Node 22, or Node 24.11.1 or
+newer within Node 24, the versions this repository supports. They also meet the
+PDF.js engine requirement.
 
 ## Integration
 

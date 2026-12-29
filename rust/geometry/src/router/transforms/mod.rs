@@ -16,7 +16,7 @@ use super::GeometryRouter;
 use crate::math::mat4;
 use crate::placement;
 use crate::{Mesh, Result};
-use ifc_lite_core::{DecodedEntity, EntityDecoder};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 use nalgebra::Matrix4;
 
 /// A product's resolved, scaled `ObjectPlacement`: what placement reads from
@@ -56,7 +56,8 @@ pub fn local_frame_set_enabled_override(v: Option<bool>) {
 /// local frame. Consumers reconstruct world = `MeshData.origin` + position.
 /// Default is ON for wasm (the precision-critical viewer path, whose renderer
 /// consumes `origin`) and OFF for native, where `IFC_LITE_LOCAL_FRAME=1` opts
-/// in. Env/cfg default read once and cached. An explicit per-router policy takes
+/// in and only meshes 1 km or more from the frame origin are framed without it.
+/// Env/cfg default read once and cached. An explicit per-router policy takes
 /// precedence; otherwise [`local_frame_set_enabled_override`] selects this fallback.
 pub(crate) fn local_frame_enabled() -> bool {
     match LOCAL_FRAME_OVERRIDE.load(std::sync::atomic::Ordering::Acquire) {
@@ -208,7 +209,10 @@ impl GeometryRouter {
         decoder: &mut EntityDecoder,
     ) -> Result<[f64; 16]> {
         self.admit_placement_scale()?;
-        if let Some(attr) = element.get(5).filter(|attr| !attr.is_null()) {
+        if let Some(attr) = element
+            .attr(slot::IfcProduct::OBJECT_PLACEMENT.index())
+            .filter(|attr| !attr.is_null())
+        {
             if decoder.resolve_ref(attr)?.is_none() {
                 return Err(crate::Error::geometry(format!(
                     "ObjectPlacement for #{} cannot be resolved",

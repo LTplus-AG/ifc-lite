@@ -12,6 +12,7 @@
 
 import type { ReactNode } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { cn } from '@/lib/utils';
 
 export interface ClashStripSection {
@@ -39,9 +40,8 @@ export function ClashSectionStrip({ sections, openId, onOpenChange }: ClashSecti
         {visible.map((s) => {
           const on = s.id === openId;
           return (
-            <button
+            <PlainButton
               key={s.id}
-              type="button"
               aria-expanded={on}
               aria-controls={`clash-section-${s.id}`}
               onClick={() => onOpenChange(on ? null : s.id)}
@@ -50,7 +50,7 @@ export function ClashSectionStrip({ sections, openId, onOpenChange }: ClashSecti
               {on ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
               <span>{s.label}</span>
               {s.summary != null && <span className="tabular-nums">{s.summary}</span>}
-            </button>
+            </PlainButton>
           );
         })}
       </div>

@@ -15,6 +15,9 @@ const ICON_PREFIX = '~icons/';
 /** Vite's raw-text import suffix (`./thing.ts?raw` → the file's source string). */
 const RAW_SUFFIX = '?raw';
 
+/** Vite's asset-URL import suffix (`./asset.wasm?url` → the resolved asset URL string). */
+const URL_SUFFIX = '?url';
+
 /**
  * Package worker entry files the app only ever names by URL (`?worker&url`),
  * which Vite turns into a string without evaluating the file. The query does
@@ -81,12 +84,19 @@ export async function resolve(specifier, context, nextResolve) {
     const base = await nextResolve(specifier.slice(0, -RAW_SUFFIX.length), context);
     return { ...base, url: base.url + RAW_SUFFIX, shortCircuit: true };
   }
+  if (specifier.endsWith(URL_SUFFIX)) {
+    const base = await nextResolve(specifier.slice(0, -URL_SUFFIX.length), context);
+    return { ...base, url: base.url + URL_SUFFIX, shortCircuit: true };
+  }
   return nextResolve(specifier, context);
 }
 
 export async function load(url, context, nextLoad) {
   if (URL_ONLY_WORKER_FILES.some((file) => url.split('?')[0].endsWith(file))) {
     return { source: `export default ${JSON.stringify(url)};\n`, format: 'module', shortCircuit: true };
+  }
+  if (url.endsWith(URL_SUFFIX)) {
+    return { source: `export default ${JSON.stringify(url.slice(0, -URL_SUFFIX.length))};\n`, format: 'module', shortCircuit: true };
   }
   if (url.endsWith(RAW_SUFFIX)) {
     // Vite's `?raw` is the file's TEXT, so read it rather than evaluating it.

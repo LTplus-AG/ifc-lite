@@ -3,10 +3,25 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { ATTR, type ComposedNode } from '../types.js';
+import type { EvaluationFile } from './evaluator.js';
 import { paramRecord, sha256Digest } from './inputs-hash.js';
 import { jcsCanonicalString } from './jcs.js';
 
 const DOCUMENT_NAME = /^definition:([0-9a-f]{64})$/;
+const MESH_NAME = /^mesh:[0-9a-f]{64}$/;
+
+/** The ids of the `element` ops in a definition, at any depth: each makes children named after it. */
+function elementOps(document: unknown): ReadonlySet<string> {
+  const ids = new Set<string>();
+  const queue = [document];
+  for (const value of queue) {
+    if (typeof value !== 'object' || value === null) continue;
+    const { op, id } = value as Record<string, unknown>;
+    if (op === 'element' && typeof id === 'string') ids.add(id);
+    for (const member of Object.values(value)) queue.push(member);
+  }
+  return ids;
+}
 
 function parseDefinition(json: string) {
   const value: unknown = JSON.parse(json);
@@ -16,7 +31,14 @@ function parseDefinition(json: string) {
       || jcsCanonicalString(value) !== json) {
     throw new Error('Invalid embedded parametric definition');
   }
-  return { id: doc.id, version: doc.version, inputs, interface: doc.interface, representations: doc.representations };
+  return {
+    id: doc.id, version: doc.version, language: doc.language, inputs, interface: doc.interface, representations: doc.representations,
+    elementOps: elementOps(doc),
+    uri: typeof doc.uri === 'string' ? doc.uri : undefined,
+    derived: paramRecord(doc.derived), properties: paramRecord(doc.properties), tables: paramRecord(doc.tables),
+    /** Of a package. */
+    columns: paramRecord(doc.columns),
+  };
 }
 
 export type EmbeddedDefinition = ReturnType<typeof parseDefinition>;
@@ -24,6 +46,7 @@ export type EmbeddedDefinition = ReturnType<typeof parseDefinition>;
 /** A lazy registry for one composed scene. Unreadable documents retain their error for diagnostics. */
 export function embeddedDefinitionReader(composed: ReadonlyMap<string, ComposedNode>) {
   let documents: Map<string, string> | undefined;
+  const meshes = new Set<string>();
   const parsed = new Map<string, EmbeddedDefinition | Error>();
   const encoder = new TextEncoder();
 
@@ -32,6 +55,8 @@ export function embeddedDefinitionReader(composed: ReadonlyMap<string, ComposedN
     for (const node of composed.values()) {
       if (paramRecord(node.attributes.get(ATTR.CLASS))?.code !== 'IfcProject') continue;
       for (const [name, child] of node.children) {
+        const mesh = MESH_NAME.test(name) && child.attributes.get('ifcxparam::mesh');
+        if (typeof mesh === 'string') meshes.add(mesh);
         const match = DOCUMENT_NAME.exec(name);
         if (!match) continue;
         const digest = `sha256-${match[1]}`;
@@ -44,7 +69,13 @@ export function embeddedDefinitionReader(composed: ReadonlyMap<string, ComposedN
     return indexed;
   }
 
-  return function getDefinition(digest: string) {
+  /** Everything the scene embeds, for an evaluator. */
+  function file(): EvaluationFile {
+    documents ??= indexDocuments();
+    return { documents: [...documents.values()], meshes: [...meshes] };
+  }
+
+  function getDefinition(digest: string) {
     documents ??= indexDocuments();
     const json = documents.get(digest);
     if (json === undefined) return undefined;
@@ -59,7 +90,8 @@ export function embeddedDefinitionReader(composed: ReadonlyMap<string, ComposedN
       parsed.set(digest, document);
     }
     return { json, document };
-  };
+  }
+  return Object.assign(getDefinition, { file });
 }
 
 export type EmbeddedDefinitionReader = ReturnType<typeof embeddedDefinitionReader>;

@@ -24,6 +24,7 @@
 import { readWallJoinTarget, type WallJoinRead, type WallJoinWall } from '@ifc-lite/create';
 import type { TranslationKey } from '@/i18n';
 import { resolve as translate } from '@/i18n/registry';
+import { refusal, type Refusal } from '@/lib/refusal';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { meshesForOwningModel } from '@/store/owningModelMeshes';
 import { modelEditTarget } from '@/store/slices/mutation-modelling-records';
@@ -61,7 +62,7 @@ export interface TrimTarget extends TargetRef {
   readonly wall: WallJoinRead | null;
   readonly beam: LinearElementEditChain | null;
   /** Why it can be neither trimmed nor extended; null when it can. */
-  readonly refusal: string | null;
+  readonly refusal: Refusal | null;
   /** Its footprint in plan, storey-local: the axis band, or the mesh bounds of a refused one. */
   readonly outline: readonly Vec2[];
 }
@@ -108,18 +109,18 @@ function boundsPolygon(s: ViewerState, plane: Workplane, finder: ReturnType<type
 
 function refusedTarget(
   s: ViewerState, plane: Workplane, finder: ReturnType<typeof createEntityBoundsLookup>,
-  ref: TargetRef, kind: 'wall' | 'beam', reason: string,
+  ref: TargetRef, kind: 'wall' | 'beam', why: Refusal,
 ): TrimTarget {
   return {
     ...ref, label: labelOf(s, ref.modelId, ref.expressId), kind, axis: null, width: 0, height: 0, bottom: 0,
-    wall: null, beam: null, refusal: reason, outline: boundsPolygon(s, plane, finder, ref) ?? [],
+    wall: null, beam: null, refusal: why, outline: boundsPolygon(s, plane, finder, ref) ?? [],
   };
 }
 
-/** Why the Split button would not take `ref`, as the sentence it shows; a generic one when it would. */
-function splitReason(s: ViewerState, ref: TargetRef, fallback: string): string {
+/** Why the Split button would not take `ref`, as it says it; a generic reason when it would. */
+function splitReason(s: ViewerState, ref: TargetRef, fallback: TranslationKey): Refusal {
   const verdict = s.readSplitTarget(ref.modelId, ref.expressId);
-  return verdict.ok ? fallback : translate(verdict.reasonKey);
+  return refusal(verdict.ok ? fallback : verdict.reasonKey);
 }
 
 /**
@@ -138,7 +139,7 @@ export function prepareModel(s: ViewerState, modelId: string, storeyId: number, 
     if (WALL_TYPES.has(type)) {
       const read = readWallJoinTarget(edit.dataStore, edit.view, expressId, scale);
       if (!read) {
-        targets.push(refusedTarget(s, plane, finder, ref, 'wall', splitReason(s, ref, key('trimExtend.refused.wallBody'))));
+        targets.push(refusedTarget(s, plane, finder, ref, 'wall', splitReason(s, ref, 'trimExtend.refused.wallBody')));
         continue;
       }
       const [start, end] = [read.wall.start, read.wall.end];
@@ -154,14 +155,14 @@ export function prepareModel(s: ViewerState, modelId: string, storeyId: number, 
     }
     const chain = resolveLinearElementChain(edit.dataStore, edit.view, edit.editor, expressId, scale);
     if (!chain) {
-      targets.push(refusedTarget(s, plane, finder, ref, 'beam', splitReason(s, ref, key('splitTool.unavailable.shape'))));
+      targets.push(refusedTarget(s, plane, finder, ref, 'beam', splitReason(s, ref, 'splitTool.unavailable.shape')));
       continue;
     }
     const [dx, dy, dz] = chain.axisDirection;
     const start = chain.startCoordinates;
     const label = labelOf(s, modelId, expressId);
     if (Math.hypot(dx, dy) < 0.05) {
-      targets.push({ ...refusedTarget(s, plane, finder, ref, 'beam', key('trimExtend.refused.vertical')), label });
+      targets.push({ ...refusedTarget(s, plane, finder, ref, 'beam', refusal('trimExtend.refused.vertical')), label });
       continue;
     }
     const end: Vec2 = [start[0] + dx * chain.depth, start[1] + dy * chain.depth];

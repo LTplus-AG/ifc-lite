@@ -274,7 +274,7 @@ describe('parseCsvPredecessors', () => {
     assert.strictEqual(warnings.length, 1);
     assert.strictEqual(warnings[0]!.code, 'unparsable-predecessor');
     assert.strictEqual(warnings[0]!.line, 9);
-    assert.match(warnings[0]!.message, /yrs/);
+    assert.match(warnings[0]!.reason, /yrs/);
   });
 
   it('parses a comma-decimal lag magnitude ("12FS+1,5 days") without splitting on the decimal comma (regression)', () => {
@@ -614,8 +614,8 @@ describe('parseScheduleCsv', () => {
     const warning = result.warnings.find(w => w.code === 'synthesized-id-collision');
     assert.ok(warning, 'expected the collision warning');
     assert.ok(
-      !/both rows were kept/i.test(warning.message),
-      `warning must not assert the row survived: ${warning.message}`,
+      !/both rows were kept/i.test(warning.reason),
+      `warning must not assert the row survived: ${warning.reason}`,
     );
   });
 
@@ -630,8 +630,8 @@ describe('parseScheduleCsv', () => {
     assert.strictEqual(collisions.length, 1, 'collision must be reported exactly once');
     const warning = collisions[0];
     assert.ok(warning, 'expected a synthesized-id-collision warning');
-    assert.match(warning.message, /row-3-no-id/);
-    assert.match(warning.message, /no id/i);
+    assert.match(warning.reason, /row-3-no-id/);
+    assert.match(warning.reason, /no id/i);
     assert.strictEqual(warning.line, 3);
   });
 

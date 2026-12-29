@@ -6,6 +6,7 @@ import { ELEVATION_CATALOG } from './elevation.js';
 import { DEFAULT_ELEVATION_BUDGET, readPinnedElevationWindow, type ElevationReadUsage } from './elevation-read.js';
 import type { ElevationBudget, ElevationCogSource, ElevationGapCode, ElevationWindowGrid, ElevationWindowOptions } from './elevation-types.js';
 import { readServiceElevationCatalog } from './elevation-catalog-service.js';
+import { readPlanetaryElevationCatalog } from './elevation-planetary.js';
 import { ElevationReadError } from './elevation-range.js';
 
 type Bounds = ElevationWindowOptions['bounds'];
@@ -106,7 +107,7 @@ async function readCatalogPartition(
  * Independent tile grids deliberately leave their centre-to-centre seam uncovered.
  */
 export async function readElevationMosaic(options: ElevationWindowOptions): Promise<ElevationMosaicResult> {
-  if (options.catalog !== 'service') {
+  if (!options.catalog) {
     return readCatalogElevationMosaic(ELEVATION_CATALOG, options);
   }
   const validated = validateMosaicOptions(options);
@@ -128,8 +129,13 @@ export async function readElevationMosaic(options: ElevationWindowOptions): Prom
     }
     const partOptions: ElevationWindowOptions = { ...options, bounds: part, splitDateline: false, signal, budget };
     try {
-      const catalog = await readServiceElevationCatalog(partOptions, signal, usage);
-      await readCatalogPartition(catalog.sources, part, partOptions, signal, budget, usage, state, grids, gaps);
+      if (options.catalog === 'planetary-computer') {
+        const catalog = await readPlanetaryElevationCatalog(partOptions, signal, usage);
+        await readCatalogPartition(catalog.sources, part, { ...partOptions, transport: catalog.transport }, signal, budget, usage, state, grids, gaps);
+      } else {
+        const catalog = await readServiceElevationCatalog(partOptions, signal, usage);
+        await readCatalogPartition(catalog.sources, part, partOptions, signal, budget, usage, state, grids, gaps);
+      }
     } catch (error) {
       const code: ElevationGapCode = signal.aborted ? 'cancelled'
         : error instanceof ElevationReadError ? error.code : 'source-unavailable';

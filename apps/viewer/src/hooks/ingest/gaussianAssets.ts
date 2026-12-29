@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { resolve as translate } from '@/i18n/registry';
 import { useEffect, useState, type MutableRefObject } from 'react';
 import { totalYupOffset, type RenderFrameInfo } from '@ifc-lite/geometry/world-frame';
 import { sharedRenderFrame } from '@/lib/render-frame/sharedRenderFrame';
@@ -97,7 +98,7 @@ export function rebindGaussianAssets(splats: GaussianSplatApi): void {
     registry.replaced.add(modelId);
     orphaned.push(useViewerStore.getState().models.get(modelId)?.name ?? modelId);
   }
-  if (orphaned.length) toast.error(`The viewer renderer restarted. Reload from the model list: ${orphaned.join(', ')}.`);
+  if (orphaned.length) toast.error(translate('notices.load.rendererRestarted', { models: orphaned.join(', ') }));
 }
 
 /** Mounted with the viewport: a ready renderer adopts no handle another renderer issued. */

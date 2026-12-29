@@ -25,6 +25,7 @@
 import { useId, useState } from 'react';
 import { Camera, Copy, Download, FilePlus, Pencil, RefreshCcw, Upload, X, Check } from 'lucide-react';
 import type { Flavor } from '@ifc-lite/extensions';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';
@@ -122,7 +123,7 @@ export function FlavorListView({
       {readPhase === 'ready' && requested && !flavors.some(flavor => flavor.id === requested.id)
         && <p role="alert">{t('searchModal.library.open.missing')}</p>}
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="text-xs text-muted-foreground flex-1 min-w-[200px]">
+        <div className="text-xs text-muted-foreground flex-1 min-w-50">
           {t('extensionsFlavors.flavorListView.intro')}
         </div>
         <div className="flex items-center gap-1 shrink-0">
@@ -274,15 +275,14 @@ export function FlavorListView({
                       </>
                     ) : (
                       <>
-                        <button
-                          type="button"
+                        <PlainButton
                           onClick={() => startRename(flavor)}
-                          className="text-sm font-medium hover:underline underline-offset-2 text-left truncate max-w-[14rem]"
+                          className="text-sm font-medium hover:underline underline-offset-2 text-left truncate max-w-56"
                           aria-label={t('extensionsFlavors.flavorListView.renameAriaLabel', { name: displayName })}
                           title={t('extensionsFlavors.flavorListView.clickToRenameTitle')}
                         >
                           {displayName}
-                        </button>
+                        </PlainButton>
                         {isActive && (
                           <span className="text-xs uppercase tracking-wide bg-primary/20 text-primary rounded px-1.5 py-0.5 font-semibold">
                             {t('extensionsFlavors.flavorListView.activeBadge')}
@@ -290,7 +290,7 @@ export function FlavorListView({
                         )}
                         {hasUncaptured && (
                           <span
-                            className="text-xs uppercase tracking-wide bg-amber-500/20 text-warn rounded px-1.5 py-0.5 font-semibold"
+                            className="text-xs uppercase tracking-wide bg-warn-surface text-warn rounded px-1.5 py-0.5 font-semibold"
                             title={t('extensionsFlavors.flavorListView.uncapturedTitle', {
                               count: uncapturedCount,
                               countDisplay: formatLocaleNumber(locale, uncapturedCount),

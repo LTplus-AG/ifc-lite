@@ -19,16 +19,19 @@ import { useViewerStore } from '@/store';
 import { categoryStatusOf } from '@/store/slices/siteContextSlice';
 import { removeFederatedModel } from '@/hooks/ingest/federationRemove';
 import type { SiteContextArrival } from '@/hooks/modelLoadOptions';
+import { reconcileTerrainReplacement, watchTerrainReplacement } from './terrain-replacement';
 
 /** True when the model was adopted as the scene's model of its kind. */
-export function adoptSiteContextModel(
+export async function adoptSiteContextModel(
   modelId: string,
   layer: Pick<SiteContextLayer, 'kind' | 'complete' | 'issues' | 'attribution'>,
   arrival?: SiteContextArrival,
-): boolean {
+): Promise<boolean> {
   if (arrival && !arrival.isCurrent()) return false;
+  const terrain = layer.kind === 'terrain' && useViewerStore.getState().siteContextModels.get(modelId)?.terrainReplacement;
   const previous = [...useViewerStore.getState().siteContextModels]
-    .filter(([id, record]) => id !== modelId && record.kind === layer.kind)
+    .filter(([id, record]) => id !== modelId && record.kind === layer.kind
+      && (arrival?.wholeCategory || !(layer.kind === 'terrain' && (terrain || record.terrainReplacement))))
     .map(([id]) => id);
   for (const id of previous) removeFederatedModel(id);
   const patch = {
@@ -41,5 +44,6 @@ export function adoptSiteContextModel(
   const state = useViewerStore.getState();
   if (arrival) state.setSiteContextCategory(arrival.run, layer.kind, patch);
   else state.recordArrivedSiteContextCategory(layer.kind, patch);
+  if (terrain) { watchTerrainReplacement(); await reconcileTerrainReplacement(); }
   return true;
 }

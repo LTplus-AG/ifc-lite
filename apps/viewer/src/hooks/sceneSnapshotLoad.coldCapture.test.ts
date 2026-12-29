@@ -180,8 +180,8 @@ describe('armColdSceneCapture (W2)', () => {
     assert.deepEqual(outcomes(), ['not-captured:over-cap']);
   });
 
-  // #9728 second review: a renderer that finished starting after the stream ended (#7032) makes the
-  // load's first sync upload directly. Nothing is queued, so no finalize could complete a capture.
+  // #9728 second review: a first sync that uploads directly queues nothing, so no finalize could complete
+  // a capture. A renderer that starts after the stream ended no longer does this (#14598).
   it('ends a load whose first sync uploads directly with one outcome, and leaves nothing armed', async () => {
     const scene = realScene();
     const first = snapshotTrace();

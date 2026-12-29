@@ -22,9 +22,11 @@ use emit_helpers::{ConvertCtx, EmissionCounters};
 
 /// Export the parsed model in `content` as a STEP/IFC string.
 ///
-/// Errs when a source entity's (possibly renamed) type has no representation
-/// at all in an explicit `opts.schema` target and is not an `IfcRoot`
-/// subtype either — see [`crate::schema_unrepresented`] (#5116).
+/// Errs with [`std::io::ErrorKind::InvalidInput`] when an explicit `opts.schema`
+/// does not name a supported target schema, or with
+/// [`std::io::ErrorKind::InvalidData`] when a source entity's (possibly renamed)
+/// type has no representation at all in an explicit `opts.schema` target and is
+/// not an `IfcRoot` subtype either — see [`crate::schema_unrepresented`] (#5116).
 pub fn export_step(content: &[u8], opts: &StepOptions) -> std::io::Result<String> {
     export_step_with_stats(content, opts).map(|(s, _)| s)
 }
@@ -39,6 +41,7 @@ pub fn export_step_with_stats(content: &[u8], opts: &StepOptions) -> std::io::Re
 /// Unlike the legacy stats-only API, this reports which structural fields
 /// cannot survive the target schema without changing `StepStats`'s layout.
 pub fn export_step_with_diagnostics(content: &[u8], opts: &StepOptions) -> std::io::Result<(String, StepStats, Vec<String>)> {
+    let explicit_schema = crate::file_schema::validate_target_schema(opts.schema.as_deref())?;
     // Presized for a full re-export, where the output is within a small factor
     // of the source. Not for a subset: 200 MB filtered to a few records would
     // reserve 200 MB, and on wasm that linear memory never comes back.
@@ -49,10 +52,11 @@ pub fn export_step_with_diagnostics(content: &[u8], opts: &StepOptions) -> std::
     // `emit`, not `export_step_to_writer`: a `Vec` needs no buffering, and
     // wrapping one memcpys the whole output through a 1 MiB window for nothing.
     // A Vec's `Write` impl cannot fail for I/O reasons, so an `Err` here is
-    // always a schema-conversion failure (`emit` also propagates those through
-    // this same `io::Result`, see `schema_unrepresented::UnrepresentedEntityError`'s
-    // `From` impl) — genuinely fallible now, unlike the `.expect` this replaced.
-    let (stats, warnings) = emit(content, opts, &mut buf)?;
+    // always a schema validation or conversion failure (`emit` also propagates
+    // those through this same `io::Result`, see
+    // `schema_unrepresented::UnrepresentedEntityError`'s `From` impl) —
+    // genuinely fallible now, unlike the `.expect` this replaced.
+    let (stats, warnings) = emit(content, opts, explicit_schema, &mut buf)?;
     // Source records and generated records are decoded before writing.
     let out = String::from_utf8(buf).expect("the writer emits UTF-8");
     Ok((out, stats, warnings))
@@ -84,8 +88,9 @@ pub fn export_step_to_writer<W: std::io::Write>(
 /// Streaming counterpart of [`export_step_with_diagnostics`].
 pub fn export_step_to_writer_with_diagnostics<W: std::io::Write>(content: &[u8], opts: &StepOptions, w: &mut W) -> std::io::Result<(StepStats, Vec<String>)> {
     use std::io::Write as _;
+    let explicit_schema = crate::file_schema::validate_target_schema(opts.schema.as_deref())?;
     let mut buffered = std::io::BufWriter::with_capacity(1 << 20, w);
-    let stats = emit(content, opts, &mut buffered)?;
+    let stats = emit(content, opts, explicit_schema, &mut buffered)?;
     // Flushed here for the error, not for the bytes: `BufWriter::drop` does
     // flush, it just has nowhere to report a failure and swallows it.
     buffered.flush()?;
@@ -111,24 +116,24 @@ fn prepared_attribute_edits(opts: &StepOptions) -> (HashMap<u32, BTreeMap<usize,
 fn emit<W: std::io::Write>(
     content: &[u8],
     opts: &StepOptions,
+    explicit_schema: Option<String>,
     out: &mut W,
 ) -> std::io::Result<(StepStats, Vec<String>)> {
     // 1. Index every entity line (preserve source order). A repeated id keeps
     // its last record, as core does, and the rest are counted (#7682,
     // EXPORT-STEP-11).
     let source_schema = detect_schema(content);
-    let schema = opts.schema.clone().unwrap_or_else(|| source_schema.clone());
+    let converting = explicit_schema.as_deref()
+        .is_some_and(|target| crate::schema_convert::needs_conversion(&source_schema, target));
+    let schema = explicit_schema.unwrap_or_else(|| source_schema.clone());
     let upgrading = crate::schema_unrooted_upgrade::Upgrade::between(&source_schema, &schema);
-    let mut may_prune_upgrade = false;
-    let mut owner_histories: Vec<(u32, usize)> = Vec::new();
-    let index = crate::step_index::RecordIndex::build(content, |id, type_name, start| {
-        may_prune_upgrade |= !may_prune_upgrade && upgrading.is_some_and(|upgrade| upgrade.omitted_type(type_name));
-        if type_name.eq_ignore_ascii_case("IFCOWNERHISTORY") {
-            owner_histories.push((id, start));
-        }
-    });
-    let owner_histories: Vec<u32> =
-        owner_histories.into_iter().filter(|&(id, start)| index.is_kept(id, start)).map(|(id, _)| id).collect();
+    let settle_relations = converting && crate::schema_convert::targets_ifc2x3(&schema);
+    let emit_helpers::ScannedSource {
+        index,
+        may_prune_upgrade,
+        owner_histories,
+        rel_defines,
+    } = emit_helpers::scan_source(content, upgrading, settle_relations);
     let (order, line_of, max_id) = (&index.order, &index.spans, index.max_id);
 
     // 2. Resolve the included set + forward reference closure.
@@ -138,9 +143,6 @@ fn emit<W: std::io::Write>(
     // Read the source HEADER once, here, so the writer can carry its
     // provenance forward instead of blanking it (see `step_header`).
     let source_header = crate::source_header::parse_source_header(content);
-    // Only convert entity types/attributes when an explicit target differs from source.
-    let converting = opts.schema.is_some()
-        && crate::schema_convert::needs_conversion(&source_schema, &schema);
     let mut flatten = crate::schema_style_flatten::StyleFlatten::for_export(content, &source_schema, &schema); // D57
     // The slots IFC2X3 requires a value in: `OwnerHistory` from the first owner
     // history this export writes (#4686), the rest from the generated
@@ -184,47 +186,33 @@ fn emit<W: std::io::Write>(
     for &id in &boundaries_left_out { body.note_omitted(id); }
     if targets_ifc2x3 || temporal_buffer { checks.forms.defer_temporal_values(); }
 
-    let mut written = 0usize;
-    let track_written = !opts.property_mutations.is_empty();
-    let mut written_ids = HashSet::new();
-    let convert_ctx = ConvertCtx { converting, source_schema: &source_schema, target_schema: &schema };
-    for id in order {
-        if included.contains(id) && !flatten.drops(*id) && !checks.drops(*id) && !checks.georef.drops(*id) {
-            if let Some(&(s, e)) = line_of.get(id) {
-                let raw = crate::schema_typed_properties::source_text(&content[s..e], checks.typed_properties.enabled);
-                // Apply root-attribute edits first (original-schema positions), then convert.
-                let edited = match merge_edits(muts_by_id.get(id), repointed.get(id)) {
-                    Some(edits) => apply_attr_mutations_counted(&raw, &edits, &mut attribute_edits_refused),
-                    None => raw.into_owned(),
-                };
-                let Some(edited) = flatten.line(&source_schema, edited) else { continue };
-                let Some(edited) = crate::step_log::scrub_boundaries(edited, *id, &source_schema, &boundaries_left_out, &mut withheld_warnings) else { body.note_omitted(*id); continue };
-                if emit_helpers::write_step_record(&mut body, &edited, *id, &convert_ctx, &mut slot_fill, &mut checks)? {
-                    written += 1;
-                    if track_written { written_ids.insert(*id); }
-                }
-            }
-        }
-    }
-
-    // The copies, emitted rather than appended: counted in `written` and put
-    // through `convert_step_line` like every other record.
-    for (copy_id, source_id, edits) in copies.iter().filter(|c| !flatten.drops(c.0)) {
-        if let Some(&(s0, e0)) = line_of.get(source_id) {
-            let raw = crate::schema_typed_properties::source_text(&content[s0..e0], checks.typed_properties.enabled);
-            // The caller's edits to the record belong to the copy too: the
-            // copy is this element's version of that record, not a snapshot
-            // taken before the caller touched it. Repointings do not, which is
-            // why they are resolved into their own map.
-            let edited = crate::step_cow::apply_copy_edits(&raw, muts_by_id.get(source_id), edits, &mut attribute_edits_refused);
-            let Some(renumbered) = flatten.line(&source_schema, renumber(&edited, *copy_id)) else { continue };
-            let Some(renumbered) = crate::step_log::scrub_boundaries(renumbered, *copy_id, &source_schema, &boundaries_left_out, &mut withheld_warnings) else { body.note_omitted(*copy_id); continue };
-            if emit_helpers::write_step_record(&mut body, &renumbered, *copy_id, &convert_ctx, &mut slot_fill, &mut checks)? {
-                written += 1;
-                if track_written { written_ids.insert(*copy_id); }
-            }
-        }
-    }
+    let records = StepRecords {
+        content,
+        order,
+        line_of,
+        rel_defines: &rel_defines,
+        included: &included,
+        muts_by_id: &muts_by_id,
+        repointed: &repointed,
+        copies: &copies,
+        flatten: &flatten,
+        checks: &mut checks,
+        boundaries_left_out: &boundaries_left_out,
+        attribute_edits_refused: &mut attribute_edits_refused,
+        withheld_warnings: &mut withheld_warnings,
+    };
+    let convert_ctx = ConvertCtx {
+        converting,
+        source_schema: &source_schema,
+        target_schema: &schema,
+    };
+    let (mut written, written_ids) = records.write(
+        &mut body,
+        &convert_ctx,
+        &mut slot_fill,
+        &mut ids,
+        !opts.property_mutations.is_empty(),
+    )?;
 
     // 4. Synthesize new property sets from property mutations (fresh ids past
     // max_id). Every mutation that does not reach the file is counted
@@ -252,6 +240,148 @@ fn emit<W: std::io::Write>(
         &checks,
         withheld_warnings,
     ))
+}
+
+/// The same source records, edits and copies drive relation planning and emission.
+struct StepRecords<'a> {
+    content: &'a [u8],
+    order: &'a [u32],
+    line_of: &'a HashMap<u32, (usize, usize)>,
+    rel_defines: &'a [u32],
+    included: &'a HashSet<u32>,
+    muts_by_id: &'a HashMap<u32, BTreeMap<usize, String>>,
+    repointed: &'a HashMap<u32, BTreeMap<usize, String>>,
+    copies: &'a [crate::step_cow::Copy],
+    flatten: &'a crate::schema_style_flatten::StyleFlatten,
+    checks: &'a mut crate::schema_enum::ConversionChecks,
+    boundaries_left_out: &'a HashSet<u32>,
+    attribute_edits_refused: &'a mut usize,
+    withheld_warnings: &'a mut Vec<String>,
+}
+
+impl StepRecords<'_> {
+    /// Settle before writing so copies and originals share one set of owners and ids.
+    fn write(
+        self,
+        body: &mut crate::schema_ifc2x3_placements::Body<'_>,
+        convert_ctx: &ConvertCtx<'_>,
+        slot_fill: &mut crate::schema_ifc2x3_slots::Ifc2x3SlotFill,
+        ids: &mut crate::step_ids::IdAllocator,
+        track_written: bool,
+    ) -> std::io::Result<(usize, HashSet<u32>)> {
+        let mut relation_plan = if convert_ctx.converting
+            && crate::schema_convert::targets_ifc2x3(convert_ctx.target_schema)
+        {
+            emit_helpers::plan_ifc2x3_relations(&self, ids)
+        } else {
+            Default::default()
+        };
+        self.withheld_warnings.append(&mut relation_plan.warnings);
+        let source_schema = convert_ctx.source_schema;
+        let mut written = 0usize;
+        let mut written_ids = HashSet::new();
+        for id in self.order {
+            if !self.included.contains(id)
+                || self.flatten.drops(*id)
+                || self.checks.drops(*id)
+                || self.checks.georef.drops(*id)
+                || relation_plan.drop.contains(id)
+            {
+                continue;
+            }
+            if let Some(&(s, e)) = self.line_of.get(id) {
+                let raw = crate::schema_typed_properties::source_text(
+                    &self.content[s..e],
+                    self.checks.typed_properties.enabled,
+                );
+                // Apply root-attribute edits first (original-schema positions), then convert.
+                let edited = match merge_edits(self.muts_by_id.get(id), self.repointed.get(id)) {
+                    Some(edits) => {
+                        apply_attr_mutations_counted(&raw, &edits, self.attribute_edits_refused)
+                    }
+                    None => raw.into_owned(),
+                };
+                let Some(edited) = self.flatten.line(source_schema, edited) else {
+                    continue;
+                };
+                let Some(edited) = crate::step_log::scrub_boundaries(
+                    edited,
+                    *id,
+                    source_schema,
+                    self.boundaries_left_out,
+                    self.withheld_warnings,
+                ) else {
+                    body.note_omitted(*id);
+                    continue;
+                };
+                let delta = emit_helpers::write_settled_record(
+                    body,
+                    edited,
+                    *id,
+                    relation_plan.keep.remove(id),
+                    convert_ctx,
+                    slot_fill,
+                    self.checks,
+                )?;
+                written += delta;
+                if track_written && delta > 0 {
+                    written_ids.insert(*id);
+                }
+            }
+        }
+
+        // The copies, emitted rather than appended: counted in `written` and put
+        // through `convert_step_line` like every other record.
+        for (copy_id, source_id, edits) in self
+            .copies
+            .iter()
+            .filter(|c| !self.flatten.drops(c.0) && !relation_plan.drop.contains(&c.0))
+        {
+            if let Some(&(s0, e0)) = self.line_of.get(source_id) {
+                let raw = crate::schema_typed_properties::source_text(
+                    &self.content[s0..e0],
+                    self.checks.typed_properties.enabled,
+                );
+                let edited = crate::step_cow::apply_copy_edits(
+                    &raw,
+                    self.muts_by_id.get(source_id),
+                    edits,
+                    self.attribute_edits_refused,
+                );
+                let Some(renumbered) = self
+                    .flatten
+                    .line(source_schema, renumber(&edited, *copy_id))
+                else {
+                    continue;
+                };
+                let Some(renumbered) = crate::step_log::scrub_boundaries(
+                    renumbered,
+                    *copy_id,
+                    source_schema,
+                    self.boundaries_left_out,
+                    self.withheld_warnings,
+                ) else {
+                    body.note_omitted(*copy_id);
+                    continue;
+                };
+                let delta = emit_helpers::write_settled_record(
+                    body,
+                    renumbered,
+                    *copy_id,
+                    relation_plan.keep.remove(copy_id),
+                    convert_ctx,
+                    slot_fill,
+                    self.checks,
+                )?;
+                written += delta;
+                if track_written && delta > 0 {
+                    written_ids.insert(*copy_id);
+                }
+            }
+        }
+
+        Ok((written, written_ids))
+    }
 }
 
 #[cfg(test)]

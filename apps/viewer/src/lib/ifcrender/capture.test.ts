@@ -7,6 +7,9 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { act } from 'react';
+import { IfcParser } from '@ifc-lite/parser';
+import type { MeshData } from '@ifc-lite/geometry';
+import { setOpfsAnalysisBacking, type OpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { useViewerStore } from '@/store';
 import { captureLifecycle } from '@/test/capture-lifecycle';
 import { MODEL_ID, seedModelingSession } from '@/test/modeling-session-fixture';
@@ -248,6 +251,129 @@ it('captures a wider margin without moving the live camera, and rejects changed 
     act(() => useViewerStore.setState({ ...fixtureModels(fixtureModel('B')), cameraCallbacks: { applyViewpoint: () => assert.fail('wrong model') } }));
     assert.equal(shotStatus(shot), 'blocked');
     assert.equal(restoreShotCamera(shot), false);
+  } finally {
+    restore();
+    await h.dispose();
+  }
+});
+
+/** Wall 10 is all of `solid`; wall 11 is sliced into a layer of `layer` and plasterboard; wall 12 is brick. */
+const walls = (solid: string, layer: string) => `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('walls.ifc','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#10=IFCWALL('0Wall00000000000000010',$,'Solid',$,$,$,$,$,.NOTDEFINED.);
+#11=IFCWALL('0Wall00000000000000011',$,'Layered',$,$,$,$,$,.NOTDEFINED.);
+#12=IFCWALL('0Wall00000000000000012',$,'Behind',$,$,$,$,$,.NOTDEFINED.);
+#30=IFCMATERIAL('${solid}',$,$);
+#31=IFCMATERIAL('${layer}',$,$);
+#32=IFCMATERIAL('Plasterboard',$,$);
+#33=IFCMATERIAL('Brick',$,$);
+#34=IFCMATERIALLAYER(#31,0.1,$,$,$,$,$);
+#35=IFCMATERIALLAYER(#32,0.1,$,$,$,$,$);
+#36=IFCMATERIALLAYERSET((#34,#35),$,$);
+#40=IFCRELASSOCIATESMATERIAL('0Rel000000000000000040',$,$,$,(#10),#30);
+#41=IFCRELASSOCIATESMATERIAL('0Rel000000000000000041',$,$,$,(#11),#36);
+#42=IFCRELASSOCIATESMATERIAL('0Rel000000000000000042',$,$,$,(#12),#33);
+ENDSEC;
+END-ISO-10303-21;`;
+const piece = (expressId: number, materialId?: number): MeshData => ({
+  expressId, materialId, ifcType: 'IfcWall', color: [0.5, 0.5, 0.5, 1],
+  positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]),
+});
+/** In the ids of the file, as the stored copy has them. */
+const storedWalls = () => [piece(10), piece(11, 31), piece(11, 32), piece(12)];
+
+/** A model as a reopen leaves it: drawn, with its shapes in the stored copy only. */
+async function reopened(id: string, idOffset: number, text: string, readMeshes: OpfsAnalysisBacking['readMeshes']) {
+  const ifcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+  setOpfsAnalysisBacking(ifcDataStore, { flatEvidence: [10, 11, 12].map(expressId => ({ expressId })), readMeshes });
+  const zero = { x: 0, y: 0, z: 0 }, bounds = { min: zero, max: { x: 1, y: 1, z: 0 } };
+  const coordinateInfo = { originShift: zero, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false };
+  return { ...fixtureModel(id, { idOffset }), ifcDataStore, maxExpressId: 42,
+    geometryResult: { meshes: [], totalVertices: 0, totalTriangles: 0, coordinateInfo } };
+}
+
+it('suggests the materials of a reopened model, whose shapes are in its stored copy (#14770)', async t => {
+  const h = await captureLifecycle(1);
+  const restore = installCopy();
+  try {
+    let reads = 0;
+    const read = async () => { reads++; return storedWalls(); };
+    // The second model's #31 is timber. Taken for an id of the first model it would be glass.
+    const models = [await reopened('A', 0, walls('Concrete', 'Glass'), read), await reopened('B', 100, walls('Steel', 'Timber'), read)];
+    act(() => useViewerStore.setState(fixtureModels(...models)));
+    h.step();
+    t.mock.method(h.renderer, 'pickRect', async () => new Set([10, 111]));
+    const take = async () => {
+      const pending = captureShot(new AbortController().signal, options);
+      await h.flush();
+      h.step();
+      return pending;
+    };
+    const shot = await take();
+    assert.deepEqual(shot.materials, ['concrete', 'timber'], 'of the visible walls only, each by its own model');
+    assert.equal(shot.materialPickFailed, false);
+    assert.equal(shotStatus(shot), 'ready');
+    assert.equal(reads, 2, 'each copy is read once');
+
+    // Shapes that came into memory are taken from there.
+    h.renderer.getScene().getMeshDataPieceList = (id: number) => [id === 111 ? piece(111, 131) : piece(id)];
+    assert.deepEqual((await take()).materials, ['concrete', 'timber']);
+    assert.equal(reads, 2, 'no copy is read for them');
+  } finally {
+    restore();
+    await h.dispose();
+  }
+});
+
+it('says that materials could not be checked when a stored copy is unreadable, and keeps the other cues (#14770)', async t => {
+  const h = await captureLifecycle(1);
+  const restore = installCopy();
+  try {
+    const models = [
+      await reopened('A', 0, walls('Concrete', 'Glass'), async () => { throw new Error('the copy is damaged'); }),
+      await reopened('B', 100, walls('Steel', 'Timber'), async () => storedWalls()),
+    ];
+    act(() => useViewerStore.setState(fixtureModels(...models)));
+    h.step();
+    t.mock.method(h.renderer, 'pickRect', async () => new Set([10, 111]));
+    const pending = captureShot(new AbortController().signal, options);
+    await h.flush();
+    h.step();
+    const shot = await pending;
+    assert.equal(shot.materialPickFailed, true);
+    assert.deepEqual(shot.materials, ['timber']);
+  } finally {
+    restore();
+    await h.dispose();
+  }
+});
+
+it('stops waiting for a stored copy when the capture is cancelled (#14770)', async t => {
+  const h = await captureLifecycle(1);
+  const restore = installCopy();
+  try {
+    let reading = false;
+    const model = await reopened('A', 0, walls('Concrete', 'Glass'), read => new Promise((_resolve, reject) => {
+      reading = true;
+      if (!read?.signal) return reject(new Error('the read cannot be cancelled'));
+      read.signal.addEventListener('abort', () => reject(read.signal?.reason), { once: true });
+    }));
+    act(() => useViewerStore.setState(fixtureModels(model)));
+    h.step();
+    t.mock.method(h.renderer, 'pickRect', async () => new Set([10]));
+    const cancel = new AbortController();
+    const outcome = captureShot(cancel.signal, options).then(() => 'captured', (error: unknown) => error);
+    await h.flush();
+    h.step();
+    for (let i = 0; i < 5; i++) await setImmediate();
+    assert.equal(reading, true, 'the copy is being read');
+    cancel.abort();
+    assert.equal(await outcome, cancel.signal.reason);
   } finally {
     restore();
     await h.dispose();

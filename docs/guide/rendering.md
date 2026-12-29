@@ -329,6 +329,20 @@ camera.zoom(delta);             // Zoom in/out
 // camera.zoom(delta, false, x, y, w, h, false, renderer.raycastScene(x, y)?.intersection.point);
 ```
 
+To apply a view that takes time to compute, check first that nobody has moved
+the camera in the meantime:
+
+```typescript
+const before = camera.getMoveCount();
+const { min, max } = await computeBounds();  // your own slow work
+if (camera.getMoveCount() === before) {
+  await camera.frameBounds(min, max);
+}
+```
+
+An animation or inertia that is already running moves the view without raising
+the count; only new moves raise it.
+
 ## Section Planes
 
 Interactive model slicing with semantic axis names.
@@ -1424,8 +1438,8 @@ selected element's analytic directrix, and clearing it with
 The centreline drawing remains visible as x-ray context through section and
 crop cuts. Magnetic snapping to its exact source curve still follows the active
 pick clipping, so a clipped-out part of that drawing is not a snap target.
-Of the six channels, `annotation`, `alignment` and `terrain` grow the bounds;
-`grid`, `dxf` and `centreline` do not.
+Of the seven channels, `annotation`, `alignment` and `terrain` grow the bounds;
+`grid`, `dxf`, `roads` and `centreline` do not.
 
 Overlays are drawn through the section plane, the extra cutting planes and the
 clip box unless you opt in to clipping. Set `sectionClipped: true` on a
@@ -1545,7 +1559,7 @@ the rest of a host's lifecycle:
 | `onPersistentRenderDegradation(listener)` | Observe rendering that stays degraded |
 | `captureScreenshot()`, `captureColorFrame()` | Capture the canvas as a data URL, or the rendered colour frame |
 | `probeSurface(x, y)` | The world point of the surface under a canvas pixel, or `null` |
-| `setOverlayTheme(theme)` | Overlay colours: the selection fill, the section-plane accent, overlay lines and the clash tints. The optional `selectionOutline` and `hoverOutline` (sRGB RGBA; the alpha is ignored) colour the selection and hover outlines; leave them out to keep the default selection blue |
+| `setOverlayTheme(theme)` | Overlay colours: the selection fill, the section-plane accent, overlay lines and the clash tints. The optional `selectionOutline` and `hoverOutline` (sRGB RGBA; the alpha is ignored) colour the selection and hover outlines; leave them out to keep the default selection blue. The optional `roads` (`line` and the optional `casing`, sRGB RGBA) colours the `roads` line channel, 2 CSS pixels wide, and, if `casing` is given, its 1-pixel edge; leave `roads` out for the overlay line colour |
 | `setPointCloudOptions(options)`, `setEdlOptions(options)` | Point-cloud display and Eye-Dome Lighting |
 | `getFrameStats()`, `getDiagnostics()` | Statistics of the last frame and renderer diagnostics |
 | `setGpuInstancing(enabled, minOccurrences?)` | Turn GPU instancing on or off. With no threshold it engages immediately. Pass a minimum occurrence count to delay engagement. Returns `false` if instanced geometry is already loaded |
@@ -1565,6 +1579,18 @@ undoing them can rejoin their original cohort. Restoration respects original
 vertex/index allocation bounds and current colors. If replacement allocation
 fails, split batches remain drawable and the renderer reports a warning.
 Cohort metadata is cleared when its entities or scene are removed.
+
+## Retrying entity moves
+
+Use `Scene.demoteCompact({ ids })` to move only the selected entities off compact
+pages before editing them. Omitting the selection demotes all pages.
+
+A synchronous `Scene.withEntityMoves(save => …)` call groups translations and
+rotations with edits to meshes outside the scene. Call `save(mesh, rotates)`
+before changing each external mesh and return the number of moved entities.
+If a step throws, the scene restores the saved CPU arrays and defers GPU-only
+translations until a successful retry. Retry the same group to refresh any
+texture or instance uploads that had already reached the GPU.
 
 ## Model workspace translations
 
@@ -1586,6 +1612,19 @@ and composes with it (rotate about the pivot, then translate). It does not
 touch flat, authored, batched or point-cloud geometry — an instanced-only
 model's flat pieces, if any, must be rotated separately (e.g. by the caller's
 own bake).
+
+`Renderer.setModelInstanceFrame(modelIndex, { map })` draws a model's
+GPU-instanced occurrences in another frame, for a caller that rewrites the flat
+vertices itself, as the viewer does when it aligns a federated model. `map`
+takes a point of the model's own render frame to the new one, or returns `null`
+where it has no image; the frame applies before heading and translation, also to
+occurrences that arrive later, and `null` in place of the frame clears it. Frames
+compare by identity. Each occurrence keeps one affine transform, so for a map
+that is not affine ask `getScene().measureModelInstances(modelIndex, map,
+toleranceMetres)` first: it returns the mapped box, the estimated largest error and the
+entities with a part beyond the tolerance, and changes nothing. The estimate is
+exact or higher for a map that is at most quadratic over a part, and reads any
+further terms at the corners of the part's box only.
 
 For a separately streamed scan, call
 `Renderer.setPointCloudTranslation(handle, [x, y, z])`. Its manual translation

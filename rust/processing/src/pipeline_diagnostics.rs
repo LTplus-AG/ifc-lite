@@ -44,12 +44,18 @@ use ifc_lite_geometry::{GeometryDiagnostics, RectFastSummary};
 
 /// Version of the `PipelineDiagnostics` wire contract. Bump on incompatible
 /// keys or count semantics. Version 2 reports measured silent no-ops (#10510).
-pub const PIPELINE_DIAGNOSTICS_SCHEMA_VERSION: u32 = 2;
+/// Version 3 counts a failed boolean item once per product, as geometry
+/// diagnostics version 7 does (#4083, #14192, #14193).
+pub const PIPELINE_DIAGNOSTICS_SCHEMA_VERSION: u32 = 3;
+const MEASURED_CUT_PIPELINE_DIAGNOSTICS_SCHEMA_VERSION: u32 = 2;
 const LEGACY_PIPELINE_DIAGNOSTICS_SCHEMA_VERSION: u32 = 1;
+const PRODUCT_FAILURE_GEOMETRY_SCHEMA_VERSION: u32 = 7;
 
-fn cut_count_schema_version(diag: &GeometryDiagnostics) -> u32 {
-    if diag.has_measured_silent_no_ops() {
+fn count_schema_version(diag: &GeometryDiagnostics) -> u32 {
+    if diag.schema_version >= PRODUCT_FAILURE_GEOMETRY_SCHEMA_VERSION {
         PIPELINE_DIAGNOSTICS_SCHEMA_VERSION
+    } else if diag.has_measured_silent_no_ops() {
+        MEASURED_CUT_PIPELINE_DIAGNOSTICS_SCHEMA_VERSION
     } else {
         LEGACY_PIPELINE_DIAGNOSTICS_SCHEMA_VERSION
     }
@@ -178,12 +184,18 @@ impl PipelineDiagnostics {
         self.total_csg_failures += diag.total_csg_failures;
         self.products_with_failures += diag.products_with_failures;
         self.hosts_with_openings += diag.hosts_with_openings;
-        let cut_schema = cut_count_schema_version(diag);
-        if self.batches == 1 || cut_schema > self.schema_version {
-            self.schema_version = cut_schema;
-            self.silent_no_ops = diag.silent_no_ops;
-        } else if cut_schema == self.schema_version {
-            self.silent_no_ops += diag.silent_no_ops;
+        let schema = count_schema_version(diag);
+        let measured = |version: u32| version >= MEASURED_CUT_PIPELINE_DIAGNOSTICS_SCHEMA_VERSION;
+        if self.batches == 1 {
+            (self.schema_version, self.silent_no_ops) = (schema, diag.silent_no_ops);
+        } else {
+            // Only the measured and the legacy silent no-op counts cannot be added.
+            match (measured(self.schema_version), measured(schema)) {
+                (false, true) => self.silent_no_ops = diag.silent_no_ops,
+                (true, false) => {}
+                _ => self.silent_no_ops += diag.silent_no_ops,
+            }
+            self.schema_version = self.schema_version.max(schema);
         }
         self.rect_fast.fired += diag.rect_fast.fired;
         self.rect_fast.openings_cut += diag.rect_fast.openings_cut;
@@ -209,7 +221,7 @@ impl PipelineDiagnostics {
         };
         Self {
             schema_version: stats.geometry_diagnostics.as_ref()
-                .map_or(PIPELINE_DIAGNOSTICS_SCHEMA_VERSION, cut_count_schema_version),
+                .map_or(PIPELINE_DIAGNOSTICS_SCHEMA_VERSION, count_schema_version),
             batches: 1,
             element_count,
             mesh_count: stats.total_meshes as u64,
@@ -298,7 +310,17 @@ mod tests {
         accumulator.record_batch(1, 1, 12, 0, 0, 0, 0, 0, &legacy);
         accumulator.record_batch(1, 1, 12, 0, 0, 0, 0, 0, &measured);
         assert_eq!((accumulator.schema_version, accumulator.silent_no_ops), (2, 4));
-        assert_eq!(accumulator.batches, 4);
+        // A current batch counts silent no-ops the same way, so it adds to them.
+        let current = GeometryDiagnostics {
+            silent_no_ops: 3,
+            ..Default::default()
+        };
+        accumulator.record_batch(1, 1, 12, 0, 0, 0, 0, 0, &current);
+        assert_eq!(
+            (accumulator.schema_version, accumulator.silent_no_ops),
+            (3, 7)
+        );
+        assert_eq!(accumulator.batches, 5);
         let stats = ProcessingStats { geometry_diagnostics: Some(legacy), ..Default::default() };
         let report = PipelineDiagnosticsReport::from_processing_stats(&stats, 1);
         assert_eq!((report.schema_version, report.silent_no_ops), (1, 9));

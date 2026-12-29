@@ -4,7 +4,7 @@
 
 import type { IfcDataStore } from './columnar-parser.js';
 import { matchesSourceIndexScope, sourceIndexScope, type MetadataReadView, type SourceIndexScope } from './effective-metadata-record.js';
-import { createTypeAssignmentResolver, localPropertyTypeId } from './current-type-assignment.js';
+import { createTypeAssignmentResolver, localPropertyTypeId, lookupWork, newLocalTypeWork, type LocalTypeWork } from './current-type-assignment.js';
 import {
   DEFAULT_TYPE_ASSIGNMENT_BOUNDS,
   isResourceLimitRefusal,
@@ -52,6 +52,7 @@ interface CachedTypeRelationships<R extends TypeRelationshipsLike> extends TypeR
   relationships: R;
   globalRefusal: GlobalRefusalKind;
   localAssignments?: Map<number, number | null>;
+  localWork?: LocalTypeWork;
   typeAssignment?: (entityId: number) => number | null | undefined;
 }
 
@@ -116,21 +117,26 @@ export function createTypeRelationshipCache<R extends TypeRelationshipsLike>(
     resolveCurrentTypeIdForProperties(store: IfcDataStore, entityId: number, view: MetadataReadView): number | null {
       if (view.isDeleted(entityId)) return null;
       const entry = getEntry(store, view);
-      let malformed = entry.globalRefusal === 'malformed';
       if (entry.globalRefusal === 'none' && onlyRecordedRows(store, entityId)) {
         try { return entry.relationships.typesOf(entityId)[0] ?? null; } catch (error) {
           if (!isRefusal(error)) throw error;
-          malformed = !isResourceLimit(error);
         }
-      }
-      if (malformed) {
-        const recovered = lenientTypeId(store, view, entry, entityId);
-        if (recovered !== undefined) return recovered;
       }
       const memo = entry.localAssignments ??= new Map();
       const prior = memo.get(entityId);
       if (prior !== undefined) return prior;
-      const result = localPropertyTypeId(store, view, entityId, bounds);
+      // The element's own rows answer this. A model-wide index decodes every assignment
+      // again after each edit, so build it only once local reads would cost as much. A view
+      // that cannot name its edited rows needs the index to find them.
+      const work = entry.localWork ??= newLocalTypeWork(store, view);
+      const walk = entry.typeAssignment || entry.globalRefusal === 'resource-limit' ? 0 : lookupWork(view);
+      if (entry.globalRefusal !== 'resource-limit'
+        && (entry.typeAssignment || !view.getAttributeOverrideEntityIds || work.spent + walk > work.limit)) {
+        const indexed = lenientTypeId(store, view, entry, entityId);
+        if (indexed !== undefined) return indexed;
+      }
+      work.spent += walk;
+      const result = localPropertyTypeId(store, view, entityId, bounds, work);
       memo.set(entityId, result);
       return result;
     },

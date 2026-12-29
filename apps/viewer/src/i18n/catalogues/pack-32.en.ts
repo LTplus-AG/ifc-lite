@@ -101,7 +101,7 @@ export const pack32En = {
   // On-demand intersection solid (#clash-solid)
   'clashPanel.solid.computing': 'Computing the true overlap volume…',
   'clashPanel.solid.shown':
-    'True overlap volume shown as a solid: {volume}. Both elements are ghosted so it reads through them.',
+    'True overlap volume shown as a solid: {volume}. Both elements are drawn see-through so it shows inside them.',
   'clashPanel.solid.belowResolution':
     'No solid — this overlap is thinner ({thickness} mm) than the kernel can resolve as a volume (needs ≥ {required} mm); showing the contact marker instead.',
   'clashPanel.solid.noOverlap':

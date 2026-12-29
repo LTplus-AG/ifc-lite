@@ -59,26 +59,49 @@ pub(super) fn transform_disk(
         };
         if !finite { return Err("transformed directrix has non-finite coordinates".into()); }
     }
-    let world_radius = radius * unit_scale * scale;
-    let world_inner = inner_radius.map(|r| r * unit_scale * scale);
-    if !world_radius.is_finite() || world_inner.is_some_and(|r| !r.is_finite()) {
-        return Err("transformed disk radius is non-finite".into());
-    }
-    Ok((world_radius, world_inner))
+    scaled_radii(radius, inner_radius, |r| r * unit_scale * scale)
+        .ok_or_else(|| "transformed disk radius is not representable".into())
+}
+
+/// Scale positive source radii, keeping them finite, positive and ordered: an
+/// overflow, an underflow to zero or a collapsed annulus is not a disk.
+fn scaled_radii(
+    radius: f64,
+    inner_radius: Option<f64>,
+    scale: impl Fn(f64) -> f64,
+) -> Option<(f64, Option<f64>)> {
+    let radius = scale(radius);
+    let inner_radius = inner_radius.map(&scale);
+    let valid = |r: f64| r.is_finite() && r > 0.0;
+    (valid(radius) && inner_radius.is_none_or(|inner| valid(inner) && inner < radius))
+        .then_some((radius, inner_radius))
 }
 
 /// Materialise a raw IFC source into the existing world-coordinate contract.
-pub(super) fn materialize_disk(disk: &mut AnalyticSweptDisk, transform: &Matrix4<f64>, unit_scale: f64) {
+/// An unsupported description keeps its source radius in metres; when that
+/// radius cannot be represented in metres the occurrence is refused.
+pub(super) fn materialize_disk(
+    disk: &mut AnalyticSweptDisk,
+    transform: &Matrix4<f64>,
+    unit_scale: f64,
+) -> Result<(), &'static str> {
     if matches!(disk.status, AnalyticStatus::Complete) {
         match transform_disk(&mut disk.segments, disk.radius, disk.inner_radius, transform, unit_scale) {
             Ok((radius, inner_radius)) => match DirectrixMetrics::from_segments(&disk.segments) {
-                Ok(_) => { disk.radius = radius; disk.inner_radius = inner_radius; return; }
+                Ok(_) => {
+                    disk.radius = radius;
+                    disk.inner_radius = inner_radius;
+                    return Ok(());
+                }
                 Err(reason) => disk.status = AnalyticStatus::Unsupported(reason.to_string()),
             },
             Err(reason) => disk.status = AnalyticStatus::Unsupported(reason),
         }
         disk.segments.clear();
     }
-    disk.radius *= unit_scale;
-    disk.inner_radius = disk.inner_radius.map(|r| r * unit_scale);
+    let (radius, inner_radius) = scaled_radii(disk.radius, disk.inner_radius, |r| r * unit_scale)
+        .ok_or("disk radius is not representable in metres")?;
+    disk.radius = radius;
+    disk.inner_radius = inner_radius;
+    Ok(())
 }

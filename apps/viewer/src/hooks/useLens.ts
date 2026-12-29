@@ -32,6 +32,7 @@
  *   instant (no batch rebuild).
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import { useEffect, useRef, useMemo } from 'react';
 import { useViewerStore } from '@/store';
 import { toast } from '@/components/ui/toast';
@@ -138,7 +139,7 @@ export function useLens(): void {
       if (controller.signal.aborted) return;
       console.error('[useLens] Evaluation failed:', error);
       clearLensOutput();
-      toast.error(error instanceof Error ? error.message : 'Could not apply this lens.');
+      toast.error(error instanceof Error ? error.message : translate('notices.lens.failed'));
     });
     return () => controller.abort();
   }, [activeLensId, activeLens, groupingSource, modelSetKey, mutationVersion, modelTags, modelTagAssignments]);

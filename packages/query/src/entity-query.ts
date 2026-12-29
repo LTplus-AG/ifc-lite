@@ -10,6 +10,7 @@ import type { IfcStoreBase as IfcDataStore, PropertySet, PropertyValue, Quantity
 import { IfcTypeEnum } from '@ifc-lite/data';
 import { QueryResultEntity } from './query-result-entity.js';
 import { matchesPsetFilter, matchesQsetFilter } from './property-filter.js';
+import { namedSetReaderFor } from './on-demand-set-filter.js';
 import { resolveEntityTypeName } from './resolve-type-name.js';
 
 export type ComparisonOperator = '=' | '!=' | '>' | '>=' | '<' | '<=' | 'contains' | 'startsWith';
@@ -46,8 +47,16 @@ export class EntityQuery {
   // FILTERING
   // ═══════════════════════════════════════════════════════════════
   
-  // Query 2.x accepts unknown inputs. Narrowing to PropertyValue broke callers with TS2345 (#13430, #13649).
-  whereProperty(psetName: string, propName: string, operator: ComparisonOperator, value: any): this {
+  /**
+   * Keep entities whose property (or quantity) `propName` in the set named
+   * `psetName` satisfies `operator` against `value`.
+   *
+   * `value` is a `PropertyValue` from `@ifc-lite/data`: the same type the
+   * comparison runs on. A caller holding an `unknown` narrows it first; see
+   * "Migrating from 2.x" in this package's README (#14301). `null` and arrays
+   * are accepted but never match anything, not even with `!=`.
+   */
+  whereProperty(psetName: string, propName: string, operator: ComparisonOperator, value: PropertyValue): this {
     this.propertyFilters.push({ pset: psetName, prop: propName, op: operator, value });
     return this;
   }
@@ -265,6 +274,7 @@ export class EntityQuery {
     // extraction on the on-demand path, so never resolve the same entity twice.
     const psetCache = new Map<number, PropertySet[]>();
     const qsetCache = new Map<number, QuantitySet[]>();
+    const onDemand = !useTable || !findByQuantity ? namedSetReaderFor(this.store) : undefined;
 
     let filteredIds = ids;
 
@@ -274,6 +284,13 @@ export class EntityQuery {
       if (useTable) {
         for (const id of properties.findByProperty(filter.prop, filter.op, filter.value, filter.pset)) {
           matches.add(id);
+        }
+      } else if (onDemand?.propertySets) {
+        for (const id of filteredIds) {
+          const psets = onDemand.propertySets(id, filter.pset);
+          if (matchesPsetFilter(psets, filter.pset, filter.prop, filter.op, filter.value)) {
+            matches.add(id);
+          }
         }
       } else {
         for (const id of filteredIds) {
@@ -295,6 +312,14 @@ export class EntityQuery {
       if (findByQuantity) {
         for (const id of findByQuantity(filter.prop, filter.op, filter.value, filter.pset)) {
           matches.add(id);
+        }
+      } else if (onDemand?.quantitySets) {
+        for (const id of filteredIds) {
+          if (matches.has(id)) continue;
+          const qsets = onDemand.quantitySets(id, filter.pset);
+          if (matchesQsetFilter(qsets, filter.pset, filter.prop, filter.op, filter.value)) {
+            matches.add(id);
+          }
         }
       } else {
         // No index available: the on-demand path (where the columnar quantity

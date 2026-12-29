@@ -166,11 +166,19 @@ pub fn decode_quantity_records(
     if max_members.is_some_and(|max| quantities_attr.as_list().is_none_or(|items| items.len() > max)) {
         return None;
     }
-    let quants = decoder.resolve_ref_list(quantities_attr).ok()?;
+    let refs = quantities_attr.as_list()?;
     let mut records = Vec::new();
     let mut rejected_members = 0;
     let mut first_rejected_id = None;
-    for q in &quants {
+    for id in refs.iter().filter_map(|item| item.as_entity_ref()) {
+        // A dangling or undecodable member is one rejected member, not the
+        // whole set: its siblings still resolve (`quantity-collect.ts`).
+        let Ok(q) = decoder.decode_by_id(id) else {
+            rejected_members += 1;
+            first_rejected_id.get_or_insert(id);
+            continue;
+        };
+        let q = &q;
         // The slots are read only for a class that has them: a leaf that is not
         // a quantity (an `IfcPropertySingleValue`) is a rejected member.
         let parsed = quantity_kind(&q.ifc_type, mode).and_then(|kind| {

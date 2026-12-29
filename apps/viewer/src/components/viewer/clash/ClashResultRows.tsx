@@ -5,6 +5,8 @@
 import { useState } from 'react';
 import { Ban, ChevronDown, ChevronRight, Focus, MessageSquare } from 'lucide-react';
 import { isTouching, type Clash, type ClashElementRef } from '@ifc-lite/clash';
+import { PlainButton } from '@/components/ui/plain-button';
+import { Textarea } from '@/components/ui/textarea';
 import type { ClashFocusMode } from '@/hooks/useClash';
 import { useChanged } from '@/hooks/useChanged';
 import { cn } from '@/lib/utils';
@@ -26,14 +28,19 @@ export const clashRowEstimateSize = (r: ClashDisplayRow): number =>
  *  focused pair with (#1277, #5490), so each row reads as its element. */
 const SIDE_DOT_CLASS = ['bg-clash-a', 'bg-clash-b'] as const;
 
-/** Review-status presentation (#1468). Colours are orthogonal to severity: green
- *  = done, teal = accepted, muted = still open (the attention default). */
+/** Review-status presentation (#1468). Colours are orthogonal to severity: ok
+ *  = resolved, info = accepted, accent = still open (the attention default), muted = ignored. */
 export const REVIEW_STATUS: Record<ClashReviewChoice, { labelKey: TranslationKey; color: string }> = {
-  open: { labelKey: 'clashPanel.reviewStatus.open', color: '#7aa2f7' },
-  resolved: { labelKey: 'clashPanel.reviewStatus.resolved', color: '#9ece6a' },
-  accepted: { labelKey: 'clashPanel.reviewStatus.accepted', color: '#73daca' },
-  ignored: { labelKey: 'clashPanel.reviewStatus.ignored', color: '#a9b1d6' },
+  open: { labelKey: 'clashPanel.reviewStatus.open', color: 'var(--color-overlay-accent)' },
+  resolved: { labelKey: 'clashPanel.reviewStatus.resolved', color: 'var(--color-status-ok)' },
+  accepted: { labelKey: 'clashPanel.reviewStatus.accepted', color: 'var(--color-status-info)' },
+  ignored: { labelKey: 'clashPanel.reviewStatus.ignored', color: 'var(--color-overlay-ink-muted)' },
 };
+
+/** A review status colour at `percent` strength, for the wash and edge of its chip. */
+export function reviewStatusTint(status: ClashReviewChoice, percent: number): string {
+  return `color-mix(in srgb, ${REVIEW_STATUS[status].color} ${percent}%, transparent)`;
+}
 
 function shortName(key: string): string {
   return key.length > 10 ? `${key.slice(0, 8)}…` : key;
@@ -73,9 +80,8 @@ function ClashReviewControls({
         <span className="shrink-0 text-2xs uppercase tracking-wide text-muted-foreground">{t('clashPanel.review.label')}</span>
         <div className="inline-flex overflow-hidden rounded-md border border-border text-2xs">
           {CLASH_REVIEW_CHOICES.map((s) => (
-            <button
+            <PlainButton
               key={s}
-              type="button"
               onClick={() => onStatus(s)}
               className={cn(
                 'px-2 py-0.5 transition-colors',
@@ -84,11 +90,11 @@ function ClashReviewControls({
               style={status === s ? { background: REVIEW_STATUS[s].color } : undefined}
             >
               {t(REVIEW_STATUS[s].labelKey)}
-            </button>
+            </PlainButton>
           ))}
         </div>
       </div>
-      <textarea
+      <Textarea
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
@@ -96,7 +102,7 @@ function ClashReviewControls({
         aria-label={t('clashPanel.review.commentLabel')}
         maxLength={2000}
         rows={2}
-        className="w-full resize-y rounded border border-border bg-transparent px-2 py-1 text-2xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+        className="min-h-0 resize-y rounded border-border px-2 py-1 text-2xs text-foreground shadow-none"
       />
     </div>
   );
@@ -106,14 +112,14 @@ function ClashReviewControls({
 function ExcludeAnyButton({ tag, count, onExclude }: { tag: string; count: number; onExclude: () => void }) {
   const { t } = useTranslation();
   return (
-    <button
+    <PlainButton
       onClick={onExclude}
       title={t('clashPanel.exclude.anyTagTooltip', { tag })}
       className="rounded border border-dashed border-border px-1.5 py-0.5 text-2xs hover:bg-muted"
     >
       {t('clashPanel.exclude.anyButton', { tag })}
       {count > 1 && <span className="ml-1 tabular-nums text-muted-foreground">({count})</span>}
-    </button>
+    </PlainButton>
   );
 }
 
@@ -142,21 +148,21 @@ function ClashExclusionActions({
       {clash.b.tag !== clash.a.tag && (
         <ExcludeAnyButton tag={clash.b.tag} count={typeAnyCountOf(clash.b.tag)} onExclude={() => onExcludeTypeAny(clash.b.tag)} />
       )}
-      <button
+      <PlainButton
         onClick={onExcludeTypePair}
         title={t('clashPanel.exclude.pairTooltip', { tagA: clash.a.tag, tagB: clash.b.tag })}
         className="rounded border border-border px-1.5 py-0.5 text-2xs hover:bg-muted"
       >
         {t('clashPanel.exclude.pairButton', { tagA: clash.a.tag, tagB: clash.b.tag })}
         {typePairCount > 1 && <span className="ml-1 tabular-nums text-muted-foreground">({typePairCount})</span>}
-      </button>
-      <button
+      </PlainButton>
+      <PlainButton
         onClick={onExcludeElementPair}
         title={t('clashPanel.exclude.elementTooltip')}
         className="rounded border border-border px-1.5 py-0.5 text-2xs hover:bg-muted"
       >
         {t('clashPanel.exclude.elementButton')}
-      </button>
+      </PlainButton>
     </div>
   );
 }
@@ -176,10 +182,11 @@ function ClashElementRow({
   onSelectElement: (el: ClashElementRef, mode: ClashFocusMode) => void;
 }) {
   return (
-    <button
+    <PlainButton
+      row
       onClick={() => onSelectElement(el, focusMode)}
       title={`${el.tag} · ${el.name ?? el.key}`}
-      className="flex w-full items-center gap-2 py-1 pl-7 pr-3 text-left hover:bg-muted/50"
+      className="flex items-center gap-2 py-1 pl-7 pr-3 hover:bg-muted/50"
     >
       <span data-clash-side={side === 0 ? 'a' : 'b'} className={cn('h-2 w-2 rounded-full shrink-0', SIDE_DOT_CLASS[side])} />
       <div className="min-w-0 flex-1">
@@ -190,7 +197,7 @@ function ClashElementRow({
         {modelCount > 1 && <ModelBadge modelId={el.model} className="mt-0.5 max-w-full" />}
       </div>
       <Focus className="h-3 w-3 shrink-0 text-muted-foreground" />
-    </button>
+    </PlainButton>
   );
 }
 
@@ -280,15 +287,15 @@ export function ClashPairRow({
   return (
     <div className={cn('flex w-full items-stretch border-t border-border/40 text-xs', selected && 'bg-primary/10')}>
       <ClashGroupingCheckbox clash={clash} checked={checked} onChange={onToggleChecked} />
-      <button
+      <PlainButton
         onClick={onToggleExpand}
         aria-expanded={expanded}
         title={expanded ? t('clashPanel.rowCollapseTooltip') : t('clashPanel.rowShowBothTooltip')}
         className="flex items-center pl-2 pr-1 text-muted-foreground hover:text-foreground"
       >
         {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-      </button>
-      <button
+      </PlainButton>
+      <PlainButton
         onClick={() => onFocus(focusMode)}
         className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-1 text-left hover:bg-muted/50"
       >
@@ -309,7 +316,7 @@ export function ClashPairRow({
         {reviewStatus !== 'open' && (
           <span
             className="shrink-0 rounded-full px-1.5 py-0.5 text-2xs font-medium"
-            style={{ background: `${REVIEW_STATUS[reviewStatus].color}1f`, color: REVIEW_STATUS[reviewStatus].color }}
+            style={{ background: reviewStatusTint(reviewStatus, 12), color: REVIEW_STATUS[reviewStatus].color }}
           >
             {t(REVIEW_STATUS[reviewStatus].labelKey)}
           </span>
@@ -318,14 +325,14 @@ export function ClashPairRow({
           <MessageSquare className="h-3 w-3 shrink-0 text-muted-foreground" aria-label={t('clashPanel.hasCommentAriaLabel')} />
         )}
         <span className="shrink-0 tabular-nums text-muted-foreground">{formatDistance(clash.distance)}</span>
-      </button>
-      <button
+      </PlainButton>
+      <PlainButton
         onClick={() => onFocus(focusMode === 'highlight' ? 'isolate' : focusMode)}
         title={focusMode === 'ghost' ? t('clashPanel.focusToggleGhostTooltip') : t('clashPanel.focusToggleIsolateTooltip')}
         className="flex items-center px-2 text-muted-foreground hover:text-foreground"
       >
         <Focus className="h-3.5 w-3.5" />
-      </button>
+      </PlainButton>
       {manualGroupId && (
         <RemoveFromClashGroupButton onClick={() => onRemoveFromGroup(manualGroupId)} />
       )}

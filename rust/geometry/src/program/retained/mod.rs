@@ -103,17 +103,14 @@ pub(crate) struct LogicalRetainedValue {
     evaluation_from_source: [f64; 16],
 }
 impl LogicalRetainedValue {
-    /// One bounded copy. It bills exactly what [`copy_values`] bills for a
+    /// One bounded copy. It bills exactly what the slice copy bills for a
     /// one-element slice (the header charge first, then the value), without
     /// allocating that temporary output vector.
     pub(crate) fn try_copy(&self) -> crate::Result<Self> {
-        crate::resource::charge(crate::resource::Cost {
-            work: 1,
-            live_bytes: std::mem::size_of::<Self>() as u64,
-            ..Default::default()
-        })?
-        .retain();
-        copy_one(self)
+        let mut storage = crate::resource::charge(crate::resource::header_cost::<Self>(1)?)?;
+        let copied = copy_one(self, &mut storage)?;
+        storage.retain();
+        Ok(copied)
     }
     pub(crate) fn definition(&self) -> &LogicalRetainedDefinition {
         &self.definition
@@ -231,17 +228,28 @@ pub(crate) enum RetainedRequirement {
 }
 
 /// A bounded copy of logical references; no runtime receipt or object is cloned.
-pub(super) fn copy_values(
+/// The caller retains storage once publication or the read has succeeded.
+#[cfg(any(
+    all(
+        test,
+        any(not(target_arch = "wasm32"), feature = "wasm_source_capture")
+    ),
+    feature = "retained-runtime"
+))]
+pub(super) fn copy_values_reserved(
     values: &[LogicalRetainedValue],
-) -> crate::Result<Vec<LogicalRetainedValue>> {
+) -> crate::Result<(Vec<LogicalRetainedValue>, crate::resource::Reservation)> {
     let mut output = Vec::new();
-    crate::resource::reserve_headers(&mut output, values.len())?.retain();
+    let mut storage = crate::resource::reserve_headers(&mut output, values.len())?;
     for value in values {
-        output.push(copy_one(value)?);
+        output.push(copy_one(value, &mut storage)?);
     }
-    Ok(output)
+    Ok((output, storage))
 }
-fn copy_one(value: &LogicalRetainedValue) -> crate::Result<LogicalRetainedValue> {
+fn copy_one(
+    value: &LogicalRetainedValue,
+    storage: &mut crate::resource::Reservation,
+) -> crate::Result<LogicalRetainedValue> {
     crate::resource::charge(crate::resource::Cost {
         work: 1,
         copy_bytes: (std::mem::size_of_val(value.placements.as_slice())
@@ -250,10 +258,16 @@ fn copy_one(value: &LogicalRetainedValue) -> crate::Result<LogicalRetainedValue>
     })?
     .retain();
     let mut placements = Vec::new();
-    crate::resource::reserve_headers(&mut placements, value.placements.len())?.retain();
+    storage.try_absorb(crate::resource::reserve_headers(
+        &mut placements,
+        value.placements.len(),
+    )?)?;
     placements.extend_from_slice(&value.placements);
     let mut presentation = Vec::new();
-    crate::resource::reserve_headers(&mut presentation, value.presentation.len())?.retain();
+    storage.try_absorb(crate::resource::reserve_headers(
+        &mut presentation,
+        value.presentation.len(),
+    )?)?;
     presentation.extend_from_slice(&value.presentation);
     Ok(LogicalRetainedValue {
         placements,

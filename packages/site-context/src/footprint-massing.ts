@@ -146,17 +146,40 @@ export const MAX_MASSING_FALLBACK_BYTES = 32 * 1024 * 1024;
 const utf8Encoder = new TextEncoder();
 const utf8ByteLength = (text: string): number => utf8Encoder.encode(text).byteLength;
 
+function isHardMassingError(error: unknown): boolean {
+  return (
+    error instanceof SiteContextFormatError
+    || error instanceof SyntaxError
+    || error instanceof TypeError
+    || error instanceof RangeError
+    || error instanceof ReferenceError
+    || error instanceof URIError
+    || error instanceof EvalError
+    || (typeof WebAssembly !== 'undefined' && (
+      error instanceof WebAssembly.RuntimeError
+      || error instanceof WebAssembly.CompileError
+      || error instanceof WebAssembly.LinkError
+    ))
+  );
+}
+
+export interface ExtrudeBatchResult {
+  results: Array<{ mesh: RustMassingMesh } | { refused: string }>;
+  /** Root refusal when a multi-item batch had every outline refused by the massing engine. */
+  allRefusedError?: unknown;
+}
+
 /**
- * Extrude every outline under explicit aggregate UTF-8 serialization and retry budgets.
- * Each item is serialized and measured once; if a batch fails, bounded divide-and-conquer
- * isolation separates bad outlines without O(N) re-serialization or unbounded retries.
+ * Extrude every outline under explicit aggregate UTF-8 serialization and retry budgets,
+ * returning per-item refusal diagnostics even when every outline in a multi-item batch was refused.
+ * Hard format, budget, protocol, and runtime errors propagate immediately without bisection.
  */
-export async function extrudeEach(
+export async function extrudeBatch(
   inputs: Record<string, unknown>[],
   extrude: (inputJson: string) => Promise<string> | string,
   limits: { maxInputBytes?: number; maxFallbackCalls?: number; maxFallbackBytes?: number } = {},
-): Promise<Array<{ mesh: RustMassingMesh } | { refused: string }>> {
-  if (inputs.length === 0) return [];
+): Promise<ExtrudeBatchResult> {
+  if (inputs.length === 0) return { results: [] };
   const maxInputBytes = limits.maxInputBytes ?? MAX_MASSING_INPUT_BYTES;
   const maxFallbackCalls = limits.maxFallbackCalls ?? MAX_MASSING_FALLBACK_CALLS;
   const maxFallbackBytes = limits.maxFallbackBytes ?? MAX_MASSING_FALLBACK_BYTES;
@@ -177,23 +200,32 @@ export async function extrudeEach(
 
   const runRange = async (start: number, end: number): Promise<RustMassingMesh[]> => {
     const payload = `[${encoded.slice(start, end).join(',')}]`;
-    const meshes = JSON.parse(await extrude(payload)) as RustMassingMesh[];
-    if (meshes.length !== end - start) {
+    const raw = await extrude(payload);
+    let meshes: unknown;
+    try {
+      meshes = JSON.parse(raw);
+    } catch (error) {
+      throw new SiteContextFormatError(
+        `Massing returned invalid JSON: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    if (!Array.isArray(meshes) || meshes.length !== end - start) {
       throw new SiteContextFormatError('Massing returned a different number of buildings than requested');
     }
-    return meshes;
+    return meshes as RustMassingMesh[];
   };
 
   let rootReason: unknown;
   try {
     const meshes = await runRange(0, inputs.length);
-    return meshes.map(mesh => ({ mesh }));
+    return { results: meshes.map(mesh => ({ mesh })) };
   } catch (error) {
+    if (isHardMassingError(error)) throw error;
     rootReason = error;
   }
 
   if (inputs.length === 1) {
-    return [{ refused: rootReason instanceof Error ? rootReason.message : String(rootReason) }];
+    return { results: [{ refused: rootReason instanceof Error ? rootReason.message : String(rootReason) }] };
   }
 
   const results: Array<{ mesh: RustMassingMesh } | { refused: string }> = new Array(inputs.length);
@@ -222,6 +254,7 @@ export async function extrudeEach(
       for (let i = 0; i < meshes.length; i++) results[start + i] = { mesh: meshes[i] };
       return;
     } catch (error) {
+      if (isHardMassingError(error)) throw error;
       if (count === 1) {
         results[start] = { refused: error instanceof Error ? error.message : String(error) };
         return;
@@ -237,6 +270,23 @@ export async function extrudeEach(
   await isolate(mid, inputs.length);
 
   // Nothing worked, so the engine failed rather than an outline.
-  if (results.every(result => 'refused' in result)) throw rootReason;
-  return results;
+  if (results.every(result => 'refused' in result)) {
+    return { results, allRefusedError: rootReason };
+  }
+  return { results };
+}
+
+/**
+ * Extrude every outline under explicit aggregate UTF-8 serialization and retry budgets.
+ * Each item is serialized and measured once; if a batch fails, bounded divide-and-conquer
+ * isolation separates bad outlines without O(N) re-serialization or unbounded retries.
+ */
+export async function extrudeEach(
+  inputs: Record<string, unknown>[],
+  extrude: (inputJson: string) => Promise<string> | string,
+  limits: { maxInputBytes?: number; maxFallbackCalls?: number; maxFallbackBytes?: number } = {},
+): Promise<Array<{ mesh: RustMassingMesh } | { refused: string }>> {
+  const batch = await extrudeBatch(inputs, extrude, limits);
+  if (batch.allRefusedError !== undefined) throw batch.allRefusedError;
+  return batch.results;
 }

@@ -13,14 +13,13 @@
  */
 
 import { findPlyClassification } from '../formats/ply-scalar.js';
-import { inspectPlyVertex, parsePlyHeader, type PlyHeader, type PlyVertexLayout } from '../formats/ply.js';
+import { findPlyHeaderEnd, inspectPlyVertex, parsePlyHeader, type PlyHeader, type PlyVertexLayout } from '../formats/ply.js';
 import type { DecodedPointChunk, PointCloudBBox } from '../types.js';
 import { PlyChunkReader, scanPlyBounds, type PlyBoundsScan, type PlyStreamInstrumentation } from './ply-stream-decode.js';
 import { normalizePointStride } from './stride.js';
 import type { DownsampleHint, PointSourceInfo, PointSourceReopenOptions, StreamingPointSource } from './types.js';
 
 const HEADER_BYTES = 65_536;
-const HEADER_DECODER = new TextDecoder();
 
 export class PlyStreamingSource implements StreamingPointSource {
   private downsample: DownsampleHint;
@@ -115,7 +114,8 @@ function offsetBounds(bbox: PointCloudBBox, origin?: readonly [number, number, n
 }
 
 function hasCompleteHeader(bytes: Uint8Array): boolean {
-  return /(?:^|\n)[\t ]*end_header[\t ]*\r?\n/.test(HEADER_DECODER.decode(bytes));
+  const end = findPlyHeaderEnd(bytes);
+  return end !== null && !end.unterminated;
 }
 
 function abortIfAborted(signal?: AbortSignal): void {

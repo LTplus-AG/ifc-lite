@@ -63,8 +63,10 @@ export function useSourceModelKeys(enabled: boolean): SourceModelKeys {
   const stableHolders = useShallow((ids: readonly string[]) => ids);
   const stableShown = useShallow((key: readonly unknown[]) => key);
   const holders = stableHolders(useMemo(() => (enabled ? selectedModelIds(useViewerStore.getState()) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- selectedModelIds reads these from the live store
     [enabled, models, selectedIds, primaryId, selectedRefs, primaryRef]));
   const frame = useViewerStore(useShallow((state) => sourceModelFrame(state, holders)));
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- selectedModelVisibility reads each holder's `visible` from the live models map
   const shown = stableShown(useMemo(() => selectedModelVisibility(useViewerStore.getState(), holders), [holders, models]));
   return { frame, shown };
 }

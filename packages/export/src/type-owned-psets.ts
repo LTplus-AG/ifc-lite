@@ -16,6 +16,7 @@
 
 import type { IfcSourceBytes } from '@ifc-lite/parser';
 import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
+import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 import { BARE_REF_RE } from './reference-line-filter.js';
 import {
   readStepSlots,
@@ -180,31 +181,28 @@ export function narrowTypeOwnedPsetLine(
 export function resolveTypeOwnedPsetIds(
   originalPsetIds: readonly number[],
   affectedPsetNames: ReadonlySet<string>,
-  replacementPsetIds: ReadonlyMap<string, number>,
+  replacementPsetIds: ReadonlyMap<string, readonly number[]>,
   nameOf: (psetId: number) => string | null,
 ): number[] {
   const resolved: number[] = [];
+  // Each generated set has its own members. Attach all namesakes once (#15360).
   const usedReplacementNames = new Set<string>();
+  const append = (name: string) => {
+    if (usedReplacementNames.has(name)) return;
+    usedReplacementNames.add(name);
+    for (const id of replacementPsetIds.get(name) ?? []) resolved.push(id);
+  };
 
   for (const psetId of originalPsetIds) {
     const psetName = nameOf(psetId);
     if (psetName && affectedPsetNames.has(psetName)) {
-      const replacementId = replacementPsetIds.get(psetName);
-      if (replacementId !== undefined) {
-        resolved.push(replacementId);
-        usedReplacementNames.add(psetName);
-      }
+      append(psetName);
       continue;
     }
     resolved.push(psetId);
   }
 
-  for (const [psetName, psetId] of replacementPsetIds) {
-    if (!usedReplacementNames.has(psetName)) {
-      resolved.push(psetId);
-    }
-  }
-
+  for (const name of replacementPsetIds.keys()) append(name);
   return resolved;
 }
 
@@ -265,18 +263,7 @@ export function rewriteTypeOwnedPsetLine(
 export function typeOwnedPsetRewriteWarning(
   entityId: number,
   reason: 'unparseable-line' | 'no-source-bytes',
-): string {
-  if (reason === 'no-source-bytes') {
-    return (
-      `Type object #${entityId}: no source bytes were available to rewrite, so its `
-      + 'property-set change was not applied and no line was written for it.'
-    );
-  }
-  return (
-    `Type object #${entityId}: its source line does not parse as a STEP record with a `
-    + `HasPropertySets slot (slot ${HAS_PROPERTY_SETS_SLOT}), so its property-set change was `
-    + 'not applied. The line was kept as it stands, carrying the session\'s other edits, rather '
-    + 'than dropped — but any replacement property set this export generated for it is '
-    + 'unreferenced. Repair the record in the source file and export again.'
-  );
+): ExportWarningDetail {
+  return reason === 'no-source-bytes' ? warningDetail('typeSetNoSource', { id: entityId })
+    : warningDetail('typeSetNoSlot', { id: entityId, slot: HAS_PROPERTY_SETS_SLOT });
 }

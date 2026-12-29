@@ -5,6 +5,18 @@
 import { solarReviewIt } from './it/solar-review';
 import type { Catalogue } from '../registry';
 import { paramDefinitionIt } from './it/param-definition';
+import { siteLayersIt } from './it/site-layers';
+import { noticesIt } from './it/notices';
+import { editRefusalsIt } from './it/edit-refusals';
+import { featureRefusalsIt } from './it/feature-refusals';
+import { storageRefusalsIt } from './it/storage-refusals';
+import { workflowRefusalsIt } from './it/workflow-refusals';
+import { readingRefusalsIt } from './it/reading-refusals';
+import { panelHintsIt } from './it/panel-hints';
+import { terrainRefusalsIt } from './it/terrain-refusals';
+import { exportWarningsIt } from './it/export-warnings';
+import { fileOpeningIt } from './it/file-opening';
+import { captureValidationRefusalsIt } from './it/capture-validation-refusals';
 import { productEditorIt } from './it/product-editor';
 import { ifcrenderIt } from './it/ifcrender';
 import { pack01It } from './it/pack-01';
@@ -54,6 +66,7 @@ import { pack41It } from './it/pack-41';
 import { pack42It } from './it/pack-42';
 import { pack43It } from './it/pack-43';
 import { pack44It } from './it/pack-44';
+import { sitePlanIt } from './it/site-plan';
 import { pack45It } from './it/pack-45';
 import { pack46It } from './it/pack-46';
 import { pack47It } from './it/pack-47';
@@ -115,6 +128,7 @@ export default {
   ...pack43It,
   ...pack44It,
   ...pack45It,
+  ...sitePlanIt,
   ...pack46It,
   ...pack47It,
   ...viewportLightingIt,
@@ -123,4 +137,16 @@ export default {
   ...storeyManagerIt,
   ...lcaPanelIt,
   ...paramDefinitionIt,
+  ...siteLayersIt,
+  ...noticesIt,
+  ...editRefusalsIt,
+  ...featureRefusalsIt,
+  ...storageRefusalsIt,
+  ...workflowRefusalsIt,
+  ...readingRefusalsIt,
+  ...panelHintsIt,
+  ...terrainRefusalsIt,
+  ...exportWarningsIt,
+  ...fileOpeningIt,
+  ...captureValidationRefusalsIt,
 } satisfies Catalogue;

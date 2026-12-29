@@ -16,6 +16,7 @@ import { useViewerStore } from '@/store';
 import { STOREY_CONTEXT_MODES, type StoreyContextMode } from '@/store/slices/storeyContextSlice';
 import { useTranslation } from '@/i18n';
 import { HudPopover, HudPopoverContent, HudPopoverTrigger, HudSegmented } from '../../viewport-ui/hud';
+import { PlainButton } from '@/components/ui/plain-button';
 
 const ICONS: Record<StoreyContextMode, (className: string) => ReactNode> = {
   hide: (className) => <ArrowDownToLine aria-hidden className={className} />,
@@ -33,17 +34,16 @@ export function StoreyContextControl() {
   return (
     <HudPopover>
       <HudPopoverTrigger asChild>
-        <button
-          type="button"
+        <PlainButton
           data-storey-context={mode}
           aria-label={label}
           title={label}
           className={mode === 'all'
-            ? 'shrink-0 rounded-sm p-0.5 text-muted-foreground hover:bg-accent'
-            : 'shrink-0 rounded-sm p-0.5 text-overlay-accent hover:bg-accent'}
+            ? 'shrink-0 rounded-sm p-0.5 text-muted-foreground hover:bg-accent focus-visible:ring-inset'
+            : 'shrink-0 rounded-sm p-0.5 text-overlay-accent hover:bg-accent focus-visible:ring-inset'}
         >
           {ICONS[mode]('h-3.5 w-3.5')}
-        </button>
+        </PlainButton>
       </HudPopoverTrigger>
       <HudPopoverContent align="start" className="flex flex-col gap-1.5">
         <div className="px-0.5 text-2xs font-medium text-muted-foreground">{t('storeyContext.group')}</div>

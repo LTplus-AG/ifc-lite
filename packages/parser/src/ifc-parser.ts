@@ -19,6 +19,7 @@ import { RelationshipExtractor } from './relationship-extractor.js';
 import { attachOnDemandReadAccessors, type IfcDataStore } from './columnar-parser.js';
 import { scanAndBuildColumnarStore } from './columnar-store-builder.js';
 import { scanIfcEntities, type PreScannedEntityIndex, type WasmScanApi } from './entity-scanner.js';
+import { scanEntitiesInWorker } from './scan-worker-inline.js';
 import type { IfcSourceBytes } from './source-bytes.js';
 
 export interface ParseOptions {
@@ -136,6 +137,6 @@ export class IfcParser {
     options: ParseOptions = {},
   ): Promise<IfcDataStore> {
     // Scan and build columnar structures, then attach on-demand property/quantity accessors.
-    return attachOnDemandReadAccessors(await scanAndBuildColumnarStore(buffer, options));
+    return attachOnDemandReadAccessors(await scanAndBuildColumnarStore(buffer, options, scanEntitiesInWorker));
   }
 }

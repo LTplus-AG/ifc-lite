@@ -33,7 +33,7 @@
  * same.
  */
 
-import { extractGeoreferencingOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { extractGeoreferencingOnDemand, mapAxisPair, type IfcDataStore } from '@ifc-lite/parser';
 import { viewerAxisScales } from './viewer-georef-scale.js';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
 import { COORDINATE_OPERATION_STEP_TYPES } from './georef-closure.js';
@@ -150,10 +150,10 @@ function resolveModelContextWcs(dataStore: IfcDataStore, lengthUnitScale: number
 /** Relative tolerance for comparing two length unit scale factors. */
 const UNIT_SCALE_TOLERANCE = 1e-6;
 
-/** True when two length unit scales are equal within {@link UNIT_SCALE_TOLERANCE}. */
-export function unitScalesEqual(a: number, b: number): boolean {
+/** True when two unit scales are equal within a relative tolerance, for length units {@link UNIT_SCALE_TOLERANCE}. */
+export function unitScalesEqual(a: number, b: number, tolerance = UNIT_SCALE_TOLERANCE): boolean {
   const max = Math.max(Math.abs(a), Math.abs(b));
-  return a === b || max === 0 || Math.abs(a - b) <= max * UNIT_SCALE_TOLERANCE;
+  return a === b || max === 0 || Math.abs(a - b) <= max * tolerance;
 }
 
 /**
@@ -178,7 +178,7 @@ function resolveModelContextGeorefSignature(dataStore: IfcDataStore, lengthUnitS
   return {
     placement: JSON.stringify([op.operation ?? 'mapConversion', crs?.kind, crs?.name, crs?.geodeticDatum, crs?.verticalDatum,
       crs?.mapProjection, crs?.mapZone, crs?.wellKnownText, op.eastings, op.northings, op.orthogonalHeight,
-      op.xAxisAbscissa ?? 1, op.xAxisOrdinate ?? 0, ...viewerAxisScales(op, crs?.mapUnitScale, lengthUnitScale)]),
+      ...mapAxisPair(op.xAxisAbscissa, op.xAxisOrdinate), ...viewerAxisScales(op, crs?.mapUnitScale, lengthUnitScale)]),
     unitScale: crs?.mapUnitResolved === false || crs?.kind === 'geographic' ? null : crs?.mapUnitScale ?? 1,
   };
 }

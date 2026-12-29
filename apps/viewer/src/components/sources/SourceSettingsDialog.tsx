@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback } from 'react';
 import type { PluginManifest, PluginPreference, ConnectionTestResult } from '@ifc-lite/plugin-api';
 import {
   Dialog,
@@ -25,6 +25,7 @@ import {
 import { CheckCircle2, XCircle, Trash2 } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { useTranslation } from '@/i18n';
+import { useChanged } from '@/hooks/useChanged';
 
 interface SourceSettingsDialogProps {
   manifest: PluginManifest;
@@ -51,18 +52,12 @@ export function SourceSettingsDialog({
   const [testing, setTesting] = useState(false);
 
   // Re-seed the form only when the dialog transitions closed -> open. Keying
-  // the effect on `initialValues` identity wiped in-progress typing whenever
+  // this on `initialValues` identity wiped in-progress typing whenever
   // the parent re-rendered with a freshly built object.
-  const initialValuesRef = useRef(initialValues);
-  initialValuesRef.current = initialValues;
-  const wasOpenRef = useRef(false);
-  useEffect(() => {
-    if (open && !wasOpenRef.current) {
-      setValues(initialValuesRef.current);
-      setTestResult(null);
-    }
-    wasOpenRef.current = open;
-  }, [open]);
+  if (useChanged([open]) && open) {
+    setValues(initialValues);
+    setTestResult(null);
+  }
 
   const updateValue = useCallback((name: string, value: string) => {
     setValues((prev) => ({ ...prev, [name]: value }));

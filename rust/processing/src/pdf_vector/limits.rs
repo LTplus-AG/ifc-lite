@@ -35,3 +35,8 @@ pub(super) const MAX_USER_UNIT: f64 = 75000.;
 /// A tolerance under this much roundoff of the largest coordinate cannot be
 /// verified and is refused.
 pub(super) const COORD_ROUNDOFF_ULPS: f64 = 128.;
+
+/// Geometry work one page plan may spend, shared by every fill, stroke and
+/// dash step. Unit: budget charges. Preparation's dash seam checks draw from
+/// their own allowance of the same size (#14048).
+pub(super) const PAGE_WORK_BUDGET: u64 = 4_000_000;

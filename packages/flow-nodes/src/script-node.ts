@@ -28,7 +28,7 @@
 import { createSandbox, type FetchTransport, type Sandbox } from '@ifc-lite/sandbox';
 import type { BimContext } from '@ifc-lite/sdk';
 import type { Capability } from '@ifc-lite/extensions';
-import { ANY_ITEM, ANY_LIST, requireCapability, type Ctx, type FlowNodeDef } from './host.js';
+import { ANY_ITEM, ANY_LIST, requireCapability, type Ctx, type FlowHost, type FlowNodeDef } from './host.js';
 
 /**
  * A cached sandbox plus the number of network requests it has sent — the
@@ -40,6 +40,10 @@ import { ANY_ITEM, ANY_LIST, requireCapability, type Ctx, type FlowNodeDef } fro
 interface SandboxEntry {
   readonly sandbox: Promise<Sandbox>;
   requests: number;
+  /** Of the host whose script runs now; unset between scripts. Only {@link evalFor} sets it. */
+  onExportWarnings?: FlowHost['onExportWarnings'];
+  /** Settles when the last script given to {@link evalFor} has ended. */
+  lastRun: Promise<unknown>;
 }
 
 /**
@@ -78,15 +82,38 @@ function sandboxFor(
     // the lifetime of the context, turning one hiccup into a dead node.
     const sandbox = createSandbox(bim, {
       permissions, limits: { timeoutMs }, network: { grants: networkGrants, transport: counting },
+      onExportWarnings: (warnings) => created.onExportWarnings?.(warnings),
     }).catch((err) => {
       if (cache.get(key) === created) cache.delete(key);
       throw err;
     });
-    const created: SandboxEntry = { sandbox, requests: 0 };
+    const created: SandboxEntry = { sandbox, requests: 0, lastRun: Promise.resolve() };
     entry = created;
     cache.set(key, entry);
   }
   return entry;
+}
+
+/**
+ * Run `code`, with the export warnings going to `host`. Runs of several hosts
+ * can share a sandbox, which queues them, so the callback is set when this
+ * script's turn comes and not when it is asked for.
+ */
+function evalFor(entry: SandboxEntry, sandbox: Sandbox, host: FlowHost, code: string): ReturnType<Sandbox['eval']> {
+  const run = entry.lastRun.then(async () => {
+    entry.onExportWarnings = host.onExportWarnings;
+    try {
+      // Plain JavaScript by contract: skipping the TypeScript strip avoids
+      // initialising esbuild-wasm, which only works in the browser. It is also
+      // what keeps the wrapper in `evaluate` honest — the source reaches `eval`
+      // verbatim, not as something a transpiler rewrote.
+      return await sandbox.eval(code, { typescript: false });
+    } finally {
+      entry.onExportWarnings = undefined;
+    }
+  });
+  entry.lastRun = run.catch(() => { /* swallow-ok: the caller gets the error from `run`; a script that threw must not stop the ones behind it */ });
+  return run;
 }
 
 /** Evaluate `params.code` with `inputs` in scope and return its last expression. */
@@ -127,11 +154,7 @@ async function evaluate(ctx: Ctx, inputs: Readonly<Record<string, unknown>>, par
   const requestsBefore = entry.requests;
   let result: Awaited<ReturnType<Sandbox['eval']>>;
   try {
-    // Plain JavaScript by contract: skipping the TypeScript strip avoids
-    // initialising esbuild-wasm, which only works in the browser. It is also
-    // what keeps the wrapper above honest — the source reaches `eval`
-    // verbatim, not as something a transpiler rewrote.
-    result = await sandbox.eval(code, { typescript: false });
+    result = await evalFor(entry, sandbox, ctx.host, code);
   } finally {
     // In `finally`: a lane that fetched and then threw yields null under
     // lifting, and that null must not be memoised either.

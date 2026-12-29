@@ -14,6 +14,9 @@ import type { AgentBridgeDisconnectReason, AgentBridgeErrorCode, AgentBridgeStat
 /** Close code the tab uses when it gives up waiting for `welcome` (application range). */
 export const WELCOME_TIMEOUT_CLOSE = 4008;
 
+/** Close code the tab uses for a peer that floods. A browser refuses the protocol's own 1008: `close()` takes only 1000 and 3000-4999 (#14663). */
+export const FLOOD_CLOSE = 4029;
+
 const FATAL_ERRORS: Record<number, AgentBridgeErrorCode> = {
   [BridgeCloseCode.INVALID_MESSAGE]: 'invalid-message',
   [BridgeCloseCode.PAIRING_FAILED]: 'pairing-failed',

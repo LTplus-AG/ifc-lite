@@ -9,10 +9,34 @@ use super::super::admission::accept_cut;
 use super::super::sweep::mesh_to_keep;
 use crate::{ClippingProcessor, GeometryRouter, Mesh};
 
+/// Run a speculative cut and, unless it is kept, discard the failures it
+/// recorded. The cluster then falls back to the sequential exact path, which
+/// records its own; a refused attempt's failures reached `post::finish` as
+/// phantoms and blocked the cut cache (#14048).
+pub(super) fn rolled_back(clipper: &ClippingProcessor, attempt: impl FnOnce() -> bool) -> bool {
+    let checkpoint = clipper.failure_count();
+    let kept = attempt();
+    if !kept {
+        clipper.truncate_failures(checkpoint);
+    }
+    kept
+}
+
 pub(super) fn subtract(
     result: &mut Mesh,
     cands: &[UnionCand],
     members: &[usize],
+    tri_before: usize,
+    clipper: &ClippingProcessor,
+) -> bool {
+    rolled_back(clipper, || subtract_union(result, cands, members, tri_before, clipper))
+}
+
+fn subtract_union(
+    result: &mut Mesh,
+    cands: &[UnionCand],
+    members: &[usize],
+    tri_before: usize,
     clipper: &ClippingProcessor,
 ) -> bool {
     #[cfg(feature = "opening-perf-trace")]
@@ -49,7 +73,7 @@ pub(super) fn subtract(
         crate::opening_perf_trace::record(|c| c.coaxial_subtract_refusals = c.coaxial_subtract_refusals.saturating_add(1));
         return false;
     };
-    let accepted = accept_cut(result, cut, f64::INFINITY);
+    let accepted = accept_cut(result, cut, tri_before, f64::INFINITY);
     #[cfg(feature = "opening-perf-trace")]
     crate::opening_perf_trace::record(|c| c.coaxial_commits = c.coaxial_commits.saturating_add(u64::from(accepted)));
     accepted

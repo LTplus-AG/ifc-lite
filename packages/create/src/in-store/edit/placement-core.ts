@@ -20,100 +20,18 @@
  * generic so file size + cognitive scope stay manageable.
  */
 
+import { readPlacementAttributes } from './placement-read.js';
 import { asExpressIdRef } from './placement-reference.js';
+import { ensureOwnedPlacement } from './placement-ownership.js';
+import { elementUnitRefusal } from './element-unit-guard.js';
 import { attachedKind } from '../storey/storey-attached.js';
 import { refreshTopAttachmentsInStore } from '../top-attachment-refresh.js';
-import { EntityExtractor, resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 
-/** Synchronous source decoding for headless edits. The viewer may override
- * this reader at boot; overlay reads never require a source buffer. */
-export type SourceAttrsReader = (
-  dataStore: IfcDataStore,
-  expressId: number,
-) => unknown[] | null;
-
-let configuredSourceReader: SourceAttrsReader | null = (store, id) => {
-  // @raw-entity-enumeration-ok source baseline; readAttributes applies positional overlay edits
-  const byId = store.entityIndex?.byId;
-  if (!store.source?.length || !byId) return null;
-  const ref = byId.get(id);
-  return ref ? new EntityExtractor(store.source).extractEntity(ref)?.attributes ?? null : null;
-};
-
-/**
- * Override the parser-backed source reader at app boot.
- * Pass `null` to disable source reads (used by tests).
- */
-export function setSourceAttrsReader(reader: SourceAttrsReader | null): void {
-  configuredSourceReader = reader;
-}
-
-type EntityAttrs = unknown[];
-type PlacementEditor = Pick<StoreEditor, 'getNewEntity'> & Partial<Pick<StoreEditor, 'readNewEntity'>>;
-
-/** Shared source callback baseline; effective placement reads add no decoder. */
-function baseAttributes(dataStore: IfcDataStore, editor: PlacementEditor, expressId: number): EntityAttrs | null {
-  const overlay = editor.readNewEntity ? editor.readNewEntity(expressId) : editor.getNewEntity(expressId);
-  let attrs: EntityAttrs | null = null;
-  if (overlay) {
-    attrs = overlay.attributes.slice();
-  } else if (configuredSourceReader) {
-    attrs = configuredSourceReader(dataStore, expressId);
-    if (!attrs) return null;
-    attrs = attrs.slice();
-  } else {
-    // No source reader configured and no overlay entry — typical in
-    // unit tests that don't wire `setSourceAttrsReader`. Treat as
-    // "unknown entity" so callers fall back gracefully.
-    return null;
-  }
-  return attrs;
-}
-
-/** #7315: only native placement owners use current named/retyped fields.
- * The general body/profile reader retains its existing positional contract. */
-export function readPlacementAttributes(dataStore: IfcDataStore, view: MutablePropertyView, editor: PlacementEditor & Partial<Pick<StoreEditor, 'getEntityType'>>, expressId: number): EntityAttrs | null {
-  if (view.isDeleted(expressId)) return null;
-  const attributes = baseAttributes(dataStore, editor, expressId);
-  if (!attributes) return null;
-  const type = editor.getNewEntity(expressId)?.type ?? dataStore.getEntity(expressId)?.type ?? editor.getEntityType?.(expressId);
-  if (!type) return null;
-  return resolveEffectiveEntityRecord({ type, attributes }, {
-    retype: view.getEntityTypeMutation(expressId)?.newType,
-    named: view.getAttributeMutationsForEntity(expressId).map(({ name, value }) => [name, value] as const),
-    positional: view.getPositionalMutationsForEntity(expressId) ?? [],
-  }, dataStore.schemaVersion).attributes;
-}
-
-/**
- * Read the effective attribute list for an express id. Overlay-only
- * entities come from the StoreEditor; source entities come from the
- * original buffer. Positional-mutation overrides are layered on top so
- * a previously-translated point reads back its mutated coords.
- */
-export function readAttributes(
-  dataStore: IfcDataStore,
-  view: MutablePropertyView,
-  /** Only its overlay lookup is read, so the view itself will do. */
-  editor: Pick<StoreEditor, 'getNewEntity'>,
-  expressId: number,
-): EntityAttrs | null {
-  let attrs = baseAttributes(dataStore, editor, expressId);
-  if (!attrs) return null;
-  // Apply positional mutations so a partially-edited entity reflects
-  // its current state (relevant when the user translates the same
-  // entity twice — the second read must see the first delta).
-  const mutated = view.getPositionalMutationsForEntity(expressId);
-  if (mutated) {
-    for (const [index, value] of mutated.entries()) {
-      attrs[index] = value;
-    }
-  }
-  return attrs;
-}
-
+export { readAttributes, readPlacementAttributes, readRelationAttributes, setSourceAttrsReader, type SourceAttrsReader } from './placement-read.js';
 export { asExpressIdRef };
+export { ensureOwnedRecord, type OwnedRecordResult } from './record-ownership.js';
 
 export function asCoordinateTriple(value: unknown): [number, number, number] | null {
   if (!Array.isArray(value)) return null;
@@ -151,7 +69,8 @@ export interface PlacementChain {
  * Resolve the full placement chain for an IfcProduct. Returns `null`
  * if any link is missing or has the wrong shape — callers should treat
  * this as "this entity's placement isn't directly translatable" and
- * surface a clear message rather than crashing.
+ * surface a clear message rather than crashing. An element of a project with
+ * another length unit than the first one reads as null too (`elementUnitRefusal`).
  *
  * Indices follow the IfcProduct attribute order:
  *   [0] GlobalId · [1] OwnerHistory · [2] Name · [3] Description
@@ -166,6 +85,7 @@ export function resolvePlacementChain(
   editor: StoreEditor,
   expressId: number,
 ): PlacementChain | null {
+  if (elementUnitRefusal(dataStore, view, expressId)) return null;
   const productAttrs = readPlacementAttributes(dataStore, view, editor, expressId);
   if (!productAttrs) return null;
 
@@ -221,15 +141,68 @@ export function translatedCoordinates(coordinates: readonly number[], delta: rea
 }
 
 export type TranslateResult =
-  | { ok: true; oldCoordinates: [number, number, number]; newCoordinates: [number, number, number]; remesh?: number[] }
+  | {
+      ok: true;
+      oldCoordinates: [number, number, number];
+      newCoordinates: [number, number, number];
+      remesh?: number[];
+      carried?: number[];
+      leftBehind?: number[];
+    }
   | { ok: false; reason: string };
+
+function writeProductPosition(
+  dataStore: IfcDataStore,
+  view: MutablePropertyView,
+  editor: StoreEditor,
+  expressId: number,
+  chain: PlacementChain,
+  next: [number, number, number],
+  options: { readonly refreshAttachedTops?: boolean },
+): TranslateResult {
+  const type = editor.getEntityType?.(expressId)?.toUpperCase() ?? '';
+  const follows = /^(IFCROOF|IFCSLAB|IFCSLABSTANDARDCASE|IFCSLABELEMENTEDCASE)$/.test(type) || attachedKind(type) !== null;
+  // A transform batch refits once after every root has its final placement.
+  if (!follows || options.refreshAttachedTops === false) {
+    const owned = ensureOwnedPlacement(dataStore, view, editor, expressId, chain, { point: true, targetCoordinates: next });
+    if (!owned.ok) return owned;
+    const written = owned.targetCoordinates ?? next;
+    const coords = owned.pointDimensions === 2 ? [written[0], written[1]] : written;
+    editor.setPositionalAttribute(owned.chain.cartesianPointId, 0, coords);
+    return {
+      ok: true,
+      oldCoordinates: chain.coordinates,
+      newCoordinates: written,
+      ...(owned.carriedIds.length > 0 ? { carried: [...owned.carriedIds] } : {}),
+      ...(owned.leftBehindIds.length > 0 ? { leftBehind: [...owned.leftBehindIds] } : {}),
+    };
+  }
+  try {
+    const fitted = editor.runAtomic(draft => {
+      const draftView = draft.getMutationView();
+      const owned = ensureOwnedPlacement(dataStore, draftView, draft, expressId, chain, { point: true, targetCoordinates: next });
+      if (!owned.ok) throw new Error(owned.reason);
+      const written = owned.targetCoordinates ?? next;
+      const coords = owned.pointDimensions === 2 ? [written[0], written[1]] : written;
+      draft.setPositionalAttribute(owned.chain.cartesianPointId, 0, coords);
+      const remesh = refreshTopAttachmentsInStore({ dataStore, view: draftView, editor: draft }, [expressId], [expressId]);
+      const final = resolvePlacementChain(dataStore, draftView, draft, expressId);
+      if (!final) throw new Error('The translated placement cannot be read after fitting its attached top');
+      return {
+        newCoordinates: final.coordinates,
+        remesh,
+        ...(owned.carriedIds.length > 0 ? { carried: [...owned.carriedIds] } : {}),
+        ...(owned.leftBehindIds.length > 0 ? { leftBehind: [...owned.leftBehindIds] } : {}),
+      };
+    });
+    return { ok: true, oldCoordinates: chain.coordinates, ...fitted };
+  } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
+}
 
 /**
  * Translate an IfcProduct by `delta` (storey-local IFC Z-up). Reads
- * the current coordinates from the chain, adds the delta, writes back
- * via `setPositionalAttribute`. Caller is responsible for batching
- * undo (the upstream `setPositionalAttribute` action already pushes a
- * single mutation onto the model's undo stack).
+ * the current coordinates from the chain, adds the delta, clones any shared
+ * placement records first, and writes back via `setPositionalAttribute`.
  */
 export function translateProduct(
   dataStore: IfcDataStore,
@@ -243,35 +216,18 @@ export function translateProduct(
   if (!chain) {
     return {
       ok: false,
-      reason:
-        'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint chain',
+      reason: elementUnitRefusal(dataStore, view, expressId)
+        ?? 'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint chain',
     };
   }
   const next = translatedCoordinates(chain.coordinates, delta);
   if (!next) return { ok: false, reason: 'Placement translation overflow: derived coordinates must be finite' };
-  const type = editor.getEntityType?.(expressId)?.toUpperCase() ?? '';
-  const follows = /^(IFCROOF|IFCSLAB|IFCSLABSTANDARDCASE|IFCSLABELEMENTEDCASE)$/.test(type) || attachedKind(type) !== null;
-  // A transform batch refits once after every root has its final placement.
-  if (!follows || options.refreshAttachedTops === false) {
-    editor.setPositionalAttribute(chain.cartesianPointId, 0, next);
-    return { ok: true, oldCoordinates: chain.coordinates, newCoordinates: next };
-  }
-  try {
-    const fitted = editor.runAtomic(draft => {
-      draft.setPositionalAttribute(chain.cartesianPointId, 0, next);
-      const remesh = refreshTopAttachmentsInStore({ dataStore, view: draft.getMutationView(), editor: draft }, [expressId], [expressId]);
-      const final = resolvePlacementChain(dataStore, draft.getMutationView(), draft, expressId);
-      if (!final) throw new Error('The translated placement cannot be read after fitting its attached top');
-      return { newCoordinates: final.coordinates, remesh };
-    });
-    return { ok: true, oldCoordinates: chain.coordinates, ...fitted };
-  } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
+  return writeProductPosition(dataStore, view, editor, expressId, chain, next, options);
 }
 
 /**
- * Set the entity's position to an absolute storey-local coordinate.
- * Convenience over `translateProduct` when the caller has a target
- * (e.g. a numeric form bound to current coordinates).
+ * Set the entity's position to an exact absolute storey-local coordinate
+ * without `old + (new - old)` floating-point drift (#15403).
  */
 export function setProductPosition(
   dataStore: IfcDataStore,
@@ -279,15 +235,16 @@ export function setProductPosition(
   editor: StoreEditor,
   expressId: number,
   position: [number, number, number],
+  options: { readonly refreshAttachedTops?: boolean } = {},
 ): TranslateResult {
   const chain = resolvePlacementChain(dataStore, view, editor, expressId);
   if (!chain) {
     return {
       ok: false,
-      reason:
-        'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint chain',
+      reason: elementUnitRefusal(dataStore, view, expressId)
+        ?? 'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint chain',
     };
   }
   if (!position.every(Number.isFinite)) return { ok: false, reason: 'Placement coordinates must be finite' };
-  return translateProduct(dataStore, view, editor, expressId, [position[0] - chain.coordinates[0], position[1] - chain.coordinates[1], position[2] - chain.coordinates[2]]);
+  return writeProductPosition(dataStore, view, editor, expressId, chain, position, options);
 }

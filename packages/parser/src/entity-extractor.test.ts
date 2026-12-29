@@ -56,6 +56,35 @@ describe('EntityExtractor record boundary', () => {
   });
 });
 
+describe('EntityExtractor record width (#13610)', () => {
+  const ref = (record: string): EntityRef => ({
+    expressId: 1, type: 'IFCWALL', byteOffset: 0, byteLength: record.length, lineNumber: 1,
+  });
+  const attributeOf = (record: string, index: number) =>
+    new EntityExtractor(new TextEncoder().encode(record)).extractAttribute(ref(record), index);
+
+  it('builds 256 attributes and refuses 257, on both readers', () => {
+    const widest = `#1=IFCWALL(${Array(256).fill('7').join(',')});`;
+    expect(extract(widest)?.attributes).toHaveLength(256);
+    expect(attributeOf(widest, 0)).toBe(7);
+
+    const tooWide = `#1=IFCWALL(${Array(257).fill('7').join(',')});`;
+    expect(extract(tooWide)).toBeNull();
+    expect(attributeOf(tooWide, 0)).toBeUndefined();
+  });
+
+  // The aggregates real files are wide in are lists, not attributes: a bound
+  // near a million values would drop this 300,000-triangle face set.
+  it('builds a face set of 300,000 triangles', () => {
+    const triangles = Array(300_000).fill('(1,2,3)').join(',');
+    const faceSet = extract(`#1=IFCTRIANGULATEDFACESET(#2,$,.T.,(${triangles}),$);`);
+    expect(faceSet?.attributes).toHaveLength(5);
+    const rows = faceSet?.attributes[3] as number[][];
+    expect(rows).toHaveLength(300_000);
+    expect(rows[299_999]).toEqual([1, 2, 3]);
+  });
+});
+
 describe('EntityExtractor MAX_PARSE_DEPTH guard', () => {
   // parseAttributeValue recurses once per nesting level of a parenthesised
   // list/typed-value attribute. Unguarded, a hostile or corrupted file can

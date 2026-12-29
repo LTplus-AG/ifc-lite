@@ -21,6 +21,7 @@ import { trackExportCompleted } from '@/lib/analytics';
 import { useMemo, useRef, useState } from 'react';
 import { Palette } from 'lucide-react';
 import { DEFAULT_FLAVOR_ID, type Flavor } from '@ifc-lite/extensions';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useExtensionHost } from '@/sdk/ExtensionHostProvider';
 import { toast } from '@/components/ui/toast';
@@ -317,11 +318,9 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
               onDuplicate={(id) => void handleDuplicate(id)}
               onCreate={(opts) => void handleCreate(opts)}
             />
-            <input
+            <HiddenFileInput
               ref={fileInputRef}
-              type="file"
               accept=".iflv"
-              className="hidden"
               onChange={(e) => {
                 void handleFiles(e.target.files);
                 e.target.value = '';

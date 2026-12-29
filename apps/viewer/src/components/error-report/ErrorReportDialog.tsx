@@ -10,6 +10,9 @@ import { isPublicSharingConsent } from '@ifc-lite/report-contract';
 import type { ReportDiagnostics, ReportReceipt, ReportSession } from '@ifc-lite/report-contract';
 import { useTranslation } from '@/i18n';
 import type { ReportContext } from '@/lib/error-reports/context';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { ReportClient, ReportRequestError, safeAgreementUrl, safeIssueUrl } from '@/services/error-reports/client';
@@ -17,6 +20,8 @@ import { ReportSubmission, type ReviewedReport } from '@/services/error-reports/
 import { ReportIssueDestination, type IssueChoice } from './ReportIssueDestination';
 import { PublicModelReceipt } from './PublicModelReceipt';
 import { emptyAttachment, publicConsent, ReportAttachment, validAttachment, type AttachmentChoice } from './ReportAttachment';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { refusalFrom, RefusalError, shownRefusal, type Refusal } from '@/lib/refusal';
 
 export function ErrorReportDialog({ context, onClose, client: injectedClient }: { context: ReportContext; onClose: () => void; client?: ReportClient }) {
   const { t } = useTranslation();
@@ -39,7 +44,7 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
   const deleting = useRef(false);
   const [publicationPending, setPublicationPending] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Refusal | null>(null);
   const [uploaded, setUploaded] = useState(0);
   const submission = useRef<ReportSubmission | undefined>(undefined);
   const abort = useRef<AbortController | undefined>(undefined);
@@ -65,7 +70,7 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
       }
     });
     return () => { controller.abort(); abort.current?.abort(); };
-  }, [client]);
+  }, [client, context.resumeReportId]);
 
   const publicationChanged = useChanged([client, receipt?.id, receipt?.status, receipt?.publicationHold, deleteState]);
   if (publicationChanged && receipt?.status === 'submitted' && !receipt.publicationHold && deleteState === 'idle') {
@@ -114,16 +119,16 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
   const receiptRefresh = useAsyncRun({ key: receipt?.id, label: 'report receipt refresh' });
   async function deletePrivateReport() {
     if (!receipt || deleting.current) return;
-    deleting.current = true; setDeleteState('deleting'); setError('');
+    deleting.current = true; setDeleteState('deleting'); setError(null);
     try {
       const deleted = await client.request<ReportReceipt>(`/${encodeURIComponent(receipt.id)}`, 'DELETE');
-      if (deleted.status !== 'deleted' || deleted.id !== receipt.id) throw new Error('Deletion was not confirmed. Please retry.');
+      if (deleted.status !== 'deleted' || deleted.id !== receipt.id) throw new RefusalError(featureRefusal('report.deletionOpen'));
       receiptRefresh.reset();
       forgetReport(receipt.id);
       setReceipt({ ...deleted, issueUrl: deleted.issueUrl ?? receipt.issueUrl });
       setDeleteState('idle');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Deletion failed');
+      setError(refusalFrom(reason));
       setDeleteState('confirm');
     } finally { deleting.current = false; }
   }
@@ -134,7 +139,7 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
         const next = await client.request<ReportReceipt>(`/${encodeURIComponent(receipt.id)}`, 'GET', undefined, signal);
         if (isCurrent()) restoreReceipt(next);
       }
-      catch (reason) { if (isCurrent()) setError(reason instanceof Error ? reason.message : 'Request failed'); }
+      catch (reason) { if (isCurrent()) setError(refusalFrom(reason)); }
     });
   }
 
@@ -160,9 +165,9 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
     const controller = new AbortController();
     abort.current = controller;
     submission.current ??= new ReportSubmission(review, client, existing);
-    setBusy(true); setError('');
+    setBusy(true); setError(null);
     inFlight.current = submission.current.send(controller.signal, setUploaded).then(setReceipt).catch(reason => {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Request failed');
+      if (!controller.signal.aborted) setError(refusalFrom(reason));
     }).finally(() => { setBusy(false); inFlight.current = undefined; });
   }
   async function closeDialog() {
@@ -184,25 +189,25 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
         else if (context.resumeReportId) { await client.request(`/${encodeURIComponent(context.resumeReportId)}`, 'DELETE'); forgetReport(context.resumeReportId); }
         if (isCurrent()) onClose();
       }
-      catch (reason) { setError(reason instanceof Error ? reason.message : 'Cancellation failed'); }
+      catch (reason) { setError(refusalFrom(reason)); }
     });
   }
 
   const issueUrl = safeIssueUrl(receipt?.issueUrl);
   const agreementUrl = safeAgreementUrl(submission.current?.agreementReceipt?.pdfUrl ?? (receipt?.agreementAccepted ? `/api/reports/${receipt.id}/agreement.pdf` : undefined));
   return <Dialog open onOpenChange={open => { if (!open) void closeDialog(); }}>
-    <DialogContent className="ph-no-capture ph-mask max-h-[90vh] overflow-y-auto" hideCloseButton={busy || deleteState === 'deleting'} onEscapeKeyDown={event => { if (inFlight.current || deleting.current) event.preventDefault(); }} onPointerDownOutside={event => { if (inFlight.current || deleting.current) event.preventDefault(); }}>
+    <DialogContent className="ph-no-capture ph-mask max-h-9/10 overflow-y-auto" hideCloseButton={busy || deleteState === 'deleting'} onEscapeKeyDown={event => { if (inFlight.current || deleting.current) event.preventDefault(); }} onPointerDownOutside={event => { if (inFlight.current || deleting.current) event.preventDefault(); }}>
       <DialogHeader><DialogTitle>{t(receipt?.status === 'deleted' ? 'errorReport.deletedTitle' : receipt?.status === 'manual_review' ? 'errorReport.ndaRequestReceived' : receipt ? 'errorReport.sent' : review ? 'errorReport.reviewTitle' : 'errorReport.invite')}</DialogTitle>
         <DialogDescription>{t(receipt?.status === 'deleted' ? 'errorReport.deletedDescription' : receipt?.status === 'manual_review' ? 'errorReport.manual' : receipt ? 'errorReport.receivedDescription' : 'errorReport.intro')}</DialogDescription></DialogHeader>
       {receipt ? <div className="space-y-3">
         <p>{t('errorReport.receipt', { id: receipt.id })}</p>
         {receipt.status === 'submitted' && deleteState === 'idle' && <><output>{t(receipt.publicationHold ? 'errorReport.publicationHeld' : publicationPending ? 'errorReport.publicationPending' : 'errorReport.publishing')}</output><Button variant="outline" onClick={() => { void refreshReceipt(); }}>{t('errorReport.checkStatus')}</Button></>}
         {receipt.status === 'manual_review' && deleteState === 'idle' && <><Button variant="outline" onClick={() => { void refreshReceipt(); }}>{t('errorReport.checkStatus')}</Button></>}
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert">{shownRefusal(error, t)}</p>}
         {issueUrl && <a href={issueUrl} target="_blank" rel="noreferrer">{t('errorReport.issue')}</a>}
         <PublicModelReceipt receipt={receipt} client={client} onChange={next => setReceipt(current => current?.status === 'deleted' ? current : next)} disabled={deleteState !== 'idle'} />
         {receipt.status !== 'deleted' && agreementUrl && <a className="block" href={agreementUrl} target="_blank" rel="noreferrer">{t('errorReport.agreementReceipt')}</a>}
-        {receipt.status !== 'deleted' && (deleteState === 'idle' ? <Button variant="outline" onClick={() => { setError(''); setDeleteState('confirm'); }}>{t('errorReport.deletePrivate')}</Button> : <div className="space-y-2 rounded border border-destructive/40 p-3">
+        {receipt.status !== 'deleted' && (deleteState === 'idle' ? <Button variant="outline" onClick={() => { setError(null); setDeleteState('confirm'); }}>{t('errorReport.deletePrivate')}</Button> : <div className="space-y-2 rounded border border-destructive/40 p-3">
           <p>{t('errorReport.deleteConfirm')}</p>
           <p>{t('errorReport.deletePublicUnchanged')}</p>
           <p>{t('errorReport.deleteRetention')}</p>
@@ -214,14 +219,14 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
       </div> : !session || restoring ? <div><output>{t(unavailable ? 'errorReport.unavailable' : 'errorReport.loading')}</output>{unavailable && <Button onClick={() => { void closeDialog(); }}>{t('common.close')}</Button>}</div> : <>
         {!review ? <div className="space-y-3 text-sm">
           <p>{t('errorReport.publicText')}</p>
-          <label className="block">{t('errorReport.title')}<input className="block w-full rounded border bg-background p-2" disabled={!!existing} value={title} maxLength={180} onChange={event => setTitle(event.target.value)} /></label>
-          <label className="block">{t('errorReport.description')}<textarea className="block min-h-24 w-full rounded border bg-background p-2" disabled={!!existing} value={description} maxLength={10000} onChange={event => setDescription(event.target.value)} /></label>
+          <label className="block">{t('errorReport.title')}<Input className="block h-auto rounded border-border bg-background p-2 disabled:opacity-100" disabled={!!existing} value={title} maxLength={180} onChange={event => setTitle(event.target.value)} /></label>
+          <label className="block">{t('errorReport.description')}<Textarea className="block min-h-24 rounded border-border bg-background p-2 disabled:opacity-100" disabled={!!existing} value={description} maxLength={10000} onChange={event => setDescription(event.target.value)} /></label>
           {!existing && <ReportIssueDestination correlation={context.correlation} enabled={!!session.issueLinkingEnabled} client={client} value={issueChoice} onChange={setIssueChoice} />}
           {existing ? <div>
             <p>{t('errorReport.resume')}</p>
             {existing.uploadSource && <p>{t('errorReport.source', { name: existing.uploadSource.name, size: existing.uploadSource.size })}</p>}
-            {(customApproved || (existing.uploadSource && existing.upload?.status !== 'ready')) && <label>{t('errorReport.chooseFile')}<input type="file" accept=".ifc,.ifczip,.ifcx" onChange={event => setAttachment({ ...attachment, file: event.target.files?.[0] })} /></label>}
-            {customApproved && <label className="block"><input type="checkbox" checked={attachment.uploadConsent} onChange={event => setAttachment({ ...attachment, uploadConsent: event.target.checked })} /> {t('errorReport.uploadConsent')}</label>}
+            {(customApproved || (existing.uploadSource && existing.upload?.status !== 'ready')) && <label>{t('errorReport.chooseFile')}<Input type="file" className="inline-block h-auto w-auto rounded-none border-0 p-0" accept=".ifc,.ifczip,.ifcx" onChange={event => setAttachment({ ...attachment, file: event.target.files?.[0] })} /></label>}
+            {customApproved && <label className="block"><Checkbox className="align-middle" checked={attachment.uploadConsent} onCheckedChange={checked => setAttachment({ ...attachment, uploadConsent: checked })} /> {t('errorReport.uploadConsent')}</label>}
             {!resumeFileValid && <p>{t('errorReport.resumeMismatch')}</p>}
           </div> : <ReportAttachment context={context} session={session} value={attachment} onChange={setAttachment} />}
           <Button disabled={!canReview} onClick={prepareReview}>{t('errorReport.review')}</Button>
@@ -239,7 +244,7 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
           </div>}
           {!busy && !submission.current && <p>{t('errorReport.notUploaded')}</p>}
           {busy && <output>{review.file ? uploaded === review.file.size ? t('errorReport.verifying') : t('errorReport.progress', { done: uploaded, total: review.file.size }) : t('errorReport.sending')}</output>}
-          {error && <p role="alert">{t('errorReport.failed', { reason: error })}</p>}
+          {error && <p role="alert">{t('errorReport.failed', { reason: shownRefusal(error, t) })}</p>}
           <div className="flex gap-2">
             <Button disabled={busy} onClick={send}>{t(error ? 'errorReport.retry' : 'errorReport.submit')}</Button>
             {!submission.current && <Button variant="outline" disabled={busy} onClick={() => setReview(undefined)}>{t('errorReport.edit')}</Button>}

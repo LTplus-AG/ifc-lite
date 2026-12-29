@@ -83,6 +83,12 @@ impl Execution {
             };
 
             let tri = Triangle::new(v0, v1, v2);
+            // `f64::min`/`max` skip NaN, so the bounds tests below could
+            // delete a non-finite triangle that `clip` keeps. Keep it here too.
+            if !finite(&v0) || !finite(&v1) || !finite(&v2) {
+                append(&mut result, &tri, n0);
+                continue;
+            }
             let tri_min_x = v0.x.min(v1.x).min(v2.x);
             let tri_max_x = v0.x.max(v1.x).max(v2.x);
             let tri_min_y = v0.y.min(v1.y).min(v2.y);
@@ -194,10 +200,6 @@ impl ClipBuffers {
         self.outside.clear();
         self.remaining.clear();
         let planes = inward_planes(min, max);
-        if !finite(&tri.v0) || !finite(&tri.v1) || !finite(&tri.v2) {
-            append(result, &tri, normal);
-            return;
-        }
 
         self.remaining.push(tri);
         for plane in &planes {
@@ -230,7 +232,7 @@ struct Corner {
 }
 
 /// Interpolate from front to back on both cut edges. On a numerically
-/// indeterminate split the caller carries the original triangle forward.
+/// indeterminate split the caller keeps the original triangle whole.
 fn crossings(f1: Corner, b1: Corner, f2: Corner, b2: Corner) -> Option<[Point3<f64>; 2]> {
     let denom1 = f1.distance - b1.distance;
     let denom2 = f2.distance - b2.distance;
@@ -279,8 +281,11 @@ fn split(
         [true, true, false] => (a, b, c, false),
     };
     if one_inside {
+        // An indeterminate split here means the lone front corner sits within
+        // 1e-12 of the band edge, so every corner is behind the plane itself:
+        // the triangle is outside. Carrying it inside deleted it.
         let Some([p1, p2]) = crossings(first, second, first, third) else {
-            return inside.push(tri.clone());
+            return outside.push(tri.clone());
         };
         inside.push(Triangle::new(first.point, p1, p2));
         outside.push(Triangle::new(p1, second.point, third.point));

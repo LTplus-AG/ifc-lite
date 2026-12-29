@@ -13,13 +13,14 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
 import { completeAfterReleasedReplays, splitReleasedForReplay } from '@/lib/geometry-backing/released-scene-replay';
 import { flushPlacementGeometry } from '@/lib/model-placement/bounds-revision';
-import { placeNewMeshesAtCurrentLevel } from '@/lib/level-arrival';
+import { liftArrivals } from './lift-arrivals';
 import { notifyGeometryUploadedToGpu } from '@/hooks/ingest/earlyScoutSlot';
 import { takeLandXmlGpuUploaded } from '../../hooks/ingest/landXmlGpuOwnership.js';
 import { activeLoadTrace } from '@/lib/perf/activeLoadTrace';
 import { isQuantizedEnabled } from '../../utils/quantizedConfig.js';
 import { runGpuUpload } from './gpu-upload-guard';
 import { geometryMeshKey } from './geometry-mesh-key';
+import { markContextGpuOwnership } from '@/lib/site-context/context-budget-session';
 
 export interface QueuePumpArgs {
   queuePumpTimerRef: MutableRefObject<ReturnType<typeof globalThis.setTimeout> | null>;
@@ -66,10 +67,14 @@ export interface UploadStreamingMeshesArgs {
   geometry: MeshData[];
   currentLength: number;
   unchangedLength: boolean;
+  /** Queue the meshes for the frame-by-frame upload; a finalize follows. */
   isStreaming: boolean;
+  /** No more meshes of this source will arrive. */
+  sourceComplete: boolean;
   isIncremental: boolean;
   isNewFile: boolean;
   currentLevelY: ReadonlyMap<number, number> | undefined;
+  modelIdToIndex?: ReadonlyMap<string, number>;
   lastGeometryLengthRef: MutableRefObject<number>;
   processedMeshIdsRef: MutableRefObject<Set<string>>;
   ensureQueuePump: () => void;
@@ -89,9 +94,11 @@ export function extractAndUploadStreamingMeshes(args: UploadStreamingMeshesArgs)
     currentLength,
     unchangedLength,
     isStreaming,
+    sourceComplete,
     isIncremental,
     isNewFile,
     currentLevelY,
+    modelIdToIndex,
     lastGeometryLengthRef,
     processedMeshIdsRef,
     ensureQueuePump,
@@ -127,9 +134,10 @@ export function extractAndUploadStreamingMeshes(args: UploadStreamingMeshesArgs)
   if (newMeshes.length > 0) {
     const trace = isStreaming ? activeLoadTrace() : NOOP_LOAD_TRACE;
     const arrived = newMeshes;
-    newMeshes = trace.span('stream.place', () => placeNewMeshesAtCurrentLevel(arrived, currentLevelY ?? new Map()));
+    trace.span('stream.place', () => liftArrivals(arrived, currentLevelY));
     const pipeline = renderer.getPipeline();
     if (pipeline) {
+      markContextGpuOwnership(scene, newMeshes, modelIdToIndex);
       if (isStreaming) {
         const queued = newMeshes;
         trace.span('stream.queue', () => scene.queueMeshes(queued));
@@ -158,6 +166,6 @@ export function extractAndUploadStreamingMeshes(args: UploadStreamingMeshesArgs)
 
   if (!appendFailed) {
     lastGeometryLengthRef.current = currentLength;
-    if (!isStreaming) completeAfterReleasedReplays(() => scene.setTriangleCountReplayComplete?.(true));
+    if (sourceComplete) completeAfterReleasedReplays(() => scene.setTriangleCountReplayComplete?.(true));
   }
 }

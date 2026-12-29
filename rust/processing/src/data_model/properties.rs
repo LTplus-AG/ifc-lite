@@ -5,14 +5,15 @@
 //! Property set extraction.
 
 use super::property_value::{
-    fmt_number, infer_data_type, member_list, property_reference_label, shared_member_type, resolve_complex_property_value,
+    infer_data_type, member_list, number_text, property_reference_label, shared_member_type, resolve_complex_property_value,
     resolve_single_value, spent_listing,
 };
 use ifc_lite_core::limits::{complex_property_listing_bytes, ComplexPropertyBudget};
 use ifc_lite_core::IfcType;
+use super::refused::RefusedRecords;
 use super::jobs::SplitDecoder;
 use super::types::{EntityJob, Property, PropertySet};
-use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
+use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder};
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -22,6 +23,7 @@ pub(super) fn extract_properties(
     jobs: &[&EntityJob],
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
+    refused: &RefusedRecords,
 ) -> Vec<PropertySet> {
     // First, collect all PropertySet entities
     // PERF: Use eq_ignore_ascii_case to avoid string allocation per comparison
@@ -40,7 +42,7 @@ pub(super) fn extract_properties(
     let mut sets: Vec<(PropertySet, Vec<(usize, u32)>)> = pset_jobs
         .par_iter()
         .map_init(
-            || SplitDecoder::new(content, entity_index),
+            || SplitDecoder::new(content, entity_index).reporting_to(refused),
             |split, job| {
                 let local_decoder = split.next_job(job);
                 let entity = local_decoder.decode_at(job.start, job.end).ok()?;
@@ -104,7 +106,7 @@ pub(super) fn extract_properties(
         )
         .flatten()
         .collect();
-    resolve_complex_properties(&mut sets, content, entity_index);
+    resolve_complex_properties(&mut sets, content, entity_index, refused);
     sets.into_iter().map(|(set, _)| set).collect()
 }
 
@@ -120,11 +122,13 @@ fn resolve_complex_properties(
     sets: &mut [(PropertySet, Vec<(usize, u32)>)],
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
+    refused: &RefusedRecords,
 ) {
     if sets.iter().all(|(_, complex)| complex.is_empty()) {
         return;
     }
     let mut decoder = EntityDecoder::with_arc_index(content, entity_index.clone());
+    refused.watch(&mut decoder);
     let mut budget = ComplexPropertyBudget::for_input(content.len());
     // Walked once per complex property id; a repeat listing reuses the value,
     // charged what it keeps (`ComplexPropertyBudget::listing`).
@@ -134,6 +138,7 @@ fn resolve_complex_properties(
             resolve_complex_into(&mut set.properties[index], prop_id, &mut decoder, &mut budget, &mut memo);
         }
     }
+    refused.collect(&decoder);
     if budget.cuts() > 0 {
         tracing::warn!(
             cuts = budget.cuts(),
@@ -202,7 +207,6 @@ pub(super) fn member_display(entity: &DecodedEntity, decoder: &mut EntityDecoder
 }
 
 fn read_property(entity: &DecodedEntity, decoder: &mut EntityDecoder, property_name: String) -> Option<Property> {
-    use ifc_lite_core::AttributeValue;
     let ty = entity.ifc_type.as_str().to_uppercase();
 
     // `values` mirrors the WASM `parsePropertyValue().values` candidate array
@@ -220,17 +224,13 @@ fn read_property(entity: &DecodedEntity, decoder: &mut EntityDecoder, property_n
         // Carries the one type its members share (#5224).
         "IFCPROPERTYENUMERATEDVALUE" => {
             let vals = entity.get(slot::IfcPropertyEnumeratedValue::ENUMERATION_VALUES.index());
-            let members = member_list(vals);
-            let joined = members.as_ref().map(|m| m.join(", ")).unwrap_or_default();
-            (joined, "string".into(), shared_member_type(vals), members)
+            members_value(vals)
         }
 
         // [Name, Description, ListValues (list), Unit]
         "IFCPROPERTYLISTVALUE" => {
             let vals = entity.get(slot::IfcPropertyListValue::LIST_VALUES.index());
-            let members = member_list(vals);
-            let joined = members.as_ref().map(|m| m.join(", ")).unwrap_or_default();
-            (joined, "string".into(), shared_member_type(vals), members)
+            members_value(vals)
         }
 
         // [Name, Description, UpperBoundValue, LowerBoundValue, Unit, SetPointValue]
@@ -238,36 +238,27 @@ fn read_property(entity: &DecodedEntity, decoder: &mut EntityDecoder, property_n
             let upper_attr = entity.get(slot::IfcPropertyBoundedValue::UPPER_BOUND_VALUE.index());
             let lower_attr = entity.get(slot::IfcPropertyBoundedValue::LOWER_BOUND_VALUE.index());
             let set_point_attr = entity.get(slot::IfcPropertyBoundedValue::SET_POINT_VALUE.index());
-            let upper = upper_attr.and_then(|v| v.as_float());
-            let lower = lower_attr.and_then(|v| v.as_float());
-            let set_point = set_point_attr.and_then(|v| v.as_float());
-            let display_value = set_point.or(upper).or(lower);
+            let upper = upper_attr.and_then(number_text);
+            let lower = lower_attr.and_then(number_text);
+            let set_point = set_point_attr.and_then(number_text);
+            let display_value = set_point.as_ref().or(upper.as_ref()).or(lower.as_ref());
             match display_value {
                 None => (String::new(), "null".into(), None, None),
-                Some(dv) => {
-                    let mut display = fmt_number(dv);
-                    if let (Some(lo), Some(hi)) = (lower, upper) {
+                Some(shown) => {
+                    let mut display = shown.clone();
+                    if let (Some(lo), Some(hi)) = (&lower, &upper) {
                         // en-dash to match the WASM display exactly.
-                        display.push_str(&format!(" [{} \u{2013} {}]", fmt_number(lo), fmt_number(hi)));
+                        display.push_str(&format!(" [{lo} \u{2013} {hi}]"));
                     }
                     let data_type = infer_data_type(set_point_attr)
                         .or_else(|| infer_data_type(upper_attr))
                         .or_else(|| infer_data_type(lower_attr));
-                    // Every defined bound is a candidate, deduped exactly like
-                    // the WASM side: lower always; upper unless == lower;
-                    // setPoint unless it equals either bound.
+                    // Every defined bound is a candidate, each once, in the
+                    // WASM side's order: lower, upper, set point.
                     let mut candidates: Vec<String> = Vec::new();
-                    if let Some(lo) = lower {
-                        candidates.push(fmt_number(lo));
-                    }
-                    if let Some(hi) = upper {
-                        if Some(hi) != lower {
-                            candidates.push(fmt_number(hi));
-                        }
-                    }
-                    if let Some(sp) = set_point {
-                        if Some(sp) != lower && Some(sp) != upper {
-                            candidates.push(fmt_number(sp));
+                    for text in [lower, upper, set_point].into_iter().flatten() {
+                        if !candidates.contains(&text) {
+                            candidates.push(text);
                         }
                     }
                     let values = if candidates.is_empty() { None } else { Some(candidates) };
@@ -329,6 +320,8 @@ fn read_property(entity: &DecodedEntity, decoder: &mut EntityDecoder, property_n
         _ => return None,
     };
 
+    let (unit_ref, invalid_unit_ref) = property_unit_reference(entity, decoder);
+
     Some(Property {
         property_name,
         property_value,
@@ -336,5 +329,61 @@ fn read_property(entity: &DecodedEntity, decoder: &mut EntityDecoder, property_n
         data_type,
         data_type_mixed,
         values,
+        unit_scale: None,
+        unit_status: None,
+        unit_symbol: None,
+        unit_ref,
+        invalid_unit_ref,
     })
+}
+
+fn property_unit_reference(
+    entity: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+) -> (Option<u32>, bool) {
+    let value = match entity.ifc_type {
+        IfcType::IfcPropertySingleValue => entity.attr(slot::IfcPropertySingleValue::UNIT),
+        IfcType::IfcPropertyListValue => entity.attr(slot::IfcPropertyListValue::UNIT),
+        IfcType::IfcPropertyBoundedValue => entity.attr(slot::IfcPropertyBoundedValue::UNIT),
+        IfcType::IfcPropertyEnumeratedValue => {
+            let Some(reference) = entity.attr(slot::IfcPropertyEnumeratedValue::ENUMERATION_REFERENCE) else {
+                return (None, true);
+            };
+            if matches!(reference, AttributeValue::Null) {
+                return (None, false);
+            }
+            let Some(enumeration) = reference.as_entity_ref().and_then(|id| decoder.decode_by_id(id).ok())
+                .filter(|entity| entity.ifc_type == IfcType::IfcPropertyEnumeration)
+            else {
+                return (None, true);
+            };
+            return read_unit_reference(enumeration.attr(slot::IfcPropertyEnumeration::UNIT));
+        }
+        _ => return (None, false),
+    };
+    read_unit_reference(value)
+}
+
+fn read_unit_reference(value: Option<&AttributeValue>) -> (Option<u32>, bool) {
+    match value {
+        Some(AttributeValue::Null) => (None, false),
+        Some(value) => {
+            let reference = value.as_entity_ref();
+            (reference, reference.is_none())
+        }
+        None => (None, true),
+    }
+}
+
+/// An enumerated / list value: the members joined, or the `null` kind when
+/// the join is empty (the slot is absent, empty, holds only nulls, or only
+/// empty strings) -- the WASM `values.join(', ') || null`
+/// (`property-value-parser.ts`), which keeps its candidates either way. A
+/// `string` kind with an empty value would read as a present empty-string
+/// property.
+fn members_value(vals: Option<&ifc_lite_core::AttributeValue>) -> (String, String, Option<String>, Option<Vec<String>>) {
+    let members = member_list(vals);
+    let joined = members.as_ref().map(|m| m.join(", ")).unwrap_or_default();
+    let kind = if joined.is_empty() { "null" } else { "string" };
+    (joined, kind.into(), shared_member_type(vals), members)
 }

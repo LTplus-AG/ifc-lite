@@ -65,7 +65,7 @@ import { downloadBlob } from '@/lib/export/download';
 import { toast } from '@/components/ui/toast';
 import { formatScaleFactorLabel, formatSheetScaleLabel } from '@ifc-lite/drawing-2d';
 import { collectViewMeshes } from '@/lib/export/view-pdf/collect-view-meshes';
-import { readViewZoom } from '@/lib/export/view-pdf/view-pdf-export-source';
+import { assertViewPdfSourceCurrent, readViewZoom } from '@/lib/export/view-pdf/view-pdf-export-source';
 import { resolveKeptHalfSpace } from '@/lib/export/view-pdf/view-section-plane';
 import {
   estimateViewPdfLayout,
@@ -92,8 +92,7 @@ import type {
  * recorder, which is the only way to prove that a control the user moved
  * actually reaches the exporter. That is not hypothetical here: the hidden-edges
  * switch once shipped frozen at its mount-time default because a `useCallback`
- * dependency array missed it, and the PDF came out byte-identical whatever the
- * user did. There is no exhaustive-deps lint in this repo to catch the next one.
+ * dependency array missed it, and the PDF came out byte-identical.
  */
 export type ViewPdfExporter = (input: ViewPdfExportInput) => Promise<ViewPdfExportResult>;
 
@@ -106,7 +105,6 @@ interface PdfViewExportDialogProps {
 
 /** The drafting scales offered as presets, coarsest detail last. */
 const SCALE_PRESETS = [10, 20, 50, 100, 200, 500] as const;
-
 
 export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfViewExportDialogProps) {
   const { t } = useTranslation();
@@ -151,7 +149,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
   }, []);
 
   // Released CPU geometry (#10264) is read back first; resident geometry reads synchronously.
-  const { source, status: sourceStatus } = useViewPdfSource(open, [models, geometryResult, hiddenEntities, isolatedEntities, typeVisibility, structuralViewMode,
+  const { source, status: sourceStatus, reason: sourceReason } = useViewPdfSource(open, [models, geometryResult, hiddenEntities, isolatedEntities, typeVisibility, structuralViewMode,
     sectionPlane, selectedStoreys, classFilter, projectionMode, mutationVersion, mutationViews]);
 
   const camera = source?.camera ?? null;
@@ -162,6 +160,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
   // move the view (notably the projection switch below).
   const zoom = useMemo(
     () => (open ? readViewZoom() : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the camera zoom is not store state, so a projection switch is what tells this memo to sample it again
     [open, projectionMode],
   );
 
@@ -219,7 +218,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
       console.debug('[pdf-view] page estimate failed:', err);
       return null;
     }
-  }, [camera, drawnMeshes, scaleFactor, showScaleStamp]);
+  }, [camera, drawnMeshes, scaleFactor, showScaleStamp, source]);
   const oversize = preview?.oversize ?? false;
   const canExport = camera !== null && drawnMeshes.length > 0 && scaleFactor !== null && !oversize;
 
@@ -239,6 +238,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
         const { produceNativeViewPdf } = await import('@/lib/export/native-view-pdf');
         const { result, blob } = await produceNativeViewPdf(pdfInput);
         if (hasUnboundedStreamingModel(useViewerStore.getState().models)) throw new Error(t(UNBOUNDED_READ_ONLY_REASON));
+        assertViewPdfSourceCurrent(source, useViewerStore.getState());
         downloadBlob(blob, result.filename); return result;
       });
       const result = await runExport({
@@ -283,8 +283,8 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
     // EVERY control the body reads belongs here - `showHiddenEdges` and
     // `renderMode` both. Omitting one does not merely stale the value, it
     // FREEZES it at the mount-time default, so the control moves in the UI and
-    // the exported sheet never changes. There is no exhaustive-deps lint in
-    // this repo to catch that, and no orchestrator test can see it: the option
+    // the exported sheet never changes. No
+    // orchestrator test can see it: the option
     // is honoured correctly one layer down. `PdfViewExportDialog.test.tsx`
     // drives the real dialog through the `exportViewPdf` seam for exactly this.
   }, [source, camera, scaleFactor, showHiddenEdges, renderMode, showScaleStamp, exportViewPdf, surface, t]);
@@ -306,7 +306,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
       icon={<FileText className="h-5 w-5" />}
       title={t('sheetsPdf.pdfView.dialogTitle')}
       description={t('sheetsPdf.pdfView.dialogDescription')}
-      contentClassName="sm:max-w-md overflow-hidden"
+      contentClassName="sm:max-w-md"
       cancelLabel={t('common.cancel')}
       exportLabel={t('sheetsPdf.pdfView.exportButton')}
       exportingLabel={phase ? `${phase}...` : t('sheetsPdf.pdfView.exportingLabel')}
@@ -343,7 +343,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
           <Label className="w-24" htmlFor="pdf-view-custom-scale">
             1 :
           </Label>
-          <div className="flex flex-1 flex-col gap-1">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
             <Input
               id="pdf-view-custom-scale"
               type="number"
@@ -370,7 +370,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
 
       <PdfViewPageNotices
         preview={preview}
-        oversize={oversize} sourceStatus={sourceStatus}
+        oversize={oversize} sourceStatus={sourceStatus} sourceReason={sourceReason}
         projectionMode={camera?.projectionMode ?? null}
         onSwitchToOrthographic={() => setProjectionMode('orthographic')}
         formatMm={formatMm}

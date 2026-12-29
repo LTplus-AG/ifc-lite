@@ -4,7 +4,7 @@
 
 //! Shared 2D planar geometry primitives for building massing and terrain clipping.
 
-const EPS: f64 = 1e-12;
+pub(crate) const EPS: f64 = 1e-12;
 const EQ_EPS: f64 = 1e-12;
 
 #[inline]

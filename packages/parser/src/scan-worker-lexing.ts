@@ -45,12 +45,8 @@ export const WORKER_LEXING = `
     return p + 1 < len && buf[p] === 0x2F && buf[p + 1] === 0x2A;
   }
 
-  // Index just past the '*/' closing the comment at p, or -1 when it never
-  // closes. Counts the newlines it crosses so line numbers stay in step.
-  //
-  // Kept behaviourally identical to skipComment/skipTrivia in step-lexing.ts,
-  // which this cannot import: the worker source is a string, so this copy of
-  // the rule has to live here. Comments do not nest, per ISO 10303-21.
+  // Mirrors skipComment in step-lexing.ts: past the '*/' closing the comment at
+  // p, or -1 when it never closes. Counts the newlines it crosses.
   function skipCommentAt(p) {
     var q = p + 2;
     while (q + 1 < len) {
@@ -61,16 +57,8 @@ export const WORKER_LEXING = `
     return -1;
   }
 
-  // Skip whitespace, comments, and any run of the two -- 10303-21 allows a
-  // comment wherever whitespace is allowed, INCLUDING inside a record.
-  // Returns -1 when a comment opens and never closes: everything from there on
-  // is inside it, so there is nothing left to find.
-  //
-  // The whitespace byte set (space, tab, CR, LF, form feed, vertical tab) is
-  // kept byte-for-byte in sync with isSpaceByte in step-lexing.ts and its
-  // three inline twins in tokenizer.ts's scanEntitiesFast -- this file is a
-  // string because a Blob worker cannot import at runtime, not a reason for
-  // the rule itself to drift.
+  // Mirrors skipTrivia in step-lexing.ts: past whitespace and comments, or -1
+  // when a comment never closes. Its whitespace set is isSpaceByte's.
   function skipTriviaAt(p) {
     for (;;) {
       while (p < len) {
@@ -100,6 +88,145 @@ export const WORKER_LEXING = `
     line = savedLine;
     if (t < 0) return -1;
     return buf[t] === 0x2C || buf[t] === 0x29 ? 1 : 0;
+  }
+
+  // Mirrors skipOutsideRecord in step-header-quotes.ts for a string: where the
+  // scan goes on from the quote at q, or -1 when it never closes. Advances the
+  // line counter over what it passes. headerOver, which the scan sets at the
+  // first declaration, headerRead, headerTextTo and headerGoOn mirror HeaderScan.
+  var headerOver = false;
+  var headerRead = false;
+  var headerTextTo = 0;
+  var headerGoOn = 0;
+  function skipHeaderQuoteAt(q) {
+    var end = headerStringEndAt(q);
+    for (var n = q; n < end; n++) if (buf[n] === 0x0A) line++;
+    return end;
+  }
+  function headerStringEndAt(q) {
+    var savedLine = line;
+    if (!headerOver && !headerRead) { headerRead = true; headerOver = headerIsClean(); }
+    if (!headerOver && q < headerTextTo) return q + 1;
+    var stray = -1;
+    var broken = -1;
+    var ending = -1;
+    var p = !headerOver && q === headerTextTo && headerGoOn > q ? headerGoOn : q + 1;
+    var goOn = 0;
+    while (p < len && (stray < 0 || ending < 0)) {
+      var b = buf[p];
+      if (b === 0x27) {
+        broken = -1;
+        if (isPageQuoteOperandAt(p)) { p++; continue; }
+        if (buf[p + 1] === 0x27) { p += 2; continue; }
+        if (headerOver || stringParameterEndAt(p) !== 0) return p + 1;
+        stray = p;
+        p = goOn = pastCommentsAt(p + 1);
+        continue;
+      }
+      if (!headerOver && b === 0x3B && ending < 0 && dataFollowsAt(p + 1)) ending = p;
+      if (headerOver || (b !== 0x0A && b !== 0x0D)) { p++; continue; }
+      var lineBreak = p;
+      if (broken < 0) broken = p;
+      while (p < len && isSpaceByteAt(p)) p++;
+      for (;;) {
+        if (ending < 0 && declarationAt(p)) ending = broken;
+        var end = pastWordAt(p, 'ENDSEC');
+        if (end < 0) break;
+        p = pastTriviaAt(end);
+        if (buf[p] !== 0x3B) break;
+        p = pastTriviaAt(p + 1);
+        end = pastWordAt(p, 'DATA');
+        if (end < 0) continue;
+        p = pastTriviaAt(end);
+        if (buf[p] === 0x3B || buf[p] === 0x28) return lineBreak;
+      }
+    }
+    if (ending >= 0) { headerTextTo = stray < 0 ? len : stray; headerGoOn = goOn; }
+    return ending;
+
+    // Mirrors readHeader in step-header-quotes.ts: whether it is 'clean'.
+    function headerIsClean() {
+      var whole = len;
+      len = Math.min(len, 1 << 20);
+      var clean = readsClean();
+      len = whole;
+      return clean;
+    }
+    function readsClean() {
+      var depth = 0;
+      var ended = false;
+      var starts = true;
+      for (var p = pastTriviaAt(0); p < len; p = pastTriviaAt(p)) {
+        if (starts) {
+          var a = pastWordAt(p, 'ENDSEC');
+          if (a >= 0 && buf[a = pastTriviaAt(a)] === 0x3B) { ended = true; p = a + 1; continue; }
+          a = ended ? pastWordAt(p, 'DATA') : -1;
+          if (a >= 0 && (buf[a = pastTriviaAt(a)] === 0x3B || buf[a] === 0x28)) return true;
+          starts = ended = false;
+        }
+        var b = buf[p];
+        if (b === 0x27) {
+          for (p++; p < len; p++) {
+            if (buf[p] !== 0x27 || isPageQuoteOperandAt(p)) continue;
+            if (p + 1 < len && buf[p + 1] === 0x27) p++; else break;
+          }
+          if (p >= len) return false;
+          var after = buf[pastTriviaAt(p + 1)];
+          if (depth > 0 ? stringParameterEndAt(p) !== 1 : after !== 0x3B && after !== 0x7B && after !== 0x7D) return false;
+          p++;
+          continue;
+        }
+        if (declarationAt(p) && buf[pastTriviaAt(buf.indexOf(0x3D, p) + 1)] !== 0x3C) return false;
+        if (b === 0x28) depth++;
+        if ((b === 0x29 && --depth < 0) || (b === 0x3B && depth > 0)) return false;
+        starts = b === 0x3B;
+        p++;
+      }
+      return false;
+    }
+    function dataFollowsAt(a) {
+      a = pastWordAt(pastSpaceAt(a), 'ENDSEC');
+      if (a < 0 || buf[a = pastSpaceAt(a)] !== 0x3B) return false;
+      a = pastWordAt(pastSpaceAt(a + 1), 'DATA');
+      return a >= 0 && (buf[a = pastSpaceAt(a)] === 0x3B || buf[a] === 0x28);
+    }
+    function pastSpaceAt(a) {
+      for (;;) {
+        while (a < len && isSpaceByteAt(a)) a++;
+        if (!opensCommentAt(a)) return a;
+        var z = a + 2;
+        while (z < len && buf[z] !== 0x3B && !(buf[z] === 0x2A && buf[z + 1] === 0x2F)) z++;
+        if (buf[z] !== 0x2A) return a;
+        a = z + 2;
+      }
+    }
+    // These leave the line counter as it was.
+    function pastTriviaAt(a) {
+      var t = skipTriviaAt(a);
+      line = savedLine;
+      return t < 0 ? len : t;
+    }
+    function pastCommentsAt(from) {
+      for (var a = from;;) {
+        while (a < len && isSpaceByteAt(a)) a++;
+        var e = opensCommentAt(a) ? skipCommentAt(a) : -1;
+        line = savedLine;
+        if (e < 0) return from;
+        from = a = e;
+      }
+    }
+    function declarationAt(a) {
+      if (buf[a] !== 0x23) return false;
+      var d = a + 1;
+      while (buf[d] >= 0x30 && buf[d] <= 0x39) d++;
+      if (d === a + 1) return false;
+      while (buf[d] === 0x20 || buf[d] === 0x09) d++;
+      return buf[d] === 0x3D;
+    }
+    function pastWordAt(a, word) {
+      for (var k = 0; k < word.length; k++) if ((buf[a + k] & 0xDF) !== word.charCodeAt(k)) return -1;
+      return a + word.length;
+    }
   }
 
   // Mirrors resyncAtRecordStart in step-record-boundary.ts: the next

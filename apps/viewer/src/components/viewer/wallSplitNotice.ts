@@ -20,11 +20,12 @@
  * shared formatter is still one a new call site can forget to call, which is
  * precisely how the two paths came apart. A shared EMITTER cannot be half-used.
  *
- * It deliberately imports nothing but the toast surface, so a call site does
+ * It deliberately imports nothing but the toast surface and its texts, so a call site does
  * not take on `selectionHandlers.ts`'s store, geometry and measurement imports
  * just to announce a split.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import { toast } from '@/components/ui/toast';
 import { shortcutLabel } from '@/lib/commands/shortcut-label';
 
@@ -45,17 +46,6 @@ export interface OpeningReassignCounts {
 }
 
 /**
- * The "(N openings reassigned)" suffix for the wall-split success toast.
- * Pure so the wording is unit-testable without driving the full split flow
- * through the store. Deliberately silent when nothing moved: "0 openings
- * moved" is noise for a wall with no doors or windows.
- */
-export function formatOpeningReassignSuffix(op: OpeningReassignCounts): string {
-  const moved = op.toLeft + op.toRight;
-  return moved > 0 ? ` (${moved} opening${moved === 1 ? '' : 's'} reassigned)` : '';
-}
-
-/**
  * Announce a wall split that has already been committed.
  *
  * Always emits the success toast. Additionally warns when
@@ -73,17 +63,20 @@ export function formatOpeningReassignSuffix(op: OpeningReassignCounts): string {
  * then; it must not be quiet on ONE of the two commit paths when it is not.
  */
 export function notifyWallSplit(op: OpeningReassignCounts): void {
-  toast.success(`Wall split${formatOpeningReassignSuffix(op)} — ${shortcutLabel('edit.undo')} to undo`);
+  const moved = op.toLeft + op.toRight;
+  const shortcut = shortcutLabel('edit.undo');
+  // "0 openings reassigned" is noise for a wall with no doors or windows.
+  toast.success(moved > 0
+    ? translate('notices.split.wallWithOpenings', { count: moved, shortcut })
+    : translate('notices.split.wall', { shortcut }));
   if (op.skipped > 0) {
-    toast.info(
-      `${op.skipped} opening${op.skipped === 1 ? '' : 's'} could not be reassigned and may need manual repositioning`,
-    );
+    toast.info(translate('multiSplit.openingsSkipped', { count: op.skipped, countDisplay: op.skipped }));
   }
 }
 
 /** Announce a committed split: a wall split carries its opening counts, a linear one none. */
 export function notifySplitCommitted(result: { ok: true; openings?: OpeningReassignCounts }): void {
   if (result.openings) notifyWallSplit(result.openings);
-  else toast.success(`Element split — ${shortcutLabel('edit.undo')} to undo`);
+  else toast.success(translate('notices.split.element', { shortcut: shortcutLabel('edit.undo') }));
 }
 

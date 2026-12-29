@@ -15,6 +15,7 @@ import { Layers } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import type { WorkspaceStorey } from '@/lib/commands/modeling/workspace-storeys';
+import { PlainButton } from '@/components/ui/plain-button';
 
 export interface StoreyPickerGroup {
   readonly modelId: string;
@@ -52,12 +53,12 @@ export function StoreyPicker({ groups, current, onPick }: StoreyPickerProps) {
               return (
                 <li key={storey.expressId}>
                   <HudPopoverClose asChild>
-                  <button
-                    type="button"
+                  <PlainButton
+                    row
                     aria-current={active ? 'true' : undefined}
                     onClick={() => onPick(storey)}
                     className={cn(
-                      'flex w-full items-center justify-between gap-4 rounded-sm px-2 py-1 text-left text-xs',
+                      'flex items-center justify-between gap-4 rounded-sm px-2 py-1 text-xs',
                       active ? 'bg-overlay-accent-soft text-overlay-accent' : 'hover:bg-accent hover:text-accent-foreground',
                     )}
                   >
@@ -68,7 +69,7 @@ export function StoreyPicker({ groups, current, onPick }: StoreyPickerProps) {
                     <span className="tabular-nums text-muted-foreground">
                       {t('modelWorkspace.storey.elevation', { elevation: formatStoreyElevation(storey.elevation) })}
                     </span>
-                  </button>
+                  </PlainButton>
                   </HudPopoverClose>
                 </li>
               );

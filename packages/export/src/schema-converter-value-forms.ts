@@ -26,6 +26,7 @@ import { slotRef } from './schema-converter-structural-source.js';
 import { WorkControlDurations } from './schema-work-control-durations.js';
 import { stepRecordHead } from './step-record-frame.js';
 import { isStepValue, parseStepNumber, skipStepTrivia } from './step-slot-grammar.js';
+import { codedLine, type ExportWarningDetail } from './export-warning-details.js';
 
 interface Rule {
   readonly index: number;
@@ -223,7 +224,7 @@ export class ValueForms {
     return changed ? `${record.prefix}${slots.join(',')}${record.suffix}` : line;
   }
 
-  omitStoreyAttributes(type: string, values: readonly string[], source: readonly string[], target: readonly string[]): void {
+  omitFacilityAttributes(type: string, values: readonly string[], source: readonly string[], target: readonly string[]): void {
     source.forEach((name, i) => {
       if (!target.includes(name) && holdsValue(values[i] ?? '')) this.count(this.dropped, `${type}.${name}`, 1);
     });
@@ -234,18 +235,16 @@ export class ValueForms {
   }
 
   /** One warning per kind, naming every slot a value was dropped from (#10847). */
-  warnings(): string[] {
-    const sites = (where: Map<string, number>, what: (total: number, sites: string) => string) =>
-      where.size ? [what([...where.values()].reduce((a, b) => a + b, 0), [...where.keys()].sort().join(', '))] : [];
-    const line = (where: Map<string, number>, what: string) =>
-      sites(where, (total, list) => `${total} value(s) of a type the target slot does not accept ${what}: ${list} (#10847).`);
+  warnings(details: ExportWarningDetail[] = []): string[] {
+    const line = (where: Map<string, number>, code: 'valuesDropped' | 'valuesRequired' | 'datesWithoutTime' | 'timesFilled') =>
+      where.size ? [codedLine(details, code, { count: [...where.values()].reduce((a, b) => a + b, 0), sites: [...where.keys()].sort().join(', ') })] : [];
     return [
-      ...line(this.dropped, 'were dropped'),
-      ...line(this.emptied, 'left a slot the target requires as $, so the file is not valid against its header'),
-      ...this.dates.warnings(),
-      ...sites(this.narrowedDates, (total, list) => `${total} date value(s) kept the calendar date and dropped the time and any timezone: ${list} (#10879).`),
-      ...sites(this.filledDates, (total, list) => `${total} time value(s) wrote an unset minute or second as 00, a precision the IFC2X3 source does not state: ${list} (#11199).`),
-      ...this.durations.warnings(),
+      ...line(this.dropped, 'valuesDropped'),
+      ...line(this.emptied, 'valuesRequired'),
+      ...this.dates.warnings(details),
+      ...line(this.narrowedDates, 'datesWithoutTime'),
+      ...line(this.filledDates, 'timesFilled'),
+      ...this.durations.warnings(details),
     ];
   }
 }

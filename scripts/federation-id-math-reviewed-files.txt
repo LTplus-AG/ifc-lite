@@ -12,7 +12,7 @@
 
 # Ingest: assigning the offset is what creates the global id space.
 2 apps/viewer/src/hooks/ingest/modelFinalize.ts  # loadFile's finalizer: offsets point clouds and mesh provenance at load
-5 apps/viewer/src/hooks/ingest/federationOffset.ts  # offsets flat mesh references and instanced map keys at load
+6 apps/viewer/src/hooks/ingest/federationOffset.ts  # offsets flat mesh references (incl. per-vertex entityIds) and instanced map keys at load
 2 apps/viewer/src/components/viewer/instancedFederationOffset.ts  # offsets instanced occurrence entity/item ids at drain
 1 apps/viewer/src/hooks/ingest/landXmlLoad.ts  # offsets LandXML provenance by the registry-reserved offset at commit
 

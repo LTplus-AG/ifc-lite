@@ -8,9 +8,8 @@
 //!
 //! ## Pipeline
 //!
-//! 1. Parse the directrix into an [`AlignmentCurve`] (`IfcAlignmentCurve`,
-//!    `IfcPolyline`, IFC4x3 `IfcGradientCurve`); anything else falls back
-//!    to a straight-line sweep along the body's local +Y axis.
+//! 1. Parse an [`crate::AlignmentCurve`] or sample the directrix with the same
+//!    basis evaluator used for `IfcLinearPlacement`.
 //! 2. Decode every cross-section via `ProfileProcessor` and every
 //!    position — IFC4x1 `IfcDistanceExpression` or IFC4x3
 //!    `IfcAxis2PlacementLinear` → `IfcPointByDistanceExpression` — into a
@@ -26,9 +25,10 @@
 //!    frame from the alignment, apply the offsets, then place the
 //!    profile vertices in 3D.
 //! 5. Stitch the rings into a closed shell: side walls (one quad per
-//!    profile edge per consecutive ring pair, with flat-shaded face
-//!    normals) plus earcut start- and end-caps. Every ring of every region
-//!    is stitched and capped, holes included (`sectioned_mesh.rs`).
+//!    profile edge per consecutive ring pair, split around its centre where
+//!    it is twisted, with flat-shaded face normals) plus earcut start- and
+//!    end-caps. Every ring of every region is stitched and capped, holes
+//!    included (`sectioned_mesh.rs`).
 //!
 //! ## `FixedAxisVertical`
 //!
@@ -55,7 +55,7 @@
 
 use crate::math::tol;
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcSchema, IfcType};
-use nalgebra::{Point3, Vector3};
+use nalgebra::Vector3;
 
 #[path = "sectioned_mesh.rs"]
 mod sectioned_mesh;
@@ -68,7 +68,7 @@ use sectioned_positions::PositionAlongDirectrix;
 pub(crate) mod plan;
 
 use crate::{
-    alignment::{AlignmentCurve, AlignmentFrame},
+    alignment::{station::StationCurve, AlignmentFrame},
     profiles::ProfileProcessor,
     router::GeometryProcessor,
     scale_segments, Error, Mesh, Result, TessellationQuality,
@@ -138,35 +138,49 @@ impl GeometryProcessor for SectionedSolidHorizontalProcessor {
 
 // --- Frame placement ---
 
-/// Default placement frame for a straight directrix along world +Y
-/// (used when no `IfcAlignmentCurve` is available — keeps legacy
-/// fixtures producing reasonable geometry).
-fn straight_y_frame(station: f64) -> AlignmentFrame {
-    AlignmentFrame {
-        origin: Point3::new(0.0, station, 0.0),
-        right: Vector3::new(1.0, 0.0, 0.0),
-        up: Vector3::new(0.0, 0.0, 1.0),
-        tangent: Vector3::new(0.0, 1.0, 0.0),
-    }
+/// The same evaluator supplies both subdivision tangents and final ring centres.
+/// Direct bases use the converted distance in file units, including on circles.
+struct Directrix<'a, 'src> {
+    alignment: Option<&'a StationCurve>,
+    entity: &'a DecodedEntity,
+    projected: bool,
+    decoder: &'a mut EntityDecoder<'src>,
 }
 
-fn evaluate_alignment(alignment: Option<&AlignmentCurve>, station: f64) -> AlignmentFrame {
-    match alignment {
-        Some(a) => a.evaluate(station),
-        None => straight_y_frame(station),
+impl Directrix<'_, '_> {
+    fn evaluate_checked(&mut self, station: f64) -> Result<AlignmentFrame> {
+        use crate::placement::linear::{sample_basis, BasisSample};
+        if let Some(curve) = self.alignment {
+            return curve.evaluate_checked(station);
+        }
+        let sample = sample_basis(self.entity, station, self.projected, self.decoder)?;
+        let (origin, tangent) = match sample {
+            BasisSample::Sample(pair) => pair,
+            BasisSample::OutOfRange if self.entity.ifc_type == IfcType::IfcPolyline => {
+                return Err(crate::alignment::station::range_error());
+            }
+            BasisSample::OutOfRange => return Err(Error::geometry("Station outside Directrix")),
+            BasisSample::Unresolvable => return Err(Error::geometry("Cannot sample Directrix")),
+        };
+        let up = Vector3::z();
+        let right = tangent
+            .cross(&up)
+            .try_normalize(tol::AXIS_MIN_LEN)
+            .ok_or_else(|| Error::geometry("Vertical Directrix has no horizontal heading"))?;
+        Ok(AlignmentFrame { origin, right, up, tangent })
     }
 }
 
 /// Build the 3D placement frame at `pos`, honouring offsets,
 /// `FixedAxisVertical`, and cant (roll about the tangent).
 fn compute_frame(
-    alignment: Option<&AlignmentCurve>,
+    directrix: &mut Directrix<'_, '_>,
     arc_map: Option<&ArcLengthMap>,
     pos: &PositionAlongDirectrix,
     fixed_axis_vertical: bool,
 ) -> Result<AlignmentFrame> {
-    let station = pos.horizontal_station(arc_map);
-    let base = evaluate_alignment(alignment, station);
+    let station = pos.checked_horizontal_station(arc_map)?;
+    let base = directrix.evaluate_checked(station)?;
 
     // Pick the axis pair used to embed the cross-section in 3D.
     let (mut right, mut up) = if fixed_axis_vertical {
@@ -193,8 +207,8 @@ fn compute_frame(
 
     // Cant — roll the (right, up) pair about the 3D tangent by the
     // authored cant angle. No-op for fixtures without cant.
-    if let Some(a) = alignment {
-        let roll = a.cant_angle(station);
+    if let Some(a) = directrix.alignment {
+        let roll = a.curve.cant_angle(station);
         if roll.abs() > 1e-9 {
             let (sin_r, cos_r) = roll.sin_cos();
             let new_right = right * cos_r + up * sin_r;
@@ -263,26 +277,23 @@ fn is_proper(frame: &AlignmentFrame) -> bool {
 fn subdivisions(
     a: &PositionAlongDirectrix,
     b: &PositionAlongDirectrix,
-    alignment: Option<&AlignmentCurve>,
+    directrix: &mut Directrix<'_, '_>,
     arc_map: Option<&ArcLengthMap>,
     quality: TessellationQuality,
-) -> usize {
+) -> Result<usize> {
     let span = (b.distance_along - a.distance_along).abs();
     if span < 1e-9 {
-        return 1;
+        return Ok(1);
     }
-    let Some(curve) = alignment else {
-        return 1; // Straight directrix: nothing to subdivide.
-    };
-    let s_a = a.horizontal_station(arc_map);
-    let s_b = b.horizontal_station(arc_map);
+    let s_a = a.checked_horizontal_station(arc_map)?;
+    let s_b = b.checked_horizontal_station(arc_map)?;
     const PROBES: usize = 16;
     let mut total_angle = 0.0;
     let mut prev_tan: Option<Vector3<f64>> = None;
     for i in 0..=PROBES {
         let t = i as f64 / PROBES as f64;
         let s = s_a + (s_b - s_a) * t;
-        let tan = curve.evaluate(s).tangent;
+        let tan = directrix.evaluate_checked(s)?.tangent;
         if let Some(prev) = prev_tan {
             let cos_a = prev.dot(&tan).clamp(-1.0, 1.0);
             total_angle += cos_a.acos();
@@ -293,7 +304,7 @@ fn subdivisions(
     // (higher quality → finer steps → more subdivisions). Medium reproduces
     // the historical `n.max(1).min(MAX_SUBDIVISIONS)` exactly.
     let n_base = (total_angle / MAX_ANGLE_STEP_RAD).ceil() as usize;
-    scale_segments(n_base, 1, MAX_SUBDIVISIONS, quality)
+    Ok(scale_segments(n_base, 1, MAX_SUBDIVISIONS, quality))
 }
 
 fn lerp_position(

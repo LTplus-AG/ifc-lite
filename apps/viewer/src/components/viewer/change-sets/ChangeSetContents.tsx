@@ -7,6 +7,7 @@
 import { useMemo } from 'react';
 import { Focus } from 'lucide-react';
 import type { ChangeSet, Mutation } from '@ifc-lite/mutations';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { groupChangeSetByElement } from '@/lib/change-sets/change-set-view';
@@ -60,10 +61,10 @@ function ElementRow({ modelId, entityId, mutations }: { modelId: string; entityI
   const name = store?.entities.getName(entityId);
   return (
     <li>
-      <button
-        type="button"
+      <PlainButton
+        row
         data-change-set-element={`${modelId}:${entityId}`}
-        className="flex w-full items-start gap-1.5 rounded px-1 py-0.5 text-left text-xs hover:bg-accent"
+        className="flex items-start gap-1.5 rounded px-1 py-0.5 text-xs hover:bg-accent"
         aria-label={t('changeSets.contents.select', { entity, model: model?.name ?? modelId })}
         onClick={() => selectChangedEntity(modelId, entityId)}
       >
@@ -73,7 +74,7 @@ function ElementRow({ modelId, entityId, mutations }: { modelId: string; entityI
           {what && <span className="block truncate text-2xs text-muted-foreground">{what}</span>}
         </span>
         {count}
-      </button>
+      </PlainButton>
     </li>
   );
 }

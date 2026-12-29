@@ -50,6 +50,10 @@ pub(crate) fn js_min(a: f64, b: f64) -> f64 {
     }
 }
 
+/// Keeps a ray along the edge of a box, which rounding could put just outside
+/// all the boxes that meet there. Same factor in the TS `BVH`.
+const SLAB_MARGIN: f64 = 1.0 + 1.0 / (1u64 << 40) as f64;
+
 /// Slab-method ray/AABB test, operation for operation the TS
 /// `BVH.rayIntersectsAABB`. Conservative: any box the ray truly enters at
 /// `t >= 0` passes.
@@ -77,7 +81,7 @@ pub(crate) fn ray_intersects_aabb(origin: Vec3, direction: Vec3, aabb: &Aabb) ->
         tmin = js_max(tmin, t0);
         tmax = js_min(tmax, t1);
 
-        if tmax < tmin {
+        if tmax * SLAB_MARGIN < tmin {
             return false;
         }
     }

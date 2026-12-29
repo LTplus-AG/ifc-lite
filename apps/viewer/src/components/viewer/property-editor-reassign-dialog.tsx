@@ -16,6 +16,7 @@ import { useState, useCallback, useMemo } from 'react';
 import { Check, Replace, ArrowRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { ComboInput } from '@/components/ui/combo-input';
@@ -133,19 +134,18 @@ export function ReassignClassDialog({ modelId, entityId, entityType, schemaVersi
               <span className="block text-2xs font-medium uppercase tracking-wide text-muted-foreground">{t('propertyEditor.reassign.common')}</span>
               <div className="flex flex-wrap gap-1.5">
                 {quickTargets.map((t) => (
-                  <button
+                  <PlainButton
                     key={t}
-                    type="button"
                     onClick={() => setTarget(t)}
                     className={cn(
-                      'rounded-full border px-2.5 py-1 font-mono text-2xs transition-colors',
+                      'rounded-full border px-2.5 py-1 font-mono text-2xs',
                       trimmedTarget === t
                         ? 'border-line-strong bg-muted text-foreground'
                         : 'border-border text-muted-foreground hover:border-line-strong hover:bg-accent',
                     )}
                   >
                     {t.replace(/^Ifc/, '')}
-                  </button>
+                  </PlainButton>
                 ))}
               </div>
             </div>

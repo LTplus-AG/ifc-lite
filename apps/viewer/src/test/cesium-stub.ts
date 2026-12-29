@@ -140,7 +140,6 @@ interface StubGlobe {
 export class StubViewer {
   destroyed = false;
   terrainProvider: unknown = null;
-  readonly bottomContainer: HTMLElement;
   readonly imageryProviders: unknown[] = [];
   readonly imageryLayers = {
     addImageryProvider: (provider: unknown) => { this.imageryProviders.push(provider); return provider; },
@@ -170,8 +169,7 @@ export class StubViewer {
     requestRender: () => {},
   };
 
-  constructor(container: HTMLElement, _options?: unknown) {
-    this.bottomContainer = container.ownerDocument.createElement('div');
+  constructor(readonly container: HTMLElement, readonly options?: unknown) {
     stubViewers.push(this);
   }
 

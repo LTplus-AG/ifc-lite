@@ -8,7 +8,7 @@
  * safe to press: a toggle with a memory, not a one-way trip.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { ScanEye } from 'lucide-react';
 import { useViewerStore } from '@/store';
@@ -27,9 +27,8 @@ export function SectionSetViewButton({ compact = false }: { compact?: boolean })
   const [engaged, setEngaged] = useState(false);
   const before = useRef<CameraViewpoint | null>(null);
 
-  // The remembered camera belongs to the plane it was taken for.
+  // The remembered camera belongs to the plane it was taken for. It is only read while engaged, and engaging replaces it.
   if (useChanged([planeId])) setEngaged(false);
-  useEffect(() => { before.current = null; }, [planeId]);
 
   const press = useCallback(() => {
     const { cameraCallbacks: cb, sectionPlane: plane } = useViewerStore.getState();

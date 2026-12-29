@@ -25,11 +25,30 @@ pub(crate) struct Upgrade {
 impl Upgrade {
     pub(crate) fn between(from: &str, to: &str) -> Option<Self> {
         let (from, to) = (canon(from), canon(to));
-        matches!((from, to), ("IFC2X3", "IFC4") | ("IFC2X3" | "IFC4", "IFC4X3"))
+        // An older target only leaves out quantities it has no class for (#14882).
+        (from != to && matches!(to, "IFC2X3" | "IFC4") || matches!((from, to), ("IFC2X3" | "IFC4", "IFC4X3")))
             .then_some(Self { from, to })
     }
 
+    /// [`Self::between`] for a model of a merged file, which leaves out a
+    /// quantity its schema lacks even when the model needs no conversion.
+    pub(crate) fn merging(from: &str, to: &str) -> Option<Self> {
+        let (from, to) = (canon(from), canon(to));
+        Self::between(from, to).or_else(|| matches!(to, "IFC2X3" | "IFC4").then_some(Self { from, to }))
+    }
+
+    /// `removesObsoleteResources`: whether `to` dropped types of `from`.
+    pub(crate) fn removes_obsolete(self) -> bool {
+        matches!((self.from, self.to), ("IFC2X3", "IFC4") | ("IFC2X3" | "IFC4", "IFC4X3"))
+    }
+
     pub(crate) fn omitted_type(self, raw: &str) -> bool {
+        if crate::schema_quantity_number::omits(raw, self.to) {
+            return true;
+        }
+        if !self.removes_obsolete() {
+            return false;
+        }
         let upper = raw.bytes().any(|b| b.is_ascii_lowercase()).then(|| raw.to_ascii_uppercase());
         let ty = upper.as_deref().unwrap_or(raw);
         missing_type_route(ty, ty, self.from, self.to, schema_attribute_names(self.from, ty).is_some())
@@ -59,8 +78,13 @@ impl Upgrade {
     }
 
     pub(crate) fn prune(self, text: &str, mut omitted: HashSet<u32>) -> Option<(String, HashSet<u32>, Vec<String>)> {
+        let assignments = omitted.len();
         omitted.extend(self.section_seeds(text.as_bytes()));
-        prune(text, &omitted, self.to)
+        if self.removes_obsolete() {
+            return prune(text, &omitted, self.to);
+        }
+        // Otherwise the ids given are type assignments a retype broke (#11500).
+        prune_with_issue(text, &omitted, self.to, if omitted.len() > assignments { 14882 } else { 11500 })
     }
 }
 
@@ -69,15 +93,28 @@ fn refs(value: &str) -> impl Iterator<Item = u32> + '_ {
 }
 
 fn list_minimum(schema: SchemaVersion, ty: &str, attribute: AttrSlot) -> Option<usize> {
-    // The pruning bounds below describe IFC4 and IFC4X3. Check legacy aggregates whole.
     // Sectioned-spine sections and positions correspond by index. Withhold on any loss.
-    if schema == SchemaVersion::Ifc2x3 {
-        // IfcRelAssociates.RelatedObjects is SET [1:?] OF IfcRoot in IFC2X3.
-        return (schema.is_subtype_of(ty, "IFCRELASSOCIATES")
-            && schema.attribute(ty, "RelatedObjects").is_some_and(|slot| slot.index == attribute.index)).then_some(1);
-    }
     if !attribute.aggregate || ty == "IFCSECTIONEDSPINE" {
         return None;
+    }
+    if schema == SchemaVersion::Ifc2x3 {
+        // IFC2X3_TC1 reference aggregates, including lists of SELECT. The
+        // latter need not be in the positional bare-reference table (#15065).
+        return match (ty, attribute.index) {
+            ("IFCCURVEBOUNDEDPLANE", 2) | ("IFCPRESENTATIONLAYERWITHSTYLE", 7)
+            | ("IFCRELCONNECTSPATHELEMENTS", 7 | 8) => Some(0),
+            ("IFCBEZIERCURVE" | "IFCBSPLINECURVE" | "IFCRATIONALBEZIERCURVE", 1)
+            | ("IFCPOLYLINE", 0) | ("IFCVIRTUALGRIDINTERSECTION", 0)
+            | ("IFCCOMPOSITEPROFILEDEF", 2) | ("IFCSTRUCTURALPLANARACTIONVARYING", 13)
+            | ("IFCSTRUCTURALSURFACEMEMBERVARYING", 9) => Some(2),
+            ("IFCPOLYLOOP", 0) | ("IFCVERTEXBASEDTEXTUREMAP", 0 | 1) => Some(3),
+            // Fixed arrays and value SELECT alternatives are indivisible.
+            ("IFCSITE", 9 | 10) | ("IFCPROPERTYSINGLEVALUE", 2)
+            | ("IFCPROPERTYBOUNDEDVALUE", 2 | 3) | ("IFCMEASUREWITHUNIT", 0)
+            | ("IFCFLUIDFLOWPROPERTIES", 15) | ("IFCSERVICELIFEFACTOR", 5..=7)
+            | ("IFCSOUNDVALUE", 6) => None,
+            _ => Some(1),
+        };
     }
     use crate::generated::ifc4_required_slots::{IFC4_AGGREGATE_PRUNE_EXCEPTIONS, IFC4X3_AGGREGATE_PRUNE_EXCEPTIONS};
     let exceptions = if schema == SchemaVersion::Ifc4 { IFC4_AGGREGATE_PRUNE_EXCEPTIONS } else { IFC4X3_AGGREGATE_PRUNE_EXCEPTIONS };
@@ -204,9 +241,18 @@ fn index(text: &str, seeds: &HashSet<u32>, schema: SchemaVersion, mut scanner: E
     (records, dependencies.cascade(seeds))
 }
 
+/// IFC5-labelled STEP uses the IFC4X3 layout for reference repair. Keep the
+/// declared target for diagnostics, including during a selected merge (#15065).
+fn reference_layout(target: &str) -> Option<SchemaVersion> {
+    match target {
+        "IFC5" => Some(SchemaVersion::Ifc4x3),
+        _ => SchemaVersion::from_file_schema(target),
+    }
+}
+
 /// Find omissions in one emitted model body, including references to earlier omissions.
 pub(crate) fn omitted_in_body(body: impl Iterator<Item = impl AsRef<str>>, known: &HashSet<u32>, to: &str) -> Option<HashSet<u32>> {
-    let schema = SchemaVersion::from_file_schema(canon(to))?;
+    let schema = reference_layout(canon(to))?;
     let mut dependencies = Dependencies::default();
     for line in body {
         let line = line.as_ref();
@@ -223,19 +269,31 @@ pub(crate) fn omitted_in_body(body: impl Iterator<Item = impl AsRef<str>>, known
 }
 
 /// Apply an already settled cascade one emitted record at a time.
-pub(crate) fn prune_record(line: &str, seeds: &HashSet<u32>, dropped: &HashSet<u32>, to: &str, losses: &mut Vec<String>) -> Option<String> {
+pub(crate) fn prune_record(line: &str, seeds: &HashSet<u32>, dropped: &HashSet<u32>, quantities: &HashMap<u32, String>, to: &str, losses: &mut Vec<String>) -> Option<String> {
     let to = canon(to);
-    let schema = SchemaVersion::from_file_schema(to)?;
+    let schema = reference_layout(to)?;
     let (id, ty, _, _) = crate::step_text::data_scanner(line).next_entity()?;
     if dropped.contains(&id) {
-        let issue = if to == "IFC4" { 10970 } else { 10971 };
-        losses.push(omission(id, &ty.to_ascii_uppercase(), seeds, to, issue));
+        losses.push(quantities.get(&id).cloned().unwrap_or_else(|| omission(id, &ty.to_ascii_uppercase(), seeds, to, default_issue(to))));
         return Some(String::new());
     }
     rewrite(schema, line, &ty.to_ascii_uppercase(), record_frame(line)?, dropped)
 }
 
+/// The issue a warning names: the omissions of an upgrade, or of a quantity (#14882).
+fn default_issue(to: &str) -> u32 {
+    match to {
+        "IFC4" => 10970,
+        "IFC4X3" => 10971,
+        _ => 14882,
+    }
+}
+
 fn omission(id: u32, ty: &str, seeds: &HashSet<u32>, to: &str, issue: u32) -> String {
+    // A dependent style can lose its last target even without a schema upgrade.
+    if !seeds.contains(&id) && (issue == 15065 || crate::step_log::STYLE_RESCUE_TYPES.contains(&ty)) {
+        return crate::step_log::withheld(id, ty, ty.starts_with("IFCREL"));
+    }
     let reason = if seeds.contains(&id) {
         format!("the {to} schema does not declare its type")
     } else {
@@ -270,17 +328,26 @@ fn rewrite(schema: SchemaVersion, line: &str, ty: &str, frame: RecordFrame, drop
 
 /// Return the rewritten text, omitted IDs and warnings for the records removed.
 pub(crate) fn prune(text: &str, seeds: &HashSet<u32>, to: &str) -> Option<(String, HashSet<u32>, Vec<String>)> {
-    if canon(to) == "IFC5" { return None; }
-    prune_with_issue(text, seeds, to, if canon(to) == "IFC4" { 10970 } else { 10971 })
+    prune_with_issue(text, seeds, to, default_issue(canon(to)))
+}
+
+/// The records an export without a conversion leaves out: type assignments a
+/// retype broke (#11500), and quantities the schema has no class for (#14882).
+pub(crate) fn prune_assignments(text: &str, seeds: &HashSet<u32>, to: &str) -> Option<(String, HashSet<u32>, Vec<String>)> {
+    let mut scanner = crate::step_text::data_scanner(text);
+    let mut quantity = false;
+    while let Some((id, ty, _, _)) = scanner.next_entity() {
+        quantity |= seeds.contains(&id) && crate::schema_quantity_number::omits(ty, canon(to));
+    }
+    prune_with_issue(text, seeds, to, if quantity { 14882 } else { 11500 })
 }
 
 pub(crate) fn prune_with_issue(text: &str, seeds: &HashSet<u32>, to: &str, issue: u32) -> Option<(String, HashSet<u32>, Vec<String>)> {
     if seeds.is_empty() { return None; }
     let to = canon(to);
-    // IFC5-labelled STEP uses IFC4X3 mappings for emitted assignments.
-    let layout = if to == "IFC5" { "IFC4X3" } else { to };
-    let schema = SchemaVersion::from_file_schema(layout)?;
+    let schema = reference_layout(to)?;
     let (records, dropped) = index(text, seeds, schema, crate::step_text::data_scanner(text));
+    let quantities = crate::schema_quantity_number::warnings(|| std::iter::once(text), seeds, to);
     let mut out = String::with_capacity(text.len());
     let mut warnings = Vec::new();
     let mut copied = 0;
@@ -289,7 +356,7 @@ pub(crate) fn prune_with_issue(text: &str, seeds: &HashSet<u32>, to: &str, issue
         let line = &text[record.span.clone()];
         copied = record.span.end;
         if dropped.contains(&record.id) {
-            warnings.push(omission(record.id, &record.ty, seeds, to, issue));
+            warnings.push(quantities.get(&record.id).cloned().unwrap_or_else(|| omission(record.id, &record.ty, seeds, to, issue)));
             // Each writer appends a newline immediately after its record.
             copied += usize::from(text.as_bytes().get(copied) == Some(&b'\n'));
         } else if let Some(rewritten) = record.frame.and_then(|frame| rewrite(schema, line, &record.ty, frame, &dropped)) {

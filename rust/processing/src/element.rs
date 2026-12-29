@@ -112,7 +112,7 @@ mod owned_session;
 pub use owned_session::{produce_element_meshes_owned, produce_element_meshes_owned_styled};
 mod styled_output;
 pub use styled_output::{StyleSource, StyledElementMeshes};
-pub(crate) use styled_output::{ProducedMesh, ProducedOccurrence, StyledProduction};
+pub(crate) use styled_output::{FailedItems, ProducedMesh, ProducedOccurrence, StyledProduction};
 
 /// THE canonical per-element mesh producer.
 ///

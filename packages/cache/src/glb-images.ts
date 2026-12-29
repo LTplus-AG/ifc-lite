@@ -37,7 +37,8 @@ function imageResources(gltf: GLTFDocument, bin: Uint8Array, copy: boolean): Map
     }
     total += length;
     if (resources.size >= 256 || total > 256 * 1024 * 1024) throw new Error('GLB: embedded images exceed the 256-image / 256 MiB limit');
-    resources.set(path, copy ? bin.slice(start, start + length) : bin.subarray(start, start + length));
+    const bytes = bin.subarray(start, start + length);
+    resources.set(path, copy ? new Uint8Array(bytes) : bytes);
   }
   return resources;
 }

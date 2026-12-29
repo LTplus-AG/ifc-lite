@@ -206,6 +206,8 @@ export interface GeometryWorkerFinalizeStylesMessage {
   voidSpans: Uint32Array;
   fillsSpans: Uint32Array;
   aggregateSpans: Uint32Array;
+  /** `IfcRelDefinesByType` records: finalize gives an occurrence without its own material its type's. */
+  definesByTypeSpans: Uint32Array;
   planeAngleToRadians: number;
 }
 
@@ -247,7 +249,7 @@ export interface GeometryWorkerShardResultMessage {
   classes: Uint8Array;
   handoff: number;
   oversizedIdStarts?: Uint32Array;
-  malformedStart?: number;
+  malformedStarts?: Uint32Array;
   typeIndices?: Uint16Array;
   typeStrings?: string[];
   compressedBlocks?: Uint8Array;

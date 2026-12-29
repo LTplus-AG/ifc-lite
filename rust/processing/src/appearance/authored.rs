@@ -2,8 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 use super::{
-    annotation_types::AnnotationPlaneFrame, mapping, reference, source::Source, AppearancePlan,
-    Mapping, MappingFrame,
+    annotation_types::AnnotationPlaneFrame, mapping, reference, source::Source,
+    transfer_math::{cross, dot}, AppearancePlan, Mapping, MappingFrame,
 };
 use ifc_lite_core::{slot, AttributeValue as A, DecodedEntity, IfcType};
 use rustc_hash::FxHashMap;
@@ -14,16 +14,6 @@ pub(super) fn vector(v: [f64; 3]) -> A {
 }
 pub(super) fn refs(ids: &[u32]) -> A {
     A::List(ids.iter().copied().map(A::EntityRef).collect())
-}
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a.iter().zip(b).map(|(a, b)| a * b).sum()
-}
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 pub(super) struct Metadata<'a> {
     pub schema: &'a str,

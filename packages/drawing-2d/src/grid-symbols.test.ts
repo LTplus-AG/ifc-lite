@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { validateXML } from 'xmllint-wasm';
 import { exportToDXF } from './dxf-exporter.js';
 import { parseDxf } from './dxf/parser.js';
+import type { DxfPolylineEntity } from './dxf/types.js';
 import { exportToSVG } from './svg-exporter.js';
 import { DEFAULT_SECTION_CONFIG, type Drawing2D } from './types.js';
 // A namespace import, so the file still loads against a revision without the export.
@@ -89,6 +90,29 @@ describe('grid symbols in the exports (#12776)', () => {
     const heights = [...dxf.matchAll(/0\nTEXT\n8\nIFC-GRID\n[\s\S]*?\n40\n([\d.]+)\n/g)].map((m) => Number(m[1]));
     expect(heights).toHaveLength(2);
     for (const h of heights) expect(h).toBeCloseTo(R * 0.1, 6);
+  });
+
+  it('SVG and DXF draw a curved axis along its course, on the same layer (#14579)', () => {
+    const curved = { ...planWithGrid(), gridSymbols: [{ ...symbolA, via: [{ x: 5, y: 8 }] }] };
+    const layer = exportToSVG(curved).match(/<g id="grid"[\s\S]*?\n {2}<\/g>/)![0];
+    expect(layer).not.toContain('<line ');
+    expect(layer.match(/<polyline points="([^"]+)" stroke-dasharray=/)![1].split(' ')).toHaveLength(3);
+
+    const onGrid = parseDxf(exportToDXF(curved)).entities.filter((e) => e.layer === 'IFC-GRID');
+    expect(onGrid.some((e) => e.kind === 'line')).toBe(false);
+    const open = onGrid.filter((e): e is DxfPolylineEntity => e.kind === 'polyline' && !e.closed);
+    expect(open.map((e) => e.vertices.length)).toEqual([3]);
+    expect(d2d.withGridSymbols(withoutGrid(), curved.gridSymbols).bounds.max.y).toBe(8);
+  });
+
+  it('keeps two axes with the same ends on different courses, and drops a true repeat (#14579)', () => {
+    const at = (x: number, z: number) => ({ x, y: 0, z });
+    const arc = (entityId: number, side: number) =>
+      ({ entityId, tag: '', start: at(0, 0), via: [at(1.5, 3.5 * side), at(5, 5 * side), at(8.5, 3.5 * side)], end: at(10, 0) });
+    const reversed = (a: ReturnType<typeof arc>, entityId: number) =>
+      ({ ...a, entityId, start: a.end, via: [...a.via].reverse(), end: a.start });
+    const axes = [arc(1, 1), arc(2, -1), arc(3, 1), reversed(arc(1, 1), 4)];
+    expect(d2d.planGridSymbols(axes, false).map((s) => s.entityId)).toEqual([1, 2]);
   });
 
   it('an empty grid still marks the drawing as owning it, bounds unchanged', () => {

@@ -218,6 +218,7 @@ describe('reportRefusedLengthUnit (#7678)', () => {
     }
     assert.equal(notices.length, 1);
     assert.match(notices[0], /"tower\.ifc" has an unusable length unit/);
+    assert.match(notices[0], /cannot be read/i); // #15025: the event carries no reason.
     assert.match(notices[0], /properties and hierarchy are still available/);
   });
 
@@ -265,8 +266,8 @@ describe('geometryProcessingStallPhase (#4902)', () => {
  * `@/test/strip-comments.ts` for why both views exist and why it is a
  * TypeScript parse rather than a lexical scan.
  */
-// `loadFile`'s stream loop and streamed finalize moved to ingest/ (module-size budget): read as one text, offsets shared.
-const loaderParts = ['./useIfcLoader.ts', './ingest/geometryStreamLoop.ts', './ingest/streamedModelFinalize.ts']
+// `loadFile`'s stream loop, streamed finalize and load captures moved to ingest/ (module-size budget): read as one text, offsets shared.
+const loaderParts = ['./useIfcLoader.ts', './ingest/geometryStreamLoop.ts', './ingest/streamedModelFinalize.ts', './ingest/wasmLoadTelemetry.ts', './ingest/serverLoadComplete.ts']
   .map((rel) => fileURLToPath(new URL(rel, import.meta.url))).map((path) => stripSource(readFileSync(path, 'utf8'), path));
 const loader = { code: loaderParts.map((part) => part.code).join('\n'), masked: loaderParts.map((part) => part.masked).join('\n') };
 /**

@@ -612,15 +612,13 @@ describe('CoordinateHandler', () => {
       ]);
 
       expect(handler.getOriginShift()).toEqual({ x: 0, y: 0, z: 0 });
-      // Bounds are recomputed at the 10km threshold, dropping the outlier.
+      // Most meshes lie at the origin, so the bounds leave out what lies beyond 100 km.
       expect(handler.getFinalCoordinateInfo().originalBounds.max.x).toBe(3);
     });
 
-    // Once RTC is confirmed, later batches deliberately take the SAMPLED
-    // bounds path (first + last vertex only) — a documented ~150x speedup.
-    // Nothing pinned it, so replacing the guard with a full per-vertex scan
-    // stayed green while costing that speedup.
-    it('samples first and last vertex only once WASM RTC is confirmed', () => {
+    // #14443: later batches used to sample the first and last vertex only,
+    // so an extreme interior vertex was missed unless its batch came first.
+    it('reads interior vertices of later batches once WASM RTC is confirmed', () => {
       handler.processMeshesIncremental([
         createTestMesh({ expressId: 1, positions: new Float32Array([0, 0, 0, 1, 1, 1]) }),
       ]);
@@ -628,19 +626,18 @@ describe('CoordinateHandler', () => {
       handler.processMeshesIncremental([
         createTestMesh({
           expressId: 2,
-          // Interior vertex is the extreme one; the sampled path must miss it.
           positions: new Float32Array([2, 0, 0, 900, 0, 0, 4, 0, 0]),
         }),
       ]);
 
-      expect(handler.getFinalCoordinateInfo().originalBounds.max.x).toBe(4);
+      expect(handler.getFinalCoordinateInfo().originalBounds.max.x).toBe(900);
     });
   });
 
-  describe('trusted (native) bounds sampling', () => {
-    // calculateBoundsFast folds each mesh origin too; every trusted fixture
+  describe('trusted (native) bounds', () => {
+    // The trusted scan folds each mesh origin too; every trusted fixture
     // left `origin` absent, so dropping the fold there was also invisible.
-    it('folds each mesh origin into the sampled bounds', () => {
+    it('folds each mesh origin into the bounds', () => {
       handler.processTrustedMeshesIncremental([
         createTestMesh({
           expressId: 1,

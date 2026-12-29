@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { withLevelMarkers, type Drawing2D } from '@ifc-lite/drawing-2d';
+import { gridSymbolPath, withLevelMarkers, type Drawing2D } from '@ifc-lite/drawing-2d';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore, type ViewerState } from '@/store';
@@ -45,8 +45,8 @@ export function drawingWithLevelMarkers(
   const { min, max } = drawingFitBounds({ ...drawing, gridSymbols: [] });
   const anchorBounds = { min: { ...min }, max: { ...max } };
   const reach = FIT_NEIGHBOURHOOD_RATIO * Math.max(max.x - min.x, max.y - min.y);
-  for (const { line, bubbles } of drawing.gridSymbols ?? []) {
-    const xs = [line.start.x, line.end.x, ...bubbles.flatMap(({ center, radius }) => [center.x - radius, center.x + radius])];
+  for (const symbol of drawing.gridSymbols ?? []) {
+    const xs = [...gridSymbolPath(symbol).map((p) => p.x), ...symbol.bubbles.flatMap(({ center, radius }) => [center.x - radius, center.x + radius])];
     const lo = Math.min(...xs);
     const hi = Math.max(...xs);
     if (lo - max.x > reach || min.x - hi > reach) continue;

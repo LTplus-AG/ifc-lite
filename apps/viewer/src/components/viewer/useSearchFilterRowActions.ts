@@ -14,6 +14,7 @@ import { scanFilterResultRows } from '@/lib/search/isolate-filter-result';
 import { filterResultToSearchResults } from '@/lib/search/filter-result-to-search-results';
 import { selectionKeyColumnIndex } from '@/lib/search/selection-key-column';
 import type { ListDefinition } from '@/lib/lists';
+import { memberKey } from './properties/memberKey';
 
 type StoreState = ReturnType<typeof useViewerStore.getState>;
 
@@ -41,7 +42,7 @@ export function buildFilterListDraft(
   const seenCol = new Set<string>();
   for (const rule of groups.flatMap((g) => g.rules)) {
     if (rule.kind === 'property' && rule.setName && rule.propertyName) {
-      const key = `property:${rule.setName}:${rule.propertyName}`;
+      const key = `property:${memberKey(rule.setName, rule.propertyName)}`;
       if (seenCol.has(key)) continue;
       seenCol.add(key);
       columns.push({
@@ -52,7 +53,7 @@ export function buildFilterListDraft(
         label: rule.propertyName,
       });
     } else if (rule.kind === 'quantity' && rule.setName && rule.quantityName) {
-      const key = `quantity:${rule.setName}:${rule.quantityName}`;
+      const key = `quantity:${memberKey(rule.setName, rule.quantityName)}`;
       if (seenCol.has(key)) continue;
       seenCol.add(key);
       columns.push({

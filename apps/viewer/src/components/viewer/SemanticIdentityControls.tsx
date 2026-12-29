@@ -31,7 +31,7 @@ export function SemanticIdentityControls({ strategy, onStrategy, links, onLinks,
   const guidFields = Object.keys(profile.fields).filter(key => profile.fields[key].kind === 'string');
   const revisionFields = Object.keys(profile.fields).filter(key => ['iri', 'string'].includes(profile.fields[key].kind));
   function apply() { try { onLinks(parseResourceLinks(draft)); } catch (error) { onError(error instanceof Error ? error.message : String(error)); } }
-  return <details className="rounded border border-border p-2"><summary>{t('semantic.identityControls')}</summary>
+  return <details className="rounded border border-border p-2 @max-3xs/panel:px-1"><summary>{t('semantic.identityControls')}</summary>
     <select className={control} aria-label={t('semantic.identityControls')} value={strategy} onChange={event => onStrategy(event.target.value)}>
       <option value="ifc-global-id">{t('semantic.identityDirect')}</option><option value="resource-links">{t('semantic.identityLinks')}</option><option value="profile-fields">{t('semantic.identityProfile')}</option><option value="resource-uri">{t('semantic.identityUri')}</option>
     </select>

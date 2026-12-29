@@ -66,3 +66,23 @@ test('#13933 rejects incomplete or mismatched archives before reading release as
   renameSync(join(dir, arm), join(dir, 'ifc-build-cache-other.tar.gz'));
   reject();
 });
+
+test('#13933 writes the checksum the publish job expects when sha256sum marks binary mode, as on Windows', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'cache-checksum-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const release = join(cwd, 'target/x86_64-pc-windows-msvc/release');
+  mkdirSync(release, { recursive: true });
+  writeFileSync(join(release, 'ifc-build-cache'), 'binary');
+  const step = jobs.build.steps.find(item => item.name === 'Create Tarball and Checksum');
+  // Git Bash separates the hash and name with " *". RUNNER_ARCH skips the --help smoke run.
+  const stubs = `git() { echo 1; }\nsha256sum() { command sha256sum "$1" | sed 's/  / */'; }\n`;
+  const packed = spawnSync('bash', ['-eo', 'pipefail', '-c', stubs + step.run], {
+    cwd, encoding: 'utf8',
+    env: { ...process.env, RUST_TARGET: 'x86_64-pc-windows-msvc', ASSET_TARGET: 'win32-x64', RUNNER_ARCH: 'none', RUNNER_OS: 'Linux' },
+  });
+  assert.equal(packed.status, 0, packed.stderr);
+  const archive = 'ifc-build-cache-win32-x64.tar.gz';
+  const expected = spawnSync('sha256sum', [archive], { cwd, encoding: 'utf8' });
+  assert.equal(expected.status, 0);
+  assert.equal(readFileSync(join(cwd, archive + '.sha256'), 'utf8'), expected.stdout);
+});

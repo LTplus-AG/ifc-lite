@@ -86,7 +86,7 @@ export function generateCompactIfcTypeImpl(
     }
 
     #[inline]
-    fn known_tag(&self) -> Option<u16> {
+    pub(crate) fn known_tag(&self) -> Option<u16> {
         let tag = self.known_tag_unchecked();
         (tag < Self::KNOWN_COUNT).then_some(tag)
     }

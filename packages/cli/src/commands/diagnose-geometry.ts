@@ -12,7 +12,7 @@
  *
  * `--product <expressId|GlobalId>` and `--type <IfcType>` narrow the
  * `worstHosts` detail list (the ONLY per-product records this contract
- * carries — a bounded top-N of hosts that recorded a CSG failure; aggregate
+ * carries — a bounded top-N of hosts whose openings failed; aggregate
  * counts always describe the whole file, filters only narrow which
  * per-product rows are shown/printed).
  */
@@ -22,7 +22,6 @@ import { readGeometryDiagnostics, filterWorstHosts } from '@ifc-lite/export';
 export { filterWorstHosts };
 import { getFlag, hasFlag, fatal, positionals } from '../output.js';
 import { logger } from '../logger.js';
-import { loadIfcBytes } from '../loader.js';
 import { localModelPath, readModelInput } from '../model-input.js';
 import { formatGeometryReport, NO_DIAGNOSTICS_LINE } from '../geometry-report.js';
 
@@ -66,6 +65,7 @@ export async function diagnoseGeometryCommand(args: string[]): Promise<void> {
       // — the geometry pass above already loaded them, so this avoids a
       // redundant disk read (the wasm IfcAPI exposes no GlobalId lookup, so a
       // columnar parse is still required to map GlobalId → expressId).
+      const { loadIfcBytes } = await import('../loader.js');
       const store = await loadIfcBytes(bytes, label);
       const resolved = store.entities.getExpressIdByGlobalId(productArg);
       if (resolved === -1) {
@@ -104,9 +104,9 @@ export async function diagnoseGeometryCommand(args: string[]): Promise<void> {
     process.stdout.write(
       report +
         '\n\n' +
-        '(No worst-failing host record matches --product/--type — diagnose-geometry ' +
-        'only tracks the bounded top-N hosts that recorded a CSG failure; a filtered-out ' +
-        'product may simply have none.)\n',
+        '(No worst-failing host record matches --product/--type — the list holds only the ' +
+        'top hosts with failed openings. A product that is not in it can still have ' +
+        'boolean failures; the counts above are not limited to openings.)\n',
     );
     return;
   }

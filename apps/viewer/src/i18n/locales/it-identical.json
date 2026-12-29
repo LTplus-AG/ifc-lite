@@ -163,6 +163,10 @@
     "value": "your@email.com",
     "reason": "bcf.shared.emailPlaceholder: Literal sample email address demonstrates email syntax; it is not a sentence or an actual recipient."
   },
+  "bcf.topicPublish.target": {
+    "value": "{project} · {server} · {user}",
+    "reason": "bcf.topicPublish.target: Joins the supplied project, server host and account with middle dots; no English prose."
+  },
   "bulkPropertyEditor.type.proxy": {
     "value": "Proxy",
     "reason": "bulkPropertyEditor.type.proxy: Proxy labels the generic IfcBuildingElementProxy type; proxy is also used as the technical Italian noun here."
@@ -1795,6 +1799,14 @@
     "value": "{gsd} m per pixel",
     "reason": "Italian uses the same wording « per pixel » for a ground sample distance; placeholder and unit symbol only otherwise."
   },
+  "siteContext.coverage.region.austria": {
+    "value": "Austria",
+    "reason": "siteContext.coverage.region.austria: country name, spelled the same in Italian."
+  },
+  "siteContext.plan.label": {
+    "value": "{layer} · {count}",
+    "reason": "The placeholders already contain localized labels and counts."
+  },
   "siteContext.section.radiusValue": {
     "value": "{radius} m",
     "reason": "Runtime placeholders with mathematical notation, axis letters, version prefix or unit symbols; no English prose."
@@ -1802,6 +1814,26 @@
   "exportCommands.cityjson.label": {
     "value": "CityJSON",
     "reason": "Canonical interoperable file format name and extension."
+  },
+  "exportWarning.unit.list": {
+    "value": "{units}, {next}",
+    "reason": "Composition of two already translated unit names separated by a comma; no English word is embedded."
+  },
+  "exportWarning.unit.area": {
+    "value": "area",
+    "reason": "The Italian word for this quantity is spelled like the English one."
+  },
+  "exportWarning.unit.volume": {
+    "value": "volume",
+    "reason": "The Italian word for this quantity is spelled like the English one."
+  },
+  "exportWarning.andAlso": {
+    "value": "{line} {next}",
+    "reason": "Composition of two already translated sentences separated by a space; no English sentence is embedded."
+  },
+  "exportWarning.ofModel": {
+    "value": "{model}: {warning}",
+    "reason": "Composition of the model name and an already translated warning; no English sentence is embedded."
   },
   "cityJsonExport.document": {
     "value": "CityJSON (.city.json)",
@@ -1838,5 +1870,25 @@
   "paramDefinition.mode.script": {
     "value": "Script",
     "reason": "“Script” is the standard Italian term for a program written in the editor."
+  },
+  "siteContext.style.topo": {
+    "value": "Topo",
+    "reason": "Short cartography label shared with the English interface."
+  },
+  "siteContext.trust.rmse": {
+    "value": "RMSE {xy} m XY / {z} m Z",
+    "reason": "International error acronym, SI units and axis notation."
+  },
+  "siteContext.world3d.osm": {
+    "value": "OSM 3D",
+    "reason": "OpenStreetMap abbreviation and dimension notation stay unchanged."
+  },
+  "editRefusal.element": {
+    "value": "{id}: {reason}",
+    "reason": "Only punctuation between two parameters; Italian uses the same colon."
+  },
+  "readingRefusal.list": {
+    "value": "{first}; {rest}",
+    "reason": "Joins two reasons with a semicolon; there are no words to translate."
   }
 }

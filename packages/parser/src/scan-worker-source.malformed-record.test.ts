@@ -130,9 +130,8 @@ describe('scan-worker-source WORKER_CODE: unterminated string literal', () => {
   it('reports malformedRecords for an unterminated quote in the HEADER section', () => {
     // WORKER_CODE's own quote-consuming loop for non-entity text (its 0x27
     // branch) used to have no stop signal at all: it just walked to `sp ===
-    // len` and carried on. This is the same "it's a file" shape as the
-    // entity-scanner-level test, moved to a bare quote for simplicity.
-    const text = "HEADER;\nFILE_NAME('it's a file',$);\n";
+    // len` and carried on.
+    const text = "HEADER;\nFILE_NAME('a file,$);\n";
 
     const result = runWorkerCode(text);
     expect(result.count).toBe(0);

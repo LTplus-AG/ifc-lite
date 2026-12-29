@@ -21,7 +21,7 @@ export async function readServiceElevationCatalog(
   signal: AbortSignal,
   usage: { requests: number; bytes: number; reservedBytes?: number } = { requests: 0, bytes: 0, reservedBytes: 0 },
 ) {
-  if (!options.transport) throw new ElevationReadError('invalid-request', 'Service catalog requires an explicit elevation service transport');
+  if (options.transport?.kind !== 'service') throw new ElevationReadError('invalid-request', 'Service catalog requires an explicit elevation service transport');
   const endpoint = elevationServiceEndpoint(options.transport.endpoint);
   const budget = { ...DEFAULT_ELEVATION_BUDGET, ...options.budget };
   if (signal.aborted) throw new ElevationReadError('cancelled', 'Elevation catalog request cancelled');

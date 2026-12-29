@@ -191,3 +191,118 @@ it('leaves transparency to X-Ray and clash highlights while on (#13179)', async 
     await h.dispose();
   }
 });
+
+/**
+ * X-Ray on 40,000 elements the scene cannot cut apart (a reopened model):
+ * their id list outgrows the table the GPU starts with, so the first frame
+ * draws all of them at the faded opacity (#14772).
+ */
+async function outgrownTable(answer: () => Promise<GPUError | null> = () => Promise.resolve(null)) {
+  const h = await captureLifecycle(1);
+  const ids = Array.from({ length: 40_000 }, (_, i) => i + 1);
+  const device = h.renderer.getGPUDevice()!;
+  const scene = h.renderer.getScene();
+  scene.appendToBatches(ids.map(expressId => ({
+    expressId, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    indices: new Uint32Array([0, 1, 2]), color: [0.5, 0.5, 0.5, 1] as [number, number, number, number],
+  })), device, h.renderer['pipeline'] as never, false);
+  for (const batch of scene.getBatchedMeshes()) batch.bounds = undefined;
+  Object.assign(scene, { canPartitionBatch: () => false });
+  h.gpu.answerScopes(answer);
+  /** Whether each X-Ray frame drew the solid elements apart from the faded ones. */
+  const apart: boolean[] = [];
+  const render = h.renderer.renderWithResult;
+  h.renderer.renderWithResult = options => { const drawn = render(options); if (options?.ghostExceptIds) apart.push(h.renderer.getFrameStats()?.drawCalls === 2); return drawn; };
+  return { h, apart, solid: ids.slice(20_000) };
+}
+
+it('waits for the X-Ray id table and takes the picture from a frame that has it (#14772)', async () => {
+  const { h, apart, solid } = await outgrownTable();
+  try {
+    const poses: number[] = [];
+    let restored = 0, noted = 0;
+    const image = captureViewportFrame(h.renderer, {
+      options: { ghostExceptIds: new Set(solid) },
+      prepare: () => { poses.push(h.captures.length); return () => { restored++; }; },
+      afterRender: () => { noted++; },
+      read: canvas => { assert.deepEqual(apart, [false, true], 'read right after the frame that has the table'); return canvas.toDataURL('image/png'); },
+    });
+    for (let i = 0; i < 6; i++) { await h.flush(); h.step(); }
+    assert.ok(await image);
+    assert.deepEqual(apart, [false, true], 'the frame without the table is drawn again');
+    assert.equal(h.captures.length, 1, 'only the complete frame is read');
+    assert.deepEqual([poses, restored, noted], [[0, 0], 2, 1], 'the view is set again for the second frame, and restored each time');
+  } finally { await h.dispose(); }
+});
+
+it('takes no picture when the X-Ray id table never fits (#14772)', async () => {
+  const { h, solid } = await outgrownTable(() => Promise.resolve({ message: 'out of memory' } as GPUError));
+  const warnings = mock.method(console, 'warn', () => {});
+  try {
+    const image = captureViewportFrame(h.renderer, { options: { ghostExceptIds: new Set(solid) }, read: canvas => canvas.toDataURL('image/png') });
+    for (let i = 0; i < 6; i++) { await h.flush(); h.step(); }
+    assert.ok(await image === null);
+    assert.equal(h.captures.length, 0);
+    assert.ok(warnings.mock.calls.some(call => String(call.arguments[0]).startsWith('[capture] ')), 'and says so');
+    assert.equal(viewportCaptureOwnsFrame(h.renderer), false);
+  } finally { warnings.mock.restore(); await h.dispose(); }
+});
+
+for (const [name, end] of [
+  ['stops waiting for the X-Ray id table after the time limit', () => mock.timers.tick(viewport.FRAME_TABLE_WAIT_MS)],
+  ['stops waiting for the X-Ray id table when the caller cancels', (cancel: AbortController) => cancel.abort()],
+] as const) {
+  it(`${name}, without a picture (#14772)`, async () => {
+    const { h, solid } = await outgrownTable(() => new Promise(() => {}));
+    const warnings = mock.method(console, 'warn', () => {});
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const cancel = new AbortController();
+    try {
+      let done = false;
+      const image = captureViewportFrame(h.renderer, { options: { ghostExceptIds: new Set(solid) }, signal: cancel.signal, read: canvas => canvas.toDataURL('image/png') });
+      void image.then(() => { done = true; });
+      for (let i = 0; i < 6; i++) { await h.flush(); h.step(); }
+      assert.equal(done, false, 'still waiting');
+      assert.equal(viewportCaptureOwnsFrame(h.renderer), true);
+      end(cancel);
+      assert.ok(await image === null);
+      assert.equal(h.captures.length, 0);
+      assert.equal(viewportCaptureOwnsFrame(h.renderer), false, 'the live view goes on');
+    } finally { mock.timers.reset(); warnings.mock.restore(); await h.dispose(); }
+  });
+}
+
+it('puts the camera back when the viewport is replaced while a capture waits (#14772)', async () => {
+  const { h, solid } = await outgrownTable(() => new Promise(() => {}));
+  const warnings = mock.method(console, 'warn', () => {});
+  let unregister = () => {};
+  try {
+    const camera = h.renderer.getCamera();
+    const before = { ...camera.getPosition() };
+    const waiting = captureEntityViewportFrame(h.renderer, {
+      ids: new Set(solid), mode: 'ghost', clearColor: [0, 0, 0, 1], bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 5, y: 5, z: 5 } },
+    });
+    await h.flush();
+    assert.notDeepEqual(camera.getPosition(), before, 'setup: framed');
+    unregister = viewport.registerViewportCapture(h.renderer, h.canvas, () => ({}));
+    assert.ok(await waiting === null);
+    assert.deepEqual(camera.getPosition(), before);
+  } finally { unregister(); warnings.mock.restore(); await h.dispose(); }
+});
+
+it('keeps a camera the user moved while a replaced capture waited (#14772)', async () => {
+  const { h, solid } = await outgrownTable(() => new Promise(() => {}));
+  const warnings = mock.method(console, 'warn', () => {});
+  let unregister = () => {};
+  try {
+    const camera = h.renderer.getCamera();
+    const waiting = captureEntityViewportFrame(h.renderer, {
+      ids: new Set(solid), mode: 'ghost', clearColor: [0, 0, 0, 1], bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 5, y: 5, z: 5 } },
+    });
+    await h.flush();
+    camera.setPosition(11, 12, 13);
+    unregister = viewport.registerViewportCapture(h.renderer, h.canvas, () => ({}));
+    assert.ok(await waiting === null);
+    assert.deepEqual({ ...camera.getPosition() }, { x: 11, y: 12, z: 13 });
+  } finally { unregister(); warnings.mock.restore(); await h.dispose(); }
+});

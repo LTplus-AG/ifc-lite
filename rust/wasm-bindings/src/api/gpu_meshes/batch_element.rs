@@ -12,6 +12,8 @@ use rustc_hash::FxHashMap;
 pub(super) struct BatchState {
     pub outputs: Vec<ElementMeshOutput>,
     pub csg_failures: FxHashMap<u32, Vec<ifc_lite_geometry::BoolFailure>>,
+    /// What the products' boolean items lost, counted apart from the records.
+    pub failed_items: ifc_lite_geometry::ItemFailureCounts,
     pub elements: u64,
     pub backstop: u64,
     pub refused: u64,
@@ -128,11 +130,12 @@ impl IfcAPI {
             &mut setup.decoder,
             &setup.router,
         );
-        let Ok(produced) = produced else {
+        let Ok(mut produced) = produced else {
             self.record_input_refusals(&setup.decoder, setup.router.length_unit_refused());
             state.refused += 1;
             return;
         };
+        state.failed_items.add(id, &produced.take_failed_items());
         // One source per mesh and per occurrence, in their order.
         let (produced, mesh_styles, occurrence_styles) = produced.into_parts();
 

@@ -30,6 +30,8 @@ export interface PdfViewPageNoticesProps {
   onSwitchToOrthographic: () => void;
   /** Released geometry being read back, or not readable yet (#10264); export stays off meanwhile. */
   sourceStatus?: 'none' | 'ready' | 'loading' | 'unavailable';
+  /** Why the geometry is `unavailable`, when that is known. */
+  sourceReason?: string;
   /** Millimetre formatter, shared with the dialog so both round identically. */
   formatMm: (value: number) => string;
 }
@@ -41,6 +43,7 @@ export function PdfViewPageNotices({
   onSwitchToOrthographic,
   formatMm,
   sourceStatus = 'none',
+  sourceReason,
 }: PdfViewPageNoticesProps) {
   const { t } = useTranslation();
   return (
@@ -67,7 +70,7 @@ export function PdfViewPageNotices({
         <Alert data-testid="pdf-view-source-status" variant={sourceStatus === 'unavailable' ? 'destructive' : 'default'} aria-live="polite">
           <AlertCircle className="h-4 w-4" />
           <AlertDescription>
-            {t(sourceStatus === 'loading' ? 'sheetsPdf.pdfView.releasedLoading' : 'sheetsPdf.pdfView.releasedUnavailable')}
+            {sourceStatus === 'loading' ? t('sheetsPdf.pdfView.releasedLoading') : sourceReason ?? t('sheetsPdf.pdfView.releasedUnavailable')}
           </AlertDescription>
         </Alert>
       )}

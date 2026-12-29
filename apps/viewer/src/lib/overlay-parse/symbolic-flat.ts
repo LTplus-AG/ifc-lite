@@ -121,6 +121,39 @@ function intern(names: string[], index: Map<string, number>, name: string): numb
   return next;
 }
 
+type SymbolicHandle = { free(): void };
+
+/** A failed WASM getter can leave its handle borrowed (#14132). Keep the
+ * original error, but never hide a release failure after a successful read.
+ * The worker loads the geometry engine lazily, so keep this independent of it. */
+export function withSymbolicHandle<T extends SymbolicHandle, R>(handle: T, read: (item: T) => R): R {
+  let completed = false;
+  try {
+    const result = read(handle);
+    completed = true;
+    return result;
+  } finally {
+    if (completed) {
+      handle.free();
+    } else {
+      try {
+        handle.free();
+      } catch (error) {
+        console.debug('[annotations] WASM cleanup failed after a symbolic read error', error);
+      }
+    }
+  }
+}
+
+function visitItems<T extends SymbolicHandle>(
+  count: number, get: (i: number) => T | undefined, visit: (item: T) => void,
+): void {
+  for (let i = 0; i < count; i++) {
+    const item = get(i);
+    if (item) withSymbolicHandle(item, visit);
+  }
+}
+
 /**
  * Flatten a WASM symbolic collection into transferable arrays.
  *
@@ -148,26 +181,20 @@ export function collectFlatSymbolic(
   const polyFlags: number[] = [];
   const polyType: number[] = [];
 
-  for (let i = 0; i < collection.polylineCount; i++) {
-    const poly = collection.getPolyline(i);
-    if (!poly) continue;
-    try {
-      const ifcType = poly.ifcType;
-      if (!keep(ifcType, poly)) continue;
-      // `pointCount` is `points.len() / 2`, so `pointCount * 2` never reads
-      // past the end even if the source vector had an odd length.
-      const pointCount = poly.pointCount;
-      const points = poly.points;
-      for (let j = 0; j < pointCount * 2; j++) polyPoints.push(points[j]);
-      polyStart.push(polyPoints.length / 2);
-      polyOwner.push(poly.expressId);
-      polyWorldY.push(poly.worldY);
-      polyFlags.push(poly.isClosed ? 1 : 0);
-      polyType.push(intern(typeNames, typeIndex, ifcType));
-    } finally {
-      poly.free();
-    }
-  }
+  visitItems(collection.polylineCount, i => collection.getPolyline(i), poly => {
+    const ifcType = poly.ifcType;
+    if (!keep(ifcType, poly)) return;
+    // `pointCount` is `points.len() / 2`, so `pointCount * 2` never reads
+    // past the end even if the source vector had an odd length.
+    const pointCount = poly.pointCount;
+    const points = poly.points;
+    for (let j = 0; j < pointCount * 2; j++) polyPoints.push(points[j]);
+    polyStart.push(polyPoints.length / 2);
+    polyOwner.push(poly.expressId);
+    polyWorldY.push(poly.worldY);
+    polyFlags.push(poly.isClosed ? 1 : 0);
+    polyType.push(intern(typeNames, typeIndex, ifcType));
+  });
 
   const circleCenterX: number[] = [];
   const circleCenterY: number[] = [];
@@ -179,25 +206,19 @@ export function collectFlatSymbolic(
   const circleFlags: number[] = [];
   const circleType: number[] = [];
 
-  for (let i = 0; i < collection.circleCount; i++) {
-    const circle = collection.getCircle(i);
-    if (!circle) continue;
-    try {
-      const ifcType = circle.ifcType;
-      if (!keep(ifcType, circle)) continue;
-      circleCenterX.push(circle.centerX);
-      circleCenterY.push(circle.centerY);
-      circleRadius.push(circle.radius);
-      circleStartAngle.push(circle.startAngle);
-      circleEndAngle.push(circle.endAngle);
-      circleOwner.push(circle.expressId);
-      circleWorldY.push(circle.worldY);
-      circleFlags.push(circle.isFullCircle ? 1 : 0);
-      circleType.push(intern(typeNames, typeIndex, ifcType));
-    } finally {
-      circle.free();
-    }
-  }
+  visitItems(collection.circleCount, i => collection.getCircle(i), circle => {
+    const ifcType = circle.ifcType;
+    if (!keep(ifcType, circle)) return;
+    circleCenterX.push(circle.centerX);
+    circleCenterY.push(circle.centerY);
+    circleRadius.push(circle.radius);
+    circleStartAngle.push(circle.startAngle);
+    circleEndAngle.push(circle.endAngle);
+    circleOwner.push(circle.expressId);
+    circleWorldY.push(circle.worldY);
+    circleFlags.push(circle.isFullCircle ? 1 : 0);
+    circleType.push(intern(typeNames, typeIndex, ifcType));
+  });
 
   const textContent: string[] = [];
   const textAlignment: string[] = [];
@@ -212,31 +233,25 @@ export function collectFlatSymbolic(
   const textWorldY: number[] = [];
   const textType: number[] = [];
 
-  for (let i = 0; i < collection.textCount; i++) {
-    const text = collection.getText(i);
-    if (!text) continue;
-    try {
-      const ifcType = text.ifcType;
-      if (!keep(ifcType, text)) continue;
-      // Content crosses verbatim. It is already decoded — the Rust extractor
-      // decodes at the parse boundary (`AttributeValue::from_token`) — so the
-      // main side only splits it into lines.
-      textContent.push(text.content);
-      textAlignment.push(text.alignment);
-      textX.push(text.x);
-      textY.push(text.y);
-      textDirX.push(text.dirX);
-      textDirY.push(text.dirY);
-      textHeight.push(text.height);
-      textTargetPx.push(text.targetPx);
-      textColor.push(text.colorR, text.colorG, text.colorB, text.colorA);
-      textOwner.push(text.expressId);
-      textWorldY.push(text.worldY);
-      textType.push(intern(typeNames, typeIndex, ifcType));
-    } finally {
-      text.free();
-    }
-  }
+  visitItems(collection.textCount, i => collection.getText(i), text => {
+    const ifcType = text.ifcType;
+    if (!keep(ifcType, text)) return;
+    // Content crosses verbatim. It is already decoded — the Rust extractor
+    // decodes at the parse boundary (`AttributeValue::from_token`) — so the
+    // main side only splits it into lines.
+    textContent.push(text.content);
+    textAlignment.push(text.alignment);
+    textX.push(text.x);
+    textY.push(text.y);
+    textDirX.push(text.dirX);
+    textDirY.push(text.dirY);
+    textHeight.push(text.height);
+    textTargetPx.push(text.targetPx);
+    textColor.push(text.colorR, text.colorG, text.colorB, text.colorA);
+    textOwner.push(text.expressId);
+    textWorldY.push(text.worldY);
+    textType.push(intern(typeNames, typeIndex, ifcType));
+  });
 
   const fillPoints: number[] = [];
   const fillPointStart: number[] = [0];
@@ -251,34 +266,28 @@ export function collectFlatSymbolic(
   const fillBackground: number[] = [];
   const fillType: number[] = [];
 
-  for (let i = 0; i < collection.fillCount; i++) {
-    const fill = collection.getFill(i);
-    if (!fill) continue;
-    try {
-      const ifcType = fill.ifcType;
-      if (!keep(ifcType, fill)) continue;
-      // The degenerate-ring guard (`< 3` vertices) stays main-side, next to
-      // the bucket it must not create; carry the ring across as authored.
-      const points = fill.points;
-      for (let j = 0; j < points.length; j++) fillPoints.push(points[j]);
-      fillPointStart.push(fillPoints.length);
-      const holes = fill.holesOffsets;
-      for (let j = 0; j < holes.length; j++) fillHoles.push(holes[j]);
-      fillHoleStart.push(fillHoles.length);
-      fillColor.push(fill.fillR, fill.fillG, fill.fillB, fill.fillA);
-      // `hatchAngleSecondary` keeps its NaN "absent" sentinel here; the main
-      // side is what turns it into `null`.
-      fillHatch.push(fill.hatchSpacing, fill.hatchAngle, fill.hatchAngleSecondary, fill.hatchLineWidth);
-      fillOwner.push(fill.expressId);
-      fillGeometryItem.push(fill.geometryItemId ?? 0);
-      fillWorldY.push(fill.worldY);
-      fillFlags.push((fill.hasHatching ? 1 : 0) | (fill.hasSolid ? 2 : 0) | (fill.hasBackground ? 4 : 0));
-      fillBackground.push(fill.backgroundR, fill.backgroundG, fill.backgroundB, fill.backgroundA);
-      fillType.push(intern(typeNames, typeIndex, ifcType));
-    } finally {
-      fill.free();
-    }
-  }
+  visitItems(collection.fillCount, i => collection.getFill(i), fill => {
+    const ifcType = fill.ifcType;
+    if (!keep(ifcType, fill)) return;
+    // The degenerate-ring guard (`< 3` vertices) stays main-side, next to
+    // the bucket it must not create; carry the ring across as authored.
+    const points = fill.points;
+    for (let j = 0; j < points.length; j++) fillPoints.push(points[j]);
+    fillPointStart.push(fillPoints.length);
+    const holes = fill.holesOffsets;
+    for (let j = 0; j < holes.length; j++) fillHoles.push(holes[j]);
+    fillHoleStart.push(fillHoles.length);
+    fillColor.push(fill.fillR, fill.fillG, fill.fillB, fill.fillA);
+    // `hatchAngleSecondary` keeps its NaN "absent" sentinel here; the main
+    // side is what turns it into `null`.
+    fillHatch.push(fill.hatchSpacing, fill.hatchAngle, fill.hatchAngleSecondary, fill.hatchLineWidth);
+    fillOwner.push(fill.expressId);
+    fillGeometryItem.push(fill.geometryItemId ?? 0);
+    fillWorldY.push(fill.worldY);
+    fillFlags.push((fill.hasHatching ? 1 : 0) | (fill.hasSolid ? 2 : 0) | (fill.hasBackground ? 4 : 0));
+    fillBackground.push(fill.backgroundR, fill.backgroundG, fill.backgroundB, fill.backgroundA);
+    fillType.push(intern(typeNames, typeIndex, ifcType));
+  });
 
   return {
     typeNames,

@@ -38,6 +38,12 @@ describe('isWasmAssetUnavailableError', () => {
     ).toBe(true);
   });
 
+  it('flags the 404 the generated engine glue reports before compiling (#14702)', () => {
+    expect(isWasmAssetUnavailableError(
+      "failed to fetch Wasm: 404 Not Found fetching 'https://viewer.example/assets/ifc_lite_context_bg-DGIhe_QG.wasm'",
+    )).toBe(true);
+  });
+
   it('flags a dynamic-import of a now-missing .wasm chunk', () => {
     expect(
       isWasmAssetUnavailableError(

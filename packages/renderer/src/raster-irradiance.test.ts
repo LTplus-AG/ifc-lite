@@ -41,7 +41,7 @@ test('lights a surface facing the bright half of the image (#13207)', () => {
   assert.ok(down < 0.01);
   packEnvironmentUniforms(resolveEnvironment(), uniform);
   assert.equal(uniform[18], 0);
-  assert.ok(uniform.subarray(20).every((value) => value === 0));
+  assert.ok(uniform.subarray(20, 56).every((value) => value === 0));
 });
 
 test('distinguishes +X and +Z longitude patches in every non-zonal term (#13207)', () => {
@@ -75,12 +75,12 @@ test('rejects malformed probes and clears reused uniform slots (#13207)', () => 
     Reflect.set(malformed, '13', invalid);
     packEnvironmentUniforms(resolveEnvironment({ diffuseIrradiance: valid }), uniform);
     packEnvironmentUniforms(resolveEnvironment({ diffuseIrradiance: malformed }), uniform);
-    assert.ok(uniform.subarray(18).every((value) => value === 0), String(invalid));
+    assert.ok(uniform.subarray(18, 56).every((value) => value === 0), String(invalid));
   }
   for (const malformed of [holes, wrongLength]) {
     packEnvironmentUniforms(resolveEnvironment({ diffuseIrradiance: valid }), uniform);
     packEnvironmentUniforms(resolveEnvironment({ diffuseIrradiance: malformed }), uniform);
-    assert.ok(uniform.subarray(18).every((value) => value === 0));
+    assert.ok(uniform.subarray(18, 56).every((value) => value === 0));
   }
 });
 

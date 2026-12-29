@@ -26,7 +26,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::guid::{extract_global_id_fast, Origin};
 use super::line_edit::{arg_refs, classify_refs, RefSlot};
-use super::plan::{place_model, resolve_included, unify_spatial, ModelIndex};
+use super::plan::{place_model, resolve_included, ModelIndex};
 use super::spatial::{nth_attr, ContainerMergeStrategy, SpatialLookup, StoreyMergeStrategy};
 use super::units::ModelUnitMode;
 use crate::schema_detect::detect_schema;
@@ -112,28 +112,15 @@ fn is_container_type(type_upper: &str) -> bool {
 
 /// Plan which spatial containers the merge leaves holding nothing, or `None`
 /// when the caller did not ask for it ([`MergedOptions::drop_empty_containers`]).
-pub(super) fn plan_drops(
-    models: &[MergedModel],
-    opts: &MergedOptions,
-    spatial_lookup: &SpatialLookup,
-    modes: &[ModelUnitMode],
-    origins: &[Origin],
+pub(super) fn plan_drops_for_schema(
+    models: &[MergedModel], opts: &MergedOptions, schema: &str,
+    spatial_lookup: &SpatialLookup, modes: &[ModelUnitMode], origins: &[Origin],
 ) -> Option<DropPlan> {
-    if !opts.drop_empty_containers {
-        return None;
-    }
-    // The same primary unit and output schema `export_merged_models` resolves.
+    if !opts.drop_empty_containers { return None; }
     let primary_scale = super::units::primary_scale(models);
-    let schema = super::header::output_schema(models, opts);
     Some(plan_container_drops(models, &DropCtx {
-        spatial_lookup,
-        merge_sites: opts.merge_sites,
-        merge_buildings: opts.merge_buildings,
-        merge_storeys: opts.merge_storeys,
-        modes,
-        origins,
-        primary_scale,
-        schema: &schema,
+        spatial_lookup, merge_sites: opts.merge_sites, merge_buildings: opts.merge_buildings,
+        merge_storeys: opts.merge_storeys, modes, origins, primary_scale, schema,
     }))
 }
 
@@ -168,27 +155,26 @@ fn plan_container_drops(models: &[MergedModel], ctx: &DropCtx) -> DropPlan {
         let mode = ctx.modes.get(i);
         let compatible = mode.is_some_and(|m| m.compatible);
         let mut remap: HashMap<u32, u32> = HashMap::new();
+        let mut apart: HashSet<u32> = HashSet::new();
         if i > 0 && compatible {
             let mut skip: HashSet<u32> = HashSet::new();
-            unify_spatial(
-                ctx.spatial_lookup,
+            apart = ctx.spatial_lookup.unify(
                 &index,
                 &mut remap,
                 &mut skip,
                 ctx.merge_sites,
                 ctx.merge_buildings,
                 ctx.merge_storeys,
-                1.0,
-            );
+            ).apart;
         }
 
-        let canon = canonical_containers(&index, &included, &remap, compatible, i, &mut guid_node);
+        let canon = canonical_containers(&index, &included, &remap, &apart, compatible, i, &mut guid_node);
         graph.nodes.extend(canon.values().copied());
         // GlobalId unification the emit loop is sure to repeat (#5937).
         let schemas = (crate::schema_convert::canon(&detect_schema(model.content)), crate::schema_convert::canon(ctx.schema));
         let scale = mode.map_or(1.0, |m| m.scale);
         let salt = super::plan::model_salt(model, i);
-        let guid_model = GuidModel { index: &index, included: &included, remap: &remap, first: i == 0, compatible, base, scale, origin: &ctx.origins[i], salt: &salt, schemas };
+        let guid_model = GuidModel { index: &index, included: &included, remap: &remap, apart: &apart, first: i == 0, compatible, base, scale, origin: &ctx.origins[i], salt: &salt, schemas };
         let mut resolved = guids.plan(&guid_model);
         resolved.extend(remap.iter().map(|(&k, &v)| (k, v)));
         let withheld = claims.withheld(&index, &included, &resolved, base, i > 0 && compatible);
@@ -231,6 +217,7 @@ fn canonical_containers(
     index: &ModelIndex,
     included: &HashSet<u32>,
     remap: &HashMap<u32, u32>,
+    apart: &HashSet<u32>,
     compatible: bool,
     model: usize,
     guid_node: &mut HashMap<String, Node>,
@@ -246,7 +233,7 @@ fn canonical_containers(
         }
         let node = if let Some(&target) = remap.get(&id) {
             (0, target)
-        } else if compatible {
+        } else if compatible && !apart.contains(&id) {
             match index.line_bytes(id).and_then(|b| extract_global_id_fast(ty, b)) {
                 Some(guid) => *guid_node.entry(guid).or_insert((model, id)),
                 None => (model, id),
@@ -388,6 +375,13 @@ fn ref_list(arg: &str) -> Vec<u32> {
         Some(items) => items.filter_map(ifc_lite_core::parser::parse_ref).collect(),
         None => Vec::new(),
     }
+}
+
+#[cfg(test)]
+pub(super) fn plan_drops(
+    models: &[MergedModel], opts: &MergedOptions, spatial_lookup: &SpatialLookup, modes: &[ModelUnitMode], origins: &[Origin],
+) -> Option<DropPlan> {
+    plan_drops_for_schema(models, opts, &super::header::output_schema(models, opts), spatial_lookup, modes, origins)
 }
 
 #[cfg(test)]

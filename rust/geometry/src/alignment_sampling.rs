@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Opt-in alignment samples: f64 absolute IFC Z-up metres, never renderer lines.
+use crate::alignment::station::StationCurve;
 use crate::{locate_axis_curve, AlignmentCurve, Error, GeometryRouter, Result};
 use ifc_lite_core::{
     build_entity_index, extract_length_unit_scale, keyword_eq, slot, EntityDecoder,
@@ -95,7 +96,8 @@ pub struct AlignmentAxis {
     pub GlobalId: Option<String>,
     pub Name: Option<String>,
     pub approximate: bool,
-    curve: AlignmentCurve,
+    bounded: StationCurve,
+    breaks: std::sync::OnceLock<Vec<f64>>,
     placement: [f64; 16],
     unit_scale: f64,
 }
@@ -113,6 +115,7 @@ impl AlignmentAxis {
                 "No declared, resolvable LENGTHUNIT matching the canonical geometry scale",
             )
         })?;
+        let _budget = crate::curve_segment::budget::scope();
         Self::from_decoder(express_id, &mut decoder, scale)
     }
     fn from_decoder(id: u32, decoder: &mut EntityDecoder, unit_scale: f64) -> Result<Self> {
@@ -126,14 +129,15 @@ impl AlignmentAxis {
             directrix.ifc_type,
             IfcType::IfcGradientCurve | IfcType::IfcCompositeCurve
         );
-        let curve = AlignmentCurve::parse_for_sampling(&directrix, decoder)?
+        let bounded = AlignmentCurve::parse_for_sampling(&directrix, decoder)?
             .ok_or_else(|| Error::geometry("Unsupported or incomplete directrix"))?;
         crate::alignment_sampling_placement::validate_placement(&entity, decoder)?;
-        let approximate = approximate || curve.uses_approximation();
+        let approximate = approximate || bounded.curve.uses_approximation();
         let placement = GeometryRouter::with_scale(unit_scale)
             .resolve_scaled_placement_strict(&entity, decoder)?;
         let axis = Self {
-            curve,
+            bounded,
+            breaks: Default::default(),
             placement,
             unit_scale,
             express_id: id,
@@ -148,21 +152,42 @@ impl AlignmentAxis {
         }
         Ok(axis)
     }
+    fn file_boundaries(&self) -> &[f64] {
+        self.breaks.get_or_init(|| self.bounded.station_breaks())
+    }
+
+    // Converting a knot to metres and back can move it across a corner.
+    // Compare in the exported units, without an epsilon that merges close knots.
+    fn file_station(&self, distance_m: f64) -> f64 {
+        if self.unit_scale == 1.0 {
+            return distance_m;
+        }
+        let knots = self.file_boundaries();
+        let i = knots.partition_point(|s| s * self.unit_scale < distance_m);
+        if let Some(&knot) = knots.get(i) {
+            if knot * self.unit_scale == distance_m {
+                return knot;
+            }
+        }
+        let station = distance_m / self.unit_scale;
+        // The first representable distance beyond a knot can divide back
+        // onto it. Keep that distance on the outgoing edge.
+        if i > 0 && station <= knots[i - 1] {
+            return knots[i - 1].next_up();
+        }
+        station
+    }
+
     /// Primitive/profile breakpoints in physical horizontal metres. This uses
     /// the retained canonical curve, before renderer sampling or conversion.
     pub fn geometric_boundaries_m(&self) -> Vec<f64> {
-        self.curve.station_breaks().into_iter().map(|s| s * self.unit_scale).collect()
+        self.file_boundaries().iter().map(|s| s * self.unit_scale).collect()
     }
     pub fn length_m(&self) -> f64 {
-        self.curve.horizontal_length() * self.unit_scale
+        self.bounded.domain_length() * self.unit_scale
     }
     pub fn evaluate(&self, distance_m: f64) -> Result<AlignmentSample> {
-        if !distance_m.is_finite() || distance_m < 0.0 || distance_m > self.length_m() {
-            return Err(Error::geometry(
-                "Distance must be within the geometric horizontal length",
-            ));
-        }
-        let frame = self.curve.evaluate(distance_m / self.unit_scale);
+        let frame = self.bounded.evaluate_checked(self.file_station(distance_m))?;
         let p = frame.origin * self.unit_scale;
         let t = frame.tangent;
         let m = &self.placement;
@@ -257,6 +282,7 @@ where
         );
         return Ok(report);
     };
+    let _budget = crate::curve_segment::budget::scope();
     let mut evaluated = 0;
     for id in ids {
         let remaining = options.max_total_samples - evaluated;

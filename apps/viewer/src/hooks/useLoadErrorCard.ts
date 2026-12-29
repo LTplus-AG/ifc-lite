@@ -21,7 +21,7 @@
  */
 
 import { useMemo } from 'react';
-import { bindLoadRecovery } from './loadRecoveryActions';
+import { bindLoadErrorRecovery } from './loadRecoveryActions';
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '@/store';
 
@@ -37,9 +37,9 @@ export interface LoadErrorCardState {
 }
 
 export function useLoadErrorCard(): LoadErrorCardState {
-  const { error, lastLoadRetry, loadErrorSeq } = useViewerStore(useShallow((s) => ({
+  const snapshot = useViewerStore(useShallow((s) => ({
     error: s.error, lastLoadRetry: s.lastLoadRetry, loadErrorSeq: s.loadErrorSeq,
   })));
-  const actions = useMemo(() => bindLoadRecovery(), [error, lastLoadRetry, loadErrorSeq]);
-  return { error, canRetry: lastLoadRetry !== null, retry: actions.retry, dismiss: actions.dismiss };
+  const { retry, dismiss } = useMemo(() => bindLoadErrorRecovery(snapshot), [snapshot]);
+  return { error: snapshot.error, canRetry: snapshot.lastLoadRetry !== null, retry, dismiss };
 }

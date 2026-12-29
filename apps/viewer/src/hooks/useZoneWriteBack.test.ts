@@ -204,6 +204,25 @@ describe('zone write-back: what reaches the model', () => {
     assert.ok(Math.abs((values.get('Takt B') ?? 0) / 3e9 - 1) < 1e-9, `Takt B = ${values.get('Takt B')}`);
   });
 
+  it('writes a wall of a second project in the unit of that project (#14634)', async () => {
+    // The first project has cubic millimetres, the second, which the wall is in, cubic metres.
+    const store = await parse(miniIfc('.MILLI.').replace('ENDSEC;\nEND-ISO', () => `#60=IFCPROJECT('0Project0000000000000b',$,'Q',$,$,$,$,(#5),#62);
+#61=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);
+#62=IFCUNITASSIGNMENT((#2,#61));
+#63=IFCBUILDING('0Building000000000000b',$,'B',$,$,$,$,$,$,$,$,$);
+#64=IFCRELAGGREGATES('0Rel000000000000000064',$,$,$,#60,(#63));
+#65=IFCRELCONTAINEDINSPATIALSTRUCTURE('0Rel000000000000000065',$,$,$,(#${WALL_ID}),#63);
+ENDSEC;
+END-ISO`));
+    const { models } = useViewerStore.getState();
+    useViewerStore.setState({ models: new Map([['m1', { ...models.get('m1')!, ifcDataStore: store }]]) });
+    applyZoneWriteBack(ZONE_SET, 'mesh');
+    // Measured on the mesh, so no declared quantity is read whose unit could cancel out a wrong one here.
+    const written = new Map(qsetOn(WALL_ID, zoneQuantitySetName('Takt areas', 'mesh'))?.quantities.map((q) => [q.name, q.value]));
+    assert.equal(written.get('Takt A'), 2);
+    assert.equal(written.get('Takt B'), 3);
+  });
+
   it('leaves the same numbers unscaled in a file that declares cubic metres', async () => {
     await seedStore('$');
     applyZoneWriteBack(ZONE_SET, 'mesh');

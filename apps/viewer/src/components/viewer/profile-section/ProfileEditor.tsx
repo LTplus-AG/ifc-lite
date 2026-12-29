@@ -19,6 +19,7 @@ import { PROFILE_KINDS, PROFILE_KIND_LABEL } from '@/lib/profile-section/profile
 import { CommitField, InspectorRow } from '../model-inspector/InspectorControls';
 import { METRE_SYMBOL, parseMetres } from '../model-inspector/inspector-fields';
 import { SectionPreview } from './SectionPreview';
+import { PlainButton } from '@/components/ui/plain-button';
 
 export interface ProfileEditorField {
   readonly id: string;
@@ -92,9 +93,8 @@ export function ProfileEditor({ type, onType, section, fields, onField, problem,
         {PROFILE_KINDS.map((kind) => {
           const active = kind === type;
           return (
-            <button
+            <PlainButton
               key={kind}
-              type="button"
               aria-pressed={active}
               aria-label={t(PROFILE_KIND_LABEL[kind])}
               title={t(PROFILE_KIND_LABEL[kind])}
@@ -107,7 +107,7 @@ export function ProfileEditor({ type, onType, section, fields, onField, problem,
               )}
             >
               <SectionPreview section={icon(kind)} size={22} />
-            </button>
+            </PlainButton>
           );
         })}
       </fieldset>

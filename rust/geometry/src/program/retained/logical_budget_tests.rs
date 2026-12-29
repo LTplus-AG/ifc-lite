@@ -322,3 +322,172 @@ fn issue_7781_retained_product_shares_root_and_nested_items_allowance() {
         }
     }
 }
+
+#[test]
+fn a_single_retained_copy_pays_the_same_as_a_one_element_slice_14203() {
+    use crate::resource::{ExecutionAccount, ExecutionPolicy, ResourceLimits};
+    let bytes = mapping_tests::mapped();
+    let source = SourceBundle::new(bytes.as_bytes().to_vec());
+    let mut decoder = source.decoder();
+    let router = GeometryRouter::with_units(&bytes, &mut decoder);
+    let entity = decoder.decode_by_id(10).unwrap();
+    let mut program = RetainedProgram::product_parts(&entity, contract());
+    assert_eq!(drive(&mut program, &router, &mut decoder).len(), 1);
+    let plan = program.finish().unwrap();
+    let [value] = plan.values.as_slice() else {
+        panic!("one wall")
+    };
+    let bounded = |live_bytes| {
+        ExecutionAccount::new(ExecutionPolicy::Bounded(ResourceLimits {
+            live_bytes,
+            ..ResourceLimits::default()
+        }))
+    };
+    let single = bounded(None);
+    let batch = bounded(None);
+    let copied = single.scope(|| value.try_copy()).unwrap();
+    let selection = RetainedSelection::new(contract(), next_program_id()).unwrap();
+    selection.validate_owner(&decoder, &router).unwrap();
+    selection.publish(81, &plan.values).unwrap();
+    let copies = batch
+        .scope(|| selection.cached(&decoder, &router, 81))
+        .unwrap()
+        .unwrap();
+    assert_eq!(copies, [copied]);
+    let usage = single.usage();
+    assert_eq!(usage, batch.usage());
+    assert_eq!(
+        usage.work,
+        2 + (value.placements().len() + value.presentation().len()) as u64
+    );
+    let payload =
+        std::mem::size_of_val(value.placements()) + std::mem::size_of_val(value.presentation());
+    assert_eq!(usage.copy_bytes, payload as u64);
+    assert_eq!(
+        usage.live_bytes,
+        std::mem::size_of_val(value) as u64 + usage.copy_bytes
+    );
+    assert!(usage.copy_bytes > 0, "the product carries a placement");
+    let short = bounded(Some(std::mem::size_of_val(value) as u64 - 1));
+    assert!(short.scope(|| value.try_copy()).is_err());
+    assert_eq!(short.usage().peak_live_bytes, 0);
+    let header = std::mem::size_of_val(value) as u64;
+    let partial = bounded(Some(header));
+    assert!(partial.scope(|| value.try_copy()).is_err());
+    assert_eq!(partial.usage().peak_live_bytes, header);
+    assert_eq!(
+        partial.usage().live_bytes,
+        0,
+        "a refused copy has no live header"
+    );
+}
+
+#[test]
+fn issue_14203_incomplete_cache_copy_refunds_all_nested_storage() {
+    use crate::resource::{
+        Dimension, ExecutionAccount, ExecutionPolicy, ProgramStop, ResourceLimits,
+    };
+    use std::mem::{size_of, size_of_val};
+
+    let bytes = mapping_tests::mapped().replace("'SweptSolid',(#13)", "'SweptSolid',(#13,#13)");
+    let source = SourceBundle::new(bytes.as_bytes().to_vec());
+    let mut decoder = source.decoder();
+    let router = GeometryRouter::with_units(&bytes, &mut decoder);
+    let entity = decoder.decode_by_id(10).unwrap();
+    let mut program = RetainedProgram::product_submeshes(&entity, false, None, contract());
+    drive(&mut program, &router, &mut decoder);
+    let values = program.finish().unwrap().values;
+    assert_eq!(values.len(), 2);
+    let nested =
+        |v: &LogicalRetainedValue| size_of_val(v.placements()) + size_of_val(v.presentation());
+    let first = size_of_val(values.as_slice()) + nested(&values[0]);
+    let placed = first + size_of_val(values[1].placements());
+    let both = first + nested(&values[1]);
+    let complete = both + size_of::<(u32, Vec<LogicalRetainedValue>)>();
+    assert!(first < placed && placed < both);
+
+    // Fail while copying the second occurrence, then at map admission.
+    // The exact-fit control must still publish both occurrences.
+    for limit in [first, placed, both, complete] {
+        let selection = RetainedSelection::new(contract(), next_program_id()).unwrap();
+        selection.validate_owner(&decoder, &router).unwrap();
+        let account = ExecutionAccount::new(ExecutionPolicy::Bounded(ResourceLimits {
+            live_bytes: Some(limit as u64),
+            ..Default::default()
+        }));
+        let result = account.scope(|| selection.publish(81, &values));
+        let usage = account.usage();
+        assert_eq!(usage.peak_live_bytes, limit as u64);
+        let cached = selection.cached(&decoder, &router, 81).unwrap();
+        if limit == complete {
+            result.unwrap();
+            assert_eq!(cached.unwrap(), values);
+            assert_eq!(usage.live_bytes, limit as u64);
+        } else {
+            assert!(result.is_err());
+            assert!(
+                matches!(account.check(), Err(ProgramStop::ResourceRefused(f))
+                if f.dimension == Dimension::LiveBytes)
+            );
+            assert!(cached.is_none());
+            assert_eq!(usage.live_bytes, 0, "limit {limit}");
+        }
+    }
+
+    // A partial read must refund the copy without evicting the complete source.
+    let selection = RetainedSelection::new(contract(), next_program_id()).unwrap();
+    selection.validate_owner(&decoder, &router).unwrap();
+    selection.publish(81, &values).unwrap();
+    let reader = ExecutionAccount::new(ExecutionPolicy::Bounded(ResourceLimits {
+        live_bytes: Some(first as u64),
+        ..Default::default()
+    }));
+    let read = || selection.cached(&decoder, &router, 81);
+    let result = reader.scope(|| {
+        #[cfg(feature = "retained-runtime")]
+        {
+            use crate::resource::{BudgetStart, ProductBudget};
+            let outer = ProductBudget::new(BudgetStart::now(), 1000, complete as u64, 10000);
+            outer.scope(|| {
+                let inner = ProductBudget::new(BudgetStart::now(), 1000, complete as u64, 10000);
+                inner.scope(read)
+            })
+        }
+        #[cfg(not(feature = "retained-runtime"))]
+        read()
+    });
+    assert!(result.is_err());
+    assert!(
+        matches!(reader.check(), Err(ProgramStop::ResourceRefused(f))
+        if f.dimension == Dimension::LiveBytes)
+    );
+    assert_eq!(reader.usage().peak_live_bytes, first as u64);
+    assert_eq!(reader.usage().live_bytes, 0);
+    assert_eq!(read().unwrap().unwrap(), values);
+
+    #[cfg(feature = "retained-runtime")]
+    {
+        use crate::resource::{BudgetStart, Cost, ProductBudget};
+        // Only the innermost budget stops. Both enclosing allowances must
+        // immediately admit their full capacity again after the partial copy.
+        let budget = |bytes| ProductBudget::new(BudgetStart::now(), 1000, bytes as u64, 10000);
+        budget(complete).scope(|| {
+            budget(complete).scope(|| {
+                let error = budget(placed).scope(read).unwrap_err();
+                assert!(
+                    matches!(error, crate::Error::ProgramStopped(ProgramStop::ResourceRefused(f))
+                if f.dimension == Dimension::LiveBytes)
+                );
+                let account = crate::resource::current_account().unwrap();
+                let full = account
+                    .prepare(Cost {
+                        live_bytes: complete as u64,
+                        ..Default::default()
+                    })
+                    .unwrap();
+                drop(full);
+                assert_eq!(account.usage().live_bytes, 0);
+            })
+        });
+    }
+}

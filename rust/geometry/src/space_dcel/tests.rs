@@ -841,6 +841,61 @@
     }
 
     #[test]
+    fn split_face_rejects_an_unknown_endpoint_in_either_order_14211() {
+        let mut plate = SpacePlate::build(&loop_segments(&rect(0.0, 0.0, 4.0, 3.0), 1), BuildOptions::default());
+        let room = plate.rooms().next().unwrap();
+        let corner = plate.find_vertex_near(0.0, 0.0, 1e-6).unwrap();
+        let missing = VertexId(u32::MAX);
+        let before = plate.room_patches();
+        for (a, b) in [(corner, missing), (missing, corner)] {
+            assert_eq!(plate.split_face(room, a, b, None), Err(EditError::VerticesNotOnFace));
+            assert_eq!(plate.room_patches(), before);
+        }
+    }
+
+    #[test]
+    fn a_flush_edge_split_cannot_hide_a_doubly_inverted_inset_14211() {
+        // The split projects onto the southwest inset corner. One edge
+        // collapses there, while all remaining edges still run backwards.
+        let mut plate = SpacePlate::build(&thick_loop(&rect(0.0, 0.0, 1.0, 1.0), 1, 0.75), BuildOptions::default());
+        let room = plate.rooms().next().unwrap();
+        let a = plate.find_vertex_near(0.0, 0.0, 1e-6).unwrap();
+        let b = plate.find_vertex_near(1.0, 0.0, 1e-6).unwrap();
+        let bottom = edge_between(&plate, a, b);
+        for split in [false, true] {
+            if split {
+                plate.split_edge(bottom, 0.75, 0.0).unwrap();
+            }
+            let centre = plate.face_outline(room);
+            assert_eq!(plate.net_outline(room, true), centre);
+            assert_eq!(plate.gap_boundary(room, -1.0), centre);
+        }
+    }
+
+    #[test]
+    fn a_nearly_flush_split_cannot_hide_an_inverted_inset_14211() {
+        // The crossing test treats the tip of this backtrack as an endpoint
+        // hit. Its window is a fraction of the edge, so scale the room too.
+        for side in [1.0, 100.0] {
+            for corner in [0.25, 0.75] {
+                for delta in [1e-8, 4.9e-8, 5.1e-8] {
+                    let walls = thick_loop(&rect(0., 0., side, side), 1, 0.75 * side);
+                    let mut plate = SpacePlate::build(&walls, BuildOptions::default());
+                    let room = plate.rooms().next().unwrap();
+                    let a = plate.find_vertex_near(0., 0., 1e-6).unwrap();
+                    let b = plate.find_vertex_near(side, 0., 1e-6).unwrap();
+                    let bottom = edge_between(&plate, a, b);
+                    let x = if corner < 0.5 { corner - delta } else { corner + delta };
+                    plate.split_edge(bottom, x * side, 0.).unwrap();
+                    let centre = plate.face_outline(room);
+                    assert_eq!(plate.net_outline(room, true), centre, "side={side}, x={x}");
+                    assert_eq!(plate.gap_boundary(room, -1.), centre, "side={side}, x={x}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn net_outline_thickness_survives_an_edge_split() {
         let mut plate = SpacePlate::build(&thick_loop(&rect(0.0, 0.0, 4.0, 3.0), 100, 0.25), BuildOptions::default());
         let room = plate.rooms().next().unwrap();
@@ -1517,4 +1572,31 @@
         super::arrangement::snap_corners(&mut segs, 0.1);
         let e = segs[0].b;
         assert!((e[0] - 1.09).abs() < 1e-9 && e[1].abs() < 1e-9, "end must snap to (1.09, 0): {e:?}");
+    }
+
+    /// #13373. After one T split and one crossing, each piece must still
+    /// belong to the original wall and have the right face offset.
+    #[test]
+    fn split_wall_keeps_its_source_and_thickness_through_a_crossing_13373() {
+        let walls = [
+            InputSegment::new([0., 0.], [9., 0.], Some(10)).with_half_thickness(0.15),
+            InputSegment::new([2., 0.03125], [2., 2.03125], Some(20)).with_half_thickness(0.05),
+            InputSegment::new([6., -2.], [6., 3.], Some(30)).with_half_thickness(0.08),
+        ];
+        let arr = Arrangement::resolve(&walls, 0.1);
+        let mut spine = Vec::new();
+        for edge in &arr.edges {
+            let wall = walls.iter().find(|w| w.source_element == edge.source).unwrap();
+            assert_eq!(edge.half_thickness, wall.half_thickness);
+            let (a, b) = (arr.vertices[edge.a], arr.vertices[edge.b]);
+            if edge.source == Some(10) {
+                assert_eq!([a[1], b[1]], [0., 0.]);
+                spine.push([a[0], b[0]]);
+            } else {
+                assert_eq!([a[0], b[0]], [wall.a[0], wall.b[0]]);
+            }
+        }
+        assert_eq!(arr.edges.len(), 6);
+        spine.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        assert_eq!(spine, [[0., 2.], [2., 6.], [6., 9.]]);
     }

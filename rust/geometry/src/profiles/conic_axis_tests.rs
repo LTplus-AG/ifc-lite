@@ -170,3 +170,42 @@ fn a_conic_placement_with_a_dollar_location_is_refused_and_counted() {
     assert!((points.last().unwrap() - Point2::new(10.0, 21.0)).norm() < 1e-9);
     assert_eq!(decoder.refused_records(), 0);
 }
+
+// Both public sampling paths must preserve each usable component (#13373).
+fn assert_mesh_line_samples(coords: &str, ratios: &str, expected: [Point3<f64>; 2]) {
+    let data = format!(
+        "#1=IFCCARTESIANPOINT(({coords}));\n#2=IFCDIRECTION(({ratios}));\n\
+         #3=IFCVECTOR(#2,2.);\n#4=IFCLINE(#1,#3);\n\
+         #5=IFCTRIMMEDCURVE(#4,(IFCPARAMETERVALUE(0.)),(IFCPARAMETERVALUE(1.)),.T.,.PARAMETER.);"
+    );
+    let mut decoder = EntityDecoder::new(&data);
+    let sampler = ProfileProcessor::new(IfcSchema::new());
+    let line = decoder.decode_by_id(4).unwrap();
+    let bare = sampler.get_line_points_3d(&line, &mut decoder, 0., 1.).unwrap();
+    assert_eq!(bare, expected);
+
+    let trimmed = decoder.decode_by_id(5).unwrap();
+    let points = sampler
+        .get_curve_points(&trimmed, &mut decoder, TessellationQuality::Medium)
+        .unwrap();
+    assert_eq!(points, expected);
+    assert_eq!(decoder.refused_records(), 0);
+}
+
+#[test]
+fn missing_line_y_preserves_the_authored_x_13373() {
+    assert_mesh_line_samples(
+        "4.,$",
+        "0.,1.",
+        [Point3::new(4., 0., 0.), Point3::new(4., 2., 0.)],
+    );
+}
+
+#[test]
+fn missing_direction_z_preserves_the_y_axis_13373() {
+    assert_mesh_line_samples(
+        "4.,3.",
+        "0.,1.,$",
+        [Point3::new(4., 3., 0.), Point3::new(4., 5., 0.)],
+    );
+}

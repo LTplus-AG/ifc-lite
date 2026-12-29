@@ -121,6 +121,7 @@ export function useCompareOverlay(filter: CompareResultFilter = ALL_COMPARE_RESU
         handBackColorChannel(store);
         colorActiveRef.current = false;
       }
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- reconcileHidden replaces the map, so the one current at unmount is the one to restore
       restoreOwnedHidden(ownedHiddenRef.current, store);
     };
   }, []);

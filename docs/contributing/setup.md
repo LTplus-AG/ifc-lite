@@ -8,7 +8,7 @@ Guide to setting up a development environment for IFClite.
 
 | Tool | Version | Purpose |
 |------|---------|---------|
-| Node.js | 22.x from 22.13, or 24.x (not 23) | JavaScript runtime (`engines` in `package.json`) |
+| Node.js | 22.x from 22.22.3, or 24.x from 24.11.1 (not 23) | JavaScript runtime (`engines` in `package.json`) |
 | pnpm | 10.x (`engines` requires 10.0+) | Package manager (pinned via `packageManager: pnpm@10.8.1`) |
 | Rust | pinned nightly | WASM compilation; `rust-toolchain.toml` pins the nightly channel and the `wasm32-unknown-unknown` target, and rustup installs both automatically on first use in the repo |
 | wasm-pack | 0.14+ | WASM toolchain (only needed to rebuild WASM; see `pnpm build:wasm:fetch` below) |
@@ -132,6 +132,10 @@ pnpm test
 pnpm dev
 ```
 
+Without `wasm-pack`, the build leaves out the tiles3d context WASM, and the
+tests that need it fail with a message saying so. To skip them, run
+`IFC_LITE_ALLOW_MISSING_CONTEXT_WASM=1 pnpm test`.
+
 ## Project Structure
 
 ```
@@ -161,7 +165,7 @@ ifc-lite/
 │   ├── viewer-embed/      # Embeddable viewer
 │   ├── server/            # HTTP server (Rust)
 │   ├── landing/           # Landing page
-│   └── ...                # cloud-service, report-service, autodesk-service, ...
+│   └── ...                # certify-web, certify-service, cloud-service, ...
 ├── examples/              # Example projects (also pnpm workspace members)
 └── docs/                  # Documentation (MkDocs)
 ```

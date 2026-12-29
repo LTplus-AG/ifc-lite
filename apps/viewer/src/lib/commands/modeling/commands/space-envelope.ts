@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { editRefusalError } from '@/lib/edit-refusals';
 import type { ViewerState } from '@/store';
 import { SpaceEnvelopeBar, SpaceEnvelopeScene } from '@/components/viewer/tools/command/SpaceEnvelopeHud';
 import { buildStoreyWorkplane, isWorkplane } from '../workplane';
@@ -117,7 +118,7 @@ export const SPACE_ENVELOPE: ModelingCommand<SpaceEnvelopeGesture> = {
   commit(g, tx) {
     const envelope = sectionEnvelope(g);
     if (!g.target || !envelope || tx.store.mutationVersion !== g.version
-      || tx.store.models !== g.models || tx.store.modelPlacement !== g.placement || tx.store.sectionPlane !== g.section) throw new Error('The space changed during the gesture. Start the envelope edit again.');
+      || tx.store.models !== g.models || tx.store.modelPlacement !== g.placement || tx.store.sectionPlane !== g.section) throw editRefusalError('editRefusal.spaceChanged');
     const { modelId, expressId } = g.target;
     writeSpaceEnvelope(tx, modelId, expressId, envelope);
     return { modelId, created: [], deleted: [], remesh: [expressId], select: [expressId] };

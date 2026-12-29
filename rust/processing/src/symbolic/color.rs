@@ -2,8 +2,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use crate::style::fill::extract_color_from_fill_area_style;
+use super::type_symbols::record_type_assignment;
+use crate::style::fill::{colour_rgba, extract_color_from_fill_area_style};
 use ifc_lite_core::{keyword_eq, slot, DecodedEntity, EntityDecoder, EntityScanner, IfcType};
+use rustc_hash::FxHashMap;
 use std::collections::HashMap;
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -25,22 +27,47 @@ fn span_selected_by_decoder(
         .is_some_and(|raw| std::ptr::eq(raw.as_ptr(), expected.as_ptr()) && raw.len() == expected.len())
 }
 
+/// The styled-item index alone, for tests that predate the fused pre-pass.
+#[cfg(test)]
 pub(super) fn build_styled_item_index(content: &[u8], decoder: &mut EntityDecoder) -> HashMap<u32, Vec<u32>> {
-    // One scan finds both record kinds (PROCESSING-SYM-18). Each scanned record
-    // is decoded only at the exact occurrence selected by `decoder`'s active
-    // index so overwritten records are skipped and surviving duplicates stay in
-    // the file order of the selected occurrences.
+    build_prepass_indexes(content, decoder).0
+}
+
+/// The extraction pre-pass: the styled-item index and the occurrence -> type
+/// map (#8233), from ONE scan of the file rather than one per index.
+pub(super) fn build_prepass_indexes(
+    content: &[u8],
+    decoder: &mut EntityDecoder,
+) -> (HashMap<u32, Vec<u32>>, FxHashMap<u32, u32>) {
+    // One scan finds every record kind (PROCESSING-SYM-18). Each scanned style
+    // record is decoded only at the exact occurrence selected by `decoder`'s
+    // active index so overwritten records are skipped and surviving duplicates
+    // stay in the file order of the selected occurrences.
     let mut assignments: Vec<(u32, usize, usize)> = Vec::new();
     let mut styled_items: Vec<(u32, usize, usize)> = Vec::new();
+    let mut type_of = FxHashMap::default();
     let mut scanner = EntityScanner::new(content);
     while let Some((id, type_name, start, end)) = scanner.next_entity() {
         if keyword_eq(type_name, "IFCPRESENTATIONSTYLEASSIGNMENT") {
             assignments.push((id, start, end));
         } else if keyword_eq(type_name, "IFCSTYLEDITEM") {
             styled_items.push((id, start, end));
+        } else if keyword_eq(type_name, "IFCRELDEFINESBYTYPE") {
+            record_type_assignment(decoder, id, start, end, &mut type_of);
         }
     }
+    (
+        index_styled_items(content, decoder, assignments, styled_items),
+        type_of,
+    )
+}
 
+fn index_styled_items(
+    content: &[u8],
+    decoder: &mut EntityDecoder,
+    assignments: Vec<(u32, usize, usize)>,
+    styled_items: Vec<(u32, usize, usize)>,
+) -> HashMap<u32, Vec<u32>> {
     // Presentation-style-assignment wrapper map (active-index records only).
     let mut wrappers: HashMap<u32, Vec<u32>> = HashMap::new();
     for (id, start, end) in assignments {
@@ -115,13 +142,7 @@ fn extract_color_from_text_style(
         return None;
     }
     let colour = decoder.decode_by_id(appearance.ref_at(slot::IfcTextStyleForDefinedFont::COLOUR)?).ok()?;
-    if colour.ifc_type != IfcType::IfcColourRgb {
-        return None;
-    }
-    let r = colour.real_at(slot::IfcColourRgb::RED)? as f32;
-    let g = colour.real_at(slot::IfcColourRgb::GREEN)? as f32;
-    let b = colour.real_at(slot::IfcColourRgb::BLUE)? as f32;
-    Some([r, g, b, 1.0])
+    colour_rgba(&colour)
 }
 
 #[cfg(test)]

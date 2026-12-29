@@ -68,12 +68,15 @@ fn limit() -> u64 {
 
 /// Count `delta` bytes on this thread, flushing to the shared total when the
 /// drift is large. A flush that lands above the limit ends the process.
+///
+/// The sums wrap instead of overflowing: a request too large to serve fails in
+/// the inner allocator, and uncounting it wraps back.
 #[inline]
 fn count(delta: isize) {
     let flushed = LOCAL
         .try_with(|local| {
-            let pending = local.get() + delta;
-            if pending.abs() < FLUSH_BYTES {
+            let pending = local.get().wrapping_add(delta);
+            if pending.unsigned_abs() < FLUSH_BYTES.unsigned_abs() {
                 local.set(pending);
                 None
             } else {
@@ -89,7 +92,7 @@ fn count(delta: isize) {
 }
 
 fn count_shared(pending: isize) {
-    let total = LIVE.fetch_add(pending, Ordering::Relaxed) + pending;
+    let total = LIVE.fetch_add(pending, Ordering::Relaxed).wrapping_add(pending);
     if pending > 0 && total > 0 && total as u64 > limit() {
         exceeded();
     }
@@ -223,4 +226,19 @@ pub fn purge_delay() -> Option<i64> {
     return Some(unsafe { mi_option_get(MI_OPTION_PURGE_DELAY) } as i64);
     #[cfg(not(feature = "mimalloc"))]
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No limit is set in the test process, so only this test counts.
+    #[test]
+    fn the_live_byte_count_wraps_and_comes_back_to_zero() {
+        count(1);
+        count(isize::MAX);
+        count(-isize::MAX);
+        count(-1);
+        assert_eq!(LIVE.load(Ordering::Relaxed) + LOCAL.with(Cell::get), 0);
+    }
 }

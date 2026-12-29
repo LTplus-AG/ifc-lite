@@ -3,11 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { federationRegistry } from '@ifc-lite/renderer/core';
+import { dropUnownedSchedule } from './schedule-owner.js';
 import { discardUnchangedMutationViews } from '@/utils/mutation-view-bookkeeping';
-import { clearModelLayouts } from '@/lib/rooms/room-layout';
+import { clearRegisteredModelLayouts as clearModelLayouts } from '@/lib/rooms/room-layout-registry';
 import { endChartVisibilityPresentation } from '@/lib/charts/visibility-ownership';
 import { endClashScenePresentation } from '@/lib/clash/visibility-ownership';
 import { endIdsRowFocusPresentation } from '../../lib/ids/visibility-ownership.js';
+import { modelsAwaitingRefreshRetry } from '@/lib/refresh-retry';
 import { resetStructuralModeWithoutData } from '@/lib/visibility/structural-view';
 import type { ViewerState } from '../index.js';
 import { viewerTeardown } from '../teardown-registry.js';
@@ -16,7 +18,8 @@ import { releaseAllModelSessions, releaseRemovedModelSession } from './modelSlic
 
 type ModelSliceSet = (partial: Partial<ViewerState> | ((state: ViewerState) => Partial<ViewerState>)) => void;
 
-function modelHasMutationFootprint(state: Partial<ViewerState>, modelId: string): boolean {
+/** Whether anything in the store names the model's elements because of an edit: the edit, its history or its schedule. */
+export function modelHasMutationFootprint(state: Partial<ViewerState>, modelId: string): boolean {
   const prefix = `${modelId}:`;
   const hasPrefixedKey = (map?: ReadonlyMap<string, unknown>) => {
     if (!map) return false;
@@ -150,7 +153,8 @@ export function removeModelFromState(get: () => ViewerState, set: ModelSliceSet,
   // already established it, and nothing between can add or remove a model.
   // Keeping it read as a live condition when it is a tautology.
   if (get().models.size <= 1) {
-    cross.clearGeneratedSchedule?.();
+    // Not the one of a model that waits for Retry: its owner can come back (#14860).
+    if (!modelsAwaitingRefreshRetry().some((id) => id === get().scheduleSourceModelId)) cross.clearGeneratedSchedule?.();
     // Removing the final model empties the federation. Any surviving report
     // (e.g. one whose stored target is the '__legacy__' sentinel, which can
     // never match a real model id above) now references nothing loaded, so
@@ -187,6 +191,11 @@ export function removeModelFromState(get: () => ViewerState, set: ModelSliceSet,
   // model's global ids and leave every survivor's alone.
   federationRegistry.unregisterModel(modelId);
 
+  // Cancel any in-progress measurement gesture against a model that is leaving
+  // the federation; completed rows are retained and marked stale by
+  // `modelPlacementTeardown` below.
+  cross.resetMeasureGesture?.();
+
   // One composed patch, built by the slices that own the fields
   // (`store/teardown-registry.ts`) — including `dataSlice`'s scoped purge of
   // the mesh-colour backup, which used to be computed here.
@@ -212,6 +221,11 @@ export function clearAllModelsFromState(get: () => ViewerState, set: ModelSliceS
   const crossClear: Partial<ViewerState> = get();
   crossClear.clearIdsValidationReport?.();
   crossClear.clearSourceTags?.();
+  // Full federation teardown (multi-file refresh, realignment, clear) drops
+  // every model and empties `placementStaleMeasurements`, so clear all
+  // measurement rows and active gestures through the slice action, matching
+  // `resetViewerState`.
+  crossClear.resetAllMeasurementState?.();
   // Same staleness as `removeModel` above, for the full-teardown path.
   if (crossClear.pointCloudDeviationComputed) {
     crossClear.setPointCloudDeviationComputed?.(false);
@@ -323,6 +337,7 @@ export function clearAllModelsFromState(get: () => ViewerState, set: ModelSliceS
   // above restarts the offset counter at 0, so with zero survivors every
   // stored global id is stale by definition AND the very next model loaded
   // can be handed those exact numbers back.
+  set(dropUnownedSchedule(get())); // the open file leaves too, and nothing would name its schedule
   set(viewerTeardown({ kind: 'all-models-cleared' }, get()));
   releaseAllModelSessions();
 }

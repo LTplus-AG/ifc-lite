@@ -35,12 +35,14 @@ import { Separator } from '@/components/ui/separator';
 import { PlainButton } from '@/components/ui/plain-button';
 import type { BCFTopic, BCFViewpoint } from '@ifc-lite/bcf';
 import { useTranslation } from '@/i18n';
+import { BCFServerTopic } from './BCFServerTopic';
 import { PriorityBadge, formatDate, formatDateTime, TOPIC_STATUSES } from './bcfHelpers';
 // ============================================================================
 // Types
 // ============================================================================
 
 export interface BCFTopicDetailProps {
+  serverStatuses?: string[];
   topic: BCFTopic;
   onBack: () => void;
   /** Open the edit form for this topic (#1461). */
@@ -79,6 +81,7 @@ export function BCFTopicDetail({
   onActivateViewpoint,
   onDeleteViewpoint,
   onUpdateStatus,
+  serverStatuses,
   onZoomToTopic,
   canZoomToTopic,
   onDeleteTopic,
@@ -162,12 +165,12 @@ export function BCFTopicDetail({
           {/* Topic Info */}
           <div className="space-y-2">
             <div className="flex items-center gap-2 flex-wrap">
-              <Select value={topic.topicStatus || 'Open'} onValueChange={onUpdateStatus}>
+              <Select value={topic.topicStatus ?? (serverStatuses ? '' : 'Open')} onValueChange={onUpdateStatus}>
                 <SelectTrigger className="h-7 w-auto">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {TOPIC_STATUSES.map((status) => (
+                  {(serverStatuses?.length ? serverStatuses : TOPIC_STATUSES).filter(Boolean).map((status) => (
                     <SelectItem key={status} value={status}>
                       {status}
                     </SelectItem>
@@ -194,6 +197,8 @@ export function BCFTopicDetail({
           </div>
 
           <Separator />
+
+          <BCFServerTopic topic={topic} />
 
           {/* Viewpoints */}
           <div>

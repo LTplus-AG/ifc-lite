@@ -99,6 +99,7 @@ import { printHumanReport } from './lib/revert-oracle-human-report.mjs';
 import { buildExecutionLedger, ledgerVerdict } from './lib/revert-oracle-ledger.mjs';
 import { createOracleSession } from './lib/revert-oracle-session.mjs';
 import { selectRevert } from './lib/revert-oracle-select.mjs';
+import { extractPatchPaths } from './lib/revert-oracle-workspace-dist.mjs';
 
 const SELF_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const rootFlag = process.argv.indexOf('--root');
@@ -157,9 +158,12 @@ let exitCode = EXIT_INCONCLUSIVE;
 let result = null;
 
 try {
+  const revertedPaths = [...new Set([...prodPaths, ...extractPatchPaths(patchText)])];
   const measured = measure({
     plans, timeoutMs: opts.timeoutMs, verifyRestored: opts.verifyRestored,
     root: ROOT,
+    revertedPaths,
+    onRestore: (fn) => session.onRestore(fn),
     revert: () => session.revert(prodPaths),
     restore: () => restore('before the browser baseline') || die(EXIT_RESTORE_FAILED, 'could not restore production before the browser baseline.'),
     assertClean: () => gitOrDie(['status', '--porcelain']).trim() === '' || die(EXIT_RESTORE_FAILED, 'the browser baseline build left the working tree dirty.', [], { verdict: 'RESTORE-FAILED' }),
@@ -169,7 +173,7 @@ try {
   const baseline = aggregate(baselineResults);
   const revertedAgg = aggregate(revertedResults);
 
-  const ledger = buildExecutionLedger({ plans, gaps, support, deferred: measured.deferred, baselineResults, revertedResults });
+  const ledger = buildExecutionLedger({ plans, gaps: [...gaps, ...(measured.extraGaps ?? [])], support, deferred: measured.deferred, baselineResults, revertedResults });
   result = ledgerVerdict(ledger);
   result.baseline = baseline;
   result.revertedRun = revertedAgg;
@@ -284,8 +288,13 @@ process.exit(exitCode);
  *    being reverted, so the automatic mode on a Rust branch will usually report
  *    REVERT-BROKE-BUILD (compile error). That is correct, not a bug; use --mutation.
  *
- * 9. NO WORKSPACE BUILD. If a package needs a built dependency (`dist/`), the
- *    baseline run fails and you get BASELINE-BROKEN. Build first.
+ * 9. MISSING WORKSPACE BUILD. If a package needs a built dependency (`dist/`)
+ *    that has never been built, the baseline run fails (`BASELINE-BROKEN`).
+ *    When a built dependency DOES exist and its source is reverted for a
+ *    cross-package test, the oracle rebuilds that dependency against the
+ *    reverted source (and restores its original `dist/` afterward), or marks
+ *    the cross-package test unassessable (`INCONCLUSIVE`) if it cannot be
+ *    rebuilt (#15067).
  *
  * ---------------------------------------------------------------------------
  * CI POLICY

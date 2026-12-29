@@ -75,7 +75,10 @@ impl SpacePlate {
         self.half_edges[s_t.0 as usize].alive = false;
         self.vertices[tip.0 as usize].outgoing = None;
         self.vertices[tip.0 as usize].alive = false;
-        self.repair_vertex_outgoing(j, s_t);
+        // `b` leaves J and survives, so no scan for a replacement is needed.
+        if self.vertices[j.0 as usize].outgoing == Some(s_t) {
+            self.vertices[j.0 as usize].outgoing = Some(b);
+        }
         if matches!(self.faces[f.0 as usize].half_edge, Some(h) if h == s || h == s_t) {
             self.faces[f.0 as usize].half_edge = Some(a);
         }
@@ -155,7 +158,8 @@ impl SpacePlate {
 
     /// Remove the wall `edge`, choosing the right semantics from its two
     /// incident faces, and auto-clean the orphans it leaves:
-    /// - room ↔ room → union the two rooms (`merge_faces`);
+    /// - room ↔ room → union the two rooms (`merge_faces`) and nothing more:
+    ///   the wall's ends, and any rest of its chain, stay for the caller;
     /// - bridge (same face both sides) → delete it, give the cycle it cut off
     ///   its own face (`split_bridge_cycles`), then `prune_orphans`;
     /// - outer ↔ outer → delete it + `prune_orphans`;
@@ -234,7 +238,7 @@ impl SpacePlate {
         if !self.half_edges[hn.0 as usize].alive || !self.half_edges[tn.0 as usize].alive {
             return;
         }
-        let walk = |start: HalfEdgeId| FaceWalk { plate: self, start: Some(start), cur: None };
+        let walk = |start: HalfEdgeId| FaceWalk::new(self, Some(start));
         let cycle_h: Vec<HalfEdgeId> = walk(hn).collect();
         if cycle_h.contains(&tn) {
             return; // still one cycle

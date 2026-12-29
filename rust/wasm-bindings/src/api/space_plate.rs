@@ -34,6 +34,7 @@ use ifc_lite_geometry::space_dcel::{
 };
 use serde::Serialize;
 
+use super::space_plate_input::ring::{build_face_ring, FaceRingError};
 use super::space_plate_input::{
     build_segments, build_wall_rects, edit_error_parts, resolve_build_options,
 };
@@ -236,14 +237,16 @@ impl SpacePlateHandle {
     /// Insert a new vertex at `(x, y)` on edge `edge`, subdividing it (no new
     /// face). Returns the new vertex id — use it as a `splitFace` endpoint to
     /// cut between points that weren't existing corners. Project `(x, y)` onto
-    /// the edge to keep areas unchanged.
+    /// the edge to keep areas unchanged. Throws `TooManyVertices` when a room
+    /// would get more than 16384 corners.
     #[wasm_bindgen(js_name = splitEdge)]
     pub fn split_edge(&mut self, edge: u32, x: f64, y: f64) -> Result<u32, JsValue> {
         self.inner.split_edge(HalfEdgeId(edge), x, y).map(|v| v.0).map_err(edit_err)
     }
 
     /// Remove a shared wall, unioning the two rooms it separated. Returns the
-    /// surviving room.
+    /// surviving room. Throws `TooManyVertices` when that room would have more
+    /// than 16384 corners.
     #[wasm_bindgen(js_name = mergeFaces)]
     pub fn merge_faces(&mut self, edge: u32) -> Result<JsValue, JsValue> {
         let patches = self.inner.merge_faces(HalfEdgeId(edge)).map_err(edit_err)?;
@@ -265,12 +268,15 @@ impl SpacePlateHandle {
     /// closing vertex). `source` `-1` marks a user-drawn room. Winding is
     /// normalised to CCW; returns the new room patch. The room is its own
     /// connected component — it does not merge into existing topology.
+    /// Throws when `coords` has odd length, and `TooManyVertices` when it has
+    /// more than 16384 vertices (the same ceiling as the constructor's wall
+    /// segments).
     #[wasm_bindgen(js_name = addFace)]
     pub fn add_face(&mut self, coords: &[f64], source: i32) -> Result<JsValue, JsValue> {
-        if !coords.len().is_multiple_of(2) {
-            return Err(JsValue::from_str("coords length must be even (x, y per vertex)"));
-        }
-        let pts: Vec<[f64; 2]> = coords.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
+        let pts = build_face_ring(coords).map_err(|e| match e {
+            FaceRingError::Malformed(msg) => JsValue::from_str(msg),
+            FaceRingError::Refused(e) => edit_err(e),
+        })?;
         let src = if source < 0 { None } else { Some(source as u32) };
         let patch = self.inner.add_face(&pts, src).map_err(edit_err)?;
         patches_to_js(vec![patch])
@@ -282,7 +288,8 @@ impl SpacePlateHandle {
     /// enclosing wall (room ↔ exterior) → rejected (`BordersExterior`). This is
     /// the "remove this wall and tidy up" affordance for the orphan cruft the
     /// non-destructive wall arrangement leaves behind. Returns the rooms it
-    /// changed (empty if the edge bounded no room).
+    /// changed (empty if the edge bounded no room). Throws `TooManyVertices`
+    /// when the union would have more than 16384 corners.
     #[wasm_bindgen(js_name = removeEdge)]
     pub fn remove_edge(&mut self, edge: u32) -> Result<JsValue, JsValue> {
         let patches = self.inner.remove_edge(HalfEdgeId(edge)).map_err(edit_err)?;

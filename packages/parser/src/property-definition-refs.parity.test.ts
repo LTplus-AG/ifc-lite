@@ -24,7 +24,6 @@ interface Vector {
   name: string;
   attr5: string;
   decodes?: boolean;
-  decodedReader?: boolean;
   refs: number[] | null;
 }
 
@@ -35,10 +34,11 @@ const vectors: Vector[] = existsSync(fixturePath)
 const record = (attr5: string) => `#1=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#50),${attr5});`;
 const bytesOf = (text: string) => new TextEncoder().encode(text);
 
-function decodedAttr5(text: string): unknown {
+function decodedAttr5(text: string, single = false): unknown {
   const buffer = bytesOf(text);
   const ref: EntityRef = { expressId: 1, type: 'IFCRELDEFINESBYPROPERTIES', byteOffset: 0, byteLength: buffer.length, lineNumber: 1 };
-  return new EntityExtractor(buffer).extractEntity(ref)?.attributes[5];
+  const extractor = new EntityExtractor(buffer);
+  return single ? extractor.extractAttribute(ref, 5) : extractor.extractEntity(ref)?.attributes[5];
 }
 
 // Sets holding a member that is neither a reference nor `$`. Their references
@@ -49,6 +49,10 @@ const NOT_PLAIN = new Set([
   'non-reference members of a set are skipped',
   'a string that looks like a reference is text',
   'a nested list holds no direct reference',
+  'a set whose first member is a string is still a set',
+  'a bare set starting with BAD (#14169)',
+  'a bare set starting with IFCX (#14169)',
+  'commas inside arguments do not split members (#14169)',
 ]);
 
 describe.skipIf(vectors.length === 0)('RelatingPropertyDefinition: parity with the Rust reader (#7681)', () => {
@@ -77,9 +81,10 @@ describe.skipIf(vectors.length === 0)('RelatingPropertyDefinition: parity with t
         else expect(rel).toEqual({ relatedObjects: [50], relatingDefs: distinct });
       });
 
-      if (v.decodes !== false && v.decodedReader !== false) {
+      if (v.decodes !== false) {
         it('decoded-value reader agrees', () => {
           expect(propertyDefinitionRefsOfValue(decodedAttr5(text))).toEqual(want);
+          expect(propertyDefinitionRefsOfValue(decodedAttr5(text, true))).toEqual(want);
         });
       }
     });

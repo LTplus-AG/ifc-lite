@@ -13,7 +13,7 @@ import { effectiveSpatialProject, liveStoreyRows } from './effectiveStoreyNodes.
 import { mergeObjectCounts, summarizeObjects } from './objectCountSummary';
 import { elementRowType, makeShapeTest } from './elementSubtree';
 import { resolveTreeGlobalId } from './productTree';
-import { getSpatialNodeElements, indexSpatialNodes } from './spatialElements';
+import { directSpatialElements, indexSpatialNodes } from './spatialElements';
 import { DEFAULT_HIERARCHY_SORT, type HierarchySortMode, type NodeType, type StoreyData, type UnifiedStorey } from './types';
 
 /** Per-model georef edits, keyed like the store's `georefMutations`. */
@@ -35,7 +35,7 @@ export function storeyDisplayElevationFor(
 
 const DISPLAY_ELEVATION_AGREEMENT_M = 0.005;
 
-/** Helper to create elevation key (with 0.5m tolerance for matching). */
+/** Bucket relative elevations by the nearest half metre, independently of the display datum. */
 export function elevationKey(elevation: number): string {
   return (Math.round(elevation * 2) / 2).toFixed(2);
 }
@@ -110,7 +110,7 @@ export function buildUnifiedStoreys(
       const key = elevationKey(elevation);
       const storeyNode = spatialNodes.get(storeyId);
       const directElements = storeyNode
-        ? getSpatialNodeElements(storeyNode, dataStore, 'IfcBuildingStorey', descendantSpaceCache, view)
+        ? directSpatialElements(storeyNode, dataStore, 'IfcBuildingStorey', descendantSpaceCache, view)
         : (elements as number[]).filter(entityOwnership(dataStore, view));
       const spacesNotCounted = storeyNode
         ? (storeyNode.children ?? []).filter((child) => isSpaceLikeSpatialType(child.type)).length

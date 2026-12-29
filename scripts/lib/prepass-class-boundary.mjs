@@ -134,7 +134,7 @@ export async function runPrepassClassBoundaryTests(api, test) {
 
   test('no host-consumed code arrives flagged yet (the #2088 trigger)', () => {
     // Tripwire, not a behaviour lock. #2088 parked the producer-side boundary
-    // test because no named code 4..10 can carry a flag bit today. When that
+    // test because no host-consumed code can carry a flag bit today. When that
     // stops being true this fails, and the flagged cases below stop being
     // injection-only — extend them to assert on the producer's own output.
     for (let i = 0; i < shard.classes.length; i++) {

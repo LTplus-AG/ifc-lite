@@ -34,6 +34,7 @@ import {
 } from '@ifc-lite/extensions';
 import { useViewerStore } from '@/store';
 import { downloadFile } from '@/lib/export/download';
+import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { useExtensionHost } from '@/sdk/ExtensionHostProvider';
 import { toast } from '@/components/ui/toast';
@@ -44,6 +45,7 @@ import { localizedFlavorName } from './localized-flavor-metadata';
 import { styleInterpolatedValues } from '@/i18n/richInterpolate';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { AnalyticsConsentSection } from '@/components/viewer/settings/AnalyticsConsentSection';
+import { StoredModelsSection } from '@/components/viewer/settings/StoredModelsSection';
 
 export function PrivacyPanel() {
   const { t, locale } = useTranslation();
@@ -227,6 +229,7 @@ export function PrivacyPanel() {
   return (
     <div className="space-y-4">
       <AnalyticsConsentSection />
+      <StoredModelsSection />
       {extensionsEnabled && (
         <>
           <div className="flex items-center justify-between border-b px-4 py-3">
@@ -307,8 +310,8 @@ export function PrivacyPanel() {
                     )],
                   ])}
                 </div>
-                <textarea
-                  className="w-full min-h-[160px] rounded border bg-background p-2 font-mono text-2xs leading-relaxed"
+                <Textarea
+                  className="block min-h-40 rounded border-border bg-background p-2 font-mono text-2xs leading-relaxed"
                   value={overlayDraft}
                   onChange={(e) => {
                     setOverlayDraft(e.target.value);

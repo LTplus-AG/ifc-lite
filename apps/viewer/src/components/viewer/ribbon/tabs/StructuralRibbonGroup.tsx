@@ -63,6 +63,7 @@ function useStructuralBlocks(): Record<StructuralCommandId, TranslationKey | nul
       out[id] = availability.status === 'disabled' ? availability.reasonKey : null;
     }
     return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- inputs and writeDenial are change keys: paletteAvailability reads those fields from the getState() snapshot
   }, [inputs, hosts, writeDenial]);
 }
 

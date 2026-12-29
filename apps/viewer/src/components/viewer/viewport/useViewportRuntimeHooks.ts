@@ -2,11 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react';
+import { useCallback, useMemo, type RefObject } from 'react';
 import type { PickResult, Renderer } from '@ifc-lite/renderer/core';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import { loadedInstancedModelIndices } from '@/lib/visibility/model-hidden-entities.js';
-import { currentLevelYForModels } from '@/lib/level-arrival';
+import { useSceneLevelY } from '@/hooks/useSceneLevelY';
 import { useViewerStore } from '@/store';
 import type { FederatedModel, SectionPlane } from '@/store/types';
 import {
@@ -89,14 +89,13 @@ export function useViewportRuntimeHooks(p: UseViewportRuntimeHooksParams): void 
     pruneGeometryMeshes, clearPendingMeshTranslations, clearPendingMeshRotations,
   } = useColorUpdateState();
 
-  const appliedEntityLevelOffsets = useViewerStore((s) => s.appliedEntityLevelOffsets);
   // modelId → express-id offset, for re-homing a federated model's instanced shard occurrences (#1912).
   const modelIdToOffset = useMemo(() => {
     const map = new Map<string, number>();
     for (const [modelId, model] of models) map.set(modelId, model.idOffset ?? 0);
     return map;
   }, [models]);
-  const currentLevelY = useMemo(() => currentLevelYForModels(models, appliedEntityLevelOffsets), [appliedEntityLevelOffsets, models]);
+  const currentLevelY = useSceneLevelY();
   // Hidden models retain their one-time instance uploads; useVisibilityState masks them without changing user hides or isolation (#4428).
   const presentInstancedModelIndices = useMemo(() => loadedInstancedModelIndices(models, modelIdToIndex), [modelIdToIndex, models]);
   const appearanceSourceGeometry = useAppearanceSourceGeometry(models, modelIdToIndex, p.geometryContentVersion);
@@ -110,12 +109,8 @@ export function useViewportRuntimeHooks(p: UseViewportRuntimeHooksParams): void 
   const handlePickForSelection = useCallback((pickResult: PickResult | null) => {
     selectPickedGlobalId(pickResult?.expressId ?? null);
   }, []);
-  const handlePickForSelectionRef = useRef(handlePickForSelection);
-  useEffect(() => { handlePickForSelectionRef.current = handlePickForSelection; }, [handlePickForSelection]);
 
   const handleMultiSelect = useCallback((globalId: number) => toggleGlobalIdInSelection(globalId), []);
-  const handleMultiSelectRef = useRef(handleMultiSelect);
-  useEffect(() => { handleMultiSelectRef.current = handleMultiSelect; }, [handleMultiSelect]);
 
   const activeMeasurementRef = useLatestRef(activeMeasurement);
   const snapEnabledRef = useLatestRef(snapEnabled);
@@ -138,13 +133,13 @@ export function useViewportRuntimeHooks(p: UseViewportRuntimeHooksParams): void 
     hoverTooltipsEnabledRef: refs.hoverTooltipsEnabledRef, isInteractingRef: refs.isInteractingRef,
     lastClickTimeRef: refs.lastClickTimeRef, lastClickPosRef: refs.lastClickPosRef,
     lastCameraStateRef: refs.lastCameraStateRef,
-    handlePickForSelection: (pickResult) => handlePickForSelectionRef.current(pickResult),
+    handlePickForSelection,
     setHoverState, clearHover, setRectSelection: p.setRectSelection, openContextMenu,
     startMeasurement, updateMeasurement, finalizeMeasurement,
     setSnapTarget, setSnapVisualization, setEdgeLock, updateEdgeLockPosition, clearEdgeLock,
     incrementEdgeLockStrength, setMeasurementConstraintEdge, updateConstraintActiveAxis,
     updateMeasurementScreenCoords, updateCameraRotationRealtime: p.updateCameraRotationRealtime,
-    toggleSelection: (entityId: number) => handleMultiSelectRef.current(entityId),
+    toggleSelection: handleMultiSelect,
     calculateScale: p.calculateScale, getPickOptions: p.getPickOptions,
     hasPendingMeasurements: p.hasPendingMeasurements,
     setSectionPlaneFromFace: p.setSectionPlaneFromFace, setSectionPickMode: p.setSectionPickMode,
@@ -161,7 +156,7 @@ export function useViewportRuntimeHooks(p: UseViewportRuntimeHooksParams): void 
     clearColorRef: lighting.clearColorRef, sectionPlaneRef: refs.sectionPlaneRef,
     sectionRangeRef: refs.sectionRangeRef, geometryRef: refs.geometryRef,
     isInteractingRef: refs.isInteractingRef,
-    handlePickForSelection: (pickResult) => handlePickForSelectionRef.current(pickResult),
+    handlePickForSelection,
     openContextMenu, getPickOptions: p.getPickOptions,
   });
 

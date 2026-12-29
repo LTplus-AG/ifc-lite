@@ -81,10 +81,11 @@ export function chunkCellKey(mesh: ChunkAnchorSource, cellSize: number): string 
  * ("~" cannot collide: colour keys are `r|g|b|a` integers, cell keys are
  * `cx,cy,cz` integers, and the overflow suffix uses "#".)
  */
-/** Metallic/roughness slice of `Material` a colour key can fold in. */
+/** Metallic/roughness/normal-mode slice of `Material` a colour key can fold in. */
 export interface MaterialKeySource {
   metallic?: number;
   roughness?: number;
+  smoothNormals?: boolean;
 }
 
 /**
@@ -111,10 +112,11 @@ export function colorKey(
   const b = Math.round(color[2] * 1000);
   const a = Math.round(color[3] * 1000);
   const base = `${r}|${g}|${b}|${a}`;
-  if (material?.metallic === undefined && material?.roughness === undefined) return base;
+  if (material?.metallic === undefined && material?.roughness === undefined && !material?.smoothNormals) return base;
   const m = material.metallic !== undefined ? Math.round(material.metallic * 1000) : '';
   const rg = material.roughness !== undefined ? Math.round(material.roughness * 1000) : '';
-  return `${base}|${m}|${rg}`;
+  const sm = material.smoothNormals ? '|s' : '';
+  return `${base}|${m}|${rg}${sm}`;
 }
 
 export function bucketBaseKeyFor(

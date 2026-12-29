@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Private native review contracts shared by preview, commit and ghosts. */
+import type { RefusalMessage } from '@/lib/refusal';
 import type { ProfileSection } from '@ifc-lite/create';
 import type { RowStatus } from './model-change-preview';
 import type { AuthoringOp, ModelAuthoringBatch } from './model-authoring';
@@ -47,6 +48,8 @@ export interface AuthoringRow {
   dependsOn: number[];
   /** Why the row is not ready: the native refusal, the expectation that failed, or the edit gate's reason. */
   issue?: string;
+  /** The same as `issue` for the reader of the card, when it is a catalogue text (#14832). */
+  issueMessage?: RefusalMessage;
 }
 
 export interface ModelAuthoringPreview {

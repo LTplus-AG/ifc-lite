@@ -14,13 +14,20 @@
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { EntityResult, FailureReasonCode, RequirementResult, SetResult } from '@ifc-lite/ids';
 import { collectSpatialAncestors } from '@ifc-lite/data';
-import { numericOpMatches } from '../filter/filter-ops.js';
 import { evaluateFilterGroupsFederated } from '../filter/filter-evaluate-groups.js';
 import type { FilteredElement, EvaluatorModel } from '../filter/filter-evaluate.js';
-import { readSubjectWhole } from '../filter/read-subject.js';
+import { readSubjectWholeWithCache } from '../filter/read-subject.js';
+import type { RunCache } from './run-cache.js';
 import { memberPathLabel } from '../filter/subject-read-options.js';
 import type { Subject, UniqueRequirement, AggregateRequirement } from '../rule-set/rule-set.js';
 import { OP_LABEL, type ValidationOpts } from './rule-engine-requirements.js';
+import {
+  evaluateAggregateAccumulator,
+  formatAmbiguousValues,
+  newAggregateAccumulator,
+  recordAggregateSample,
+  type AggregateAccumulator,
+} from './rule-engine-measure.js';
 import { maybeYieldChunk, finalProgress, type RuleEngineProgress } from './rule-engine-chunk.js';
 
 const SET_RESULT_CAP = 1_000;
@@ -97,6 +104,7 @@ export async function checkUnique(
   ruleIndex: number,
   signal: AbortSignal | undefined,
   onProgress: ((p: RuleEngineProgress) => void) | undefined,
+  runCache?: RunCache,
 ): Promise<SetCheckOutcome> {
   const label = `unique(${describeSubject(requirement.subject)})`;
   const perModel = requirement.scope === 'perModel';
@@ -108,7 +116,7 @@ export async function checkUnique(
     const el = applicable[i];
     const store = storesById.get(el.modelId);
     if (store) {
-      const subject = readSubjectWhole(requirement.subject, { store, expressId: el.expressId });
+      const subject = readSubjectWholeWithCache(requirement.subject, { store, expressId: el.expressId }, runCache, el.ifcType);
       if (!subject.present) {
         entityResults.push(baseRow(el, false, {
           requirement: { id: requirementId, label, optionality: 'required' },
@@ -168,20 +176,8 @@ export async function checkUnique(
 
 // ── aggregate (plan §4.6) ────────────────────────────────────────────────────
 
-interface Accumulator {
-  count: number;
-  sum: number;
-  min: number;
-  max: number;
-  units: Set<string>;
-  skipped: number;
-  keyLabel: string;
-  members: { modelId: string; expressId: number }[];
-}
-
-function newAccumulator(keyLabel: string): Accumulator {
-  return { count: 0, sum: 0, min: Infinity, max: -Infinity, units: new Set(), skipped: 0, keyLabel, members: [] };
-}
+type Accumulator = AggregateAccumulator;
+const newAccumulator = newAggregateAccumulator;
 
 /** The DIRECT (nearest) spatial parent — `collectSpatialAncestors`'s BFS
  *  walk yields nearest-first, so its first entry is exactly that; plan
@@ -206,6 +202,7 @@ function groupKeysOf(
   el: FilteredElement,
   store: IfcDataStore,
   caseSensitive: boolean,
+  runCache?: RunCache,
 ): { key: string; label: string }[] {
   if (!requirement.groupBy) return [{ key: '*', label: '' }];
   if (requirement.groupBy.subject.kind === 'parent') {
@@ -213,7 +210,7 @@ function groupKeysOf(
     if (parentId === undefined) return [];
     return [{ key: `${el.modelId}:${parentId}`, label: store.entities.getName(parentId) }];
   }
-  const subject = readSubjectWhole(requirement.groupBy.subject, { store, expressId: el.expressId });
+  const subject = readSubjectWholeWithCache(requirement.groupBy.subject, { store, expressId: el.expressId }, runCache, el.ifcType);
   if (!subject.present) return [];
   const out: { key: string; label: string }[] = [];
   const seen = new Set<string>();
@@ -238,6 +235,7 @@ async function seedUniverse(
   storesById: ReadonlyMap<string, IfcDataStore>,
   caseSensitive: boolean,
   groups: Map<string, Accumulator>,
+  runCache?: RunCache,
 ): Promise<void> {
   const universe = requirement.groupBy?.universe;
   if (!universe) return;
@@ -251,7 +249,7 @@ async function seedUniverse(
       continue;
     }
     if (!requirement.groupBy) continue;
-    const subject = readSubjectWhole(requirement.groupBy.subject, { store, expressId: uel.expressId });
+    const subject = readSubjectWholeWithCache(requirement.groupBy.subject, { store, expressId: uel.expressId }, runCache, uel.ifcType);
     for (const raw of subject.values) {
       const s = String(raw);
       if (s.trim().length === 0) continue;
@@ -271,16 +269,19 @@ export async function checkAggregate(
   ruleIndex: number,
   signal: AbortSignal | undefined,
   onProgress: ((p: RuleEngineProgress) => void) | undefined,
+  runCache?: RunCache,
 ): Promise<SetCheckOutcome> {
   const label = `${requirement.fn}(${requirement.subject ? describeSubject(requirement.subject) : ''})`;
   const groups = new Map<string, Accumulator>();
-  await seedUniverse(requirement, models, storesById, opts.caseSensitive, groups);
+  await seedUniverse(requirement, models, storesById, opts.caseSensitive, groups, runCache);
 
   const entityResults: EntityResult[] = [];
-  const excludedRow = (el: FilteredElement, reason: FailureReasonCode): EntityResult => baseRow(el, false, {
+  const excludedRow = (el: FilteredElement, reason: FailureReasonCode, actualValue?: string, expectedValue?: string): EntityResult => baseRow(el, false, {
     requirement: { id: requirementId, label, optionality: 'required' },
     status: 'fail', facetType: 'aggregate', checkedDescription: label,
-    failureReason: reason, actualValue: reason === 'absent' ? '""' : '(non-numeric)', expectedValue: 'numeric',
+    failureReason: reason,
+    actualValue: actualValue ?? (reason === 'absent' ? '""' : '(non-numeric)'),
+    expectedValue: expectedValue ?? 'numeric',
   });
   const accFor = (key: string, groupLabel: string): Accumulator => {
     let acc = groups.get(key);
@@ -292,7 +293,7 @@ export async function checkAggregate(
     const el = applicable[i];
     const store = storesById.get(el.modelId);
     if (store) {
-      const groupKeys = groupKeysOf(requirement, el, store, opts.caseSensitive);
+      const groupKeys = groupKeysOf(requirement, el, store, opts.caseSensitive, runCache);
       if (groupKeys.length > 0) {
         if (requirement.fn === 'count') {
           for (const gk of groupKeys) {
@@ -301,19 +302,32 @@ export async function checkAggregate(
             acc.count++;
           }
         } else {
-          const subject = readSubjectWhole(requirement.subject!, { store, expressId: el.expressId });
-          const nums = subject.present ? subject.values.map(Number).filter(Number.isFinite) : [];
-          const reason: FailureReasonCode | undefined = !subject.present ? 'absent' : nums.length === 0 ? 'notNumeric' : undefined;
+          const subject = readSubjectWholeWithCache(requirement.subject!, { store, expressId: el.expressId }, runCache, el.ifcType);
+          const ambiguous = subject.present && subject.values.length > 1;
+          const scalar = subject.present && !ambiguous ? Number(subject.values[0]) : Number.NaN;
+          const reason: FailureReasonCode | undefined = !subject.present
+            ? 'absent'
+            : ambiguous
+              ? 'mismatch'
+              : !Number.isFinite(scalar)
+                ? 'notNumeric'
+                : undefined;
+          const scalarUnit = subject.valueUnits?.[0] ?? subject.unit;
+          const scalarScale = subject.valueSiScales?.[0];
+          const scalarDim = subject.valueDimensions?.[0];
           for (const gk of groupKeys) {
             const acc = accFor(gk.key, gk.label);
             acc.members.push({ modelId: el.modelId, expressId: el.expressId });
+            if (ambiguous) acc.ambiguous = true;
             if (reason) { acc.skipped++; continue; }
-            acc.count++;
-            for (const n of nums) { acc.sum += n; if (n < acc.min) acc.min = n; if (n > acc.max) acc.max = n; }
-            if (subject.unit) acc.units.add(subject.unit);
+            recordAggregateSample(acc, { value: scalar, unit: scalarUnit, siScale: scalarScale, dimension: scalarDim });
           }
           // One entity row per excluded ELEMENT (not per group it belongs to).
-          if (reason) entityResults.push(excludedRow(el, reason));
+          if (reason) {
+            entityResults.push(ambiguous
+              ? excludedRow(el, reason, formatAmbiguousValues(subject), 'single numeric value')
+              : excludedRow(el, reason));
+          }
         }
       }
     }
@@ -323,22 +337,15 @@ export async function checkAggregate(
 
   const setResults: SetResult[] = [];
   for (const acc of groups.values()) {
-    const value = requirement.fn === 'count' ? acc.count
-      : requirement.fn === 'sum' ? acc.sum
-      : requirement.fn === 'min' ? (acc.count > 0 ? acc.min : 0)
-      : requirement.fn === 'max' ? (acc.count > 0 ? acc.max : 0)
-      : (acc.count > 0 ? acc.sum / acc.count : 0); // avg
-    const unitMismatch = acc.units.size > 1;
-    const unitSuffix = acc.units.size === 1 ? ` ${[...acc.units][0]}` : '';
-    const passed = !unitMismatch && numericOpMatches(requirement.op, value, requirement.value, opts);
+    const { passed, actual, failureReason } = evaluateAggregateAccumulator(acc, requirement, opts);
     setResults.push({
       kind: 'aggregate',
       label,
       groupKey: requirement.groupBy ? acc.keyLabel : undefined,
-      actual: unitMismatch ? `mixed units: ${[...acc.units].join(', ')}` : `${value}${unitSuffix}`,
+      actual,
       expected: `${OP_LABEL[requirement.op]} ${requirement.value}`,
       passed,
-      failureReason: passed ? undefined : (unitMismatch ? 'mismatch' : 'aggregate'),
+      failureReason,
       skipped: acc.skipped > 0 ? acc.skipped : undefined,
       members: acc.members,
     });

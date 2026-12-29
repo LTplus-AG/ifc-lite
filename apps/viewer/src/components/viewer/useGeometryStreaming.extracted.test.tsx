@@ -12,7 +12,10 @@ import { Camera } from '../../../../../packages/renderer/src/camera.js';
 import { appearanceInstanceScene } from '@/test/appearance-instance-scene.js';
 import { cleanup, render } from '@/test/render.js';
 import { DEFAULT_STREAMING_BOUNDS } from './sceneSnapshotOwnership.js';
+import { reshapeSceneKeepingPresentInstanced } from './geometry-rebuild.js';
 import { useGeometryStreaming } from './useGeometryStreaming.js';
+import { contextBudgetLedger, reserveContextSnapshot } from '@/lib/site-context/context-budget-session.js';
+import type { SiteContextLayer } from '@ifc-lite/site-context';
 
 interface TestInput {
   geometry: MeshData[] | null;
@@ -42,7 +45,7 @@ afterEach(() => {
   mock.restoreAll();
 });
 
-function mountStreaming(initial: TestInput, pipelineReady: { current: boolean }) {
+function mountStreaming(initial: TestInput, pipelineReady: { current: boolean }, modelIdToIndex?: ReadonlyMap<string, number>) {
   const native = appearanceInstanceScene([]);
   const camera = new Camera();
   let uploadedMeshes: MeshData[] = [];
@@ -82,6 +85,7 @@ function mountStreaming(initial: TestInput, pipelineReady: { current: boolean })
       isStreaming: input.streaming,
       geometryBoundsRef,
       clearColorRef,
+      modelIdToIndex,
       pendingMeshColorUpdates: null,
       pendingColorUpdates: null,
       pendingMeshRemovals: null,
@@ -99,6 +103,7 @@ function mountStreaming(initial: TestInput, pipelineReady: { current: boolean })
 
   render(<Harness />);
   return {
+    scene: native.scene,
     camera,
     geometryBoundsRef,
     getAppendCalls: () => appendCalls,
@@ -137,5 +142,33 @@ describe('useGeometryStreaming extracted upload, camera fit, and clear transitio
 
     h.update({ geometry: null, version: 1, streaming: false });
     assert.deepStrictEqual(h.geometryBoundsRef.current, DEFAULT_STREAMING_BOUNDS);
+  });
+
+  it('marks site-context GPU ownership during extracted mesh upload until real scene cleanup', () => {
+    const pipelineReady = { current: true };
+    const ctxMesh: MeshData = { ...meshAtX50, expressId: 88, modelIndex: 2 };
+    const layers: SiteContextLayer[] = [{
+      kind: 'buildings',
+      features: [{ id: 'src:ctx', ifcType: 'IfcBuilding', name: 'Ctx', origin: [0, 0, 0], mesh: ctxMesh, attributes: {}, provenance: {} }],
+      attribution: [],
+      issues: [],
+      complete: true,
+    }];
+    const lease = reserveContextSnapshot('ctx-stream-owner', { layers }, 128);
+    lease.adopt({ meshes: [ctxMesh], totalVertices: 3, totalTriangles: 1, coordinateInfo: zeroPlaceholderCoords });
+
+    const h = mountStreaming(
+      { geometry: [ctxMesh], version: 0, streaming: false },
+      pipelineReady,
+      new Map([['ctx-stream-owner', 2]]),
+    );
+    assert.strictEqual(h.getAppendCalls(), 1);
+    const gpuBeforeRelease = contextBudgetLedger.snapshot().used.gpuBytes;
+    assert.ok(gpuBeforeRelease > 0);
+    // Requesting lease release must keep GPU bytes charged until actual scene cleanup runs.
+    lease.release();
+    assert.strictEqual(contextBudgetLedger.snapshot().used.gpuBytes, gpuBeforeRelease);
+    reshapeSceneKeepingPresentInstanced(h.scene, new Set(), []);
+    assert.strictEqual(contextBudgetLedger.snapshot().used.gpuBytes, 0);
   });
 });

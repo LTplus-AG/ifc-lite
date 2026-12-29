@@ -29,7 +29,7 @@ pub(super) struct DiagnosticCollectors {
     audit: Option<crate::ProductGeometryAudit>,
     /// Per-job router CSG diagnostics (parity with the wasm path's
     /// `drain_and_log_csg_diagnostics`).
-    pub(super) csg_failures: std::sync::Mutex<FxHashMap<u32, Vec<ifc_lite_geometry::BoolFailure>>>,
+    pub(super) csg_failures: std::sync::Mutex<super::csg_failures::CsgFailures>,
     /// Opening classification and host reports with the measured no-op count.
     pub(super) classification: std::sync::Mutex<ifc_lite_geometry::ClassificationStats>,
     pub(super) host_diags: std::sync::Mutex<HostReport>,
@@ -65,7 +65,7 @@ impl DiagnosticCollectors {
     pub(super) fn new(audit: Option<crate::ProductGeometryAudit>) -> Self {
         Self {
             audit,
-            csg_failures: std::sync::Mutex::new(FxHashMap::default()),
+            csg_failures: std::sync::Mutex::default(),
             classification: std::sync::Mutex::new(ifc_lite_geometry::ClassificationStats::default()),
             host_diags: std::sync::Mutex::default(),
             rect_fast: std::sync::Mutex::new(ifc_lite_geometry::RectFastStats::default()),
@@ -127,8 +127,10 @@ impl DiagnosticCollectors {
     /// without this the server would silently discard every failed opening cut.
     pub(super) fn absorb_produced(
         &self,
+        id: u32,
         degenerate_triangles_dropped: u64,
         csg_failures: FxHashMap<u32, Vec<ifc_lite_geometry::BoolFailure>>,
+        failed_items: &[ifc_lite_geometry::ItemFailures],
     ) {
         if degenerate_triangles_dropped > 0 {
             self.backstop.fetch_add(
@@ -136,11 +138,9 @@ impl DiagnosticCollectors {
                 std::sync::atomic::Ordering::Relaxed,
             );
         }
-        if !csg_failures.is_empty() {
+        if !csg_failures.is_empty() || !failed_items.is_empty() {
             if let Ok(mut collector) = self.csg_failures.lock() {
-                for (product_id, fails) in csg_failures {
-                    collector.entry(product_id).or_default().extend(fails);
-                }
+                collector.absorb(id, csg_failures, failed_items);
             }
         }
     }
@@ -203,21 +203,21 @@ impl DiagnosticCollectors {
     }
 
     /// The per-job end of the pass: this job router's unsupported items, and
-    /// D3's refused-element count for this job's decoder (#7678).
+    /// D3's refused-element count (#7678).
     pub(super) fn drain_job(
         &self, id: u32, router: &ifc_lite_geometry::GeometryRouter,
-        decoder: &ifc_lite_core::EntityDecoder, produced: &crate::element::ProducedElementMeshes,
+        produced: &crate::element::ProducedElementMeshes, lost_operands: bool, refused_input: bool,
     ) {
         let unsupported = drain_unsupported_items(router, &self.unsupported_items);
-        if let Some(audit) = &self.audit { audit.record(id, produced, decoder, &unsupported); }
-        self.note_refused_input(decoder);
+        if let Some(audit) = &self.audit { audit.record(id, produced, lost_operands, refused_input, &unsupported); }
+        self.note_refused_input(refused_input);
     }
 
     /// D3's refused-element counter (#7678): an element whose geometry read
-    /// any record refused by input admission counts once. Call once per job,
-    /// with that job's own decoder.
-    pub(super) fn note_refused_input(&self, decoder: &ifc_lite_core::EntityDecoder) {
-        if decoder.refused_records() > 0 {
+    /// any record refused by input admission, or came out not finite, counts
+    /// once. Call once per job.
+    pub(super) fn note_refused_input(&self, refused: bool) {
+        if refused {
             self.refused_input.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
     }
@@ -281,7 +281,7 @@ pub(super) fn collate(
     host_diag_collector: std::sync::Mutex<HostReport>,
     rect_fast_collector: std::sync::Mutex<ifc_lite_geometry::RectFastStats>,
     unsupported_item_collector: std::sync::Mutex<FxHashMap<String, u64>>,
-    csg_failures: &FxHashMap<u32, Vec<ifc_lite_geometry::BoolFailure>>,
+    csg_failures: &super::csg_failures::CsgFailures,
     oversized_ref_drops: u64,
 ) -> Option<ifc_lite_geometry::GeometryDiagnostics> {
     // Matches the wasm path's WORST_HOSTS_LIMIT (top-N per-host detail cap).
@@ -301,7 +301,7 @@ pub(super) fn collate(
     warn_if_dropped(&unsupported_items);
     let diag = ifc_lite_geometry::aggregate_diagnostics(
         classification,
-        csg_failures,
+        &csg_failures.records,
         &host_diags,
         rect_fast,
         WORST_HOSTS_LIMIT,
@@ -309,6 +309,7 @@ pub(super) fn collate(
         &unsupported_items,
         budget_refusals.into_inner().unwrap_or_else(|p| p.into_inner()),
     )
+    .with_item_failures(&csg_failures.items, &csg_failures.records)
     .with_measured_silent_no_ops(no_ops);
     super::budget_report::warn_if_refused(&diag);
     (!diag.is_empty()).then_some(diag)

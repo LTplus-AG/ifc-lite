@@ -33,6 +33,8 @@ export const PREPASS_CLASS_REL_VOIDS = 8;
 export const PREPASS_CLASS_REL_FILLS = 9;
 /** `IFCRELAGGREGATES`. */
 export const PREPASS_CLASS_REL_AGGREGATES = 10;
+/** `IFCRELDEFINESBYTYPE`. */
+export const PREPASS_CLASS_REL_DEFINES_BY_TYPE = 12;
 
 /** The classes the host builds span lists for (every other code is ignored). */
 const HOST_SPAN_CLASSES = [
@@ -43,6 +45,7 @@ const HOST_SPAN_CLASSES = [
   PREPASS_CLASS_REL_VOIDS,
   PREPASS_CLASS_REL_FILLS,
   PREPASS_CLASS_REL_AGGREGATES,
+  PREPASS_CLASS_REL_DEFINES_BY_TYPE,
 ] as const;
 
 /**

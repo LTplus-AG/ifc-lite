@@ -22,12 +22,16 @@ use ifc_lite_core::limits::{
 /// `packages/parser/src/property-reference-value.ts`. The target is read
 /// losslessly: a strict-reals decoder would refuse (and count) a named record
 /// holding an unrepresentable REAL just to read its Name (#7678).
+/// The target's attributes come from the newest schema that declares its
+/// class, as `getAttributeNamesAcrossSchemas` reads them: IFC4X3 first, then
+/// the schemas that still carry classes it dropped (`IfcDoorStyle`).
 pub(crate) fn property_reference_label(decoder: &mut EntityDecoder, id: u32) -> String {
+    const SCHEMAS: [SchemaVersion; 3] = [SchemaVersion::Ifc4x3, SchemaVersion::Ifc4, SchemaVersion::Ifc2x3];
     let label = decoder.decode_by_id_lossless(id).ok().and_then(|target| {
+        let class = target.ifc_type.as_str();
+        let schema = SCHEMAS.into_iter().find(|schema| schema.attributes(class).is_some())?;
         ["Name", "Identification"].iter().find_map(|attribute| {
-            let index = SchemaVersion::Ifc4x3
-                .attribute(target.ifc_type.as_str(), attribute)?
-                .index;
+            let index = schema.attribute(class, attribute)?.index;
             target
                 .get_string(index)
                 .filter(|s| !s.trim().is_empty())
@@ -232,6 +236,16 @@ fn logical_of(v: &AttributeValue) -> Option<Logical> {
     })
 }
 
+/// The text of a number, seeing through a typed wrapper. An integer reads from
+/// its own digits: `as_float` rounds one beyond 2^53 (#14585).
+pub(super) fn number_text(value: &AttributeValue) -> Option<String> {
+    match value.unwrap_typed() {
+        AttributeValue::Integer(i) => Some(i.to_string()),
+        AttributeValue::Float(f) => Some(fmt_number(*f)),
+        _ => None,
+    }
+}
+
 /// Resolve an `IfcPropertySingleValue` NominalValue → (value string, kind, data_type),
 /// matching `parsePropertyValue`'s single-value branch exactly.
 pub(super) fn resolve_single_value(nominal: &AttributeValue) -> (String, String, Option<String>) {
@@ -263,7 +277,7 @@ pub(super) fn resolve_single_value(nominal: &AttributeValue) -> (String, String,
             } else {
                 "real"
             };
-            return (fmt_number(n), kind.into(), Some(ty));
+            return (number_text(inner).unwrap_or_default(), kind.into(), Some(ty));
         }
         // String inner (IFCLABEL/IFCTEXT/IFCIDENTIFIER/...).
         if let Some(s) = inner.as_string() {
@@ -272,6 +286,11 @@ pub(super) fn resolve_single_value(nominal: &AttributeValue) -> (String, String,
         if let Some(e) = inner.as_enum() {
             return (e.to_string(), "string".into(), Some(ty));
         }
+        // `IFCLABEL($)`, `IFCBINARY("0FF")`, a typed list or reference: read
+        // the inner value as an untyped one and keep the declared tag. A
+        // typed null is the `null` kind, never a `Debug` dump of the wrapper.
+        let (value, kind, _) = resolve_single_value(inner);
+        return (value, kind, Some(ty));
     }
 
     // Untyped scalars.
@@ -290,8 +309,21 @@ pub(super) fn resolve_single_value(nominal: &AttributeValue) -> (String, String,
             None => (e.trim_matches('.').to_string(), "string".into(), None),
         },
         AttributeValue::Null | AttributeValue::Derived => (String::new(), "null".into(), None),
-        // Anything else (nested list, ref) — stringify defensively.
-        other => (format!("{:?}", other), "string".into(), None),
+        // A reference reads as its id, as `#<id>` does elsewhere (#5475).
+        AttributeValue::EntityRef(id) => (format!("#{id}"), "string".into(), None),
+        // A list reads as its scalar members, comma-joined like the WASM
+        // `String(array)`; nothing scalar in it is the `null` kind.
+        AttributeValue::List(items) => {
+            let parts: Vec<String> = items.iter().filter_map(stringify_member).collect();
+            if parts.is_empty() {
+                (String::new(), "null".into(), None)
+            } else {
+                (parts.join(","), "string".into(), None)
+            }
+        }
+        // Never reached: the typed branch above returns for every wrapper.
+        // Kept total (and recursion-free) by reading the innermost value.
+        AttributeValue::Typed { .. } => resolve_single_value(nominal.unwrap_typed()),
     }
 }
 

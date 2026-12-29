@@ -580,6 +580,34 @@ fn a_huge_mesh_is_refused_with_a_bounded_weld_table() {
     assert!(scratch.weld_slots() <= 1 << 17, "{} slots", scratch.weld_slots());
 }
 
+/// A finite bound past `i64::MAX` steps saturates its `as i64` node, and subtracting a negative window
+/// from that overflowed: a debug panic, and in release a wrapped node that slipped under `Q_MAX` and
+/// admitted the mesh. It is too wide, so it stays on the f32 path, untouched.
+#[test]
+fn a_bound_past_the_i64_lattice_is_refused_as_too_wide() {
+    let mut mesh = Mesh::default();
+    mesh.positions.extend_from_slice(&[0.0, 0.0, 0.0, 1e16, 0.0, 0.0, 0.0, 1.0, 0.0]);
+    mesh.normals.extend_from_slice(&[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+    mesh.indices.extend_from_slice(&[0, 1, 2]);
+    let mut c = MeshCollection::new();
+    c.add(MeshDataJs::new(1, "IfcWall".to_string(), mesh, [0.5, 0.25, 0.75, 1.0]));
+    let b = c.encode_records(32.0);
+    assert_eq!(b.mesh_count(), 0);
+    assert_eq!(b.refusals[Refusal::Extent as usize], 1, "{:?}", b.refusals);
+    assert_eq!(c.meshes[0].positions.len(), 9);
+}
+
+/// `weld_mesh` repeats the window subtraction per vertex; reached with a saturated node and a negative
+/// window it refuses rather than overflowing.
+#[test]
+fn a_saturated_vertex_node_is_refused_by_the_weld() {
+    let mut mesh = flat_box(1, [0.0, 0.0, 0.0], 1.0);
+    mesh.positions[3] = 1e16;
+    let mut scratch = Scratch::default();
+    let window = [-16384i64; 3];
+    assert_eq!(weld_mesh(&mesh, window, step_of(BASE_LEVEL), &mut scratch).err(), Some(Refusal::Extent));
+}
+
 /// A mesh that collapses on the base lattice is counted as a collapse, not as too wide.
 #[test]
 fn a_collapse_is_reported_as_a_collapse() {

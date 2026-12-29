@@ -23,6 +23,12 @@ use axum::{
 use crate::config::Config;
 use crate::error::error_response;
 
+/// Canonical authenticated bearer token attached to request extensions only
+/// when auth is enabled and the presented token matched. Downstream per-tenant
+/// quotas key off this instead of raw `Authorization` header bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthenticatedTenant(pub String);
+
 /// Axum middleware enforcing optional bearer-token auth on protected routes.
 ///
 /// If no token is configured the request passes through unchanged. If a token
@@ -31,7 +37,7 @@ use crate::error::error_response;
 /// `{"error", "code"}` envelope as every other failure (#5750).
 pub async fn require_bearer_token(
     State(config): State<Arc<Config>>,
-    request: Request<axum::body::Body>,
+    mut request: Request<axum::body::Body>,
     next: Next,
 ) -> Result<Response, Response> {
     // Auth disabled: pass through. (Startup warning is logged once in `main`.)
@@ -39,18 +45,21 @@ pub async fn require_bearer_token(
         return Ok(next.run(request).await);
     };
 
-    let presented = request
+    let matched = request
         .headers()
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
-        .map(str::trim);
+        .map(str::trim)
+        .filter(|token| constant_time_eq(token.as_bytes(), expected.as_bytes()))
+        .map(str::to_owned);
 
-    match presented {
-        Some(token) if constant_time_eq(token.as_bytes(), expected.as_bytes()) => {
+    match matched {
+        Some(token) => {
+            request.extensions_mut().insert(AuthenticatedTenant(token));
             Ok(next.run(request).await)
         }
-        _ => {
+        None => {
             tracing::warn!("Rejected request to protected route: missing or invalid bearer token");
             Err(unauthorized())
         }

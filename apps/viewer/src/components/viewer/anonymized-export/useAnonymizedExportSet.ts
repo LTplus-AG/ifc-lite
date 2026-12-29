@@ -22,7 +22,7 @@
  * rather than silently dropped or merged in.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { collectRelatedEntities, type RelatedEntities, type RelatedEntityOptions } from '@ifc-lite/export';
 import { useViewerStore, resolveEntityRef } from '@/store';
 import type { EntityRef, FederatedModel } from '@/store';
@@ -114,13 +114,12 @@ export function useAnonymizedExportSet(active: boolean): AnonymizedExportSetResu
     setExcludedTypes(new Set());
   }, [selectedEntityIds]);
 
-  const wasActiveRef = useRef(false);
-  useEffect(() => {
-    if (active && !wasActiveRef.current) {
-      latchFromSelection();
-    }
-    wasActiveRef.current = active;
-  }, [active, latchFromSelection]);
+  // Starts false so that mounting open latches too.
+  const [wasActive, setWasActive] = useState(false);
+  if (active !== wasActive) {
+    setWasActive(active);
+    if (active) latchFromSelection();
+  }
 
   const byModel = useMemo(() => {
     const m = new Map<string, PriorVisibilitySnapshot[]>();

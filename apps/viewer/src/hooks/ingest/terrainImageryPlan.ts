@@ -10,7 +10,9 @@
  * is testable end to end against the real LandXML mesh builder.
  */
 
-import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
+import { getLocale, resolve as translate } from '@/i18n/registry';
+import { localViewerToProjected, type CoordinateInfo, type MeshData, type ModelSpatialReference } from '@ifc-lite/geometry';
+import { totalYupOffset } from '@/lib/geo/coordinate-frame.js';
 import { drapeUv, uvCovered, type DrapeProjection } from '@/lib/terrain-imagery/drape-projection.js';
 import type { Parsed } from '@/lib/terrain-imagery/georaster.js';
 import type { LandXmlTinDocument, LandXmlTinSurface } from './landXmlSemantics.js';
@@ -55,16 +57,16 @@ export function terrainCrsOf(document: Pick<LandXmlTinDocument, 'coordinateSyste
   // A declared `name` (#7604) is a CRS label, not a code: it is quoted so the
   // refusal never claims the terrain declares no coordinate system.
   const { epsgCode, horizontalDatum, name } = document.coordinateSystem ?? {};
-  const declared = [
+  const declared = new Intl.ListFormat(getLocale()).format([
     epsgCode && `epsgCode '${epsgCode.trim()}'`,
     horizontalDatum && `horizontalDatum '${horizontalDatum.trim()}'`,
     name?.trim() && `name '${name.trim()}'`,
-  ].filter(Boolean).join(' and ');
+  ].filter((part) => typeof part === 'string'));
   return {
     ok: false,
     reason: declared
-      ? `The terrain's coordinate system (${declared}) does not name one explicit EPSG code, so there is nothing to place imagery against.`
-      : 'The terrain declares no coordinate system, so there is nothing to place imagery against. A raster is never placed by its pixel bounds.',
+      ? translate('terrainImagery.failure.crsNotEpsg', { declared })
+      : translate('terrainImagery.failure.crsMissing'),
   };
 }
 
@@ -73,9 +75,9 @@ export function planTerrainDrape(source: TerrainDrapeSource, projection: DrapePr
   const crs = terrainCrsOf(document);
   if (!crs.ok) return crs;
   if (crs.value !== projection.crs) {
-    return { ok: false, reason: `The projection is expressed in ${projection.crs}, the terrain in ${crs.value}.` };
+    return { ok: false, reason: translate('terrainImagery.failure.crsMismatch', { imageCrs: projection.crs, terrainCrs: crs.value }) };
   }
-  if (!document.units) return { ok: false, reason: 'The terrain has no resolved units, so it has no rendered surface.' };
+  if (!document.units) return { ok: false, reason: translate('terrainImagery.failure.noUnits') };
   const surfaces = new Map<string, LandXmlTinSurface>(document.surfaces.map((surface) => [surface.sourceId, surface]));
   const provenance = new Map(document.rendering.meshProvenance.map((entry) => [entry.meshExpressId, entry]));
   const snappers = new Map<string, SurfaceSnapper>();
@@ -110,9 +112,78 @@ export function planTerrainDrape(source: TerrainDrapeSource, projection: DrapePr
     }
     meshes.push({ index, uvs });
   }
-  if (meshes.length === 0) return { ok: false, reason: 'The model has no rendered TIN surface to drape.' };
+  if (meshes.length === 0) return { ok: false, reason: translate('terrainImagery.failure.noTinSurface') };
   if (covered === 0) {
-    return { ok: false, reason: 'The image covers no vertex of this terrain: it lies elsewhere in the same CRS.' };
+    return { ok: false, reason: translate('terrainImagery.failure.elsewhere') };
   }
   return { ok: true, value: { terrainCrs: crs.value, meshes, totalVertices: seen.size, coveredVertices: covered } };
+}
+
+/** The horizontal CRS of a georeferenced site-context terrain model, or a refusal. */
+export function siteContextTerrainCrs(spatialReference?: ModelSpatialReference): Parsed<string> {
+  const id = spatialReference?.horizontal?.id;
+  if (id) return { ok: true, value: id };
+  return {
+    ok: false,
+    reason: translate('terrainImagery.failure.noCrs'),
+  };
+}
+
+/** Plan a drape over any georeferenced terrain mesh set (e.g. worldwide site-context DEM). */
+export function planProjectedTerrainDrape(
+  source: {
+    spatialReference?: ModelSpatialReference;
+    meshes: readonly MeshData[];
+    coordinateInfo: CoordinateInfo;
+    preAlignment?: TerrainDrapeSource['preAlignment'];
+  },
+  projection: DrapeProjection,
+): Parsed<TerrainDrapePlan> {
+  const crs = siteContextTerrainCrs(source.spatialReference);
+  if (!crs.ok) return crs;
+  if (crs.value.toUpperCase() !== projection.crs.toUpperCase()) {
+    return { ok: false, reason: translate('terrainImagery.failure.crsMismatch', { imageCrs: projection.crs, terrainCrs: crs.value }) };
+  }
+  const ref = source.spatialReference!;
+  const coordInfo = source.preAlignment?.coordinateInfo ?? source.coordinateInfo;
+  const yupOffset = totalYupOffset(coordInfo);
+  const anyHasUvs = source.meshes.some((mesh) => mesh.uvs !== undefined);
+  const meshes: TerrainDrapeMesh[] = [];
+  let totalVertices = 0;
+  let coveredVertices = 0;
+
+  for (let index = 0; index < source.meshes.length; index += 1) {
+    const mesh = source.meshes[index]!;
+    // Skip terrain skirt meshes (roughness 0.97 or UV-less when the terrain carries UVs).
+    if (mesh.material?.roughness === 0.97 || (anyHasUvs && !mesh.uvs)) continue;
+    const positions = source.preAlignment?.positions[index] ?? mesh.positions;
+    const origin = source.preAlignment ? source.preAlignment.origins[index] : mesh.origin;
+    const ox = origin ? origin[0] : 0;
+    const oy = origin ? origin[1] : 0;
+    const oz = origin ? origin[2] : 0;
+    const vertexCount = Math.floor(positions.length / 3);
+    if (vertexCount === 0) continue;
+    const uvs = new Float64Array(vertexCount * 2);
+    for (let v = 0; v < vertexCount; v += 1) {
+      const projected = localViewerToProjected(
+        ref,
+        [ox + positions[v * 3]!, oy + positions[v * 3 + 1]!, oz + positions[v * 3 + 2]!],
+        yupOffset,
+      );
+      if (!projected) {
+        return { ok: false, reason: translate('terrainImagery.failure.verticesNotProjected') };
+      }
+      const [u, vCoord] = drapeUv(projection, projected[0], projected[1]);
+      uvs[v * 2] = u;
+      uvs[v * 2 + 1] = vCoord;
+      totalVertices += 1;
+      if (uvCovered(u, vCoord)) coveredVertices += 1;
+    }
+    meshes.push({ index, uvs });
+  }
+  if (meshes.length === 0) return { ok: false, reason: translate('terrainImagery.failure.noMeshes') };
+  if (coveredVertices === 0) {
+    return { ok: false, reason: translate('terrainImagery.failure.elsewhere') };
+  }
+  return { ok: true, value: { terrainCrs: crs.value, meshes, totalVertices, coveredVertices } };
 }

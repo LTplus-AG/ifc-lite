@@ -87,7 +87,7 @@ export function ActivityBar() {
   const showAllPanels = useViewerStore((s) => s.showAllPanelsInSidebar);
   const viewerEmpty = useViewerStore(isViewerEmpty);
 
-  const { isOpen, panelLocation, toggle, openInHome, floatPanel, popOutPanel, activePanel, floatingIds, poppedIds } = usePanelControls();
+  const { isOpen, panelLocation, toggle, openInHome, floatPanel, popOutPanel, activePanel, shownPanel } = usePanelControls();
   // The start screen folds a Properties-only pane (`SidebarDock`).
   const paneFolded = useEmptyStartFoldsSidebarPane();
 
@@ -107,15 +107,10 @@ export function ActivityBar() {
   // One rail list for the activity bar and the mobile Panels sheet (#5853).
   const visibleIds = useRailPanelIds();
 
-  // The single active item: the panel the right pane actually shows, derived
-  // exactly as `SidebarPanelHost` derives it (the active panel, or Information
-  // when that one is detached), and only while the pane is expanded and not
-  // folded for the start screen. Panels docked elsewhere read as "open".
-  const detached = (id: WorkspacePanelId) => floatingIds.has(id) || poppedIds.has(id);
-  const paneShown: WorkspacePanelId | null = !detached(activePanel)
-    ? activePanel
-    : detached('properties') ? null : 'properties';
-  const primaryId = mode === 'expanded' && !paneFolded ? paneShown : null;
+  // The single active item: the panel the right pane actually shows, and only
+  // while the pane is expanded and not folded for the start screen. Panels
+  // docked elsewhere read as "open".
+  const primaryId = mode === 'expanded' && !paneFolded ? shownPanel : null;
 
   // Prefer the current tour anchor on the rail. If a short window forces it
   // into More, the menu opens so the resolver still finds its live anchor.
@@ -294,7 +289,7 @@ export function ActivityBar() {
         mode={mode}
         customizing={customizing}
         hiddenCount={hiddenIds.length}
-        targetPanel={paneShown ?? activePanel}
+        targetPanel={shownPanel ?? activePanel}
         onDoneCustomizing={closeCustomize}
         onToggleMode={() => setSidebarMode(mode === 'collapsed' ? 'expanded' : 'collapsed')}
         onOpenCustomize={openCustomize}

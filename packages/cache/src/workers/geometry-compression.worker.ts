@@ -4,9 +4,8 @@
 
 import { handleCompressionRequest } from './geometry-compression-handler.js';
 
-const workerScope = self as unknown as Pick<Worker, 'onmessage' | 'postMessage'>;
-workerScope.onmessage = (event: MessageEvent<unknown>) => {
-  void handleCompressionRequest(event.data, (response, transfers) => workerScope.postMessage(response, transfers))
+self.onmessage = (event: MessageEvent<unknown>) => {
+  void handleCompressionRequest(event.data, (response, transfer) => self.postMessage(response, { transfer }))
     .catch((error: unknown) => {
       // Invalid protocol / failed reply is terminal; surface a real worker error.
       setTimeout(() => { throw error; }, 0);

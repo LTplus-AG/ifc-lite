@@ -1,5 +1,25 @@
 # @ifc-lite/spatial
 
+## 1.16.5
+
+### Patch Changes
+
+- [#15431](https://github.com/LTplus-AG/ifc-lite/pull/15431) [`a8606c0`](https://github.com/LTplus-AG/ifc-lite/commit/a8606c0ec7443218d732fb7710d618aa034d38db) Thanks [@louistrue](https://github.com/louistrue)! - Reduce temporary allocations and repeated bounds checks during BVH queries. Frustum culling projects box corners directly, and raycasts reuse the same inverse direction throughout the tree.
+
+- [#15431](https://github.com/LTplus-AG/ifc-lite/pull/15431) [`a8606c0`](https://github.com/LTplus-AG/ifc-lite/commit/a8606c0ec7443218d732fb7710d618aa034d38db) Thanks [@louistrue](https://github.com/louistrue)! - Reduce repeated center comparisons and index swaps during BVH construction while preserving query order and browser scheduling checkpoints.
+- Updated dependencies [[`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7939000`](https://github.com/LTplus-AG/ifc-lite/commit/79390005aeda8755556832123dc80c171624e528)]:
+  - @ifc-lite/data@7.5.1
+  - @ifc-lite/geometry@12.1.1
+
+## 1.16.4
+
+### Patch Changes
+
+- [#14455](https://github.com/LTplus-AG/ifc-lite/pull/14455) [`30a5bb3`](https://github.com/LTplus-AG/ifc-lite/commit/30a5bb3effa8b11024363a1d7ffb86426b96a63b) Thanks [@louistrue](https://github.com/louistrue)! - Clash detection counts one crossing where its inside test meets an edge between two triangles. Before, the ray could count both triangles or neither, and a point inside a solid was then taken for outside. Both clash engines use the same new rule. `BVH.raycast` now also returns a box whose edge the ray meets within rounding.
+- Updated dependencies [[`ed705ee`](https://github.com/LTplus-AG/ifc-lite/commit/ed705ee86f3a3ff82811a324d909b0a70bd04360), [`e38c3e4`](https://github.com/LTplus-AG/ifc-lite/commit/e38c3e4cbfed6ab7984b27fb3f7e645bd9124e20), [`00bfd86`](https://github.com/LTplus-AG/ifc-lite/commit/00bfd8660a360b623e5da06932f630ae67ddba0f), [`00bfd86`](https://github.com/LTplus-AG/ifc-lite/commit/00bfd8660a360b623e5da06932f630ae67ddba0f), [`c441728`](https://github.com/LTplus-AG/ifc-lite/commit/c4417286daacb29af8d5ca99a921c3eba3b05c57), [`0772298`](https://github.com/LTplus-AG/ifc-lite/commit/0772298a11b22e149c79d24c4549d46507f1f1c5)]:
+  - @ifc-lite/data@7.4.1
+  - @ifc-lite/geometry@12.0.0
+
 ## 1.16.3
 
 ### Patch Changes

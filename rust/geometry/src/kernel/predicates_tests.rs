@@ -573,3 +573,28 @@ fn cmp_along_matches_materialised_oracle() {
     assert!(interval_decided > 0, "interval tier never decided a cmp_along");
     assert!(fixed_decided > 0, "fixed tier never decided a cmp_along");
 }
+
+/// #14203. A definite answer on explicit points alone cannot demonstrate
+/// either fast tier handles the denominator signs of both implicit kinds.
+#[test]
+fn cmp_along_orders_implicit_thirds_in_both_windings_14203() {
+    use super::super::{fixed, interval};
+    let xy = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+    let xz = [[0., 0., 0.], [1., 0., 0.], [0., 0., 1.]];
+    // The line has z = 3x - 1 and the third plane has z = 2 - 3x.
+    // On the X axis their intersections have x = 1/3 and 2/3, respectively.
+    for [r, s, t] in [xy, [xy[0], xy[2], xy[1]]] {
+        let a = ImplicitPoint::Lpi(Lpi { p: [0., 0., -1.], q: [1., 0., 2.], r, s, t });
+        for plane in [xz, [xz[0], xz[2], xz[1]]] {
+            let b = ImplicitPoint::Tpi(Tpi {
+                planes: [xy, plane, [[0., 0., 2.], [1., 0., -1.], [0., 1., 2.]]],
+            });
+            for (p, q, expected) in [(&a, &b, Sign::Negative), (&b, &a, Sign::Positive)] {
+                let x = [1., 0., 0.];
+                assert_eq!(interval::cmp_along(p, q, x), Some(expected));
+                assert_eq!(fixed::cmp_along(p, q, x), Some(expected));
+                assert_eq!(rational::cmp_along(p, q, x), expected);
+            }
+        }
+    }
+}

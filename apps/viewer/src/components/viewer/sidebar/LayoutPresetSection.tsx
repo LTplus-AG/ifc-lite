@@ -10,6 +10,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { Eye, LayoutTemplate, RotateCcw } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation, type TranslationKey, type UseTranslationResult } from '@/i18n';
 import { resolveLiveMessage, type LiveTranslationMessage } from '@/i18n/live-message';
 import { LAYOUT_PRESETS, type LayoutPresetChange, type LayoutPresetDef } from '@/lib/panels/layout-presets';
@@ -77,16 +78,16 @@ function PresetRow({ preset, onAnnounce }: { preset: LayoutPresetDef; onAnnounce
       </div>
       <p className="text-2xs text-muted-foreground">{t(preset.descriptionKey)}</p>
       <div className="flex flex-wrap gap-1">
-        <button type="button" aria-expanded={previewing} aria-controls={previewId} aria-label={t('layoutPresets.previewLabel', { preset: title })}
+        <PlainButton aria-expanded={previewing} aria-controls={previewId} aria-label={t('layoutPresets.previewLabel', { preset: title })}
           onClick={() => setPreviewing((open) => !open)}
-          className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+          className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-xs hover:bg-muted">
           <Eye className="h-3.5 w-3.5" aria-hidden />{t('common.preview')}
-        </button>
-        <button type="button" data-layout-preset-apply="" aria-label={t('layoutPresets.applyLabel', { preset: title })}
+        </PlainButton>
+        <PlainButton data-layout-preset-apply="" aria-label={t('layoutPresets.applyLabel', { preset: title })}
           onClick={() => { applyLayoutPreset(preset.id); setPreviewing(false); onAnnounce({ key: 'layoutPresets.applied', params: { preset: title } }); }}
-          className="inline-flex h-7 items-center rounded bg-primary px-2 text-xs text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+          className="inline-flex h-7 items-center rounded bg-primary px-2 text-xs text-primary-foreground hover:bg-primary/90">
           {t('common.apply')}
-        </button>
+        </PlainButton>
       </div>
       {plan && (
         <div id={previewId} className="rounded border border-border/60 bg-muted/30 p-2 text-2xs space-y-1">
@@ -129,11 +130,11 @@ export function LayoutPresetSection() {
       {availablePresets.map((preset) => <PresetRow key={preset.id} preset={preset} onAnnounce={setAnnouncement} />)}
       {hasRecord && (
         <div className="mx-1 px-2 pb-1.5">
-          <button type="button" aria-describedby="layout-preset-restore-hint"
+          <PlainButton aria-describedby="layout-preset-restore-hint"
             onClick={() => { restoreLayoutBeforePreset(); setAnnouncement({ key: 'layoutPresets.restored' }); }}
-            className="inline-flex h-7 items-center gap-1 rounded px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+            className="inline-flex h-7 items-center gap-1 rounded px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
             <RotateCcw className="h-3.5 w-3.5" aria-hidden />{t('layoutPresets.restore')}
-          </button>
+          </PlainButton>
           <p id="layout-preset-restore-hint" className="sr-only">{t('layoutPresets.restoreHint')}</p>
         </div>
       )}

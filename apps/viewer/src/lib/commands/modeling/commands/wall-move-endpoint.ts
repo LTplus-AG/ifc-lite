@@ -14,6 +14,8 @@
  * (canvas moves) and a window `pointerup`, not pointer capture.
  */
 
+import { modelUnavailable } from '@/store/mutation-permission';
+import { quotedRefusalError, RefusalError } from '@/lib/refusal';
 import { useViewerStore } from '@/store';
 import { authoringDim } from '@/store/slices/authoringDefaultsSlice';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
@@ -22,7 +24,7 @@ import type { Vec2 } from '@/lib/snap/types';
 import { modelEditTarget } from '@/store/slices/mutation-modelling-records';
 import { resizeWallMetres } from '@/store/slices/mutation-wall-resize';
 import { commandGhostId, wallGhostMesh } from '../ghost.js';
-import { commitCommand, getCommandRuntime, updateCommandGesture } from '../runtime.js';
+import { getCommandRuntime, releaseCommandDrag, updateCommandGesture } from '../runtime.js';
 import { buildStoreyWorkplane, elementStoreyId, isWorkplane } from '../workplane.js';
 import type { CommandContext, ModelingCommand, Vec3, Workplane } from '../types.js';
 
@@ -99,11 +101,11 @@ export const WALL_MOVE_ENDPOINT: ModelingCommand<WallEndpointGesture> = {
     if (!g.target || !next) throw new Error('No wall end to move');
     const { modelId, expressId } = g.target;
     const model = modelEditTarget(tx.store, modelId);
-    if (!model) throw new Error(`No model loaded for id "${modelId}"`);
+    if (!model) throw new RefusalError(modelUnavailable(modelId));
     // A dragged corner takes the walls joined to it along, and every join that touches a moved
     // wall is cut again. The transaction's batch id: undo / redo rebuild the meshes by it.
     const result = resizeWallMetres(tx.api, model, modelId, expressId, next.start, next.end, tx.batchId, { moveJoinedEnds: true });
-    if (!result.ok) throw new Error(`Couldn't resize the wall: ${result.reason}`);
+    if (!result.ok) throw quotedRefusalError('trimExtend.failed', result);
     // 'hostsChanged': the openings and fillings of every moved wall move with it.
     return { modelId, created: [], deleted: [], remesh: result.walls, remeshCause: 'hostsChanged', select: [expressId] };
   },
@@ -126,7 +128,6 @@ export function beginWallEndpointDrag(which: WallEnd): void {
     const runtime = getCommandRuntime();
     if (runtime.command?.id !== WALL_MOVE_ENDPOINT.id) return; // cancelled with Escape
     // A press without a drag writes nothing.
-    if ((runtime.gesture as WallEndpointGesture).moving) commitCommand();
-    if (getCommandRuntime().command?.id === WALL_MOVE_ENDPOINT.id) useViewerStore.getState().endCommand('cancel');
+    releaseCommandDrag(!!(runtime.gesture as WallEndpointGesture).moving);
   }, { once: true });
 }

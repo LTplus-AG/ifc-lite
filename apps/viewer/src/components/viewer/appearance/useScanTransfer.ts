@@ -9,6 +9,7 @@ import { useChanged } from '@/hooks/useChanged';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
+import { authoredElementName } from '@/utils/authoredText';
 import { appearanceOwners } from '@/lib/appearance/scope';
 import { appearanceAssets } from '@/lib/appearance/model-assets';
 import type { AppearanceAssetOwner } from '@/lib/appearance/assets';
@@ -35,7 +36,7 @@ export function useScanTransfer(work: ScanTransferWorkbench) {
     neighborhoodRadiusMetres: 0.03, minNeighbors: 4, maxNeighbors: 32, surfaceBandMetres: 0.003 });
   const [coverage, setCoverage] = useState<MeshTransferPlan['transfer'] | null>(null);
   const previewRun = useAsyncRun();
-  const busy = previewRun.busy;
+  const { busy, reset: resetPreviewRun } = previewRun;
   const [ready, setReady] = useState(false), [original, setOriginal] = useState(false);
   const [status, setStatus] = useState<ScanWorkflowMessage>(() => translated('appearance.scanTransfer.status.chooseObjects')), [error, setError] = useState(false);
   const planner = useRef<ReturnType<typeof createAppearancePlanner> | null>(null);
@@ -45,7 +46,7 @@ export function useScanTransfer(work: ScanTransferWorkbench) {
   const view = useViewerStore(state => state.mutationViews.get(work.targetId));
   const owners = appearanceOwners(useViewerStore.getState(), work.targetId);
   const selectedCount = owners.selectedProductIds.length;
-  const targets = owners.productIds.map(id => ({ id, name: String(view?.getNewEntity(id)?.attributes[2] ?? model?.ifcDataStore?.entities.getName(id) ?? '') || `IFC object #${id}` }));
+  const targets = owners.productIds.map(id => ({ id, name: authoredElementName(view?.getNewEntity(id)) || model?.ifcDataStore?.entities.getName(id) || `IFC object #${id}` }));
   void selected; void scalar;
   function release() {
     const current = draft.current; draft.current = null;
@@ -61,8 +62,8 @@ export function useScanTransfer(work: ScanTransferWorkbench) {
     setReady(false); setOriginal(false); setCoverage(null);
   }
   useEffect(() => {
-    previewRun.reset(); release();
-  }, [work.session, work.result, work.stale, settings, productIds, previewRun.reset]);
+    resetPreviewRun(); release();
+  }, [work.session, work.result, work.stale, settings, productIds, resetPreviewRun]);
   async function preview() {
     const session = work.session, registration = work.result, worker = planner.current;
     if (!session || !registration || work.stale || work.busy || !worker || busy) return;

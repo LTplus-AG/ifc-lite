@@ -240,7 +240,28 @@ describe('declaredNominalValueType: which source tokens are written back', () =>
     expect(declaredNominalValueType('not a number', PropertyValueType.Real, 'IFCLENGTHMEASURE')).toBeNull();
     expect(declaredNominalValueType(NaN, PropertyValueType.Real, 'IFCLENGTHMEASURE')).toBeNull();
     expect(declaredNominalValueType('maybe', PropertyValueType.Boolean, 'IFCBOOLEAN')).toBeNull();
-    expect(declaredNominalValueType(2.5, PropertyValueType.Integer, 'IFCINTEGER')).toBeNull();
+    expect(declaredNominalValueType(1e21, PropertyValueType.Integer, 'IFCINTEGER')).toBeNull();
+  });
+
+  const integerVectors = JSON.parse(readFileSync(new URL(
+    '../../../rust/export/tests/fixtures/nominal_integer_vectors.json',
+    import.meta.url,
+  ), 'utf8')) as [string, number, string][];
+
+  it.each(integerVectors)('writes %s with input %s as %s (#14986)', (declared, value, expected) => {
+    expect(serializeNominalValue(value, PropertyValueType.Integer, declared)).toBe(expected);
+  });
+
+  it('writes the digits of an integer beyond 2^53 given as text, under its own type', () => {
+    const digits = '1234567890123456789';
+    expect(serializeNominalValue(digits, PropertyValueType.Integer, 'IFCINTEGER')).toBe(`IFCINTEGER(${digits})`);
+    expect(serializeNominalValue(digits, PropertyValueType.Integer, undefined)).toBe(`IFCINTEGER(${digits})`);
+    expect(serializeNominalValue(digits, PropertyValueType.Integer, 'IFCCOUNTMEASURE')).toBe(`IFCCOUNTMEASURE(${digits})`);
+    expect(serializeNominalValue(digits, PropertyValueType.Integer, 'IFCPOSITIVEINTEGER')).toBe(`IFCPOSITIVEINTEGER(${digits})`);
+    expect(serializeNominalValue(`-${digits}`, PropertyValueType.Integer, 'IFCPOSITIVEINTEGER')).toBe(`IFCINTEGER(-${digits})`);
+    // Smaller text, and text under a string type, keep the form they had.
+    expect(serializeNominalValue('5', PropertyValueType.Integer, 'IFCINTEGER')).toBe('IFCINTEGER(5)');
+    expect(serializeNominalValue(digits, PropertyValueType.String, 'IFCLABEL')).toBe(`IFCLABEL('${digits}')`);
   });
 
   it('rejects the property kinds that are not a single scalar IfcValue', () => {

@@ -216,6 +216,25 @@ describe('collectFlatSymbolic', () => {
     assert.strictEqual(exploding.freed, true);
   });
 
+  it('preserves a fill points allocation failure when free also throws (#14132)', () => {
+    const failure = new RangeError('fill points allocation failed');
+    let releases = 0;
+    const item = {
+      ...fill('IfcAnnotation', 42, 3, 0),
+      get points(): Float32Array { throw failure; },
+      free() { releases++; throw new Error('fill still borrowed'); },
+    };
+    assert.throws(() => collectFlatSymbolic(makeCollection({ fills: [item] })), error => error === failure);
+    assert.strictEqual(releases, 1);
+  });
+
+  it('surfaces a release error on a filtered symbolic item (#14132)', () => {
+    const item = poly('IfcWall', 43, 3, [0, 0, 1, 1]);
+    const failure = new Error('polyline release failed');
+    item.free = () => { throw failure; };
+    assert.throws(() => collectFlatSymbolic(makeCollection({ polylines: [item] })), error => error === failure);
+  });
+
   it('survives a structured clone: same ParseResult either side of the boundary', () => {
     const flat = collectFlatSymbolic(
       makeCollection({

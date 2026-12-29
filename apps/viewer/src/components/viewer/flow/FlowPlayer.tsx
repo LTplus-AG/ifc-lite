@@ -14,14 +14,15 @@
  * this panel) and are restored the next time this graph opens in Player.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useViewerStore } from '@/store';
+import { useChanged } from '@/hooks/useChanged';
 import { downloadBlob } from '@/lib/export/download';
 import { FlowAutomationEditor } from './FlowAutomationEditor';
 import { Play } from 'lucide-react';
 import type { FlowDocument, NodeRegistry, RunResult } from '@ifc-lite/flow';
 import { useTranslation } from '@/i18n/useTranslation';
-import type { TranslatableMessage } from '@/i18n/types';
+import { shownRefusal, type Refusal, type RefusalMessage } from '@/lib/refusal';
 import { useBim } from '@/sdk/BimProvider';
 import { selectedFiles } from '@/lib/flow/file-values';
 import { initialPlayerValues, playerFields, validatePlayerValues } from '@/lib/flow/player-fields';
@@ -38,7 +39,7 @@ export interface FlowPlayerProps {
   readonly doc: FlowDocument;
   readonly registry: NodeRegistry<unknown>;
   readonly lastRun: RunResult | null;
-  readonly lastError: string | null;
+  readonly lastError: Refusal | null;
   readonly onDocChange?: (doc: FlowDocument) => void;
 }
 
@@ -50,7 +51,7 @@ export function FlowPlayer({ doc, registry, lastRun, lastError, onDocChange }: F
   const progress = useViewerStore((s) => s.flowProgress);
   const warnings = useViewerStore((s) => s.flowRunWarnings);
   const artifacts = useViewerStore((s) => s.flowArtifacts);
-  const [storageError, setStorageError] = useState<string | null>(null);
+  const [storageError, setStorageError] = useState<Refusal | null>(null);
   const fields = useMemo(() => playerFields(doc, registry), [doc, registry]);
   const storeys = useMemo(() => {
     try {
@@ -65,19 +66,17 @@ export function FlowPlayer({ doc, registry, lastRun, lastError, onDocChange }: F
   // Restore per-graph values when the open graph changes; a different
   // graph id must never inherit another graph's last-used values. Fields
   // with nothing stored pre-fill from their declared defaults.
-  const previousGraph = useRef(doc.id);
-  useEffect(() => {
-    if (previousGraph.current !== doc.id) {
-      previousGraph.current = doc.id;
-      setValues(initialPlayerValues(fields, loadPlayerValues(doc.id)));
-    } else {
-      setValues((previous) => {
-        const next = initialPlayerValues(fields, previous);
-        for (const field of fields) if (field.input.kind === 'files') next[field.key] = previous[field.key];
-        return next;
-      });
-    }
-  }, [doc.id, fields]);
+  const graphChanged = useChanged([doc.id]);
+  const fieldsChanged = useChanged([fields]);
+  if (graphChanged) {
+    setValues(initialPlayerValues(fields, loadPlayerValues(doc.id)));
+  } else if (fieldsChanged) {
+    setValues((previous) => {
+      const next = initialPlayerValues(fields, previous);
+      for (const field of fields) if (field.input.kind === 'files') next[field.key] = previous[field.key];
+      return next;
+    });
+  }
 
   const selectedFilenames = fields.flatMap((field) => {
     if (field.input.kind !== 'files' || doc.nodes.find((node) => node.id === field.input.nodeId)?.type !== 'session.loadModels') return [];
@@ -85,7 +84,7 @@ export function FlowPlayer({ doc, registry, lastRun, lastError, onDocChange }: F
     catch (error) { console.warn('[flow] filename preview unavailable', error); return []; }
   });
   const validated = useMemo(() => validatePlayerValues(fields, values), [fields, values]);
-  const errors: Record<string, TranslatableMessage> = validated.ok ? {} : validated.errors;
+  const errors: Record<string, RefusalMessage> = validated.ok ? {} : validated.errors;
 
   const onRun = () => {
     if (!validated.ok) return;
@@ -133,11 +132,11 @@ export function FlowPlayer({ doc, registry, lastRun, lastError, onDocChange }: F
 
       {running && <Button variant="ghost" type="button" className={button} onClick={cancel}>{t('automationEditor.cancel')}</Button>}
       {progress && <output aria-live="polite">{progress}</output>}
-      {storageError && <output className="text-warn">{t('automationEditor.storageError', { reason: storageError })}</output>}
+      {storageError && <output className="text-warn">{t('automationEditor.storageError', { reason: shownRefusal(storageError, t) })}</output>}
       {warnings.length > 0 && <ul>{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
       {artifacts.map((artifact) => <Button key={artifact.id} variant="ghost" type="button" className={`${button} whitespace-normal`}
         onClick={() => downloadBlob(artifact.blob, artifact.name)}>{t('automationEditor.download', { name: artifact.name })}</Button>)}
-      {lastError && <div className="text-danger">{t('flowPanel.run.failed')}: {lastError}</div>}
+      {lastError && <div className="text-danger">{t('flowPanel.run.failed')}: {shownRefusal(lastError, t)}</div>}
 
       {doc.outputs.length > 0 && (
         <div>

@@ -165,12 +165,9 @@ fn placement_consumers(
         let shape = product
             .attr(slot::IfcProduct::REPRESENTATION)
             .filter(|attr| !attr.is_null());
-        let placement = product
-            .attr(slot::IfcProduct::OBJECT_PLACEMENT)
-            .filter(|attr| !attr.is_null());
-        if let Some(attr) = placement {
-            let id = attr
-                .as_entity_ref()
+        if super::placed(&product)? {
+            let id = product
+                .ref_at(slot::IfcProduct::OBJECT_PLACEMENT)
                 .ok_or("ObjectPlacement is not a reference")?;
             consumers.roots.insert(placement_root(
                 id,
@@ -178,11 +175,6 @@ fn placement_consumers(
                 &mut validator,
             )?);
             consumers.products.insert(product.id);
-        } else if shape.is_some() {
-            return Err(format!(
-                "represented product #{} has no ObjectPlacement",
-                product.id
-            ));
         }
         if let Some(attr) = shape {
             let id = attr

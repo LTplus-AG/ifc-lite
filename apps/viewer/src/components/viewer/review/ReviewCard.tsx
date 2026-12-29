@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { PlainButton } from '@/components/ui/plain-button';
 import { isFeatureEnabled } from '@/lib/features';
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, MessageSquare } from 'lucide-react';
@@ -60,9 +61,9 @@ export function ReviewCard({ card, titles, decision, expanded, selected, onToggl
     <li className="border-b border-border" data-review-card data-card-state={card.state} data-card-identity={card.identity}>
       <div className="flex items-start gap-1.5 px-3 py-2">
         <Checkbox checked={selected} onCheckedChange={onSelect} aria-label={t('reviewWorkspace.card.select', { title })} />
-        <button type="button" aria-expanded={expanded} onClick={onToggle}
+        <PlainButton aria-expanded={expanded} onClick={onToggle}
           aria-label={t(expanded ? 'reviewWorkspace.card.collapse' : 'reviewWorkspace.card.expand', { title })}
-          className="flex min-w-0 flex-1 items-start gap-1 rounded text-left focus-visible:outline focus-visible:outline-2">
+          className="flex min-w-0 flex-1 items-start gap-1 rounded text-left">
           {expanded ? <ChevronDown className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
           <span className="min-w-0 space-y-1">
             <span className="block text-xs font-medium break-words">{title}</span>
@@ -73,7 +74,7 @@ export function ReviewCard({ card, titles, decision, expanded, selected, onToggl
               {decision && <span className={cn(CHIP, 'bg-muted')}>{t(HUMAN_STATUS_KEY[decision.status])}</span>}
             </span>
           </span>
-        </button>
+        </PlainButton>
       </div>
       {expanded && (
         <div className="space-y-2 px-3 pb-3 pl-9">

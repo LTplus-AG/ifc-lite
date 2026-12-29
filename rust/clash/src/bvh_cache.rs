@@ -15,6 +15,8 @@ struct CacheEntry {
     mesh: TriMesh,
     last_use: u32,
     bytes: usize,
+    /// The part of `bytes` held by the lazy shell split; `0` until counted.
+    shell_bytes: usize,
 }
 
 pub(crate) struct BvhLruCache {
@@ -78,8 +80,21 @@ impl BvhLruCache {
         }
         let idx = self.entries.len();
         self.total_bytes = self.total_bytes.saturating_add(bytes);
-        self.entries.push(CacheEntry { id, mesh, last_use: self.clock, bytes });
+        self.entries.push(CacheEntry { id, mesh, last_use: self.clock, bytes, shell_bytes: 0 });
         self.slots[uid] = (idx + 1) as u32;
+    }
+
+    /// Count the shell splits that testing this pair filled in after `insert`
+    /// measured the meshes. The next `insert` evicts for them.
+    pub(crate) fn count_shells(&mut self, id_a: u32, id_b: u32) {
+        for id in [id_a, id_b] {
+            let slot = (self.slots[id as usize] - 1) as usize;
+            let entry = &mut self.entries[slot];
+            if entry.shell_bytes != 0 { continue; }
+            entry.shell_bytes = entry.mesh.shells.mem_bytes();
+            entry.bytes = entry.bytes.saturating_add(entry.shell_bytes);
+            self.total_bytes = self.total_bytes.saturating_add(entry.shell_bytes);
+        }
     }
 
     pub(crate) fn get_pair(&self, id_a: u32, id_b: u32) -> (&TriMesh, &TriMesh) {

@@ -111,7 +111,7 @@ test('GanttTaskBar uses CSS custom property tokens instead of raw hex literals',
         rangeStart={RANGE_START}
         rangeEnd={RANGE_END}
         pixelWidth={600}
-        playbackTime={RANGE_START + 5 * DAY}
+        phase="done"
         isSelected={false}
         isDragging={true}
         onHover={() => {}}
@@ -126,7 +126,7 @@ test('GanttTaskBar uses CSS custom property tokens instead of raw hex literals',
         rangeStart={RANGE_START}
         rangeEnd={RANGE_END}
         pixelWidth={600}
-        playbackTime={RANGE_START + 5 * DAY}
+        phase="done"
         isSelected={true}
         isDragging={false}
         onHover={() => {}}
@@ -141,7 +141,7 @@ test('GanttTaskBar uses CSS custom property tokens instead of raw hex literals',
         rangeStart={RANGE_START}
         rangeEnd={RANGE_END}
         pixelWidth={600}
-        playbackTime={RANGE_START + 5 * DAY}
+        phase="done"
         isSelected={false}
         isDragging={false}
         onHover={() => {}}
@@ -252,7 +252,7 @@ test('GanttPanel, GanttToolbar, and GanttTimeline use HiddenFileInput, Input ran
   const toolbarHtml = container.innerHTML;
   assert.doesNotMatch(toolbarHtml, /\bamber-|#0ea5e9|rgba\(/);
   assert.doesNotMatch(toolbarHtml, /\b(?:min-w-\[240px\]|w-\[180px\]|w-\[110px\]|w-\[90px\])\b/);
-  assert.ok(container.querySelector('.min-w-60'));
+  assert.ok(container.querySelector('.min-w-48'));
   assert.ok(container.querySelector('.w-45'));
   assert.ok(container.querySelector('.w-27\\.5'));
   assert.ok(container.querySelector('.w-22\\.5'));

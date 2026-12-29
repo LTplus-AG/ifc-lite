@@ -4,10 +4,11 @@
 
 //! Relationship extraction.
 
+use super::refused::RefusedRecords;
 use super::slots::RelSlots;
 use super::jobs::SplitDecoder;
 use super::types::{EntityJob, Relationship};
-use ifc_lite_core::{slot, DecodedEntity};
+use ifc_lite_core::{slot, DecodedEntity, IfcType};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
@@ -17,6 +18,7 @@ pub(super) fn extract_relationships(
     jobs: &[EntityJob],
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
+    refused: &RefusedRecords,
 ) -> Vec<Relationship> {
     // The schema-derived gate (issue #4205): a type is a relationship job iff
     // core's registry resolves a slot plan for it (`RelSlots::for_type`, which
@@ -41,7 +43,7 @@ pub(super) fn extract_relationships(
     let mut rels: Vec<Relationship> = rel_jobs
         .par_iter()
         .map_init(
-            || SplitDecoder::new(content, entity_index),
+            || SplitDecoder::new(content, entity_index).reporting_to(refused),
             |split, (job, slots)| {
                     let entity = split.next_job(job).decode_at(job.start, job.end).ok()?;
                     extract_relationship(&entity, job.type_name, job.id, *slots)
@@ -59,27 +61,35 @@ pub(super) fn extract_relationships(
     // resolve the WASM path's type fallback — mirroring
     // `extractTypeEntityOwnProperties`. A distinct rel_type keeps these out of
     // the DefinesByProperties graph (no phantom edges for inspector/IDS).
-    let type_links = extract_type_property_links(&rels, content, entity_index);
+    let type_links = extract_type_property_links(&rels, content, entity_index, refused);
     rels.extend(type_links);
     rels
 }
 
-/// For every type referenced by an `IfcRelDefinesByType`, read its
-/// `HasPropertySets` (attr 5) and emit `{rel_type:"TYPEHASPROPERTYSETS",
-/// relating_id: setId, related_id: typeId}` for each member. Types are
-/// discovered from the DefinesByType `relating_id`s (never by name suffix,
-/// which would catch IfcSurfaceStyle / the rel itself).
+/// For every type referenced by `IfcRelDefinesByType` or declared by
+/// `IfcRelDeclares`, read its `HasPropertySets` (attr 5) and emit
+/// `{rel_type:"TYPEHASPROPERTYSETS", relating_id: setId, related_id: typeId}`
+/// for each member. Types are filtered with `is_subtype_of(IfcTypeObject)`
+/// (never by name suffix, which would catch IfcSurfaceStyle / the rel itself).
 fn extract_type_property_links(
     rels: &[Relationship],
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
+    refused: &RefusedRecords,
 ) -> Vec<Relationship> {
     use std::collections::BTreeSet;
 
     let type_ids: BTreeSet<u32> = rels
         .iter()
-        .filter(|r| r.rel_type.eq_ignore_ascii_case("IFCRELDEFINESBYTYPE"))
-        .map(|r| r.relating_id)
+        .filter_map(|r| {
+            if r.rel_type.eq_ignore_ascii_case("IFCRELDEFINESBYTYPE") {
+                Some(r.relating_id)
+            } else if r.rel_type.eq_ignore_ascii_case("IFCRELDECLARES") {
+                Some(r.related_id)
+            } else {
+                None
+            }
+        })
         .collect();
 
     if type_ids.is_empty() {
@@ -89,11 +99,14 @@ fn extract_type_property_links(
     type_ids
         .par_iter()
         .map_init(
-            || SplitDecoder::new(content, entity_index),
+            || SplitDecoder::new(content, entity_index).reporting_to(refused),
             |split, &type_id| {
                 let decoder = split.next_lookup();
                 let mut out = Vec::new();
                 if let Ok(entity) = decoder.decode_by_id(type_id) {
+                    if !entity.ifc_type.is_subtype_of(IfcType::IfcTypeObject) {
+                        return out;
+                    }
                     // IfcTypeObject.HasPropertySets is at index 5 across IFC2X3/4/4X3.
                     if let Some(set_list) = entity.get_list(slot::IfcTypeObject::HAS_PROPERTY_SETS.index()) {
                         for set_ref in set_list.iter() {

@@ -93,7 +93,7 @@ export function copyBatchInStore(
     if (transform.targetStoreyId !== undefined && (!Number.isSafeInteger(transform.targetStoreyId) || transform.targetStoreyId <= 0)) throw new Error('Copy targetStoreyId must be a positive integer');
   }
   return editor.runAtomic((draft) => {
-    const sourceScope: DuplicateSourceScope = { storeys: new Map() };
+    const sourceScope: DuplicateSourceScope = { storeys: new Map(), placing: new Map() };
     const ctx: CopyContext = { ...createCopyContext(store, draft, { guidRandom: options.guidRandom ?? options.duplicate?.guidRandom }), sourceScope };
     for (const transform of transforms) {
       if (transform.targetStoreyId !== undefined && ctx.read(transform.targetStoreyId)?.type.toUpperCase() !== 'IFCBUILDINGSTOREY') throw new Error('Copy targetStoreyId must identify an IfcBuildingStorey in this model');

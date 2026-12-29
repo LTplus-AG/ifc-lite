@@ -7,19 +7,23 @@
  * mutations (creates, tombstones, or retypes) are queued in a view.
  */
 
-import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
 import {
   OVERLAY_BYTE_OFFSET,
   type IfcAttributeValue,
   type MutablePropertyView,
 } from '@ifc-lite/mutations';
+import { schemaAttributeNames } from './schema-attribute-names.js';
 import { registerCreatedRows, type CreatedRows } from './effective-index-created-rows.js';
 import type { CompleteEntityIndex, ExportEntityRef } from './entity-iteration.js';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import {
-  authoredEntityRefs,
+  appendAuthoredEntityRefs,
+  writtenAttributeEdits,
   groupsFromAttributeValues,
   hasQueuedSourceMutation,
+  effectiveListRefs,
+  effectiveSingleRef,
+  retypeSlots,
   sourceBackedRefGroups,
 } from './effective-index-refs.js';
 
@@ -31,6 +35,7 @@ export class OverlayIndex implements EffectiveEntityIndex {
   private readonly created: CreatedRows;
   private readonly tombstones: ReadonlySet<number>;
   private readonly retypes: ReadonlyMap<number, { newType: string }>;
+  readonly schema: string | undefined;
   private cachedByType: Map<string, number[]> | null = null;
   private readonly cachedRefs = new Map<number, readonly number[]>();
 
@@ -41,6 +46,8 @@ export class OverlayIndex implements EffectiveEntityIndex {
     created: CreatedRows,
     tombstones: ReadonlySet<number>,
     retypes: ReadonlyMap<number, { newType: string }>,
+    /** The schema of the model: an edit by name is resolved in it, as the writer does (#14967). */
+    schema: string | undefined,
   ) {
     this.base = base;
     this.sourceByType = sourceByType;
@@ -49,6 +56,7 @@ export class OverlayIndex implements EffectiveEntityIndex {
     registerCreatedRows(this, created);
     this.tombstones = tombstones;
     this.retypes = retypes;
+    this.schema = schema;
   }
 
   get(id: number): ExportEntityRef | undefined {
@@ -114,14 +122,15 @@ export class OverlayIndex implements EffectiveEntityIndex {
     const cached = this.cachedRefs.get(id);
     if (cached) return cached;
     const out: number[] = [];
-    for (const value of entity.attributes) out.push(...authoredEntityRefs(value));
+    for (const value of entity.attributes) appendAuthoredEntityRefs(value, out);
     if (typeof this.view.getPositionalMutationsForEntity === 'function') {
       const positional = this.view.getPositionalMutationsForEntity(id);
-      if (positional) for (const value of positional.values()) out.push(...authoredEntityRefs(value));
+      if (positional) for (const value of positional.values()) appendAuthoredEntityRefs(value, out);
     }
     if (typeof this.view.getAttributeMutationsForEntity === 'function') {
-      for (const { value } of this.view.getAttributeMutationsForEntity(id)) {
-        out.push(...authoredEntityRefs(value));
+      const type = this.effectiveType(id, entity.type);
+      for (const value of writtenAttributeEdits(this.view, id, type, this.schema).values()) {
+        appendAuthoredEntityRefs(value, out);
       }
     }
     this.cachedRefs.set(id, out);
@@ -141,10 +150,8 @@ export class OverlayIndex implements EffectiveEntityIndex {
    *
    * Resolved per authored attribute SLOT, same precedence
    * {@link effectiveAttributeRef} uses for one named attribute: a
-   * `getAttributeMutationsForEntity` override (most specific — names the slot
-   * by schema attribute name) wins, else a `getPositionalMutationsForEntity`
-   * override at that index, else the creation payload's own value at that
-   * index. Not cached: only called for `IFCREL*` entities, and only when a
+   * positional edit supersedes a named edit, which supersedes the creation
+   * payload. Not cached: only called for `IFCREL*` entities, and only when a
    * `visibleOnly`/deletion filter is active, so the extra pass is rare.
    */
   refGroupsOf(
@@ -155,26 +162,27 @@ export class OverlayIndex implements EffectiveEntityIndex {
     if (entity) {
       if (this.tombstones.has(id)) return undefined;
 
-      const effective: Array<IfcAttributeValue | string | undefined> = entity.attributes.slice();
+      const retype = this.retypes.get(id);
+      const effective: Array<IfcAttributeValue | string | undefined> = retype
+        ? retypeSlots(entity.attributes, entity.type, retype.newType, this.schema)
+        : entity.attributes.slice();
+
+      if (typeof this.view.getAttributeMutationsForEntity === 'function') {
+        const effectiveType = this.effectiveType(id, entity.type);
+        const named = writtenAttributeEdits(this.view, id, effectiveType, this.schema);
+        // In the schema of the model, as the writer resolves it: another slot
+        // would leave `refGroupsOf` answering from the value before the edit
+        // (#2637 follow-up, #14967).
+        const names = schemaAttributeNames(effectiveType, this.schema);
+        for (const [name, value] of named) {
+          const index = names.indexOf(name);
+          if (index >= 0) effective[index] = value;
+        }
+      }
 
       if (typeof this.view.getPositionalMutationsForEntity === 'function') {
         const positional = this.view.getPositionalMutationsForEntity(id);
         if (positional) for (const [index, value] of positional) effective[index] = value;
-      }
-
-      if (typeof this.view.getAttributeMutationsForEntity === 'function') {
-        const effectiveType = this.retypes.get(id)?.newType ?? entity.type;
-        // Cross-schema, not the IFC4 pin — see `applyAttributeMutations` in
-        // `step-exporter.ts` for why: an IFC4X3-only class resolves no slots
-        // under the pin, so a named override on one was silently ignored
-        // here while emission (which already uses this resolver) applied it,
-        // leaving `refGroupsOf` answering from the STALE, pre-override value
-        // (#2637 follow-up).
-        const names = getAttributeNamesAcrossSchemas(effectiveType);
-        for (const { name, value } of this.view.getAttributeMutationsForEntity(id)) {
-          const index = names.indexOf(name);
-          if (index >= 0) effective[index] = value;
-        }
       }
 
       return groupsFromAttributeValues(effective);
@@ -186,7 +194,7 @@ export class OverlayIndex implements EffectiveEntityIndex {
     // either way (structural overlay activity elsewhere in the model has no
     // bearing on THIS id's own positional/attribute edits).
     if (this.tombstones.has(id)) return undefined;
-    return sourceBackedRefGroups(this.view, this.base, this.retypes, id, sourceGroups);
+    return sourceBackedRefGroups(this.view, this.base, this.retypes, id, sourceGroups, this.schema);
   }
 
   hasSourceMutation(id: number): boolean {
@@ -197,34 +205,18 @@ export class OverlayIndex implements EffectiveEntityIndex {
     return hasQueuedSourceMutation(this.view, id);
   }
 
-  effectiveAttributeRef(id: number, attrName: string): number | undefined {
+  effectiveAttributeRef(id: number, attrName: string, sourceRef?: number, matchWriterRetype?: boolean): number | undefined {
+    if (this.tombstones.has(id)) return undefined;
     const entity = this.created.get(id);
-    if (!entity || this.tombstones.has(id)) return undefined;
+    const type = this.retypes.get(id)?.newType ?? entity?.type ?? this.base.get(id)?.type;
+    return effectiveSingleRef(this.view, id, type, attrName, sourceRef, entity?.attributes, this.schema, entity?.type, matchWriterRetype);
+  }
 
-    // An attribute-name mutation is the most recent, most specific override —
-    // `setAttribute(id, 'RelatingBuildingElement', ...)` names exactly this
-    // slot, so it wins regardless of where it landed positionally.
-    if (typeof this.view.getAttributeMutationsForEntity === 'function') {
-      for (const { name, value } of this.view.getAttributeMutationsForEntity(id)) {
-        if (name === attrName) return authoredEntityRefs(value)[0];
-      }
-    }
-
-    // No named override — fall back to the positional slot the schema says
-    // this attribute lives at, so a positional mutation (or the untouched
-    // creation payload) still answers correctly. Cross-schema resolver — see
-    // the identical note in `refGroupsOf` above.
-    const effectiveType = this.retypes.get(id)?.newType ?? entity.type;
-    const index = getAttributeNamesAcrossSchemas(effectiveType).indexOf(attrName);
-    if (index < 0) return undefined;
-
-    if (typeof this.view.getPositionalMutationsForEntity === 'function') {
-      const positional = this.view.getPositionalMutationsForEntity(id);
-      const value = positional?.get(index);
-      if (value !== undefined) return authoredEntityRefs(value)[0];
-    }
-
-    return authoredEntityRefs(entity.attributes[index])[0];
+  effectiveAttributeListRefs(id: number, attrName: string, sourceRefs?: readonly number[], matchWriterRetype?: boolean): readonly number[] {
+    if (this.tombstones.has(id)) return [];
+    const entity = this.created.get(id);
+    const type = this.retypes.get(id)?.newType ?? entity?.type ?? this.base.get(id)?.type;
+    return effectiveListRefs(this.view, id, type, attrName, sourceRefs, entity?.attributes, this.schema, entity?.type, matchWriterRetype);
   }
 
   get byType(): Map<string, number[]> {

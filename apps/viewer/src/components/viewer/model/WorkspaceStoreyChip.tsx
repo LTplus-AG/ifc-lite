@@ -23,7 +23,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { ChevronDown, Eye, EyeOff, Layers, TriangleAlert } from 'lucide-react';
 import { useViewerStore } from '@/store';
-import { mutationDenial } from '@/store/mutation-permission';
+import { mutationDenialLabel } from '@/store/mutation-permission';
 import { applyLevelDisplayMode } from '@/store/levelDisplay';
 import { activateStorey, isStoreyIsolated } from '@/lib/storeys/storey-session';
 import { useTranslation } from '@/i18n';
@@ -35,6 +35,7 @@ import { COPY_TO_STOREYS_EVENT } from '@/lib/actions/copy-to-storeys-open';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { StoreyContextControl } from './StoreyContextControl';
+import { PlainButton } from '@/components/ui/plain-button';
 
 const CopyToStoreys = lazyChunk(() => import('./storeys/CopyToStoreys').then(module => ({ default: module.CopyToStoreys })));
 
@@ -53,6 +54,7 @@ export function useWorkspaceStoreyGroups(): StoreyPickerGroup[] {
     if (!open) return [];
     const s = useViewerStore.getState();
     return editableModels(s).map((model) => ({ modelId: model.id, modelName: model.name, storeys: modelStoreys(s, model.id) }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- editableModels reads the loaded models from the store, so models is its change key.
   }, [open, models, mutationVersion]);
 }
 
@@ -64,7 +66,7 @@ export function WorkspaceStoreyControl() {
   const session = useViewerStore((s) => s.session);
   const isolated = useViewerStore((s) => (s.session?.storeyId != null ? isStoreyIsolated(s, s.session.modelId, s.session.storeyId) : false));
   const groups = useWorkspaceStoreyGroups();
-  const copyDenial = useViewerStore((s) => s.session ? mutationDenial(s, s.session.modelId) : null);
+  const copyDenial = useViewerStore((s) => s.session ? mutationDenialLabel(s, s.session.modelId) : null);
   useEffect(() => {
     const show = () => { pickedStorey.current = false; setCopyOpen(true); setOpen(true); };
     window.addEventListener(COPY_TO_STOREYS_EVENT, show);
@@ -109,16 +111,15 @@ export function WorkspaceStoreyControl() {
           >
             <span className="flex min-w-0 items-center gap-1">
               <HudPopoverTrigger asChild>
-                <button
-                  type="button"
+                <PlainButton
                   data-workspace-storey-chip
                   title={t('modelWorkspace.storey.pick')}
-                  className="inline-flex min-w-0 items-center gap-1.5 rounded-sm hover:text-foreground"
+                  className="inline-flex min-w-0 items-center gap-1.5 rounded-sm hover:text-foreground focus-visible:ring-inset"
                 >
                   <span className="min-w-0 truncate" title={name}>{name}</span>
                   {elevation && <span className="shrink-0 tabular-nums text-muted-foreground">{elevation}</span>}
                   <ChevronDown aria-hidden className="h-3 w-3 shrink-0 opacity-70" />
-                </button>
+                </PlainButton>
               </HudPopoverTrigger>
               {current && <StoreyContextControl />}
             </span>
@@ -130,7 +131,7 @@ export function WorkspaceStoreyControl() {
             if (canvas) { event.preventDefault(); canvas.focus(); }
           } }} align="start" className="p-1">
             {copyOpen ? <Suspense fallback={<div className="flex h-64 w-64 items-center justify-center p-2"><Spinner label={t('storeyManager.copy.title')} /></div>}><CopyToStoreys onBack={() => setCopyOpen(false)} onDone={() => { setOpen(false); setCopyOpen(false); }} /></Suspense> : <StoreyPicker groups={groups} current={{ modelId: session.modelId, storeyId: session.storeyId }} onPick={storey => { pickedStorey.current = true; pickWorkspaceStorey(storey); }} />}
-            {!copyOpen && <Button size="sm" variant="ghost" disabled={copyDenial !== null} title={copyDenial ? t('storeyManager.copy.readOnly', { reason: copyDenial }) : undefined} onClick={() => setCopyOpen(!copyOpen)}>{t('storeyManager.copy.title')}</Button>}
+            {!copyOpen && <Button size="sm" variant="ghost" disabled={copyDenial !== null} title={copyDenial ? t('storeyManager.copy.readOnly', { reason: t(copyDenial) }) : undefined} onClick={() => setCopyOpen(!copyOpen)}>{t('storeyManager.copy.title')}</Button>}
             {!copyOpen && <StoreyPickerActions />}
           </HudPopoverContent>
         </HudPopover>

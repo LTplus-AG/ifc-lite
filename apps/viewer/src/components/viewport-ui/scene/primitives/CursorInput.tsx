@@ -13,6 +13,7 @@
 import { useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
+import { Input } from '@/components/ui/input';
 import { useSceneLayer } from '../SceneLayers';
 import { useWorldAnchor } from '../useWorldAnchor';
 import { isAnchorVisible } from '../projection';
@@ -89,7 +90,7 @@ export function CursorInput({
         className={cn(CARD_SURFACE, 'pointer-events-auto flex items-center p-1')}
         style={{ transform: `translate(${offset.dx}px, ${offset.dy}px)` }}
       >
-        <input
+        <Input
           ref={inputRef}
           type="text"
           inputMode="decimal"
@@ -97,7 +98,7 @@ export function CursorInput({
           placeholder={placeholder}
           aria-label={ariaLabel}
           className={cn(
-            'w-20 rounded-sm border border-transparent bg-transparent px-1.5 py-0.5 text-xs tabular-nums text-overlay-ink outline-none focus:border-overlay-accent',
+            'h-auto w-20 rounded-sm border-transparent px-1.5 py-0.5 text-xs tabular-nums text-overlay-ink focus:border-overlay-accent focus-visible:ring-0',
             className,
           )}
           onChange={(e) => onChange(e.target.value)}

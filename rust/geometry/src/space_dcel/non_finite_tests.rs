@@ -143,3 +143,35 @@ fn representative_point_survives_nan_vertices_past_insertion_sort_cutoff() {
     assert!(ring.len() > 20);
     let _ = representative_point(&ring);
 }
+
+#[test]
+fn crossing_survives_overflowing_squared_length_14211() {
+    let segments = [
+        InputSegment::new([0., 0.], [1e155, 0.], None),
+        InputSegment::new([5e154, -1.], [5e154, 1.], None),
+    ];
+    let arr = arrangement::Arrangement::resolve(&segments, 0.);
+    let centre = arr.vertices.iter().position(|p| *p == [5e154, 0.]).unwrap();
+    assert_eq!(arr.edges.len(), 4);
+    for endpoint in segments.iter().flat_map(|s| [s.a, s.b]) {
+        let id = arr.vertices.iter().position(|p| *p == endpoint).unwrap();
+        assert!(arr.edges.iter().any(|e| {
+            (e.a == centre && e.b == id) || (e.b == centre && e.a == id)
+        }), "missing split at {endpoint:?}");
+    }
+}
+
+#[test]
+fn finite_numerators_keep_distinct_crossing_order_14211() {
+    // Both dot products are finite, so dividing by an infinite length squared
+    // would collapse both keys to zero and retain the reversed input order.
+    let segments = [
+        InputSegment::new([0., 0.], [1e155, 0.], Some(1)),
+        InputSegment::new([2e152, -1.], [2e152, 1.], None),
+        InputSegment::new([1e152, -1.], [1e152, 1.], None),
+    ];
+    let arr = arrangement::Arrangement::resolve(&segments, 0.);
+    let pieces: Vec<_> = arr.edges.iter().filter(|e| e.source == Some(1)).collect();
+    assert_eq!(pieces.len(), 3);
+    assert!(pieces.iter().all(|e| arr.vertices[e.a][0] < arr.vertices[e.b][0]));
+}

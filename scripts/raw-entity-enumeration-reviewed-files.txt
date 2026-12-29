@@ -24,6 +24,7 @@ packages/data/src/effective-entities.ts
 packages/export/src/appearance-dependencies.ts
 packages/export/src/demesh-prune.ts
 packages/export/src/demesh-writer.ts
+packages/export/src/host-feature-visibility.ts
 packages/export/src/lod0-generator.ts
 packages/export/src/ifc5-effective-rows.ts
 packages/export/src/effective-index.ts

@@ -21,7 +21,7 @@
 
 import type { RoomPlate } from '../../../../../../../packages/create/src/in-store/room-layout-core.js';
 import { resolve as translate } from '@/i18n/registry';
-import { editError } from '@/lib/space-edit-error';
+import { editRefusal } from '@/lib/space-edit-error';
 import type { SnapResult } from '@/lib/snap/types';
 import { DEFAULT_WELD, editedLayout, fileLayout, type LayoutFace, type LayoutOp } from '@/lib/rooms/room-layout';
 import { layoutHit } from '@/lib/rooms/room-layout-hit';
@@ -100,7 +100,7 @@ export function commitLayoutEdit(g: RoomPlaceGesture, tx: AuthoringTransaction):
   try {
     edited = editedLayout(get(), modelId, storeyId, weld, storeyWallRects(get(), modelId, storeyId, workplane), op, RESOLVE_TOL);
   } catch (error) {
-    throw new Error(translate('roomLayout.edit.refused', { reason: editError(error).message }));
+    throw new Error(editRefusal(error));
   }
   try {
     if (!edited.changed) throw new Error(translate(op.kind === 'prune' ? 'roomLayout.prune.none' : 'roomLayout.edit.none'));

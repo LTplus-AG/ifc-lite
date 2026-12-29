@@ -27,9 +27,14 @@ import {
   parseArgs,
   readBaseStateAtGitRef,
   resolveAutoBaseRef,
+  runGuards,
   runPublishGuards,
 } from './check-publish-guards.mjs';
 
+const PUBLIC = {
+  publishConfig: { access: 'public' },
+  repository: { type: 'git', url: 'https://github.com/LTplus-AG/ifc-lite.git' },
+};
 const SCRIPT_PATH = fileURLToPath(new URL('./check-publish-guards.mjs', import.meta.url));
 
 function writeJson(filePath, data) {
@@ -56,7 +61,7 @@ function createFixtureRepo({ packages, trusted }) {
   git(dir, ['init', '-b', 'main']);
   writeFileSync(join(dir, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n  - "apps/*"\n  - "examples/*"\n', 'utf8');
   for (const [relPath, manifest] of Object.entries(packages)) {
-    writeJson(join(dir, relPath), manifest);
+    writeJson(join(dir, relPath), { ...PUBLIC, ...manifest });
   }
   writeJson(join(dir, LIST_FILE), { packages: trusted });
   git(dir, ['add', '.']);
@@ -150,6 +155,41 @@ describe('publish-guards pure helpers', () => {
     assert.equal(problems.length, 1);
     assert.match(problems[0], new RegExp(trustCommand('@ifc-lite/bad').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
     assert.deepEqual(stale, ['@ifc-lite/retired']);
+  });
+
+  it('#13830 refuses a public package whose publishConfig or repository would stop the stable release', () => {
+    const manifests = {
+      ok: PUBLIC,
+      'own-dir': { ...PUBLIC, repository: { ...PUBLIC.repository, directory: 'packages/own-dir' } },
+      internal: { private: true, publishConfig: undefined, repository: undefined },
+      'no-access': { publishConfig: undefined },
+      extra: { publishConfig: { access: 'public', tag: 'next' } },
+      'no-repository': { repository: undefined },
+      fork: { repository: { type: 'git', url: 'https://github.com/someone/ifc-lite.git' } },
+      'wrong-dir': { repository: { ...PUBLIC.repository, directory: 'packages/other' } },
+    };
+    const dir = createFixtureRepo({
+      packages: Object.fromEntries(
+        Object.entries(manifests).map(([name, rest]) => [`packages/${name}/package.json`, { name: `@ifc-lite/${name}`, ...rest }]),
+      ),
+      trusted: Object.keys(manifests).map((name) => `@ifc-lite/${name}`),
+    });
+    try {
+      const problems = runGuards(dir).configProblems ?? [];
+      assert.deepEqual(problems.map((p) => p.match(/^packages\/([^/]+)\/package\.json: \S+ needs "(\w+)"/).slice(1)).sort(), [
+        ['extra', 'publishConfig'],
+        ['fork', 'repository'],
+        ['no-access', 'publishConfig'],
+        ['no-repository', 'repository'],
+        ['wrong-dir', 'repository'],
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('#13830 every public package in this repository passes the publishConfig and repository guard', () => {
+    assert.deepEqual(runGuards(join(dirname(SCRIPT_PATH), '..')).configProblems, []);
   });
 
   it('fails hard on confirmed HTTP 404 without retrying and includes the bootstrap remedy command', async () => {
@@ -365,7 +405,9 @@ describe('check-publish-guards git diff & CLI modes', () => {
     });
     try {
       const baseSha = git(dir, ['rev-parse', 'HEAD']);
-      writeJson(join(dir, 'packages/brand-new/package.json'), { name: '@ifc-lite/brand-new', version: '0.1.0' });
+      writeJson(join(dir, 'packages/brand-new/package.json'), {
+        name: '@ifc-lite/brand-new', version: '0.1.0', ...PUBLIC,
+      });
       writeJson(join(dir, LIST_FILE), { packages: ['@ifc-lite/existing', '@ifc-lite/brand-new'] });
 
       await withMockRegistryServer(

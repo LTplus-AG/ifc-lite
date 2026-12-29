@@ -5,7 +5,9 @@
 //! Project the section into a shared plane and fill its nested regions.
 
 use crate::bool2d::{compute_signed_area, point_in_contour};
-use crate::triangulation::{project_to_2d, triangulate_polygon_with_holes_refined};
+use crate::triangulation::{
+    project_to_2d, triangulate_polygon_with_holes_refined_bounded, EARCUT_FALLBACK_MAX_VERTICES,
+};
 use crate::{Mesh, Point2, Point3, Vector3};
 
 struct SectionPlane {
@@ -52,10 +54,15 @@ impl SectionPlane {
             .map(|p| self.origin + self.u * p.x + self.v * p.y)
             .collect();
         let base = (mesh.positions.len() / 3) as u32;
+        // A mesh without normals stays without them: one cap's worth of
+        // normals on it left them ragged against the positions.
+        let with_normals = mesh.normals.len() == mesh.positions.len();
         for p in &lifted {
             mesh.positions
                 .extend_from_slice(&[p.x as f32, p.y as f32, p.z as f32]);
-            mesh.normals.extend_from_slice(&normal);
+            if with_normals {
+                mesh.normals.extend_from_slice(&normal);
+            }
         }
         for &[i, j, k] in indices.as_chunks::<3>().0 {
             let (a, b, c) = (lifted[i], lifted[j], lifted[k]);
@@ -107,24 +114,46 @@ fn immediate_holes(
     holes
 }
 
+/// What [`fill`] made of the outer rings of one section.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Fill {
+    /// A triangulation failed, or no ring received triangles.
+    Open,
+    /// Some rings received triangles. The others are flat: they have no area,
+    /// or their triangulation succeeded without a triangle.
+    BesideFlatRing,
+    /// Every outer ring received triangles.
+    Whole,
+}
+
 /// Triangulate all even-depth rings. Keep successful regions even if another
-/// fails, but report success only if every outer ring received triangles.
+/// fails, but report [`Fill::Whole`] only if every outer ring received
+/// triangles.
 pub(super) fn fill(
     mesh: &mut Mesh,
     positions: &[Point3<f64>],
     loops: &[Vec<u32>],
     outward: Vector3<f64>,
-) -> bool {
+) -> Fill {
     let (plane, rings) = SectionPlane::project(positions, loops, outward);
     let depth = nesting_depths(&rings);
     let mut attempted = 0usize;
     let mut filled = 0usize;
+    let mut flat = 0usize;
     for (i, ring) in rings.iter().enumerate() {
         if !depth[i].is_multiple_of(2) {
             continue;
         }
+        // The three-vertex fast path returns indices even for a straight
+        // line. Count the attempt, but never append a zero-area region.
+        let area = compute_signed_area(ring);
+        if area == 0.0 || !area.is_finite() {
+            attempted += 1;
+            flat += usize::from(area == 0.0);
+            continue;
+        }
         let mut outer = ring.clone();
-        if compute_signed_area(&outer) < 0.0 {
+        if area < 0.0 {
             outer.reverse();
         }
         let holes = immediate_holes(&rings, &depth, i);
@@ -138,12 +167,26 @@ pub(super) fn fill(
                 "forced CDT failure (test seam)".to_string(),
             ))
         } else {
-            triangulate_polygon_with_holes_refined(&outer, &holes)
+            // Bounded like every other caller: a degenerate section the
+            // quality CDT declines would otherwise reach a quadratic earcut.
+            triangulate_polygon_with_holes_refined_bounded(&outer, &holes, EARCUT_FALLBACK_MAX_VERTICES)
         };
-        if let Ok((vertices, indices)) = result {
-            plane.append(mesh, &vertices, &indices);
-            filled += 1;
+        // No triangles is no cap: appended, its vertices were orphans and the
+        // ring counted as filled.
+        match result {
+            Ok((_, indices)) if indices.is_empty() => flat += 1,
+            Ok((vertices, indices)) => {
+                plane.append(mesh, &vertices, &indices);
+                filled += 1;
+            }
+            Err(_) => {}
         }
     }
-    attempted > 0 && filled == attempted
+    if filled == 0 || filled + flat < attempted {
+        Fill::Open
+    } else if flat > 0 {
+        Fill::BesideFlatRing
+    } else {
+        Fill::Whole
+    }
 }

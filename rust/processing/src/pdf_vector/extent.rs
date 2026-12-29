@@ -30,12 +30,7 @@ pub(super) fn path_points(commands: &[f64]) -> impl Iterator<Item = Point> + '_ 
             let start = cursor + 1;
             cursor = start + count;
             if count > 0 {
-                return Some(
-                    commands[start..cursor]
-                        .chunks_exact(2)
-                        .map(|c| [c[0], c[1]])
-                        .collect::<Vec<_>>(),
-                );
+                return Some(commands[start..cursor].chunks_exact(2).map(|c| [c[0], c[1]]));
             }
         }
         None
@@ -54,6 +49,8 @@ pub(super) fn opcodes(commands: &[f64]) -> impl Iterator<Item = u8> + '_ {
         Some(op)
     })
 }
+/// Bounding box of `points`. It always consumes the whole iterator, so a
+/// caller may count points while they pass through.
 pub(super) fn bbox<I: IntoIterator<Item = Point>>(points: I) -> Option<Rect> {
     let mut out: Option<Rect> = None;
     for p in points {
@@ -84,24 +81,21 @@ pub(super) fn unit_square_corners(m: &[f64; 6]) -> [Point; 4] {
 /// operator, or an explicit move/three lines/close, optionally with a
 /// returning line). Anything else is not a rectangle for clip purposes.
 pub(super) fn rectangle_path(commands: &[f64]) -> Option<Rect> {
-    let ops: Vec<u8> = opcodes(commands).collect();
-    let points: Vec<Point> = path_points(commands).collect();
-    let closed_by_line = (ops.len() == 5 && ops[4] == 1) || (ops.len() == 6 && ops[4] == 1 && ops[5] == 4);
-    let plain = ops.len() == 5 && ops[4] == 4;
-    if !(plain || closed_by_line) || ops[0] != 0 || ops[1..4] != [1, 1, 1] {
+    // Callers validate the layout, so a move and three lines fix these slots.
+    let [0., x0, y0, 1., x1, y1, 1., x2, y2, 1., x3, y3, ref tail @ ..] = *commands else {
+        return None;
+    };
+    let closes = match *tail {
+        [4.] => true,
+        [1., x4, y4] | [1., x4, y4, 4.] => [x4, y4] == [x0, y0],
+        _ => false,
+    };
+    if !closes {
         return None;
     }
-    if closed_by_line {
-        let [first, _, _, _, fifth, ..] = points.as_slice() else {
-            return None;
-        };
-        if fifth != first {
-            return None;
-        }
-    }
-    let corners = &points[..4];
+    let corners = [[x0, y0], [x1, y1], [x2, y2], [x3, y3]];
     let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for p in corners {
+    for p in &corners {
         x0 = x0.min(p[0]);
         y0 = y0.min(p[1]);
         x1 = x1.max(p[0]);

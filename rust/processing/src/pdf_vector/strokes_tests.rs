@@ -100,3 +100,37 @@ fn issue_4406_arc_charges_the_shared_budget_before_allocating_vertices() {
     assert!(error.contains("shared work budget"), "{error}");
     assert_eq!(remaining, 0);
 }
+
+/// #14048: the outline computed every interior join three times (once for the
+/// contour, twice more for the offset-advance check), charging round-join arcs
+/// to the shared page budget three times over. The work charged for a closed
+/// round-joined square must be its segments, each join once, the quadratic
+/// topology certificate and the emitted vertices, and nothing else.
+#[test]
+fn issue_14048_each_round_join_is_charged_once_per_side() {
+    let points = [[0., 0.], [4., 0.], [4., 4.], [0., 4.]];
+    let state = state([1., 0., 0., 1., 0., 0.]);
+    let tolerance = 0.01;
+    let directions: Vec<_> = (0..4)
+        .map(|i| direction(points[i], points[(i + 1) % 4]).unwrap())
+        .collect();
+    let mut joins = 0;
+    for side in [1., -1.] {
+        for i in 0..4 {
+            let mut budget = u64::MAX;
+            let corner = [points[i], directions[(i + 3) % 4], directions[i]];
+            join(corner, side, state.line_width / 2., &state, tolerance, &mut budget).unwrap();
+            joins += u64::MAX - budget;
+        }
+    }
+    assert!(joins > 0, "the outer round joins charge their arcs");
+    let mut remaining = 4_000_000;
+    let commands = [0., 0., 0., 1., 4., 0., 1., 4., 4., 1., 0., 4., 4.];
+    let result = rings(&commands, false, None, &state, &mut remaining, tolerance).unwrap();
+    let vertices = result.rings.iter().map(Vec::len).sum::<usize>() as u64;
+    assert_eq!(result.rings.len(), 2);
+    assert_eq!(
+        4_000_000 - remaining,
+        4 * 32 + joins + 4 * vertices * vertices + vertices,
+    );
+}

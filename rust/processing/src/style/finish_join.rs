@@ -57,7 +57,7 @@ use rustc_hash::FxHashMap;
 /// came from a styled item and that style authors one (a fill-only style
 /// authors none).
 fn finish_of_source(source: StyleSource, finishes: &FxHashMap<u32, SpecularMaterial>) -> Option<SpecularMaterial> {
-    finishes.get(&source.style()?).copied().filter(|f| f.metallic.is_some() || f.roughness.is_some())
+    finishes.get(&source.style()?).copied().filter(SpecularMaterial::has_finish)
 }
 
 #[derive(Default)]
@@ -83,12 +83,7 @@ fn join_finish(
         return None;
     }
     let has_style = |id: u32| style_color(id).is_some();
-    let finish_of = |source: u32| {
-        finishes
-            .get(&source)
-            .copied()
-            .filter(|f| f.metallic.is_some() || f.roughness.is_some())
-    };
+    let finish_of = |id| finish_of_source(StyleSource::Style(id), finishes);
     if let Some(item) = geometry_item_id {
         if let Some(source) = crate::element::find_geometry_item_style_source(item, &has_style, Some(&sources.operands), decoder) {
             return finish_of(source);
@@ -238,7 +233,7 @@ impl<'c> ModelFinishes<'c> {
         // A colour-only surface style resolves to an all-`None` entry, which
         // every join filters out anyway. Dropping it keeps `is_empty` true for
         // a file that authors no finish, and skips the colour index (#14150).
-        finishes.retain(|_, f| f.metallic.is_some() || f.roughness.is_some());
+        finishes.retain(|_, f| f.has_finish());
         let mut geometry_styles = FxHashMap::default();
         // The resolver keeps no state between items beyond these maps, so
         // slices in file order resolve what one call over all of them would.

@@ -32,6 +32,7 @@ import {
   SquareX,
   Zap,
 } from 'lucide-react';
+import { Radio } from '@/components/ui/radio';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
@@ -105,7 +106,7 @@ export function useVisibleClassCount(): { visible: number; total: number } {
 }
 
 export function ClassVisibilityMenuContent({ align = 'start' }: { align?: 'start' | 'end' }) {
-  return <DropdownMenuContent align={align} className="w-[300px] p-1.5"><ClassVisibilityControls inMenu /></DropdownMenuContent>;
+  return <DropdownMenuContent align={align} className="w-75 p-1.5"><ClassVisibilityControls inMenu /></DropdownMenuContent>;
 }
 
 /** The same settings controls, hosted by a ribbon menu or a keyboard-friendly dialog. */
@@ -158,7 +159,7 @@ export function ClassVisibilityControls({ inMenu = false, onNavigate }: { inMenu
                   : 'border-transparent text-muted-foreground hover:bg-muted/50',
               )}
             >
-              <input type="radio" name={`${controlId}-type-view-mode`} value="model" checked={typeViewMode === 'model'} onChange={() => setTypeViewMode('model')} className="sr-only" />
+              <Radio name={`${controlId}-type-view-mode`} value="model" checked={typeViewMode === 'model'} onChange={() => setTypeViewMode('model')} className="sr-only size-px" />
               <Boxes className="h-3.5 w-3.5 shrink-0" />
               {t('common.model')}
             </label>
@@ -170,7 +171,7 @@ export function ClassVisibilityControls({ inMenu = false, onNavigate }: { inMenu
                   : 'border-transparent text-muted-foreground hover:bg-muted/50',
               )}
             >
-              <input type="radio" name={`${controlId}-type-view-mode`} value="types" checked={typeViewMode === 'types'} onChange={() => setTypeViewMode('types')} className="sr-only" />
+              <Radio name={`${controlId}-type-view-mode`} value="types" checked={typeViewMode === 'types'} onChange={() => setTypeViewMode('types')} className="sr-only size-px" />
               <Shapes className="h-3.5 w-3.5 shrink-0" />
               {t('classVisibility.typesMode')}
             </label>
@@ -222,7 +223,7 @@ export function ClassVisibilityControls({ inMenu = false, onNavigate }: { inMenu
         onChange={() => toggleTypeVisibility('openings')}
       />
       <ClassVisibilityRow
-        icon={<BoxSelect className="h-4 w-4 shrink-0" style={{ color: '#9aa0a6' }} />}
+        icon={<BoxSelect className="h-4 w-4 shrink-0 text-muted-foreground" />}
         label={t('classVisibility.virtualElements.label')}
         description={t('classVisibility.virtualElements.description')}
         checked={typeVisibility.virtualElements}
@@ -236,14 +237,14 @@ export function ClassVisibilityControls({ inMenu = false, onNavigate }: { inMenu
         onChange={() => toggleTypeVisibility('site')}
       />
       <ClassVisibilityRow
-        icon={<Pencil className="h-4 w-4 shrink-0" style={{ color: '#e4b400' }} />}
+        icon={<Pencil className="h-4 w-4 shrink-0 text-status-warn" />}
         label={t('classVisibility.annotations.label')}
         description={t('classVisibility.annotations.description')}
         checked={typeVisibility.ifcAnnotations}
         onChange={() => toggleTypeVisibility('ifcAnnotations')}
       />
       <ClassVisibilityRow
-        icon={<Grid3x3 className="h-4 w-4 shrink-0" style={{ color: '#e4b400' }} />}
+        icon={<Grid3x3 className="h-4 w-4 shrink-0 text-status-warn" />}
         label={t('classVisibility.grids.label')}
         description={t('classVisibility.grids.description')}
         checked={typeVisibility.ifcGrid}

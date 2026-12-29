@@ -13,10 +13,11 @@
  * user gets.
  */
 
+import { downloadedModelFile } from '@/lib/downloaded-model';
 import { ToolErrorCode, ToolExecutionError } from '@ifc-lite/mcp/browser';
 import { getViewerStoreApi, type ViewerState } from '@/store';
 import { isFeatureEnabled } from '@/lib/features';
-import { collectChangedModels, totalChangeCount } from '@/lib/export/model-changes';
+import { unexportedEdits } from '@/lib/export/unexported-edits';
 import { isSupportedModelFile, PICKER_FILE_EXTENSIONS } from '@/services/supported-model-files';
 import { DEMO_KIT_PATHS, fetchSampleFile, waitForLoadIdle } from '@/lib/tours/demo-kit';
 import { getAgentModelLoader } from '@/lib/agent-bridge/model-loader-host';
@@ -141,7 +142,7 @@ async function readLimited(res: Response, url: URL, name: string): Promise<File>
     cancel: (reason) => reader.cancel(reason),
   });
   try {
-    return new File([await new Response(limited).blob()], name);
+    return downloadedModelFile(await new Response(limited).blob(), name);
   } catch (err) {
     if (overLimit) tooBig();
     throw err;
@@ -231,7 +232,7 @@ async function openModel(args: Record<string, unknown>, ctx: ToolCallContext): P
   let replacementRefusal: ToolExecutionError | undefined;
   const ensureReplacementAllowed = () => {
     if (replacementRefusal) throw replacementRefusal;
-    const unexported = totalChangeCount(collectChangedModels(store.getState()));
+    const unexported = unexportedEdits().count;
     if (unexported === 0) return;
     replacementRefusal = new ToolExecutionError({
       code: ToolErrorCode.STATE_CHANGED,

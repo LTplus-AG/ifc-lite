@@ -11,7 +11,7 @@
  */
 
 import { isAiChatAvailable } from './surface-command-features';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from '@/i18n';
 import { ScriptFileControls } from './ScriptFileControls';
 import { ChatResizeHandle } from './ChatResizeHandle';
@@ -44,7 +44,9 @@ import { ChatPanel } from './ChatPanel';
 import { PromoteToolDialog } from '@/components/extensions/PromoteToolDialog';
 import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
 import { useScriptState } from './scriptPanelState';
+import { useScriptChatPane } from './useScriptChatPane';
 import { useHostShowsPanelTitle } from '@/components/ui/panel-host-header';
+import { CodePanelBar } from './code-panel-bar';
 import { ScriptPanelToolbar } from './ScriptPanelToolbar';
 import { ScriptOutputConsole } from './ScriptOutputConsole';
 
@@ -81,56 +83,10 @@ export function ScriptPanel() {
   const { execute, reset } = useSandbox();
   const extensionHost = useOptionalExtensionHost();
   const [outputCollapsed, setOutputCollapsed] = useState(false);
-  const chatPanelVisible = useViewerStore((s) => s.chatPanelVisible);
+  const chat = useScriptChatPane();
+  const { visible: chatPanelVisible, setVisible: setChatPanelVisible } = chat;
   // The chat pane and "Fix with LLM" are AI; a host can switch it off (`lib/features`).
   const ai = isAiChatAvailable();
-  const setChatPanelVisible = useViewerStore((s) => s.setChatPanelVisible);
-
-  // Chat panel width (px) — resizable via drag handle
-  const [chatWidth, setChatWidth] = useState(380);
-  const chatDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
-  const cleanupChatDragRef = useRef<(() => void) | null>(null);
-
-  // Open chat by default when script panel mounts
-  useEffect(() => {
-    try {
-      if (localStorage.getItem('ifc-lite-chat-panel-visible') === null) {
-        setChatPanelVisible(true);
-      }
-    } catch {
-      setChatPanelVisible(true);
-    }
-    return () => { cleanupChatDragRef.current?.(); };
-  }, [setChatPanelVisible]);
-
-  const handleChatResizeStart = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    chatDragRef.current = { startX: e.clientX, startWidth: chatWidth };
-
-    const onMouseMove = (moveEvent: MouseEvent) => {
-      if (!chatDragRef.current) return;
-      const delta = chatDragRef.current.startX - moveEvent.clientX;
-      const newWidth = Math.min(700, Math.max(240, chatDragRef.current.startWidth + delta));
-      setChatWidth(newWidth);
-    };
-
-    const cleanup = () => {
-      chatDragRef.current = null;
-      document.removeEventListener('mousemove', onMouseMove);
-      document.removeEventListener('mouseup', onMouseUp);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-      cleanupChatDragRef.current = null;
-    };
-
-    const onMouseUp = () => { cleanup(); };
-
-    document.addEventListener('mousemove', onMouseMove);
-    document.addEventListener('mouseup', onMouseUp);
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-    cleanupChatDragRef.current = cleanup;
-  }, [chatWidth]);
 
   const activeScript = useMemo(
     () => savedScripts.find((s) => s.id === activeScriptId),
@@ -191,25 +147,17 @@ export function ScriptPanel() {
     });
   }, [lastError, queueChatRepairRequest, setChatPanelVisible]);
 
-  const toggleChat = useCallback(() => {
-    setChatPanelVisible(!chatPanelVisible);
-  }, [chatPanelVisible, setChatPanelVisible]);
-
   return (
-    <div className="h-full flex bg-background">
-      {/* Left side: Script editor + output */}
-      <div className={cn('flex flex-col min-w-0', chatPanelVisible ? 'flex-1' : 'w-full')}>
-        {/* Header */}
-        <div className="flex items-center gap-1 px-2 py-1.5 border-b shrink-0">
+    <div className="@container flex h-full flex-col bg-background">
+      <CodePanelBar>
+        <div className="flex min-w-0 items-center gap-1">
           <FileCode2 className="h-4 w-4 text-muted-foreground shrink-0" />
-          <span className="text-sm font-medium truncate">
-            {/* The script's own name is content and stays; the generic panel
-                title only where no host (the dock's tab) shows it already. */}
+          {/* The script's own name is content and stays; the generic panel
+              title only where no host (the dock's tab) shows it already. */}
+          <span className="max-w-60 text-sm font-medium truncate" title={activeScript?.name}>
             {activeScript ? activeScript.name : hostShowsTitle ? null : t('scriptPanel.header.defaultTitle')}
-            {editorDirty && <span className="text-muted-foreground ml-1">*</span>}
           </span>
-          <div className="flex-1" />
-
+          {editorDirty && <span className="text-sm text-muted-foreground">*</span>}
           {/* Script selector dropdown */}
           {savedScripts.length > 0 && (
             <DropdownMenu>
@@ -245,24 +193,38 @@ export function ScriptPanel() {
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-
-          {/* AI Chat toggle */}
-          {ai && <IconButton
-            label={chatPanelVisible ? t('scriptPanel.header.hideAiChat') : t('scriptPanel.header.showAiChat')}
-            variant="toggle"
-            size="icon-xs"
-            aria-pressed={chatPanelVisible}
-            onClick={toggleChat}
-            {...tourAnchor(TOUR_ANCHORS.scriptChatToggle)}
-          >
-            <Bot className="h-3.5 w-3.5" />
-          </IconButton>}
         </div>
-
+        <ScriptPanelToolbar
+          executionState={executionState}
+          lastResult={lastResult}
+          canPromote={canPromote}
+          scriptCanUndo={scriptCanUndo}
+          scriptCanRedo={scriptCanRedo}
+          onRun={() => { chat.showScript(); void handleRun(); }}
+          onSave={handleSave}
+          onPromote={() => setPromoteOpen(true)}
+          onUndo={undoScriptEditor}
+          onRedo={redoScriptEditor}
+          onNew={handleNew}
+          onReset={reset}
+        />
+        {/* Pushes the file and chat controls to the end of the row. */}
+        <div className="flex-1" />
         <ScriptFileControls />
+        {/* AI Chat toggle */}
+        {ai && <IconButton
+          label={chat.shown ? t('scriptPanel.header.hideAiChat') : t('scriptPanel.header.showAiChat')}
+          variant="toggle"
+          size="icon-xs"
+          aria-pressed={chat.shown}
+          onClick={chat.toggle}
+          {...tourAnchor(TOUR_ANCHORS.scriptChatToggle)}
+        >
+          <Bot className="h-3.5 w-3.5" />
+        </IconButton>}
         {/* Post-authoring install banner keeps the Promote action beside authored code. */}
         {canPromote && chatToolReady?.kind === 'script' && (
-          <div className="shrink-0 border-b bg-primary/15 px-3 py-2.5 ring-1 ring-inset ring-primary/40">
+          <div className="basis-full bg-primary/15 px-3 py-2.5 ring-1 ring-inset ring-primary/40">
             <div className="flex items-center gap-2.5">
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
                 <Wrench className="h-4 w-4" />
@@ -295,55 +257,45 @@ export function ScriptPanel() {
             </div>
           </div>
         )}
+      </CodePanelBar>
+      <div data-chat-row ref={chat.attachRow} onScroll={chat.measure} className="flex min-h-0 flex-1 @max-2xl:flex-col @max-2xl:overflow-y-auto">
+        {/* Script editor + output. The chat sits beside it, or below it, each a
+            full height, where the panel is too narrow for two columns. */}
+        <div className="flex min-w-70 flex-1 flex-col @max-2xl:h-full @max-2xl:min-w-0 @max-2xl:flex-none">
+          {/* Code Editor: never lower than six lines of code. */}
+          <div className="min-h-34 flex-1 overflow-hidden" {...tourAnchor(TOUR_ANCHORS.scriptEditor)}>
+            <CodeEditor
+              value={editorContent}
+              onChange={setEditorContent}
+              onSelectionChange={setScriptCursorContext}
+              onHistoryChange={setScriptHistoryState}
+              registerApplyAdapter={registerScriptEditorApplyAdapter}
+              onRun={handleRun}
+              onSave={handleSave}
+              className="h-full"
+            />
+          </div>
 
-        <ScriptPanelToolbar
-          executionState={executionState}
-          lastResult={lastResult}
-          canPromote={canPromote}
-          scriptCanUndo={scriptCanUndo}
-          scriptCanRedo={scriptCanRedo}
-          onRun={handleRun}
-          onSave={handleSave}
-          onPromote={() => setPromoteOpen(true)}
-          onUndo={undoScriptEditor}
-          onRedo={redoScriptEditor}
-          onNew={handleNew}
-          onReset={reset}
-        />
-
-        {/* Code Editor */}
-        <div className="flex-1 min-h-0 overflow-hidden" {...tourAnchor(TOUR_ANCHORS.scriptEditor)}>
-          <CodeEditor
-            value={editorContent}
-            onChange={setEditorContent}
-            onSelectionChange={setScriptCursorContext}
-            onHistoryChange={setScriptHistoryState}
-            registerApplyAdapter={registerScriptEditorApplyAdapter}
-            onRun={handleRun}
-            onSave={handleSave}
-            className="h-full"
+          <ScriptOutputConsole
+            collapsed={outputCollapsed}
+            onToggleCollapsed={() => setOutputCollapsed(!outputCollapsed)}
+            lastError={lastError}
+            lastResult={lastResult}
+            aiAvailable={ai}
+            onFixWithLlm={handleFixWithLlm}
           />
         </div>
 
-        <ScriptOutputConsole
-          collapsed={outputCollapsed}
-          onToggleCollapsed={() => setOutputCollapsed(!outputCollapsed)}
-          lastError={lastError}
-          lastResult={lastResult}
-          aiAvailable={ai}
-          onFixWithLlm={handleFixWithLlm}
-        />
+        {/* AI Chat panel (collapsible; resizable beside the script) */}
+        {chatPanelVisible && (
+          <>
+            <ChatResizeHandle width={chat.width} maxWidth={chat.maxWidth} onWidthChange={chat.resize} onMouseDown={chat.startResize} />
+            <div ref={chat.measure} style={{ width: chat.width }} className="h-full min-w-0 @max-2xl:w-full! @max-2xl:shrink-0">
+              <ChatPanel onClose={() => setChatPanelVisible(false)} />
+            </div>
+          </>
+        )}
       </div>
-
-      {/* Right side: AI Chat panel (collapsible, resizable) */}
-      {chatPanelVisible && (
-        <>
-          <ChatResizeHandle width={chatWidth} onWidthChange={setChatWidth} onMouseDown={handleChatResizeStart} />
-          <div style={{ width: chatWidth }} className="shrink-0 h-full min-w-0">
-            <ChatPanel onClose={() => setChatPanelVisible(false)} />
-          </div>
-        </>
-      )}
 
       {/* Delete confirmation dialog */}
       <Dialog open={deleteConfirmId !== null} onOpenChange={(open) => { if (!open) setDeleteConfirmId(null); }}>

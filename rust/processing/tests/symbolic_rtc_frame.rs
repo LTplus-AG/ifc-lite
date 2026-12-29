@@ -218,6 +218,49 @@ fn plan_coordinates_land_in_the_mesh_render_frame() {
         checked += 1;
     }
     assert_eq!(checked, 3, "every placement must be covered");
+
+    // The other kinds convert their own coordinates. Later vertices are checked
+    // too: a rebase of the first one alone would tear the shape apart.
+    let low = expected(LOW);
+    let high = expected(HIGH);
+    let line = data
+        .polylines
+        .iter()
+        .find(|p| p.express_id == LOW_ID)
+        .expect("polyline");
+    let circle = data.circles.first().expect("circle");
+    let text = data
+        .texts
+        .iter()
+        .find(|t| t.express_id == LOW_ID)
+        .expect("text");
+    let fill = data.fills.first().expect("fill");
+    let axis = data.grid_axes.first().expect("grid axis");
+    let (ring, ends) = (&fill.points, axis.endpoints);
+    for (kind, x, y, want_x, want_y) in [
+        (
+            "polyline end",
+            line.points[2],
+            line.points[3],
+            low.0 + 3.0,
+            low.1,
+        ),
+        (
+            "circle centre",
+            circle.center_x,
+            circle.center_y,
+            low.0,
+            low.1,
+        ),
+        ("text anchor", text.x, text.y, low.0, low.1),
+        ("fill vertex 0", ring[0], ring[1], low.0, low.1),
+        ("fill vertex 2", ring[4], ring[5], low.0 + 1.0, low.1 - 1.0),
+        ("grid axis start", ends[0], ends[1], high.0, high.1),
+        ("grid axis end", ends[2], ends[3], high.0 + 5.0, high.1),
+    ] {
+        assert_axis(x, want_x, "x", kind);
+        assert_axis(y, want_y, "y2d", kind);
+    }
 }
 
 /// `world_y` is the elevation the viewer lifts each annotation to, and the

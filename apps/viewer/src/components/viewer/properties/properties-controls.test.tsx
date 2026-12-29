@@ -8,7 +8,7 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { afterEach, it } from 'node:test';
 import { useState } from 'react';
-import { cleanup, click, render, settle, type } from '@/test/render.js';
+import { cleanup, click, press, render, settle, type } from '@/test/render.js';
 import { useViewerStore } from '@/store';
 import { AssemblyBadge } from './AssemblyBadge.js';
 import { BsddPropertySet } from './BsddPropertySet.js';
@@ -55,7 +55,7 @@ it('names the isolate action of a group and keeps it apart from inspecting the g
 it('removes a picked pin by name and holds Apply until the height arrives', () => {
   const calls: string[] = [];
   const bar = (loading: boolean) => render(<form onSubmit={() => assert.fail('submitted')}><LocationMapPickedBar
-    pickedLatLon={{ lat: 47, lon: 8 }} projectedCoords={{ easting: 1, northing: 2 }} projectionLoading={false} pickedElevation={null}
+    pickedLatLon={{ lat: 47, lon: 8 }} projectedCoords={{ easting: 1, northing: 2 }} projectionLoading={false} pickedGround={null}
     elevationLoading={loading} onApply={() => calls.push('apply')} onClear={() => calls.push('clear')} /></form>);
   const waiting = [...bar(true).querySelectorAll('button')];
   assert.deepEqual(waiting.map((button) => button.disabled), [false, true]);
@@ -86,6 +86,10 @@ it('commits a bSDD quantity once it parses and clears a property search', () => 
   const ui = render(<Fields />);
   const quantity = ui.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!;
   const add = ui.querySelector('button')!;
+  assert.ok(add.disabled);
+  type(quantity, '1,2,3');
+  press(quantity, 'Enter');
+  assert.deepEqual(added, []);
   assert.ok(add.disabled);
   type(quantity, '12.5');
   click(add);

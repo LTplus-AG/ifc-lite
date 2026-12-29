@@ -19,7 +19,7 @@ import type { TranslationValue } from '../types';
 export const propertiesEn = {
   "properties.georef.projectedOnly": "Choose a projected coordinate system with linear units, such as a local UTM zone.",
   'properties.georef.locationContext': 'Location & context',
-  'properties.georef.searchCity': 'Search cities, countries or EPSG codes',
+  'properties.georef.searchCity': 'Search countries, regions or EPSG codes',
   'properties.georef.placeModel': 'Place model',
   'properties.georef.placeHelp': 'Choose a city to preview its map, or search for a coordinate system.',
   'properties.georef.placeAt': 'Place at {city} pin',
@@ -40,15 +40,16 @@ export const propertiesEn = {
   "properties.globe.coordinates": "{lat}°, {lon}° · E {east} · N {north} · H {height} {unit}",
   "properties.globe.ground": "Estimated ground {value} m",
   "properties.globe.apply": "Place and refine in 3D",
-  'properties.georef.estimateOrigin': 'Use estimated ground height at the origin · Open-Meteo',
+  'properties.georef.estimateOrigin': 'Use the ground height at the origin',
   'properties.georef.loadingHeight': 'Checking ground height…',
-  'properties.georef.noHeight': 'Ground height unavailable. Enter a surveyed height or start at zero.',
+  'properties.georef.noHeight': 'Enter a surveyed height or start at zero.',
   'properties.georef.exactOrigin': 'Enter exact origin coordinates',
   'properties.locationMap.pickNewOrigin': 'Search for a place or click the map to set the model origin.',
   'properties.locationMap.pickProjectionFailed': 'This location could not be converted to the selected CRS. Choose another location or edit the coordinates.',
   'properties.panel.occurrenceQuantitiesHeading': 'Occurrence quantities',
   'properties.panel.typeQuantitiesHeading': 'Inherited type quantities',
   'properties.panel.setsTruncatedNotice': 'Some property or quantity sets were omitted because this element exceeded the streaming memory limit.',
+  'properties.panel.recordUnreadNotice': 'The data of this object could not be read: its record is too long, or too many places in the file can hold it.',
   'properties.panel.predefinedSetsOmittedNotice': 'Some predefined property sets are omitted in streaming mode.',
   'properties.propertySet.unnamed': 'Unnamed Property Set',
   'properties.quantitySet.unnamed': 'Unnamed Quantity Set',
@@ -165,7 +166,7 @@ export const propertiesEn = {
   'properties.epsgLookup.description': 'Search by code, name, country, or datum',
   'properties.epsgLookup.searchPlaceholder': 'e.g. 2056, UTM, Switzerland, Tokyo...',
   'properties.epsgLookup.searchInputLabel': 'Search coordinate reference systems',
-  'properties.epsgLookup.noResults': 'No coordinate reference systems found',
+  'properties.epsgLookup.noResults': 'No coordinate reference systems found. Try a country name in English or an EPSG code.',
   'properties.epsgLookup.searchUnavailable': 'Search unavailable',
 
   // MaterialTotalsPanel
@@ -193,6 +194,7 @@ export const propertiesEn = {
   'properties.rawStepRow.saveTooltip': 'Save (Enter)',
   'properties.rawStepRow.cancelTooltip': 'Cancel (Esc)',
   'properties.rawStepRow.editTooltip': 'Edit',
+  'properties.rawStepRow.listOrTyped': 'Lists and typed values must be edited from the script panel',
 
   // PrecisionGridBadge
   'properties.precisionGrid.loadedBadge': 'grid',
@@ -347,7 +349,7 @@ export const propertiesEn = {
   'properties.locationMap.searchPlaceholder': 'Search for a place...',
   'properties.locationMap.resolvingCoordinates': 'Resolving coordinates...',
   'properties.locationMap.unavailableOnDevice': 'Map preview unavailable on this device',
-  'properties.locationMap.mapLoadFailed': 'The map component could not be loaded. Check your connection and reload the page.',
+  'properties.locationMap.mapLoadFailed': 'The map component could not be loaded. Check your connection and try again later.',
   'properties.locationMap.graphicsUnavailable':
     'Your browser could not provide graphics for the map. Coordinates, search and the links below still work; reloading the page may restore it.',
   'properties.locationMap.clickToPlacePin': 'Click map to set origin',
@@ -363,7 +365,7 @@ export const propertiesEn = {
   'properties.locationMap.easting': 'Easting',
   'properties.locationMap.northing': 'Northing',
   'properties.locationMap.elevation': 'Elevation',
-  'properties.locationMap.terrainHeightHelp': 'Terrain elevation is sampled at the picked origin. Applying it sets the model base height there, accounting for the geometry elevation.',
+  'properties.locationMap.terrainHeightHelp': 'The ground height is read from open terrain at the picked origin. Applying it sets the model base height there, accounting for the geometry elevation.',
   'properties.locationMap.applyToEastingsNorthings': 'Apply to Eastings / Northings',
   'properties.locationMap.applyToEastingsNorthingsHeight': 'Apply to Eastings / Northings / base height',
   'properties.locationMap.googleMaps': 'Google Maps',

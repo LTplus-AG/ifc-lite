@@ -19,6 +19,7 @@ export type IndexedDiff = Omit<ModelDiff, 'entries' | 'byKey' | 'appliedKeyAlias
 export function restoreDiffReferences<TRef>(raw: IndexedDiff, base: readonly EntityFingerprint<TRef>[], head: readonly EntityFingerprint<TRef>[], keys?: readonly [readonly string[], readonly string[]]): ModelDiff<TRef> {
   // The decoded records are owned by this call. Restore in place so a second
   // object graph and an intermediate Map tuple array never become live (#8042).
+  // The casts follow from that: the loop turns each indexed record into its final type in place.
   const entries = raw.entries as unknown as DiffEntry<TRef>[];
   const byKey = new Map<string, DiffEntry<TRef>>();
   for (const indexed of raw.entries) {

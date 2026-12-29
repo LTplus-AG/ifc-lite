@@ -203,7 +203,7 @@ const aggregated = (id: number, ids: string, parent: number) => `#${id}=IFCRELAG
 const seedPlaced = async (rels: string) =>
   seed(await new IfcParser().parseColumnar(new TextEncoder().encode(placed(rels)).buffer));
 
-/** A storey's whole subtree. Its eye covers direct members only, so this reads the basket. */
+/** A storey's whole subtree. Reads the basket. */
 const storeySubtree = (id: number) => sorted(expandRefToElements(useViewerStore.getState(), { modelId: 'm', expressId: id })
   .map(ref => ref.expressId).filter(local => local !== id));
 

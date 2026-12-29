@@ -52,6 +52,8 @@ import { OverlayIndex } from './effective-index-overlay.js';
 import {
   authoredEntityRefs,
   hasQueuedSourceMutation,
+  effectiveListRefs,
+  effectiveSingleRef,
   sourceBackedRefGroups,
 } from './effective-index-refs.js';
 
@@ -138,23 +140,34 @@ export interface EffectiveEntityIndex extends CompleteEntityIndex {
    */
   hasSourceMutation?(id: number): boolean;
   /**
-   * The effective `#id` value of ONE NAMED attribute of an OVERLAY-created
-   * record, or undefined when the id was not created by this overlay, the
-   * attribute carries no reference, or the record has since been tombstoned.
+   * The effective `#id` value of ONE NAMED attribute of an overlay-created
+   * record, or of a source-backed record with queued attribute/positional
+   * mutations (falling back to `sourceRef` when no mutation overrides that
+   * slot). Returns undefined when the record is tombstoned or the effective
+   * value carries no reference.
    *
    * `refsOf` cannot answer a positional question: it deliberately UNIONS the
    * creation payload with every queued override (see its own doc), so a
    * caller that needs a *specific* attribute — e.g. `IfcRelVoidsElement`'s
    * `RelatingBuildingElement` — cannot recover it positionally from that
    * union once the record has been edited after creation (#2347). This
-   * resolves by name instead: an attribute-name mutation wins, else the
-   * positional-mutation slot at that attribute's schema index, else the
-   * creation-payload value at that index.
+   * resolves by name instead: a positional mutation wins at the resolved
+   * schema index, followed by a named mutation, then the
+   * creation-payload value (or caller-supplied `sourceRef`) at that index.
    */
-  effectiveAttributeRef(id: number, attrName: string): number | undefined;
+  effectiveAttributeRef(id: number, attrName: string, sourceRef?: number, matchWriterRetype?: boolean): number | undefined;
+  /**
+   * The references of the same attribute when its effective value is a list,
+   * else empty. A single-reference attribute never validly holds one, so a
+   * caller must not treat these as {@link effectiveAttributeRef} answers.
+   * Optional: absent on a test double without list values.
+   */
+  effectiveAttributeListRefs?(id: number, attrName: string, sourceRefs?: readonly number[], matchWriterRetype?: boolean): readonly number[];
   /** Effective UPPERCASE-type → ids index: tombstones removed, retypes moved to
    *  their new class, overlay creations added. */
   readonly byType: Map<string, number[]>;
+  /** Model schema identifier (`IFC2X3`, `IFC4`, `IFC4X3`, …), when known. */
+  readonly schema?: string;
 }
 
 /**
@@ -183,6 +196,8 @@ export function getEffectiveEntityIndex(
   dataStore: IfcDataStore,
   mutationView: MutablePropertyView | null | undefined,
   applyMutations: boolean,
+  // A reader without point lookups can share its per-export snapshot with the index.
+  retypeSnapshot?: ReadonlyMap<number, { newType: string }>,
 ): EffectiveEntityIndex {
   const base = getCompleteEntityIndex(dataStore);
   const view = applyMutations ? (mutationView ?? null) : null;
@@ -194,13 +209,13 @@ export function getEffectiveEntityIndex(
   const tombstones: ReadonlySet<number> =
     view && typeof view.getTombstones === 'function' ? view.getTombstones() : EMPTY_IDS;
   const retypes: ReadonlyMap<number, { newType: string }> =
-    view && typeof view.getTypeMutations === 'function' ? view.getTypeMutations() : EMPTY_RETYPES;
+    view && typeof view.getTypeMutations === 'function' ? retypeSnapshot ?? view.getTypeMutations() : EMPTY_RETYPES;
   if (created.size === 0 && tombstones.size === 0 && retypes.size === 0) {
     // @raw-entity-enumeration-ok canonical effective index uses source buckets only when no create/delete/retype changes exist
-    return sourceOnly(base, dataStore.entityIndex.byType, view);
+    return sourceOnly(base, dataStore.entityIndex.byType, view, dataStore.schemaVersion);
   }
   // @raw-entity-enumeration-ok canonical overlay index copies these source buckets, then applies creates, tombstones and retypes
-  return new OverlayIndex(base, dataStore.entityIndex.byType, view!, created, tombstones, retypes);
+  return new OverlayIndex(base, dataStore.entityIndex.byType, view!, created, tombstones, retypes, dataStore.schemaVersion);
 }
 
 const EMPTY_IDS: ReadonlySet<number> = new Set<number>();
@@ -217,6 +232,7 @@ function sourceOnly(
   base: CompleteEntityIndex,
   byType: Map<string, number[]>,
   view: MutablePropertyView | null,
+  schema: string | undefined,
 ): EffectiveEntityIndex {
   return {
     get: (id) => base.get(id),
@@ -231,10 +247,16 @@ function sourceOnly(
     isDeleted: () => false,
     refsOf: () => undefined,
     refGroupsOf: view
-      ? (id, sourceGroups) => sourceBackedRefGroups(view, base, EMPTY_RETYPES, id, sourceGroups)
+      ? (id, sourceGroups) => sourceBackedRefGroups(view, base, EMPTY_RETYPES, id, sourceGroups, schema)
       : undefined,
     hasSourceMutation: view ? (id) => hasQueuedSourceMutation(view, id) : undefined,
-    effectiveAttributeRef: () => undefined,
+    effectiveAttributeRef: view
+      ? (id, attrName, sourceRef, matchWriterRetype) => effectiveSingleRef(view, id, base.get(id)?.type, attrName, sourceRef, undefined, schema, undefined, matchWriterRetype)
+      : (_id, _attrName, sourceRef) => sourceRef,
+    effectiveAttributeListRefs: view
+      ? (id, attrName, sourceRefs, matchWriterRetype) => effectiveListRefs(view, id, base.get(id)?.type, attrName, sourceRefs, undefined, schema, undefined, matchWriterRetype)
+      : (_id, _attrName, sourceRefs = []) => sourceRefs,
     byType,
+    schema,
   };
 }

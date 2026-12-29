@@ -9,7 +9,7 @@
  * a base drawn from LOD1 indices or an HLOD proxy is other triangles, and its
  * colour shows through wherever they lie in front.
  */
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MeshData } from '@ifc-lite/geometry';
 import { Renderer } from './index.js';
@@ -22,6 +22,10 @@ import { buildStreamNodes, linkHlodLeaves } from './draw-stream-nodes.js';
 import { collectStreamItems } from './draw-stream-cull.js';
 import { nodeKey, type HlodNode, type HlodTree } from './draw-stream-hlod.js';
 import { MemberPick, type StreamFrameInputs } from './draw-stream-types.js';
+
+// The stub pipeline cannot build the draw stream, which starts once a scene held for `settleMs`: stop the clock,
+// so that a slow machine draws the same frames as a fast one.
+mock.method(performance, 'now', () => 0);
 
 (globalThis as Record<string, unknown>).GPUBufferUsage = {
   MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16,

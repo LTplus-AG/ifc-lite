@@ -52,10 +52,25 @@ export function siteContextHeightRefusal(anchor: ModelSpatialReference): string 
 export function ifcUnknownVerticalPolicy(
   source: ModelSpatialReference, target: ModelSpatialReference, enabled: boolean,
 ): UnknownVerticalPolicy {
+  const snapshots = [source, target].filter((reference) => reference.sourceMetadata?.format === 'context-snapshot');
+  // Approximate context is a backdrop: it joins any height system, and its card says so.
+  if (snapshots.some((reference) => reference.sourceMetadata?.heights === 'approximate')) return 'assume-compatible';
+  if (snapshots.length) return 'refuse';
   const siteContext = siteContextVerticalPolicy(source, target);
   if (siteContext) return siteContext;
   return enabled && source.sourceMetadata?.format === 'ifc'
     && !conflictingVerticalDeclarations(source, target) ? 'assume-compatible' : 'refuse';
+}
+
+/**
+ * The rule for a loaded model. A LandXML placed under a user-chosen shared datum keeps that choice on its record. One
+ * rule for a re-alignment and a re-mesh: with two, a re-mesh refuses the alignment that worked at load (#14862).
+ */
+export function modelUnknownVerticalPolicy(
+  model: { landXmlAssumptionsApplied?: readonly string[] }, source: ModelSpatialReference, target: ModelSpatialReference, assumeIfc: boolean,
+): UnknownVerticalPolicy {
+  return model.landXmlAssumptionsApplied?.includes('sharedVerticalDatum') ? 'assume-compatible'
+    : ifcUnknownVerticalPolicy(source, target, assumeIfc);
 }
 
 /** True retains the original missing-datum marker; unresolved authored names get explicit provenance. */

@@ -9,7 +9,7 @@
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import { act } from 'react';
 import { cleanup, click, render } from '@/test/render.js';
 import { setLocale } from '@/i18n';
@@ -68,6 +68,41 @@ describe('McpLanding catalog and recipes sections (#13380)', () => {
     click(toggle);
     assert.equal(toggle.getAttribute('aria-expanded'), 'false');
     assert.equal(row.querySelector('pre'), null, 're-clicking collapses detail panel');
+  });
+
+  it('copies the link of a tool, and logs a refused clipboard instead of hiding it (#13382)', async () => {
+    const refused = new Error('clipboard blocked');
+    const copied: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          copied.push(text);
+          throw refused;
+        },
+      },
+    });
+    const warn = mock.method(console, 'warn', (..._args: unknown[]) => undefined);
+    try {
+      const root = render(<McpLanding />);
+      const row = root.querySelector('#tools li[id]');
+      const toggle = row?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+      assert.ok(row && toggle, 'a tool row renders');
+      click(toggle);
+      const link = row.querySelector(`a[href="#${row.id}"]`);
+      assert.ok(link, 'the expanded detail shows the share link');
+      click(link);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      assert.equal(copied.length, 1);
+      assert.equal(new URL(copied[0]).hash, `#${row.id}`);
+      assert.ok(warn.mock.calls.some((call) => call.arguments.includes(refused)), 'the refusal is logged');
+    } finally {
+      warn.mock.restore();
+    }
   });
 
   it('renders recipe cards and copies a recipe prompt to the clipboard', async () => {

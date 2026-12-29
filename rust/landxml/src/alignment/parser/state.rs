@@ -222,10 +222,13 @@ impl SegmentBuilder {
 
     pub(super) fn add_irregular_points(&mut self, points: Vec<LandXmlPlanPoint>) -> Result<()> {
         match self {
-            Self::Irregular { points: target, .. } => {
+            // `point_list` never yields fewer than two vertices, so a
+            // non-empty target means a second PntList2D/PntList3D.
+            Self::Irregular { points: target, .. } if target.is_empty() => {
                 *target = points;
                 Ok(())
             }
+            Self::Irregular { .. } => Err(invalid("duplicate IrregularLine PntList")),
             _ => Err(invalid(
                 "PntList is valid only for IrregularLine in an Alignment",
             )),

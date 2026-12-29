@@ -84,8 +84,10 @@ impl SpacePortal {
         let across = self.unit_across()?;
         let reach = self.depth / 2.0 + SPATIAL_PROBE_FACE_OFFSET_M;
         let side = |sign: f64, budget: &mut usize| {
+            // A non-finite lane refuses here as in `probe_rooms` (#14048),
+            // rather than missing every wall face and reading as no room.
             probe_side(
-                lanes.map(|lane| self.probe_segment(across, lane, sign * reach)),
+                finite_paths(lanes.map(|lane| self.probe_segment(across, lane, sign * reach)))?,
                 budget,
                 &|path, budget| {
                     let Some(mut end) = host::wall_face(path, wall, budget)? else {
@@ -160,10 +162,7 @@ impl SpacePortal {
         probe: impl Fn([[f64; 3]; 2], &mut usize) -> Result<PortalSide, PortalRefusal>,
     ) -> Result<[PortalSide; 2], PortalRefusal> {
         let side = |normal: f64, budget: &mut usize| {
-            let paths = lanes.map(|lane| self.probe_segment(across, lane, normal));
-            if paths.iter().flatten().flatten().any(|value| !value.is_finite()) {
-                return Err(PortalRefusal::InvalidPortal);
-            }
+            let paths = finite_paths(lanes.map(|lane| self.probe_segment(across, lane, normal)))?;
             probe_side(paths, budget, &probe)
         };
         Ok([
@@ -200,6 +199,15 @@ impl SpacePortal {
 }
 
 const ROOM_LANES: [f64; 3] = [-0.25, 0.0, 0.25];
+
+/// Probe paths with every coordinate finite, or `InvalidPortal`.
+fn finite_paths<const N: usize>(paths: [[[f64; 3]; 2]; N]) -> Result<[[[f64; 3]; 2]; N], PortalRefusal> {
+    if paths.iter().flatten().flatten().all(|value| value.is_finite()) {
+        Ok(paths)
+    } else {
+        Err(PortalRefusal::InvalidPortal)
+    }
+}
 
 fn probe_side<const N: usize>(
     paths: [[[f64; 3]; 2]; N],

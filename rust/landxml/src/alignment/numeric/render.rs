@@ -44,7 +44,9 @@ impl LandXmlAlignmentSegment {
         let length = validate_segment(self)?;
         let mut points = Vec::with_capacity(point_count);
         for index in 0..point_count {
-            let distance = length * index as f64 / (point_count - 1) as f64;
+            // Divide first: `length * index` overflows to inf for finite
+            // lengths above f64::MAX / index and collapses samples onto the end.
+            let distance = length * (index as f64 / (point_count - 1) as f64);
             points.push(evaluate_segment(self, distance)?.0);
         }
         Ok(Some(LandXmlAlignmentRenderSpan {

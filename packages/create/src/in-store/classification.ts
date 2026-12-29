@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { relatingValue, type IfcDataStore } from '@ifc-lite/parser';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { generateIfcGuid } from '@ifc-lite/encoding';
 import type { AuthoringGuidOptions } from './anchor.js';
@@ -61,7 +61,7 @@ export function assignClassificationInStore(store: IfcDataStore, editor: StoreEd
     if (!ids.length || ids.some(id => !liveEntityConforms(store, id, 'IfcObjectDefinition', view))) throw new Error('Classification requires live object definitions');
     for (const rel of reader.ids('IFCRELASSOCIATESCLASSIFICATION')) {
       const e = reader.entity(rel)!;
-      if (refId(e.attributes[5]) !== classificationId) continue;
+      if (refId(relatingValue(store, rel, e.attributes[5], view)) !== classificationId) continue;
       const old = Array.isArray(e.attributes[4]) ? e.attributes[4].map(refId).filter((id): id is number => id !== null) : [];
       draft.setPositionalAttribute(rel, 4, [...new Set([...old, ...ids])].map(id => `#${id}`));
       return rel;

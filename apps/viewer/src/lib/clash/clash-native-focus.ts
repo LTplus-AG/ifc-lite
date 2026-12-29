@@ -1,20 +1,36 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { clashElementCache } from '@/lib/clash/element-cache';
+import {
+  clashElementCache,
+  clashElementCachePlacementIsCurrent,
+  clashElementIdentity,
+} from '@/lib/clash/element-cache';
+import { levelShiftSince, shiftedClashBounds, shiftedPositions } from '@/lib/clash/level-shift';
 import { useViewerStore } from '@/store';
+import { applyLevelDisplayMode } from '@/store/levelDisplay';
 import type { ClashFocusMode } from '@/store/slices/clashSlice';
-import { type Clash, type ClashElement, type ClashElementRef } from '@ifc-lite/clash';
+import { type Clash, type ClashElementRef } from '@ifc-lite/clash';
 import { contactClusters } from '@ifc-lite/clash/contact';
 import { buildClashPairColors, CLASH_COLOR_A } from '@/lib/clash/clash-colors';
 import { clashFramingBounds } from '@/lib/clash/clash-framing';
 import { contactLineList } from '@/lib/clash/contact-lines';
 import { computeClashIntersectionSolid } from '@/lib/clash/intersection-solid';
-import { restoreOverridesForGhosting } from '@/lib/clash/ghost-color-overrides';
+import { paintClashOverLens } from '@/lib/clash/clash-overlay-paint';
 import { focusClashGroup } from '@/lib/clash/group-focus';
 import { releaseOwnedClashVisibility } from '@/lib/clash/visibility-ownership';
 import { clashRefModelIsCurrent } from '@/lib/clash/federation-identity';
-import { resolveClashElementOnDemand } from '@/lib/clash/clash-focus-resolve';
+import {
+  assertClashPairCurrent,
+  captureClashPairGuard,
+  focusGeometryMatches,
+  needsStoredOperand,
+  resolveClashElementOnDemand,
+  resolveClashPairWithStoredShapes,
+  type ResolvedFocusGeometry,
+} from '@/lib/clash/clash-focus-resolve';
+import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
 interface SelectionRef {
   modelId: string;
   expressId: number;
@@ -28,10 +44,9 @@ export const CLASH_REF_UNRESOLVED_MESSAGE =
 export function createClashFocus(options: {
   installClashIsolation: (ids: Set<number>) => void;
   installClashGhost: (ids: Set<number>) => void;
+  computeSolid?: typeof computeClashIntersectionSolid;
 }) {
-  const { installClashIsolation, installClashGhost } = options;
-  const elementsByIdentity = clashElementCache;
-  const elementIdentity = (e: Pick<ClashElement, 'model' | 'key'>) => JSON.stringify([e.model, e.key]);
+  const { installClashIsolation, installClashGhost, computeSolid = computeClashIntersectionSolid } = options;
   const refOf = (ref: ClashElementRef): SelectionRef | null => {
     const state = useViewerStore.getState();
     const loaded = state.models.has(ref.model);
@@ -52,9 +67,18 @@ export function createClashFocus(options: {
     return resolved;
   };
   const applyFocusMode = (globalIds: number[], mode: ClashFocusMode): void => {
+    // A storey or class filter hides elements on its own channel, so in every
+    // mode it could leave out the pair the camera frames (#13864). Exploded hides
+    // nothing and stays on: the solid and lines are cut from the lifted geometry.
+    const shown = useViewerStore.getState();
+    if (shown.levelDisplayMode === 'solo') applyLevelDisplayMode('stacked');
+    else if (shown.selectedStoreys.size > 0) shown.clearStoreySelection();
+    if (shown.classFilter !== null) shown.clearClassFilter();
     if (mode === 'isolate') installClashIsolation(new Set(globalIds));
     else if (mode === 'ghost') installClashGhost(new Set(globalIds));
     else {
+      // The clashing elements must always be visible, so Highlight clears every
+      // isolation and X-ray, whoever installed it (#13864).
       const state = useViewerStore.getState();
       state.clearIsolation();
       state.clearGhost();
@@ -78,34 +102,83 @@ export function createClashFocus(options: {
     state.addEntitiesToSelection([...refs].reverse());
     const colors = buildClashPairColors(a ? clash.a.ref : null, b ? clash.b.ref : null);
     state.setClashHighlightColors(colors);
-    state.setPendingColorUpdates(colors);
     let contactDrawn = false;
-    const elA = a && (elementsByIdentity.current.get(elementIdentity(clash.a)) ?? resolveClashElementOnDemand(clash.a));
-    const elB = b && (elementsByIdentity.current.get(elementIdentity(clash.b)) ?? resolveClashElementOnDemand(clash.b));
-    if (elA && elB) {
+    // What the run stored stays where detection found it when the storeys are
+    // exploded or stacked since, so it moves by the difference (#14575).
+    const shiftOf = levelShiftSince(state.clashRawResult, state);
+    const bounds = clash.bounds ? shiftedClashBounds(clash.bounds, shiftOf(clash.a), shiftOf(clash.b)) : null;
+    const keptCopy = (ref: ClashElementRef): ResolvedFocusGeometry | null => {
+      const kept = clashElementCache.current.get(clashElementIdentity(ref));
+      return kept ? { key: kept.key, positions: shiftedPositions(kept.positions, shiftOf(ref)), indices: kept.indices } : null;
+    };
+    // The pair as shown now comes first, the copies a main-thread run keeps second.
+    // Both shapes come from one source: one of them may predate a model edit.
+    // A mesh whose CPU buffers were released reads as empty and does not count.
+    const hasShape = (shape: ResolvedFocusGeometry | null): shape is ResolvedFocusGeometry =>
+      Boolean(shape && shape.positions.length > 0 && shape.indices.length > 0);
+    const syncA = a ? resolveClashElementOnDemand(clash.a) : null;
+    const syncB = b ? resolveClashElementOnDemand(clash.b) : null;
+    const hasLiveA = hasShape(syncA);
+    const hasLiveB = hasShape(syncB);
+    const pairFrom = (read: (ref: ClashElementRef) => ResolvedFocusGeometry | null) => {
+      const pair = [a && read(clash.a), b && read(clash.b)] as const;
+      return pair.every((shape) => shape?.positions.length && shape.indices.length) ? pair : null;
+    };
+    const needsStoredA = Boolean(a && needsStoredOperand(state, clash.a, syncA));
+    const needsStoredB = Boolean(b && needsStoredOperand(state, clash.b, syncB));
+    const storedMissing = Boolean(a && b && (needsStoredA || needsStoredB));
+    const isDeletedStored = (ref: ClashElementRef, needsStored: boolean): boolean => {
+      if (!needsStored) return false;
+      const localId = state.resolveGlobalIdInModel(ref.model, ref.ref)?.expressId ?? ref.ref;
+      return Boolean(state.getMutationView(ref.model)?.isDeleted(localId));
+    };
+    const canUseCache = (): boolean => {
+      if (!clashElementCachePlacementIsCurrent(state)) return false;
+      const modelA = needsStoredA ? state.models.get(clash.a.model) : undefined;
+      const modelB = needsStoredB ? state.models.get(clash.b.model) : undefined;
+      if ((modelA && storedShapesDisplaced(state, modelA)) || (modelB && storedShapesDisplaced(state, modelB))) return false;
+      if (hasLiveA && !focusGeometryMatches(syncA, keptCopy(clash.a))) return false;
+      if (hasLiveB && !focusGeometryMatches(syncB, keptCopy(clash.b))) return false;
+      if (storedMissing && (hasLiveA || hasLiveB)) {
+        // Live operand matches the cached copy: keep the historical cache pair only
+        // when the stored partner was deleted (OPFS readback would filter it out).
+        return isDeletedStored(clash.a, needsStoredA) || isDeletedStored(clash.b, needsStoredB);
+      }
+      return true;
+    };
+    const [elA, elB] = (hasLiveA && hasLiveB)
+      ? [syncA, syncB] as const
+      : (canUseCache() ? pairFrom(keptCopy) : null) ?? [];
+
+    const drawContactLines = (first: ResolvedFocusGeometry, second: ResolvedFocusGeometry): boolean => {
+      const current = useViewerStore.getState();
       try {
         const clusters = contactClusters(
-          { id: elA.key, positions: elA.positions, indices: elA.indices },
-          { id: elB.key, positions: elB.positions, indices: elB.indices },
-          { epsilon: Math.max(state.clashTolerance, 0.002) },
+          { id: first.key, positions: first.positions, indices: first.indices },
+          { id: second.key, positions: second.positions, indices: second.indices },
+          { epsilon: Math.max(current.clashTolerance, 0.002) },
         );
         const vertices = contactLineList(clusters);
         if (vertices.length >= 6) {
-          state.setClashContactLines({ vertices });
-          state.setClashOverlapBox(null);
-          contactDrawn = true;
+          current.setClashContactLines({ vertices });
+          current.setClashOverlapBox(null);
+          return true;
         }
       } catch (error) {
         console.warn('[clash] Contact interface unavailable; displaying native overlap bounds.', error);
       }
-    }
+      return false;
+    };
+
+    if (elA && elB) contactDrawn = drawContactLines(elA, elB);
     if (!contactDrawn) {
       state.setClashContactLines(null);
-      state.setClashOverlapBox(clash.bounds ? { min: clash.bounds.min, max: clash.bounds.max } : null);
+      state.setClashOverlapBox(bounds);
     }
     applyFocusMode(globalIds, mode);
+    paintClashOverLens(colors);
     state.setClashSelectedId(clash.id);
-    const framing = clash.bounds ? clashFramingBounds(clash.bounds) : null;
+    const framing = bounds ? clashFramingBounds(bounds) : null;
     requestAnimationFrame(() => {
       const cb = useViewerStore.getState().cameraCallbacks;
       if (framing && cb.frameClashRegion) {
@@ -117,19 +190,55 @@ export function createClashFocus(options: {
         cb.frameSelection?.();
       }
     });
+    const storedCoordModels = new Set<string>();
+    if (!(elA && elB)) {
+      if (needsStoredA) storedCoordModels.add(clash.a.model);
+      if (needsStoredB) storedCoordModels.add(clash.b.model);
+    }
+    const liveOperands: Array<{ ref: ClashElementRef; geometry: ResolvedFocusGeometry }> = [];
+    if (hasLiveA) liveOperands.push({ ref: clash.a, geometry: syncA });
+    if (hasLiveB) liveOperands.push({ ref: clash.b, geometry: syncB });
+    const guard = captureClashPairGuard(clash.a, clash.b, storedCoordModels, liveOperands);
     const mySolidRequestSeq = useViewerStore.getState().clashSolidRequestSeq;
-    state.setClashSolidComputing();
-    if (elA && elB) {
-      computeClashIntersectionSolid(elA.positions, elA.indices, elB.positions, elB.indices)
+    const isStillCurrent = () => {
+      const s = useViewerStore.getState();
+      return s.clashSolidRequestSeq === mySolidRequestSeq && s.clashSelectedId === clash.id;
+    };
+    const reportStalePair = (error: unknown) => {
+      if (!isStillCurrent()) return;
+      const s = useViewerStore.getState();
+      s.setClashContactLines(null);
+      s.setClashSolidUnavailable('empty-operand', 0, 0);
+      if (error instanceof ModelShapesUnreadableError) {
+        s.setClashError(error.message, error instanceof ModelShapesChangedError ? 'stale' : 'unavailable');
+      }
+    };
+    const computeSolidFor = (first: ResolvedFocusGeometry, second: ResolvedFocusGeometry) => {
+      computeSolid(first.positions, first.indices, second.positions, second.indices)
         .then((result) => {
-          if (useViewerStore.getState().clashSolidRequestSeq !== mySolidRequestSeq) return;
+          if (!isStillCurrent()) return;
+          try {
+            assertClashPairCurrent(guard);
+          } catch (error) {
+            reportStalePair(error);
+            return;
+          }
           const s = useViewerStore.getState();
           if (result.isSolid) {
-            s.setClashSolid({ positions: result.positions, indices: result.indices }, result.volumeM3);
-            const ghostExceptEntities = new Set<number>();
-            installClashGhost(ghostExceptEntities);
-            s.setClashHighlightColors(null);
-            s.setPendingColorUpdates(restoreOverridesForGhosting(s.lensAppliedColors, ghostExceptEntities));
+            // The solid sits inside the pair, so the pair must be see-through
+            // for it to read. Keep the chosen mode for everything else (#13864):
+            // Ghost ghosts the rest of the scene, as before; Isolate and
+            // Highlight leave their visibility alone. In every mode the pair is
+            // recorded so the frame draws it tinted and see-through.
+            s.setClashSolid(
+              { positions: result.positions, indices: result.indices }, result.volumeM3,
+              new Set(globalIds),
+            );
+            if (mode === 'ghost') installClashGhost(new Set<number>());
+            // Keep the pair's two clash colours: drawn see-through, they still
+            // tell which two elements clash, with the solid inside them.
+            s.setClashHighlightColors(colors);
+            paintClashOverLens(colors);
             s.setClashContactLines(null);
             s.setClashOverlapBox(null);
           } else {
@@ -137,11 +246,44 @@ export function createClashFocus(options: {
           }
         })
         .catch(() => {
-          if (useViewerStore.getState().clashSolidRequestSeq !== mySolidRequestSeq) return;
+          if (!isStillCurrent()) return;
+          try {
+            assertClashPairCurrent(guard);
+          } catch (error) {
+            reportStalePair(error);
+            return;
+          }
           useViewerStore.getState().setClashSolidUnavailable('compute-error', 0, 0);
         });
+    };
+
+    state.setClashSolidComputing();
+    if (elA && elB) {
+      computeSolidFor(elA, elB);
     } else {
-      state.setClashSolidUnavailable('empty-operand', 0, 0);
+      const pendingPair = a && b
+        ? resolveClashPairWithStoredShapes(clash.a, clash.b, syncA, syncB, guard, isStillCurrent)
+        : null;
+      if (pendingPair) {
+        pendingPair.then((resolved) => {
+          if (!isStillCurrent()) return;
+          try {
+            assertClashPairCurrent(guard);
+          } catch (error) {
+            reportStalePair(error);
+            return;
+          }
+          if (!resolved) {
+            useViewerStore.getState().setClashSolidUnavailable('empty-operand', 0, 0);
+            return;
+          }
+          const [storedA, storedB] = resolved;
+          drawContactLines(storedA, storedB);
+          computeSolidFor(storedA, storedB);
+        }).catch(reportStalePair);
+      } else {
+        state.setClashSolidUnavailable('empty-operand', 0, 0);
+      }
     }
     return true;
   };

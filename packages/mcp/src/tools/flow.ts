@@ -48,7 +48,6 @@
  * host secret and authorize its own egress destination.
  */
 
-import { readFile } from 'node:fs/promises';
 import {
   checkAvailability,
   declaredInputKeys,
@@ -86,7 +85,7 @@ import { mcpPublicationNamespace } from './bcf-publication.js';
 import type { Tool } from './types.js';
 import { okResult, paginate, resolveModel } from './util.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
-import { resolveSafePath } from '../safe-path.js';
+import { readSafeText, withSafeReads, type ReadText } from '../safe-read.js';
 import type { ToolContext } from '../context.js';
 import { EDIT_NETWORK, FLOW_RUN, READ_ONLY } from './annotations.js';
 import { authorizeFlowCapabilities, canonicalFlowValue } from './flow-authorization.js';
@@ -97,7 +96,7 @@ const flowInputSchema = {
 } as const;
 
 /** Read the flow document value (object or JSON text) from `flow` / `flow_path`, whichever was given. */
-async function loadFlowValue(input: Record<string, unknown>, ctx: ToolContext): Promise<unknown> {
+async function loadFlowValue(input: Record<string, unknown>, readText: ReadText): Promise<unknown> {
   if (input.flow !== undefined) {
     if (typeof input.flow !== 'string') return input.flow;
     try {
@@ -107,8 +106,7 @@ async function loadFlowValue(input: Record<string, unknown>, ctx: ToolContext): 
     }
   }
   if (typeof input.flow_path === 'string') {
-    const abs = await resolveSafePath(input.flow_path, ctx, 'read');
-    const text = await readFile(abs, 'utf-8');
+    const text = await readText(input.flow_path);
     try {
       return JSON.parse(text);
     } catch (err) {
@@ -134,8 +132,8 @@ const describeFlow: Tool = {
     'bad graph or grant: check `ok`, `diagnostics`, `grantError`.',
   scope: 'read',
   inputSchema: { type: 'object', properties: flowInputSchema, additionalProperties: false },
-  async handler(input, ctx) {
-    const value = await loadFlowValue(input, ctx);
+  handler: withSafeReads(async (input: Record<string, unknown>, ctx: ToolContext, read) => {
+    const value = await loadFlowValue(input, read.text);
     const parsed = parseGraphValue(value);
     if (!parsed.ok) {
       return okResult(`Flow document is structurally invalid: ${parsed.problems.length} problem(s).`, {
@@ -172,7 +170,7 @@ const describeFlow: Tool = {
           + (grantError ? `; ${grantError.replace(/\.$/, '')}.` : '.'),
       { ok, ...io, diagnostics, availability, grantError },
     );
-  },
+  }),
 };
 
 const DEFAULT_ROW_CAP = 1000;
@@ -239,7 +237,8 @@ const runFlowTool: Tool = {
 };
 
 async function executeFlow(input: Record<string, unknown>, ctx: ToolContext, resuming = false, readOnly = false) {
-    const value = await loadFlowValue(input, ctx);
+    // Checked again right after it is read, and not at the end: a run can write, and a refusal would hide what it did.
+    const value = await loadFlowValue(input, (raw) => readSafeText(raw, ctx));
     const parsed = parseGraphValue(value);
     if (!parsed.ok) {
       throw new ToolExecutionError({

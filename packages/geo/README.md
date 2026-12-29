@@ -252,6 +252,18 @@ registry's 7-parameter shift is not good enough. What that means in practice:
   | Brazil | SAD69 | SAD69_003 | 5 to 10 m |
   | New Zealand | NZGD49 / NZMG (EPSG:27200) | nzgd2kgrid0005 | not recorded |
 
+  The grids are other people's work, mostly under licences that ask for a
+  credit. Show `PRECISION_GRIDS[code].attribution` (from `@ifc-lite/geo/proj4`)
+  where positions rely on one. By the copyright tag of each file:
+
+  | Licence | Grids derived from work by |
+  |---|---|
+  | CC BY 4.0 | NSGI (Netherlands), IGN Belgium, BEV (Austria), IGN Spain, DGT (Portugal), ICSM (Australia), Land Information New Zealand |
+  | CC BY-SA 4.0 | IBGE (Brazil) |
+  | Open Licence | IGN France |
+  | BSD 2-Clause | Ordnance Survey (United Kingdom) |
+  | CC0, public domain or free redistribution | swisstopo, NOAA (USA), AdV (Germany) |
+
   `datumShift` is `'as-defined'` when the CRS's own operation is in use
   (including a `TOWGS84` the WKT states itself),
   `'helmert-approximation'` when a 7-parameter shift stands in for a grid that

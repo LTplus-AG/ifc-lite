@@ -57,12 +57,14 @@ function finalize(source: FederatedModel, spatialReference?: ModelSpatialReferen
 
 describe('authored IFC vertical declarations (#8042/R58-F2)', () => {
   it('refuses unreconciled named declarations in actual parsed IFC during both load and re-alignment', async () => {
+    const recognized = new Map([['DHHN2016', 'EPSG:7837'], ['NAVD88', 'EPSG:5703']]);
     for (const [sourceName, targetName] of [['DHHN92', 'DHHN2016'], ['DHHN2016', 'DHHN92'], ['DHHN92', 'NAVD88']]) {
       const target = await model('anchor', targetName);
       const source = await model('revision', sourceName);
       const sourceRef = placement(source).spatialReference;
       const targetRef = placement(target).spatialReference;
-      assert.equal(sourceRef.vertical, undefined, 'unrecognized names must not acquire invented EPSG IDs');
+      assert.equal(sourceRef.vertical?.id, recognized.get(sourceName));
+      assert.equal(targetRef.vertical?.id, recognized.get(targetName));
       assert.equal(sourceRef.sourceMetadata?.verticalDatum, sourceName);
       assert.equal(targetRef.sourceMetadata?.verticalDatum, targetName);
       assert.deepEqual(sourceRef.localToProjected, targetRef.localToProjected);
@@ -76,10 +78,11 @@ describe('authored IFC vertical declarations (#8042/R58-F2)', () => {
       assert.doesNotMatch(errors.at(-1) ?? '', /datum is missing|enable the IFC/);
       const models = new Map([[target.id, target], [source.id, source]]);
       const realigned = await realignFederationModels({
-        models: [...models], anchorModelId: target.id, anchorModel: target, anchorGeoref: placement(target),
+        models: [...models], anchorModelId: target.id, anchorModel: target,
         assumeIfcSharedVerticalDatum: true, resolveGeoref: (_id, m) => placement(m),
-        updateModel: (id, patch) => Object.assign(models.get(id)!, patch),
+        commit: (patches) => patches.forEach((patch, id) => Object.assign(models.get(id)!, patch)),
       });
+      assert.ok(!realigned.stale);
       assert.equal(realigned.counts.failed, 1);
       assert.equal(source.federationAlignmentStatus, 'failed');
       assert.equal(source.ifcSharedVerticalDatumAssumed, undefined);

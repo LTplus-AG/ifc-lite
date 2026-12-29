@@ -120,6 +120,29 @@ test('#3810: a poll-budget breach is visibly unknown, not a false MISSING_LANES 
   assert.doesNotMatch(result.lines.join('\n'), /MISSING_LANES/);
 });
 
+test('jobs that had not appeared yet are named, with the job each waits for, and never reported as run', () => {
+  const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
+  const { ok, lines } = evaluate({
+    required: HEALTHY,
+    aliases: new Map(),
+    lanes: [LANE('Typecheck'), LANE('Build', 'in_progress')],
+    reviewChecks: [],
+    reviews: [],
+    headSha: ANY_HEAD,
+    headCommittedAt: ANY_HEAD_COMMITTED_AT,
+    isFork: false,
+    cfg,
+    timedOut: true,
+    behind: new Map([['Lint', 'Build'], ['Node tests', 'Build']]),
+    baseRefName: 'main',
+  });
+  const text = lines.join('\n');
+  assert.equal(ok, true);
+  assert.match(text, /LANES_NOT_PUBLISHED_YET: 2 of 3/);
+  assert.match(text, /- Lint \(waits for Build\)/);
+  assert.doesNotMatch(text, /MISSING_LANES|LANE_PUBLICATION_TIMEOUT|✅[^\n]*lane/);
+});
+
 // -------------------------------------------------------------- happy path
 
 test('GREEN: every required lane present and no reviewer claims a verdict it lacks', () => {
@@ -747,7 +770,7 @@ test('the two diagnoses are mutually exclusive — no rollup gets both', () => {
 /** What `fakeGh`'s commit read answers with. */
 const COMMITTED_AT = '2026-09-03T04:32:55Z';
 
-function fakeGh(tag) {
+function fakeGh(tag, rollup = [{ name: 'Only Lane', conclusion: 'success' }]) {
   const dir = join(TMP, `gh-${tag}`);
   mkdirSync(dir, { recursive: true });
   const log = join(dir, 'argv.log');
@@ -759,7 +782,7 @@ function fakeGh(tag) {
       `printf '%s\\n' "$*" >> ${JSON.stringify(log)}`,
       'case "$*" in',
       `  "pr view"*) printf '%s' '{"headRefOid":"${sha}","isCrossRepository":false,` +
-        '"statusCheckRollup":[{"name":"Only Lane","conclusion":"success"}]}\' ;;',
+        `"statusCheckRollup":${JSON.stringify(rollup)}}' ;;`,
       // THE HEAD COMMIT READ (#3729), projected exactly as the gate's `--jq`
       // asks: a stub answering `[]` here is the shape that let
       // `fetchHeadCommittedAt` sit in the file unreached. `git/commits`, not
@@ -773,6 +796,56 @@ function fakeGh(tag) {
   );
   return { dir, log, sha };
 }
+
+test('live: the gate ends early behind an unfinished downstream job, never behind a root job', () => {
+  const workflow = join(TMP, 'three-jobs.yml');
+  writeFileSync(workflow, [
+    'name: Test', 'jobs:', '  first:', '    name: First',
+    '  build:', '    name: Build', '    needs: [first]',
+    '  after:', '    name: After', '    needs: [build]', '',
+  ].join('\n'));
+  let run = 0;
+  const gate = (rollup) => {
+    const { dir } = fakeGh(`needs-${run += 1}`, rollup);
+    const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'owner/repo' };
+    const r = spawnSync(process.execPath,
+      [GATE, '--pr', '7', '--self-name', 'PR review signal', '--workflow', workflow, '--timeout-seconds', '1', '--poll-seconds', '1'],
+      { encoding: 'utf8', env, cwd: TMP });
+    return `${r.stdout}${r.stderr}`;
+  };
+  // The shape `gh pr view` prints: an unfinished check run has `conclusion: ""`.
+  const checkRun = (name, outcome) => ({
+    name, workflowName: 'Test', detailsUrl: 'https://github.com/owner/repo/actions/runs/7/job/1',
+    ...(['QUEUED', 'IN_PROGRESS'].includes(outcome)
+      ? { conclusion: '', status: outcome } : { conclusion: outcome, status: 'COMPLETED' }),
+  });
+  for (const build of ['QUEUED', 'IN_PROGRESS']) {
+    const early = gate([checkRun('First', 'SUCCESS'), checkRun('Build', build)]);
+    assert.match(early, /LANES_NOT_PUBLISHED_YET[^]*had not appeared yet[^]*- After \(waits for Build\)/);
+    assert.doesNotMatch(early, /re-reading in/);
+  }
+  const waitingOnRoot = gate([checkRun('First', 'IN_PROGRESS')]);
+  assert.match(waitingOnRoot, /re-reading in/);
+  assert.doesNotMatch(waitingOnRoot, /LANES_NOT_PUBLISHED_YET/);
+  const stopping = gate([checkRun('First', 'CANCELLED'), checkRun('Build', 'IN_PROGRESS')]);
+  assert.match(stopping, /re-reading in/);
+  assert.doesNotMatch(stopping, /LANES_NOT_PUBLISHED_YET/);
+});
+
+test('a settled run that was cancelled, or lacks a job, stays red', () => {
+  const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
+  for (const lanes of [
+    [LANE('Typecheck'), LANE('Build', 'cancelled')],
+    [LANE('Typecheck'), LANE('Build'), LANE('Lint')],
+  ]) {
+    const { ok, lines } = evaluate({
+      required: HEALTHY, aliases: new Map(), lanes, reviewChecks: [], reviews: [], headSha: ANY_HEAD,
+      headCommittedAt: ANY_HEAD_COMMITTED_AT, isFork: false, cfg, timedOut: false, baseRefName: 'main',
+    });
+    assert.equal(ok, false);
+    assert.match(lines.join('\n'), /MISSING_LANES/);
+  }
+});
 
 test('the resolved repo reaches the PR read, not just the commit-status reads', () => {
   // The bug: `repo` was resolved from `--repo` ?? GITHUB_REPOSITORY and handed

@@ -16,7 +16,14 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MeshData } from '@ifc-lite/geometry';
 import { parseLandXmlGeometry } from './landXmlIngest.js';
-import { planTerrainDrape, terrainCrsOf, type TerrainDrapeSource } from './terrainImageryPlan.js';
+import {
+  planProjectedTerrainDrape,
+  planTerrainDrape,
+  siteContextTerrainCrs,
+  terrainCrsOf,
+  type TerrainDrapeSource,
+} from './terrainImageryPlan.js';
+import { siteContextSpatialReference } from '@/lib/site-context/site-context-model.js';
 import { drapeProjection, type DrapeProjection } from '@/lib/terrain-imagery/drape-projection.js';
 import { parseWorldFile } from '@/lib/terrain-imagery/georaster.js';
 import { FEATURE, ORTHO, orthoTerrainDocument, orthoWorldFile } from '@/lib/terrain-imagery/synthetic-orthophoto.fixture.js';
@@ -135,5 +142,64 @@ describe('planTerrainDrape over the real LandXML mesh path (#5942)', () => {
     const source = loaded();
     const plan = planTerrainDrape({ ...source, document: { ...source.document, coordinateSystem: undefined } }, orthoProjection());
     assert.equal(plan.ok, false);
+  });
+});
+
+describe('planProjectedTerrainDrape for georeferenced site-context terrain', () => {
+  it('drapes projected terrain surfaces, skips terrain skirts, and refuses missing or mismatched CRS', () => {
+    const projection = orthoProjection();
+    assert.equal(siteContextTerrainCrs(undefined).ok, false);
+    const ref = siteContextSpatialReference(
+      { crs: ORTHO.crs, verticalCrs: 'EPSG:5728', origin: [2_600_000, 1_200_000, 0] },
+      'terrain',
+      true,
+    );
+    const coordinateInfo = {
+      originShift: { x: 0, y: 0, z: 0 },
+      originalBounds: { min: { x: 0, y: 0, z: -50 }, max: { x: 100, y: 10, z: 0 } },
+      shiftedBounds: { min: { x: 0, y: 0, z: -50 }, max: { x: 100, y: 10, z: 0 } },
+      isGeoReferenced: true,
+      hasLargeCoordinates: false,
+    };
+    const surfaceMesh: MeshData = {
+      expressId: 1,
+      positions: new Float32Array([10, 0, -10, 50, 0, -25, 90, 0, -40]),
+      normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]),
+      uvs: new Float32Array([0, 0, 0.5, 0.5, 1, 1]),
+      indices: new Uint32Array([0, 1, 2]),
+      color: [0.5, 0.5, 0.5, 1],
+      material: { roughness: 0.94 },
+    };
+    const skirtMesh: MeshData = {
+      expressId: 2,
+      positions: new Float32Array([10, -5, -10, 50, -5, -25, 90, -5, -40]),
+      normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+      indices: new Uint32Array([0, 1, 2]),
+      color: [0.4, 0.4, 0.4, 1],
+      material: { roughness: 0.97 },
+    };
+    const planned = planProjectedTerrainDrape(
+      { spatialReference: ref, meshes: [surfaceMesh, skirtMesh], coordinateInfo },
+      projection,
+    );
+    assert.ok(planned.ok, planned.ok ? '' : planned.reason);
+    assert.equal(planned.value.meshes.length, 1, 'skirt mesh is excluded from satellite draping');
+    assert.equal(planned.value.meshes[0]?.index, 0);
+    assert.equal(planned.value.totalVertices, 3);
+    assert.equal(planned.value.coveredVertices, 3);
+
+    const mismatched = planProjectedTerrainDrape(
+      {
+        spatialReference: siteContextSpatialReference(
+          { crs: 'EPSG:32632', verticalCrs: null, origin: [2_600_000, 1_200_000, 0] },
+          'terrain',
+          true,
+        ),
+        meshes: [surfaceMesh],
+        coordinateInfo,
+      },
+      projection,
+    );
+    assert.equal(mismatched.ok, false);
   });
 });

@@ -14,12 +14,14 @@
  * storey keep their height (#9352): this is where the person is told, once a write.
  */
 
+import { modelUnavailable } from '@/store/mutation-permission';
+import { RefusalError, type Refusal } from '@/lib/refusal';
 import { copyBatchInStore, copySourcesInStore, copiedProductsInStore, copiesOfSelection, createCopyContext, type CopyContext, type CopyTransform, type DuplicateInStoreOptions, type SelectedCopy } from '@ifc-lite/create';
 import { toast } from '@/components/ui/toast';
 import { resolve as translate } from '@/i18n/registry';
 import type { ViewerState } from '@/store';
 import { modelEditTarget, recordModellingEdit, type ModellingStore } from '@/store/slices/mutation-modelling-records';
-import { registerAuthoredElement } from '@/utils/spatialHierarchy';
+import { authoredElementName, registerAuthoredElement } from '@/utils/spatialHierarchy';
 
 export type { CopyTransform };
 
@@ -45,10 +47,11 @@ function readContext(state: ViewerState, modelId: string): CopyContext | null {
  * is among them rides with its host and is dropped. An element that cannot be
  * copied (an opening or a window alone, a space) refuses the lot, with why.
  */
-export function copySources(state: ViewerState, modelId: string, ids: readonly number[]): { ids: number[] } | { refusal: string } {
+export function copySources(state: ViewerState, modelId: string, ids: readonly number[]): { ids: number[] } | { refusal: Refusal } {
   const ctx = readContext(state, modelId);
-  if (!ctx) return { refusal: `No model loaded for id "${modelId}"` };
-  return copySourcesInStore(ctx, ids);
+  if (!ctx) return { refusal: modelUnavailable(modelId) };
+  const sources = copySourcesInStore(ctx, ids);
+  return 'refusal' in sources ? { refusal: { reason: sources.refusal } } : sources;
 }
 
 /** `ids`, the doors and windows in their openings and their assemblies' parts, at any depth: what a preview of their copies shows. */
@@ -67,7 +70,7 @@ export function copyElements(
   options: { batchId?: string; duplicate?: DuplicateInStoreOptions } = {},
 ): CopyOutcome {
   const target = modelEditTarget(store.getState(), modelId);
-  if (!target) throw new Error(`No model loaded for id "${modelId}"`);
+  if (!target) throw new RefusalError(modelUnavailable(modelId));
   const results = recordModellingEdit(store, modelId, (_methods, draft) =>
     copyBatchInStore(target.dataStore, draft, ids, transforms, options), options.batchId);
   // The copies, their doors and windows and their assembly parts join their storey in the spatial tree,
@@ -78,8 +81,7 @@ export function copyElements(
     for (const id of [result.copyId, ...result.partIds, ...result.fillingIds]) {
       const record = target.view.getNewEntity(id);
       if (!record) continue;
-      const name = record.attributes[2];
-      registerAuthoredElement(hierarchy, result.storeyId, id, record.type.toUpperCase(), typeof name === 'string' ? name : '');
+      registerAuthoredElement(hierarchy, result.storeyId, id, record.type.toUpperCase(), authoredElementName(record));
     }
   }
   const cameFree = results.reduce((count, r) => count + r.cameFree.length, 0);

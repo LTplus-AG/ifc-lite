@@ -4,12 +4,16 @@
 
 //! The frame-local void-cut chain every host reaches after stage A.
 
+use super::super::admission::{admit_cutter, min_opening_volume, CutterRejection};
 use super::super::{post, CutterKind, VoidContext};
 use super::exact::{self, CutContext, ExactTail};
 use super::rect_fast;
 use crate::csg::ClippingProcessor;
 use crate::program::openings::execute::Execution;
-use crate::{Mesh, Point3};
+use crate::{Mesh, Point3, Vector3};
+
+mod pose;
+pub(in crate::router::voids) use pose::HostPose;
 
 impl Execution {
     /// The frame-local chain: stage B (WallLocalFrame, facet weld, RectFast),
@@ -33,6 +37,11 @@ impl Execution {
         let tris_before = mesh.triangle_count();
         if ctx.is_noop() {
             return mesh;
+        }
+        if allow_local_frame {
+            if let Some(cut) = self.try_split_recess(&mesh, ctx, element_id, host_bounds_capture) {
+                return cut;
+            }
         }
         let original_host = mesh.clone(); // stray-shard sweep parity reference
 
@@ -71,26 +80,20 @@ impl Execution {
         let mut result = crate::facet_weld::weld_near_coplanar_facets(&mesh);
 
         // RectFast: the analytic cut of an axis-aligned box host, on the welded
-        // host and before the dense-host subdivision (see `rect_fast`).
+        // host and before the dense-host subdivision (see `rect_fast`). Only the
+        // wall-frame call comes with `allow_local_frame` off: a turned wall.
+        let pose = HostPose::new(&mesh, !allow_local_frame);
         if let Some(fast) =
-            rect_fast::try_cut(self, &result, ctx, element_id, host_bounds_capture, tris_before)
+            rect_fast::try_cut(self, &result, &mesh, ctx, element_id, host_bounds_capture, &pose)
         {
             return fast;
         }
 
+        let unsplit_triangles = result.triangle_count();
         result = exact::prepare::refine_dense_host(result, ctx);
 
-        let (wall_min_f32, wall_max_f32) = result.bounds();
-        let wall_min = Point3::new(
-            wall_min_f32.x as f64,
-            wall_min_f32.y as f64,
-            wall_min_f32.z as f64,
-        );
-        let wall_max = Point3::new(
-            wall_max_f32.x as f64,
-            wall_max_f32.y as f64,
-            wall_max_f32.z as f64,
-        );
+        let (min, max) = result.bounds();
+        let (wall_min, wall_max) = (min.cast::<f64>(), max.cast::<f64>());
 
         let wall_valid = !result.is_empty()
             && result.positions.iter().all(|&v| v.is_finite())
@@ -109,7 +112,7 @@ impl Execution {
         // On the unified exact path every opening is a cheap box-vs-host cut, so
         // a budget-skipped opening is a correctness bug, not a perf guard.
 
-        let prepared = exact::prepare::cutters(self, ctx, wall_min, wall_max, &original_host);
+        let prepared = exact::prepare::cutters(self, ctx, (wall_min, wall_max), &original_host, &pose);
         let all_openings: Vec<&CutterKind> = prepared.ordered();
 
         // DISJOINT-CUTTER BATCHING: group cutters whose pad-inflated AABBs are
@@ -125,9 +128,9 @@ impl Execution {
         // (`subtract_mesh_many` rejects a group whose N-ary arrangement left an
         // unrecovered constraint) — fall through to the per-opening sequential
         // loop below with its full #635 fallback / engulf / redundant-void machinery.
-        let tail = ExactTail::new(result, all_openings);
+        let tail = ExactTail::new(result, unsplit_triangles, all_openings);
         let (result, host_mutated) = tail.run(CutContext {
-            execution: self, clipper: &clipper, wall_min, wall_max,
+            execution: self, clipper: &clipper, wall_min, wall_max, pose: &pose,
             original_host: &original_host,
             #[cfg(feature = "csg_manifold_gate")]
             unextended_rectangles: &prepared.unextended_rectangles,
@@ -158,4 +161,233 @@ impl Execution {
             },
         )
     }
+
+    // Both operands now share one frame. Do this before wall rotation,
+    // cap extension or #635 bounds fallback.
+    fn try_split_recess(
+        &self,
+        host: &Mesh,
+        ctx: &VoidContext,
+        element_id: u32,
+        bounds: ((f32, f32, f32), (f32, f32, f32)),
+    ) -> Option<Mesh> {
+        if !super::super::flat_contact::split_recess(host, ctx) {
+            return None;
+        }
+        // Match exact batch admission before the shared shell, union or
+        // per-layer path can subtract an otherwise filtered opening.
+        let [CutterKind::DiagonalRectangular(cutter, _)] = ctx.openings.as_slice() else { return None };
+        let floor = min_opening_volume(self.tessellation_quality);
+        match admit_cutter(cutter, host.bounds(), floor) {
+            Ok(_) if !super::super::admission::below_split_floor(cutter, floor) => {}
+            // Neither the rotated bounds nor cap extension may promote
+            // a filtered recess into a cut on the exact retry (#14853).
+            Ok(_) | Err(CutterRejection::BelowVolumeFloor) => {
+                self.record_incomplete_cut();
+                return Some(host.clone());
+            }
+            Err(_) => return None,
+        }
+        let (candidate, effects) = crate::telemetry_transaction::capture(|| exact_split_recess(host, cutter, floor));
+        let cut = candidate?;
+        effects.commit();
+        self.record_host_cut_effect(element_id, host.triangle_count(), cut.triangle_count(),
+            ctx.rect_opening_count(), bounds);
+        Some(cut)
+    }
 }
+
+/// #14853. General exact subtraction must see the authored depth, including
+/// when the cutter only grazes a short finish. Remove the internal interface
+/// first so coincident shell faces cannot be mistaken for a penetration.
+fn exact_split_recess(host: &Mesh, cutter: &Mesh, floor: f64) -> Option<Mesh> {
+    use crate::mesh_check::{signed_volume, Degenerate, EdgeLedger, VertexKey};
+    use super::super::aligned_bodies::shell;
+    let closed = |mesh: &Mesh| {
+        !mesh.is_empty()
+            && EdgeLedger::build(mesh, VertexKey::BitsZeroFolded, Degenerate::Reject).strictly_paired()
+            && EdgeLedger::build(mesh, VertexKey::GridMul(1e3), Degenerate::SkipTriangle).directed_closed()
+    };
+    crate::resource::check_current().ok()?;
+    let parts: Vec<_> = EdgeLedger::closed_shell_ranges(host)?.into_iter()
+        .map(|range| shell(host, &host.indices[range])).collect();
+    if !closed(cutter) || parts.iter().any(|part| signed_volume(part) <= 0.0) {
+        return None;
+    }
+    let original = signed_volume(host);
+    let tool = signed_volume(cutter).abs();
+    let slack = crate::kernel::mesh_bridge::SNAP_GRID * crate::mesh_check::surface_area(host)?;
+    if !(original > 0.0 && tool >= floor && tool.is_finite()) {
+        return None;
+    }
+    // A grazing cavity has no intersection loop on the skin. Keep the
+    // original vertices where the two shells share a whole interface.
+    if let Some(skin) = super::super::prism_cut::interface_patch::without_shared_quad(host) {
+        if let Some(result) = enclosed_cut(&skin, cutter, floor) {
+            return Some(result);
+        }
+    }
+    let subtract = |part: &Mesh| {
+        crate::resource::check_current().ok()?;
+        let clipper = ClippingProcessor::new();
+        let outcome = clipper.subtract_mesh(part, cutter);
+        crate::resource::check_current().ok()?;
+        if clipper.failure_count() != 0 {
+            return None;
+        }
+        match outcome {
+            crate::csg::GroupCut::Cut(result) if closed(&result) => {
+                let remaining = signed_volume(&result);
+                let removed = signed_volume(part) - remaining;
+                (remaining > 0.0 && removed > 0.0 && removed <= tool + slack).then_some(result)
+            }
+            other if other.found_no_overlap() => Some(part.clone()),
+            _ => None,
+        }
+    };
+    let clipper = ClippingProcessor::new();
+    if let Ok(exterior) = clipper.union_meshes(&parts) {
+        if clipper.failure_count() == 0 && closed(&exterior)
+            && (signed_volume(&exterior) - original).abs() <= slack
+        {
+            if let Some(result) = enclosed_cut(&exterior, cutter, floor).or_else(|| subtract(&exterior)) {
+                return Some(result);
+            }
+        }
+    }
+    // Partial contact can leave a seam in the union. Difference distributes
+    // over these two touching bodies. Never extend either end of the tool.
+    let mut result = Mesh::new();
+    for part in parts {
+        result.merge(&subtract(&part)?);
+    }
+    let removed = original - signed_volume(&result);
+    (removed >= -slack && removed <= tool + slack).then_some(result)
+}
+
+/// The prism stage still has world-framed cutters. Match the host-frame
+/// wrapper before testing the cavity and restore the host origin on return.
+pub(super) fn shared_cavity(execution: &Execution, host: &Mesh, ctx: &VoidContext) -> Option<Mesh> {
+    if !super::super::flat_contact::split_recess(host, ctx) {
+        return None;
+    }
+    let mut skin = super::super::prism_cut::interface_patch::without_shared_quad(host)?;
+    let CutterKind::DiagonalRectangular(tool, _) = ctx.openings[0].translated(host.origin) else {
+        return None;
+    };
+    skin.origin = [0.0; 3];
+    let mut cut = enclosed_cut(&skin, &tool, min_opening_volume(execution.tessellation_quality))?;
+    cut.origin = host.origin;
+    Some(cut)
+}
+
+/// #14853: a tilted box can lie entirely within the wall, with just one
+/// edge within rounding distance of the skin. Difference then consists
+/// of the exterior and an inward-wound cavity, with no interface faces.
+/// A centre inside plus strict separation from every exterior triangle
+/// proves containment of the connected box, even on an inset finish.
+fn enclosed_cut(skin: &Mesh, cutter: &Mesh, floor: f64) -> Option<Mesh> {
+    use crate::mesh_check::{signed_volume, Degenerate, EdgeLedger, VertexKey};
+    crate::resource::check_current().ok()?;
+    if cutter.indices.len() != 36 || skin.origin != cutter.origin
+        || EdgeLedger::closed_shell_ranges(cutter)?.len() != 1
+    {
+        return None;
+    }
+    // A rotated box can exceed the tier floor in bounds alone.
+    let volume = signed_volume(cutter);
+    if !volume.is_finite() || volume.abs() < floor || signed_volume(skin) <= volume.abs() {
+        return None;
+    }
+    let mut cavity = cutter.clone();
+    if let Some(shift) = skin_clearance(skin, cutter)? {
+        // Bound the stored translation too. Keeping each displacement
+        // within g/16 of the common shift limits relative deformation of
+        // any pair of vertices to g/8, even across f32 exponent boundaries.
+        let grid = crate::kernel::mesh_bridge::SNAP_GRID;
+        for p in cavity.positions.chunks_exact_mut(3) {
+            let before = Vector3::new(p[0], p[1], p[2]).cast::<f64>();
+            for k in 0..3 {
+                p[k] = (before[k] + shift[k]) as f32;
+            }
+            let actual = Vector3::new(p[0], p[1], p[2]).cast::<f64>() - before;
+            if actual.norm() >= grid || (actual - shift).norm() > grid / 16.0 {
+                return None;
+            }
+        }
+        // A second grazing plane, or a displacement lost at f32 precision.
+        if skin_clearance(skin, &cavity)?.is_some() {
+            return None;
+        }
+    }
+    let (lo, hi) = cavity.bounds();
+    let centre = Point3::from((lo.coords.cast::<f64>() + hi.coords.cast::<f64>()) * 0.5);
+    if !super::super::geom::point_inside_mesh_agreed(skin, centre)? {
+        return None;
+    }
+    if volume > 0.0 {
+        for tri in cavity.indices.chunks_exact_mut(3) {
+            tri.swap(1, 2);
+        }
+        for n in &mut cavity.normals {
+            *n = -*n;
+        }
+    }
+    let mut result = skin.clone();
+    result.merge(&cavity);
+    let removed = signed_volume(skin) - signed_volume(&result);
+    let tolerance = crate::kernel::mesh_bridge::SNAP_GRID * crate::mesh_check::surface_area(cutter)?;
+    (removed > 0.0 && (removed - volume.abs()).abs() <= tolerance
+        && [VertexKey::BitsZeroFolded, VertexKey::GridMul(1e3)].into_iter().all(|key| {
+            EdgeLedger::build(&result, key, Degenerate::Reject).strictly_paired()
+        })).then_some(result)
+}
+
+/// Ignore triangles disjoint along a coordinate axis. For every other
+/// triangle require the whole cutter behind its supporting plane. Allow
+/// only an isolated grazing point or edge to round onto the skin, never
+/// a flush face. Move the box rigidly by less than one kernel grid step
+/// to separate that edge, then certify separation again at stored precision.
+fn skin_clearance(skin: &Mesh, cutter: &Mesh) -> Option<Option<Vector3<f64>>> {
+    let grid = crate::kernel::mesh_bridge::SNAP_GRID;
+    let (lo, hi) = cutter.bounds();
+    let vertex = |mesh: &Mesh, i: u32| {
+        Vector3::from(std::array::from_fn::<_, 3, _>(|k| f64::from(mesh.positions[3 * i as usize + k])))
+    };
+    let mut shift = None;
+    let mut nearest = f64::INFINITY;
+    for tri in skin.indices.chunks_exact(3) {
+        let points = [tri[0], tri[1], tri[2]].map(|i| vertex(skin, i));
+        if (0..3).any(|k| points.iter().all(|p| p[k] < f64::from(lo[k]))
+            || points.iter().all(|p| p[k] > f64::from(hi[k]))) {
+            continue;
+        }
+        let [a, b, c] = points;
+        let normal = (b - a).cross(&(c - a)).try_normalize(super::super::NORMALIZE_EPSILON)?;
+        let mut grazing = Vec::new();
+        for &i in &cutter.indices {
+            let p = vertex(cutter, i);
+            let distance = (a - p).dot(&normal);
+            if !distance.is_finite() || distance < -0.5 * grid {
+                return None;
+            }
+            if distance <= grid * 0.0625 {
+                if !grazing.contains(&p) {
+                    grazing.push(p);
+                    if grazing.len() > 2 {
+                        return None;
+                    }
+                }
+                if distance < nearest {
+                    nearest = distance;
+                    shift = Some(normal * (distance - grid * 0.25));
+                }
+            }
+        }
+    }
+    Some(shift)
+}
+
+#[cfg(test)]
+#[path = "cavity_tests.rs"]
+mod cavity_tests;

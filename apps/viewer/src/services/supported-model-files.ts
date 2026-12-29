@@ -42,6 +42,7 @@ const MODEL_FORMAT_GROUPS: readonly FileFormatGroup[] = [
     labelKey: 'viewportLighting.container.emptyState.formats.pointClouds',
     extensions: ['.las', '.laz', '.ply', '.pcd', '.e57', '.pts', '.xyz'],
   },
+  { labelKey: 'siteContext.cityModel.format', extensions: ['.city.json', '.context.json', '.json', '.gml'], formatName: 'CityJSON / CityGML' },
   { labelKey: 'viewportLighting.container.emptyState.formats.terrain', extensions: ['.xml'], formatName: 'LandXML' },
 ];
 

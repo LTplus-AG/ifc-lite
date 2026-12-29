@@ -17,6 +17,7 @@ import { ViewportContainer } from './ViewportContainer';
 import {
   AnonymizedExportDialogHost,
   EntityContextMenuHost,
+  ExportChangesWarningsHost,
   ModelToolRailHost,
   SearchModalHost,
   TourHostLazy,
@@ -231,7 +232,7 @@ export function ViewerLayout() {
   const safeMode = isSafeMode();
   return (
     <TooltipProvider delayDuration={300}><PersistentToolHosts>
-      <div className="flex flex-col h-screen h-[100dvh] w-screen overflow-hidden bg-background text-foreground">
+      <div className="flex flex-col h-screen h-dvh w-screen overflow-hidden bg-background text-foreground">
         <DeferredExtensionKeyboardBindings />
         <ShellStoreEffects />
         {shortcutsDialog.requested && <ChunkErrorBoundary label="Viewer help" renderFallback={fallback => (
@@ -255,11 +256,10 @@ export function ViewerLayout() {
         <SearchModalHost />
         <TourHostLazy />
         <FlowStartupPrompt />
-        {/* Trigger-less: this instance exists so the entity context menu's
-            "Export anonymized…" (which only sets `anonymizedExportRequested`,
-            no trigger of its own) has a mounted dialog regardless of whether the export toolbar
-            dropdown is open. Same persistent host pattern as `FlavorDialogHost`; `toolbar/export-commands.ts` owns the `trigger` one. */}
+        {/* Mounted here so that they open while the export dropdown or the panel that asked for them is closed;
+            `toolbar/export-commands.ts` owns the anonymized export with a trigger. */}
         <AnonymizedExportDialogHost />
+        <ExportChangesWarningsHost />
         {/* The compact mobile controls (below or beside the viewport) and the desktop ribbon share command homes. */}
         <header>
         {safeMode && (
@@ -309,7 +309,7 @@ export function ViewerLayout() {
                       </div>
                       {/* Extension dock.left — collapses when no extension
                           contributes. Sits beneath the hierarchy panel. */}
-                      <DeferredExtensionDockHost slot="dock.left" className="max-h-[40%] border-t" />
+                      <DeferredExtensionDockHost slot="dock.left" className="max-h-2/5 border-t" />
                     </div>
                   </Panel>
 

@@ -106,6 +106,19 @@ pub fn has_geometry_by_name(type_name: &str) -> bool {
 /// sharing one lookup of the immutable schema classification (#3987).
 #[inline(always)]
 pub fn geometry_flags_by_name(type_name: &str) -> (bool, bool) {
+    // Every table key is uppercase, so a keyword found as written is its own
+    // uppercase form: the byte walk that folds it would change nothing (#14346).
+    match classifications().get(type_name) {
+        Some(class) => (class.has_geometry, class.representationless_spatial),
+        None => geometry_flags_of_folded_name(type_name),
+    }
+}
+
+/// [`geometry_flags_by_name`] for a keyword the table does not hold as written:
+/// a mixed-case spelling, or a name outside the schema catalog.
+#[cold]
+#[inline(never)]
+fn geometry_flags_of_folded_name(type_name: &str) -> (bool, bool) {
     let upper = normalise_uppercase(type_name);
     classifications().get(upper.as_ref()).map_or_else(
         || {

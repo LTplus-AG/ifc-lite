@@ -13,7 +13,7 @@
 
 use super::*;
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::{header, Request, StatusCode};
 use tower::ServiceExt;
 
 const ALLOWED: &str = "https://allowed.example";
@@ -197,4 +197,28 @@ async fn the_shipped_default_is_not_permissive() {
         "the default CORS configuration must not grant an untrusted origin any \
          Access-Control-Allow-Origin header (reflected or wildcard): {defaults:?}"
     );
+}
+
+#[tokio::test]
+async fn an_allowed_origin_exposes_etag_and_range_headers_for_context_clients() {
+    let state = state_with_origins("expose-context-headers", &[ALLOWED]).await;
+    let request = Request::builder()
+        .method("GET")
+        .uri("/api/v1/health")
+        .header(header::ORIGIN, ALLOWED)
+        .body(Body::empty())
+        .unwrap();
+    let response = build_router(state).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let exposed = response
+        .headers()
+        .get(header::ACCESS_CONTROL_EXPOSE_HEADERS)
+        .map(|v| v.to_str().unwrap().to_ascii_lowercase())
+        .unwrap_or_default();
+    for expected in ["etag", "content-range", "content-length"] {
+        assert!(
+            exposed.contains(expected),
+            "expected {expected} in Access-Control-Expose-Headers, got {exposed:?}"
+        );
+    }
 }

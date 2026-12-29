@@ -32,6 +32,7 @@ impl<'r> Publication<'r> {
 impl Drop for Publication<'_> {
     fn drop(&mut self) {
         if let Some(output) = &mut self.output {
+            output.failed_items.record_in(&mut output.rest);
             self.router.quarantine_unpublished_csg_failures(std::mem::take(&mut output.rest.csg_failures));
         }
     }
@@ -106,7 +107,7 @@ impl ProductState<'_> {
         // Final hooks run here, in the epoch, so a hook that produces a nested
         // child on this router inherits this product's owners. Draining on
         // every return path leaves a warm router clean for the next element.
-        match router.finish_product_csg_failures() {
+        match router.finish_product_failures() {
             Ok(failures) => {
                 *output = Some(self.publish(failures, degenerate::dropped_this_element()));
                 Ok(None)
@@ -146,7 +147,7 @@ impl ProductState<'_> {
     /// retract before reading what ships.
     pub(super) fn publish(
         self,
-        csg_failures: FxHashMap<u32, Vec<BoolFailure>>,
+        failures: ifc_lite_geometry::ProductFailures,
         dropped: u64,
     ) -> StyledProduction {
         let (geometry_hash, geometry_aabb, geometry_volume, geometry_closure) = match self.hasher {
@@ -163,9 +164,10 @@ impl ProductState<'_> {
             geometry_aabb,
             geometry_volume,
             geometry_closure,
-            csg_failures,
+            csg_failures: failures.records,
             degenerate_triangles_dropped: dropped,
         };
-        StyledProduction { meshes: self.meshes, occurrences: self.occurrences, rest }
+        let failed_items = FailedItems { product_id: self.job.id, items: failures.items };
+        StyledProduction { meshes: self.meshes, occurrences: self.occurrences, rest, failed_items }
     }
 }

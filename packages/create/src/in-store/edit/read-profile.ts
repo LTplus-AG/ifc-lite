@@ -80,6 +80,7 @@ export function sectionFromProfile(
     if (value === null || (required ? value <= 0 : value < 0)) return null;
     section[field] = fromNativeLength({ lengthUnitScale }, value);
   }
+  // Built field by field, so TypeScript cannot see the shape; `validateProfileSection` checks it before it is returned.
   const result = section as unknown as ProfileSection;
   try {
     validateProfileSection(result, 'profile');

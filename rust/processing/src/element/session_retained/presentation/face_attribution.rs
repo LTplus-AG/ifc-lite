@@ -2,10 +2,11 @@
 //! Source-surface incidence (#7955 M11-F, spec §3.3). A regularized Boolean
 //! result satisfies ∂(A∘B) ⊆ ∂A ∪ ∂B, so every output triangle lies on one
 //! operand source face. Pure f64 geometry: no kernel, SDK, repair or guessing;
-//! only curve foot points and authored-row scans charge the product budget.
+//! curve foot points, authored-row scans and match storage charge the product budget.
 use super::face_coincidence::coincident;
 use super::face_curve::Curve;
-use ifc_lite_geometry::resource::{self, ProgramStop};
+use ifc_lite_geometry::program::transactions::Resources;
+use ifc_lite_geometry::resource::{self, ProgramStop, Reservation};
 
 /// Preregistered in tests/fixtures/cli-retained/tolerances.d/m11-f.json.
 pub(crate) const INCIDENCE_PLANAR_M: f64 = 1e-6;
@@ -122,7 +123,7 @@ impl Region {
     }
 }
 impl Segment {
-    fn arc_point(center: [f64; 2], radius: f64, x: [f64; 2], nz: f64, t: f64) -> [f64; 2] {
+    pub(super) fn arc_point(center: [f64; 2], radius: f64, x: [f64; 2], nz: f64, t: f64) -> [f64; 2] {
         let (sin, cos) = t.sin_cos();
         [center[0] + radius * (x[0] * cos - nz * x[1] * sin), center[1] + radius * (x[1] * cos + nz * x[0] * sin)]
     }
@@ -274,10 +275,23 @@ pub(super) fn oriented(t: &[V; 3]) -> bool {
 /// holds the centroid; `oriented` is false for a degenerate triangle, which has
 /// no normal to test. None is `unattributed` (naming the part's host item).
 /// Whether several candidates are one surface is decided per kernel face.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Candidates { pub matches: Vec<(Choice, bool)>, pub oriented: bool }
+#[derive(Debug)]
+pub(crate) struct Candidates {
+    pub matches: Vec<(Choice, bool)>,
+    pub oriented: bool,
+    // Dropped after the Vec, also on early refusal while building the next list.
+    _backing: Option<Reservation>,
+}
+
+#[cfg(test)]
 pub(crate) fn candidates(operands: &[Operand], part: &[V; 3], chord: f64) -> Result<Candidates, Halt> {
-    let mut matches: Vec<(Choice, bool)> = Vec::new();
+    candidates_in(&Resources::capture_current(), operands, part, chord)
+}
+
+pub(crate) fn candidates_in(resources: &Resources, operands: &[Operand], part: &[V; 3], chord: f64)
+    -> Result<Candidates, Halt> {
+    let mut backing = None;
+    let mut matches = Vec::new();
     let oriented = oriented(part);
     for (o, operand) in operands.iter().enumerate() {
         let corners = part.map(|p| transform(&operand.from_part, p));
@@ -287,6 +301,13 @@ pub(crate) fn candidates(operands: &[Operand], part: &[V; 3], chord: f64) -> Res
         let centroid = std::array::from_fn(|i| (corners[0][i] + corners[1][i] + corners[2][i]) / 3.);
         for (f, face) in operand.faces.iter().enumerate() {
             if operand.incident(face, &corners, normal, chord)? {
+                if matches.len() == matches.capacity() {
+                    // Admit both buffers through reallocation. Only after success
+                    // can the old backing be refunded. Start at one for the
+                    // common case of a single matching source surface.
+                    let additional = matches.len().max(1);
+                    backing = Some(resources.reserve_headers(&mut matches, additional)?);
+                }
                 // Holding a point scans every authored piece of a row (#14048).
                 if let Extent::Row { triangles, .. } = &face.extent {
                     resource::charge(resource::Cost { work: triangles.len() as u64, ..Default::default() })?.retain();
@@ -296,7 +317,7 @@ pub(crate) fn candidates(operands: &[Operand], part: &[V; 3], chord: f64) -> Res
         }
     }
     if matches.is_empty() { return Err(Unproven::Unattributed { entity: operands.first().map(|o| o.item) }.into()); }
-    Ok(Candidates { matches, oriented })
+    Ok(Candidates { matches, oriented, _backing: backing })
 }
 
 /// One key per revision-local kernel face. Its candidates are the source faces

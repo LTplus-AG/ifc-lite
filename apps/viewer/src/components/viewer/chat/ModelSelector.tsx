@@ -10,7 +10,7 @@
  * inline key prompt in ChatPanel.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 import { Check, Key } from 'lucide-react';
 import {
   Select,
@@ -41,16 +41,8 @@ export function ModelSelector() {
   const activeModel = useViewerStore((s) => s.chatActiveModel);
   const setActiveModel = useViewerStore((s) => s.setChatActiveModel);
 
-  const [hasAnthropic, setHasAnthropic] = useState(hasAnthropicKey);
-  const [hasOpenai, setHasOpenai] = useState(hasOpenaiKey);
-
-  useEffect(() => {
-    const refresh = () => {
-      setHasAnthropic(hasAnthropicKey());
-      setHasOpenai(hasOpenaiKey());
-    };
-    return subscribeApiKeys(refresh);
-  }, []);
+  const hasAnthropic = useSyncExternalStore(subscribeApiKeys, hasAnthropicKey);
+  const hasOpenai = useSyncExternalStore(subscribeApiKeys, hasOpenaiKey);
 
   // Radix emits '' when the active id is not among the items (e.g. the
   // unconfigured fallback once free models exist); never clear the choice.
@@ -65,7 +57,7 @@ export function ModelSelector() {
 
   return (
     <Select value={activeModel} onValueChange={handleChange}>
-      <SelectTrigger className={`h-6 text-xs w-auto max-w-full min-w-35 gap-1 bg-transparent hover:bg-muted/50 ${needsModel ? 'text-primary border-primary/50' : 'border-0'}`}>
+      <SelectTrigger className={`h-6 text-xs w-auto max-w-full min-w-0 gap-1 bg-transparent hover:bg-muted/50 ${needsModel ? 'text-primary border-primary/50' : 'border-0'}`}>
         <SelectValue>
           <span className="truncate flex items-center gap-1">
             {current?.name ?? t('chat.modelSelector.choose')}

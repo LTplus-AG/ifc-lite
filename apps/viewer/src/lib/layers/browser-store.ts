@@ -14,7 +14,7 @@
  * mirroring the registry semantics.
  */
 
-import { computeLayerId } from '@ifc-lite/ifcx';
+import { computeLayerId, stringifyIfcx } from '@ifc-lite/ifcx';
 import type { IfcxFile } from '@ifc-lite/ifcx';
 import type { LayerRefStore, RefEntry } from '@ifc-lite/merge';
 
@@ -131,7 +131,7 @@ export class BrowserLayerStore implements LayerRefStore {
     }
     const existing = this.layers.get(computed);
     if (existing !== undefined) {
-      if (JSON.stringify(existing) !== JSON.stringify(file)) {
+      if (stringifyIfcx(existing, false) !== stringifyIfcx(file, false)) {
         throw new Error(`layer ${computed} already stored with different bytes; refusing overwrite`);
       }
       return computed;

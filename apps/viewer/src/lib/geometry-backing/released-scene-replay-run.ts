@@ -20,7 +20,7 @@
  */
 
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
-import { replayReleasedGeometry, type Renderer } from '@ifc-lite/renderer/core';
+import { replayReleasedGeometry, type InstanceFrame, type Renderer } from '@ifc-lite/renderer/core';
 import { releasedGeometryMetadataVersion, subscribeReleasedGeometryMetadata } from './released-geometry-metadata';
 import { replayState as state, settleWaiter, type ReplayOnce, type ReplayToken } from './released-scene-replay';
 // Static: this module is itself loaded on demand, and a dynamic import of a module the eager
@@ -32,6 +32,8 @@ import { GeometryUnavailableError } from './geometry-readback';
 import { getViewerState } from '@/store/viewerStoreHandle';
 import { captureLevelLift } from '@/lib/level-lift-fence';
 import { liftNewInstancedOccurrences, placeNewMeshesAtCurrentLevel } from '@/lib/level-arrival';
+import { publishPlacementBounds } from '@/lib/model-placement/bounds-revision';
+import { noteUploaded, type LevelY } from './stored-placement';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 
 const SLICE = 256;
@@ -41,7 +43,11 @@ const RETRIES = 3;
 export async function runReleasedReplay(renderer: Renderer, released: readonly MeshData[], token: ReplayToken, replayOnce: ReplayOnce = replay): Promise<void> {
   const isCurrent = () => token.epoch === state.epoch;
   // Complete only when it finished in its own epoch; a superseded one just stops counting.
-  const finish = (complete: boolean) => { if (state.unfinished.delete(token) && complete && isCurrent()) settleWaiter(); };
+  const finish = (complete: boolean) => {
+    if (!state.unfinished.delete(token) || !complete || !isCurrent()) return;
+    settleWaiter();
+    publishPlacementBounds();
+  };
   // The backing revision each attempt started from: a change during the LAST failing attempt
   // lands before `park` subscribes, so park compares against it instead of losing that wake.
   let seen = releasedGeometryMetadataVersion();
@@ -104,9 +110,10 @@ export async function replay(renderer: Renderer, released: readonly MeshData[], 
  * `meshes` (released or resident, in any order) as bounded batches: resident ones as they are,
  * released ones (or copies of them) from their model's ACKNOWLEDGED backing generation, one chunk
  * lease at a time. A reload follows a content bump, so the CURRENT generation may still be
- * rebuilding; the acknowledged one stays durable until that rebuild is acknowledged.
+ * rebuilding; the acknowledged one stays durable until that rebuild is acknowledged. They come at the height
+ * they were stored at. With `lift`, their models are told once all were taken that they were uploaded there.
  */
-export function releasedBatches(meshes: readonly MeshData[]): AsyncGenerator<MeshData[]> {
+export function releasedBatches(meshes: readonly MeshData[], lift?: LevelY): AsyncGenerator<MeshData[]> {
   const tap = activeGeometryBackingTap();
   const owner = new Map<MeshData, string>();
   for (const [modelId, model] of getViewerState().models) for (const mesh of model.geometryResult?.meshes ?? []) owner.set(mesh, modelId);
@@ -126,18 +133,23 @@ export function releasedBatches(meshes: readonly MeshData[]): AsyncGenerator<Mes
       const source = tap?.replaySource(modelId);
       if (!source) throw new GeometryUnavailableError(`Model ${modelId} has no acknowledged backing to replay from`);
       yield* replayStoreList(list, source, SLICE);
+      if (lift && source.backing?.placement) noteUploaded(source.backing.placement, list, lift);
     }
   })();
 }
 
-/** `releasedBatches` placed at `lift`, as a resident upload arrives (`placeNewMeshesAtCurrentLevel`). */
-export async function* placedReleasedBatches(meshes: readonly MeshData[], lift: ReadonlyMap<number, number>): AsyncGenerator<MeshData[]> {
-  for await (const batch of releasedBatches(meshes)) yield placeNewMeshesAtCurrentLevel(batch, lift);
+/**
+ * `releasedBatches`, placed as a resident upload arrives (`placeNewMeshesAtCurrentLevel`). Released meshes go to the
+ * applied `lift`, as no waiting move reaches them. Resident ones go to `sceneLift`: a waiting move does the rest (#14895).
+ */
+export async function* placedReleasedBatches(meshes: readonly MeshData[], lift: LevelY, sceneLift = lift): AsyncGenerator<MeshData[]> {
+  for await (const batch of releasedBatches(meshes.filter((mesh) => !isReleasedMesh(mesh)))) yield placeNewMeshesAtCurrentLevel(batch, sceneLift);
+  for await (const batch of releasedBatches(meshes.filter(isReleasedMesh), lift)) yield placeNewMeshesAtCurrentLevel(batch, lift);
 }
 
-/** A private copy: the lift moves transforms, and the reader may hand the same decode out again. */
-export function liftedShardCopy(shard: DecodedInstancedShard, lift: ReadonlyMap<number, number>): DecodedInstancedShard {
-  const copy = { ...shard, instances: shard.instances.map((instance) => ({ ...instance, transform: instance.transform.slice() })) };
-  liftNewInstancedOccurrences(copy, lift);
+/** A private copy: the lift is written into the instances, and the reader may hand the same decode out again. */
+export function liftedShardCopy(shard: DecodedInstancedShard, lift: ReadonlyMap<number, number>, frame?: InstanceFrame | null): DecodedInstancedShard {
+  const copy = { ...shard, instances: shard.instances.map((instance) => ({ ...instance })) };
+  liftNewInstancedOccurrences(copy, lift, frame);
   return copy;
 }

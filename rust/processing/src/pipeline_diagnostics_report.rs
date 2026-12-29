@@ -68,11 +68,11 @@ mod tests {
         };
         let report = PipelineDiagnosticsReport::from_processing_stats(&stats, 3);
         let json = serde_json::to_value(&report).unwrap();
-        assert_eq!(json["schemaVersion"], 2);
+        assert_eq!(json["schemaVersion"], 3);
         assert_eq!(json["refusedInputElements"], 2);
         assert_eq!(json["refusedPrepassRecords"], 1);
         assert_eq!(json["omittedTypeRecords"], 0, "F2 #8341: additive v1 key");
         assert_eq!(json["elementCount"], 3);
-        assert_eq!(PipelineDiagnostics::default().schema_version, 2);
+        assert_eq!(PipelineDiagnostics::default().schema_version, 3);
     }
 }

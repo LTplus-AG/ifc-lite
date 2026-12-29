@@ -8,9 +8,10 @@
  * {@link exportNativeIfcxToStep}.
  */
 
-import { escapeStepString, formatStepReal, getEntitiesIfc4Express, type IfcEntityInfo } from '@ifc-lite/data';
+import { escapeStepString, formatStepReal, getEntitiesIfc4Express, holdsInteger, largeIntegerDigits, type IfcEntityInfo } from '@ifc-lite/data';
 import { isValidIfcGuid, isValidUuid, uuidToIfcGuid } from '@ifc-lite/encoding';
 import { ATTR, blake3Digest, isTypedPropertyValue, type ComposedNode } from '@ifc-lite/ifcx';
+import { toStepInteger } from './step-serialization.js';
 
 export interface Ifc4ClassInfo { stepType: string; attrCount: number; isSpatial: boolean; }
 export interface ExactTriangleMesh { points: number[][]; faceVertexIndices: number[]; }
@@ -143,9 +144,13 @@ export function serializePropertyNominal(value: unknown): string | null {
   const raw = isTypedPropertyValue(value) ? value.value : value;
   const declaredType = isTypedPropertyValue(value) ? value.type.toUpperCase() : undefined;
   if (raw === null || raw === undefined) return null;
+  // `IfcInteger` has no upper bound: a declared one stays an integer, past 2^53 with its digits as text (#14585).
+  const digits = declaredType !== undefined && holdsInteger(declaredType) ? largeIntegerDigits(raw)
+    ?? (declaredType === 'IFCINTEGER' && typeof raw === 'number' && Number.isInteger(raw) ? toStepInteger(raw) : null) : null;
+  if (digits !== null) return `IFCINTEGER(${digits})`;
   if (typeof raw === 'boolean') return `IFCBOOLEAN(${raw ? '.T.' : '.F.'})`;
   if (typeof raw === 'number' && Number.isFinite(raw)) {
-    return (declaredType === 'IFCINTEGER' || declaredType === undefined) && Number.isInteger(raw) && Math.abs(raw) <= MAX_IFC_TIMESTAMP
+    return declaredType === undefined && Number.isInteger(raw) && Math.abs(raw) <= MAX_IFC_TIMESTAMP
       ? `IFCINTEGER(${raw})` : `IFCREAL(${formatStepReal(raw)})`;
   }
   if (typeof raw === 'string') {
@@ -289,12 +294,12 @@ export function emitStyledTriangleFaceSet(mesh: ExactTriangleMesh, compAttrs: Ma
 }
 
 /** Frame STEP header + DATA lines into a single UTF-8 `Uint8Array` in 2048-line chunks. */
-export function encodeStepDocument(lines: string[], stamp: string, author: string): Uint8Array {
+export function encodeStepDocument(lines: string[], stamp: string, author: string, schemaToken = 'IFC4'): Uint8Array {
   const headerLines = [
     'ISO-10303-21;', 'HEADER;',
     "FILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');",
     `FILE_NAME('model.ifc',${stepLabel(stamp)},(${stepLabel(author)}),('ifc-lite'),'ifc-lite','ifc-lite','');`,
-    "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+    `FILE_SCHEMA((${stepText(schemaToken)}));`, 'ENDSEC;', 'DATA;',
   ];
   const encoder = new TextEncoder();
   const parts: Uint8Array[] = [encoder.encode(`${headerLines.join('\n')}\n`)];

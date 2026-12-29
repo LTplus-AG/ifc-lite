@@ -44,10 +44,10 @@ const RteGpuWitness = lazyChunk(() =>
 const RegistryLaunchRoute = lazyChunk(() => import('./components/sources/RegistryLaunchRoute'));
 
 // Neutral full-viewport placeholder while a lazy MCP route chunk loads. Both
-// /mcp routes render on a near-black stage (McpLanding's `NIGHT` = #0a0a0c), so
+// /mcp routes render on a near-black stage (`--stage-night`), so
 // matching it here means the async chunk resolves with no color flash.
 function RouteFallback() {
-  return <div style={{ minHeight: '100vh', background: '#0a0a0c' }} />;
+  return <div className="mcp-stage min-h-screen bg-stage-night" />;
 }
 
 export interface AppProps {

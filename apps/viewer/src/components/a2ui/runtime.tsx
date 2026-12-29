@@ -80,7 +80,6 @@ export function useQueryResult(query: unknown): { result: QueryResult | null; re
   const { host } = useA2uiRuntime();
   const evaluation = useSharedEvaluation();
   const key = query === undefined ? '' : JSON.stringify(query);
-  // `key` stands for `query`
   const result = useMemo(() => {
     if (query === undefined) return null;
     const hit = evaluation.results.get(key);
@@ -89,6 +88,7 @@ export function useQueryResult(query: unknown): { result: QueryResult | null; re
     const fresh = evaluateQuery(host, query, evaluation.reader);
     evaluation.results.set(key, fresh);
     return fresh;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` is `query` serialised: a rebound query is a new object with the same content, and must not evaluate again
   }, [host, evaluation, key]);
   return { result, reader: evaluation.reader };
 }

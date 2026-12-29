@@ -150,9 +150,11 @@ it('meshes the effective playground entity set after create and delete (#5249)',
 
   const observed: Array<{ source: boolean; created: boolean }> = [];
   const initMock = mock.method(GeometryProcessor.prototype, 'init', async () => undefined);
-  const processMock = mock.method(GeometryProcessor.prototype, 'process', async (_bytes: Uint8Array, index?: Map<number, unknown>) => {
-    assert.ok(index);
-    observed.push({ source: index.has(1), created: index.has(newId) });
+  const processMock = mock.method(GeometryProcessor.prototype, 'process', async (bytes: Uint8Array) => {
+    // The records in the bytes the mesher really receives.
+    const step = new TextDecoder().decode(bytes);
+    const has = (id: number) => new RegExp(`^#${id}\\s*=`, 'm').test(step);
+    observed.push({ source: has(1), created: has(newId) });
     return { meshes: [] } as unknown as GeometryResult;
   });
   const disposeMock = mock.method(GeometryProcessor.prototype, 'dispose', () => undefined);

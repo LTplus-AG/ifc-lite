@@ -37,18 +37,19 @@ function applyEmitSparseFacts(ifcApi: IfcAPI, on: boolean): void {
 
 function postShardResult(shardIndex: number, shard: ShardScanColumns | FileShardScanResult | null): void {
   if (!shard) return postWorkerMessage({ type: 'shard-result', shardIndex, windowRefused: true } satisfies GeometryWorkerShardRefusedMessage);
-  const { ids, starts, lengths, classes, handoff, oversizedIdStarts, malformedStart, typeIndices, typeStrings } = shard;
+  const { ids, starts, lengths, classes, handoff, oversizedIdStarts, malformedStarts, typeIndices, typeStrings } = shard;
   const fileFields = 'compressedBlocks' in shard
     ? { compressedBlocks: shard.compressedBlocks, blockSizes: shard.blockSizes, storedMask: shard.storedMask, sha256ChunkHexes: shard.sha256ChunkHexes }
     : {};
   const transfers: Transferable[] = [
     ids.buffer, starts.buffer, lengths.buffer, classes.buffer,
     ...(oversizedIdStarts ? [oversizedIdStarts.buffer] : []),
+    ...(malformedStarts ? [malformedStarts.buffer] : []),
     ...(typeIndices ? [typeIndices.buffer] : []),
     ...('compressedBlocks' in shard ? [shard.compressedBlocks.buffer, shard.blockSizes.buffer, shard.storedMask.buffer] : []),
   ];
   postWorkerMessage(
-    { type: 'shard-result', shardIndex, ids, starts, lengths, classes, handoff, oversizedIdStarts, malformedStart, typeIndices, typeStrings, ...fileFields } as GeometryWorkerShardResultMessage,
+    { type: 'shard-result', shardIndex, ids, starts, lengths, classes, handoff, oversizedIdStarts, malformedStarts, typeIndices, typeStrings, ...fileFields } as GeometryWorkerShardResultMessage,
     transfers,
   );
 }
@@ -192,7 +193,7 @@ export class WorkerPrepass {
     const args: FinalizeStyleArgs = [
       m.orphanIds, m.orphanColors, m.geomIds, m.geomColors,
       m.colourMapSpans, m.materialDefSpans, m.relMaterialSpans,
-      m.voidSpans, m.fillsSpans, m.aggregateSpans, m.planeAngleToRadians,
+      m.voidSpans, m.fillsSpans, m.aggregateSpans, m.planeAngleToRadians, m.definesByTypeSpans,
     ];
     const sourceApi: SourcePrepassApi = ifcApi;
     const callFinalize = (bytes: Uint8Array) => this.applied && canReuseWorkerSource(this.sessionId, m.sourceSessionId) && sourceApi.finalizePrepassStylesFromSource

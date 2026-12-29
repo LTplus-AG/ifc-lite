@@ -116,7 +116,7 @@ impl Bins {
         &self.items[self.start[cell] as usize..self.start[cell + 1] as usize]
     }
 
-    /// Charge the entire cell before either overlap walk compares any pair.
+    /// Charge the entire cell before `first_overlap` compares any pair of it.
     pub(crate) fn candidates(&self, cell: usize, remaining: &mut usize) -> Result<&[u32], TooLarge> {
         let items = self.at(cell);
         // Use the wasm32 width on every target. Overflow is already above MAX_TESTS.

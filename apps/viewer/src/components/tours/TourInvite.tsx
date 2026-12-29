@@ -16,6 +16,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 import { startTour } from '@/lib/tours/controller';
 import { getTour } from '@/lib/tours/registry';
@@ -37,27 +38,25 @@ export function TourInvite({ leading, prompt }: { leading?: ReactNode; prompt?: 
     <>
       {prompt}
       {leading}
-      <button
-        type="button"
+      <PlainButton
         // Text-line height alone is ~16px tall (width, ~143px, already
         // clears 24), under the WCAG 2.2 2.5.8 target-size minimum (#5826).
         // `inset-x-0` keeps width unchanged — the line's items sit `gap-1.5`
         // (6px) apart, and a horizontal slop would reach into that gap.
-        className="relative font-medium text-primary underline-offset-2 hover:underline after:absolute after:inset-x-0 after:-top-1 after:-bottom-1 after:content-[''] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        className="relative font-medium text-primary underline-offset-2 hover:underline after:absolute after:inset-x-0 after:-top-1 after:-bottom-1 after:content-['']"
         onClick={() => {
           trackUiEvent('onboarding_surface', { surface: 'tour_invite', action: 'start_tour' });
           startTour('welcome', 'invite');
         }}
       >
         {t('tours.tourInvite.start')}
-      </button>
-      <button
-        type="button"
+      </PlainButton>
+      <PlainButton
         aria-label={t('tours.tourInvite.dismissAriaLabel')}
         // 16x16: needs 4px a side both ways to reach 24 (16 + 2*4 = 24),
         // which stays inside the line's 6px `gap-1.5` on the left (no overlap
         // with the Start link) and this is the last item on the right.
-        className="relative ml-0.5 rounded p-0.5 text-muted-foreground/60 hover:bg-muted hover:text-muted-foreground after:absolute after:-inset-1 after:content-[''] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        className="relative ml-0.5 rounded p-0.5 text-muted-foreground/60 hover:bg-muted hover:text-muted-foreground after:absolute after:-inset-1 after:content-['']"
         onClick={() => {
           trackUiEvent('onboarding_surface', { surface: 'tour_invite', action: 'dismiss' });
           dismissInvite();
@@ -65,7 +64,7 @@ export function TourInvite({ leading, prompt }: { leading?: ReactNode; prompt?: 
         }}
       >
         <X className="h-3 w-3" />
-      </button>
+      </PlainButton>
     </>
   );
 }

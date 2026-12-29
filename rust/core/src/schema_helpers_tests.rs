@@ -67,6 +67,33 @@ fn classification_is_case_insensitive_across_the_generated_catalog() {
     }
 }
 
+/// `geometry_flags_by_name` looks a keyword up as written before it folds the
+/// case, which is only sound while every key is its own uppercase form (#14346).
+#[test]
+fn every_classification_key_is_uppercase() {
+    for name in classifications().keys() {
+        assert!(!name.bytes().any(|b| b.is_ascii_lowercase()), "{name}");
+    }
+}
+
+/// The single-name predicates always fold the case first, so they are the
+/// reference for the as-written lookup, inside and outside the catalog.
+#[test]
+fn geometry_flags_match_the_folding_predicates_in_every_case() {
+    let outside = ["IFCREINFORCINGVENDOREXTENSION", "IFCVENDORGEOMETRY", "WALL"];
+    for name in classifications().keys().copied().chain(outside) {
+        let expected = (
+            has_geometry_by_name(name),
+            is_representationless_spatial_container_by_name(name),
+        );
+        let lower = name.to_ascii_lowercase();
+        let mixed = format!("{}{}", &name[..1], &lower[1..]);
+        for spelling in [name, lower.as_str(), mixed.as_str()] {
+            assert_eq!(geometry_flags_by_name(spelling), expected, "{spelling}");
+        }
+    }
+}
+
 #[test]
 fn representative_geometry_categories_and_spatial_exclusions_stay_distinct() {
     for name in [

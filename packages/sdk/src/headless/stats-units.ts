@@ -54,18 +54,10 @@ function resolveQuantitySourceUnit(
   switch (q.type) {
     case QuantityType.Length:
       return units.unitForMeasure('IfcLengthMeasure')?.symbol ?? 'm';
-    case QuantityType.Area: {
-      const explicit = units.resolvedForUnitType('AREAUNIT')?.symbol;
-      if (explicit) return explicit;
-      const length = units.unitForMeasure('IfcLengthMeasure');
-      return length && length.siScale !== 1 && length.symbol ? `${length.symbol}²` : 'm²';
-    }
-    case QuantityType.Volume: {
-      const explicit = units.resolvedForUnitType('VOLUMEUNIT')?.symbol;
-      if (explicit) return explicit;
-      const length = units.unitForMeasure('IfcLengthMeasure');
-      return length && length.siScale !== 1 && length.symbol ? `${length.symbol}³` : 'm³';
-    }
+    case QuantityType.Area:
+      return units.unitForMeasure('IfcAreaMeasure')?.symbol ?? 'm²';
+    case QuantityType.Volume:
+      return units.unitForMeasure('IfcVolumeMeasure')?.symbol ?? 'm³';
     default:
       return undefined;
   }
@@ -212,7 +204,7 @@ export function createProjectUnitsResolver(rawBim: RelatedBim, store: IfcDataSto
     if (ownerId === undefined) return defaultUnits;
     let units = byProject.get(ownerId);
     if (!units) {
-      units = extractProjectUnits(store.source, store.entityIndex, ownerId);
+      units = extractProjectUnits(store.source, store.entityIndex, ownerId).withFileUnits(defaultUnits);
       byProject.set(ownerId, units);
     }
     return units;

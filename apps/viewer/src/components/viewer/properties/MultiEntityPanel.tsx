@@ -18,6 +18,7 @@ import { AssistantAction } from '../assistant/AssistantAction';
 import { PropertySetCard } from './PropertySetCard';
 import { QuantitySetCard } from './QuantitySetCard';
 import { UnitDisplayControl } from './UnitDisplayControl';
+import { ContentsTriangleCountRow } from './TriangleCountRow';
 import { PersistentCollapsible } from './PersistentCollapsible';
 import { CopyValueButton } from './CopyValueButton';
 import { useCurrentProjectUnits } from './useCurrentProjectUnits';
@@ -49,6 +50,8 @@ export function MultiEntityPanel({
           <div className="ml-auto flex items-center gap-1"><AssistantAction /><UnitDisplayControl /></div>
         </div>
       </div>
+      {/* One total for the whole selection: a unified storey spans models (#14563). */}
+      <div className="border-b border-border"><ContentsTriangleCountRow refs={entities} /></div>
 
       <ScrollArea className="flex-1">
         <div className="divide-y divide-border">
@@ -110,7 +113,7 @@ function EntityDataSection({
 
   const quantities: QuantitySet[] = useMemo(() => (entityNode ? entityNode.quantities() : []), [entityNode]);
 
-  const quantityUnitContext = useCurrentProjectUnits(dataStore as IfcDataStore | null, headerMutationViews.get(entityRef.modelId === 'legacy' ? '__legacy__' : entityRef.modelId));
+  const quantityUnitContext = useCurrentProjectUnits(dataStore as IfcDataStore | null, headerMutationViews.get(entityRef.modelId === 'legacy' ? '__legacy__' : entityRef.modelId), entityRef.expressId);
   const projectUnits = quantityUnitContext.value ?? ProjectUnits.empty();
   const unitDisplayOverrides = useViewerStore((s) => s.unitDisplayOverrides);
   const georefMutations = useViewerStore((s) => s.georefMutations);

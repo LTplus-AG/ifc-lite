@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { resolve as translate } from '@/i18n/registry';
 import { posthog } from '@/lib/analytics';
 import { classifyLoadError, errorCaptureProps } from '@/lib/load-errors';
 
@@ -106,10 +107,7 @@ export function runGpuUpload<T>(
       // crash this replaces. Imported lazily to keep the render-path module
       // free of UI imports (same pattern as useKeyboardShortcuts).
       void import('@/components/ui/toast').then((m) => {
-        m.toast.error(
-          'The graphics device stopped accepting new geometry, so part of the ' +
-          'model may not be drawn. Reload the page to restore full rendering.',
-        );
+        m.toast.error(translate('notices.gpu.uploadStopped'));
       }).catch(() => { /* swallow-ok: toast is best-effort; never mask the original failure */ });
     }
     return undefined;

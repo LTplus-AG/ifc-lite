@@ -29,7 +29,9 @@ use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 mod spine;
 mod retained;
 mod state;
+mod straight_points;
 mod walk;
+pub(super) use straight_points::fold_straight_points;
 use state::{Frame, Value, Walk};
 
 /// Owned continuation state. Holds no decoder and no processor: each step
@@ -77,8 +79,8 @@ impl BooleanMachine {
     /// source.
     pub(crate) fn numerical(&mut self, recorder: &BooleanClippingProcessor) -> Result<()> {
         match self.frames.pop() {
-            Some(Frame::Solid { steps, plan, host, second: (second, loss_recorded) }) => {
-                let result = plan.evaluate(recorder, host, second, loss_recorded)?;
+            Some(Frame::Solid { steps, plan, host, second: (second, explained) }) => {
+                let result = plan.evaluate(recorder, host, second, explained, || steps.certain(recorder))?;
                 self.applied(steps, result)?;
             }
             Some(Frame::HalfSpace { cut, plan }) => self.half_space(cut, plan, recorder)?,
@@ -94,7 +96,7 @@ impl BooleanMachine {
     }
 
     /// The completed continuation's value: the mesh, and whether it is empty
-    /// with its loss already on record (#4691).
+    /// and explained: its loss already on record (#4691), or as authored.
     pub(crate) fn finish(&mut self) -> Result<Value> {
         if !self.frames.is_empty() {
             return Err(stale());
@@ -181,7 +183,8 @@ impl BooleanMachine {
             Frame::Csg { entity, depth, guarded } => self.enter_csg(entity, depth, guarded, recorder, decoder),
             Frame::RetainedAfterStep { steps, operator, host } => self.retained_solid(*steps, operator, *host),
             Frame::Operand { entity, operator, .. } if !Frame::dispatches(&entity) => {
-                self.value = Some(recorder.leaf_operand(operator, &entity, decoder, self.quality)?);
+                self.value = Some(recorder.reading(||
+                    recorder.leaf_operand(operator, &entity, decoder, self.quality))?);
                 Ok(())
             }
             Frame::Walk(walk) => self.walk(walk, recorder, decoder),
@@ -258,7 +261,7 @@ impl BooleanMachine {
                 "Boolean nesting depth {depth} exceeds limit {MAX_BOOLEAN_DEPTH}"
             )));
         }
-        self.frames.push(Frame::Walk(Walk::new(entity, depth)));
+        self.frames.push(Frame::Walk(Walk::new(entity, depth, recorder)));
         Ok(())
     }
 
@@ -275,7 +278,8 @@ impl BooleanMachine {
             // `resolve_tree_root` admits only booleans and the primitives.
             _ => {
                 if self.retained.is_some() { return Err(Error::geometry("retained CSG primitive unsupported")); }
-                let mesh = primitive_root_mesh(&root, decoder, recorder.schema(), self.quality)?;
+                let mesh = recorder.reading(||
+                    primitive_root_mesh(&root, decoder, recorder.schema(), self.quality))?;
                 self.value = Some((mesh, false));
             }
         }

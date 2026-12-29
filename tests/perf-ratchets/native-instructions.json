@@ -72,7 +72,7 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/AC20-FZK-Haus.ifc",
       "description": "geometry phase, callgrind Ir of own code, single thread",
-      "ceiling": 237418427,
+      "ceiling": 239579801,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005

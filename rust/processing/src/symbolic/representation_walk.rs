@@ -91,6 +91,9 @@ pub(super) fn walk_own_representations(
         return false;
     };
 
+    // Both resolved lazily, once per product, at its first symbolic
+    // representation: most products carry none and pay for neither.
+    let mut placement: Option<transform::Transform2D> = None;
     let mut context_wcs_policy: Option<ContextWcsPolicy> = None;
     let mut has_symbolic = false;
     let single_representation = representations.len() == 1;
@@ -109,7 +112,8 @@ pub(super) fn walk_own_representations(
         let emitted_before = out.len();
 
         // Retain the shared 3D ObjectPlacement frame until plan projection.
-        let placement_transform = resolve_object_placement(entity, decoder, unit_scale);
+        let placement_transform =
+            *placement.get_or_insert_with(|| resolve_object_placement(entity, decoder, unit_scale));
         let policy = *context_wcs_policy
             .get_or_insert_with(|| context_wcs_policy_for_entity(entity, decoder));
 

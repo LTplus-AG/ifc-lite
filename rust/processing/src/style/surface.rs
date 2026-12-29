@@ -7,6 +7,7 @@
 //! surface-style rendering semantics — the coordinate/colour analogue of the
 //! single default-colour table (#913).
 
+use super::SpecularMaterial;
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 
 const _: () = assert!(
@@ -18,7 +19,9 @@ const _: () = assert!(
 
 /// Read an `IfcColourRgb` as linear `[r, g, b, 1.0]` (alpha is filled by the
 /// caller from the rendering's transparency). Missing components default to 0.8
-/// (mid-grey), matching the historical behaviour on both pipelines.
+/// (mid-grey), matching the historical behaviour on both pipelines. IFC limits
+/// a component to 0..1, so any other value reads as the nearer end; one beyond
+/// the f32 range is refused and counted, and the colour with it.
 pub(super) fn read_colour_rgb(color_id: u32, decoder: &mut EntityDecoder) -> Option<[f32; 4]> {
     let color = decoder.decode_by_id(color_id).ok()?;
     if color.ifc_type != IfcType::IfcColourRgb {
@@ -28,7 +31,11 @@ pub(super) fn read_colour_rgb(color_id: u32, decoder: &mut EntityDecoder) -> Opt
     let r = color.get_float(slot::IfcColourRgb::RED.index()).unwrap_or(0.8) as f32;
     let g = color.get_float(slot::IfcColourRgb::GREEN.index()).unwrap_or(0.8) as f32;
     let b = color.get_float(slot::IfcColourRgb::BLUE.index()).unwrap_or(0.8) as f32;
-    Some([r, g, b, 1.0])
+    if [r, g, b].iter().any(|c| !c.is_finite()) {
+        let _counted = decoder.refuse_record(color_id);
+        return None;
+    }
+    Some([r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0), 1.0])
 }
 
 /// Colours of a single `IfcSurfaceStyleRendering` / `IfcSurfaceStyleShading`.
@@ -137,22 +144,6 @@ pub fn extract_surface_style_colors(
 // (and did briefly disagree with it, review of #5582).
 // ---------------------------------------------------------------------------
 
-/// Metallic/roughness evidence read from one `IfcSurfaceStyleRendering`.
-/// Either field is `None` when the file carries no evidence for it; the
-/// renderer's `packMeshMaterial` then falls back to its own default
-/// (`DEFAULT_MATERIAL_METALLIC` / `DEFAULT_MATERIAL_ROUGHNESS`).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct SpecularMaterial {
-    pub metallic: Option<f32>,
-    pub roughness: Option<f32>,
-}
-
-impl SpecularMaterial {
-    fn is_empty(&self) -> bool {
-        self.metallic.is_none() && self.roughness.is_none()
-    }
-}
-
 /// `ReflectanceMethod` values the IFC spec models as a conductor: a metal or
 /// mirror surface reflects via a coloured Fresnel term with no diffuse
 /// transmission, the physical signature `metallic = 1.0` encodes in the
@@ -203,14 +194,10 @@ pub(super) fn read_colour_or_factor(
     decoder: &mut EntityDecoder,
 ) -> Option<ColourOrFactor> {
     if let Some(color_id) = rendering.get_ref(slot) {
+        // An overflowed component is no evidence: `read_colour_rgb` refuses it
+        // before it can reach the tint test and the luminance fallback.
         let [r, g, b, _] = read_colour_rgb(color_id, decoder)?;
-        // A non-finite component (a malformed or overflowed STEP real) is no
-        // evidence: it would reach the tint test and the luminance fallback,
-        // where `f32::clamp` passes `NaN` through unchanged (#5582 review).
-        return [r, g, b]
-            .iter()
-            .all(|c| c.is_finite())
-            .then_some(ColourOrFactor::Colour([r, g, b]));
+        return Some(ColourOrFactor::Colour([r, g, b]));
     }
     rendering
         .get_float(slot)
@@ -282,7 +269,7 @@ fn rendering_specular_material(
             .filter(|(is_roughness, _)| *is_roughness)
             .map(|(_, value)| value.clamp(0.0, 1.0));
         let material = SpecularMaterial { metallic, roughness };
-        return (!material.is_empty()).then_some(material);
+        return material.has_finish().then_some(material);
     }
 
     let reflectance_is_metal = method.is_some_and(reflectance_method_is_metal);
@@ -314,7 +301,7 @@ fn rendering_specular_material(
         metallic,
         roughness: highlight_roughness.or(factor_roughness),
     };
-    (!material.is_empty()).then_some(material)
+    material.has_finish().then_some(material)
 }
 
 /// Extract the metallic/roughness pair from an `IfcSurfaceStyle`'s first

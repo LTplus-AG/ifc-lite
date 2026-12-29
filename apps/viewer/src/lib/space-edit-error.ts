@@ -11,6 +11,8 @@
  * pattern-matching the prose. See `rust/wasm-bindings/src/api/space_plate.rs`.
  */
 
+import { resolve as translate } from '@/i18n/registry';
+
 /** The stable `EditError` variants the engine can reject an edit with. */
 export type EditErrorCode =
   | 'StaleHandle'
@@ -20,7 +22,8 @@ export type EditErrorCode =
   | 'BridgeEdge'
   | 'VertexNotDissolvable'
   | 'InvalidPolygon'
-  | 'NonFiniteCoordinate';
+  | 'NonFiniteCoordinate'
+  | 'TooManyVertices';
 
 const CODES: ReadonlySet<string> = new Set<EditErrorCode>([
   'StaleHandle',
@@ -31,6 +34,7 @@ const CODES: ReadonlySet<string> = new Set<EditErrorCode>([
   'VertexNotDissolvable',
   'InvalidPolygon',
   'NonFiniteCoordinate',
+  'TooManyVertices',
 ]);
 
 export interface EditError {
@@ -49,4 +53,12 @@ export function editError(err: unknown): EditError {
   // A thrown string / unknown value — strip a leading "Word:" code prefix so a
   // legacy/raw rejection still reads cleanly.
   return { code: null, message: String(err).replace(/^\w+:\s*/, '') };
+}
+
+/** What to tell the user about a refused layout edit, in their language. */
+export function editRefusal(err: unknown): string {
+  const { code, message } = editError(err);
+  return code === 'TooManyVertices'
+    ? translate('roomLayout.refused.corners')
+    : translate('roomLayout.edit.refused', { reason: message });
 }

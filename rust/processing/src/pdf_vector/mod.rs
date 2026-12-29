@@ -8,6 +8,7 @@
 pub(crate) mod fills;
 mod limits;
 mod fill_paths;
+pub(crate) mod conversion_clip;
 mod curve_hulls;
 mod dashes;
 mod extent;
@@ -40,15 +41,13 @@ pub fn prepare_pdf_vector_page_with_clip(
     conversion_clip_pdf: Option<[f64; 4]>,
 ) -> Result<PreparedPdfVectorPage, String> {
     validate_page(page)?;
-    validate_conversion_clip(page, conversion_clip_pdf)?;
+    conversion_clip::validate(page, conversion_clip_pdf)?;
     let interpreted = interpret::run(page, conversion_clip_pdf)?;
     let mut hash = Sha256Writer::new();
     hash.bytes(ALGORITHM.as_bytes());
-    hash.bytes(serde_json::to_vec(page).map_err(|e| format!("Cannot bind PDF request: {e}"))?);
-    if let Some(clip) = conversion_clip_pdf {
-        hash.bytes(b"conversion-clip-pdf\0");
-        hash.bytes(serde_json::to_vec(&clip).map_err(|e| format!("Cannot bind PDF clip: {e}"))?);
-    }
+    serde_json::to_writer(&mut hash, page).map_err(|e| format!("Cannot bind PDF request: {e}"))?;
+    conversion_clip::bind(&mut hash, conversion_clip_pdf)
+        .map_err(|e| format!("Cannot bind PDF clip: {e}"))?;
     let request_sha256 = hash.finish_hex();
     let fidelity = interpreted.report.finish(&request_sha256, interpreted.paths.len());
     Ok(PreparedPdfVectorPage {
@@ -105,22 +104,6 @@ fn validate_page(page: &PdfVectorPage) -> Result<(), String> {
     }
     scalar(page.tolerance_metres, limits::MIN_TOLERANCE_M, limits::MAX_TOLERANCE_M)?;
     validate_matrix(&page.model_metres_from_pdf)
-}
-
-fn validate_conversion_clip(
-    page: &PdfVectorPage,
-    conversion_clip_pdf: Option<[f64; 4]>,
-) -> Result<(), String> {
-    if let Some(clip) = conversion_clip_pdf {
-        for x in clip { scalar(x, -limits::PAGE_COORD_LIMIT, limits::PAGE_COORD_LIMIT)?; }
-        if clip[0] >= clip[2] || clip[1] >= clip[3]
-            || clip[0] < page.view_box[0] || clip[1] < page.view_box[1]
-            || clip[2] > page.view_box[2] || clip[3] > page.view_box[3]
-        {
-            return Err("Invalid PDF conversion clip".into());
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn scalar(x: f64, min: f64, max: f64) -> Result<(), String> {

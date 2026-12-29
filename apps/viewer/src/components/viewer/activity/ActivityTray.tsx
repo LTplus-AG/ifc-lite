@@ -12,6 +12,7 @@
  */
 
 import { Suspense, useEffect, useRef, useState } from 'react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { Activity } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -72,18 +73,17 @@ export function ActivityTrayButton() {
       <ActivityAnnouncer />
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <button
-            type="button"
+          <PlainButton
             aria-label={running > 0 ? t('activityTray.buttonRunning', { count: running }) : t('activityTray.button')}
             className={cn(
-              'relative flex items-center gap-1.5 rounded px-1 -mx-1 transition-colors hover:text-foreground after:absolute after:inset-x-0 after:-top-1 after:-bottom-1 after:content-[\'\'] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+              'relative flex items-center gap-1.5 rounded px-1 -mx-1 transition-colors hover:text-foreground after:absolute after:inset-x-0 after:-top-1 after:-bottom-1 after:content-[\'\']',
               (open || running > 0) && 'text-foreground',
             )}
           >
             <Activity className={cn('h-3.5 w-3.5', running > 0 && 'text-primary')} aria-hidden="true" />
             <span>{t('activityTray.button')}</span>
             {running > 0 && <span className="tabular-nums">{running}</span>}
-          </button>
+          </PlainButton>
         </PopoverTrigger>
         <PopoverContent align="end" side="top" className="w-80 p-0">
           {open && <Suspense fallback={null}><ActivityTrayList onOpened={() => setOpen(false)} /></Suspense>}

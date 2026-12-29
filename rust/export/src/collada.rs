@@ -25,17 +25,25 @@ use crate::color_space::material_key as color_key;
 use crate::error::ExportError;
 use ifc_lite_geometry::math::frame::yup_to_zup;
 
-/// Vertex dedup key: position quantised to 0.1 mm + normal to ~1e-3 (the emitted
-/// precision), so vertices that serialise identically collapse to one. Quantises in
-/// f64→i64 so large world coordinates (e.g. a national-grid model not RTC-shifted,
-/// hundreds of km) can't overflow the key and merge unrelated vertices. The position
-/// is kept in f64 end-to-end (only normals, which are unit-scale, are f32) so a
-/// large-georef world coordinate is not quantised by an early f32 downcast.
+/// From 2^39 metres upwards, the f64 spacing exceeds the 0.1 mm grid.
+/// Use their exact magnitude bits from there, before scaling can overflow
+/// or an integer cast can saturate. These keys start at 1062 << 52, well
+/// above the largest ordinary grid key (2^39 * 10,000). Apply the sign
+/// separately so both ranges stay disjoint on either side of the origin.
+fn position_key(v: f64) -> i64 {
+    if v.abs() < (1_u64 << 39) as f64 {
+        return (v * 10_000.0).round() as i64;
+    }
+    let magnitude = v.abs().to_bits() as i64;
+    if v.is_sign_negative() { -magnitude } else { magnitude }
+}
+
+/// Keep world positions in f64 through centring. Only normals use f32.
 #[inline]
 fn vert_key(p: [f64; 3], n: [f32; 3]) -> [i64; 6] {
-    let qp = |v: f64| (v * 10_000.0).round() as i64;
     let qn = |v: f32| (v as f64 * 1_000.0).round() as i64;
-    [qp(p[0]), qp(p[1]), qp(p[2]), qn(n[0]), qn(n[1]), qn(n[2])]
+    let [x, y, z] = p.map(position_key);
+    [x, y, z, qn(n[0]), qn(n[1]), qn(n[2])]
 }
 
 /// Build a Google-Earth-compatible COLLADA 1.4.1 `.dae` from already-produced
@@ -116,6 +124,18 @@ pub fn try_export_collada_from_meshes(
     // Downcast the centered (small, origin-local) coordinates to f32 only now — the
     // accumulation + AABB centering above ran in f64 to survive georef magnitudes.
     let pos_f32: Vec<f32> = buffers.pos.iter().map(|&c| c as f32).collect();
+    // `scrub_nonfinite` passes a FINITE f64 such as an origin of 1e39, but past `f32::MAX` the
+    // cast saturates to infinity and `<float_array>` would carry a schema-invalid `inf`. Z is not
+    // re-centred, and two meshes ±1e39 apart stay that far apart after centring, so refuse.
+    if let Some(at) = pos_f32.iter().position(|c| !c.is_finite()) {
+        return Err(ExportError::MalformedMeshInput {
+            detail: format!(
+                "vertex {} coordinate {} lies beyond the f32 range COLLADA <float_array> carries",
+                at / 3,
+                buffers.pos[at]
+            ),
+        });
+    }
     Ok(write_dae(&pos_f32, &buffers.nrm, &buffers.mat_colors, &buffers.mat_tris))
 }
 
@@ -279,8 +299,10 @@ fn center_on_horizontal_aabb(pos: &mut [f64]) {
         min_y = min_y.min(v[1]);
         max_y = max_y.max(v[1]);
     }
-    let cx = (min_x + max_x) * 0.5;
-    let cy = (min_y + max_y) * 0.5;
+    // Halve before adding: `(min + max) * 0.5` overflows to infinity for bounds near f64::MAX
+    // (e.g. 1e308), which then turns every vertex into `-inf`.
+    let cx = min_x * 0.5 + max_x * 0.5;
+    let cy = min_y * 0.5 + max_y * 0.5;
     for v in pos.chunks_exact_mut(3) {
         v[0] -= cx;
         v[1] -= cy;

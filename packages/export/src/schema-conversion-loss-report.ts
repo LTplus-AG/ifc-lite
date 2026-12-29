@@ -24,7 +24,7 @@ import {
   shouldSkipEntity,
   type IfcSchemaVersion,
 } from './schema-converter.js';
-import { BY_NAME_ATTR_REMAP_TYPES } from './schema-converter-attr-remap.js';
+import { BY_NAME_ATTR_REMAP_TYPES, isFacilityTarget } from './schema-converter-attr-remap.js';
 import { isStrictAttrPrefix, replacedSlot } from './schema-converter-renames.js';
 import { previewTypedPropertyNames } from './schema-converter-typed-properties.js';
 import { getCompleteEntityIndex } from './entity-iteration.js';
@@ -166,7 +166,7 @@ export function classifyEntityTypeConversion(
       droppedAttributes: dropped,
     };
   }
-  if (upper !== newType && BY_NAME_ATTR_REMAP_TYPES.has(upper)) {
+  if (upper !== newType && (isFacilityTarget(newType) || BY_NAME_ATTR_REMAP_TYPES.has(upper))) {
     const dropped = srcAttrs.filter((name) => !tgtAttrs.includes(name));
     return { targetType: newType, kind: dropped.length > 0 ? 'lossy' : 'renamed', droppedAttributes: dropped };
   }

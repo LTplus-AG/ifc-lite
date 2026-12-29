@@ -13,7 +13,7 @@
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,7 +29,6 @@ import {
 } from './ci-release-cadence.mjs';
 import { recoveryFence } from './lib/release-recovery-fence.mjs';
 
-const RECOVERY_TRAIN = 'scripts/lib/param-recovery-train.json';
 const run = (argv, env, api, now) => scheduledRun(argv, env, api, now, () => null);
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..');
@@ -124,14 +123,6 @@ function fakeApi(routes) {
 
 const prJson = (pr) => JSON.stringify(pr);
 const ENV = { REPO: 'o/r', CI_RELEASE_LANE: 'on', CI_RELEASE_CADENCE: 'on' };
-
-/** A checkout whose train file holds `text`. */
-function fencedDir(name, text = JSON.stringify({ root: '17.1.0' })) {
-  const dir = join(TMP, name);
-  mkdirSync(join(dir, dirname(RECOVERY_TRAIN)), { recursive: true });
-  writeFileSync(join(dir, RECOVERY_TRAIN), text);
-  return dir;
-}
 
 /** 2026-12-02 09:15 UTC: inside the window that opened at 09:00. */
 const AT_0915 = new Date('2026-12-02T09:15:00Z');
@@ -359,46 +350,31 @@ test('WIRING: version-packages.yml labels on regeneration only with the cadence 
   assert.equal(steps[label].if, "steps.current.outputs.number != '' && needs.prepare.outputs.fenced == 'false' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE != 'on'");
 });
 
-test('WIRING: release-pr-cadence.yml checks out the recovery train it reads', () => {
-  const checkout = workflow('release-pr-cadence.yml').jobs.cadence.steps.find((s) => String(s.uses).startsWith('actions/checkout@'));
-  const cone = checkout.with['sparse-checkout'].split('\n').map((l) => l.trim()).filter(Boolean);
-  assert.ok(cone.some((dir) => RECOVERY_TRAIN.startsWith(`${dir}/`)), cone.join(','));
-});
-
-test('#14086 production fence command holds even on a missing, renamed or malformed train', () => {
+test('#13830 the retired fence holds nothing: the production command reports fenced=false', () => {
+  assert.equal(recoveryFence(), null);
   const step = workflow('version-packages.yml').jobs.prepare.steps.find(s => s.id === 'fence');
   const [node, script] = step.run.split(' ');
   assert.equal(node, 'node');
-  for (const [i, input] of [undefined, '{', 'null', '{}', '{"root":{}}', '{"root":"17.1.0"}'].entries()) {
-    const cwd = input === undefined ? TMP : fencedDir('case-' + i, input);
-    const output = join(cwd, 'output');
-    const result = spawnSync(process.execPath, [join(REPO_ROOT, script)], {
-      cwd, encoding: 'utf8', env: { GITHUB_OUTPUT: output },
-    });
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(readFileSync(output, 'utf8'), 'fenced=true\n');
-    if (i === 5) {
-      assert.equal(result.stderr, '');
-      assert.match(result.stdout, /17\.1\.0/);
-    } else assert.match(result.stderr, /::error.*Invalid recovery train/);
-  }
+  const output = join(TMP, 'fence-output');
+  const result = spawnSync(process.execPath, [join(REPO_ROOT, script)], { cwd: TMP, encoding: 'utf8', env: { GITHUB_OUTPUT: output } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(output, 'utf8'), 'fenced=false\n');
 });
 
-test('FENCE (#13830): a fence skips decisions that would otherwise queue or keep a label', () => {
-  const fence = recoveryFence(fencedDir('fence-decide'));
+test('FENCE: an active fence skips decisions that would otherwise queue or keep a label', () => {
   for (const pr of [PR, { ...PR, labels: [QUEUE_LABEL] }]) {
-    const d = decideScheduled({ ...ON, fence, pr, ...green });
+    const d = decideScheduled({ ...ON, fence: 'a recovery fence holds main', pr, ...green });
     assert.equal(d.action, 'skip');
     assert.equal(d.warn, false);
     assert.match(d.reason, /recovery fence/);
   }
 });
 
-test('CLI FENCE (#13830): scheduled and manual runs skip with no API call while the fence holds', () => {
+test('CLI FENCE: scheduled and manual runs skip with no API call while a fence holds', () => {
   for (const event of ['schedule', 'workflow_dispatch']) {
     const { api, calls } = fakeApi(scheduledRoutes());
-    const { line } = scheduledRun(['--scheduled'], { ...ENV, GITHUB_EVENT_NAME: event }, api, AT_0915);
-    assert.match(line, /skipped: the #13830 recovery fence holds main at 17\.1\.0/);
+    const { line } = scheduledRun(['--scheduled'], { ...ENV, GITHUB_EVENT_NAME: event }, api, AT_0915, () => 'a recovery fence holds main');
+    assert.match(line, /skipped: a recovery fence holds main/);
     assert.equal(calls.length, 0, event);
   }
 });

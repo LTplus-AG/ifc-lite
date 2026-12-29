@@ -127,3 +127,36 @@ fn issue_4260_invalid_or_unrepresentable_calibration_is_never_a_default_scale() 
         assert!(calibrate_appearance_plane(&r).is_err(), "invalid case {index} was accepted");
     }
 }
+
+#[test]
+fn issue_14048_georeferenced_anchor_accepts_a_raster_corner_near_the_measured_point() {
+    // A 10 m raster whose top-left lies a few tenths of a millimetre from the
+    // first measured point. Adding that offset to a georeferenced anchor
+    // rounds by up to half an ulp of 2.6e6 m (~2.3e-10 m), which is more than
+    // a millionth of the offset itself but negligible against the raster.
+    let mut r = request();
+    r.world_anchor = [2_600_000.123, 1_200_000.456, 400.];
+    r.raster_to_source = [0.5, 0., 0., -0.5, 10., 120.];
+    r.raster_size = [200, 200];
+    let mut rejected_offsets = 0;
+    for step in 1..=64 {
+        // 1e-3 native units = 1e-4 m at 0.1 m per native unit.
+        r.raster_to_source[4] = r.source_points[0][0] + f64::from(step) * 1e-3;
+        r.raster_to_source[5] = r.source_points[0][1] + f64::from(step) * 7e-4;
+        match calibrate_appearance_plane(&r) {
+            Ok(plane) => {
+                let top_left = plane.raster_corners[0];
+                let offset = [f64::from(step) * 1e-4, f64::from(step) * 7e-5];
+                for axis in 0..2 {
+                    assert!((top_left[axis] - r.world_anchor[axis] - offset[axis]).abs() < 1e-9);
+                }
+            }
+            Err(_) => rejected_offsets += 1,
+        }
+    }
+    assert_eq!(rejected_offsets, 0, "sub-millimetre offsets from a georeferenced anchor were refused");
+    // An exactly coincident corner stays accepted, so acceptance is continuous.
+    r.raster_to_source[4] = r.source_points[0][0];
+    r.raster_to_source[5] = r.source_points[0][1];
+    assert!(calibrate_appearance_plane(&r).is_ok());
+}

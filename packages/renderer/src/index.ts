@@ -31,6 +31,8 @@ export { PointRenderPipeline } from './pointcloud/point-pipeline.js';
 export { computeDeviationStatistics, computeDeviationStatisticsAsync, countWithinToleranceAsync, deviationHistogramAsync, summarizeDeviationAssetsAsync } from './deviation/deviation-statistics.js';
 export { isRenderablePointCloud } from './renderable-coordinates.js';
 export { loadCompactPages } from './compact-page-deps.js';
+export { ContextBudgetLedger } from './context-budget.js';
+export type { ContextBudgetAmounts, ContextBudgetReservation } from './context-budget-types.js';
 export type {
   ExternalPickRectPrePass,
   ExternalPickRectReadback,

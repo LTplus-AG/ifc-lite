@@ -23,6 +23,7 @@ export interface HierarchyRowCallbacks extends NodeHandlers {
  * `latest` and their name, never a render's callbacks.
  */
 function forwardToLatest(latest: { readonly current: HierarchyRowCallbacks }, names: string[]): HierarchyRowCallbacks {
+  // `names` are the callbacks' own keys, a link `Object.fromEntries` cannot carry into the type.
   return Object.fromEntries(names.map((key) => [key,
     (...args: unknown[]) => Reflect.apply(Reflect.get(latest.current, key), undefined, args)])) as unknown as HierarchyRowCallbacks;
 }

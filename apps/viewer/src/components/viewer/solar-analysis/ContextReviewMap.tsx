@@ -11,6 +11,12 @@ import type { Site } from '@/lib/solar-analysis/types';
 const MAP_SIZE = 512;
 const BUILDING_COLOR = '#9a3412';
 const ROOF_COLOR = '#0369a1';
+/** Minimum projected 2*area in px^2; skips zero-area vertical walls and sub-pixel slivers. */
+const MIN_TRIANGLE_WINDING = 1e-4;
+/** Flush opaque building batches at building boundaries to avoid monolithic Skia paths. */
+const MAX_TRIANGLES_PER_BATCH = 256;
+/** Hard cap within a single complex building so one giant mesh cannot stall Canvas2D. */
+const MAX_TRIANGLES_IN_BUILDING_BATCH = 512;
 
 type Point = [number, number];
 
@@ -27,13 +33,15 @@ function drawMap(canvas: HTMLCanvasElement, view: ContextView, snapshot: Snapsho
   const center = MAP_SIZE / 2;
   const halfGrid = Math.floor(near.size / 2);
   const radius = overview ? halfGrid * near.step : snapshot.settings.radius;
-  const scale = center / radius;
-  const project = (x: number, z: number): Point => [
-    center + ((x - originX) * site.east[0] + (z - originZ) * site.east[2]) * scale,
-    center - ((x - originX) * site.north[0] + (z - originZ) * site.north[2]) * scale,
-  ];
-
   context.clearRect(0, 0, MAP_SIZE, MAP_SIZE);
+  if (!(radius > 0) || !Number.isFinite(radius)) return;
+  const scale = center / radius;
+  const [eastX, , eastZ] = site.east;
+  const [northX, , northZ] = site.north;
+  const project = (x: number, z: number): Point => [
+    center + ((x - originX) * eastX + (z - originZ) * eastZ) * scale,
+    center - ((x - originX) * northX + (z - originZ) * northZ) * scale,
+  ];
   let low = Infinity;
   let high = -Infinity;
   for (const height of near.heights) {
@@ -41,35 +49,77 @@ function drawMap(canvas: HTMLCanvasElement, view: ContextView, snapshot: Snapsho
     high = Math.max(high, height);
   }
   const cell = near.step * scale;
+  const range = high - low || 1;
   for (let row = 0; row < near.size; row++) {
+    const y = center - (row - halfGrid + 0.5) * cell;
+    if (y + cell <= 0 || y >= MAP_SIZE) continue;
+    const y0 = Math.floor(y);
+    const heightPx = Math.ceil(y + cell) - y0;
+    const rowOffset = row * near.size;
     for (let column = 0; column < near.size; column++) {
-      const height = near.heights[row * near.size + column];
-      context.fillStyle = elevationColor((height - low) / (high - low || 1));
       const x = center + (column - halfGrid - 0.5) * cell;
-      const y = center - (row - halfGrid + 0.5) * cell;
-      context.fillRect(Math.floor(x), Math.floor(y), Math.ceil(x + cell) - Math.floor(x), Math.ceil(y + cell) - Math.floor(y));
+      if (x + cell <= 0 || x >= MAP_SIZE) continue;
+      const height = near.heights[rowOffset + column];
+      context.fillStyle = elevationColor((height - low) / range);
+      const x0 = Math.floor(x);
+      context.fillRect(x0, y0, Math.ceil(x + cell) - x0, heightPx);
     }
   }
 
   const excluded = new Set(snapshot.settings.excluded);
+  let batchTriangles = 0;
+  const flushBuildings = () => {
+    if (batchTriangles === 0) return;
+    context.fill();
+    context.beginPath();
+    batchTriangles = 0;
+  };
   context.fillStyle = BUILDING_COLOR;
   context.beginPath();
   for (const building of view.buildings) {
     if (building.duplicate || excluded.has(building.key)) continue;
     const { triangles } = building;
     for (let i = 0; i + 8 < triangles.length; i += 9) {
-      const a = project(triangles[i], triangles[i + 2]);
-      const b = project(triangles[i + 3], triangles[i + 5]);
-      const c = project(triangles[i + 6], triangles[i + 8]);
-      const winding = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+      const dx0 = triangles[i] - originX;
+      const dz0 = triangles[i + 2] - originZ;
+      const ax = center + (dx0 * eastX + dz0 * eastZ) * scale;
+      const ay = center - (dx0 * northX + dz0 * northZ) * scale;
+
+      const dx1 = triangles[i + 3] - originX;
+      const dz1 = triangles[i + 5] - originZ;
+      const bx = center + (dx1 * eastX + dz1 * eastZ) * scale;
+      const by = center - (dx1 * northX + dz1 * northZ) * scale;
+
+      const dx2 = triangles[i + 6] - originX;
+      const dz2 = triangles[i + 8] - originZ;
+      const cx = center + (dx2 * eastX + dz2 * eastZ) * scale;
+      const cy = center - (dx2 * northX + dz2 * northZ) * scale;
+
+      // Vertical walls project to zero-area line segments in 2D; skip them
+      // and off-canvas triangles before building paths for Canvas2D.
+      const winding = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+      if (!(Math.abs(winding) > MIN_TRIANGLE_WINDING)) continue;
+      if (
+        Math.max(ax, bx, cx) < 0 || Math.min(ax, bx, cx) > MAP_SIZE ||
+        Math.max(ay, by, cy) < 0 || Math.min(ay, by, cy) > MAP_SIZE
+      ) continue;
+
       // Give overlapping projected triangles the same winding so they fill as a union.
-      context.moveTo(...a);
-      context.lineTo(...(winding < 0 ? c : b));
-      context.lineTo(...(winding < 0 ? b : c));
+      context.moveTo(ax, ay);
+      if (winding < 0) {
+        context.lineTo(cx, cy);
+        context.lineTo(bx, by);
+      } else {
+        context.lineTo(bx, by);
+        context.lineTo(cx, cy);
+      }
       context.closePath();
+      batchTriangles++;
+      if (batchTriangles >= MAX_TRIANGLES_IN_BUILDING_BATCH) flushBuildings();
     }
+    if (batchTriangles >= MAX_TRIANGLES_PER_BATCH) flushBuildings();
   }
-  context.fill();
+  flushBuildings();
 
   context.fillStyle = ROOF_COLOR;
   context.strokeStyle = '#fff';

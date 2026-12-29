@@ -6,6 +6,8 @@
 
 import type { ReactNode } from 'react';
 import { CircleSlash } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import type { UnsupportedRequirement } from '@/lib/check-authoring/proposal-json';
 
@@ -34,12 +36,12 @@ export function ReviewCard({ label, icon, children }: { label: string; icon: Rea
 export function TextField({ id, label, value, onChange, disabled, multiline }: {
   id: string; label: string; value: string; onChange: (value: string) => void; disabled?: boolean; multiline?: boolean;
 }) {
-  const className = 'w-full min-w-0 rounded border border-input bg-background px-2 py-1 disabled:opacity-60';
+  const className = 'min-w-0 rounded bg-background px-2 py-1 text-xs shadow-none disabled:opacity-60';
   return <div className="space-y-0.5">
     <label htmlFor={id} className="text-2xs text-muted-foreground">{label}</label>
     {multiline
-      ? <textarea id={id} rows={3} className={className} value={value} disabled={disabled} onChange={event => onChange(event.target.value)} />
-      : <input id={id} className={`${className} h-7`} value={value} disabled={disabled} onChange={event => onChange(event.target.value)} />}
+      ? <Textarea id={id} rows={3} className={`${className} inline-block min-h-0`} value={value} disabled={disabled} onChange={event => onChange(event.target.value)} />
+      : <Input id={id} className={`${className} h-7`} value={value} disabled={disabled} onChange={event => onChange(event.target.value)} />}
   </div>;
 }
 

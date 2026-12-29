@@ -17,6 +17,7 @@ import {
   connectionFor, handoffLink, registryConnectionIdentity, registryConnections, type RegistryConnection,
 } from '@/lib/registry/handoff-contract';
 import { clearFileStoreSessions, useHandoffWorkspace } from '@/lib/registry/handoff-workspace';
+import { toastExportWarnings } from '@/components/viewer/export-step-result';
 import { FileStoreConnectionForm } from './FileStoreConnectionForm';
 
 registerEnglish(registryEn);
@@ -137,6 +138,7 @@ export function OciPushTo({ disabled = false, onBusyChange }: {
       try {
         const artifact = await pushHandoff(registry, repository, tag, source.bytes, source.filename, session, signal);
         signal.throwIfAborted();
+        toastExportWarnings(source.warnings, t);
         useHandoffWorkspace.setState({ saved: { modelId: model.id, artifact } });
         setPage(undefined);
       } catch (failure) {
@@ -144,7 +146,7 @@ export function OciPushTo({ disabled = false, onBusyChange }: {
         signal.throwIfAborted();
         const publication = failure.publication;
         useHandoffWorkspace.setState(state => ({
-          unconfirmed: new Map(state.unconfirmed).set(targetKey, { modelId: model.id, publication }),
+          unconfirmed: new Map(state.unconfirmed).set(targetKey, { modelId: model.id, publication, warnings: source.warnings }),
         }));
       }
     });
@@ -158,6 +160,7 @@ export function OciPushTo({ disabled = false, onBusyChange }: {
       const artifact = await confirmHandoff(awaitingConfirmation.publication, session, signal);
       signal.throwIfAborted();
       if (!artifact) throw new Error(t('registry.push.confirmMismatch'));
+      toastExportWarnings(awaitingConfirmation.warnings, t);
       useHandoffWorkspace.setState(state => {
         if (state.unconfirmed.get(targetKey) !== awaitingConfirmation) return state;
         const unconfirmed = new Map(state.unconfirmed);

@@ -13,7 +13,7 @@
  * `pendingMeshColorUpdates`, which the renderer uploads.
  *
  * The map is also first-write-wins (`if (!meshColorBackup.has(id))` in
- * `updateMeshColors`), so a single leaked entry is permanent: a later override
+ * `overrideMeshColors`), so a single leaked entry is permanent: a later override
  * on the NEW model declines to record that element's real colour, and every
  * reset from then on restores the old one. One stale entry corrupts the feature
  * for the rest of the session, not just for one reset.
@@ -53,8 +53,8 @@ const meshOf = (expressId: number, color: Colour) => ({
  *  captures the ORIGINAL into the backup. */
 function loadAndOverride(color: Colour): void {
   const s = useViewerStore.getState();
-  s.setGeometryResult({ meshes: [meshOf(12, color)] } as never);
-  s.updateMeshColors(new Map([[12, GREEN]]), { override: true });
+  s.setGeometryResult(s.activeModelId, { meshes: [meshOf(12, color)] } as never);
+  s.overrideMeshColors(new Map([[12, GREEN]]));
 }
 
 describe('meshColorBackup does not outlive the model it describes', () => {
@@ -79,7 +79,7 @@ describe('meshColorBackup does not outlive the model it describes', () => {
       'the previous model’s backup survived the reset',
     );
 
-    useViewerStore.getState().setGeometryResult({ meshes: [meshOf(12, BLUE)] } as never);
+    useViewerStore.getState().setGeometryResult(useViewerStore.getState().activeModelId, { meshes: [meshOf(12, BLUE)] } as never);
     useViewerStore.getState().resetMeshColors();
 
     const queued = useViewerStore.getState().pendingMeshColorUpdates;
@@ -98,12 +98,12 @@ describe('meshColorBackup does not outlive the model it describes', () => {
     loadAndOverride(RED);
     assert.deepStrictEqual([...(useViewerStore.getState().meshColorBackup ?? [])], [[12, RED]]);
 
-    useViewerStore.getState().setGeometryResult({ meshes: [meshOf(12, BLUE)] } as never);
+    useViewerStore.getState().setGeometryResult(useViewerStore.getState().activeModelId, { meshes: [meshOf(12, BLUE)] } as never);
     assert.strictEqual(useViewerStore.getState().meshColorBackup, null, 'the replace should have dropped it');
 
     // And the new model's own override is now recordable. Before the fix the
     // stale entry made this a no-op, because the map is first-write-wins.
-    useViewerStore.getState().updateMeshColors(new Map([[12, GREEN]]), { override: true });
+    useViewerStore.getState().overrideMeshColors(new Map([[12, GREEN]]));
     assert.deepStrictEqual(
       [...(useViewerStore.getState().meshColorBackup ?? [])],
       [[12, BLUE]],
@@ -113,7 +113,7 @@ describe('meshColorBackup does not outlive the model it describes', () => {
     // A redundant set of the SAME object must not destroy a live undo. This is
     // the mistake the removeModel clear made in its first draft.
     const same = useViewerStore.getState().geometryResult;
-    useViewerStore.getState().setGeometryResult(same);
+    useViewerStore.getState().setGeometryResult(useViewerStore.getState().activeModelId, same);
     assert.deepStrictEqual([...(useViewerStore.getState().meshColorBackup ?? [])], [[12, BLUE]]);
   });
 

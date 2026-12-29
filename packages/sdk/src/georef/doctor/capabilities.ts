@@ -66,6 +66,7 @@ export async function geoNameIndex(engine: CrsEngine, names: readonly string[]):
 /** The catalogue the checker sees: entries from `@ifc-lite/data`; names through `@ifc-lite/geo`, then the catalogue. */
 export function composeCatalog(catalog: CrsCatalog | null, geoNames: ReadonlyMap<string, number>): CrsCatalog {
   return {
+    isRegister: catalog !== null,
     lookup: (code) => catalog?.lookup(code),
     resolveName: (name) => geoNames.get(name.trim()) ?? catalog?.resolveName?.(name),
   };

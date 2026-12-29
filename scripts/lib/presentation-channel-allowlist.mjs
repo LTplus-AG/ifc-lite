@@ -60,6 +60,8 @@ export const REQUIRES_ROUTING_MARKER = new Set([
   'apps/viewer/src/lib/lens/native-controls.ts',
   // Site context card (#10481): shows/hides the model's own building among the neighbours.
   'apps/viewer/src/components/viewer/properties/SiteContextCard.tsx',
+  // Hiding one surroundings building and bringing it back; the restore is exempt in EXEMPT_ACTIONS.
+  'apps/viewer/src/lib/site-context/building-visibility.ts',
   'apps/viewer/src/components/viewer/PropertiesPanel.tsx',
   'apps/viewer/src/components/viewer/SearchModal.filter.tsx',
   'apps/viewer-embed/src/bridge/commands.ts',
@@ -196,6 +198,12 @@ export const NO_MARKER_REQUIRED = new Map([
     'mesh. Nothing here originates from an entity a user or a host script named.',
   ],
   [
+    'apps/viewer/src/hooks/ingest/modelDataWriters.ts',
+    'Hands the colours that geometryStreamState.ts collects while a file is loading to the model ' +
+    'that is loaded (#14847). It is the same write as in the entry above, bound to one model, and ' +
+    'geometryStreamState.ts is its only caller. No id comes from a user or a host script.',
+  ],
+  [
     'apps/viewer/src/hooks/ingest/initialHiddenState.ts',
     'Hides what a loaded source file itself marks hidden (a Rhino .3dm object, or a layer that ' +
     'is off), once, right after the model is registered. The importer builds the list: every ' +
@@ -237,6 +245,12 @@ export const NO_MARKER_REQUIRED = new Map([
  * state `LensPanel.tsx` is in.
  */
 export const EXEMPT_ACTIONS = new Map([
+  ['apps/viewer/src/lib/site-context/building-visibility.ts', new Map([
+    ['showEntities',
+      'Restore of hidden surroundings buildings: showEntities releases exactly the ids hideContextBuilding ' +
+      'recorded when it hid one picked building, and only while they are still hidden. Expanding here could ' +
+      'reveal elements the user hid another way (an ownership ledger, like scene-restore.ts).'],
+  ])],
 ]);
 
 /** Anti-vacuity floor: fewer total call sites than this means the detection

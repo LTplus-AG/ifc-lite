@@ -43,8 +43,8 @@ impl MeshDataJs {
         self.color.to_vec()
     }
 
-    /// Optional SurfaceColour for the "Shading" GLB-export choice — only
-    /// present when the file authored a distinct DiffuseColour. JS sees
+    /// Optional distinct DiffuseColour for the "Shading" GLB-export choice —
+    /// only present when the file authored one as an `IfcColourRgb`. JS sees
     /// `undefined` when absent (most files).
     #[wasm_bindgen(getter, js_name = shadingColor)]
     pub fn shading_color(&self) -> Option<Vec<f32>> {

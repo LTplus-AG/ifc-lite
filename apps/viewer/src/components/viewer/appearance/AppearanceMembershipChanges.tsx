@@ -14,6 +14,7 @@ export function AppearanceMembershipChanges({ review }: { review: Review }) {
     ...review.changes.added.map(GlobalId => t('appearance.membershipChanges.added', { GlobalId })),
     ...review.changes.removed.map(GlobalId => t('appearance.membershipChanges.removed', { GlobalId })),
     ...review.changes.renumbered.map(item => t('appearance.membershipChanges.renumbered', item)),
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `t` keeps its identity across a language switch, so revision is what retranslates the rows
   ], [review, t, revision]);
   const last = Math.max(0, Math.ceil(changes.length / 50) - 1), current = Math.min(page, last);
   if (!changes.length) return null;

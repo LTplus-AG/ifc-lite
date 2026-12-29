@@ -10,6 +10,7 @@ import {
   MAX_RENDER_FRAME_LOCAL_EXTENT_METRES, placeComponentsInKnownRenderFrame,
   placeComponentsInRenderFrame, type LandXmlRenderFramePlan,
 } from './landXmlRenderFrame.js';
+import type { LandXmlWarning } from './landXmlWarnings.js';
 
 export interface LandXmlGeometryComponent {
   mesh: MeshData;
@@ -35,7 +36,7 @@ export interface PlacedLandXmlComponents {
  */
 export function placeAndAssignLandXmlComponents(
   components: LandXmlGeometryComponent[],
-  warnings: string[],
+  warnings: LandXmlWarning[],
   frame?: LandXmlRenderFramePlan,
 ): PlacedLandXmlComponents {
   const { placed, dropped, bounds, originShift, hasLargeCoordinates } = frame

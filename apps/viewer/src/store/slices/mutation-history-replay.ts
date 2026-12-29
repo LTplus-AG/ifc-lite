@@ -177,11 +177,11 @@ function replayStep(replay: Replay, mutation: Mutation, direction: Direction): b
     if (target.type === 'CREATE_ENTITY' && replay.inUse.mustStay(target.entityId)) return true;
     applyUndoToView(get, set, modelId, view, target, stash);
     // What the batch added is on its way out; only the records it edited go back to a value of their own.
-    if (created && !created.has(target.entityId)) mirrorSlotStep(get(), modelId, view, target, created);
+    if (!created?.has(target.entityId)) mirrorSlotStep(get(), modelId, view, target, created);
     if (!created?.has(target.entityId)) mirrorMetadataReplayStep(get(), modelId, view, target);
   } else {
     applyRedoToView(get, set, modelId, view, target);
-    if (created) mirrorSlotStep(get(), modelId, view, target, created);
+    mirrorSlotStep(get(), modelId, view, target, created);
     mirrorMetadataReplayStep(get(), modelId, view, target);
   }
   return true;

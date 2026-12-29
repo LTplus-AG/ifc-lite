@@ -8,18 +8,23 @@ import type { CollabSession } from '@ifc-lite/collab';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { pathForEntity } from './entity-paths';
 
-interface RoomMap {
+export interface RoomMap {
   get(key: string): unknown;
   set(key: string, value: unknown): void;
   delete(key: string): void;
   entries(): IterableIterator<[string, unknown]>;
 }
 
-/** Remember the attributes the room has of this element. The function returned puts exactly those back. */
-export function rememberRoomAttributes(session: CollabSession | null, store: IfcDataStore, entityId: number): () => void {
+/** The attributes the room has of this element; undefined when it does not have the element. */
+export function roomAttributesOf(session: CollabSession | null, store: IfcDataStore, entityId: number): RoomMap | undefined {
   const path = pathForEntity(store, entityId);
   const entity = path ? session?.doc.getMap('entities').get(path) as RoomMap | undefined : undefined;
-  const attributes = entity?.get('attributes') as RoomMap | undefined;
+  return entity?.get('attributes') as RoomMap | undefined;
+}
+
+/** Remember the attributes the room has of this element. The function returned puts exactly those back. */
+export function rememberRoomAttributes(session: CollabSession | null, store: IfcDataStore, entityId: number): () => void {
+  const attributes = roomAttributesOf(session, store, entityId);
   if (!attributes) return () => {};
   const before = new Map(attributes.entries());
   return () => {

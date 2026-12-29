@@ -10,15 +10,15 @@
  *
  * A step is kept only while the room still has what the edit left there. Going down the stack, each step has to meet the
  * value that the ones above it give back. When someone else changed the value or removed the element, it is not kept.
- * Kept are edits of properties, quantities and their sets with units and lists, renames, attributes that are no
- * reference, and moves. New and deleted elements, a set taken out by its record, another class and raw edits are not.
+ * Kept are edits of properties, quantities and their sets with units and lists, renames, attributes, the slots that the
+ * modelling tools write in a record, and moves. New and deleted elements and a set taken out by its record are not.
  */
 
 import { PropertyValueType } from '@ifc-lite/data';
 import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { LocalPlacement } from '@ifc-lite/collab';
-import { attributeNamesForStore, referenceAttributeSlotsForStore, roomAttributeEntityType } from '@/lib/collab/schema-attribute-names.js';
+import { attributeNamesForStore, roomAttributeEntityType } from '@/lib/collab/schema-attribute-names.js';
 import { overlap, plainName, sentByUs, type EditPlace } from '@/lib/collab/sent-edits.js';
 import { operationLike } from '@/lib/model-placement/operation-order.js';
 import type { ViewerState } from '../index.js';
@@ -30,17 +30,7 @@ import { publishedEdit, rememberPublishedEdit, PLACEMENT_RECORD_TYPES } from './
 import { targetOf } from './mutation-room-kept-steps.js';
 import { MetadataSteps } from './mutation-room-metadata-steps.js';
 import { roomMoveStep, samePlacement } from './mutation-room-move.js';
-
-type Side = 'before' | 'after';
-
-/** One edit against the values of the rebuilt model. */
-interface Change {
-  /** Whether the model now has what the edit had on this side. */
-  holds(side: Side): boolean;
-  /** Go on as if the edit had this side in effect. */
-  put(side: Side): void;
-  step(): Mutation;
-}
+import { sameAttribute, slotChange, writesSlot, type Change, type Side } from './mutation-room-slot-steps.js';
 
 export interface SentSteps {
   /** The new step of each old one that is kept, by the id of the old one. */
@@ -89,15 +79,12 @@ function onElement({ oldFromFile: _file, ...edit }: Mutation, entityId: number):
 
 /** An attribute edit is text, and `$` clears it. An empty one is compared as if it were cleared. */
 const attributeText = (value: unknown): string | null => value === null || value === '$' || value === '' ? null : String(value);
-const sameAttribute = (held: unknown, text: string | null): boolean => held === null || text === null ? held === text
-  : typeof held === 'number' ? text.trim() !== '' && Number(text) === held : String(held) === text;
 
-function attributeChange(mutation: Mutation, id: number, values: RoomValues, prior: string | null | undefined, { from, old, target }: Rebuild): Change | null {
-  const { attributeName, entityId, newValue } = mutation;
-  if (!attributeName || attributeName[0] === '@' || prior === undefined || newValue === undefined || mutation.displacedAttribute) return null;
+function attributeChange(mutation: Mutation, id: number, values: RoomValues, prior: string | null | undefined, { target }: Rebuild): Change | null {
+  const { attributeName, newValue } = mutation;
+  if (!attributeName || attributeName[0] === '@' || prior === undefined || newValue === undefined) return null;
   if (mutation.oldFromFile && prior === '$') return null; // The text `$` of the file, which is not the cleared value.
-  const name = plainName(attributeName), oldType = roomAttributeEntityType(from, old, entityId);
-  if (referenceAttributeSlotsForStore(from, oldType)[attributeNamesForStore(from, oldType).indexOf(name)]) return null;
+  const name = plainName(attributeName);
   const slot = attributeNamesForStore(target.dataStore, roomAttributeEntityType(target.dataStore, target.view, id)).indexOf(name);
   const entity = slot < 0 ? null : target.dataStore.getEntity(id);
   if (!entity) return null;
@@ -133,10 +120,13 @@ function stepOf(mutation: Mutation, side: Side, values: RoomValues, rebuild: Reb
     const id = rebuild.idOf(mutation.entityId);
     if (id === null) return mutation.type === 'CREATE_ENTITY' || mutation.type === 'DELETE_ENTITY' ? null : 'changed';
     let step: Mutation | 'changed' | null;
-    if (mutation.type === 'UPDATE_ATTRIBUTE') {
-      const change = shared ? attributeChange(mutation, id, values, shared.attributePrior, rebuild) : null;
-      step = change && (change.holds(side) ? change.step() : 'changed');
-      if (step && step !== 'changed') change!.put(side === 'after' ? 'before' : 'after');
+    if (mutation.type === 'UPDATE_ATTRIBUTE' || mutation.type === 'UPDATE_POSITIONAL_ATTRIBUTE') {
+      const change = !shared ? null : writesSlot(mutation, rebuild) ? slotChange(mutation, id, values.attributes, { ...rebuild, session })
+        : attributeChange(mutation, id, values, shared.attributePrior, rebuild);
+      if (!change || change === 'changed') return change;
+      if (!change.holds(side)) return 'changed';
+      step = change.step();
+      change.put(side === 'after' ? 'before' : 'after');
     } else {
       // What a panel sent went with the types it named, and an undo sends the earlier ones: see `publishStep`.
       const types = shared && !names ? { after: shared.forward, before: shared.inverse ?? shared.forward ?? { type: PropertyValueType.String } } : undefined;

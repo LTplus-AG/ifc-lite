@@ -801,10 +801,10 @@ renderer.loadGeometry(result);
 In addition, repeated opaque geometry (e.g. Tekla-style bolt/part repetition)
 can be routed to a GPU-instancing path: the streaming batch events carry
 packed instanced shards when the processor's `enableInstancing` option is on
-(the default). Federated multi-model loads should pass
-`enableInstancing: false`, since the renderer's instanced path is
-primary-model only. See the [Rendering Guide](rendering.md) for how shards are
-uploaded.
+(the default). Both primary and federated multi-model loads support GPU
+instancing: pass the owning `modelIndex` (and offset express IDs) to
+`scene.addInstancedShard(device, shard, modelIndex)`. See the
+[Rendering Guide](rendering.md#gpu-instancing) for how shards are uploaded.
 
 ### Item Ids on Instanced Occurrences
 
@@ -855,16 +855,17 @@ here has one", not "this build cannot see them".
     decoders read such a shard rather than refusing it, so a host with a warm
     cache can see absence caused by the cache rather than by the geometry.
 
-    In this release those entries are invalidated anyway: the cache
-    `FORMAT_VERSION` moves 15 → 16, so every entry misses once and re-meshes.
-    That bump is not about reading old shards — it is about not handing NEW ones
-    to an OLD bundle. The cache key carries `FORMAT_VERSION`, and a build from
-    before this change refuses any shard version but 1 while the streaming
-    loader swallows the error, which would silently drop every instanced
-    occurrence under deploy skew or a rollback. After the one re-mesh, a warm
-    cache holds v2 shards wherever an occurrence actually names an item. A
-    batch where none does is still written at the base stride as version 1,
-    so re-meshing does not turn every shard into a v2 one.
+    Older entries from before item ids shipped were invalidated when the cache
+    `FORMAT_VERSION` moved from 15 to 16 (current `FORMAT_VERSION` is 31 in
+    `packages/cache/src/types.ts`), so every legacy entry misses once and
+    re-meshes. That bump is not about reading old shards — it is about not
+    handing NEW ones to an OLD bundle. The cache key carries `FORMAT_VERSION`,
+    and a build from before v2 shards refuses any shard version but 1 while the
+    streaming loader swallows the error, which would silently drop every
+    instanced occurrence under deploy skew or a rollback. After the one
+    re-mesh, a warm cache holds v2 shards wherever an occurrence actually names
+    an item. A batch where none does is still written at the base stride as
+    version 1, so re-meshing does not turn every shard into a v2 one.
 
 ## Performance Optimization
 
@@ -1037,12 +1038,6 @@ solid only (no openings, enclosing Booleans, styles or persistent face
 identity), so it is not final product geometry. `executor.cancellation()`
 returns a handle whose `retire()` stays callable while an execution is pending;
 a retired or replaced Worker invalidates everything it produced.
-
-## Next Steps
-
-- [Rendering Guide](rendering.md) - Display geometry with WebGPU
-- [Parsing Guide](parsing.md) - Parse options and streaming
-- [API Reference](../api/typescript.md) - Complete API docs
 
 ### Sharing the source fingerprint with a parser worker
 
@@ -1278,3 +1273,10 @@ element. The refusal identifies the host as both product and source, and the
 cut also counts as a CSG failure.
 
 Representation work-budget diagnostics carry `totalBudgetRefusals` and at most sixteen `budgetRefusals` details. Each detail names its budget, limit, reached demand, source id and owning product (including type products and GlobalId where available). Identical refusals are counted once per router drain; suppressed representation policies remain suppressed. Retained transactions return their refusal directly rather than adding a second model-lifetime log. The Load Report marks budget-only loads as incomplete and lists known affected products.
+
+## Next Steps
+
+- [Rendering Guide](rendering.md) - Display geometry with WebGPU
+- [Parsing Guide](parsing.md) - Parse options and streaming
+- [Error Handling & Integration Contract](error-handling.md) - Lifecycle, memory, and recovery
+- [API Reference](../api/typescript.md) - Complete API docs

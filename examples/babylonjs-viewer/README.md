@@ -21,17 +21,24 @@ The `ifc-to-babylon.ts` bridge converts engine-agnostic `MeshData` from
 
 ## Quick start
 
+Run these commands **inside `examples/babylonjs-viewer`** or a standalone copy of
+that directory.
+
 ```bash
 npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`, then pick an IFC file with the file input or
-drag-and-drop one anywhere on the page. Click any element to see its IFC data
-in the side panel.
+Open the local URL printed by Vite (usually `http://localhost:5173`).
+Choose a `.ifc` file or drop one on the page. If you have a ZIP archive,
+extract the IFC first. Once the model loads, click a visible element without
+dragging to inspect its properties. Pick another element in the spatial tree
+to check that the selection changes in the scene.
 
-`npm run build` typechecks and writes a production bundle to `dist/`
-(`npm run preview` serves it); `npm run typecheck` runs `tsc` alone.
+`npm run build` typechecks and writes a production bundle to `dist/`.
+Serve it with `npm run preview`. In a standalone copy, use
+`npm exec -- tsc --noEmit` to check types alone. The `typecheck` script
+calls `../../scripts/tsc7.mjs` from the repository.
 
 This folder is self-contained: it depends on the **published** `@ifc-lite/*`
 packages (not `workspace:*`), so you can copy it out of the monorepo and

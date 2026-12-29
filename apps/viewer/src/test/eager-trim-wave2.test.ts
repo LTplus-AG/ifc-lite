@@ -404,8 +404,8 @@ test('cold outbox recovery scopes to orphaned panel rows under their lock withou
 
     // Activate content libraries as content-boot.ts does on startup. If cold
     // recovery accidentally imported outbox-store.ts, bcfOutboxLibrary would
-    // immediately auto-activate initializeBcfOutbox() on a microtask and mark
-    // other tabs' live draft/flow 'sending' rows as 'uncertain'.
+    // auto-activate initializeBcfOutbox() on a microtask and also scan the
+    // draft and Flow rows, which must stay outside cold panel recovery.
     const origWarn = console.warn;
     console.warn = () => {};
     try {

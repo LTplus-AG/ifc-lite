@@ -13,6 +13,7 @@
 import { create } from 'zustand';
 import { readContentRows } from '../storage/content-database.js';
 import { createContentLibrary, initialContentStatus, type ContentStatus } from '../storage/content-library.js';
+import { whenUnused } from '../storage/in-use-lock.js';
 import type { ContentDefinition } from '../storage/content-migration.js';
 import { decodePublication } from './outbox-codec.js';
 import { mutatePublicationRow, withPanelLock } from './outbox-panel-recovery.js';
@@ -70,14 +71,33 @@ export async function mutatePublication(id: string,
   });
 }
 
+const flowLockName = (id: string) => `ifc-lite:bcf-flow:${id}`;
+
+/**
+ * Flow writes share a project journal. Hold a shared lock from before the
+ * durable claim through settlement so independent sends can still overlap.
+ * Without Web Locks we can send, but cannot prove another tab has stopped.
+ */
+export function withFlowSendLock<T>(id: string, work: () => Promise<T>): Promise<T> {
+  const locks = globalThis.navigator?.locks;
+  return locks ? locks.request(flowLockName(id), { mode: 'shared' }, work) : work();
+}
+
+async function withRecoveryLock<T>(record: BcfPublication, work: () => Promise<T>): Promise<T | null> {
+  if (record.origin === 'panel') return withPanelLock(record.id, work);
+  if (record.origin === 'draft') return work();
+  const locks = globalThis.navigator?.locks;
+  return locks ? whenUnused(locks, [flowLockName(record.id)], work) : null;
+}
+
 /** On startup, writes left `sending` by a closed page become `uncertain` (never resent). */
 export async function recoverInterruptedPublications(now = () => new Date().toISOString()): Promise<number> {
   let recovered = 0;
   for (const record of await readPublications()) {
-    if (record.origin === 'panel' && !record.entries.some(entry => entry.state === 'sending')) continue;
+    if (!record.entries.some(entry => entry.state === 'sending')) continue;
     const recover = () => mutatePublication(record.id, current =>
-      current ? recoverInterrupted(current, inFlightEntries, now()) : null);
-    const updated = record.origin === 'panel' ? await withPanelLock(record.id, recover) : await recover();
+      current?.origin === record.origin ? recoverInterrupted(current, inFlightEntries, now()) : null);
+    const updated = await withRecoveryLock(record, recover);
     if (updated && updated !== record) recovered += updated.entries.filter((entry, index) =>
       entry.state === 'uncertain' && record.entries[index]?.state === 'sending').length;
   }

@@ -8,8 +8,8 @@
  * Kept separate from `outbox-store.ts` so cold tabs can recover unheld orphaned
  * `origin: 'panel'` `'sending'` rows under their per-topic Web Lock without
  * importing `outbox-store.ts`, registering `bcfOutboxLibrary`, or triggering
- * broad `initializeBcfOutbox()` auto-activation (which scans all records and
- * would mark another tab's live `draft`/`flow` `'sending'` row as `'uncertain'`).
+ * broad `initializeBcfOutbox()` auto-activation, which also scans draft and
+ * Flow journals and hands the running count over to the visible store.
  */
 
 import { readContentRows, writeContent } from '../storage/content-database.js';

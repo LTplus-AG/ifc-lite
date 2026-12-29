@@ -92,7 +92,7 @@ const CURVE_EVALUATIONS: u64 = 16 * MAX_BSPLINE_EDGE_SEGMENTS as u64;
 /// Evaluation terms that count as one curve visit of a profile's traversal
 /// budget. An arc written as a NURBS costs 3 visits, a cubic with 100 control
 /// points 64.
-const CURVE_TERMS_PER_VISIT: u64 = 16384;
+pub(super) const CURVE_TERMS_PER_VISIT: u64 = 16384;
 
 /// What sampling a curve of `degree` over `points` control points charges to
 /// a profile's traversal budget, in curve visits: an upper bound on its basis

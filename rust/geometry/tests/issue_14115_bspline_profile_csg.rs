@@ -19,7 +19,7 @@
 use ifc_lite_core::EntityDecoder;
 use ifc_lite_geometry::kernel::mesh_volume::mesh_volume;
 use ifc_lite_geometry::mesh_check::{Degenerate, EdgeLedger, VertexKey};
-use ifc_lite_geometry::{BoolFailureReason, GeometryRouter, Mesh};
+use ifc_lite_geometry::{BoolFailureReason, GeometryRouter, Mesh, TessellationQuality};
 use std::f64::consts::FRAC_PI_4;
 
 /// The host box `#6`, the shared directions and the identity placement `#4`.
@@ -101,9 +101,14 @@ impl Meshed {
 
 /// Mesh representation item `#id` of `data` through a fresh router.
 fn mesh_item(data: &str, id: u32) -> Meshed {
+    mesh_item_at(data, id, TessellationQuality::Medium)
+}
+
+fn mesh_item_at(data: &str, id: u32, quality: TessellationQuality) -> Meshed {
     let mut decoder = EntityDecoder::new(data);
     let entity = decoder.decode_by_id(id).expect("the item decodes");
-    let router = GeometryRouter::new();
+    let mut router = GeometryRouter::new();
+    router.set_tessellation_quality(quality);
     let result = router.process_representation_item(&entity, &mut decoder);
     let failures = router.take_csg_failures().into_values().flatten().map(|f| f.reason).collect();
     Meshed { result, failures }
@@ -518,4 +523,79 @@ fn issue_14115_profile_refuses_bspline_that_exceeds_corner_cap() {
         meshed.result.is_err(),
         "profile B-spline that dropped corners at the cap must be refused, not meshed"
     );
+}
+
+fn lower_side_profile(
+    degree: usize,
+    points: usize,
+    quality: TessellationQuality,
+    height: impl Fn(usize) -> f64,
+) -> Meshed {
+    let width = points - 1;
+    let end = height(width);
+    let mut data = format!(
+        "{HOST}#30=IFCCARTESIANPOINTLIST2D((({width}.,{end:.6}),({width}.,2.),(0.,2.),(0.,0.)));\n#31=IFCINDEXEDPOLYCURVE(#30,$,.F.);\n"
+    );
+    for i in 0..points {
+        data += &format!(
+            "#{}=IFCCARTESIANPOINT(({i}.,{:.6}));\n",
+            1000 + i,
+            height(i)
+        );
+    }
+    let list = |item: &dyn Fn(usize) -> String, count: usize| {
+        (0..count).map(item).collect::<Vec<_>>().join(",")
+    };
+    let spans = points - degree;
+    let refs = list(&|i| format!("#{}", 1000 + i), points);
+    let counts = list(
+        &|i| if i == 0 || i == spans { degree + 1 } else { 1 }.to_string(),
+        spans + 1,
+    );
+    let knots = list(&|i| format!("{i}."), spans + 1);
+    data += &format!(
+        "#36=IFCBSPLINECURVEWITHKNOTS({degree},({refs}),.UNSPECIFIED.,.F.,.F.,({counts}),({knots}),.UNSPECIFIED.);\n\
+#37=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#31);\n#38=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#36);\n\
+#39=IFCCOMPOSITECURVE((#37,#38),.F.);\n#40=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#39);\n\
+#41=IFCEXTRUDEDAREASOLID(#40,#4,#2,1.);\n"
+    );
+    mesh_item_at(&data, 41, quality)
+}
+
+/// #14782: a smooth wave past those segments, which read about 50 off at
+/// Medium. The area under it is 17/24 in each end span, and 1/3 and 2/3 in turn
+/// in the 253 between them, first and last 1/3: 127.75 in all.
+#[test]
+fn issue_14782_a_long_smooth_wave_keeps_its_area() {
+    use TessellationQuality::{Low, Medium};
+    for quality in [Medium, Low] {
+        lower_side_profile(2, 257, quality, |i| (i % 2) as f64).assert_volume(512.0 - 127.75, 0.1, &format!("{quality:?}"));
+    }
+}
+
+/// A long gentle arch needs few points, however many knots it has.
+#[test]
+fn issue_14115_a_long_gentle_bspline_reads_with_few_points() {
+    use TessellationQuality::{Low, Medium};
+    // Along a parabola from 0 up to 1 and back, under which 2/3 of the width
+    // lies: it leaves 4/3 of the width below the top at 2.
+    for (points, quality) in [
+        (145, Medium),
+        (146, Medium),
+        (400, Medium),
+        (73, Low),
+        (74, Low),
+        (400, Low),
+    ] {
+        let width = (points - 1) as f64;
+        let arch = lower_side_profile(2, points, quality, |i| {
+            4.0 * i as f64 * (width - i as f64) / (width * width)
+        });
+        let what = format!("{points} points at {quality:?}");
+        arch.assert_volume(width * 4.0 / 3.0, 0.005 * width, &what);
+        // An edge's segments are enough: no points of its own per knot. Six
+        // vertices each, two for the caps and four for the side.
+        let vertices = arch.result.expect("asserted above").vertex_count();
+        assert!(vertices <= 6 * (128 + 4), "{what}: {vertices} vertices");
+    }
 }

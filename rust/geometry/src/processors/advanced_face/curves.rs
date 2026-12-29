@@ -145,7 +145,7 @@ pub(super) fn resolve_present(
 pub(super) struct BSplineCurve {
     pub(super) degree: usize,
     pub(super) control_points: Vec<Point3<f64>>,
-    weights: Option<Vec<f64>>,
+    pub(super) weights: Option<Vec<f64>>,
     pub(super) knots: Vec<f64>,
     /// Set once [`Self::at`] gave a point that is not finite. The sampler
     /// skips a NaN, so its points alone do not show it.

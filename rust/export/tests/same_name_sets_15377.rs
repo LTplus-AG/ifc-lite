@@ -4,10 +4,8 @@
 
 //! #15377, the Rust twin of `packages/export/src/same-name-sets.test.ts`: an
 //! element or a type can have two property sets of one name. An edit of one of
-//! them must leave both in the saved file, each with its own members, GlobalId
-//! and way of attachment. The descriptions of the fixture are not compared
-//! here: this writer leaves out the descriptions of an edited set where sets of
-//! its name differ in them (#14673).
+//! them must leave both in the saved file, each with its own members, GlobalId,
+//! description and way of attachment.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -52,11 +50,11 @@ fn saved_sets(step: &str, source: &str) -> Value {
             let record = records.get(&id).copied().unwrap_or_default();
             let head = record.strip_prefix("IFCPROPERTYSET('").and_then(|rest| rest.split_once("',$,'Pset_Same',"));
             let (global_id, rest) = head.unwrap_or_default();
-            let (_, members) = rest.split_once(",(").unwrap_or_default();
+            let (description, members) = rest.split_once(",(").unwrap_or_default();
             let global_id = if source.contains(&format!("'{global_id}'")) { global_id } else { "<new>" };
             let mut members: Vec<&str> = refs(members).iter().map(|id| records.get(id).copied().unwrap_or_default()).collect();
             members.sort_unstable();
-            json!({ "attached": how, "globalId": global_id, "members": members })
+            json!({ "attached": how, "globalId": global_id, "description": description, "members": members })
         })
         .collect();
     let unreferenced: Vec<&str> =
@@ -90,11 +88,7 @@ fn an_edit_keeps_both_sets_of_one_name() {
                 Err(error) => (json!({ "error": error.to_string() }), Vec::new()),
             };
             assert!(missing.is_empty(), "{schema}, {name}: not written as in the source: {missing:?}");
-            let mut sets = case["expected"].clone();
-            for set in sets.as_array_mut().expect("expected") {
-                set.as_object_mut().expect("set").remove("description");
-            }
-            let expected = json!({ "sets": sets, "unreferenced": [] });
+            let expected = json!({ "sets": case["expected"], "unreferenced": [] });
             if saved != expected {
                 failures.push(format!("{schema}, {name}\n  saved    {saved}\n  expected {expected}"));
             }

@@ -555,3 +555,23 @@ fn large_coordinates_keep_headroom_before_rational_division_14225() {
     assert!(got.x.is_finite() && (got.x - 1e308).abs() / 1e308 < 1e-12, "surface: {got:?}");
     assert!((got.y - 0.5).abs() < 1e-12 && (got.z - 0.5).abs() < 1e-12, "surface: {got:?}");
 }
+
+/// #14225: at the midpoint, x = (1e-300 * 1e300) / (1e-300 + 1e30).
+/// Neither the denominator nor the much larger y numerator can set x's scale.
+#[test]
+fn weighted_coordinates_survive_tiny_relative_weights_14225() {
+    let knots = [0.0, 0.0, 1.0, 1.0];
+    let cps = [Point3::new(1e300, 0.0, 0.0), Point3::new(0.0, 1e300, 0.0)];
+    let weights = [1e-300, 1e30];
+    let curve = evaluate_bspline_curve(0.5, 1, &cps, Some(&weights), &knots);
+
+    let net = cps.map(|p| vec![p, Point3::new(p.x, p.y, 1.0)]);
+    let rows = weights.map(|w| vec![w, w]);
+    let basis = surface_basis(1, 0.5, &knots, 2);
+    let surface = evaluate_bspline_surface(&basis, &basis, &net, Some(&rows));
+    for point in [curve, surface] {
+        assert!((point.x / 1e-30 - 1.0).abs() < 1e-12, "x: {point:?}");
+        assert!((point.y / 1e300 - 1.0).abs() < 1e-12, "y: {point:?}");
+    }
+    assert!((surface.z - 0.5).abs() < 1e-12, "surface: {surface:?}");
+}

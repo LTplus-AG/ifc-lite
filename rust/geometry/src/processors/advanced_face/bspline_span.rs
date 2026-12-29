@@ -14,7 +14,7 @@
 //! native and wasm32 agree bit for bit.
 
 use super::bspline_budget::MAX_BSPLINE_DEGREE;
-use super::bspline_weights::{is_denominator, scale_pow2, scaled_product3, scaled_product4, ExpTracker};
+use super::bspline_weights::{scale_pow2, scaled_product4, weighted_point, ExpTracker};
 use crate::Point3;
 use nalgebra::Vector3;
 
@@ -118,6 +118,17 @@ pub(super) struct Jet {
     pub(super) sv: Vector3<f64>,
 }
 
+/// Return (difference, exponent) with `cp - point = difference * 2^exponent`.
+/// Only halve the inputs on overflow so small, nearby values retain precision.
+fn scaled_delta(cp: f64, point: f64) -> (f64, i32) {
+    let delta = cp - point;
+    if delta.is_infinite() && cp.is_finite() && point.is_finite() {
+        (cp * 0.5 - point * 0.5, 1)
+    } else {
+        (delta, 0)
+    }
+}
+
 impl SpanSurface<'_> {
     fn narrow(&self) -> bool {
         self.degrees.0 < NARROW && self.degrees.1 < NARROW
@@ -192,10 +203,7 @@ impl SpanSurface<'_> {
         Point3::new(s[0], s[1], s[2])
     }
 
-    /// Evaluate a rational surface point, scaling active `N_u * N_v * w` terms
-    /// by a single power of two `2^(-shift)` so extreme weights never overflow
-    /// or underflow (#14225). Returns `(point, weight_sum, shift)` where
-    /// `weight_sum` is `0.0` when the denominator cancelled or was empty.
+    /// Keep the two basis factors separate, even when their product underflows.
     fn rational_point<const W: usize>(
         &self,
         bu: &SpanBasis<W>,
@@ -203,45 +211,17 @@ impl SpanSurface<'_> {
         weights: &[Vec<f64>],
     ) -> (Point3<f64>, f64, i32) {
         let (p, q) = (self.degrees.0.min(W - 1), self.degrees.1.min(W - 1));
-        let mut exp = ExpTracker::default();
-        for a in 0..=p {
-            let Some(row) = self.control_points.get(bu.first + a) else { continue };
+        let terms = (0..=p).flat_map(|a| {
+            let row = self.control_points.get(bu.first + a);
             let row_w = weights.get(bu.first + a);
             let nu = bu.value[a];
-            for b in 0..=q {
-                if row.get(bv.first + b).is_none() {
-                    continue;
-                }
+            (0..=q).filter_map(move |b| {
+                let cp = row?.get(bv.first + b)?;
                 let w = row_w.and_then(|ws| ws.get(bv.first + b)).copied().unwrap_or(1.0);
-                exp.update3(nu, bv.value[b], w);
-            }
-        }
-        let shift = exp.shift(3);
-        let mut s = [0.0; 3];
-        let (mut w_sum, mut w_size) = (0.0, 0.0);
-        for a in 0..=p {
-            let Some(row) = self.control_points.get(bu.first + a) else { continue };
-            let row_w = weights.get(bu.first + a);
-            let nu = bu.value[a];
-            for b in 0..=q {
-                let Some(cp) = row.get(bv.first + b) else { continue };
-                let w = row_w.and_then(|ws| ws.get(bv.first + b)).copied().unwrap_or(1.0);
-                let term = scaled_product3(nu, bv.value[b], w, shift);
-                if term != 0.0 {
-                    s[0] += term * cp.x;
-                    s[1] += term * cp.y;
-                    s[2] += term * cp.z;
-                    w_sum += term;
-                    w_size += term.abs();
-                }
-            }
-        }
-        if is_denominator(w_sum, w_size) {
-            (Point3::new(s[0] / w_sum, s[1] / w_sum, s[2] / w_sum), w_sum, shift)
-        } else {
-            let point = Point3::new(scale_pow2(s[0], shift), scale_pow2(s[1], shift), scale_pow2(s[2], shift));
-            (point, 0.0, shift)
-        }
+                (nu != 0.0 && bv.value[b] != 0.0 && w != 0.0).then_some((nu, bv.value[b], w, cp))
+            })
+        });
+        weighted_point(terms)
     }
 
     /// Evaluate one rational surface partial `sum(fa * fb * w * (P - point)) / W`,
@@ -273,11 +253,9 @@ impl SpanSurface<'_> {
                     continue;
                 }
                 let w = row_w.and_then(|ws| ws.get(first.1 + b)).copied().unwrap_or(1.0);
-                let deltas = [cp.x - point.x, cp.y - point.y, cp.z - point.z];
-                for (exp, &delta) in exps.iter_mut().zip(&deltas) {
-                    if delta != 0.0 {
-                        exp.update4(f_a, f_b, w, delta);
-                    }
+                for (k, exp) in exps.iter_mut().enumerate() {
+                    let (delta, extra) = scaled_delta(cp[k], point[k]);
+                    exp.update4(f_a, f_b, w, delta, extra);
                 }
             }
         }
@@ -297,10 +275,10 @@ impl SpanSurface<'_> {
                     continue;
                 }
                 let w = row_w.and_then(|ws| ws.get(first.1 + b)).copied().unwrap_or(1.0);
-                let deltas = [cp.x - point.x, cp.y - point.y, cp.z - point.z];
-                for ((sum, &delta), &shift) in num.iter_mut().zip(&deltas).zip(&d_shift) {
+                for (k, sum) in num.iter_mut().enumerate() {
+                    let (delta, extra) = scaled_delta(cp[k], point[k]);
                     if delta != 0.0 {
-                        *sum += scaled_product4(f_a, f_b, w, delta, shift);
+                        *sum += scaled_product4(f_a, f_b, w, delta, d_shift[k] - extra);
                     }
                 }
             }

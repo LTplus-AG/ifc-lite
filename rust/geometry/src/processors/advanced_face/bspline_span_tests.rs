@@ -253,3 +253,53 @@ fn rational_span_point_keeps_coordinate_headroom_14225() {
     let jet = surf.jet(0.5, 0.5);
     assert!(jet.point.x.is_finite() && (jet.point.x - 1e308).abs() / 1e308 < 1e-12, "jet pt: {:?}", jet.point);
 }
+
+/// #14225: the small row's normalized weight rounds to zero, but its x
+/// contribution at the midpoint is 1 / (1e-300 + 1e30).
+#[test]
+fn span_keeps_large_coordinates_on_tiny_relative_weights_14225() {
+    let knots = [0.0, 0.0, 1.0, 1.0];
+    let cps = [
+        vec![Point3::new(1e300, 0.0, 0.0), Point3::new(1e300, 0.0, 1.0)],
+        vec![Point3::new(0.0, 1e300, 0.0), Point3::new(0.0, 1e300, 1.0)],
+    ];
+    let weights = [vec![1e-300; 2], vec![1e30; 2]];
+    let surf = super::SpanSurface {
+        degrees: (1, 1),
+        control_points: &cps,
+        columns: 2,
+        knots: (&knots, &knots),
+        weights: Some(&weights),
+    };
+    let jet = surf.jet(0.5, 0.5);
+    for point in [surf.grid(&[0.5], &[0.5])[0], jet.point] {
+        assert!((point.x / 1e-30 - 1.0).abs() < 1e-12, "x: {point:?}");
+        assert!((point.y / 1e300 - 1.0).abs() < 1e-12, "y: {point:?}");
+        assert!((point.z - 0.5).abs() < 1e-12, "z: {point:?}");
+    }
+    assert!((jet.su.x / 4e-30 + 1.0).abs() < 1e-12, "su: {:?}", jet.su);
+}
+
+/// #14225: each corner tangent is the opposite endpoint difference times
+/// the weight ratio 1/4. Only the difference exceeds the finite f64 range.
+#[test]
+fn span_partials_keep_finite_slopes_across_opposite_extremes_14225() {
+    let knots = [0.0, 0.0, 1.0, 1.0];
+    let cps = [
+        vec![Point3::new(1e308, 1e308, 0.0), Point3::new(1e308, -1e308, 0.0)],
+        vec![Point3::new(-1e308, 1e308, 0.0), Point3::new(-1e308, -1e308, 0.0)],
+    ];
+    let weights = [vec![4.0, 1.0], vec![1.0, 1.0]];
+    let surf = super::SpanSurface {
+        degrees: (1, 1),
+        control_points: &cps,
+        columns: 2,
+        knots: (&knots, &knots),
+        weights: Some(&weights),
+    };
+    let jet = surf.jet(0.0, 0.0);
+    assert_eq!(jet.point, cps[0][0]);
+    assert!((jet.su.x / 5e307 + 1.0).abs() < 1e-12, "su: {:?}", jet.su);
+    assert!((jet.sv.y / 5e307 + 1.0).abs() < 1e-12, "sv: {:?}", jet.sv);
+    assert_eq!((jet.su.y, jet.sv.x), (0.0, 0.0));
+}

@@ -14,11 +14,16 @@ export class DraftWriter {
 
   apply(op: ParamDraftOp): void {
     if (!op || typeof op.path !== 'string' || !op.path) throw new ParamWriteError('An operation needs an occurrence path');
+    // An edge outside the edited subtree may name its target through the old
+    // placement, e.g. another occurrence's Body via ground/Shelf/Body.
+    const before = op.op === 'delete' || (op.op === 'move' && op.storey !== undefined)
+      ? this.scene.compose() : undefined;
     switch (op.op) {
-      case 'move': return this.move(op);
-      case 'delete': return this.delete(op.path);
+      case 'move': this.move(op); break;
+      case 'delete': this.delete(op.path); break;
       default: throw new ParamWriteError('Unknown draft operation');
     }
+    if (before) this.scene.checkReferences(before, op.path);
   }
 
   private move(op: Extract<ParamDraftOp, { op: 'move' }>): void {

@@ -200,3 +200,25 @@ it('ifcx-param#95 refuses an unsafe composition depth before returning edits', (
   const chain = Array.from({ length: 1000 }, (_, i) => ({ path: `link${i}`, children: { Next: `link${i + 1}` } }));
   assert.throws(() => applyParamDraftOps({ stack: [base, file(chain)] }, [move]), refused(0, 'unsupported'));
 });
+
+it('ifcx-param#95 refuses to strand a shared bake reached through the edge being removed', () => {
+  const stack = [base, file([{ path: 'b', children: { Body: 'ground/Shelf/Body' } }])];
+  const before = structuredClone(stack);
+  const scene = composeIfcx(file(stack.flatMap(layer => layer.data)));
+  assert.equal(scene.get('b')?.children.get('Body')?.path, 'shape');
+  for (const op of [remove, { ...move, storey: 'first' }]) {
+    assert.throws(() => applyParamDraftOps({ stack }, [move, op]), refused(1, 'unsupported'));
+    assert.deepEqual(stack, before);
+  }
+  // A position change keeps the alias valid.
+  const result = applyParamDraftOps({ stack }, [move]);
+  const moved = composeIfcx(file([...base.data, ...stack[1].data, ...result.layer]));
+  assert.equal(moved.get('b')?.children.get('Body')?.path, 'shape');
+});
+
+it('ifcx-param#95 protects a template inherited through the old placement', () => {
+  const stack = [base, file([{ path: 'wall', inherits: { template: 'ground/Shelf/Body' } }])];
+  const scene = composeIfcx(file(stack.flatMap(layer => layer.data)));
+  assert.equal(scene.get('wall')?.inherits?.template, 'shape');
+  assert.throws(() => applyParamDraftOps({ stack }, [{ ...move, storey: 'first' }]), refused(0, 'unsupported'));
+});

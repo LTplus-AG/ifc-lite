@@ -123,6 +123,26 @@ export class DraftScene {
     return this.composed;
   }
 
+  /** Only the edge to the edited occurrence may disappear or change its target.
+   * Compare resolved paths, including inherited edges, before returning any delta. */
+  checkReferences(before: ReadonlyMap<string, ComposedNode>, edited: string): void {
+    const after = this.compose();
+    for (const [path, node] of before) {
+      const next = after.get(path);
+      if (!next) continue; // A deletion also drops unreferenced baked nodes.
+      for (const [name, child] of node.children) {
+        if (child.path !== edited && next.children.get(name)?.path !== child.path) {
+          throw new ParamWriteError(`The edit would change the reference ${path}/${name}`, 'unsupported');
+        }
+      }
+      for (const [name, target] of Object.entries(node.inherits ?? {})) {
+        if (next.inherits?.[name] !== target || (before.has(target) && !after.has(target))) {
+          throw new ParamWriteError(`The edit would break inheritance at ${path}/${name}`, 'unsupported');
+        }
+      }
+    }
+  }
+
   /** Decisions use effective edges and attributes. Only authored opinions belong in the delta. */
   get(path: string): Readonly<FlatNode> | undefined {
     const prior = this.effective.get(path);

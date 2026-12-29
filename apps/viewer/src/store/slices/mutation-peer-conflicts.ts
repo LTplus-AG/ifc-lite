@@ -25,6 +25,7 @@ const VALUE_EDITS: ReadonlySet<Mutation['type']> = new Set([
  */
 function ownPlace(mutation: Mutation): EditPlace | null {
   const { type, psetName: set, propName: name, attributeName } = mutation;
+  if (type === 'SESSION_EDIT' && movedEntityOf(mutation) !== undefined) return { group: 'placement' };
   if (!VALUE_EDITS.has(type) || mutation.renamedPath || mutation.propertyRename || mutation.renameRemoval || mutation.rows) return null;
   if (type !== 'UPDATE_ATTRIBUTE') return { group: type.includes('QUANTITY') ? 'quantity' : 'property', set, name: replayedRecord(mutation).setOverlay ? undefined : name };
   return attributeName && attributeName[0] !== '@' ? { group: 'attribute', name: plainName(attributeName) } : null;
@@ -80,7 +81,7 @@ export function historyEndedByPeer(
 
   const clashes = (m: Mutation) => {
     if (!onElement(m)) return false;
-    const own = place && movedEntityOf(m) === undefined && !writesList(m) ? ownPlace(m) : null;
+    const own = place && (m.type === 'SESSION_EDIT' || movedEntityOf(m) === undefined) && !writesList(m) ? ownPlace(m) : null;
     return !own || !place || overlap(own, place);
   };
   const clashing = new Set(stacks.flat().filter(clashes).map((m) => tags.get(m.id) ?? m.id));

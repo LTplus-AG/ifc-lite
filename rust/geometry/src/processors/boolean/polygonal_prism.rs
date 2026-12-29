@@ -89,6 +89,7 @@ pub(crate) fn half_space_covers_host(
 
 /// The rule of [`half_space_covers_host`] for one corner. `kept`: the unit normal
 /// towards the kept side.
+#[inline(never)]
 pub(super) fn is_covered(p: &[f32; 3], plane_point: &Point3<f64>, kept: &Vector3<f64>) -> bool {
     let (mut height, mut slack) = (0.0, 0.0);
     for axis in 0..3 {

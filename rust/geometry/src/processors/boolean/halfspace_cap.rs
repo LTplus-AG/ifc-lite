@@ -119,6 +119,8 @@ impl Section {
 
     // The weld can promote a later on-plane point over its first
     // vertex. Remap the actual representative into a seam probe.
+    #[cold]
+    #[inline(never)]
     pub(super) fn representatives(&self, mesh: &Mesh) -> Vec<usize> {
         let mut indices = vec![0; self.pos.len()];
         for (i, p) in mesh.positions.as_chunks::<3>().0.iter().enumerate() {
@@ -140,22 +142,14 @@ impl Section {
         EdgeLedger::section_boundary(&mesh.indices, &self.welded, &self.on_plane)
     }
 
-    pub(super) fn rings(&self) -> impl Iterator<Item = Vec<Point3<f64>>> + '_ {
-        self.boundary
-            .loops
-            .iter()
-            .map(move |ring| ring.iter().map(|&i| self.pos[i as usize]).collect())
-    }
-
-    pub(super) fn loose(&self) -> impl Iterator<Item = Point3<f64>> + '_ {
-        self.boundary
-            .loose
-            .iter()
-            .map(move |&i| self.pos[i as usize])
-    }
+    pub(super) fn pos(&self, id: u32) -> Point3<f64> { self.pos[id as usize] }
+    pub(super) fn weld_count(&self) -> usize { self.pos.len() }
+    pub(super) fn vertex_count(&self) -> usize { self.welded.len() }
+    pub(super) fn loose_ids(&self) -> &[u32] { &self.boundary.loose }
 
     /// An incomplete section never earns a whole-cut verdict. A local
     /// removal trial may instead ask whether its own rims were filled.
+    #[inline(never)]
     pub(super) fn fill(
         self,
         mesh: &mut Mesh,
@@ -203,6 +197,7 @@ pub(super) fn contact_section(
     section(mesh, plane.point, plane.normal, eps, true, spacing)
 }
 
+#[inline(never)]
 fn section(
     mesh: &Mesh,
     plane_point: Point3<f64>,
@@ -300,6 +295,8 @@ struct Boundary {
 /// Remove dangling paths from the walk, never from the mesh. A fin
 /// ending at a ring vertex can face either way. Counting undirected
 /// incidences first avoids choosing a successor by face order.
+#[cold]
+#[inline(never)]
 fn peel_tails(edges: &mut Vec<(u32, u32)>, count: usize) -> Vec<u32> {
     let mut degree = vec![(0usize, 0u32); count];
     for &(a, b) in edges.iter() {
@@ -335,6 +332,7 @@ fn peel_tails(edges: &mut Vec<(u32, u32)>, count: usize) -> Vec<u32> {
 
 /// A dead end or merge invalidates just that walk. Keep its vertices
 /// separate from the rings for the local ledge test.
+#[inline(never)]
 fn section_loops(
     indices: &[u32],
     welded: &[u32],

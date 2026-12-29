@@ -24,6 +24,7 @@ pub(super) use sections::omit_orphan_shafts;
 
 /// A cut between courses can also cross disjoint solids. Reserve edge
 /// subdivision for components with a whole face in the classification band.
+#[inline(never)]
 pub(super) fn clip_contact(
     processor: &ClippingProcessor,
     mesh: &Mesh,
@@ -53,13 +54,13 @@ pub(super) fn clip_contact(
     Some(clip_parts(processor, points, components, plane, eps))
 }
 
-fn compact(points: &[[f32; 3]], indices: impl IntoIterator<Item = u32>) -> Mesh {
+#[inline(never)]
+fn compact(points: &[[f32; 3]], indices: &[u32]) -> Mesh {
     let mut local = Mesh::new();
-    let indices = indices.into_iter();
-    let corners = indices.size_hint().0;
+    let corners = indices.len();
     local.indices.reserve(corners);
     local.positions.reserve(3 * corners);
-    for i in indices {
+    for &i in indices {
         local.indices.push(local.vertex_count() as u32);
         local.positions.extend_from_slice(&points[i as usize]);
     }
@@ -78,6 +79,7 @@ struct Cut {
     original: Option<Mesh>,
 }
 
+#[inline(never)]
 fn clip_parts(
     processor: &ClippingProcessor,
     points: &[[f32; 3]],
@@ -113,7 +115,7 @@ fn clip_parts(
             if covered(&faces) {
                 continue;
             }
-            let local = compact(points, faces.as_flattened().iter().copied());
+            let local = compact(points, faces.as_flattened());
             cuts.push(Cut {
                 spacing: None,
                 mesh: processor.clip_mesh_at(&local, plane, eps),
@@ -123,7 +125,7 @@ fn clip_parts(
             continue;
         };
         for part in parts {
-            let mut mesh = compact(points, part.indices);
+            let mut mesh = compact(points, &part.indices);
             if half_space_covers_host(&mesh, plane.point, plane.normal, true) {
                 if !has_material_behind(&mesh, plane, eps) {
                     result.merge(&processor.clip_mesh_at(&mesh, plane, eps));
@@ -177,23 +179,25 @@ fn clip_parts(
     Ok(result)
 }
 
+#[inline(never)]
 fn remove_covered(mesh: &mut Mesh, plane: &Plane) {
     let points = mesh.positions.as_chunks::<3>().0;
-    mesh.indices = mesh
-        .indices
-        .chunks_exact(3)
-        .filter(|face| {
-            face.iter()
-                .any(|&i| !is_covered(&points[i as usize], &plane.point, &plane.normal))
-        })
-        .flatten()
-        .copied()
-        .collect();
+    let end = mesh.indices.len() / 3 * 3;
+    let mut write = 0;
+    for read in (0..end).step_by(3) {
+        let face = [mesh.indices[read], mesh.indices[read + 1], mesh.indices[read + 2]];
+        if face.iter().any(|&i| !is_covered(&points[i as usize], &plane.point, &plane.normal)) {
+            mesh.indices[write..write + 3].copy_from_slice(&face);
+            write += 3;
+        }
+    }
+    mesh.indices.truncate(write);
 }
 
 /// A clamped edge intersection can still be behind the cut. Give
 /// both open and closed walls the cap's rim. Never flatten a real
 /// retained layer on the positive side.
+#[inline(never)]
 fn align_rim(mesh: &mut Mesh, plane: &Plane, eps: f64) {
     for p in mesh.positions.as_chunks_mut::<3>().0 {
         let point = at(p);
@@ -207,6 +211,7 @@ fn align_rim(mesh: &mut Mesh, plane: &Plane, eps: f64) {
 
 /// Assess the actual joint cap. A missing top elsewhere on an open
 /// shell does not invalidate a complete cut through its walls.
+#[inline(never)]
 fn finish(
     processor: &ClippingProcessor,
     mut group: Vec<Cut>,
@@ -250,6 +255,7 @@ fn finish(
 }
 
 /// `known`: the section of `mesh`, where it was already computed.
+#[inline(never)]
 fn cap(
     mesh: &mut Mesh,
     plane: &Plane,
@@ -280,33 +286,26 @@ fn cap(
 /// A partial fill is evidence for removing an open ledge only when
 /// each removed patch actually borders a closed ring. A loose chain
 /// touching that patch or ring makes the trial inconclusive.
+#[cold] #[inline(never)]
 fn ledges_on_rings(section: &Section, group: &[Cut], plane: &Plane, eps: f64) -> bool {
     use crate::mesh_check::bits_zero_folded;
     use rustc_hash::FxHashSet;
 
-    if !group.iter().any(|part| part.original.is_some()) {
-        return false;
-    }
+    if !group.iter().any(|part| part.original.is_some()) { return false; }
     let key = |p: Point3<f64>| bits_zero_folded([p.x as f32, p.y as f32, p.z as f32]);
-    let loose: FxHashSet<_> = section.loose().map(key).collect();
-    let mut edges = FxHashSet::default();
-    for ring in section.rings() {
-        for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-            let (a, b) = (key(a), key(b));
-            if loose.contains(&a) {
-                return false;
-            }
-            edges.insert((a.min(b), a.max(b)));
+    let loose: FxHashSet<_> = section.loose_ids().iter().map(|&i| key(section.pos(i))).collect();
+    let mut edges: topology::EdgeMap = Default::default();
+    for ring in section.ring_ids() {
+        for k in 0..ring.len() {
+            let a = key(section.pos(ring[k]));
+            let b = key(section.pos(ring[if k + 1 < ring.len() { k + 1 } else { 0 }]));
+            if loose.contains(&a) { return false; }
+            edges.insert(topology::pack_ordered(a, b), [0; 3]);
         }
     }
     for source in group.iter().filter_map(|part| part.original.as_ref()) {
         let points = source.positions.as_chunks::<3>().0;
-        let ledges: Vec<_> = source
-            .indices
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .copied()
+        let ledges: Vec<_> = source.indices.as_chunks::<3>().0.iter().copied()
             .filter(|face| is_own_face(source, face, plane, eps))
             .collect();
         for patch in topology::components(points, &ledges) {
@@ -314,15 +313,11 @@ fn ledges_on_rings(section: &Section, group: &[Cut], plane: &Plane, eps: f64) ->
             for face in patch {
                 let [a, b, c] = face.map(|i| bits_zero_folded(points[i as usize]));
                 for (u, v) in [(a, b), (b, c), (c, a)] {
-                    if loose.contains(&u) {
-                        return false;
-                    }
-                    meets |= edges.contains(&(u.min(v), u.max(v)));
+                    if loose.contains(&u) { return false; }
+                    meets |= edges.contains_key(&topology::pack_ordered(u, v));
                 }
             }
-            if !meets {
-                return false;
-            }
+            if !meets { return false; }
         }
     }
     true
@@ -332,6 +327,7 @@ fn ledges_on_rings(section: &Section, group: &[Cut], plane: &Plane, eps: f64) ->
 /// that reaches deeper than the tolerance has. A thinner one can also be an open
 /// sheet, which has none. It has material if it is closed and some corner lies
 /// behind the plane by more than its rounding.
+#[inline(never)]
 fn has_material_behind(mesh: &Mesh, plane: &Plane, clip_eps: f64) -> bool {
     let away = -plane.normal;
     let is_deep = |p: &[f32; 3]| plane.signed_distance(&at(p)) < -clip_eps;
@@ -343,6 +339,7 @@ fn has_material_behind(mesh: &Mesh, plane: &Plane, clip_eps: f64) -> bool {
 /// The cap moves corners near the plane onto its weld. Beside a wide part that is
 /// coarser than a thin layer, and would press the layer flat. Such corners go back
 /// to where they were in `clipped`, the positions before the cap.
+#[inline(never)]
 fn put_back_layers(mesh: &mut Mesh, clipped: &[f32], plane: &Plane) -> bool {
     let mut restored = false;
     let corners = mesh.positions.as_chunks_mut::<3>().0;
@@ -361,6 +358,7 @@ fn put_back_layers(mesh: &mut Mesh, clipped: &[f32], plane: &Plane) -> bool {
 /// Closed up to exact edge subdivisions and signed zero. Repeated corners are
 /// no faces. An empty mesh is not closed, nor one with a corner that is no number:
 /// its bits would pair with themselves.
+#[inline(never)]
 fn is_closed(mesh: &Mesh) -> bool {
     if mesh.positions.iter().any(|c| !c.is_finite()) {
         return false;
@@ -371,6 +369,7 @@ fn is_closed(mesh: &Mesh) -> bool {
 
 /// Whether the triangle lies on the plane and its material behind it. Faces point
 /// away from their material. One that stands on the plane bounds neither side.
+#[inline(never)]
 fn is_own_face(mesh: &Mesh, triangle: &[u32; 3], plane: &Plane, clip_eps: f64) -> bool {
     let on_plane = |i: u32| {
         corner(mesh, i)

@@ -57,6 +57,29 @@ function fakeHeightGrid(bytes: Uint8Array): CityModelData {
 }
 
 describe('Mapterhorn browser-direct terrain', () => {
+  it('interpolates four adjacent tiles without wrapping beyond a tile row (#13918)', async () => {
+    const zooms: number[] = [];
+    const sample = await readTerrainGround({
+      bounds: [-0.0005, -0.0005, 0.0005, 0.0005],
+      crs: 'EPSG:3857',
+      fetch: async url => {
+        const [, zoom, col, row] = new URL(url).pathname.split('/');
+        zooms.push(Number(zoom));
+        const half = 2 ** (Number(zoom) - 1);
+        const height = (Number(col) < half ? 10 : 20) + (parseInt(row, 10) < half ? 0 : 40);
+        return new Response(new Uint8Array([height]));
+      },
+      decodeTile: async blob => terrariumPixels(new Uint8Array(await blob.arrayBuffer())[0]),
+    });
+    expect(zooms).toEqual([17, 17, 17, 17]);
+    expect(sample(0, 0)).toBe(35);
+    const step = 2 * 20_037_508.342789244 / (512 * 2 ** zooms[0]);
+    expect(sample(511 * step, 2 * step)).toBe(20);
+    expect(sample(-511 * step, -2 * step)).toBe(50);
+    expect(sample(513 * step, 2 * step)).toBeNull();
+    expect(sample(-513 * step, -2 * step)).toBeNull();
+  });
+
   it('decodes Terrarium heights directly with strict fetch policy and falls back to zoom 12 when high zoom is 404', async () => {
     const requestedUrls: string[] = [];
     const fetchMock = async (url: string, init?: RequestInit): Promise<Response> => {
@@ -431,6 +454,17 @@ describe('Planetary Computer Copernicus GLO-30 catalog & signed range transport'
     // 500 + 120 fx = 559.81476, and between them 419.93825 + fy * 139.87651 = 491.86226.
     const z = sampler(466_000, 5_244_000);
     expect(z).toBeCloseTo(491.86226, 3);
+    // Only contributing samples matter. A later grid can fill a hole (#13918).
+    const backup = { ...grid, elevations: new Float32Array(4).fill(123), nodata: new Uint8Array(4) };
+    const geographic = await createElevationGridSampler([grid, backup], 'EPSG:4326');
+    grid.nodata[3] = 1;
+    expect(geographic(8.5, 47.4)).toBe(400);
+    expect(geographic(8.55, 47.35)).toBeCloseTo(123, 10);
+    grid.nodata[3] = 0;
+    grid.elevations[3] = NaN;
+    expect(sampler(466_000, 5_244_000)).toBeNull();
+    grid.elevations[3] = 620;
+    expect(sampler(466_000, 5_244_000)).toBe(z);
     // RD New is up to 170 m off without its datum grid, so no ground is read for it.
     await expect(createElevationGridSampler([grid], 'EPSG:28992')).rejects.toThrow(/required-grid-unavailable/);
   });

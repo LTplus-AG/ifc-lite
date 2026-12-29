@@ -11,7 +11,12 @@ export interface DemandLayer {
   onWarning: (error: Error) => void;
   layer: Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile' | 'fitsBeside' | 'isFull' | 'memoryFreed'>
     & Partial<Pick<UnboundedTileLayer, 'setHlodBoxes'>>;
-  hlod?: { boxes: UnboundedTileMeta[]; origin: readonly [number, number, number]; redraw: () => void };
+  hlod?: {
+    boxes: UnboundedTileMeta[];
+    origin: readonly [number, number, number];
+    modelBounds?: Parameters<UnboundedTileLayer['setHlodBoxes']>[2];
+    redraw: () => void;
+  };
 }
 
 type Point = [number, number, number];
@@ -224,7 +229,7 @@ export class DemandProxies {
     this.changed = false;
     const base = hlod?.boxes ?? this.tiles.filter(t => !t.suppressHlod);
     try {
-      layer.setHlodBoxes?.([...base.filter(box => !this.retired.has(box.tileId)), ...this.extra], hlod?.origin ?? [0, 0, 0]);
+      layer.setHlodBoxes?.([...base.filter(box => !this.retired.has(box.tileId)), ...this.extra], hlod?.origin ?? [0, 0, 0], hlod?.modelBounds);
     } catch (error) {
       // A rejected proxy list must not interrupt demand or retry on every pump.
       this.extra.length = before;

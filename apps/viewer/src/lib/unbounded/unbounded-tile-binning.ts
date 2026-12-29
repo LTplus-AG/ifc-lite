@@ -21,7 +21,7 @@
 import type { UnboundedTileMeta } from './tile-codec.js';
 
 const MAX_ACTIVE_CELLS = 40_000;
-const PRODUCT_HALF_EXTENT_M = 1.5;
+export const PRODUCT_HALF_EXTENT_M = 1.5;
 
 export class SpatialTileBinner {
   private readonly all: UnboundedTileMeta[] = [];

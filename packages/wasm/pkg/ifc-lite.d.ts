@@ -53,6 +53,8 @@ export interface UnboundedScanChunk {
     spatialContainIds: Uint32Array;
     spatialContainCounts: Uint32Array;
     prodWorldXyz: Float32Array;
+    /** Nine per product: the first point of its point list, then the box of the list. NaN when it draws none or none is known. */
+    prodPoints: Float32Array;
     sharedPlaceMats: Float64Array;
     spatialNodeKinds: Uint8Array;
     spatialNodeElevations: Float64Array;

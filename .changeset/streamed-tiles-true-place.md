@@ -1,0 +1,11 @@
+---
+"@ifc-lite/viewer": patch
+"@ifc-lite/wasm": minor
+"@ifc-lite/renderer": minor
+---
+
+A very large IFC file whose placements do not reflect where its geometry sits (such as origin-placed city models) now opens and responds to Home framed on the whole model instead of an empty view around the origin.
+
+The streaming scanner now reads point lists of supported face sets (`IfcTriangulatedFaceSet`, `IfcTriangulatedIrregularNetwork`, and `IfcPolygonalFaceSet`) and transforms their bounds through each product's placement. When more than one in ten resolved products has a bounding box that extends over 16 m from its placement, the opening view, Home bounds, and displaced tile bounds use those drawn extents while keeping existing tile assignment, streaming scan order, and residency unchanged. Models below or at that threshold keep their existing bounds and tiles. Previously scanned files re-scan once (`UNBOUNDED_MANIFEST_VERSION` 9 -> 10).
+
+`UnboundedStreamScanner` exposes a new `prodPoints` column (`first, min, max` per product in file units, `NaN` when unavailable). `UnboundedTileLayer.setHlodBoxes()` accepts an optional `modelBounds` argument included by `getBounds()` and preserved across stand-in proxy updates.

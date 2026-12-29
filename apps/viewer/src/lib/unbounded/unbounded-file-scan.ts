@@ -16,6 +16,7 @@ import { LatePlacements, pick, type ProductColumns } from './unbounded-late-plac
 import { MAX_BLOCKS, MAX_MAPS, MAX_TILES, type ScanCompletePayload, type ScanFrame, type ScanReply, type ScoutResult } from './unbounded-scan-protocol.js';
 import { UnboundedSpatialTreeBuilder } from './unbounded-spatial-tree.js';
 import { hashStripeSample, STRIPE_INTERVAL_BYTES } from './unbounded-stripe-hash.js';
+import { DrawnBoundsTracker, drawnAt, GrowingBox, placementsMislead } from './unbounded-drawn-bounds.js';
 import { SpatialTileBinner } from './unbounded-tile-binning.js';
 
 const WINDOW = 8 * 1024 * 1024;
@@ -106,9 +107,8 @@ function scanScoutHead(head: Uint8Array, tail: Uint8Array): { scout: ScoutResult
   const typeKeys: number[] = [], typeVals: number[] = [];
   const matKeys: number[] = [], matVals: number[] = [];
   const sum = [0, 0, 0];
-  const min = [Infinity, Infinity, Infinity];
-  const max = [-Infinity, -Infinity, -Infinity];
-  let resolved = 0;
+  const placed = new GrowingBox(), drawn = new GrowingBox();
+  let resolved = 0, far = 0;
   const scanner = new UnboundedStreamScanner(false);
   try {
     for (let offset = 0; offset < head.length; offset += WINDOW) {
@@ -125,12 +125,20 @@ function scanScoutHead(head: Uint8Array, tail: Uint8Array): { scout: ScoutResult
       for (let i = 0; i < out.prodIds.length; i++) {
         ids.push(out.prodIds[i]!);
         if (out.prodUnresolvedParent[i]) continue;
-        for (let axis = 0; axis < 3; axis++) {
-          const coord = out.prodWorldXyz[3 * i + axis]! * units.lengthScale;
-          if (resolved < 256) sum[axis] = sum[axis]! + coord;
-          min[axis] = Math.min(min[axis]!, coord);
-          max[axis] = Math.max(max[axis]!, coord);
+        const at = [
+          out.prodWorldXyz[3 * i]! * units.lengthScale,
+          out.prodWorldXyz[3 * i + 1]! * units.lengthScale,
+          out.prodWorldXyz[3 * i + 2]! * units.lengthScale,
+        ];
+        if (resolved < 256) {
+          sum[0] = sum[0]! + at[0]!;
+          sum[1] = sum[1]! + at[1]!;
+          sum[2] = sum[2]! + at[2]!;
         }
+        placed.add(at);
+        const points = drawnAt(out, i, units.lengthScale);
+        drawn.add(points?.min ?? at, points?.max ?? at);
+        if (points?.far) far++;
         resolved++;
       }
     }
@@ -142,6 +150,8 @@ function scanScoutHead(head: Uint8Array, tail: Uint8Array): { scout: ScoutResult
   const needsShift = Math.hypot(...sum) / n > 10_000;
   const rtcZup: ScanFrame['rtcZup'] = needsShift ? [sum[0]! / n, sum[1]! / n, sum[2]! / n] : [0, 0, 0];
   const [x, y, z] = rtcZup;
+  // The first view frames drawn points when placements do not reflect where objects sit (#14545).
+  const { min, max } = placementsMislead(far, resolved) ? drawn : placed;
   const count = Math.min(ids.length, FIRST_PRODUCTS);
   const firstProductIds = new Uint32Array(count);
   for (let i = 0; i < count; i++) firstProductIds[i] = ids[Math.floor(i * ids.length / count)]!;
@@ -174,6 +184,7 @@ export async function* scanFile(
   const index = new EntityBlockIndex(4096, maxBlocks);
   const maps = new Set<number>();
   const binner = new SpatialTileBinner(file.size);
+  const drawn = new DrawnBoundsTracker(frame);
   const firsts = mask ? undefined : new FirstProducts();
   const late = new LatePlacements(read);
   const spatial = new UnboundedSpatialTreeBuilder();
@@ -181,11 +192,13 @@ export async function* scanFile(
   const stripeHashes: string[] = [];
   let totalEntities = 0, oversizedIdCount = 0, truncatedRecordCount = 0;
 
-  function assign({ prodIds, prodRgba8, prodWorldXyz, prodUnresolvedParent }: ProductColumns) {
+  function assign(products: ProductColumns) {
+    const { prodIds, prodRgba8, prodWorldXyz, prodUnresolvedParent } = products;
     const tile = binner.assignBatch({
       prodIds, prodRgba8, prodWorldXyz, prodUnresolvedParent, lengthScale: frame.lengthScale, effRtcX, effRtcY, effRtcZ,
     });
     if (binner.tileCount > MAX_TILES) throw new RangeError('IFC tile metadata budget exceeded');
+    drawn.observeBatch(products, tile.tileKeys);
     return tile;
   }
 
@@ -237,10 +250,11 @@ export async function* scanFile(
   for await (const products of late.rest(index)) {
     yield { kind: 'scanBatch', batch: assign(products), bytesScanned: file.size, totalEntities };
   }
+  const { tiles, boundsMinYup, boundsMaxYup } = drawn.resolve(binner);
   return {
     totalEntities, oversizedIdCount, truncatedRecordCount, totalProducts: binner.totalProducts,
-    stripeHashes, knownRepMapIds: Uint32Array.from(maps), blocks, tiles: binner.tiles, joinedBlocks: index.mergeCount > 0,
-    boundsMinYup: binner.getBoundsMinYup(), boundsMaxYup: binner.getBoundsMaxYup(),
+    stripeHashes, knownRepMapIds: Uint32Array.from(maps), blocks, tiles, joinedBlocks: index.mergeCount > 0,
+    boundsMinYup, boundsMaxYup,
     spatialTree: spatial.finalize(),
   };
 }

@@ -69,7 +69,10 @@ describe('streaming cache boundary (#13165)', () => {
     const { manifest } = warmRecord();
     assert.equal(isValidUnboundedManifest(manifest, manifest.fileSize, manifest.lastModified), true);
     // Version 3, in viewer 18.0.0, has a tile at the origin for each product whose placement the scanner could not follow.
-    assert.equal(isValidUnboundedManifest({ ...manifest, version: 3 }, manifest.fileSize, manifest.lastModified), false);
+    // Versions 5..9 predate drawn point-list bounds for displaced origin-placed models (#14545).
+    for (const version of [3, 5, 6, 7, 8, 9]) {
+      assert.equal(isValidUnboundedManifest({ ...manifest, version }, manifest.fileSize, manifest.lastModified), false, `version ${version}`);
+    }
   });
 
   it('repeats what the scan reported about the units, which a saved index does not read again (#14664)', () => {

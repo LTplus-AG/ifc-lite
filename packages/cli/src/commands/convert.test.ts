@@ -425,6 +425,32 @@ END-ISO`));
       ]);
     });
 
+    it('applies the ifcx-param limits to a file with its data only', async () => {
+      const { dir } = await makeInput();
+      const out = join(dir, 'out.ifcx');
+      const twice = (row: string) => `{"header":{"ifcxVersion":"ifcx_alpha"},"data":[{"path":"b","path":"a","attributes":{"${row}":"A"}}]}`;
+      const plain = join(dir, 'plain.ifcx');
+      await writeFile(plain, twice('acme::row'));
+      captureStdout(); captureStderr();
+      await convertCommand([plain, '--schema', 'IFC5', '--out', out, '--json']);
+      expect(await readFile(out, 'utf-8')).toBe(twice('acme::row'));
+
+      const param = join(dir, 'param.ifcx');
+      await writeFile(param, twice('ifcxparam::row'));
+      const retained = join(dir, 'refused');
+      await writeFile(retained, 'previous export');
+      for (const flags of [
+        ['--schema', 'IFC5'],
+        ['--schema', 'IFC4'],
+        ['--schema', 'IFC4X3', '--ifcx-mode', 'products'],
+      ]) {
+        captureStderr();
+        await expect(convertCommand([param, ...flags, '--out', retained])).rejects.toThrow();
+        expect(stderrBuf).toContain('(duplicateMember)');
+        expect(await readFile(retained, 'utf8')).toBe('previous export');
+      }
+    });
+
     it('round-trips a native IFCX file through IFC4 STEP and upgrades cleanly to IFC4X3', async () => {
       const { dir } = await makeInput();
       const nativeDoc = {

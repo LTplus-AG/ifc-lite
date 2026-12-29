@@ -37,7 +37,9 @@ import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 import { mirrorTreeMoves, storeySourcesBeforeReplay } from '@/lib/collab/room-tree-moves.js';
 import { treeBefore } from '@/lib/collab/tree-relations.js';
 import { ElementInUseError, PartsInUse } from './mutation-parts-in-use.js';
-import { mirrorSlotStep } from './mutation-room-slots.js';
+import { elementStepStatus } from './mutation-room-element-replay.js';
+import { roomMovesGone } from './mutation-room-move.js';
+import { mirrorSlotStep, prepareUnlinkReplay } from './mutation-room-slots.js';
 import { mirrorMetadataReplayStep } from '@/sdk/adapters/store-adapter-metadata.js';
 
 type Get = () => ViewerState;
@@ -115,8 +117,6 @@ export function georefPatch(s: ViewerState, modelId: string, mutation: Mutation,
   return { georefMutations };
 }
 
-import { prepareUnlinkReplay } from './mutation-room-slots.js';
-
 /** One undo or redo: the top mutation, or the whole batch it belongs to. */
 export function replayHistory(get: Get, set: Set, api: StoreApi<ViewerState>, modelId: string, direction: Direction): void {
   if (transientMutationDenialReason()) return;
@@ -125,6 +125,14 @@ export function replayHistory(get: Get, set: Set, api: StoreApi<ViewerState>, mo
   // A new map, since a button may only have been enabled for this.
   if (gap) return set({ [source]: new Map(state[source]), collabGeometryNotice: collabNotice.stepGone(direction, gap.reason) });
   const session = state.collabSession && roomSlotFor(state, modelId) ? state.collabSession : null;
+  const topStack = state[source].get(modelId) ?? [];
+  const topBatch = [...topStep(api, topStack, state.mutationBatchTags)];
+  if (topBatch.length > 1 && (roomMovesGone(state, modelId, topStack.slice(-topBatch.length).reverse(), direction) || topBatch.some((m) => elementStepStatus(state, modelId, m, direction) === 'gone'))) {
+    const raw = topStack.slice(topStack.length - topBatch.length).reverse();
+    set((s) => ({ ...moveTop(s, direction, modelId, raw), collabGeometryNotice: collabNotice.stepGone(direction) }));
+    markReverted(api, modelId, raw, direction === 'undo');
+    return;
+  }
   const replay = () => {
     const store = session && getModelForRef(state, modelId)?.ifcDataStore, view = session && state.getMutationView(modelId);
     const stack = state[stackKeys(direction).source].get(modelId) ?? [];

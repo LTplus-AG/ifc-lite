@@ -77,6 +77,11 @@ export function markGap(beneath: Mutation | Stack, gap: Gap): void {
   if ('id' in beneath) splits.add(beneath);
 }
 
+/** Clear a gap mark that is no longer missing (such as a held hosted creation that returned). */
+export function clearGap(beneath: Mutation | Stack): void {
+  gaps.delete(beneath);
+}
+
 /** The step that is gone above the top of `stack`. */
 export function gapOnTop(stack: Stack | undefined): Gap | undefined {
   return stack && gaps.get(stack.at(-1) ?? stack);

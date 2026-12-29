@@ -8,6 +8,7 @@ import type { StoreApi } from 'zustand';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
 import { hostedHistory } from '@/lib/collab/room-hosted';
 import type { ViewerState } from '../index.js';
+import { bottomGapLike, clearGap, gapOver } from './mutation-history-gap.js';
 import { fileLike, moveChangeSetEntries } from './mutation-history-record.js';
 import { modelEditTarget } from './mutation-modelling-records.js';
 
@@ -57,7 +58,8 @@ export function restoreHeldCreations(api: StoreApi<ViewerState>, modelId: string
   const held = session && suspended.get(session), store = state.models.get(modelId)?.ifcDataStore;
   if (!session || !held?.size || !store?.sharedFile) return;
   const entities = session.doc.getMap('entities');
-  const stack = [...state.undoStacks.get(modelId) ?? []];
+  const original = state.undoStacks.get(modelId) ?? [];
+  const stack = bottomGapLike([...original], original);
   const resumed: Mutation[] = [], tags = new Map(state.mutationBatchTags);
   for (const batch of held) {
     if (batch.modelId !== modelId) continue;
@@ -82,6 +84,10 @@ export function restoreHeldCreations(api: StoreApi<ViewerState>, modelId: string
     if (index < 0) index = stack.length;
     const next = stack[index] && tags.get(stack[index].id);
     while (next && index > 0 && tags.get(stack[index - 1].id) === next) index--;
+    const resumedIds = new Set(batch.records.map(({ step }) => step.id));
+    const beneath: Mutation | readonly Mutation[] = index > 0 ? stack[index - 1] : stack;
+    const gap = gapOver(beneath);
+    if (gap?.reason === 'changed' && gap.command && resumedIds.has(gap.command.id)) clearGap(beneath);
     stack.splice(index, 0, ...steps);
     resumed.push(...steps);
   }

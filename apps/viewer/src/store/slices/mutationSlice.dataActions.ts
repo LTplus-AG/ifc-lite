@@ -16,7 +16,7 @@ import { validatePropertyDataType } from '@ifc-lite/export';
 import { prepareGeorefWrite } from './georef-write.js';
 import { georefEditRefusal } from '@/lib/geo/georef-edit-refusal.js';
 import { pruneStashByModel } from './mutation-mesh-stash.js';
-import { mirroredSession, propertyBefore, rememberPublishedEdit, sharedTypesBefore } from './mutation-room-history.js';
+import { mirroredSession, propertyBefore, rememberPublishedEdit, sharedSetTypesBefore, sharedTypesBefore } from './mutation-room-history.js';
 import { inheritedLocalPropertyDeclaration, mirroredPropertyDataType } from '@/lib/collab/property-type';
 import { isGeorefMutation, pruneMutationHistory } from './mutation-history-prune.js';
 import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
@@ -48,10 +48,10 @@ type DataActions = Pick<MutationSlice,
   | 'setPositionalAttributesBatch' | 'recordMutationBatch' | 'tagMutationBatch'>;
 
 /** Give the room a set that was made or removed as a whole, and let its undo and redo do the same. */
-function sharePropertySet(get: MutationGet, modelId: string, mutation: Mutation): void {
+function sharePropertySet(get: MutationGet, modelId: string, mutation: Mutation, setBefore: ReturnType<typeof sharedSetTypesBefore>): void {
   get().mirrorPropertySet(modelId, mutation.entityId, mutation.psetName!);
   const session = mirroredSession(get(), modelId);
-  if (session) rememberPublishedEdit(mutation, session);
+  if (session) rememberPublishedEdit(mutation, session, { setBefore });
 }
 
 export const createDataActions = (set: MutationSet, get: MutationGet, { record, editTogether } = historyRecorder(set, get)): DataActions => ({
@@ -231,10 +231,11 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
     const view = get().getMutationView(modelId);
     if (!view) return null;
 
+    const setBefore = sharedSetTypesBefore(get(), modelId, view, entityId, psetName);
     const mutation = view.createPropertySet(entityId, psetName, properties);
 
     set((state) => recordHistory(state, modelId, [mutation]));
-    sharePropertySet(get, modelId, mutation);
+    sharePropertySet(get, modelId, mutation, setBefore);
 
     return mutation;
   },
@@ -248,10 +249,11 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
     const view = get().getMutationView(modelId);
     if (!view) return null;
 
+    const setBefore = sharedSetTypesBefore(get(), modelId, view, entityId, psetName);
     const mutation = view.deletePropertySet(entityId, psetName);
 
     set((state) => recordHistory(state, modelId, [mutation]));
-    sharePropertySet(get, modelId, mutation);
+    sharePropertySet(get, modelId, mutation, setBefore);
 
     return mutation;
   },

@@ -20,6 +20,7 @@ import { entityForPath, registerEntityPath, unregisterEntityPath } from '@/lib/c
 import { decodeRoomSlotValue, referencedRoomPaths } from '@/lib/collab/entity-reference-wire.js';
 import { rememberRoomAttributes, type RoomMap } from '@/lib/collab/room-attribute-restore.js';
 import { roomStoreFor } from '@/lib/collab/room-model-target.js';
+import { applyRoomTreeEdgeMoves, roomHoldersOf, type RoomTreeEdgeMove } from '@/lib/collab/room-tree-moves.js';
 import { attributeNamesForStore } from '@/lib/collab/schema-attribute-names.js';
 import type { ViewerState } from '../index.js';
 import { ElementInUseError } from './mutation-parts-in-use.js';
@@ -38,6 +39,10 @@ export interface ElementStep {
   made: readonly string[];
   gone: readonly string[];
   slots: readonly ElementSlot[];
+  /** Room tree edge moves of existing elements performed by the action (#14874). */
+  moves: readonly RoomTreeEdgeMove[];
+  /** Child-list wire values of tree relationships in `made` or `gone`, as written by this action. */
+  lists: ReadonlyMap<string, unknown>;
   /** The number of each record named here. */
   ids: ReadonlyMap<string, number>;
   /** Shapes the room may not have got before the element was taken out. */
@@ -69,20 +74,78 @@ export const classIn = (attributes: Readonly<Record<string, unknown>> | undefine
 export const childListOf = (type: string | undefined): string | undefined => /^IFCRELCONTAINEDINSPATIALSTRUCTURE$/i.test(type ?? '') ? 'RelatedElements'
   : /^IFCREL(AGGREGATES|NESTS)$/i.test(type ?? '') ? 'RelatedObjects' : undefined;
 
-/** Whether an element that the step does not name belongs to `path` now. It would lose its place, or go with it. */
-function holdsOthers(entities: RoomEntities, path: string, { made, gone }: ElementStep): boolean {
+/** The parent reference slot of a tree relationship; undefined for another record. */
+export const parentSlotOf = (type: string | undefined): string | undefined => /^IFCRELCONTAINEDINSPATIALSTRUCTURE$/i.test(type ?? '') ? 'RelatingStructure'
+  : /^IFCREL(AGGREGATES|NESTS)$/i.test(type ?? '') ? 'RelatingObject' : undefined;
+
+/** Whether an element that the step does not name or move out belongs to `path` now. It would lose its place, or go with it. */
+function holdsOthers(entities: RoomEntities, path: string, step: ElementStep, direction: Direction): boolean {
+  const { made, gone, moves, slots } = step;
+  const ownType = classIn({ 'bsi::ifc::class': liveAttribute(entities, path, 'bsi::ifc::class') });
+  // A tree relationship's own child list is verified verbatim by `step.lists` in `hasSide`.
+  if (childListOf(ownType)) return false;
+  const leavingSet = new Set(direction === 'undo' ? made : gone);
+  const movedOut = new Set(moves.filter((m) => (direction === 'undo' ? m.to : m.from) === path).map((m) => m.child));
+  const exempt = (child: string) => made.includes(child) || gone.includes(child) || movedOut.has(child);
   const children = (entities.get(path) as RoomMap | undefined)?.get('children') as RoomMap | undefined;
-  const list = childListOf(classIn({ 'bsi::ifc::class': liveAttribute(entities, path, 'bsi::ifc::class') }));
-  const held = referencedRoomPaths(list && liveAttribute(entities, path, list));
-  for (const [, child] of children?.entries() ?? []) held.add(String(child));
-  return [...held].some((child) => entities.has(child) && !made.includes(child) && !gone.includes(child));
+  for (const [, child] of children?.entries() ?? []) {
+    const childPath = String(child);
+    if (entities.has(childPath) && !exempt(childPath)) return true;
+  }
+  const toSide: Side = direction === 'undo' ? 'before' : 'after';
+  for (const [relPath] of entities.entries()) {
+    if (leavingSet.has(relPath)) continue;
+    const relType = classIn({ 'bsi::ifc::class': liveAttribute(entities, relPath, 'bsi::ifc::class') });
+    const parentSlot = parentSlotOf(relType), list = childListOf(relType);
+    if (!parentSlot || !list || !referencedRoomPaths(liveAttribute(entities, relPath, parentSlot)).has(path)) continue;
+    const rewritten = slots.find((s) => s.path === relPath && s.name === list);
+    const held = referencedRoomPaths(rewritten ? rewritten[toSide] : liveAttribute(entities, relPath, list));
+    if ([...held].some((child) => entities.has(child) && !exempt(child))) return true;
+  }
+  return false;
+}
+
+function moveHolds(move: RoomTreeEdgeMove, side: Side, holdersOf: (path: string) => readonly string[], has: (path: string) => boolean): boolean {
+  if (!has(move.child)) return false;
+  const expected = side === 'after' ? move.to : move.from;
+  const current = holdersOf(move.child);
+  if (expected === null) return current.length === 0;
+  return has(expected) && current.length > 0 && current.every((holder) => holder === expected);
+}
+
+/** Whether every directed tree-move target exists (with a `children` map) after `coming` is restored and `leaving` leaves. */
+export function moveTargetsAvailable(
+  step: ElementStep,
+  to: Side,
+  hasTarget: (path: string) => boolean,
+  has: (path: string) => boolean = hasTarget,
+): boolean {
+  if (step.moves.length === 0) return true;
+  const [leaving, coming] = to === 'before' ? [step.made, step.gone] : [step.gone, step.made];
+  const leavingSet = new Set(leaving), comingSet = new Set(coming);
+  return step.moves.every((move) => {
+    if (leavingSet.has(move.child)) return false;
+    const target = to === 'before' ? move.from : move.to;
+    if (target === null) return true;
+    if (leavingSet.has(target)) return false;
+    return has(target) ? hasTarget(target) : comingSet.has(target);
+  });
 }
 
 /** Whether everything is as the action had it on this side. A part that something else used was left there. */
-export function hasSide(step: ElementStep, side: Side, has: (path: string) => boolean, holds: (slot: ElementSlot, wire: unknown) => boolean): boolean {
+export function hasSide(
+  step: ElementStep,
+  side: Side,
+  has: (path: string) => boolean,
+  holds: (slot: ElementSlot, wire: unknown) => boolean,
+  holdersOf: (path: string) => readonly string[],
+  listOf: (path: string) => unknown,
+): boolean {
   const [there, absent] = side === 'after' ? [step.made, step.gone] : [step.gone, step.made];
   return there.every(has) && absent.every((path) => !has(path) || isPart(path))
-    && step.slots.every((slot) => has(slot.path) && holds(slot, slot[side]));
+    && there.every((path) => !step.lists.has(path) || sameWire(listOf(path), step.lists.get(path)))
+    && step.slots.every((slot) => has(slot.path) && holds(slot, slot[side]))
+    && step.moves.every((move) => moveHolds(move, side, holdersOf, has));
 }
 
 /** The record that `copy` was, for the model on screen; null when its class is not known. */
@@ -124,6 +187,32 @@ function partsInUse(entities: RoomEntities, leaving: ReadonlySet<string>, slots:
 /** The two halves as the model's own undo has them: both work on a deletion of one record. */
 export interface Halves { takeOut(deletion: Mutation): void; putBack(deletion: Mutation): void }
 
+function liveListOf(entities: RoomEntities, path: string): unknown {
+  const list = childListOf(classIn({ 'bsi::ifc::class': liveAttribute(entities, path, 'bsi::ifc::class') }));
+  return list ? liveAttribute(entities, path, list) : undefined;
+}
+
+/** Pre-flight status of an element step, so a mixed batch does not apply half its steps when this one is gone. */
+export function elementStepStatus(state: ViewerState, modelId: string, mutation: Mutation, direction: Direction): 'apply' | 'noop' | 'gone' | 'forbidden' | null {
+  const step = steps.get(mutation);
+  if (!step) return null;
+  const session = state.collabSession, store = roomStoreFor(state, modelId), view = state.getMutationView(modelId);
+  if (!session || !store || !view || !publishedInSession(mutation, session)) return 'gone';
+  const entities: RoomEntities = session.doc.getMap<RoomMap>('entities'), has = (path: string) => entities.has(path);
+  const hasTarget = (path: string) => Boolean((entities.get(path) as RoomMap | undefined)?.get('children'));
+  const [from, to]: [Side, Side] = direction === 'undo' ? ['after', 'before'] : ['before', 'after'];
+  const holds = ({ path, name }: ElementSlot, wire: unknown) => sameWire(liveAttribute(entities, path, name), wire);
+  const holders = (path: string) => roomHoldersOf(session.doc, path);
+  const listOf = (path: string) => liveListOf(entities, path);
+  if (hasSide(step, to, has, holds, holders, listOf)) return 'noop';
+  const [leaving, coming] = direction === 'undo' ? [step.made, step.gone] : [step.gone, step.made];
+  const back = coming.filter((path) => !has(path));
+  if (!hasSide(step, from, has, holds, holders, listOf) || back.some((path) => !deletedRoomEntity(session.doc, path))) return 'gone';
+  if (!moveTargetsAvailable(step, to, hasTarget, has)) return 'gone';
+  if (leaving.some((path) => holdsOthers(entities, path, step, direction))) return 'gone';
+  return state.canCollabEdit() ? 'apply' : 'forbidden';
+}
+
 /** Nothing for another kind of step. Throws, with everything as it was, when the room does not take it. */
 export function replayElementStep(get: () => ViewerState, set: (patch: Partial<ViewerState>) => void, modelId: string,
   mutation: Mutation, direction: Direction, { takeOut, putBack }: Halves): void {
@@ -133,13 +222,17 @@ export function replayElementStep(get: () => ViewerState, set: (patch: Partial<V
   const say = () => set({ collabGeometryNotice: collabNotice.stepGone(direction) });
   if (!session || !store || !view || !publishedInSession(mutation, session)) return say();
   const entities: RoomEntities = session.doc.getMap<RoomMap>('entities'), has = (path: string) => entities.has(path);
+  const hasTarget = (path: string) => Boolean((entities.get(path) as RoomMap | undefined)?.get('children'));
   const [from, to]: [Side, Side] = direction === 'undo' ? ['after', 'before'] : ['before', 'after'];
   const holds = ({ path, name }: ElementSlot, wire: unknown) => sameWire(liveAttribute(entities, path, name), wire);
-  if (hasSide(step, to, has, holds)) return;
+  const holders = (path: string) => roomHoldersOf(session.doc, path);
+  const listOf = (path: string) => liveListOf(entities, path);
+  if (hasSide(step, to, has, holds, holders, listOf)) return;
   const [leaving, coming] = direction === 'undo' ? [step.made, step.gone] : [step.gone, step.made];
   const back = coming.filter((path) => !has(path)), copies = new Map(back.map((path) => [path, deletedRoomEntity(session.doc, path)]));
-  if (!hasSide(step, from, has, holds) || [...copies.values()].includes(undefined)) return say();
-  if (leaving.some((path) => holdsOthers(entities, path, step))) return say();
+  if (!hasSide(step, from, has, holds, holders, listOf) || [...copies.values()].includes(undefined)) return say();
+  if (!moveTargetsAvailable(step, to, hasTarget, has)) return say();
+  if (leaving.some((path) => holdsOthers(entities, path, step, direction))) return say();
   if (!state.canCollabEdit()) throw new Error('this person can no longer edit in the room');
   const stay = partsInUse(entities, new Set(leaving), step.slots, to);
 
@@ -168,6 +261,9 @@ export function replayElementStep(get: () => ViewerState, set: (patch: Partial<V
       const id = idOf(path);
       undo.push(rememberRoomAttributes(session, store, id));
       if (state.mirrorAttributeEdit(modelId, id, `${PROPERTY}${name}`, wire) === false) throw new Error(`the room did not take #${id}.${name}`);
+    }
+    if (step.moves.length > 0) {
+      undo.push(applyRoomTreeEdgeMoves(session, step.moves, direction));
     }
     for (const path of [...leaving].reverse()) {
       if (stay.has(path) || !has(path)) continue;

@@ -79,7 +79,7 @@ export function historyEndedByPeer(
   const whole = new Set<string>();
   for (const m of stacks.flat()) {
     const tag = tags.get(m.id);
-    if (tag !== undefined && (addsOrDeletes(m) || movedEntityOf(m) !== undefined || writesList(m))) whole.add(tag);
+    if (tag !== undefined && (addsOrDeletes(m) || elementStepOf(m) !== undefined || movedEntityOf(m) !== undefined || writesList(m))) whole.add(tag);
   }
 
   const clashes = (m: Mutation) => {

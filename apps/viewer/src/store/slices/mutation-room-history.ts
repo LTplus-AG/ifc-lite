@@ -21,9 +21,10 @@ import type { LocalPlacement } from '@ifc-lite/collab';
 import type { ViewerState } from '../index.js';
 import { resolve as translate } from '@/i18n/registry';
 import { pathForEntity } from '@/lib/collab/entity-paths.js';
-import { PROPERTY_TYPE_NAMES, toScalar } from '@/lib/collab/quantity-set-send.js';
+import { normalizedUnit, PROPERTY_TYPE_NAMES, toScalar } from '@/lib/collab/quantity-set-send.js';
 import { roomSlotFor, roomStoreFor } from '@/lib/collab/room-model-target.js';
 import { hasRoomPropertyApi, roomPropertyApi } from '@/lib/collab/room-property-api.js';
+import type { RoomTreeEdgeMove } from '@/lib/collab/room-tree-moves.js';
 import { noteOrigin } from '@/lib/collab/sent-edits.js';
 
 interface ValueTypes { type: PropertyValueType; dataType?: string }
@@ -36,6 +37,8 @@ interface PublishedEdit {
   forward?: ValueTypes;
   /** The property's types before the edit, which an undo restores. Absent when it did not exist or was not loaded. */
   inverse?: ValueTypes;
+  /** Room declarations that differ from the local rows a whole-set undo restores. */
+  setBefore?: ReadonlyMap<string, ValueTypes>;
   /** The attribute's value before the edit, which an undo publishes: null when it was unset. Absent when the caller
    * did not know it. */
   attributePrior?: string | null;
@@ -48,6 +51,7 @@ interface PublishedEdit {
 
 const published = new WeakMap<Mutation, PublishedEdit>();
 const movedEntities = new WeakMap<Mutation, number>();
+const publishedMoves = new WeakMap<Mutation, { session: symbol; moves: readonly RoomTreeEdgeMove[] }>();
 const unmirrored = new WeakSet<Mutation>();
 const sessionTokens = new WeakMap<Session, symbol>();
 
@@ -90,6 +94,30 @@ export function sharedTypesBefore(state: ViewerState, session: Session, modelId:
   return { type: types.type, dataType: there.type === PROPERTY_TYPE_NAMES[types.type] ? undefined : there.type };
 }
 
+/** A panel can publish IfcText while the file-backed view still shows IfcLabel (#14874).
+ * Read the matching room members before replacing the set, while they still exist. */
+export function sharedSetTypesBefore(
+  state: ViewerState, modelId: string, view: MutablePropertyView, entityId: number, set: string,
+): ReadonlyMap<string, ValueTypes> | undefined {
+  const session = mirroredSession(state, modelId);
+  if (!session?.doc || !hasRoomPropertyApi()) return undefined;
+  const store = roomStoreFor(state, modelId), path = store && pathForEntity(store, entityId);
+  if (!path) return undefined;
+  const types = new Map<string, ValueTypes>();
+  for (const { properties } of view.getForEntity(entityId, undefined, { asked: (name) => name === set })) {
+    for (const { name, value, type, dataType, unit } of properties) {
+      const held = roomPropertyApi().getPropertyValue(session.doc, path, set, name);
+      if (!held || typeof held.type !== 'string' || held.value !== toScalar(value)) continue;
+      if (normalizedUnit(held.unit) !== normalizedUnit(unit)) continue;
+      const implicit = PROPERTY_TYPE_NAMES[type] ?? 'IfcLabel';
+      if (held.type.toUpperCase() !== (dataType ?? implicit).toUpperCase()) {
+        types.set(name, { type, dataType: held.type === implicit ? undefined : held.type });
+      }
+    }
+  }
+  return types.size ? types : undefined;
+}
+
 /** The element a recorded move moved, whose mutation is its placement point's: a peer edit of it must clear the move. */
 export function movedEntityOf(mutation: Mutation): number | undefined {
   return movedEntities.get(mutation) ?? published.get(mutation)?.placement?.entityId;
@@ -108,6 +136,19 @@ export function publishedInSession(mutation: Mutation, session: Session): boolea
 export function publishedEdit(mutation: Mutation, session: Session): Omit<PublishedEdit, 'session'> | undefined {
   const edit = published.get(mutation);
   return edit?.session === tokenOf(session) ? edit : undefined;
+}
+
+/** Remember the room tree edge moves that a forward action published into `session` (#14874). */
+export function rememberTreeMoves(mutations: readonly Mutation[], session: Session, moves: readonly RoomTreeEdgeMove[]): void {
+  if (moves.length === 0) return;
+  const entry = { session: tokenOf(session), moves: [...moves] };
+  for (const mutation of mutations) publishedMoves.set(mutation, entry);
+}
+
+/** Room tree edge moves recorded for `mutation` in `session`, if any. */
+export function publishedTreeMoves(mutation: Mutation, session: Session): readonly RoomTreeEdgeMove[] | undefined {
+  const entry = publishedMoves.get(mutation);
+  return entry?.session === tokenOf(session) ? entry.moves : undefined;
 }
 
 export const PLACEMENT_RECORD_TYPES: ReadonlySet<string> = new Set([
@@ -211,8 +252,10 @@ function publishStep(state: ViewerState, modelId: string, mutation: Mutation, ed
     );
     return true;
   }
-  if (mutation.type === 'CREATE_PROPERTY_SET' || mutation.type === 'DELETE_PROPERTY_SET') {
-    if (psetName) state.mirrorPropertySet(modelId, entityId, psetName);
+  if (mutation.type === 'CREATE_PROPERTY_SET' || mutation.type === 'DELETE_PROPERTY_SET'
+    || (mutation.setOverlay && psetName && mutation.type.includes('PROPERTY'))) {
+    if (psetName && direction === 'undo' && edit.setBefore) state.mirrorPropertySet(modelId, entityId, psetName, edit.setBefore);
+    else if (psetName) state.mirrorPropertySet(modelId, entityId, psetName);
     return true;
   }
   if (!psetName || !propName) return true;

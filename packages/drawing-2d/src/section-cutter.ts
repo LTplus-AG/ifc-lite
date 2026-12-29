@@ -26,12 +26,8 @@ import {
 import { PolygonBuilder } from './polygon-builder.js';
 import { OpenSurfaceIndex } from './open-surface.js';
 import { cutPointNoiseCoord } from './cut-noise.js';
-import { intersectTrianglePlane, viewedSide } from './plane-side.js';
+import { intersectTrianglePlane, vertexPlaneEpsilon, viewedSide } from './plane-side.js';
 import { yieldForPaint } from '@ifc-lite/data/yield';
-
-/** Matches `PLANE_EPSILON` and the float32 ULP scale in `plane-side.ts`. */
-const PLANE_EPSILON = 1e-5;
-const TWO_POW_NEG_22 = 2 ** -22;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // SECTION CUTTER CLASS
@@ -150,10 +146,7 @@ export class SectionCutter {
         const d = hasOrigin
           ? (px + ox) * nx + (py + oy) * ny + (pz + oz) * nz - dist
           : px * nx + py * ny + pz * nz - dist;
-        const eps = Math.max(
-          PLANE_EPSILON,
-          (Math.abs(nx * px) + Math.abs(ny * py) + Math.abs(nz * pz)) * TWO_POW_NEG_22,
-        );
+        const eps = vertexPlaneEpsilon(px, py, pz, nx, ny, nz);
         if (d * viewed > eps) {
           sides[v] = 1;
           hasViewed = true;
@@ -219,18 +212,9 @@ export class SectionCutter {
       const d1 = w1x * nx + w1y * ny + w1z * nz - dist;
       const d2 = w2x * nx + w2y * ny + w2z * nz - dist;
 
-      const e0 = Math.max(
-        PLANE_EPSILON,
-        (Math.abs(nx * p0x) + Math.abs(ny * p0y) + Math.abs(nz * p0z)) * TWO_POW_NEG_22,
-      );
-      const e1 = Math.max(
-        PLANE_EPSILON,
-        (Math.abs(nx * p1x) + Math.abs(ny * p1y) + Math.abs(nz * p1z)) * TWO_POW_NEG_22,
-      );
-      const e2 = Math.max(
-        PLANE_EPSILON,
-        (Math.abs(nx * p2x) + Math.abs(ny * p2y) + Math.abs(nz * p2z)) * TWO_POW_NEG_22,
-      );
+      const e0 = vertexPlaneEpsilon(p0x, p0y, p0z, nx, ny, nz);
+      const e1 = vertexPlaneEpsilon(p1x, p1y, p1z, nx, ny, nz);
+      const e2 = vertexPlaneEpsilon(p2x, p2y, p2z, nx, ny, nz);
 
       if (sides === null) {
         const s0 = d0 * viewed > e0;

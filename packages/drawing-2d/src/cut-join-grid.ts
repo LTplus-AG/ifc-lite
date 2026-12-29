@@ -11,6 +11,12 @@
 import type { Point2D } from './types.js';
 
 const MAX_STAMP = 0x7fffffff;
+const MAX_CELL_MEMBERSHIPS_PER_FACE = 8;
+const MIN_CELL_MEMBERSHIP_BUDGET = 65_536;
+
+function clampCell(value: number, min: number, size: number, limit: number): number {
+  return Math.max(0, Math.min(limit, Math.floor((value - min) / size)));
+}
 
 export interface FaceBox {
   x0: number;
@@ -112,7 +118,11 @@ export class FaceBoxIndex {
   private readonly seen: Int32Array;
   private stamp = 0;
 
-  /** Build a spatial index, or return `null` when any box/extent is non-finite so callers fall back to linear scan. */
+  /**
+   * Build a spatial index, or return `null` when any box/extent is non-finite or
+   * dense overlap would exceed the cell-membership budget, so callers fall back
+   * to the linear scan.
+   */
   static tryCreate(boxes: readonly FaceBox[]): FaceBoxIndex | null {
     if (boxes.length === 0) return null;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -129,27 +139,49 @@ export class FaceBoxIndex {
     const spanX = maxX - minX;
     const spanY = maxY - minY;
     if (!Number.isFinite(spanX) || !Number.isFinite(spanY)) return null;
-    return new FaceBoxIndex(boxes, minX, minY, spanX, spanY);
+
+    const count = boxes.length;
+    const w = Math.max(spanX, 1e-9);
+    const h = Math.max(spanY, 1e-9);
+    const cellSize = Math.max(Math.sqrt((w * h) / count), Math.max(w, h) / (2 * count), 1e-9);
+    const nx = Math.max(1, Math.min(2 * count, Math.ceil(w / cellSize)));
+    const ny = Math.max(1, Math.min(2 * count, Math.ceil(h / cellSize)));
+    const sizeX = Math.max(w / nx, 1e-9);
+    const sizeY = Math.max(h / ny, 1e-9);
+    const maxMemberships = Math.max(MAX_CELL_MEMBERSHIPS_PER_FACE * count, MIN_CELL_MEMBERSHIP_BUDGET);
+
+    let totalMemberships = 0;
+    for (let i = 0; i < count; i++) {
+      const b = boxes[i];
+      const x0 = clampCell(b.x0, minX, sizeX, nx - 1);
+      const x1 = clampCell(b.x1, minX, sizeX, nx - 1);
+      const y0 = clampCell(b.y0, minY, sizeY, ny - 1);
+      const y1 = clampCell(b.y1, minY, sizeY, ny - 1);
+      if (x1 >= x0 && y1 >= y0) {
+        totalMemberships += (x1 - x0 + 1) * (y1 - y0 + 1);
+        if (totalMemberships > maxMemberships) return null;
+      }
+    }
+
+    return new FaceBoxIndex(boxes, minX, minY, nx, ny, sizeX, sizeY);
   }
 
   private constructor(
     private readonly boxes: readonly FaceBox[],
     minX: number,
     minY: number,
-    spanX: number,
-    spanY: number,
+    nx: number,
+    ny: number,
+    sizeX: number,
+    sizeY: number,
   ) {
-    const count = Math.max(1, boxes.length);
-    const w = Math.max(spanX, 1e-9);
-    const h = Math.max(spanY, 1e-9);
-    const cellSize = Math.max(Math.sqrt((w * h) / count), Math.max(w, h) / (2 * count), 1e-9);
-    this.nx = Math.max(1, Math.min(2 * count, Math.ceil(w / cellSize)));
-    this.ny = Math.max(1, Math.min(2 * count, Math.ceil(h / cellSize)));
+    this.nx = nx;
+    this.ny = ny;
     this.minX = minX;
     this.minY = minY;
-    this.sizeX = Math.max(w / this.nx, 1e-9);
-    this.sizeY = Math.max(h / this.ny, 1e-9);
-    this.cells = Array.from({ length: this.nx * this.ny }, () => []);
+    this.sizeX = sizeX;
+    this.sizeY = sizeY;
+    this.cells = Array.from({ length: nx * ny }, () => []);
     this.seen = new Int32Array(boxes.length);
 
     for (let i = 0; i < boxes.length; i++) {
@@ -157,13 +189,13 @@ export class FaceBoxIndex {
       const y0 = this.cellY(b.y0), y1 = this.cellY(b.y1);
       const x0 = this.cellX(b.x0), x1 = this.cellX(b.x1);
       for (let y = y0; y <= y1; y++) {
-        for (let x = x0; x <= x1; x++) this.cells[y * this.nx + x].push(i);
+        for (let x = x0; x <= x1; x++) this.cells[y * nx + x].push(i);
       }
     }
   }
 
-  private cellX(x: number): number { return Math.max(0, Math.min(this.nx - 1, Math.floor((x - this.minX) / this.sizeX))); }
-  private cellY(y: number): number { return Math.max(0, Math.min(this.ny - 1, Math.floor((y - this.minY) / this.sizeY))); }
+  private cellX(x: number): number { return clampCell(x, this.minX, this.sizeX, this.nx - 1); }
+  private cellY(y: number): number { return clampCell(y, this.minY, this.sizeY, this.ny - 1); }
 
   candidatesAt(m: Point2D, selfFace: number, touching: readonly number[], out: number[]): void {
     if (this.stamp >= MAX_STAMP) {

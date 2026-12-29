@@ -26,6 +26,7 @@ import type {
   Point2D,
   SectionPlaneConfig,
 } from './index.js';
+import { FaceBoxIndex, type FaceBox } from './cut-join-grid.js';
 
 function countedPoint(x: number, y: number, onX?: () => void, onY?: () => void): Point2D {
   return {
@@ -431,6 +432,67 @@ describe('drawing-2d large-model algorithmic & allocation reductions', () => {
     // Every wall in the connected chain gets a trimmed outline; interior seam lines are removed.
     expect(joined.polygons.every((p) => p.outline !== undefined)).toBe(true);
     expect(joined.cutLines).toHaveLength(0);
+  });
+
+  it('joinLikeCuts falls back to linear face scan when dense overlapping faces exceed FaceBoxIndex budget', () => {
+    // 280 nested same-key squares inside [0, 10] × [0, 10] (step 0.002 > JOIN_CONTACT):
+    // FaceBoxIndex computes a 17 × 17 = 289 cell grid where every box covers all 289 cells,
+    // totaling 280 × 289 = 80,920 cell memberships > max(8 * 280, 65_536) = 65,536.
+    // FaceBoxIndex.tryCreate must return null and fall back to the linear scan.
+    const overlapCount = 280;
+    const step = 0.002;
+    const polygons: DrawingPolygon[] = [];
+    const denseBoxes: FaceBox[] = [];
+    const sparseBoxes: FaceBox[] = [];
+    for (let i = 0; i < overlapCount; i++) {
+      const inset = i * step;
+      polygons.push(makeRectPolygon(inset, inset, 10 - inset, 10 - inset, i + 1, 42));
+      denseBoxes.push({ x0: inset, y0: inset, x1: 10 - inset, y1: 10 - inset });
+      sparseBoxes.push({ x0: i, y0: 0, x1: i + 1, y1: 1 });
+    }
+    // Directly observe the budget guard: dense boxes exceed 65,536 memberships -> null;
+    // sparse same-count control stays well within budget (~559 memberships) -> non-null.
+    expect(FaceBoxIndex.tryCreate(denseBoxes)).toBeNull();
+    expect(FaceBoxIndex.tryCreate(sparseBoxes)).not.toBeNull();
+    const lastInset = (overlapCount - 1) * step;
+    const cutLines: DrawingLine[] = [
+      {
+        line: { start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },
+        category: 'cut',
+        visibility: 'visible',
+        entityId: 1,
+        ifcType: 'IfcWall',
+        modelIndex: 0,
+        depth: 0,
+      },
+      {
+        line: { start: { x: step, y: step }, end: { x: 10 - step, y: step } },
+        category: 'cut',
+        visibility: 'visible',
+        entityId: 2,
+        ifcType: 'IfcWall',
+        modelIndex: 0,
+        depth: 0,
+      },
+      {
+        line: { start: { x: lastInset, y: lastInset }, end: { x: 10 - lastInset, y: lastInset } },
+        category: 'cut',
+        visibility: 'visible',
+        entityId: overlapCount,
+        ifcType: 'IfcWall',
+        modelIndex: 0,
+        depth: 0,
+      },
+    ];
+
+    const joined = joinLikeCuts(polygons, cutLines);
+    expect(joined.polygons).toHaveLength(overlapCount);
+    // Outermost square keeps its full unmodified boundary; every inner square is completely interior.
+    expect(joined.polygons[0].outline).toBeUndefined();
+    expect(joined.polygons.slice(1).every((p) => Array.isArray(p.outline) && p.outline.length === 0)).toBe(true);
+    // Outer cut line stays; interior cut lines on inner squares are trimmed away.
+    expect(joined.cutLines).toHaveLength(1);
+    expect(joined.cutLines[0].entityId).toBe(1);
   });
 
   it('deduplicateLines handles midpoint boundary rounding, huge fallback cross-checks, and overflowing sums', () => {

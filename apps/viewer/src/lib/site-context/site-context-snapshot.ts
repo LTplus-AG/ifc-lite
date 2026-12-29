@@ -10,6 +10,7 @@ import {
 import type { ModelSpatialReference } from '@ifc-lite/geometry';
 
 import {
+  BUILDING_HEIGHTS_NOT_MEASURED,
   FOOTPRINT_GROUND_UNAVAILABLE,
   FOOTPRINT_PREVIEW_UNPLACED,
   FOOTPRINT_SOURCE_HEIGHTS_EMPTY,
@@ -18,6 +19,7 @@ import {
 } from './site-context-issue-codes';
 
 export {
+  BUILDING_HEIGHTS_NOT_MEASURED,
   FOOTPRINT_GROUND_UNAVAILABLE,
   FOOTPRINT_PREVIEW_UNPLACED,
   FOOTPRINT_SOURCE_HEIGHTS_EMPTY,

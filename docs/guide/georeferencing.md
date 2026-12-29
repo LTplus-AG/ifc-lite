@@ -25,6 +25,8 @@ The same controls are in the **Properties** panel: select the model and choose *
 4. Confirm the position. This writes it to the open model and opens the Model workspace. Cancelling the preview leaves the file untouched. A single Undo removes the new placement.
 5. Choose **Adjust placement in 3D** to move and rotate the model in World View. From Site, the panel changes to its **Placement** tab. From Properties with Site closed, the standalone **Placement** panel opens on its **Georeference** tab. Refine the values under **Georeference** and choose **Set as georeference**.
 
+In the open globe or the Location map search box, paste decimal degrees in **latitude, longitude** order and select the result. For example, `40.7128, -74.0060` places a pin in New York. The viewer resolves a complete pair locally. The map and terrain can still make network requests.
+
 To load terrain and neighbouring buildings around a positioned model, open **Site → Layers**. Loading sends a box around the site to the listed providers. See [Site Context](site-context.md) for the available data, its limits and the messages in the panel.
 
 If the model names no height reference, the panel can offer to declare one, for example **Declare EPSG:5709**. Do this only if the model's heights already use that reference. It writes the name of the height reference into the model. It converts no elevation and moves nothing. **Regional coverage** lists the regions with detailed layers and the height reference each one needs.

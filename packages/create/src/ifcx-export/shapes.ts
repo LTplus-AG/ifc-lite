@@ -6,6 +6,7 @@ import { parseBakedName, type ExportElement, type ExportIssue, type ExportMesh }
 import { append } from './append.js';
 import type { Placements } from './frames.js';
 import { isTooLong } from './settable-attributes.js';
+import { SolidWriter } from './solids.js';
 import { bool, DERIVED, enumeration, int, list, real, str, type StepRecords, type StepToken } from './step-records.js';
 
 const VIEWS = new Set([
@@ -64,21 +65,27 @@ export function shapesOf(element: ExportElement, report: ReportLoss): Shape[] {
 
 /** Equal for two occurrences that can share the maps of their type. */
 export function shapesKey(shapes: readonly Shape[]): string {
-  return JSON.stringify(shapes.map(({ identifier, view, parts }) => [identifier, view, parts.map(({ mesh, part }) => [mesh.name, mesh.key, part])]));
+  // Identical stored triangles can have distinct evaluated profiles, or only one successful evaluation.
+  return JSON.stringify(shapes.map(({ identifier, view, parts }) => [identifier, view, parts.map(({ mesh, part }) => [mesh.name, mesh.key, part, mesh.solids])]));
 }
+
+/** The Reference View has no type for solids and triangles together, so one mesh without solids makes all of them triangles. */
+const isSwept = ({ parts }: Shape): boolean => parts.every(({ mesh }) => mesh.solids);
 
 interface RepresentationMap {
   shape: Shape;
   map: StepToken;
 }
 
-/** Contexts, face sets, representations, maps and shape aspects. */
+/** Contexts, geometry, representations, maps and shape aspects. */
 export class ShapeWriter {
   readonly context: StepToken;
   private readonly subcontexts = new Map<string, StepToken>();
+  private readonly solids: SolidWriter;
   private operator: StepToken | undefined;
 
   constructor(private readonly records: StepRecords, private readonly placements: Placements) {
+    this.solids = new SolidWriter(records, placements);
     this.context = records.add('IfcGeometricRepresentationContext', {
       ContextType: str('Model'), CoordinateSpaceDimension: int(3), Precision: real(1e-5), WorldCoordinateSystem: placements.identity,
     });
@@ -86,12 +93,12 @@ export class ShapeWriter {
     this.subcontext({ identifier: 'Body', view: 'MODEL_VIEW' });
   }
 
-  /** Shape of one occurrence, with its own face sets. */
+  /** Shape of one occurrence, with its own geometry. */
   own(shapes: readonly Shape[], mirrored: boolean, kinds: ExportElement['envelopeKinds']): StepToken | undefined {
     if (!shapes.length) return undefined;
-    const written = shapes.map(shape => ({ shape, items: this.faceSets(shape, mirrored) }));
+    const written = shapes.map(shape => ({ shape, items: this.items(shape, mirrored) }));
     const product = this.records.add('IfcProductDefinitionShape', {
-      Representations: list(written.map(({ shape, items }) => this.representation(shape, 'Tessellation', items))),
+      Representations: list(written.map(({ shape, items }) => this.geometry(shape, items.flat()))),
     });
     for (const { shape, items } of written) this.aspects(shape, items, kinds, product);
     return product;
@@ -100,9 +107,9 @@ export class ShapeWriter {
   /** The maps of a type whose occurrences all have these shapes. */
   maps(shapes: readonly Shape[], kinds: ExportElement['envelopeKinds']): RepresentationMap[] {
     return shapes.map(shape => {
-      const items = this.faceSets(shape, false);
+      const items = this.items(shape, false);
       const map = this.records.add('IfcRepresentationMap', {
-        MappingOrigin: this.placements.identity, MappedRepresentation: this.representation(shape, 'Tessellation', items),
+        MappingOrigin: this.placements.identity, MappedRepresentation: this.geometry(shape, items.flat()),
       });
       this.aspects(shape, items, kinds, map);
       return { shape, map };
@@ -145,35 +152,44 @@ export class ShapeWriter {
     });
   }
 
-  private faceSets({ identifier, parts }: Shape, mirrored: boolean): StepToken[] {
-    return parts.map(({ mesh: { points, indices } }) => {
-      const triangles: StepToken[] = [];
-      for (let i = 0; i < indices.length; i += 3) {
-        const [a, b, c] = [indices[i] + 1, indices[i + 1] + 1, indices[i + 2] + 1];
-        triangles.push(list((mirrored ? [a, c, b] : [a, b, c]).map(int)));
-      }
-      return this.records.add('IfcTriangulatedFaceSet', {
-        Coordinates: this.records.add('IfcCartesianPointList3D', {
-          CoordList: list(points.map(([x, y, z]) => list([x, y, mirrored ? -z : z].map(real)))),
-        }),
-        // An envelope is closed by definition. Of a body the file says nothing.
-        Closed: identifier === CLEARANCE ? bool(true) : undefined,
-        CoordIndex: list(triangles),
-      });
+  private geometry(shape: Shape, items: readonly StepToken[]): StepToken {
+    return this.representation(shape, isSwept(shape) ? 'SweptSolid' : 'Tessellation', items);
+  }
+
+  /** The items of each part. */
+  private items(shape: Shape, mirrored: boolean): StepToken[][] {
+    const swept = isSwept(shape);
+    return shape.parts.map(({ mesh }) => (swept && mesh.solids
+      ? mesh.solids.map(solid => this.solids.write(solid, mirrored)) : [this.faceSet(shape.identifier, mesh, mirrored)]));
+  }
+
+  private faceSet(identifier: string, { points, indices }: ExportMesh, mirrored: boolean): StepToken {
+    const triangles: StepToken[] = [];
+    for (let i = 0; i < indices.length; i += 3) {
+      const [a, b, c] = [indices[i] + 1, indices[i + 1] + 1, indices[i + 2] + 1];
+      triangles.push(list((mirrored ? [a, c, b] : [a, b, c]).map(int)));
+    }
+    return this.records.add('IfcTriangulatedFaceSet', {
+      Coordinates: this.records.add('IfcCartesianPointList3D', {
+        CoordList: list(points.map(([x, y, z]) => list([x, y, mirrored ? -z : z].map(real)))),
+      }),
+      // An envelope is closed by definition. Of a body the file says nothing.
+      Closed: identifier === CLEARANCE ? bool(true) : undefined,
+      CoordIndex: list(triangles),
     });
   }
 
   /** One aspect for each envelope and each split part, which is how a reader tells them apart. */
-  private aspects(shape: Shape, items: readonly StepToken[], kinds: ExportElement['envelopeKinds'], of: StepToken): void {
+  private aspects(shape: Shape, items: readonly (readonly StepToken[])[], kinds: ExportElement['envelopeKinds'], of: StepToken): void {
     const envelopes = shape.identifier === CLEARANCE;
     const byPart = new Map<string, StepToken[]>();
     for (const [index, { part }] of shape.parts.entries()) {
-      if (part !== undefined) append(byPart, part, items[index]);
+      if (part !== undefined) for (const item of items[index]) append(byPart, part, item);
     }
     for (const [part, partItems] of byPart) {
       const kind = envelopes ? kinds.get(part) : undefined;
       this.records.add('IfcShapeAspect', {
-        ShapeRepresentations: list([this.representation(shape, 'Tessellation', partItems)]),
+        ShapeRepresentations: list([this.geometry(shape, partItems)]),
         Name: str(part), Description: kind === undefined ? undefined : str(kind),
         ProductDefinitional: bool(!envelopes), PartOfProductDefinitionShape: of,
       });

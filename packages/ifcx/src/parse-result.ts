@@ -7,6 +7,7 @@ import type { MeshData } from './geometry-extractor.js';
 import type { PointCloudExtraction } from './pointcloud-extractor.js';
 import type { IfcxGeoreference } from './georeference.js';
 import type { Evaluator, ParamDiagnostic } from './param/evaluator.js';
+import type { ParametricScene } from './param/parametric-scene.js';
 
 /**
  * Result of parsing an IFCX file.
@@ -29,6 +30,8 @@ export interface IfcxParseResult {
   strings: StringTable;
   /** Parametric bake diagnostics for this composed scene, also delivered to the optional callback. */
   paramDiagnostics?: ParamDiagnostic[];
+  /** With `retainParametric`, for a file with parametric occurrences: what it takes to evaluate one with other values. */
+  parametric?: ParametricScene;
   /** Pre-tessellated geometry meshes */
   meshes: MeshData[];
   /** Geometry retained for inspection after a failed bake check. Do not analyze or export it. */
@@ -68,5 +71,7 @@ export interface IfcxParseOptions {
    * result's `pathToId` to what was passed in. Each id is a whole number from 1 to 2147483647 and is given once.
    */
   knownIds?: ReadonlyMap<string, number>;
+  /** Keep the parametric occurrences of the scene as `IfcxParseResult.parametric`. */
+  retainParametric?: boolean;
 }
 

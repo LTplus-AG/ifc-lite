@@ -63,6 +63,12 @@ export { buildMatchContext, matchRowAgainstContext } from './csv-match.js';
 export { parseValue, PARSE_INVALID } from './csv-parse-value.js';
 export { parseCsv, resolveTargetPset } from './csv-text.js';
 export {
+  namedEditsAfterClassChange,
+  resolvePredefinedTypeChoice,
+  type PredefinedTypeResolution,
+  type PredefinedTypeSourceKind,
+} from './predefined-type-domain.js';
+export {
   changeSetToOps,
   deriveEntityIdentity,
   type ChangeSetOp,

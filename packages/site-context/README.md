@@ -727,11 +727,30 @@ Terrain and grid are CC BY 4.0; show the credits of the layer with their links a
 
 `loadEnglandContext({ bounds, signal, fetch })` returns a format 2 snapshot in
 British National Grid (EPSG:27700) with heights in Ordnance Datum Newlyn (EPSG:5701). Pass
-`[west, south, east, north]` in metres, at most 1,000 m per side. The terrain is the
+`[west, south, east, north]` in metres, at most 1,120 m per side. The terrain is the
 Environment Agency's 2022 composite 1 m bare-earth model, read in byte ranges from the
 cloud-optimized copy that Rebalance Earth hosts on Source Cooperative. One request is
-limited to 128 requests, 16 MiB and 15 seconds. Samples the survey does not have stay
+limited to 128 requests, 16 MiB downloaded, 16 MiB decoded and 15 seconds. An area over 1,000 m
+on one side is read from the 2 m overview in the same files, which holds bilinear averages of
+the 1 m samples; the issue `england-terrain-2m` and the source's `operation` say so. A tile
+without that overview counts as a gap, it is not read at 1 m instead. Samples the survey does not have stay
 missing and are listed as a gap. Show the credits of the layer.
+
+`loadEnglandSurface({ bounds, signal, fetch })` reads the matching first-return surface model,
+with buildings and trees, surveyed from 11 November 2016 to 5 May 2022. It has the same bounds,
+limits, host and licence, and is read at 1 m for every area. Pass the result as `surface` to
+`contextSnapshotFromFootprintIntermediate(…, { mode: 'estimated', sampleGroundElevation, surface })`
+with ground heights in ODN: outlines without a height in their source then get the median of the
+surface at least 1 m inside them, less the ground. `height_provenance` is
+`measured-surface-model`, neither stated nor estimated. Stated heights stay. Outlines with fewer
+than four samples or less than a tenth of their area surveyed, or a result below 2.5 m or above 350 m, are estimated as without a surface and
+name the reason in `height_not_measured`. The issue `building-heights-measured` counts both.
+The function rejects when no sample could be read, so load the buildings without `surface` then.
+The surface is a further source of the snapshot with its own rights; the outlines keep theirs,
+so a measured height does not make them exportable.
+
+After building the package, `node packages/site-context/scripts/live-smoke-england-heights.mjs`
+compares real buildings at three places in London with and without the surface.
 
 ## Vienna municipal context
 

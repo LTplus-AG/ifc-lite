@@ -1,13 +1,5 @@
 # @ifc-lite/viewer-core
 
-## 0.3.7
-
-### Patch Changes
-
-- Updated dependencies [[`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b), [`85a028e`](https://github.com/LTplus-AG/ifc-lite/commit/85a028e64b9b3de02d271b83259b382f7b8cfdf4), [`5f7b097`](https://github.com/LTplus-AG/ifc-lite/commit/5f7b0975117089fec071d41c97fbc8853e4308b8), [`e1effe5`](https://github.com/LTplus-AG/ifc-lite/commit/e1effe5537bf7dd8444b7da7228229317e236e9d), [`dd66f84`](https://github.com/LTplus-AG/ifc-lite/commit/dd66f84bebc9037dff32d84324769b73df7e59d1), [`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b), [`3fa84d8`](https://github.com/LTplus-AG/ifc-lite/commit/3fa84d82fc97a88e521b367ffb946aa23d268451), [`e1effe5`](https://github.com/LTplus-AG/ifc-lite/commit/e1effe5537bf7dd8444b7da7228229317e236e9d), [`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b), [`a73e787`](https://github.com/LTplus-AG/ifc-lite/commit/a73e787e3bd618ba684033752e834ae280c47db8), [`800e877`](https://github.com/LTplus-AG/ifc-lite/commit/800e877f74673fe00ef6ea39df9f493b1d2023ab), [`944f264`](https://github.com/LTplus-AG/ifc-lite/commit/944f2648d8e81004197daebf0c0793d83f420ecc)]:
-  - @ifc-lite/wasm@19.2.0
-  - @ifc-lite/sdk@14.0.0
-
 ## 0.3.6
 
 ### Patch Changes

@@ -243,8 +243,8 @@ export async function authorizePart(
     row.input.size - (part - 1) * REPORT_LIMITS.partBytes,
   );
   return transaction(db, async (tx) => {
-    const parent = await tx.query<ReportRow>(
-      "SELECT * FROM model_reports WHERE id=$1 FOR UPDATE",
+    const parent = await tx.query<Pick<ReportRow, "status">>(
+      "SELECT status FROM model_reports WHERE id=$1 FOR UPDATE",
       [row.report_id],
     );
     requireCondition(

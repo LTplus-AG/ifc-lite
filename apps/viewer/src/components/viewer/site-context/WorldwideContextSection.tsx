@@ -65,6 +65,9 @@ const GROUND_NOTICES = [
   ['ahn-ground-missing', 'siteContext.worldwide.groundMissing'],
   ['bev-ground-missing', 'siteContext.worldwide.groundMissing'],
 ] as const;
+/** How many heights were measured and how many estimated, and how finely the ground was read: the source's own sentence. */
+const HEIGHT_NOTICES = { 'england-terrain-2m': 'text-muted-foreground', 'building-heights-measured': 'text-muted-foreground', 'building-heights-surface-gaps': 'text-warn', 'building-heights-not-measured': 'text-warn' } as const;
+const isHeightNotice = (code: string): code is keyof typeof HEIGHT_NOTICES => code in HEIGHT_NOTICES;
 const KINDS = ['terrain', 'buildings'] as const;
 const SOURCE_KEY = {
   terrain: { measured: 'siteContext.source.terrainMeasured', approximate: 'siteContext.source.terrainWorldwide' },
@@ -227,6 +230,8 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
                     && <p key={code} className="text-2xs text-warn">{t(key)}</p>)}
                   {inScene(kind)?.issues.some(issue => issue.code === 'bev-heights-converted') && plan.verticalCrs
                     && <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.heightsConverted', { crs: crsLabel(epsg, heightLabel(plan.verticalCrs)) })}</p>}
+                  {inScene(kind)?.issues.map(issue => isHeightNotice(issue.code)
+                    && <p key={issue.code} className={`text-2xs ${HEIGHT_NOTICES[issue.code]} break-words`} data-testid={issue.code}>{shownIssue(issue, t)}</p>)}
                   {result && !(result.status === 'idle' && (unplacedIssue || emptyAreaIssue)) && (
                     <output className="block text-2xs text-muted-foreground">{t(`siteContext.status.${result.status}`)}</output>
                   )}

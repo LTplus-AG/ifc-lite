@@ -154,7 +154,7 @@ macro_rules! bnum_binary {
     }};
 }
 
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)] #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn bnum_to_f64<const K: usize>(buf: &[u8]) -> Option<f64> {
     let nb = K * 8;
     match K {
@@ -166,7 +166,8 @@ fn bnum_to_f64<const K: usize>(buf: &[u8]) -> Option<f64> {
     }
 }
 
-#[inline]
+#[cold]
+#[inline(never)]
 fn bnum_from_str_radix<const K: usize>(
     s: &str,
     radix: u32,
@@ -190,7 +191,7 @@ fn bnum_from_str_radix<const K: usize>(
 
 impl<const K: usize> Div for FixedInt<K> {
     type Output = Self;
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)] #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn div(self, rhs: Self) -> Self {
         let ab = to_le_scratch(&self);
         let bb = to_le_scratch(&rhs);
@@ -200,7 +201,7 @@ impl<const K: usize> Div for FixedInt<K> {
 
 impl<const K: usize> Rem for FixedInt<K> {
     type Output = Self;
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)] #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn rem(self, rhs: Self) -> Self {
         let ab = to_le_scratch(&self);
         let bb = to_le_scratch(&rhs);

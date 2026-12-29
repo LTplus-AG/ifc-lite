@@ -104,9 +104,12 @@ export async function openPlacementGlobe(host: HTMLElement, project: GlobeProjec
       }
     }, C.ScreenSpaceEventType.LEFT_CLICK);
     const source = state.cesiumDataSource;
+    // This dialog can stay open across token changes.
+    const tokenIsCurrent = () => useViewerStore.getState().cesiumIonToken === state.cesiumIonToken;
     let credits: import('cesium').Credit[] = [];
     const search = async (query: string) => {
-      if (source !== 'google-photorealistic') return geocodeSearch(query);
+      if (!lifetime.isLive(viewer)) return [];
+      if (source !== 'google-photorealistic' || !state.cesiumIonToken || !tokenIsCurrent()) return geocodeSearch(query);
       const service = new C.IonGeocoderService({ scene, geocodeProviderType: C.IonGeocodeProviderType.GOOGLE });
       const results = await service.geocode(query);
       if (!lifetime.isLive(viewer)) return [];
@@ -124,9 +127,9 @@ export async function openPlacementGlobe(host: HTMLElement, project: GlobeProjec
         if (lifetime.isLive(viewer)) viewer.terrainProvider = terrain;
       }).catch(error => console.warn('[placement] Terrain unavailable', error));
     }
-    if (source === 'google-photorealistic' || (state.cesiumIonToken && source === 'osm-buildings')) {
-      void addDataSourceLayer(C, viewer, source, state.cesiumIonToken, lifetime, warn).then(layer => {
-        if (!lifetime.isLive(viewer)) return;
+    if (state.cesiumIonToken && (source === 'google-photorealistic' || source === 'osm-buildings')) {
+      void addDataSourceLayer(C, viewer, source, state.cesiumIonToken, lifetime, warn, tokenIsCurrent).then(layer => {
+        if (!lifetime.isLive(viewer) || !tokenIsCurrent()) return;
         if (layer) {
           if (source === 'google-photorealistic') scene.globe.show = false;
           scene.requestRender();

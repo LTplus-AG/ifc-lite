@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::{Surface, WorkBudget};
-use crate::grid::union::{clip_rect, ConvexUnion};
+use crate::grid::union::ConvexUnion;
 
 type Point = [f64; 2];
 
@@ -107,9 +107,7 @@ impl Node {
                     if triangle.bounds.intersects(bounds) {
                         let min = [bounds.left, bounds.bottom];
                         let max = [bounds.right, bounds.top];
-                        union.add(clip_rect(&triangle.points, min, max), |cost| {
-                            work.spend(cost)
-                        })?;
+                        union.add_rect(&triangle.points, min, max, |cost| work.spend(cost))?;
                     }
                 }
             }

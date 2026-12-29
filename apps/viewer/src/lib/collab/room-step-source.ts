@@ -120,6 +120,8 @@ export interface RoomEntityReads {
     nativePoint: [number, number, number] | null;
   } | null | undefined;
   structuredForPath?: (path: string) => StructuredEntityState | null | undefined;
+  /** File-backed tree relationship paths dropped from the settled snapshot (#14789). */
+  droppedRecordPaths?: () => Iterable<string>;
   heldWalls?: ReadonlySet<string>;
   /** Every note on what a quantity measures. */
   declaredQuantities?: () => readonly DeclaredQuantity[];
@@ -136,7 +138,7 @@ export function bindRoomStepSource(
   roomPathToId: ReadonlyMap<string, number>,
   {
     placementForPath, baselineForPath, pointForPath, pointProvenanceForPath,
-    structuredForPath, declaredQuantities, sameEntities, heldWalls, typeOwnPsetsSeeded,
+    structuredForPath, droppedRecordPaths, declaredQuantities, sameEntities, heldWalls, typeOwnPsetsSeeded,
   }: RoomEntityReads = {},
 ): RoomSymbolicSource {
   const ownerIds = new Map<number, number>(), paths = new Map<number, string>();
@@ -190,6 +192,10 @@ export function bindRoomStepSource(
       } else {
         changedSharedRecords.add(expressId);
       }
+    }
+    for (const path of droppedRecordPaths?.() ?? []) {
+      const expressId = fileRecordId(slot, path);
+      if (expressId !== null) changedSharedRecords.add(expressId);
     }
     const additions = new Map<number, RoomStepAddition>();
     for (const [path, id] of roomPathToId) {

@@ -61,6 +61,14 @@ ${WORKER_LEXING}
   // Type name cache (IFC files have ~776 unique types across millions of entities)
   var typeCache = new Map();
 
+  function decodeAsciiUpper(start, end) {
+    var out = '';
+    for (var i = start; i < end; i += 4096) {
+      out += String.fromCharCode.apply(null, buf.subarray(i, Math.min(i + 4096, end)));
+    }
+    return out.toUpperCase();
+  }
+
   function growArrays() {
     var newSize = (count * 2) | 0;
     var newIds = new Uint32Array(newSize);
@@ -171,7 +179,7 @@ ${WORKER_LEXING}
         }
       }
       if (typeName === undefined || !cacheHitMatches) {
-        typeName = String.fromCharCode.apply(null, buf.subarray(typeStart, pos)).toUpperCase();
+        typeName = decodeAsciiUpper(typeStart, pos);
         typeCache.set(cacheKey, typeName);
       }
 

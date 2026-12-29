@@ -115,7 +115,7 @@ fn fold_within(mesh: &mut Mesh, mut steps: usize) {
 #[inline(never)]
 fn cleaned(mesh: &Mesh) -> Mesh {
     let mut cleaned = mesh.clone();
-    cleaned.clean_degenerate_watertight();
+    cleaned.clean_degenerate_by_splits();
     cleaned
 }
 

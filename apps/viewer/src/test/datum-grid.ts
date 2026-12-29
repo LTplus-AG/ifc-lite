@@ -25,3 +25,8 @@ export function datumGrid({ wgs84: [lon, lat], shift: [latitude, longitude] }: t
     width: 2, height: 2, SamplesPerPixel: [2], ModelPixelScale: [STEP, STEP, 0], ModelTiepoint: [0, 0, 0, WEST, NORTH, 0], GeographicTypeGeoKey: 4326,
   }) as ArrayBuffer;
 }
+
+/** Two pixels a side, 30° apart, from 5° W to 25° E and 35° to 65° N that shift nothing: it admits a national system where its accuracy does not matter. */
+export const zeroShiftGrid = (): ArrayBuffer => writeArrayBuffer(new Float32Array(8), {
+  width: 2, height: 2, SamplesPerPixel: [2], ModelPixelScale: [30, 30, 0], ModelTiepoint: [0, 0, 0, -5, 65, 0], GeographicTypeGeoKey: 4326,
+}) as ArrayBuffer;

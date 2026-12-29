@@ -356,7 +356,7 @@ export function resolveSelectionMeshAreas(
     if (model && (cachedStored?.has(ref.expressId) || hasStoredFlatMesh(model, ref.expressId, globalId, occurrenceOwnersCache))) {
       if (!geometryVolumesSurviveAlignment(model.federationAlignmentStatus)) {
         meshAreaRescaled += 1;
-        meshAreaRescaledReasons.add(resolveI18n('modelLoad.shapesDisplaced', { model: model.name }));
+        meshAreaRescaledReasons.add(resolveI18n('modelLoad.shapesUnreadable', { model: model.name }));
         continue;
       }
       if (cachedStored) { pushEntry(cachedStored.get(ref.expressId)); continue; }

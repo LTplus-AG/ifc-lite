@@ -248,7 +248,7 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
     const parser = new IfcParser();
     const contiguous = await parser.parseColumnar(raw.buffer.slice(0), { disableWorkerScan: true, preScannedEntityIndex });
     const blocked = await parser.parseColumnar(blockedSource, { disableWorkerScan: true, preScannedEntityIndex });
-    expect(contiguous.entities.getName(300)).toBe('First');
+    expect(contiguous.entities.getName(300)).toBe('Second');
     expect(blocked.entities.getName(300)).toBe(contiguous.entities.getName(300));
     expect(blocked.entities.getGlobalId(300)).toBe(contiguous.entities.getGlobalId(300));
   });

@@ -476,3 +476,6 @@ fn global_plan_matches_the_flat_reference_on_listed_models() {
         check(path, 0);
     }
 }
+
+#[path = "mirrored_batch_tests.rs"]
+mod mirrored_batch_tests;

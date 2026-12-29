@@ -155,3 +155,35 @@ it('refuses the whole batch if a material reference would point outside the room
   assert.deepEqual(session.captureDocState(), original);
   assert.equal(frames.length, 0);
 });
+
+it('#15910 checks material references in the edited slot before writing any inputs', async t => {
+  const { binding, session, frames, peer, send } = await room(t);
+  const attributes = { 'bsi::ifc::material': { code: 'Copper' } };
+  collab.createEntity(peer, '/m0/finish', { attributes });
+  collab.createEntity(peer, '/m1/finish', { attributes });
+  send();
+  const keys = [diameter, material];
+  const batch = result({ [diameter]: 0.23, [material]: { ref: 'finish' } });
+  // A same-path node in the local delta would not be shared with peers.
+  const staged = { ...batch, nodes: [...batch.nodes, { path: 'finish', attributes }] };
+  assert.throws(() => binding.capture(keys, () => true)!.install(staged), /material/i);
+  assert.ok(binding.capture(keys, () => true)!.install(batch));
+  await Promise.resolve();
+  assert.equal(frames.length, 1);
+  assert.ok(session.undo());
+  await Promise.resolve();
+  assert.ok(collab.deleteEntity(peer, '/m0/finish'));
+  send();
+  assert.ok(collab.getEntity(session.doc, '/m1/finish'));
+  const original = session.captureDocState();
+  const edit = binding.capture(keys, () => true)!;
+  assert.throws(() => edit.install(batch), /material/i);
+  await Promise.resolve();
+  assert.deepEqual(session.captureDocState(), original);
+  assert.equal(frames.length, 2);
+
+  collab.createEntity(peer, '/m0/finish', { attributes: { [name]: 'Replacement' } });
+  send();
+  assert.ok(collab.getEntity(session.doc, '/m0/finish'));
+  assert.throws(() => binding.capture(keys, () => true)!.install(batch), /material/i);
+});

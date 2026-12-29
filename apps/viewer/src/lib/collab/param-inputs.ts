@@ -9,7 +9,7 @@ import { entityForPath, pathForEntity } from './entity-paths.js';
 import type { RoomEntityTarget } from './mutation-bridge.js';
 
 type Api = Pick<typeof import('@ifc-lite/collab'),
-  'getEntity' | 'getModelSlot' | 'prefixPathForSlot' | 'setAttribute' | 'deleteAttribute'>;
+  'getEntity' | 'getModelSlot' | 'prefixPathForSlot' | 'getAttribute' | 'setAttribute' | 'deleteAttribute'>;
 type State = Pick<ViewerState, 'models' | 'mutationViews' | 'collabRoomModels' | 'collabRoomId' |
   'collabSession' | 'collabDraftBaseline' | 'canCollabEdit'>;
 type Attributes = ReturnType<CollabSession['doc']['getMap']>;
@@ -44,7 +44,8 @@ export function handlesRoomInput(target: unknown, hit: RoomEntityTarget, id: num
 }
 
 /** A Yjs transaction cannot roll back. Validate and detach the whole batch before its first write. */
-function changes(result: Write, path: string, edited: Set<string>, attributes: Attributes) {
+function changes(result: Write, path: string, edited: Set<string>, attributes: Attributes,
+  hasMaterial: (ref: string) => boolean) {
   const [op] = result.applied;
   if (result.applied.length !== 1 || op.op !== 'set_inputs' || op.path !== path) {
     throw new Error('Expected one set_inputs for the bound occurrence');
@@ -60,7 +61,8 @@ function changes(result: Write, path: string, edited: Set<string>, attributes: A
       if (attributes.has(key)) edits.set(key, null);
       continue;
     }
-    if (typeof value === 'object' && 'ref' in value && typeof value.ref === 'string' && staged.has(value.ref)) {
+    if (typeof value === 'object' && 'ref' in value && typeof value.ref === 'string' &&
+        (staged.has(value.ref) || !hasMaterial(value.ref))) {
       throw new Error('A shared input must reference an existing material');
     }
     // Y.Map uses the object's constructor to determine whether it can be stored.
@@ -92,7 +94,13 @@ export function attachRoomInputs(
   const keys = new Set(inputKeys);
   if (inputKeys.some(key => !/^ifcxparam::value::[^:]+::[^:]+::[^:]+$/.test(key))) return null;
   const { doc, roomId, undoController } = session;
-  const address = api.prefixPathForSlot(api.getModelSlot(doc, slot.slotId) ?? slot, path);
+  const roomSlot = api.getModelSlot(doc, slot.slotId) ?? slot;
+  const address = api.prefixPathForSlot(roomSlot, path);
+  // The immutable writer stack can still contain a material a peer has deleted.
+  const hasMaterial = (ref: string) => {
+    const material = api.getAttribute(doc, api.prefixPathForSlot(roomSlot, ref), 'bsi::ifc::material');
+    return material !== null && typeof material === 'object' && !Array.isArray(material);
+  };
   const attributes = api.getEntity(doc, address)?.get('attributes') as Attributes | undefined;
   if (!attributes?.observe) return null;
   let closed = false, revision = 0, documentRevision = 0;
@@ -161,7 +169,7 @@ export function attachRoomInputs(
 
     const install = (result: Write): boolean => {
       if (!isCurrent()) return false;
-      const edits = changes(result, path, edited, attributes);
+      const edits = changes(result, path, edited, attributes, hasMaterial);
       if (!isCurrent()) return false;
       consumed = true;
       if (!edits.size) return true;

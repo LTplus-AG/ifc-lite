@@ -171,3 +171,29 @@ it('#14706 refreshes a peer edit held across a failed reload without accepting a
   assert.equal(await edit.apply({ projection: 0.09 }), false);
   assert.deepEqual(frames, [0.065, 0.085]);
 });
+
+it('#15910 rejects a stack material deleted by a peer before the edit started', async t => {
+  const { file, path, session, peer, model, baseline } = await fixture(t);
+  const material = 'ifcxparam::value::org.example::hardware.lever-handle::material';
+  const ref = file.data.find(n => {
+    const value = n.attributes?.['bsi::ifc::material'];
+    return value && typeof value === 'object' && 'code' in value && value.code === 'CERAMIC';
+  })!.path;
+  const state = { collabSession: session, collabRoomId: session.roomId, collabDraftBaseline: baseline,
+    collabRoomModels: new Map([[model.id, LEGACY_ROOM_SLOT]]), models: new Map([[model.id, model]]),
+    mutationViews: new Map(), canCollabEdit: () => true };
+  const room = remote.createRoomInputDraft(collab, () => state, { modelId: model.id, expressId: 1, path },
+    [length, material], {
+      stack: [file], isStackCurrent: () => true,
+      createHost: () => ({ ...host(), dispose() {} }),
+      onBake() {}, onError: error => assert.fail(String(error)),
+    });
+  assert.ok(room);
+  t.after(room.dispose);
+  assert.ok(collab.deleteEntity(peer.session.doc, ref));
+  collab.mergeBranch(session, peer);
+  assert.equal(collab.getEntity(session.doc, ref), undefined);
+  const before = session.captureDocState();
+  await assert.rejects(room.beginEdit(() => true).apply({ leverLength: 0.15, material: { ref } }), /existing material/);
+  assert.deepEqual(session.captureDocState(), before);
+});

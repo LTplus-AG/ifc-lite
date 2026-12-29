@@ -384,7 +384,7 @@ export function PropertiesPanel() {
       )}
       <PropertiesTabsContent
         bsdd={bsdd} propertiesActiveTab={propertiesActiveTab} setPropertiesActiveTab={setPropertiesActiveTab}
-        selectedEntity={selectedEntity} entityType={entityType} activeDataStore={activeDataStore}
+        selectedEntity={selectedEntity} entityType={entityType} activeDataStore={activeDataStore} models={models}
         mutationViews={mutationViews} overlayAwareQuery={overlayAwareQuery} editMode={editMode}
         geometryEditMode={geometryEditMode} focusedPropKey={focusedPropKey} findQuery={findQuery}
         unitDisplayOverrides={unitDisplayOverrides} data={data} foundOccurrence={foundOccurrence}

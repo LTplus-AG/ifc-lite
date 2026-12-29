@@ -184,6 +184,7 @@ export const pack46Ru = {
   "viewerShell.hostConfig.viewerLoadBody": "Не удалось загрузить его программные файлы, поэтому ничего не показано. Перезагрузите страницу. Если проблема повторяется, сообщите об этом владельцам сайта.",
   "viewerShell.hostConfig.errorDetail": "Техническая деталь: {detail}",
   "viewerShell.chunkLabel.appearancePanel": "Панель внешнего вида",
+  "viewerShell.chunkLabel.parameterPanel": "Панель параметров",
   "viewerShell.chunkLabel.chartsPanel": "Панель диаграмм",
   "viewerShell.chunkLabel.flowPanel": "Панель Сценарии",
   "viewerShell.chunkLabel.drawingPanel": "Чертёжная панель",

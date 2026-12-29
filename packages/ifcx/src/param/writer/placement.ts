@@ -80,6 +80,6 @@ export function movedTo(scene: DraftScene, path: string, { position, rotation, s
   // The parent stays. What the move does not name keeps the numbers it has there.
   const own = transformOf(scene.get(path)!.attributes);
   const [rows, origin] = [rotation === undefined ? own.slice(0, 3) : rowsBefore(rotated(rotation), between), position ? pointBefore(position, between) : own[3]];
-  if (!rows || !origin) throw new ParamWriteError(`${path} is in a node without a volume, so its place in the storey cannot be written`, 'unsupported');
+  if (!rows || !origin) throw new ParamWriteError(`Cannot invert the parent placement of ${path} to write its position or rotation in the storey`, 'unsupported');
   return stored(rows, origin);
 }

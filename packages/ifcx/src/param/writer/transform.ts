@@ -44,13 +44,15 @@ export function rotationOf(matrix: Matrix): number | undefined {
   return isTurn ? (degrees + 360) % 360 : undefined;
 }
 
-/** The rows that `matrix` takes to `rows`. Undefined when it flattens space. */
+/** The rows that `matrix` takes to `rows`. Undefined when the inverse calculation is out of range or singular. */
 export function rowsBefore(rows: Matrix, matrix: Matrix): Matrix | undefined {
   const [x, y, z] = matrix;
   const cross = (a: readonly number[], b: readonly number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const against = [cross(y, z), cross(z, x), cross(x, y)];
   const volume = dot(x, against[0]);
+  // Dividing finite cofactors by an infinite determinant would silently produce zeros.
+  if (!Number.isFinite(volume) || volume === 0) return undefined;
   const found = rows.map(row => [...against.map(axis => dot(row, axis) / volume), 0]);
   return found.every(row => row.every(Number.isFinite)) ? found : undefined;
 }

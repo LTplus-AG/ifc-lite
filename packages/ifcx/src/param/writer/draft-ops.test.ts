@@ -157,6 +157,36 @@ it('ifcx-param#95 refuses invalid moves, non-occurrences, ambiguous placement an
   assert.throws(() => edit([{ path: 'a', attributes: { [ATTR.TRANSFORM]: { transform: [] } } }], move), refused(0, 'unsupported'));
 });
 
+// #15899: the parent is finite, but its determinant can overflow during inversion.
+function scaledRoom(scale: number) {
+  const scaled = (s: number) => ({
+    [ATTR.TRANSFORM]: { transform: [[s, 0, 0, 0], [0, s, 0, 0], [0, 0, s, 0], [0, 0, 0, 1]] },
+  });
+  return [base, room, file([
+    { path: 'room', attributes: scaled(scale) },
+    // Cancel the scale so the occurrence is upright and a rotation reaches the inverse.
+    { path: 'a', attributes: scaled(1 / scale) },
+  ])];
+}
+
+it('refuses a position instead of storing the origin when the parent determinant overflows', () => {
+  const stack = scaledRoom(2 ** 400);
+  assert.throws(() => applyParamDraftOps({ stack }, [move]), refused(0, 'unsupported'));
+});
+
+it('refuses a rotation instead of storing zero axes when the parent determinant overflows', () => {
+  const stack = scaledRoom(2 ** 400);
+  assert.equal(viewParamDraft({ stack }, ['a']).objects[0].rotation, 0);
+  assert.throws(() => applyParamDraftOps({ stack }, [{ op: 'move', path: 'a', rotation: 90 }]), refused(0, 'unsupported'));
+});
+
+it('keeps the requested position and rotation for a large but invertible parent', () => {
+  const stack = scaledRoom(2 ** 300);
+  const result = applyParamDraftOps({ stack }, [{ ...move, rotation: 90 }]);
+  const [object] = viewParamDraft({ stack, draft: result.layer }, ['a']).objects;
+  assert.deepEqual([object.position, object.rotation], [[1, 2, 3], 90]);
+});
+
 it('ifcx-param#95 recognises rounded turns, and preserves a mirror without assigning it an angle', () => {
   const stack = [base];
   const withRows = (x: number[], y: number[]): IfcxNode[] => [

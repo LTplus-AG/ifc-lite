@@ -22,8 +22,11 @@ type Sets = TypePropertyInfo['properties'];
 function relations(store: IfcDataStore, view: PropertyReadView, subject: number, type: string, edge: RelationshipType): number[] {
   const candidates = new Set(inversePropertyRelationships(store, subject, edge));
   const created = view.getNewEntitiesReferencing?.(subject) ?? view.getNewEntities();
-  const retypes = view.getTypeMutations?.();
-  for (const row of created) if ((retypes?.get(row.expressId)?.newType ?? row.type).toUpperCase() === type) candidates.add(row.expressId);
+  let retypes: ReadonlyMap<number, { readonly newType: string }> | undefined;
+  for (const row of created) {
+    const retype = view.getEntityTypeMutation ? view.getEntityTypeMutation(row.expressId) : (retypes ??= view.getTypeMutations?.())?.get(row.expressId);
+    if ((retype?.newType ?? row.type).toUpperCase() === type) candidates.add(row.expressId);
+  }
   for (const id of view.getAttributeOverrideEntityIds?.([type], subject) ?? []) candidates.add(id);
   // Source relationship order is the source map's order; it decides which
   // same-named set claims an ordinary property edit. Authored ids follow it.

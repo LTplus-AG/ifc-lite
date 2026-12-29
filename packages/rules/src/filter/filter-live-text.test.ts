@@ -332,3 +332,23 @@ END-ISO-10303-21;`;
   expect(mutatedAttributeValue(unk.view, 20, 'Name')).toBeUndefined();
   expect(mutatedAttributeValue(unk.view, 20, 'GlobalId')).toBeUndefined();
 });
+
+it('filters by the PredefinedType the class change leaves in the saved file (#15380)', async () => {
+  for (const [label, edit, expected] of [
+    ['free text', (view: MutablePropertyView) => { view.setEntityType(20, 'IfcRoof', 'Mansard', 'IfcWall'); }, 'USERDEFINED'],
+    ['a carried value the class lacks', (view: MutablePropertyView) => { view.setAttribute(20, 'PredefinedType', 'ROOF'); view.setEntityType(20, 'IfcColumn', null, 'IfcWall'); }, undefined],
+    ['a carried slot value the class lacks', (view: MutablePropertyView) => { view.setPositionalAttribute(20, 8, '.ROOF.'); view.setEntityType(20, 'IfcColumn', null, 'IfcWall'); }, undefined],
+    ['a carried value the class has', (view: MutablePropertyView) => { view.setAttribute(20, 'PredefinedType', 'roof'); view.setEntityType(20, 'IfcSlab', null, 'IfcWall'); }, 'ROOF'],
+  ] as const) {
+    const { store, view } = await fixture();
+    edit(view);
+    const values = expected === undefined ? [] : [expected];
+    expect.soft(attributesFor(store, 20, view).filter(row => row.name === 'PredefinedType').map(row => row.value), label).toEqual(values);
+    expect.soft(readSubject({ kind: 'predefinedType' }, { store, expressId: 20, mutationView: view }).values, label).toEqual(values);
+    for (const symbol of ['USERDEFINED', 'MANSARD', 'Mansard', 'ROOF']) {
+      const found = evaluateFilterRules('model', store, [Rule.predefinedType([symbol])], 'AND', { mutationView: view, candidateExpressIds: [20] });
+      expect.soft(found.map(row => row.expressId), `${label}: ${symbol}`).toEqual(symbol === expected ? [20] : []);
+    }
+    if (label === 'free text') expect.soft(attributesFor(store, 20, view).find(row => row.name === 'ObjectType')?.value).toBe('Mansard');
+  }
+});

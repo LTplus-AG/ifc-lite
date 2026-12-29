@@ -109,11 +109,9 @@ export function ConfirmDialogHost() {
   useEffect(() => {
     if (current?.kind === 'prompt') inputRef.current?.focus();
     else if (current) cancelRef.current?.focus();
-  }, [current]);
 
-  // Radix FocusScope observes the main document. A portalled popup needs the
-  // same focus containment in its own document, including menu-close autofocus.
-  useEffect(() => {
+    // Radix FocusScope observes the main document. A portalled popup needs the
+    // same focus containment in its own document, including menu-close autofocus.
     const source = current?.container?.ownerDocument;
     if (!source || source === document) return;
     let lastFocused: HTMLElement | null = current.kind === 'prompt' ? inputRef.current : cancelRef.current;

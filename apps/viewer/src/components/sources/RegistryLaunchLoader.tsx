@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { downloadedModelFile } from '@/lib/downloaded-model';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { useIfcLoader } from '@/hooks/useIfcLoader';
 import { useViewerStore } from '@/store';
 import { buildExportFilename, sanitizeFilename, stripExtension } from '@/lib/export/download';
@@ -15,8 +15,7 @@ import { ensureBuiltInSourceProviders } from '@/services/sources/source-host-con
 /** Digest-verified IFC data enters the same load path as every other model. */
 export function RegistryLaunchLoader() {
   const { t } = useTranslation(), { loadFile } = useIfcLoader();
-  const loader = useRef(loadFile);
-  useEffect(() => { loader.current = loadFile; }, [loadFile]);
+  const loadVerifiedFile = useEffectEvent(loadFile);
   const [attempt, setAttempt] = useState(0), [busy, setBusy] = useState(true), [error, setError] = useState('');
   useEffect(() => {
     const controller = new AbortController(); let disposed = false;
@@ -36,7 +35,7 @@ export function RegistryLaunchLoader() {
         const filename = handoff.source.layer === undefined
           ? sanitizeFilename(received.filename, { fallback: 'model.ifc' })
           : buildExportFilename(stripExtension(received.filename) || 'model', 'ifc');
-        await loader.current(downloadedModelFile(received.bytes, filename, 'application/x-step'), { kind: 'primary', modelId });
+        await loadVerifiedFile(downloadedModelFile(received.bytes, filename, 'application/x-step'), { kind: 'primary', modelId });
         controller.signal.throwIfAborted();
         const state = useViewerStore.getState(), loaded = state.models.get(modelId);
         if (state.error || loaded?.loadError || loaded?.loadState !== 'complete' || !loaded.ifcDataStore || state.activeModelId !== modelId) throw new RegistryError(loaded?.loadError || state.error || 'The selected model could not be opened.');

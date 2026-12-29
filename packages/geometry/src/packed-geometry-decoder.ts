@@ -12,6 +12,8 @@
 import type { GeometryBatch } from './platform-bridge.js';
 import type { MeshData } from './types.js';
 
+const IS_LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+
 /**
  * Convert an unknown payload (ArrayBuffer, Uint8Array, or number[]) into an
  * ArrayBuffer suitable for DataView / TypedArray construction.
@@ -86,46 +88,67 @@ export function decodePackedGeometryCacheShard(
   const positions = new Float32Array(buffer, positionsOffset, positionsLen);
   const normals = new Float32Array(buffer, normalsOffset, normalsLen);
   const indices = new Uint32Array(buffer, indicesOffset, indicesLen);
-  const meshView = new DataView(
-    buffer,
-    meshWordOffset * Uint32Array.BYTES_PER_ELEMENT,
-    meshTableWords * Uint32Array.BYTES_PER_ELEMENT
-  );
+  const tableByteOffset = meshWordOffset * Uint32Array.BYTES_PER_ELEMENT;
+  const meshes = new Array<MeshData>(meshCount);
 
-  const meshes: MeshData[] = [];
-  for (let meshIndex = 0; meshIndex < meshCount; meshIndex += 1) {
-    const base = meshIndex * meshRecordWordLength * Uint32Array.BYTES_PER_ELEMENT;
-    const expressId = meshView.getUint32(base, true);
-    const positionsOffsetWords = meshView.getUint32(base + 4, true);
-    const positionsLengthWords = meshView.getUint32(base + 8, true);
-    const normalsOffsetWords = meshView.getUint32(base + 12, true);
-    const normalsLengthWords = meshView.getUint32(base + 16, true);
-    const indicesOffsetWords = meshView.getUint32(base + 20, true);
-    const indicesLengthWords = meshView.getUint32(base + 24, true);
-    const color: [number, number, number, number] = [
-      meshView.getFloat32(base + 28, true),
-      meshView.getFloat32(base + 32, true),
-      meshView.getFloat32(base + 36, true),
-      meshView.getFloat32(base + 40, true),
-    ];
-    // Validate each mesh's pool ranges before subarray — a malformed/wrapped
-    // offset would otherwise silently clip (subarray saturates), yielding
-    // truncated-or-borrowed geometry indistinguishable from a real mesh
-    // (mirrors the same guard in packed-instanced-decoder.ts).
-    if (
-      positionsOffsetWords + positionsLengthWords > positionsLen ||
-      normalsOffsetWords + normalsLengthWords > normalsLen ||
-      indicesOffsetWords + indicesLengthWords > indicesLen
-    ) {
-      throw new Error(`Packed geometry cache shard mesh ${meshIndex} pool offset out of bounds`);
+  if (IS_LITTLE_ENDIAN) {
+    const u32 = new Uint32Array(buffer, tableByteOffset, meshTableWords);
+    const f32 = new Float32Array(buffer, tableByteOffset, meshTableWords);
+    for (let meshIndex = 0; meshIndex < meshCount; meshIndex += 1) {
+      const base = meshIndex * meshRecordWordLength;
+      const expressId = u32[base];
+      const positionsOffsetWords = u32[base + 1];
+      const positionsLengthWords = u32[base + 2];
+      const normalsOffsetWords = u32[base + 3];
+      const normalsLengthWords = u32[base + 4];
+      const indicesOffsetWords = u32[base + 5];
+      const indicesLengthWords = u32[base + 6];
+      if (
+        positionsOffsetWords + positionsLengthWords > positionsLen ||
+        normalsOffsetWords + normalsLengthWords > normalsLen ||
+        indicesOffsetWords + indicesLengthWords > indicesLen
+      ) {
+        throw new Error(`Packed geometry cache shard mesh ${meshIndex} pool offset out of bounds`);
+      }
+      meshes[meshIndex] = {
+        expressId,
+        positions: positions.subarray(positionsOffsetWords, positionsOffsetWords + positionsLengthWords),
+        normals: normals.subarray(normalsOffsetWords, normalsOffsetWords + normalsLengthWords),
+        indices: indices.subarray(indicesOffsetWords, indicesOffsetWords + indicesLengthWords),
+        color: [f32[base + 7], f32[base + 8], f32[base + 9], f32[base + 10]],
+      };
     }
-    meshes.push({
-      expressId,
-      positions: positions.subarray(positionsOffsetWords, positionsOffsetWords + positionsLengthWords),
-      normals: normals.subarray(normalsOffsetWords, normalsOffsetWords + normalsLengthWords),
-      indices: indices.subarray(indicesOffsetWords, indicesOffsetWords + indicesLengthWords),
-      color,
-    });
+  } else {
+    const meshView = new DataView(buffer, tableByteOffset, meshTableWords * Uint32Array.BYTES_PER_ELEMENT);
+    for (let meshIndex = 0; meshIndex < meshCount; meshIndex += 1) {
+      const base = meshIndex * meshRecordWordLength * Uint32Array.BYTES_PER_ELEMENT;
+      const expressId = meshView.getUint32(base, true);
+      const positionsOffsetWords = meshView.getUint32(base + 4, true);
+      const positionsLengthWords = meshView.getUint32(base + 8, true);
+      const normalsOffsetWords = meshView.getUint32(base + 12, true);
+      const normalsLengthWords = meshView.getUint32(base + 16, true);
+      const indicesOffsetWords = meshView.getUint32(base + 20, true);
+      const indicesLengthWords = meshView.getUint32(base + 24, true);
+      if (
+        positionsOffsetWords + positionsLengthWords > positionsLen ||
+        normalsOffsetWords + normalsLengthWords > normalsLen ||
+        indicesOffsetWords + indicesLengthWords > indicesLen
+      ) {
+        throw new Error(`Packed geometry cache shard mesh ${meshIndex} pool offset out of bounds`);
+      }
+      meshes[meshIndex] = {
+        expressId,
+        positions: positions.subarray(positionsOffsetWords, positionsOffsetWords + positionsLengthWords),
+        normals: normals.subarray(normalsOffsetWords, normalsOffsetWords + normalsLengthWords),
+        indices: indices.subarray(indicesOffsetWords, indicesOffsetWords + indicesLengthWords),
+        color: [
+          meshView.getFloat32(base + 28, true),
+          meshView.getFloat32(base + 32, true),
+          meshView.getFloat32(base + 36, true),
+          meshView.getFloat32(base + 40, true),
+        ],
+      };
+    }
   }
 
   return {

@@ -378,3 +378,16 @@ test('a rollback must restore a pending changeset and preserve the existing ones
     assert.equal(cli(repo).status, 1, JSON.stringify(change));
   }
 });
+
+test('unreadable rollback changelogs identify the affected revision and remedy', (t) => {
+  for (const [source, before, after] of [
+    ['HEAD~1', { ...VERSIONED, [LOG]: null }, ROLLBACK],
+    ['working tree', VERSIONED, { ...ROLLBACK, [LOG]: null }],
+  ]) {
+    const run = cli(makeRepo(t, before, after));
+    assert.equal(run.status, 2);
+    assert.ok(run.stderr.includes(`Cannot read ${LOG} in ${source}`));
+    assert.ok(run.stderr.includes('Restore the changelog'));
+    assert.ok(!run.stderr.includes('package manifest'));
+  }
+});

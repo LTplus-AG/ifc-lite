@@ -122,6 +122,19 @@ export function queueEntryBase(headRef, headRev) {
   return isQueueRef(headRef) ? `${headRev}^1` : null;
 }
 
+class RollbackChangelogError extends Error {}
+
+function readChangelog(file, source, read) {
+  try {
+    return read();
+  } catch (cause) {
+    const remedy = source === 'working tree'
+      ? 'Restore the changelog in the checkout and verify its read permissions.'
+      : 'Restore the changelog at the base revision or select the correct base and fetch its history.';
+    throw new RollbackChangelogError(`Cannot read ${file} in ${source}. ${remedy}`, { cause });
+  }
+}
+
 // A failed version commit can be undone before the next refresh. Require
 // the preceding changelog entry for each package and an additive changeset
 // diff. The private root has no changelog and cannot establish this alone.
@@ -140,8 +153,8 @@ function restoresReleaseInputs(repoRoot, base, moves, pending) {
   }
   return packages.every(({ path, from, to }) => {
     const file = posix.join(posix.dirname(path), 'CHANGELOG.md');
-    const before = git('show', `${base}:${file}`);
-    const after = readFileSync(join(repoRoot, file), 'utf8');
+    const before = readChangelog(file, base, () => git('show', `${base}:${file}`));
+    const after = readChangelog(file, 'working tree', () => readFileSync(join(repoRoot, file), 'utf8'));
     const top = before.indexOf('\n## ');
     const previous = before.indexOf('\n## ', top + 1);
     return top >= 0 && previous > top && before.startsWith(`\n## ${from}\n`, top) &&
@@ -206,6 +219,10 @@ function evaluate(context, base) {
   try {
     result = lateChangesets(process.cwd(), { previousRev: base });
   } catch (err) {
+    if (err instanceof RollbackChangelogError) {
+      process.stderr.write(`::error title=Late-changeset gate::${err.message}\n`);
+      return 2;
+    }
     process.stderr.write(
       `::error title=Late-changeset gate::could not be evaluated (${err.message}). ` +
         'Fix the unreadable package manifest or .changeset directory and re-run; this gate does not pass on "cannot tell".\n'

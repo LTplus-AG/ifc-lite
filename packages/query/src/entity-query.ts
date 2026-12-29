@@ -242,8 +242,8 @@ export class EntityQuery {
    * only for an entity carrying the same property name twice; that divergence
    * is pinned by a test in `where-property-fallback.test.ts`.
    */
-  private applyPropertyFilters(ids: number[]): number[] {
-    if (this.propertyFilters.length === 0) return ids;
+  private applyPropertyFilters(filteredIds: number[]): number[] {
+    if (this.propertyFilters.length === 0) return filteredIds;
 
     const properties = this.store.properties;
     const quantities = this.store.quantities;
@@ -280,7 +280,7 @@ export class EntityQuery {
           matches.add(id);
         }
       } else {
-        for (const id of ids) {
+        for (const id of filteredIds) {
           let psets = psetCache.get(id);
           if (!psets) {
             psets = this.store.getProperties(id);
@@ -304,7 +304,7 @@ export class EntityQuery {
         // No index available: the on-demand path (where the columnar quantity
         // table is empty by construction), or a duck-typed table that does not
         // implement `findByQuantity`.
-        for (const id of ids) {
+        for (const id of filteredIds) {
           if (matches.has(id)) continue;
           let qsets = qsetCache.get(id);
           if (!qsets) {
@@ -318,12 +318,12 @@ export class EntityQuery {
       // getCandidateIds always owns its buffer, including for caller-supplied
       // ids. Compact after both passes, keeping duplicates and candidate order.
       let kept = 0;
-      for (const id of ids) {
-        if (matches.has(id)) ids[kept++] = id;
+      for (const id of filteredIds) {
+        if (matches.has(id)) filteredIds[kept++] = id;
       }
-      ids.length = kept;
+      filteredIds.length = kept;
     }
 
-    return ids;
+    return filteredIds;
   }
 }

@@ -62,6 +62,7 @@ async function seedBase(file: string): Promise<{ update: Uint8Array; blobs: coll
   registerStoreSlot(store, SLOT);
   await ownerShare(doc, blobs, [{
     modelId: 'owner', name: 'walls.ifc', store, isIfcx: false, meshes: [], idOffset: 0, schemaVersion: 'IFC4', fileName: 'walls.ifc',
+    portableStepSource: new TextEncoder().encode(file),
   }], new Map([['owner', SLOT]]));
   return { update: roomYjs.encodeStateAsUpdate(doc), blobs };
 }

@@ -33,6 +33,11 @@ export function createAlignmentBridge(
       controller = next;
     },
 
+    /** Advance the bridge generation without re-entering `leaveAlignmentMode`. */
+    invalidateAlignmentBridge(): void {
+      generation++;
+    },
+
     /** Synchronous no-op before load, while invalidating any pending lazy import. */
     leaveAlignmentModeIfLoaded(): void {
       generation++;
@@ -48,6 +53,7 @@ export function createAlignmentBridge(
       }
       void loadController()
         .then((m) => {
+          controller ??= m;
           if (token !== generation) return;
           m.chooseAlignmentMode();
         })
@@ -59,9 +65,14 @@ export function createAlignmentBridge(
     /** Evaluate an alignment station distance, loading the controller if needed. */
     setAlignmentDistanceLazy(distance: number): Promise<void> {
       const token = ++generation;
-      if (controller) return controller.setAlignmentDistance(distance);
+      if (controller) {
+        return controller.setAlignmentDistance(distance).catch((err) => {
+          console.warn('[section] failed to load alignment controller:', err);
+        });
+      }
       return loadController()
         .then((m) => {
+          controller ??= m;
           if (token !== generation) return;
           return m.setAlignmentDistance(distance);
         })
@@ -76,6 +87,7 @@ const defaultBridge = createAlignmentBridge(() => import('./alignment-controller
 
 export const {
   registerAlignmentController,
+  invalidateAlignmentBridge,
   leaveAlignmentModeIfLoaded,
   chooseAlignmentModeLazy,
   setAlignmentDistanceLazy,

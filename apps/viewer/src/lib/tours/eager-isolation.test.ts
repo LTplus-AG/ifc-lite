@@ -176,16 +176,46 @@ test('alignment bridge cancels stale lazy imports on leave and catches callback 
   assert.equal(chooseCalls, 0);
   assert.equal(leaveCalls, 0);
 
-  // Pending setAlignmentDistanceLazy() must also be cancelled by leaveAlignmentModeIfLoaded().
-  const distPromise = bridge.setAlignmentDistanceLazy(42);
+  // Once loadController() resolves, `controller ??= m` caches it so later calls run synchronously.
+  bridge.chooseAlignmentModeLazy();
+  assert.equal(loadCount, 1);
+  assert.equal(chooseCalls, 1);
   bridge.leaveAlignmentModeIfLoaded();
-  resolveLoad({
+  assert.equal(leaveCalls, 1);
+
+  // Pending setAlignmentDistanceLazy() on an unloaded bridge must be cancelled by leaveAlignmentModeIfLoaded().
+  let resolveDistLoad!: (ctrl: BridgeController) => void;
+  const distBridge = createAlignmentBridge(() => new Promise<BridgeController>((resolvePromise) => {
+    resolveDistLoad = resolvePromise;
+  }));
+  const distPromise = distBridge.setAlignmentDistanceLazy(42);
+  distBridge.leaveAlignmentModeIfLoaded();
+  resolveDistLoad({
     chooseAlignmentMode: () => { chooseCalls++; },
     leaveAlignmentMode: () => { leaveCalls++; },
     setAlignmentDistance: async (d) => { distanceCalls.push(d); },
   });
   await distPromise;
   assert.deepEqual(distanceCalls, []);
+
+  // invalidateAlignmentBridge() cancels a pending lazy load without re-entering leaveAlignmentMode().
+  let resolveInvalidateLoad!: (ctrl: BridgeController) => void;
+  let invalidatedChooseCalls = 0;
+  let invalidatedLeaveCalls = 0;
+  const invalidateBridge = createAlignmentBridge(() => new Promise<BridgeController>((resolvePromise) => {
+    resolveInvalidateLoad = resolvePromise;
+  }));
+  invalidateBridge.chooseAlignmentModeLazy();
+  invalidateBridge.invalidateAlignmentBridge();
+  resolveInvalidateLoad({
+    chooseAlignmentMode: () => { invalidatedChooseCalls++; },
+    leaveAlignmentMode: () => { invalidatedLeaveCalls++; },
+    setAlignmentDistance: async () => {},
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(invalidatedChooseCalls, 0);
+  assert.equal(invalidatedLeaveCalls, 0);
 
   // Exceptions/rejections inside controller callbacks are caught cleanly (no unhandled rejection).
   const warnings: unknown[][] = [];
@@ -204,5 +234,29 @@ test('alignment bridge cancels stale lazy imports on leave and catches callback 
     assert.equal(warnings.length, 2);
   } finally {
     console.warn = origWarn;
+  }
+});
+
+test('direct leaveAlignmentMode() invalidates a pending chooseAlignmentModeLazy()', async () => {
+  const bridgePath = resolve(VIEWER_SRC, 'lib/section/alignment-bridge.ts');
+  assert.equal(existsSync(bridgePath), true, 'Expected boot-light alignment-bridge.ts module');
+  const bridge = await import('../section/alignment-bridge.js');
+  assert.equal(typeof bridge.invalidateAlignmentBridge, 'function');
+
+  let choosingBeforeLeave: boolean | undefined;
+  const controllerImport = import('../section/alignment-controller.js').then((mod) => {
+    choosingBeforeLeave = mod.useAlignmentToolState.getState().choosing;
+    mod.leaveAlignmentMode();
+    return mod;
+  });
+  bridge.chooseAlignmentModeLazy();
+
+  const controllerMod = await controllerImport;
+  try {
+    await new Promise<void>((resolveTimer) => { setTimeout(resolveTimer, 0); });
+    assert.equal(choosingBeforeLeave, false);
+    assert.equal(controllerMod.useAlignmentToolState.getState().choosing, false);
+  } finally {
+    controllerMod.useAlignmentToolState.setState({ choosing: false, busy: false, error: undefined });
   }
 });

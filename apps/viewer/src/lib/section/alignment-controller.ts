@@ -9,7 +9,7 @@ import { resolveExportModel } from '@/components/viewer/export-model-selection';
 import { getWholeSourceForWorker } from '@/lib/overlay-parse/source-handoff';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
 import { AlignmentClient } from './alignment-client';
-import { registerAlignmentController } from './alignment-bridge';
+import { invalidateAlignmentBridge, registerAlignmentController } from './alignment-bridge';
 import { placementCoordinateInfo } from './placement-coordinate-info';
 import { mergedSectionBounds, sectionAxisRange, worldToPercent } from './section-distance';
 import { customPlaneCenter } from '@/store/slices/section-plane-center';
@@ -75,6 +75,7 @@ export function chooseAlignmentMode(): void {
 }
 
 export function leaveAlignmentMode(): void {
+  invalidateAlignmentBridge();
   closeAlignmentEvaluator();
   useAlignmentToolState.setState({ choosing: false, error: undefined });
 }

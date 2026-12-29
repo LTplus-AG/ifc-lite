@@ -5,9 +5,11 @@
 /**
  * Demand-driven locality & sticky-affinity work queue for sparse OOC workers.
  *
- * Small first-wave / tail chunks (`<= 1,024` jobs) interleave immediately for
- * fast TTFG and zero tail skew. Larger chunks split into contiguous 512-job
- * file-order slices pulled on demand (`<= 2` in flight per worker): each worker
+ * Small cold first-wave chunks (`<= 1,024` jobs, no explicit `sliceJobs`, and
+ * no prior dispatched/pending work) interleave immediately for fast TTFG.
+ * Larger chunks, explicit `sliceJobs` chunks, and subsequent chunks split into
+ * contiguous file-order slices in the shared work-stealing queue pulled on
+ * demand (`<= 2` in flight per worker): each worker
  * keeps tight block-cache & sparse-arena locality without static straggler
  * pile-ups when CSG/B-rep clusters land on one worker. Sticky mapped-item
  * affinity slices enqueue per-worker under the same `<= 2` in-flight bound.
@@ -55,7 +57,9 @@ export function createSparseLocalityQueue(
   /** Called once a replacement worker's deferred replay slices have all been dispatched. */
   onWorkerReplayDrained?: (workerIndex: number) => void,
 ): SparseLocalityWorkQueue {
+  let hasDispatched = false;
   const postChunk = (w: number, slice: Uint32Array, maxBatchJobs?: number) => {
+    hasDispatched = true;
     try { postChunkRaw(w, slice, maxBatchJobs); } catch (err) { onPostError(err); }
   };
   const pending: Uint32Array[] = [];
@@ -150,7 +154,9 @@ export function createSparseLocalityQueue(
     enqueue(jobs, sliceJobs) {
       const totalSubJobs = Math.floor(jobs.length / 3);
       if (workerCount <= 0 || totalSubJobs === 0) return;
-      const step = sliceJobs !== undefined && sliceJobs > 0 ? Math.floor(sliceJobs) : LOCALITY_SLICE_JOBS;
+      const step = sliceJobs !== undefined && Number.isFinite(sliceJobs) && sliceJobs > 0
+        ? Math.max(1, Math.floor(sliceJobs))
+        : LOCALITY_SLICE_JOBS;
       if (workerCount === 1) {
         const q = workerPending[0];
         for (let start = 0; start < totalSubJobs; start += step) {
@@ -161,7 +167,7 @@ export function createSparseLocalityQueue(
         pumpWorker(0);
         return;
       }
-      if (totalSubJobs <= LOCALITY_FIRST_WAVE_MAX_JOBS) {
+      if (sliceJobs === undefined && !hasDispatched && !hasPending() && totalSubJobs <= LOCALITY_FIRST_WAVE_MAX_JOBS) {
         for (let i = 0; i < workerCount; i++) {
           const subJobs = Math.floor((totalSubJobs - i + workerCount - 1) / workerCount);
           if (subJobs === 0) continue;
@@ -186,7 +192,9 @@ export function createSparseLocalityQueue(
     enqueueForWorker(workerIndex, jobs, sliceJobs) {
       const totalSubJobs = Math.floor(jobs.length / 3);
       if (workerIndex < 0 || workerIndex >= workerCount || totalSubJobs === 0) return;
-      const step = sliceJobs !== undefined && sliceJobs > 0 ? Math.floor(sliceJobs) : LOCALITY_SLICE_JOBS;
+      const step = sliceJobs !== undefined && Number.isFinite(sliceJobs) && sliceJobs > 0
+        ? Math.max(1, Math.floor(sliceJobs))
+        : LOCALITY_SLICE_JOBS;
       const q = workerPending[workerIndex];
       for (let start = 0; start < totalSubJobs; start += step) {
         const end = Math.min(totalSubJobs, start + step);
@@ -247,6 +255,7 @@ export function createSparseLocalityQueue(
     },
     noteExternalDispatch(workerIndex) {
       if (workerIndex < 0 || workerIndex >= inFlight.length) return;
+      hasDispatched = true;
       inFlight[workerIndex]++;
     },
     pump() {

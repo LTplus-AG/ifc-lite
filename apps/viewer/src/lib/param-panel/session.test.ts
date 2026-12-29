@@ -119,9 +119,9 @@ it('ifcx-param#95 values that are refused keep the last valid geometry and say s
     const { status, view, misses: found } = await settled();
     assert.deepEqual([status.is, view, [...found]], ['invalid', 'earlier', misses], JSON.stringify(values));
   }
-  session.setUnreadable('gap');
+  session.setUnreadable('gap', 'wide');
   session.set({ width: 0.9 });
-  assert.deepEqual([(await settled()).status.is, [...session.getState().unreadable]], ['invalid', ['gap']]);
+  assert.deepEqual([(await settled()).status.is, [...session.getState().unreadable]], ['invalid', [['gap', 'wide']]]);
   assert.deepEqual([drawn, evaluator.asked.length], [[1200], 1]);
   session.set({ gap: undefined });
   assert.equal((await settled()).status.is, 'shown');
@@ -192,7 +192,7 @@ it('ifcx-param#95 says that the view has the geometry of the file when a preview
   assert.deepEqual(seen(), ['undrawable', 'file']);
   preview.onRedraw!(true);
   assert.deepEqual(seen(), ['shown', 'current']);
-  session.setUnreadable('width');
+  session.setUnreadable('width', 'wide');
   await settled();
   preview.onRedraw!(false);
   assert.deepEqual(seen(), ['invalid', 'file']);

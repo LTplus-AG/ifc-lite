@@ -70,17 +70,6 @@ export function evaluateVertical(segment: VerticalSegment, x: number): { height:
   return { height: h0 + cy - side * root, gradient: side * dx / root };
 }
 
-/** Height of the whole profile at a distance along, or `null` outside it. */
-function profileHeightAt(segments: readonly VerticalSegment[], distAlong: number): number | null {
-  for (const segment of segments) {
-    const x = distAlong - segment.startDistAlong;
-    if (x >= -JOIN_EPSILON_M && x <= segment.horizontalLength + JOIN_EPSILON_M) {
-      return evaluateVertical(segment, Math.min(Math.max(x, 0), segment.horizontalLength)).height;
-    }
-  }
-  return null;
-}
-
 function positive(value: number | null, scale: number, what: string): number {
   if (value === null || !Number.isFinite(value) || value <= 0) refuseProfile(`${what} is missing or not positive`);
   return value * scale;
@@ -253,10 +242,29 @@ export function checkProfile(
       refuseProfile(`vertical segment ${index + 2} does not continue segment ${index + 1} (height gap ${heightGap.toFixed(4)} m)`);
     }
   });
+  // Advance past only the prefix that has ended. A short segment can
+  // start just before its predecessor within the join tolerance, and
+  // the first match still wins when two segments share an endpoint.
+  let cursor = 0;
+  let lastDistance = -Infinity;
+  function heightAt(distAlong: number): number | null {
+    if (!(distAlong >= lastDistance)) cursor = 0;
+    lastDistance = distAlong;
+    for (let i = cursor; i < segments.length; i++) {
+      const segment = segments[i];
+      const x = distAlong - segment.startDistAlong;
+      if (x >= -JOIN_EPSILON_M && x <= segment.horizontalLength + JOIN_EPSILON_M) {
+        return evaluateVertical(segment, Math.min(Math.max(x, 0), segment.horizontalLength)).height;
+      }
+      if (i === cursor && x > segment.horizontalLength + JOIN_EPSILON_M) cursor++;
+    }
+    return null;
+  }
+
   vertices.forEach((vertex, index) => {
     const pieces = curves[index] ?? [];
     if (pieces.length === 0) {
-      const height = profileHeightAt(segments, vertex.distAlong);
+      const height = heightAt(vertex.distAlong);
       if (height === null || Math.abs(height - vertex.height) > tolerance) {
         refuseProfile(`the profile misses PVI ${index + 1} (${height === null ? 'not reached' : `${Math.abs(height - vertex.height).toFixed(4)} m`})`);
       }

@@ -6,6 +6,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 import { isFeatureEnabled, subscribeFeatureSelection } from '@/lib/features';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
+import { CompactSelect } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { PlainButton } from '@/components/ui/plain-button';
@@ -44,10 +45,12 @@ export function Results({study,stale}:{study:Study;stale:boolean}) {
   const previous=other && (cell===null ? mean(other,metric) : other.values[metric]?.[cell]);
   const controls=<div className="space-y-2 py-2">
     <div className="flex flex-wrap items-center gap-1">
-      <select className="min-w-0 flex-1 rounded border bg-background p-1" aria-label={t('solarAnalysis.results')}
-        value={metric} onChange={e=>updateStudy({metric:e.target.value as Metric})}>
-        {(Object.keys(units) as Metric[]).filter(m=>face.values[m]).map(m=><option key={m} value={m}>{t(`solarAnalysis.${m}`)}</option>)}
-      </select>
+      <CompactSelect<Metric> className="w-auto flex-1" aria-label={t('solarAnalysis.results')}
+        value={metric} onValueChange={next => updateStudy({ metric: next })}
+        options={(Object.keys(units) as Metric[]).filter(m => face.values[m]).map(m => ({
+          value: m, label: t(`solarAnalysis.${m}`),
+        }))}
+      />
       <Button size="segment" variant="outline" disabled={stale} onClick={()=>showMap(!showing)}>
         {t(showing?'solarAnalysis.hide':'solarAnalysis.map')}
       </Button>

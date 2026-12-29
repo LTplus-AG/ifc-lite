@@ -7,6 +7,8 @@ import { isFeatureEnabled, subscribeFeatureSelection } from '@/lib/features';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Field } from '@/components/ui/field';
+import { CompactSelect } from '@/components/ui/select';
 import { useViewerStore } from '@/store';
 import { modelPointToWorkspacePoint } from '@/lib/model-placement/rotation';
 import { fromRenderTranslation, toRenderTranslation } from '@/lib/model-placement/translation';
@@ -80,7 +82,6 @@ function FrameControls({site,frame,defaults,onLoadingChange}: SurroundingsProps 
   const watch=useCallback((node:HTMLFieldSetElement|null)=>{
     if (node) return ()=>{active.current?.abort();active.current=null;};
   },[]);
-  const field='block w-full rounded border bg-background p-1';
   const update=(changes:Partial<ContextSettings>)=>{
     set({...settings,...changes});
     patch({snapshot:null});
@@ -107,22 +108,26 @@ function FrameControls({site,frame,defaults,onLoadingChange}: SurroundingsProps 
       <legend className="font-medium">{t('solarAnalysis.surroundings')}</legend>
       <div className="grid grid-cols-3 items-end gap-1 @max-3xs/panel:grid-cols-1">
         {(['radius','terrainRadius','horizonRadius'] as const).map(key=>
-          <label key={key}>{t(`solarAnalysis.${key}`)}
-            <select className={field} value={settings[key]} onChange={e=>{
-              const value=Number(e.target.value);
-              update(key==='radius'?{radius:value,terrainRadius:Math.max(value,settings.terrainRadius)}:{[key]:value});
-            }}>
-              {(key==='radius'?[100,250,500,1000,2000]:key==='terrainRadius'?[500,1000,2000,5000]:[10000,25000,50000,80000])
-                .map(n=><option key={n} value={n} disabled={key==='terrainRadius' && n<settings.radius}>
-                  {key==='horizonRadius'?n/1000:n}</option>)}
-            </select>
-          </label>)}
+          <Field key={key} label={t(`solarAnalysis.${key}`)} labelClassName="text-xs font-normal">
+            <CompactSelect value={settings[key]} disabled={loading}
+              onValueChange={value => update(key === 'radius'
+                ? { radius: value, terrainRadius: Math.max(value, settings.terrainRadius) }
+                : { [key]: value })}
+              options={(key === 'radius' ? [100, 250, 500, 1000, 2000]
+                : key === 'terrainRadius' ? [500, 1000, 2000, 5000] : [10000, 25000, 50000, 80000])
+                .map(value => ({
+                  value,
+                  label: String(key === 'horizonRadius' ? value / 1000 : value),
+                  disabled: key === 'terrainRadius' && value < settings.radius,
+                }))}
+            />
+          </Field>)}
       </div>
       <details>
         <summary className="cursor-pointer">{t('solarAnalysis.manualGround')}</summary>
         <p>{t('solarAnalysis.ground')}</p>
         <div className="grid grid-cols-3 gap-1">{settings.origin.map((n,i)=>
-          <label key={i+":"+n}>{'XYZ'[i]}<Input type="number" step="any" className={`${field} h-auto text-xs shadow-none`} defaultValue={n}
+          <label key={i+":"+n}>{'XYZ'[i]}<Input type="number" step="any" className="block h-auto w-full rounded border bg-background p-1 text-xs shadow-none" defaultValue={n}
             onBlur={e=>{
               const v=e.target.valueAsNumber;
               if (!Number.isFinite(v)) {e.target.value=String(n);return;}

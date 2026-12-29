@@ -178,9 +178,42 @@ describe('3DBAG area query', () => {
     const result = await fetchThreeDBagArea({ bounds, fetch });
     expect(requests).toBe(5);
     expect(result.pages).toHaveLength(5);
-    expect(result.source.provenance).toMatchObject({ uniqueParents: 33, uniqueParts: 33 });
+    expect(result.source.provenance).toMatchObject({ uniqueParents: 39, uniqueParts: 39 });
     expect(result.coverage.status).toBe('partial');
     expect(result.coverage.reasons.join(' ')).toMatch(/snapshot metadata work budget.*parent groups.*omitted/);
+  });
+
+  // The centre of Amsterdam: 402 buildings with about 8,200 units each, up to 760,000 on one page.
+  it('loads a dense centre completely, because every building brings its own metadata allowance', async () => {
+    let requests = 0;
+    const fetch = async () => {
+      const offset = 101 + 100 * requests;
+      const ids = Array.from({ length: 50 }, (_, i) => `NL.IMBAG.Pand.${String(50 * requests + i).padStart(16, '0')}`);
+      requests += 1;
+      const fixture = page(ids, 400, requests < 8 ? offset : undefined);
+      for (const entry of fixture.features) {
+        Object.assign(entry.CityObjects[entry.id], { attributes: { sourceNote: 'x'.repeat(requests === 1 ? 14_000 : 8_000) } });
+      }
+      return Response.json(fixture);
+    };
+    const result = await fetchThreeDBagArea({ bounds, fetch, requireAll: true });
+    expect(result.source.provenance).toMatchObject({ requests: 8, uniqueParents: 400, pageLimitFallbacks: 0 });
+    expect(result.coverage.status).toBe('complete');
+  });
+
+  it('waits for a slow page as long as the area allows', async () => {
+    vi.useFakeTimers();
+    try {
+      const result = await fetchThreeDBagArea({ bounds, requireAll: true, fetch: async (_url, init) => {
+        vi.advanceTimersByTime(20_000);
+        vi.useRealTimers();
+        init?.signal?.throwIfAborted();
+        return Response.json(page([first], 1));
+      } });
+      expect(result.coverage.status).toBe('complete');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps admitted pages on an upstream throttle and does not retry or split the failure', async () => {
@@ -192,6 +225,30 @@ describe('3DBAG area query', () => {
     expect(result.pages).toHaveLength(1);
     expect(result.coverage).toMatchObject({ status: 'partial', receivedExtent: null });
     expect(result.coverage.reasons.join(' ')).toMatch(/offset 101.*429/);
+  });
+
+  it('refuses an area with gaps when all buildings are required, after one request if there are too many', async () => {
+    const incomplete = 'The 3DBAG buildings of this area cannot be loaded completely.';
+    expect(siteContext.THREE_D_BAG_AREA_INCOMPLETE).toBe(incomplete);
+    const tooMany = vi.fn<typeof globalThis.fetch>(async () => Response.json(page([first], 2001, 101)));
+    await expect(fetchThreeDBagArea({ bounds, fetch: tooMany, requireAll: true })).rejects.toThrow(
+      `${incomplete} 3DBAG reported 2001 matches`);
+    expect(tooMany).toHaveBeenCalledTimes(1);
+
+    const throttled = vi.fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(async () => Response.json(page([first], 2, 101)))
+      .mockImplementationOnce(async () => new Response(null, { status: 429 }));
+    await expect(fetchThreeDBagArea({ bounds, fetch: throttled, requireAll: true })).rejects.toThrow(incomplete);
+  });
+
+  it('keeps a required area whose remarks leave no building out', async () => {
+    const flat = page([first, second], 2);
+    flat.features[1].CityObjects[second + '-0'].geometry[0].lod = '1.2';
+    const withoutLod = await fetchThreeDBagArea({ bounds, fetch: async () => Response.json(flat), requireAll: true });
+    expect(withoutLod.coverage.status).toBe('partial');
+    expect(withoutLod.coverage.reasons.join(' ')).toMatch(/1 buildings have missing LoD2\.2/);
+    const small = await fetchThreeDBagArea({ bounds, fetch: async () => Response.json(page([first, second], 2)), requireAll: true });
+    expect(small.coverage.status).toBe('complete');
   });
 
   it('propagates cancellation after a page was admitted instead of returning stale partial geometry', async () => {
@@ -207,6 +264,16 @@ describe('3DBAG area query', () => {
       });
     await expect(fetchThreeDBagArea({ bounds, fetch, signal: controller.signal })).rejects.toBe(reason);
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses clipped and wholly out-of-extent areas before fetching when all buildings are required (#14522)', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(page([first], 1)));
+    const edge: ThreeDBagAreaOptions['bounds'] = [9950, 400000, 10150, 400200];
+    const outside: ThreeDBagAreaOptions['bounds'] = [9000, 400000, 9200, 400200];
+    for (const area of [edge, outside]) {
+      await expect(fetchThreeDBagArea({ bounds: area, fetch, requireAll: true })).rejects.toThrow(siteContext.THREE_D_BAG_AREA_INCOMPLETE);
+    }
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('clips requests to the published collection envelope and never treats empty areas as verified', async () => {

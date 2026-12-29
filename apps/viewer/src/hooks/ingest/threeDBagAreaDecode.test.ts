@@ -118,6 +118,31 @@ test('surfaces the decoder refuses, and buildings the service left out, make the
   assert.ok((await encodeContextSnapshotGlb(snapshot)).byteLength > 0);
 });
 
+test('an area filled up to its metadata limit still fits the snapshot', { skip }, async t => {
+  const pages = Array.from({ length: 6 }, (_, number) => page(Array.from({ length: 8 }, (_, i) => {
+    const id = `NL.IMBAG.Pand.${String(8 * number + i).padStart(16, '0')}`;
+    EAST[id] = 8 * number + i;
+    const feature = building(id);
+    Object.assign(feature.CityObjects[id], { attributes: { sourceNote: 'x'.repeat(53_000) } });
+    return feature;
+  }), { matched: 48, next: 101 + 100 * number }));
+  serve(t, ...pages);
+  const snapshot = await decodeThreeDBagArea(bounds);
+  assert.equal(snapshot.layers[0].features.length, 78, '39 buildings with one part each fit');
+  assert.match(snapshot.layers[0].coverage.reasons.join(' '), /metadata work budget reached/);
+  assert.ok((await encodeContextSnapshotGlb(snapshot)).byteLength > 2_000_000, 'the snapshot can be written');
+});
+
+test('an area with too many matches fails immediately when all buildings are required, without starting a decoder', async t => {
+  const { requested, freed } = serve(t, page([building(FIRST)], { matched: 2001, next: 101 }));
+  await assert.rejects(
+    decodeThreeDBagArea(bounds, { requireAll: true }),
+    /The 3DBAG buildings of this area cannot be loaded completely\. 3DBAG reported 2001 matches/,
+  );
+  assert.equal(requested.length, 1);
+  assert.equal(freed.callCount(), 0);
+});
+
 test('an area without buildings fails with what the service said, without starting a decoder', async t => {
   const { freed } = serve(t, page([], { matched: 0 }));
   await assert.rejects(decodeThreeDBagArea(bounds), /3DBAG returned no buildings in RD New \[120600, 487100, 120800, 487300\]/);

@@ -122,7 +122,7 @@ export function lazyChunk<T extends ComponentType<any>>(
       recoverChunkLoad(err);
       console.warn('[lazy-chunk] chunk unavailable; rendering nothing until reload', err);
       // The placeholder reads no props but a lazyDialog's own, so it can stand in for any component type T.
-      return { default: unavailable(err, () => chunk, dialog) as unknown as T };
+      return { default: unavailable(err, () => chunk, dialog) as T };
     }),
   );
   return chunk;

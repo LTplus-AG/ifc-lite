@@ -55,7 +55,7 @@ and the model declares its height reference:
 | Mainland France | IGN BD TOPO | IGN RGE ALTI | up to 500 m | IGN69 (EPSG:5720) |
 | Austria | worldwide source | BEV airborne laser scanning, 1 m to 4 m | up to 500 m | Trieste heights (EPSG:5778), Wiener Null in Vienna (EPSG:8881) or EVRF2000 Austria (EPSG:9274) |
 | Berlin | LoD2 | DGM1 | up to 300 m | DHHN2016 (EPSG:7837) |
-| England | worldwide source | Environment Agency LiDAR | up to 300 m | ODN (EPSG:5701) |
+| England | worldwide source, [missing heights measured](#measured-building-heights-in-england) | Environment Agency LiDAR, 1 m up to 300 m, 2 m at 500 m | up to 500 m | ODN (EPSG:5701) |
 | Helsinki | worldwide source | elevation model 2021 | up to 300 m | N2000 (EPSG:3900) |
 
 All other places use the worldwide sources for both layers. Where detailed buildings stand on
@@ -117,7 +117,7 @@ sources:
 
 | Choice | Result |
 |---|---|
-| **Estimated 3D** (default) | Uses the recorded height. Where none is recorded, it uses 3.2 m per recorded floor, or 9 m if the floors are not recorded either. |
+| **Estimated 3D** (default) | Uses the recorded height. Where none is recorded, it [measures](#measured-building-heights-in-england) the height in England, or otherwise uses 3.2 m per recorded floor, or 9 m if the floors are not recorded either. |
 | **Source heights** | Raises only buildings with a recorded height. |
 | **Flat 2D** | Draws outlines only. |
 
@@ -144,12 +144,44 @@ Footprints that cannot be placed vertically are left out and reported.
 - Coverage of most sources is only confirmed on load. Where a detailed source fails, the
   viewer loads the next eligible one, usually the approximate worldwide source. The layer
   then says so and describes the source it loaded; the cause is listed under **Issues**. A
-  layer without any usable source says so.
+  layer without any usable source says so. Stand-in buildings always use estimated heights.
+- In dense Dutch areas 3DBAG cannot be loaded completely, for example in central Amsterdam at
+  500 m. The simpler worldwide buildings then fill the whole area instead of leaving gaps,
+  and the layer says that some of their heights are estimated. If those fail too, the
+  incomplete 3DBAG buildings are loaded. A smaller radius often keeps the detailed ones: at
+  200 m, central Amsterdam fits.
 - When you load the same site again at the same or a smaller radius and a detailed source
   fails, its layer from the previous load stays, with its issues.
 - Each layer has its own show/hide box, its source credits under **Data** and its gaps
   under **Issues**. Read the issues before you interpret a gap or judge shadows.
 - Changing the model's georeference or closing the model removes the loaded surroundings.
+
+#### Measured building heights in England
+
+With **Estimated 3D** and the detailed terrain of England (heights in ODN), the
+viewer measures the buildings that have no recorded height. It reads the Environment Agency's
+lidar surface model, which includes buildings and trees, for the area of the loaded terrain. The
+height is the median of the surface inside the outline, at least 1 m from its edge, above the
+ground the building stands on. A recorded height is never replaced.
+
+- The panel says beside the buildings how many heights were measured and how many estimated. In
+  Properties, `height_provenance` is `measured-surface-model` for a measured height,
+  `source-attribute-relative` for a recorded and `estimated-massing` for an estimated one.
+  `measured_height_m` and `measured_height_samples` give the result, `height_not_measured` the
+  reason why there is none.
+- A height is estimated as before if fewer than four samples lie inside the outline, if less
+  than a tenth of the outline was surveyed, or if the result is below 2.5 m or above 350 m. If the
+  surface model cannot be read, all missing heights are estimated and the panel says why.
+- At a radius of 500 m the terrain has a height every 2 m, averaged from the 1 m survey, and the
+  panel says so beside the layer. The surface model is still read at 1 m, so buildings are measured
+  as finely as at a smaller radius. Terrain and surface together are a download of up to about 15 MB
+  there.
+- The surveys are from 11 November 2016 to 5 May 2022. A building that is newer, or was altered
+  since, has a wrong height or an estimated one. Trees over a low roof make it too high.
+- Every building stays a block with one flat top. A pitched roof ends at about half its height.
+
+Load the terrain first or together with the buildings. On the worldwide terrain,
+which the viewer uses if the detailed one cannot be loaded, heights are estimated.
 
 ### Messages about missing data
 
@@ -534,7 +566,7 @@ required before placing it with another model. A single-building response does
 not certify neighborhood coverage.
 
 `fetchThreeDBagArea`, `fetchFranceContext`, `fetchBerlinLod2`, `fetchBerlinDgm1`,
-`loadEnglandContext` and `loadHelsinkiTerrain` read a bounded area from the sources behind the viewer's
+`loadEnglandContext`, `loadEnglandSurface` and `loadHelsinkiTerrain` read a bounded area from the sources behind the viewer's
 [worldwide surroundings](#worldwide-surroundings). The
 [package README](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/site-context#readme)
 has the frames and limits of these readers. The catalogue also lists Vienna's buildings
@@ -735,6 +767,29 @@ companion flag noted below):
   Fetches a finite elevation region/overview into a verified new frozen package
   directory using either the pinned catalog or an explicit `--elevation-service`
   relay, refusing credentials, redirects and pre-existing output directories.
+
+## Official aerial images on worldwide terrain
+
+Under the Natural style, terrain from the Worldwide panel shows aerial images from
+the public service that covers the whole of it. The browser reads them directly
+from that service. The provider's credit, linked to the provider and to the
+licence, stays in the viewport while the images show.
+
+| Area | Provider and host | Sharpest level | Licence | Credit shown |
+| --- | --- | --- | --- | --- |
+| Netherlands | PDOK, `service.pdok.nl` | 21 (8 cm) | [CC BY 4.0](https://www.nationaalgeoregister.nl/geonetwork/srv/api/records/bc9b2d88-9d6b-46c9-ad0e-23f0b7da657c) | Beeldmateriaal.nl |
+| Austria | basemap.at, `mapsneu.wien.gv.at` | 20 (30 cm) | [CC BY 4.0](https://basemap.at/en/) | Data source: basemap.at |
+| Metropolitan France | IGN, `data.geopf.fr` | 19 (20 cm) | [Licence Ouverte](https://www.data.gouv.fr/pages/legal/licences/etalab-2-0) | Institut national de l'information géographique et forestière (IGN) |
+| Spain | IGN Spain (PNOA), `www.ign.es` | 20 | [CC BY 4.0](https://www.ign.es/wmts/pnoa-ma?request=GetCapabilities&service=WMTS) | CC BY 4.0 scne.es |
+| Berlin | Geoportal Berlin, `gdi.berlin.de` | 19 (20 cm) | [dl-de/zero-2-0](https://gdi.berlin.de/services/wms/truedop_2026?request=GetCapabilities&service=WMS) | Geoportal Berlin, Digitale farbige TrueOrthophotos 2026 (DOP20RGBI) |
+| USA without Alaska | USGS, `basemap.nationalmap.gov` | 16 (about 2 m) | [Public domain](https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map) | Map services and data available from U.S. Geological Survey, National Geospatial Program. |
+
+The level is lowered until the images fit one texture, lie flat on the terrain
+within half a pixel, and exist for the whole terrain. A blank answer is never
+shown as an image. Everywhere else nothing is requested: the terrain stays plain
+and a message says that no openly licensed images are available there. Sites with
+Swiss context data keep SWISSIMAGE. Turning off `privacy.third-party` stops all
+of these requests. You can still drape your own image file or tile address.
 
 ## Browser-direct worldwide relief and optional scoped service
 

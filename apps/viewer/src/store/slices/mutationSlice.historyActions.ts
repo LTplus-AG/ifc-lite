@@ -9,8 +9,9 @@
  */
 
 import { pruneStashByModel } from './mutation-mesh-stash.js';
-import { markGaps } from './mutation-history-gap.js';
+import { bottomGapLike, hasHistory, markGaps } from './mutation-history-gap.js';
 import { historyEndedByPeer } from './mutation-peer-conflicts.js';
+import { peerChangedSet } from './mutation-quantity-alone.js';
 import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
 import { clearViewAndTypeOverrides } from './mutation-history-apply.js';
 import { replayHistory } from './mutation-history-replay.js';
@@ -32,27 +33,23 @@ export const createHistoryActions = (set: MutationSet, get: MutationGet, api: Mu
 
   redo: (modelId) => replayHistory(get, set, api, modelId, 'redo'),
 
-  canUndo: (modelId) => {
-    const stack = get().undoStacks.get(modelId);
-    return stack ? stack.length > 0 : false;
-  },
+  canUndo: (modelId) => hasHistory(get().undoStacks.get(modelId)),
 
-  canRedo: (modelId) => {
-    const stack = get().redoStacks.get(modelId);
-    return stack ? stack.length > 0 : false;
-  },
+  canRedo: (modelId) => hasHistory(get().redoStacks.get(modelId)),
 
   invalidateHistoryForEntity: (modelId, entityId, place) => set((s) => {
     // An added record that was undone or deleted is only in the stash.
     const recordOf = (id: number) => s.mutationViews.get(modelId)?.getNewEntity(id) ?? s.removedNewEntities.get(`${modelId}:${id}`)
       ?? getModelForRef(s, modelId)?.ifcDataStore?.getEntity?.(id);
     const stacks = [s.undoStacks.get(modelId) ?? [], s.redoStacks.get(modelId) ?? []];
+    peerChangedSet(stacks, entityId, place, s.mutationViews.get(modelId));
     const ended = historyEndedByPeer(stacks, s.mutationBatchTags, entityId, (id) => recordOf(id)?.type, place);
     for (const stack of stacks) markGaps(stack, ended, s.mutationBatchTags);
     const patch = invalidateHistoryPatch(s.undoStacks, s.redoStacks, s.mutationBatchTags, s.mutationMeshTranslations, modelId,
       (m) => ended.has(m));
     // Whatever the patch removed from this model's undo stack also leaves its change sets.
     if (!patch.undoStacks) return patch;
+    for (const stacks of ['undoStacks', 'redoStacks'] as const) bottomGapLike(patch[stacks].get(modelId) ?? [], s[stacks].get(modelId));
     const kept = new Set((patch.undoStacks.get(modelId) ?? []).map((m) => m.id));
     return { ...patch, ...dropFromChangeSets(s, (s.undoStacks.get(modelId) ?? []).filter((m) => !kept.has(m.id))) };
   }),

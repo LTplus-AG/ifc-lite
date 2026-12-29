@@ -22,7 +22,7 @@ import { studyShadowsEnabled } from '@/store/slices/solarSlice';
 import { resolve } from '@/i18n/registry';
 import { __resetStaleDeploymentForTests, reportStaleDeployment } from '@/lib/stale-deployment';
 import { IDBFactory } from 'fake-indexeddb';
-import { cleanup, click, render, settle, type } from '@/test/render.js';
+import { cleanup, click, press, render, settle, type } from '@/test/render.js';
 import { deleteStudy, loadStudy, saveStudy } from '@/lib/solar-analysis/library';
 import { useLibrary } from '@/lib/solar-analysis/library-actions';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
@@ -254,14 +254,19 @@ test('#13857 a cell pick supersedes a dropdown module selection', () => {
   study.placements = [0.45, 1.2].map(x => ({ key: study.active, x, y: 0.45, width: 0.1, height: 0.1, energy: 1 }));
   useAnalysis.setState({ study, cell: 1 });
   const root = render(<PanelEditor study={study} />);
-  const select = root.querySelector('select')!;
-  act(() => {
-    select.value = '0';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  });
-  assert.equal(select.value, '0');
+  const picker = root.querySelector('[role="combobox"]');
+  assert.ok(picker);
+  press(picker, 'ArrowDown');
+  const [clear, first, second] = document.body.querySelectorAll('[role="option"]');
+  assert.ok(clear && first && second);
+  const firstLabel = first.textContent?.trim();
+  const secondLabel = second.textContent?.trim();
+  assert.notEqual(firstLabel, secondLabel);
+  press(first, 'Enter');
+  assert.equal(useAnalysis.getState().cell, null);
+  assert.equal(picker.textContent?.trim(), firstLabel);
   act(() => useAnalysis.setState({ cell: 1 }));
-  assert.equal(select.value, '1');
+  assert.equal(picker.textContent?.trim(), secondLabel);
 });
 
 test('#13857 comparison requires matching effective cell sizes', () => {
@@ -423,6 +428,18 @@ test('#13857 open sunlight controls respond to feature changes', () => {
   assert.ok(button(root, 'Analyse exposure'));
   act(() => resetFeaturesForTest({ default: 'all', disable: ['check.solar'] }));
   assert.equal(Boolean(button(root, 'Analyse exposure')), false);
+});
+
+test('#13382 Space toggles the solar export identifiers once per press', () => {
+  useAnalysis.setState({ study: roofStudy() });
+  const root = render(<Library stale={false} />);
+  const identifiers = root.querySelector<HTMLInputElement>('input[type="checkbox"]');
+  assert.ok(identifiers);
+  assert.equal(identifiers.checked, false);
+  press(identifiers, ' ');
+  assert.equal(identifiers.checked, true);
+  press(identifiers, ' ');
+  assert.equal(identifiers.checked, false);
 });
 
 test('#13857 disabling file exports removes open library actions', () => {

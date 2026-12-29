@@ -65,12 +65,12 @@ describe('streaming cache boundary (#13165)', () => {
     });
   }
 
-  it('rebuilds an index from before the lookup of placements', () => {
+  it('rejects cached indexes that predate placement lookup or drawn bounds (#14545)', () => {
     const { manifest } = warmRecord();
     assert.equal(isValidUnboundedManifest(manifest, manifest.fileSize, manifest.lastModified), true);
     // Version 3, in viewer 18.0.0, has a tile at the origin for each product whose placement the scanner could not follow.
-    // Versions 5..9 predate drawn point-list bounds for displaced origin-placed models (#14545).
-    for (const version of [3, 5, 6, 7, 8, 9]) {
+    // Version 10 fixed length-unit lookup but still lacks drawn bounds for displaced face sets.
+    for (const version of [3, 5, 6, 7, 8, 9, 10]) {
       assert.equal(isValidUnboundedManifest({ ...manifest, version }, manifest.fileSize, manifest.lastModified), false, `version ${version}`);
     }
   });

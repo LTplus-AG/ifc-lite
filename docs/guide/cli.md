@@ -1247,6 +1247,26 @@ Converting STEP to `--schema IFC5` emits an IFCX (JSON) document with native IFC
 
 Native `.ifcx` documents (without STEP provenance) convert to schema-valid IFC4 STEP (`IfcProject`, spatial hierarchy, concrete IFC4 elements, native `IfcTriangulatedFaceSet` meshes, styles, materials, and properties) with a structured `IfcLite_IfcxDocument` property set referencing those native meshes so converting back to `--schema IFC5` restores the original IFCX losslessly.
 
+For native IFCX, choose `--ifcx-mode products` when the receiving application needs IFC product types, ports and typed properties. Both flag forms work.
+
+```bash
+ifc-lite convert products.ifcx --schema IFC4 --ifcx-mode products --out products.ifc
+ifc-lite convert products.ifcx --schema IFC4X3 --ifcx-mode=products --out products-4x3.ifc --json
+```
+
+| Mode | What the IFC file contains | Can you restore the original IFCX? |
+|------|----------------------------|------------------------------------|
+| `embed` (default) | The IFCX document, including product types and ports that remain inside the document | Yes |
+| `products` | IFC4 or IFC4X3 entities for product types, occurrences, shared geometry, ports, materials, classifications, catalogue data and typed properties | No |
+
+The [product writer](exporting.md#ifcx-with-parametric-products-to-ifc4-or-ifc43) uses the geometry stored in [ifcx-param](https://www.npmjs.com/package/ifcx-param) files. It reports omissions such as colours, georeferencing and openings on stderr or in the JSON `warnings` array. Each warning gives the node path. The prefix `dropped` means a whole node was omitted, `loss` means a detail changed or was omitted, and `notice` gives additional information.
+
+Product export uses the stored triangles by default. To evaluate the embedded definitions and write extrusions and revolutions, add `--ifcx-geometry solids`. When a representation needs a boolean operation or a supplied mesh, the writer keeps its stored triangles and reports why. A source hash mismatch excludes the occurrence from the file.
+
+```bash
+ifc-lite convert products.ifcx --schema IFC4X3 --ifcx-mode products --ifcx-geometry solids --out solids.ifc
+```
+
 Handles entity type mapping automatically (e.g., `IfcWallStandardCase` → `IfcWall` when upgrading from IFC2X3 to IFC4). An IFC4X3 target is declared as `FILE_SCHEMA(('IFC4X3_ADD2'))`, the ISO 16739-1:2024 identifier for the layouts ifc-lite writes (see [which schema identifier is written](exporting.md#which-schema-identifier-is-written)).
 
 **Flags:**
@@ -1254,6 +1274,8 @@ Handles entity type mapping automatically (e.g., `IfcWallStandardCase` → `IfcW
 | Flag | Description |
 |------|-------------|
 | `--schema <ver>` | Target schema: `IFC2X3`, `IFC4`, `IFC4X3`, `IFC5` (required for IFC/IFCX; optional for AGS 4 files, which default to `IFC4X3`) |
+| `--ifcx-mode <mode>` | For an IFCX file to IFC: `embed` (default) or `products` |
+| `--ifcx-geometry <geometry>` | With `--ifcx-mode products`, choose `stored` (default) or `solids` |
 | `--crs <name>` | AGS 4 only: override or supply `IfcProjectedCRS.Name` (e.g. `EPSG:27700`) |
 | `--diameter <m>` | AGS 4 only: default borehole diameter in metres when `HDIA` is absent (default `0.15`) |
 | `--no-rebase` | AGS 4 only: keep raw map Eastings/Northings on borehole placements instead of rebasing into `IfcMapConversion` |
@@ -1849,8 +1871,70 @@ explicit tessellation replaces compact swept solids. Check the reported
 
 ### `param` - Catalogues for parametric definitions
 
-`param batch` writes the rows of a data package for a parametric definition
-([ifcx-param](https://github.com/LTplus-AG/ifcx-param)) as products in an IFCX file. Each row gives a type and
+`param import-etim` turns the products of an ETIM xChange V2.0 file into the rows of a data package
+for a parametric definition ([ifcx-param](https://github.com/LTplus-AG/ifcx-param)). It has not been
+tested on real manufacturer data, so check every row against the data sheet.
+
+```bash
+ifc-lite param import-etim catalogue.json \
+  --definition reference/duct-valve.json --profile reference/profiles/duct-valve.json \
+  --id example.com/air/valve --uri https://example.com/valve.json --namespace com.example \
+  --definition-licence Apache-2.0 --licence LicenseRef-Example --output-grant ifcx-param-output-1.0 \
+  --package-version 2026.1.0 --accept inlet --answers answers.json --out valve/
+```
+
+The definition gives the shape, and the profile says which ETIM feature fills which input. Both are in
+the `reference` folder of ifcx-param for three classes, a vehicle charger (MC000481), a non-return
+valve for a round duct (MC000092) and an expansion vessel (MC000037). `--out` receives the maker's
+copy of the definition, the data package and `import-report.json`. Each file is replaced atomically.
+If a later write fails, the error lists the files already written. Without `--out`, the report previews
+the package and lists zero rows written. An explicit `--answers` file can still be updated.
+
+| Option | Description |
+|--------|-------------|
+| `--definition <file>`, `--profile <file>` | The definition and the importer profile of its ETIM class (required) |
+| `--package-version <v>` | Version of the data package (required) |
+| `--licence <spdx>`, `--output-grant <id>` | Licence of the data package and the grant for evaluated output (required, no default: only the maker can give them) |
+| `--id`, `--uri`, `--namespace`, `--definition-licence` | Make a copy of a reference definition for the maker: its id, where it will be published, the namespace of its property keys and its licence. Supply all four or use the maker's own definition without them |
+| `--maker <name>` | The maker to import when the file has several |
+| `--accept <id,...>` | Accept a reading that ETIM does not settle |
+| `--answers <file>` | Remember accepted readings for each maker and class, and use those in the file |
+| `--row-ids <file>` | JSON object of product number to row id, for numbers that give no id or the same one |
+| `--split-by <input or feature>` | Write one package for each value of an input of the definition, or of an ETIM feature: `EF000040` of the product class, `EF000040@0` of port 0 of the modelling class |
+| `--part <value=name,...>` | Name the part of a value, such as `EV000460=stainless-steel`. Repeatable |
+| `--previous <file,...>` | The packages of the last release. A row that was in another part is refused |
+| `--out <dir>` | Write the files there. Without it nothing is written but the file of `--answers` |
+| `--json` | Print the report as JSON |
+
+- **A row is written whole or not at all.** An unknown value code, a missing size, a second product with
+  the same number or a failing check of the definition refuses the row. The report lists what was
+  refused, changed or left out, with the place in the file. It reserves one of the 1,000 notes per product
+  for a successor. A product that needs more than 999 other notes is refused. Other products can still
+  be written. If the report cannot list all changes to the products to be written, the import stops
+  before writing and identifies the product that exceeded the overall budget of 500,000 notes.
+- **The file has to fit the schema.** A member that ETIM xChange V2.0 does not know refuses the product
+  it is in, or the whole file when it is outside a product.
+- **One classification of the class.** A product that is classified twice in it is refused, also when both
+  say the same. Its other classifications are in the report and are not read.
+- **One package holds up to 10,000 rows and 4 MiB**, about 5,000 to 8,000 products. `--split-by` parts a
+  larger catalogue. With `--id example.com/air/valve --split-by diameter`, the valves of 180 mm are in the package
+  `example.com/air/valve-catalog/180`, in the file `valve-catalog.180.json`. The value goes into the id as it
+  is, which takes small letters, digits and `-`. Name the part of any other value, such as `455.5` or an ETIM value
+  code, with `--part EV000460=stainless-steel`; without a name its rows are refused. Values with one name go into
+  one package. A name may not be another value of the file, unless that one is named too (`11=11`). A part that is still too large stops the import, which never cuts by the number of rows.
+- **A row keeps its part.** Planning files name the package of a row, so choose an input or a feature that never
+  changes for a product, repeat the names of `--part`, which are under `split` in the report, and give the last
+  release with `--previous`. A part with another name counts as another part. If a row has to move, keep it in the
+  earlier package as discontinued, with the successor `<package id>#<row>`, and give that package with
+  `--previous`. The import does not write the earlier row again. Its report lists every row and package of the last
+  release that is not written, under `previous`, and you decide which products are discontinued.
+- **Open questions.** ETIM does not say, for example, which end of a non-return valve is the inlet. The
+  import refuses the rows and names the reading. Pass its id to `--accept` to confirm it.
+- **A second import** for the same maker takes the maker's definition as `--definition`, without `--id`.
+  A maker with another reading, such as port 2 as the inlet, changes the definition and the profile.
+
+`param batch` writes the rows of a data package as products in an IFCX file. A split catalogue takes one run for
+each of its packages. Each row gives a type and
 one placed object with its geometry, side by side. The definition and the package are in the file, so it
 needs nothing from outside.
 
@@ -1878,11 +1962,11 @@ the files of two runs overlap. A material comes from the row or from the default
 command supports definitions of ifcx-param 1.0 without nested products, slots, supplied meshes, lookup
 packages, a context or inputs that each occurrence sets, and refuses any other by name.
 
-The command refuses a definition or package with a `displayUnit` that does not fit its value, such as `kg` for a
+Both commands refuse a definition or package with a `displayUnit` that does not fit its value, such as `kg` for a
 length.
 
-Exit codes: `0` every row was accepted, `1` at least one was refused, `2` nothing could
-be read.
+Both commands return `0` when every row was accepted, `1` when at least one was refused and `2`
+for an input or output error.
 
 ### `gym` - Reset/Step/Reward Environment Loop
 

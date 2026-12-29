@@ -127,3 +127,104 @@ export function planAffinityRouting(
   }
   return { buckets, nextWorker };
 }
+
+/** Threshold above which multi-worker whole-file chunks use the demand-driven work queue. */
+export const WHOLE_FILE_QUEUE_MIN_JOBS = 1024;
+
+const WHOLE_FILE_MIN_SLICE_JOBS = 128;
+const WHOLE_FILE_MAX_SLICE_JOBS = 512;
+
+/**
+ * Target slice size for whole-file demand-driven work-stealing. Caps at 512
+ * (matching `DEFAULT_BATCH_SIZING.maxJobs` so large loads incur zero extra WASM
+ * calls) while giving medium multi-worker loads enough slices (~3 per worker,
+ * floored at 128) for fast workers to steal around CSG stragglers.
+ */
+export function wholeFileSliceJobs(totalJobs: number, workerCount: number): number {
+  if (workerCount <= 1 || totalJobs <= 0) return WHOLE_FILE_MAX_SLICE_JOBS;
+  return Math.max(
+    WHOLE_FILE_MIN_SLICE_JOBS,
+    Math.min(WHOLE_FILE_MAX_SLICE_JOBS, Math.ceil(totalJobs / (workerCount * 3))),
+  );
+}
+
+/**
+ * Partition a whole-file chunk's jobs into repeated/known sticky affinity jobs
+ * (kept on one worker for per-batch instancing and mapped-item cache reuse) and
+ * unique one-off jobs (routed through the shared demand-driven work queue so
+ * fast workers dynamically steal around dense CSG clusters).
+ */
+export function partitionWholeFileAffinityChunk(
+  jobs: Uint32Array,
+  affinity: Uint32Array,
+  knownKeys: ReadonlyMap<number, number>,
+): { stickyJobs: Uint32Array | null; stickyAffinity: Uint32Array | null; uniqueJobs: Uint32Array | null } {
+  const totalSubJobs = Math.floor(jobs.length / 3);
+  const seen = new Set<number>();
+  const repeated = new Set<number>();
+  for (let j = 0; j < totalSubJobs; j++) {
+    const key = affinity[j];
+    if (key === 0) continue;
+    if (knownKeys.has(key) || seen.has(key)) repeated.add(key);
+    else seen.add(key);
+  }
+  let stickyCount = 0;
+  if (repeated.size > 0) {
+    for (let j = 0; j < totalSubJobs; j++) {
+      if (repeated.has(affinity[j])) stickyCount++;
+    }
+  }
+  if (stickyCount === 0) return { stickyJobs: null, stickyAffinity: null, uniqueJobs: jobs };
+  if (stickyCount === totalSubJobs) return { stickyJobs: jobs, stickyAffinity: affinity, uniqueJobs: null };
+
+  const uniqueCount = totalSubJobs - stickyCount;
+  const stickyJobs = new Uint32Array(stickyCount * 3);
+  const stickyAffinity = new Uint32Array(stickyCount);
+  const uniqueJobs = new Uint32Array(uniqueCount * 3);
+  for (let j = 0, sj = 0, uj = 0; j < totalSubJobs; j++) {
+    const key = affinity[j], src = j * 3;
+    if (repeated.has(key)) {
+      const dst = sj * 3;
+      stickyJobs[dst] = jobs[src];
+      stickyJobs[dst + 1] = jobs[src + 1];
+      stickyJobs[dst + 2] = jobs[src + 2];
+      stickyAffinity[sj++] = key;
+    } else {
+      const dst = uj * 3;
+      uniqueJobs[dst] = jobs[src];
+      uniqueJobs[dst + 1] = jobs[src + 1];
+      uniqueJobs[dst + 2] = jobs[src + 2];
+      uj++;
+    }
+  }
+  return { stickyJobs, stickyAffinity, uniqueJobs };
+}
+
+/** Split a sparse chunk into non-zero mapped affinity jobs and 0-affinity unique jobs. */
+export function partitionZeroAffinityChunk(
+  jobs: Uint32Array,
+  affinity: Uint32Array,
+): { mappedJobs: Uint32Array | null; mappedAffinity: Uint32Array | null; localJobs: Uint32Array | null } {
+  const totalSubJobs = Math.floor(jobs.length / 3);
+  let zeroCount = 0;
+  for (let j = 0; j < totalSubJobs; j++) if (affinity[j] === 0) zeroCount++;
+  if (zeroCount === totalSubJobs) return { mappedJobs: null, mappedAffinity: null, localJobs: jobs };
+  if (zeroCount === 0) return { mappedJobs: jobs, mappedAffinity: affinity, localJobs: null };
+  const mappedCount = totalSubJobs - zeroCount;
+  const mappedJobs = new Uint32Array(mappedCount * 3);
+  const mappedAffinity = new Uint32Array(mappedCount);
+  const localJobs = new Uint32Array(zeroCount * 3);
+  for (let j = 0, mj = 0, lj = 0; j < totalSubJobs; j++) {
+    const key = affinity[j], src = j * 3;
+    if (key !== 0) {
+      const dst = mj * 3;
+      mappedJobs[dst] = jobs[src]; mappedJobs[dst + 1] = jobs[src + 1]; mappedJobs[dst + 2] = jobs[src + 2];
+      mappedAffinity[mj++] = key;
+    } else {
+      const dst = lj * 3;
+      localJobs[dst] = jobs[src]; localJobs[dst + 1] = jobs[src + 1]; localJobs[dst + 2] = jobs[src + 2];
+      lj++;
+    }
+  }
+  return { mappedJobs, mappedAffinity, localJobs };
+}

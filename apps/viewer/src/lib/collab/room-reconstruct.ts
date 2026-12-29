@@ -46,7 +46,7 @@ import { collabNotice, isRoomNoticeError } from './collab-notices';
 import { createCoalescingRunner } from './coalescing-runner';
 import { createRoomFollower } from './room-follow';
 import { includeHostedProducts, RoomHosts, hostedWarnings } from './room-hosted';
-import { snapshotForRecipient } from './room-property-snapshot';
+import { createRoomEntityReader } from './room-entity-reader';
 /** The slice of the collab runtime the reconstruct needs. */
 export type RoomReconstructRuntime = Pick<typeof import('@ifc-lite/collab'),
   'snapshotToIfcx' | 'readableSnapshot' | 'withOlderAttributeEdits' | 'listModelSlots' | 'listDeclaredQuantities' | 'getEntity' | 'entityToJSON'>;
@@ -131,10 +131,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
     deps.setRoomModels(next);
   };
 
-  const structuredForPath = (path: string) => {
-    const entity = collab.getEntity(session.doc, path), json = entity && collab.entityToJSON(entity);
-    return json && { ...json, attributes: collab.withOlderAttributeEdits(json.attributes) };
-  };
+  const reader = createRoomEntityReader(session.doc, collab, deps.notify);
 
   const pathsOf = (slot: ModelSlot): Set<string> => {
     const paths = new Set<string>();
@@ -146,7 +143,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
   const parseSlot = async (slot: ModelSlot, modelId: string, ids: RoomEntityIds): Promise<{ payload: ViewerModelPayload; helperClasses: Map<number, string> } | null> => {
     const shown = pathsOf(slot);
     const hosts = new RoomHosts(session.doc.getMap('entities')), { held } = hosts.refresh();
-    const snapshot = snapshotForRecipient(collab.readableSnapshot(collab.snapshotToIfcx(session.doc, { slot })), deps.notify);
+    const snapshot = reader.snapshot(slot);
     const { filtered, helpers } = splitSharedHelperNodes(slot, held.size
       ? { ...snapshot, data: snapshot.data.filter(node => !held.has(node.path)) } : snapshot);
     const payload = await deps.parseIfcx(new TextEncoder().encode(JSON.stringify(filtered)).buffer as ArrayBuffer, ids.known);
@@ -165,7 +162,8 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
             baselineForPath: path => sweepApi.getPlacementBaseline(session.doc, path),
             pointForPath: path => sweepApi.getPlacementPoint(session.doc, path),
             pointProvenanceForPath: path => savedPlacementPointProvenance(session.doc, path),
-            structuredForPath, heldWalls: new Set([...held.values()].map(host => host.wall)),
+            structuredForPath: reader.settledEntityForPath, heldWalls: new Set([...held.values()].map(host => host.wall)),
+            droppedRecordPaths: () => reader.droppedTreeRecordsForSlot(slot),
             declaredQuantities: () => collab.listDeclaredQuantities(session.doc),
             sameEntities: () => { const now = pathsOf(slot); return now.size === shown.size && [...now].every(path => shown.has(path)); },
             typeOwnPsetsSeeded: () => hasStepTypeOwnPsetsSeeded(session.doc, slot),
@@ -212,7 +210,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
     // Register IFCX path maps and hydrate structured attributes (and stripped helper records) onto the store.
     if (payload.idToPath && payload.pathToId) {
       registerEntityMaps(payload.dataStore, payload.idToPath, payload.pathToId);
-      const diagnostics = hydrateStructuredEntityAttributes(payload.dataStore, payload.pathToId, structuredForPath, slot.schemaVersion, helperClasses);
+      const diagnostics = hydrateStructuredEntityAttributes(payload.dataStore, payload.pathToId, reader.settledForPath, slot.schemaVersion, helperClasses);
       for (const diagnostic of diagnostics) deps.notify(collabNotice.roomAttribute(diagnostic));
     }
     applyRoomSpatialContext(payload, currentSpatialFacts(session.doc, slot), deps.notify);

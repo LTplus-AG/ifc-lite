@@ -319,6 +319,7 @@ export const pack41De = {
   "viewerShell.hostConfig.viewerLoadBody": "Seine Programmdateien konnten nicht heruntergeladen werden, deshalb wird nichts angezeigt. Die Seite neu laden. Tritt das Problem weiter auf, die Betreiber dieser Website kontaktieren.",
   "viewerShell.hostConfig.errorDetail": "Technisches Detail: {detail}",
   "viewerShell.chunkLabel.appearancePanel": "Darstellungsbereich",
+  "viewerShell.chunkLabel.parameterPanel": "Parameterbereich",
   "viewerShell.chunkLabel.chartsPanel": "Diagrammbereich",
   "viewerShell.chunkLabel.flowPanel": "Flow-Bereich",
   "viewerShell.chunkLabel.drawingPanel": "Zeichnungsbereich",

@@ -1,0 +1,8 @@
+diff --git a/packages/ifcx/src/param/definition-evaluator.ts b/packages/ifcx/src/param/definition-evaluator.ts
+--- a/packages/ifcx/src/param/definition-evaluator.ts
++++ b/packages/ifcx/src/param/definition-evaluator.ts
+@@ -85,3 +85,3 @@
+       // A partial answer can carry records. Never present those as an evaluated solid.
+-      if (flexed.diagnostics.length || flexed.unsupported.length || Object.keys(flexed.truncated ?? {}).length) {
++      if (flexed.diagnostics.length || flexed.unsupported.length || flexed.pending?.length || Object.keys(flexed.truncated ?? {}).length) {
+         return { status: 'failed', message: messageOf(flexed) };

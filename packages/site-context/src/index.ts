@@ -63,6 +63,7 @@ export { planElevationWindowCoverage } from './providers/elevation-coverage.js';
 export { freezeContextSnapshot, verifyFrozenContextSnapshot } from './frozen.js';
 
 export { contextSnapshotFromFootprintIntermediate, type FootprintMassingOptions } from './footprint-preview.js';
+export type { MeasuredSurface } from './measured-heights.js';
 
 export { readElevationMosaic, splitDatelineBounds } from './providers/elevation-mosaic.js';
 export type { ElevationMosaicGap, ElevationMosaicResult } from './providers/elevation-mosaic.js';
@@ -136,7 +137,7 @@ export {
   type GeoidGridEvaluationResult,
 } from './geodetic-cert.js';
 
-export { fetchThreeDBagArea, validateThreeDBagAreaBounds, type ThreeDBagAreaOptions, type ThreeDBagAreaResult } from './providers/three-d-bag-area.js';
+export { fetchThreeDBagArea, THREE_D_BAG_AREA_INCOMPLETE, validateThreeDBagAreaBounds, type ThreeDBagAreaOptions, type ThreeDBagAreaResult } from './providers/three-d-bag-area.js';
 export { fetchBerlinLod2, berlinLod2Snapshot, type BerlinLod2Result } from './providers/berlin/lod2.js';
 export { fetchBerlinDgm1, type BerlinDgm1Result } from './providers/berlin/dgm.js';
 export type { BerlinAreaOptions } from './providers/berlin/request.js';
@@ -155,3 +156,4 @@ export { nearCountry } from './providers/country-outline.js';
 export { loadEnglandContext } from './providers/england-context.js';
 export { loadDutchTerrain } from './providers/dutch-ahn.js';
 export { loadAustriaTerrain } from './providers/austria-bev.js';
+export { ENGLAND_TERRAIN_DATASET_ID, loadEnglandSurface } from './providers/england-surface.js';

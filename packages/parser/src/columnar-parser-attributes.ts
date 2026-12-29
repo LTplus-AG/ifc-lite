@@ -16,7 +16,7 @@ import { isIndexableExpressId } from './express-id.js';
 import { isSpaceByte, opensComment, skipComment, skipGap, skipStringLiteral, skipTrivia } from './step-lexing.js';
 import { findArgumentListOpen } from './step-record-boundary.js';
 import { EntityExtractor } from './entity-extractor.js';
-import { getRootAttrIndices } from './columnar-parser-root-attributes.js';
+import { getRootAttrIndices } from './root-attribute-indices.js';
 
 /** Check for a comment opener only when a declared slot missed its quote. */
 function hasCommentOpener(buffer: Uint8Array, ref: EntityRef): boolean {

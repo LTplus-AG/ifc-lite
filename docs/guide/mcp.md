@@ -513,12 +513,39 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
     and `raycast` need the WASM geometry pipeline; the IDS four wait for their
     engines.
 
+### Drafts on a loaded IFCX model
+
+To try an edit on a local IFCX file, load it with `model_load` and use its
+model ID as the `base` of `create_draft_layer`. For example, if the model ID
+is `site`, send the following arguments.
+
+```json
+{ "base": "site", "intent": "Try a new wall name" }
+```
+
+Use the returned `draft_id` with `draft_apply_ops`. The changes stay in your
+session's draft. The loaded model and the shared layer store stay unchanged.
+
+- Draft creation requires `mutate`. Using a loaded source also requires `read`
+  and access to that model. An inaccessible model looks like an unknown base.
+- The server checks ref names first, then published layer IDs, then loaded
+  model IDs. Omit `base` for an empty draft. STEP files, unavailable sources
+  and models with unsaved edits cannot serve as a direct model base.
+- The draft records the IFCX layer's content ID. If the loaded file is a delta,
+  its recorded parents must be available too. When you start a later draft
+  on a layer or use `respond_to_review`, the server reconstructs its recorded
+  base from weakest to strongest. It uses the original loaded file, excluding
+  any subsequent unsaved edits. A different file with the same model ID cannot
+  replace it. Reload the original file if the server reports an incomplete base.
+- Missing layers, cycles and histories that exceed traversal limits stop the
+  operation before a draft is opened or a review response is recorded.
+
 ### Parametric definitions
 
 The `param_*` tools write and check parametric object definitions. They come
-unchanged from the [`ifcx-param`](https://www.npmjs.com/package/ifcx-param)
-package and need no model. A definition travels in the call as `doc`, a JSON
-object or its JSON text, and nothing is saved.
+from the [`ifcx-param`](https://www.npmjs.com/package/ifcx-param) package. A
+definition travels in the call as `doc`, a JSON object or its JSON text, and
+nothing is saved. A definition that pins no other document needs no model.
 
 `param_check` and `param_cases` need the `validate` scope, the other seven
 `read`. None needs `mutate`, so all work under `--read-only`.
@@ -530,9 +557,22 @@ object or its JSON text, and nothing is saved.
   patch that does not apply; `details.problems` gives each path.
 - A document holds at most 4 MiB, and a result at most 1 MiB besides its
   `doc`. A longer result is cut and lists the places in `truncated`.
-- No tool takes a path or opens a file. The server has no bundle of pinned
-  documents, so a pinned definition, data package or mesh is reported as
-  `unresolved`, by `param_pin` too.
+- No tool takes a path or opens a file. Load the IFCX file that embeds the
+  pinned definition, data package or mesh with `model_load`. The seven tools
+  that accept `doc` automatically select a model when you can read exactly one.
+  With several models open, select one with `model_id`. The other models stay
+  out of the search.
+- Pass `draft_id` to use the documents in your draft instead. Supply both IDs
+  to search both sources. If the distinct documents total more than 64 MiB,
+  the call uses none of them and reports `limitEmbedded` on an unresolved pin.
+- For example, pass the wall basin definition as `doc`, `"B600"` as `row`
+  and the catalog model's ID as `model_id` to `param_flex` or `param_preview`.
+  Neither tool saves changes.
+- `param_check` reports `unresolved` when a pin cannot be matched by digest.
+  Use `param_pin` with the same `doc` and model selection and the pin's `path`
+  to check the stored digest. If the package exists with a different digest,
+  the result includes `matches: false` and the computed digest. The call
+  leaves the original pin unchanged.
 
 The evaluator loads on the first call, in a worker thread. Calls run one at a
 time for the whole server process and do not hold up other tools. `param_check`,

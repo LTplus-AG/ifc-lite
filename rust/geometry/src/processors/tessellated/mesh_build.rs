@@ -7,7 +7,8 @@ use crate::Mesh;
 use super::polygonal::PolygonalFaceSetProcessor;
 
 impl PolygonalFaceSetProcessor {
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     /// Flip every triangle's winding to face outward when the shell is
     /// inward-facing. Returns `true` if a (whole-shell) flip was applied — the
     /// texture path needs this to swap the parallel `TexCoordIndex` in lockstep
@@ -100,7 +101,8 @@ impl PolygonalFaceSetProcessor {
         false
     }
 
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn build_flat_shaded_mesh(positions: &[f32], indices: &[u32]) -> Mesh {
         let mut flat_positions: Vec<f32> = Vec::with_capacity(indices.len() * 3);
         let mut flat_normals: Vec<f32> = Vec::with_capacity(indices.len() * 3);

@@ -89,12 +89,12 @@ async function* scoutUnitSeeds(file: FileSource): AsyncGenerator<number> {
 }
 
 export async function replayUnits(
-  file: FileSource, mask: ShadowedRecordMask, blocks: SerializedEntityBlocks, projectIds: ReadonlySet<number>,
+  file: FileSource, mask: ShadowedRecordMask | undefined, blocks: SerializedEntityBlocks, projectIds: ReadonlySet<number>,
   onRead?: () => void,
 ) {
   const read = fileReader(file, onRead);
   return resolveReplayUnits(projectIds, () => scoutUnitSeeds(file), blocks,
-    async (start, end) => mask.apply(await read(start, end), start));
+    mask ? async (start, end) => mask.apply(await read(start, end), start) : read);
 }
 
 async function scanScoutHead(head: Uint8Array, tail: Uint8Array): Promise<{ scout: ScoutResult; joinedBlocks: boolean }> {

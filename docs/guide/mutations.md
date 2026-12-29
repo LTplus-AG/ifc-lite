@@ -309,6 +309,59 @@ stop(); // later writes no longer call the listener
   (undo, redo) can call it several times, once per changed entity, so compare
   `getMutationRevision()` with the value you last handled before doing work.
 
+### Changing an IFC class and its PredefinedType
+
+`view.setEntityType(42, 'IfcSlab', 'BASESLAB')` replaces an earlier named
+`PredefinedType` edit (and any bound positional edit at that class's
+`PredefinedType` slot). A later `view.setAttribute(42, 'PredefinedType', 'ROOF')`
+or bound positional edit at that slot wins in the session, the saved file, and
+the published layer. Omitting the third argument or passing `null` or `''` keeps
+the last choice. A whitespace-only string clears it, including a bound positional
+edit. STEP, IFCX, IFC5, and layer publishing validate the choice against
+the target class's schema domain: an unknown class choice maps to `USERDEFINED`
+with `ObjectType`/`ElementType`, while a carried or named choice the target
+class cannot represent is dropped and reported. Undo restores the earlier edit,
+or the source value when no edit preceded it. Unbound raw positional overrides
+(without `setAttributeSource`) still apply last. After a class change, STEP
+checks a positional value in the target class's `PredefinedType` slot too.
+
+A bound positional edit follows the attribute when the next class has
+`PredefinedType` in another slot, or lacks it. Slot 8 of a wall set to
+`.SKYLIGHT.` becomes the `PredefinedType` of the `IfcWindow` it turns into (slot
+10), as a named edit. A later edit of slot 8 is then the window's
+`OverallHeight`. Undoing the class change puts the edit back in its slot. A
+refused value leaves the choice to the source: a value of the file that the
+target class can hold stays, only an explicit clear removes it.
+
+Only the last choice counts, and it is checked against the class the element has
+at the end. A layer does not refuse `ROOF` on a wall that a later edit makes a
+slab. Free text replaces the source label (`ObjectType` on an occurrence,
+`ElementType` on an element type). Editing that label directly wins in any
+order. When a later choice supersedes the free text, publishing the same
+session again restores the source label or removes the previous layer's label
+if the source had none. A layer publisher can supply this correction through
+`EntityIdentityResolver.classLabelFallbackOf`.
+
+For earlier session layers outside the base stack, return the last published
+value from `EntityIdentityResolver.publishedPredefinedTypeOf`. Return `null`
+for an explicit clear and `undefined` if no layer touched the attribute.
+If the next edit is rejected, publishing restores a valid source value over
+the earlier clear without overriding another user's value on an untouched
+attribute.
+
+`view.getAttributeMutationsForEntity(id)` lists only edits by attribute name. The
+choice of a class change is `view.getEntityTypeMutation(id)?.predefinedType`, and
+it can be free text. To lay named edits over source attributes, pass both to
+`namedEditsAfterClassChange(edits, typeMutation, schema)`: it gives
+`USERDEFINED` with its label for free text, and leaves out a value the new class
+cannot hold.
+
+Version 1 snapshots also save the class choice as a named attribute so older
+viewers can display it. Restoring the snapshot keeps a single edit in history.
+If you edit the attribute in an older viewer and save again, that later edit wins.
+The optional `Mutation.predefinedBefore` field records the prior class,
+attribute, and displaced positional values for Undo.
+
 ### Change Sets
 
 Change sets group related mutations for export and sharing:

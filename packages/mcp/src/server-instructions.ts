@@ -37,5 +37,5 @@ Resources
 
 Parametric definitions (param_*)
 ${PARAM_INSTRUCTIONS}
-This server has no bundle: a pinned definition, data package or mesh stays unresolved.
+The bundle of these tools is what the open IFCX model or the draft layer embeds (model_id, draft_id): a pinned definition, data package or mesh that is not there stays unresolved.
 `.trim();

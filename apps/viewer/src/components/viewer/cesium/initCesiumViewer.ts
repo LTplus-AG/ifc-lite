@@ -16,7 +16,7 @@ import {
 } from '@/lib/geo/custom-basemap';
 import { refusal, type Refusal } from '@/lib/refusal';
 import { tilesetLoadErrorMessage } from '@/lib/geo/custom-3dtiles';
-import type { CesiumDataSource } from '@/store/slices/cesiumSlice';
+import { availableCesiumSource, type CesiumDataSource } from '@/store/slices/cesiumSlice';
 import type { CesiumViewerLifetime } from './cesium-viewer-lifetime';
 import { createOsmBaseMap, onScreenCredit } from './base-map-credit';
 
@@ -25,6 +25,7 @@ export interface SetupCesiumDataSourceParams {
   viewer: InstanceType<typeof import('cesium').Viewer>;
   lifetime: CesiumViewerLifetime;
   dataSource: CesiumDataSource;
+  ionToken?: string;
   customBasemap: CustomBasemap | null;
   customTilesetUrl: string | null;
   isCancelled: () => boolean;
@@ -49,8 +50,8 @@ export function createCesiumViewer(
   ionToken: string,
   credits?: CreditHosts,
 ): InstanceType<typeof import('cesium').Viewer> {
-  // Configure Cesium ion token if provided
-  if (ionToken) Cesium.Ion.defaultAccessToken = ionToken;
+  // Clear the bundled or previous viewer's token on the open globe.
+  Cesium.Ion.defaultAccessToken = ionToken;
 
   return new Cesium.Viewer(container, {
     animation: false,
@@ -118,7 +119,8 @@ export async function setupCesiumDataSource({
   Cesium,
   viewer,
   lifetime,
-  dataSource,
+  dataSource: requestedSource,
+  ionToken = '',
   customBasemap,
   customTilesetUrl,
   isCancelled,
@@ -128,6 +130,7 @@ export async function setupCesiumDataSource({
 }: SetupCesiumDataSourceParams): Promise<void> {
   const scene = viewer.scene;
 
+  const dataSource = availableCesiumSource(requestedSource, ionToken);
   if (dataSource === 'osm-map') {
     // Plain OpenStreetMap slippy map: a simple, uncluttered flat base
     // map (no satellite imagery, no 3D massing) for users who find the

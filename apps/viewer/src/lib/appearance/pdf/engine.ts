@@ -12,8 +12,8 @@ import {
   type PdfJobResult,
 } from './types.js';
 export interface PdfRasterSurface {
-  canvas: HTMLCanvasElement;
-  context: CanvasRenderingContext2D;
+  canvas: HTMLCanvasElement | OffscreenCanvas;
+  context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
   png(): Promise<Uint8Array>;
   dispose(): void;
 }

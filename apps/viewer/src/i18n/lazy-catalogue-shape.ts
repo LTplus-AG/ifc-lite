@@ -6,6 +6,7 @@ import { agentBridgeMessageParameters } from './agent-bridge-catalogue-shape';
 import { a2uiMessageParameters } from './a2ui-catalogue-shape';
 import { renderPanelMessageParameters } from './render-panel-catalogue-shape';
 import { paramDefinitionMessageParameters } from './param-definition-catalogue-shape';
+import { paramPanelMessageParameters } from './param-panel-catalogue-shape';
 import { editRefusalMessageParameters } from './edit-refusals-catalogue-shape';
 import { featureRefusalMessageParameters } from './feature-refusals-catalogue-shape';
 import { storageRefusalMessageParameters } from './storage-refusals-catalogue-shape';
@@ -359,9 +360,8 @@ export function lazyMessageParameters(key: string): readonly string[] | null {
   }
   if (Object.hasOwn(registryCatalogueShape, key)) return registryCatalogueShape[key as keyof typeof registryCatalogueShape];
   if (Object.hasOwn(siteRoadsShape, key)) return siteRoadsShape[key as keyof typeof siteRoadsShape];
-  if (key.startsWith('paramDefinition.')) {
-    return paramDefinitionMessageParameters(key.slice('paramDefinition.'.length));
-  }
+  if (key.startsWith('paramDefinition.')) return paramDefinitionMessageParameters(key.slice('paramDefinition.'.length));
+  if (key.startsWith('paramPanel.')) return paramPanelMessageParameters(key.slice('paramPanel.'.length));
   if (key.startsWith('editRefusal.')) {
     return editRefusalMessageParameters(key.slice('editRefusal.'.length));
   }

@@ -9,6 +9,7 @@
  */
 
 import type { WorkspacePanelId } from '@/lib/panels/registry';
+import { registerTourAnchorResolver } from './tour-store';
 import { BCF_TOUR } from './tours/bcf';
 import { CLASH_TOUR } from './tours/clash';
 import { COMPARE_TOUR } from './tours/compare';
@@ -41,3 +42,5 @@ export function getTour(id: TourId): TourDefinition | undefined {
 export function getToursForPanel(panel: WorkspacePanelId): TourDefinition[] {
   return TOUR_REGISTRY.filter((t) => t.panel === panel);
 }
+
+registerTourAnchorResolver((id, stepIndex) => getTour(id)?.steps[stepIndex]?.anchor ?? null);

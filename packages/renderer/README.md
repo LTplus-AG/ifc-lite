@@ -12,18 +12,23 @@ npm install @ifc-lite/renderer
 
 ```typescript
 import { Renderer } from '@ifc-lite/renderer';
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 
 const renderer = new Renderer(canvas);
 const geometry = new GeometryProcessor();
 await Promise.all([renderer.init(), geometry.init()]);
 
-const meshes = [];
-for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
-  if (event.type === 'batch') meshes.push(...event.meshes);
+try {
+  const meshes: MeshData[] = [];
+  for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
+    if (event.type === 'batch') meshes.push(...event.meshes);
+  }
+  renderer.loadGeometry(meshes);
+  renderer.requestRender();
+} finally {
+  geometry.dispose();
 }
-renderer.loadGeometry(meshes);
-renderer.requestRender();
+// Call renderer.destroy() when unmounting the canvas.
 ```
 
 `loadGeometry()` accepts a `GeometryResult` from `@ifc-lite/geometry` or a raw `MeshData[]`. The renderer keeps geometry in GPU buffers; subsequent `requestRender()` calls coalesce into a single frame.
@@ -171,15 +176,11 @@ if (owner) {
 }
 ```
 
-## API
+Call `federationRegistry.clear()` when unloading or replacing a session's models so stale ID ranges do not persist across loads.
 
-See the [Rendering Guide](https://ifclite.dev/docs/guide/rendering/) and [API Reference](https://ifclite.dev/docs/api/typescript/#ifc-literenderer).
+## Registered raster references
 
-## License
-
-[MPL-2.0](../../LICENSE)
-
-Registered raster references are available through `renderer.getReferenceImages()`; see the [rendering guide](../../docs/guide/rendering.md#registered-raster-references) for identity, coordinates, resource ownership and picking.
+Registered raster references are available through `renderer.getReferenceImages()`; see the [rendering guide](https://ifclite.dev/docs/guide/rendering/#registered-raster-references) for identity, coordinates, resource ownership and picking.
 
 ### Exact surface tools and clipping
 
@@ -273,3 +274,11 @@ can combine BIM/context and later selection/partial caches or texture attachment
 can allocate outside import admission; those derived allocations still need
 renderer ownership attribution before a whole-session context GPU hard-cap claim
 is justified. No device-wide allocator interception or BIM eviction is used.
+
+## API
+
+See the [Rendering Guide](https://ifclite.dev/docs/guide/rendering/) and [API Reference](https://ifclite.dev/docs/api/typescript/#ifc-literenderer).
+
+## License
+
+[MPL-2.0](https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE)

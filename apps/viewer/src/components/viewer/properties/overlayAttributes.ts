@@ -2,9 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { MutablePropertyView, NewEntity } from '@ifc-lite/mutations';
-import { getAttributeNames, getAttributeNamesForSchema, SKIP_DISPLAY_ATTRS } from '@ifc-lite/parser';
+import { namedEditsAfterClassChange, type MutablePropertyView, type NewEntity } from '@ifc-lite/mutations';
+import { getAttributeNames, getAttributeNamesForSchema, SKIP_DISPLAY_ATTRS, type IfcDataStore } from '@ifc-lite/parser';
 import { authoredText } from '@/utils/authoredText';
+
+const modelSchema = (schema: string | undefined): IfcDataStore['schemaVersion'] | undefined =>
+  schema === 'IFC2X3' || schema === 'IFC4' || schema === 'IFC4X3' || schema === 'IFC5' ? schema : undefined;
 
 type DisplayAttribute = { name: string; value: string | number | boolean };
 
@@ -47,7 +50,7 @@ export function mergeAttributeMutations(
       else if (typeof scalar === 'string' && (scalar !== value || !/^(?:#\d+|\*)$/.test(scalar))) put(names[index], scalar);
     }
   }
-  for (const ma of view.getAttributeMutationsForEntity(expressId)) put(ma.name, ma.value === '$' ? '' : ma.value);
+  for (const ma of namedEditsAfterClassChange(view.getAttributeMutationsForEntity(expressId), view.getEntityTypeMutation?.(expressId), modelSchema(schema))) put(ma.name, ma.value === '$' ? '' : ma.value);
   return merged;
 }
 

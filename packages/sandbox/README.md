@@ -1,6 +1,6 @@
 # @ifc-lite/sandbox
 
-QuickJS-in-WASM sandboxed script execution for ifc-lite. Runs user or LLM-generated scripts in a secure, isolated interpreter with only the `bim.*` API exposed: no DOM and no global `fetch`. Outbound HTTPS is available only through `bim.network`, which is off by default (`permissions.network`) and checks each call against the host's `network.fetch` grants. Permissions and resource limits (timeout, memory) are configurable per sandbox, and TypeScript input is transpiled on the fly.
+QuickJS-in-WASM sandboxed script execution for ifc-lite. Runs user or LLM-generated scripts in a secure, isolated interpreter with only the `bim.*` API exposed: no DOM and no global `fetch`. Outbound HTTPS is available only through `bim.network`, which is off by default (`permissions.network`) and checks each call against the host's `network.fetch` grants. Permissions and resource limits (timeout, memory) are configurable per sandbox, and TypeScript input is transpiled on the fly (with limits under Node.js, see [TypeScript input](#typescript-input)).
 
 ## Install
 
@@ -36,6 +36,16 @@ sandbox.dispose();
 ```
 
 Hosts that pre-serialize arguments can set `jsonBridgeArguments: true`. In that mode, bridge positions declared as `dump` or `entityRefs*` accept JSON text and other primitive values. Encode even literal strings and null as JSON text before calling those positions.
+
+## TypeScript input
+
+In the browser, TypeScript is transpiled with `esbuild-wasm`. Under Node.js
+`esbuild-wasm` fails to initialize, because this package passes it the
+browser-only `wasmURL` option. The sandbox then logs a warning and falls back to
+a regex-based type stripper. That handles simple annotations and `interface`
+declarations, but it is not a TypeScript parser: an `enum`, for example, fails
+with `unsupported keyword: enum`. For Node.js hosts, transpile TypeScript
+yourself and call `sandbox.eval(js, { typescript: false })`.
 
 ## Recovering from a teardown abort
 

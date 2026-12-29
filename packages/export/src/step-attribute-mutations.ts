@@ -20,7 +20,7 @@ import { splitTopLevelStepArguments } from './step-argument-parser.js';
 import { frameArgs, opensStepRecord, stepRecordFrame, withFrameArgs } from './step-record-frame.js';
 import { earlierList } from './step-earlier-list.js';
 import { getRealTypedSlots } from './attribute-real-slots.js';
-import { retypeStepLine } from './retype.js';
+import { namedAfterRetype, positionalsAfterRetype, retypeStepLine } from './retype.js';
 import { schemaAttributeNames } from './schema-attribute-names.js';
 import { attrIndex, stepSourceSchema } from './subset-entity-reader.js';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
@@ -106,6 +106,7 @@ export function applySourceLineMutations(
     : null;
   let retyped = false;
   if (typeMutation) {
+    if (attributeMutations) attributeMutations = namedAfterRetype(attributeMutations, typeMutation, sourceSchema, onRejected);
     const beforeRetype = text;
     text = retypeStepLine(
       text,
@@ -113,6 +114,7 @@ export function applySourceLineMutations(
       typeMutation.newType,
       typeMutation.predefinedType ?? null,
       sourceSchema,
+      onRejected,
     );
     retyped = text !== beforeRetype;
     if (rounded) rounded = retypeRoundedSlots(rounded, recordType, typeMutation.newType, sourceSchema);
@@ -128,6 +130,7 @@ export function applySourceLineMutations(
   let positionals = overlayActive && typeof mutationView!.getPositionalMutationsForEntity === 'function'
     ? mutationView!.getPositionalMutationsForEntity(expressId)
     : null;
+  if (typeMutation) positionals = positionalsAfterRetype(positionals, typeMutation.newType, sourceSchema, onRejected);
   let attributed = false;
   if (attributeMutations && attributeMutations.size > 0) {
     const beforeAttributes = text;

@@ -4,6 +4,11 @@ Optional Linux x64 platform package carrying the standalone, formally verified [
 
 ## Install
 
+This package is not published to npm yet (its `package.json` is marked
+`private`), so the command below does not work today. Until it is published,
+pass a directory of the programs with `--rattle-bin <dir>` or
+`IFC_LITE_RATTLE_BIN`, or use the container transport described below.
+
 ```bash
 npm install @ifc-lite/rattle-linux-x64
 ```

@@ -124,12 +124,35 @@ function resolveExtendedChar(codepage: number, code: number): number {
  * by the STEP tokenizer's consumers (they strip surrounding quotes and
  * un-double), so decoding must not touch quotes or it would double-collapse.
  */
+function isUnicodeScalar(cp: number): boolean {
+  return Number.isInteger(cp) && cp >= 0 && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF);
+}
+
+function isAsciiHexSpan(str: string, start: number, end: number): boolean {
+  if (end <= start) return false;
+  for (let j = start; j < end; j++) {
+    const c = str.charCodeAt(j);
+    if (!((c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x46) || (c >= 0x61 && c <= 0x66))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function decodeIfcString(str: string): string {
   if (!str || typeof str !== 'string') return str;
 
   let result = '';
   let i = 0;
   let codepage = 1;
+  // Memoized next `\X0\` terminator position (-2 = unsearched, -1 = none left),
+  // mirroring Rust `X0Search` so repeated `\X2\`/`\X4\` openers stay O(N).
+  let nextX0 = -2;
+  const findX0 = (from: number): number => {
+    if (nextX0 === -1 || nextX0 >= from) return nextX0;
+    nextX0 = str.indexOf('\\X0\\', from);
+    return nextX0;
+  };
 
   while (i < str.length) {
     if (str[i] !== '\\') {
@@ -139,9 +162,9 @@ export function decodeIfcString(str: string): string {
     }
 
     // Handle code page directives like \PA\, \PB\, ... Track A..I as
-    // codepage 1..9 for subsequent \S\ escapes; any other letter (or an
-    // unrecognized custom-page form) is consumed without changing the page.
-    if (str[i + 1] === 'P' && str[i + 3] === '\\') {
+    // codepage 1..9 for subsequent \S\ escapes; any other ASCII byte is
+    // consumed without changing the page (matching Rust's single-byte check).
+    if (i + 3 < str.length && str[i + 1] === 'P' && str.charCodeAt(i + 2) < 0x80 && str[i + 3] === '\\') {
       const letter = str[i + 2];
       if (letter >= 'A' && letter <= 'I') {
         codepage = letter.charCodeAt(0) - 0x40;
@@ -152,20 +175,20 @@ export function decodeIfcString(str: string): string {
 
     // Handle \S\X where the value is the code point of X plus 128, mapped
     // through the active code page. Read X as a whole code point (advancing
-    // past a surrogate pair) so a malformed multi-byte X stays in parity
-    // with the Rust decoder instead of leaving a dangling surrogate.
+    // past a surrogate pair) and guard scalar bounds so out-of-range or
+    // surrogate results emit U+FFFD in parity with Rust's char::from_u32.
     if (str[i + 1] === 'S' && str[i + 2] === '\\' && i + 3 < str.length) {
       const cp = str.codePointAt(i + 3)!;
-      result += String.fromCodePoint(resolveExtendedChar(codepage, cp + 128));
+      const code = resolveExtendedChar(codepage, cp + 128);
+      result += isUnicodeScalar(code) ? String.fromCodePoint(code) : '\uFFFD';
       i += 3 + (cp > 0xFFFF ? 2 : 1);
       continue;
     }
 
     // Handle \X\HH (8-bit value from ISO 10646 row 0 / ISO-8859-1 overlap).
     if (str[i + 1] === 'X' && str[i + 2] === '\\' && i + 5 <= str.length) {
-      const hex = str.slice(i + 3, i + 5);
-      if (/^[0-9A-Fa-f]{2}$/.test(hex)) {
-        result += String.fromCharCode(parseInt(hex, 16));
+      if (isAsciiHexSpan(str, i + 3, i + 5)) {
+        result += String.fromCharCode(parseInt(str.slice(i + 3, i + 5), 16));
         i += 5;
         continue;
       }
@@ -173,10 +196,10 @@ export function decodeIfcString(str: string): string {
 
     // Handle \X2\....\X0\ (UTF-16 hex code units, 4 chars each).
     if (str.startsWith('\\X2\\', i)) {
-      const end = str.indexOf('\\X0\\', i + 4);
+      const start = i + 4;
+      const end = findX0(start);
       if (end !== -1) {
-        const hex = str.slice(i + 4, end);
-        if (hex.length % 4 === 0 && /^[0-9A-Fa-f]+$/.test(hex)) {
+        if ((end - start) % 4 === 0 && isAsciiHexSpan(str, start, end)) {
           // Decode the payload as UTF-16 code units WITH pair awareness: a
           // surrogate pair split across two 4-hex groups combines into one
           // code point, while a LONE surrogate becomes U+FFFD - matching the
@@ -184,8 +207,8 @@ export function decodeIfcString(str: string): string {
           // identical strings (an unpaired surrogate would silently turn into
           // U+FFFD at the first re-encode anyway).
           const units: number[] = [];
-          for (let j = 0; j < hex.length; j += 4) {
-            units.push(parseInt(hex.slice(j, j + 4), 16));
+          for (let j = start; j < end; j += 4) {
+            units.push(parseInt(str.slice(j, j + 4), 16));
           }
           for (let k = 0; k < units.length; k++) {
             const u = units[k];
@@ -207,12 +230,12 @@ export function decodeIfcString(str: string): string {
 
     // Handle \X4\........\X0\ (Unicode scalar values, 8 hex digits each).
     if (str.startsWith('\\X4\\', i)) {
-      const end = str.indexOf('\\X0\\', i + 4);
+      const start = i + 4;
+      const end = findX0(start);
       if (end !== -1) {
-        const hex = str.slice(i + 4, end);
-        if (hex.length % 8 === 0 && /^[0-9A-Fa-f]+$/.test(hex)) {
-          for (let j = 0; j < hex.length; j += 8) {
-            const cp = parseInt(hex.slice(j, j + 8), 16);
+        if ((end - start) % 8 === 0 && isAsciiHexSpan(str, start, end)) {
+          for (let j = start; j < end; j += 8) {
+            const cp = parseInt(str.slice(j, j + 8), 16);
             // Guard the scalar: an 8-hex value above the Unicode maximum
             // (0x10FFFF) makes String.fromCodePoint throw a RangeError - on
             // the columnar batch-name path that throw propagated uncaught and
@@ -220,8 +243,7 @@ export function decodeIfcString(str: string): string {
             // are not scalar values either (fromCodePoint would produce an
             // unpaired surrogate); the Rust decoder's char::from_u32 rejects
             // both cases, so emit U+FFFD for both to keep the paths in parity.
-            const isScalar = Number.isInteger(cp) && cp >= 0 && cp <= 0x10FFFF
-              && !(cp >= 0xD800 && cp <= 0xDFFF);
+            const isScalar = isUnicodeScalar(cp);
             result += isScalar ? String.fromCodePoint(cp) : '�';
           }
           i = end + 4;

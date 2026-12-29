@@ -27,9 +27,10 @@ export const folderOf = (key: string) => `m_${key}`;
  * 7: units defined through other units are read as in whole files. A version-6 index can have the wrong size or angles.
  * 8: duplicate records replay from their last definition; shadowed.bin masks the older definitions.
  * 9: a product without an ObjectPlacement is indexed as unplaced. A version-8 index assigns it to the origin (#14994).
- * 10: models whose placements do not match their drawn coordinates store point-list bounds so open and Home frame the whole model (#14545).
+ * 10: a version-9 index may have used metres for a length chain outside the scout windows (#15458).
+ * 11: a version-10 index can frame displaced face sets at their placements instead of their drawn bounds (#14545).
  */
-export const UNBOUNDED_MANIFEST_VERSION = 10;
+export const UNBOUNDED_MANIFEST_VERSION = 11;
 
 export interface OpfsDirLike {
   openSync(name: string): Promise<SyncAccessHandleLike>;

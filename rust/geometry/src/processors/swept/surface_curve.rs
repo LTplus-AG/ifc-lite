@@ -159,13 +159,13 @@ impl SurfaceCurveSweptAreaSolidProcessor {
         });
         let roll = match roll {
             Ok(roll) => roll,
-            Err(error) => {
+            Err(_error) => {
                 crate::diag::diag_warn!(
-                    { entity_id = entity.id, error = %error,
+                    { entity_id = entity.id, error = %_error,
                       "surface_curve: section reference not read, keeping the rotation-minimising frame" }
                     else {
                         eprintln!(
-                            "[ifc-lite][surface_curve] #{}: section reference not read ({error}); \
+                            "[ifc-lite][surface_curve] #{}: section reference not read ({_error}); \
                              keeping the rotation-minimising frame",
                             entity.id,
                         );

@@ -1123,6 +1123,10 @@
     "value": "EPSG",
     "reason": "properties.epsgLookup.triggerButton: EPSG is the coordinate reference registry identifier used on its lookup button."
   },
+  "paramPanel.no": {
+    "value": "no",
+    "reason": "paramPanel.no: no is the Italian negative answer as well as the English spelling."
+  },
   "properties.extrusion.no": {
     "value": "No",
     "reason": "properties.extrusion.no: No is the Italian negative answer as well as the English spelling."

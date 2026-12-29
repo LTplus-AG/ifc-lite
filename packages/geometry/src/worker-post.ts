@@ -40,3 +40,23 @@ export function postMessageFrom(target: object, message: unknown, transfer?: Tra
 export function postWorkerMessage(message: unknown, transfer?: Transferable[]): void {
   postMessageFrom(workerScope(), message, transfer);
 }
+
+/**
+ * Collect unique, non-empty, full-buffer `ArrayBuffer`s owned by top-level
+ * typed-array properties of `record` so worker messages transfer zero-copy.
+ * Skips `SharedArrayBuffer` views, 0-byte buffers (shared empty sentinels),
+ * and partial subarrays that may share a larger backing store.
+ */
+export function collectTransferableBuffers(record: unknown): ArrayBuffer[] {
+  if (!record || typeof record !== 'object') return [];
+  let seen: Set<ArrayBuffer> | undefined;
+  for (const value of Object.values(record as Record<string, unknown>)) {
+    if (!ArrayBuffer.isView(value) || value.byteLength === 0) continue;
+    const buffer = value.buffer;
+    if (!(buffer instanceof ArrayBuffer)) continue;
+    if (value.byteOffset !== 0 || value.byteLength !== buffer.byteLength) continue;
+    seen ??= new Set();
+    seen.add(buffer);
+  }
+  return seen ? Array.from(seen) : [];
+}

@@ -5,11 +5,12 @@
 /**
  * The ifcx-param authoring tools (`param_*`), as the `ifcx-param` npm package
  * defines them: names, scopes, descriptions, schemas and behaviour are the
- * package's. This file only maps a result to this server's conventions.
+ * package's. This file maps a result to this server's conventions, and adds
+ * `model_id` and `draft_id` to the tools that read a pinned document.
  *
- * Stateless and read-only: the document travels in the call, and no tool takes
- * a path or opens a file. No bundle is configured, so a pinned definition, data
- * package or mesh stays `unresolved`.
+ * Read-only: the document travels in the call, and no tool takes a path or
+ * opens a file. What it pins is found in the open model or draft
+ * (param-documents.ts) and otherwise stays `unresolved`.
  *
  * A document that fails its check is a result (`ok: false`), not an error, as
  * in ids_lint. Wrong arguments and a patch that does not apply are errors, as
@@ -18,7 +19,9 @@
 
 import { createTools, type Evaluator, type ToolResult } from 'ifcx-param/tools';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
+import { mayRead } from '../loaded-model-guard.js';
 import { READ_ONLY } from './annotations.js';
+import { DOCUMENT_ARGUMENTS, DOCUMENTS_NOTE, pinnedDocuments, withPlace } from './param-documents.js';
 import { ParamWorker } from './param-worker.js';
 import type { Tool } from './types.js';
 import { okResult } from './util.js';
@@ -34,6 +37,9 @@ const TITLES: Readonly<Record<string, string>> = {
   param_print: 'Print parametric definition',
   param_pin: 'Compute parametric pin digest',
 };
+
+/** The tools that take no definition. Every other one may look a pinned document up. */
+const NO_DEFINITION: ReadonlySet<string> = new Set(['param_examples', 'param_explain']);
 
 /** The definitions are read here without the wasm; only the worker evaluates. */
 const notHere = (): never => {
@@ -60,16 +66,27 @@ function summary(name: string, result: ToolResult): string {
   return `${name}: ${result.ok ? 'ok' : 'not ok'}${counts.length ? ` (${counts.join(', ')})` : ''}.${cut}`;
 }
 
-export const paramTools: Tool[] = createTools(DEFINITIONS_ONLY).map(({ name, scope, description, inputSchema }) => ({
-  name, scope, description, title: TITLES[name], annotations: READ_ONLY,
-  inputSchema: { ...inputSchema, properties: Object.fromEntries(Object.entries(inputSchema.properties).map(([key, schema]) => [key, { ...schema }])) },
-  async handler(input, ctx) {
-    const { result, text } = await worker.call(name, input, ctx);
-    const { ok: _ok, ...details } = result;
-    if (result.problems) throw refusal(name, result.problems, details);
-    const answer = okResult(summary(name, result), result);
-    // As script_run: the JSON also goes in its own text block, for clients that read only `content`.
-    answer.content.push({ type: 'text', text });
-    return answer;
-  },
-}));
+export const paramTools: Tool[] = createTools(DEFINITIONS_ONLY).map(({ name, scope, description, inputSchema }) => {
+  const looksUp = !NO_DEFINITION.has(name);
+  const properties = Object.fromEntries(Object.entries(inputSchema.properties).map(([key, schema]) => [key, { ...schema }]));
+  return {
+    name, scope, title: TITLES[name], annotations: READ_ONLY,
+    description: looksUp ? `${description} ${DOCUMENTS_NOTE}` : description,
+    inputSchema: { ...inputSchema, properties: { ...properties, ...(looksUp && DOCUMENT_ARGUMENTS) } },
+    async handler(input, ctx) {
+      const { model_id, draft_id, ...own } = input as { model_id?: string; draft_id?: string };
+      const documents = looksUp ? pinnedDocuments(ctx, model_id, draft_id) : undefined;
+      const answered = await worker.call(name, own, ctx, documents?.file ?? 'unused');
+      if (documents?.modelId !== undefined && !mayRead(ctx, { id: documents.modelId })) {
+        throw new ToolExecutionError({ code: ToolErrorCode.PERMISSION_DENIED, message: 'The token no longer covers the selected model.' });
+      }
+      const result = documents ? withPlace(answered.result, documents) : answered.result;
+      const { ok: _ok, ...details } = result;
+      if (result.problems) throw refusal(name, result.problems, details);
+      const answer = okResult(summary(name, result), result);
+      // As script_run: the JSON also goes in its own text block, for clients that read only `content`.
+      answer.content.push({ type: 'text', text: result === answered.result ? answered.text : JSON.stringify(result) });
+      return answer;
+    },
+  };
+});

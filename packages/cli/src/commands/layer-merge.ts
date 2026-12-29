@@ -14,7 +14,7 @@
  */
 
 import { initDiff } from '@ifc-lite/diff';
-import type { ProvenanceBase } from '@ifc-lite/ifcx';
+import { computeStackHash, readIfcxStack, readProvenance, type ProvenanceBase } from '@ifc-lite/ifcx';
 import {
   mergeIntoRef as mergeIntoRefShared,
   resolveAncestor as resolveAncestorShared,
@@ -28,7 +28,8 @@ import {
 import { getAllFlags, getFlag, hasFlag, printJson } from '../output.js';
 import {
   defaultPrincipal, principalFlag,
-  getRef,
+  loadStack,
+  requireRef,
   loadLayer,
   resolveLayerId,
   setRef,
@@ -41,19 +42,37 @@ import {
 export { type MergeInit, type MergeOutcome } from '@ifc-lite/merge';
 
 /** The shared flow's store surface, backed by the local `.ifc-lite/` store. */
-function refStoreFor(store: LayerStore): LayerRefStore {
+function refStoreFor(store: LayerStore, init: MergeInit): LayerRefStore {
+  // Plan from the very bytes checked here, including on preview and fast-forward.
+  const candidateId = resolveLayerId(store, init.candidateId);
+  const entry = requireRef(store, init.into);
+  const ours = loadStack(store, entry.layers);
+  const files = new Map(entry.layers.map((id, i) => [id, ours[i].file]));
+  const load = (id: string) => files.get(id)!;
+  if (!files.has(candidateId)) {
+    const [candidate] = loadStack(store, [candidateId]);
+    files.set(candidateId, candidate.file);
+    // The candidate composes with its ancestor, not with unrelated edits on the ref.
+    const base = readProvenance(candidate.file)?.base;
+    const count = base?.kind === 'stack' && base.id === computeStackHash(entry.layers)
+      ? entry.layers.length
+      : resolveAncestorShared({ loadLayer: load }, entry.layers, base).ids.length;
+    if (count > 0) {
+      readIfcxStack([...ours.slice(0, count), candidate], ({ file }) => file);
+    }
+  }
   return {
-    loadLayer: (id) => loadLayer(store, id),
-    storeLayer: (file) => storeLayer(store, file),
-    getRef: (name) => getRef(store, name),
-    setRef: (name, entry) => setRef(store, name, entry),
-    resolveLayerId: (idOrPrefix) => resolveLayerId(store, idOrPrefix),
+    loadLayer: load,
+    storeLayer: (file) => storeLayer(store, file, ours),
+    getRef: () => entry,
+    setRef: (name, updated) => setRef(store, name, updated),
+    resolveLayerId: () => candidateId,
   };
 }
 
 /** CLI entry to the shared merge flow; defaults the resolver principal. */
 export function mergeIntoRef(store: LayerStore, init: MergeInit): MergeOutcome {
-  return mergeIntoRefShared(refStoreFor(store), {
+  return mergeIntoRefShared(refStoreFor(store, init), {
     ...init,
     principal: init.principal ?? defaultPrincipal(),
   });

@@ -5,7 +5,6 @@
   "installCommand": "pnpm install --frozen-lockfile",
   "buildCommand": "pnpm run build",
   "outputDirectory": "dist",
-  "cleanUrls": true,
   "rewrites": [
     { "source": "/.well-known/ifc-certify-keys.json", "destination": "https://certify-api.ifclite.dev/.well-known/ifc-certify-keys.json" },
     { "source": "/verify", "destination": "/index.html" },

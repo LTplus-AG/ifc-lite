@@ -74,18 +74,23 @@ function applicabilitySignature(s: IDSSpecification): string {
   return s.applicability.facets.map(canonical).sort().join(';');
 }
 
-function jaccard(a: string[], b: string[]): number {
-  const sa = new Set(a);
-  const sb = new Set(b);
-  if (!sa.size && !sb.size) return 1;
-  let inter = 0;
-  for (const x of sa) if (sb.has(x)) inter++;
-  return inter / (sa.size + sb.size - inter);
+function specSignatureKey(s: IDSSpecification): string {
+  return `${s.name.length}:${s.name}:${applicabilitySignature(s)}`;
 }
 
-function specSimilarity(a: IDSSpecification, b: IDSSpecification): number {
-  const keys = (s: IDSSpecification) => [...s.applicability.facets, ...s.requirements.map((r) => r.facet)].map(facetKey);
-  return 0.4 * similarity(a.name, b.name) + 0.6 * jaccard(keys(a), keys(b));
+function facetKeySet(s: IDSSpecification): Set<string> {
+  const out = new Set<string>();
+  for (const f of s.applicability.facets) out.add(facetKey(f));
+  for (const r of s.requirements) out.add(facetKey(r.facet));
+  return out;
+}
+
+function jaccardSets(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
+  if (!a.size && !b.size) return 1;
+  const [small, large] = a.size <= b.size ? [a, b] : [b, a];
+  let inter = 0;
+  for (const x of small) if (large.has(x)) inter++;
+  return inter / (a.size + b.size - inter);
 }
 
 /** Result of a cascade: next index → matched previous index and the step that matched it. */
@@ -95,37 +100,105 @@ export interface Pairing<S extends string> {
 }
 
 /**
- * Greedy one-to-one matching over the cascade. `steps` are tried in order;
- * each returns a score (> 0 means a candidate pair) for unmatched pairs.
- * `seed` pre-assigns pairs (e.g. matched by node id elsewhere).
+ * Exact-key one-to-one matching in O(P + N) for unique keys, preserving the
+ * exact greedy tie-breaking (`|p - n|`, then `n`, then `p`) within any
+ * duplicate-key bucket. Items whose key is `undefined` never match.
  */
-function cascade<A, B, S extends string>(
+function matchByKey<A, B, S extends string>(
   prev: readonly A[],
   next: readonly B[],
-  steps: [S, (a: A, b: B) => number][],
-  seed?: Pairing<S>,
-): Pairing<S> {
-  const pairs = new Map(seed?.pairs);
-  const usedPrev = new Set(seed?.usedPrev);
-  for (const [by, score] of steps) {
-    const candidates: { p: number; n: number; s: number }[] = [];
-    next.forEach((b, n) => {
-      if (pairs.has(n)) return;
-      prev.forEach((a, p) => {
-        if (usedPrev.has(p)) return;
-        const s = score(a, b);
-        if (s > 0) candidates.push({ p, n, s });
-      });
-    });
-    // Best score first; ties keep document order (stable for duplicates).
-    candidates.sort((x, y) => y.s - x.s || Math.abs(x.p - x.n) - Math.abs(y.p - y.n) || x.n - y.n);
+  by: S,
+  keyA: (a: A, p: number) => string | undefined,
+  keyB: (b: B, n: number) => string | undefined,
+  pairs: Map<number, { prev: number; by: S }>,
+  usedPrev: Set<number>,
+): void {
+  if (usedPrev.size === prev.length || pairs.size === next.length) return;
+  const prevByKey = new Map<string, number[]>();
+  for (let p = 0; p < prev.length; p++) {
+    if (usedPrev.has(p)) continue;
+    const k = keyA(prev[p], p);
+    if (k === undefined) continue;
+    const bucket = prevByKey.get(k);
+    if (bucket) bucket.push(p);
+    else prevByKey.set(k, [p]);
+  }
+  if (prevByKey.size === 0) return;
+  const nextByKey = new Map<string, number[]>();
+  for (let n = 0; n < next.length; n++) {
+    if (pairs.has(n)) continue;
+    const k = keyB(next[n], n);
+    if (k === undefined || !prevByKey.has(k)) continue;
+    const bucket = nextByKey.get(k);
+    if (bucket) bucket.push(n);
+    else nextByKey.set(k, [n]);
+  }
+  for (const [k, nBucket] of nextByKey) {
+    const pBucket = prevByKey.get(k);
+    if (!pBucket) continue;
+    if (pBucket.length === 1 && nBucket.length === 1) {
+      pairs.set(nBucket[0], { prev: pBucket[0], by });
+      usedPrev.add(pBucket[0]);
+      continue;
+    }
+    if (nBucket.length === 1) {
+      const n = nBucket[0];
+      let bestP = pBucket[0];
+      let bestDist = Math.abs(bestP - n);
+      for (let i = 1; i < pBucket.length; i++) {
+        const p = pBucket[i];
+        const d = Math.abs(p - n);
+        if (d < bestDist) {
+          bestDist = d;
+          bestP = p;
+        }
+      }
+      pairs.set(n, { prev: bestP, by });
+      usedPrev.add(bestP);
+      continue;
+    }
+    if (pBucket.length === 1) {
+      const p = pBucket[0];
+      let bestN = nBucket[0];
+      let bestDist = Math.abs(p - bestN);
+      for (let i = 1; i < nBucket.length; i++) {
+        const n = nBucket[i];
+        const d = Math.abs(p - n);
+        if (d < bestDist) {
+          bestDist = d;
+          bestN = n;
+        }
+      }
+      pairs.set(bestN, { prev: p, by });
+      usedPrev.add(p);
+      continue;
+    }
+    const candidates: { p: number; n: number }[] = [];
+    for (const n of nBucket) {
+      for (const p of pBucket) candidates.push({ p, n });
+    }
+    candidates.sort((x, y) => Math.abs(x.p - x.n) - Math.abs(y.p - y.n) || x.n - y.n || x.p - y.p);
     for (const c of candidates) {
       if (pairs.has(c.n) || usedPrev.has(c.p)) continue;
       pairs.set(c.n, { prev: c.p, by });
       usedPrev.add(c.p);
     }
   }
-  return { pairs, usedPrev };
+}
+
+function assignScored<S extends string>(
+  candidates: { p: number; n: number; s: number }[],
+  by: S,
+  pairs: Map<number, { prev: number; by: S }>,
+  usedPrev: Set<number>,
+): void {
+  // Best score first; ties keep document order (stable for duplicates).
+  candidates.sort((x, y) => y.s - x.s || Math.abs(x.p - x.n) - Math.abs(y.p - y.n) || x.n - y.n || x.p - y.p);
+  for (const c of candidates) {
+    if (pairs.has(c.n) || usedPrev.has(c.p)) continue;
+    pairs.set(c.n, { prev: c.p, by });
+    usedPrev.add(c.p);
+  }
 }
 
 export interface MatchOptions {
@@ -141,19 +214,50 @@ export function matchSpecs(
   next: readonly IDSSpecification[],
   options: MatchOptions = {},
 ): Pairing<MatchStep> {
-  const threshold = options.threshold ?? DEFAULT_MATCH_THRESHOLD;
-  const steps: [MatchStep, (a: IDSSpecification, b: IDSSpecification) => number][] = [
-    ['identifier', (a, b) => (a.identifier && a.identifier === b.identifier ? 1 : 0)],
-    ['signature', (a, b) => (a.name === b.name && applicabilitySignature(a) === applicabilitySignature(b) ? 1 : 0)],
-    ['similarity', (a, b) => {
-      const s = specSimilarity(a, b);
-      return s >= threshold ? s : 0;
-    }],
-  ];
+  const pairs = new Map<number, { prev: number; by: MatchStep }>();
+  const usedPrev = new Set<number>();
   // Within one lineage node ids are the truth: a node with a new id is a
   // new node, even when it resembles a removed one.
-  if (options.byNodeId) return cascade(prev, next, [['nodeId', (a, b) => (a.id === b.id ? 1 : 0)]]);
-  return cascade(prev, next, steps);
+  if (options.byNodeId) {
+    matchByKey(prev, next, 'nodeId', (a) => a.id, (b) => b.id, pairs, usedPrev);
+    return { pairs, usedPrev };
+  }
+
+  const threshold = options.threshold ?? DEFAULT_MATCH_THRESHOLD;
+  matchByKey(
+    prev,
+    next,
+    'identifier',
+    (a) => a.identifier || undefined,
+    (b) => b.identifier || undefined,
+    pairs,
+    usedPrev,
+  );
+  matchByKey(prev, next, 'signature', specSignatureKey, specSignatureKey, pairs, usedPrev);
+
+  if (usedPrev.size < prev.length && pairs.size < next.length) {
+    const remPrev: { p: number; name: string; keys: Set<string> }[] = [];
+    for (let p = 0; p < prev.length; p++) {
+      if (!usedPrev.has(p)) remPrev.push({ p, name: prev[p].name, keys: facetKeySet(prev[p]) });
+    }
+    const remNext: { n: number; name: string; keys: Set<string> }[] = [];
+    for (let n = 0; n < next.length; n++) {
+      if (!pairs.has(n)) remNext.push({ n, name: next[n].name, keys: facetKeySet(next[n]) });
+    }
+    const candidates: { p: number; n: number; s: number }[] = [];
+    for (const b of remNext) {
+      for (const a of remPrev) {
+        const j = jaccardSets(a.keys, b.keys);
+        // Exact upper bound: similarity(a.name, b.name) <= 1.
+        if (0.4 + 0.6 * j < threshold) continue;
+        const s = 0.4 * similarity(a.name, b.name) + 0.6 * j;
+        if (s >= threshold && s > 0) candidates.push({ p: a.p, n: b.n, s });
+      }
+    }
+    assignScored(candidates, 'similarity', pairs, usedPrev);
+  }
+
+  return { pairs, usedPrev };
 }
 
 /**
@@ -166,18 +270,56 @@ export function matchFacetList(
   options: { threshold?: number; seed?: Pairing<FacetMatchStep> } = {},
 ): Pairing<FacetMatchStep> {
   const threshold = options.threshold ?? DEFAULT_MATCH_THRESHOLD;
-  return cascade<IDSFacet, IDSFacet, FacetMatchStep>(
-    prev,
-    next,
-    [
-      ['exact', (a, b) => (canonical(a) === canonical(b) ? 1 : 0)],
-      ['key', (a, b) => (a.type === b.type && facetKey(a) === facetKey(b) ? 1 : 0)],
-      ['similar', (a, b) => {
-        if (a.type !== b.type) return 0;
-        const s = similarity(facetKey(a), facetKey(b));
-        return s >= threshold ? s : 0;
-      }],
-    ],
-    options.seed,
-  );
+  const pairs = new Map<number, { prev: number; by: FacetMatchStep }>(options.seed?.pairs);
+  const usedPrev = new Set<number>(options.seed?.usedPrev);
+
+  matchByKey(prev, next, 'exact', canonical, canonical, pairs, usedPrev);
+
+  if (usedPrev.size < prev.length && pairs.size < next.length) {
+    const prevKeyMap = new Map<number, string>();
+    const nextKeyMap = new Map<number, string>();
+    matchByKey(
+      prev,
+      next,
+      'key',
+      (a, p) => {
+        const k = facetKey(a);
+        prevKeyMap.set(p, k);
+        return `${a.type}\u0000${k}`;
+      },
+      (b, n) => {
+        const k = facetKey(b);
+        nextKeyMap.set(n, k);
+        return `${b.type}\u0000${k}`;
+      },
+      pairs,
+      usedPrev,
+    );
+
+    if (usedPrev.size < prev.length && pairs.size < next.length) {
+      const prevByType = new Map<IDSFacet['type'], { p: number; key: string }[]>();
+      for (let p = 0; p < prev.length; p++) {
+        if (usedPrev.has(p)) continue;
+        const type = prev[p].type;
+        const key = prevKeyMap.get(p) ?? facetKey(prev[p]);
+        const bucket = prevByType.get(type);
+        if (bucket) bucket.push({ p, key });
+        else prevByType.set(type, [{ p, key }]);
+      }
+      const candidates: { p: number; n: number; s: number }[] = [];
+      for (let n = 0; n < next.length; n++) {
+        if (pairs.has(n)) continue;
+        const bucket = prevByType.get(next[n].type);
+        if (!bucket) continue;
+        const bKey = nextKeyMap.get(n) ?? facetKey(next[n]);
+        for (const a of bucket) {
+          const s = similarity(a.key, bKey);
+          if (s >= threshold && s > 0) candidates.push({ p: a.p, n, s });
+        }
+      }
+      assignScored(candidates, 'similar', pairs, usedPrev);
+    }
+  }
+
+  return { pairs, usedPrev };
 }

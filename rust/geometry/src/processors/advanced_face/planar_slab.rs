@@ -42,7 +42,7 @@ impl PlanarPlan {
         // dropped gets no wall.
         // Caps wind about `normal`: `(b - a) x normal` points out of an edge.
         let directed = |t: &[u32]| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])];
-        let mut edges = std::collections::HashSet::with_capacity(indices.len());
+        let mut edges = rustc_hash::FxHashSet::with_capacity_and_hasher(indices.len(), Default::default());
         edges.extend(indices.chunks_exact(3).flat_map(directed));
         for triangle in indices.chunks_exact(3) {
             for (a, b) in directed(triangle) {

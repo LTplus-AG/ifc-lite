@@ -120,7 +120,8 @@ describe('tool catalog', () => {
     const topologyBytes = wireBytes(['model_door_topology']);
     expect(topologyBytes).toBeLessThanOrEqual(1_500);
     const paramBytes = wireBytes(listed.map((tool) => tool.name).filter((name) => name.startsWith('param_')));
-    expect(paramBytes).toBeLessThanOrEqual(8_000);
+    // Seven of the nine say where they look for a pinned document.
+    expect(paramBytes).toBeLessThanOrEqual(10_400);
     const usdzBytes = wireBytes(['export_usdz']);
     expect(usdzBytes).toBeLessThanOrEqual(1_500);
     const radianceBytes = wireBytes(['export_radiance']);

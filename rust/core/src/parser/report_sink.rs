@@ -64,6 +64,9 @@ pub fn emit(message: &str) {
     EMITTED.fetch_add(1, Ordering::SeqCst);
     match REPORT_SINK.get() {
         Some(sink) => sink(&format!("[ifc-lite] {message}")),
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         None => eprintln!("[ifc-lite] {message}"),
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        None => {}
     }
 }

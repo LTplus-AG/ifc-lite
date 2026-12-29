@@ -46,6 +46,49 @@ Other server options (`npx @ifc-lite/mcp --help` lists them all):
 | `--bsdd <url>` | Override the bSDD endpoint. |
 | `--viewer-port <n>` | Preferred viewer port (`0` = any free port). |
 
+## Find a door and read its properties
+
+After your client initializes the connection, use each JSON object below
+as the `params` field of a `tools/call` request. Read each successful
+result's `structuredContent` before making the next call.
+
+```json
+{"name":"model_list","arguments":{}}
+```
+
+Choose the entry for your file in `models` and copy its `id`. If the list
+is empty, check that your client connected to the server you started. For
+a fresh HTTP session, call `model_load` with an allowed absolute path on
+the **server**. For example, if `--allow ./models` resolves to `/data/models`,
+you can load a file there. Skip this call if the model is already listed.
+
+```json
+{"name":"model_load","arguments":{"file_path":"/data/models/arch.ifc"}}
+```
+
+Use the returned `id` from either step in place of `arch` below. Keep the
+same model ID for both calls, since two files can use the same express ID.
+
+```json
+{"name":"query_entities","arguments":{"model_id":"arch","type":"IfcDoor","limit":5,"offset":0}}
+```
+
+`count` is the total number of matches. The current page is in `entities`.
+If `truncated` is true, add the number of returned entities to `offset`
+and repeat with the same filters. If `count` is zero, check the model ID
+and try a type present in that model before requesting details.
+
+Copy a row's **`expressId`** into **`express_id`** below, replacing `42`.
+
+```json
+{"name":"get_entity","arguments":{"model_id":"arch","express_id":42,"include":["properties","quantities"]}}
+```
+
+Inspect `properties` and `quantities` on the result. For `MODEL_REQUIRED`
+or `MODEL_NOT_FOUND`, repeat `model_list` and supply the current ID as
+`model_id`. For `ENTITY_NOT_FOUND`, repeat the query against that model
+and select an ID from the new page.
+
 ## Building client distribution artifacts
 
 From the repository root:

@@ -12,7 +12,7 @@ import type { PoolSetupBroadcast } from './prepass-overlap-gate.js';
 import type { GateTracker } from './stall-phase.js';
 import { createSparseLocalityQueue, type SparseLocalityWorkQueue } from './geometry-parallel-ooc-dispatch.js';
 import { readBatchSizingOverride } from './perf-flags.js';
-import { planAffinityRouting } from './prepass-routing.js';
+import { partitionWholeFileAffinityChunk, partitionZeroAffinityChunk, planAffinityRouting, WHOLE_FILE_QUEUE_MIN_JOBS, wholeFileSliceJobs } from './prepass-routing.js';
 import { resolveRtcFrame } from './rtc-frame.js';
 
 export interface PrepassMeta extends Pick<ByteStreamingPrePassResult, 'unitRefused' | 'siteOrigin'> {
@@ -72,6 +72,7 @@ export function createPoolDispatch(host: DispatchHost) {
   let nextAffinityWorker = 0;
 
   let sparseWorkQueue: SparseLocalityWorkQueue | null = null;
+  const preQueueInFlight: number[] = [];
   const postStreamEndToWorker = (w: Worker) => {
     try {
       w.postMessage({ type: 'stream-end' });
@@ -156,7 +157,7 @@ export function createPoolDispatch(host: DispatchHost) {
    * reconsider their owner after a bounded run so repeated geometry cannot
    * monopolize one worker. New keys retain their round-robin assignment.
    */
-  function dispatchByAffinity(jobs: Uint32Array, affinity: Uint32Array): void {
+  function dispatchByAffinity(jobs: Uint32Array, affinity: Uint32Array, sliceJobs?: number): void {
     const n = workers.length;
     const totalSubJobs = Math.floor(jobs.length / 3);
     const { buckets, nextWorker } = planAffinityRouting(
@@ -179,7 +180,7 @@ export function createPoolDispatch(host: DispatchHost) {
         sub[o + 2] = jobs[src + 2];
       }
       if (sparseWorkQueue) {
-        sparseWorkQueue.enqueueForWorker(i, sub);
+        sparseWorkQueue.enqueueForWorker(i, sub, sliceJobs);
       } else {
         postChunk(i, sub);
       }
@@ -187,7 +188,8 @@ export function createPoolDispatch(host: DispatchHost) {
   }
 
   function ensureSparseWorkQueue(): SparseLocalityWorkQueue {
-    return (sparseWorkQueue ??= createSparseLocalityQueue(
+    if (sparseWorkQueue) return sparseWorkQueue;
+    const queue = (sparseWorkQueue = createSparseLocalityQueue(
       workers.length,
       postChunk,
       sendStreamEnd,
@@ -199,10 +201,16 @@ export function createPoolDispatch(host: DispatchHost) {
         if (endSentToWorkers && w) postStreamEndToWorker(w);
       },
     ));
+    for (let i = 0; i < preQueueInFlight.length; i++) {
+      for (let c = 0; c < preQueueInFlight[i]; c++) queue.noteExternalDispatch(i);
+    }
+    preQueueInFlight.length = 0;
+    return queue;
   }
 
   /** Record a slice in the ledger, then transfer it to worker `i` (#4884). */
   function postChunk(i: number, jobs: Uint32Array, maxBatchJobs?: number): void {
+    if (!sparseWorkQueue) preQueueInFlight[i] = (preQueueInFlight[i] ?? 0) + 1;
     const seq = ledger.recordDispatch(i, jobs, maxBatchJobs);
     workers[i].postMessage(
       { type: 'stream-chunk' as const, jobsFlat: jobs, seq, ...(maxBatchJobs !== undefined ? { maxBatchJobs } : {}) },
@@ -219,48 +227,33 @@ export function createPoolDispatch(host: DispatchHost) {
       // per worker (preserving per-batch instancing), while 0-affinity unique
       // jobs stream through the contiguous file-order locality queue.
       if (sparse && sparse.refused === null && affinity && affinity.length === totalSubJobs) {
-        let zeroCount = 0;
-        for (let j = 0; j < totalSubJobs; j++) if (affinity[j] === 0) zeroCount++;
-        if (zeroCount === totalSubJobs) {
-          ensureSparseWorkQueue().enqueue(jobs);
-          return;
-        }
-        if (zeroCount === 0) {
-          ensureSparseWorkQueue();
-          dispatchByAffinity(jobs, affinity);
-          return;
-        }
-        if (zeroCount > 0) {
-          const queue = ensureSparseWorkQueue();
-          const mappedCount = totalSubJobs - zeroCount;
-          const mappedJobs = new Uint32Array(mappedCount * 3);
-          const mappedAffinity = new Uint32Array(mappedCount);
-          const localJobs = new Uint32Array(zeroCount * 3);
-          for (let j = 0, mj = 0, lj = 0; j < totalSubJobs; j++) {
-            const key = affinity[j], src = j * 3;
-            if (key !== 0) {
-              const dst = mj * 3;
-              mappedJobs[dst] = jobs[src]; mappedJobs[dst + 1] = jobs[src + 1]; mappedJobs[dst + 2] = jobs[src + 2];
-              mappedAffinity[mj++] = key;
-            } else {
-              const dst = lj * 3;
-              localJobs[dst] = jobs[src]; localJobs[dst + 1] = jobs[src + 1]; localJobs[dst + 2] = jobs[src + 2];
-              lj++;
-            }
-          }
-          dispatchByAffinity(mappedJobs, mappedAffinity);
-          queue.enqueue(localJobs);
-          return;
-        }
-      }
-      // Preferred path: content-affinity routing so each unique geometry is
-      // meshed once per model rather than once per worker (#1130 follow-up).
-      if (affinity && affinity.length === totalSubJobs) {
-        dispatchByAffinity(jobs, affinity);
+        const queue = ensureSparseWorkQueue();
+        const { mappedJobs, mappedAffinity, localJobs } = partitionZeroAffinityChunk(jobs, affinity);
+        if (mappedJobs && mappedAffinity) dispatchByAffinity(mappedJobs, mappedAffinity);
+        if (localJobs) queue.enqueue(localJobs);
         return;
       }
       if (sparse && sparse.refused === null) {
         ensureSparseWorkQueue().enqueue(jobs);
+        return;
+      }
+      // Whole-file multi-worker demand-driven queue: repeated affinity keys stay
+      // sticky per worker while unique jobs flow through the shared work queue.
+      if (workers.length > 1 && (totalSubJobs > WHOLE_FILE_QUEUE_MIN_JOBS || sparseWorkQueue !== null)) {
+        const queue = ensureSparseWorkQueue();
+        const sliceSize = wholeFileSliceJobs(totalSubJobs, workers.length);
+        if (affinity && affinity.length === totalSubJobs) {
+          const { stickyJobs, stickyAffinity, uniqueJobs } = partitionWholeFileAffinityChunk(jobs, affinity, keyToWorker);
+          if (stickyJobs && stickyAffinity) dispatchByAffinity(stickyJobs, stickyAffinity, sliceSize);
+          if (uniqueJobs) queue.enqueue(uniqueJobs, sliceSize);
+        } else {
+          queue.enqueue(jobs, sliceSize);
+        }
+        return;
+      }
+      // Small chunks and single-worker loads: direct affinity or interleaved split.
+      if (affinity && affinity.length === totalSubJobs) {
+        dispatchByAffinity(jobs, affinity);
         return;
       }
       // Fallback (no affinity array): INTERLEAVED split — worker i takes jobs i,
@@ -357,6 +350,14 @@ export function createPoolDispatch(host: DispatchHost) {
     drain: drainQueuedChunksIfReady,
     finish,
     postChunk,
+    onSliceDone(workerIndex: number) {
+      if (sparseWorkQueue) { sparseWorkQueue.onSliceDone(workerIndex); return; }
+      if (preQueueInFlight[workerIndex] > 0) preQueueInFlight[workerIndex]--;
+    },
+    resetWorkerInFlight(workerIndex: number) {
+      preQueueInFlight[workerIndex] = 0;
+      sparseWorkQueue?.resetWorkerInFlight(workerIndex);
+    },
     get started() { return streamStartSentToWorkers; },
     get frameResolved() { return wasmFrameResolved; },
     get ended() { return endSentToWorkers; },

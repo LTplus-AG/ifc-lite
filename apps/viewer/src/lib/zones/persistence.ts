@@ -12,7 +12,7 @@
 
 import { startupFailure } from '../startup-refusals.js';
 import type { FailedResult } from '../refusal.js';
-import { isConvexFootprint, normalizePrismBounds } from './prism.js';
+import { isConvexFootprint, normalizePrismBounds } from './prism-bounds.js';
 import { ZONE_SET_FILE_VERSION, type Zone, type ZoneSet, type ZoneSetFile } from './types.js';
 
 export type ParseZoneSetFileResult =

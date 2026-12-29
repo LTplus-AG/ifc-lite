@@ -34,5 +34,6 @@
 // #15050 (#14579), #15114 (#14861), #15144, #15160 (#14808), #15070 (#14569), #15168 (#14982),
 // and the geometry batch queued immediately ahead of this raise (#15097, #15154, #15156, #15190, #15149).
 // 12: the geometry changes after #15223 for Deployment 12.
+// 13: retire meshes from before the wall, sweep and opening fixes (#15102, #15731, #15791, #15828).
 // A change to the meshes that lands after the newest number here needs the next one.
-export const GEOMETRY_OUTPUT_REVISION = 12;
+export const GEOMETRY_OUTPUT_REVISION = 13;

@@ -161,19 +161,27 @@ export class RenderPipeline {
         return this.variants.getQuantizedPipelineVariant(kind);
     }
 
+    private lastRawData: Float32Array | null = null;
+    private lastRawFlagsView: Uint32Array | null = null;
+
     writeRawUniforms(data: Float32Array, extraFlagsX = 0): void {
-        this.device.queue.writeBuffer(this.uniformBuffer, 0, data);
-        // OR extra bits into flags.x (u32 at byte 176) WITHOUT mutating the caller's
-        // shared template buffer. Used to mark the instanced passes: bit 2 = instanced
-        // pass, bit 3 = transparent instanced sub-pass (the shader routes per-instance
-        // opacity off these).
-        if (extraFlagsX !== 0) {
-            const baseFlagsX = new Uint32Array(data.buffer, data.byteOffset + MESH_FLAGS_BYTE_OFFSET, 1)[0];
-            this.device.queue.writeBuffer(
-                this.uniformBuffer,
-                MESH_FLAGS_BYTE_OFFSET,
-                new Uint32Array([baseFlagsX | extraFlagsX]),
-            );
+        if (extraFlagsX === 0) {
+            this.device.queue.writeBuffer(this.uniformBuffer, 0, data);
+            return;
+        }
+        // OR extra bits into flags.x (u32 at byte 176) for this synchronous upload
+        // and restore immediately so the caller's shared template stays unchanged.
+        if (this.lastRawData !== data) {
+            this.lastRawData = data;
+            this.lastRawFlagsView = new Uint32Array(data.buffer, data.byteOffset + MESH_FLAGS_BYTE_OFFSET, 1);
+        }
+        const flagsView = this.lastRawFlagsView!;
+        const baseFlagsX = flagsView[0];
+        flagsView[0] = (baseFlagsX | extraFlagsX) >>> 0;
+        try {
+            this.device.queue.writeBuffer(this.uniformBuffer, 0, data);
+        } finally {
+            flagsView[0] = baseFlagsX;
         }
     }
 

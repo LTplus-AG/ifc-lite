@@ -96,9 +96,10 @@ export const getEntitiesBulk: Tool = {
 
     const entities: Record<string, unknown> = {};
     // Every live entity this call saw per GlobalId, so a key naming more than one is reported, not silently resolved.
-    const byGlobalId = new Map<string, number[]>(
-      [...carriers].map(([globalId, list]) => [globalId, [...list]]),
-    );
+    // resolveGlobalIds returns fresh ordered lists. Keep those lists intact
+    // (including any repeated carriers) and index only contested keys.
+    const byGlobalId = carriers;
+    const membership = new Map<string, Set<number>>();
     for (const id of ids) {
       const ref = { modelId: m.id, expressId: id };
       const data = m.bim.entity(ref);
@@ -109,7 +110,17 @@ export const getEntitiesBulk: Tool = {
       if (!data.globalId) continue;
       const known = byGlobalId.get(data.globalId);
       if (!known) byGlobalId.set(data.globalId, [id]);
-      else if (!known.includes(id)) known.push(id);
+      else if (known[0] !== id) {
+        let seen = membership.get(data.globalId);
+        if (!seen) {
+          seen = new Set(known);
+          membership.set(data.globalId, seen);
+        }
+        if (!seen.has(id)) {
+          seen.add(id);
+          known.push(id);
+        }
+      }
       // First write wins, and the first write is the resolved one.
       if (Object.prototype.hasOwnProperty.call(entities, data.globalId)) continue;
       const e: Record<string, unknown> = { ...data }; // identity only; attributes need their own call, like get_entity

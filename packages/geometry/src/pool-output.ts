@@ -212,8 +212,9 @@ export function createPoolOutput(host: OutputHost, eventQueue: StreamingGeometry
     isAborted: () => boolean): AsyncGenerator<StreamingGeometryEvent> {
     const prepassWorker = host.prepassWorker();
     while (true) {
-      if (isAborted()) return;
       while (eventQueue.length > 0) {
+        // The consumer can abort between pulls, even with more events queued.
+        if (isAborted()) return;
         yield eventQueue.shift()!;
       }
       if (isAborted()) return;

@@ -14,16 +14,15 @@ import { GraduationCap } from 'lucide-react';
 import { PlainButton } from '@/components/ui/plain-button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
-import { startTour } from '@/lib/tours/controller';
-import { getToursForPanel } from '@/lib/tours/registry';
+import { getAvailablePanelTourMeta, startTourLazy } from '@/lib/tours/tour-meta';
 import { isTourCompleted } from '@/lib/tours/storage';
-import { isTourAvailable } from '@/lib/tours/tour-availability';
 import type { WorkspacePanelId } from '@/lib/panels/registry';
 
 export function PanelTourButton({ panelId }: { panelId: WorkspacePanelId }) {
   const { t } = useTranslation();
-  const tour = getToursForPanel(panelId).find(isTourAvailable);
+  const tour = getAvailablePanelTourMeta(panelId);
   if (!tour || isTourCompleted(tour.id, tour.version)) return null;
+  const title = t(tour.titleKey);
 
   return (
     <Tooltip>
@@ -31,14 +30,14 @@ export function PanelTourButton({ panelId }: { panelId: WorkspacePanelId }) {
         <PlainButton
           data-chrome-btn
           data-no-drag
-          aria-label={t('tours.panelTourButton.startAriaLabel', { title: tour.title })}
-          onClick={() => startTour(tour.id, 'panel')}
+          aria-label={t('tours.panelTourButton.startAriaLabel', { title })}
+          onClick={() => { void startTourLazy(tour.id, 'panel'); }}
           className="h-5 w-5 inline-flex items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
         >
           <GraduationCap className="h-3.5 w-3.5" />
         </PlainButton>
       </TooltipTrigger>
-      <TooltipContent side="bottom">{t('tours.panelTourButton.tooltip', { title: tour.title, count: tour.minutes })}</TooltipContent>
+      <TooltipContent side="bottom">{t('tours.panelTourButton.tooltip', { title, count: tour.minutes })}</TooltipContent>
     </Tooltip>
   );
 }

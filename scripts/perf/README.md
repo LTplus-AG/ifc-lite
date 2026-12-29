@@ -1769,8 +1769,12 @@ metric and the run's own floor. The run's own floor is one robust standard
 deviation (interquartile range / 1.349) of what the run can see: each side's
 relative scatter and the scatter of the paired per-round differences. An A/A
 run's floor also includes its own |gain|. A change counts only when
-|gain| >= 2 x floor, with at least 5 successful samples per side; fewer than
-3 samples is never summarized as a median. A branch with more failed loads
+|gain| >= 2 x floor, with at least 5 complete pairs for that metric. Only
+rounds with finite measurements on both sides enter the verdict medians,
+spreads, bootstrap and A/A floor. If a successful browser sample lacks a
+frame or reopen metadata mark, the A/A report withholds the floor for that
+mark. Other metrics keep their own floors. The report still counts all failed loads
+and lists individual observations below 3 samples. A branch with more failed loads
 than the base is a regression. The timed A/A of the baseline picked this
 estimator. A range or a 5-round paired bootstrap let one outlier hide a
 consistent +37% regression. A median absolute deviation read bimodal metrics

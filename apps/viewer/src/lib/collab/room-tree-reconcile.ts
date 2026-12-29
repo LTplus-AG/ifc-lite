@@ -36,14 +36,19 @@ interface Plan {
   readonly keep: Array<Edge & { readonly child: string }>;
   readonly cut: Edge[];
   readonly records: RecordEdit[];
-  readonly restamp: Array<{ readonly path: string; readonly value: unknown }>;
+  readonly followed: Array<Edge & { readonly path: string }>;
 }
 
 const RELATING = `${PROPERTY}RelatingStructure`;
 
 function planFor(index: RoomTreeIndex, { touched, named }: TreeDelta): Plan {
-  const plan: Plan = { keep: [], cut: [], records: [], restamp: [] };
-  const leaving = new Map<TreeRecord, Set<string>>(), created: RecordEdit[] = [], taken = new Set<string>(), followed = new Set<string>();
+  const plan: Plan = { keep: [], cut: [], records: [], followed: [] };
+  const leaving = new Map<TreeRecord, Set<string>>(), created: RecordEdit[] = [], taken = new Set<string>();
+  const followed = new Map<string, Edge & { readonly path: string }>();
+  const noteFollowed = (path: string, holder: string, name: string): void => {
+    const key = JSON.stringify([path, holder]);
+    if (!followed.has(key)) followed.set(key, { path, holder, name });
+  };
   const recordOnlyCache = new Map<TreeRecord, boolean>();
   const isRecordOnly = (record: TreeRecord): boolean => {
     const cached = recordOnlyCache.get(record);
@@ -80,11 +85,11 @@ function planFor(index: RoomTreeIndex, { touched, named }: TreeDelta): Plan {
       // Written anew, so that someone who removes an older copy of it at the same time does not leave the element nowhere.
       plan.keep.push({ holder: place, name: kept, child });
       for (const [holder, own] of held) for (const name of own) if (holder !== place || name !== kept) plan.cut.push({ holder, name });
-      // Re-stamp winning containment records alongside the rewritten edge so subsequent older-viewer moves match it.
-      for (const { path, contains, parent } of records) if (contains && parent === place) followed.add(path);
+      // Note which winning record version this rewritten edge matches, without rewriting RelatingStructure itself.
+      for (const { path, contains, parent } of records) if (contains && parent === place) noteFollowed(path, place, kept);
     }
-    // Someone whose viewer writes no edges moved it since: the tree follows. Their record is written anew along with the
-    // edge, so that the next such move shows that it came after this one too.
+    // Someone whose viewer writes no edges moved it since: the tree follows. Note which record version the new edge
+    // matches (without rewriting RelatingStructure) so a later such move shows that it came after this one too.
     const later = !lost && holders.size === 1 && named.has(child) && index.isSpatial(place) && !index.isSpatial(child)
       && !records.some(({ parent }) => parent === place)
       ? records.filter((record) => record.contains && isRecordOnly(record) && index.isMovedAfter(record, place, child, true))
@@ -92,8 +97,9 @@ function planFor(index: RoomTreeIndex, { touched, named }: TreeDelta): Plan {
     if (later.length > 0) {
       for (const [holder, own] of held) for (const name of own) plan.cut.push({ holder, name });
       place = smallest(later.flatMap(({ parent }) => parent ?? []));
-      plan.keep.push({ holder: place, name: index.freeName(place, child), child });
-      for (const { path, parent } of later) if (parent === place) followed.add(path);
+      const kept = index.freeName(place, child);
+      plan.keep.push({ holder: place, name: kept, child });
+      for (const { path, parent } of later) if (parent === place) noteFollowed(path, place, kept);
     }
     const contained = index.isSpatial(place) && !index.isSpatial(child);
     // Someone who sends an edge alone leaves the record as it is, for others to undo what they did with it.
@@ -123,7 +129,7 @@ function planFor(index: RoomTreeIndex, { touched, named }: TreeDelta): Plan {
     // A relationship of nothing is no valid record, and later moves are refused for a model that has one.
     plan.records.push(left.length === 0 ? { kind: 'delete', path } : { kind: 'set', path, name: listed, value: left });
   }
-  for (const path of followed) plan.restamp.push({ path, value: index.attribute(path, RELATING) });
+  plan.followed.push(...followed.values());
   plan.records.push(...created);
   return plan;
 }
@@ -139,7 +145,9 @@ interface RoomTreeReconcileOptions {
   readonly resolve: RoomEntityResolver;
 }
 
-function writePlan(doc: RoomDoc, { keep, cut, records, restamp }: Plan, { tree, docApi }: RoomTreeReconcileOptions): void {
+function writePlan(
+  doc: RoomDoc, { keep, cut, records, followed }: Plan, { tree, docApi }: RoomTreeReconcileOptions, rules: RoomTreeIndex['rules'],
+): void {
   doc.transact(() => {
     for (const { holder, name, child } of keep) tree.setChild(doc, holder, name, child);
     for (const { holder, name } of cut) tree.removeChild(doc, holder, name);
@@ -153,7 +161,7 @@ function writePlan(doc: RoomDoc, { keep, cut, records, restamp }: Plan, { tree, 
         attributes: { 'bsi::ifc::class': { code: CONTAINMENT_CLASS, uri: ifcClassUri(CONTAINMENT_CLASS) }, ...edit.attributes },
       });
     }
-    for (const { path, value } of restamp) docApi.setAttribute(doc, path, RELATING, value);
+    for (const { path, holder, name } of followed) rules.noteFollowed(path, holder, name);
   }, TREE_RECONCILE_ORIGIN);
 }
 
@@ -192,7 +200,9 @@ function watchRoomTreeReconcile(doc: RoomDoc, options: RoomTreeReconcileOptions)
     // One's own edits have the tree and the records right already, this one's included.
     if (local || !options.isReady()) return;
     const plan = planFor(index, delta);
-    if (plan.keep.length + plan.cut.length + plan.records.length + plan.restamp.length > 0 && options.canEdit()) writePlan(doc, plan, options);
+    if (plan.keep.length + plan.cut.length + plan.records.length + plan.followed.length > 0 && options.canEdit()) {
+      writePlan(doc, plan, options, index.rules);
+    }
     showRecords(doc, delta.replaced, plan.records, options);
   };
   entities.observeDeep(observer);

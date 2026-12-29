@@ -19,7 +19,12 @@ import { ENTITY_KEY } from '../doc/schema.js';
 import { referencePaths } from './relation-children.js';
 
 const RELATING = 'bsi::ifc::prop::RelatingStructure';
+const FOLLOWED_RELATING_PREFIX = 'ifc-lite::followedRelating:';
 const GUID_DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$';
+
+const followedKey = (client: number, holder: string): string => `${FOLLOWED_RELATING_PREFIX}${client}:${holder}`;
+const isItemId = (value: unknown): value is readonly [number, number] =>
+  Array.isArray(value) && value.length === 2 && Number.isInteger(value[0]) && Number.isInteger(value[1]);
 
 export const smallest = (paths: Iterable<string>): string => [...paths].reduce((least, path) => (path < least ? path : least));
 
@@ -75,6 +80,21 @@ export function roomTreeRules(doc: Y.Doc) {
     isPlaced: (holder: string, name: string, child: string): boolean => metaOf(child, 'schemaVersion') !== 'ifc5' && isNoted(holder, name, child),
     /** Whether the writer who set `RelatingStructure` on this containment record wrote no matching child edge on its parent. */
     isRecordOnly,
+    /** Remember which `RelatingStructure` item a reconciled edge matches, without rewriting `RelatingStructure` itself. */
+    noteFollowed(recordPath: string, holder: string, name: string): void {
+      const said = part(recordPath, ENTITY_KEY.ATTRIBUTES)?._map.get(RELATING);
+      const placed = part(holder, ENTITY_KEY.CHILDREN)?._map.get(name);
+      const meta = part(recordPath, ENTITY_KEY.META);
+      if (!said || said.deleted || !placed || placed.deleted || !meta) return;
+      const key = followedKey(placed.id.client, holder);
+      if (said.id.client === placed.id.client) {
+        if (meta.has(key)) meta.delete(key);
+        return;
+      }
+      const current = meta.get(key);
+      if (isItemId(current) && current[0] === said.id.client && current[1] === said.id.clock) return;
+      meta.set(key, [said.id.client, said.id.clock]);
+    },
     /** Whether a containment record was given another parent by someone who knew the edge, but whose viewer writes none. */
     isMovedAfter(
       record: { path: string; parent?: string; children: Iterable<string> }, holder: string, name: string, child: string,
@@ -84,9 +104,13 @@ export function roomTreeRules(doc: Y.Doc) {
       if (!said || !placed || record.parent === undefined) return false;
       if (recordOnly === false) return false;
       if (recordOnly === undefined && !isRecordOnly(record)) return false;
+      const rawFollowed = metaOf(record.path, followedKey(placed.id.client, holder));
+      const followed = isItemId(rawFollowed) ? rawFollowed : undefined;
       // A value has the one it replaced to its left. One written at the same time stands there too, but is not its origin.
       for (let at: Y.Item = said; at.left && at.origin && Y.compareIDs(at.origin, at.left.lastId); at = at.left) {
-        if (at.left.id.client === placed.id.client || !isNoted(holder, name, child)) return true;
+        if (at.left.id.client === placed.id.client
+          || (followed !== undefined && at.left.id.client === followed[0] && at.left.id.clock === followed[1])
+          || !isNoted(holder, name, child)) return true;
       }
       return false;
     },

@@ -869,4 +869,78 @@ describe('concurrent storey moves and scripted containment reconciliation (#1478
     assert.equal(storeyOf(await room.late(), 'A'), '3', 'late joiner tree + IFCX agree on Level 3');
     assert.deepEqual(await stepContainmentStoreys(room.modelId, 'A'), ['Level 3'], 'live STEP export agrees on Level 3');
   });
+
+  it('preserves a concurrent record-only move that causally follows the winning edge when a higher-ID client reconciles', async () => {
+    const wallA = roomPath(WALLS.A);
+    const [s1, s2, s3] = ['Level 1', 'Level 2', 'Level 3'].map((name) => roomPath(STOREYS[name]));
+
+    for (const [label, file] of [['reused record', STEP_SINGLE_A], ['new record', STEP_MULTI]] as const) {
+      const base = await seedBase(file);
+      const u200 = await recordEditorMove(file, base, LOWER, TOP, 200);
+
+      // Client 500 moves A to Level 1 while Client 200 concurrently moved A to Level 2.
+      const room500 = await joinRoom(file, { owner: true, seededRoom: base });
+      room500.doc.clientID = 500;
+      recordModellingCommit(useViewerStore, room500.modelId, (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.A], LOWER, UPPER));
+      const u500 = roomYjs.encodeStateAsUpdate(room500.doc);
+      const [winningRecord, ...extra] = recordsOf(room500.doc, wallA);
+      assert.ok(winningRecord, `${label}: winning containment record exists`);
+      assert.equal(extra.length, 0, `${label}: single winning containment record`);
+      assert.equal(winningRecord.parent, s1, `${label}: winning record starts on Level 1`);
+
+      // Client 400 receives only Client 500's move and updates RelatingStructure to Level 3 without writing an edge.
+      const peer400: RoomDoc = collab.createCollabDoc();
+      peer400.clientID = 400;
+      roomYjs.applyUpdate(peer400, u500);
+      peer400.transact(() => {
+        collab.setAttribute(peer400, winningRecord.path, 'bsi::ifc::prop::RelatingStructure', ref(s3));
+      });
+      const u400 = roomYjs.encodeStateAsUpdate(peer400);
+
+      // Client 500 receives Client 200's concurrent move and reconciles onto Level 1 before seeing Client 400.
+      roomYjs.applyUpdate(room500.doc, u200);
+      assert.deepEqual(olderViewerHolders(room500.doc, wallA), [s1], `${label}: client 500 reconciles concurrent move to Level 1`);
+      const reconciledBy500 = roomYjs.encodeStateAsUpdate(room500.doc);
+
+      // Before live cleanup of Client 400's move, readableSnapshot must still keep Level 3 (not overwritten by Client 500).
+      const unread: RoomDoc = collab.createCollabDoc();
+      roomYjs.applyUpdate(unread, reconciledBy500);
+      roomYjs.applyUpdate(unread, u400);
+      assert.deepEqual(olderViewerHolders(asRead(unread), wallA), [s3], `${label}: readableSnapshot keeps Level 3`);
+      assert.deepEqual(containmentRecordParents(asRead(unread), wallA), [s3], `${label}: readableSnapshot record keeps Level 3`);
+
+      // When Client 400's update arrives at Client 500, Level 3 survives and the tree follows everywhere.
+      roomYjs.applyUpdate(room500.doc, u400);
+      assert.deepEqual(olderViewerHolders(room500.doc, wallA), [s3], `${label}: client 500 tree follows to Level 3`);
+      assert.deepEqual(containmentRecordParents(room500.doc, wallA), [s3], `${label}: client 500 record stays on Level 3`);
+      assert.equal(storeyOf(await room500.late(), 'A'), '3', `${label}: late joiner agrees on Level 3`);
+      assert.deepEqual(await stepContainmentStoreys(room500.modelId, 'A'), ['Level 3'], `${label}: live STEP export agrees on Level 3`);
+      leaveRoom();
+
+      // A higher-ID third-peer reconciler (600 > 500 > 400) must also preserve Client 400's Level 3 move,
+      // and a lower-ID record-only follow-up (350 < 600) concurrent with its later-move reconciliation must survive too.
+      const peer350: RoomDoc = collab.createCollabDoc();
+      peer350.clientID = 350;
+      roomYjs.applyUpdate(peer350, u400);
+      peer350.transact(() => {
+        collab.setAttribute(peer350, winningRecord.path, 'bsi::ifc::prop::RelatingStructure', ref(s2));
+      });
+      const u350 = roomYjs.encodeStateAsUpdate(peer350);
+
+      const room600 = await joinRoom(file, { owner: true, seededRoom: base });
+      room600.doc.clientID = 600;
+      roomYjs.applyUpdate(room600.doc, u500);
+      roomYjs.applyUpdate(room600.doc, u200);
+      assert.deepEqual(olderViewerHolders(room600.doc, wallA), [s1], `${label}: client 600 reconciles concurrent move to Level 1`);
+      roomYjs.applyUpdate(room600.doc, u400);
+      assert.deepEqual(olderViewerHolders(room600.doc, wallA), [s3], `${label}: client 600 tree follows to Level 3`);
+      assert.deepEqual(containmentRecordParents(room600.doc, wallA), [s3], `${label}: client 600 record stays on Level 3`);
+      roomYjs.applyUpdate(room600.doc, u350);
+      assert.deepEqual(olderViewerHolders(room600.doc, wallA), [s2], `${label}: client 600 tree follows concurrent Level 2 move`);
+      assert.deepEqual(containmentRecordParents(room600.doc, wallA), [s2], `${label}: client 600 record stays on Level 2`);
+      assert.equal(storeyOf(await room600.late(), 'A'), '2', `${label}: late joiner after client 600 agrees on Level 2`);
+      assert.deepEqual(await stepContainmentStoreys(room600.modelId, 'A'), ['Level 2'], `${label}: live STEP export after client 600 agrees on Level 2`);
+      leaveRoom();
+    }
+  });
 });

@@ -202,31 +202,45 @@ fn an_idle_opening_beside_a_cavity_is_not_cut_14136() {
     assert!((mesh_signed_volume(&host).abs() - mesh_signed_volume(&out).abs() - 0.1).abs() < 1e-6);
 }
 
-/// A slab with a cavity and an opening that lies half in a hole of the profile.
-/// The cut of that opening leaves the slab torn, with no failure recorded. The
-/// slab then is what it is without the cavity stage, to the last bit: a cavity
-/// added to an open shell would be counted as a solid.
+/// A slab with a cavity whose other cut leaves an open seam (`!all_closed`):
+/// the cavity stage drops its attempt and keeps the slab bit-identical to
+/// running without the cavity stage, since a cavity added to an open shell
+/// would be oriented outward as a solid.
 #[test]
 fn a_cut_that_leaves_a_tear_keeps_the_slab_as_without_the_cavity_stage_14136() {
-    let (sin, cos) = 48.0_f64.to_radians().sin_cos();
-    let ring = |points: &[[f64; 2]]| -> Vec<Point2<f64>> {
-        points.iter().map(|[x, y]| Point2::new(cos * x - sin * y + 40.0, sin * x + cos * y - 40.0)).collect()
+    let profile = Profile2D::new(vec![
+        Point2::new(-2.0, -2.0), Point2::new(2.0, -2.0), Point2::new(2.0, 1.2),
+        Point2::new(1.2, 1.2), Point2::new(1.2, 2.0), Point2::new(-2.0, 2.0),
+    ]);
+    let mut host = crate::extrusion::extrude_profile_watertight(&profile, 0.4, None).unwrap();
+    // Split the -X side face along its top edge (z = 0.4) at a midpoint lifted
+    // 140 um (+Z): 1 grid unit on the 0.1 mm hairline grid (<= COLLINEAR_TOL =
+    // 2, so `closed_enough_to_emit` admits the slab), yet past `SNAP_GRID`
+    // (15.3 um) and `CONFORM_TOL` (100 um) so neither `close_dropped_slivers`
+    // nor consolidation closes the seam. `Sealed::rejoin` then sees an open
+    // result and must drop its attempt.
+    let at = |m: &Mesh, i: u32| [0, 1, 2].map(|k| f64::from(m.positions[i as usize * 3 + k]));
+    let is_left_top = |t: &[u32]| {
+        let on_left = |i: u32| (at(&host, i)[0] + 2.0).abs() < 1.0e-5;
+        let on_top = |i: u32| (at(&host, i)[2] - 0.4).abs() < 1.0e-5;
+        t.iter().all(|&i| on_left(i)) && t.iter().filter(|&&i| on_top(i)).count() == 2
     };
-    let rect = |[x0, y0]: [f64; 2], [x1, y1]: [f64; 2]| ring(&[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
-    let cutter = |points: Vec<Point2<f64>>, z: [f64; 2]| {
-        let up = Matrix4::new_translation(&Vector3::new(0.0, 0.0, z[0]));
-        let mesh = crate::extrusion::extrude_profile(&Profile2D::new(points), z[1] - z[0], Some(up)).unwrap();
-        let (lo, hi) = mesh.bounds();
-        CutterKind::NonRectangular(mesh, lo.cast(), hi.cast(), Some(Vector3::z()))
-    };
-    let mut slab = Profile2D::new(ring(&[[-2.0, -2.0], [2.0, -2.0], [2.0, 1.2], [1.2, 1.2], [1.2, 2.0], [-2.0, 2.0]]));
-    slab.add_hole(ring(&[
-        [-1.6, -1.2], [-1.3, -1.2], [-1.3, -1.4], [-0.8, -1.4], [-0.8, -1.2], [-0.4, -1.2],
-        [-0.4, -0.7], [-0.2, -0.7], [-0.2, 0.1], [-0.4, 0.1], [-0.4, 0.8], [-1.6, 0.8],
-    ]));
-    let host = crate::extrusion::extrude_profile(&slab, 0.4, None).unwrap();
-    let former = cutter(rect([0.4, 0.3], [0.9, 0.8]), [0.1, 0.3]);
-    let ctx = context(vec![cutter(rect([-1.6, -1.2], [0.2, -0.7]), [0.0, 0.4]), former]);
+    let t = host.indices.chunks_exact(3).position(is_left_top).expect("a -X side triangle on the top edge");
+    let mut tri = [0, 1, 2].map(|k| host.indices[t * 3 + k]);
+    while (at(&host, tri[2])[2] - 0.4).abs() < 1.0e-5 {
+        tri.rotate_left(1);
+    }
+    let [a, b, c] = tri;
+    let (pa, pb) = (at(&host, a), at(&host, b));
+    let mid = Point3::new(-2.0, 0.5 * (pa[1] + pb[1]), 0.4 + 1.4e-4);
+    let m = (host.positions.len() / 3) as u32;
+    host.add_vertex(mid, -Vector3::x());
+    host.indices[t * 3..t * 3 + 3].copy_from_slice(&[a, m, c]);
+    host.add_triangle(m, b, c);
+
+    let former = mesh_cutter([0.4, 0.3, 0.1], [0.9, 0.8, 0.3], Some(Vector3::z()));
+    let shaft = mesh_cutter([-1.0, -1.0, -0.5], [-0.4, -0.4, 0.9], Some(Vector3::z()));
+    let ctx = context(vec![shaft, former]);
     assert!(prism_cut::sealed::split(&host, &ctx, Default::default()).is_some(), "the fixture has a cavity");
     let without: Vec<_> = strategy::HOST_STAGES.retryable.into_iter().filter(|s| !matches!(s, strategy::HostStage::Sealed)).collect();
     let expected = Execution::new(Default::default()).run_stages(&without, host.clone(), &ctx, 1);

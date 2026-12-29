@@ -97,7 +97,7 @@ fn finish_guarded_partial(
     };
     let before = execution.mark();
     let (ext_final, ext_rest_tel) =
-        capture(|| execution.apply_void_context(ext_mesh, &ext_rest, element_id));
+        capture(|| execution.run_stages(&super::RESIDUAL_STAGES, ext_mesh, &ext_rest, element_id));
     let ext_gave_up = execution.gave_up_since(before);
     let host_open = open_edge_count(host);
     let ext_open = open_edge_count(&ext_final);
@@ -114,7 +114,7 @@ fn finish_guarded_partial(
         commit_telemetry(&base);
         match base.outcome.take() {
             Some((base_mesh, Some(base_rest))) => {
-                trial.apply_void_context(base_mesh, &base_rest, element_id)
+                trial.run_stages(&super::RESIDUAL_STAGES, base_mesh, &base_rest, element_id)
             }
             Some((base_mesh, None)) => {
                 trial.record_host_cut_effect(

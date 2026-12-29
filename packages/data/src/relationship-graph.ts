@@ -304,7 +304,8 @@ export function relationshipEdgesFromColumns(columns: RelationshipEdgesColumns):
     },
 
     hasAnyEdges(entityId: number): boolean {
-      return lookup.row(entityId) !== undefined;
+      const row = lookup.row(entityId);
+      return row !== undefined && clampedRange(row) !== null;
     },
   };
   if (shadowedEdgeIndex !== undefined) Object.assign(edges, { shadowedEdgeIndex, shadowedGroupOffsets, shadowedRelIds });

@@ -12,6 +12,8 @@ import type { StepValue } from './step-serializers.js';
 
 /** Hard bound on nested STEP list parsing so hostile `((...))` inputs stay O(N) and never overflow the stack. */
 const MAX_STEP_LIST_DEPTH = 256;
+/** Internal sentinel distinguishing a `(...)` STEP list from scalar values (including `null`). */
+const STEP_LIST = Symbol('STEP_LIST');
 
 /** Whether `str` (already starting with `(` and ending with `)`) is one parenthesized list rather than `(1),(2)`. */
 function isSingleParenthesizedList(str: string): boolean {
@@ -45,8 +47,8 @@ function splitStepListMembers(str: string): string[] {
   return parts;
 }
 
-/** Parse a non-list STEP token (or return `undefined` when it is a valid `(...)` list to expand). */
-function parseStepAtom(str: string): StepValue | undefined {
+/** Parse a non-list STEP token (or return {@link STEP_LIST} when it is a valid `(...)` list to expand). */
+function parseStepAtom(str: string): StepValue | typeof STEP_LIST {
   if (str === '$') return null;
   if (str === '*') return '*';
   if (str === '.T.') return true;
@@ -74,7 +76,7 @@ function parseStepAtom(str: string): StepValue | undefined {
 
   // List: defer to the iterative expander when the opening `(` matches the final `)`.
   if (str.length >= 2 && str.startsWith('(') && str.endsWith(')') && isSingleParenthesizedList(str)) {
-    return undefined;
+    return STEP_LIST;
   }
 
   // Number: only a whole STEP literal. `parseFloat` reads a prefix, so `1.52.3`
@@ -92,17 +94,19 @@ function parseStepAtom(str: string): StepValue | undefined {
 
 /**
  * Parse a STEP value from string. Lists expand iteratively up to
- * {@link MAX_STEP_LIST_DEPTH} so deeply nested parentheses cannot overflow the
- * call stack.
+ * {@link MAX_STEP_LIST_DEPTH} nesting levels and throw a {@link RangeError}
+ * when exceeded so deeply nested parentheses never overflow the call stack or
+ * silently alter values.
  */
 export function parseStepValue(raw: string): StepValue {
   const trimmed = raw.trim();
   const atom = parseStepAtom(trimmed);
-  if (atom !== undefined) return atom;
+  if (atom !== STEP_LIST) return atom;
 
   const root: StepValue[] = [];
+  // `depth` is the 1-based nesting level of `frame.target` (`root` is depth 1).
   const stack: Array<{ target: StepValue[]; raw: string; depth: number }> = [
-    { target: root, raw: trimmed, depth: 0 },
+    { target: root, raw: trimmed, depth: 1 },
   ];
 
   while (stack.length > 0) {
@@ -111,18 +115,17 @@ export function parseStepValue(raw: string): StepValue {
     frame.target.length = members.length;
     for (let i = members.length - 1; i >= 0; i--) {
       const part = members[i].trim();
-      if (frame.depth + 1 >= MAX_STEP_LIST_DEPTH) {
-        frame.target[i] = parseStepAtom(part) ?? part;
+      const parsed = parseStepAtom(part);
+      if (parsed !== STEP_LIST) {
+        frame.target[i] = parsed;
         continue;
       }
-      const parsed = parseStepAtom(part);
-      if (parsed !== undefined) {
-        frame.target[i] = parsed;
-      } else {
-        const child: StepValue[] = [];
-        frame.target[i] = child;
-        stack.push({ target: child, raw: part, depth: frame.depth + 1 });
+      if (frame.depth >= MAX_STEP_LIST_DEPTH) {
+        throw new RangeError(`STEP list nesting depth exceeds limit (${MAX_STEP_LIST_DEPTH})`);
       }
+      const child: StepValue[] = [];
+      frame.target[i] = child;
+      stack.push({ target: child, raw: part, depth: frame.depth + 1 });
     }
   }
 

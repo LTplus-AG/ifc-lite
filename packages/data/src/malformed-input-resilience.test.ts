@@ -24,7 +24,7 @@ describe('data malformed-input resilience', () => {
       expect(() => relationshipEdgesFromColumns({
         offsets: new Map(),
         counts: new Map(),
-        rows: { ids: new Uint32Array([1, 2]), starts: new Uint32Array([0, 2_000_000_000, 1]) },
+        rows: { ids: new Uint32Array([1, 2]), starts: new Uint32Array([0, 50, 1]) },
         edgeTargets: new Uint32Array([99]),
         edgeTypes: new Uint16Array([1]),
         edgeRelIds: new Uint32Array([10]),
@@ -40,10 +40,10 @@ describe('data malformed-input resilience', () => {
       })).toThrow('Invalid relationship edge rows');
     });
 
-    it('clamps map offsets/counts and guards truncated shadowedGroupOffsets', () => {
+    it('clamps map offsets/counts, aligns hasAnyEdges, and guards truncated shadowedGroupOffsets', () => {
       const edges = relationshipEdgesFromColumns({
-        offsets: new Map([[1, 0], [2, -5], [3, 0], [4, 0]]),
-        counts: new Map([[1, Number.POSITIVE_INFINITY], [2, 3], [3, 50], [4, 1]]),
+        offsets: new Map([[1, 0], [2, -2], [3, 0], [4, 0], [5, 0], [6, 5]]),
+        counts: new Map([[1, Number.NaN], [2, 3], [3, 50], [4, 1], [5, 0], [6, 2]]),
         edgeTargets: new Uint32Array([42, 43]),
         edgeTypes: new Uint16Array([1]),
         edgeRelIds: new Uint32Array([10, 11]),
@@ -51,10 +51,15 @@ describe('data malformed-input resilience', () => {
         shadowedGroupOffsets: new Uint32Array([0]),
         shadowedRelIds: new Uint32Array([100, 200]),
       });
-      expect(edges.getTargets(1)).toEqual([]);
-      expect(edges.getTargets(2)).toEqual([]);
+      for (const emptyId of [1, 2, 5, 6]) {
+        expect(edges.getTargets(emptyId)).toEqual([]);
+        expect(edges.getEdges(emptyId)).toEqual([]);
+        expect(edges.hasAnyEdges(emptyId)).toBe(false);
+      }
       expect(edges.getTargets(3)).toEqual([42]);
+      expect(edges.hasAnyEdges(3)).toBe(true);
       expect(edges.getEdges(4)).toEqual([{ target: 42, type: 1, relationshipId: 10 }]);
+      expect(edges.hasAnyEdges(4)).toBe(true);
     });
   });
 
@@ -77,10 +82,24 @@ describe('data malformed-input resilience', () => {
   });
 
   describe('STEP value parser & serializer', () => {
-    it('parses deeply nested lists without stack overflow', () => {
-      const deep = `${'('.repeat(3000)}${')'.repeat(3000)}`;
-      const parsed = parseStepValue(deep);
-      expect(Array.isArray(parsed)).toBe(true);
+    it('preserves null/scalar values at depths 255-256 and throws RangeError above depth 256', () => {
+      const nest = (depth: number, inner: string) => `${'('.repeat(depth)}${inner}${')'.repeat(depth)}`;
+      const unwrap = (value: StepValue, depth: number): StepValue => {
+        let cur: StepValue = value;
+        for (let i = 0; i < depth - 1; i++) {
+          expect(Array.isArray(cur)).toBe(true);
+          cur = (cur as StepValue[])[0];
+        }
+        return cur;
+      };
+
+      expect(unwrap(parseStepValue(nest(255, '$,.U.,1')), 255)).toEqual([null, null, 1]);
+      expect(unwrap(parseStepValue(nest(256, '$,.U.,1')), 256)).toEqual([null, null, 1]);
+
+      expect(() => parseStepValue(nest(257, '1'))).toThrow(RangeError);
+      expect(() => parseStepValue(nest(257, '1'))).toThrow(/nesting depth exceeds limit/i);
+      expect(() => parseStepValue(nest(3000, ''))).toThrow(RangeError);
+      expect(() => parseStepValue(nest(3000, ''))).toThrow(/nesting depth exceeds limit/i);
     });
 
     it.each([

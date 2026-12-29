@@ -71,6 +71,10 @@
  * ordinary PR that adds a package ships a changeset for it, and "new package
  * plus pending changeset" is the normal shape of that PR, not a stale release.
  *
+ * An all-stable rollback that restores the previous changelog entries and
+ * only adds pending changesets goes to refresh. Verification still observes
+ * every version move, including rollbacks.
+ *
  * WHAT COUNTS AS PENDING. The file rule @changesets/read applies (its
  * `ignoredMdFiles`): a top-level `*.md` that is not a dotfile, not README (any
  * case), not AGENTS.md, CLAUDE.md or GEMINI.md. The same rule as the `pre`
@@ -86,6 +90,10 @@
  * real throwaway git repositories.
  */
 
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
+import { isStableDowngrade } from './lib/release-version-diff.mjs';
 import { pendingChangesets } from './lib/pending-changesets.mjs';
 export { pendingChangesets } from './lib/pending-changesets.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
@@ -114,6 +122,33 @@ export function queueEntryBase(headRef, headRev) {
   return isQueueRef(headRef) ? `${headRev}^1` : null;
 }
 
+// A failed version commit can be undone before the next refresh. Require
+// the preceding changelog entry for each package and an additive changeset
+// diff. The private root has no changelog and cannot establish this alone.
+function restoresReleaseInputs(repoRoot, base, moves, pending) {
+  if (!moves.every(({ from, to }) => isStableDowngrade(from, to))) return false;
+  const packages = moves.filter(({ path }) => path !== 'package.json');
+  if (!packages.length) return false;
+  // The viewer changelog alone exceeds the default 1 MiB buffer.
+  const git = (...args) => execFileSync('git', args, {
+    cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024,
+  });
+  const diff = git('diff', '--no-renames', '--name-status', '-z', base, '--', '.changeset').split('\0');
+  if (diff.length < 3) return false;
+  for (let i = 0; i < diff.length - 1; i += 2) {
+    if (diff[i] !== 'A' || !pending.includes(diff[i + 1].slice('.changeset/'.length))) return false;
+  }
+  return packages.every(({ path, from, to }) => {
+    const file = posix.join(posix.dirname(path), 'CHANGELOG.md');
+    const before = git('show', `${base}:${file}`);
+    const after = readFileSync(join(repoRoot, file), 'utf8');
+    const top = before.indexOf('\n## ');
+    const previous = before.indexOf('\n## ', top + 1);
+    return top >= 0 && previous > top && before.startsWith(`\n## ${from}\n`, top) &&
+      before.startsWith(`\n## ${to}\n`, previous) && after === before.slice(0, top) + before.slice(previous);
+  });
+}
+
 /**
  * The verdict for the checked-out tree against `previousRev`, which may be
  * any number of commits back (see `--base` below).
@@ -128,6 +163,9 @@ export function lateChangesets(repoRoot, { previousRev = 'HEAD~1' } = {}) {
   const pending = pendingChangesets(repoRoot);
   if (result.reason === 'no-parent') return { verdict: 'unknown', bumps: [], pending };
   const bumps = result.bumps.filter((b) => b.from !== null);
+  if (bumps.length && pending.length && restoresReleaseInputs(repoRoot, previousRev, result.bumps, pending)) {
+    return { verdict: 'clean', bumps, pending, rollback: true };
+  }
   const verdict = bumps.length > 0 && pending.length > 0 ? 'late-changesets' : 'clean';
   return { verdict, bumps, pending };
 }
@@ -180,6 +218,10 @@ function evaluate(context, base) {
         'The checkout must contain it (fetch it, or deepen the clone).\n'
     );
     return 2;
+  }
+  if (result.rollback) {
+    process.stdout.write(`version rollback (${result.bumps.length} version moves, ${result.pending.length} pending changesets)\n`);
+    return 0;
   }
   if (result.verdict === 'clean') {
     process.stdout.write(

@@ -25,6 +25,12 @@ pub(crate) fn propagate_type_material(
     decoder: &mut EntityDecoder,
     element_to_material: &mut FxHashMap<u32, u32>,
 ) {
+    if element_to_material.is_empty() {
+        for &(id, start, end) in defines_by_type {
+            decoder.check_span_refusal(id, start, end);
+        }
+        return;
+    }
     for &(id, start, end) in defines_by_type {
         let Ok(entity) = decoder.decode_at_with_id(id, start, end) else {
             continue;

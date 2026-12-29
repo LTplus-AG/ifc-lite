@@ -14,10 +14,9 @@
 
 use super::diagnostics;
 use super::entity_index::{IndexBuilder, ProcessingIndex};
-use super::job::{geometry_priority_score, EntityJob};
-use super::opening_filter::apply_opening_filter;
+use super::job::EntityJob;
+use super::model_needs::{self, ModelNeeds, RtcGeometrySpans};
 use super::phase_marks::{mark, Clock, Mark};
-use super::properties::resolve_space_zone_properties_lazy;
 use super::scan;
 use super::{detect_schema_version, OpeningFilterMode, ProcessingRequest, ProcessingSink};
 use crate::mesh_frame::MeshFrame;
@@ -102,16 +101,17 @@ struct Scanned<'c> {
     building_pos: Option<(usize, usize)>,
     defer_style_updates: bool,
     prepass: ResolvedPrepass,
+    void_host_count: usize,
+    needs: ModelNeeds,
     omitted_type_records: Vec<u32>,
     has_texture_maps: Option<bool>,
 }
 
-pub(super) fn resolve<'c>(
+fn run_scan_phase<'c>(
     content: &'c [u8],
     req: &ProcessingRequest,
     sink: &mut dyn ProcessingSink,
-    parse_start: Clock,
-) -> Resolved<'c> {
+) -> (Scanned<'c>, Duration) {
     let entity_scan_start = Clock::now();
     let scan_span = tracing::info_span!(target: "ifc_lite_processing::processor",
         "scan_prepass",
@@ -120,7 +120,7 @@ pub(super) fn resolve<'c>(
         phase_ms = tracing::field::Empty,
     );
     let scan_guard = scan_span.clone().entered();
-    let mut scanned = scan_phase(content, req);
+    let scanned = scan_phase(content, req);
     let entity_scan_time = mark(Mark::EntityScanEnd, entity_scan_start.elapsed());
     scan_span.record("total_entities", scanned.total_entities as u64);
     scan_span.record("geometry_entities", scanned.jobs.len() as u64);
@@ -132,7 +132,18 @@ pub(super) fn resolve<'c>(
             "type records the full decoder rejects: their type geometry is omitted (#8341)");
         sink.on_omitted_type_records(&scanned.omitted_type_records);
     }
+    (scanned, entity_scan_time)
+}
 
+pub(super) fn resolve<'c>(
+    content: &'c [u8],
+    req: &ProcessingRequest,
+    sink: &mut dyn ProcessingSink,
+    parse_start: Clock,
+) -> Resolved<'c> {
+    let (mut scanned, entity_scan_time) = run_scan_phase(content, req, sink);
+
+    let mut rtc_spans = RtcGeometrySpans::capture_if_needed(req, &scanned.jobs);
     let cancellation::Prepared {
         lookup_time, skipped_entity_ids, filtered_void_index, schema_version, unit_scales,
     } = cancellation::prepare(content, req, &mut scanned);
@@ -149,13 +160,14 @@ pub(super) fn resolve<'c>(
     let preprocess_start = mark(Mark::PreprocessStart, Clock::now());
     let preprocess_span =
         tracing::debug_span!(target: "ifc_lite_processing::processor", "preprocess", phase_ms = tracing::field::Empty).entered();
-    // #7782 D66: no index work for the default unsliced native pass.
-    let material_layers = (req.layer_slicing && !req.is_cancelled()).then(|| {
-        std::sync::Arc::new(ifc_lite_geometry::MaterialLayerIndex::from_spans(
-            &scanned.spans.rel_associates_material,
-            &mut scanned.decoder,
-        ))
-    });
+    // #7782 D66: no index work for the default unsliced native pass or models
+    // without material layer sets.
+    let material_layers = model_needs::build_material_layers(
+        req,
+        scanned.needs,
+        &scanned.spans.rel_associates_material,
+        &mut scanned.decoder,
+    );
     // Spatial probes and refused units need the original list of geometry
     // records as evidence, even when none will be meshed. Skip the optional
     // bounds prepass on wasm32 so the browser engine stays under its raw-byte
@@ -168,12 +180,13 @@ pub(super) fn resolve<'c>(
         collect_door_topology(content, &mut scanned, sink, None, req.spatial_topology);
     }
     let mut geometry_entity_count = scanned.jobs.len();
+    rtc_spans.snapshot_before_clear(unit_scales.length_unit_refused.is_some(), &scanned.jobs);
     let refused_unit_jobs = diagnostics::refuse_jobs_for_unit(&unit_scales, &mut scanned.jobs);
     if req.is_cancelled() {
         scanned.jobs.clear();
     }
     let (router, site_transform, building_transform, frame) =
-        placement_phase(content, req, sink, &mut scanned, &unit_scales);
+        placement_phase(content, req, sink, &mut scanned, &unit_scales, &rtc_spans);
     if filter_nearby && !req.is_cancelled() {
         collect_door_topology(content, &mut scanned, sink, Some((&router, &frame)), false);
         geometry_entity_count = scanned.jobs.len();
@@ -181,7 +194,7 @@ pub(super) fn resolve<'c>(
     tracing::info!(target: "ifc_lite_processing::processor",
         total_entities = scanned.total_entities,
         geometry_entities = geometry_entity_count,
-        voids = scanned.prepass.void_index.len(),
+        voids = scanned.void_host_count,
         schema_version = %schema_version,
         "Entity scanning complete"
     );
@@ -292,6 +305,7 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         && req.opening_filter == OpeningFilterMode::Default
         && !req.features.presentation_layers;
 
+    let needs = ModelNeeds::from_scan(req, &entity_jobs, &prepass_spans, &rel_defines_spans);
     let mut prepass_spans = prepass_spans;
     let prepass = if req.is_cancelled() {
         ResolvedPrepass::default()
@@ -301,9 +315,11 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
             &mut prepass_spans,
             &mut decoder,
             defer_style_updates,
+            needs.prepass_stages(),
             || entity_index.decoder(content).with_strict_reals(),
         )
     };
+    let void_host_count = prepass.void_index.len();
     Scanned {
         decoder,
         entity_index,
@@ -320,63 +336,11 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         building_pos: building_entity_pos,
         defer_style_updates,
         prepass,
+        void_host_count,
+        needs,
         omitted_type_records,
         has_texture_maps,
     }
-}
-
-/// Space/zone properties and, under `fast_first`, the priority order.
-fn lookup_phase(req: &ProcessingRequest, s: &mut Scanned<'_>) -> Duration {
-    let lookup_start = mark(Mark::LookupStart, Clock::now());
-    let lookup_span = tracing::debug_span!(target: "ifc_lite_processing::processor", "lookup", phase_ms = tracing::field::Empty).entered();
-    if req.features.properties {
-        resolve_space_zone_properties_lazy(&mut s.jobs, &mut s.decoder, &s.rel_defines_spans);
-    }
-    if req.batching.fast_first {
-        s.jobs.sort_by(|left, right| {
-            geometry_priority_score(&right.ifc_type).cmp(&geometry_priority_score(&left.ifc_type))
-        });
-    }
-    let lookup_time = mark(Mark::LookupEnd, lookup_start.elapsed());
-    lookup_span.record("phase_ms", lookup_time.as_millis() as u64);
-    lookup_time
-}
-
-/// The opening filter, then the id allow-list. Returns the skipped ids and the
-/// void index the pass cuts with.
-fn filter_phase(
-    req: &ProcessingRequest,
-    s: &mut Scanned<'_>,
-) -> (HashSet<u32>, FxHashMap<u32, Vec<u32>>) {
-    // Fold indexed-colour-map colours in where no IFCSTYLEDITEM already claimed
-    // the geometry (styled items win, matching the browser precedence). Before
-    // the opening filter, so IgnoreOpaque sees the colours the meshes will get.
-    crate::prepass::merge_indexed_colours(
-        &mut s.prepass.geometry_style_index,
-        &s.prepass.indexed_colour_index,
-    );
-    let (skipped_entity_ids, mut filtered_void_index) = apply_opening_filter(
-        &s.jobs,
-        &s.prepass.void_index,
-        &s.prepass.filling_by_opening,
-        &s.prepass.geometry_style_index,
-        &s.prepass.element_material_colors,
-        &mut s.decoder,
-        req.opening_filter,
-    );
-
-    // Filter output jobs only after the whole-file relationship/style pre-pass
-    // and opening-filter resolution. A selected host still needs unselected
-    // IfcOpeningElement cutters from `filtered_void_index`, but only selected
-    // products should enter the tessellation loop. Keeping `None` apart from
-    // `Some(empty)` is part of the public filtering contract.
-    if let Some(ids) = req.entity_ids.as_deref() {
-        s.jobs.retain(|job| ids.contains(&job.id));
-    }
-    if req.skip_voids {
-        filtered_void_index.clear();
-    }
-    (skipped_entity_ids, filtered_void_index)
 }
 
 /// Resolve BOTH unit scales once via the shared resolver, before the quick

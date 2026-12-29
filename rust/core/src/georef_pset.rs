@@ -131,12 +131,18 @@ impl GeoRefExtractor {
             let Some(name) = decoder.decode_string_by_id_transient(*id, 2)? else {
                 continue;
             };
-            let first = match name.to_ascii_lowercase().as_str() {
-                "epset_mapconversion" => &mut found.map_conversion,
-                "epset_mapconversionscaled" => &mut found.map_conversion_scaled,
-                "epset_rigidoperation" => &mut found.rigid_operation,
-                "epset_projectedcrs" => &mut found.projected_crs,
-                "epset_geographiccrs" => &mut found.geographic_crs,
+            let first = match name.len() {
+                18 if name.eq_ignore_ascii_case("epset_projectedcrs") => &mut found.projected_crs,
+                19 if name.eq_ignore_ascii_case("epset_mapconversion") => &mut found.map_conversion,
+                19 if name.eq_ignore_ascii_case("epset_geographiccrs") => {
+                    &mut found.geographic_crs
+                }
+                20 if name.eq_ignore_ascii_case("epset_rigidoperation") => {
+                    &mut found.rigid_operation
+                }
+                25 if name.eq_ignore_ascii_case("epset_mapconversionscaled") => {
+                    &mut found.map_conversion_scaled
+                }
                 _ => continue,
             };
             first.get_or_insert(*id);

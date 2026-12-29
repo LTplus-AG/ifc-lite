@@ -4,6 +4,7 @@
 
 //! Placement resolution and frame publication before the first batch.
 
+use super::super::model_needs::RtcGeometrySpans;
 use super::Scanned;
 use crate::mesh_frame::MeshFrame;
 use crate::prepass::UnitScales;
@@ -20,6 +21,7 @@ pub(super) fn placement_phase(
     sink: &mut dyn ProcessingSink,
     s: &mut Scanned<'_>,
     unit_scales: &UnitScales,
+    rtc_spans: &RtcGeometrySpans,
 ) -> (
     GeometryRouter,
     Option<Vec<f64>>,
@@ -44,11 +46,12 @@ pub(super) fn placement_phase(
     let building_transform = placement(s.building_pos.filter(|_| !cancelled));
 
     // The RTC sample window is the file's, not this pipeline's job list
-    // (#4611): `entity_jobs` is a schedule (priority-sorted under
-    // `fast_first_batch`, plus the #957 synthetic type jobs appended at the
-    // end), and the frame must not be a function of the schedule.
-    let detected_rtc_offset =
-        (!cancelled).then(|| router.detect_rtc_offset_for_file(content, &mut s.decoder)).flatten();
+    // (#4611): `rtc_spans` preserves the scan's original file-order geometry
+    // spans before priority sorting or filtering, avoiding a redundant
+    // whole-file `EntityScanner` pass.
+    let detected_rtc_offset = (!cancelled)
+        .then(|| rtc_spans.detect(&router, content, &s.jobs, &mut s.decoder))
+        .flatten();
 
     // The three-tier frame selection lives on `MeshFrame::select`; this is
     // the site-tier caller (the browser pre-pass passes no site).

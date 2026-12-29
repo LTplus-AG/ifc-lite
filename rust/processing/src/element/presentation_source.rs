@@ -50,6 +50,9 @@ pub(super) fn submeshes(
             // occurrence, coloured exactly as its materialized twin would be.
             // Empty non-instances read no source and do not advance the cursor.
             if let Some(meta) = mesh.instance_meta.as_ref().filter(|meta| meta.instanceable) {
+                if ctx.geometry_style_index.is_empty() && ids_are_materials {
+                    decoder.check_id_refusal(sub.geometry_id);
+                }
                 let (color, _, style) = color(job, sub.geometry_id, &occurrence_chain, fallback, materials,
                     &mut next_material, ctx, operand_styles, decoder, false);
                 occurrences.push(ProducedOccurrence { occurrence: occurrence(job, source, meta, color), style });
@@ -63,6 +66,9 @@ pub(super) fn submeshes(
         let normals = recompute_reason(&mesh, verdict.flipped);
         if normals != NormalProvenance::Producer {
             calculate_normals(&mut mesh);
+        }
+        if ctx.geometry_style_index.is_empty() && ids_are_materials {
+            decoder.check_id_refusal(sub.geometry_id);
         }
         let (color, material_name, style) =
             color(job, sub.geometry_id, &occurrence_chain, fallback, materials, &mut next_material, ctx, operand_styles, decoder, true);
@@ -165,13 +171,23 @@ pub(super) fn color(
     decoder: &mut EntityDecoder,
     material_name: bool,
 ) -> ([f32; 4], Option<String>, StyleSource) {
-    let style = ctx.geometry_style_index.get(&id);
     let styles = ctx.geometry_style_index;
-    let direct_source = find_geometry_item_style_source(id, &|item| styles.contains_key(&item), Some(operand_styles), decoder)
+    let (style, direct_source) = if styles.is_empty() {
+        (None, None)
+    } else {
+        let style = styles.get(&id);
+        let direct_source = find_geometry_item_style_source(
+            id,
+            &|item| styles.contains_key(&item),
+            Some(operand_styles),
+            decoder,
+        )
         .or_else(|| {
             materials?;
             occurrence_style_source(occurrences, ctx)
         });
+        (style, direct_source)
+    };
     let direct = direct_source.and_then(|source| styles.get(&source)).map(|style| style.color);
     let (color, branch) = crate::style::resolve_submesh_color_branch(direct, materials, next, fallback.0);
     let source = match branch {
@@ -267,9 +283,17 @@ pub(super) fn type_parts(
     decoder: &mut EntityDecoder,
 ) -> Vec<ProducedMesh> {
     let styles = ctx.geometry_style_index;
-    let (color, style) = representation_map_style_source(map, &|item| styles.contains_key(&item), decoder)
-        .and_then(|source| styles.get(&source).map(|style| (style.color, StyleSource::Style(source))))
-        .unwrap_or(fallback);
+    let (color, style) = if styles.is_empty() {
+        fallback
+    } else {
+        representation_map_style_source(map, &|item| styles.contains_key(&item), decoder)
+            .and_then(|source| {
+                styles
+                    .get(&source)
+                    .map(|style| (style.color, StyleSource::Style(source)))
+            })
+            .unwrap_or(fallback)
+    };
     let mut out = Vec::new();
     for (mesh, uvs, texture) in parts {
         if mesh.is_empty() {

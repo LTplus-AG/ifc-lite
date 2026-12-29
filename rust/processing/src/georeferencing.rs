@@ -193,7 +193,7 @@ pub(crate) fn extract_georeferencing_from_candidates(
     decoder: &mut EntityDecoder<'_>,
     entity_types: &[(u32, IfcType)],
 ) -> Option<Georeferencing> {
-    if entity_types.is_empty() {
+    if !entity_types.iter().any(|(_, ty)| *ty != IfcType::IfcProject) {
         return None;
     }
 

@@ -26,7 +26,7 @@ import { useViewerStore, type FederatedModel } from '@/store';
 import { APPROXIMATE_HEIGHTS } from './site-context-model';
 import { FOOTPRINT_GROUND_UNAVAILABLE, FOOTPRINT_PREVIEW_UNPLACED } from './site-context-snapshot';
 import { clearWorldwideContextPlanCache, type WorldwideContextPlanResult } from './worldwide-context-plan';
-import { FOOTPRINT_SOURCE_HEIGHTS_EMPTY } from './site-context-snapshot';
+import { FOOTPRINT_SOURCE_HEIGHTS_EMPTY, OVERTURE_BUILDINGS_EMPTY } from './site-context-snapshot';
 import { loadWorldwideContext } from './worldwide-context-load';
 import { WorldwideContextSection } from '@/components/viewer/site-context/WorldwideContextSection';
 
@@ -342,9 +342,11 @@ test('loadWorldwideContext preserves terrain, previously valid buildings layer, 
   );
 });
 
-test('a failed preferred source stays reported when its footprint fallback comes back empty', async () => {
-  const anchor = parisNoVDatumModel();
+test('a failed preferred source stays reported when its estimated footprint fallback comes back empty (#15825)', async () => {
+  const anchor = parisNoVDatumModel('paris-anchor', 'EPSG:5720');
   useViewerStore.setState({ models: new Map([[anchor.id, anchor]]) });
+  const buildings = WORLDWIDE_CONTEXT_CATALOG.datasets.find(d => d.datasetId === 'bd-topo-buildings')!;
+  const projected: WorldwideContextPlanResult['bounds'] = [653110, 6861910, 653310, 6862110];
   const footprintDataset = WORLDWIDE_CONTEXT_CATALOG.datasets.find(d => d.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID)!;
   const { captureSiteContextAnchorInputs } = await import('./site-context-anchor');
   const bounds: [number, number, number, number] = [2.36, 48.85, 2.37, 48.86];
@@ -355,34 +357,39 @@ test('a failed preferred source stays reported when its footprint fallback comes
     crs: 'EPSG:2154',
     projectedCenter: [653210, 6862010],
     bounds,
-    area: { cell: bounds, radius: 100, projected: {} },
-    verticalCrs: null,
+    area: { cell: bounds, radius: 100, projected: { 'EPSG:2154': projected } },
+    verticalCrs: 'EPSG:5720',
     placementKey: captureSiteContextAnchorInputs(anchor.id).placement,
-    layers: [{ ...footprints, fallback: footprints }],
+    layers: [{ kind: 'buildings', dataset: buildings, bounds: projected, fallback: footprints }],
     unavailable: [], detailedWithin: {},
     streetscape: { queries: [], unplaced: [] },
     streetscapeFallback: { bounds },
   };
 
-  let attempts = 0;
-  await loadWorldwideContext(anchor.id, plan, 100, plan.layers, 'source-heights', async (_file, options) => {
-    attempts += 1;
-    if (attempts === 1) {
+  const requests: Array<[string, string | undefined]> = [];
+  await loadWorldwideContext(anchor.id, plan, 100, plan.layers, 'source-heights', async (file, options) => {
+    const { provider, massing } = JSON.parse(await file.text()) as { provider: string; massing?: string };
+    requests.push([provider, massing]);
+    if (provider === 'ign-france') {
       options.onError?.('City building service is down.');
       return null;
     }
     options.siteContextArrival?.onEmptyFootprintPreview?.({
-      kind: 'buildings', unplacedCount: 5, totalCount: 5, message: '5 footprints were omitted.', issues: [], attribution: [],
+      kind: 'buildings', reason: 'no-buildings', unplacedCount: 0, totalCount: 0,
+      message: 'Overture lists no buildings in this area.', issues: [], attribution: [],
     });
     return null;
   }, () => {}, false);
 
-  assert.equal(attempts, 2, 'the fallback was tried');
+  assert.deepEqual(requests, [
+    ['ign-france', undefined],
+    ['prepared-footprints', 'estimated'],
+  ]);
   assert.deepEqual(
     useViewerStore.getState().siteContextCategories.buildings?.issues.map(issue => [issue.code, issue.message]),
     [
       ['site-context-load-failed', 'City building service is down.'],
-      [FOOTPRINT_SOURCE_HEIGHTS_EMPTY, '5 footprints were omitted.'],
+      [OVERTURE_BUILDINGS_EMPTY, resolve('siteContext.worldwide.noBuildingsInArea')],
     ],
   );
 });

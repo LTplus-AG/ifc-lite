@@ -332,7 +332,7 @@ export const pack44Ru = {
   "siteContext.snapshot.declarations": "Это сведения из файла. Неизвестные права не дают разрешения; проверьте условия источника перед анализом или экспортом. Операции привязки и точность не проходили независимую проверку.",
   "siteContext.card.freeze": "Заморозить офлайн-пакет",
   "siteContext.card.freezeDone": "Замороженный снимок и манифест загружены.",
-  "siteContext.worldwide.heightRequired": "Подтвердите систему высот проекта в настройках геопривязки, чтобы разместить окружение на правильной высоте.",
+  "siteContext.worldwide.heightRequired": "Подтвердите систему высот проекта в разделе «Участок → Расположение», чтобы разместить окружение на правильной высоте.",
   "siteContext.worldwide.coverageUnconfirmed": "Покрытие проверяется при загрузке",
   "siteContext.worldwide.noCompatibleSource": "Нет совместимого источника для этой области с выбранным радиусом.",
   "siteContext.worldwide.showLayer": "{layer}: видно в 3D",

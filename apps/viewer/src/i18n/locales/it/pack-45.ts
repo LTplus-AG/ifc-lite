@@ -360,7 +360,7 @@ export const pack45It = {
   "siteContext.snapshot.declarations": "Queste informazioni provengono dal file. Diritti sconosciuti non concedono autorizzazioni; verificare le condizioni della fonte prima di analizzare o esportare. Le operazioni di posizionamento e la precisione non sono state verificate in modo indipendente.",
   "siteContext.card.freeze": "Congela pacchetto offline",
   "siteContext.card.freezeDone": "Istantanea congelata e manifesto scaricati.",
-  "siteContext.worldwide.heightRequired": "Conferma il riferimento altimetrico del progetto in Georeferenziazione per posizionare i dintorni alla quota corretta.",
+  "siteContext.worldwide.heightRequired": "Conferma il riferimento altimetrico del progetto in Sito → Posizione per posizionare i dintorni alla quota corretta.",
   "siteContext.worldwide.coverageUnconfirmed": "Copertura verificata al caricamento",
   "siteContext.worldwide.noCompatibleSource": "Nessuna fonte compatibile copre quest’area con il raggio selezionato.",
   "siteContext.worldwide.showLayer": "{layer}: visibile in 3D",

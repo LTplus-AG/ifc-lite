@@ -32,6 +32,7 @@ mod state;
 mod straight_points;
 mod walk;
 pub(super) use straight_points::fold_straight_points;
+pub(crate) use straight_points::is_boolean;
 use state::{Frame, Value, Walk};
 
 /// Owned continuation state. Holds no decoder and no processor: each step

@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { crc32, deflateRawSync, gunzipSync } from 'node:zlib';
 import { encodeContextSnapshotGlb, type ContextSnapshot } from '@ifc-lite/site-context';
 import { IfcAPI, initSync } from '@ifc-lite/wasm';
+import { assertIssuesTranslated } from '@/test/translated-issues';
 import { decodeRegionalArea } from './regionalAreaDecode';
 import { REGIONAL_AREA_PROVIDERS, type RegionalAreaProvider, type RegionalAreaRequest } from './regionalContextClient';
 
@@ -77,6 +78,7 @@ test('IGN buildings load at their Lambert-93 positions, and say which ones have 
   assert.equal(layer.complete, false);
   assert.equal(layer.coverage.status, 'partial');
   assert.deepEqual(layer.issues.map(issue => [issue.code, issue.count]), [['ign-buildings-missing-height', 4]]);
+  assertIssuesTranslated(layer.issues);
   assert.equal(freed.callCount(), 0, 'this source needs no WASM decoder');
   await assertEncodes(snapshot);
 });
@@ -110,6 +112,7 @@ test('IGN ground leaves out the cells next to a missing sample', async t => {
   assert.equal(layer.complete, false);
   assert.equal(layer.coverage.status, 'partial');
   assert.deepEqual(layer.issues.map(issue => [issue.code, issue.count]), [['ign-terrain-nodata', 1]]);
+  assertIssuesTranslated(layer.issues);
   await assertEncodes(snapshot);
 });
 
@@ -160,6 +163,7 @@ test('Berlin ground outside the city raster is a gap, not a height of zero', { s
   assert.equal(layer.complete, false);
   assert.equal(layer.coverage.status, 'partial');
   assert.ok(layer.issues.some(issue => issue.code === 'native-terrain-gap' && /1 missing samples/.test(issue.message)));
+  assertIssuesTranslated(layer.issues);
   assert.equal(freed.callCount(), 1);
   await assertEncodes(snapshot);
 });
@@ -228,6 +232,7 @@ test('a Berlin tile the decoder cannot read is reported, and the decoder handle 
   assert.equal(layer.coverage.status, 'partial');
   assert.match(layer.coverage.reasons.join(' '), /unreadable tile/);
   assert.ok(layer.issues.some(issue => issue.code === 'berlin-lod2-gap' && /unreadable tile/.test(issue.message)));
+  assertIssuesTranslated(layer.issues);
   assert.equal(freed.callCount(), 1);
 });
 
@@ -308,6 +313,7 @@ test('Helsinki samples without a height leave a gap in the ground', { skip }, as
   assert.equal(layer.complete, false);
   assert.equal(layer.coverage.status, 'partial');
   assert.ok(layer.issues.some(issue => issue.code === 'native-terrain-gap' && issue.message === 'WCS returned missing terrain samples.'));
+  assertIssuesTranslated(layer.issues);
   assert.equal(freed.callCount(), 1);
   await assertEncodes(snapshot);
 });

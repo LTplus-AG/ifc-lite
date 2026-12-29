@@ -112,4 +112,11 @@ export const siteLayersIt = {
   "siteContext.roads.unstated": "Non disegnate, perché la fonte non indica se la strada è al suolo: {count}",
   "siteContext.roads.none": "Nessuna strada è disegnata sul terreno.",
   "siteContext.roads.failed": "Impossibile disporre le strade sul terreno.",
+  "siteContext.worldwide.detailedWithin": "{source}: disponibile fino a un raggio di {radius} m.",
+  "siteContext.worldwide.unknownCrs": "{crs} non è un sistema di coordinate cartografiche noto, quindi la posizione del progetto non può essere determinata. Correggilo in Sito → Posizione.",
+  "siteContext.worldwide.openLocation": "Apri Posizione",
+  "siteContext.noLocation.title": "Posizione del modello",
+  "siteContext.noLocation.text": "Questo modello non ha una posizione. Aggiungila per vederlo sulla mappa e nei suoi dintorni.",
+  "siteContext.noLocation.add": "Aggiungi posizione",
+  "siteContext.noLocation.dismiss": "Nascondi il suggerimento sulla posizione",
 } as const;

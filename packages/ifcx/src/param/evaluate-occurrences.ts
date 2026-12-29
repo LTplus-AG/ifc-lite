@@ -198,7 +198,7 @@ function* staleOccurrences(
       const ambiguous = requested && (requested.size > 1 || authored === null);
       profile = authored ?? DEFAULT_PROFILE;
       if (bake.error) throw bake.error;
-      const { stale: reason, unverified } = compareStamp(stamp, pin.digest, effective, bake.emptyOutput);
+      const { stale: reason, unverified } = compareStamp(stamp, pin.digest, document.tables, effective, bake.emptyOutput);
       // A record has ports exactly when its definition declares some.
       const otherPorts = definition.ports !== Object.hasOwn(stamp, 'ports');
       profileChanged = reason === 'profile';

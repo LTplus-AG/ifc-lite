@@ -717,8 +717,10 @@ Each occurrence reports at most one status, and at most one fault of its stored
 ports beside it. An occurrence whose stamps and digests match its inputs reports
 `unverified` without a code, because matching stamps do not show that the geometry follows from the inputs. With a code, a
 check could not finish: `unverified` for the cases above, or `limitMesh` for a
-baked mesh of more than 1,000,000 points (50,000,000 in one file). An occurrence
-the evaluator refreshed is current and reports nothing. If the evaluator finds
+baked mesh of more than 1,000,000 points (50,000,000 in one file). A record may name
+the data packages its definition pins by table name and digest. A different
+package, a nested definition or a supplied mesh leaves the record `unverified`
+with code `unverified`. An occurrence the evaluator refreshed is current and reports nothing. If the evaluator finds
 the same source hash but other geometry, the stored geometry stays and the
 occurrence reports `unverified` with code `outputDigest`. A bake whose digests do
 not match is `invalid`, also when the file does not hold its definition or

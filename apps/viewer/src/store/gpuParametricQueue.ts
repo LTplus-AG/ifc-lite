@@ -27,6 +27,9 @@ export type GpuParametricQueueEvent =
 type Listener = (event: GpuParametricQueueEvent) => void;
 
 let pending: PendingGpuParametricBlob[] = [];
+// A take removes the entire queue and a discard removes every blob for
+// its model. Membership therefore needs no per-blob reference counts.
+const pendingModels = new Set<string>();
 const retainedByModel = new Map<string, ArrayBuffer[]>();
 const entityIdsByModel = new Map<string, Set<number>>();
 const failedEntityIdsByModel = new Map<string, Set<number>>();
@@ -90,6 +93,7 @@ export function enqueueGpuParametricBlobs(
   for (const bytes of blobs) {
     list.push(bytes);
     pending.push({ modelId, bytes, modelGeneration: currentModelGen });
+    pendingModels.add(modelId);
   }
   modelRevisions.set(modelId, (modelRevisions.get(modelId) ?? 0) + 1);
   globalRevision++;
@@ -247,7 +251,7 @@ export function hasFailedGpuParametricEntities(modelId?: string): boolean {
 export function hasPendingGpuParametricBlobs(modelId?: string): boolean {
   if (modelId !== undefined) {
     if ((inFlightByModel.get(modelId) ?? 0) > 0) return true;
-    return pending.some((b) => b.modelId === modelId);
+    return pendingModels.has(modelId);
   }
   return pending.length > 0 || inFlightByModel.size > 0;
 }
@@ -267,6 +271,7 @@ export function takePendingGpuParametricBlobs(): PendingGpuParametricBlob[] {
   if (pending.length === 0) return [];
   const taken = pending;
   pending = [];
+  pendingModels.clear();
   return taken;
 }
 
@@ -296,6 +301,7 @@ export function requeueGpuParametricBlobs(
   }
   if (fresh.length === 0) return;
   pending = [...fresh, ...pending];
+  for (const blob of fresh) pendingModels.add(blob.modelId);
   if (options?.notify) emit({ kind: 'enqueued', modelId: '*' });
 }
 
@@ -312,6 +318,7 @@ export function replayRetainedGpuParametricBlobs(liveModelIds: ReadonlySet<strin
     for (const bytes of blobs) {
       if (modelQueued.has(bytes)) continue;
       pending.push({ modelId, bytes, modelGeneration });
+      pendingModels.add(modelId);
       modelQueued.add(bytes);
       count++;
     }
@@ -335,6 +342,7 @@ export function discardGpuParametricBlobs(modelId?: string): void {
   if (modelId === undefined) {
     generation++;
     pending = [];
+    pendingModels.clear();
     retainedByModel.clear();
     entityIdsByModel.clear();
     failedEntityIdsByModel.clear();
@@ -349,6 +357,7 @@ export function discardGpuParametricBlobs(modelId?: string): void {
     modelGenerations.set(modelId, (modelGenerations.get(modelId) ?? 0) + 1);
     modelRevisions.set(modelId, (modelRevisions.get(modelId) ?? 0) + 1);
     pending = pending.filter((b) => b.modelId !== modelId);
+    pendingModels.delete(modelId);
     retainedByModel.delete(modelId);
     entityIdsByModel.delete(modelId);
     failedEntityIdsByModel.delete(modelId);

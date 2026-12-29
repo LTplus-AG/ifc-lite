@@ -226,7 +226,7 @@ for (const [name, write] of Object.entries(FILES)) {
     state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, 3, [1, 0, 0, 1])]]])); // the one a turn rewrites in place
     place(0);
     assert.deepEqual(await write(), [1, 2, 3, 4, 5], 'without a turn, it is written');
-    await assert.rejects(write(() => place(0, Math.PI / 2)), /The model changed while|was turned, or moved to line up/);
+    await assert.rejects(write(() => place(0, Math.PI / 2)), /The model changed while/);
   });
 
   it(`#14770 a ${name} is refused when an element that is only in the stored copy is deleted while the file is made`, async () => {
@@ -380,4 +380,33 @@ it('#14770 an index built during an appearance preview has a thin element far fr
   assert.equal(await buildPlacedSpatialIndex(state(), MODEL), true);
   assert.deepEqual(found(), [4], 'during one');
   preview.release();
+});
+
+it('#14770 translated multipart owners leave no ghost pieces after replacement or deletion', async () => {
+  // Wall 1 has pieces at 0 and 8, wall 2 at 0.5 and 6.5. Probe inside
+  // each piece, between pieces, and inside an unaffected wall at 20.
+  await firstOpening([], [wall(1, 8, [1, 0, 0, 1]), wall(2, 6.5, [0, 0, 1, 1])]);
+  const spatial = createSpatialAdapter(useViewerStore);
+  const read = async () => {
+    assert.equal(await buildPlacedSpatialIndex(state(), MODEL), true);
+    return [0.2, 1.2, 4.2, 6.7, 8.2, 20.2, 50.2, 51.2, 54.2, 56.7, 58.2, 70.2].map(x => {
+      const hits = spatial.queryBounds(MODEL, { min: [x, 0.2, 0.2], max: [x + 0.1, 0.8, 0.8] });
+      const ray = spatial.raycast(MODEL, [x, 0.5, -1], [0, 0, 1]);
+      const ids = hits.map(hit => hit.expressId).sort();
+      assert.deepEqual(ray.map(hit => hit.expressId).sort(), ids, `ray and box at x=${x}`);
+      return ids;
+    });
+  };
+  place(50);
+  const cold = await read();
+  assert.deepEqual(cold, [[], [], [], [], [], [], [1], [2], [], [2], [1], [5]]);
+  place(0);
+  await reopen();
+  place(50);
+  assert.deepEqual(await read(), cold, 'both owners moved once and their gap stayed empty');
+  const view = editable();
+  assert.ok(view.deleteEntity(2));
+  state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, 4, [1, 0, 0, 1])]]]));
+  assert.deepEqual(await read(), [[], [], [], [], [], [], [], [], [1], [], [], [5]],
+    'only the replacement at x=54 and the untouched sibling at x=70 remain');
 });

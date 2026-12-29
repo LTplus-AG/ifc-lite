@@ -479,6 +479,9 @@ ifc-lite export model.ifc --format usd --out model.usda
 # Phone-ready USDZ (.usdz) — uncompressed 64-byte-aligned Y-up package with textures
 ifc-lite export model.ifc --format usdz --units centimeters --out model.usdz
 
+# Radiance daylight simulation bundle (directory or .zip with .rad, sky.rad, .pts, .rif)
+ifc-lite export model.ifc --format radiance --latitude 47.3769 --longitude 8.5417 --date 2026-06-21T12:00:00Z --out daylight.zip
+
 # CityJSON 2.0 (.city.json) or CityJSONSeq (.city.jsonl) — buildings for city models / GIS,
 # in the model's EPSG CRS when its IfcMapConversion resolves (whole model)
 ifc-lite export model.ifc --format cityjson --out model.city.json
@@ -498,7 +501,7 @@ ifc-lite export model.ifc --format csv --out walls.csv
 
 | Flag | Description |
 |------|-------------|
-| `--format <fmt>` | `csv`, `json`, `ifc`, `obj`, `gltf`, `glb`, `jsonld`, `step`, `ifcx`, `usd`, `usdz`, `3dm`, `hbjson`, `dfjson`, `cityjson`, `cityjsonseq`, or `geoparquet` |
+| `--format <fmt>` | `csv`, `json`, `ifc`, `obj`, `gltf`, `glb`, `jsonld`, `step`, `ifcx`, `usd`, `usdz`, `radiance`, `3dm`, `hbjson`, `dfjson`, `cityjson`, `cityjsonseq`, or `geoparquet` |
 | `--type <T>` | Filter entities by type |
 | `--where <filter>` | Property filter: `PsetName.PropName=Value` |
 | `--storey <name>` | Filter to elements in a storey |
@@ -513,7 +516,10 @@ ifc-lite export model.ifc --format csv --out walls.csv
 | `--blocks-only` | `cityjson`/`cityjsonseq`: buildings as LoD0/LoD1 only; rooms and elements keep their attributes but no geometry |
 | `--name-by-global-id` | `gltf`/`glb`: make each element one node named by its `GlobalId`, with its mesh parts as children |
 | `--units`, `--up-axis`, `--no-center`, `--no-textures` | `usdz`: output units (`centimeters`/`meters`), vertical axis (`Y`/`Z`), disable origin centering, or omit embedded textures |
-| `--out <file>` | Write to file instead of stdout |
+| `--latitude`, `--longitude`, `--elevation`, `--date`, `--sky`, `--north`, `--ground-reflectance` | `radiance`: site coordinates, elevation (m), UTC/offset ISO-8601 timestamp, sky (`cie-clear`/`cie-overcast`/`uniform`), True North offset, and ground reflectance (default 0.2) |
+| `--turbidity`, `--horizontal-illuminance` | `radiance`: Linke turbidity of `cie-clear` on the original Kasten scale (1.5 to 8.5, default 3; warns outside 2.01 to 5.56, a range derived from the aerosol limit of Molineaux et al. 1995); horizontal illuminance in lux, required for `uniform` |
+| `--workplane-height`, `--grid-spacing`, `--wall-offset`, `--glazing-transmittance` | `radiance`: per-space `.pts` sensor grid geometry and default glazing visual transmittance |
+| `--out <file>` | Write to file (or directory for `--format radiance`) instead of stdout |
 
 The CityJSON mapping, LoD claims and georeferencing rules are in the
 [exporting guide](exporting.md#cityjson-export); the GeoParquet columns and CRS
@@ -1433,6 +1439,9 @@ ifc-lite validate model.ifc
 ifc-lite validate model.ifc --json
 ifc-lite validate model.ifc --express
 ifc-lite validate model.ifc --express --json
+ifc-lite validate model.ifc --verified --rattle-bin ./rattle/bin --json
+ifc-lite validate model.ifc --verified --rattle-bin ./rattle/bin --rattle-verify-sums ./rattle/bin/SHA256SUMS --json
+ifc-lite validate model.ifc --verified --rattle-docker ghcr.io/ltplus-ag/ifc-lite-rattle:latest --json
 ```
 
 Checks:
@@ -1464,20 +1473,62 @@ Without `--express`, `@ifc-lite/validate` is not imported or run, keeping the de
 
 Under `--express`, the original declared `FILE_SCHEMA` identifier is preserved in `schema` (and `express.schemaIdentifiers`), rather than replaced by a parser fallback. The `--json` output adds an `express` object carrying `status` (`valid`, `invalid`, `unsupported`, `not-evaluated`, or `error`), `valid`, `schema` (the bundled EXPRESS table name, `'unsupported'`, or `null` on runtime error), `schemaIdentifiers`, optional `schemaNote`, complete `findings` and `notEvaluated` arrays, `stats`, and optional `error`. Top-level `issues` (and human-readable text output) surface up to 50 EXPRESS findings (prioritizing `evaluation_error` findings) and up to 50 unevaluated rules plus a rollup issue when more exist, keeping text output bounded and preventing duplicate bloat while `express.findings` and `express.notEvaluated` remain complete in `--json`.
 
+With `--verified`, `validate` runs the formally verified Rattle programs on the same STEP bytes. They run natively on Linux x64 and cross-platform on macOS and Windows via Docker / WSL2 (`--rattle-docker <image>` or `IFC_LITE_RATTLE_DOCKER`, invoking `docker run --rm -i --network=none --read-only --platform=linux/amd64`). For native Linux x64 execution, the CLI looks in `--rattle-bin`, then `IFC_LITE_RATTLE_BIN`, then the optional `@ifc-lite/rattle-linux-x64` package, then `~/.cache/ifc-lite/rattle-bin`. Pass `--rattle-verify-sums <SHA256SUMS>` to verify every binary and bundle against a pinned `SHA256SUMS` manifest before execution. If the engine is missing the command exits `2`; `--fallback` runs the `--express` checks instead and marks the result as not verified (checksum or runtime errors are never hidden by `--fallback`).
+
+| Verified check | IFC4, IFC4X3 | IFC2X3 |
+|---|---|---|
+| STEP syntax, instance ids and references | yes | yes |
+| Attribute count, abstract entities, mandatory and derived attributes, sign rules, `GlobalId` form | yes | with `--rattle-schema IFC2X3_TC1.exp` |
+| `IfcShapeModel.WR11`, `INVERSE` and `UNIQUE` rules | yes | no |
+| Entity `WHERE` rules with a compiled program (651 of 652 in IFC4, 752 of 752 in IFC4X3) | with `ifc-where` and its bundle | no |
+| Attribute types: reference targets, scalars, enumerations, `SELECT` values, aggregates | with `ifc-type` and its bundle | no |
+| `IfcSingleProjectInstance` | yes | yes |
+| `IfcLocalPlacement` chains, composed exactly | yes | yes |
+
+The `--json` output adds a `verified` object with `status`, `findings`, `notEvaluated` and an `attestation`: the SHA-256 of the checked bytes and of each program, the state of each check, row counts, placement totals and `notCovered`, the rules this engine does not check. Rattle findings in `issues` have `source: "rattle"` and a `span` of byte offsets into the checked file. The proofs cover each program from input bytes to report. Starting the programs and naming their numbered rules is ordinary TypeScript.
+
+The bundles (`ifc4.wherebin`, `ifc4.where.json`, `ifc4.typebin` and their `ifc4x3` counterparts) belong in the same directory as the programs. If one is missing, the other checks still run and `attestation.checks` marks `entity-where` or `attribute-type` as `not-installed`. That does not change the exit code, so check it before relying on a valid result.
+
 Exit codes:
 
 - `0` — valid (all requested checks passed; under `--express`, the schema was supported and all rules evaluated cleanly)
 - `1` — invalid (structural and/or EXPRESS findings) or CLI usage error
-- `2` — under `--express`, validation could not run or evaluate completely (unreadable/non-STEP/truncated/unparseable input, unsupported or missing `FILE_SCHEMA`, unevaluated rules or `evaluation_error` findings, or a runtime validator error)
+- `2` — under `--express`, validation could not run or evaluate completely (unreadable/non-STEP/truncated/unparseable input, unsupported or missing `FILE_SCHEMA`, unevaluated rules or `evaluation_error` findings, or a runtime validator error); under `--verified`, also when the programs are missing without `--fallback`, fail, or leave a check undecided
 
 **Flags:**
 
 | Flag | Description |
 |------|-------------|
 | `--express` | Also run EXPRESS schema validation via `@ifc-lite/validate` |
+| `--verified` | Also run the formally verified Rattle engine (native Linux x64 or via `--rattle-docker`) |
+| `--rattle-bin <dir>` | Directory with the verified Linux x64 programs |
+| `--rattle-docker <image>` | Run the verified Linux x64 programs in an isolated Docker container (`--network=none --read-only --platform=linux/amd64`) |
+| `--rattle-verify-sums <file>` | Pin and verify Rattle binaries and bundles against a `SHA256SUMS` manifest before executing |
+| `--rattle-schema <file.exp>` | EXPRESS schema for the field checks; IFC2X3 needs `IFC2X3_TC1.exp` |
+| `--fallback` | Run the `--express` checks when the verified programs are missing |
 | `--json` | Full report as JSON |
 
 ---
+
+### `verify-receipt` - Verify a Signed Receipt
+
+Check that a receipt from [certify.ifclite.dev](https://certify.ifclite.dev) is genuine and belongs to your file:
+
+```bash
+ifc-lite verify-receipt model.receipt.json model.ifc
+ifc-lite verify-receipt model.receipt.json model.ifc --json
+ifc-lite verify-receipt model.receipt.json model.ifc --pubkey ifc-certify-keys.json
+```
+
+The command hashes the file on your computer and sends nothing. Without `--pubkey` it downloads the public keys, and only from `certify.ifclite.dev` or `certify.ifclite.com`. With `--pubkey` it works offline and accepts any issuer whose key you pass. The value is a file or a key: PEM, JWK, a key set or base64url.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | The receipt is genuine and is about this exact file |
+| `1` | The receipt was changed, has another signer, or is about another file |
+| `2` | No answer: a file cannot be read, the keys cannot be loaded, or the command is wrong |
+
+Exit code `0` does not mean that the model passed. Read the verdict in the output: `pass`, `fail`, `incomplete` or `unsupported`.
 
 ### `bsdd` — buildingSMART Data Dictionary
 
@@ -1795,6 +1846,43 @@ input. File size usually drops on tessellation-heavy models (scans, CAD
 imports), but small parametric models can GROW in bytes, since verbose
 explicit tessellation replaces compact swept solids. Check the reported
 `trianglesBefore`/`trianglesAfter` and output size for your workload.
+
+### `param` - Catalogues for parametric definitions
+
+`param batch` writes the rows of a data package for a parametric definition
+([ifcx-param](https://github.com/LTplus-AG/ifcx-param)) as products in an IFCX file. Each row gives a type and
+one placed object with its geometry, side by side. The definition and the package are in the file, so it
+needs nothing from outside.
+
+```bash
+ifc-lite param batch valve/valve.json --package valve/valve-catalog.json --out valves.ifcx
+```
+
+| Option | Description |
+|--------|-------------|
+| `--package <file>` | The data package of the definition (required) |
+| `--rows <id,...>` | Write only these rows |
+| `--out <file.ifcx>` | The file. Without it nothing is written |
+| `--report <file>` | Write the report as JSON to a file |
+| `--json` | Print the report as JSON |
+
+A row that does not evaluate or cannot be meshed is refused and reported, and the others are written.
+A package with a fault, such as a value outside its range, is refused whole, also when `--rows` names only
+other rows. The report lists the checks that only warn for each row.
+
+A file splits at 2 million points or 500,000,000 UTF-8 bytes including its final newline.
+A single row must fit the byte limit. Each completed part replaces its destination atomically.
+If a later write fails, the error lists the completed paths. More rows go on in `valves.part2.ifcx`, `valves.part3.ifcx` and so
+on. Each file is complete, and the parts of one run stand beside each other when they are loaded together;
+the files of two runs overlap. A material comes from the row or from the default of the definition. The
+command supports definitions of ifcx-param 1.0 without nested products, slots, supplied meshes, lookup
+packages, a context or inputs that each occurrence sets, and refuses any other by name.
+
+The command refuses a definition or package with a `displayUnit` that does not fit its value, such as `kg` for a
+length.
+
+Exit codes: `0` every row was accepted, `1` at least one was refused, `2` nothing could
+be read.
 
 ### `gym` - Reset/Step/Reward Environment Loop
 
@@ -2209,7 +2297,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `query` | Query entities by type/properties/quantities |
 | `structural` | Read analysis models, members, connections, loads, reactions and physical links |
 | `props` | All properties for a single entity |
-| `export` | Export data / geometry / energy / city model |
+| `export` | Export data / geometry / daylight / energy / city model |
 | `schedule` | Tabular schedule of one class (csv/json/md/html) or IFC 4D task schedule report |
 | `diagnose-geometry` | CSG / opening diagnostics (failures, classification) |
 | `extract-entities` | Isolate entities into a small, viewable standalone IFC |
@@ -2229,6 +2317,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `git-setup` | Print (or with --write, apply) Git .gitattributes & diff.ifc.command setup for .ifc files |
 | `rekey` | Carry a table keyed on old element keys across a revision |
 | `validate` | Structural validation checks (--express: IFC EXPRESS schema rules) |
+| `verify-receipt` | Check a signed receipt of certify.ifclite.dev against the IFC file (exit 0 genuine / 1 not genuine / 2 no answer) |
 | `bsdd` | buildingSMART Data Dictionary lookup |
 | `stats` | Model KPIs and health check (areas m2, volumes m3, in SI; unreadable units left out) |
 | `lca` | Life cycle assessment (GWP, UBP, primary energy) via KBOB from lcadata.ch |
@@ -2247,6 +2336,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `ext` | Manage IFClite extensions: validate, init, keygen, pack, sign, verify, test, capabilities ("ext --help") |
 | `layer` | Layered change tracking over a local store (.ifc-lite/) |
 | `ref` | Manage named refs in the layer store |
+| `param` | Rows of a data package for a parametric definition (ifcx-param) as products in IFCX files ("param --help") |
 | `oci` | Publish an IFC file to an OCI registry (any model argument may also be oci://...) |
 | `gym` | reset/step/reward environment loop (JSONL over stdin/stdout) |
 | `delivery` | Repeatable delivery check (structural + IDS + rule sets) from a saved recipe |

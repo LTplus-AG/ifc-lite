@@ -40,7 +40,7 @@ export function recordIfRenamed<T>(
   if (skipHistory) return edit(view);
   // Recreating the source also replaces state a raw deletion cannot
   // recover, including the marker that keeps a vacated set absent.
-  const prior = view.getPropertyMutation(id, set, name);
+  const prior = view.getPropertyMutation(id, set, name, { includeReplaced: true });
   return prior?.renamedFrom || prior?.renameDestination || prior?.renameRemoval || prior?.deleteAll
     ? recordCompoundMutation(view, edit)
     : edit(view);

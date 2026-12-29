@@ -13,12 +13,9 @@
 //!   used different values for what looks like one concept, there are two
 //!   constants (see "Open policy questions" below), not a silent unification.
 //! - **Every constant states its unit.** The unit tags are:
-//!   - *model units*: the IFC file's length unit (mm in a mm-authored file,
-//!     m in a metre file). A constant in model units means a different
-//!     physical distance per file. These are the scale-dependent tolerances
-//!     C3 reviews.
-//!   - *metres*: a physical distance, applied to data already scaled to
-//!     metres.
+//!   - *model units*: the IFC length unit (e.g. mm or m). C3 reviews these
+//!     tolerances because the physical distance varies with the file.
+//!   - *metres*: a physical distance after scaling to metres.
 //!   - *dimensionless*: a sine, cosine, ratio or parameter fraction.
 //!   - *radians*, *relative* (a fraction of a magnitude), *ulps* (a multiple
 //!     of f32 or f64 rounding error).
@@ -81,6 +78,9 @@ pub const AXIS_MIN_LEN: f64 = 1e-9;
 /// model units (length^2 for the edge cross product).
 pub const EDGE_CROSS_MIN_LEN: f64 = 1e-10;
 
+/// Opening halves (metres). One µm covers world-centre rounding before RTC
+/// subtraction, well below the cellular cut's 15 µm snap grid.
+pub(crate) const OPENING_JOIN_EPS_M: f64 = 1e-6;
 // Spatial probes use metre distances, barycentric slack, and the sine of a ray/face angle.
 pub(crate) const SPATIAL_PROBE_SURFACE_EPS_M: f64 = 1e-7;
 pub const SPATIAL_PROBE_FACE_OFFSET_M: f64 = 0.05;
@@ -95,9 +95,8 @@ pub(crate) const SPACE_VOLUME_RAY_PARALLEL_SIN: f64 = 1e-12;
 /// noise.
 pub const COARSE_DIRECTION_MIN_LEN: f64 = 1e-6;
 
-/// `|a - b|` below this in every element means "same matrix entry" when
-/// testing a placement for identity. Unit: dimensionless for rotation
-/// entries, model units for the translation column.
+/// `|a - b|` below this in every element means "same matrix entry" when testing a placement for
+/// identity. Unit: dimensionless for rotation entries, model units for the translation column.
 pub const IDENTITY_EPS: f64 = 1e-9;
 
 /// The strict variant used for representation-map origins, where an
@@ -125,9 +124,8 @@ pub(crate) const WALL_OPENING_AXIS_EPS: f64 = 1.0e-10;
 /// Unit: metres, after unit scaling.
 pub(crate) const WALL_OPENING_MAX_ROUNDOFF_M: f64 = 1e-9;
 
-/// Two unit axes are treated as orthogonal when `|dot|` is at most this, and
-/// as the same axis when `dot > 1 - this`. Unit: dimensionless (a cosine,
-/// 1e-4 is about 0.6 degrees).
+/// Two unit axes are treated as orthogonal when `|dot|` is at most this, and as the same axis
+/// when `dot > 1 - this`. Unit: dimensionless (a cosine, 1e-4 is about 0.6 degrees).
 pub const ORTHO_EPS: f64 = 1.0e-4;
 
 /// Two edge vectors with `sin(theta)` below this are collinear, so their
@@ -141,8 +139,7 @@ pub const MIN_SIN_THETA: f64 = 1.0e-3;
 /// relative (ulps). The worst-case error of rounding one coordinate to f32.
 pub const F32_HALF_ULP_REL: f64 = 1.0 / 16_777_216.0;
 
-/// One f32 ULP at magnitude 1, relative: `2^-23` (`f32::EPSILON`). Unit:
-/// relative (ulps).
+/// One f32 ULP at magnitude 1, relative: `2^-23` (`f32::EPSILON`). Unit: relative (ulps).
 pub const F32_ULP_REL: f64 = 1.0 / 8_388_608.0;
 
 /// The worst-case f32 ULP for a coordinate of magnitude 2 or more: `2^-22`
@@ -164,8 +161,7 @@ pub const F32_ULP_8: f64 = F32_ULP_REL * 8.0;
 /// norm) are the same point and the second is dropped. Unit: model units.
 pub const POINT_COINCIDENT_EPS: f64 = 1e-9;
 
-/// A radius, segment or span at or below this is zero length. Unit: model
-/// units.
+/// A radius, segment or span at or below this is zero length. Unit: model units.
 pub const LENGTH_ZERO_EPS: f64 = 1e-9;
 
 /// First and last point of a swept curve closer than this per axis close the
@@ -182,9 +178,8 @@ pub(crate) const SURFACE_BOUNDARY_JOIN_EPS: f64 = 1e-7;
 /// normal axis, lies on the side. Unit: relative.
 pub(crate) const SURFACE_RECTANGLE_REL: f64 = 1e-6;
 
-/// A parameter this close to a polyline vertex of a swept surface's curve is
-/// at the vertex, so an edge ending there does not cross it. Unit: polyline
-/// parameter (one per segment).
+/// A parameter this close to a polyline vertex of a swept surface's curve is at the vertex, so
+/// an edge ending there does not cross it. Unit: polyline parameter (one per segment).
 pub(crate) const SURFACE_CREASE_EPS: f64 = 1e-9;
 
 /// Two consecutive composite-curve segment end points closer than this (per
@@ -203,17 +198,16 @@ pub const SAMPLE_COINCIDENT_SQ: f64 = 1e-12;
 /// end (1e-9 model units). Unit: length^2.
 pub const SAMPLE_END_COINCIDENT_SQ: f64 = 1e-18;
 
-/// A trim span of at most this is empty and falls back to the full domain.
-/// Unit: curve parameter units.
+/// Historical trim cutoff in parameter units. Any positive span can contain a bend.
 pub const TRIM_SPAN_MIN: f64 = 1e-12;
+/// Stop point inversion when its whole control box is this fraction of the curve size.
+pub(crate) const TRIM_SEARCH_REL: f64 = 1e-9;
 
-/// The last sampled parameter stays this far inside the span end so the
-/// evaluator never reads on the closing knot. Unit: absolute curve parameter
-/// units (not relative to the span; see the open policy questions).
+/// Untrimmed samples stay this far inside the closing knot.
+/// Unit: absolute curve parameter units.
 pub const PARAM_END_MARGIN: f64 = 1e-6;
 
-/// A B-spline basis value or knot-span denominator below this is zero. Unit:
-/// dimensionless.
+/// A B-spline basis value or knot-span denominator below this is zero. Unit: dimensionless.
 pub const BASIS_EPS: f64 = 1e-10;
 
 /// A loop point farther than this fraction of its loops' size from a curved
@@ -285,12 +279,12 @@ pub const BSPLINE_INVERT_STEP_CONVERGED: f64 = 1e-13;
 /// Unit: radians.
 pub const ANGLE_EPS: f64 = 1e-6;
 
-/// A trim angle within this of a full turn is a full turn, and a latitude
-/// within this past a pole is the pole: about a millionth of a turn, the
-/// rounding of an angle written to six significant digits or converted by an
-/// eight-digit degree factor (360 x 0.017453293 is 1.7e-7 past a turn).
-/// Unit: radians.
-pub(crate) const SURFACE_ANGLE_LIMIT_EPS: f64 = std::f64::consts::TAU * 1e-6;
+/// Recognize rounded degree and gon factors such as 1.745E-2. Unit: relative.
+pub(crate) const PLANE_ANGLE_SCALE_REL: f64 = 1e-3;
+/// Allow six significant digits in an authored angle. Unit: fraction of a turn.
+pub(crate) const FULL_TURN_REL: f64 = 1e-6;
+/// Trim limits at a full turn or just beyond a pole use the same budget in radians.
+pub(crate) const SURFACE_ANGLE_LIMIT_EPS: f64 = std::f64::consts::TAU * FULL_TURN_REL;
 
 /// Arc end points closer than this fraction of `max(radius, 1)` are
 /// coincident, so the arc is a full circle. Unit: relative.
@@ -325,6 +319,12 @@ pub const MIN_PROFILE_DIMENSION: f64 = 0.001;
 /// An extrusion direction component below this is zero (the extrusion is
 /// along local Z). Unit: dimensionless.
 pub const EXTRUSION_AXIS_COMPONENT_EPS: f64 = 0.001;
+
+// Coplanar consolidation (`csg::consolidate`)
+/// How far off a face plane a neighbour's seam corner may lie and still split that face's edge. Unit: model units.
+pub(crate) const SEAM_PLANE_TOL: f64 = 1.0e-5;
+/// Corners this close are one when a cleaned result is scored, as in the winding pass. Unit: metres (`f32` positions).
+pub(crate) const PHYSICAL_WELD_M: f32 = 1.0e-5;
 
 // Retained numerical edge (already scaled to metres; not raw IFC units)
 

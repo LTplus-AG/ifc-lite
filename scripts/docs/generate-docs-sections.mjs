@@ -217,11 +217,14 @@ function genPerfNumbers() {
     ...rows,
   ].join('\n');
 
+  // Only entries recorded in CI carry an `environment` tag (tests/benchmark/README.md).
+  const ciDates = [...new Set(entries.filter(([, e]) => e.environment).map(([, e]) => date(e.timestamp)))].sort();
+
   const note =
     'Source: `tests/benchmark/baseline.json`, the committed viewer-benchmark ' +
-    'regression baseline. Rows recorded on 2026-07-01 come from the CI runner ' +
+    `regression baseline. Rows recorded on ${ciDates.join(', ')} come from the CI runner ` +
     '(GitHub Actions `ubuntu-latest`, headless Chrome + SwiftShader, production ' +
-    'build); earlier rows are reference runs on faster local hardware, so the ' +
+    'build); the other rows are reference runs on faster local hardware, so the ' +
     'two groups are not directly comparable. Refresh with `pnpm docs:generate` ' +
     'after recording a new baseline.';
 

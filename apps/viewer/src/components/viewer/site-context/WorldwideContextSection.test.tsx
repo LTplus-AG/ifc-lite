@@ -20,7 +20,8 @@ import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { SiteContextIssue } from '@ifc-lite/site-context';
 import { removeFederatedModel } from '@/hooks/ingest/federationRemove';
 import type { FederationAddModelOptions } from '@/hooks/modelLoadOptions';
-import { resolve } from '@/i18n/registry';
+import { registerLocale, resolve, setLocale } from '@/i18n/registry';
+import de from '@/i18n/locales/de';
 import { installWasmVersionSkewRecovery } from '@/lib/wasm-version-skew';
 import { installChunkVersionSkewRecovery } from '@/lib/chunk-version-skew';
 import { loadWorldwideContext } from '@/lib/site-context/worldwide-context-load';
@@ -53,6 +54,7 @@ afterEach(() => {
 interface Place { crs: string; east: number; north: number; height: number; verticalDatum?: string }
 /** No open national source is used here: both layers are the approximate worldwide ones. */
 const TOKYO: Place = { crs: 'EPSG:32654', east: 388_000, north: 3_950_000, height: 12 };
+const BERLIN: Place = { crs: 'EPSG:25833', east: 391_730, north: 5_819_960, height: 35, verticalDatum: 'DHHN2016' };
 const PARIS: Place = { crs: 'EPSG:2154', east: 653_210, north: 6_862_010, height: 35, verticalDatum: 'IGN69' };
 
 const BOX = { min: { x: 0, y: 0, z: 0 }, max: { x: 20, y: 12, z: 20 } };
@@ -631,6 +633,73 @@ test('the panel credits the datum grid that places a Dutch project', async t => 
   assert.match(root.textContent ?? '', /Datum grid nl_nsgi_rdtrans2018\.tif[^·]*NSGI/);
 });
 
+test('Dutch terrain says beside the layer where its ground was not measured, and gives way when its service is down', async t => {
+  const loaders = configureCrsLoaders({ gridFile: async () => datumGrid(WESTERTOREN) });
+  t.after(() => { configureCrsLoaders(loaders); });
+  const [east, north] = WESTERTOREN.projected;
+  const { root, loader } = await openReady(await projectAt({ crs: WESTERTOREN.crs, east, north, height: 2, verticalDatum: 'NAP' }));
+  assert.equal(credited(root, 'terrain')[0], 'Actueel Hoogtebestand Nederland (AHN4) via PDOK', 'the source is named before loading');
+  assert.equal(says(root, 'siteContext.worldwide.groundInterpolated'), false, 'nothing is loaded yet');
+
+  loader.issues = [{ code: 'ahn-ground-interpolated', severity: 'warning', message: '51 % of the ground was not measured' }];
+  await loadAll(root);
+  assert.equal(loader.calls[0].provider, 'pdok-ahn');
+  assert.ok(says(root, 'siteContext.worldwide.groundInterpolated'), 'interpolated ground is named');
+  assert.equal(says(root, 'siteContext.worldwide.groundMissing'), false, 'no ground is missing');
+  assert.equal(issuesListed(root)[0][0], '51 % of the ground was not measured', 'the share is listed');
+
+  loader.issues = [];
+  await choose(root, 200);
+  loader.fail('terrain', 'report', 'The Dutch terrain (AHN) was not loaded: PDOK answered with HTTP 503.');
+  await loadAll(root);
+  assert.deepEqual(loader.calls.filter(call => call.kind === 'terrain').map(call => call.provider), ['pdok-ahn', 'pdok-ahn', 'copernicus-pilot']);
+  assert.ok(says(root, 'siteContext.worldwide.standsIn'), 'the panel says that another source stands in');
+  assert.deepEqual(issuesListed(root)[0], ['The Dutch terrain (AHN) was not loaded: PDOK answered with HTTP 503.']);
+  assert.equal(says(root, 'siteContext.worldwide.groundInterpolated'), false, 'the remark goes with its layer');
+});
+
+test('Austrian terrain says beside the layer that some of its ground is missing, and gives way when its service is down', async () => {
+  const { root, loader } = await openReady(await projectAt({ crs: 'EPSG:25833', east: 602_012, north: 5_340_385, height: 171, verticalDatum: 'EVRF2000 Austria' }));
+  assert.match(credited(root, 'terrain')[0] ?? '', /^Bundesamt für Eich- und Vermessungswesen \(BEV\)/, 'the source is named before loading');
+  loader.issues = [{ code: 'bev-ground-missing', severity: 'warning', message: '59 % of this area has no ground' }];
+  await loadAll(root);
+  assert.equal(loader.calls[0].provider, 'bev-als');
+  assert.ok(says(root, 'siteContext.worldwide.groundMissing'), 'missing ground is named');
+  assert.equal(says(root, 'siteContext.worldwide.groundInterpolated'), false, 'nothing was filled in');
+
+  loader.issues = [];
+  await choose(root, 200);
+  loader.fail('terrain', 'report', 'The Austrian terrain (BEV) was not loaded: The BEV answered with HTTP 503.');
+  await loadAll(root);
+  assert.deepEqual(loader.calls.filter(call => call.kind === 'terrain').map(call => call.provider), ['bev-als', 'bev-als', 'copernicus-pilot']);
+  assert.ok(says(root, 'siteContext.worldwide.standsIn'), 'the panel says that another source stands in');
+});
+
+test('Austrian terrain for a project with Trieste heights names the conversion beside the layer', async () => {
+  const { root, loader } = await openReady(await projectAt({ crs: 'EPSG:25833', east: 602_012, north: 5_340_385, height: 171, verticalDatum: 'EPSG:5778' }));
+  const note = 'Heights were converted from EVRF2000 Austria to Trieste 1875 (Adriatic), cadastre and construction (EPSG:5778) with the height grid of the BEV.';
+  assert.equal(root.textContent?.includes(note), false, 'nothing is loaded yet');
+  loader.issues = [{ code: 'bev-heights-converted', severity: 'info', message: 'converted, 5 cm' }];
+  await loadAll(root);
+  assert.equal(loader.calls[0].provider, 'bev-als-trieste');
+  assert.ok(root.textContent?.includes(note), 'the conversion is named');
+  assert.equal(issuesListed(root)[0][0], 'converted, 5 cm', 'its accuracy is listed');
+});
+
+test('an Austrian project without a height system can declare each Austrian one by a name of its own', async () => {
+  const project = await projectAt({ crs: 'EPSG:3416', east: 625_810, north: 483_168, height: 171 });
+  useViewerStore.setState({ models: new Map([[project.id, project]]), activeModelId: project.id, editEnabled: true, collabRole: null });
+  const declared: string[] = [];
+  const root = render(<WorldwideContextSection modelId={project.id} addModel={new Loader().addModel} removeModel={removeFederatedModel} onConfirmVerticalDatum={crs => declared.push(crs)} />);
+  await waitFor(() => canLoad(root), 'the panel offers Load');
+  const offers = [...root.querySelectorAll('button')].filter(element => element.textContent?.startsWith('Declare '));
+  assert.deepEqual(offers.slice(0, 3).map(offer => offer.textContent), [
+    'Declare Trieste 1875 (Adriatic), cadastre and construction (EPSG:5778)', 'Declare Wiener Null, City of Vienna (EPSG:8881)', 'Declare EVRF2000 Austria, geodesy (EPSG:9274)',
+  ]);
+  offers.forEach(offer => click(offer));
+  assert.deepEqual(declared, ['EPSG:5778', 'EPSG:8881', 'EPSG:9274', 'EPSG:3855']);
+});
+
 test('a long list of issues is cut after ten, says how many are left, and shows them when asked', async () => {
   const { root } = await openReady(await projectAt(TOKYO));
   await loadAll(root);
@@ -648,6 +717,23 @@ test('a long list of issues is cut after ten, says how many are left, and shows 
   assert.ok(more);
   click(more);
   assert.deepEqual([...list?.querySelectorAll('p') ?? []].map(element => element.textContent), messages);
+});
+
+test('remarks of the sources are listed in the language of the user, unknown ones in their own words', async () => {
+  registerLocale('de', de);
+  setLocale('de');
+  try {
+    const { root, loader } = await openReady(await projectAt(TOKYO));
+    loader.issues = [
+      { code: 'footprint-preview-unplaced', severity: 'warning', message: '119 footprints lacked a usable ground sample or height and were omitted from the 3D preview.' },
+      { code: 'new-code', severity: 'warning', message: 'Something new.' },
+    ];
+    await loadAll(root);
+    assert.deepEqual(issuesListed(root)[1],
+      ['119 Grundrisse haben keine brauchbare Gelände- oder Gebäudehöhe und fehlen in der 3D-Ansicht.', 'Something new.']);
+  } finally {
+    setLocale('en');
+  }
 });
 
 test('surroundings that have to end at 180° longitude are marked as incomplete', async () => {
@@ -879,10 +965,29 @@ test('measured layers carry no such caveat, and come from the national source', 
   assert.deepEqual(loader.calls, [{ kind: 'terrain', provider: 'ign-france' }, { kind: 'buildings', provider: 'ign-france' }]);
 });
 
+test('beyond the reach of the detailed sources the panel names the radius that brings them', async () => {
+  const { root, loader } = await openReady(await projectAt(BERLIN));
+  const lines = () => (['terrain', 'buildings'] as const).map(kind => root.querySelector(`[data-testid="worldwide-detailed-within-${kind}"]`)?.textContent);
+  await choose(root, 500);
+  assert.ok(says(root, 'siteContext.source.terrainWorldwide'), 'the worldwide terrain stands in');
+  assert.deepEqual(lines(), [
+    'Detailed terrain model of this region: available up to a radius of 300 m.',
+    'Detailed buildings of this region: available up to a radius of 300 m.',
+  ]);
+  await loadAll(root);
+  assert.equal(lines().filter(Boolean).length, 2, 'it stays useful once the worldwide layers are loaded');
+
+  await choose(root, 300);
+  assert.deepEqual(lines(), [undefined, undefined]);
+  await loadAll(root);
+  assert.deepEqual(loader.calls.slice(-2).map(call => call.provider), ['berlin-dgm1', 'berlin-lod2'], 'the named radius does bring them');
+});
+
 test('the same place without a height system falls back to the approximate layers and their caveat', async () => {
   const { root } = await openReady(await projectAt({ ...PARIS, verticalDatum: undefined }));
   assert.ok(says(root, 'siteContext.worldwide.caveat'));
   assert.ok(says(root, 'siteContext.worldwide.heightRequired'));
+  assert.match(root.textContent ?? '', /vertical datum under Site → Location/, 'the hint names the place where it is set');
 });
 
 test('a position that cannot be worked out is explained, and Try again picks it up once it can', async t => {

@@ -10,7 +10,7 @@
 //! candidate's exact position — rather than inserting a second,
 //! near-duplicate vertex, which [`super::super::tri_is_needle`]'s needle
 //! backstop would just drop again — closes the gap without changing the
-//! vertex count.
+//! vertex count. Runs as phase B0: before that filter, after `restore_welded`.
 //!
 //! # Why a snap must also clear an f32-visibility floor
 //!

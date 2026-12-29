@@ -2,7 +2,7 @@
 
 Property editing and mutation tracking for IFClite. Edit IFC properties, quantities, and attributes in-place via an overlay pattern — original data stays read-only, changes export back to STEP. Supports undo / redo, change-set sharing, bulk updates, and CSV import.
 
-`MutablePropertyView.getQuantityMutation(entityId, qsetName, quantityName)` reads the current quantity override, including `unitRemoved`. It returns `undefined` when no override exists. Use this live state when retaining a source unit: an explicit removal must stay removed, including after an edit which omits its unit. The append-only mutation journal is unsuitable for current-state reads after Undo or `skipHistory` writes.
+`MutablePropertyView.getQuantityMutation(entityId, qsetName, quantityName)` reads the current quantity override, including `unitRemoved`. It returns `undefined` when no override exists. Use this live state when retaining a source unit: an explicit removal must stay removed, including after an edit which omits its unit. A view without a quantity reader does not know which sets the file has, so after `createQuantitySet` over a set added in the session it finds only the new members. If you read the sets of the file yourself, pass `{ includeReplaced: true }` as the last argument to get the replaced edits too. The append-only mutation journal is unsuitable for current-state reads after Undo or `skipHistory` writes.
 
 ## Installation
 
@@ -33,6 +33,14 @@ console.log(`${mutation.oldValue} → ${mutation.newValue}`);
 // Reads return the new value transparently
 view.getPropertyValue(wallExpressId, 'Pset_WallCommon', 'FireRating'); // 'REI 120'
 ```
+
+### Property units and replay
+
+A whole-number edit to a length keeps the length measure and its unit. For example, changing 42 mm to 45 still gives 45 mm. Changing the measure to mass or turning the number into text or a boolean drops the inherited length unit. Only a number takes over a unit, also when the property was empty before. A property set to `null` as a number or text stays in its unit. Supply a new unit explicitly if needed. Changing the measure does no conversion.
+
+A renamed property can record `unitDropped: true` on its mutation when a change of kind drops the unit. A same-kind edit with `unit: null` restores the file unit. Preserve these journal fields when passing edits between views.
+
+When an older snapshot shows a renamed length as a mass with the file's length unit, the view checks the original member, the edit and its saved rows. With intact evidence of inheritance it shows the mass without the old unit, scale or offset. Undo restores the length. Named units and uncertain histories keep their recorded metadata. Reading the snapshot leaves the saved rows and journal intact.
 
 ### Store-level edits
 

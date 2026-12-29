@@ -10,6 +10,7 @@
  */
 
 import { PropertyValueType, type Property } from '@ifc-lite/data';
+import { hasValidPropertySiUnits } from './property-replay.js';
 import { propertyRows, quantityRows } from './set-history-rows.js';
 import type { PropertyMutation, QuantityMutation, SetOverlaySnapshot } from './types.js';
 
@@ -34,10 +35,22 @@ export function readSetOverlay(value: unknown, kind: Kind, setName: string | und
   const id = isRecord(created) && typeof created.globalId === 'string' ? created.globalId : undefined;
   let side: SetOverlaySnapshot, read: number;
   if (kind === 'property') {
-    const properties = propertyRows(members, setName).map(row => ({ ...row, type: row.type ?? PropertyValueType.String }));
+    // propertyRows skips malformed rows. Pair by index only when every member was read.
+    const parsed = propertyRows(members, setName);
+    const validUnits = members.every((member): member is Fields => isRecord(member) && hasValidPropertySiUnits(member));
+    const properties = validUnits && parsed.length === members.length
+      ? parsed.map((row, i) => ({ ...row, type: row.type ?? PropertyValueType.String, ...propertySiUnits(members[i]) }))
+      : [];
     read = properties.length;
+    const blindSet = isRecord(created) && created.blindRename === true;
+    const blindCreated = isRecord(created) && created.blindCreated === true;
+    const blindDetached = (blindSet || blindCreated) && Array.isArray(created.blindDetached) && created.blindDetached.every(item => typeof item === 'string')
+      ? created.blindDetached as string[] : undefined;
     side = { ...base, kind, entries: rows((row, name) => propertyEdit(row, name, setName)),
-      created: created === null ? null : { name: setName, globalId: id ?? '', properties } };
+      created: created === null ? null : { name: setName, globalId: id ?? '', properties,
+        ...(blindSet && { blindRename: true as const }), ...(blindCreated && { blindCreated: true as const }),
+        ...(blindSet && typeof created.renamedFrom === 'string' && { renamedFrom: created.renamedFrom }),
+        ...(blindDetached?.length && { blindDetached }) } };
   } else {
     const quantities = quantityRows(members.map(row => isRecord(row) ? { ...row, quantityType: row.type } : row), setName)
       .map(({ quantityType, ...row }) => ({ ...row, type: quantityType }));
@@ -80,12 +93,21 @@ function propertyEdit(row: Fields, name: string, setName: string): PropertyMutat
   if (removedIds !== undefined && !(Array.isArray(removedIds) && removedIds.every(isId))) return undefined;
   const origin = row.renamedFrom === undefined ? undefined : renameOrigin(row.renamedFrom, setName);
   if (row.renamedFrom !== undefined && !origin) return undefined;
+  const blindFrom = row.blindFrom === undefined ? undefined
+    : Array.isArray(row.blindFrom) && row.blindFrom.length === 2 && typeof row.blindFrom[0] === 'string' && typeof row.blindFrom[1] === 'string'
+      ? [row.blindFrom[0], row.blindFrom[1]] as const : null;
+  if (blindFrom === null) return undefined;
+  const blindDetached = row.blindDetached === undefined ? undefined
+    : Array.isArray(row.blindDetached) && row.blindDetached.every(item => typeof item === 'string') ? row.blindDetached as string[] : null;
+  if (blindDetached === null) return undefined;
   const rename = {
     ...(renameRemoval && { renameRemoval }),
     ...(removedId !== undefined && { removedId }),
     ...(removedIds !== undefined && { removedIds: removedIds as number[] }),
     ...(row.deleteAll === true && { deleteAll: true as const }),
     ...(row.renameDestination === true && { renameDestination: true as const }),
+    ...(row.blindRename === true && { blindRename: true as const }),
+    ...(blindFrom && { blindFrom }), ...(blindDetached?.length && { blindDetached }),
     ...(origin && { renamedFrom: origin }),
   };
   if (row.operation === 'DELETE') return { operation: 'DELETE', ...rename };
@@ -98,6 +120,13 @@ function propertyEdit(row: Fields, name: string, setName: string): PropertyMutat
   };
 }
 
+function propertySiUnits({ unitSiScale, unitSiOffset }: Fields) {
+  return {
+    ...(typeof unitSiScale === 'number' && { unitSiScale }),
+    ...(typeof unitSiOffset === 'number' && { unitSiOffset }),
+  };
+}
+
 const STRUCTURES: ReadonlyArray<Property['structure']> = ['enumerated', 'bounded', 'list', 'table', 'reference', 'complex'];
 
 function renameOrigin(value: unknown, setName: string): PropertyMutation['renamedFrom'] | undefined {
@@ -106,7 +135,8 @@ function renameOrigin(value: unknown, setName: string): PropertyMutation['rename
   if (sourceId !== undefined && !isId(sourceId)) return undefined;
   const [read] = propertyRows([property], setName);
   if (!read) return undefined;
-  const { values, unitSiScale, unitSiOffset } = property;
+  const { values } = property;
+  if (!hasValidPropertySiUnits(property)) return undefined;
   const structure = STRUCTURES.find(known => known === property.structure);
   return {
     psetName: value.psetName,
@@ -115,8 +145,7 @@ function renameOrigin(value: unknown, setName: string): PropertyMutation['rename
       ...read,
       type: read.type ?? PropertyValueType.String,
       ...(Array.isArray(values) && values.every(item => typeof item === 'string') && { values }),
-      ...(typeof unitSiScale === 'number' && { unitSiScale }),
-      ...(typeof unitSiOffset === 'number' && { unitSiOffset }),
+      ...propertySiUnits(property),
       ...(property.dataTypeMixed === true && { dataTypeMixed: true as const }),
       ...(structure !== undefined && { structure }),
     },

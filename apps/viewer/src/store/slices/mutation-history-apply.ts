@@ -20,9 +20,11 @@ import { authoredDataStore, syncAuthoredTreeEntry } from './authoredTreeEntry.js
 import { mirrorCreateEntityRedo, mirrorSourceEntityRestore } from './mutation-cost-undo.js';
 import { mayBeDrawn, stashAndPruneEntityMesh, restoreStashedEntityMesh } from './mutation-mesh-stash.js';
 import { readEffectiveEntity } from '@/lib/effective-entity';
+import { undoPropertyEdit } from './mutation-property-undo.js';
 import { isTargetTombstoned } from './mutation-redo-remote-guard.js';
-import { moveElementMesh } from '@/lib/model-placement/move-element';
+import { moveElementMeshes } from '@/lib/model-placement/move-element';
 import { forgetReverted } from './mutation-inverse-registry.js';
+import { restoreHostedPath } from '@/lib/collab/room-hosted';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 import { toast } from '@/components/ui/toast';
 import { isUnmirroredMutation, mirrorHistoryStep } from './mutation-room-history.js';
@@ -108,7 +110,7 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     // A whole-set edit carries its set's overlay rows from right before (#5965).
     view.restoreSetOverlay(mutation.setOverlay.before);
   } else if (mutation.type === 'CREATE_PROPERTY' || mutation.type === 'UPDATE_PROPERTY' || mutation.type === 'DELETE_PROPERTY') {
-    replayPropertyMutation(view, mutation, 'undo', true);
+    undoPropertyEdit(view, mutation);
   } else if (mutation.type === 'CREATE_QUANTITY' && !mutation.propName) {
     // A whole set from a record without a snapshot.
     view.removeQuantityMutation(mutation.entityId, mutation.psetName!);
@@ -119,10 +121,14 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
       const displaced = mutation.displacedAttribute;
       if (displaced && 'index' in displaced) {
         view.setPositionalAttribute(mutation.entityId, displaced.index, displaced.value, true);
-      } else if (mutation.oldValue !== undefined && mutation.oldValue !== null) {
-        view.setAttribute(mutation.entityId, mutation.attributeName, String(mutation.oldValue), undefined, true);
-      } else {
+      } else if (
+        mutation.oldValue === undefined
+        || mutation.oldValue === null
+        || (mutation.oldFromFile && typeof mutation.oldValue === 'string' && mutation.oldValue.trim() === '$')
+      ) {
         view.removeAttributeMutation(mutation.entityId, mutation.attributeName);
+      } else {
+        view.setAttribute(mutation.entityId, mutation.attributeName, String(mutation.oldValue), undefined, true);
       }
     }
   } else if (mutation.type === 'UPDATE_POSITIONAL_ATTRIBUTE') {
@@ -145,8 +151,7 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     const meshMove = get().mutationMeshTranslations.get(mutation.id);
     if (meshMove) {
       const [x, y, z] = meshMove.rendererDelta;
-      moveElementMesh(get(), modelId, meshMove.globalId, [-x, -y, -z]);
-      for (const extraId of meshMove.extraGlobalIds ?? []) moveElementMesh(get(), modelId, extraId, [-x, -y, -z]);
+      moveElementMeshes(get(), modelId, [meshMove.globalId, ...(meshMove.extraGlobalIds ?? [])], [-x, -y, -z]);
     }
   } else if (mutation.type === 'CREATE_ENTITY') {
     // Undo of a create: stash the NewEntity payload so a subsequent redo
@@ -246,27 +251,26 @@ function writeRedo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     // follows the redo — mirror of the undo reversal above.
     const meshMove = get().mutationMeshTranslations.get(mutation.id);
     if (meshMove) {
-      moveElementMesh(get(), modelId, meshMove.globalId, meshMove.rendererDelta);
-      for (const extraId of meshMove.extraGlobalIds ?? []) moveElementMesh(get(), modelId, extraId, meshMove.rendererDelta);
+      moveElementMeshes(get(), modelId, [meshMove.globalId, ...(meshMove.extraGlobalIds ?? [])], meshMove.rendererDelta);
     }
   } else if (mutation.type === 'CREATE_ENTITY') {
     const stashKey = `${modelId}:${mutation.entityId}`;
     const stashed = get().removedNewEntities.get(stashKey);
     // The undo left a part that something else uses; it is there already.
     if (view.hasNewEntity(mutation.entityId)) return;
+    const store = get().models.get(modelId)?.ifcDataStore;
+    // Rebuilt hosted rows have no overlay stash. Local Redo still works after leaving the room.
+    const hosted = !stashed && store?.sharedFile && restoreHostedPath(store, mutation);
     if (stashed) view.restoreNewEntity(stashed);
+    else if (hosted) view.restoreFromTombstone(mutation.entityId);
     try {
-      if (stashed && !isUnmirroredMutation(mutation) && sharesReplay(get(), modelId)) {
-        mirrorCreateEntityRedo(get(), modelId, stashed, get().removedMeshes.get(stashKey)?.meshes);
+      if (!isUnmirroredMutation(mutation) && sharesReplay(get(), modelId)) {
+        const meshes = get().removedMeshes.get(stashKey)?.meshes;
+        if (stashed) mirrorCreateEntityRedo(get(), modelId, stashed, meshes);
+        else if (hosted) mirrorSourceEntityRestore(get(), modelId, mutation.entityId, meshes ?? []);
       }
     } finally {
       if (stashed) syncAuthoredTreeEntry(get(), modelId, mutation.entityId, stashed, true);
-      // Source-buffer entities have no stash; the editor's deleteEntity
-      // call simply re-tombstoned them — which is exactly what we want
-      // here? No — for CREATE_ENTITY redo we want the entity to come back.
-      // Source-entity creates are not a real path; CREATE_ENTITY in this
-      // codebase only ever fires for overlay-added entities. Nothing to
-      // do if the stash is empty (means the redo is unreachable).
       // Bring the mesh back too, inverse of the undo handler's stash (#4925).
       restoreStashedEntityMesh(get, set, modelId, mutation.entityId);
     }

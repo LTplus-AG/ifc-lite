@@ -8,7 +8,7 @@ import { STOPS } from '../world/journey.js';
 export const DEPTHS = ['what', 'how', 'proof'] as const;
 export type Depth = (typeof DEPTHS)[number];
 
-export type Place = { stop: number; depth?: Depth } | { index: 'index' | 'results' | 'credits' };
+export type Place = { stop: number; depth?: Depth } | { index: 'index' | 'guides' | 'modules' | 'results' | 'credits' };
 
 /** Where the anchors of the page before this one lead now. Other sites link to them. */
 const OLD: Record<string, Place> = {
@@ -24,7 +24,7 @@ const OLD: Record<string, Place> = {
 /** "#storey-how" and friends. Undefined when the fragment names something else. */
 export function placeOf(hash: string): Place | undefined {
   const name = hash.replace(/^#/, '');
-  if (name === 'index' || name === 'results' || name === 'credits') return { index: name };
+  if (name === 'index' || name === 'guides' || name === 'modules' || name === 'results' || name === 'credits') return { index: name };
   if (Object.hasOwn(OLD, name)) return OLD[name];
   const [id, tail] = name.split('-');
   const stop = STOPS.findIndex((candidate) => candidate.id === id);

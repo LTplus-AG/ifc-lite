@@ -306,3 +306,61 @@ fn narrower_opening_preserves_both_millimetre_strips() {
         assert!((volume - expected).abs() < expected * 0.02, "local={local}: volume {volume}");
     }
 }
+
+/// The engulfed wall with an opening of this outline and height instead of its box.
+fn with_outline(ring: &[[f64; 2]], height: &str) -> String {
+    let points: String =
+        ring.iter().enumerate().map(|(i, [x, y])| format!("#{}=IFCCARTESIANPOINT(({x:?},{y:?}));\n", 200 + i)).collect();
+    let refs: String = (0..ring.len()).map(|i| format!("#{},", 200 + i)).collect();
+    let outline = format!("{points}#250=IFCPOLYLINE(({refs}#200));\n#61=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,'',#250);");
+    let (old_outline, old_solid) =
+        ("#61=IFCRECTANGLEPROFILEDEF(.AREA.,'',#42,2.4,0.3);", "#62=IFCEXTRUDEDAREASOLID(#61,#8,#6,3.4);");
+    assert!(IFC.contains(old_outline) && IFC.contains(old_solid));
+    IFC.replace(old_outline, &outline).replace(old_solid, &format!("#62=IFCEXTRUDEDAREASOLID(#61,#8,#6,{height});"))
+}
+
+fn engulfed_cut(content: &str, local: bool) -> (Mesh, bool) {
+    let mut decoder = EntityDecoder::with_index(content, build_entity_index(content));
+    let router = GeometryRouter::with_scale_and_local_frame(1.0, local);
+    let wall = decoder.decode_by_id(ENGULFED_WALL).unwrap();
+    let out = router.process_element_with_voids(&wall, &mut decoder, &build_void_index(content)).unwrap();
+    (out, router.host_consumed_by_void(ENGULFED_WALL))
+}
+
+/// #15296: the opening reaches past the wall, or ends on its faces, and has a notch 0.4 m
+/// wide. What the notch keeps out of the opening stays: 10 mm, half or all of the thickness.
+#[test]
+fn a_notch_in_an_engulfing_opening_keeps_its_piece_of_the_wall() {
+    // Half the length and thickness of the opening, its height, and how deep the notches go.
+    let past_the_wall = (1.2, 0.15, "3.4", vec![-0.04, 0.0, 0.1]);
+    let on_its_faces = (1.0, 0.05, "3.", vec![-0.04, 0.0]);
+    for (x, y, height, notches) in [past_the_wall, on_its_faces] {
+        for notch in notches {
+            let ring = [[-x, -y], [0.3, -y], [0.3, notch], [0.7, notch], [0.7, -y], [x, -y], [x, y], [-x, y]];
+            let content = with_outline(&ring, height);
+            let thickness = notch.min(0.05) + 0.05;
+            for local in [true, false] {
+                let name = format!("opening to {y}, notch to {notch}, local={local}");
+                let (mesh, consumed) = engulfed_cut(&content, local);
+                assert!(!consumed && !mesh.is_empty(), "{name}: the whole wall is gone");
+                let (volume, expected) = (mesh_volume(&mesh), 0.4 * thickness * 3.0);
+                assert!((volume - expected).abs() < expected * 0.01, "{name}: {volume} m3, expected {expected}");
+                let (min, max) = mesh.bounds();
+                for (size, expected) in [(max.x - min.x, 0.4), (max.y - min.y, thickness), (max.z - min.z, 3.0)] {
+                    assert!((f64::from(size) - expected).abs() < 1e-4, "{name}: {size} m, expected {expected}");
+                }
+            }
+        }
+    }
+}
+
+/// A notch that ends before the wall leaves nothing of it.
+#[test]
+fn a_notch_beside_the_wall_still_removes_it() {
+    let ring = [[-1.2, -0.15], [0.3, -0.15], [0.3, -0.1], [0.7, -0.1], [0.7, -0.15], [1.2, -0.15], [1.2, 0.15], [-1.2, 0.15]];
+    let content = with_outline(&ring, "3.4");
+    for local in [true, false] {
+        let (mesh, consumed) = engulfed_cut(&content, local);
+        assert!(mesh.is_empty() && consumed, "local={local}: {} triangles", mesh.triangle_count());
+    }
+}

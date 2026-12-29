@@ -8,14 +8,14 @@
  */
 
 import { StringTable } from '@ifc-lite/data';
-import { extractProperties, isTypedPropertyValue, parseV5aKey, V5A_ATTR_PREFIX, type ComposedNode } from '@ifc-lite/ifcx';
+import { extractProperties, isTypedPropertyValue, parseUserKey, parseV5aKey, type ComposedNode } from '@ifc-lite/ifcx';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { getEffectiveEntityIndex } from './effective-index.js';
 import {
   createIfc5RootAttributeReader, IFCX_ROOT_ATTR_KEYS, isIfcxRootText, type Ifc5RootAttributeReader, type Ifc5RootAttributes,
 } from './ifc5-effective-rows.js';
-import { IFC5_KNOWN_PROP_NAMES } from './ifc5-export-helpers.js';
+import { IFC5_KNOWN_PROP_NAMES, setMemberKey } from './ifc5-export-helpers.js';
 import { projectsAsOpened } from './ifc5-project-units.js';
 import { filterProjectedIfcxRootPsets, isStepTypeObject, readPsetsForIfc5, writePsetProperties } from './ifc5-pset-properties.js';
 import { Ifc5PropertyUnits } from './ifc5-property-units.js';
@@ -68,7 +68,7 @@ function statedBy(key: string, value: unknown, source: Members, baseQuantities: 
   const node: ComposedNode = { path: '', attributes: new Map([[key, value]]), children: new Map() };
   const properties = extractProperties(new Map([['', node]]), new Map([['', 1]]), new StringTable()).getForEntity(1);
   const qualified = parseV5aKey(key);
-  const name = qualified?.name ?? key.slice(key.lastIndexOf('::') + 2);
+  const name = (qualified ?? parseUserKey(key))?.name ?? key.slice(key.lastIndexOf('::') + 2);
   // What gives no property is a quantity, or an attribute that is neither.
   const candidates = properties.length > 0 ? properties.flatMap((set) => set.properties.map((property): [string, string] => [set.name, property.name]))
     : (qualified ? [qualified.setName] : baseQuantities).map((set): [string, string] => [set, name]);
@@ -159,7 +159,7 @@ export function removedValues(
             || (repeats !== undefined && edited.names.has(repeats)));
           const lost = stated.filter(([set, name]) => !current.has(set, name));
           // The new value of an edited member is in the file under this exporter's own key.
-          const replaced = stated.length > 0 && stated.every(([set, name]) => !current.isSame(source, set, name) && Object.hasOwn(attributes, `${V5A_ATTR_PREFIX}${set}::${name}`));
+          const replaced = stated.length > 0 && stated.every(([set, name]) => !current.isSame(source, set, name) && Object.hasOwn(attributes, setMemberKey(set, name)));
           if (outdated || replaced || (lost.length > 0 && (lost.length === stated.length || !onlyKnown)) || (repeats !== undefined && !current.hasValue(repeats, value))) gone.push(key);
         }
       }

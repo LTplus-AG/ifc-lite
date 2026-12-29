@@ -57,6 +57,9 @@ pub struct DataModelExtraction {
     pub model: DataModel,
     /// STEP instances the scan saw, before any narrowing.
     pub total_entities: usize,
+    /// A project with unreadable units. A cache writer cannot represent
+    /// this refusal, even when it omits the material and spatial tables.
+    pub unreadable_length_project: Option<u32>,
 }
 
 /// Metadata for a single IFC entity.

@@ -53,7 +53,7 @@ async function fromStep(): Promise<Source> {
   return { store, text: new Ifc5Exporter(store).export(ALL).content };
 }
 async function fromIfcx(): Promise<Source> {
-  // The parser leaves the description of a STEP element out of its table, and the exporter with it. An edit is written.
+  // Reopen the IFCX export after an explicit Description edit.
   const { store } = await fromStep();
   const view = viewOf(store);
   view.setAttribute(20, 'Description', 'a wall');
@@ -179,11 +179,15 @@ describe('a changes-only file over its source has what a full export has (#15040
     const { store, text } = await SOURCES[from as keyof typeof SOURCES]();
     const view = viewOf(store, false);
     view.setAttribute(wallOf(store), 'Description', '');
-    const over = await laidOver(text, changesOf(store, view).content);
+    const changes = changesOf(store, view).content;
+    const over = await laidOver(text, changes);
     const source = walls(await readIfcx(text));
     const wall = source[guid(20)] as { values: string[] };
-    // The reader of a file with short keys lists the description among the properties too.
-    const values = wall.values.filter((value) => value !== 'IFC Properties.Description = a wall');
+    // The same IFCX key supplies the entity description and its property row (#14977).
+    const descriptionRow = 'IFC Properties.Description = a wall';
+    expect(wall.values).toContain(descriptionRow);
+    expect(attributesOf(changes)['bsi::ifc::prop::Description']).toBeNull();
+    const values = wall.values.filter((value) => value !== descriptionRow);
     expect(over).toEqual({ ...source, [guid(20)]: { ...wall, description: '', values } });
   });
 

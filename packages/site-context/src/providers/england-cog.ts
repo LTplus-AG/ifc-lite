@@ -5,6 +5,7 @@
 import { openCog } from '@ifc-lite/geodata-ch';
 import type { ContextDatasetDescriptor } from '../catalog/types.js';
 import type { ContextSnapshotSource } from '../snapshot-types.js';
+import { boundedBlocks } from './bounded-blocks.js';
 import { elevationRangeClient } from './elevation-range.js';
 import type { ElevationCogSource } from './elevation-types.js';
 
@@ -98,28 +99,6 @@ function tileId(e: number, n: number) {
   return `${alphabet[first]}${alphabet[second]}${Math.floor(e / 10000) % 10}${Math.floor(n / 10000) % 10}${n % 10000 ? 'n' : 's'}${e % 10000 ? 'e' : 'w'}_DTM_1m`;
 }
 
-/** geotiff inflates a block whole, whatever it unpacks to. This refuses one that unpacks to more than it declares. */
-async function boundedBlocks(blockBytes: number) {
-  const { Pool } = await import('geotiff');
-  return new class extends Pool {
-    constructor() { super(0); }
-    override bindParameters(...parameters: Parameters<InstanceType<typeof Pool>['bindParameters']>) {
-      const decoder = super.bindParameters(...parameters);
-      return { decode: async (block: ArrayBufferLike) => {
-        const reader = new Blob([new Uint8Array(block).slice()]).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
-        for (let size = 0; ;) {
-          const { done, value } = await reader.read();
-          if (done) return decoder.decode(block);
-          size += value.byteLength;
-          if (size <= blockBytes) continue;
-          await reader.cancel();
-          throw new RangeError('DTM block unpacks to more than its declared size');
-        }
-      } };
-    }
-  }();
-}
-
 async function readTile(e: number, n: number, bounds: EnglandTerrainBounds, fetcher: typeof fetch,
   signal: AbortSignal, usage: { requests: number; bytes: number; reservedBytes: number; decodedBytes: number }) {
   // The STAC collection publishes assets at this deterministic OS 5 km grid path.
@@ -160,7 +139,7 @@ async function readTile(e: number, n: number, bounds: EnglandTerrainBounds, fetc
   const bytes = blocks * bw * bh * 4;
   if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > BUDGET.maxDecodedBytes - usage.decodedBytes) throw new RangeError('DTM block budget exceeded');
   usage.decodedBytes += bytes;
-  const samples = await image.readRasters({ window, interleave: true, samples: [0], signal, pool: await boundedBlocks(bw * bh * 4) });
+  const samples = await image.readRasters({ window, interleave: true, samples: [0], signal, pool: await boundedBlocks(bw * bh * 4, 'DTM') });
   if (!(samples instanceof Float32Array) || samples.length !== (window[2] - window[0]) * (window[3] - window[1])) throw new Error('Malformed DTM samples');
   return { samples, pin, window, noData: image.getGDALNoData() };
 }

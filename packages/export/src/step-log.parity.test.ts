@@ -187,6 +187,19 @@ describe('mutation-log STEP export parity with the Rust writer (#5941)', () => {
     const result = new StepExporter(store, view).export({ schema: 'IFC4', timeStamp: fixture.timeStamp });
     return new TextDecoder().decode(result.content);
   };
+  it('keeps a new quantity on the wall removed from a shared relationship (#15532)', async () => {
+    const reverse: { log: Case['log']; quantities: Array<[string, number]> } = JSON.parse(readFileSync(
+      new URL('../../../rust/export/tests/fixtures/step_log_removed_quantity_owner.json', import.meta.url), 'utf8',
+    ));
+    const source = 'several-sets-typed';
+    const before = await parse(`${fixture.sources[source].join('\n')}\n`);
+    const after = await parse(await exportLog(source, reverse.log));
+    const sets = extractQuantitiesOnDemand(after, 1);
+    expect(sets.map(set => set.name)).toEqual(['Qto_C']);
+    expect(sets[0].quantities.map(q => [q.name, q.value])).toEqual(reverse.quantities);
+    expect(extractQuantitiesOnDemand(after, 2)).toEqual(extractQuantitiesOnDemand(before, 2));
+  });
+
   // #7682: logs BOTH writers refuse; the Rust half errs with the same message
   // (`step_log_parity.rs::logs_both_writers_refuse_are_refused_with_the_shared_message`).
   it('carries refusedByBothCases', () => {
@@ -221,5 +234,42 @@ describe('mutation-log STEP export parity with the Rust writer (#5941)', () => {
         warn.mockRestore();
       }
     });
+  }
+});
+
+it('keeps the same-name quantity sets in multi-set relation order (#15056)', async () => {
+  const orderFixture: {
+    source: string[];
+    cases: Array<{ sets: number[]; members: string[] }>;
+  } = JSON.parse(readFileSync(new URL('../../../rust/export/tests/fixtures/step_log_quantity_order_vectors.json', import.meta.url), 'utf8'));
+
+  for (const testCase of orderFixture.cases) {
+    const definitions = testCase.sets.map(id => `#${id}`).join(',');
+    const text = [
+      ...orderFixture.source,
+      `#40=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA040',$,$,$,(#1),IFCPROPERTYSETDEFINITIONSET((${definitions})));`,
+      'ENDSEC;', 'END-ISO-10303-21;', '',
+    ].join('\n');
+    const store = await parse(text), view = new MutablePropertyView(null, 'model');
+    configure(view, store);
+    view.importMutations(JSON.stringify({ mutations: [
+      { id: 'edit', timestamp: 0, modelId: 'model', type: 'UPDATE_QUANTITY',
+        entityId: 1, psetName: 'Qto_C', propName: 'Edited', newValue: 7, quantityType: 0 },
+    ] }));
+    const { content } = new StepExporter(store, view).export({ schema: 'IFC4' });
+    const step = new TextDecoder().decode(content), sets = new Map<string, string>();
+    const quantities = new Map<string, { name: string; value: number }>();
+    const relations: string[] = [];
+    for (const line of step.split('\n')) {
+      const quantity = /^(#\d+)=IFCQUANTITYLENGTH\('([^']+)',\$,\$,([^,]+),/.exec(line);
+      if (quantity) quantities.set(quantity[1], { name: quantity[2], value: Number(quantity[3]) });
+      const set = /^(#\d+)=IFCELEMENTQUANTITY\(.*,(?:\((#\d+)\))\);$/.exec(line);
+      if (set) sets.set(set[1], set[2]);
+      const relation = /^#\d+=IFCRELDEFINESBYPROPERTIES\(.*?,\(#1\),(#\d+)\);$/.exec(line);
+      if (relation) relations.push(relation[1]);
+    }
+    const attached = relations.map(id => quantities.get(sets.get(id) ?? ''));
+    expect(attached.map(q => q?.name)).toEqual(testCase.members);
+    expect(attached.find(q => q?.name === 'Edited')?.value).toBe(7);
   }
 });

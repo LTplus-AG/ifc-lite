@@ -2,12 +2,15 @@
 <footer id="index" class="index" aria-labelledby="index-h">
   <div class="index-head">
     <h2 id="index-h" tabindex="-1">Sheet index</h2>
+    <nav aria-label="Index sections">
+      <a href="#index">Sheets</a><a href="#guides">Docs</a><a href="#modules">Packages</a><a href="#results">Results</a><a href="#credits">Credits</a>
+    </nav>
     <button class="btn" type="button" data-close-index hidden>Close</button>
   </div>
   <div class="index-body">
     <nav aria-label="All sheets"><ol class="register"><!-- register --></ol></nav>
     <div class="index-side">
-      <section aria-labelledby="docs-h">
+      <section id="guides" aria-labelledby="docs-h">
         <h3 id="docs-h">Documentation</h3>
         <ul>
           <li><a href="/docs/">All documentation</a></li>
@@ -21,7 +24,7 @@
           <li><a href="/docs/guide/desktop/">Your own desktop app</a> <span class="fine">we ship none</span></li>
         </ul>
       </section>
-      <section aria-labelledby="pack-h">
+      <section id="modules" aria-labelledby="pack-h">
         <h3 id="pack-h">Packages</h3>
         <ul class="packs">
           <li><a href="https://www.npmjs.com/package/create-ifc-lite">create-ifc-lite</a><span>project templates</span></li>

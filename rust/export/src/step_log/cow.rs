@@ -21,7 +21,8 @@ use super::jsval::JsVal;
 use super::live_members::LiveMember;
 use super::pass::Pass;
 use super::readers;
-use super::refilter::detach_related_objects;
+use super::relation_splits::{split_relation, DetachedBySet, RelationIndex, SplitIds};
+use super::unit_kind::record_keeps_unit;
 
 /// `IfcPropertyEnumeration.EnumerationValues`: a positional edit of this slot
 /// changes what the enumeration allows.
@@ -56,6 +57,10 @@ pub(crate) struct SourceEnumeration {
     pub(crate) declared_data_type: Option<Option<String>>,
 }
 
+#[path = "cow_namesakes.rs"]
+mod namesakes;
+pub(crate) use namesakes::namesake_sources;
+
 /// Source set and relationship candidates by regenerated name.
 #[derive(Default)]
 pub(crate) struct SourceSets<M> {
@@ -63,12 +68,16 @@ pub(crate) struct SourceSets<M> {
     // the per-name state so there is only one index for a set and its members.
     by_name: HashMap<String, usize>,
     records: Vec<Option<SourceSet<M>>>,
+    /// The source sets that share their name with another one (#15377).
+    namesakes: namesakes::Namesakes<M>,
 }
 
 pub(crate) struct SourceSet<M> {
     pub(crate) set: u32,
     pub(crate) rels: Vec<u32>,
     pub(crate) members: M,
+    /// A type reaches this set by a relationship only, beside another of its name.
+    pub(crate) related_only: bool,
 }
 
 impl<M: Default> SourceSets<M> {
@@ -88,7 +97,7 @@ impl<M: Default> SourceSets<M> {
         }
 
         self.by_name.insert(name.to_string(), self.records.len());
-        self.records.push(Some(SourceSet { set, rels: rel.into_iter().collect(), members: M::default() }));
+        self.records.push(Some(SourceSet { set, rels: rel.into_iter().collect(), members: M::default(), related_only: false }));
         self.records.last_mut()?.as_mut().map(|source| &mut source.members)
     }
 
@@ -100,8 +109,9 @@ impl<M: Default> SourceSets<M> {
 /// The shared sets one collection pass has taken an edited owner off.
 #[derive(Default)]
 pub(crate) struct SharedSetDetachments {
-    /// `(rel, set, detached elements)`, in first-detach order.
-    by_rel: Vec<(u32, u32, HashSet<u32>)>,
+    /// Each relation with the elements taken off each of its sets, in first-detach order.
+    by_rel: Vec<(u32, DetachedBySet)>,
+    at: HashMap<u32, usize>,
     /// Type-owned set -> the type objects whose own copy replaces it.
     type_owned: Vec<(u32, HashSet<u32>)>,
 }
@@ -109,12 +119,11 @@ pub(crate) struct SharedSetDetachments {
 impl SharedSetDetachments {
     /// `detach`: `entity` gets its own copy of the set `rel` relates it to.
     pub(crate) fn detach(&mut self, rel: u32, set: u32, entity: u32) {
-        match self.by_rel.iter_mut().find(|(r, _, _)| *r == rel) {
-            Some(entry) => {
-                entry.2.insert(entity);
-            }
-            None => self.by_rel.push((rel, set, HashSet::from([entity]))),
-        }
+        let at = *self.at.entry(rel).or_insert_with(|| {
+            self.by_rel.push((rel, DetachedBySet::new()));
+            self.by_rel.len() - 1
+        });
+        self.by_rel[at].1.entry(set).or_default().insert(entity);
     }
 
     /// `withholdTypeOwned`: type object `ty` drops `set` from `HasPropertySets`.
@@ -128,28 +137,25 @@ impl SharedSetDetachments {
     }
 
     /// `settle`, on the export's own omission predicate (`isOmittedFromPassOutput`).
-    pub(crate) fn settle(
-        self,
-        pass: &mut Pass<'_, '_>,
-        related_by_rel: &HashMap<u32, Vec<u32>>,
-        rels_by_entity: &HashMap<u32, Vec<(u32, u32)>>,
-        aggregate_definitions: &HashMap<u32, Vec<u32>>,
-    ) -> Result<(), super::values::Unwritable> {
+    pub(crate) fn settle(self, pass: &mut Pass<'_, '_>, index: &RelationIndex) -> Result<(), super::values::Unwritable> {
         // Every touched set is a candidate; it is withheld only once no
         // surviving relation or type object names it (#9296, #12647).
         let mut candidates: HashSet<u32> = self.type_owned.iter().map(|(set, _)| *set).collect();
         let mut still_named: HashSet<u32> = HashSet::new();
-        let mut touched_rels: HashSet<u32> = HashSet::new();
-        for (rel, set, detached) in self.by_rel {
-            touched_rels.insert(rel);
-            candidates.insert(set);
-            let related = related_by_rel.get(&rel).map(Vec::as_slice).unwrap_or(&[]);
-            if related.iter().any(|id| !detached.contains(id) && !pass.is_omitted(*id)) {
-                pass.detached.insert(rel, detached);
-                still_named.insert(set);
+        let mut ids = SplitIds::default();
+        for (rel, detached) in &self.by_rel {
+            candidates.extend(detached.keys());
+            let relation = index.get(*rel);
+            let split = relation.and_then(|relation| {
+                split_relation(relation, detached, &|id| !pass.is_omitted(id), &mut |part| ids.mint(pass, *rel, part), pass.target_ifc2x3)
+            });
+            let (Some(relation), Some(split)) = (relation, split) else {
+                pass.skip.insert(*rel);
                 continue;
-            }
-            pass.skip.insert(rel);
+            };
+            pass.splits.insert(*rel, split);
+            let kept = |gone: &HashSet<u32>| relation.related.iter().any(|id| !gone.contains(id) && !pass.is_omitted(*id));
+            still_named.extend(detached.iter().filter(|(_, gone)| kept(gone)).map(|(set, _)| *set));
         }
         // A set a narrowed relation keeps needs no scan: the usual case for a shared set.
         candidates.retain(|set| !still_named.contains(set));
@@ -157,28 +163,17 @@ impl SharedSetDetachments {
             return Ok(());
         }
         let owners_of = |set: u32| self.type_owned.iter().find(|(s, _)| *s == set).map(|(_, o)| o);
-        for (&entity, rels) in rels_by_entity {
-            if pass.is_omitted(entity) {
+        for (rel, relation) in index.iter() {
+            if pass.skip.contains(rel) || relation.related.iter().all(|id| pass.is_omitted(*id)) {
                 continue;
             }
-            for &(rel, set) in rels {
-                if touched_rels.contains(&rel) || !candidates.contains(&set) {
-                    continue;
-                }
-                if !pass.skip.contains(&rel) {
+            // For a set detached on this relation, the surviving owners were
+            // checked above. Other sets on the same relation still have owners.
+            let detached = self.at.get(rel).map(|&at| &self.by_rel[at].1);
+            for &set in &relation.set_ids {
+                if candidates.contains(&set) && detached.is_none_or(|sets| !sets.contains_key(&set)) {
                     still_named.insert(set);
                 }
-            }
-        }
-        for (&rel, sets) in aggregate_definitions {
-            if pass.skip.contains(&rel) {
-                continue;
-            }
-            let detached = pass.detached.get(&rel);
-            if related_by_rel[&rel].iter().any(|owner| {
-                !pass.is_omitted(*owner) && !detached.is_some_and(|ids| ids.contains(owner))
-            }) {
-                still_named.extend(sets.iter().copied().filter(|set| candidates.contains(set)));
             }
         }
         candidates.retain(|set| !still_named.contains(set));
@@ -322,6 +317,7 @@ pub(crate) fn edited_source_enumerations(pass: &Pass<'_, '_>, entity: u32, set_n
 /// reference as its record carries it, for every member the session EDITED without naming a unit of its
 /// own. An edit changes the value, not the unit it is measured in, and a
 /// regenerated member can only name a length unit from the symbol it carries.
+/// An edit to another kind of measure, or to text, leaves the unit behind (#14996).
 /// A repeated name lists every live occurrence in set order, `None` where that
 /// occurrence carries no unit to keep, as the rows list them.
 pub(crate) fn edited_source_member_units(pass: &Pass<'_, '_>, entity: u32, set_name: &str, members: &[LiveMember]) -> HashMap<String, Vec<Option<u32>>> {
@@ -331,11 +327,13 @@ pub(crate) fn edited_source_member_units(pass: &Pass<'_, '_>, entity: u32, set_n
         if edit.unit.is_some() {
             continue;
         }
-        let slot = match m.ty.to_uppercase().as_str() {
+        let ty = m.ty.to_uppercase();
+        let slot = match ty.as_str() {
             "IFCPROPERTYBOUNDEDVALUE" => Some(4),
             "IFCPROPERTYSINGLEVALUE" | "IFCPROPERTYLISTVALUE" => Some(3),
             _ => None,
         };
+        let slot = slot.filter(|_| record_keeps_unit(&ty, &m.attrs, edit));
         let unit = slot.and_then(|s| m.attrs.get(s)?.as_num()).map(|n| n as u32);
         units.entry(m.name.clone()).or_default().push(unit);
     }
@@ -366,7 +364,12 @@ impl ReuseByName {
     #[inline(never)] // Kept out of line for the engine WASM size (#12655).
     pub(crate) fn offer(&mut self, pass: &Pass<'_, '_>, entity: u32, name: &str, set: u32, rel: Option<u32>, live: &[LiveMember]) {
         if let Some(members) = self.note(name, set, rel) {
-            if !is_deleted_self_set(pass, entity, name) {
+            if is_deleted_self_set(pass, entity, name) {
+                // A restored set gives just the members the session's own set left out (`merge_restored`, #15365).
+                for member in live.iter().filter(|_| pass.overlay.attachments.is_restored(entity, (set, rel))) {
+                    members.atoms.entry(member.name.clone()).or_default().push(member.id);
+                }
+            } else {
                 members.atoms = unmodified_source_members(pass, entity, name, live);
                 members.enums = edited_source_enumerations(pass, entity, name, live);
                 members.units = edited_source_member_units(pass, entity, name, live);
@@ -378,19 +381,10 @@ impl ReuseByName {
 /// `retainReusedSourceMembers`: keep every atom a regenerated copy references.
 pub(crate) fn retain_reused_source_members<'m>(pass: &mut Pass<'_, '_>, all: impl Iterator<Item = &'m ReuseByName>) {
     for sets in all {
-        for source in sets.records.iter().flatten() {
+        for source in sets.records.iter().flatten().chain(sets.namesakes.values()) {
             for id in source.members.atoms.values().flatten() {
                 pass.skip.remove(id);
             }
         }
-    }
-}
-
-/// `detachRelatedObjects`: the elements that got their own copy leave a
-/// shared relation's `RelatedObjects`. `None` withholds the line.
-pub(crate) fn detach(pass: &Pass<'_, '_>, id: u32, line: String) -> Option<String> {
-    match pass.detached.get(&id) {
-        Some(detached) => detach_related_objects(&line, detached),
-        None => Some(line),
     }
 }

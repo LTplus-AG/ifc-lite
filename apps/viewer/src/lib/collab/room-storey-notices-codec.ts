@@ -11,6 +11,8 @@ export interface StoreyNoticeDetails { readonly more?: boolean }
 export const ROOM_STOREY_NOTICE_LIMIT = 256;
 export const MAX_AUTHORS_PER_CHILD = 16;
 export const MAX_PARENTS = 16;
+/** A fold can keep one peer more than either vector has: each bucket's only author, known to the other bucket. */
+const MAX_WATERMARKS = 2 * MAX_PARENTS;
 export const MAX_BUCKETS = 32;
 export const MAX_OVERFLOWS = 32;
 export const MAX_OBSERVED_AUTHORS = 1024;
@@ -94,7 +96,7 @@ export const overflowKeyFor = (author: string) => `${OVERFLOW_PREFIX}${author}`;
 export const compareOldest = (a: { s: number; key: string }, b: { s: number; key: string }) =>
   (a.s - b.s) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
 
-function readClockMap(raw: unknown, allowZero = false): Record<string, number> {
+function readClockMap(raw: unknown, { allowZero = false, max = MAX_PARENTS } = {}): Record<string, number> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const out: Record<string, number> = {};
   let count = 0;
@@ -103,7 +105,7 @@ function readClockMap(raw: unknown, allowZero = false): Record<string, number> {
     const seq = (raw as Record<string, unknown>)[key];
     if (!authorId.test(key) || !validNonNegative(seq) || (!allowZero && seq === 0)) continue;
     out[key] = seq;
-    if (++count >= MAX_PARENTS) break;
+    if (++count >= max) break;
   }
   return out;
 }
@@ -330,14 +332,15 @@ export const validTrimmedChild = (child: unknown): child is string => typeof chi
 function readBucket(raw: unknown): TrimBucket | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
   const record = raw as Record<string, unknown>;
-  const t = readClockMap(record.t, true);
+  const t = readClockMap(record.t, { allowZero: true });
   const s = validNonNegative(record.s) ? record.s : maxClock(t);
   // A watermark alone cannot prove that another author edited this child.
   // Drop invalid witnesses before folding could lend them an unrelated author.
   const children = maxClock(t) > 0 && Array.isArray(record.children)
     ? record.children.slice(0, MAX_PARENTS).filter(validTrimmedChild)
     : [];
-  return { children, s, t, w: readClockMap(record.w), x: Boolean(record.x) };
+  // Keys come in numeric order, so a lower limit forgets the peer with the highest client id, and warns it for nothing.
+  return { children, s, t, w: readClockMap(record.w, { max: MAX_WATERMARKS }), x: Boolean(record.x) };
 }
 
 export function readOverflow(key: string, value: unknown): Overflow | undefined {

@@ -8,6 +8,43 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Core WASM non-sort size trim (`perf/wasm-size-trim-non-sort`)
+
+**Pending measurement (bit-identical refactor, disjoint from sort compaction).**
+Trims single-thread core WASM code size without altering geometry output, public
+API surfaces, or native hot-loop codegen:
+- **Scoped `[profile.wasm-core]` cold leaf overrides:** moves cold image/deflate
+  decoders (`png`, `jpeg-decoder`, `flate2`, `miniz_oxide`, `fdeflate`,
+  `crc32fast`, `simd-adler32`, `adler2`, `zlib-rs`), rare exact fallback crates
+  (`num-bigint`, `num-rational`, `num-integer`), and cold
+  serialization/interop/panic/async/tracing leaves (`serde`, `serde_core`,
+  `serde_json`, `itoa`, `zmij`, `console_error_panic_hook`,
+  `wasm-bindgen-shared`, `futures-*`, `tracing`, `tracing-core`, `once_cell`)
+  to size optimization on WASM core builds only; workspace crates and hot
+  geometry/parsing dependencies (including `bnum`) stay at speed optimization.
+- **Non-generic `FixedInt` `wasm32` arithmetic & out-of-line `bnum` bridge:**
+  routes `wasm32` `checked_add`/`checked_sub`/`checked_mul` and u32-digit
+  schoolbook multiplication through shared slice-based `#[inline(never)]`
+  helpers instead of stamping width-specialized copies across all widths and
+  call sites, while leaving native const-generic limb arithmetic unchanged.
+- **Cold exact-rational and error constructors:** marks `kernel/rational`
+  fallback helpers, `contact_stability`, `rational_height_span`,
+  `Error::geometry`/`Error::geometry_fmt`, `ifc_lite_core::Error::{parse,unexpected}`,
+  and `csg_console` formatting `#[cold] #[inline(never)]`, routing high-density
+  formatted geometry errors through `Error::geometry_fmt(format_args!(...))`.
+- **Dead `wasm32` stderr elimination & `plane_weld::promote` deduplication:**
+  compiles out no-op `eprintln!` fallback branches in `diag_warn!`/`diag_debug!`
+  and `report_sink::emit` on browser `wasm32-unknown-unknown` (preserving
+  `observability` tracing, WASI stderr, and native stderr), and shares one
+  non-generic body for `plane_weld::promote`.
+- **WASM-only out-of-lining of whole-mesh `#[inline]` helpers, JS property
+  setters, and internal SipHash consolidation:** keeps whole-mesh helpers
+  (`Mesh::merge`/`bounds`, `calculate_normals`, `transform_mesh_local`,
+  extrusion/tessellation builders) out-of-line on `wasm32` only (native stays
+  `#[inline]`), moves `set_js_prop` and `js_serialize` field setters out of
+  line, and converts order-independent internal `std::collections::HashMap`/
+  `HashSet` instances to `FxHashMap`/`FxHashSet`.
+
 ## Large-pack IDS linting (`perf/ids-lint-large-packs`)
 
 **Shipped: linear-time node sharing, candidate ranking, and cross-spec overlap checks in `@ifc-lite/ids-authoring`.**
@@ -9570,5 +9607,27 @@ wall joins. The compact index can skip unrelated source bytes directly from
 its type column. Keep every record of a matching ID in scan order because
 point lookups lose earlier duplicates. Reuse the existing live override and
 creation checks, and keep the complete scan when retypes can bring other
-classes into the result. Ownership checks still need the full inverse. Measure
-with a fresh store and a selection because reopening hides this cost.
+classes into the result. Ownership checks still need every class that can hold
+the record (see the next section). Measure with a fresh store and a selection
+because reopening hides this cost.
+
+## First move of an element (#15459)
+
+**Measured win, not the whole cost.** Copy-on-write placements (#15403) ask who
+else uses the placement, its axis, point and directions. The first question built
+the inverse of the whole file. The schema already says which classes can name such
+a record, so property, quantity, face and material records are never read. Classes
+missing from the schema tables are still read, which keeps vendor records safe.
+Only placement records are narrowed: a check on any other shared record, such as a
+wall axis on resize, still reads the whole file once per model.
+
+**Lesson:** the viewer keeps sources from 32 MiB in compressed blocks, and there
+the number of block inflations counts, not only the bytes read. One scan per target
+class read few records but inflated the file three times, because the block cache is
+smaller than the file. One scan for the whole placement chain inflates it once.
+
+**Rejected:** reusing one ref array and replacing the per-record `Set` in the scan.
+Repeated runs showed no gain.
+
+**Open:** placements stand all over a file, so nearly every block is still inflated
+once. Going lower needs the placement references kept from the parse.

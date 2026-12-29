@@ -20,7 +20,7 @@ const EXPECTED_COMMANDS_BY_LANE = {
     'cargo test --locked -p ifc-lite-semantic-wasm --features meter-cli --bin meter-semantic-wasm',
     'cargo test -p ifc-lite-wasm --lib --features retained-browser retained_browser',
     'cargo clippy -p ifc-lite-wasm --features retained-browser --all-targets -- -D warnings',
-    'cargo test --locked -p ifc-lite-wasm --features ifcx-param-slice --test ifcx_param_slice',
+    'cargo test --locked -p ifc-lite-wasm --features ifcx-param-slice --test ifcx_param_slice --test ifcx_param_file',
     'cargo clippy --locked -p ifc-lite-wasm --features ifcx-param-slice --all-targets -- -D warnings',
     'cargo test --manifest-path rust/python/Cargo.toml',
     'cargo clippy -p ifc-lite-export --features parquet-bos --all-targets -- -D warnings',

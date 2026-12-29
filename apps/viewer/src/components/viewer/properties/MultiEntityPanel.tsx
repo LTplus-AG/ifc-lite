@@ -113,7 +113,7 @@ function EntityDataSection({
 
   const quantities: QuantitySet[] = useMemo(() => (entityNode ? entityNode.quantities() : []), [entityNode]);
 
-  const quantityUnitContext = useCurrentProjectUnits(dataStore as IfcDataStore | null, headerMutationViews.get(entityRef.modelId === 'legacy' ? '__legacy__' : entityRef.modelId));
+  const quantityUnitContext = useCurrentProjectUnits(dataStore as IfcDataStore | null, headerMutationViews.get(entityRef.modelId === 'legacy' ? '__legacy__' : entityRef.modelId), entityRef.expressId);
   const projectUnits = quantityUnitContext.value ?? ProjectUnits.empty();
   const unitDisplayOverrides = useViewerStore((s) => s.unitDisplayOverrides);
   const georefMutations = useViewerStore((s) => s.georefMutations);

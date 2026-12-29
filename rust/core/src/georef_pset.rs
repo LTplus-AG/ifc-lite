@@ -14,7 +14,7 @@
 //! the whole property-set path and are only ever reached from
 //! `GeoRefExtractor::extract` when no `IfcMapConversion` is present.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use super::georef_operation::{
     apply_rigid_translation, plane_angle_label_to_degrees, project_plane_angle_unit_to_degrees, typed_measure,
@@ -245,8 +245,8 @@ impl GeoRefExtractor {
     fn read_operation_psets(
         decoder: &mut EntityDecoder,
         operation_psets: &[u32],
-    ) -> Result<(HashMap<String, DecodedEntity>, bool)> {
-        let mut props: HashMap<String, DecodedEntity> = HashMap::new();
+    ) -> Result<(FxHashMap<String, DecodedEntity>, bool)> {
+        let mut props: FxHashMap<String, DecodedEntity> = FxHashMap::default();
         let mut placement_refused = false;
         for &pset_id in operation_psets {
             let pset = decoder.decode_by_id(pset_id)?;

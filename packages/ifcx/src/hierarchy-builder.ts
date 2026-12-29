@@ -41,10 +41,11 @@ export function buildHierarchy(
   // A type sits in no spatial container, even when the file lists its node under one.
   const projectSpatial = buildSpatialNode(projectNode, pathToId, incomingEdgeNames, siblingEdgeNames, types);
 
-  // Build lookup maps
-  const byStorey = new Map<number, number[]>();
-  const byBuilding = new Map<number, number[]>();
-  const bySite = new Map<number, number[]>();
+  // A boundary element can belong to many rooms. Each ancestor keeps its
+  // first encounter order without scanning its growing list for every ID.
+  const storeys = new Map<number, Set<number>>();
+  const buildings = new Map<number, Set<number>>();
+  const sites = new Map<number, Set<number>>();
   const bySpace = new Map<number, number[]>();
   const storeyElevations = new Map<number, number>();
   const storeyHeights = new Map<number, number>();
@@ -56,10 +57,9 @@ export function buildHierarchy(
     null,
     null,
     null,
-    pathToId,
-    byStorey,
-    byBuilding,
-    bySite,
+    storeys,
+    buildings,
+    sites,
     bySpace,
     storeyElevations,
     elementToStorey
@@ -67,11 +67,12 @@ export function buildHierarchy(
 
   // Note: storeyHeights remains empty - uses on-demand property extraction
 
+  const byStorey = elementLists(storeys);
   return {
     project: projectSpatial,
     byStorey,
-    byBuilding,
-    bySite,
+    byBuilding: elementLists(buildings),
+    bySite: elementLists(sites),
     bySpace,
     storeyElevations,
     storeyHeights,
@@ -219,10 +220,9 @@ function populateMaps(
   currentStorey: number | null,
   currentBuilding: number | null,
   currentSite: number | null,
-  pathToId: Map<string, number>,
-  byStorey: Map<number, number[]>,
-  byBuilding: Map<number, number[]>,
-  bySite: Map<number, number[]>,
+  byStorey: Map<number, Set<number>>,
+  byBuilding: Map<number, Set<number>>,
+  bySite: Map<number, Set<number>>,
   bySpace: Map<number, number[]>,
   storeyElevations: Map<number, number>,
   elementToStorey: Map<number, number>
@@ -233,7 +233,7 @@ function populateMaps(
     if (node.elevation !== undefined) {
       storeyElevations.set(node.expressId, node.elevation);
     }
-    byStorey.set(node.expressId, []);
+    byStorey.set(node.expressId, new Set());
     // The storey's spaces are child nodes, not elements it contains, so they would sit on no storey. The STEP
     // builder maps them to it all the same (a selected space must resolve its storey, and a room list
     // reads a room's level through it); IFCX does too.
@@ -242,12 +242,14 @@ function populateMaps(
     }
   } else if (node.type === IfcTypeEnum.IfcBuilding) {
     currentBuilding = node.expressId;
-    byBuilding.set(node.expressId, []);
+    byBuilding.set(node.expressId, new Set());
   } else if (node.type === IfcTypeEnum.IfcSite) {
     currentSite = node.expressId;
-    bySite.set(node.expressId, []);
+    bySite.set(node.expressId, new Set());
   } else if (node.type === IfcTypeEnum.IfcSpace) {
-    bySpace.set(node.expressId, []);
+    // buildSpatialNode already deduplicated this room. Keep the lookup
+    // independent of the tree's mutable elements array.
+    bySpace.set(node.expressId, node.elements.slice());
   }
 
   // A space nested in another space is on the storey around them both (#14643).
@@ -256,21 +258,14 @@ function populateMaps(
     elementToStorey.set(node.expressId, currentStorey);
   }
 
-  // Add elements to appropriate maps
+  const storey = currentStorey === null ? undefined : byStorey.get(currentStorey);
+  const building = currentBuilding === null ? undefined : byBuilding.get(currentBuilding);
+  const site = currentSite === null ? undefined : bySite.get(currentSite);
   for (const elementId of node.elements) {
-    if (currentStorey !== null) {
-      pushUnique(byStorey, currentStorey, elementId);
-      elementToStorey.set(elementId, currentStorey);
-    }
-    if (currentBuilding !== null) {
-      pushUnique(byBuilding, currentBuilding, elementId);
-    }
-    if (currentSite !== null) {
-      pushUnique(bySite, currentSite, elementId);
-    }
-    if (node.type === IfcTypeEnum.IfcSpace) {
-      pushUnique(bySpace, node.expressId, elementId);
-    }
+    storey?.add(elementId);
+    building?.add(elementId);
+    site?.add(elementId);
+    if (currentStorey !== null) elementToStorey.set(elementId, currentStorey);
   }
 
   // Recurse to children
@@ -280,7 +275,6 @@ function populateMaps(
       currentStorey,
       currentBuilding,
       currentSite,
-      pathToId,
       byStorey,
       byBuilding,
       bySite,
@@ -364,13 +358,8 @@ function isSpaceBoundaryRelationshipClass(typeCode: string | undefined): boolean
   return typeof typeCode === 'string' && typeCode.startsWith('IfcRelSpaceBoundary');
 }
 
-function pushUnique(map: Map<number, number[]>, key: number, value: number): void {
-  const list = map.get(key);
-  if (!list) {
-    map.set(key, [value]);
-    return;
-  }
-  if (!list.includes(value)) {
-    list.push(value);
-  }
+function elementLists(members: Map<number, Set<number>>): Map<number, number[]> {
+  const lists = new Map<number, number[]>();
+  for (const [id, elements] of members) lists.set(id, [...elements]);
+  return lists;
 }

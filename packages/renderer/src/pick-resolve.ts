@@ -34,6 +34,13 @@ export interface PickResult {
    */
   worldXYZ?: { x: number; y: number; z: number };
   /**
+   * Set when a CPU raycast found `worldXYZ`, which then lies on the exact
+   * pointer ray. A GPU pick samples the centre of a texel instead and leaves
+   * the key off. `partial` means the scene draws something this raycast cannot
+   * test, so a nearer surface may be missing from the answer.
+   */
+  cpuRay?: 'complete' | 'partial';
+  /**
    * The `IfcRepresentationItem` the picked surface was built from (#2985), so
    * a host can drill from a clicked pane or frame down to its own entity
    * instead of stopping at the owning product. Same name and same value as

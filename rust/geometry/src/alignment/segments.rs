@@ -5,6 +5,8 @@
 //! Horizontal and vertical alignment segment representations and analytical /
 //! numerical evaluation helpers.
 
+use crate::math::tol;
+
 /// IFC4x1 `IfcTransitionCurveType` enumeration. The curvature varies
 /// from `start_curv` at `s=0` to `end_curv` at `s=L` along a profile
 /// that depends on the subtype.
@@ -109,7 +111,7 @@ pub(super) enum VSeg {
         parabola_constant: f64,
         is_convex: bool,
     },
-    /// Circular vertical curve using the highway-radius parabolic approximation.
+    /// Circular vertical curve, evaluated on its circle (see [`v_approximated`]).
     CircularArc {
         start: f64,
         length: f64,
@@ -238,13 +240,7 @@ pub(super) fn v_eval(seg: &VSeg, s: f64) -> (f64, f64) {
             parabola_constant,
             is_convex,
             ..
-        } => {
-            let sign = if *is_convex { -1.0 } else { 1.0 };
-            let k = parabola_constant.abs().max(1e-12);
-            let z = h0 + g0 * s + sign * (s * s) / (2.0 * k);
-            let slope = g0 + sign * s / k;
-            (z, slope)
-        }
+        } => parabola(*h0, *g0, signed_radius(*parabola_constant, *is_convex), s),
         VSeg::CircularArc {
             h0,
             g0,
@@ -252,11 +248,50 @@ pub(super) fn v_eval(seg: &VSeg, s: f64) -> (f64, f64) {
             is_convex,
             ..
         } => {
-            let sign = if *is_convex { -1.0 } else { 1.0 };
-            let r = radius.abs().max(1e-12);
-            let z = h0 + g0 * s + sign * (s * s) / (2.0 * r);
-            let slope = g0 + sign * s / r;
-            (z, slope)
+            let radius = signed_radius(*radius, *is_convex);
+            if v_approximated(seg) {
+                parabola(*h0, *g0, radius, s)
+            } else {
+                circle(*h0, *g0, radius, s)
+            }
         }
     }
+}
+
+/// Whether `seg` is a circular arc longer than its circle reaches. No height is
+/// right there, so the whole segment follows the parabola of the same radius
+/// and the alignment reports itself as approximate.
+pub(super) fn v_approximated(seg: &VSeg) -> bool {
+    let VSeg::CircularArc { length, g0, radius, is_convex, .. } = seg else {
+        return false;
+    };
+    let end = sine(*g0) + length / signed_radius(*radius, *is_convex);
+    end.abs() > 1.0 + tol::PARAM_EPS
+}
+
+/// The radius (or parabola constant), positive where the grade increases.
+fn signed_radius(radius: f64, is_convex: bool) -> f64 {
+    let radius = radius.abs().max(tol::RETAINED_MIN_LENGTH_M);
+    if is_convex { -radius } else { radius }
+}
+
+/// The sine of the angle a grade rises at.
+fn sine(grade: f64) -> f64 {
+    grade / 1.0_f64.hypot(grade)
+}
+
+fn parabola(h0: f64, g0: f64, radius: f64, s: f64) -> (f64, f64) {
+    (h0 + g0 * s + (s * s) / (2.0 * radius), g0 + s / radius)
+}
+
+/// Height and grade on the circle through the start point with start grade
+/// `g0`. The sine of the slope angle grows by `s / radius`. The height
+/// `radius * (cos0 - cos1)` is written as a quotient of sums: a nearly flat
+/// arc has a huge radius, and the difference of cosines would lose its rise.
+fn circle(h0: f64, g0: f64, radius: f64, s: f64) -> (f64, f64) {
+    let sin0 = sine(g0);
+    let cos0 = 1.0 / 1.0_f64.hypot(g0);
+    let sin1 = (sin0 + s / radius).clamp(-1.0, 1.0);
+    let cos1 = ((1.0 - sin1) * (1.0 + sin1)).sqrt();
+    (h0 + s * (sin0 + sin1) / (cos0 + cos1), sin1 / cos1)
 }

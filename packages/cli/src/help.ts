@@ -28,8 +28,12 @@ export function buildHelp(version: string): string {
               [--select "IfcWall, Pset_WallCommon.FireRating=2HR"]  IfcOpenShell-style selector (classes union with --type; properties AND with --where)
     structural <file.ifc> [--json]                Read analysis models, members, connections, loads, reactions and physical links
     props     <file.ifc> --id <N>                 All properties for a single entity
-    export    <file.ifc> --format csv|json|ifc|obj|gltf|glb|jsonld|step|ifcx|usd|usdz|3dm|hbjson|dfjson|cityjson|cityjsonseq|geoparquet  Export data / geometry / energy / city model
+    export    <file.ifc> --format csv|json|ifc|obj|gltf|glb|jsonld|step|ifcx|usd|usdz|radiance|3dm|hbjson|dfjson|cityjson|cityjsonseq|geoparquet  Export data / geometry / daylight / energy / city model
               usdz: --out <file.usdz> [--units centimeters|meters] [--up-axis Y|Z] [--no-center] [--no-textures]
+              radiance: --out <dir|file.zip> [--latitude D --longitude D] [--elevation M] [--date ISO]
+                        [--sky cie-clear|cie-overcast|uniform] [--turbidity 1.5-8.5] [--horizontal-illuminance LUX]
+                        [--workplane-height M] [--grid-spacing M] [--wall-offset M] [--north DEG]
+                        [--ground-reflectance R] [--glazing-transmittance T]
               3dm: --units source|meters|millimeters|centimeters|feet|inches
                    --coordinates local|world --layers spatial-class|class|presentation
                    --properties all|attributes|none --3dm-version 7|8
@@ -85,6 +89,12 @@ export function buildHelp(version: string): string {
     rekey     <table.csv|json> --lineage F --out F  Carry a table keyed on old element keys across a revision
     validate  <file.ifc> [--express] [--json]     Structural validation checks (--express: IFC EXPRESS schema rules)
               [--express]                         Run @ifc-lite/validate EXPRESS checks (WHERE, UNIQUE, INVERSE, global, header, duplicate IDs; exit 0 valid / 1 invalid / 2 unsupported, not-evaluated or error)
+              [--verified] [--rattle-bin DIR]     Run the formally verified Rattle engine (native Linux x64) and attest the file's SHA-256; same exit codes
+              [--rattle-docker IMAGE]             Run the verified Linux x64 binaries via Docker/WSL2 (macOS/Windows/Linux, --network=none --read-only)
+              [--rattle-verify-sums FILE]         Verify Rattle binaries and bundles against a pinned SHA256SUMS manifest before executing
+              [--rattle-schema F.exp] [--fallback]  EXPRESS schema for IFC2X3 field checks; use --express checks when the engine is missing
+    verify-receipt  <receipt.json> <file.ifc> [--json]  Check a signed receipt of certify.ifclite.dev against the IFC file (exit 0 genuine / 1 not genuine / 2 no answer)
+              [--pubkey FILE|KEY]                 Trust this Ed25519 key or key set instead of fetching the published keys
     bsdd      <class|search|psets|qsets> <arg>     buildingSMART Data Dictionary lookup
     stats     <file.ifc>                          Model KPIs and health check (areas m2, volumes m3, in SI; unreadable units left out)
     lca       <file.ifc> [--json|--csv|--format table|json|csv]  Life cycle assessment (GWP, UBP, primary energy) via KBOB from lcadata.ch
@@ -121,6 +131,7 @@ export function buildHelp(version: string): string {
     ext       <subcommand> [args]                Manage IFClite extensions: validate, init, keygen, pack, sign, verify, test, capabilities ("ext --help")
     layer     <publish|diff|merge|log|bake|...>    Layered change tracking over a local store (.ifc-lite/)
     ref       <list|create|move|protect>           Manage named refs in the layer store
+    param     batch <definition.json> --package F [--rows ID,...] [--out F.ifcx] [--report F]  Rows of a data package for a parametric definition (ifcx-param) as products in IFCX files ("param --help")
     oci       push <oci://host/repo:tag> <model.ifc>  Publish an IFC file to an OCI registry (any model argument may also be oci://...)
               [--overwrite] [--annotation key=value]... [--json]  replace an existing tag; extra manifest annotations
     gym       --model <file.ifc> | --seed <n>      reset/step/reward environment loop (JSONL over stdin/stdout)

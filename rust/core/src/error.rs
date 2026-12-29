@@ -88,6 +88,8 @@ impl Error {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub fn parse(position: usize, message: impl Into<String>) -> Self {
         Self::ParseError {
             position,
@@ -95,6 +97,8 @@ impl Error {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub fn unexpected(
         position: usize,
         expected: impl Into<String>,

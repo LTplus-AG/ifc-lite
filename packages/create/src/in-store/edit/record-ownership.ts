@@ -6,8 +6,8 @@
  * Generic copy-on-write for any single referenced STEP record (#15403).
  *
  * Reusable across placement and non-placement writers (e.g. shared profiles or
- * extruded solids): checks both live (`effectiveReferencers`) and historical
- * (`sourceReferencers` + authored overlay references + mutation-log index)
+ * extruded solids): checks both live (`effectiveHolders`) and historical
+ * (`sourceHolders` + authored overlay references + mutation-log index)
  * users so undoing a peer's sibling move never exposes a mutated shared record.
  * Preserves all canonical `IfcAttributeValue` token kinds losslessly and
  * refuses unsupported values before writing anything.
@@ -15,9 +15,9 @@
 
 import { EntityExtractor, type IfcDataStore, type SchemaRegistry } from '@ifc-lite/parser';
 import type { IfcAttributeValue, MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
-import { effectiveReferencers, sourceReferencers } from '@ifc-lite/export';
 import { readPlacementAttributes } from './placement-read.js';
 import { asExpressIdRef } from './placement-reference.js';
+import { effectiveHolders, hasOtherSourceHolder, sourceHolders } from './record-holder-classes.js';
 import {
   allEntityTypes,
   authoredEntityHoldsRef,
@@ -129,7 +129,7 @@ function toOwnedAttrValue(
 
 /** True when `dataStore` has a parsed source and entity index for reverse-reference lookup. */
 export function hasSourceIndex(dataStore: IfcDataStore): boolean {
-  // @raw-entity-enumeration-ok presence check before delegating to effectiveReferencers / editOwnershipRefusal
+  // @raw-entity-enumeration-ok presence check before delegating to effectiveHolders / sourceHolders
   return Boolean(dataStore.source && dataStore.entityIndex?.byId);
 }
 
@@ -139,7 +139,7 @@ export function liveReferencers(
   view: MutablePropertyView,
   override?: (id: number) => readonly number[],
 ): (id: number) => readonly number[] {
-  return override ?? (hasSourceIndex(dataStore) ? effectiveReferencers(dataStore, view) : () => []);
+  return override ?? (hasSourceIndex(dataStore) ? effectiveHolders(dataStore, view) : () => []);
 }
 
 /**
@@ -155,8 +155,8 @@ export function historicalReferencers(
 ): (id: number) => readonly number[] {
   if (override) return override;
   if (!hasSourceIndex(dataStore)) return () => [];
-  const live = effectiveReferencers(dataStore, view);
-  const source = sourceReferencers(dataStore);
+  const live = effectiveHolders(dataStore, view);
+  const source = sourceHolders(dataStore);
   let logIndex: LogRefIndex | null = null;
   return (id) => {
     const liveIds = live(id);
@@ -220,7 +220,7 @@ export function historicalDirectPlacementUsers(
   if (!hasSourceIndex(dataStore)) return users;
   if (!view.hasNewEntity(localPlacementId)) {
     const extractor = new EntityExtractor(dataStore.source);
-    for (const refId of sourceReferencers(dataStore)(localPlacementId)) {
+    for (const refId of sourceHolders(dataStore)(localPlacementId)) {
       if (refId === expressId || users.has(refId)) continue;
       // @raw-entity-enumeration-ok point lookup of source candidate referenced by localPlacementId
       const srcRec = dataStore.entityIndex.byId.get(refId) ?? dataStore.deferredEntityIndex?.get(refId);
@@ -284,6 +284,27 @@ export function historicalDirectPlacementUsers(
 }
 
 /**
+ * Early-exit boolean equivalent of `historicalReferencers(...)(targetId).some(id => id !== knownHolderId)`.
+ * Checks the immutable source with early exit first so globally shared leaves stop at their first other
+ * holder without inflating or scanning the rest of the file (#15459).
+ */
+export function hasOtherHistoricalReferencer(
+  dataStore: IfcDataStore,
+  view: MutablePropertyView,
+  targetId: number,
+  knownHolderId: number,
+  override?: (id: number) => readonly number[],
+  fallback?: (id: number) => readonly number[],
+): boolean {
+  if (override) return override(targetId).some((refId) => refId !== knownHolderId);
+  if (!hasSourceIndex(dataStore)) return false;
+  if (!view.hasNewEntity(targetId) && hasOtherSourceHolder(dataStore, targetId, knownHolderId)) {
+    return true;
+  }
+  return (fallback ?? historicalReferencers(dataStore, view))(targetId).some((refId) => refId !== knownHolderId);
+}
+
+/**
  * Ensure `recordId` (referenced by `holderId` at `holderSlot`, either as a
  * single `#id` or inside a list such as `IfcShapeRepresentation.Items`) belongs
  * solely to `holderId`. Returns `recordId` untouched when unshared; otherwise
@@ -298,8 +319,7 @@ export function ensureOwnedRecord(
   holderSlot: number,
   options: { readonly referencers?: (id: number) => readonly number[] } = {},
 ): OwnedRecordResult {
-  const referencers = historicalReferencers(dataStore, view, options.referencers);
-  if (!referencers(recordId).some((refId) => refId !== holderId)) {
+  if (!hasOtherHistoricalReferencer(dataStore, view, recordId, holderId, options.referencers)) {
     return { ok: true, recordId, copied: false };
   }
   const type = editor.getEntityType?.(recordId)

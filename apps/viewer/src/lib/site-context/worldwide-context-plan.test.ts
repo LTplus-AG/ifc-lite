@@ -27,6 +27,7 @@ import {
 } from './worldwide-context-plan';
 import * as worldwideContextPlan from './worldwide-context-plan';
 import { requestCell } from './request-boxes';
+import { AREA_ADAPTERS } from './worldwide-adapters';
 import { canFreezeContextModel } from './site-context-freeze-export';
 
 type Point = readonly [number, number];
@@ -729,10 +730,73 @@ test('a detailed source that cannot serve the whole radius gives way to the appr
   assert.deepEqual(summary(await planFor(berlin, 300)), [['terrain', 'berlin-dgm1', false], ['buildings', 'berlin-lod2', false]]);
   const helsinki = placedModel('helsinki', 'EPSG:3879', [25496730, 6672940], 'N2000');
   assert.deepEqual(summary(await planFor(helsinki, 300)), [['terrain', 'elevation-model', false], APPROXIMATE_ONLY[1]]);
-  for (const model of [berlin, helsinki]) {
+  const within = { terrain: 300, buildings: 300 };
+  for (const [model, detailedWithin] of [[berlin, within], [helsinki, { terrain: 300 }]] as const) {
     const beyond = await planFor(model, 500);
+    assert.deepEqual(beyond.detailedWithin, detailedWithin, 'the radius that would bring the detailed source is named');
+    assert.deepEqual((await planFor(model, 300)).detailedWithin, {}, 'nothing to say where that source is planned');
     assert.deepEqual(summary(beyond), APPROXIMATE_ONLY);
     assert.deepEqual(beyond.unavailable, [], 'a radius the source does not serve is not a failure');
+  }
+});
+
+test('the radius named for a detailed source follows from what that source serves', async t => {
+  restoreAfter(t);
+  const terrain = AREA_ADAPTERS['berlin-dgm1'];
+  const { maxWidth } = terrain;
+  t.after(() => { terrain.maxWidth = maxWidth; });
+  const berlin = placedModel('berlin', 'EPSG:25833', [391730, 5819960], 'DHHN2016');
+  terrain.maxWidth = 600;
+  assert.deepEqual((await planFor(berlin, 500)).detailedWithin, { terrain: 200, buildings: 300 });
+  terrain.maxWidth = 100;
+  assert.deepEqual((await planFor(berlin, 500)).detailedWithin, { buildings: 300 }, 'no radius on offer is small enough');
+  // Without a height system the source is refused whatever the radius, so no radius is recommended.
+  assert.deepEqual((await planFor(placedModel('berlin', 'EPSG:25833', [391730, 5819960]), 500)).detailedWithin, {});
+});
+
+test('a Dutch project with NAP heights gets the Dutch terrain at every radius, and the worldwide one behind it', async t => {
+  restoreAfter(t);
+  configureCrsLoaders({ gridFile: async () => datumGrid(WESTERTOREN) });
+  const at = WESTERTOREN.projected;
+  for (const radius of [100, 200, 300, 500]) {
+    const { layers } = await planFor(placedModel('nap', WESTERTOREN.crs, at, 'NAP'), radius);
+    const terrain = layers.find(layer => layer.kind === 'terrain');
+    assert.deepEqual([terrain?.dataset.datasetId, terrain?.fallback?.dataset.datasetId], ['ahn4-dtm-05m', 'copernicus-dsm-30m'], `${radius} m`);
+    assert.ok(terrain?.bounds, `${radius} m has an area`);
+    const [west, south, east, north] = terrain.bounds;
+    assert.ok(west <= at[0] - radius && east >= at[0] + radius && south <= at[1] - radius && north >= at[1] + radius, `${radius} m is covered`);
+  }
+  const heightless = await planFor(placedModel('no-heights', WESTERTOREN.crs, at), 100);
+  assert.deepEqual(summary(heightless), APPROXIMATE_ONLY, 'nothing is assumed about a model that names no height system');
+  assert.ok(heightless.heightReferences?.includes('EPSG:5709'), 'NAP is offered to declare');
+});
+
+test('an Austrian project gets the Austrian terrain in its own heights at every radius, and the worldwide one behind it', async t => {
+  restoreAfter(t);
+  // St. Stephen's, and a site at the edge between two of the published files; both also by PROJ in EPSG:3035.
+  const systems = [['EPSG:9274', 'als-dtm-1m'], ['EPSG:5778', 'als-dtm-1m-trieste'], ['Wiener Null', 'als-dtm-1m-vienna']] as const;
+  for (const [datum, dataset] of systems) for (const [at, [e, n]] of [[[602012.63, 5340385.84], [4794226, 2808768]], [[607947.47, 5342615.43], [4800000, 2811400]]] satisfies [Point, Point][]) {
+    for (const radius of [100, 200, 300, 500]) {
+      const { layers, unavailable } = await planFor(placedModel('austria', 'EPSG:25833', at, datum), radius);
+      const terrain = layers.find(layer => layer.kind === 'terrain');
+      assert.deepEqual([terrain?.dataset.datasetId, terrain?.fallback?.dataset.datasetId], [dataset, 'copernicus-dsm-30m'], `${datum}, ${radius} m`);
+      assert.deepEqual(unavailable, []);
+      assert.ok(terrain?.bounds, `${radius} m has an area`);
+      const [west, south, east, north] = terrain.bounds;
+      assert.ok(west <= e - radius && east >= e + radius && south <= n - radius && north >= n + radius, `${radius} m is covered`);
+      assert.ok(Math.max(east - west, north - south) <= 1200, `${radius} m is an area the source serves`);
+    }
+  }
+});
+
+test('Austrian terrain is never put under a project with foreign heights or none, or with Wiener Null outside Vienna, but its own height system can be declared', async t => {
+  restoreAfter(t);
+  const [vienna, graz]: Point[] = [[625810.29, 483168.60], [557300, 356200]];
+  for (const [at, datum] of [[vienna, 'EPSG:3855'], [vienna, undefined], [graz, 'Wiener Null']] as const) {
+    const planned = await planFor(placedModel('austria', 'EPSG:3416', at, datum), 200);
+    assert.deepEqual(summary(planned), APPROXIMATE_ONLY, `${datum}`);
+    assert.deepEqual(planned.unavailable, []);
+    if (!datum) assert.deepEqual(planned.heightReferences, ['EPSG:5778', 'EPSG:8881', 'EPSG:9274', 'EPSG:3855']);
   }
 });
 
@@ -760,7 +824,7 @@ test('French sources planned in Luxembourg are only a coverage hint', async t =>
 test('a source that cannot be placed is reported, replaced by the approximate layer, and tried again', async t => {
   restoreAfter(t);
   const warned = t.mock.method(console, 'warn', () => {});
-  // 3DBAG needs RD New, which is refused without its datum grid. This one covers
+  // 3DBAG and the Dutch terrain need RD New, which is refused without its datum grid. This one covers
   // the Netherlands and shifts nothing, which is enough to admit the projection.
   const grid = writeArrayBuffer(new Float32Array(8), {
     width: 2, height: 2, SamplesPerPixel: [2],
@@ -773,20 +837,20 @@ test('a source that cannot be placed is reported, replaced by the approximate la
 
   const offline = await planAsNewSubscriber(id, 100);
   assert.equal(offline.status, 'ready');
-  assert.deepEqual(offline.value?.unavailable, ['buildings']);
+  assert.deepEqual(offline.value?.unavailable, ['terrain', 'buildings']);
   assert.deepEqual(summary(offline.value), APPROXIMATE_ONLY);
   assert.ok(warned.mock.calls.some(call => String(call.arguments[0]).includes('Could not plan the provider extent')));
 
   // The projection engine never asks again for a download that threw; the retry button makes it.
   download = () => null;
   worldwideContextPlan.retryWorldwideContextPlan(id, 100, worldwideContextPlan.worldwideContextPlanKey(id, 100));
-  assert.deepEqual((await planAsNewSubscriber(id, 100)).value?.unavailable, ['buildings']);
+  assert.deepEqual((await planAsNewSubscriber(id, 100)).value?.unavailable, ['terrain', 'buildings']);
 
   // Reopening the panel is enough after a download that was only unavailable.
   download = () => grid;
   const recovered = await planAsNewSubscriber(id, 100);
   assert.deepEqual(recovered.value?.unavailable, []);
-  assert.deepEqual(summary(recovered.value), [APPROXIMATE_ONLY[0], ['buildings', '3dbag-api-pand-area', false]]);
+  assert.deepEqual(summary(recovered.value), [['terrain', 'ahn4-dtm-05m', false], ['buildings', '3dbag-api-pand-area', false]]);
 
   // A complete plan is kept.
   worldwideContextPlan.subscribeWorldwideContextPlan(id, 100, () => assert.fail('planned again'))();

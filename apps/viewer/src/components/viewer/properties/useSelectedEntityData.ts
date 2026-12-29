@@ -271,6 +271,7 @@ export function useSelectedEntityData({
   const quantityUnitContext = useCurrentProjectUnits(
     (model?.ifcDataStore ?? ifcDataStore) as IfcDataStore | null,
     mutationViews.get(normModelId(selectedEntity?.modelId) ?? '__legacy__'),
+    selectedEntity?.expressId,
   );
   const projectUnits = quantityUnitContext.value ?? ProjectUnits.empty();
 

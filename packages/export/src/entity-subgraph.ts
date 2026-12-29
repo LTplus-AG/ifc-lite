@@ -22,6 +22,9 @@
  * its pre-pass can refresh their colours after edits. So do colours per
  * triangle and textures: the wire holds one colour per item, and the mesher
  * reads these maps from the buffer it meshes.
+ *
+ * A file with several projects also says which project owns each product, so
+ * that the mesher reads it in that project's units (`project-ownership.ts`).
  */
 
 import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
@@ -37,6 +40,7 @@ import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { applySourceLineMutations } from './step-attribute-mutations.js';
 import { effectiveCreatedRecord } from './effective-source-record.js';
 import { contextRootsFor } from './remesh-context-roots.js';
+import { projectOwnershipLines, projectsInFileOrder } from './project-ownership.js';
 import { presentationMapsOf } from './presentation-map-closure.js';
 import { gridReferenceContext, stepReferenceReader } from './grid-reference-context.js';
 import { collectGridPlacementDependents } from './grid-placement-dependents.js';
@@ -99,9 +103,21 @@ export function serializeEntitySubgraph(
   const walkRoots = new Set<number>();
   const relationships = new Map<number, string>();
   const shallowSites = new Map<number, string>();
+  const products = new Set<number>();
+  const projects = new Set<number>();
+  const addRelationship = (id: number, line: string): void => {
+    relationships.set(id, line);
+    for (const slot of readStepSlots(line)?.slots ?? []) {
+      const group = refGroupFromArg(slot);
+      if (typeof group === 'number') walkRoots.add(group);
+    }
+  };
   for (const id of [...req.targets, ...contextRoots]) {
     if (!index.has(id) || relationships.has(id) || shallowSites.has(id)) continue;
-    if (index.typeOf(id) === 'IFCSITE' && !req.targets.has(id)) {
+    const type = index.typeOf(id);
+    if (type === 'IFCPROJECT') projects.add(id);
+    else if (!type?.startsWith('IFCREL')) products.add(id);
+    if (type === 'IFCSITE' && !req.targets.has(id)) {
       // A context site is carried for its ObjectPlacement (the mesher cuts a
       // host in its site placement's frame, #10435), not for its terrain:
       // written with Representation `$`, and only its other refs walked.
@@ -125,16 +141,23 @@ export function serializeEntitySubgraph(
       });
       continue;
     }
-    if (!index.typeOf(id)?.startsWith('IFCREL')) {
+    if (!type?.startsWith('IFCREL')) {
       walkRoots.add(id);
       continue;
     }
     const line = writer.line(id);
-    if (line === null) continue;
-    relationships.set(id, line);
-    for (const slot of readStepSlots(line)?.slots ?? []) {
-      const group = refGroupFromArg(slot);
-      if (typeof group === 'number') walkRoots.add(group);
+    if (line !== null) addRelationship(id, line);
+  }
+  // Only a file with several projects has units to tell apart. Its projects are
+  // written first and in file order: an element no project reaches is read in
+  // the units of the first one.
+  const leading = projects.size > 1 ? projectsInFileOrder(index, projects) : [];
+  if (leading.length > 0) {
+    const line = (id: number) => writer.line(id, false);
+    const ownership = projectOwnershipLines({ store, view, index, line, schema, projects: leading, held: products });
+    for (const [id, text] of ownership) {
+      writer.line(id); // reports a relation whose edits could not be read
+      addRelationship(id, text);
     }
   }
 
@@ -184,7 +207,9 @@ export function serializeEntitySubgraph(
 
   // By id, but the maps last and in their own order: the first one on a shape counts.
   const mapIds = new Set(maps.filter((id) => lines.has(id)));
-  const ids = [...lines.keys()].filter((id) => !mapIds.has(id)).sort((a, b) => a - b).concat([...mapIds]);
+  const firstIds = new Set(leading.filter((id) => lines.has(id)));
+  const byId = [...lines.keys()].filter((id) => !mapIds.has(id) && !firstIds.has(id)).sort((a, b) => a - b);
+  const ids = [...firstIds, ...byId, ...mapIds];
   const body = ids.map((id) => lines.get(id)).join('\n');
   const text = `${stepHeader(schema)}${body}\nENDSEC;\nEND-ISO-10303-21;\n`;
   return { bytes: new TextEncoder().encode(text), ids: new Set(ids), unreadable: writer.unreadable };
@@ -202,6 +227,14 @@ export function gridPlacementDependents(
   const schema = (store.schemaVersion as IfcSchemaVersion | undefined) || 'IFC4';
   const writer = new LineWriter(store, view, index, schema);
   return collectGridPlacementDependents(index, (id) => writer.line(id, false), schema, gridIds);
+}
+
+/** Resolve the grid behind a placement using the same ownership rules as the STEP subgraph. */
+export function effectiveGridPlacementOwner(store: IfcDataStore, view: MutablePropertyView | null): (placementId: number) => number | null {
+  const index = getEffectiveEntityIndex(store, view, true);
+  const schema = (store.schemaVersion as IfcSchemaVersion | undefined) || 'IFC4';
+  const writer = new LineWriter(store, view, index, schema);
+  return gridReferenceContext(index, (id) => writer.line(id, false), schema);
 }
 
 /** Geometric slab parts of edited roofs, using the same effective records as

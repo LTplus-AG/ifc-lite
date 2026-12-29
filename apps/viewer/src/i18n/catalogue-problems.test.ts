@@ -294,3 +294,18 @@ it('startup metadata matches every lazy capture and validation refusal and its p
   }
   assert.equal(lazyMessageParameters('captureValidationRefusal.unknown'), null);
 });
+
+it('startup metadata matches every key and placeholder of the roads on the terrain (#14522)', async () => {
+  const { siteRoadsEn } = await requiredModule(() => import('./catalogues/site-roads.en'), 'the catalogue of the roads on the terrain exists');
+  for (const [key, value] of Object.entries(siteRoadsEn)) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
+  }
+});
+
+it('startup metadata matches every key and placeholder of the site context issue remarks (#14522)', async () => {
+  const { siteIssuesEn } = await requiredModule(() => import('./catalogues/site-issues.en'), 'the site context issue catalogue exists');
+  for (const [key, value] of Object.entries(siteIssuesEn)) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
+  }
+  assert.equal(lazyMessageParameters('siteContext.issue.unknown'), null);
+});

@@ -17,6 +17,8 @@
  * larger sources off-thread before calling `encodeOpfsSource`.
  */
 
+import { isAbortError } from '../../lib/runs/abort.js';
+import { isOutOfMemory } from './out-of-memory.js';
 import {
   contiguousSourceBytes,
   sourceBytesFromTransferable,
@@ -51,6 +53,10 @@ interface BlockedSourceTable {
   blocks: PayloadRef;
   index: PayloadRef;
   storedMask: PayloadRef;
+  /** The filter of `refBloomVersion`; a reader with another version leaves it out and scans instead. */
+  refBloom?: PayloadRef;
+  refBloomBytes?: number;
+  refBloomVersion?: number;
   payloadBytes: number;
 }
 
@@ -70,6 +76,7 @@ export function encodeOpfsSource(transfer: IfcSourceTransfer): ArrayBuffer {
   const blocks = packer.place(transfer.blocks);
   const index = packer.place(transfer.index);
   const storedMask = packer.place(transfer.storedMask);
+  const filter = transfer.refBloom;
   return packFramedSection(SRC_MAGIC, OPFS_SNAPSHOT_FORMAT_VERSION, {
     mode: 'blocked',
     contentKey: transfer.contentKey,
@@ -78,6 +85,7 @@ export function encodeOpfsSource(transfer: IfcSourceTransfer): ArrayBuffer {
     blocks,
     index,
     storedMask,
+    ...(filter ? { refBloom: packer.place(filter.bytes), refBloomBytes: filter.bytesPerBlock, refBloomVersion: filter.version } : {}),
   }, packer);
 }
 
@@ -146,9 +154,17 @@ export function decodeOpfsSource(buffer: ArrayBuffer, verifyPayload = true): Ifc
         blocks: new Uint8Array(buffer, payloadStart + table.blocks[0], table.blocks[1]),
         index: new Uint32Array(buffer, payloadStart + table.index[0], table.index[1] / 4),
         storedMask: new Uint8Array(buffer, payloadStart + table.storedMask[0], table.storedMask[1]),
+        ...(validPayloadRef(table.refBloom, payloadBytes, 1) ? {
+          refBloom: {
+            bytes: new Uint8Array(buffer, payloadStart + table.refBloom[0], table.refBloom[1]),
+            bytesPerBlock: table.refBloomBytes ?? 0,
+            version: table.refBloomVersion ?? 0,
+          },
+        } : {}),
       });
-    } catch {
-      // swallow-ok: corrupt block index/counts fall back to cache miss / fresh parse
+    } catch (error) {
+      if (isAbortError(error) || isOutOfMemory(error)) throw error;
+      // Corrupt block index/counts fall back to a fresh parse.
       return null;
     }
   }

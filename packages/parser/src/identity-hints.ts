@@ -18,7 +18,8 @@
  */
 
 import { IfcTypeEnumToString, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
-import { extractPropertiesOnDemand, type IfcDataStore } from './columnar-parser.js';
+import { extractPropertiesOnDemand, extractPsetsFromIds, type IfcDataStore } from './columnar-parser.js';
+import { isTypeObjectEntity } from './current-property-sets.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getAttributeNamesAcrossSchemas } from './ifc-schema.js';
 
@@ -104,6 +105,22 @@ export function parseAuthoredKeySpec(spec: string): AuthoredKeySpec | undefined 
 }
 
 /**
+ * The sets an authored key may come from. A type object offers only the sets
+ * attached by `IfcRelDefinesByProperties`, never its own `HasPropertySets`:
+ * a set listed there is often shared with an occurrence, and reading it here
+ * makes the two contest one key, so both lose it (#15360).
+ */
+function authoredKeySets(
+  store: IfcDataStore,
+  expressId: number,
+  extractor: EntityExtractor,
+): ReturnType<typeof extractPropertiesOnDemand> {
+  if (!store.source?.length || !isTypeObjectEntity(store, expressId)) return extractPropertiesOnDemand(store, expressId);
+  if (!store.onDemandPropertyMap) return store.properties.getForEntity(expressId);
+  return extractPsetsFromIds(store, extractor, store.onDemandPropertyMap.get(expressId) ?? []);
+}
+
+/**
  * The authored key of one entity under a spec, or `undefined` when the entity
  * carries none (empty and whitespace-only values count as none — an empty
  * `Tag` is the schema's default, not an identity).
@@ -123,7 +140,7 @@ export function authoredKeyValue(
     if (index < 0 || !ref) return undefined;
     raw = extractor.extractEntity(ref)?.attributes?.[index];
   } else {
-    for (const set of extractPropertiesOnDemand(store, expressId)) {
+    for (const set of authoredKeySets(store, expressId, extractor)) {
       if (set.name !== spec.pset) continue;
       const property = set.properties.find((candidate) => candidate.name === spec.property);
       if (property) {

@@ -311,3 +311,56 @@ it('ifcx-param#34 a classless row cannot own a baked child shared with a recorde
   nodes.push({ path: 'row', attributes: { 'ifcxparam::row': {} }, children: { Body: body.path } });
   assert.deepEqual(await report([nodes], never), [['row', 'invalid'], ['valve', 'unverified']]);
 });
+
+it('ifcx-param#34 a fault in the stored ports is reported beside the status and does not stop an evaluation', async () => {
+  const frame = { origin: [0, 0, 0], axis: [0, 0, 1], refDirection: [1, 0, 0] };
+  const ports = { a: { domain: 'PIPE', flow: 'SINK', size: 0, frame } };
+  for (const [members, code] of [[{ ports }, 'portShape'], [{ ports: { a: { ...ports.a, size: 1 } } }, 'portDigest']] as const) {
+    const current = sample();
+    Object.assign(current.derived, members);
+    assert.deepEqual(await report([current.nodes], never), [['valve', 'invalid', code], ['valve', 'unverified', 'unverified']]);
+    const away = sample({ embed: false });
+    Object.assign(away.derived, members);
+    assert.deepEqual(await report([away.nodes], never), [['valve', 'invalid', code], ['valve', 'unresolved']]);
+    const stale = sample({ n: 5 });
+    Object.assign(stale.derived, members);
+    let calls = 0;
+    const evaluator: IfcxParseOptions['evaluator'] = { evaluate: async () => (calls++, { status: 'failed', message: 'reached' }) };
+    assert.deepEqual(await report([stale.nodes], evaluator), [['valve', 'invalid', code], ['valve', 'failed']]);
+    assert.equal(calls, 2);
+  }
+});
+
+it('ifcx-param#34 a derived record with a wrong member is invalid, and one that lacks a member is not verified', async () => {
+  for (const [members, status] of [
+    [{ evaluator: 'fixture' }, 'invalid invalidStamp'], [{ tolerance: 1 }, 'invalid invalidStamp'],
+    [{ evaluator: undefined }, 'unverified unverified'], [{ sourceHash: undefined }, 'unverified unverified'],
+    // A later language has its own members.
+    [{ language: 'ifcx-param/2.0', tolerance: 1, ports: 1 }, 'unverified unverified'],
+  ] as const) {
+    const s = sample();
+    Object.assign(s.derived, members);
+    assert.deepEqual(await report([s.nodes], never), [['valve', ...status.split(' ')]]);
+  }
+});
+
+it('ifcx-param#34 ports are expected exactly when the embedded definition declares some', async () => {
+  const none = 'sha256-fdcc5e6cb419c56605f25aaf0e45e9cd2a7224b8960a9068a30f2d82b12c6632';
+  const declaring = definition.replace('"version"', '"interface":{"ports":{"a":{}}},"version"');
+  const declaringPin = { definition: pin.definition, digest: sha(declaring) };
+  const swap = (text: string) => text.replaceAll(JSON.stringify(definition), JSON.stringify(declaring))
+    .replaceAll(pin.digest.slice(7), declaringPin.digest.slice(7))
+    .replaceAll(inputsHash, sha(`{"attributes":{"ifcxparam::ref":${JSON.stringify(declaringPin)},"${input}":4},"v":"ifcx-param-inputs/1"}`));
+  for (const [members, code] of [[{}, ['unverified']], [{ ports: {}, portsDigest: none }, []]] as const) {
+    const s = sample();
+    Object.assign(s.derived, members);
+    const nodes = JSON.parse(swap(JSON.stringify(s.nodes))) as IfcxNode[];
+    assert.deepEqual(await report([nodes], never), [['valve', 'unverified', ...code]]);
+  }
+  const s = sample();
+  Object.assign(s.derived, { ports: {}, portsDigest: none });
+  assert.deepEqual(await report([s.nodes], never), [['valve', 'unverified', 'unverified']]);
+  const away = sample({ embed: false });
+  Object.assign(away.derived, { ports: {}, portsDigest: none });
+  assert.deepEqual(await report([away.nodes], never), [['valve', 'unresolved']]);
+});

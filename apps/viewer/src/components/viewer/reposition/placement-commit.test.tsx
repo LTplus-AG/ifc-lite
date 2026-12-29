@@ -68,6 +68,9 @@ it('#14787 a refusal is shown in the open panel, and as a notice once the panel 
   assert.ok(!getToasts().some((notice) => notice.message === message));
   cleanup();
   errors = [];
+  // The first refusal evicts the corrupt snapshot. Give the closed panel its own broken copy.
+  await firstOpening();
+  disk.files.set('cpu.bin', new ArrayBuffer(64));
   read = await applyQuarterTurn();
   act(() => state().closeReposition());
   read.release();

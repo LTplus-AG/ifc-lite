@@ -27,7 +27,7 @@ import { schemaAttributeNames } from './schema-attribute-names.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { resolveExpressBase, serializeSlotValue } from './step-serialization.js';
 import { noteSlot, type NoteWhole, type RoundedSlots } from './rounded-records.js';
-import { serializeQualifiedSelectSlot } from './select-qualification.js';
+import { serializeAuthoredSelectSlot } from './select-qualification.js';
 
 /** Told of an attribute edit or creation slot that was not written, and why. */
 export type OnSlotRejected = (attrName: string, reason: string) => void;
@@ -39,8 +39,7 @@ export function notANumberReason(value: unknown, real: boolean): string {
 
 /**
  * True for the write-only `{ real }` / `{ typed }` markers — an explicit caller
- * intent that `serializeStepValue` handles directly and that must bypass the
- * schema-driven SELECT/REAL inference below.
+ * intent that bypasses ordinary slot formatting after SELECT qualification.
  */
 export function isTypedMarker(value: IfcAttributeValue): boolean {
   return (
@@ -74,9 +73,18 @@ export function serializeAttributeSlot(
   onRejected?: OnSlotRejected,
 ): string {
   const form = { note, registry: typeRegistry(version, countSchema) };
+  // Shared STEP log parity (#14981) preserves bare booleans in the initial
+  // IFC2X3 IfcAppliedValue.AppliedValue slot. Keep positional edits strict.
+  if (version === 'IFC2X3' && entityType.toUpperCase() === 'IFCAPPLIEDVALUE' && index === 2 && typeof value === 'boolean') {
+    return serializeSlotValue(value, form);
+  }
+  const qualified = serializeAuthoredSelectSlot(entityType, index, value, form);
+  if (qualified.kind === 'written') return qualified.token;
+  if (qualified.kind === 'rejected') {
+    onRejected?.(schemaAttributeNames(entityType, version)[index] ?? String(index), qualified.reason);
+    return '$';
+  }
   if (isTypedMarker(value) && !isLiteralMarker(value)) return serializeSlotValue(value, form);
-  const qualified = serializeQualifiedSelectSlot(entityType, index, value, form);
-  if (qualified !== null) return qualified;
   const real = getRealTypedSlots(entityType, version).has(index);
   const whole = getWholeTypedSlots(entityType, version, countSchema).has(index);
   const number = !whole && !real && getWholeTypedSlots(entityType, version, 'IFC4X3').has(index);

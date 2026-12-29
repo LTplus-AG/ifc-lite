@@ -32,16 +32,9 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
 import { seedGeometryToRoom, type CollabGeomApi, type SeedGeometryReport } from './geometry-sync';
-import {
-  classifySeed,
-  interruptedSeedMarker,
-  markerFromReport,
-  seedFailureMessage,
-  writeGeometrySeedMarker,
-} from './geometry-seed-signal';
-import { restateQuantityTypes } from './room-quantity-types';
+import { classifySeed, interruptedSeedMarker, markerFromReport, seedFailureMessage, writeGeometrySeedMarker } from './geometry-seed-signal';
 import { createRoomSpatialContext } from './room-spatial-context';
-import { buildStepSeedSource } from './step-seed';
+import { seedSlotStructure } from './owner-seed-structure';
 import { roomUnitsOf } from './room-units';
 import { collabNotice } from './collab-notices';
 import { pathForEntity } from './entity-paths';
@@ -49,6 +42,7 @@ import { pathInRoomSlot } from './model-slot-ref';
 import { seedPhaseFromOutcome, type CollabSeedProgress } from './seed-phase';
 import { assertPortableSourceHash, assertPortableSourceSize, DEFAULT_UPLOAD_RETRIES, DEFAULT_UPLOAD_RETRY_DELAYS_MS, putBlobWithRetry } from './blob-upload';
 import { registerIfcxSeedStore, registerLiveSeedStore } from './owner-seed-paths';
+import { bindFileRecords } from './file-records';
 import type { Vec3 } from './placement-point';
 
 const MAX_PORTABLE_STEP_SOURCE_BYTES = 96 * 1024 * 1024;
@@ -103,10 +97,10 @@ export interface CollabSeedInput {
 export type OwnerSeedRuntime = Pick<
   typeof import('@ifc-lite/collab'),
   | 'seedFromIfcx'
-  | 'seedFromStep'
+  | 'seedFromStep' | 'SEED_ORIGIN'
   | 'createModelSlot'
   | 'getModelSlot'
-  | 'iterEntities'
+  | 'iterEntities' | 'createEntity' | 'setAttribute'
   | 'hasEntity'
   | 'getGeometryRef'
   | 'prefixPathForSlot' | 'getQuantityValue' | 'setQuantityValue'
@@ -244,22 +238,13 @@ async function seedModel(
       stepSourceBlobHash,
       stepSourceFormat: model.portableStepSourceFormat,
     }));
-    if (model.isIfcx) {
-      // IFC5: seed natively from the model's own IFCX bytes. The STEP path
-      // (buildStepSeedSource) can't read an IFCX-origin store (no
-      // entityIndex.byId / GUIDs) and would seed zero entities.
-      // Whole-file consumer: the IFCX seed re-parses the source.
-      const bytes = store.source;
-      if (bytes.length > 0) collab.seedFromIfcx(doc, bytes.materialize(), { slot });
-      restateQuantityTypes(collab, doc, slot, store);
-    } else {
-      collab.seedFromStep(doc, buildStepSeedSource(store, model.name, slot), { slot });
-    }
+    seedSlotStructure(collab, doc, model, slot);
   }
 
   // On every run: the store of a second share is another one, and edits find their element by these paths (#14948).
   const pathInRoom = (path: string): string => collab.prefixPathForSlot(slot, path);
   if (model.isIfcx) registerIfcxSeedStore(store, pathInRoom, (path) => pathInRoomSlot(slot, path) && collab.hasEntity(doc, path));
+  else bindFileRecords(doc, collab, slot, store, model.liveStore);
 
   if (slotHasGeometry(deps, slot)) return { report: null, wrote };
   const opts = {

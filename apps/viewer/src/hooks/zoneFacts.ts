@@ -18,13 +18,13 @@ import { createModelMutationView } from '@/utils/model-mutation-view';
  */
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { OccurrenceQuantityReadError, readCurrentProjectUnits, readCurrentTypeQuantities, type IfcDataStore, type TypeQuantityInfo } from '@ifc-lite/parser';
+import { OccurrenceQuantityReadError, readCurrentProjectUnits, readCurrentTypeQuantities, type CurrentProjectUnitResult, type IfcDataStore, type TypeQuantityInfo } from '@ifc-lite/parser';
 import { useViewerStore, type ViewerState } from '@/store';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { isAnalysisStale } from '@/hooks/useAnalysisStaleness';
+import { entityUnitContexts, type EntityUnits } from '@/lib/units/entity-project-units';
 import { zoneResultSource } from '@/lib/zones/result-source';
 import {
-  assertNoDisplacedStoredModels,
   captureZoneWaitPin,
   finalizeZoneExecution,
   waitZoneReads,
@@ -48,15 +48,17 @@ import { computeZoneApportionmentAsync, computeZoneApportionmentNow, gatherProve
 /** Per-model things the loop would otherwise re-derive per element. */
 export interface ModelContext {
   view: MutablePropertyView;
-  volumeSiScale: number;
+  units: EntityUnits<CurrentProjectUnitResult>;
   store: IfcDataStore | null;
-  /** Missing context must not supply a scale for implicit declared quantities. */
-  declaredUnitsAvailable?: boolean;
 }
 
-function volumeScaleOf(store: IfcDataStore | null, view: MutablePropertyView) {
-  if (!store) return { scale: 1, available: false };
-  const current = readCurrentProjectUnits(store, view);
+/**
+ * Cubic metres per volume unit of the project the element belongs to, for what is read from it and written to it.
+ * `available: false` must not supply a scale for implicit declared quantities.
+ */
+export function volumeScaleOf(context: ModelContext, expressId: number): { scale: number; available: boolean } {
+  if (!context.store) return { scale: 1, available: false };
+  const current = context.units.of(expressId);
   const unit = current.status === 'available' ? current.value?.unitForMeasure('IfcVolumeMeasure') : null;
   const scale = unit?.siScale;
   return Number.isFinite(scale) && (scale ?? 0) > 0
@@ -81,8 +83,7 @@ export function contextFor(modelId: string, cache: Map<string, ModelContext | nu
     view = createModelMutationView(store, modelId);
     if (registerView) state.registerMutationView(modelId, view);
   }
-  const units = volumeScaleOf(store, view);
-  const context: ModelContext = { view, volumeSiScale: units.scale, declaredUnitsAvailable: units.available, store };
+  const context: ModelContext = { view, units: entityUnitContexts(store, view, readCurrentProjectUnits), store };
   cache.set(modelId, context);
   return context;
 }
@@ -275,7 +276,6 @@ export function freshZoneApportionmentEntry(
 
 export function ensureZoneApportionment(zoneSet: ZoneSet) {
   const state = useViewerStore.getState();
-  assertNoDisplacedStoredModels(state);
   return freshZoneApportionmentEntry(state, zoneSet) ?? computeZoneApportionmentNow(zoneSet);
 }
 
@@ -283,7 +283,7 @@ export function ensureZoneApportionment(zoneSet: ZoneSet) {
 export async function ensureZoneApportionmentAsync(zoneSet: ZoneSet, signal?: AbortSignal) {
   const pin = captureZoneWaitPin(zoneSet, signal);
   const waited = await waitZoneReads(pin, signal);
-  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { checkDisplaced: true });
+  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited);
   const liveSet = settled.zoneSet!;
   return freshZoneApportionmentEntry(useViewerStore.getState(), liveSet) ?? computeZoneApportionmentAsync(liveSet, signal);
 }
@@ -311,13 +311,14 @@ export function gatherZoneFacts(zoneSet: ZoneSet, basis: VolumeBasis): ZoneFacts
     if (!context) continue;
     const quantityRead = quantitySetsWithStatusFor(context, ref.expressId);
     const qsets = quantityRead.quantitySets;
-    const facts = zoneFactsFor(globalId, assignment, zoneNameById, basis, context.declaredUnitsAvailable === false ? null : context.volumeSiScale, qsets, proved, apportioned, quantityRead.inheritedUnavailable || quantityRead.ownUnavailable);
+    const volume = volumeScaleOf(context, ref.expressId);
+    const facts = zoneFactsFor(globalId, assignment, zoneNameById, basis, volume.available ? volume.scale : null, qsets, proved, apportioned, quantityRead.inheritedUnavailable || quantityRead.ownUnavailable);
     rows.push({
       globalId,
       modelId: ref.modelId,
       expressId: ref.expressId,
       facts,
-      volumeSiScale: context.volumeSiScale,
+      volumeSiScale: volume.scale,
     });
   }
   return rows;

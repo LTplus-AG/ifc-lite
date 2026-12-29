@@ -12,6 +12,7 @@
 //! guard only (`extractPredefinedPropertySetNames`): an edit of one is refused.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 use ifc_lite_core::slot;
 
@@ -22,7 +23,7 @@ use super::super::extract::extract_entity;
 use super::super::jsval::JsVal;
 use super::super::overlay::Overlay;
 use super::super::pass::{apply_record_edits, RecordEdits};
-use super::{refs, BaseSets, Live, PSet, HAS_PROPERTIES_SLOT};
+use super::{definition_refs, refs, BaseSets, Live, PSet, QSet, HAS_PROPERTIES_SLOT};
 
 /// `PREDEFINED_PROPERTY_SET_CLASSES`.
 const PREDEFINED_CLASSES: [&str; 4] =
@@ -42,6 +43,45 @@ pub(crate) struct PredefinedSet {
 }
 
 impl BaseSets<'_, '_> {
+    /// The quantity sets whose units a replayed edit of `id` can repeat: those
+    /// a type object lists in `HasPropertySets`, then those relations attach (#15104).
+    pub(crate) fn unit_qsets(&mut self, id: u32) -> Vec<QSet> {
+        let attached = self.qsets(id);
+        if !self.src.type_of(id).is_some_and(|ty| is_type_class(&ty)) {
+            return attached;
+        }
+        let Some((_, attrs)) = self.src.entity(id) else { return attached };
+        let mut own = HashSet::new();
+        let mut sets: Vec<QSet> = refs(attrs.get(slot::IfcTypeObject::HAS_PROPERTY_SETS.index()))
+            .into_iter()
+            .filter(|&set| own.insert(set) && self.src.type_of(set).as_deref() == Some("IFCELEMENTQUANTITY"))
+            .filter_map(|set| self.read_qset_with(set, false))
+            .collect();
+        sets.extend(attached.into_iter().filter(|set| set.source.is_none_or(|id| !own.contains(&id))));
+        sets
+    }
+
+    /// Whether `owner` still has `set`, read from the file, under its file name.
+    /// Only a set its `HasPropertySets` lists in the file can be lost here: by
+    /// a new name, or when neither that list nor a relationship names it now (#15104).
+    pub(crate) fn still_has_qset(&mut self, o: &Overlay, owner: u32, set: &QSet) -> bool {
+        let Some(id) = set.source else { return true };
+        let listed = |attrs: &[JsVal]| refs(attrs.get(slot::IfcTypeObject::HAS_PROPERTY_SETS.index())).contains(&id);
+        if !self.src.entity(owner).is_some_and(|(ty, attrs)| is_type_class(&ty) && listed(&attrs)) {
+            return true;
+        }
+        let named = self.live(o, id).is_some_and(|(ty, attrs)| {
+            let name = attrs.get(slot::IfcElementQuantity::NAME.index()).and_then(JsVal::as_str).unwrap_or("");
+            ty == "IFCELEMENTQUANTITY" && name == set.name
+        });
+        if !named {
+            return false;
+        }
+        let Some((ty, attrs)) = self.live(o, owner) else { return false };
+        let (own, related) = self.property_set_attachments(o, owner, &ty, &attrs);
+        own.contains(&id) || related.iter().any(|&(set, _)| set == id)
+    }
+
     /// `effectiveMetadataRecord`: record `id` (UPPER class, attributes) as the
     /// view reads it now, `None` once deleted or unreadable.
     pub(crate) fn live(&self, o: &Overlay, id: u32) -> Option<(String, Vec<JsVal>)> {
@@ -97,7 +137,7 @@ impl BaseSets<'_, '_> {
         }
         let mut related = Vec::new();
         for rel in self.property_relations(o, id) {
-            let defs = self.live(o, rel).map(|(_, a)| refs(a.get(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index())));
+            let defs = self.live(o, rel).map(|(_, a)| definition_refs(a.get(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index())));
             related.extend(defs.unwrap_or_default().into_iter().map(|set| (set, rel)));
         }
         (own, related)

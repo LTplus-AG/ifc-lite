@@ -4,6 +4,7 @@ import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand } from 
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { PropertyValueType, QuantityType, yieldToTask } from '@ifc-lite/data';
 import { StepExporter, type StepExportOptions } from './step-exporter.js';
+import { parseStep } from './step-subset.js';
 
 async function model(extra: string[] = []) {
   const points = Array.from({ length: 8192 }, (_, i) => '#' + (100 + i) + '=IFCCARTESIANPOINT((0.,0.,0.));');
@@ -123,4 +124,38 @@ it('runs tasks while a set deletion walks the property relations', async () => {
     read.mockRestore();
     now.mockRestore();
   }
+});
+
+it('settles withheld styles against the edits captured when the save began (#15065)', async () => {
+  const { store, view } = await model([
+    '#10=IFCSTYLEDITEM(#101,(#11),$);',
+    '#11=IFCPRESENTATIONSTYLEASSIGNMENT((#12));',
+    "#12=IFCSURFACESTYLE('S',.BOTH.,(#13));",
+    '#13=IFCSURFACESTYLESHADING(#14);',
+    '#14=IFCCOLOURRGB($,1.,0.,0.);',
+    "#16=IFCPRESENTATIONLAYERASSIGNMENT('#10',$,(#10,#102),$);",
+  ]);
+  view.deleteEntity(101);
+  const writer = new StepExporter(store, view);
+  const expected = writer.export(options());
+  let clock = 0;
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => clock += 20);
+  try {
+    const saving = writer.exportSnapshotAsync(options());
+    view.deleteEntity(102);
+    const saved = await saving;
+    const { instances } = parseStep(new TextDecoder().decode(saved.content));
+    expect(instances.has(10)).toBe(false);
+    expect(instances.has(101)).toBe(false);
+    expect(instances.get(102)?.type).toBe('IFCCARTESIANPOINT');
+    expect(instances.get(16)?.body).toBe("'#10',$,(#102),$");
+    expect(saved.stats.warnings.filter(w => w.includes('Entity #10 (IfcStyledItem) was withheld'))).toHaveLength(1);
+    expect(saved.stats).toEqual(expected.stats);
+    expect(Buffer.compare(saved.content, expected.content)).toBe(0);
+  } finally {
+    now.mockRestore();
+  }
+  const next = writer.export(options());
+  expect(parseStep(new TextDecoder().decode(next.content)).instances.has(16)).toBe(false);
+  expect(next.stats.warnings.some(w => w.includes('Entity #16 (IfcPresentationLayerAssignment) was withheld'))).toBe(true);
 });

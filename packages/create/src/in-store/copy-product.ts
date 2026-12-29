@@ -31,6 +31,7 @@ import { iterateEffectiveEntityIds, type StoreEditor } from '@ifc-lite/mutations
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import { duplicateInStore, type SourceAttributes } from './duplicate.js';
+import { assertElementUnit, elementUnitRefusal } from './edit/element-unit-guard.js';
 import type { DuplicateSourceScope } from './resolve-source.js';
 import { resolveCopySource } from './copy-metadata.js';
 import { copyDependentSteps, copiedProductWork } from './copy-dependent-walk.js';
@@ -171,7 +172,7 @@ export function copyRefusal(ctx: CopyContext, sourceId: number): string | null {
   if (ctx.filledBy.has(sourceId)) return 'A door or window is copied with its wall: copy the wall';
   if (ctx.partOf.has(sourceId)) return 'A part is copied with its assembly: copy the assembly';
   if (SPATIAL_TYPES.has(type)) return 'Spaces and spatial structure are not copied: copy the elements';
-  return gridCopyRefusal(ctx, sourceId);
+  return elementUnitRefusal(ctx.store, ctx.editor.getMutationView(), sourceId) ?? gridCopyRefusal(ctx, sourceId);
 }
 
 /**
@@ -219,6 +220,7 @@ export function copyProductGraph(ctx: CopyContext, sourceId: number, transform: 
   const move = finiteCopyFrame(turnThenMove(transform.turn ?? 0, [native(px), native(py)], [native(ox), native(oy), native(oz)]));
 
   const targetStoreyId = transform.targetStoreyId ?? source.storeyId;
+  if (targetStoreyId !== null) assertElementUnit(ctx.store, ctx.editor.getMutationView(), targetStoreyId);
   const placed = placeOnStorey(ctx, source, targetStoreyId, move);
   const copy = writeCopy(ctx, source, placed, targetStoreyId, options.shape, options.Name);
 

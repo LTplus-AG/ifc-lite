@@ -29,7 +29,7 @@
  * hands the result through the existing frame functions.
  */
 
-import type { GeometryResult } from '@ifc-lite/geometry';
+import type { EntityWorldAabb, GeometryResult } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { Point3 } from '@/components/viewer/tools/measure-modes/components';
 import { renderToWorldViewer, type RenderFrameOffsets } from '@/components/viewer/tools/measure-modes/coordinates';
@@ -88,6 +88,12 @@ export function centerOfMeshes(meshes: readonly GeometryResult['meshes'][number]
   return { x: (minX + maxX) / 2, y: (minY + maxY) / 2, z: (minZ + maxZ) / 2 };
 }
 
+function centerOfBox(box: EntityWorldAabb | undefined): Vec3 | null {
+  if (!box) return null;
+  const [x, y, z] = box.min.map((min, axis) => (min + box.max[axis]) / 2);
+  return { x, y, z };
+}
+
 /**
  * World Coordinate (IFC Z-up, project space) of `targetExpressId`'s
  * bounding-box center: the local-frame center with `frame`'s render-frame
@@ -115,12 +121,15 @@ export function computeEntityWorldCenterZup(
  * resolver (routed to via the `QuantityType.Length` tag) expects a raw cell
  * already in the model's own unit, exactly like a real `IfcQuantityLength`.
  * `toGlobalId` maps a local express id to `geoResult.meshes`' id space.
+ * `storedBox` answers for an element without a mesh here, whose shape stayed in
+ * the browser's stored copy of a reopened model (#14770); render frame too.
  */
 export function makeWorldPositionGetter(
   store: IfcDataStore,
   geoResult: GeometryResult | null | undefined,
   frame: RenderFrameOffsets,
   toGlobalId: (expressId: number) => number,
+  storedBox?: (globalId: number) => EntityWorldAabb | undefined,
 ): (expressId: number) => Vec3 | null {
   const lengthScale = getIfcLengthUnitScale(store);
 
@@ -150,7 +159,8 @@ export function makeWorldPositionGetter(
   // the model, which is where the original cost was: 0.114 ms/call before,
   // 0.0013 ms/call with the index and no value cache.
   return (expressId) => {
-    const local = centerOfMeshes(byId.get(toGlobalId(expressId)) ?? []);
+    const globalId = toGlobalId(expressId), meshes = byId.get(globalId);
+    const local = meshes ? centerOfMeshes(meshes) : centerOfBox(storedBox?.(globalId));
     if (!local) return null;
     const zup = viewerToIfcAxes(renderToWorldViewer(local, frame));
     if (!(lengthScale > 0)) return zup; // defensive: never divide by 0/NaN

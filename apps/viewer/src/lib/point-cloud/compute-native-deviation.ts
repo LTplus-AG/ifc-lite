@@ -10,9 +10,9 @@ import {
   ModelShapesChangedError,
   ModelShapesUnreadableError,
 } from '@/lib/geometry-backing/stored-flat-meshes';
+import { geometryAwaitingDraw } from '@/lib/geometry-backing/drawn-geometry-version';
 import { storedModelChangesSettled } from '@/lib/geometry-backing/stored-model-residency';
 import { awaitStoredSceneRead, storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
-import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
 import { useViewerStore, type ViewerState } from '@/store';
 import { instancedPartMissing } from '@/store/instancedShardQueue';
 import {
@@ -169,9 +169,6 @@ export async function computeNativeDeviation<R = NativeDeviationOutput>(
   const owners = deviationOwners(initialState);
   for (const owner of owners) {
     if (instancedPartMissing(owner.id)) throw new ModelShapesUnreadableError(owner);
-    if (keepsFlatMeshesStored(owner) && storedShapesDisplaced(initialState, owner)) {
-      throw new ModelShapesUnreadableError(owner, undefined, 'modelLoad.shapesDisplaced');
-    }
   }
   const placement = placementSnapshot(initialState);
   const modelsSnapshot = captureBvhModels(initialState);
@@ -242,7 +239,8 @@ export async function computeNativeDeviation<R = NativeDeviationOutput>(
     }
     signal?.throwIfAborted();
     assertCurrent(useViewerStore.getState());
-  } else if (hasDeletedEntities) {
+  } else if (hasDeletedEntities || geometryAwaitingDraw(renderer, contentBefore)) {
+    // A resident model can already be turned while the scene still has its old flat meshes (#15335).
     preparedMeshes = collectDeviationMeshes(initialState, { prepared: null });
   }
   signal?.throwIfAborted();

@@ -542,3 +542,26 @@ fn issue_15311_review_unnamed_offset_unit_is_unreadable() {
     assert_eq!(scale_at(&properties, row), None);
     assert_eq!(symbol_at(&properties, row), None);
 }
+
+#[test]
+fn issue_15025_only_the_unreadable_project_loses_its_scale() {
+    for (name, assignment, id) in [("Pmm", 2, 1), ("Pm", 51, 50)] {
+        let ifc = replace_required(MIXED_UNITS_IFC, &format!("'{name}',$,$,$,$,$,#{assignment}"),
+            &format!("'{name}',$,$,$,$,$,#999"));
+        let metadata = metadata_json(&ifc);
+        if id == 1 {
+            assert_eq!(metadata["length_unit_refused"], 1);
+            assert!(metadata["length_unit_scale"].is_null());
+        } else {
+            assert!(metadata["length_unit_refused"].is_null());
+            assert_eq!(metadata["length_unit_scale"], 0.001);
+        }
+        let rows = metadata["projects"].as_array().unwrap();
+        let unreadable = rows.iter().find(|row| row["project_id"] == id).unwrap();
+        assert_eq!(unreadable["length_unit_status"], "unreadable");
+        let (_, quantities, _) = payload_tables(&ifc);
+        let own = row_named(&quantities, "quantity_name", "OwnMetre");
+        assert_eq!(status_at(&quantities, own), "declared");
+        assert_eq!(scale_at(&quantities, own), Some(1.0));
+    }
+}

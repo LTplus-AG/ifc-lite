@@ -35,6 +35,13 @@
 /** `[r, g, b, a]` in 0..1. The colour-space convention is documented per field of {@link OverlayTheme}. */
 export type Rgba = readonly [number, number, number, number];
 
+/** A line and its edge, in sRGB-direct RGBA. */
+export interface RoadsColors {
+  readonly line: Rgba;
+  /** Omitted: no edge. */
+  readonly casing?: Rgba;
+}
+
 export interface OverlayTheme {
   /**
    * Selection highlight tint. TRUE LINEAR-LIGHT RGBA — replaces the WGSL
@@ -50,7 +57,7 @@ export interface OverlayTheme {
   sectionPlane: Rgba;
   /**
    * Colour for every overlay line channel (section-cut outline,
-   * IfcAnnotation, alignment, IfcGrid, DXF / LandXML) — sRGB-direct RGBA.
+   * IfcAnnotation, alignment, IfcGrid, DXF / LandXML), except `roads` — sRGB-direct RGBA.
    * Replaces `setOverlayLineColor`, whose default (opaque black) the app
    * never overrode.
    */
@@ -83,6 +90,13 @@ export interface OverlayTheme {
    * `HOVER_OUTLINE_COLOR`.
    */
   hoverOutline?: Rgba;
+  /**
+   * The `roads` line channel. The roads lie on a terrain, whose colour is not
+   * the theme's, so they need colours of their own: a line of 2 CSS pixels
+   * with an optional edge of 1 CSS pixel in a second colour. Omitted: the line in
+   * `overlayLine`, without an edge.
+   */
+  roads?: RoadsColors;
 }
 
 /**

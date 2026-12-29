@@ -20,6 +20,7 @@ register('../../test/collab-session-race-hook.mjs', import.meta.url);
 import * as collab from '@ifc-lite/collab';
 import type { CollabSession } from '@ifc-lite/collab';
 import { PropertyValueType } from '@ifc-lite/data';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { StepExporter } from '@ifc-lite/export';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
@@ -645,13 +646,17 @@ describe('shared room property unit preservation (#14996 A1)', () => {
     roomYjs.applyUpdate(massThenLegacyDoc, roomYjs.encodeStateAsUpdate(seeded));
     collab.setPropertyValue(massThenLegacyDoc, path(WALL), 'Pset_Custom', 'Width', { type: 'IfcMassMeasure', value: 5, unit: 'kg', source: 'manual:explicit' });
     const massUpdate = roomYjs.encodeStateAsUpdate(massThenLegacyDoc);
-    collab.setPropertyValue(massThenLegacyDoc, path(WALL), 'Pset_Custom', 'Width', { type: 'IfcReal', value: 7, unit: 'kg', source: 'manual' });
+    // #15790: an old client writes directly, without the current declaration helper.
+    const sets = collab.getEntity(massThenLegacyDoc, path(WALL))!.get('psets') as Map<string, Map<string, unknown>>;
+    sets.get('Pset_Custom')!.set('Width', { type: 'IfcReal', value: 7, unit: 'kg', source: 'manual' });
     const legacyMassUpdate = roomYjs.encodeStateAsUpdate(massThenLegacyDoc);
 
     const ownerMass = await startPeer(seeded, customStore);
     roomYjs.applyUpdate(ownerMass.doc, massUpdate);
-    roomYjs.applyUpdate(ownerMass.doc, legacyMassUpdate);
     const ownerMassView = state().getMutationView(ownerMass.modelId)!;
+    assert.equal(ownerMassView.getPropertyMutation(ownerMass.wallId, 'Pset_Custom', 'Width')?.value, 5,
+      'the explicit mass edit reaches the owner before the legacy overwrite');
+    roomYjs.applyUpdate(ownerMass.doc, legacyMassUpdate);
     const ownerMassWidth = ownerMassView.getForEntity(ownerMass.wallId).flatMap((s) => s.properties).find((p) => p.name === 'Width');
     assert.equal(ownerMassWidth?.value, 7);
     assert.equal(ownerMassWidth?.dataType?.toUpperCase(), 'IFCMASSMEASURE', 'live owner retains IFCMASSMEASURE on legacy IfcReal + kg');
@@ -676,6 +681,32 @@ describe('shared room property unit preservation (#14996 A1)', () => {
       new StepExporter(peerMassSource.dataStore, peerMassSource.mutationView).export({ schema: 'IFC4', applyMutations: true, preserveSource: true }).content,
     );
     assert.match(widthLine(peerMassStep), /IFCMASSMEASURE\(7\.?\),#11\);/);
+
+    const lateMass = await startPeer(massThenLegacyDoc);
+    const recovered = roomStepExportSource(lateMass.store, undefined, lateMass.modelId);
+    assert.ok(recovered);
+    assert.deepEqual(recovered.omittedProperties, []);
+    const exported = new StepExporter(recovered.dataStore, recovered.mutationView)
+      .export({ schema: 'IFC4', applyMutations: true, preserveSource: true });
+    assert.match(widthLine(new TextDecoder().decode(exported.content)), /IFCMASSMEASURE\(7\.?\),#11\);/);
+    assert.deepEqual(collab.getPropertyValue(lateMass.doc, path(WALL), 'Pset_Custom', 'Width'), {
+      type: 'IfcMassMeasure', value: 7, unit: 'kg', source: 'manual:explicit',
+    });
+  });
+
+  it('#15790 preserves the file and omission when numeric replay inherits a rejected mass unit', async () => {
+    const { doc } = await seedRoom();
+    collab.setPropertyValue(doc, path(WALL), 'Pset_Custom', 'Width',
+      { type: 'IfcMassMeasure', value: 5, unit: 'mm', source: 'manual:explicit' });
+    const peer = await startPeer(doc);
+    const local = new MutablePropertyView(peer.store.properties ?? null, peer.modelId);
+    local.setProperty(peer.wallId, 'Pset_Custom', 'Width', 8, PropertyValueType.Real);
+    const source = roomStepExportSource(peer.store, local, peer.modelId);
+    assert.ok(source);
+    assert.ok(source.omittedProperties?.some(row => row.includes('Pset_Custom.Width') && row.includes('unit cannot be written')));
+    const exported = new StepExporter(source.dataStore, source.mutationView)
+      .export({ schema: 'IFC4', applyMutations: true, preserveSource: true });
+    assert.match(widthLine(new TextDecoder().decode(exported.content)), /IFCLENGTHMEASURE\(42\.?\),#31\);/);
   });
 
   it('keeps explicit declaration and explicit unit across same-session plain follow-ups on owner, connected peer, and reconstructed peer replay', async () => {

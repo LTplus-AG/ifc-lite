@@ -90,7 +90,7 @@ describe('units of a streamed file (#14664)', () => {
     for (let gap = 1; gap < length.length; gap++) {
       const without = (records: string[]) => records.filter((_, k) => k !== gap);
       const units = read([], without(length));
-      assert.deepEqual([units.lengthScale, units.lengthUnitRefused], [1, false], length[gap]);
+      assert.deepEqual([units.lengthScale, units.lengthUnitRefused, units.unitReports], [1, false, []], length[gap]);
       assert.equal(read([], without(angle)).planeAngleToRadians, Math.PI / 180, angle[gap]);
     }
   });

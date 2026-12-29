@@ -213,10 +213,8 @@ fn component_scale(
         return unfollowed;
     };
     match unit.ifc_type.as_str() {
-        // An angle in a prefixed SI unit of another kind keeps its value.
-        "IFCSIUNIT" if is_length || is_unit_type(&unit, unit_type) => {
-            Ok(Some(si_prefix_scale(&unit)))
-        }
+        // An SI unit of another kind is not followed: refused for a length, ignored for an angle.
+        "IFCSIUNIT" if is_unit_type(&unit, unit_type) => Ok(Some(si_prefix_scale(&unit))),
         _ if is_conversion(&unit, unit_type)? && depth < MAX_COMPONENT_DEPTH => {
             let named = unit
                 .string_at(slot::IfcConversionBasedUnit::NAME)

@@ -117,8 +117,8 @@ function componentScale(
   const id = referenceAt(measure, 1);
   const unit = read(id);
   if (id !== undefined && unit?.type === 'IFCSIUNIT') {
-    // An angle in a prefixed SI unit of another kind keeps its value.
-    return isLength || enumAt(unit, 1) === unitType
+    // An SI unit of another kind is not followed: refused for a length, ignored for an angle.
+    return enumAt(unit, 1) === unitType
       ? siPrefixScale(enumAt(unit, 2), prefix => onUnknownPrefix(prefix, id)) : undefined;
   }
   if (!unit) return undefined;

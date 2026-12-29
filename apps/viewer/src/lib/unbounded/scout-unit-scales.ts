@@ -151,10 +151,15 @@ export function scoutUnitScales(found: ReadonlyMap<number, DecodedStepRecord>, w
   };
   const unitReports: string[] = [];
   const report = (message: string) => { unitReports.push(message); };
+  const lengthReports: string[] = [];
   // This one also writes its report to the console.
-  const length = read((bytes, index, id) => resolveLengthUnit(bytes, index, id, report));
+  const length = read((bytes, index, id) => {
+    lengthReports.length = 0;
+    return resolveLengthUnit(bytes, index, id, message => { lengthReports.push(message); });
+  });
   // The reader stops at the first length unit and its chain at the first gap, so a chain with a gap ends with one.
   const lengthGap = !whole && source.lastMissed;
+  if (!lengthGap) unitReports.push(...lengthReports);
   const angle = read((bytes, index, id) => declaredPlaneAngleToRadians(bytes, index, id, message => {
     console.warn(message);
     report(message);

@@ -16,6 +16,7 @@
  * Floating / popped-out panels keep their corner dot.
  */
 
+import { PlainButton } from '@/components/ui/plain-button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
@@ -83,8 +84,7 @@ export function ActivityBarItem({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button
-          type="button"
+        <PlainButton
           {...tourAnchor(activityAnchor(id))}
           aria-label={ariaLabel}
           aria-pressed={customizing ? undefined : location === 'docked'}
@@ -101,7 +101,6 @@ export function ActivityBarItem({
             // fit some viewports. Without it flexbox squeezed every icon's
             // height well under its own `h-9`, to ~16px (#5826).
             'relative h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-md transition-colors',
-            'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
             showActive
               ? 'bg-primary/15 text-primary'
               : showOpen
@@ -137,7 +136,7 @@ export function ActivityBarItem({
               aria-hidden
             />
           )}
-        </button>
+        </PlainButton>
       </TooltipTrigger>
       <TooltipContent side="left">
         {title}

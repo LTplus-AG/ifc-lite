@@ -18,9 +18,11 @@
 mod chain;
 mod chain_walk;
 mod grid;
+mod grid_course;
 mod grid_frame;
 mod heading;
 pub(crate) mod linear;
+mod substitution;
 mod validate;
 mod validated_chain;
 #[cfg(test)]
@@ -43,11 +45,13 @@ mod mod_tests;
 
 pub use chain::{chain, resolve_chain, resolve_chain_relative, resolve_object_placement, Link, LinkKind};
 pub use heading::rotation_angle_about_z;
+pub(crate) use substitution::{note_axis_substitution, substituted_axes};
 pub use validate::{validate_chain, validate_spatial_frame, ChainPolicy};
 pub use validated_chain::ChainValidator;
 
 use crate::math::tol;
 use crate::axis_projection::perpendicular_x_axis;
+use crate::curve_source::admit_f32_range;
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use nalgebra::{Matrix4, Point3, Vector3};
 
@@ -88,7 +92,8 @@ impl From<PlacementError> for crate::Error {
 
 impl PlacementError {
     /// The refusals D15/D30 drop rather than keep at a fallback position:
-    /// input admission refused a real (`UnrepresentableReal`), a point or
+    /// input admission refused a real (`UnrepresentableReal`) or a record too
+    /// wide to build (`RecordTooWide`), a point or
     /// direction is malformed (`MalformedRecord`), or a mandatory attribute is
     /// missing. A dangling id, a wrong record type and a cycle are not.
     pub fn is_admission_refusal(&self) -> bool {
@@ -98,6 +103,7 @@ impl PlacementError {
                 | Self::Decode(
                     ifc_lite_core::Error::UnrepresentableReal(_)
                         | ifc_lite_core::Error::MalformedRecord(_)
+                        | ifc_lite_core::Error::RecordTooWide { .. }
                 )
         )
     }
@@ -174,6 +180,7 @@ impl Axis2Placement {
     /// The local-to-parent frame: [`build_axis2_matrix`] with the IFC defaults
     /// (+Z, +X) for an absent Axis or RefDirection.
     pub fn matrix(&self) -> Matrix4<f64> {
+        self.count_substitution();
         build_axis2_matrix(
             Point3::from(self.location),
             Vector3::from(self.axis.unwrap_or(Z)),
@@ -206,9 +213,33 @@ impl Axis1Placement {
 
 /// The mandatory Location (attribute 0) under the leaf rule.
 fn location(placement: &DecodedEntity, decoder: &mut EntityDecoder) -> PlacementResult<[f64; 3]> {
-    decoder
-        .point3_at(placement, slot::IfcPlacement::LOCATION.index())?
+    mesh_point_at(placement, slot::IfcPlacement::LOCATION.index(), decoder)?
         .ok_or_else(|| missing(decoder, placement.id, "Location"))
+}
+
+/// `EntityDecoder::point3_at` for a point that places geometry. Meshes are f32,
+/// so a coordinate beyond that range (`1.E39`) is refused and counted like one
+/// beyond the f64 range (`1.E400`), which the decoder refuses itself.
+pub(crate) fn mesh_point_at(
+    entity: &DecodedEntity,
+    slot: usize,
+    decoder: &mut EntityDecoder,
+) -> ifc_lite_core::Result<Option<[f64; 3]>> {
+    let point = decoder.point3_at(entity, slot)?;
+    if point.is_some_and(|p| admit_f32_range(p).is_err()) {
+        return Err(decoder.refuse_record(entity.get_ref(slot).unwrap_or(entity.id)));
+    }
+    Ok(point)
+}
+
+/// The rule of [`mesh_point_at`] for a computed frame: a linear or grid origin
+/// is sampled, not read as a Location. `at` is the record that is counted.
+fn admit_mesh_range(
+    values: impl IntoIterator<Item = f64>,
+    at: u32,
+    decoder: &EntityDecoder,
+) -> PlacementResult<()> {
+    admit_f32_range(values).map_err(|_| decoder.refuse_record(at).into())
 }
 
 /// A refused mandatory attribute (`$` or absent), counted once per record

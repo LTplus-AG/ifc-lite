@@ -17,7 +17,7 @@ export function useBulkExecutionScroll(scrollAreaRef: RefObject<HTMLDivElement |
         });
       });
     });
-  }, []);
+  }, [scrollAreaRef]);
 
   // Auto-scroll when execute completes
   useEffect(() => {

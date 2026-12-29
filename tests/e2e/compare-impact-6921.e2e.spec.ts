@@ -108,7 +108,7 @@ async function shoot(page: Page, region: ReturnType<Page['getByRole']>, path: (n
 
 test('comparison impact and run reconciliation on the demo revision pair', async ({ page }, testInfo) => {
   const viewer = new ViewerBenchmarkPage(page);
-  await viewer.setup();
+  await viewer.setup({ until: 'file-input' });
   await state(page, s => s.openPanelInHome('compare'));
   await page.getByRole('button', { name: 'Try with demo data', exact: true }).click();
   await expect.poll(() => state(page, s => s.models.size === 2 && !s.loading && !s.geometryStreamingActive), { timeout: 120_000 }).toBe(true);
@@ -169,8 +169,11 @@ test('comparison impact and run reconciliation on the demo revision pair', async
 // Keep ANGLE presentation on the same Vulkan backend as the CI WebGPU
 // adapter. Mixed GL/Vulkan presentation can invalidate swapchain images on
 // Linux; retain every other launch option from the selected project.
+// macOS has no Vulkan: the flag there leaves the canvas without a valid
+// texture and Chrome then drops the device, so keep the project's backend.
 const comparisonGpuTest = test.extend({
   launchOptions: async ({ launchOptions }, use) => {
+    if (process.platform === 'darwin') return use(launchOptions);
     const args = (launchOptions.args ?? []).filter(arg => !arg.startsWith('--use-angle='));
     await use({ ...launchOptions, args: [...args, '--use-angle=vulkan'] });
   },
@@ -182,7 +185,7 @@ comparisonGpuTest('comparison categories isolate results and remain reachable on
   const gpu = await watchGpuDeviceLoss(page);
   await page.setViewportSize({ width: 1280, height: 800 });
   const viewer = new ViewerBenchmarkPage(page);
-  await viewer.setup();
+  await viewer.setup({ until: 'file-input' });
   await state(page, s => s.openPanelInHome('compare'));
   await page.getByRole('button', { name: 'Try with demo data', exact: true }).click();
   await expect.poll(() => state(page, s => s.models.size === 2 && !s.loading && !s.geometryStreamingActive), { timeout: 120_000 }).toBe(true);

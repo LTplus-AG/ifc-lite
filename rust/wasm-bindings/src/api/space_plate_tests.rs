@@ -9,13 +9,14 @@
 //! and `edit_error_parts` (the cross-language
 //! `EditError` -> stable-code contract `space-edit-error.ts` switches on).
 
-#![cfg(feature = "tools")]
+// The gate `api/mod.rs` puts on `space_plate` and `space_plate_input` (#14200).
+#![cfg(any(feature = "tools", not(feature = "core")))]
 
+use super::space_plate_input::ring::{build_face_ring, FaceRingError};
 use super::space_plate_input::{
     build_segments, build_wall_rects, edit_error_parts, resolve_build_options,
 };
-use super::space_plate_input::ring::build_face_ring;
-use ifc_lite_geometry::space_dcel::EditError;
+use ifc_lite_geometry::space_dcel::{EditError, MAX_FACE_VERTICES};
 
 // ---- resolve_build_options -----------------------------------------------
 
@@ -186,7 +187,10 @@ fn build_face_ring_slices_stride_2_into_points() {
 #[test]
 fn build_face_ring_rejects_odd_length() {
     let err = build_face_ring(&[0.0, 0.0, 1.0]).unwrap_err();
-    assert_eq!(err, "coords length must be even (x, y per vertex)");
+    assert_eq!(
+        err,
+        FaceRingError::Malformed("coords length must be even (x, y per vertex)")
+    );
 }
 
 /// #14048: `addFace` had no vertex ceiling, and `SpacePlate::add_face` checks
@@ -198,7 +202,7 @@ fn build_face_ring_rejects_too_many_vertices_issue_14048() {
     let n = 16385;
     let coords = vec![0.0; n * 2];
     let err = build_face_ring(&coords).unwrap_err();
-    assert_eq!(err, "too many vertices for a space-plate room");
+    assert_eq!(err, FaceRingError::Refused(EditError::TooManyVertices));
 }
 
 #[test]
@@ -218,7 +222,8 @@ fn build_face_ring_accepts_exactly_the_vertex_ceiling() {
 /// arm below must appear verbatim in that TS file's `CODES` set for the
 /// contract to hold. Verified by reading `space-edit-error.ts` on
 /// 2026-08-24: all seven match exactly, no extra codes either side; the eighth,
-/// `NonFiniteCoordinate`, was added to both sides together (#7674).
+/// `NonFiniteCoordinate` (#7674), and the ninth, `TooManyVertices` (#14200),
+/// were each added to both sides together.
 const EXPECTED_CODES: &[(EditError, &str)] = &[
     (EditError::StaleHandle, "StaleHandle"),
     (EditError::VerticesNotOnFace, "VerticesNotOnFace"),
@@ -228,7 +233,18 @@ const EXPECTED_CODES: &[(EditError, &str)] = &[
     (EditError::VertexNotDissolvable, "VertexNotDissolvable"),
     (EditError::InvalidPolygon, "InvalidPolygon"),
     (EditError::NonFiniteCoordinate, "NonFiniteCoordinate"),
+    (EditError::TooManyVertices, "TooManyVertices"),
 ];
+
+/// #14200: the message shown to the user names the limit the engine applies.
+#[test]
+fn too_many_vertices_message_names_the_limit_issue_14200() {
+    let (_code, msg) = edit_error_parts(EditError::TooManyVertices);
+    assert!(
+        msg.contains(&MAX_FACE_VERTICES.to_string()),
+        "{msg:?} must name {MAX_FACE_VERTICES}"
+    );
+}
 
 #[test]
 fn edit_error_parts_codes_match_the_ts_contract_variant_by_variant() {
@@ -249,9 +265,9 @@ fn edit_error_parts_messages_are_non_empty_and_distinct_per_variant() {
 }
 
 #[test]
-fn edit_error_parts_covers_exactly_eight_variants_no_more_no_less() {
-    // Production's `edit_error_parts` already matches all eight variants with
-    // no wildcard, so a ninth variant fails the build there first -- this
+fn edit_error_parts_covers_exactly_nine_variants_no_more_no_less() {
+    // Production's `edit_error_parts` already matches all nine variants with
+    // no wildcard, so a tenth variant fails the build there first -- this
     // match does NOT add that alarm. What it adds is the case where someone
     // silences that build failure by giving `edit_error_parts` a `_ =>` arm:
     // production would compile again, and this match would not.
@@ -264,7 +280,8 @@ fn edit_error_parts_covers_exactly_eight_variants_no_more_no_less() {
             | EditError::BridgeEdge
             | EditError::VertexNotDissolvable
             | EditError::InvalidPolygon
-            | EditError::NonFiniteCoordinate => "covered",
+            | EditError::NonFiniteCoordinate
+            | EditError::TooManyVertices => "covered",
         }
     }
     assert_eq!(assert_exhaustive(EditError::StaleHandle), "covered");
@@ -289,5 +306,9 @@ fn edit_error_parts_covers_exactly_eight_variants_no_more_no_less() {
         let (code, _msg) = edit_error_parts(variant.clone());
         assert!(seen.insert(code), "code for {variant:?} duplicates another variant's code: {code:?}");
     }
-    assert_eq!(seen.len(), 8, "EXPECTED_CODES must carry exactly the eight EditError variants");
+    assert_eq!(
+        seen.len(),
+        9,
+        "EXPECTED_CODES must carry exactly the nine EditError variants"
+    );
 }

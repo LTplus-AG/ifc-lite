@@ -71,6 +71,8 @@ function EntityResultsList({ entities, onEntityClick }: {
   );
 }
 
+const NO_SET_RESULTS: SetResult[] = [];
+
 export function SpecificationCard({
   result,
   isActive,
@@ -121,7 +123,7 @@ export function SpecificationCard({
 
   // #5138: set-level (uniqueness/aggregate) results — never populated by
   // IDS, so this section only ever renders for a rule-set report.
-  const setResults = result.setResults ?? [];
+  const setResults = result.setResults ?? NO_SET_RESULTS;
   const duplicateGroupCount = setResults.filter((s) => s.kind === 'duplicate' && !s.passed).length;
   const failedAggregateCount = setResults.filter((s) => s.kind === 'aggregate' && !s.passed).length;
   // The toolbar's failed/passed filter applies to set rows exactly as it

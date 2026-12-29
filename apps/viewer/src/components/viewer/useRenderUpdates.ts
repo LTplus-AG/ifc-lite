@@ -22,6 +22,7 @@ import { cuttingSectionBoxCapPlanes } from '@/lib/section/section-box-caps';
 import { boxHoldingPlane, planeRange, type RangeBounds } from '@/lib/section/section-render-clip';
 import { getThemeClearColor } from '../../utils/viewportUtils.js';
 import { rendererOverlayTheme } from '@/lib/viewport-ui/overlay-theme-renderer';
+import { terrainShowsImage } from '@/lib/site-context/terrain-shows-image';
 import { setClashColorsFromTheme } from '@/lib/clash/clash-colors';
 import { isGeometryHeld } from '@/lib/pick-gating';
 import { afterSceneSettled, isSceneSettled } from '@/lib/scene-settled';
@@ -75,6 +76,7 @@ export function useRenderUpdates(params: UseRenderUpdatesParams): void {
   const loading = useViewerStore((s) => s.loading);
   const geometryStreamingActive = useViewerStore((s) => s.geometryStreamingActive);
   const elementOpacity = useViewerStore((s) => s.elementOpacity);
+  const roadsOnImage = useViewerStore(terrainShowsImage);
   const {
     rendererRef,
     isInitialized,
@@ -114,15 +116,16 @@ export function useRenderUpdates(params: UseRenderUpdatesParams): void {
   // and the clash tints, all sourced from the same design tokens (#5483). Runs
   // on theme change AND once the renderer finishes initializing (`isInitialized`
   // flips), so a renderer created after this effect first ran still gets themed.
-  // `setOverlayTheme` writes its GPU uniforms only here, never per frame.
+  // `setOverlayTheme` writes its GPU uniforms only here, never per frame. The roads take their colour
+  // from the ground they lie on, so it runs too when the terrain gains or loses its image.
   useEffect(() => {
     clearColorRef.current = getThemeClearColor(theme as ThemeMode);
     // App-side clash tints (#1277/#1339) follow the theme regardless of
     // renderer readiness — they're plain JS state other code reads directly.
     setClashColorsFromTheme(theme as ThemeMode);
-    if (isInitialized) rendererRef.current?.setOverlayTheme(rendererOverlayTheme(theme as ThemeMode));
+    if (isInitialized) rendererRef.current?.setOverlayTheme(rendererOverlayTheme(theme as ThemeMode, roadsOnImage));
     rendererRef.current?.requestRender();
-  }, [theme, isInitialized]);
+  }, [theme, roadsOnImage, isInitialized, clearColorRef, rendererRef]);
 
   // Which plane the drawing belongs to (#7545): the active plane when it arrived (a plane change
   // restarts the cut, so a newer drawing supersedes it). Choosing another plane must not lift the
@@ -157,7 +160,7 @@ export function useRenderUpdates(params: UseRenderUpdatesParams): void {
     markSectionCapApplied(drawing2D); // handled (uploaded or cleared): the settled signal waits for this (#11428)
 
     renderer.requestRender();
-  }, [drawing2D, drawingIsThisPlanes, activeTool, sectionPlane, isInitialized, coordinateInfo, show3DOverlay, showHiddenLines, geometryHeld]);
+  }, [drawing2D, drawingIsThisPlanes, activeTool, sectionPlane, fillMode, isInitialized, coordinateInfo, show3DOverlay, showHiddenLines, geometryHeld, rendererRef, sectionRangeRef]);
 
   // The other cutting planes' caps (#7545), and the section box's face caps (#8696), which ride the
   // same path as face-picked planes. A cap is uploaded only while it was cut for the plane's CURRENT
@@ -183,7 +186,7 @@ export function useRenderUpdates(params: UseRenderUpdatesParams): void {
       );
     }
     renderer.requestRender();
-  }, [extraCaps, inactiveSectionPlanes, boxCapPlanes, boxFillMode, activeTool, isInitialized, coordinateInfo, show3DOverlay, showHiddenLines, fillMode, geometryHeld]);
+  }, [extraCaps, inactiveSectionPlanes, boxCapPlanes, boxFillMode, activeTool, isInitialized, coordinateInfo, show3DOverlay, showHiddenLines, fillMode, geometryHeld, rendererRef, sectionBoundsRef]);
 
   // Re-render when visibility (incl. per-element opacity), selection, or section plane changes, and once post-load work settles so deferred post-passes engage.
   useEffect(() => {
@@ -194,5 +197,5 @@ export function useRenderUpdates(params: UseRenderUpdatesParams): void {
     if (!loading && !geometryStreamingActive && !isSceneSettled()) {
       return afterSceneSettled((settled) => { if (settled) rendererRef.current?.requestRender(); });
     }
-  }, [hiddenEntities, isolatedEntities, ghostExceptEntities, elementOpacity, selectedEntityId, selectedEntityIds, selectedModelIndex, isInitialized, sectionPlane, inactiveSectionPlanes, activeTool, sectionRange, coordinateInfo?.buildingRotation, geometryHeld, loading, geometryStreamingActive]);
+  }, [hiddenEntities, isolatedEntities, ghostExceptEntities, elementOpacity, selectedEntityId, selectedEntityIds, selectedModelIndex, isInitialized, sectionPlane, inactiveSectionPlanes, activeTool, sectionRange, coordinateInfo?.buildingRotation, geometryHeld, loading, geometryStreamingActive, rendererRef]);
 }

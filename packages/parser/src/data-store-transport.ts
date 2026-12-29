@@ -26,6 +26,7 @@ import {
   compactEntityIndexFromColumns,
   compactEntityIndexToColumns,
 } from './compact-entity-index-transport.js';
+import { reportedRecords } from './record-width.js';
 import { asSourceBytes, type IfcSourceBytes } from './source-bytes.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import { attachDataStoreAccessors } from './data-store-accessors.js';
@@ -124,6 +125,7 @@ export function collectTransferables(payload: DataStoreTransport): Transferable[
   for (const half of [payload.relationships.forward, payload.relationships.inverse]) {
     for (const arr of [half.edgeTargets, half.edgeTypes, half.edgeRelIds, half.shadowedEdgeIndex, half.shadowedGroupOffsets, half.shadowedRelIds]) if (arr) push(arr.buffer);
   }
+  list.push(...packedLookupBuffers(payload));
 
   // De-duplicate: a typed array sliced from another aliases the same
   // buffer, and listing the same Transferable twice throws.
@@ -136,6 +138,16 @@ export function collectTransferables(payload: DataStoreTransport): Transferable[
     }
   }
   return unique;
+}
+
+/** Buffers `toTransport` creates for the message alone, so even a partial publication may transfer them. */
+export function packedLookupBuffers(payload: DataStoreTransport): ArrayBuffer[] {
+  const { relationships: { forward, inverse }, spatialHierarchy } = payload;
+  return [
+    forward.rows?.ids, forward.rows?.starts, inverse.rows?.ids, inverse.rows?.starts,
+    spatialHierarchy?.packedElementToStorey?.keys, spatialHierarchy?.packedElementToStorey?.values,
+    spatialHierarchy?.packedElementToContainer?.keys, spatialHierarchy?.packedElementToContainer?.values,
+  ].flatMap((column) => (column ? [column.buffer as ArrayBuffer] : []));
 }
 
 function sumBytes(payload: DataStoreTransport): number {
@@ -158,6 +170,7 @@ export function toTransport(
   store: IfcDataStore,
   indexOverride?: DataStoreTransport['entityIndex'],
   omitOnDemandMaps?: boolean,
+  packLookups?: boolean,
 ): DataStoreTransportEnvelope {
   const byTypeEntries: Array<[string, number[]]> = [];
   if (!indexOverride) {
@@ -175,13 +188,16 @@ export function toTransport(
     throw new Error('toTransport requires CompactEntityIndex (the lite parser path always provides one)');
   }
 
+  const reported = reportedRecords(store.source);
   const payload: DataStoreTransport = {
+    ...(reported.size > 0 ? { reportedRecords: [...reported] } : {}),
     fileSize: store.fileSize,
     schemaVersion: store.schemaVersion,
     sourceKind: store.sourceKind,
     sourceHeader: store.sourceHeader,
     entityCount: store.entityCount,
     parseTime: store.parseTime,
+    dropCensus: store.dropCensus,
     lengthUnitScale: store.lengthUnitScale,
     lengthUnitSource: store.lengthUnitSource,
     georeferencing: store.georeferencing,
@@ -198,13 +214,13 @@ export function toTransport(
     entities: entityTableToColumns(store.entities),
     properties: propertyTableToColumns(store.properties),
     quantities: quantityTableToColumns(store.quantities),
-    relationships: relationshipGraphToColumns(store.relationships),
+    relationships: relationshipGraphToColumns(store.relationships, packLookups),
     selectionRelationshipIndex: store.selectionRelationshipIndex,
     // The spatial-ready store crosses the worker boundary still marked as such (#9192).
     ...(store.relationshipsPending ? { relationshipsPending: true as const } : {}),
 
     spatialHierarchy: store.spatialHierarchy
-      ? spatialHierarchyToColumns(store.spatialHierarchy)
+      ? spatialHierarchyToColumns(store.spatialHierarchy, packLookups)
       : undefined,
 
     onDemandPropertyMap: !omitOnDemandMaps && store.onDemandPropertyMap
@@ -266,6 +282,11 @@ export function fromTransport(
   };
   const onDemandPropertyMap = new Map(payload.onDemandPropertyMap.map(([k, v]) => [k, [...v]]));
   const onDemandQuantityMap = new Map(payload.onDemandQuantityMap.map(([k, v]) => [k, [...v]]));
+  const sourceBytes = asSourceBytes(source);
+  if (payload.reportedRecords) {
+    const reported = reportedRecords(sourceBytes);
+    for (const offset of payload.reportedRecords) reported.add(offset);
+  }
   // Lazy accessors are wired by the shared helper so the fresh-parse, transport,
   // and cache-restore paths can never drift (see data-store-accessors.ts).
   const store = attachDataStoreAccessors({
@@ -275,11 +296,12 @@ export function fromTransport(
     sourceHeader: payload.sourceHeader,
     entityCount: payload.entityCount,
     parseTime: payload.parseTime,
+    dropCensus: payload.dropCensus,
     lengthUnitScale: payload.lengthUnitScale,
     lengthUnitSource: payload.lengthUnitSource,
     georeferencing: payload.georeferencing,
 
-    source: asSourceBytes(source),
+    source: sourceBytes,
     entityIndex,
     deferredEntityIndex: deferredEntityIndex,
 

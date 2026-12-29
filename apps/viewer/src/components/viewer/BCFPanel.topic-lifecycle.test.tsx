@@ -220,6 +220,45 @@ describe('BCFPanel — topic and project lifecycle', () => {
     assert.equal(useViewerStore.getState().activeTopicId, null);
   });
 
+  describe('switching to another topic while one is open', () => {
+    // A marker in the model, a search result or a review link switches topics without going back to the list.
+    function openFirstOfTwo() {
+      const project = createBCFProject({ name: 'Tower_Topics' });
+      const [first, second] = ['First issue', 'Second issue'].map((title) => createBCFTopic({ title, author: 'alice@example.test' }));
+      for (const topic of [first, second]) project.topics.set(topic.guid, topic);
+      useViewerStore.setState({ bcfProject: project, activeTopicId: first.guid });
+      const ui = render(<BCFPanel onClose={() => {}} />);
+      return { ui, switchTopic: () => act(() => useViewerStore.getState().setActiveTopic(second.guid)) };
+    }
+
+    it('closes the delete question, so it cannot delete the other topic', () => {
+      const { ui, switchTopic } = openFirstOfTwo();
+      const question = resolve('bcf.topicDetail.deleteConfirmTitle');
+      const trigger = ui.querySelector(`button[aria-label="${resolve('bcf.topicDetail.deleteTopicAria')}"]`);
+      assert.ok(trigger, 'the first topic offers Delete');
+      click(trigger);
+      assert.equal(ui.textContent?.includes(question), true, 'the question is open for the first topic');
+
+      switchTopic();
+      assert.equal(ui.textContent?.includes('Second issue'), true, 'the second topic is shown');
+      assert.equal(ui.textContent?.includes(question), false, 'no delete question for the second topic');
+      assert.equal(useViewerStore.getState().bcfProject?.topics.size, 2);
+    });
+
+    it('does not offer the typed comment on the other topic', () => {
+      const { ui, switchTopic } = openFirstOfTwo();
+      const input = () => ui.querySelector<HTMLInputElement>(`input[aria-label="${resolve('bcf.topicDetail.commentInputLabel')}"]`);
+      const typed = input();
+      assert.ok(typed, 'the first topic has a comment field');
+      type(typed, 'Meant for the first issue');
+      assert.equal(input()?.value, 'Meant for the first issue');
+
+      switchTopic();
+      assert.equal(ui.textContent?.includes('Second issue'), true, 'the second topic is shown');
+      assert.equal(input()?.value, '');
+    });
+  });
+
   it('de-duplicates overlapping scalar and multi-select entity IDs in capture summary', () => {
     const project = createBCFProject({ name: 'Tower_Topics' });
     const topic = createBCFTopic({ title: 'Selection check', author: 'alice@example.test' });

@@ -18,7 +18,7 @@ import { useViewerStore } from '@/store';
 import { getVisibleBasketEntityRefsFromStore } from '@/store/basketVisibleSet';
 import { ownsCurrentIsolation } from '@/lib/visibility/ownership';
 import { instancedPassDrawn } from '@/lib/visibility/visible-bounds';
-import { useInstancedSceneRevision } from '@/hooks/useSceneTriangleCounts';
+import { useInstancedMembershipRevision } from '@/hooks/useSceneTriangleCounts';
 
 export function useVisibleListRows(rows: ListRow[], filterByVisibility: boolean): ListRow[] {
   const hiddenEntities = useViewerStore((s) => s.hiddenEntities);
@@ -29,7 +29,7 @@ export function useVisibleListRows(rows: ListRow[], filterByVisibility: boolean)
   const typeVisibility = useViewerStore((s) => s.typeVisibility);
   const structuralViewMode = useViewerStore((s) => s.structuralViewMode);
   const instancedDrawn = useViewerStore(instancedPassDrawn);
-  const instancedRevision = useInstancedSceneRevision(filterByVisibility && instancedDrawn);
+  const instancedRevision = useInstancedMembershipRevision(filterByVisibility && instancedDrawn);
   const models = useViewerStore((s) => s.models);
   const activeBasketViewId = useViewerStore((s) => s.activeBasketViewId);
   const geometryResult = useViewerStore((s) => s.geometryResult);
@@ -51,8 +51,7 @@ export function useVisibleListRows(rows: ListRow[], filterByVisibility: boolean)
       const modelId = row.modelId === 'default' ? 'legacy' : row.modelId;
       return visibleSet.has(`${modelId}:${row.entityId}`);
     });
-    // The store inputs are read through getVisibleBasketEntityRefsFromStore;
-    // they are listed so the filter re-runs when any of them changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- getVisibleBasketEntityRefsFromStore reads the other store inputs through getState(), so they are listed as change keys
   }, [
     rows, filterByVisibility, hiddenEntities, isolatedEntities, classFilter, lensHiddenIds,
     selectedStoreys, typeVisibility, structuralViewMode, instancedDrawn, instancedRevision, models, activeBasketViewId, geometryResult, listVisibilityOwned,

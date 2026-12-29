@@ -4,6 +4,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { Plus, ChevronDown, ChevronRight, ChevronUp, Check } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Button } from '@/components/ui/button';
 import { ComboInput } from '@/components/ui/combo-input';
 import { cn } from '@/lib/utils';
@@ -155,13 +156,13 @@ function CustomColumnEntry({
 
   if (!open) {
     return (
-      <button
+      <PlainButton
         onClick={() => setOpen(true)}
         className="flex w-full items-center gap-1.5 rounded-md border border-dashed border-border px-2 py-1.5 text-xs text-muted-foreground hover:border-primary/50 hover:text-foreground"
       >
         <Plus className="h-3.5 w-3.5" /> {t('lists.builder.customColumn')}
         <span className="ml-auto font-mono text-2xs opacity-70">{t('lists.builder.customColumnHint')}</span>
-      </button>
+      </PlainButton>
     );
   }
 
@@ -251,13 +252,13 @@ export function ColumnEditorPanel({
             {t('lists.builder.regexBadge')}
           </span>
         )}
-        <button
+        <PlainButton
           onClick={onClose}
           aria-label={mode === 'add' ? t('lists.builder.closeCustomColumnAriaLabel') : t('lists.builder.closeEditorAriaLabel')}
           className="ml-auto shrink-0 text-muted-foreground hover:text-foreground"
         >
           <ChevronUp className="h-3.5 w-3.5" />
-        </button>
+        </PlainButton>
       </div>
       <div className="flex items-center gap-1.5">
         <ComboInput aria-label={t(source === 'quantity' ? 'lists.builder.quantitySetInputLabel' : 'lists.builder.propertySetInputLabel')}
@@ -304,7 +305,7 @@ function PickerGroup({
 }) {
   return (
     <div className="border-b border-border/50 last:border-b-0">
-      <button
+      <PlainButton
         className="flex w-full items-center gap-1.5 px-2 py-1.5 text-xs hover:bg-muted/50"
         onClick={onToggle}
       >
@@ -313,7 +314,7 @@ function PickerGroup({
         <span className="ml-auto rounded bg-muted px-1 text-2xs font-medium uppercase tracking-wide text-muted-foreground">
           {badge}
         </span>
-      </button>
+      </PlainButton>
       {expanded && <div className="px-1 pb-1">{children}</div>}
     </div>
   );
@@ -330,7 +331,7 @@ function PickerItem({
 }) {
   const { t } = useTranslation();
   return (
-    <button
+    <PlainButton
       className={cn(
         'flex w-full items-center gap-1.5 rounded px-2 py-1 text-xs',
         selected ? 'cursor-default text-muted-foreground' : 'cursor-pointer hover:bg-muted/60',
@@ -341,6 +342,6 @@ function PickerItem({
       {selected ? <Check className="h-3 w-3 text-primary" /> : <Plus className="h-3 w-3" />}
       <span className="truncate">{label}</span>
       {selected && <span className="ml-auto text-2xs">{t('lists.builder.added')}</span>}
-    </button>
+    </PlainButton>
   );
 }

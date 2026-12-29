@@ -40,7 +40,7 @@ describe('#13091 regional provider admission', () => {
     expect(assembled.transform).toEqual(raw.metadata.transform);
     expect(assembled.type).toBe('CityJSON'); expect(assembled.version).toBe('2.0');
     expect(requests).toHaveLength(1);
-    expect(requests[0].input).toBe(`https://api.3dbag.nl/collections/pand/items/${BAG}`);
+    expect(requests[0].input).toBe(`https://archive.3dbag.nl/v20250903/api/features/collections/pand/items/${BAG}`);
     expect(requests[0].init).toMatchObject({redirect:'error',credentials:'omit',referrerPolicy:'no-referrer'});
     expect(result.source).toMatchObject({providerId:'3dbag',release:null});
     expect(result.source.rights.offline).toBe('allow');
@@ -54,7 +54,7 @@ describe('#13091 regional provider admission', () => {
     ]};
     const snapshot = await contextSnapshotFromCityModel(model,source);
     expect(snapshot.sources[0]).toMatchObject({providerId:'3dbag',datasetId:'3dbag-api-pand',rights:source.rights,release:null});
-    expect(snapshot.layers[0].attribution[0].text).toBe('© 3DBAG by tudelft3d and 3DGI');
+    expect(snapshot.layers[0].attribution[0].text).toBe('© 3DBAG by tudelft3d and 3DGI (modified)');
     expect(snapshot.layers[0].features[1].parentSourceObjectIds).toEqual([BAG]);
     expect(snapshot.layers[0].issues.some(i=>i.code==='source-terms-unknown')).toBe(false);
     expect(snapshot.frame).toMatchObject({crs:'EPSG:28992',verticalCrs:'EPSG:5709'});

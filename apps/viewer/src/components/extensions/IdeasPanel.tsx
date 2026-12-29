@@ -27,6 +27,7 @@ import {
   type MineEvent,
   type StarterIdea,
 } from '@ifc-lite/extensions';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useExtensionHost } from '@/sdk/ExtensionHostProvider';
@@ -293,13 +294,12 @@ export function IdeasPanel({ onApprovePlan }: IdeasPanelProps) {
                     <p className="mt-1 text-2xs text-muted-foreground leading-relaxed line-clamp-3">
                       {idea.plan.rationale}
                     </p>
-                    <button
-                      type="button"
+                    <PlainButton
                       onClick={() => handleCustomizeStarter(idea)}
                       className="mt-1 text-2xs text-muted-foreground hover:text-foreground underline underline-offset-2"
                     >
                       {t('extensionsPanels.ideasPanel.customizePlanLink')}
-                    </button>
+                    </PlainButton>
                   </div>
                   <Button
                     size="sm"

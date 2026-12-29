@@ -19,7 +19,7 @@ import type { FederatedModel } from '@/store/types';
 import { extractGeoreferencingOnDemand, extractProjectUnits, ProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { getIfcLengthUnitScale } from '@/lib/geo/effective-georef';
-import { computeModelStats } from './modelMetadataStats';
+import { computeModelStats, streamingModelStats } from './modelMetadataStats';
 import { effectiveEntityCount, effectiveMaxExpressId } from '@/lib/effective-entity-count';
 import { sharedEffectivePhysicalEntityIds } from '@/lib/physical-objects';
 import { useTranslation } from '@/i18n';
@@ -29,10 +29,11 @@ import { InspectorHeading, InspectorRow } from './inspector-ui';
 import { EXPRESS_DESCRIPTION_ATTRIBUTE, EXPRESS_GLOBAL_ID_ATTRIBUTE, EXPRESS_NAME_ATTRIBUTE } from './express-labels';
 import { LandXmlModelSourceNavigation } from './LandXmlModelSourceNavigation';
 import { FederationAssumptionsNotice } from './FederationAssumptionsNotice';
+import { UnshownObjectsNotice } from './UnshownObjectsNotice';
 import { TerrainImageryCard } from './TerrainImageryCard';
 import { SiteContextCard } from './SiteContextCard';
 import { effectiveClassificationSystems } from './effective-classification-systems';
-import { normalizeMutationModelId } from '@/sdk/adapters/mutation-view';
+import { normalizeMutationModelId } from '@/sdk/adapters/model-compat';
 import { useStreamingThrottled } from '@/hooks/useStreamingThrottled';
 import { useLoadWindowHold } from '@/hooks/loadWindow';
 import { isModelStreaming } from '@/lib/streaming-refresh';
@@ -81,10 +82,12 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
     return formatLocaleDate(locale, new Date(timestamp), { dateStyle: 'short', timeStyle: 'medium' });
   };
 
+  // A streamed model gets its tree when the scan ends, on the same data store.
+  const spatialHierarchy = dataStore?.spatialHierarchy;
   // Get IfcProject data if available
   const projectData = useMemo(() => {
-    if (!dataStore?.spatialHierarchy?.project) return null;
-    const project = dataStore.spatialHierarchy.project;
+    if (!dataStore || !spatialHierarchy?.project) return null;
+    const project = spatialHierarchy.project;
     const projectId = project.expressId;
 
     // Get project entity attributes
@@ -92,19 +95,22 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
     const globalId = dataStore.entities.getGlobalId(projectId);
     const description = dataStore.entities.getDescription(projectId);
 
-    // Get project properties
+    // Get project properties (through mutation view or on-demand accessor, #15360)
     const properties: PropertySet[] = [];
-    if (dataStore.properties) {
-      for (const pset of dataStore.properties.getForEntity(projectId)) {
-        properties.push({
-          name: pset.name,
-          properties: pset.properties.map(p => ({ name: p.name, value: p.value })),
-        });
-      }
+    const psets = mutationView && mutationVersion >= 0
+      ? mutationView.getForEntity(projectId)
+      : (typeof dataStore.getProperties === 'function'
+        ? dataStore.getProperties(projectId)
+        : dataStore.properties?.getForEntity(projectId) ?? []);
+    for (const pset of psets) {
+      properties.push({
+        name: pset.name,
+        properties: pset.properties.map(p => ({ name: p.name, value: p.value })),
+      });
     }
 
     return { name, globalId, description, properties };
-  }, [dataStore]);
+  }, [dataStore, spatialHierarchy, mutationView, mutationVersion]);
 
   // Membership changes with source/overlay edits, not with each streamed
   // geometry batch. Keep it stable while the shaped count catches up.
@@ -123,8 +129,14 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
     { modelId: model.id, geometry: model.geometryResult, streaming: isModelStreaming(model) },
     (held, next) => held.modelId === next.modelId && held.streaming && next.streaming,
   ).geometry;
+  // A streamed model's numbers come from its index, which lands on the same
+  // data store: read them on every render, never through a memo.
+  const streaming = model.isUnboundedStreaming === true;
+  const indexed = streaming ? streamingModelStats(dataStore) : null;
+  // After a failed scan no index follows, so nothing is pending any more.
+  const notIndexed = model.loadState === 'error' ? t('properties.modelMetadata.notAvailable') : STAT_PENDING;
   const stats = useMemo(
-    () => statsHeld ? null : computeModelStats(dataStore, statsGeometry, {
+    () => statsHeld || streaming ? null : computeModelStats(dataStore, statsGeometry, {
       mutationView,
       physicalIds,
       // A completed cache hit may validly contain no geometry result. That is
@@ -141,7 +153,7 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
         return ref?.modelId === model.id ? ref.expressId : undefined;
       },
     }),
-    [dataStore, statsHeld, fromGlobalId, model.geometryLoadState, statsGeometry, model.id, model.loadState, mutationView, physicalIds],
+    [dataStore, statsHeld, streaming, fromGlobalId, model.geometryLoadState, statsGeometry, model.id, model.loadState, mutationView, physicalIds],
   );
 
   // The statistics describe the model as edited; the file rows above them stay
@@ -218,15 +230,18 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
         <h2 className="line-clamp-2 break-words text-row font-semibold text-foreground" title={model.name}>
           {model.name}
         </h2>
-        <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
-          <FileBox className="h-3 w-3 shrink-0" />
-          <span className="truncate">{t(modelKindLabelKey(source))}</span>
-          {sourceTag && <>
-            <span aria-hidden="true">·</span>
-            <span className="shrink-0 font-mono">{sourceTag}</span>
-          </>}
+        {/* In a narrow panel the button takes its own line, and a label wider than that line wraps. */}
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-2xs text-muted-foreground">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <FileBox className="h-3 w-3 shrink-0" />
+            <span className="truncate">{t(modelKindLabelKey(source))}</span>
+            {sourceTag && <>
+              <span aria-hidden="true">·</span>
+              <span className="shrink-0 font-mono">{sourceTag}</span>
+            </>}
+          </div>
           {ifc && dataStore && !snapshot && (
-            <Button type="button" size="segment" variant="outline" className="ml-auto min-h-6 gap-1 px-1.5 text-xs" onClick={() => {
+            <Button type="button" size="segment" variant="outline" className="ml-auto min-h-6 max-w-full gap-1 whitespace-normal px-1.5 text-left text-xs" onClick={() => {
               location.current?.scrollIntoView({ block: 'start' });
               location.current?.focus({ preventScroll: true });
             }}>
@@ -236,6 +251,9 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
           )}
         </div>
       </div>
+
+      {/* Above the scroll area, so that it stays in sight. */}
+      <UnshownObjectsNotice model={model} />
 
       {/* `min-h-0` is required: without it `flex-1` falls back to
           min-height:auto and the ScrollArea grows past the panel's
@@ -299,6 +317,11 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
             <InspectorRow label={t('properties.modelMetadata.sourceSurfaces')} value={formatLocaleNumber(locale, landXmlStats.surfaces)} copy={false} />
             <InspectorRow label={t('properties.modelMetadata.sourcePoints')} value={formatLocaleNumber(locale, landXmlStats.points)} copy={false} />
             <InspectorRow label={t('properties.modelMetadata.sourceOverlays')} value={formatLocaleNumber(locale, landXmlStats.overlays)} copy={false} />
+          </> : streaming ? <>
+            <InspectorRow label={t('properties.modelMetadata.totalEntities')} value={indexed ? formatLocaleNumber(locale, indexed.entities) : notIndexed} copy={false} />
+            <InspectorRow label={t('properties.modelMetadata.buildingStoreys')} value={!indexed ? notIndexed
+              : indexed.storeys === undefined ? t('properties.modelMetadata.notAvailable') : formatLocaleNumber(locale, indexed.storeys)} copy={false} />
+            <InspectorRow label={t('properties.modelMetadata.elementsWithGeometry')} value={t('properties.modelMetadata.trianglesStreaming')} copy={false} />
           </> : ifc && <>
               <InspectorRow
                 label={t('properties.modelMetadata.totalEntities')}
@@ -309,7 +332,8 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
               <InspectorRow label={t('properties.modelMetadata.elementsWithGeometry')} value={stats ? formatLocaleNumber(locale, stats.elementsWithGeometry) : STAT_PENDING} copy={false} />
           </>}
           <TriangleCountRow modelId={model.id} />
-          {ifc && <InspectorRow label={t('properties.modelMetadata.maxExpressId')} value={formatLocaleNumber(locale, maxExpressId)} copy={false} />}
+          {ifc && <InspectorRow label={t('properties.modelMetadata.maxExpressId')} value={!streaming ? formatLocaleNumber(locale, maxExpressId)
+            : indexed ? formatLocaleNumber(locale, indexed.maxExpressId) : notIndexed} copy={false} />}
         </section>
 
         {model.sourceSchema && model.landXmlDocument && <TerrainImageryCard model={model} />}
@@ -336,7 +360,7 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
           {!classificationSystems.unresolved && classificationSystems.names.length === 0 && (
             <p className="flex min-h-7 items-center gap-2 px-3 text-xs text-muted-foreground">
               <BookMarked className="h-3.5 w-3.5 shrink-0" />
-              {t('properties.modelMetadata.noClassificationSystems')}
+              {t(streaming ? 'properties.modelMetadata.trianglesStreaming' : 'properties.modelMetadata.noClassificationSystems')}
             </p>
           )}
           {classificationSystems.names.map((system) => (

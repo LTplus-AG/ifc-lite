@@ -240,7 +240,7 @@ impl<'a, 'd> Scan<'a, 'd> {
             rel_defines_spans: Vec::new(),
             georeferencing_candidates: Vec::new(),
             mapped_item_plan: FxHashMap::default(),
-            quick: req.features.quick_metadata_bootstrap.then(QuickCollector::new),
+            quick: req.features.quick_metadata_bootstrap.then(QuickCollector::default),
             total_entities: 0,
             site_entity_pos: None,
             building_entity_pos: None,
@@ -279,7 +279,7 @@ impl<'a, 'd> Scan<'a, 'd> {
             self.out.georeferencing_candidates.push((id, ifc_type));
         }
         if let Some(quick) = self.out.quick.as_mut() {
-            quick.observe(self.content, id, type_name, start, end);
+            quick.observe(id, type_name, start);
         }
         let class = ScanClass::classify(type_name);
         if self.stash_span(class, start, end) {
@@ -289,7 +289,7 @@ impl<'a, 'd> Scan<'a, 'd> {
             // Spatial exception jobs already have a hierarchy row (#1910).
             if let Some(quick) = self.out.quick.as_mut() {
                 if ifc_lite_core::has_geometry_by_name(type_name) {
-                    quick.note_element(id, type_name);
+                    quick.note_element(id, start);
                 }
             }
             self.out.entity_jobs.push(EntityJob::new(id, ifc_type, start, end));

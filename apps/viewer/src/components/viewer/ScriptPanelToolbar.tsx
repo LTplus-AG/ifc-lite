@@ -69,7 +69,7 @@ export function ScriptPanelToolbar({
   const { t } = useTranslation();
 
   return (
-    <div className="flex items-center gap-1 px-2 py-1 border-b shrink-0">
+    <div className="flex flex-wrap items-center gap-1">
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
@@ -172,7 +172,6 @@ export function ScriptPanelToolbar({
       <AssistantAction />
 
       {/* Status indicator */}
-      <div className="flex-1" />
       {executionState === 'running' && (
         <span className="text-xs text-muted-foreground animate-pulse">
           {t('scriptPanel.status.running')}

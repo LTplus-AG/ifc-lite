@@ -1147,6 +1147,39 @@ worker across runs; free the session when finished, or terminate the host Worker
 to cancel immediately. Consumers show each product’s final or shape-only presentation state.
 
 
+## Boolean failure counts
+
+A product reports its failed booleans even when it produces no mesh. It reports
+each failed `IfcBooleanResult` or `IfcBooleanClippingResult` item once, however
+often its representation reaches the item. Products that share an item, or have
+identical ones, each report it, also when the later ones reuse the first one's
+mesh from the item cache. `productsWithFailures` counts each of these products.
+Failures caused by the per-product CSG budget can still vary between runs,
+because a product that reuses a mesh spends none of its budget on it.
+`worstHosts` lists at most 16 products, and only those with failed openings, so a
+product can count in `productsWithFailures` and be missing there.
+
+Some cases differ. A product placed from an `IfcMappedItem` whose source mesh, or
+instanced template, came from another product does not repeat the failures inside
+that source, so that count can vary with thread timing. A failed boolean inside
+an `IfcCsgSolid` is not tracked per item, so one product can report it more than
+once when its meshing is retried. It has no known product either: it raises
+`totalCsgFailures` and `failuresByReason`, but not `productsWithFailures`.
+
+The counts are exact. The Rust record lists, such as
+`ProducedElementMeshes::csg_failures`, keep the first 64 records of an item.
+
+These counts start with geometry diagnostics schema 7 and pipeline diagnostics
+schema 3. Earlier versions could miss failures, so their totals are not
+comparable. Merging batches of both versions adds the totals.
+
+In a custom Rust product driver, call
+`GeometryRouter::discard_retried_csg_failures` before repeating a strategy.
+It drops the reports the next attempt records again, and keeps the item reports
+for `finish_product_csg_failures`. `finish_product_failures` returns the items
+apart from the other records: add them to an `ItemFailureCounts` under the
+product's id to get exact totals without copying an item's records per product.
+
 ## Pipeline refusal diagnostics
 
 `IfcAPI.getPipelineDiagnostics()` returns a versioned object after a browser
@@ -1238,5 +1271,10 @@ failed items. `budgetRefusals` identifies the budget, `limit`, and `reached`
 `productType` and `GlobalId` when available, and the refused `sourceId`.
 The viewer console and CLI geometry reports show these refusals even in builds
 without observability. Unsupported/failed item counts exclude budget refusals.
+When checking how opening vertices meet host faces exhausts a work budget,
+the report names `incidence work per cut` or `incidence work per element`.
+The first limit applies to one subtraction. The second covers all cuts on the
+element. The refusal identifies the host as both product and source, and the
+cut also counts as a CSG failure.
 
 Representation work-budget diagnostics carry `totalBudgetRefusals` and at most sixteen `budgetRefusals` details. Each detail names its budget, limit, reached demand, source id and owning product (including type products and GlobalId where available). Identical refusals are counted once per router drain; suppressed representation policies remain suppressed. Retained transactions return their refusal directly rather than adding a second model-lifetime log. The Load Report marks budget-only loads as incomplete and lists known affected products.

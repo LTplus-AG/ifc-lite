@@ -10,6 +10,7 @@ import type { StoreApi } from 'zustand';
 import type { ViewerState } from '@/store/index.js';
 import { hasCoordinatedAppearanceMarker, replayCoordinatedAppearanceHistory } from './coordinated-history.js';
 import { dropFromChangeSets, moveChangeSetEntries, recordHistory } from '@/store/slices/mutation-history-record.js';
+import { markReverted } from '@/store/slices/mutation-inverse-registry.js';
 
 export interface AppearanceHistoryCommand {
   readonly mutations: readonly Mutation[];
@@ -142,6 +143,7 @@ export function replayAppearanceHistory(
   let publication: AppearanceHistoryPublication | void;
   try { publication = entry.command.replay(direction); }
   finally { registry.replaying = false; }
+  markReverted(store, modelId, entry.command.mutations, direction === 'undo');
   store.setState(state => ({
     ...publication,
     [source]: new Map(state[source]).set(modelId, state[source].get(modelId)!.slice(0, -1)),

@@ -14,6 +14,7 @@
  * for the drawing tools, no selection for Split.
  */
 
+import { shownRefusal } from '@/lib/refusal';
 import { useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -26,6 +27,7 @@ import { sessionWorkplaneBlock } from '@/lib/commands/modeling/workspace-storeys
 import { GitBranch } from 'lucide-react';
 import { LEAVE_TOOL, RAIL_TOOLS, type RailTool } from './rail-tools';
 import { CompactRailGroup } from './CompactRailGroup';
+import { PlainButton } from '@/components/ui/plain-button';
 
 const TOOL_GROUPS = [...new Set(RAIL_TOOLS.map((tool) => tool.group))];
 const DIVIDERS = RAIL_TOOLS.filter((tool, i) => i > 0 && tool.group !== RAIL_TOOLS[i - 1].group).length;
@@ -75,10 +77,11 @@ function useWorkplaneBlockText(): string | null {
   const block = useMemo(
     () => (modelId ? sessionWorkplaneBlock(useViewerStore.getState()) : null),
     // The inputs `buildStoreyWorkplane` reads: the session's plane, the model, its placement.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- sessionWorkplaneBlock reads these three from the store, so they are its change keys.
     [modelId, workplane, models, placement],
   );
   if (!block) return null;
-  return block.kind === 'noStorey' ? t('modelWorkspace.blocked.noStorey') : block.reason;
+  return block.kind === 'noStorey' ? t('modelWorkspace.blocked.noStorey') : shownRefusal(block, t);
 }
 
 export function ModelToolRail() {
@@ -182,8 +185,7 @@ function RailButton({ id, labelKey, Icon, shortcut, detail, active, disabledReas
   const label = t(labelKey);
   const disabled = disabledReason !== null;
   const button = (
-    <button
-      type="button"
+    <PlainButton
       {...tourAnchor(toolAnchor(id))}
       data-rail-tool={id}
       aria-label={label}
@@ -200,7 +202,7 @@ function RailButton({ id, labelKey, Icon, shortcut, detail, active, disabledReas
     >
       {active && <span aria-hidden className="absolute bottom-1.5 left-0 top-1.5 w-0.5 rounded-r bg-overlay-accent" />}
       <Icon className="h-4 w-4" />
-    </button>
+    </PlainButton>
   );
   const tip: ReactNode = (
     <>

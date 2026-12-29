@@ -10,6 +10,7 @@ import {
   type ContextSnapshot,
   type DecodeTile,
 } from '@ifc-lite/site-context';
+import { decodeTerrainTile } from '@/lib/site-context/terrain-tile-decode';
 
 // One native 1024 x 1024 block is about 2.5 MB, and a site at a block corner needs four.
 export const COPERNICUS_DIRECT_BUDGET = {
@@ -42,17 +43,6 @@ function defaultBuildHeightGridSeam(bytes: Uint8Array): CityModelData | null {
     const raw = typeof api.buildHeightGridSeamBytes === 'function' ? api.buildHeightGridSeamBytes(bytes) : undefined;
     return raw ? JSON.parse(raw) as CityModelData : null;
   } finally { api.free(); }
-}
-
-/** Terrarium heights are packed in the colour bytes, so nothing may convert or blend them. */
-export async function decodeTerrainTile(blob: Blob): Promise<Uint8ClampedArray> {
-  const bitmap = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-  try {
-    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d', { willReadFrequently: true });
-    if (!context) throw new Error('Terrain tiles need a 2D canvas');
-    context.drawImage(bitmap, 0, 0);
-    return context.getImageData(0, 0, bitmap.width, bitmap.height).data;
-  } finally { bitmap.close(); }
 }
 
 async function decodePlanetaryOrService(

@@ -31,6 +31,7 @@ export function useReferenceAppearance(base: AppearancePanelViewProps, enabled: 
   const [editing, setEditing] = useState<RegisteredAppearanceReference | null>(null);
   const [active, setActive] = useState(enabled);
   const placeRun = useAsyncRun();
+  const { reset: resetPlaceRun } = placeRun;
   const draftId = useRef(`appearance-draft:${crypto.randomUUID()}`).current;
   const draft = useRef<Preview | null>(null);
   const settings = base.settings;
@@ -77,11 +78,11 @@ export function useReferenceAppearance(base: AppearancePanelViewProps, enabled: 
       }
     })(); }, 150);
     return () => {
-      placeRun.reset(); clearTimeout(timer); controller.abort(); draft.current = null;
+      resetPlaceRun(); clearTimeout(timer); controller.abort(); draft.current = null;
       renderer.getReferenceImages().remove(draftId);
       if (!inFlight) appearanceAssets.releaseOwner(owner);
     };
-  }, [canPrepare, source, settings, frameKey, renderer, draftId, editing, placeRun.reset]);
+  }, [canPrepare, source, settings, frameKey, renderer, draftId, editing, resetPlaceRun]);
 
   async function place(): Promise<void> {
     const prepared = draft.current, renderer = getGlobalRenderer();

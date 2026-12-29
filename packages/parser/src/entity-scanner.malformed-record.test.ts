@@ -152,12 +152,10 @@ describe('scanIfcEntities: shapes the per-site increments missed (round 2)', () 
   // catches all of them; the old per-exit-site increments caught none.
 
   it('reports malformedRecordCount for an unterminated quote in the HEADER section', async () => {
-    // An unescaped apostrophe splits one string into two: 'it' closes
-    // immediately (no doubled quote follows), then the bare "s a file"
-    // opens a second string at its own trailing quote, and that one never
-    // closes before EOF. The classic real-world trigger this whole PR is
-    // about, just above DATA rather than inside a record.
-    const text = "ISO-10303-21;\nHEADER;\nFILE_NAME('it's a file',$,$,$,$,$,$);\n";
+    // An unescaped apostrophe inside a header string is text, and loses
+    // nothing (step-header-quotes.test.ts). A string with no closing quote
+    // at all does hide everything after it.
+    const text = "ISO-10303-21;\nHEADER;\nFILE_NAME('a file,$,$,$,$,$,$);\n";
     const buffer = new TextEncoder().encode(text).buffer;
 
     const diagnostics: string[] = [];

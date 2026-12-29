@@ -14,6 +14,7 @@ import { publicationActivity, type PublicationOutcome } from '@/lib/activity/pub
 import { useBcfOutbox } from '@/lib/bcf-publication/outbox-store';
 import type { AnalysisPanelId } from '@/lib/panels/registry';
 import type { TranslationKey } from '@/i18n';
+import type { RefusalMessage } from '@/lib/refusal';
 import type { ResultStatus } from '../result/StatusChip';
 import { JOB_STATUS } from './activity-status';
 
@@ -23,10 +24,12 @@ export interface ActivityRow {
   subject?: string;
   status: ResultStatus;
   phase?: string;
+  phaseMessage?: RefusalMessage;
   progress?: { done: number; total: number };
   /** Epoch ms of the last change. */
   at: number;
   detail?: string;
+  detailMessage?: RefusalMessage;
   detailKey?: TranslationKey;
   detailCount?: number;
   /** Stored outside the tab (IndexedDB) and recovered on reload. */
@@ -46,9 +49,9 @@ function jobRow(job: ActivityJob): ActivityRow {
     at: job.finishedAt ?? job.startedAt, persistent: false,
     cancel: job.outcome === 'running' ? activityCanceller(job.id) : null,
     ...(job.subject ? { subject: job.subject } : {}),
-    ...(job.phase ? { phase: job.phase } : {}),
+    ...(job.phase ? { phase: job.phase, phaseMessage: job.phaseMessage } : {}),
     ...(job.progress ? { progress: job.progress } : {}),
-    ...(job.detail ? { detail: job.detail } : {}),
+    ...(job.detail ? { detail: job.detail, detailMessage: job.detailMessage } : {}),
     ...(job.outcome === 'interrupted' ? { detailKey: 'activityTray.interruptedHint' as const }
       : job.outcome === 'failed' && !job.detail?.trim() && !job.detailKey ? { detailKey: 'activityTray.failureNoDetail' as const }
         : job.detailKey ? { detailKey: job.detailKey } : {}),

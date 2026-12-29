@@ -30,6 +30,7 @@ import {
 } from '@ifc-lite/viewer-core';
 import { EntityNode } from '@ifc-lite/query';
 import type { LoadedModel } from './context.js';
+import { viewerSource } from './loaded-source.js';
 
 export interface SelectionEvent {
   expressId: number;
@@ -115,7 +116,8 @@ export class ViewerManager {
 
     let resolvedPort = requestedPort;
     this.server = await startViewerServer({
-      filePath: model.filePath,
+      filePath: null,
+      modelSource: await viewerSource(model, model.filePath),
       fileName: model.name,
       port: requestedPort,
       onReady: (boundPort) => {

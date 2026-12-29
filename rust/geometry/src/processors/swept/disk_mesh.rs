@@ -4,8 +4,9 @@
 
 use crate::profiles::indexed_3d::ArcTangents;
 
+use super::super::tangents::SweepTangents;
 use super::miter::{MiterSections, RingAxes};
-use super::{build_tube_rmf, curve_frames, Point3, Vector3};
+use super::Point3;
 
 /// Mesh a circular or annular sweep with one ring per station, using the
 /// curve's evaluated tangents or the miter planes of a sampled piecewise path.
@@ -13,7 +14,7 @@ use super::{build_tube_rmf, curve_frames, Point3, Vector3};
 /// face away from the axis, bore walls face into it, and open paths get caps.
 pub(super) fn build_tube_along(
     curve_points: &[Point3<f64>],
-    tangents: Option<&[Vector3<f64>]>,
+    tangents: Option<&SweepTangents>,
     radius: f64,
     inner_radius: Option<f64>,
     segments: usize,
@@ -41,19 +42,11 @@ pub(super) fn build_tube_along(
         return (positions, indices);
     }
 
-    let (u, v) = match tangents {
-        Some(tangents) if tangents.len() == curve_points.len() => {
-            curve_frames(tangents, &Vector3::z())
-        }
-        _ => {
-            let (_, u, v) = build_tube_rmf(curve_points);
-            (u, v)
-        }
-    };
+    let (u, v, closed) = super::plan::smooth_frames(curve_points, tangents);
     mesh_sections(
         curve_points,
         u.iter().copied().zip(v.iter().copied()),
-        false,
+        closed,
         radius,
         inner_radius,
         segments,

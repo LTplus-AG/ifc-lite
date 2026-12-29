@@ -1,5 +1,25 @@
 # @ifc-lite/rhino3dm
 
+## 0.3.1
+
+### Patch Changes
+
+- [#14510](https://github.com/LTplus-AG/ifc-lite/pull/14510) [`7af8481`](https://github.com/LTplus-AG/ifc-lite/commit/7af84815a51de48faca6f50169a8f290273e064c) Thanks [@louistrue](https://github.com/louistrue)! - Remove double type casts, most of them in favour of the checks that already run. No behaviour change.
+- Updated dependencies [[`ed705ee`](https://github.com/LTplus-AG/ifc-lite/commit/ed705ee86f3a3ff82811a324d909b0a70bd04360), [`e38c3e4`](https://github.com/LTplus-AG/ifc-lite/commit/e38c3e4cbfed6ab7984b27fb3f7e645bd9124e20), [`abb035d`](https://github.com/LTplus-AG/ifc-lite/commit/abb035d6c943f971b45c005c3d38a39de9963ca0)]:
+  - @ifc-lite/data@7.4.1
+  - @ifc-lite/encoding@2.6.0
+
+## 0.3.0
+
+### Minor Changes
+
+- [#14295](https://github.com/LTplus-AG/ifc-lite/pull/14295) [`9de4a90`](https://github.com/LTplus-AG/ifc-lite/commit/9de4a90a10689e047ea6552cac83bb68cbc0335c) Thanks [@louistrue](https://github.com/louistrue)! - Migrate Rhino import and export to the RhinoCommon-generated rhino3dm 9.3 beta bindings. Preserve text after emoji and rare CJK characters in Rhino 7 and 8 archives. The Rhino adapter, CLI and MCP server now require Node.js 22 or later.
+
+### Patch Changes
+
+- Updated dependencies [[`52c36b6`](https://github.com/LTplus-AG/ifc-lite/commit/52c36b6ed3864244d463837f57652c86958041d2), [`93ef908`](https://github.com/LTplus-AG/ifc-lite/commit/93ef908ca5484e8f7788f1c33b6e84a0d4475498), [`82000b1`](https://github.com/LTplus-AG/ifc-lite/commit/82000b159d84657af4af53111fc3c773b01803bf), [`4091ebb`](https://github.com/LTplus-AG/ifc-lite/commit/4091ebb49cbb6709fb9a4d082747cff54d974c82)]:
+  - @ifc-lite/data@7.4.0
+
 ## 0.2.1
 
 ### Patch Changes

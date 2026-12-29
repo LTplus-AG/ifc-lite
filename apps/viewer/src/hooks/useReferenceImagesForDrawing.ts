@@ -24,6 +24,7 @@ function useProjectedReferences(plane: SectionPlaneConfig | undefined) {
   const revision = useViewerStore(state => state.referenceRevision);
   const models = useViewerStore(state => state.models), geometry = useViewerStore(state => state.geometryResult);
   const placement = useViewerStore(state => state.modelPlacement);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- projectDrawingReferences reads the references and their placement frame from the live store
   return useMemo(() => projectDrawingReferences(plane), [references, revision, plane, models, geometry, placement]);
 }
 

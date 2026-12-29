@@ -33,9 +33,10 @@ import { buildSemanticNamespace } from './bridge-semantic.js';
 
 /** How to marshal the return value back to QuickJS */
 type ReturnType =
-  | 'void'       // No return value
-  | 'string'     // Return as vm.newString()
-  | 'value'      // Return as marshalValue() (generic)
+  | 'void'               // No return value
+  | 'string'             // Return as vm.newString()
+  | 'stringOrUint8Array' // Return as vm.newString() or genuine QuickJS Uint8Array
+  | 'value'              // Return as marshalValue() (generic)
 
 export type LlmTaskIntent =
   | 'create'
@@ -115,6 +116,10 @@ export interface BridgeCallContext {
   sandboxSessionId: string;
   appendUiSurface?: AppendUiSurface;
   jsonBridgeArguments?: boolean;
+  /** Adds a warning to the script's own log, within its budget: a warning of the host is no use to it in the host's console. */
+  logWarning?: (message: string) => void;
+  /** The host's `SandboxConfig.onExportWarnings`. */
+  onExportWarnings?: (warnings: readonly string[]) => void;
   /**
    * Cancellation for host work this call starts (#2419), aborted when the run
    * stops waiting (`timeoutMs`) and when the sandbox is disposed. An async

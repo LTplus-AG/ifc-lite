@@ -62,7 +62,7 @@ impl<'a> MappingControl<'a> {
     }
     pub(in crate::program) fn retained_ready(&self) -> bool {
         crate::program::retained::ENABLED
-            && matches!(&self.action, Action::Child(_, ChildControl::Item(c)) if c.retained_ready())
+            && matches!(&self.action, Action::Child(_, ChildControl::Item(c, _)) if c.retained_ready())
             || (self.retained.is_some()
                 && matches!(
                     &self.action,
@@ -76,7 +76,7 @@ impl<'a> MappingControl<'a> {
         &mut self,
     ) -> std::result::Result<(super::MappingReply, Vec<RetainedPlanOperation>), RetainedProgramError>
     {
-        if let Action::Child(_, ChildControl::Item(control)) = &mut self.action {
+        if let Action::Child(_, ChildControl::Item(control, _)) = &mut self.action {
             return control.admit_retained().map(|(reply, operations)| {
                 (MappingValue::Child(reply), operations)
             });
@@ -194,7 +194,9 @@ impl<'a> MappingControl<'a> {
                 self.action = Action::Complete(value.map(MappingOutput::Retained));
             }
             MappingValue::Child(step) => {
-                let Action::Child(item, ChildControl::Item(control)) = &mut self.action else { return };
+                let Action::Child(item, ChildControl::Item(control, _)) = &mut self.action else {
+                    return;
+                };
                 let id = item.item().id;
                 control.accept(step, router);
                 let Some(value) = control.take_retained() else { return };

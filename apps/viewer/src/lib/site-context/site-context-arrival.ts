@@ -31,7 +31,7 @@ export async function adoptSiteContextModel(
   const terrain = layer.kind === 'terrain' && useViewerStore.getState().siteContextModels.get(modelId)?.terrainReplacement;
   const previous = [...useViewerStore.getState().siteContextModels]
     .filter(([id, record]) => id !== modelId && record.kind === layer.kind
-      && !(layer.kind === 'terrain' && (terrain || record.terrainReplacement)))
+      && (arrival?.wholeCategory || !(layer.kind === 'terrain' && (terrain || record.terrainReplacement))))
     .map(([id]) => id);
   for (const id of previous) removeFederatedModel(id);
   const patch = {

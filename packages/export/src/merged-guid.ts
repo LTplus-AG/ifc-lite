@@ -17,6 +17,7 @@ import { asSourceBytes } from '@ifc-lite/parser';
 import type { ExportEntityRef } from './entity-iteration.js';
 import { stepArgumentListOpen, stepRecordHead } from './step-record-frame.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
+import { stepString } from './schema-converter-structural-source.js';
 
 /**
  * An IfcGloballyUniqueId is exactly 22 characters of the buildingSMART base64
@@ -29,6 +30,12 @@ import { skipStepTrivia } from './step-slot-grammar.js';
  * reconciliation could drop or rename them.
  */
 const GLOBAL_ID_RE = /^[0-9A-Za-z_$]{22}$/;
+
+/** The GlobalId a STEP string token holds, or `null` when it is not shaped like one. */
+export function globalIdOfToken(token: string | null): string | null {
+  const id = stepString(token ?? undefined);
+  return id !== null && GLOBAL_ID_RE.test(id) ? id : null;
+}
 
 /** True for IfcRelationship subtypes (objectified relationships), which GlobalId reconciliation never unifies. */
 export function isRelationshipType(typeUpper: string): boolean {

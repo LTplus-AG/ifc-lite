@@ -112,7 +112,7 @@ fn g5_circle_with_non_placement_position_is_not_read_as_a_centre() {
 
 /// The fill path reads the same conic through the same reader: a fill whose
 /// outer boundary is a circle with a dangling Position gets an unresolved
-/// elevation from `sample_curve_world_y`, not 0.0.
+/// elevation from `extract_curve_ring`, not 0.0.
 #[test]
 fn g5_fill_bounded_by_a_circle_with_dangling_position_has_unresolved_elevation() {
     let ifc = fixture(

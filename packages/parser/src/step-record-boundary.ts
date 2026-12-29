@@ -51,7 +51,7 @@ export function stringParameterEnd(buf: Uint8Array, quote: number, len: number):
 }
 
 // Whether '#<digits> [spaces] =' starts at q.
-function declarationAt(buf: Uint8Array, q: number, len: number): boolean {
+export function declarationAt(buf: Uint8Array, q: number, len: number): boolean {
   if (buf[q] !== HASH) return false;
   let d = q + 1;
   while (d < len && buf[d] >= 0x30 && buf[d] <= 0x39) d++;

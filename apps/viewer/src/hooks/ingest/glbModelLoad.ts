@@ -14,6 +14,7 @@ import { LOAD_COMPLETE } from '../modelLoadCanceller.js';
 import { sourceArrayBuffer } from './sourceBuffers.js';
 import { prepareGlbViewerModel } from './glbTextureValidation.js';
 import type { LoadBranchContext } from './modelFinalize.js';
+import { fileOpeningText, loadPhase } from '@/lib/file-opening-text';
 
 export interface GlbModelLoadOptions extends LoadBranchContext {
   buffer: ArrayBuffer | SharedArrayBuffer;
@@ -26,7 +27,7 @@ export async function loadGlbModel(opts: GlbModelLoadOptions): Promise<void> {
     buffer, appearanceLoad, modelId, targetKind, fileSizeMB, totalStartTime, wasHidden, trace, isStale,
     showLoadError, settleLoadUi, setProgress, updateModel, setGeometryResult, setIfcDataStore, finalize,
   } = opts;
-  setProgress({ phase: 'Parsing GLB', percent: 10 });
+  setProgress({ ...loadPhase('glb'), percent: 10 });
 
   try {
     const result = await prepareGlbViewerModel(sourceArrayBuffer(buffer, 'source.arrayBuffer'), appearanceLoad!.decode, () => isStale());
@@ -53,7 +54,7 @@ export async function loadGlbModel(opts: GlbModelLoadOptions): Promise<void> {
     console.error('[useIfc] GLB parsing failed:', err);
     const message = err instanceof Error ? err.message : String(err);
     updateModel(modelId, { loadState: 'error', loadError: message });
-    showLoadError(`GLB parsing failed: ${message}`, 'glb_parse_failed');
+    showLoadError(fileOpeningText('error.parsing', { format: 'GLB', reason: message }), 'glb_parse_failed');
     settleLoadUi();
     return;
   }

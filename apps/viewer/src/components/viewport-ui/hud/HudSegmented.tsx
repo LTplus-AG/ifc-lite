@@ -5,6 +5,7 @@
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { releasePointerFocus } from './HudToggle';
+import { PlainButton } from '@/components/ui/plain-button';
 
 export interface HudSegmentedOption<T extends string> {
   value: T;
@@ -47,9 +48,8 @@ export function HudSegmented<T extends string>({
       {options.map((option) => {
         const active = option.value === value;
         return (
-          <button
+          <PlainButton
             key={option.value}
-            type="button"
             // Segmented button group uses ARIA radiogroup/radio semantics with custom button layout.
             // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
             role="radio"
@@ -66,7 +66,7 @@ export function HudSegmented<T extends string>({
           >
             {option.icon}
             {option.label}
-          </button>
+          </PlainButton>
         );
       })}
     </div>

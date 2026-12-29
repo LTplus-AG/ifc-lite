@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { ChevronsUpDown } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 
 interface ClashListOnlyBarProps {
@@ -33,15 +34,14 @@ export function ClashListOnlyBar({ counts, view, filters, excluded, onExpand }: 
         <span key={label} data-clash-list-only-filter className="shrink-0 whitespace-nowrap text-muted-foreground">{label}</span>
       ))}
       {excluded && <span data-clash-list-only-excluded className="shrink-0 whitespace-nowrap font-medium tabular-nums text-foreground">{excluded}</span>}
-      <button
-        type="button"
+      <PlainButton
         onClick={onExpand}
         title={t('clashPanel.listOnly.exit')}
         className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap text-muted-foreground hover:text-foreground"
       >
         <ChevronsUpDown className="h-3 w-3" />
         {t('clashPanel.listOnly.exit')}
-      </button>
+      </PlainButton>
     </div>
   );
 }

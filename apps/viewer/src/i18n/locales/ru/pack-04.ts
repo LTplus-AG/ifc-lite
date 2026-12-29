@@ -259,6 +259,7 @@ export const pack04Ru = {
   "properties.panel.attributeEditor.editTooltip": "Редактировать атрибут",
   "properties.panel.attributeEditor.invalidGlobalId": "GlobalId состоит из 22 символов: 0-9, A-Z, a-z, _ и $.",
   "properties.panel.attributeEditor.duplicateGlobalId": "Другой элемент этой модели уже имеет этот GlobalId.",
+  "properties.panel.attributeEditor.reservedDollar": "«$» зарезервировано для очистки значения. Оставьте поле пустым, чтобы очистить его.",
   "automationEditor.tagPreview": "Предварительный просмотр тегов по имени файла (новые назначения)",
   "automationEditor.noMatchingTags": "Нет совпадающих тегов",
   "automationEditor.graphStorageError": "{reason} Экспортируйте рабочий процесс перед закрытием этой вкладки.",

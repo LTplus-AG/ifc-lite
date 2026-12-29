@@ -25,8 +25,10 @@
  */
 
 import '@/test/setup-dom.js';
+import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { Blob as NativeBlob } from 'node:buffer';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import {
@@ -47,6 +49,10 @@ import {
 import type { MeshData, CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
 import { discardInstancedShards, instancedShardDrops, subscribeInstancedShards } from '@/store/instancedShardQueue';
 import { useViewerStore } from '@/store';
+import { buildShardBytes, loseInstancedPart } from '@/test/instanced-shard-fixture';
+import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
+import { loadFederatedCacheHit } from './ifcCacheDecode.js';
+import { getCached, setCached } from '@/services/cacheService';
 import { useIfcCache, type CacheResult, type CacheLoadResult } from './useIfcCache.js';
 
 // ─── Fixture: a cache entry whose geometry spans SEVERAL chunks ──────────
@@ -122,8 +128,9 @@ function buildCacheDataStore(): CacheDataStore {
   };
 }
 
-/** Opaque GPU-instancing payload — the loader only forwards the bytes. */
-const SHARD_BYTES = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]).buffer;
+/** GPU-instancing payloads: one the loader can decode, and one it cannot. */
+const SHARD_BYTES = buildShardBytes(6);
+const UNREADABLE_SHARD = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]).buffer;
 
 /**
  * Build the real v13 cache buffer the loader would have written.
@@ -135,9 +142,9 @@ const SHARD_BYTES = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]).buffer;
  * a geometry chunk and never reach the chunk loop's error path.
  */
 async function buildCacheEntry(
-  options: { withGeometry?: boolean; withShards?: boolean } = {},
+  options: { withGeometry?: boolean; withShards?: boolean; shards?: ArrayBuffer[] } = {},
 ): Promise<CacheResult> {
-  const { withGeometry = true, withShards = true } = options;
+  const { withGeometry = true, withShards = true, shards = [SHARD_BYTES] } = options;
   const sourceBuffer = new TextEncoder().encode(SOURCE_TEXT).buffer as ArrayBuffer;
   const buffer = await new BinaryCacheWriter().write(
     buildCacheDataStore(),
@@ -147,7 +154,7 @@ async function buildCacheEntry(
           totalVertices: 9,
           totalTriangles: 3,
           coordinateInfo: COORD_INFO,
-          instancedShards: withShards ? [SHARD_BYTES] : undefined,
+          instancedShards: withShards ? shards : undefined,
         }
       : undefined,
     sourceBuffer,
@@ -311,7 +318,7 @@ afterEach(async () => {
 
 type ViewerModels = ReturnType<typeof useViewerStore.getState>['models'];
 
-async function load(entry: CacheResult, isStale: () => boolean, trace?: import('@ifc-lite/load-trace').LoadTrace): Promise<CacheLoadResult> {
+async function load(entry: CacheResult, isStale: () => boolean, trace?: import('@ifc-lite/load-trace').LoadTrace, cacheKey?: string): Promise<CacheLoadResult> {
   // useIfcLoader upserts the primary model (making it active) before it calls
   // loadFromCache, and appendGeometryBatch only files meshes under a known or
   // active model (#4922). Register it the same way here, or every chunk is dropped.
@@ -321,7 +328,7 @@ async function load(entry: CacheResult, isStale: () => boolean, trace?: import('
   });
   let result!: CacheLoadResult;
   await act(async () => {
-    result = await loadFromCache!(entry, 'old.ifc', 'model-old', undefined, undefined, isStale, trace);
+    result = await loadFromCache!(entry, 'old.ifc', 'model-old', cacheKey, undefined, isStale, trace);
   });
   return result;
 }
@@ -525,6 +532,19 @@ describe('loadFromCache — a model discarded and re-added while its hit loads (
     assert.equal(useViewerStore.getState().geometryResult, null, 'the old entry never streams into the re-added model');
     assert.equal(useViewerStore.getState().geometryStreamingActive, false);
   });
+
+  it('#14581 a part lost at any point of the load does not end it: geometry and metadata still arrive', async () => {
+    const entry = await buildCacheEntry();
+    useViewerStore.setState({ geometryResult: null, ifcDataStore: null, geometryStreamingActive: false });
+    let lost = 0;
+    const result = await load(entry, () => { lost++; loseInstancedPart('model-old'); return false; });
+    assert.ok(lost >= 3, 'parts were lost before and between the geometry chunks');
+    assert.equal(result.superseded, undefined);
+    assert.equal(result.success, true);
+    assert.equal(useViewerStore.getState().geometryResult?.meshes.length, result.meshCount);
+    assert.ok(result.meshCount > 1);
+    assert.ok(useViewerStore.getState().ifcDataStore, 'the metadata is published');
+  });
 });
 
 describe('loadFromCache — bounding controls: the fix must not disable caching', () => {
@@ -606,6 +626,55 @@ describe('loadFromCache — bounding controls: the fix must not disable caching'
       true,
       'the owning load must clear its own partial geometry for the fallback reparse',
     );
+  });
+
+  it('an entry with a shard that cannot be read is a miss, before any of it is drawn', async () => {
+    const entry = await buildCacheEntry({ shards: [SHARD_BYTES, UNREADABLE_SHARD] });
+    useViewerStore.setState({ geometryResult: null, geometryStreamingActive: false });
+    let drawn = 0;
+    const unsubscribe = useViewerStore.subscribe((s) => { drawn = Math.max(drawn, s.geometryResult?.meshes.length ?? 0); });
+    const result = await load(entry, () => false);
+    unsubscribe();
+    assert.equal(result.success, false, 'the caller parses the file instead');
+    assert.ok(!result.superseded);
+    assert.equal(drawn, 0);
+    assert.equal(snapshot().shards, null);
+    assert.equal(snapshot().ifcDataStore, null);
+  });
+
+  it('deletes the stored copy whose shard cannot be read, and only that copy', async () => {
+    const priorBlob = globalThis.Blob;
+    Reflect.set(globalThis, 'Blob', NativeBlob); // the stored value must survive the database's structured clone
+    try {
+      const bad = (await buildCacheEntry({ shards: [UNREADABLE_SHARD] })).buffer as ArrayBuffer;
+      const good = (await buildCacheEntry()).buffer as ArrayBuffer;
+      const sourceBuffer = new TextEncoder().encode(SOURCE_TEXT).buffer as ArrayBuffer;
+      const stored = async () => ({ ...(await getCached('bad-shard'))!, sourceBuffer });
+
+      assert.ok(await setCached('bad-shard', bad, 'old.ifc', bad.byteLength));
+      assert.equal((await load(await stored(), () => false, undefined, 'bad-shard')).success, false);
+      assert.equal(await getCached('bad-shard'), null, 'the next open cannot meet it again');
+
+      assert.ok(await setCached('bad-shard', bad, 'old.ifc', bad.byteLength));
+      const read = await stored();
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      assert.ok(await setCached('bad-shard', good, 'old.ifc', good.byteLength)); // another tab stored it afresh meanwhile
+      assert.equal((await load(read, () => false, undefined, 'bad-shard')).success, false);
+      assert.equal((await load(await stored(), () => false, undefined, 'bad-shard')).success, true, 'the newer copy stayed');
+    } finally {
+      Reflect.set(globalThis, 'Blob', priorBlob);
+    }
+  });
+
+  it('a federated hit with a shard that cannot be read registers nothing and is a miss', async () => {
+    const hit = async (shards: ArrayBuffer[]) => {
+      const entry = await buildCacheEntry({ shards });
+      let registered = 0;
+      const result = await loadFederatedCacheHit(entry, 'key', entry.sourceBuffer!, () => false, NOOP_LOAD_TRACE, async () => { registered++; });
+      return [result.success, registered];
+    };
+    assert.deepEqual(await hit([SHARD_BYTES, UNREADABLE_SHARD]), [false, 0]);
+    assert.deepEqual(await hit([SHARD_BYTES]), [true, 1]);
   });
 
   it('an ordinary MISS still reports failure so the caller reparses', async () => {

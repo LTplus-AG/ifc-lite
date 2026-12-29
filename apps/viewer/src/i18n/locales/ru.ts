@@ -5,6 +5,18 @@
 import { solarReviewRu } from './ru/solar-review';
 import type { Catalogue } from '../registry';
 import { paramDefinitionRu } from './ru/param-definition';
+import { siteLayersRu } from './ru/site-layers';
+import { noticesRu } from './ru/notices';
+import { editRefusalsRu } from './ru/edit-refusals';
+import { featureRefusalsRu } from './ru/feature-refusals';
+import { storageRefusalsRu } from './ru/storage-refusals';
+import { workflowRefusalsRu } from './ru/workflow-refusals';
+import { readingRefusalsRu } from './ru/reading-refusals';
+import { panelHintsRu } from './ru/panel-hints';
+import { terrainRefusalsRu } from './ru/terrain-refusals';
+import { exportWarningsRu } from './ru/export-warnings';
+import { fileOpeningRu } from './ru/file-opening';
+import { captureValidationRefusalsRu } from './ru/capture-validation-refusals';
 import { productEditorRu } from './ru/product-editor';
 import { ifcrenderRu } from './ru/ifcrender';
 import { pack01Ru } from './ru/pack-01';
@@ -55,6 +67,7 @@ import { pack42Ru } from './ru/pack-42';
 import { pack43Ru } from './ru/pack-43';
 import { storeyManagerRu } from './ru/storey-manager';
 import { pack44Ru } from './ru/pack-44';
+import { sitePlanRu } from './ru/site-plan';
 import { pack45Ru } from './ru/pack-45';
 import { pack46Ru } from './ru/pack-46';
 import { pack47Ru } from './ru/pack-47';
@@ -113,10 +126,23 @@ export default {
   ...pack43Ru,
   ...storeyManagerRu,
   ...pack44Ru,
+  ...sitePlanRu,
   ...pack45Ru,
   ...pack46Ru,
   ...pack47Ru,
   ...viewportLightingRu,
   ...pack48Ru,
   ...paramDefinitionRu,
+  ...siteLayersRu,
+  ...noticesRu,
+  ...editRefusalsRu,
+  ...featureRefusalsRu,
+  ...storageRefusalsRu,
+  ...workflowRefusalsRu,
+  ...readingRefusalsRu,
+  ...panelHintsRu,
+  ...terrainRefusalsRu,
+  ...exportWarningsRu,
+  ...fileOpeningRu,
+  ...captureValidationRefusalsRu,
 } satisfies Catalogue;

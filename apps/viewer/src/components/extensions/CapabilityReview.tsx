@@ -36,6 +36,7 @@ import {
   type CapabilityRisk,
   type RiskTier,
 } from '@ifc-lite/extensions';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -244,11 +245,10 @@ export function CapabilityReview({
             )}
             {rows.map((row) => (
               <li key={row.raw} className="flex items-start gap-3 px-4 py-3">
-                <input
-                  type="checkbox"
-                  className="mt-1"
+                <Checkbox
+                  className="mt-0.5"
                   checked={granted.has(row.raw)}
-                  onChange={(e) => toggle(row.raw, e.target.checked)}
+                  onCheckedChange={(checked) => toggle(row.raw, checked)}
                   aria-label={t('extensionsPanels.capabilityReview.grantAriaLabel', { raw: row.raw })}
                 />
                 <div className="flex-1 min-w-0">

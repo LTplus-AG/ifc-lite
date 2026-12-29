@@ -157,3 +157,46 @@ fn a_corner_in_the_epsilon_band_does_not_duplicate_the_face_13373() {
     assert!(result.positions.chunks_exact(3).all(|p| p[0] <= 0.));
     assert!((surface_area(&result).unwrap() - 4.).abs() < 1e-6);
 }
+
+#[test]
+fn indeterminate_one_inside_split_keeps_the_exterior_triangle_14048() {
+    // Only v0 is in the y = 0 plane's epsilon band; v1 sits one f32 ulp past
+    // it, so the front-to-back denominator is ~1e-13 and the split is
+    // indeterminate. The triangle reaches 10 m outside the opening, so it is
+    // outside: carrying it inside deleted it and returned an empty mesh.
+    let v1_y = f32::from_bits((-1e-6_f32).to_bits() + 1);
+    let mut face = Mesh::new();
+    face.positions = vec![0.1, -1e-6, 0.1, 0.4, v1_y, 0.1, 0.25, -10., 0.4];
+    face.add_triangle(0, 1, 2);
+    let result = cut(&face, Point3::new(0., 0., 0.), Point3::new(0.5, 0.5, 0.5));
+    assert_eq!(result.positions, face.positions);
+    assert_eq!(result.indices, face.indices);
+}
+
+#[test]
+fn a_non_finite_triangle_is_kept_whatever_its_other_corners_14048() {
+    // `f64::min`/`max` skipped the NaN corner, so the remaining two corners
+    // decided: here both lie inside the opening and the face was deleted,
+    // while the same face reaching the clipper is kept unchanged.
+    let mut face = Mesh::new();
+    face.positions = vec![f32::NAN, 0.5, 0.5, 0.5, 0.5, 0.5, 0.6, 0.6, 0.5];
+    face.add_triangle(0, 1, 2);
+    let result = cut(&face, Point3::new(0., 0., 0.), Point3::new(1., 1., 1.));
+    assert_eq!(result.indices.len(), 3);
+    assert!(result.positions[0].is_nan());
+    assert_eq!(result.positions[3..], face.positions[3..]);
+}
+
+#[test]
+fn flush_wall_on_an_origin_centred_opening_is_cut_14048() {
+    // The same flush wall as the 13373 witness, but the opening is centred
+    // on the origin: |center| ~ 1e-6 while the planes sit at +-33. A plane
+    // slack scaled by |center| alone separated the wall and sealed the hole.
+    let wall = triangle([
+        Point3::new(33., -4., -4.),
+        Point3::new(33., 4., -4.),
+        Point3::new(33., -4., 4.),
+    ]);
+    let result = cut(&wall, Point3::new(-33., -5., -5.), Point3::new(33. - 1.5e-6, 5., 5.));
+    assert!(result.indices.is_empty(), "flush wall survived: {:?}", result.positions);
+}

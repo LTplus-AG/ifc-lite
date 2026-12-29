@@ -13,7 +13,7 @@
  * default tier.
  */
 
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { Lock } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
@@ -23,7 +23,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { resolveStreamRoute } from '@/lib/llm/byok-guard';
-import { getApiKeys, subscribeApiKeys, type ApiKeyConfig } from '@/services/api-keys';
+import { getApiKeys, subscribeApiKeys } from '@/services/api-keys';
 
 interface ByokStreamingPillProps {
   modelId: string;
@@ -32,14 +32,12 @@ interface ByokStreamingPillProps {
 
 export function ByokStreamingPill({ modelId, className }: ByokStreamingPillProps) {
   const { t } = useTranslation();
-  const [apiKeys, setApiKeys] = useState<ApiKeyConfig>(() => getApiKeys());
-  useEffect(() => subscribeApiKeys(() => setApiKeys(getApiKeys())), []);
+  // Only the kind: the key bag is a new object on every read, which a store snapshot may not be.
+  const routeKind = useSyncExternalStore(subscribeApiKeys, () => resolveStreamRoute(modelId, getApiKeys()).kind);
+  if (routeKind !== 'anthropic' && routeKind !== 'openai') return null;
 
-  const route = resolveStreamRoute(modelId, apiKeys);
-  if (route.kind !== 'anthropic' && route.kind !== 'openai') return null;
-
-  const host = route.kind === 'anthropic' ? 'api.anthropic.com' : 'api.openai.com';
-  const shortHost = route.kind === 'anthropic' ? 'anthropic.com' : 'openai.com';
+  const host = routeKind === 'anthropic' ? 'api.anthropic.com' : 'api.openai.com';
+  const shortHost = routeKind === 'anthropic' ? 'anthropic.com' : 'openai.com';
 
   return (
     <Tooltip>

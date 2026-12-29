@@ -37,6 +37,7 @@ import { decodeStepStringLiteral, generateIfcGuid } from '@ifc-lite/encoding';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { scrubApplicationVersions } from './anonymize-application.js';
 import type { EffectiveEntityIndex } from './effective-index.js';
+import { addWarning, type ExportWarningDetail, type WarningDetailSink } from './export-warning-details.js';
 import type { AnonymizeOptions } from './anonymize-types.js';
 import { attrIndex, readEntityArgs, stepSourceSchema } from './subset-entity-reader.js';
 import { getIfcRootTypes } from './subset-roots.js';
@@ -106,6 +107,8 @@ export interface ScrubResult {
    *  source bytes, or a record that does not parse) or whose `GlobalId`
    *  could not be decoded, left untouched by the affected sub-step. */
   warnings: string[];
+  /** Which warning each line is. */
+  warningDetails: ExportWarningDetail[];
 }
 /**
  * Scrub `includedIds`' `IfcRoot` entities plus every owner-history entity in
@@ -135,7 +138,7 @@ export function applyScrub(
   const keepPropertySets = opts.keepPropertySets ?? false;
 
   const guidMap = new Map<string, string>();
-  const warnings: string[] = [];
+  const sink: WarningDetailSink = { warnings: [], warningDetails: [] };
   let scrubbedCount = 0;
 
   // Ascending expressId order, per plan A5 ("per-type counter in ascending
@@ -152,10 +155,7 @@ export function applyScrub(
 
     const record = readEntityArgs(store, index, id);
     if (!record) {
-      warnings.push(
-        `Entity #${id} (${normalizeIfcTypeName(type)}): its source record could not be read, `
-          + 'so its name/GlobalId scrub was skipped and it is exported unmodified.',
-      );
+      addWarning(sink, 'anonymizeRecordUnreadable', { id, type: normalizeIfcTypeName(type) });
       continue;
     }
     let touched = false;
@@ -172,10 +172,7 @@ export function applyScrub(
         guidMap.set(oldGuid, newGuid);
         touched = true;
       } else {
-        warnings.push(
-          `Entity #${id} (${normalizeIfcTypeName(type)}): its GlobalId could not be read, `
-            + 'so it was not regenerated.',
-        );
+        addWarning(sink, 'anonymizeGlobalIdUnreadable', { id, type: normalizeIfcTypeName(type) });
       }
     }
 
@@ -254,7 +251,7 @@ export function applyScrub(
     scrubbedCount += scrubApplicationVersions(view, applicationIds);
   }
 
-  return { guidMap, scrubbedCount, warnings };
+  return { guidMap, scrubbedCount, ...sink };
 }
 
 /**

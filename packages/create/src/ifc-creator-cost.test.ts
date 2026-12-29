@@ -459,6 +459,22 @@ describe('IfcCreator cost authoring — malformed input is refused (#4856)', () 
     expect(ifc4x3.toIfc().content).toContain("IFCQUANTITYCOUNT('Units',$,$,3,$)");
   });
 
+  it('refuses a whole number from 1e21 where the slot is an INTEGER, and names the quantity (#14818)', () => {
+    const ifc4x3 = seededCreator(52, { Schema: 'IFC4X3' });
+    const quantities = (value: number) => ifc4x3.addIfcPhysicalQuantity({ Kind: 'IfcQuantityCount', Name: 'Units', Value: value });
+    expect(() => quantities(1e21)).toThrow(/IfcQuantityCount 'Units' value 1e\+21/);
+    for (const Type of ['IfcCountMeasure', 'IfcInteger'] as const) {
+      expect(() => ifc4x3.addIfcCostValue({ AppliedValue: { Type, Value: 1e21 } })).toThrow(new RegExp(`${Type} value 1e\\+21`));
+    }
+    quantities(1e20);
+    expect(ifc4x3.toIfc().content.match(/=IFC(QUANTITYCOUNT|COSTVALUE)\(.*/g)).toEqual(["=IFCQUANTITYCOUNT('Units',$,$,100000000000000000000,$);"]);
+
+    // IFC4 declares the count a NUMBER, so the REAL form is valid there.
+    const ifc4 = seededCreator(53);
+    ifc4.addIfcPhysicalQuantity({ Kind: 'IfcQuantityCount', Name: 'Units', Value: 1e21 });
+    expect(ifc4.toIfc().content).toContain("IFCQUANTITYCOUNT('Units',$,$,1.E21,$)");
+  });
+
   it('refuses IfcQuantityNumber outside IFC4X3, where the entity does not exist', () => {
     expect(() => seededCreator(44).addIfcPhysicalQuantity({
       Kind: 'IfcQuantityNumber', Name: 'N', Value: 1,

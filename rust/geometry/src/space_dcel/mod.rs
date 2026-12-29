@@ -9,6 +9,7 @@
 //! - `build` — plate construction (`build`, `build_from_wall_rects`) and `add_face`
 //! - `edits` — local pointer-surgery edits (`drag_vertex`, `split_*`, `merge_faces`, `dissolve_vertex`)
 //! - `remove` — spur/edge deletion and orphan pruning
+//! - `ring_limit` — the vertex limit on one room ring and the checks that enforce it
 //! - `queries` — room iteration, outlines, wall-thickness offsets, hit-testing
 //! - `walk` / `geom2d` — half-edge iterators and 2D polygon predicates
 //!
@@ -25,15 +26,20 @@ mod edits;
 mod geom2d;
 mod queries;
 mod remove;
+mod ring_limit;
 mod walk;
 #[cfg(test)]
 mod non_finite_tests;
+#[cfg(test)]
+mod ring_limit_tests;
 #[cfg(test)]
 mod tests;
 
 use crate::math::v2::shoelace2_edges;
 use geom2d::{is_simple_polygon, polygon_area};
 use walk::{FaceWalk, VertexFan};
+
+pub use ring_limit::MAX_FACE_VERTICES;
 
 /// Stable handle to a vertex. Survives edits; never reused after tombstoning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -150,6 +156,9 @@ pub enum EditError {
     InvalidPolygon,
     /// `drag_vertex` / `split_edge` / `add_face`: NaN or infinite coordinate (#7674).
     NonFiniteCoordinate,
+    /// `add_face` / `split_edge` / `merge_faces` / `remove_edge`: a room ring
+    /// would have more than [`MAX_FACE_VERTICES`] vertices (#14200).
+    TooManyVertices,
 }
 
 /// Admission check for edit ops' coordinates (#7674).

@@ -7,10 +7,11 @@
  * Flattens ECS-style nodes into a composed tree structure
  */
 
-import type { IfcxFile, IfcxNode, ComposedNode } from './types.js';
+import { IFCLITE_ATTR, type IfcxFile, type IfcxNode, type ComposedNode } from './types.js';
 import { applyTombstones } from './tombstones.js';
+import { dropRemovedChildren, mergeChildren, mergeInherits, noLostEdges, noteLostAliases, type LostEdges } from './removed-children.js';
 import { rememberOwn, transferOwn, missingReferences } from './param/carrier.js';
-import { reconcileInheritance, resolveChildPaths } from './composition-paths.js';
+import { resolveNodePaths } from './composition-paths.js';
 import { inheritsField } from './definitions.js';
 
 interface PreComposedNode {
@@ -32,6 +33,7 @@ interface PreComposedNode {
  * 4. Build parent-child tree from children references
  * 5. Apply tombstones: nodes whose strongest `ifclite::deleted` opinion is
  *    true are removed together with their subtrees (see tombstones.ts)
+ * 6. Drop children whose every lost edge was removed with `null` (see removed-children.ts)
  */
 export function composeIfcx(file: IfcxFile): Map<string, ComposedNode> {
   // Phase 1: Group nodes by path
@@ -44,14 +46,15 @@ export function composeIfcx(file: IfcxFile): Map<string, ComposedNode> {
 
   // Phase 2: Flatten to pre-composition nodes
   const preComposed = new Map<string, PreComposedNode>();
+  const lostEdges = noLostEdges();
   for (const [path, nodes] of nodesByPath) {
-    const pre = flattenNodes(path, nodes);
+    const pre = flattenNodes(path, nodes, lostEdges);
     rememberOwn(pre, pre);
     preComposed.set(path, pre);
   }
 
-  reconcileInheritance(preComposed);
-  resolveChildPaths(preComposed, Infinity);
+  noteLostAliases(preComposed, lostEdges);
+  resolveNodePaths(preComposed);
 
   // Phase 3: Resolve inherits and build tree
   const composed = new Map<string, ComposedNode>();
@@ -61,18 +64,20 @@ export function composeIfcx(file: IfcxFile): Map<string, ComposedNode> {
     }
   }
 
-  // Phase 4: Apply deletion overlays
-  return applyTombstones(composed);
+  // Phase 4: Apply deletion overlays, then removed child edges
+  applyTombstones(composed);
+  dropRemovedChildren(composed, lostEdges);
+  return composed;
 }
 
 /**
  * Flatten multiple nodes with the same path into a single pre-composed node.
  * Later nodes override earlier ones (layer semantics).
  */
-function flattenNodes(path: string, nodes: IfcxNode[]): PreComposedNode {
+function flattenNodes(path: string, nodes: IfcxNode[], lostEdges: LostEdges): PreComposedNode {
   const result: PreComposedNode = {
     path,
-    children: {},
+    children: Object.create(null), // `__proto__` is a name like any other
     inherits: {},
     attributes: {},
   };
@@ -85,17 +90,10 @@ function flattenNodes(path: string, nodes: IfcxNode[]): PreComposedNode {
       // inheritance so a removed child also shadows an inherited child of
       // the same name, mirroring the attribute mask (#1031). A later
       // non-null opinion overwrites the mask (resurrect).
-      Object.assign(result.children, node.children);
+      mergeChildren(result, node.children, lostEdges);
     }
     if (node.inherits) {
-      for (const [key, value] of Object.entries(node.inherits)) {
-        if (value === null) {
-          // null means remove this inheritance
-          delete result.inherits[key];
-        } else {
-          result.inherits[key] = value;
-        }
-      }
+      mergeInherits(result, node.inherits, lostEdges);
     }
     if (node.attributes) {
       // Later wins, INCLUDING null: a null is a removal opinion and must
@@ -152,14 +150,17 @@ function composeNode(
       const inherited = composeNode(inheritPath, preComposed, composed, new Set(visited));
       // Composed maps omit removals. Carry them across templates so a later
       // inherit can mask an earlier value and a stronger value can restore it.
+      // A deletion is about the template's own path and is never inherited (#15570).
       const parent = preComposed.get(inheritPath);
       if (parent?.removedAttributes) {
         for (const key of parent.removedAttributes) {
+          if (key === IFCLITE_ATTR.DELETED) continue;
           node.attributes.delete(key);
           (pre.removedAttributes ??= new Set()).add(key);
         }
       }
       for (const [key, value] of inherited.attributes) {
+        if (key === IFCLITE_ATTR.DELETED) continue;
         pre.removedAttributes?.delete(key);
         node.attributes.set(key, value);
       }
@@ -211,7 +212,8 @@ function composeNode(
 }
 
 /**
- * Find root nodes (nodes with no parent reference).
+ * Find root nodes (nodes with no parent reference). A removed child is not
+ * one of them: composition has already dropped it (#14459).
  */
 export function findRoots(composed: Map<string, ComposedNode>): ComposedNode[] {
   const roots: ComposedNode[] = [];

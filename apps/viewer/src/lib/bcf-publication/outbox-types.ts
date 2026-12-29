@@ -44,6 +44,11 @@ export interface OutboxFailure {
   code: 'auth' | 'permission' | 'vocabulary' | 'rejected' | 'no-response' | 'server-error' | 'conflict-exists'
     | 'interrupted' | 'confirmed-absent' | 'discarded';
   message: string;
+  /** Why the viewer itself refused; absent when the server or the browser did. `subject` is the field or action it names. */
+  cause?: 'payload-field' | 'topic-unknown' | 'action-denied' | 'receipt-id' | 'receipt-credential' | 'journal-unrecorded'
+    | 'server-status' | 'server-error' | 'server-answer' | 'server-unreachable' | 'no-reply' | 'remote-failure' | 'server-denied'
+    | 'matches-rejected';
+  subject?: string;
   status?: number;
   at: string;
 }
@@ -63,6 +68,8 @@ export interface OutboxCheck {
   result: 'committed' | 'absent' | 'ambiguous' | 'unavailable';
   candidates: OutboxCandidate[];
   note?: string;
+  /** Which of the viewer's own notes `note` is, so it can be shown in another language. */
+  noteCode?: 'list-incomplete' | 'other-author' | 'flow-title' | 'flow-comment' | 'topic-unknown' | 'topic-differs';
 }
 
 export interface OutboxEntry {
@@ -76,7 +83,7 @@ export interface OutboxEntry {
   dependsOn?: string;
   /** Draft comment id or viewpoint GUID this entry publishes. */
   subject?: string;
-  /** The exact request body, frozen when queued. */
+  /** The queued intent. For panel updates the sending claim records the merged owned fields. */
   payload: Record<string, unknown>;
   /** Connector + project + effect + payload identity; equal digests are the same intended write. */
   digest: string;
@@ -110,7 +117,7 @@ export interface PublicationTarget {
 export interface BcfPublication {
   version: 1;
   id: string;
-  origin: 'draft' | 'flow';
+  origin: 'draft' | 'flow' | 'panel';
   batchId?: string;
   batchName?: string;
   target: PublicationTarget;

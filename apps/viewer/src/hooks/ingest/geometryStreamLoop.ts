@@ -7,22 +7,32 @@
  * stall watchdog, accumulate it into a `GeometryStreamState`, and at
  * `complete` hand the load to its streamed finalizer. Moved out of
  * `useIfcLoader.ts` (module-size budget); behaviour is unchanged. A throw
- * reaches the hook's catch, which owns resource retry and the error card.
+ * reaches the hook's catch, which settles it here (resource retry or the error card).
  */
 
 import { getGeometryStreamWatchdogMs as getGeometryStreamWatchdogMsImpl, type StreamingGeometryEvent } from '@ifc-lite/geometry';
 import type { ViewerState } from '@/store';
+import type { StallPhaseHandle, TessellationQuality } from '@ifc-lite/geometry';
+import { attachCapturedLoad } from '@/lib/error-reports/correlation';
+import { posthog } from '../../lib/analytics.js';
+import { classifyLoadError, errorCaptureProps, type LoadErrorKind } from '../../lib/load-errors.js';
+import { formatLoadError } from '../../lib/load-error-message.js';
+import { notifyResourceRetry, resolveResourceRetryTier } from '../../lib/resource-retry.js';
+import { handOffToRetry, type createModelLoadActivity } from '../modelLoadCanceller.js';
+import type { ModelLoadOptions } from '../modelLoadOptions.js';
+import { announceOrShowFailure, type LoadFailureReporter } from './loadFailureReport.js';
 import { toast } from '../../components/ui/toast.js';
 import { memoryAccounting } from '../../lib/perf/memoryAccounting.js';
 import { nextFrameOrTimeout } from '../../utils/frameWait.js';
 import { reportOmittedTypeRecords, reportRefusedLengthUnit, reportSkippedHungElements, warnGeometryDiagnostics } from '../modelLoadedGeometryProps.js';
 import type { LoadTarget } from '../useIfcLoader.js';
-import { pullWithStallWatchdog, type createStreamWatchdogState } from './geometryStreamWatchdog.js';
+import { geometryFailureCaptureProps, pullWithStallWatchdog, type createStreamWatchdogState } from './geometryStreamWatchdog.js';
 import { createGeometryStreamScope } from './geometryStreamScope.js';
 import type { GeometryEventRequest, GeometryKernelLoad } from './geometryEventSource.js';
 import type { StreamingFileOocSession } from './streamingFileOoc.js';
 import type { GeometryProcessorDisposer } from './geometryHandleDisposal.js';
 import type { GeometryStreamState, GeometryStreamStateContext, StreamFacts } from './geometryStreamState.js';
+import { loadPhase } from '@/lib/file-opening-text';
 
 /**
  * Geometry stream watchdog. Delegates to the package-level helper so the
@@ -80,7 +90,7 @@ export interface GeometryStreamRun extends GeometryStreamStateContext {
   loadedBufferByteLength: number;
   parserEntityIndexHandoff: { release(): void };
   oocSession: StreamingFileOocSession;
-  geometryHandle: GeometryProcessorDisposer | null;
+  geometryHandle: GeometryProcessorDisposer | undefined;
   dataStorePromise: Promise<unknown>;
   streamWatchdog: ReturnType<typeof createStreamWatchdogState>;
   facts: StreamFacts;
@@ -88,6 +98,8 @@ export interface GeometryStreamRun extends GeometryStreamStateContext {
   /** The scope's abort, for the load's canceller. */
   onStreamOpened(abort: () => void): void;
   triggerOocParserFallback(): void;
+  /** Set for a primary: tells the adds waiting for it which offset it is meshed against. */
+  announceFrame?(rtcOffset?: { x: number; y: number; z: number }): void;
   /** Starts the streamed finalize once the data model is ready (parses in parallel). */
   finalizeStreamed(outcome: GeometryStreamOutcome): Promise<void>;
 }
@@ -153,7 +165,7 @@ export async function runGeometryStream(run: GeometryStreamRun, outcome: Geometr
         state.estimatedTotal = event.totalEstimate;
         break;
       case 'model-open':
-        setProgress({ phase: 'Processing geometry', percent: 50 });
+        setProgress({ ...loadPhase('processingGeometry'), percent: 50 });
         break;
       case 'progress':
         // Liveness heartbeat from the parallel pipeline. Receiving
@@ -165,9 +177,10 @@ export async function runGeometryStream(run: GeometryStreamRun, outcome: Geometr
         break;
       }
       case 'rtcOffset': {
-        // CoordinateInfo now carries the exact producer frame. Keep the
-        // event as the early streaming announcement; do not reconstruct
-        // a second, true-only authority here.
+        // CoordinateInfo carries the exact producer frame; do not reconstruct
+        // a second, true-only authority here. The event only comes earlier,
+        // for the models being added meanwhile.
+        run.announceFrame?.(event.hasRtc ? event.rtcOffset : undefined);
         break;
       }
       case 'unitRefused':
@@ -207,7 +220,7 @@ export async function runGeometryStream(run: GeometryStreamRun, outcome: Geometr
 
         if (target.kind === 'primary') state.completePrimarySlot(finalCoordinateInfo);
 
-        setProgress({ phase: 'Finalizing model', percent: 100, indeterminate: true }); // 'Complete' only once metadata is accepted (#12226 review)
+        setProgress({ ...loadPhase('finalizing'), percent: 100, indeterminate: true }); // 'Complete' only once metadata is accepted (#12226 review)
         memoryAccounting.endPhase('geometry');
         memoryAccounting.recordPhase({ phase: 'geometry-complete' });
         console.log(memoryAccounting.formatSummary());
@@ -244,4 +257,134 @@ export async function runGeometryStream(run: GeometryStreamRun, outcome: Geometr
     }
   }
   await closeGeometryIterator();
+}
+
+/** `loadFile`'s resource-limit retry: one re-entry of `loadFile` at a lower tessellation tier. Shared by both failure paths. */
+export interface ResourceRetryContext {
+  file: File | undefined;
+  target: LoadTarget;
+  options: ModelLoadOptions | undefined;
+  activity: Parameters<typeof handOffToRetry>[0];
+  setGeometryStreamingActive: ViewerState['setGeometryStreamingActive'];
+  /** The tier the WASM tessellation path ran at; `null` until it runs. */
+  attemptedTier(): TessellationQuality | null | undefined;
+  loadStage(): string;
+  replacedScene(): ModelLoadOptions['replacedScene'];
+  geometryHandle(): GeometryProcessorDisposer | undefined;
+  retryLoad(): ((file: File, target?: LoadTarget, options?: ModelLoadOptions) => Promise<void>) | null;
+}
+
+export function createResourceRetry(ctx: ResourceRetryContext) {
+  const { file, target, options, activity, setGeometryStreamingActive } = ctx;
+  /**
+   * Resource-limit recovery, shared by BOTH failure paths.
+   *
+   * The geometry-streaming loop has its own inner catch (it must close the
+   * WASM iterator and swallow the orphaned parser promise), and it RETURNS
+   * rather than rethrowing — so the stall / worker-crash failures this
+   * recovery exists for never reach the outer catch. Both call sites go
+   * through here so the policy lives in one place.
+   *
+   * Returns true when a retry was started, in which case the caller must
+   * return immediately: the retry owns the model's terminal state.
+   */
+  return async (
+    err: unknown,
+    kind: LoadErrorKind,
+    context: string,
+    failureProps: Record<string, unknown> = {},
+  ): Promise<boolean> => {
+    if (!file) return false;
+    const retryTier = resolveResourceRetryTier({
+      kind,
+      attemptedTier: ctx.attemptedTier(),
+      isPrimary: target.kind === 'primary',
+      alreadyRetried: options?.isResourceRetry === true,
+    });
+    if (retryTier === null) return false;
+    // Still report the original failure so the memory wall stays visible in
+    // analytics — the retry only gives the user a shot at a result first.
+    posthog.captureException(err, {
+      context,
+      ...errorCaptureProps(err, context),
+      load_stage: ctx.loadStage(),
+      is_retry: options?.isResourceRetry === true,
+      resource_retry: retryTier,
+      ...failureProps, // the first attempt carries what the terminal capture does
+    });
+    notifyResourceRetry(file.name);
+    setGeometryStreamingActive(false);
+    // Wait for the replacement, whose own job reports the terminal result.
+    const retryLoad = ctx.retryLoad();
+    await handOffToRetry(activity, retryLoad ? () => retryLoad(file, target, {
+      ...options,
+      tierOverride: retryTier,
+      isResourceRetry: true, replacedScene: ctx.replacedScene(), freedBefore: Promise.all([options?.freedBefore, ctx.geometryHandle()?.disposed]), // a failed retry still reopens the replaced scene, once every attempt's processor is freed
+    }) : undefined);
+    return true;
+  };
+}
+
+/** How `loadFile` ends when the stream throws: release it, offer the resource retry, else a terminal error on the model and the card. */
+export interface GeometryStreamFailureContext {
+  file: File;
+  modelId: string;
+  fileSizeMB: number;
+  isStale(): boolean;
+  wasHidden(): boolean;
+  options: ModelLoadOptions | undefined;
+  loadStage: string;
+  oocSession: StreamingFileOocSession;
+  geometryHandle: GeometryProcessorDisposer | undefined;
+  stream: GeometryStreamOutcome;
+  dataStorePromise: Promise<unknown>;
+  stallPhaseHandle: StallPhaseHandle;
+  streamWatchdog: ReturnType<typeof createStreamWatchdogState>;
+  geometryKernel: GeometryKernelLoad;
+  tryResourceRetry(err: unknown, kind: LoadErrorKind, context: string, failureProps?: Record<string, unknown>): Promise<boolean>;
+  updateModel: ViewerState['updateModel'];
+  showLoadError: LoadFailureReporter;
+  activity: ReturnType<typeof createModelLoadActivity>;
+  settleLoadUi(): void;
+}
+
+export async function settleGeometryStreamFailure(ctx: GeometryStreamFailureContext, err: unknown): Promise<void> {
+  const {
+    file, modelId, fileSizeMB, isStale, wasHidden, options, loadStage, oocSession, geometryHandle, stream, dataStorePromise, stallPhaseHandle,
+    streamWatchdog, geometryKernel, tryResourceRetry, updateModel, showLoadError, activity, settleLoadUi,
+  } = ctx;
+  oocSession.cleanup(() => geometryHandle?.parseSettled());
+  if (stream.closeIterator) {
+    await stream.closeIterator();
+  }
+  void dataStorePromise.catch(() => {
+    // swallow-ok: the parser worker may be parked in `waitForEntityIndex` and self-terminates on its own watchdog; its orphaned rejection must not surface as an unhandled rejection
+  });
+  if (isStale()) return;
+  console.error('[useIfc] Error in processing:', err);
+  // A WASM engine-load failure (e.g. the geometry binary 404'd) surfaces
+  // here as a cryptic `compile on 'WebAssembly'` TypeError — humanise it
+  // and tag the captured exception so it is filterable in error tracking.
+  const kind = classifyLoadError(err, 'geometry_processing');
+  // The stall / worker-crash / OOM failures land HERE, not in the outer
+  // catch — retry once at lower detail before surfacing a dead end.
+  const failureProps = geometryFailureCaptureProps({ fileSizeMB, stallPhaseHandle, watchdog: streamWatchdog, wasHidden: wasHidden() });
+  if (await tryResourceRetry(err, kind, 'geometry_processing', failureProps)) return;
+  // A stale deployment gets the reload notice, not a generic error (#5609). #7955: a retained run out of memory words its own, and retries exact.
+  const kernelFailure = geometryKernel.loadFailure?.(err), geometryError = kernelFailure?.message ?? formatLoadError(err, file.name, 'geometry_processing');
+  stream.state.keepDrawnInstances();
+  // Terminal, like the outer catch: a model left 'streaming-geometry' reads as still loading (and resumable).
+  updateModel(modelId, { loadState: 'error', loadError: geometryError });
+  if (!await announceOrShowFailure(err, file, isStale, () => showLoadError(geometryError, kind, kernelFailure?.retry))) return;
+  activity.error = geometryError;
+  // Flat properties: posthog-js spreads this object onto the event, so a
+  // wrapper key would bury `error_kind` in an unfilterable nested blob.
+  attachCapturedLoad(file, posthog.captureException(err, {
+    context: 'geometry_processing',
+    ...errorCaptureProps(err, 'geometry_processing'),
+    load_stage: loadStage,
+    is_retry: options?.isResourceRetry === true,
+    ...failureProps,
+  }));
+  settleLoadUi();
 }

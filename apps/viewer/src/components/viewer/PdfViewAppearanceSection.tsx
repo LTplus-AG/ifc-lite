@@ -29,7 +29,6 @@
  * print being read as a mis-scaled one.
  */
 
-import { useMemo } from 'react';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import {
@@ -118,10 +117,8 @@ export function PdfViewAppearanceSection({
 }: PdfViewAppearanceSectionProps) {
   const { t } = useTranslation();
   const shaded = renderMode === 'shaded';
-  const resolution = useMemo(
-    () => (shaded ? describeShadingResolution(drawingWidthMm, drawingHeightMm, t) : null),
-    [shaded, drawingWidthMm, drawingHeightMm, t],
-  );
+  // Not memoised on `t`: it keeps its identity across a language switch.
+  const resolution = shaded ? describeShadingResolution(drawingWidthMm, drawingHeightMm, t) : null;
 
   return (
     <>

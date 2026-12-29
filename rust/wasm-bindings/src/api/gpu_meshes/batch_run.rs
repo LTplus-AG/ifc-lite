@@ -67,6 +67,7 @@ impl IfcAPI {
         let super::batch_element::BatchState {
             mut outputs,
             csg_failures: batch_csg_failures,
+            failed_items,
             elements: batch_elements,
             backstop: batch_backstop,
             refused: batch_refused,
@@ -85,7 +86,7 @@ impl IfcAPI {
         // viewer's large-file path goes processAdaptive -> processParallel ->
         // Web Workers -> `processGeometryBatch`, so the logs must fire here.
         crate::api::warn_refused_products(batch_refused);
-        let csg_diag = crate::api::drain_and_log_csg_diagnostics(&router, batch_csg_failures);
+        let csg_diag = crate::api::drain_and_log_csg_diagnostics(&router, batch_csg_failures, &failed_items);
 
         // Layered-wall slicing diagnostics (#563), from this batch's one drain.
         super::batch_host::log_layers(&router.take_layer_slice_diag());

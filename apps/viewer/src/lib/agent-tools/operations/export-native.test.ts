@@ -43,11 +43,48 @@ beforeEach(async () => {
 async function run<T>(id: string, input: unknown): Promise<T> { const op = entries.find(entry => entry.id === id); assert.ok(op); const result = await op.execute(input, c); op.validateResult(JSON.parse(JSON.stringify(result))); return result as T; }
 async function bytes(id: string) { const read = await readArtifact(c.host, id, 0, 65536); assert.equal(read.next_offset, null); return Buffer.from(read.data, 'base64'); }
 const anon = { target_model_id: 'A', seed_ids: [1], excluded_ids: [], excluded_types: [], file_stem: 'anonymous',
-  relations: { IfcRelVoidsElement: true, IfcRelFillsElement: true, IfcRelAggregates: 'both', IfcRelNests: 'down', IfcRelDefinesByType: true, IfcRelAssociatesMaterial: true, IfcRelContainedInSpatialStructure: true, IfcRelDefinesByProperties: false, IfcRelConnectsPathElementsDepth: 0 }, anonymize: { ...DEFAULT_ANONYMIZE_TOGGLES } };
+  relations: { IfcRelVoidsElement: true, IfcRelProjectsElement: true, IfcRelAdheresToElement: true, IfcRelFillsElement: true, IfcRelAggregates: 'both', IfcRelNests: 'down', IfcRelDefinesByType: true, IfcRelAssociatesMaterial: true, IfcRelContainedInSpatialStructure: true, IfcRelDefinesByProperties: false, IfcRelConnectsPathElementsDepth: 0 }, anonymize: { ...DEFAULT_ANONYMIZE_TOGGLES } };
 describe('native export registry automation (#10525)', () => {
   it('accounts for every actual toolbar command with a native operation or explicit existing host boundary', () => {
     for (const id of EXPORT_COMMAND_IDS) { const row = nativeExportRegistryInventory.find(row => row.registry_id === id); assert.ok(row, id); assert.ok(row.operations.length || 'classification' in row, id); }
     for (const op of entries) assert.ok(nativeExportRegistryInventory.some(row => (row.operations as readonly string[]).includes(op.id)), op.id);
+  });
+  it('cancelling exports.glb ends its worker without writing on the page', async (t) => {
+    const models = new Map(useViewerStore.getState().models);
+    models.set('A', { ...models.get('A')!, sourceFile: new File([new Uint8Array(1_200_000)], 'a.ifc') });
+    useViewerStore.setState({ models, mergeLayers: false });
+    const cancel = new AbortController(); c.signal = cancel.signal;
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
+    let ended = 0, crash = () => {}, start = () => {};
+    const started = new Promise<void>(resolve => { start = resolve; });
+    class Pending {
+      onerror?: (event: Event) => void;
+      postMessage() { crash = () => this.onerror?.(new Event('error')); start(); }
+      terminate() { ended++; }
+    }
+    Object.defineProperty(globalThis, 'Worker', { value: Pending, configurable: true });
+    const init = t.mock.method(GeometryProcessor.prototype, 'init', async () => { throw new Error('ran on the page'); });
+    try {
+      const cancelled = assert.rejects(run('exports.glb', { target_model_id: 'A', visible_only: false, include_metadata: true, lit: true, color_source: 'rendering' }), { name: 'AbortError' });
+      await started;
+      cancel.abort();
+      const endedByAbort = ended;
+      crash(); // settles the call even if the signal was lost
+      await cancelled;
+      assert.equal(endedByAbort, 1, 'the signal itself ends the worker');
+      assert.equal(init.mock.callCount(), 0);
+    } finally {
+      if (original) Object.defineProperty(globalThis, 'Worker', original);
+      else Reflect.deleteProperty(globalThis, 'Worker');
+    }
+  });
+  it('exports.csv starts no export once the call is cancelled (#15259)', async (t) => {
+    const cancel = new AbortController(); c.signal = cancel.signal;
+    t.mock.method(GeometryProcessor.prototype, 'init', async () => cancel.abort());
+    t.mock.method(GeometryProcessor.prototype, 'ensureExtras', async () => {});
+    const produce = t.mock.method(GeometryProcessor.prototype, 'exportCsv', () => new Uint8Array());
+    await assert.rejects(run('exports.csv', { target_model_id: 'A', table: 'entities' }), { name: 'AbortError' });
+    assert.equal(produce.mock.callCount(), 0);
   });
   it('exports.cityjson refuses unknown models and models without a retained IFC source before loading the writer', async (t) => {
     const load = t.mock.method(cityJsonEngine, 'load');

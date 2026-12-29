@@ -4,6 +4,7 @@
 
 import initWasm from '@ifc-lite/wasm';
 import { EntityBlockIndex } from './entity-block-index.js';
+import { ShadowedRecordMask } from './shadowed-record-file.js';
 import { scoutLookup, type SideData, type TileSource } from './sparse-tile-closure.js';
 import { encodeTilePayload } from './tile-codec.js';
 import type { MeshReply, MeshRequest } from './unbounded-mesher-pool.js';
@@ -45,10 +46,11 @@ async function handle(request: MeshRequest): Promise<void> {
   if (busy) throw new Error('Concurrent IFC mesh request');
   busy = true;
   if (request.source) {
-    const { wasmModule, frame, file, blocks, scout } = request.source;
+    const { wasmModule, frame, file, blocks, scout, shadowedRecords } = request.source;
     const { memory } = wasmModule ? await initWasm({ module_or_path: wasmModule }) : await initWasm();
     const index = EntityBlockIndex.fromSerialized(blocks);
-    session = { source: { file, index, lookup: scout ? scoutLookup(scout) : lookup }, frame, memory };
+    const mask = shadowedRecords ? new ShadowedRecordMask(shadowedRecords, file.size) : undefined;
+    session = { source: { file, index, mask, lookup: scout ? scoutLookup(scout) : lookup }, frame, memory };
   }
   if (!session) throw new Error('Missing IFC mesh source');
   const { tile, ...diagnostics } = await meshSparseTile(session.source, session.frame, request.task);

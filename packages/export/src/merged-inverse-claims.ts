@@ -18,8 +18,11 @@ import { releaseRetypes, settleRetypes, type Retype } from './merged-retype.js';
 export { applyRetypes } from './merged-retype.js';
 import { BARE_REF_RE, filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import { readStepSlots, replaceStepArgument, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
+import { SplitSets } from './merged-split-sets.js';
+import { setMembers } from './step-reference-list-slot.js';
 import { stepRecordId } from './step-record-frame.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
+import { codedLine, type ExportWarningDetail } from './export-warning-details.js';
 
 /**
  * One relationship attribute whose entities carry a single-valued inverse:
@@ -113,20 +116,16 @@ export function inverseRules(outputSchema: IfcSchemaVersion): RuleTable {
 
 /** The written rel a single-valued claimed entity already belongs to. */
 interface Owner {
-  /** Final express id of the rel. */
-  rel: number;
+  rel: number; // final express id
   /** Its type: a rel folds only into an owner of its own type (an override is not a plain definition). */
   relType: string;
-  /** Attribute index of its partner side. */
   partnerIndex: number;
   foldable: boolean;
-  /** Final ids already on its partner side. */
-  partners: Set<number>;
+  partners: Set<number>; // final ids
 }
 
 /** The relationships that hold each single-valued inverse across models in this merge. */
 export class InverseClaims {
-  /** Relationship type (uppercase) → the rules it is claimed under. */
   readonly rules: ReadonlyMap<string, readonly InverseRule[]>;
   /** Claimed through a list side (RelatedObjects, RelatedElements): member id → owning relationship id. */
   private readonly members = new Map<string, Map<number, number>>();
@@ -136,6 +135,7 @@ export class InverseClaims {
   readonly folds = new Map<number, { partnerIndex: number; ids: number[] }>();
   /** Later rels withheld with partners no owner could take: final rel id → how many. */
   readonly unfolded = new Map<number, number>();
+  readonly splitSets = new SplitSets(); // sets an emitted multi-set definer names (#14665)
   readonly separateIds = new Set<number>(); // final ids planned for separate emission across models
   readonly retyped: Retype[] = []; // occurrences a later typing rel to an edited type took from an earlier one (#12741)
   readonly typeOfRel = new Map<number, number>(); // winning IFCRELDEFINESBYTYPE final id → its type final id
@@ -158,6 +158,7 @@ export class InverseClaims {
     for (const members of this.members.values()) for (const [m, rel] of members) if (dropped(rel)) members.delete(m);
     // A later fold can still supply a missing required list member.
     for (const owners of this.owners.values()) for (const [id, o] of owners) if (omitted.has(o.rel) && !o.foldable) owners.delete(id);
+    this.splitSets.release(omitted);
     for (const id of omitted) this.separateIds.delete(id);
     for (const [rel, ty] of this.typeOfRel) if (dropped(rel) || omitted.has(ty)) this.typeOfRel.delete(rel);
     const typing = this.rules.get('IFCRELDEFINESBYTYPE')?.[0].inverse;
@@ -242,7 +243,7 @@ export function claimInverses(
       const sides = new Map<number, Side>();
       let written = true;
       for (const index of indices) {
-        const side = readSide(extractStepAttribute(relId, dataStore, index), isEmitted);
+        const side = readSide(extractStepAttribute(relId, dataStore, index), isEmitted, relType === 'IFCRELDEFINESBYPROPERTIES' && index === PROPERTY_DEFINITION_OF.claimed);
         if (side === 'withheld') written = false;
         else if (side !== null) sides.set(index, side);
       }
@@ -274,7 +275,11 @@ export function claimInverses(
         } else {
           const owners = claims.ownersOf(rule.inverse);
           const owner = owners.get(finalId(claimed.refs[0]));
-          if (owner === undefined) newOwners.push([owners, claimed.refs[0], rule]);
+          if (!owner && relType === 'IFCRELOVERRIDESPROPERTIES' && claims.splitSets.has(finalId(claimed.refs[0]))) {
+            skip = true;
+            const count = live(rule.partner).length;
+            if (count) claims.unfolded.set(finalId(relId), count);
+          } else if (owner === undefined) newOwners.push([owners, claimed.refs[0], rule]);
           else if (dedupe) {
             skip = true;
             const fresh = [...new Set(live(rule.partner).map(finalId))].filter(id => !owner.partners.has(id));
@@ -312,15 +317,17 @@ export function claimInverses(
  * (`$`, a value), `'withheld'` when the line is not written because of it (a
  * single ref, or every member of a list, that is not emitted).
  */
-function readSide(attr: string | null, isEmitted: (id: number) => boolean): Side | 'withheld' | null {
+function readSide(attr: string | null, isEmitted: (id: number) => boolean, isDefSet = false): Side | 'withheld' | null {
   if (!attr) return null;
-  // A single side is claimable only as a bare ref: an IFC4 IfcPropertySetDefinitionSet(...) is not one entity.
+  // A 1-set definition list unwraps to a single ref in IFC2X3; a multi-set list is settled in `MergedRelationSplits` (#14665).
+  const sets = isDefSet ? setMembers(attr) : null;
+  if (sets !== null) { const live = sets.filter(isEmitted); return live.length === 0 ? 'withheld' : live.length === 1 ? { list: false, refs: live } : null; }
   const single = BARE_REF_RE.exec(attr);
   if (single !== null) {
     const id = Number(single[1]);
     return isEmitted(id) ? { list: false, refs: [id] } : 'withheld';
   }
-  const list = unwrapStepListSlot(attr);
+  const list = isDefSet ? null : unwrapStepListSlot(attr);
   if (list === null) return null;
   const all: number[] = [];
   for (const item of splitStepListBody(list.body)) {
@@ -370,9 +377,8 @@ export function applyRelMemberStrip(
  * one), and one folded into an owner that did not reach the output as a line
  * with a partner list.
  */
-export function applyInverseFolds(lines: string[], claims: InverseClaims): string[] {
-  const lost = [...claims.unfolded].map(([rel, count]) =>
-    `A later model's relationship (merged id #${rel}) was not written: an earlier model already wrote one for the same merged entity, and it could not take the ${count} other object(s) the later one named, so those objects lost that relationship.`);
+export function applyInverseFolds(lines: string[], claims: InverseClaims, details: ExportWarningDetail[] = []): string[] {
+  const lost = [...claims.unfolded].map(([rel, count]) => codedLine(details, 'mergeRelationLeftOut', { id: rel, count }));
   if (claims.folds.size === 0) return lost;
   const pending = new Map(claims.folds);
   const maxReferenceId = Number.MAX_SAFE_INTEGER;
@@ -390,6 +396,5 @@ export function applyInverseFolds(lines: string[], claims: InverseClaims): strin
     lines[i] = next;
     pending.delete(rel);
   }
-  return [...lost, ...[...pending].map(([rel, { ids }]) =>
-    `Could not add ${ids.length} object(s) to relationship #${rel}, which a later model's duplicate relationship was merged into; those objects lost that relationship.`)];
+  return [...lost, ...[...pending].map(([rel, { ids }]) => codedLine(details, 'mergeRelationNotExtended', { id: rel, count: ids.length }))];
 }

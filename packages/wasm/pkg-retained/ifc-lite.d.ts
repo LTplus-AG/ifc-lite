@@ -709,7 +709,8 @@ export class GridAxisCollection {
 }
 
 /**
- * One grid axis: tag + endpoints in renderer Y-up world space (metres).
+ * One grid axis: tag + the points it runs through, in renderer Y-up world
+ * space (metres).
  */
 export class GridAxisJs {
     private constructor();
@@ -720,13 +721,20 @@ export class GridAxisJs {
      */
     readonly axisId: number;
     /**
-     * End endpoint `[x, y, z]` in renderer Y-up world space (metres).
+     * End endpoint `[x, y, z]` in renderer Y-up world space (metres). On a
+     * curved axis the line from `start` to `end` is a chord; use `points`.
      */
     readonly end: Float32Array;
     /**
      * Express ID of the owning `IfcGrid`.
      */
     readonly gridId: number;
+    /**
+     * Every point the axis runs through, `[x0,y0,z0, x1,y1,z1, …]` in curve
+     * order, in renderer Y-up world space (metres): two for a straight axis,
+     * more for an arc or a curve of several segments.
+     */
+    readonly points: Float32Array;
     /**
      * Start endpoint `[x, y, z]` in renderer Y-up world space (metres).
      */
@@ -1073,6 +1081,12 @@ export class IfcAPI {
      */
     exportObj(content: Uint8Array | number[], include_normals: boolean, hidden: Uint32Array | number[], isolated?: Uint32Array | number[] | null): Uint8Array;
     /**
+     * [`Self::export_step`] with the warnings of the export (#14870), one text
+     * per thing the file holds otherwise than given: a fraction rounded for a
+     * whole-number property, a value the target schema has no place for.
+     */
+    exportStepWithWarnings(content: Uint8Array | number[], schema: string, included: Uint32Array | number[] | null | undefined, mutations_json: string): { content: Uint8Array; warnings: string[] };
+    /**
      * Re-serialize the model in `content` to STEP/IFC UTF-8 bytes.
      *
      * Returned as UTF-8 bytes (`Uint8Array`) so output is not capped by the
@@ -1154,7 +1168,7 @@ export class IfcAPI {
     /**
      * Finalize prepass styles against the installed source and entity index.
      */
-    finalizePrepassStylesFromSource(orphan_ids: Uint32Array | number[], orphan_colors: Float32Array | number[], geom_ids: Uint32Array | number[], geom_colors: Float32Array | number[], colour_map_spans: Uint32Array | number[], material_def_spans: Uint32Array | number[], rel_material_spans: Uint32Array | number[], void_spans: Uint32Array | number[], fills_spans: Uint32Array | number[], aggregate_spans: Uint32Array | number[], plane_angle_to_radians: number): any;
+    finalizePrepassStylesFromSource(orphan_ids: Uint32Array | number[], orphan_colors: Float32Array | number[], geom_ids: Uint32Array | number[], geom_colors: Float32Array | number[], colour_map_spans: Uint32Array | number[], material_def_spans: Uint32Array | number[], rel_material_spans: Uint32Array | number[], void_spans: Uint32Array | number[], fills_spans: Uint32Array | number[], aggregate_spans: Uint32Array | number[], plane_angle_to_radians: number, defines_by_type_spans?: Uint32Array | number[] | null): any;
     /**
      * Sharded pre-pass: merge the shard-resolved styled-item columns with the
      * SUPPORT spans (extracted host-side from the shard classes) and run the
@@ -1166,8 +1180,11 @@ export class IfcAPI {
      * before either column is read. The payload's `styleFinishes` come from
      * the geometry finishes a preceding `setPrepassGeometryFinishes` stashed
      * (consumed here); without that call they are all NaN.
+     * `definesByTypeSpans` lists the `IfcRelDefinesByType` records: an
+     * occurrence without a material of its own takes its type's from them.
+     * Without the argument no occurrence gets its type's material.
      */
-    finalizePrepassStyles(data: Uint8Array | number[], orphan_ids: Uint32Array | number[], orphan_colors: Float32Array | number[], geom_ids: Uint32Array | number[], geom_colors: Float32Array | number[], colour_map_spans: Uint32Array | number[], material_def_spans: Uint32Array | number[], rel_material_spans: Uint32Array | number[], void_spans: Uint32Array | number[], fills_spans: Uint32Array | number[], aggregate_spans: Uint32Array | number[], plane_angle_to_radians: number): any;
+    finalizePrepassStyles(data: Uint8Array | number[], orphan_ids: Uint32Array | number[], orphan_colors: Float32Array | number[], geom_ids: Uint32Array | number[], geom_colors: Float32Array | number[], colour_map_spans: Uint32Array | number[], material_def_spans: Uint32Array | number[], rel_material_spans: Uint32Array | number[], void_spans: Uint32Array | number[], fills_spans: Uint32Array | number[], aggregate_spans: Uint32Array | number[], plane_angle_to_radians: number, defines_by_type_spans?: Uint32Array | number[] | null): any;
     /**
      * Get WASM memory for zero-copy access
      */
@@ -1231,7 +1248,7 @@ export class IfcAPI {
      */
     parseGridAxesInFrame(content: string, frame: RtcFrame): GridAxisCollection;
     /**
-     * Parse the file and return structured per-axis data (tag + endpoints) in
+     * Parse the file and return structured per-axis data (tag + points) in
      * the renderer's Y-up world space (RTC-subtracted, metres). Use this when
      * you also need the axis tags (to render grid bubbles / labels).
      */
@@ -1243,12 +1260,13 @@ export class IfcAPI {
     /**
      * Parse the file and return every `IfcGridAxis` as a flat `Float32Array`
      * of 3D line-list vertices `[x0,y0,z0, x1,y1,z1, …]` (one segment per
-     * axis) in the renderer's Y-up world space (RTC-subtracted, metres). Feed
-     * straight to a line pipeline (e.g. `renderer.setLineOverlay('grid', …)`).
+     * straight axis, several for an arc or a curve of several segments) in the
+     * renderer's Y-up world space (RTC-subtracted, metres). Feed straight to
+     * a line pipeline (e.g. `renderer.setLineOverlay('grid', …)`).
      *
      * Returns an empty array when the file has no grids, so the caller can
-     * clear the overlay cheaply. An axis with a malformed endpoint, or a grid
-     * whose authored placement cannot be resolved, is omitted (#7779).
+     * clear the overlay cheaply. An axis whose curve cannot be read whole, or
+     * a grid whose authored placement cannot be resolved, is omitted (#7779).
      */
     parseGridLines(content: string): Float32Array;
     /**
@@ -1299,6 +1317,10 @@ export class IfcAPI {
      * ```
      */
     parseSymbolicRepresentations(content: string): SymbolicRepresentationCollection;
+    /**
+     * Decode one normalized 3DBAG CityJSON page for display using its declared source grid.
+     */
+    parseThreeDBagCityJsonBytes(bytes: Uint8Array | number[]): string;
     /**
      * Create a calibrated image annotation through canonical native geometry.
      * Input is AnnotationPlaneRequest; output UTF-8 AnnotationPlanePlan JSON.
@@ -2524,8 +2546,9 @@ export class SpacePlateHandle {
      * closing vertex). `source` `-1` marks a user-drawn room. Winding is
      * normalised to CCW; returns the new room patch. The room is its own
      * connected component — it does not merge into existing topology.
-     * Throws when `coords` has odd length or more than 16384 vertices (the
-     * same ceiling as the constructor's wall segments).
+     * Throws when `coords` has odd length, and `TooManyVertices` when it has
+     * more than 16384 vertices (the same ceiling as the constructor's wall
+     * segments).
      */
     addFace(coords: Float64Array | number[], source: number): any;
     /**
@@ -2581,7 +2604,8 @@ export class SpacePlateHandle {
     gapBoundary(face: number, factor: number): Float64Array;
     /**
      * Remove a shared wall, unioning the two rooms it separated. Returns the
-     * surviving room.
+     * surviving room. Throws `TooManyVertices` when that room would have more
+     * than 16384 corners.
      */
     mergeFaces(edge: number): any;
     /**
@@ -2624,7 +2648,8 @@ export class SpacePlateHandle {
      * enclosing wall (room ↔ exterior) → rejected (`BordersExterior`). This is
      * the "remove this wall and tidy up" affordance for the orphan cruft the
      * non-destructive wall arrangement leaves behind. Returns the rooms it
-     * changed (empty if the edge bounded no room).
+     * changed (empty if the edge bounded no room). Throws `TooManyVertices`
+     * when the union would have more than 16384 corners.
      */
     removeEdge(edge: number): any;
     /**
@@ -2644,7 +2669,8 @@ export class SpacePlateHandle {
      * Insert a new vertex at `(x, y)` on edge `edge`, subdividing it (no new
      * face). Returns the new vertex id — use it as a `splitFace` endpoint to
      * cut between points that weren't existing corners. Project `(x, y)` onto
-     * the edge to keep areas unchanged.
+     * the edge to keep areas unchanged. Throws `TooManyVertices` when a room
+     * would get more than 16384 corners.
      */
     splitEdge(edge: number, x: number, y: number): number;
     /**
@@ -3254,6 +3280,7 @@ export interface InitOutput {
     readonly gridaxisjs_axisId: (a: number) => number;
     readonly gridaxisjs_end: (a: number) => any;
     readonly gridaxisjs_gridId: (a: number) => number;
+    readonly gridaxisjs_points: (a: number) => any;
     readonly gridaxisjs_start: (a: number) => any;
     readonly gridaxisjs_tag: (a: number, b: number) => void;
     readonly ifcapi_addGlobalKeyPlan: (a: number, b: number, c: number, d: number, e: number) => void;
@@ -3285,12 +3312,13 @@ export interface InitOutput {
     readonly ifcapi_exportMerged: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly ifcapi_exportObj: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly ifcapi_exportStep: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
+    readonly ifcapi_exportStepWithWarnings: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
     readonly ifcapi_exportUsd: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_extractProfiles: (a: number, b: number, c: number, d: number) => number;
     readonly ifcapi_extractSweptDiskDescriptions: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_extrusionDefinitions: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
-    readonly ifcapi_finalizePrepassStyles: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number) => void;
-    readonly ifcapi_finalizePrepassStylesFromSource: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number) => void;
+    readonly ifcapi_finalizePrepassStyles: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number, z: number, a1: number) => void;
+    readonly ifcapi_finalizePrepassStylesFromSource: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number) => void;
     readonly ifcapi_getMemory: (a: number) => any;
     readonly ifcapi_getPipelineDiagnostics: (a: number) => any;
     readonly ifcapi_inspectLandXmlAlignmentAtDistance: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
@@ -3310,6 +3338,7 @@ export interface InitOutput {
     readonly ifcapi_parseLandXmlTinBytes: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_parseSymbolicRepresentations: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_parseSymbolicRepresentationsInFrame: (a: number, b: number, c: number, d: number, e: any) => void;
+    readonly ifcapi_parseThreeDBagCityJsonBytes: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_planAnnotationPlane: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_planAppearance: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_planCapturedMesh: (a: number, b: number, c: number, d: number, e: number, f: number) => void;

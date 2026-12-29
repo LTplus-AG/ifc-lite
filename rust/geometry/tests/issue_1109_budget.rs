@@ -44,11 +44,8 @@ fn box_mesh(min: [f32; 3], max: [f32; 3]) -> Mesh {
         positions,
         normals: Vec::new(),
         indices,
-        rtc_applied: false,
-        origin: [0.0; 3],
-        welded_in_object_frame: false,
-        plane_tags: None,
-    instance_meta: None, local_bounds: None, local_to_world: None }
+        ..Default::default()
+    }
 }
 
 /// A faceted "half-space" slab whose top face is tessellated into `n`×`n` quads,
@@ -102,11 +99,8 @@ fn faceted_slab(min: [f32; 3], max: [f32; 3], n: usize, z_top: f32) -> Mesh {
         positions,
         normals: Vec::new(),
         indices,
-        rtc_applied: false,
-        origin: [0.0; 3],
-        welded_in_object_frame: false,
-        plane_tags: None,
-    instance_meta: None, local_bounds: None, local_to_world: None }
+        ..Default::default()
+    }
 }
 
 /// Total exact-tier escalations a sequence of cuts drives, under whatever caps are
@@ -131,14 +125,14 @@ fn element_escalations(host: &Mesh, cutters: &[Mesh]) -> (u64, Mesh) {
 fn issue_1109_per_element_budget_bounds_pathological_csg() {
     // A host slab cut by several coplanar-fragment slabs at staggered internal
     // heights — the dense-coplanar-cut pattern that hung the exact kernel.
-    // #7292's proper-crossing short circuit skips irrelevant exact predicates.
-    // Keep enough real facets to exercise the unchanged work cap; a dyadic
-    // grid also keeps the host boundaries off the cutter's subdivision edges.
+    // After #7292 and #14931 skip unrelated pairs, five cuts no longer reach
+    // the cap. Use more staggered cuts on a smaller dyadic grid to keep the
+    // host boundaries off subdivision edges and the total facet count down.
     let host = box_mesh([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
-    let cutters: Vec<Mesh> = (0..5)
+    let cutters: Vec<Mesh> = (0..16)
         .map(|k| {
-            let z = 1.0 + k as f32 * 1.5;
-            faceted_slab([-1.0, -1.0, -1.0], [11.0, 11.0, z], 64, z)
+            let z = 1.0 + k as f32 * 0.5;
+            faceted_slab([-1.0, -1.0, -1.0], [11.0, 11.0, z], 32, z)
         })
         .collect();
 

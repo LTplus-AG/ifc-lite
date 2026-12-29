@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { PdfRect } from '@/lib/appearance/pdf/types.js';
 import { capturePointer, releasePointer } from '@/lib/pointer-capture';
+import { DOCUMENT_PREVIEW_PAPER_CLASS } from '../document/preview-theme';
 import type { AppearancePdfControls } from './pdf-controls.js';
 import { useTranslation, type TranslationKey } from '@/i18n';
 
@@ -58,7 +59,7 @@ export function AppearancePdfCrop({ pdf, disabled, onInvalid }: {
       {/* The focusable drawing surface uses pointer capture and Escape to cancel an active crop. */}
       {/* eslint-disable-next-line jsx-a11y/prefer-tag-over-role, jsx-a11y/no-noninteractive-tabindex, jsx-a11y/no-noninteractive-element-interactions */}
       <div role="group" aria-label={t('appearance.pdfCrop.previewAriaLabel')} tabIndex={0}
-        className={`relative mx-auto w-full overflow-hidden bg-white outline-none focus-visible:ring-2 focus-visible:ring-ring ${disabled ? 'opacity-60' : 'cursor-crosshair'}`}
+        className={`${DOCUMENT_PREVIEW_PAPER_CLASS} relative mx-auto w-full overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-ring ${disabled ? 'opacity-60' : 'cursor-crosshair'}`}
         style={{ aspectRatio: `${width}/${height}`, maxWidth: 240 * width / height, touchAction: disabled ? 'auto' : 'none' }}
         onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); setDrag(null); } }}
         onPointerDown={event => {

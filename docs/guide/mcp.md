@@ -109,6 +109,13 @@ Two presets ship out of the box:
 - **Read-only** (`read`, `validate`, `export`) is what `--read-only` selects; it omits `mutate`.
 
 A scope can also carry an optional `modelIds` allowlist to restrict a session to specific models.
+It covers files too. Without `--allow` (`allowedPaths`), the folder of a loaded
+model is an allowed folder only for a token that may read the model; the working
+and temp folders are allowed as well. The file of a loaded model outside the
+allowlist cannot be opened, with or without `--allow`. To give such a session
+another folder, set `--allow <folder>`. `--allow` replaces the default folders
+for every token, so name every folder that is still needed, including those of
+the models and the working and temp folders.
 
 ### Model inputs
 
@@ -286,7 +293,8 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
 
 !!! tip "Reading back an edit you just made"
     A `model_id` names a *session*, not a file. `entity_set_property`,
-    `entity_set_attribute`, `entity_create` and `entity_delete` queue their edits
+    `entity_set_attribute` (where passing `"$"` clears an optional attribute to
+    STEP unset), `entity_create` and `entity_delete` queue their edits
     in an overlay that only reaches disk at `export_ifc` / `model_save`, so the
     read tools fold that overlay in and answer about the model as the session
     has it.
@@ -360,6 +368,9 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
     `model_save`.
 
     **The saved file agrees with the session, including under a filter.**
+    When a value had to be saved without its unit, the result of the tool that
+    wrote the file lists it in `warnings`. This also holds for formats made from
+    the edited IFC, such as GLB or USD.
     `export_ifc`'s optional `global_ids` allowlist resolves against the folded
     model, so an entity this session created can be named in it and lands in the
     file. It used to be resolved and then filtered against the parsed model

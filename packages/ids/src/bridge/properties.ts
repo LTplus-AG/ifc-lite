@@ -305,7 +305,7 @@ const typeObjectByClass = new Map<string, boolean>();
 
 /** Whether a class is an `IfcTypeObject`: the check
  *  `extractTypeEntityOwnQuantities` makes, kept per class name. */
-function isTypeObjectClass(typeName: string | undefined): boolean {
+export function isTypeObjectClass(typeName: string | undefined): boolean {
   if (!typeName) return false;
   let known = typeObjectByClass.get(typeName);
   if (known === undefined) {

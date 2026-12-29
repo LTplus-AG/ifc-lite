@@ -92,6 +92,7 @@ export function useInspectorTarget(): InspectorTarget {
   const sessionModel = useMemo(() => {
     const live = session ? liveModel(useViewerStore.getState(), session.modelId) : null;
     return session && live ? { modelId: session.modelId, live } : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- liveModel reads the session model from the store, so models is its change key after a reload.
   }, [session, models]);
 
   const slabClass = useViewerStore((s) => s.authoringDefaults.slabClass);

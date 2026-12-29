@@ -6,7 +6,7 @@
 //! host continues as, and the stray-shard sweep against the original (pre-cut)
 //! host.
 
-use super::geom::{mesh_is_closed_exact, mesh_point, point_inside_mesh};
+use super::geom::{mesh_is_closed_exact, mesh_point, point_outside_mesh_agreed};
 use crate::csg::GroupCut;
 use crate::math::aabb::Aabb3f32;
 use crate::{Mesh, Point3};
@@ -36,9 +36,10 @@ pub(super) fn mesh_to_keep(outcome: GroupCut, host: &Mesh) -> Option<Mesh> {
 }
 
 /// Cap on `result_triangles x host_triangles` for the shard sweep. Every swept
-/// face costs up to five parity/distance queries, each a linear scan of the
-/// reference host, so the sweep is O(result·host); this cap bounds it to
-/// ~10M ray-triangle tests (a few ms) so a high-tessellation closed host can
+/// face costs up to five parity/distance queries (a parity query casts two
+/// rays), each a linear scan of the reference host, so the sweep is
+/// O(result·host); this cap bounds it to ~20M ray-triangle tests (a few ms)
+/// so a high-tessellation closed host can
 /// never stall the geometry stream on an already-expensive cut (codex P1 on
 /// #1802). Over budget the sweep is skipped — the pre-#1788 behaviour — which
 /// degrades to "shard stays", never to a wrong drop. The observed shard class
@@ -178,6 +179,14 @@ fn overlapping_components(mesh: &Mesh) -> bool {
     if boxes.len() < 2 {
         return false;
     }
+    // The pairwise test below is O(C^2) in the component count, which the
+    // result x host budget does not bound: one result triangle against 50k
+    // disjoint tetrahedra passes it and then compares 1.25e9 pairs. Past the
+    // same budget, report overlap, which skips the sweep ("shard stays").
+    let components = boxes.len();
+    if components.saturating_mul(components - 1) / 2 > SWEEP_COST_BUDGET {
+        return true;
+    }
     let list: Vec<&([f32; 3], [f32; 3])> = boxes.values().collect();
     for i in 0..list.len() {
         for j in (i + 1)..list.len() {
@@ -200,9 +209,12 @@ fn overlapping_components(mesh: &Mesh) -> bool {
 /// already-cut host can misclassify and keep a stray extended-cutter cap
 /// fragment ~1 m off the wall plane (the ISSUE_098 Poroton family, #1788 —
 /// invisible to the volume gates, but it inflates the hull/AABB and renders as
-/// a floating shard). Probes `centroid ± ε·normal` (ε = 50 µm) with the same
-/// parity ray as [`point_inside_mesh`]; a real face's kept side is inside by
-/// ~a wall thickness, orders beyond ε.
+/// a floating shard). Probes `centroid ± ε·normal` (ε = 50 µm) by ray parity;
+/// a real face's kept side is inside by ~a wall thickness, orders beyond ε.
+/// A point counts as outside only when two independent rays agree: one ray
+/// through a host vertex or edge counts every incident facet, so an interior
+/// point whose ray grazes a corner of even valence read as outside and its
+/// legitimate face was dropped.
 ///
 /// GATES (all bail out to the un-swept result, the pre-#1788 behaviour):
 ///  * the (1 µm-welded) reference host must be bit-exact CLOSED — a closed
@@ -278,13 +290,15 @@ pub(super) fn drop_faces_outside_host(result: Mesh, original_host: &Mesh) -> Mes
         // plane), so a centroid within 1 mm of the reference surface is never
         // one. Parity noise at a corner is bounded the same way (b) bounds it.
         const VERTEX_CLEARANCE: f64 = 1.0e-3;
-        let centroid_out = !point_inside_mesh(reference_host, centroid + off)
-            && !point_inside_mesh(reference_host, centroid - off)
-            && point_mesh_distance_exceeds(reference_host, &centroid, VERTEX_CLEARANCE);
-        let vertex_out = [a, b, c].iter().any(|&v| {
-            !point_inside_mesh(reference_host, v)
-                && point_mesh_distance_exceeds(reference_host, &v, VERTEX_CLEARANCE)
-        });
+        //
+        // Clearance is tested first: most result vertices lie ON the host
+        // surface, where it fails at the first nearby facet, and a parity ray
+        // there is both the costlier test and the unreliable one. Both are
+        // pure, so the order does not change the answer.
+        let outside = |p: Point3<f64>| point_outside_mesh_agreed(reference_host, p);
+        let clear = |p: &Point3<f64>| point_mesh_distance_exceeds(reference_host, p, VERTEX_CLEARANCE);
+        let centroid_out = clear(&centroid) && outside(centroid + off) && outside(centroid - off);
+        let vertex_out = [a, b, c].iter().any(|v| clear(v) && outside(*v));
         let kept = !(centroid_out || vertex_out);
         if !kept {
             dropped += 1;
@@ -297,15 +311,22 @@ pub(super) fn drop_faces_outside_host(result: Mesh, original_host: &Mesh) -> Mes
     // Rebuild with COMPACTED vertex arrays: bounds/hull consumers read the
     // position array directly, so an orphaned shard vertex would keep
     // inflating them even with its faces gone.
+    let restored_set = result.restored_index_set();
     let mut remap: Vec<u32> = vec![u32::MAX; vert_count];
     let mut out = result.clone();
     out.positions.clear();
     out.normals.clear();
     out.indices.clear();
+    out.restored_needles.clear();
     let has_normals = result.normals.len() == result.positions.len();
     for (i, tri) in result.indices.chunks_exact(3).enumerate() {
         if !keep[i] {
             continue;
+        }
+        if let Some(ref set) = restored_set {
+            if set.contains(&(i as u32)) {
+                out.restored_needles.push((out.indices.len() / 3) as u32);
+            }
         }
         for &vi in tri {
             let v = vi as usize;
@@ -322,6 +343,48 @@ pub(super) fn drop_faces_outside_host(result: Mesh, original_host: &Mesh) -> Mes
         }
     }
     out
+}
+
+#[cfg(test)]
+mod restored_marker_tests {
+    use super::*;
+    use crate::{mesh::Mesh, Vector3};
+
+    #[test]
+    fn sweep_drops_removed_marker_and_remaps_surviving_marker() {
+        let corners = [
+            Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0),
+            Point3::new(1.0, 1.0, 0.0), Point3::new(0.0, 1.0, 0.0),
+            Point3::new(0.0, 0.0, 1.0), Point3::new(1.0, 0.0, 1.0),
+            Point3::new(1.0, 1.0, 1.0), Point3::new(0.0, 1.0, 1.0),
+        ];
+        let mut host = Mesh::with_capacity(24, 36);
+        for f in [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [2, 3, 7, 6], [0, 4, 7, 3], [1, 2, 6, 5]] {
+            let n = (corners[f[1]] - corners[f[0]]).cross(&(corners[f[2]] - corners[f[0]])).normalize();
+            let b = host.vertex_count() as u32;
+            for &i in &f { host.add_vertex(corners[i], n); }
+            host.add_triangle(b, b + 1, b + 2);
+            host.add_triangle(b, b + 2, b + 3);
+        }
+        let build = |markers: Vec<u32>| {
+            let mut m = Mesh::with_capacity(6, 6);
+            let n = Vector3::z();
+            for p in [
+                Point3::new(0.5, 0.5, 0.5), Point3::new(0.5, 0.5, 0.6), Point3::new(1.0011, 0.5, 0.5),
+                Point3::new(0.2, 0.2, 0.2), Point3::new(0.3, 0.2, 0.2), Point3::new(0.2, 0.3, 0.2),
+            ] { m.add_vertex(p, n); }
+            m.add_triangle(0, 1, 2);
+            m.add_triangle(3, 4, 5);
+            m.restored_needles = markers;
+            m
+        };
+        let out_dropped = drop_faces_outside_host(build(vec![0]), &host);
+        assert_eq!(out_dropped.triangle_count(), 1);
+        assert!(out_dropped.restored_needles.is_empty(), "removed marker must not land on anchor");
+        let out_kept = drop_faces_outside_host(build(vec![1]), &host);
+        assert_eq!(out_kept.triangle_count(), 1);
+        assert_eq!(out_kept.restored_needles, vec![0], "surviving marker must remap 1 -> 0");
+    }
 }
 
 #[cfg(test)]

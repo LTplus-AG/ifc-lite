@@ -8,7 +8,7 @@
  * another storey, or delete them with it. Both counts are shown.
  */
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { StoreySummary } from '@ifc-lite/create';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
@@ -33,20 +33,19 @@ export function StoreyDeletePanel({ row, others, defaultTargetId, error, onMove,
   const titleId = useId();
   const moveId = useId();
   const firstAction = useRef<HTMLButtonElement | null>(null);
-  const panel = useRef<HTMLFieldSetElement | null>(null);
   useEffect(() => { firstAction.current?.focus(); }, []);
   // Escape anywhere in the choices keeps the storey; keys never reach the workspace.
-  useEffect(() => {
-    const element = panel.current;
-    if (!element) return undefined;
-    const onKey = (event: KeyboardEvent) => { event.stopPropagation(); if (event.key === 'Escape') onCancel(); };
-    element.addEventListener('keydown', onKey);
-    return () => element.removeEventListener('keydown', onKey);
-  }, [onCancel]);
+  // A React handler, so the Move to select sees its keys first. Its portaled list handles its own.
+  const onKeyDown = (event: KeyboardEvent<HTMLFieldSetElement>) => {
+    if (!event.currentTarget.contains(event.target as Node)) return;
+    event.stopPropagation();
+    if (event.key === 'Escape') onCancel();
+  };
 
   return (
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- only handles keys from the buttons and the list inside
     <fieldset
-      ref={panel}
+      onKeyDown={onKeyDown}
       aria-labelledby={titleId}
       data-storey-delete-panel
       data-storey-row-ignore

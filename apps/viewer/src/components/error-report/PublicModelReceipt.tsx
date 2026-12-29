@@ -8,6 +8,8 @@ import type { ReportReceipt } from '@ifc-lite/report-contract';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { ReportClient, safePublicModelUrl } from '@/services/error-reports/client';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { refusalFrom, RefusalError, shownRefusal, type Refusal } from '@/lib/refusal';
 
 export function PublicModelReceipt({ receipt, client, onChange, disabled = false }: {
   receipt: ReportReceipt; client: ReportClient; onChange: (receipt: ReportReceipt) => void; disabled?: boolean;
@@ -16,7 +18,7 @@ export function PublicModelReceipt({ receipt, client, onChange, disabled = false
   const [confirm, setConfirm] = useState(false);
   type Request = { controller: AbortController; receipt: ReportReceipt; withdraw: boolean };
   const [activeRequest, setActiveRequest] = useState<Request>();
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Refusal | null>(null);
   const pending = useRef<Request | undefined>(undefined);
   const withdrawn = receipt.publicModel?.state === 'withdrawn';
   const deleted = receipt.status === 'deleted';
@@ -36,7 +38,7 @@ export function PublicModelReceipt({ receipt, client, onChange, disabled = false
       setActiveRequest(undefined);
       setConfirm(false);
     }
-    setError('');
+    setError(null);
   }
   const busy = activeRequest !== undefined;
   useLayoutEffect(() => {
@@ -61,17 +63,17 @@ export function PublicModelReceipt({ receipt, client, onChange, disabled = false
     const work = { controller, receipt, withdraw }; pending.current = work;
     const relevant = () => !controller.signal.aborted && latestReceipt.current.receipt.id === receipt.id &&
       !latestReceipt.current.terminal.deleted && (withdraw || latestReceipt.current.receipt === receipt);
-    setActiveRequest(work); setError('');
+    setActiveRequest(work); setError(null);
     try {
       const next = await client.request<ReportReceipt>(`/${encodeURIComponent(receipt.id)}${withdraw ? '/public-model' : ''}`,
         withdraw ? 'DELETE' : 'GET', undefined, controller.signal);
-      if (next.id !== receipt.id || (withdraw && next.publicModel?.state !== 'withdrawn')) throw new Error('Public model status was not confirmed. Please retry.');
+      if (next.id !== receipt.id || (withdraw && next.publicModel?.state !== 'withdrawn')) throw new RefusalError(featureRefusal('report.publicOpen'));
       if (relevant()) {
         if (withdraw) setTerminal(current => current.id === receipt.id ? { ...current, withdrawn: true } : current);
         onChange(next); setConfirm(false);
       }
     } catch (reason) {
-      if (relevant()) setError(reason instanceof Error ? reason.message : 'Public model request failed');
+      if (relevant()) setError(refusalFrom(reason));
     } finally {
       if (pending.current === work) {
         pending.current = undefined;
@@ -83,7 +85,7 @@ export function PublicModelReceipt({ receipt, client, onChange, disabled = false
     <output className="block">{t(statusKey)}</output>
     {model.state === 'available' && url && <a className="block" href={url} target="_blank" rel="noreferrer">{t('errorReport.downloadPublicModel')}</a>}
     {model.state === 'available' && model.expiresAt && Number.isFinite(Date.parse(model.expiresAt)) && <p>{t('errorReport.publicExpiry', { date: new Date(model.expiresAt).toLocaleString() })}</p>}
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert">{shownRefusal(error, t)}</p>}
     {model.state !== 'withdrawn' && (confirm ? <>
       <p>{t('errorReport.withdrawPublicConfirm')}</p>
       <Button disabled={busy || disabled} variant="destructive" onClick={() => { void request(true); }}>{t('errorReport.confirmWithdrawPublic')}</Button>

@@ -16,6 +16,7 @@ import { commitCommand, notifyCommandRefusal, updateCommandGesture } from '@/lib
 import { ensureSpaceWasm } from '@/lib/rooms/space-wasm';
 import type { LayoutOp } from '@/lib/rooms/room-layout';
 import { rememberRoomGesture, type RoomAction, type RoomPlaceGesture } from '@/lib/commands/modeling/commands/room-place-gesture';
+import { PlainButton } from '@/components/ui/plain-button';
 
 /** Run one of the bar's actions (a layout `op` for `edit`) as a commit of the running command. */
 export async function runRoomAction(action: Exclude<RoomAction, 'place'>, op: LayoutOp | null = null): Promise<void> {
@@ -52,8 +53,7 @@ export function BarAction({ onClick, disabled, title, icon, children }: {
   onClick: () => void; disabled?: boolean; title: string; icon: ReactNode; children: ReactNode;
 }) {
   return (
-    <button
-      type="button"
+    <PlainButton
       onClick={(event) => { releasePointerFocus(event); onClick(); }}
       disabled={disabled}
       title={title}
@@ -61,6 +61,6 @@ export function BarAction({ onClick, disabled, title, icon, children }: {
     >
       {icon}
       {children}
-    </button>
+    </PlainButton>
   );
 }

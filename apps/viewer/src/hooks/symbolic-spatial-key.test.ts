@@ -5,47 +5,41 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spatialBucketKey } from './symbolic-parse-cache-keys.js';
 
-it('NEW-3: spatial digests retain the persisted FNV-64 contract', () => {
+it('gives equal lookups one key whatever their insertion order', () => {
   const maps = [undefined, new Map<number, number>(), new Map([[9, -0.25], [2, 1e20], [0, -1000], [42, 1.123456789]])];
   for (const a of maps) for (const b of maps) {
-    const serialise = (m: typeof a) => m ? [...m].sort(([x], [y]) => x - y).map(([id, v]) => `${id}:${v},`).join('') + ';' : '-;';
-    let hash = 0xcbf29ce484222325n;
-    for (const c of serialise(a) + serialise(b)) hash = BigInt.asUintN(64, (hash ^ BigInt(c.charCodeAt(0))) * 0x100000001b3n);
-    assert.equal(spatialBucketKey(a, b), hash.toString(16).padStart(16, '0'));
-    if (a) assert.equal(spatialBucketKey(new Map([...a].reverse()), b), spatialBucketKey(a, b));
+    assert.equal(spatialBucketKey(a && new Map([...a].reverse()), b && new Map([...b].reverse())), spatialBucketKey(a, b));
   }
+  assert.equal(spatialBucketKey(new Map([[1, -0]]), undefined), spatialBucketKey(new Map([[1, 0]]), undefined));
 });
 
-it('NEW-3: numeric FNV matches legacy UTF-16 BigInt FNV for random and adversarial maps', () => {
-  const legacy = (a: ReadonlyMap<number, number> | undefined, b: ReadonlyMap<number, number> | undefined) => {
-    let hash = 0xcbf29ce484222325n;
-    const feed = (text: string) => {
-      // Index UTF-16 code units, including lone surrogates, exactly as before.
-      for (let i = 0; i < text.length; i++) hash = BigInt.asUintN(64, (hash ^ BigInt(text.charCodeAt(i))) * 0x100000001b3n);
-    };
-    for (const map of [a, b]) {
-      if (!map) { feed('-;'); continue; }
-      for (const [id, value] of [...map].sort(([x], [y]) => x - y)) feed(`${id}:${value},`);
-      feed(';');
-    }
-    return hash.toString(16).padStart(16, '0');
-  };
-  let seed = 0x6129621;
-  const next = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed; };
-  for (let round = 0; round < 500; round++) {
-    const a = new Map<number, number>();
-    const b = new Map<number, number>();
-    for (let i = 0, n = next() % 150; i < n; i++) {
-      a.set(next(), (next() - 0x80000000) * 10 ** ((next() % 600) - 300));
-      b.set(next(), next() / 0xffffffff);
-    }
-    assert.equal(spatialBucketKey(a, b), legacy(a, b), `seeded round ${round}`);
+it('keeps an absent lookup, an empty one and the two lookups apart', () => {
+  const pairs = new Map([[1, 2]]);
+  const keys = [
+    spatialBucketKey(undefined, undefined), spatialBucketKey(new Map(), undefined),
+    spatialBucketKey(undefined, new Map()), spatialBucketKey(new Map(), new Map()),
+    spatialBucketKey(pairs, undefined), spatialBucketKey(undefined, pairs), spatialBucketKey(pairs, pairs),
+  ];
+  assert.equal(new Set(keys).size, keys.length);
+});
+
+it('changes with any single id or value, however small the change', () => {
+  const base = new Map(Array.from({ length: 2_000 }, (_, i) => [i * 7 + 1, (i % 12) + 1] as const));
+  const seen = new Set([spatialBucketKey(base, undefined)]);
+  let expected = 1;
+  const add = (map: Map<number, number>) => { seen.add(spatialBucketKey(map, undefined)); expected += 1; };
+  for (const [id, value] of base) {
+    add(new Map(base).set(id, value + 12)); // moved to a storey no element has
+    const renumbered = new Map(base);
+    renumbered.delete(id);
+    renumbered.set(id + 1, value);
+    add(renumbered);
   }
-  for (const text of ['', '長いéΩ', '\u0000', '\ud800', '\udfff', '😀', 'a'.repeat(100_000), '\ud800é\udfff'.repeat(10_000)]) {
-    // Deliberately malformed runtime values exercise the full UTF-16 feed,
-    // beyond the ASCII numeric strings produced by valid spatial maps.
-    const map = new Map([[1, text as unknown as number], [Infinity, NaN], [-0, -Infinity]]);
-    assert.equal(spatialBucketKey(map, undefined), legacy(map, undefined));
-    assert.equal(spatialBucketKey(new Map(), map), legacy(new Map(), map));
-  }
+  // Swapping two elements' storeys keeps every id and every value in the maps.
+  add(new Map(base).set(1, 2).set(8, 1));
+  // Fractions and exponents, as storey elevations have.
+  add(new Map(base).set(1, 1 + Number.EPSILON));
+  add(new Map(base).set(1, 1e300));
+  add(new Map(base).set(1, -1));
+  assert.equal(seen.size, expected);
 });

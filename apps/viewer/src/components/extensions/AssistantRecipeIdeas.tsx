@@ -10,7 +10,7 @@
  * Nothing new is collected here: these are the user's saved recipes.
  */
 
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { GitBranch, ListChecks } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
@@ -27,7 +27,8 @@ export function AssistantRecipeIdeas() {
   const panels = usePanelControls();
   const host = useHostSnapshot();
   const saved = useAssistantRecipes(s => s.entries);
-  const curated = useMemo(() => curatedRecipes(t), [t]);
+  // Not memoised on `t`: it keeps its identity across a language switch.
+  const curated = curatedRecipes(t);
   const [refusal, setRefusal] = useState<string | null>(null);
   const open = (recipe: AssistantRecipe) => {
     const result = startRecipe(recipe, host);

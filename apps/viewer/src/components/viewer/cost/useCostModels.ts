@@ -42,5 +42,6 @@ export function useCostModels(): CostModelEntry[] {
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const backend = useCostBackend();
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- cost authoring edits the mutation view in place, so only mutationVersion reveals it
   return useMemo(() => readCostModels({ models, ifcDataStore: legacyDataStore }, backend), [models, legacyDataStore, backend, mutationVersion]);
 }

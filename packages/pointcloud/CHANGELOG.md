@@ -1,5 +1,20 @@
 # @ifc-lite/pointcloud
 
+## 0.16.3
+
+### Patch Changes
+
+- Updated dependencies [[`ed67120`](https://github.com/LTplus-AG/ifc-lite/commit/ed671207c1e5bb787cf21a6f89b83222f9dabb72)]:
+  - @ifc-lite/geo@0.4.0
+
+## 0.16.2
+
+### Patch Changes
+
+- [#14385](https://github.com/LTplus-AG/ifc-lite/pull/14385) [`2ef7bf9`](https://github.com/LTplus-AG/ifc-lite/commit/2ef7bf911fe350d6500d1c633910534d35bd4a1d) Thanks [@louistrue](https://github.com/louistrue)! - Resolve emitted worker URLs with query strings and fragments while preserving examples embedded in JavaScript strings and comments.
+- Updated dependencies [[`d122ee2`](https://github.com/LTplus-AG/ifc-lite/commit/d122ee2e960a87d9b0f2d5dd0e0af1444e64be3a)]:
+  - @ifc-lite/geo@0.3.0
+
 ## 0.16.1
 
 ### Patch Changes

@@ -23,7 +23,6 @@ import { describe, expect, it } from 'vitest';
 import { RAY_DIR, RAY_EPS, TriMesh } from './tri-mesh.js';
 import type { Vec3 } from '../types.js';
 import { closestPtPointTriangle } from '../math/triangle-distance.js';
-import { cross, dot, sub } from '../math/vec3.js';
 import { distSq } from '../math/vec3.js';
 
 /** Triangular prism: footprint (0,0)-(2,0)-(0,2), extruded z 0 → 1. */
@@ -51,6 +50,35 @@ const PROBES: ReadonlyArray<readonly [Vec3, boolean, number]> = [
   [[-0.75, 0.125, 0.5], false, 0.75],
 ];
 
+/**
+ * Points whose ray meets an edge of a 1.2 x 4.762 x 0.616 box within rounding.
+ * Shared with `rays_through_an_edge_match_the_ts_kernel` in `kernel_tests.rs`.
+ */
+const EDGE_RAYS: ReadonlyArray<readonly [Vec3, boolean]> = [
+  // Two triangles claimed the ray.
+  [[1.1653035804939766, 0.7902272377164152, 0.5384163374467921], true],
+  [[1.0426794744096697, 2.7184246030654675, 0.264220500562136], true],
+  // No triangle claimed it.
+  [[0.3850386400909595, 1.663890841381196, 0.48008382726082854], true],
+  [[0.98192380744343, 4.384280955903568, 0.03220329378096998], true],
+  // The box test dropped both triangles at a box edge.
+  [[0.9629654785307745, 1.0975576742563884, 0.08597458701878835], true],
+  [[1.049740348663181, 4.468235894347466, 0.2800090953735656], true],
+  // Outside, through an edge.
+  [[-0.3548665610833879, -0.6711705963759734, -0.8664775140760819], false],
+  [[-0.07765471476860619, -0.9554192104192697, -0.6174409002046839], false],
+];
+
+function edgeRayBox(): TriMesh {
+  const [x, y, z] = [1.2, 4.762, 0.616];
+  const positions = [0, 0, 0, x, 0, 0, x, y, 0, 0, y, 0, 0, 0, z, x, 0, z, x, y, z, 0, y, z];
+  const indices = [
+    0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+    1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7,
+  ];
+  return new TriMesh(new Float32Array(positions), new Uint32Array(indices));
+}
+
 describe('TriMesh point probes', () => {
   const mesh = new TriMesh(PRISM_POSITIONS, PRISM_INDICES);
 
@@ -63,6 +91,10 @@ describe('TriMesh point probes', () => {
       expect(mesh.closestOnSurface(p)[0]).toBe(distance);
     });
   }
+
+  it.each(EDGE_RAYS)('counts one crossing where the ray from %j meets an edge', (p, inside) => {
+    expect(edgeRayBox().containsPoint(p)).toBe(inside);
+  });
 
   it('finds a near triangle the seed cube missed, behind a wide-AABB decoy', () => {
     // The DECOY is one big slanted triangle whose AABB swallows the probe cube
@@ -123,7 +155,7 @@ describe('TriMesh point probes', () => {
 });
 
 /**
- * Brute-force `containsPoint`: the SAME Möller–Trumbore crossing count, over
+ * Brute-force `containsPoint`: the SAME crossing rule (`rayCrosses`), over
  * EVERY triangle instead of the BVH's candidate set. This is the oracle the
  * BVH acceleration never had — `closestOnSurface` has one (the `scan` above,
  * and `kernel_tests.rs:465`), but `containsPoint`'s "the candidate set is a
@@ -131,63 +163,44 @@ describe('TriMesh point probes', () => {
  * comment, so nothing in the suite would have noticed the traversal starting
  * to prune a triangle the ray really hits.
  *
- * Built once per mesh rather than evaluated per probe. `e1`, `e2`, `pv`, `det`
- * and `1 / det` depend only on the triangle, so hoisting them out of the probe
- * loop leaves exactly the same arithmetic on exactly the same operands — the
- * per-probe expressions below are character-for-character the originals, in the
- * same association order as `math/vec3.ts` (`dot` sums left to right), so every
- * verdict is bit-identical. What it removes is the work: the sphere fixture is
- * ~32 000 probes x 2048 triangles, and re-deriving those terms — each through a
- * tuple-allocating `sub`/`cross` — made the sweep GC-bound. It ran in ~7.6s on
- * a dev machine but 108.8s on a contended CI runner, blowing the 60s budget
- * (CI run 31946652782). Flat typed arrays and no per-probe allocation put the
- * margin back.
+ * Written out over flat typed arrays, with no per-probe allocation: through the
+ * tuple-allocating `sub`/`cross` this sweep (~32 000 probes x 2048 triangles)
+ * was GC-bound, and took 108.8s on a contended CI runner against its 60s budget
+ * (CI run 31946652782). The expressions keep the association order of
+ * `math/vec3.ts` (`dot` sums left to right), so every verdict is bit-identical.
  */
 function makeContainsPointScan(mesh: TriMesh): (p: Vec3) => boolean {
   const n = mesh.count;
-  const v0s = new Float64Array(n * 3);
-  const e1s = new Float64Array(n * 3);
-  const e2s = new Float64Array(n * 3);
-  const pvs = new Float64Array(n * 3);
-  const invs = new Float64Array(n);
-  // NaN marks "ray parallel to this triangle" — the original's `continue`.
-  invs.fill(Number.NaN);
-  for (let t = 0; t < n; t += 1) {
-    const [v0, v1, v2] = mesh.tri(t);
-    const e1 = sub(v1, v0);
-    const e2 = sub(v2, v0);
-    const pv = cross(RAY_DIR, e2);
-    const det = dot(e1, pv);
-    if (det > -RAY_EPS && det < RAY_EPS) continue;
-    const o = t * 3;
-    v0s[o] = v0[0]; v0s[o + 1] = v0[1]; v0s[o + 2] = v0[2];
-    e1s[o] = e1[0]; e1s[o + 1] = e1[1]; e1s[o + 2] = e1[2];
-    e2s[o] = e2[0]; e2s[o + 1] = e2[1]; e2s[o + 2] = e2[2];
-    pvs[o] = pv[0]; pvs[o + 1] = pv[1]; pvs[o + 2] = pv[2];
-    invs[t] = 1 / det;
-  }
+  const verts = new Float64Array(n * 9);
+  for (let t = 0; t < n; t += 1) verts.set(mesh.tri(t).flat(), t * 9);
   const [rx, ry, rz] = RAY_DIR;
-  return (p: Vec3): boolean => {
-    const [px, py, pz] = p;
+  const side = (ax: number, ay: number, az: number, bx: number, by: number, bz: number): number => {
+    const s = rx * (ay * bz - az * by) + ry * (az * bx - ax * bz) + rz * (ax * by - ay * bx);
+    if (s !== 0) return s;
+    const order = ax - bx || ay - by || az - bz;
+    return order === 0 ? 0 : order < 0 ? Number.MIN_VALUE : -Number.MIN_VALUE;
+  };
+  return ([px, py, pz]: Vec3): boolean => {
     let crossings = 0;
-    for (let t = 0; t < n; t += 1) {
-      const inv = invs[t];
-      if (Number.isNaN(inv)) continue;
-      const o = t * 3;
-      const tvx = px - v0s[o];
-      const tvy = py - v0s[o + 1];
-      const tvz = pz - v0s[o + 2];
-      const u = (tvx * pvs[o] + tvy * pvs[o + 1] + tvz * pvs[o + 2]) * inv;
-      if (u < 0 || u > 1) continue;
-      const e1x = e1s[o];
-      const e1y = e1s[o + 1];
-      const e1z = e1s[o + 2];
-      const qvx = tvy * e1z - tvz * e1y;
-      const qvy = tvz * e1x - tvx * e1z;
-      const qvz = tvx * e1y - tvy * e1x;
-      const v = (rx * qvx + ry * qvy + rz * qvz) * inv;
-      if (v < 0 || u + v > 1) continue;
-      if ((e2s[o] * qvx + e2s[o + 1] * qvy + e2s[o + 2] * qvz) * inv > RAY_EPS) crossings += 1;
+    for (let o = 0; o < n * 9; o += 9) {
+      const ax = verts[o] - px;
+      const ay = verts[o + 1] - py;
+      const az = verts[o + 2] - pz;
+      const bx = verts[o + 3] - px;
+      const by = verts[o + 4] - py;
+      const bz = verts[o + 5] - pz;
+      const wc = side(ax, ay, az, bx, by, bz);
+      if (wc === 0) continue;
+      const cx = verts[o + 6] - px;
+      const cy = verts[o + 7] - py;
+      const cz = verts[o + 8] - pz;
+      const wa = side(bx, by, bz, cx, cy, cz);
+      if (wa === 0 || wa > 0 !== wc > 0) continue;
+      const wb = side(cx, cy, cz, ax, ay, az);
+      if (wb === 0 || wb > 0 !== wc > 0) continue;
+      const ahead =
+        wa * (rx * ax + ry * ay + rz * az) + wb * (rx * bx + ry * by + rz * bz) + wc * (rx * cx + ry * cy + rz * cz);
+      if (ahead / (wa + wb + wc) > RAY_EPS) crossings += 1;
     }
     return (crossings & 1) === 1;
   };
@@ -213,8 +226,7 @@ function uvSphere(r: number, lon: number, lat: number): TriMesh {
       const c = a + lon;
       const d = b + lon;
       // Both quad halves on every ring, poles included: the pole rings' outer
-      // triangle is zero-area, which Möller–Trumbore's parallel-reject drops
-      // in the BVH path and the scan alike, so the count stays exactly
+      // triangle is zero-area and never crossed, so the count stays exactly
       // `lon * (lat - 1) * 2`.
       idx.push(a, b, d, a, d, c);
     }

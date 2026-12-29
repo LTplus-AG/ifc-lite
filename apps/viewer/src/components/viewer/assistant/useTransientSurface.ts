@@ -47,6 +47,7 @@ export function useTransientSurface<T extends HTMLElement>(
       removeEscape();
       if (!focusLost(surface)) return;
       const target = opener?.isConnected ? opener
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- the scope as it is when the surface closes is where the replacement opener lives
         : fallback ? (scope?.current ?? document).querySelector<HTMLElement>(fallback) : null;
       target?.focus({ preventScroll: true });
     };

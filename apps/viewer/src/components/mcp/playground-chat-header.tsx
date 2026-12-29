@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { ReactNode } from 'react';
 import { KeyRound } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
 import type { getByokModelsForSource } from '@/lib/llm/models';
@@ -66,7 +67,7 @@ export function PlaygroundHeader({
 
         {/* Key-status pill — opens the shared BYOK modal so the playground
             and the viewer chat share one trust-focused entry surface. */}
-        <button
+        <PlainButton
           onClick={onOpenKeyModal}
           className={cn(
             'inline-flex items-center gap-1.5 rounded border px-2 py-1 text-2xs',
@@ -79,7 +80,7 @@ export function PlaygroundHeader({
         >
           <KeyRound size={11} />
           {hasKey ? t('mcp.playgroundChat.keySetLabel', { masked: maskedKey }) : t('mcp.playgroundChat.setKeyLabel')}
-        </button>
+        </PlainButton>
       </div>
     </div>
   );

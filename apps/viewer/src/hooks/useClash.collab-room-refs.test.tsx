@@ -347,7 +347,7 @@ describe('clash results are usable in a collaborative room', () => {
 
     // The peer edit, verbatim: a re-derived store swapped in under the same id.
     const edited = await parse(THREE_WALLS_C_FIRST);
-    await act(async () => { useViewerStore.getState().setIfcDataStore(edited); });
+    await act(async () => { useViewerStore.getState().setIfcDataStore(useViewerStore.getState().activeModelId, edited); });
 
     const s0 = useViewerStore.getState();
     assert.equal(s0.models.get(ROOM_MODEL_ID)?.ifcDataStore, edited,
@@ -400,7 +400,7 @@ describe('clash results are usable in a collaborative room', () => {
     assert.ok(clash, 'the overlapping pair must be found');
 
     const edited = await parse(THREE_WALLS_C_FIRST);
-    await act(async () => { useViewerStore.getState().setIfcDataStore(edited); });
+    await act(async () => { useViewerStore.getState().setIfcDataStore(useViewerStore.getState().activeModelId, edited); });
 
     // Switch away from the Clash panel and back: the instance that published
     // this result is gone, and the one handling the click never ran anything.
@@ -726,7 +726,7 @@ describe('clash results are usable in a collaborative room', () => {
 
     // The peer edit that renumbers the id space under the same model id.
     const edited = await parse(THREE_WALLS_C_FIRST);
-    await act(async () => { useViewerStore.getState().setIfcDataStore(edited); });
+    await act(async () => { useViewerStore.getState().setIfcDataStore(useViewerStore.getState().activeModelId, edited); });
 
     await act(async () => { api!.focusClash(survivor, 'isolate'); });
 

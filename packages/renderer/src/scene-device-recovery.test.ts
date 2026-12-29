@@ -134,6 +134,44 @@ describe('Scene device recovery (#4885)', () => {
     assert.strictEqual(scene['buckets'].get('cold')?.batchedMesh, shell);
   });
 
+  it('visits a many-piece entity linearly across cold bucket evictions (#15259)', async () => {
+    const scene = new Scene();
+    const first = triangle(7), last = triangle(7);
+    const cold = Array.from({ length: 256 }, () => triangle(7));
+    const pieces = [first, ...cold, last];
+    const initialLength = pieces.length;
+    let reads = 0;
+    const tracked = new Proxy(pieces, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads++;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    scene.meshDataMap.set(7, tracked);
+    for (const [i, meshData] of [cold.slice(0, 128), cold.slice(128), [first, last]].entries()) {
+      const shell = batch(i + 1);
+      shell.gpuResident = i === 2;
+      shell.expressIds = meshData.map(mesh => mesh.expressId);
+      const key = shell.colorKey;
+      const bucket = { key, meshData, batchedMesh: shell, vertexBytes: 84 * meshData.length };
+      scene.buckets.set(key, bucket);
+      for (const mesh of meshData) scene.meshDataBucket.set(mesh, bucket);
+    }
+    scene.setColdGeometryProvider({ loadMeshesInBounds: async () => [] });
+    await scene.drainColdTier();
+    for (let i = 0; i < 35; i++) scene.beginResidencyFrame();
+    scene.setHostResidencyBudget(2 * (first.positions.byteLength + first.normals.byteLength + first.indices.byteLength));
+    scene['enforceHostBudget']();
+
+    assert.ok(reads <= 2 * initialLength, `${reads} indexed reads for ${initialLength} pieces`);
+    assert.equal(scene.coldBuckets.size, 2);
+    assert.strictEqual(scene.meshDataMap.get(7), tracked);
+    assert.equal(tracked.length, 2);
+    assert.strictEqual(tracked[0], first);
+    assert.strictEqual(tracked[1], last);
+    assert.ok(cold.every(mesh => !scene.meshDataBucket.has(mesh)));
+  });
+
   it('repartitions a lazy cold restore for a smaller replacement device', async () => {
     const scene = new Scene(), shell = batch(3), first = triangle(3), second = triangle(3);
     const key = scene['bucketBaseKey'](first);
@@ -383,6 +421,16 @@ describe('Scene device recovery (#4885)', () => {
       .filter(write => write.offset % INSTANCE_STRIDE_BYTES === INSTANCE_FLAGS_OFFSET)
       .map(write => new DataView(write.data.buffer, write.data.byteOffset, write.data.byteLength).getUint32(0, true));
     assert.deepStrictEqual(flags, [3], 'selected and hidden flags must survive the global override rebuild');
+  });
+
+  it('keeps a template\'s place in the draw order, for a hidden element too (#14934)', () => {
+    const scene = new Scene();
+    scene.addInstancedShard(device().gpu, shard());
+    const placeOf = () => scene.getInstancedTemplates().map((template) => template.firstEntityId);
+    assert.deepStrictEqual(placeOf(), [42]);
+    scene.discardGpuResourcesForRecovery();
+    scene.restoreGpuResourcesAfterRecovery(device().gpu, {} as RenderPipeline);
+    assert.deepStrictEqual(placeOf(), [42]);
   });
 
   it('preserves distinct occurrence colours for a shared express ID', () => {

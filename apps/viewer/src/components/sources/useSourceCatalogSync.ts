@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { resolve as translate } from '@/i18n/registry';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FileSourceProvider, PluginContext, SourceContainer, SourceFile } from '@ifc-lite/plugin-api';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
@@ -80,8 +81,7 @@ export function useSourceCatalogSync({ provider, ctx, setError, onSynced }: UseS
 
   const [loadingFolders, setLoadingFolders] = useState(false);
   const [loadingFiles, setLoadingFiles] = useState(false);
-  const paging = useAsyncRun({ label: 'source catalog pagination' });
-  const loadingMore = paging.busy;
+  const { busy: loadingMore, start: startPaging, reset: resetPaging } = useAsyncRun({ label: 'source catalog pagination' });
   const [syncing, setSyncing] = useState(false);
   const [catalogUpdatedAt, setCatalogUpdatedAt] = useState<number | null>(null);
 
@@ -97,11 +97,11 @@ export function useSourceCatalogSync({ provider, ctx, setError, onSynced }: UseS
     openingContainersRef.current.clear();
     openedParentsRef.current.clear();
     setLoadingContainers(new Set());
-    paging.reset();
+    resetPaging();
     const controller = new AbortController();
     abortRef.current = controller;
     return { gen: ++requestGenRef.current, signal: controller.signal };
-  }, [paging.reset]);
+  }, [resetPaging]);
 
   useEffect(() => () => {
     abortRef.current?.abort();
@@ -179,7 +179,7 @@ export function useSourceCatalogSync({ provider, ctx, setError, onSynced }: UseS
           const fileCount = filePage.items.length;
           const partial = containerPage.cursor !== undefined || filePage.cursor !== undefined;
           toast.success(
-            `Synced ${folderCount} folder${folderCount === 1 ? '' : 's'} and ${fileCount} IFC file${fileCount === 1 ? '' : 's'}${partial ? ' (more available — use Load more)' : ''}`,
+            translate(partial ? 'notices.sources.catalogSyncedPartly' : 'notices.sources.catalogSynced', { folders: folderCount, files: fileCount }),
           );
         }
       } catch (err) {
@@ -214,13 +214,13 @@ export function useSourceCatalogSync({ provider, ctx, setError, onSynced }: UseS
       // Retired finally blocks can no longer clear these flags.
       setLoadingFolders(false);
       setLoadingFiles(false);
-      paging.reset();
+      resetPaging();
       setSyncing(false);
 
       if (applyCachedCatalog(projectId, fileAreaId)) return;
       void syncFileArea(projectId, fileAreaId);
     },
-    [applyCachedCatalog, syncFileArea, paging.reset, setContainersByParent, setFilesByContainer],
+    [applyCachedCatalog, syncFileArea, resetPaging, setContainersByParent, setFilesByContainer],
   );
 
   /**
@@ -293,7 +293,7 @@ export function useSourceCatalogSync({ provider, ctx, setError, onSynced }: UseS
       if (current?.cursor === undefined) return;
 
       const gen = requestGenRef.current;
-      void paging.start(async ({ signal }) => {
+      void startPaging(async ({ signal }) => {
         try {
           const page = await fetchContainers(area.projectId, key, current.cursor, signal);
           if (requestGenRef.current !== gen) return;
@@ -307,7 +307,7 @@ export function useSourceCatalogSync({ provider, ctx, setError, onSynced }: UseS
         }
       });
     },
-    [containersByParent, fetchContainers, folderKeyFor, loadingMore, maybePersist, paging.start, setError, setContainerPage],
+    [containersByParent, fetchContainers, folderKeyFor, loadingMore, maybePersist, startPaging, setError, setContainerPage],
   );
 
   /** The map key holding files for the current selection. */
@@ -331,7 +331,7 @@ export function useSourceCatalogSync({ provider, ctx, setError, onSynced }: UseS
       if (current?.cursor === undefined) return;
 
       const gen = requestGenRef.current;
-      void paging.start(async ({ signal }) => {
+      void startPaging(async ({ signal }) => {
         try {
           const page = await fetchFilePage(provider, ctx, area.projectId, key, current.cursor, signal);
           if (requestGenRef.current !== gen) return;
@@ -345,7 +345,7 @@ export function useSourceCatalogSync({ provider, ctx, setError, onSynced }: UseS
         }
       });
     },
-    [ctx, fileKeyFor, filesByContainer, loadingMore, maybePersist, paging.start, provider, setError, setFilePage],
+    [ctx, fileKeyFor, filesByContainer, loadingMore, maybePersist, startPaging, provider, setError, setFilePage],
   );
 
   const resetCatalog = useCallback(() => {
@@ -363,9 +363,9 @@ export function useSourceCatalogSync({ provider, ctx, setError, onSynced }: UseS
     setCatalogUpdatedAt(null);
     setLoadingFolders(false);
     setLoadingFiles(false);
-    paging.reset();
+    resetPaging();
     setSyncing(false);
-  }, [paging.reset, setContainersByParent, setFilesByContainer]);
+  }, [resetPaging, setContainersByParent, setFilesByContainer]);
 
   return {
     folders,

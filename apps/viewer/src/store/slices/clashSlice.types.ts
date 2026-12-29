@@ -195,7 +195,7 @@ export interface ClashSlice {
    *   existing contact marker (box/lines) is shown meanwhile so the user
    *   never sees "nothing" while it resolves.
    * - `solid`: the kernel resolved a solid — `clashSolidMesh` is populated
-   *   and both parents should be ghosted so it reads against them.
+   *   and both parents are drawn see-through so it reads inside them.
    * - `unavailable`: the kernel could not resolve a solid (see
    *   `clashSolidReason` / `clashSolidThicknessM` / `clashSolidRequiredM`) —
    *   the existing contact marker stays the presentation, with a UI label
@@ -212,6 +212,12 @@ export interface ClashSlice {
   clashSolidThicknessM: number;
   /** For `below-kernel-resolution`: depth the kernel would have needed, metres. `0` otherwise. */
   clashSolidRequiredM: number;
+  /**
+   * The clashing pair to draw see-through while the solid shows, so the overlap
+   * volume inside them stays visible in every focus mode. Null when there is no
+   * solid.
+   */
+  clashSolidSeeThrough: ReadonlySet<number> | null;
   /**
    * Monotonic counter bumped by every store action that can invalidate an
    * in-flight `focusClash` solid compute: `setClashSelectedId` (the focused
@@ -304,7 +310,7 @@ export interface ClashSlice {
   /** `focusClash` kicked off the on-demand solid compute for the pair now focused. */
   setClashSolidComputing: () => void;
   /** The compute resolved a solid. */
-  setClashSolid: (mesh: { positions: Float64Array; indices: Uint32Array }, volumeM3: number) => void;
+  setClashSolid: (mesh: { positions: Float64Array; indices: Uint32Array }, volumeM3: number, seeThrough?: ReadonlySet<number> | null) => void;
   /** The compute resolved a degenerate result — no solid to show. */
   setClashSolidUnavailable: (reason: ClashSolidUnavailableReason, thicknessM: number, requiredM: number) => void;
   /** Back to `'none'` — no clash focused. */

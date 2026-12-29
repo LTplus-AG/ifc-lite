@@ -62,6 +62,7 @@ export type BulkAction =
        * does not declare it fails the run instead of being skipped.
        */
       attribute: string;
+      /** New value; pass `'$'` to clear an optional attribute to STEP unset (`$`). */
       value: string;
     }
   | {
@@ -285,6 +286,6 @@ export class BulkQueryEngine {
   /** Effective GlobalId / Name of a candidate (see bulk-query-candidates.ts). */
   private rootAttribute(expressId: number, attribute: 'GlobalId' | 'Name'): string {
     const row = this.expressIdIndex.get(expressId);
-    return effectiveRootAttribute(this.entities, this.strings!, this.mutationView, row, expressId, attribute);
+    return effectiveRootAttribute(this.entities, this.strings!, this.mutationView, row, expressId, attribute, this.schemaVersion);
   }
 }

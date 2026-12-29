@@ -61,7 +61,9 @@ function makeRenderer() {
 }
 
 describe('screen-corner search while another model is moved (#12125)', () => {
-  it('keeps the reference model corner markers and snaps again after one idle pause', () => {
+  it('keeps the reference model corner markers and snaps again after one idle pause', (t) => {
+    // Held still: a pause between two picks also restarts the search, and a slow machine must not add one.
+    t.mock.method(performance, 'now', () => 1000);
     const { renderer, camera, scene } = makeRenderer();
     addRegular(scene, box(1, 0, [-10, -10, 0], [-9, -9, 1]));
     addRegular(scene, box(1000, 1, [0, 0, 0], [1, 1, 1]));

@@ -303,7 +303,8 @@ impl<'a> RetainedProgram<'a> {
 
 }
 
-#[cfg(all(test, any(not(target_arch = "wasm32"), feature = "wasm_source_capture", feature = "retained-runtime")))]
+// The capture gate sits inside tests.rs so that oracle ownership follows this path.
+#[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
 

@@ -182,6 +182,13 @@ fi
 npx turbo build --filter="$FILTER"
 build_status=$?
 
+# tiles3d builds without its context WASM when wasm-pack is absent, and the site
+# would then deploy with broken surroundings (#14696). Refuse that.
+if [ $build_status -eq 0 ] && [ -d packages/tiles3d/dist ] && [ ! -s packages/tiles3d/dist/metadata-wasm/ifc_lite_context_bg.wasm ]; then
+  echo "❌ packages/tiles3d/dist has no context WASM; refusing to deploy"
+  exit 1
+fi
+
 # Upload + strip. `sourcemap process` injects a chunk id, uploads, and with
 # --delete-after removes the .map files AND strips the sourceMappingURL
 # comments, so maps are never served to users. Release version is the same

@@ -78,7 +78,7 @@ function planRowTargets(node: TreeNode, models: Map<string, FederatedModel>, act
 /** The global ids a row's eye acts on. A row of a model that states how its
  *  containers hide and show (a Rhino layer, #10214) acts on its subtree: all of
  *  it on hide, what comes back with it on show. Any other row acts on
- *  `elements`, what it holds directly. */
+ *  `elements`, what it stands for. */
 export function hierarchyToggleTargets(
   node: TreeNode,
   elements: readonly number[],

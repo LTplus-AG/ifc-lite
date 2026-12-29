@@ -43,8 +43,9 @@
  * kept by id ({@link once}). An element id read a second time is charged:
  * `Elements` is a SET, so a real unit never repeats one. So the free reads of
  * one walk parse each record at most twice (as a `Unit` and as a
- * `UnitComponent`), plus the top-level unit's own reads (at most three
- * records). Their bytes stay within twice the file size plus those three. A
+ * `UnitComponent`), plus the top-level unit's own reads: at most three
+ * records, or two for each unit of a conversion chain (YARD as 3 FOOT), which
+ * the depth cap ends. Their bytes stay within twice the file size plus those. A
  * nested unit is charged on every visit and never kept. A unit's SYMBOL
  * concatenates its elements' symbols, so a fan-out that a memo made cheap to
  * walk would still compose an output exponential in the depth. Bounding
@@ -54,16 +55,16 @@
  * Every native (`readEntity`) caller already counts its reads and refuses with
  * its own "exceed the read limit" error (#7353), which this walk must not
  * pre-empt. That limit also bounds a native chain's depth. There the path set
- * alone refuses a cycle, as before #7547.
+ * alone refuses a cycle, as before #7547. A native caller that must not throw
+ * asks for the depth cap and the budget first (`resolveCurrentUnit` in `named-units.ts`, #14672).
  *
  * A trip is sticky (`refused`). The top level then refuses the whole authored
  * unit, rather than hand back a symbol and scale composed of the elements the
  * walk happened to reach. A refused unit is reported the way any unit this
- * reader cannot resolve already is, so nothing throws. One difference from
- * Rust follows. `resolve_declared_unit` there skips every refused unit in the
- * project assignment. `extractProjectUnits` keeps one declared without a
- * scale when some of its elements composed, as its "incomplete" rule (#4833)
- * already does for a derived unit with an element it cannot read.
+ * reader cannot resolve already is, so nothing throws. In the project
+ * assignment, `extractProjectUnits` keeps it declared without a scale, as its
+ * "incomplete" rule (#4833) does for a derived unit with an element it cannot
+ * read; `resolve_declared_unit` in Rust does the same.
  */
 
 import type { EntityRef } from './types.js';
@@ -84,6 +85,16 @@ const MAX_UNIT_RESOLVE_READS = 256;
  * charge per visit, and a full parse each time. Rust has no such cap.
  */
 const MAX_UNIT_RESOLVE_BYTES = 64 * 1024;
+
+/** References one attribute of a session's record may hold where a reader limits it, as for the sets of a type. */
+export const MAX_RECORD_REFERENCES = 4096;
+
+/**
+ * Every read of the widest flat derived unit within that limit: the unit, and for each element the element, its unit,
+ * that unit's factor and the factor's own unit ({@link FLAT_UNIT}). On top come the reads the walk may be charged.
+ * The walk charges no read of a record the file does not have, so a caller that supplies such records counts to this.
+ */
+export const MAX_UNIT_RECORD_READS = 1 + 4 * MAX_RECORD_REFERENCES + MAX_UNIT_RESOLVE_READS;
 
 const NAMED_UNIT = ['IFCSIUNIT', 'IFCCONVERSIONBASEDUNIT', 'IFCCONVERSIONBASEDUNITWITHOFFSET', 'IFCCONTEXTDEPENDENTUNIT'];
 

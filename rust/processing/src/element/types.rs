@@ -137,7 +137,8 @@ pub struct ProducedElementMeshes {
     /// "multi-item assembly" are different findings with different fixes.
     pub geometry_closure: Option<ifc_lite_geometry::GeometryClosure>,
     /// CSG diagnostics recorded while producing THIS element, attributed by
-    /// product id. The router is fully drained on return, so a warm router
+    /// product id. A boolean item with many failures keeps its first 64 here.
+    /// The router is fully drained on return, so a warm router
     /// reused across a batch never leaks one element's failures into the
     /// next. Failures from a superseded strategy (a fallback re-attempting
     /// the same cuts) are discarded — only the path that produced the

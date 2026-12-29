@@ -5,11 +5,12 @@
 //! Source admission for planar boundaries and cylindrical patches.
 
 use super::analytic_plan::{CylinderPlan, PlanarPlan};
-use super::edge_loop::extract_edge_loop_points_for_bounds;
+use super::angular::{angular_extent, full_turn_angle, Polar};
+use super::bounds::noting_refusal;
+use super::edge_loop::extract_boundary_loops;
 use super::plan::FaceGeometry;
-use crate::math::tol;
 use crate::placement::Axis2Placement;
-use crate::{scale_segments, Error, Point3, Result, TessellationQuality};
+use crate::{scale_segments, Error, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 use nalgebra::Matrix4;
 
@@ -74,33 +75,31 @@ pub(super) fn lower_cylindrical(
     quality: TessellationQuality,
     rtc: (f64, f64, f64),
 ) -> Result<Option<CylinderPlan>> {
-    // Get the radius from IfcCylindricalSurface (attribute 1)
-    let radius = surface
+    // Radius (attribute 1) is an IfcPositiveLengthMeasure. A zero one divides
+    // the height-segment count by zero and a negative one mirrors the patch
+    // to the far side of the axis from its bounds, so either refuses the
+    // face, counted (D3) like every other refusal here: the brep skips a
+    // refused face, and uncounted it vanished without a trace.
+    let radius = noting_refusal(face, surface
         .attr(slot::IfcCylindricalSurface::RADIUS)
         .and_then(|v| v.as_float())
-        .ok_or_else(|| Error::geometry("CylindricalSurface missing Radius".to_string()))?;
+        .filter(|r| r.is_finite() && *r > 0.0)
+        .ok_or_else(|| Error::geometry("CylindricalSurface Radius is missing or not a positive length".to_string())))?;
 
-    // Get position/axis from IfcCylindricalSurface (attribute 0)
-    let position_attr = surface.attr(slot::IfcCylindricalSurface::POSITION);
-    let axis_transform = if let Some(attr) = position_attr {
-        if let Some(pos_id) = attr.as_entity_ref() {
-            Axis2Placement::read_id(pos_id, decoder)?.matrix()
-        } else {
-            Matrix4::identity()
-        }
-    } else {
-        Matrix4::identity()
-    };
+    let pos_id = noting_refusal(face, surface
+        .attr(slot::IfcCylindricalSurface::POSITION)
+        .and_then(|attr| attr.as_entity_ref())
+        .ok_or_else(|| Error::geometry("CylindricalSurface Position requires a placement reference".to_string())))?;
+    let axis_transform = noting_refusal(face, Axis2Placement::read_id(pos_id, decoder).map_err(Into::into))?.matrix();
 
     // Extract boundary points using the shared edge-loop sampler so that
     // B-spline and circle edges contribute interpolated points (instead of
     // collapsing the boundary to vertex corners). This is critical for the
     // glazing-mullion fillet faces in IFC4 door exports, where each
     // cylindrical face has B-spline edge curves running along the surface.
-    let boundary_points: Vec<Point3<f64>> =
-        extract_edge_loop_points_for_bounds(face, decoder, quality)?;
+    let mut loops = extract_boundary_loops(face, decoder, quality)?;
 
-    if boundary_points.is_empty() {
+    if loops.iter().all(Vec::is_empty) {
         return Ok(None);
     }
 
@@ -108,71 +107,23 @@ pub(super) fn lower_cylindrical(
     let inv_transform = axis_transform
         .try_inverse()
         .unwrap_or(Matrix4::identity());
-    let local_points: Vec<Point3<f64>> = boundary_points
-        .iter()
-        .map(|p| inv_transform.transform_point(p))
-        .collect();
+    for p in loops.iter_mut().flatten() {
+        p.point = inv_transform.transform_point(&p.point);
+    }
 
-    // Determine angular extent via the largest-gap-on-the-circle algorithm
-    // (same approach as SoR). Robust to faces that straddle θ=π — the
-    // previous min/max + wrap heuristic could give a 270° span for a
-    // half-cylinder face whose samples cluster at the seam, leaving a
-    // visible misalignment with the opposite half.
-    let mut angles: Vec<f64> = local_points
-        .iter()
-        .map(|p| {
-            let mut a = p.y.atan2(p.x);
-            if a < 0.0 {
-                a += std::f64::consts::TAU;
-            }
-            a
-        })
-        .collect();
-    angles.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b)); // #7674
-    angles.dedup_by(|a, b| (*a - *b).abs() < tol::ANGLE_EPS);
-
-    let (min_angle, max_angle) = if angles.len() < 2 {
-        (0.0, std::f64::consts::TAU)
-    } else {
-        let n = angles.len();
-        let mut max_gap = 0.0;
-        let mut max_gap_idx = 0usize;
-        for i in 0..n {
-            let next = if i + 1 < n {
-                angles[i + 1]
-            } else {
-                angles[0] + std::f64::consts::TAU
-            };
-            let gap = next - angles[i];
-            if gap > max_gap {
-                max_gap = gap;
-                max_gap_idx = i;
-            }
-        }
-        let start = angles[(max_gap_idx + 1) % n];
-        let end_raw = angles[max_gap_idx];
-        let end = if end_raw < start {
-            end_raw + std::f64::consts::TAU
-        } else {
-            end_raw
-        };
-        let span = end - start;
-        if span < tol::ANGLE_EPS || span > std::f64::consts::TAU - tol::ANGLE_EPS {
-            (0.0, std::f64::consts::TAU)
-        } else {
-            (start, end)
-        }
-    };
+    let (min_angle, angle_span) = angular_extent(&loops, |p| Polar {
+        radius: p.x.hypot(p.y),
+        angle: Some(full_turn_angle(p.y, p.x)),
+    });
 
     let mut min_z = f64::MAX;
     let mut max_z = f64::MIN;
-    for p in &local_points {
-        min_z = min_z.min(p.z);
-        max_z = max_z.max(p.z);
+    for p in loops.iter().flatten() {
+        min_z = min_z.min(p.point.z);
+        max_z = max_z.max(p.point.z);
     }
 
     // Tessellation parameters
-    let angle_span = max_angle - min_angle;
     let height = max_z - min_z;
 
     // Balance between accuracy and matching web-ifc's output

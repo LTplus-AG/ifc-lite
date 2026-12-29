@@ -13,19 +13,16 @@
  * refusal returns before the source is touched.
  */
 
-import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { refusalFrom, refused, refusal } from '@/lib/refusal';
+import type { StoreEditor } from '@ifc-lite/mutations';
 import type { ViewerState } from '../index.js';
 import { toGlobalIdFromModels } from '../globalId.js';
-import { mutationDenial } from '../mutation-permission.js';
-import { undoStackLengths } from './mutation-batch-tags.js';
+import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
+import { elementUnitRefusal } from '@/lib/element-unit-guard.js';
 import { getModelLengthUnitScale } from '@/lib/length-unit-scale.js';
 import { resolveSplitTarget, splitChainOfKind } from '@/lib/split-target.js';
 import { effectiveStoreyId } from '@/lib/effective-storey.js';
-import { deriveSplitGlobalId, globalIdTakenIn } from '@/lib/split-guid.js';
-import { readAttributes } from '@/lib/placement-core.js';
 import { recordModellingCommit, type ModellingStore } from './mutation-modelling-records.js';
-import { resolve as translate } from '@/i18n/registry';
 
 import { splitElementInStore, type ElementSplitCut } from '../../../../../packages/create/src/in-store/element-split.js';
 
@@ -33,54 +30,29 @@ type Get = () => ViewerState;
 type SplitKind = 'wall' | 'linear' | 'slab';
 type Piece = { expressId: number; globalId: number };
 
-/** Everything a split commit reads before it writes. */
-export interface SplitEnv {
-  view: MutablePropertyView;
-  editor: StoreEditor;
-  dataStore: IfcDataStore;
-  storeyExpressId: number;
-  /** Native-unit → metre factor; the chains are metres, STEP slots native. */
-  lengthUnitScale: number;
-  /** The new piece's GlobalId, derived from the source's. */
-  newGlobalId: string;
-  /** The source's Name, carried onto the new piece. */
-  name: string | undefined;
-  /** Undo-stack lengths before the split, to tag it as one batch. */
-  stackLengths: Map<string, number>;
-}
-
-/** Gate + context for splitting `expressId` as `kind`; the chain is metres. */
-export function openSplit<K extends SplitKind>(
+/** Whether `expressId` can be split as `kind`, with a translated reason if not. */
+function splitGate(
   get: Get,
   editorFor: (modelId: string) => StoreEditor | null,
   modelId: string,
   expressId: number,
-  kind: K,
+  kind: SplitKind,
 ) {
-  const denial = mutationDenial(get(), modelId);
-  if (denial) return { ok: false as const, reason: denial };
+  const denial = mutationRefusal(get(), modelId);
+  if (denial) return refused(denial);
   const view = get().mutationViews.get(modelId);
   const editor = view ? editorFor(modelId) : null;
   const dataStore = get().models.get(modelId)?.ifcDataStore;
-  if (!view || !editor || !dataStore) return { ok: false as const, reason: `No editable model for id "${modelId}"` };
+  if (!view || !editor || !dataStore) return refused(modelUnavailable(modelId));
+  const otherUnit = elementUnitRefusal(dataStore, view, expressId);
+  if (otherUnit) return refused({ reason: otherUnit });
   // The Split button's predicate (`readSplitTarget`) — the two cannot disagree.
   const lengthUnitScale = getModelLengthUnitScale(dataStore);
   const gate = splitChainOfKind(resolveSplitTarget(dataStore, view, editor, expressId, lengthUnitScale), kind);
-  if ('reasonKey' in gate) return { ok: false as const, reason: translate(gate.reasonKey) };
+  if ('reasonKey' in gate) return refused(refusal(gate.reasonKey));
   // The live storey (queued containment edits count), as resolveSplitTarget gates on.
-  const storeyExpressId = effectiveStoreyId(dataStore, view, expressId);
-  if (storeyExpressId === undefined) return { ok: false as const, reason: translate('splitTool.unavailable.storey') };
-  const attrs = readAttributes(dataStore, view, editor, expressId);
-  const sourceGuid = typeof attrs?.[0] === 'string' ? attrs[0] : String(expressId);
-  const state = get();
-  const newGlobalId = deriveSplitGlobalId(sourceGuid, globalIdTakenIn(
-    [...state.models].map(([id, m]) => ({ dataStore: m.ifcDataStore, view: state.mutationViews.get(id) }))));
-  const env: SplitEnv = {
-    view, editor, dataStore, storeyExpressId, newGlobalId, lengthUnitScale,
-    name: typeof attrs?.[2] === 'string' ? attrs[2] : undefined,
-    stackLengths: undoStackLengths(state.undoStacks),
-  };
-  return { ok: true as const, env, chain: gate.chain };
+  if (effectiveStoreyId(dataStore, view, expressId) === undefined) return refused(refusal('splitTool.unavailable.storey'));
+  return { ok: true as const };
 }
 
 export function piece(get: Get, modelId: string, expressId: number): Piece {
@@ -92,8 +64,8 @@ export function splitInViewer(
   get: Get, editorFor: (id: string) => StoreEditor | null, modelId: string,
   expressId: number, cut: ElementSplitCut, store: ModellingStore,
 ) {
-  const open = openSplit(get, editorFor, modelId, expressId, cut.kind);
-  if (!open.ok) return open;
+  const gate = splitGate(get, editorFor, modelId, expressId, cut.kind);
+  if (!gate.ok) return gate;
   try {
     const scopes = [...get().models].map(([id, model]) => ({ dataStore: model.ifcDataStore, view: get().mutationViews.get(id) }));
     const result = recordModellingCommit(store, modelId, (editor, dataStore) =>
@@ -101,7 +73,7 @@ export function splitInViewer(
     get().recordAuthoredElement(modelId, result.storeyId, result.addedId, result.element, { historyRecorded: true });
     return { ok: true as const, left: piece(get, modelId, result.leftId), right: piece(get, modelId, result.rightId), openings: result.openings };
   } catch (error) {
-    return { ok: false as const, reason: error instanceof Error ? error.message : String(error) };
+    return refused(refusalFrom(error));
   }
 }
 

@@ -1,5 +1,35 @@
 # @ifc-lite/geo
 
+## 0.4.1
+
+### Patch Changes
+
+- [#15299](https://github.com/LTplus-AG/ifc-lite/pull/15299) [`bf69a6c`](https://github.com/LTplus-AG/ifc-lite/commit/bf69a6c79b8318d965ac8abf3c2fbb9e0e0b52bb) Thanks [@louistrue](https://github.com/louistrue)! - Reprojecting terrain and surrounding buildings compiles each coordinate system once per transformer instead of re-reading its definition for every point.
+- Updated dependencies [[`8dc85ec`](https://github.com/LTplus-AG/ifc-lite/commit/8dc85ecc8138d5b57b471331b8762b4091e63f67), [`e54311a`](https://github.com/LTplus-AG/ifc-lite/commit/e54311a4feb9927c533b359fc09626910470020e), [`43be9b6`](https://github.com/LTplus-AG/ifc-lite/commit/43be9b6ddcce68b4236f74f1e796736ca3ef6bf5), [`7204068`](https://github.com/LTplus-AG/ifc-lite/commit/720406841cea4ed3728ee479889bc15a1ebde17a), [`6b8a864`](https://github.com/LTplus-AG/ifc-lite/commit/6b8a8640ef28133cd4543821271fdb7b0ec40832), [`0411e5a`](https://github.com/LTplus-AG/ifc-lite/commit/0411e5a21c1014af70bf78f7fb9f9653e7932a2e)]:
+  - @ifc-lite/data@7.5.0
+
+## 0.4.0
+
+### Minor Changes
+
+- [#14501](https://github.com/LTplus-AG/ifc-lite/pull/14501) [`ed67120`](https://github.com/LTplus-AG/ifc-lite/commit/ed671207c1e5bb787cf21a6f89b83222f9dabb72) Thanks [@louistrue](https://github.com/louistrue)! - Each entry of `PRECISION_GRIDS` names the credit and licence of its datum grid. `projCdnGridLoader` downloads grids without sending a referrer.
+
+### Patch Changes
+
+- Updated dependencies [[`ed705ee`](https://github.com/LTplus-AG/ifc-lite/commit/ed705ee86f3a3ff82811a324d909b0a70bd04360), [`e38c3e4`](https://github.com/LTplus-AG/ifc-lite/commit/e38c3e4cbfed6ab7984b27fb3f7e645bd9124e20)]:
+  - @ifc-lite/data@7.4.1
+
+## 0.3.0
+
+### Minor Changes
+
+- [#14197](https://github.com/LTplus-AG/ifc-lite/pull/14197) [`d122ee2`](https://github.com/LTplus-AG/ifc-lite/commit/d122ee2e960a87d9b0f2d5dd0e0af1444e64be3a) Thanks [@louistrue](https://github.com/louistrue)! - Add explicit source-to-target CRS operations and cryptographically pinned IFCG vertical shift grids.
+
+### Patch Changes
+
+- Updated dependencies [[`52c36b6`](https://github.com/LTplus-AG/ifc-lite/commit/52c36b6ed3864244d463837f57652c86958041d2), [`93ef908`](https://github.com/LTplus-AG/ifc-lite/commit/93ef908ca5484e8f7788f1c33b6e84a0d4475498), [`82000b1`](https://github.com/LTplus-AG/ifc-lite/commit/82000b159d84657af4af53111fc3c773b01803bf), [`4091ebb`](https://github.com/LTplus-AG/ifc-lite/commit/4091ebb49cbb6709fb9a4d082747cff54d974c82)]:
+  - @ifc-lite/data@7.4.0
+
 ## 0.2.2
 
 ### Patch Changes

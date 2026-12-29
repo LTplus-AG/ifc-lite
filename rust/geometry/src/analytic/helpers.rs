@@ -56,7 +56,7 @@ pub(super) fn line(
     })
 }
 
-pub(super) fn arc_through(start: [f64; 3], middle: [f64; 3], end: [f64; 3]) -> Option<Segment> {
+pub(crate) fn arc_through(start: [f64; 3], middle: [f64; 3], end: [f64; 3]) -> Option<Segment> {
     let a = Point3::from(start);
     let b = Point3::from(middle);
     let c = Point3::from(end);

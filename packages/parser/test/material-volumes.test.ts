@@ -4561,11 +4561,11 @@ ${quantities('#22')}`);
 #23=IFCQUANTITYVOLUME('NetVolume',$,#4,12.,$);
 #24=IFCRELDEFINESBYPROPERTIES('b',$,$,$,(#10),#21);
 #25=IFCRELDEFINESBYPROPERTIES('a',$,$,$,(#10),#20);`);
-        // Cache hydration rebuilds the map in byType order, opposite the edges here.
-        store.onDemandQuantityMap?.set(10, [20, 21]);
-        expect(extractMaterialVolumes(store, 10).elementVolume).toBe(8);
+        // #21 is linked first in the file, so it comes first with the map and without it (#14624).
+        expect(store.onDemandQuantityMap?.get(10)).toEqual([21, 20]);
+        expect(extractMaterialVolumes(store, 10).elementVolume).toBe(12);
         const restored = { ...store, onDemandQuantityMap: undefined };
-        expect(extractMaterialVolumes(restored, 10).elementVolume).toBe(8);
+        expect(extractMaterialVolumes(restored, 10).elementVolume).toBe(12);
     });
 
     it('W5 resolves deferred occurrence sets without an on-demand map', async () => {
@@ -4790,6 +4790,31 @@ ${quantities('#22')}
         const project = view.createEntity('IFCPROJECT', ['p2', null, 'Other', null, null, null, null, null, 80]);
         view.setPositionalAttribute(82, 4, project.expressId);
         expect(extractMaterialVolumes(store, 10, view).elementVolume).toBeCloseTo(8);
+    });
+
+    it('reads a later project without a length unit in the units of the file, not in metres (#14634)', async () => {
+        for (const assignment of ['$', '#80']) {
+            const store = await parse(`${spatial.replace('#80=IFCUNITASSIGNMENT((#5,#6));', '#80=IFCUNITASSIGNMENT((#79));').replace('$,#1,(#10)', '$,#81,(#10)')}
+#79=IFCSIUNIT(*,.TIMEUNIT.,$,.SECOND.);
+#81=IFCPROJECT('p2',$,'Other',$,$,$,$,$,${assignment});`, '#3,#6');
+            expect(extractMaterialVolumes(store, 10)).toMatchObject({ complete: true });
+            expect(extractMaterialVolumes(store, 10).elementVolume, assignment).toBeCloseTo(8);
+        }
+    });
+
+    it('does not read a later project without a length unit in metres once the first project is deleted (#14634)', async () => {
+        for (const assignment of ['$', '#78', '#80']) {
+            const store = await parse(`${spatial.replace('$,#1,(#10)', '$,#81,(#10)')}
+#78=IFCUNITASSIGNMENT((#79));
+#79=IFCSIUNIT(*,.TIMEUNIT.,$,.SECOND.);
+#81=IFCPROJECT('p2',$,'Other',$,$,$,$,$,${assignment});`, '#3,#6');
+            const view = new MutablePropertyView(null, 'm');
+            view.deleteEntity(1);
+            const { elementVolume, complete } = extractMaterialVolumes(store, 10, view);
+            // #80 has units of its own, cubic millimetres among them, and keeps them.
+            if (assignment === '#80') expect(elementVolume).toBeCloseTo(8);
+            else expect({ elementVolume, complete }, assignment).toEqual({ elementVolume: null, complete: false });
+        }
     });
 
     // #13363 PRRT_kwDOQ3UF-87DdMIh

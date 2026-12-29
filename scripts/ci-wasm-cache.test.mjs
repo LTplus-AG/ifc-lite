@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { join, dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import {
@@ -32,7 +32,7 @@ import {
 } from './ci-wasm-cache.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-import { INPUTS_FILE, parseInputEntries, readInputList } from './lib/wasm-build-inputs.mjs';
+import { INPUTS_FILE, contextInputs, parseInputEntries, readInputList } from './lib/wasm-build-inputs.mjs';
 import { BASE_ENV, REPO_ENV, KEYABLE_WORKFLOW, git, makeRepo, commit, makeScriptRepo } from './lib/ci-wasm-cache-fixture.mjs';
 
 test('only the exact strings `shadow` and `on` leave the cache off', () => {
@@ -506,16 +506,36 @@ test('compare CLI: identical passes; drift fails only with --strict in mode on',
 
 test('#12992 Turbo hashes every entry of the WASM build input list', () => {
   const repoRoot = join(HERE, '..');
-  const trackedInputs = execFileSync('git', [
-    'ls-files', '-z', '--', ...readInputList(repoRoot),
+  const tracked = (paths) => execFileSync('git', [
+    'ls-files', '-z', '--', ...paths,
   ], { cwd: repoRoot, encoding: 'utf8' }).split('\0').filter(Boolean);
   const dryRun = execFileSync(process.execPath, [
     join(repoRoot, 'node_modules/turbo/bin/turbo'),
-    'run', 'build', '--filter=@ifc-lite/wasm', '--dry=json',
-  ], { cwd: repoRoot, encoding: 'utf8' });
-  const { globalCacheInputs: { files } } = JSON.parse(dryRun);
-  const missing = trackedInputs.filter((path) => !Object.hasOwn(files, path));
-  assert.deepEqual(missing, [], 'Include every tracked WASM build input in the Turbo cache key');
+    'run', 'build', '--filter=@ifc-lite/wasm', '--filter=@ifc-lite/tiles3d', '--dry=json',
+  ], { cwd: repoRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const { globalCacheInputs: { files }, tasks } = JSON.parse(dryRun);
+
+  // Turbo reports task inputs relative to each package. Check consumers separately:
+  // hashing a shared source in tiles3d alone cannot invalidate a stale wasm build.
+  function checkInputs(pkg, paths) {
+    const taskId = `@ifc-lite/${pkg}#build`;
+    const task = tasks.find((t) => t.taskId === taskId);
+    assert.ok(task, `Missing ${taskId}`);
+    const inputs = new Set(Object.keys(task.inputs).map((file) => posix.join('packages', pkg, file)));
+    const missing = paths.filter((file) => !Object.hasOwn(files, file) && !inputs.has(file));
+    assert.deepEqual(missing, [], `Include every tracked input in the ${taskId} cache key`);
+  }
+
+  // The context record hashes all published Rust sources, including crates
+  // excluded from the main wasm bundle. Its generator also stamps a license.
+  checkInputs('tiles3d', tracked([
+    ...contextInputs(repoRoot), 'scripts/lib/license-header.mjs', 'scripts/lib/wasm-build-inputs.mjs',
+  ]));
+  checkInputs('wasm', tracked(readInputList(repoRoot)).filter((file) =>
+    !/^rust\/(python|csg-thread-bench|context|imported-geometry)\//.test(file)
+    && file !== 'packages/tiles3d/scripts/build-metadata-wasm.mjs'
+    && file !== 'scripts/lib/license-header.mjs',
+  ));
 });
 
 test('every entry of the shipped input list names something tracked in this repo', () => {
@@ -591,6 +611,9 @@ test('with the shipped list, editing any known build input moves the key', () =>
       'scripts/build-wasm.sh': 'scripts/build-wasm.sh',
       'scripts/test-diff-decode-leaks.sh': 'scripts/test-diff-decode-leaks.sh',
       '.github/actions/setup-wasm-build': '.github/actions/setup-wasm-build/action.yml',
+      // The tiles3d context runtime is part of the entry.
+      'packages/tiles3d/scripts/build-metadata-wasm.mjs': 'packages/tiles3d/scripts/build-metadata-wasm.mjs',
+      'scripts/lib/license-header.mjs': 'scripts/lib/license-header.mjs',
       // #9793 review: wasm-pack copies the root README into pkg/.
       'README.md': 'README.md',
     };

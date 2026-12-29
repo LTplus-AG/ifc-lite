@@ -86,6 +86,13 @@ pub(super) fn min_opening_volume(quality: TessellationQuality) -> f64 {
     }
 }
 
+/// A turned recess can pass the bounds test even when the solid is too
+/// small (#14853). Only trust the signed volume of a closed cutter.
+pub(super) fn below_split_floor(tool: &Mesh, floor: f64) -> bool {
+    crate::mesh_check::EdgeLedger::closed_shell_ranges(tool).is_some_and(|shells| shells.len() == 1)
+        && crate::mesh_check::signed_volume(tool).abs() < floor
+}
+
 /// A cutter mesh the exact kernel can be handed: non-empty, finite, and at
 /// least one triangle's worth of coordinates.
 #[inline]
@@ -124,7 +131,9 @@ pub(super) fn admit_cutter<T: Scalar>(
         return Err(CutterRejection::Disjoint);
     }
     let volume = T::extent(omn.x, omx.x) * T::extent(omn.y, omx.y) * T::extent(omn.z, omx.z);
-    if volume < min_volume {
+    // An f32 extent can overflow to +inf; `inf * 0` (a flat cutter) is NaN,
+    // which `volume < min_volume` admitted. NaN is below the floor.
+    if !(volume >= min_volume) {
         return Err(CutterRejection::BelowVolumeFloor);
     }
     Ok((omn, omx))
@@ -150,6 +159,8 @@ pub(super) fn aabb_engulfs<T: Scalar>(
 /// Whether `cut` kept enough of the `tri_before` triangles the host had: a
 /// non-empty result with at least `tri_before / CSG_TRIANGLE_RETENTION_DIVISOR`
 /// (and [`MIN_VALID_TRIANGLES`]) triangles. Anything smaller is a kernel blowup.
+/// `tri_before` leaves out what `refine_dense_host` added: a cut merges those
+/// triangles again, so a right cut can have far fewer of them (#15126).
 #[inline]
 pub(super) fn cut_retains_triangles(tri_before: usize, cut: &Mesh) -> bool {
     let min_tris = (tri_before / CSG_TRIANGLE_RETENTION_DIVISOR).max(MIN_VALID_TRIANGLES);
@@ -170,13 +181,18 @@ pub(super) fn cut_retains_triangles(tri_before: usize, cut: &Mesh) -> bool {
 /// cannot over-cut). This catches an approximate union reconstruction — a bridged
 /// depth band, a residual projection inflation — before it is committed and consumed
 /// as if it were an exact cut, so the cluster instead defers to the exact path.
-pub(super) fn accept_cut(result: &mut Mesh, cut: Mesh, max_removed: f64) -> bool {
-    // Removed volume = host solid before − after (both same orientation). A cut that
-    // removed MORE than the caller's upper bound is an over-cut → reject (defer).
-    // Both readings are summed about the host's one reference point (#4632).
+///
+/// `tri_before` is the host's count for [`cut_retains_triangles`].
+pub(super) fn accept_cut(result: &mut Mesh, cut: Mesh, tri_before: usize, max_removed: f64) -> bool {
+    // Removed volume = host solid before − after. A cut that removed MORE than the
+    // caller's upper bound is an over-cut → reject (defer). Both readings are summed
+    // about the host's one reference point (#4632). The kernel turns the host outward
+    // before it cuts, so take the host's magnitude: an inward-wound host read negative
+    // and made every over-cut look like a negative removal. The cut keeps its sign: a
+    // host of mixed winding can lose so much that the rest reads negative.
     let reference = volume_reference(result);
-    let removed = signed_volume_about(result, &reference) - signed_volume_about(&cut, &reference);
-    if cut_retains_triangles(result.triangle_count(), &cut) && removed <= max_removed {
+    let removed = signed_volume_about(result, &reference).abs() - signed_volume_about(&cut, &reference);
+    if cut_retains_triangles(tri_before, &cut) && removed <= max_removed {
         *result = cut;
         true
     } else {

@@ -19,40 +19,41 @@ import {
   regexValueKind,
   regexProblem,
   unsupportedOp,
-  quote,
+  unreadable,
+  type SelectorProblem,
 } from './selector-adapt-helpers.js';
 
-export function adaptMaterial(op: SelectorOp, value: SelectorValue, text: string): FilterRule | string {
-  if (value.kind === 'null') return `${quote(text)}: "material=" cannot be compared to NULL`;
+export function adaptMaterial(op: SelectorOp, value: SelectorValue, text: string): FilterRule | SelectorProblem {
+  if (value.kind === 'null') return unreadable('keywordNull', text, { keyword: 'material' });
   const stringOp = stringOpFor(op, value);
   if (!stringOp) return unsupportedOp(text, op, value);
-  const invalid = regexProblem(value);
-  if (invalid) return `${quote(text)}: ${invalid}`;
+  const invalid = regexProblem(text, value);
+  if (invalid) return invalid;
   // `filter-evaluate.ts` unions every material Name and Category into one
   // candidate set, matching IfcOpenShell's `material=` without changing this
   // adapter's rule shape (#4094).
   return Rule.material(stringOp, literalOf(value), regexValueKind(value));
 }
 
-export function adaptClassification(op: SelectorOp, value: SelectorValue, text: string): FilterRule | string {
+export function adaptClassification(op: SelectorOp, value: SelectorValue, text: string): FilterRule | SelectorProblem {
   if (value.kind === 'null') {
     if (op === '=') return Rule.classification('', 'isNotSet', '');
     if (op === '!=') return Rule.classification('', 'isSet', '');
-    return `${quote(text)}: NULL can only be compared with "=" or "!="`;
+    return unreadable('nullOp', text);
   }
   const stringOp = stringOpFor(op, value);
   if (!stringOp) return unsupportedOp(text, op, value);
-  const invalid = regexProblem(value);
-  if (invalid) return `${quote(text)}: ${invalid}`;
+  const invalid = regexProblem(text, value);
+  if (invalid) return invalid;
   return Rule.classification('', stringOp, literalOf(value), regexValueKind(value));
 }
 
-export function adaptLocation(op: SelectorOp, value: SelectorValue, text: string): FilterRule | string {
+export function adaptLocation(op: SelectorOp, value: SelectorValue, text: string): FilterRule | SelectorProblem {
   if (value.kind !== 'string') {
-    return `${quote(text)}: "location=" takes a plain storey name, not a regular expression or NULL`;
+    return unreadable('locationValue', text);
   }
   const setOp = setOpFor(op);
-  if (!setOp) return `${quote(text)}: "location=" takes only "=" and "!="`;
+  if (!setOp) return unreadable('locationOp', text);
   // Storey NAME. Includes direct elements, aggregated parts, and one hop
   // through a containing IfcSpace / IfcSpatialZone; the widening is in the
   // evaluator/prefilter, not this rule shape. Measured in
@@ -71,12 +72,12 @@ export function adaptLocation(op: SelectorOp, value: SelectorValue, text: string
  * convention, since a bare `type=` filter — unlike a pset property — is
  * about a single positive string, not an optional field).
  */
-export function adaptTypeName(op: SelectorOp, value: SelectorValue, text: string): FilterRule | string {
-  if (value.kind === 'null') return `${quote(text)}: "type=" cannot be compared to NULL`;
+export function adaptTypeName(op: SelectorOp, value: SelectorValue, text: string): FilterRule | SelectorProblem {
+  if (value.kind === 'null') return unreadable('keywordNull', text, { keyword: 'type' });
   const stringOp = stringOpFor(op, value);
   if (!stringOp) return unsupportedOp(text, op, value);
-  const invalid = regexProblem(value);
-  if (invalid) return `${quote(text)}: ${invalid}`;
+  const invalid = regexProblem(text, value);
+  if (invalid) return invalid;
   return Rule.typeName(stringOp, literalOf(value), regexValueKind(value));
 }
 
@@ -88,11 +89,11 @@ export function adaptTypeName(op: SelectorOp, value: SelectorValue, text: string
  * `adaptTypeName`/`adaptMaterial` for their own dimensions — NULL rejected,
  * bare/regex `=`, `!=`, `*=`/`!*=`.
  */
-export function adaptParent(op: SelectorOp, value: SelectorValue, text: string): FilterRule | string {
-  if (value.kind === 'null') return `${quote(text)}: "parent=" cannot be compared to NULL`;
+export function adaptParent(op: SelectorOp, value: SelectorValue, text: string): FilterRule | SelectorProblem {
+  if (value.kind === 'null') return unreadable('keywordNull', text, { keyword: 'parent' });
   const stringOp = stringOpFor(op, value);
   if (!stringOp) return unsupportedOp(text, op, value);
-  const invalid = regexProblem(value);
-  if (invalid) return `${quote(text)}: ${invalid}`;
+  const invalid = regexProblem(text, value);
+  if (invalid) return invalid;
   return Rule.parent(stringOp, literalOf(value), regexValueKind(value));
 }

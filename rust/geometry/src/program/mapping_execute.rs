@@ -46,7 +46,7 @@ impl MappingControl<'_> {
         let mut budget = self.budget.clone();
         // Steps that keep their action in place: the accept consumes it.
         match &mut self.action {
-            Action::Child(item, ChildControl::Item(control)) => {
+            Action::Child(item, ChildControl::Item(control, _)) => {
                 return control
                     .execute(item.item(), router, decoder)
                     .map(MappingValue::Child).map_err(Into::into);

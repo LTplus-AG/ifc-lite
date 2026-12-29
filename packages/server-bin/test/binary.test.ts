@@ -17,7 +17,7 @@ const spawnMock = vi.hoisted(() => vi.fn());
 const execFileSyncMock = vi.hoisted(() => vi.fn());
 const existsSyncMock = vi.hoisted(() => vi.fn((_path: string) => true));
 const chmodSyncMock = vi.hoisted(() => vi.fn());
-const unlinkSyncMock = vi.hoisted(() => vi.fn());
+const renameSyncMock = vi.hoisted(() => vi.fn());
 const mkdirSyncMock = vi.hoisted(() => vi.fn());
 const readFileMock = vi.hoisted(() => vi.fn());
 const writeFileMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => undefined));
@@ -36,7 +36,8 @@ vi.mock('fs', async (importOriginal) => ({
   ...(await importOriginal<typeof import('fs')>()),
   existsSync: existsSyncMock,
   chmodSync: chmodSyncMock,
-  unlinkSync: unlinkSyncMock,
+  renameSync: renameSyncMock,
+  readdirSync: () => [],
   mkdirSync: mkdirSyncMock,
 }));
 
@@ -81,7 +82,7 @@ beforeEach(() => {
   existsSyncMock.mockReset();
   existsSyncMock.mockReturnValue(true);
   chmodSyncMock.mockReset();
-  unlinkSyncMock.mockReset();
+  renameSyncMock.mockReset();
   mkdirSyncMock.mockReset();
   writeFileMock.mockReset();
   writeFileMock.mockImplementation(async () => undefined);

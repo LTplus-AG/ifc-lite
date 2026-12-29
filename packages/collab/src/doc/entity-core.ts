@@ -4,6 +4,8 @@
 
 import { ATTR } from '@ifc-lite/ifcx';
 import * as Y from 'yjs';
+import { noteChild } from './child-history.js';
+import { forgetQuantitiesOf } from './quantity-types.js';
 import {
   ENTITY_KEY,
   entitiesMap,
@@ -13,6 +15,8 @@ import {
   type MaterialAssignment,
   type PropertyValue,
 } from './schema.js';
+
+export const SPACE_QUANTITIES = 'Qto_SpaceBaseQuantities';
 
 /** Options for `createEntity`. */
 export interface CreateEntityOptions {
@@ -149,6 +153,15 @@ export function createEntity(
       quantities.set(qsetName, qset);
     }
   }
+  // Integrate the set with the space, before any peer can edit it. Two
+  // offline first writers otherwise compete for one Y.Map key and Yjs
+  // discards all the losing map's members, even for distinct names.
+  const attr = options.attributes?.[ATTR.CLASS];
+  const code = attr && typeof attr === 'object' && 'code' in attr ? attr.code : options.ifcClass ?? options.meta?.ifcClass;
+  if (typeof code === 'string' && code.toUpperCase() === 'IFCSPACE'
+    && !Object.hasOwn(options.quantities ?? {}, SPACE_QUANTITIES)) {
+    quantities.set(SPACE_QUANTITIES, new Y.Map<number>());
+  }
   entity.set(ENTITY_KEY.QUANTITIES, quantities);
 
   const classifications = new Y.Array<ClassificationRef>();
@@ -194,12 +207,19 @@ export function createEntity(
 
 /**
  * Delete an entity. Yjs preserves the operation as a tombstone; observers
- * see a `delete` event.
+ * see a `delete` event. The children it still holds stay, as roots unless
+ * something else holds them, and are noted as not removed (`child-history.ts`).
  */
 export function deleteEntity(doc: Y.Doc, path: string): boolean {
   const ents = entitiesMap(doc);
-  if (!ents.has(path)) return false;
-  ents.delete(path);
+  const entity = ents.get(path);
+  if (!entity) return false;
+  doc.transact(() => {
+    const children = entity.get(ENTITY_KEY.CHILDREN) as Y.Map<string> | undefined;
+    children?.forEach((child, role) => { noteChild(doc, path, role, child, false); });
+    forgetQuantitiesOf(doc, path, entity.get(ENTITY_KEY.QUANTITIES));
+    ents.delete(path);
+  });
   return true;
 }
 
@@ -256,11 +276,21 @@ export function promoteEntityType(
     if (typeof createdBy === 'string') meta.createdBy = createdBy;
   }
 
-  deleteEntity(doc, oldPath);
-  return createEntity(doc, newPath, {
-    ifcClass: newIfcClass,
-    attributes: carried,
-    children: carriedChildren,
-    meta,
+  return doc.transact(() => {
+    // The children go along: from here on only the new entity holds them, so
+    // they leave the model when it lets go of them. Another peer may promote
+    // the entity too: a child that only this one carried was not removed.
+    for (const [role, target] of Object.entries(carriedChildren)) {
+      noteChild(doc, oldPath, role, target, true);
+      noteChild(doc, newPath, role, target, false);
+    }
+    oldChildren?.clear();
+    deleteEntity(doc, oldPath);
+    return createEntity(doc, newPath, {
+      ifcClass: newIfcClass,
+      attributes: carried,
+      children: carriedChildren,
+      meta,
+    });
   });
 }

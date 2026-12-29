@@ -171,8 +171,8 @@ impl IfcAPI {
         crate::api::set_js_prop(&result, "starts", &starts);
         crate::api::set_js_prop(&result, "lengths", &lengths);
         // Per-record prepass class (PREPASS_CLASS_*): styled items plus the
-        // colour-map/material/void/fills/aggregate support classes are tagged,
-        // letting the host extract every span list resolveStyledItemsShard +
+        // colour-map/material/void/fills/aggregate/defines-by-type support classes
+        // are tagged, letting the host extract every span list resolveStyledItemsShard +
         // finalizePrepassStyles need from the stitched columns without waiting
         // for the serial pre-pass scan.
         crate::api::set_js_prop(&result, "classes", &js_sys::Uint8Array::from(classes.as_slice()));
@@ -284,6 +284,9 @@ impl IfcAPI {
     /// before either column is read. The payload's `styleFinishes` come from
     /// the geometry finishes a preceding `setPrepassGeometryFinishes` stashed
     /// (consumed here); without that call they are all NaN.
+    /// `definesByTypeSpans` lists the `IfcRelDefinesByType` records: an
+    /// occurrence without a material of its own takes its type's from them.
+    /// Without the argument no occurrence gets its type's material.
     #[wasm_bindgen(js_name = finalizePrepassStyles)]
     #[allow(clippy::too_many_arguments)]
     pub fn finalize_prepass_styles(
@@ -300,6 +303,7 @@ impl IfcAPI {
         fills_spans: &[u32],
         aggregate_spans: &[u32],
         plane_angle_to_radians: f64,
+        defines_by_type_spans: Option<Vec<u32>>,
     ) -> Result<JsValue, JsValue> {
         use ifc_lite_core::EntityDecoder;
         check_rgba_columns("orphan", orphan_ids, orphan_colors)
@@ -318,11 +322,7 @@ impl IfcAPI {
             void_rels: triples(void_spans),
             fills_rels: triples(fills_spans),
             aggregate_rels: triples(aggregate_spans),
-            // Not plumbed across this wasm_bindgen boundary (no
-            // rel-defines-by-type span param here yet): occurrences merged
-            // via this sharded-finalize path get no type-material fallback.
-            // The serial and columns-discovery paths (the common case) do.
-            defines_by_type: Vec::new(),
+            defines_by_type: triples(defines_by_type_spans.as_deref().unwrap_or_default()),
         };
         let index = {
             let slot = self.content.cached_entity_index

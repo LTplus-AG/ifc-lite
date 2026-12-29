@@ -1,0 +1,23 @@
+{
+  "$comment": "The one source for positions and light shared by the IFC author, the Blender scripts and the page. IFC axes: Z up, metres, x east, y north, origin at the centre of the ground-floor footprint on finished grade.",
+  "sun": { "compassAzimuthDeg": 205, "elevationDeg": 30, "toSun": [-0.366, -0.785, 0.5] },
+  "building": {
+    "footprint": { "x": [-13, 13], "y": [-6.5, 6.5] },
+    "bay": 3.25,
+    "storeyHeight": 3.4,
+    "slab": 0.3,
+    "storeys": [
+      { "name": "EG", "elevation": 0, "eastEdge": 13 },
+      { "name": "OG1", "elevation": 3.4, "eastEdge": 13 },
+      { "name": "OG2", "elevation": 6.8, "eastEdge": 13 },
+      { "name": "OG3", "elevation": 10.2, "eastEdge": 9.75 },
+      { "name": "OG4", "elevation": 13.6, "eastEdge": 6.5 }
+    ],
+    "roof": 17,
+    "section": 9.01,
+    "facadeInset": { "southNorth": 1.5, "eastWest": 0.8 }
+  },
+  "room": { "storey": "OG2", "x": [3.25, 12.2], "y": [-5, 0], "floor": 6.8, "ceiling": 9.9 },
+  "node": { "position": [9.6, -3.25, 9.35], "faces": [-1, 0, 0] },
+  "bolt": { "position": [9.52, -3.32, 9.42], "faces": [-1, 0, 0], "thread": "M20", "grade": "8.8" }
+}

@@ -73,7 +73,7 @@ export interface SceneRecoveryHost extends OccurrenceColorWriter {
   meshDataMap: Map<number, MeshData[]>;
   colorOverrides: ReadonlyMap<number, readonly [number, number, number, number]> | null;
   readonly appearanceAccessState?: unknown;
-  modelTranslations: Pick<ModelTranslations, 'registerDrawable' | 'get' | 'getYaw' | 'placeInstances'>;
+  modelTranslations: Pick<ModelTranslations, 'registerDrawable' | 'get' | 'getYaw' | 'getInstanceFrame' | 'placeInstances'>;
   dropAllPartialCaches(): void;
   releaseColorOverrideGpu(): void;
   releaseTexturedMeshTexture(mesh: Pick<TexturedMesh, 'texture' | 'sharedTextureKey'>): void;
@@ -94,6 +94,9 @@ export interface SceneRecoveryHost extends OccurrenceColorWriter {
   gpuInstancePoolEnabled?(): boolean; // GPU-driven instancing: stand-in records now, the pool rebuilt from the restored templates
   rebuildGpuInstancePool?(device: GPUDevice, radiiBySlot: ReadonlyMap<number, Float32Array>): void; dropGpuInstancePool?(): void;
 }
+
+/** The recovery host without the texture, appearance and colour re-uploads: all a cold restore needs. */
+export type SceneBucketRecoveryHost = Omit<SceneRecoveryHost, 'bindAppearanceAccess' | 'createTexturedMesh' | 'releaseColorOverrideGpu' | 'releaseTexturedMeshTexture' | 'setColorOverrides'>;
 
 export type SceneDeviceRecoveryPreparation =
   | { ok: true }
@@ -169,7 +172,7 @@ const bucketVertexBytes = (parts: readonly MeshData[]) => parts.reduce(
   0,
 );
 
-function nextRecoveryBucketKey(host: SceneRecoveryHost, base: string): string {
+function nextRecoveryBucketKey(host: SceneBucketRecoveryHost, base: string): string {
   let key: string;
   do key = `${base}#${host.nextSplitId++}`;
   while (host.buckets.has(key));
@@ -179,7 +182,7 @@ function nextRecoveryBucketKey(host: SceneRecoveryHost, base: string): string {
 /** Split a newly hydrated cold bucket against the replacement adapter limit
  * before any GPU upload. Each returned shell can then restore independently. */
 export function repartitionHydratedRecoveryBucket(
-  host: SceneRecoveryHost, key: string, bucket: RecoveryBucket, shell: BatchedMesh,
+  host: SceneBucketRecoveryHost, key: string, bucket: RecoveryBucket, shell: BatchedMesh,
 ): string[] {
   const chunks = splitMeshDataForBufferLimit(bucket.meshData, host.cachedMaxBufferSize);
   if (chunks.length <= 1) return [key];
@@ -306,7 +309,7 @@ function restoreInstancedTemplates(host: SceneRecoveryHost, device: GPUDevice): 
     // Use the canonical immutable basis and current pose before uploading; a
     // stable retry must not copy an old IFNS matrix into the replacement GPU.
     host.modelTranslations.placeInstances(cpu.instanceData, cpu.modelIndex, INSTANCE_STRIDE_BYTES,
-      cpu.canonicalAnchors, cpu.canonicalMatrixTranslations);
+      cpu.canonicalAnchors, cpu.canonicalMatrixTranslations, { min: cpu.localMin, max: cpu.localMax });
     let vertexBuffer: GPUBuffer | undefined, indexBuffer: GPUBuffer | undefined, instanceBuffer: GPUBuffer | undefined;
     let rteDeltas: InstancedRteDeltaStream | undefined;
     try {
@@ -334,6 +337,7 @@ function restoreInstancedTemplates(host: SceneRecoveryHost, device: GPUDevice): 
     }
   }
   for (const [eid, occurrences] of host.instancedEntityMap) {
+    for (const { templateIndex: at } of occurrences) { const t = host.instancedTemplates[at]; if (t && !(eid >= t.firstEntityId!)) t.firstEntityId = eid; }
     if (host.instanceSuppression.has(eid)) continue;
     for (const occurrence of occurrences) {
       const cpu = host.instancedTemplateCpu[occurrence.templateIndex];

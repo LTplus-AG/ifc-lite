@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
-import { effectiveMetadataRecord, SOURCE_ONLY_VIEW, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
+import { guardedMetadataRecord, SOURCE_ONLY_VIEW, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
 import { CurrentQuantityRefusal, MAX_RELATIONSHIPS, MAX_RELATION_REFERENCES, readRelation, type RelationRead, type CurrentTypeRelationships } from './current-type-relationships.js';
 import { RelationshipReadBudget, isResourceLimitRefusal, isResourceLimitRefusalMessage } from './type-relationship-limits.js';
 import { createTypeRelationshipComparator, sourceTypeUpper } from './current-type-assignment.js';
@@ -69,7 +69,7 @@ export function directCurrentTypeRelationships(store: IfcDataStore, view: Metada
     }
   }
   const reads = new Map<number, RelationRead | CurrentQuantityRefusal>();
-  const sourceRecords = new Map<number, NonNullable<ReturnType<typeof effectiveMetadataRecord>>>();
+  const sourceRecords = new Map<number, NonNullable<ReturnType<typeof guardedMetadataRecord>>>();
   const memberships = new Map<number, Set<number>>();
   const editedBySubject = new Map<number, Set<number>>();
   const sourceInventory = new RelationshipReadBudget();
@@ -135,7 +135,7 @@ export function directCurrentTypeRelationships(store: IfcDataStore, view: Metada
       if (index.typeExceptionalReferences.has(id)) references -= index.typeExceptionalReferences.get(id)!;
       else if (!index.typeRefusals.has(id)) {
         try {
-          const sourceRecord = effectiveMetadataRecord(store, id, SOURCE_ONLY_VIEW, undefined, sourceInventory.chargeMembers);
+          const sourceRecord = guardedMetadataRecord(store, id, SOURCE_ONLY_VIEW, undefined, sourceInventory.chargeMembers);
           if (sourceRecord) sourceRecords.set(id, sourceRecord);
           const old = readRelation(store, id, SOURCE_ONLY_VIEW, sourceRecord ?? undefined);
           if (old) references -= new Set(old.members).size * old.targets.length;

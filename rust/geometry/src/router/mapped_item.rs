@@ -9,13 +9,15 @@
 //! the controller's.
 //! Split out of `processing.rs` to stay within its module-size budget (#3691).
 
+pub(super) mod source;
+
 use super::frame_parts::single_frame_source;
 use super::transforms::instancing_enabled;
 use crate::math::mat4;
 use crate::program::mapping_budget::{LogicalBudget, SourceResult};
 use super::GeometryRouter;
 use crate::{Error, InstanceMeta, Mesh, Result};
-use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
+use ifc_lite_core::{DecodedEntity, EntityDecoder};
 use nalgebra::Matrix4;
 use std::sync::Arc;
 
@@ -75,15 +77,7 @@ impl GeometryRouter {
         budget: &mut LogicalBudget,
         cached: bool,
     ) -> SourceResult<(u32, MappedOccurrence)> {
-        // IfcMappedItem attributes:
-        // 0: MappingSource (IfcRepresentationMap)
-        // 1: MappingTarget (IfcCartesianTransformationOperator)
-        let source_attr = item
-            .get(0)
-            .ok_or_else(|| Error::geometry("MappedItem missing MappingSource".to_string()))?;
-        let source_entity = decoder
-            .resolve_ref(source_attr)?
-            .ok_or_else(|| Error::geometry("Failed to resolve MappingSource".to_string()))?;
+        let source_entity = source::mapping_source(item, decoder)?;
         let source_id = source_entity.id;
 
         // MappingTarget (attr 1) composed over the map's MappingOrigin (attr 0),
@@ -114,17 +108,8 @@ impl GeometryRouter {
             return Ok((source_id, MappedOccurrence::Cached { mesh, transform }));
         }
 
-        // IfcRepresentationMap has:
-        // 0: MappingOrigin (IfcAxis2Placement)
-        // 1: MappedRepresentation (IfcRepresentation)
-        let mapped_rep_attr = source_entity.get(1).ok_or_else(|| {
-            Error::geometry("RepresentationMap missing MappedRepresentation".to_string())
-        })?;
-        let representation = decoder
-            .resolve_ref(mapped_rep_attr)?
-            .ok_or_else(|| Error::geometry("Failed to resolve MappedRepresentation".to_string()))?;
-        let items_attr = representation
-            .get(3)
+        let representation = source::mapped_representation(&source_entity, decoder)?;
+        let items_attr = source::items(&representation)
             .ok_or_else(|| Error::geometry("Representation missing Items".to_string()))?;
         budget.materialize_items(representation.id, items_attr.as_list().unwrap_or(&[]))?;
         let items = decoder.resolve_ref_list(items_attr)?;
@@ -144,17 +129,8 @@ impl GeometryRouter {
         >,
         decoder: &mut EntityDecoder,
     ) -> Result<StyledSource> {
-        let source_attr = item
-            .get(slot::IfcMappedItem::MAPPING_SOURCE.index())
-            .ok_or_else(|| Error::geometry("MappedItem missing MappingSource".to_string()))?;
-        let source = decoder
-            .resolve_ref(source_attr)?
-            .ok_or_else(|| Error::geometry("Failed to resolve MappingSource".to_string()))?;
-        let representation_attr = source.get(slot::IfcRepresentationMap::MAPPED_REPRESENTATION.index())
-            .ok_or_else(|| Error::geometry("RepresentationMap missing MappedRepresentation".to_string()))?;
-        let representation = decoder
-            .resolve_ref(representation_attr)?
-            .ok_or_else(|| Error::geometry("Failed to resolve MappedRepresentation".to_string()))?;
+        let source = source::mapping_source(item, decoder)?;
+        let representation = source::mapped_representation(&source, decoder)?;
         // MappingTarget · MappingOrigin (#1985), scaled once for every use.
         let transform = self.scaled_mapped_item_transform(item, &source, decoder)?;
         let solid_id = if eligible {
@@ -172,7 +148,7 @@ impl GeometryRouter {
         decoder: &mut EntityDecoder,
         budget: &mut LogicalBudget,
     ) -> SourceResult<Vec<DecodedEntity>> {
-        match representation.get(slot::IfcRepresentation::ITEMS.index()) {
+        match source::items(representation) {
             Some(items_attr) => {
                 budget.materialize_items(representation.id, items_attr.as_list().unwrap_or(&[]))?;
                 Ok(decoder.resolve_ref_list(items_attr)?)

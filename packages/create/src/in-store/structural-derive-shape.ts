@@ -122,7 +122,7 @@ function compositePoints(reader: GeometryEntityReader, composite: Entity): Flat[
  * runs joined end to start (1-based indices), or null when Segments is absent
  * and the point list is the order. Arc segments are refused.
  */
-function segmentOrder(segments: unknown, count: number): number[] | null | string {
+export function segmentOrder(segments: unknown, count: number): number[] | null | string {
   if (segments === null || segments === undefined) return null;
   const order: number[] = [];
   for (const segment of Array.isArray(segments) ? segments : []) {

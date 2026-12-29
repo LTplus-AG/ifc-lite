@@ -9,6 +9,7 @@
 import { useRef } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { AlertCircle } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
 
@@ -77,7 +78,7 @@ export function FilterResultTable({ result, selectionKeyIndex, onRowClick }: Fil
             const row = result.rows[vRow.index];
             const clickable = selectionKeyIndex >= 0;
             return (
-              <button type="button" disabled={!clickable}
+              <PlainButton row disabled={!clickable}
                 key={vRow.key}
                 style={{
                   position: 'absolute',
@@ -88,7 +89,7 @@ export function FilterResultTable({ result, selectionKeyIndex, onRowClick }: Fil
                   transform: `translateY(${vRow.start}px)`,
                 }}
                 className={cn(
-                  'flex w-full items-center border-b border-border px-3 text-left text-2xs focus-visible:ring-2 focus-visible:ring-ring',
+                  'flex items-center border-b border-border px-3 text-2xs focus-visible:ring-2',
                   clickable && 'cursor-pointer hover:bg-muted',
                 )}
                 onClick={() => onRowClick(row)}
@@ -98,7 +99,7 @@ export function FilterResultTable({ result, selectionKeyIndex, onRowClick }: Fil
                     {formatCell(row[i])}
                   </span>
                 ))}
-              </button>
+              </PlainButton>
             );
           })}
         </div>

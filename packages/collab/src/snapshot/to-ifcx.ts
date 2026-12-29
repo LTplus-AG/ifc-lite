@@ -12,10 +12,17 @@
  * Structured branches (psets / quantities / classifications / materials
  * / geometryRef) fold into namespaced attributes on the wire — see
  * `structured-attrs.ts` for the representation contract (#1031).
+ *
+ * An entity that lost child edges gets more than one node: the first carries
+ * everything and the edges as they once were, the ones after it only change
+ * those edges, up to the `null` that removes a child (#14465). Composition
+ * reads them in order, so it loses the same children the document did. Where
+ * the entity itself is deleted since, its nodes say so with `ifclite::deleted`.
  */
 
-import type { IfcxFile, IfcxHeader, IfcxNode } from '@ifc-lite/ifcx';
+import { IFCLITE_ATTR, stringifyIfcx, type IfcxFile, type IfcxHeader, type IfcxNode } from '@ifc-lite/ifcx';
 import * as Y from 'yjs';
+import { childRecords, edgeOpinions, goneHolders, readChildHistory, type ChildHistory, type EdgePast } from '../doc/child-history.js';
 import { entityToJSON, iterEntities } from '../doc/entity.js';
 import { metaMap } from '../doc/schema.js';
 import { flattenStructuredBranches, geometryRecordLookup } from './structured-attrs.js';
@@ -46,6 +53,16 @@ export interface SnapshotOptions {
 }
 
 export function snapshotToIfcx(doc: Y.Doc, options: SnapshotOptions = {}): IfcxFile {
+  return writeSnapshot(doc, options, readChildHistory(doc));
+}
+
+/** `snapshotToIfcx` with the given part of the child history. */
+export function writeSnapshot(
+  doc: Y.Doc,
+  options: SnapshotOptions,
+  history: ChildHistory,
+  preserveLiteralText = false,
+): IfcxFile {
   const fileMeta = readIfcxFileMeta(metaMap(doc), options.slot);
   const seededHeader = fileMeta.header;
   const seededImports = fileMeta.imports ?? [];
@@ -59,6 +76,9 @@ export function snapshotToIfcx(doc: Y.Doc, options: SnapshotOptions = {}): IfcxF
     timestamp: options.timestamp ?? new Date().toISOString(),
   };
 
+  if (options.slot) {
+    for (const holder of history.keys()) if (!pathInSlot(options.slot, holder)) history.delete(holder);
+  }
   const data: IfcxNode[] = [];
   const geometryRecordFor = geometryRecordLookup(doc);
   for (const [path, entity] of iterEntities(doc)) {
@@ -66,20 +86,14 @@ export function snapshotToIfcx(doc: Y.Doc, options: SnapshotOptions = {}): IfcxF
     const json = entityToJSON(entity);
     const node: IfcxNode = { path };
 
-    const childrenKeys = options.sortChildren
-      ? Object.keys(json.children).sort()
-      : Object.keys(json.children);
-    if (childrenKeys.length > 0) {
-      node.children = {};
-      for (const k of childrenKeys) node.children[k] = json.children[k];
-    }
+    const [children, ...laterChildren] = writeChildren(path, json.children, history.get(path), options.sortChildren);
+    if (children) node.children = children;
 
     const inheritsKeys = options.sortChildren
       ? Object.keys(json.inherits).sort()
       : Object.keys(json.inherits);
     if (inheritsKeys.length > 0) {
-      node.inherits = {};
-      for (const k of inheritsKeys) node.inherits[k] = json.inherits[k];
+      node.inherits = Object.fromEntries(inheritsKeys.map(k => [k, json.inherits[k]]));
     }
 
     // `seedFromIfcx` treats a literal `null` attribute value as an IFCX
@@ -90,7 +104,7 @@ export function snapshotToIfcx(doc: Y.Doc, options: SnapshotOptions = {}): IfcxF
     // disagreeing with what this writer just produced. Match the
     // reader's contract on the way out instead of losing the key on
     // the next round-trip.
-    const flattened = flattenStructuredBranches(json, { geometryRecordFor });
+    const flattened = flattenStructuredBranches(json, { geometryRecordFor, preserveLiteralText });
     const attributes: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(flattened)) {
       if (value !== null) attributes[key] = value;
@@ -100,6 +114,13 @@ export function snapshotToIfcx(doc: Y.Doc, options: SnapshotOptions = {}): IfcxF
     }
 
     data.push(node);
+    for (const later of laterChildren) data.push({ path, children: later });
+  }
+
+  // No other node can say that a deleted entity had removed a child before.
+  for (const [path, edges] of goneHolders(doc, history)) {
+    const [children, ...later] = writeChildren(path, {}, edges, options.sortChildren);
+    data.push({ path, children, attributes: { [IFCLITE_ATTR.DELETED]: true } }, ...later.map(record => ({ path, children: record })));
   }
 
   return {
@@ -110,7 +131,23 @@ export function snapshotToIfcx(doc: Y.Doc, options: SnapshotOptions = {}): IfcxF
   };
 }
 
+/** The `children` of each node for `path`, in order. */
+function writeChildren(
+  path: string,
+  current: Readonly<Record<string, string>>,
+  past: ReadonlyMap<string, EdgePast> | undefined,
+  sort: boolean | undefined,
+): Array<Record<string, string | null>> {
+  const names = past ? [...new Set([...Object.keys(current), ...past.keys()])] : Object.keys(current);
+  if (sort) names.sort();
+  return childRecords(names.map(name => {
+    const child = Object.hasOwn(current, name) ? current[name] : undefined;
+    const edge = past?.get(name) ?? { lost: new Map(), nulled: false };
+    return [name, edgeOpinions(path, edge, child)];
+  }));
+}
+
 /** Serialize an IfcxFile to a string. */
 export function serializeIfcx(file: IfcxFile, pretty = true): string {
-  return pretty ? JSON.stringify(file, null, 2) : JSON.stringify(file);
+  return stringifyIfcx(file, pretty);
 }

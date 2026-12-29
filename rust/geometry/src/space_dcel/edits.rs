@@ -155,13 +155,15 @@ impl SpacePlate {
     /// twin), subdividing it. No face is created — both incident faces simply
     /// gain a boundary vertex. Returns the new vertex so the caller can use it
     /// as a `split_face` endpoint. Pass a point on the edge segment to keep
-    /// areas unchanged (the caller projects the click onto the edge).
+    /// areas unchanged (the caller projects the click onto the edge). Refused
+    /// (`TooManyVertices`) when a room ring on the edge is already full.
     pub fn split_edge(&mut self, edge: HalfEdgeId, x: f64, y: f64) -> Result<VertexId, EditError> {
         check_finite(&[x, y])?;
         let h = edge;
         if h.0 as usize >= self.half_edges.len() || !self.half_edges[h.0 as usize].alive {
             return Err(EditError::StaleHandle);
         }
+        self.check_split_edge(h)?;
         let t = self.half_edges[h.0 as usize].twin;
         let f1 = self.half_edges[h.0 as usize].face;
         let f2 = self.half_edges[t.0 as usize].face;
@@ -210,7 +212,8 @@ impl SpacePlate {
     }
 
     /// Remove the shared edge `edge` (and its twin), unioning the two rooms
-    /// it separated into one. Returns a patch for the surviving face.
+    /// it separated into one. Returns a patch for the surviving face. Refused
+    /// (`TooManyVertices`) when the union would pass `MAX_FACE_VERTICES`.
     pub fn merge_faces(&mut self, edge: HalfEdgeId) -> Result<Vec<FacePatch>, EditError> {
         let h = edge;
         if h.0 as usize >= self.half_edges.len() || !self.half_edges[h.0 as usize].alive {
@@ -225,6 +228,7 @@ impl SpacePlate {
         if f_keep == f_drop {
             return Err(EditError::BridgeEdge);
         }
+        self.check_merge_faces(h)?;
 
         let (hn, hp) = {
             let he = &self.half_edges[h.0 as usize];

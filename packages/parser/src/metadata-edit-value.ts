@@ -2,10 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { getAttributeXsdTypes } from '@ifc-lite/data';
 import { getReference } from './attribute-helpers.js';
 import { getAttributeTypeForSchema } from './ifc-schema.js';
 import { getSchemaRegistryForVersion } from './generated/schema-registry-by-version.js';
+import { isNumberSlot } from './real-attribute-slots.js';
 
 /** Native edit values as the STEP reader observes them after serialization (#7195). */
 export function positionalMetadataValue(value: unknown): unknown {
@@ -37,8 +37,7 @@ export function namedMetadataValue(value: string, type: string, name: string, sc
     if (token === '*') return '*';
     return `.${token.replace(/^\.|\.$/g, '').toUpperCase()}.`;
   }
-  const xsd = getAttributeXsdTypes(version, type, name);
-  if (xsd?.includes('xs:double') && !xsd.includes('xs:integer')) {
+  if (isNumberSlot(version, type, name)) {
     const token = value.trim();
     if (token === '') return null;
     const number = Number(token);

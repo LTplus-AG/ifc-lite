@@ -137,8 +137,9 @@ pub(super) fn resolve<'c>(
         lookup_time, skipped_entity_ids, filtered_void_index, schema_version, unit_scales,
     } = cancellation::prepare(content, req, &mut scanned);
     if let Some(quick) = scanned.quick.take().filter(|_| !req.is_cancelled()) {
-        let length_unit_scale = unit_scales.geometry_length_scale();
+        let length_unit_scale = unit_scales.length_unit_refused.is_none().then_some(unit_scales.length_unit_scale);
         sink.on_bootstrap(&quick.finish(
+            content, &scanned.entity_index,
             length_unit_scale,
             &schema_version,
             scanned.total_entities,

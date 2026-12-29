@@ -42,52 +42,18 @@ scripts/typecheck-tests.test.mjs demo # `demo` is not a typecheck target; the ga
 scripts/generate-plato-clash.mjs tools/* # `tools` fragment; the generator reads tools/plato, which the plato filter carries
 
 # ---------------------------------------------------------------------------
-# `docs` and `apps/landing` below are `/**` globs, not bare literals, even
-# though every real hit under them still collapses to the coarse node. A
-# bare literal only matches the coarse node while the whole subtree stays
-# unreached from `frontend`; the moment one real file under it (e.g.
-# `docs/architecture/coverage-ledger.md`, `apps/landing/samples/**`, added
-# for #4207) becomes reachable, `uncoveredNodes` stops collapsing and
+# `docs` exemptions are `/**` globs, not bare literals, even though every real
+# hit under them still collapses to the coarse node. A bare literal only matches
+# the coarse node while the whole subtree stays unreached from `frontend`; the
+# moment one real file under it (e.g. `docs/architecture/coverage-ledger.md`,
+# added for #4207) becomes reachable, `uncoveredNodes` stops collapsing and
 # reports every remaining sibling by name -- a bare-literal exemption then
 # matches none of them. The `/**` form still matches the coarse node AND
 # every descendant, so it survives a future partial widening.
-# 2. apps/landing AND THE FOUR TREE-WALKERS. `check-module-size`,
-#    `check-wasm-disposal`, `check-source-text-assertions`,
-#    `check-loader-hook-specifier-match` and `check-test-wiring` all walk
-#    `apps/`, and all run in the Node tests job, which only `frontend` and
-#    `rust` reach. THE TRADE, written out rather than silently taken: closing
-#    this would mean `apps/landing/**` in `frontend`, which drags every
-#    landing-copy edit through build + typecheck + lint + the viewer shards +
-#    E2E. The filter block already declines to broaden `apps/**` for exactly
-#    that reason. What is NOT exempted is the input that actually exists today:
-#    `generate-docs-sections` reads apps/landing/app.jsx and bench-data.json,
-#    and those are now in the `docs` filter, which reaches the same check
-#    through the free Docs-checks job. The residue is a tree walk that matches
-#    zero files -- apps/landing ships unbuilt .jsx/.html/.css and contains no
-#    TypeScript, no test file and no WASM handle. If TypeScript ever lands
-#    there, DELETE THESE LINES and pay the frontend cost.
 # ---------------------------------------------------------------------------
-scripts/check-module-size.mjs apps/landing/** # walks apps/ for .ts/.tsx; apps/landing has none -- see the trade above
-scripts/check-module-size.test.mjs apps/landing/** # same walk, in the harness
-scripts/check-federation-id-math.mjs apps/landing/** # walks apps/<app>/src for .ts/.tsx; apps/landing has no src/ and no TypeScript
-scripts/check-wasm-disposal.mjs apps/landing/** # walks apps/ for WASM handles; apps/landing holds none
-scripts/check-source-text-assertions.mjs apps/landing/** # walks apps/ for test files; apps/landing has none
-scripts/check-source-text-assertions.test.mjs apps/landing/** # `apps` is a synthetic mkdtemp directory name (['packages', 'apps', 'scripts']), not a real read; the walk after mkdir hits the real apps/ tree, same walk as above
-scripts/check-source-text-assertions-identity.test.mjs apps/landing/** # same walk, in the harness
-scripts/check-loader-hook-specifier-match.mjs apps/landing/** # walks apps/ for loader hooks; apps/landing has none
-scripts/check-loader-hook-specifier-match.test.mjs apps/landing/** # same walk, in the harness
-scripts/check-tla-chunk-await.test.mjs apps/landing/** # same walk, in the harness
-scripts/check-test-wiring.mjs apps/landing/** # walks apps/ for test suites; apps/landing has none
-scripts/typecheck-tests.test.mjs apps/landing/** # apps/landing is not a tsconfig project
-scripts/check-workflow-report-paths.mjs apps/landing/** # walks apps/ only for package.json; apps/landing contains no package manifest
-scripts/ci-node-test-shards.mjs apps/landing/** # walks apps/ only for package.json (workspace names); apps/landing contains no package manifest
-scripts/check-i18n-literals.test.mjs apps/landing/** # `apps` is a synthetic fixture-directory literal (join(dir, 'apps', 'viewer', 'src', 'components') in makeTree(), dir a mkdtemp path) mirroring the production scan root's own path, not a real read -- every CLI-harness call passes --root <tempdir>, so the checker never walks the real tree
-scripts/check-lint-ratchets.test.mjs apps/landing/** # `apps` is a synthetic fixture-directory literal (join(root, 'apps', 'ui') in writeComponent(), root a mkdtemp path); every CLI-harness call passes --root <tempdir>, so oxlint never lints the real tree, and .oxlintrc.json ignores apps/landing anyway
-scripts/check-icon-button-adoption.mjs apps/landing/** # walks only apps/viewer/src/components (join(root, 'apps', 'viewer', 'src', 'components')); apps/landing is never read
-scripts/check-icon-button-adoption.test.mjs apps/landing/** # `apps` is a synthetic fixture-directory literal under a mkdtemp root; every CLI call passes --root <tempdir>, so the real tree is never read
 
 # ---------------------------------------------------------------------------
-# 3. OTHER WORKFLOWS. Real holes, in workflows this change does not own.
+# 2. OTHER WORKFLOWS. Real holes, in workflows this change does not own.
 #    Recorded rather than fixed so they are visible and attributable, and so
 #    the check goes green on the state it actually found.
 # ---------------------------------------------------------------------------
@@ -100,21 +66,11 @@ scripts/fixtures/fetch-fixtures.mjs tests/models/README.md # the rust/geometry f
 scripts/perf/build-csg-work-bundle.mjs ** # manual-only pinned-historical diagnostic utility; source/path fragments are not automatic PR inputs; remove this exemption if an automatic invocation is added (#6516)
 
 # ---------------------------------------------------------------------------
-# 4. THIS CHECK'S OWN REQUIRED_COVERAGE LITERALS. `check-ci-path-coverage.mjs`
-#    NAMES these files in order to assert about them; it does not read them.
-#    Each is asserted against the globs of the job running the gate that DOES
-#    read it, which is the whole point of REQUIRED_COVERAGE.
-# ---------------------------------------------------------------------------
-scripts/check-ci-path-coverage.mjs apps/landing/app.jsx # asserted about, not read -- REQUIRED_COVERAGE entry
-scripts/check-ci-path-coverage.mjs apps/landing/bench-data.json # asserted about, not read -- REQUIRED_COVERAGE entry
-
-# ---------------------------------------------------------------------------
-# 5. THIS CHECK'S OWN HARNESS. check-ci-path-coverage.test.mjs quotes real repo
+# 3. THIS CHECK'S OWN HARNESS. check-ci-path-coverage.test.mjs quotes real repo
 #    paths in its assertions and its prose; it reads none of them -- its
 #    fixtures are synthetic trees under os.tmpdir().
 # ---------------------------------------------------------------------------
 scripts/check-ci-path-coverage.test.mjs .github/* # `.github` prefix fragment from a fixture path, not read
-scripts/check-ci-path-coverage.test.mjs apps/landing/** # quoted in an assertion, not read
 scripts/check-ci-path-coverage.test.mjs docs/** # quoted in an assertion, not read
 scripts/check-ci-path-coverage.test.mjs tests/perf-ratchets # `tests` prefix fragment expanded over the tree, not read (#6959)
 scripts/check-agents-md-size.test.mjs README.md # a temp-fixture FILENAME inside the harness (a repo built in a tmpdir to prove a non-AGENTS.md file is ignored), not a path in this repository.

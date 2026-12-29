@@ -20,7 +20,8 @@
 //! but the first. Each occurrence is verified against its own batch's
 //! template; a joining consumer must check that a later record's template
 //! matches the one it keeps (shape, local bounds) and draw a mismatch on its
-//! own. A consumer that ignores the trailer draws one template per record,
+//! own. The own-order mark (`"IFNO"`, `ifc_lite_geometry::append_own_order_mark`) comes last.
+//! A consumer that ignores the trailer draws one template per record,
 //! which can be small, so arm the plan only with a joining consumer.
 //! Meshes of a styled source reached through a nested map stay flat. Decoders that predate the trailer stop reading at the end
 //! of the pools and see an ordinary shard.
@@ -71,10 +72,18 @@ impl KeyedBatch {
     /// included, must rebuild from the template within the reconstruction
     /// tolerance (`ifc_lite_geometry::recomposes`, the #3666 gate every
     /// collated group passes, floored at [`RECOMPOSE_FLOOR_M`]). A mesh that cannot (a singular placement, or
-    /// geometry the key does not pin down) is handed back to go flat.
+    /// geometry the key does not pin down) is handed back to go flat. So is one
+    /// whose triangles are not the template's, and one whose stored `f32`
+    /// placement does not say clearly whether it mirrors: a reader takes the
+    /// triangle order from that matrix and nothing else.
     fn push(&mut self, key: u64, mesh: MeshData, finish: Option<SpecularMaterial>, style: u32, rtc: [f64; 3]) -> Option<MeshData> {
         let Some(meta) = mesh.instance.as_ref() else { return Some(mesh) };
         let world = compose_instance_world_row_major(meta);
+        let rel = kp::post_rtc(&world, rtc);
+        let mirrored = kp::is_mirrored(&world);
+        if ifc_lite_geometry::is_mirroring_f32(&rel.map(|v| v as f32)) != Some(mirrored) {
+            return Some(mesh);
+        }
         let (template, fresh) = match self.templates.entry(key) {
             Entry::Occupied(slot) => (slot.into_mut(), false),
             Entry::Vacant(slot) => match kp::to_local(&mesh, &world, rtc) {
@@ -82,8 +91,8 @@ impl KeyedBatch {
                 None => return Some(mesh),
             },
         };
-        let rel = kp::post_rtc(&world, rtc);
-        if !ifc_lite_geometry::recomposes(template.origin, &template.positions, mesh.origin, &mesh.positions, &rel, RECOMPOSE_FLOOR_M) {
+        if !kp::same_triangles(&template.indices, &mesh.indices, mirrored)
+            || !ifc_lite_geometry::recomposes(template.origin, &template.positions, mesh.origin, &mesh.positions, &rel, RECOMPOSE_FLOOR_M) {
             if fresh {
                 self.templates.remove(&key);
             }
@@ -215,6 +224,7 @@ fn encode_keyed_shard(keys: &[u64], templates: &FxHashMap<u64, Mesh>, occurrence
     for word in [KEY_TRAILER_MAGIC, keys.len() as u32].into_iter().chain(keys.iter().flat_map(|k| [(k >> 32) as u32, *k as u32])) {
         buf.extend_from_slice(&word.to_le_bytes());
     }
+    ifc_lite_geometry::append_own_order_mark(&mut buf);
     buf
 }
 

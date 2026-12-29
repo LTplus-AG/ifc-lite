@@ -11,7 +11,7 @@
  * Folding rules, all fail-closed (the check-context rules, from check runs
  * and commit statuses, are in check-run-fold.ts):
  * - More than 100 check contexts: the reader pages the rest (heads carry 120
- *   to 180 check runs), several heads per follow-up query. If paging stops
+ *   to 180, over 500 after many restarts), several heads per follow-up query. If paging stops
  *   early the head is treated as having unread checks and every required
  *   check that was not seen stays missing.
  * - An incomplete review connection blocks admission until the reader
@@ -54,7 +54,7 @@ fragment QueuePr on PullRequest {
   headRefOid
   mergeable
   mergeStateStatus
-  reviewDecision
+  reviewDecision stack { id }
   author { login }
   labels(first: 50) { nodes { name } }
   timelineItems(last: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) {
@@ -71,7 +71,7 @@ fragment QueuePr on PullRequest {
   commits(last: 50) { totalCount nodes { commit { oid message committedDate author { user { login } } signature { isValid wasSignedByGitHub } } } }
   head: commits(last: 1) {
     nodes { commit { oid checkSuites(first: 10) { nodes { createdAt } } statusCheckRollup { contexts(first: 100) {
-      pageInfo { hasNextPage endCursor }
+      totalCount pageInfo { hasNextPage endCursor }
       nodes {
         __typename
         ... on CheckRun { databaseId name status conclusion startedAt completedAt }
@@ -138,6 +138,7 @@ export interface RawComment {
 }
 
 export interface RawContexts {
+  totalCount?: number; // asked for on the first page only
   pageInfo?: { hasNextPage: boolean; endCursor: string | null };
   nodes: Array<RawContext | Record<string, never> | null>;
 }
@@ -162,6 +163,7 @@ export interface RawPr {
   mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
   mergeStateStatus: string;
   reviewDecision?: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
+  stack?: { id: string } | null;
   author: { login: string } | null;
   labels: { nodes: Array<{ name: string } | null> }; // GitHub can null a node in these connections without an error (#13700)
   /** GitHub can return fewer than `last: 100` nodes; `label-provenance.ts` checks `filteredCount` (label events only). */
@@ -201,7 +203,7 @@ export const CONTEXTS_PAGE_QUERY = `query QueueContexts($owner: String!, $name: 
 }`;
 
 /** Heads whose next context page is fetched in one `QueueContextsBatch` round. A lone head stays on `QueueContexts`. */
-const CONTEXTS_BATCH_SIZE = 10;
+export const CONTEXTS_BATCH_SIZE = 10;
 
 const QUEUE_CONTEXT_PAGE = `fragment QueueContextPage on StatusCheckRollupContextConnection {
   pageInfo { hasNextPage endCursor }
@@ -294,11 +296,7 @@ export function admissionLabels(pr: RawPr, queueLabels: readonly string[], maint
   );
 }
 
-/**
- * Maps one PR node. `forkWorkflowsApproved` and a truncated file list are
- * filled in by the reader. `headSeenAt` is when the reader first saw the
- * current head (see `headAtComment`); the default binds no approval.
- */
+/** Maps one PR node. `forkWorkflowsApproved` and a truncated file list are filled in by the reader; `headSeenAt` binds approval. */
 export function toPrState(pr: RawPr, headSeenAt: Millis = Number.POSITIVE_INFINITY): PrState {
   const checks = foldChecks(pr);
   const commit = pr.head.nodes[0]?.commit;
@@ -318,10 +316,12 @@ export function toPrState(pr: RawPr, headSeenAt: Millis = Number.POSITIVE_INFINI
     } : {}),
     // A null context may be a failing duplicate of a green check, so it counts as unread.
     checksIncomplete: commit?.statusCheckRollup?.contexts.pageInfo?.hasNextPage === true,
+    checkEntries: commit?.statusCheckRollup?.contexts.totalCount,
     ...(readIncomplete(pr) ? { readIncomplete: true } : {}),
     ...(approvalUnread(pr.comments.nodes, isApproval) ? { approvalUnread: true } : {}),
     ...reviewState(pr.reviewThreads),
     ...(pr.reviewDecision === 'CHANGES_REQUESTED' ? { changesRequested: true } : {}),
+    ...(pr.stack != null ? { inGitHubStack: true } : {}),
     reviewPostedAtHead: checks[REVIEW_POSTED_CHECK] === 'success',
     changesFiles: pr.files.nodes.flatMap((f) => (f ? [f.path] : [])),
     workflowApproval: workflowApproval(pr, headSeenAt),

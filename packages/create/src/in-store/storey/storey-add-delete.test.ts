@@ -46,6 +46,22 @@ describe('addStoreyInStore', () => {
     expect(s.view.getPositionalMutationsForEntity(50)?.get(5)).toEqual(['#40', '#42', '#46', `#${r.storeyId}`]);
   });
 
+  it('#15348 lifts from the shared origin when the reference has a placeholder placement', async () => {
+    const s = session(await parse(THIRD_PARTY.replace('#44=IFCLOCALPLACEMENT(#31,#45)', '#44=IFCLOCALPLACEMENT(#31,#5)')));
+    const added = api('addStoreyInStore')(s.store, s.editor, { Name: 'New', Elevation: 4.5, referenceStoreyId: 42 });
+    expect(s.worldZ(added.storeyId)).toBeCloseTo(4500, 9);
+    expect(session(await parse(s.text())).worldZ(added.storeyId)).toBeCloseTo(4500, 9);
+  });
+
+  it('#15348 retains a parsed placeholder datum across a re-level in millimetres', async () => {
+    const s = session(await parse(THIRD_PARTY.replace('#43=IFCCARTESIANPOINT((0.,0.,3000.))', '#43=IFCCARTESIANPOINT((0.,0.,0.))')));
+    s.editor.setPositionalAttribute(43, 0, [0, 0, 500]);
+    s.editor.setPositionalAttribute(42, 9, 3500);
+    const added = api('addStoreyInStore')(s.store, s.editor, { Name: 'New', Elevation: 4.5, referenceStoreyId: 42 });
+    expect(s.worldZ(added.storeyId)).toBeCloseTo(4500, 9);
+    expect(session(await parse(s.text())).worldZ(added.storeyId)).toBeCloseTo(4500, 9);
+  });
+
   it('refuses a storey at an occupied elevation and writes nothing', async () => {
     const s = session(await parse(THIRD_PARTY));
     const before = s.snapshot();

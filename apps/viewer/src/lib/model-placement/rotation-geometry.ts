@@ -27,6 +27,7 @@ import type { EntityWorldAabb, MeshData } from '@ifc-lite/geometry';
 import { restore, type Geometry, type RotationBaseline } from './rotation-baseline.js';
 import { isZeroRotation, type ModelRotation } from './rotation.js';
 import { toRenderTranslation } from './translation.js';
+import { replacePositions } from '../held-lift.js';
 import { totalYupOffset } from '../geo/coordinate-frame.js';
 
 /** Renderer-frame yaw: x' = px + dx·cos + dz·sin, z' = pz − dx·sin + dz·cos.
@@ -164,9 +165,7 @@ function rotateMesh(mesh: MeshData, yaw: Yaw, boxYaw: Yaw, bounds: { min: number
     bounds.min[2] = Math.min(bounds.min[2], wz); bounds.max[2] = Math.max(bounds.max[2], wz);
   }
   const normals = mesh.normals;
-  // Normals ARE rotated. `alignGeometryAcrossCrs` skips them because a
-  // cross-CRS convergence is sub-degree; a user-chosen heading is not, and an
-  // unrotated normal set lights the model from the wrong side.
+  // An unrotated normal set lights the model from the wrong side.
   if (normals) {
     for (let i = 0; i < normals.length; i += 3) {
       const nx = normals[i], nz = normals[i + 2];
@@ -178,6 +177,41 @@ function rotateMesh(mesh: MeshData, yaw: Yaw, boxYaw: Yaw, bounds: { min: number
   if (mesh.localToWorld && mesh.localToWorld.length >= 12) {
     mesh.localToWorld = rotatedLocalToWorld(mesh.localToWorld, yaw);
   }
+}
+
+/** Remember how `geometry` stands, for {@link applyModelRotation} to be undone. A turn writes into new arrays only, so undoing it needs no memory for vertices (#14787). */
+export function standing(geometry: Geometry, baseline: RotationBaseline): () => void {
+  const { coordinateInfo, instancedGeometryAabbs } = geometry, { bakedInstanced } = baseline;
+  const meshes = geometry.meshes.map((mesh) => {
+    const { positions, normals, origin, localToWorld, geometryAabb } = mesh;
+    return { mesh, positions, normals, origin, localToWorld, geometryAabb };
+  });
+  return () => {
+    for (const { mesh, positions, normals, origin, localToWorld, geometryAabb } of meshes) {
+      if (mesh.positions !== positions) replacePositions(mesh, positions);
+      if (mesh.normals !== normals) mesh.normals = normals;
+      if (origin) mesh.origin = origin; else delete mesh.origin;
+      if (localToWorld) mesh.localToWorld = localToWorld; else delete mesh.localToWorld;
+      if (geometryAabb) mesh.geometryAabb = geometryAabb; else delete mesh.geometryAabb;
+    }
+    geometry.coordinateInfo = coordinateInfo;
+    geometry.instancedGeometryAabbs = instancedGeometryAabbs;
+    baseline.bakedInstanced = bakedInstanced;
+  };
+}
+
+/** A model's heading in the renderer's frame, as `Scene.getModelRotation` gives it. */
+export interface ModelHeading { angle: number; px: number; pz: number }
+
+/**
+ * Turn `mesh`, whose arrays are the caller's own, by the heading the scene draws its model's repeated shapes at
+ * (`Scene.getModelRotation`). For shapes read back from storage, which hold them as the file places them (#14908).
+ */
+export function turnOwnMesh(mesh: MeshData, heading: ModelHeading | null | undefined): MeshData {
+  if (!heading) return mesh;
+  const yaw: Yaw = { cos: Math.cos(heading.angle), sin: Math.sin(heading.angle), px: heading.px, pz: heading.pz };
+  rotateMesh(mesh, yaw, yaw, { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] });
+  return mesh;
 }
 
 /**

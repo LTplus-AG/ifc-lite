@@ -88,21 +88,14 @@ export function extractStackState(layers: readonly IfcxFile[]): StackState {
 }
 
 /**
- * Shared node-application core for both `applyNode` and `applyNodeCow`.
- *
- * A prior sweep (PR #3099) found the two had drifted: `applyNodeCow`
- * silently omitted the `IFCLITE_ATTR.DELETED` branch that `applyNode` has,
- * safe only because `projectStackStates` bails to `null` (forcing the
- * `extractStackState` fallback) whenever any layer carries a `DELETED`
- * opinion — a live behavioural delta held safe by a caller's guard rather
- * than by anything structural. Parameterising the ONE difference between
- * the two call sites (whether a component object is copied before mutation
- * — required only when the entity may be aliased with another side's
- * untouched state, as in `projectSide`'s clone-on-write fold) makes every
- * other branch — including this one — impossible to omit from just one of
- * them; there is now only one place either could drift from.
+ * Shared node-application core for both `applyNode` and `applyNodeCow`, so
+ * neither can miss a branch the other has (PR #3099 found the DELETED branch
+ * missing from one of them). The one difference is `owned`: when given, a
+ * component object may be shared with another side's state, so it is copied
+ * before the first change and remembered there, and later changes reuse that
+ * copy. Copying it for every attribute would be quadratic in the size of a set.
  */
-function applyNodeToEntity(entity: EntityState, node: IfcxNode, options: { cow: boolean }): void {
+function applyNodeToEntity(entity: EntityState, node: IfcxNode, owned?: WeakSet<ComponentAttributes>): void {
   if (node.children) {
     for (const [name, child] of Object.entries(node.children)) {
       if (child === null) entity.children.delete(name);
@@ -125,7 +118,8 @@ function applyNodeToEntity(entity: EntityState, node: IfcxNode, options: { cow: 
     if (key.startsWith(IFCLITE_ATTR.DERIVED)) continue;
     const componentKey = resolveComponentKey(entity.components, key, value);
     const existing = entity.components.get(componentKey) ?? {};
-    const component: ComponentAttributes = options.cow ? { ...existing } : existing;
+    const component: ComponentAttributes = owned && !owned.has(existing) ? { ...existing } : existing;
+    owned?.add(component);
     if (value === null) {
       delete component[key];
       if (Object.keys(component).length === 0) {
@@ -140,103 +134,16 @@ function applyNodeToEntity(entity: EntityState, node: IfcxNode, options: { cow: 
 }
 
 export function applyNode(entity: EntityState, node: IfcxNode): void {
-  applyNodeToEntity(entity, node, { cow: false });
+  applyNodeToEntity(entity, node);
 }
 
 // ---------------------------------------------------------------------------
-// Prefix projection (the 05 §5.7 fast path)
+// Prefix projection (the 05 §5.7 fast path — lives in prefix-projection.ts)
 // ---------------------------------------------------------------------------
 
-export interface ProjectedStates {
-  a: StackState;
-  o: StackState;
-  t: StackState;
-}
+export { projectStackStates, type ProjectedStates } from './prefix-projection.js';
 
-/**
- * Project the three stack states onto the paths actually touched by the
- * ours/theirs suffixes — when `ours` and `theirs` share `ancestor` as a
- * prefix, every other path is byte-identical across all three states and
- * contributes nothing to the merge matrix. Untouched entities/components
- * keep the SAME object references on every side, so the matrix can skip
- * hashing them entirely.
- *
- * Returns null — caller must use full extraction — whenever any layer
- * carries an `ifclite::deleted` opinion: tombstones shadow whole subtrees
- * through the children graph, and that propagation is global, not
- * per-path. Restricting the fast path to tombstone-free stacks keeps it
- * provably equivalent to `extractStackState` (see the differential fuzz).
- */
-export function projectStackStates(
-  ancestor: readonly IfcxFile[],
-  oursSuffix: readonly IfcxFile[],
-  theirsSuffix: readonly IfcxFile[]
-): ProjectedStates | null {
-  const touched = new Set<string>();
-  for (const suffix of [oursSuffix, theirsSuffix]) {
-    for (const layer of suffix) {
-      for (const node of layer.data) {
-        if (node.attributes?.[IFCLITE_ATTR.DELETED] !== undefined) return null;
-        touched.add(node.path);
-      }
-    }
-  }
-
-  // Restricted ancestor fold: only touched paths get materialized. The
-  // tombstone scan rides the same pass so a delete-bearing history aborts
-  // before any per-side work.
-  const a: StackState = new Map();
-  for (const layer of ancestor) {
-    for (const node of layer.data) {
-      if (node.attributes?.[IFCLITE_ATTR.DELETED] !== undefined) return null;
-      if (!touched.has(node.path)) continue;
-      applyNode(entityFor(a, node.path), node);
-    }
-  }
-  dropEmptyShells(a);
-
-  return {
-    a,
-    o: projectSide(a, oursSuffix),
-    t: projectSide(a, theirsSuffix),
-  };
-}
-
-/** Clone-on-write side state: ancestor refs shared until a suffix node hits the path. */
-function projectSide(a: StackState, suffix: readonly IfcxFile[]): StackState {
-  const state: StackState = new Map(a);
-  const cloned = new Set<string>();
-  for (const layer of suffix) {
-    for (const node of layer.data) {
-      let entity = state.get(node.path);
-      if (entity && !cloned.has(node.path)) {
-        entity = {
-          path: entity.path,
-          components: new Map(entity.components),
-          children: new Map(entity.children),
-          inherits: new Map(entity.inherits),
-          deleted: entity.deleted,
-          explicitDeleted: entity.explicitDeleted,
-        };
-        state.set(node.path, entity);
-      } else if (!entity) {
-        entity = entityFor(state, node.path);
-      }
-      cloned.add(node.path);
-      applyNodeCow(entity, node);
-    }
-  }
-  // Shell equivalence: a suffix that nulls every attribute away leaves an
-  // entity the reference extraction would drop — drop it here too. Only
-  // cloned entities can have changed, so only they need the check.
-  for (const path of cloned) {
-    const entity = state.get(path);
-    if (entity && isEmptyShell(entity)) state.delete(path);
-  }
-  return state;
-}
-
-function entityFor(state: StackState, path: string): EntityState {
+export function entityFor(state: StackState, path: string): EntityState {
   let entity = state.get(path);
   if (!entity) {
     entity = {
@@ -252,7 +159,7 @@ function entityFor(state: StackState, path: string): EntityState {
   return entity;
 }
 
-function isEmptyShell(entity: EntityState): boolean {
+export function isEmptyShell(entity: EntityState): boolean {
   return (
     entity.components.size === 0 &&
     entity.children.size === 0 &&
@@ -268,16 +175,20 @@ function dropEmptyShells(state: StackState): void {
 }
 
 /**
- * `applyNode` for cloned side entities: component objects are copied
- * before mutation so ancestor-shared references are never written through
+ * `applyNode` for cloned side entities: component objects not yet in `owned`
+ * (one set per side) are copied before mutation so ancestor-shared references are never written through
  * — reference equality stays a valid "unchanged" signal in the matrix.
  * Delegates to `applyNodeToEntity` (see its docstring) so every other
  * branch — the DELETED tombstone, the DERIVED skip, child/inherit slot
  * handling — stays structurally identical to `applyNode`, not merely
  * copy-pasted and hoped to stay in sync.
  */
-export function applyNodeCow(entity: EntityState, node: IfcxNode): void {
-  applyNodeToEntity(entity, node, { cow: true });
+export function applyNodeCow(
+  entity: EntityState,
+  node: IfcxNode,
+  owned: WeakSet<ComponentAttributes> = new WeakSet()
+): void {
+  applyNodeToEntity(entity, node, owned);
 }
 
 /** Hash + value snapshot for conflict records and fold detection. */

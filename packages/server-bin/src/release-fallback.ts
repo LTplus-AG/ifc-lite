@@ -248,12 +248,23 @@ export function parseVersionSidecar(text: string): { version: string; fallback: 
   return { version: first.trim(), fallback: fallback ? fallback[1] : null };
 }
 
-/** The warning printed on every run that reuses a fallback binary. */
-export function fallbackInUseWarning(version: string, fallbackVersion: string): string {
+/** The warning printed on every run that uses a fallback binary; `retry` is the last failed attempt to replace it. */
+export function fallbackInUseWarning(
+  version: string,
+  fallbackVersion: string,
+  retry?: { reason: string; nextAttemptAt: Date | null }
+): string {
+  const lastAttempt = retry
+    ? `Warning: v${version} could not be fetched: ${retry.reason}. ` +
+      (retry.nextAttemptAt
+        ? `The first start after ${retry.nextAttemptAt.toISOString()} tries again.\n`
+        : `It is not tried again until the folder is writable.\n`)
+    : '';
   return (
     `Warning: @ifc-lite/server-bin@${version} is running the server binary from release ${serverReleaseTag(fallbackVersion)}, ` +
     `because release ${serverReleaseTag(version)} had no binary for this platform when it was installed.\n` +
-    `Warning: run "npx @ifc-lite/server-bin download" to retry v${version}, or pin: npm i @ifc-lite/server-bin@${fallbackVersion}`
+    lastAttempt +
+    `Warning: run "npx @ifc-lite/server-bin download" to retry v${version} now, or pin: npm i @ifc-lite/server-bin@${fallbackVersion}`
   );
 }
 
@@ -268,12 +279,17 @@ export function noBinaryMessage(details: {
   errorText: string;
   reason: string;
   archiveName: string;
+  /** The release answered 404, which is also what a release still being built looks like. */
+  notFound: boolean;
 }): string {
   return (
     `Failed to download the IFC-Lite server binary for @ifc-lite/server-bin@${details.version}.\n` +
     `URL: ${details.downloadUrl}\n` +
     `Error: ${details.errorText}\n` +
     `No fallback release was used: ${details.reason}.\n\n` +
+    (details.notFound
+      ? `If this version was published within the last hour, its binaries may still be building: try again later.\n`
+      : '') +
     `Fix: install a server-bin version whose GitHub release carries binaries.\n` +
     `  1. Pick the newest "server-vX.Y.Z" release listing ${details.archiveName}: ${RELEASES_PAGE_URL}\n` +
     `  2. npm i @ifc-lite/server-bin@X.Y.Z   (or: npx @ifc-lite/server-bin@X.Y.Z)\n` +

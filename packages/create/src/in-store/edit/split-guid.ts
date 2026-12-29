@@ -51,13 +51,21 @@ export function keepsFirstPiece(firstSize: number, secondSize: number): boolean 
 /** What {@link globalIdTakenIn} needs of one loaded model. */
 export interface GlobalIdScope {
   dataStore: Pick<IfcDataStore, 'entities'> | null | undefined;
-  view: (Pick<MutablePropertyView, 'getNewEntities'> & Partial<Pick<MutablePropertyView, 'readNewEntities'>>) | null | undefined;
+  view: (Pick<MutablePropertyView, 'getNewEntities'> & Partial<Pick<MutablePropertyView,
+    'readNewEntities' | 'getAttributeOverrideEntityIds' | 'getPositionalMutationsForEntity' | 'getAttributeMutationsForEntity'>>) | null | undefined;
+}
+
+/** The text of an authored value: a plain string, or one marked as literal text (`stepString`). */
+function textOf(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
+  return value !== null && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string' ? value.literal : undefined;
 }
 
 /**
  * "Does any loaded model already carry this GlobalId?" over the parsed index
- * AND the entities authored this session, across every federated model — a
- * split piece must not collide with an element of another model either.
+ * AND the entities authored or edited this session, across every federated
+ * model — a split piece must not collide with an element of another model
+ * either. The GlobalId a record had before an edit still counts.
  */
 export function globalIdTakenIn(scopes: Iterable<GlobalIdScope>): (globalId: string) => boolean {
   const authored = new Set<string>();
@@ -65,8 +73,15 @@ export function globalIdTakenIn(scopes: Iterable<GlobalIdScope>): (globalId: str
   for (const { dataStore, view } of scopes) {
     if (dataStore) stores.push(dataStore);
     for (const entity of (view?.readNewEntities ? view.readNewEntities() : view?.getNewEntities()) ?? []) {
-      const guid = entity.attributes[0];
-      if (typeof guid === 'string') authored.add(guid);
+      const guid = textOf(entity.attributes[0]);
+      if (guid !== undefined) authored.add(guid);
+    }
+    for (const id of view?.getAttributeOverrideEntityIds?.() ?? []) {
+      const named = view?.getAttributeMutationsForEntity?.(id).find(({ name }) => name === 'GlobalId')?.value;
+      for (const value of [view?.getPositionalMutationsForEntity?.(id)?.get(0), named]) {
+        const guid = textOf(value);
+        if (guid !== undefined) authored.add(guid);
+      }
     }
   }
   return (globalId) => authored.has(globalId)

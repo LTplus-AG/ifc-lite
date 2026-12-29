@@ -35,8 +35,9 @@ pub(super) fn build_spatial_nodes_recursive(
     decoder: &mut EntityDecoder,
     nodes_map: &mut FxHashMap<u32, SpatialNode>,
     visited: &mut FxHashSet<u32>,
-    length_unit_scale: f64,
+    length_unit_scale: impl Into<Option<f64>>,
 ) -> bool {
+    let length_unit_scale = length_unit_scale.into();
     // Guard against cyclic IfcRelAggregates / promoted-IfcRelContainedInSpatialStructure
     // edges, mirroring `ctx.visited` in
     // `packages/parser/src/spatial-hierarchy-builder.ts`: a revisited node is
@@ -87,8 +88,9 @@ pub(super) fn build_spatial_nodes_recursive(
     };
 
     // Extract elevation for storeys (with unit scale applied)
-    let elevation =
-        extract_elevation_if_storey(&entity.type_name, entity_id, decoder, length_unit_scale);
+    let elevation = length_unit_scale.and_then(|scale| {
+        extract_elevation_if_storey(&entity.type_name, entity_id, decoder, scale)
+    });
 
     // Get contained elements
     let element_ids = element_containment_map

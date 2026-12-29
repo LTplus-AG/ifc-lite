@@ -215,6 +215,7 @@ describe('capabilities', () => {
       expect(report.capabilities.network).toBe(false);
       expect(report.capabilities.crs).toEqual([expect.objectContaining({ epsg: 999999, resolved: false })]);
       expect(report.skipped.find((s) => s.code === 'OUTSIDE_CRS_AREA')?.reason).toMatch(/allow network access/);
+      expect(codes(report)).toContain('CRS_CODE_NOT_LISTED');
     } finally { model.close(); }
   });
 });

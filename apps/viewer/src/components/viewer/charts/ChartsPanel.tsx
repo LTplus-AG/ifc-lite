@@ -23,7 +23,7 @@ import { useViewerStore } from '@/store';
 import { chartElementFields } from '@/lib/charts/chart-fields';
 import type { ChartFocusMode } from '@/store/slices/chartSlice';
 import { DASHBOARD_PRESETS, duplicateChart, modelOverviewDashboard, newChartSpec } from '@/lib/charts/presets';
-import { AssistantAction } from '@/components/viewer/assistant/AssistantAction';
+import { DeferredAssistantAction } from '@/components/viewer/assistant/DeferredAssistantAction';
 import { ChartCard } from './ChartCard';
 import { ChartEditor, type ClashRuleOption } from './ChartEditor';
 import { useChartEditorRequest } from '../useArtifactEditorRequest';
@@ -257,7 +257,7 @@ export function ChartsPanel({ renderer, reportSeams }: ChartsPanelProps) {
             {t('chartsPanel.addChartButton')}
           </Button>
           <ReportExportDialog dashboard={dashboard} aggregations={aggregations} onSaveReportSetup={upsertDashboard} seams={reportSeams} />
-          <AssistantAction />
+          <DeferredAssistantAction />
         </div>
       </div>
 

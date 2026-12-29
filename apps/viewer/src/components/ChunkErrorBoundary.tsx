@@ -13,23 +13,24 @@ import { offerErrorReport } from '@/lib/error-reports/context';
  *
  * The usual cause is deployment skew, a tab held open across a deploy that
  * rotated the chunk's content hash. `lib/chunk-version-skew.ts` reloads once per
- * tab for exactly that, so most of the time this fallback is on screen for only
- * a few hundred milliseconds. It earns its keep in the case that reload cannot
- * fix: the budget is already spent, or storage is blocked so no reload is
- * allowed at all. Then this is the difference between one dead panel and a dead
- * application.
+ * tab for exactly that, but only with nothing open. In every other case this is
+ * the difference between one dead panel and a dead application. It offers the
+ * reload only when that can help: a newer version is live, or the connection is
+ * back (#14702).
  *
  * Deliberately narrow: wrap the `lazy()` root, not the app. A boundary that
  * spans working UI would take that UI down with the chunk that failed.
  */
 
-import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { Component, useSyncExternalStore, type ErrorInfo, type ReactNode } from 'react';
 import { RefreshCw } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { posthog } from '@/lib/analytics';
 import { reloadKeepingOpenModels } from '@/lib/reload-resume';
-import { isStaleDeploymentError } from '@/lib/stale-deployment';
+import { recoverMissingFile } from '@/lib/missing-file';
+import { getDeploymentNotice, isStaleDeploymentError, subscribeStaleDeployment } from '@/lib/stale-deployment';
 import { captureUnavailableChunk, ChunkBoundaryContext } from '@/lib/lazy-chunk';
 import { isChunkLoadError } from '@/lib/chunk-load-error';
 
@@ -38,15 +39,12 @@ import { isChunkLoadError } from '@/lib/chunk-load-error';
  *
  * `panel` (default) sits inside the viewer chrome and uses its theme tokens.
  * `night` is for the `/mcp` routes, which render OUTSIDE `ViewerLayout` on their
- * own near-black stage (`NIGHT` = #0a0a0c in McpLanding) while the document root
+ * own near-black stage (`--stage-night` in `mcp/stage.css`) while the document root
  * may still be on the light theme. There, `text-muted-foreground`
  * resolves to a dark grey and the message is effectively invisible, so those
  * routes borrow the MCP palette instead.
  */
 type ChunkErrorTone = 'panel' | 'night';
-
-/** McpLanding's `PAPER` / `PAPER_DIM`, kept in sync by eye: this is one message. */
-const NIGHT_TONE = { fg: '#ede4d3', dim: '#9c9486' } as const;
 
 const CHUNK_LABEL_KEYS = {
   'BCF panel': 'bcf.panel.title',
@@ -71,6 +69,7 @@ const CHUNK_LABEL_KEYS = {
   'Charts panel': 'viewerShell.chunkLabel.chartsPanel',
   'Solar analysis': 'solarAnalysis.title',
   'Environment panel': 'viewportLighting.sunSkyPanel.header.title',
+  'Site panel': 'ribbon.view.siteGroup',
   'Assistant panel': 'assistant.title',
   'Point cloud panel': 'pointCloudPanel.title',
   'Load report panel': 'loadReportPanel.title',
@@ -153,6 +152,8 @@ export class ChunkErrorBoundary extends Component<
     // the user their tab was out of date when it was not.
     const chunk = isStaleDeploymentError(error);
     console.error(`[chunk-boundary] "${this.props.label}" failed`, error, info);
+    // The fallback says what failed; this finds out whether to offer a reload, also when a cached failure is shown again.
+    if (chunk) void recoverMissingFile({ failure: error, shownByCaller: true });
     // Reported explicitly so it lands as HANDLED rather than as an uncaught
     // error-level exception. When a skew reload is in flight the before_send
     // gate in lib/chunk-version-skew.ts drops this as collateral; when no reload
@@ -208,16 +209,21 @@ function ChunkErrorFallback({
   chunk: boolean;
 }): ReactNode {
   const { t } = useTranslation();
+  const notice = useSyncExternalStore(subscribeStaleDeployment, getDeploymentNotice, getDeploymentNotice);
+  const reloadHelps = !chunk || notice === 'stale' || notice === 'reconnected';
   const night = tone === 'night';
   const translatedLabel = t(CHUNK_LABEL_KEYS[label]);
   const message = chunk ? t('viewerShell.chunkError.loadFailed', { label: translatedLabel }) : t('viewerShell.chunkError.crashed', { label: translatedLabel });
-  const detail = chunk ? t('viewerShell.chunkError.loadFailedDetail') : t('viewerShell.chunkError.crashedDetail');
+  const detail = !chunk ? t('viewerShell.chunkError.crashedDetail')
+    : t(notice === 'stale' ? 'viewerShell.chunkError.loadFailedDetail'
+      : notice === 'offline' ? 'viewerShell.staleDeployment.offline'
+        : notice === 'reconnected' ? 'viewerShell.staleDeployment.reconnected' : 'viewerShell.missingFile.message');
   const reload = () => (chunk ? reloadKeepingOpenModels('user') : window.location.reload());
   if (layout === 'inline') {
     return (
       <div role="alert" className="flex h-full items-center gap-2 px-3 whitespace-nowrap">
         <span className="text-xs text-muted-foreground" title={detail}>{message}</span>
-        <Button
+        {reloadHelps && <Button
           type="button"
           onClick={reload}
           variant="outline"
@@ -225,7 +231,7 @@ function ChunkErrorFallback({
         >
           <RefreshCw aria-hidden />
           {t('viewerShell.chunkError.reload')}
-        </Button>
+        </Button>}
       </div>
     );
   }
@@ -234,39 +240,36 @@ function ChunkErrorFallback({
       // The fallback swaps in asynchronously, so without this a screen reader
       // user gets no notification that the view they asked for is not coming.
       role="alert"
-      className="flex h-full min-h-[160px] w-full flex-col items-center justify-center gap-2 px-4 text-center"
-      style={night ? { background: '#0a0a0c' } : undefined}
+      data-chunk-error=""
+      // The Stage root scopes the `--stage-*` values the night tone reads.
+      className={`flex h-full min-h-40 w-full flex-col items-center justify-center gap-2 px-4 text-center${night ? ' mcp-stage bg-stage-night' : ''}`}
     >
       <span
         // Weight and a rule in both tones; the night tone draws them in its own ink.
-        className={`border-b-2 pb-1 font-mono text-xs font-medium${night ? '' : ' border-foreground text-foreground'}`}
-        style={night ? { color: NIGHT_TONE.fg, borderColor: NIGHT_TONE.fg } : undefined}
+        className={`border-b-2 pb-1 font-mono text-xs font-medium ${night ? 'border-stage-paper text-stage-paper' : 'border-foreground text-foreground'}`}
       >
-        {chunk ? t('viewerShell.chunkError.loadFailed', { label: translatedLabel }) : t('viewerShell.chunkError.crashed', { label: translatedLabel })}
+        {message}
       </span>
       <span
-        className={night ? 'max-w-[280px] text-2xs' : 'max-w-[280px] text-2xs text-muted-foreground'}
-        style={night ? { color: NIGHT_TONE.dim } : undefined}
+        className={night ? 'max-w-70 text-2xs' : 'max-w-70 text-2xs text-muted-foreground'}
+        style={night ? { color: 'var(--stage-paper-dim)' } : undefined}
       >
-        {chunk
-          ? t('viewerShell.chunkError.loadFailedDetail')
-          : t('viewerShell.chunkError.crashedDetail')}
+        {detail}
       </span>
-      <button
-        type="button"
+      {reloadHelps && <PlainButton
         // A stale chunk keeps the open models across the reload; a crash does
         // not, so reopening cannot replay whatever crashed.
-        onClick={() => (chunk ? reloadKeepingOpenModels('user') : window.location.reload())}
+        onClick={reload}
         className={
           night
-            ? 'mt-1 inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-2xs transition-opacity hover:opacity-80'
+            ? 'mt-1 inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-2xs text-stage-paper transition-opacity hover:opacity-80'
             : 'mt-1 inline-flex items-center gap-1.5 border border-input px-2.5 py-1 font-mono text-2xs transition-colors hover:bg-accent'
         }
-        style={night ? { borderColor: NIGHT_TONE.dim, color: NIGHT_TONE.fg } : undefined}
+        style={night ? { borderColor: 'var(--stage-paper-dim)' } : undefined}
       >
         <RefreshCw className="h-3 w-3" aria-hidden />
         {t('viewerShell.chunkError.reload')}
-      </button>
+      </PlainButton>}
     </div>
   );
 }

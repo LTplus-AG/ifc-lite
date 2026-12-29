@@ -117,6 +117,20 @@ describe('STEP type-assignment retyping #11500', () => {
     expect(warnings.join('\n')).toContain('The empty relationship was withheld.');
   });
 
+  it.each([
+    ['(#3)', true], ['/* type */ ( #3 /* , */ )', true], ['(#3,#5)', false], ["('#3')", false],
+  ])('reads the type of a relationship that lists it as %s #14448', async (type, removed) => {
+    const bytes = new TextEncoder().encode([
+      'ISO-10303-21;', 'HEADER;', "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+      "#1=IFCWALL('w',$,$,$,$,$,$,$,.STANDARD.);", "#2=IFCWALL('x',$,$,$,$,$,$,$,.STANDARD.);",
+      "#3=IFCWALLTYPE('t',$,$,$,$,$,$,$,$,.STANDARD.);", "#5=IFCWALLTYPE('u',$,$,$,$,$,$,$,$,.STANDARD.);",
+      `#4=IFCRELDEFINESBYTYPE('r',$,$,$,(#1,#2),${type});`, 'ENDSEC;', 'END-ISO-10303-21;',
+    ].join('\n')).buffer;
+    const { lines, warnings } = await exportRetyped(bytes, [{ entityId: 1, entityType: 'IfcSlab' }]);
+    expect(lines).toContain(`#4=IFCRELDEFINESBYTYPE('r',$,$,$,(${removed ? '#2' : '#1,#2'}),${type});`);
+    expect(warnings.filter(w => w.includes('lost its type assignment'))).toHaveLength(removed ? 1 : 0);
+  });
+
   it('retains an assignment to a valid parent type', async () => {
     const { lines, relation, warnings } = await exportRetype('#1', 'IfcWallStandardCase');
     expect(lines.some(line => line.startsWith('#1=IFCWALLSTANDARDCASE('))).toBe(true);

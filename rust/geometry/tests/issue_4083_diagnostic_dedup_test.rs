@@ -2,16 +2,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! #4083 (double-count half, separable subset of the still-open determinism
-//! issue): the over-collapse control the fix must NOT trip.
+//! #4083: two different failing items that share a cache both count.
 //!
-//! `issue_4067_diagnostic_cache_repro.rs`'s
-//! `barrier_controlled_concurrent_miss_does_not_double_count` proves two
-//! racing MISSES of the SAME structural item collapse to one diagnostic. That
-//! alone does not prove the collapse is scoped to `item_dedup_key` rather
-//! than, say, "the second CSG failure recorded against a shared cache is
-//! always dropped" — a bug that would silently undercount two REAL,
-//! independent defects on two different elements. This file is that check:
+//! `issue_4067_diagnostic_cache_repro.rs` covers one structural item used by
+//! two products. This file is the control for two REAL, independent defects:
 //! two structurally DISTINCT open-topology unions, sharing one
 //! `ItemDedupCache`, must both be counted.
 
@@ -180,11 +174,8 @@ fn kernel_error_count(router: &GeometryRouter) -> usize {
 }
 
 /// Two structurally DISTINCT open-topology unions, sharing ONE
-/// `ItemDedupCache`, must both record their own tear diagnostic — the #4083
-/// double-count fix's per-`item_dedup_key` claim must not conflate them just
-/// because they share a cache. If this collapsed to 1 the fix would be
-/// undercounting real, independent defects, which #4083's brief calls out as
-/// worse than the double-count bug itself.
+/// `ItemDedupCache`, must both record their own tear diagnostic: sharing a
+/// cache must not conflate them.
 #[test]
 fn distinct_structural_items_sharing_a_cache_both_count() {
     let shared: ItemDedupCache = GeometryRouter::new_dedup_cache();

@@ -146,11 +146,14 @@ impl<K> SchemaSlot<K> {
     /// Whether `schema` declares the owning entity (`IfcLinearPlacement`, `IfcAlignment`, etc.).
     #[inline]
     pub fn entity_declared_in(self, schema: SchemaVersion) -> bool {
-        if (self.declared_mask & DERIVE_DECLARED_FROM_OWNER) != 0 {
-            return IfcType::from_id(self.owner)
-                .is_some_and(|owner| schema.attribute_names(owner.as_str()).is_some());
-        }
-        (self.declared_mask & (1u8 << schema_ordinal(schema))) != 0
+        let mask = if (self.declared_mask & DERIVE_DECLARED_FROM_OWNER) != 0 {
+            IfcType::from_id(self.owner)
+                .and_then(|owner| owner.known_tag())
+                .map_or(0, |tag| crate::generated::slots::KNOWN_SCHEMA_MASKS[tag as usize])
+        } else {
+            self.declared_mask
+        };
+        (mask & (1u8 << schema_ordinal(schema))) != 0
     }
 
     /// The slot as `schema` lays it out, or `None` when absent in that schema.

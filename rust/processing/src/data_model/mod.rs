@@ -4,6 +4,7 @@
 
 //! Data model extraction service - extracts properties, relationships, and spatial hierarchy.
 
+mod aggregate_parent;
 mod classifications;
 mod documents;
 mod jobs;
@@ -22,17 +23,20 @@ mod inherit;
 mod properties;
 mod property_value;
 mod quantities;
+mod refused;
 mod relationships;
 mod rooted;
 mod scan;
 mod slots;
 mod spatial;
 mod types;
+mod units;
 
 pub(crate) use material_rows::extract_materials_from_spans;
 pub(crate) use property_value::property_reference_label;
 pub use rooted::DataModelEntities;
 pub use spatial::extract_elevation_if_storey;
+pub(crate) use aggregate_parent::AggregateParents;
 pub use types::*;
 
 use classifications::extract_classifications;
@@ -44,6 +48,7 @@ use material_units::MaterialUnitContext;
 use metadata::extract_entity_metadata;
 use properties::extract_properties;
 use quantities::extract_quantities;
+use refused::RefusedRecords;
 use relationships::extract_relationships;
 use scan::scan_entity_jobs;
 use spatial::build_spatial_hierarchy;
@@ -123,6 +128,8 @@ where
     // Build entity index (shared across all extractors)
     let entity_index = Arc::new(build_entity_index(content));
 
+    let refusals = RefusedRecords::default();
+
     let all_entities = scan_entity_jobs(content);
     let total_entities = all_entities.len();
 
@@ -142,7 +149,7 @@ where
             if prefilter {
                 None
             } else {
-                Some(extract_entity_metadata(&all_entities, content, &entity_index))
+                Some(extract_entity_metadata(&all_entities, content, &entity_index, &refusals))
             }
         },
         || {
@@ -151,21 +158,21 @@ where
                     rayon::join(
                         || {
                             if options.properties {
-                                extract_properties(&buckets.property_sets, content, &entity_index)
+                                extract_properties(&buckets.property_sets, content, &entity_index, &refusals)
                             } else {
                                 Vec::new()
                             }
                         },
                         || {
                             if options.quantities {
-                                extract_quantities(&buckets.quantity_sets, content, &entity_index)
+                                extract_quantities(&buckets.quantity_sets, content, &entity_index, &refusals)
                             } else {
                                 Vec::new()
                             }
                         },
                     )
                 },
-                || extract_relationships(&all_entities, content, &entity_index),
+                || extract_relationships(&all_entities, content, &entity_index, &refusals),
             )
         },
     );
@@ -174,12 +181,12 @@ where
     // `IfcMaterial` by `definition_id` / `material_id`, rows that carry no
     // GlobalId and that nothing else references. See `rooted::metadata_jobs`.
     let Associations {
-        length_unit_scale,
+        material_units,
         classifications,
         materials,
         documents,
         refused,
-    } = extract_associations(content, &entity_index, &buckets, &relationships);
+    } = extract_associations(content, &entity_index, &buckets, &relationships, &refusals);
 
     let entities = entities.unwrap_or_else(|| {
         let jobs = rooted::metadata_jobs(
@@ -194,7 +201,7 @@ where
                 documents: &documents,
             },
         );
-        extract_entity_metadata(&jobs, content, &entity_index)
+        extract_entity_metadata(&jobs, content, &entity_index, &refusals)
     });
 
     // Build spatial hierarchy (depends on relationships and entities)
@@ -203,8 +210,12 @@ where
         &entities,
         content,
         &entity_index,
-        length_unit_scale,
+        &material_units,
+        &refusals,
     );
+    let unreadable_length_project = material_units.unreadable_project;
+    drop(material_units);
+    refusals.warn(content);
 
     let extract_time = extract_start.elapsed();
     tracing::info!(
@@ -237,13 +248,21 @@ where
     // needs the extracted row, so it runs here -- on the narrowed table rather
     // than on every instance in the file. A no-op for `All`.
     options.entities.apply(&mut model);
-    DataModelExtraction { model, total_entities }
+    units::fill_units(
+        content,
+        &entity_index,
+        &buckets.project_libraries,
+        &model.relationships,
+        &mut model.property_sets,
+        &mut model.quantity_sets,
+    );
+    DataModelExtraction { model, total_entities, unreadable_length_project }
 }
 
 /// The `IfcRelAssociates*` tables, with the length-unit scale they resolve
 /// against.
 struct Associations {
-    length_unit_scale: f64,
+    material_units: MaterialUnitContext,
     classifications: Vec<ClassificationAssociation>,
     materials: Vec<MaterialAssociation>,
     documents: Vec<DocumentAssociation>,
@@ -259,37 +278,32 @@ fn extract_associations(
     entity_index: &Arc<EntityIndex>,
     buckets: &JobBuckets,
     relationships: &[Relationship],
+    refusals: &RefusedRecords,
 ) -> Associations {
-    // Extract length unit scale (e.g., 0.001 for millimeters) from the model's
-    // project, found by the one locator. Data path: main's value, never a
-    // refusal (#7678); the decoder is lossless.
+    // A scalar alone cannot distinguish absent units from failed reads.
+    // Use the same verified project order as the metadata (#15311).
     let mut unit_decoder = EntityDecoder::with_arc_index(content, entity_index.clone());
-    let project_ids = ifc_lite_core::find_project_ids(content);
-    let length_unit_scale = unit_decoder.length_unit_scale();
-    tracing::debug!(
-        length_unit_scale = length_unit_scale,
-        "Extracted length unit scale"
-    );
-    // Materials need the length-unit scale to report layer thickness in metres.
-    let material_units = MaterialUnitContext::new(
-        &project_ids, relationships, &mut unit_decoder, length_unit_scale,
-    );
+    refusals.watch(&mut unit_decoder);
+    let project_ids = unit_decoder.project_ids();
+    let material_units = MaterialUnitContext::new(&project_ids, relationships, &mut unit_decoder);
+    refusals.collect(&unit_decoder);
 
     let ((classifications, materials), documents) = rayon::join(
         || {
             rayon::join(
-                || extract_classifications(&buckets.rel_classifications, content, entity_index),
+                || extract_classifications(&buckets.rel_classifications, content, entity_index, refusals),
                 || {
                     extract_materials(
                         &buckets.rel_materials,
                         content,
                         entity_index,
+                        refusals,
                         &material_units,
                     )
                 },
             )
         },
-        || extract_documents(&buckets.rel_documents, content, entity_index),
+        || extract_documents(&buckets.rel_documents, content, entity_index, refusals),
     );
 
     // A table over its budget is not served truncated: the refusal travels
@@ -300,12 +314,16 @@ fn extract_associations(
     };
 
     Associations {
-        length_unit_scale,
+        material_units,
         classifications,
         materials,
         documents,
         refused,
     }
+}
+
+pub(crate) fn unreadable_length_message(id: u32) -> String {
+    format!("This file's length unit cannot be read (IfcProject #{id}).")
 }
 
 /// Collect the `RelatedObjects` (attribute 4) entity ids of an `IfcRelAssociates*`.

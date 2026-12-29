@@ -8,6 +8,7 @@ import { useTranslation } from '@/i18n';
 import { reportRingCounts, requirementRingCounts, type ReportSummary } from '@/lib/validation/report-summary';
 import type { ManualCounts } from '@/lib/validation/manual/checklist-summary';
 import { RING_BUCKETS, ringSvg } from '@/lib/validation/manual/ring';
+import { DOCUMENT_PREVIEW_MUTED_TEXT_CLASS } from '../document/preview-theme';
 import { ManualValidationLegend } from './ManualValidationRing';
 
 function BenchmarkRing({ counts, passRate, name, caption }: { counts: ManualCounts; passRate: number; name: string; caption?: string }) {
@@ -35,7 +36,7 @@ export function ValidationBenchmark({ summary, name, paper = false, notCheckedSp
     <div>
       {/* An engine report evaluates every applicable entity, so an empty
           "Not checked" entity row only contradicts the specification line (#8204). */}
-      <ManualValidationLegend counts={counts} mutedClassName={paper ? 'text-neutral-600' : undefined}
+      <ManualValidationLegend counts={counts} mutedClassName={paper ? DOCUMENT_PREVIEW_MUTED_TEXT_CLASS : undefined}
         buckets={counts.unanswered === 0 ? RING_BUCKETS.filter((bucket) => bucket !== 'unanswered') : undefined} />
       {/* Zero-match specifications have no entities to put in the ring.
           Keep their unit explicit instead of inventing an unchecked entity. */}

@@ -69,6 +69,9 @@ describe('mergeGeometryDiagnostics', () => {
       expect(mergeGeometryDiagnostics(a, measured)?.silentNoOps).toBe(4);
     }
     expect(mergeGeometryDiagnostics(legacy, legacy)).toMatchObject({ schemaVersion: 5, silentNoOps: 18 });
+    // Schema 7 changed the failure counts only, so its no-ops still add up.
+    const current = make({ schemaVersion: 7, silentNoOps: 3 });
+    expect(mergeGeometryDiagnostics(measured, current)).toMatchObject({ schemaVersion: 7, silentNoOps: 5 });
   });
 
   it('sums oversizedRefDrops, treating an absent counter as 0 (pre-#3752 payloads)', () => {

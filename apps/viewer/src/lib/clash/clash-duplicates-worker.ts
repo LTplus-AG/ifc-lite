@@ -7,7 +7,6 @@ import {
   DUPLICATES_RULE,
   type AABB, type Clash, type ClashProgress, type ClashResult, type ClashSeverity, type Vec3,
 } from '@ifc-lite/clash';
-import { releasedGeometryMetadataVersion } from '@/lib/geometry-backing/released-geometry-metadata';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import { maybeYield, mergeSortAsync, summarizeAsync } from './clash-publish-prep';
 import { buildClashCatalog } from './clash-catalog';
@@ -15,6 +14,7 @@ import {
   catalogClashPairId, catalogElementRef, computeExactElementAabb, createCompactRuleCoverage,
   decodeCatalogElementGeometry, pairKeyForCatalog, type ClashCatalog, type SharedCoverageTable,
 } from './clash-catalog-geom';
+import { assertShapesHeld, readAgainWhenReleased } from './clash-released-shapes';
 import { createLazyElementTypesBuilder } from './clash-page-reduce';
 import { ClashWorkerPool } from './clash-worker-pool';
 import type { WorkerClashRunOutput } from './clash-worker-runner';
@@ -82,19 +82,26 @@ export async function prepareDuplicateSweep(catalog: ClashCatalog, signal?: Abor
   return { exactAabbs, sharedTable, coverage };
 }
 
-export async function runDuplicatesWithWorkers(opts: {
+interface WorkerDuplicateScanOptions {
   positionTolerance: number; exactTolerance?: number; signal?: AbortSignal; onProgress?: (p: ClashProgress) => void;
-}): Promise<(WorkerClashRunOutput & { geometryRevision: number }) | 'empty' | 'incomplete'> {
+}
+type WorkerDuplicateScanOutput = WorkerClashRunOutput | 'empty' | 'incomplete';
+
+/** Scan for duplicates, again when shapes were released from memory during it (#14887). */
+export function runDuplicatesWithWorkers(opts: WorkerDuplicateScanOptions): Promise<WorkerDuplicateScanOutput> {
+  return readAgainWhenReleased<WorkerDuplicateScanOutput>(opts.signal, () => scanWithWorkers(opts), () => 'incomplete');
+}
+
+async function scanWithWorkers(opts: WorkerDuplicateScanOptions): Promise<WorkerDuplicateScanOutput> {
   const { positionTolerance, exactTolerance = 0.001, signal, onProgress } = opts;
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   onProgress?.({ phase: 'broad', rule: DUPLICATES_RULE.id, done: 0, total: 0 });
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
-  // During a catalog yield, CPU release can empty a mesh before its row is admitted.
-  const revision = releasedGeometryMetadataVersion();
   const catalog = await buildClashCatalog(signal);
-  if (revision !== releasedGeometryMetadataVersion()) return 'incomplete';
+  // Without a released part, nothing the scan can do about it: a shape has no usable bounds.
+  const incomplete = () => { for (const parts of catalog.flatParts) if (parts) assertShapesHeld(parts); return 'incomplete' as const; };
   const sweep = await prepareDuplicateSweep(catalog, signal);
-  if (!sweep) return catalog.count ? 'incomplete' : 'empty';
+  if (!sweep) return catalog.count ? incomplete() : 'empty';
   const { exactAabbs, sharedTable, coverage } = sweep;
   const pool = new ClashWorkerPool(1);
   const onAbort = () => pool.dispose();
@@ -114,23 +121,20 @@ export async function runDuplicatesWithWorkers(opts: {
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
 
   const clashes = await refineDuplicateCandidates(catalog, exactAabbs, packed, signal);
-  if (!clashes) return 'incomplete';
+  if (!clashes) return incomplete();
   const result: ClashResult = {
     clashes, summary: await summarizeAsync(clashes, signal), rulesRun: [DUPLICATES_RULE], ruleCoverage: [coverage],
     settings: { tolerance: positionTolerance, excludeVoidsAndHosts: true },
   };
-  if (revision !== releasedGeometryMetadataVersion()) return 'incomplete';
   const buildElementTypes = createLazyElementTypesBuilder(sharedTable, catalog.tags, catalog.count);
-  return { result, geometryRevision: revision, federationIdentity: catalog.federationIdentity, exclusions: catalog.exclusions, rules: [], buildElementTypes };
+  return { result, federationIdentity: catalog.federationIdentity, exclusions: catalog.exclusions, rules: [], buildElementTypes };
 }
 
 export async function refineDuplicateCandidates(
   catalog: ClashCatalog, exactAabbs: Float64Array, packed: Uint32Array, signal?: AbortSignal,
 ): Promise<Clash[] | null> {
-  const revision = releasedGeometryMetadataVersion(); // Also covers cache hits across yields.
   const sigCache = new Map<number, ShapeSig>();
   const signatureOf = async (idx: number) => {
-    if (hasReleasedPart(catalog, idx)) return null;
     const { positions, indices } = decodeCatalogElementGeometry(catalog, idx);
     const sig = await computeMeshSignature(positions, indices, signal);
     sigCache.set(idx, sig);
@@ -150,8 +154,8 @@ export async function refineDuplicateCandidates(
     )) continue;
 
     if (exact) {
+      if (hasReleasedPart(catalog, i) || hasReleasedPart(catalog, j)) return null; // also when its shape is known already
       const a = sigCache.get(i) ?? await signatureOf(i), b = sigCache.get(j) ?? await signatureOf(j);
-      if (!a || !b || revision !== releasedGeometryMetadataVersion()) return null;
       exact = sameShape(a, b);
     }
     const severity: ClashSeverity = exact ? 'major' : 'minor';

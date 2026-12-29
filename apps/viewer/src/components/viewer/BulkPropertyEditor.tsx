@@ -43,7 +43,7 @@ import { BulkPreviewAlert } from './BulkPreviewAlert';
 import { emptyFilterGroup } from '@ifc-lite/rules';
 import { resolveBulkQueryIds, useBulkQueryTargets } from './useBulkQueryTargets';
 
-import { parseBulkSetPropertyValue, type BulkParseResult } from './bulk-property-value';
+import { parseBulkSetAttributeValue, parseBulkSetPropertyValue, type BulkParseResult } from './bulk-property-value';
 import { BulkExecutionResult, type BulkRuntimeFailure } from './BulkExecutionResult';
 import { BulkExecutionProgress } from './BulkExecutionProgress';
 import { BulkActionConfig } from './bulk-property-editor-action-config';
@@ -133,7 +133,9 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
     } else if (actionType === 'DELETE_PROPERTY') {
       action = { type: 'DELETE_PROPERTY', psetName: targetPset, propName: targetProp };
     } else {
-      action = { type: 'SET_ATTRIBUTE', attribute: targetProp, value: targetValue };
+      const parsed = parseBulkSetAttributeValue(targetValue, t);
+      if (!parsed.ok) return parsed;
+      action = { type: 'SET_ATTRIBUTE', attribute: targetProp, value: parsed.value };
     }
     return { ok: true, action };
   }, [actionType, targetPset, targetProp, targetValue, valueType, t]);

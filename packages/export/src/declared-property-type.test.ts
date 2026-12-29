@@ -76,13 +76,14 @@ ENDSEC;
 DATA;
 #1=IFCPROJECT('0OSuGGYUFyIf0LtE29OSuG',$,'My Project',$,$,$,$,$,$);
 #8=IFCWALL('0OSuGGYUFyIf0LtE29OSuH',$,'Existing Wall',$,$,$,$,$,$);
-#50=IFCPROPERTYSET('0OSuGGYUFyIf0LtE29OSuQ',$,'Pset_Constrained',$,(#51,#52,#53,#54,#55,#56));
+#50=IFCPROPERTYSET('0OSuGGYUFyIf0LtE29OSuQ',$,'Pset_Constrained',$,(#51,#52,#53,#54,#55,#56,#57));
 #51=IFCPROPERTYSINGLEVALUE('Thickness',$,IFCPOSITIVELENGTHMEASURE(5.),$);
 #52=IFCPROPERTYSINGLEVALUE('Clearance',$,IFCNONNEGATIVELENGTHMEASURE(4.),$);
 #53=IFCPROPERTYSINGLEVALUE('Ratio',$,IFCNORMALISEDRATIOMEASURE(0.5),$);
 #54=IFCPROPERTYSINGLEVALUE('Scale',$,IFCPOSITIVERATIOMEASURE(2.),$);
 #55=IFCPROPERTYSINGLEVALUE('Slope',$,IFCPOSITIVEPLANEANGLEMEASURE(0.4),$);
 #56=IFCPROPERTYSINGLEVALUE('Leaves',$,IFCPOSITIVEINTEGER(3),$);
+#57=IFCPROPERTYSINGLEVALUE('RecordedAt',$,IFCTIMESTAMP(3),$);
 #58=IFCRELDEFINESBYPROPERTIES('0OSuGGYUFyIf0LtE29OSuR',$,$,$,(#8),#50);
 ENDSEC;
 END-ISO-10303-21;`;
@@ -264,6 +265,18 @@ describe('a regeneration leaves its neighbours’ declared types alone', () => {
 });
 
 describe('a constrained declared type is not reused for a value it cannot hold', () => {
+  it.each(['IFC4', 'IFC4X3'] as const)('keeps whole-number property types after rounding in %s (#14986)', async (schema) => {
+    const store = await parse(CONSTRAINED_IFC.replace("FILE_SCHEMA(('IFC4'));", `FILE_SCHEMA(('${schema}'));`));
+    const view = sourceBackedView(store);
+    view.setProperty(WALL_ID, 'Pset_Constrained', 'Leaves', 2.5, PropertyValueType.Integer);
+    view.setProperty(WALL_ID, 'Pset_Constrained', 'RecordedAt', 2.5, PropertyValueType.Integer);
+
+    const { content } = new StepExporter(store, view).export({ schema });
+    const text = new TextDecoder().decode(content);
+    expect(text).toContain("IFCPROPERTYSINGLEVALUE('Leaves',$,IFCPOSITIVEINTEGER(3),$)");
+    expect(text).toContain("IFCPROPERTYSINGLEVALUE('RecordedAt',$,IFCTIMESTAMP(3),$)");
+  });
+
   it('an edit that violates the WHERE rule relaxes to the unconstrained ancestor', async () => {
     const store = await parse(CONSTRAINED_IFC);
     const view = sourceBackedView(store);
@@ -275,7 +288,7 @@ describe('a constrained declared type is not reused for a value it cannot hold',
     view.setProperty(WALL_ID, 'Pset_Constrained', 'Ratio', 2, PropertyValueType.Real);
     view.setProperty(WALL_ID, 'Pset_Constrained', 'Scale', 0, PropertyValueType.Real);
     view.setProperty(WALL_ID, 'Pset_Constrained', 'Slope', -0.4, PropertyValueType.Real);
-    view.setProperty(WALL_ID, 'Pset_Constrained', 'Leaves', 0, PropertyValueType.Integer);
+    view.setProperty(WALL_ID, 'Pset_Constrained', 'Leaves', 0.4, PropertyValueType.Integer);
 
     const text = exportText(store, view);
 

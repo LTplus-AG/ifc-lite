@@ -129,10 +129,34 @@ struct Pending {
 }
 
 enum ChildControl {
-    /// The selected processor alone (merged and type-map sources).
-    Item(ItemControl),
+    /// The selected processor alone (merged and type-map sources), and its
+    /// failure count before a boolean (`mapped_boolean_mark`).
+    Item(ItemControl, Option<usize>),
     /// Wrapped by the content-dedup and hash caches (styled sources).
     Cache(CacheControl),
+}
+
+impl ChildControl {
+    /// How the mesh of `item`, meshed by this control, merges. A plain item's
+    /// boolean failures are reported first.
+    fn merging(self, item: &DecodedEntity, mesh: Mesh, router: &GeometryRouter) -> Merging {
+        match self {
+            Self::Item(_, mark) => {
+                router.finish_mapped_boolean(item, mark);
+                Merging::Item(mesh)
+            }
+            Self::Cache(_) => Merging::Styled(item.id, mesh),
+        }
+    }
+
+    /// The `error` that ended `item`, once the boolean failures of a plain item
+    /// are reported. The cache controller reports its own.
+    fn failed(self, item: &DecodedEntity, error: crate::Error, router: &GeometryRouter) -> crate::Error {
+        if let Self::Item(_, mark) = self {
+            router.finish_failed_item(item, mark, &error);
+        }
+        error
+    }
 }
 
 enum Merging {
@@ -298,7 +322,7 @@ impl<'a> MappingControl<'a> {
         Ok(match &self.action {
             Action::Enter(_) | Action::EnterStyled(_) | Action::EnterTypeMap | Action::SharedItems(..)
             | Action::StyledItems(_) | Action::Texture(_) | Action::Origin => Some(ProgramStage::Source),
-            Action::Child(_, ChildControl::Item(control)) => return control.stage(),
+            Action::Child(_, ChildControl::Item(control, _)) => return control.stage(),
             Action::Child(_, ChildControl::Cache(control)) => return control.stage(),
             Action::Merge(_) | Action::Finish | Action::TypeFinish(_) | Action::Place(_) | Action::Placeholder(_) => {
                 Some(ProgramStage::Numerical)

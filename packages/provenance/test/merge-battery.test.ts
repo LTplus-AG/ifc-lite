@@ -26,10 +26,22 @@ import { applyOps, DEFAULT_MERGE_SEMANTICS, type MergeSemantics } from '../src/m
 
 /** 400, not 150: under the B4.2 coupled semantics the battery must show the
  *  spatial rule producing TRUE conflicts on its own, and spatial-only true
- *  conflicts are rare enough (~1% of schedules) that 150 can draw zero. The
- *  run is ~1 s, so the extra schedules are free. */
+ *  conflicts are rare enough (~1% of schedules) that 150 can draw zero. */
 const SCHEDULES = 400;
 const SEED = 20260724;
+
+// Share only the two fixed, non-verifying runs. Each reader gets its own
+// nested tallies and indices. Determinism checks must still run twice.
+function fixedReport<T>(run: () => Promise<T>) {
+  let report: Promise<T> | undefined;
+  return async () => {
+    report ??= run();
+    return structuredClone(await report);
+  };
+}
+
+const shippingReport = fixedReport(() => runMergeBattery({ schedules: SCHEDULES, seed: SEED, verifyEvery: 0 }));
+const ablatedReport = fixedReport(() => runSpatialAblation({ schedules: SCHEDULES, seed: SEED, verifyEvery: 0 }));
 
 describe('runMergeBattery', () => {
   it(`runs ${SCHEDULES} schedules with zero unsound auto-merges and zero certificate failures (the exam invariant)`, async () => {
@@ -63,7 +75,7 @@ describe('runMergeBattery', () => {
   }, 120_000);
 
   it('decomposes flagged schedules by which rule fired, exhaustively', async () => {
-    const report = await runMergeBattery({ schedules: SCHEDULES, seed: SEED, verifyEvery: 0 });
+    const report = await shippingReport();
     const { structuralOnly, spatialOnly, both } = report.byRule;
     expect(structuralOnly.flagged + spatialOnly.flagged + both.flagged).toBe(report.flaggedConflicts);
     for (const tally of [structuralOnly, spatialOnly, both]) {
@@ -87,7 +99,7 @@ describe('runMergeBattery', () => {
     // here means the coupling has been lost and the rule is unfalsifiable
     // again, which per the plan's pre-committed consequence means deleting
     // it.
-    const report = await runMergeBattery({ schedules: SCHEDULES, seed: SEED, verifyEvery: 0 });
+    const report = await shippingReport();
     expect(report.spatialOnlyTrueConflicts).toBeGreaterThan(0);
     expect(report.spatialRuleContributes).toBe(true);
     const spatial = report.byRule.spatialOnly;
@@ -126,7 +138,7 @@ describe('runSpatialAblation: the same schedules with the spatial rule DISABLED'
     // weaker position. A 0 here is a REAL RESULT to report, not a test to
     // relax: it would mean this expectation, and the docstring's claim, are
     // the things that were wrong.
-    const ablation = await runSpatialAblation({ schedules: SCHEDULES, seed: SEED, verifyEvery: 0 });
+    const ablation = await ablatedReport();
     expect(ablation.unsoundAutoMerges).toBeGreaterThan(0);
     expect(ablation.spatialRuleIsLoadBearing).toBe(true);
     // Both failure modes of the coupling show up: a containment rejection in
@@ -144,7 +156,7 @@ describe('runSpatialAblation: the same schedules with the spatial rule DISABLED'
     // The cross-check that runs in the opposite direction to the main
     // battery's `unsoundAutoMerges === 0`: if the full predicate missed even
     // one of these, it would be unsound too.
-    const ablation = await runSpatialAblation({ schedules: SCHEDULES, seed: SEED, verifyEvery: 0 });
+    const ablation = await ablatedReport();
     expect(ablation.unsoundCaughtBySpatialRule).toBe(ablation.unsoundAutoMerges);
     expect(ablation.spatialRuleCatchesAll).toBe(true);
   }, 120_000);
@@ -159,10 +171,7 @@ describe('runSpatialAblation: the same schedules with the spatial rule DISABLED'
     // load-bearing for soundness". Pinned so nobody can later present the
     // ablation as an INDEPENDENT corroborating measurement: it is a
     // re-derivation of the same count through the certificate-issuing path.
-    const [battery, ablation] = await Promise.all([
-      runMergeBattery({ schedules: SCHEDULES, seed: SEED, verifyEvery: 0 }),
-      runSpatialAblation({ schedules: SCHEDULES, seed: SEED, verifyEvery: 0 }),
-    ]);
+    const [battery, ablation] = await Promise.all([shippingReport(), ablatedReport()]);
     expect(ablation.unsoundAutoMerges).toBe(battery.spatialOnlyTrueConflicts);
   }, 120_000);
 
@@ -172,10 +181,7 @@ describe('runSpatialAblation: the same schedules with the spatial rule DISABLED'
     // buckets and never create or destroy one. Turning the rule off can only
     // un-flag the schedules where it fired ALONE: those become auto-merges if
     // they commute and unsound ones if they do not.
-    const [battery, ablation] = await Promise.all([
-      runMergeBattery({ schedules: SCHEDULES, seed: SEED, verifyEvery: 0 }),
-      runSpatialAblation({ schedules: SCHEDULES, seed: SEED, verifyEvery: 0 }),
-    ]);
+    const [battery, ablation] = await Promise.all([shippingReport(), ablatedReport()]);
     const spatialOnly = battery.byRule.spatialOnly;
     expect(ablation.flaggedConflicts).toBe(battery.flaggedConflicts - spatialOnly.flagged);
     expect(ablation.autoMerged).toBe(battery.autoMerged + spatialOnly.falseConflicts);
@@ -304,7 +310,7 @@ describe('what the spatial rule buys, and what the ablation count decomposes int
     // the same events and the whole grid would be uninterpretable.
     const [s, ablation] = await Promise.all([
       runDerivedCutSensitivity({ schedules: SCHEDULES, seed: SEED }),
-      runSpatialAblation({ schedules: SCHEDULES, seed: SEED, verifyEvery: 0 }),
+      ablatedReport(),
     ]);
     expect(s.matched.lazyEnforced.unsoundAutoMerges).toBe(ablation.unsoundAutoMerges);
     expect(s.matched.lazyEnforced.unsoundScheduleIndices).toEqual(ablation.unsoundScheduleIndices);

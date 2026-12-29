@@ -66,10 +66,11 @@ pub(super) fn lower(
         .resolve_ref(axis_attr)?
         .ok_or_else(|| Error::geometry("Failed to resolve Axis".to_string()))?;
 
-    let angle = entity
+    let authored_angle = entity
         .get_float(slot::IfcRevolvedAreaSolid::ANGLE.index())
-        .ok_or_else(|| Error::geometry("RevolvedAreaSolid missing Angle".to_string()))?
-        * decoder.plane_angle_to_radians();
+        .ok_or_else(|| Error::geometry("RevolvedAreaSolid missing Angle".to_string()))?;
+    let radians_per_unit = decoder.plane_angle_to_radians();
+    let angle = authored_angle * radians_per_unit;
 
     // One solid per disjoint admitted profile area.
     profile_processor.arm_solid_budget();
@@ -109,7 +110,7 @@ pub(super) fn lower(
         return Err(refused(decoder, "Direction does not lie in the XY plane (AxisDirectionInXY)"));
     }
 
-    let full_circle = angle.abs() >= std::f64::consts::PI * 1.99;
+    let full_circle = is_full_turn(authored_angle, radians_per_unit);
     // 24 segments for a full revolve at Medium; ~12 per 180° (min 8) for a
     // partial arc. Both scaled by quality; the high upper bound preserves
     // the original uncapped partial-arc count at Medium.
@@ -153,6 +154,25 @@ pub(super) fn lower(
             segments,
         },
     })
+}
+
+/// A rounded degree factor can turn 360° into 6.282 radians. Decide closure
+/// in the authored unit so 360° wraps while 359° keeps both caps (#15566).
+/// Partial sweeps still use the file's exact factor for their last station.
+fn is_full_turn(authored_angle: f64, radians_per_unit: f64) -> bool {
+    use crate::math::tol;
+    use std::f64::consts::{PI, TAU};
+
+    let matches_scale =
+        |scale: f64| (radians_per_unit - scale).abs() <= scale * tol::PLANE_ANGLE_SCALE_REL;
+    let turn = if matches_scale(PI / 180.0) {
+        360.0
+    } else if matches_scale(PI / 200.0) {
+        400.0
+    } else {
+        TAU / radians_per_unit
+    };
+    authored_angle.abs() >= turn * (1.0 - tol::FULL_TURN_REL)
 }
 
 impl RevolvedPlan {
@@ -201,6 +221,7 @@ impl RevolvedPlan {
             rtc_applied: *rtc_applied,
             welded_in_object_frame: false,
             plane_tags: None,
+            restored_needles: Vec::new(),
             origin: [0.0; 3],
             instance_meta: None,
             local_bounds: None,

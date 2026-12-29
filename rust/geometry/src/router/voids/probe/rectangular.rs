@@ -6,6 +6,11 @@ use crate::{Point3, Vector3};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use nalgebra::{Matrix3, Matrix4};
 
+/// Absolute slack added to the 1 % relative edge-length tests on a four-point
+/// rectangle profile, so a zero-length edge does not demand an exact match.
+/// Unit: model units. Local because `math/tol.rs` is at its line budget.
+const RECT_PROFILE_EDGE_SLACK: f64 = 1e-6;
+
 /// The in-plane frame `(off_x, off_y, cos, sin)` of a parameterized profile's
 /// optional Position (attribute 2, an `IfcAxis2Placement2D`), read through the
 /// canonical [`Axis2Placement::read_2d`]. `$` is the identity frame, as IFC
@@ -113,7 +118,8 @@ impl GeometryRouter {
                     }
                     coords = corners;
                 }
-                if coords.len() != 4 {
+                // A non-finite vertex has no box, and NaN passes every `>` test below.
+                if coords.len() != 4 || coords.iter().any(|c| !(c.0.is_finite() && c.1.is_finite())) {
                     return None;
                 }
                 // General 4-point RECTANGLE — axis-aligned OR rotated in-plane. Compute the
@@ -133,12 +139,21 @@ impl GeometryRouter {
                 }
                 // Rectangle: adjacent edges perpendicular AND opposite edges equal length.
                 let dot = (e0.0 * e1.0 + e0.1 * e1.1) / (xd * yd);
-                if dot.abs() > 0.01 || (len(e2) - xd).abs() > xd * 0.01 + 1e-6 {
+                if dot.abs() > 0.01 || (len(e2) - xd).abs() > xd * 0.01 + RECT_PROFILE_EDGE_SLACK {
+                    return None;
+                }
+                // Equal length is not opposite: (0,0),(1,0),(1,1),(1,2) is a
+                // triangle whose third "edge" runs on along the second, and
+                // (0,0),(1,0),(1,1),(2,1) a bowtie whose third repeats the first.
+                // Each closing edge must run back along its opposite.
+                let e3 = edge(3);
+                if len((e0.0 + e2.0, e0.1 + e2.1)) > xd * 0.01 + RECT_PROFILE_EDGE_SLACK
+                    || len((e1.0 + e3.0, e1.1 + e3.1)) > yd * 0.01 + RECT_PROFILE_EDGE_SLACK
+                {
                     return None;
                 }
                 // The historical frame accepts slightly skewed quads. Only a
                 // parallelogram with perpendicular sides certifies no overlap.
-                let e3 = edge(3);
                 let tol = 16.0 * f64::EPSILON;
                 let rectangular = dot.abs() <= tol
                     && len((e0.0 + e2.0, e0.1 + e2.1)) <= tol * xd

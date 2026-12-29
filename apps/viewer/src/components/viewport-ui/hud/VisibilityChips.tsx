@@ -11,6 +11,7 @@ import { activeVisibilityReasons, hiddenTypeToggles, resetVisibilityReasons, typ
 import { useViewerStore, type ViewerState } from '@/store';
 import { HudChip } from './HudChip';
 import { HudItem } from './HudItem';
+import { PlainButton } from '@/components/ui/plain-button';
 
 /** Reasons that narrow the view to a chosen subset: an active filter, worn in
  *  the shared active state (#8802 R4). Hides and exclusions stay neutral. */
@@ -69,6 +70,7 @@ export function VisibilityChips() {
     // still cover them via `resetVisibilityReasons`), just not in this list.
     const reasons = activeVisibilityReasons(state).filter((r) => r.id !== 'section' && r.id !== 'measurements');
     return { reasons, counts: reasonCounts(state) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the reasons are read from the live store state; visibilityInputs holds the fields the listed reasons use and is their change key.
   }, [visibilityInputs]);
 
   if (reasons.length === 0) return null;
@@ -126,13 +128,12 @@ export function VisibilityChips() {
       })}
       {reasons.length >= 2 && (
         <HudChip icon={<RotateCcw className="h-3.5 w-3.5" />}>
-          <button
-            type="button"
+          <PlainButton
             onClick={() => resetVisibilityReasons(useViewerStore)}
-            className="text-left"
+            className="text-left focus-visible:ring-inset"
           >
             {t('visibilityChips.resetEverything')}
-          </button>
+          </PlainButton>
         </HudChip>
       )}
     </HudItem>

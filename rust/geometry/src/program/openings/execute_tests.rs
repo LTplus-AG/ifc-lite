@@ -10,7 +10,7 @@ use crate::{Error, GeometryRouter, Mesh, Point3, TessellationQuality, Vector3};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, PoisonError};
 
-const ID: u32 = 91_109;
+pub(super) const ID: u32 = 91_109;
 
 /// A closed axis-aligned box centred at `x` on X.
 fn box_mesh(x: f64, half: [f64; 3]) -> Mesh {
@@ -51,7 +51,7 @@ fn box_mesh(x: f64, half: [f64; 3]) -> Mesh {
 /// Two closed boxes flank the host centre a hair off its faces: their AABB
 /// engulfs the host, their solid does not, and the near-coplanar overlaps
 /// exhaust an element cap of 1 inside the real exact subtraction.
-fn capped_fixture() -> (Mesh, VoidContext) {
+pub(super) fn capped_fixture() -> (Mesh, VoidContext) {
     let mut cutter = box_mesh(-0.8, [0.5, 0.15 + 1.3e-4, 1.0 + 1.7e-4]);
     cutter.merge(&box_mesh(0.8, [0.5, 0.15 + 1.3e-4, 1.0 + 1.7e-4]));
     let (lo, hi) = cutter.bounds();
@@ -66,7 +66,7 @@ fn capped_fixture() -> (Mesh, VoidContext) {
 }
 
 /// Run `cut` under an element cap of 1, serialised with the other cap users.
-fn capped<T>(cut: impl FnOnce() -> T) -> T {
+pub(super) fn capped<T>(cut: impl FnOnce() -> T) -> T {
     let _lock = budget::GLOBAL_CAP_LOCK
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
@@ -86,7 +86,7 @@ fn account() -> ExecutionAccount {
 }
 
 /// The one reached failure is published, attributed, summarised, and only once.
-fn assert_failure_once(router: &GeometryRouter) -> crate::router::HostOpeningDiagnostic {
+pub(super) fn assert_failure_once(router: &GeometryRouter) -> crate::router::HostOpeningDiagnostic {
     let failures = router.take_csg_failures();
     assert_eq!(failures.len(), 1);
     assert_eq!(failures[&ID].len(), 1);

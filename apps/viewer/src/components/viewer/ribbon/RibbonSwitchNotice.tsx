@@ -15,6 +15,7 @@
  * the one message on their first screen. See `isReturningVisitor`.
  */
 
+import { PlainButton } from '@/components/ui/plain-button';
 import { isTourIdAvailable } from '@/lib/tours/tour-availability';
 import { useMemo, useState } from 'react';
 import { PanelTop, X } from 'lucide-react';
@@ -71,6 +72,7 @@ export function RibbonSwitchNotice() {
   const tourDone = useMemo(() => {
     const tour = getTour('ribbon');
     return tour ? isTourCompleted(tour.id, tour.version) : false;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tourStatus is the change key: completion is read from localStorage, which changes when a tour ends
   }, [tourStatus]);
 
   if (dismissed || tourDone || tourStatus !== 'idle') return null;
@@ -89,7 +91,7 @@ export function RibbonSwitchNotice() {
       </span>
       {!isMobile && isTourIdAvailable('ribbon') && (
         <>
-          <button
+          <PlainButton
             className="shrink-0 font-medium text-primary underline-offset-2 hover:underline"
             onClick={() => {
               close('start_tour');
@@ -97,18 +99,18 @@ export function RibbonSwitchNotice() {
             }}
           >
             {t('ribbon.notice.showTour')}
-          </button>
+          </PlainButton>
           <span aria-hidden="true" className="text-muted-foreground/40">|</span>
         </>
       )}
       <div className="flex-1" />
-      <button
+      <PlainButton
         aria-label={t('ribbon.notice.dismissAriaLabel')}
         className="shrink-0 rounded p-0.5 text-muted-foreground/60 hover:bg-muted hover:text-muted-foreground"
         onClick={() => close('dismiss')}
       >
         <X className="h-3 w-3" />
-      </button>
+      </PlainButton>
     </div>
   );
 }

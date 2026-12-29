@@ -2,41 +2,54 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
+import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { createElementFieldReader } from '@/lib/charts/element-field-reader';
 import { effectiveScheduleGroups } from '@/lib/effective-spatial-groups';
 import type { OverlayRtcContext } from '../lib/overlay-parse/rtc-context.js';
 
-/** Stable value key for the live lookups used by buildParseResult's buckets. */
+const NUMBER = new Float64Array(1);
+const WORDS = new Uint32Array(NUMBER.buffer);
+
+/** One 32-bit lane over the four words of an (id, value) pair, avalanched so lanes can be summed. */
+function mixPair(id0: number, id1: number, value0: number, value1: number, seed: number, factor: number): number {
+  let hash = seed;
+  hash = Math.imul(hash ^ id0, factor); hash ^= hash >>> 15;
+  hash = Math.imul(hash ^ id1, factor); hash ^= hash >>> 15;
+  hash = Math.imul(hash ^ value0, factor); hash ^= hash >>> 15;
+  hash = Math.imul(hash ^ value1, factor); hash ^= hash >>> 13;
+  hash = Math.imul(hash, 0xc2b2ae35);
+  return hash ^ (hash >>> 16);
+}
+
+/**
+ * Value key for the live lookups used by buildParseResult's buckets. It lives
+ * only in this session's in-memory caches.
+ *
+ * Keeps cache keys bounded for large models: a 64-bit digest of every pair.
+ * Pair hashes are summed, so equivalent maps produce the same key whatever
+ * their insertion order, without sorting or printing a pair per element. This
+ * runs while a panel renders, over every element of the model.
+ */
 export function spatialBucketKey(
   elementToStorey: ReadonlyMap<number, number> | undefined,
   storeyElevations: ReadonlyMap<number, number> | undefined,
 ): string {
-  // Keep cache keys bounded even for large models. This mirrors the source's
-  // contentKey contract: a stable 64-bit digest of every lookup pair.
-  let high = 0xcbf29ce4;
-  let low = 0x84222325;
-  const feed = (value: string): void => {
-    for (let i = 0; i < value.length; i++) {
-      low = (low ^ value.charCodeAt(i)) >>> 0;
-      // FNV prime = 2^40 + 435. The low-word product is exact in a
-      // JS number (at most 41 bits); carry into the upper word explicitly.
-      const product = low * 435;
-      high = (Math.imul(high, 435) + Math.imul(low, 256) + Math.floor(product / 0x100000000)) >>> 0;
-      low = product >>> 0;
+  const digest = (map: ReadonlyMap<number, number> | undefined): string => {
+    if (!map) return '-';
+    let high = 0;
+    let low = 0;
+    for (const [id, value] of map) {
+      NUMBER[0] = id + 0; // -0 and 0 are one key
+      const id0 = WORDS[0], id1 = WORDS[1];
+      NUMBER[0] = value + 0;
+      high = (high + mixPair(id0, id1, WORDS[0], WORDS[1], 0x9747b28c, 0x5bd1e995)) | 0;
+      low = (low + mixPair(id0, id1, WORDS[0], WORDS[1], 0x3c6ef372, 0x85ebca6b)) | 0;
     }
+    const hex = (word: number) => (word >>> 0).toString(16).padStart(8, '0');
+    return `${map.size}.${hex(high)}${hex(low)}`;
   };
-  const pairs = (map: ReadonlyMap<number, number> | undefined): void => {
-    if (!map) { feed('-;'); return; }
-    // Sort so equivalent maps produce the same key independent of insertion
-    // order. Delimiters make the two maps and numeric pairs unambiguous.
-    for (const [id, value] of [...map].sort(([a], [b]) => a - b)) feed(`${id}:${value},`);
-    feed(';');
-  };
-  pairs(elementToStorey);
-  pairs(storeyElevations);
-  return high.toString(16).padStart(8, '0') + low.toString(16).padStart(8, '0');
+  return `${digest(elementToStorey)};${digest(storeyElevations)}`;
 }
 
 export function sourceFlatKey(
@@ -63,6 +76,57 @@ let SPATIAL_SNAPSHOTS = new WeakMap<IfcDataStore, {
 }>();
 let VIEW_IDS = new WeakMap<MutablePropertyView, number>();
 let nextViewId = 1;
+
+function unwrapLiteral(value: unknown): unknown {
+  return value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string'
+    ? value.literal
+    : value;
+}
+
+/**
+ * Schema-free read of `IfcBuildingStorey.Elevation` (always positional slot 9
+ * across IFC2X3, IFC4, and IFC4X3), avoiding `createElementFieldReader` so
+ * symbolic overlays and OPFS reopen never pull `rules-engine`, `@ifc-lite/ids`,
+ * `schema-tables`, or `parser-lazy`.
+ */
+function readEditedStoreyElevationMeters(
+  store: IfcDataStore,
+  view: MutablePropertyView,
+  storeyId: number,
+  scale: number,
+): number | undefined {
+  const created = view.readNewEntity?.(storeyId) ?? view.getNewEntity(storeyId);
+  const retype = view.getEntityTypeMutation(storeyId)?.newType;
+  const named = view.getAttributeMutationsForEntity(storeyId) ?? [];
+  const positional = view.getPositionalMutationsForEntity(storeyId);
+  if (!created && !retype && !positional?.has(9) && !named.some(({ name }) => name === 'Elevation')) {
+    return store.spatialHierarchy?.storeyElevations.get(storeyId);
+  }
+  // @raw-entity-enumeration-ok point lookup for an edited storey's source record
+  const ref = created ? undefined : store.entityIndex.byId.get(storeyId) ?? store.deferredEntityIndex?.get(storeyId);
+  const source = ref && store.source.byteLength > 0 ? new EntityExtractor(store.source).extractEntity(ref) : null;
+  const entity = created ?? source;
+  if (entity) {
+    const srcUpper = entity.type.toUpperCase();
+    const effUpper = (retype ?? entity.type).toUpperCase();
+    const knownInSchema = (srcUpper in IFC_ENTITY_NAMES) && (effUpper in IFC_ENTITY_NAMES);
+    let value: unknown = (!retype || srcUpper === effUpper || !knownInSchema) ? entity.attributes[9] : null;
+    if (effUpper === 'IFCBUILDINGSTOREY') {
+      for (const { name, value: next } of named) if (name === 'Elevation') value = next;
+    }
+    if (positional?.has(9)) value = positional.get(9);
+    const unwrapped = unwrapLiteral(value);
+    const tupleValue = Array.isArray(unwrapped) ? unwrapLiteral(unwrapped[1]) : undefined;
+    const raw = typeof unwrapped === 'number' ? unwrapped
+      : typeof unwrapped === 'string' && unwrapped.trim() ? Number(unwrapped)
+      : unwrapped && typeof unwrapped === 'object' && 'real' in unwrapped && typeof unwrapped.real === 'number' ? unwrapped.real
+      : typeof tupleValue === 'number' ? tupleValue
+      : typeof tupleValue === 'string' && tupleValue.trim() ? Number(tupleValue)
+      : undefined;
+    if (raw !== undefined && Number.isFinite(raw)) return raw * scale;
+  }
+  return store.spatialHierarchy?.storeyElevations.get(storeyId);
+}
 
 /**
  * Copy and digest live bucket lookups once per map identity / mutationVersion.
@@ -95,12 +159,10 @@ export function spatialBucketSnapshotFor(
     const groups = effectiveScheduleGroups(store, view, 'IfcBuildingStorey', { includeSpatialNodes: true });
     elementToStorey = new Map();
     storeyElevations = new Map();
-    const reader = createElementFieldReader(store, view);
     const scale = store.lengthUnitScale ?? 1;
     for (const [storeyId, owners] of groups) {
       for (const ownerId of owners) elementToStorey.set(ownerId, storeyId);
-      const value = reader.read(storeyId, { kind: 'attribute', attributeName: 'Elevation', valueKind: 'number' });
-      const elevation = typeof value === 'number' ? value * scale : store.spatialHierarchy?.storeyElevations.get(storeyId);
+      const elevation = readEditedStoreyElevationMeters(store, view, storeyId, scale);
       if (elevation !== undefined && Number.isFinite(elevation)) storeyElevations.set(storeyId, elevation);
     }
   }

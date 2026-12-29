@@ -69,7 +69,9 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
   const [open, setOpenMirror] = useState(false);
 
   // Models that have both geometry and a parsed store. Falls back to the legacy
-  // single-model slot when no federated model is registered (mirrors GLBExportDialog).
+  // single-model slot when no federated model is registered (mirrors GLBExportDialog,
+  // including the name read outside the memo: `t` keeps its identity in every language).
+  const fallbackName = t('geometryExport.shared.currentModelFallbackName');
   const modelList = useMemo(() => {
     const list: {
       id: string;
@@ -89,14 +91,14 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
     if (list.length === 0 && legacyGeometryResult && legacyDataStore) {
       list.push({
         id: '__legacy__',
-        name: t('geometryExport.shared.currentModelFallbackName'),
+        name: fallbackName,
         geometryResult: legacyGeometryResult,
         dataStore: legacyDataStore,
         instancedModelRange: null,
       });
     }
     return list;
-  }, [models, legacyGeometryResult, legacyDataStore, t]);
+  }, [models, legacyGeometryResult, legacyDataStore, fallbackName]);
   const { selectedModelId, setSelectedModelId, selectedModel } = useSelectedExportModel(modelList, true);
 
   // True when the model's elevation appears baked into geometry Z (min Z >> 0
@@ -184,7 +186,7 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
       icon={<Globe2 className="h-5 w-5" />}
       title={t('geometryExport.kmz.dialogTitle')}
       description={t('geometryExport.kmz.dialogDescription')}
-      contentClassName="sm:max-w-md overflow-hidden"
+      contentClassName="sm:max-w-md"
       cancelLabel={t('common.cancel')}
       exportLabel={t('geometryExport.kmz.exportButton')}
       exportingLabel={t('geometryExport.kmz.exportingButton')}
@@ -228,7 +230,7 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
           <Label className="w-32 pt-2" htmlFor="kmz-altitude-mode">
             {t('geometryExport.kmz.placementLabel')}
           </Label>
-          <div className="flex flex-1 flex-col gap-1">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
             <Select
               value={altitudeMode}
               onValueChange={(v) => setAltitudeMode(v as KmzAltitudeMode)}

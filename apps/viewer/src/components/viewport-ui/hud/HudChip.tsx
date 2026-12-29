@@ -5,6 +5,7 @@
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { HudSurface } from './HudSurface';
+import { PlainButton } from '@/components/ui/plain-button';
 
 export interface HudChipAction {
   onClick: () => void;
@@ -51,7 +52,7 @@ export function HudChip({ children, icon, toggle, resume, dismiss, active, as, r
       as={effectiveAs}
       data-active={active ? '' : undefined}
       className={cn(
-        'flex max-w-[13rem] items-center gap-1.5 px-2 py-1 text-xs',
+        'flex max-w-52 items-center gap-1.5 px-2 py-1 text-xs',
         active && 'border-active-border active-overlay text-active',
         className,
       )}
@@ -62,37 +63,34 @@ export function HudChip({ children, icon, toggle, resume, dismiss, active, as, r
       {/* Bounded so a chip can never outgrow the HUD's side lane (`ViewportHud`). */}
       <span className="min-w-0 truncate tabular-nums">{children}</span>
       {toggle && (
-        <button
-          type="button"
+        <PlainButton
           onClick={toggle.onClick}
           aria-label={toggle['aria-label']}
           title={toggle.title}
           className={cn('rounded-sm p-0.5 hover:bg-accent', active ? 'text-active' : 'text-muted-foreground')}
         >
           {toggle.icon}
-        </button>
+        </PlainButton>
       )}
       {resume && (
-        <button
-          type="button"
+        <PlainButton
           onClick={resume.onClick}
           aria-label={resume['aria-label']}
           title={resume.title}
           className="rounded-sm p-0.5 text-overlay-accent hover:bg-overlay-accent-soft"
         >
           {resume.icon}
-        </button>
+        </PlainButton>
       )}
       {dismiss && (
-        <button
-          type="button"
+        <PlainButton
           onClick={dismiss.onClick}
           aria-label={dismiss['aria-label']}
           title={dismiss.title}
           className={cn('rounded-sm p-0.5 hover:bg-accent', active ? 'text-active' : 'text-muted-foreground')}
         >
           {dismiss.icon}
-        </button>
+        </PlainButton>
       )}
     </HudSurface>
   );

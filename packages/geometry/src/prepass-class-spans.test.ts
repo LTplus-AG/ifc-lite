@@ -16,6 +16,7 @@ import {
   PREPASS_CLASS_REL_FILLS,
   PREPASS_CLASS_REL_AGGREGATES,
 } from './geometry-parallel.js';
+import * as routing from './prepass-routing.js';
 
 /** Flag bits the producer composes ON TOP of a named code (Rust side). */
 const FLAG_GEOMETRY_JOB = 0x80;
@@ -61,12 +62,13 @@ describe('extractPrepassSpanLists (prepass class byte -> span lists)', () => {
       PREPASS_CLASS_REL_VOIDS,
       PREPASS_CLASS_REL_FILLS,
       PREPASS_CLASS_REL_AGGREGATES,
+      routing.PREPASS_CLASS_REL_DEFINES_BY_TYPE,
     ];
     // Two records per class: one plain, one carrying both flag bits.
     const c = columns(kinds.flatMap((k) => [k, FLAG_GEOMETRY_JOB | FLAG_TYPE_CANDIDATE | k]));
     const spans = extractPrepassSpanLists(c.classes, c.ids, c.starts, c.lengths);
     for (let k = 0; k < kinds.length; k++) {
-      const list = spans.get(kinds[k])!;
+      const list = spans.get(kinds[k]) ?? new Uint32Array(0);
       expect(list.length).toBe(6); // 2 records x 3 columns, exact-size
       // File order: the plain record (index 2k) precedes the flagged one.
       expect(triples(list).map((t) => t[0])).toEqual([100 + 2 * k, 101 + 2 * k]);
@@ -82,10 +84,10 @@ describe('extractPrepassSpanLists (prepass class byte -> span lists)', () => {
   });
 
   it('excludes records whose MASKED code is not one the host consumes', () => {
-    // 0 none, 2 project, 3 site, 11 mapped item, 12 rel-defines-by-type,
-    // 13 material layer set — plus the same codes carrying flag bits, and a
+    // 0 none, 2 project, 3 site, 11 mapped item, 13 material layer
+    // set — plus the same codes carrying flag bits, and a
     // pure-flag byte. None of these may reach a host span list.
-    const excluded = [0, 2, 3, 11, 12, 13].flatMap((k) => [k, FLAG_GEOMETRY_JOB | k]);
+    const excluded = [0, 2, 3, 11, 13].flatMap((k) => [k, FLAG_GEOMETRY_JOB | k]);
     const c = columns([...excluded, FLAG_GEOMETRY_JOB, FLAG_TYPE_CANDIDATE]);
     const spans = extractPrepassSpanLists(c.classes, c.ids, c.starts, c.lengths);
     for (const [, list] of spans) expect(list.length).toBe(0);
@@ -136,6 +138,7 @@ describe.skipIf(!existsSync(rustSource))('prepass class constants match the Rust
     ['PREPASS_CLASS_REL_VOIDS', PREPASS_CLASS_REL_VOIDS],
     ['PREPASS_CLASS_REL_FILLS', PREPASS_CLASS_REL_FILLS],
     ['PREPASS_CLASS_REL_AGGREGATES', PREPASS_CLASS_REL_AGGREGATES],
+    ['PREPASS_CLASS_REL_DEFINES_BY_TYPE', routing.PREPASS_CLASS_REL_DEFINES_BY_TYPE],
   ])('%s', (name, tsValue) => {
     expect(rustConst(name)).toBe(tsValue);
   });

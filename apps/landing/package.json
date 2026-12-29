@@ -1,0 +1,35 @@
+{
+  "name": "@ifc-lite/landing",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test $(find src -type f -name '*.test.ts')",
+    "model": "tsx --tsconfig world/ifc/tsconfig.json world/ifc/build.ts",
+    "typecheck:model": "tsc --noEmit -p world/ifc/tsconfig.json"
+  },
+  "dependencies": {
+    "n8ao": "^2.1.2",
+    "postprocessing": "^6.39.6",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@gltf-transform/cli": "^4.2.1",
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "@ifc-lite/create": "workspace:*",
+    "@ifc-lite/data": "workspace:*",
+    "@ifc-lite/encoding": "workspace:*",
+    "@ifc-lite/geometry": "workspace:*",
+    "@ifc-lite/parser": "workspace:*",
+    "@types/three": "^0.187.0",
+    "meshoptimizer": "^1.3.0",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3",
+    "vite": "^8.3.8"
+  }
+}

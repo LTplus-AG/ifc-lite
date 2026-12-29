@@ -2,12 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { RoundedSlots } from './rounded-records.js';
 import type { SourceMember } from './step-pset-copy-on-write.js';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { LiveMember, LiveMembers } from './step-pset-live-members.js';
 import type { PropertySetContext } from './step-property-set-readers.js';
 import { readStepSlots } from './step-argument-parser.js';
-import { currentSetLine } from './step-native-set-record.js';
+import { currentSetRecord } from './step-native-set-record.js';
 import { escapeStepString } from './step-serialization.js';
 
 /**
@@ -39,7 +40,7 @@ export function memberReuseDestination(
  * The effective overlay decides which origins still apply after later value edits. */
 export function collectRenameSources(
   view: MutablePropertyView, entityId: number, sets: ReturnType<MutablePropertyView['getForEntity']>, live: LiveMembers,
-  conflictLive?: LiveMembers,
+  conflictLive?: LiveMembers, reattached?: LiveMembers,
 ) {
   const renamedSets = new Map<string, string>();
   for (const set of sets) {
@@ -73,15 +74,15 @@ export function collectRenameSources(
             byIdentity.set(member.id, member);
             byIdentity.set(member.sourceName ?? member.name, member);
           }
-        } else {
-          for (const member of conflictLive?.get(origin.psetName) ?? []) {
-            byIdentity.set(member.id, member);
-            const nameKey = member.sourceName ?? member.name;
-            if (!byIdentity.has(nameKey)) {
-              byIdentity.set(nameKey, member);
-            } else if (byIdentity.get(nameKey)?.id !== member.id) {
-              byIdentity.set(nameKey, null);
-            }
+        }
+        // Members of namesakes, and of a set that was deleted and attached again (#15365).
+        for (const member of [...(members ? [] : conflictLive?.get(origin.psetName) ?? []), ...(reattached?.get(origin.psetName) ?? [])]) {
+          byIdentity.set(member.id, member);
+          const nameKey = member.sourceName ?? member.name;
+          if (!byIdentity.has(nameKey)) {
+            byIdentity.set(nameKey, member);
+          } else if (byIdentity.get(nameKey)?.id !== member.id) {
+            byIdentity.set(nameKey, null);
           }
         }
         indexed.set(origin.psetName, byIdentity);
@@ -100,7 +101,7 @@ export function collectRenameSources(
       }
       let members = reused.get(set.name);
       if (!members) reused.set(set.name, members = new Map());
-      members.set(prop.name, [{ id: source.id, name: source.name }]);
+      members.set(prop.name, [reusedMember(view, source, source.name)]);
     }
     if (renamedProps.size) {
       const sourceName = set.renamedFrom ?? set.name;
@@ -111,11 +112,33 @@ export function collectRenameSources(
   return { destination, memberDestination, renamedDestinations: destinations, moved, reused, metadata, unrecoverable };
 }
 
-/** Preserve the effective IFC subtype, Specification, typed value, references and units verbatim. */
-export function renamedMemberLine(ctx: PropertySetContext, source: number, id: number, name: string): string {
-  const line = currentSetLine(ctx, source);
-  const record = line && readStepSlots(line);
-  if (!record || !record.slots.length) throw new Error(`Cannot rename unreadable property #${source}`);
+const UNIT_SLOTS: Readonly<Record<string, readonly number[]>> = {
+  IFCPROPERTYSINGLEVALUE: [3], IFCPROPERTYLISTVALUE: [3], IFCPROPERTYBOUNDEDVALUE: [4], IFCPROPERTYTABLEVALUE: [5, 6],
+};
+
+/** The slots of a property record that name a unit the session deleted; it is copied without them (#14672). */
+function deletedUnitSlots(view: MutablePropertyView | null, type: string, slots: readonly unknown[]): number[] {
+  return (UNIT_SLOTS[type.toUpperCase()] ?? []).filter((slot) => {
+    const id = Number(String(slots[slot]).trim().replace('#', ''));
+    return id > 0 && view?.isDeleted?.(id) === true;
+  });
+}
+
+/** `member` as a regenerated set reuses it under `name`. */
+export function reusedMember(view: MutablePropertyView, { id, record }: LiveMember, name: string): SourceMember {
+  return { id, name, losesUnit: deletedUnitSlots(view, record.type, record.attributes).length > 0 };
+}
+
+/** A copied member record, with the values that were rounded in it and the messages about edits it refused. */
+export interface MemberCopy { id: number; line: string; type: string; rounded?: RoundedSlots; refused: string[]; lostUnits: string[] }
+
+/** Preserve the effective IFC subtype, Specification, typed value, references and units verbatim, but not a deleted unit. */
+export function renamedMemberLine(ctx: PropertySetContext, source: number, id: number, name: string): MemberCopy {
+  const refused: string[] = [];
+  const current = currentSetRecord(ctx, source, refused);
+  const record = current && readStepSlots(current.text);
+  if (!current || !record || !record.slots.length) throw new Error(`Cannot rename unreadable property #${source}`);
   const slots = [`'${escapeStepString(name)}'`, ...record.slots.slice(1)];
-  return `#${id}=${record.type}(${slots.join(',')});`;
+  const lostUnits = deletedUnitSlots(ctx.mutationView, record.type, slots).map((slot) => slots.splice(slot, 1, '$')[0]);
+  return { id, line: `#${id}=${record.type}(${slots.join(',')});`, type: record.type, rounded: current.rounded, refused, lostUnits };
 }

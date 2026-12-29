@@ -77,8 +77,9 @@ export class FileCheckpointStore implements CheckpointStore {
         return true;
       } finally {
         if (created) {
-          // swallow-ok: this runs only while the write's own error propagates; keep that cause.
-          await unlink(temp).catch(() => undefined);
+          await unlink(temp).catch(() => {
+            // swallow-ok: this runs only while the write's own error propagates; keep that cause.
+          });
         }
       }
     } finally {

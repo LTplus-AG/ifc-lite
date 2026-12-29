@@ -10,7 +10,7 @@ import { validateEncodeFrame } from './glb-frame.js';
 import { encodeContextGlb } from './glb-encode.js';
 import { decodeSiteContextGlb, readContextFeature, readContextGlb } from './glb-decode.js';
 import { validateContextSnapshot, validateSnapshotProjection } from './snapshot-validate.js';
-import { jsonObject } from './snapshot-validation-data.js';
+import { glbMetadataBudget, jsonObject } from './snapshot-validation-data.js';
 import type { ContextSnapshot } from './snapshot-types.js';
 import type { SiteContextDocument } from './types.js';
 
@@ -53,7 +53,7 @@ export async function encodeContextSnapshotGlb(snapshot: ContextSnapshot): Promi
   validateContextSnapshot(snapshot);
   jsonObject({ ...snapshot, layers: snapshot.layers.map((layer) => ({
     ...layer, features: layer.features.map((feature) => ({ ...feature, mesh: null })),
-  })) }, 'snapshot metadata', { remaining: 16_000_000 });
+  })) }, 'snapshot metadata', glbMetadataBudget(snapshot.layers));
   const bytes = encodeContextGlb(snapshot.frame.origin, snapshot.layers, {
     formatVersion: 2, axes: AXES_DESCRIPTION, frame: snapshot.frame,
     sources: snapshot.sources, requiredCapabilities: snapshot.requiredCapabilities,

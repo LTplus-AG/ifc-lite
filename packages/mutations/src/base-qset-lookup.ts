@@ -16,6 +16,20 @@
 
 import type { QuantitySet, Quantity } from '@ifc-lite/data';
 
+// A wrapper may forward the view's read and write methods without exposing
+// setQuantityInFileUnit. Its edited rows describe the current values, while
+// a write by symbol still resolves units against the file. Keep that source
+// only for the lifetime of the read, outside the public/serialized rows.
+const sources = new WeakMap<QuantitySet[], readonly QuantitySet[]>();
+
+export function rememberQuantitySource(read: QuantitySet[], base: readonly QuantitySet[]): void {
+  sources.set(read, base);
+}
+
+export function findQuantityForUnitWrite(read: QuantitySet[], set: string, name: string): Quantity | undefined {
+  return findQuantityInBaseSets(sources.get(read) ?? read, set, name);
+}
+
 export function findQuantityInBaseSets(
   qsets: readonly QuantitySet[],
   qsetName: string,

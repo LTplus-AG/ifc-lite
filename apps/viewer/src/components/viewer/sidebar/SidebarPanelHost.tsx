@@ -27,7 +27,8 @@
  */
 
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
-import { Grip, ChevronRight, Rows2, X, Check, GripHorizontal } from 'lucide-react';
+import { Grip, ChevronRight, Rows2, X, Check, GripHorizontal, MonitorUp } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { WORKSPACE_PANELS, type WorkspacePanelId } from '@/lib/panels/registry';
@@ -60,7 +61,11 @@ const SIDE_PANELS = WORKSPACE_PANELS.filter((p) => p.region === 'side');
 /** Dropdown that picks / switches / removes the lower split panel (#1266). */
 function SplitMenu({ primaryId }: { primaryId: WorkspacePanelId }) {
   const { t } = useTranslation();
-  const secondary = useViewerStore((s) => s.sidebarSecondaryPanel);
+  const secondaryPanel = useViewerStore((s) => s.sidebarSecondaryPanel);
+  // The lower panel has the pane to itself while the upper one is detached: no split then.
+  const alone = secondaryPanel === primaryId;
+  const secondary = alone ? null : secondaryPanel;
+  const showWorkspacePanel = useViewerStore((s) => s.showWorkspacePanel);
   const setSecondary = useViewerStore((s) => s.setSidebarSecondaryPanel);
   const closeFloatingPanel = useViewerStore((s) => s.closeFloatingPanel);
   const setPanelPoppedOut = useViewerStore((s) => s.setPanelPoppedOut);
@@ -69,6 +74,8 @@ function SplitMenu({ primaryId }: { primaryId: WorkspacePanelId }) {
   const pick = (id: WorkspacePanelId) => {
     closeFloatingPanel(id);
     setPanelPoppedOut(id, false);
+    // A panel below the lone one makes that one the upper half.
+    if (alone) showWorkspacePanel(primaryId);
     setSecondary(id);
   };
 
@@ -79,8 +86,7 @@ function SplitMenu({ primaryId }: { primaryId: WorkspacePanelId }) {
       <Tooltip>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
-            <button
-              type="button"
+            <PlainButton
               data-chrome-btn
               data-no-drag
               aria-label={t('shellChrome.sidebarPanelHost.splitPanelAriaLabel')}
@@ -93,7 +99,7 @@ function SplitMenu({ primaryId }: { primaryId: WorkspacePanelId }) {
               }
             >
               <Rows2 className="h-3.5 w-3.5" />
-            </button>
+            </PlainButton>
           </DropdownMenuTrigger>
         </TooltipTrigger>
         <TooltipContent side="bottom">{t('shellChrome.sidebarPanelHost.splitTooltip')}</TooltipContent>
@@ -130,6 +136,7 @@ function PanelChromeBar({ detachId }: { detachId: WorkspacePanelId }) {
   const { t } = useTranslation();
   const setSidebarMode = useViewerStore((s) => s.setSidebarMode);
   const onPointerDown = usePanelDetachDrag(detachId);
+  const { popOutPanel } = usePanelControls();
 
   return (
     <div
@@ -147,8 +154,21 @@ function PanelChromeBar({ detachId }: { detachId: WorkspacePanelId }) {
       <SplitMenu primaryId={detachId} />
       <Tooltip>
         <TooltipTrigger asChild>
-          <button
-            type="button"
+          <PlainButton
+            data-chrome-btn
+            data-no-drag
+            aria-label={t('shellChrome.activityBar.popOutToAnotherScreen')}
+            onClick={() => popOutPanel(detachId)}
+            className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+          >
+            <MonitorUp className="h-3.5 w-3.5" />
+          </PlainButton>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">{t('shellChrome.activityBar.popOutToAnotherScreen')}</TooltipContent>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PlainButton
             data-chrome-btn
             data-no-drag
             aria-label={t('shellChrome.sidebarPanelHost.collapseSidebarAriaLabel')}
@@ -156,7 +176,7 @@ function PanelChromeBar({ detachId }: { detachId: WorkspacePanelId }) {
             className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
           >
             <ChevronRight className="h-3.5 w-3.5" />
-          </button>
+          </PlainButton>
         </TooltipTrigger>
         <TooltipContent side="bottom">{t('shellChrome.shared.collapseToIcons')}</TooltipContent>
       </Tooltip>
@@ -226,7 +246,7 @@ function SplitContainer({
       {/* Top half: flex-basis is the ratio; min-height stops it collapsing. */}
       <div
         data-detach-root
-        className="flex flex-col min-h-[120px] overflow-hidden"
+        className="flex flex-col min-h-30 overflow-hidden"
         style={{ flexBasis: `${ratio * 100}%`, flexGrow: 0, flexShrink: 1 }}
       >
         {primary}
@@ -234,7 +254,7 @@ function SplitContainer({
       <SplitDivider onResizeStart={onDividerDown} />
       {/* Bottom half fills the rest; the body's own header carries its title +
           close (closing it clears the split). */}
-      <div className="flex-1 min-h-[120px] flex flex-col overflow-hidden">
+      <div className="flex-1 min-h-30 flex flex-col overflow-hidden">
         <div className="flex-1 min-h-0 overflow-hidden">
           {renderPanelBody(secondaryId, () => setSecondary(null))}
         </div>
@@ -317,7 +337,7 @@ export function SidebarPanelHost() {
           <div className="flex-1 min-h-0 overflow-hidden">
             {shown === 'properties' && renderPanelBody('properties', () => {})}
           </div>
-          <DeferredExtensionDockHost slot="dock.right" className="max-h-[40%] border-t" />
+          <DeferredExtensionDockHost slot="dock.right" className="max-h-2/5 border-t" />
         </div>
       );
     }

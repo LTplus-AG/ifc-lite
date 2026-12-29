@@ -5,10 +5,16 @@
 /**
  * Solar position from the NOAA Solar Calculation algorithm.
  *
- * This is the same set of equations used by the NOAA Global Monitoring
- * Laboratory's online calculator (a truncated VSOP/Meeus model). It is
- * accurate to within ~0.01° of azimuth/altitude for years 1900–2100, which
- * is far more than enough for architectural shadow / right-to-light studies.
+ * These are the equations of the spreadsheets published by the NOAA Global
+ * Monitoring Laboratory, based on "Astronomical Algorithms" by Jean Meeus
+ * (https://gml.noaa.gov/grad/solcalc/calcdetails.html). NOAA calls their
+ * approximations very good for the years 1800 to 2100. It states an accuracy
+ * for sunrise and sunset times (see `sunTimes`), but none for azimuth and
+ * altitude.
+ *
+ * Altitude is geometric: atmospheric refraction is not included. It lifts the
+ * visible sun by about 0.06° at an altitude of 14.5° (NOAA's spreadsheet), and
+ * by more the lower the sun is.
  *
  * All angles are degrees in the public API. Azimuth is measured clockwise
  * from true north (N=0°, E=90°, S=180°, W=270°) to match compass / IFC
@@ -23,11 +29,11 @@
 const DEG = Math.PI / 180;
 const RAD = 180 / Math.PI;
 
-/** The Sun's apparent position in the local horizontal (topocentric) frame. */
+/** The direction of the sun's centre in the local horizontal frame, without atmospheric refraction. */
 export interface SunPosition {
   /** Degrees clockwise from true north (0–360). */
   azimuth: number;
-  /** Degrees above the horizon (negative below). */
+  /** Degrees above the horizon (negative below), without atmospheric refraction. */
   altitude: number;
   /** Solar declination in degrees (for sun-path construction / debugging). */
   declination: number;
@@ -104,7 +110,7 @@ export function sunPosition(date: Date, latitude: number, longitude: number): Su
 
 /**
  * Sun position when the (date-only) solar geometry is already known. Lets
- * tight loops over a single day avoid recomputing the slow VSOP terms.
+ * tight loops over a single day avoid recomputing the solar geometry.
  */
 export function sunPositionFromGeometry(
   date: Date,

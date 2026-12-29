@@ -22,8 +22,9 @@ import { ComplexPropertyBudget, type EntityExtractor, type IfcEntity, extractPse
 import { type PropertySetContext, getPropertyIdsInSet } from './step-property-set-readers.js';
 import { decodeNativeSetLine, nativeSetLine } from './step-native-set-record.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import { attributeEdit, overlayMemberName, renameRemovalHidesMember, type SourceMembers } from './step-pset-copy-on-write.js';
-import { asMetadataReadView } from './step-overlay-property-base.js';
+import { attributeEdit } from './step-native-set-record.js';
+import { overlayMemberName, renameRemovalHidesMember, type SourceMembers } from './step-pset-copy-on-write.js';
+import { asMetadataReadView, copySetIdentity } from './step-overlay-property-base.js';
 
 /** `IfcProperty.Name`: the slot a rename edits. */
 const PROPERTY_NAME_SLOT = 0;
@@ -89,13 +90,14 @@ function memberRecord(ctx: PropertySetContext, extractor: EntityExtractor, view:
     const record = source();
     const editName = attributeEdit(view, id, PROPERTY_NAME_SLOT, 'Name');
     const createdName = view.getNewEntity?.(id)?.attributes[0];
+    const literalOf = (value: unknown): string | undefined => typeof value === 'string'
+      ? value
+      : value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string' ? value.literal : undefined;
     const fallbackName = editName !== undefined
-      ? (typeof editName === 'string' ? editName : '')
+      ? (literalOf(editName) ?? '')
       : typeof record?.attributes[0] === 'string'
         ? record.attributes[0]
-        : typeof createdName === 'string'
-          ? createdName
-          : '';
+        : literalOf(createdName) ?? '';
     const patched = record && editName !== undefined
       ? { ...record, attributes: [fallbackName, ...record.attributes.slice(1)] }
       : record;
@@ -369,10 +371,7 @@ export function liveSetMembers(
       });
       base ??= [...current];
       if (present) {
-        base[at] = {
-          ...base[at],
-          properties: retainedProperties,
-        };
+        base[at] = copySetIdentity(base[at], { ...base[at], properties: retainedProperties });
       } else {
         // Source sets omitted from base extraction (e.g. only empty-named members before rename) still rebuild their full live base row (#12585).
         base.push({

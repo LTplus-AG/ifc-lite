@@ -200,6 +200,22 @@ describe('omitted type records (#8341)', () => {
   });
 });
 
+describe('mixed project units (#14566)', () => {
+  const mixedProjectUnits = [{ kind: 'length' as const, units: ['m', 'mm'], drawn: 'm' }];
+
+  it('stops a clean CSG report from reading as clean, and goes into the JSON report', () => {
+    const r = buildLoadReport(model({ diagnostics: diag(), mixedProjectUnits }));
+    assert.equal(r.isClean, false);
+    const json = buildLoadReportJSON([r]);
+    assert.deepEqual((json.models as Array<Record<string, unknown>>)[0].mixedProjectUnits, mixedProjectUnits);
+  });
+
+  it('keeps a load without any clean', () => {
+    assert.equal(buildLoadReport(model({ diagnostics: diag(), mixedProjectUnits: [] })).isClean, true);
+    assert.deepEqual(buildLoadReport(model({ diagnostics: diag() })).mixedProjectUnits, []);
+  });
+});
+
 describe('buildLoadReports', () => {
   it('builds one report per model, in map order', () => {
     const models = new Map([
@@ -240,6 +256,21 @@ it('issue 9268 budget-only report is actionable and identifies unrenderable prod
   const unknown = buildLoadReport(model({ diagnostics: diag({ totalBudgetRefusals: 1 }) }));
   assert.equal(unknown.isClean, false, 'count alone must never read as clean');
   assert.deepEqual(unknown.affectedEntities, []);
+});
+
+it('issue 15111 identifies the opening work limit on the affected slab', () => {
+  const detail = { budget: 'incidence work per element', limit: 8_388_608, reached: 8_388_609, sourceId: 22 };
+  const report = buildLoadReport(model({ diagnostics: diag({
+    schemaVersion: 7, totalCsgFailures: 1, productsWithFailures: 1,
+    worstHosts: [{ productId: 22, ifcType: 'IfcSlab', openings: 144, csgFailures: 1 }],
+    totalBudgetRefusals: 1,
+    budgetRefusals: [{ ...detail, productId: 22, productType: 'IfcSlab', GlobalId: 'slab' }],
+  }) }));
+  assert.equal(report.affectedEntities.length, 1);
+  const [slab] = report.affectedEntities;
+  assert.equal(slab.csgFailures, 1);
+  assert.deepEqual(slab.budgetRefusals, [detail]);
+  assert.ok(report.actions.some(action => /work budget refusal.*openings/.test(action)));
 });
 
 // #9268 review: a host that failed CSG and was also refused by a budget keeps both facts.

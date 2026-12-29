@@ -11,6 +11,7 @@ use super::super::geom::{
 use super::super::hygiene;
 use super::{Cut, VoidContext};
 use crate::math::aabb::Aabb3;
+use crate::math::winding::rewind_if_mirrored;
 use crate::program::openings::execute::Execution;
 use crate::{Mesh, Point3};
 
@@ -56,19 +57,32 @@ impl Execution {
         if host_f.positions.is_empty() {
             return None;
         }
+        // NaN passes every `<` and `>` below, and `rect_fast` clamps a NaN
+        // bound to the host's edge: one NaN half-extent cut a full-wall slot.
+        if !(host.half.iter().all(|h| h.is_finite() && *h > 0.0) && host.center.coords.iter().all(|c| c.is_finite())) {
+            return None;
+        }
         let bounds = Aabb3::from_f32_positions(&host_f.positions);
         let (hmn, hmx) = (bounds.min, bounds.max);
         for k in 0..3 {
             let ext = hmx[k] - hmn[k];
             let lo = ext.min(2.0 * host.half[k]);
             let hi = ext.max(2.0 * host.half[k]).max(1.0e-9);
-            if lo / hi < 0.99 {
+            // Equal extents are not the same box: the mesh must also sit on
+            // the parametric box, or an opening checked in bounds against
+            // `±half` lands off the mesh and is clamped into an edge notch.
+            let tol = 0.01 * hi;
+            if !(lo / hi >= 0.99 && (hmn[k] + host.half[k]).abs() <= tol && (hmx[k] - host.half[k]).abs() <= tol) {
                 return None;
             }
         }
 
         // Opening boxes in F with the in-bounds + through-cut handling.
-        let mut boxes: Vec<([f64; 3], [f64; 3])> = Vec::with_capacity(param.openings.len());
+        // Bound the pair search by the same limit as the cellular cut.
+        if param.openings.len() > crate::rect_fast::MAX_FAST_OPENINGS {
+            return None;
+        }
+        let mut authored = Vec::with_capacity(param.openings.len());
         for op in &param.openings {
             let map = signed_permutation_map(&(rt * op.r), 1.0e-3)?;
             let cf = rotate_point(
@@ -101,18 +115,15 @@ impl Execution {
                     return None;
                 }
             }
-            // Cut the box AS AUTHORED (it is reconciled to equal the opening void), with a
-            // tiny margin on the penetration axis to avoid a flush-face coincidence. The
-            // earlier full-thickness override over-cut multi-prism openings (each authored
-            // box is a thin slice; extending each to the full thickness removes too much).
-            let eps = 1.0e-4;
-            let mut bmin = [cf[0] - half_f[0], cf[1] - half_f[1], cf[2] - half_f[2]];
-            let mut bmax = [cf[0] + half_f[0], cf[1] + half_f[1], cf[2] + half_f[2]];
-            bmin[pen] -= eps;
-            bmax[pen] += eps;
-            boxes.push((bmin, bmax));
+            let min: [f64; 3] = std::array::from_fn(|i| cf[i] - half_f[i]);
+            let max: [f64; 3] = std::array::from_fn(|i| cf[i] + half_f[i]);
+            if min.iter().chain(&max).any(|v| !v.is_finite()) {
+                return None;
+            }
+            authored.push((min, max, pen));
         }
 
+        let boxes = padded_boxes(authored, host.half);
         // No-overlap: overlapping cutter boxes can diverge from the union-subtract.
         for a in 0..boxes.len() {
             for b in (a + 1)..boxes.len() {
@@ -126,12 +137,20 @@ impl Execution {
 
         let mut stats = crate::rect_fast::RectFastStats::default();
         let cut_f = crate::rect_fast::subtract_rect_openings(&host_f, &boxes, &mut stats)?;
-        let merged = crate::csg::ClippingProcessor::consolidate_coplanar(cut_f);
+        let merged = if boxes.len() < param.openings.len() {
+            // Keep the conforming grid if merging the shared jamb would tear it.
+            crate::rect_fast::consolidate_keeping_closed(cut_f)
+        } else {
+            crate::csg::ClippingProcessor::consolidate_coplanar(cut_f)
+        };
         // Emit as a local-frame mesh (small positions + origin), then run the SAME
         // hygiene the production output applies — in the small frame, where it is
         // precise — so the self-check sees exactly what downstream will keep.
         let mut out = rotate_mesh_from_frame(&merged, &host.r, &host.center);
         hygiene::clean_void_output(&mut out);
+        // The cellular cut is outward in F. F's third axis is the sweep, so F is
+        // left-handed for a downward sweep or a mirrored map (not for both).
+        rewind_if_mirrored(&mut out.indices, &host.r.to_homogeneous());
 
         // Self-check: never emit a non-watertight cut; defer to the exact kernel.
         if !crate::exact_topology::strict_closed_mesh(&out) {
@@ -141,4 +160,46 @@ impl Execution {
         crate::rect_fast::param_record_fire();
         Some(out)
     }
+}
+
+type Bounds = ([f64; 3], [f64; 3]);
+
+/// #14697: adding a margin to both sides of a shared cap makes an artificial
+/// overlap twice as wide as the overlap guard permits. Join matching halves
+/// in the authored frame first, before any f32 conversion or cap extension.
+/// Only a pair spanning the thickness can lose its internal plane.
+fn padded_boxes(
+    mut authored: Vec<([f64; 3], [f64; 3], usize)>,
+    half: [f64; 3],
+) -> Vec<Bounds> {
+    let tol = crate::math::tol::OPENING_JOIN_EPS_M;
+    let mut boxes = Vec::with_capacity(authored.len());
+    let mut i = 0;
+    while i < authored.len() {
+        let (mut lo, mut hi, axis) = authored[i];
+        let mut j = i + 1;
+        while j < authored.len() {
+            let (a, b, other) = authored[j];
+            let joint = hi[axis].min(b[axis]);
+            if axis == other
+                && joint.abs() < half[axis]
+                && (joint - lo[axis].max(a[axis])).abs() <= tol
+                && lo[axis].min(a[axis]) <= -half[axis] + tol
+                && hi[axis].max(b[axis]) >= half[axis] - tol
+                && (0..3).all(|k| k == axis || ((lo[k] - a[k]).abs() <= tol && (hi[k] - b[k]).abs() <= tol))
+            {
+                lo = std::array::from_fn(|k| lo[k].min(a[k]));
+                hi = std::array::from_fn(|k| hi[k].max(b[k]));
+                authored.remove(j);
+                break;
+            }
+            j += 1;
+        }
+        let margin = 1.0e-4;
+        lo[axis] -= margin;
+        hi[axis] += margin;
+        boxes.push((lo, hi));
+        i += 1;
+    }
+    boxes
 }

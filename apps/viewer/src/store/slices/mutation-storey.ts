@@ -14,16 +14,18 @@
  * refused op never reaches the undo stack.
  */
 
+import type { Refused } from '@/lib/refusal';
 import {
   addStoreyInStore, applyStoreyDelete, applyStoreyLevelEdit, planStoreyDelete, planStoreyLevelEdit,
   readStoreyInventory, renameStoreyInStore, StoreyEditRefusedError,
-  type AddStoreyParams, type StoreyDeleteMode, type StoreyDeletePlan, type StoreyLevelEdit, type StoreyLevelPlan, type StoreyRefusal,
+  type AddStoreyParams, type StoreyInventory, type StoreyRecord, type StoreyDeleteMode, type StoreyDeletePlan, type StoreyLevelEdit, type StoreyLevelPlan, type StoreyRefusal,
 } from '@ifc-lite/create';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { runTransaction, type TransactionStore } from '@/lib/commands/modeling/transaction';
 import type { ModelingCommand } from '@/lib/commands/modeling/types';
-import type { ViewerState } from '../index.js';
+import { referenceFloor } from '@/lib/geo/storey-heights';
+import type { FederatedModel, ViewerState } from '../index.js';
 import { modelEditTarget, recordModellingCommit } from './mutation-modelling-records.js';
 import { completeEntityRemoval } from './mutation-mesh-stash.js';
 
@@ -36,7 +38,7 @@ export type StoreyOp =
 
 export type StoreyOpOutcome =
   | { readonly ok: true; readonly batchId: string | null; readonly storeyId: number | null; readonly remeshed: readonly number[] }
-  | { readonly ok: false; readonly reason: string; readonly refusals: readonly StoreyRefusal[] };
+  | (Refused & { readonly refusals: readonly StoreyRefusal[] });
 
 /** The plan-time refusals of an op, or an empty list. Reads only. */
 export function storeyOpRefusals(state: ViewerState, modelId: string, op: StoreyOp): readonly StoreyRefusal[] {
@@ -69,7 +71,7 @@ export function commitStoreyOp(store: TransactionStore, modelId: string, op: Sto
     pointerDown: (g) => g,
     commit: (_g, tx) => {
       try {
-        const written = recordModellingCommit(tx.api, modelId, (editor, dataStore) => write(dataStore, editor, op), tx.batchId);
+        const written = recordModellingCommit(tx.api, modelId, (editor, dataStore) => write(dataStore, editor, op, tx.store.models.get(modelId)), tx.batchId);
         storeyId = written.storeyId;
         removed = written.removed;
         return { created: [], deleted: written.removed, remesh: written.remesh, remeshCause: 'shape' };
@@ -81,7 +83,7 @@ export function commitStoreyOp(store: TransactionStore, modelId: string, op: Sto
   };
   const get = store.getState;
   const outcome = runTransaction(store, command, null, { get, modelId, storeyId: get().session?.storeyId ?? null, workplane: null });
-  if (!outcome.ok) return late ? refused(late) : { ok: false, reason: outcome.reason, refusals: [] };
+  if (!outcome.ok) return late ? refused(late) : { ...outcome, refusals: [] };
   for (const id of removed) {
     completeEntityRemoval(get, store.setState, modelId, id, get().removedNewEntities.get(`${modelId}:${id}`));
   }
@@ -90,10 +92,18 @@ export function commitStoreyOp(store: TransactionStore, modelId: string, op: Sto
 
 interface Written { storeyId: number | null; remesh: number[]; removed: number[] }
 
-function write(dataStore: IfcDataStore, editor: StoreEditor, op: StoreyOp): Written {
+/** Dry runs and writes use their own draft, with the same source model frame. */
+export function storeyAddOptions(model: FederatedModel | undefined) {
+  return {
+    unplacedStoreyHeight: ({ store, view }: StoreyInventory, { expressId, elevation }: StoreyRecord) =>
+      referenceFloor(store, view, expressId, elevation, model),
+  };
+}
+
+function write(dataStore: IfcDataStore, editor: StoreEditor, op: StoreyOp, model: FederatedModel | undefined): Written {
   switch (op.kind) {
     case 'add': {
-      const added = addStoreyInStore(dataStore, editor, op.params);
+      const added = addStoreyInStore(dataStore, editor, op.params, storeyAddOptions(model));
       return { storeyId: added.storeyId, remesh: [...added.reshaped], removed: [] };
     }
     case 'rename':

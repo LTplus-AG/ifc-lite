@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { isModelSelector, type ModelSelector } from '@ifc-lite/flow-nodes';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { RefusalError } from '@/lib/refusal';
 import type { ComparisonRecipe } from './comparison-recipe';
 
 const MAX_RECIPE_BYTES = 1_000_000;
@@ -42,14 +44,14 @@ function parseSelector(value: unknown): ModelSelector | null {
 export function validateComparisonRecipe(value: unknown): ComparisonRecipe {
   if (!record(value) || !keys(value, ['kind', 'version', 'id', 'name', 'base', 'head', 'options'])
     || value.kind !== 'ifc-lite-comparison-recipe' || value.version !== 1) {
-    throw new Error('Expected a version 1 comparison recipe, not a completed report.');
+    throw new RefusalError(featureRefusal('compareSetup.version'));
   }
   const base = parseSelector(value.base);
   const head = parseSelector(value.head);
   if (typeof value.id !== 'string' || !value.id.trim() || value.id.length > 200
     || typeof value.name !== 'string' || !value.name.trim() || value.name.length > 200
     || !base || !head) {
-    throw new Error('Comparison recipe requires a name and portable A/B model selectors.');
+    throw new RefusalError(featureRefusal('compareSetup.selectors'));
   }
   const options = value.options;
   if (!record(options) || !keys(options, ['scope', 'excludedTypes', 'matchByContent', 'keyProperty'])
@@ -58,12 +60,12 @@ export function validateComparisonRecipe(value: unknown): ComparisonRecipe {
     || !Array.isArray(options.excludedTypes) || options.excludedTypes.length > 1000
     || (options.keyProperty !== undefined && (typeof options.keyProperty !== 'string'
       || !options.keyProperty.trim() || options.keyProperty.length > 500))) {
-    throw new Error('Comparison recipe contains invalid comparison options.');
+    throw new RefusalError(featureRefusal('compareSetup.options'));
   }
   const excludedTypes: string[] = [];
   for (const item of options.excludedTypes) {
     if (typeof item !== 'string' || !item.trim() || item.length > 200) {
-      throw new Error('Comparison recipe contains invalid comparison options.');
+      throw new RefusalError(featureRefusal('compareSetup.options'));
     }
     excludedTypes.push(item);
   }
@@ -84,10 +86,11 @@ export function validateComparisonRecipe(value: unknown): ComparisonRecipe {
 }
 
 export function readComparisonRecipe(text: string): ComparisonRecipe {
-  if (new TextEncoder().encode(text).byteLength > MAX_RECIPE_BYTES) throw new Error('Comparison recipe exceeds 1 MB.');
+  if (new TextEncoder().encode(text).byteLength > MAX_RECIPE_BYTES) throw new RefusalError(featureRefusal('compareSetup.tooLarge'));
   let value: unknown;
   try { value = JSON.parse(text); } catch (error) {
-    throw new Error('Comparison recipe is not valid JSON.', { cause: error });
+    console.warn('[Compare] Setup file is not JSON', error);
+    throw new RefusalError(featureRefusal('compareSetup.notJson'));
   }
   return validateComparisonRecipe(value);
 }

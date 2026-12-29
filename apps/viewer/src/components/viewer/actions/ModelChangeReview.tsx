@@ -8,9 +8,11 @@
  * durable receipt with undo. Shared by every producer of `model.changes`.
  */
 
+import { refusal, shownRefusal, type Refusal } from '@/lib/refusal';
+import { Checkbox } from '@/components/ui/checkbox';
 import { mutationDenialKey } from '@/store/mutation-permission';
 import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { Crosshair, PencilLine, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
@@ -42,21 +44,22 @@ function shown(value: ChangeScalar | undefined, empty: string): string {
 }
 
 function Row({ row, checked, onToggle }: { row: PreviewRow; checked: boolean; onToggle: (on: boolean) => void }) {
+  const checkboxId = useId();
   const { t } = useTranslation();
   const name = useViewerStore((s) => row.modelId && row.expressId ? s.models.get(row.modelId)?.ifcDataStore?.entities.getName(row.expressId) : undefined);
   const after = row.change.op === 'property.delete' ? null : row.change.value;
   const status = STATUS[row.status];
   return <li className="grid grid-cols-[auto_1fr_auto] items-start gap-x-2 gap-y-0.5 border-b border-border/60 py-1.5 last:border-0">
-    <label className="-mt-0.5 inline-flex h-6 w-6 cursor-pointer items-center justify-center"><input type="checkbox" className="h-4 w-4" checked={checked} disabled={row.status !== 'ready'}
+    <label htmlFor={checkboxId} className="-mt-0.5 inline-flex h-6 w-6 cursor-pointer items-center justify-center"><Checkbox id={checkboxId} checked={checked} disabled={row.status !== 'ready'}
       aria-label={t('modelChanges.approveRow', { field: changeField(row.change), element: name || row.change.target.globalId })}
-      onChange={(event) => onToggle(event.target.checked)} /></label>
+      onCheckedChange={onToggle} /></label>
     <div className="min-w-0">
       <p className="truncate font-medium">{name || row.change.target.globalId}</p>
       <p className="text-muted-foreground break-words">{changeField(row.change)}</p>
       <p className="break-words"><span className="line-through text-muted-foreground">{shown(row.current, t('modelChanges.absent'))}</span>
         {' → '}<span className="font-medium">{shown(after, t('modelChanges.removed'))}</span></p>
       {row.status === 'conflict' && <p className="text-warn">{t('modelChanges.expectedWas', { value: shown(row.change.expected, t('modelChanges.absent')) })}</p>}
-      {row.denial && <p className="text-muted-foreground">{row.denial}</p>}
+      {row.denial && <p className="text-muted-foreground">{shownRefusal({ reason: row.denial, message: row.denialMessage }, t)}</p>}
     </div>
     <div className="flex flex-col items-end gap-1">
       <span className={cn('rounded px-1.5 py-0.5 text-2xs font-medium', status.tone)}>{t(status.key)}</span>
@@ -68,11 +71,11 @@ function Row({ row, checked, onToggle }: { row: PreviewRow; checked: boolean; on
 
 export function ReceiptSummary({ receipt }: { receipt: ModelChangeReceipt }) {
   const { t } = useTranslation();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Refusal | null>(null);
   const live = useModelChangeReceipts((s) => s.entries.find((entry) => entry.id === receipt.id)) ?? receipt;
   const undo = () => {
     const outcome = undoModelChanges(useViewerStore, live);
-    if (!outcome.ok) { setError(t(outcome.reason === 'switched-off' || outcome.reason === 'layer-publishing' || outcome.reason === 'unbounded-read-only' ? mutationDenialKey(outcome.reason) : `modelChanges.undoRefused.${outcome.reason}`)); return; }
+    if (!outcome.ok) { setError(refusal(outcome.reason === 'switched-off' || outcome.reason === 'layer-publishing' || outcome.reason === 'unbounded-read-only' ? mutationDenialKey(outcome.reason) : `modelChanges.undoRefused.${outcome.reason}`)); return; }
     setError(null);
     // The stored copy may carry a later validation rerun; keep it.
     void modelChangeLibrary.put(live.id, { ...live, status: 'undone', undoneAt: new Date().toISOString() });
@@ -82,7 +85,7 @@ export function ReceiptSummary({ receipt }: { receipt: ModelChangeReceipt }) {
     <p className="font-medium">{t(live.status === 'undone' ? 'modelChanges.receiptUndone' : 'modelChanges.receiptApplied', { count: live.applied.length })}</p>
     <p className="text-muted-foreground">{t('modelChanges.receiptDetail', { batches: live.batches.length, skipped: live.skipped.length })}</p>
     {live.status === 'applied' && <Button size="sm" variant="outline" className="h-7" onClick={undo}><Undo2 className="h-3 w-3 mr-1" />{t('modelChanges.undo')}</Button>}
-    {error && <p role="alert" className="text-destructive">{error}</p>}
+    {error && <p role="alert" className="text-destructive">{shownRefusal(error, t)}</p>}
     <ReceiptValidation receipt={live} />
   </div>;
 }
@@ -101,14 +104,14 @@ export function ModelChangeReview({ batch, origin }: { batch: ModelChangeBatch; 
     [batch, mutationVersion, editDenial, models]);
   const [excluded, setExcluded] = useState<ReadonlySet<number>>(new Set());
   const [receipt, setReceipt] = useState<ModelChangeReceipt | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Refusal | null>(null);
   const counts = previewCounts(preview.rows);
   const approved = new Set(preview.rows.filter((row) => row.status === 'ready' && !excluded.has(row.index)).map((row) => row.index));
   const apply = () => {
     // The current check's verdict counts are recorded first, so a rerun can show what the apply changed.
     const validation = captureValidationBefore(useViewerStore.getState());
     const outcome = commitModelChanges(useViewerStore, preview, approved, origin);
-    if (!outcome.ok) { setError(outcome.detail ?? t(`modelChanges.refused.${outcome.reason}`)); return; }
+    if (!outcome.ok) { setError(outcome.detail === undefined ? refusal(`modelChanges.refused.${outcome.reason}`) : { reason: outcome.detail, message: outcome.message }); return; }
     setError(null);
     const applied = validation ? { ...outcome.receipt, validation } : outcome.receipt;
     setReceipt(applied);
@@ -136,7 +139,7 @@ export function ModelChangeReview({ batch, origin }: { batch: ModelChangeBatch; 
         onToggle={(on) => setExcluded((current) => { const next = new Set(current); if (on) next.delete(row.index); else next.add(row.index); return next; })} />)}</ul>}
       {!receipt && <Button size="sm" className="h-7" disabled={approved.size === 0} onClick={apply}>{t('modelChanges.apply', { count: approved.size })}</Button>}
       {receipt && <ReceiptSummary receipt={receipt} />}
-      {error && <p role="alert" className="rounded border border-destructive/40 bg-destructive/10 p-2 text-destructive">{error}</p>}
+      {error && <p role="alert" className="rounded border border-destructive/40 bg-destructive/10 p-2 text-destructive">{shownRefusal(error, t)}</p>}
     </div>
   </section>;
 }

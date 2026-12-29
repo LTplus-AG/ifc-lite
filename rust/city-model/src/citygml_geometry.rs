@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use crate::citygml::{building, city_namespace, report};
-use crate::citygml_lookup::{local_target, node_lod, selected_lod};
+use crate::citygml_lookup::{follow, node_lod, selected_lod};
 use crate::limits::{check, Budget};
 use crate::tessellate::append_surface;
 use crate::xml_tree::{invalid, Tree, GML, XLINK};
@@ -24,18 +24,27 @@ fn semantic(tree: &Tree, mut i: usize) -> Value {
         }
     }
 }
+/// The positions of one `pos` or `posList`, charged to the budget.
 fn positions(tree: &Tree, i: usize, budget: &mut Budget<'_>) -> Result<Vec<[f64; 3]>, CityError> {
     let n = &tree.nodes[i];
     if !n.children.is_empty() {
         return Err(invalid("coordinate text contains child elements"));
     }
-    let dimension = match tree.inherited(i, "srsDimension") {
+    let declared = tree.inherited(i, "srsDimension");
+    let axes = || tree.inherited(i, "axisLabels");
+    let axes = declared.is_none().then(axes).flatten();
+    let count = n.attr("", "count");
+    let texts = [Some(n.text.as_str()), declared, axes, count];
+    for text in texts.into_iter().flatten() {
+        budget.source_text(text)?;
+    }
+    let dimension = match declared {
         Some(declared) => declared
             .parse::<usize>()
             .map_err(|_| invalid("invalid srsDimension"))?,
         // CityGML coordinates are 3D. Axis labels that say otherwise leave no
         // safe way to group the numbers.
-        None => match tree.inherited(i, "axisLabels") {
+        None => match axes {
             Some(axes) if axes.split_whitespace().count() != 3 => {
                 return Err(invalid(
                     "axisLabels are not three-dimensional and srsDimension is undeclared",
@@ -65,6 +74,7 @@ fn positions(tree: &Tree, i: usize, budget: &mut Budget<'_>) -> Result<Vec<[f64;
                 budget.limits.max_polygon_vertices,
                 "polygon coordinate vertices",
             )?;
+            budget.references(1)?;
             points.push(point);
             point = [0.0; 3];
             component = 0;
@@ -76,12 +86,11 @@ fn positions(tree: &Tree, i: usize, budget: &mut Budget<'_>) -> Result<Vec<[f64;
     if n.name == "pos" && points.len() != 1 {
         return Err(invalid("gml:pos requires one position"));
     }
-    if let Some(count) = n.attr("", "count") {
+    if let Some(count) = count {
         if count.parse::<usize>().ok() != Some(points.len()) {
             return Err(invalid("posList count does not match coordinates"));
         }
     }
-    budget.references(points.len())?;
     Ok(points)
 }
 fn polygon(
@@ -167,7 +176,7 @@ pub(crate) fn mesh(
             out,
             Some(&feature.id),
             "missing_lod",
-            format!("Requested LoD {selected:?} is unavailable"),
+            format_args!("Requested LoD {selected:?} is unavailable"),
         )?;
     }
     // The flag says whether this occurrence sits inside the selected LoD property.
@@ -220,7 +229,7 @@ pub(crate) fn mesh(
                 out,
                 Some(&feature.id),
                 "unsupported_geometry",
-                format!("Unsupported GML geometry {}", node.name),
+                format_args!("Unsupported GML geometry {}", node.name),
             )?;
             continue;
         }
@@ -264,13 +273,8 @@ pub(crate) fn mesh(
         path.insert(i);
         stack.push((i, true, in_lod));
         if let Some(href) = node.attr(XLINK, "href") {
-            match local_target(tree, href) {
-                Ok(target) => stack.push((target, false, in_lod)),
-                Err((code, problem)) => {
-                    let message = format!("{problem}: {href}");
-                    report(budget, out, Some(&feature.id), code, message)?;
-                }
-            }
+            let target = follow(tree, href, &feature.id, budget, out)?;
+            stack.extend(target.map(|target| (target, false, in_lod)));
         }
         for &child in node.children.iter().rev() {
             stack.push((child, false, in_lod));
@@ -312,8 +316,8 @@ fn emit_polygon(
         Ok((boundaries, vertices)) => {
             budget.source_vertices(vertices.len())?;
             let first_index = feature.mesh.indices.len();
-            match append_surface(&boundaries, &vertices, origin, &mut feature.mesh, budget) {
-                Ok(index_count) => {
+            match append_surface(&boundaries, &vertices, origin, &mut feature.mesh, budget, None) {
+                Ok(surface) => {
                     let mut semantic = semantic(tree, i);
                     semantic["polygonId"] = json!(tree.nodes[i].attr(GML, "id"));
                     let name = semantic["type"].as_str().unwrap_or("Surface");
@@ -322,7 +326,7 @@ fn emit_polygon(
                     feature.mesh.parts.push(CityMeshPart {
                         name: name.into(),
                         first_index,
-                        index_count,
+                        index_count: surface.index_count,
                         geometry_index: 0,
                         surface_index: ordinal,
                         boundary_path: vec![i],
@@ -336,7 +340,7 @@ fn emit_polygon(
                     out,
                     Some(&feature.id),
                     "surface_refused",
-                    format!("XML polygon node {i}: {error}"),
+                    format_args!("XML polygon node {i}: {error}"),
                 )?,
             }
         }
@@ -346,7 +350,7 @@ fn emit_polygon(
             out,
             Some(&feature.id),
             "surface_refused",
-            format!("XML polygon node {i}: {error}"),
+            format_args!("XML polygon node {i}: {error}"),
         )?,
     }
     Ok(())

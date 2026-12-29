@@ -35,6 +35,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -45,6 +46,7 @@ import { ExtensionInstallError } from '@/services/extensions/host';
 import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
 import { styleInterpolatedValues } from '@/i18n/richInterpolate';
+import { shownRefusal } from '@/lib/refusal';
 
 const MODEL_READ_CAPABILITY = 'model.read';
 
@@ -120,7 +122,7 @@ export function PromoteToolDialog({ open, source, initialName, onClose }: Promot
         if (!isCurrent()) return;
         if (err instanceof ExtensionInstallError) {
           toast.error(t('extensionsPanels.promoteToolDialog.installRejectedToast', {
-            message: err.validationErrors[0]?.message ?? err.message,
+            message: shownRefusal(err.refusal, t),
           }));
         } else {
           toast.error(t('extensionsPanels.promoteToolDialog.installFailedToast', {
@@ -189,7 +191,7 @@ export function PromoteToolDialog({ open, source, initialName, onClose }: Promot
                 return (
                   // Icon choices are styled buttons with one-of-many radio semantics.
                   // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
-                  <button type="button" role="radio"
+                  <PlainButton role="radio"
                     key={key}
                     aria-checked={selected}
                     aria-label={label}
@@ -203,7 +205,7 @@ export function PromoteToolDialog({ open, source, initialName, onClose }: Promot
                     )}
                   >
                     <Icon className="h-4 w-4" />
-                  </button>
+                  </PlainButton>
                 );
               })}
             </div>

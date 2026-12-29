@@ -55,7 +55,7 @@ export function ReportDeletionPreview({ source, report, onCancel, onDeleted, sto
     const changedStorage = () => { refreshRead(value => value + 1); void refreshDocuments(); };
     window.addEventListener('storage', changedStorage);
     void useViewerStore.getState().initializeDocuments().then(refreshDocuments).then(durable => {
-      if (active.current === owner && owner.alive) setAcknowledged(reportChartDependencies(useViewerStore.getState(), source, durable));
+      if (active.current === owner && owner.alive) setAcknowledged(reportChartDependencies(useViewerStore.getState(), { kind: source.kind, id: source.id }, durable));
     });
     return () => { owner.alive = false; window.removeEventListener('storage', changedStorage); };
   }, [source.kind, source.id]);

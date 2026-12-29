@@ -1,0 +1,76 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import type { ComposedNode } from '../types.js';
+import { carrier, ownKeys } from './carrier.js';
+import type { EmbeddedDefinition, EmbeddedDefinitionReader } from './embedded-definitions.js';
+import type { ExportElement } from './export-scene-types.js';
+import { canReadDeclarations, CarrierError, hashInputs, PARAM_DERIVED, PARAM_REF, paramRecord, storedInputsHash } from './inputs-hash.js';
+import { JcsError } from './jcs.js';
+
+/** The definition a node pins, when the file embeds it under the pinned digest, id and version, in a release that can be read. */
+export function pinnedDefinition(node: ComposedNode, getDefinition: EmbeddedDefinitionReader): EmbeddedDefinition | undefined {
+  const pin = paramRecord(node.attributes.get(PARAM_REF));
+  if (typeof pin?.digest !== 'string') return undefined;
+  const document = getDefinition(pin.digest)?.document;
+  if (!document || document instanceof Error || !canReadDeclarations(document.language) || `${document.id}@${document.version}` !== pin.definition) return undefined;
+  return document;
+}
+
+/** The key that two edges of a type node supply, so that neither value counts. */
+export function typeConflict(type: ComposedNode, composed: ReadonlyMap<string, ComposedNode>): string | undefined {
+  try {
+    carrier(type, composed);
+  } catch (error) {
+    if (!(error instanceof CarrierError)) throw error;
+    if (error.code === 'inheritsConflict') return error.message;
+  }
+  return undefined;
+}
+
+/**
+ * Why an instance may not be exported: its stored geometry and its current values can disagree. This reads stamps
+ * and inputs only. That the geometry follows from the inputs takes an evaluator.
+ *
+ * @param inputs what the export reads as the inputs. They must have the hash of the record, so that no value is
+ * written that the geometry was not made from.
+ */
+export function instanceFault(
+  node: ComposedNode,
+  composed: ReadonlyMap<string, ComposedNode>,
+  definition: EmbeddedDefinition | undefined,
+  inputs: ReadonlyMap<string, unknown>,
+  hasType: boolean,
+): ExportElement['fault'] {
+  const fault = (message: string): ExportElement['fault'] => ({ code: 'instanceStatus', message });
+  const stale = node.attributes.get('ifcxparam::stale');
+  const marker = paramRecord(stale)?.status ?? stale;
+  if (marker === 'stale' || marker === 'failed') return fault(`The file marks this instance as ${marker}`);
+  const pinned = node.attributes.has(PARAM_REF);
+  const record = paramRecord(node.attributes.get(PARAM_DERIVED));
+  if (!record) return pinned ? fault('The instance has no derived record, so it was never evaluated') : undefined;
+  // The pin is one of the inputs, so a record with a hash is compared even where the pin is gone.
+  if (!pinned && record.inputsHash === undefined) return undefined;
+  try {
+    const isCurrent = storedInputsHash(inputs) === record.inputsHash;
+    try {
+      carrier(node, composed);
+    } catch (error) {
+      // A node that is missing somewhere above it could have added an input, but not when those that are there have the hash.
+      if (!(error instanceof CarrierError) || error.code !== 'unverified' || !isCurrent) throw error;
+    }
+    if (definition) hashInputs(inputs, definition, hasType ? ownKeys(node) : undefined);
+    if (!isCurrent) return fault('The inputs have changed since the geometry was stored');
+  } catch (error) {
+    if (error instanceof CarrierError || error instanceof JcsError) return fault(`The inputs cannot be checked: ${error.message}`);
+    if (error instanceof Error && error.message.startsWith('Undeclared parametric input key')) return fault(error.message);
+    throw error;
+  }
+  return undefined;
+}
+
+/** Whether nothing can tell that the stored geometry is current: no pin, and no record with a hash of the inputs. */
+export function inputsUnknown(node: ComposedNode): boolean {
+  return !node.attributes.has(PARAM_REF) && paramRecord(node.attributes.get(PARAM_DERIVED))?.inputsHash === undefined;
+}

@@ -47,7 +47,7 @@ import { buildOpfsOptionsKey } from './geometryCacheKey.js';
 import { computeHeadHash } from '../services/opfs-cache/opfs-format.js';
 import { encodeOpfsGpuSnapshot, packCompactPages } from '../services/opfs-cache/opfs-gpu-codec.js';
 import { encodeOpfsMeta } from '../services/opfs-cache/opfs-meta-codec.js';
-import { encodeOpfsSource, OPFS_RAW_SOURCE_MAX_BYTES } from '../services/opfs-cache/opfs-source-codec.js';
+import { encodeOpfsSource, OPFS_RAW_SOURCE_MAX_BYTES, storeReadableAtReopen } from '../services/opfs-cache/opfs-source-codec.js';
 import { encodeOpfsCpuGeometry } from '../services/opfs-cache/opfs-cpu-geometry.js';
 import type { InstancedEvidence } from '../services/opfs-cache/opfs-analysis-evidence.js';
 import { writeOpfsSnapshotEntry } from '../services/opfs-cache/opfs-store.js';
@@ -229,6 +229,12 @@ export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams)
         contentKey: contentKey ?? `${file.size.toString(16)}-${sampledFingerprint}`,
       };
     }
+    if (sourceTransfer.kind === 'blocked') {
+      // The storey lists the reopening render builds read each storey's own record.
+      // @raw-entity-enumeration-ok the snapshot stores the immutable source, not the live session's edits
+      const storeys = [...dataStore.spatialHierarchy?.byStorey.keys() ?? []].flatMap((id) => dataStore.entityIndex.byId.get(id) ?? []);
+      sourceTransfer = storeReadableAtReopen(sourceTransfer, storeys, (start, end) => dataStore.source.slice(start, end));
+    }
     const sourceBuffer = encodeOpfsSource(sourceTransfer);
 
     await sliceGap();
@@ -266,6 +272,7 @@ export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams)
       fullSourceHash,
       sourceContentKey: contentKey,
       sceneSnapshotKey: captured.key,
+      worldView: false, // refused above otherwise
       gpuBuffer,
       metaBuffer,
       sourceBuffer,

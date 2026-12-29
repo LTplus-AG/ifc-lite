@@ -38,6 +38,16 @@ export const TOP = {
    * so concurrent peers merge into one map instead of racing (#5219).
    */
   OVERLAY_TOMBSTONES: 'overlay.tombstones.registry',
+  /**
+   * What became of child edges that are gone (#14465), owned by
+   * `doc/child-history.ts`. Root-level for the same reason as above.
+   */
+  CHILD_HISTORY: 'children.history',
+  /**
+   * Which IFC type and unit a quantity was written with (#14866), owned by
+   * `doc/quantity-types.ts`. Root-level so that an older viewer passes it by.
+   */
+  QUANTITY_TYPES: 'quantities.types',
 } as const;
 
 /** Origin tag used for transactions originated by the local CollabSession. */
@@ -177,6 +187,8 @@ export function createCollabDoc(opts: { gc?: boolean } = {}): Y.Doc {
   doc.getMap(TOP.ANNOTATIONS);
   doc.getMap(TOP.MODELS);
   doc.getMap(TOP.OVERLAY_TOMBSTONES);
+  doc.getMap(TOP.CHILD_HISTORY);
+  doc.getMap(TOP.QUANTITY_TYPES);
   return doc;
 }
 

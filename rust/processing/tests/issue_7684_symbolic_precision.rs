@@ -20,13 +20,15 @@
 use ifc_lite_processing::{extract_symbolic_data_with_provenance_in_frame, MeshFrame, SymbolicData};
 
 /// Placement of every annotation, metres. Fractional parts are NOT multiples
-/// of the f32 step at this magnitude (0.5 m in X/Y, 2^-14 m in Z).
-const AT: (f64, f64, f64) = (5_000_000.3, 4_999_999.7, 412.37);
+/// of the f32 step at this magnitude (0.5 m). The elevation is as large as the
+/// plan pair: at a real one of 412 m the f32 step is far below `TOL`, and a
+/// lost digit would pass.
+const AT: (f64, f64, f64) = (5_000_000.3, 4_999_999.7, 5_000_012.37);
 /// The frame anchor (what the bake subtracts). Exact in f32, so the whole
 /// base-side error comes from reading `AT` into f32.
-const ANCHOR: (f64, f64, f64) = (5_000_000.0, 5_000_000.0, 400.0);
+const ANCHOR: (f64, f64, f64) = (5_000_000.0, 5_000_000.0, 5_000_000.0);
 /// Every point lands within this of its f64 answer. The f32 cast of a value
-/// under 10 m is good to ~1 µm; the base error is 0.2 m.
+/// under 16 m is good to ~1 µm; the base error is 0.2 m.
 const TOL: f32 = 1e-4;
 
 fn fixture() -> String {
@@ -136,9 +138,25 @@ fn issue_7684_symbols_at_five_thousand_kilometres_land_on_their_f64_positions() 
     near("grid axis start", (axis.endpoints[0], axis.endpoints[1]), plan(0.0, 0.0), &mut off);
     near("grid axis end", (axis.endpoints[2], axis.endpoints[3]), plan(4.0, 0.0), &mut off);
 
+    // Every primitive of every kind, the grid's axis line and bubbles included.
+    let elevations: Vec<(&str, f32)> = std::iter::empty()
+        .chain(data.polylines.iter().map(|p| ("polyline", p.world_y)))
+        .chain(data.circles.iter().map(|c| ("circle", c.world_y)))
+        .chain(data.texts.iter().map(|t| ("text", t.world_y)))
+        .chain(data.fills.iter().map(|f| ("fill", f.world_y)))
+        .chain(data.grid_axes.iter().map(|a| ("grid axis", a.world_y)))
+        .collect();
+    let count = |kind: &str| elevations.iter().filter(|(k, _)| *k == kind).count();
+    assert_eq!(
+        ["polyline", "circle", "text", "fill", "grid axis"].map(count),
+        [4, 1, 5, 1, 1],
+        "the fixture draws each symbol once"
+    );
     let elevation = (AT.2 - ANCHOR.2) as f32;
-    if (line.world_y - elevation).abs() > TOL {
-        off.push(format!("polyline world_y {} want {elevation}", line.world_y));
+    for (kind, world_y) in elevations {
+        if (world_y - elevation).abs() > TOL {
+            off.push(format!("{kind} world_y {world_y} want {elevation}"));
+        }
     }
     assert!(off.is_empty(), "symbols are off their f64 positions:\n{}", off.join("\n"));
 }

@@ -18,6 +18,7 @@
 
 import * as A from '@automerge/automerge';
 import type { IfcxFile } from '@ifc-lite/ifcx';
+import { diffSnapshots } from './diff-snapshots.js';
 import type {
   BranchInfo,
   HistoryDiff,
@@ -160,33 +161,7 @@ export class AutomergeHistorySidecar implements HistorySidecar {
     if (!from || !to) {
       return { from: fromEntryId, to: toEntryId, added: [], removed: [], changed: [] };
     }
-    const fromIfcx = JSON.parse(from.snapshotJson) as IfcxFile;
-    const toIfcx = JSON.parse(to.snapshotJson) as IfcxFile;
-
-    const fromPaths = new Map<string, unknown>();
-    const toPaths = new Map<string, unknown>();
-    for (const n of fromIfcx.data ?? []) fromPaths.set(n.path, n);
-    for (const n of toIfcx.data ?? []) toPaths.set(n.path, n);
-
-    const added: string[] = [];
-    const removed: string[] = [];
-    const changed: string[] = [];
-    for (const path of toPaths.keys()) {
-      if (!fromPaths.has(path)) added.push(path);
-      else if (JSON.stringify(toPaths.get(path)) !== JSON.stringify(fromPaths.get(path))) {
-        changed.push(path);
-      }
-    }
-    for (const path of fromPaths.keys()) {
-      if (!toPaths.has(path)) removed.push(path);
-    }
-    return {
-      from: fromEntryId,
-      to: toEntryId,
-      added: added.sort(),
-      removed: removed.sort(),
-      changed: changed.sort(),
-    };
+    return { from: fromEntryId, to: toEntryId, ...diffSnapshots(JSON.parse(from.snapshotJson) as IfcxFile, JSON.parse(to.snapshotJson) as IfcxFile) };
   }
 
   async branches(): Promise<BranchInfo[]> {

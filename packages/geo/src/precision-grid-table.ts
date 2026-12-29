@@ -20,18 +20,21 @@ export interface PrecisionGridSpec {
   sourceDatums: readonly string[];
   /** Human-readable name for diagnostics */
   region: string;
+  /** The credit to show where positions rely on the grid. */
+  attribution: { text: string; licence: string; termsUrl: string };
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
 function gridSpec(grid: GridMetadata, projection: string, region: string): PrecisionGridSpec {
-  const { filename, sourceDatums } = grid;
+  const { filename, sourceDatums, holder, licence } = grid;
   return {
     key: filename,
     filename,
     sourceDatums,
     proj4: `${projection} +nadgrids=${filename} +units=m +no_defs +type=crs`,
     region,
+    attribution: { text: `Datum grid ${filename}, derived from work by ${holder}`, ...licence },
   };
 }
 

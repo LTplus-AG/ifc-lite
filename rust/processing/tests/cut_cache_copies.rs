@@ -360,6 +360,85 @@ fn a_successful_empty_cut_is_reused() {
     assert_eq!((stats.groups, stats.computed, stats.served), (1, 2, 4), "{stats:?}");
 }
 
+/// #14192: three consumed plates whose mapped bodies each lose a cutter. The
+/// representative's second attempt drops its repeated record, and that cut must
+/// still count as lossy: served to the copies, it would hide their failures.
+#[test]
+fn a_consumed_plate_with_a_lost_cutter_is_not_shared() {
+    let _switch = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
+    let mut model = model()
+        .replace("((0.5,0.,-0.5))", "((0.,0.,-0.5))")
+        .replace("(.AREA.,$,$,0.2,0.1)", "(.AREA.,$,$,4.,2.)");
+    let mut bodies = String::new();
+    for base in [100, 200, 300] {
+        use std::fmt::Write;
+        let id = |offset: u32| base + offset;
+        let solid = format!("'SweptSolid',(#{})", id(6));
+        assert!(model.contains(&solid));
+        model = model.replace(&solid, &format!("'MappedRepresentation',(#{})", id(20)));
+        writeln!(
+            bodies,
+            "#{}=IFCMAPPEDITEM(#{},#{});
+#{}=IFCREPRESENTATIONMAP(#4,#{});
+#{}=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#1,$,$);
+#{}=IFCSHAPEREPRESENTATION(#5,'Body','CSG',(#{}));
+#{}=IFCBOOLEANRESULT(.DIFFERENCE.,#{},#{});
+#{}=IFCSECTIONEDSPINE(#{},(#{}),(#4));
+#{}=IFCCOMPOSITECURVE((),$);",
+            id(20),
+            id(21),
+            id(22),
+            id(21),
+            id(23),
+            id(22),
+            id(23),
+            id(24),
+            id(24),
+            id(6),
+            id(25),
+            id(25),
+            id(26),
+            id(5),
+            id(26),
+        )
+        .unwrap();
+    }
+    let model = model.replace(
+        "ENDSEC;\nEND-ISO-10303-21;",
+        &format!("{bodies}ENDSEC;\nEND-ISO-10303-21;"),
+    );
+    let lost_cutters = |cache| {
+        cut_cache_set_enabled_override(Some(cache));
+        let result = process(
+            model.as_bytes(),
+            &ProcessingRequest::full_pass().quality(TessellationQuality::Low),
+            &mut (),
+        );
+        assert!(
+            !result
+                .meshes
+                .iter()
+                .any(|mesh| PLATES.contains(&mesh.express_id)),
+            "the plates are consumed"
+        );
+        let diagnostics = result
+            .stats
+            .geometry_diagnostics
+            .expect("the plates report failures");
+        diagnostics
+            .failures_by_reason
+            .iter()
+            .find(|r| r.reason == "UnsupportedOperand")
+            .map_or(0, |r| r.count)
+    };
+    let _ = take_cut_cache_stats();
+    let (off, on) = (lost_cutters(false), lost_cutters(true));
+    let stats = take_cut_cache_stats();
+    cut_cache_set_enabled_override(None);
+    assert_eq!((off, on), (3, 3), "each plate reports its own lost cutter");
+    assert_eq!((stats.groups, stats.served), (1, 0), "{stats:?}");
+}
+
 /// Three differently placed plates, each with the original through-hole and
 /// a shallow cylindrical opening. The cylinder is below the low-quality
 /// volume threshold even though its bounds intersect the host.

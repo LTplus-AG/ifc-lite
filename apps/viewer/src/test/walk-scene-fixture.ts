@@ -41,6 +41,20 @@ export class TestScene implements WalkGeometrySource {
     });
   }
 
+  /** Several axis-aligned boxes as one entity, in one mesh. */
+  boxes(parts: Array<[min: [number, number, number], max: [number, number, number]]>, ifcType: string): number {
+    const positions: number[] = [];
+    const indices: number[] = [];
+    for (const [min, max] of parts) {
+      const part = new TestScene();
+      const [piece] = part.pieces(part.box(min, max)) ?? [];
+      const base = positions.length / 3;
+      positions.push(...piece.positions);
+      for (const index of piece.indices) indices.push(base + index);
+    }
+    return this.add({ positions: new Float32Array(positions), indices: new Uint32Array(indices), ifcType });
+  }
+
   /** A flat slab top at height `y`, tessellated into `n * n` quads (exercises the triangle tree). */
   grid(x0: number, z0: number, size: number, y: number, n: number, ifcType = 'IfcSlab', origin?: [number, number, number]): number {
     const o = origin ?? [0, 0, 0];

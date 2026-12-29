@@ -19,6 +19,7 @@ export function usePlacementCoordinateInfo(source: CoordinateInfo | undefined): 
   const boundsRevision = useSyncExternalStore(subscribePlacementBounds, getPlacementBoundsRevision, getPlacementBoundsRevision);
   return useMemo(() => {
     return placementCoordinateInfo(source, models, placement);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the live bounds come from the renderer; edits, scan alignment and uploads move them without changing the models map
   }, [source, models, placement, mutationVersion, alignmentEnabled, boundsRevision]);
 }
 

@@ -51,7 +51,7 @@ export async function mergeCommand(args: string[]): Promise<void> {
   const schema = resolvedSchema?.family;
   const jsonOutput = hasFlag(args, '--json');
 
-  // How to reconcile models whose length unit differs from the first file's.
+  // How to reconcile models whose project units differ from the first file's.
   // 'auto' (default) federates them as separate projects; 'normalize' rescales
   // them into the first file's unit for one single-unit project; 'assume-shared'
   // forces one project without rescaling.

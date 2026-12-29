@@ -10,6 +10,9 @@ import { blockScale } from '@/lib/document/types';
 import { ClampedNumberInput, field } from './BlockEditor.parts';
 import { OptionalColorPicker } from './OptionalColorPicker';
 
+type KindedBlock = BlockTitle & { kind: string; scale?: number; fontSize?: number };
+const isKinded = (block: BlockTitle): block is KindedBlock => 'kind' in block && typeof block.kind === 'string';
+
 /**
  * The heading controls every block kind with a heading shares (#6632): its text, size, ink and
  * background. One component edits one `BlockTitle`, so a kind cannot grow its own variant.
@@ -20,7 +23,7 @@ export function BlockTitleEditor<T extends BlockTitle>({ block, onChange, placeh
   const { t } = useTranslation();
   const style = blockTitleStyle(block);
   // The heading prints at the block's size (and a chart's default at its text unit), so judge it there.
-  const kinded = 'kind' in block && typeof block.kind === 'string' ? block as unknown as { kind: string; scale?: number; fontSize?: number } : null;
+  const kinded = isKinded(block) ? block : null;
   const contrast = blockTitleContrast(block, kinded ? blockScale(kinded) : 1, kinded?.kind === 'chart' ? chartFontScale(kinded.fontSize) : 1);
   return <div className="flex min-w-0 flex-1 flex-col gap-1" data-block-title-editor>
     <Input className={`${field} min-w-0 flex-1`} value={block.title ?? ''}

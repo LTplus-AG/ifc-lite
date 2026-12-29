@@ -11,6 +11,17 @@ use super::{guid::GuidRecord, MergedStats};
 #[cfg(test)]
 use crate::step_ids::IdAllocator;
 
+/// The prefix a merge warning gives `model`: `Model "<id>"`, or `Model <index>`
+/// when `model.id` is empty (so an unnamed model stays distinct from `id: "0"`
+/// and uses the same prefix as warnings from the mutation-log bake).
+pub(crate) fn model_warning_label(model: &super::MergedModel<'_>, index: usize) -> String {
+    if model.id.is_empty() {
+        format!("Model {index}")
+    } else {
+        format!("Model \"{}\"", model.id)
+    }
+}
+
 impl MergedStats {
     pub(super) fn new(models: usize) -> Self {
         Self {
@@ -69,18 +80,28 @@ pub(super) fn unmerged_tail(stats: &mut MergedStats, merged: usize, total: usize
     ));
 }
 
-/// Push the merge-level warnings: federated models, oversized references
+/// Push the merge-level warnings: federated models, unconverted units, oversized references
 /// refused while resolving closures, and types kept unconverted.
 pub(super) fn push_merge_warnings(
     stats: &mut MergedStats,
+    units: &super::units::UnitNotes,
     refused_refs_total: usize,
     unrepresented_types_kept: BTreeSet<String>,
     schema: &str,
 ) {
     if stats.federated_model_count > 0 {
         stats.warnings.push(format!(
-            "{} model(s) had an incompatible length unit and were federated as separate IfcProject instances (relaxing IfcSingleProjectInstance).",
-            stats.federated_model_count
+            "{} model(s) had incompatible {} units and were federated as separate IfcProject instances (relaxing IfcSingleProjectInstance).",
+            stats.federated_model_count,
+            units.federated.iter().map(|unit| unit.name()).collect::<Vec<_>>().join(", ")
+        ));
+    }
+
+    if units.dropped_count > 0 {
+        stats.warnings.push(format!(
+            "{} model(s) were merged into the first model's project although these units differ: {}. The merge does not convert them, so the values are now read in the first model's units.",
+            units.dropped_count,
+            units.dropped.iter().map(String::as_str).collect::<Vec<_>>().join(", ")
         ));
     }
 
@@ -120,9 +141,11 @@ pub(super) struct MergedUpgrade {
 impl MergedUpgrade {
     pub(super) fn note(&mut self, upgrade: Option<crate::schema_unrooted_upgrade::Upgrade>, target: &str, ty: &str, id: u32, text: &str) {
         let Some(upgrade) = upgrade else { return };
-        if upgrade.section_seeds(text.as_bytes()).next().is_some() {
+        // Only an upgrade can write a record under another omitted type than its own.
+        let omitted = if upgrade.removes_obsolete() { upgrade.section_seeds(text.as_bytes()).next().is_some() } else { upgrade.omitted_type(ty) };
+        if omitted {
             self.omitted.insert(id);
-        } else if crate::schema_convert::canon(target) == "IFC4" && crate::schema_structural_varying::StructuralVarying::is_varying(ty) {
+        } else if upgrade.removes_obsolete() && crate::schema_convert::canon(target) == "IFC4" && crate::schema_structural_varying::StructuralVarying::is_varying(ty) {
             self.varying.insert(id);
         }
     }

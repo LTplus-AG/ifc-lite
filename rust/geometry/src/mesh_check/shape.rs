@@ -9,6 +9,8 @@
 //! `scripts/mesh-census-compare.mjs` judges a geometry change by, so code that
 //! decides between two triangulations asks the same question here.
 
+use super::area::corners;
+use crate::math::v3::{cross, dot, norm, sub};
 use crate::mesh::Mesh;
 
 /// Longest edge over altitude above which a triangle is a sliver: the bar of
@@ -27,22 +29,16 @@ pub struct TriangleShape {
 /// Read `mesh` as the census does. Triangles without area and triangles naming
 /// a vertex the mesh does not have are left out, as there.
 pub fn triangle_shape(mesh: &Mesh) -> TriangleShape {
-    let point = |i: u32| -> Option<[f64; 3]> {
-        let start = (i as usize).checked_mul(3)?;
-        let p = mesh.positions.get(start..start.checked_add(3)?)?;
-        Some([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])])
-    };
     let mut shape = TriangleShape { slivers: 0, max_aspect: 0.0 };
-    for t in mesh.indices.chunks_exact(3) {
-        let (Some(a), Some(b), Some(c)) = (point(t[0]), point(t[1]), point(t[2])) else {
+    for t in mesh.indices.as_chunks::<3>().0 {
+        let Some([a, b, c]) = corners(mesh, t) else {
             continue;
         };
-        let sub = |p: [f64; 3], q: [f64; 3]| [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
-        let dot = |p: [f64; 3], q: [f64; 3]| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
         let (u, v, w) = (sub(b, a), sub(c, a), sub(c, b));
-        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-        let twice_area = dot(n, n).sqrt();
-        if twice_area <= 0.0 {
+        let twice_area = norm(cross(u, v));
+        // Written as "not a positive finite area", so a NaN or infinite area is
+        // left out by this test rather than by `f64::max` dropping a NaN aspect.
+        if !(twice_area > 0.0 && twice_area.is_finite()) {
             continue;
         }
         // Longest edge squared over twice the area: the edge over its altitude.

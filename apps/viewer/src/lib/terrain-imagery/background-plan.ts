@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { resolve as translate } from '@/i18n/registry';
 import { localViewerToProjected, projectedToLocalViewer, type ModelSpatialReference } from '@ifc-lite/geometry';
 import type { GeoRasterPlacement } from './georaster';
 import type { PlaneCalibrationRequest } from '@/lib/appearance/plane-calibration';
@@ -30,13 +31,13 @@ export function planOrthophotoBackground(
   const det = a.a * a.e - a.b * a.d;
   if (![width, height, det, elevation, limit].every(Number.isFinite)
     || width <= 0 || height <= 0 || det === 0 || limit < 1 || limit > 8192) {
-    throw new Error('The orthophoto has invalid dimensions or georeferencing.');
+    throw new Error(translate('terrainImagery.background.invalid'));
   }
   const groundHeight = reference.localToProjected?.orthogonalHeight ?? 0;
   const toWorld = (col: number, row: number): XY => {
     const map = projection.forward([a.a * col + a.b * row + a.c, a.d * col + a.e * row + a.f]);
     const local = projectedToLocalViewer(reference, [map[0], map[1], groundHeight]);
-    if (!local || !local.every(Number.isFinite)) throw new Error('The orthophoto lies outside the usable coordinate transformation.');
+    if (!local || !local.every(Number.isFinite)) throw new Error(translate('terrainImagery.background.outside'));
     return [local[0], -local[2]];
   };
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -51,7 +52,7 @@ export function planOrthophotoBackground(
     }
   }
   const spanX = maxX - minX, spanY = maxY - minY;
-  if (!(spanX > 0 && spanY > 0) || !Number.isFinite(spanX + spanY)) throw new Error('The orthophoto footprint is degenerate.');
+  if (!(spanX > 0 && spanY > 0) || !Number.isFinite(spanX + spanY)) throw new Error(translate('terrainImagery.background.degenerate'));
   const pixels = Math.min(limit, Math.max(width, height));
   const step = Math.max(spanX, spanY) / pixels;
   minX -= step; maxX += step; minY -= step; maxY += step;

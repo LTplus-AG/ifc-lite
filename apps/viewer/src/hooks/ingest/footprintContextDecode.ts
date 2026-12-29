@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { CrsEngine } from '@ifc-lite/geo';
+import { createContextCrsEngine } from '@/lib/geo/context-crs';
 import { validateFootprintRequest } from './footprintContextRequest';
 import {
   contextSnapshotFromFootprintIntermediate,
@@ -14,8 +16,9 @@ import {
   type FootprintMassingOptions,
   type OvertureFootprints,
 } from '@ifc-lite/site-context';
-import { COPERNICUS_DIRECT_BUDGET, decodeTerrainTile } from './elevationContextDecode';
-import { sampleTerrainGroundGrid, type TerrainGroundGrid } from './regionalContextClient';
+import { COPERNICUS_DIRECT_BUDGET } from './elevationContextDecode';
+import { decodeTerrainTile } from '@/lib/site-context/terrain-tile-decode';
+import { sampleTerrainGroundGrid, type TerrainGroundGrid } from './terrainGroundGrid';
 import { FOOTPRINT_GROUND_UNAVAILABLE, FOOTPRINT_PREVIEW_UNPLACED } from '@/lib/site-context/site-context-snapshot';
 
 const BYTE_CAP = 16 * 1024 * 1024;
@@ -123,6 +126,7 @@ async function defaultReadPublicFootprints(
 async function resolvePublicGroundSampler(
   bounds: [number, number, number, number],
   targetCrs: string,
+  engine: CrsEngine,
   deps: FootprintDecodeDeps,
 ): Promise<{ sampler?: (x: number, y: number) => number | null; warning?: string; source?: string }> {
   const padded = withMargin(bounds);
@@ -139,6 +143,7 @@ async function resolvePublicGroundSampler(
     const sampler = await readTerrainGround({
       bounds: padded,
       crs: targetCrs,
+      engine,
       decodeTile: deps.decodeTile ?? decodeTerrainTile,
       ...(deps.signal ? { signal: deps.signal } : {}),
       ...(deps.fetch ? { fetch: deps.fetch } : {}),
@@ -163,7 +168,7 @@ async function resolvePublicGroundSampler(
         const gapMsg = mosaic.gaps[0]?.message ?? 'no elevation coverage';
         return { warning: `Context terrain ground unavailable (Mapterhorn: ${primaryMsg}; Copernicus fallback: ${gapMsg}).` };
       }
-      const sampler = await createElevationGridSampler(mosaic.grids, targetCrs);
+      const sampler = await createElevationGridSampler(mosaic.grids, targetCrs, engine);
       return { sampler, source: 'planetary-computer-ground' };
     } catch (fallbackError) {
       if (deps.signal?.aborted) throw deps.signal.reason ?? fallbackError;
@@ -184,6 +189,7 @@ export async function decodeFootprintContext(
 ): Promise<ContextSnapshot> {
   if (deps.signal?.aborted) throw deps.signal.reason ?? new Error('Footprint context load cancelled');
   validateFootprintRequest(bounds, targetCrs);
+  const engine = createContextCrsEngine();
   const configuredEndpoint = endpoint?.trim() || undefined;
   let prepared: PreparedFootprints;
   if (configuredEndpoint) {
@@ -206,15 +212,20 @@ export async function decodeFootprintContext(
     };
   }
   const { value: parsed, source: sourceMeta, providerId, provenance } = prepared;
+  const hasFootprints = Boolean(
+    parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+    && Array.isArray((parsed as { features?: unknown }).features)
+    && (parsed as { features: unknown[] }).features.length > 0,
+  );
   let sampleGround: ((x: number, y: number) => number | null) | undefined;
   let groundUnavailableReason: string | undefined;
   let groundSource: string | undefined;
-  if (massingMode !== 'planar') {
+  if (massingMode !== 'planar' && hasFootprints) {
     if (groundGrid) {
       sampleGround = groundSamplerFromGrid(groundGrid);
       groundSource = 'loaded-terrain-grid';
     } else if (!configuredEndpoint) {
-      const resolved = await resolvePublicGroundSampler(bounds, targetCrs, deps);
+      const resolved = await resolvePublicGroundSampler(bounds, targetCrs, engine, deps);
       sampleGround = resolved.sampler;
       groundUnavailableReason = resolved.warning;
       groundSource = resolved.source;
@@ -230,7 +241,7 @@ export async function decodeFootprintContext(
       foundationDepthMetres: 3,
     }
     : undefined;
-  const snapshot = await contextSnapshotFromFootprintIntermediate(parsed, sourceMeta, targetCrs, massing);
+  const snapshot = await contextSnapshotFromFootprintIntermediate(parsed, sourceMeta, targetCrs, massing, engine);
   if (sampleGround) {
     if (groundGrid?.verticalCrs) snapshot.frame.verticalCrs = groundGrid.verticalCrs;
     for (const layer of snapshot.layers) {
@@ -249,10 +260,10 @@ export async function decodeFootprintContext(
         const message = `${unplaced} footprints lacked a usable ground sample or height and were omitted from the 3D preview.`;
         layer.complete = false;
         layer.coverage = { ...layer.coverage, status: 'partial', reasons: [...layer.coverage.reasons, message] };
-        layer.issues.push({ code: FOOTPRINT_PREVIEW_UNPLACED, severity: 'warning', message });
+        layer.issues.push({ code: FOOTPRINT_PREVIEW_UNPLACED, severity: 'warning', message, count: unplaced });
       }
     }
-  } else if (massingMode !== 'planar') {
+  } else if (massingMode !== 'planar' && hasFootprints) {
     const cause = groundUnavailableReason ?? 'Context terrain ground is unavailable.';
     snapshot.originHeight = {
       terrainHeight: null,
@@ -287,7 +298,7 @@ export async function decodeFootprintContext(
     source.provenance = {
       ...source.provenance,
       ...provenance,
-      ...(groundSource ? { groundSource } : massingMode !== 'planar' ? { groundStatus: 'unavailable' } : {}),
+      ...(groundSource ? { groundSource } : massingMode !== 'planar' && hasFootprints ? { groundStatus: 'unavailable' } : {}),
     };
   }
   return snapshot;

@@ -94,27 +94,31 @@ export function readPredefinedPropertySet(
  * measure stays in the file's unit like every other property value without an
  * explicit `Unit`; its `dataType` names the measure for a consumer that scales.
  * A set with no valued attribute is left out, as an empty `IfcPropertySet` is
- * (see {@link readPredefinedPropertySetNames} for the edit guard's own read).
+ * (see {@link readPredefinedPropertySets} for the edit guard's own read).
  * The result is marked `predefined`: it cannot be edited (see `PropertySet`).
  */
 let keepEmptyPredefinedSets = false;
 
-/** True while `readPredefinedPropertySetNames` is collecting record names for the edit guard. */
+/** Which record a predefined property set is. */
+export interface PredefinedPropertySetRef { name: string; globalId?: string; expressId?: number }
+
+/** True while `readPredefinedPropertySets` is collecting record names for the edit guard. */
 export function isReadingPredefinedSetNames(): boolean {
   return keepEmptyPredefinedSets;
 }
 
 /**
- * Names of the predefined property sets `id` carries, INCLUDING a set with no
+ * The predefined property sets an element carries, INCLUDING a set with no
  * valued attribute, which {@link extractedPredefinedSet} leaves out of the
  * display readers. The edit guard needs the record, not its values: an edit
  * that creates an `IfcPropertySet` beside an existing, all-unset lining record
  * is the same defect as one beside a valued record.
  */
-export function readPredefinedPropertySetNames(read: () => ReadonlyArray<{ name: string; predefined?: true }>): string[] {
+export function readPredefinedPropertySets(read: () => ReadonlyArray<PredefinedPropertySetRef & { predefined?: true }>): PredefinedPropertySetRef[] {
   keepEmptyPredefinedSets = true;
   try {
-    return read().filter(set => set.predefined).map(set => set.name);
+    return read().filter(set => set.predefined)
+      .map(({ name, globalId, expressId }) => ({ name, ...(globalId !== undefined && { globalId }), ...(expressId !== undefined && { expressId }) }));
   } finally {
     keepEmptyPredefinedSets = false;
   }
@@ -140,5 +144,6 @@ export function extractedPredefinedSet(
   });
   const out: { name: string; globalId?: string; properties: ExtractedProperty[]; predefined: true } = { name: set.name, properties, predefined: true };
   if (set.globalId !== undefined) out.globalId = set.globalId;
-  return out;
+  // Only the guard's own read names the record; a display read would offer it for editing.
+  return keepEmptyPredefinedSets ? Object.assign(out, { expressId: psetId }) : out;
 }

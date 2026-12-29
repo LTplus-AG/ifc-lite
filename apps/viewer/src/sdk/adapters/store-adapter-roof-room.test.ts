@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { initSync } from '@ifc-lite/wasm';
 import { getFootprintRoofPlaneParts } from '@ifc-lite/create';
 import { IfcParser, extractQuantitiesOnDemand } from '@ifc-lite/parser';
-import { createCollabSession, createEntity, deleteEntity, setAttribute, setPropertyValue, getPropertyValue, deletePropertyValue, getQuantityValue, setQuantityValue, deleteQuantityValue } from '@ifc-lite/collab';
+import { createCollabSession, createEntity, deleteEntity, setAttribute, setPropertyValue, getPropertyValue, deletePropertyValue, getQuantityValue, setQuantityValue, deleteQuantityValue, declaredQuantity } from '@ifc-lite/collab';
 import { useViewerStore } from '@/store';
 import { bindRoomPropertyApi } from '@/lib/collab/room-property-api';
 import { registerStoreSlot, registerEntityPath, pathForGuid, pathForEntity } from '@/lib/collab/entity-paths';
@@ -24,8 +24,8 @@ for (const failure of [{ kind: 'property', at: 1 }, { kind: 'property', at: 3 },
   const { store, view, adapter } = await seedNativeSdkModel();
   const failAt = failure.at;
   t.after(() => { disposeRemeshClient(); setRemeshClientFactory(null); });
-  bindRoomPropertyApi({ getPropertyValue, setPropertyValue, deletePropertyValue, getQuantityValue, setQuantityValue, deleteQuantityValue });
-  t.after(() => bindRoomPropertyApi({ getPropertyValue, setPropertyValue, deletePropertyValue, getQuantityValue, setQuantityValue, deleteQuantityValue }));
+  bindRoomPropertyApi({ getPropertyValue, setPropertyValue, deletePropertyValue, getQuantityValue, setQuantityValue, deleteQuantityValue, declaredQuantity });
+  t.after(() => bindRoomPropertyApi({ getPropertyValue, setPropertyValue, deletePropertyValue, getQuantityValue, setQuantityValue, deleteQuantityValue, declaredQuantity }));
   const session = await createCollabSession({ roomId: 'Roof review room', user: { id: 'owner', name: 'Owner' }, provider: 'memory' });
   t.after(() => session.dispose());
   const slot = { slotId: 'm0', pathPrefix: '/m0' };
@@ -119,6 +119,9 @@ for (const failure of [{ kind: 'property', at: 1 }, { kind: 'property', at: 3 },
     'a successful edit publishes the recorded definition with its native body (#9357)');
   assert.equal(sharedDefinitionValues(publishedDefinition).Overhang, .25);
   const edited = bytes(), peerBefore = session.snapshot().data;
+  // Not part of the snapshot: the type and unit each measure was written with (#14866).
+  const sentTypes = () => session.doc.getMap('quantities.types').toJSON(), typesBefore = sentTypes();
+  assert.ok(Object.values(typesBefore).some((sent) => (sent as { type?: string }).type === 'IfcQuantityArea'), 'roof measures say what they are');
   const historyState = useViewerStore.getState();
   const historyStack = historyState.undoStacks.get(MODEL) ?? [];
   const historyDepth = historyStack.length;
@@ -131,7 +134,7 @@ for (const failure of [{ kind: 'property', at: 1 }, { kind: 'property', at: 3 },
     useViewerStore.setState({ mirrorPropertyEdit: (...args) => { original(...args); if (++writes === failAt) throw new Error('Injected roof room publication failure'); } });
   } else {
     let failed = false;
-    bindRoomPropertyApi({ getPropertyValue, setPropertyValue, deletePropertyValue, getQuantityValue, deleteQuantityValue,
+    bindRoomPropertyApi({ getPropertyValue, setPropertyValue, deletePropertyValue, getQuantityValue, deleteQuantityValue, declaredQuantity,
       setQuantityValue: (...args) => {
         setQuantityValue(...args);
         if (!failed && ++writes === failAt) { failed = true; throw new Error('Injected roof room publication failure'); }
@@ -141,6 +144,7 @@ for (const failure of [{ kind: 'property', at: 1 }, { kind: 'property', at: 3 },
   assert.throws(() => edit(roof, { Overhang: .5 }), /Injected roof room publication failure/);
   assert.equal(writes, failAt, 'failure followed actual room metadata writes');
   assert.deepEqual(session.snapshot().data, peerBefore, 'no partial roof definition or room graph survives');
+  assert.deepEqual(sentTypes(), typesBefore, 'nor a type or unit of a measure that was taken back');
   assert.deepEqual(await nativeGraph(bytes()), await nativeGraph(edited), 'a refused publication commits no persisted native edit');
   assert.deepEqual(properties(), editedProperties, 'refusal preserves every recorded roof property');
   assert.deepEqual(mesh(space.expressId), spaceMesh, 'room mesh stays consistent during refusal');
@@ -150,14 +154,14 @@ for (const failure of [{ kind: 'property', at: 1 }, { kind: 'property', at: 3 },
   assert.match(notice ?? '', /Roof review room/);
   assert.match(notice ?? '', /roof|Roof/);
   useViewerStore.setState({ mirrorPropertyEdit: original });
-  bindRoomPropertyApi({ getPropertyValue, setPropertyValue, deletePropertyValue, getQuantityValue, setQuantityValue, deleteQuantityValue });
+  bindRoomPropertyApi({ getPropertyValue, setPropertyValue, deletePropertyValue, getQuantityValue, setQuantityValue, deleteQuantityValue, declaredQuantity });
   let transactions = 0;
   const observe = () => { transactions++; };
   session.doc.on('afterTransaction', observe);
   const historyWrites: Array<'undo' | 'redo'> = [];
   const failNextHistoryPublication = (direction: 'undo' | 'redo') => {
     let fail = true;
-    bindRoomPropertyApi({ getPropertyValue, getQuantityValue, setQuantityValue, deleteQuantityValue, deletePropertyValue,
+    bindRoomPropertyApi({ getPropertyValue, getQuantityValue, setQuantityValue, deleteQuantityValue, declaredQuantity, deletePropertyValue,
       setPropertyValue: (...args) => {
         setPropertyValue(...args);
         if (fail) { fail = false; historyWrites.push(direction); throw new Error(`Injected ${direction} roof history publication failure`); }
@@ -167,7 +171,7 @@ for (const failure of [{ kind: 'property', at: 1 }, { kind: 'property', at: 3 },
   const sharedBeforeUndo = sharedDefinitionValues(editedDefinition);
   failNextHistoryPublication('undo');
   assert.doesNotThrow(() => useViewerStore.getState().undo(MODEL), 'Undo completes when its follow-up roof definition publish fails');
-  bindRoomPropertyApi({ getPropertyValue, setPropertyValue, deletePropertyValue, getQuantityValue, setQuantityValue, deleteQuantityValue });
+  bindRoomPropertyApi({ getPropertyValue, setPropertyValue, deletePropertyValue, getQuantityValue, setQuantityValue, deleteQuantityValue, declaredQuantity });
   session.doc.off('afterTransaction', observe);
   assert.deepEqual(historyWrites, ['undo'], 'the injected failure occurred during Undo publication');
   assert.equal(transactions, 1, 'Undo publishes its body and definition atomically');
@@ -189,7 +193,7 @@ for (const failure of [{ kind: 'property', at: 1 }, { kind: 'property', at: 3 },
   session.doc.on('afterTransaction', observe);
   failNextHistoryPublication('redo');
   assert.doesNotThrow(() => useViewerStore.getState().redo(MODEL), 'Redo completes when its follow-up roof definition publish fails');
-  bindRoomPropertyApi({ getPropertyValue, setPropertyValue, deletePropertyValue, getQuantityValue, setQuantityValue, deleteQuantityValue });
+  bindRoomPropertyApi({ getPropertyValue, setPropertyValue, deletePropertyValue, getQuantityValue, setQuantityValue, deleteQuantityValue, declaredQuantity });
   session.doc.off('afterTransaction', observe);
   assert.deepEqual(historyWrites, ['undo', 'redo'], 'the second injected failure occurred during Redo publication');
   assert.equal(transactions, 1, 'Redo publishes its body and definition atomically');

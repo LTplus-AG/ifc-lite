@@ -86,7 +86,6 @@ export function rebaseShardColumns(shard: ShardScanColumns, base: number): Shard
   if (shard.oversizedIdStarts) for (let i = 0; i < shard.oversizedIdStarts.length; i++) shard.oversizedIdStarts[i] += base;
   if (shard.malformedStarts) for (let i = 0; i < shard.malformedStarts.length; i++) shard.malformedStarts[i] += base;
   if (shard.handoff >= 0) shard.handoff += base;
-  if (shard.malformedStart !== undefined) shard.malformedStart += base;
   return shard;
 }
 
@@ -163,13 +162,13 @@ export function mergeSubWindowShards(parts: ShardScanColumns[], handoff: number)
   let total = 0;
   let refusals = 0;
   let malformedCount = 0;
-  let malformedStart: number | undefined;
+  let malformedKnown = true;
   let hasTypes = true;
   for (const p of parts) {
     total += p.ids.length;
     refusals += p.oversizedIdStarts?.length ?? 0;
     malformedCount += p.malformedStarts?.length ?? 0;
-    if (malformedStart === undefined && p.malformedStart !== undefined) malformedStart = p.malformedStart;
+    if (!p.malformedStarts) malformedKnown = false;
     if (!p.typeIndices || !p.typeStrings || p.typeIndices.length !== p.ids.length) hasTypes = false;
   }
   const ids = new Uint32Array(total);
@@ -225,7 +224,8 @@ export function mergeSubWindowShards(parts: ShardScanColumns[], handoff: number)
     if (p.malformedStarts?.length) { malformedStarts.set(p.malformedStarts, mo); mo += p.malformedStarts.length; }
   }
   return {
-    ids, starts, lengths, classes, handoff, oversizedIdStarts, malformedStart, malformedStarts,
+    ids, starts, lengths, classes, handoff, oversizedIdStarts,
+    ...(malformedKnown ? { malformedStarts } : {}),
     ...(typeIndices && typeStrings ? { typeIndices, typeStrings } : {}),
   };
 }

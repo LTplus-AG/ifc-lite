@@ -2,18 +2,98 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { MeshData } from '@ifc-lite/geometry';
 import { BATCH_CONSTANTS } from './constants.js';
 import { tombstoneInstanceRecords } from './instanced-tombstones.js';
 import { hostsOtherEntities } from './mesh-entity-hosting.js';
-import type { Scene } from './scene.js';
+import type { SceneEntityLayer } from './scene-entity-layer.js';
 
 export interface SceneEntityRemovalBridge {
-  tombstonedTemplates(scene: Scene): Set<number>;
-  onGeometryChanged(scene: Scene): void;
-  markBucketDirty(scene: Scene, key: string): void;
-  bumpInstancedEntityRevision(scene: Scene): void;
-  removeGpuEntity(scene: Scene, expressId: number): boolean;
-  bumpTemplateSelectedCount(scene: Scene, expressId: number, delta: number): void;
+  tombstonedTemplates(scene: SceneEntityLayer): Set<number>;
+  onGeometryChanged(scene: SceneEntityLayer): void;
+  markBucketDirty(scene: SceneEntityLayer, key: string): void;
+  bumpInstancedEntityRevision(scene: SceneEntityLayer): void;
+  removeGpuEntity(scene: SceneEntityLayer, expressId: number): boolean;
+  bumpTemplateSelectedCount(scene: SceneEntityLayer, expressId: number, delta: number): void;
+}
+
+interface BulkQueuePrune {
+  pruned: Set<number>;
+  queue: MeshData[];
+  length: number;
+}
+
+const activeBulkQueuePruned = new WeakMap<object, BulkQueuePrune>();
+
+function pruneMeshQueueForEntityIn(
+  scene: Pick<SceneEntityLayer, 'meshQueue' | 'meshQueueReadIndex'>,
+  expressId: number,
+): boolean {
+  const queue = scene.meshQueue;
+  const start = scene.meshQueueReadIndex;
+  if (start >= queue.length) return false;
+  let write = start;
+  let removed = false;
+  for (let i = start; i < queue.length; i++) {
+    const mesh = queue[i];
+    if (mesh.expressId === expressId && !hostsOtherEntities(mesh)) {
+      removed = true;
+      continue;
+    }
+    if (write !== i) queue[write] = mesh;
+    write++;
+  }
+  if (!removed) return false;
+  queue.length = write;
+  if (scene.meshQueueReadIndex >= queue.length) {
+    queue.length = 0;
+    scene.meshQueueReadIndex = 0;
+  }
+  return true;
+}
+
+function pruneMeshQueueBatchIn(
+  scene: Pick<SceneEntityLayer, 'meshQueue' | 'meshQueueReadIndex'>,
+  ids: ReadonlySet<number>,
+): Set<number> {
+  const removed = new Set<number>();
+  const queue = scene.meshQueue;
+  const start = scene.meshQueueReadIndex;
+  if (ids.size === 0 || start >= queue.length) return removed;
+  let write = start;
+  for (let i = start; i < queue.length; i++) {
+    const mesh = queue[i];
+    if (ids.has(mesh.expressId) && !hostsOtherEntities(mesh)) {
+      removed.add(mesh.expressId);
+      continue;
+    }
+    if (write !== i) queue[write] = mesh;
+    write++;
+  }
+  if (removed.size > 0) {
+    queue.length = write;
+    if (scene.meshQueueReadIndex >= queue.length) {
+      queue.length = 0;
+      scene.meshQueueReadIndex = 0;
+    }
+  }
+  return removed;
+}
+
+function removeTexturedMeshesIn(scene: SceneEntityLayer, expressId: number): boolean {
+  let removed = false;
+  for (let i = scene.texturedMeshes.length - 1; i >= 0; i--) {
+    const tm = scene.texturedMeshes[i];
+    if (tm.expressId !== expressId) continue;
+    tm.vertexBuffer.destroy();
+    tm.indexBuffer.destroy();
+    tm.uniformBuffer.destroy();
+    scene.releaseTexturedMeshTexture(tm);
+    scene.texturedSources.delete(tm);
+    scene.texturedMeshes.splice(i, 1);
+    removed = true;
+  }
+  return removed;
 }
 
 /** Drop the per-entity selection-highlight meshes for `expressId` (frozen
@@ -22,7 +102,7 @@ export interface SceneEntityRemovalBridge {
  *  translate or removal, which mutate the underlying geometry but don't touch
  *  these standalone highlight meshes. A pooled merge holding the entity (#9835)
  *  is a frozen copy of it too, so it goes whole and is rebuilt the same way. */
-export function evictHighlightMeshesIn(scene: Pick<Scene, 'removeMeshesWhere'>, expressId: number, hydratedOnly = false): void {
+export function evictHighlightMeshesIn(scene: Pick<SceneEntityLayer, 'removeMeshesWhere'>, expressId: number, hydratedOnly = false): void {
   scene.removeMeshesWhere(
     (mesh) => mesh.mergedSelection?.ids?.has(expressId) === true || (mesh.expressId === expressId && (!hydratedOnly || mesh.hydrated === true)),
   );
@@ -36,7 +116,7 @@ export function evictHighlightMeshesIn(scene: Pick<Scene, 'removeMeshesWhere'>, 
  * entities' slots; `tombstonedTemplates` keeps the discarding shader on while
  * they exist (#10639). Returns true if the id was instanced. (#1238)
  */
-export function removeInstancedEntityIn(scene: Scene, bridge: SceneEntityRemovalBridge, expressId: number): boolean {
+export function removeInstancedEntityIn(scene: SceneEntityLayer, bridge: SceneEntityRemovalBridge, expressId: number): boolean {
   const occurrences = scene.instancedEntityMap.get(expressId);
   if (!occurrences) return false;
   const device = scene.instancedDevice;
@@ -64,101 +144,117 @@ export function removeInstancedEntityIn(scene: Scene, bridge: SceneEntityRemoval
   scene.instancedHidden.delete(expressId);
   scene.instancedOverridden.delete(expressId);
   scene.boundingBoxes.delete(expressId);
+  scene.flatBoundsUnfolded.delete(expressId);
   return true;
 }
 
 /** Remove every mesh registered for `expressId` from the scene. */
-export function removeMeshesForEntityIn(scene: Scene, bridge: SceneEntityRemovalBridge, expressId: number): boolean {
+export function removeMeshesForEntityIn(scene: SceneEntityLayer, bridge: SceneEntityRemovalBridge, expressId: number): boolean {
   scene.compact?.drop([expressId]); // off its pages; the registrations go below
-  scene.triangleCounts.remove(expressId);
+  const bulk = activeBulkQueuePruned.get(scene);
+  let removedQueued: boolean;
+  if (bulk && bulk.queue === scene.meshQueue && bulk.length === scene.meshQueue.length) {
+    removedQueued = bulk.pruned.delete(expressId);
+  } else {
+    const wasBulkPruned = bulk?.pruned.delete(expressId) ?? false;
+    removedQueued = pruneMeshQueueForEntityIn(scene, expressId) || wasBulkPruned;
+  }
+  scene.triangleCounts.remove(expressId); scene.snapshots.directTriangles?.remove(expressId);
   bridge.onGeometryChanged(scene);
   scene.appearanceController?.forget(expressId);
   scene.modelTranslations.forgetEntityBounds(expressId);
+
   const meshDataList = scene.meshDataMap.get(expressId);
-  if (!meshDataList || meshDataList.length === 0) {
-    scene.boundingBoxes.delete(expressId);
-    // Instanced-only entity (lives in the shard, not meshDataMap): without this
-    // the GPU occurrence keeps rendering AND picking after delete/split. Tombstone
-    // it on the GPU + drop its instanced state. (#1238 review)
-    const removedInst = removeInstancedEntityIn(scene, bridge, expressId);
-    return bridge.removeGpuEntity(scene, expressId) || removedInst;
-  }
+  let removedDedicated = removedQueued;
+  let bumpPick = false;
 
-  // Track which buckets need re-batching so we don't repeatedly
-  // mark the same key.
-  const affectedKeys = new Set<string>();
-  // Separate "did we remove anything dedicated?" from "did any
-  // bucket need rebatching?" — a dedicated mesh that's mid-stream
-  // and not yet bucketed still counts as a removal for the
-  // caller's bulk-count contract.
-  let removedDedicated = false;
+  if (meshDataList && meshDataList.length > 0) {
+    // Track which buckets need re-batching so we don't repeatedly
+    // mark the same key.
+    const affectedKeys = new Set<string>();
 
-  for (const meshData of meshDataList) {
-    // Color-merged path (entityIds naming OTHER entities): keep the shared mesh, drop our entry.
-    if (hostsOtherEntities(meshData)) continue;
-    removedDedicated = true;
+    for (const meshData of meshDataList) {
+      // Color-merged path (entityIds naming OTHER entities): keep the shared mesh, drop our entry.
+      if (hostsOtherEntities(meshData)) continue;
+      removedDedicated = true;
 
-    // Dedicated mesh — drop from its bucket and decrement the
-    // bucket's vertexBytes counter so subsequent
-    // resolveActiveBucket calls see the updated size and don't
-    // unnecessarily split it.
-    const bucket = scene.meshDataBucket.get(meshData);
-    if (bucket) {
-      const idx = bucket.meshData.indexOf(meshData);
-      if (idx >= 0) {
-        bucket.meshData.splice(idx, 1);
-        // Refund the same packed stride as bucket routing, including the entity ID.
-        const bytes = (meshData.positions.length / 3) * BATCH_CONSTANTS.BYTES_PER_VERTEX;
-        bucket.vertexBytes = Math.max(0, bucket.vertexBytes - bytes);
+      // Dedicated mesh — drop from its bucket and decrement the
+      // bucket's vertexBytes counter so subsequent
+      // resolveActiveBucket calls see the updated size and don't
+      // unnecessarily split it.
+      const bucket = scene.meshDataBucket.get(meshData);
+      if (bucket) {
+        const idx = bucket.meshData.indexOf(meshData);
+        if (idx >= 0) {
+          bucket.meshData.splice(idx, 1);
+          // Refund the same packed stride as bucket routing, including the entity ID.
+          const bytes = (meshData.positions.length / 3) * BATCH_CONSTANTS.BYTES_PER_VERTEX;
+          bucket.vertexBytes = Math.max(0, bucket.vertexBytes - bytes);
+        }
+        affectedKeys.add(bucket.key);
+        // Entity removal diverges the bucket from the cache entry.
+        bridge.markBucketDirty(scene, bucket.key);
       }
-      affectedKeys.add(bucket.key);
-      // Entity removal diverges the bucket from the cache entry.
-      bridge.markBucketDirty(scene, bucket.key);
+      scene.meshDataBucket.delete(meshData);
     }
-    scene.meshDataBucket.delete(meshData);
+
+    scene.meshDataMap.delete(expressId);
+    bumpPick = true;
+
+    for (const key of affectedKeys) {
+      scene.pendingBatchKeys.add(key);
+    }
   }
 
-  scene.meshDataMap.delete(expressId);
-  scene.bumpPickGeometryRevision();
   scene.boundingBoxes.delete(expressId);
+  scene.flatBoundsUnfolded.delete(expressId);
 
-  // #961: textured meshes own GPU buffers outside the colour buckets, so the
-  // bucket cleanup above never touches them. Destroy + drop them here or a
-  // deleted textured entity keeps rendering (and leaks its GPU texture).
-  for (let i = scene.texturedMeshes.length - 1; i >= 0; i--) {
-    const tm = scene.texturedMeshes[i];
-    if (tm.expressId !== expressId) continue;
-    tm.vertexBuffer.destroy();
-    tm.indexBuffer.destroy();
-    tm.uniformBuffer.destroy();
-    scene.releaseTexturedMeshTexture(tm);
-    scene.texturedMeshes.splice(i, 1);
+  // #961 / #15589: textured meshes own GPU buffers outside the colour buckets
+  // and survive CPU releaseGeometryData() after meshDataMap is cleared. Destroy
+  // and unlink them unconditionally so deleted textured entities never keep
+  // rendering, picking, or holding GPU buffers and texture references.
+  if (removeTexturedMeshesIn(scene, expressId)) {
     removedDedicated = true;
+    bumpPick = true;
   }
 
-  for (const key of affectedKeys) {
-    scene.pendingBatchKeys.add(key);
-  }
+  if (bumpPick) scene.bumpPickGeometryRevision();
+
   // Also drop the entity's standalone selection-highlight meshes — they're not
   // in the buckets and would otherwise linger after a delete/split (same ghost
-  // class as a move).
+  // class as a move), including after CPU geometry release.
   scene.evictHighlightMeshes(expressId);
   // An entity can have BOTH flat meshes and instanced occurrences; clean up the
   // instanced side here too so a mixed entity doesn't keep ghost instances.
   if (removeInstancedEntityIn(scene, bridge, expressId)) removedDedicated = true;
   if (bridge.removeGpuEntity(scene, expressId)) removedDedicated = true;
-  // True when at least one dedicated mesh was removed — covers
-  // the case where a mesh was queued but not yet bucketed.
+  // True when at least one dedicated mesh was removed — covers queued,
+  // bucketed, textured, instanced, and GPU-tessellated entities.
   return removedDedicated;
 }
 
 /** Bulk variant of `removeMeshesForEntityIn`. */
-export function removeMeshesForEntitiesIn(scene: Pick<Scene, 'compact' | 'removeMeshesForEntity'>, expressIds: Iterable<number>): number {
+export function removeMeshesForEntitiesIn(
+  scene: Pick<SceneEntityLayer, 'compact' | 'meshQueue' | 'meshQueueReadIndex' | 'removeMeshesForEntity'>,
+  expressIds: Iterable<number>,
+): number {
   const ids = [...expressIds];
+  if (ids.length === 0) return 0;
   scene.compact?.drop(ids); // off their pages; the registrations go below
-  let count = 0;
-  for (const id of ids) {
-    if (scene.removeMeshesForEntity(id)) count++;
+  const useBulkPrune = ids.length > 1
+    && scene.meshQueueReadIndex < scene.meshQueue.length
+    && !activeBulkQueuePruned.has(scene);
+  if (useBulkPrune) {
+    const pruned = pruneMeshQueueBatchIn(scene, new Set(ids));
+    activeBulkQueuePruned.set(scene, { pruned, queue: scene.meshQueue, length: scene.meshQueue.length });
   }
-  return count;
+  try {
+    let count = 0;
+    for (const id of ids) {
+      if (scene.removeMeshesForEntity(id)) count++;
+    }
+    return count;
+  } finally {
+    if (useBulkPrune) activeBulkQueuePruned.delete(scene);
+  }
 }

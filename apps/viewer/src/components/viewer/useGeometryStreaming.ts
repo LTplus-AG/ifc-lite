@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { completeAfterReleasedReplays } from '@/lib/geometry-backing/released-scene-replay';
+import { useReleasedRedraws } from '@/lib/geometry-backing/released-redraw';
 /**
  * Geometry streaming hook for the 3D viewport.
  *
@@ -28,6 +29,7 @@ import { clearGpuScoutOwnership, getPrimaryLoadEpoch, isProvisionalScoutGeometry
 import { invalidateLandXmlGpuOwnershipAfterSceneClear } from '../../hooks/ingest/landXmlGpuOwnership.js';
 import { adoptedSceneOutlivesEmptyGeometry, directSnapshotOutlivesEmptyGeometry, restoreDirectSnapshotBounds, takeSceneSnapshotGeometry, takeSnapshotModelArrival } from './sceneSnapshotOwnership.js';
 import { captureScoutCameraRestore, userMovedCamera, type CameraFitSnapshot } from './streamingBounds.js';
+import { noteDrawnGeometry } from '@/lib/geometry-backing/drawn-geometry-version';
 import { activeLoadTrace } from '@/lib/perf/activeLoadTrace';
 
 export { applyFederationOffsetToShard } from './instancedFederationOffset.js';
@@ -38,6 +40,7 @@ import { useInstancedShardDrain } from './useInstancedShardDrain.js';
 import { useGpuParametricDrain } from './useGpuParametricDrain.js';
 import { useFinalizationRecoveryWake } from './useFinalizationRecoveryWake.js';
 import { registerFinalizePending } from '@/lib/scene-settled';
+import { rendererExpected } from '@/hooks/ingest/rendererStart';
 import type { UseGeometryStreamingParams } from './geometry-streaming-params.js';
 export type { UseGeometryStreamingParams } from './geometry-streaming-params.js';
 import { fitInitialStreamingCamera } from './streamingCameraFit.js';
@@ -85,6 +88,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
   const lastGeometryLengthRef = useRef(0);
   const lastGeometryRef = useRef<MeshData[] | null>(null);
   const lastReplacementVersionRef = useRef(geometryReplacementVersion);
+  const releasedRedraws = useReleasedRedraws(), lastRedrawsRef = useRef(releasedRedraws);
   const cameraFittedRef = useRef(false);
   const robustFitAccRef = useRef(createRobustFitBoundsAccumulator());
   const fitExcludedIdsRef = useRef(fitExcludedIds); fitExcludedIdsRef.current = fitExcludedIds; // read at finalize
@@ -95,6 +99,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
   // mirror the same policy on re-press without re-deriving the bbox shape.
   const lastFitPolicyKindRef = useRef<'compact' | 'linear' | null>(null);
   const prevIsStreamingRef = useRef(isStreaming);
+  const streamSeenAtRef = useRef(0); // when a load's stream first met a renderer that had not started; 0 = not yet
   const pendingFinalizeRef = useRef<PendingFinalizeState | null>(null);
   // A scheduled drain is not a completed finalization: keep same-load ownership across recovery cleanup, never finalize a replacement.
   useEffect(() => {
@@ -102,6 +107,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     if (!geometry || (geometry.length === 0 && (pending?.geometry?.length ?? 0) > 0)) {
       pendingFinalizeRef.current = null;
       prevIsStreamingRef.current = isStreaming;
+      streamSeenAtRef.current = 0;
       return;
     }
     if (pending && (isStreaming ||
@@ -113,8 +119,8 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       // Same-load array changes retain the drain; explicit replacement rebuilds the Scene.
       pending.geometry = geometry;
     }
-  }, [geometry, geometryReplacementVersion, isStreaming, rendererRef.current, isInitialized, gpuRecoveryEpoch]);
-  useEffect(() => { const off = registerFinalizePending(() => pendingFinalizeRef.current !== null || (prevIsStreamingRef.current && Boolean(rendererRef.current?.getGPUDevice()))); return () => { off(); pendingFinalizeRef.current = null; }; }, []); // a seen stream is not settled until it is finalized
+  }, [geometry, geometryReplacementVersion, isStreaming, rendererRef, isInitialized, gpuRecoveryEpoch]); // a new renderer first resets isInitialized
+  useEffect(() => { const off = registerFinalizePending(() => pendingFinalizeRef.current !== null || (prevIsStreamingRef.current && rendererExpected(rendererRef.current, streamSeenAtRef.current))); return () => { off(); pendingFinalizeRef.current = null; }; }, [rendererRef]); // a seen stream is not settled until it is finalized, also while its renderer still starts (#14598)
   const lastContentVersionRef = useRef(geometryContentVersion ?? 0);
   const lastPrimaryLoadEpochRef = useRef(getPrimaryLoadEpoch());
   const prevModelCountRef = useRef(modelCount);
@@ -128,7 +134,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
   useMeshEditDrain({
     rendererRef, isInitialized, gpuRecoveryEpoch, isStreaming, geometry, pendingMeshRemovals, clearPendingMeshRemovals,
     pruneGeometryMeshes, lastGeometryLengthRef, lastGeometryRef, processedMeshIdsRef,
-    geometryReplacementVersion, lastReplacementVersionRef,
+    geometryReplacementVersion, lastReplacementVersionRef, currentLevelY,
   });
 
   // ─── Main geometry effect ────────────────────────────────────────────
@@ -202,8 +208,8 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     const lastLength = lastGeometryLengthRef.current;
 
     // ── Classify the change ──
-    const isReplacement = geometryReplacementVersion !== lastReplacementVersionRef.current;
-    lastReplacementVersionRef.current = geometryReplacementVersion;
+    const isReplacement = geometryReplacementVersion !== lastReplacementVersionRef.current || releasedRedraws !== lastRedrawsRef.current;
+    lastReplacementVersionRef.current = geometryReplacementVersion; lastRedrawsRef.current = releasedRedraws;
     const isIncremental = !isReplacement && currentLength > lastLength && lastLength > 0;
     const isNewFile = currentLength > 0 && lastLength === 0;
     const isCleared = currentLength === 0;
@@ -223,7 +229,10 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     const restoreScoutCamera = isProvisionalScout && (isNewFile || !cameraFittedRef.current) ? captureScoutCameraRestore(renderer.getCamera()) : undefined;
     const fit = authoritativeScoutReplace?.fit;
     const keepScoutFit = fit && userMovedCamera(renderer, fit.cameraSnapshot) ? fit : null;
-    if ((isNewFile || authoritativeScoutReplace) && !isProvisionalScout && takeSceneSnapshotGeometry(geometry, modelCount, renderer, { lastGeometryLengthRef, lastGeometryRef, cameraFittedRef, finalBoundsRefittedRef, geometryBoundsRef, cameraSnapshotRef }, isStreaming, keepScoutFit !== null)) {
+    // A stream that ended before the renderer started is uploaded like one still running: the finalize below follows
+    // it, and only queued meshes give that finalize a scene to keep for the next open (#14598).
+    const uploadsAsStream = isStreaming || (isNewFile && prevIsStreamingRef.current);
+    if ((isNewFile || authoritativeScoutReplace) && !isProvisionalScout && takeSceneSnapshotGeometry(geometry, modelCount, renderer, { lastGeometryLengthRef, lastGeometryRef, cameraFittedRef, finalBoundsRefittedRef, geometryBoundsRef, cameraSnapshotRef }, uploadsAsStream, keepScoutFit !== null)) {
       clearGpuScoutOwnership();
       if (!isStreaming) completeAfterReleasedReplays(() => scene.setTriangleCountReplayComplete?.(true));
       return;
@@ -289,10 +298,12 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
 
     extractAndUploadStreamingMeshes({
       renderer, scene, device, geometry, currentLength, unchangedLength,
-      isStreaming, isIncremental, isNewFile, currentLevelY, modelIdToIndex,
+      isStreaming: uploadsAsStream, sourceComplete: !isStreaming, isIncremental, isNewFile, currentLevelY, modelIdToIndex,
       lastGeometryLengthRef, processedMeshIdsRef, ensureQueuePump,
     });
 
+    // A failed append leaves the length uncommitted. Streaming uploads can still be queued.
+    if (!uploadsAsStream && lastGeometryLengthRef.current === currentLength && !scene.hasQueuedMeshes()) noteDrawnGeometry(renderer, contentVersion);
     fitInitialStreamingCamera({
       renderer, scene, geometry, coordinateInfo, isStreaming, fitExcludedIds,
       isProvisionalScout, restoreScoutCamera, cameraFittedRef, robustFitAccRef,
@@ -300,7 +311,8 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     });
 
     renderer.requestRender();
-  }, [geometryKernel, geometry, geometryVersion, geometryReplacementVersion, geometryContentVersion, appearanceSourceGeometry, coordinateInfo, isInitialized, gpuRecoveryEpoch, isStreaming, modelCount, rendererRef.current]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `ensureQueuePump` is a new function on every render, so following the rule would run this on every render.
+  }, [geometryKernel, geometry, geometryVersion, geometryReplacementVersion, releasedRedraws, geometryContentVersion, appearanceSourceGeometry, coordinateInfo, isInitialized, gpuRecoveryEpoch, isStreaming, modelCount, rendererRef.current]);
 
   useEffect(() => {
     return () => {
@@ -315,7 +327,12 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
   useEffect(() => {
     const renderer = rendererRef.current;
     // A slow renderer init can outlast the stream: remember it was seen so its end still finalizes (#7032).
-    if (!renderer || !isInitialized || !renderer.getGPUDevice()) { if (isStreaming) prevIsStreamingRef.current = true; return; }
+    if (!renderer || !isInitialized || !renderer.getGPUDevice()) {
+      if (!isStreaming) return;
+      if (!prevIsStreamingRef.current || streamSeenAtRef.current === 0) streamSeenAtRef.current = performance.now();
+      prevIsStreamingRef.current = true;
+      return;
+    }
     if (!isStreaming && (prevIsStreamingRef.current || pendingFinalizeRef.current)) {
       const pending = pendingFinalizeRef.current ?? { renderer, geometry, replacement: geometryReplacementVersion,
         scene: renderer.getScene(), trace: activeLoadTrace(), running: false, attempts: 0 };
@@ -338,6 +355,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       return cancelFinalize;
     }
     prevIsStreamingRef.current = isStreaming;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- A new appearance source must not cancel a finalize that is already running; the refs never change.
   }, [geometryKernel, isStreaming, isInitialized, gpuRecoveryEpoch, finalizeWake, geometry, geometryReplacementVersion, releaseGeometryAfterFinalize, onGeometryReleased, wakeAfterFailure]);
 
   // ─── Mesh color updates (style/material deferred colors) ─────────────
@@ -354,7 +372,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       renderer.requestRender();
       clearPendingMeshColorUpdates();
     }
-  }, [pendingMeshColorUpdates, isInitialized, gpuRecoveryEpoch, clearPendingMeshColorUpdates]);
+  }, [pendingMeshColorUpdates, isInitialized, gpuRecoveryEpoch, clearPendingMeshColorUpdates, rendererRef]);
 
   // ─── GPU-instancing shards ───────────────────────────────────────────
   // Decoded, re-homed onto each model's express-id space (#1912) and uploaded

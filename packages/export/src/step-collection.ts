@@ -28,16 +28,21 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { collectReferencedEntityIds, getVisibleEntityIds } from './reference-collector.js';
+import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
+import { liveSetReader } from './undone-set-changes.js';
+import { collectReferencedEntityIds, getVisibleEntityIds, hostedFeatureExcludedWarnings } from './reference-collector.js';
 import { collectStyleEntities } from './style-closure.js';
 import { collectGeoreferencingEntities } from './georef-closure.js';
 import { getSubsetEntityIds } from './subset-roots.js';
 import { buildRelDefinesByPropertiesIndex } from './step-property-set-index.js';
 import { collectPropertyAndQuantitySetMutations } from './step-property-set-collection.js';
+import { emptyPropertySetDeletions } from './step-empty-source-psets.js';
 import { nominateViewBaseQuantitySets } from './step-derived-quantities.js';
 import { type PropertySetContext } from './step-property-set-readers.js';
 import { applyGeoreferencingMutations, type GeorefContext } from './step-georeferencing.js';
+import { splitRelationsForIfc2x3, type DefinedRelation } from './step-relation-splits.js';
+import { isDecompositionRelation, isOmittedFromPassOutput } from './step-omission-predicates.js';
+import { writableNamedValue } from './step-earlier-list.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
 
 /**
@@ -65,12 +70,13 @@ export interface CollectionContext {
  * read would be a bug, not a style choice), `options.visibleOnly`, and
  * `options.georefMutations`.
  */
-export function collectModifications(
+export function* collectModifications(
   pass: ExportPass,
   options: StepExportOptions,
   applyMutations: boolean,
   ctx: CollectionContext,
-): void {
+): Generator<void, void> {
+  let processed = 0;
   if (options.subsetEntityIds && options.visibleOnly) {
     throw new Error(
       'StepExportOptions.subsetEntityIds and visibleOnly are mutually exclusive: '
@@ -98,8 +104,14 @@ export function collectModifications(
       pass.effective,
     );
     applyExportClosure(pass, ctx, visible.roots, visible.hiddenProductIds);
+    const excluded = hostedFeatureExcludedWarnings(
+      visible.excludedHostedFeatureIds, ctx.dataStore, pass.effective, applyMutations ? ctx.mutationView : null,
+    );
+    pass.warnings.push(...excluded.map(({ message }) => message));
+    pass.warningDetails.push(...excluded);
   }
 
+  let definedRelations: ReadonlyMap<number, DefinedRelation> | undefined;
   // Process mutations if we have a mutation view
   if (ctx.mutationView && applyMutations) {
     const mutationView = ctx.mutationView;
@@ -113,6 +125,7 @@ export function collectModifications(
     // the source for psets, quantities, positional attributes and retypes
     // below, so attributes were the sole outlier.
     for (const [entityId, attrs] of mutationView.getAttributeMutationsByEntity()) {
+      if ((++processed & 255) === 0) yield;
       pass.modifiedEntities.add(entityId);
       let target = pass.modifiedAttributes.get(entityId);
       if (!target) {
@@ -120,24 +133,56 @@ export function collectModifications(
         pass.modifiedAttributes.set(entityId, target);
       }
       for (const [name, value] of attrs) target.set(name, value);
+
+      // #15350. A refused named edit can displace an unlink into earlierLists.
+      // Resolve it exactly as the writer will, unless slot 5 still takes precedence.
+      const input = attrs.get('RelatedObjects');
+      if (input !== undefined && isDecompositionRelation(pass, entityId)
+        && !mutationView.getPositionalMutationsForEntity?.(entityId)?.has(5)) {
+        const members = writableNamedValue(mutationView, entityId, pass.effective.typeOf(entityId)!,
+          pass.sourceSchema, 'RelatedObjects', 5, input);
+        if (Array.isArray(members) && members.length === 0) pass.skipRelationshipIds.add(entityId);
+      }
     }
 
     // Group mutations by entity, separating property vs quantity mutations
     const renamedOwners = new Set<number>();
     const entityPropMutations = new Map<number, Set<string>>();
     const entityQuantMutations = new Map<number, Set<string>>();
+    const effectiveChanges = mutationView.getEffectiveChanges?.() ?? [];
+
+    // #15350. The room keeps the relationship for Undo after its final child
+    // leaves. Both STEP classes require at least one RelatedObjects member.
+    // Only an explicit empty list in the current overlay means unlink.
+    for (const { kind, name, entityId } of effectiveChanges) {
+      if ((++processed & 255) === 0) yield;
+      if (kind !== 'attribute' || name !== '@5') continue;
+      const members = mutationView.getPositionalMutationsForEntity(entityId)?.get(5);
+      if (Array.isArray(members) && members.length === 0 && isDecompositionRelation(pass, entityId)) {
+        pass.skipRelationshipIds.add(entityId);
+      }
+    }
+
+    const changedSets = new Set(effectiveChanges.filter(change => change.setName !== undefined && change.setGlobalId === undefined)
+      .map(change => setKey(change.kind === 'quantity' || change.kind.startsWith('qset-'), change.entityId, change.setName!)));
+    const isLiveSet = liveSetReader(ctx.dataStore, mutationView, mutations);
     for (const mutation of mutations) {
+      if ((++processed & 255) === 0) yield;
       // Handled above, off the overlay. Skipped explicitly because an
       // UPDATE_ATTRIBUTE record can also carry a `psetName` (georef fields
       // encode their target entity there) and must not be mistaken for a
       // property-set edit.
       if (mutation.type === 'UPDATE_ATTRIBUTE') continue;
 
-      if (!mutation.psetName) continue;
-      if (mutation.propertyRename || mutation.renameRemoval) renamedOwners.add(mutation.entityId);
-
+      if (!mutation.psetName || mutation.setGlobalId !== undefined
+        || mutation.type === 'DETACH_PROPERTY_SET' || mutation.type === 'DETACH_QUANTITY_SET') continue;
       const isQuantity = mutation.type === 'CREATE_QUANTITY' || mutation.type === 'UPDATE_QUANTITY'
         || mutation.type === 'DELETE_QUANTITY' || mutation.type === 'DELETE_QUANTITY_SET';
+      // The journal keeps an undone edit. Its set stays as the file has it, unless the overlay still changes it (#15105).
+      if (mutation.undone && !changedSets.has(setKey(isQuantity, mutation.entityId, mutation.psetName))
+        && !isLiveSet(isQuantity, mutation.entityId, mutation.psetName)) continue;
+      if (mutation.propertyRename || mutation.renameRemoval) renamedOwners.add(mutation.entityId);
+
       const targetMap = isQuantity ? entityQuantMutations : entityPropMutations;
 
       if (!targetMap.has(mutation.entityId)) {
@@ -145,7 +190,14 @@ export function collectModifications(
       }
       targetMap.get(mutation.entityId)!.add(mutation.psetName);
     }
-    collectEffectivePropertyRenames(mutationView, entityPropMutations, renamedOwners);
+    const emptyDeletions = yield* emptyPropertySetDeletions(ctx.propertySetContext(), mutations);
+    for (const [id, names] of emptyDeletions.emptyOnly) {
+      for (const name of names) {
+        if (!changedSets.has(setKey(false, id, name)) && !isLiveSet(false, id, name)) entityPropMutations.get(id)?.delete(name);
+      }
+    }
+    const detachedSets: EffectiveChange[] = [];
+    collectEffectiveSetChanges(mutationView, effectiveChanges, entityPropMutations, renamedOwners, detachedSets);
     if (options.includeQuantities !== false) nominateViewBaseQuantitySets(mutationView, entityQuantMutations);
 
     // Build a reverse index of IfcRelDefinesByProperties → (relId, psetId)
@@ -153,27 +205,30 @@ export function collectModifications(
     // below previously walked every entity in `entityIndex.byId` per
     // modified entity (O(E·N)); the index keeps the per-entity step
     // O(K) where K is the number of rels referencing that entity.
-    const { byEntity: relDefinesByEntity, relatedByRel } = buildRelDefinesByPropertiesIndex(ctx.propertySetContext(), pass.effective);
+    const { byEntity: relDefinesByEntity, relations } = yield* buildRelDefinesByPropertiesIndex(ctx.propertySetContext(), pass.effective);
+    definedRelations = relations;
 
     // A source IfcRelDefinesByProperties whose EVERY related object the
     // session deleted has nothing left to relate, and emitting it leaves a
     // `#id` pointing at a record the export skipped. Dropped only when all of
     // them are gone: a rel that still names a live entity is that entity's
     // only link to its psets, and nothing here rewrites a RelatedObjects list.
-    for (const [relId, related] of relatedByRel) {
+    for (const [relId, { related }] of relations) {
+      if ((++processed & 255) === 0) yield;
       if (related.length > 0 && related.every((id) => pass.effective.isDeleted(id))) {
         pass.skipRelationshipIds.add(relId);
       }
     }
 
-    collectPropertyAndQuantitySetMutations(
+    yield* collectPropertyAndQuantitySetMutations(
       pass,
       options,
-      { entityPropMutations, entityQuantMutations, relDefinesByEntity, relatedByRel, renamedOwners },
+      { entityPropMutations, entityQuantMutations, relDefinesByEntity, relations, renamedOwners, detachedSets, emptyDeletions },
       ctx.propertySetContext(),
     );
 
     for (const [entityId] of pass.modifiedAttributes) {
+      if ((++processed & 255) === 0) yield;
       // An overlay-CREATED entity carrying attribute edits is emitted once,
       // by the new-entities pass, and already counted in `newEntityCount`.
       // Counting it here too made the header claim two affected entities for
@@ -208,6 +263,14 @@ export function collectModifications(
     }
   }
 
+  if (pass.schema === 'IFC2X3' && (definedRelations || pass.converting)) {
+    // Without `applyMutations` the file is written as opened, so the session's edits must not be read here.
+    const setContext = pass.overlayActive ? ctx.propertySetContext() : { ...ctx.propertySetContext(), mutationView: null };
+    splitRelationsForIfc2x3(pass, options, setContext,
+      definedRelations ?? (yield* buildRelDefinesByPropertiesIndex(setContext, pass.effective)).relations,
+      id => !isOmittedFromPassOutput(pass, id));
+  }
+
   // Process georeferencing mutations (only when applyMutations is enabled)
   if (applyMutations && options.georefMutations) {
     const before = pass.warnings.length;
@@ -216,6 +279,8 @@ export function collectModifications(
   }
 }
 
+const setKey = (isQuantity: boolean, entityId: number, name: string): string => `${isQuantity ? 'q' : 'p'}:${entityId}:${name}`;
+
 function addSetTarget(map: Map<number, Set<string>>, entityId: number, setName: string): void {
   if (!setName) return;
   let sets = map.get(entityId);
@@ -223,13 +288,14 @@ function addSetTarget(map: Map<number, Set<string>>, entityId: number, setName: 
   sets.add(setName);
 }
 
-/** Enumerate effective property/set renames when a restored overlay has no journal. */
-function collectEffectivePropertyRenames(
+/** Enumerate effective detachments and property/set renames when a restored overlay has no journal. */
+function collectEffectiveSetChanges(
   mutationView: MutablePropertyView,
+  effectiveChanges: readonly EffectiveChange[],
   entityPropMutations: Map<number, Set<string>>,
   renamedOwners: Set<number>,
+  detachedSets: EffectiveChange[],
 ): void {
-  if (typeof mutationView.getEffectiveChanges !== 'function') return;
   const recordRenameRow = (
     entityId: number,
     setName: string,
@@ -241,8 +307,12 @@ function collectEffectivePropertyRenames(
     if (mut.renamedFrom?.psetName) addSetTarget(entityPropMutations, entityId, mut.renamedFrom.psetName);
   };
   let setsByEntity: Map<number, ReturnType<MutablePropertyView['getForEntity']>> | undefined;
-  for (const change of mutationView.getEffectiveChanges()) {
-    if (!change.setName) continue;
+  for (const change of effectiveChanges) {
+    if (change.setName === undefined) continue;
+    if (change.setGlobalId !== undefined) {
+      detachedSets.push(change);
+      continue;
+    }
     if (change.kind === 'property' && change.name) {
       recordRenameRow(
         change.entityId,
@@ -306,6 +376,7 @@ function applyExportClosure(
     ctx.dataStore.source,
     { byId: pass.effective, byType: pass.effective.byType },
     excludeIds,
+    pass.sourceSchema,
   );
   // Third pass: collect IFCMAPCONVERSION (+ its IFCPROJECTEDCRS) when the
   // context it converts is already in the closure. IfcMapConversion.SourceCRS

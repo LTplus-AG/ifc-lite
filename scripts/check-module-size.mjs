@@ -258,7 +258,7 @@ try {
 
 let allowlist;
 try {
-  allowlist = parseAllowlist(allowlistText, args.allowlist);
+  allowlist = parseAllowlist(allowlistText, args.allowlist, { allowEmpty: true });
 } catch (err) {
   fail(err.message);
 }

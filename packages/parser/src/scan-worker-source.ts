@@ -9,7 +9,15 @@
  * the result decoding. The scanner is a string because a Blob worker cannot
  * import at runtime, so this file is the one place the third copy of the STEP
  * scan rules lives -- see the comments inside for which `step-lexing.ts`
- * function each mirrors.
+ * function each mirrors. Its comments are shipped with it, so what tokenizer.ts
+ * argues is only named inside.
+ *
+ * The ids go into a Uint32Array: that is the express-id storage contract every
+ * consumer of this scan holds to (CompactEntityIndex, the entity/property/
+ * quantity tables, the wasm boundary, Rust's ColumnarIndex), so the scan refuses
+ * anything wider rather than carrying it one buffer further and truncating
+ * downstream (#3395). The bound is interpolated from express-id.ts when the
+ * template is evaluated -- one home for the number, not a copy that can drift.
  */
 
 import { MAX_EXPRESS_ID } from './express-id.js';
@@ -32,14 +40,7 @@ self.onmessage = function(e) {
 
   // Pre-allocate result array (estimate ~13,500 entities per MB)
   var estimatedCount = Math.max((len / 1024 / 1024) * 13500, 1000) | 0;
-  // Pack results into typed arrays for fast transfer. Uint32Array for the ids:
-  // that is the express-id storage contract every consumer of this scan holds
-  // to (CompactEntityIndex, the entity/property/quantity tables, the wasm
-  // boundary, Rust's ColumnarIndex), so the guard below refuses anything wider
-  // rather than carrying it one buffer further and truncating downstream
-  // (#3395). The worker runs from a Blob URL and cannot import at runtime, so
-  // the bound below is interpolated from express-id.ts when this template is
-  // evaluated -- one home for the number, not a copy that can drift.
+  // Typed arrays for fast transfer; see the file comment for the id bound (#3395).
 ${WORKER_LEXING}
 
   var ids = new Uint32Array(estimatedCount);
@@ -51,22 +52,9 @@ ${WORKER_LEXING}
   var count = 0;
   // Records refused by the express-id bound, reported back to the caller.
   var oversizedIds = 0;
-  // 0 or 1, never a count of how many: whether this scan stopped early on an
-  // unclosed string, an unclosed comment, or a declaration cut off before its
-  // own '(' -- set once, by the single post-loop check at the bottom of this
-  // function. Reported back to the caller. Mirrors tokenizer.ts's
-  // scanEntitiesFast contract exactly, including the 0-or-1 shape.
+  // 0 or 1, never a count: see malformedRecordCount in tokenizer.ts.
   var malformedRecords = 0;
-  // Set on the way to that post-loop check, not counted at each site:
-  // 'stopped' for an unclosed string or comment that ran to end of buffer
-  // with nothing left to find, 'declOpen' while a #id=TYPE( header is
-  // incomplete. 'declOpen' stays armed ONLY when the reason for abandoning
-  // is running out of buffer (pos >= len); a mismatch with buffer still
-  // left (bad byte, oversized id) clears it, because the scan resumes
-  // byte-by-byte from wherever it gave up, and a #ref token inside the
-  // abandoned record's own argument list reads as a fresh, equally
-  // incomplete attempt that must not report "cut off" just because
-  // nothing later happens to clear it.
+  // Read by the post-loop check. Argued in tokenizer.ts's scanEntitiesFast.
   var stopped = false;
   var declOpen = false;
 
@@ -125,27 +113,15 @@ ${WORKER_LEXING}
       }
       if (opensCommentAt(pos)) { pos = skipTriviaAt(pos); if (pos < 0) { stopped = true; break; } }
 
-      // Check for '='. A byte that is not '=' with buffer left to scan is
-      // not a truncation -- clear declOpen so a reference token inside a
-      // LATER abandoned record's argument list (see the oversized-id note
-      // below) cannot leave it stuck armed with nothing left to clear it.
+      // Check for '='. A mismatch with buffer left is not a truncation, so it
+      // clears declOpen; tokenizer.ts says why.
       if (pos >= len) continue;
       if (buf[pos] !== 0x3D) { declOpen = false; continue; }
+      headerOver = true;
       pos++;
 
-      // Express-id bound, identical to StepTokenizer.scanEntitiesFast -- this
-      // worker is that scan's twin and must reject the same records, and count
-      // the same ones, or which scan path ran decides both whether an id
-      // collides with another and what the user is told was dropped. The
-      // single '>' subsumes a safe-integer check: a digit run accumulated as a
-      // double is non-negative and integral, and every value past 2^32 --
-      // including one past 2^53, where two distinct ids collide onto one
-      // double -- fails it. Tested only after '=' has matched, because that is
-      // the DECLARATION shape Rust's EntityScanner validates before refusing:
-      // the 'continue' below resumes inside the refused record's argument
-      // list, so an oversized '#ref' in there arrives here too and would be
-      // counted as a second dropped record. Count the refusal; a record that
-      // vanishes without a trace is the same defect wearing a different hat.
+      // Express-id bound, tested only after '=': the same records must be
+      // refused and counted as in tokenizer.ts's scanEntitiesFast, which argues it.
       if (expressId > ${MAX_EXPRESS_ID}) { oversizedIds++; declOpen = false; continue; }
 
       // Skip whitespace and comments
@@ -175,12 +151,8 @@ ${WORKER_LEXING}
       }
       if (pos === typeStart) continue;
 
-      // Cache type name — use length + hash compound key and verify the actual
-      // bytes on a hit. Length alone can't disambiguate a 32-bit hash collision
-      // (e.g. "Aa"/"BB"), so without the byte compare a crafted/unlucky file
-      // could have one type silently misread as another. Mirrors tokenizer.ts,
-      // including its case fold (#4713): the cached name is upper case, and
-      // the loop above satisfies upperKeywordByte's [A-Za-z0-9_] precondition.
+      // Cache type name, verified by its bytes on a hit: a 32-bit hash can collide
+      // ("Aa"/"BB"). Upper case, as in tokenizer.ts (#4713).
       var typeLen = pos - typeStart;
       var typeHash = typeLen;
       for (var i = typeStart; i < pos; i++) {
@@ -217,15 +189,9 @@ ${WORKER_LEXING}
       if (buf[pos] !== 0x28) { declOpen = false; continue; }
       declOpen = false; // Header complete: '(' found.
 
-      // Skip to semicolon (handling strings), bounded to THIS record's own
-      // body so a record missing its ';' cannot latch onto a later one and
-      // swallow what lies between (#4179): the ';' must be preceded, modulo
-      // trivia, by the ')' closing the parameter list, and no '=' may come
-      // before it outside a string or comment. On either failure the record is
-      // DROPPED and the scan resumes at that ')' rather than abandoning the
-      // file's tail. close_step_record in rust/core/src/parser/lexical.rs
-      // argues both rules and the recovery; this is a hand-duplicated copy
-      // because a Blob worker cannot import at runtime. Change them together.
+      // Skip to THIS record's own semicolon (#4179). close_step_record in
+      // rust/core/src/parser/lexical.rs argues the rules and the recovery;
+      // change the copies together.
       var parenPos = pos;
       var inString = false;
       var foundTerminator = false;
@@ -293,12 +259,8 @@ ${WORKER_LEXING}
         pos++;
       }
 
-      // No ';' of this record's own. EVERY such exit lands here, once --
-      // mirrors tokenizer.ts's scanEntitiesFast. An unescaped apostrophe
-      // resumes at the next anchored declaration (#7541); otherwise resume at
-      // this record's own ')', dropping just it, else run to len rather than
-      // guess from misaligned bytes. The balance walk stops at the next '='
-      // (#4573), so a refusal costs this record's bytes, never the remainder.
+      // No ';' of this record's own: EVERY such exit lands here, once. Mirrors
+      // tokenizer.ts's scanEntitiesFast, which says where the scan resumes.
       if (!foundTerminator) {
         stopped = true;
         if (quoteEnd === 0) { pos = resyncAtRecordStartAt(pos + 1); continue; }
@@ -325,32 +287,12 @@ ${WORKER_LEXING}
       line++;
       pos++;
     } else if (ch === 0x27) { // quote
-      // Consume a string literal whole. HEADER records carry no '#', so this
-      // loop walks them byte by byte, and a '/*' inside a description would
-      // otherwise open a comment that never closes and take DATA with it.
-      var sp = pos + 1;
-      var closed = false;
-      while (sp < len) {
-        if (buf[sp] === 0x27) {
-          if (isPageQuoteOperandAt(sp)) { sp++; continue; }
-          if (sp + 1 < len && buf[sp + 1] === 0x27) { sp += 2; continue; }
-          sp++;
-          closed = true;
-          break;
-        }
-        if (buf[sp] === 0x0A) { line++; }
-        sp++;
-      }
-      pos = sp;
-      // Ran off the end without a closing quote: everything from the open
-      // quote to EOF was consumed looking for one, so nothing after it was
-      // ever a candidate '#' -- the same "no terminator" shape as inside a
-      // record, just outside one (a HEADER string, most often).
-      if (!closed) { stopped = true; break; }
+      // A HEADER string; step-header-quotes.ts says how it is read. One that
+      // never closes ran to EOF.
+      pos = skipHeaderQuoteAt(pos);
+      if (pos < 0) { stopped = true; break; }
     } else if (opensCommentAt(pos)) {
-      // Skip a comment region BETWEEN records. A record that is commented out
-      // is still a well-formed #id = TYPE(...), so every check above accepts
-      // it and only skipping the region rejects it.
+      // Skip a comment BETWEEN records: a commented-out record passes every check above.
       var cp = skipCommentAt(pos);
       if (cp < 0) {
         // Unterminated: everything to EOF is commented out.
@@ -364,11 +306,7 @@ ${WORKER_LEXING}
     }
   }
 
-  // ONE post-loop check, not an increment at every exit site above: the scan
-  // stopped early if it hit an explicit "no terminator" boundary ('stopped'),
-  // or the last #id=TYPE( header was cut short before its own '(' was found
-  // ('declOpen'). Always 0 or 1 -- the scan stops at the first one, so there
-  // is nothing further to accumulate.
+  // ONE post-loop check, as in tokenizer.ts's scanEntitiesFast.
   if (stopped || declOpen) { malformedRecords = 1; }
 
   // Trim arrays once, reuse for both message and transfer list

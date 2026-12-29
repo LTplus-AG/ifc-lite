@@ -22,7 +22,7 @@ mod owned;
 pub(crate) use owned::OwnedResourceContext;
 mod pool;
 mod storage;
-pub(crate) use storage::reserve_headers;
+pub(crate) use storage::{header_cost, reserve_headers};
 pub mod mesh;
 pub use account::{ExecutionAccount, Reservation, Usage};
 #[doc(hidden)]

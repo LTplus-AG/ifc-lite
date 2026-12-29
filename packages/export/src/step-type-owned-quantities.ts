@@ -2,16 +2,21 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { extractTypeEntityOwnQuantities, getInheritanceChainAcrossSchemas, getAttributeNamesForSchema, getAttributeTypeForSchema, measureUnit, type IfcEntity } from '@ifc-lite/parser';
+import { editedQuantityUnit, editsInSets, extractTypeEntityOwnQuantities, getInheritanceChainAcrossSchemas, quantitySetsUnchanged, type IfcEntity, type QuantityUnitEdit } from '@ifc-lite/parser';
 import type { Quantity, QuantitySet } from '@ifc-lite/data';
 import type { ExportPass } from './step-export-types.js';
-import { getTypeOwnedHasPropertySetIds, findUnitId, type PropertySetContext } from './step-property-set-readers.js';
+import { getTypeOwnedHasPropertySetIds, type PropertySetContext } from './step-property-set-readers.js';
 import type { SharedSetDetachments } from './step-pset-copy-on-write.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { stepRecordHead } from './step-record-frame.js';
-import { quantityTypeToIfcType, toStepReal } from './step-serialization.js';
-import { generateQuantityAtom } from './step-property-set-generators.js';
+import { quantityTypeToIfcType } from './step-serialization.js';
+import { changedCount, quantityValueToken } from './quantity-count-value.js';
+import type { ChangedValue } from './changed-integer-values.js';
+import { generateQuantityAtom, quantityUnitReference } from './step-property-set-generators.js';
+import { copySetIdentity } from './step-overlay-property-base.js';
 import { nativeSetLine, decodeNativeSetLine } from './step-native-set-record.js';
+import { warnAboutRecords } from './record-warnings.js';
+import { retainReusedMember } from './step-shared-atom-retention.js';
 
 /** Native atoms are retained independently of the lossy numeric quantity projection. */
 export interface TypeQuantitySource {
@@ -21,7 +26,35 @@ export interface TypeQuantitySource {
   readonly members: readonly number[];
   readonly quantities?: readonly Quantity[];
   readonly unitSymbols?: ReadonlyMap<string, string | undefined>;
-  readonly unitTypes?: ReadonlyMap<string, string | undefined>;
+  /** The session's edit of a member of this set, not of another one of its name. */
+  readonly edit?: (name: string) => QuantityUnitEdit | undefined;
+}
+
+/** The current line of a set or quantity of type `entityId`. An edit it refuses is a warning about both: the export may write a copy instead. */
+function typeSetLine(pass: ExportPass, ctx: PropertySetContext, entityId: number, id: number): string {
+  const refused: string[] = [];
+  const line = nativeSetLine(ctx, id, pass.sourceSchema, pass.modifiedAttributes.get(id), refused);
+  warnAboutRecords(pass, [id, entityId], ...refused);
+  return line;
+}
+
+const isSimpleQuantity = (type: string): boolean => getInheritanceChainAcrossSchemas(type).includes('IfcPhysicalSimpleQuantity');
+
+/** The record a simple quantity names as its `Unit`, when the session deleted it: no written record may name it (#14672). */
+function deletedUnit(pass: ExportPass, quantity: IfcEntity): number | undefined {
+  const unit = quantity.attributes[2];
+  return typeof unit === 'number' && isSimpleQuantity(quantity.type) && pass.effective.isDeleted(unit) ? unit : undefined;
+}
+
+/** Keeps the source quantities that copied sets name. One whose unit was deleted is copied too, so its record is not needed. */
+export function retainTypeQuantityMembers(pass: ExportPass, ctx: PropertySetContext): void {
+  for (const { entityId, sourceSets } of pass.newQuantitySets) {
+    for (const id of (sourceSets ?? []).flatMap(source => source?.members ?? [])) {
+      const copied = pass.willBeEmitted(entityId) && pass.willBeEmitted(id)
+        && deletedUnit(pass, decodeNativeSetLine(nativeSetLine(ctx, id, pass.sourceSchema, pass.modifiedAttributes.get(id)), id)) !== undefined;
+      if (!copied) retainReusedMember(pass, entityId, id);
+    }
+  }
 }
 
 /** Use canonical full-base claims; only unchanged relationship-owned siblings can pass through. */
@@ -30,8 +63,8 @@ export function projectTypeQuantityEdits(
   relationships: readonly { relId: number; psetId: number }[],
 ): { qsets: QuantitySet[] } {
   const mutationView = ctx.mutationView!;
-  const ownIds = new Set(getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective));
-  const ownBase = extractTypeEntityOwnQuantities(ctx.dataStore, entityId, mutationView).map(set => ({
+  const ownIds = new Set(pass.typeOwnedPsetIdsByEntity.get(entityId) ?? getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective));
+  const ownBase = extractTypeEntityOwnQuantities(ctx.dataStore, entityId, mutationView).map(set => copySetIdentity(set, {
     name: set.name, globalId: set.globalId, quantities: set.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })),
   }));
   const sourceBase = extractTypeEntityOwnQuantities(ctx.dataStore, entityId);
@@ -43,8 +76,7 @@ export function projectTypeQuantityEdits(
     const currentQuantitySet = !pass.effective.isDeleted(psetId) && pass.effective.typeOf(psetId) === 'IFCELEMENTQUANTITY';
     // @raw-entity-enumeration-ok original source type detects a related quantity set retyped/deleted in the effective view, so the unsupported edit cannot bypass refusal
     if (!currentQuantitySet && ctx.dataStore.entityIndex.byId.get(psetId)?.type !== 'IFCELEMENTQUANTITY') continue;
-    const native = decodeNativeSetLine(nativeSetLine(ctx, psetId, pass.sourceSchema,
-      pass.modifiedAttributes.get(psetId), pass.warnings), psetId);
+    const native = decodeNativeSetLine(typeSetLine(pass, ctx, entityId, psetId), psetId);
     const name = native.attributes[2];
     if (typeof name !== 'string' || !qsetNames.has(name)) continue;
     const activeEdit = mutationView.getQuantityMutation === undefined
@@ -71,8 +103,8 @@ export function projectTypeQuantityEdits(
       ].includes(parent))))) {
       throw new Error('Relationship-attached Type quantity edits are unsupported');
     }
-    relatedBase.push({ name: source.name, globalId: source.globalId,
-      quantities: source.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) });
+    relatedBase.push(copySetIdentity(source, { name: source.name, globalId: source.globalId,
+      quantities: source.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) }));
   }
   const projected = mutationView.getQuantitiesForEntity(entityId, () => [...ownBase, ...relatedBase], true);
   for (const set of relatedBase) {
@@ -90,13 +122,13 @@ export function collectTypeQuantitySources(
   pass: ExportPass, ctx: PropertySetContext, entityId: number, qsets: readonly QuantitySet[],
   affectedNames: ReadonlySet<string>, detachments: SharedSetDetachments,
 ): { qsets: QuantitySet[]; sourceSets: Array<TypeQuantitySource | undefined> } {
-  const ids = getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective);
+  const ids = pass.typeOwnedPsetIdsByEntity.get(entityId) ?? getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective);
   pass.typeOwnedPsetIdsByEntity.set(entityId, ids);
   const raw = new Map<string, TypeQuantitySource[]>();
   const replacements = new Map<number, number | null>();
   for (const id of ids) {
     if (pass.effective.typeOf(id) !== 'IFCELEMENTQUANTITY') continue;
-    const line = nativeSetLine(ctx, id, pass.sourceSchema, pass.modifiedAttributes.get(id), pass.warnings);
+    const line = typeSetLine(pass, ctx, entityId, id);
     const entity = decodeNativeSetLine(line, id);
     const name = entity.attributes[2];
     if (typeof name !== 'string' || !affectedNames.has(name)) continue;
@@ -113,6 +145,14 @@ export function collectTypeQuantitySources(
     }
   }
   const canonical = extractTypeEntityOwnQuantities(ctx.dataStore, entityId, ctx.mutationView ?? undefined);
+  const view = ctx.mutationView;
+  if (view) {
+    // What an undone edit left as the file has it is not written again, and so needs no GlobalId to find it by.
+    const base = canonical.map(set => ({ ...set, quantities: set.quantities.map(q => ({ ...q, unit: q.explicitUnit })) }));
+    const unchanged = new Set([...raw.keys()].filter(name => quantitySetsUnchanged(view, entityId, name, base, qsets)));
+    for (const name of unchanged) raw.delete(name);
+    qsets = qsets.filter(set => !unchanged.has(set.name));
+  }
   const byGuid = new Map<string, TypeQuantitySource>();
   for (const sources of raw.values()) for (const source of sources) {
     const guid = source.entity.attributes[0];
@@ -122,14 +162,19 @@ export function collectTypeQuantitySources(
   const selected: Array<TypeQuantitySource | undefined> = [];
   const activeSets: QuantitySet[] = [];
   const seen = new Set<string>();
+  const editOf = editsInSets(ctx.mutationView, entityId, qsets);
   for (const qset of qsets) {
     const source = qset.globalId ? byGuid.get(qset.globalId) : undefined;
     if (qset.globalId && (!source || seen.has(qset.globalId))) throw new Error(`Projected type quantity identity ${qset.globalId} is missing or ambiguous among ${[...byGuid.keys()].join(',')}`);
-    if (!source && raw.has(qset.name)) throw new Error('Projected type quantity identity cannot be associated with its native definition');
+    // A set made again under the name of a deleted one is new, and the deleted one is not written.
+    if (!source && raw.has(qset.name) && !ctx.mutationView?.isQuantitySetDeleted?.(entityId, qset.name)) throw new Error('Projected type quantity identity cannot be associated with its native definition');
     if (qset.globalId) seen.add(qset.globalId);
     const base = canonical.find(set => set.globalId === qset.globalId);
     const quantities = base?.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) ?? [];
-    if (source && JSON.stringify(quantities) === JSON.stringify(qset.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.unit })))) continue;
+    // A unit that cannot be read has no symbol to compare, so removing it shows in the edit only (#14672).
+    const edit = (name: string) => editOf(qset, name);
+    const unreadableRemoved = base?.quantities.some(q => q.explicitUnitUnresolved && edit(q.name)?.unitRemoved);
+    if (source && !unreadableRemoved && JSON.stringify(quantities) === JSON.stringify(qset.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.unit })))) continue;
     if (source) {
       replacements.set(source.setId, null);
       detachments.withholdTypeOwned(source.setId, entityId);
@@ -139,7 +184,7 @@ export function collectTypeQuantitySources(
       if (qset.quantities.length === 0 && !opaque) continue;
     }
     activeSets.push(qset);
-    selected.push(source ? { ...source, quantities, unitSymbols: new Map(base?.quantities.map(q => [q.name, q.explicitUnit]) ?? []), unitTypes: new Map(base?.quantities.map(q => [q.name, q.explicitUnitType]) ?? []) } : undefined);
+    selected.push(source ? { ...source, quantities, edit, unitSymbols: new Map(base?.quantities.map(q => [q.name, q.explicitUnit]) ?? []) } : undefined);
   }
   pass.typeOwnedQuantityIdsByEntity.set(entityId, replacements);
   pass.addedTypeOwnedQuantityIds.set(entityId, []);
@@ -153,63 +198,74 @@ function replaced(line: string, slot: number, value: string): string {
   return result;
 }
 
-/** Copy edited atoms only. Untouched units, Formula and opaque physical quantities retain their IDs. */
+/** Copy edited atoms, and those whose unit was deleted, only. Other untouched units, Formula and opaque physical quantities retain their IDs. */
 export function generateTypeQuantityCopy(
   pass: ExportPass, freshGlobalId: () => string, ctx: PropertySetContext,
   entityId: number, qset: QuantitySet, source: TypeQuantitySource,
-): { lines: string[]; count: number; setId: number } {
+): { lines: string[]; count: number; setId: number; changedValues: ChangedValue[] } {
   const lines: string[] = [];
+  const changedValues: ChangedValue[] = [];
+  const noteCount = (quantity: Quantity, id: number) => {
+    const changed = changedCount(ctx.dataStore, entityId, id, qset.name, quantity, pass.countSchema);
+    if (changed !== null) changedValues.push(changed);
+  };
   const memberIds: number[] = [];
+  const addCopy = (line: string, type: string): number => {
+    const slots = readStepSlots(line);
+    if (!slots) throw new Error('Type quantity edited copy has invalid native slots');
+    const id = ctx.allocateExpressId();
+    lines.push(`#${id}=${type}(${slots.slots.join(',')});`); memberIds.push(id);
+    return id;
+  };
   const usedNames = new Set<string>();
   const remaining = new Map(qset.quantities.map(quantity => [quantity.name, quantity]));
   for (const id of source.members) {
     if (!pass.willBeEmitted(id) || pass.withheldRefIds.has(id)) continue;
-    const line = nativeSetLine(ctx, id, pass.sourceSchema, pass.modifiedAttributes.get(id), pass.warnings);
+    const line = typeSetLine(pass, ctx, entityId, id);
     const entity = decodeNativeSetLine(line, id);
     const name = typeof entity.attributes[0] === 'string' ? entity.attributes[0] : null;
     const first = name !== null && !usedNames.has(name);
     if (name !== null) usedNames.add(name);
     const quantity = name === null ? undefined : qset.quantities.find(q => q.name === name);
     const base = name === null ? undefined : source.quantities?.find(q => q.name === name);
-    const simple = getInheritanceChainAcrossSchemas(entity.type).includes('IfcPhysicalSimpleQuantity');
+    const simple = isSimpleQuantity(entity.type);
     if (simple && first && base && !quantity) continue;
     if (name !== null) remaining.delete(name);
-    const changed = first && quantity && (!base || quantity.type !== base.type || quantity.value !== base.value || quantity.unit !== base.unit);
-    if (!changed || !quantity) { memberIds.push(id); continue; }
-    const mutation = ctx.mutationView?.getQuantityMutation(entityId, qset.name, quantity.name);
+    const mutation = quantity && source.edit?.(quantity.name);
+    const nativeUnit = entity.attributes[2] ?? null;
+    const changed = first && quantity && (!base || quantity.type !== base.type || quantity.value !== base.value || quantity.unit !== base.unit
+      || (simple && mutation?.unitRemoved && nativeUnit !== null));
+    const lostUnit = deletedUnit(pass, entity);
+    if (!changed || !quantity) {
+      if (lostUnit === undefined) { memberIds.push(id); continue; }
+      const type = entity.type.toUpperCase();
+      ctx.units?.reportDropped(lostUnit, { subject: `${qset.name}.${name ?? ''}`, entityId, quantityType: type });
+      addCopy(replaced(line, 2, '$'), type);
+      continue;
+    }
     const targetType = quantityTypeToIfcType(quantity.type);
-    if (!getInheritanceChainAcrossSchemas(entity.type).includes('IfcPhysicalSimpleQuantity')) {
+    if (!simple) {
       throw new Error(`Type quantity #${id} requires an explicit native entity edit`);
     }
-    const retainedUnitType = name === null ? undefined : source.unitTypes?.get(name);
-    if (!mutation?.unitRemoved && retainedUnitType
-      && (mutation?.unit === undefined || mutation.unit === source.unitSymbols?.get(name ?? ''))) {
-      const valueAttribute = getAttributeNamesForSchema(targetType, pass.sourceSchema)[3];
-      const valueType = valueAttribute ? getAttributeTypeForSchema(targetType, valueAttribute, pass.sourceSchema) : undefined;
-      const expectedUnit = valueType ? measureUnit(valueType) : undefined;
-      if (!expectedUnit || expectedUnit.kind !== 'typed' || expectedUnit.unitType !== retainedUnitType) {
-        throw new Error(`Type quantity #${id} unit dimension is incompatible with ${targetType}`);
-      }
+    const symbol = source.unitSymbols?.get(quantity.name);
+    const sameKind = entity.type.toUpperCase() === targetType;
+    const unit = editedQuantityUnit(mutation, sameKind, symbol);
+    const use = { subject: `${qset.name}.${quantity.name}`, entityId, quantityType: targetType };
+    let copy = replaced(line, 3, quantityValueToken(quantity, pass.countSchema));
+    if (unit === 'removed') copy = replaced(copy, 2, '$');
+    else if (typeof unit === 'object') {
+      const unitId = quantityUnitReference(ctx, unit.named, targetType, pass.effective, use);
+      copy = replaced(copy, 2, unitId === null ? '$' : `#${unitId}`);
+    } else if ((unit === 'dropped' || lostUnit !== undefined) && nativeUnit !== null) {
+      ctx.units?.reportDropped(typeof nativeUnit === 'number' ? nativeUnit : null, use);
+      copy = replaced(copy, 2, '$');
     }
-    let copy = replaced(line, 3, toStepReal(quantity.value));
-    // Omitted unit intent retains the native reference, including non-length units.
-    if (mutation?.unitRemoved) copy = replaced(copy, 2, '$');
-    else if (mutation?.unit !== undefined) {
-      if (name === null || mutation.unit !== source.unitSymbols?.get(name)) {
-        const unitId = targetType === 'IFCQUANTITYLENGTH' ? findUnitId(ctx, mutation.unit, pass.effective) : null;
-        if (unitId === null) throw new Error(`Type quantity #${id} unit edit cannot resolve a native reference`);
-        copy = replaced(copy, 2, `#${unitId}`);
-      }
-    }
-    const newId = ctx.allocateExpressId();
-    const slots = readStepSlots(copy);
-    if (!slots) throw new Error('Type quantity edited copy has invalid native slots');
-    copy = `#${newId}=${targetType}(${slots.slots.join(',')});`;
-    lines.push(copy); memberIds.push(newId);
+    noteCount(quantity, addCopy(copy, targetType));
   }
   for (const quantity of remaining.values()) {
-    const atom = generateQuantityAtom(ctx, quantity, pass.effective, true);
+    const atom = generateQuantityAtom(ctx, quantity, pass.effective, { entityId, setName: qset.name }, undefined, pass.countSchema);
     lines.push(atom.line); memberIds.push(atom.id);
+    noteCount(quantity, atom.id);
   }
   if (memberIds.length === 0) throw new Error('An empty native type quantity copy cannot be emitted');
   const setId = ctx.allocateExpressId();
@@ -221,5 +277,5 @@ export function generateTypeQuantityCopy(
   // replaceStepArgument framed the record, so it has a head (#13370: trivia may sit before its `=`).
   lines.push(`#${setId}${setLine.slice(stepRecordHead(setLine)!.eq)}`);
   // Source-schema records; the caller converts every generated quantity line once.
-  return { lines, count: lines.length, setId };
+  return { lines, count: lines.length, setId, changedValues };
 }

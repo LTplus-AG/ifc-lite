@@ -111,6 +111,10 @@ test('parseAllowlist is LOUD on every degenerate input', () => {
   assert.throws(() => parseAllowlist('   \n\n'), /empty or unreadable/);
   assert.throws(() => parseAllowlist(undefined), /empty or unreadable/);
   assert.throws(() => parseAllowlist('# only comments\n'), /parsed 0 rows/);
+  // A list that may have no rows still has to be readable.
+  assert.equal(parseAllowlist('# only comments\n', 'ts', { allowEmpty: true }).size, 0);
+  assert.throws(() => parseAllowlist('', 'ts', { allowEmpty: true }), /empty or unreadable/);
+  assert.throws(() => parseAllowlist('500\n', 'ts', { allowEmpty: true }), /malformed line/);
   assert.throws(() => parseAllowlist('500\n'), /malformed line/);
   assert.throws(() => parseAllowlist('abc packages/a.ts\n'), /bad budget/);
   assert.throws(() => parseAllowlist('4.5 packages/a.ts\n'), /bad budget/);
@@ -285,22 +289,19 @@ test('the digest agrees with the Rust ratchet, byte for byte', () => {
   const pinned = new Map(
     [...block[1].matchAll(/\("([^"]+)",\s*(\d+)\)/g)].map(([, scope, d]) => [scope, d]),
   );
-  const computed = allowlistDigests(parseAllowlist(readFileSync(rustAllowlist, 'utf8')));
-
-  // Anti-vacuity: a regex that matched nothing would give two empty maps and a
-  // passing deepEqual, which is the shape this repo keeps rediscovering.
-  assert.ok(pinned.size > 0, 'the Rust pin table parsed to zero entries');
-  assert.equal(pinned.size, computed.size, 'the two sides must cover the same scopes');
+  const computed = allowlistDigests(
+    parseAllowlist(readFileSync(rustAllowlist, 'utf8'), 'Rust allowlist', { allowEmpty: true }),
+  );
   assert.deepEqual([...computed].sort(), [...pinned].sort());
 
-  // The SCOPING itself must agree too, not just the hashes: a JS scope rule
-  // that differed from the Rust one could still produce matching digests if
-  // every row landed in one bucket. That is no longer asserted here through
-  // `computed.size > 1`, because the Rust allowlist is down to a single scope
-  // (`rust/geometry`) now that `rust/export` has no rows. The shared vectors in
-  // `module_size_scope_vectors.json` prove the rule instead, in both languages:
-  // the SCOPE RULE test above and `allowlist_scope_matches_the_shared_vectors`
-  // in module_size_ratchet.rs.
+  // The Rust list may become empty, and the live comparison above then holds
+  // between two empty maps. Both languages also hash the same fixed rows:
+  // `digest_matches_the_shared_vector` in module_size_ratchet.rs is the twin.
+  const { digest } = JSON.parse(readFileSync(
+    join(ROOT, 'rust', 'processing', 'tests', 'fixtures', 'module_size_scope_vectors.json'),
+    'utf8',
+  ));
+  assert.equal(allowlistDigest(new Map(Object.entries(digest.rows))), digest.fnv1a64);
 });
 
 // ---------------------------------------------------------------------------

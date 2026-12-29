@@ -37,6 +37,11 @@ const INTEGER_LOCALS = new Set([
   'unsignedLong', 'unsignedInt', 'unsignedShort', 'unsignedByte',
 ]);
 
+/** Whether `base` is `xs:integer` or one of its derived integer types. */
+export function isIntegerBase(base: string | undefined): boolean {
+  return INTEGER_LOCALS.has(localName(base));
+}
+
 /** `xs:date`, `xsd:date` and `date` all name the same base. */
 function localName(base: string | undefined): string {
   if (!base) return '';
@@ -83,7 +88,11 @@ export function readNumeric(raw: string, base: string | undefined): number | und
   }
   if (!isWhollyNumeric(text)) return undefined;
   const n = Number(text);
-  return Number.isFinite(n) ? n : undefined;
+  if (!Number.isFinite(n)) return undefined;
+  // Precision loss beyond ±(2^53 - 1) would silently shift an integer bound
+  // (e.g. 9007199254740993 -> 9007199254740992); fail closed instead (#15613).
+  if (integer && !Number.isSafeInteger(n)) return undefined;
+  return n;
 }
 
 /**

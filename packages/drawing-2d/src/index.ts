@@ -335,7 +335,7 @@ export { DoorSymbolGenerator, WindowSymbolGenerator, SymbolRenderer, generateDoo
 export { buildElevationOpeningLines, frameOf as openingFrameOf, type Frame as OpeningFrame } from './symbols/elevation-opening-lines.js';
 export { buildOpeningSymbols, type PlanSymbol, type PlanOpeningInfo, type PlanSymbolOptions } from './symbols/opening-symbols.js';
 export { createAnnotationFillLayer } from './svg-annotation-fill.js';
-export { planGridSymbols, sectionGridSymbols, withGridSymbols, gridSymbolLayerSvg, GRID_DASH_PATTERN, GRID_TAG_FONT_SCALE } from './grid-symbols.js';
+export { planGridSymbols, sectionGridSymbols, withGridSymbols, gridSymbolLayerSvg, gridSymbolPath, GRID_DASH_PATTERN, GRID_TAG_FONT_SCALE } from './grid-symbols.js';
 export type { GridAxisWorld, GridSymbol } from './grid-symbols.js';
 export { buildLevelMarkers, withLevelMarkers, supportsLevelMarkers, formatLevel, boundsWithLevelMarkerExtents, createLevelMarkerLayer, estimateLevelLabelWidth, fitSheetViewportForLevelMarkers, placeLevelMarkerOnSheet, type LevelStorey, type LevelMarkerOptions, type PlacedLevelMarker } from './level-markers.js';
 

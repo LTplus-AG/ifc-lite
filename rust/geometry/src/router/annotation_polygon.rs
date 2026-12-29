@@ -52,7 +52,7 @@ pub(super) fn triangulate(rings: &[Vec<Point3<f64>>]) -> Result<Mesh> {
     // can put that vertex on its reflex side, leaving the projection clockwise
     // while the ring-order triangulation keeps the authored winding. Face the
     // normal along the ring's own signed area so triangles and normals agree.
-    if signed_area(&projected[0]) < 0. {
+    if crate::bool2d::compute_signed_area(&projected[0]) < 0. {
         normal = -normal;
         for p in projected.iter_mut().flatten() {
             p.y = -p.y;
@@ -73,15 +73,6 @@ pub(super) fn triangulate(rings: &[Vec<Point3<f64>>]) -> Result<Mesh> {
     Ok(mesh)
 }
 
-/// Twice the shoelace area; positive for a counter-clockwise ring.
-fn signed_area(ring: &[P]) -> f64 {
-    (0..ring.len())
-        .map(|i| {
-            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-            a.x * b.y - b.x * a.y
-        })
-        .sum()
-}
 fn orient(a: P, b: P, c: P) -> f64 {
     geometry_predicates::orient2d([a.x, a.y], [b.x, b.y], [c.x, c.y])
 }

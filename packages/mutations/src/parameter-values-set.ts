@@ -2,10 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { PropertySet } from '@ifc-lite/data';
+import { PARAMETER_VALUES_SET } from '@ifc-lite/data';
 
-/** The property set that shows the stored input values of a parametric IFCX object (ifcx-param IFC export mapping). */
-export const PARAMETER_VALUES_SET = 'IfcxParam_Values';
+export { PARAMETER_VALUES_SET };
 
 /**
  * Why a write that names that set is refused, or null for any other set. Its
@@ -17,7 +16,7 @@ export function parameterValuesRefusal(setName: string | undefined, action: stri
     : `Cannot ${action} "${PARAMETER_VALUES_SET}": its values are the inputs of a parametric object, which are read-only because a changed input needs the object to be evaluated again.`;
 }
 
-export function refuseDerivedParameterValues(setName: string, action: string, sets: readonly PropertySet[]): void {
+export function refuseDerivedParameterValues(setName: string, action: string, sets: readonly { name: string; globalId?: string }[]): void {
   if (!sets.some(set => set.name === setName && set.globalId === PARAMETER_VALUES_SET)) return;
   const refusal = parameterValuesRefusal(setName, action);
   if (refusal) throw new Error(refusal);

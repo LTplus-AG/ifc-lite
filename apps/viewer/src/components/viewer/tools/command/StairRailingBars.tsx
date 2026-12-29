@@ -19,6 +19,7 @@ import { stairRise, type StairPlaceGesture } from '@/lib/commands/modeling/comma
 import { pathLength, pathOf, type RailingPlaceGesture } from '@/lib/commands/modeling/commands/railing-place-geometry';
 import { formatDistance } from '../formatDistance';
 import { HudDivider } from '../../../viewport-ui/hud';
+import { PlainButton } from '@/components/ui/plain-button';
 
 export function StairPlaceBar({ ctx }: CommandHudProps<StairPlaceGesture>) {
   const { t, locale } = useTranslation();
@@ -52,8 +53,7 @@ export function RailingPlaceBar({ gesture }: CommandHudProps<RailingPlaceGesture
           })}
         </span>
       )}
-      <button
-        type="button"
+      <PlainButton
         onClick={() => {
           // A typed length is a real end. A free one is the cursor, and Finish leaves it off.
           if (gesture.length === null) {
@@ -68,7 +68,7 @@ export function RailingPlaceBar({ gesture }: CommandHudProps<RailingPlaceGesture
       >
         <Check aria-hidden className="h-3.5 w-3.5" />
         {t('stairRailing.railing.finish')}
-      </button>
+      </PlainButton>
     </>
   );
 }

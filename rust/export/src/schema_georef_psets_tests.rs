@@ -336,6 +336,29 @@ fn a_conversion_based_map_unit_is_carried_when_the_readers_scale_matches_its_fac
 }
 
 #[test]
+fn clarkes_link_survives_ifc2x3_export_only_with_its_own_factor_14603() {
+    let source = |factor: &str| {
+        model(
+            "IFC4",
+            &format!(
+                "{BASE}
+#12=IFCPROJECTEDCRS('EPSG:2066',$,$,$,$,$,#15);
+{MAP}
+#15=IFCCONVERSIONBASEDUNIT(#16,.LENGTHUNIT.,'Clarke''s link',#17);
+#16=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+#17=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE({factor}),#7);"
+            ),
+        )
+    };
+    let (out, _) = down(&source("0.201166195164")).unwrap();
+    assert!(property(&out, "MapUnit").is_some_and(|line| line.contains("IFCLABEL('Clarke''s link')")));
+    assert_eq!(read(&out).unwrap().map_unit_scale, Some(0.201166195164));
+
+    let error = down(&source("0.201168")).unwrap_err();
+    assert!(error.contains("IFCPROJECTEDCRS"), "{error}");
+}
+
+#[test]
 fn a_map_unit_needs_an_actual_measure_with_unit_14314() {
     // #14 is the project's millimetre. 304.8 mm is exactly one FOOT.
     let source = with_unit("FOOT", "304.8").replace("IFCLENGTHMEASURE(304.8),#7", "IFCLENGTHMEASURE(304.8),#14");

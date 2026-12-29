@@ -38,7 +38,7 @@ END-ISO-10303-21;
 `;
 const off = false;
 const input = { target_model_id: 'A', seed_ids: [30], excluded_ids: [], excluded_types: [], file_stem: 'site',
-  relations: { IfcRelVoidsElement: off, IfcRelFillsElement: off, IfcRelAggregates: 'none', IfcRelNests: 'none', IfcRelDefinesByType: off,
+  relations: { IfcRelVoidsElement: off, IfcRelProjectsElement: off, IfcRelAdheresToElement: off, IfcRelFillsElement: off, IfcRelAggregates: 'none', IfcRelNests: 'none', IfcRelDefinesByType: off,
     IfcRelAssociatesMaterial: off, IfcRelContainedInSpatialStructure: off, IfcRelDefinesByProperties: off, IfcRelConnectsPathElementsDepth: 0 },
   anonymize: { names: true, otherNames: true, globalIds: true, propertySets: true, rootPlacementPosition: true, georeferencing: true, currency: true } };
 

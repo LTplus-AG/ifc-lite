@@ -66,7 +66,7 @@ export function LocationMapSearchBar({
           onOpenChange={(next) => { if (!next) onResultsChange([]); }}
         >
           <PopoverAnchor asChild>
-            <div ref={anchorRef} className="flex-1 relative">
+            <div ref={anchorRef} className="min-w-0 flex-1 relative">
               <Input
                 value={query}
                 onChange={e => onQueryChange(e.target.value)}

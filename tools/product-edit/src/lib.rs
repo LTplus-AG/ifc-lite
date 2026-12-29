@@ -117,7 +117,7 @@ fn run(req: Json) -> Result<Json> {
         },
     );
     Ok(
-        json!({"stamp":js(&derived)?,"body":{"path":body.path,"attributes":js(&Value::Object(body.attributes.clone()))?},"presentation":js(&flex.to_json())?}),
+        json!({"stamp":js(&derived)?,"body":{"path":body.path,"attributes":js(&Value::Object(body.to_attributes()))?},"presentation":js(&flex.to_json())?}),
     )
 }
 #[wasm_bindgen]

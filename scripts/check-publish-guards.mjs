@@ -12,7 +12,10 @@
  *       i.e. have an npm trusted publisher configured for release.yml;
  *   (c) every newly introduced/un-privatized public package (or newly added
  *       trusted-publisher entry) must already exist on npm, because npm OIDC
- *       Trusted Publishing rejects a package's first publish with HTTP 404.
+ *       Trusted Publishing rejects a package's first publish with HTTP 404;
+ *   (d) every public package must have exactly `publishConfig: { access: 'public' }`,
+ *       which the stable release requires of each packed archive, and name this
+ *       repository, which npm requires for a publish with provenance.
  *
  * Dependency-free on purpose: it runs in test.yml's `changes` job, before any
  * `pnpm install`, so a PR that would break the next release fails in seconds.
@@ -32,6 +35,7 @@ import {
   checkRegistryPackages,
   collectAllRegistryPackages,
   computeNewlyIntroducedPublicPackages,
+  findBadPublishConfigs,
   findMissingTrustedPublishers,
   findUnresolvedCatalogSpecs,
   parseWorkspaceCatalogs,
@@ -67,7 +71,8 @@ export function runGuards(root) {
   if (!Array.isArray(list.packages)) throw new Error(`${LIST_FILE} has no "packages" array`);
   const catalogProblems = findUnresolvedCatalogSpecs(manifests, catalogs);
   const { problems: trustProblems, stale } = findMissingTrustedPublishers(manifests, list.packages, LIST_FILE);
-  return { manifests, listed: list.packages, catalogProblems, trustProblems, stale };
+  const configProblems = findBadPublishConfigs(manifests);
+  return { manifests, listed: list.packages, catalogProblems, trustProblems, configProblems, stale };
 }
 
 export function parseArgs(argv, defaultRoot = join(dirname(fileURLToPath(import.meta.url)), '..')) {
@@ -283,17 +288,19 @@ async function main() {
     console.log(`::error title=publish guards::cannot read the tree: ${error.message}`);
     process.exit(2);
   }
-  const { manifests, catalogProblems, trustProblems, stale, registryMode, baseRef, registryChecked, registryMissing, registryWarnings } = res;
+  const { manifests, catalogProblems, trustProblems, configProblems, stale, registryMode, baseRef, registryChecked, registryMissing, registryWarnings } = res;
   for (const p of catalogProblems) console.log(`::error title=Unresolved catalog spec::${p}`);
   for (const p of trustProblems) console.log(`::error title=No npm trusted publisher::${p}`);
+  for (const p of configProblems) console.log(`::error title=Bad publish metadata::${p}`);
   for (const p of registryMissing) console.log(`::error title=Unbootstrapped npm package::${p}`);
   for (const w of registryWarnings) console.log(`::warning title=npm registry check skipped::${w}`);
   for (const n of stale) console.log(`note: ${LIST_FILE} lists ${n}, which is no longer a public workspace package`);
   const publicCount = manifests.filter((m) => !m.json.private && m.json.name).length;
-  if (catalogProblems.length + trustProblems.length + registryMissing.length > 0) {
+  if (catalogProblems.length + trustProblems.length + configProblems.length + registryMissing.length > 0) {
     console.error(
       `\n❌ publish guards: ${catalogProblems.length} unresolved catalog spec(s), ` +
         `${trustProblems.length} public package(s) without a listed trusted publisher, ` +
+        `${configProblems.length} publishConfig or repository problem(s), ` +
         `${registryMissing.length} unbootstrapped npm package(s).`,
     );
     process.exit(1);
@@ -306,7 +313,7 @@ async function main() {
         : registryMode === 'skipped-base-error'
           ? ', automatic npm registry check skipped (base read error)'
           : '';
-  console.log(`✅ publish guards: ${publicCount} public package(s) — catalog specs resolve, trusted publishers listed${registryNote}.`);
+  console.log(`✅ publish guards: ${publicCount} public package(s) — catalog specs resolve, trusted publishers listed, publishConfig and repository set${registryNote}.`);
 }
 
 if (isMainEntry(import.meta.url)) await main();

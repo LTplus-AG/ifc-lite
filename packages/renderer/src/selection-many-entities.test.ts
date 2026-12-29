@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { Renderer } from './index.js';
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
@@ -16,6 +16,10 @@ import { planPickMeshHydration } from './pick-mesh-budget.js';
 import { XRayEpochTracker } from './xray-alpha.js';
 import { colorSaltByte, packEntityLane } from './scene-geometry.js';
 import { SelectionSnapshot, SELECTION_IDS_VERIFIED_PER_FRAME } from './selection-highlight.js';
+
+// The stub pipeline cannot build the draw stream, which starts once a scene held for `settleMs`: stop the clock,
+// so that a slow machine draws the same frames as a fast one.
+mock.method(performance, 'now', () => 0);
 
 /**
  * #9835: a selection of many ordinary entities must cost a frame what its

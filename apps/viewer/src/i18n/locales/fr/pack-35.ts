@@ -262,6 +262,7 @@ export const pack35Fr = {
   "shellChrome.activityBar.resetLayoutMenuItem": "Réinitialiser la disposition",
   "shellChrome.activityBar.floatCurrentPanel": "Rendre le panneau actuel flottant",
   "shellChrome.activityBar.popOutToAnotherScreen": "Détacher vers un autre écran",
+  "shellChrome.activityBar.popOutBlocked": "Le navigateur a bloqué la nouvelle fenêtre. Autorisez les fenêtres contextuelles pour ce site et réessayez.",
   "shellChrome.customizeSidebar.ariaLabel": "Personnaliser les panneaux de la barre latérale",
   "shellChrome.customizeSidebar.resetTitle": "Réinitialiser la disposition : ordre et panneaux de la barre latérale, panneaux flottants, volets",
   "shellChrome.customizeSidebar.moveUp": "Monter {title}",

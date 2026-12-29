@@ -160,6 +160,16 @@ impl IfcSchema {
         profile_types.insert(IfcType::IfcTShapeProfileDef, ProfileCategory::Parametric);
         profile_types.insert(IfcType::IfcCShapeProfileDef, ProfileCategory::Parametric);
         profile_types.insert(IfcType::IfcZShapeProfileDef, ProfileCategory::Parametric);
+        profile_types.insert(IfcType::IfcEllipseProfileDef, ProfileCategory::Parametric);
+        profile_types.insert(IfcType::IfcTrapeziumProfileDef, ProfileCategory::Parametric);
+        profile_types.insert(
+            IfcType::IfcCraneRailAShapeProfileDef,
+            ProfileCategory::Parametric,
+        );
+        profile_types.insert(
+            IfcType::IfcCraneRailFShapeProfileDef,
+            ProfileCategory::Parametric,
+        );
 
         // Profile types - Arbitrary
         profile_types.insert(
@@ -170,6 +180,7 @@ impl IfcSchema {
             IfcType::IfcArbitraryProfileDefWithVoids,
             ProfileCategory::Arbitrary,
         );
+        profile_types.insert(IfcType::IfcCenterLineProfileDef, ProfileCategory::Arbitrary);
 
         // Profile types - Composite
         profile_types.insert(IfcType::IfcCompositeProfileDef, ProfileCategory::Composite);

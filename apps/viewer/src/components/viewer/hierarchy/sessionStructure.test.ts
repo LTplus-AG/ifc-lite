@@ -268,7 +268,8 @@ for (const route of ['edit view', 'app action'] as const) {
     aggregate(6, [STOREY_2]);
     const node = nodesOf(project()).find(({ expressId }) => expressId === 6)!;
     assert.deepEqual(sorted(nodesOf(node).flatMap(({ elements }) => elements)), [7, 17]);
-    assert.deepEqual(expansion(6), { isolated: [7, 17], basket: [6, 7, 17] });
+    // The wall's own geometry stays with it (#14441).
+    assert.deepEqual(expansion(6), { isolated: [6, 7, 17], basket: [6, 7, 17] });
     view.deleteEntity(6);
     assert.deepEqual(expansion(6), { isolated: [6], basket: [6] }, 'deleted');
   });

@@ -25,6 +25,7 @@ import {
 } from './platform-bridge.js';
 import type { CoordinateInfo, GeometryResult, MeshData, TessellationQuality } from './types.js';
 import { notifyIfWasmAssetUnavailable } from './wasm-asset-error.js';
+import { assertNoWasmStreamOn } from './wasm-streaming-guard.js';
 
 export abstract class GeometryProcessorCore {
   protected bridge: IfcLiteBridge | null = null;
@@ -45,7 +46,6 @@ export abstract class GeometryProcessorCore {
     supersededError: () => new Error('GeometryProcessor.init() was superseded by dispose() before it finished'),
   });
   private bufferBuilder: BufferBuilder;
-  protected coordinateHandler: CoordinateHandler;
   protected isNative: boolean = false;
   protected lastNativeStats: PlatformGeometryStats | null = null;
   private mergeLayers: boolean;
@@ -65,7 +65,6 @@ export abstract class GeometryProcessorCore {
 
   constructor(options: GeometryProcessorOptions = {}) {
     this.bufferBuilder = new BufferBuilder();
-    this.coordinateHandler = new CoordinateHandler();
     this.isNative = options.preferNative !== false && isTauri();
     this.mergeLayers = options.mergeLayers === true;
     this.enableInstancing = options.enableInstancing !== false;
@@ -129,6 +128,8 @@ export abstract class GeometryProcessorCore {
   async process(buffer: Uint8Array, entityIndex?: ReadonlyMap<number, unknown>): Promise<GeometryResult> {
     void entityIndex;
 
+    // Every load has its own coordinate state, so none can change another's frame (#15632).
+    const coordinates = new CoordinateHandler();
     let meshes: MeshData[];
 
     if (this.isNative && this.platformBridge) {
@@ -143,10 +144,10 @@ export abstract class GeometryProcessorCore {
       if (!this.bridge?.isInitialized()) {
         await this.init();
       }
-      const mainThreadResult = await this.collectMeshesMainThread(buffer);
+      const mainThreadResult = await this.collectMeshesMainThread(buffer, coordinates);
       meshes = mainThreadResult.meshes;
       // Merge building rotation from WASM into coordinate info
-      const coordinateInfoFromHandler = this.coordinateHandler.processMeshes(meshes);
+      const coordinateInfoFromHandler = coordinates.processMeshes(meshes);
       const buildingRotation = mainThreadResult.buildingRotation;
       const coordinateInfo: CoordinateInfo = {
         ...coordinateInfoFromHandler,
@@ -165,7 +166,7 @@ export abstract class GeometryProcessorCore {
     }
 
     // Handle large coordinates by shifting to origin
-    const coordinateInfo = this.coordinateHandler.processMeshes(meshes);
+    const coordinateInfo = coordinates.processMeshes(meshes);
 
     // Build GPU-ready buffers
     const bufferResult = this.bufferBuilder.processMeshes(meshes);
@@ -198,7 +199,7 @@ export abstract class GeometryProcessorCore {
     }
 
     const result = await this.platformBridge.processGeometryPath(path);
-    const coordinateInfo = this.coordinateHandler.processMeshes(result.meshes);
+    const coordinateInfo = new CoordinateHandler().processMeshes(result.meshes);
 
     return {
       meshes: result.meshes,
@@ -210,13 +211,16 @@ export abstract class GeometryProcessorCore {
 
   /**
    * Collect ALL meshes for a buffer via the Family-A pre-pass + job-batch
-   * path — see `./geometry-wasm-streaming.ts`.
+   * path — see `./geometry-wasm-streaming.ts`. Throws while a stream runs on this
+   * processor: both would use the same engine.
    */
   protected collectMeshesViaPrePass(
     buffer: Uint8Array,
+    coordinates: CoordinateHandler,
     sharedRtcOffset?: { x: number; y: number; z: number },
   ): { meshes: MeshData[]; buildingRotation?: number; omittedTypeRecords?: number } {
-    return collectMeshesViaPrePass(this.bridge, this.coordinateHandler, buffer, sharedRtcOffset);
+    assertNoWasmStreamOn(this.bridge, 'synchronous load');
+    return collectMeshesViaPrePass(this.bridge, coordinates, buffer, sharedRtcOffset);
   }
 
   /**
@@ -224,9 +228,9 @@ export abstract class GeometryProcessorCore {
    */
   private async collectMeshesMainThread(
     buffer: Uint8Array,
-    _entityIndex?: ReadonlyMap<number, unknown>,
+    coordinates: CoordinateHandler,
   ): Promise<{ meshes: MeshData[]; buildingRotation?: number }> {
-    return this.collectMeshesViaPrePass(buffer);
+    return this.collectMeshesViaPrePass(buffer, coordinates);
   }
 
   /** The settings this processor meshes with; see meshing-settings.ts. */

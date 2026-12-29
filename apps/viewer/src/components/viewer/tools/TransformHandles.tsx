@@ -3,12 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The Model workspace's stand-in for the select tool's move gizmo (charter
- * #6232, C2): two handles beside the selection's centre that start
- * `element.move` and `element.rotate` on it. There, a move or turn is a
- * command — snapped, typed, one undo step, hosted fillings carried — for
- * authored and file elements alike, so the free per-axis drag of
- * `GizmoOverlay` (which stays as it is outside the workspace) gives way.
+ * The Model workspace's way to move and turn a selection (charter #6232, C2):
+ * two handles beside its centre that start `element.move` and
+ * `element.rotate` on it. A move or turn is a command — snapped, typed, one
+ * undo step, hosted fillings carried — for authored and file elements alike.
  * Shown for any selection the commands can take, single or multiple.
  */
 
@@ -21,6 +19,7 @@ import { shortcutLabel } from '@/lib/commands/shortcut-label';
 import { launchModelCommand } from '@/lib/commands/modeling/keys-workspace';
 import { readTransformSelection, selectionRenderCentre } from '@/lib/commands/modeling/commands/element-transform-shared';
 import { useProjectorTick } from '@/components/viewport-ui/scene';
+import { PlainButton } from '@/components/ui/plain-button';
 
 /** Screen offset of the handle pair from the selection's centre. */
 const OFFSET = { dx: 18, dy: -18 };
@@ -52,8 +51,7 @@ export function TransformHandles() {
   if (!at) return null;
 
   const handle = (id: 'element.move' | 'element.rotate', Icon: typeof Move, label: string, dx: number) => (
-    <button
-      type="button"
+    <PlainButton
       data-transform-handle={id}
       aria-label={label}
       title={label}
@@ -63,7 +61,7 @@ export function TransformHandles() {
       style={{ left: at.x + OFFSET.dx + dx, top: at.y + OFFSET.dy, transform: 'translate(-50%, -50%)' }}
     >
       <Icon aria-hidden className="h-3.5 w-3.5" />
-    </button>
+    </PlainButton>
   );
 
   return (

@@ -776,3 +776,52 @@ fn band_start_on_the_end_of_a_hole_longer_than_a_period_is_not_clear_14048() {
     let rings = invert_rings(&sampler, &[points(lower), points(upper), points(hole)]).expect("every loop point inverts");
     assert!(place_on_one_sheet(&sampler, rings).is_none(), "no band start is clear of a hole longer than a period");
 }
+
+/// #14284. A unit square swept vertically, closed in u. The two opposite
+/// windows use all four corner meridians, but either side wall offers a seam.
+/// The area follows directly from the four rectangular panels and the holes.
+#[test]
+fn band_can_start_inside_an_edge_when_every_corner_borders_a_hole_14284() {
+    let corners = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+    // Collinear control points at eighths put all four creases on grid lines.
+    let mut surface = String::from(
+        "#10=IFCBSPLINESURFACEWITHKNOTS(1,1,((#11,#12),(#13,#14),(#15,#16),(#17,#18),(#19,#20),\
+         (#21,#22),(#23,#24),(#25,#26),(#27,#28)),.UNSPECIFIED.,.T.,.F.,.F.,\
+         (2,1,1,1,1,1,1,1,2),(2,2),(0.,0.125,0.25,0.375,0.5,0.625,0.75,0.875,1.),(0.,1.),.UNSPECIFIED.);\n",
+    );
+    let controls = [
+        [0., 0.], [0.5, 0.], [1., 0.], [1., 0.5], [1., 1.],
+        [0.5, 1.], [0., 1.], [0., 0.5], [0., 0.],
+    ];
+    for (i, [x, y]) in controls.into_iter().enumerate() {
+        let (a, b) = (11 + 2 * i, 12 + 2 * i);
+        surface.push_str(&format!("#{a}=IFCCARTESIANPOINT(({x:?},{y:?},0.));#{b}=IFCCARTESIANPOINT(({x:?},{y:?},1.));\n"));
+    }
+    let ring = |z| corners.map(|[x, y]| [x, y, z]).to_vec();
+    let window = |y| vec![[0., y, 0.375], [1., y, 0.375], [1., y, 0.625], [0., y, 0.625]];
+    let mut upper = ring(0.75);
+    upper.reverse();
+    let mut lower = ring(0.25);
+    for reversed in [false, true] {
+        if reversed { lower.reverse(); }
+        for rotation in 0..4 {
+            let loops = [lower.clone(), upper.clone(), window(0.), window(1.)];
+            let trimmed = mesh(&polyloop_face(&surface, &loops), None);
+            let got = area(&trimmed);
+            assert!((got - 1.5).abs() < 1e-5, "{rotation}, reversed {reversed}, area {got}");
+            assert_eq!(extent(&trimmed, 2), (0.25, 0.75));
+            let mut panels = [0.; 2];
+            for triangle in trimmed.1.chunks_exact(3) {
+                for (y, panel) in panels.iter_mut().enumerate() {
+                    if triangle.iter().all(|&i| trimmed.0[3 * i as usize + 1] == y as f32) {
+                        *panel += normals(&trimmed.0, triangle)[0].norm() * 0.5;
+                    }
+                }
+            }
+            for panel in panels {
+                assert!((panel - 0.25).abs() < 1e-5, "window panel area {panel}");
+            }
+            lower.rotate_left(1);
+        }
+    }
+}

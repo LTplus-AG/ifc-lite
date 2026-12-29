@@ -240,19 +240,13 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
   );
 
   // Re-select + reframe when the vim cycle steps.
-  const handledCycleRef = useRef<{ results: SearchResult[]; index: number } | null>(null);
+  const handledCycleRef = useRef<typeof searchVimCycle>(null);
   useEffect(() => {
-    if (!searchVimCycle) {
-      handledCycleRef.current = null;
-      return;
-    }
     const last = handledCycleRef.current;
-    const isEntry = !last || last.results !== searchVimCycle.results;
-    handledCycleRef.current = {
-      results: searchVimCycle.results,
-      index: searchVimCycle.index,
-    };
-    if (isEntry) return; // selection was performed by commitResult.
+    handledCycleRef.current = searchVimCycle;
+    // Every step stores a new cycle. The same one means only models or camera changed: keep the user's selection.
+    if (!searchVimCycle || last === searchVimCycle) return;
+    if (!last || last.results !== searchVimCycle.results) return; // selection was performed by commitResult.
     const current = searchVimCycle.results[searchVimCycle.index];
     if (current) applySelection(current, false);
   }, [searchVimCycle, applySelection]);

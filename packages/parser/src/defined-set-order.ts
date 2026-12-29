@@ -9,8 +9,9 @@ import { strictRef } from './attribute-helpers.js';
 import {
   effectiveMetadataRecord, entityTypeMutation, hasDefinitionTargetEdit,
   matchesSourceIndexScope, sourceIndexScope, viewNewEntity,
-  type MetadataReadView, type SourceIndexScope,
+  SOURCE_ONLY_VIEW, type MetadataReadView, type SourceIndexScope,
 } from './effective-metadata-record.js';
+import { namesMember, relationMembers } from './relation-members.js';
 import { readSourcePropertyDefinitionValue } from './property-definition-refs.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
 import { legacyMissingRelationships } from './selection-relationship-ids.js';
@@ -77,13 +78,7 @@ function unindexedRowMembers(store: IfcDataStore, relId: number): ReadonlySet<nu
     cache.members.set(relId, null);
     return null;
   }
-  const members = new Set<number>();
-  if (Array.isArray(entity.attributes[4])) {
-    for (const member of entity.attributes[4]) {
-      const id = strictRef(member);
-      if (id !== null) members.add(id);
-    }
-  }
+  const members = new Set((relationMembers(SOURCE_ONLY_VIEW, relId, entity) ?? []).filter(id => id !== null));
   cache.members.set(relId, members);
   return members;
 }
@@ -185,8 +180,7 @@ function relationHasDanglingTarget(store: IfcDataStore, relId: number, ownerId: 
   const record = effectiveMetadataRecord(store, relId, view);
   return !!record
     && record.type.toUpperCase() === 'IFCRELDEFINESBYPROPERTIES'
-    && Array.isArray(record.attributes[4])
-    && record.attributes[4].some(member => strictRef(member) === ownerId)
+    && namesMember(view, relId, record, ownerId)
     && effectiveRelationHasInvalidTarget(store, relId, record.attributes[5], view, retypes);
 }
 
@@ -214,10 +208,9 @@ function editedDanglingOwners(store: IfcDataStore, view: MetadataReadView): Read
   for (const relId of candidates) {
     if (view.isDeleted(relId)) continue;
     const record = effectiveMetadataRecord(store, relId, view);
-    if (!record || record.type.toUpperCase() !== 'IFCRELDEFINESBYPROPERTIES' || !Array.isArray(record.attributes[4])) continue;
+    if (!record || record.type.toUpperCase() !== 'IFCRELDEFINESBYPROPERTIES') continue;
     if (!effectiveRelationHasInvalidTarget(store, relId, record.attributes[5], view, retypes)) continue;
-    for (const member of record.attributes[4]) {
-      const ownerId = strictRef(member);
+    for (const ownerId of relationMembers(view, relId, record) ?? []) {
       if (ownerId !== null) owners.add(ownerId);
     }
   }
@@ -261,26 +254,7 @@ export function hasDanglingDefinedTarget(store: IfcDataStore, ownerId: number, v
   }) || hasUnindexedDanglingTarget(store, ownerId, view);
 }
 
-const typeRankCache = new WeakMap<object, Map<string, Map<number, number>>>();
-
-/** Order multi-set direct lookups to match `rebuildOnDemandMaps` (`byType` order) before and after lazy materialization. */
-function orderByType(store: IfcDataStore, targetType: 'IFCPROPERTYSET' | 'IFCELEMENTQUANTITY', ids: number[]): number[] {
-  if (ids.length <= 1) return ids;
-  // @raw-entity-enumeration-ok mirrors rebuildOnDemandMaps byType ordering when an entity has multiple property/quantity sets
-  const list = store.entityIndex?.byType?.get(targetType);
-  if (!list || list.length === 0) return ids;
-  let byKind = typeRankCache.get(store.entityIndex);
-  if (!byKind) { byKind = new Map(); typeRankCache.set(store.entityIndex, byKind); }
-  let rank = byKind.get(targetType);
-  if (!rank) {
-    rank = new Map<number, number>();
-    for (let i = 0; i < list.length; i++) rank.set(list[i], i);
-    byKind.set(targetType, rank);
-  }
-  return ids.sort((a, b) => (rank.get(a) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b) ?? Number.MAX_SAFE_INTEGER));
-}
-
-/** Direct lookup of property/quantity set ids without building the whole-model map (O(degree) for single-set entities; multi-set ordering lazily caches `byType` ranks once per store). */
+/** Direct lookup of property/quantity set ids without building the whole-model map (O(degree)), in the order the parser linked them, which is the order of that map (#14624). */
 export function directDefinedSetIds(store: IfcDataStore, expressId: number, targetType: 'IFCPROPERTYSET' | 'IFCELEMENTQUANTITY'): number[] | null {
   const inverse = store.relationships?.inverse;
   // @raw-entity-enumeration-ok point lookup of parsed source pset/qset STEP type matching onDemandPropertyMap
@@ -293,7 +267,7 @@ export function directDefinedSetIds(store: IfcDataStore, expressId: number, targ
     const id = targets[i];
     if ((byId.get(id) ?? store.deferredEntityIndex?.get(id))?.type.toUpperCase() === targetType && !ids.includes(id)) ids.push(id);
   }
-  return orderByType(store, targetType, ids);
+  return ids;
 }
 
 export function relatedQuantitySetIds(store: IfcDataStore, id: number): readonly number[] {

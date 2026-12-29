@@ -40,7 +40,7 @@ export function detectRotation(ctx: DiagnosisContext): GeorefFinding[] {
     const filled = Math.hypot(a ?? 1, b ?? 0);
     // The filled-in vector is still compared with TrueNorth, exactly as the
     // same turn written out in full.
-    if (Math.abs(filled - 1) <= UNIT_LENGTH_TOLERANCE) return detectTrueNorthContradiction(ctx, findings);
+    if ((a ?? 1) > 0 && Math.abs(filled - 1) <= UNIT_LENGTH_TOLERANCE) return detectTrueNorthContradiction(ctx, findings);
     findings.push({
       code: 'ROTATION_INVALID',
       severity: 'warning',
@@ -98,7 +98,7 @@ function detectTrueNorthContradiction(ctx: DiagnosisContext, findings: GeorefFin
     message: isDefaultNorth
       ? `The map conversion turns the model by ${round(theta, 3)}° but TrueNorth is left at the default "up", so tools that orient by TrueNorth (sun studies, north arrows) disagree with the map: set TrueNorth to match the turn.`
       : reversed
-        ? `TrueNorth is turned the opposite way to the map conversion (${round(theta, 3)}°), the sign of the turn is reversed in one of them, so the model ends up askew by about ${round(2 * Math.abs(theta), 1)}° in some tools: check the sign of XAxisOrdinate.`
+        ? `TrueNorth is turned the opposite way to the map conversion (${round(theta, 3)}°), the sign of the turn is reversed in one of them, so the model ends up askew by about ${round(gap, 1)}° in some tools: check the sign of XAxisOrdinate.`
         : `TrueNorth and the map conversion's turn (${round(theta, 3)}°) disagree by ${round(gap, 1)}°, more than grid convergence explains, so tools that use one or the other show the model askew: make them agree.`,
     evidence: {
       conversionRotationDegrees: round(theta, 6),

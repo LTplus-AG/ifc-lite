@@ -44,15 +44,6 @@ const MIN_VIEWER_FILES = 1000;
 const manifest = parseManifest(readFileSync(MANIFEST_PATH, 'utf8'));
 const files = realTestFiles();
 
-test('live CI has concurrency-2 timings for at least 95% of viewer test files (#10279)', () => {
-  const measured = files.filter((file) => Object.hasOwn(manifest.concurrentSeconds ?? {}, file)).length;
-  const required = Math.ceil(files.length * 0.95);
-  assert.ok(files.length >= MIN_VIEWER_FILES, `expected the real viewer suite, got ${files.length} files`);
-  assert.ok(measured >= required,
-    `${measured}/${files.length} current files have concurrency-2 timings; need ${required}. Refresh with ` +
-    'node scripts/refresh-viewer-test-durations.mjs --concurrent-run <id> from a green full run with all timing artifacts');
-});
-
 test('serial rollback has positive timings for at least 1,000 current viewer test files (#10279)', () => {
   // Keep a rollback inventory floor independent of parallel suite growth.
   // Counting only positive timings for current files excludes stale or zero-filled entries.

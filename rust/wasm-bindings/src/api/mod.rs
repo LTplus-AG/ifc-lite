@@ -56,7 +56,7 @@ mod retained_browser;
 #[cfg(any(feature = "tools", not(feature = "core")))] mod swept_disk_descriptions;
 #[cfg(any(feature = "tools", not(feature = "core")))] mod space_plate;
 #[cfg(any(feature = "tools", not(feature = "core")))] mod space_plate_input;
-#[cfg(test)] #[path = "space_plate_tests.rs"] mod space_plate_tests; // plain cfg(test): oracle-attributable (#14048)
+#[cfg(test)] mod space_plate_tests; // plain cfg(test): oracle-attributable (#14048)
 #[cfg(any(feature = "core", not(feature = "extras")))] pub(crate) mod styling;
 #[cfg(any(feature = "core", not(feature = "extras")))] mod symbolic;
 mod unbounded_mesh;

@@ -7,6 +7,9 @@
  * definition editor, which loads when it is first chosen. Both stay mounted,
  * the other one hidden: each keeps its undo history, and a script run or a
  * chat reply goes on while the definition editor shows.
+ *
+ * The body never gets lower than an editor can be used in: a lower host (the
+ * bottom strip at its minimum, a small floating window) scrolls the panel.
  */
 
 import { Suspense, useState } from 'react';
@@ -18,6 +21,7 @@ import { registerEnglish } from '@/i18n/registry';
 import { paramDefinitionEn } from '@/i18n/catalogues/param-definition.en';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { useViewerStore } from '@/store';
+import { CODE_PANEL_BAR_CLASS, CodePanelBarSlot } from './code-panel-bar';
 import { ScriptPanel } from './ScriptPanel';
 
 registerEnglish(paramDefinitionEn);
@@ -28,6 +32,8 @@ export function CodePanel() {
   const { t } = useTranslation();
   const [mode, setMode] = useState<'script' | 'definition'>('script');
   const [definitionOpened, setDefinitionOpened] = useState(false);
+  const [scriptBar, setScriptBar] = useState<HTMLElement | null>(null);
+  const [definitionBar, setDefinitionBar] = useState<HTMLElement | null>(null);
   // Nothing in the definition editor touches these, so a change comes from
   // elsewhere (the assistant, a tour, the command palette) and wants to be seen:
   // the script, the start of a run, a request for the panel, a chat prompt.
@@ -41,8 +47,8 @@ export function CodePanel() {
   if (mode === 'definition' && !definitionOpened) setDefinitionOpened(true);
 
   return (
-    <div className="flex h-full flex-col bg-background">
-      <div className="shrink-0 border-b px-2 py-1">
+    <div className="flex h-full flex-col overflow-y-auto bg-background">
+      <div className={CODE_PANEL_BAR_CLASS}>
         <SegmentedControl
           size="sm"
           label={t('paramDefinition.mode')}
@@ -53,12 +59,19 @@ export function CodePanel() {
             { value: 'definition', label: t('paramDefinition.mode.definition') },
           ]}
         />
+        <div ref={setScriptBar} className="contents" hidden={mode !== 'script'} />
+        <div ref={setDefinitionBar} className="contents" hidden={mode !== 'definition'} />
       </div>
-      <div className="min-h-0 flex-1">
-        <div className="h-full" hidden={mode !== 'script'}><ScriptPanel /></div>
+      {/* Six lines of code (`min-h-34` in both editors) and an open Output (`min-h-16`). */}
+      <div className="relative min-h-50 flex-1">
+        <div className="absolute inset-0" hidden={mode !== 'script'}>
+          {scriptBar && <CodePanelBarSlot value={scriptBar}><ScriptPanel /></CodePanelBarSlot>}
+        </div>
         {definitionOpened && (
-          <div className="h-full" hidden={mode !== 'definition'}>
-            <ChunkErrorBoundary label="Script panel"><Suspense fallback={null}><DefinitionPanel /></Suspense></ChunkErrorBoundary>
+          <div className="absolute inset-0" hidden={mode !== 'definition'}>
+            <CodePanelBarSlot value={definitionBar}>
+              <ChunkErrorBoundary label="Script panel"><Suspense fallback={null}><DefinitionPanel /></Suspense></ChunkErrorBoundary>
+            </CodePanelBarSlot>
           </div>
         )}
       </div>

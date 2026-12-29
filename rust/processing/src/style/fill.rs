@@ -22,8 +22,8 @@ pub(crate) fn extract_color_from_fill_area_style(
 
 /// sRGB of an `IfcColour` select member: an `IfcColourRgb`, or an
 /// `IfcDraughtingPreDefinedColour` by its `Name`. The IFC schema (IFC4 and
-/// IFC4.3) restricts that name to eight values; any other, or a non-finite
-/// component, is no colour. Components outside 0..1 are clamped.
+/// IFC4.3) allows nine names; `by layer`, any other name, or a non-finite
+/// component is no colour. Components outside 0..1 are clamped.
 pub(crate) fn colour_rgba(colour: &DecodedEntity) -> Option<[f32; 4]> {
     match colour.ifc_type {
         IfcType::IfcColourRgb => {

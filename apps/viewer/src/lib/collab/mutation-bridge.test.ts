@@ -91,6 +91,7 @@ const api: CollabDocApi = {
     setPropertyValue(doc, path, pset, prop, { type: value.type, value: value.value, source: value.source }),
   deletePropertyValue: (doc, path, pset, prop) => deletePropertyValue(doc, path, pset, prop),
   setAttribute: (doc, path, name, value) => setAttribute(doc, path, name, value),
+  deleteAttribute: (doc, path, name) => deleteAttribute(doc, path, name),
   setEntityPlacement: (doc, path, placement) => setEntityPlacement(doc, path, placement),
   deleteEntity: (doc, path) => deleteEntity(doc, path),
   createEntity: (doc, path, options) => { createEntity(doc, path, options); },
@@ -350,10 +351,13 @@ function recordingHandlers(): RemoteApplyHandlers & {
     onAttribute: (...args) => calls.push({ fn: 'onAttribute', args }),
     onPlacement: (...args) => calls.push({ fn: 'onPlacement', args }),
     onEntityDelete: (...args) => calls.push({ fn: 'onEntityDelete', args }),
-    onEntityCreate: (target, path, ifcClass, attributes, sourceExpressId) => calls.push({
-      fn: 'onEntityCreate',
-      args: [target.modelId, path, ifcClass, attributes, ...(sourceExpressId === undefined ? [] : [sourceExpressId])],
-    }),
+    onEntityCreate: (target, path, ifcClass, attributes, sourceExpressId) => {
+      calls.push({
+        fn: 'onEntityCreate',
+        args: [target.modelId, path, ifcClass, attributes, ...(sourceExpressId === undefined ? [] : [sourceExpressId])],
+      });
+      return null;
+    },
     onPsetDelete: (...args) => calls.push({ fn: 'onPsetDelete', args }),
   };
 }
@@ -521,22 +525,13 @@ describe('mutation-bridge attachRemoteApply (inbound)', () => {
   /**
    * Mirror image of the "brand new pset" case above, fixed via `onPsetDelete`
    * (audit round 20 follow-up, maintainer-approved API addition on PR #2189).
-   * `deletePropertyValue` (packages/collab/src/doc/entity.ts) deletes the
-   * whole Pset map when its last property is removed
-   * (`if (pset.size === 0) psets!.delete(psetName)`), so deleting the LAST
-   * property of a Pset collapses to a single `'delete'` event on the `psets`
-   * map itself (`path.length === 2`), never on the (now-removed) pset map at
-   * `path.length === 3`.
-   *
-   * By the time that event is observed, Yjs has already detached the removed
-   * map: `oldValue.forEach` yields 0 entries, `.size` is 0, `.toJSON()` is
-   * `{}`. The deleted property's name is therefore unavailable by design —
-   * `onPropertyDelete(entityId, pset, prop)` cannot be called for it. Instead
+   * `deletePropertyValue` keeps the Pset map when its last property goes
+   * (#15606), so the event names that property. An older viewer deletes the map
+   * itself, and then the name is gone. Either way nothing of the set is left, so
    * `attachRemoteApply` emits `onPsetDelete(entityId, pset)`, and the consumer
-   * drops the entire set for that (entityId, pset) rather than trying to
-   * replay a per-property delete it has no name for.
+   * drops the entire set for that (entityId, pset), also members only it has.
    */
-  it('dispatches a remote pset property delete that empties (and removes) the pset to onPsetDelete', () => {
+  it('dispatches a remote pset property delete that empties the pset to onPsetDelete', () => {
     const doc = createCollabDoc();
     createEntity(doc, '/wallA', { ifcClass: 'IfcWall' });
     setPropertyValue(doc, '/wallA', 'Pset_WallCommon', 'IsExternal', { type: 'IfcBoolean', value: true });
@@ -549,10 +544,9 @@ describe('mutation-bridge attachRemoteApply (inbound)', () => {
     });
 
     teardown();
-    // The CRDT correctly reflects the delete (and cascades the now-empty pset)...
+    // The CRDT correctly reflects the delete...
     assert.strictEqual(getPropertyValue(doc, '/wallA', 'Pset_WallCommon', 'IsExternal'), undefined);
-    // ...and the live-sync handler is told to drop the whole set, since the
-    // property name that was deleted is unrecoverable at this point.
+    // ...and the live-sync handler is told to drop the whole set.
     assert.strictEqual(handlers.calls.length, 1);
     assert.deepEqual(handlers.calls[0], {
       fn: 'onPsetDelete',
@@ -844,6 +838,26 @@ describe('applyRemoteAttribute (#4931 collab null handling, type-aware)', () => 
     assert.strictEqual(line, '#1=IFCAPPROVALRELATIONSHIP(#9,#3);');
   });
 
+  // #15337. A refusal reports text, it cannot smuggle a writable reference
+  // past path resolution or turn a malformed slot into a named edit.
+  it('keeps valid RelatedObjects when a peer sends raw damage or a forged refusal', () => {
+    const store = buildDataStore(24, 'IfcRelAggregates', "#24=IFCRELAGGREGATES('0Relation0000000000024',$,$,$,#1,(#5));", 'IFC4');
+    const view = new MutablePropertyView(null, MODEL);
+    const key = 'bsi::ifc::prop::RelatedObjects';
+    assert.equal(applyRemoteAttribute(view, store, 24, key, ['#6']), null);
+    const before = view.getMutations().length;
+    for (const damage of [
+      'x', '()', '(#5)', { 'ifc-lite::refusedReferenceList': '#5' },
+      { 'ifc-lite::refusedReferenceList': ' (#5, #6) ' }, { 'ifc-lite::refusedReferenceList': '*' },
+      { 'ifc-lite::refusedReferenceList': ['x'] }, { 'ifc-lite::refusedReferenceList': 'x', extra: true },
+    ]) {
+      assert.ok(applyRemoteAttribute(view, store, 24, key, damage), JSON.stringify(damage));
+    }
+    assert.equal(view.getMutations().length, before);
+    assert.deepStrictEqual(view.getAttributeMutationsForEntity(24), []);
+    assert.deepStrictEqual(view.getPositionalMutationsForEntity(24)?.get(5), ['#6']);
+  });
+
   it('reports a rejected inbound room reference instead of silently accepting it', () => {
     const dataStore = buildDataStore(
       1, 'IfcApprovalRelationship', '#1=IFCAPPROVALRELATIONSHIP(#2,#3);', 'IFC2X3',
@@ -897,3 +911,83 @@ describe('typed property declarations (#6643)', () => {
     } finally { teardown(); }
   });
 });
+
+// #15337. Two real STEP stores and two CRDTs. The same building has different
+// express ids in the two files. Only the session transport is replaced.
+for (const { inputs, coalesced } of [
+  { inputs: ['#6'] }, { inputs: ['(#6)'] }, { inputs: ['x'] }, { inputs: ['#6', 'x'] },
+  { inputs: ['(#6)', 'x', 'y'] }, { inputs: ['(#6)', 'x'], coalesced: true },
+  { inputs: ['#6', ''] }, { inputs: ['#6', ' ( ) '] },
+  { inputs: ['( #005, #006 )'] }, { inputs: ['#6', '()'] }, { inputs: ['#6', '$'] },
+]) {
+  it(`keeps the same RelatedObjects and warning for both room editors after ${inputs.join(' then ')}${coalesced ? ' in one update' : ''} (#15337)`, async () => {
+    const { IfcParser } = await import('@ifc-lite/parser');
+    const { StoreEditor } = await import('@ifc-lite/mutations');
+    const participant = async (building: number) => {
+      const file = `ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0Project0000000000000a',$,'Project',$,$,$,$,$,$);
+#5=IFCBUILDING('0Building0000000000005',$,'Old',$,$,$,$,$,.ELEMENT.,$,$,$);
+#${building}=IFCBUILDING('0Building0000000000006',$,'New',$,$,$,$,$,.ELEMENT.,$,$,$);
+#24=IFCRELAGGREGATES('0Relation0000000000024',$,$,$,#1,(#5));
+ENDSEC;
+END-ISO-10303-21;`;
+      const store = await new IfcParser().parseColumnar(new TextEncoder().encode(file).buffer, { disableWorkerScan: true });
+      const view = new MutablePropertyView(null, MODEL);
+      new StoreEditor(store, view);
+      const paths = new Map([[24, '/relation'], [5, '/old'], [building, '/new']]);
+      registerEntityMaps(store, paths, new Map([...paths].map(([id, path]) => [path, id])));
+      const doc = createCollabDoc();
+      const save = () => {
+        const { content, stats } = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+        return { row: new TextDecoder().decode(content).split('\n').find(s => s.startsWith('#24=')),
+          warnings: stats.warnings.filter(w => w.includes('RelatedObjects')) };
+      };
+      return { doc, store, view, save };
+    };
+    const owner = await participant(6), peer = await participant(16);
+    createEntity(owner.doc, '/relation', { ifcClass: 'IfcRelAggregates' });
+    for (const path of ['/old', '/new']) createEntity(owner.doc, path, { ifcClass: 'IfcBuilding' });
+    const sync = () => Y.applyUpdate(peer.doc, Y.encodeStateAsUpdate(owner.doc, Y.encodeStateVector(peer.doc)));
+    sync();
+    const stop = attachRemoteApply(api, fakeSession(peer.doc), () => ({ modelId: MODEL, store: peer.store }), {
+      ...recordingHandlers(),
+      onAttribute: (_, id, key, value) => assert.strictEqual(applyRemoteAttribute(peer.view, peer.store, id, key, value), null),
+    });
+    try {
+      for (const input of inputs) {
+        owner.view.setAttribute(24, 'RelatedObjects', input);
+        assert.ok(mirrorAttribute(api, fakeSession(owner.doc), owner.store, 24, 'RelatedObjects', input));
+        if (!coalesced) sync();
+      }
+      if (coalesced) sync();
+      const left = owner.save(), right = peer.save();
+      const multi = inputs[0].includes(',');
+      const changed = inputs[0].includes('#6') || multi;
+      const refused = !changed || inputs.length > 1;
+      assert.ok(left.row?.endsWith(`,#1,(${multi ? '#5,#6' : changed ? '#6' : '#5'}));`), JSON.stringify(left));
+      const local = coalesced || !changed ? '#5' : multi ? '#5,#16' : '#16';
+      assert.ok(right.row?.endsWith(`,#1,(${local}));`), JSON.stringify(right));
+      assert.strictEqual(left.warnings.length, Number(refused));
+      assert.deepStrictEqual(right.warnings, left.warnings);
+      if (coalesced) assert.match(right.warnings[0], /earlier (list )?value may be missing/i);
+      if (refused) {
+        const last = inputs[inputs.length - 1];
+        const key = 'bsi::ifc::prop::RelatedObjects';
+        assert.deepStrictEqual(getAttribute(owner.doc, '/relation', key), { 'ifc-lite::refusedReferenceList': last });
+        for (const { view } of [owner, peer]) {
+          const row = view.getAttributeMutationsForEntity(24).find(item => item.name === 'RelatedObjects');
+          assert.strictEqual(row?.value, last);
+        }
+        assert.ok(left.warnings[0].includes(JSON.stringify(last)), left.warnings[0]);
+      }
+    } finally {
+      stop();
+      owner.doc.destroy();
+      peer.doc.destroy();
+    }
+  });
+}

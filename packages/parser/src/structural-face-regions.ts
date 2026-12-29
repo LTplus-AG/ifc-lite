@@ -42,13 +42,15 @@ function inside([x, y]: readonly [number, number], poly: Flat): boolean {
 }
 
 /** Whether a point lies on the boundary of a polygon, to a tolerance relative to its size. */
-function onBoundary([x, y]: readonly [number, number], poly: Flat): boolean {
-  let scale = 1;
-  for (let i = 0; i < poly.length; i++) {
-    const ax = Math.abs(poly[i][0]);
-    const ay = Math.abs(poly[i][1]);
-    if (ax > scale) scale = ax;
-    if (ay > scale) scale = ay;
+function onBoundary([x, y]: readonly [number, number], poly: Flat, precomputedScale?: number): boolean {
+  let scale = precomputedScale ?? 1;
+  if (precomputedScale === undefined) {
+    for (let i = 0; i < poly.length; i++) {
+      const ax = Math.abs(poly[i][0]);
+      const ay = Math.abs(poly[i][1]);
+      if (ax > scale) scale = ax;
+      if (ay > scale) scale = ay;
+    }
   }
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const [ax, ay] = poly[j];
@@ -118,6 +120,24 @@ const area = (poly: Flat): number => {
   return Math.abs(twice) / 2;
 };
 
+/** Bounded containment check when `ring.length * outer.length > MAX_REGION_EDGE_PAIRS`, avoiding O(N*M) stalls without inverting topology. */
+function containsSampled(ring: Flat, outer: Flat, ringScale: number, outerScale: number): boolean {
+  const innerStep = Math.max(1, Math.floor(ring.length / Math.max(16, Math.floor(MAX_REGION_EDGE_PAIRS / (4 * outer.length)))));
+  for (let k = 0; k < ring.length; k += innerStep) {
+    const p = ring[k];
+    const q = ring[(k + 1) % ring.length];
+    const mid: readonly [number, number] = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+    if (!(inside(p, outer) || onBoundary(p, outer, outerScale))) return false;
+    if (!(inside(mid, outer) || onBoundary(mid, outer, outerScale))) return false;
+  }
+  const outerStep = Math.max(1, Math.floor(outer.length / Math.max(16, Math.floor(MAX_REGION_EDGE_PAIRS / (4 * ring.length)))));
+  for (let k = 0; k < outer.length; k += outerStep) {
+    const v = outer[k];
+    if (inside(v, ring) && !onBoundary(v, ring, ringScale)) return false;
+  }
+  return true;
+}
+
 /**
  * The regions of a face written as `rings`, in file order of their outer rings. One ring is one
  * region. Rings are projected on the plane of the largest one; null when they do not share a plane
@@ -166,6 +186,8 @@ export function faceRegionsOfOuterBounds(allRings: readonly Vec3[][]): FaceRegio
     }
     return [minX, maxX, minY, maxY] as const;
   });
+  const scales = boxes.map(([minX, maxX, minY, maxY]) =>
+    Math.max(Math.abs(minX), Math.abs(maxX), Math.abs(minY), Math.abs(maxY), 1));
   const middle = flat.map(interiorPoint);
   const boxTol = 1e-6 * extent + 1e-9;
   const containers: number[][] = [];
@@ -178,11 +200,11 @@ export function faceRegionsOfOuterBounds(allRings: readonly Vec3[][]): FaceRegio
       const [jMinX, jMaxX, jMinY, jMaxY] = boxes[j];
       if (iMinX < jMinX - boxTol || iMaxX > jMaxX + boxTol || iMinY < jMinY - boxTol || iMaxY > jMaxY + boxTol) continue;
       if (!inside(middle[i], flat[j])) continue;
-      if (ring.length * flat[j].length > MAX_REGION_EDGE_PAIRS) return null;
-      if (ring.every((p) => inside(p, flat[j]) || onBoundary(p, flat[j]))
-        && stays(ring, flat[j]) && clear(flat[j], ring)) {
-        parents.push(j);
-      }
+      const contained = ring.length * flat[j].length > MAX_REGION_EDGE_PAIRS
+        ? containsSampled(ring, flat[j], scales[i], scales[j])
+        : ring.every((p) => inside(p, flat[j]) || onBoundary(p, flat[j], scales[j]))
+          && stays(ring, flat[j]) && clear(flat[j], ring);
+      if (contained) parents.push(j);
     }
     containers.push(parents);
   }

@@ -207,8 +207,29 @@ function loadProjectPlaneAngleUnit(store: IfcDataStore, loaded: LoadedGeorefEnti
     if (!projectIds.length || loaded.typeMap.has('IfcProject')) return;
     loaded.typeMap.set('IfcProject', projectIds);
     loaded.include(projectIds[0], 0);
-    const unitsAttr = loaded.entities.get(projectIds[0])?.attributes?.[8];
-    loaded.include(typeof unitsAttr === 'number' ? unitsAttr : null, 4);
+    const unitsId = loaded.entities.get(projectIds[0])?.attributes?.[8];
+    if (typeof unitsId !== 'number') return;
+    loaded.include(unitsId, 0);
+    const units = loaded.entities.get(unitsId)?.attributes?.[0];
+    if (!Array.isArray(units) || !store.entityIndex) return;
+    const { byId } = store.entityIndex;
+    const seen = new Set<number>();
+    for (const ref of units) {
+        if (typeof ref !== 'number' || seen.has(ref)) continue;
+        seen.add(ref);
+        const unitRef = byId.get(ref);
+        if (!unitRef) continue;
+        const t = unitRef.type.toUpperCase();
+        // Plane-angle units are named units, never derived units; skipping derived units
+        // avoids exhausting the traversal budget on huge IFCDERIVEDUNIT chains before the degree unit.
+        if (t !== 'IFCSIUNIT' && t !== 'IFCCONVERSIONBASEDUNIT' && t !== 'IFCCONVERSIONBASEDUNITWITHOFFSET' && t !== 'IFCCONTEXTDEPENDENTUNIT') continue;
+        const entity = loaded.entities.get(ref) ?? loaded.extractor.extractEntity(unitRef);
+        if (!entity) continue;
+        if (getString(entity.attributes?.[1])?.replace(/\./g, '').toUpperCase() !== 'PLANEANGLEUNIT') continue;
+        loaded.entities.set(ref, entity);
+        loaded.include(ref, 3);
+        break;
+    }
 }
 
 /** Pull the georeferencing property sets (`GEOREF_PSET_NAMES`) and their values into `loaded`. */

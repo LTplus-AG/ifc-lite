@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { MessageChannel } from 'node:worker_threads';
 import { describe, expect, it } from 'vitest';
 import { deflateSync } from 'fflate';
 import { StepTokenizer } from '../src/tokenizer.js';
@@ -28,6 +29,7 @@ import { selectEntityColumns } from '../src/select-entity-columns.js';
 import { extractPropertiesOnDemand } from '../src/columnar-parser.js';
 import { extractProjectUnits } from '../src/project-units.js';
 import { extractStructuralOnDemand } from '../src/structural-extractor.js';
+import { faceRegionsOfOuterBounds } from '../src/structural-face-regions.js';
 import { structuralGlyphs } from '../src/structural-glyphs.js';
 import { BlockStore } from '../src/block-store.js';
 
@@ -100,6 +102,26 @@ describe('parser malformed-input resilience', () => {
     const elapsed = performance.now() - t0;
     expect(georef?.hasGeoreference).toBe(true);
     expect(elapsed).toBeLessThan(1000);
+
+    // A 4,202-element derived unit preceding the project's degree unit must not starve degree resolution.
+    const derivedElems = Array.from({ length: 4202 }, (_, i) => `#${100 + i}=IFCDERIVEDUNITELEMENT(#12,1);`);
+    const elemRefs = Array.from({ length: 4202 }, (_, i) => `#${100 + i}`).join(',');
+    const degreeBytes = ifcBytes([
+      "#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,#11);",
+      '#11=IFCUNITASSIGNMENT((#13,#16));',
+      '#12=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      `#13=IFCDERIVEDUNIT((${elemRefs}),.USERDEFINED.,$);`,
+      ...derivedElems,
+      '#14=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);',
+      '#15=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.017453292519943295),#14);',
+      '#17=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);',
+      "#16=IFCCONVERSIONBASEDUNIT(#17,.PLANEANGLEUNIT.,'DEGREE',#15);",
+      "#20=IFCGEOGRAPHICCRS('EPSG:4326',$,'WGS84',$,$,$);",
+      '#21=IFCRIGIDOPERATION(#1,#20,IFCPLANEANGLEMEASURE(0.25),IFCPLANEANGLEMEASURE(0.5),0.0);',
+    ].join('\n'));
+    const degStore = await new IfcParser().parseColumnar(toArrayBuffer(degreeBytes), { disableWorkerScan: true });
+    const degGeoref = extractGeoreferencingOnDemand(degStore);
+    expect(degGeoref?.mapConversion?.eastings).toBeCloseTo(0.25, 6);
   });
 
   it('handles cyclic classification chains and huge related-object lists safely', () => {
@@ -133,8 +155,8 @@ describe('parser malformed-input resilience', () => {
     expect(grouped.get('Pr_10')).toHaveLength(150_000);
   });
 
-  it('builds and round-trips 1,600-level nested spatial hierarchies iteratively', async () => {
-    const depth = 1600;
+  it('builds and round-trips 2,000-level nested spatial hierarchies across MessageChannel', async () => {
+    const depth = 2000;
     const lines = [
       "#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,$);",
       "#2=IFCSITE('0000000000000000000002',$,'S',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);",
@@ -163,13 +185,21 @@ describe('parser malformed-input resilience', () => {
     expect(h.elementToStorey.get(9000)).toBe(4);
     expect(h.elementToContainer?.get(9000)).toBe(deepestSpaceId);
 
-    const roundTripped = spatialHierarchyFromColumns(spatialHierarchyToColumns(h));
+    const cols = spatialHierarchyToColumns(h);
+    const { port1, port2 } = new MessageChannel();
+    const cloned = await new Promise<typeof cols>((resolve, reject) => {
+      port2.once('message', (msg: typeof cols) => resolve(msg));
+      port2.once('messageerror', reject);
+      port1.postMessage(cols);
+    }).finally(() => { port1.close(); port2.close(); });
+    const roundTripped = spatialHierarchyFromColumns(cloned);
     let cur = roundTripped.project;
     let hops = 0;
     while (cur.children.length > 0) { cur = cur.children[0]; hops++; }
     expect(hops).toBe(3 + depth);
     expect(cur.expressId).toBe(deepestSpaceId);
     expect(roundTripped.elementToStorey.get(9000)).toBe(4);
+    expect(roundTripped.elementToContainer?.get(9000)).toBe(deepestSpaceId);
   });
 
   it('widens CompactEntityIndex typeIndices past 65,535 distinct types without truncation', async () => {
@@ -296,6 +326,20 @@ describe('parser malformed-input resilience', () => {
     for (const g of glyphs) {
       expect(g.position.every(Number.isFinite)).toBe(true);
     }
+
+    // Concentric 1,050-vertex rings (inner ring first) must keep outer ring as exterior and inner as opening.
+    const circle = (r: number, n: number): Array<readonly [number, number, number]> =>
+      Array.from({ length: n }, (_, i) => {
+        const a = (2 * Math.PI * i) / n;
+        return [r * Math.cos(a), r * Math.sin(a), 0] as const;
+      });
+    const inner = circle(2, 1050);
+    const outer = circle(10, 1050);
+    const regions = faceRegionsOfOuterBounds([inner, outer]);
+    expect(regions).toHaveLength(1);
+    expect(Math.hypot(regions![0].polygon[0][0], regions![0].polygon[0][1])).toBeCloseTo(10, 4);
+    expect(regions![0].innerBounds).toHaveLength(1);
+    expect(Math.hypot(regions![0].innerBounds[0][0][0], regions![0].innerBounds[0][0][1])).toBeCloseTo(2, 4);
   });
 
   it('rejects deflate bombs and overlong deflate blocks in BlockStore without huge allocation', () => {
@@ -309,20 +353,25 @@ describe('parser malformed-input resilience', () => {
     });
     expect(() => bombStore.read(0, 64)).toThrow(/BlockStore corrupt deflate block 0: expected 64, got 65/);
 
-    // Also reject a 65-byte overlong block even when reusing an evicted 64-byte pooled buffer.
-    const good64 = deflateSync(new Uint8Array(64).fill(7));
-    const over65 = deflateSync(new Uint8Array(65).fill(9));
-    const blocks = new Uint8Array(good64.byteLength + over65.byteLength);
-    blocks.set(good64, 0);
-    blocks.set(over65, good64.byteLength);
+    // Force eviction into the pool before reading an overlong block so pool reuse is exercised too.
+    const good0 = deflateSync(new Uint8Array(64).fill(7));
+    const good1 = deflateSync(new Uint8Array(64).fill(8));
+    const over2 = deflateSync(new Uint8Array(65).fill(9));
+    const blocks = new Uint8Array(good0.byteLength + good1.byteLength + over2.byteLength);
+    blocks.set(good0, 0);
+    blocks.set(good1, good0.byteLength);
+    blocks.set(over2, good0.byteLength + good1.byteLength);
     const pooledStore = new BlockStore({
       blocks,
-      index: new Uint32Array([0, good64.byteLength, blocks.byteLength]),
-      storedMask: new Uint8Array([0, 0]),
+      index: new Uint32Array([0, good0.byteLength, good0.byteLength + good1.byteLength, blocks.byteLength]),
+      storedMask: new Uint8Array([0, 0, 0]),
       blockSize: 64,
-      totalLength: 128,
+      totalLength: 192,
     }, 64);
     expect(pooledStore.read(0, 64)[0]).toBe(7);
-    expect(() => pooledStore.read(64, 128)).toThrow(/BlockStore corrupt deflate block 1: expected 64, got 65/);
+    expect(pooledStore.read(64, 128)[0]).toBe(8);
+    expect(pooledStore.counters.evictions).toBe(1);
+    expect(() => pooledStore.read(128, 192)).toThrow(/BlockStore corrupt deflate block 2: expected 64, got 65/);
+    expect(pooledStore.counters.poolReuses).toBe(1);
   });
 });

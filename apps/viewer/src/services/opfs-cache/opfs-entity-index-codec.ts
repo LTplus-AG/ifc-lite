@@ -51,7 +51,9 @@ export function packEntityIndex(
   if (!byId || byId.size === 0) return undefined;
   if (byId instanceof CompactEntityIndex) {
     const cols = byId.getColumns();
-    if (!(cols.typeIndices instanceof Uint16Array)) return undefined;
+    if (!(cols.typeIndices instanceof Uint16Array)) {
+      throw new Error('OPFS cache cannot encode entity index with more than 65535 unique IFC type names');
+    }
     let typeNames = cols.typeStrings, typeIndices = cols.typeIndices;
     if (cols.typeStrings.some((t) => t !== t.toUpperCase())) {
       const dedup: string[] = [], map = new Map<string, number>(), remap = new Uint16Array(cols.typeStrings.length);
@@ -98,7 +100,12 @@ export function packEntityIndex(
     byteLengths[i] = r.byteLength;
     if (lineNumbers) lineNumbers[i] = r.lineNumber;
     let ti = typeMap.get(r.type);
-    if (ti === undefined) { ti = typeNames.length; typeNames.push(r.type); typeMap.set(r.type, ti); }
+    if (ti === undefined) {
+      ti = typeNames.length;
+      if (ti > 0xffff) throw new Error('OPFS cache cannot encode entity index with more than 65535 unique IFC type names');
+      typeNames.push(r.type);
+      typeMap.set(r.type, ti);
+    }
     typeIndices[i] = ti;
   }
   const byType = packByTypeCsr(ids, typeIndices, typeNames, packer);

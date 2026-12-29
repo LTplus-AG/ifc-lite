@@ -29,8 +29,21 @@ interface SerializedSpatialNode {
   elements: number[];
 }
 
+interface FlatSpatialNode {
+  expressId: number;
+  type: number;
+  name: string;
+  longName?: string;
+  elevation?: number;
+  parentIndex: number;
+  elements: number[];
+}
+
 export interface SpatialHierarchyColumns {
-  project: SerializedSpatialNode;
+  /** Legacy nested tree shape; `spatialHierarchyToColumns` emits flat `nodes` so deep trees survive structuredClone / postMessage. */
+  project?: SerializedSpatialNode;
+  /** Flat pre-order node table (root at index 0, each node linking to `parentIndex`). */
+  nodes?: FlatSpatialNode[];
   byStorey: Array<[number, number[]]>;
   byBuilding: Array<[number, number[]]>;
   bySite: Array<[number, number[]]>;
@@ -46,28 +59,47 @@ export interface SpatialHierarchyColumns {
   reachableSpatialNodes?: number[]; // #4314
 }
 
-function serializeSpatialNode(root: SpatialNode): SerializedSpatialNode {
-  const copy = (node: SpatialNode): SerializedSpatialNode => ({
-    expressId: node.expressId,
-    type: node.type,
-    name: node.name,
-    longName: node.longName,
-    elevation: node.elevation,
-    children: [],
-    elements: [...node.elements],
-  });
-  const outRoot = copy(root);
-  const stack: Array<{ src: SpatialNode; dst: SerializedSpatialNode }> = [{ src: root, dst: outRoot }];
+function flattenSpatialNode(root: SpatialNode): FlatSpatialNode[] {
+  const out: FlatSpatialNode[] = [];
+  const stack: Array<{ node: SpatialNode; parentIndex: number }> = [{ node: root, parentIndex: -1 }];
   while (stack.length > 0) {
-    const { src, dst } = stack.pop()!;
-    for (let i = 0; i < src.children.length; i++) {
-      const child = src.children[i];
-      const childDst = copy(child);
-      dst.children.push(childDst);
-      if (child.children.length > 0) stack.push({ src: child, dst: childDst });
+    const { node, parentIndex } = stack.pop()!;
+    const index = out.length;
+    out.push({
+      expressId: node.expressId,
+      type: node.type,
+      name: node.name,
+      longName: node.longName,
+      elevation: node.elevation,
+      parentIndex,
+      elements: [...node.elements],
+    });
+    for (let i = node.children.length - 1; i >= 0; i--) {
+      stack.push({ node: node.children[i], parentIndex: index });
     }
   }
-  return outRoot;
+  return out;
+}
+
+function unflattenSpatialNodes(flat: readonly FlatSpatialNode[]): SpatialNode {
+  const rebuilt = new Array<SpatialNode>(flat.length);
+  for (let i = 0; i < flat.length; i++) {
+    const entry = flat[i];
+    const node: SpatialNode = {
+      expressId: entry.expressId,
+      type: entry.type as IfcTypeEnum,
+      name: entry.name,
+      longName: entry.longName,
+      elevation: entry.elevation,
+      children: [],
+      elements: [...entry.elements],
+    };
+    rebuilt[i] = node;
+    if (entry.parentIndex >= 0 && entry.parentIndex < i) {
+      rebuilt[entry.parentIndex].children.push(node);
+    }
+  }
+  return rebuilt[0];
 }
 
 function deserializeSpatialNode(root: SerializedSpatialNode): SpatialNode {
@@ -106,7 +138,7 @@ export function spatialHierarchyToColumns(hierarchy: SpatialHierarchy, packPairs
     ? packIdPairs(hierarchy.elementToContainer)
     : undefined;
   return {
-    project: serializeSpatialNode(hierarchy.project),
+    nodes: flattenSpatialNode(hierarchy.project),
     byStorey: [...hierarchy.byStorey.entries()].map(([id, els]) => [id, [...els]]),
     byBuilding: [...hierarchy.byBuilding.entries()].map(([id, els]) => [id, [...els]]),
     bySite: [...hierarchy.bySite.entries()].map(([id, els]) => [id, [...els]]),
@@ -128,7 +160,9 @@ export function spatialHierarchyToColumns(hierarchy: SpatialHierarchy, packPairs
  * Rebuild a `SpatialHierarchy` with live `Map`s and canonical lookup closures from serialized columns.
  */
 export function spatialHierarchyFromColumns(columns: SpatialHierarchyColumns): SpatialHierarchy {
-  const project = deserializeSpatialNode(columns.project);
+  const project = columns.nodes && columns.nodes.length > 0
+    ? unflattenSpatialNodes(columns.nodes)
+    : deserializeSpatialNode(columns.project!);
   const byStorey = new Map<number, number[]>(columns.byStorey.map(([id, els]) => [id, [...els]]));
   const byBuilding = new Map<number, number[]>(columns.byBuilding.map(([id, els]) => [id, [...els]]));
   const bySite = new Map<number, number[]>(columns.bySite.map(([id, els]) => [id, [...els]]));

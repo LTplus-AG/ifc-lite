@@ -8,8 +8,8 @@
 //! would open it.
 
 use ifc_lite_core::{build_entity_index, EntityDecoder};
+use ifc_lite_geometry::mesh_check::{signed_volume, Degenerate, EdgeLedger, VertexKey};
 use ifc_lite_geometry::{GeometryRouter, Mesh};
-use std::collections::HashMap;
 
 const HEAD: &str = "ISO-10303-21;
 HEADER;
@@ -87,37 +87,12 @@ fn cut(source: &str) -> (Mesh, usize) {
     (mesh, router.take_csg_failures().values().flatten().count())
 }
 
-fn corner(mesh: &Mesh, index: u32) -> [f64; 3] {
-    let at = index as usize * 3;
-    [mesh.positions[at], mesh.positions[at + 1], mesh.positions[at + 2]].map(f64::from)
-}
-
 /// Edges without a partner the other way round, with points within 0.1 mm as one.
-fn open_edges(mesh: &Mesh) -> i32 {
-    let mut balance: HashMap<_, i32> = HashMap::new();
-    for t in mesh.indices.chunks_exact(3) {
-        let cells = [t[0], t[1], t[2]].map(|i| corner(mesh, i).map(|v| (v * 1.0e4).round() as i64));
-        for (a, b) in [(cells[0], cells[1]), (cells[1], cells[2]), (cells[2], cells[0])] {
-            if a < b {
-                *balance.entry((a, b)).or_default() += 1;
-            } else if b < a {
-                *balance.entry((b, a)).or_default() -= 1;
-            }
-        }
-    }
-    balance.values().map(|n| n.abs()).sum()
-}
-
-fn volume(mesh: &Mesh) -> f64 {
-    mesh.indices
-        .chunks_exact(3)
-        .map(|t| {
-            let [a, b, c] = [t[0], t[1], t[2]].map(|i| corner(mesh, i));
-            a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2])
-                + a[2] * (b[0] * c[1] - b[1] * c[0])
-        })
-        .sum::<f64>()
-        / 6.
+fn open_edges(mesh: &Mesh) -> i64 {
+    EdgeLedger::build(mesh, VertexKey::GridMul(1.0e4), Degenerate::SkipEdge)
+        .unbalanced()
+        .map(|(_, _, n)| n)
+        .sum()
 }
 
 /// Radius, segments, arc, z, volume and, where the faces must still be merged,
@@ -129,7 +104,7 @@ fn assert_closed(cases: &[Case]) {
     let mut wrong = Vec::new();
     for &(r, segments, arc, z, expected, merged) in cases {
         let (mesh, reported) = cut(&wall_less_quarter_disc(r, segments, arc, z));
-        let (triangles, open, volume) = (mesh.indices.len() / 3, open_edges(&mesh), volume(&mesh));
+        let (triangles, open, volume) = (mesh.indices.len() / 3, open_edges(&mesh), signed_volume(&mesh));
         let line = format!("r {r}, {segments} {arc:?}, z {z}: {triangles} triangles (merged {merged:?}), {open} open edges, {reported} reported, volume {volume:.6} (expected {expected})");
         println!("{line}");
         let right_volume = volume.is_finite() && (volume - expected).abs() < 1.0e-4;

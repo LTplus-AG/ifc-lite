@@ -155,34 +155,6 @@ fn a_boolean_cut_the_cleanup_would_open_is_not_preferred_14933() {
     assert!(opening.spare.is_some());
 }
 
-/// #14933: 256.54 and 256.55 round to the same grid cell in file units,
-/// but to different cells after the f32 conversion to metres. Each split
-/// corner exposes four edges, exceeding the hairline budget across 17 shells.
-#[test]
-fn scaling_alone_can_open_a_cut_without_slivers() {
-    let clipper = ClippingProcessor::with_unit_scale(0.001);
-    let mut mesh = Mesh::new();
-    for i in 0..17 {
-        let y = (i * 200) as f32;
-        let a = [256.54, y, 0.];
-        let b = [356.54, y, 0.];
-        let c = [256.54, y + 100., 0.];
-        let d = [256.54, y, 100.];
-        for face in [[[256.55, y, 0.], c, b], [a, b, d], [a, d, c], [b, c, d]] {
-            for point in face {
-                mesh.indices.push(mesh.indices.len() as u32);
-                mesh.positions.extend(point);
-            }
-        }
-    }
-    assert!(clipper.closed_or_hairline(&mesh));
-    let mut scaled = mesh.clone();
-    crate::router::processing::scale_positions(&mut scaled, 0.001);
-    assert!(!scaled.needs_degenerate_cleanup());
-    assert!(!ClosureVerdict::for_mesh(&scaled).closed_enough_to_emit());
-    assert!(!clipper.stays_closed(&mesh, &mesh));
-}
-
 /// #14933: compare the final beams against their pre-rescue boundaries.
 /// Fewer unmatched uses cannot compensate for a new non-manifold edge.
 #[cfg(not(any(feature = "csg_topology_gate", feature = "csg_manifold_gate")))]

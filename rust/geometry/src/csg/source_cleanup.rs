@@ -21,7 +21,7 @@ impl ClippingProcessor {
             return false;
         }
 
-        // Scaling alone can split a grid seam. Only the cleanup is optional.
+        // Scale to metres before checking slivers and emit closure; cleanup runs only when needed.
         let physical = |mesh: &Mesh| {
             let mut scaled = mesh.clone();
             crate::router::processing::scale_positions(&mut scaled, self.length_unit_scale);

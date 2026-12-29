@@ -38,7 +38,11 @@ const origins = new WeakMap<MutablePropertyView, Map<string, EditOrigin>>();
 let collecting: SentNote[] | null = null;
 
 const PROPERTY = 'bsi::ifc::prop::';
-const plainName = (name: string): string => name.startsWith(PROPERTY) ? name.slice(PROPERTY.length) : name;
+export const plainName = (name: string): string => name.startsWith(PROPERTY) ? name.slice(PROPERTY.length) : name;
+
+/** The place of an attribute that the room changed; undefined for the class and the like, which concern the whole element. */
+export const attributePlace = (attribute: string): EditPlace | undefined =>
+  attribute.includes('::') && !attribute.startsWith(PROPERTY) ? undefined : { group: 'attribute', name: plainName(attribute) };
 
 /** The attribute an edit writes, by name: a raw edit gives its place in the record instead. */
 export function editedAttribute(mutation: Mutation, view: MutablePropertyView, store: IfcDataStore): string | undefined {
@@ -207,7 +211,7 @@ export function unsentEdits(view: MutablePropertyView, reverted: ReadonlySet<str
   return view.getMutations(since).filter(({ id, type }) => type !== 'SESSION_EDIT' && !notes?.has(id) && !reverted.has(id));
 }
 
-interface EditPlace { group: string; set?: string; name?: string }
+export interface EditPlace { group: string; set?: string; name?: string }
 
 /** The attribute, property, quantity or set an edit writes. A whole set has no `name`. */
 export function placeOf(mutation: Mutation, view: MutablePropertyView, store: IfcDataStore): EditPlace {
@@ -218,7 +222,7 @@ export function placeOf(mutation: Mutation, view: MutablePropertyView, store: If
   return { group: type };
 }
 
-const overlap = (a: EditPlace, b: EditPlace): boolean => a.group === b.group && a.set === b.set
+export const overlap = (a: EditPlace, b: EditPlace): boolean => a.group === b.group && a.set === b.set
   && (a.name === undefined || b.name === undefined || a.name === b.name);
 
 function pruneLostForCreate(

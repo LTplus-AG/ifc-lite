@@ -51,6 +51,8 @@ export const noticesDe = {
   'notices.collab.elementHistoryCleared': 'Eine andere Person hat ein Bauteil geändert. Der lokale Verlauf zum Rückgängigmachen und Wiederherstellen wurde geleert.',
   'notices.collab.undoNotShared': 'Das Rückgängigmachen wurde lokal übernommen, konnte aber nicht mit dem Raum geteilt werden.',
   'notices.collab.redoNotShared': 'Das Wiederherstellen wurde lokal übernommen, konnte aber nicht mit dem Raum geteilt werden.',
+  'notices.collab.undoStepGone': 'Die letzte eigene Änderung lässt sich nicht mehr rückgängig machen, weil eine andere Person inzwischen dasselbe geändert hat. Erneutes Rückgängigmachen nimmt die Änderung davor zurück.',
+  'notices.collab.redoStepGone': 'Die nächste Änderung lässt sich nicht mehr wiederherstellen, weil eine andere Person inzwischen dasselbe geändert hat. Erneutes Wiederherstellen fährt mit der Änderung danach fort.',
   'notices.collab.editNotShared': 'Eine Änderung konnte nicht mit dem Raum geteilt werden.',
   'notices.collab.newElementNotShared': 'Das neue Bauteil konnte nicht mit dem Raum geteilt werden.',
   'notices.collab.updatedGeometryNotShared': 'Die aktualisierte Geometrie konnte nicht mit dem Raum geteilt werden.',

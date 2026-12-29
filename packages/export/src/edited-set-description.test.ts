@@ -123,12 +123,12 @@ describe('an edited set keeps its Description and MethodOfMeasurement', () => {
     expect(record(text, 'IFCELEMENTQUANTITY', 'Qto_WallBaseQuantities')).toContain("'Quantity text','BaseQuantities'");
   });
 
-  it('two source property sets of one name say different things, so the regenerated set claims neither; quantity sets each keep their own (#15056)', async () => {
+  it('two source sets of one name that say different things each keep their own text (#15056, #15377)', async () => {
     const text = await exportEdited((v) => {
       v.setProperty(WALL, 'Pset_Twin', 'T1', 'x', PropertyValueType.Label);
       v.setQuantity(WALL, 'Qto_Twin', 'Width', 3, QuantityType.Length);
     }, TWINS);
-    expect(record(text, 'IFCPROPERTYSET', 'Pset_Twin')).toContain("'Pset_Twin',$,(");
+    expect([...text.matchAll(/'Pset_Twin',([^,]*),\(/g)].map((match) => match[1])).toEqual(["'First'", "'Second'"]);
     expect(quantitySets(text, 'Qto_Twin')).toEqual(["'First','M1'", "'Second','M2'"]);
   });
 

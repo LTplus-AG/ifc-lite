@@ -58,7 +58,6 @@ use weld::WELD_SCALE;
 #[derive(Default)]
 struct OrientScratch {
     vid_of: FxHashMap<[u32; 3], u32>,
-    cell_heads: FxHashMap<(i64, i64, i64), u32>,
     vpos: Vec<[f64; 3]>,
     corner: Vec<u32>,
     edge_tris: EdgeAdjacency,
@@ -225,12 +224,12 @@ fn build_edges(
     edge_tris: &mut EdgeAdjacency,
     ntri: usize,
     vertices: usize,
-    tv: impl Fn(usize) -> [u32; 3],
+    tv: weld::WeldTris<'_>,
 ) {
     // Undirected welded edge -> incident triangles. >2 incident ⇒ non-manifold.
     edge_tris.reset(ntri, vertices);
     for t in 0..ntri {
-        let v = tv(t);
+        let v = tv.tri_ids(t);
         let base = t * 3;
         if v[0] != v[1] {
             edge_tris.push(v[0], v[1], base);
@@ -244,7 +243,7 @@ fn build_edges(
     }
 }
 
-#[inline(never)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn orient_components(mesh: &Mesh, scratch: &mut OrientScratch, joined: bool) -> OrientVerdict {
     let ntri = mesh.indices.len() / 3;
     let OrientScratch {
@@ -253,14 +252,10 @@ fn orient_components(mesh: &Mesh, scratch: &mut OrientScratch, joined: bool) -> 
     if !joined {
         open_seeds.clear();
     }
-    let tv = weld::triangle_lookup(mesh, corner);
+    let tv = weld::WeldTris::new(mesh, corner);
 
     // A triangle's welded corners, wound as `flipped` says.
-    let corners = |t: usize, flipped: bool| {
-        let v = tv(t);
-        let (i0, i1, i2) = if flipped { (v[0], v[2], v[1]) } else { (v[0], v[1], v[2]) };
-        [vpos[i0 as usize], vpos[i1 as usize], vpos[i2 as usize]]
-    };
+    let corners = |t: usize, flipped: bool| tv.corners(vpos, t, flipped);
 
     build_edges(edge_tris, ntri, vpos.len(), tv);
 
@@ -302,7 +297,7 @@ fn orient_components(mesh: &Mesh, scratch: &mut OrientScratch, joined: bool) -> 
 
         while let Some(t) = stack.pop() {
             comp.push(t);
-            let v = tv(t);
+            let v = tv.tri_ids(t);
             // Effective directed edges of t given its current flip.
             let dirs = if flip[t] {
                 [(v[0], v[2]), (v[2], v[1]), (v[1], v[0])]
@@ -320,7 +315,7 @@ fn orient_components(mesh: &Mesh, scratch: &mut OrientScratch, joined: bool) -> 
                 for (nb, same_dir) in neighbors {
                     if nb == usize::MAX || nb == t { continue; }
                     let need_flip = same_dir.map_or_else(|| {
-                        let nv = tv(nb);
+                        let nv = tv.tri_ids(nb);
                         [(nv[0], nv[1]), (nv[1], nv[2]), (nv[2], nv[0])].contains(&(a, b))
                     }, |same| flip[t] ^ same);
                     if !visited[nb] {
@@ -340,7 +335,9 @@ fn orient_components(mesh: &Mesh, scratch: &mut OrientScratch, joined: bool) -> 
         verdict.all_orientable &= orientable;
 
         if !joined && !closed {
-            open_seeds.resize(ntri, false);
+            if open_seeds.is_empty() {
+                open_seeds.resize(ntri, false);
+            }
             open_seeds[seed] = true;
         }
         if !orientable || !closed {
@@ -352,12 +349,17 @@ fn orient_components(mesh: &Mesh, scratch: &mut OrientScratch, joined: bool) -> 
 
         // Which way it faces is decided once all are known (`nesting`); only its
         // signed volume (AABB-centred, `kernel::signed_volume`) is taken here.
-        let vol6 = if !joined {
-            closure::closed_volume(vpos, comp, flip, &corners)
+        let pieces = if joined && !open_seeds.is_empty() {
+            comp.iter().filter(|&&t| open_seeds[t]).count()
         } else {
-            match closure::component_volume(mesh, comp, open_seeds, flip, &corners) {
-                Ok(volume) => volume,
-                Err(pieces) => {
+            0
+        };
+        let vol6 = if pieces == 0 {
+            closure::closed_volume(vpos, tv, comp, flip)
+        } else {
+            match closure::joined_component_volume(mesh, vpos, tv, comp, pieces, flip) {
+                Some(volume) => volume,
+                None => {
                     verdict.all_closed = false;
                     verdict.components += (pieces - 1) as u32;
                     for &t in comp.iter() {

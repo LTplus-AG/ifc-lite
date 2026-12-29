@@ -83,14 +83,12 @@ pub(crate) fn signed_volume6_about(tris: &[Tri], o: &[f64; 3]) -> f64 {
     sum_about(tris.iter().copied(), o)
 }
 
-/// AABB centre of all points, given in groups of `N` (3 for triangles).
-pub(crate) fn aabb_centre<const N: usize>(
-    groups: impl Iterator<Item = [[f64; 3]; N]>,
-) -> Option<[f64; 3]> {
-    bounds(groups).map(|(lo, hi)| centre(lo, hi))
+fn aabb_centre(tris: impl Iterator<Item = Tri>) -> Option<[f64; 3]> {
+    bounds(tris).map(|(lo, hi)| centre(lo, hi))
 }
 
-fn centre(lo: [f64; 3], hi: [f64; 3]) -> [f64; 3] {
+#[inline]
+pub(crate) fn centre(lo: [f64; 3], hi: [f64; 3]) -> [f64; 3] {
     [
         (lo[0] + hi[0]) * 0.5,
         (lo[1] + hi[1]) * 0.5,
@@ -98,15 +96,13 @@ fn centre(lo: [f64; 3], hi: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-fn bounds<const N: usize>(
-    groups: impl Iterator<Item = [[f64; 3]; N]>,
-) -> Option<([f64; 3], [f64; 3])> {
+fn bounds(tris: impl Iterator<Item = Tri>) -> Option<([f64; 3], [f64; 3])> {
     let mut lo = [f64::MAX; 3];
     let mut hi = [f64::MIN; 3];
     let mut any = false;
-    for group in groups {
+    for t in tris {
         any = true;
-        for v in &group {
+        for v in &t {
             for k in 0..3 {
                 lo[k] = lo[k].min(v[k]);
                 hi[k] = hi[k].max(v[k]);
@@ -114,44 +110,6 @@ fn bounds<const N: usize>(
         }
     }
     any.then_some((lo, hi))
-}
-
-#[cold]
-#[inline(never)]
-fn bounds_dyn(len: usize, tri: &dyn Fn(usize) -> Tri) -> Option<([f64; 3], [f64; 3])> {
-    if len == 0 {
-        return None;
-    }
-    let mut lo = [f64::MAX; 3];
-    let mut hi = [f64::MIN; 3];
-    for i in 0..len {
-        for v in &tri(i) {
-            for k in 0..3 {
-                lo[k] = lo[k].min(v[k]);
-                hi[k] = hi[k].max(v[k]);
-            }
-        }
-    }
-    Some((lo, hi))
-}
-
-#[cold]
-#[inline(never)]
-fn sum_about_dyn(len: usize, tri: &dyn Fn(usize) -> Tri, o: &[f64; 3]) -> f64 {
-    let mut total = 0.0;
-    for i in 0..len {
-        let t = tri(i);
-        total += tetra_volume6(&t[0], &t[1], &t[2], o);
-    }
-    total
-}
-
-/// Non-generic cold counterpart to [`signed_volume6_of`] for dynamic triangle
-/// callbacks on boundary-joined shells.
-#[cold]
-#[inline(never)]
-pub(crate) fn signed_volume6_dyn(len: usize, tri: &dyn Fn(usize) -> Tri) -> f64 {
-    bounds_dyn(len, tri).map_or(0.0, |(lo, hi)| sum_about_dyn(len, tri, &centre(lo, hi)))
 }
 
 /// Signed sixfold volume for newly joined, consistently oriented shells of
@@ -164,14 +122,26 @@ pub(crate) fn joined_volume6_of(len: usize, tri: &dyn Fn(usize) -> Tri) -> f64 {
     if len < 4 {
         return 0.0;
     }
-    let Some((lo, hi)) = bounds_dyn(len, tri) else {
-        return 0.0;
-    };
+    let mut lo = [f64::MAX; 3];
+    let mut hi = [f64::MIN; 3];
+    for i in 0..len {
+        for v in &tri(i) {
+            for k in 0..3 {
+                lo[k] = lo[k].min(v[k]);
+                hi[k] = hi[k].max(v[k]);
+            }
+        }
+    }
     let box_volume = (hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]);
     if !box_volume.is_finite() || box_volume == 0.0 {
         return 0.0;
     }
-    let vol6 = sum_about_dyn(len, tri, &centre(lo, hi));
+    let o = centre(lo, hi);
+    let mut vol6 = 0.0;
+    for i in 0..len {
+        let t = tri(i);
+        vol6 += tetra_volume6(&t[0], &t[1], &t[2], &o);
+    }
     let n = len as f64;
     let error = 12.0 * n * (n + 16.0) * f64::EPSILON * box_volume;
     if vol6.abs() > error {
@@ -180,9 +150,16 @@ pub(crate) fn joined_volume6_of(len: usize, tri: &dyn Fn(usize) -> Tri) -> f64 {
     exact_f32_volume6(len, tri)
 }
 
-/// Exact sixfold signed volume for finite vertices, reusing the kernel's
-/// existing `BigRational` determinant when the `f64` sum is within its own
-/// rounding bound.
+#[cold]
+#[inline(never)]
+fn sub_pt(p: [f64; 3], o: &super::rational::V3) -> super::rational::V3 {
+    super::rational::sub3(&super::rational::vec(p), o)
+}
+
+/// Exact sixfold signed volume for closed, consistently oriented finite shells,
+/// reusing the kernel's existing `BigRational` determinant when the `f64` sum
+/// is within its own rounding bound. Shifting by `tri(0)[0]` cancels over any
+/// closed shell and skips every triangle incident to that vertex.
 #[cold]
 #[inline(never)]
 fn exact_f32_volume6(len: usize, tri: &dyn Fn(usize) -> Tri) -> f64 {
@@ -190,10 +167,23 @@ fn exact_f32_volume6(len: usize, tri: &dyn Fn(usize) -> Tri) -> f64 {
     use num_rational::BigRational;
     use num_traits::{Signed, ToPrimitive, Zero};
 
-    let total = (0..len).fold(BigRational::zero(), |acc, i| {
+    let o_f = tri(0)[0];
+    let o = vec(o_f);
+    let mut total: Option<BigRational> = None;
+    for i in 0..len {
         let [a, b, c] = tri(i);
-        acc + det3(&vec(a), &vec(b), &vec(c))
-    });
+        if a == o_f || b == o_f || c == o_f {
+            continue;
+        }
+        let d = det3(&sub_pt(a, &o), &sub_pt(b, &o), &sub_pt(c, &o));
+        total = Some(match total {
+            Some(acc) => acc + d,
+            None => d,
+        });
+    }
+    let Some(total) = total else {
+        return 0.0;
+    };
     if total.is_zero() {
         return 0.0;
     }
@@ -206,7 +196,7 @@ fn exact_f32_volume6(len: usize, tri: &dyn Fn(usize) -> Tri) -> f64 {
     })
 }
 
-pub(crate) fn sum_about(tris: impl Iterator<Item = Tri>, o: &[f64; 3]) -> f64 {
+fn sum_about(tris: impl Iterator<Item = Tri>, o: &[f64; 3]) -> f64 {
     tris.map(|t| tetra_volume6(&t[0], &t[1], &t[2], o)).sum()
 }
 

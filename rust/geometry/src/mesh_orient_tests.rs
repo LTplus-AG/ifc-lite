@@ -1308,3 +1308,31 @@ fn closed_solid_alongside_facing_sheets_still_orients_outward_15035() {
     assert_eq!(&mesh.indices[..outward.len()], outward.as_slice());
     assert_eq!(&mesh.indices[outward.len()..], authored_sheets.as_slice());
 }
+
+#[test]
+fn a_split_corner_straddling_its_opposite_face_keeps_the_shell_open_15035() {
+    let b = [0.0, 0.0, 0.0];
+    let c = [1.0, 0.0, 0.0];
+    let d = [0.0, 1.0, 0.0];
+    let above = [0.25, 0.25, 2e-6];
+    let below = [0.25, 0.25, -2e-6];
+    for reversed in [false, true] {
+        let mut mesh = soup(
+            &[b, c, d, above, below],
+            &[[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 4]],
+        );
+        if reversed {
+            for face in mesh.indices.chunks_exact_mut(3) {
+                face.swap(1, 2);
+            }
+        }
+        let authored = mesh.indices.clone();
+        let verdict = orient_mesh_outward_verdict(&mut mesh);
+        assert!(
+            !verdict.all_closed && !verdict.flipped && verdict.all_orientable,
+            "reversed={reversed}: {verdict:?}"
+        );
+        assert_eq!(verdict.components, 1);
+        assert_eq!(mesh.indices, authored);
+    }
+}

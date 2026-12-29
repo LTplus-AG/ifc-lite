@@ -29,6 +29,7 @@ fn canonical_bits(v: f32) -> u32 {
 /// Map each triangle to its three welded vertex IDs in source winding, and
 /// report whether all positions are in range (see [`check_grid_range`]).
 /// The caller has checked all indices against the position buffer.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn triangle_vertices(
     mesh: &Mesh,
     vertex_count: usize,
@@ -84,18 +85,33 @@ pub(super) fn triangle_vertices(
     exact
 }
 
-pub(super) fn triangle_lookup<'a>(
-    mesh: &'a Mesh,
+#[derive(Clone, Copy)]
+pub(super) struct WeldTris<'a> {
+    source: &'a [[u32; 3]],
     corner: &'a [u32],
-) -> impl Fn(usize) -> [u32; 3] + Copy + 'a {
-    let indexed = mesh.positions.len() / 3 < mesh.indices.len();
-    // Each lookup reads one complete triangle. Indexed meshes keep a
-    // vertex-to-weld map, while soup already stores one ID per corner.
-    let source = if indexed { mesh.indices.as_slice() } else { corner };
-    let triangles = source.as_chunks::<3>().0;
-    move |t: usize| {
-        let ids = triangles[t];
-        if indexed { ids.map(|i| corner[i as usize]) } else { ids }
+    indexed: bool,
+}
+
+impl<'a> WeldTris<'a> {
+    #[inline]
+    pub(super) fn new(mesh: &'a Mesh, corner: &'a [u32]) -> Self {
+        let indexed = mesh.positions.len() / 3 < mesh.indices.len();
+        // Indexed meshes keep a vertex-to-weld map; soup stores one ID per corner.
+        let source = if indexed { mesh.indices.as_slice() } else { corner };
+        Self { source: source.as_chunks::<3>().0, corner, indexed }
+    }
+
+    #[inline]
+    pub(super) fn tri_ids(self, t: usize) -> [u32; 3] {
+        let ids = self.source[t];
+        if self.indexed { ids.map(|i| self.corner[i as usize]) } else { ids }
+    }
+
+    #[inline]
+    pub(super) fn corners(self, vpos: &[[f64; 3]], t: usize, flipped: bool) -> [[f64; 3]; 3] {
+        let v = self.tri_ids(t);
+        let (i0, i1, i2) = if flipped { (v[0], v[2], v[1]) } else { (v[0], v[1], v[2]) };
+        [vpos[i0 as usize], vpos[i1 as usize], vpos[i2 as usize]]
     }
 }
 
@@ -108,9 +124,12 @@ const CELL: f64 = RADIUS + MAX_STEP;
 /// Two separately rounded f32 coordinates can each contribute half a step.
 /// Measure the Euclidean distance between their rounding intervals. In
 /// particular a large X offset never relaxes the tolerance along Y or Z.
+#[cold]
+#[inline(never)]
 fn nearby(a: [f64; 3], b: [f64; 3]) -> bool {
     let mut squared = 0.0;
-    for (x, y) in a.into_iter().zip(b) {
+    for k in 0..3 {
+        let (x, y) = (a[k], b[k]);
         if x == y {
             continue;
         }
@@ -127,7 +146,7 @@ fn nearby(a: [f64; 3], b: [f64; 3]) -> bool {
 
 /// Exact `x.floor() as i64` without a libm call, valid for every finite
 /// coordinate inside the `exact_weld` range (`|x| < 2^62`).
-#[inline(always)]
+#[inline]
 fn floor_i64(x: f64) -> i64 {
     let truncated = x as i64;
     truncated - i64::from((truncated as f64) > x)
@@ -135,21 +154,29 @@ fn floor_i64(x: f64) -> i64 {
 
 /// Order-preserving IEEE-754 `f32 -> u32` bijection matching `f32::total_cmp`
 /// (and `f64::total_cmp` for finite `f32` values widened via `f64::from`).
-#[inline(always)]
+#[inline]
 fn f32_sort_key(v: f32) -> u32 {
     let bits = v.to_bits();
     let mask = if (bits >> 31) != 0 { u32::MAX } else { 1u32 << 31 };
     bits ^ mask
 }
 
+#[inline]
+fn cell_bucket(x: i64, y: i64, z: i64, mask: usize) -> usize {
+    let h = (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (y as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+        ^ (z as u64).wrapping_mul(0x94D0_49BB_1331_11EB);
+    ((h ^ (h >> 32)) as usize) & mask
+}
+
 /// Narrow boundary vertices to those that have at least one other boundary
-/// vertex within `CELL` on every axis. Returns `Some(any)` when the bounded
-/// sweep completed (`flags[id] == 2` for candidates), or `None` when a dense
-/// cluster exceeded the window cap and all boundary vertices (`>= 1`) should
-/// enter the spatial hash.
+/// vertex within `CELL` on every axis. Returns `Some(count)` with the number of
+/// flagged candidates (`flags[id] == 2`) when the bounded sweep completed, or
+/// `None` when a dense cluster exceeded the window cap and all boundary
+/// vertices (`>= 1`) should enter the spatial hash.
 #[cold]
 #[inline(never)]
-fn filter_close_boundary(vpos: &[[f64; 3]], bverts: &[u32], flags: &mut [u8]) -> Option<bool> {
+fn filter_close_boundary(vpos: &[[f64; 3]], bverts: &[u32], flags: &mut [u8]) -> Option<usize> {
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
     for &id in bverts {
@@ -160,27 +187,17 @@ fn filter_close_boundary(vpos: &[[f64; 3]], bverts: &[u32], flags: &mut [u8]) ->
         }
     }
     let spans = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
-    let ax = if spans[0] >= spans[1] && spans[0] >= spans[2] {
-        0
-    } else if spans[1] >= spans[2] {
-        1
-    } else {
-        2
-    };
-    let (ay, az) = match ax {
-        0 => (1, 2),
-        1 => (0, 2),
-        _ => (0, 1),
-    };
+    let ax = if spans[0] >= spans[1] && spans[0] >= spans[2] { 0 } else if spans[1] >= spans[2] { 1 } else { 2 };
+    let (ay, az) = match ax { 0 => (1, 2), 1 => (0, 2), _ => (0, 1) };
     // Pack the order-preserving f32 key with the vertex ID so sorting reuses
     // the workspace's existing `<[u64]>::sort_unstable` instead of emitting a
     // closure-specialized `sort_unstable_by` instance in WASM.
-    let mut keys: Vec<u64> = bverts
-        .iter()
-        .map(|&id| (u64::from(f32_sort_key(vpos[id as usize][ax] as f32)) << 32) | u64::from(id))
-        .collect();
+    let mut keys = Vec::with_capacity(bverts.len());
+    for &id in bverts {
+        keys.push((u64::from(f32_sort_key(vpos[id as usize][ax] as f32)) << 32) | u64::from(id));
+    }
     keys.sort_unstable();
-    let mut any = false;
+    let mut candidates = 0usize;
     let mut start = 0usize;
     for end in 0..keys.len() {
         let u = (keys[end] as u32) as usize;
@@ -195,34 +212,37 @@ fn filter_close_boundary(vpos: &[[f64; 3]], bverts: &[u32], flags: &mut [u8]) ->
             let v = (key as u32) as usize;
             let pv = vpos[v];
             if (pu[ay] - pv[ay]).abs() <= CELL && (pu[az] - pv[az]).abs() <= CELL {
-                flags[u] = 2;
-                flags[v] = 2;
-                any = true;
+                if flags[u] != 2 { flags[u] = 2; candidates += 1; }
+                if flags[v] != 2 { flags[v] = 2; candidates += 1; }
             }
         }
     }
-    Some(any)
+    Some(candidates)
 }
 
 #[cold]
 #[inline(never)]
-fn probe_cell(
-    heads: &FxHashMap<(i64, i64, i64), u32>,
+fn find_nearby_rep(
+    heads: &[u32],
     vpos: &[[f64; 3]],
     next: &[u32],
     p: [f64; 3],
-    cell: (i64, i64, i64),
+    [x, y, z]: [i64; 3],
     mut target: u32,
 ) -> u32 {
-    let Some(&first) = heads.get(&cell) else {
-        return target;
-    };
-    let mut other = first;
-    while other != u32::MAX {
-        if nearby(p, vpos[other as usize]) {
-            target = target.min(other);
+    let mask = heads.len() - 1;
+    for i in (x - 1)..=(x + 1) {
+        for j in (y - 1)..=(y + 1) {
+            for k in (z - 1)..=(z + 1) {
+                let mut other = heads[cell_bucket(i, j, k, mask)];
+                while other != u32::MAX {
+                    if nearby(p, vpos[other as usize]) {
+                        target = target.min(other);
+                    }
+                    other = next[other as usize];
+                }
+            }
         }
-        other = next[other as usize];
     }
     target
 }
@@ -234,14 +254,16 @@ fn probe_cell(
 #[cold]
 #[inline(never)]
 pub(super) fn join_boundaries(mesh: &Mesh, scratch: &mut super::OrientScratch) -> bool {
-    let tv = triangle_lookup(mesh, &scratch.corner);
+    let tv = WeldTris::new(mesh, &scratch.corner);
     let ntri = mesh.indices.len() / 3;
     let nv = scratch.vpos.len();
     let mut flags = vec![0u8; nv];
     let mut bverts = Vec::new();
     for t in 0..ntri {
-        let [a, b, c] = tv(t);
-        for (slot, (i, j)) in [(a, b), (b, c), (c, a)].into_iter().enumerate() {
+        let [a, b, c] = tv.tri_ids(t);
+        let edges = [(a, b), (b, c), (c, a)];
+        for slot in 0..3 {
+            let (i, j) = edges[slot];
             if i != j && !scratch.edge_tris.neighbors((i.min(j), i.max(j)), 3 * t + slot).0 {
                 if flags[i as usize] == 0 {
                     flags[i as usize] = 1;
@@ -258,34 +280,33 @@ pub(super) fn join_boundaries(mesh: &Mesh, scratch: &mut super::OrientScratch) -
         return false;
     }
 
-    let min_flag = match filter_close_boundary(&scratch.vpos, &bverts, &mut flags) {
-        Some(false) => return false,
-        Some(true) => 2u8,
-        None => 1u8,
+    let (min_flag, candidates) = match filter_close_boundary(&scratch.vpos, &bverts, &mut flags) {
+        Some(0) => return false,
+        Some(count) => (2u8, count),
+        None => (1u8, bverts.len()),
     };
 
-    let heads = &mut scratch.cell_heads;
-    crate::scratch_map::reset_for(heads, bverts.len());
+    let cap = candidates.saturating_mul(2).checked_next_power_of_two().unwrap_or(1 << 20).clamp(16, 1 << 20);
+    let mask = cap - 1;
+    let mut heads = vec![u32::MAX; cap];
+    let mut has_reps = false;
     let mut next = vec![u32::MAX; nv];
     let mut remap = Vec::with_capacity(nv);
     let mut changed = false;
     for (id, &p) in scratch.vpos.iter().enumerate() {
         let mut target = id as u32;
         if flags[id] >= min_flag {
-            let [x, y, z] = p.map(|v| floor_i64(v / CELL));
+            let cell = [floor_i64(p[0] / CELL), floor_i64(p[1] / CELL), floor_i64(p[2] / CELL)];
             // Check all possible cells and prefer the first source corner,
             // independent of cell traversal order or the grid's phase.
-            if !heads.is_empty() {
-                for i in (x - 1)..=(x + 1) {
-                    for j in (y - 1)..=(y + 1) {
-                        for k in (z - 1)..=(z + 1) {
-                            target = probe_cell(heads, &scratch.vpos, &next, p, (i, j, k), target);
-                        }
-                    }
-                }
+            if has_reps {
+                target = find_nearby_rep(&heads, &scratch.vpos, &next, p, cell, target);
             }
             if target == id as u32 {
-                next[id] = heads.insert((x, y, z), target).unwrap_or(u32::MAX);
+                let bucket = cell_bucket(cell[0], cell[1], cell[2], mask);
+                next[id] = heads[bucket];
+                heads[bucket] = target;
+                has_reps = true;
             } else {
                 changed = true;
             }
@@ -300,8 +321,10 @@ pub(super) fn join_boundaries(mesh: &Mesh, scratch: &mut super::OrientScratch) -
     // a closed shell from recovering its shared corners (#15035).
     flags.fill(0);
     for t in 0..ntri {
-        let [a, b, c] = tv(t);
-        for (i, j) in [(a, b), (b, c), (c, a)] {
+        let [a, b, c] = tv.tri_ids(t);
+        let edges = [(a, b), (b, c), (c, a)];
+        for k in 0..3 {
+            let (i, j) = edges[k];
             let target = remap[i as usize];
             if i != j && target == remap[j as usize] {
                 flags[target as usize] = 1;
@@ -343,12 +366,7 @@ mod tests {
             -0.0, 0.0, f32::from_bits(1), f32::MIN_POSITIVE, 1.0, 512.0, 1e6, f32::MAX,
         ];
         for pair in vals.windows(2) {
-            assert!(
-                f32_sort_key(pair[0]) < f32_sort_key(pair[1]),
-                "{} vs {}",
-                pair[0],
-                pair[1]
-            );
+            assert!(f32_sort_key(pair[0]) < f32_sort_key(pair[1]), "{} vs {}", pair[0], pair[1]);
             assert_eq!(
                 f32_sort_key(pair[0]).cmp(&f32_sort_key(pair[1])),
                 f64::from(pair[0]).total_cmp(&f64::from(pair[1]))

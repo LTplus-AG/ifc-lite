@@ -163,14 +163,14 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         const view = roomMutationViewFor(get(), modelId);
         if (!view) return;
         rt.applyRemoteProperty(view, entityId, pset, prop, value, type, dataType, unit, explicit);
-        get().invalidateHistoryForEntity(modelId, entityId);
+        get().invalidateHistoryForEntity(modelId, entityId, { group: 'property', set: pset, name: prop });
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
       onPropertyDelete: (modelId, entityId, pset, prop) => {
         const view = roomMutationViewFor(get(), modelId);
         if (!view) return;
         view.deleteProperty(entityId, pset, prop);
-        get().invalidateHistoryForEntity(modelId, entityId);
+        get().invalidateHistoryForEntity(modelId, entityId, { group: 'property', set: pset, name: prop });
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
       onPsetDelete: (modelId, entityId, pset, kept) => remoteSetDeleter.deleteSet(modelId, entityId, 'property', pset, kept),
@@ -182,7 +182,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         if (rt.isUnchangedRemoteAttribute(view, store, entityId, attrName, value, previous)) return;
         const rejected = rt.applyRemoteAttribute(view, store, entityId, attrName, value);
         if (rejected) return rejectRemoteWrite(rejected);
-        get().invalidateHistoryForEntity(modelId, entityId);
+        get().invalidateHistoryForEntity(modelId, entityId, rt.attributePlace(attrName));
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
       onPlacement,

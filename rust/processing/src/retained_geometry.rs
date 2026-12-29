@@ -245,13 +245,28 @@ fn admit_instances(
     let mut instances = Vec::with_capacity(processed.instances.len());
     for (instance_index, source) in processed.instances.iter().enumerate() {
         let location = RetainedGeometryLocation::Instance(instance_index);
-        let mesh_indices = templates.get(&source.template_express_id).ok_or((
-            location,
-            RetainedGeometryErrorCause::MissingTemplate {
-                template_express_id: source.template_express_id,
-            },
-        ))?;
-        for &mesh_index in mesh_indices {
+        // One product can hold several templates, a plain and a mirrored one of the
+        // same map among them (#14582): the record names its own by `rep_identity`.
+        let is_template = |&mesh_index: &usize| {
+            let meta = processed.meshes[mesh_index].instance.as_ref();
+            meta.is_some_and(|meta| meta.rep_identity == source.rep_identity)
+        };
+        let of_product = templates.get(&source.template_express_id);
+        let mesh_indices: Vec<usize> = of_product
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(is_template)
+            .collect();
+        if mesh_indices.is_empty() {
+            return Err((
+                location,
+                RetainedGeometryErrorCause::MissingTemplate {
+                    template_express_id: source.template_express_id,
+                },
+            ));
+        }
+        for mesh_index in mesh_indices {
             let mut transform = source.transform.map(f64::from);
             let origin = processed.meshes[mesh_index].origin;
             // Row-major A * T(origin): instance transforms address the baked

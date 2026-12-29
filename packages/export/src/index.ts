@@ -151,6 +151,7 @@ export { validatePropertyDataType } from './declared-property-type.js';
 export { expandAffectedSet, type RemeshCause } from './affected-set.js';
 export { serializeStepValue } from './step-serialization.js';
 export { editOwnershipRefusal, effectiveReferencers, sourceReferencers } from './edit-ownership.js';
+export { hasOtherSourceReferencer, prefetchSourceReferencers } from './edit-ownership-source.js';
 
 export { exportSectionedStep, type SectionExportPlane, type SectionExportOptions } from './section-export-entry.js';
 
@@ -181,3 +182,42 @@ export {
   normalizeUsdzArchiveResources,
   type UsdzArchiveResourceSource,
 } from './usdz-exporter.js';
+
+// Radiance daylight simulation export
+export {
+  RADIANCE_DEFAULTS,
+  RadianceExportError,
+  type RadianceExportErrorCode,
+  type RadianceSkyType,
+  type RadianceSunAngles,
+  type RadianceExportOptions,
+  type RadianceMaterialPrimitive,
+  type RadianceMaterialInfo,
+  type RadianceSkyInfo,
+  type RadianceSensorPoint,
+  type RadianceSpaceGrid,
+  type RadianceExportStats,
+  type RadianceExportResult,
+  type ParsedRadianceMaterial,
+  type ParsedRadiancePolygon,
+  type ParsedRadianceBundle,
+} from './radiance-types.js';
+export {
+  RadianceMaterialLibrary,
+  srgbToLinear,
+  radiancePhotopicValue,
+  transmittanceToTransmissivity,
+  transmissivityToTransmittance,
+} from './radiance-materials.js';
+export { generateRadianceSky, type GeneratedRadianceSky } from './radiance-sky.js';
+export {
+  generateSpaceSensorGrids,
+  formatRadiancePts,
+  parseRadiancePts,
+  validateSensorGridConfig,
+  viewerPointToRadianceZUp,
+  type SensorGridConfig,
+  type SpaceMetadata,
+} from './radiance-sensors.js';
+export { exportRadianceFromMeshes, exportRadianceFromIfc } from './radiance-exporter.js';
+export { packRadianceBundle, parseRadianceRad, parseRadianceBundle } from './radiance-bundle.js';

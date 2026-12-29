@@ -180,6 +180,8 @@ function snapshotView(
       } else {
         const text = authoredText(value);
         if (typeof text !== 'string' || text === originalValue) continue;
+        // The table may lack a value that the record has, such as the ObjectType of a roof plane (#14903). That is no edit.
+        if (!originalValue && index >= 0 && text === portable.dataStore.getEntity(sourceId)?.attributes[index]) continue;
         // Keep ordinary strings on the named path; use positional only when a typed literal marker is required.
         const slotValue = index >= 0 ? roomSlotAttributeValue(portable.dataStore, type, index, text, true) : text;
         if (index >= 0 && typeof slotValue !== 'string') {

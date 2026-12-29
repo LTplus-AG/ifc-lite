@@ -153,3 +153,5 @@ export { fetchFranceStreetscape } from './providers/france-streetscape.js';
 export { streetscapeCredits, type StreetscapeCreditProvider } from './providers/streetscape-credits.js';
 export { nearCountry } from './providers/country-outline.js';
 export { loadEnglandContext } from './providers/england-context.js';
+export { loadDutchTerrain } from './providers/dutch-ahn.js';
+export { loadAustriaTerrain } from './providers/austria-bev.js';

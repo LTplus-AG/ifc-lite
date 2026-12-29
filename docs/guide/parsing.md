@@ -572,10 +572,12 @@ none, because IFC's temperature measure is absolute. Other `ifcxparam::` keys
 are not properties. The set is read-only: `MutablePropertyView` and the MCP
 draft layer tools refuse to change it, since a changed input needs the object to
 be evaluated again. If a layer states the same set itself, in any form, the
-stored inputs win. The IFCX exporters (`Ifc5Exporter` with
-`onlyKnownProperties: false`, and `IfcxWriter`) write no parametric data and put
-these values under a `user::` prefix, so their file reopens with an ordinary,
-editable `User IfcxParam_Values` set.
+stored inputs win. `Ifc5Exporter` keeps the parametric data of an object the
+session did not change (see [the export guide](exporting.md#ifc5-ifcx-export)).
+For any other one, `Ifc5Exporter` with `onlyKnownProperties: false` and
+`IfcxWriter`, which writes no parametric data, put these values under a `user::`
+prefix, so their file reopens with an ordinary, editable
+`User IfcxParam_Values` set.
 
 Express ids are given in document order, so an entity can get another id when
 the document changes. An application that reads a changing document again and

@@ -1799,6 +1799,10 @@
     "value": "{gsd} m per pixel",
     "reason": "Italian uses the same wording « per pixel » for a ground sample distance; placeholder and unit symbol only otherwise."
   },
+  "siteContext.coverage.region.austria": {
+    "value": "Austria",
+    "reason": "siteContext.coverage.region.austria: country name, spelled the same in Italian."
+  },
   "siteContext.plan.label": {
     "value": "{layer} · {count}",
     "reason": "The placeholders already contain localized labels and counts."

@@ -61,6 +61,27 @@ impl BaseSets<'_, '_> {
         sets
     }
 
+    /// Whether `owner` still has `set`, read from the file, under its file name.
+    /// Only a set its `HasPropertySets` lists in the file can be lost here: by
+    /// a new name, or when neither that list nor a relationship names it now (#15104).
+    pub(crate) fn still_has_qset(&mut self, o: &Overlay, owner: u32, set: &QSet) -> bool {
+        let Some(id) = set.source else { return true };
+        let listed = |attrs: &[JsVal]| refs(attrs.get(slot::IfcTypeObject::HAS_PROPERTY_SETS.index())).contains(&id);
+        if !self.src.entity(owner).is_some_and(|(ty, attrs)| is_type_class(&ty) && listed(&attrs)) {
+            return true;
+        }
+        let named = self.live(o, id).is_some_and(|(ty, attrs)| {
+            let name = attrs.get(slot::IfcElementQuantity::NAME.index()).and_then(JsVal::as_str).unwrap_or("");
+            ty == "IFCELEMENTQUANTITY" && name == set.name
+        });
+        if !named {
+            return false;
+        }
+        let Some((ty, attrs)) = self.live(o, owner) else { return false };
+        let (own, related) = self.property_set_attachments(o, owner, &ty, &attrs);
+        own.contains(&id) || related.iter().any(|&(set, _)| set == id)
+    }
+
     /// `effectiveMetadataRecord`: record `id` (UPPER class, attributes) as the
     /// view reads it now, `None` once deleted or unreadable.
     pub(crate) fn live(&self, o: &Overlay, id: u32) -> Option<(String, Vec<JsVal>)> {

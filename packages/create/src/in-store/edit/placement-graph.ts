@@ -2,11 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { effectiveReferencers, sourceReferencers } from '@ifc-lite/export';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { getAttributeNamesForSchema, type IfcDataStore } from '@ifc-lite/parser';
 import { readPlacementAttributes } from './placement-read.js';
 import { asExpressIdRef } from './placement-reference.js';
+import { placementHolders, prefetchHolders } from './record-holder-classes.js';
 
 interface PlacementGridLinks {
   dependents(gridIds: ReadonlySet<number>): Iterable<number>;
@@ -15,9 +15,8 @@ interface PlacementGridLinks {
 
 /** A synchronous view of the placement graph, including overlay reference edits. */
 export function placementGraph(store: IfcDataStore, view: MutablePropertyView | null, gridLinks?: PlacementGridLinks) {
-  const references = () => view ? effectiveReferencers(store, view) : sourceReferencers(store);
-  let referencers: ReturnType<typeof references> | undefined;
-  const referrers = (id: number) => (referencers ??= references())(id);
+  let referencers: ReturnType<typeof placementHolders> | undefined;
+  const referrers = (id: number) => (referencers ??= placementHolders(store, view))(id);
   const rows = new Map<number, { object: number | null; parent: number | null; type?: string }>();
   function row(id: number) {
     const cached = rows.get(id);
@@ -35,26 +34,44 @@ export function placementGraph(store: IfcDataStore, view: MutablePropertyView | 
 
   return {
     /** Products that share a target's placement or stand below it, excluding the targets. */
-    dependents(ids: Iterable<number>, { includeSharedPlacement = true } = {}): Set<number> {
+    dependents(ids: Iterable<number>, options: {
+      includeSharedPlacement?: boolean;
+      /** Label placement descendants by the root whose edit they inherit, for multi-root transforms. */
+      rootByProduct?: Map<number, number>;
+    } = {}): Set<number> {
+      const { includeSharedPlacement = true, rootByProduct } = options;
+      const rootByPlacement = rootByProduct ? new Map<number, number>() : undefined;
       const roots = new Set(ids), found = new Set<number>(), seen = new Set<number>();
       const grids = new Set<number>(), rootPlacements = new Set<number>();
       const queue: number[] = [];
-      const enqueue = (id: number) => { if (!seen.has(id)) { seen.add(id); queue.push(id); } };
+      const enqueue = (id: number, root: number | undefined) => {
+        if (seen.has(id)) return;
+        seen.add(id);
+        if (root !== undefined) rootByPlacement?.set(id, root);
+        queue.push(id);
+      };
       for (const root of roots) {
         const { object: placement, type } = row(root);
         if (placement !== null && !view?.isDeleted(placement)) {
           rootPlacements.add(placement);
-          enqueue(placement);
+          enqueue(placement, root);
         }
         if (type === 'IFCGRID' && !view?.isDeleted(root)) grids.add(root);
       }
-      for (let i = 0; i < queue.length; i++) {
+      for (let i = 0, read = 0; i < queue.length; i++) {
+        if (i === read) {
+          // A large resident file is read once per nesting level, not once per placement (#15459).
+          prefetchHolders(store, view, queue.slice(read).map((id): [number] => [id]));
+          read = queue.length;
+        }
         const placement = queue[i];
+        const root = rootByPlacement?.get(placement);
         for (const id of referrers(placement)) {
           const { object, parent, type } = row(id);
-          if (parent === placement) enqueue(id);
+          if (parent === placement) enqueue(id, root);
           if (object !== placement || roots.has(id) || (!includeSharedPlacement && rootPlacements.has(placement))) continue;
           found.add(id);
+          if (root !== undefined) rootByProduct?.set(id, root);
           if (type === 'IFCGRID') grids.add(id);
         }
       }

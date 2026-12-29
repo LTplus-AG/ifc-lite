@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>IFClite Certify. Check an IFC file with verified programs</title>
+<meta name="description" content="Check an IFC4 or IFC4X3 file against its EXPRESS schema with formally verified programs, and get a signed receipt that anyone can verify.">
+<meta name="theme-color" content="#fcfcfa" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e0e0c" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://certify.ifclite.dev/">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<script src="/theme.js"></script>
+</head>
+<body class="ifl-page">
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+  <a class="ifl-wordmark" href="/" data-link>
+    <svg class="ifl-mark" aria-hidden="true" viewBox="0 0 73.99 100"><path fill="currentColor" d="M54.36 12.64L39.26 21.36L39.26 43.33L54.36 34.61ZM73.99 51.18L58.90 59.90L58.90 88.67L73.99 79.95ZM34.73 37.58L19.63 46.30L19.63 68.26L34.73 59.55ZM54.36 76.12L39.26 84.83L39.26 100.00L54.36 91.28ZM19.63 12.64L34.73 21.36L34.73 29.73L19.63 21.01ZM0.00 37.58L15.10 46.30L15.10 88.67L0.00 79.95ZM39.26 51.18L54.36 59.90L54.36 68.26L39.26 59.55ZM19.63 76.12L34.73 84.83L34.73 100.00L19.63 91.28ZM56.63 38.54L71.73 47.25L56.63 55.97L41.53 47.25ZM17.36 24.94L32.46 33.65L17.36 42.37L2.27 33.65ZM37.00 63.47L52.09 72.19L37.00 80.91L21.90 72.19Z"/><path class="a" fill="currentColor" d="M37.00 0.00L52.09 8.72L37.00 17.43L21.90 8.72Z"/></svg>
+    IFClite <span class="product">Certify</span>
+  </a>
+  <nav class="ifl-tabs" aria-label="Pages">
+    <a class="ifl-tab" href="/" data-link>Check</a>
+    <a class="ifl-tab" href="/verify" data-link>Verify</a>
+    <a class="ifl-tab" href="/scoreboard" data-link>Scoreboard</a>
+    <a class="ifl-tab" href="/trust" data-link>Proof</a>
+  </nav>
+  <button class="ifl-btn ifl-btn--text" type="button" id="theme"></button>
+</header>
+<main id="main" tabindex="-1"><noscript>This page needs JavaScript. The same check runs with <code>ifc-lite validate --verified</code>.</noscript></main>
+<footer class="foot">
+  <p>Open source under MPL-2.0. <a href="https://github.com/LTplus-AG/ifc-lite">Source code</a> · <a href="https://ifclite.dev/docs/">Docs</a> · <a href="https://www.ifclite.com/">3D viewer</a></p>
+  <p>Not a buildingSMART certification. A receipt covers the EXPRESS rules it lists and says nothing about the design.</p>
+</footer>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

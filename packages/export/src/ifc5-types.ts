@@ -88,7 +88,8 @@ export interface Ifc5ExportResult {
     roundedIntegers: RoundedInteger[];
     /** Elements asked for that are not in the file, with the reason; what `visibleOnly` filters out is not listed (#14869). */
     leftOutElements: Ifc5LeftOutElement[];
-    /** Elements in the file without the parametric data (`ifcxparam::*`) they have in the IFCX source (#14872). */
+    /** Elements in the file without the parametric data (`ifcxparam::*`) they have in the IFCX source, because the session changed them,
+     *  the options leave out their shape or properties, or their stored shape does not fit their inputs (#14872). */
     parametricDataLeftOut: Ifc5ElementRef[];
     /** Elements in a `changesOnly` file whose edited GlobalId is not in it: the path is what finds them in the source (#14869). */
     globalIdsLeftOut: Ifc5ElementRef[];

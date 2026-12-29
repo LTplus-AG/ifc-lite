@@ -37,6 +37,12 @@ function classify(layer: string, cls: string, brunnel: string): [StreetscapeKind
   return null;
 }
 
+/** OpenStreetMap's `layer` tells what lies above or below something else where neither a bridge nor a tunnel is tagged. */
+function gradeOf(brunnel: string, level: number): StreetscapeFeature['grade'] {
+  if (brunnel === 'bridge' || (brunnel !== 'tunnel' && level > 0)) return 'elevated';
+  return brunnel === 'tunnel' || level < 0 ? 'subsurface' : 'unknown';
+}
+
 const ROAD_CLASSES = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service', 'track', 'path', 'raceway']);
 const VEGETATION_CLASSES = new Set(['wood', 'grass', 'scrub', 'farmland']);
 const LAYERS = ['transportation', 'water', 'waterway', 'landcover', 'poi'];
@@ -138,7 +144,7 @@ export function decodeStreetscapeTile(bytes: Uint8Array, tile: Tile, release: st
           id: `openmaptiles:${release}:${STREETSCAPE_ZOOM}/${col}/${row}:${name}:${i}`,
           sourceFeatureId: item.id !== undefined && Number.isSafeInteger(item.id) ? String(item.id) : null,
           sourceLayer: name, classification: String(cls), kind, meshRole, ...clipped,
-          grade: brunnel === 'bridge' ? 'elevated' : brunnel === 'tunnel' ? 'subsurface' : 'unknown',
+          grade: gradeOf(brunnel, Number(item.properties.layer ?? 0)),
           elevation: null, castsShadow: false,
         });
       } catch (error) {

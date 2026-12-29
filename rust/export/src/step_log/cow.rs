@@ -57,6 +57,10 @@ pub(crate) struct SourceEnumeration {
     pub(crate) declared_data_type: Option<Option<String>>,
 }
 
+#[path = "cow_namesakes.rs"]
+mod namesakes;
+pub(crate) use namesakes::namesake_sources;
+
 /// Source set and relationship candidates by regenerated name.
 #[derive(Default)]
 pub(crate) struct SourceSets<M> {
@@ -64,12 +68,16 @@ pub(crate) struct SourceSets<M> {
     // the per-name state so there is only one index for a set and its members.
     by_name: HashMap<String, usize>,
     records: Vec<Option<SourceSet<M>>>,
+    /// The source sets that share their name with another one (#15377).
+    namesakes: namesakes::Namesakes<M>,
 }
 
 pub(crate) struct SourceSet<M> {
     pub(crate) set: u32,
     pub(crate) rels: Vec<u32>,
     pub(crate) members: M,
+    /// A type reaches this set by a relationship only, beside another of its name.
+    pub(crate) related_only: bool,
 }
 
 impl<M: Default> SourceSets<M> {
@@ -89,7 +97,7 @@ impl<M: Default> SourceSets<M> {
         }
 
         self.by_name.insert(name.to_string(), self.records.len());
-        self.records.push(Some(SourceSet { set, rels: rel.into_iter().collect(), members: M::default() }));
+        self.records.push(Some(SourceSet { set, rels: rel.into_iter().collect(), members: M::default(), related_only: false }));
         self.records.last_mut()?.as_mut().map(|source| &mut source.members)
     }
 
@@ -356,7 +364,12 @@ impl ReuseByName {
     #[inline(never)] // Kept out of line for the engine WASM size (#12655).
     pub(crate) fn offer(&mut self, pass: &Pass<'_, '_>, entity: u32, name: &str, set: u32, rel: Option<u32>, live: &[LiveMember]) {
         if let Some(members) = self.note(name, set, rel) {
-            if !is_deleted_self_set(pass, entity, name) {
+            if is_deleted_self_set(pass, entity, name) {
+                // A restored set gives just the members the session's own set left out (`merge_restored`, #15365).
+                for member in live.iter().filter(|_| pass.overlay.attachments.is_restored(entity, (set, rel))) {
+                    members.atoms.entry(member.name.clone()).or_default().push(member.id);
+                }
+            } else {
                 members.atoms = unmodified_source_members(pass, entity, name, live);
                 members.enums = edited_source_enumerations(pass, entity, name, live);
                 members.units = edited_source_member_units(pass, entity, name, live);
@@ -368,7 +381,7 @@ impl ReuseByName {
 /// `retainReusedSourceMembers`: keep every atom a regenerated copy references.
 pub(crate) fn retain_reused_source_members<'m>(pass: &mut Pass<'_, '_>, all: impl Iterator<Item = &'m ReuseByName>) {
     for sets in all {
-        for source in sets.records.iter().flatten() {
+        for source in sets.records.iter().flatten().chain(sets.namesakes.values()) {
             for id in source.members.atoms.values().flatten() {
                 pass.skip.remove(id);
             }

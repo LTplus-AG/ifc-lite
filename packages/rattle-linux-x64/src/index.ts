@@ -17,13 +17,14 @@ export const PLATFORM_PACKAGE_NAME = '@ifc-lite/rattle-linux-x64';
 export const RATTLE_PLATFORM = 'linux';
 export const RATTLE_ARCH = 'x64';
 
-/** The 28 standalone verified Linux x86-64 binaries shipped in Rattle releases. */
+/** The 30 standalone verified Linux x86-64 binaries shipped in Rattle releases. */
 export const RATTLE_RELEASE_BINARIES = [
   'ifc-scan', 'ifc-parse', 'ifc-check', 'ifc-objects', 'ifc-columns', 'ifc-segments',
   'ifc-exact', 'ifc-big', 'ifc-decimal', 'ifc-frame', 'ifc-layout', 'ifc-conform',
   'ifc-aggregate', 'ifc-required', 'ifc-positive', 'ifc-negative', 'ifc-project',
   'ifc-scale', 'ifc-logic', 'ifc-compose', 'ifc-bind', 'ifc-exp', 'ifc-rel',
   'ifc-type', 'ifc-where', 'ifc-place', 'ifc-certify', 'ifc-str',
+  'ifc-exptype', 'ifc-expwhere',
 ] as const;
 
 /** Compiled rule and attribute-type bundles shipped alongside the binaries. */

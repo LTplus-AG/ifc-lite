@@ -72,8 +72,7 @@ pub(crate) struct Overlay {
     pub(crate) props: HashMap<(u32, String, String), PropMut>,
     pub(crate) new_psets: HashMap<u32, Vec<PSet>>,
     pub(crate) deleted_psets: HashSet<(u32, String)>,
-    /// Owner -> (source set, defining relation; none for a direct type attachment).
-    pub(crate) deleted_empty_pset_attachments: HashMap<u32, HashSet<(u32, Option<u32>)>>,
+    pub(crate) attachments: super::reattach::AttachmentEdits,
     pub(crate) empty_only_pset_deletions: HashSet<(u32, String)>,
     pub(crate) quant_keys: HashMap<u32, Vec<(String, String)>>,
     pub(crate) quants: HashMap<(u32, String, String), QuantMut>,
@@ -216,8 +215,10 @@ impl Overlay {
     }
 
     /// Whether `set` is in `e`'s quantity base and not masked by a `deleteQuantitySet` (#14918).
+    /// A set the type object owns must still be listed under that name (#15104).
     pub(crate) fn base_has_qset(&self, base: &mut BaseSets<'_, '_>, e: u32, set: &str) -> bool {
-        !self.deleted_qsets.contains(&(e, set.to_string())) && base.qsets(e).iter().any(|q| q.name == set)
+        !self.deleted_qsets.contains(&(e, set.to_string()))
+            && base.qsets(e).iter().any(|q| q.name == set && base.still_has_qset(self, e, q))
     }
 
     /// Whether `set` in `e`'s unmasked quantity base has member `name`.
@@ -361,9 +362,7 @@ impl Overlay {
         } else {
             self.empty_only_pset_deletions.remove(&name_key);
         }
-        if !empty_attachments.is_empty() {
-            self.deleted_empty_pset_attachments.entry(e).or_default().extend(empty_attachments);
-        }
+        self.delete_attachments(base, e, set, empty_attachments);
         if !base_sets.is_empty() {
             self.deleted_psets.insert(name_key);
         }

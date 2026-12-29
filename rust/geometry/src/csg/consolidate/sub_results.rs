@@ -65,6 +65,7 @@ pub(super) fn clone_plan(plan: &PlanBucket) -> PlanBucket {
                 holes_welded: r.holes_welded.clone(),
                 changed: false,
                 cached: r.cached.clone(),
+                cached_conformed: None,
             })
             .collect(),
         retry: plan.retry.clone(),
@@ -84,6 +85,8 @@ pub(super) struct SubResults {
     shared: Option<SharedState>,
     /// The needles every consolidation of this input left out of a torn result.
     pub(super) dropped: Vec<Needle>,
+    /// The last result came from the #14833 retry, which moves corners.
+    pub(super) retried: bool,
 }
 
 impl ClippingProcessor {

@@ -32,6 +32,7 @@ const PINNED_SESSION_RESET_KEYS: readonly string[] = [
   'serverPropertiesRuns', // #9538 model-owned optional property polling
   'appearanceReferenceEntry', // #6615 unopened section requests cannot outlive their live model session
   'siteContextAbort', 'siteContextCategories', 'siteContextError', 'siteContextRunModelId', 'siteContextModels', 'siteContextProgress', 'siteContextRequest', 'siteContextStats', 'siteContextVisualStyle', 'siteStreetscapePlan', 'siteStreetscapeError', 'swissContextChoice', 'worldwideContextChoice', // site context: the fetch, its context models, and visual style reset with the session
+  'siteRoadsVisible', 'siteTerrainRoads', // #14522 roads on the terrain: what is drawn belongs to the loaded terrain
   'floodCheck', 'floodColoursShown', // flood check: the screening result belongs to the session's checked model
   'lcaOverrides', 'lcaColoursShown', // #13356 LCA: overrides name the assessed models' materials
   'workspaceMode', 'session', // #6232 authoring session: it names one model and storey
@@ -114,6 +115,7 @@ const PINNED_ALL_MODELS_CLEARED_KEYS: readonly string[] = [
   'pendingMeshTranslations', 'pendingElementMoves', 'levelOffsetsBeforePending', // #14907 moves and lifts still to be drawn: ids are given out again, and the lift record holds the closed files
   'structuralViewMode',
   'siteContextAbort', 'siteContextCategories', 'siteContextModels', 'siteContextProgress', 'siteContextRequest', 'siteContextVisualStyle', 'siteStreetscapePlan', 'siteStreetscapeError', // site context: every context-model record goes with the models, no category stays reported loaded, a running fetch ends, and the visual style returns to its default (#10481 review)
+  'siteTerrainRoads', // #14522 roads on the terrain go with it
   'floodCheck', // flood check: the result and its verdict colours go with the checked model
   'lcaOverrides', 'lcaColoursShown', // #13356 LCA: overrides name the cleared models' materials
   'serverPropertiesRuns', // #9538 model-owned optional property polling
@@ -258,6 +260,7 @@ const PINNED_OWNED_KEYS: readonly string[] = [
   'serverPropertiesRuns', // #9538 model-owned optional property polling
   'appearanceReferenceEntry', // #6615 unopened section requests cannot outlive their live model session
   'siteContextAbort', 'siteContextCategories', 'siteContextError', 'siteContextRunModelId', 'siteContextModels', 'siteContextProgress', 'siteContextRequest', 'siteContextStats', 'siteContextVisualStyle', 'siteStreetscapePlan', 'siteStreetscapeError', 'swissContextChoice', 'worldwideContextChoice', // site context: the fetch, its context models, and visual style reset with the session
+  'siteRoadsVisible', 'siteTerrainRoads', // #14522 roads on the terrain: what is drawn belongs to the loaded terrain
   'floodCheck', 'floodColoursShown', // flood check: the screening result belongs to the session's checked model
   'lcaOverrides', 'lcaColoursShown', 'overlayLayers', // #13356 LCA: overrides name the assessed models' materials; the impact layer goes with them
   'workspaceMode', 'session', // #6232 authoring session: it names one model and storey

@@ -83,7 +83,13 @@ export function rememberPublishedEdit(mutation: Mutation, session: Session, type
 }
 
 export function publishedInSession(mutation: Mutation, session: Session): boolean {
-  return published.get(mutation)?.session === tokenOf(session);
+  return publishedEdit(mutation, session) !== undefined;
+}
+
+/** What `session` was told of `mutation`; undefined when it did not get it. */
+export function publishedEdit(mutation: Mutation, session: Session): Omit<PublishedEdit, 'session'> | undefined {
+  const edit = published.get(mutation);
+  return edit?.session === tokenOf(session) ? edit : undefined;
 }
 
 const PLACEMENT_RECORD_TYPES = new Set([

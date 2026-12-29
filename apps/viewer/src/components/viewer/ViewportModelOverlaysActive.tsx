@@ -3,18 +3,22 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Model-dependent 3D symbolic, alignment, and LandXML renderer overlays.
+ * Model-dependent 3D symbolic, alignment, LandXML and terrain-road renderer overlays.
  * Lazy-mounted by `ViewportModelOverlaysHost` once a model is present.
  */
 
-import { useMemo, type MutableRefObject, type RefObject } from 'react';
+import { Suspense, useMemo, type MutableRefObject, type ReactElement, type RefObject } from 'react';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer/core';
 import { useViewerStore, type SectionPlane } from '@/store';
 import { useSymbolicAnnotations, useSymbolicAnnotationsRichData, type SectionClipForGrid } from '@/hooks/useSymbolicAnnotations';
 import { useAlignmentLines3D } from '@/hooks/useAlignmentLines3D';
 import { useLandXmlRendererOverlay } from '@/hooks/useLandXmlOverlayLines';
+import { lazyChunk } from '@/lib/lazy-chunk';
+import { useLatch } from '@/lib/use-latch';
 import { useViewportSymbolicUploads } from './useViewportSymbolicUploads';
+
+const TerrainRoadsActive = lazyChunk(() => import('./TerrainRoadsActive').then((m) => ({ default: m.TerrainRoadsActive })));
 
 export interface ViewportModelOverlaysActiveProps {
   rendererRef: RefObject<Renderer | null>;
@@ -31,7 +35,8 @@ export interface ViewportModelOverlaysActiveProps {
 export function ViewportModelOverlaysActive({
   rendererRef, isInitialized, gpuRecoveryEpoch, coordinateInfo,
   sectionPlane, sectionRange, hiddenEntities, isolatedEntities, annotationLineVertexCountRef,
-}: ViewportModelOverlaysActiveProps): null {
+}: ViewportModelOverlaysActiveProps): ReactElement | null {
+  const hasSitePlan = useLatch(useViewerStore((s) => s.siteStreetscapePlan !== null));
   const ifcAnnotationsVisible = useViewerStore((s) => s.typeVisibility.ifcAnnotations);
   const ifcGridVisible = useViewerStore((s) => s.typeVisibility.ifcGrid);
 
@@ -61,5 +66,9 @@ export function ViewportModelOverlaysActive({
     annotationCountRef: annotationLineVertexCountRef, fills: annotationFills3D, texts: annotationTexts3D,
   });
   useLandXmlRendererOverlay(rendererRef, isInitialized, gpuRecoveryEpoch);
-  return null;
+  return hasSitePlan ? (
+    <Suspense fallback={null}>
+      <TerrainRoadsActive {...{ rendererRef, isInitialized, gpuRecoveryEpoch, hiddenEntities, isolatedEntities }} />
+    </Suspense>
+  ) : null;
 }

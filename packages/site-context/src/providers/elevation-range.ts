@@ -27,7 +27,7 @@ export function elevationServiceEndpoint(endpoint: string): string {
 
 /** Strict bounded range transport injected into the shared COG client. No retries or full-file fallback. */
 export function elevationRangeClient(
-  source: ElevationCogSource, budget: ElevationBudget,
+  source: Pick<ElevationCogSource, 'id' | 'url' | 'etag' | 'byteLength'>, budget: ElevationBudget,
   fetchImpl: (url: string, init?: RequestInit) => Promise<Response>, signal?: AbortSignal, transport?: ElevationWindowOptions['transport'],
   sharedUsage?: { requests: number; bytes: number; reservedBytes: number },
 ) {

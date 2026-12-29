@@ -107,7 +107,7 @@ export function* generatePropertyAndQuantitySetEntities(
   // An element this session created, such as a copied wall, is a new object: its sets get new GlobalIds (#9296).
   const keptGlobalIds = (host: number, replaces: SourceSetIds) =>
     options.freshEditedSetGlobalIds || pass.isOverlayCreated(host) ? undefined : keptSourceGlobalIds(pass, ctx, replaces, claimedGlobalIds);
-  for (const { entityId, psets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText } of pass.newPropertySets) {
+  for (const { entityId, psets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText, relatedOnly } of pass.newPropertySets) {
     if ((++processed & 31) === 0) yield;
     // Nothing may be emitted FOR an entity that gets no defining line —
     // see `willBeEmitted` (#1978, #2030, #2012).
@@ -118,7 +118,7 @@ export function* generatePropertyAndQuantitySetEntities(
       psets,
       pass.willBeEmitted,
       pass.effective,
-      pass.typeOwnedPsetNamesByEntity.get(entityId),
+      relatedOnly ? undefined : pass.typeOwnedPsetNamesByEntity.get(entityId),
       freshGlobalId,
       sourceMembers,
       canReferenceSourceMember,
@@ -137,7 +137,9 @@ export function* generatePropertyAndQuantitySetEntities(
     // Replacement content for this host actually landed, so a delta really
     // does carry its PROPERTY-SET modification — and only that one (#2462).
     if (newEntities.lines.length > 0) pass.modifications.recordEmitted(entityId, 'property-set');
-    generatedTypeOwnedPsetIds.set(entityId, newEntities.generatedTypeOwnedPsetIds);
+    let ownIds = generatedTypeOwnedPsetIds.get(entityId);
+    if (!ownIds) generatedTypeOwnedPsetIds.set(entityId, ownIds = new Map());
+    for (const [name, ids] of newEntities.generatedTypeOwnedPsetIds) ownIds.set(name, [...ownIds.get(name) ?? [], ...ids]);
   }
 
   // Type quantity generation precedes the shared HasPropertySets rewrite (#7355).

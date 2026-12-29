@@ -15,30 +15,67 @@ use rustc_hash::FxHashMap;
 
 /// Phase C — triangulate the (optionally conformed) rings and emit, in bucket order.
 /// Returns the emitted mesh and whether EVERY region triangulated.
+#[cfg(test)]
+pub(in crate::csg::consolidate) fn emit_plans(
+    plans: &mut [PlanBucket],
+    conformed: bool,
+) -> (Mesh, bool) {
+    let (mesh, complete, _) = emit_plans_inner(plans, conformed, false, false);
+    (mesh, complete)
+}
+
+pub(in crate::csg::consolidate) fn emit_plans_tracked(
+    plans: &mut [PlanBucket],
+    conformed: bool,
+) -> (Mesh, bool, u8) {
+    emit_plans_inner(plans, conformed, false, false)
+}
+
+/// Emit every plan. Returns the mesh, whether EVERY region triangulated, and which
+/// needles were dropped (bit 1: from a region, bit 2: a raw triangle).
 ///
-/// The flag matters only for the conformed pass. A region whose CDT fails is
+/// Completeness matters only for the conformed pass. A region whose CDT fails is
 /// skipped, and on the conformed candidate that is not survivable: the accept bar
 /// tests watertightness, and a dropped region that happened to be its own closed
 /// component leaves the remainder edge-balanced, so a candidate missing a whole
 /// surface component would be accepted. The caller rejects the candidate outright
 /// rather than trying to reason about which drops are benign.
-pub(in crate::csg::consolidate) fn emit_plans(
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn emit_plans_inner(
     plans: &mut [PlanBucket],
     conformed: bool,
-) -> (Mesh, bool) {
+    keep_region_needles: bool,
+    keep_raw_needles: bool,
+) -> (Mesh, bool, u8) {
     let mut complete = true;
+    let mut dropped = 0u8;
     use crate::triangulation::{
         triangulate_polygon_with_holes_refined_bounded, EARCUT_FALLBACK_MAX_VERTICES,
     };
     let mut output = Mesh::new();
     for plan in plans.iter_mut() {
+        if keep_region_needles && super::retry::retry_stopped() {
+            return (Mesh::new(), false, 0);
+        }
         let raw = if conformed {
             plan.raw_conformed.as_ref().unwrap_or(&plan.raw)
         } else {
             &plan.raw
         };
         for t in raw {
-            emit_triangle(&mut output, t, &plan.normal);
+            if keep_raw_needles {
+                let base = output.vertex_count() as u32;
+                for p in t {
+                    output.add_vertex(*p, plan.normal);
+                }
+                output.add_triangle(base, base + 1, base + 2);
+            } else {
+                let before = output.triangle_count();
+                emit_triangle(&mut output, t, &plan.normal);
+                if output.triangle_count() == before {
+                    dropped |= 2;
+                }
+            }
         }
         let basis = (plan.origin, plan.u_axis, plan.v_axis, plan.normal);
         for region in plan.regions.iter_mut() {
@@ -58,28 +95,28 @@ pub(in crate::csg::consolidate) fn emit_plans(
             // independently; a boundary Steiner point would tear that seam
             // (open edges / T-junctions). Interior-only refinement keeps the
             // seam watertight while still removing the rim-corner slivers.
-            // Reuse pass 1's CDT wherever phase B left the rings alone. Stored by
-            // MOVE on pass 1 and borrowed here — cloning it instead cost more than
-            // the CDT it saves. The quality CDT with Ruppert refinement dominates a
+            // Reuse pass 1's CDT wherever phase B left the rings alone, and the
+            // conformed CDT while the conformed rings stay the same. Stored by
+            // MOVE and borrowed here — cloning it instead cost more than the CDT
+            // it saves. The quality CDT with Ruppert refinement dominates a
             // consolidate, and re-running it on untouched regions is what made the
             // second emit a +61% geometry regression on ISSUE_129.
-            if !conformed {
+            if !conformed || !region.changed {
                 if let Some(cached) = &region.cached {
-                    emit_region(&mut output, basis, &cached.0, &cached.1);
+                    if emit_region(&mut output, basis, &cached.0, &cached.1, keep_region_needles) {
+                        dropped |= 1;
+                    }
                     continue;
                 }
-            }
-            if conformed && !region.changed {
-                match &region.cached {
-                    Some(cached) => {
-                        emit_region(&mut output, basis, &cached.0, &cached.1);
-                        continue;
-                    }
-                    None => {
-                        complete = false;
-                        continue;
-                    }
+                if conformed {
+                    complete = false;
+                    continue;
                 }
+            } else if let Some(cached) = &region.cached_conformed {
+                if emit_region(&mut output, basis, &cached.0, &cached.1, keep_region_needles) {
+                    dropped |= 1;
+                }
+                continue;
             }
             // A region that fails to triangulate makes the consolidation fall
             // back to the raw kernel mesh, which is cheaper than earcut on a large
@@ -96,16 +133,18 @@ pub(in crate::csg::consolidate) fn emit_plans(
                     continue;
                 }
             };
-            if !conformed {
-                region.cached = Some(std::rc::Rc::new((all_2d, indices)));
-                let cached = region.cached.as_ref().expect("just stored");
-                emit_region(&mut output, basis, &cached.0, &cached.1);
-                continue;
+            let slot = if conformed {
+                &mut region.cached_conformed
+            } else {
+                &mut region.cached
+            };
+            let cached = slot.insert(std::rc::Rc::new((all_2d, indices)));
+            if emit_region(&mut output, basis, &cached.0, &cached.1, keep_region_needles) {
+                dropped |= 1;
             }
-            emit_region(&mut output, basis, &all_2d, &indices);
         }
     }
-    (output, complete)
+    (output, complete, dropped)
 }
 
 /// Origin, u axis, v axis and normal of one plane bucket.
@@ -144,7 +183,8 @@ fn emit_region(
     basis: Basis,
     all_2d: &[nalgebra::Point2<f64>],
     indices: &[usize],
-) {
+    keep_needles: bool,
+) -> bool {
     let normal = basis.3;
     let verts_3d = lift(basis, all_2d);
     let base = output.vertex_count() as u32;
@@ -152,9 +192,11 @@ fn emit_region(
         output.add_vertex(*vp, normal);
     }
     let mut edge_uses = None;
+    let mut dropped = false;
     for tri in indices.chunks_exact(3) {
         let v = [verts_3d[tri[0]], verts_3d[tri[1]], verts_3d[tri[2]]];
-        if is_dropped(tri, &v, indices, &mut edge_uses) {
+        if !keep_needles && is_dropped(tri, &v, indices, &mut edge_uses) {
+            dropped = true;
             continue;
         }
         output.add_triangle(
@@ -163,6 +205,7 @@ fn emit_region(
             base + tri[2] as u32,
         );
     }
+    dropped
 }
 
 /// Needle backstop: drop any residual sub-weld degenerate sliver
@@ -236,7 +279,7 @@ mod tests {
         let points: Vec<Point2<f64>> = points.iter().map(|p| Point2::new(p[0], p[1])).collect();
         let basis = (Point3::origin(), Vector3::x(), Vector3::y(), Vector3::z());
         let mut mesh = Mesh::new();
-        emit_region(&mut mesh, basis, &points, indices);
+        emit_region(&mut mesh, basis, &points, indices, false);
         mesh
     }
 

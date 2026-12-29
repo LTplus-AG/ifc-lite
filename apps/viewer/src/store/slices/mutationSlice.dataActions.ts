@@ -16,7 +16,7 @@ import { validatePropertyDataType } from '@ifc-lite/export';
 import { prepareGeorefWrite } from './georef-write.js';
 import { georefEditRefusal } from '@/lib/geo/georef-edit-refusal.js';
 import { pruneStashByModel } from './mutation-mesh-stash.js';
-import { mirroredSession, propertyBefore, rememberPublishedEdit } from './mutation-room-history.js';
+import { mirroredSession, propertyBefore, rememberPublishedEdit, sharedTypesBefore } from './mutation-room-history.js';
 import { isGeorefMutation, pruneMutationHistory } from './mutation-history-prune.js';
 import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
 import { hasPendingScheduleEdits } from './pending-outside-view.js';
@@ -185,13 +185,14 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
     const mutation = view.setProperty(entityId, psetName, propName, value, valueType, undefined, false, dataType);
 
     record(modelId, mutation);
+    const inverse = session ? sharedTypesBefore(get(), session, modelId, mutation, previous) : undefined;
 
     // Mirror into the collab CRDT (no-op without a session, and no-op unless
     // `modelId` is the ROOM's model — the mirror gates itself on the modelId it
     // is handed, so this call site cannot get the subject wrong. See
     // `@/lib/collab/room-model-target`.)
     get().mirrorPropertyEdit(modelId, entityId, psetName, propName, value, valueType, dataType);
-    if (session) rememberPublishedEdit(mutation, session, { forward: { type: valueType, dataType }, inverse: previous });
+    if (session) rememberPublishedEdit(mutation, session, { forward: { type: valueType, dataType }, inverse });
 
     return mutation;
   },
@@ -206,13 +207,14 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
     if (!mutation) return null;
 
     record(modelId, mutation);
+    // The delete recorded the row's types. Its undo gives the room the ones it has until now.
+    const session = mirroredSession(get(), modelId), { valueType: type, dataType } = mutation;
+    const inverse = session && type !== undefined ? sharedTypesBefore(get(), session, modelId, mutation, { type, dataType }) : undefined;
 
     // Mirror into the collab CRDT — room model only, gated in the callee. See
     // the note in `setProperty`.
     get().mirrorPropertyDelete(modelId, entityId, psetName, propName);
-    // The delete recorded the row's types, which its undo restores here and in the room.
-    const session = mirroredSession(get(), modelId);
-    if (session) rememberPublishedEdit(mutation, session, mutation.valueType === undefined ? {} : { inverse: { type: mutation.valueType, dataType: mutation.dataType } });
+    if (session) rememberPublishedEdit(mutation, session, inverse && { inverse });
 
     return mutation;
   },

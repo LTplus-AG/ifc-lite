@@ -21,6 +21,7 @@ import { mirrorCreateEntityRedo, mirrorSourceEntityRestore } from './mutation-co
 import { mayBeDrawn, stashAndPruneEntityMesh, restoreStashedEntityMesh } from './mutation-mesh-stash.js';
 import { readEffectiveEntity } from '@/lib/effective-entity';
 import { undoPropertyEdit } from './mutation-property-undo.js';
+import { deleteQuantityAgain, replayedRecord } from './mutation-quantity-alone.js';
 import { isTargetTombstoned } from './mutation-redo-remote-guard.js';
 import { moveElementMeshes } from '@/lib/model-placement/move-element';
 import { forgetReverted } from './mutation-inverse-registry.js';
@@ -28,6 +29,7 @@ import { restoreHostedPath } from '@/lib/collab/room-hosted';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 import { toast } from '@/components/ui/toast';
 import { isUnmirroredMutation, mirrorHistoryStep } from './mutation-room-history.js';
+import { replayRoomMove } from './mutation-room-move.js';
 
 type Get = () => ViewerState;
 type Set = (partial: Partial<ViewerState> | ((s: ViewerState) => Partial<ViewerState>)) => void;
@@ -86,6 +88,10 @@ function reportUnreplayable(
   toast.error(translate(direction === 'undo' ? 'notices.edit.undoNotPossible' : 'notices.edit.redoNotPossible'));
 }
 
+/** The step of a sent deletion in a rebuilt model, or of one beside a peer's change, names the quantity itself, so that it leaves the rest of the set alone (#14874). */
+const deletesOneQuantity = ({ type, propName, oldValue, oldQuantityType }: Mutation): boolean =>
+  type === 'DELETE_QUANTITY' && propName !== undefined && typeof oldValue === 'number' && oldQuantityType !== undefined;
+
 /** A point, profile, placement or shape an add wrote has no GlobalId and no mesh, a relationship has a GlobalId and
  * no mesh: spare them the search through all meshes. */
 const mayHaveMesh = (added: NewEntity | null): boolean =>
@@ -94,14 +100,15 @@ const mayHaveMesh = (added: NewEntity | null): boolean =>
 /** Apply the inverse of `mutation` to `view` (one undo step, stacks untouched). A batch passes `stash` to collect the
  * records it takes back and stores them itself in one update: a store update per record is most of the cost. */
 export function applyUndoToView(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation, stash?: Map<string, NewEntity>): void {
-  if (mutation.type === 'SESSION_EDIT') return; // Its retained domain state follows the Undo head.
+  if (mutation.type === 'SESSION_EDIT') return replayRoomMove(get, set, modelId, mutation, 'undo'); // Other retained domain state follows the Undo head.
   // Apply inverse mutation (skipHistory=true); skip onto a peer-deleted entity (#5223, see mutation-redo-remote-guard.ts)
   if (isTargetTombstoned(view, mutation)) {
     set({ collabGeometryNotice: translate('notices.collab.historySkipped') });
     return;
   }
   // Named for the view's journal, which then need not find out what is undone or redone (#14640).
-  view.replayRecord(mutation, 'undo', () => writeUndo(get, set, modelId, view, mutation, stash));
+  const record = replayedRecord(mutation);
+  view.replayRecord(record, 'undo', () => writeUndo(get, set, modelId, view, record, stash));
   mirrorHistoryStep(get, set, modelId, mutation, 'undo');
 }
 
@@ -114,7 +121,7 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
   } else if (mutation.type === 'CREATE_QUANTITY' && !mutation.propName) {
     // A whole set from a record without a snapshot.
     view.removeQuantityMutation(mutation.entityId, mutation.psetName!);
-  } else if (mutation.type === 'CREATE_QUANTITY' || mutation.type === 'UPDATE_QUANTITY') {
+  } else if (mutation.type === 'CREATE_QUANTITY' || mutation.type === 'UPDATE_QUANTITY' || deletesOneQuantity(mutation)) {
     replayQuantityMutation(view, mutation, 'undo', true);
   } else if (mutation.type === 'UPDATE_ATTRIBUTE') {
     if (mutation.attributeName) {
@@ -217,14 +224,15 @@ const sharesReplay = (state: ViewerState, modelId: string): boolean => Boolean(r
 
 /** Re-apply `mutation` to `view` (one redo step, stacks untouched). */
 export function applyRedoToView(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation): void {
-  if (mutation.type === 'SESSION_EDIT') return; // Revisit the retained domain state at the Redo head.
+  if (mutation.type === 'SESSION_EDIT') return replayRoomMove(get, set, modelId, mutation, 'redo'); // Revisit other retained domain state at the Redo head.
   // Re-apply mutation (skipHistory=true); same tombstone guard as undo() (#5223)
   if (isTargetTombstoned(view, mutation)) {
     set({ collabGeometryNotice: translate('notices.collab.historySkipped') });
     return;
   }
   // Named for the view's journal, which then need not find out what is undone or redone (#14640).
-  view.replayRecord(mutation, 'redo', () => writeRedo(get, set, modelId, view, mutation));
+  const record = replayedRecord(mutation);
+  view.replayRecord(record, 'redo', () => writeRedo(get, set, modelId, view, record));
   mirrorHistoryStep(get, set, modelId, mutation, 'redo');
 }
 
@@ -236,6 +244,8 @@ function writeRedo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     replayPropertyMutation(view, mutation, 'redo', true);
   } else if (mutation.type === 'CREATE_QUANTITY' || mutation.type === 'UPDATE_QUANTITY') {
     replayQuantityMutation(view, mutation, 'redo', true);
+  } else if (deletesOneQuantity(mutation)) {
+    deleteQuantityAgain(view, mutation.entityId, mutation.psetName!, mutation.propName!);
   } else if (mutation.type === 'UPDATE_ATTRIBUTE') {
     if (mutation.attributeName && mutation.newValue !== undefined) {
       // As the forward edit wrote it: a null is the attribute cleared, never the text 'null'.

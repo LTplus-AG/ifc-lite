@@ -4782,6 +4782,19 @@ measured; this result does not establish a browser worker-pool speed change.
 For an opt-in bridge, prove the default path is unchanged separately from
 measuring the new call when a frequent caller exists.
 
+## Extrusion cap storage and repeated normals
+
+**Unmeasured.** Emit both caps from the original rings and reserve space for
+the wall quads of every ring. For a single quadrilateral, reuse the ordered
+indices only when the pinned ear clipper's winding and strict turn tests
+prove its clip order. Recheck that proof when upgrading the triangulator.
+Other profiles keep the guarded triangulation and boundary recovery.
+
+A flat face often repeats the same normal. Reuse the inverse-transpose result
+only for adjacent bit-identical inputs within a transform. Measure curved
+meshes as well as flat faces, since a stream of distinct normals pays for
+the comparison without saving any normalizations.
+
 ## Exact extrusion source profiles (#5784)
 
 Five interleaved fresh-process native pairs compared merged #5810 main

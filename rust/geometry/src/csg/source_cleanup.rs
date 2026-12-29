@@ -43,7 +43,8 @@ impl ClippingProcessor {
         // unmatched uses compared with the result we would have emitted.
         let open = after.unbalanced().count();
         if open == 0 {
-            return true;
+            // Dropping an entire disconnected shell leaves no open edges.
+            return cleaned.indices.len() == cut.indices.len();
         }
         if open > MAX_UNMATCHED {
             return false;

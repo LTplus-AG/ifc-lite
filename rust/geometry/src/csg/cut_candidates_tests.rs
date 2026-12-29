@@ -240,3 +240,45 @@ fn the_hairline_budget_does_not_certify_a_missing_band_14933() {
         assert!(!clipper.stays_closed(&plate, &caps), "unit {unit}");
     }
 }
+
+/// #14933: losing a whole solid leaves the other one perfectly closed.
+#[test]
+fn a_boolean_cut_cannot_lose_a_disconnected_cube_to_cleanup_14933() {
+    use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+
+    // Fan each triangle of a second 1 mm cube from its centroid. Even
+    // along a face diagonal the base is only sqrt(2) / 128 mm (< 12 µm).
+    let mut fan = Vec::new();
+    for [a, b, c] in box_mesh([2.; 3], [3.; 3]) {
+        let center = std::array::from_fn(|i| (a[i] + b[i] + c[i]) / 3.);
+        for (p, q) in [(a, b), (b, c), (c, a)] {
+            let point = |k| std::array::from_fn(|i| p[i] + (q[i] - p[i]) * f64::from(k) / 128.);
+            for k in 0..128 {
+                fan.push([center, point(k), point(k + 1)]);
+            }
+        }
+    }
+    let clipper = ClippingProcessor::with_unit_scale(0.001);
+    let mut raw = block();
+    raw.merge(&tris_to_mesh(&fan));
+    let exact = |m: &Mesh| EdgeLedger::build(m, VertexKey::BitsZeroFolded, Degenerate::Reject);
+    assert!(exact(&raw).strictly_paired());
+    assert!(clipper.closed_or_hairline(&raw));
+
+    let mut cleaned = raw.clone();
+    crate::router::processing::scale_positions(&mut cleaned, 0.001);
+    assert!(cleaned.needs_degenerate_cleanup());
+    cleaned.clean_degenerate_exact_indexed();
+    assert_eq!(cleaned.indices, block().indices);
+    assert!(exact(&cleaned).strictly_paired());
+    assert!(ClosureVerdict::for_mesh(&cleaned).closed_enough_to_emit());
+
+    let mut merged = block();
+    merged.merge(&tris_to_mesh(&box_mesh([2.; 3], [3.; 3])));
+    assert!(clipper.stays_closed(&merged, &merged));
+    merged.indices.truncate(merged.indices.len() - 3);
+    assert!(!clipper.closed_or_hairline(&merged));
+    let step = clipper.raw_or_merged(raw, merged, false, false);
+    assert_eq!(step.closed, Some(false));
+    assert!(step.spare.is_none());
+}

@@ -77,19 +77,15 @@ pub(super) fn emit_plans_inner(
                 }
             }
         }
-        let basis = (plan.origin, plan.u_axis, plan.v_axis, plan.normal);
+        let (frame, normal) = (plan.frame(), plan.normal);
         for region in plan.regions.iter_mut() {
             crate::progress::tick();
-            let (outer, holes) = if conformed {
-                (&region.outer_conformed, &region.holes_conformed)
-            } else {
-                (&region.outer, &region.holes)
-            };
             // Quality CDT + bounded Ruppert refinement. Returns the
             // (possibly Steiner-augmented) 2D vertex list `all_2d` plus
             // indices into it; the lift below maps EVERY returned vertex
-            // (input + Steiner) back to 3D, so a Steiner point on a shared
-            // edge is split on both sides → watertight, no T-junction.
+            // (input + Steiner) back to 3D (a ring vertex that is a source
+            // corner to where that is stored, see `corners`), so a Steiner point
+            // on a shared edge is split on both sides → watertight, no T-junction.
             // Refinement is interior-only: this region's outer/hole rings
             // are shared with neighbouring plane buckets triangulated
             // independently; a boundary Steiner point would tear that seam
@@ -103,7 +99,8 @@ pub(super) fn emit_plans_inner(
             // second emit a +61% geometry regression on ISSUE_129.
             if !conformed || !region.changed {
                 if let Some(cached) = &region.cached {
-                    if emit_region(&mut output, basis, &cached.0, &cached.1, keep_region_needles) {
+                    let verts_3d = region.stored_points(frame, conformed, &cached.0);
+                    if emit_region(&mut output, normal, &verts_3d, &cached.1, keep_region_needles) {
                         dropped |= 1;
                     }
                     continue;
@@ -113,7 +110,8 @@ pub(super) fn emit_plans_inner(
                     continue;
                 }
             } else if let Some(cached) = &region.cached_conformed {
-                if emit_region(&mut output, basis, &cached.0, &cached.1, keep_region_needles) {
+                let verts_3d = region.stored_points(frame, true, &cached.0);
+                if emit_region(&mut output, normal, &verts_3d, &cached.1, keep_region_needles) {
                     dropped |= 1;
                 }
                 continue;
@@ -121,6 +119,7 @@ pub(super) fn emit_plans_inner(
             // A region that fails to triangulate makes the consolidation fall
             // back to the raw kernel mesh, which is cheaper than earcut on a large
             // declined ring.
+            let (outer, holes) = region.rings(conformed);
             let triangulated = triangulate_polygon_with_holes_refined_bounded(
                 outer,
                 holes,
@@ -133,25 +132,19 @@ pub(super) fn emit_plans_inner(
                     continue;
                 }
             };
-            let slot = if conformed {
-                &mut region.cached_conformed
-            } else {
-                &mut region.cached
-            };
-            let cached = slot.insert(std::rc::Rc::new((all_2d, indices)));
-            if emit_region(&mut output, basis, &cached.0, &cached.1, keep_region_needles) {
+            let verts_3d = region.stored_points(frame, conformed, &all_2d);
+            if emit_region(&mut output, normal, &verts_3d, &indices, keep_region_needles) {
                 dropped |= 1;
+            }
+            let cached = std::rc::Rc::new((all_2d, indices));
+            if conformed {
+                region.cached_conformed = Some(cached);
+            } else {
+                region.cached = Some(cached);
             }
         }
     }
     (output, complete, dropped)
-}
-
-/// Origin, u axis, v axis and normal of one plane bucket.
-type Basis = (Point3<f64>, Vector3<f64>, Vector3<f64>, Vector3<f64>);
-
-fn lift((origin, u_axis, v_axis, _): Basis, all_2d: &[nalgebra::Point2<f64>]) -> Vec<Point3<f64>> {
-    all_2d.iter().map(|p| origin + u_axis * p.x + v_axis * p.y).collect()
 }
 
 /// The needles [`emit_region`] leaves out of the unconformed regions of `plans`,
@@ -159,10 +152,9 @@ fn lift((origin, u_axis, v_axis, _): Basis, all_2d: &[nalgebra::Point2<f64>]) ->
 pub(in crate::csg::consolidate) fn dropped_needles(plans: &[PlanBucket]) -> Vec<Needle> {
     let mut dropped = Vec::new();
     for plan in plans {
-        let basis = (plan.origin, plan.u_axis, plan.v_axis, plan.normal);
-        for cached in plan.regions.iter().filter_map(|region| region.cached.as_ref()) {
-            let (all_2d, indices) = (&cached.0, &cached.1);
-            let points = lift(basis, all_2d);
+        for region in &plan.regions {
+            let Some(cached) = region.cached.as_ref() else { continue };
+            let (points, indices) = (region.stored_points(plan.frame(), false, &cached.0), &cached.1);
             let mut edge_uses = None;
             for tri in indices.chunks_exact(3) {
                 let v = [points[tri[0]], points[tri[1]], points[tri[2]]];
@@ -175,20 +167,18 @@ pub(in crate::csg::consolidate) fn dropped_needles(plans: &[PlanBucket]) -> Vec<
     dropped
 }
 
-/// Lift one region's 2D CDT back to 3D and append it. Shared by the fresh and the
+/// Append one region's CDT, its vertices already back in 3D. Shared by the fresh and the
 /// cached paths so both emit byte-identically.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn emit_region(
     output: &mut Mesh,
-    basis: Basis,
-    all_2d: &[nalgebra::Point2<f64>],
+    normal: Vector3<f64>,
+    verts_3d: &[Point3<f64>],
     indices: &[usize],
     keep_needles: bool,
 ) -> bool {
-    let normal = basis.3;
-    let verts_3d = lift(basis, all_2d);
     let base = output.vertex_count() as u32;
-    for vp in &verts_3d {
+    for vp in verts_3d {
         output.add_vertex(*vp, normal);
     }
     let mut edge_uses = None;
@@ -213,15 +203,11 @@ fn emit_region(
 /// single-triangle path; its doc carries the no-gap argument and the
 /// long-span faces the rule also drops).
 ///
-/// That argument needs the needle's short edge to lie on a ring, where
-/// the two near-duplicate rim vertices sit. A short edge interior to the
-/// region joins two separate stretches of boundary, each kept by its own
-/// neighbour: two opening corners 150 um apart on a 40 m wall face
-/// (#8156). Dropping the needles across that neck leaves a hole in the
-/// face that only a weld wider than the neck closes, so they are kept.
-///
-/// `edge_uses` is built on a region's first needle only: most have none.
-#[inline]
+/// The one case it must NOT drop is a needle across an interior neck (#8156):
+/// two triangles of the same region that share that short edge, each carrying
+/// a long boundary edge whose neighbour on the other side stays. Dropping
+/// them tears the boundary open along both long edges. A rim needle's short
+/// edge lies on the ring, so only that one triangle uses it.
 fn is_dropped(
     tri: &[usize],
     v: &[Point3<f64>; 3],
@@ -273,13 +259,11 @@ fn shortest_edge_is_interior(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nalgebra::Point2;
 
     fn emitted(points: &[[f64; 2]], indices: &[usize]) -> Mesh {
-        let points: Vec<Point2<f64>> = points.iter().map(|p| Point2::new(p[0], p[1])).collect();
-        let basis = (Point3::origin(), Vector3::x(), Vector3::y(), Vector3::z());
+        let points: Vec<Point3<f64>> = points.iter().map(|p| Point3::new(p[0], p[1], 0.0)).collect();
         let mut mesh = Mesh::new();
-        emit_region(&mut mesh, basis, &points, indices, false);
+        emit_region(&mut mesh, Vector3::z(), &points, indices, false);
         mesh
     }
 

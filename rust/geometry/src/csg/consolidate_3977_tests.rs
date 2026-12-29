@@ -279,7 +279,8 @@ fn an_emitted_candidate_reaches_the_bar_with_its_sub_grid_sliver_8190() {
                 holes_welded: Vec::new(),
                 changed: false,
                 cached: None,
-                cached_conformed: None,
+                // The rest as for a region that knows no source corners (#14824).
+                ..conform::PlanRegion::from_shapes(&[vec![vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]]], 0.5, 1.0).remove(0)
             }],
         }
     };

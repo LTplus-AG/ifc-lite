@@ -122,6 +122,32 @@ fn census_aspect(t: &[[f64; 3]; 3]) -> f64 {
 /// now lie apart.
 const COPLANAR_DEG: f64 = 1.0e-5;
 
+/// Planes further apart than this are two faces of the solid, not one slope.
+const CREASE_DEG: f64 = 45.0;
+
+/// Two outline edges turning less than this run on in one line: a split point
+/// on an edge is not a corner.
+const STRAIGHT_DEG: f64 = 0.01;
+
+/// Corners of the outline round a flat patch of triangles: where the edges only
+/// one of them uses turn by more than [`STRAIGHT_DEG`].
+fn outline_corners(patch: &[[[f64; 3]; 3]]) -> usize {
+    let key = |p: [f64; 3]| [0, 1, 2].map(|k| (p[k] * 1.0e4).round() as i64);
+    let mut directed = BTreeMap::new();
+    for t in patch {
+        for i in 0..3 {
+            let (a, b) = (t[i], t[(i + 1) % 3]);
+            directed.insert((key(a), key(b)), unit(sub(b, a)));
+        }
+    }
+    let outline: Vec<_> = directed.iter().filter(|((a, b), _)| !directed.contains_key(&(*b, *a))).collect();
+    let turns = |into: [f64; 3], out: [f64; 3]| dot(into, out).clamp(-1.0, 1.0).acos().to_degrees() > STRAIGHT_DEG;
+    outline
+        .iter()
+        .filter(|((_, end), into)| outline.iter().any(|((start, _), out)| start == end && turns(**into, **out)))
+        .count()
+}
+
 /// The #1007 rim-corner CHAMFER, measured as what made it show: a thin flap
 /// fanned from a far roof corner to two rim points, lying in a plane of its
 /// own. It sat alone in its plane bucket, a fraction of a degree off the roof
@@ -132,8 +158,12 @@ const COPLANAR_DEG: f64 = 1.0e-5;
 /// against the neighbour it lies flattest with, outside the triangles in its
 /// own plane (within [`COPLANAR_DEG`]). A thin triangle that is part of a flat
 /// face reads 0 whatever its shape, and so does a split one. Thin is past 8:1
-/// by the census aspect. A plane with nothing outside it reads 0, a triangle
-/// with no neighbour at all 180.
+/// by the census aspect. A plane with nothing outside it reads 0, and so does
+/// a whole flat face: only other faces of the solid around it (past
+/// [`CREASE_DEG`]), and an outline of more than three corners. The opening's
+/// own side wall is one, a 4.0 by 0.4 m rectangle in two thin halves. A fan has
+/// three corners however it is split, so folded upright it still reads its
+/// angle. A triangle with no neighbour at all reads 180.
 fn worst_rim_flap_tilt_deg(tris: &[[[f64; 3]; 3]], rim: &[[f64; 3]]) -> f64 {
     let near = |p: [f64; 3]| rim.iter().any(|r| norm(sub(p, *r)) < 5e-3);
     let key = |p: [f64; 3]| [0, 1, 2].map(|k| (p[k] * 1.0e4).round() as i64);
@@ -175,10 +205,14 @@ fn worst_rim_flap_tilt_deg(tris: &[[[f64; 3]; 3]], rim: &[[f64; 3]]) -> f64 {
             .flat_map(|e| by_edge[&e].iter())
             .filter(|j| !group.contains(j))
             .map(|&j| angle(j))
-            .reduce(f64::min)
+            .reduce(f64::min);
+        let is_face = || outline_corners(&group.iter().map(|&g| tris[g]).collect::<Vec<_>>()) > 3;
+        worst = worst.max(match flattest {
             // Nothing outside its plane: a flat surface, unless it is alone.
-            .unwrap_or(if group.len() > 1 { 0.0 } else { 180.0 });
-        worst = worst.max(flattest);
+            None => if group.len() > 1 { 0.0 } else { 180.0 },
+            Some(angle) if angle > CREASE_DEG && is_face() => 0.0,
+            Some(angle) => angle,
+        });
     }
     worst
 }
@@ -424,6 +458,22 @@ fn rim_flap_oracle_reads_a_tilted_fan_and_not_a_flat_one() {
     let split = vec![[t[0], t[1], mid], [t[0], mid, t[2]], [right[0], right[1], mid], [mid, right[1], right[2]], tilted[2]];
     let read_split = worst_rim_flap_tilt_deg(&split, &rim);
     assert!((read_split - read).abs() < 1e-6, "split tilt read {read_split}, unsplit {read}");
+
+    // An opening's side wall, flat, thin and at right angles to all around it,
+    // is a face of its own and no flap, though both its halves are thin.
+    let (a, b, c, d) = ([0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [4.0, 0.0, 0.4], [0.0, 0.0, 0.4]);
+    let wall = [[a, b, c], [a, c, d]];
+    let around = [[b, a, [2.0, 3.0, 0.0]], [d, c, [2.0, 3.0, 0.4]]];
+    assert!(wall.iter().all(|t| census_aspect(t) > 8.0), "the fixture's wall must be thin");
+    assert!(worst_rim_flap_tilt_deg(&[wall, around].concat(), &[a, b, c, d]) < 1e-9);
+    // The fan folded upright still reads its angle, whole or split.
+    let (foot, top) = ([[0.0, 0.0, 0.0], [0.2, 0.0, 0.0]], [0.0, 0.0, 5.0]);
+    let floor = [foot[1], foot[0], [0.1, -3.0, 0.0]];
+    let mid = [0.1, 0.0, 2.5];
+    let whole = vec![[foot[0], foot[1], top], floor];
+    let split = vec![[foot[0], foot[1], mid], [foot[0], mid, top], floor];
+    assert!(worst_rim_flap_tilt_deg(&whole, &foot) > 89.0);
+    assert!(worst_rim_flap_tilt_deg(&split, &foot) > 89.0);
 }
 
 /// Schependomlaan window opening — same strict assertion, SKIP-IF-ABSENT. Models a

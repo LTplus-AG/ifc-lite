@@ -19,7 +19,7 @@
       "bytes": 4872
     },
     "duplex/blob": {
-      "fnv1a64": "47f1e20e62fa6eca",
+      "fnv1a64": "0a276104743a9269",
       "bytes": 1441056
     },
     "duplex/manifest": {
@@ -67,11 +67,11 @@
       "bytes": 1934
     },
     "wall_two_openings/blob": {
-      "fnv1a64": "e35497260405135c",
-      "bytes": 4384
+      "fnv1a64": "949fb4eebd8e2935",
+      "bytes": 2640
     },
     "wall_two_openings/manifest": {
-      "fnv1a64": "ad1321ccd4c0f98a",
+      "fnv1a64": "f4a10103462f7f89",
       "bytes": 1182
     }
   }

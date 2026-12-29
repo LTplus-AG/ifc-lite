@@ -5,6 +5,7 @@
 //! #7633: remote patches sharing a rounded plane key must keep their own boundaries.
 
 use super::*;
+use crate::triangulation::project_to_2d_with_basis;
 use crate::csg::consolidate::conform::emit_plans;
 use crate::csg::ClippingProcessor;
 use crate::mesh::Mesh;

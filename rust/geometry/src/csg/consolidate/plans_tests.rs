@@ -58,6 +58,19 @@ fn issue_7292_unsupported_open_fold_keeps_ordinary_cleanup() {
         "an isolated fold lacks four unique opposed healthy supports");
 }
 
+/// The same fold 64 m out along its own plane. How far a corner may be off the plane
+/// must not grow with coordinates along it (#14824).
+#[test]
+fn issue_7292_unsupported_open_fold_far_out_in_its_plane_keeps_ordinary_cleanup() {
+    let tris = folded_quad_7292(2.0, 1.0 / 65_536.0).map(|t| t.map(|[x, y, z]| [x + 64.0, y, z]));
+    let mut input = tris_to_mesh(&tris);
+    input.plane_tags = None;
+    assert_eq!(super::super::buckets::build(&input).len(), 1, "both planes occupy one bucket");
+    let output = ClippingProcessor::consolidate_coplanar(input);
+    assert_eq!(height_7292(&output, 64.5, 0.5), vec![0.0]);
+    assert_eq!(height_7292(&output, 64.5, -0.5), vec![0.0], "the fold is flattened here too");
+}
+
 #[test]
 fn issue_7292_exact_coplanar_pair_keeps_ordinary_union_eligibility() {
     let tris = folded_quad_7292(2.0, 0.0);

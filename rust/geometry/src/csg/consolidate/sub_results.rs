@@ -66,6 +66,8 @@ pub(super) fn clone_plan(plan: &PlanBucket) -> PlanBucket {
                 changed: false,
                 cached: r.cached.clone(),
                 cached_conformed: None,
+                corners: r.corners.clone(),
+                corners_conformed: None,
             })
             .collect(),
         retry: plan.retry.clone(),
@@ -106,7 +108,9 @@ impl ClippingProcessor {
             mesh, length_unit_scale, preserve_supported, preserve_folds, usage, preserve_connected,
             prism_host, &mut subs,
         )?;
-        close_needle_gaps(&mut outcome.mesh, &subs.dropped, length_unit_scale);
+        if !subs.dropped.is_empty() && !crate::resource::is_stopped() {
+            close_needle_gaps(&mut outcome.mesh, &subs.dropped, length_unit_scale);
+        }
         Some(outcome)
     }
 

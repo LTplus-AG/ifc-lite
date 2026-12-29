@@ -168,6 +168,8 @@ fn issue_14833_cached_conformed_reuses_until_mutated_or_reset() {
             changed: false,
             cached: None,
             cached_conformed: None,
+            corners: None,
+            corners_conformed: None,
         }],
     }];
     let mut seam = SeamMap::new();

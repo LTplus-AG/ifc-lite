@@ -150,6 +150,24 @@ describe('a refused row (LTplus-AG/ifcx-param#94)', () => {
     expect(result.report.counts).toMatchObject({ written: 1, refused: 1 });
   });
 
+  it('requires a value even when the code fills no input (#15851)', () => {
+    const kind = 'duct-valve';
+    const profile = fixture('profiles/duct-valve') as { features: { feature: string; portCode?: string; required: boolean }[] };
+    profile.features.find((f) => f.feature === 'EF000443' && f.portCode === '1')!.required = true;
+    const result = run(request(kind, [
+      product(kind, 'Missing', 1, (p) => {
+        const port = p.EtimClassification[0]!.EtimModellingPorts[1]!;
+        port.EtimModellingFeatures = port.EtimModellingFeatures.filter((f) => f.EtimFeatureCode !== 'EF000443');
+      }),
+      product(kind, 'Empty', 2, (p) => { delete at(p, 'EF000443', 1).EtimValueCode; }),
+      product(kind, 'Unsupported', 3, (p) => { at(p, 'EF000443', 1).EtimValueCode = 'EV999999'; }),
+      product(kind, 'Good', 4, (p) => { delete at(p, 'EF000443', 2).EtimValueCode; }),
+    ], { profile }));
+    expect(Object.keys(rowsOf(result))).toEqual(['Good']);
+    expect([codes(result, 0), codes(result, 1), codes(result, 2)]).toEqual([['required'], ['required'], ['valueCode']]);
+    expect(notes(result, 1)).toContain('noValue');
+  });
+
   it('keeps a product whose class cannot be read among the refused ones', () => {
     const misspelt = product('charging-device', 'BAD', 1, (p) => { Object.assign(p, { EtimClassifications: p.EtimClassification }); delete (p as Partial<TestProduct>).EtimClassification; });
     const noCode = product('charging-device', 'BAD2', 2, (p) => { p.EtimClassification = [{ EtimReleaseVersion: '10.0', EtimClasCode: 'EC002883' } as never]; });
@@ -300,6 +318,39 @@ describe('what a row changes or leaves out is in the report (LTplus-AG/ifcx-para
     // Each of the six is reported, the zero angle too.
     expect(notes(result, 1).filter((c) => c === 'condition')).toHaveLength(6);
     expect(notes(result, 1)).not.toContain('zeroKept');
+  });
+
+  it('counts a conditional zero only once against the shared note limit (#15851)', () => {
+    const kind = 'expansion-vessel';
+    const input = request(kind, [
+      product(kind, 'Thread', 1, (p) => {
+        p.EtimClassification[0]!.EtimModellingPorts[1]!.EtimModellingFeatures.push({ EtimFeatureCode: 'EF010524', EtimValueNumeric: '0' });
+      }),
+      product(kind, 'Next', 2, (p) => {
+        // More than the ten notes kept for each product even when the shared budget runs out.
+        p.ProductDetails.ProductDescriptions = Array.from({ length: 13 }, () => ({ DescriptionLanguage: 'en-GB', MinimalProductDescription: 'again' }));
+      }),
+    ]);
+    const { report } = run(input);
+    expect(report.counts.written).toBe(2);
+    expect(report.rows[0]!.notes.map((n) => n.code)).toContain('condition');
+    const limits = { problems: 1_000, notes: report.counts.notes };
+    expect(importEtim(input, evaluator, limits).report.rows).toEqual(report.rows);
+    expect(() => importEtim(input, evaluator, { ...limits, notes: limits.notes - 1 })).toThrow(/no room for/);
+  });
+
+  it('counts one omitted note when even the zero would be past the limit (#15851)', () => {
+    const kind = 'expansion-vessel';
+    const thread = product(kind, 'Thread', 1, (p) => {
+      p.EtimClassification[0]!.EtimModellingPorts[1]!.EtimModellingFeatures.push({ EtimFeatureCode: 'EF010524', EtimValueNumeric: '0' });
+      for (let i = 0; i < 10; i++) p.EtimClassification.push({ ...p.EtimClassification[0]!, EtimClassCode: `EC90000${i}`, EtimModellingClassCode: `MC90000${i}` });
+    });
+    // A refused product may have a truncated report.
+    const input = request(kind, [thread], { rowIds: new Map([['Thread', 'bad id']]) });
+    const { report } = importEtim(input, evaluator, { problems: 1_000, notes: 10 });
+    expect(report.rows[0]!.written).toBe(false);
+    expect(report.counts.notes).toBe(11);
+    expect(report.rows[0]!.notes.at(-1)).toEqual({ code: 'more', message: 'and 1 more' });
   });
 
   it('maps the five statuses to two', () => {

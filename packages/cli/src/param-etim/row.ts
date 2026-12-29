@@ -50,9 +50,21 @@ export function readRow(product: XProduct, context: RowContext): RowValues {
   }
   applyConditions(row, profile, found);
   for (const feature of profile.features) {
-    if (!feature.required || inputsOf(feature).every((id) => row.cells[id] !== null)) continue;
-    // A value that was refused has its own message.
     const given = found.get(`${feature.classOf} ${placeKey(feature)}`);
+    // Count only the final note. A provisional zero could itself be past the report limit.
+    if (feature.type === 'number') {
+      const cell = row.cells[feature.to];
+      if (cell === 0 || (cell && typeof cell === 'object' && 'q' in cell && cell.q === '0')) {
+        row.notes.add({ code: 'zeroKept', path: given?.path, message: `${placeKey(feature)} is zero, which is a possible value, and is taken over` });
+      }
+    }
+    if (!feature.required) continue;
+    // A code checked against an accept list fills no cell.
+    const present = feature.to === undefined
+      ? given?.values.EtimValueCode !== undefined
+      : inputsOf(feature).every((id) => row.cells[id] !== null);
+    if (present) continue;
+    // A value that was refused has its own message.
     if (given && row.problems.has(({ path = '' }) => path === given.path || path.startsWith(`${given.path}/`))) continue;
     row.problems.add({ code: 'required', path: given?.path ?? entry.path, message: `${placeKey(feature)} is needed and has no value` });
   }
@@ -186,7 +198,6 @@ function convert(row: RowValues, feature: Feature, given: XFeature, context: Row
     case 'number': {
       const value = decimal(0);
       if (value === '0' && feature.zeroIsUndefined) return note('zero', 'is zero and read as not stated');
-      if (value === '0') note('zeroKept', 'is zero, which is a possible value, and is taken over');
       return set(feature.to, value);
     }
     case 'range':
@@ -242,7 +253,6 @@ function applyConditions(row: RowValues, profile: Profile, found: Map<string, XF
       const cell = row.cells[input];
       row.cells[input] = null;
       const path = found.get(`${feature.classOf} ${placeKey(feature)}`)?.path;
-      row.notes.drop((n) => n.code === 'zeroKept' && n.path === path);
       if (cell === null || cell === undefined) continue;
       row.notes.add({ code: 'condition', path, message: `${placeKey(feature)} is left out: it counts only when ${feature.onlyWhen.input} is ${feature.onlyWhen.is.map((v) => shown(v)).join(' or ')}` });
     }

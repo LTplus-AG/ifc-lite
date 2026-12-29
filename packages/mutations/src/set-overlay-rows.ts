@@ -110,7 +110,7 @@ function propertyEdit(row: Fields, name: string, setName: string): PropertyMutat
     ...(blindFrom && { blindFrom }), ...(blindDetached?.length && { blindDetached }),
     ...(origin && { renamedFrom: origin }),
   };
-  if (row.operation === 'DELETE') return { operation: 'DELETE', ...rename };
+  if (row.operation === 'DELETE') return { operation: 'DELETE', ...rename, ...(row.laterSet === true && { laterSet: true as const }) };
   const [read] = propertyRows([{ ...row, name, type: row.valueType }], setName);
   if (!read) return undefined;
   const { value, type, unit, dataType } = read;

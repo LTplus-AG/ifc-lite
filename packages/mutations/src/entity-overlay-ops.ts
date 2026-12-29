@@ -250,7 +250,8 @@ function unstashEntityOverlay(ctx: EntityOverlayStateRefs, expressId: number): v
   for (const key of stash.deletedPsetKeys) ctx.deletedPsets.add(key);
   for (const key of stash.deletedQsetKeys) ctx.deletedQsets.add(key);
 
-  restoreEntityHistory(ctx.mutationHistory, expressId, stash.historyEntries);
+  const link = stash.createdEntity?.type.toUpperCase() === 'IFCRELDEFINESBYPROPERTIES';
+  restoreEntityHistory(ctx.mutationHistory, expressId, stash.historyEntries, link ? stash.historyAnchors : undefined);
   bumpHistoryRewrites(ctx.mutationHistory, historyRewriteCount(ctx.mutationHistory) + 1);
 }
 

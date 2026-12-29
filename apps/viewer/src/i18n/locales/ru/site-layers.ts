@@ -106,4 +106,11 @@ export const siteLayersRu = {
   "siteContext.roads.unstated": "Не показаны, так как источник не указывает, лежит ли дорога на земле: {count}",
   "siteContext.roads.none": "На рельефе не показано ни одной дороги.",
   "siteContext.roads.failed": "Не удалось разместить дороги на рельефе.",
+  "siteContext.worldwide.detailedWithin": "{source}: доступно в радиусе до {radius} м.",
+  "siteContext.worldwide.unknownCrs": "{crs} не является известной картографической системой координат, поэтому положение проекта определить нельзя. Исправьте её в разделе «Участок → Расположение».",
+  "siteContext.worldwide.openLocation": "Открыть «Расположение»",
+  "siteContext.noLocation.title": "Расположение модели",
+  "siteContext.noLocation.text": "У этой модели нет расположения. Добавьте его, чтобы увидеть модель на карте и в её окружении.",
+  "siteContext.noLocation.add": "Добавить расположение",
+  "siteContext.noLocation.dismiss": "Скрыть подсказку о расположении",
 } as const;

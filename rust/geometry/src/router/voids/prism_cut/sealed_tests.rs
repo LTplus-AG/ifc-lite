@@ -76,6 +76,29 @@ fn an_opening_with_a_solid_that_goes_through_is_not_split_14136() {
     assert!((removed - (FORMER + 0.25 * 0.4)).abs() < 1.0e-4, "removed {removed}");
 }
 
+/// Neither shell of a mixed opening can be taken out, but the enclosed
+/// shell still blocks a different former even when it precedes that former.
+#[test]
+fn a_mixed_opening_blocks_contacts_in_either_order_14136() {
+    let host = slab(2.0, axis_frame());
+    let at = |x| framed_box_mesh([x, 0.0, -0.2], axis_frame(), [0.25, 0.25, 0.1]);
+    let mut mixed = at(-1.0);
+    mixed.merge(&framed_box_mesh([1.0, 0.0, -0.2], axis_frame(), [0.25, 0.25, 0.4]));
+    for first in [true, false] {
+        let pair = |x| {
+            let mut openings = vec![vertical(mixed.clone()), vertical(at(x))];
+            if !first {
+                openings.reverse();
+            }
+            ctx_of(openings)
+        };
+        assert!(super::split(&host, &pair(-0.5), Default::default()).is_none(), "touching");
+        let split = super::split(&host, &pair(0.0), Default::default()).expect("clear");
+        assert_eq!(split.cavities.0.len(), 1);
+        assert_eq!(split.rest.openings.len(), 1);
+    }
+}
+
 /// The top face of `host` keeps an outline edge that the side face splits at a
 /// point 5 um off the line, as the boolean-operand hygiene leaves it.
 fn with_dropped_sliver(mut host: Mesh, outward: [f64; 3]) -> Mesh {
@@ -114,6 +137,23 @@ fn cavities_join_a_closed_host_where_hygiene_dropped_a_sliver_14136() {
     crate::mesh_orient::orient_mesh_outward(&mut cut);
     let removed = mesh_volume(&host) - mesh_volume(&cut);
     assert!((removed - 9.0 * FORMER).abs() < 1.0e-3 * FORMER, "removed {removed}");
+}
+
+#[test]
+fn idle_cut_reports_the_repaired_triangle_count_14136() {
+    use super::contact_tests::{block, cells};
+    let lines: &[f64] = &[-2.0, -0.5, 0.5, 2.0];
+    let slab = cells([lines, lines, &[-0.4, 0.0]], |[x, y, _]| x != 1 || y != 1);
+    let host = with_dropped_sliver(slab, [1.0, 0.0, 0.0]);
+    let ctx = ctx_of(vec![vertical(block([-0.2, -0.2, -0.5], [0.2, 0.2, 0.1]))]);
+    assert!(super::super::idle::all_idle(&host, &ctx), "the shaft already exists");
+    let before = host.triangle_count();
+    let router = GeometryRouter::new();
+    let cut = router.apply_void_context(host, &ctx, 14136);
+    assert_eq!(cut.triangle_count(), before + 1, "repair splits the other side of the seam");
+    let diagnostics = router.take_host_opening_diagnostics();
+    assert_eq!(diagnostics[&14136].tris_before, Some(before));
+    assert_eq!(diagnostics[&14136].tris_after, Some(cut.triangle_count()));
 }
 
 fn splits(host: &Mesh, openings: Vec<CutterKind>) -> bool {

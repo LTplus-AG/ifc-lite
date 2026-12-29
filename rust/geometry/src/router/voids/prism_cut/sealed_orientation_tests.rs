@@ -114,3 +114,17 @@ fn cavities_the_cut_host_makes_unaffordable_are_not_added_to_it_14136() {
     let split = split_off(&divided_slab(1), &grid_of_400()).expect("affordable");
     assert!(split.cavities.rejoin(divided_slab(75), true).is_none());
 }
+
+/// 8,191 host bodies plus the former use 2^26 box comparisons alone.
+/// Even the first winding sum would turn every cavity back into a solid.
+#[test]
+fn host_components_count_toward_the_cavity_budget_14136() {
+    let body = slab();
+    let mut host = body.clone();
+    for i in 1..8191 {
+        host.merge(&moved(&body, [5.0 * f64::from(i % 128), 5.0 * f64::from(i / 128), 0.0]));
+    }
+    let cavity = block([-0.25, -0.25, -0.25], [0.25, 0.25, -0.125]);
+    let split = split_off(&host, &[cavity]).expect("one enclosed former");
+    assert!(split.cavities.rejoin(host, false).is_none(), "leave the whole opening to the cut stages");
+}

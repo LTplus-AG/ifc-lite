@@ -35,9 +35,9 @@ const SAMPLES: usize = 8;
 /// of many nested shells costs at most this much, never `O(C^2 * T)`.
 pub(super) const NESTING_WORK_BUDGET: usize = 1 << 26;
 
-/// Whether [`cavities`] can tell `count` cavities from solids in a mesh whose
-/// other shells have `triangles` triangles, with `shells` shells in all. Asked
-/// before a cavity is made, so an eighth is kept for what later passes add.
+/// Preliminary limit on candidate-to-shell comparisons and host triangle
+/// visits. This omits host component pairs and other nesting work, so the
+/// caller must still verify the actual winding of the combined mesh.
 pub(crate) fn affords_cavities(count: usize, shells: usize, triangles: usize) -> bool {
     let each = shells.saturating_add(SAMPLES.saturating_mul(triangles));
     count.saturating_mul(each) <= NESTING_WORK_BUDGET - NESTING_WORK_BUDGET / 8
@@ -102,6 +102,13 @@ fn cavities(spans: &[ClosedSpan], tris: &[usize], tri: &dyn Fn(usize) -> Tri) ->
     if spans.len() < 2 || !has(1) || !has(-1) {
         return None;
     }
+    // Charge all box rows before walking any. Even an exact fit leaves no
+    // room for the winding sum needed to identify a single cavity (#14136).
+    let rows = spans.iter().filter(|s| s.authored != 0 && s.start < s.end).count();
+    let mut work = rows.saturating_mul(spans.len());
+    if work >= NESTING_WORK_BUDGET {
+        return None;
+    }
     let members = |c: &ClosedSpan| &tris[c.start..c.end];
     let boxes: Vec<([f64; 3], [f64; 3])> = spans
         .iter()
@@ -118,7 +125,6 @@ fn cavities(spans: &[ClosedSpan], tris: &[usize], tri: &dyn Fn(usize) -> Tri) ->
             (lo, hi)
         })
         .collect();
-    let mut work = 0usize;
     let mut out = vec![false; spans.len()];
     // Refilled per candidate, allocated once per mesh.
     let mut in_box: Vec<usize> = Vec::new();
@@ -136,10 +142,6 @@ fn cavities(spans: &[ClosedSpan], tris: &[usize], tri: &dyn Fn(usize) -> Tri) ->
             let (lo, hi) = boxes[o];
             (0..3).all(|k| boxes[c].0[k] >= lo[k] && boxes[c].1[k] <= hi[k])
         }));
-        work = work.saturating_add(spans.len());
-        if work > NESTING_WORK_BUDGET {
-            return None;
-        }
         if !in_box.iter().any(|&o| spans[o].authored == -span.authored) {
             continue;
         }

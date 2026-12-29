@@ -15,10 +15,11 @@ pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext, ele
     if !all_idle(host, ctx) {
         return None;
     }
-    let triangles = host.triangle_count();
-    execution.record_host_cut_effect(element_id, triangles, triangles, 0, world_host_bounds(host));
     // A cut would have closed the seams a host comes with.
     let mut mesh = close_dropped_slivers(host).unwrap_or_else(|| host.clone());
+    execution.record_host_cut_effect(
+        element_id, host.triangle_count(), mesh.triangle_count(), 0, world_host_bounds(host),
+    );
     // As after any cut: a host with openings is not shared.
     mesh.instance_meta = None;
     mesh.plane_tags = None;

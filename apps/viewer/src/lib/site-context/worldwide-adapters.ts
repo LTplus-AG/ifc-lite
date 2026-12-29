@@ -10,7 +10,7 @@ export const AREA_ADAPTERS: Readonly<Record<string, { provider: string; maxWidth
   'berlin-lod2': { provider: 'berlin-lod2', maxWidth: 1000 },
   'berlin-dgm1': { provider: 'berlin-dgm1', maxWidth: 1000 },
   'helsinki-v1': { provider: 'helsinki', maxWidth: 1000 },
-  'ea-dtm-cog-v1': { provider: 'england-cog', maxWidth: 1000 },
+  'ea-dtm-cog-v1': { provider: 'england-cog', maxWidth: 1120 },
   'pdok-ahn-wcs-v1': { provider: 'pdok-ahn', maxWidth: 1200 },
   'bev-als-dtm-cog-v1': { provider: 'bev-als', maxWidth: 1200 },
   'bev-als-dtm-cog-v1-trieste': { provider: 'bev-als-trieste', maxWidth: 1200 },

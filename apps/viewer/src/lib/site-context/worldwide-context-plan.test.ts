@@ -5,8 +5,8 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { configureCrsLoaders } from '@ifc-lite/geo';
-import { WORLDWIDE_CONTEXT_CATALOG } from '@ifc-lite/site-context';
-import { datumGrid, WESTERTOREN } from '@/test/datum-grid';
+import * as siteContext from '@ifc-lite/site-context';
+import { datumGrid, WESTERTOREN, zeroShiftGrid } from '@/test/datum-grid';
 import proj4 from 'proj4';
 import { deferred } from '@/test/race';
 import { writeArrayBuffer } from 'geotiff';
@@ -29,6 +29,8 @@ import * as worldwideContextPlan from './worldwide-context-plan';
 import { requestCell } from './request-boxes';
 import { AREA_ADAPTERS } from './worldwide-adapters';
 import { canFreezeContextModel } from './site-context-freeze-export';
+
+const { WORLDWIDE_CONTEXT_CATALOG } = siteContext;
 
 type Point = readonly [number, number];
 type Bounds = CoordinateInfo['shiftedBounds'];
@@ -322,6 +324,18 @@ test('extractTerrainGroundGrid selects the spatially containing and complete gri
     assert.ok(preferredGrid);
     assert.equal(preferredGrid.minE, 450_050);
     assert.equal(preferredGrid.heights[0], 333);
+    assert.equal(preferredGrid.sourceDatasetId, undefined, 'terrain without a declared source names none');
+
+    // The dataset travels with the heights, so that a building is measured only on a surface that belongs to them.
+    const named = (...ids: string[]) => {
+      const { frame } = WORLDWIDE_CONTEXT_CATALOG.datasets[0];
+      const sources = ids.map(datasetId => ({ id: datasetId, providerId: 'test', datasetId, release: null, frame, rights: WORLDWIDE_CONTEXT_CATALOG.datasets[0].rights, operation: { kind: 'unknown' as const, description: '', accuracyMetres: null }, provenance: {} }));
+      const coverage = { status: 'complete' as const, requestedExtent: null, receivedExtent: null, reasons: [] };
+      useViewerStore.setState({ siteContextModels: new Map([['t-complete-small', { ...completeSmall.info, snapshot: { frame: { crs: 'EPSG:32632', verticalCrs: 'EPSG:3855', origin: [450_050, 5_250_050, 333], axes: 'east-north-up' as const, unit: 'metre' as const }, sources, coverage } }]]) });
+      return extractTerrainGroundGrid('EPSG:32632', 4, [450_200, 5_250_200])?.sourceDatasetId;
+    };
+    assert.equal(named('dtm'), 'dtm');
+    assert.equal(named('dtm', 'other'), undefined, 'a mix of sources is none of them');
   } finally {
     useViewerStore.setState({ models: new Map(), siteContextModels: new Map() });
   }
@@ -798,6 +812,22 @@ test('Austrian terrain is never put under a project with foreign heights or none
     assert.deepEqual(planned.unavailable, []);
     if (!datum) assert.deepEqual(planned.heightReferences, ['EPSG:5778', 'EPSG:8881', 'EPSG:9274', 'EPSG:3855']);
   }
+});
+
+test('an English project with ODN heights gets the English terrain at every radius, and the worldwide one behind it', async t => {
+  restoreAfter(t);
+  configureCrsLoaders({ gridFile: async () => zeroShiftGrid() });
+  // Westminster, Cornwall and Northumberland: the box is widest where the grid is turned most against north.
+  for (const at of [[530_000, 179_700], [200_000, 60_000], [400_000, 640_000]] satisfies Point[]) for (const radius of [100, 200, 300, 500]) {
+    const { layers } = await planFor(placedModel('england', 'EPSG:27700', at, 'ODN'), radius);
+    const terrain = layers.find(layer => layer.kind === 'terrain');
+    assert.deepEqual([terrain?.dataset.datasetId, terrain?.fallback?.dataset.datasetId], ['ea-lidar-composite-dtm-1m-cog', 'copernicus-dsm-30m'], `${at}, ${radius} m`);
+    assert.ok(terrain?.bounds);
+    const [west, south, east, north] = terrain.bounds, side = Math.max(east - west, north - south);
+    // Above 1,000 m the reader takes the terrain every 2 m, above 1,120 m it refuses.
+    assert.ok(radius === 500 ? side > 1_000 && side <= 1_118 : side <= 718, `${at}, ${radius} m: ${side} m`);
+  }
+  assert.equal(siteContext.ENGLAND_TERRAIN_DATASET_ID, 'ea-lidar-composite-dtm-1m-cog');
 });
 
 test('Copernicus and Overture stay marked as approximate behind an operator service', async t => {

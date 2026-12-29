@@ -20,15 +20,18 @@ import {
   vec3,
   EPSILON,
   getAxisNormal,
-  signedDistanceToPlane,
   projectTo2D,
   projectTo2DBasis,
 } from './math.js';
 import { PolygonBuilder } from './polygon-builder.js';
 import { OpenSurfaceIndex } from './open-surface.js';
 import { cutPointNoiseCoord } from './cut-noise.js';
-import { intersectTrianglePlane, vertexPlaneEpsilon, viewedSide } from './plane-side.js';
+import { intersectTrianglePlane, viewedSide } from './plane-side.js';
 import { yieldForPaint } from '@ifc-lite/data/yield';
+
+/** Matches `PLANE_EPSILON` and the float32 ULP scale in `plane-side.ts`. */
+const PLANE_EPSILON = 1e-5;
+const TWO_POW_NEG_22 = 2 ** -22;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // SECTION CUTTER CLASS
@@ -43,6 +46,8 @@ export class SectionCutter {
   private viewed: 1 | -1;
   /** Set when `config.customPlane` is supplied — disables cardinal projection. */
   private customPlane: SectionPlaneConfig['customPlane'];
+  /** Reusable per-vertex plane-side scratch buffer (1 = viewed side, 0 = far side). */
+  private vertexSides = new Uint8Array(0);
 
   constructor(private config: SectionPlaneConfig) {
     this.axis = config.axis;
@@ -51,22 +56,9 @@ export class SectionCutter {
     this.customPlane = config.customPlane;
 
     if (this.customPlane) {
-      // Arbitrary-normal mode (issue #243). Use the explicit plane equation
-      // verbatim; cardinal `axis` / `position` are still kept as a fallback
-      // for legacy SVG export but the cutter math from here on uses
-      // `customPlane.normal` + `customPlane.distance`.
       this.planeNormal = this.customPlane.normal;
       this.planeDistance = this.customPlane.distance;
     } else {
-      // Plane equation `dot(x, n) = d` describes the same plane regardless of
-      // which side is "kept", so we always use the unflipped normal here. Using
-      // `getAxisNormal(axis, true)` flips the normal but leaves `position`
-      // unchanged, which describes a DIFFERENT plane (e.g. y = 10 vs y = -10).
-      // That mismatch is exactly what produced "flipped → empty 2D canvas":
-      // the cutter looked for intersections at y = -position, far outside the
-      // model, so no triangles intersected. The `flipped` flag is still kept
-      // and used by `projectTo2D` below to mirror the U axis so the resulting
-      // drawing stays oriented correctly when viewed from the opposite side.
       this.planeNormal = getAxisNormal(config.axis, false);
       this.planeDistance = config.position;
     }
@@ -78,19 +70,19 @@ export class SectionCutter {
   cutMeshes(meshes: MeshData[]): SectionCutResult {
     const startTime = performance.now();
 
-    const segmentArrays: CutSegment[][] = [];
+    const allSegments: CutSegment[] = [];
     let totalTriangles = 0;
     let intersectedTriangles = 0;
 
-    for (const mesh of meshes) {
-      const result = this.cutSingleMesh(mesh);
-      segmentArrays.push(result.segments);
+    for (let i = 0; i < meshes.length; i++) {
+      const result = this.cutSingleMesh(meshes[i]);
+      const segs = result.segments;
+      for (let k = 0; k < segs.length; k++) {
+        allSegments.push(segs[k]);
+      }
       totalTriangles += result.trianglesProcessed;
       intersectedTriangles += result.trianglesIntersected;
     }
-
-    // Flatten all segments at once (more efficient than repeated push(...spread))
-    const allSegments = segmentArrays.flat();
 
     const openSurfaceSegments = new Set<CutSegment>();
     const polygons = new PolygonBuilder().buildPolygons(allSegments, new OpenSurfaceIndex(meshes), openSurfaceSegments);
@@ -116,10 +108,82 @@ export class SectionCutter {
    */
   cutSingleMesh(mesh: MeshData): MeshCutResult {
     const segments: CutSegment[] = [];
-    if (this.config.sectionExcludedIds?.has(mesh.expressId)) return { segments, trianglesProcessed: 0, trianglesIntersected: 0 };
+    if (this.config.sectionExcludedIds?.has(mesh.expressId)) {
+      return { segments, trianglesProcessed: 0, trianglesIntersected: 0 };
+    }
     const { positions, indices, expressId, ifcType, modelIndex, origin, color, materialId } = mesh;
 
     const triangleCount = indices.length / 3;
+    if (triangleCount === 0) {
+      return { segments, trianglesProcessed: 0, trianglesIntersected: 0 };
+    }
+
+    const nx = this.planeNormal.x;
+    const ny = this.planeNormal.y;
+    const nz = this.planeNormal.z;
+    const dist = this.planeDistance;
+    const viewed = this.viewed;
+    const hasOrigin = origin !== undefined;
+    const ox = hasOrigin ? origin[0] : 0;
+    const oy = hasOrigin ? origin[1] : 0;
+    const oz = hasOrigin ? origin[2] : 0;
+
+    // Pre-classify each vertex once when `positions` is not larger than `indices`
+    // (avoids redundant per-triangle work and fast-rejects non-straddling meshes).
+    const vertexCount = Math.floor(positions.length / 3);
+    const useVertexSides = vertexCount > 0 && vertexCount <= indices.length;
+    let sides: Uint8Array | null = null;
+
+    if (useVertexSides) {
+      if (this.vertexSides.length < vertexCount) {
+        this.vertexSides = new Uint8Array(vertexCount);
+      }
+      sides = this.vertexSides;
+      let hasViewed = false;
+      let hasFar = false;
+
+      for (let v = 0; v < vertexCount; v++) {
+        const b = v * 3;
+        const px = positions[b];
+        const py = positions[b + 1];
+        const pz = positions[b + 2];
+        const d = hasOrigin
+          ? (px + ox) * nx + (py + oy) * ny + (pz + oz) * nz - dist
+          : px * nx + py * ny + pz * nz - dist;
+        const eps = Math.max(
+          PLANE_EPSILON,
+          (Math.abs(nx * px) + Math.abs(ny * py) + Math.abs(nz * pz)) * TWO_POW_NEG_22,
+        );
+        if (d * viewed > eps) {
+          sides[v] = 1;
+          hasViewed = true;
+        } else {
+          sides[v] = 0;
+          hasFar = true;
+        }
+      }
+
+      if (!hasViewed) {
+        return { segments, trianglesProcessed: triangleCount, trianglesIntersected: 0 };
+      }
+      if (!hasFar) {
+        let allInBounds = true;
+        for (let k = 0; k < indices.length; k++) {
+          if (indices[k] >= vertexCount) {
+            allInBounds = false;
+            break;
+          }
+        }
+        if (allInBounds) {
+          return { segments, trianglesProcessed: triangleCount, trianglesIntersected: 0 };
+        }
+      }
+    }
+
+    const epsSq = EPSILON * EPSILON;
+    const resolvedType = ifcType || 'Unknown';
+    const resolvedModel = modelIndex || 0;
+    const customPlane = this.customPlane;
     let intersectedCount = 0;
 
     for (let t = 0; t < triangleCount; t++) {
@@ -127,49 +191,82 @@ export class SectionCutter {
       const i1 = indices[t * 3 + 1];
       const i2 = indices[t * 3 + 2];
 
-      // Get triangle vertices in WORLD space (positions are stored in the
-      // element's local frame; world = origin + local). The section plane is
-      // world-space, so we must lift each vertex by the per-mesh origin.
-      const v0 = this.getVertex(positions, i0, origin);
-      const v1 = this.getVertex(positions, i1, origin);
-      const v2 = this.getVertex(positions, i2, origin);
+      if (sides !== null) {
+        const s0 = i0 < vertexCount ? sides[i0] : 0;
+        const s1 = i1 < vertexCount ? sides[i1] : 0;
+        const s2 = i2 < vertexCount ? sides[i2] : 0;
+        if (s0 === s1 && s1 === s2) continue;
+      }
 
-      // Compute signed distances from plane
-      const d0 = signedDistanceToPlane(v0, this.planeNormal, this.planeDistance);
-      const d1 = signedDistanceToPlane(v1, this.planeNormal, this.planeDistance);
-      const d2 = signedDistanceToPlane(v2, this.planeNormal, this.planeDistance);
+      const b0 = i0 * 3;
+      const b1 = i1 * 3;
+      const b2 = i2 * 3;
+      const p0x = positions[b0], p0y = positions[b0 + 1], p0z = positions[b0 + 2];
+      const p1x = positions[b1], p1y = positions[b1 + 1], p1z = positions[b1 + 2];
+      const p2x = positions[b2], p2y = positions[b2 + 1], p2z = positions[b2 + 2];
 
-      // Each vertex's plane tolerance is the float32 noise of its signed
-      // distance, read off its LOCAL (pre-origin) coordinates along the plane
-      // normal, never the world-lifted ones: a small element far from the
-      // model origin keeps a tight tolerance (#2622). See `vertexPlaneEpsilon`.
-      const n = this.planeNormal;
-      const e0 = vertexPlaneEpsilon(positions, i0, n);
-      const e1 = vertexPlaneEpsilon(positions, i1, n);
-      const e2 = vertexPlaneEpsilon(positions, i2, n);
+      const w0x = hasOrigin ? p0x + ox : p0x;
+      const w0y = hasOrigin ? p0y + oy : p0y;
+      const w0z = hasOrigin ? p0z + oz : p0z;
+      const w1x = hasOrigin ? p1x + ox : p1x;
+      const w1y = hasOrigin ? p1y + oy : p1y;
+      const w1z = hasOrigin ? p1z + oz : p1z;
+      const w2x = hasOrigin ? p2x + ox : p2x;
+      const w2y = hasOrigin ? p2y + oy : p2y;
+      const w2z = hasOrigin ? p2z + oz : p2z;
+
+      const d0 = w0x * nx + w0y * ny + w0z * nz - dist;
+      const d1 = w1x * nx + w1y * ny + w1z * nz - dist;
+      const d2 = w2x * nx + w2y * ny + w2z * nz - dist;
+
+      const e0 = Math.max(
+        PLANE_EPSILON,
+        (Math.abs(nx * p0x) + Math.abs(ny * p0y) + Math.abs(nz * p0z)) * TWO_POW_NEG_22,
+      );
+      const e1 = Math.max(
+        PLANE_EPSILON,
+        (Math.abs(nx * p1x) + Math.abs(ny * p1y) + Math.abs(nz * p1z)) * TWO_POW_NEG_22,
+      );
+      const e2 = Math.max(
+        PLANE_EPSILON,
+        (Math.abs(nx * p2x) + Math.abs(ny * p2y) + Math.abs(nz * p2z)) * TWO_POW_NEG_22,
+      );
+
+      if (sides === null) {
+        const s0 = d0 * viewed > e0;
+        const s1 = d1 * viewed > e1;
+        const s2 = d2 * viewed > e2;
+        if (s0 === s1 && s1 === s2) continue;
+      }
+
       const intersection = intersectTrianglePlane(
-        v0, v1, v2, d0, d1, d2, e0, e1, e2, this.viewed,
+        vec3(w0x, w0y, w0z),
+        vec3(w1x, w1y, w1z),
+        vec3(w2x, w2y, w2z),
+        d0, d1, d2, e0, e1, e2, viewed,
       );
 
       if (intersection) {
         intersectedCount++;
 
-        // Project 3D points to 2D. For face-picked custom planes use the
-        // explicit basis so the polygon coordinates match the lift the
-        // cap renderer applies — see `projectTo2DBasis` in math.ts.
-        const p0_2d = this.customPlane
-          ? projectTo2DBasis(intersection.p0, this.customPlane.origin, this.customPlane.tangent, this.customPlane.bitangent)
+        const p0_2d = customPlane
+          ? projectTo2DBasis(intersection.p0, customPlane.origin, customPlane.tangent, customPlane.bitangent)
           : projectTo2D(intersection.p0, this.axis, this.flipped);
-        const p1_2d = this.customPlane
-          ? projectTo2DBasis(intersection.p1, this.customPlane.origin, this.customPlane.tangent, this.customPlane.bitangent)
+        const p1_2d = customPlane
+          ? projectTo2DBasis(intersection.p1, customPlane.origin, customPlane.tangent, customPlane.bitangent)
           : projectTo2D(intersection.p1, this.axis, this.flipped);
 
-        // Skip degenerate segments
         const dx = p1_2d.x - p0_2d.x;
         const dy = p1_2d.y - p0_2d.y;
-        if (dx * dx + dy * dy < EPSILON * EPSILON) {
+        if (dx * dx + dy * dy < epsSq) {
           continue;
         }
+
+        const maxLocal = Math.max(
+          Math.abs(p0x), Math.abs(p0y), Math.abs(p0z),
+          Math.abs(p1x), Math.abs(p1y), Math.abs(p1z),
+          Math.abs(p2x), Math.abs(p2y), Math.abs(p2z),
+        );
 
         segments.push({
           p0: intersection.p0,
@@ -177,15 +274,12 @@ export class SectionCutter {
           p0_2d,
           p1_2d,
           entityId: expressId,
-          ifcType: ifcType || 'Unknown',
-          modelIndex: modelIndex || 0,
-          // Per-layer colour and IfcMaterial: the polygon builder splits on both.
+          ifcType: resolvedType,
+          modelIndex: resolvedModel,
           color,
           ...(materialId !== undefined ? { materialId } : {}),
-          // LOCAL (pre-origin) magnitude behind the noise of `p0_2d`/`p1_2d`,
-          // for the polygon builder's weld tolerance; see the field in types.ts.
           localMaxCoord: cutPointNoiseCoord(
-            positions, i0, i1, i2, this.config, this.localMaxCoord(positions, i0, i1, i2), intersection,
+            positions, i0, i1, i2, this.config, maxLocal, intersection,
           ),
         });
       }
@@ -196,45 +290,6 @@ export class SectionCutter {
       trianglesProcessed: triangleCount,
       trianglesIntersected: intersectedCount,
     };
-  }
-
-  /**
-   * Get vertex from positions array
-   */
-  private getVertex(
-    positions: Float32Array,
-    index: number,
-    origin?: [number, number, number],
-  ): Vec3 {
-    const base = index * 3;
-    return origin
-      ? vec3(
-          positions[base] + origin[0],
-          positions[base + 1] + origin[1],
-          positions[base + 2] + origin[2],
-        )
-      : vec3(positions[base], positions[base + 1], positions[base + 2]);
-  }
-
-  /**
-   * Max |coordinate| of a triangle's LOCAL (pre-origin) vertex positions —
-   * the `Float32Array` values exactly as stored, before the per-mesh RTC
-   * `origin` translation. This is the quantity float32 rounding noise
-   * actually scales with; deliberately does NOT take `origin` as a
-   * parameter so a future edit can't accidentally fold it back in.
-   */
-  private localMaxCoord(positions: Float32Array, i0: number, i1: number, i2: number): number {
-    let m = 0;
-    for (const i of [i0, i1, i2]) {
-      const base = i * 3;
-      const ax = Math.abs(positions[base]);
-      const ay = Math.abs(positions[base + 1]);
-      const az = Math.abs(positions[base + 2]);
-      if (ax > m) m = ax;
-      if (ay > m) m = ay;
-      if (az > m) m = az;
-    }
-    return m;
   }
 }
 
@@ -265,28 +320,30 @@ export async function cutMeshesStreaming(
   const cutter = new SectionCutter(config);
   const startTime = performance.now();
 
-  const allSegmentArrays: CutSegment[][] = [];
+  const allSegments: CutSegment[] = [];
   let totalTriangles = 0;
   let intersectedTriangles = 0;
   let lastYield = performance.now();
 
-  for (let i = 0; i < meshes.length; i += batchSize) {
-    const batch = meshes.slice(i, Math.min(i + batchSize, meshes.length));
-    const batchSegmentArrays: CutSegment[][] = [];
+  const step = Number.isFinite(batchSize) ? Math.max(1, Math.trunc(batchSize)) : Math.max(1, meshes.length);
 
-    for (const mesh of batch) {
-      const result = cutter.cutSingleMesh(mesh);
-      batchSegmentArrays.push(result.segments);
+  for (let i = 0; i < meshes.length; i += step) {
+    const end = Math.min(i + step, meshes.length);
+    const batchSegments: CutSegment[] = [];
+
+    for (let m = i; m < end; m++) {
+      const result = cutter.cutSingleMesh(meshes[m]);
+      const segs = result.segments;
+      for (let k = 0; k < segs.length; k++) {
+        const seg = segs[k];
+        batchSegments.push(seg);
+        allSegments.push(seg);
+      }
       totalTriangles += result.trianglesProcessed;
       intersectedTriangles += result.trianglesIntersected;
     }
 
-    // Flatten batch for progress callback
-    const batchSegments = batchSegmentArrays.flat();
-    allSegmentArrays.push(batchSegments);
-
-    // Report progress
-    const progress = Math.min(1, (i + batch.length) / meshes.length);
+    const progress = Math.min(1, end / meshes.length);
     onSegments?.(batchSegments, progress);
 
     const now = performance.now();
@@ -295,8 +352,6 @@ export async function cutMeshesStreaming(
       lastYield = performance.now();
     }
   }
-
-  const allSegments = allSegmentArrays.flat();
 
   const openSurfaceSegments = new Set<CutSegment>();
   const polygons = new PolygonBuilder().buildPolygons(allSegments, new OpenSurfaceIndex(meshes), openSurfaceSegments);

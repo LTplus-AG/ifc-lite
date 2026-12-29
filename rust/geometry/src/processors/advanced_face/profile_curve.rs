@@ -7,11 +7,11 @@
 //! doing so would enclose another area. If the edge sampler hits its cap,
 //! follow smooth curves by bounding each chord against its Bézier pieces.
 
-use super::bspline_budget::{curve_visits, note_curve_capped, CURVE_TERMS_PER_VISIT};
+use super::bspline_budget::{curve_visits, note_curve_capped, CURVE_TERMS_PER_VISIT, MAX_BSPLINE_EDGE_SEGMENTS};
 use super::curves::{parse_bspline_curve, parse_curve_knots, sample_whole, BSplineCurve};
 use super::curve_breaks::chord_distance;
 use crate::math::tol;
-use crate::{Error, Point3, Result, TessellationQuality, Vector3};
+use crate::{scale_segments, Error, Point3, Result, TessellationQuality, Vector3};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
 /// A whole `IfcBSplineCurveWithKnots` / `IfcRationalBSplineCurveWithKnots`
@@ -39,18 +39,22 @@ pub(crate) fn sample_bspline_profile_curve(
         .flatten()
         .filter(|parsed| has_consistent_knots(parsed) && has_positive_multiplicities(curve))
         .ok_or_else(|| refused(curve.id))?;
-    let samples = sample_whole(&parsed, decoder, quality);
-    if parsed.overflowed() {
-        return Err(refused(curve.id));
-    }
-    if !parsed.degraded() {
-        return (samples.len() >= 2).then_some(samples).ok_or_else(|| refused(curve.id));
-    }
-    // Retain the refusal for a capped polygonal chain. Smooth curves can
-    // have many more knots than the number of chords they need (#14782).
-    if degree == 1 {
-        note_curve_capped();
-        return Err(refused(curve.id));
+    // The edge sampler can miss smooth bends even just below its short-span
+    // probe limit (#14782). Bound those chords before accepting a coarse grid.
+    let cap = scale_segments(MAX_BSPLINE_EDGE_SEGMENTS, 1, MAX_BSPLINE_EDGE_SEGMENTS, quality);
+    if degree == 1 || points - degree <= cap {
+        let samples = sample_whole(&parsed, decoder, quality);
+        if parsed.overflowed() {
+            return Err(refused(curve.id));
+        }
+        if !parsed.degraded() {
+            return (samples.len() >= 2).then_some(samples).ok_or_else(|| refused(curve.id));
+        }
+        // A capped polygonal chain lost authored corners.
+        if degree == 1 {
+            note_curve_capped();
+            return Err(refused(curve.id));
+        }
     }
     let mut path = Path {
         id: curve.id,

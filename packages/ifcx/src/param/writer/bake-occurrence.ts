@@ -95,7 +95,9 @@ export class DraftDocuments {
   }
 
   release(): void {
-    if (this.current) this.supplied?.evaluator.release?.(this.current);
+    const file = this.current;
+    this.current = undefined;
+    if (file) this.supplied?.evaluator.release?.(file);
   }
 }
 

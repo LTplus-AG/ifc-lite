@@ -149,8 +149,10 @@ export class DraftWriter {
 
   private describeKey(key: string, schema: IfcxSchema): void {
     checkSchema(key, this.scene.schema(key), schema);
-    checkSchema(key, this.schemas[key], schema);
-    this.schemas[key] = schema;
+    const previous = this.schemas[key];
+    checkSchema(key, previous, schema);
+    // A later, unitless description cannot erase a kind already established in this batch.
+    if (previous?.value.quantityKind === undefined) this.schemas[key] = schema;
   }
 
   private describe({ inputs, propertyUnits }: WritableDefinition, properties: Readonly<Record<string, unknown>>): void {

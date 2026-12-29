@@ -476,3 +476,34 @@ it('removes stack-stated opinions from full state while an overlay still needs a
   const overlay = await apply({ stack }, [reset({ width: null })]);
   assert.equal(nodeOf(overlay, 'shelf-1')!.attributes![key('width')], 0.6);
 });
+
+it('keeps an earlier quantity kind across an unspecified unit in the same batch (#15905)', async () => {
+  const { host } = fakeHost({ canonical: async doc => ({ status: 'ok', json: jcsCanonicalString(doc) }) });
+  const width = 'org.example::prop::Width';
+  const place = (id: string, unit?: string): ParamDraftOp => ({
+    ...PLACE, path: id, definition: {
+      ...shelf, id: 'example.org/test/' + id,
+      properties: { ...shelf.properties, [width]: { expr: ref('width'), ...(unit && { displayUnit: unit }) } },
+    },
+  });
+  const ops = [place('firstShelf', 'mm'), place('secondShelf')];
+  await assert.rejects(apply({}, [...ops, place('thirdShelf', 'm2')], host), refused(2, /org.example::prop::Width/));
+  const result = await apply({}, ops, host);
+  assert.equal(result.schemas[width].value.quantityKind, 'Length');
+});
+
+it('indexes release failures without masking an earlier failure or stale revision (#15905)', async () => {
+  const { host } = fakeHost();
+  const evaluator = { ...host.evaluator, release() { throw new Error('release failed'); } };
+  const ops: ParamDraftOp[] = [PLACE, { op: 'set_inputs', path: 'shelf-1', inputs: { width: 1 } }];
+  await assert.rejects(apply({}, ops, { ...host, evaluator }), refused(1, /release failed/));
+  let current = true;
+  await assert.rejects(apply({ isCurrent: () => current }, ops, {
+    ...host, evaluator, async values(request) {
+      if (request.values.width === 1) current = false;
+      return host.values(request);
+    },
+  }), (error: unknown) => error instanceof ParamDraftError && error.code === 'stale' && error.index === 1);
+  await assert.rejects(apply({}, [PLACE, { op: 'delete', path: 'missing' }], { ...host, evaluator }),
+    refused(1, /missing/));
+});

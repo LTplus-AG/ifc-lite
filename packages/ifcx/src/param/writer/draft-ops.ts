@@ -73,6 +73,13 @@ function checkRevision(content: ParamDraftContent, index: number): void {
   }
 }
 
+function batchError(index: number, error: unknown): ParamDraftError {
+  if (error instanceof ParamDraftError) return error;
+  if (error instanceof ParamWriteError || error instanceof CarrierError) return new ParamDraftError(index, error.message, error.code);
+  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : 'Draft evaluation failed';
+  return new ParamDraftError(index, message, 'evaluation');
+}
+
 /** Applies operations in order, all or none. Only place and set_inputs need an evaluation host. */
 export async function applyParamDraftOps(
   content: ParamDraftContent, ops: readonly ParamDraftOp[], host?: ParamWriterHost,
@@ -84,6 +91,7 @@ export async function applyParamDraftOps(
   const documents = new DraftDocuments(host, check);
   const writer = new DraftWriter(scene, documents);
   const applied: ParamDraftResult['applied'] = [];
+  let failure: ParamDraftError | undefined;
   try {
     for (const [at, op] of ops.entries()) {
       index = at;
@@ -93,13 +101,17 @@ export async function applyParamDraftOps(
       applied.push({ op: op.op, ...result });
     }
   } catch (error) {
-    check();
-    if (error instanceof ParamWriteError || error instanceof CarrierError) throw new ParamDraftError(index, error.message, error.code);
-    if (error instanceof ParamDraftError) throw error;
-    throw new ParamDraftError(index, error instanceof Error ? error.message : String(error), 'evaluation');
+    failure = batchError(index, error);
   } finally {
-    documents.release();
+    try {
+      documents.release();
+    } catch (error) {
+      // A cleanup error must not hide the original operation or stale revision.
+      failure ??= batchError(index, error);
+    }
   }
+  check();
+  if (failure) throw failure;
   const { nodes, removed } = scene.changes();
   const stated = nodes.flatMap(node => Object.keys(node.attributes ?? {}).filter(key => node.attributes![key] !== null));
   const lacking = stated.filter(key => !key.startsWith('ifclite::') && !scene.hasSchema(key));

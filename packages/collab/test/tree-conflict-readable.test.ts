@@ -75,6 +75,32 @@ describe('readableSnapshot tree conflict resolution (#14789)', () => {
     }
   });
 
+  it('drops only the moved child from the losing relationship on the same storey', () => {
+    const base = seedRoom(), first = '/m0/1relcon000000000000000', other = '/m0/2relcon000000000000000';
+    const a = sent(base, (doc) => { move(doc, WALL_A, S0, S1); contain(doc, first, S1, [WALL_A]); }, 100);
+    const both = sent(base, (doc) => {
+      move(doc, WALL_A, S0, S1);
+      setChild(doc, S1, WALL_B, WALL_B);
+      contain(doc, other, S1, [WALL_A, WALL_B]);
+    }, 200);
+    for (const doc of [merged(a, both), merged(both, a)]) {
+      const before = Y.encodeStateAsUpdate(doc);
+      expect(recordsOf(doc, WALL_A).map(({ path }) => path)).toEqual([first]);
+      expect(read(doc).find(({ path }) => path === other)?.attributes?.[LISTED]).toEqual([ref(WALL_B)]);
+      expect(Y.encodeStateAsUpdate(doc)).toEqual(before);
+    }
+  });
+
+  it('preserves two original memberships at the same holder without evidence of a move', () => {
+    const doc = seedRoom();
+    contain(doc, RECORD, S0, [WALL_A]);
+    createEntity(doc, '/m0/ifc-lite-ref-42', {
+      ifcClass: 'IfcRelContainedInSpatialStructure', meta: { 'ifc-lite::sourceExpressId': 42 },
+      attributes: { [PARENT]: ref(S0), [LISTED]: [ref(WALL_A)] },
+    });
+    expect(recordsOf(doc, WALL_A).map(({ path }) => path).sort()).toEqual([RECORD, '/m0/ifc-lite-ref-42']);
+  });
+
   it('prefers the unique holder named by a reused relationship record over path order', () => {
     const base = seedRoom();
     contain(base, RECORD, S0, [WALL_A]);

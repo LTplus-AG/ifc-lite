@@ -215,6 +215,32 @@ describe('concurrent storey moves and scripted containment reconciliation (#1478
     }
   });
 
+  it('keeps one split membership when two editors move A to the same storey, so A can move again', async () => {
+    const base = await seedBase(STEP_MULTI), wall = roomPath(WALLS.A);
+    const u100 = await recordEditorMove(STEP_MULTI, base, LOWER, UPPER, 100);
+    const u200 = await recordEditorMove(STEP_MULTI, base, LOWER, UPPER, 200);
+    const raw: RoomDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(raw, u100);
+    roomYjs.applyUpdate(raw, u200);
+    const paths = recordsOf(raw, wall).map(({ path }) => path).sort();
+    assert.equal(paths.length, 2, 'the concurrent splits created distinct relationships');
+    assert.deepEqual(recordsOf(asRead(raw), wall).map(({ path }) => path), [paths[0]]);
+
+    for (const order of [[u100, u200], [u200, u100]]) {
+      const room = await joinRoom(STEP_MULTI, { owner: true, seededRoom: base });
+      for (const update of order) roomYjs.applyUpdate(room.doc, update);
+      assert.deepEqual(olderViewerHolders(room.doc, wall), [roomPath(STOREYS['Level 1'])]);
+      assert.deepEqual(recordsOf(room.doc, wall).map(({ path }) => path), [paths[0]]);
+      assert.deepEqual(await stepContainmentStoreys(room.modelId, 'A'), ['Level 1']);
+      recordModellingCommit(useViewerStore, room.modelId, (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.A], UPPER, TOP));
+      assert.deepEqual(olderViewerHolders(room.doc, wall), [roomPath(STOREYS['Level 2'])]);
+      assert.deepEqual(containmentRecordParents(room.doc, wall), [roomPath(STOREYS['Level 2'])]);
+      assert.deepEqual(await stepContainmentStoreys(room.modelId, 'A'), ['Level 2']);
+      assert.deepEqual(recordsOf(room.doc, roomPath(WALLS.B)).map(({ children }) => children), [[roomPath(WALLS.B), roomPath(WALLS.C)]]);
+      leaveRoom();
+    }
+  });
+
   it('prefers the unique holder named by a reused relationship record over path order', async () => {
     const base = await seedBase(STEP_SINGLE_A);
     const u1 = await recordEditorMove(STEP_SINGLE_A, base, LOWER, UPPER, 100);
@@ -915,6 +941,21 @@ describe('concurrent storey moves and scripted containment reconciliation (#1478
       assert.deepEqual(containmentRecordParents(room500.doc, wallA), [s3], `${label}: client 500 record stays on Level 3`);
       assert.equal(storeyOf(await room500.late(), 'A'), '3', `${label}: late joiner agrees on Level 3`);
       assert.deepEqual(await stepContainmentStoreys(room500.modelId, 'A'), ['Level 3'], `${label}: live STEP export agrees on Level 3`);
+      leaveRoom();
+
+      // No intermediate repair. A reader and an editor receiving one coalesced state must follow
+      // Client 400 even when Client 200 still has its own matching Level 2 record.
+      const batch: RoomDoc = collab.createCollabDoc();
+      for (const update of [u500, u200, u400]) roomYjs.applyUpdate(batch, update);
+      assert.deepEqual(olderViewerHolders(batch, wallA), [s1, s2], `${label}: both edges still compete`);
+      const read = asRead(batch);
+      assert.deepEqual(olderViewerHolders(read, wallA), [s3], `${label}: coalesced snapshot tree`);
+      assert.deepEqual(containmentRecordParents(read, wallA), [s3], `${label}: coalesced snapshot record`);
+      const receiver = await joinRoom(file, { owner: true, seededRoom: base });
+      roomYjs.applyUpdate(receiver.doc, roomYjs.encodeStateAsUpdate(batch));
+      assert.deepEqual(olderViewerHolders(receiver.doc, wallA), [s3], `${label}: coalesced live tree`);
+      assert.deepEqual(containmentRecordParents(receiver.doc, wallA), [s3], `${label}: coalesced live record`);
+      assert.deepEqual(await stepContainmentStoreys(receiver.modelId, 'A'), ['Level 3'], `${label}: coalesced STEP`);
       leaveRoom();
 
       // A higher-ID third-peer reconciler (600 > 500 > 400) must also preserve Client 400's Level 3 move,

@@ -44,6 +44,9 @@ const RELATING = `${PROPERTY}RelatingStructure`;
 function planFor(index: RoomTreeIndex, { touched, named }: TreeDelta): Plan {
   const plan: Plan = { keep: [], cut: [], records: [], followed: [] };
   const leaving = new Map<TreeRecord, Set<string>>(), created: RecordEdit[] = [], taken = new Set<string>();
+  const letGo = (record: TreeRecord, child: string): void => {
+    leaving.set(record, (leaving.get(record) ?? new Set<string>()).add(child));
+  };
   const followed = new Map<string, Edge & { readonly path: string }>();
   const noteFollowed = (path: string, holder: string, name: string): void => {
     const key = JSON.stringify([path, holder]);
@@ -71,42 +74,50 @@ function planFor(index: RoomTreeIndex, { touched, named }: TreeDelta): Plan {
       const contained = records.filter(({ contains }) => contains);
       if (contained.length >= 2 && contained.some(({ path }) => index.rules.isAdded(path))) {
         const place = smallest(contained.flatMap(({ parent }) => parent ?? []));
-        for (const record of contained) {
-          if (record.parent !== place) leaving.set(record, (leaving.get(record) ?? new Set<string>()).add(child));
-        }
+        const winner = smallest(contained.filter(({ parent }) => parent === place).map(({ path }) => path));
+        for (const record of contained) if (record.path !== winner) letGo(record, child);
       }
       continue;
     }
-    let place = smallest(holders);
-    if (lost || holders.size > 1) {
-      if (!index.wasMoved(child)) continue;
-      place = winningHolder(holders, records);
-      const names = held.get(place) ?? new Set<string>(), kept = lost ? index.freeName(place, child) : names.has(child) ? child : smallest(names);
+    const conflict = lost || holders.size > 1;
+    if (conflict && !index.wasMoved(child)) continue;
+
+    // A batch may include both competing edges and a record-only move that followed one of them.
+    // Check that history before pruning either edge, even when the other still has a matching record.
+    const first = smallest(holders);
+    const later = !lost && named.has(child) && !index.isSpatial(child)
+      && (conflict || !records.some(({ parent }) => parent === first))
+      ? records.filter((record) => record.contains
+        && [...holders].some((holder) => holder !== record.parent && index.isSpatial(holder) && index.isMovedAfter(record, holder, child, true))
+        && isRecordOnly(record))
+      : [];
+    const place = later.length > 0 ? smallest(later.flatMap(({ parent }) => parent ?? []))
+      : conflict ? winningHolder(holders, records) : first;
+    // Two editors can split the same child into different records on the very same storey.
+    // Keep one membership by path, leaving the other members of each record alone.
+    const memberships = records.filter(({ contains, parent }) => contains && parent === place);
+    const duplicate = memberships.length > 1 && (conflict || later.length > 0 || index.wasMoved(child));
+    const winner = duplicate ? smallest(memberships.map(({ path }) => path)) : undefined;
+    if (conflict || later.length > 0) {
+      const names = held.get(place);
+      const kept = !names ? index.freeName(place, child) : names.has(child) ? child : smallest(names);
       // Written anew, so that someone who removes an older copy of it at the same time does not leave the element nowhere.
       plan.keep.push({ holder: place, name: kept, child });
       for (const [holder, own] of held) for (const name of own) if (holder !== place || name !== kept) plan.cut.push({ holder, name });
-      // Note which winning record version this rewritten edge matches, without rewriting RelatingStructure itself.
-      for (const { path, contains, parent } of records) if (contains && parent === place) noteFollowed(path, place, kept);
+      // Mark only surviving versions, without rewriting RelatingStructure itself.
+      for (const { path } of memberships) if (winner === undefined || path === winner) noteFollowed(path, place, kept);
     }
-    // Someone whose viewer writes no edges moved it since: the tree follows. Note which record version the new edge
-    // matches (without rewriting RelatingStructure) so a later such move shows that it came after this one too.
-    const later = !lost && holders.size === 1 && named.has(child) && index.isSpatial(place) && !index.isSpatial(child)
-      && !records.some(({ parent }) => parent === place)
-      ? records.filter((record) => record.contains && isRecordOnly(record) && index.isMovedAfter(record, place, child, true))
-      : [];
-    if (later.length > 0) {
-      for (const [holder, own] of held) for (const name of own) plan.cut.push({ holder, name });
-      place = smallest(later.flatMap(({ parent }) => parent ?? []));
-      const kept = index.freeName(place, child);
-      plan.keep.push({ holder: place, name: kept, child });
-      for (const { path, parent } of later) if (parent === place) noteFollowed(path, place, kept);
+    if (winner !== undefined) {
+      for (const record of memberships) if (record.path !== winner) letGo(record, child);
+      // Even without an edge rewrite, the winning edge and record may have different writers.
+      if (!conflict && later.length === 0) for (const name of held.get(place) ?? []) noteFollowed(winner, place, name);
     }
     const contained = index.isSpatial(place) && !index.isSpatial(child);
     // Someone who sends an edge alone leaves the record as it is, for others to undo what they did with it.
-    const judged = lost || holders.size > 1 || named.has(child);
+    const judged = conflict || named.has(child);
     const wrong = records.filter(({ parent, contains }) => judged && parent !== place
       && (contains ? contained || holders.size > 1 : parent !== undefined && holders.has(parent)));
-    for (const record of wrong) leaving.set(record, (leaving.get(record) ?? new Set<string>()).add(child));
+    for (const record of wrong) letGo(record, child);
     if (!contained || records.some(({ parent }) => parent === place)) continue;
     const stale = wrong.filter(({ contains }) => contains);
     if (stale.length === 0 && !index.isBare(place, child)) continue;

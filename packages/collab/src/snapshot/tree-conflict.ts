@@ -104,20 +104,29 @@ export function resolveTreeConflicts(file: IfcxFile, known?: ReturnType<typeof r
 
   for (const [child, edges] of holdersOf) {
     const records = recordsOf.get(child) ?? [], holders = new Set(edges.map(({ holder }) => holder));
-    let place = edges[0].holder;
-    if (holders.size > 1) {
-      if (!removed.has(child) && !records.some(({ path, parent }) => holders.has(parent) && known?.isAdded(path))) continue;
-      place = winningHolder(holders, records);
+    const moved = () => removed.has(child) || records.some(({ path, parent }) => holders.has(parent) && known?.isAdded(path));
+    const conflict = holders.size > 1;
+    if (conflict && !moved()) continue;
+    // Check the original competing edges before masking any. A record-only move may follow
+    // one of them even though a different record still names the other holder.
+    const first = edges[0].holder;
+    const later = known && !spatial.has(child) && (conflict || !records.some(({ parent }) => parent === first))
+      ? records.filter((record) => record.contains
+        && edges.some(({ holder, name }) => holder !== record.parent && spatial.has(holder) && known.isMovedAfter(record, holder, name, child, true))
+        && isRecordOnly(record))
+      : [];
+    const place = later.length > 0 ? smallest(later.map(({ parent }) => parent))
+      : conflict ? winningHolder(holders, records) : first;
+    if (conflict || later.length > 0) {
+      // When the destination has no edge, addRelationChildren supplies it from the surviving record.
       const names = edges.filter(({ holder }) => holder === place).map(({ name }) => name);
-      const kept = names.includes(child) ? child : smallest(names);
+      const kept = names.includes(child) ? child : names.length > 0 ? smallest(names) : undefined;
       for (const { holder, name } of edges) if (holder !== place || name !== kept) masks.set(holder, { ...masks.get(holder), [name]: null });
-    } else if (known && spatial.has(place) && !spatial.has(child) && !records.some(({ parent }) => parent === place)) {
-      const later = records.filter((record) => record.contains && isRecordOnly(record)
-        && edges.some((edge) => known.isMovedAfter(record, edge.holder, edge.name, child, true)));
-      if (later.length > 0) {
-        for (const { holder, name } of edges) masks.set(holder, { ...masks.get(holder), [name]: null });
-        place = smallest(later.map(({ parent }) => parent));
-      }
+    }
+    const memberships = records.filter(({ contains, parent }) => contains && parent === place);
+    if (memberships.length > 1 && (conflict || later.length > 0 || moved())) {
+      const winner = smallest(memberships.map(({ path }) => path));
+      letGo(memberships.filter(({ path }) => path !== winner), child);
     }
     const contained = spatial.has(place) && !spatial.has(child);
     const wrong = records.filter(({ parent, contains }) => parent !== place && (contains ? contained || holders.size > 1 : holders.has(parent)));
@@ -145,7 +154,8 @@ export function resolveTreeConflicts(file: IfcxFile, known?: ReturnType<typeof r
     const contained = records.filter(({ contains }) => contains);
     if (holdersOf.has(child) || contained.length < 2 || (!removed.has(child) && !contained.some(({ path }) => known?.isAdded(path)))) continue;
     const place = smallest(contained.map(({ parent }) => parent));
-    letGo(contained.filter(({ parent }) => parent !== place), child);
+    const winner = smallest(contained.filter(({ parent }) => parent === place).map(({ path }) => path));
+    letGo(contained.filter(({ path }) => path !== winner), child);
   }
 
   if (masks.size + leaving.size + added.length === 0) return file;

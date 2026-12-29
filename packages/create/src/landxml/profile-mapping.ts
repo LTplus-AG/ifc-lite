@@ -68,19 +68,22 @@ function mapDesignProfile(
 
   const gradeOf = (a: ProfileVertex, b: ProfileVertex): number => (b.height - a.height) / (b.distAlong - a.distAlong);
   const curves: VerticalSegment[][] = vertices.map(() => []);
-  // A station maps to a single distance, and the distances above strictly
-  // increase. Match the authored elevation too, before accepting the curve.
-  const stationIndex = new Map<number, number>();
+  // Keep the first match on both authored coordinates, even when a
+  // conversion overflows and the distance checks admit repeated stations.
+  const stationIndex = new Map<string, number>();
   if (profile.verticalCurves.length > 0) {
-    profile.pvis.forEach((pvi, index) => stationIndex.set(pvi.station, index));
+    profile.pvis.forEach(({ station, elevation }, index) => {
+      const key = station + ':' + elevation;
+      if (!stationIndex.has(key)) stationIndex.set(key, index);
+    });
   }
   const seen = new Set<number>();
   profile.verticalCurves.forEach((curve, curveIndex) => {
     const label = `vertical curve ${curveIndex + 1}`;
     // The parser records a curve's PVI in `pvis` with the same station and
     // elevation — the same pairing `rust/landxml`'s profile evaluator uses.
-    const index = stationIndex.get(curve.station);
-    if (index === undefined || index <= 0 || index >= vertices.length - 1 || profile.pvis[index].elevation !== curve.elevation) {
+    const index = stationIndex.get(curve.station + ':' + curve.elevation);
+    if (index === undefined || index <= 0 || index >= vertices.length - 1) {
       refuseProfile(`${label} is not at an interior PVI, so it has no grade on both sides`);
     }
     if (seen.has(index)) refuseProfile(`PVI ${index + 1} carries more than one vertical curve`);

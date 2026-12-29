@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { assembleProfile, checkProfile, type VerticalSegment } from './profile-geometry.js';
 import { mapAlignments } from './alignment-mapping.js';
+import { writeAlignments } from './writers.js';
 import { mapProfiles } from './profile-mapping.js';
 import type { LandXmlIfcAlignment } from './source-types.js';
 
@@ -79,4 +80,51 @@ describe('vertical profile mapping on large alignments (#15259)', () => {
     expect(result.mapped.map(p => p.sourceId)).toEqual(profiles.map(p => p.sourceId));
     expect(reads).toBeLessThan(roads.length * 16);
   });
+});
+
+it('checks the earliest containing segment even on overlapping joins or reversed samples (#15259)', () => {
+  const segment = (startDistAlong: number, horizontalLength: number, startHeight: number): VerticalSegment => ({
+    startDistAlong, horizontalLength, startHeight, startGradient: 0, endGradient: 0, type: 'CONSTANTGRADIENT',
+    sourceId: 'grade', radiusOfCurvature: null,
+  });
+  const segments = [segment(0, 10, 0), segment(10.005, 0.001, 0.005), segment(10.001, 0.003, 0.009)];
+  const point = (distAlong: number, height: number) => ({ sourceId: 'sample', distAlong, height });
+  checkProfile(segments, [point(10.002, 0.009), point(10.0055, 0.005), point(0, 0)], []);
+  const joined = [segment(0, 10, 0), segment(10, 10, 0.009)];
+  checkProfile(joined, [point(10 + 0.5e-6, -0.005)], []);
+});
+
+it('preserves the first matching elevation when scaled stations overflow (#15259)', () => {
+  const roads = [{ ...branch(0), staStart: 1e306 }];
+  const units = { ...metres, linearScaleToMeters: 1000 };
+  const mapped = mapAlignments(roads, units, false, () => null);
+  const pvis = [10, 20, 30].map(elevation => ({ sourceId: 'p' + elevation, station: 1e306, elevation }));
+  const curve = { ...pvis[1], kind: 'parabolic', length: 60, lengthIn: null, lengthOut: null, radius: null };
+  const profile = { sourceId: 'design-0', name: 'Design', kind: 'design', parentAlignmentSourceId: 'road-0', pvis, verticalCurves: [curve] };
+  const reason = () => mapProfiles([profile], roads, mapped, units).refused[0].reason;
+  expect(reason()).toBe('the profile misses PVI 1 (not reached)');
+  curve.station = NaN;
+  expect(reason()).toMatch(/vertical curve 1 is not at an interior PVI/);
+});
+
+it('writes the first linked design in alignment order without rescanning profiles (#15259)', () => {
+  const roads = Array.from({ length: 128 }, (_, i) => branch(i));
+  const { mapped } = mapAlignments(roads, metres, false, () => null);
+  let reads = 0;
+  const profiles = mapped.map(({ sourceId }, i) => ({
+    name: 'Design ' + i, sourceId: 'design-' + i, segments: [],
+    get alignmentSourceId() { reads++; return sourceId; },
+  })).reverse();
+  profiles.push({ ...profiles[0], name: 'Duplicate' });
+  const names: (string | undefined)[] = [];
+  const unused = (): never => { throw new Error('Unexpected terrain operation'); };
+  writeAlignments({
+    siteId: 1, addSurface: unused, addSurveyPoint: unused, addPropertySet: unused, setGeoreferencing: unused,
+    addAlignment(params) {
+      names.push(params.Vertical?.Name);
+      return { alignmentId: 1, horizontalId: 2, compositeCurveId: 3, segmentIds: [], referentId: 4, equationReferentIds: [] };
+    },
+  }, mapped, id => id, profiles);
+  expect(names).toEqual(roads.map((_, i) => 'Design ' + i));
+  expect(reads).toBeLessThan(4 * profiles.length);
 });

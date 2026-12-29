@@ -242,16 +242,21 @@ export function checkProfile(
       refuseProfile(`vertical segment ${index + 2} does not continue segment ${index + 1} (height gap ${heightGap.toFixed(4)} m)`);
     }
   });
-  // mapDesignProfile requires increasing distances. A segment we have
-  // passed cannot contain a later PVI. Keep the first match at a join.
+  // Advance past only the prefix that has ended. A short segment can
+  // start just before its predecessor within the join tolerance, and
+  // the first match still wins when two segments share an endpoint.
   let cursor = 0;
+  let lastDistance = -Infinity;
   function heightAt(distAlong: number): number | null {
-    for (; cursor < segments.length; cursor++) {
-      const segment = segments[cursor];
+    if (!(distAlong >= lastDistance)) cursor = 0;
+    lastDistance = distAlong;
+    for (let i = cursor; i < segments.length; i++) {
+      const segment = segments[i];
       const x = distAlong - segment.startDistAlong;
       if (x >= -JOIN_EPSILON_M && x <= segment.horizontalLength + JOIN_EPSILON_M) {
         return evaluateVertical(segment, Math.min(Math.max(x, 0), segment.horizontalLength)).height;
       }
+      if (i === cursor && x > segment.horizontalLength + JOIN_EPSILON_M) cursor++;
     }
     return null;
   }

@@ -1,7 +1,7 @@
 ---
-"@ifc-lite/ifcx": minor
-"@ifc-lite/export": patch
-"@ifc-lite/cli": patch
+"@ifc-lite/ifcx": major
+"@ifc-lite/export": major
+"@ifc-lite/cli": minor
 "@ifc-lite/viewer": patch
 ---
 

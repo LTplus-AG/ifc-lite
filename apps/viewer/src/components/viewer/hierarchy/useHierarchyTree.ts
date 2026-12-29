@@ -203,9 +203,12 @@ export function useHierarchyTree({ models, ifcDataStore, isMultiModel, geometryR
       if (groupingMode === 'material') {
         return b.buildMaterialTree(models, ifcDataStore, expansion, isMultiModel, geometricIds, geometryReadyModelIds, materialSourceStores, treeOverlay);
       }
-      const groups = b.buildGroupTree(models, ifcDataStore, expansion, isMultiModel, geometricIds, groupFilter, treeOverlay);
-      if (groupFilter !== 'all' && groupFilter !== 'classifications') return groups;
+      const filter = groupingMode === 'classifications' ? 'classifications' : groupFilter;
+      const groups: TreeNode[] = filter === 'classifications' ? [] : b.buildGroupTree(
+        models, ifcDataStore, expansion, isMultiModel, geometricIds, filter, treeOverlay);
+      if (filter !== 'all' && filter !== 'classifications') return groups;
       return groups.concat(b.buildClassificationTree(models, ifcDataStore, expansion, geometricIds, geometryReadyModelIds, {
+        unclassified: t('hierarchy.layerGrouping.unclassified'),
         noSystem: t('hierarchy.classification.noSystem'), unavailable: t('hierarchy.layerGrouping.unavailable'), noCode,
         editions: (name, count) => t('hierarchy.classification.editions', { name, count }),
         editionNotSpecified: t('hierarchy.classification.editionNotSpecified'),

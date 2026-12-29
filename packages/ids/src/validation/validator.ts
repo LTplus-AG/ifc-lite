@@ -75,7 +75,9 @@ export async function validateIDS(
   const cachedAccessor = createCachedAccessor(accessor);
   const descriptionCache: DescriptionCache = new Map();
   const maybeYield = createYielder(options.yieldEveryMs ?? 40);
-  const propertyIndex = new ApplicabilityPropertyIndex(cachedAccessor, document);
+  // Filtering progress exposes the pre-confirmation candidate count.
+  // Keep the wider numeric scan whenever a host observes that count.
+  const propertyIndex = new ApplicabilityPropertyIndex(cachedAccessor, document, !onProgress);
 
   const specificationResults: IDSSpecificationResult[] = [];
   const totalSpecs = document.specifications.length;
@@ -318,7 +320,8 @@ async function findApplicableEntities(
       onProgress
         ? (processed, total) =>
             onProgress({ phase: 'filtering', entitiesProcessed: processed, totalEntities: total })
-        : undefined
+        : undefined,
+      applicabilityFacets.length === 1
     );
     if (narrowed !== undefined) candidateIds = narrowed;
   }

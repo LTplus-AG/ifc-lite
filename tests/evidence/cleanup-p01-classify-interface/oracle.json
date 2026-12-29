@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Inverting BVH ray crossing parity keeps the exterior portion of operand B instead of the overlap in a box intersection (#13373).",
+  "key": "rust/geometry/src/kernel/arrangement/classify/interface.rs",
+  "mutation": "tests/evidence/cleanup-p01-classify-interface/bvh-parity.oracle.patch",
+  "test": "rust/geometry/src/kernel/arrangement/classify_tests.rs"
+}

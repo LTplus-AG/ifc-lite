@@ -67,21 +67,16 @@ export function dataStoreRecords(store: StepRecordSource): RecordProvider {
   const saved = new Map<number, { type: string; text: string }>();
   const scannedTypes = new Map<number, string>();
   // Enumerate physical statements because a malformed one may have no index entry.
+  // Duplicate ids keep the last physical record, matching the parser, exporter, and core index.
   for (const r of splitStepRecords(sourceChunks(store.source), message => syntaxErrors.push(message))) {
-    if (ids.has(r.id)) duplicateIds.push(r.id);
-    else {
+    if (ids.has(r.id)) {
+      duplicateIds.push(r.id);
+      saved.set(r.id, r);
+    } else {
+      ids.add(r.id);
       const indexed = byId.get(r.id);
       if (!indexed) saved.set(r.id, r);
       else if (!indexed.type) scannedTypes.set(r.id, r.type);
-    }
-    ids.add(r.id);
-  }
-  if (duplicateIds.length) {
-    // The index may point to any occurrence, including a later well-formed record.
-    const needed = new Set(duplicateIds);
-    for (const r of splitStepRecords(sourceChunks(store.source))) {
-      if (needed.delete(r.id)) saved.set(r.id, r);
-      if (!needed.size) break;
     }
   }
   return {
@@ -103,7 +98,7 @@ export function stepTextRecords(text: string): RecordProvider {
   const syntaxErrors: string[] = [];
   for (const r of splitStepRecords(text, message => syntaxErrors.push(message))) {
     if (records.has(r.id)) duplicateIds.push(r.id);
-    else records.set(r.id, { type: r.type, text: r.text });
+    records.set(r.id, { type: r.type, text: r.text });
   }
   return { duplicateIds, syntaxErrors, ids: () => records.keys(), type: (id) => records.get(id)?.type, text: (id) => records.get(id)?.text };
 }

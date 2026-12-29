@@ -643,6 +643,32 @@ An evaluation that needs too much is `pending`, which is no error of the file:
 The bake and its boolean operations have no memory watchdog. The output limit of
 ifcx-param and the operation budget of the geometry kernel bound them.
 
+To evaluate one occurrence with other values after the parse, set
+`retainParametric`. The result then has `parametric`, or nothing when the file has
+no parametric occurrence:
+
+```typescript
+import { parseIfcx } from '@ifc-lite/ifcx';
+import { createIfcxEvaluator } from '@ifc-lite/param-runtime';
+
+const evaluator = createIfcxEvaluator();
+const { parametric } = await parseIfcx(buffer, { retainParametric: true });
+for (const expressId of parametric?.expressIds ?? []) {
+  const occurrence = parametric?.occurrence(expressId);
+  if (!occurrence?.own.has('width')) continue;
+  // Keep the other values stated by this occurrence and change only its width, in metres.
+  const own = Object.fromEntries([...occurrence.own].map(id => [id, occurrence.values[id]]));
+  const result = await parametric?.evaluate(expressId, { ...own, width: 0.9 }, evaluator);
+  if (result?.status === 'ok') console.log(result.meshes.length);
+}
+evaluator.dispose();
+```
+
+`evaluate` leaves the parse result and file unchanged. Pass the full set of values
+the occurrence should state. Omitted inputs inherit the type value or use their
+default. Undeclared inputs fail the preview. Overriding a type-only input reports
+`failed` with `typeOverride`.
+
 The per-file limits of ifcx-param, such as 100,000 instances, count over all
 occurrences of a parse. Occurrences are evaluated in the order of their paths, so
 a per-file limit leaves the same ones `pending` each time. The watchdogs depend on
@@ -717,8 +743,10 @@ Each occurrence reports at most one status, and at most one fault of its stored
 ports beside it. An occurrence whose stamps and digests match its inputs reports
 `unverified` without a code, because matching stamps do not show that the geometry follows from the inputs. With a code, a
 check could not finish: `unverified` for the cases above, or `limitMesh` for a
-baked mesh of more than 1,000,000 points (50,000,000 in one file). An occurrence
-the evaluator refreshed is current and reports nothing. If the evaluator finds
+baked mesh of more than 1,000,000 points (50,000,000 in one file). A record may name
+the data packages its definition pins by table name and digest. A different
+package, a nested definition or a supplied mesh leaves the record `unverified`
+with code `unverified`. An occurrence the evaluator refreshed is current and reports nothing. If the evaluator finds
 the same source hash but other geometry, the stored geometry stays and the
 occurrence reports `unverified` with code `outputDigest`. A bake whose digests do
 not match is `invalid`, also when the file does not hold its definition or

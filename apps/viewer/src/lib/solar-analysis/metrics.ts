@@ -5,6 +5,9 @@
 import type { Face, Metric, Study, Surface } from './types';
 
 const palette = [[40,54,99], [40,122,152], [84,189,160], [243,216,103], [226,122,50]];
+const legendStops = palette.map(rgb => `rgb(${rgb.join(',')})`);
+export const solarLegendGradient = `linear-gradient(90deg,${legendStops.join(',')})`;
+
 export function colour(value: number, [low, high]: [number, number]): [number, number, number] {
   if (![value, low, high].every(Number.isFinite)) return [98, 107, 120];
   const t = Math.min(1, Math.max(0, (value - low) / (high - low || 1))) * 4;

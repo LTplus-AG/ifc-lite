@@ -1247,6 +1247,20 @@ Converting STEP to `--schema IFC5` emits an IFCX (JSON) document with native IFC
 
 Native `.ifcx` documents (without STEP provenance) convert to schema-valid IFC4 STEP (`IfcProject`, spatial hierarchy, concrete IFC4 elements, native `IfcTriangulatedFaceSet` meshes, styles, materials, and properties) with a structured `IfcLite_IfcxDocument` property set referencing those native meshes so converting back to `--schema IFC5` restores the original IFCX losslessly.
 
+For native IFCX, choose `--ifcx-mode products` when the receiving application needs IFC product types, ports and typed properties. Both flag forms work.
+
+```bash
+ifc-lite convert products.ifcx --schema IFC4 --ifcx-mode products --out products.ifc
+ifc-lite convert products.ifcx --schema IFC4X3 --ifcx-mode=products --out products-4x3.ifc --json
+```
+
+| Mode | What the IFC file contains | Can you restore the original IFCX? |
+|------|----------------------------|------------------------------------|
+| `embed` (default) | The IFCX document, including product types and ports that remain inside the document | Yes |
+| `products` | IFC4 or IFC4X3 entities for product types, occurrences, shared geometry, ports, materials, classifications, catalogue data and typed properties | No |
+
+The [product writer](exporting.md#ifcx-with-parametric-products-to-ifc4-or-ifc43) uses the geometry stored in [ifcx-param](https://www.npmjs.com/package/ifcx-param) files. It reports omissions such as colours, georeferencing and openings on stderr or in the JSON `warnings` array. Each warning gives the node path. The prefix `dropped` means a whole node was omitted, `loss` means a detail changed or was omitted, and `notice` gives additional information.
+
 Handles entity type mapping automatically (e.g., `IfcWallStandardCase` → `IfcWall` when upgrading from IFC2X3 to IFC4). An IFC4X3 target is declared as `FILE_SCHEMA(('IFC4X3_ADD2'))`, the ISO 16739-1:2024 identifier for the layouts ifc-lite writes (see [which schema identifier is written](exporting.md#which-schema-identifier-is-written)).
 
 **Flags:**
@@ -1254,6 +1268,7 @@ Handles entity type mapping automatically (e.g., `IfcWallStandardCase` → `IfcW
 | Flag | Description |
 |------|-------------|
 | `--schema <ver>` | Target schema: `IFC2X3`, `IFC4`, `IFC4X3`, `IFC5` (required for IFC/IFCX; optional for AGS 4 files, which default to `IFC4X3`) |
+| `--ifcx-mode <mode>` | For an IFCX file to IFC: `embed` (default) or `products` |
 | `--crs <name>` | AGS 4 only: override or supply `IfcProjectedCRS.Name` (e.g. `EPSG:27700`) |
 | `--diameter <m>` | AGS 4 only: default borehole diameter in metres when `HDIA` is absent (default `0.15`) |
 | `--no-rebase` | AGS 4 only: keep raw map Eastings/Northings on borehole placements instead of rebasing into `IfcMapConversion` |

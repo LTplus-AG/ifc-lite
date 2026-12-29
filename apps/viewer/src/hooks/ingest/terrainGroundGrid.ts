@@ -17,6 +17,8 @@ export interface TerrainGroundGrid {
   verticalCrs?: string;
   /** Explicit tag when sampled from an approximate context terrain (`context-heights-approximate`), never measured data. */
   approximateHeights?: boolean;
+  /** The dataset of the terrain, where it is a single one. */
+  sourceDatasetId?: string;
 }
 
 /** Bilinear ground sample requiring finite values at every corner with non-zero weight and cell coverage. */

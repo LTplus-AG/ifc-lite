@@ -12,3 +12,5 @@ export const FOOTPRINT_SOURCE_HEIGHTS_EMPTY = 'footprint-source-heights-empty';
 export const OVERTURE_BUILDINGS_EMPTY = 'overture-buildings-empty';
 /** Issue emitted when every Overture building in the requested area is underground and omitted. */
 export const OVERTURE_BUILDINGS_UNDERGROUND_ONLY = 'overture-buildings-underground-only';
+/** There is a surface model for these buildings, but it could not be read. */
+export const BUILDING_HEIGHTS_NOT_MEASURED = 'building-heights-not-measured';

@@ -3,18 +3,21 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * ifc-lite convert <file.ifc|file.ifcx|file.ags> [--schema IFC4X3] [--crs CRS] [--diameter M] --out <output.ifc>
+ * ifc-lite convert <file.ifc|file.ifcx|file.ags> [--schema IFC4X3] [--ifcx-mode embed|products] [--crs CRS] [--diameter M] --out <output.ifc>
  *
  * Convert an IFC file between schema versions (IFC2X3, IFC4, IFC4X3, IFC5)
  * or convert AGS 4 ground investigation data into an IFC4X3 file.
+ * Use --ifcx-mode products for IFCX product types, ports and typed properties.
  */
 
 import { guardOutputs, isSameFile } from '../same-file.js';
+import { sanitizeTerminalText } from '../git/errors.js';
 import { writeFile } from 'node:fs/promises';
 import { localModelPath, readModelInput } from '../model-input.js';
 import { loadIfcBytes } from '../loader.js';
 import { getFlag, hasFlag, fatal, printJson, positionals, splitInlineValues } from '../output.js';
-import { validateStepTargetSchema, type ResolvedStepTargetSchema } from '@ifc-lite/data';
+import { exportParametricIfcx, type ParametricIfcxExportResult } from '@ifc-lite/create';
+import { fileSchemaIdentifier, validateStepTargetSchema, type ResolvedStepTargetSchema } from '@ifc-lite/data';
 import {
   Ifc5Exporter,
   StepExporter,
@@ -26,6 +29,7 @@ import {
   type Ifc5LeftOutQuantity,
   type IfcSchemaVersion,
 } from '@ifc-lite/export';
+import { parseIfcxJson, type IfcxFile } from '@ifc-lite/ifcx';
 import {
   checkAgs4LocalSize,
   hasAgsExtension,
@@ -52,7 +56,7 @@ const PROPERTY_REASONS: Record<Ifc5LeftOutProperty['reason'], string> = {
 };
 
 /** Flags that take a value: the value is never the model path (`--out x.ifc m.ifc`). */
-const CONVERT_VALUE_FLAGS = new Set(['--out', '--schema', '--crs', '--diameter']);
+const CONVERT_VALUE_FLAGS = new Set(['--out', '--schema', '--crs', '--diameter', '--ifcx-mode']);
 
 function startsWithJsonObject(bytes: Uint8Array): boolean {
   let i = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
@@ -67,10 +71,34 @@ function decodeStrictUtf8(bytes: Uint8Array): string {
   return new TextDecoder('utf-8', { fatal: true }).decode(view);
 }
 
+/** Validate the document before passing it through or handing it to the product writer. */
+function parseIfcx(bytes: Uint8Array, filePath: string): IfcxFile {
+  let parsed: { header?: { ifcxVersion?: unknown }; data?: unknown };
+  try {
+    parsed = parseIfcxJson(decodeStrictUtf8(bytes)) as typeof parsed;
+  } catch (err) {
+    fatal(`Invalid IFCX file ${filePath}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const version = parsed?.header?.ifcxVersion;
+  const validNodes = Array.isArray(parsed?.data) && parsed.data.every(
+    (node) => node && typeof node === 'object' && typeof (node as { path?: unknown }).path === 'string'
+      && (node.attributes == null || (typeof node.attributes === 'object' && !Array.isArray(node.attributes))),
+  );
+  if (typeof version !== 'string' || !version.toLowerCase().includes('ifcx') || !validNodes) {
+    fatal(`Invalid IFCX file ${filePath}: missing header.ifcxVersion or valid data array.`);
+  }
+  return parsed as IfcxFile;
+}
+
 export async function convertCommand(rawArgs: string[]): Promise<void> {
-  const args = splitInlineValues(rawArgs, ['--out', '--schema', '--crs', '--diameter']);
+  const args = splitInlineValues(rawArgs, [...CONVERT_VALUE_FLAGS]);
+  const ifcxMode = getFlag(args, '--ifcx-mode');
+  if (hasFlag(args, '--ifcx-mode')) {
+    if (ifcxMode !== 'embed' && ifcxMode !== 'products') fatal('--ifcx-mode must be embed or products');
+    if (args.indexOf('--ifcx-mode') !== args.lastIndexOf('--ifcx-mode')) fatal('Pass --ifcx-mode only once');
+  }
   const [filePath] = positionals(args, CONVERT_VALUE_FLAGS);
-  if (!filePath) fatal('Usage: ifc-lite convert <file.ifc|file.ifcx|file.ags> [--schema IFC4X3] [--crs CRS] [--diameter M] --out output.ifc');
+  if (!filePath) fatal('Usage: ifc-lite convert <file.ifc|file.ifcx|file.ags> [--schema IFC4X3] [--ifcx-mode embed|products] [--crs CRS] [--diameter M] --out output.ifc');
 
   const crsFlag = getFlag(args, '--crs');
   if (hasFlag(args, '--crs') && (crsFlag === undefined || crsFlag.trim() === '' || crsFlag.startsWith('-'))) {
@@ -109,7 +137,7 @@ export async function convertCommand(rawArgs: string[]): Promise<void> {
   }
 
   const outPath = getFlag(args, '--out');
-  if (!outPath) fatal('--out is required for convert command');
+  if (!outPath || (ifcxMode && outPath.startsWith('--'))) fatal('--out is required for convert command');
 
   const jsonOutput = hasFlag(args, '--json');
   // Only IFC5 can be a byte-preserving pass-through. Every other target
@@ -121,6 +149,7 @@ export async function convertCommand(rawArgs: string[]): Promise<void> {
   const input = await readModelInput(filePath);
 
   if (shouldConvertAsAgs4(filePath, input.bytes)) {
+    if (ifcxMode) fatal('--ifcx-mode needs an IFCX file');
     if (resolvedTarget && resolvedTarget.family !== 'IFC4X3') {
       fatal(`AGS 4 conversion outputs IFC4X3; pass --schema IFC4X3 or omit --schema (got ${resolvedTarget.family}).`);
     }
@@ -143,7 +172,28 @@ export async function convertCommand(rawArgs: string[]): Promise<void> {
 
   const targetSchemaVersion: IfcSchemaVersion = resolvedTarget.family;
   const isIfcx = startsWithJsonObject(input.bytes);
+  if (ifcxMode && !isIfcx) fatal('--ifcx-mode needs an IFCX file');
   if (local && targetSchemaVersion === 'IFC5' && !isIfcx) guardOutputs([filePath], { '--out': outPath });
+
+  if (ifcxMode === 'products') {
+    // The product writer chooses a fixed STEP revision for each family.
+    if ((targetSchemaVersion !== 'IFC4' && targetSchemaVersion !== 'IFC4X3')
+      || resolvedTarget.token !== fileSchemaIdentifier(targetSchemaVersion)) {
+      fatal('--ifcx-mode products writes IFC4 or IFC4X3');
+    }
+    const document = parseIfcx(input.bytes, filePath);
+    let result: ParametricIfcxExportResult;
+    try {
+      result = await exportParametricIfcx([document], { schema: targetSchemaVersion });
+    } catch (err) {
+      fatal(sanitizeTerminalText(`Cannot convert ${filePath} to ${targetSchemaVersion}: ${err instanceof Error ? err.message : String(err)}`));
+    }
+    const warnings = result.issues.map(({ effect, path, message }) => `${effect} ${path}: ${message}`);
+    await writeFile(outPath, result.content);
+    emitResult(outPath, 'IFC5', targetSchemaVersion, Buffer.byteLength(result.content), [],
+      jsonOutput ? warnings : warnings.map(sanitizeTerminalText), jsonOutput);
+    return;
+  }
 
   let stepBytes = input.bytes;
   let sourceSchema: IfcSchemaVersion | undefined;
@@ -151,24 +201,7 @@ export async function convertCommand(rawArgs: string[]): Promise<void> {
 
   if (isIfcx) {
     if (targetSchemaVersion === 'IFC5') {
-      // Strictly validate UTF-8 (stripping optional BOM) and IFCX structure before saving verbatim.
-      let parsed: { header?: { ifcxVersion?: unknown }; data?: unknown };
-      try {
-        parsed = JSON.parse(decodeStrictUtf8(input.bytes)) as {
-          header?: { ifcxVersion?: unknown };
-          data?: unknown;
-        };
-      } catch (err) {
-        fatal(`Invalid IFCX file ${filePath}: ${err instanceof Error ? err.message : String(err)}`);
-      }
-      const version = parsed?.header?.ifcxVersion;
-      const validNodes = Array.isArray(parsed?.data) && parsed.data.every(
-        (node) => node && typeof node === 'object' && typeof (node as { path?: unknown }).path === 'string'
-          && (node.attributes == null || (typeof node.attributes === 'object' && !Array.isArray(node.attributes))),
-      );
-      if (typeof version !== 'string' || !version.toLowerCase().includes('ifcx') || !validNodes) {
-        fatal(`Invalid IFCX file ${filePath}: missing header.ifcxVersion or valid data array.`);
-      }
+      parseIfcx(input.bytes, filePath);
       // A validated IFCX pass-through already has the requested bytes. Do
       // not truncate the original, including through another link (#13789).
       if (!local || !isSameFile(filePath, outPath)) await writeFile(outPath, input.bytes);

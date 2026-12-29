@@ -277,7 +277,10 @@ export class ParquetExporter {
         if (!this.geometryResult) {
             throw new Error('Geometry result not available');
         }
-        return this.toParquet(buildVertexBufferColumns(this.geometryResult, this.getEffective()));
+        return this.toParquet(
+            buildVertexBufferColumns(this.geometryResult, this.getEffective()),
+            new Set(['X', 'Y', 'Z', 'NormalX', 'NormalY', 'NormalZ']),
+        );
     }
 
     private async writeIndexBuffer(): Promise<Uint8Array> {

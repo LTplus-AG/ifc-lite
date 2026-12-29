@@ -15,6 +15,8 @@ export interface ScanFrame {
   needsShift: boolean;
   /** The scout could not establish a usable scale. A duplicate may replace that unit in the full scan. */
   lengthUnitRefused?: true;
+  /** Resolve a missing scout reference against the block index before publishing geometry. */
+  lengthUnitPending?: true;
 }
 
 export interface ScoutResult extends ScanFrame {

@@ -83,15 +83,28 @@ describe('units of a streamed file (#14664)', () => {
     }
   });
 
-  it('assumes a metre and a degree as before when a record lies in neither slice, and refuses nothing', () => {
+  it('defers length warnings and refusal until the index resolves a scout gap (#15458)', t => {
+    const warn = t.mock.method(console, 'warn', (..._args: unknown[]) => undefined);
     const length = chain('LENGTHUNIT', 'METRE');
-    const angle = chain('PLANEANGLEUNIT', 'RADIAN');
-    // Each record of the chain but the project, which the next test leaves out.
+    // Leave the project in place and omit each link of its chain in turn.
     for (let gap = 1; gap < length.length; gap++) {
       const without = (records: string[]) => records.filter((_, k) => k !== gap);
       const units = read([], without(length));
+      assert.equal(units.lengthUnitPending, true, length[gap]);
+      assert.equal(warn.mock.callCount(), 0, length[gap]);
       assert.deepEqual([units.lengthScale, units.lengthUnitRefused, units.unitReports], [1, false, []], length[gap]);
-      assert.equal(read([], without(angle)).planeAngleToRadians, Math.PI / 180, angle[gap]);
+    }
+    const whole = detectUnitsFromHeadTail(enc.encode(header + length.slice(0, -1).join('\n') + 'ENDSEC;'), new Uint8Array());
+    assert.equal(whole.lengthUnitPending, undefined);
+    assert.equal(whole.lengthUnitRefused, true);
+    assert.equal(whole.unitReports.length, 1);
+    assert.equal(warn.mock.callCount(), 1);
+  });
+
+  it('assumes a degree when an angle record lies in neither slice', () => {
+    const angle = chain('PLANEANGLEUNIT', 'RADIAN');
+    for (let gap = 1; gap < angle.length; gap++) {
+      assert.equal(read([], angle.filter((_, k) => k !== gap)).planeAngleToRadians, Math.PI / 180, angle[gap]);
     }
   });
 

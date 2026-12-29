@@ -107,10 +107,10 @@ const warnedEntityIndexes = new WeakSet<object>();
  * without this, a millimetre model whose unit declaration is malformed reads
  * as metres with no signal that the value is a guess rather than a fact.
  */
-function warnUnknownUnit(entityIndex: object, message: string): void {
+function warnUnknownUnit(entityIndex: object, message: string, warn: (message: string) => void = console.warn): void {
   if (warnedEntityIndexes.has(entityIndex)) return;
   warnedEntityIndexes.add(entityIndex);
-  console.warn(`[UnitExtractor] ${message}`);
+  warn(`[UnitExtractor] ${message}`);
 }
 
 /**
@@ -147,13 +147,15 @@ export function extractLengthUnitScale(
 /**
  * {@link extractLengthUnitScale} plus where the scale came from (#7395, see
  * `LengthUnitSource`). A defaulted unit warns to the console once per
- * `entityIndex`, as before, and is also sent to `onDiagnostic` when given.
+ * `entityIndex`, and is also sent to `onDiagnostic` when given.
+ * A partial reader can supply `onWarning` to hold the console warning until it knows the result is final.
  */
 export function resolveLengthUnit(
   source: Uint8Array | IfcSourceBytes,
   entityIndex: { byId: { get(expressId: number): EntityRef | undefined }; byType: Map<string, number[]> },
   projectId?: number,
-  onDiagnostic?: (message: string) => void
+  onDiagnostic?: (message: string) => void,
+  onWarning?: (message: string) => void,
 ): ResolvedLengthUnit {
   // A format with no IfcProject to read stated its scale up front, with the source its reader gave (IFCX:
   // `default`, the file declares none). No reason, so it is neither warned about nor reported on every call.
@@ -169,7 +171,7 @@ export function resolveLengthUnit(
     : resolveLengthUnitForProjectId(resolvedProjectId, source, entityIndex);
   if (resolved.reason !== undefined) {
     const message = unknownUnitMessage(resolved.reason, resolved.assumption);
-    warnUnknownUnit(entityIndex, message);
+    warnUnknownUnit(entityIndex, message, onWarning);
     onDiagnostic?.(`units: ${message}`);
   }
   return resolved;

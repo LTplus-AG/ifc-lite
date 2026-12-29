@@ -60,10 +60,12 @@ fn assigned_units(decoder: &mut EntityDecoder, project_id: u32) -> Result<Option
 }
 
 /// Is this unit declared for `unit_type` (`"LENGTHUNIT"`, `"PLANEANGLEUNIT"`)?
-/// Read `IfcNamedUnit.UnitType` in any case, like the TS twin.
+/// UnitType is a bare enumeration. Unlike a measure value it cannot have a typed wrapper.
 fn is_unit_type(unit: &DecodedEntity, unit_type: &str) -> bool {
-    unit.enum_at(slot::IfcNamedUnit::UNIT_TYPE)
-        .is_some_and(|kind| kind.eq_ignore_ascii_case(unit_type))
+    matches!(
+        unit.attr(slot::IfcNamedUnit::UNIT_TYPE),
+        Some(crate::AttributeValue::Enum(kind)) if kind.eq_ignore_ascii_case(unit_type)
+    )
 }
 
 /// An offset length unit needs a zero offset and a factor reference before

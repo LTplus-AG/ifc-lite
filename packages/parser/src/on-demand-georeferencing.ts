@@ -116,8 +116,13 @@ function loadGeorefEntities(store: IfcDataStore): LoadedGeorefEntities | null {
         ['IFCSITE', 'IfcSite'],
     ];
     /** Pull an entity and what it references (to `depth` hops) into the map. */
+    const visitedDepth = new Map<number, number>();
+    let includeBudget = 4096;
     const include = (id: number | null, depth: number): void => {
-        if (id === null || depth < 0) return;
+        if (id === null || depth < 0 || includeBudget <= 0) return;
+        if ((visitedDepth.get(id) ?? -1) >= depth) return;
+        visitedDepth.set(id, depth);
+        includeBudget--;
         let entity = entityMap.get(id);
         if (!entity) {
             const ref = byId.get(id);
@@ -127,10 +132,15 @@ function loadGeorefEntities(store: IfcDataStore): LoadedGeorefEntities | null {
             entityMap.set(id, entity);
         }
         const visit = (value: unknown): void => {
+            if (includeBudget <= 0) return;
             if (typeof value === 'number' && Number.isInteger(value)) include(value, depth - 1);
-            else if (Array.isArray(value)) value.forEach(visit);
+            else if (Array.isArray(value)) {
+                for (let i = 0; i < value.length && includeBudget > 0; i++) visit(value[i]);
+            }
         };
-        if (depth > 0) entity.attributes?.forEach(visit);
+        if (depth > 0 && entity.attributes) {
+            for (let i = 0; i < entity.attributes.length && includeBudget > 0; i++) visit(entity.attributes[i]);
+        }
     };
     for (const [typeName, displayName] of GEOREF_TYPES) {
         const ids = byType.get(typeName);

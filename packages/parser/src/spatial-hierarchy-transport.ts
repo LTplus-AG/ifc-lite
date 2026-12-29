@@ -46,28 +46,52 @@ export interface SpatialHierarchyColumns {
   reachableSpatialNodes?: number[]; // #4314
 }
 
-function serializeSpatialNode(node: SpatialNode): SerializedSpatialNode {
-  return {
+function serializeSpatialNode(root: SpatialNode): SerializedSpatialNode {
+  const copy = (node: SpatialNode): SerializedSpatialNode => ({
     expressId: node.expressId,
     type: node.type,
     name: node.name,
     longName: node.longName,
     elevation: node.elevation,
-    children: node.children.map(serializeSpatialNode),
+    children: [],
     elements: [...node.elements],
-  };
+  });
+  const outRoot = copy(root);
+  const stack: Array<{ src: SpatialNode; dst: SerializedSpatialNode }> = [{ src: root, dst: outRoot }];
+  while (stack.length > 0) {
+    const { src, dst } = stack.pop()!;
+    for (let i = 0; i < src.children.length; i++) {
+      const child = src.children[i];
+      const childDst = copy(child);
+      dst.children.push(childDst);
+      if (child.children.length > 0) stack.push({ src: child, dst: childDst });
+    }
+  }
+  return outRoot;
 }
 
-function deserializeSpatialNode(node: SerializedSpatialNode): SpatialNode {
-  return {
+function deserializeSpatialNode(root: SerializedSpatialNode): SpatialNode {
+  const copy = (node: SerializedSpatialNode): SpatialNode => ({
     expressId: node.expressId,
     type: node.type as IfcTypeEnum,
     name: node.name,
     longName: node.longName,
     elevation: node.elevation,
-    children: node.children.map(deserializeSpatialNode),
+    children: [],
     elements: [...node.elements],
-  };
+  });
+  const outRoot = copy(root);
+  const stack: Array<{ src: SerializedSpatialNode; dst: SpatialNode }> = [{ src: root, dst: outRoot }];
+  while (stack.length > 0) {
+    const { src, dst } = stack.pop()!;
+    for (let i = 0; i < src.children.length; i++) {
+      const child = src.children[i];
+      const childDst = copy(child);
+      dst.children.push(childDst);
+      if (child.children.length > 0) stack.push({ src: child, dst: childDst });
+    }
+  }
+  return outRoot;
 }
 
 /**

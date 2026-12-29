@@ -43,7 +43,13 @@ function inside([x, y]: readonly [number, number], poly: Flat): boolean {
 
 /** Whether a point lies on the boundary of a polygon, to a tolerance relative to its size. */
 function onBoundary([x, y]: readonly [number, number], poly: Flat): boolean {
-  const scale = Math.max(...poly.flat().map(Math.abs), 1);
+  let scale = 1;
+  for (let i = 0; i < poly.length; i++) {
+    const ax = Math.abs(poly[i][0]);
+    const ay = Math.abs(poly[i][1]);
+    if (ax > scale) scale = ax;
+    if (ay > scale) scale = ay;
+  }
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const [ax, ay] = poly[j];
     const [ex, ey] = [poly[i][0] - ax, poly[i][1] - ay];
@@ -80,10 +86,19 @@ function clear(outer: Flat, ring: Flat): boolean {
   });
 }
 
+/** Max edge-pair work for nested-region containment checks before falling back to single-polygon mode. */
+const MAX_REGION_EDGE_PAIRS = 1_000_000;
+/** Max edge checks across scanlines in `interiorPoint`. */
+const MAX_INTERIOR_SCANLINE_EDGES = 200_000;
+
 /** A point inside a simple polygon: the midpoint of the first span of a scanline between two vertex heights (even-odd). */
 function interiorPoint(poly: Flat): readonly [number, number] {
-  const heights = [...new Set(poly.map((p) => p[1]))].sort((a, b) => a - b);
-  for (let k = 1; k < heights.length; k++) {
+  const heightSet = new Set<number>();
+  for (let i = 0; i < poly.length; i++) heightSet.add(poly[i][1]);
+  const heights = [...heightSet].sort((a, b) => a - b);
+  const maxRows = Math.max(1, Math.floor(MAX_INTERIOR_SCANLINE_EDGES / Math.max(poly.length, 1)));
+  const step = heights.length > 1 ? Math.max(1, Math.floor((heights.length - 1) / maxRows)) : 1;
+  for (let k = 1; k < heights.length; k += step) {
     const y = (heights[k - 1] + heights[k]) / 2;
     const xs: number[] = [];
     for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -111,9 +126,16 @@ const area = (poly: Flat): number => {
 export function faceRegionsOfOuterBounds(allRings: readonly Vec3[][]): FaceRegion[] | null {
   // A loop with no area (collinear points) bounds nothing; judged against its own extent, so a tiny loop is still a loop.
   const rings = allRings.filter((ring) => {
-    const lo = [0, 1, 2].map((k) => Math.min(...ring.map((p) => p[k])));
-    const hi = [0, 1, 2].map((k) => Math.max(...ring.map((p) => p[k])));
-    return ringArea(ring) > 1e-9 * Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) ** 2;
+    if (ring.length < 3) return false;
+    let lo0 = ring[0][0], lo1 = ring[0][1], lo2 = ring[0][2];
+    let hi0 = lo0, hi1 = lo1, hi2 = lo2;
+    for (let i = 1; i < ring.length; i++) {
+      const [x, y, z] = ring[i];
+      if (x < lo0) lo0 = x; if (x > hi0) hi0 = x;
+      if (y < lo1) lo1 = y; if (y > hi1) hi1 = y;
+      if (z < lo2) lo2 = z; if (z > hi2) hi2 = z;
+    }
+    return ringArea(ring) > 1e-9 * Math.hypot(hi0 - lo0, hi1 - lo1, hi2 - lo2) ** 2;
   });
   if (rings.length === 0) return null;
   if (rings.length < 2) return rings.map((polygon) => ({ polygon, innerBounds: [] }));
@@ -126,19 +148,44 @@ export function faceRegionsOfOuterBounds(allRings: readonly Vec3[][]): FaceRegio
   const x = normal && normalize(sub(reference.find((p) => p[0] !== reference[0][0] || p[1] !== reference[0][1] || p[2] !== reference[0][2]) ?? reference[0], reference[0]));
   if (!normal || !x) return null;
   // Every loop must lie in the plane of the reference loop; a loop in another plane would be projected onto it wrongly.
-  const extent = Math.max(...reference.map((p) => Math.hypot(...sub(p, reference[0]))), 1e-9);
+  let extent = 1e-9;
+  for (let i = 1; i < reference.length; i++) {
+    const d = Math.hypot(reference[i][0] - reference[0][0], reference[i][1] - reference[0][1], reference[i][2] - reference[0][2]);
+    if (d > extent) extent = d;
+  }
   if (rings.some((ring) => ring.some((p) => Math.abs(dot(sub(p, reference[0]), normal!)) > 1e-6 * extent + 1e-9))) return null;
   const y = cross(normal, x);
   const flat = rings.map((ring): Flat => ring.map((p) => [dot(sub(p, reference[0]), x), dot(sub(p, reference[0]), y)] as const));
   const areas = flat.map(area);
-  // The loops each loop lies in: a larger loop that holds a point inside this one and has no vertex of it outside, no edge of
-  // it leaving it, and no part of the larger loop's boundary inside it (a chord between two points of a concave
-  // loop can leave it, even through two of its vertices exactly). The interior point (not the vertex average, which can fall in a notch of a concave
-  // loop) rules out a tile that fills a notch of a concave loop with all its vertices on that loop's edge.
+  const boxes = flat.map((ring) => {
+    let minX = ring[0][0], maxX = minX, minY = ring[0][1], maxY = minY;
+    for (let i = 1; i < ring.length; i++) {
+      const [px, py] = ring[i];
+      if (px < minX) minX = px; if (px > maxX) maxX = px;
+      if (py < minY) minY = py; if (py > maxY) maxY = py;
+    }
+    return [minX, maxX, minY, maxY] as const;
+  });
   const middle = flat.map(interiorPoint);
-  const containers = flat.map((ring, i) => flat.map((_, j) => j).filter((j) => j !== i && areas[j] > areas[i]
-    && inside(middle[i], flat[j]) && ring.every((p) => inside(p, flat[j]) || onBoundary(p, flat[j]))
-    && stays(ring, flat[j]) && clear(flat[j], ring)));
+  const boxTol = 1e-6 * extent + 1e-9;
+  const containers: number[][] = [];
+  for (let i = 0; i < flat.length; i++) {
+    const ring = flat[i];
+    const [iMinX, iMaxX, iMinY, iMaxY] = boxes[i];
+    const parents: number[] = [];
+    for (let j = 0; j < flat.length; j++) {
+      if (j === i || !(areas[j] > areas[i])) continue;
+      const [jMinX, jMaxX, jMinY, jMaxY] = boxes[j];
+      if (iMinX < jMinX - boxTol || iMaxX > jMaxX + boxTol || iMinY < jMinY - boxTol || iMaxY > jMaxY + boxTol) continue;
+      if (!inside(middle[i], flat[j])) continue;
+      if (ring.length * flat[j].length > MAX_REGION_EDGE_PAIRS) return null;
+      if (ring.every((p) => inside(p, flat[j]) || onBoundary(p, flat[j]))
+        && stays(ring, flat[j]) && clear(flat[j], ring)) {
+        parents.push(j);
+      }
+    }
+    containers.push(parents);
+  }
   const regions = new Map<number, FaceRegion>();
   rings.forEach((polygon, i) => { if (containers[i].length % 2 === 0) regions.set(i, { polygon, innerBounds: [] }); });
   rings.forEach((polygon, i) => {

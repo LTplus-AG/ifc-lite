@@ -51,6 +51,7 @@ export function packEntityIndex(
   if (!byId || byId.size === 0) return undefined;
   if (byId instanceof CompactEntityIndex) {
     const cols = byId.getColumns();
+    if (!(cols.typeIndices instanceof Uint16Array)) return undefined;
     let typeNames = cols.typeStrings, typeIndices = cols.typeIndices;
     if (cols.typeStrings.some((t) => t !== t.toUpperCase())) {
       const dedup: string[] = [], map = new Map<string, number>(), remap = new Uint16Array(cols.typeStrings.length);

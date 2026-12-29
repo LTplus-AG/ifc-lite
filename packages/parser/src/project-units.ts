@@ -155,6 +155,7 @@ function resolveDeclaredUnit(
         const el = resolveDerivedElement(extractor, entityIndex, elementRef, readEntity, walk);
         if (el) {
           scale *= Math.pow(el.unitScale, el.exponent);
+          if (usableScale(scale) === null) incomplete = true;
           parts.push([el.symbol, el.exponent]);
         } else {
           incomplete = true; // a factor we cannot read: the product is not this unit's scale (#4833)

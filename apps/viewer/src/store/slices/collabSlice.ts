@@ -160,10 +160,10 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
           set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
         } : null;
       },
-      onProperty: (modelId, entityId, pset, prop, value, type, dataType, unit) => {
+      onProperty: (modelId, entityId, pset, prop, value, type, dataType, unit, explicit) => {
         const view = roomMutationViewFor(get(), modelId);
         if (!view) return;
-        view.setProperty(entityId, pset, prop, value, type, unit === undefined ? null : unit, false, dataType);
+        rt.applyRemoteProperty(view, entityId, pset, prop, value, type, dataType, unit, explicit);
         get().invalidateHistoryForEntity(modelId, entityId, { group: 'property', set: pset, name: prop });
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
@@ -243,8 +243,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
   mirrorPropertyEdit: (modelId, entityId, psetName, propName, value, valueType, dataType) => {
     const session = get().collabSession, store = roomStoreFor(get(), modelId), docApi = liveCollabAttempt()?.apis?.doc, rt = collabSessionRuntime;
     if (!session || !store || !docApi || !rt) return;
-    const unit = get().getMutationView(modelId)?.getForEntity(entityId, undefined, { asked: (n) => n === psetName }).flatMap((s) => s.properties).find((p) => p.name === propName)?.unit;
-    if (!rt.mirrorProperty(docApi, session, store, entityId, psetName, propName, value, valueType, dataType, unit)) return reportUnpublishedRoomEdit((msg) => set({ collabGeometryNotice: msg }), modelId, entityId, 'property');
+    const mirrored = rt.sendProperty(get().getMutationView(modelId), docApi, session, store, entityId, psetName, propName, value, valueType, dataType);
+    if (!mirrored) return reportUnpublishedRoomEdit((msg) => set({ collabGeometryNotice: msg }), modelId, entityId, 'property');
     took(get, modelId, store, entityId, { kind: 'property', set: psetName, name: propName });
     return true;
   },

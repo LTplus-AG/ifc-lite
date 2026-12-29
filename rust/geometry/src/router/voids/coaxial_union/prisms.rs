@@ -8,6 +8,7 @@
 use super::{mesh_is_closed_exact, mesh_signed_volume, snap, UnionCand, NORMALIZE_EPSILON};
 use crate::bool2d::union_contours_to_shapes;
 use crate::extrusion::{apply_transform, extrude_profile_watertight};
+use crate::math::tol::MIN_SIN_THETA;
 use crate::mesh::Mesh;
 use crate::program::openings::execute::Execution;
 use crate::router::GeometryRouter;
@@ -199,7 +200,8 @@ pub(super) fn ortho_frame(axis: &Vector3<f64>) -> Option<(Vector3<f64>, Vector3<
 /// oriented CCW so opposing caps accumulate rather than cancel.
 ///
 /// Returns `None` (→ defer to the exact 3D union) when the cutter is NOT provably a
-/// prism along `d`: no cap facets (oblique cutter), or the recovered cross-section
+/// prism along `d`: no cap facets (oblique cutter), a side that is not parallel to
+/// `d` (|n·d| above [`MIN_SIN_THETA`], about 0.06°), or the recovered cross-section
 /// does not reconcile with the cutter's true solid volume
 /// (`area × depth ≈ |mesh volume|`). The volume reconciliation rejects tapered,
 /// slanted-cap, or otherwise non-extruded cutters whose projected caps would
@@ -253,6 +255,11 @@ pub(super) fn cutter_footprint(
         // Cap facet: normal parallel to the penetration axis.
         let nd = (n[0] * d.x + n[1] * d.y + n[2] * d.z) / nl;
         if nd.abs() < 0.985 {
+            // A sloped side keeps the volume right when the two caps average out,
+            // but the union of both caps cuts more than the opening (#15467).
+            if nd.abs() > MIN_SIN_THETA {
+                return None;
+            }
             continue;
         }
         let proj = |p: [f64; 3]| {

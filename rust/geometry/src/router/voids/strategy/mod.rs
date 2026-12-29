@@ -30,6 +30,7 @@ mod partition;
 mod prism;
 mod rect_fast;
 mod sealed;
+mod vertical_recess;
 mod wall_local_frame;
 
 /// A whole-host strategy, tried on the host as it reached
@@ -44,19 +45,30 @@ pub(super) enum HostStage {
     Prism,
 }
 
+/// Only the original host can prove a recess from both authored layers.
+/// Once the retry transaction starts, a partition, residual or bounds
+/// retry must never be mistaken for that original pair (#14853).
+pub(super) struct HostStages {
+    original: fn(&Mesh, &VoidContext, crate::TessellationQuality) -> Option<Mesh>,
+    pub(super) retryable: [HostStage; 6],
+}
+
 /// The order of stage A. Partition may forward one body to the remaining
 /// strategies. The first completed cut ends stage A.
 /// Reordering this list changes which cut a host gets, and so its geometry
 /// and diagnostics: it is a determinism-contract change, not a refactor
 /// (`docs/architecture/mesh-determinism.md`).
-pub(super) const HOST_STAGES: [HostStage; 6] = [
-    HostStage::Partition,
-    HostStage::ParamRect,
-    HostStage::Bool2d,
-    HostStage::Idle,
-    HostStage::Sealed,
-    HostStage::Prism,
-];
+pub(super) const HOST_STAGES: HostStages = HostStages {
+    original: vertical_recess::cut,
+    retryable: [
+        HostStage::Partition,
+        HostStage::ParamRect,
+        HostStage::Bool2d,
+        HostStage::Idle,
+        HostStage::Sealed,
+        HostStage::Prism,
+    ],
+};
 
 /// What a cut's residual openings still go through. They carry no plan, and a
 /// host whose sealed cavities could not be taken out is not asked again.
@@ -69,9 +81,21 @@ enum Cut {
 }
 
 impl Execution {
+    /// Try the authored section before capturing the first retryable cut.
+    pub(crate) fn cut_original_host(&self, host: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {
+        if let Some(mesh) = (HOST_STAGES.original)(&host, ctx, self.tessellation_quality) {
+            self.record_host_cut_effect(
+                element_id, host.triangle_count(), mesh.triangle_count(),
+                ctx.rect_opening_count(), world_host_bounds(&host),
+            );
+            return mesh;
+        }
+        super::closed_cut::cut(self, host, ctx, element_id)
+    }
+
     /// Apply the classified openings before changing the host's coordinate frame.
     pub(crate) fn apply_void_context(&self, mesh: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {
-        self.run_stages(&HOST_STAGES, mesh, ctx, element_id)
+        self.run_stages(&HOST_STAGES.retryable, mesh, ctx, element_id)
     }
 
     pub(super) fn run_stages(&self, stages: &[HostStage], mut mesh: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {

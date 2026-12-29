@@ -24,9 +24,10 @@ export type FinalizeScene = Pick<Scene,
   | 'buckets' | 'meshDataBucket' | 'activeBucketKey' | 'coldBuckets' | 'pendingBatchKeys' | 'streamedBucketKeys'
   | 'bucketBaseKey' | 'resolveActiveBucket' | 'bucketFrame' | 'fragmentPieces' | 'streamWork' | 'lastDrawnFrame'
   | 'dropPartialCacheForBatch' | 'streamingFragments' | 'batchedMeshes' | 'bumpPickGeometryRevision'
-  | 'rebuildAndPublishBatches' | 'createBatchedMesh' | 'ephemeralStreamingMode' | 'finishEphemeralStreaming'
-  | 'compact' | 'snapshots' | 'instancePool' | 'hasStreamingFragments' | 'finalizeInProgress'
-  | 'limitStreamingFragments'
+  | 'rebuildAndPublishBatches' | 'createBatchedMesh' | 'ephemeralStreamingMode' | 'ephemeralConsolidate'
+  | 'finishEphemeralStreaming' | 'compact' | 'snapshots' | 'instancePool' | 'hasStreamingFragments'
+  | 'finalizeInProgress' | 'limitStreamingFragments' | 'replayEpoch' | 'nextBatchId' | 'arenaCopySource'
+  | 'cachedMaxBufferSize' | 'getMaxBufferSize' | 'modelTranslations'
 >;
 
 /** Finalizes under way per scene. */
@@ -93,7 +94,7 @@ export function finalizeStreamingInner(scene: FinalizeScene, device: GPUDevice, 
   try {
     scene.streamingFragments = [];
     regroup = regroupStreamed(scene);
-    scene.batchedMeshes = []; scene.bumpPickGeometryRevision(); // meshes past the fragment budget become pickable here
+    scene.batchedMeshes = []; scene.bumpPickGeometryRevision('keep'); // meshes past the fragment budget become pickable here
     scene.rebuildAndPublishBatches(device, pipeline); // publishes untouched batches too, even with no key pending (#9154)
     rebuilt = true;
   } finally {
@@ -132,9 +133,45 @@ export function finalizeStreamingAsync(
 ): Promise<void> {
   const span = trace?.enabled ? trace.begin('scene.finalize', { fragments: scene.streamingFragments.length, ephemeral: scene.ephemeralStreamingMode }) : -1;
   if (scene.ephemeralStreamingMode) {
-    scene.finishEphemeralStreaming();
-    trace?.end(span);
-    return Promise.resolve();
+    if (!scene.ephemeralConsolidate || scene.streamingFragments.length <= 1) {
+      scene.finishEphemeralStreaming();
+      trace?.end(span);
+      return Promise.resolve();
+    }
+    const release = claimFinalize(scene);
+    const replayEpoch = scene.replayEpoch;
+    return import('./scene-ephemeral-consolidate.js').then(
+      async ({ consolidateEphemeralFragments }) => {
+        try {
+          if (scene.replayEpoch !== replayEpoch || !scene.ephemeralStreamingMode || !scene.ephemeralConsolidate) {
+            trace?.end(span);
+            return;
+          }
+          try {
+            await consolidateEphemeralFragments(scene, device, pipeline, replayEpoch, freeCodec);
+          } catch (err) {
+            console.warn('[Scene] ephemeral consolidation failed; keeping unmerged fragments:', err);
+          }
+          if (scene.replayEpoch === replayEpoch && scene.ephemeralStreamingMode) {
+            scene.finishEphemeralStreaming();
+          }
+          trace?.end(span);
+        } finally {
+          release();
+        }
+      },
+      (err) => {
+        console.warn('[Scene] failed to load ephemeral consolidation; keeping unmerged fragments:', err);
+        try {
+          if (scene.replayEpoch === replayEpoch && scene.ephemeralStreamingMode) {
+            scene.finishEphemeralStreaming();
+          }
+        } finally {
+          release();
+          trace?.end(span, { error: true });
+        }
+      },
+    );
   }
   const settleStart = performance.now();
   const claimed = scene.snapshots.armedCapture; // the capture armed before this finalize, if any
@@ -270,7 +307,7 @@ function rebuildStreamed(
           ...[...scene.buckets.values()].flatMap((b) => (b.batchedMesh ? [b.batchedMesh] : [])),
           ...scene.streamingFragments,
         ];
-        retireFinalizedBatches(scene, retired); scene.bumpPickGeometryRevision();
+        retireFinalizedBatches(scene, retired); scene.bumpPickGeometryRevision('keep');
         scene.fragmentPieces.retainOnly(scene.batchedMeshes); // a batch built here may already have a record
         perfCount('render.finalize.batches', createdOwned.length);
         release();

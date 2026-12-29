@@ -30,6 +30,47 @@ axis-aligned world bounds in IFC Z-up metres. The reference identifies the
 owning model and local EXPRESS ID. The method returns `null` when no
 bounds are available.
 
+`bim.model.units(modelId?)` returns the project's `length`, `area`, and `volume`
+units (`{ symbol, siScale }` or `{ unresolved: true }` when the file's
+declaration cannot be read or multiple projects in one file disagree),
+defaulting to the active model and returning `null` when no matching model is
+loaded. A later project that declares no length unit has the units of the file's
+first project. Per-quantity `IfcPhysicalSimpleQuantity.Unit` overrides, IFCX stated
+units, and owning-project units in multi-project files travel on each entry
+returned by `bim.query.quantities(entity)` / `bim.quantities(ref)` as
+`explicitUnit`, `explicitUnitSiScale`, and `explicitUnitUnresolved`.
+`bim.export.csv(entities, { columns, targetUnits, quantityColumns, filename })`
+requires an options object with a `columns` array of strings. Use `columns: []`
+for planned quantity columns alone. The sandbox throws an error if you omit
+the options or supply invalid columns.
+The method accepts optional host-side `targetUnits` (`length`, `area`, `volume`) and
+`quantityColumns` (`nameIncludes`, `maxColumns`, `includeOpeningDimensions`) so
+quantity columns (and door/window `OverallWidth`/`OverallHeight` fallbacks) are
+planned and converted on the host over all exported entities, readable zeros
+stay `0`, colliding unit symbols with different scales get disambiguated
+headers (for example `GrossWeight (ton, 907.18474 kg)`), and unreadable,
+mixed-unit, or `maxColumns`-truncated columns are reported without changing
+existing `bim.export.csv()` callers. In the host SDK you can pass an
+`onWarnings` callback to receive those warnings; inside the script sandbox,
+callbacks cannot cross the sandbox boundary so CSV warnings are emitted
+automatically to the script log (`warn`) and to the host's `onExportWarnings`
+callback:
+
+```ts
+const units = bim.model.units();
+if (!units || units.length.unresolved === true || units.area.unresolved === true || units.volume.unresolved === true) {
+  console.warn('Cannot export converted CSV: one or more project units could not be read.');
+} else {
+  const walls = bim.query().byType('IfcWall').toArray().map((e) => e.ref);
+  bim.export.csv(walls, {
+    columns: ['Name', 'Type', 'GlobalId'],
+    targetUnits: { length: units.length, area: units.area, volume: units.volume },
+    quantityColumns: { includeOpeningDimensions: true },
+    onWarnings: (warnings) => warnings.forEach((w) => console.warn(w)),
+  });
+}
+```
+
 On top of the namespaces, `BimContext` exposes direct helpers for the hot paths, so you rarely reach into internals: `bim.query()`, `bim.entity(ref)`, `bim.properties(ref)`, `bim.quantities(ref)`, `bim.materials(ref)`, `bim.classifications(ref)`, `bim.storeys()`, `bim.contains(ref)`, `bim.containedIn(ref)`, `bim.storey(ref)`, `bim.path(ref)`, and more.
 
 ```js
@@ -174,10 +215,8 @@ const walls = bim.query().byType('IfcWall').toArray();
 console.log(`Found ${walls.length} walls`);
 
 for (const wall of walls) {
-  const psets = bim.properties(wall.ref);
-  const common = psets.find(p => p.name === 'Pset_WallCommon');
-  const isExternal = common?.properties.find(p => p.name === 'IsExternal');
-  console.log(`  ${wall.name}: external=${isExternal?.value ?? 'unknown'}`);
+  const isExternal = bim.property(wall.ref, 'Pset_WallCommon', 'IsExternal');
+  console.log(`  ${wall.name}: external=${isExternal ?? 'unknown'}`);
 }
 ```
 
@@ -328,7 +367,7 @@ try {
 
 Writes fail closed and throw a `GeoreferencingError` whose `code` says why and whose `missing` names the inputs that would let it proceed:
 
-- No CRS, map unit, scale or factor is assumed. `ProjectedCRS.MapUnit` must be given, or come from an IfcProjectedCRS of the same `Name` being replaced or updated whose unit the reader resolved (`result.mapUnit.source` says which); the writer supports metres with any SI prefix, `FOOT` and `US SURVEY FOOT`.
+- No CRS, map unit, scale or factor is assumed. `ProjectedCRS.MapUnit` must be given, or come from an IfcProjectedCRS of the same `Name` being replaced or updated whose unit the reader resolved (`result.mapUnit.source` says which); the writer supports metres with any SI prefix, `INCH`, `FOOT`, `YARD`, `MILE`, `US SURVEY FOOT` and the survey units of the EPSG dataset by name (such as `Clarke's link`).
 - A model without an `IfcGeometricRepresentationContext` (the map conversion's `SourceCRS`) is refused; for IFC2X3, a model without exactly one IfcSite.
 - `set` on a georeferenced model is refused unless `replace: true`, which removes the existing map conversions, CRSs and their `IfcWellKnownText` and writes one map conversion (for the 3D `Model` context); `result.notes` names any other context that loses its conversion.
 - Contradictions are refused: an angle and an `XAxisAbscissa`/`XAxisOrdinate` vector that disagree, half a vector, factors outside FILE_SCHEMA `IFC4X3` / `IFC4X3_ADD2`, unknown keys, factors on a plain `IfcMapConversion` (use `set` with `replace`), or an `update` that renames the CRS while keeping the old datum or unit.
@@ -698,3 +737,34 @@ provides adjacency evidence and does not add a traversal edge. The
 `work_limit_reached` flag identifies partial spatial analysis, including a door
 that stopped at the work limit. Both `found` and `no_known_route` results carry
 the same flag; when it is true, a shorter route may exist.
+
+## Ground Investigation Data (AGS 4 to IFC4X3)
+
+Convert AGS 4 ground investigation files into IFC4X3 models with `IfcBorehole`
+and `IfcGeotechnicalStratum` geometry, property sets (location, geology,
+samples, in-situ and lab tests, water levels), base quantities, materials,
+`IfcProjectedCRS` + `IfcMapConversion` georeferencing, and spatial/aggregation
+links. Every group in the AGS 4 file that the converter does not map is returned
+in `unusedGroups`.
+
+```ts
+import { ags4ToIfc } from '@ifc-lite/sdk';
+
+const agsText = [
+  '"GROUP","LOCA"',
+  '"HEADING","LOCA_ID","LOCA_NATE","LOCA_NATN","LOCA_GREF","LOCA_GL","LOCA_FDEP"',
+  '"UNIT","","m","m","","m","m"',
+  '"TYPE","ID","2DP","2DP","X","2DP","2DP"',
+  '"DATA","BH01","530120.50","180450.25","EPSG:27700","14.20","12.00"',
+].join('\n');
+
+const result = ags4ToIfc(agsText, {
+  sourceFileName: 'site-gi.ags',
+  defaultDiameterMeters: 0.15,
+});
+
+// result.content is an IFC4X3_ADD2 STEP string
+console.log(result.coverage.boreholes, result.coverage.strata, result.unusedGroups);
+```
+
+In the direct `@ifc-lite/sdk` (Node, headless scripts, or bundled TypeScript — not the viewer's sandboxed script console), the same IFC4X3 conversion is available on `bim.create.fromAgs4(input, options)`, and raw AGS 4 parsing into an `Ags4Document` is available on `bim.create.parseAgs4(input, options)`. Invalid syntax, unsupported length units, inverted depth intervals, conflicting CRS declarations, and inputs exceeding `DEFAULT_AGS4_LIMITS` throw a named `Ags4Error` with a `.code`.

@@ -31,6 +31,9 @@ export interface ExportColumn {
    *  writers don't need to special-case it; kept here too for callers that
    *  want the symbol on its own. */
   unit?: string;
+  /** True when matched rows carry incompatible physical dimensions; unit
+   *  labeling and summation are suppressed for this column. */
+  mixedDimensions?: boolean;
 }
 
 export interface ExportGroup {
@@ -128,7 +131,7 @@ export function totalsRowCells(model: ExportModel, cols: ExportColumn[], label: 
   return cols.map((c, i) => {
     if (i === 0) return label;
     if (model.schedule && c.id === '__count') return model.totals.count;
-    return c.summed ? model.totals.sums[c.id] : null;
+    return c.summed && !c.mixedDimensions ? model.totals.sums[c.id] : null;
   });
 }
 
@@ -178,13 +181,14 @@ export function neutralizeSpreadsheetFormula(s: string): string {
 
 export function buildExportModel(input: BuildModelInput, translate = resolve): ExportModel {
   const { columns, rows, grouping, sort, numericCols, columnWidths, title, generatedAt, modelUnits, unitDisplayOverrides } = input;
-  const sumColumnIds = grouping?.sumColumnIds ?? [];
+  const sumColumnIds = [...new Set(grouping?.sumColumnIds)].filter((id) => columns.some((c) => c.id === id && !c.mixedDimensions));
   const exportCols: ExportColumn[] = columns.map((c, i) => ({
     id: c.id,
     label: c.label ?? c.propertyName,
     numeric: !!numericCols[i],
     summed: sumColumnIds.includes(c.id),
     width: columnWidths[i] ?? 120,
+    ...(c.mixedDimensions ? { mixedDimensions: true } : {}),
   }));
 
   // Display-unit conversion (issue #1573 follow-up): quantity/property

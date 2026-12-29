@@ -276,3 +276,87 @@ it.each([
   expect((copy.getMutations()[0] as typeof annotated).portableNote).toEqual(portableNote);
   expect(dto(copy).journal).toEqual(dto(view).journal);
 });
+
+it('checks a detached redo inverse in the class restored by the earlier redo (#15337)', () => {
+  const view = new MutablePropertyView(null, 'm');
+  const model = { schemaVersion: 'IFC4', entityIndex: { byId: new Map() } };
+  const editor = new StoreEditor(model, view);
+  const wall = editor.addEntity('IfcWall', []);
+  const retype = view.setEntityType(wall.expressId, 'IfcDoor');
+  const prior = view.setPositionalAttribute(wall.expressId, 10, '.DOOR.');
+  const named = view.setAttribute(wall.expressId, 'PredefinedType', 'USERDEFINED');
+  const snapshot = dto(view);
+  snapshot.state.retypes = [];
+  snapshot.state.attributes = [];
+  const steps = [named.id, prior.id, retype.id];
+  for (const row of snapshot.journal) if (steps.includes(row.id)) row.undone = true;
+  snapshot.history = { undo: [], redo: steps, groups: [], parked: [] };
+
+  const restored = new MutablePropertyView(null, 'm');
+  new StoreEditor(model, restored);
+  expect(restoreOverlay(restored, JSON.stringify(snapshot), options).history, 'redo restores Door before replaying its attribute edits')
+    .toEqual(snapshot.history);
+  expect(restored.getAttributeSlotNames(wall.expressId)?.[8]).toBe('PredefinedType');
+});
+
+it.each(['IfcWall', 'IfcPrivateAuthoringTest'])('restores deleted %s edits using the forgotten creation record (#15337)', type => {
+  const view = new MutablePropertyView(null, 'm');
+  const editor = new StoreEditor({ schemaVersion: 'IFC4', entityIndex: { byId: new Map() } }, view);
+  const created = editor.addEntity(type, []);
+  view.setAttribute(created.expressId, 'Name', 'Deleted wall');
+  view.setPositionalAttribute(created.expressId, 5, null);
+  view.deleteEntity(created.expressId);
+
+  const snapshot = snapshotOverlay(view, options), restored = new MutablePropertyView(null, 'm');
+  expect(() => restoreOverlay(restored, snapshot, options), 'recover a forgotten product without host history').not.toThrow();
+  const forgotten = dto(restored).state.forgotten.find(row => row.expressId === created.expressId);
+  expect(forgotten?.rows?.attributes[0]?.[2].value).toBe('Deleted wall');
+  expect(forgotten?.rows?.positional).toEqual([[5, null]]);
+});
+
+it('keeps both attributes when a retype follows edits with an unknown layout (#15337)', () => {
+  const model = { schemaVersion: 'IFC4', entityIndex: { byId: new Map() } };
+  const from = new MutablePropertyView(null, 'm');
+  const editor = new StoreEditor(model, from);
+  const id = editor.addEntity('IfcPrivateAuthoringTest', []).expressId;
+  const positional = from.setPositionalAttribute(id, 8, '.MOVABLE.');
+  const named = from.setAttribute(id, 'PredefinedType', 'STANDARD');
+  const retype = from.setEntityType(id, 'IfcWall');
+  const history = { undo: [positional.id, named.id, retype.id], redo: [], groups: [], parked: [] };
+  const json = snapshotOverlay(from, { ...options, history });
+  for (const legacy of [false, true]) {
+    const snapshot = JSON.parse(json) as OverlaySnapshotV1;
+    if (legacy) delete snapshot.state.attributeRows;
+    const restored = new MutablePropertyView(null, 'm');
+    new StoreEditor(model, restored);
+    expect(restoreOverlay(restored, JSON.stringify(snapshot), options).history).toEqual(history);
+    expect(restored.getPositionalMutationsForEntity(id)?.get(8)).toBe('.MOVABLE.');
+    expect(restored.getAttributeMutationsForEntity(id)[0]?.value).toBe('STANDARD');
+  }
+});
+
+it('clears no positional slot on a created entity when no schema source is bound, and clears the schema-exact slot when bound (#15337)', () => {
+  // Without setAttributeSource, schema version is unknown (e.g. IFC2X3 vs IFC4 have different IfcApproval slot orders):
+  // editing Name must not guess IFC4 and drop an unrelated slot.
+  const unbound = new MutablePropertyView(null, 'm');
+  const created = unbound.createEntity('IfcApproval', []).expressId;
+  unbound.setPositionalAttribute(created, 0, 'slot0');
+  unbound.setPositionalAttribute(created, 1, 'slot1');
+  unbound.setPositionalAttribute(created, 5, 'slot5');
+  unbound.setAttribute(created, 'Name', 'Approved');
+  expect(unbound.getPositionalMutationsForEntity(created)?.get(0)).toBe('slot0');
+  expect(unbound.getPositionalMutationsForEntity(created)?.get(1)).toBe('slot1');
+  expect(unbound.getPositionalMutationsForEntity(created)?.get(5)).toBe('slot5');
+
+  // With an IFC2X3 store bound, IfcApproval.Name is slot 5, so slot 5 is cleared while slot 1 stays intact.
+  const ifc2x3 = new MutablePropertyView(null, 'm');
+  new StoreEditor({ schemaVersion: 'IFC2X3', entityIndex: { byId: new Map() } }, ifc2x3);
+  const created2x3 = ifc2x3.createEntity('IfcApproval', []).expressId;
+  ifc2x3.setPositionalAttribute(created2x3, 0, 'slot0');
+  ifc2x3.setPositionalAttribute(created2x3, 1, 'slot1');
+  ifc2x3.setPositionalAttribute(created2x3, 5, 'slot5');
+  ifc2x3.setAttribute(created2x3, 'Name', 'Approved');
+  expect(ifc2x3.getPositionalMutationsForEntity(created2x3)?.get(0)).toBe('slot0');
+  expect(ifc2x3.getPositionalMutationsForEntity(created2x3)?.get(1)).toBe('slot1');
+  expect(ifc2x3.getPositionalMutationsForEntity(created2x3)?.has(5)).toBe(false);
+});

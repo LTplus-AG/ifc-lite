@@ -13,7 +13,7 @@ import type { DerivedEntities, EntityTable, PropertyTable, SpatialHierarchy } fr
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { IFCX_VERSION } from '@ifc-lite/data';
 import { ifcxPropertyValue, integerRounding, stringifyIfcx, type RoundedInteger } from './integer-json.js';
-import { USER_PREFIX } from './param/parameter-values.js';
+import { userPropertyKey } from './user-key.js';
 import { collectRequiredImports } from './writer-imports.js';
 import { writerEntities } from './writer-entities.js';
 import { hasSpatialRelationshipEdits, indexSpatialEdges } from './writer-spatial.js';
@@ -249,11 +249,19 @@ export class IfcxWriter {
     const result: Record<string, unknown> = {};
     const { mutationView, properties } = this.data;
 
+    // A view without a property reader sees only its own edits; the table has the rest (#14977).
+    const useView = mutationView && options.applyMutations !== false;
+    const base = useView && properties && mutationView.hasPropertyBase?.() === false
+      ? properties.getForEntity(mutationView.resolveBaseEntityId?.(entityId) ?? entityId) : undefined;
+    if (useView) mutationView.refuseBlindEdits?.(
+      entityId,
+      base ?? (mutationView.hasPropertyBase?.() ? undefined : () => properties?.getForEntity(mutationView.resolveBaseEntityId?.(entityId) ?? entityId) ?? []),
+    );
     // The mutation view is the effective state; the table is the file's.
-    const source = mutationView && options.applyMutations !== false ? mutationView : properties;
-    for (const pset of source?.getForEntity(entityId) ?? []) {
+    const psets = useView ? mutationView.getForEntity(entityId, base && (() => base)) : properties?.getForEntity(entityId) ?? [];
+    for (const pset of psets) {
       for (const prop of pset.properties) {
-        result[`${USER_PREFIX}${pset.name}::${prop.name}`] = ifcxPropertyValue(prop.value, prop.type);
+        result[userPropertyKey(pset.name, prop.name)] = ifcxPropertyValue(prop.value, prop.type);
         const rounding = integerRounding(prop.value, prop.type, true);
         if (rounding) roundedIntegers.push({ entityId, psetName: pset.name, propertyName: prop.name, ...rounding });
       }

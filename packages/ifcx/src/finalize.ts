@@ -24,7 +24,7 @@ import { extractImportedScene } from './imported-scene.js';
 import { buildHierarchy } from './hierarchy-builder.js';
 import { IFCX_LENGTH_UNIT_SCALE } from './units.js';
 import { withoutStatedValues } from './param/parameter-values.js';
-import { materialAssociations, typeAssociations, typeDefinitions } from './definitions.js';
+import { ifcClassCode, materialAssociations, typeAssociations, typeDefinitions } from './definitions.js';
 import {
   StringTable,
   RelationshipGraphBuilder,
@@ -33,11 +33,12 @@ import {
 } from '@ifc-lite/data';
 import type { QuantityTable, RelationshipGraph } from '@ifc-lite/data';
 import type { FederatedCompositionResult } from './federated-composition.js';
-import type { LayerStack } from './layer-stack.js';
+import type { IfcxLayer, LayerStack } from './layer-stack.js';
 import type { AttributeOpinions } from './opinions.js';
 import { embeddedDefinitionReader } from './param/embedded-definitions.js';
 import type { ParamDiagnostic } from './param/evaluator.js';
 import { evaluateOccurrences } from './param/evaluate-occurrences.js';
+import { parseUserKey } from './user-key.js';
 
 /**
  * Extract entities, properties, geometry, hierarchy, relationships and
@@ -127,11 +128,17 @@ export async function finalizeIfcx(
  */
 export async function finalizeFederatedResult(
   layerStack: LayerStack,
+  layers: readonly IfcxLayer[],
   compositionResult: FederatedCompositionResult,
   totalSize: number,
   startTime: number,
   options: FederatedParseOptions
 ): Promise<FederatedIfcxParseResult> {
+  // Export consumes the exact composition inputs in weakest-first order.
+  const composedLayers = [...layers]
+    .reverse()
+    .map(({ buffer, name }) => ({ buffer, name }));
+
   // Convert composed nodes to standard ComposedNode format for extractors
   const composed = new Map<string, ComposedNode>();
   for (const [path, node] of compositionResult.composed) {
@@ -150,7 +157,7 @@ export async function finalizeFederatedResult(
   }
   if (options.retainOpinions) attributeOpinions ??= new Map();
 
-  return {
+  const result: FederatedIfcxParseResult = {
     ...core,
     // Measured after pathToLayers and attributeOpinions, so it covers the federated fields.
     parseTime: performance.now() - startTime,
@@ -164,6 +171,11 @@ export async function finalizeFederatedResult(
     pathToLayers,
     ...(attributeOpinions ? { attributeOpinions } : {}),
   };
+  Object.defineProperty(result, Symbol.for('ifc-lite.ifcx.composedLayers'), {
+    value: composedLayers,
+    enumerable: false,
+  });
+  return result;
 }
 
 /**
@@ -265,8 +277,8 @@ function determineRelationshipType(
   parent: ComposedNode,
   child: ComposedNode
 ): RelationshipType {
-  const parentClass = (parent.attributes.get(ATTR.CLASS) as { code?: string })?.code;
-  const childClass = (child.attributes.get(ATTR.CLASS) as { code?: string })?.code;
+  const parentClass = ifcClassCode(parent);
+  const childClass = ifcClassCode(child);
 
   // Spatial containment
   if (isSpatialElement(parentClass) && !isSpatialElement(childClass)) {
@@ -304,7 +316,7 @@ function buildQuantities(
     if (expressId === undefined) continue;
 
     // Get the IFC class to use as context for qset naming
-    const ifcClass = (node.attributes.get(ATTR.CLASS) as { code?: string })?.code;
+    const ifcClass = ifcClassCode(node);
     const qsetName = ifcClass ? `Qto_${ifcClass.replace('Ifc', '')}BaseQuantities` : 'BaseQuantities';
     const attributes = withoutStatedValues(node.attributes);
     const mirrored = mirroredFlatPropertyKeys(attributes); // #5376: a flat mirror of a qualified value
@@ -316,7 +328,7 @@ function buildQuantities(
       if (mirrored.has(key) || !routesToQuantityTable(key, value)) continue;
 
       const v5a = parseV5aKey(key);
-      const propName = v5a?.name ?? key.split('::').pop() ?? '';
+      const propName = (v5a ?? parseUserKey(key))?.name ?? key.split('::').pop() ?? '';
       const effective = isTypedPropertyValue(value) ? value.value : value;
 
       builder.add({

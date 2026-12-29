@@ -89,7 +89,7 @@ mod reconsolidate;
 mod rim_refine;
 mod seam_face;
 mod inclined_seam;
-mod interface_patch;
+pub(super) mod interface_patch;
 mod stored_seam;
 pub(in crate::router::voids) mod tjunction_close;
 mod planar_correction;
@@ -248,6 +248,7 @@ pub use diag::{take_prism_defers, take_prism_stats};
 mod cap_cdt;
 mod caps;
 mod checks;
+mod coplanar;
 mod cut;
 mod decompose;
 mod detect;
@@ -258,8 +259,14 @@ mod frame;
 mod kit;
 mod plane2;
 mod profile;
+mod select;
 mod slabs;
 mod ptri;
+
+pub(in crate::router::voids) use driver::PrismCut;
+pub(in crate::router::voids) use select::{
+    commit_telemetry, folded_edge_count, open_edge_count, prefer_base_after_residual, PassResult,
+};
 
 #[cfg(test)]
 use checks::*;

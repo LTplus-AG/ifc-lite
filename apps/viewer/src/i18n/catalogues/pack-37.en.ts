@@ -93,10 +93,14 @@ export const pack37En = {
     'A real Z-up OpenUSD ASCII ({usdaExt}) stage for usdview / Blender / Omniverse',
   'geometryExport.usd.selectModelPlaceholder': 'Select model',
   'geometryExport.usd.outputLabel': 'Output',
+  'geometryExport.usd.formatLabel': 'Output format',
   'geometryExport.usd.outputFormat': 'OpenUSD Stage',
+  'geometryExport.usd.usdzOutputFormat': 'Phone USDZ Package',
   'geometryExport.usd.fileExtension': '.usda',
   'geometryExport.usd.blurb':
     'Emits a Z-up USD stage ({upAxis}, {metersPerUnit}) mirroring the IFC spatial hierarchy as {xform} prims, with {usdGeomMesh} geometry, {usdPreviewSurface} materials, and IFC metadata as custom attributes. Repeated mapped geometry is authored once as a referenced prototype; openings and spaces are tagged {purposeGuide}. Distinct from IFCX, which is USD-flavored JSON rather than a USD file.',
+  'geometryExport.usd.usdzBlurb':
+    'Packages an uncompressed, 64-byte-aligned USDZ archive for phone viewing ({upAxis}, {metersPerUnit}) with embedded surface textures.',
   'geometryExport.usd.noSourceTitle': 'No source available',
   'geometryExport.usd.noSourceDescription': 'USD export needs the original IFC file. Re-open the model from disk to enable it.',
   'geometryExport.usd.successTitle': 'Success',
@@ -106,6 +110,18 @@ export const pack37En = {
   'geometryExport.usd.failedMessage': 'USD export failed: {reason}',
   'geometryExport.usd.exportingButton': 'Exporting...',
   'geometryExport.usd.exportButton': 'Export',
+  'geometryExport.usd.warnElementSkipped':
+    'The shape of element #{id} has invalid coordinates and is missing from the file. Check the element in the authoring software.',
+  'geometryExport.usd.errorNoGeometry':
+    'The model has no shapes to export. Check that it contains building elements with a 3D shape.',
+  'geometryExport.usd.errorTooLarge':
+    'The model is too large for this export. Export part of it as its own IFC file, open that file and try again.',
+  'geometryExport.usd.errorTexture':
+    'A texture image is missing or cannot be used ({detail}). Put the IFC file and its PNG or JPEG images into one .ifczip file, open it and try again.',
+  'geometryExport.usd.errorTexturePath':
+    'A texture points to a web address or to a folder outside the model ({detail}). Put the image next to the IFC file in an .ifczip file and refer to it by its file name.',
+  'geometryExport.usd.errorInternal':
+    'The exporter stopped at an internal check. Load the model again and retry. If it happens again, report it with this detail: {detail}',
   // --- EnergyModelExportDialog.tsx ---
   'geometryExport.energy.triggerButton': 'Energy Model',
   'geometryExport.energy.dialogTitle': 'Export Energy Model',
@@ -114,6 +130,8 @@ export const pack37En = {
     'Full energy and daylight model. Builds watertight rooms from IfcSpace volumes, places windows and doors as apertures, emits railings as shades, and maps material layer sets to constructions.',
   'geometryExport.energy.dfjsonBlurb':
     'Extruded Room2D floor plates plus floor-to-ceiling heights, grouped into stories. The simpler target for models with mostly vertical walls (recommended by Ladybug Tools for that case).',
+  'geometryExport.energy.radianceBlurb':
+    'Radiance daylight simulation bundle (.rad geometry, materials with reflectance and transmittance, glazing, CIE sky from site and date, and per-space .pts sensor grids).',
   'geometryExport.energy.formatLabel': 'Format',
   'geometryExport.energy.selectModelPlaceholder': 'Select model',
   'geometryExport.energy.outputLabel': 'Output',
@@ -129,6 +147,31 @@ export const pack37En = {
   'geometryExport.energy.failedMessage': '{formatLabel} export failed: {reason}',
   'geometryExport.energy.exportingButton': 'Exporting...',
   'geometryExport.energy.exportButton': 'Export {formatLabel}',
+  // --- Radiance: date and place, export warnings, refusals ---
+  'geometryExport.daylight.dateLabel': 'Date and time',
+  'geometryExport.daylight.placeLabel': 'Place',
+  'geometryExport.daylight.placeCoordinates': 'Latitude {latitude}°, longitude {longitude}°',
+  'geometryExport.daylight.placeFromStudy': 'The place comes from the sun study.',
+  'geometryExport.daylight.placeFromModel': 'The place comes from this model.',
+  'geometryExport.daylight.placeMissing':
+    'This model has no latitude and longitude, so Zurich is used. Add them to its IfcSite. For the sun study’s own model, you can enter the place in the study instead.',
+  'geometryExport.daylight.dateHint': 'Change the date and time in the sun study.',
+  'geometryExport.daylight.warnDefaultPlace':
+    'The model has no latitude and longitude, so the sky is for the default place, Zurich ({latitude}°, {longitude}°). Add the coordinates to the IfcSite and export again.',
+  'geometryExport.daylight.warnSunBelowHorizon':
+    'The sun is below the horizon at this date and time (altitude {altitude}°), so the sky is black. Choose a time in daylight in the sun study and export again.',
+  'geometryExport.daylight.warnSunRange':
+    'The sun altitude of {altitude}° is outside the {min}° to {max}° range of the sky formula, so the sky brightness is only an estimate. Choose another time for a more reliable sky.',
+  'geometryExport.daylight.warnSpaceWithoutGrid':
+    'IfcSpace #{id} has no usable shape, so it has no measuring points. Check its shape in the authoring software.',
+  'geometryExport.daylight.warnSpaceBounds':
+    'IfcSpace #{id} has no horizontal floor. Its measuring points fill the bounding rectangle, so some may lie outside the room. Check them before you use the results.',
+  'geometryExport.daylight.errorNoGeometry':
+    'The model has no shapes to export. Check that it contains building elements with a 3D shape.',
+  'geometryExport.daylight.errorTooLarge':
+    'The model is too large for this export. Export part of it as its own IFC file, open that file and try again.',
+  'geometryExport.daylight.errorInternal':
+    'The exporter stopped at an internal check. Load the model again and retry. If it happens again, report it with this detail: {detail}',
   // --- GeometryEditCard.tsx ---
   'geometryExport.editCard.header': 'Geometry',
   'geometryExport.editCard.positionSectionLabel': 'Storey-local position in m (IFC Z-up)',

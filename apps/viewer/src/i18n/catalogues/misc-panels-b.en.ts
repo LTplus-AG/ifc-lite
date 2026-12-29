@@ -234,6 +234,10 @@ export const miscPanelsBEn = {
     one: '"{name}": {count} type definition could not be read, so its type geometry was left out.',
     other: '"{name}": {count} type definitions could not be read, so their type geometry was left out.',
   },
+  "loadReportPanel.unreadableLength": "The length unit in \"{name}\" cannot be read. Its 3D geometry was not drawn. Its properties and hierarchy are still available.",
+  "loadReportPanel.invalidLengthFactor": "The length conversion factor in \"{name}\" is invalid. Its 3D geometry was not drawn. Its properties and hierarchy are still available.",
+  "loadReportPanel.refusedLength": "\"{name}\" has an unusable length unit. The unit cannot be read or its conversion factor is invalid. Its 3D geometry was not drawn. Its properties and hierarchy are still available.",
+  "loadReportPanel.unreadableProjectLength": "The length unit for project #{id} in \"{name}\" cannot be read. Check dimensions before using this model.",
   // #14566: {units} lists each unit once, {drawn} is the one the 3D view uses. An unreadable first unit names none.
   'loadReportPanel.mixedLengthUnits':
     '"{name}" holds projects in different length units ({units}). The 3D view draws everything in one unit ({drawn}), so objects of projects in another unit can have the wrong size and position. To see them correctly, open the source files instead.',

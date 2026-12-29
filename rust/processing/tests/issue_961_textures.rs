@@ -93,18 +93,33 @@ fn pixel_texture_decodes_known_pixels() {
     assert_eq!(texture.width, 256, "pixel texture width");
     assert_eq!(texture.height, 256, "pixel texture height");
     let rgba = texture.rgba.as_ref().expect("pixel texture ships decoded pixels");
-    // Every authored pixel, in file order: each binary literal is a leading
-    // unused-bit digit ("0") and four hex bytes, e.g. "0C0C0C0FF" → C0 C0 C0 FF.
+    // Every authored pixel: each binary literal is a leading unused-bit digit
+    // ("0") and four hex bytes, e.g. "0C0C0C0FF" → C0 C0 C0 FF. The file lists
+    // the rows from bottom to top, the texture holds them from top to bottom.
     // The image mixes five colours, so an all-black fallback cannot pass.
     let pixels = content.split("IFCPIXELTEXTURE(").nth(1).expect("pixel texture");
     let pixels = &pixels[..pixels.find(");").expect("end of pixel texture")];
-    let expected: Vec<u8> = pixels
+    let authored: Vec<u8> = pixels
         .split('"')
         .skip(1)
         .step_by(2)
         .flat_map(|hex| (1..hex.len()).step_by(2).map(move |i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()))
         .collect();
-    assert_eq!(expected.len(), 256 * 256 * 4, "fixture authors 256x256 RGBA pixels");
+    assert_eq!(authored.len(), 256 * 256 * 4, "fixture authors 256x256 RGBA pixels");
+    let expected: Vec<u8> = authored.chunks_exact(256 * 4).rev().flatten().copied().collect();
     assert!(rgba[..] == expected[..], "decoded RGBA8 differs from the authored pixels");
     assert_authored_uvs(&content, &mesh);
+}
+
+/// buildingSMART ships the same picture as a PNG and as pixels. Both must give
+/// the same texture, or one of them is drawn upside down.
+#[test]
+fn pixel_texture_is_the_same_picture_as_the_png() {
+    let Some((_, png)) = boiler("tessellation-with-blob-texture.ifc") else { return };
+    let Some((_, pixels)) = boiler("tessellation-with-pixel-texture.ifc") else { return };
+    let (png, pixels) = (png.texture.expect("PNG texture"), pixels.texture.expect("pixel texture"));
+    assert_eq!((pixels.width, pixels.height), (png.width, png.height));
+    let (png, pixels) = (png.rgba.expect("PNG pixels"), pixels.rgba.expect("pixels"));
+    let same = png.chunks_exact(4).zip(pixels.chunks_exact(4)).filter(|(a, b)| a == b).count();
+    assert_eq!(same, 256 * 256, "pixels equal to the PNG's");
 }

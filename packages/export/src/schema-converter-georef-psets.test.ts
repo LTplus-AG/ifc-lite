@@ -258,6 +258,19 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
       expect(extractGeoreferencingOnDemand(await parse(out))?.projectedCRS?.mapUnitScale).toBe(0.3048);
     });
 
+    it("preserves Clarke's link on IFC2X3 export and rejects an ordinary link factor (#14603)", async () => {
+      const crs = "#12=IFCPROJECTEDCRS('EPSG:2066',$,$,$,$,$,#15);";
+      const source = (factor: string) => model('IFC4', [BASE, crs, MAP, unit("Clarke''s link", factor)].join('\n'));
+      const out = text(down(await parse(source('0.201166195164'))));
+      expect(property(out, 'MapUnit')).toContain("IFCLABEL('Clarke''s link')");
+      const reopened = await parse(out);
+      expect(reopened.lengthUnitScale).toBe(0.001);
+      expect(extractGeoreferencingOnDemand(reopened)?.projectedCRS?.mapUnitScale).toBe(0.201166195164);
+
+      const conflicting = await parse(source('0.201168'));
+      expect(() => down(conflicting)).toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
+    });
+
     it('requires an actual IfcMeasureWithUnit for the map unit (#14314)', async () => {
       // #14 is the project's millimetre. 304.8 mm is exactly one FOOT.
       const source = withUnit('FOOT', '304.8').replace('IFCLENGTHMEASURE(304.8),#7', 'IFCLENGTHMEASURE(304.8),#14');

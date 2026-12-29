@@ -3,36 +3,41 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Property/attribute mutation bridge (plan §4.3, §7.5).
- *
- * Mirrors the viewer's local property + attribute edits into the collab CRDT
- * and replays remote peers' edits back into the local model:
- *
- *   local edit ─▶ mutationSlice ─▶ mirror* () ─▶ session.transact(setPropertyValue)
- *                                                       │  (y-websocket)
- *   peer's Y.Doc update ─▶ observeDeep (txn.local=false) ─▶ apply to MutablePropertyView
- *
- * Slot-qualified GUID paths match `seedFromStep` (#4444); inbound paths select the model.
- * (not the slice's undo-tracked actions) so remote edits don't pollute the
- * local undo stack and can't echo back to the doc. The collab runtime is
- * injected (the module the caller already lazy-loaded) so this file pulls no
- * collab code eagerly.
+ * Mirror local edits into the room and apply remote Yjs changes directly to
+ * the slot's mutation view. Skipping undo-tracked actions prevents echoes
+ * and keeps remote changes out of local undo history. The caller injects
+ * the lazy-loaded collab runtime. Paths match seedFromStep (#4444).
  */
 
-import { propertyValueTypeFor } from './property-type';
 export { propertyValueTypeFor } from './property-type';
+export { attachRemoteApply } from './remote-apply';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { PropertyValueType } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import type { CollabSession, CreateEntityOptions, LocalPlacement } from '@ifc-lite/collab';
+import type { CollabSession, CreateEntityOptions, LocalPlacement, QuantityDeclaration } from '@ifc-lite/collab';
 import { noteDeletedRoomEntity } from './deleted-room-entities';
-import { entityForPath, pathForEntity } from './entity-paths';
+import { pathForEntity } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
-import { attributeNamesForStore } from './schema-attribute-names';
-import { decodeRoomAttributeValue } from './entity-reference-wire';
-import { roomAttributeEdit } from './attribute-edit-wire';
-import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
+import { listAttributeSlotsForStore, roomAttributeEntityType, roomSlotAttributeValue } from './schema-attribute-names';
+import { decodeRoomSlotValue } from './entity-reference-wire';
+import { refusedReferenceListText, rememberRoomList, roomAttributeEdit } from './attribute-edit-wire';
+import type { TombstoneGuardHandlers } from './remote-write-guard';
+import type { ReplacedSetValues } from './remote-set-delete';
+import {
+  isSameIfcClassAttribute,
+  isUnchangedRemoteAttribute,
+  isUnchangedRemoteClassAttribute,
+  isUnchangedRemoteStructuredAttribute,
+  resolveRemoteAttributeSlot,
+  type RemoteAttributePrevious,
+} from './remote-structured-noop';
+export {
+  isUnchangedRemoteAttribute,
+  isUnchangedRemoteClassAttribute,
+  isUnchangedRemoteStructuredAttribute,
+  type RemoteAttributePrevious,
+};
 
 /** The slice of the collab runtime this bridge needs (injected, never eager-imported). */
 export interface CollabDocApi {
@@ -42,7 +47,7 @@ export interface CollabDocApi {
     path: string,
     pset: string,
     prop: string,
-    value: { type: string; value: string | number | boolean | null; source?: string },
+    value: { type: string; value: string | number | boolean | null; unit?: string; source?: string },
   ): void;
   deletePropertyValue(doc: CollabSession['doc'], path: string, pset: string, prop: string): boolean;
   setAttribute(doc: CollabSession['doc'], path: string, name: string, value: unknown): void;
@@ -55,8 +60,11 @@ export interface CollabDocApi {
   createEntity(doc: CollabSession['doc'], path: string, options?: CreateEntityOptions): void;
   /** The `usd::xformop` attribute key, so the inbound observer can route it to `onPlacement`. */
   XFORMOP_KEY: string;
+  getEntityPlacement?(doc: CollabSession['doc'], path: string): LocalPlacement | null;
   /** Decode a `usd::xformop` attribute value back to a normalized placement (null if malformed). */
   placementFromXformOp(value: unknown): LocalPlacement | null;
+  /** Read the room's type/unit declaration for a quantity at its current value, if any. */
+  declaredQuantity?(doc: CollabSession['doc'], path: string, set: string, name: string, value: number): QuantityDeclaration | undefined;
   PROPERTY_TYPE_NAMES: Record<number, string>;
 }
 // ── value conversion ─────────────────────────────────────────────────────────
@@ -82,14 +90,21 @@ export function mirrorProperty(
   value: unknown,
   valueType: PropertyValueType,
   dataType?: string,
+  unit?: string,
 ): boolean {
   const path = pathForEntity(store, entityId);
   if (!path || !api.hasEntity(session.doc, path)) return false;
   const scalar = toScalar(value);
   const type = dataType === undefined ? api.PROPERTY_TYPE_NAMES[valueType] ?? 'IfcLabel'
     : validatePropertyDataType(scalar, dataType).dataType;
+  const normalizedUnit = typeof unit === 'string' && unit.length > 0 ? unit : undefined;
   session.transact(() => {
-    api.setPropertyValue(session.doc, path, pset, prop, { type, value: scalar, source: 'manual' });
+    api.setPropertyValue(session.doc, path, pset, prop, {
+      type,
+      value: scalar,
+      ...(normalizedUnit !== undefined ? { unit: normalizedUnit } : {}),
+      source: 'manual',
+    });
   });
   return true;
 }
@@ -170,58 +185,43 @@ export function mirrorEntityDelete(
 
 export type ScalarValue = string | number | boolean | null;
 
-/**
- * Apply an inbound `onAttribute` write to the room model's
- * `MutablePropertyView` (`@ifc-lite/mutations`), type-aware for `null` — a
- * CRDT `null` is IFCX's own "removal opinion", a peer explicitly writing
- * "this attribute has no value" (`setAttribute(doc, path, name, null)`, as
- * opposed to `deleteAttribute`, which `attachRemoteApply` drops outright; see
- * "drops a remote flat attribute DELETE"). `to-ifcx-null-attribute.test.ts`
- * pins a doc attribute legitimately holding `null` as a state this bridge
- * must round-trip.
- *
- * An earlier revision wrote the literal string `'$'` for every `null` —
- * matching `serializeStringSlot`'s STRING sentinel (#4931) but wrong for a
- * REAL slot like `IfcMapConversion.Scale`, where `Number('$')` is `NaN` and
- * the named pipeline REJECTS the edit, leaving the OLD value in place.
- *
- * The fix routes `null` through the exporter's type-AGNOSTIC
- * `setPositionalAttribute(entityId, index, null)` path, which `snapshotView` also
- * `serializeStepValue` (the positional serializer) returns the STEP null
- * marker `$` for a JS `null` UNCONDITIONALLY, before any type dispatch — so
- * it is correct for STRING, REAL, ENUM, SELECT and reference slots alike,
- * with no per-type branching needed here. `index` is resolved the same way
- * `room-step-export.ts` resolves it, off the entity's own declared attribute
- * order (`getAttributeNamesAcrossSchemas`); a name that does not resolve to a
- * known slot is skipped, matching that file's own `if (index >= 0)` guard.
- *
- * Not `MutablePropertyView.removeAttributeMutation`: that falls back to the
- * room model's last full-reconstruct value, a stale PRIOR value, not "absent".
- */
+/** Apply a room edit by IFC slot where possible. A received null clears the
+ * slot (#4931) rather than revealing the stale value in the last snapshot. */
 export function applyRemoteAttribute(
-  view: MutablePropertyView,
-  store: IfcDataStore,
-  entityId: number,
-  attrName: string,
-  value: unknown,
+  view: MutablePropertyView, store: IfcDataStore, entityId: number,
+  attrName: string, value: unknown, previous?: RemoteAttributePrevious,
 ): string | null {
-  const plainName = attrName.startsWith('bsi::ifc::prop::')
-    ? attrName.slice('bsi::ifc::prop::'.length)
-    : attrName;
-  const sourceType = store.entities.getTypeName(entityId);
-  const entityType = sourceType && sourceType !== 'Unknown'
-    ? sourceType
-    : view.getNewEntity(entityId)?.type ?? sourceType;
-  const index = attributeNamesForStore(store, entityType).indexOf(plainName);
-  if (index >= 0) {
-    const decoded = decodeRoomAttributeValue(store, value);
-    if (decoded.ok) {
-      view.setPositionalAttribute(entityId, index, decoded.value as Parameters<MutablePropertyView['setPositionalAttribute']>[2]);
+  view.setAttributeSource(store);
+  const slot = resolveRemoteAttributeSlot(view, store, entityId, attrName, value);
+  const { plainName, entityType, index, sourceMixed, hasSlot } = slot;
+  // A live retype can introduce a slot the original class did not have.
+  if (hasSlot || (index >= 0 && view.getEntityTypeMutation(entityId) != null)) {
+    const canonical = attrName.startsWith('bsi::ifc::prop::');
+    const refusal = canonical ? refusedReferenceListText(store, entityType, index, value) : undefined;
+    if (refusal !== undefined) {
+      view.setAttribute(entityId, plainName, refusal);
       return null;
     }
-    return decoded.reason;
+    const referenceType = sourceMixed ? (id: number) => roomAttributeEntityType(store, view, id) : undefined;
+    const decoded = decodeRoomSlotValue(store, entityType, index, value ?? null, referenceType);
+    if (!decoded.ok) return decoded.reason;
+    if (typeof decoded.value === 'string' && listAttributeSlotsForStore(store, entityType)[index]) {
+      const edit = view.setAttribute(entityId, plainName, decoded.value);
+      rememberRoomList(view, edit, value);
+      return null;
+    }
+    const positional = roomSlotAttributeValue(store, entityType, index, decoded.value, canonical);
+    const edit = view.setPositionalAttribute(entityId, index, positional as Parameters<MutablePropertyView['setPositionalAttribute']>[2]);
+    if (Array.isArray(value)) rememberRoomList(view, edit, value);
+    return null;
   }
-  if (value !== null && value !== undefined) view.setAttribute(entityId, plainName, String(value));
+  if (attrName === 'bsi::ifc::class') return isSameIfcClassAttribute(value, entityType) ? null : `no IFC slot for structured attribute ${plainName}`;
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
+    if (isUnchangedRemoteStructuredAttribute(view, store, entityId, attrName, value, previous)) return null;
+    return `no IFC slot for structured attribute ${plainName}`;
+  }
+  view.setAttribute(entityId, plainName, String(value));
   return null;
 }
 
@@ -232,12 +232,16 @@ export function applyRemoteAttribute(
  * `entityId` is an expressId in that model's id space.
  */
 export interface RemoteApplyHandlers extends TombstoneGuardHandlers {
+  onPeerEdit?(path: string): void;
+  onHostedWarnings?(previous: string[], warnings: string[]): void;
+  /** Read the same overlay that receives the inbound writes. */
+  viewForModel?(modelId: string): MutablePropertyView | null;
   /** Apply a remote property write to the local view (no undo tracking). */
-  onProperty(modelId: string, entityId: number, pset: string, prop: string, value: ScalarValue, type: PropertyValueType, dataType?: string): void;
+  onProperty(modelId: string, entityId: number, pset: string, prop: string, value: ScalarValue, type: PropertyValueType, dataType?: string, unit?: string): void;
   /** Apply a remote property deletion. */
   onPropertyDelete(modelId: string, entityId: number, pset: string, prop: string): void;
-  /** Apply a remote attribute write. */
-  onAttribute(modelId: string, entityId: number, attrName: string, value: unknown): void;
+  /** Apply a remote attribute write. `previous` is set on Yjs `update` events (absent on `add`). */
+  onAttribute(modelId: string, entityId: number, attrName: string, value: unknown, previous?: RemoteAttributePrevious): void;
   /**
    * Apply a remote placement (move / rotate) write. Receives the entity's full
    * new local placement decoded from `usd::xformop`; the handler reconciles it
@@ -250,10 +254,15 @@ export interface RemoteApplyHandlers extends TombstoneGuardHandlers {
   /** Returns what writes the attributes, run once every new entity is there: they refer to each other in any order. */
   onEntityCreate?(target: RoomEntityTarget, entityPath: string, ifcClass: string,
     attributes: Readonly<Record<string, unknown>>, sourceExpressId?: number): (() => void) | null;
-  /** The whole Pset vanished. Property names are unavailable by design: Yjs
-   *  detaches the map before the event is observed, so `forEach` yields 0
-   *  entries. The consumer drops the entire set for (entityId, pset). */
-  onPsetDelete?(modelId: string, entityId: number, pset: string): void;
+  /** The whole Pset vanished (or was replaced in one txn); `kept` carries
+   *  replacement values when replaced so unchanged unsent edits do not emit a false loss notice. */
+  onPsetDelete?(modelId: string, entityId: number, pset: string, kept?: ReplacedSetValues): void;
+  /** Apply a remote quantity write with its room declaration, if any (#14971). */
+  onQuantity?(modelId: string, entityId: number, qset: string, qty: string, value: number, declaration?: QuantityDeclaration): void;
+  /** Apply a remote quantity deletion (#14971). */
+  onQuantityDelete?(modelId: string, entityId: number, qset: string, qty: string): void;
+  /** The whole quantity set vanished (or was replaced in one txn) (#14971, #15110). */
+  onQsetDelete?(modelId: string, entityId: number, qset: string, kept?: ReplacedSetValues): void;
 }
 
 /** The model an inbound room path resolved to: its viewer id and its store. */
@@ -272,125 +281,3 @@ export interface RoomEntityTarget {
  * event.
  */
 export type RoomEntityResolver = (entityPath: string) => RoomEntityTarget | null;
-
-/**
- * Observe remote (non-local) Y.Doc edits and dispatch property/attribute
- * changes to `handlers`. Returns a teardown. Yjs deep-observe `path` is keyed
- * from the `entities` map root: `[entityPath, 'attributes']` for attributes and
- * `[entityPath, 'psets', psetName]` for property sets.
- */
-export function attachRemoteApply(
-  api: CollabDocApi,
-  session: CollabSession,
-  resolve: RoomEntityResolver,
-  unguardedHandlers: RemoteApplyHandlers,
-): () => void {
-  const handlers = guardTombstonedWrites(unguardedHandlers); // #5187: refuse writes to local tombstones
-  // `entities` is inferred as Y.Map<unknown>; deriving the observer type from
-  // its method signature avoids importing yjs (not a direct viewer dep).
-  const applyProperty = (modelId: string, entityId: number, pset: string, prop: string, value: ScalarValue, dataType: string) => {
-    let declaration: ReturnType<typeof validatePropertyDataType>;
-    try { declaration = validatePropertyDataType(value, dataType); }
-    catch { console.warn('Rejected remote property with an invalid IFC declaration'); return; }
-    handlers.onProperty(modelId, entityId, pset, prop, value, dataType === 'IfcLogical' ? declaration.valueType : propertyValueTypeFor(dataType), declaration.dataType);
-  };
-  const entities = session.doc.getMap('entities');
-  type DeepObserver = Parameters<typeof entities.observeDeep>[0];
-
-  const observer: DeepObserver = (events, txn) => {
-    if (txn.local) return; // ignore our own writes (seed + outbound mirror)
-    for (const ev of events.length > 1 ? [...events.filter((e) => e.path.length === 0), ...events.filter((e) => e.path.length > 0)] : events) {
-      const path = ev.path;
-      // Handle top-level entity adds (two-pass so sibling refs resolve) and deletes on the `entities` root.
-      if (path.length === 0) {
-        const fill: Array<[string, () => void]> = [];
-        for (const [entityPath, change] of ev.changes.keys) {
-          const hit = resolve(entityPath);
-          if (!hit) continue;
-          if (change.action === 'add' && handlers.onEntityCreate) {
-            attemptNewElement(handlers, entityPath, () => {
-              const definition = remoteEntityDefinition(entities.get(entityPath));
-              const write = definition && handlers.onEntityCreate?.(hit, entityPath, definition.ifcClass,
-                definition.attributes, definition.sourceExpressId);
-              if (write) fill.push([entityPath, write]);
-            });
-            continue;
-          }
-          if (change.action !== 'delete' || !handlers.onEntityDelete) continue;
-          const id = entityForPath(hit.store, entityPath);
-          if (id !== null) handlers.onEntityDelete(hit.modelId, id);
-        }
-        for (const [entityPath, write] of fill) attemptNewElement(handlers, entityPath, write);
-        continue;
-      }
-      const entityPath = typeof path[0] === 'string' ? path[0] : undefined;
-      if (!entityPath) continue;
-      const hit = resolve(entityPath);
-      if (!hit) continue;
-      const { modelId, store } = hit;
-      const entityId = entityForPath(store, entityPath);
-      if (entityId === null) continue;
-      const target = ev.target as { get(key: string): unknown };
-
-      if (path[1] === 'attributes' && path.length === 2) {
-        for (const [attrName, change] of ev.changes.keys) {
-          if (change.action === 'delete') continue;
-          // Placement (`usd::xformop`) is a structured matrix, not a scalar
-          // attribute — route it to the dedicated placement handler so the
-          // mesh moves, and skip the generic stringifying attribute path.
-          if (attrName === api.XFORMOP_KEY) {
-            const placement = api.placementFromXformOp(target.get(attrName));
-            if (placement && handlers.onPlacement) handlers.onPlacement(modelId, entityId, placement);
-            continue;
-          }
-          // Preserve structured IFC values; the mutation view validates them against the schema.
-          handlers.onAttribute(modelId, entityId, attrName, target.get(attrName));
-        }
-      } else if (path[1] === 'psets' && path.length === 3 && typeof path[2] === 'string') {
-        const psetName = path[2];
-        for (const [prop, change] of ev.changes.keys) {
-          if (change.action === 'delete') {
-            handlers.onPropertyDelete(modelId, entityId, psetName, prop);
-            continue;
-          }
-          const pv = target.get(prop) as { type?: string; value?: ScalarValue } | undefined;
-          if (!pv) continue;
-          applyProperty(modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel');
-        }
-      } else if (path[1] === 'psets' && path.length === 2) {
-        // A pset appearing (or vanishing) wholesale. When a remote peer writes
-        // the FIRST property of a brand-new pset, Yjs reports it as a single
-        // `add` on the `psets` map itself — the nested pset map does not exist
-        // yet when the transaction is observed, so no `path.length === 3`
-        // event is ever emitted. Without this branch that first property lands
-        // in the Y.Doc but never reaches the live view until a full
-        // reconstruct.
-        //
-        // The mirror case — deleting a pset's LAST property, which cascades to
-        // removing the pset entry — reports as a single `delete` here too. By
-        // the time the event is observed the removed map is already detached
-        // — `oldValue.forEach` yields nothing, `size` is 0 and `toJSON()` is
-        // `{}` — so the property names are unrecoverable. `onPsetDelete` tells
-        // the consumer to drop the whole set for (entityId, pset) rather than
-        // trying to replay per-property deletes it has no names for.
-        for (const [psetName, change] of ev.changes.keys) {
-          if (change.action === 'delete') {
-            if (handlers.onPsetDelete) handlers.onPsetDelete(modelId, entityId, psetName);
-            continue;
-          }
-          const added = target.get(psetName) as
-            | { forEach?(fn: (v: unknown, k: string) => void): void }
-            | undefined;
-          added?.forEach?.((v, prop) => {
-            const pv = v as { type?: string; value?: ScalarValue } | undefined;
-            if (!pv) return;
-            applyProperty(modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel');
-          });
-        }
-      }
-    }
-  };
-
-  entities.observeDeep(observer);
-  return () => entities.unobserveDeep(observer);
-}

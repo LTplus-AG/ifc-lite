@@ -15,6 +15,15 @@
 import type { EntityRef } from './types.js';
 import { RelationshipType } from '@ifc-lite/data';
 
+/** The edges whose relating end places the related one. IfcRelNests is filed under Aggregates. */
+const PLACING_EDGES = [
+  RelationshipType.ContainsElements,
+  RelationshipType.Aggregates,
+  RelationshipType.VoidsElement,
+  RelationshipType.FillsElement,
+  RelationshipType.Declares,
+] as const;
+
 /** Minimal relationship-graph surface {@link resolveOwningIfcProjectId} needs. */
 export interface RelatedLookup {
   getRelated(entityId: number, relType: RelationshipType, direction: 'forward' | 'inverse'): number[];
@@ -38,13 +47,14 @@ export interface RelatedLookup {
  * on to `extractLengthUnitScale`/`extractProjectUnits`'s `projectId`
  * parameter.
  *
- * Walks the entity's real spatial containment up to its own project:
- * `IfcRelContainedInSpatialStructure` (element → structure), then
- * `IfcRelAggregates` (child → parent, repeated to the project), with an
- * `IfcRelDefinesByType` (type → one of the objects it defines) hop for a
- * type entity that has no containment of its own. Containment is tried
- * first since it's the one-hop case for the common "element straight into
- * its storey" shape.
+ * Climbs from the entity over every edge that places it in a project:
+ * `IfcRelContainedInSpatialStructure`, `IfcRelAggregates` and `IfcRelNests`,
+ * an opening to the element it voids, a filling to its opening, and
+ * `IfcRelDeclares`. A project is never climbed through. When several projects
+ * are reached, the one earliest in the file owns the entity, the same answer
+ * the geometry gives (#14634). Only when none is reached does a type take the
+ * project of the first object it defines (`IfcRelDefinesByType`), so the cost
+ * does not depend on how many objects share the type.
  *
  * @returns The owning project's express id, or `undefined` when the file has
  *   zero or one `IFCPROJECT` (nothing to resolve) or the walk can't reach one
@@ -62,36 +72,35 @@ export function resolveOwningIfcProjectId(
   if (projectIds.length <= 1) return undefined;
   if (!relationships) return undefined;
 
-  const projectIdSet = new Set(projectIds);
-  const visited = new Set<number>();
-  let current: number | undefined = expressId;
-
-  // Terminates on any input: each pass either returns or adds `current` to
-  // `visited`, and the next pass returns on a revisit — so a malformed file's
-  // containment cycle ends the walk instead of spinning.
-  while (current !== undefined) {
-    if (projectIdSet.has(current)) return current;
-    if (visited.has(current)) return undefined; // containment cycle
-    visited.add(current);
-
-    const containers = relationships.getRelated(current, RelationshipType.ContainsElements, 'inverse');
-    if (containers.length > 0) {
-      current = containers[0];
-      continue;
+  // Terminates on any input: an id joins `climbed` once, and `hop` only grows.
+  const visited = new Set([expressId]);
+  const climbed = [expressId];
+  let owner = -1;
+  let next = 0;
+  let hop = 0;
+  for (;;) {
+    for (; next < climbed.length; next++) {
+      const rank = projectIds.indexOf(climbed[next]);
+      if (rank >= 0) {
+        if (owner < 0 || rank < owner) owner = rank;
+        continue;
+      }
+      for (const edge of PLACING_EDGES) {
+        for (const parent of relationships.getRelated(climbed[next], edge, 'inverse')) {
+          if (visited.has(parent)) continue;
+          visited.add(parent);
+          climbed.push(parent);
+        }
+      }
     }
-    const parents = relationships.getRelated(current, RelationshipType.Aggregates, 'inverse');
-    if (parents.length > 0) {
-      current = parents[0];
-      continue;
+    if (owner >= 0) return projectIds[owner];
+    let defined: number | undefined;
+    for (; hop < climbed.length && defined === undefined; hop++) {
+      defined = relationships.getRelated(climbed[hop], RelationshipType.DefinesByType, 'forward')[0];
     }
-    // Resource-level entity with no containment of its own (e.g. a type
-    // like IfcWallType): hop to an object it defines and keep walking.
-    const definedObjects = relationships.getRelated(current, RelationshipType.DefinesByType, 'forward');
-    if (definedObjects.length > 0) {
-      current = definedObjects[0];
-      continue;
-    }
-    return undefined;
+    if (defined === undefined) return undefined;
+    if (visited.has(defined)) continue;
+    visited.add(defined);
+    climbed.push(defined);
   }
-  return undefined;
 }

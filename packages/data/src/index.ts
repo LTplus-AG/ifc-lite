@@ -6,7 +6,7 @@
  * @ifc-lite/data - Columnar data structures
  */
 
-export { IFCX_VERSION } from './ifcx-version.js';
+export { IFCX_VERSION, PARAMETER_VALUES_SET } from './ifcx-version.js';
 export { StringTable } from './string-table.js';
 export { EntityTableBuilder, entityTableFromColumns, entityTableToColumns } from './entity-table.js';
 export { exactTypeName, exactNameOfRow } from './exact-type-name.js';
@@ -55,7 +55,8 @@ export { firstProjAxis } from './axis2-placement.js';
 // The one PlacementRelTo chain walker (#7791): iterative, visited set, no depth cap.
 export { walkPlacementChain } from './placement-chain.js';
 export type { PlacementChain, PlacementChainEnd, PlacementChainOptions } from './placement-chain.js';
-export type { IfcStoreBase, IfcSourceHeader } from './data-store.js';
+export type { IfcStoreBase, IfcSourceHeader, SharedFileRecords } from './data-store.js';
+export { recordSchemaOf } from './data-store.js';
 export { getAggregatedChildren, collectAggregatedDescendants } from './decomposition.js';
 export type { DecompositionRelationships } from './decomposition.js';
 export { collectSpatialAncestors } from './ancestor-lookup.js';

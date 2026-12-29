@@ -63,13 +63,14 @@ const REFUSAL_RE = new RegExp(`^apps/viewer/src/(${[
   // IDS and model checks (#14777); eligibility reasons in idsCorrection are never shown
   'lib/validation/', 'lib/check-authoring/(save|dry-run)', 'store/slices/(validationDraft|idsStudio)Slice', 'hooks/validation/', 'hooks/ids/(?!idsCorrection)', 'hooks/useIDS', 'lib/ids/',
   'lib/actions/(table-cells|table-changes|ids-changes)',
-  // Gaussian captures (#14777); gaussianFailure holds the English of the codes a worker reports
-  'hooks/ingest/gaussian(?!Failure)',
+  // Gaussian captures (#14777); gaussianFailure.ts and gaussianGltfFailure.ts hold the English of the codes a worker reports
+  'hooks/ingest/gaussian(?!(?:Gltf)?Failure\\.)',
   // Site context and maps (#14777)
   'lib/geo/(custom-|site-location-write)', 'lib/site-context/(shown-issue|site-context-fetch|terrain-replacement|cut-terrain-footprint|worldwide-context-load)',
   // BCF server queue and comparison (#14777)
   'lib/bcf-publication/outbox-', 'hooks/useCompare', 'components/viewer/compare/',
   // Charts, exports, extensions, error reports and start-up (#14777)
+  'components/viewer/properties/LandXml(ModelSourceNavigation|SourceInspector)\\.',
   'lib/charts/(source-filter|card-aggregation)', 'lib/export/(landXmlIfc(Imagery|Download)|step-records)', 'components/extensions/', 'services/extensions/(host-installer|runtime-errors)',
   'services/error-reports/', 'components/error-report/', 'hooks/useWebGPU', 'components/viewer/Viewport\\.',
   // Schedule, lens and CSV import (#14777)
@@ -86,9 +87,13 @@ const THROWN_RE = new RegExp(`^apps/viewer/src/(${[
   'lib/flow/(?!persistence\\.|startup-preference\\.|publish-provenance\\.)', 'components/viewer/flow/', 'lib/document/(document-file|build-report-document)\\.', 'lib/search/selector-',
   'components/viewer/(csv-import-refusal|import-csv-draft)\\.', 'components/viewer/charts/ChartCard\\.', 'lib/charts/source-filter\\.', 'lib/scripts/import-script',
   // Terrain replacement, zone emission, comparison and BCF review (#14777)
-  'lib/site-context/terrain-replacement(-geometry)?\\.', 'lib/zones/emit-spatial-zones\\.', 'lib/compare/(gpu-mesh-evidence|savedComparisons)\\.', 'lib/bcf-publication/review-candidate\\.',
+  'lib/site-context/terrain-replacement(-geometry)?\\.', 'lib/zones/emit-spatial-zones\\.', 'lib/compare/(gpu-mesh-evidence|savedComparisons)\\.', 'lib/bcf-publication/(review-candidate|flow-gateway)\\.',
+  // Warnings of an export (#14777)
+  'lib/export/(export-warnings|room-warnings|shown-warning)\\.', 'components/viewer/step-export-source\\.',
   // Opening files (#14777)
-  'hooks/ingest/(unsupportedFormat|usePreparedModelFileRoute)\\.', 'lib/file-opening-text\\.',
+  'hooks/ingest/(unsupportedFormat|usePreparedModelFileRoute)\\.', 'lib/file-opening-text\\.', 'services/gltf-bundle\\.',
+  // Gaussian captures, IDS BCF viewpoints, and edited-model information check (#14777)
+  'hooks/ingest/gaussian(?!(?:Gltf)?Failure\\.)', 'hooks/ids/idsBcfViewpoints\\.', 'lib/validation/run-information-check\\.',
 ].join('|')})`);
 /** Test support carries its own fixture strings, like the test files. */
 const NOTICE_SKIP_RE = /^apps\/viewer\/src\/test\//;

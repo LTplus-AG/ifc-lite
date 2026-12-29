@@ -9,7 +9,8 @@
  * Instead of multiple passes through entities, we extract everything in ONE loop.
  */
 
-import { readPropertySets } from './current-property-sets.js';
+import { isTypeObjectEntity, readPropertySets } from './current-property-sets.js';
+import { extractTypeEntityOwnProperties } from './on-demand-extractors.js';
 import type { GeoreferenceInfo } from './georef-extractor.js';
 import type { EntityRef } from './types.js';
 import type { LengthUnitSource } from './unit-extractor.js';
@@ -123,6 +124,8 @@ export interface IfcDataStore extends IfcStoreBase {
     lengthUnitScale?: number;
     /** Whether `lengthUnitScale` was declared by the first IFCPROJECT or is the assumed metre (#7395); absent when not parsed from STEP here. */
     lengthUnitSource?: LengthUnitSource;
+    /** The store has no usable project length unit (e.g. server refused or omitted `length_unit_scale`), so exports must not assume metres (#15311). */
+    lengthUnitUnknown?: true;
     /** IFCX: table rows the file does not state as such (see `DerivedEntities`); export writes the file's classes. */
     derivedEntities?: DerivedEntities;
     /** Immutable pre-extracted georeferencing for stores without STEP resource rows. */
@@ -145,6 +148,9 @@ export function attachOnDemandReadAccessors(store: IfcDataStore): IfcDataStore {
     const { onDemandPropertyMap, onDemandQuantityMap } = store;
     const getProperties = function getProperties(this: IfcDataStore, expressId: number) {
         if (onDemandPropertyMap && onDemandPropertyMap.size > 0) return extractPropertiesOnDemand(this, expressId) as PropertySet[];
+        if (this.source.length > 0 && this.properties.count === 0 && isTypeObjectEntity(this, expressId)) {
+            return extractTypeEntityOwnProperties(this, expressId) as PropertySet[];
+        }
         return this.properties.getForEntity(expressId);
     };
     const getQuantities = function getQuantities(this: IfcDataStore, expressId: number) {
@@ -209,15 +215,24 @@ export class ColumnarParser {
     }
 }
 
+type ExtractedSets = Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }>;
+
 /**
  * Standalone on-demand property extractor
  * Can be used outside ColumnarParser class
+ *
+ * With `options.asked`, ordinary sets whose name it refuses are passed over before their members are
+ * decoded. Other sets that it refuses can still be listed, so the caller compares the names again.
  */
 export function extractPropertiesOnDemand(
-    store: IfcDataStore,
-    entityId: number, view?: MetadataReadView, occurrenceId = entityId
-): Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }> {
-    return readPropertySets(store, entityId, view, occurrenceId);
+    store: IfcDataStore, entityId: number, view: MetadataReadView | undefined, occurrenceId: number | undefined, options: { asked?: (setName: string) => boolean } | undefined,
+): ExtractedSets;
+/** All sets. This form stays last, for `bind` and `Parameters` take the last one, and `map` may pass an index after the occurrence. */
+export function extractPropertiesOnDemand(store: IfcDataStore, entityId: number, view?: MetadataReadView, occurrenceId?: number): ExtractedSets;
+export function extractPropertiesOnDemand(
+    store: IfcDataStore, entityId: number, view?: MetadataReadView, occurrenceId = entityId, options?: { asked?: (setName: string) => boolean },
+): ExtractedSets {
+    return readPropertySets(store, entityId, view, occurrenceId, options?.asked);
 }
 export { extractPredefinedPropertySetNames, extractPredefinedPropertySetRefs } from './current-property-sets.js';
 export type { PredefinedPropertySetRef } from './predefined-property-set.js';

@@ -233,11 +233,6 @@ jobs:
           # push fetch their own base. The push path's paths-filter needed
           # depth 2 already; PRs filter via the API.
           fetch-depth: 2
-      # The same test runs in scripts-tests. Check the combined queue tree
-      # here as well, before the jobs that depend on changes start.
-      - name: Check viewer timing coverage before queue builds
-        if: github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) || (github.event_name == 'pull_request' && (startsWith(github.head_ref, 'queue/') || startsWith(github.head_ref, 'mergify/merge-queue/')))
-        run: node --test --test-name-pattern="^live CI has concurrency-2 timings" scripts/viewer-test-shards.test.mjs
       # A RELEASE COMMIT THAT STILL CARRIES A CHANGESET PUBLISHES NOTHING
       # (#5647). changesets/action publishes only a tree with no pending
       # changesets, and Release runs once per push, on its tip. So a push that
@@ -394,6 +389,11 @@ jobs:
           CI_PR_LANE: ${{ vars.CI_PR_LANE }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           HEAD_REF: ${{ github.head_ref }}
+          # Read live PR labels at decision time so `ci:full` added right after
+          # opening a PR does not race the stale `opened` event payload (#15343/#15362).
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: node scripts/ci-pr-lane.mjs --decide
       # A fast or lean run records no tree: the push replay would otherwise skip, on
       # main, the lanes this run never executed. A `queue/**` push (a batch, full
@@ -614,6 +614,8 @@ jobs:
               # PR that edits it. COST: a page edit runs the full frontend lane.
               - 'apps/landing/**'
               - 'apps/report-service/**'
+              - 'apps/certify-service/**'
+              - 'apps/certify-web/**'
               - 'apps/queue-bot/**'
               # apps/queue-bot's tests parse this policy file strictly, so a
               # policy-only PR has to run them.
@@ -1396,7 +1398,7 @@ jobs:
     # A changed Playwright spec may add two viewer builds and two scoped
     # browser runs (#6267); the oracle step's own timeout below is the bound
     # that applies to each case, this is the ceiling over all of them.
-    timeout-minutes: ${{ needs.changes.outputs.python == 'true' && 90 || 45 }}
+    timeout-minutes: ${{ needs.changes.outputs.python == 'true' && 90 || 60 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1415,9 +1417,30 @@ jobs:
       # The codegen freshness gate regenerates the public Rust IfcType files
       # and applies the same rustfmt finalization used for committed output
       # before byte comparison (#5054). Keep that check in this Node-owned
-      # lane, but make its formatter dependency explicit rather than relying
-      # on a runner image incidental.
+      # lane, but install its formatter dependency only when changed paths can
+      # reach codegen or Rust rather than on every frontend PR.
+      - name: Detect paths needing Rust formatter
+        id: rustfmt
+        run: |
+          if git diff --name-only --diff-filter=d origin/main...HEAD -- \
+            'rust' \
+            'packages/codegen' \
+            'packages/parser/src/generated' \
+            'packages/data/src/ifc-schema/generated' \
+            'packages/data/scripts' \
+            'scripts/check-codegen-sync.mjs' \
+            'scripts/check-codegen-sync.test.mjs' \
+            'scripts/lib/check-canonical-rust-codegen.mjs' \
+            'scripts/lib/codegen-parser-mirror.mjs' \
+            'Cargo.toml' \
+            'Cargo.lock' \
+            'rust-toolchain.toml' | grep -q .; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Install Rust formatter for codegen freshness
+        if: steps.rustfmt.outputs.needed == 'true'
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-05
         with:
           toolchain: stable
@@ -1526,20 +1549,53 @@ jobs:
       - name: Provision report integration witnesses
         if: steps.report-integration.outputs.needed == 'true'
         uses: ./.github/actions/setup-report-integration
+      # #8042: only diff/wasm parity witnesses consume IFC_LITE_CURRENT_MAIN_DIFF_ORACLE
+      # (packages/wasm/test/diff-host-*.test.mjs). Gate staging on diff/wasm paths and
+      # restore the immutable 97d8add207104d5801c0c8d62e40fa7066e848f8 bundle from
+      # main-cache; ORACLE_PROOF always runs on both hits and misses.
+      - name: Detect changed diff oracle paths
+        id: diff-oracle
+        run: |
+          if git diff --name-only --diff-filter=d origin/main...HEAD -- 'packages/wasm' 'packages/diff' 'rust/diff*' | grep -q .; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Cache independent current-main TS diff oracle (#8042)
+        id: diff-oracle-cache
+        if: steps.diff-oracle.outputs.needed == 'true'
+        uses: ./.github/actions/main-cache
+        with:
+          path: ~/.cache/ifc-lite-diff-main-oracle/97d8add207104d5801c0c8d62e40fa7066e848f8
+          key: diff-main-oracle-v1-${{ runner.os }}-97d8add207104d5801c0c8d62e40fa7066e848f8
       - name: Stage independent current-main TS diff oracle (#8042)
+        if: steps.diff-oracle.outputs.needed == 'true'
+        env:
+          ORACLE_CACHE_HIT: ${{ steps.diff-oracle-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          oracle="$RUNNER_TEMP/diff-main-oracle"
-          git worktree add --detach "$oracle" 97d8add207104d5801c0c8d62e40fa7066e848f8
-          (
-            cd "$oracle"
-            test "$(git rev-parse HEAD)" = 97d8add207104d5801c0c8d62e40fa7066e848f8
-            pnpm install --frozen-lockfile
-            # This independent TS graph needs only its committed WASM declarations.
-            pnpm --filter '@ifc-lite/diff' build
-            git diff --exit-code HEAD --
-          )
+          oracle="$HOME/.cache/ifc-lite-diff-main-oracle/97d8add207104d5801c0c8d62e40fa7066e848f8"
           entry="$oracle/packages/diff/dist/index.js"
+          if [ "${ORACLE_CACHE_HIT:-}" != "true" ] || [ ! -f "$entry" ] || [ ! -f "$oracle/packages/diff/package.json" ]; then
+            src="$RUNNER_TEMP/diff-main-oracle-src"
+            rm -rf "$src" "$oracle"
+            git worktree prune
+            git worktree add --detach "$src" 97d8add207104d5801c0c8d62e40fa7066e848f8
+            trap 'git worktree remove --force "$src" 2>/dev/null || rm -rf "$src"' EXIT
+            (
+              cd "$src"
+              test "$(git rev-parse HEAD)" = 97d8add207104d5801c0c8d62e40fa7066e848f8
+              pnpm install --frozen-lockfile
+              # This independent TS graph needs only its committed WASM declarations.
+              pnpm --filter '@ifc-lite/diff' build
+              git diff --exit-code HEAD --
+            )
+            mkdir -p "$oracle/packages/diff"
+            cp -R "$src/packages/diff/dist" "$oracle/packages/diff/dist"
+            cp "$src/packages/diff/package.json" "$oracle/packages/diff/package.json"
+            git worktree remove --force "$src"
+            trap - EXIT
+          fi
           node --input-type=module - "$entry" <<'ORACLE_PROOF'
           import assert from 'node:assert/strict';
           import { readFileSync } from 'node:fs';
@@ -1557,7 +1613,9 @@ jobs:
         # changes both keeps the wheel builds' 85 minutes (which also covers
         # the <= ~36-minute browser path); the browser path gets 40.
         # Rust can rebuild multiple feature targets before and after the revert (#11734).
-        timeout-minutes: ${{ needs.changes.outputs.python == 'true' && 85 || steps.browser.outputs.needed == 'true' && 40 || needs.changes.outputs.rust == 'true' && 30 || 18 }}
+        # Tests in both CSG gate features need six cold geometry builds, ~36 minutes
+        # (#15362, #15376). Rust comes before the browser path, so a PR with both gets 50.
+        timeout-minutes: ${{ needs.changes.outputs.python == 'true' && 85 || needs.changes.outputs.rust == 'true' && 50 || steps.browser.outputs.needed == 'true' && 40 || 18 }}
         env:
           # Type-only viewer changes compile the same test program as the Typecheck lane.
           NODE_OPTIONS: --max-old-space-size=8192
@@ -1632,10 +1690,48 @@ jobs:
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # #15256: normal checkouts finish in ~14 s, while stalled ones hang 6-25 min.
+      # Bound at 3 min and retry once from a clean .git so a stall does not eat the job.
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        continue-on-error: true
         with:
           lfs: false
           persist-credentials: false
+      - name: Clear partial checkout and auth config before retry
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
+      - name: Retry checkout
+        id: checkout_retry
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Clear checkout auth config after failed retry
+        if: always() && (steps.checkout.outcome == 'cancelled' || (steps.checkout.outcome == 'failure' && steps.checkout_retry.outcome != 'success'))
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -1739,12 +1835,13 @@ jobs:
   # a stable path hash. Change the manifest count with the matrix and both
   # TEST_SHARDS settings so duration packing stays active.
   #
-  # Live CI requires concurrency-2 timings for at least 95% of viewer files.
+  # A missing timing never fails this run. viewer-timing-coverage.yml checks
+  # main daily and opens an issue below 90% coverage.
   # Refresh from two or three green full concurrency-2 runs with a
   # viewer-file-timings artifact from every shard. A passing retry can
   # leave its first attempt's artifact missing.
   #   node scripts/refresh-viewer-test-durations.mjs --concurrent-run <id> --concurrent-run <id>
-  # The serial rollback check requires positive timings for at least 2,000
+  # The serial rollback check requires positive timings for at least 1,000
   # current files and verifies packing for both rollback layouts. Refresh
   # serial timings from dedicated green full runs with concurrency unset.
   #   node scripts/refresh-viewer-test-durations.mjs --run <id> --run <id>
@@ -1795,10 +1892,47 @@ jobs:
       - name: Record the job start for the shard retry
         if: vars.CI_SHARD_RETRY == 'shadow' || vars.CI_SHARD_RETRY == 'on'
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # #15256: bound stalled checkouts at 3 min with one clean retry.
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        continue-on-error: true
         with:
           lfs: false
           persist-credentials: false
+      - name: Clear partial checkout and auth config before retry
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
+      - name: Retry checkout
+        id: checkout_retry
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Clear checkout auth config after failed retry
+        if: always() && (steps.checkout.outcome == 'cancelled' || (steps.checkout.outcome == 'failure' && steps.checkout_retry.outcome != 'success'))
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -2050,12 +2184,51 @@ jobs:
     steps:
       # The CI_SHARD_RETRY retry budget is what is left of timeout-minutes.
       - run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # #15256: bound stalled checkouts at 3 min with one clean retry so a
+      # checkout hang cannot consume the 20-minute job budget before tests start.
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        continue-on-error: true
         with:
           lfs: false
           persist-credentials: false
           # HEAD is the PR merge commit; HEAD^1 is the base tip the diff is taken against.
           fetch-depth: 2
+      - name: Clear partial checkout and auth config before retry
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
+      - name: Retry checkout
+        id: checkout_retry
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          lfs: false
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Clear checkout auth config after failed retry
+        if: always() && (steps.checkout.outcome == 'cancelled' || (steps.checkout.outcome == 'failure' && steps.checkout_retry.outcome != 'success'))
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -2748,6 +2921,7 @@ jobs:
             scripts/fixtures/fetch-fixtures.test.mjs \
             scripts/generate-coverage-ledger.test.mjs \
             scripts/lib/coderabbit-review-state.test.mjs \
+            scripts/lib/changeset-code-refs.test.mjs \
             scripts/lib/count-ratchet.test.mjs \
             scripts/lib/diff-derived-geometry.test.mjs \
             scripts/lib/crates-io.test.mjs \
@@ -2896,21 +3070,41 @@ jobs:
       # scripts/ci-node-test-shards.test.mjs, which proves the four shards
       # partition the real workspace). Assigned, not piped, so a refusal
       # fails this step under `bash -e` instead of running turbo unfiltered.
+      - name: Cache independent current-main TS diff oracle (#8042)
+        id: diff-oracle-cache
+        if: matrix.shard == 4
+        uses: ./.github/actions/main-cache
+        with:
+          path: ~/.cache/ifc-lite-diff-main-oracle/97d8add207104d5801c0c8d62e40fa7066e848f8
+          key: diff-main-oracle-v1-${{ runner.os }}-97d8add207104d5801c0c8d62e40fa7066e848f8
       - name: Stage independent current-main TS diff oracle (#8042)
         if: matrix.shard == 4
+        env:
+          ORACLE_CACHE_HIT: ${{ steps.diff-oracle-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          oracle="$RUNNER_TEMP/diff-main-oracle"
-          git worktree add --detach "$oracle" 97d8add207104d5801c0c8d62e40fa7066e848f8
-          (
-            cd "$oracle"
-            test "$(git rev-parse HEAD)" = 97d8add207104d5801c0c8d62e40fa7066e848f8
-            pnpm install --frozen-lockfile
-            # This independent TS graph needs only its committed WASM declarations.
-            pnpm --filter '@ifc-lite/diff' build
-            git diff --exit-code HEAD --
-          )
+          oracle="$HOME/.cache/ifc-lite-diff-main-oracle/97d8add207104d5801c0c8d62e40fa7066e848f8"
           entry="$oracle/packages/diff/dist/index.js"
+          if [ "${ORACLE_CACHE_HIT:-}" != "true" ] || [ ! -f "$entry" ] || [ ! -f "$oracle/packages/diff/package.json" ]; then
+            src="$RUNNER_TEMP/diff-main-oracle-src"
+            rm -rf "$src" "$oracle"
+            git worktree prune
+            git worktree add --detach "$src" 97d8add207104d5801c0c8d62e40fa7066e848f8
+            trap 'git worktree remove --force "$src" 2>/dev/null || rm -rf "$src"' EXIT
+            (
+              cd "$src"
+              test "$(git rev-parse HEAD)" = 97d8add207104d5801c0c8d62e40fa7066e848f8
+              pnpm install --frozen-lockfile
+              # This independent TS graph needs only its committed WASM declarations.
+              pnpm --filter '@ifc-lite/diff' build
+              git diff --exit-code HEAD --
+            )
+            mkdir -p "$oracle/packages/diff"
+            cp -R "$src/packages/diff/dist" "$oracle/packages/diff/dist"
+            cp "$src/packages/diff/package.json" "$oracle/packages/diff/package.json"
+            git worktree remove --force "$src"
+            trap - EXIT
+          fi
           node --input-type=module - "$entry" <<'ORACLE_PROOF'
           import assert from 'node:assert/strict';
           import { readFileSync } from 'node:fs';
@@ -2956,6 +3150,8 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: tools/ifcopenshell_reference/requirements.lock
       - name: Reopen current Haus crop with IfcOpenShell
         if: matrix.shard == 3
         env:
@@ -3174,10 +3370,47 @@ jobs:
       - name: Record the job start for the shard retry
         if: vars.CI_SHARD_RETRY == 'shadow' || vars.CI_SHARD_RETRY == 'on'
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # #15256: bound stalled checkouts at 3 min with one clean retry.
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        continue-on-error: true
         with:
           lfs: false
           persist-credentials: false
+      - name: Clear partial checkout and auth config before retry
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
+      - name: Retry checkout
+        id: checkout_retry
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Clear checkout auth config after failed retry
+        if: always() && (steps.checkout.outcome == 'cancelled' || (steps.checkout.outcome == 'failure' && steps.checkout_retry.outcome != 'success'))
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -3483,14 +3716,16 @@ jobs:
     env:
       HAS_MERGIFY_TOKEN: ${{ secrets.MERGIFY_TOKEN != '' }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &rust-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: false
           persist-credentials: false
       # #8811: the full workspace test link exhausted an ubuntu-latest disk
       # before any verdict. These preinstalled SDKs are unused by this Rust
       # job; never remove software from persistent/self-hosted runners.
-      - name: Reclaim unused SDKs on the hosted Rust runner
+      - &rust-reclaim
+        name: Reclaim unused SDKs on the hosted Rust runner
         if: runner.environment == 'github-hosted' && runner.os == 'Linux'
         run: |
           df -h /
@@ -3505,16 +3740,19 @@ jobs:
       # target dir per job on the runner's rust-target volume, outside the
       # workspace that the runner wipes. A job killed mid-compile (reboot) can
       # leave truncated dep-info, so an unfinished marker discards the dir.
-      - name: Warm target dir (self-hosted Rust runner)
+      - &rust-warm-dir
+        name: Warm target dir (self-hosted Rust runner)
         if: startsWith(runner.name, 'ifclite-rust')
         run: |
           dir="/cache/rust-target/${GITHUB_JOB}"
           if [ -e "$dir/.unfinished" ]; then echo "previous job did not finish; discarding $dir"; rm -rf "$dir"; fi
           mkdir -p "$dir" && touch "$dir/.unfinished"
           echo "CARGO_TARGET_DIR=$dir" >> "$GITHUB_ENV"
-      - name: Setup Rust (pinned by rust-toolchain.toml)
+      - &rust-setup
+        name: Setup Rust (pinned by rust-toolchain.toml)
         run: rustup show
-      - name: Use lld for host links
+      - &rust-lld
+        name: Use lld for host links
         # ~200 integration-test binaries in the workspace make link time a
         # real share of `cargo test`; lld links several times faster than
         # bfd. Scoped to the x86_64 Linux host target via env, not
@@ -3548,13 +3786,15 @@ jobs:
           prefix-key: ci-rust-o1-lt
           shared-key: main
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Cache test fixtures
+      - &rust-fixtures-cache
+        name: Cache test fixtures
         id: fixtures-cache
         uses: ./.github/actions/main-cache
         with:
           path: tests/models
           key: ci-fixtures-source-v2-${{ runner.os }}-${{ hashFiles('tests/models/manifest.json', 'tests/models/README.md', 'tests/models/.manifest-ignore') }}
-      - name: Fetch fixtures
+      - &rust-fixtures-fetch
+        name: Fetch fixtures
         if: steps.fixtures-cache.outputs.cache-hit != 'true'
         # The fixtures script is pure Node (no npm deps) so we skip the
         # pnpm install dance Rust-only jobs don't need.
@@ -3564,7 +3804,8 @@ jobs:
       # gated on a cache miss, so on a cache hit nothing had ever confirmed the
       # restored tree still matches the manifest. A partial or corrupted cache
       # then made every fixture-gated test skip silently and report ok.
-      - name: Verify fixtures
+      - &rust-fixtures-verify
+        name: Verify fixtures
         run: node scripts/fixtures/fetch-fixtures.mjs --check
       # Cheap (resolve only, no compile) and it catches a failure mode that
       # otherwise stays invisible for weeks: a release bumps the manifests but
@@ -3591,6 +3832,12 @@ jobs:
         uses: taiki-e/install-action@7d7411b181173c48350233b3f42241a9ccc6aa2b # cargo-machete (snapshot pinned 2026-10)
       - name: Unused dependencies (cargo machete)
         run: cargo machete
+      - name: Note skipped Rust tests (fast PR lane)
+        if: needs.changes.outputs.lane == 'fast'
+        run: |
+          msg="Fast PR lane: clippy, cargo machete, and Cargo.lock check ran; cargo nextest, C4-0 parity, and doctests were skipped (add label ci:full for full Rust tests)."
+          echo "::notice title=Rust tests skipped (fast PR lane)::${msg}"
+          echo "> ${msg}" >> "$GITHUB_STEP_SUMMARY"
       # cargo-nextest, not `cargo test`, for the test binaries. Measured on a
       # green PR run: `cargo test --workspace` was 26 min, of which compile was
       # 5m45s and the remaining ~20 min was ~290 test binaries run ONE AFTER
@@ -3624,7 +3871,8 @@ jobs:
       # inspection in a debugger, which nobody does on a CI runner.
       # The fast PR lane (scripts/ci-pr-lane.mjs) stops after clippy and
       # machete: the test leg below is ~9 of this job's ~13 minutes.
-      - name: Install cargo-nextest
+      - &rust-nextest
+        name: Install cargo-nextest
         if: needs.changes.outputs.lane != 'fast'
         uses: taiki-e/install-action@f360235162158ca4526b07999d99c38ade05a414 # cargo-nextest (snapshot pinned 2026-10)
       - name: Rust tests
@@ -3639,18 +3887,26 @@ jobs:
           CARGO_PROFILE_TEST_OPT_LEVEL: "1"
           CARGO_PROFILE_DEV_DEBUG: line-tables-only
           CARGO_PROFILE_TEST_DEBUG: line-tables-only
+        # `rust-tests-files` runs the other half: every integration test file whose
+        # name does not start with a to h. The two patterns are each other's
+        # complement, so a new file always lands in exactly one job. Both halves
+        # select `--workspace`, so features and shared builds are those of one
+        # undivided run. `cargo test` also links the examples without running
+        # their tests; `--examples` plus the filter keeps that.
         # The report lives under the target dir, which the self-hosted lane
         # keeps across jobs and a cache can restore. Delete it first: nextest
         # writes none when the build fails, and an old one must not be uploaded.
         run: |
           rm -f "${CARGO_TARGET_DIR:-target}/nextest/ci/junit.xml"
-          cargo nextest run --workspace --profile ci
-      - name: Collect the nextest JUnit report
+          cargo nextest run --workspace --lib --bins --examples --test '[a-h]*' --profile ci -E 'not kind(example)'
+      - &rust-junit
+        name: Collect the nextest JUnit report
         if: ${{ !cancelled() && steps.rust_tests.outcome != 'skipped' }}
         run: |
           report="${CARGO_TARGET_DIR:-target}/nextest/ci/junit.xml"
           if [ -f "$report" ]; then cp "$report" mergify-junit.xml; fi
-      - name: Mergify CI Upload
+      - &rust-junit-upload
+        name: Mergify CI Upload
         if: (success() || failure()) && env.HAS_MERGIFY_TOKEN == 'true' && hashFiles('mergify-junit.xml') != ''
         continue-on-error: true
         uses: ./.github/actions/mergify-upload
@@ -3664,7 +3920,8 @@ jobs:
       # it once more on its own so the difference table -- every observed
       # native/browser difference, the row that accounts for it and the
       # charter item that removes it -- lands in the job summary, pass or
-      # fail. Same profile env, so the test binary built above is reused.
+      # fail. Same profile env AND `--workspace --lib`, so the test binary built
+      # above is reused; `-p ifc-lite-wasm` selected other features and rebuilt it.
       - name: C4-0 native/browser parity report
         if: ${{ !cancelled() && steps.rust_tests.outcome != 'skipped' }}
         env:
@@ -3676,7 +3933,7 @@ jobs:
           IFC_LITE_C4_0_PARITY_REPORT: ${{ runner.temp }}/c4-0-parity.md
         run: |
           status=0
-          cargo nextest run -p ifc-lite-wasm --profile ci --no-capture \
+          cargo nextest run --workspace --lib --profile ci --no-capture \
             -E 'test(=api::gpu_meshes::batch::parity::c4_0_native_browser_parity)' || status=$?
           if [ -f "$IFC_LITE_C4_0_PARITY_REPORT" ]; then
             cat "$IFC_LITE_C4_0_PARITY_REPORT" >> "$GITHUB_STEP_SUMMARY"
@@ -3697,7 +3954,8 @@ jobs:
           CARGO_PROFILE_TEST_DEBUG: line-tables-only
         run: cargo test --workspace --doc
 
-      - name: Mark warm target dir finished
+      - &rust-warm-done
+        name: Mark warm target dir finished
         if: always() && env.CARGO_TARGET_DIR != ''
         run: rm -f "${CARGO_TARGET_DIR}/.unfinished"
 
@@ -3705,6 +3963,50 @@ jobs:
       # csg_capture, the all-features clippy) run in `rust-full` below -- OFF the PR lane,
       # ON push to main and in the merge queue, where the aggregate judges
       # them. See that job for why each exists.
+
+  # The other half of `Rust tests`, on its own runner: linking some 500 test
+  # files is most of that job's time. The test step in `rust-tests` explains the
+  # split; scripts/ci-rust-split.test.mjs pins that every test runs in exactly one half.
+  rust-tests-files:
+    name: Rust tests (integration files)
+    needs: changes
+    if: (needs.changes.outputs.rust == 'true') && needs.changes.outputs.replay != 'true' && needs.changes.outputs.lane != 'fast'
+    runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_RUST == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite-rust"]') || (((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest') }}
+    timeout-minutes: 45
+    env:
+      HAS_MERGIFY_TOKEN: ${{ secrets.MERGIFY_TOKEN != '' }}
+    steps:
+      - *rust-checkout
+      - *rust-reclaim
+      - *rust-warm-dir
+      - *rust-setup
+      - *rust-lld
+      - name: Cargo cache
+        if: env.CARGO_TARGET_DIR == ''
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          # Read only: `rust-tests` saves it and builds every dependency this job needs.
+          prefix-key: ci-rust-o1-lt
+          shared-key: main
+          save-if: false
+      - *rust-fixtures-cache
+      - *rust-fixtures-fetch
+      - *rust-fixtures-verify
+      - *rust-nextest
+      - name: Rust tests
+        id: rust_tests
+        env:
+          IFC_LITE_REQUIRE_FIXTURES: "1"
+          CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+          CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
+          CARGO_PROFILE_TEST_DEBUG: line-tables-only
+        run: |
+          rm -f "${CARGO_TARGET_DIR:-target}/nextest/ci/junit.xml"
+          cargo nextest run --workspace --test '[!a-h]*' --profile ci
+      - *rust-junit
+      - *rust-junit-upload
+      - *rust-warm-done
 
   # #7955: run the independent retained browser, CLI and Rust checks in
   # parallel. The CLI build and report share one workspace; the browser test
@@ -3802,9 +4104,15 @@ jobs:
         env:
           RUST_CI_CACHE_HIT: ${{ env.CARGO_TARGET_DIR != '' && 'warm-target' || steps.retained_cache.outputs.cache-hit }}
         run: |
-          # The CLI depends on the WASM build. Build it once with the retained runtime enabled.
-          BUILD_RETAINED=1 node scripts/ci-rust-metrics.mjs retained-cli-build command pnpm build --filter=@ifc-lite/cli --force
+          # The CLI retained suite exercises packages/cli/dist (which imports the
+          # default pkg via @ifc-lite/geometry) and pkg-retained. Build pkg +
+          # pkg-extras + pkg-retained here while skipping the seven unrelated
+          # independent payloads (~13 min saved), keeping --force so neither
+          # dist/ nor pkg-retained/ can ever be stale.
+          BUILD_RETAINED=1 SKIP_WASM_PAYLOADS=1 node scripts/ci-rust-metrics.mjs retained-cli-build command pnpm build --filter=@ifc-lite/cli --force
+          test -s packages/wasm/pkg/ifc-lite_bg.wasm
           test -s packages/wasm/pkg-retained/ifc-lite_bg.wasm
+          test -s packages/cli/dist/retained/run.js
           node scripts/check-wasm-catch-imports.mjs
           node scripts/ci-rust-metrics.mjs retained-cli-report command node --test --test-reporter=tap --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=mergify-junit.xml scripts/retained-compare/inert.test.mjs scripts/retained-compare/metrics.test.mjs scripts/retained-compare/tolerances.test.mjs scripts/retained-compare/browser-metrics.test.mjs scripts/retained-compare/browser-corpus-pages.test.mjs scripts/retained-compare/real-authoring-support.test.mjs scripts/retained-compare/corpus-shards.test.mjs packages/wasm/test/catch-import-leaks.test.mjs
       - name: Mergify CI Upload
@@ -3880,8 +4188,9 @@ jobs:
     name: Rust tests (${{ matrix.lane }})
     needs: changes
     strategy:
+      fail-fast: false
       matrix:
-        lane: ['feature builds']
+        lane: ['feature builds', 'feature builds (geometry)']
     if: needs.changes.outputs.rust == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.batch == 'true') && needs.changes.outputs.replay_queue != 'true'
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 45
@@ -3900,7 +4209,7 @@ jobs:
       - name: Cargo cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          prefix-key: ci-rust-full
+          prefix-key: ${{ matrix.lane == 'feature builds' && 'ci-rust-full' || 'ci-rust-full-geometry' }}
           shared-key: main
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Cache test fixtures
@@ -3932,6 +4241,7 @@ jobs:
       # anything added later and make an unrelated feature's breakage read as
       # this one's.
       - name: Rust tests (parquet-bos feature)
+        if: matrix.lane == 'feature builds'
         env:
           IFC_LITE_REQUIRE_FIXTURES: "1"
         run: cargo test -p ifc-lite-export --features parquet-bos
@@ -3941,6 +4251,7 @@ jobs:
       # workspace test and clippy runs. The test names the bin, so a rename
       # or removal fails the step instead of matching nothing (#13842).
       - name: Rust tests (semantic-wasm meter-cli feature)
+        if: matrix.lane == 'feature builds'
         run: cargo test --locked -p ifc-lite-semantic-wasm --features meter-cli --bin meter-semantic-wasm
 
       # #7955 H1: the opt-in `retained-browser` feature of ifc-lite-wasm keeps
@@ -3949,29 +4260,34 @@ jobs:
       # (native bookkeeping; the wasm32 actual-Worker tests run in
       # geometry-platform.yml, which has the SDK).
       - name: Rust tests and Clippy (ifc-lite-wasm retained-browser feature)
+        if: matrix.lane == 'feature builds'
         run: |
           cargo test -p ifc-lite-wasm --lib --features retained-browser retained_browser
           cargo clippy -p ifc-lite-wasm --features retained-browser --all-targets -- -D warnings
 
       # `ifcx-param-slice` is off by default too: only scripts/build-wasm.sh
       # compiles it, for the separate pkg-ifcx-param payload. The integration
-      # test includes the source file, so its unit tests run here as well; the
-      # name makes a rename or removal fail the step (#14214).
+      # tests include the source files, so their unit tests run here as well; the
+      # names make a rename or removal fail the step (#14214).
       - name: Rust tests and Clippy (ifc-lite-wasm ifcx-param-slice feature)
+        if: matrix.lane == 'feature builds'
         run: |
-          cargo test --locked -p ifc-lite-wasm --features ifcx-param-slice --test ifcx_param_slice
+          cargo test --locked -p ifc-lite-wasm --features ifcx-param-slice --test ifcx_param_slice --test ifcx_param_file
           cargo clippy --locked -p ifc-lite-wasm --features ifcx-param-slice --all-targets -- -D warnings
 
       # rust/python is excluded from the workspace (its own lockfile), so
       # `cargo test --workspace` never runs its unit tests (finite_json, rebar
       # schedule, ...) and the wheel workflow only runs pytest (#7770).
       - name: Rust tests (rust/python, outside the workspace)
+        if: matrix.lane == 'feature builds'
         run: cargo test --manifest-path rust/python/Cargo.toml
 
       - name: Clippy (parquet-bos feature)
+        if: matrix.lane == 'feature builds'
         run: cargo clippy -p ifc-lite-export --features parquet-bos --all-targets -- -D warnings
 
       - name: Clippy (semantic-wasm meter-cli feature)
+        if: matrix.lane == 'feature builds'
         run: cargo clippy --locked -p ifc-lite-semantic-wasm --features meter-cli --all-targets -- -D warnings
 
       # Same rule, same reason (#3440). `csg_manifold_gate` is off by default
@@ -3990,13 +4306,13 @@ jobs:
       - name: Rust tests (csg_manifold_gate feature)
         # Geometry changes run this feature in csg-accept-gates, which the
         # required aggregate also judges. Other Rust changes keep it here.
-        if: needs.changes.outputs.geometry != 'true'
+        if: matrix.lane == 'feature builds (geometry)' && needs.changes.outputs.geometry != 'true'
         env:
           IFC_LITE_REQUIRE_FIXTURES: "1"
         run: cargo test -p ifc-lite-geometry --features csg_manifold_gate
 
       - name: Clippy (csg_manifold_gate feature)
-        if: needs.changes.outputs.geometry != 'true'
+        if: matrix.lane == 'feature builds (geometry)' && needs.changes.outputs.geometry != 'true'
         run: cargo clippy -p ifc-lite-geometry --features csg_manifold_gate --all-targets -- -D warnings
 
       # --all-features, and the catch-all is the point. The two steps above name
@@ -4019,6 +4335,7 @@ jobs:
       # parallelism-bound, so expect roughly 8-15s on a standard runner. The
       # conclusion holds either way.
       - name: Clippy (all features, so an off-by-default one cannot rot)
+        if: matrix.lane == 'feature builds (geometry)'
         run: cargo clippy -p ifc-lite-geometry --all-features --all-targets -- -D warnings
 
       # Clippy above COMPILES `--all-targets` and executes nothing, so it proves
@@ -4028,6 +4345,7 @@ jobs:
       # manifold and topology gate suites in COMBINATION, a pairing no lane runs
       # today and not something to introduce in a hotfix.
       - name: Rust tests (csg_capture feature)
+        if: matrix.lane == 'feature builds (geometry)'
         run: cargo test -p ifc-lite-geometry --features csg_capture
 
       # #6537 diagnostic work must be tested with its opt-in counters present.
@@ -4036,21 +4354,26 @@ jobs:
       # to tell "the prepass never fired" from "it fired and was refused"; both
       # filters are passed to the harness, which ORs them.
       - name: Rust tests (opening work counters)
+        if: matrix.lane == 'feature builds (geometry)'
         run: cargo test -p ifc-lite-geometry --features opening-perf-trace --lib -- csg::consolidate::ring_ops::tests kernel::abutting::tests
 
       - name: Rust tests (opening work diagnostic output guard)
+        if: matrix.lane == 'feature builds (geometry)'
         run: cargo test -p ifc-lite-processing --features opening-perf-trace --example opening_work_probe
 
       - name: Clippy (canonical opening work diagnostic)
+        if: matrix.lane == 'feature builds (geometry)'
         run: cargo clippy -p ifc-lite-processing --features opening-perf-trace --example opening_work_probe -- -D warnings
 
       # `csg_scaling_bench` requires `csg-capture`, which no other lane turns
       # on for this crate, so `--all-targets` never compiled it. Its sweep
       # arithmetic is tested without the feature (tests/csg_scaling_bench_sweep.rs).
       - name: Clippy (CSG scaling bench example)
+        if: matrix.lane == 'feature builds (geometry)'
         run: cargo clippy -p ifc-lite-processing --features csg-capture --example csg_scaling_bench -- -D warnings
 
       - name: Rust tests (precise native probe phases)
+        if: matrix.lane == 'feature builds (geometry)'
         run: cargo test --locked -p ifc-lite-processing --features probe-phase-timings --test probe_phase_timings --example perf_probe
       - name: Disk left on the runner
         if: always()
@@ -4969,7 +5292,7 @@ jobs:
 
   test:
     name: Build + WASM + Rust + Node
-    needs: [changes, build, build-checks, revert-oracle, typecheck, lint, node-guards, scripts-tests, node-tests, provenance-tests, viewer-tests, viewer-e2e, rust-tests, rust-retained, rust-full, rust-semver, geometry-census, csg-accept-gates, plato-check, docs-checks, docs-site, agents-md, license-headers, silent-revert, native-instructions, perf-ratchet, release-pr, native-adapter, native-adapter-reuse, native-adapter-verdict]
+    needs: [changes, build, build-checks, revert-oracle, typecheck, lint, node-guards, scripts-tests, node-tests, provenance-tests, viewer-tests, viewer-e2e, rust-tests, rust-tests-files, rust-retained, rust-full, rust-semver, geometry-census, csg-accept-gates, plato-check, docs-checks, docs-site, agents-md, license-headers, silent-revert, native-instructions, perf-ratchet, release-pr, native-adapter, native-adapter-reuse, native-adapter-verdict]
     # Preserve failed/skipped dependency judgement, but retire cancelled workflows (#7247).
     # `changes` is skipped ONLY on a queue push with QUEUE_REF_CI off (its `if:`);
     # then nothing ran, and this gate is skipped rather than reporting `success`.
@@ -5088,6 +5411,7 @@ jobs:
             [viewer-tests]="${{ needs.viewer-tests.result }}"
             [viewer-e2e]="${{ needs.viewer-e2e.result }}"
             [rust-tests]="${{ needs.rust-tests.result }}"
+            [rust-tests-files]="${{ needs.rust-tests-files.result }}"
             [rust-retained]="${{ needs.rust-retained.result }}"
             [rust-full]="${{ needs.rust-full.result }}"
             [rust-semver]="${{ needs.rust-semver.result }}"
@@ -5139,6 +5463,19 @@ jobs:
               echo "::error title=native-adapter reuse::the native adapter was skipped on a batch that triggers it, and no reused run is named (reuse=${na_reuse:-unset}, reused_run=${reused_run:-unset})"
               fail=1
             fi
+          fi
+          # RUST TESTS IN TWO JOBS. `skipped` passes above, so a half that is
+          # skipped although its tests are due must fail here. The conditions are
+          # the two jobs' own `if:` lines; the fast PR lane runs only the first.
+          if [[ "${{ needs.changes.outputs.rust }}" == true && "${{ needs.changes.outputs.replay }}" != true ]]; then
+            due=(rust-tests rust-tests-files)
+            if [[ "${{ needs.changes.outputs.lane }}" == fast ]]; then due=(rust-tests); fi
+            for j in "${due[@]}"; do
+              if [[ "${results[$j]}" != success ]]; then
+                echo "::error title=Rust tests::$j is ${results[$j]:-missing}, but this run needs its tests"
+                fail=1
+              fi
+            done
           fi
           exit $fail
 

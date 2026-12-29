@@ -47,6 +47,8 @@ ifc-lite georef show model.ifc --json   # the bim.georef shape (EXPRESS attribut
 
 On IFC2X3, an omitted ePSet offset reads as zero. A missing or blank `ePSet_ProjectedCRS.Name` falls back to `ePSet_MapConversion.TargetCRS`. If both labels are absent and the offsets are zero, the site location applies when available. `bim.georef.get()` uses the same rules after editing the property sets.
 
+When converting IFC4 to IFC2X3, the exporter checks the name of a conversion-based map unit against its length before writing `ePSet_ProjectedCRS.MapUnit`. For example, Clarke's link is 0.201166195164 metres and a link is 0.201168 metres. The exporter refuses a file that names one and declares the length of the other. The project length unit stays unchanged.
+
 ## Set
 
 ```bash

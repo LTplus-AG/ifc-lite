@@ -41,9 +41,9 @@ const pand = (id: number) => ({
   type: 'Feature', properties: { identificatie: String(363_100_012_168_595 + id).padStart(16, '0'), status: 'Pand in gebruik' },
   geometry: { type: 'Polygon', coordinates: [ring(5)] },
 });
-const bgt = (id: string, points: number) => ({
+const bgt = (id: string, points: number, level: number | null = 0) => ({
   type: 'Feature', id, geometry: { type: 'Polygon', coordinates: [ring(points)] },
-  properties: { lokaal_id: id, version: 'v1', status: 'bestaand', eind_registratie: null, termination_date: null, relatieve_hoogteligging: 0 },
+  properties: { lokaal_id: id, version: 'v1', status: 'bestaand', eind_registratie: null, termination_date: null, relatieve_hoogteligging: level },
 });
 
 /** A vector tile with a road from corner to corner and a lake on one side of it. */
@@ -172,4 +172,43 @@ test('OpenFreeMap fills in what a service leaves out, with its own credit', asyn
   assert.deepEqual(lake?.outline?.map(line => line.length), [2], 'its shore, without the edges of the requested box');
   assert.ok(plan.layers.find(layer => layer.kind === 'road')?.attribution.some(credit => credit.datasetId === 'osm-openmaptiles'));
   assert.match(plan.layers.find(layer => layer.kind === 'tree')?.reasons.join(' ') ?? '', /Vienna tree inventory unavailable/);
+});
+
+const freeMap: Record<string, Answer> = {
+  '.pbf': () => new Response(roadTile(), { headers: { 'content-type': 'application/x-protobuf' } }),
+  'openfreemap.org': () => Response.json({ tiles: ['https://tiles.openfreemap.org/planet/20261214_190122_pt/{z}/{x}/{y}.pbf'], maxzoom: 14 }),
+};
+const roadsOf = (plan: StreetscapePlan) => plan.layers.find(layer => layer.kind === 'road')?.features;
+
+test('a road says whether it lies on the ground, if its source does', async t => {
+  answering(t, {
+    '/wegdeel/': () => rd([bgt('street', 5, 0), bgt('viaduct', 5, 1), bgt('tunnel', 5, -1), bgt('unsaid', 5, null)]),
+    '/bgt/': () => rd([]), 'openfreemap.org': refused,
+  });
+  const plan = await readPlanLayers({ ...AMSTERDAM, sources: [AMSTERDAM.sources[1]] });
+  assert.deepEqual(roadsOf(plan)?.map(road => road.onGround), [true, false, false, undefined]);
+  assert.equal(plan.groundRoads, undefined, 'the source answers for itself');
+});
+
+test('an OpenStreetMap road lies on the ground unless it is marked otherwise', async t => {
+  answering(t, { 'data.wien.gv.at': refused, ...freeMap });
+  assert.deepEqual(roadsOf(await readPlanLayers(VIENNA))?.map(road => road.onGround), [true]);
+});
+
+test('Helsinki’s street areas stay in the plan, and the roads for the terrain come from OpenStreetMap', async t => {
+  const [west, south, east, north] = [25_496_700, 6_673_100, 25_496_900, 6_673_300];
+  const area = { type: 'Polygon', coordinates: [[[west, south], [east, south], [east, north], [west, south]]] };
+  answering(t, {
+    'kartta.hel.fi': url => {
+      const name = url.searchParams.get('typeNames')?.replace('avoindata:', '');
+      return Response.json({ type: 'FeatureCollection', numberMatched: 1, crs: { properties: { name: 'urn:ogc:def:crs:EPSG::3879' } },
+        features: [{ id: `${name}.1`, geometry: area }] });
+    },
+    ...freeMap,
+  });
+  const box: StreetscapeWorkerRequest['bounds'] = [24.9265, 60.168, 24.9295, 60.1697];
+  const plan = await readPlanLayers({ bounds: box, sources: [{ provider: 'helsinki', bounds: [west, south, east, north] }], fallback: { bounds: box } });
+  assert.deepEqual(roadsOf(plan)?.map(road => [road.geometry.type, road.onGround]), [['MultiPolygon', undefined]]);
+  assert.deepEqual(plan.groundRoads?.features.map(road => [road.geometry.type, road.onGround]), [['LineString', true]]);
+  assert.ok(plan.groundRoads?.attribution.some(credit => credit.datasetId === 'osm-openmaptiles'), 'with its own credit');
 });

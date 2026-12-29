@@ -3,7 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 /** Draws a level's life into a layer over its picture, and says when the next picture is due. */
 import { HalfFloatType, LinearFilter, Color, NoColorSpace, type Texture, type Vector2, type WebGLRenderer, WebGLRenderTarget } from 'three';
+import { isLeft } from '../again.js';
 import { build } from '../building.js';
+import { drawFirst } from '../first-draw.js';
 import type { LevelScene } from '../scene.js';
 import { LifeClock, presence } from './clock.js';
 import { PICTURE } from './overlay.js';
@@ -36,6 +38,11 @@ export class LifeLayer {
   /** Milliseconds until the picture should be refreshed, or null when nothing here moves. */
   due(now: number): number | null {
     return this.current && this.frozen === null ? this.clock.due(now) : null;
+  }
+
+  /** A drawing or a merged picture has no overlay to refresh. Keep its clock for the return. */
+  hide(): void {
+    this.current = null;
   }
 
   /** `size` is that of the picture, `depth` its depth. Null when there is nothing to lay over it. */
@@ -96,14 +103,15 @@ export class LifeLayer {
   }
 
   /** Has the shaders built in the background; until then the picture stands as it is. */
-  private prepare(renderer: WebGLRenderer, life: Life, { camera }: LevelScene): void {
+  private prepare(renderer: WebGLRenderer, life: Life, { camera, turn }: LevelScene): void {
     this.ages.set(life, -1);
-    build(renderer, life.scene, camera, this.target).then(
+    // After the level itself, and before the next one.
+    build(renderer, life.scene, camera, this.target, { rank: () => (turn?.rank() ?? 0) + 0.5, signal: turn?.signal, onBuilt: (step) => drawFirst(renderer, step) }).then(
       () => {
         this.ages.set(life, 0);
         this.ready();
       },
-      (error: unknown) => console.warn('[life] shaders failed, the picture stays still', error),
+      (error: unknown) => { if (!turn?.signal?.aborted && !isLeft(error)) console.warn('[life] shaders failed, the picture stays still', error); },
     );
   }
 

@@ -12,14 +12,13 @@
  * mapping ("Values and properties").
  */
 
-import { PropertyValueType } from '@ifc-lite/data';
-import { PARAMETER_VALUES_SET } from '@ifc-lite/mutations';
-import { EXPORTED_VALUES_PREFIX, USER_PREFIX } from '../integer-json-constants.js';
+import { PARAMETER_VALUES_SET, PropertyValueType } from '@ifc-lite/data';
+import { EXPORTED_VALUES_PREFIX } from '../integer-json-constants.js';
 import { ATTR, V5A_ATTR_PREFIX, type ComposedNode } from '../types.js';
 import { definitionKeyOf, PARAM_REF, paramRecord } from './inputs-hash.js';
 import { embeddedDefinitionReader } from './embedded-definitions.js';
 
-export { EXPORTED_VALUES_PREFIX, USER_PREFIX };
+export { EXPORTED_VALUES_PREFIX };
 export const PARAM_PREFIX = 'ifcxparam::';
 const STATED_VALUES = `${V5A_ATTR_PREFIX}${PARAMETER_VALUES_SET}::`;
 const INPUT_KEY = /^ifcxparam::(?:value|slot)::(.+)::([^:]+)$/;

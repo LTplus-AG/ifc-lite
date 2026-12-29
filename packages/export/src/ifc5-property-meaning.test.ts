@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { declareProjectUnits, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { MM, SET, bytesOf, exported, guid, model, readIfcx, reread, single, viewOf } from './__fixtures__/ifcx-property-model.js';
 import { Ifc5Exporter, type Ifc5ExportOptions } from './ifc5-exporter.js';
 
@@ -175,15 +175,19 @@ END-ISO`));
 
   it('a model without its source knows only the length unit, and that only if the file declared it', async () => {
     const celsius = '#91=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.DEGREE_CELSIUS.);';
-    const withoutSource = async (length: string): Promise<ReturnType<typeof exported>> => {
-      const store = await model([['Reach', LENGTH], ['T', single('IFCTHERMODYNAMICTEMPERATUREMEASURE(20.)')], ['A', single('IFCAREAMEASURE(5.)')], ['N', single('IFCINTEGER(4)')]], `${length}\n${celsius}`);
+    const withoutSource = async (length: string, stated = false): Promise<ReturnType<typeof exported>> => {
+      const store = await model([['Reach', LENGTH], ['T', single('IFCTHERMODYNAMICTEMPERATUREMEASURE(20.)')], ['A', single('IFCAREAMEASURE(5.)')], ['N', single('IFCINTEGER(4)')], ['Price', single('IFCMONETARYMEASURE(100.)')]], `${length}\n${celsius}`);
       const properties = viewOf(store).getForEntity(20);
+      if (stated) declareProjectUnits(store.entityIndex, new Map([['LENGTHUNIT', { symbol: 'mm', siScale: 0.001 }]]));
       return exported({ ...store, source: new Uint8Array(0), onDemandPropertyMap: undefined, properties: { ...store.properties, getForEntity: (id: number) => id === 20 ? properties : [] } } as unknown as IfcDataStore, { onlyTreeEntities: false });
     };
     const { typed, leftOut } = await withoutSource(MM);
     expect([typed('Reach'), typed('N')]).toEqual([three, { type: 'IfcInteger', value: 4 }]);
-    expect(leftOut).toEqual([['T', 'unknown-unit'], ['A', 'unknown-unit']]);
+    expect(leftOut).toEqual([['T', 'unknown-unit'], ['A', 'unknown-unit'], ['Price', 'unknown-unit']]);
     expect((await withoutSource("#90=IFCCONTEXTDEPENDENTUNIT($,.LENGTHUNIT.,'ell');")).leftOut[0]).toEqual(['Reach', 'unknown-unit']);
+    // Units that were stated for the model cannot say its currency.
+    const shared = await withoutSource(MM, true);
+    expect([shared.typed('Reach'), shared.leftOut]).toEqual([three, expect.arrayContaining([['Price', 'unknown-unit']])]);
   });
 
   it('an amount without a known currency is named, and one in a file that declares none is written', async () => {

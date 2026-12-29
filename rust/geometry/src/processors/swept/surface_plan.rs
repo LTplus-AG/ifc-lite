@@ -3,6 +3,7 @@
 //! follows the solid's reference (ISO 10303-42) when it is one we can
 //! evaluate, and the rotation-minimising frame otherwise.
 use super::super::disk::{curve_frames, rmf_along, tube_tangents};
+use super::super::tangents::SweepTangents;
 use crate::math::tol::ANGLE_EPS;
 use crate::{profile::Profile2D, Mesh, Point3, Result, Vector3};
 
@@ -29,11 +30,8 @@ pub(crate) enum SectionRoll {
 pub(crate) struct SurfaceCurveSweepPlan {
     pub(crate) regions: Vec<Profile2D>,
     pub(crate) points: Vec<Point3<f64>>,
-    /// The directrix's own unit tangent at each point, when it was evaluated
-    /// (an `IfcGradientCurve`); `None` derives tangents from the chords.
-    /// Sweeps that meet at a point then share its tangent, so their section
-    /// frames, and their end caps, agree there.
-    pub(super) tangents: Option<Vec<Vector3<f64>>>,
+    /// Evaluated gradient or cyclic conic tangents, otherwise open chords.
+    pub(super) tangents: Option<SweepTangents>,
     /// The directrix's local +Z in the frame of `points` (the solid's
     /// Position applied to it), the vertical that `tangents`' frames keep.
     pub(super) up: Vector3<f64>,
@@ -149,7 +147,11 @@ impl SurfaceCurveSweepPlan {
         // and for the fallback frame (a round profile has no roll), which is
         // then fixed by the station alone: two sweeps that meet at a sample
         // place the same section there (see `curve_frames`).
-        let evaluated = self.tangents.as_ref().filter(|t| t.len() == self.points.len());
+        let evaluated = self
+            .tangents
+            .as_ref()
+            .filter(|t| t.vectors().len() == self.points.len());
+        let periodic = matches!(evaluated, Some(SweepTangents::Periodic(_)));
         let polyline = evaluated.is_none() && self.mitre_corners;
         let mitres = match evaluated {
             None if polyline => {
@@ -159,7 +161,7 @@ impl SurfaceCurveSweepPlan {
             _ => Vec::new(),
         };
         let tangents_for = |mitres: &[Option<Mitre>]| match evaluated {
-            Some(tangents) => tangents.clone(),
+            Some(tangents) => tangents.vectors().to_vec(),
             None => {
                 // A mitred corner's section sits square to the bisector.
                 let mut tangents = tube_tangents(&self.points);
@@ -188,8 +190,8 @@ impl SurfaceCurveSweepPlan {
         let (mitres, (mut perp1s, mut perp2s)) = referenced.unwrap_or_else(|| {
             let tangents = tangents_for(&mitres);
             let frames = match evaluated {
-                Some(tangents) => curve_frames(tangents, &self.up),
-                None => rmf_along(&tangents),
+                Some(SweepTangents::Evaluated(t)) => curve_frames(t, &self.up),
+                _ => rmf_along(&tangents),
             };
             (mitres, frames)
         });
@@ -221,7 +223,8 @@ impl SurfaceCurveSweepPlan {
             * self.points.len();
         // Base already swept holes here; only further composite areas are new.
         crate::profiles::check_sweep_vertices(placed, self.regions.len() > 1, self.entity_id)?;
-        Ok((stations, closed, perp1s, perp2s))
+        // Periodic conic lowering already removed the repeated endpoint.
+        Ok((stations, closed || periodic, perp1s, perp2s))
     }
 
     pub(crate) fn evaluate(&self) -> Result<Mesh> {

@@ -1,0 +1,128 @@
+{
+  "references": [
+    {
+      "model": "ara3d/AC20-FZK-Haus.ifc",
+      "sha256": "d42ab0dee01173106c16cd823b4614efe188fa15dd65195d95b9879bec59acc5",
+      "schema": "IFC4_ADD2_TC1",
+      "reference": "ifcopenshell.validate --rules, 0.9.0.post1",
+      "verified": 170,
+      "other": 170,
+      "matched": 170,
+      "breakdown": [
+        { "rule": "IfcShapeModel.WR11", "count": 140 },
+        { "rule": "IfcQuantityLength.WR22", "count": 9 },
+        { "rule": "IfcPositiveRatioMeasure.WR1", "count": 8 },
+        { "rule": "IfcRelSpaceBoundary.RelatedBuildingElement is mandatory", "count": 5 },
+        { "rule": "IfcRelSpaceBoundary.CorrectPhysOrVirt", "count": 5 },
+        { "rule": "IfcTypeObject.NameRequired", "count": 2 },
+        { "rule": "IfcOwnerHistory.CorrectChangeAction", "count": 1 }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "ifctranformertype",
+      "title": "A spelling mistake in the published IFC4 schema",
+      "kind": "Schema erratum",
+      "rule": "IfcTransformer.CorrectTypeAssigned",
+      "summary": "The rule asks whether the type of a transformer is an IFCTRANFORMERTYPE. No such type exists: the S is missing. Read literally, the rule rejects every IFC4 transformer that has a type, however correct the file is. IFC4X3 spells the name correctly.",
+      "evidence": {
+        "label": "IFC4_ADD2_TC1.exp",
+        "code": "CorrectTypeAssigned : (SIZEOF(IsTypedBy) = 0) OR\n  ('IFC4.IFCTRANFORMERTYPE' IN TYPEOF(SELF\\IfcObject.IsTypedBy[1].RelatingType));"
+      },
+      "verified": "Has no compiled program for the rule, because the name refers to nothing. The receipt lists it under skippedRules. This is the one rule missing from 652.",
+      "other": "ifcopenshell.validate 0.9.0.post1 applies the text as written and reports a correctly typed IfcTransformer as an error."
+    },
+    {
+      "id": "escaped-globalid",
+      "title": "Two spellings of one GlobalId",
+      "kind": "STEP string escapes",
+      "rule": "IfcRoot.UR1",
+      "summary": "STEP lets a writer escape any character, so '2xxx' and '\\X\\32xxx' are the same string. A check that compares the text in the file sees two different GlobalIds. The sample step21-strings.ifc contains this case.",
+      "evidence": {
+        "label": "step21-strings.ifc",
+        "code": "#42=IFCWALL('2xxxxxxxxxxxxxxxxxxxx8', ...);\n#60=IFCWALLSTANDARDCASE('\\X\\32xxxxxxxxxxxxxxxxxxxx8', ...);"
+      },
+      "verified": "Reports the duplicate, and in addition that the escaped spelling is not the 22-character form of a GlobalId.",
+      "other": "ifcopenshell.validate 0.9.0.post1 reports the duplicate. It decodes the text while reading, so it does not comment on the spelling."
+    },
+    {
+      "id": "dangling-reference",
+      "title": "A file that refers to a record it does not contain",
+      "kind": "Refused input",
+      "rule": "reference-integrity",
+      "summary": "One of the 102 files, 845_wall_elemented_case.ifc, has a shape definition #154 that refers to #161. There is no #161. A reader that tolerates this returns a model with a silent gap.",
+      "evidence": {
+        "label": "issues/845_wall_elemented_case.ifc",
+        "code": "#154 IfcProductDefinitionShape, bytes 8341 to 8390, refers to #161"
+      },
+      "verified": "Reports the reference and refuses all checks that need a complete graph. The result is a fail, never a pass with fewer checks.",
+      "other": "Both IFClite scanners read all 468 records, because they do not resolve references."
+    },
+    {
+      "id": "instance-identity-edge-loop",
+      "title": "Instance equality (:=:) evaluated as value equality",
+      "kind": "Validator discrepancy",
+      "rule": "IfcEdgeLoop.IsClosed / IsContinuous",
+      "summary": "ISO 10303-11 12.2.2 defines :=: as instance identity. In 42 findings (including real model ISSUE_171_IfcSurfaceCurveSweptAreaSolid.ifc), edge loops referencing separate vertex instances with identical coordinates violate IsClosed and IsContinuous.",
+      "evidence": {
+        "label": "ISO 10303-11 / IFC4",
+        "code": "(* Separate vertex instances at the same point are NOT :=: equal *)\n#1154=IFCEDGELOOP((#1150, #1151, #1152, #1153));"
+      },
+      "verified": "Compares instance IDs directly in wherevm and reports all 42 violations (21 IsClosed, 21 IsContinuous).",
+      "other": "ifcopenshell.validate 0.9.0.post1 translates :=: to Python == (value comparison), so broken edge loops pass silently."
+    },
+    {
+      "id": "binary64-float-drift",
+      "title": "Binary floating-point rounding flips EXPRESS verdicts",
+      "kind": "Exact arithmetic",
+      "rule": "IfcAsymmetricIShapeProfileDef.ValidFlangeThickness / IfcAxis2Placement3D.AxisToRefDirPosition",
+      "summary": "Decimal values written in STEP are exact rationals: 0.1 + 0.2 < 0.30000000000000001 is mathematically true, and a cross product of magnitude 1.E-200 is non-zero. IEEE-754 binary64 rounds or underflows both.",
+      "evidence": {
+        "label": "conformance-vectors",
+        "code": "0.1 + 0.2 < 0.30000000000000001  (* binary64: FALSE; exact decimal: TRUE *)\ncross((1,0,0), (1,1.E-200,0))     (* binary64 norm² underflows to 0 *)"
+      },
+      "verified": "Evaluates decimals and cross products in exact arbitrary-precision arithmetic (precision/bignat/scale) and returns the exact mathematical verdict.",
+      "other": "ifcopenshell.validate 0.9.0.post1 evaluates in IEEE-754 binary64 and flips both verdicts."
+    },
+    {
+      "id": "set-duplicate-members",
+      "title": "Repeated members in a SET aggregate go unchecked",
+      "kind": "Validator discrepancy",
+      "rule": "SET uniqueness",
+      "summary": "In EXPRESS, a SET aggregate cannot contain duplicate members. Across 3 real corpus models (ISSUE_102_M3D-CON, MiniBIM-3.1-DO_01_VORM, 01_BIMcollab_Example_ARC) plus crafted cases, 203 repeated SET elements appear.",
+      "evidence": {
+        "label": "tests/models/various/01_BIMcollab_Example_ARC.ifc",
+        "code": "#280464 repeats the same instance reference inside a SET attribute"
+      },
+      "verified": "reftypes proves SET-element uniqueness and reports all 203 duplicate-member violations.",
+      "other": "ifcopenshell.validate 0.9.0.post1 does not check SET uniqueness and misses all 203 violations."
+    },
+    {
+      "id": "python-rule-exception",
+      "title": "Python runtime exception logged as a model violation",
+      "kind": "Validator crash",
+      "rule": "IfcRationalBSplineSurfaceWithKnots.WeightValuesGreaterZero",
+      "summary": "Across 7 real models (including FM_ARC_DigitalHub.ifc) and 2 crafted cases, 20 translated rules raise Python TypeError exceptions (e.g. list - int on WeightValuesGreaterZero or list * list in IfcGetBasisSurface) and get logged as rule failures even on valid surfaces.",
+      "evidence": {
+        "label": "tests/models/ara3d/FM_ARC_DigitalHub.ifc",
+        "code": "#127106=IFCRATIONALBSPLINESURFACEWITHKNOTS(...)  (* valid positive weights *)"
+      },
+      "verified": "wherevm is total (#![total], no exceptions possible) and evaluates the weight grid cleanly as pass.",
+      "other": "ifcopenshell.validate 0.9.0.post1 raises TypeError (list - int) and records the valid surface as a violation."
+    },
+    {
+      "id": "ifc2x3-service-life-factor-wr31",
+      "title": "IFC2X3 rule reads an attribute the entity does not declare",
+      "kind": "Schema erratum",
+      "rule": "IfcServiceLifeFactor.WR31",
+      "summary": "In IFC2X3_TC1.exp, IfcServiceLifeFactor.WR31 references SELF\\IfcObject.ObjectType, but IfcServiceLifeFactor inherits from IfcPropertySetDefinition, not IfcObject, and has no ObjectType attribute.",
+      "evidence": {
+        "label": "IFC2X3_TC1.exp",
+        "code": "WR31 : (PredefinedType <> IfcServiceLifeFactorTypeEnum.USERDEFINED) OR\n  EXISTS(SELF\\IfcObject.ObjectType);"
+      },
+      "verified": "expwhere refuses to compile the invalid attribute cast and discloses IFCSERVICELIFEFACTOR.WR31 explicitly in its skipped list.",
+      "other": "ifcopenshell.validate 0.9.0.post1 treats the nonexistent attribute as absent and flags valid USERDEFINED instances."
+    }
+  ]
+}

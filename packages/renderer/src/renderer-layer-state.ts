@@ -370,6 +370,7 @@ export abstract class RendererState {
         this.scene = new Scene(() => this.requestRender(), (withInstanced) => this.picker?.canPickLanes(withInstanced) === true, (error) => this.reportUploadLoss(error));
         this.pickingManager = new PickingManager(this.camera, this.scene, null, this.canvas, (meshData: MeshData) => this.createMeshFromData(meshData));
         this.pickingManager.setAnnotationPickProvider((x, y, width, height, options, clip) => this.parkedPipeline ? null : this.overlays.annotationPicker.pick(this.camera, x, y, width, height, options, clip));
+        this.pickingManager.setPickSourceRevision(() => this.pickSources.identityRevision());
         this.raycastEngine = new RaycastEngine(this.camera, this.scene, this.canvas);
         this.raycastEngine.viewStampExtra = () => String(this._pickClipRevision.revision); // a section change exposes other surfaces
         this._recoveryHost = this.createRecoveryHost();

@@ -14,7 +14,7 @@ export const DEFAULT_MAX_RESIDENT_TILES = 96;
 export const DEFAULT_MIN_DEMAND_SSE = 12;
 const BEHIND_CAMERA_PENALTY = 0.25;
 /** What a tile counts that is well outside the picture. Never 0: it is kept, or loaded, while there is room. */
-const OUTSIDE_PICTURE_WEIGHT = 0.1;
+export const OUTSIDE_PICTURE_WEIGHT = 0.1;
 /**
  * The weight falls to that over this many picture heights beyond the edge, about 6 degrees. So a tile at the edge does
  * not drop at once when the camera turns a little, and what a turn shows first comes first. A wider margin costs

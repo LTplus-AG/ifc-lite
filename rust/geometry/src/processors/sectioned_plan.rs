@@ -7,14 +7,14 @@ use super::sectioned_mesh::{
     Section,
 };
 use super::sectioned_positions::PositionAlongDirectrix;
-use super::{compute_frame, is_proper, lerp_position, subdivisions};
+use super::{compute_frame, is_proper, lerp_position, subdivisions, Directrix};
 use crate::{
-    alignment::{AlignmentCurve, AlignmentFrame},
+    alignment::{station::StationCurve, AlignmentFrame},
     alignment_arc_length::ArcLengthMap,
     profiles::ProfileProcessor,
     Error, Mesh, Result, TessellationQuality,
 };
-use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use nalgebra::Point3;
 
 #[derive(Debug, Clone)]
@@ -73,7 +73,7 @@ pub(super) fn lower(
         .unwrap_or(true);
 
     let directrix_entity = decoder.decode_by_id(directrix_id)?;
-    let alignment = AlignmentCurve::parse(&directrix_entity, decoder)?;
+    let alignment = StationCurve::parse(&directrix_entity, decoder)?;
 
     // Every station draws on one composite budget, armed once per solid.
     profile_processor.arm_solid_budget();
@@ -110,9 +110,23 @@ pub(super) fn lower(
                 .to_string(),
         ));
     }
+    // Placement walks 3D chords for both sampled chains. Inverting an
+    // integrated grade instead can cross a corner by a single ulp (#15022).
+    let spatial_chain = matches!(directrix_entity.ifc_type, IfcType::IfcPolyline | IfcType::IfcCompositeCurve)
+        && authored.iter().all(|(_, pos)| !pos.along_horizontal);
+    let alignment = alignment.filter(|_| !spatial_chain);
+    let projected = authored[0].1.along_horizontal;
+    if alignment.is_none() && authored.iter().any(|(_, pos)| pos.along_horizontal != projected) {
+        return Err(Error::geometry("Inconsistent AlongHorizontal on Directrix"));
+    }
     sample(
         authored,
-        alignment.as_ref(),
+        Directrix {
+            alignment: alignment.as_ref(),
+            entity: &directrix_entity,
+            projected,
+            decoder,
+        },
         fixed_axis_vertical,
         quality,
         entity.id,
@@ -121,18 +135,24 @@ pub(super) fn lower(
 
 fn sample(
     mut authored: Vec<(Section, PositionAlongDirectrix)>,
-    alignment: Option<&AlignmentCurve>,
+    mut directrix: Directrix<'_, '_>,
     fixed_axis_vertical: bool,
     quality: TessellationQuality,
     source_id: u32,
 ) -> Result<SectionedPlan> {
     let arc_map = if authored.iter().any(|(_, pos)| !pos.along_horizontal) {
-        alignment.map(ArcLengthMap::new)
+        directrix.alignment.map(ArcLengthMap::new)
     } else {
         None
     };
     // Preserve the canonical NaN-last station order.
     authored.sort_by(|a, b| crate::cmp_f64_nan_last(a.1.distance_along, b.1.distance_along));
+
+    // Refuse out-of-range authored stations before probing or allocating (#15022).
+    for (_, pos) in &authored {
+        let station = pos.checked_horizontal_station(arc_map.as_ref())?;
+        directrix.evaluate_checked(station)?;
+    }
 
     // Walk authored pairs, subdividing intermediate stations
     // wherever the alignment curves significantly between them. The
@@ -142,9 +162,9 @@ fn sample(
     let steps: Vec<usize> = (1..authored.len())
         .map(|i| {
             let (prev_pos, this_pos) = (&authored[i - 1].1, &authored[i].1);
-            subdivisions(prev_pos, this_pos, alignment, arc_map.as_ref(), quality)
+            subdivisions(prev_pos, this_pos, &mut directrix, arc_map.as_ref(), quality)
         })
-        .collect();
+        .collect::<Result<_>>()?;
     let points = |section: &Section| {
         section
             .iter()
@@ -180,7 +200,7 @@ fn sample(
     let mut rings_3d = Vec::with_capacity(samples.len());
     let mut frames: Vec<AlignmentFrame> = Vec::with_capacity(samples.len());
     for (section, pos) in &samples {
-        let frame = compute_frame(alignment, arc_map.as_ref(), pos, fixed_axis_vertical)?;
+        let frame = compute_frame(&mut directrix, arc_map.as_ref(), pos, fixed_axis_vertical)?;
         rings_3d.push(place_section(section, &frame));
         frames.push(frame);
     }

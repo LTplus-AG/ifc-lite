@@ -299,6 +299,7 @@ function getStaticSchema(): SchemaNamespaceEntry[] {
         { name: 'list', doc: 'List loaded models' },
         { name: 'active', doc: 'Get active model' },
         { name: 'activeId', doc: 'Get active model ID' },
+        { name: 'units', doc: 'Get project length, area and volume units', paramNames: ['modelId'] },
       ],
     },
     // No `query` entry: `withRuntimeQueryShape` reflects the `bim` root and

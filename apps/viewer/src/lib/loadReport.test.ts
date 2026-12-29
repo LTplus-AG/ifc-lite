@@ -258,6 +258,21 @@ it('issue 9268 budget-only report is actionable and identifies unrenderable prod
   assert.deepEqual(unknown.affectedEntities, []);
 });
 
+it('issue 15111 identifies the opening work limit on the affected slab', () => {
+  const detail = { budget: 'incidence work per element', limit: 8_388_608, reached: 8_388_609, sourceId: 22 };
+  const report = buildLoadReport(model({ diagnostics: diag({
+    schemaVersion: 7, totalCsgFailures: 1, productsWithFailures: 1,
+    worstHosts: [{ productId: 22, ifcType: 'IfcSlab', openings: 144, csgFailures: 1 }],
+    totalBudgetRefusals: 1,
+    budgetRefusals: [{ ...detail, productId: 22, productType: 'IfcSlab', GlobalId: 'slab' }],
+  }) }));
+  assert.equal(report.affectedEntities.length, 1);
+  const [slab] = report.affectedEntities;
+  assert.equal(slab.csgFailures, 1);
+  assert.deepEqual(slab.budgetRefusals, [detail]);
+  assert.ok(report.actions.some(action => /work budget refusal.*openings/.test(action)));
+});
+
 // #9268 review: a host that failed CSG and was also refused by a budget keeps both facts.
 it('issue 9268 keeps a budget refusal on the CSG row of the same product', () => {
   const refusal = (sourceId: number) => ({ budget: 'logical mapped attempts', limit: 3, reached: 4, sourceId,

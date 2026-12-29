@@ -681,6 +681,48 @@ revalidation. The tested WFS replies provided no ETag or Last-Modified.
 The city's water polygons are larger than that body limit, so the reader leaves
 them out. Take the shoreline from another source.
 
+## Dutch terrain
+
+`loadDutchTerrain({ bounds, signal, fetch })` returns a format 2 snapshot in RD New
+(EPSG:28992) with NAP heights (EPSG:5709), which are not converted. Pass
+`[west, south, east, north]` in metres, 4 to 1,200 m per side. The terrain is the bare-earth
+model AHN4, read with one request from PDOK's
+[coverage service](https://service.pdok.nl/rws/ahn/wcs/v1_0?SERVICE=WCS&REQUEST=GetCapabilities),
+which answers browsers directly and averages the 0.5 m source to whole metres, at most about
+400 samples per side. A request is limited to 15 seconds.
+
+AHN has no ground under buildings and on water. Gaps of up to 100 m with ground on both sides are
+interpolated and listed as `ahn-ground-interpolated`; wider ones and land outside the Netherlands
+stay open and are listed as `ahn-ground-missing`. The data is CC0 1.0 and needs no credit; the
+layer still names the source.
+
+## Austrian terrain
+
+`loadAustriaTerrain({ bounds, heights, signal, fetch })` returns a format 2 snapshot in EPSG:3035.
+The published heights are EVRF2000 Austria (EPSG:9274, the default). Pass `[west, south, east, north]`
+in metres, 4 to 1,200 m per side. The terrain is the
+[1 m bare-earth model](https://www.bev.gv.at/Services/Produkte/Digitales-Gelaendehoehenmodell/ALS-Hoehenraster.html)
+of the Bundesamt für Eich- und Vermessungswesen (BEV), series 15.09.2025. Its files hold 50 by 50 km
+and up to 8 GB each, so the reader only asks for byte ranges: the file's index and the 512-sample
+blocks that touch the area, from every file the area reaches. Areas up to 400 m per side are read at
+1 m, up to 800 m from the 2 m overview and larger ones from the 4 m overview. One load is limited
+to 48 requests, 12 MiB and 30 seconds. Land the model does not hold stays open and is listed as
+`bev-ground-missing`.
+
+EPSG:3035 is an equal-area grid of Europe. In Vienna its north is about 5° off true north, so place
+the snapshot with a map projection and not with a shift.
+
+Austrian projects mostly use Trieste heights (EPSG:5778), and in Vienna Wiener Null (EPSG:8881). With
+`heights: 'EPSG:5778'` or `'EPSG:8881'` the reader converts the terrain with the BEV's own
+[Höhen-Grid](https://www.bev.gv.at/Services/Produkte/Grundlagenvermessung/Hoehen-Grid.html) of 07.02.2012, the grid of
+[EPSG:9275](https://apps.epsg.org/api/v1/Transformation/9275): EVRF2000 height minus grid value is the Trieste height. The values run from
+-0.49 m to +0.20 m, and the BEV states an accuracy of 5 cm (1 sigma). Wiener Null is defined as 156.68 m above the zero of
+the Trieste heights. The grid is one file of 1.4 MB for the whole country, read once per load from `data.bev.gv.at`. Ground
+where it has no value stays open (`bev-ground-missing`), and without the grid there is no terrain: nothing is approximated.
+The conversion is the source's `operation` and the issue `bev-heights-converted`.
+
+Terrain and grid are CC BY 4.0; show the credits of the layer with their links and the licence.
+
 ## England terrain
 
 `loadEnglandContext({ bounds, signal, fetch })` returns a format 2 snapshot in

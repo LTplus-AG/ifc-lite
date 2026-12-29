@@ -231,7 +231,7 @@ describe('edges read off relationship records (#14699)', () => {
     assert.deepEqual(composed().storeyA, ['old', 'new']);
   });
 
-  it('does not hang an element under one that inherits its deletion', () => {
+  it('hangs an element under one that inherits from a deleted template (#15570)', () => {
     for (const depth of [1, 2]) {
       const { doc, relate, composed } = room('storeyA', 'template', 'middle', 'assembly', 'free');
       collab.setAttribute(doc, 'template', 'ifclite::deleted', true);
@@ -239,11 +239,11 @@ describe('edges read off relationship records (#14699)', () => {
       collab.setInherit(doc, 'assembly', 'template', depth === 1 ? 'template' : 'middle');
       relate(CONTAINED, 'storeyA', 'assembly');
       relate(AGGREGATES, 'assembly', 'free');
-      assert.deepEqual(composed(), { storeyA: [], free: [] });
+      assert.deepEqual(composed(), { storeyA: ['assembly'], middle: [], assembly: ['free'], free: [] });
     }
   });
 
-  it('builds on an element that takes its inherited deletion back', () => {
+  it('builds on an element that says it is not deleted, where its template is', () => {
     const { doc, relate, composed } = room('storeyA', 'template', 'assembly', 'free');
     collab.setAttribute(doc, 'template', 'ifclite::deleted', true);
     collab.setInherit(doc, 'assembly', 'template', 'template');

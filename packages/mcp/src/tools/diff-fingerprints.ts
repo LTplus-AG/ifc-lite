@@ -97,7 +97,6 @@ import {
   EntityExtractor,
   extractAllEntityAttributes,
   extractClassificationsOnDemand,
-  extractProjectUnits,
   extractPropertiesOnDemand,
   extractQuantitiesOnDemand,
   extractRootAttributesFromEntity,
@@ -110,6 +109,7 @@ import {
 import { attributeAcrossSchemas, authoredKeyResolver, override, type FingerprintAdapterOptions } from './diff-authored-keys.js';
 import { classificationLabel } from './diff-classification-label.js';
 import { classifyType, comparableEntities } from './diff-entity-scope.js';
+import { projectUnitsByEntity } from './diff-project-units.js';
 export { type FingerprintAdapterOptions } from './diff-authored-keys.js';
 import { stepText, type CreatedEntity, type PendingOverlay } from '@ifc-lite/sdk/headless';
 
@@ -146,14 +146,14 @@ export function buildModelFingerprints(
   // One extractor for the whole model: the source read below only fires for
   // the (small) set of object types the EntityTable declines to hold.
   const extractor = new EntityExtractor(store.source);
-  const units = extractProjectUnits(store.source, store.entityIndex); // for quantitySiScale/scaledPropertyValue
+  const unitsOf = projectUnitsByEntity(store); // for quantitySiScale/scaledPropertyValue
   const entities = comparableEntities(store, overlay);
   const keyOf = authoredKeyResolver(store, overlay, options, extractor, entities);
   for (const { expressId, type: typeKey, overlayCreated } of entities) {
     if (overlayCreated) {
       const created = overlay?.createdEntity(expressId);
       if (created && overlay) {
-        const fingerprint = createdFingerprint(created, overlay, units, keyOf(expressId, created.globalId), inputs);
+        const fingerprint = createdFingerprint(created, overlay, unitsOf(expressId), keyOf(expressId, created.globalId), inputs);
         if (fingerprint) fingerprints.push(fingerprint);
       }
       continue;
@@ -180,7 +180,7 @@ export function buildModelFingerprints(
 
     // The effective class wins over the immutable table's source class.
     const ifcType = type.name;
-    const input = buildDataInput(store, expressId, ifcType, source, type.typeObject, overlay, units);
+    const input = buildDataInput(store, expressId, ifcType, source, type.typeObject, overlay, unitsOf(expressId));
     inputs.push(input);
     const fingerprint: EntityFingerprint<DiffRef> = {
       key: keyOf(expressId, globalId),
@@ -250,7 +250,7 @@ function createdFingerprint(
     tag: type.typeObject ? override(edited.get('Tag'), tagIndex < 0 ? undefined : stepText(entity.attributes[tagIndex])) : undefined,
     propertySets: overlay.propertySets(entity.expressId).map((set) => ({
       name: set.name,
-      properties: set.properties.map((property) => ({ name: property.name, value: scaledPropertyValue(property.value, property.dataType, units) })),
+      properties: set.properties.map((property) => ({ name: property.name, value: scaledPropertyValue(property.value, property.dataType, units, property) })),
     })),
     quantitySets: overlay.quantitySets(entity.expressId).map((set) => ({
       name: set.name,
@@ -332,7 +332,11 @@ function buildDataInput(
     : extractPropertiesOnDemand(store, expressId)
   ).map((set) => ({
     name: set.name,
-    properties: set.properties.map((property) => ({ name: property.name, value: scaledPropertyValue(property.value, property.dataType, units) })),
+    properties: set.properties.map((property) => ({
+      name: property.name,
+      // Pending edits are model-wide. Untouched properties still carry their source IDs.
+      value: scaledPropertyValue(property.value, property.dataType, units, property, store),
+    })),
   }));
 
   const quantitySets = (overlay

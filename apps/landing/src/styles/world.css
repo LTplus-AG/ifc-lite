@@ -44,9 +44,13 @@
 .world:not([data-ink='dark']) .say::before {
   --reach: 120px;
   content: ''; position: absolute; z-index: -1; inset: calc(var(--reach) * -1) 0 calc(var(--edge) * -1 - 60px) calc((var(--margin) + var(--edge)) * -1); opacity: var(--shade, 0);
-  background: linear-gradient(transparent, rgb(0 0 0 / 14%) calc(var(--reach) * 0.25), rgb(0 0 0 / 50%) calc(var(--reach) * 0.5), rgb(0 0 0 / 86%) calc(var(--reach) * 0.75), #000 var(--reach));
-  mask-image: linear-gradient(90deg, #000 72%, transparent);
+  /* Black that comes in from the top over the first 32 rows (14, 50 and 86 percent at each quarter) and goes out over
+     the last 28 percent on the right. As a gradient with a mask, the browser had to build shaders of its own when the
+     first such headline came, and the page stood still for it. */
+  border-image: url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGQAAAAkCAQAAADVs1ezAAAB20lEQVR42u2Z3Y7rIAyEx+BIK+15/4cNf+cCA4am1V6OVouVFGgr8Wk8hrSCAPbWfvKO4qJd+LvXV7QGKJRUg/ahJweUoPEp0rarPczIAwqlIm0uuX0YYapjqXURYvjFP43R08n7hU+R9uPYGmdqVbfc+th7qV+KLzqQaot+d3Wr91FAHR75R6hHj9V7mpGBgNrL7zclSHH3fbTmBGJ3cCpSUFBQ3d2Pgr3CCm/rKIyKFBRkAxgxxgEBAaWrMM0vED5FKgoysi1+XHH2gyXT2FnqSK1vOpCB4SMiIyAPR8zNsCF0FEZFEjIykl0ZCRHRkkomClD9DKMiySAS1DCSgYizeLMiHFirVkFCQsINhTo1ZKqx9vey5vkUKUi4kaBIuI+kWsf8vpNEQyFV5MaFG2oY8fBGm/t7dIqAUZELCn0LsdSIu9nZFMnQCbInFaYzqtscA+s+kj9grCNjNsVkmZ1RkROjbd4oyFBk9xnK55G8pVHdDo9qAMMdm0f4nhDVRXSmP0PYH3U9wkKJDuAMyl8aZdYtdSgB4SWhViEgTa0L2QC8HnFLqrW7yJDxIvbI0uPUxKeVsHokT4jd7LtL/DGSXJF4xFmztlC6/0eeyuxjnTq/9kvaHwhb+w8zqWeXHveUhgAAAABJRU5ErkJggg==') 32 0 0 fill / var(--reach) 0 0 stretch;
 }
+/* Keep the first heading legible when the city lights pass behind it. */
+.world #site .say { --shade: 0.24; }
 .world #city .say { --shade: 0.12; }
 .world #storey .say { --shade: 0.16; }
 .world #space .say { --shade: 0.15; }
@@ -101,7 +105,12 @@
   .world .say :is(h1, h2) { font-size: clamp(2.5rem, 6vw, 5rem); }
 }
 
-@media (max-width: 1080px) { .world { --panel: 380px; } }
+/* Keep both entry points on one line in the narrower title block. */
+.world #site .acts .btn { flex-grow: 1; justify-content: center; }
+@media (min-width: 761px) and (max-width: 1080px) {
+  .world { --panel: 380px; }
+  .world #site .acts .btn { padding-inline: 10px; }
+}
 
 /* Phones: docked to the foot of the sheet, two fifths of it at most, and a little more than half with a depth open.
    Folded, one row of scale and entity remains. */
@@ -163,13 +172,14 @@
    arrival, until the shadows of the clouds fade in. The shade takes about a sixth of the light, over the live picture
    and the still alike, and comes and goes with the headline. */
 @media (max-width: 760px) {
-  .world:not([data-ink='dark']) #building .say::before { inset: -44px 0 12px; opacity: 1; mask-image: none; background: linear-gradient(transparent, rgb(0 0 0 / 8%) 36%, rgb(0 0 0 / 8%) 74%, transparent); }
+  .world:not([data-ink='dark']) #building .say::before { inset: -44px 0 12px; opacity: 1; border-image-source: none; background: linear-gradient(transparent, rgb(0 0 0 / 8%) 36%, rgb(0 0 0 / 8%) 74%, transparent); }
 }
 @media (max-width: 385px) {
   .world .block { grid-template-columns: 1fr auto 44px; }
   .world .block > .steps { margin-right: 100px; }
   .world .block .links { padding-right: 12px; }
-  .world .block .modes { gap: 8px; padding-left: 12px; }
+  .world .block .modes { gap: 4px; padding-left: 8px; }
+  .world #site .acts .btn { padding-inline: 9px; }
   .world .note { --side: 12px; }
   .world .say { padding-inline: 12px; }
   .world .bar { left: 12px; }
@@ -178,8 +188,28 @@
   .cell #entity { font-size: 0.6875rem; letter-spacing: -0.03em; }
   .odo { font-size: 1.0625rem; }
 }
+/* Leave room for all three depth controls above the fixed footer. */
+@media (max-width: 360px) {
+  .world #site .acts .btn { font-size: 0.8125rem; padding-inline: 6px; }
+  .world #site .acts .mono { font-size: 0.75rem; }
+  .world #site .acts svg { margin-left: 5px; }
+}
 /* The narrowest screens step by scrolling, or from the index. */
 @media (max-width: 345px) { .world .block > .steps { display: none; } }
+
+/* On short landscape phones the two-line headline used to push the actions under
+   the footer. Put the scale between the two corner labels, above a single line. */
+@media (min-width: 480px) and (max-width: 760px) and (max-height: 480px) {
+  .world .hold { padding-top: 44px; }
+  .world .say { padding-bottom: 10px; }
+  .world .say :is(h1, h2), .world .hold:has(#demo .out > *) :is(h1, h2) {
+    max-width: none; font-size: min(5vw, 9svh);
+  }
+  .world .bar { top: 4px; left: 50%; transform: translateX(-50%); transition: none; }
+  .world .note { --gap: 4px; padding-top: 6px; }
+  .world #site .acts + .depths { margin-top: -4px; }
+  .world .note[data-open]:not([data-open='']) { max-height: calc(100svh - var(--block) - 44px + var(--slack)); }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .world.live .stop .plate, .world .say, .world .note, .world .bar, .odo .d { transition: none; }

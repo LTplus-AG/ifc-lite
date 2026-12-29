@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { GaussianFailure } from './gaussianFailure.js';
 import { GAUSSIAN_LAUNCH_LIMITS } from './gaussianLaunchLimits.js';
 
 /** Canonical upstream PLY-space channels. Placement is a separate, explicit step. */
@@ -24,10 +25,10 @@ const MAX_DECODED_BYTES = 512 * 1024 * 1024;
 export function gaussianDecodedChannels(count: number, shDegree: number): string[] {
   if (!Number.isSafeInteger(count) || count < 1 || count > GAUSSIAN_LAUNCH_LIMITS.maxSceneSplats
     || !Number.isInteger(shDegree) || shDegree < 0 || shDegree > GAUSSIAN_LAUNCH_LIMITS.maxShDegree) {
-    throw new Error('Invalid decoded Gaussian dimensions.');
+    throw new GaussianFailure('decodedDimensions');
   }
   const names = [...BASE, ...Array.from({ length: SH_COUNTS[shDegree as 0 | 1 | 2 | 3] }, (_, i) => `f_rest_${i}`)];
-  if (count * names.length * 4 > MAX_DECODED_BYTES) throw new Error('Decoded Gaussian allocation limit exceeded.');
+  if (count * names.length * 4 > MAX_DECODED_BYTES) throw new GaussianFailure('decodedAllocation');
   return names;
 }
 
@@ -45,16 +46,16 @@ export function validateGaussianDecoded(
   const degree = shDegree as 0 | 1 | 2 | 3;
   const byName = new Map<string, ArrayLike<number>>();
   for (const column of input) {
-    if (byName.has(column.name)) throw new Error('Duplicate decoded Gaussian channel.');
+    if (byName.has(column.name)) throw new GaussianFailure('duplicateChannel');
     byName.set(column.name, column.data);
   }
   const columns: Record<string, Float32Array> = Object.create(null);
   for (const name of names) {
     const values = byName.get(name);
-    if (!values || values.length !== count) throw new Error(`Invalid decoded Gaussian channel: ${name}.`);
+    if (!values || values.length !== count) throw new GaussianFailure('invalidChannel', { name });
     const output = values instanceof Float32Array ? values : Float32Array.from(values);
     for (let i = 0; i < count; i++) {
-      if (!Number.isFinite(output[i])) throw new Error(`Non-finite decoded Gaussian channel: ${name}.`);
+      if (!Number.isFinite(output[i])) throw new GaussianFailure('nonFiniteChannel', { name });
     }
     columns[name] = output;
   }
@@ -62,12 +63,12 @@ export function validateGaussianDecoded(
   const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < count; i++) {
     const norm = Math.hypot(columns.rot_0[i], columns.rot_1[i], columns.rot_2[i], columns.rot_3[i]);
-    if (!(norm > 0)) throw new Error('Degenerate Gaussian rotation.');
+    if (!(norm > 0)) throw new GaussianFailure('degenerateRotation');
     for (let axis = 0; axis < 3; axis++) {
       // Finite log scale can still overflow/underflow when the renderer expands
       // it into float32 covariance. Reject instead of silently clipping geometry.
       const variance = Math.fround(Math.exp(2 * columns[`scale_${axis}`][i]));
-      if (!Number.isFinite(variance) || variance <= 0) throw new Error('Unrepresentable Gaussian covariance.');
+      if (!Number.isFinite(variance) || variance <= 0) throw new GaussianFailure('unrepresentableCovariance');
       const value = columns[['x', 'y', 'z'][axis]][i];
       min[axis] = Math.min(min[axis], value);
       max[axis] = Math.max(max[axis], value);

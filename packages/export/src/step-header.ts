@@ -31,8 +31,8 @@
 
 import type { IfcSourceHeader } from '@ifc-lite/parser';
 import { generateHeader } from '@ifc-lite/parser';
-import { assembleStepBytes } from './step-file-assembly.js';
-import { placeObjectsForSchema } from './schema-ifc2x3-placements.js';
+import { assembleStepByteBatches } from './step-file-assembly.js';
+import { placeObjectsForSchemaSteps } from './schema-ifc2x3-placements.js';
 import type { ExportPass, StepExportOptions, StepExportResult } from './step-exporter.js';
 
 /**
@@ -100,7 +100,7 @@ export function buildStepHeader(
  * assemble the finished bytes. The header is built last so its provenance
  * item reflects the real count — see {@link buildStepHeader}.
  */
-export function assembleExportResult(pass: ExportPass): StepExportResult {
+export function* assembleExportResult(pass: ExportPass): Generator<void, StepExportResult> {
   // Settle the count against what the passes above actually wrote, and say
   // out loud every KIND of edit a delta could not carry, per host. Silence
   // was the other half of #2462: `deltaOnly` skips the source-iteration pass,
@@ -108,14 +108,16 @@ export function assembleExportResult(pass: ExportPass): StepExportResult {
   // the header merely used to claim otherwise.
   const { modifiedEntityCount, warnings: deltaWarnings } = pass.modifications.settle();
   pass.warnings.push(...deltaWarnings);
-  pass.warnings.push(...pass.slotFill.warnings());
-  pass.warnings.push(...pass.ifc4Slots.warnings(), ...pass.enums.warnings());
+  pass.warnings.push(...pass.slotFill.warnings(pass.warningDetails));
+  pass.warnings.push(...pass.ifc4Slots.warnings(pass.warningDetails), ...pass.enums.warnings(pass.warningDetails));
 
   // Assemble final file as Uint8Array chunks to avoid V8 string length limit.
   // The header is built last so its provenance item reflects the real count.
   const header = pass.buildHeader(pass.newEntityCount + modifiedEntityCount);
   // IFC2X3 places one product per placement (#9209); IFC4 and later pass as written.
-  const content = assembleStepBytes(header, placeObjectsForSchema(pass.schema, pass.entities));
+  const placed = yield* placeObjectsForSchemaSteps(pass.schema, pass.entities);
+  pass.warningDetails.push(...pass.enums.structural.warningDetails());
+  const content = yield* assembleStepByteBatches(header, placed);
 
   return {
     content,
@@ -125,6 +127,7 @@ export function assembleExportResult(pass: ExportPass): StepExportResult {
       modifiedEntityCount,
       fileSize: content.byteLength,
       warnings: pass.warnings,
+      warningDetails: pass.warningDetails,
       georeferencingWarnings: pass.georeferencingWarnings,
       changedValues: pass.changedValues,
       unitWarnings: pass.unitWarnings,

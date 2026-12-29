@@ -1,5 +1,14 @@
 # @ifc-lite/merge
 
+## 0.5.5
+
+### Patch Changes
+
+- [#15261](https://github.com/LTplus-AG/ifc-lite/pull/15261) [`0d2cc4c`](https://github.com/LTplus-AG/ifc-lite/commit/0d2cc4cb82f885282005204fe358fb379830d33d) Thanks [@louistrue](https://github.com/louistrue)! - Merging, rebasing, comparing and reverting layers stay fast when the history contains deleted or restored elements: only the elements the new layers can affect are read, instead of the whole model on every side. Two copies of a layer that share an id but differ in raw content (Unicode form of a path, derived nodes, node order) are no longer taken for identical, so a merge plans the same operations as the full computation.
+- Updated dependencies [[`e54311a`](https://github.com/LTplus-AG/ifc-lite/commit/e54311a4feb9927c533b359fc09626910470020e), [`43be9b6`](https://github.com/LTplus-AG/ifc-lite/commit/43be9b6ddcce68b4236f74f1e796736ca3ef6bf5), [`7204068`](https://github.com/LTplus-AG/ifc-lite/commit/720406841cea4ed3728ee479889bc15a1ebde17a), [`ab9fe96`](https://github.com/LTplus-AG/ifc-lite/commit/ab9fe968ef7f5173c0988ec939787530cf7736cb), [`4fd67d7`](https://github.com/LTplus-AG/ifc-lite/commit/4fd67d703c3baaefc5536a92c2c4628ecca67d83), [`26ea119`](https://github.com/LTplus-AG/ifc-lite/commit/26ea119d488633443fa8281048d63eb2f889e6d0), [`43be9b6`](https://github.com/LTplus-AG/ifc-lite/commit/43be9b6ddcce68b4236f74f1e796736ca3ef6bf5), [`43be9b6`](https://github.com/LTplus-AG/ifc-lite/commit/43be9b6ddcce68b4236f74f1e796736ca3ef6bf5), [`82dc066`](https://github.com/LTplus-AG/ifc-lite/commit/82dc0669508826ab0792fc144e76ffcc17c29f72), [`fc8c5b9`](https://github.com/LTplus-AG/ifc-lite/commit/fc8c5b91755af1f8ab0e27bfc76bd9d74aa88009)]:
+  - @ifc-lite/ifcx@6.2.0
+  - @ifc-lite/diff@0.13.18
+
 ## 0.5.4
 
 ### Patch Changes

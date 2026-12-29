@@ -16,8 +16,8 @@ const PANEL_EXPORT_SURFACES = [
 export type ExportSurface = UiSurface | (typeof PANEL_EXPORT_SURFACES)[number];
 
 const EXPORT_FORMATS = [
-  'ifc', 'ifcx', 'ifczip', 'ifc-anonymized', 'zip', 'glb', 'kmz', 'cityjson', 'cityjsonseq', 'usda', '3dm', 'hbjson',
-  'dfjson', 'csv', 'json', 'png', 'png-render', 'mp4-render', 'pdf', 'pdf-3d-view', 'xlsx', 'bcfzip', 'dxf',
+  'ifc', 'ifcx', 'ifczip', 'ifc-anonymized', 'zip', 'glb', 'kmz', 'cityjson', 'cityjsonseq', 'usda', 'usdz', '3dm', 'hbjson',
+  'dfjson', 'radiance', 'csv', 'json', 'png', 'png-render', 'mp4-render', 'pdf', 'pdf-3d-view', 'xlsx', 'bcfzip', 'dxf',
   'svg', 'html', 'ids', 'iflv', 'xml', 'landxml', 'extension', 'other',
 ] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];

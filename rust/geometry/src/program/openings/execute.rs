@@ -27,9 +27,9 @@ pub(crate) struct FailureCapture<'a> {
 
 impl Drop for FailureCapture<'_> {
     fn drop(&mut self) {
-        let failures = self.clipper.take_failures();
-        if !failures.is_empty() {
-            self.execution.push(Effect::Failures(self.id, failures));
+        let batch = self.clipper.take_failure_batch();
+        if !batch.failures.is_empty() {
+            self.execution.push(Effect::Failures(self.id, batch));
         }
     }
 }
@@ -165,17 +165,16 @@ impl NumericalOutcome {
         }
     }
 
-    /// [`Self::publish`] host `id`'s part, then count it toward the host's
+    /// [`Self::publish`] a part of `host`, then count it toward the host's
     /// cut-cache observation: only an accepted part is observed, on the
     /// synchronous and the stepped driver alike.
-    pub(crate) fn accept(self, router: &GeometryRouter, id: u32) -> Result<Mesh> {
+    pub(crate) fn accept(self, router: &GeometryRouter, host: &ifc_lite_core::DecodedEntity) -> Result<Mesh> {
+        self.effects.publish_refusals(router, host);
         #[cfg(not(target_arch = "wasm32"))]
         let complete = self.complete_cut();
         let mesh = self.publish(router)?;
         #[cfg(not(target_arch = "wasm32"))]
-        router.observe_cut_part(id, || complete);
-        #[cfg(target_arch = "wasm32")]
-        let _ = id;
+        router.observe_cut_part(host.id, || complete);
         Ok(mesh)
     }
 }
@@ -197,7 +196,7 @@ pub(crate) fn execute(
             }
             let measure = (context.rect_opening_count() > 0)
                 .then(|| CutMeasure::new(&mesh));
-            let cut = crate::router::voids::closed_cut::cut(&execution, mesh, context, id);
+            let cut = execution.cut_original_host(mesh, context, id);
             if let Some(measure) = measure.filter(|_| execution.effects.borrow().attempted_rectangular_cut()) {
                 let unchanged = measure.is_some_and(|before| before.matches(&cut));
                 execution.push(Effect::MeasuredRectangularCut(id, unchanged));
@@ -261,3 +260,100 @@ impl CutMeasure {
 #[cfg(test)]
 #[path = "execute_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::tests::{assert_failure_once, capped, capped_fixture, ID};
+    use super::{execute, Execution, NumericalOutcome};
+    use crate::kernel::budget;
+    use crate::{GeometryRouter, TessellationQuality};
+
+    /// Publish after leaving the budget scope. The cause must travel with the cut.
+    fn named_limits(outcome: NumericalOutcome) -> Vec<crate::BudgetRefusal> {
+        let router = GeometryRouter::new();
+        let mut decoder = ifc_lite_core::EntityDecoder::new("#91109=IFCWALL('wall',$,$,$,$,$,$,$,$);");
+        let wall = decoder.decode_by_id(ID).unwrap();
+        outcome.accept(&router, &wall).unwrap();
+        assert_failure_once(&router);
+        let (total, entries) = router.take_budget_refusal_report();
+        assert_eq!(total, entries.len() as u64);
+        assert_eq!(router.take_budget_refusal_report(), (0, Vec::new()));
+        entries
+    }
+
+    /// Capture the opening that actually crosses the threshold, separately
+    /// from the next cut that observes an already exhausted element.
+    fn near_cap_refusal() -> NumericalOutcome {
+        use crate::csg::{ClippingProcessor, GroupCut, GroupReject};
+        use crate::kernel::mesh_bridge::opening_policy_witness_7024;
+
+        let execution = Execution::new(TessellationQuality::default());
+        let clipper = ClippingProcessor::new();
+        let (plate, cutter) = opening_policy_witness_7024();
+        let (result, telemetry) = crate::telemetry_transaction::capture(|| {
+            let _capture = execution.capture_failures(&clipper, ID);
+            assert!(matches!(
+                clipper.subtract_mesh(&plate, &cutter),
+                GroupCut::Rejected(GroupReject::BudgetTripped)
+            ));
+            Ok(plate)
+        });
+        NumericalOutcome { result, effects: execution.finish(), telemetry }
+    }
+
+    #[test]
+    fn issue_15111_per_cut_refusal_survives_a_fresh_operation_budget() {
+        use crate::kernel::budget::incidence_work::{self, OP_LIMIT};
+        let (refused, demand) = incidence_work::with_limit(0, || {
+            let refused = near_cap_refusal();
+            let demand = incidence_work::refusal().unwrap().reached;
+            budget::begin();
+            assert!(incidence_work::refusal().is_none());
+            (refused, demand)
+        });
+        assert!(demand > 0 && demand <= OP_LIMIT);
+        let limits = named_limits(refused);
+        let [limit] = &limits[..] else { panic!("expected one cut refusal: {limits:?}") };
+        assert_eq!(limit.budget, "incidence work per cut");
+        assert_eq!((limit.limit, limit.reached), (0, demand));
+        assert_eq!((limit.source_id, limit.product_id), (ID, Some(ID)));
+    }
+
+    #[test]
+    fn issue_15111_a_cut_out_of_incidence_work_names_that_limit_and_its_host() {
+        use crate::kernel::budget::incidence_work::{self, ELEMENT_LIMIT, OP_LIMIT};
+
+        // Model the last openings of #15111. Earlier operations used exactly
+        // the element allowance. The near-cap cut from #7024 is the first to
+        // exceed it. Its own allowance is fresh, as is the next opening's.
+        let (host, context) = capped_fixture();
+        let (first, outcome, reached) = {
+            let _element = budget::enter_element();
+            for _ in 0..ELEMENT_LIMIT / OP_LIMIT {
+                budget::begin();
+                incidence_work::spend(OP_LIMIT as usize).unwrap();
+            }
+            assert_eq!(incidence_work::refusal(), None, "exactly at the limit");
+            let first = near_cap_refusal();
+            let reached = incidence_work::refusal().expect("near-cap incidence work").reached;
+            assert!(reached > ELEMENT_LIMIT);
+            (first, execute(host, &context, ID, TessellationQuality::default()), reached)
+        };
+        let limits = named_limits(first);
+        assert_eq!(named_limits(outcome), limits, "later openings retain the first refused demand");
+        let [limit] = &limits[..] else { panic!("one named limit: {limits:?}") };
+        assert_eq!(limit.budget, "incidence work per element");
+        assert_eq!(u64::from(limit.limit), ELEMENT_LIMIT);
+        assert_eq!(limit.reached, reached);
+        assert_eq!((limit.source_id, limit.product_id), (ID, Some(ID)));
+        assert_eq!(limit.product_type.as_deref(), Some("IfcWall"));
+        assert_eq!(limit.global_id.as_deref(), Some("wall"));
+    }
+
+    #[test]
+    fn issue_15111_a_cut_stopped_by_another_limit_is_not_put_down_to_incidence_work() {
+        let (host, context) = capped_fixture();
+        let outcome = capped(|| execute(host, &context, ID, TessellationQuality::default()));
+        assert_eq!(named_limits(outcome), []);
+    }
+}

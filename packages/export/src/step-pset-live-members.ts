@@ -90,13 +90,14 @@ function memberRecord(ctx: PropertySetContext, extractor: EntityExtractor, view:
     const record = source();
     const editName = attributeEdit(view, id, PROPERTY_NAME_SLOT, 'Name');
     const createdName = view.getNewEntity?.(id)?.attributes[0];
+    const literalOf = (value: unknown): string | undefined => typeof value === 'string'
+      ? value
+      : value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string' ? value.literal : undefined;
     const fallbackName = editName !== undefined
-      ? (typeof editName === 'string' ? editName : '')
+      ? (literalOf(editName) ?? '')
       : typeof record?.attributes[0] === 'string'
         ? record.attributes[0]
-        : typeof createdName === 'string'
-          ? createdName
-          : '';
+        : literalOf(createdName) ?? '';
     const patched = record && editName !== undefined
       ? { ...record, attributes: [fallbackName, ...record.attributes.slice(1)] }
       : record;

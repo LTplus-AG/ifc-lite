@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Reverse only the SINK axis so an asymmetric connection loses its shared height direction.",
+  "key": "packages/create/src/ifcx-export/ports.ts",
+  "mutation": "tests/evidence/ifcx-export-ports/regression.oracle.patch",
+  "test": "packages/create/src/ifcx-export/product-data.test.ts"
+}

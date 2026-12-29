@@ -111,6 +111,19 @@ try {
 
 `IfcInputError.code` distinguishes `EMPTY_INPUT`, `INVALID_STEP`, `TRUNCATED_STEP`, `MISSING_DATA`, and `INVALID_ARCHIVE`. `MISSING_DATA` covers both a file with no DATA section and one whose DATA section has content but no record the parser can read; an empty DATA section is an empty model, not an error. `assertParsedEntities(store, bytes, label)` applies that second check to a store from the tolerant parser. The CLI uses the same complete-envelope validation. The existing MCP recovery loader uses `validateStepInput(bytes, label, { envelope: 'signature' })`, which only requires the legacy signature probe and preserves partial-file recovery. A terminator inside a string or comment is not a footer; unterminated lexical input is refused. These checks validate the STEP envelope, not IFC schema conformance. IFCX uses `parseAuto` or `parseIfcx` instead.
 
+A program that only passes the bytes on, for example to an exporter in WebAssembly, can load these checks without the parser from the small entry point `@ifc-lite/parser/step-input`. It exports `validateStepInput`, `assertParsedEntities` and `plainStepModelBytes`:
+
+```ts
+import { plainStepModelBytes } from '@ifc-lite/parser/step-input';
+
+const bytes = await plainStepModelBytes(buffer);
+if (bytes === undefined) {
+  // Refused, or something to report: parseModel() says what it is.
+}
+```
+
+`plainStepModelBytes` scans every record, unwraps IFCZIP, and returns the STEP bytes only for a model that a full parse would accept without a refusal or a warning.
+
 `report.completeness` describes record scanning only: `complete` means the scanner reported no refused records, `incomplete` means known records were refused or malformed, and `unknown` means the producer omitted a refusal counter or supplied an invalid count. Unknown is never promoted to complete. `oversizedIdCount` is a count or `null`; `malformedRecordDetected` is a boolean or `null`, because that scanner signal is not an exact malformed-record count. Neither a complete scan nor an empty diagnostic list certifies valid attributes, relationships, or geometry.
 
 Existing tolerant `IfcParser.parseColumnar` behavior is unchanged. Its optional `onScanReport` callback exposes the same report without validating the envelope. Existing `onDiagnostic` string messages remain available.
@@ -333,6 +346,22 @@ for (const id of wallIds) {
 It is `undefined` for a store that does not read its sets from STEP bytes, or
 whose `getProperties` or `getQuantities` was replaced. It does not see unsaved
 edits.
+
+`createSourceSetReader(store, 'propertySets')`, or `'quantitySets'`, reads one
+kind of set. It takes a name or a test of names, always reads the file, as
+`extractPropertiesOnDemand` does without a view, and keeps no sets between
+elements. The test must give the same answer each time for the same name, which
+a regular expression with the flag `g` or `y` does not.
+
+```typescript
+import { createSourceSetReader } from '@ifc-lite/parser';
+
+const read = createSourceSetReader(store, 'propertySets');
+for (const id of wallIds) {
+  const common = read?.(id, (name) => name.endsWith('Common')) ?? [];
+  console.log(common.map((set) => set.name));
+}
+```
 
 `extractAllEntityAttributes(store, wallId, { includeDisplaySkipped: true })`
 includes populated attributes such as `GlobalId`, `OwnerHistory`,
@@ -594,6 +623,29 @@ worker. A worker that times out or crashes is replaced on the next request. A
 failed worker start, or a definition whose evaluation killed the worker, fails
 at once for `retryAfterMs` (default 30 seconds) and is retried after that.
 
+The evaluator gets the nodes of an occurrence and the definitions, data packages
+and supplied meshes the file embeds. It checks the stored values before it
+evaluates: a value of the wrong kind, or values that no row of the catalog has,
+report `failed` with the code of ifcx-param, such as `valueType` or `rowNoMatch`,
+and the stored geometry stays.
+
+An evaluation that needs too much is `pending`, which is no error of the file:
+
+| Watchdog | Value | Option of `createIfcxEvaluator` |
+|----------|-------|---------------------------------|
+| Time for one occurrence | 30 s | `requestTimeoutMs` |
+| Time for all occurrences of a file | 120 s | `fileTimeoutMs` |
+| Start of the worker | 120 s | `startTimeoutMs` |
+| Memory one evaluation adds, without its bake | 384 MiB | none |
+
+The bake and its boolean operations have no memory watchdog. The output limit of
+ifcx-param and the operation budget of the geometry kernel bound them.
+
+The per-file limits of ifcx-param, such as 100,000 instances, count over all
+occurrences of a parse. Occurrences are evaluated in the order of their paths, so
+a per-file limit leaves the same ones `pending` each time. The watchdogs depend on
+the computer, and a worker that had to be replaced counts the limits from the start.
+
 For typed parametric occurrences, the reader checks authored input ownership
 before comparing input hashes. After those checks, a derived stamp that is
 present but is not a JSON object reports `invalidStamp`. With a valid pin,
@@ -603,7 +655,11 @@ a conditional bake that emitted no children. Required envelopes still apply.
 An inheritance cycle or a truncated inherited input reports `unverified` with
 that code and keeps the stored geometry without dispatching an evaluator.
 Two inheritance branches carrying a single ancestor’s input share one
-authored opinion. Separate authors conflict even when their values match.
+authored opinion when the reader checks a stored bake. Separate authors conflict
+even when their values match. An evaluation is stricter: ifcx-param refuses a
+value that two branches supply, also from a single ancestor, with
+`inheritsConflict`, and inheritance more than 8 edges deep with `unsupported`.
+Both report `failed` and keep the stored geometry.
 A forbidden type override or conflicting inherited
 input produces an invalid diagnostic and keeps the stored geometry. The reader
 also checks v1 output markers, content digests and node paths. Unlisted meshes in the
@@ -655,9 +711,9 @@ an incomplete request. An explicitly unsupported stamp language reports
 `unverified` and prevents evaluation. In both cases the reader keeps the
 stored geometry.
 
-Each occurrence reports at most one status. An occurrence whose stamps and
-digests match its inputs reports `unverified` without a code, because matching
-stamps do not show that the geometry follows from the inputs. With a code, a
+Each occurrence reports at most one status, and at most one fault of its stored
+ports beside it. An occurrence whose stamps and digests match its inputs reports
+`unverified` without a code, because matching stamps do not show that the geometry follows from the inputs. With a code, a
 check could not finish: `unverified` for the cases above, or `limitMesh` for a
 baked mesh of more than 1,000,000 points (50,000,000 in one file). An occurrence
 the evaluator refreshed is current and reports nothing. If the evaluator finds
@@ -666,6 +722,23 @@ occurrence reports `unverified` with code `outputDigest`. A bake whose digests d
 not match is `invalid`, also when the file does not hold its definition or
 another check could not finish. Baked geometry without a derived record is
 checked against its own marker, and is `invalid` on a node with a pin.
+
+A derived record of language `ifcx-param/1.0` may only hold the members the
+language gives it, each with its kind of value. Any other record is `invalid`
+with code `invalidStamp`, and `pointer` names the member at fault. The stored
+geometry stays. ifcx-param calls a missing member an error too. ifc-lite reports
+such a record as `unverified`, and can still evaluate the occurrence. The same
+holds for a record without ports whose definition, embedded in the file, declares
+some, and for one with ports whose definition declares none.
+
+The connection points in a record, its `ports`, are checked against the record's
+`portsDigest`, also when the definition is not in the file. A port with a wrong or
+missing member reports `portShape`, and ports whose digest differs or is missing
+report `portDigest`. Such an occurrence is reported twice, once for its ports and
+once for its status, because a fault in the ports changes neither the geometry nor
+its evaluation. Do not connect objects by the ports of such a record. The digest
+finds accidental edits only: it does not show who wrote the record. The ports of
+a record of another language, and of a node without a class, are not checked.
 
 The parse result exposes these reports in `paramDiagnostics`. When a stored
 bake fails its output digest check, the reader puts its meshes in
@@ -1242,13 +1315,13 @@ The classification readers accept an optional native mutation view: `extractClas
 
 `extractAllMaterialsOnDemand(store, entityId, view)` returns every occurrence assignment, falling back to the entity's type only when the occurrence has none. The optional native mutation view applies current relationship retargeting, deletions, aliases, material edits and newly authored assignment shapes through the same effective readers used for STEP export.
 
-`extractMaterialPropertiesOnDemand(store, entityId, view, revision)` uses the same current assignments for generic material property groups. Named edits apply before positional edits, matching exported records. An unset layer `IsVentilated` remains undefined rather than becoming an explicit false value.
+`extractMaterialPropertiesOnDemand(store, entityId, view, revision)` uses the same current assignments for generic material property groups. The newest edit wins across named and positional spellings for the same slot, matching exported records. An unset layer `IsVentilated` remains undefined rather than becoming an explicit false value.
 
 `materialAssignmentsAvailable(store, entityId, view)` reports whether the supplied graph and current edits can prove the complete selected material membership. Source-empty transport without membership data, or with relevant edits to unavailable source relationship records, yields `false`; retained source markers and authored records do not establish a complete count. The Assistant reports null totals and unverified source markers in those cases.
 
 ### Canonical names in a schema registry
 
-`getCanonicalEntityName(registry, type)` resolves an exact EXPRESS entity name from one schema registry, case-insensitively. It returns `undefined` for an unknown name. Registries remain mutable: adding, deleting or reordering entity keys updates the next lookup, and case-colliding keys retain the first own-key match. Definitions are read from the current registry rather than cached metadata.
+`getCanonicalEntityName(registry, type)` resolves an exact EXPRESS entity name from one schema registry, case-insensitively. It returns `undefined` for an unknown name. Registries remain mutable: adding, deleting or reordering entity keys updates the next lookup, and case-colliding keys retain the first own-key match. Definitions are read from the current registry rather than cached metadata. Bundled registries are plain data. You can pass a registry directly to `structuredClone` or `postMessage`. A copy has independent definitions and lookups.
 
 ```ts
 import { getCanonicalEntityName, getSchemaRegistryForVersion } from '@ifc-lite/parser';

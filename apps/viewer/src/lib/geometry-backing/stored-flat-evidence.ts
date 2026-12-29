@@ -52,14 +52,23 @@ export interface StoredFlatElement {
 }
 
 /** Every flat element of `model` that is only in its stored copy: not deleted, and not meshed again since. */
-export function* storedFlatElements(state: State, model: FederatedModel): IterableIterator<StoredFlatElement> {
+export function* storedFlatElements(state: State, model: FederatedModel, mode: 'element' | 'piece' = 'element'): IterableIterator<StoredFlatElement> {
   const backing = model.ifcDataStore ? getOpfsAnalysisBacking(model.ifcDataStore) : undefined;
   if (!backing) return;
   const resident = new Set(model.geometryResult?.meshes.map((mesh) => mesh.expressId));
   const edits = state.getMutationView(model.id), displaced = storedShapesDisplaced(state, model);
-  for (const { expressId, placementAabb, geometryAabb, geometryVolume } of backing.flatEvidence) {
+  for (const { expressId, placementAabb, geometryAabb, geometryVolume, pieces } of backing.flatEvidence) {
     const globalId = state.toGlobalId(model.id, expressId);
     if (resident.has(globalId) || edits?.isDeleted(expressId)) continue;
+    if (mode === 'piece' && !displaced && pieces) {
+      for (let i = 0; i < pieces.length; i += 7) {
+        yield { globalId, renderBox: {
+          min: [pieces[i + 1], pieces[i + 2], pieces[i + 3]],
+          max: [pieces[i + 4], pieces[i + 5], pieces[i + 6]],
+        } };
+      }
+      continue;
+    }
     const worldBox = displaced ? undefined : placementAabb ?? geometryAabb;
     yield { globalId, worldBox, renderBox: worldBox && toRenderFrame(worldBox, model), volume: geometryVolume };
   }

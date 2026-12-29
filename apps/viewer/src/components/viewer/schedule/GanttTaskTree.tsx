@@ -7,7 +7,7 @@
  * expand/collapse chevrons, milestone diamond markers, and duration.
  */
 
-import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useMemo, useReducer, useRef, useState } from 'react';
 import { ChevronRight, ChevronDown, Diamond, CircleDot, Flag, GripVertical, CalendarDays } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -15,6 +15,7 @@ import { useTranslation } from '@/i18n';
 import type { FlattenedTask } from './schedule-utils';
 import { formatDurationShort } from './schedule-utils';
 import { taskDurationIso } from '@/store/slices/schedule-task-dates';
+import { GANTT_DRAW_ALL_ROWS, useGanttRowWindow } from './useGanttRowWindow';
 
 export const GANTT_ROW_HEIGHT = 28;
 /** Keep the focusable clear control visible without desynchronizing the panes. */
@@ -48,6 +49,24 @@ interface GanttTaskTreeProps {
   onScroll: (scrollTop: number) => void;
 }
 
+function rowLabel({ task }: FlattenedTask): string {
+  return task.name || task.identification || task.globalId.slice(0, 8);
+}
+
+/**
+ * The rows that set the column widths. The browser sizes the columns by the rows
+ * in the page, so these stay in it, or the columns would move while scrolling.
+ * Names are measured in the normal weight, so the five widest are kept.
+ */
+function widestRows(rows: readonly FlattenedTask[]): number[] {
+  const top = (width: (row: FlattenedTask) => number, n: number) => rows.map((row, index) => ({ index, width: width(row) }))
+    .sort((a, b) => b.width - a.width).slice(0, n).map(({ index }) => index);
+  const text = document.createElement('canvas').getContext('2d');
+  if (text) text.font = `12px ${getComputedStyle(document.body).fontFamily}`;
+  return [...top((row) => row.depth * 14 + (text ? text.measureText(rowLabel(row)).width : rowLabel(row).length * 6), 5),
+    ...top(({ task }) => formatDurationShort(taskDurationIso(task)).length, 1)];
+}
+
 export const GanttTaskTree = memo(function GanttTaskTree({
   rows,
   selectedGlobalIds,
@@ -70,18 +89,36 @@ export const GanttTaskTree = memo(function GanttTaskTree({
   const [dropIndex, setDropIndex] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
-  const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
-    onScroll(e.currentTarget.scrollTop);
-  }, [onScroll]);
-
-  // Sync externally-controlled scrollTop (e.g. timeline → task tree alignment).
-  useLayoutEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    if (el.scrollTop !== scrollTop) {
-      el.scrollTop = scrollTop;
-    }
-  }, [scrollTop]);
+  // A large schedule draws only the rows in view. Some stay in the page besides
+  // these: the first and the last row, where Tab and Shift+Tab enter, the focused
+  // row with its neighbours, a dragged row, and the rows that set the widths.
+  const large = rows.length > GANTT_DRAW_ALL_ROWS;
+  const focusedRef = useRef<string | null>(null);
+  const [pinRevision, repin] = useReducer((n: number) => n + 1, 0);
+  const rowIndexByGlobalId = useMemo(
+    () => new Map(large ? rows.map((row, i) => [row.task.globalId, i] as const) : []), [rows, large]);
+  const widest = useMemo(() => (large ? widestRows(rows) : []), [rows, large]);
+  const pinned = useMemo(() => {
+    if (!large) return [];
+    const focused = rowIndexByGlobalId.get(focusedRef.current ?? '') ?? 0;
+    return [0, rows.length - 1, focused - 1, focused, focused + 1, rowIndexByGlobalId.get(dragSourceRef.current ?? '') ?? 0, ...widest];
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the revision stands for the two refs
+  }, [large, rows.length, rowIndexByGlobalId, widest, pinRevision]);
+  const { indices, handleScroll } = useGanttRowWindow({
+    count: rows.length, rowHeight: GANTT_ROW_HEIGHT, paneRef: containerRef, scrollTop, onScroll, pinned,
+  });
+  const pinFocused = useCallback((globalId: string | null) => {
+    focusedRef.current = globalId;
+    if (large) repin();
+  }, [large]);
+  /** The row, after the empty space of the rows left out before it. */
+  const afterGap = (at: number, row: React.ReactElement) => {
+    const left = indices[at] - (at > 0 ? indices[at - 1] + 1 : 0);
+    return left === 0 ? row : [
+      <tr key={`gap-${indices[at]}`} aria-hidden="true" style={{ height: left * GANTT_ROW_HEIGHT }}><td colSpan={2} aria-hidden="true" className="p-0" /></tr>,
+      row,
+    ];
+  };
 
   return (
     <div
@@ -114,13 +151,21 @@ export const GanttTaskTree = memo(function GanttTaskTree({
         <table role="grid"
           className="w-full text-xs border-collapse"
           aria-multiselectable="true"
+          aria-rowcount={large ? rows.length : undefined}
+          onMouseLeave={large ? () => onHover(null) : undefined}
+          onBlur={(e) => {
+            // Another window took the focus: this row gets it back with the window.
+            const { ownerDocument } = e.currentTarget;
+            if (!e.currentTarget.contains(e.relatedTarget) && ownerDocument.hasFocus()) pinFocused(null);
+          }}
         >
           <tbody>
-            {rows.map((row, rowIdx) => {
+            {indices.flatMap((rowIdx, at) => {
+              const row = rows[rowIdx];
               const { task, depth, hasChildren, expanded } = row;
               const isSelected = selectedGlobalIds.has(task.globalId);
               const isHovered = hoveredGlobalId === task.globalId;
-              const label = task.name || task.identification || task.globalId.slice(0, 8);
+              const label = rowLabel(row);
               // First assigned calendar that actually resolves to a named
               // IfcWorkCalendar in this extraction. A task may carry more
               // than one; the badge is an at-a-glance marker, not a list.
@@ -128,9 +173,11 @@ export const GanttTaskTree = memo(function GanttTaskTree({
                 ?.map(gid => calendarNamesByGlobalId?.get(gid))
                 .find((name): name is string => !!name);
               const showDropAbove = onReorder && dropIndex === rowIdx;
-              return (
+              return afterGap(at, (
                 <tr
                   key={task.globalId}
+                  aria-rowindex={large ? rowIdx + 1 : undefined}
+                  onFocus={() => pinFocused(task.globalId)}
                   aria-selected={isSelected}
                   style={{ height: GANTT_ROW_HEIGHT }}
                   className={cn(
@@ -145,6 +192,7 @@ export const GanttTaskTree = memo(function GanttTaskTree({
                   draggable={onReorder ? true : undefined}
                   onDragStart={onReorder ? (e) => {
                     dragSourceRef.current = task.globalId;
+                    if (large) repin();
                     // dataTransfer must be set on Firefox for drag to fire.
                     e.dataTransfer.effectAllowed = 'move';
                     e.dataTransfer.setData('text/plain', task.globalId);
@@ -164,10 +212,12 @@ export const GanttTaskTree = memo(function GanttTaskTree({
                     if (src && src !== task.globalId) onReorder(src, rowIdx);
                     dragSourceRef.current = null;
                     setDropIndex(null);
+                    if (large) repin();
                   } : undefined}
                   onDragEnd={onReorder ? () => {
                     dragSourceRef.current = null;
                     setDropIndex(null);
+                    if (large) repin();
                   } : undefined}
                 >
                   <td
@@ -269,7 +319,7 @@ export const GanttTaskTree = memo(function GanttTaskTree({
                     {formatDurationShort(taskDurationIso(task))}
                   </td>
                 </tr>
-              );
+              ));
             })}
           </tbody>
         </table>

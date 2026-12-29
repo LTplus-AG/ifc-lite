@@ -18,7 +18,8 @@ const SCALAR_BYTES: Readonly<Record<string, number>> = {
 const DECODE_DIRECTIVES = ['ply', 'format', 'element', 'property', 'comment', 'end_header'];
 const DECODE_TYPES = ['char', 'uchar', 'short', 'ushort', 'int', 'uint', 'float', 'double'];
 
-import { GAUSSIAN_FAILURE, type GaussianFailureCode } from './gaussianFailure.js';
+import { GAUSSIAN_FAILURE, type GaussianCoreFailureCode, type GaussianFailureCode, type GaussianFailureParams } from './gaussianFailure.js';
+import type { GltfSplatFailureCode, GltfSplatFailureParams } from './gaussianGltfFailure.js';
 export type { CaptureFormat as GaussianCaptureFormat } from '@/lib/analytics-capture-events';
 
 export type GaussianAdmission =
@@ -26,10 +27,18 @@ export type GaussianAdmission =
   | { kind: 'capture'; format: GaussianCaptureFormat; count: number; shDegree: number }
   /** `breach` names the launch limit a well-formed capture exceeds, for a translated refusal.
    * `format` is what the content claimed to be (PLY magic, GLB framing or neither), for diagnostics. */
-  | { kind: 'invalid'; reason: string; code?: GaussianFailureCode; breach?: GaussianLimitBreach; format?: GaussianCaptureFormat };
+  | {
+    kind: 'invalid';
+    reason: string;
+    code?: GaussianFailureCode;
+    gltfCode?: GltfSplatFailureCode;
+    params?: GaussianFailureParams | GltfSplatFailureParams;
+    breach?: GaussianLimitBreach;
+    format?: GaussianCaptureFormat;
+  };
 
 type Invalid = Extract<GaussianAdmission, { kind: 'invalid' }>;
-const invalid = (code: GaussianFailureCode): Invalid => ({ kind: 'invalid', reason: GAUSSIAN_FAILURE[code], code });
+const invalid = (code: GaussianCoreFailureCode): Invalid => ({ kind: 'invalid', reason: GAUSSIAN_FAILURE[code], code });
 const BREACH_REASON: Readonly<Record<GaussianLimitBreach['limit'], string>> = {
   'capture-bytes': 'Gaussian capture exceeds the capture size limit.',
   'capture-splats': 'Gaussian capture exceeds the scene splat limit.',
@@ -43,11 +52,19 @@ function limits(size: number, count: number, columns: number, shDegree: number):
   if (count * columns * 4 > MAX_DECODED_BYTES) return invalid('allocation');
 }
 
-// Use the same boundary as parsePlyHeader: first marker, then the following LF.
-// In particular, trim whitespace (including form feed) must not hide the marker.
+// Use the same boundary as parsePlyHeader: standalone trimmed `end_header` line
+// followed by LF, never matching a substring inside comments or property names.
 function headerEnd(text: string): number {
-  const marker = text.indexOf('end_header');
-  return marker < 0 ? 0 : text.indexOf('\n', marker) + 1;
+  let lineStart = 0;
+  while (lineStart < text.length) {
+    const lf = text.indexOf('\n', lineStart);
+    if (lf < 0) return 0;
+    if (text.slice(lineStart, lf).trim() === 'end_header') {
+      return lf + 1;
+    }
+    lineStart = lf + 1;
+  }
+  return 0;
 }
 
 type Capture = Extract<GaussianAdmission, { kind: 'capture' }>;

@@ -14,7 +14,9 @@ import { sameOverlayValue } from './overlay-value-equality.js';
 import { readPropertyMutation, readPropertyValue, type PropertyOverlayContext } from './property-overlay-ops.js';
 import { statesUnit } from './quantity-explicit-unit.js';
 import { readQuantity, type QuantityOverlayContext } from './quantity-overlay-ops.js';
-import { attributeKey, quantityKey } from './types.js';
+import { overlayRowKey } from './overlay-row-key.js';
+import { ownRows } from './stored-set-rows.js';
+import { attributeKey } from './types.js';
 import type { Mutation, PropertyMutation, QuantityMutation, SetOverlaySnapshot } from './types.js';
 
 type Kind = SetOverlaySnapshot['kind'];
@@ -28,7 +30,11 @@ export interface Write { slot: Slot; before: State | undefined; after: State; fi
 
 /** `shown` and `quantities`: what was read before or after one write, since many edits ask for the same. `quantities`
  * gives all of the element, for the edits of a whole set; without them a single one is read. */
-export type Overlay = PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs & { shown?: Map<string, State>; quantities?: () => QuantitySet[] | undefined };
+export type Overlay = PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs & {
+  attributeLayout(entityId: number): readonly string[] | undefined;
+  shown?: Map<string, State>;
+  quantities?: () => QuantitySet[] | undefined;
+};
 
 const NONE: State = { row: 'none' };
 const ABSENT: State = { row: 'absent' };
@@ -65,7 +71,7 @@ function memberSlot(overlay: Overlay, kind: Kind, entityId: number, setName: str
   };
   if (kind === 'property') return {
     key: name,
-    row: () => propertyState(readPropertyMutation(overlay.propertyMutations, overlay.propertyTargets, entityId, setName, name)),
+    row: () => propertyState(readPropertyMutation(overlay.propertyMutations, entityId, setName, name)),
     shown: once(() => {
       const value = readPropertyValue(overlay, entityId, setName, name);
       return value === undefined ? ABSENT : set(value);
@@ -73,7 +79,7 @@ function memberSlot(overlay: Overlay, kind: Kind, entityId: number, setName: str
   };
   return {
     key: name,
-    row: () => quantityState(overlay, entityId, setName, name, overlay.quantityMutations.get(quantityKey(entityId, setName, name))),
+    row: () => quantityState(overlay, entityId, setName, name, overlay.quantityMutations.get(overlayRowKey(entityId, setName, name))),
     shown: once(() => {
       const all = overlay.quantities?.();
       const quantity = all ? findQuantityInBaseSets(all, setName, name) : readQuantity(overlay, entityId, setName, name);
@@ -88,7 +94,7 @@ function setState(masked: boolean, created: { properties: { name: string }[] } |
   return set([masked, members && members.map(member => member.name)]);
 }
 
-/** A whole-set edit writes every row of its set, also those it leaves as they are, but none of `Q:Extra` when it is an edit of `Q`. */
+/** A whole-set edit writes every row of its set, also those it leaves as they are. */
 function setWrites(overlay: Overlay, { before, after }: NonNullable<Mutation['setOverlay']>): Write[] {
   const { kind, entityId, setName } = after;
   const maskKey = `${entityId}:${setName}`;
@@ -102,17 +108,13 @@ function setWrites(overlay: Overlay, { before, after }: NonNullable<Mutation['se
     },
     ...own,
   }];
-  const rows = (side: SetOverlaySnapshot): Map<string, State> => new Map(side.kind === 'property'
-    ? side.entries.map(([key, row]) => [key, propertyState(row)])
-    : side.entries.map(([key, row]) => [key, quantityState(overlay, entityId, setName, key.slice(maskKey.length + 1), row)]));
+  const rows = (side: SetOverlaySnapshot): Map<string, State> => new Map(ownRows(side)
+    .map(([member, row]) => [member, kind === 'property'
+      ? propertyState(row as PropertyMutation)
+      : quantityState(overlay, entityId, setName, member, row as QuantityMutation)]));
   const old = rows(before), next = rows(after);
-  const others = new Set([...before.otherSets ?? [], ...after.otherSets ?? []].map(([key]) => key));
-  for (const key of new Set([...old.keys(), ...next.keys()])) {
-    if (others.has(key)) continue;
-    writes.push({
-      slot: memberSlot(overlay, kind, entityId, setName, key.slice(maskKey.length + 1)),
-      before: old.get(key) ?? NONE, after: next.get(key) ?? NONE,
-    });
+  for (const member of new Set([...old.keys(), ...next.keys()])) {
+    writes.push({ slot: memberSlot(overlay, kind, entityId, setName, member), before: old.get(member) ?? NONE, after: next.get(member) ?? NONE });
   }
   return writes;
 }
@@ -130,13 +132,22 @@ export function writesOf(overlay: Overlay, record: Mutation): Write[] {
     return [{ slot: { key: '', row }, before: earlier, after: set(newValue, record.predefinedType ?? null) }];
   }
   if (attributeName !== undefined && (type === 'UPDATE_ATTRIBUTE' || type === 'UPDATE_POSITIONAL_ATTRIBUTE')) {
+    const layout = overlay.attributeLayout(entityId);
+    const positional = type === 'UPDATE_POSITIONAL_ATTRIBUTE';
+    const index = positional ? Number(attributeName.slice(1)) : layout?.indexOf(attributeName) ?? -1;
+    const name = positional ? layout?.[index] : attributeName;
     const row = () => {
-      const index = Number(attributeName.slice(1)), slots = overlay.positionalAttrMutations.get(entityId);
-      if (type === 'UPDATE_POSITIONAL_ATTRIBUTE') return slots?.has(index) ? set(slots.get(index)) : NONE;
-      const override = overlay.attributeMutations.get(attributeKey(entityId, attributeName));
-      return override ? set(override.value) : NONE;
+      const slots = overlay.positionalAttrMutations.get(entityId);
+      if (slots?.has(index)) return set(slots.get(index), 'positional');
+      const override = name === undefined ? undefined : overlay.attributeMutations.get(attributeKey(entityId, name));
+      return override ? set(override.value, 'named') : NONE;
     };
-    return [{ slot: { key: '', row }, before: earlier, after: set(newValue) }];
+    const spelling = positional ? 'positional' : 'named';
+    const displaced = record.displacedAttribute;
+    const before = displaced ? set(displaced.value, 'index' in displaced ? 'positional' : 'named')
+      : record.oldValueCleared ? set(null, 'positional')
+      : earlier ? set(oldValue, spelling) : undefined;
+    return [{ slot: { key: '', row }, before, after: set(newValue, spelling), file: record.oldFromFile }];
   }
   if (psetName === undefined || propName === undefined) return [];
   const kind = type.endsWith('_QUANTITY') ? 'quantity' : 'property';
@@ -152,7 +163,7 @@ export function writesOf(overlay: Overlay, record: Mutation): Write[] {
         : record.oldQuantityType === undefined ? set(oldValue ?? null) : set(oldValue, record.oldQuantityType, record.oldUnitFromFile ? undefined : record.oldUnit ?? undefined, taken(record.oldUnitRemoved)),
     after: type.startsWith('DELETE') ? ABSENT
       : kind === 'quantity' ? set(newValue, record.quantityType, record.unitFromFile ? undefined : record.unit, taken(record.unitRemoved))
-        : set(newValue ?? null, record.valueType, record.unit, record.dataType),
+        : set(newValue ?? null, record.valueType, record.unitFromFile ? undefined : record.unit, record.dataType),
     file: record.oldFromFile,
     ...(rows && { rows: { before: propertyState(rows.before ?? undefined), after: propertyState(rows.after ?? undefined) } }),
   }];

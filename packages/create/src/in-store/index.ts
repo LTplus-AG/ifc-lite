@@ -95,6 +95,7 @@ export { applyLayerThicknessInStore, effectiveLayerSetThickness, takeLayerThickn
 export { previewTypeLayerImpact, type TypeLayerImpact } from './type-layer-impact.js';
 export { followTypeLayersOnRetypeInStore, retargetInheritingLayerUsagesInStore, typeLayerScopeInStore, typeLayerSetInStore, type TypeLayerScope } from './type-layer-inheritance.js';
 export { hostedFillTypeName, typeHostedFillInStore, type HostedFillTypeParams } from './hosted-fill-type.js';
+export { assertElementUnit } from './edit/element-unit-guard.js';
 export { resolveAuthoringAnchor, readRelatedLists, liveEntityType, liveEntityConforms } from './resolve-relations.js';
 export { addSpaceToStore, type SpaceInStoreParams, type SpaceRectangleParams, type SpacePolygonParams, type SpaceBuildResult } from './space.js';
 export {

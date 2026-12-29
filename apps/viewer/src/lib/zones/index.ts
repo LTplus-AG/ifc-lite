@@ -65,6 +65,8 @@ export {
 export {
   zoneSetRevision,
   validEntry,
+  isEntryDrainStale,
+  registerApportionmentDrainStaleCheck,
   coverageOf,
   volumeGateVerdict,
   PROVED_VOLUME_AGREEMENT_REL,

@@ -20,6 +20,8 @@ import { resolveRtcFrame, type RtcFrame } from './rtc-frame.js';
 import type { ByteStreamingPrePassResult } from './byte-streaming-prepass-result.js';
 import { buildPrePassWithFinishes } from './style-finishes.js';
 import { omittedTypeRecordsField, readOmittedTypeRecords } from './omitted-type-records.js';
+import { freeWasmInstanceQuietly } from './wasm-instance-free.js';
+import { isWasmRuntimeTrap } from './wasm-runtime-trap.js';
 import { configureGpuParametric, extractCollectionGpuParametric } from './worker-gpu-parametric.js';
 import type { DynamicBatchConfig, StreamingGeometryEvent } from './geometry-processor-events.js';
 
@@ -60,6 +62,7 @@ export function collectMeshesViaPrePass(
   }
 
   const api = bridge.getApi();
+  let trapped = false;
   try {
     const prePass = buildPrePassWithFinishes(api, buffer);
     const omittedTypeRecords = readOmittedTypeRecords(api); // F2 #8341: before the next install resets it
@@ -95,9 +98,12 @@ export function collectMeshesViaPrePass(
     }
 
     return { meshes, buildingRotation: prePass.buildingRotation ?? undefined, omittedTypeRecords };
+  } catch (error) {
+    trapped = bridge.retireTrappedApi(api, error);
+    throw error;
   } finally {
-    // Always release the pre-pass cache — even if processGeometryBatch throws.
-    api.clearPrePassCache?.();
+    // Always release the pre-pass cache, even if processGeometryBatch throws. A trap freed it with the handle.
+    if (!trapped) api.clearPrePassCache?.();
   }
 }
 
@@ -117,6 +123,7 @@ export async function* processStreamingBytes(
   const api = bridge.getApi();
   // try/finally releases the pre-pass cache on every exit: metadata setup throw,
   // totalJobs===0 early return, a streaming throw, or consumer abandonment.
+  let trapped = false;
   try {
     const prePass = buildPrePassWithFinishes(api, buffer);
     const omitted = omittedTypeRecordsField(readOmittedTypeRecords(api)); // F2 #8341
@@ -157,10 +164,19 @@ export async function* processStreamingBytes(
           prePass.voidKeys, prePass.voidCounts, prePass.voidValues, prePass.styleIds, prePass.styleColors,
           prePass.planeAngleToRadians, prePass.materialElementIds, prePass.materialColorCounts, prePass.materialColors,
         );
-      } finally {
-        if (gpuParametric) configureGpuParametric(api, false);
+      } catch (error) {
+        // After a trap the handle is dropped; another call on it could throw over the trap.
+        if (gpuParametric && !isWasmRuntimeTrap(error)) configureGpuParametric(api, false);
+        throw error;
       }
-      const gp = extractCollectionGpuParametric(collection);
+      let gp: ReturnType<typeof extractCollectionGpuParametric>;
+      try {
+        if (gpuParametric) configureGpuParametric(api, false);
+        gp = extractCollectionGpuParametric(collection);
+      } catch (error) {
+        freeWasmInstanceQuietly(collection); // the conversion below frees it otherwise
+        throw error;
+      }
       const batch = convertMeshCollectionToBatch(collection);
       if (batch.length === 0 && !gp.gpuParametricBlobs) { await yieldForPaint(); continue; }
       coordinateHandler.processMeshesIncremental(batch);
@@ -177,8 +193,11 @@ export async function* processStreamingBytes(
       buildingRotation,
     );
     yield { type: 'complete', totalMeshes, coordinateInfo, ...omitted };
+  } catch (error) {
+    trapped = bridge.retireTrappedApi(api, error);
+    throw error;
   } finally {
-    api.clearPrePassCache?.();
+    if (!trapped) api.clearPrePassCache?.();
   }
 }
 

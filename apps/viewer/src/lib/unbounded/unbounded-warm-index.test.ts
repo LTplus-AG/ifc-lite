@@ -56,6 +56,15 @@ describe('streaming cache boundary (#13165)', () => {
     assert.notEqual(key, await streamingFileKey(file('B')));
   });
 
+  for (const date of [0, undefined]) {
+    it(`#15259 gives each file with an unknown date (${date}) its own key`, async () => {
+      const file = () => Object.defineProperty(new File(['same bytes'], 'model.ifc'), 'lastModified', { value: date });
+      const a = file();
+      assert.equal(await streamingFileKey(a), await streamingFileKey(a));
+      assert.notEqual(await streamingFileKey(a), await streamingFileKey(file()));
+    });
+  }
+
   it('rebuilds an index from before the lookup of placements', () => {
     const { manifest } = warmRecord();
     assert.equal(isValidUnboundedManifest(manifest, manifest.fileSize, manifest.lastModified), true);

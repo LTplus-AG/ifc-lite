@@ -9,6 +9,7 @@ import { hostBodyExtent, openingsOf, planCutRefit, type PositionalUpdate } from 
 import { resolveLinearElementChain } from './edit/linear-element-edit.js';
 import { resolveSlabEditChain } from './edit/slab-edit.js';
 import type { EditTarget } from './edit/target.js';
+import { elementUnitRefusal } from './edit/element-unit-guard.js';
 import { setWallSectionInStore, type WallSection } from './wall-section-edit.js';
 
 export type ElementSizePatch =
@@ -67,7 +68,7 @@ function setSlabThickness(target: EditTarget, expressId: number, thickness: numb
   const scale = getModelLengthUnitScale(target.dataStore);
   const chain = resolveSlabEditChain(target.dataStore, target.view, target.editor, expressId, scale);
   if (!chain || chain.baseElevation === null) {
-    return { ok: false, reason: 'This slab is not a flat extrusion of its outline, so its thickness cannot be edited here' };
+    return { ok: false, reason: elementUnitRefusal(target.dataStore, target.view, expressId) ?? 'This slab is not a flat extrusion of its outline, so its thickness cannot be edited here' };
   }
   if (Math.abs(chain.thickness - thickness) < 1e-9) return { ok: true, remesh: [] };
   const native = toNativeLength({ lengthUnitScale: scale }, thickness);
@@ -98,7 +99,7 @@ export function planLinearSizeInStore(
   if (![size.length, size.width, size.cross].every(positive)) return { ok: false, reason: 'Length and section sizes must be greater than zero' };
   const scale = getModelLengthUnitScale(target.dataStore);
   const chain = resolveLinearElementChain(target.dataStore, target.view, target.editor, expressId, scale);
-  if (!chain) return { ok: false, reason: 'This element is not a straight extrusion of a rectangle, so its size cannot be edited here' };
+  if (!chain) return { ok: false, reason: elementUnitRefusal(target.dataStore, target.view, expressId) ?? 'This element is not a straight extrusion of a rectangle, so its size cannot be edited here' };
   // A profiled section has no XDim / YDim at attributes 3 and 4 (an I's are OverallWidth and OverallDepth, an L's Depth and Width):
   // its sides are edited as the section's own dimensions (`setElementProfile`), never here.
   if (chain.profile !== null && (size.width !== undefined || size.cross !== undefined)) {

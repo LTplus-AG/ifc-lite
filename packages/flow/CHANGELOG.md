@@ -1,5 +1,19 @@
 # @ifc-lite/flow
 
+## 0.11.1
+
+### Patch Changes
+
+- [#15477](https://github.com/LTplus-AG/ifc-lite/pull/15477) [`ded16e4`](https://github.com/LTplus-AG/ifc-lite/commit/ded16e4ea887ac278f335c6b4d1d6ac8aeb72fb5) Thanks [@louistrue](https://github.com/louistrue)! - Identify a directed cycle without its downstream nodes.
+- Updated dependencies [[`943022b`](https://github.com/LTplus-AG/ifc-lite/commit/943022bec77b8cc75a1d4b5625c3c258ce14b511)]:
+  - @ifc-lite/encoding@2.6.1
+
+## 0.11.0
+
+### Minor Changes
+
+- [#15124](https://github.com/LTplus-AG/ifc-lite/pull/15124) [`51c7e9f`](https://github.com/LTplus-AG/ifc-lite/commit/51c7e9f2ec56b1acdaa722bc6c384894fed1a44e) Thanks [@louistrue](https://github.com/louistrue)! - `runFlow` takes an optional `onError(entry, error)`: it is called with each error entry of the run log that a node, a lane, a failed removal or an abort caused, and with what was thrown. A host can then word the error itself instead of reading the English message. The run result does not change.
+
 ## 0.10.1
 
 ### Patch Changes

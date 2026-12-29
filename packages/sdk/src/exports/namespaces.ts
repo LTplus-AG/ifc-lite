@@ -7,7 +7,8 @@
  * re-exported by the `@ifc-lite/sdk` root entry point.
  */
 
-export { QueryBuilder, QueryNamespace } from '../namespaces/query.js';
+export { QueryBuilder } from '../namespaces/query.js';
+export { QueryNamespace } from '../namespaces/query-namespace.js';
 // Re-exported from @ifc-lite/query so a `.select()` caller can `instanceof`
 // check the failure without depending on @ifc-lite/query directly (#4094).
 export { SelectorUnsupportedError } from '@ifc-lite/query';
@@ -22,6 +23,8 @@ export type {
   ExportStepOptions,
   ExportHbjsonOptions,
   ExportDfjsonOptions,
+  ExportUsdzOptions,
+  ExportRadianceOptions,
 } from '../namespaces/export.js';
 
 // Georeferencing

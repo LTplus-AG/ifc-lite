@@ -16,6 +16,7 @@ const COMMANDS_WITH_OUT = new Set([
   'export', 'diagnose-geometry', 'extract-entities', 'anonymize', 'bcf', 'create',
   'merge', 'convert', 'rekey', 'mutate', 'generate-spaces', 'derive-structural', 'analyze', 'lod',
   'simplify', 'delivery', 'flow', 'semantic', 'storey', 'georef', 'site-context', 'lca',
+  'git-merge',
 ]);
 
 /**
@@ -27,6 +28,7 @@ const COMMANDS_WITH_OUT = new Set([
 export const SUBCOMMANDS_WITH_OUT: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['ext', new Set(['keygen', 'pack', 'sign'])],
   ['layer', new Set(['bake'])],
+  ['param', new Set(['batch'])],
 ]);
 
 /** Whether `command` (with its own `args`, subcommand first) writes to `--out`. */
@@ -52,10 +54,10 @@ export function describeOutCommands(): string {
  * the first, all three exiting 0. Checked once here, before any handler runs.
  */
 /**
- * Commands that run `checkOutFlag` themselves so a refusal keeps their own
+ * Commands that validate their own `--out` so a refusal keeps their own
  * output contract (`storey --json` reports refusals as JSON on stdout).
  */
-export const COMMANDS_CHECKING_OUT_THEMSELVES = new Set(['storey']);
+export const COMMANDS_CHECKING_OUT_THEMSELVES = new Set(['storey', 'param']);
 
 export function checkOutFlag(args: string[]): string | null {
   const outIndexes = args.flatMap((arg, i) => (arg === '--out' ? [i] : []));

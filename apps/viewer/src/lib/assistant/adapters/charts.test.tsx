@@ -23,7 +23,8 @@ import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { modelOverviewDashboard, newChartSpec } from '@/lib/charts/presets';
 import { createElementFieldReader } from '@/lib/charts/element-field-reader';
-import { AssistantSourceContext } from '@/components/viewer/assistant/AssistantAction';
+import { AssistantSourceContext } from '@/components/viewer/assistant/assistant-source-context';
+import { applyFeatureSelection, resetFeaturesForTest } from '@/lib/features';
 import { ChartsPanel } from '@/components/viewer/charts/ChartsPanel';
 import type { ChartRenderer } from '@/components/viewer/charts/useEChart';
 import { captureEvidence, evidenceIsCurrent } from '../evidence';
@@ -61,6 +62,36 @@ const evidence = () => {
   return { snapshot, payload, charts: (payload.evidence.summary?.charts ?? []) as ChartSummary[], rows: payload.evidence.rows.map((row: { data: BucketRow }) => row.data) as BucketRow[] };
 };
 
+test('#15338 Charts hides Discuss with AI when the host disables the assistant', () => {
+  applyFeatureSelection({ default: 'all', disable: ['ai.assistant'] });
+  try {
+    const ui = render(<AssistantSourceContext panel="charts"><ChartsPanel renderer={silentRenderer} /></AssistantSourceContext>);
+    assert.ok(ui.querySelector('[data-charts-panel]'));
+    assert.equal(ui.querySelector('button[aria-label="Discuss with AI"]'), null);
+  } finally {
+    resetFeaturesForTest();
+  }
+});
+
+test('#15338 the first Charts click works without hover and repeated clicks during import open only once', async () => {
+  const ui = render(<AssistantSourceContext panel="charts"><ChartsPanel renderer={silentRenderer} /></AssistantSourceContext>);
+  const button = ui.querySelector<HTMLButtonElement>('button[aria-label="Discuss with AI"]');
+  assert.ok(button && !button.disabled, 'the action is immediately available');
+  let captures = 0;
+  const unsubscribe = useAssistant.subscribe((next, prev) => {
+    if (next.snapshot && next.snapshot !== prev.snapshot) captures++;
+  });
+  try {
+    click(button);
+    click(button);
+    await waitFor(() => captures > 0, 'the first click completes');
+    assert.equal(captures, 1);
+    assert.equal(useAssistant.getState().snapshot?.source, 'charts');
+  } finally {
+    unsubscribe();
+  }
+});
+
 test('#6833 charts: no dashboard is unavailable', async () => {
   useViewerStore.setState({ ...fixtureModels(await sampleModel()), dashboards: [], activeDashboardId: null });
   const { snapshot, payload } = evidence();
@@ -82,6 +113,7 @@ test('#6833 charts: the panel action cites the buckets the cards draw, per chart
   const button = ui.querySelector('button[aria-label="Discuss with AI"]');
   assert.ok(button, 'the Charts header offers Discuss with AI');
   click(button);
+  await waitFor(() => useAssistant.getState().snapshot !== null, 'the first click opens chart evidence');
   const snapshot = useAssistant.getState().snapshot;
   assert.equal(snapshot?.source, 'charts');
   assert.ok(snapshot);

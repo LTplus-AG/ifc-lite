@@ -17,6 +17,12 @@ import { describe, it, expect } from 'vitest';
 import { decodeStepStringLiteral } from './step-string-literal.js';
 
 describe('decodeStepStringLiteral', () => {
+  it('keeps the Cyrillic code page across escaped path separators until a page switch', () => {
+    const separator = '\\\\';
+    const path = ['\\PE\\\\S\\P', '\\S\\Q', '\\PA\\\\S\\P'].join(separator);
+    expect(decodeStepStringLiteral(path)).toBe('а\\б\\Ð');
+  });
+
   it('resolves each directive form', () => {
     expect(decodeStepStringLiteral('\\X2\\00FC\\X0\\')).toBe('ü');
     expect(decodeStepStringLiteral('\\X4\\0001F600\\X0\\')).toBe('😀');

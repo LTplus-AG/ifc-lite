@@ -8,11 +8,11 @@
  * hashing (`@noble/hashes/sha2`), JCS, embedded definitions, or quantity tables.
  */
 
-import { PARAMETER_VALUES_SET } from '@ifc-lite/mutations';
+import { PARAMETER_VALUES_SET } from '@ifc-lite/data';
 
 export const PARAM_BAKED = 'ifcxparam::baked';
 
-/** `user::<Set>::<Name>`: a property of a set that has no official key. */
+/** `user::<Set>::<Name>`: a property of a set that has no official key. `user-key.ts` writes and reads such keys. */
 export const USER_PREFIX = 'user::';
 
 /**

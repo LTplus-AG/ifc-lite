@@ -62,6 +62,14 @@ export function typedPropertyDefinitions(slot: string): string {
   return ids.length > 0 && ids.length === splitStepListBody(list.body).length ? withPropertyDefinitions(slot, ids) : slot;
 }
 
+/** The sets a list of references names, bare or typed, each once; `null` for any other value, an empty list and a list holding anything else. */
+export function setMembers(slot: string): number[] | null {
+  const list = unwrapReferenceListSlot(slot);
+  if (list === null) return null;
+  const ids = slotReferences(slot);
+  return ids.length > 0 && ids.length === splitStepListBody(list.body).length ? [...new Set(ids)] : null;
+}
+
 /** Every entity a slot references: its one `#id`, or the members of its list. A member that is no reference is skipped. */
 export function slotReferences(slot: string | undefined): number[] {
   if (slot === undefined) return [];

@@ -62,4 +62,40 @@ describe('resolveOwningIfcProjectId (#3554, #3555)', () => {
     expect(resolve(typeEdges, 400)).toBe(101);
     expect(resolve(cycleEdges, 500)).toBeUndefined();
   });
+
+  it('reaches the project of a door through its opening and wall, and of a declared type (#14634)', () => {
+    const edges: Partial<Record<EdgeKey, number[]>> = {
+      [`600:${RelationshipType.FillsElement}:inverse`]: [610],
+      [`610:${RelationshipType.VoidsElement}:inverse`]: [620],
+      [`620:${RelationshipType.ContainsElements}:inverse`]: [630],
+      [`630:${RelationshipType.Aggregates}:inverse`]: [101],
+      [`640:${RelationshipType.Declares}:inverse`]: [101],
+    };
+    expect(resolve(edges, 610)).toBe(101);
+    expect(resolve(edges, 600)).toBe(101);
+    expect(resolve(edges, 640)).toBe(101);
+  });
+
+  it('takes the earliest project of the file when several are reached, by whatever way (#14634)', () => {
+    const edges: Partial<Record<EdgeKey, number[]>> = {
+      [`700:${RelationshipType.ContainsElements}:inverse`]: [710, 720],
+      [`710:${RelationshipType.Aggregates}:inverse`]: [101],
+      [`720:${RelationshipType.Aggregates}:inverse`]: [730],
+      [`730:${RelationshipType.Aggregates}:inverse`]: [1],
+    };
+    expect(resolve(edges, 700)).toBe(1);
+    // A project is an end of the way, not a step on it.
+    expect(resolve({ [`101:${RelationshipType.Aggregates}:inverse`]: [1] }, 101)).toBe(101);
+  });
+
+  it('asks an object of the type when the way up ends in no project (#14634)', () => {
+    const edges: Partial<Record<EdgeKey, number[]>> = {
+      // Declared to a project library, which belongs to no project.
+      [`800:${RelationshipType.Declares}:inverse`]: [810],
+      [`800:${RelationshipType.DefinesByType}:forward`]: [820],
+      [`820:${RelationshipType.ContainsElements}:inverse`]: [830],
+      [`830:${RelationshipType.Aggregates}:inverse`]: [101],
+    };
+    expect(resolve(edges, 800)).toBe(101);
+  });
 });

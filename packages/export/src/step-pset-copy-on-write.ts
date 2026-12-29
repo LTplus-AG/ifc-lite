@@ -26,6 +26,7 @@
 
 import { deletePassesThroughMember, removedMemberIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
+import { retainReusedMember } from './step-shared-atom-retention.js';
 import type { ExportPass } from './step-export-types.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { splitRelation, splitRelationIds, type DefinedRelation } from './step-relation-splits.js';
@@ -39,6 +40,7 @@ import {
 import { isTypeClass } from './type-owned-psets.js';
 import { isOmittedFromPassOutput } from './step-omission-predicates.js';
 import { reusedMember } from './step-renamed-members.js';
+import { sourceRecordKeepsKind, sourceRecordKeepsUnit } from './step-property-unit-compat.js';
 import type { LiveMember } from './step-pset-live-members.js';
 import { readLeadingGuid } from './merged-guid.js';
 
@@ -153,6 +155,10 @@ export class SharedSetDetachments {
         memberIds = getSourcePropertyIdsInSet(ctx, setId);
       }
       for (const memberId of memberIds) pass.skipPropertySetIds.add(memberId);
+      if (pass.allowedEntityIds !== null) {
+        const original = pass.effective.hasSourceMutation?.(setId) ? getSourcePropertyIdsInSet(ctx, setId) : memberIds;
+        for (const memberId of original) pass.sourceMembersOfWithheldSets.add(memberId);
+      }
     };
     const candidates = new Set(this.typeOwned.keys());
     const mint = splitRelationIds(pass, ctx);
@@ -351,7 +357,11 @@ export function editedSourceMemberUnits(
     const slot = type === 'IFCPROPERTYBOUNDEDVALUE' ? 4
       : type === 'IFCPROPERTYSINGLEVALUE' || type === 'IFCPROPERTYLISTVALUE' ? 3 : -1;
     // A rename pinned to another source id keeps this occurrence's slot as null, so later occurrences stay aligned.
-    const donates = mutation.renamedFrom?.sourceId === undefined || mutation.renamedFrom.sourceId === id;
+    const donates = (mutation.renamedFrom?.sourceId === undefined || mutation.renamedFrom.sourceId === id)
+      // A rename alone changes no value, so also a text keeps the unit it has in the file.
+      && (mutation.renamedFrom && !mutation.renamedFrom.edited
+        ? sourceRecordKeepsKind(record, mutation.valueType, mutation.dataType)
+        : sourceRecordKeepsUnit(record, mutation.valueType, mutation.dataType, mutation.value));
     const unitRef = donates && reusable !== false && slot >= 0 ? record.attributes[slot] : undefined;
     const unit = typeof unitRef === 'number' ? unitRef : null;
     const list = units.get(name);
@@ -368,7 +378,7 @@ export function editedSourceMemberUnits(
  * edit, and the copy would then name a line nobody wrote.
  */
 export function retainReusedSourceMembers(pass: ExportPass): void {
-  for (const { psets, sourceMembers } of pass.newPropertySets) {
+  for (const { entityId, psets, sourceMembers } of pass.newPropertySets) {
     if (!sourceMembers) continue;
     for (const pset of psets) {
       const members = sourceMembers.get(pset.name);
@@ -381,7 +391,7 @@ export function retainReusedSourceMembers(pass: ExportPass): void {
         occurrences.set(prop.name, index + 1);
         // A renamed copy references its own new id; retainSharedAtoms protects surviving shared sets.
         const row = rows[index];
-        if (row?.name === prop.name && !row.losesUnit) pass.skipPropertySetIds.delete(row.id);
+        if (row?.name === prop.name && !row.losesUnit) retainReusedMember(pass, entityId, row.id);
       }
     }
   }

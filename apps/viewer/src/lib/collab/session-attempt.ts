@@ -65,12 +65,14 @@ export function collabAttemptApis(collab: CollabModule): CollabAttemptApis {
       createEntity: (doc, path, options) => {
         collab.createEntity(doc, path, options);
       },
+      getEntityPlacement: collab.getEntityPlacement,
       XFORMOP_KEY: collab.USD_XFORMOP,
       placementFromXformOp: (value) => {
         const xform = value as { transform?: number[][] } | undefined;
         if (!xform || !Array.isArray(xform.transform)) return null;
         return collab.matrixToPlacement(xform.transform);
       },
+      declaredQuantity: collab.declaredQuantity,
       PROPERTY_TYPE_NAMES: collab.PROPERTY_TYPE_NAMES,
     },
     tree: { setChild: collab.setChild, removeChild: collab.removeChild },
@@ -110,6 +112,8 @@ function runCleanup(cleanup: () => void): void {
 
 /** Cumulative room placement applied to a model's own IFC file (model axes, Y-up). */
 export interface FilePlacement {
+  /** Last accepted target when a yaw-only edit skipped a subthreshold translation. */
+  reference?: [number, number, number];
   move: [number, number, number];
   yaw: number;
 }
@@ -125,11 +129,31 @@ export interface StoreRoomPlacements {
   yaw: Map<number, number>;
 }
 
-/** Snapshot of file placements captured when a remesh reads the IFC store. */
-export type BakedFilePlacement = (roomId: string, entityId: number) => FilePlacement;
+/** The baked model-space move includes its inherited part. Room bookkeeping still records each edit only on its owner. */
+type BakedPlacement = FilePlacement & { ownMove: FilePlacement['move']; carrierYaws: Array<[number, number]> };
+export type BakedFilePlacement = (roomId: string, entityId: number) => BakedPlacement;
 
 const ZERO_FILE_PLACEMENT: FilePlacement = { move: [0, 0, 0], yaw: 0 };
 const rememberedByStore = new WeakMap<IfcDataStore, Map<string, StoreRoomPlacements>>();
+
+/** Own room placement plus translations and per-carrier yaws inherited through the file's placement chain. */
+export function filePlacementWithCarriedMove(
+  file: ReadonlyMap<number, FilePlacement>, id: number, carriers: (id: number) => Iterable<number>,
+): BakedPlacement {
+  const own = file.get(id) ?? ZERO_FILE_PLACEMENT;
+  const move: FilePlacement['move'] = [...own.move];
+  const carrierYaws: Array<[number, number]> = [];
+  if (file.size > 0) for (const parent of carriers(id)) {
+    const carried = file.get(parent);
+    if (!carried) continue;
+    for (let axis = 0; axis < 3; axis++) move[axis] += carried.move[axis];
+    if (Math.abs(Math.atan2(Math.sin(carried.yaw), Math.cos(carried.yaw))) > 1e-4) {
+      carrierYaws.push([parent, carried.yaw]);
+    }
+  }
+  carrierYaws.sort((a, b) => a[0] - b[0]);
+  return { move, yaw: own.yaw, ownMove: [...own.move], carrierYaws };
+}
 
 /**
  * Snapshot what room moves are currently in `store`'s file for `entityIds` so
@@ -139,22 +163,23 @@ const rememberedByStore = new WeakMap<IfcDataStore, Map<string, StoreRoomPlaceme
 export function snapshotFilePlacements(
   store: IfcDataStore,
   entityIds: Iterable<number>,
+  carriers: (id: number) => Iterable<number>,
 ): BakedFilePlacement {
   const rooms = rememberedByStore.get(store);
-  if (!rooms || rooms.size === 0) return () => ({ move: [0, 0, 0], yaw: 0 });
+  const empty = (): BakedPlacement => ({ move: [0, 0, 0], yaw: 0, ownMove: [0, 0, 0], carrierYaws: [] });
+  if (!rooms || rooms.size === 0) return empty;
   const ids = [...entityIds];
-  const captured = new Map<string, Map<number, FilePlacement>>();
+  const captured = new Map<string, Map<number, BakedPlacement>>();
   for (const [roomId, entry] of rooms) {
-    const map = new Map<number, FilePlacement>();
-    for (const id of ids) {
-      const current = entry.file.get(id);
-      if (current) map.set(id, { move: [...current.move], yaw: current.yaw });
-    }
+    const map = new Map<number, BakedPlacement>();
+    for (const id of ids) map.set(id, filePlacementWithCarriedMove(entry.file, id, carriers));
     if (map.size > 0) captured.set(roomId, map);
   }
   return (roomId, entityId) => {
     const found = captured.get(roomId)?.get(entityId);
-    return found ? { move: [...found.move], yaw: found.yaw } : { move: [...ZERO_FILE_PLACEMENT.move], yaw: 0 };
+    return found
+      ? { move: [...found.move], yaw: found.yaw, ownMove: [...found.ownMove], carrierYaws: found.carrierYaws.map(([p, y]) => [p, y]) }
+      : empty();
   };
 }
 
@@ -171,6 +196,8 @@ export class CollabAttempt {
   readonly placementAppliedYaw = new Map<number, number>();
   /** The names of the elements (keyed by globalId) whose placement by others is not in that file. */
   readonly placementLeftOut = new Map<number, string>();
+  /** How many shapes were sent for each entity path. Uploads can end in another order: only the newest is published. */
+  private readonly shapesSent = new Map<string, number>();
   apis: CollabAttemptApis | null = null;
   private sessionRef: CollabSession | null = null;
   private retired = false;
@@ -209,6 +236,13 @@ export class CollabAttempt {
     }
     this.sessionRef = session;
     return true;
+  }
+
+  /** Note that a shape is sent for `path`. The answer tells whether a newer one was sent since. */
+  sendShape(path: string): () => boolean {
+    const number = (this.shapesSent.get(path) ?? 0) + 1;
+    this.shapesSent.set(path, number);
+    return () => this.shapesSent.get(path) !== number;
   }
 
   /** Run `cleanup` when this attempt retires — at once if it already has. */

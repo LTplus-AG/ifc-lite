@@ -1627,3 +1627,96 @@ fn asymmetric_rebate_exposes_only_the_difference_of_adjacent_profiles_13373() {
         assert!((area + sign * 1.125).abs() < 2e-5, "{area}");
     }
 }
+
+/// Helper: `(pos_z_area, neg_z_area)` of triangles on horizontal plane `z0`
+/// whose centroids lie strictly inside `(lo[0]..hi[0]) × (lo[1]..hi[1])`.
+fn horizontal_footprint_areas(tris: &[PTri], z0: f64, lo: [f64; 2], hi: [f64; 2]) -> (f64, f64) {
+    let (mut pos, mut neg) = (0.0, 0.0);
+    for t in tris {
+        if !t.p.iter().all(|p| (p[2] - z0).abs() < 1.0e-6) {
+            continue;
+        }
+        let cx = (t.p[0][0] + t.p[1][0] + t.p[2][0]) / 3.0;
+        let cy = (t.p[0][1] + t.p[1][1] + t.p[2][1]) / 3.0;
+        if cx <= lo[0] || cx >= hi[0] || cy <= lo[1] || cy >= hi[1] {
+            continue;
+        }
+        let e1 = [t.p[1][0] - t.p[0][0], t.p[1][1] - t.p[0][1]];
+        let e2 = [t.p[2][0] - t.p[0][0], t.p[2][1] - t.p[0][1]];
+        let signed = 0.5 * (e1[0] * e2[1] - e1[1] * e2[0]);
+        if signed > 0.0 {
+            pos += signed;
+        } else {
+            neg += -signed;
+        }
+    }
+    (pos, neg)
+}
+
+/// Flush `-d` lower skin with lower cap extension blocked by a disjoint body
+/// inside the footprint must still register a coplanar hit and leave the
+/// recess mouth open (neither retained `-Z` skin nor opposing `+Z` cap).
+#[test]
+fn coplanar_cut_prism_mode_lower_cap_removes_minus_d_skin_without_opposing_cap() {
+    use super::cut::cut_prism_mode;
+    use super::extension::extend_prism_caps_mode;
+
+    let mut host = host_box([0.0, 0.0, 0.0], [4.0, 4.0, 1.0]);
+    host.extend(host_box([1.5, 1.5, -0.03], [2.5, 2.5, -0.02]));
+    let aabbs: Vec<(V3, V3)> = host.iter().map(PTri::aabb).collect();
+
+    let mut pf = rect_stack(&[0.0, 0.5], &[([1.0, 1.0], [3.0, 3.0])]);
+    let mut used_ext = false;
+    let existing = extend_prism_caps_mode(&mut pf, &host, &aabbs, true, &mut used_ext);
+    assert!(
+        pf.d0().abs() < 1.0e-12,
+        "disjoint blocker must keep lower cap at z=0, got {}",
+        pf.d0()
+    );
+
+    let out = cut_prism_mode(&host, &pf, existing, true, &mut used_ext)
+        .expect("cut_prism_mode succeeds");
+    assert!(used_ext, "flush -d lower skin must register a coplanar hit");
+
+    let (pos_z, neg_z) = horizontal_footprint_areas(&out, 0.0, [1.0, 1.0], [3.0, 3.0]);
+    assert!(
+        pos_z < 1.0e-6 && neg_z < 1.0e-6,
+        "recess mouth at z=0 must have neither opposing +Z cap nor retained -Z skin (got +Z={pos_z}, -Z={neg_z})"
+    );
+}
+
+/// Cutting two touching boxes from below up to their shared z=1 interface must
+/// remove the lower box's `+Z` top inside the footprint, retain the upper
+/// box's `-Z` bottom once, and suppress any duplicate `-Z` reveal cap.
+#[test]
+fn coplanar_cut_prism_mode_touching_boxes_suppresses_duplicate_minus_z_cap() {
+    use super::cut::cut_prism_mode;
+    use super::extension::extend_prism_caps_mode;
+
+    let mut host = host_box([0.0, 0.0, 0.0], [4.0, 4.0, 1.0]);
+    host.extend(host_box([0.0, 0.0, 1.0], [4.0, 4.0, 2.0]));
+    let aabbs: Vec<(V3, V3)> = host.iter().map(PTri::aabb).collect();
+
+    let mut pf = rect_stack(&[-0.5, 1.0], &[([1.0, 1.0], [3.0, 3.0])]);
+    let mut used_ext = false;
+    let _ = extend_prism_caps_mode(&mut pf, &host, &aabbs, true, &mut used_ext);
+    assert!(
+        (pf.d1() - 1.0).abs() < 1.0e-12,
+        "touching upper box must keep upper cap at z=1, got {}",
+        pf.d1()
+    );
+
+    let out = cut_prism_mode(&host, &pf, [None; 2], true, &mut used_ext)
+        .expect("cut_prism_mode succeeds");
+    assert!(used_ext, "coplanar touching interface must register a coplanar hit");
+
+    let (pos_z, neg_z) = horizontal_footprint_areas(&out, 1.0, [1.0, 1.0], [3.0, 3.0]);
+    assert!(
+        pos_z < 1.0e-6,
+        "lower box +Z top inside footprint must be removed (got +Z={pos_z})"
+    );
+    assert!(
+        (neg_z - 4.0).abs() < 1.0e-5,
+        "upper box -Z face must appear once (4.0 m2), not duplicated (got -Z={neg_z})"
+    );
+}

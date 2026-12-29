@@ -74,6 +74,7 @@ export abstract class SceneCore {
   authoredGeneration = 0;
   // Bumped wherever what a CPU pick can hit changes: see getPickGeometryRevision() (#8998).
   private pickGeometryRevision = 0;
+  private pickHitsKept = 0; // those of its bumps that called no earlier hit into question: see getPickIdentityRevision()
   releasedMembership?: ReleasedMembershipHooks; clearEpoch = 0; replayEpoch = 0; // hooks: a released-scene recovery installs them; clear() moves clearEpoch (new content); every flat clear (reshape, recovery reset) moves replayEpoch (#10264)
   triangleCounts = new SceneTriangleCounts();
   protected geometryChanges = new GeometryChangeSignal();
@@ -83,7 +84,15 @@ export abstract class SceneCore {
     private readonly canPickSnapshot?: (withInstanced: boolean) => boolean,
     readonly reportInstanceRecoveryFailure?: (error: unknown) => void,
   ) {}
-  bumpPickGeometryRevision(): void { this.pickGeometryRevision++; this.geometryChanges.changed(); }
+  /**
+   * `hits` is 'keep' when every element drawn before is still there, with the same id, place and visibility:
+   * a rebuild or upload of the same geometry, a release of its CPU copy, or elements added.
+   */
+  bumpPickGeometryRevision(hits: 'void' | 'keep' = 'void'): void {
+    this.pickGeometryRevision++;
+    if (hits === 'keep') this.pickHitsKept++;
+    this.geometryChanges.changed();
+  }
   onGeometryChange(listener: () => void): () => void { return this.geometryChanges.subscribe(listener); }
   private triangleCountHost() { return { instances: this.instancedEntityMap, templates: this.instancedTemplates, direct: this.snapshots.directTriangles }; }
   getTriangleCounts(): ReadonlyMap<number, number> | null { return this.triangleCounts.read(this.triangleCountHost(), this.pickGeometryRevision, this.snapshots.hydrating); }
@@ -134,6 +143,8 @@ export abstract class SceneCore {
       get instancedTemplates() { return owner.instancedTemplates; },
       get instancedTemplateCpu() { return owner.instancedTemplateCpu; },
       get instancedEntityMap() { return owner.instancedEntityMap; },
+      get instancedEntityRevision() { return owner.instancedEntityRevision; },
+      uniformGhost: null,
       get instancedDevice() { return owner.instancedDevice; },
       get instancePool() { return owner.instancePool; },
       get instanceSuppression() { return owner.instanceSuppression; },
@@ -293,11 +304,15 @@ export abstract class SceneCore {
 
   geometryReleased: boolean = false;
   ephemeralStreamingMode: boolean = false;
+  ephemeralConsolidate: boolean = false;
 
   arenaCopySource = false;
 
   /** Changes whenever what a CPU pick (raycast, snap) can hit may have changed: pieces added or dropped, their positions, the batch and textured lists the pick walks, instances. Selection highlight meshes, recolours and GPU or host residency demotion keep it (#8998). */
   getPickGeometryRevision(): number { return this.pickGeometryRevision; }
+
+  /** @internal Moves when a GPU pick already in flight may name an element that was edited, removed, moved, hidden or relabelled (#15593). A rebuild of the same elements keeps it. */
+  getPickIdentityRevision(): number { return this.pickGeometryRevision - this.pickHitsKept; }
 
   protected externalGpuBytesProvider: (() => number) | null = null;
 

@@ -49,7 +49,7 @@ export function smallVoidClass(reader: AnchorEntityReader, view?: MutablePropert
  * maintained by mutation maps, including nested drafts and escaped arrays. */
 export function hostOpeningCandidates(store: IfcDataStore, host: number, view?: MutablePropertyView | null): Iterable<number> {
   const reader = new AnchorEntityReader(store, view);
-  if (!view || typeof view.getNewEntityReferenceSlotIds !== 'function') return reader.ids(TYPE);
+  if (store.sharedFile || !view || typeof view.getNewEntityReferenceSlotIds !== 'function') return reader.ids(TYPE);
   // Same contract as the projection path below: this host's voids plus
   // unresolved targets, in canonical order. Unreadable rows stay candidates.
   const small = smallVoidClass(reader, view);

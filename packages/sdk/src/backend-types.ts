@@ -43,6 +43,7 @@ import type {
   FileAttachmentInfo,
   MaterialData,
   ModelInfo,
+  ProjectUnitsData,
   PropertySetData,
   QuantitySetData,
   QueryDescriptor,
@@ -61,6 +62,7 @@ import type {
 export interface ModelBackendMethods {
   list(): ModelInfo[];
   activeId(): string | null;
+  units?(modelId?: string): ProjectUnitsData | null;
   bounds?(ref: EntityRef): Promise<AABB | null>;
   loadIfc(content: string, filename: string): void;
 }
@@ -72,6 +74,8 @@ export interface QueryBackendMethods {
   attributes(ref: EntityRef): EntityAttributeData[];
   properties(ref: EntityRef): PropertySetData[];
   quantities(ref: EntityRef): QuantitySetData[];
+  /** Optional owning-project length/area/volume units for `ref`; falls back to `model.units(ref.modelId)` when absent. */
+  entityUnits?(ref: EntityRef): ProjectUnitsData | null;
   classifications(ref: EntityRef): ClassificationData[];
   materials(ref: EntityRef): MaterialData | null;
   typeProperties(ref: EntityRef): TypePropertiesData | null;
@@ -121,6 +125,7 @@ export interface ViewerBackendMethods {
 
 export interface MutateBackendMethods {
   setProperty(ref: EntityRef, psetName: string, propName: string, value: string | number | boolean, dataType?: string): void;
+  /** Set a root IFC attribute; pass `'$'` to clear an optional attribute to STEP unset (`$`). */
   setAttribute(ref: EntityRef, attrName: string, value: string): void;
   deleteProperty(ref: EntityRef, psetName: string, propName: string): void;
   batchBegin(label: string): void;
@@ -184,6 +189,16 @@ export interface ExportBackendMethods {
    * `Room2D` plates). Optional — present only on geometry-capable backends.
    */
   dfjson?(name?: string): Promise<string>;
+  /**
+   * Export the model as a phone-ready, uncompressed 64-byte-aligned USDZ archive.
+   * Optional — present only on geometry-capable backends.
+   */
+  usdz?(options?: import('@ifc-lite/export').UsdzExportOptions): Promise<Uint8Array>;
+  /**
+   * Export the model for daylight simulation as Radiance files (.rad, .sky, .pts, .rif).
+   * Optional — present only on geometry-capable backends.
+   */
+  radiance?(options?: import('@ifc-lite/export').RadianceExportOptions): Promise<import('@ifc-lite/export').RadianceExportResult>;
 }
 
 export interface LensBackendMethods {

@@ -120,3 +120,32 @@ export function computeActiveProductIds(
   }
   return active;
 }
+
+/**
+ * Cycle-safe BFS over a task and all reachable descendants for deletion
+ * (#15624). Shared by `deleteTask` and `TaskEditCard` so the confirmation
+ * prompt counts the exact recursive subtree that confirming will delete.
+ */
+export function collectTaskDeletionPlan(
+  tasks: ReadonlyArray<Pick<ScheduleTaskInfo, 'globalId' | 'childGlobalIds'>>,
+  globalId: string,
+): { doomedIds: Set<string>; descendantCount: number } {
+  const byId = new Map(tasks.map(t => [t.globalId, t] as const));
+  const doomedIds = new Set<string>();
+  if (!byId.has(globalId)) return { doomedIds, descendantCount: 0 };
+  const queue: string[] = [globalId];
+  let head = 0;
+  let descendantCount = 0;
+  while (head < queue.length) {
+    const g = queue[head++];
+    if (doomedIds.has(g)) continue;
+    doomedIds.add(g);
+    const task = byId.get(g);
+    if (!task) continue;
+    if (g !== globalId) descendantCount++;
+    for (const child of task.childGlobalIds) {
+      if (!doomedIds.has(child)) queue.push(child);
+    }
+  }
+  return { doomedIds, descendantCount };
+}

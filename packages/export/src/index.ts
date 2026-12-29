@@ -16,6 +16,7 @@ export { ParquetExporter, type ParquetExportOptions } from './parquet-exporter.j
 export { StepExporter, exportToStep, type StepExportOptions, type StepExportResult, type StepExportProgress } from './step-exporter.js';
 export type { ChangedValue } from './changed-integer-values.js';
 export type { RecordWarning } from './record-warnings.js';
+export { leftOutDetail, type ExportWarningCode, type ExportWarningDetail } from './export-warning-details.js';
 export { isGeorefRefusal } from './step-coordinate-options.js';
 export { mergeWarningLabel } from './merged-bake.js';
 export { isExpressibleMapUnit } from './step-map-unit.js';
@@ -158,3 +159,64 @@ export { exportEnergyArtifact } from './energy-artifact.js';
 export { exportRustArtifact } from './rust-artifact.js';
 export { skipStepTrivia } from './step-slot-grammar.js';
 export { frameArgs, literalClosedCleanly, stepArgumentListOpenInBytes, stepRecordFrame } from './step-record-frame.js';
+
+export {
+  USDZ_DEFAULTS,
+  UsdzExportError,
+  type UsdzExportErrorCode,
+  type UsdzUnits,
+  type UsdzUpAxis,
+  type UsdzArchiveEntry,
+  type UsdzArchiveEntryInfo,
+  type UsdzArchiveReport,
+  type UsdzExportOptions,
+  type UsdzExportResult,
+} from './usdz-types.js';
+export { writeUsdzArchive, readUsdzArchive } from './usdz-archive.js';
+export { encodeRgbaToPng, detectImageExtension } from './usdz-png.js';
+export {
+  packageUsdaToUsdz,
+  exportMeshesToUsdz,
+  exportUsdzFromIfc,
+  normalizeUsdzArchiveResources,
+  type UsdzArchiveResourceSource,
+} from './usdz-exporter.js';
+
+// Radiance daylight simulation export
+export {
+  RADIANCE_DEFAULTS,
+  RadianceExportError,
+  type RadianceExportErrorCode,
+  type RadianceSkyType,
+  type RadianceSunAngles,
+  type RadianceExportOptions,
+  type RadianceMaterialPrimitive,
+  type RadianceMaterialInfo,
+  type RadianceSkyInfo,
+  type RadianceSensorPoint,
+  type RadianceSpaceGrid,
+  type RadianceExportStats,
+  type RadianceExportResult,
+  type ParsedRadianceMaterial,
+  type ParsedRadiancePolygon,
+  type ParsedRadianceBundle,
+} from './radiance-types.js';
+export {
+  RadianceMaterialLibrary,
+  srgbToLinear,
+  radiancePhotopicValue,
+  transmittanceToTransmissivity,
+  transmissivityToTransmittance,
+} from './radiance-materials.js';
+export { generateRadianceSky, type GeneratedRadianceSky } from './radiance-sky.js';
+export {
+  generateSpaceSensorGrids,
+  formatRadiancePts,
+  parseRadiancePts,
+  validateSensorGridConfig,
+  viewerPointToRadianceZUp,
+  type SensorGridConfig,
+  type SpaceMetadata,
+} from './radiance-sensors.js';
+export { exportRadianceFromMeshes, exportRadianceFromIfc } from './radiance-exporter.js';
+export { packRadianceBundle, parseRadianceRad, parseRadianceBundle } from './radiance-bundle.js';

@@ -4,6 +4,7 @@
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { authoredText } from '@/utils/authoredText';
 
 /** Live entity `Name` across parsed columns and mutation overlay (positional slot 2). */
 export function effectiveTreeEntityName(
@@ -12,12 +13,15 @@ export function effectiveTreeEntityName(
   expressId: number,
   fallback = `#${expressId}`,
 ): string {
-  const authoredName = view?.getNewEntity(expressId)?.attributes[2] ?? store.entities.getName(expressId);
+  const created = view?.getNewEntity(expressId);
   const editedName = view?.getAttributeMutationsForEntity(expressId)
     .find((mutation) => mutation.name === 'Name')?.value;
   const positionalName = view?.getPositionalMutationsForEntity(expressId)?.get(2);
-  const effectiveName = positionalName !== undefined ? positionalName
-    : editedName !== undefined ? editedName : authoredName;
+  const raw = positionalName !== undefined ? positionalName
+    : editedName !== undefined ? editedName : created?.attributes[2];
+  // Parsed names are already decoded. Only a bare overlay token clears Name.
+  if (raw === '$') return fallback;
+  const effectiveName = raw === undefined && !created ? store.entities.getName(expressId) : authoredText(raw);
   return typeof effectiveName === 'string' && effectiveName.length > 0
     ? effectiveName : fallback;
 }

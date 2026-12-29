@@ -28,6 +28,7 @@ import { authoringCounts, previewModelAuthoring, type AuthoringRow, type Authori
 import { commitModelAuthoring, writableRows } from '@/lib/actions/model-authoring-commit';
 import { prepareReviewedAlignments } from '@/lib/actions/model-authoring-align';
 import { authoringGhosts } from '@/lib/actions/model-authoring-ghost';
+import { readToolShapes } from '@/lib/geometry-backing/tool-shapes';
 import type { ModelChangeReceipt } from '@/lib/actions/model-change-commit';
 import { modelChangeLibrary } from '@/lib/actions/receipts';
 import { captureValidationBefore } from '@/lib/actions/validation-verdicts';
@@ -39,6 +40,9 @@ const AUTHORING_STATUS: Record<AuthoringRowStatus, { key: TranslationKey; tone: 
   invalid: { key: 'modelAuthoring.status.invalid', tone: 'border border-transparent bg-warn-surface text-warn' },
   blocked: { key: 'modelAuthoring.status.blocked', tone: 'border border-transparent bg-muted text-muted-foreground' },
 };
+
+/** Operations whose preview is made from the element's own meshes. */
+const GHOSTED_AS_DRAWN: ReadonlySet<string> = new Set(['element.move', 'element.rotate', 'element.copy', 'element.array', 'element.delete']);
 
 function Row({ row, batch, checked, onToggle }: { row: AuthoringRow; batch: ModelAuthoringBatch; checked: boolean; onToggle: (on: boolean) => void }) {
   const checkboxId = useId();
@@ -76,7 +80,8 @@ export function ModelAuthoringReview({ batch, origin }: { batch: ModelAuthoringB
   const [preparedVersion, setPreparedVersion] = useState(0);
   const [preparing, setPreparing] = useState(false);
   const preparation = useRef<AbortController | null>(null);
-  useEffect(() => () => preparation.current?.abort(), [batch]);
+  const shapes = useRef<AbortController | null>(null);
+  useEffect(() => () => { preparation.current?.abort(); shapes.current?.abort(); }, [batch]);
   // Recomputed whenever the model or edit gate changes, so statuses (and the dry run) are always current.
   const preview = useMemo(() => previewModelAuthoring(useViewerStore.getState(), batch),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the preview reads the live store; these are its inputs
@@ -98,6 +103,14 @@ export function ModelAuthoringReview({ batch, origin }: { batch: ModelAuthoringB
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `approved` is derived from these
   }, [showGhosts, preview, excluded]);
 
+  const toggleGhosts = () => {
+    shapes.current?.abort();
+    setGhosts(!ghosts);
+    if (ghosts) return;
+    // These ghosts are the element itself, moved or copied. A reopened model has it in its stored copy; once it is read, `models` changes and the ghosts follow (#14770).
+    shapes.current = new AbortController();
+    void readToolShapes(useViewerStore, chosen.flatMap((row) => row.modelId && GHOSTED_AS_DRAWN.has(row.op.op) ? [row.modelId] : []), shapes.current.signal);
+  };
   const prepareAlignment = async () => {
     preparation.current?.abort();
     const controller = new AbortController(); preparation.current = controller; setPreparing(true);
@@ -151,7 +164,7 @@ export function ModelAuthoringReview({ batch, origin }: { batch: ModelAuthoringB
       </Button>}
       {!receipt && <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" className="h-7" disabled={approved.size === 0} onClick={apply}>{t('modelAuthoring.apply', { count: approved.size })}</Button>
-        <Button size="sm" variant="outline" className="h-7" aria-pressed={ghosts} disabled={approved.size === 0} onClick={() => setGhosts((on) => !on)}>
+        <Button size="sm" variant="outline" className="h-7" aria-pressed={ghosts} disabled={approved.size === 0} onClick={toggleGhosts}>
           <Box className="h-3 w-3 mr-1" aria-hidden="true" />{t(ghosts ? 'modelAuthoring.previewHide' : 'modelAuthoring.previewShow')}
         </Button>
       </div>}

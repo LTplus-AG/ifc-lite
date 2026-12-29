@@ -4,7 +4,8 @@
 
 import type { QuantitySet } from '@ifc-lite/data';
 import type { QuantityOverlayContext } from './quantity-overlay-ops.js';
-import { generateMutationId, quantityKey, type Mutation, type QuantityMutation } from './types.js';
+import { overlayRowKey, overlayRowsOfSet } from './overlay-row-key.js';
+import { generateMutationId, type Mutation, type QuantityMutation } from './types.js';
 
 export interface QuantityMemberDeleteState {
   modelId: string;
@@ -54,7 +55,9 @@ export interface QuantitySetDeleteState {
   baseQsets: QuantitySet[];
   entityQsets?: Map<string, QuantitySet>;
   deleteEntityQsets(): void;
-  deleteMutation(name: string): void;
+  /** Removes the values written in the set, also of members that the session added to a set of the file.
+   * Marks of deleted members stay: a reader that comes later still needs them. */
+  deleteValues(): void;
   maskSet(): void;
   setMutation(name: string): void;
   mutationId(): string;
@@ -64,12 +67,8 @@ export interface QuantitySetDeleteState {
 /** Delete a complete quantity set from both base and in-session overlays. */
 export function deleteQuantitySetOverlay(state: QuantitySetDeleteState): Mutation {
   const { entityId, qsetName, entityQsets } = state;
-  const inSession = entityQsets?.get(qsetName);
-  if (entityQsets && inSession) {
-    entityQsets.delete(qsetName);
-    if (entityQsets.size === 0) state.deleteEntityQsets();
-    for (const quantity of inSession.quantities) state.deleteMutation(quantity.name);
-  }
+  state.deleteValues();
+  if (entityQsets?.delete(qsetName) && entityQsets.size === 0) state.deleteEntityQsets();
   for (const qset of state.baseQsets) {
     if (qset.name !== qsetName) continue;
     state.maskSet();
@@ -95,6 +94,8 @@ export function deleteQuantityOverlay(
 ): Mutation | null {
   ctx.refuseParameterValues(entityId, qsetName, 'delete from');
   const before = ctx.captureSetOverlay('quantity', entityId, qsetName);
+  // Without a reader the file may hold this quantity too, unless the whole set is already masked (#14977).
+  const mark = markDeleted || (!skipHistory && !ctx.hasQuantityBase() && !ctx.deletedQsets.has(`${entityId}:${qsetName}`));
   const deleted = deleteQuantityMember({
     modelId: ctx.modelId,
     entityId,
@@ -104,7 +105,7 @@ export function deleteQuantityOverlay(
     entityQsets: ctx.newQsets.get(entityId),
     setMutation: (key, mutation) => ctx.setQuantityMutation(entityId, key, mutation, [qsetName, quantName]),
     deleteMutation: key => {
-      if (markDeleted) ctx.setQuantityMutation(entityId, key, { operation: 'DELETE' }, [qsetName, quantName]);
+      if (mark) ctx.setQuantityMutation(entityId, key, { operation: 'DELETE' }, [qsetName, quantName]);
       else ctx.deleteQuantityMutation(entityId, key);
     },
     deleteEntityQsets: () => { ctx.newQsets.delete(entityId); },
@@ -113,9 +114,9 @@ export function deleteQuantityOverlay(
       if (!skipHistory) ctx.pushHistory(mutation);
     },
     mutationId: generateMutationId,
-    key: () => quantityKey(entityId, qsetName, quantName),
+    key: () => overlayRowKey(entityId, qsetName, quantName),
   });
-  if (!deleted && markDeleted) ctx.setQuantityMutation(entityId, quantityKey(entityId, qsetName, quantName), { operation: 'DELETE' }, [qsetName, quantName]);
+  if (!deleted && markDeleted) ctx.setQuantityMutation(entityId, overlayRowKey(entityId, qsetName, quantName), { operation: 'DELETE' }, [qsetName, quantName]);
   return deleted;
 }
 
@@ -134,9 +135,13 @@ export function deleteQuantitySetOverlayOp(
     baseQsets: ctx.getBaseQuantitiesForEntity(entityId),
     entityQsets: ctx.newQsets.get(entityId),
     deleteEntityQsets: () => { ctx.newQsets.delete(entityId); },
-    deleteMutation: name => { ctx.deleteQuantityMutation(entityId, quantityKey(entityId, qsetName, name)); },
+    deleteValues: () => {
+      for (const key of overlayRowsOfSet(ctx.quantityKeysByEntity.get(entityId), entityId, qsetName)) {
+        if (ctx.quantityMutations.get(key)?.operation === 'SET') ctx.deleteQuantityMutation(entityId, key);
+      }
+    },
     maskSet: () => { ctx.deletedQsets.add(`${entityId}:${qsetName}`); },
-    setMutation: name => ctx.setQuantityMutation(entityId, quantityKey(entityId, qsetName, name), { operation: 'DELETE' }, [qsetName, name]),
+    setMutation: name => ctx.setQuantityMutation(entityId, overlayRowKey(entityId, qsetName, name), { operation: 'DELETE' }, [qsetName, name]),
     mutationId: generateMutationId,
     pushHistory: mutation => {
       ctx.stampSetOverlay(mutation, before);

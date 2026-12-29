@@ -1,6 +1,6 @@
 # @ifc-lite/export
 
-Export formats for IFClite. Writes Apache Parquet (Arrow-based internally), IFC STEP (with mutations applied), IFC5 IFCX (JSON + USD geometry), and lightweight LOD0/LOD1 envelopes — all from a single parsed `IfcDataStore`.
+Export formats for IFClite. Writes Apache Parquet (Arrow-based internally), IFC STEP (with mutations applied), IFC5 IFCX (JSON + USD geometry), phone-ready USDZ archives (`.usdz`), Radiance daylight simulation bundles (`.rad`, `sky.rad`, `.pts`, `.rif`), and lightweight LOD0/LOD1 envelopes — all from a single parsed `IfcDataStore`.
 
 > **glTF/GLB, CSV and JSON-LD moved to Rust.** They are now assembled by the `ifc-lite-export` crate and reached through `GeometryProcessor` in [`@ifc-lite/geometry`](../geometry); the standalone `GLTFExporter`/`CSVExporter`/`JSONLDExporter` classes were retired.
 
@@ -118,6 +118,8 @@ const bos = await exporter.exportBOS();
 // …or a single table on its own
 //   tableName ∈ entities|properties|quantities|relationships|strings|vertices|indices|meshes
 const entities = await exporter.exportTable('entities');
+
+// In the quantities table, Value * UnitSiScale is the size in SI units
 
 // Parquet is columnar and compressed, so tables are much smaller than JSON
 // Loadable directly from DuckDB, Polars, pandas, BigQuery, …

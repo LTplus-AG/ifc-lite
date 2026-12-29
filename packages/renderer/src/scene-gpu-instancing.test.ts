@@ -139,6 +139,116 @@ describe('GPU instance draw groups and palette', () => {
     assert.ok(reads < 10 * N, `${reads} reads of the positions for ${N} geometries`);
     ids.forEach((id, slot) => assert.equal(groups.join(N + slot, geo(only599(-slot), normals), 1), id, 'equal geometry still shares a group'));
   });
+  it('visits a bounded number of candidates per join in a crowded sample-hash bucket, before and after releaseCpu (#15098)', () => {
+    const normals = Array(600).fill(0);
+    const only599 = (value: number) => Array.from({ length: 600 }, (_, i) => (i === 599 ? value : i));
+    const watchVisits = (groups: DrawGroups, id: number, onVisit: () => void) => {
+      const entry = groups.at(id)!;
+      let val = entry.indexCount;
+      Object.defineProperty(entry, 'indexCount', {
+        get() { onVisit(); return val; },
+        set(next: number) { val = next; },
+        enumerable: true,
+        configurable: true,
+      });
+    };
+
+    // 1. Crowded bucket with live CPU arrays, then releaseCpu(), then re-joins and new geometries.
+    const run = (n: number) => {
+      const groups = new DrawGroups();
+      let createVisits = 0;
+      let matchLiveVisits = 0;
+      let matchReleasedVisits = 0;
+      let newAfterReleaseVisits = 0;
+      let phase: 'create' | 'matchLive' | 'matchReleased' | 'newAfterRelease' = 'create';
+      const bump = () => {
+        if (phase === 'create') createVisits++;
+        else if (phase === 'matchLive') matchLiveVisits++;
+        else if (phase === 'matchReleased') matchReleasedVisits++;
+        else newAfterReleaseVisits++;
+      };
+
+      const ids: number[] = [];
+      for (let slot = 0; slot < n; slot++) {
+        const id = groups.join(slot, geo(only599(-slot - 1), normals), 1);
+        ids.push(id);
+        watchVisits(groups, id, bump);
+      }
+      assert.equal(new Set(ids).size, n, 'each distinct geometry keeps its own group');
+
+      phase = 'matchLive';
+      for (let slot = 0; slot < n; slot++) {
+        assert.equal(groups.join(n + slot, geo(only599(-slot - 1), normals), 1), ids[slot], 'live re-join hits its own group');
+      }
+
+      groups.releaseCpu();
+      assert.ok(ids.every((id) => groups.at(id)!.members.every((m) => m.positions.length === 0)), 'releaseCpu dropped all arrays');
+
+      phase = 'matchReleased';
+      for (let slot = 0; slot < n; slot++) {
+        assert.equal(groups.join(2 * n + slot, geo(only599(-slot - 1), normals), 1), ids[slot], 'released group is found by full hash');
+      }
+
+      phase = 'newAfterRelease';
+      const extra: number[] = [];
+      for (let slot = 0; slot < n; slot++) {
+        const id = groups.join(3 * n + slot, geo(only599(slot + 1000), normals), 1);
+        extra.push(id);
+        watchVisits(groups, id, bump);
+      }
+      assert.equal(new Set([...ids, ...extra]).size, 2 * n, 'new geometries after releaseCpu do not collide with released groups');
+      return { createVisits, matchLiveVisits, matchReleasedVisits, newAfterReleaseVisits };
+    };
+
+    const small = run(64);
+    const large = run(256);
+    // Uncrowded prefix (<= 8 groups) does at most 8*9/2 = 36 visits; once crowded, distinct joins visit O(1) groups (0 unless a 32-bit full-hash collision occurs).
+    assert.ok(large.createVisits <= 64, `expected O(1) distinct joins once crowded, got ${large.createVisits} visits for 256 groups`);
+    assert.ok(large.matchLiveVisits <= 256 * 2, `expected <= 2 visits/match live, got ${large.matchLiveVisits} for 256 joins`);
+    assert.ok(large.matchReleasedVisits <= 256 * 2, `expected <= 2 visits/match after releaseCpu, got ${large.matchReleasedVisits} for 256 joins`);
+    assert.ok(large.newAfterReleaseVisits <= 32, `expected O(1) distinct joins after releaseCpu, got ${large.newAfterReleaseVisits} for 256 joins`);
+    const totalSmall = small.createVisits + small.matchLiveVisits + small.matchReleasedVisits + small.newAfterReleaseVisits;
+    const totalLarge = large.createVisits + large.matchLiveVisits + large.matchReleasedVisits + large.newAfterReleaseVisits;
+    assert.ok(totalLarge / Math.max(1, totalSmall) < 5, `expected linear growth (~4x), got ${(totalLarge / Math.max(1, totalSmall)).toFixed(2)}x (${totalSmall} -> ${totalLarge})`);
+
+    // 2. Bucket becomes crowded AFTER releaseCpu() already dropped earlier groups' CPU arrays.
+    const groups = new DrawGroups();
+    const earlyIds = Array.from({ length: 5 }, (_, slot) => groups.join(slot, geo(only599(-slot - 1), normals), 1));
+    groups.releaseCpu();
+    let visits = 0;
+    earlyIds.forEach((id) => watchVisits(groups, id, () => { visits++; }));
+    for (let slot = 5; slot < 64; slot++) {
+      const id = groups.join(slot, geo(only599(-slot - 1), normals), 1);
+      watchVisits(groups, id, () => { visits++; });
+    }
+    visits = 0;
+    earlyIds.forEach((id, slot) => {
+      assert.equal(groups.join(100 + slot, geo(only599(-slot - 1), normals), 1), id, 'pre-release group stays discoverable after bucket crowds');
+    });
+    assert.ok(visits <= earlyIds.length * 2, `expected bounded visits finding pre-release groups in crowded bucket, got ${visits}`);
+
+    // 3. Live match in a crowded bucket still verifies full arrays, and an emptied group is not rejoined.
+    const liveGroup = groups.join(200, geo(only599(7777), normals), 1);
+    const liveMember = groups.at(liveGroup)!.members[0]!;
+    const { buffer } = liveMember.positions;
+    let fullCompareReads = 0;
+    Object.defineProperty(liveMember.positions, 'buffer', { get() { fullCompareReads++; return buffer; } });
+    assert.equal(groups.join(201, geo(only599(7777), normals), 1), liveGroup, 'matching live template joins crowded group');
+    assert.ok(fullCompareReads >= 1, 'live match in a crowded bucket still performs the full-array comparison');
+    assert.equal(groups.leave(liveGroup, 200), false);
+    assert.equal(groups.leave(liveGroup, 201), true);
+    const recreated = groups.join(202, geo(only599(7777), normals), 1);
+    assert.notEqual(recreated, liveGroup, 'emptied group in a crowded bucket is not rejoined');
+
+    // 4. clear() drops the full-hash index so a rebuilt crowded bucket (> 8 groups) does not see stale pre-clear group IDs.
+    groups.clear();
+    const rebuiltValues = [7777, ...Array.from({ length: 12 }, (_, slot) => -slot - 1)];
+    const rebuiltIds = rebuiltValues.map((v, slot) => groups.join(slot, geo(only599(v), normals), 1));
+    assert.equal(new Set(rebuiltIds).size, rebuiltValues.length, 'rebuilt crowded bucket keeps distinct groups');
+    rebuiltValues.forEach((v, slot) => {
+      assert.equal(groups.join(100 + slot, geo(only599(v), normals), 1), rebuiltIds[slot], 'rebuilt crowded bucket rejoins its new group');
+    });
+  });
   it('keeps entry 0 for the record colour and reuses entries', () => {
     const palette = new ColourPalette();
     const red = new Float32Array([1, 0, 0, 1]);

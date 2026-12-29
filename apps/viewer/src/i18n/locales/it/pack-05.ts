@@ -306,4 +306,5 @@ export const pack05It = {
   'properties.panel.attributeEditor.editTooltip': 'Modifica attributo',
   'properties.panel.attributeEditor.invalidGlobalId': 'Un GlobalId è composto da 22 caratteri: 0-9, A-Z, a-z, _ e $.',
   'properties.panel.attributeEditor.duplicateGlobalId': 'Un altro elemento di questo modello ha già questo GlobalId.',
+  'properties.panel.attributeEditor.reservedDollar': '"$" è riservato per svuotare un valore. Lascia il campo vuoto per svuotarlo.',
 } satisfies Catalogue;

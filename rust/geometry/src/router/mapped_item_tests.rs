@@ -315,3 +315,45 @@ fn issue_7781_occurrence_and_styled_mapping_scale_once_before_capture() {
         );
     }
 }
+
+/// Only a source of nothing but booleans is reported, whatever maps lie
+/// between, and a map that reaches itself ends. 64 items are read, not 65.
+#[test]
+fn issue_14833_only_a_source_of_nothing_but_booleans_is_reported() {
+    let many = |count| vec!["#3"; count].join(",");
+    let content = format!("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n\
+#1=IFCCSGSOLID(#2);\n\
+#3=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#1,#1);\n\
+#4=IFCEXTRUDEDAREASOLID($,$,$,1.);\n\
+#10=IFCSHAPEREPRESENTATION($,'Body','CSG',(#1,#3));\n\
+#11=IFCREPRESENTATIONMAP($,#10);\n#12=IFCMAPPEDITEM(#11,$);\n\
+#20=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#12,#3));\n\
+#21=IFCREPRESENTATIONMAP($,#20);\n#22=IFCMAPPEDITEM(#21,$);\n\
+#30=IFCSHAPEREPRESENTATION($,'Body','SolidModel',(#3,#4));\n\
+#31=IFCREPRESENTATIONMAP($,#30);\n#32=IFCMAPPEDITEM(#31,$);\n\
+#40=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#12,#32));\n\
+#41=IFCREPRESENTATIONMAP($,#40);\n#42=IFCMAPPEDITEM(#41,$);\n\
+#50=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#52));\n\
+#51=IFCREPRESENTATIONMAP($,#50);\n#52=IFCMAPPEDITEM(#51,$);\n\
+#60=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#62,#3));\n\
+#61=IFCREPRESENTATIONMAP($,#60);\n#62=IFCMAPPEDITEM(#61,$);\n\
+#70=IFCSHAPEREPRESENTATION($,'Body','CSG',({}));\n\
+#71=IFCREPRESENTATIONMAP($,#70);\n#72=IFCMAPPEDITEM(#71,$);\n\
+#80=IFCSHAPEREPRESENTATION($,'Body','CSG',({}));\n\
+#81=IFCREPRESENTATIONMAP($,#80);\n#82=IFCMAPPEDITEM(#81,$);\n\
+ENDSEC;\nEND-ISO-10303-21;\n", many(64), many(65));
+    let mut decoder = EntityDecoder::new(content.as_bytes());
+    for (id, expected, what) in [
+        (12, true, "two booleans"),
+        (22, true, "a nested map and a boolean"),
+        (32, false, "an extrusion beside a boolean"),
+        (42, false, "an extrusion in one of two nested maps"),
+        (52, false, "a map holding only itself"),
+        (62, true, "a map holding itself and a boolean"),
+        (72, true, "64 booleans"),
+        (82, false, "65 booleans"),
+    ] {
+        let item = decoder.decode_by_id(id).unwrap();
+        assert_eq!(GeometryRouter::maps_only_booleans(&item, &mut decoder), expected, "{what}");
+    }
+}

@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::*;
+use std::collections::HashSet;
 
 fn vertex(mesh: &Mesh, index: u32) -> Vector3<f64> {
     let base = index as usize * 3;

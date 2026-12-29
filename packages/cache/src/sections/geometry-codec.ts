@@ -15,10 +15,10 @@ async function pipeThrough(data: Uint8Array, stream: CompressionStream | Decompr
 export const deflateRaw = (data: Uint8Array): Promise<Uint8Array<ArrayBuffer>> =>
   pipeThrough(data, new CompressionStream('deflate-raw'));
 
-export async function inflateRaw(
+export const inflateRaw = async (
   data: Uint8Array,
   maxBytes?: number,
-): Promise<Uint8Array<ArrayBuffer>> {
+): Promise<Uint8Array<ArrayBuffer>> => {
   if (maxBytes === undefined) {
     return pipeThrough(data, new DecompressionStream('deflate-raw'));
   }
@@ -51,7 +51,7 @@ export async function inflateRaw(
     offset += chunk.byteLength;
   }
   return out;
-}
+};
 
 /** Same codec and strictly-smaller selection on either side of the worker boundary. */
 export async function chooseStoredGeometryChunk(raw: Uint8Array<ArrayBuffer>) {

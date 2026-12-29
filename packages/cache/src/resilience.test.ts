@@ -121,6 +121,10 @@ describe('cache resilience hardening (F5)', () => {
     const hugePos = new Float32Array([0, 0, 0, 1e20, 0, 0, 0, 1e20, 0]), hugeBin = new Uint8Array(hugePos.buffer);
     const flat = parseGLBToMeshData({ asset: { version: '2.0' }, bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: hugeBin.byteLength }], accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }], meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }], nodes: [{ mesh: 0 }] }, hugeBin);
     expect(flat[0].normals.every(Number.isFinite)).toBe(true);
+    const wPos = new Float32Array([0, 0, 0, 20, 0, 0, 0, 20, 0, 0, 0, 1, 1, 0, 0]), wIdx = new Uint32Array([0, 1, 2, 0, 3, 4]);
+    const wBin = new Uint8Array(wPos.byteLength + wIdx.byteLength); wBin.set(new Uint8Array(wPos.buffer), 0); wBin.set(new Uint8Array(wIdx.buffer), wPos.byteLength);
+    const weighted = parseGLBToMeshData({ asset: { version: '2.0' }, bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: wPos.byteLength }, { buffer: 0, byteOffset: wPos.byteLength, byteLength: wIdx.byteLength }], accessors: [{ bufferView: 0, componentType: 5126, count: 5, type: 'VEC3' }, { bufferView: 1, componentType: 5125, count: 6, type: 'SCALAR' }], meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }], nodes: [{ mesh: 0 }] }, wBin);
+    expect(weighted[0].normals[2]).toBeGreaterThan(0.999); expect(weighted[0].normals[1]).toBeLessThan(0.01);
     expect(() => parseGLBToMeshData({ asset: { version: '2.0' }, bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: hugeBin.byteLength }], accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }], meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }], nodes: [{ mesh: 0, scale: [1e30, 1e30, 1e30] }] }, hugeBin)).toThrow(/non-finite/);
     expect(() => parseGLBToMeshData({ asset: { version: '2.0' }, bufferViews: baseBv, accessors: baseAcc, meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }], nodes: [{ translation: [1e308, 0, 0], children: [1] }, { translation: [1e308, 0, 0], mesh: 0 }] }, bin)).toThrow(/non-finite/);
   });

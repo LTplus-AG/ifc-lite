@@ -310,20 +310,17 @@ export function parseGLBToMeshData(gltf: GLTFDocument, bin: Uint8Array): MeshDat
 
       if (positions.length % 3 || indices.length % 3 || normals.length !== positions.length || !positions.every(Number.isFinite) || !normals.every(Number.isFinite) || indices.some(index => index >= positions.length / 3)) throw new Error('GLB: invalid triangle geometry');
       if (normAccessorIdx === undefined) {
+        const acc = new Float64Array(positions.length);
         for (let i = 0; i < indices.length; i += 3) {
           const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3;
           const ux = positions[b] - positions[a], uy = positions[b + 1] - positions[a + 1], uz = positions[b + 2] - positions[a + 2];
           const vx = positions[c] - positions[a], vy = positions[c + 1] - positions[a + 1], vz = positions[c + 2] - positions[a + 2];
-          const edgeMax = Math.max(Math.abs(ux), Math.abs(uy), Math.abs(uz), Math.abs(vx), Math.abs(vy), Math.abs(vz));
-          const inv = edgeMax > 1e15 || (edgeMax > 0 && edgeMax < 1e-15) ? 1 / edgeMax : 1;
-          const sux = ux * inv, suy = uy * inv, suz = uz * inv;
-          const svx = vx * inv, svy = vy * inv, svz = vz * inv;
-          const nx = suy * svz - suz * svy, ny = suz * svx - sux * svz, nz = sux * svy - suy * svx;
-          for (const index of [a, b, c]) { normals[index] += nx; normals[index + 1] += ny; normals[index + 2] += nz; }
+          const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+          for (const index of [a, b, c]) { acc[index] += nx; acc[index + 1] += ny; acc[index + 2] += nz; }
         }
-        for (let i = 0; i < normals.length; i += 3) {
-          const length = Math.hypot(normals[i], normals[i + 1], normals[i + 2]) || 1;
-          normals[i] /= length; normals[i + 1] /= length; normals[i + 2] /= length;
+        for (let i = 0; i < acc.length; i += 3) {
+          const length = Math.hypot(acc[i], acc[i + 1], acc[i + 2]) || 1;
+          normals[i] = acc[i] / length; normals[i + 1] = acc[i + 1] / length; normals[i + 2] = acc[i + 2] / length;
         }
       }
       const m = nodeWorldM.get(nodeIdx) ?? MAT4_IDENTITY;

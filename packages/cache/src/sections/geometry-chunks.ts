@@ -120,7 +120,7 @@ export async function buildGeometrySectionV13(
     const uncompressedLength = raw.byteLength;
     let bytes: Uint8Array<ArrayBufferLike> = raw;
     let flags = compactRows ? GeometryChunkFlags.CompactRows : GeometryChunkFlags.None;
-    if (compress && uncompressedLength >= GEOMETRY_CHUNK_COMPRESS_MIN_BYTES) {
+    if (compress && uncompressedLength >= GEOMETRY_CHUNK_COMPRESS_MIN_BYTES && uncompressedLength <= MAX_UNCOMPRESSED_CHUNK_BYTES) {
       const stored = await (session ? session.compress(raw) : chooseStoredGeometryChunk(raw));
       bytes = stored.bytes;
       if (stored.compressed) flags |= GeometryChunkFlags.DeflateRaw;
@@ -242,12 +242,13 @@ export async function decodeGeometryChunk(
   if ((info.flags & GeometryChunkFlags.CompactRows) && version < 29) {
     throw new Error(`Invalid cache: a v${version} chunk claims compact rows (v29+)`);
   }
-  if (!Number.isSafeInteger(info.uncompressedLength) || info.uncompressedLength < 0 || info.uncompressedLength > MAX_UNCOMPRESSED_CHUNK_BYTES) {
+  const isCompressed = (info.flags & GeometryChunkFlags.DeflateRaw) !== 0;
+  if (!Number.isSafeInteger(info.uncompressedLength) || info.uncompressedLength < 0 || (isCompressed && info.uncompressedLength > MAX_UNCOMPRESSED_CHUNK_BYTES)) {
     throw new Error(`Invalid cache: chunk uncompressedLength ${info.uncompressedLength} exceeds limit ${MAX_UNCOMPRESSED_CHUNK_BYTES}`);
   }
   const options: ChunkDecodeOptions = typeof how === 'function' ? { inflate: how } : how;
   const inflate = options.inflate ?? inflateHere;
-  const raw = (info.flags & GeometryChunkFlags.DeflateRaw) ? await inflate(stored, info.uncompressedLength) : stored;
+  const raw = isCompressed ? await inflate(stored, info.uncompressedLength) : stored;
   if (raw.byteLength !== info.uncompressedLength) {
     throw new Error(`Invalid cache: chunk decoded to ${raw.byteLength} bytes, directory says ${info.uncompressedLength}`);
   }

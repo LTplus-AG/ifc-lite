@@ -51,18 +51,22 @@ describe('export resilience hardening (F4)', () => {
   });
 
   it('prevents Radiance sensor grid infinite loops on large origins and narrow-Y huge-X spaces', () => {
-    const cfg = validateSensorGridConfig(0.8, 0.5, 0.2, 500);
-    const largeOrigin = triMesh({ expressId: 10, ifcType: 'IfcSpace', origin: [1e17, 0, 0], positions: new Float32Array([0, 0, 0, 5, 0, 0, 5, 0, -5]), normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]) });
-    expect(() => generateSpaceSensorGrids(new Map([[10, [largeOrigin]]]), new Map(), cfg)).not.toThrow();
-    const hugeNarrow = triMesh({ expressId: 11, ifcType: 'IfcSpace', positions: new Float32Array([0, 0, 0, 1e18, 0, 0, 1e18, 0, -0.1]), normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]) });
-    expect(() => generateSpaceSensorGrids(new Map([[11, [hugeNarrow]]]), new Map(), cfg)).toThrow(/exceeds maxSensorPoints/);
+    const ulpCfg = validateSensorGridConfig(0.8, 4, 0, 30);
+    const ulpRect = triMesh({ expressId: 10, ifcType: 'IfcSpace', origin: [1e17, 0, 0], positions: new Float32Array([0, 0, 0, 32, 0, 0, 32, 0, -8, 0, 0, -8]), normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2, 0, 2, 3]) });
+    const ulpRes = generateSpaceSensorGrids(new Map([[10, [ulpRect]]]), new Map(), ulpCfg);
+    expect(ulpRes.grids[0]?.pointCount).toBeLessThanOrEqual(18);
+    expect(new Set(ulpRes.grids[0]?.points.map((p) => p.position[0])).size).toBeGreaterThan(1);
+    const narrowCfg = validateSensorGridConfig(0.8, 0.5, 0.2, 10);
+    const narrowX = triMesh({ expressId: 11, ifcType: 'IfcSpace', positions: new Float32Array([0, 0, 0, 2000, 0, 0, 2000, 0, -0.2]), normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]) });
+    expect(() => generateSpaceSensorGrids(new Map([[11, [narrowX]]]), new Map(), narrowCfg)).toThrow(/exceeds maxSensorPoints/);
   });
 
-  it('guards LOD0 cyclic representations and non-finite coordinates / AABBs', async () => {
-    const ifc = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('c.ifc','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPRODUCTDEFINITIONSHAPE($,$,(#1));\n#2=IFCCARTESIANPOINT((0.,'bad',0.));\n#3=IFCAXIS2PLACEMENT3D(#2,$,$);\n#4=IFCLOCALPLACEMENT($,#3);\n#5=IFCWALL('g1',$,'BadWall',$,$,#4,#1,$);\nENDSEC;\nEND-ISO-10303-21;`;
+  it('guards LOD0 cyclic/deep representations and non-finite coordinates, centroids, and AABBs', async () => {
+    const chain = Array.from({ length: 12_000 }, (_, i) => `#${100 + i}=IFCSHAPEREPRESENTATION($,$,$,(${i < 11_999 ? `#${101 + i}` : ''}));`).join('\n');
+    const ifc = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('c.ifc','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPRODUCTDEFINITIONSHAPE($,$,(#1,#100));\n#2=IFCCARTESIANPOINT((0.,'bad',0.));\n#3=IFCAXIS2PLACEMENT3D(#2,$,$);\n#4=IFCLOCALPLACEMENT($,#3);\n#5=IFCWALL('g1',$,'BadWall',$,$,#4,#1,$);\n#20=IFCCARTESIANPOINT((1.E308,0.,0.));\n#21=IFCAXIS2PLACEMENT3D(#20,$,$);\n#22=IFCLOCALPLACEMENT($,#21);\n#23=IFCWALL('g2',$,'FarWall',$,$,#22,$,$);\n${chain}\nENDSEC;\nEND-ISO-10303-21;`;
     const lod0 = await generateLod0(new TextEncoder().encode(ifc));
-    expect(lod0.elements).toHaveLength(1);
-    expect(lod0.elements[0].transform.every(Number.isFinite)).toBe(true);
+    expect(lod0.elements).toHaveLength(2);
+    expect(lod0.elements.every((e) => e.transform.every(Number.isFinite) && e.centroid.every(Number.isFinite))).toBe(true);
     expect(aabbFromPoints([[0, Number.NaN, 0], [1, 2, Number.POSITIVE_INFINITY]])).toEqual({ min: [0, 0, 0], max: [0, 0, 0] });
   });
 

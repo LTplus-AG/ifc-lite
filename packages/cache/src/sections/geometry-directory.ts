@@ -97,7 +97,7 @@ export function validateGeometryDirectory(
     if (!chunk.aabbMin.every(Number.isFinite) || !chunk.aabbMax.every(Number.isFinite)) {
       throw new Error(`Invalid cache: geometry chunk ${i} has non-finite AABB`);
     }
-    if (chunk.uncompressedLength > MAX_UNCOMPRESSED_CHUNK_BYTES) {
+    if ((chunk.flags & GeometryChunkFlags.DeflateRaw) && chunk.uncompressedLength > MAX_UNCOMPRESSED_CHUNK_BYTES) {
       throw new Error(`Invalid cache: geometry chunk ${i} uncompressedLength ${chunk.uncompressedLength} exceeds limit ${MAX_UNCOMPRESSED_CHUNK_BYTES}`);
     }
     totalChunkMeshes += chunk.meshCount;

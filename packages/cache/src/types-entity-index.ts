@@ -17,7 +17,7 @@ export interface CacheEntityIndex {
       expressIds: Uint32Array;
       byteOffsets: Uint32Array;
       byteLengths: Uint32Array;
-      typeIndices: Uint16Array;
+      typeIndices: Uint16Array | Uint32Array;
       typeStrings: string[];
     };
   };

@@ -145,6 +145,35 @@ impl PackedPage {
     }
 }
 
+/// Only publish a new page once it contains geometry.
+fn append_to_page(
+    pages: &mut Vec<PackedPage>,
+    count: usize,
+    append: impl FnOnce(&mut PackedPage),
+) {
+    if let Some(page) = pages.last_mut().filter(|p| p.vertex_count + count <= MAX_PAGE_VERTICES) {
+        append(page);
+    } else {
+        let mut page = PackedPage::new();
+        append(&mut page);
+        pages.push(page);
+    }
+}
+
+// A short normal buffer means the entire mesh uses the default normal.
+fn mesh_normals(normals: &[f32], vertex_count: usize) -> &[[f32; 3]] {
+    let (triples, _) = normals.as_chunks::<3>();
+    triples.get(..vertex_count).unwrap_or_default()
+}
+
+#[inline]
+fn packed_normal(normals: &[[f32; 3]], vertex: usize) -> u32 {
+    match normals.get(vertex) {
+        Some(&[x, y, z]) => encode_oct_normal(x, z, -y),
+        None => encode_oct_normal(0.0, 1.0, 0.0),
+    }
+}
+
 /// Append a Z-up mesh into `<= 65,535`-vertex `u16`-indexed pages (20 B/vertex).
 /// Returns the number of valid triangles actually emitted into `pages`.
 #[allow(clippy::too_many_arguments)]
@@ -158,88 +187,63 @@ pub(super) fn append_flat_mesh_paged(
     pages: &mut Vec<PackedPage>,
     bounds: &mut Bounds3,
 ) -> u32 {
-    let vcount = positions.len() / 3;
+    let (positions, _) = positions.as_chunks::<3>();
+    let vcount = positions.len();
     if vcount == 0 || indices.len() < 3 { return 0; }
-    let has_normals = normals.len() >= vcount * 3;
+    let normals = mesh_normals(normals, vcount);
+    let (triangles, _) = indices.as_chunks::<3>();
+    let triangles = triangles.iter().map(|tri| tri.map(|idx| idx as usize));
     let mut emitted: u32 = 0;
 
-    // Fast path: whole mesh fits inside the active page.
+    let mut write_vertex = |page: &mut PackedPage, v: usize, &[x, y, z]: &[f32; 3]| {
+        let [yx, yy, yz] = zup_to_yup(
+            f64::from(x) + mesh_origin_zup[0],
+            f64::from(y) + mesh_origin_zup[1],
+            f64::from(z) + mesh_origin_zup[2],
+        );
+        bounds.expand(yx, yy, yz);
+        let lx = (yx - tile_origin_yup[0]) as f32;
+        let ly = (yy - tile_origin_yup[1]) as f32;
+        let lz = (yz - tile_origin_yup[2]) as f32;
+        let oct = packed_normal(normals, v);
+        page.vertices.extend_from_slice(&lx.to_le_bytes());
+        page.vertices.extend_from_slice(&ly.to_le_bytes());
+        page.vertices.extend_from_slice(&lz.to_le_bytes());
+        page.vertices.extend_from_slice(&oct.to_le_bytes());
+        page.vertices.extend_from_slice(&local_prod_idx.to_le_bytes());
+    };
+
+    // Keep the source vertex order and reuse indices for a whole mesh.
     if vcount <= MAX_PAGE_VERTICES {
-        let has_valid = indices
-            .chunks_exact(3)
-            .any(|t| (t[0] as usize) < vcount && (t[1] as usize) < vcount && (t[2] as usize) < vcount);
-        if !has_valid { return 0; }
-        let need_new = pages.last().is_none_or(|p| p.vertex_count + vcount > MAX_PAGE_VERTICES);
-        if need_new { pages.push(PackedPage::new()); }
-        let page = pages.last_mut().unwrap();
-        let base = page.vertex_count as u16;
-        page.vertices.reserve(vcount * FLAT_VERTEX_BYTES);
-        for v in 0..vcount {
-            let [yx, yy, yz] = zup_to_yup(
-                f64::from(positions[v * 3]) + mesh_origin_zup[0],
-                f64::from(positions[v * 3 + 1]) + mesh_origin_zup[1],
-                f64::from(positions[v * 3 + 2]) + mesh_origin_zup[2],
-            );
-            bounds.expand(yx, yy, yz);
-            let lx = (yx - tile_origin_yup[0]) as f32;
-            let ly = (yy - tile_origin_yup[1]) as f32;
-            let lz = (yz - tile_origin_yup[2]) as f32;
-            let oct = if has_normals {
-                encode_oct_normal(normals[v * 3], normals[v * 3 + 2], -normals[v * 3 + 1])
-            } else {
-                encode_oct_normal(0.0, 1.0, 0.0)
-            };
-            page.vertices.extend_from_slice(&lx.to_le_bytes());
-            page.vertices.extend_from_slice(&ly.to_le_bytes());
-            page.vertices.extend_from_slice(&lz.to_le_bytes());
-            page.vertices.extend_from_slice(&oct.to_le_bytes());
-            page.vertices.extend_from_slice(&local_prod_idx.to_le_bytes());
-        }
-        page.vertex_count += vcount;
-        page.indices.reserve(indices.len());
-        for tri in indices.chunks_exact(3) {
-            let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-            if a < vcount && b < vcount && c < vcount {
-                page.indices.push(base + a as u16);
-                page.indices.push(base + b as u16);
-                page.indices.push(base + c as u16);
+        let mut valid = triangles.filter(|tri| tri.iter().all(|&v| v < vcount)).peekable();
+        if valid.peek().is_none() { return 0; }
+        append_to_page(pages, vcount, |page| {
+            let base = page.vertex_count as u16;
+            page.vertices.reserve(vcount * FLAT_VERTEX_BYTES);
+            for (v, position) in positions.iter().enumerate() {
+                write_vertex(page, v, position);
+            }
+            page.vertex_count += vcount;
+            page.indices.reserve(indices.len());
+            for tri in valid {
+                page.indices.extend_from_slice(&tri.map(|v| base + v as u16));
                 emitted = emitted.saturating_add(1);
             }
-        }
+        });
         return emitted;
     }
 
-    // Oversized mesh (>65k vertices): split triangle-by-triangle across pages.
-    for tri in indices.chunks_exact(3) {
-        if tri.iter().any(|&idx| (idx as usize) >= vcount) { continue; }
-        let need_new = pages.last().is_none_or(|p| p.vertex_count + 3 > MAX_PAGE_VERTICES);
-        if need_new { pages.push(PackedPage::new()); }
-        let page = pages.last_mut().unwrap();
-        let base = page.vertex_count as u16;
-        for (k, &idx) in tri.iter().enumerate() {
-            let v = idx as usize;
-            let [yx, yy, yz] = zup_to_yup(
-                f64::from(positions[v * 3]) + mesh_origin_zup[0],
-                f64::from(positions[v * 3 + 1]) + mesh_origin_zup[1],
-                f64::from(positions[v * 3 + 2]) + mesh_origin_zup[2],
-            );
-            bounds.expand(yx, yy, yz);
-            let lx = (yx - tile_origin_yup[0]) as f32;
-            let ly = (yy - tile_origin_yup[1]) as f32;
-            let lz = (yz - tile_origin_yup[2]) as f32;
-            let oct = if has_normals {
-                encode_oct_normal(normals[v * 3], normals[v * 3 + 2], -normals[v * 3 + 1])
-            } else {
-                encode_oct_normal(0.0, 1.0, 0.0)
-            };
-            page.vertices.extend_from_slice(&lx.to_le_bytes());
-            page.vertices.extend_from_slice(&ly.to_le_bytes());
-            page.vertices.extend_from_slice(&lz.to_le_bytes());
-            page.vertices.extend_from_slice(&oct.to_le_bytes());
-            page.vertices.extend_from_slice(&local_prod_idx.to_le_bytes());
-            page.indices.push(base + k as u16);
-        }
-        page.vertex_count += 3;
+    // Oversized mesh: validate all three references before starting a page.
+    for tri in triangles {
+        let [Some(a), Some(b), Some(c)] = tri.map(|v| positions.get(v)) else { continue };
+        append_to_page(pages, 3, |page| {
+            let base = page.vertex_count as u16;
+            for (v, position) in tri.into_iter().zip([a, b, c]) {
+                write_vertex(page, v, position);
+            }
+            page.indices.extend_from_slice(&[base, base + 1, base + 2]);
+            page.vertex_count += 3;
+        });
         emitted = emitted.saturating_add(1);
     }
     emitted
@@ -317,21 +321,22 @@ pub(super) fn pack_canonical_prototype(
     normals: &[f32],
     indices: &[u32],
 ) -> PackedPrototype {
-    let vcount = positions.len() / 3;
-    let has_normals = normals.len() >= vcount * 3;
+    let (positions, _) = positions.as_chunks::<3>();
+    let vcount = positions.len();
+    let normals = mesh_normals(normals, vcount);
     let mut vertices = Vec::with_capacity(vcount * PROTO_VERTEX_BYTES);
     let mut lmin = [f32::INFINITY; 3];
     let mut lmax = [f32::NEG_INFINITY; 3];
     let mut has_finite = false;
 
-    for v in 0..vcount {
+    for (v, &[x, y, z]) in positions.iter().enumerate() {
         // Canonicalize -0.0 to +0.0 before emitting and hashing so identical
         // coordinates never split hashes while every distinct emitted vertex
         // (even sub-0.1 mm) produces a distinct hash.
         let canon = |c: f32| if c == 0.0 { 0.0f32 } else { c };
-        let px = canon(positions[v * 3]);
-        let py = canon(positions[v * 3 + 2]);
-        let pz = canon(-positions[v * 3 + 1]);
+        let px = canon(x);
+        let py = canon(z);
+        let pz = canon(-y);
         if px.is_finite() && py.is_finite() && pz.is_finite() {
             has_finite = true;
             if px < lmin[0] { lmin[0] = px; }
@@ -341,11 +346,7 @@ pub(super) fn pack_canonical_prototype(
             if py > lmax[1] { lmax[1] = py; }
             if pz > lmax[2] { lmax[2] = pz; }
         }
-        let oct = if has_normals {
-            encode_oct_normal(normals[v * 3], normals[v * 3 + 2], -normals[v * 3 + 1])
-        } else {
-            encode_oct_normal(0.0, 1.0, 0.0)
-        };
+        let oct = packed_normal(normals, v);
         vertices.extend_from_slice(&px.to_le_bytes());
         vertices.extend_from_slice(&py.to_le_bytes());
         vertices.extend_from_slice(&pz.to_le_bytes());

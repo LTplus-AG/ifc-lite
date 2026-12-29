@@ -316,6 +316,81 @@ fn meshes_authored_styles_material_transparency_and_single_instance_repmap() {
     api.sparse_end_tile();
 }
 
+// #13382: both paging paths must agree on vertex bytes, even with partial input.
+#[test]
+fn flat_paging_keeps_triangle_order_and_discards_incomplete_attributes() {
+    use crate::api::unbounded_mesh_pack::FLAT_VERTEX_BYTES;
+
+    let positions = [1., 2., 3., 4., 5., 6., 7., 8., 9.];
+    let mut oversized = vec![0.; (MAX_PAGE_VERTICES + 1) * 3];
+    oversized[..9].copy_from_slice(&positions);
+    let mut partial = positions.to_vec();
+    partial.extend_from_slice(&[99., 98.]);
+    let short_normals = [1., 0., 0., 0., 1., 0., 1., 1.];
+    let indices = [0, 1, u32::MAX, 2, 0, 1, 0, 1];
+    let pack = |coords: &[f32], normals: &[f32]| {
+        let mut pages = Vec::new();
+        let mut bounds = Bounds3::empty();
+        let emitted = append_flat_mesh_paged(
+            coords, normals, &indices, [0.; 3], 17, [0.; 3], &mut pages, &mut bounds,
+        );
+        assert_eq!(emitted, 1);
+        assert_eq!(bounds.min, [1., 3., -8.]);
+        assert_eq!(bounds.max, [7., 9., -2.]);
+        let [page] = pages.as_slice() else { panic!("expected exactly one page") };
+        assert_eq!(page.vertex_count, 3);
+        let (vertices, tail) = page.vertices.as_chunks::<FLAT_VERTEX_BYTES>();
+        assert!(tail.is_empty());
+        page.indices.iter().map(|&i| vertices[usize::from(i)]).collect::<Vec<_>>()
+    };
+    let expected = pack(&positions, &[]);
+    let xs: Vec<_> = expected.iter().map(|v| [v[0], v[1], v[2], v[3]]).collect();
+    assert_eq!(xs, [7.0f32, 1.0, 4.0].map(f32::to_le_bytes));
+    assert_eq!(pack(&partial, &short_normals), expected);
+    assert_eq!(pack(&oversized, &short_normals), expected);
+
+    let normals = [1., 0., 0., 0., 1., 0., 0., 0., -1.];
+    let mut full = vec![0.; oversized.len()];
+    full[..9].copy_from_slice(&normals);
+    let shaded = pack(&positions, &normals);
+    assert_ne!(shaded, expected);
+    assert_eq!(pack(&oversized, &full), shaded);
+
+    let reference = pack_canonical_prototype(1, &positions, &[], &indices);
+    let prototype = pack_canonical_prototype(1, &partial, &short_normals, &indices);
+    assert_eq!(prototype.vertices, reference.vertices);
+    assert_eq!(prototype.content_hash_lo, reference.content_hash_lo);
+    assert_eq!(prototype.content_hash_hi, reference.content_hash_hi);
+}
+
+// #13382: filling the last three slots is legal. A rejected triangle cannot roll the page.
+#[test]
+fn oversized_triangles_fill_then_roll_the_active_page() {
+    let mut pages = Vec::new();
+    let mut bounds = Bounds3::empty();
+    let mut append = |positions: &[f32], indices: &[u32]| {
+        append_flat_mesh_paged(
+            positions, &[], indices, [0.; 3], 0, [0.; 3], &mut pages, &mut bounds,
+        )
+    };
+    let near_full = vec![0.; (MAX_PAGE_VERTICES - 3) * 3];
+    let oversized = vec![0.; (MAX_PAGE_VERTICES + 1) * 3];
+    assert_eq!(append(&near_full, &[0, 1, 2]), 1);
+    assert_eq!(append(&oversized, &[0, 1, 2]), 1);
+    assert_eq!(append(&oversized, &[0, 1, u32::MAX]), 0);
+    assert_eq!(pages.len(), 1);
+    assert_eq!(pages[0].vertex_count, MAX_PAGE_VERTICES);
+    assert_eq!(pages[0].indices, [0, 1, 2, 65532, 65533, 65534]);
+
+    let emitted = append_flat_mesh_paged(
+        &oversized, &[], &[0, 1, 2], [0.; 3], 0, [0.; 3], &mut pages, &mut bounds,
+    );
+    assert_eq!(emitted, 1);
+    assert_eq!(pages.len(), 2);
+    assert_eq!(pages[1].vertex_count, 3);
+    assert_eq!(pages[1].indices, [0, 1, 2]);
+}
+
 #[test]
 fn zup_to_yup_conjugation_and_oversized_mesh_paging_are_exact() {
     let id_m = [

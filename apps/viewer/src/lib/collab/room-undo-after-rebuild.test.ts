@@ -494,4 +494,91 @@ describe('a move after the model was built again (#14874)', () => {
     assert.ok(collab.getEntity(room.doc, roomPath(MINE)));
     assert.equal(room.canUndo(), false);
   });
+
+  it('a gap sitting on an absorbed move record still reports after a rebuild', async () => {
+    const room = await join();
+    addMine(room);
+    const before = place(room.doc);
+    setStatus(room, WALL, 'Mine');
+    assert.ok(state().rotateEntity(room.modelId, room.id(MINE), 0.5).ok);
+    const turned = place(room.doc);
+    assert.notDeepEqual(turned, before);
+    room.undo();
+    const rotationRecords = state().redoStacks.get(room.modelId)!.length;
+    assert.ok(rotationRecords > 1, 'rotation left noted and absorbed records on redo');
+    room.undo();
+    room.peer(give('Pset_Own', 'Status', 'Theirs'));
+    assert.equal(state().redoStacks.get(room.modelId)!.length, rotationRecords, 'peer edit removed only the status step above the rotation');
+    await room.rebuild();
+    useViewerStore.setState({ collabGeometryNotice: null });
+    room.redo();
+    assert.match(String(state().collabGeometryNotice), /can no longer be redone/);
+    assert.deepEqual(place(room.doc), before, 'rotation stays undone until the lost-step notice is consumed');
+    useViewerStore.setState({ collabGeometryNotice: null });
+    room.redo();
+    assert.equal(state().collabGeometryNotice, null);
+    assert.deepEqual(place(room.doc), turned, 'next redo replays the rotation');
+  });
+
+  it('a durable split sitting on an absorbed move record keeps same-tag runs separate after a rebuild', async () => {
+    const room = await join();
+    addMine(room);
+    const before = place(room.doc);
+    setStatus(room, WALL, 'SameTag');
+    const older = state().undoStacks.get(room.modelId)!.at(-1)!;
+    setStatus(room, OTHER, 'Middle');
+    assert.ok(state().rotateEntity(room.modelId, room.id(MINE), 0.5).ok);
+    const turned = place(room.doc);
+    const rotBatch = state().mutationBatchTags.get(state().undoStacks.get(room.modelId)!.at(-1)!.id)!;
+    assert.ok(rotBatch, 'rotation carries a batch tag');
+    state().tagMutationBatch([older.id], rotBatch);
+
+    room.undo();
+    const rotationRecords = state().redoStacks.get(room.modelId)!.length;
+    assert.ok(rotationRecords > 1, 'rotation left noted and absorbed records on redo');
+    room.undo();
+    room.undo();
+    room.peer((doc) => collab.setPropertyValue(doc, roomPath(OTHER), 'Pset_Own', 'Status', { type: 'IfcLabel', value: 'Theirs' }));
+    assert.equal(state().redoStacks.get(room.modelId)!.length, rotationRecords + 1);
+
+    // Redo the newer run and consume the one-shot gap notice so only the durable split stays on the absorbed top record.
+    room.redo();
+    assert.equal(status(room, WALL), 'SameTag');
+    assert.deepEqual(place(room.doc), before);
+    useViewerStore.setState({ collabGeometryNotice: null });
+    room.redo();
+    assert.match(String(state().collabGeometryNotice), /can no longer be redone/);
+    assert.deepEqual(place(room.doc), before);
+    room.undo();
+    assert.equal(status(room, WALL), 'New');
+    assert.equal(state().redoStacks.get(room.modelId)!.length, rotationRecords + 1);
+
+    await room.rebuild();
+    useViewerStore.setState({ collabGeometryNotice: null });
+    room.redo();
+    assert.equal(status(room, WALL), 'SameTag', 'first redo replays only the newer same-tag run');
+    assert.deepEqual(place(room.doc), before, 'rotation beneath the durable split stays undone');
+    assert.equal(state().collabGeometryNotice, null, 'consumed gap notice does not fire again');
+    room.redo();
+    assert.deepEqual(place(room.doc), turned, 'second redo replays the rotation');
+  });
+
+  it('a small move at large coordinates still undoes and redoes after a rebuild', async () => {
+    const room = await join(), path = roomPath(MINE);
+    addMine(room);
+    room.peer((doc) => collab.setEntityPlacement(doc, path, { location: [5_000_000, 0, 0] }));
+    const start = collab.getEntityPlacement(room.doc, path)!.location;
+    assert.deepEqual(start, [5_000_000, 0, 0]);
+    assert.ok(state().translateEntity(room.modelId, room.id(MINE), [0.001, 0, 0]).ok);
+    const movedLocation = collab.getEntityPlacement(room.doc, path)!.location;
+    assert.ok(Math.abs(movedLocation[0] - 5_000_000.001) < 1e-9, 'small move at large coordinate was sent');
+    await room.rebuild();
+    useViewerStore.setState({ collabGeometryNotice: null });
+    room.undo();
+    assert.deepEqual(collab.getEntityPlacement(room.doc, path)!.location, start, 'undo restores large coordinate before the 1 mm move');
+    assert.equal(state().collabGeometryNotice, null);
+    room.redo();
+    assert.deepEqual(collab.getEntityPlacement(room.doc, path)!.location, movedLocation, 'redo restores the 1 mm move at large coordinate');
+    assert.equal(state().collabGeometryNotice, null);
+  });
 });

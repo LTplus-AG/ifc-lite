@@ -25,6 +25,12 @@ function replayFederatedMutationRun(state: ViewerState, modelId: string, directi
   const modelIds = [...stacks].filter(([, stack]) =>
     stack.length > 0 && state.mutationBatchTags.get(stack[stack.length - 1].id) === tag,
   ).map(([id]) => id);
+  // Preflight every matching model so a lost step above any of them consumes its notice before moving any tagged step.
+  const blocked = modelIds.find((id) => gapOnTop(stacks.get(id)));
+  if (blocked !== undefined) {
+    state[direction](blocked);
+    return;
+  }
   for (const id of modelIds) state[direction](id);
 }
 

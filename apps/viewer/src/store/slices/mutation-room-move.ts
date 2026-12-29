@@ -17,9 +17,10 @@ import type { ViewerState } from '../index.js';
 import { publishedEdit } from './mutation-room-history.js';
 
 const ROOM_MOVE = 'Move in the shared room';
-/** What rounding can add up to: adding a move and taking it off again seldom gives the same number. */
-const EPS = 1e-9;
-const near = (a: number, b: number): boolean => Math.abs(a - b) <= EPS * Math.max(1, Math.abs(a), Math.abs(b));
+/** Roundoff-scale tolerance: adding a move and taking it off again seldom gives the exact bit pattern,
+ *  while small real moves at large georeferenced coordinates stay distinct. */
+const ROUNDOFF = 64 * Number.EPSILON;
+const near = (a: number, b: number): boolean => Math.abs(a - b) <= ROUNDOFF * Math.max(1, Math.abs(a), Math.abs(b));
 const sameVector = (a: readonly number[], b: readonly number[]): boolean => a.every((value, index) => near(value, b[index]));
 
 export const samePlacement = (a: LocalPlacement, b: LocalPlacement): boolean => sameVector(a.location, b.location)

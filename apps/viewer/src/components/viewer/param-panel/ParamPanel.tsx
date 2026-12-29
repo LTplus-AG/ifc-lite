@@ -94,8 +94,8 @@ function PanelInputs({ session, scene, text }: { session: PanelSession; scene: P
             <ParamInputField
               key={`${input.id}:${replaced.get(input.id) ?? 0}`} input={input} values={state.values} lock={session.lock(input)} text={text}
               notes={byInput.get(input.id) ?? []} notesId={notesId(input.id)} linkedNotes={[...linked.get(input.id) ?? []].map(notesId)}
-              unreadable={state.unreadable.has(input.id)} invalid={invalid.has(input.id)}
-              onChange={(value) => session.set({ [input.id]: value })} onUnreadable={() => session.setUnreadable(input.id)}
+              unreadable={state.unreadable.get(input.id)} invalid={invalid.has(input.id)}
+              onChange={(value) => session.set({ [input.id]: value })} onUnreadable={(typed) => session.setUnreadable(input.id, typed)}
             />
           ))}
         </fieldset>

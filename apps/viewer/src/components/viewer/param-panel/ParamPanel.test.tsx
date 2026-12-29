@@ -200,6 +200,34 @@ it('ifcx-param#95 another selection ends the preview, and a file without the def
   assert.equal(ui.querySelector('input'), null);
 });
 
+for (const mode of ['hidden', 'disabled'] as const) {
+  it(`#15902 restores unreadable text after a row temporarily makes its field ${mode}`, async () => {
+    const { ui, field, row, until } = await mount({}, ({ width }) => ({
+      ...CLEAN, [mode]: width === 0.9 ? ['shelves'] : [],
+    }));
+    const choose = (article: string) => {
+      const label = [...ui.querySelectorAll('label')].find(item => item.textContent!.startsWith(article))!;
+      click(label.querySelector<HTMLInputElement>('input[type=radio]')!);
+    };
+    await until('file');
+    type(field('shelves'), 'many');
+    blur(field('shelves'));
+    await until('invalid');
+    choose('4002');
+    await until('invalid');
+    if (mode === 'hidden') assert.equal(row('shelves'), null);
+    else assert.equal(field('shelves'), null);
+    choose('4001');
+    await until('invalid');
+    assert.equal(field('shelves').value, 'many');
+    assert.equal(field('shelves').getAttribute('aria-invalid'), 'true');
+    type(field('shelves'), '2');
+    blur(field('shelves'));
+    await until('shown');
+    assert.equal(field('shelves').hasAttribute('aria-invalid'), false);
+  });
+}
+
 it('ifcx-param#95 a row takes the place of text typed in a field', async () => {
   const { ui, until, field, evaluator } = await mount({ own: { width: 0.9 } });
   await until('file');

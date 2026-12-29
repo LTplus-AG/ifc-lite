@@ -27,10 +27,10 @@ export interface ParamInputFieldProps {
   linkedNotes: readonly string[];
   invalid: boolean;
   text: PanelText;
-  unreadable: boolean;
+  unreadable: string | undefined;
   /** `undefined` unsets the input. */
   onChange(value: StoredValue | undefined): void;
-  onUnreadable(): void;
+  onUnreadable(typed: string): void;
 }
 
 interface ControlProps extends Pick<ParamInputFieldProps, 'input' | 'values' | 'text' | 'unreadable' | 'onChange' | 'onUnreadable'> {
@@ -58,7 +58,7 @@ export function ParamInputField(props: ParamInputFieldProps) {
         <fieldset aria-labelledby={labelId} aria-describedby={describedBy} className="m-0 flex min-w-0 items-start gap-2 border-0 p-0">
           <span id={labelId} title={description} className="min-w-0 flex-1 break-words text-muted-foreground">{label}</span>
           <span className="min-w-0 break-words text-right text-foreground">
-            {valueText(input, resolved(input, values), text)}
+            {props.unreadable ?? valueText(input, resolved(input, values), text)}
             {lock === 'type' || lock === 'fault'
               ? <span className="sr-only">, {text.t(`paramPanel.lock.${lock}`)}</span>
               : <span className="block text-2xs text-muted-foreground">{text.t(`paramPanel.lock.${lock}`)}</span>}
@@ -125,14 +125,14 @@ function TextControl({ id, describedBy, invalid, input, values, text, unreadable
   const [draft, setDraft] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const shown = draft ?? fieldText(input, values);
+  const shown = draft ?? unreadable ?? fieldText(input, values);
   const numeric = input.kind !== 'text';
 
   function commit(typed: string): boolean {
     clearTimeout(timer.current);
     const read = readText(input, typed);
-    if (!read) onUnreadable();
-    else if (unreadable || !sameValue(read.value, values[input.id])) onChange(read.value);
+    if (!read) onUnreadable(typed);
+    else if (unreadable !== undefined || !sameValue(read.value, values[input.id])) onChange(read.value);
     return read !== null;
   }
   const settle = () => {

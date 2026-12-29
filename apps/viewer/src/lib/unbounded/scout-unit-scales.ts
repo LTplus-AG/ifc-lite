@@ -164,7 +164,10 @@ export function scoutUnitScales(
     message => { lengthReport = message; }, message => { lengthWarning = message; }));
   // A synthetic assignment can resolve without a single miss while the real project lies between the windows.
   const missingProject = coverage === 'windows' && !known;
-  const lengthPending = missingProject || (!whole && (source.missed || usedNameAtGap));
+  // Indexed replay checked the assignment's references, so a skipped sibling cannot
+  // override a declared length. A scale inferred by name at a gap is still provisional.
+  const pendingMiss = source.missed && (coverage === 'windows' || length.source !== 'declared');
+  const lengthPending = missingProject || (!whole && (pendingMiss || usedNameAtGap));
   const lengthScale = !whole && source.lastMissed ? 1 : length.scale;
   if (!lengthPending) {
     if (lengthWarning) console.warn(lengthWarning);

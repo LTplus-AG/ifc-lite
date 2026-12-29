@@ -246,6 +246,38 @@ describe('replay unit search (#14979)', () => {
     }
   });
 
+  it('settles a missing sibling before millimetres only after indexed lookup without a project (#15458)', async () => {
+    const sampled = ['#1=IFCUNITASSIGNMENT((#999,#2));', '#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);'];
+    const lookup = (middle: string[]) => {
+      const model = buildBlockedModel([sampled, middle]);
+      return resolveReplayUnits(model.projectIds, () => yieldIds([1, 2]), model.blocks, model.read);
+    };
+
+    const absent = await lookup([]);
+    assert.equal(absent.lengthScale, 0.001);
+    assert.equal(absent.lengthUnitPending, undefined);
+    assert.equal(absent.lengthUnitRefused, false);
+
+    // The same scout must defer to an earlier unit found outside both windows.
+    const metres = await lookup(['#999=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);']);
+    assert.equal(metres.lengthScale, 1);
+    assert.equal(metres.lengthUnitPending, undefined);
+    assert.equal(metres.lengthUnitRefused, false);
+
+    // An unread block could still contain the first unit. Exhausting the budget cannot settle the miss.
+    const unread = buildBlockedModel([sampled, ['#999=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);' + ' '.repeat(128)]]);
+    await assert.rejects(
+      resolveReplayUnits(unread.projectIds, () => yieldIds([1, 2]), unread.blocks, unread.read, { maxBlockBytes: 128 }),
+      ReplayUnitBudgetError,
+    );
+
+    // A missing dependency of the selected unit keeps its scale provisional.
+    for (const name of ['CUBIT', 'US SURVEY FOOT']) {
+      const gap = await lookup([`#999=IFCCONVERSIONBASEDUNIT($,.LENGTHUNIT.,'${name}',#1000);`]);
+      assert.equal(gap.lengthUnitPending, true, name);
+    }
+  });
+
   it('skips later oversized non-project redefinition for both projectIds orders (case a)', async () => {
     const model = buildVirtualBudgetModel([
       {

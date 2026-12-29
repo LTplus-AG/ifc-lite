@@ -213,8 +213,9 @@ describe('units of a streamed file (#14664)', () => {
       "#1=IFCPROJECT($,$,$,$,$,$,$,$,#2);#2=IFCUNITASSIGNMENT((#70,#3,#5));",
       '#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);', '#5=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);',
     ];
-    const { lengthScale, planeAngleToRadians, lengthUnitRefused } = read([], units);
+    const { lengthScale, planeAngleToRadians, lengthUnitRefused, lengthUnitPending } = read([], units);
     assert.deepEqual([lengthScale, planeAngleToRadians, lengthUnitRefused], [0.001, 1, false]);
+    assert.equal(lengthUnitPending, true, '#15458 the unread #70 may be the first length unit');
   });
 
   it('never draws in a product that overflows or rounds to zero: a length is refused, an angle unit skipped', () => {

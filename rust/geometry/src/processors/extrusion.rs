@@ -33,7 +33,8 @@ pub(crate) mod plan;
 /// 2. Roof slab: local_direction=(0,-0.5,0.866), Position tilts the profile
 ///    -> world_direction = Position.rotation * local_direction = (0,0,1) (along world Z!)
 ///    -> No extra rotation needed; Position handles the tilt
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn extrusion_local_transform<S: GeomScalar>(
     direction: &Vector3<S>,
     depth: S,

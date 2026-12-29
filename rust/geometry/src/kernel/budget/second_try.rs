@@ -8,7 +8,7 @@
 //! element has left for its other openings. It is not free either: all second cuts
 //! of an element together may do as much exact and incidence work as the element
 //! itself, and compare [`MOST_PAIRS`] pairs of triangles.
-use super::{begin, restore_counters, snapshot_counters, tripped};
+use super::{begin, refund, restore_counters, snapshot_counters, tripped};
 use std::cell::Cell;
 
 /// The most pairs of triangles, host against cutters, before any is looked at. The
@@ -20,11 +20,12 @@ pub(crate) const MOST_PAIRS: usize = 1 << 22;
 pub(super) struct Spent {
     exact: u64,
     incidence: u64,
+    refunded: u64,
     pairs: usize,
 }
 
 thread_local! {
-    pub(super) static SPENT: Cell<Spent> = const { Cell::new(Spent { exact: 0, incidence: 0, pairs: 0 }) };
+    pub(super) static SPENT: Cell<Spent> = const { Cell::new(Spent { exact: 0, incidence: 0, refunded: 0, pairs: 0 }) };
 }
 
 /// Runs `work`, which compares up to `pairs` pairs, on the allowance above. `None`
@@ -32,6 +33,7 @@ thread_local! {
 /// element each call has an allowance of its own.
 pub(crate) fn second_try<T>(pairs: usize, work: impl FnOnce() -> Option<T>) -> Option<T> {
     let first = snapshot_counters();
+    let first_refunded = refund::refunded();
     let in_element = first.2.in_element();
     let mut spent = if in_element { SPENT.with(Cell::get) } else { Spent::default() };
     spent.pairs = spent.pairs.saturating_add(pairs);
@@ -39,13 +41,20 @@ pub(crate) fn second_try<T>(pairs: usize, work: impl FnOnce() -> Option<T>) -> O
         return None;
     }
     restore_counters((0, spent.exact, first.2.with_element(spent.incidence)));
+    refund::restore(spent.refunded);
     begin();
     let out = if tripped() { None } else { work() };
     if in_element {
         let (_, exact, incidence) = snapshot_counters();
-        SPENT.with(|s| s.set(Spent { exact, incidence: incidence.element(), pairs: spent.pairs }));
+        SPENT.with(|s| s.set(Spent {
+            exact,
+            incidence: incidence.element(),
+            refunded: refund::refunded(),
+            pairs: spent.pairs,
+        }));
     }
     restore_counters(first);
+    refund::restore(first_refunded);
     out
 }
 

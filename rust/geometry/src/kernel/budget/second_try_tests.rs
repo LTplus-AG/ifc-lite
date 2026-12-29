@@ -52,3 +52,32 @@ fn second_cuts_of_an_element_share_one_pair_limit_14572() {
     assert_eq!((0..9).filter(|_| second_try(1, spend).is_some()).count(), 8);
     assert!(incidence_work::spend(1).is_ok());
 }
+
+#[test]
+fn second_try_keeps_its_own_refund_allowance_14136() {
+    let _lock = GLOBAL_CAP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let profile = TestProfile::new();
+    profile.set_cap(Some(100));
+    profile.set_element_cap(Some(10));
+    let _element = enter_element();
+    begin();
+    work(10);
+    refund_element(10);
+    assert_eq!(element_count(), 0);
+    // The outer element has used its one refund allowance; second_try still has its own.
+    let second = second_try(0, || {
+        work(10);
+        refund_element(10);
+        Some(element_count())
+    });
+    assert_eq!(second, Some(0));
+    // And a second refund inside second_try is still bounded to one allowance.
+    let second_again = second_try(0, || {
+        work(10);
+        refund_element(10);
+        Some(element_count())
+    });
+    assert_eq!(second_again, Some(10));
+    // Outer element remains unaffected.
+    assert_eq!(element_count(), 0);
+}

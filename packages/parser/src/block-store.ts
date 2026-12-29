@@ -230,8 +230,8 @@ export class BlockStore {
       this.counters.inflates++;
       this.counters.bytesInflated += decoded;
     } else if (mode === 0) {
-      const reused = this.#takeExact(length);
-      out = reused !== null ? inflateSync(compressed, { out: reused }) : inflateSync(compressed);
+      const target = this.#take(length + 1);
+      out = inflateSync(compressed, { out: target });
       if (out.byteLength !== length) throw new Error(`BlockStore corrupt deflate block ${i}: expected ${length}, got ${out.byteLength}`);
       this.counters.inflates++;
       this.counters.bytesInflated += out.byteLength;
@@ -248,11 +248,11 @@ export class BlockStore {
   /** A pooled buffer of exactly `length`, or null when none fits. */
   #takeExact(length: number): Uint8Array | null {
     for (let i = this.#pool.length - 1; i >= 0; i--) {
-      if (this.#pool[i].byteLength === length) {
-        const buf = this.#pool[i];
+      const buf = this.#pool[i];
+      if (buf.byteLength === length || (buf.byteOffset === 0 && buf.buffer.byteLength === length)) {
         this.#pool.splice(i, 1);
         this.counters.poolReuses++;
-        return buf;
+        return buf.byteLength === length ? buf : new Uint8Array(buf.buffer);
       }
     }
     return null;

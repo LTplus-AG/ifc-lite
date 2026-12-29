@@ -15,21 +15,34 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { createMutationSlice, type MutationSlice } from './mutationSlice.js';
-import type { Mutation } from '@ifc-lite/mutations';
+import { PropertyValueType } from '@ifc-lite/data';
+import { MutablePropertyView, type Mutation } from '@ifc-lite/mutations';
 import type { ViewerState } from '../index.js';
 
 /** Records the first argument every `mirror*` call was handed. */
 type MirrorCall = { name: string; modelId: unknown };
 
 /** Minimal MutablePropertyView double that records writes. */
-function makeViewSpy() {
+function makeViewSpy(modelId: string) {
   const calls: string[] = [];
-  const mutation = { id: 'mut_test', type: 'UPDATE_PROPERTY', timestamp: 0, modelId: 'm1', entityId: 1 };
+  // Start with a deletable file property and no prior overlay edit (#15790).
+  const properties = new MutablePropertyView(null, modelId);
+  properties.setOnDemandExtractor(id => id === 1 ? [
+    { name: 'Pset_Test', properties: [{ name: 'P', type: PropertyValueType.String, value: 'old' }] },
+  ] : []);
+  const mutation = { id: 'mut_test', type: 'UPDATE_PROPERTY', timestamp: 0, modelId, entityId: 1 };
   return {
     calls,
     view: {
-      setProperty: (..._a: unknown[]) => { calls.push('setProperty'); return mutation; },
-      deleteProperty: (..._a: unknown[]) => { calls.push('deleteProperty'); return mutation; },
+      getPropertyMutation: properties.getPropertyMutation.bind(properties),
+      setProperty: (...args: Parameters<MutablePropertyView['setProperty']>) => {
+        calls.push('setProperty');
+        return properties.setProperty(...args);
+      },
+      deleteProperty: (...args: Parameters<MutablePropertyView['deleteProperty']>) => {
+        calls.push('deleteProperty');
+        return properties.deleteProperty(...args);
+      },
       setAttribute: (..._a: unknown[]) => { calls.push('setAttribute'); return mutation; },
       createPropertySet: (..._a: unknown[]) => { calls.push('createPropertySet'); return mutation; },
       setQuantity: (..._a: unknown[]) => { calls.push('setQuantity'); return mutation; },
@@ -45,7 +58,7 @@ function makeViewSpy() {
  * collab role. Mirrors the buildSlice pattern in uiSlice.edit-mode.test.ts.
  */
 function buildSlice(canEdit: boolean, editedModelId = 'm1') {
-  const spy = makeViewSpy();
+  const spy = makeViewSpy(editedModelId);
   const mirrors: MirrorCall[] = [];
   let state: Record<string, unknown> = {
     models: new Map([[editedModelId, { ifcDataStore: {} }]]),

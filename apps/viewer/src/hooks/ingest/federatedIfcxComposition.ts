@@ -12,6 +12,7 @@
  */
 
 import { resolve as translate } from '@/i18n/registry';
+import type { ParametricScene } from '@ifc-lite/ifcx';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { toast } from '../../components/ui/toast.js';
 import { layerStackEntry } from '../../lib/layers/stack.js';
@@ -24,6 +25,8 @@ import { ifcxLoadProgress, ifcxViewerPayload, type ViewerModelPayload } from './
 export interface IfcxDataStore extends IfcDataStore {
   schemaVersion: 'IFC5';
   productPaths?: ReadonlyMap<string, number>;
+  /** The parametric occurrences of the file, for the parameter panel. */
+  parametric?: ParametricScene;
   /** Original buffers for re-composition when adding overlays */
   _federatedBuffers?: Array<{ buffer: ArrayBuffer; name: string }>;
 }

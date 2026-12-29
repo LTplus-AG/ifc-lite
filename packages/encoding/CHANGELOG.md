@@ -1,11 +1,5 @@
 # @ifc-lite/encoding
 
-## 2.6.1
-
-### Patch Changes
-
-- [#15480](https://github.com/LTplus-AG/ifc-lite/pull/15480) [`943022b`](https://github.com/LTplus-AG/ifc-lite/commit/943022bec77b8cc75a1d4b5625c3c258ce14b511) Thanks [@louistrue](https://github.com/louistrue)! - Retain STEP code pages across escaped backslashes.
-
 ## 2.6.0
 
 ### Minor Changes

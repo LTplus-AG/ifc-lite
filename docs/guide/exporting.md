@@ -1594,8 +1594,7 @@ reads both forms, and the set opens as `User <Set>`.
 
 `exportParametricIfcx` in `@ifc-lite/create` writes an IFCX file with
 [ifcx-param](https://www.npmjs.com/package/ifcx-param) data as IFC4 ADD2 TC1 or
-IFC4.3 ADD2. It follows the export mapping of ifcx-param and evaluates nothing:
-the geometry is the one the file stores.
+IFC4.3 ADD2. By default it uses the triangles stored in the file.
 
 ```typescript
 import { exportParametricIfcx } from '@ifc-lite/create';
@@ -1686,6 +1685,34 @@ Colours, georeferencing, openings and connections between ports are not written
 yet, and are reported. Unlike
 `exportIfcxToStep`, the output does not embed the IFCX document.
 On the command line, `ifc-lite convert --ifcx-mode products` runs this export.
+
+#### Evaluated solids
+
+To evaluate the definitions, pass an evaluator to `exportParametricIfcx` or add
+`--ifcx-geometry solids` to `ifc-lite convert --ifcx-mode products`. In the example
+below, `param` is the initialized `ifcx-param` module.
+
+```typescript
+import { exportParametricIfcx } from '@ifc-lite/create';
+import { ifcxParamEvaluator, type IfcxFile, type IfcxParamModule } from '@ifc-lite/ifcx';
+
+async function exportSolids(layer: IfcxFile, param: IfcxParamModule) {
+  return exportParametricIfcx([layer], {
+    schema: 'IFC4',
+    evaluator: ifcxParamEvaluator(param),
+  });
+}
+```
+
+Blocks and extrusions become `IfcExtrudedAreaSolid` entities and revolutions become
+`IfcRevolvedAreaSolid` entities. Circular profiles retain their arcs. All parts of
+one representation must support swept solids. A boolean operation with multiple
+operands or a supplied mesh keeps that representation tessellated.
+
+The evaluator reads the embedded definitions, packages and meshes that the instance
+references. A `storedGeometry` notice identifies each evaluation failure or
+representation that keeps its triangles. If the evaluated `sourceHash` differs
+from the stored record, the writer omits the occurrence and reports it.
 
 ## OpenUSD (.usda) Export
 

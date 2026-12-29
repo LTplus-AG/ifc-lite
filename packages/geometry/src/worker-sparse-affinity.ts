@@ -167,6 +167,8 @@ type AffinityByteSource = Pick<OutOfCoreByteSource, 'read' | 'readInto'>;
 function createRecordReader(source: AffinityByteSource, maxScratchBytes: number) {
   let scratch = new Uint8Array(4096);
   const readInto = source.readInto;
+  // Reused mutable result avoids a per-record wrapper object across hundreds of thousands of STEP records.
+  const out: { bytes: Uint8Array; len: number } = { bytes: scratch, len: 0 };
   return (offset: number, length: number): { bytes: Uint8Array; len: number } | null => {
     if (length > maxScratchBytes) return null;
     if (readInto) {
@@ -175,12 +177,38 @@ function createRecordReader(source: AffinityByteSource, maxScratchBytes: number)
         while (cap < length && cap < maxScratchBytes) cap *= 2;
         scratch = new Uint8Array(Math.min(cap, maxScratchBytes));
       }
-      const len = readInto(offset, length, scratch, 0);
-      return { bytes: scratch, len };
+      out.bytes = scratch;
+      out.len = readInto(offset, length, scratch, 0);
+      return out;
     }
     const bytes = source.read(offset, length);
-    return { bytes, len: bytes.byteLength };
+    out.bytes = bytes;
+    out.len = bytes.byteLength;
+    return out;
   };
+}
+
+/** Compact growable pair columns for large relationship tables without boxed JS `number[]` arrays. */
+class U32PairList {
+  owners = new Uint32Array(256);
+  targets = new Uint32Array(256);
+  length = 0;
+
+  push(owner: number, target: number): void {
+    const idx = this.length;
+    if (idx === this.owners.length) {
+      const nextCap = idx * 2;
+      const nextOwners = new Uint32Array(nextCap);
+      const nextTargets = new Uint32Array(nextCap);
+      nextOwners.set(this.owners);
+      nextTargets.set(this.targets);
+      this.owners = nextOwners;
+      this.targets = nextTargets;
+    }
+    this.owners[idx] = owner;
+    this.targets[idx] = target;
+    this.length = idx + 1;
+  }
 }
 
 export interface AffinityBudgets {
@@ -220,10 +248,8 @@ export function computeAllSparseJobAffinities(
   const refs: number[] = [];
 
   const mappedToRepMap = new Map<number, number>();
-  const shapeOwners: number[] = [];
-  const shapeItems: number[] = [];
-  const pdsOwners: number[] = [];
-  const pdsReps: number[] = [];
+  const shapePairs = new U32PairList();
+  const pdsPairs = new U32PairList();
   const jobPds = new Uint32Array(jobCount);
 
   let im = 0, is = 0, ip = 0, ig = firstWaveCount;
@@ -243,7 +269,7 @@ export function computeAllSparseJobAffinities(
         const repMapId = parseSingleStepRef(bytes, bounds[0], bounds[1]);
         if (repMapId !== 0) {
           const mappedId = fileIds[row];
-          if (!mappedToRepMap.has(mappedId) && mappedToRepMap.size + shapeOwners.length + pdsOwners.length + 1 > maxRelationshipPairs) {
+          if (!mappedToRepMap.has(mappedId) && mappedToRepMap.size + shapePairs.length + pdsPairs.length + 1 > maxRelationshipPairs) {
             return null;
           }
           mappedToRepMap.set(mappedId, repMapId);
@@ -253,17 +279,17 @@ export function computeAllSparseJobAffinities(
     } else if (rs === row) {
       if (extractStepAttrBounds(bytes, 3, bounds, len)) {
         parseStepRefList(bytes, bounds[0], bounds[1], refs);
-        if (mappedToRepMap.size + shapeOwners.length + pdsOwners.length + refs.length > maxRelationshipPairs) return null;
+        if (mappedToRepMap.size + shapePairs.length + pdsPairs.length + refs.length > maxRelationshipPairs) return null;
         const owner = fileIds[row];
-        for (let j = 0; j < refs.length; j++) { shapeOwners.push(owner); shapeItems.push(refs[j]); }
+        for (let j = 0; j < refs.length; j++) shapePairs.push(owner, refs[j]);
       }
       is++;
     } else if (rp === row) {
       if (extractStepAttrBounds(bytes, 2, bounds, len)) {
         parseStepRefList(bytes, bounds[0], bounds[1], refs);
-        if (mappedToRepMap.size + shapeOwners.length + pdsOwners.length + refs.length > maxRelationshipPairs) return null;
+        if (mappedToRepMap.size + shapePairs.length + pdsPairs.length + refs.length > maxRelationshipPairs) return null;
         const owner = fileIds[row];
-        for (let j = 0; j < refs.length; j++) { pdsOwners.push(owner); pdsReps.push(refs[j]); }
+        for (let j = 0; j < refs.length; j++) pdsPairs.push(owner, refs[j]);
       }
       ip++;
     } else {
@@ -276,7 +302,9 @@ export function computeAllSparseJobAffinities(
   if (mappedToRepMap.size === 0) return null;
 
   const shapeRepToKey = new Map<number, number>();
-  for (let i = 0; i < shapeOwners.length; i++) {
+  const shapeOwners = shapePairs.owners;
+  const shapeItems = shapePairs.targets;
+  for (let i = 0; i < shapePairs.length; i++) {
     const repMap = mappedToRepMap.get(shapeItems[i]);
     if (repMap === undefined) continue;
     const owner = shapeOwners[i];
@@ -285,7 +313,9 @@ export function computeAllSparseJobAffinities(
   if (shapeRepToKey.size === 0) return null;
 
   const pdsToKey = new Map<number, number>();
-  for (let i = 0; i < pdsOwners.length; i++) {
+  const pdsOwners = pdsPairs.owners;
+  const pdsReps = pdsPairs.targets;
+  for (let i = 0; i < pdsPairs.length; i++) {
     const repKey = shapeRepToKey.get(pdsReps[i]);
     if (repKey === undefined) continue;
     const owner = pdsOwners[i];

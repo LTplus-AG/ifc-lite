@@ -425,6 +425,32 @@ END-ISO`));
       ]);
     });
 
+    it('applies the ifcx-param limits to a file with its data only', async () => {
+      const { dir } = await makeInput();
+      const out = join(dir, 'out.ifcx');
+      const twice = (row: string) => `{"header":{"ifcxVersion":"ifcx_alpha"},"data":[{"path":"b","path":"a","attributes":{"${row}":"A"}}]}`;
+      const plain = join(dir, 'plain.ifcx');
+      await writeFile(plain, twice('acme::row'));
+      captureStdout(); captureStderr();
+      await convertCommand([plain, '--schema', 'IFC5', '--out', out, '--json']);
+      expect(await readFile(out, 'utf-8')).toBe(twice('acme::row'));
+
+      const param = join(dir, 'param.ifcx');
+      await writeFile(param, twice('ifcxparam::row'));
+      const retained = join(dir, 'refused');
+      await writeFile(retained, 'previous export');
+      for (const flags of [
+        ['--schema', 'IFC5'],
+        ['--schema', 'IFC4'],
+        ['--schema', 'IFC4X3', '--ifcx-mode', 'products'],
+      ]) {
+        captureStderr();
+        await expect(convertCommand([param, ...flags, '--out', retained])).rejects.toThrow();
+        expect(stderrBuf).toContain('(duplicateMember)');
+        expect(await readFile(retained, 'utf8')).toBe('previous export');
+      }
+    });
+
     it('round-trips a native IFCX file through IFC4 STEP and upgrades cleanly to IFC4X3', async () => {
       const { dir } = await makeInput();
       const nativeDoc = {
@@ -500,6 +526,21 @@ END-ISO`));
       expect(report).toMatchObject({ sourceSchema: 'IFC5', targetSchema: schema, fileSize: Buffer.byteLength(text), warnings: [] });
     });
 
+    it.each(['IFC4', 'IFC4X3'])('writes evaluated solids only on request in %s', async schema => {
+      const flags = ['--schema', schema, '--ifcx-mode', 'products'];
+      const solids = schema === 'IFC4' ? ['--ifcx-geometry', 'solids'] : ['--ifcx-geometry=solids'];
+      const { text, report } = await convert(...flags, ...solids);
+      // Two basin types with an outlet and two clearances each, plus the elbow.
+      expect(text.match(/=IFCEXTRUDEDAREASOLID\(/g)).toHaveLength(8);
+      expect(text.match(/=IFCREVOLVEDAREASOLID\(/g)).toHaveLength(1);
+      expect(text).not.toContain('=IFCTRIANGULATEDFACESET(');
+      expect(text.match(/=IFCDISTRIBUTIONPORT\(/g)).toHaveLength(14);
+      expect(report.warnings).toEqual([]);
+      const stored = await convert(...flags, '--ifcx-geometry=stored');
+      expect(stored.text).toBe((await convert(...flags)).text);
+      expect(stored.text.match(/=IFCTRIANGULATEDFACESET\(/g)).toHaveLength(7);
+    });
+
     it('reports the path of each occurrence whose ports lack a digest', async () => {
       captureStdout();
       captureStderr();
@@ -539,6 +580,11 @@ END-ISO`));
       ['nothing after an equals sign', ['--schema', 'IFC4', '--ifcx-mode='], '--ifcx-mode must be embed or products'],
       ['another mode', ['--schema', 'IFC4', '--ifcx-mode', 'both'], '--ifcx-mode must be embed or products'],
       ['no mode', ['--schema', 'IFC4', '--ifcx-mode'], '--ifcx-mode must be embed or products'],
+      ['another geometry', ['--schema', 'IFC4', '--ifcx-mode', 'products', '--ifcx-geometry=meshes'], '--ifcx-geometry must be stored or solids'],
+      ['no geometry', ['--schema', 'IFC4', '--ifcx-mode', 'products', '--ifcx-geometry'], '--ifcx-geometry must be stored or solids'],
+      ['empty geometry', ['--schema=IFC4', '--ifcx-mode=products', '--ifcx-geometry='], '--ifcx-geometry must be stored or solids'],
+      ['conflicting geometry', ['--schema=IFC4', '--ifcx-mode=products', '--ifcx-geometry=stored', '--ifcx-geometry', 'solids'], 'Pass --ifcx-geometry only once'],
+      ['a geometry for the embedded document', ['--schema', 'IFC4', '--ifcx-geometry', 'solids'], '--ifcx-geometry needs --ifcx-mode products'],
       ['conflicting modes', ['--schema', 'IFC4', '--ifcx-mode=embed', '--ifcx-mode', 'products'], 'Pass --ifcx-mode only once'],
       ['IFC5 pass-through', ['--schema', 'IFC5', '--ifcx-mode=products'], '--ifcx-mode products writes IFC4 or IFC4X3'],
       ['an unsupported revision', ['--schema', 'IFC4X3_RC1', '--ifcx-mode=products'], '--ifcx-mode products writes IFC4 or IFC4X3'],

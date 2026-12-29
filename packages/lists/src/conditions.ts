@@ -2,25 +2,234 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { roundedPropertyValue, type QuantitySet } from '@ifc-lite/data';
 import { numberUnlessBlank } from '@ifc-lite/encoding';
 import { withAggregateInheritance } from './condition-inherit.js';
 import { getAttributeValue } from './entity-attributes.js';
 import { getWorldCoordinateValue } from './geometry-column.js';
 import { classificationRefsInSystem } from './classification-system.js';
-import { getPropertyValue, getQuantityValue, getSpatialValue, getZoneValue } from './column-values.js';
-import type { ListDataProvider, CellValue, PropertyCondition } from './types.js';
+import { compileNameMatcher } from './name-pattern.js';
+import { openingDimensionQuantity } from './opening-dimension.js';
+import {
+  findPropertyEntryMatched,
+  findQuantityEntryMatched,
+  formatQuantityValue,
+  getPropertyValue,
+  getQuantityValue,
+  getSpatialValue,
+  getZoneValue,
+  resolvePropertyValue,
+} from './column-values.js';
+import type { ListDataProvider, ListPropertySet, CellValue, PropertyCondition } from './types.js';
 
-export function matchesAllConditions(
-  entityId: number,
+type NamePredicate = (name: string) => boolean;
+
+interface CompiledCondition {
+  readonly condition: PropertyCondition;
+  readonly psetName: string;
+  readonly canNamedSet: boolean;
+  readonly targetStr: string;
+  readonly targetLower: string;
+  readonly targetNum: number;
+  readonly targetBoolLike: boolean;
+  setMatcher: NamePredicate | null | undefined;
+  propMatcher: NamePredicate | null | undefined;
+}
+
+/**
+ * Compile a batch matcher for `resolveSourceSet`: precomputes condition
+ * targets and regex matchers once and caches per-entity property/quantity
+ * reads across multiple conditions on the same entity.
+ */
+export function createConditionsMatcher(
   conditions: PropertyCondition[],
   provider: ListDataProvider,
-): boolean {
-  for (const condition of conditions) {
-    if (!matchesCondition(entityId, condition, provider)) {
-      return false;
+): (entityId: number) => boolean {
+  const compiled: CompiledCondition[] = conditions.map((condition) => {
+    const psetName = condition.psetName ?? '';
+    const targetStr = String(condition.value);
+    return {
+      condition,
+      psetName,
+      canNamedSet: !psetName.startsWith('/'),
+      targetStr,
+      targetLower: targetStr.toLowerCase(),
+      targetNum: (condition.operator === 'gt' || condition.operator === 'lt' || condition.operator === 'gte' || condition.operator === 'lte')
+        ? numberUnlessBlank(condition.value) : NaN,
+      targetBoolLike: isBooleanLike(condition.value),
+      setMatcher: undefined,
+      propMatcher: undefined,
+    };
+  });
+
+  // Per-entity cache reused across all entities in the batch (zero Map/object
+  // allocations per entity). Only consulted when `id === cachedEntityId` so
+  // aggregate-inheritance ancestor lookups stay completely isolated.
+  let cachedEntityId: number | undefined;
+  let allPsets: ListPropertySet[] | undefined;
+  let typePsets: ListPropertySet[] | undefined;
+  let allQsets: QuantitySet[] | undefined;
+  let typeQsets: QuantitySet[] | undefined;
+  const namedPsets = provider.getPropertySetsByName ? new Map<string, ListPropertySet[] | undefined>() : null;
+  const namedQsets = provider.getQuantitySetsByName ? new Map<string, QuantitySet[] | undefined>() : null;
+
+  const getPsets = (id: number, psetName: string, canNamed: boolean): ListPropertySet[] => {
+    if (id !== cachedEntityId) {
+      return (canNamed && provider.getPropertySetsByName?.(id, psetName)) || provider.getPropertySets(id);
     }
-  }
-  return true;
+    if (canNamed && namedPsets) {
+      let found: ListPropertySet[] | undefined;
+      if (namedPsets.has(psetName)) {
+        found = namedPsets.get(psetName);
+      } else {
+        found = provider.getPropertySetsByName!(id, psetName);
+        namedPsets.set(psetName, found);
+      }
+      if (found) return found;
+    }
+    if (allPsets === undefined) allPsets = provider.getPropertySets(id);
+    return allPsets;
+  };
+
+  const getTypePsets = (id: number): ListPropertySet[] => {
+    if (id !== cachedEntityId) return provider.getTypePropertySets?.(id) ?? [];
+    if (typePsets === undefined) typePsets = provider.getTypePropertySets?.(id) ?? [];
+    return typePsets;
+  };
+
+  const getQsets = (id: number, qsetName: string, canNamed: boolean): QuantitySet[] => {
+    if (id !== cachedEntityId) {
+      return (canNamed && provider.getQuantitySetsByName?.(id, qsetName)) || provider.getQuantitySets(id);
+    }
+    if (canNamed && namedQsets) {
+      let found: QuantitySet[] | undefined;
+      if (namedQsets.has(qsetName)) {
+        found = namedQsets.get(qsetName);
+      } else {
+        found = provider.getQuantitySetsByName!(id, qsetName);
+        namedQsets.set(qsetName, found);
+      }
+      if (found) return found;
+    }
+    if (allQsets === undefined) allQsets = provider.getQuantitySets(id);
+    return allQsets;
+  };
+
+  const getTypeQsets = (id: number): QuantitySet[] => {
+    if (id !== cachedEntityId) return provider.getTypeQuantitySets?.(id) ?? [];
+    if (typeQsets === undefined) typeQsets = provider.getTypeQuantitySets?.(id) ?? [];
+    return typeQsets;
+  };
+
+  const readProperty = (id: number, entry: CompiledCondition): CellValue => {
+    const sets = getPsets(id, entry.psetName, entry.canNamedSet);
+    if (entry.setMatcher === undefined) {
+      entry.setMatcher = entry.canNamedSet ? null : compileNameMatcher(entry.psetName);
+    }
+    if (entry.propMatcher === undefined) {
+      entry.propMatcher = entry.condition.propertyName.startsWith('/') ? compileNameMatcher(entry.condition.propertyName) : null;
+    }
+    const prop = findPropertyEntryMatched(sets, entry.psetName, entry.condition.propertyName, entry.setMatcher, entry.propMatcher)
+      ?? findPropertyEntryMatched(getTypePsets(id), entry.psetName, entry.condition.propertyName, entry.setMatcher, entry.propMatcher);
+    return prop ? resolvePropertyValue(roundedPropertyValue(prop)) : null;
+  };
+
+  const readQuantity = (id: number, entry: CompiledCondition): CellValue => {
+    const sets = getQsets(id, entry.psetName, entry.canNamedSet);
+    if (entry.setMatcher === undefined) {
+      entry.setMatcher = entry.canNamedSet ? null : compileNameMatcher(entry.psetName);
+    }
+    if (entry.propMatcher === undefined) {
+      entry.propMatcher = entry.condition.propertyName.startsWith('/') ? compileNameMatcher(entry.condition.propertyName) : null;
+    }
+    const quant = findQuantityEntryMatched(sets, entry.psetName, entry.condition.propertyName, entry.setMatcher, entry.propMatcher)
+      ?? findQuantityEntryMatched(getTypeQsets(id), entry.psetName, entry.condition.propertyName, entry.setMatcher, entry.propMatcher)
+      ?? openingDimensionQuantity(id, entry.psetName, entry.condition.propertyName, provider);
+    return quant ? formatQuantityValue(quant) : null;
+  };
+
+  return (entityId: number): boolean => {
+    cachedEntityId = entityId;
+    allPsets = undefined;
+    typePsets = undefined;
+    allQsets = undefined;
+    typeQsets = undefined;
+    namedPsets?.clear();
+    namedQsets?.clear();
+
+    for (let i = 0; i < compiled.length; i++) {
+      const entry = compiled[i];
+      const { condition } = entry;
+      if (condition.source === 'material' || condition.source === 'classification') {
+        if (!matchesMultiValuedCondition(entityId, condition, provider, entry.targetLower)) return false;
+        continue;
+      }
+
+      let actualValue: CellValue;
+      switch (condition.source) {
+        case 'attribute':
+          actualValue = getAttributeValue(entityId, condition.propertyName, provider);
+          break;
+        case 'property':
+          actualValue = condition.inherit === 'aggregation'
+            ? withAggregateInheritance(entityId, condition, provider, (id) => readProperty(id, entry))
+            : readProperty(entityId, entry);
+          break;
+        case 'quantity':
+          actualValue = condition.inherit === 'aggregation'
+            ? withAggregateInheritance(entityId, condition, provider, (id) => readQuantity(id, entry))
+            : readQuantity(entityId, entry);
+          break;
+        case 'spatial':
+          actualValue = getSpatialValue(entityId, condition.propertyName, provider);
+          break;
+        case 'model':
+          actualValue = provider.getModelName?.() || null;
+          break;
+        case 'zone':
+          actualValue = getZoneValue(entityId, entry.psetName, condition.propertyName, provider);
+          break;
+        case 'geometry':
+          actualValue = getWorldCoordinateValue(entityId, condition.propertyName, provider);
+          break;
+        default:
+          actualValue = null;
+      }
+
+      if (condition.operator === 'exists') {
+        if (actualValue === null || actualValue === undefined || actualValue === '') return false;
+        continue;
+      }
+      if (actualValue === null || actualValue === undefined) return false;
+      if (condition.source === 'quantity' && typeof actualValue === 'string' && condition.operator !== 'contains') {
+        throw new Error(`The condition on ${entry.psetName}.${condition.propertyName} cannot be checked for ${provider.getEntityName(entityId) || `#${entityId}`}: the unit of ${actualValue} in the model cannot be read.`);
+      }
+
+      let matched: boolean;
+      switch (condition.operator) {
+        case 'equals':
+          matched = entry.targetBoolLike && isBooleanLike(actualValue)
+            ? String(actualValue).toLowerCase() === entry.targetLower
+            : String(actualValue) === entry.targetStr;
+          break;
+        case 'notEquals':
+          matched = !(entry.targetBoolLike && isBooleanLike(actualValue)
+            ? String(actualValue).toLowerCase() === entry.targetLower
+            : String(actualValue) === entry.targetStr);
+          break;
+        case 'contains':
+          matched = String(actualValue).toLowerCase().includes(entry.targetLower);
+          break;
+        case 'gt': matched = numberUnlessBlank(actualValue) > entry.targetNum; break;
+        case 'lt': matched = numberUnlessBlank(actualValue) < entry.targetNum; break;
+        case 'gte': matched = numberUnlessBlank(actualValue) >= entry.targetNum; break;
+        case 'lte': matched = numberUnlessBlank(actualValue) <= entry.targetNum; break;
+        default: matched = false;
+      }
+      if (!matched) return false;
+    }
+    return true;
+  };
 }
 
 export function matchesCondition(
@@ -132,6 +341,7 @@ function matchesMultiValuedCondition(
   entityId: number,
   condition: PropertyCondition,
   provider: ListDataProvider,
+  targetLower?: string,
 ): boolean {
   const candidates = condition.source === 'material'
     ? (provider.getMaterialNames?.(entityId) ?? [])
@@ -140,7 +350,7 @@ function matchesMultiValuedCondition(
   if (condition.operator === 'exists') return candidates.length > 0;
   if (candidates.length === 0) return false;
 
-  const target = String(condition.value).toLowerCase();
+  const target = targetLower ?? String(condition.value).toLowerCase();
   switch (condition.operator) {
     case 'equals':
       return candidates.some(c => c.toLowerCase() === target);

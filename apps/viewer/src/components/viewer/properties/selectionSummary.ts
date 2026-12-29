@@ -202,7 +202,7 @@ export function summarizeSelection(
       attributes: readAttributes,
       psets: readPsets,
       qsets: readQsets,
-    });
+    }, store?.schemaVersion);
     if (data.quantityStatus === 'unavailable') {
       quantityUnavailable.push({ modelId: ref.modelId, expressId: ref.expressId, reason: data.quantityReason ?? 'Unknown occurrence coverage' });
     }

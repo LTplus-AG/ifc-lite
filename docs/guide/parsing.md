@@ -527,6 +527,49 @@ template edge inspections and nested alias expansions combined. Exceeding
 that budget raises a `RangeError` with `IFCX path resolution work limit exceeded`
 so callers can distinguish exhaustion from an explicit child removal.
 
+### Limits of files with parametric data
+
+An IFCX file that holds [ifcx-param](https://github.com/LTplus-AG/ifcx-param)
+data has to stay within the
+[limits of ifcx-param](https://github.com/LTplus-AG/ifcx-param/blob/main/spec/limits.md),
+and so does every file that is composed with one. `parseIfcx`,
+`parseFederatedIfcx` and `addIfcxOverlay` check the bytes before they parse them,
+and throw an `IfcxIntakeError` for any of the following violations.
+
+| `code` | Requirement or maximum |
+|--------|-------------------------|
+| `limitFileBytes` | 500,000,000 bytes |
+| `fileEncoding` | Valid UTF-8 without a leading byte order mark |
+| `limitStructure` | 1,000,000 entries in `data`, 10,000,000 attributes, 64 levels of nested JSON |
+| `limitMesh` | 1,000,000 points in one mesh, 50,000,000 in all |
+| `limitEmbedded` | 4 MiB in one embedded definition or mesh, 64 MiB in all |
+| `limitJsonDepth` | 600 levels in an embedded mesh |
+| `duplicateMember` | one member of each name in an object |
+
+The checks apply to every file in a stack if any file contains the literal text
+`ifcxparam::`, even in a note. An escaped attribute name can trigger the checks
+after parsing. A standalone file without parametric data keeps its existing behavior.
+
+The reader checks file size first, then encoding, then structure and duplicate names.
+Supply raw bytes to check encoding. When passing decoded strings, the caller is
+responsible for checking the original encoding.
+
+`exportIfcxToStep` and the CLI commands `convert` and `layer` follow the same rules.
+The checks do not yet cover `seedFromIfcx` in `@ifc-lite/collab`, the layer registry
+in `@ifc-lite/collab-server` or objects passed to `exportIfcxToStep` after parsing.
+
+To read files with your own parser, pass all files of a stack to `readIfcxStack`.
+The callback must return the parsed file itself.
+
+```typescript
+import { readIfcxStack, parseIfcxJson, type IfcxFile } from '@ifc-lite/ifcx';
+
+const files = readIfcxStack(
+  [{ content: bytes, label: 'IFCX file "a.ifcx"' }],
+  ({ content }) => parseIfcxJson(new TextDecoder().decode(content)) as IfcxFile,
+);
+```
+
 ### Direct IFCX Parsing
 
 ```typescript
@@ -1339,7 +1382,7 @@ reading `computeTransformMatrix` uses.
 
 The classification readers accept an optional native mutation view: `extractClassificationsOnDemand(store, entityId, mutationView)` and `extractClassificationSystemsOnDemand(store, mutationView)`. Definitions, references and association/type memberships then use the effective IFC records, with the same named/positional attribute precedence as export. Model-local caches refresh at the overlay revision. Source-empty stores retain unresolved markers for source attributes they cannot reconstruct; complete authored records remain readable. Source association endpoint edits require the original source bytes: forwarded immutable memberships cannot reconstruct those live edits, so callers must refuse population claims for that case. An unresolved classification chain does not establish that an explicitly named system is absent.
 
-`buildClassificationUsageTree(store, mutationView)` answers the reverse question for a whole model: which classifications are used, how their references nest through `ReferencedSource`, and which elements carry each one. Classifications with the same `Name` form one node whose `editions` list every distinct `Source` and `Edition`; references merge only when classification, code and name agree. A reference on a type is listed under the type's occurrences. `no-system` holds references that end without an `IfcClassification`, and `unresolved` holds broken chains and IFC2X3 `IfcClassificationNotation` targets. The result is memoised per store until an edit can change it, so an unrelated property edit returns the same tree; it must not be modified.
+`buildClassificationUsageTree(store, mutationView)` answers the reverse question for a whole model: which classifications are used, how their references nest through `ReferencedSource`, and which elements carry each one. Classifications with the same `Name` form one node whose `editions` list every distinct `Source` and `Edition`; references merge only when classification, code and name agree. By default a reference on a type is listed under the type's occurrences. Pass `buildClassificationUsageTree(store, mutationView, 'direct')` to keep each reference on its assigned entity, including types. Direct mode also includes unassigned systems declared in the STEP file. To browse direct assignments to elements only, intersect each node's `elementIds` with the model's `IfcElement` occurrences. `no-system` holds references that end without an `IfcClassification`, and `unresolved` holds broken chains and IFC2X3 `IfcClassificationNotation` targets. The result is memoised per store until an edit can change it, so an unrelated property edit returns the same tree; it must not be modified.
 
 ## Material occurrence precedence
 

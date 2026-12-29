@@ -15,7 +15,7 @@
  * records (`geometry-worker-init.ts`), so no compact mesh exists.
  */
 
-import { compactBounds, compactRow, type CompactPayload, type CompactRef } from './compact-geometry.js';
+import { COMPACT_TABLE_STRIDE, type CompactPayload, type CompactRef } from './compact-geometry.js';
 import type { MeshData } from './types.js';
 
 /** The three properties of a compact mesh that decode on first read. */
@@ -106,23 +106,32 @@ export function materializeCompactMesh(mesh: MeshData): void {
 export function compactMeshBounds(mesh: { compact?: CompactRef; origin?: ArrayLike<number> | null }): Float64Array | null {
   const ref = mesh.compact;
   if (!ref) return null;
-  const box = Float64Array.from(compactBounds(ref));
+  const bounds = ref.payload.bounds;
+  const base = ref.row * 6;
   const now = mesh.origin, then = ref.origin;
-  for (let axis = 0; axis < 3; axis++) {
-    const shift = (now?.[axis] ?? 0) - (then?.[axis] ?? 0);
-    box[axis] += shift; box[axis + 3] += shift;
-  }
+  const sx = (now?.[0] ?? 0) - (then?.[0] ?? 0);
+  const sy = (now?.[1] ?? 0) - (then?.[1] ?? 0);
+  const sz = (now?.[2] ?? 0) - (then?.[2] ?? 0);
+  const box = new Float64Array(6);
+  box[0] = bounds[base] + sx;
+  box[1] = bounds[base + 1] + sy;
+  box[2] = bounds[base + 2] + sz;
+  box[3] = bounds[base + 3] + sx;
+  box[4] = bounds[base + 4] + sy;
+  box[5] = bounds[base + 5] + sz;
   return box;
 }
 
 /** Triangles a mesh draws, without decoding a compact one. */
 export function meshTriangleCount(mesh: Pick<MeshData, 'indices' | 'compact'>): number {
-  return mesh.compact ? compactRow(mesh.compact).indexCount / 3 : mesh.indices.length / 3;
+  const ref = mesh.compact;
+  return ref ? ref.payload.table[ref.row * COMPACT_TABLE_STRIDE + 4] / 3 : mesh.indices.length / 3;
 }
 
 /** Vertices a mesh stores (welded ones for a compact mesh), without decoding it. */
 export function meshVertexCount(mesh: Pick<MeshData, 'positions' | 'compact'>): number {
-  return mesh.compact ? compactRow(mesh.compact).vertexCount : mesh.positions.length / 3;
+  const ref = mesh.compact;
+  return ref ? ref.payload.table[ref.row * COMPACT_TABLE_STRIDE + 2] : mesh.positions.length / 3;
 }
 
 /** `materializeCompactMesh` over a list; returns the list. */

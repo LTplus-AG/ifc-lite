@@ -11,7 +11,7 @@
  * Token resolution:
  *   1. User-provided override in localStorage
  *   2. Build-time default token via VITE_CESIUM_ION_TOKEN env var
- *   → Users never need to configure anything; the app ships with a working token.
+ *   3. OpenStreetMap imagery when neither token is configured.
  */
 
 import type { StateCreator } from 'zustand';
@@ -170,7 +170,7 @@ const STORAGE_KEY_CUSTOM_TILESET_URL = 'ifc-lite:cesium-custom-tileset-url';
 /**
  * Default Cesium ion token provided at build time.
  * Set via VITE_CESIUM_ION_TOKEN in .env or CI environment.
- * This means users never need to configure a token manually.
+ * Optional for the open globe.
  *
  * NOTE: `import.meta.env` is undefined under the Vitest/Node test runner (the
  * Vite define plugin doesn't run there), so this module-top-level read would
@@ -197,8 +197,14 @@ function removeFromStorage(key: string): void {
   }
 }
 
-/** Where the picker lands when the `'custom'` source loses its basemap. */
-const FALLBACK_DATA_SOURCE: CesiumDataSource = 'google-photorealistic';
+/** Open globe default (#14678): works worldwide without a Cesium ion token or API key. */
+const FALLBACK_DATA_SOURCE: CesiumDataSource = 'osm-map';
+
+// Cesium hosts both the photorealistic tiles and the OSM buildings on ion.
+export function availableCesiumSource(source: CesiumDataSource, ionToken: string): CesiumDataSource {
+  return !ionToken && (source === 'google-photorealistic' || source === 'osm-buildings')
+    ? FALLBACK_DATA_SOURCE : source;
+}
 
 function loadCustomBasemap(): CustomBasemap | null {
   return decodeCustomBasemap(loadFromStorage(STORAGE_KEY_CUSTOM_BASEMAP, ''));
@@ -210,7 +216,9 @@ function loadCustomTilesetUrl(): string | null {
 
 function loadDataSource(): CesiumDataSource {
   const stored = loadFromStorage(STORAGE_KEY_DATA_SOURCE, FALLBACK_DATA_SOURCE);
-  if (stored === 'osm-buildings' || stored === 'osm-map') return stored;
+  if (stored === 'osm-buildings' || stored === 'google-photorealistic') {
+    return availableCesiumSource(stored, resolveIonToken());
+  }
   // 'custom'/'custom-3dtiles' only survive a reload while their stored value
   // is still present; otherwise the overlay would come up on a source with
   // nothing behind it and render an empty globe.
@@ -280,7 +288,8 @@ export const createCesiumSlice: StateCreator<CesiumSlice & CesiumCrossSliceState
         }
       : {}),
   })),
-  setCesiumDataSource: (source) => {
+  setCesiumDataSource: (requested) => {
+    const source = availableCesiumSource(requested, get().cesiumIonToken);
     saveToStorage(STORAGE_KEY_DATA_SOURCE, source);
     set({ cesiumDataSource: source });
   },
@@ -320,7 +329,11 @@ export const createCesiumSlice: StateCreator<CesiumSlice & CesiumCrossSliceState
   },
   setCesiumIonToken: (token) => {
     saveToStorage(STORAGE_KEY_ION_TOKEN, token);
-    set({ cesiumIonToken: token || DEFAULT_ION_TOKEN });
+    const resolved = token || DEFAULT_ION_TOKEN;
+    const current = get().cesiumDataSource;
+    const source = availableCesiumSource(current, resolved);
+    if (source !== current) saveToStorage(STORAGE_KEY_DATA_SOURCE, source);
+    set({ cesiumIonToken: resolved, cesiumDataSource: source });
   },
   setGroundXrayEnabled: (enabled) => set({ groundXrayEnabled: enabled }),
   setGroundOpacity: (opacity) => {

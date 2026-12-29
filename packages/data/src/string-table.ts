@@ -38,10 +38,10 @@ export class StringTable {
    * Get string by index
    */
   get(idx: number): string {
-    if (idx < 0 || idx >= this.strings.length) {
+    if (!Number.isInteger(idx) || idx < 0 || idx >= this.strings.length) {
       return '';
     }
-    return this.strings[idx];
+    return this.strings[idx] ?? '';
   }
   
   /**

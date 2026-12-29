@@ -149,9 +149,9 @@ describe('a complex property shared by many entities (#7675)', () => {
     expect(createSourceSetReader(store, 'propertySets')).toBeUndefined();
   });
 
-  it('passes over a set whose name has a malformed escape, as the full read does', async () => {
+  it('replaces an out-of-range \\S\\ escape with U+FFFD and passes over it when asking for another set', async () => {
     const store = await wallsWith([`\\S\\${String.fromCodePoint(0x10ffff)}`, 'S'], ['S']);
-    expect(extractPropertiesOnDemand(store, 1).map((set) => set.name)).toEqual(['S']);
+    expect(extractPropertiesOnDemand(store, 1).map((set) => set.name)).toEqual(['\uFFFD', 'S']);
     const named = createNamedSetReader(store)!;
     for (const read of [named.propertySets!, named.quantitySets!, createSourceSetReader(store, 'propertySets')!, createSourceSetReader(store, 'quantitySets')!]) {
       for (const wall of [1, 2, 2, 2, 1]) expect(read(wall, 'S').map((set) => set.name)).toEqual(['S']);

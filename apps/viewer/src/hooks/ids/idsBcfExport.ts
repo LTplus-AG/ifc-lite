@@ -18,6 +18,7 @@ import { createBCFFromIDSReport, writeBCF } from '@ifc-lite/bcf';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import { bcfExportFilename, downloadBlob } from '@/lib/export/download';
 import { IDS_BCF_MAX_TOPICS } from '@/lib/ids/bcf-topic-estimate';
+import { fileScene } from '@/lib/file-scene';
 import { collectIdsBcfEntityBounds } from './idsBcfBounds';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { bcfWorldOffset, projectViewpointsToWorld } from '@/hooks/bcf/viewpoint-world-frame';
@@ -116,7 +117,7 @@ export async function runIdsBcfExport({
     const storedBounds = createPlacedEntityBoundsLookup(null); // elements of a model reopened from its stored copy (#14770)
     entityBounds = collectIdsBcfEntityBounds(
       report, includePassingEntities, models, legacyGeometryResult, toViewerGlobalId,
-      (id) => scene?.getEntityBoundingBox(id) ?? combineEntityBounds(storedBounds(id), scene?.getInstancedEntityBounds(id)),
+      (id) => (scene && fileScene(scene).getEntityBoundingBox(id)) ?? combineEntityBounds(storedBounds(id), scene?.getInstancedEntityBounds(id)),
       useViewerStore.getState().cameraCallbacks.resolveHighlightIds,
     );
   }

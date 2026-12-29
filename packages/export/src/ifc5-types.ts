@@ -101,6 +101,8 @@ export interface Ifc5ExportResult {
     georeferencingLeftOut: Ifc5GeoreferenceLeftOut[];
     /** Properties that are not in the file because of their unit or value, each with its set and the reason (#14990). */
     propertiesLeftOut: Ifc5LeftOutProperty[];
+    /** Rejected root attribute choices (e.g. PredefinedType incompatible with the target class, #15380). */
+    warnings?: string[];
     /** Present once per export when a server-opened model converted length quantities with a non-1 project scale (#15311). */
     serverLengthUnitNote?: string;
   };

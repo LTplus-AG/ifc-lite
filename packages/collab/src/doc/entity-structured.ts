@@ -150,6 +150,22 @@ function noteEmptied(entity: Y.Map<unknown>, bucket: string, setName: string): v
 /* Property sets                                                        */
 /* ------------------------------------------------------------------ */
 
+// An older peer replaces the entire value. Keep the explicit measure beside
+// it so a fresh snapshot can recover the same declaration as a live peer.
+const measureKey = (set: string, name: string) => 'propertyMeasure:' + JSON.stringify([set, name]);
+
+function legacyNumber(value: PropertyValue): boolean {
+  return value?.source === 'manual' && typeof value.value === 'number'
+    && /^Ifc(Real|Integer)$/i.test(value.type);
+}
+
+export function effectiveProperty(meta: Y.Map<unknown> | undefined, set: string, name: string, value: PropertyValue): PropertyValue {
+  if (!legacyNumber(value) || !value.unit) return value;
+  const prior = meta?.get(measureKey(set, name)) as { type?: unknown; unit?: unknown } | undefined;
+  return prior?.unit === value.unit && typeof prior?.type === 'string' && /^Ifc[A-Z]+Measure$/i.test(prior.type)
+    ? { ...value, type: prior.type, source: 'manual:explicit' } : value;
+}
+
 /** Set a property within a Pset; creates the Pset map if missing. */
 export function setPropertyValue(
   doc: Y.Doc,
@@ -170,7 +186,16 @@ export function setPropertyValue(
     pset = new Y.Map<PropertyValue>();
     psets.set(psetName, pset);
   }
-  pset.set(propName, value);
+  const meta = entity.get(ENTITY_KEY.META) as Y.Map<unknown> | undefined;
+  const key = measureKey(psetName, propName);
+  doc.transact(() => {
+    if (value.source === 'manual:explicit' && typeof value.value === 'number' && value.unit && /^Ifc[A-Z]+Measure$/i.test(value.type)) {
+      meta?.set(key, { type: value.type, unit: value.unit });
+    } else if (meta?.has(key) && effectiveProperty(meta, psetName, propName, value) === value) {
+      meta.delete(key);
+    }
+    pset.set(propName, value);
+  });
 }
 
 /** Delete a property. The set's map stays when it was the last one: a peer may be adding to it (#15606). */
@@ -185,6 +210,8 @@ export function deletePropertyValue(
   const pset = psets?.get(psetName);
   if (!entity || !pset || !pset.has(propName)) return false;
   doc.transact(() => {
+    const meta = entity.get(ENTITY_KEY.META) as Y.Map<unknown> | undefined;
+    meta?.delete(measureKey(psetName, propName));
     pset.delete(propName);
     if (pset.size === 0) noteEmptied(entity, ENTITY_KEY.PSETS, psetName);
   });
@@ -200,7 +227,9 @@ export function getPropertyValue(
   const psets = getEntity(doc, path)?.get(ENTITY_KEY.PSETS) as
     | Y.Map<Y.Map<PropertyValue>>
     | undefined;
-  return psets?.get(psetName)?.get(propName);
+  const value = psets?.get(psetName)?.get(propName);
+  const meta = getEntity(doc, path)?.get(ENTITY_KEY.META) as Y.Map<unknown> | undefined;
+  return value && effectiveProperty(meta, psetName, propName, value);
 }
 
 /* ------------------------------------------------------------------ */

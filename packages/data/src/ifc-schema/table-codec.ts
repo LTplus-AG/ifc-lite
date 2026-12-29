@@ -37,12 +37,18 @@ interface EncodedTable {
 /** Decode a table emitted by {@link encodeSchemaTable}. */
 export function decodeSchemaTable(text: string): unknown {
   const table = JSON.parse(text) as EncodedTable;
+  if (!table || typeof table !== 'object' || !Array.isArray(table.s) || !Array.isArray(table.k)) {
+    throw new Error('schema table: invalid encoded table structure');
+  }
   const s = table.s;
   const shapes = table.k.map((keys) => keys.map((i) => s[i]));
   const decode = (x: Encoded): unknown => {
     if (typeof x === 'number') {
       if (x >= 0) return s[x];
       return x === -1 ? true : x === -2 ? false : x === -3 ? undefined : null;
+    }
+    if (!Array.isArray(x) || x.length === 0) {
+      throw new Error('schema table: invalid encoded node');
     }
     const tag = x[0] as number;
     if (tag === -1) return x[1];
@@ -51,9 +57,20 @@ export function decodeSchemaTable(text: string): unknown {
       for (let i = 1; i < x.length; i++) out[i - 1] = decode(x[i]);
       return out;
     }
+    if (!Number.isInteger(tag) || tag < 1 || tag > shapes.length) {
+      throw new Error(`schema table: invalid shape tag ${tag}`);
+    }
     const keys = shapes[tag - 1];
     const out: Record<string, unknown> = {};
-    for (let i = 0; i < keys.length; i++) out[keys[i]] = decode(x[i + 1]);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      const val = decode(x[i + 1]);
+      if (key === '__proto__') {
+        Object.defineProperty(out, key, { value: val, enumerable: true, configurable: true, writable: true });
+      } else {
+        out[key] = val;
+      }
+    }
     return out;
   };
   return decode(table.v);

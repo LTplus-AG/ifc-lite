@@ -134,7 +134,7 @@ impl Mesh {
         self.drop_duplicate_restored_needles_inner(Some(origin));
     }
 
-    #[inline(never)]
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     fn drop_duplicate_restored_needles_inner(
         &mut self,
         origin: Option<&mut crate::source_origin::SourceOrigin>,

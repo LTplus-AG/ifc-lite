@@ -89,7 +89,7 @@ impl SourceOrigin {
 
     /// Source cleanup of `mesh`, each triangle by its own origin.
     /// Returns whether it kept a sub-grid corner.
-    #[inline(never)]
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     pub(crate) fn clean(&self, mesh: &mut Mesh) -> bool {
         let cut: usize = self.cut.iter().map(Range::len).sum();
         if self.len != mesh.indices.len() || cut == self.len {
@@ -136,7 +136,7 @@ impl ItemOrigins {
     /// Whether `item` is meshed without a boolean. A mapped item is authored
     /// when every item of its source is. The answer comes from the file, not
     /// from the walk, so a mapped-source cache hit cannot change it.
-    #[inline(never)]
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     pub(crate) fn authored(&mut self, item: &DecodedEntity, router: &GeometryRouter, decoder: &mut EntityDecoder)
         -> bool {
         self.item(item, router, decoder, 0)
@@ -161,7 +161,7 @@ impl ItemOrigins {
     }
 
     /// `None` when the source cannot be read.
-    #[inline(never)]
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     fn source(&mut self, source: u32, router: &GeometryRouter, decoder: &mut EntityDecoder, depth: u32)
         -> Option<bool> {
         let map = decoder.decode_by_id(source).ok()?;

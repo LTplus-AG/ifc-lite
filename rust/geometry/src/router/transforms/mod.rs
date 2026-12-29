@@ -151,7 +151,7 @@ impl GeometryRouter {
 
     /// [`Self::place_mesh`], then settle the sub-grid corners that source cleanup
     /// kept in `mesh`, if any (`corners`).
-    #[inline(never)]
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     pub(crate) fn place_cleaned(&self, mesh: &mut Mesh, placement: &ObjectPlacement, corners: bool) {
         self.place_mesh(mesh, placement);
         if corners {

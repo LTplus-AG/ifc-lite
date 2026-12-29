@@ -42,7 +42,7 @@ impl<'a> VoidControl<'a> {
 
     /// Place a completed cut into the caller's frame, once. The small parts
     /// that rejoined it were rounded again, so their corners settle here.
-    #[inline(never)]
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     pub(super) fn place(&mut self, router: &GeometryRouter) {
         let (mut output, rejoined) = match std::mem::replace(&mut self.phase, Phase::Taken) {
             Phase::Placing(output, rejoined) => (output, rejoined),

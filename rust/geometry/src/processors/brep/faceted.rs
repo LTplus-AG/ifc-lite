@@ -30,7 +30,7 @@ impl FacetedBrepProcessor {
     /// f32 only has ~0.5m precision. Subtracting RTC in f64 first brings
     /// values near origin where f32 has sub-mm precision, eliminating jitter.
     #[cfg_attr(not(target_arch = "wasm32"), inline)]
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     pub(super) fn triangulate_face(face: &FaceData, rtc: (f64, f64, f64)) -> FaceResult {
         use crate::triangulation::{
             calculate_polygon_normal, quad_split_3d, triangulate_planar_face,
@@ -124,7 +124,7 @@ impl FacetedBrepProcessor {
         root
     }
 
-    #[inline(never)]
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     fn convex_fan(ring: &[Point3<f64>]) -> Vec<u32> {
         let n = ring.len();
         // Exactly flat. Rounding on a tilted face gives the ear some area, but

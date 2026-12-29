@@ -207,17 +207,21 @@ impl UnboundedStreamScannerCore {
         self.m_get(M_FACE_SETS, id).or_else(|| self.m_get(M_FACE_SETS_OLD, id))
     }
 
-    /// First point and box of the face set `item` under the placement `place`,
-    /// or NaN where any of it is unknown.
-    pub(super) fn placed_points(&self, item: u32, place: &[f64; 12]) -> [f32; ROW] {
-        let unknown = [f32::NAN; ROW];
-        let Some(list) = self.face_set_list(item) else { return unknown; };
+    /// Keep the local box until every parent is known. Rotating an intermediate
+    /// axis-aligned box again would enlarge it even for cancelling rotations.
+    pub(super) fn local_points(&self, item: u32) -> Option<&[f64; ROW]> {
+        let list = self.face_set_list(item)?;
         let row = match (self.m_get(M_POINT_LISTS, list), self.m_get(M_POINT_LISTS_OLD, list)) {
             (Some(at), _) => self.points.rows.get(at as usize..),
             (None, Some(at)) => self.points.old_rows.get(at as usize..),
             _ => None,
-        };
-        let Some(&[x, y, z, ax, ay, az, bx, by, bz]) = row.and_then(|r| r.get(..ROW)) else { return unknown; };
+        }?;
+        row.first_chunk()
+    }
+
+    pub(super) fn placed_points(row: &[f64; ROW], place: &[f64; 12]) -> [f32; ROW] {
+        let unknown = [f32::NAN; ROW];
+        let &[x, y, z, ax, ay, az, bx, by, bz] = row;
         let mut out = [0.0f32; ROW];
         for axis in 0..3 {
             let &[p, q, r, t] = &place[4 * axis..4 * axis + 4] else { return unknown; };

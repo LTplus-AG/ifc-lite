@@ -63,7 +63,7 @@ async function scoutWindows(file: FileSource) {
 /** A partial head is only for first paint. Never persist it as a full scan. */
 export async function scoutFile(file: FileSource): Promise<ScoutResult> {
   const { head, tail } = await scoutWindows(file);
-  const { scout, joinedBlocks } = scanScoutHead(head, tail);
+  const { scout, joinedBlocks } = await scanScoutHead(head, tail);
   if (scout.blocks.disjoint && !joinedBlocks) {
     if (scout.lengthUnitRefused && head.length === file.size) throw new UnusableLengthUnitError();
     return scout;
@@ -77,7 +77,7 @@ export async function scoutFile(file: FileSource): Promise<ScoutResult> {
   }, 'first', joinedBlocks)) ranges.push(range);
   if (!ranges.length) return scout;
   const mask = maskScoutHead(head, ranges);
-  return { ...scanScoutHead(head, tail).scout, shadowedRecords: mask };
+  return { ...(await scanScoutHead(head, tail)).scout, shadowedRecords: mask };
 }
 
 async function* scoutUnitSeeds(file: FileSource): AsyncGenerator<number> {
@@ -97,7 +97,7 @@ export async function replayUnits(
     async (start, end) => mask.apply(await read(start, end), start));
 }
 
-function scanScoutHead(head: Uint8Array, tail: Uint8Array): { scout: ScoutResult; joinedBlocks: boolean } {
+async function scanScoutHead(head: Uint8Array, tail: Uint8Array): Promise<{ scout: ScoutResult; joinedBlocks: boolean }> {
   const { lengthUnitRefused, ...units } = detectUnitsFromHeadTail(head, tail.subarray(3), tail.subarray(0, 3));
   const preamble = readStepPreamble(head);
   const index = new EntityBlockIndex(256, MAX_BLOCKS);
@@ -109,6 +109,27 @@ function scanScoutHead(head: Uint8Array, tail: Uint8Array): { scout: ScoutResult
   const sum = [0, 0, 0];
   const placed = new GrowingBox(), drawn = new GrowingBox();
   let resolved = 0, far = 0;
+  const late = new LatePlacements(async (lo, hi) => head.subarray(lo, hi));
+  function observe(out: ProductColumns) {
+    for (let i = 0; i < out.prodIds.length; i++) {
+      if (out.prodUnresolvedParent[i]) continue;
+      const at = [
+        out.prodWorldXyz[3 * i]! * units.lengthScale,
+        out.prodWorldXyz[3 * i + 1]! * units.lengthScale,
+        out.prodWorldXyz[3 * i + 2]! * units.lengthScale,
+      ];
+      if (resolved < 256) {
+        sum[0] = sum[0]! + at[0]!;
+        sum[1] = sum[1]! + at[1]!;
+        sum[2] = sum[2]! + at[2]!;
+      }
+      placed.add(at);
+      const points = drawnAt(out, i, units.lengthScale);
+      drawn.add(points?.min ?? at, points?.max ?? at);
+      if (points?.far) far++;
+      resolved++;
+    }
+  }
   const scanner = new UnboundedStreamScanner(false);
   try {
     for (let offset = 0; offset < head.length; offset += WINDOW) {
@@ -122,30 +143,16 @@ function scanScoutHead(head: Uint8Array, tail: Uint8Array): { scout: ScoutResult
       for (const val of out.typeVals) typeVals.push(val);
       for (const key of out.matKeys) matKeys.push(key);
       for (const val of out.matVals) matVals.push(val);
-      for (let i = 0; i < out.prodIds.length; i++) {
-        ids.push(out.prodIds[i]!);
-        if (out.prodUnresolvedParent[i]) continue;
-        const at = [
-          out.prodWorldXyz[3 * i]! * units.lengthScale,
-          out.prodWorldXyz[3 * i + 1]! * units.lengthScale,
-          out.prodWorldXyz[3 * i + 2]! * units.lengthScale,
-        ];
-        if (resolved < 256) {
-          sum[0] = sum[0]! + at[0]!;
-          sum[1] = sum[1]! + at[1]!;
-          sum[2] = sum[2]! + at[2]!;
-        }
-        placed.add(at);
-        const points = drawnAt(out, i, units.lengthScale);
-        drawn.add(points?.min ?? at, points?.max ?? at);
-        if (points?.far) far++;
-        resolved++;
-      }
+      for (const id of out.prodIds) ids.push(id);
+      observe(out);
+      late.deferPoints(out);
     }
     appendIndex(index, maps, scanner.finish());
   } finally {
     freeWasmInstanceQuietly(scanner);
   }
+  const blocks = index.finalize();
+  for await (const products of late.rest(index)) observe(products);
   const n = Math.max(1, Math.min(resolved, 256));
   const needsShift = Math.hypot(...sum) / n > 10_000;
   const rtcZup: ScanFrame['rtcZup'] = needsShift ? [sum[0]! / n, sum[1]! / n, sum[2]! / n] : [0, 0, 0];
@@ -157,7 +164,7 @@ function scanScoutHead(head: Uint8Array, tail: Uint8Array): { scout: ScoutResult
   for (let i = 0; i < count; i++) firstProductIds[i] = ids[Math.floor(i * ids.length / count)]!;
   const scout: ScoutResult = {
     ...units, ...(lengthUnitRefused && { lengthUnitRefused: true as const }),
-    preamble, rtcZup, needsShift, firstProductIds, blocks: index.finalize(),
+    preamble, rtcZup, needsShift, firstProductIds, blocks,
     repMapIds: Uint32Array.from(maps),
     voidKeys: Uint32Array.from(voidKeys), voidVals: Uint32Array.from(voidVals),
     styleKeys: Uint32Array.from(styleKeys), styleVals: Uint32Array.from(styleVals),

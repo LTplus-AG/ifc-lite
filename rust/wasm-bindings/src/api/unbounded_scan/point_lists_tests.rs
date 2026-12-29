@@ -102,6 +102,37 @@ fn points_and_box_follow_the_placement() {
 }
 
 #[test]
+fn late_parent_transforms_the_original_points_once() {
+    // #14545: the child's rotation cancels the late parent's rotation.
+    let child = "#1=IFCCARTESIANPOINT((5.,0.,2.));#2=IFCAXIS2PLACEMENT3D(#1,#4,#5);#3=IFCLOCALPLACEMENT(#100,#2);\
+                 #4=IFCDIRECTION((0.,0.,1.));#5=IFCDIRECTION((3.,4.,0.));";
+    let parent = "#100=IFCLOCALPLACEMENT($,#101);#101=IFCAXIS2PLACEMENT3D(#102,#103,#104);\
+                  #102=IFCCARTESIANPOINT((100.,20.,30.));#103=IFCDIRECTION((0.,0.,1.));#104=IFCDIRECTION((3.,-4.,0.));";
+    let face = object(10, "((107.,18.,3.),(120.,12.,7.),(100.,10.,1.))").concat();
+    let control = points(&format!("{child}{face}{parent}"));
+    assert_eq!(control, [210., 34., 35., 203., 26., 33., 223., 34., 39.]);
+    let out = scan(&[&format!("{child}{face}")]).remove(0);
+    assert!(unknown(&out.prod_points));
+    assert_eq!(out.pending_points.len(), 22);
+    let mut request = out.pending_points;
+    assert_eq!(request[0], 0.);
+    request[0] = 100.;
+    let mut replay = UnboundedStreamScanner::new(true);
+    let missing = replay.resolve_late_products(&request);
+    assert_eq!(missing.len(), 12);
+    assert!(unknown(&missing));
+    replay.process_chunk_internal(parent.as_bytes(), 0, false);
+    let result = replay.resolve_late_products(&request);
+    assert_eq!(&result[..3], &[103., 16., 32.]);
+    assert_eq!(&result[3..], control.as_slice());
+    request[13..].fill(f64::NAN);
+    let origin_only = replay.resolve_late_products(&request);
+    assert_eq!(&origin_only[..3], &result[..3]);
+    assert!(unknown(&origin_only[3..]));
+    assert!(replay.resolve_late_products(&request[..21]).is_empty());
+}
+
+#[test]
 fn polygonal_and_irregular_face_sets_have_a_place_too() {
     for set in ["IFCPOLYGONALFACESET(#10,.T.,(#90),$)", "IFCTRIANGULATEDIRREGULARNETWORK(#10,$,.F.,((1,2,3)),$,(0))"] {
         let [a, _, c, d] = object(10, LIST);

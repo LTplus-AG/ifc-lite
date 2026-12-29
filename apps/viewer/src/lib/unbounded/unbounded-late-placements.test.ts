@@ -121,6 +121,65 @@ describe('placements the scanner cannot follow', { skip }, () => {
     assert.deepEqual(at(10), [99.5, 27, 32]);
   });
 
+  // The rotations cancel. Reboxing after the first rotation would enlarge the
+  // extents, and replaying only the child translation would turn the triangle.
+  const child = '#1=IFCCARTESIANPOINT((5.,0.,2.));#2=IFCAXIS2PLACEMENT3D(#1,#4,#5);#3=IFCLOCALPLACEMENT(#100,#2);'
+    + '#4=IFCDIRECTION((0.,0.,1.));#5=IFCDIRECTION((3.,4.,0.));#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);'
+    + '#10=IFCCARTESIANPOINTLIST3D(((107.,18.,3.),(120.,12.,7.),(100.,10.,1.)));#11=IFCTRIANGULATEDFACESET(#10,$,.F.,((1,2,3)),$);'
+    + "#12=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#11));#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));"
+    + '#14=IFCWALL($,$,$,$,$,#3,#13,$);';
+  const lateParent = '#100=IFCLOCALPLACEMENT($,#101);#101=IFCAXIS2PLACEMENT3D(#102,#103,#104);'
+    + '#102=IFCCARTESIANPOINT((100.,20.,30.));#103=IFCDIRECTION((0.,0.,1.));';
+  const direction = '#104=IFCDIRECTION((3.,-4.,0.));';
+
+  it('frames a displaced face set on opening and Home even when its rotated parent arrives late (#14545)', async () => {
+    const { scoutFile } = await load();
+    const expected = [[203, 33, -34], [223, 39, -26]];
+    const parent = lateParent + direction;
+    // Evict #104 before the second push. take() must recover it with the
+    // product window, whereas a later parent requires rest() after the scan.
+    const directions = Array.from({ length: 8_200 }, (_, i) => '#' + (200 + i) + '=IFCDIRECTION((1.,0.,0.));').join('');
+    for (const [file, batch] of [
+      [fileOf(child + parent), 0],
+      [fileOf(child, parent), 2],
+      [fileOf(direction + directions, child + lateParent), 1],
+    ] as const) {
+      const scout = await scoutFile(file);
+      assert.deepEqual([scout.window0BoundsMin, scout.window0BoundsMax], expected);
+      assert.deepEqual([...scout.firstProductIds], [14]);
+      const { metered, reads } = meter(file);
+      const { batches, tile, result } = await scan(metered);
+      assert.deepEqual(batches[batch], [14]);
+      if (batch === 1) assert.ok(reads.length > 2, 'the earlier direction was recovered by a lookup');
+      assert.deepEqual([result.boundsMinYup, result.boundsMaxYup], expected);
+      assert.deepEqual([tile(14).min, tile(14).max], expected);
+      assert.equal(tile(14).suppressHlod, true);
+    }
+  });
+
+  it('keeps sparse face bounds with their product when late parents are looked up out of order (#14545)', async () => {
+    // The first product has no list and lies inside the triangle bounds.
+    // Parent #100 sorts before #300 but its product must still be emitted second.
+    const file = fileOf(wall(200, 300), child, lateParent + direction + placement(300, '210.,30.,35.'));
+    const { batches, result, tile } = await scan(file);
+    assert.deepEqual(batches.flat(), [200, 14]);
+    assert.equal(tile(14).suppressHlod, true);
+    assert.deepEqual(result.boundsMinYup, [203, 33, -34]);
+    assert.deepEqual(result.boundsMaxYup, [223, 39, -26]);
+  });
+
+  it('never frames local coordinates when the rotated parent stays unknown (#14545)', async () => {
+    const { scoutFile } = await load();
+    const file = fileOf(child, lateParent);
+    const scout = await scoutFile(file);
+    const { lost, tile, result } = await scan(file);
+    const fallback = [[-50, -50, -50], [50, 50, 50]];
+    assert.deepEqual([...lost], [14]);
+    assert.equal(tile(14).unplaced, true);
+    assert.deepEqual([scout.window0BoundsMin, scout.window0BoundsMax], fallback);
+    assert.deepEqual([result.boundsMinYup, result.boundsMaxYup], fallback);
+  });
+
   const broken = {
     missing: wall(500, 7777),
     'missing further up': wall(500, 200) + placement(200, '900.,0.,0.', '#7777'),

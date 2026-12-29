@@ -738,6 +738,7 @@ recovers a block's byte offset. The remaining columns use the following types.
 | --- | --- |
 | `prodWorldXyz` | `Float32Array`, 3 values per product |
 | `prodPoints` | `Float32Array`, 9 values per product |
+| `pendingPoints` | `Float64Array`, 22 values per pending face set |
 | `sharedPlaceMats`, `spatialNodeElevations` | `Float64Array` |
 | `spatialNodeKinds` | `Uint8Array` |
 | `spatialNodeNames` | `string[]` |
@@ -750,6 +751,16 @@ unit of the file. It is known when the first drawable item of the product is a
 triangulated, triangulated irregular or polygonal face set, and the scanner has
 passed that item, its point list and the placement, within the same `pushChunk()`
 or recently before. Otherwise the nine values are `NaN`.
+
+If only the placement is incomplete, `pendingPoints` retains up to 65,536
+rows per push. Each holds the product row index, the row-major 3×4 affine
+up to the missing parent and the nine local point values. Push the missing
+placement records into a fresh scanner in data mode. Replace the row index
+in each request with the corresponding `prodUnresolvedParent` ID and pass
+up to 16,384 requests to `resolveLateProducts(requests)`. Its `Float32Array`
+holds the world origin and nine world point values per request. Missing
+chains return twelve `NaN` values. For origin-only requests use `NaN` for
+the nine local values. Invalid batch lengths return an empty array.
 
 ### ClashChunkWorker
 

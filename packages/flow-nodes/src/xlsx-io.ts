@@ -91,14 +91,15 @@ function cellText(v: ExcelJS.CellValue | unknown): string {
  *  dropped (same contract as `table.readCsv`). */
 export async function readXlsxTable(data: Uint8Array, options: ReadXlsxOptions = {}): Promise<ReadXlsxResult> {
   const wb = new (await loadExcelJS()).Workbook();
-  // `Workbook.xlsx.load`'s declared param type is Node's `Buffer`, which this
-  // package's tsconfig does not pull in (it must typecheck for the browser
-  // too); ExcelJS accepts a plain `Uint8Array`/`ArrayBuffer` at runtime — the
-  // viewer's own xlsx export already relies on that (apps/viewer's
-  // `lib/lists/export/xlsx.ts`). The cast goes through the library's own
-  // declared param type rather than naming `Buffer`, so it stays correct if
-  // that type ever changes shape.
-  await wb.xlsx.load(data as unknown as Parameters<typeof wb.xlsx.load>[0]);
+  // `Workbook.xlsx.load` expects an `ArrayBuffer` (`ExcelJS.Buffer`), whereas
+  // callers pass a `Uint8Array` (including Node `Buffer`) that may be a subview
+  // or backed by a `SharedArrayBuffer`. Reuse the backing `ArrayBuffer` when it
+  // spans the full buffer; otherwise copy via `new Uint8Array(data)` (not
+  // `data.slice()`, which returns a view on Node `Buffer`).
+  const buffer = data.byteOffset === 0 && data.byteLength === data.buffer.byteLength && data.buffer instanceof ArrayBuffer
+    ? data.buffer
+    : new Uint8Array(data).buffer;
+  await wb.xlsx.load(buffer);
   const ws = options.sheet ? wb.getWorksheet(options.sheet) : wb.worksheets[0];
   if (!ws) throw new Error(options.sheet ? `xlsx has no sheet "${options.sheet}"` : 'xlsx has no worksheets');
 

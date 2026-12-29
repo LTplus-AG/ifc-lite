@@ -29,7 +29,7 @@ import {
   setInherit,
 } from '@ifc-lite/collab';
 import type { ScopeClaim } from '@ifc-lite/extensions';
-import { IFCLITE_ATTR, ATTR, computeStackHash } from '@ifc-lite/ifcx';
+import { IFCLITE_ATTR, ATTR, computeStackHash, readProvenance } from '@ifc-lite/ifcx';
 import type { IfcxFile, ProvenanceBase } from '@ifc-lite/ifcx';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 
@@ -137,6 +137,11 @@ export function getLayerWorkspace(sessionId?: string): LayerWorkspace {
   return { drafts, layers: shared.layers, refs: shared.refs, reviews: shared.reviews };
 }
 
+/** A source read may outlive the transport session that requested it. */
+export function isCurrentWorkspace(ws: LayerWorkspace, sessionId?: string): boolean {
+  return draftSpaces.get(sessionId ?? LOCAL_WORKSPACE_KEY) === ws.drafts;
+}
+
 /** Unpublished drafts a transport session holds; unlike `getLayerWorkspace`, never creates a draft space. */
 export function draftCount(sessionId: string): number {
   return draftSpaces.get(sessionId)?.size ?? 0;
@@ -171,7 +176,7 @@ export function resetLayerWorkspace(): LayerWorkspace {
 }
 
 /** Files for a ref, erroring on dangling layer ids (corrupt workspace). */
-export function refLayerFiles(ws: LayerWorkspace, name: string): IfcxFile[] {
+export function refLayerFiles(ws: LayerWorkspace, name: string, end?: number): IfcxFile[] {
   const ids = ws.refs.get(name);
   if (!ids) {
     throw new ToolExecutionError({
@@ -180,7 +185,7 @@ export function refLayerFiles(ws: LayerWorkspace, name: string): IfcxFile[] {
       details: { refs: Array.from(ws.refs.keys()) },
     });
   }
-  return ids.map((id) => {
+  return ids.slice(0, end).map((id) => {
     const file = ws.layers.get(id);
     if (!file) {
       throw new ToolExecutionError({
@@ -198,9 +203,9 @@ export interface ResolvedBase {
 }
 
 /** Resolve a base spec (ref name or layer id; absent → no base). */
-export function resolveBase(ws: LayerWorkspace, ref?: string): ResolvedBase {
+export function resolveBase(ws: LayerWorkspace, ref?: string, layerOnly = false): ResolvedBase {
   if (ref === undefined) return { base: null, files: [] };
-  if (ws.refs.has(ref)) {
+  if (!layerOnly && ws.refs.has(ref)) {
     const ids = ws.refs.get(ref) ?? [];
     const files = refLayerFiles(ws, ref);
     return {
@@ -210,12 +215,16 @@ export function resolveBase(ws: LayerWorkspace, ref?: string): ResolvedBase {
   }
   const layer = ws.layers.get(ref);
   if (layer) {
-    // Seed from the full ancestor stack when the layer sits inside a ref
-    // history — a lone delta would lose all earlier state and put drafts
-    // on the wrong baseline for previews and merge planning.
+    // A manifest records the immutable base. Only older layers without a manifest
+    // need a ref prefix to tell us which layers preceded them.
     const base: ProvenanceBase = { kind: 'layer', id: ref };
-    const files = resolveAncestorFilesAnyRef(ws, base);
-    return { base, files: files.length > 0 ? files : [layer] };
+    if (!readProvenance(layer)) {
+      for (const [name, ids] of ws.refs) {
+        const end = ids.indexOf(ref);
+        if (end >= 0) return { base, files: refLayerFiles(ws, name, end + 1) };
+      }
+    }
+    return { base, files: [layer] };
   }
   throw new ToolExecutionError({
     code: ToolErrorCode.ENTITY_NOT_FOUND,

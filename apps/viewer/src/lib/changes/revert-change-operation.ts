@@ -8,8 +8,9 @@ import type { ViewerState } from '@/store';
 import { hasAppearanceHistoryEntry } from '@/lib/appearance/history';
 import { applyRedoToView, applyUndoToView } from '@/store/slices/mutation-history-apply';
 import { leavesPartialPosition } from '@/lib/geo/complete-position';
+import { leavesRecordInUse } from '@/store/slices/mutation-parts-in-use';
 import { georefPatch } from '@/store/slices/mutation-history-replay';
-import { inverseMutationTargets, revertedMutationIds } from '@/store/slices/mutation-inverse-registry';
+import { inverseMutationTargets, markReverted } from '@/store/slices/mutation-inverse-registry';
 import { mutationPermissionForModels, type MutationDenialReason } from '@/store/mutation-permission';
 import { changeOperations, type ChangeOperation } from './change-operations.js';
 
@@ -23,7 +24,7 @@ const lifecycle = (mutation: Mutation) => mutation.type === 'CREATE_ENTITY' || m
 const setKind = (mutation: Mutation) => mutation.type.includes('QUANTITY') ? 'quantity' : 'property';
 
 /** Two edits conflict only if one can overwrite the other's IFC slot. */
-export function changesConflict(a: Mutation, b: Mutation): boolean {
+export function changesConflict(a: Mutation, b: Mutation, view?: MutablePropertyView): boolean {
   if (a.modelId !== b.modelId) return false;
   if (georef(a) || georef(b)) return georef(a) && georef(b) && a.attributeName === b.attributeName;
   if (a.entityId !== b.entityId) return false;
@@ -33,9 +34,17 @@ export function changesConflict(a: Mutation, b: Mutation): boolean {
     // retarget an older class while that edit remains active.
     return true;
   }
-  if (a.type === 'UPDATE_ATTRIBUTE' || a.type === 'UPDATE_POSITIONAL_ATTRIBUTE'
-    || b.type === 'UPDATE_ATTRIBUTE' || b.type === 'UPDATE_POSITIONAL_ATTRIBUTE') {
-    return a.type === b.type && a.attributeName === b.attributeName;
+  const aAttribute = a.type === 'UPDATE_ATTRIBUTE' || a.type === 'UPDATE_POSITIONAL_ATTRIBUTE';
+  const bAttribute = b.type === 'UPDATE_ATTRIBUTE' || b.type === 'UPDATE_POSITIONAL_ATTRIBUTE';
+  if (aAttribute || bAttribute) {
+    if (!aAttribute || !bAttribute) return false;
+    if (a.type === b.type) return a.attributeName === b.attributeName;
+    const [named, raw] = a.type === 'UPDATE_ATTRIBUTE' ? [a, b] : [b, a];
+    const layout = view?.getAttributeSlotNames(a.entityId);
+    // Without an IFC layout, an out-of-order revert cannot prove the two writes are independent.
+    if (!layout) return true;
+    const index = layout.indexOf(named.attributeName ?? '');
+    return index >= 0 && raw.attributeName === `@${index}`;
   }
   if (a.psetName !== b.psetName || setKind(a) !== setKind(b)) return false;
   return !!a.setOverlay || !!b.setOverlay || a.propName === b.propName;
@@ -59,7 +68,8 @@ function replayable(mutation: Mutation): boolean {
   }
 }
 
-class PartialPositionError extends Error {}
+/** A reversal that would break what newer edits left: it is rolled back and refused. */
+class NewerDependencyError extends Error {}
 
 function applyTarget(store: StoreApi<ViewerState>, mutation: Mutation, direction: 'undo' | 'redo'): void {
   if (georef(mutation)) {
@@ -98,12 +108,16 @@ export function revertChangeOperation(store: StoreApi<ViewerState>, requested: C
       && !state.mutationViews.get(modelId)) return { ok: false, reason: 'missing-view' };
   }
   if (live.isTop) {
-    const ids = new Set(live.mutations.map(mutation => mutation.id));
+    const ids = new Set(live.mutations.map(mutation => mutation.id)), undone: string[] = [];
     for (const modelId of live.modelIds) {
-      const current = store.getState();
-      if (ids.has(current.undoStacks.get(modelId)?.at(-1)?.id ?? '')) current.undo(modelId);
+      const onTop = () => ids.has(store.getState().undoStacks.get(modelId)?.at(-1)?.id ?? '');
+      if (!onTop()) continue;
+      store.getState().undo(modelId);
+      if (!onTop()) { undone.push(modelId); continue; }
+      // Refused, since something else still uses what it would remove; the undo has said so. All models or none.
+      for (const each of undone.reverse()) store.getState().redo(each);
+      return { ok: false, reason: 'newer-conflict' };
     }
-    for (const id of ids) revertedMutationIds(store).add(id);
     // The viewer's Ctrl+Y addresses the active model. Keep the just-undone
     // operation reachable even when the drawer row belonged to another model.
     store.getState().setActiveModel(live.modelIds[0]);
@@ -121,7 +135,7 @@ export function revertChangeOperation(store: StoreApi<ViewerState>, requested: C
     for (let i = 0; i < stack.length; i++) {
       if (!targets.has(stack[i].id)) continue;
       if (stack.slice(i + 1).some(newer => !targets.has(newer.id)
-        && live.mutations.some(target => changesConflict(target, newer)))) {
+        && live.mutations.some(target => changesConflict(target, newer, state.mutationViews.get(modelId))))) {
         return { ok: false, reason: 'newer-conflict' };
       }
     }
@@ -143,9 +157,10 @@ export function revertChangeOperation(store: StoreApi<ViewerState>, requested: C
       applied.push(mutation);
     }
     // A position taken out from under a later edit would leave a conversion the export refuses: keep it as it was.
-    if (live.modelIds.some(modelId => leavesPartialPosition(store.getState(), modelId))) throw new PartialPositionError();
+    if (live.modelIds.some(modelId => leavesPartialPosition(store.getState(), modelId))) throw new NewerDependencyError();
+    if (leavesRecordInUse(store.getState(), applied)) throw new NewerDependencyError();
   } catch (error) {
-    if (error instanceof PartialPositionError) {
+    if (error instanceof NewerDependencyError) {
       for (const mutation of applied.reverse()) applyTarget(store, mutation, 'redo');
       return { ok: false, reason: 'newer-conflict' };
     }
@@ -159,7 +174,7 @@ export function revertChangeOperation(store: StoreApi<ViewerState>, requested: C
   }
 
   const registry = inverseMutationTargets(store);
-  for (const mutation of live.mutations) revertedMutationIds(store).add(mutation.id);
+  for (const modelId of live.modelIds) markReverted(store, modelId, live.mutations.filter(mutation => mutation.modelId === modelId), true);
   let batchId: string | undefined;
   for (const modelId of live.modelIds) {
     const inverses = ordered.filter(mutation => mutation.modelId === modelId).map(mutation => ({

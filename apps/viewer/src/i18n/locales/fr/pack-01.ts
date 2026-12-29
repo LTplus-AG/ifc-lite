@@ -163,6 +163,8 @@ export const pack01Fr = {
   'anonymizedExport.relations.connectedAriaLabel': 'Éléments connectés',
   'anonymizedExport.relations.connectedDepthLabel': 'Connectés, profondeur',
   'anonymizedExport.relations.openingsLabel': 'Ouvertures',
+  'anonymizedExport.relations.projectionsLabel': 'Saillies',
+  'anonymizedExport.relations.surfaceFeaturesLabel': 'Éléments de surface',
   'anonymizedExport.relations.fillingsLabel': 'Remplissages et hôte',
   'anonymizedExport.relations.aggregatesLabel': 'Agrégations et imbrications (parents/enfants)',
   'anonymizedExport.relations.typeObjectsLabel': 'Objets types',
@@ -186,7 +188,7 @@ export const pack01Fr = {
   'anonymizedExport.typeCategoryBar.includedTitle': 'Incluse — cliquez pour l’exclure',
   // AnonymizedExportDialog
   'anonymizedExport.dialog.title': 'Exporter un sous-ensemble anonymisé',
-  "anonymizedExport.dialog.description": "Les objets mis en évidence dans la vue 3D à droite sont exportés. Seules les catégories sélectionnées pour l’anonymisation sont anonymisées ; les catégories réglées sur Conserver gardent leurs valeurs d’origine. Les transformations locales sont conservées.",
+  "anonymizedExport.dialog.description": "Les objets mis en évidence dans la vue 3D sont exportés. Seules les catégories sélectionnées pour l’anonymisation sont anonymisées ; les catégories réglées sur Conserver gardent leurs valeurs d’origine. Les transformations locales sont conservées.",
   'anonymizedExport.dialog.otherModelSeedsExcluded': {
     one: '{count} objet sélectionné dans d’autres modèles n’est pas inclus',
     many: '{count} d’objets sélectionnés dans d’autres modèles ne sont pas inclus',

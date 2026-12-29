@@ -12,13 +12,8 @@ import { makeAssemblyGeometry, partsOrOwnIds, resolveTreeGlobalId } from './prod
 import type { ExpansionLookup, TreeNode } from './types';
 
 /** An authored (overlay) product to fold into the class/type trees. */
-export interface AuthoredProduct {
-  modelId: string;
-  expressId: number;
-  globalId: number;
-  name: string;
+export interface AuthoredProduct extends ClassMember {
   ifcType: string;
-  parts?: number[];
 }
 
 /** Build tree data grouped by IFC class instead of spatial hierarchy. */
@@ -71,7 +66,7 @@ export function buildTypeTree(
     let list = typeGroups.get(p.ifcType);
     if (!list) { list = []; typeGroups.set(p.ifcType, list); }
     if (!list.some((e) => e.globalId === p.globalId)) {
-      list.push({ expressId: p.expressId, globalId: p.globalId, name: p.name, modelId: p.modelId, parts: p.parts });
+      list.push({ expressId: p.expressId, globalId: p.globalId, name: p.name, modelId: p.modelId, parts: p.parts, axes: p.axes });
     }
   }
 

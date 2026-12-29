@@ -17,7 +17,8 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { resolve } from '@/i18n/registry';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
 import { useViewerStore } from '@/store';
-import { ended, hungRenderer, movableClock } from '@/test/hung-renderer';
+import { ended, failingRenderer, hungRenderer, movableClock, replaceView } from '@/test/hung-renderer';
+import { deferred } from '@/test/race.js';
 import { scanTestRenderer } from '@/test/scan-federation';
 import { useIfcLoader } from './useIfcLoader.js';
 
@@ -81,6 +82,34 @@ it('refuses when a registered renderer never finishes starting', LIMIT, async (t
 });
 
 for (const kind of ['primary', 'federated'] as const) {
+  for (const when of ['while the load waits', 'before the load'] as const) {
+    it(`#14645 refuses a ${kind} load at once when the start fails ${when}`, LIMIT, async (t) => {
+      const clock = movableClock(t);
+      const { renderer, refuse, failed } = failingRenderer(t);
+      if (when === 'before the load') { refuse(); await failed; }
+      else whenAwaited(renderer, refuse);
+      const limit = setTimeout(() => clock.advance(31_000), 3000);
+      const started = clock.real();
+      await load(kind);
+      clearTimeout(limit);
+      assert.ok(clock.real() - started < 2500, 'it ends with the failed start, not at the time limit');
+      await failed;
+      assert.equal(state().error, resolve('pointCloudLoad.error.rendererUnavailable'));
+      assert.ok(state().lastLoadRetry, 'a later try can succeed');
+      assert.equal(state().loading, false);
+    });
+  }
+
+  it(`#14645 a ${kind} load goes on with the view that replaces one that failed in the background`, LIMIT, async (t) => {
+    const first = hungRenderer(t);
+    setGlobalRendererRef({ current: first });
+    const { renderer: next } = scanTestRenderer();
+    next.whenReady = async () => {};
+    whenAwaited(first, () => replaceView(first, next));
+    await load(kind);
+    assert.match(state().error ?? '', /file is invalid/i, 'the load reached the spatial preflight');
+  });
+
   it(`ends a cancelled ${kind} load while the renderer is still starting`, LIMIT, async (t) => {
     const renderer = hungRenderer(t);
     setGlobalRendererRef({ current: renderer });
@@ -102,6 +131,29 @@ it('stays cancelled when the renderer becomes ready right after the Cancel', LIM
   await load();
   assert.equal(state().error, null, 'a cancelled load must not reach the spatial preflight');
   assert.equal(state().progress, null);
+  assert.equal(state().loading, false);
+});
+
+it('#14229 writes no progress when the renderer is ready only after the load was cancelled', LIMIT, async () => {
+  const { renderer } = scanTestRenderer();
+  const waiting = deferred(), ready = deferred();
+  renderer.whenReady = () => { waiting.resolve(); return ready.promise; };
+  setGlobalRendererRef({ current: renderer });
+  const phases: Array<string | undefined> = [];
+  await act(async () => {
+    const cancelled = ended(loader!.loadFile(truncatedE57(), { kind: 'primary', modelId: 'scan' }));
+    await Promise.race([waiting.promise, cancelled]);
+    assert.ok(waiting.settled(), 'the load must be waiting for the renderer');
+    state().activeLoadCanceller!();
+    const unsubscribe = useViewerStore.subscribe((now, before) => {
+      if (now.progress !== before.progress) phases.push(now.progress?.phase);
+    });
+    ready.resolve();
+    await cancelled.finally(unsubscribe);
+  });
+  assert.deepEqual(phases, []);
+  assert.equal(state().progress, null);
+  assert.equal(state().error, null);
   assert.equal(state().loading, false);
 });
 

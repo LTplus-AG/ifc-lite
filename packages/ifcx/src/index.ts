@@ -13,16 +13,17 @@ import type { IfcxFile } from './types.js';
 import type { IfcxParseResult, IfcxParseOptions } from './parse-result.js';
 export type { IfcxParseResult, IfcxParseOptions } from './parse-result.js';
 export type {
-  EvaluationMesh, EvaluationRequest, EvaluationResult, Evaluator, ParamDiagnostic,
+  EvaluationFile, EvaluationMesh, EvaluationRequest, EvaluationResult, Evaluator, ParamDiagnostic,
 } from './param/evaluator.js';
 import { composeIfcx } from './composition.js';
 import { finalizeIfcx, finalizeFederatedResult } from './finalize.js';
 import { safeUtf8Decode } from '@ifc-lite/data';
+import { parseIfcxJson } from './integer-json.js';
 
 // Federated composition imports
 import { LayerStack, createLayerStack } from './layer-stack.js';
 import { PathIndex } from './path-resolver.js';
-import { composeFederated } from './federated-composition.js';
+import { composeLayers, snapshotLayers } from './federated-composition.js';
 import type { AttributeOpinions } from './opinions.js';
 
 // Re-exported so the IFCX version constant can be imported from the package
@@ -31,11 +32,20 @@ import type { AttributeOpinions } from './opinions.js';
 export { IFCX_VERSION } from '@ifc-lite/data';
 
 export { detectFormat } from './detect-format.js';
+export { guessQuantityType } from './quantity-type-guess.js';
 export * from './types.js';
+export { QUANTITY_TYPE_NAMES } from './quantity-records.js';
 export { storedBakeDiagnostics } from './param/stored-bake-diagnostics.js';
-export { EXPORTED_VALUES_PREFIX } from './param/parameter-values.js';
+export { EXPORTED_VALUES_PREFIX, isQuantityProperty } from './integer-json-constants.js';
+export { parseUserKey } from './user-key.js';
+export { IDENTITY_NAMESPACE } from './param/generated-use.js';
+export { readExportScene } from './param/export-scene.js';
+export { parseBakedName } from './param/export-meshes.js';
+export type * from './param/export-scene-types.js';
+export type { Matrix } from './param/matrix.js';
 export { encodeIfcxImage, IFCX_APPEARANCE, IFCX_IMAGE, IFCX_APPEARANCE_SCHEMAS, type IfcxPixels, type IfcxEncodedImage } from './appearance-wire.js';
 export { composeIfcx, findRoots, getDescendants } from './composition.js';
+export { resolveNodePaths } from './composition-paths.js';
 export { applyTombstones, isTombstoned } from './tombstones.js';
 export { bakeLayers, type BakeOptions } from './bake.js';
 export {
@@ -63,8 +73,10 @@ export {
   type WaivedCheck,
 } from './provenance.js';
 export { readProvenance, type StoredProvenance, type StoredProvenanceAuthor } from './provenance-read.js';
+export { ifcxPropertyValue, integerRounding, stringifyIfcx, type RoundedInteger } from './integer-json-write.js';
+export { parseIfcxJson, parseIfcxLayerJson } from './integer-json.js';
 export { extractEntities } from './entity-extractor.js';
-export { extractProperties, isQuantityProperty } from './property-extractor.js';
+export { extractProperties } from './property-extractor.js';
 export { extractGeometry, type MeshData } from './geometry-extractor.js';
 export {
   extractPointClouds,
@@ -72,6 +84,7 @@ export {
 } from './pointcloud-extractor.js';
 export { buildHierarchy } from './hierarchy-builder.js';
 export { IFCX_LENGTH_UNIT_SCALE } from './units.js';
+export { checkIfcxGeoreference, IFCX_GEOREFERENCE, IFCX_GEOREFERENCE_SCHEMAS, type IfcxGeoreference } from './georeference.js';
 export {
   findTraversalRoots,
   findTraversalSeeds,
@@ -135,7 +148,7 @@ export async function parseIfcx(
   let file: IfcxFile;
 
   try {
-    file = JSON.parse(text);
+    file = parseIfcxJson(text) as IfcxFile;
   } catch (e) {
     throw new Error(`Invalid IFCX file: JSON parse error - ${e}`);
   }
@@ -238,21 +251,19 @@ export async function parseFederatedIfcx(
     throw new Error('At least one IFCX file is required');
   }
 
+  const inputs = files.map(({ buffer, name }) => ({ buffer, name }));
   options.onProgress?.({ phase: 'parse', percent: 0 });
 
   // Phase 1: Parse all files and build layer stack
   const layerStack = createLayerStack();
-  let totalSize = 0;
-
-  for (let i = 0; i < files.length; i++) {
-    const { buffer, name } = files[i];
-    totalSize += buffer.byteLength;
+  for (let i = 0; i < inputs.length; i++) {
+    const { buffer, name } = inputs[i];
 
     const text = safeUtf8Decode(new Uint8Array(buffer));
     let file: IfcxFile;
 
     try {
-      file = JSON.parse(text);
+      file = parseIfcxJson(text) as IfcxFile;
     } catch (e) {
       throw new Error(`Invalid IFCX file "${name}": JSON parse error - ${e}`);
     }
@@ -272,30 +283,24 @@ export async function parseFederatedIfcx(
 
     options.onProgress?.({
       phase: 'parse',
-      percent: Math.round(((i + 1) / files.length) * 100),
+      percent: Math.round(((i + 1) / inputs.length) * 100),
     });
   }
 
-  options.onProgress?.({ phase: 'compose', percent: 0 });
+  return composeAndFinalize(layerStack, startTime, options);
+}
 
-  // Phase 2: Compose federated layers
-  const compositionResult = composeFederated(layerStack, {
-    onProgress: (phase, percent) => {
-      options.onProgress?.({ phase: `compose-${phase}`, percent });
-    },
+function composeAndFinalize(layerStack: LayerStack, startTime: number, options: FederatedParseOptions) {
+  // Even the first progress callback can add another overlay synchronously.
+  const { layers, totalSize } = snapshotLayers(layerStack);
+  options.onProgress?.({ phase: 'compose', percent: 0 });
+  const result = composeLayers(layers, {
+    onProgress: (phase, percent) => options.onProgress?.({ phase: `compose-${phase}`, percent }),
     maxInheritDepth: options.maxInheritDepth,
     retainOpinions: options.retainOpinions,
   });
-
   options.onProgress?.({ phase: 'compose', percent: 100 });
-
-  return finalizeFederatedResult(
-    layerStack,
-    compositionResult,
-    totalSize,
-    startTime,
-    options
-  );
+  return finalizeFederatedResult(layerStack, layers, result, totalSize, startTime, options);
 }
 
 /**
@@ -313,7 +318,7 @@ export async function addIfcxOverlay(
   let file: IfcxFile;
 
   try {
-    file = JSON.parse(text);
+    file = parseIfcxJson(text) as IfcxFile;
   } catch (e) {
     throw new Error(`Invalid IFCX overlay "${overlayName}": JSON parse error - ${e}`);
   }
@@ -338,30 +343,7 @@ export async function addIfcxOverlay(
     // Avoid round-tripping every layer buffer back through parseFederatedIfcx
     // (re-JSON.parsing all prior layers), which would make the k-th overlay
     // cost O(total bytes of all layers).
-    const startTime = performance.now();
-    options.onProgress?.({ phase: 'compose', percent: 0 });
-    const compositionResult = composeFederated(layerStack, {
-      onProgress: (phase, percent) => {
-        options.onProgress?.({ phase: `compose-${phase}`, percent });
-      },
-      maxInheritDepth: options.maxInheritDepth,
-      retainOpinions: options.retainOpinions,
-    });
-    options.onProgress?.({ phase: 'compose', percent: 100 });
-
-    // fileSize reflects the total bytes of every layer (matching parseFederatedIfcx).
-    let totalSize = 0;
-    for (const layer of layerStack.getLayers()) {
-      totalSize += layer.buffer.byteLength;
-    }
-
-    return await finalizeFederatedResult(
-      layerStack,
-      compositionResult,
-      totalSize,
-      startTime,
-      options
-    );
+    return await composeAndFinalize(layerStack, performance.now(), options);
   } catch (error) {
     layerStack.removeLayer(addedLayerId);
     throw error;

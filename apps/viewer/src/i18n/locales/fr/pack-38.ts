@@ -271,6 +271,9 @@ export const pack38Fr = {
   "viewerShell.staleDeployment.notice": "Une nouvelle version de la visionneuse est disponible : rechargez pour continuer.",
   "viewerShell.staleDeployment.offline": "Vous êtes hors ligne. Reconnectez-vous pour continuer.",
   "viewerShell.staleDeployment.reconnected": "Connexion rétablie. Rechargez la page pour continuer.",
+  "viewerShell.staleDeployment.unsaved": "Vos modifications non enregistrées seront perdues.",
+  "viewerShell.staleDeployment.unsavedEntries": "Les saisies que vous n’avez pas encore enregistrées seront perdues.",
+  "viewerShell.missingFile.message": "Cette fonction est indisponible pour le moment : un fichier nécessaire n’a pas pu être chargé. Tout ce qui est ouvert le reste. Réessayez plus tard.",
   "viewerShell.staleDeployment.reopenPrompt": "La visionneuse a été mise à jour vers une nouvelle version et rechargée. Ouvrez à nouveau {files} pour continuer.",
   "viewerShell.staleDeployment.reopenAction": "Ouvrir un fichier…",
   "viewerShell.hostConfig.errorTitle": "La visionneuse n'a pas pu démarrer",
@@ -293,5 +296,13 @@ export const pack38Fr = {
   "viewerShell.dialog.promptTitle": "Saisir une valeur",
   "viewerShell.dialog.confirm": "Confirmer",
   "viewerShell.file.ifcxOverlayRequiresIfcx": "Les fichiers de surcouche IFCX ne peuvent pas être ajoutés à des modèles IFC4. Chargez les fichiers IFCX séparément.",
+  "viewerShell.file.ifcxAddedAsModel": "Un autre modèle était en cours d’ouverture. Le fichier IFCX est donc ajouté comme modèle distinct, et non comme couche. Les modèles ouverts restent inchangés.",
+  "viewerShell.file.ifcxLayerDiscardDescription": {
+    one: "Le modèle ouvert comporte {count} modification non exportée. Ajouter « {name} » comme couche recharge le modèle et l’abandonne. Pour la conserver, annulez et exportez-la d’abord.",
+    other: "Le modèle ouvert comporte {count} modifications non exportées. Ajouter « {name} » comme couche recharge le modèle et les abandonne. Pour les conserver, annulez et exportez-les d’abord.",
+  },
+  "viewerShell.file.ifcxLayerDiscardConfirm": "Ajouter et abandonner les modifications",
+  "viewerShell.file.ifcxLayerEditedMeanwhile": "Le modèle ouvert a été modifié pendant l’ajout de « {name} » ; le fichier n’a donc pas été ajouté. Exportez les modifications, puis ajoutez-le de nouveau.",
+  "viewerShell.file.openEditedMeanwhile": "Les modèles ouverts ont été modifiés pendant l’ouverture de « {name} » ; ils restent donc ouverts. Exportez les modifications, puis ouvrez de nouveau le fichier.",
   "viewerShell.toast.dismiss": "Ignorer la notification",
 } satisfies Catalogue;

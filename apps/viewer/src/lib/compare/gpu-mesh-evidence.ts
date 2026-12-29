@@ -9,6 +9,9 @@ import {
   getGpuParametricEntityIds, getGpuParametricCpuReplacedEntityIds, getGpuParametricFailedEntityIds,
   hasPendingGpuParametricBlobs,
 } from '@/store/gpuParametricQueue';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { terrainRefusalError } from '@/lib/terrain-refusals';
+import { RefusalError } from '@/lib/refusal';
 import { loadRtcFrame, toRenderFrame } from '@/lib/remesh/render-frame';
 import type { AnalysisEvidence } from '@/services/opfs-cache/opfs-analysis-evidence';
 
@@ -16,7 +19,7 @@ import type { AnalysisEvidence } from '@/services/opfs-cache/opfs-analysis-evide
 export async function gpuMeshEvidenceForCompare(
   model: FederatedModel, store: IfcDataStore, signal?: AbortSignal,
 ): Promise<AnalysisEvidence['flat'] | undefined> {
-  if (hasPendingGpuParametricBlobs(model.id)) throw new Error('GPU geometry is still loading. Run Compare once both models have settled.');
+  if (hasPendingGpuParametricBlobs(model.id)) throw new RefusalError(featureRefusal('compareRun.gpuPending'));
   const gpuIds = getGpuParametricEntityIds(model.id);
   const cpuIds = getGpuParametricCpuReplacedEntityIds(model.id);
   const unresolvedIds = getGpuParametricFailedEntityIds(model.id);
@@ -33,7 +36,7 @@ export async function gpuMeshEvidenceForCompare(
   }
   if (localIds.length === 0) return undefined;
   const frame = loadRtcFrame(model);
-  if (!frame || !store.source.byteLength) throw new Error('The model source frame is unavailable for comparing GPU geometry.');
+  if (!frame || !store.source.byteLength) throw new RefusalError(featureRefusal('compareRun.noFrame'));
 
   const { RemeshClient } = await import('@ifc-lite/geometry/remesh');
   signal?.throwIfAborted();
@@ -58,7 +61,7 @@ export async function gpuMeshEvidenceForCompare(
       // Re-measure the tight bounds from aligned CPU vertices, like the eager load.
       const framed = await toRenderFrame(meshes, model, store, useViewerStore.getState().georefMutations.get(model.id));
       signal?.throwIfAborted();
-      if (!framed.ok) throw new Error('The model alignment is unavailable for comparing GPU geometry.');
+      if (!framed.ok) throw terrainRefusalError('compare.alignmentUnavailable');
       return framed.meshes.flatMap(({ expressId, geometryHash, geometryAabb, geometryVolume }) => {
         const localId = localIdInParseRange(model, expressId);
         return localId === null ? [] : [{ expressId: localId, geometryHash, geometryAabb, geometryVolume }];

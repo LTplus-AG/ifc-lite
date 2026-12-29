@@ -236,6 +236,7 @@ impl SourceParts {
                 output.push(Mesh::new());
             }
             for SourcePart { mut mesh, bounds } in self.parts {
+                mesh.drop_duplicate_restored_needles();
                 mesh.local_bounds = bounds;
                 output.push(mesh);
             }
@@ -248,6 +249,7 @@ impl SourceParts {
             .parts
             .into_iter()
             .map(|SourcePart { mut mesh, bounds }| {
+                mesh.drop_duplicate_restored_needles();
                 mesh.local_bounds = bounds;
                 mesh
             })
@@ -267,7 +269,7 @@ impl GeometryRouter {
         hygiene: SourceHygiene,
         (primary, kept): (Mesh, bool),
         far_parts: FrameParts,
-        (mut rebased, rebased_bounds, rebased_origin): FramePart,
+        (mut rebased, rebased_bounds, mut rebased_origin): FramePart,
     ) -> Result<Vec<Mesh>> {
         let accounted = crate::resource::is_active();
         let mut parts = if accounted {
@@ -280,8 +282,9 @@ impl GeometryRouter {
             vec![primary]
         };
         let mut kept = vec![kept];
-        for (mut part, bounds, origin) in far_parts.into_parts() {
+        for (mut part, bounds, mut origin) in far_parts.into_parts() {
             part.local_bounds = bounds;
+            part.drop_duplicate_restored_needles_with_origin(&mut origin);
             let corners = hygiene.for_router(self).apply_by_origin(&mut part, &origin);
             self.place_cleaned(&mut part, placement, corners);
             kept.push(corners);
@@ -293,6 +296,7 @@ impl GeometryRouter {
         if rebased.positions.is_empty() {
             return Ok(parts);
         }
+        rebased.drop_duplicate_restored_needles_with_origin(&mut rebased_origin);
         let corners = hygiene.for_router(self).apply_by_origin(&mut rebased, &rebased_origin);
         self.place_cleaned(&mut rebased, placement, corners);
         // Mesh::merge accounts for each mesh's f64 origin. Keep the local
@@ -310,6 +314,7 @@ impl GeometryRouter {
                 } else {
                     part.merge(&rebased);
                 }
+                part.drop_duplicate_restored_needles();
                 if kept | corners {
                     part.settle_corners(); // the merge rounded once more
                 }

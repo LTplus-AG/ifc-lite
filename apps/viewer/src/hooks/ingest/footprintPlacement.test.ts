@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import type { CityModelData } from '@ifc-lite/site-context';
-import { constantDatumGrid, LONDON, WESTERTOREN } from '@/test/datum-grid';
+import { datumGrid, LONDON, WESTERTOREN } from '@/test/datum-grid';
 import { decodeFootprintContext } from './footprintContextDecode';
 
 type Point = typeof WESTERTOREN | typeof LONDON;
@@ -43,7 +43,7 @@ for (const [place, point, file] of [
   ['London', LONDON, 'uk_os_OSTN15_NTv2_OSGBtoETRS.tif'],
 ] as const) {
   test(`a building in ${place} is placed with the national datum grid`, async t => {
-    const requests = serveGrid(t, () => new Response(constantDatumGrid(point.shift)));
+    const requests = serveGrid(t, () => new Response(datumGrid(point)));
     const snapshot = await decodeFootprintContext(bounds(point.wgs84), point.crs, '', 'planar', undefined, { readPublicFootprints: footprints(point) });
     const [east, north] = snapshot.layers[0].features[0].origin;
     const distance = Math.hypot(east - point.projected[0], north - point.projected[1]);
@@ -62,7 +62,7 @@ test('buildings are refused, not drawn beside their place, when the datum grid c
 });
 
 test('the ground under a building is read at the position of the building', async t => {
-  serveGrid(t, () => new Response(constantDatumGrid(WESTERTOREN.shift)));
+  serveGrid(t, () => new Response(datumGrid(WESTERTOREN)));
   // Terrain that rises 10 m per pixel to the east, or about 0.85 m per metre.
   const encoded = Uint8ClampedArray.from({ length: 512 * 512 * 4 }, (_, at) => {
     const height = 32_768 + 10 * (Math.floor(at / 4) % 512);

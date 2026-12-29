@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { hasUnboundedOmittedPredefinedSets, isUnboundedSetsTruncated, useUnboundedEntityHydration } from '@/lib/unbounded/use-unbounded-hydration';
+import { hasUnboundedOmittedPredefinedSets, unboundedGapNotice, useUnboundedEntityHydration } from '@/lib/unbounded/use-unbounded-hydration';
 import { useMemo, useState, useCallback, useEffect } from 'react';
 import { usePendingPropertyFocus } from './properties/usePendingPropertyFocus';
 import { useTranslation } from '@/i18n';
@@ -21,6 +21,7 @@ import { useLandXmlSourceInspector } from './properties/useLandXmlSourceInspecto
 import { MaterialTotalsPanel } from './properties/MaterialTotalsPanel';
 import { SpatialLocationBadge } from './properties/SpatialLocationBadge';
 import { PresentationLayersSection } from './properties/PresentationLayersSection';
+import { HideContextBuilding } from './site-context/ContextBuildingVisibility';
 import { AssemblyBadge } from './properties/AssemblyBadge';
 import { isFeatureEnabled } from '@/lib/features';
 import { TriangleCountRow } from './properties/TriangleCountRow';
@@ -36,6 +37,7 @@ import { MultiEntityPanel } from './properties/MultiEntityPanel';
 import { useEntitySpatialAndCoords } from './properties/useEntitySpatialAndCoords';
 import { PropertiesEmptyOrModelView, PropertiesOverviewSections } from './properties/PropertiesOverviewSections';
 import { useSelectedEntityData } from './properties/useSelectedEntityData';
+import { filterPostalAddress, isAddressReference } from './properties/postalAddress';
 import { PropertiesTabsContent } from './properties/PropertiesTabsContent';
 
 export function PropertiesPanel() {
@@ -60,7 +62,8 @@ export function PropertiesPanel() {
   // the user has the merge-layers load setting active so they
   // understand the displayed solid is the aggregated representation.
   const mergeLayersActive = useViewerStore((s) => s.mergeLayers);
-  const { query, ifcDataStore, geometryResult, models } = useIfc();
+  const { ifcDataStore, geometryResult, models } = useIfc();
+  const query = useMemo(() => (ifcDataStore ? new IfcQuery(ifcDataStore) : null), [ifcDataStore]);
   const overlayAwareQuery = useMemo(() => createQueryAdapter(useViewerStore), []);
 
   // Get model-aware query based on selectedEntity
@@ -86,11 +89,14 @@ export function PropertiesPanel() {
   const mutationViews = useViewerStore((s) => s.mutationViews);
   const mutationVersion = useViewerStore((s) => s.mutationVersion)
     + useUnboundedEntityHydration(activeDataStore, selectedEntity?.expressId);
+  const isSelectedSiteContext = useViewerStore((s) =>
+    selectedEntity ? s.siteContextModels.has(selectedEntity.modelId) : false);
   // The SDK adapter shares this view with scripts and context-menu actions.
+  // Site-context layers are read-only, so inspecting them must not allocate a mutation view.
   useEffect(() => {
-    if (!model || !model.ifcDataStore || !selectedEntity || selectedEntity.modelId === 'legacy') return;
+    if (!model || !model.ifcDataStore || !selectedEntity || selectedEntity.modelId === 'legacy' || isSelectedSiteContext) return;
     getOrCreateMutationView(useViewerStore, selectedEntity.modelId);
-  }, [model, selectedEntity]);
+  }, [model, selectedEntity, isSelectedSiteContext]);
 
   const multiSelectionCount = useViewerStore((s) => s.selectedEntitiesSet.size);
   const [find, setFind] = useState('');
@@ -225,7 +231,8 @@ export function PropertiesPanel() {
   const renderedGeoref = georef;
   const renderedTypeProperties = typeProperties;
   const findQuery = find.trim();
-  const foundAttributes = attributes.filter((attr) => matchesPropertySearch(attr.name, findQuery) || matchesPropertySearch(attr.value, findQuery));
+  const foundAttributes = attributes.filter((attr) => !isAddressReference(attr) && (matchesPropertySearch(attr.name, findQuery) || matchesPropertySearch(attr.value, findQuery)));
+  const foundAddress = filterPostalAddress(data.postalAddress, findQuery, t);
   const foundStructure = spatialContainment?.filter((item) => matchesPropertySearch(item.label, findQuery) || matchesPropertySearch(item.value, findQuery));
   const foundZones = zoneMembership?.filter((item) => matchesPropertySearch(item.label, findQuery) || matchesPropertySearch(item.value, findQuery));
   const foundOccurrence = filterPropertySets(occurrenceProperties, findQuery, projectUnits, unitDisplayOverrides, quantityUnitContext.status !== 'unavailable', locale);
@@ -241,7 +248,7 @@ export function PropertiesPanel() {
   const visibleClassificationCount = findQuery ? foundAssociations.classifications.length : classifications.length;
   const visibleMaterialCount = findQuery ? foundAssociations.materials.length : materialInfos.length;
   const visibleDocumentCount = findQuery ? foundAssociations.documents.length : documents.length;
-  const hasPropertyHits = foundAttributes.length + (foundStructure?.length ?? 0) + (foundZones?.length ?? 0)
+  const hasPropertyHits = foundAttributes.length + foundAddress.length + (foundStructure?.length ?? 0) + (foundZones?.length ?? 0)
     + foundOccurrence.length + foundInherited.length + foundMaterialProperties.length > 0 || hasAssociationHits;
   // Switch tabs when the only search hits live on the other Properties tab.
   useEffect(() => {
@@ -298,7 +305,7 @@ export function PropertiesPanel() {
   const entityType = renderedEntityType;
   const entityName = renderedEntityName;
   const entityGlobalId = renderedEntityGlobalId;
-  const unboundedSetsTruncated = isUnboundedSetsTruncated(activeDataStore, selectedEntity?.expressId);
+  const unboundedGap = unboundedGapNotice(activeDataStore, selectedEntity?.expressId);
   const unboundedPredefinedOmitted = hasUnboundedOmittedPredefinedSets(activeDataStore, selectedEntity?.expressId);
 
   return (
@@ -313,6 +320,7 @@ export function PropertiesPanel() {
         <SpatialLocationBadge spatialInfo={renderedSpatialInfo} />
         {selectedEntityId !== null && <TriangleCountRow modelId={model?.id ?? selectedEntity?.modelId ?? 'legacy'} globalId={selectedEntityId} />}
         {selectedEntity && <PresentationLayersSection entityRef={selectedEntity} />}
+        {selectedEntity && <HideContextBuilding modelId={selectedEntity.modelId} expressId={selectedEntity.expressId} />}
         {/* Part of Assembly (#3620) */}
         <AssemblyBadge assembly={assemblyParent} onSelect={handleSelectAssembly} />
         {/* World coordinates + Georeferencing: one Position row with a disclosure */}
@@ -342,9 +350,9 @@ export function PropertiesPanel() {
 
       <PropertyFindBox value={find} onChange={setFind} hasMatches={hasPropertyHits || foundQuantities.length + foundInheritedQuantities.length > 0} />
 
-      {unboundedSetsTruncated && (
+      {unboundedGap && (
         <output className="block px-3 py-2 text-xs text-muted-foreground border-b border-border bg-muted/40">
-          {t('properties.panel.setsTruncatedNotice')}
+          {t(unboundedGap)}
         </output>
       )}
       {unboundedPredefinedOmitted && (
@@ -359,6 +367,7 @@ export function PropertiesPanel() {
         selectedEntity={selectedEntity}
         selectedEntityId={selectedEntityId}
         foundAttributes={foundAttributes}
+        foundAddress={foundAddress}
         foundStructure={foundStructure}
         foundZones={foundZones}
         inheritedTypeQuantities={inheritedTypeQuantities}

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, it, expect } from 'vitest';
-import { IfcParser } from '@ifc-lite/parser';
+import { EntityExtractor, IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { StepExporter } from './step-exporter.js';
 import { applySimplifiedGeometry } from './demesh-writer.js';
@@ -485,5 +485,378 @@ describe('applySimplifiedGeometry — prune edges', () => {
     expect(out).not.toMatch(/#500=IFCSTYLEDITEM/);
     expect(out).not.toMatch(/'OldStyle'/);
     expect(danglingRefs(out)).toEqual([]);
+  });
+
+  it('keeps IfcStyledItem colour chain for a pending duplicate of a coloured wall', async () => {
+    const { store, view, editor } = await loadStore(FIXTURE_STYLED);
+    const dupWall = editor.addEntity('IfcWall', [
+      '0dupcol000000000000000', null, 'A (copy)', null, null, null, '#100', null, null,
+    ]);
+    const report = applySimplifiedGeometry(store, editor, [
+      { expressId: 10, ...TETRA, color: [0, 0, 1, 1] },
+    ]);
+    expect(report.replaced).toEqual([10]);
+    expect(report.warnings).toEqual([]);
+
+    const { content } = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+    const out = decode(content);
+    expect(danglingRefs(out)).toEqual([]);
+    expect(out).toMatch(/#500=IFCSTYLEDITEM\(#120,\(#501\),\$\)/);
+    expect(out).toMatch(/#501=IFCSURFACESTYLE\('OldStyle'/);
+    expect(out).toMatch(/#502=IFCSURFACESTYLESHADING\(#503,0\.\)/);
+    expect(out).toMatch(/#503=IFCCOLOURRGB\(\$,1\.,0\.,0\.\)/);
+
+    const reopened = await new IfcParser().parseColumnar(content.slice().buffer, { disableWorkerScan: true });
+    const extractor = new EntityExtractor(reopened.source!);
+    expect(extractor.extractEntity(reopened.entityIndex.byId.get(dupWall.expressId)!)?.attributes?.[6]).toBe(100);
+    expect(extractor.extractEntity(reopened.entityIndex.byId.get(500)!)?.attributes?.[0]).toBe(120);
+    expect(extractor.extractEntity(reopened.entityIndex.byId.get(500)!)?.attributes?.[1]).toEqual([501]);
+  });
+
+  it('keeps IfcStyledItem colour chain when two source walls share a styled shape and only one is simplified', async () => {
+    const sharedStyled = `${HEADER}
+#10=IFCWALL('0wall10000000000000000',$,'A',$,$,$,#100,$,$);
+#11=IFCWALL('0wall20000000000000000',$,'B',$,$,$,#100,$,$);
+#100=IFCPRODUCTDEFINITIONSHAPE($,$,(#110));
+#110=IFCSHAPEREPRESENTATION(#8,'Body','SweptSolid',(#120));
+#120=IFCEXTRUDEDAREASOLID(#130,#131,#132,2.);
+#130=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);
+#131=IFCAXIS2PLACEMENT3D(#5,$,$);
+#132=IFCDIRECTION((0.,0.,1.));
+#500=IFCSTYLEDITEM(#120,(#501),$);
+#501=IFCSURFACESTYLE('SharedStyle',.BOTH.,(#502));
+#502=IFCSURFACESTYLESHADING(#503,0.);
+#503=IFCCOLOURRGB($,1.,0.,0.);
+${FOOTER}`;
+    const { store, view, editor } = await loadStore(sharedStyled);
+    const report = applySimplifiedGeometry(store, editor, [
+      { expressId: 10, ...TETRA, color: [0, 1, 0, 1] },
+    ]);
+    expect(report.replaced).toEqual([10]);
+    expect(report.warnings).toEqual([]);
+
+    const out = exportText(store, view);
+    expect(danglingRefs(out)).toEqual([]);
+    expect(typesReachableFrom(out, 10)).toContain('IFCTRIANGULATEDFACESET');
+    expect(typesReachableFrom(out, 11)).toContain('IFCEXTRUDEDAREASOLID');
+    expect(out).toMatch(/#500=IFCSTYLEDITEM\(#120,\(#501\),\$\)/);
+    expect(out).toMatch(/#501=IFCSURFACESTYLE\('SharedStyle'/);
+    expect(out).toMatch(/#502=IFCSURFACESTYLESHADING\(#503,0\.\)/);
+    expect(out).toMatch(/#503=IFCCOLOURRGB\(\$,1\.,0\.,0\.\)/);
+  });
+
+  it('drops an overlay IfcStyledItem whose geometry item is pruned while keeping it when a duplicate saves the item', async () => {
+    const solo = await loadStore(FIXTURE_SINGLE);
+    const soloRgb = solo.editor.addEntity('IfcColourRgb', [null, { real: 0 }, { real: 1 }, { real: 0 }]);
+    const soloShading = solo.editor.addEntity('IfcSurfaceStyleShading', [`#${soloRgb.expressId}`, { real: 0 }]);
+    const soloStyle = solo.editor.addEntity('IfcSurfaceStyle', ['OverlayStyle', '.BOTH.', [`#${soloShading.expressId}`]]);
+    const soloStyled = solo.editor.addEntity('IfcStyledItem', ['#120', [`#${soloStyle.expressId}`], null]);
+    applySimplifiedGeometry(solo.store, solo.editor, [{ expressId: 10, ...TETRA }]);
+    const soloOut = exportText(solo.store, solo.view);
+    expect(danglingRefs(soloOut)).toEqual([]);
+    expect(soloOut).not.toMatch(/IFCEXTRUDEDAREASOLID/);
+    expect(soloOut).not.toMatch(new RegExp(`#${soloStyled.expressId}=IFCSTYLEDITEM`));
+
+    const withDup = await loadStore(FIXTURE_SINGLE);
+    withDup.editor.addEntity('IfcWall', ['0dupcol000000000000001', null, 'Copy', null, null, null, '#100', null, null]);
+    const dupRgb = withDup.editor.addEntity('IfcColourRgb', [null, { real: 0 }, { real: 1 }, { real: 0 }]);
+    const dupShading = withDup.editor.addEntity('IfcSurfaceStyleShading', [`#${dupRgb.expressId}`, { real: 0 }]);
+    const dupStyle = withDup.editor.addEntity('IfcSurfaceStyle', ['OverlayStyle', '.BOTH.', [`#${dupShading.expressId}`]]);
+    const dupStyled = withDup.editor.addEntity('IfcStyledItem', ['#120', [`#${dupStyle.expressId}`], null]);
+    applySimplifiedGeometry(withDup.store, withDup.editor, [{ expressId: 10, ...TETRA }]);
+    const withDupOut = exportText(withDup.store, withDup.view);
+    expect(danglingRefs(withDupOut)).toEqual([]);
+    expect(withDupOut).toMatch(/#120=IFCEXTRUDEDAREASOLID/);
+    expect(withDupOut).toMatch(new RegExp(`#${dupStyled.expressId}=IFCSTYLEDITEM\\(#120,`));
+  });
+
+  it('keeps replaced geometry referenced by a live overlay duplicate and reparses cleanly', async () => {
+    const { store, view, editor } = await loadStore(FIXTURE_SINGLE);
+    const dupPoint = editor.addEntity('IfcCartesianPoint', [[1, 0, 0]]);
+    const dupAxis = editor.addEntity('IfcAxis2Placement3D', [`#${dupPoint.expressId}`, null, null]);
+    const dupPlacement = editor.addEntity('IfcLocalPlacement', [null, `#${dupAxis.expressId}`]);
+    const dupWall = editor.addEntity('IfcWall', [
+      '0dupwall00000000000000', null, 'A (copy)', null, null, `#${dupPlacement.expressId}`, '#100', null, null,
+    ]);
+
+    const report = applySimplifiedGeometry(store, editor, [{ expressId: 10, ...TETRA }]);
+    expect(report.replaced).toEqual([10]);
+    expect(report.warnings).toEqual([]);
+    expect(report.strippedOpeningCount).toBe(2);
+
+    const { content } = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+    const out = decode(content);
+    expect(danglingRefs(out)).toEqual([]);
+    expect(out).not.toMatch(/IFCOPENINGELEMENT/);
+    expect(typesReachableFrom(out, 10)).toContain('IFCTRIANGULATEDFACESET');
+
+    const reopened = await new IfcParser().parseColumnar(content.slice().buffer, { disableWorkerScan: true });
+    const extractor = new EntityExtractor(reopened.source!);
+    const dupRef = reopened.entityIndex.byId.get(dupWall.expressId);
+    expect(dupRef?.type.toUpperCase()).toBe('IFCWALL');
+    const dupRepId = extractor.extractEntity(dupRef!)?.attributes?.[6];
+    expect(dupRepId).toBe(100);
+    const pdsRef = reopened.entityIndex.byId.get(100);
+    expect(pdsRef?.type.toUpperCase()).toBe('IFCPRODUCTDEFINITIONSHAPE');
+    const shapeIds = extractor.extractEntity(pdsRef!)?.attributes?.[2];
+    expect(shapeIds).toEqual([110]);
+    const shapeRef = reopened.entityIndex.byId.get(110);
+    expect(shapeRef?.type.toUpperCase()).toBe('IFCSHAPEREPRESENTATION');
+    expect(extractor.extractEntity(shapeRef!)?.attributes?.[3]).toEqual([120]);
+    expect(reopened.entityIndex.byId.get(120)?.type.toUpperCase()).toBe('IFCEXTRUDEDAREASOLID');
+  });
+
+  it('keeps replaced geometry referenced by pending positional or named edits on another source entity', async () => {
+    const pos = await loadStore(FIXTURE_LAYERS);
+    pos.editor.setPositionalAttribute(20, 6, '#100');
+    applySimplifiedGeometry(pos.store, pos.editor, [{ expressId: 10, ...TETRA }]);
+    const posOut = exportText(pos.store, pos.view);
+    expect(danglingRefs(posOut)).toEqual([]);
+    expect(posOut).toMatch(/#100=IFCPRODUCTDEFINITIONSHAPE/);
+    expect(posOut).toMatch(/#120=IFCEXTRUDEDAREASOLID/);
+
+    const named = await loadStore(FIXTURE_LAYERS);
+    named.view.setAttribute(20, 'Representation', '#100');
+    applySimplifiedGeometry(named.store, named.editor, [{ expressId: 10, ...TETRA }]);
+    const namedOut = exportText(named.store, named.view);
+    expect(danglingRefs(namedOut)).toEqual([]);
+    expect(namedOut).toMatch(/#100=IFCPRODUCTDEFINITIONSHAPE/);
+    expect(namedOut).toMatch(/#120=IFCEXTRUDEDAREASOLID/);
+  });
+
+  it('still prunes replaced geometry when an overlay copy was deleted or retargeted away', async () => {
+    const del = await loadStore(FIXTURE_SINGLE);
+    const dupDel = del.editor.addEntity('IfcWall', [
+      '0dupwall00000000000001', null, 'Deleted copy', null, null, null, '#100', null, null,
+    ]);
+    del.editor.removeEntity(dupDel.expressId);
+    applySimplifiedGeometry(del.store, del.editor, [{ expressId: 10, ...TETRA }]);
+    const delOut = exportText(del.store, del.view);
+    expect(danglingRefs(delOut)).toEqual([]);
+    expect(delOut).not.toMatch(/#100=IFCPRODUCTDEFINITIONSHAPE/);
+    expect(delOut).not.toMatch(/#120=IFCEXTRUDEDAREASOLID/);
+
+    const ret = await loadStore(FIXTURE_SINGLE);
+    const dupRet = ret.editor.addEntity('IfcWall', [
+      '0dupwall00000000000002', null, 'Retargeted copy', null, null, null, '#100', null, null,
+    ]);
+    ret.editor.setPositionalAttribute(dupRet.expressId, 6, null);
+    applySimplifiedGeometry(ret.store, ret.editor, [{ expressId: 10, ...TETRA }]);
+    const retOut = exportText(ret.store, ret.view);
+    expect(danglingRefs(retOut)).toEqual([]);
+    expect(retOut).not.toMatch(/#100=IFCPRODUCTDEFINITIONSHAPE/);
+    expect(retOut).not.toMatch(/#120=IFCEXTRUDEDAREASOLID/);
+  });
+
+  it('preserves pending AssignedItems edits on a presentation layer without clobbering or dangling refs', async () => {
+    const keep = await loadStore(FIXTURE_LAYERS);
+    keep.editor.setPositionalAttribute(400, 2, ['#320', '#120']);
+    applySimplifiedGeometry(keep.store, keep.editor, [{ expressId: 10, ...TETRA }]);
+    const keepOut = exportText(keep.store, keep.view);
+    expect(danglingRefs(keepOut)).toEqual([]);
+    expect(keepOut).toMatch(/#120=IFCEXTRUDEDAREASOLID/);
+    expect(keepOut).toMatch(/#400=IFCPRESENTATIONLAYERASSIGNMENT\('Layer-mixed',\$,\(#320,#120\),\$\)/);
+
+    const drop = await loadStore(FIXTURE_LAYERS);
+    drop.editor.setPositionalAttribute(400, 2, ['#320']);
+    applySimplifiedGeometry(drop.store, drop.editor, [{ expressId: 10, ...TETRA }]);
+    const dropOut = exportText(drop.store, drop.view);
+    expect(danglingRefs(dropOut)).toEqual([]);
+    expect(dropOut).not.toMatch(/#120=IFCEXTRUDEDAREASOLID/);
+    expect(dropOut).toMatch(/#400=IFCPRESENTATIONLAYERASSIGNMENT\('Layer-mixed',\$,\(#320\),\$\)/);
+  });
+});
+
+// FIXTURE_SINGLE plus wall #20 with its own body and a second, unused opening #201.
+const FIXTURE_TWO_HOSTS = FIXTURE_SINGLE.replace(FOOTER, () => `#20=IFCWALL('0wall20000000000000000',$,'B',$,$,$,#300,$,$);
+#300=IFCPRODUCTDEFINITIONSHAPE($,$,(#310));
+#310=IFCSHAPEREPRESENTATION(#8,'Body','SweptSolid',(#320));
+#320=IFCEXTRUDEDAREASOLID(#130,#131,#132,3.);
+#201=IFCOPENINGELEMENT('0open10000000000000000',$,$,$,$,$,$,$,$);
+${FOOTER}`);
+
+describe('applySimplifiedGeometry: pending edits of void relationships', () => {
+  type Loaded = Awaited<ReturnType<typeof loadStore>>;
+
+  /** Export, reparse, and read back `#220`'s host and opening. */
+  async function reopenVoid({ store, view }: Loaded) {
+    const { content } = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+    const out = decode(content);
+    expect(danglingRefs(out)).toEqual([]);
+    const reopened = await new IfcParser().parseColumnar(content.slice().buffer, { disableWorkerScan: true });
+    const extractor = new EntityExtractor(reopened.source!);
+    function attributesOf(id: number) {
+      const ref = reopened.entityIndex.byId.get(id);
+      return ref ? extractor.extractEntity(ref)?.attributes : undefined;
+    }
+    return { out, link: attributesOf(220)?.slice(4, 6), attributesOf };
+  }
+
+  it.each([
+    ['positional', ({ editor }: Loaded) => editor.setPositionalAttribute(220, 4, '#20')],
+    ['named', ({ view }: Loaded) => { view.setAttribute(220, 'RelatingBuildingElement', '#20'); }],
+  ])('keeps an opening moved to another wall when the former wall is simplified (%s edit)', async (_kind, move) => {
+    const loaded = await loadStore(FIXTURE_TWO_HOSTS);
+    move(loaded);
+    const report = applySimplifiedGeometry(loaded.store, loaded.editor, [{ expressId: 10, ...TETRA }]);
+    expect(report.replaced).toEqual([10]);
+    expect(report.strippedOpeningCount).toBe(0);
+    expect(report.warnings).toEqual([expect.stringMatching(/#220 has a pending edit and was kept; the simplified shape of #10 /)]);
+
+    const { out, link } = await reopenVoid(loaded);
+    expect(link).toEqual([20, 200]);
+    // The opening keeps its own body; wall A's old body is still pruned.
+    expect(typesReachableFrom(out, 200)).toContain('IFCEXTRUDEDAREASOLID');
+    expect(out).toMatch(/#212=IFCEXTRUDEDAREASOLID/);
+    expect(out).not.toMatch(/#120=IFCEXTRUDEDAREASOLID/);
+    expect(typesReachableFrom(out, 10)).toContain('IFCTRIANGULATEDFACESET');
+  });
+
+  it('keeps a moved opening when only the new wall, or both walls, are simplified', async () => {
+    for (const ids of [[20], [10, 20]]) {
+      const loaded = await loadStore(FIXTURE_TWO_HOSTS);
+      loaded.editor.setPositionalAttribute(220, 4, '#20');
+      const report = applySimplifiedGeometry(loaded.store, loaded.editor, ids.map((expressId) => ({ expressId, ...TETRA })));
+      expect(report.replaced).toEqual(ids);
+      expect(report.strippedOpeningCount).toBe(0);
+      expect(report.warnings).toHaveLength(ids.length);
+      expect(report.warnings.at(-1)).toMatch(/opening #200 still cuts the simplified shape of #20$/);
+
+      const { out, link } = await reopenVoid(loaded);
+      expect(link).toEqual([20, 200]);
+      expect(out).toMatch(/#212=IFCEXTRUDEDAREASOLID/);
+    }
+  });
+
+  it('keeps a relationship that a pending edit gave another opening', async () => {
+    const loaded = await loadStore(FIXTURE_TWO_HOSTS);
+    loaded.editor.setPositionalAttribute(220, 5, '#201');
+    const report = applySimplifiedGeometry(loaded.store, loaded.editor, [{ expressId: 10, ...TETRA }]);
+    expect(report.strippedOpeningCount).toBe(0);
+    expect(report.warnings).toHaveLength(2);
+
+    const { out, link } = await reopenVoid(loaded);
+    expect(link).toEqual([10, 201]);
+    expect(out).toMatch(/#200=IFCOPENINGELEMENT/);
+  });
+
+  it('keeps an opening whose void relationship alone was deleted', async () => {
+    const loaded = await loadStore(FIXTURE_TWO_HOSTS);
+    loaded.editor.removeEntity(220);
+    const report = applySimplifiedGeometry(loaded.store, loaded.editor, [{ expressId: 10, ...TETRA }]);
+    expect(report.strippedOpeningCount).toBe(0);
+
+    const { out, link } = await reopenVoid(loaded);
+    expect(link).toBeUndefined();
+    expect(out).toMatch(/#200=IFCOPENINGELEMENT/);
+    expect(out).toMatch(/#212=IFCEXTRUDEDAREASOLID/);
+  });
+
+  it('#15540 keeps a pending opening resize even when the void relationship is unchanged', async () => {
+    const loaded = await loadStore(FIXTURE_SINGLE);
+    loaded.editor.setPositionalAttribute(213, 3, { real: 0.75 }); // IfcRectangleProfileDef.XDim
+    const report = applySimplifiedGeometry(loaded.store, loaded.editor, [{ expressId: 10, ...TETRA }]);
+
+    const { out, link, attributesOf } = await reopenVoid(loaded);
+    expect(attributesOf(213)?.[3]).toBe(0.75);
+    expect(link).toEqual([10, 200]);
+    expect(typesReachableFrom(out, 200)).toContain('IFCRECTANGLEPROFILEDEF');
+    expect(typesReachableFrom(out, 10)).toContain('IFCTRIANGULATEDFACESET');
+    expect(report.strippedOpeningCount).toBe(0);
+    expect(report.warnings).toEqual([expect.stringMatching(/#220.*opening #200.*cut/i)]);
+  });
+
+  it('#15540 keeps an edited placement under the opening', async () => {
+    const placed = FIXTURE_SINGLE.replace(',$,#210,', ',#230,#210,')
+      .replace(FOOTER, () => `#230=IFCLOCALPLACEMENT($,#131);
+#231=IFCAXIS2PLACEMENT3D(#232,$,$);
+#232=IFCCARTESIANPOINT((0.25,0.,0.));
+${FOOTER}`);
+    const loaded = await loadStore(placed);
+    loaded.editor.setPositionalAttribute(230, 1, '#231');
+    const report = applySimplifiedGeometry(loaded.store, loaded.editor, [{ expressId: 10, ...TETRA }]);
+    const { link, attributesOf } = await reopenVoid(loaded);
+    expect(attributesOf(230)?.[1]).toBe(231);
+    expect(link).toEqual([10, 200]);
+    expect(report.warnings).toHaveLength(1);
+  });
+
+  const placedOpening = FIXTURE_SINGLE
+    .replace('#6=IFCAXIS2PLACEMENT3D(#5,', '#6=IFCAXIS2PLACEMENT3D(#282,')
+    .replace("$,'A',$,$,$,#100", "#260,'A',$,$,#240,#100")
+    .replace(',$,$,$,$,$,#210,', ',#260,$,$,$,#230,#210,')
+    .replace(FOOTER, () => `#11=IFCBUILDINGSTOREY('0level0000000000000000',#260,'Level',$,$,#250,$,$,.ELEMENT.,0.);
+#230=IFCLOCALPLACEMENT(#240,#231);
+#231=IFCAXIS2PLACEMENT3D(#232,$,$);
+#232=IFCCARTESIANPOINT((0.25,0.,0.));
+#240=IFCLOCALPLACEMENT(#250,#241);
+#241=IFCAXIS2PLACEMENT3D(#242,$,$);
+#242=IFCCARTESIANPOINT((0.,0.,0.));
+#250=IFCLOCALPLACEMENT($,#251);
+#251=IFCAXIS2PLACEMENT3D(#252,$,$);
+#252=IFCCARTESIANPOINT((0.,0.,0.));
+#260=IFCOWNERHISTORY(#261,#264,$,.ADDED.,$,$,$,0);
+#261=IFCPERSONANDORGANIZATION(#262,#263,$);
+#262=IFCPERSON($,'Smith',$,$,$,$,$,$);
+#263=IFCORGANIZATION($,'Original',$,$,$);
+#264=IFCAPPLICATION(#263,'1','Test','Test');
+#282=IFCCARTESIANPOINT((0.,0.,0.));
+${FOOTER}`);
+
+  // #282 reaches the opening only through its protected representation context.
+  it.each([242, 252, 263, 282])('#15540 strips the baked opening after a wall, storey, organization or context edit (#%i)', async id => {
+    const loaded = await loadStore(placedOpening);
+    if (id === 263) loaded.editor.setAttribute(id, 'Name', 'Renamed');
+    else loaded.editor.setPositionalAttribute(id, 0, [{ real: 1 }, { real: 0 }, { real: 0 }]);
+    const report = applySimplifiedGeometry(loaded.store, loaded.editor, [{ expressId: 10, ...TETRA }]);
+    const { link, attributesOf } = await reopenVoid(loaded);
+    expect(attributesOf(id)?.[id === 263 ? 1 : 0]).toEqual(id === 263 ? 'Renamed' : [1, 0, 0]);
+    expect(link).toBeUndefined();
+    expect(attributesOf(200)).toBeUndefined();
+    expect(report.strippedOpeningCount).toBe(2);
+    expect(report.warnings).toEqual([]);
+  });
+
+  it.each([232, 272])('#15540 keeps a move relative to the wall through point #%i', async id => {
+    const intermediate = placedOpening.replace('#230=IFCLOCALPLACEMENT(#240,', '#230=IFCLOCALPLACEMENT(#270,')
+      .replace(FOOTER, () => `#270=IFCLOCALPLACEMENT(#240,#271);
+#271=IFCAXIS2PLACEMENT3D(#272,$,$);
+#272=IFCCARTESIANPOINT((0.,0.,0.));
+${FOOTER}`);
+    const loaded = await loadStore(id === 232 ? placedOpening : intermediate);
+    loaded.editor.setPositionalAttribute(id, 0, [{ real: 1 }, { real: 0 }, { real: 0 }]);
+    const report = applySimplifiedGeometry(loaded.store, loaded.editor, [{ expressId: 10, ...TETRA }]);
+    const { link, attributesOf } = await reopenVoid(loaded);
+    expect(attributesOf(id)?.[0]).toEqual([1, 0, 0]);
+    expect(link).toEqual([10, 200]);
+    expect(report.strippedOpeningCount).toBe(0);
+    expect(report.warnings).toEqual([expect.stringMatching(/#220.*opening #200.*cut/i)]);
+  });
+
+  it('#15540 keeps a renamed opening but strips an untouched sibling on the same wall', async () => {
+    const siblings = FIXTURE_TWO_HOSTS.replace(FOOTER, () => `#221=IFCRELVOIDSELEMENT('0rvoid0000000000000001',$,$,$,#10,#201);
+${FOOTER}`);
+    const loaded = await loadStore(siblings);
+    loaded.editor.setAttribute(200, 'Name', 'Window cut');
+    const report = applySimplifiedGeometry(loaded.store, loaded.editor, [{ expressId: 10, ...TETRA }]);
+    const { link, attributesOf } = await reopenVoid(loaded);
+    expect(attributesOf(200)?.[2]).toBe('Window cut');
+    expect(attributesOf(201)).toBeUndefined();
+    expect(attributesOf(221)).toBeUndefined();
+    expect(report.strippedOpeningCount).toBe(2);
+    expect(link).toEqual([10, 200]);
+    expect(report.warnings).toHaveLength(1);
+  });
+
+  it('still strips an opening whose edit leaves it on the simplified wall', async () => {
+    const loaded = await loadStore(FIXTURE_TWO_HOSTS);
+    loaded.editor.setPositionalAttribute(220, 4, '#10');
+    const report = applySimplifiedGeometry(loaded.store, loaded.editor, [{ expressId: 10, ...TETRA }]);
+    expect(report.strippedOpeningCount).toBe(2);
+    expect(report.warnings).toEqual([]);
+
+    const { out, link } = await reopenVoid(loaded);
+    expect(link).toBeUndefined();
+    expect(out).not.toMatch(/#200=IFCOPENINGELEMENT/);
   });
 });

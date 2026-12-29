@@ -9,8 +9,8 @@ import { packFlatBatch } from './flat-batch-pack.js'; // one vertex buffer per s
 import { postWorkerMessage } from './worker-post.js';
 import { freeWasmInstanceQuietly } from './wasm-instance-free.js';
 import { stageMeshCollection } from './wasm-mesh-reader.js';
-import { encodeSessionCompact, tagCompactMesh, takeSessionCompact } from './worker-compact.js';
-import { collectSessionGpuParametric, hasSessionGpuParametric, takeSessionGpuParametric } from './worker-gpu-parametric.js';
+import { commitSessionCompact, encodeSessionCompact, shiftCompactRefs, tagCompactMesh, takeSessionCompact } from './worker-compact.js';
+import { collectSessionGpuParametric, commitSessionGpuParametric, hasSessionGpuParametric, takeSessionGpuParametric } from './worker-gpu-parametric.js';
 import type { MeshData } from './types.js';
 import {
   mergeGeometryDiagnostics,
@@ -159,40 +159,78 @@ function flushPending(session: ProcessingSession): void {
   } finally { traceGeometryWorkerMessage.end(postSpan); }
 }
 
-// Never expose partial results if a WASM getter throws and the batch splits.
-export function collectMeshes(
-  session: ProcessingSession,
-  collection: ReturnType<IfcAPI['processGeometryBatch']>, wasmSpan?: number,
-): void {
-  if (wasmSpan !== undefined) traceGeometryWorkerMessage.end(wasmSpan); // absent: nested in consumePartitioned, which owns the collect span
-  const collectSpan = wasmSpan === undefined ? -1 : traceGeometryWorkerMessage.begin('worker.batch.collect');
+/**
+ * What one batch call produced, before the session sees any of it. A call that
+ * fails anywhere, down to the release of its handle, is split and run again on
+ * the same session, so nothing of it may have been added already (#15634).
+ * Compact payloads and GPU-parametric items are held under the attempt too.
+ */
+interface BatchAttempt {
+  meshes: MeshData[];
+  transfers: ArrayBuffer[];
+  cumulativeMeshBytes: number;
+  instancedShards: ArrayBuffer[];
+  instancedOccurrences: number;
+  instancedGeometry: Array<[number, EntityGeometryFingerprint]>;
+  diagnostics: GeometryDiagnostics | undefined;
+}
+
+function startAttempt(): BatchAttempt {
+  return {
+    meshes: [], transfers: [], cumulativeMeshBytes: 0, instancedShards: [], instancedOccurrences: 0,
+    instancedGeometry: [], diagnostics: undefined,
+  };
+}
+
+/** Add a finished attempt to the session. Moves references only, so it cannot fail half way. */
+function commitAttempt(session: ProcessingSession, attempt: BatchAttempt): void {
+  shiftCompactRefs(attempt.meshes, commitSessionCompact(attempt, session));
+  commitSessionGpuParametric(attempt, session);
+  for (const mesh of attempt.meshes) session.pendingMeshes.push(mesh);
+  for (const buffer of attempt.transfers) session.pendingTransfers.push(buffer);
+  for (const shard of attempt.instancedShards) session.pendingInstancedShards.push(shard);
+  for (const [id, fingerprint] of attempt.instancedGeometry) session.pendingInstancedGeometry.set(id, fingerprint);
+  session.pendingInstancedOccurrences += attempt.instancedOccurrences;
+  session.cumulativeMeshBytes += attempt.cumulativeMeshBytes;
+  session.diagnostics = mergeGeometryDiagnostics(session.diagnostics, attempt.diagnostics);
+}
+
+/** Read a flat collection into `attempt` and free it. */
+function stageCollection(attempt: BatchAttempt, collection: ReturnType<IfcAPI['processGeometryBatch']>): void {
   let collected = false;
   try {
-    try {
-      const geometryFingerprints = extractGeometryFingerprints(collection);
-      const compactRows = encodeSessionCompact(session, collection); // before any mesh is read: an encoded mesh's arrays come back empty
+    const geometryFingerprints = extractGeometryFingerprints(collection);
+    const compactRows = encodeSessionCompact(attempt, collection); // before any mesh is read: an encoded mesh's arrays come back empty
 
-      const staged = stageMeshCollection(collection, geometryFingerprints, (meshData, i) => {
-        tagCompactMesh(meshData, compactRows, i);
-      });
-      collectSessionGpuParametric(session, collection);
-      for (let i = 0; i < staged.meshes.length; i++) session.pendingMeshes.push(staged.meshes[i]);
-      for (let i = 0; i < staged.transfers.length; i++) session.pendingTransfers.push(staged.transfers[i]);
-      session.cumulativeMeshBytes += staged.meshBytes;
-
-      for (const [id, fingerprint] of geometryFingerprints) {
-        if (!staged.flatMeshedIds.has(id)) session.pendingInstancedGeometry.set(id, fingerprint);
-      }
-      session.diagnostics = mergeGeometryDiagnostics(
-        session.diagnostics,
-        collection.diagnostics as GeometryDiagnostics | undefined,
-      );
-      collected = true;
-    } finally {
-      // A throwing copy-to-JS getter can leave the collection borrowed (#14132).
-      if (collected) collection.free();
-      else freeWasmInstanceQuietly(collection);
+    const staged = stageMeshCollection(collection, geometryFingerprints, (meshData, i) => {
+      tagCompactMesh(meshData, compactRows, i);
+    });
+    collectSessionGpuParametric(attempt, collection);
+    attempt.meshes = staged.meshes;
+    attempt.transfers = staged.transfers;
+    attempt.cumulativeMeshBytes += staged.meshBytes;
+    for (const entry of geometryFingerprints) {
+      if (!staged.flatMeshedIds.has(entry[0])) attempt.instancedGeometry.push(entry);
     }
+    attempt.diagnostics = collection.diagnostics as GeometryDiagnostics | undefined;
+    collected = true;
+  } finally {
+    // A throwing copy-to-JS getter can leave the collection borrowed (#14132).
+    if (collected) collection.free();
+    else freeWasmInstanceQuietly(collection);
+  }
+}
+
+export function collectMeshes(
+  session: ProcessingSession,
+  collection: ReturnType<IfcAPI['processGeometryBatch']>, wasmSpan = -1,
+): void {
+  traceGeometryWorkerMessage.end(wasmSpan);
+  const collectSpan = traceGeometryWorkerMessage.begin('worker.batch.collect');
+  try {
+    const attempt = startAttempt();
+    stageCollection(attempt, collection);
+    commitAttempt(session, attempt);
   } finally { traceGeometryWorkerMessage.end(collectSpan); }
 }
 
@@ -208,9 +246,10 @@ export function consumePartitioned(session: ProcessingSession, partitioned: Part
   const collectSpan = traceGeometryWorkerMessage.begin('worker.batch.collect');
   let collected = false;
   try {
+    const attempt = startAttempt();
     try {
       const collection = partitioned.takeMeshes();
-      if (collection) collectMeshes(session, collection);
+      if (collection) stageCollection(attempt, collection);
       const shard = partitioned.takeShard();
       if (shard && shard.byteLength > 0) {
         // Only transfer the shard window, never a larger backing allocation.
@@ -218,16 +257,17 @@ export function consumePartitioned(session: ProcessingSession, partitioned: Part
           shard.byteOffset === 0 && shard.byteLength === shard.buffer.byteLength
             ? (shard.buffer as ArrayBuffer)
             : (shard.slice().buffer as ArrayBuffer);
-        session.pendingInstancedShards.push(exact);
+        attempt.instancedShards.push(exact);
       }
-      session.pendingInstancedOccurrences += partitioned.instancedOccurrences ?? 0;
-      collectSessionGpuParametric(session, partitioned);
+      attempt.instancedOccurrences = partitioned.instancedOccurrences ?? 0;
+      collectSessionGpuParametric(attempt, partitioned);
       collected = true;
     } finally {
       // Preserve the inner failure even if the enclosing handle also fails to free.
       if (collected) partitioned.free?.();
       else freeWasmInstanceQuietly({ free: () => partitioned.free?.() });
     }
+    commitAttempt(session, attempt);
   } finally { traceGeometryWorkerMessage.end(collectSpan); }
 }
 

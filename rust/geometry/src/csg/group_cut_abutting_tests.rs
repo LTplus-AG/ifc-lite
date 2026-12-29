@@ -96,3 +96,57 @@ fn a_pier_between_the_pair_is_seen_in_both_arms() {
         assert!(pier >= 4, "{} cutters: both pier faces stand, {pier} seam triangles", others + 2);
     }
 }
+
+/// Every order of three cutters.
+const ORDERS: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+
+/// A 1 x 2 x 1 m block and three cutters: one against its side and one on its
+/// top, both outside, and one that takes its front half and abuts both.
+fn block_and_touching_cutters() -> (Mesh, [Mesh; 3]) {
+    let cutters = [
+        mesh_box([1.0, 0.0, 0.0], [2.0, 2.0, 1.0]),
+        mesh_box([0.0, 0.0, 1.0], [1.0, 2.0, 2.0]),
+        mesh_box([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+    ];
+    (mesh_box([0.0, 0.0, 0.0], [1.0, 2.0, 1.0]), cutters)
+}
+
+/// (volume, closed) of `host` minus `cutters` in the given order.
+fn cut_in_order(host: &Mesh, cutters: &[&Mesh]) -> (f64, bool) {
+    match ClippingProcessor::new().subtract_mesh_many(host, cutters) {
+        GroupCut::Cut(cut) => (signed_volume_of(&mesh_to_tris(&cut)), crate::mesh_check::directed_closed(&cut)),
+        _ => panic!("the inner cutter cuts the host"),
+    }
+}
+
+/// The two outer cutters touch each other only along the block's top edge, so
+/// the union of the three has an edge with four faces there.
+#[test]
+fn cutters_that_touch_the_host_from_outside_take_nothing_away() {
+    let (host, cutters) = block_and_touching_cutters();
+    for order in ORDERS {
+        let (volume, closed) = cut_in_order(&host, &order.map(|i| &cutters[i]));
+        assert!(closed, "{order:?}: open");
+        assert!((volume - 1.0).abs() < 1e-6, "{order:?}: volume {volume}, not 1");
+    }
+}
+
+/// The same three turned about z, with their side faces off the axes.
+#[test]
+fn a_flush_cutter_wins_over_one_outside_in_any_order() {
+    let (host, cutters) = block_and_touching_cutters();
+    let (sin, cos) = 17f32.to_radians().sin_cos();
+    let turned = |mesh: &Mesh| {
+        let mut mesh = mesh.clone();
+        for p in mesh.positions.chunks_exact_mut(3) {
+            (p[0], p[1]) = (cos * p[0] - sin * p[1], sin * p[0] + cos * p[1]);
+        }
+        mesh
+    };
+    let (host, cutters) = (turned(&host), cutters.each_ref().map(turned));
+    for order in ORDERS {
+        let (volume, closed) = cut_in_order(&host, &order.map(|i| &cutters[i]));
+        assert!(closed, "{order:?}: open");
+        assert!((volume - 1.0).abs() < 1e-3, "{order:?}: volume {volume}, not 1");
+    }
+}

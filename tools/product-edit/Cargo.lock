@@ -287,8 +287,8 @@ dependencies = [
 
 [[package]]
 name = "ifcx-param"
-version = "0.4.0"
-source = "git+https://github.com/LTplus-AG/ifcx-param.git?rev=a94091449f9cfb85685dbed197abbd5d1d731eb2#a94091449f9cfb85685dbed197abbd5d1d731eb2"
+version = "0.5.0"
+source = "git+https://github.com/LTplus-AG/ifcx-param.git?rev=1f3fcfebe7838f728e9a9895fda3b768915a5c3a#1f3fcfebe7838f728e9a9895fda3b768915a5c3a"
 dependencies = [
  "unicode-normalization",
 ]

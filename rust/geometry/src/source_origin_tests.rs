@@ -127,3 +127,66 @@ fn a_mapped_item_is_authored_when_its_whole_source_is() {
         assert_eq!(origins.authored(&item, &router, &mut decoder), authored, "#{id}");
     }
 }
+
+#[test]
+fn compacting_duplicate_restored_needles_remaps_origin() {
+    use crate::router::processing::SourceHygiene;
+
+    let square = |x: f32| [[x, 0., 0.], [x + 4e-6, 0., 0.], [x + 4e-6, 4e-6, 0.], [x, 4e-6, 0.]].concat();
+    // Large original triangle, a restored duplicate of it, and an independent
+    // authored sub-grid corner (plus an optional boolean sub-grid corner).
+    let make_mesh = |with_boolean_square: bool| {
+        let mut positions = vec![0., 0., 0., 1., 0., 0., 0., 1., 0.];
+        positions.extend(square(2.));
+        if with_boolean_square {
+            positions.extend(square(3.));
+        }
+        let mut mesh = Mesh::new();
+        mesh.positions = positions;
+        mesh.indices = if with_boolean_square {
+            vec![0, 1, 2, 0, 1, 2, 3, 4, 5, 3, 5, 6, 7, 8, 9, 7, 9, 10]
+        } else {
+            vec![0, 1, 2, 0, 1, 2, 3, 4, 5, 3, 5, 6]
+        };
+        mesh.restored_needles = vec![1];
+        mesh
+    };
+
+    // 1. All-authored mesh: Watertight keeps the independent sub-grid corner
+    //    and VoidHost stays on authored host cleanup instead of BooleanOperand.
+    let mut watertight = make_mesh(false);
+    let mut watertight_origin = origin(&[(12, true)]);
+    watertight.drop_duplicate_restored_needles_with_origin(&mut watertight_origin);
+    assert_eq!(watertight.indices, vec![0, 1, 2, 3, 4, 5, 3, 5, 6]);
+    assert!(watertight.restored_needles.is_empty());
+    assert!(watertight_origin.all_authored(&watertight));
+
+    let mut host = watertight.clone();
+    assert!(SourceHygiene::Watertight.apply_by_origin(&mut watertight, &watertight_origin));
+    assert_eq!(watertight.indices, vec![0, 1, 2, 3, 4, 5, 3, 5, 6]);
+
+    SourceHygiene::VoidHost.apply_by_origin(&mut host, &watertight_origin);
+    assert_eq!(host.indices, vec![0, 1, 2, 3, 4, 5, 3, 5, 6]);
+
+    // 2. Mixed boolean + authored mesh: cut ranges shift with surviving
+    //    triangles so the authored corner survives and the boolean one drops.
+    let mut mixed = make_mesh(true);
+    let mut mixed_origin = origin(&[(6, false), (6, true), (6, false)]);
+    mixed.drop_duplicate_restored_needles_with_origin(&mut mixed_origin);
+    assert_eq!(mixed.indices.len(), 15);
+    assert_eq!(mixed_origin.len, 15);
+    assert_eq!(mixed_origin.cut, vec![0..3, 9..15]);
+    assert!(!mixed_origin.all_authored(&mixed));
+    assert!(SourceHygiene::Watertight.apply_by_origin(&mut mixed, &mixed_origin));
+    assert_eq!(mixed.indices, vec![0, 1, 2, 3, 4, 5, 3, 5, 6]);
+
+    // 3. Unknown origin stays unknown even when compaction shrinks `indices`
+    //    down to the stale `origin.len`.
+    let mut unknown = make_mesh(false);
+    let mut unknown_origin = origin(&[(9, true)]);
+    unknown.drop_duplicate_restored_needles_with_origin(&mut unknown_origin);
+    assert_eq!(unknown.indices.len(), 9);
+    assert!(!unknown_origin.all_authored(&unknown));
+    assert!(!SourceHygiene::Watertight.apply_by_origin(&mut unknown, &unknown_origin));
+    assert_eq!(unknown.indices, vec![0, 1, 2]);
+}

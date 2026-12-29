@@ -268,6 +268,10 @@ export const pack28De = {
   "modelingCommand.closeAria": "Befehl verlassen",
   "modelingCommand.aim.tag": "Auf Arbeitsebene",
   "modelingCommand.snap.increment": "Schrittmaß {step} · Alt zum Aussetzen",
+  "modelingCommand.snap.skippedGridAxes": {
+    one: "{count} Rasterachse auf diesem Geschoss ist gekrümmt oder nicht lesbar: Punkte rasten nicht daran ein",
+    other: "{count} Rasterachsen auf diesem Geschoss sind gekrümmt oder nicht lesbar: Punkte rasten nicht daran ein",
+  },
   "modelingCommand.aim.holdAlt": "{key} halten, um Fangpunkte und Flächen zu ignorieren: Der Punkt liegt auf der Arbeitsebene",
   "modelingCommand.aim.altHeld": "{key} gehalten: Der Punkt liegt auf der Arbeitsebene, Fangpunkte und Flächen davor werden ignoriert",
   "modelingCommand.aim.snapOff": "Fang ist aus: Der Punkt liegt auf der Arbeitsebene, Flächen davor werden ignoriert",

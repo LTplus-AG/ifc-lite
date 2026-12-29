@@ -11,6 +11,7 @@
 //! +Z, so the drawing showed a profile the 3D path refused (PROC-2, #7690).
 
 use crate::placement::Axis2Placement;
+use crate::scalar::magnitude_squared3;
 use crate::{Error, Result, Vector3};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 use nalgebra::Matrix4;
@@ -34,9 +35,10 @@ impl ExtrusionParams {
     ///
     /// Errors, in this order: a missing, unresolvable or non-`IfcDirection`
     /// `ExtrudedDirection`, a zero-length one, zero Z (`ValidExtrusionDirection`),
-    /// a missing `Depth`, an unparseable `Position`. A zero-length direction
-    /// or a zero Z is counted as a refusal of `entity`, like an unreadable
-    /// direction or Position.
+    /// a missing `Depth`, a non-positive or non-finite `Depth`, an unparseable
+    /// `Position`. A zero-length direction, a zero Z or a non-positive Depth
+    /// is counted as a refusal of `entity`, like an unreadable direction or
+    /// Position.
     pub(crate) fn decode(
         entity: &DecodedEntity,
         decoder: &mut EntityDecoder,
@@ -54,32 +56,47 @@ impl ExtrusionParams {
         // `ValidExtrusionDirection` needs a non-zero Z, so a 2D direction
         // (z = 0) is refused, not given an invented one (D25, D26).
         let ratios = decoder.direction3(direction_id)?;
-        let direction = Vector3::from(ratios);
+        // Ratios whose squared length overflows would normalise to a zero
+        // axis downstream and extrude along +Z, so they are rescaled FIRST;
+        // finite lengths are kept bit for bit. Both WR tests below read the
+        // direction every consumer normalises, not the authored ratios: a
+        // tiny Z beside a huge X (`(1e308, 0, 1e-20)`) is non-zero as
+        // authored but zero once rescaled, and would shear the solid flat.
+        let direction = Vector3::from(crate::math::v3::unoverflowed(ratios));
         // A WR refusal of readable input is still refused input: count it on
         // the solid, like the leaf refusals above it (D3, D29). A zero-length
         // direction breaks `ValidExtrusionDirection` too (its Z is zero).
-        if direction.norm_squared() <= f64::EPSILON {
+        // "Zero length" is exactly what cannot be normalised: a squared
+        // length of zero (all ratios zero, or so small it underflows). A
+        // short but normalisable direction (`(0, 0, 1e-8)`) is admitted, as
+        // `analytic::extrusion` admits it.
+        let norm_squared = magnitude_squared3(&direction);
+        if norm_squared == 0.0 {
             let _counted = decoder.refuse_malformed(entity.id);
             return Err(Error::geometry(format!(
                 "{name} has zero-length ExtrudedDirection"
             )));
         }
-        if direction.z == 0.0 {
+        // The unit Z the extrusion transform divides out, the same way.
+        if direction.z / norm_squared.sqrt() == 0.0 {
             let _counted = decoder.refuse_malformed(entity.id);
             return Err(Error::geometry(format!(
                 "{name} ExtrudedDirection has no Z component (ValidExtrusionDirection)"
             )));
         }
-        // Both tests above read the authored ratios: the zero-length test is
-        // an overflow-safe `f64::EPSILON` threshold, and only the `z == 0`
-        // test is exact. Ratios whose squared length overflows would
-        // normalise to a zero axis downstream and extrude along +Z, so they
-        // are rescaled; finite lengths are kept bit for bit.
-        let direction = Vector3::from(crate::math::v3::unoverflowed(ratios));
 
         let depth = entity
             .real_at(slot::IfcExtrudedAreaSolid::DEPTH)
             .ok_or_else(|| Error::geometry(format!("{name} missing Depth")))?;
+        // `Depth` is an `IfcPositiveLengthMeasure`. A zero, negative or
+        // non-finite one has no solid: the mesher refuses it, so the 2D
+        // extractor and the topology bounds must not admit it either.
+        if !depth.is_finite() || depth <= 0.0 {
+            let _counted = decoder.refuse_malformed(entity.id);
+            return Err(Error::geometry(format!(
+                "{name} Depth must be a positive length"
+            )));
+        }
 
         let position = match decoder.resolve_optional(entity, slot::IfcSweptAreaSolid::POSITION.index())? {
             Some(pos) => Some(Axis2Placement::read_3d(&pos, decoder)?.matrix()),

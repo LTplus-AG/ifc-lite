@@ -117,8 +117,8 @@ fn issue_13091_height_grid_no_data_hole_is_neither_filled_nor_interpolated() {
     assert_eq!(model.diagnostics[0].code, "no_data");
     assert_eq!(
         mesh.indices.len() / 3,
-        2,
-        "only two source triangles have three valid samples"
+        4,
+        "each neighbouring cell has one triangle using its three valid samples"
     );
     for t in mesh.indices.chunks_exact(3) {
         for &i in t {
@@ -132,7 +132,7 @@ fn issue_13091_height_grid_no_data_hole_is_neither_filled_nor_interpolated() {
                 .any(|(j, p)| source.valid[j] && (0..3).all(|k| (p[k] - world[k]).abs() < 1e-7)));
         }
     }
-    assert!((area(mesh) - (1.0f64 + 0.25 * 0.25 + 0.5 * 0.5).sqrt()).abs() < 1e-7);
+    assert!((area(mesh) - 2.0 * (1.0f64 + 0.25 * 0.25 + 0.5 * 0.5).sqrt()).abs() < 1e-7);
 }
 #[test]
 fn issue_13091_height_grid_adjacent_windows_preserve_shared_source_heights() {
@@ -606,6 +606,25 @@ fn refuses_height_grids_that_fold_back() {
         ));
     }
     assert!(build(&lattice(&[0.0, 1.0, 2.0], &[2.0, 1.0, 0.0])).is_ok());
+}
+
+/// Beside a missing sample the other diagonal draws the cell. In a cell that is
+/// bent inwards that triangle lies outside the cell, on top of its neighbours.
+#[test]
+fn refuses_a_bent_cell_whose_other_diagonal_covers_its_neighbours() {
+    let build = |bent: [f64; 2], complete: bool| {
+        let mut grid = lattice(&[0.0, 1.0, 2.0], &[0.0, 1.0, 2.0]);
+        grid.positions[4] = [bent[0], bent[1], 10.0];
+        grid.valid[6] = complete;
+        build_height_grid(&grid, &Limits::default())
+    };
+    assert!(build([0.4, 1.6], true).is_ok());
+    assert!(matches!(
+        build([0.4, 1.6], false),
+        Err(CityError::Invalid(message)) if message.contains("folds")
+    ));
+    let slight = build([0.9, 1.05], false).unwrap();
+    assert_eq!(slight.features[0].mesh.indices.len() / 3, 7);
 }
 
 /// #14197: one millimetre between the last two rows became 62.5 mm. The wide

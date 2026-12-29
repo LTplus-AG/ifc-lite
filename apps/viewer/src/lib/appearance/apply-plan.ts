@@ -82,7 +82,8 @@ export function replayAppearanceEntitiesInDraft(
 ): void {
   if (direction === 'undo') {
     for (const entity of [...edit.created].reverse()) draft.deleteEntity(entity.expressId);
-    for (const removed of edit.removed) {
+    // Reverse order, so each record finds the neighbours it was deleted between (#14449).
+    for (const removed of [...edit.removed].reverse()) {
       if (removed.entity) draft.restoreNewEntity(structuredClone(removed.entity));
       else draft.restoreFromTombstone(removed.expressId);
     }

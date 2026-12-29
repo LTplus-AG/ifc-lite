@@ -42,6 +42,10 @@ export interface DataStoreTransport {
   sourceKind?: IfcDataStore['sourceKind'];
   sourceHeader?: IfcDataStore['sourceHeader'];
   entityCount: number;
+  /** Byte offsets of the refused records the worker reported (#14546). */
+  reportedRecords?: number[];
+  /** Absent on older transports: the receiver's store then has no census, which means unknown (#14738). */
+  dropCensus?: IfcDataStore['dropCensus'];
   parseTime: number;
   lengthUnitScale?: number;
   lengthUnitSource?: IfcDataStore['lengthUnitSource'];

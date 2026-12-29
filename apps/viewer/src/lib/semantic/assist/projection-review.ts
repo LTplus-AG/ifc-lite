@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { ProfileDefinition, SemanticDocument } from '@ifc-lite/semantic';
-import { PROJECTION_MAPPINGS, applyProjections, previewProjection, type ProjectionPlan } from '../projection';
+import { PROJECTION_MAPPINGS, applyProjections, previewProjection, readEntitiesOnce, type ProjectionPlan } from '../projection';
 import type { ProposedProjection, SemanticProjectionProposal } from './projection-proposal';
 
 export type ProjectionRow = { projection: ProposedProjection } & ({ status: 'ready'; plan: ProjectionPlan } | { status: 'refused'; reason: string });
@@ -12,6 +12,7 @@ export type ProjectionRow = { projection: ProposedProjection } & ({ status: 'rea
 export function previewSemanticProjection(proposal: SemanticProjectionProposal, input: {
   document: SemanticDocument | undefined; profile: ProfileDefinition; revisions: ReadonlyMap<string, string>; retrievedAt?: string;
 }): ProjectionRow[] {
+  const entities = readEntitiesOnce();
   return proposal.projections.map(projection => {
     try {
       if (!input.document) throw new Error('No linked records are loaded');
@@ -23,7 +24,7 @@ export function previewSemanticProjection(proposal: SemanticProjectionProposal, 
       if (candidates.length !== 1) throw new Error(candidates.length ? 'Several native mappings project this field; name one' : 'No native projection mapping exists for this field');
       const plan = previewProjection({ mappingId: candidates[0].id, resource, product, revisions: input.revisions,
         source: input.document.source, profile: input.profile.id, profileVersion: input.profile.version, retrievedAt: input.retrievedAt,
-        policy: projection.policy, unit: input.profile.fields[candidates[0].field]?.unit });
+        policy: projection.policy, unit: input.profile.fields[candidates[0].field]?.unit }, entities);
       return { projection, status: 'ready', plan };
     } catch (error) {
       return { projection, status: 'refused', reason: error instanceof Error ? error.message : String(error) };

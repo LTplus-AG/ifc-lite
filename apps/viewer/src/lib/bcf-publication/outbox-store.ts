@@ -13,6 +13,7 @@
 import { create } from 'zustand';
 import { readContentRows, writeContent } from '../storage/content-database.js';
 import { createContentLibrary, initialContentStatus, type ContentStatus } from '../storage/content-library.js';
+import { whenUnused } from '../storage/in-use-lock.js';
 import type { ContentDefinition } from '../storage/content-migration.js';
 import { decodePublication } from './outbox-codec.js';
 import { recoverInterrupted } from './outbox-state.js';
@@ -62,30 +63,54 @@ export async function mutatePublication(id: string,
       const rows = await readContentRows('bcfOutbox');
       const row = rows.find(item => item.id === id);
       revision = row?.revision ?? 0;
-      const record = row && !row.deleted ? decodePublication(row.payload) : null;
-      current = record ? { record, revision } : undefined;
+      if (row && !row.deleted) {
+        const record = decodePublication(row.payload);
+        if (!record) {
+          console.warn('[BCF outbox] Stored publication record is unreadable; refusing to overwrite history');
+          return null;
+        }
+        current = { record, revision };
+      }
     } catch (error) {
       console.warn('[BCF outbox] Could not read the publication record', error);
       return null;
     }
     const next = change(current?.record);
     if (!next) return current?.record ?? null;
-    const result = await writeContent('bcfOutbox', id, next, revision);
+    const validated = decodePublication(next);
+    if (!validated) {
+      console.warn('[BCF outbox] Refusing to persist unreadable publication record');
+      return null;
+    }
+    const result = await writeContent('bcfOutbox', id, validated, revision);
     if (result.ok) {
       void bcfOutboxLibrary.refresh().catch(error => console.warn('[BCF outbox] Visible queue refresh failed', error));
-      return next;
+      return validated;
     }
     if (result.reason !== 'conflict') return null;
   }
   return null;
 }
 
+/**
+ * A tab cannot see another tab's inFlightEntries. Hold this per-topic lock
+ * from staging through receipt persistence. Recovery takes the same lock
+ * without waiting, so a live sender can finish saving its receipt.
+ * Without cross-tab exclusion neither operation can safely proceed.
+ */
+export async function withPanelLock<T>(id: string, work: () => Promise<T>): Promise<T | null> {
+  const locks = globalThis.navigator?.locks;
+  return locks ? whenUnused(locks, [`ifc-lite:bcf-panel:${id}`], work) : null;
+}
+
 /** On startup, writes left `sending` by a closed page become `uncertain` (never resent). */
 export async function recoverInterruptedPublications(now = () => new Date().toISOString()): Promise<number> {
   let recovered = 0;
   for (const record of await readPublications()) {
-    const updated = await mutatePublication(record.id, current =>
+    if (record.origin === 'panel' && !record.entries.some(entry => entry.state === 'sending')) continue;
+    const recover = () => mutatePublication(record.id, current =>
       current ? recoverInterrupted(current, inFlightEntries, now()) : null);
+    const updated = record.origin === 'panel' ? await withPanelLock(record.id, recover) : await recover();
     if (updated && updated !== record) recovered += updated.entries.filter((entry, index) =>
       entry.state === 'uncertain' && record.entries[index]?.state === 'sending').length;
   }

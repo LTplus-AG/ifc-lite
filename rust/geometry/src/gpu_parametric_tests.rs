@@ -440,13 +440,11 @@ END-ISO-10303-21;
     }
 }
 
-#[test]
-fn sweep_wire_counts_only_the_sanitized_f32_ring_13176() {
-    use crate::gpu_parametric_wire::GPU_SWEEP_MAX_PTS;
-    use crate::processors::swept::RevolvedPlan;
-    use nalgebra::{Matrix4, Point2};
-
-    let mut decoder = EntityDecoder::new("ISO-10303-21;
+fn sweep_plans(angle: f64) -> (
+    crate::processors::swept::RevolvedPlan,
+    crate::processors::swept::SurfaceCurveSweepPlan,
+) {
+    let step = format!("ISO-10303-21;
 HEADER;
 FILE_SCHEMA(('IFC4'));
 ENDSEC;
@@ -458,19 +456,128 @@ DATA;
 #5=IFCDIRECTION((0.,1.,0.));
 #6=IFCAXIS1PLACEMENT(#1,#5);
 #7=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,2.,2.);
-#8=IFCREVOLVEDAREASOLID(#7,#4,#6,1.5707963267948966);
+#8=IFCREVOLVEDAREASOLID(#7,#4,#6,{angle});
 #9=IFCSURFACECURVESWEPTAREASOLID(#7,#4,#3,$,$,$);
 ENDSEC;
 END-ISO-10303-21;");
+    let mut decoder = EntityDecoder::new(&step);
     let router = GeometryRouter::new();
     let quality = router.tessellation_quality();
     let rev = decoder.decode_by_id(8).unwrap();
-    let mut revolution = super::RevolvedAreaSolidProcessor::new(router.schema().clone())
+    let revolution = super::RevolvedAreaSolidProcessor::new(router.schema().clone())
         .lower(&rev, &mut decoder, quality).unwrap();
     let surf = decoder.decode_by_id(9).unwrap();
-    let mut surface = super::SurfaceCurveSweptAreaSolidProcessor::new(router.schema().clone())
+    let surface = super::SurfaceCurveSweptAreaSolidProcessor::new(router.schema().clone())
         .lower(&surf, &mut decoder, quality).unwrap().unwrap();
 
+    (revolution, surface)
+}
+
+#[test]
+fn thin_sweep_writer_falls_back_without_partial_records_15452() {
+    use crate::processors::swept::RevolvedPlan;
+    use nalgebra::{Matrix4, Point2};
+
+    for angle in [1.2, std::f64::consts::TAU] {
+        for (width, peak, dent, rev_ok, surface_ok) in [
+            (0.004, 4e-5, 0., false, false),
+            (0.004, -4e-5, 0., false, false),
+            (0.004, 4e-5, 4e-5, false, false),
+            (0.004, 3.6e-7, 0., false, true),
+            (0.004, 0., 0., true, true),
+            (1., 4e-5, 0., true, true),
+            (1., 0., 0., true, true),
+        ] {
+            let (mut revolution, mut surface) = sweep_plans(angle);
+            let RevolvedPlan::Regions { regions, .. } = &mut revolution else { panic!("missing profile") };
+            let ring = vec![
+                Point2::new(width, -100.), Point2::new(2. * width, -100.),
+                Point2::new(2. * width + peak, 0.), Point2::new(2. * width, 100.),
+                Point2::new(width, 100.), Point2::new(width + dent, 0.),
+            ];
+            regions[0].outer = ring.clone();
+            surface.regions[0].outer = ring;
+            let world = Matrix4::identity();
+            let mut writer = GpuParametricWriter::new();
+            let start = writer.checkpoint();
+            assert_eq!(super::emit_revolved(8, revolution, &world, [1.; 4], &mut writer), rev_ok);
+            if !rev_ok {
+                assert_eq!(writer.checkpoint(), start);
+            }
+            let before_surface = writer.checkpoint();
+            assert_eq!(super::emit_surface_sweep(9, surface, &world, [1.; 4], &mut writer), surface_ok);
+            if !surface_ok {
+                assert_eq!(writer.checkpoint(), before_surface);
+            }
+            let bytes = writer.into_bytes();
+            if !rev_ok && !surface_ok {
+                assert!(bytes.is_empty());
+                continue;
+            }
+            let records = parse_header_and_records(&bytes);
+            assert_eq!(records.len(), usize::from(rev_ok) + usize::from(surface_ok));
+            if rev_ok {
+                let (kind, id, _, _, payload) = &records[0];
+                assert_eq!((*kind, *id), (IFGP_KIND_REVOLVED, 8));
+                let full = u32::from_le_bytes(payload[32..36].try_into().unwrap());
+                assert_eq!(full, u32::from(angle == std::f64::consts::TAU));
+                assert_eq!(u32::from_le_bytes(payload[36..40].try_into().unwrap()), 4);
+            }
+            if surface_ok {
+                let (kind, id, _, _, payload) = records.last().unwrap();
+                assert_eq!((*kind, *id), (IFGP_KIND_SURFACE_SWEEP, 9));
+                assert_eq!(u32::from_le_bytes(payload[4..8].try_into().unwrap()), 4);
+            }
+        }
+    }
+}
+
+#[test]
+fn adjacent_sweep_points_must_survive_renderer_cleanup_15452() {
+    use crate::processors::swept::RevolvedPlan;
+    use nalgebra::{Matrix4, Point2};
+
+    // The first simultaneous pass removes the shoulder but leaves the peak.
+    // In pack-sweeps.ts the new neighbours make the peak removable too.
+    for (w, h, shoulder, y, peak, scale) in [
+        (0.004, 100., 0.0080393, -1., 0.00804, 1.),
+        (4., 100000., 8.0395, -500., 8.04, 0.001),
+    ] {
+        let ring = vec![
+            Point2::new(w, -h), Point2::new(2. * w, -h),
+            Point2::new(shoulder, y), Point2::new(peak, 0.),
+            Point2::new(2. * w, h), Point2::new(w, h),
+        ];
+        let world = Matrix4::new_scaling(scale);
+        for angle in [1.2, std::f64::consts::TAU] {
+            let (mut revolution, mut surface) = sweep_plans(angle);
+            let RevolvedPlan::Regions { regions, .. } = &mut revolution else { panic!("missing profile") };
+            regions[0].outer = ring.clone();
+            surface.regions[0].outer = ring.clone();
+
+            // Check the byte length and record count after each refusal.
+            let mut writer = GpuParametricWriter::new();
+            let (_, control) = sweep_plans(angle);
+            assert!(super::emit_surface_sweep(7, control, &world, [1.; 4], &mut writer));
+            let before = writer.checkpoint();
+            assert!(!super::emit_revolved(8, revolution, &world, [1.; 4], &mut writer));
+            assert_eq!(writer.checkpoint(), before);
+            assert!(!super::emit_surface_sweep(9, surface, &world, [1.; 4], &mut writer));
+            assert_eq!(writer.checkpoint(), before);
+            let records = parse_header_and_records(&writer.into_bytes());
+            assert_eq!(records.len(), 1);
+            assert_eq!((records[0].0, records[0].1), (IFGP_KIND_SURFACE_SWEEP, 7));
+        }
+    }
+}
+
+#[test]
+fn sweep_wire_counts_only_the_sanitized_f32_ring_13176() {
+    use crate::gpu_parametric_wire::GPU_SWEEP_MAX_PTS;
+    use crate::processors::swept::RevolvedPlan;
+    use nalgebra::{Matrix4, Point2};
+
+    let (mut revolution, mut surface) = sweep_plans(std::f64::consts::FRAC_PI_2);
     // Inject after lowering so STEP curve simplification cannot remove the adjacent pair.
     let mut ring: Vec<_> = (0..GPU_SWEEP_MAX_PTS).map(|i| {
         let angle = std::f64::consts::TAU * i as f64 / GPU_SWEEP_MAX_PTS as f64;
@@ -710,6 +817,17 @@ DATA;
 #36=IFCCARTESIANPOINT((-0.01,1000.));
 #37=IFCCARTESIANPOINT((-1000.,1000.));
 #38=IFCPOLYLINE((#30,#31,#32,#33,#34,#35,#36,#37,#30));
+#40=IFCCARTESIANPOINT((200.,0.));
+#41=IFCCARTESIANPOINT((200.,0.01));
+#42=IFCCARTESIANPOINT((0.,0.01));
+#43=IFCPOLYLINE((#20,#40,#41,#42,#20));
+#44=IFCCARTESIANPOINT((200.,1.));
+#45=IFCCARTESIANPOINT((0.,1.));
+#46=IFCPOLYLINE((#20,#40,#44,#45,#20));
+#47=IFCAXIS2PLACEMENT2D(#20,#48);
+#48=IFCDIRECTION((1.,0.002));
+#49=IFCAXIS2PLACEMENT2D(#20,#50);
+#50=IFCDIRECTION((0.6,0.8));
 ENDSEC;
 END-ISO-10303-21;");
     let router = GeometryRouter::with_scale_and_rtc(0.001, (0.0, 0.0, rtc_z));
@@ -749,15 +867,23 @@ fn gpu_extrusions_refuse_thin_translated_plates_when_cpu_unit_rounding_changes_v
 }
 
 #[test]
-fn gpu_extrusions_refuse_negative_determinant_shear_12952() {
+fn gpu_extrusions_admit_every_outward_wound_extrusion_sense_12952() {
+    // An oblique downward direction used to get a det < 0 shear: the CPU
+    // mesh came out inside out and the GPU (which flips winding under a
+    // reflection) had to refuse it. Its local transform is now the same solid
+    // swept back with det > 0, so CPU and GPU agree and both are outward.
+    // The reflection guard itself is pinned in `gpu_parametric_extrusion`.
     for profile in [
         "IFCRECTANGLEPROFILEDEF(.AREA.,$,$,400.,200.)",
         "IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#24)",
     ] {
-        for (dz, accepted) in [(-0.8, false), (0.8, true), (-1.0, true)] {
+        for dz in [-0.8, 0.8, -1.0] {
             let (emitted, mesh) = extrusion_admission(profile, [0.; 2], 0., dz, 200., 0.);
-            assert_eq!(emitted, accepted, "ExtrudedDirection z={dz}");
-            assert_eq!(crate::mesh_check::signed_volume(&mesh).is_sign_positive(), accepted);
+            assert!(emitted, "ExtrudedDirection z={dz}");
+            assert!(
+                crate::mesh_check::signed_volume(&mesh) > 0.,
+                "ExtrudedDirection z={dz}"
+            );
         }
     }
 }
@@ -784,17 +910,91 @@ fn arbitrary_ring_that_rounds_shut_after_world_placement_falls_back_12952() {
 }
 
 #[test]
-fn analytic_profiles_with_collapsed_bores_or_omitted_caps_fall_back_12952() {
+fn analytic_profiles_with_collapsed_bores_fall_back_12952() {
     let pipe = "IFCCIRCLEHOLLOWPROFILEDEF(.AREA.,$,$,10000.,9999.8)";
     assert!(!extrusion_admission(pipe, [8_192_000.; 2], 0., 1., 1000., 0.).0);
+}
+
+/// A strip longer than 10000 times its width is an ordinary box on both
+/// paths. The CPU mesh used to have no caps, so the GPU record was refused.
+#[test]
+fn a_long_thin_strip_has_caps_on_both_paths() {
     for strip in [
         "IFCRECTANGLEPROFILEDEF(.AREA.,$,$,20000.,1.)",
         "IFCRECTANGLEPROFILEDEF(.AREA.,$,$,10000.0001,1.)",
     ] {
         let (admitted, mesh) = extrusion_admission(strip, [0.; 2], 0., 1., 1000., 0.);
-        assert!(!admitted);
-        assert_eq!(mesh.indices.len(), 24, "CPU only makes the four side walls");
+        assert!(admitted, "{strip}");
+        assert_eq!(mesh.indices.len(), 36, "{strip}: a closed box");
     }
+}
+
+/// Source hygiene drops CPU triangles lower than 15.26 micrometres; the shader
+/// draws all twelve of a box. A solid that loses faces that way stays on the
+/// CPU, whichever side is thin and whatever its proportions.
+#[test]
+fn a_solid_that_loses_faces_to_cpu_cleanup_stays_on_the_cpu_15210() {
+    let rect = |x: f64, y: f64| format!("IFCRECTANGLEPROFILEDEF(.AREA.,$,$,{x:?},{y:?})");
+    let ring = |id: u32| format!("IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#{id})");
+    for (profile, dz, depth, closed) in [
+        (rect(200., 0.01), 1., 100., false),  // 20000:1
+        (rect(50., 0.01), 1., 100., false),   // 5000:1
+        (rect(400., 200.), 1., 0.01, false),  // thin along the sweep
+        (rect(400., 200.), 0.05, 0.1, false), // 0.1 long, but it rises by less than 0.01
+        (ring(43), 1., 100., false),          // the 0.01 strip as a drawn contour
+        (rect(200., 0.02), 1., 100., true),   // just above the cleanup limit
+        (rect(200., 1.), 1., 100., true),
+        (ring(46), 1., 100., true),           // the 1 mm strip as a drawn contour
+    ] {
+        let (admitted, mesh) = extrusion_admission(&profile, [0.; 2], 0., dz, depth, 0.);
+        assert_eq!(crate::exact_topology::strict_closed_mesh(&mesh), closed, "{profile} dz {dz} depth {depth}: CPU");
+        assert_eq!(admitted, closed, "{profile} dz {dz} depth {depth}: GPU");
+        assert_eq!(mesh.indices.len() == 36, closed, "{profile} dz {dz} depth {depth}: CPU triangles");
+    }
+}
+
+/// Profiles over 10000:1 were never GPU records while the CPU left out their
+/// caps. Each may be one now only if its CPU mesh is closed. Widths alone do
+/// not show that: the fillets of the 0.1 strip have 2.6 micrometre chords. Nor
+/// does a bounding box: turned by 0.002, the 0.4 strip has one of 480:1.
+#[test]
+fn elongated_profiles_reach_the_gpu_only_with_a_closed_cpu_mesh_15210() {
+    for filleted in [
+        "IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,$,1200.,0.1,0.01)",
+        "IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,#47,4800.,0.4,0.14)",
+        // Just over the probe's own limit of 1000:1, and just under it in f32.
+        "IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,$,100.000001,0.1,0.01)",
+    ] {
+        let (admitted, mesh) = extrusion_admission(filleted, [0.; 2], 0., 1., 100., 0.);
+        assert!(!crate::exact_topology::strict_closed_mesh(&mesh), "{filleted}: CPU cleanup opens it");
+        assert!(!admitted, "{filleted}");
+    }
+
+    let (mut on_gpu, mut opened) = (0, 0);
+    let sizes = [0.02, 0.05, 0.1, 0.4, 0.5, 1., 2., 5.];
+    for (t, position) in sizes.iter().flat_map(|&t| ["$", "#47", "#49"].map(|p| (t, p))) {
+        let long = 12_000. * t;
+        for profile in [
+            format!("IFCRECTANGLEPROFILEDEF(.AREA.,$,{position},{long:?},{t:?})"),
+            format!("IFCRECTANGLEPROFILEDEF(.AREA.,$,{position},{t:?},{long:?})"),
+            format!("IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,{position},{long:?},{t:?},{:?})", t * 0.1),
+            format!("IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,{position},{t:?},{long:?},{:?})", t * 0.4),
+            format!("IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,{position},{long:?},{t:?},{:?})", t * 0.35),
+            format!("IFCRECTANGLEHOLLOWPROFILEDEF(.AREA.,$,{position},{long:?},{t:?},{:?},$,$)", t * 0.2),
+            format!("IFCISHAPEPROFILEDEF(.AREA.,$,{position},{t:?},{long:?},{:?},{:?},$)", t * 0.2, t * 0.2),
+            format!("IFCLSHAPEPROFILEDEF(.AREA.,$,{position},{long:?},{t:?},{:?},$,$,$)", t * 0.2),
+            format!("IFCUSHAPEPROFILEDEF(.AREA.,$,{position},{long:?},{t:?},{:?},{:?},$,$,$)", t * 0.2, t * 0.2),
+            format!("IFCTSHAPEPROFILEDEF(.AREA.,$,{position},{long:?},{t:?},{:?},{:?},$,$,$,$,$)", t * 0.2, t * 0.2),
+            format!("IFCCSHAPEPROFILEDEF(.AREA.,$,{position},{long:?},{t:?},{:?},{:?},$)", t * 0.2, t * 0.3),
+        ] {
+            let (admitted, mesh) = extrusion_admission(&profile, [0.; 2], 0., 1., 100., 0.);
+            let closed = crate::exact_topology::strict_closed_mesh(&mesh);
+            assert!(closed || !admitted, "{profile}: closed on the GPU, open on the CPU");
+            on_gpu += usize::from(admitted);
+            opened += usize::from(!closed);
+        }
+    }
+    assert!(on_gpu > 0 && opened > 0, "both outcomes must occur: {on_gpu} on the GPU, {opened} opened");
 }
 
 #[test]
@@ -881,6 +1081,36 @@ fn an_incomplete_cpu_cap_on_a_sanitized_ring_stays_on_cpu() {
         let (accepted, cpu) = wall_admission(&kept, false, per_metre);
         assert!(crate::exact_topology::strict_closed_mesh(&cpu));
         assert!(accepted, "{per_metre} units per metre");
+    }
+}
+
+/// Sanitizing drops a vertex that turns by less than a millionth. Over 200 m
+/// that hides a peak of 40 micrometres, 1 % of a 4 mm strip. Both meshes are
+/// closed, so only the size of the change tells them apart. The CPU keeps it.
+#[test]
+fn a_contour_that_sanitizing_changes_visibly_stays_on_cpu_15210() {
+    let strip = |half: f64, bottom: f64, top: f64| {
+        [[-100., -half], [0., -half - bottom], [100., -half], [100., half], [0., half + top], [-100., half]]
+    };
+    for per_metre in [1., 1000.] {
+        for (half, bottom, top, on_gpu) in [
+            (0.002, 0., 0.00004, false),
+            (0.002, 0., -0.00004, false),
+            (0.002, -0.00004, 0.00004, false), // a dent and a bump: the area stays the same
+            (10., 0., 0.00004, true),          // the same peak on a 20 m wide slab
+        ] {
+            let ring = strip(half, bottom, top);
+            // The straight side's middle vertex would open the CPU cap.
+            let ring: Vec<_> = ring.into_iter().filter(|p| p[0] != 0. || p[1].abs() != half).collect();
+            let (accepted, cpu) = wall_admission(&ring, false, per_metre);
+            let what = format!("half {half}, bottom {bottom}, top {top}, {per_metre} units per metre");
+            assert!(crate::exact_topology::strict_closed_mesh(&cpu), "{what}: the closure probe must not decide this");
+            assert_eq!(accepted, on_gpu, "{what}");
+            // What the GPU would draw: the rectangle without the peaks.
+            let volume = crate::router::voids::geom::mesh_signed_volume(&cpu).abs();
+            let record = 200. * 2. * half * 3.3;
+            assert!(!accepted || (volume / record - 1.).abs() < 0.001, "{what}: CPU {volume}, GPU {record}");
+        }
     }
 }
 

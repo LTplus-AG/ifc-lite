@@ -20,6 +20,7 @@ import { isSharedContainerType, readLeadingGuid } from './merged-guid.js';
 import type { InheritedUnits } from './merged-inherited-units.js';
 import type { GuidShapeSource } from './merged-shared-shape.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
+import { codedLine, type ExportWarningDetail } from './export-warning-details.js';
 
 export { buildModelOrigins };
 
@@ -186,10 +187,11 @@ function compareCodePoints(a: string, b: string): number {
   return a.length - b.length;
 }
 
-/** What an emitted GlobalId resolves to: the record that wrote it, its unit scale, and whether a later repeat may unify onto it. */
+/** What an emitted GlobalId resolves to: the record that wrote it, and whether a later repeat may unify onto it. */
 export interface GuidRecord extends GuidShapeSource, RecordOrigin {
   finalId: number;
-  scale: number;
+  /** Written into the merged project, in its units, rather than kept in a project of its own. */
+  unified: boolean;
   canUnify: boolean;
 }
 
@@ -208,7 +210,8 @@ export class MergedGuids extends Map<string, GuidRecord> {
   private readonly copies = new Map<string, Array<{ finalId: number; minted: string }>>();
   /** Per occurrence: two models can share a label, so the named set may be smaller. */
   private containerDiffsCount = 0;
-  private readonly containerDiffs = new Set<string>();
+  /** English entry to the same without words. */
+  private readonly containerDiffs = new Map<string, string>();
 
   /** A record repeating `guid` was kept apart by content and re-stamped as `minted`, written as `finalId`. */
   noteKeptApart(guid: string, minted: string, finalId: number): void {
@@ -246,7 +249,8 @@ export class MergedGuids extends Map<string, GuidRecord> {
       const type = (completeIndex.get(id)?.type ?? '').toUpperCase();
       if (!isSharedContainerType(type) || !contentDiffers(prior, recordOrigin(origin, id))) continue;
       this.containerDiffsCount++;
-      this.containerDiffs.add(`${normalizeIfcTypeName(type)} ${guid} from model ${modelId}`);
+      const container = `${normalizeIfcTypeName(type)} ${guid}`;
+      this.containerDiffs.set(`${container} from model ${modelId}`, `${container} (${modelId})`);
     }
   }
 
@@ -276,16 +280,17 @@ export class MergedGuids extends Map<string, GuidRecord> {
     lines: readonly string[],
     modelOffsets: ReadonlyMap<string, number>,
     retyped: readonly (readonly [number, number, number])[],
+    details: ExportWarningDetail[] = [],
   ): string[] {
     const out: string[] = [];
     if (this.keptApartById.size > 0) {
-      out.push(...keptApartWarnings(lines, this.keptApartById, retyped, modelOffsets, readLeadingGuid));
+      out.push(...keptApartWarnings(lines, this.keptApartById, retyped, modelOffsets, readLeadingGuid, details));
     }
     if (this.containerDiffsCount > 0) {
-      const named = [...this.containerDiffs].sort(compareCodePoints).join('; ');
-      out.push(
-        `${this.containerDiffsCount} spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): ${named}`,
-      );
+      const named = [...this.containerDiffs.keys()].sort(compareCodePoints);
+      out.push(codedLine(details, 'mergeContainersDiffer', {
+        count: this.containerDiffsCount, listEn: named.join('; '), containers: named.map((entry) => this.containerDiffs.get(entry)).join('; '),
+      }));
     }
     return out;
   }

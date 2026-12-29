@@ -103,7 +103,7 @@ export function DrawingRuntimeHost({ mergedGeometry, computedIsolatedIds }: Draw
       (Comp) => { if (!cancelled) setEngine(() => Comp); },
       (error: unknown) => {
         if (cancelled) return;
-        if (isChunkLoadError(error)) recoverChunkLoad();
+        if (isChunkLoadError(error)) recoverChunkLoad(error);
         captureUnavailableChunk(error);
         console.error('[drawing] Failed to load drawing engine chunk:', error);
         failDrawingRuntimeWaiters(error);

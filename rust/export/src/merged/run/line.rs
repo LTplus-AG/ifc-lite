@@ -34,11 +34,11 @@ pub(super) struct ModelPass<'p, 'c> {
     pub(super) offset: u32,
     pub(super) is_first: bool,
     pub(super) compatible: bool,
-    pub(super) effective_scale: f64,
     pub(super) index: &'p ModelIndex<'c>,
     pub(super) plan: &'p ModelPlan,
     pub(super) writes: Writes<'p>,
     pub(super) dropped_containers: Option<&'p HashSet<u32>>,
+    pub(super) missing: HashSet<u32>,
     pub(super) salt: &'p str,
     pub(super) source_schema: &'p str,
     pub(super) converting: bool,
@@ -78,6 +78,20 @@ impl<'r> MergeRun<'r> {
                 LineDecision::Keep => {}
             }
         }
+        // A missing style target can also affect records emitted earlier.
+        // Track these omissions in merged id space for the final pass (#15065).
+        let ty = index.type_of.get(&id).map_or("", String::as_str);
+        if !pass.missing.is_empty() && crate::step_log::STYLE_RESCUE_TYPES.contains(&ty) {
+            let line = pruned.take().unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned());
+            match crate::step_log::scrub_omitted(line, id, crate::schema_convert::canon(pass.source_schema), &pass.missing) {
+                Ok(line) => pruned = Some(line),
+                Err(warning) => {
+                    self.upgrade.omitted.insert(id.saturating_add(offset));
+                    stats.warnings.push(format!("{}: {warning}", self.model_labels[pass.i]));
+                    return Ok(());
+                }
+            }
+        }
         if pass.flatten.drops(id) {
             return Ok(());
         }
@@ -89,6 +103,10 @@ impl<'r> MergeRun<'r> {
         let bytes: &[u8] = pruned.as_deref().map_or(bytes, str::as_bytes);
         let plan = pass.plan;
         let remapped = super::super::output::renumber(bytes, offset, &plan.shared_remap).into_owned();
+        // IFC2X3 names one property set per relation: a relation over several is cut to the first (#14665).
+        let mut cut = (pass.converting && crate::schema_convert::targets_ifc2x3(schema))
+            .then(|| crate::relation_set_split::cut(&remapped))
+            .flatten();
         let final_text = if pass.converting {
             // Pass the remapped id so a proxy that needs a generated GlobalId
             // has a distinct seed even when two models share the same local id.
@@ -101,7 +119,7 @@ impl<'r> MergeRun<'r> {
             // abort a merge the single-model path only mis-converted before
             // #5116, and wasm cannot unwind. Reported in `stats.warnings`.
             match crate::schema_convert::convert_step_line(
-                &remapped,
+                cut.as_ref().map_or(&remapped, |cut| &cut.line),
                 pass.source_schema,
                 schema,
                 id.saturating_add(offset),
@@ -112,6 +130,7 @@ impl<'r> MergeRun<'r> {
                 Err(e) if e.reason.is_some() => return Err(e),
                 Err(e) => {
                     self.unrepresented_types_kept.insert(e.entity_type);
+                    cut = None;
                     remapped
                 }
             }
@@ -119,10 +138,32 @@ impl<'r> MergeRun<'r> {
             remapped
         };
 
-        if final_text.is_empty() && self.checks.boundaries.left_out(id.saturating_add(offset)) { self.upgrade.omitted.insert(id.saturating_add(offset)); }
-        let ty = index.type_of.get(&id).map_or("", String::as_str);
-        let Some(final_text) = (!final_text.is_empty()).then_some(final_text).and_then(|t| self.parents.claim(ty, t, !pass.is_first && pass.compatible)) else { return Ok(()) }; // empty: not written (#10763)
+        // Empty records are withheld (#10763).
+        if final_text.is_empty() {
+            if self.checks.boundaries.left_out(id.saturating_add(offset)) {
+                self.upgrade.omitted.insert(id.saturating_add(offset));
+            }
+            return Ok(());
+        }
+        // Multi-set relations settle with their peers in MergeRun::finish (#14665).
+        let multi = cut.filter(|cut| cut.sets.len() > 1);
+        let final_text = if multi.is_some() {
+            final_text
+        } else {
+            let Some(claimed) =
+                self.parents
+                    .claim(ty, final_text, !pass.is_first && pass.compatible)
+            else {
+                return Ok(());
+            };
+            claimed
+        };
         let final_text = self.reconcile_guid(setup, pass, id, ty, final_text);
+        if let Some(cut) = multi {
+            let rel = id.saturating_add(offset);
+            self.parents.split_sets.reserve(rel, &final_text, &cut.sets);
+            self.multi_sets.insert(rel, cut.sets);
+        }
 
         self.upgrade.note(pass.upgrading, schema, ty, id.saturating_add(offset), &final_text);
         // claim can narrow a relationship, and reconcile_guid can restamp
@@ -165,7 +206,7 @@ impl<'r> MergeRun<'r> {
             final_text = replace_global_id(&final_text, &minted);
             emitted = minted;
         }
-        self.guid_to_final.insert(emitted.clone(), GuidRecord { final_id: id.saturating_add(offset), scale: pass.effective_scale,
+        self.guid_to_final.insert(emitted.clone(), GuidRecord { final_id: id.saturating_add(offset), unified: pass.compatible,
             can_unify: can_unify_by_global_id(ty, pass.converting.then_some(&final_text)), source: setup.origins[pass.i].record(pass.index.line_bytes(id)) });
         self.emitted_guids.insert(emitted);
         final_text

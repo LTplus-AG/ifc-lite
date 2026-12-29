@@ -299,3 +299,34 @@ END-ISO-10303-21;
         assert_eq!(scan_placement_bounds(content, scale).sample_count, 3, "scale {scale}: 2000 > 1000");
     }
 }
+
+/// A coordinate no f32 mesh can hold must not move the model offset. With
+/// `1.E39` in the box its centre lay 5e38 m away, so subtracting the offset
+/// sent every ordinary vertex out of range too. Both scans skip such a point;
+/// the ordinary ones, at national grid coordinates, still decide.
+#[test]
+fn a_point_beyond_the_f32_range_does_not_move_the_offset() {
+    let content = |far: &str| {
+        format!(
+            "ISO-10303-21;\nDATA;\n#1=IFCCARTESIANPOINT((2600000.,1200000.,400.));\n\
+             #2=IFCAXIS2PLACEMENT3D(#1,$,$);\n#3=IFCCARTESIANPOINT((2600010.,1200010.,410.));\n\
+             #4=IFCAXIS2PLACEMENT3D(#3,$,$);\n#5=IFCCARTESIANPOINT(({far},1200000.,400.));\n\
+             #6=IFCAXIS2PLACEMENT3D(#5,$,$);\nENDSEC;\nEND-ISO-10303-21;\n"
+        )
+    };
+    let want = Some(RtcVerdict::Large {
+        anchor: (2_600_005.0, 1_200_005.0, 405.0),
+    });
+    for far in ["1.E39", "-1.E39", "1.7E308"] {
+        let content = content(far);
+        for (scan, bounds) in [
+            ("model", scan_model_bounds(&content)),
+            ("placement", scan_placement_bounds(&content, 1.0)),
+        ] {
+            assert_eq!(bounds.sample_count, 2, "{scan} scan, {far}");
+            assert_eq!(bounds.rtc_offset(1.0), want, "{scan} scan, {far}");
+        }
+    }
+    // The largest coordinates an f32 does hold still count.
+    assert_eq!(scan_model_bounds(&content("3.4E38")).sample_count, 3);
+}

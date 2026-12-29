@@ -5,6 +5,9 @@
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore, type FederatedModel } from '@/store';
+import { authoredElementName } from '@/utils/authoredText';
+import { classMemberParts } from './classMemberRows';
+import { effectiveTreeEntityName } from './effectiveTypeEntities';
 import { makeAssemblyGeometry } from './productTree';
 import type { AuthoredProduct } from './treeDataBuilder';
 
@@ -14,7 +17,9 @@ import type { AuthoredProduct } from './treeDataBuilder';
  * baked IfcSpace would be absent from the "By Class" tree. A product qualifies
  * through its own mesh, which keeps this to real products (the space has a
  * mesh; its helper points, placements and solids don't), or through its parts:
- * a curtain wall has no mesh of its own and renders through them (#9026).
+ * a curtain wall has no mesh of its own and renders through them (#9026). An
+ * IfcGrid never has a mesh: its axes are drawn on their own overlay channel
+ * (`authored-grid-meshes.ts`), so it qualifies as it is (#14579).
  */
 export function collectAuthoredProducts(
   mutationViews: ReadonlyMap<string, MutablePropertyView>,
@@ -33,15 +38,18 @@ export function collectAuthoredProducts(
       const globalId = modelId === 'legacy' || !models.has(modelId)
         ? ent.expressId
         : state.toGlobalId(modelId, ent.expressId);
-      if (!geometricIds.has(globalId) && !assembly?.renders(ent.type, ent.expressId, globalId)) continue;
-      const rawName = ent.attributes?.[2];
+      const isGrid = ent.type.toUpperCase() === 'IFCGRID' && !view.isDeleted(ent.expressId);
+      if (!isGrid && !geometricIds.has(globalId) && !assembly?.renders(ent.type, ent.expressId, globalId)) continue;
+      const ifcType = isGrid ? 'IfcGrid' : ent.type;
+      const unnamed = `${ent.type} #${ent.expressId}`;
       out.push({
         modelId,
         expressId: ent.expressId,
         globalId,
-        ifcType: ent.type,
-        name: typeof rawName === 'string' && rawName ? rawName : `${ent.type} #${ent.expressId}`,
-        parts: assembly?.parts(ent.expressId, ent.type),
+        ifcType,
+        // Not the record alone: a wall a peer added holds its name as an edit (#14568).
+        name: store ? effectiveTreeEntityName(store, view, ent.expressId, unnamed) : authoredElementName(ent) || unnamed,
+        ...(store && assembly ? classMemberParts(assembly, store, view, modelId, models, ent.expressId, ifcType) : {}),
       });
     }
   }

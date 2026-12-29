@@ -293,10 +293,10 @@ class ViewerStatusProvider implements ResourceProvider {
   read(uri: string, ctx: ToolContext): ResourceContents[] {
     const state = ctx.viewer?.state();
     if (!state) return [jsonContents(uri, { open: false })];
-    // Status (port/url/clients) is not model-specific, but redact the
-    // model-bound fields when the caller's scope excludes the loaded model.
+    // The page at `url` shows the model, so a token that may not read the
+    // model gets neither the address nor the port.
     if (state.modelId && !modelAllowed(ctx.scope, state.modelId)) {
-      return [jsonContents(uri, { ...state, modelId: null, selection: [] })];
+      return [jsonContents(uri, { open: true, modelId: null, selection: [] })];
     }
     return [jsonContents(uri, state)];
   }

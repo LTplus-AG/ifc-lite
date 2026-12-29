@@ -255,7 +255,7 @@ describe('renderer-frame-setup', () => {
     });
 
     it('prepareRendererFramePasses sorts transparent meshes back-to-front, respects short-circuits, and snapshots pick clip state', () => {
-        let modelBoundsReads = 0;
+        let drawnBoundsReads = 0;
         let rasterResolveOptionReads = 0;
         let packedOrder: number[] = [];
         let updatedExclusions: number[] = [];
@@ -337,7 +337,7 @@ describe('renderer-frame-setup', () => {
                 extraPlanes: host.activePickExtraPlanes ?? undefined,
                 clipBox: host.activePickClipBox ?? undefined,
             }),
-            getModelBounds: () => { modelBoundsReads++; return null; },
+            getDrawnBounds: () => { drawnBoundsReads++; return null; },
             shadowOccluderBatches: () => [],
             requestRender: () => {},
             packIndividualMeshUniforms: (inp) => {
@@ -395,7 +395,7 @@ describe('renderer-frame-setup', () => {
         assert.equal(out.deferPost, true);
         assert.equal(out.effectsLive, false);
         assert.equal(rasterResolveOptionReads, 0, 'rasterResolveOptions must not be read when rasterResolve is null');
-        assert.equal(modelBoundsReads, 0, 'getModelBounds must not be read when sunShadows are disabled');
+        assert.equal(drawnBoundsReads, 0, 'the drawn bounds must not be measured when sunShadows are disabled');
         assert.deepEqual(out.opaqueMeshes.map((m) => m.expressId), [10]);
         assert.deepEqual(out.transparentMeshes.map((m) => m.expressId), [25, 5]);
         assert.deepEqual(packedOrder, [10, 25, 5]);
@@ -429,7 +429,7 @@ describe('renderer-frame-setup', () => {
         const pool = { flush: () => { calls.push(['pool.flush']); }, cull: (...a: unknown[]) => { calls.push(['pool.cull', ...a]); } };
         const exclusions = { update: (ids: ReadonlySet<number>) => { calls.push(['exclusions.update', ids]); } };
         const camera = { getProjectionMode: () => s.projection };
-        const modelBounds = tag('model-bounds'), packed = new Set<Mesh>(), clip = tag('pick-clip');
+        const drawnBounds = tag('drawn-bounds'), packed = new Set<Mesh>(), clip = tag('pick-clip');
         const textured: never[] = [], meshes = [makeMesh(10), makeMesh(5, 0.4)];
         const sceneMeshes = [...meshes, makeMesh(20)]; // one more than the frame draws: it is culled or hidden, yet still casts a shadow
         let packInput: Record<string, unknown> = {}, shadowInput: Record<string, unknown> = {};
@@ -452,7 +452,7 @@ describe('renderer-frame-setup', () => {
                 calls.push(['resolveSectionFrame', opts, log]);
                 return { sectionPlaneData: { enabled: s.sectionEnabled, normal: sectionNormal, distance: 4 }, extraPlanes: s.extraPlanes, bounds: s.frameBounds };
             },
-            activePickClip: () => clip, getModelBounds: () => modelBounds,
+            activePickClip: () => clip, getDrawnBounds: () => drawnBounds,
             shadowOccluderBatches: (...a) => { calls.push(['shadowOccluderBatches', ...a]); return []; },
             requestRender: () => { calls.push(['requestRender']); },
             packIndividualMeshUniforms: (input) => { packInput = input as never; calls.push(['pack']); return packed; },
@@ -480,7 +480,7 @@ describe('renderer-frame-setup', () => {
             return prepareRendererFramePasses(host, { ...input, ...extra, options });
         };
         const named = (name: string) => calls.filter((c) => c[0] === name).map((c) => c.slice(1));
-        return { host, s, calls, frame, named, views, input, device, pipeline, pool, exclusions, camera, clip, modelBounds, packed, meshes, sceneMeshes, textured, sectionNormal, mainEncoder, tracedEncoder, preEncoder, lead, packInput: () => packInput, shadowInput: () => shadowInput };
+        return { host, s, calls, frame, named, views, input, device, pipeline, pool, exclusions, camera, clip, drawnBounds, packed, meshes, sceneMeshes, textured, sectionNormal, mainEncoder, tracedEncoder, preEncoder, lead, packInput: () => packInput, shadowInput: () => shadowInput };
     }
 
     it('prepareRendererFramePasses runs its steps in order and hands each the frame inputs', () => {
@@ -517,7 +517,7 @@ describe('renderer-frame-setup', () => {
         const { getOccluderBatches, state, ...shadow } = h.shadowInput() as { getOccluderBatches: () => unknown; state: Record<string, (v?: unknown) => unknown> };
         assert.deepEqual(shadow, {
             device: h.device, encoder: h.tracedEncoder, pipeline: h.pipeline, camera: h.camera, canvasWidth: 800, canvasHeight: 600, options,
-            bounds: h.modelBounds, relativeToEyeFrame, sectionPlaneData: out.sectionPlaneData, sectionExcludedIds, extraClipPlanes: h.s.extraPlanes,
+            bounds: h.drawnBounds, relativeToEyeFrame, sectionPlaneData: out.sectionPlaneData, sectionExcludedIds, extraClipPlanes: h.s.extraPlanes,
             instancePool: h.pool, directTemplates: [h.s.templates[1]], textured: h.textured, meshes: h.sceneMeshes,
         });
         getOccluderBatches();

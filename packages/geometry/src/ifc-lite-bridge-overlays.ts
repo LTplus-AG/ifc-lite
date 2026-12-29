@@ -104,7 +104,7 @@ export abstract class IfcLiteBridgeOverlays extends IfcLiteBridgeEngine {
 
   /**
    * Parse `IfcGrid` / `IfcGridAxis` into structured per-axis data
-   * (`{ gridId, axisId, tag, start, end }`) in renderer Y-up world space
+   * (`{ gridId, axisId, tag, points, start, end }`) in renderer Y-up world space
    * (RTC-subtracted, metres). Use this when you also need the axis tags to
    * render grid bubbles / labels. See issue #945.
    */

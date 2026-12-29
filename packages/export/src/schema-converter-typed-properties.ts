@@ -11,6 +11,7 @@ import { MAX_SOURCE_STEP_ID, isStepValue, parseStepNumber, skipStepTrivia } from
 import type { StructuralDiagnostics } from './schema-converter-structural-diagnostics.js';
 import type { Ifc4SlotCheck } from './schema-converter-ifc4-slots.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
+import { codedLine, type ExportWarningDetail } from './export-warning-details.js';
 
 let rows: ReadonlyMap<string, (typeof IFC2X3_TYPED_PROPERTIES)[number]> | undefined;
 
@@ -72,7 +73,7 @@ function nextAfterProperties(next: number, groupSizes: readonly number[], maxId 
   return size - 1 <= maxId - next ? next + size : undefined;
 }
 
-/** Allocate in source iteration order as the default full STEP export does. */
+/** Allocate in the order the default full STEP export writes the candidates in: that of the file (#14624). */
 export function previewTypedPropertyNames(
   records: SourceRecords,
   index: CompleteEntityIndex,
@@ -82,9 +83,11 @@ export function previewTypedPropertyNames(
   const retained = new Map<number, ReadonlySet<string>>();
   if (!byId.size) return retained;
   let next = getMaxExpressId(index) + 1;
-  for (const [id] of index) {
-    const candidate = byId.get(id);
-    if (!candidate) continue;
+  const placed = [...byId].flatMap(([id, candidate]) => {
+    const offset = records.offset(id);
+    return offset === undefined ? [] : [{ id, candidate, offset }];
+  });
+  for (const { id, candidate } of placed.sort((a, b) => a.offset - b.offset)) {
     const slots = records.slots(id);
     const row = rowFor(candidate.type);
     if (!slots || !row || slots.length !== row[1]) continue;
@@ -133,8 +136,8 @@ export class TypedPropertyUpgrade {
     return true;
   }
 
-  warnings(): string[] {
-    return this.refused ? [`${this.refused} typed property record(s) could not be preserved because the target reference is missing or the export has run out of STEP ids (#10797).`] : [];
+  warnings(details: ExportWarningDetail[] = []): string[] {
+    return this.refused ? [codedLine(details, 'typedProperties', { count: this.refused })] : [];
   }
 
   finish(lines: string[], slots: Ifc4SlotCheck, firstAvailableId: number, structural: StructuralDiagnostics, maxReferenceId = MAX_SOURCE_STEP_ID): number {

@@ -9,7 +9,7 @@
 import type { Tool } from './types.js';
 import type { ToolContext } from '../context.js';
 import type { ViewerManager } from '../viewer-manager.js';
-import { okResult, type resolveModel } from './util.js';
+import { okResult, viewerShowsHiddenModel, type resolveModel } from './util.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { formatMaterialsBlock } from './material-summary.js';
 import { READ_ONLY } from './annotations.js';
@@ -17,6 +17,16 @@ import { READ_ONLY } from './annotations.js';
 export function requireViewer(ctx: ToolContext): ViewerManager {
   if (!ctx.viewer) throw new ToolExecutionError({ code: ToolErrorCode.UNSUPPORTED_OPERATION, message: 'No viewer manager attached.' });
   return ctx.viewer;
+}
+
+/**
+ * What a tool that reports on the viewer or changes what it shows answers when
+ * the viewer shows a model the token may not read: that a viewer is open. The
+ * tool then does nothing. Null when the token may read the model.
+ */
+export function hiddenViewerAnswer(ctx: ToolContext): ReturnType<typeof okResult> | null {
+  if (!viewerShowsHiddenModel(ctx)) return null;
+  return okResult('The viewer is open on a model this token may not read.', { open: true, modelId: null, selection: [] });
 }
 
 type IncludeKey = 'attributes' | 'properties' | 'quantities' | 'classifications' | 'materials';
@@ -82,6 +92,7 @@ function buildSelectionPayload(
   include: ReadonlyArray<IncludeKey>,
 ): { selection: EnrichedPick[]; modelId: string | null; text: string } {
   const viewer = requireViewer(ctx);
+  if (viewerShowsHiddenModel(ctx)) return { selection: [], modelId: null, text: 'No selection in viewer.' };
   const state = viewer.state();
   const raw = state?.selection ?? [];
   if (raw.length === 0) {
@@ -232,7 +243,7 @@ export const viewerWaitForSelection: Tool = {
         resolve(result);
       };
       const unsub = viewer.onSelection((sel) => {
-        if (sel.length > 0) {
+        if (sel.length > 0 && !viewerShowsHiddenModel(ctx)) {
           const { selection, modelId, text } = buildSelectionPayload(ctx, include);
           finish(okResult(text, { selection, modelId, includes: include }));
         }

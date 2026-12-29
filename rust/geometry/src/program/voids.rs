@@ -168,7 +168,7 @@ impl<'a> VoidControl<'a> {
             }
             // Accept the geometry and publish its diagnostics once; a stop
             // keeps only the reached kernel failures, an unwind resumes.
-            (Phase::Cuts { context, parts, id, .. }, VoidReply::Cut(outcome)) => match outcome.accept(router, host_id) {
+            (Phase::Cuts { context, parts, id, .. }, VoidReply::Cut(outcome)) => match outcome.accept(router, self.host) {
                 Ok(mesh) => {
                     if let Some((bounds, recorded)) = restate {
                         router.restate_host_bounds(host_id, recorded, bounds);
@@ -262,7 +262,7 @@ impl<'a> VoidControl<'a> {
                 // keeps only the reached kernel failures, an unwind resumes.
                 let restate = self.frame.outer_bounds(&mesh).map(|b| (b, router.recorded_host_bounds(id)));
                 let outcome = execute(mesh, &context, id, router.tessellation_quality());
-                let mut cut = match outcome.accept(router, id) {
+                let mut cut = match outcome.accept(router, self.host) {
                     Ok(cut) => cut,
                     Err(error) => break Phase::Complete(Err(error)),
                 };

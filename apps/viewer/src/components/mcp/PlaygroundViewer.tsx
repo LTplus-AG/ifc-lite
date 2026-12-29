@@ -82,11 +82,8 @@ export async function loadPlaygroundGeometry(
       cb.setPhaseMsg({ key: 'mcp.playgroundViewer.extractingGeometry' });
       const source = await playgroundGeometrySource(model);
       if (cb.isCancelled()) return;
-      // @raw-entity-enumeration-ok the mesher requires the index parsed from source.bytes, which already includes pending edits.
-      const result = await processor.process(
-        source.bytes,
-        source.store.entityIndex.byId as unknown as Map<number, unknown>,
-      );
+      // source.bytes already includes pending edits; the mesher reads nothing else.
+      const result = await processor.process(source.bytes);
       if (cb.isCancelled()) return;
       const meshes = result.meshes ?? [];
       console.log('[playground-viewer] geometry result:', {
@@ -206,14 +203,8 @@ export const PlaygroundViewer = forwardRef<ViewerController, PlaygroundViewerPro
     // `isCancelled()` only AFTER `process()` resolves, so a leaked first pass
     // pays for the entire WASM boot and tessellation before anything bails.
     if (!sceneHandleRef.current) return;
-    if (!model) {
-      sceneHandleRef.current?.unloadModel();
-      setPhase('idle');
-      setMeshCount(0);
-      return;
-    }
     sceneHandleRef.current.unloadModel();
-    setMeshCount(0);
+    if (!model) return;
     void loadPlaygroundGeometry(model, {
       isCancelled: () => cancelled,
       setPhase,
@@ -228,7 +219,13 @@ export const PlaygroundViewer = forwardRef<ViewerController, PlaygroundViewerPro
       },
       onReady,
     });
-    return () => { cancelled = true; };
+    // Only a load moves the HUD off its initial state, so the load that is being
+    // replaced puts it back. The next one, if any, starts from idle.
+    return () => {
+      cancelled = true;
+      setPhase('idle');
+      setMeshCount(0);
+    };
   }, [model, revision, onReady, sceneHandleRef]);
 
   return (

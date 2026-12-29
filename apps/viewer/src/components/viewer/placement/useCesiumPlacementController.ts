@@ -14,7 +14,7 @@
  * so two independent calls to this hook stay in lock-step for free.
  */
 import { isFeatureEnabled } from '@/lib/features';
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import { usePlacementProjectionKind } from '@/lib/geo/use-placement-projection-kind';
@@ -23,9 +23,10 @@ import { useTranslation } from '@/i18n';
 import { getMapUnitScale, metersToMapUnits } from '@/lib/geo/cesium-placement';
 import { effectiveMapConversionForGeometry } from '@/lib/geo/map-absolute';
 import { useViewerStore, type CesiumPlacementDraft } from '@/store';
+import { shownRefusal } from '@/lib/refusal';
 import { canMutate } from '@/store/mutation-permission';
 import type { Vec3 } from '@ifc-lite/geometry';
-import { placementDraftConversion } from '@/lib/geo/placement-draft';
+import { placementDraftConversion, placementTransformOf, samePlacementTransform } from '@/lib/geo/placement-draft';
 import { placementPivotWorld, rotatePlacementAboutPivot } from '@/lib/geo/placement-rotation';
 import { axisAngleDegrees, normalizeDegrees, round2 } from './cesium-placement-math';
 
@@ -68,21 +69,25 @@ export function useCesiumPlacementController({
   // Bootstrap a real draft in the store as soon as editing starts. Without
   // this, the gizmo and Georeference tab can disagree on the baseline.
   // Both callers run this effect, which is idempotent per model (#5505).
+  // A draft without changes follows its saved base, so that undoing an applied
+  // move does not leave that move behind as a pending one.
+  const draftBase = useRef<MapConversion | null>(null);
   useEffect(() => {
     if (!editMode || !canEdit) return;
-    if (draftModelId !== modelId || !draft) beginDraft(modelId, baseMapConversion);
-  }, [baseMapConversion, beginDraft, canEdit, draft, draftModelId, editMode, modelId]);
+    const previousBase = draftBase.current;
+    draftBase.current = baseMapConversion;
+    if (draftModelId !== modelId || !draft) {
+      beginDraft(modelId, baseMapConversion);
+    } else if (previousBase && previousBase !== baseMapConversion
+      && samePlacementTransform(draft, placementTransformOf(previousBase))
+      && !samePlacementTransform(draft, placementTransformOf(baseMapConversion))) {
+      updateStoredDraft(placementTransformOf(baseMapConversion));
+    }
+  }, [baseMapConversion, beginDraft, canEdit, draft, draftModelId, editMode, modelId, updateStoredDraft]);
 
   const activeDraft = useMemo<CesiumPlacementDraft>(() => draftModelId === modelId && draft
     ? draft
-    : {
-        eastings: mapConversion.eastings,
-        northings: mapConversion.northings,
-        orthogonalHeight: mapConversion.orthogonalHeight,
-        // MapConversion's cos/sin pair is optional; identity = no rotation.
-        xAxisAbscissa: mapConversion.xAxisAbscissa ?? 1,
-        xAxisOrdinate: mapConversion.xAxisOrdinate ?? 0,
-      }, [draft, draftModelId, modelId, mapConversion]);
+    : placementTransformOf(mapConversion), [draft, draftModelId, modelId, mapConversion]);
 
   const mapUnitScale = getMapUnitScale(projectedCRS, lengthUnitScale);
   const mapUnitSuffix = mapUnitScale === 1 ? 'm' : 'map units';
@@ -119,19 +124,30 @@ export function useCesiumPlacementController({
 
   const handleApply = useCallback(() => {
     if (!canEdit || !dirty || !canMutate(useViewerStore.getState(), modelId)) return;
-    setGeorefFields(modelId, 'mapConversion', [
-      { field: 'eastings', value: activeDraft.eastings, oldValue: baseMapConversion.eastings },
-      { field: 'northings', value: activeDraft.northings, oldValue: baseMapConversion.northings },
-      { field: 'orthogonalHeight', value: activeDraft.orthogonalHeight, oldValue: baseMapConversion.orthogonalHeight },
-      // MapConversion's cos/sin pair is optional in the IFC schema; fall back
-      // to the identity (1, 0) so the diff against an un-rotated source picks
-      // up the new explicit rotation rather than skipping the field entirely.
-      { field: 'xAxisAbscissa', value: activeDraft.xAxisAbscissa, oldValue: baseMapConversion.xAxisAbscissa ?? 1 },
-      { field: 'xAxisOrdinate', value: activeDraft.xAxisOrdinate, oldValue: baseMapConversion.xAxisOrdinate ?? 0 },
+    // Preserve prior origin on unchanged draft fields so a horizontal-only nudge does not confirm an unstated 0 height (#15192).
+    const movedE = Math.abs(deltaE) > 1e-6;
+    const movedN = Math.abs(deltaN) > 1e-6;
+    const movedH = Math.abs(deltaH) > 1e-6;
+    const turned = Math.abs(deltaAngle) > 1e-6;
+    const refused = setGeorefFields(modelId, 'mapConversion', [
+      { field: 'eastings', value: activeDraft.eastings, oldValue: baseMapConversion.eastings, explicit: movedE },
+      { field: 'northings', value: activeDraft.northings, oldValue: baseMapConversion.northings, explicit: movedN },
+      { field: 'orthogonalHeight', value: activeDraft.orthogonalHeight, oldValue: baseMapConversion.orthogonalHeight, explicit: movedH },
+      // MapConversion's cos/sin pair is optional in the IFC schema. A value the file does not state is recorded as
+      // missing, so that undo removes it and leaves no axis value behind that the file does not state (#14814).
+      // Written only when the model was turned: a move alone states no rotation the file does not (#14849).
+      ...(turned ? [
+        { field: 'xAxisAbscissa', value: activeDraft.xAxisAbscissa, oldValue: baseMapConversion.xAxisAbscissa, explicit: true },
+        { field: 'xAxisOrdinate', value: activeDraft.xAxisOrdinate, oldValue: baseMapConversion.xAxisOrdinate, explicit: true },
+      ] : []),
     ]);
+    if (refused) {
+      toast.error(shownRefusal(refused, t));
+      return;
+    }
     resetDraft();
     toast.success(t('cesiumGeo.placement.toastApplied'));
-  }, [activeDraft, baseMapConversion, canEdit, dirty, modelId, resetDraft, setGeorefFields, t]);
+  }, [activeDraft, baseMapConversion, canEdit, deltaAngle, deltaE, deltaH, deltaN, dirty, modelId, resetDraft, setGeorefFields, t]);
 
   const nudge = useCallback((eastDelta: number, northDelta: number) => {
     updateDraft({

@@ -6,9 +6,10 @@
  * How an IFCX file is re-homed under a model slot (#4444): its nodes and its
  * file-level metadata.
  *
- * Nodes: `qualifyNode` prefixes a node's path and every path-valued
- * `children` / `inherits` reference with the slot (`/<slotId>` + the file's
- * own path), so the file's path scheme survives verbatim underneath it.
+ * Nodes: `qualifyNode` puts a node's path, its `children` / `inherits`
+ * references and the paths in the attributes our readers follow
+ * (`REFERENCE_ATTRIBUTES`) under the slot, spelled the way the slot says
+ * (`prefixPathForSlot`).
  *
  * Metadata: a room used to hold one file, so `seedFromIfcx` stashed its
  * header / imports / schemas under the room-wide `meta.header` /
@@ -25,34 +26,62 @@
  */
 
 import type * as Y from 'yjs';
-import type { IfcxFile, IfcxHeader, IfcxNode, ImportNode } from '@ifc-lite/ifcx';
+import { ATTR, IFCX_APPEARANCE, type IfcxFile, type IfcxHeader, type IfcxNode, type ImportNode } from '@ifc-lite/ifcx';
 import { prefixPathForSlot, type ModelSlotRef } from '../doc/model-slot.js';
 
+type Qualify = (slot: ModelSlotRef, value: unknown) => unknown;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** `{ ref: <path> }` with the path under the slot; anything else as it is. */
+const qualifyRef: Qualify = (slot, value) =>
+  isRecord(value) && typeof value.ref === 'string' ? { ...value, ref: prefixPathForSlot(slot, value.ref) } : value;
+
+/** An object with a `{ ref: <path> }` under these names. */
+const qualifyFields = (...names: string[]): Qualify => (slot, value) => {
+  if (!isRecord(value)) return value;
+  const out = { ...value };
+  for (const name of names) if (Object.hasOwn(out, name)) out[name] = qualifyRef(slot, out[name]);
+  return out;
+};
+
 /**
- * Re-home a node under a slot: its own path plus every path-valued
- * `children` / `inherits` reference (a `null` removal opinion stays `null`).
+ * The attributes that name other nodes, as `{ ref: <path> }`, and that our
+ * readers follow (#14951): the image of a texture, the elements at a space
+ * boundary, and the systems an element is part of (one, or a list). Only the
+ * places the readers look at are visited; the rest of a value is a file's own.
+ */
+const REFERENCE_ATTRIBUTES: ReadonlyMap<string, Qualify> = new Map<string, Qualify>([
+  [IFCX_APPEARANCE, qualifyFields('image')],
+  [ATTR.SPACE_BOUNDARY, qualifyFields('relatedelement', 'relatingspace')],
+  [ATTR.PART_OF_SYSTEM, (slot, value) => Array.isArray(value) ? value.map((item) => qualifyRef(slot, item)) : qualifyRef(slot, value)],
+]);
+
+/**
+ * Re-home a node under a slot: its own path, every path-valued `children` /
+ * `inherits` reference (a `null` removal opinion stays `null`) and the paths
+ * in `REFERENCE_ATTRIBUTES`.
  *
- * Attribute values are opaque here: the runtime does not know which
- * attributes of a custom schema are path-typed, so an attribute whose VALUE
- * names another node's path is stored verbatim and dangles on a recipient
- * (it points at the unqualified path, which no slot holds). `children` and
- * `inherits` are the only references IFCX composition itself resolves, and
- * the only ones the viewer's ingest follows. Geometry carriers are
- * content-hash keyed and slot-independent.
+ * Other attribute values are opaque here: the runtime does not know which
+ * attributes of a custom schema are path-typed, so one whose VALUE names
+ * another node's path is stored verbatim and dangles on a recipient (it
+ * points at the unqualified path, which no slot holds). Geometry carriers
+ * are content-hash keyed and slot-independent.
  */
 export function qualifyNode(slot: ModelSlotRef, node: IfcxNode): IfcxNode {
   const raw = node as { path?: string; children?: Record<string, unknown>; inherits?: Record<string, unknown> };
   if (!raw.path) return node;
   const qualifyRefs = (refs: Record<string, unknown> | undefined): Record<string, unknown> | undefined => {
-    if (!refs) return refs;
-    const out: Record<string, unknown> = {};
-    for (const [role, target] of Object.entries(refs)) {
-      out[role] = typeof target === 'string' ? prefixPathForSlot(slot, target) : target;
-    }
-    return out;
+    // `fromEntries` keeps a child that is called `__proto__`.
+    return refs && Object.fromEntries(Object.entries(refs).map(([role, target]) =>
+      [role, typeof target === 'string' ? prefixPathForSlot(slot, target) : target]));
   };
+  const attributes = node.attributes && Object.fromEntries(Object.entries(node.attributes).map(([key, value]) =>
+    [key, REFERENCE_ATTRIBUTES.get(key)?.(slot, value) ?? value]));
   return {
     ...node,
+    ...(attributes ? { attributes } : {}),
     path: prefixPathForSlot(slot, raw.path),
     children: qualifyRefs(raw.children),
     inherits: qualifyRefs(raw.inherits),

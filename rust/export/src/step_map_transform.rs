@@ -178,7 +178,7 @@ pub fn plan_map_conversion_normalization(content: &[u8]) -> Result<MapConversion
     }))
 }
 
-/// Whether the scaled path gives `product` a fresh root frame. An unplaced
+/// Whether `product` has a placement for either path to normalize. An unplaced
 /// product keeps its absence; a represented one violates the IfcProduct rule
 /// PlacementForShapeRepresentation (IFC2X3 WR1).
 fn placed(product: &ifc_lite_core::DecodedEntity) -> Result<bool, String> {

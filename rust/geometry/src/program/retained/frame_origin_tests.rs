@@ -16,30 +16,38 @@ fn origin(error: RetainedFailure, site: FailureSite, entity: u32, reason: ValueR
 
 #[test]
 fn issue_7955_composition_action_refuses_whole_plan_atomically() {
-    let (operations, result, domain) = admission(&positioned_source("1.E308", "1.E308"));
+    let (operations, result, domain) = admission(&overflowing_source());
     assert_eq!(operations.len(), 1, "the finite construction is reached first");
     assert!(result.is_err(), "B2c composition action must refuse whole plan");
     let mut value = operations[0].value().try_copy().unwrap();
-    let before = value.try_copy().unwrap();
     let transform = nalgebra::Matrix4::new_translation(&nalgebra::Vector3::new(1e308, 0., 0.));
-    assert!(value.place_in_place(&transform, domain,
-        RetainedPlacementStage::Product { product_id: 10 }).is_err());
+    let stage = RetainedPlacementStage::Mapping { source_id: 81 };
+    value.place_in_place(&transform, domain, stage).unwrap();
+    let before = value.try_copy().unwrap();
+    assert!(matches!(value.place_in_place(&transform, domain, stage),
+        Err(ValueError::Fact(ValueReason::NonfiniteComposition))));
     assert_eq!(value, before, "composition refusal preserves the entire logical definition");
 }
 
+// The composition check in the constructor has its own test in `identity_tests.rs`:
+// a placement large enough to overflow there is refused while it is read (#14048).
 #[test]
-fn issue_7955_constructor_composition_action_and_report_precede_admission() {
-    let (operations, result, _) = admission(&unit_overflow_source());
-    assert!(operations.is_empty(), "B2c nonfinite constructor must not escape admission");
-    origin(result.unwrap_err(), FailureSite::Constructor, 13, ValueReason::NonfiniteComposition);
+fn issue_7955_constructor_refusal_and_report_precede_admission() {
+    let (operations, result, _) = admission(&positioned_source("1.E39", "0."));
+    assert!(operations.is_empty(), "B2c refused constructor must not escape admission");
+    let RetainedFailure::Origin(handle) = result.unwrap_err() else { panic!("owned origin required") };
+    let origin = handle.origin().unwrap();
+    assert_eq!((origin.site, origin.entity), (FailureSite::Constructor, Some(13)));
+    assert!(matches!(&origin.cause, OriginCause::Recipe(crate::document::RetainedRefusal::UnsupportedSource(_))),
+        "{:?}", origin.cause);
 }
 
 #[test]
 fn issue_7955_composition_report_survives_consumed_finish_and_source_drop() {
-    let (operations, result, _) = admission(&positioned_source("1.E308", "1.E308"));
+    let (operations, result, _) = admission(&overflowing_source());
     assert_eq!(operations.len(), 1);
     // admission has dropped its controller, decoder, router and source bundle.
-    origin(result.unwrap_err(), FailureSite::ProductPlacement, 10, ValueReason::NonfiniteComposition);
+    origin(result.unwrap_err(), FailureSite::MappingPlacement, 13, ValueReason::NonfiniteComposition);
 }
 
 #[test]
@@ -66,22 +74,49 @@ fn issue_7955_actual_mapping_determinant_causes_precede_any_constructor() {
     }
 }
 
+// No file overflows at a product or a type map any more: their rigid placement
+// is read within the f32 range (#14048). As below for a foreign value, a cached
+// one is therefore moved out here. Placement #7 is turned by 45 degrees, so its
+// finite X and Y add up beyond the f64 range.
 #[test]
-fn issue_7955_type_map_composition_reports_the_reached_map() {
-    let bytes = positioned_source("1.E308", "1.E308");
+fn issue_7955_product_and_type_map_composition_report_the_reached_placement() {
+    let bytes = mapping_tests::mapped().replace("#7=IFCAXIS2PLACEMENT3D(#8,$,$);",
+        "#7=IFCAXIS2PLACEMENT3D(#8,$,#92);#92=IFCDIRECTION((1.,1.,0.));");
+    assert!(bytes.contains("(#8,$,#92)"));
     let source = SourceBundle::new(bytes.as_bytes().to_vec());
     let mut decoder = source.decoder();
     let router = GeometryRouter::with_units(&bytes, &mut decoder);
-    let map = decoder.decode_by_id(61).unwrap();
-    let mut program = RetainedProgram::type_map(map, None, contract());
-    assert_eq!(drive(&mut program, &router, &mut decoder).len(), 1);
-    origin(program.finish_type_map(60, 0, [1.; 4]).unwrap_err(), FailureSite::TypeMapPlacement,
-        61, ValueReason::NonfiniteComposition);
+    let wall = decoder.decode_by_id(10).unwrap();
+    for (type_map, far) in [(false, 1e300), (false, 1.5e308), (true, 1e300), (true, 1.5e308)] {
+        let traversal = RetainedTraversal::new(contract());
+        let operations = drive(&mut traversal.product_parts(&wall), &router, &mut decoder);
+        let mut value = operations[0].value().try_copy().unwrap();
+        let mut program = if type_map {
+            traversal.type_map(decoder.decode_by_id(61).unwrap(), None)
+        } else {
+            traversal.product_parts(&wall)
+        };
+        let selection = program.selection().unwrap();
+        value.place_in_place(&nalgebra::Matrix4::new_translation(&nalgebra::Vector3::new(far, far, 0.)),
+            selection.program(), RetainedPlacementStage::Mapping { source_id: 81 }).unwrap();
+        selection.publish(81, &[value]).unwrap();
+        assert!(drive(&mut program, &router, &mut decoder).is_empty(), "cached definition was reached");
+        let (result, site, entity) = if type_map {
+            (program.finish_type_map(60, 0, [1.; 4]), FailureSite::TypeMapPlacement, 61)
+        } else {
+            (program.finish(), FailureSite::ProductPlacement, 10)
+        };
+        if far == 1e300 {
+            assert_eq!(result.unwrap().values.len(), 1, "control: in range");
+        } else {
+            origin(result.unwrap_err(), site, entity, ValueReason::NonfiniteComposition);
+        }
+    }
 }
 
 #[test]
 fn issue_7955_first_frame_cause_survives_later_identity_failure_and_independent_traversal() {
-    let bytes = positioned_source("1.E308", "1.E308")
+    let bytes = overflowing_source()
         .replace("(#23)", "(#0)").replace("#23=IFCEXTRUDEDAREASOLID", "#0=IFCEXTRUDEDAREASOLID");
     let source = SourceBundle::new(bytes.as_bytes().to_vec());
     let mut decoder = source.decoder();
@@ -92,16 +127,16 @@ fn issue_7955_first_frame_cause_survives_later_identity_failure_and_independent_
     let mut first = traversal.product_parts(&wall);
     let mut second = traversal.product_parts(&slab);
     assert_eq!(drive(&mut first, &router, &mut decoder).len(), 1);
-    let original = origin(first.finish().unwrap_err(), FailureSite::ProductPlacement,
-        10, ValueReason::NonfiniteComposition);
+    let original = origin(first.finish().unwrap_err(), FailureSite::MappingPlacement,
+        13, ValueReason::NonfiniteComposition);
     assert_eq!(drive(&mut second, &router, &mut decoder).len(), 1);
-    let later = origin(second.finish().unwrap_err(), FailureSite::ProductPlacement,
-        10, ValueReason::NonfiniteComposition);
+    let later = origin(second.finish().unwrap_err(), FailureSite::MappingPlacement,
+        13, ValueReason::NonfiniteComposition);
     assert!(Arc::ptr_eq(&original, &later), "first cause is never replaced");
     let mut new_sibling = traversal.product_parts(&slab);
     drive(&mut new_sibling, &router, &mut decoder);
     assert!(Arc::ptr_eq(&original, &origin(new_sibling.finish().unwrap_err(),
-        FailureSite::ProductPlacement, 10, ValueReason::NonfiniteComposition)));
+        FailureSite::MappingPlacement, 13, ValueReason::NonfiniteComposition)));
     let mut independent = RetainedProgram::product_parts(&slab, contract());
     drive(&mut independent, &router, &mut decoder);
     origin(independent.finish().unwrap_err(), FailureSite::ProductPlacement, 20, ValueReason::MissingSourceId);
@@ -161,7 +196,7 @@ fn issue_7955_nonrigid_classifier_and_retryable_owner_checks_never_latch() {
 
 #[test]
 fn issue_7955_original_zero_work_stop_wins_before_frame_rejection() {
-    let bytes = positioned_source("1.E308", "1.E308");
+    let bytes = overflowing_source();
     let source = SourceBundle::new(bytes.as_bytes().to_vec());
     let mut decoder = source.decoder();
     let router = GeometryRouter::with_units(&bytes, &mut decoder);

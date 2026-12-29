@@ -26,7 +26,8 @@ export function validateAuthoringDraft(state: ViewerState, batch: ModelAuthoring
       if (refusal === undefined) continue;
       const blocked = row.dependsOn.some((i) => refusals.has(i));
       row.status = blocked ? 'blocked' : 'invalid';
-      row.issue = blocked ? 'It needs an element another row creates, which the model refused' : refusal;
+      row.issue = blocked ? 'It needs an element another row creates, which the model refused' : refusal.reason;
+      row.issueMessage = blocked ? undefined : refusal.message;
     }
   }
 }

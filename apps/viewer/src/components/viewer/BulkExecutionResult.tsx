@@ -38,10 +38,12 @@ export function BulkExecutionResult({
   const description = result.success
     ? successDescription
     : validationFailure
-      ? t('bulkPropertyEditor.invalidValue', {
-          value: validationFailure.input,
-          type: t(validationFailure.typeKey),
-        })
+      ? validationFailure.reasonKey
+        ? t(validationFailure.reasonKey)
+        : t('bulkPropertyEditor.invalidValue', {
+            value: validationFailure.input,
+            type: t(validationFailure.typeKey),
+          })
       : runtimeFailures.length > 0
         ? runtimeFailures.map((failure) => failure.kind === 'entity'
             ? t('bulkPropertyEditor.entityError', { id: failure.id, detail: failure.detail ?? t('bulkPropertyEditor.unknownError') })

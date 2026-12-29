@@ -19,9 +19,12 @@
  * computed under an older `dataKey` is unreachable, so a reloaded model can
  * never surface rows from the model it replaced (the #4946 lesson).
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ListDefinition } from '@ifc-lite/lists';
 import { useViewerStore } from '@/store';
+import { apportionmentDrainStateKey, ListZoneGeometryChangedError, subscribeDrainStaleness } from '@/lib/zones/scene-drain-state';
+import { resolve as resolveMessage } from '@/i18n/registry';
+import { listReadsZoneVolumes } from '@/lib/lists/list-condition-fields';
 import type { DocumentSpec, ListTableSource, TableBlock, ValidationTableSource } from '@/lib/document/types';
 import type { TableState } from '@/lib/document/resolve-table';
 import { resolveComparisonTableState } from '@/lib/document/resolve-comparison-table';
@@ -34,6 +37,12 @@ import { listFingerprint } from '@/lib/document/list-fingerprint';
 export function listReadsGeometry(list: ListDefinition): boolean {
   return list.columns.some((c) => c.source === 'geometry')
     || list.groups.some((group) => group.rules.some((rule) => rule.kind === 'listCondition' && rule.source === 'geometry'));
+}
+
+/** `true` when a list reads a custom grouping, whose members come from a saved Lens. */
+function listReadsGroupings(list: ListDefinition): boolean {
+  return list.columns.some((c) => c.source === 'customGrouping')
+    || list.groups.some((group) => group.rules.some((rule) => rule.kind === 'customGrouping'));
 }
 
 /** Counts up each time `value` changes identity between renders. */
@@ -85,6 +94,7 @@ export function useDocumentTables(document: DocumentSpec | null): ReadonlyMap<st
   const zoneSets = useViewerStore((s) => s.zoneSets);
   const zoneAssignments = useViewerStore((s) => s.zoneAssignments);
   const zoneApportionment = useViewerStore((s) => s.zoneApportionment);
+  const drainKey = useSyncExternalStore(subscribeDrainStaleness, apportionmentDrainStateKey);
   // A validation table resolves synchronously against the store's own report — no run, no
   // fingerprint, no frame scheduling; it is recomputed on every render whose inputs changed, the
   // same way a chart block's aggregation is (#5138).
@@ -109,15 +119,20 @@ export function useDocumentTables(document: DocumentSpec | null): ReadonlyMap<st
   ]);
   // Providers are rebuilt on every geometry batch; only a list reading world coordinates cares.
   const geometryVersion = useVersionOf(pairs);
+  // A Lens edit re-runs only the lists that read a grouping.
+  const groupingVersion = useVersionOf(useViewerStore((s) => s.savedLenses));
 
   const fingerprints = useMemo(() => {
     const byBlock = new Map<string, string>();
     for (const b of blocks) {
       const list = b.source.list;
-      byBlock.set(b.id, listReadsGeometry(list) ? `${listFingerprint(list)}|geometry:${geometryVersion}` : listFingerprint(list));
+      byBlock.set(b.id, listFingerprint(list)
+        + (listReadsGeometry(list) ? `|geometry:${geometryVersion}` : '')
+        + (listReadsGroupings(list) ? `|groupings:${groupingVersion}` : '')
+        + (listReadsZoneVolumes(list) ? `|zoneVolumes:${drainKey}` : ''));
     }
     return byBlock;
-  }, [blocks, geometryVersion]);
+  }, [blocks, geometryVersion, groupingVersion, drainKey]);
   // The distinct lists to run. A document edit re-runs the effect, which then finds nothing left to do.
   const wantedList = useMemo(() => [...new Set(fingerprints.values())].sort(), [fingerprints]);
 
@@ -158,7 +173,12 @@ export function useDocumentTables(document: DocumentSpec | null): ReadonlyMap<st
           if (cancelled) return;
           // Shown in the block (preview and PDF), like the Lists panel's error box (#4317).
           console.error('[Documents] table block list run failed:', err);
-          state = { status: 'error', message: err instanceof Error ? err.message : String(err) };
+          state = {
+            status: 'error',
+            message: err instanceof ListZoneGeometryChangedError
+              ? resolveMessage('lists.panel.zoneGeometryChanged')
+              : err instanceof Error ? err.message : String(err),
+          };
         }
         setResults((prev) => {
           const base = prev.key === dataKey ? prev.byFingerprint : EMPTY;

@@ -201,7 +201,7 @@ describe('Scene partial batches of streaming fragments draw an entity once (#908
 });
 
 /**
- * One frame as the render loop classifies it (renderer.ts): every visible
+ * One frame as the render loop classifies it (renderer-batch-pass.ts): every visible
  * batch through `pushSplit` (with its visible ids when partly hidden), else
  * drawn whole, a partly hidden one showing only its visible pieces and routed
  * by them. Indices are tallied by the route each drawn (sub-)batch takes:

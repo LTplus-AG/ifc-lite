@@ -6,5 +6,5 @@ import { useTranslation } from '@/i18n';
 export function StaleMeasurementBadge({ id }: { id: string }) {
   const { t } = useTranslation();
   const stale = useViewerStore((state) => state.placementStaleMeasurements.has(id));
-  return stale ? <span className="text-warn" title={t('repositionPanel.staleBadge.title')}>{' · '}{t('repositionPanel.staleBadge.label')}</span> : null;
+  return stale ? <span className="text-amber-700" title={t('repositionPanel.staleBadge.title')}>{' · '}{t('repositionPanel.staleBadge.label')}</span> : null;
 }

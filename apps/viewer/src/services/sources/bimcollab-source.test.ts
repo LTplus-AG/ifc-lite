@@ -12,6 +12,8 @@ import '@/test/setup-dom.js';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PluginContext } from '@ifc-lite/plugin-api';
+import { createBimcollabRelayHandler } from '../../../../../server/sources/bimcollab-relay.js';
+import { SourceHost } from './source-host.js';
 import type { BcfServerConfig } from '../bcf-server-config.js';
 import {
   BimcollabNotConnectedError, ViewerBimcollabProvider, bimcollabSessionFromConfig, relayOnlyFetch, retryUnauthorized,
@@ -97,6 +99,129 @@ describe('ViewerBimcollabProvider', () => {
     await provider.listProjects(ctx);
     assert.equal(calls[1].url, `/api/bimcollab/docs/${other}/project-structure`);
     assert.equal(calls[1].auth, `Bearer ${current.accessToken}`);
+  });
+});
+
+describe('ViewerBimcollabProvider downloads through SourceHost (#15514)', () => {
+  const origin = 'https://viewer.example.test';
+  const ref = { projectId: 'p', containerId: 'root', fileId: 'd' };
+  const azure = 'https://storage.blob.core.windows.net/file?sig=example';
+  const blocked = 'https://storage.blob.core.windows.net.invalid/file?sig=example';
+  const version = { documentId: 'd', documentVersionId: 'v', versionNumber: '4', fileName: 'model.ifczip' };
+
+  // Run both the viewer policy and the server relay. Only the upstreams are fake.
+  for (const region of ['eu', 'uk']) {
+    it(`opens an indexed current model in ${region} without contacting or relaying the blocked link`, async t => {
+      const saved = config({ serverUrl: 'https://demo.bimcollab.com/bcf' });
+      const provider = new ViewerBimcollabProvider(() => saved, relayOnlyFetch(origin));
+      const host = new SourceHost();
+      assert.equal(host.register(provider), true);
+      const context = host.createContext(provider.manifest, {});
+      const downloads: string[] = [];
+      const relay = createBimcollabRelayHandler({ allowedOrigins: [origin] }, {
+        fetchImpl: async (input, init) => {
+          const url = new URL(String(input));
+          assert.equal(init?.redirect, 'manual');
+          assert.equal(init?.credentials, 'omit');
+          assert.equal(new Headers(init?.headers).get('authorization'), `Bearer ${saved.accessToken}`);
+          assert.ok(!url.href.includes('sig=') && !String(init?.body).includes('sig='));
+          if (url.origin === 'https://demo.bimcollab.com') {
+            if (url.pathname === '/documents/api/documentapi/getdocuments') {
+              const data = JSON.parse(String(init?.body)).locationId === 2 ? [{
+                id: 1, documentNumber: 'D1', allowDownload: true,
+                attachedToLocation: { id: 2, name: 'Location' }, attachedToProject: { id: 3, name: 'Project' },
+                attachedToProjectPhase: null, latestVersion: { id: 42, versionNumber: 4, originalFileName: 'model.ifczip' },
+              }] : [];
+              return Response.json({ recordsTotal: data.length, data });
+            }
+            downloads.push(url.pathname);
+            return new Response('PK-model');
+          }
+          if (region === 'uk' && url.hostname === 'api.eu.bimcollab.com') return new Response(null, { status: 404 });
+          assert.equal(url.origin, `https://api.${region}.bimcollab.com`);
+          const base = `/spaces/${SPACE}/documents/v1/`;
+          assert.ok(url.pathname.startsWith(base));
+          switch (url.pathname.slice(base.length)) {
+            case 'project-structure': return Response.json({ locations: [{ locationId: 'loc', name: 'Location',
+              projects: [{ projectId: 'p', name: 'Project' }] }] });
+            case 'projects/p/documents': return Response.json([{ documentId: 'd', documentNumber: 'D1', latestVersion: version }]);
+            case 'documents/d/document-versions': return Response.json([version, { ...version, documentVersionId: 'old' }]);
+            case 'documents/d/download':
+            case 'document-versions/v/download':
+            case 'document-versions/old/download': return Response.json({ downloadUrl: blocked });
+            default: throw new Error('Unexpected Documents route');
+          }
+        },
+      });
+      t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init);
+        assert.equal(new URL(request.url).origin, origin);
+        assert.equal(request.credentials, 'omit');
+        assert.equal(request.redirect, 'error');
+        assert.ok(!request.url.includes('sig='));
+        return relay(request);
+      });
+      await assert.rejects(context.fetchPublic(blocked), /publicNetwork/);
+      await provider.listProjects(context);
+      const selected = region === 'eu' ? ref : { ...ref, revisionId: 'v' };
+      assert.equal(new TextDecoder().decode(await provider.download(context, selected)), 'PK-model');
+      await assert.rejects(provider.download(context, { ...ref, revisionId: 'old' }), /cannot download older versions/);
+      assert.deepEqual(downloads, ['/documents/da/location/0/project/0/documentinstance/download/42']);
+    });
+  }
+
+  it('keeps Azure downloads credential-free and never retries storage errors through the space', async t => {
+    const provider = new ViewerBimcollabProvider(() => config(), relayOnlyFetch(origin));
+    const context = new SourceHost().createContext(provider.manifest, {});
+    let status = 200;
+    t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === azure) {
+        assert.equal(init?.credentials, 'omit');
+        assert.equal(new Headers(init?.headers).has('authorization'), false);
+        return new Response(status === 200 ? 'PK-azure' : 'No download URL available for this document', { status });
+      }
+      assert.equal(String(input), `${origin}/api/bimcollab/docs/${SPACE}/document-versions/old/download`);
+      return Response.json({ downloadUrl: azure });
+    });
+    const historical = { ...ref, revisionId: 'old' };
+    assert.equal(new TextDecoder().decode(await provider.download(context, historical)), 'PK-azure');
+    for (status of [403, 404]) await assert.rejects(provider.download(context, historical), { status });
+  });
+});
+
+describe('ViewerBimcollabProvider region', () => {
+  it('keeps the UK region through a token refresh and starts over with EU for another space', async () => {
+    let current = config();
+    const calls: string[] = [];
+    const fetchFn = (async (input: RequestInfo | URL) => {
+      const path = String(input).replace('/api/bimcollab/docs/', '');
+      calls.push(path);
+      return path.startsWith('uk/') ? Response.json({ locations: [] }) : new Response(null, { status: 404 });
+    }) as typeof fetch;
+    const provider = new ViewerBimcollabProvider(() => current, fetchFn);
+    await provider.listProjects(memoryCtx());
+    current = config({ accessToken: jwt({ aud: 'bcf', spaceGuid: SPACE, refreshed: true }) });
+    await provider.listProjects(memoryCtx());
+    assert.deepEqual(calls, [`${SPACE}/project-structure`, `uk/${SPACE}/project-structure`, `uk/${SPACE}/project-structure`]);
+
+    const other = '00000000-0000-4000-8000-000000000001';
+    current = config({ accessToken: jwt({ spaceGuid: other }) });
+    await provider.listProjects(memoryCtx());
+    assert.deepEqual(calls.slice(3), [`${other}/project-structure`, `uk/${other}/project-structure`]);
+  });
+});
+
+describe('ViewerBimcollabProvider parallel first requests', () => {
+  it('share one transport, so UK is asked once', async () => {
+    const calls: string[] = [];
+    const fetchFn = (async (input: RequestInfo | URL) => {
+      calls.push(String(input).replace('/api/bimcollab/docs/', ''));
+      return new Response(null, { status: 403 });
+    }) as typeof fetch;
+    const provider = new ViewerBimcollabProvider(() => config(), fetchFn);
+    const results = await Promise.allSettled([1, 2, 3].map(() => provider.listProjects(memoryCtx())));
+    assert.deepEqual(results.map(result => result.status === 'rejected' && (result.reason as { status?: number }).status), [403, 403, 403]);
+    assert.deepEqual(calls.filter(call => call.startsWith('uk/')), [`uk/${SPACE}/project-structure`]);
   });
 });
 

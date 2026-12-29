@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import { adapterFor } from '@/lib/assistant/adapters/registry';
 import type { SavedConversation } from '@/lib/assistant/persistence';
-import { EvidenceView, sourceAvailability } from '../analysis/EvidenceView';
+import { EvidenceView, sourceAvailability, unavailableMessage } from '../analysis/EvidenceView';
 
 type EvidenceState = 'captured' | 'stale' | 'historical';
 const STATE_LABEL = { captured: 'assistant.stateCaptured', stale: 'assistant.stateStale', historical: 'assistant.stateHistorical' } as const;
@@ -30,8 +30,8 @@ export function EvidenceSummary({ evidence, state, onReturn, onRefresh, onChange
 }) {
   const { t } = useTranslation();
   const availability = useMemo(() => sourceAvailability(evidence.payload), [evidence.payload]);
-  const adapter = adapterFor(evidence.source);
-  const scope = availability === 'unavailable' ? t(adapter.unavailableKey)
+  const adapter = adapterFor(evidence.source), unavailable = unavailableMessage(adapter, evidence.payload);
+  const scope = availability === 'unavailable' ? t(unavailable.labelKey, unavailable.params)
     : availability === 'available' && evidence.totalRows === 0 ? t('assistant.evidenceEmpty')
       : t('assistant.attachedRows', { included: evidence.includedRows, total: evidence.totalRows });
   return <div className="border-b border-border p-3 space-y-2 text-xs">

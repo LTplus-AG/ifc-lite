@@ -13,6 +13,10 @@ use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
 use crate::{Mesh, Point3, Vector3};
 use nalgebra::Matrix3;
 
+mod split_edge_multiplicity;
+
+const WELD_TOL: f64 = 1.0e-5;
+
 /// An oriented box: world centre, orthonormal axes, half-extents along each.
 pub(super) struct OpeningBox {
     pub(super) center: Vector3<f64>,
@@ -89,29 +93,49 @@ fn make_obb_mesh(corners: &[Point3<f64>; 8]) -> Mesh {
     m
 }
 
-/// True if `m` welds (by position) to a CLOSED 2-manifold: every edge is shared
-/// by exactly two triangles — the topological signature of a valid solid. A
-/// clean opening box AND a watertight roof/gable prism (a tall cutter reaching
-/// hundreds of metres up to clip a wall to the roofline) both pass; only a
-/// self-intersecting / fin-laden GARBAGE cutter (the #1007 family) leaves
-/// boundary or non-manifold edges and fails. Conservative: a cutter with too
-/// few faces to bound a solid (e.g. a stray point cloud) is NOT closed, so it
-/// stays eligible for the malformed-cutter repair.
-pub(super) fn cutter_is_closed_manifold(m: &Mesh) -> bool {
+fn cutter_is_closed_manifold_with_retain(
+    m: &Mesh,
+    retain_open: Option<&mut Option<(Mesh, EdgeLedger)>>,
+) -> bool {
     // A closed solid needs >= 4 triangles (a tetrahedron).
     if m.indices.len() < 12 {
         return false;
     }
     // Weld duplicated per-face vertices back together so shared edges are
     // detectable; 10 µm is far below any real opening feature.
-    let w = m.welded_by_position(1.0e-5);
-    if w.indices.len() < 12 {
+    let welded = m.welded_by_position(WELD_TOL as f32);
+    if welded.indices.len() < 12 {
         return false;
     }
     // Indices are already welded, so the index IS the vertex key. A degenerate
-    // triangle that survived welding rejects, and every edge must be used twice.
-    let ledger = EdgeLedger::build(&w, VertexKey::Index, Degenerate::Reject);
-    !ledger.rejected() && ledger.undirected_defects() == 0
+    // triangle that survived welding rejects before either closure check.
+    let ledger = EdgeLedger::build(&welded, VertexKey::Index, Degenerate::Reject);
+    if ledger.rejected() {
+        return false;
+    }
+    if ledger.undirected_defects() == 0 {
+        return true;
+    }
+    if let Some(slot) = retain_open {
+        *slot = Some((welded, ledger));
+    }
+    false
+}
+
+/// Prism admission requires two uses of every welded edge, even where
+/// adjacent faces subdivide their common boundary differently.
+pub(super) fn cutter_is_closed_manifold(m: &Mesh) -> bool {
+    cutter_is_closed_manifold_with_retain(m, None)
+}
+
+/// #15466: a split on only one side of an edge leaves single uses.
+/// Only box repair may accept those. Reject repeated edge uses on welded
+/// indices, duplicate welded triangle triples, and geometric multiplicity > 1
+/// per direction before exempting the cutter.
+fn is_valid_split_seam_cutter(welded: &Mesh, ledger: &EdgeLedger) -> bool {
+    ledger.each_direction_once()
+        && crate::mesh_check::closed_enough_to_emit(welded)
+        && split_edge_multiplicity::split_edges_keep_single_multiplicity(welded, ledger)
 }
 
 /// Compute the clean oriented box of a cutter's REAL opening iff the cutter is
@@ -131,7 +155,8 @@ pub(super) fn opening_obb_if_malformed(m: &Mesh) -> Option<OpeningBox> {
     // so the far-cluster heuristic below must never reshape it. This is what
     // separates a legitimate gable/roof cut (whose top can sit ~900 m up) from
     // the self-intersecting tessellated voids the repair targets.
-    if cutter_is_closed_manifold(m) {
+    let mut split_candidate = None;
+    if cutter_is_closed_manifold_with_retain(m, Some(&mut split_candidate)) {
         return None;
     }
     let all: Vec<Vector3<f64>> = m
@@ -164,7 +189,7 @@ pub(super) fn opening_obb_if_malformed(m: &Mesh) -> Option<OpeningBox> {
         .enumerate()
         .map(|(i, v)| ((v - med).norm(), i))
         .collect();
-    dist.sort_by(|a, b| a.0.total_cmp(&b.0));
+    super::geom::sort_by_value(&mut dist);
     // The garbage "fins" of these broken cutters sit METRES from the opening
     // (≈9 m here), far beyond any legitimate opening vertex (even a big garage
     // door is ≲3 m). Detect malformity ONLY by an ABSOLUTE far cluster — a
@@ -241,6 +266,14 @@ pub(super) fn opening_obb_if_malformed(m: &Mesh) -> Option<OpeningBox> {
         (hi[2] + lo[2]) * 0.5,
     ];
     let center = axes[0] * mid[0] + axes[1] * mid[1] + axes[2] * mid[2];
+    // Run the split-seam veto only when the heuristic would reshape the cutter,
+    // avoiding hairline/multiplicity work on every open base-None cutter.
+    if split_candidate
+        .as_ref()
+        .is_some_and(|(welded, ledger)| is_valid_split_seam_cutter(welded, ledger))
+    {
+        return None;
+    }
     Some(OpeningBox { center, axes, half })
 }
 

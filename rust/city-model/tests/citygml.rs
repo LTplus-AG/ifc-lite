@@ -3,7 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // #13091/W05: namespace, source-coordinate and topology invariants.
-use ifc_lite_city_model::{parse_citygml, CityError, ParseOptions};
+use ifc_lite_city_model::{parse_citygml, CityError, CityModel, ParseOptions};
+use serde_json::{json, Value};
 fn document(inner: &str) -> String {
     format!(
         r#"<c:CityModel xmlns:c="http://www.opengis.net/citygml/2.0" xmlns:b="http://www.opengis.net/citygml/building/2.0" xmlns:g="http://www.opengis.net/gml" xmlns:x="http://www.w3.org/1999/xlink"><g:boundedBy><g:Envelope srsName="urn:ogc:def:crs:EPSG::25832" srsDimension="3" axisLabels="E N h" uomLabels="m m m"/></g:boundedBy><c:cityObjectMember><b:Building g:id="building">{inner}</b:Building></c:cityObjectMember></c:CityModel>"#
@@ -431,4 +432,314 @@ fn refused_surface_reserves_one_ordinal_even_when_referenced_twice() {
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].surface_index, 1);
     assert_eq!(parts[0].lod.as_deref(), Some("2"));
+}
+
+/// A building with one roof, followed by further members of the city.
+fn city(members: &str) -> String {
+    document(&format!(
+        "<b:lod2MultiSurface><g:MultiSurface><g:surfaceMember>{}</g:surfaceMember></g:MultiSurface></b:lod2MultiSurface>",
+        polygon("roof")
+    ))
+    .replace("</c:CityModel>", &format!("{members}</c:CityModel>"))
+}
+
+/// #14048: each tree was a diagnostic of its own, and the 1,001st refused the file.
+#[test]
+fn buildings_load_beside_any_number_of_unsupported_objects() {
+    let tree = r#"<c:cityObjectMember><v:SolitaryVegetationObject xmlns:v="http://www.opengis.net/citygml/vegetation/2.0"/></c:cityObjectMember>"#;
+    let road = r#"<c:cityObjectMember><t:Road xmlns:t="http://www.opengis.net/citygml/transportation/2.0"/></c:cityObjectMember>"#;
+    let source = city(&format!("{}{road}", tree.repeat(1001)));
+    let model = parse_citygml(source.as_bytes(), &ParseOptions::default()).unwrap();
+    assert_eq!(model.features.len(), 1);
+    assert_eq!(model.features[0].mesh.parts.len(), 1);
+    assert!(!model.complete);
+    let found: Vec<_> = model
+        .diagnostics
+        .iter()
+        .map(|d| (d.code.as_str(), d.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("unsupported_city_object", "Unsupported CityGML object Road"),
+            (
+                "unsupported_city_object",
+                "Unsupported CityGML object SolitaryVegetationObject (1001 objects)"
+            ),
+        ]
+    );
+    // They still count towards the node limit.
+    let mut options = ParseOptions::default();
+    options.limits.max_xml_nodes = 1000;
+    assert!(matches!(
+        parse_citygml(source.as_bytes(), &options),
+        Err(CityError::Limit(_))
+    ));
+}
+
+/// #14048: at most 1,000 problems are listed, and the others are counted.
+#[test]
+fn problems_past_the_listed_ones_are_counted() {
+    let parse = |links: usize| {
+        let source = city(&r##"<c:cityObjectMember x:href="#gone"/>"##.repeat(links));
+        let model = parse_citygml(source.as_bytes(), &ParseOptions::default()).unwrap();
+        assert_eq!(model.features[0].mesh.parts.len(), 1);
+        assert!(!model.complete);
+        model.diagnostics
+    };
+    let all = parse(1000);
+    assert_eq!(all.len(), 1000);
+    assert!(all
+        .iter()
+        .all(|d| d.code == "unresolved_city_object_member"));
+    let more = parse(1234);
+    assert_eq!(more.len(), 1001);
+    assert_eq!(more[1000].code, "diagnostics_not_listed");
+    assert_eq!(more[1000].message, "Problems found but not listed: 234");
+    // JSON readers get the number without reading the text.
+    let written = serde_json::to_value(&more).unwrap();
+    assert_eq!(
+        written[1000],
+        json!({"code": "diagnostics_not_listed", "object_id": null, "message": more[1000].message, "count": 234})
+    );
+    assert_eq!(
+        written[0],
+        json!({"code": more[0].code, "object_id": null, "message": more[0].message})
+    );
+}
+
+/// One building with these generic attributes and properties.
+fn attributes(inner: &str) -> (Value, CityModel) {
+    let source = document(inner).replace(
+        "<c:CityModel ",
+        r#"<c:CityModel xmlns:n="http://www.opengis.net/citygml/generics/2.0" "#,
+    );
+    let model = parse_citygml(source.as_bytes(), &ParseOptions::default()).unwrap();
+    (model.features[0].attributes.clone(), model)
+}
+
+/// #14048: only the last value of a repeated property was kept.
+#[test]
+fn repeated_properties_keep_every_value_in_document_order() {
+    let (found, model) = attributes(
+        r#"<b:function codeSpace="use">1000</b:function><b:usage>shop</b:usage><b:function>1010</b:function><b:function codeSpace="use">1020</b:function><n:stringAttribute name="owner"><n:value>city</n:value></n:stringAttribute><n:intAttribute name="owner"><n:value>7</n:value></n:intAttribute>"#,
+    );
+    assert!(model.complete, "{:?}", model.diagnostics);
+    // The last value stays where a single one is.
+    assert_eq!(found["function"]["value"], "1020");
+    let earlier = &found["function"]["earlierValues"];
+    let earlier: Vec<_> = [0, 1, 2]
+        .iter()
+        .map(|&i: &usize| json!([earlier[i]["value"], earlier[i]["codeSpace"]]))
+        .collect();
+    assert_eq!(
+        json!(earlier),
+        json!([["1000", "use"], ["1010", null], [null, null]])
+    );
+    assert_eq!(found["owner"]["value"], "7");
+    assert_eq!(
+        found["owner"]["earlierValues"],
+        json!([{"value": "city", "type": "stringAttribute"}])
+    );
+    // A single value has the record it always had.
+    assert_eq!(
+        found["usage"],
+        json!({"value": "shop", "uom": null, "codeSpace": null, "namespace": "http://www.opengis.net/citygml/building/2.0"})
+    );
+}
+
+/// #14048: sets of generic attributes and the units of measures were dropped.
+#[test]
+fn generic_attribute_sets_and_measure_units_are_kept() {
+    let (found, model) = attributes(
+        r#"<n:measureAttribute name="area"><n:value uom="m2">12.5</n:value></n:measureAttribute><n:genericAttributeSet name="energy" codeSpace="audit"><n:intAttribute name="year"><n:value>2019</n:value></n:intAttribute><n:intAttribute name="year"><n:value>2024</n:value></n:intAttribute><n:genericAttributeSet name="heating"><n:stringAttribute name="fuel"><n:value>gas</n:value></n:stringAttribute></n:genericAttributeSet></n:genericAttributeSet>"#,
+    );
+    assert!(model.complete, "{:?}", model.diagnostics);
+    assert_eq!(
+        found["area"],
+        json!({"value": "12.5", "type": "measureAttribute", "uom": "m2"})
+    );
+    assert_eq!(
+        found["energy"],
+        json!({"type": "genericAttributeSet", "codeSpace": "audit", "attributes": {
+            "year": {"value": "2024", "type": "intAttribute", "earlierValues": [
+                {"value": "2019", "type": "intAttribute"}
+            ]},
+            "heating": {"type": "genericAttributeSet", "attributes": {
+                "fuel": {"value": "gas", "type": "stringAttribute"}
+            }}
+        }})
+    );
+}
+
+/// #14048: each value is in the result once.
+#[test]
+fn each_value_in_nested_sets_is_kept_once() {
+    let mut inner =
+        r#"<n:stringAttribute name="leaf"><n:value>x</n:value></n:stringAttribute>"#.to_owned();
+    for _ in 0..3 {
+        inner = format!(
+            r#"<n:genericAttributeSet name="set"/><n:genericAttributeSet name="set">{inner}</n:genericAttributeSet>"#
+        );
+    }
+    let (found, model) = attributes(&inner);
+    assert!(model.complete, "{:?}", model.diagnostics);
+    assert_eq!(found.to_string().matches("\"leaf\"").count(), 1);
+    assert_eq!(found.to_string().matches("earlierValues").count(), 3);
+}
+
+/// #14048: a generic attribute that cannot be stored was dropped silently.
+#[test]
+fn unusable_generic_attributes_make_the_result_incomplete() {
+    let member = r#"<n:intAttribute name="year"><n:value>2024</n:value></n:intAttribute>"#;
+    let set = format!(
+        "<n:genericAttributeSet>{}</n:genericAttributeSet>",
+        member.repeat(20)
+    );
+    let nested = format!(r#"<n:genericAttributeSet name="outer">{set}</n:genericAttributeSet>"#);
+    for (inner, lost) in [
+        (
+            r#"<n:stringAttribute><n:value>nameless</n:value></n:stringAttribute>"#,
+            1,
+        ),
+        (r#"<n:stringAttribute name="empty"/>"#, 1),
+        (
+            r#"<n:genericAttributeSet name="set"><n:dateAttribute name="when"/></n:genericAttributeSet>"#,
+            1,
+        ),
+        // A set without a name takes its members with it.
+        (set.as_str(), 21),
+        (nested.as_str(), 21),
+    ] {
+        let (_, model) = attributes(inner);
+        assert!(!model.complete, "{inner}");
+        assert_eq!(model.diagnostics.len(), 1, "{:?}", model.diagnostics);
+        assert_eq!(model.diagnostics[0].code, "attribute_refused");
+        assert_eq!(model.diagnostics[0].object_id.as_deref(), Some("building"));
+        let message = &model.diagnostics[0].message;
+        assert!(message.ends_with(&format!(": {lost}")), "{message}");
+    }
+}
+
+/// #14048: the types come first in the list.
+#[test]
+fn unsupported_types_are_listed_before_unresolved_members() {
+    let link = r##"<c:cityObjectMember x:href="#gone"/>"##;
+    let road = r#"<c:cityObjectMember><t:Road xmlns:t="http://www.opengis.net/citygml/transportation/2.0"/></c:cityObjectMember>"#;
+    let source = city(&format!("{}{road}", link.repeat(1000)));
+    let model = parse_citygml(source.as_bytes(), &ParseOptions::default()).unwrap();
+    let codes: Vec<_> = model.diagnostics.iter().map(|d| d.code.as_str()).collect();
+    assert_eq!(codes[0], "unsupported_city_object");
+    assert_eq!(codes[1], "unresolved_city_object_member");
+    assert_eq!(codes.last(), Some(&"diagnostics_not_listed"));
+}
+
+/// #14048: every kept value counts once, at any depth of sets.
+#[test]
+fn kept_values_count_towards_the_metadata_limit() {
+    let value = format!("<n:value>{}</n:value>", "x".repeat(100));
+    let mut inner = format!(
+        r#"<n:stringAttribute name="a">{}</n:stringAttribute>"#,
+        value.repeat(100)
+    );
+    for _ in 0..3 {
+        inner = format!(r#"<n:genericAttributeSet name="s">{inner}</n:genericAttributeSet>"#);
+    }
+    let source = document(&inner).replace(
+        "<c:CityModel ",
+        r#"<c:CityModel xmlns:n="http://www.opengis.net/citygml/generics/2.0" "#,
+    );
+    let parse = |max_output_metadata_bytes| {
+        let mut options = ParseOptions::default();
+        options.limits.max_output_metadata_bytes = max_output_metadata_bytes;
+        parse_citygml(source.as_bytes(), &options)
+    };
+    assert!(matches!(parse(10_000), Err(CityError::Limit(_))));
+    assert!(parse(30_000).unwrap().complete);
+}
+
+/// #14048: the reference limit covers geometry input.
+#[test]
+fn the_reference_limit_covers_geometry_input() {
+    let member = |member: &str| {
+        format!(
+            "<b:lod2MultiSurface><g:MultiSurface>{member}</g:MultiSurface></b:lod2MultiSurface>"
+        )
+    };
+    let surface = |text: &str| {
+        member(&format!("<g:surfaceMember><g:Polygon><g:exterior><g:LinearRing><g:posList>{text}</g:posList></g:LinearRing></g:exterior></g:Polygon></g:surfaceMember>"))
+    };
+    let name = "a".repeat(5120);
+    let link = member(&format!(r##"<g:surfaceMember x:href="#{name}"/>"##));
+    for inner in [surface(&"1 ".repeat(100)), surface(&name), link] {
+        let source = document(&inner);
+        let parse = |max_references| {
+            let mut options = ParseOptions::default();
+            options.limits.max_references = max_references;
+            parse_citygml(source.as_bytes(), &options)
+        };
+        assert!(matches!(parse(20), Err(CityError::Limit(_))));
+        assert!(parse(1000).is_ok());
+    }
+}
+
+/// #14048: GML's own member properties can hold city objects too.
+#[test]
+fn unsupported_objects_in_gml_feature_members_are_reported() {
+    let road = r#"<t:Road xmlns:t="http://www.opengis.net/citygml/transportation/2.0"/>"#;
+    for (name, objects, message) in [
+        ("featureMember", 1, "Unsupported CityGML object Road"),
+        (
+            "featureMembers",
+            2,
+            "Unsupported CityGML object Road (2 objects)",
+        ),
+    ] {
+        let source = city(&format!("<g:{name}>{}</g:{name}>", road.repeat(objects)));
+        let model = parse_citygml(source.as_bytes(), &ParseOptions::default()).unwrap();
+        assert!(!model.complete, "{name}");
+        assert_eq!(model.features.len(), 1);
+        assert_eq!(model.diagnostics.len(), 1, "{:?}", model.diagnostics);
+        assert_eq!(model.diagnostics[0].message, message);
+    }
+    let source = city(r##"<g:featureMember x:href="#gone"/>"##);
+    let model = parse_citygml(source.as_bytes(), &ParseOptions::default()).unwrap();
+    assert_eq!(model.diagnostics[0].code, "unresolved_city_object_member");
+    // A building there is read as anywhere else.
+    let source = city("<g:featureMember><b:Building/></g:featureMember>");
+    let model = parse_citygml(source.as_bytes(), &ParseOptions::default()).unwrap();
+    assert!(model.complete, "{:?}", model.diagnostics);
+    assert_eq!(model.features.len(), 2);
+}
+
+/// #14048: a member may name a building that stands elsewhere in the file.
+#[test]
+fn a_member_linked_to_a_loaded_building_is_resolved() {
+    let annex = r#"<c:cityObjectMember><b:Building g:id="annex"/></c:cityObjectMember>"#;
+    for name in ["c:cityObjectMember", "g:featureMember"] {
+        let source = city(&format!(r##"<{name} x:href="#annex"/>{annex}"##));
+        let model = parse_citygml(source.as_bytes(), &ParseOptions::default()).unwrap();
+        assert!(model.complete, "{name}: {:?}", model.diagnostics);
+        assert_eq!(model.features.len(), 2);
+        // Anything else that it names is still reported.
+        let source = city(&format!(r##"<{name} x:href="#roof"/>{annex}"##));
+        let model = parse_citygml(source.as_bytes(), &ParseOptions::default()).unwrap();
+        assert_eq!(model.diagnostics.len(), 1, "{:?}", model.diagnostics);
+        assert_eq!(model.diagnostics[0].code, "unresolved_city_object_member");
+    }
+}
+
+/// #14048: these two are GML features, but not city objects.
+#[test]
+fn addresses_and_appearances_in_gml_feature_members_are_no_city_objects() {
+    let parse = |inner: &str| {
+        let source = city(&format!("<g:featureMember>{inner}</g:featureMember>"));
+        parse_citygml(source.as_bytes(), &ParseOptions::default()).unwrap()
+    };
+    let model = parse("<c:Address/>");
+    assert!(model.complete, "{:?}", model.diagnostics);
+    let model = parse(r#"<a:Appearance xmlns:a="http://www.opengis.net/citygml/appearance/2.0"/>"#);
+    assert!(!model.complete);
+    let codes: Vec<_> = model.diagnostics.iter().map(|d| d.code.as_str()).collect();
+    assert_eq!(codes, ["unsupported_appearance"]);
 }

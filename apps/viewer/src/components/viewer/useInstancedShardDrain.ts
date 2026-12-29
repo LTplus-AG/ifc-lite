@@ -23,11 +23,14 @@
 
 import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
-import { decodeInstancedShard, type MeshData } from '@ifc-lite/geometry';
-import { liftNewInstancedOccurrences } from '@/lib/level-arrival';
+import { decodeInstancedShard, type DecodedInstancedShard, type MeshData } from '@ifc-lite/geometry';
+import { collectInstanceLifts, noteInstancesLifted, placeArrivingShard } from '@/lib/geometry-backing/moved-shapes';
 import { activeLoadTrace } from '@/lib/perf/activeLoadTrace';
 import { useViewerStore } from '@/store';
+import { drawInstancesAligned } from '@/lib/geo/instance-alignment';
+import { remeshOversizedInstances } from '@/lib/geo/oversized-instances';
 import { drainInstancedShards, hasPendingInstancedShards, noteDroppedInstancedShards, subscribeInstancedShards } from '@/store/instancedShardQueue';
+import { tellPartMissing } from './tell-part-missing.js';
 import { applyFederationOffsetToShard } from './instancedFederationOffset.js';
 import { fitInstanceOnlyBounds, instanceOnlyLoadPossible } from './streamingInstancedBounds.js';
 import type { Bounds } from './streamingBounds.js';
@@ -82,10 +85,13 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
     // `gpuRecoveryEpoch`, which re-subscribes and drains again.
     if (!renderer || !device) return;
     const scene = renderer.getScene();
+    const drained = new Set<string>();
     try {
       drainInstancedShards((shards, settle) => {
         const trace = activeLoadTrace(); // #6979: shards only arrive while a load streams
         const ownerless: string[] = [];
+        const unreadable: string[] = [];
+        const notUploaded: string[] = [];
         let uploaded = 0;
         let dropped = 0;
         const liveModels = useViewerStore.getState().models;
@@ -99,29 +105,44 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
             else { ownerless.push(modelId); settle(pending, 'dropped'); }
             continue;
           }
-          // CRITICAL: never let a shard decode/upload throw out of the drain.
+          let shard: DecodedInstancedShard;
+          try {
+            shard = trace.span('instanced.decode', () => decodeInstancedShard(new Uint8Array(bytes)));
+          } catch (err) {
+            // The data itself is bad, so no retry or device recovery brings this part back.
+            console.error('[useInstancedShardDrain] instanced shard could not be read:', err);
+            unreadable.push(modelId);
+            dropped++;
+            settle(pending, 'dropped');
+            continue;
+          }
+          // CRITICAL: never let a shard upload throw out of the drain.
           // addInstancedShard creates GPU buffers; on a degraded backend whose
           // device is being lost (e.g. CI's SwiftShader), createBuffer throws.
-          // Instanced overlays are non-essential, so a failed shard is dropped:
-          // the flat geometry still renders.
+          // A failed shard is dropped, so the rest still draws. Its elements are in
+          // no flat mesh, so the user is told that they are missing.
           let outcome: 'uploaded' | 'dropped' = 'dropped';
           try {
-            const shard = trace.span('instanced.decode', () => decodeInstancedShard(new Uint8Array(bytes)));
-            if (shard) {
-              applyFederationOffsetToShard(shard, idOffset);
-              liftNewInstancedOccurrences(shard, p.currentLevelY ?? new Map());
-              trace.span('instanced.upload', () => scene.addInstancedShard(device, shard, modelIndex));
-              uploaded++;
-              outcome = 'uploaded';
-            }
+            applyFederationOffsetToShard(shard, idOffset);
+            // The model's record may be newer than the last sync: its parts must arrive where it was aligned to (#14862).
+            const frame = liveModels.get(modelId)?.instanceAlignment?.frame ?? null;
+            drawInstancesAligned(scene, () => scene, modelIndex, liveModels.get(modelId));
+            const placed = placeArrivingShard(modelId, shard, p.currentLevelY ?? new Map(), frame);
+            trace.span('instanced.upload', () => scene.addInstancedShard(device, placed, modelIndex));
+            noteInstancesLifted(modelId, collectInstanceLifts(shard, p.currentLevelY, frame));
+            uploaded++;
+            outcome = 'uploaded';
           } catch (err) {
             console.warn('[useInstancedShardDrain] instanced shard upload failed (device lost?), skipping:', err);
           }
           // Settled once its upload was attempted: a later throw cannot replay it.
-          if (outcome === 'dropped') dropped++;
+          if (outcome === 'dropped') { dropped++; notUploaded.push(modelId); }
           settle(pending, outcome);
         }
+        for (const { modelId } of shards) drained.add(modelId);
         noteDroppedInstancedShards('ownerless', ownerless.length, ownerless);
+        noteDroppedInstancedShards('unreadable', unreadable.length, unreadable);
+        for (const modelId of new Set([...unreadable, ...notUploaded])) tellPartMissing(modelId);
         if (uploaded === 0) { if (dropped > 0 || ownerless.length > 0) renderer.requestRender(); return; }
         if (instanceOnlyLoadPossible(p.geometryKernel, scene) && p.geometry?.length === 0 && !p.appearanceSourceGeometry?.length
           && scene.getInstancedModelIndices().length > 0) {
@@ -137,6 +158,8 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
         }
         renderer.requestRender();
       });
+      // Only now is a shard that still waits back in the queue, where this looks for it.
+      for (const modelId of drained) remeshOversizedInstances(modelId);
       failures = 0;
     } catch (err) {
       // The queue restored every shard the drain had not settled. Retry a few

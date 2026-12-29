@@ -3,24 +3,24 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import {
-  IfcTypeEnum,
+  isSpaceLikeSpatialType,
   isSpaceLikeSpatialTypeName,
   isSpatialStructureTypeName,
   type SpatialNode,
   type SpatialHierarchy,
 } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { ownedAggregationRelationships } from '../utils/entity-ownership.js';
+import { entityOwnership, ownedAggregationRelationships } from '../utils/entity-ownership.js';
 import { getLegacySourceMutationView } from '../sdk/adapters/model-compat.js';
-import { normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import type { EntityRef } from './types.js';
 import { entityRefToString, stringToEntityRef } from './types.js';
 import type { ViewerState } from './index.js';
 import { toGlobalIdFromModels } from './globalId.js';
-import { collectAggregatedDescendants, type AggregationRelationships } from '../utils/aggregation.js';
+import { collectAggregatedDescendants, getAggregatedChildren, type AggregationRelationships } from '../utils/aggregation.js';
 import { effectiveContextType } from '../components/viewer/EntityContextMenu.effective-selection.js';
-import { effectiveSpatialMembers } from '../lib/effective-spatial-members.js';
-import { effectiveSpatialChildren } from '../lib/effective-spatial-children.js';
+import { effectiveSpatialMembers, effectiveSpatialMembersReader, originalType } from '../lib/effective-spatial-members.js';
+import { effectiveSpatialChildren, sessionSpatialStructure } from '../lib/effective-spatial-children.js';
 
 type ViewerStateSnapshot = ViewerState;
 
@@ -67,10 +67,13 @@ interface SpatialSubtreeRelationships extends AggregationRelationships {
   membersOf?: (containerId: number) => number[];
   /** Spatial containers under one container this session, given its parsed ones. */
   childrenOf?: (containerId: number, parsed: readonly number[]) => number[];
-  isNewStorey?: (containerId: number) => boolean;
-  isNewSpace?: (containerId: number) => boolean;
-  /** A live container, also one the parsed tree lacks: created or retyped to one this session. */
-  isLiveContainer?: (containerId: number) => boolean;
+  isLiveStorey?: (containerId: number) => boolean;
+  /** A container the parsed tree lacks that has geometry of its own: a room, or a product retyped to a container. */
+  hasOwnGeometry?: (containerId: number) => boolean;
+  /** The entity has a Representation in the file: a Site's terrain, or an assembly saved as a Building (#14614). */
+  hasRepresentation?: (expressId: number) => boolean;
+  /** A container the session added to the parsed tree: created, retyped to one, or attached to the project. */
+  isAddedContainer?: (containerId: number) => boolean;
 }
 
 /** Use the same model and edit session for containment and decomposition (#14246).
@@ -80,16 +83,22 @@ export function spatialSubtreeRelationships(
   store: IfcDataStore | null | undefined,
   view: MutablePropertyView | null | undefined,
 ): SpatialSubtreeRelationships | undefined {
-  const relationships = ownedAggregationRelationships(store, view);
-  if (!store || !relationships || !view?.hasPendingChanges()) return relationships;
-  const isNew = (id: number, type: string) => !view.isDeleted(id) && view.getNewEntity(id)?.type.toUpperCase() === type;
+  const owned = ownedAggregationRelationships(store, view);
+  if (!store || !owned) return owned;
+  const relationships = { ...owned, hasRepresentation: (id: number) => store.entities?.hasGeometry?.(id) ?? false };
+  if (!view?.hasPendingChanges()) return relationships;
+  const liveType = (id: number) => view.isDeleted(id) ? '' : effectiveContextType(store, view, id);
+  let members: ((containerId: number) => number[]) | undefined;
   return {
     ...relationships,
-    membersOf: id => effectiveSpatialMembers(store, view, id),
+    membersOf: id => (members ??= effectiveSpatialMembersReader(store, view))(id),
     childrenOf: effectiveSpatialChildren(store, view, relationships),
-    isNewStorey: id => isNew(id, 'IFCBUILDINGSTOREY'),
-    isNewSpace: id => isNew(id, 'IFCSPACE'),
-    isLiveContainer: id => !view.isDeleted(id) && isSpatialStructureTypeName(effectiveContextType(store, view, id)),
+    isLiveStorey: id => liveType(id) === 'IfcBuildingStorey',
+    hasOwnGeometry: id => isSpaceLikeSpatialTypeName(liveType(id)) || (liveType(id) !== '' && !isSpatialStructureTypeName(originalType(store, view, id))),
+    isAddedContainer: id => isSpatialStructureTypeName(liveType(id)) && (
+      Boolean(view.getNewEntity(id) || view.getEntityTypeMutation(id))
+      // A container in the file but outside its project tree counts once the session attaches it (#14441).
+      || [...sessionSpatialStructure(store, view).values()].some(children => children.includes(id))),
   };
 }
 
@@ -99,10 +108,26 @@ export function spatialSubtreeRelationships(
  * (#14428). The panel keeps listing the contents of a retyped container.
  */
 export function expandsToContents(store: IfcDataStore, view: MutablePropertyView | null | undefined, expressId: number): boolean {
-  // @raw-entity-enumeration-ok the parsed class of one entity: `getTypeName` reports a retype made in the app
-  const parsedType = store.entityIndex?.byId?.get(expressId)?.type ?? store.entities.getTypeName(expressId);
-  return [normalizeIfcTypeName(parsedType ?? ''), effectiveContextType(store, view ?? null, expressId)]
+  return [originalType(store, view, expressId), effectiveContextType(store, view ?? null, expressId)]
     .some(type => isSpatialStructureTypeName(type) && !isSpaceLikeSpatialTypeName(type));
+}
+
+/**
+ * What isolation and the basket take for an entity that `expandsToContents`
+ * rules out: the entity, and for a room also the elements it aggregates
+ * directly, with their parts (#14614). They make up the room, as the parts of
+ * an assembly retyped to one do; what it only contains, such as its furniture,
+ * stays out.
+ */
+export function entityWithRoomParts(store: IfcDataStore, view: MutablePropertyView | null | undefined, expressId: number): number[] {
+  const isRoom = [originalType(store, view, expressId), effectiveContextType(store, view ?? null, expressId)].some(isSpaceLikeSpatialTypeName);
+  if (!isRoom) return [expressId];
+  const relationships = ownedAggregationRelationships(store, view);
+  const aggregated = new Set(getAggregatedChildren(relationships, expressId));
+  // Of those, the members: an element something else contains belongs there.
+  const parts = effectiveSpatialMembers(store, view, expressId).filter((id) => aggregated.has(id));
+  const seen = new Set<number>(); // shared: the parts can be parts of each other
+  return [...new Set([expressId, ...parts.flatMap((id) => [id, ...collectAggregatedDescendants(relationships, id, seen)])])];
 }
 
 export function expandRefToElements(state: ViewerStateSnapshot, ref: EntityRef): EntityRef[] {
@@ -120,7 +145,7 @@ export function expandRefToElements(state: ViewerStateSnapshot, ref: EntityRef):
     return ids.map((expressId) => ({ modelId: ref.modelId, expressId }));
   }
 
-  return [ref];
+  return entityWithRoomParts(dataStore, view, ref.expressId).map((expressId) => ({ modelId: ref.modelId, expressId }));
 }
 
 function toGlobalId(modelId: string, expressId: number, state: ViewerStateSnapshot): number {
@@ -182,7 +207,7 @@ export function getSelectedStoreyElementRefs(state: ViewerStateSnapshot): Entity
       for (const storeyId of state.selectedStoreys) {
         const localStoreyId = selectedStoreyLocalId(state, modelId, storeyId);
         if (localStoreyId === null) continue;
-        const storeyElementIds = effectiveSpatialMembers(modelStore, state.mutationViews.get(modelId), localStoreyId);
+        const storeyElementIds = storeyContents(modelStore, state.mutationViews.get(modelId), localStoreyId);
         for (const localId of storeyElementIds) {
           refs.push({ modelId, expressId: localId });
         }
@@ -190,7 +215,7 @@ export function getSelectedStoreyElementRefs(state: ViewerStateSnapshot): Entity
     }
   } else if (state.ifcDataStore?.spatialHierarchy) {
     for (const storeyId of state.selectedStoreys) {
-      const storeyElementIds = effectiveSpatialMembers(state.ifcDataStore, state.getMutationView('legacy') ?? undefined, storeyId);
+      const storeyElementIds = storeyContents(state.ifcDataStore, state.getMutationView('legacy') ?? undefined, storeyId);
       for (const id of storeyElementIds) {
         refs.push({ modelId: 'legacy', expressId: id });
       }
@@ -250,19 +275,34 @@ export function collectIfcBuildingStoreyElementsWithIfcSpace(
   storeyId: number,
   relationships?: SpatialSubtreeRelationships
 ): number[] | null {
-  if (!hierarchy.byStorey.has(storeyId) && !relationships?.isNewStorey?.(storeyId)) return null;
+  if (!hierarchy.byStorey.has(storeyId) && !relationships?.isLiveStorey?.(storeyId)) return null;
   return collectSpatialSubtreeElementsWithIfcSpace(hierarchy, storeyId, relationships);
 }
 
+/**
+ * What a storey or room stands for in the eye, and a storey in the basket: the set its isolation
+ * uses, with rooms, their contents and assembly parts (#14441). A storey that a
+ * partial source keeps out of the project tree has only its direct members.
+ */
+export function storeyContents(store: IfcDataStore, view: MutablePropertyView | null | undefined, storeyId: number): number[] {
+  const subtree = collectSpatialSubtreeElementsWithIfcSpace(store.spatialHierarchy, storeyId, spatialSubtreeRelationships(store, view));
+  const contents = (subtree ?? []).filter(entityOwnership(store, view));
+  // In an edited session the subtree already starts from the live direct members.
+  return subtree && view?.hasPendingChanges() ? contents : [...new Set([...effectiveSpatialMembers(store, view, storeyId), ...contents])];
+}
+
+/** `withContainers` also lists every container of the subtree, the start included:
+ *  a site's terrain is drawn under the site's own id (#14563). */
 export function collectSpatialSubtreeElementsWithIfcSpace(
   hierarchy: SpatialHierarchy | undefined,
   expressId: number,
-  relationships?: SpatialSubtreeRelationships
+  relationships?: SpatialSubtreeRelationships,
+  withContainers = false,
 ): number[] | null {
   if (!hierarchy?.project) return null;
 
   const startNode = findSpatialNode(hierarchy.project, expressId);
-  if (!startNode && !relationships?.isLiveContainer?.(expressId)) return null;
+  if (!startNode && !relationships?.isAddedContainer?.(expressId)) return null;
 
   const combined: number[] = [];
   const seen = new Set<number>();
@@ -271,6 +311,8 @@ export function collectSpatialSubtreeElementsWithIfcSpace(
     seen.add(id);
     combined.push(id);
   };
+  /** One set for the whole subtree: its members can be parts of each other. */
+  const walked = new Set<number>();
   const addMembers = (containerId: number, parsed: number[]) => {
     for (const elementId of relationships?.membersOf?.(containerId) ?? parsed) {
       add(elementId);
@@ -279,7 +321,7 @@ export function collectSpatialSubtreeElementsWithIfcSpace(
       // storey assignment and storey isolation would drop the stair flights /
       // railings / landing slabs / virtual clearance volumes (#1133).
       if (relationships) {
-        for (const descId of collectAggregatedDescendants(relationships, elementId)) {
+        for (const descId of collectAggregatedDescendants(relationships, elementId, walked)) {
           add(descId);
         }
       }
@@ -294,7 +336,7 @@ export function collectSpatialSubtreeElementsWithIfcSpace(
     const [id, node] = stack.pop()!;
     if (visited.has(id)) continue;
     visited.add(id);
-    if (node ? node.type === IfcTypeEnum.IfcSpace : relationships?.isNewSpace?.(id)) add(id);
+    if (withContainers || (node ? isSpaceLikeSpatialType(node.type) || relationships?.hasRepresentation?.(id) : relationships?.hasOwnGeometry?.(id))) add(id);
     addMembers(id, node?.elements ?? []);
     const parsed = new Map((node?.children ?? []).map(child => [child.expressId, child]));
     for (const child of relationships?.childrenOf?.(id, [...parsed.keys()]) ?? parsed.keys()) {

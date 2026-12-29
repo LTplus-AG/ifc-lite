@@ -55,6 +55,12 @@ export interface SpatialAnchor {
     readonly planeAngleUnitScale: number;
   };
   /**
+   * SI per project unit of one measure, or null when the file declares a unit
+   * for it that cannot be read. Each measure is answered on its own; anchors
+   * without it use `getMeasureUnitScales`, and SI without either.
+   */
+  readMeasureUnitScale?: (measure: 'IfcAreaMeasure' | 'IfcVolumeMeasure') => number | null;
+  /**
    * Optional seeded randomness for the GlobalIds the builders emit
    * (`@ifc-lite/encoding`'s `RandomSource`: a `Math.random`-style
    * `() => number` in `[0, 1)`). Pass a seeded generator to make in-store
@@ -150,4 +156,11 @@ export interface HostAnchor extends SpatialAnchor {
   hostPlacementId: number;
   /** `null` when the host's Body is not a shape the resolver can bound. */
   hostBounds: HostBounds | null;
+  /**
+   * The Body's outlines in plan, one per extruded solid, or read from the faces
+   * of a mesh, in the frame and unit of `hostBounds`. Missing when a part of the
+   * Body has none that is certain (a profile drawn in elevation, a mesh that is
+   * open or has slanted faces): then only the bounds are known.
+   */
+  hostOutlines?: ReadonlyArray<ReadonlyArray<readonly [number, number]>>;
 }

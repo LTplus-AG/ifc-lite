@@ -28,11 +28,13 @@ import { useLoadWindowHold } from '@/hooks/loadWindow';
 import { ownedAggregationRelationships } from '@/utils/entity-ownership';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { toGlobalIdFromModels } from '@/store/globalId';
+import { getUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import type { EntityRef } from '@/store/types';
 import { getLegacyMutationView } from '@/sdk/adapters/model-compat';
 import { isStoreyLikeSpatialTypeName } from '@ifc-lite/data';
 import { effectiveContextType } from './EntityContextMenu.effective-selection';
-import { effectiveStoreyMemberIds } from './EntityContextMenu.effective-storey';
+import { storeyContents } from '@/store/basketVisibleSet.refs';
+import { shownPhase } from '@/lib/file-opening-text';
 
 /** One loaded model's store paired with the geometry produced from it. */
 interface CountedModel {
@@ -74,6 +76,8 @@ export function StatusBar() {
   // its walk ran inside the drain and finalize that end the load. A model that
   // had settled before keeps its count while another model loads.
   const loadHold = useLoadWindowHold();
+  // A streamed model keeps no entity lists or meshes to count, so it never settles into a number.
+  const streaming = getUnboundedStreamingModel(models);
   const { countedModels, heldModels } = useMemo<{ countedModels: CountedModel[]; heldModels: number }>(() => {
     const { models, ifcDataStore, geometryResult } = countSource;
     if (models.size > 0) {
@@ -83,7 +87,7 @@ export function StatusBar() {
       for (const model of models.values()) {
         // Held first: a model that is loading has no store yet, and must still show the dash, not a 0.
         if (loadHold.isHeld(model.id)) { held++; continue; }
-        if (!model.ifcDataStore) continue;
+        if (!model.ifcDataStore || model.isUnboundedStreaming) continue;
         const toLocalId = (id: number): number => {
           const ref = resolveInModel(model.id, id);
           return ref?.expressId ?? id;
@@ -141,7 +145,7 @@ export function StatusBar() {
       });
     }
     return total;
-  }, [countedModels, physicalIdsByModel]);
+  }, [countedModels, models.size, mutationViews, physicalIdsByModel]);
 
   // `selectedStoreys` can contain legacy/local ids from HierarchyPanel or
   // renderer/global ids from other store clients. Resolve global ids through
@@ -149,9 +153,10 @@ export function StatusBar() {
   // `activeStorey` disambiguates a single row and `selectedEntities` preserves
   // every constituent of a unified row whose local ids collide.
   //
-  // `byStorey` is the raw `IfcRelContainedInSpatialStructure` membership — no
-  // schema filter and no geometry filter — so counting its length answered a
-  // different question from every other "objects" number in the app, and a
+  // `byStorey` is the raw relationship membership (contained elements, and
+  // those the storey aggregates that nothing contains) — no schema filter and
+  // no geometry filter — so counting its length answered a different question
+  // from every other "objects" number in the app, and a
   // storey holding a group-artifact proxy with `Representation = $` read one
   // higher than the trees (#4655).
   const visibleElements = useMemo(() => {
@@ -198,7 +203,7 @@ export function StatusBar() {
       if (!owner) continue;
       const view = models.size > 0 ? mutationViews.get(modelId) ?? null
         : getLegacyMutationView(mutationViews) ?? null;
-      const storeyElements = effectiveStoreyMemberIds(owner.store, view, storeyId);
+      const storeyElements = storeyContents(owner.store, view, storeyId);
       let hasShape = predicates.get(modelId);
       if (!hasShape) {
         hasShape = createShapePredicate({
@@ -217,16 +222,21 @@ export function StatusBar() {
     // the model — fall back to the whole-model total. A storey that resolves
     // and genuinely holds no objects reports 0, which is the answer.
     return selectedRefs.size > 0 ? count : totalObjects;
-  }, [selectedStoreys, activeStorey, selectedEntities, countedModels, models, mutationViews, mutationVersion, physicalIdsByModel, totalObjects]);
+    // An edit in place reaches this through `physicalIdsByModel`, which is rebuilt on every mutation version.
+  }, [selectedStoreys, activeStorey, selectedEntities, countedModels, models, mutationViews, physicalIdsByModel, totalObjects]);
 
   return (
     <footer className="h-7 px-3 border-t border-divider bg-panel flex items-center justify-between text-xs text-muted-foreground">
       {/* Left: Status */}
       <div className="flex items-center gap-3">
-        {/* A load error shows once, in the viewport's load-error card
-            (#5851) — not here too. */}
+        {/* The viewport card owns the explanation and Retry (#5851).
+            The preview can release the foreground spinner before indexing ends (#14726). */}
         {loading ? (
-          <span className="text-primary">{progress?.phase || t('shellChrome.statusBar.loadingFallback')}</span>
+          <span className="text-primary">{(progress && shownPhase(progress, t)) || t('shellChrome.statusBar.loadingFallback')}</span>
+        ) : streaming?.loadState === 'error' ? (
+          <span>{t('resultStatus.failed')}</span>
+        ) : streaming?.metadataLoadState === 'bootstrapping' ? (
+          <span className="text-primary">{t('fileOpening.phase.unboundedBuildingIndex')}</span>
         ) : (
           <span>{t('shellChrome.statusBar.ready')}</span>
         )}
@@ -286,8 +296,9 @@ export function StatusBar() {
               minimum width wide enough for the dash and a typical count, so the
               dash-to-number swap does not shift the bar; a long count (for example
               "1 / 1,000,000") still widens it. */}
-          <span className="inline-block min-w-24 tabular-nums" data-testid="status-element-count" aria-busy={countPending || undefined}>
-            {countPending ? '—' : formatNumber(visibleElements)}
+          <span className="inline-block min-w-24 tabular-nums" data-testid="status-element-count" aria-busy={countPending || undefined}
+            title={streaming ? t('properties.modelMetadata.trianglesStreaming') : undefined}>
+            {countPending || streaming ? '—' : formatNumber(visibleElements)}
             {selectedStoreys.size > 0 && totalObjects !== visibleElements && (
               <span className="opacity-60"> / {formatNumber(totalObjects)}</span>
             )}

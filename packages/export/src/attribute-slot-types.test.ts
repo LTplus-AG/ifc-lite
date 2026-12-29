@@ -210,9 +210,10 @@ describe('serializeStringSlot', () => {
     expect(serializeStringSlot("O'Brien")).toBe("'O''Brien'");
   });
 
-  it('keeps the null and derived markers', () => {
+  it('keeps the null marker, and only that one', () => {
     expect(serializeStringSlot('$')).toBe('$');
-    expect(serializeStringSlot('*')).toBe('*');
+    // No IFC schema derives a text attribute, so `*` is a name like any other (#14669).
+    expect(serializeStringSlot('*')).toBe("'*'");
   });
 
   it('quotes marker-like text with significant surrounding whitespace', () => {

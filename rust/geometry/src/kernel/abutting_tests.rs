@@ -571,3 +571,18 @@ fn a_plane_carrying_both_signed_zeros_is_one_plane_14048() {
     let v = signed_volume_of(&merged[0]);
     assert!(near(v, 2.0 * 0.3 * 1.2), "volume {v}: the gap is absorbed");
 }
+
+/// Two members that touch only along an edge, and a third that abuts both: the
+/// union has four faces at that edge and is still one closed solid.
+#[test]
+fn a_union_with_an_edge_of_four_faces_still_merges() {
+    let comps = vec![
+        lattice_box([1.0, 0.0, 0.0], [2.0, 2.0, 1.0]),
+        lattice_box([0.0, 0.0, 1.0], [1.0, 2.0, 2.0]),
+        lattice_box([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+    ];
+    let merged = merge_abutting_components(comps);
+    assert_eq!(merged.len(), 1, "the three are one component");
+    assert!(!closed(&merged[0]), "fixture: an edge has four faces");
+    assert!((signed_volume_of(&merged[0]) - 5.0).abs() < 1e-9);
+}

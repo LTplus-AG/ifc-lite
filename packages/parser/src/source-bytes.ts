@@ -267,6 +267,11 @@ class MutableSourceBytes implements IfcSourceBytes {
   }
 }
 
+/** Parser-owned bytes may change storage representation while the content stays fixed. */
+export function isNativeSourceBytes(source: IfcSourceBytes): boolean {
+  return source instanceof MutableSourceBytes;
+}
+
 /**
  * Wrap a resident buffer. Zero-copy: `slice` returns views into `view`.
  *

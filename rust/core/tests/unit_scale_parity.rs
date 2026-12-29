@@ -8,7 +8,8 @@
 //! held to the same fixture, so the two cannot drift.
 
 use ifc_lite_core::{
-    extract_length_unit_scale, try_extract_length_unit_scale, EntityDecoder, EntityScanner,
+    extract_length_unit_scale, resolve_length_unit, try_extract_length_unit_scale, EntityDecoder,
+    EntityScanner,
 };
 
 /// Locate the first IFCPROJECT id the way the real pipeline does: from the
@@ -41,6 +42,20 @@ fn rust_unit_scale_matches_shared_vectors() {
             .unwrap_or_else(|| panic!("case `{name}`: fixture must contain an IFCPROJECT"));
 
         let mut decoder = EntityDecoder::new(ifc);
+        if let Some(factor) = case["unusableFactor"].as_u64() {
+            let unit = resolve_length_unit(&mut decoder, project_id)
+                .unwrap_or_else(|e| panic!("case `{name}`: resolution failed: {e:?}"));
+            assert_eq!(
+                unit.unusable_factor.map(u64::from),
+                Some(factor),
+                "case `{name}`: refused factor"
+            );
+            assert!(unit.for_geometry().is_err(), "case `{name}`: geometry");
+            let overflows = case["overflows"] == true;
+            let data_scale = if overflows { f64::INFINITY } else { expected };
+            assert_eq!(unit.scale, data_scale, "case `{name}`: data scale");
+            continue;
+        }
         let got = extract_length_unit_scale(&mut decoder, project_id)
             .unwrap_or_else(|e| panic!("case `{name}`: extraction failed: {e:?}"));
 

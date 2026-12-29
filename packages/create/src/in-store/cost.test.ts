@@ -193,6 +193,18 @@ describe('addCostQuantityToStore', () => {
     expect(ed.getNewEntity(id)!.attributes[3]).toBe(5);
   });
 
+  it('refuses an IFC4X3 count or a typed integer from 1e21, which has no STEP INTEGER form (#14818)', async () => {
+    const { editor: ed, view } = await editor('IFC4X3');
+    const anchor: CostAnchor = { ownerHistoryId: null, schema: 'IFC4X3' };
+    expect(() => addCostQuantityToStore(ed, anchor, { Kind: 'IfcQuantityCount', Name: 'N', Value: 1e21 })).toThrow(/IfcQuantityCount 'N' value 1e\+21/);
+    for (const Type of ['IfcCountMeasure', 'IfcInteger'] as const) {
+      expect(() => addCostValueToStore(ed, anchor, { AppliedValue: { Type, Value: -1e21 } })).toThrow(new RegExp(`${Type} value -1e\\+21`));
+    }
+    expect(view.getNewEntities()).toEqual([]);
+    const id = addCostQuantityToStore(ed, anchor, { Kind: 'IfcQuantityCount', Name: 'N', Value: 1e20 });
+    expect(ed.getNewEntity(id)!.attributes[3]).toBe(1e20);
+  });
+
   it('a non-count (or non-IFC4X3) quantity still forces a REAL literal even for a whole number', async () => {
     const { editor: ed } = await editor();
     const id = addCostQuantityToStore(ed, ANCHOR, { Kind: 'IfcQuantityLength', Name: 'N', Value: 5 });

@@ -846,6 +846,52 @@ fn try_merge_prisms_basis_boundary_is_inclusive() {
     );
 }
 
+/// Two boxes of one slightly turned wall read their basis off their own facets
+/// (#14569). Merged, both must be written in the basis that is kept: 100 m from
+/// the origin a turn of 1e-5 is a millimetre. The depth axis may differ too, by
+/// the noise of the stored normals, and either stack may be the lower one.
+#[test]
+fn try_merge_prisms_writes_both_stacks_in_the_basis_it_keeps() {
+    let far = |frame: &mut PrismFrame| {
+        for q in frame.profiles[0].iter_mut().chain(&mut frame.slab_interior) {
+            q[0] += 100.0;
+        }
+    };
+    let (s, c) = 1.0e-5f64.sin_cos();
+    for tilt in [0.0, 1.0e-7f64] {
+        // `b` turned about the depth, then tilted about its own v axis.
+        let (ts, tc) = tilt.sin_cos();
+        let (u, v) = ([c * tc, s * tc, -ts], [-s, c, 0.0]);
+        let d = cross(u, v);
+        for (from, to) in [(1.0, 2.0), (-1.0, 0.0)] {
+            let mut a = square_frame([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.0, 1.0);
+            far(&mut a);
+            // Its planes meet those of `a` where the two stacks are, 100 m out.
+            let mut b = square_frame(d, u, v, from + 100.0 * ts, to + 100.0 * ts);
+            far(&mut b);
+
+            // Both ways round, the first basis is kept.
+            for (first, second) in [(&a, &b), (&b, &a)] {
+                let merged = try_merge_prisms(first, second, 1.0e-9).expect("the stacks merge");
+                assert_eq!(merged.profiles.len(), 2, "the profiles differ by the turn");
+                assert_eq!((merged.u, merged.v, merged.d), (first.u, first.v, first.d));
+                let (upper, lower) = if from > 0.0 { (&b, &a) } else { (&a, &b) };
+                for (k, stack) in [lower, upper].into_iter().enumerate() {
+                    // The outer end: the planes at the interface are fused.
+                    let outer = |pf: &PrismFrame| if k == 0 { pf.d0() } else { pf.d1() };
+                    for (q, p) in merged.profiles[k].iter().zip(&stack.profiles[0]) {
+                        let kept = merged.lift(q[0], q[1], outer(&merged));
+                        let moved = norm(sub(kept, stack.lift(p[0], p[1], outer(stack))));
+                        // A plane tilted by 1e-7 leaves 0.1 µm over the metre
+                        // of the square. Taken over as it is, it moves 10 µm.
+                        assert!(moved < 2.0e-7, "tilt {tilt}, stack {k} moved by {moved} m");
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// `PrismFrame::contains` is documented as a "Strict interior test (open
 /// solid)": points exactly on the depth boundaries `d0`/`d1` must be
 /// classified as OUTSIDE, not inside. Every call site in this file only ever
@@ -1516,4 +1562,161 @@ fn face_coords_of_a_degenerate_strip_stay_finite() {
     let mut pf = rect_stack(&[0.0, 1.0], &[([0.0, 0.0], [1.0, 1.0])]);
     pf.profiles[0].insert(2, [1.0, 0.0]);
     assert_eq!(face_coords(&pf, Face::Strip { k: 0, i: 1 }, [1.0, 0.0, 0.5]), [0.0, 0.5]);
+}
+
+/// The probe's fixed ray leaves the host through a face diagonal. Both triangles
+/// there used to count the crossing, so the probe read as outside.
+#[test]
+fn a_probe_whose_ray_meets_a_face_diagonal_is_inside_the_host() {
+    let corner = [987.0, 255.0, 2517.0].map(|c| c / 1024.0);
+    let tris: Vec<PTri> = crate::kernel::arrangement::box_mesh([0.0; 3], corner)
+        .into_iter()
+        .map(|p| PTri { p, n: [[0.0; 3]; 3] })
+        .collect();
+    let aabbs: Vec<_> = tris.iter().map(PTri::aabb).collect();
+    assert!(extension::point_inside(&tris, &aabbs, [649.0, 17.0, 2007.0].map(|c| c / 1024.0)));
+}
+
+/// #13373. An off-centre rebate makes the two depths and both width and
+/// height matter. Reversing the depth axis must not change the step area.
+#[test]
+fn asymmetric_rebate_exposes_only_the_difference_of_adjacent_profiles_13373() {
+    let router = GeometryRouter::new();
+    let host = wall([0.; 3], axis_frame());
+    let outer = ([-0.75, -0.5], [0.75, 0.5]);
+    let inner = ([-0.25, -0.25], [0.5, 0.25]);
+    for sign in [1., -1.] {
+        let step = sign * 0.05;
+        let mut cutter = stepped_cutter(outer, inner, -0.25, 0.05, 0.25);
+        if sign < 0. {
+            // The fixture builder winds the rebate toward +Y. Rotate the
+            // complete solid by half a turn to preserve outward winding.
+            for p in cutter.positions.chunks_exact_mut(3).chain(cutter.normals.chunks_exact_mut(3)) {
+                p[0] = -p[0];
+                p[1] = -p[1];
+            }
+        }
+        assert!(watertight(&cutter));
+        let (lo, hi) = cutter.bounds();
+        let ctx = ctx_of(vec![CutterKind::NonRectangular(
+            cutter,
+            lo.cast(),
+            hi.cast(),
+            Some(Vector3::new(0., sign, 0.)),
+        )]);
+        let (cut, residual) = router.try_prism_cut(&host, &ctx)
+            .unwrap_or_else(|| panic!("step at {step} deferred: {:?}", take_prism_defers()));
+        assert!(residual.is_none());
+        assert!(watertight(&cut));
+        let removed = mesh_volume(&host) - mesh_volume(&cut);
+        assert!((removed - (1.5 * 0.20 + 0.375 * 0.10)).abs() < 2e-5);
+
+        // The reveal at the shared plane has area 1.5 − 0.375. Signed area
+        // distinguishes missing triangles from a reversed reveal.
+        let mut area = 0.;
+        for tri in cut.indices.chunks_exact(3) {
+            let point = |i: u32| {
+                let xyz = &cut.positions[3 * i as usize..];
+                Point3::new(xyz[0] as f64, xyz[1] as f64, xyz[2] as f64)
+            };
+            let (a, b, c) = (point(tri[0]), point(tri[1]), point(tri[2]));
+            if [a, b, c].iter().all(|p| (p.y - step).abs() < 1e-6) {
+                area += (b - a).cross(&(c - a)).y * 0.5;
+            }
+        }
+        assert!((area + sign * 1.125).abs() < 2e-5, "{area}");
+    }
+}
+
+/// Helper: `(pos_z_area, neg_z_area)` of triangles on horizontal plane `z0`
+/// whose centroids lie strictly inside `(lo[0]..hi[0]) × (lo[1]..hi[1])`.
+fn horizontal_footprint_areas(tris: &[PTri], z0: f64, lo: [f64; 2], hi: [f64; 2]) -> (f64, f64) {
+    let (mut pos, mut neg) = (0.0, 0.0);
+    for t in tris {
+        if !t.p.iter().all(|p| (p[2] - z0).abs() < 1.0e-6) {
+            continue;
+        }
+        let cx = (t.p[0][0] + t.p[1][0] + t.p[2][0]) / 3.0;
+        let cy = (t.p[0][1] + t.p[1][1] + t.p[2][1]) / 3.0;
+        if cx <= lo[0] || cx >= hi[0] || cy <= lo[1] || cy >= hi[1] {
+            continue;
+        }
+        let e1 = [t.p[1][0] - t.p[0][0], t.p[1][1] - t.p[0][1]];
+        let e2 = [t.p[2][0] - t.p[0][0], t.p[2][1] - t.p[0][1]];
+        let signed = 0.5 * (e1[0] * e2[1] - e1[1] * e2[0]);
+        if signed > 0.0 {
+            pos += signed;
+        } else {
+            neg += -signed;
+        }
+    }
+    (pos, neg)
+}
+
+/// Flush `-d` lower skin with lower cap extension blocked by a disjoint body
+/// inside the footprint must still register a coplanar hit and leave the
+/// recess mouth open (neither retained `-Z` skin nor opposing `+Z` cap).
+#[test]
+fn coplanar_cut_prism_mode_lower_cap_removes_minus_d_skin_without_opposing_cap() {
+    use super::cut::cut_prism_mode;
+    use super::extension::extend_prism_caps_mode;
+
+    let mut host = host_box([0.0, 0.0, 0.0], [4.0, 4.0, 1.0]);
+    host.extend(host_box([1.5, 1.5, -0.03], [2.5, 2.5, -0.02]));
+    let aabbs: Vec<(V3, V3)> = host.iter().map(PTri::aabb).collect();
+
+    let mut pf = rect_stack(&[0.0, 0.5], &[([1.0, 1.0], [3.0, 3.0])]);
+    let mut used_ext = false;
+    let existing = extend_prism_caps_mode(&mut pf, &host, &aabbs, true, &mut used_ext);
+    assert!(
+        pf.d0().abs() < 1.0e-12,
+        "disjoint blocker must keep lower cap at z=0, got {}",
+        pf.d0()
+    );
+
+    let out = cut_prism_mode(&host, &pf, existing, true, &mut used_ext)
+        .expect("cut_prism_mode succeeds");
+    assert!(used_ext, "flush -d lower skin must register a coplanar hit");
+
+    let (pos_z, neg_z) = horizontal_footprint_areas(&out, 0.0, [1.0, 1.0], [3.0, 3.0]);
+    assert!(
+        pos_z < 1.0e-6 && neg_z < 1.0e-6,
+        "recess mouth at z=0 must have neither opposing +Z cap nor retained -Z skin (got +Z={pos_z}, -Z={neg_z})"
+    );
+}
+
+/// Cutting two touching boxes from below up to their shared z=1 interface must
+/// remove the lower box's `+Z` top inside the footprint, retain the upper
+/// box's `-Z` bottom once, and suppress any duplicate `-Z` reveal cap.
+#[test]
+fn coplanar_cut_prism_mode_touching_boxes_suppresses_duplicate_minus_z_cap() {
+    use super::cut::cut_prism_mode;
+    use super::extension::extend_prism_caps_mode;
+
+    let mut host = host_box([0.0, 0.0, 0.0], [4.0, 4.0, 1.0]);
+    host.extend(host_box([0.0, 0.0, 1.0], [4.0, 4.0, 2.0]));
+    let aabbs: Vec<(V3, V3)> = host.iter().map(PTri::aabb).collect();
+
+    let mut pf = rect_stack(&[-0.5, 1.0], &[([1.0, 1.0], [3.0, 3.0])]);
+    let mut used_ext = false;
+    let _ = extend_prism_caps_mode(&mut pf, &host, &aabbs, true, &mut used_ext);
+    assert!(
+        (pf.d1() - 1.0).abs() < 1.0e-12,
+        "touching upper box must keep upper cap at z=1, got {}",
+        pf.d1()
+    );
+
+    let out = cut_prism_mode(&host, &pf, [None; 2], true, &mut used_ext)
+        .expect("cut_prism_mode succeeds");
+    assert!(used_ext, "coplanar touching interface must register a coplanar hit");
+
+    let (pos_z, neg_z) = horizontal_footprint_areas(&out, 1.0, [1.0, 1.0], [3.0, 3.0]);
+    assert!(
+        pos_z < 1.0e-6,
+        "lower box +Z top inside footprint must be removed (got +Z={pos_z})"
+    );
+    assert!(
+        (neg_z - 4.0).abs() < 1.0e-5,
+        "upper box -Z face must appear once (4.0 m2), not duplicated (got -Z={neg_z})"
+    );
 }

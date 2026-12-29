@@ -8,15 +8,16 @@
  * export badge reads, and the reset actions.
  */
 
-import type { Mutation } from '@ifc-lite/mutations';
 import { pruneStashByModel } from './mutation-mesh-stash.js';
-import { movedEntityOf } from './mutation-room-history.js';
+import { historyEndedByPeer } from './mutation-peer-conflicts.js';
 import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
 import { clearViewAndTypeOverrides } from './mutation-history-apply.js';
 import { replayHistory } from './mutation-history-replay.js';
-import { dropFromChangeSets, newChangeSet, parseChangeSetFile } from './mutation-history-record.js';
+import { dropFromChangeSets, newChangeSet, parseChangeSetFile, writeChangeSetFile } from './mutation-history-record.js';
 import type { MutationSlice } from './mutationSlice.types.js';
 import type { MutationApi, MutationGet, MutationSet } from './mutationSlice.editor.js';
+import { getModelForRef } from '@/sdk/adapters/model-compat';
+import type { ViewerState } from '../index.js';
 
 type HistoryActions = Pick<MutationSlice,
   | 'undo' | 'redo' | 'canUndo' | 'canRedo' | 'invalidateHistoryForEntity' | 'createChangeSet'
@@ -41,15 +42,13 @@ export const createHistoryActions = (set: MutationSet, get: MutationGet, api: Mu
   },
 
   invalidateHistoryForEntity: (modelId, entityId) => set((s) => {
-    // A move's mutation is its placement point's, so a recorded move of this entity goes too, with the rest of its
-    // batch: an undo of half a move would revert its regenerated rooms or refits and leave the element moved (#10810).
-    // A peer edit of any member of a move's batch clears all of it; any other batch keeps the members the peer did not touch.
-    const hit = (m: Mutation) => m.entityId === entityId || movedEntityOf(m) === entityId;
-    const stacks = [...(s.undoStacks.get(modelId) ?? []), ...(s.redoStacks.get(modelId) ?? [])];
-    const moves = new Set(stacks.filter((m) => movedEntityOf(m) !== undefined).map((m) => s.mutationBatchTags.get(m.id)));
-    const batches = new Set(stacks.filter(hit).map((m) => s.mutationBatchTags.get(m.id)).filter((tag) => tag !== undefined && moves.has(tag)));
+    // An added record that was undone or deleted is only in the stash.
+    const recordOf = (id: number) => s.mutationViews.get(modelId)?.getNewEntity(id) ?? s.removedNewEntities.get(`${modelId}:${id}`)
+      ?? getModelForRef(s, modelId)?.ifcDataStore?.getEntity?.(id);
+    const ended = historyEndedByPeer([s.undoStacks.get(modelId) ?? [], s.redoStacks.get(modelId) ?? []], s.mutationBatchTags, entityId,
+      (id) => recordOf(id)?.type);
     const patch = invalidateHistoryPatch(s.undoStacks, s.redoStacks, s.mutationBatchTags, s.mutationMeshTranslations, modelId,
-      (m) => hit(m) || batches.has(s.mutationBatchTags.get(m.id) ?? ''));
+      (m) => ended.has(m));
     // Whatever the patch removed from this model's undo stack also leaves its change sets.
     if (!patch.undoStacks) return patch;
     const kept = new Set((patch.undoStacks.get(modelId) ?? []).map((m) => m.id));
@@ -87,13 +86,7 @@ export const createHistoryActions = (set: MutationSet, get: MutationGet, api: Mu
 
   exportChangeSet: (id) => {
     const changeSet = get().changeSets.get(id);
-    if (!changeSet) return null;
-
-    return JSON.stringify({
-      version: 1,
-      changeSet,
-      exportedAt: Date.now(),
-    }, null, 2);
+    return changeSet ? writeChangeSetFile(changeSet) : null;
   },
 
   importChangeSet: (json) => {
@@ -109,14 +102,10 @@ export const createHistoryActions = (set: MutationSet, get: MutationGet, api: Mu
     // Schedule-only case: a generated schedule OR an edited parsed
     // schedule counts as a pending edit even if the user hasn't touched
     // any properties.
-    const cross = get() as unknown as {
-      scheduleSourceModelId?: string | null;
-      scheduleIsEdited?: boolean;
-      scheduleData?: { tasks: Array<{ expressId?: number }> } | null;
-    };
-    if (cross.scheduleSourceModelId !== modelId) return false;
-    if (cross.scheduleIsEdited) return true;
-    const tasks = cross.scheduleData?.tasks;
+    const { scheduleSourceModelId, scheduleIsEdited, scheduleData } = get();
+    if (scheduleSourceModelId !== modelId) return false;
+    if (scheduleIsEdited) return true;
+    const tasks = scheduleData?.tasks;
     if (!tasks) return false;
     for (const t of tasks) if (!t.expressId || t.expressId <= 0) return true;
     return false;
@@ -149,11 +138,8 @@ export const createHistoryActions = (set: MutationSet, get: MutationGet, api: Mu
     // badge, even when no generated tasks exist. Users need some signal
     // that "edits are pending export"; a single +1 keeps the count
     // honest without inflating for every individual field change.
-    const cross = get() as unknown as {
-      scheduleData?: { tasks: Array<{ expressId?: number }> } | null;
-      scheduleIsEdited?: boolean;
-    };
-    const tasks = cross.scheduleData?.tasks;
+    const { scheduleData, scheduleIsEdited } = get();
+    const tasks = scheduleData?.tasks;
     let hasGenerated = false;
     if (tasks) {
       for (const t of tasks) {
@@ -163,7 +149,7 @@ export const createHistoryActions = (set: MutationSet, get: MutationGet, api: Mu
         }
       }
     }
-    if (cross.scheduleIsEdited && !hasGenerated) count++;
+    if (scheduleIsEdited && !hasGenerated) count++;
     return count;
   },
 
@@ -174,13 +160,8 @@ export const createHistoryActions = (set: MutationSet, get: MutationGet, api: Mu
     // Also discard pending schedule edits owned by this model. Done via
     // the schedule slice's own action so its invariants (range, playback,
     // expanded rows) stay consistent.
-    const cross = get() as unknown as {
-      scheduleSourceModelId?: string | null;
-      clearGeneratedSchedule?: () => number;
-    };
-    if (cross.scheduleSourceModelId === modelId && cross.clearGeneratedSchedule) {
-      cross.clearGeneratedSchedule();
-    }
+    const cross: Partial<ViewerState> = get(); // a store of this slice alone has no schedule
+    if (cross.scheduleSourceModelId === modelId) cross.clearGeneratedSchedule?.();
 
     set((state) => {
       const newUndoStacks = new Map(state.undoStacks);
@@ -219,7 +200,7 @@ export const createHistoryActions = (set: MutationSet, get: MutationGet, api: Mu
     for (const modelId of get().mutationViews.keys()) clearViewAndTypeOverrides(get, modelId);
 
     // Schedule slice handles its own state transitions.
-    const cross = get() as unknown as { clearGeneratedSchedule?: () => number };
+    const cross: Partial<ViewerState> = get(); // a store of this slice alone has no schedule
     cross.clearGeneratedSchedule?.();
 
     set((state) => ({

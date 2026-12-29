@@ -16,6 +16,8 @@ import {
   type MatchStrategy,
   type PropertyMapping,
 } from '@ifc-lite/mutations';
+import { featureRefusal } from '@/lib/feature-refusals';
+import type { Refusal } from '@/lib/refusal';
 import type { ColumnValueType, TableMapping } from '@/lib/actions/table-mapping';
 import type { MappingRow } from './DataConnectorMappings';
 
@@ -50,7 +52,7 @@ export interface MatchStats {
 
 export type ParsedCsvDraft =
   | { ok: true; rows: CsvRow[]; columns: CsvColumn[]; detectedMatchColumn: string | null }
-  | { ok: false; error: string };
+  | { ok: false; refusal: Refusal };
 
 export function parseCsvDraft(text: string): ParsedCsvDraft {
   // One reader before and after a model is chosen, so the columns never differ from what import reads (#13761).
@@ -58,10 +60,12 @@ export function parseCsvDraft(text: string): ParsedCsvDraft {
   try {
     rows = parseCsv(text);
   } catch (err) {
-    return { ok: false, error: `Failed to parse CSV: ${err instanceof Error ? err.message : 'Unknown error'}` };
+    // The one thing `parseCsv` refuses is a quote that never closes.
+    console.warn('[data-connector] CSV refused', err);
+    return { ok: false, refusal: featureRefusal('csv.parseFailed', { reason: featureRefusal('csv.unclosedQuote') }) };
   }
   if (rows.length === 0) {
-    return { ok: false, error: 'CSV must have at least a header row and one data row' };
+    return { ok: false, refusal: featureRefusal('csv.noRows') };
   }
 
   // A row wider than the header adds `col<N>` keys, so read the names off every row.

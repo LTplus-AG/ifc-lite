@@ -9,7 +9,6 @@
  * and applies holistic preset lighting/draping behaviors.
  */
 
-import { worldwideImageryAllowed } from './context-services';
 import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { registerSiteContextCleanup } from './session-cleanup';
@@ -18,14 +17,12 @@ import type { LightingPresetId } from '@/lib/lighting-presets';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { isFeatureEnabled } from '@/lib/features';
 import { modelIndices } from '@/lib/model-placement/model-indices';
-import {
-  buildingLuminanceScale,
-  hypsometricBandViewerMesh,
-  hypsometricTerrainColor,
-  resolveContextPalette,
-  scaleRgbaLuminance,
-  type ContextVisualStyle,
-} from './context-lookdev';
+import { buildingColour, surfaceColour } from './context-materials';
+import { resolveContextPalette, type ContextVisualStyle } from './context-lookdev';
+import { baselineTerrainForCut, reconcileTerrainReplacement, releaseTerrainReplacementForCut } from './terrain-replacement';
+import { isSkirtMesh, joinElevationBands, snapshotForMeshes, terrainInStyle } from './terrain-style';
+import { stripTexture } from './terrain-undraped';
+import { forgetCoveredImages } from './uncut-terrain';
 
 /** Preserve un-banded base meshes, draped textured meshes, and imagery attribution per terrain model. */
 const savedOriginalMeshes = new Map<string, MeshData[]>();
@@ -38,6 +35,7 @@ interface PreShadowEnvironmentSnapshot {
   envShadowsEnabled: boolean;
   envSunTimeEnabled: boolean;
   envSunTime: number;
+  envSunAngle: number;
   envHardness: number;
   envSoftness: number;
   visualEnhancementsEnabled: boolean;
@@ -45,6 +43,22 @@ interface PreShadowEnvironmentSnapshot {
 }
 
 let savedPreShadowEnv: PreShadowEnvironmentSnapshot | null = null;
+
+function restoreShadowEnvironment(): void {
+  if (!savedPreShadowEnv) return;
+  const state = useViewerStore.getState();
+  const restore = savedPreShadowEnv;
+  savedPreShadowEnv = null;
+  state.setEnvPreset(restore.envPreset);
+  state.setEnvSunAngle(restore.envSunAngle);
+  state.setEnvShadowsEnabled(restore.envShadowsEnabled);
+  state.setEnvSunTimeEnabled(restore.envSunTimeEnabled);
+  state.setEnvSunTime(restore.envSunTime);
+  state.setEnvHardness(restore.envHardness);
+  state.setEnvSoftness(restore.envSoftness);
+  state.setVisualEnhancementsEnabled(restore.visualEnhancementsEnabled);
+  state.setContactShadingQuality(restore.contactShadingQuality);
+}
 
 /** Release cached draped meshes and saved style state when a model leaves or the session resets. */
 export function clearSavedSiteContextDrapes(modelId?: string): void {
@@ -56,45 +70,11 @@ export function clearSavedSiteContextDrapes(modelId?: string): void {
     savedOriginalMeshes.clear();
     savedDrapedMeshes.clear();
     savedImageryMeta.clear();
-    savedPreShadowEnv = null;
+    restoreShadowEnvironment();
   }
 }
 
 registerSiteContextCleanup('drapes', clearSavedSiteContextDrapes);
-
-function isSkirtMesh(mesh: MeshData, anyHasUvs: boolean): boolean {
-  return mesh.material?.roughness === 0.97 || (anyHasUvs && !mesh.uvs && !mesh.textureRef);
-}
-
-function meshMeanY(mesh: MeshData): number {
-  const oy = mesh.origin ? mesh.origin[1] : 0;
-  const p = mesh.positions;
-  if (p.length < 3) return oy;
-  let sum = 0;
-  const count = Math.floor(p.length / 3);
-  for (let i = 1; i < p.length; i += 3) sum += p[i]!;
-  return oy + sum / count;
-}
-
-function terrainYRange(meshes: readonly MeshData[], anyHasUvs: boolean): { minY: number; maxY: number } {
-  let minY = Infinity, maxY = -Infinity;
-  for (const mesh of meshes) {
-    if (isSkirtMesh(mesh, anyHasUvs)) continue;
-    const oy = mesh.origin ? mesh.origin[1] : 0;
-    const p = mesh.positions;
-    for (let i = 1; i < p.length; i += 3) {
-      const y = oy + p[i]!;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-    }
-  }
-  return Number.isFinite(minY) ? { minY, maxY } : { minY: 0, maxY: 0 };
-}
-
-function stripTexture(mesh: MeshData, color: [number, number, number, number]): MeshData {
-  const { textureRef: _ref, textureBitmap: _bmp, texture: _tex, ...rest } = mesh;
-  return { ...rest, color };
-}
 
 /** Apply `style` immediately to all loaded site-context models and scene look-dev settings. */
 export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
@@ -102,13 +82,14 @@ export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
   const previousStyle = state.siteContextVisualStyle;
   state.setSiteContextVisualStyle(style);
 
-  if (style === 'shadow-study') {
-    if (!savedPreShadowEnv && previousStyle !== 'shadow-study') {
+  if (style === 'shadow-study' && previousStyle !== 'shadow-study') {
+    if (!savedPreShadowEnv) {
       savedPreShadowEnv = {
         envPreset: state.envPreset,
         envShadowsEnabled: state.envShadowsEnabled,
         envSunTimeEnabled: state.envSunTimeEnabled,
         envSunTime: state.envSunTime,
+        envSunAngle: state.envSunAngle,
         envHardness: state.envHardness,
         envSoftness: state.envSoftness,
         visualEnhancementsEnabled: state.visualEnhancementsEnabled,
@@ -118,38 +99,40 @@ export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
     if (state.envPreset === 'default') state.setEnvPreset('daylight');
     state.setEnvShadowsEnabled(true);
     state.setEnvSunTimeEnabled(true);
-    state.setEnvSunTime(15.5);
+    if (!state.envSunTimeEnabled) state.setEnvSunTime(15.5);
     state.setEnvHardness(1.35);
     state.setEnvSoftness(0.5);
     state.setVisualEnhancementsEnabled(true);
     if (state.contactShadingQuality === 'off') state.setContactShadingQuality('low');
-  } else if (previousStyle === 'shadow-study' && savedPreShadowEnv) {
-    const restore = savedPreShadowEnv;
-    savedPreShadowEnv = null;
-    state.setEnvPreset(restore.envPreset);
-    state.setEnvShadowsEnabled(restore.envShadowsEnabled);
-    state.setEnvSunTimeEnabled(restore.envSunTimeEnabled);
-    state.setEnvSunTime(restore.envSunTime);
-    state.setEnvHardness(restore.envHardness);
-    state.setEnvSoftness(restore.envSoftness);
-    state.setVisualEnhancementsEnabled(restore.visualEnhancementsEnabled);
-    state.setContactShadingQuality(restore.contactShadingQuality);
+  } else if (style !== 'shadow-study' && previousStyle === 'shadow-study' && savedPreShadowEnv) {
+    restoreShadowEnvironment();
   }
 
   const palette = resolveContextPalette(style);
   const renderer = getGlobalRenderer();
   const indices = modelIndices(state.models);
-  const terrainsToDrape: Array<{ modelId: string; isSwiss: boolean }> = [];
+  const swissTerrainsToDrape: string[] = [];
+  let underRegional = false;
 
   for (const [modelId, info] of state.siteContextModels) {
     const model = state.models.get(modelId);
-    const geometry = model?.geometryResult;
-    if (!model || !geometry || geometry.meshes.length === 0) continue;
+    const displayed = model?.geometryResult;
+    if (!model || !displayed) continue;
+    // The whole terrain is coloured, not what a regional one on top leaves of it. That is taken out again below.
+    const base = baselineTerrainForCut(modelId, model);
+    const geometry = base.geometry;
+    const imagesOff = info.kind === 'terrain' && style !== 'satellite-natural';
+    if (imagesOff) forgetCoveredImages(modelId);
+    if (!geometry || geometry.meshes.length === 0) {
+      // A pad covers all of it. Its image is switched off all the same.
+      if (imagesOff && geometry && info.imagery) state.updateSiteContextModel(modelId, { imagery: undefined });
+      continue;
+    }
 
     const currentMeshes = geometry.meshes;
     const hasDraped = currentMeshes.some((m) => Boolean(m.textureRef || m.textureBitmap));
     if (!managedStyledMeshArrays.has(currentMeshes)) {
-      savedOriginalMeshes.set(modelId, currentMeshes);
+      savedOriginalMeshes.set(modelId, hasDraped ? currentMeshes : joinElevationBands(currentMeshes).map(({ mesh }) => mesh));
       if (hasDraped) savedDrapedMeshes.set(modelId, currentMeshes);
       else savedDrapedMeshes.delete(modelId);
     } else if (hasDraped) {
@@ -171,40 +154,24 @@ export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
       } else {
         const anyHasUvs = baseMeshes.some((m) => m.uvs !== undefined);
         nextMeshes = baseMeshes.map((mesh) => {
+          const surface = surfaceColour(mesh.material, palette);
+          if (surface) return stripTexture(mesh, surface);
           const base = isSkirtMesh(mesh, anyHasUvs) ? palette.skirt : palette.terrain;
           return { ...mesh, color: [base[0], base[1], base[2], base[3]] };
         });
-        if (!hasDraped && !info.imagery && !model.terrainImagery && isFeatureEnabled('privacy.third-party')) {
-          if (info.planBox) terrainsToDrape.push({ modelId, isSwiss: true });
-          else if (model.spatialReference?.horizontal?.id && worldwideImageryAllowed()) terrainsToDrape.push({ modelId, isSwiss: false });
+        if (!hasDraped && !info.imagery && !model.terrainImagery && info.planBox && isFeatureEnabled('privacy.third-party')) {
+          swissTerrainsToDrape.push(modelId);
         }
       }
     } else if (info.kind === 'terrain') {
       if (info.imagery) imageryPatch = { hasPatch: true, value: undefined };
-      const anyHasUvs = baseMeshes.some((m) => m.uvs !== undefined);
-      const yRange = style === 'topographic-elevation' ? terrainYRange(baseMeshes, anyHasUvs) : null;
-      const canBand = yRange !== null && yRange.maxY - yRange.minY > 0.5;
-      nextMeshes = baseMeshes.flatMap((mesh) => {
-        const skirt = isSkirtMesh(mesh, anyHasUvs);
-        if (skirt) {
-          return [stripTexture(mesh, [palette.skirt[0], palette.skirt[1], palette.skirt[2], palette.skirt[3]])];
-        }
-        if (canBand && mesh.indices.length >= 12) {
-          const banded = hypsometricBandViewerMesh(stripTexture(mesh, [palette.terrain[0], palette.terrain[1], palette.terrain[2], palette.terrain[3]]), yRange.minY, yRange.maxY);
-          if (banded.length > 0) return banded;
-        }
-        const color: [number, number, number, number] = yRange
-          ? hypsometricTerrainColor(meshMeanY(mesh), yRange.minY, yRange.maxY)
-          : [palette.terrain[0], palette.terrain[1], palette.terrain[2], palette.terrain[3]];
-        return [stripTexture(mesh, color)];
-      });
+      nextMeshes = terrainInStyle(baseMeshes, style);
     } else if (info.kind === 'buildings') {
-      nextMeshes = currentMeshes.map((mesh, idx) => {
-        const isRoof = mesh.material?.roughness === 0.72;
-        const base = isRoof ? palette.buildingRoof : palette.buildings;
-        const scale = buildingLuminanceScale(String(mesh.expressId), idx);
-        return { ...mesh, color: scaleRgbaLuminance(base, scale) };
-      });
+      nextMeshes = currentMeshes.map((mesh) => ({ ...mesh, color: buildingColour(mesh, palette) }));
+    } else if (info.kind === 'vegetation') {
+      nextMeshes = currentMeshes.map((mesh) => ({
+        ...mesh, color: surfaceColour(mesh.material, palette) ?? [...palette.vegetation],
+      }));
     } else {
       // Parcel: first mesh per expressId is ribbon, subsequent mesh is dark casing.
       const seenParcel = new Set<number>();
@@ -226,20 +193,21 @@ export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
       renderer.requestRender();
     }
     const latest = useViewerStore.getState();
-    if (latest.geometryResult === geometry) latest.setGeometryResult(nextGeometry);
-    latest.updateModel(modelId, { geometryResult: nextGeometry });
+    if (base.hadReplacement) {
+      releaseTerrainReplacementForCut(modelId, false);
+      underRegional = true;
+    }
+    if (latest.geometryResult === displayed) latest.setGeometryResult(modelId, nextGeometry);
+    const preAlignment = snapshotForMeshes(base.preAlignment, currentMeshes, nextMeshes);
+    latest.updateModel(modelId, { geometryResult: nextGeometry, ...(preAlignment !== model.preAlignment ? { preAlignment } : {}) });
     if (imageryPatch.hasPatch) latest.updateSiteContextModel(modelId, { imagery: imageryPatch.value });
   }
 
-  for (const target of terrainsToDrape) {
-    if (target.isSwiss) {
-      void import('./site-context-imagery')
-        .then(({ drapeSiteContextTerrain }) => drapeSiteContextTerrain(target.modelId, { imagery: true }))
-        .catch((err: unknown) => console.warn('[site-context] auto aerial drape skipped:', err));
-    } else {
-      void import('@/hooks/ingest/terrainImageryTiles')
-        .then(({ drapeWorldwideSatelliteImagery }) => drapeWorldwideSatelliteImagery(target.modelId))
-        .catch((err: unknown) => console.warn('[site-context] auto satellite drape skipped:', err));
-    }
+  if (underRegional) void reconcileTerrainReplacement();
+
+  for (const modelId of swissTerrainsToDrape) {
+    void import('./site-context-imagery')
+      .then(({ drapeSiteContextTerrain }) => drapeSiteContextTerrain(modelId, { imagery: true }))
+      .catch((err: unknown) => console.warn('[site-context] auto aerial drape skipped:', err));
   }
 }

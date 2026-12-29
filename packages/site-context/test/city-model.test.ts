@@ -44,6 +44,79 @@ it('retains an undeclared local frame and preserves incomplete parser diagnostic
   expect(snapshot.layers[0].coverage.status).toBe('unknown');
 });
 
+it('gives one line per kind to notes on geometry that is there, and one per object to missing geometry', async () => {
+  const raw = model();
+  const repeat = (code: string, count: number) => Array.from({ length: count }, (_, i) => ({ code, object_id: `building-${i}`, message: `Surface ${i}` }));
+  raw.diagnostics = [...repeat('surface_quantization_accepted', 40), ...repeat('surface_refused', 2), ...repeat('parent_footprint_suppressed', 7)];
+  const [layer] = (await context.contextSnapshotFromCityModel(raw, { id: 'source', name: 'local.json' })).layers;
+  expect(layer.issues.filter(issue => issue.code !== 'source-terms-unknown').map(({ code, severity, count }) => [code, severity, count])).toEqual([
+    ['surface_refused', 'warning', undefined], ['surface_refused', 'warning', undefined],
+    ['surface_quantization_accepted', 'info', 40], ['parent_footprint_suppressed', 'info', 7],
+  ]);
+});
+
+// #14048: the shared Rust reader keeps attribute sets, so a building holds more than it used to.
+it('admits a district whose buildings each hold five attribute sets', async () => {
+  const text = { value: 'some value', type: 'stringAttribute' };
+  const sets = Object.fromEntries([1, 2, 3, 4, 5].map(i => [`set ${i}`, { type: 'genericAttributeSet', attributes: { a: text, b: text, c: text } }]));
+  const original = model();
+  const [feature] = original.features;
+  original.features = Array.from({ length: 2000 }, (_, i) => ({ ...feature, id: `building-${i}`, children: [], attributes: sets }));
+  const snapshot = await context.contextSnapshotFromCityModel(original, { id: 'source', name: 'district.gml', format: 'CityGML' });
+  const restored = await context.decodeContextSnapshotGlb(await context.encodeContextSnapshotGlb(snapshot));
+  expect(restored.layers[0].features).toHaveLength(2000);
+  expect(restored.layers[0].features[1999].attributes).toEqual(snapshot.layers[0].features[1999].attributes);
+}, 30_000);
+
+it('passes the number of problems that are not listed on to the layer', async () => {
+  const original = model(); original.complete = false;
+  original.diagnostics = [
+    { code: 'surface_refused', object_id: 'building-1', message: 'Independent bad surface' },
+    { code: 'diagnostics_not_listed', object_id: null, message: 'Problems found but not listed: 234', count: 234 },
+  ];
+  const snapshot = await context.contextSnapshotFromCityModel(original, { id: 'source', name: 'district.gml', format: 'CityGML' });
+  const restored = await context.decodeContextSnapshotGlb(await context.encodeContextSnapshotGlb(snapshot));
+  const issue = (code: string) => restored.layers[0].issues.find(entry => entry.code === code);
+  expect(issue('diagnostics_not_listed')?.count).toBe(234);
+  expect(issue('surface_refused')).not.toHaveProperty('count');
+});
+
+it('encodes the attributes and provenance that a valid snapshot of many buildings holds', async () => {
+  const original = model();
+  const [feature] = original.features;
+  const attributes = { description: 'x'.repeat(3000) };
+  original.features = Array.from({ length: 6000 }, (_, i) => ({ ...feature, id: `building-${i}`, children: [], attributes }));
+  const snapshot = await context.contextSnapshotFromCityModel(original, { id: 'source', name: 'district.gml', format: 'CityGML' });
+  const restored = await context.decodeContextSnapshotGlb(await context.encodeContextSnapshotGlb(snapshot));
+  expect(restored.layers[0].features).toHaveLength(6000);
+}, 60_000);
+
+it('encodes one object with many reported problems', async () => {
+  const original = model(); original.complete = false;
+  original.diagnostics = Array.from({ length: 20_000 }, (_, i) => ({ code: 'surface_refused', object_id: 'building-1', message: `Geometry 0 surface ${i}: Invalid CityJSON: non-planar surface exceeds relative tolerance 1e-6` }));
+  const snapshot = await context.contextSnapshotFromCityModel(original, { id: 'source', name: 'source.city.json' });
+  const restored = await context.decodeContextSnapshotGlb(await context.encodeContextSnapshotGlb(snapshot));
+  expect(restored.layers[0].issues).toEqual(snapshot.layers[0].issues);
+  expect(restored.layers[0].issues.filter(issue => issue.code === 'surface_refused')).toHaveLength(20_000);
+}, 30_000);
+
+it('says what is too large for a GLB', async () => {
+  const original = model(); original.complete = false;
+  original.diagnostics = Array.from({ length: 19 }, () => ({ code: 'surface_refused', object_id: null, message: 'x'.repeat(999_000) }));
+  const snapshot = await context.contextSnapshotFromCityModel(original, { id: 'source', name: 'source.city.json' });
+  await expect(context.encodeContextSnapshotGlb(snapshot)).rejects.toThrow('snapshot metadata (attributes, provenance, names and issues) exceeds validation work budget');
+}, 30_000);
+
+it('adds up the remarks that several files no longer list', async () => {
+  const raw = model();
+  const unlisted = (count: number) => ({ code: 'diagnostics_not_listed', object_id: null, message: `${count} more`, count });
+  raw.diagnostics = [{ code: 'surface_refused', object_id: 'building-1', message: 'open' }, unlisted(30), unlisted(12)];
+  const [layer] = (await context.contextSnapshotFromCityModel(raw, { id: 'source', name: 'local.json' })).layers;
+  expect(layer.issues.filter(issue => issue.code === 'diagnostics_not_listed')).toEqual([
+    { code: 'diagnostics_not_listed', severity: 'warning', message: '42 further decoder remarks are not listed.', count: 42 },
+  ]);
+});
+
 it.each(['EPSG:4326', 'EPSG:2263', 'EPSG:999999'])('refuses unadmitted coordinate frames without relabeling them: %s', async reference => {
   await expect(context.contextSnapshotFromCityModel(model(reference), { id: 'source', name: 'source.json' })).rejects.toThrow();
 });

@@ -10,6 +10,7 @@
  */
 
 import type { ViewerState } from '@/store';
+import type { Refusal } from '@/lib/refusal';
 import type { CommandId, ModelingCommand, Workplane, WorkplaneSpec } from './types.js';
 
 const COMMANDS = new Map<CommandId, ModelingCommand>();
@@ -17,6 +18,7 @@ const COMMANDS = new Map<CommandId, ModelingCommand>();
 /** Register a command; returns the unregister function. Duplicate ids throw. */
 export function registerModelingCommand<G>(command: ModelingCommand<G>): () => void {
   if (COMMANDS.has(command.id)) throw new Error(`Modeling command already registered: ${command.id}`);
+  // The map holds commands of every gesture type G; each command only ever receives the gesture it created itself.
   const erased = command as unknown as ModelingCommand;
   COMMANDS.set(command.id, erased);
   return () => { if (COMMANDS.get(command.id) === erased) COMMANDS.delete(command.id); };
@@ -26,9 +28,10 @@ export function getModelingCommand(id: CommandId): ModelingCommand | undefined {
   return COMMANDS.get(id);
 }
 
-export type WorkplaneResolver = (s: ViewerState, modelId: string, spec: WorkplaneSpec) => Workplane | { refused: string };
+export type WorkplaneResolver = (s: ViewerState, modelId: string, spec: WorkplaneSpec) => Workplane | { refused: Refusal };
 
-let workplaneResolver: WorkplaneResolver = () => ({ refused: 'No workplane resolver is registered.' });
+let workplaneResolver: WorkplaneResolver = () => ({ refused: { reason: 'No workplane resolver is registered.', message: { labelKey: 'notices.edit.toolsLoading' } } });
+let workplaneResolverRegistered = false;
 
 /**
  * The session builds its workplane through this seam, installed with the
@@ -38,9 +41,14 @@ let workplaneResolver: WorkplaneResolver = () => ({ refused: 'No workplane resol
  */
 export function setWorkplaneResolver(resolver: WorkplaneResolver): void {
   workplaneResolver = resolver;
+  workplaneResolverRegistered = true;
 }
 
-export function resolveWorkplane(s: ViewerState, modelId: string, spec: WorkplaneSpec): Workplane | { refused: string } {
+export function hasWorkplaneResolver(): boolean {
+  return workplaneResolverRegistered;
+}
+
+export function resolveWorkplane(s: ViewerState, modelId: string, spec: WorkplaneSpec): Workplane | { refused: Refusal } {
   return workplaneResolver(s, modelId, spec);
 }
 

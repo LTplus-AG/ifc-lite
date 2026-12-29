@@ -106,7 +106,7 @@ impl ProfileProcessor {
                 let budget = &self.region_budget;
                 if !budget.spend(1) {
                     return Err(Error::geometry(format!(
-                        "Composite profile exceeds {MAX_PROFILE_REGIONS} regions at #{}",
+                        "{BUDGET_REFUSAL} {MAX_PROFILE_REGIONS} regions at #{}",
                         profile.id
                     )));
                 }
@@ -115,7 +115,7 @@ impl ProfileProcessor {
                 let budget = &self.point_budget;
                 if !budget.spend(u32::try_from(points).unwrap_or(u32::MAX)) {
                     return Err(Error::geometry(format!(
-                        "Composite profile exceeds {MAX_PROFILE_POINTS} points at #{}",
+                        "{BUDGET_REFUSAL} {MAX_PROFILE_POINTS} points at #{}",
                         profile.id
                     )));
                 }
@@ -203,9 +203,30 @@ impl WorkBudget {
 /// [`ProfileProcessor::process`] and [`ProfileProcessor::process_regions`].
 pub(super) fn profile_depth_error(profile: &DecodedEntity, depth: u32) -> Error {
     Error::geometry(format!(
-        "Profile nesting depth {} exceeds limit {} at #{}",
+        "{DEPTH_REFUSAL} {} exceeds limit {} at #{}",
         depth, MAX_PROFILE_DEPTH, profile.id
     ))
+}
+
+/// Message prefix of the composite region and point budget refusals.
+const BUDGET_REFUSAL: &str = "Composite profile exceeds";
+/// Message prefix of [`profile_depth_error`].
+const DEPTH_REFUSAL: &str = "Profile nesting depth";
+
+/// `true` when `error` refused the profile WALK rather than the profile: a
+/// composite region or point budget, the nesting-depth cap, or a program
+/// stop. A caller with a fallback for a profile that does not read (a tapered
+/// solid's `EndSweptArea` falls back to a uniform extrusion) must propagate
+/// these: substituting other work for a refused fan-out would build the very
+/// solid the budget refused.
+pub(crate) fn is_walk_refusal(error: &Error) -> bool {
+    match error {
+        Error::ProgramStopped(_) => true,
+        Error::GeometryError(message) => {
+            message.starts_with(BUDGET_REFUSAL) || message.starts_with(DEPTH_REFUSAL)
+        }
+        _ => false,
+    }
 }
 
 /// `ParentProfile` (attribute 2) of an `IfcDerivedProfileDef` /

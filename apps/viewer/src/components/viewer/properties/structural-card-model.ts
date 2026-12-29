@@ -105,7 +105,7 @@ function fieldsOf(info: HeldRecord): { fields: Record<string, unknown>; held: [s
     // One Values item per slot, a dropped one included, so Values[i] still pairs with Locations[i].
     fields.Values = { refs: configuration.entries.map((entry) => entry.value?.expressId ?? { dropped: entry.dropped ?? 'unreadable' }) };
     if (configuration.locations) fields.Locations = configuration.locations;
-    configuration.entries.forEach((entry, i) => { if (entry.value) held.push([`Values[${i}]`, entry.value as unknown as HeldRecord]); });
+    configuration.entries.forEach((entry, i) => { if (isRecord(entry.value)) held.push([`Values[${i}]`, entry.value]); });
   }
   for (const [key, raw] of Object.entries(fields)) {
     if (isRecord(raw)) held.push([attributeOf(key), raw]);
@@ -139,7 +139,7 @@ function cell(registry: SchemaRegistry | null, key: string, raw: unknown, declar
 export function structuralCardSections(data: StructuralExtraction, selection: { expressId: number | null; globalId?: string | null },
   schema: string | undefined): StructuralCardSection[] {
   const found = structuralRecord(data, selection.expressId, selection.globalId);
-  if (!found) return [];
+  if (!found || !isRecord(found.info)) return [];
   const registry = registryFor(schema);
   const sections: StructuralCardSection[] = [];
   const write = (type: string, info: HeldRecord, via: string | null, depth: number) => {
@@ -165,6 +165,6 @@ export function structuralCardSections(data: StructuralExtraction, selection: { 
       if (childType) write(childType, child, childVia, depth + 1);
     }
   };
-  write(found.type, found.info as unknown as HeldRecord, null, 0);
+  write(found.type, found.info, null, 0);
   return sections;
 }

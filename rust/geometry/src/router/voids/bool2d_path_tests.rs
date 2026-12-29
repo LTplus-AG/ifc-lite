@@ -392,3 +392,30 @@ fn residual_classification_publishes_nothing_into_the_parent() {
     let openings = &diagnostics[&10].openings;
     assert_eq!(openings.iter().map(|o| o.opening_id).collect::<Vec<_>>(), [20, 21]);
 }
+
+/// #14048: the no-hole reconciliation solid was built in absolute f32 world
+/// while step (3) folds the host's origin (#1297). A 0.2 m slab 5,000 km out
+/// then quantized to zero volume, so the wasm local-frame host always fell
+/// off the 2D path. Built in the host's own frame it reconciles and cuts.
+#[test]
+fn georeferenced_local_frame_host_takes_the_2d_path_14048() {
+    let rect = |x0, y0, x1, y1| vec![
+        Point2::new(x0, y0), Point2::new(x1, y0),
+        Point2::new(x1, y1), Point2::new(x0, y1),
+    ];
+    let profile = Profile2D::new(rect(-0.1, 0.0, 0.1, 2.0));
+    let origin = [5_000_000.0, 0.0, 0.0];
+    let mut host = extrude_profile_watertight(&profile, 3.0, None).unwrap();
+    host.origin = origin;
+    let cut = Bool2dCut {
+        host_profile: profile, depth: 3.0, dir_sign: 1.0,
+        wt: Matrix4::new_translation(&Vector3::new(origin[0], origin[1], origin[2])),
+        footprints: vec![rect(-0.05, 0.5, 0.05, 1.0)],
+        residual: None,
+    };
+    let execution = Execution::new(crate::TessellationQuality::Medium);
+    let (out, corrections) = execution.try_bool2d_cut(&host, &cut).expect("2D path must reconcile");
+    assert!(corrections.is_empty());
+    assert_eq!(out.origin, origin);
+    assert!((mesh_signed_volume(&out).abs() - 3.0 * (0.4 - 0.05)).abs() < 1e-4);
+}

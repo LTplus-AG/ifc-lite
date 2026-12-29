@@ -6,6 +6,7 @@
 //! element-keyed rows, under one size budget, for the data model and for the
 //! native pass's `Features::model_structure`.
 
+use super::refused::RefusedRecords;
 use super::jobs::{SplitDecoder, CACHE_JOBS};
 use super::material_units::MaterialUnitContext;
 use super::material_usages::UsageTerminals;
@@ -88,11 +89,11 @@ fn association_rows(
     let Some(material_id) = rel.get_ref(ifc_lite_core::slot::IfcRelAssociatesMaterial::RELATING_MATERIAL.index()) else {
         return Ok(Vec::new());
     };
-    let mut resolved_by_scale: HashMap<u64, (Vec<ResolvedLayer>, usize)> = HashMap::new();
+    let mut resolved_by_scale: HashMap<Option<u64>, (Vec<ResolvedLayer>, usize)> = HashMap::new();
     let mut rows = Vec::new();
     for element_id in related {
         let scale = units.scale_for(element_id);
-        let (layers, bytes) = resolved_by_scale.entry(scale.to_bits()).or_insert_with(|| {
+        let (layers, bytes) = resolved_by_scale.entry(scale.map(f64::to_bits)).or_insert_with(|| {
             let layers = resolve_material(decoder, usages, material_id, scale);
             let bytes = layers.iter().map(row_bytes).sum();
             (layers, bytes)
@@ -138,6 +139,7 @@ pub(super) fn extract_materials(
     rel_jobs: &[&EntityJob],
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
+    refused: &RefusedRecords,
     units: &MaterialUnitContext,
 ) -> Result<Vec<MaterialAssociation>, String> {
     tracing::debug!(count = rel_jobs.len(), "Extracting materials");
@@ -147,7 +149,7 @@ pub(super) fn extract_materials(
     let tables: Vec<Vec<MaterialAssociation>> = rel_jobs
         .par_iter()
         .map_init(
-            || SplitDecoder::new(content, entity_index),
+            || SplitDecoder::new(content, entity_index).reporting_to(refused),
             |split, job| {
                 let decoder = split.next_job(job);
                 association_rows(decoder, &usages, units, &budget, (job.id, job.start, job.end))
@@ -169,7 +171,7 @@ pub(crate) fn extract_materials_from_spans(
     decoder: &mut EntityDecoder,
     length_unit_scale: f64,
 ) -> Result<Vec<MaterialAssociation>, String> {
-    let units = MaterialUnitContext::uniform(length_unit_scale);
+    let units = MaterialUnitContext::uniform(Some(length_unit_scale));
     let usages = UsageTerminals::default();
     let budget = Budget::new(content_len);
     let mut rows = Vec::new();

@@ -18,7 +18,7 @@
 use crate::router::{GeometryRouter, ProcessorOrigin};
 use crate::Mesh;
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType, MAX_MAPPED_ITEM_DEPTH};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::ops::Range;
 
 /// The index ranges of one accumulated mesh that are not authored. Empty, and
@@ -40,6 +40,44 @@ impl SourceOrigin {
         if !authored {
             push_range(&mut self.cut, before..after);
         }
+    }
+
+    /// Remap recorded ranges after compacting `prev_len` indices down to
+    /// `new_len` by dropping the triangles in `dropped` (and any trailing
+    /// incomplete triangle).
+    pub(crate) fn remap_dropped_triangles(
+        &mut self,
+        prev_len: usize,
+        new_len: usize,
+        dropped: &FxHashSet<u32>,
+    ) {
+        if self.len != prev_len {
+            // Origin was already unknown; prevent shrinking `mesh.indices` from
+            // accidentally matching the stale `self.len`.
+            self.cut.clear();
+            self.len = usize::MAX;
+            return;
+        }
+        if self.cut.is_empty() {
+            self.len = new_len;
+            return;
+        }
+        let mut cursor = RangeCursor(&self.cut);
+        let mut next_cut = Vec::new();
+        let mut out = 0usize;
+        let tri_count = prev_len / 3;
+        for tri in 0..tri_count {
+            if dropped.contains(&(tri as u32)) {
+                continue;
+            }
+            if cursor.contains(tri * 3) {
+                push_range(&mut next_cut, out..out + 3);
+            }
+            out += 3;
+        }
+        debug_assert_eq!(out, new_len);
+        self.cut = next_cut;
+        self.len = out;
     }
 
     /// Whether every triangle of `mesh` is known to be authored.

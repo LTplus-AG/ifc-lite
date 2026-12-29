@@ -746,8 +746,8 @@ transparency rule [test].
   tree sets its own state, so a later toggle of its parent respects it. The
   adapter states the rows and starting states in the payload's
   `containerVisibility`, which the load puts on the model; the tree reads it
-  for a model that has one, and every other model's rows act on what they
-  hold directly, as for IFC. A row offers Show while anything that comes back
+  for a model that has one. Rows of every other model have no own states: a
+  spatial row's eye acts on its whole subtree, as for IFC. A row offers Show while anything that comes back
   with it is hidden, and reads as hidden once nothing that comes back is
   drawn. A row that stands for an object comes back without that object when
   the object is hidden on its own or an off layer on its own path, other than
@@ -760,8 +760,9 @@ transparency rule [test].
   hidden again a later Show of its parent does not bring it back. Showing a
   row whose parent row is off still draws it, since no row's eye in the
   viewer waits for its parent.
-  Not covered: a storey row merged across models, which acts on direct
-  members; a merged object whose parts sit on different layers, whose own
+  Not covered: a storey row merged across models, which acts on everything the
+  storey holds whatever the own states, so its Show can bring back objects that
+  were hidden in Rhino; a merged object whose parts sit on different layers, whose own
   state follows its first part's layer; a stamped project layer nested under
   a layer that is off, whose root row does not see that layer; Isolate, which still takes a row's direct members; the
   file root and stamped site and building rows, which have no eye once a
@@ -1211,8 +1212,8 @@ One issue, stacked PRs, each under about 1,500 lines:
    a node under its storey, but the elements the IFC contained in that space
    come back on the storey, because the export puts them on the storey's class
    layer and the space is not a layer; and a layer row's eye acts on its
-   subtree as Rhino does (#10214), unlike every other container row in the
-   viewer, which acts on the objects it holds directly.
+   subtree as Rhino does (#10214), so its Show leaves what is off on its own
+   hidden, which the spatial rows of an IFC model do not.
 4. **E2E and acceptance:** the overlay spec, screenshots, and a guide section.
    **Done.** Deviations: the guide is a page of its own,
    [Rhino .3dm](../guide/rhino-3dm.md), rather than a section inside an

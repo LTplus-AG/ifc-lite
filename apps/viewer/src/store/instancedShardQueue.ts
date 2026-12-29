@@ -55,7 +55,7 @@ const listeners = new Set<Listener>();
 // Bumped by every full discard (session reset, all models cleared). A load
 // captures it after its own reset; its shards are refused once it is behind.
 let generation = 0;
-const drops = { superseded: 0, ownerless: 0 };
+const drops = { superseded: 0, ownerless: 0, unreadable: 0 };
 
 /** Shards that were refused or dropped instead of uploaded, by reason. */
 export function instancedShardDrops(): Readonly<typeof drops> {
@@ -98,7 +98,8 @@ function modelIdsOf(shards: readonly PendingInstancedShard[]): Set<string> {
  */
 export function enqueueInstancedShards(modelId: string, shards: readonly ArrayBuffer[], fromGeneration: number | InstancedShardSupplyToken): void {
   if (shards.length === 0) return;
-  if (!supplyCurrent(modelId, fromGeneration)) {
+  // A part dropped earlier in this load must not turn its later ones away.
+  if (!loadCurrent(modelId, fromGeneration)) {
     noteDroppedInstancedShards('superseded', shards.length, [modelId]);
     return;
   }
@@ -153,10 +154,10 @@ export function drainInstancedShards(
  * takes the id next, nor fall back to another model's index).
  */
 export function discardInstancedShards(modelId?: string): void {
-  if (modelId === undefined) { generation++; forgetInstancedShardsBeforeReset(); }
+  if (modelId === undefined) { generation++; forgetInstancedShardsBeforeReset(); incompleteLoads.clear(); storedOccurrences.clear(); }
   // A model-scoped discard ends that model's supply even when nothing was queued: a load
   // still running for it must not feed the next supply (`instancedShardSupplyToken`).
-  else bumpModelEpoch(modelId);
+  else { storedOccurrences.delete(loadKey(modelId, instancedShardSupplyToken(modelId))); bumpModelEpoch(modelId); modelDiscards.set(modelId, discardsOf(modelId) + 1); }
   const covers = (shard: PendingInstancedShard) => modelId === undefined || shard.modelId === modelId;
   const dropped = pending.filter(covers);
   // Taken by a running drain but not settled: it is not in `pending`, yet it never reached the scene.
@@ -179,23 +180,66 @@ export interface InstancedShardSupply { readonly modelId: string; readonly gener
 
 /**
  * Per model, within one queue generation: bumped whenever the model's queued shards are
- * dropped or discarded without a full reset. Shards and statements after the bump belong to
- * a new supply of that model, so it can be replaced without resetting every model.
+ * dropped or discarded without a full reset. A statement from before the bump no longer counts,
+ * so the model can be supplied again without resetting every model. That needs a discard first:
+ * after a mere drop, the rest of the same load still arrives at the new epoch.
  */
 const modelEpochs = new Map<string, number>();
 function bumpModelEpoch(modelId: string): void { modelEpochs.set(modelId, (modelEpochs.get(modelId) ?? 0) + 1); }
 export function instancedShardModelEpoch(modelId: string): number { return modelEpochs.get(modelId) ?? 0; }
 
-/** Captured by a producer when its load begins: the queue generation and the model's epoch. */
-export interface InstancedShardSupplyToken { readonly generation: number; readonly epoch: number }
-export function instancedShardSupplyToken(modelId: string): InstancedShardSupplyToken {
-  return { generation, epoch: instancedShardModelEpoch(modelId) };
+/** Per model: its own discards alone, which end a running load's right to queue. A dropped shard moves only the epoch. */
+const modelDiscards = new Map<string, number>();
+function discardsOf(modelId: string): number { return modelDiscards.get(modelId) ?? 0; }
+
+/** Loads the user was already told are missing a part. */
+const incompleteLoads = new Set<string>();
+const loadKey = (modelId: string, from: Pick<InstancedShardSupplyToken, 'generation' | 'discards'>) => `${from.generation}/${from.discards}/${modelId}`;
+/** Note that a part of `modelId`'s current load is missing from the scene. True the first time in a load, so the user is told once. */
+export function markInstancedPartMissing(modelId: string): boolean {
+  const key = loadKey(modelId, instancedShardSupplyToken(modelId));
+  if (incompleteLoads.has(key)) return false;
+  incompleteLoads.add(key);
+  return true;
 }
-/** Whether shards captured at `token` still belong to `modelId`'s current supply (a direct upload asks first). */
-export function instancedShardSupplyCurrent(modelId: string, token: InstancedShardSupplyToken): boolean { return supplyCurrent(modelId, token); }
-/** A bare generation number fences only full resets; a token also fences the model's own discards. */
-function supplyCurrent(modelId: string, from: number | InstancedShardSupplyToken): boolean {
-  return typeof from === 'number' ? from === generation : from.generation === generation && from.epoch === instancedShardModelEpoch(modelId);
+
+/** Whether a part of `modelId`'s current load was lost ({@link markInstancedPartMissing}): no reader can have all its shapes. */
+export function instancedPartMissing(modelId: string): boolean {
+  return incompleteLoads.has(loadKey(modelId, instancedShardSupplyToken(modelId)));
+}
+
+/** Per load: the elements its stored copy gave instanced shapes in the scene. One number per occurrence, so an opening only copies them. */
+const storedOccurrences = new Map<string, Uint32Array>();
+/** `drawn` tells whether the scene took an element's occurrences: it leaves see-through ones to the flat mesh that comes with them. */
+export function noteStoredOccurrences(modelId: string, shards: readonly { readonly instances: readonly { readonly entityId: number }[] }[], drawn: (id: number) => boolean): void {
+  const owners = new Uint32Array(shards.reduce((n, { instances }) => n + instances.length, 0));
+  let count = 0;
+  for (const { instances } of shards) for (const { entityId } of instances) if (drawn(entityId)) owners[count++] = entityId;
+  storedOccurrences.set(loadKey(modelId, instancedShardSupplyToken(modelId)), owners.slice(0, count));
+}
+/** The stored scene of load `from` was withdrawn, so what it gave no longer counts. A later load of the same model keeps its own. */
+export function forgetStoredOccurrences(modelId: string, from: Pick<InstancedShardSupplyToken, 'generation' | 'discards'>): void { storedOccurrences.delete(loadKey(modelId, from)); }
+/** The elements that must still have instanced shapes in the scene, unless edited since, when `modelId` was opened from its stored copy. */
+export function storedOccurrenceOwners(modelId: string): ReadonlySet<number> {
+  return new Set(storedOccurrences.get(loadKey(modelId, instancedShardSupplyToken(modelId))));
+}
+
+/** Captured by a producer when its load begins: the queue generation, the model's epoch and its discards. */
+export interface InstancedShardSupplyToken { readonly generation: number; readonly epoch: number; readonly discards: number }
+export function instancedShardSupplyToken(modelId: string): InstancedShardSupplyToken {
+  return { generation, epoch: instancedShardModelEpoch(modelId), discards: discardsOf(modelId) };
+}
+/** Whether `modelId` was removed (perhaps added again) since `token`. Neither a full reset nor a lost part counts. */
+export function instancedShardModelRemoved(modelId: string, token: InstancedShardSupplyToken): boolean { return token.discards !== discardsOf(modelId); }
+/** Whether shards captured at `token` still belong to `modelId`'s current load (a direct upload asks first). */
+export function instancedShardSupplyCurrent(modelId: string, token: InstancedShardSupplyToken): boolean { return loadCurrent(modelId, token); }
+/** A bare generation number fences only full resets; a token also fences the model's own removal. */
+function loadCurrent(modelId: string, from: number | InstancedShardSupplyToken): boolean {
+  return typeof from === 'number' ? from === generation : from.generation === generation && !instancedShardModelRemoved(modelId, from);
+}
+/** Whether the load may still state that its shards are whole: current, and no part lost since `from`. */
+function supplyWhole(modelId: string, from: number | InstancedShardSupplyToken): boolean {
+  return loadCurrent(modelId, from) && (typeof from === 'number' || from.epoch === instancedShardModelEpoch(modelId));
 }
 const supplyListeners = new Set<(supply: InstancedShardSupply) => void>();
 
@@ -207,7 +251,7 @@ const supplyListeners = new Set<(supply: InstancedShardSupply) => void>();
  * never proves completeness.
  */
 export function completeInstancedShardSupply(modelId: string, count: number, fromGeneration: number | InstancedShardSupplyToken): void {
-  if (!supplyCurrent(modelId, fromGeneration)) return;
+  if (!supplyWhole(modelId, fromGeneration)) return;
   const supply = { modelId, generation, epoch: instancedShardModelEpoch(modelId), count };
   for (const listener of supplyListeners) {
     try { listener(supply); } catch (error) { console.error('[instancedShardQueue] supply listener failed:', error); }
@@ -226,7 +270,7 @@ export function subscribeInstancedShardSupply(listener: (supply: InstancedShardS
  * (`noteInstancedShardModel`); a refused adoption requeues them here instead.
  */
 export function announceAdoptedInstancedShards(modelId: string, shards: readonly ArrayBuffer[], fromGeneration: number | InstancedShardSupplyToken): void {
-  if (shards.length === 0 || !supplyCurrent(modelId, fromGeneration)) return;
+  if (shards.length === 0 || !supplyWhole(modelId, fromGeneration)) return;
   emit({ kind: 'adopted', modelIds: new Set([modelId]), shards: shards.map((bytes) => ({ modelId, bytes })) });
 }
 
@@ -240,6 +284,11 @@ export function unattestInstancedShards(modelId: string): void {
 
 export function hasPendingInstancedShards(modelId?: string): boolean {
   return modelId === undefined ? pending.length > 0 : pending.some((shard) => shard.modelId === modelId);
+}
+
+/** The bytes still queued for a model, in order. They stay in the queue. */
+export function pendingInstancedShardBytes(modelId: string): ArrayBuffer[] {
+  return pending.flatMap((shard) => (shard.modelId === modelId ? [shard.bytes] : []));
 }
 
 export function subscribeInstancedShards(listener: Listener): () => void {

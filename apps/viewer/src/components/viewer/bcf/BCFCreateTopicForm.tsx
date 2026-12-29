@@ -29,7 +29,7 @@ import {
 } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
-import type { BCFTopic } from '@ifc-lite/bcf';
+import type { BCFExtensions, BCFTopic } from '@ifc-lite/bcf';
 import { useTranslation } from '@/i18n';
 import { TOPIC_TYPES, TOPIC_STATUSES, PRIORITIES } from './bcfHelpers';
 
@@ -38,6 +38,7 @@ import { TOPIC_TYPES, TOPIC_STATUSES, PRIORITIES } from './bcfHelpers';
 // ============================================================================
 
 export interface BCFCreateTopicFormProps {
+  extensions?: BCFExtensions;
   onSubmit: (topic: Partial<BCFTopic>, options?: { includeSnapshot: boolean }) => void;
   onCancel: () => void;
   author: string;
@@ -76,6 +77,7 @@ export function BCFCreateTopicForm({
   onSubmit,
   onCancel,
   author: _author,
+  extensions,
   initialTitle = '',
   initialDescription = '',
   initialTopic = null,
@@ -97,9 +99,14 @@ export function BCFCreateTopicForm({
   const initialDueDate = initialTopic?.dueDate;
   const [title, setTitle] = useState(initialTopic?.title ?? initialTitle);
   const [description, setDescription] = useState(initialTopic?.description ?? initialDescription);
-  const [topicType, setTopicType] = useState(initialTopic?.topicType ?? 'Issue');
-  const [topicStatus, setTopicStatus] = useState(initialTopic?.topicStatus ?? 'Open');
-  const [priority, setPriority] = useState(initialTopic?.priority ?? 'Medium');
+  const types = extensions?.topicTypes?.length ? extensions.topicTypes : TOPIC_TYPES;
+  const statuses = extensions?.topicStatuses?.length ? extensions.topicStatuses : TOPIC_STATUSES;
+  const priorities = extensions?.priorities?.length ? extensions.priorities : PRIORITIES;
+  // Never assign a different status or priority as a side effect of editing the title.
+  const [topicType, setTopicType] = useState(initialTopic?.topicType ?? (initialTopic && extensions ? '' : types[0]));
+  const initialStatus = statuses.find(status => /^(active|open)$/i.test(status)) ?? statuses[0];
+  const [topicStatus, setTopicStatus] = useState(initialTopic?.topicStatus ?? (initialTopic && extensions ? '' : initialStatus));
+  const [priority, setPriority] = useState(initialTopic?.priority ?? (extensions ? '' : 'Medium'));
   const [assignedTo, setAssignedTo] = useState(initialTopic?.assignedTo ?? '');
   // `<input type="date">` wants a bare YYYY-MM-DD; topics may carry a full ISO timestamp.
   const [dueDate, setDueDate] = useState((initialDueDate ?? '').split('T')[0]);
@@ -113,18 +120,22 @@ export function BCFCreateTopicForm({
     (e: React.FormEvent) => {
       e.preventDefault();
       if (!title.trim()) return;
-      const parsedLabels = labels
-        .split(',')
-        .map((l) => l.trim())
-        .filter(Boolean);
+      // A field the user left alone goes back exactly as it came: its label may
+      // contain a comma, and trimming it would publish an edit nobody made.
+      const initialLabels = initialTopic?.labels ?? [];
+      const parsedLabels = labels === initialLabels.join(', ')
+        ? initialLabels
+        : labels.split(',').map((l) => l.trim()).filter(Boolean);
+      const kept = (value: string, initial: string | undefined) =>
+        value === initial ? value : value.trim() || undefined;
       onSubmit(
         {
-          title: title.trim(),
-          description: description.trim() || undefined,
-          topicType,
-          topicStatus,
-          priority,
-          assignedTo: assignedTo.trim() || undefined,
+          title: kept(title, initialTopic?.title),
+          description: kept(description, initialTopic?.description),
+          topicType: topicType || undefined,
+          topicStatus: topicStatus || undefined,
+          priority: priority || undefined,
+          assignedTo: kept(assignedTo, initialTopic?.assignedTo),
           // Round-trip the original ISO timestamp when the date is unchanged, so
           // editing another field doesn't drop an imported topic's time/offset.
           dueDate:
@@ -136,7 +147,7 @@ export function BCFCreateTopicForm({
         { includeSnapshot: snapshotCapable && includeSnapshot },
       );
     },
-    [title, description, topicType, topicStatus, priority, assignedTo, dueDate, labels, includeSnapshot, snapshotCapable, initialDueDate, onSubmit],
+    [title, description, topicType, topicStatus, priority, assignedTo, dueDate, labels, includeSnapshot, snapshotCapable, initialDueDate, initialTopic, onSubmit],
   );
 
   return (
@@ -221,7 +232,7 @@ export function BCFCreateTopicForm({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {TOPIC_TYPES.map((type) => (
+              {types.filter(Boolean).map((type) => (
                 <SelectItem key={type} value={type}>
                   {type}
                 </SelectItem>
@@ -237,7 +248,7 @@ export function BCFCreateTopicForm({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {TOPIC_STATUSES.map((s) => (
+              {statuses.filter(Boolean).map((s) => (
                 <SelectItem key={s} value={s}>
                   {s}
                 </SelectItem>
@@ -253,7 +264,7 @@ export function BCFCreateTopicForm({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {PRIORITIES.map((p) => (
+              {priorities.filter(Boolean).map((p) => (
                 <SelectItem key={p} value={p}>
                   {p}
                 </SelectItem>

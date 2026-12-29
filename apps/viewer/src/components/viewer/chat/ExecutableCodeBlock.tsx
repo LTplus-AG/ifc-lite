@@ -9,8 +9,8 @@
  * Failed executions show a "Fix this" button that feeds the error
  * back to the LLM for automatic repair.
  *
- * Auto-execute: when the chat sets status to 'running' (via auto-execute toggle),
- * a useEffect triggers actual sandbox execution automatically.
+ * Only a click starts a run here: 'running' reports a run, it never requests one.
+ * The auto-execute toggle runs the editor script instead (lib/llm/script-response.ts).
  */
 
 import { memo, useCallback, useState, useEffect, useRef } from 'react';
@@ -51,8 +51,7 @@ export const ExecutableCodeBlock = memo(function ExecutableCodeBlock({
   const setScriptError = useViewerStore((s) => s.setScriptError);
   const [copied, setCopied] = useState(false);
   const [consoleOpen, setConsoleOpen] = useState(true);
-  const consoleEndRef = useRef<HTMLDivElement>(null);
-  const autoExecTriggered = useRef(false);
+  const consoleRef = useRef<HTMLDivElement>(null);
   const copiedResetTimerRef = useRef<number | null>(null);
 
   const handleRun = useCallback(async () => {
@@ -95,19 +94,6 @@ export const ExecutableCodeBlock = memo(function ExecutableCodeBlock({
     }
   }, [execute, block.code, block.index, messageId, setCodeExecResult]);
 
-  // Auto-execute: when the chat auto-execute toggle triggers a 'running' status
-  // before this component has executed, trigger actual execution
-  useEffect(() => {
-    if (result?.status === 'running' && !autoExecTriggered.current) {
-      autoExecTriggered.current = true;
-      void handleRun();
-    }
-    // Reset the flag when result goes back to idle / new result
-    if (result?.status !== 'running') {
-      autoExecTriggered.current = false;
-    }
-  }, [result?.status, handleRun]);
-
   useEffect(() => () => {
     if (copiedResetTimerRef.current !== null) {
       window.clearTimeout(copiedResetTimerRef.current);
@@ -116,7 +102,13 @@ export const ExecutableCodeBlock = memo(function ExecutableCodeBlock({
 
   // Auto-scroll console to bottom when new logs appear
   useEffect(() => {
-    consoleEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    const log = consoleRef.current;
+    if (!log) return;
+    log.scrollTop = log.scrollHeight;
+    // The message list follows too, but nothing outside the chat does.
+    const list = log.closest('[data-chat-messages]');
+    const below = list ? log.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom : 0;
+    if (list && below > 0) list.scrollTop += below;
   }, [result?.logs?.length, result?.status]);
 
   const handleCopy = useCallback(async () => {
@@ -272,7 +264,7 @@ export const ExecutableCodeBlock = memo(function ExecutableCodeBlock({
 
           {/* Console body */}
           {consoleOpen && (
-            <div className="bg-muted px-2 py-1.5 text-xs font-mono max-h-50 overflow-y-auto">
+            <div ref={consoleRef} className="bg-muted px-2 py-1.5 text-xs font-mono max-h-50 overflow-y-auto">
               {/* Running indicator */}
               {isRunning && (!hasLogs) && (
                 <div className="flex items-center gap-1.5 text-info py-0.5">
@@ -330,7 +322,6 @@ export const ExecutableCodeBlock = memo(function ExecutableCodeBlock({
                 </div>
               )}
 
-              <div ref={consoleEndRef} />
             </div>
           )}
 

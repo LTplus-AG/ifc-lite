@@ -75,6 +75,11 @@ export function isIntegerMeasure(type: string, schema: CostSchema): boolean {
   return type === 'IfcInteger' || (type === 'IfcCountMeasure' && schema === 'IFC4X3');
 }
 
+/** Refuse a whole number from 1e21 on: JavaScript spells it `1e+21`, which is no STEP INTEGER (#14818). */
+export function assertStepIntegerRange(value: number, what: string): void {
+  if (Math.abs(value) >= 1e21) throw new Error(`${what} value ${value} cannot be written as a STEP INTEGER (it must be below 1e21)`);
+}
+
 /**
  * Refuse IFC2X3 cost authoring by name, loudly.
  *
@@ -110,8 +115,11 @@ export function validateTypedValue(value: CostTypedValueInput | undefined, schem
   }
   // Rounding would silently change the caller's number: an INTEGER measure
   // given a fraction is a caller error, not something to fix up.
-  if (isIntegerMeasure(value.Type, schema) && !Number.isInteger(value.Value)) {
-    throw new Error(`${context}: ${value.Type} value must be an integer in ${schema}, got ${value.Value}`);
+  if (isIntegerMeasure(value.Type, schema)) {
+    if (!Number.isInteger(value.Value)) {
+      throw new Error(`${context}: ${value.Type} value must be an integer in ${schema}, got ${value.Value}`);
+    }
+    assertStepIntegerRange(value.Value, `${context}: ${value.Type}`);
   }
 }
 

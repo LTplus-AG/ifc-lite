@@ -64,7 +64,46 @@ interface StoreState {
 }
 type StoreHandle = { getState(): StoreState; setState(patch: object): void };
 
+/**
+ * The location map next to the model needs a WebGL context and compiles its own
+ * shaders seconds after the scene has settled. With CI's software graphics either
+ * one blocks the page for up to 30 s, longer than any check here waits. Nothing in
+ * this file looks at the map, so it gets the "no WebGL" answer and is not drawn;
+ * the model is drawn with WebGPU.
+ */
+async function withoutLocationMap(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext as (this: HTMLCanvasElement, kind: string, options?: unknown) => RenderingContext | null;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, options?: unknown) {
+      return kind === 'webgl2' ? null : getContext.call(this, kind, options);
+    } as typeof HTMLCanvasElement.prototype.getContext;
+  });
+}
+
+/**
+ * Wait until the page draws again: five frames in a row without a pause. After a
+ * load or a new cut, software graphics can take longer for the 3D view than any
+ * check here waits, and until then no control or label can appear.
+ */
+async function untilPageDraws(page: Page): Promise<void> {
+  const draws = await page.evaluate(() => new Promise<boolean>((resolve) => {
+    const start = performance.now();
+    let last = start, quick = 0;
+    const tick = () => {
+      const now = performance.now();
+      quick = now - last < 250 ? quick + 1 : 0;
+      last = now;
+      if (quick >= 5) resolve(true);
+      else if (now - start > 60000) resolve(false);
+      else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }));
+  expect(draws, 'the page draws frames without a pause within 60 s').toBe(true);
+}
+
 async function loadFixture(page: Page): Promise<void> {
+  await withoutLocationMap(page);
   await page.goto('/');
   await page.waitForFunction((key) => !!(globalThis as Record<string, unknown>)[key], STORE);
   await page.locator('input[type="file"]').first().setInputFiles(join(process.cwd(), FIXTURE));
@@ -72,7 +111,12 @@ async function loadFixture(page: Page): Promise<void> {
     const store = (globalThis as Record<string, StoreHandle>)[key];
     return store.getState().models.size > 0;
   }, STORE, { timeout: 120000 });
-  await page.waitForTimeout(1500);
+  await page.waitForFunction((key) => {
+    const g = globalThis as Record<string, unknown>;
+    const s = (g[key] as { getState(): { loading: boolean; geometryStreamingActive: boolean } }).getState();
+    return !s.loading && !s.geometryStreamingActive && (g.__ifc_lite_scene_settled__ as (() => boolean) | undefined)?.();
+  }, STORE, { timeout: 90000 });
+  await untilPageDraws(page);
 }
 
 function getState(page: Page): Promise<StoreState> {
@@ -105,6 +149,7 @@ async function placeSectionPlane(page: Page): Promise<void> {
       },
     });
   }, { key: STORE, normal: PLANE_NORMAL, distance: PLANE_DISTANCE });
+  await untilPageDraws(page);
 }
 
 async function placeMeasurement(page: Page): Promise<void> {
@@ -114,6 +159,7 @@ async function placeMeasurement(page: Page): Promise<void> {
       measurements: [{ id: 'e2e-5893-measurement', start, end, distance: 2 }],
     });
   }, { key: STORE, start: MEASURE_START, end: MEASURE_END });
+  await untilPageDraws(page);
 }
 
 test.describe('#5893 section cut and measurements are lasting scene state', () => {

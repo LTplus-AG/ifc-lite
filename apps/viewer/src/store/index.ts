@@ -58,6 +58,7 @@ import { createCesiumSlice, type CesiumSlice } from './slices/cesiumSlice.js';
 import { createGlobePlacementSlice, type GlobePlacementSlice } from './slices/globePlacementSlice.js';
 import { createSolarSlice, type SolarSlice } from './slices/solarSlice.js';
 import { createSiteContextSlice, type SiteContextSlice } from './slices/siteContextSlice.js';
+import { createSiteRoadsSlice, type SiteRoadsSlice } from './slices/siteRoadsSlice.js';
 import { createFloodCheckSlice, type FloodCheckSlice } from './slices/floodCheckSlice.js';
 import { createLcaSlice, type LcaSlice } from './slices/lcaSlice.js';
 import { createEnvironmentSlice, type EnvironmentSlice } from './slices/environmentSlice.js';
@@ -82,9 +83,11 @@ import { createModelTagsSlice, type ModelTagsSlice } from './slices/modelTagsSli
 import { withPlacementHistory } from './placement-history.js';
 import { withVisibilityOwnershipInvalidation } from './visibility-invalidation.js';
 import { withStoreChurnCounters } from './perf-churn.js';
+import { withKeyedStateCopy } from './state-copy.js';
 import { registerSidebarExclusivity, registerHierarchyLeftSync, registerDrawingInspectorSheetSync, reconcileInitialStoreSync } from './store-sync.js';
 import { registerOverlayThemeSync } from '@/lib/viewport-ui/overlay-theme-sync';
 import { registerIdsLocaleSync } from './ids-locale-sync.js';
+import { registerAnnotationsStorageSync } from './annotations-storage-sync.js';
 
 // Re-export types for consumers
 export type * from './types.js';
@@ -184,7 +187,7 @@ export type ViewerState = AppearanceSlice & LoadingSlice &
   ScriptSlice &
   ChatSlice &
   CesiumSlice & GlobePlacementSlice &
-  SolarSlice & SiteContextSlice & FloodCheckSlice & LcaSlice &
+  SolarSlice & SiteContextSlice & SiteRoadsSlice & FloodCheckSlice & LcaSlice &
   EnvironmentSlice &
   ScheduleSlice &
   PlaybackSlice &
@@ -208,8 +211,9 @@ export type ViewerState = AppearanceSlice & LoadingSlice &
  * `store/visibility-invalidation.ts` for why that is a middleware rather than a
  * helper each writing action remembers to call. `withStoreChurnCounters`
  * (outermost) counts writes and subscriber notifications under ?perfTrace=1 (#6957).
+ * `withKeyedStateCopy` builds each new state without enumerating the old one.
  */
-const createViewerStore = () => create<ViewerState>()(withStoreChurnCounters(withVisibilityOwnershipInvalidation(withPlacementHistory((...args) => ({
+const createViewerStore = () => create<ViewerState>()(withStoreChurnCounters(withKeyedStateCopy(withVisibilityOwnershipInvalidation(withPlacementHistory((...args) => ({
   // Spread all slices
   ...createLoadingSlice(...args),
   ...createSelectionSlice(...args),
@@ -250,7 +254,7 @@ const createViewerStore = () => create<ViewerState>()(withStoreChurnCounters(wit
   ...createCesiumSlice(...args),
   ...createGlobePlacementSlice(...args),
   ...createSolarSlice(...args),
-  ...createSiteContextSlice(...args),
+  ...createSiteContextSlice(...args), ...createSiteRoadsSlice(...args),
   ...createFloodCheckSlice(...args),
   ...createLcaSlice(...args),
   ...createEnvironmentSlice(...args),
@@ -274,7 +278,7 @@ const createViewerStore = () => create<ViewerState>()(withStoreChurnCounters(wit
   ...createAppearanceSlice(...args),
 
   ...createViewerActions(...args),
-})))));
+}))))));
 
 export function getViewerStoreApi(): ViewerStoreApi {
   const existing = peekViewerStore();
@@ -289,6 +293,7 @@ export function getViewerStoreApi(): ViewerStoreApi {
   registerOverlayThemeSync(store); // `--overlay-*` on <html> follow `theme` in every app that holds the store (#5490)
   registerWorkflowArtifactInvalidation(store);
   registerIdsLocaleSync(store);
+  registerAnnotationsStorageSync(store); // pins saved or deleted in another tab (#15622)
   reconcileInitialStoreSync(store);
   return store;
 }

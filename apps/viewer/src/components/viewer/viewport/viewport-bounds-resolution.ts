@@ -10,6 +10,7 @@ import { createPlacedEntityBoundsLookup, placedBoundsExcludingTypes } from '@/li
 import { useViewerStore, resolveEntityRef } from '@/store';
 import { isGeometryLoadStreaming } from '@/lib/pick-gating';
 import { combineEntityBounds, fitAllBounds, hiddenModelIds, instancedPassDrawn, noModelShown } from '@/lib/visibility/visible-bounds';
+import { opfsFlatEntityIds } from '@/services/opfs-cache/opfs-analysis-backing';
 import { gaussianFitBox } from '@/hooks/ingest/gaussianAssets';
 import { typeNameOfGlobalId, toGlobalIdFromModels } from '@/store/globalId';
 import { expandToGeometryBearingIds } from '../../../utils/aggregation.js';
@@ -26,6 +27,20 @@ export interface ViewportBoundsContext {
   hiddenEntitiesRef: RefObject<Set<number>>;
   isolatedEntitiesRef: RefObject<Set<number> | null>;
   ifcDataStoreRef: RefObject<IfcDataStore | null>;
+}
+
+/**
+ * The whole model for Home, the preset views and the Fit All fallback. A large
+ * streamed model has no meshes, so nothing fills `geometryBoundsRef` for it:
+ * its tile layer knows the box, drawn tiles included (#14545).
+ */
+export function wholeModelBounds(
+  ctx: Pick<ViewportBoundsContext, 'rendererRef' | 'geometryBoundsRef'>,
+): BoundingBox3D {
+  const streamed = ctx.rendererRef.current?.getExternalTileLayer?.()?.getBounds?.();
+  if (!streamed) return ctx.geometryBoundsRef.current;
+  const { min, max } = streamed;
+  return { min: { x: min[0], y: min[1], z: min[2] }, max: { x: max[0], y: max[1], z: max[2] } };
 }
 
 const BUILDING_EXTENT_EXCLUDED_TYPES = new Set(['IfcSite', 'IfcSpace']);
@@ -94,6 +109,16 @@ export function resolveRenderableIds(
   return resolved;
 }
 
+/** Elements with a flat shape: those in memory and, of a reopened model, those in its stored copy. `boundsOf` knows both. */
+function* flatCandidates(ctx: Pick<ViewportBoundsContext, 'geometryRef'>): IterableIterator<{ expressId: number; ifcType?: string }> {
+  yield* ctx.geometryRef.current ?? [];
+  const { models } = useViewerStore.getState();
+  for (const { id: modelId, ifcDataStore: store } of models.values()) {
+    if (!store) continue;
+    for (const id of opfsFlatEntityIds(store)) yield { expressId: toGlobalIdFromModels(models, modelId, id), ifcType: store.entities.getTypeName(id) };
+  }
+}
+
 /**
  * Fit All: visible elements of shown models.
  * Home (`elementVisibility` false): every element of shown models, untrimmed;
@@ -107,8 +132,9 @@ export function computeSceneFitBounds(
   const directFit = visibleDirectSnapshotFit(renderer.getScene());
   return fitAllBounds({
     directSnapshotBounds: elementVisibility ? directFit?.fitBounds : directFit?.sceneBounds,
-    meshes: ctx.geometryRef.current ?? [],
-    wholeScene: ctx.geometryBoundsRef.current,
+    // Without an isolation the snapshot's own box covers the stored shapes.
+    meshes: elementVisibility && ctx.isolatedEntitiesRef.current ? flatCandidates(ctx) : ctx.geometryRef.current ?? [],
+    wholeScene: wholeModelBounds(ctx),
     typeOf: (id) => typeNameOfGlobalId(useViewerStore.getState(), id, ctx.ifcDataStoreRef.current),
     instancedIds: ctx.rendererRef.current?.getScene().getInstancedEntityIds() ?? [],
     instancedDrawn: instancedPassDrawn(useViewerStore.getState()),
@@ -183,5 +209,5 @@ export function computeBuildingExtentBounds(
   // When any model is hidden, never fall back to unfiltered whole-scene/GPU bounds; use shown-only scene fit (#13182).
   return bounds ?? (inHiddenModel
     ? computeSceneFitBounds(ctx, renderer, false)
-    : (ctx.rendererRef.current?.getModelBounds() ?? ctx.geometryBoundsRef.current));
+    : (ctx.rendererRef.current?.getModelBounds() ?? wholeModelBounds(ctx)));
 }

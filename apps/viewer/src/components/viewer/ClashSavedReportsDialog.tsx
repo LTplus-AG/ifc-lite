@@ -39,8 +39,13 @@ export function useClashSavedReportsAction(): { action: PanelHeaderAction; dialo
     consumed.current = requested;
     show();
   }, [requested, show]);
+  const changeOpen = useCallback((next: boolean): void => {
+    setOpen(next);
+    // The request is served once its dialog closes; a later mount must not replay it.
+    if (!next && useLibraryFocus.getState().target?.kind === 'clash-report') useLibraryFocus.setState({ target: null });
+  }, []);
   return {
     action: { id: 'clash-saved-reports', label: t('clashTools.savedReports.triggerTooltip'), icon: <Save className="h-4 w-4" />, onSelect: show },
-    dialog: Content ? <Content open={open} onOpenChange={setOpen} /> : null,
+    dialog: Content ? <Content open={open} onOpenChange={changeOpen} /> : null,
   };
 }

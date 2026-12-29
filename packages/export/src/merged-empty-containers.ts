@@ -67,6 +67,8 @@ export interface EmptyContainerModelView {
   /** Local express id → final express id, for containers unified onto an
    *  earlier model's (the spatial-unification remap). */
   sharedRemap: ReadonlyMap<number, number>;
+  /** Containers the merge keeps apart although an earlier model has their GlobalId (`unifySpatialEntities`). */
+  apart?: ReadonlySet<number>;
   /** Express-id offset applied to this model in the merged file. */
   offset: number;
   /** True when the model unifies into the first model's project / unit space. */
@@ -210,7 +212,7 @@ function canonicalContainers(
       continue;
     }
     const finalId = localId + view.offset;
-    if (!view.compatible) {
+    if (!view.compatible || view.apart?.has(localId)) {
       canon.set(localId, finalId);
       continue;
     }

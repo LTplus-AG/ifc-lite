@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use super::color::resolve_color_via_styles;
 use super::primitives::{SymbolicText};
-use super::transform::{compose_transforms, parse_axis2_placement_2d, Transform2D};
+use super::transform::{compose_transforms, is_refused, parse_axis2_placement_2d, Transform2D};
 
 // ────────────────────────────────────────────────────────────────────────────
 // Text extraction (IfcTextLiteral / IfcTextLiteralWithExtent).
@@ -48,14 +48,21 @@ pub(super) fn extract_text_literal(
 
     const CAP_TO_BOX_RATIO: f64 = 0.7;
     const FALLBACK_CAP_HEIGHT_M: f64 = 0.18;
-    let height_model_units = if item.ifc_type == IfcType::IfcTextLiteralWithExtent {
+    let fallback_height = FALLBACK_CAP_HEIGHT_M / unit_scale.max(1e-6);
+    let extent_ref = if item.ifc_type == IfcType::IfcTextLiteralWithExtent {
         item.ref_at(slot::IfcTextLiteralWithExtent::EXTENT)
-            .and_then(|extent_ref| decoder.decode_by_id(extent_ref).ok())
-            .and_then(|extent| extent.get(slot::IfcPlanarExtent::SIZE_IN_Y.index()).and_then(|a| a.as_float()))
-            .map(|h| h * CAP_TO_BOX_RATIO)
-            .unwrap_or(FALLBACK_CAP_HEIGHT_M / unit_scale.max(1e-6))
     } else {
-        FALLBACK_CAP_HEIGHT_M / unit_scale.max(1e-6)
+        None
+    };
+    let height_model_units = match extent_ref.map(|r| decoder.decode_by_id(r)) {
+        Some(Ok(extent)) => extent
+            .get(slot::IfcPlanarExtent::SIZE_IN_Y.index())
+            .and_then(|a| a.as_float())
+            .map_or(fallback_height, |h| h * CAP_TO_BOX_RATIO),
+        // A refused extent drops the text (#7678 D15) rather than drawing it
+        // at a fabricated default height.
+        Some(Err(e)) if is_refused(&e) => return,
+        Some(Err(_)) | None => fallback_height,
     };
 
     let alignment = if item.ifc_type == IfcType::IfcTextLiteralWithExtent {
@@ -85,6 +92,14 @@ pub(super) fn extract_text_literal(
     // only a non-finite scale falls back. The direction below needs the stricter
     // positive test, since it divides.
     let text_scale = if raw_scale.is_finite() { raw_scale } else { 1.0 };
+    // The glyph height has to pick that same scale up here: a height never
+    // passes through `transform_point`. A finite f64 past f32's range (or a
+    // negative extent) is no glyph height; serialized it would be JSON `null`,
+    // which `SymbolicDataWithProvenance` cannot read back from a cache.
+    let height = (height_model_units * unit_scale * text_scale) as f32;
+    if !(height.is_finite() && height >= 0.0) {
+        return;
+    }
     // Only the X-axis column (m00, m10) feeds the direction — NOT the Y
     // column, which is where a mirroring MappingTarget's reflection lives
     // (see `resolve_mapping_target`). Glyphs therefore stay
@@ -120,9 +135,7 @@ pub(super) fn extract_text_literal(
         // degenerate transform) falls back to +X rather than emitting NaN.
         dir_x: dir.0,
         dir_y: dir.1,
-        // The glyph height has to pick that same scale up here: a height never
-        // passes through `transform_point`.
-        height: (height_model_units * unit_scale * text_scale) as f32,
+        height,
         content,
         alignment,
         world_y: rebase.elevation(composed.tz),

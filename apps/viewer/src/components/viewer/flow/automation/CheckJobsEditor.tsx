@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { automationInput, automationButton } from './editor-styles';
+import { refusalFrom, RefusalError, shownRefusal, type Refusal } from '@/lib/refusal';
+import { detailedFlowRefusal, flowError, parsedForFlow } from '@/lib/flow/flow-refusals';
 import { FLOW_FILE_INPUT } from '../flow-button';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -35,7 +37,7 @@ export function CheckJobsEditor({ value, onChange, slots, kind, scopeKey }: {
   value: unknown; onChange: (value: readonly CheckJob[]) => void; slots: readonly string[]; kind: 'validation' | 'comparison'; scopeKey: string;
 }) {
   const { t } = useTranslation();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Refusal | null>(null);
   const jobs = Array.isArray(value) ? value.filter((job): job is CheckJob =>
     job !== null && typeof job === 'object' && typeof job.id === 'string' && typeof job.enabled === 'boolean'
     && job.source !== null && typeof job.source === 'object'
@@ -51,23 +53,23 @@ export function CheckJobsEditor({ value, onChange, slots, kind, scopeKey }: {
     const importingId = jobs[index].id;
     const importingSource = jobs[index].source;
     try {
-      if (file.size > 10 * 1024 * 1024) throw new Error('Resource exceeds 10 MiB');
+      if (file.size > 10 * 1024 * 1024) throw flowError('resourceSize', { name: file.name });
       const text = await file.text();
       if (!stillMountedInScope()) return;
       let parsed: unknown;
-      if (kind === 'validation' && file.name.toLowerCase().endsWith('.ids')) { parseIDS(text); parsed = text; }
+      if (kind === 'validation' && file.name.toLowerCase().endsWith('.ids')) { parsedForFlow(() => parseIDS(text), 'checkFile', { name: file.name }); parsed = text; }
       else {
-        parsed = JSON.parse(text);
-        if (kind === 'comparison') validateComparisonRecipe(parsed);
-        else { const rules = parseRuleSetFile(parsed); if (!rules.ok) throw new Error(rules.error); }
+        parsed = parsedForFlow(() => JSON.parse(text) as unknown, 'resourceJson', { name: file.name });
+        if (kind === 'comparison') parsedForFlow(() => validateComparisonRecipe(parsed), 'checkFile', { name: file.name });
+        else { const rules = parseRuleSetFile(parsed); if (!rules.ok) throw new RefusalError(detailedFlowRefusal(rules.error, 'checkFile', { name: file.name })); }
       }
-      if (!latest.current.jobs.some((job) => job.id === importingId && job.source === importingSource && job.source.kind === 'embedded')) throw new Error('The check changed while importing; select the file again.');
+      if (!latest.current.jobs.some((job) => job.id === importingId && job.source === importingSource && job.source.kind === 'embedded')) throw flowError('checkChanged');
       latest.current.onChange(latest.current.jobs.map((job) => job.id === importingId ? { ...job, source: { kind: 'embedded' as const, value: parsed, name: file.name } } : job));
       setError(null);
-    } catch (cause) { if (stillMountedInScope()) setError(cause instanceof Error ? cause.message : String(cause)); }
+    } catch (cause) { if (stillMountedInScope()) setError(refusalFrom(cause)); }
   };
   return <div className="space-y-2">
-    {error && <output className="text-destructive">{error}</output>}
+    {error && <output className="text-destructive">{shownRefusal(error, t)}</output>}
     {jobs.map((job, index) => {
       const parsed = job.source.kind === 'embedded' && typeof job.source.value !== 'string' ? parseRuleSetFile(job.source.value) : null;
       const referenced = parsed?.ok ? collectRuleTagIds(parsed.file) : [];

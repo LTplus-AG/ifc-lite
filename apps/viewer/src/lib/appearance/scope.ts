@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { ViewerState } from '@/store';
+import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
 import type { AppearanceCatalog } from './planner-types.js';
 import type { AppearanceScope } from '@/components/viewer/appearance/types.js';
 
@@ -23,6 +24,12 @@ export function appearanceOwners(state: ViewerState, modelId: string) {
     const ids = mesh.entityIds ? new Set(mesh.entityIds) : [mesh.expressId];
     for (const globalId of ids) {
       const ref = state.resolveGlobalIdFromModels(globalId);
+      if (ref?.modelId === modelId) products.add(ref.expressId);
+    }
+  }
+  if (model) {
+    for (const stored of storedFlatElements(state, model)) {
+      const ref = state.resolveGlobalIdFromModels(stored.globalId);
       if (ref?.modelId === modelId) products.add(ref.expressId);
     }
   }

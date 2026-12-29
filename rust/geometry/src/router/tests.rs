@@ -667,6 +667,21 @@ END-ISO-10303-21;
         }
     }
 
+    /// A position too far out for an `f32` is no real place: however many
+    /// samples sit there, the offset is the median of the others.
+    #[test]
+    fn positions_past_the_f32_range_do_not_outvote_real_ones() {
+        let far = (0.0, 0.0, 1.0e39);
+        let survey = (2_600_010.0, 1_200_020.0, 400.0);
+        let offset = GeometryRouter::rtc_offset_from_translations;
+        assert_eq!(offset(&[(1.0, 2.0, 3.0), far]), (0.0, 0.0, 0.0), "a building at the origin needs no shift");
+        assert_eq!(offset(&[far, survey, (-1.0e39, 0.0, 0.0), far]), survey);
+        // Large, but an `f32` holds it: it votes as before.
+        assert_eq!(offset(&[(0.0, 0.0, 0.0), (1.0e30, 0.0, 0.0)]), (1.0e30, 0.0, 0.0));
+        // Nothing else to go by: the elements keep their common offset.
+        assert_eq!(offset(&[far, far]), far);
+    }
+
     /// #4934 review: a placement exactly AT `LARGE_COORD_THRESHOLD_METERS`
     /// (1000 m) used to read as "not near origin" under a strict `< 1000`
     /// gate on the vertex-probe condition, fall through UNPROBED, and then

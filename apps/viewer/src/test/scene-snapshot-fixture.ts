@@ -11,10 +11,17 @@
  */
 
 import assert from 'node:assert/strict';
+import { Blob as NativeBlob } from 'node:buffer';
 import { createLoadTracer, type LoadTrace } from '@ifc-lite/load-trace';
 import { decodeSceneSnapshot } from '@ifc-lite/renderer';
 import { setCached } from '../services/ifc-cache.js';
 import type { SnapshotEntry } from '../hooks/sceneSnapshotWrite.js';
+
+// happy-dom replaces globalThis.Blob with a plain JS class that Node's
+// structuredClone (used by fake-indexeddb) strips to an empty Object, losing
+// `instanceof Blob` and `.size`. Restore Node's cloneable Blob so IndexedDB
+// round-trips match real browsers for these snapshot tests.
+Object.defineProperty(globalThis, 'Blob', { configurable: true, writable: true, value: NativeBlob });
 
 /** A committed entry for `key`, with a shard section location to carry into the snapshot. */
 export async function entryOf(key: string): Promise<SnapshotEntry> {

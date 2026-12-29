@@ -5,8 +5,8 @@
 /** Spatial f32-safe batching for LandXML terrain faces. */
 
 import { MAX_RENDER_FRAME_LOCAL_EXTENT_METRES } from './landXmlRenderFrame.js';
-import type { Bounds3D } from '../../utils/localParsingUtils.js';
 import type { LandXmlTinSurface } from './landXmlSemantics.js';
+import { buildLandXmlSurfacePointIndex, type LandXmlWorldPoint } from './landXmlSurfaceMesh.js';
 
 /**
  * Split connected terrain faces into f32-safe draw batches before choosing a
@@ -19,50 +19,54 @@ export function precisionFaceBatches(
   faces: LandXmlTinSurface['faces'],
   linearScale: number,
   elevationScale: number,
+  worldById?: ReadonlyMap<string, LandXmlWorldPoint>,
 ): Array<LandXmlTinSurface['faces']> {
-  const points = new Map(surface.points.map((point) => [point.id, {
-    x: point.easting * linearScale,
-    y: point.elevation * elevationScale,
-    z: -point.northing * linearScale,
-  }]));
-  const fits = (bounds: Bounds3D): boolean => Math.max(
-    bounds.max.x - bounds.min.x,
-    bounds.max.y - bounds.min.y,
-    bounds.max.z - bounds.min.z,
-  ) <= MAX_RENDER_FRAME_LOCAL_EXTENT_METRES;
-  const faceBounds = (face: LandXmlTinSurface['faces'][number]): Bounds3D | null => {
-    const vertices = face.map((id) => points.get(id));
-    if (vertices.some((point) => point === undefined)) return null;
-    const valid = vertices as Array<{ x: number; y: number; z: number }>;
-    if (!valid.every((point) => Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z))) return null;
-    return {
-      min: { x: Math.min(...valid.map((point) => point.x)), y: Math.min(...valid.map((point) => point.y)), z: Math.min(...valid.map((point) => point.z)) },
-      max: { x: Math.max(...valid.map((point) => point.x)), y: Math.max(...valid.map((point) => point.y)), z: Math.max(...valid.map((point) => point.z)) },
-    };
-  };
+  const points = worldById ?? buildLandXmlSurfacePointIndex(surface, linearScale, elevationScale).worldById;
   const batches: Array<LandXmlTinSurface['faces']> = [];
   let batch: LandXmlTinSurface['faces'] = [];
-  let bounds: Bounds3D | null = null;
-  for (const face of faces) {
-    const next = faceBounds(face);
-    if (next === null) {
+  let hasBounds = false;
+  let bMinX = 0, bMinY = 0, bMinZ = 0;
+  let bMaxX = 0, bMaxY = 0, bMaxZ = 0;
+  for (let i = 0; i < faces.length; i++) {
+    const face = faces[i]!;
+    const a = points.get(face[0]);
+    const b = points.get(face[1]);
+    const c = points.get(face[2]);
+    if (
+      a === undefined || b === undefined || c === undefined
+      || !Number.isFinite(a.x) || !Number.isFinite(a.y) || !Number.isFinite(a.z)
+      || !Number.isFinite(b.x) || !Number.isFinite(b.y) || !Number.isFinite(b.z)
+      || !Number.isFinite(c.x) || !Number.isFinite(c.y) || !Number.isFinite(c.z)
+    ) {
       if (batch.length) batches.push(batch);
       batches.push([face]);
       batch = [];
-      bounds = null;
+      hasBounds = false;
       continue;
     }
-    const merged: Bounds3D = bounds === null ? next : {
-      min: { x: Math.min(bounds.min.x, next.min.x), y: Math.min(bounds.min.y, next.min.y), z: Math.min(bounds.min.z, next.min.z) },
-      max: { x: Math.max(bounds.max.x, next.max.x), y: Math.max(bounds.max.y, next.max.y), z: Math.max(bounds.max.z, next.max.z) },
-    };
-    if (batch.length > 0 && !fits(merged)) {
+    const fMinX = Math.min(a.x, b.x, c.x);
+    const fMinY = Math.min(a.y, b.y, c.y);
+    const fMinZ = Math.min(a.z, b.z, c.z);
+    const fMaxX = Math.max(a.x, b.x, c.x);
+    const fMaxY = Math.max(a.y, b.y, c.y);
+    const fMaxZ = Math.max(a.z, b.z, c.z);
+    const mMinX = hasBounds ? Math.min(bMinX, fMinX) : fMinX;
+    const mMinY = hasBounds ? Math.min(bMinY, fMinY) : fMinY;
+    const mMinZ = hasBounds ? Math.min(bMinZ, fMinZ) : fMinZ;
+    const mMaxX = hasBounds ? Math.max(bMaxX, fMaxX) : fMaxX;
+    const mMaxY = hasBounds ? Math.max(bMaxY, fMaxY) : fMaxY;
+    const mMaxZ = hasBounds ? Math.max(bMaxZ, fMaxZ) : fMaxZ;
+    if (batch.length > 0 && !(Math.max(mMaxX - mMinX, mMaxY - mMinY, mMaxZ - mMinZ) <= MAX_RENDER_FRAME_LOCAL_EXTENT_METRES)) {
       batches.push(batch);
       batch = [face];
-      bounds = next;
+      bMinX = fMinX; bMinY = fMinY; bMinZ = fMinZ;
+      bMaxX = fMaxX; bMaxY = fMaxY; bMaxZ = fMaxZ;
+      hasBounds = true;
     } else {
       batch.push(face);
-      bounds = merged;
+      bMinX = mMinX; bMinY = mMinY; bMinZ = mMinZ;
+      bMaxX = mMaxX; bMaxY = mMaxY; bMaxZ = mMaxZ;
+      hasBounds = true;
     }
   }
   if (batch.length) batches.push(batch);

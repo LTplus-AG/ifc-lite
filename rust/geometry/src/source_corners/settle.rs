@@ -40,10 +40,23 @@ impl Mesh {
     /// Drop triangles with two ends at one point.
     fn drop_collapsed(&mut self) {
         let count = self.positions.len() / 3;
-        let kept = self.indices.chunks_exact(3).filter(|t| {
-            t.iter().any(|&i| i as usize >= count) || edges(self, t).count() == 3
-        });
-        self.indices = kept.flatten().copied().collect();
+        let restored_set = self.restored_index_set();
+        let mut new_restored = Vec::new();
+        let mut kept = Vec::with_capacity(self.indices.len());
+        for (n, t) in self.indices.chunks_exact(3).enumerate() {
+            if t.iter().any(|&i| i as usize >= count) || edges(self, t).count() == 3 {
+                if let Some(ref set) = restored_set {
+                    if set.contains(&(n as u32)) {
+                        new_restored.push((kept.len() / 3) as u32);
+                    }
+                }
+                kept.extend_from_slice(t);
+            }
+        }
+        if restored_set.is_some() {
+            self.restored_needles = new_restored;
+        }
+        self.indices = kept;
     }
 
     /// Merge the ends of the shortest side of every triangle that is no larger

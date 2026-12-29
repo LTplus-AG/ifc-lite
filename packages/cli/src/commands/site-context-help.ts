@@ -16,6 +16,7 @@ export const SITE_CONTEXT_HELP = `
     ifc-lite site-context --import-city-model source.city.json --out context.glb [--json]
     ifc-lite site-context --import-footprints prepared.json --target-crs EPSG:32632 [--massing planar|source-heights|estimated] --out context.glb [--json]
     ifc-lite site-context --plan-corridor corridor.json --out plan.json [--json]
+    ifc-lite site-context --earthworks request.json --out report.json [--out-landxml graded.xml] [--json]
     ifc-lite site-context --solar-shadow request.json --out report.json [--json]
     ifc-lite site-context --certify-controls request.json --out receipt.json [--json]
     ifc-lite site-context --camera-trace trace.json --tileset-origin https://tiles.example --out report.json [--json]
@@ -38,6 +39,10 @@ export const SITE_CONTEXT_HELP = `
     --import-city-model F  Prepare local CityJSON or .gml CityGML as a format-2 snapshot offline
     --import-footprints F Import a prepared footprint intermediate (--massing planar|source-heights|estimated)
     --plan-corridor F   Plan bounded corridor windows across qualified frames via shared Rust core
+    --earthworks F      Compute analytical cut/fill volumes, graded TIN mesh and optional LandXML 1.2.
+                        Cut, fill and net are for the pads only; the slopes around them are separate
+    --out-landxml F     Optional LandXML 1.2 TIN file written alongside --earthworks, stamped with the
+                        current UTC date and time unless the request sets landxml_date and landxml_time
     --solar-shadow F    Run neighborhood solar/shadow occlusion analysis (Context-on-BIM & Right-to-Light)
     --certify-controls F Certify survey control residuals and emit a deterministic SHA-256 placement receipt
     --target-crs EPSG:N  Required projected metre CRS for --import-footprints; conversion accuracy unknown

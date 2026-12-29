@@ -743,6 +743,12 @@ export class IfcAPI {
      */
     exportObj(content: Uint8Array | number[], include_normals: boolean, hidden: Uint32Array | number[], isolated?: Uint32Array | number[] | null): Uint8Array;
     /**
+     * [`Self::export_step`] with the warnings of the export (#14870), one text
+     * per thing the file holds otherwise than given: a fraction rounded for a
+     * whole-number property, a value the target schema has no place for.
+     */
+    exportStepWithWarnings(content: Uint8Array | number[], schema: string, included: Uint32Array | number[] | null | undefined, mutations_json: string): { content: Uint8Array; warnings: string[] };
+    /**
      * Re-serialize the model in `content` to STEP/IFC UTF-8 bytes.
      *
      * Returned as UTF-8 bytes (`Uint8Array`) so output is not capped by the
@@ -834,6 +840,10 @@ export class IfcAPI {
      * deliberately use `LandXmlError::Display`, including its stable LXML code.
      */
     parseLandXmlTinBytes(data: Uint8Array | number[]): LandXmlTinDocumentJs;
+    /**
+     * Decode one normalized 3DBAG CityJSON page for display using its declared source grid.
+     */
+    parseThreeDBagCityJsonBytes(bytes: Uint8Array | number[]): string;
     /**
      * Create a calibrated image annotation through canonical native geometry.
      * Input is AnnotationPlaneRequest; output UTF-8 AnnotationPlanePlan JSON.
@@ -1548,6 +1558,7 @@ export interface InitOutput {
     readonly ifcapi_exportMerged: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly ifcapi_exportObj: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly ifcapi_exportStep: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
+    readonly ifcapi_exportStepWithWarnings: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
     readonly ifcapi_exportUsd: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_extractSweptDiskDescriptions: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_extrusionDefinitions: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
@@ -1559,6 +1570,7 @@ export interface InitOutput {
     readonly ifcapi_parseLandXmlSourceBytes: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_parseLandXmlSourceBytesWithOptions: (a: number, b: number, c: number, d: number, e: any) => void;
     readonly ifcapi_parseLandXmlTinBytes: (a: number, b: number, c: number, d: number) => void;
+    readonly ifcapi_parseThreeDBagCityJsonBytes: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_planAnnotationPlane: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_planAppearance: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_planCapturedMesh: (a: number, b: number, c: number, d: number, e: number, f: number) => void;

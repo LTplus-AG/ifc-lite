@@ -10,6 +10,7 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import { compactRow, COMPACT_RECORD_BYTES, type CompactRef } from '@ifc-lite/geometry/compact';
+import type { PrecisionBucket } from './scene-bucket-routing.js';
 import type { RenderPipeline } from './pipeline.js';
 import type { BatchedMesh } from './types.js';
 import type { ChunkAnchorSource } from './chunk-grid.js';
@@ -34,6 +35,9 @@ export interface SceneCompactHost {
   streamedBucketKeys: ReadonlySet<string>;
   meshQueue: MeshData[];
   meshDataMap: Map<number, MeshData[]>;
+  meshDataBucket: Map<MeshData, PrecisionBucket>;
+  boundingBoxes?: ReadonlyMap<number, unknown>;
+  flatBoundsUnfolded?: Set<number>;
   modelTranslations: { isPlaced(modelIndex: number): boolean; placeMesh(mesh: MeshData): MeshData };
   /** Each model's bucket frame once its batches set it (compact-frames.ts: pages draw in it). */
   sharedFrameOrigins: Map<number, [number, number, number]>;
@@ -46,7 +50,7 @@ export interface SceneCompactHost {
   appendToBatches(meshes: MeshData[], device: GPUDevice, pipeline: RenderPipeline, isStreaming: boolean, sourceCounted: boolean): void;
   /** `appendToBatches`' own per-mesh rule: whether it would skip `mesh` (placed origin past f32 range). */
   refusesBucketPath(mesh: MeshData): boolean;
-  bumpPickGeometryRevision(): void;
+  bumpPickGeometryRevision(hits?: 'void' | 'keep'): void;
   /** Bucket batches build LOD1 ranges (`Scene.setLodBuildsEnabled`): pages then build theirs (compact-lod.ts). */
   lodBuildsEnabled: boolean;
   /** The Scene's buckets (key, possibly with a `#N` overflow suffix): their f32 meshes. */

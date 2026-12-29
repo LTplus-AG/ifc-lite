@@ -458,3 +458,36 @@ fn flat_bspline_face_with_knots_too_short_for_its_net_draws_nothing() {
         assert!(take_face_refused().is_empty(), "{case}: no refusal");
     }
 }
+
+#[test]
+fn revolution_face_through_its_apex_keeps_its_partial_span_a068() {
+    // A 90° dome wedge about +Z over θ ∈ [3π/4, 5π/4], its loop running
+    // through the apex on the axis. The apex used to count as θ = 0, split
+    // the empty gap and sweep the wedge 225° into it.
+    let (c, s) = (std::f64::consts::FRAC_1_SQRT_2, std::f64::consts::FRAC_1_SQRT_2);
+    let source = format!("#1=IFCADVANCEDFACE((#2),#10,.T.);#2=IFCFACEOUTERBOUND(#3,.T.);\n\
+        #3=IFCEDGELOOP((#21,#22,#23));\n\
+        #21=IFCORIENTEDEDGE(*,*,#51,.T.);#22=IFCORIENTEDEDGE(*,*,#52,.T.);#23=IFCORIENTEDEDGE(*,*,#53,.T.);\n\
+        #51=IFCEDGECURVE(#31,#32,$,.T.);#52=IFCEDGECURVE(#32,#33,$,.T.);#53=IFCEDGECURVE(#33,#31,$,.T.);\n\
+        #31=IFCVERTEXPOINT(#41);#32=IFCVERTEXPOINT(#42);#33=IFCVERTEXPOINT(#43);\n\
+        #41=IFCCARTESIANPOINT((0.,0.,1.));#42=IFCCARTESIANPOINT(({},{},0.));#43=IFCCARTESIANPOINT(({},{},0.));\n\
+        #10=IFCSURFACEOFREVOLUTION(#13,$,#16);#13=IFCARBITRARYOPENPROFILEDEF(.CURVE.,$,#14);\n\
+        #14=IFCPOLYLINE((#41,#15));#15=IFCCARTESIANPOINT((1.,0.,0.));\n\
+        #16=IFCAXIS1PLACEMENT(#17,$);#17=IFCCARTESIANPOINT((0.,0.,0.));", -c, s, -c, -s);
+    let mut decoder = EntityDecoder::new(&source);
+    let face = decoder.decode_by_id(1).unwrap();
+    let (positions, indices) = lower_face(&face, &mut decoder, TessellationQuality::Medium, None)
+        .unwrap()
+        .evaluate()
+        .unwrap();
+    assert!(!indices.is_empty());
+    let (low, high) = (0.75 * std::f64::consts::PI, 1.25 * std::f64::consts::PI);
+    for p in positions.chunks_exact(3) {
+        let (x, y) = (f64::from(p[0]), f64::from(p[1]));
+        if x.hypot(y) < 1e-4 {
+            continue;
+        }
+        let angle = y.atan2(x).rem_euclid(std::f64::consts::TAU);
+        assert!(angle > low - 1e-4 && angle < high + 1e-4, "vertex {p:?} at {angle} rad leaves the wedge");
+    }
+}

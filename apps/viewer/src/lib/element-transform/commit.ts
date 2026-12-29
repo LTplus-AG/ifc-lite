@@ -23,9 +23,10 @@
  */
 
 import type { ViewerState } from '@/store';
+import { RefusalError } from '@/lib/refusal';
 import type { AuthoringTransaction, CommitResult, Vec3 } from '@/lib/commands/modeling/types';
 import { buildStoreyWorkplane, elementStoreyId, isWorkplane } from '@/lib/commands/modeling/workplane';
-import { planElementTransform, type TransformPlan } from './plan.js';
+import { planElementTransform, planPlacementTransform, type TransformPlan } from './plan.js';
 import { transformElementsInStore, describeTransformRefusal } from '../../../../../packages/create/src/in-store/element-transform-edit.js';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { modelEditTarget, readModelEditTarget, recordModellingCommit } from '@/store/slices/mutation-modelling-records';
@@ -61,10 +62,13 @@ export function setTransformJoinCarrier(carrier: TransformJoinCarrier | null): (
 }
 
 /** Plan a transform of `selected` (model-local ids) as the store sees it now. */
-export function planSelectionTransform(s: ViewerState, modelId: string, selected: readonly number[]): TransformPlan | null {
+export function planSelectionTransform(
+  s: ViewerState, modelId: string, selected: readonly number[], kind?: ElementTransformOp['kind'],
+): TransformPlan | null {
   const target = readModelEditTarget(s, modelId);
   if (!target) return null;
-  return planElementTransform({ dataStore: target.dataStore, view: target.view, selected, storeyOf: (id) => elementStoreyId(s, modelId, id) });
+  const input = { dataStore: target.dataStore, view: target.view, selected, storeyOf: (id: number) => elementStoreyId(s, modelId, id) };
+  return kind ? planPlacementTransform(input, () => kind) : planElementTransform(input);
 }
 
 export const describeRefusal = describeTransformRefusal;
@@ -75,7 +79,7 @@ function storeyLocal(s: ViewerState, modelId: string, storeyId: number, cache: M
   let toLocal = cache.get(storeyId);
   if (!toLocal) {
     const plane = buildStoreyWorkplane(s, modelId, storeyId, 0);
-    if (!isWorkplane(plane)) throw new Error(plane.refused);
+    if (!isWorkplane(plane)) throw new RefusalError(plane.refused);
     toLocal = (p) => { const l = plane.renderToLocal(p); return [l[0], l[1]]; };
     cache.set(storeyId, toLocal);
   }

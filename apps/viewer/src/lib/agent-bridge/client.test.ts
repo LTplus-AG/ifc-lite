@@ -30,7 +30,6 @@ class FakeSocket implements WebSocketLike {
   onerror: WebSocketLike['onerror'] = null;
   readonly sent: string[] = [];
   failSend = false;
-  enforceBrowserCloseCodes = false;
   closedWith: { code?: number; reason?: string } | null = null;
   constructor(readonly url: string) {
     FakeSocket.last = this;
@@ -41,7 +40,8 @@ class FakeSocket implements WebSocketLike {
     this.sent.push(data);
   }
   close(code?: number, reason?: string): void {
-    if (this.enforceBrowserCloseCodes && code !== undefined && code !== 1000 && (code < 3000 || code > 4999)) {
+    // As a browser does, so a refused code cannot pass here (#14663).
+    if (code !== undefined && code !== 1000 && (code < 3000 || code > 4999)) {
       throw new DOMException('Invalid WebSocket close code', 'InvalidAccessError');
     }
     this.closedWith = { code, reason };
@@ -206,7 +206,6 @@ describe('bridge result acknowledgement (#11029)', () => {
   it('closes a pairing with an unconfirmed result and releases its claim', async () => {
     const tracked = trackedDispatch();
     const h = paired({ dispatch: tracked.dispatch, limits: { callTimeoutMs: 20 } }, true);
-    h.socket().enforceBrowserCloseCodes = true;
     try {
       call(h.socket(), 'unconfirmed');
       await new Promise(resolve => setTimeout(resolve, 60));
@@ -587,7 +586,7 @@ describe('local agent bridge client: a flooding peer cannot freeze the tab (#952
     const h = paired({ dispatch, limits });
     for (let i = 0; i < 20; i++) call(h.socket(), `c${i}`);
     assert.deepEqual(h.client.status, { kind: 'disconnected', reason: 'flooded' });
-    assert.equal(h.socket().closedWith?.code, 1008);
+    assert.deepEqual(h.socket().closedWith, { code: 4029, reason: 'too many calls' });
     assert.ok(seen.every((s) => s.signal.aborted), 'running calls were aborted');
   });
 

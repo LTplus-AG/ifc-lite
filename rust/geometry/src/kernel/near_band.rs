@@ -122,6 +122,13 @@ impl NearBand {
         band
     }
 
+    /// The band over the coordinates of both.
+    pub(crate) fn with(&self, other: &Self) -> Self {
+        let mut both = *self;
+        both.observe_point(&other.axis_extent);
+        both
+    }
+
     /// Squared tolerance for the SCALED signed distance
     /// `d = dot(v - t0, n)`, where `n` is the plane's RAW (unnormalised)
     /// normal and `nn = |n|^2`:

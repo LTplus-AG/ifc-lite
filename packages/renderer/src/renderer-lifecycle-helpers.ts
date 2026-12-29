@@ -4,8 +4,8 @@
 
 /**
  * Authored-owner staging, overlay theme repainting, external tile-layer wiring,
- * and GPU teardown helpers extracted from `Renderer` (`renderer.ts`) to keep
- * the main class within its module-size budget.
+ * and GPU teardown helpers that `Renderer` and its base classes
+ * (`renderer-layer-*.ts`) call.
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
@@ -98,6 +98,7 @@ export interface RendererTeardownHost {
     clearRasterResolve(): void;
     readonly hoverMeshes: { release(): void };
     readonly hoverBatches: { clear(): void };
+    readonly entityLayers: { clear(): void };
     getSkyPass(): Destroyable | null;
     clearSkyPass(): void;
     getShadowPass(): Destroyable | null;
@@ -222,6 +223,7 @@ export function teardownRendererResources(host: RendererTeardownHost): void {
     host.clearRasterResolve();
     host.hoverMeshes.release();
     host.hoverBatches.clear();
+    host.entityLayers.clear();
     host.getSkyPass()?.destroy();
     host.clearSkyPass();
     host.getShadowPass()?.destroy();

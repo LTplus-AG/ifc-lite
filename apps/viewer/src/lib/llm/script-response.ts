@@ -110,7 +110,7 @@ export function createScriptResponse(options: ScriptResponseOptions) {
           ? stripContinuationOverlap(continuationBase, fullText)
           : fullText;
         const assembledText = assembleScriptResponse(fullText, continuationBase);
-        const messageId = finalizeAssistant(normalizedText || fullText);
+        finalizeAssistant(normalizedText || fullText);
 
         if (!responseEditState.applyFailed) {
           const parsed = extractScriptEditOps(assembledText, editParseOptions);
@@ -211,16 +211,6 @@ export function createScriptResponse(options: ScriptResponseOptions) {
                   }
                 }
               })();
-            }
-          } else if (!responseEditState.applyFailed && responseEditState.intent !== 'repair') {
-            const blocks = extractCodeBlocks(assembledText);
-            if (blocks.length > 0) {
-              const lastBlock = blocks[blocks.length - 1];
-              useViewerStore.getState().setCodeExecResult(
-                messageId,
-                lastBlock.index,
-                { status: 'running' },
-              );
             }
           }
         }

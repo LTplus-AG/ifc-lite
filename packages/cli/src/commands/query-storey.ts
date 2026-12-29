@@ -40,7 +40,7 @@ import { fatal } from '../output.js';
  * Exits via `fatal()` (never returns) if no storey matches at all, or if the
  * substring tier matches storeys with different Names.
  */
-export function resolveStoreyIds(bim: BimContext, storeyFilter: string): Set<number> {
+export function resolveStoreyIds(bim: Pick<BimContext, 'storeys' | 'contains'>, storeyFilter: string): Set<number> {
   const storeyIds = new Set<number>();
   for (const storey of resolveStoreys(bim, storeyFilter)) {
     for (const e of bim.contains(storey.ref)) storeyIds.add(e.ref.expressId);
@@ -53,7 +53,7 @@ export function resolveStoreyIds(bim: BimContext, storeyFilter: string): Set<num
  * by every path that takes `--storey` (`query` entity listing and `--spatial`)
  * so none of them can answer for a name that matches nothing.
  */
-export function resolveStoreys(bim: BimContext, storeyFilter: string): EntityData[] {
+export function resolveStoreys(bim: Pick<BimContext, 'storeys'>, storeyFilter: string): EntityData[] {
   const storeys = bim.storeys();
   const byExpressId = storeys.find((s) => String(s.ref.expressId) === storeyFilter);
   let matchedStoreys: EntityData[];
@@ -82,29 +82,30 @@ export function resolveStoreys(bim: BimContext, storeyFilter: string): EntityDat
 }
 
 /**
- * One distinct `--spatial` tree key per storey, in order. Storeys can legally
- * share a Name (siblings under different buildings), and keying by Name alone
- * would let the later storey overwrite the earlier one's elements. Every key
- * that more than one storey would get is suffixed with that storey's
- * expressId, and this repeats until all keys are unique, so a generated key
- * that equals another storey's literal Name (`Level 1 #5`) is resolved too.
- * Only different storeys count as colliding, and each round lengthens their
- * keys with an id that differs per storey, so it terminates.
+ * One distinct `--spatial` tree key per spatial container (storey or building),
+ * in order. Storeys and buildings can legally share a Name, and keying by Name
+ * alone would let a later entry overwrite an earlier one's elements. Every key
+ * that more than one distinct entity would get is suffixed with that entity's
+ * expressId, and this repeats until all keys are unique, so a generated or
+ * fallback key that equals another entity's literal Name (`Level 1 #5` or
+ * `Building #10`) is resolved too. Only different entities count as colliding,
+ * and each round lengthens their keys with an id that differs per entity, so
+ * it terminates.
  */
-export function storeyTreeKeys(storeys: EntityData[]): string[] {
-  const keys = storeys.map((s) => s.name || `Storey #${s.ref.expressId}`);
+export function storeyTreeKeys(entities: readonly EntityData[], fallbackPrefix = 'Storey'): string[] {
+  const keys = entities.map((e) => (e.name && e.name.trim() !== '' ? e.name : `${fallbackPrefix} #${e.ref.expressId}`));
   for (;;) {
-    // Distinct storeys per key: the same storey listed twice shares a key harmlessly.
+    // Distinct entities per key: the same entity listed twice shares a key harmlessly.
     const owners = new Map<string, Set<number>>();
     for (const [i, k] of keys.entries()) {
       const ids = owners.get(k) ?? new Set<number>();
-      ids.add(storeys[i].ref.expressId);
+      ids.add(entities[i].ref.expressId);
       owners.set(k, ids);
     }
     let changed = false;
     for (const [i, k] of keys.entries()) {
       if ((owners.get(k)?.size ?? 0) > 1) {
-        keys[i] = `${k} #${storeys[i].ref.expressId}`;
+        keys[i] = `${k} #${entities[i].ref.expressId}`;
         changed = true;
       }
     }

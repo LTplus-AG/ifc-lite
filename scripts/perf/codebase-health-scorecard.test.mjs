@@ -224,3 +224,17 @@ test('UI drift section keeps #13381 preserved sites out of the score and names r
   assert.deepEqual(summary.topFiles.map((r) => r.path), ['b.tsx'], 'files with no drift are dropped');
   assert.match(scorecard.formatUiDriftLine(summary), /11 total \(native=5, palette=2, arb=1, hex=3, bw=0\); raw 16 = 5 preserved \+ 11 counted$/);
 });
+
+test('a TypeScript size list with no rows left is a budget of zero, and oversized files still count (#13378)', () => {
+  const root = mkdtempSync(join(tmpdir(), 'health-scorecard-size-'));
+  try {
+    for (const dir of ['packages/a', 'apps', 'scripts']) mkdirSync(join(root, dir), { recursive: true });
+    writeFileSync(join(root, 'scripts/module-size-allowlist.txt'), '# no rows left\n');
+    writeFileSync(join(root, 'packages/a/big.ts'), 'x;\n'.repeat(500));
+    const { budget, live } = scorecard.measureTsModuleSize(root, 'HEAD');
+    assert.deepEqual([budget.files, budget.lines], [0, 0]);
+    assert.deepEqual(live, { files: 1, lines: 500, topOffenders: [{ path: 'packages/a/big.ts', lines: 500 }] });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -250,6 +250,11 @@ test('VACUOUS: no TypeScript files at all fails', () => {
   assert.equal(code, 1, out);
   assert.match(out, /no TypeScript or Node-script files matched/);
   assert.match(out, /Exiting 0 here would certify a tree nobody looked at/);
+
+  // Nor does an update empty the list of a tree it could not measure (#13378).
+  const update = run(dir, '500 packages/a/big.ts\n', { extra: ['--update', '--all'] });
+  assert.equal(update.code, 1, update.out);
+  assert.equal(readFileSync(join(dir, 'allowlist.txt'), 'utf8'), '500 packages/a/big.ts\n');
 });
 
 test('VACUOUS: only exempt TypeScript files fails', () => {
@@ -291,11 +296,15 @@ test('VACUOUS: an empty allowlist fails', () => {
   assert.match(out, /empty or unreadable/);
 });
 
-test('VACUOUS: a comments-only allowlist fails', () => {
-  const dir = tree({ 'packages/a/big.ts': 500 });
-  const { code, out } = run(dir, '# all rows deleted\n');
-  assert.equal(code, 1, out);
-  assert.match(out, /parsed 0 rows/);
+test('a list with no rows exempts nothing: an oversized file fails, a clean tree passes (#13378)', () => {
+  const noRows = '# all rows deleted\n';
+  const big = run(tree({ 'packages/a/big.ts': 500 }), noRows);
+  assert.equal(big.code, 1, big.out);
+  assert.match(big.out, /packages\/a\/big\.ts: 500 lines/);
+
+  const clean = run(tree({ 'packages/a/small.ts': 100 }), noRows);
+  assert.equal(clean.code, 0, clean.out);
+  assert.match(clean.out, /OK \(1 files measured, 0 allowlisted/);
 });
 
 test('VACUOUS: a malformed allowlist row fails', () => {
@@ -369,17 +378,18 @@ test('--allow-raise without --update is refused rather than silently ignored', (
   assert.match(out, /--allow-raise only means something with --update/);
 });
 
-test('VACUOUS: --update refuses to write an allowlist with no rows', () => {
-  // Every file under the limit. Silently writing an empty allowlist would
-  // parse as "0 rows" on the next run and fail there instead, or — worse —
-  // read as a clean tree.
+test('--update removes the last row, keeps the header, and the next runs pass (#13378)', () => {
   const dir = tree({ 'packages/a/small.ts': 100 });
   const { code, out, allowlistPath } = run(dir, `${HEADER}500 packages/a/small.ts\n`, {
     extra: ['--update', '--all'],
   });
-  assert.equal(code, 1, out);
-  assert.match(out, /refusing to write an allowlist with 0 rows/);
-  assert.equal(readFileSync(allowlistPath, 'utf8'), `${HEADER}500 packages/a/small.ts\n`);
+  assert.equal(code, 0, out);
+  assert.match(out, /wrote 0 rows .*1 removed/);
+  assert.equal(readFileSync(allowlistPath, 'utf8'), HEADER);
+
+  assert.equal(run(dir, null, { allowlistPath }).code, 0);
+  assert.equal(run(dir, null, { allowlistPath, extra: ['--update', '--all'] }).code, 0);
+  assert.equal(readFileSync(allowlistPath, 'utf8'), HEADER, 'a second update adds no blank line');
 });
 
 test('what --update writes is what the gate then accepts', () => {
@@ -413,8 +423,8 @@ test('regenerating the real allowlist reproduces it byte for byte', () => {
   // Run against a COPY of the repo's allowlist in a temp dir — the committed
   // one is never written by a test.
   const realText = readFileSync(join(ROOT, 'scripts', 'module-size-allowlist.txt'), 'utf8');
-  const rows = parseAllowlist(realText, 'real');
-  const dir = tree({});
+  const rows = parseAllowlist(realText, 'real', { allowEmpty: true });
+  const dir = tree({ 'packages/a/small.ts': 10 }); // Something to measure when the list has no rows.
   for (const [rel, budget] of rows) {
     const full = join(dir, rel);
     mkdirSync(dirname(full), { recursive: true });
@@ -845,6 +855,57 @@ test('the Rust allowlist is audited by the same rules from here (#4388)', () => 
   const dup = run(dir, null, { allowlistPath });
   assert.equal(dup.code, 1, dup.out);
   assert.match(dup.out, /module_size_allowlist\.txt: duplicate row for rust\/core\/src\/big\.rs/);
+});
+
+test('the last row can go, and a row added to an empty list is still judged (#13378)', () => {
+  const env = { CI: 'true' }; // An audit that cannot run must fail, not skip.
+
+  const last = auditTree({ 'packages/a/big.ts': 500 }, AUDIT_BASE);
+  writeSource(last.dir, 'packages/a/big.ts', 300);
+  writeFileSync(last.allowlistPath, HEADER);
+  const removed = run(last.dir, null, { allowlistPath: last.allowlistPath, env });
+  assert.equal(removed.code, 0, removed.out);
+
+  const later = auditTree({ 'packages/a/big.ts': 390 }, HEADER);
+  const unchanged = run(later.dir, null, { allowlistPath: later.allowlistPath, env });
+  assert.equal(unchanged.code, 0, unchanged.out);
+  assert.doesNotMatch(unchanged.out, /SKIPPED/);
+  writeSource(later.dir, 'packages/a/big.ts', 500);
+  writeFileSync(later.allowlistPath, `${HEADER}   520 packages/a/big.ts\n`);
+  const added = run(later.dir, null, { allowlistPath: later.allowlistPath, env });
+  assert.equal(added.code, 1, added.out);
+  assert.match(added.out, /packages\/a\/big\.ts: .*measures 500/);
+});
+
+test('an empty Rust allowlist is audited on both sides (#13373)', () => {
+  const rustAllowlist = 'rust/processing/tests/module_size_allowlist.txt';
+  const empty = '# no rows left\n';
+  const row = '     500 rust/core/src/big.rs\n';
+  const rustTree = (rustList, lines) => {
+    const made = gitTree(
+      { 'packages/a/big.ts': 500 },
+      { allowlist: AUDIT_BASE, extraFiles: { [rustAllowlist]: rustList, 'rust/core/src/big.rs': source(lines) } },
+    );
+    made.git('update-ref', 'refs/remotes/origin/main', 'main');
+    made.git('checkout', '-q', '-b', 'feature');
+    return made;
+  };
+  const env = { CI: 'true' }; // An audit that cannot run must fail, not skip.
+
+  // HEAD empty: the split that removes the last row.
+  const last = rustTree(row, 500);
+  writeFileSync(join(last.dir, rustAllowlist), empty);
+  writeFileSync(join(last.dir, 'rust/core/src/big.rs'), source(300));
+  const removed = run(last.dir, null, { allowlistPath: last.allowlistPath, env });
+  assert.equal(removed.code, 0, removed.out);
+  assert.match(removed.out, /module_size_allowlist\.txt vs merge-base .*-1/);
+
+  // Base empty: a row added later is still judged against its file.
+  const later = rustTree(empty, 500);
+  writeFileSync(join(later.dir, rustAllowlist), row.replace('500', '520'));
+  const added = run(later.dir, null, { allowlistPath: later.allowlistPath, env });
+  assert.equal(added.code, 1, added.out);
+  assert.match(added.out, /rust\/core\/src\/big\.rs: .*measures 500/);
 });
 
 test('a tag or local branch named origin/main cannot shadow refs/remotes/origin/main in the audit', () => {

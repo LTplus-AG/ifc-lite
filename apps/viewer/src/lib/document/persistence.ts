@@ -81,38 +81,3 @@ export function parseDocumentFile(text: string): DocumentSpec {
     blocks: spec.blocks.map(copyDocumentBlock),
   };
 }
-
-export function importDocument(file: File): Promise<DocumentSpec> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        resolve(parseDocumentFile(reader.result as string));
-      } catch (err) {
-        reject(err instanceof Error ? err : new Error('Failed to parse the document file'));
-      }
-    };
-    reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
-    reader.readAsText(file);
-  });
-}
-
-/** Read an image file into the data URL an image block stores (PNG/JPEG only, capped so a file stays shareable). */
-export const IMAGE_MAX_BYTES = 1_000_000;
-
-export function readImageFile(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (file.type !== 'image/png' && file.type !== 'image/jpeg') {
-      reject(new Error('Only PNG and JPEG images can be placed in a document'));
-      return;
-    }
-    if (file.size > IMAGE_MAX_BYTES) {
-      reject(new Error(`Image is ${(file.size / 1_000_000).toFixed(1)} MB; the limit is 1 MB so the document file stays shareable`));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
-    reader.readAsDataURL(file);
-  });
-}

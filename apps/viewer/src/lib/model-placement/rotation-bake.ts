@@ -64,15 +64,16 @@
  * rotation returns to zero.
  */
 
+import { copyLiftedPositions } from '../held-lift.js';
 import type { EntityWorldAabb, GeometryResult, MeshData, Vec3 } from '@ifc-lite/geometry';
-import { applyModelRotation } from './rotation-geometry.js';
+import { applyModelRotation, standing, type ModelHeading } from './rotation-geometry.js';
 import {
   baselineIsForeign, captureAppendedMeshBaselines, captureRotationBaseline, dropReleasedVertexBaselines,
   pruneMeshBaselines, rebaseBaselineByRtcDelta, remeasureLiveBounds,
   type MeshPrune, type RotationBaseline,
 } from './rotation-baseline.js';
 import { equalRotation, isZeroRotation, ZERO_ROTATION, type ModelRotation } from './rotation.js';
-import { fromRenderTranslation, subtractTranslation } from './translation.js';
+import { fromRenderTranslation, subtractTranslation, toRenderTranslation } from './translation.js';
 
 type Geometry = Pick<GeometryResult, 'meshes' | 'coordinateInfo' | 'instancedGeometryAabbs'>;
 
@@ -81,22 +82,51 @@ export interface RotationTarget {
   rotation: ModelRotation;
 }
 
+/** Where a mesh stands: the heading of its model (null: not turned), and the origin the mesh has without it. */
+export interface MeshPlace { heading: ModelHeading | null; origin: MeshData['origin'] }
+export interface ModelTurn { heading: ModelHeading; origins: ReadonlyMap<MeshData, MeshData['origin']> }
+
 interface Entry {
   geometry: Geometry;
   baseline: RotationBaseline;
   applied: ModelRotation;
+  /** Meshes came in that still stand unturned, whatever `applied` says. */
+  owed?: boolean;
 }
 
 export class ModelRotationBaker {
   private entries = new Map<string, Entry>();
+  /** What the turns of the {@link atomically} under way take to be undone. */
+  private undo: Array<() => void> | null = null;
+
+  /**
+   * Run `run`; if it throws, every model turned in it stands again as before, in the same arrays. Memory can run out
+   * between two models or two meshes of one (#14787), and then there is none for turning back.
+   */
+  atomically<T>(run: () => T): T {
+    const outer = this.undo, undo = outer ?? (this.undo = []);
+    const from = undo.length, entries = new Map(this.entries);
+    try { return run(); } catch (error) {
+      while (undo.length > from) undo.pop()?.();
+      this.entries = entries;
+      throw error;
+    } finally { this.undo = outer; }
+  }
 
   /**
    * Bring every target's geometry to its declared rotation.
    *
    * @returns the ids whose vertices this call actually moved — what the caller
    *   must bump the content version for and re-index.
+   * `beforeRebuild` runs for a model just before its vertices are captured or
+   *   rewritten, for what still has to go into them (`settle-moves.ts`).
+   * All or nothing: when it throws, no model has moved.
    */
-  reconcile(targets: ReadonlyMap<string, RotationTarget>): string[] {
+  reconcile(targets: ReadonlyMap<string, RotationTarget>, beforeRebuild?: (modelId: string) => void): string[] {
+    return this.atomically(() => this.turn(targets, beforeRebuild));
+  }
+
+  private turn(targets: ReadonlyMap<string, RotationTarget>, beforeRebuild?: (modelId: string) => void): string[] {
     const moved: string[] = [];
     for (const [modelId, target] of targets) {
       const geometry = target.geometry;
@@ -110,11 +140,11 @@ export class ModelRotationBaker {
         this.entries.delete(modelId);
         entry = undefined;
       }
-      let appended = false;
       if (!entry) {
         // No baseline is captured for an unrotated model: that is the common
         // case and a baseline is a copy of the whole geometry.
         if (isZeroRotation(target.rotation)) continue;
+        beforeRebuild?.(modelId);
         entry = { geometry, baseline: captureRotationBaseline(geometry), applied: ZERO_ROTATION };
         this.entries.set(modelId, entry);
       } else {
@@ -122,22 +152,58 @@ export class ModelRotationBaker {
         // a new object, so the object identity says nothing; the meshes do.
         // Baseline the pristine newcomers and re-bake, or they would stay
         // un-rotated while their neighbours are rotated.
-        appended = captureAppendedMeshBaselines(geometry, entry.baseline);
+        const { owed } = entry;
+        entry.owed = true; // also if the capture stops half way
+        entry.owed = captureAppendedMeshBaselines(geometry, entry.baseline) || owed;
         entry.geometry = geometry;
       }
       // A bounded-mode release can free a mesh's live buffers between bakes;
       // trim this baseline's own copy of the same memory whenever it is
       // visited, whether or not the angle changed this pass.
       dropReleasedVertexBaselines(geometry, entry.baseline);
-      if (!appended && equalRotation(entry.applied, target.rotation)) continue;
+      if (!entry.owed && equalRotation(entry.applied, target.rotation)) continue;
+      beforeRebuild?.(modelId);
+      const turned = entry, { applied, owed } = entry, back = standing(geometry, entry.baseline);
+      this.undo?.push(() => { back(); turned.applied = applied; turned.owed = owed; });
       applyModelRotation(geometry, entry.baseline, target.rotation);
       moved.push(modelId);
       // Back at zero the geometry is the baseline, so holding the copy buys
       // nothing and costs a model's worth of buffers.
       if (isZeroRotation(target.rotation)) this.entries.delete(modelId);
-      else entry.applied = { angle: target.rotation.angle, pivot: [...target.rotation.pivot] };
+      else entry.owed = false;
+      entry.applied = { angle: target.rotation.angle, pivot: [...target.rotation.pivot] };
     }
     return moved;
+  }
+
+  /** Whether copies of the unturned meshes of this model are held. */
+  holdsCopies(modelId: string): boolean { return this.entries.has(modelId); }
+
+  /** The heading currently baked into `geometry` (or one `mesh` of it), or ZERO_ROTATION when unturned/unreconciled. */
+  appliedRotation(modelId: string, geometry?: Geometry | null, mesh?: MeshData): ModelRotation {
+    const entry = this.entries.get(modelId);
+    if (!entry || (geometry && baselineIsForeign(geometry, entry.baseline))) return ZERO_ROTATION;
+    if (mesh && !entry.baseline.meshes.has(mesh)) return ZERO_ROTATION;
+    return entry.applied;
+  }
+
+  /** Where `mesh` stands now. */
+  placeOf(modelId: string, mesh: MeshData): MeshPlace {
+    const entry = this.entries.get(modelId);
+    return { heading: this.headingOf(entry), origin: (entry?.baseline.meshes.get(mesh) ?? mesh).origin };
+  }
+
+  /** Where all meshes of a turned model stand now, to be kept: a change of anchor replaces the origins. Null: not turned. */
+  turnOf(modelId: string): ModelTurn | null {
+    const entry = this.entries.get(modelId), heading = this.headingOf(entry);
+    if (!entry || !heading) return null;
+    return { heading, origins: new Map([...entry.baseline.meshes].map(([mesh, { origin }]) => [mesh, origin])) };
+  }
+
+  private headingOf(entry: Entry | undefined): ModelHeading | null {
+    if (!entry || isZeroRotation(entry.applied)) return null;
+    const [px, , pz] = toRenderTranslation(entry.applied.pivot);
+    return { angle: entry.applied.angle, px, pz };
   }
 
   /**
@@ -161,15 +227,24 @@ export class ModelRotationBaker {
       // (equally empty) copy below rather than hand back the placement fields
       // as if they were a vertex baseline.
       if (mesh.positions.length !== pristine.positions.length || pristine.positions.length === 0) break;
-      const out: MeshData = { ...mesh, positions: new Float32Array(pristine.positions),
+      const out: MeshData = { ...mesh, positions: copyLiftedPositions(pristine.positions),
         normals: pristine.normals ? new Float32Array(pristine.normals) : mesh.normals };
       if (pristine.origin) out.origin = [...pristine.origin]; else delete out.origin;
       if (pristine.localToWorld) out.localToWorld = [...pristine.localToWorld]; else delete out.localToWorld;
       if (pristine.geometryAabb) out.geometryAabb = pristine.geometryAabb; else delete out.geometryAabb;
       return out;
     }
-    return { ...mesh, positions: new Float32Array(mesh.positions),
+    return { ...mesh, positions: copyLiftedPositions(mesh.positions),
       normals: mesh.normals ? new Float32Array(mesh.normals) : mesh.normals };
+  }
+
+  /** The unturned copy itself, for an edit that moves one element and must survive the next heading (#14907). */
+  storedCopy(mesh: MeshData) {
+    for (const { baseline } of this.entries.values()) {
+      const pristine = baseline.meshes.get(mesh);
+      if (pristine) return pristine;
+    }
+    return undefined;
   }
 
   /** Instanced-only authoring bounds in the same pristine frame as inModelFrame.
@@ -196,6 +271,7 @@ export class ModelRotationBaker {
     const moved: string[] = [];
     for (const [modelId, entry] of this.entries) {
       if (geometryFor(modelId) === entry.geometry && !isZeroRotation(entry.applied)) {
+        entry.owed = true; // if memory runs out here, this model is turned again whatever `applied` says
         applyModelRotation(entry.geometry, entry.baseline, ZERO_ROTATION);
         moved.push(modelId);
       }

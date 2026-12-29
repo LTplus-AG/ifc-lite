@@ -19,7 +19,7 @@ export function gridCreationGhost(state: ViewerState, batch: ModelAuthoringBatch
   if ((row.op.op !== 'grid.create' && row.op.op !== 'column.createOnGrid') || row.modelId === null || row.resolved.storey === undefined) return [];
   const r = authoringReader(state, row.modelId);
   if (!r) return [];
-  const storey = row.resolved.storey;
+  const storey = row.resolved.storey, model = state.models.get(row.modelId);
   // Native grid ghost geometry is qualified against the saved placement plan.
   // Keep its explicit limitation when the canonical current frame differs (#7304).
   const saved = storeyAuthoringFrame(r.dataStore, storey, undefined);
@@ -38,7 +38,7 @@ export function gridCreationGhost(state: ViewerState, batch: ModelAuthoringBatch
   }
   return r.view.prepareAtomic(view => {
     const editor = new StoreEditor(r.dataStore, view);
-    const gridId = writeGridCreation(r.dataStore, editor, batch, op, storey, undefined, new Map());
+    const gridId = writeGridCreation(r.dataStore, editor, batch, op, storey, undefined, new Map(), model);
     const expected = nativeGridExpected({ ...r, editor, view }, gridId, storey);
     return expected ? gridAxesGhost(plane, expected.axes, expected.frame.o[2], id) : [];
   }).result;

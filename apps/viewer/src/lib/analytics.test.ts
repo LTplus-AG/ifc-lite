@@ -529,8 +529,21 @@ describe('scrubEvent — noise filter + PII guard (regression)', () => {
 // assertion checked that something was present rather than what it was.
 // `currentUrl` is the raw `$current_url` the sample is captured on, for the arm
 // that keys on the page origin rather than on a URL in the message (#13763).
+/** posthog-js's frame for WebKit's `postMessage@[native code]` stack line, as recorded in #14658. */
+const NATIVE_POST_MESSAGE = { filename: '[native code]', function: 'postMessage', in_app: true };
+
+type StackFrames = ReadonlyArray<Record<string, unknown>>;
 /** `synthetic`: posthog-js built the entry from a string, not a real Error. */
-type NoiseSample = { label: string; value: string; type?: string; currentUrl?: string; synthetic?: true };
+type NoiseSample = {
+  label: string;
+  value: string;
+  type?: string;
+  currentUrl?: string;
+  synthetic?: true;
+  frames?: StackFrames;
+  /** Set only on genuine production script-load failures that #15117–#15120 now group. */
+  expectedKind?: 'chunk_load_failed';
+};
 
 const DROPPED_NOISE_SAMPLES: ReadonlyArray<NoiseSample> = [
   {
@@ -570,6 +583,12 @@ const DROPPED_NOISE_SAMPLES: ReadonlyArray<NoiseSample> = [
     label: 'posthog sdk request timeout without duration (#12971)',
     type: 'AbortError',
     value: 'PostHog request timed out',
+  },
+  {
+    label: 'native app bridge rejection in an in-app browser (#14658)',
+    type: 'DOMException',
+    value: 'InvalidAccessError: The object does not support the operation or argument.',
+    frames: [NATIVE_POST_MESSAGE],
   },
   {
     label: 'gecko chunk load from a local copy (#13718)',
@@ -759,16 +778,19 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
     label: 'chunk load from production (#13718)',
     type: 'TypeError',
     value: 'error loading dynamically imported module: https://www.ifclite.com/assets/dpl_65JxL5MdjnvmWmZ3w5zy3wa9X1Qg/F6qrZo1V.js',
+    expectedKind: 'chunk_load_failed',
   },
   {
     label: 'chunk load from a host that only starts with localhost (#13718)',
     type: 'TypeError',
     value: 'Failed to fetch dynamically imported module: https://localhost.example.com/assets/F6qrZo1V.js',
+    expectedKind: 'chunk_load_failed',
   },
   {
     label: 'chunk load with localhost only in the path (#13718)',
     type: 'TypeError',
     value: 'Failed to fetch dynamically imported module: https://www.ifclite.com/localhost/F6qrZo1V.js',
+    expectedKind: 'chunk_load_failed',
   },
   {
     label: 'vite css preload from production (#13763)',
@@ -804,24 +826,28 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
     type: 'TypeError',
     value: 'Importing a module script failed.',
     currentUrl: 'https://www.ifclite.com/?model=secret',
+    expectedKind: 'chunk_load_failed',
   },
   {
     label: 'webkit module script failure on a host that only starts with localhost (#13763)',
     type: 'TypeError',
     value: 'Importing a module script failed.',
     currentUrl: 'https://localhost.example.com/',
+    expectedKind: 'chunk_load_failed',
   },
   {
     // No page origin, no evidence: the event stays.
     label: 'webkit module script failure without a page URL (#13763)',
     type: 'TypeError',
     value: 'Importing a module script failed.',
+    expectedKind: 'chunk_load_failed',
   },
   {
     label: 'webkit module script failure with an unparseable page URL (#13763)',
     type: 'TypeError',
     value: 'Importing a module script failed.',
     currentUrl: 'not a url',
+    expectedKind: 'chunk_load_failed',
   },
   {
     // WebKit's sentence on an error that is not WebKit's TypeError (#13763 review).
@@ -920,6 +946,7 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
     type: 'TypeError',
     value: 'Importing a module script failed.',
     currentUrl: 'http://local\thost:5173/',
+    expectedKind: 'chunk_load_failed',
   },
   {
     // A production failure earlier on the line is not part of a chunk id.
@@ -1040,6 +1067,7 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
     type: 'TypeError',
     value: 'Importing a module script failed.',
     currentUrl: 'http://local\u200bhost:8123/',
+    expectedKind: 'chunk_load_failed',
   },
   // `new URL()` folds an invisible mark or a full-width or percent-encoded
   // letter into a plain `localhost`, so only an ASCII host may count.
@@ -1064,6 +1092,7 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
       type: 'TypeError',
       value: 'Importing a module script failed.',
       currentUrl: `${origin}:8123/`,
+      expectedKind: 'chunk_load_failed',
     },
   ]),
   // A real `new Error(String(cause))` wrapper: not synthetic, so it is ours.
@@ -1233,11 +1262,14 @@ const CARRIERS: ReadonlyArray<{ label: string; wrap: (value: string) => string }
 ];
 
 describe('scrubEvent — the noise filter never drops on a substring', () => {
-  /** An autocaptured (uncaught) exception, error-level, with no frames. */
-  const autocaptured = (value: string, type = 'Error', currentUrl?: string, synthetic = false): CaptureEvent => ({
+  /** An autocaptured (uncaught) exception, error-level, with no frames unless given. */
+  const autocaptured = (value: string, type = 'Error', currentUrl?: string, synthetic = false, frames?: StackFrames): CaptureEvent => ({
     event: '$exception',
     properties: {
-      $exception_list: [{ type, value, mechanism: { handled: false, synthetic, type: 'generic' } }],
+      $exception_list: [{
+        type, value, mechanism: { handled: false, synthetic, type: 'generic' },
+        ...(frames === undefined ? {} : { stacktrace: { frames } }),
+      }],
       $exception_level: 'error',
       ...(currentUrl === undefined ? {} : { $current_url: currentUrl }),
     },
@@ -1263,8 +1295,8 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
   it('drops every genuine noise sample (the control for the test below)', () => {
     // Runs first on purpose: without it, the quoted-in-context test could pass
     // vacuously against a matcher that had stopped matching anything at all.
-    for (const { label, value, type, currentUrl, synthetic } of DROPPED_NOISE_SAMPLES) {
-      assert.equal(scrubEvent(autocaptured(value, type, currentUrl, synthetic)), null, label);
+    for (const { label, value, type, currentUrl, synthetic, frames } of DROPPED_NOISE_SAMPLES) {
+      assert.equal(scrubEvent(autocaptured(value, type, currentUrl, synthetic, frames)), null, label);
     }
   });
 
@@ -1279,10 +1311,10 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
     // can survive and still be relabelled benign, fingerprinted into someone
     // else's issue and downgraded off the error list, which buries it just as
     // effectively. Assert the classification, not just the survival.
-    for (const { label, value, type, currentUrl, synthetic } of DROPPED_NOISE_SAMPLES) {
+    for (const { label, value, type, currentUrl, synthetic, frames } of DROPPED_NOISE_SAMPLES) {
       for (const carrier of CARRIERS) {
         const where = `${label} / ${carrier.label}`;
-        const out = scrubEvent(autocaptured(carrier.wrap(value), type, currentUrl, synthetic));
+        const out = scrubEvent(autocaptured(carrier.wrap(value), type, currentUrl, synthetic, frames));
         assert.notEqual(out, null, where);
         assert.equal(out?.properties?.error_kind, undefined, where);
         assert.equal(out?.properties?.$exception_fingerprint, undefined, where);
@@ -1388,11 +1420,11 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
     // Same assertions as the carrier loop, different axis: these are not the
     // registered noise wrapped in text, they are values whose SHAPE resembles
     // it closely enough that a matcher vague about identity would delete them.
-    for (const { label, value, type, currentUrl, synthetic } of KEPT_LOOKALIKE_SAMPLES) {
+    for (const { label, value, type, currentUrl, synthetic, expectedKind } of KEPT_LOOKALIKE_SAMPLES) {
       const out = scrubEvent(autocaptured(value, type, currentUrl, synthetic));
       assert.notEqual(out, null, label);
-      assert.equal(out?.properties?.error_kind, undefined, label);
-      assert.equal(out?.properties?.$exception_fingerprint, undefined, label);
+      assert.equal(out?.properties?.error_kind, expectedKind, label);
+      assert.equal(out?.properties?.$exception_fingerprint, expectedKind ? `ifc-lite:${expectedKind}` : undefined, label);
       assert.equal(out?.properties?.$exception_level, 'error', label);
     }
   });
@@ -1656,6 +1688,40 @@ describe('scrubEvent & beforeSend — PostHog SDK request timeout noise (#12971)
       assert.equal(out?.properties?.$exception_fingerprint, 'app:telemetry-flush', type);
       assert.equal(out?.properties?.$exception_level, 'error', type);
     }
+  });
+});
+
+describe('beforeSend — native app bridge rejection in an in-app browser (#14658)', () => {
+  const recorded = {
+    type: 'DOMException',
+    value: 'InvalidAccessError: The object does not support the operation or argument.',
+    mechanism: { handled: false, synthetic: false, type: 'generic' },
+    stacktrace: { frames: [NATIVE_POST_MESSAGE] },
+  };
+  const send = (...entries: Record<string, unknown>[]) => beforeSend({
+    event: '$exception',
+    properties: { $exception_list: entries, $exception_level: 'error' },
+  });
+
+  it('drops the event as it was recorded', () => {
+    assert.equal(send(recorded), null);
+  });
+
+  it('KEEPS the same WebKit wording when it could be ours', () => {
+    const ours = { filename: 'https://www.ifclite.com/assets/index-abc123.js', function: 'postMessage', in_app: true };
+    const kept: Record<string, Record<string, unknown>> = {
+      'a frame of ours beside the native one': { stacktrace: { frames: [ours, NATIVE_POST_MESSAGE] } },
+      'a function of ours named postMessage': { stacktrace: { frames: [ours] } },
+      'another native function': { stacktrace: { frames: [{ ...NATIVE_POST_MESSAGE, function: 'close' }] } },
+      'no stack': { stacktrace: undefined },
+      'a handled report': { mechanism: { handled: true, type: 'generic' } },
+      'another error type': { type: 'Error' },
+      'a postMessage failure of ours': { value: 'DataCloneError: The object can not be cloned.' },
+    };
+    for (const [label, change] of Object.entries(kept)) {
+      assert.notEqual(send({ ...recorded, ...change }), null, label);
+    }
+    assert.notEqual(send(recorded, { type: 'Error', value: 'Saving the model failed', mechanism: { handled: false } }), null, 'an error of ours in the same chain');
   });
 });
 
@@ -2345,10 +2411,10 @@ describe('scrubEvent — handled WebGL degradation (#2354)', () => {
 });
 
 // ── before_send wiring ──────────────────────────────────────────────────────
-// The two skew gates are unit-tested in isolation (chunk-version-skew.test.ts,
-// wasm-skew-noise.test.ts). What only a test of `beforeSend` itself can catch is
-// the gate being DISCONNECTED from the pipeline: delete the call in analytics.ts
-// and every isolated test still passes while the noise silently returns.
+// The skew gate is unit-tested in isolation (chunk-version-skew.test.ts). What
+// only a test of `beforeSend` itself can catch is the gate being DISCONNECTED
+// from the pipeline: delete the call in analytics.ts and every
+// isolated test still passes while the noise silently returns.
 describe('beforeSend - chunk-skew gate wiring', () => {
   it('drops an exception captured while a chunk-skew reload is in flight', () => {
     __setChunkReloadPendingForTests(Date.now());

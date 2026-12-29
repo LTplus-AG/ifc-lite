@@ -22,7 +22,14 @@ pub(super) fn recover(
         // candidate gate, so recovery and output cannot drift.
         let template_by_rep = ifc_lite_processing::index_templates_by_rep(
             outputs.iter().flat_map(|out| out.meshes.iter()),
-            |_, m| super::instancing::TemplateInfo { eligible: is_instancing_candidate(m) },
+            |_, m| super::instancing::TemplateInfo {
+                eligible: is_instancing_candidate(m),
+                // `index_templates_by_rep` offers only meshes that have it.
+                world_transform: m
+                    .instance
+                    .as_ref()
+                    .map_or([0.0; 16], ifc_lite_geometry::compose_instance_world_row_major),
+            },
         );
         let mut recovered_flats: Vec<(ifc_lite_processing::MeshData, ifc_lite_processing::element::StyleSource)> = Vec::new();
         let mut shard = super::instancing::resolve_batch_occurrences(

@@ -122,6 +122,8 @@ impl ParseQuery {
             .opening_filter(self.opening_filter)
             .quality(self.resolved_tessellation_quality()?)
             .layer_slicing(self.layer_slicing)
+            // JSON writes an infinite coordinate as `null`.
+            .drop_non_finite(true)
             .cancel(Arc::clone(cancel)))
     }
 
@@ -260,6 +262,8 @@ mod geometry_count_8341_tests;
 
 #[cfg(test)]
 mod finish_tests;
+#[cfg(test)]
+mod non_finite_tests;
 
 #[cfg(test)]
 mod worker_thread_tests;
@@ -285,3 +289,7 @@ mod cached_replay_batches_tests;
 #[cfg(test)]
 #[path = "resolved_tessellation_quality_tests.rs"]
 mod resolved_tessellation_quality_tests;
+
+#[cfg(test)]
+#[path = "units_15311_tests.rs"]
+mod units_15311_tests;

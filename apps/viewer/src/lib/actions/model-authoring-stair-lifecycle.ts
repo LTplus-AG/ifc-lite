@@ -6,6 +6,7 @@ import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ModelEditTarget } from '@/store/slices/mutation-modelling-records';
 import type { ViewerState } from '@/store';
+import type { FederatedModel } from '@/store/types';
 import { ensureStoreyPlacement } from '@/store/slices/storeyPlacement';
 import { nativeLengthUnitAvailable, readOnlyModelEditTarget } from './model-authoring-read-target';
 import { stairParamsInMetres, railingParamsInMetres, stairPatchInMetres } from './model-authoring-stair-railing-fields';
@@ -34,8 +35,8 @@ function assertCreatedIdentities(store: IfcDataStore, editor: StoreEditor, ids: 
             throw new Error('The native product or flight GlobalId is not unique in its owning model');
     }
 }
-export function writeStairCreation(store: IfcDataStore, editor: StoreEditor, batch: ModelAuthoringBatch, op: Extract<AuthoringOp, {op: 'stair.create' | 'railing.create'}>, storey: number): {expressId: number; flightId?: number} {
-    ensureStoreyPlacement(store, editor, storey);
+export function writeStairCreation(store: IfcDataStore, editor: StoreEditor, batch: ModelAuthoringBatch, op: Extract<AuthoringOp, {op: 'stair.create' | 'railing.create'}>, storey: number, model: FederatedModel | undefined): {expressId: number; flightId?: number} {
+    ensureStoreyPlacement(store, editor, storey, model);
     const anchor = resolveSpatialAnchor(store, storey, editor.getMutationView());
     const made = op.op === 'stair.create'
         ? addStairToStore(editor, anchor, stairParamsInMetres(op.params, batch.units))
@@ -45,7 +46,7 @@ export function writeStairCreation(store: IfcDataStore, editor: StoreEditor, bat
     return result;
 }
 /** Execute only canonical writers. Both dry run and the actual history batch reach this same boundary. */
-export function writeStairLifecycle(store: IfcDataStore, editor: StoreEditor, batch: ModelAuthoringBatch, op: StairLifecycle, id: number, storey?: number): {
+export function writeStairLifecycle(store: IfcDataStore, editor: StoreEditor, batch: ModelAuthoringBatch, op: StairLifecycle, id: number, storey: number | undefined, model: FederatedModel | undefined): {
     created: number[];
     deleted: number[];
     remesh: number[];
@@ -70,7 +71,7 @@ export function writeStairLifecycle(store: IfcDataStore, editor: StoreEditor, ba
     if (storey === undefined)
         throw new Error('The replacement storey is unavailable');
     const element = op.op === 'stair.replace' ? { kind: 'stair' as const, params: stairParamsInMetres(op.params, batch.units) } : { kind: 'railing' as const, params: railingParamsInMetres(op.params, batch.units) };
-    const result = replaceElementInStore(store, editor, id, draft => { ensureStoreyPlacement(store, draft, storey); return resolveSpatialAnchor(store, storey, draft.getMutationView()); }, element);
+    const result = replaceElementInStore(store, editor, id, draft => { ensureStoreyPlacement(store, draft, storey, model); return resolveSpatialAnchor(store, storey, draft.getMutationView()); }, element);
     assertCreatedIdentities(store, editor, [result.expressId, ...(result.flightId === undefined ? [] : [result.flightId])]);
     return { created: [result.expressId, ...(result.flightId === undefined ? [] : [result.flightId])], deleted: result.removedIds, remesh: [result.flightId ?? result.expressId], root: result.expressId };
 }

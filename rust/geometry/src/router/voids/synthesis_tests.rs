@@ -332,6 +332,30 @@ fn flush_cap_on_a_genuine_exit_is_still_pushed_clear() {
     );
 }
 
+/// The cap rings are read within `ring_band` of each cap, floored at 1 um.
+/// Under 2 um of span the floored bands overlap, so every vertex of a
+/// sub-micrometre pocket fell in the exit cap's ring: the whole cutter was
+/// translated out of the slab instead of its exit cap being pushed clear, and
+/// its floor left the slab. (The floor, within the flush band of the slab's
+/// face, may still be pulled a quarter-span into the void as a jamb.)
+#[test]
+fn a_sub_micrometre_pocket_keeps_its_floor_when_its_exit_cap_is_pushed() {
+    let slab = GeometryRouter::make_box_mesh(Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 1.0, 0.4));
+    let pocket = GeometryRouter::make_box_mesh(Point3::new(0.5, 0.25, 0.4 - 5.0e-7), Point3::new(1.5, 0.75, 0.4));
+    let (before, top) = pocket.bounds();
+    let extended =
+        GeometryRouter::extend_opening_mesh_through_host(&pocket, &slab, Vector3::new(0.0, 0.0, 1.0));
+    let (mn, mx) = extended.bounds();
+    assert!(mx.z > top.z + 1.0e-3, "premise: the exit cap is pushed clear ({} -> {})", top.z, mx.z);
+    assert!(
+        mn.z >= before.z && mn.z < top.z,
+        "the floor stays within the authored pocket: {} -> {} (top {})",
+        before.z,
+        mn.z,
+        top.z
+    );
+}
+
 /// Non-finite file coords (e.g. `1.E999` → +inf) make the bbox-fallback's
 /// axis extents `inf - inf = NaN`; the old `partial_cmp().unwrap()` panicked
 /// on that NaN. A zero `axis_dir` forces that fallback branch.

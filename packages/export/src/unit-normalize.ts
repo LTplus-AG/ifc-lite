@@ -87,7 +87,7 @@ const RESCALE_EXCLUDED_TYPES = new Set([
   'IFCMEASUREWITHUNIT',
 ]);
 
-function isRescaleExcluded(typeUpper: string): boolean {
+export function isRescaleExcluded(typeUpper: string): boolean {
   return RESCALE_EXCLUDED_TYPES.has(typeUpper) || typeUpper.startsWith('IFCMAPCONVERSION');
 }
 
@@ -132,7 +132,7 @@ const planCache = new Map<string, EntityLengthPlan>();
  * carries — the base is the last `Ifc…` token, and an aggregate is signalled by
  * the flags, a `[]` suffix, or a `LIST`/`SET`/`ARRAY` keyword.
  */
-function attrBaseType(type: string, flags: { isList: boolean; isArray: boolean; isSet: boolean }): { base: string; isList: boolean } {
+export function attrBaseType(type: string, flags: { isList: boolean; isArray: boolean; isSet: boolean }): { base: string; isList: boolean } {
   const match = type.match(/Ifc[A-Za-z0-9]+/g);
   const base = match ? match[match.length - 1] : type;
   const isList = flags.isList || flags.isArray || flags.isSet
@@ -154,7 +154,7 @@ export function getEntityLengthPlan(typeUpper: string, legacySchema?: 'IFC2X3'):
   return plan;
 }
 
-function sourceAttributes(typeUpper: string, legacySchema?: 'IFC2X3') {
+export function sourceAttributes(typeUpper: string, legacySchema?: 'IFC2X3' | 'IFC4X3'): readonly { name: string; type: string; isList: boolean; isArray: boolean; isSet: boolean }[] | undefined {
   if (!legacySchema) return getAllAttributesForEntity(typeUpper);
   const registry = getSchemaRegistryForVersion(legacySchema);
   const name = getCanonicalEntityName(registry, typeUpper);

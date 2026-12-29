@@ -18,6 +18,7 @@
  * {@link WorldLineBuffer.clear} alongside the vertex buffers (#13050).
  */
 
+import { drawCasedSegments, packCasedLine, type CasedLine } from './section-2d-cased-line.js';
 import { SectionLineOverflow, type OverflowUniformState } from './section-2d-line-overflow.js';
 import {
   SECTION_2D_UNIFORM_FLOATS,
@@ -51,6 +52,8 @@ export interface SectionLinePipelineResources {
    * partition, world for a legacy one). Absent for the unclipped pipeline.
    */
   clip?: { bindGroup: GPUBindGroup; worldOffset: number; eyeOffset: number };
+  /** Set with a cased-line `pipeline`: the colour of the edge and the viewport. */
+  cased?: CasedLine;
 }
 
 /** Opt-in canonical overlay geometry. Legacy f32 world lines must not claim this precision. */
@@ -201,6 +204,7 @@ export class WorldLineBuffer {
         uniforms[SECTION_2D_UNIFORM_SLOTS.originDeltaHigh + 3] = 1;
       }
       uniforms.set(color, SECTION_2D_UNIFORM_SLOTS.lineColor);
+      if (resources.cased) packCasedLine(uniforms, resources.cased);
 
       let targetBuffer: GPUBuffer;
       let targetBindGroup: GPUBindGroup;
@@ -226,7 +230,8 @@ export class WorldLineBuffer {
       const clip = resources.clip;
       if (clip) pass.setBindGroup(1, clip.bindGroup, [rte ? clip.eyeOffset : clip.worldOffset]);
       pass.setVertexBuffer(0, partition.buffer);
-      pass.draw(partition.count);
+      if (resources.cased) drawCasedSegments(pass, partition.count / 2, resources.cased);
+      else pass.draw(partition.count);
     }
   }
 }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Per-model indexing and plan helpers for the merged exporter. Ports the parts
 //! of `merged-exporter.ts` that operate on one model at a time: line indexing,
-//! the visibility forward-reference closure, `#`-reference rewriting, spatial
-//! and spatial unification.
+//! the visibility forward-reference closure, `#`-reference rewriting, and the
+//! plan of what unifies.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -52,7 +52,6 @@ pub struct ModelIndex<'a> {
     pub first_infra: HashMap<&'static str, u32>,
     /// Count of `IFCSITE` / `IFCBUILDING` (for the single-instance match rule).
     pub site_count: usize,
-    pub building_count: usize,
     /// One entry per record dropped because a later record has the same id.
     pub duplicates: Vec<u32>,
 }
@@ -77,19 +76,18 @@ impl<'a> ModelIndex<'a> {
             }
             type_of.insert(id, type_upper);
         });
-        let (mut projects, mut first_infra, mut site_count, mut building_count) = (Vec::new(), HashMap::new(), 0, 0);
+        let (mut projects, mut first_infra, mut site_count) = (Vec::new(), HashMap::new(), 0);
         for (id, _, t) in counted.into_iter().filter(|&(id, start, _)| records.is_kept(id, start)) {
             match t {
                 "IFCPROJECT" => projects.push(id),
                 "IFCSITE" => site_count += 1,
-                "IFCBUILDING" => building_count += 1,
                 shared => {
                     first_infra.entry(shared).or_insert(id);
                 }
             }
         }
         let RecordIndex { order, spans, duplicates, .. } = records;
-        ModelIndex { content, order, line_of: Rc::new(spans), type_of, projects, first_infra, site_count, building_count, duplicates }
+        ModelIndex { content, order, line_of: Rc::new(spans), type_of, projects, first_infra, site_count, duplicates }
     }
 
     /// The record spans, for [`Origin::share`].
@@ -211,51 +209,6 @@ pub(super) fn place_model(high_water: Option<u32>, included: &HashSet<u32>) -> O
     Some(ModelPlacement { base, first_id: Some(if has_zero { base } else { base + 1 }), next: Some(next) })
 }
 
-/// Match this model's `IfcSite` / `IfcBuilding` / `IfcBuildingStorey` onto the
-/// first model's (via `lookup`), recording each match in `shared_remap` (local
-/// id → first-model id) and `skip` (the local line is not emitted).
-#[allow(clippy::too_many_arguments)]
-pub fn unify_spatial(
-    lookup: &SpatialLookup,
-    index: &ModelIndex,
-    shared_remap: &mut HashMap<u32, u32>,
-    skip: &mut HashSet<u32>,
-    site_strategy: ContainerMergeStrategy,
-    building_strategy: ContainerMergeStrategy,
-    storey_strategy: StoreyMergeStrategy,
-    elevation_factor: f64,
-) {
-    let mut matched_sites: HashSet<u32> = HashSet::new();
-    let mut matched_buildings: HashSet<u32> = HashSet::new();
-    let mut matched_storeys: HashSet<u32> = HashSet::new();
-    for &id in &index.order {
-        let Some(ty) = index.type_of.get(&id) else { continue };
-        let Some(line) = index.line_str(id) else { continue };
-        let matched = match ty.as_str() {
-            "IFCSITE" => lookup
-                .match_site(&line, index.site_count, &matched_sites, site_strategy)
-                .inspect(|&m| {
-                    matched_sites.insert(m);
-                }),
-            "IFCBUILDING" => lookup
-                .match_building(&line, index.building_count, &matched_buildings, building_strategy)
-                .inspect(|&m| {
-                    matched_buildings.insert(m);
-                }),
-            "IFCBUILDINGSTOREY" => lookup
-                .match_storey(&line, &matched_storeys, storey_strategy, elevation_factor)
-                .inspect(|&m| {
-                    matched_storeys.insert(m);
-                }),
-            _ => None,
-        };
-        if let Some(m) = matched {
-            shared_remap.insert(id, m);
-            skip.insert(id);
-        }
-    }
-}
-
 /// Parse a `(#a,#b,...)` list of references into ids, skipping an item that is
 /// not exactly one reference. Items are core's `StepListItems`, so a comment is
 /// trivia (`#5 /* c */` is `5`).
@@ -277,10 +230,14 @@ pub(super) struct ModelPlan {
     pub(super) local_guids: HashMap<u32, String>,
     /// Local express ids that repeat an earlier GlobalId with other content (#12648): re-stamped, and reported.
     pub(super) kept_apart: HashSet<u32>,
+    /// Containers no GlobalId may join (`spatial::Unified::apart`).
+    pub(super) unclear_guids: HashSet<u32>,
     /// Unified records whose equivalence was verified by content (#12648, #12720), eligible for type-set pruning.
     pub(super) verified_types: HashSet<u32>,
     /// Shared containers unified onto an earlier record with the same GlobalId whose own attributes differed (#12661).
     pub(super) container_diffs: Vec<(String, String)>,
+    /// What a warning says of each later storey that joined one at another height.
+    pub(super) moved_storeys: Vec<String>,
 }
 
 impl ModelPlan {
@@ -302,7 +259,6 @@ pub(super) struct PlanCtx<'a> {
     pub(super) merge_sites: ContainerMergeStrategy,
     pub(super) merge_buildings: ContainerMergeStrategy,
     pub(super) merge_storeys: StoreyMergeStrategy,
-    pub(super) primary_scale: f64,
     pub(super) guid_to_final: &'a HashMap<String, GuidRecord<'a>>,
     pub(super) schemas: (&'static str, &'static str),
     /// The model's source, for the content comparison (#12648).
@@ -354,16 +310,16 @@ pub(super) fn build_plan(
         }
         // Unify spatial containers. Aggregations they make redundant are
         // stripped at emit time, on the final line (`single_parents`, #5727).
-        unify_spatial(
-            ctx.spatial_lookup,
+        let unified = ctx.spatial_lookup.unify(
             index,
             &mut plan.shared_remap,
             &mut plan.skip,
             ctx.merge_sites,
             ctx.merge_buildings,
             ctx.merge_storeys,
-            1.0,
         );
+        plan.unclear_guids = unified.apart;
+        plan.moved_storeys = unified.moved.into_iter().filter(|(id, _)| ctx.included.contains(id)).map(|(_, text)| text).collect();
     }
 
     // Reconcile GlobalIds for every model — including the first, whose two rooted

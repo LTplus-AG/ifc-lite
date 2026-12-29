@@ -73,5 +73,6 @@ export interface ReadApi {
 }
 
 export function readApi(rhino: Rhino): ReadApi {
+  // The generated declarations contradict the runtime (see the top of this file), so no narrowing connects the two.
   return rhino as unknown as ReadApi;
 }

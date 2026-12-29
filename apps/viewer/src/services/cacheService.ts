@@ -8,6 +8,8 @@
  * Extracted from useIfc.ts for reusability and testability
  */
 
+import type { IfcDataStore } from '@ifc-lite/parser';
+
 // ============================================================================
 // Types
 // ============================================================================
@@ -22,6 +24,10 @@ export interface CacheEntryMeta {
   fullSourceHash?: string;
   /** The source's `IfcSourceBytes.contentKey` at write, so a hit need not re-hash the source on the main thread. */
   sourceContentKey?: string;
+  /** Meshed against its own offset, not another model's (#14592); absent on entries from before that was recorded. */
+  ownFrame?: boolean;
+  /** What the load retained and skipped. Absent on an entry written before #14738: unknown, not "nothing skipped". */
+  dropCensus?: IfcDataStore['dropCensus'];
 }
 
 /**
@@ -40,6 +46,10 @@ export interface CacheResult {
   fullSourceHash?: string;
   /** The source's `IfcSourceBytes.contentKey` at write, so a hit need not re-hash the source on the main thread. */
   sourceContentKey?: string;
+  /** Meshed against its own offset, not another model's (#14592); absent on entries from before that was recorded. */
+  ownFrame?: boolean;
+  /** What the load retained and skipped. Absent on an entry written before #14738: unknown, not "nothing skipped". */
+  dropCensus?: IfcDataStore['dropCensus'];
   /** When this entry was written; a scene snapshot only attaches to the same write. */
   createdAt?: number;
   /** The finished scene (`encodeSceneSnapshot`), with the renderer policy it was built under. */
@@ -67,12 +77,17 @@ export type SetCachedFn = (
 /**
  * Function signature for deleting cached data
  */
-export type DeleteCachedFn = (key: string) => Promise<void>;
+export type DeleteCachedFn = (key: string, write?: SceneSnapshotWrite) => Promise<void>;
 
 /** Identifies one write of a cache entry. */
 export interface SceneSnapshotWrite {
   createdAt: number;
   fullSourceHash?: string;
+}
+
+/** The write a cache hit was read from; undefined for an entry that does not say. */
+export function writeOfHit(hit: CacheResult): SceneSnapshotWrite | undefined {
+  return hit.createdAt === undefined ? undefined : { createdAt: hit.createdAt, fullSourceHash: hit.fullSourceHash };
 }
 
 /**
@@ -159,10 +174,11 @@ export async function setCached(
 /**
  * Delete a cache entry by key
  * @param key - Cache key to delete
+ * @param write - Delete only the entry from this write; one stored since then stays
  */
-export async function deleteCached(key: string): Promise<void> {
+export async function deleteCached(key: string, write?: SceneSnapshotWrite): Promise<void> {
   const service = await getCacheService();
-  return service.deleteCached(key);
+  return service.deleteCached(key, write);
 }
 
 /** See {@link PutSceneSnapshotFn}. */

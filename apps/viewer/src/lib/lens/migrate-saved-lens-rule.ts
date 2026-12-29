@@ -9,6 +9,9 @@ import type { LensRule } from '@ifc-lite/lens';
 import { isFilterGroup, type FilterGroup } from '@ifc-lite/rules';
 import { legacyCriteriaToFilterGroups } from './legacy-criteria-to-filter-groups.js';
 
+/** Written into saved lenses, so it stays English; `LensRuleEditor` translates it when it shows it (#14777). */
+export const UNREADABLE_FILTER_GROUPS = 'Saved filter groups are unreadable';
+
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -29,7 +32,7 @@ export function migrateSavedLensRule(input: unknown): LensRule | null {
     const groups: FilterGroup[] = input.groups.every(isFilterGroup) ? input.groups : [];
     if (groups.length === 0 && input.groups.length > 0) {
       return { ...core, groups, unreadableLegacy: {
-        criteria: input.groups, reason: 'Saved filter groups are unreadable',
+        criteria: input.groups, reason: UNREADABLE_FILTER_GROUPS,
       } };
     }
     const prior = input.unreadableLegacy;

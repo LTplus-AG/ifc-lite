@@ -26,14 +26,14 @@ export async function readBoundedContextFile(path: string, maxBytes: number, lab
 }
 
 
-/** Refuse aliases of the source before loading a parser or creating an output. */
-export async function assertDistinctContextOutput(input: string, output: string): Promise<void> {
-  if (resolve(input) === resolve(output)) throw new RangeError('--out must not overwrite the import input');
+/** Refuse aliases of the source before loading a parser or creating an output. `option` is the flag that named `output`. */
+export async function assertDistinctContextOutput(input: string, output: string, option = '--out'): Promise<void> {
+  if (resolve(input) === resolve(output)) throw new RangeError(`${option} must not overwrite the import input`);
   const inputStat = await stat(input);
   try {
     const outputStat = await stat(output);
     if (inputStat.dev === outputStat.dev && inputStat.ino === outputStat.ino) {
-      throw new RangeError('--out must not overwrite the import input (same file or link)');
+      throw new RangeError(`${option} must not overwrite the import input (same file or link)`);
     }
   } catch (error) {
     if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
@@ -41,16 +41,26 @@ export async function assertDistinctContextOutput(input: string, output: string)
   }
 }
 
-/** Open without truncation and verify the destination handle before replacing its contents. */
-export async function writeDistinctContextOutput(input: string, output: string, bytes: Uint8Array): Promise<void> {
-  if (resolve(input) === resolve(output)) throw new RangeError('--out must not overwrite the import input');
+/** Open without truncation and verify the destination handle before replacing its contents. `option` is the flag that named `output`. */
+export async function writeDistinctContextOutput(input: string, output: string, bytes: Uint8Array, otherOutput?: string, option = '--out'): Promise<void> {
+  if (resolve(input) === resolve(output)) throw new RangeError(`${option} must not overwrite the import input`);
   const inputStat = await stat(input);
   const file = await open(output, constants.O_WRONLY | constants.O_CREAT | constants.O_NONBLOCK, 0o666);
   try {
     const outputStat = await file.stat();
-    if (!outputStat.isFile()) throw new RangeError('--out requires a regular local file');
+    if (!outputStat.isFile()) throw new RangeError(`${option} requires a regular local file`);
     if (inputStat.dev === outputStat.dev && inputStat.ino === outputStat.ino) {
-      throw new RangeError('--out must not overwrite the import input (same file or link)');
+      throw new RangeError(`${option} must not overwrite the import input (same file or link)`);
+    }
+    if (otherOutput !== undefined) {
+      // Opening without truncation also exposes aliases through a previously dangling link.
+      const other = await stat(otherOutput).catch((error: unknown) => {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
+        throw error;
+      });
+      if (other && other.dev === outputStat.dev && other.ino === outputStat.ino) {
+        throw new RangeError('--out-landxml must be distinct from --out');
+      }
     }
     await file.truncate(0);
     await file.writeFile(bytes);

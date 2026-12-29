@@ -21,8 +21,15 @@
 export const OPFS_CACHE_ROOT_DIR = 'ifc-lite-opfs';
 export const OPFS_MANIFEST_FILE = 'manifest.json';
 
-/** Bump on any incompatible change to OPFS directory or binary file layout. */
-export const OPFS_SNAPSHOT_FORMAT_VERSION = 3;
+/**
+ * Bump on any incompatible change to OPFS directory or binary file layout, and
+ * when a saved table would keep obsolete values. v7: CPU owner order and chunk checksums for scan alignment.
+ * v6: `cpu.bin` persists
+ * per-vertex `entityIds` for colour-merged meshes (#14770). v5: a container
+ * also lists the elements it aggregates directly (#14614). v4: `elementToStorey`
+ * names the storey of a space nested in another space (#14643).
+ */
+export const OPFS_SNAPSHOT_FORMAT_VERSION = 7;
 export const OPFS_GENERATION_LOCK_PREFIX = 'ifc-lite:opfs-generation:';
 
 export const META_MAGIC = 0x4d544649; // "IFTM"
@@ -55,6 +62,11 @@ export interface OpfsManifestEntry {
   sourceContentKey?: string;
   /** Renderer policy key (`sceneSnapshotKey`) the stored `gpu.bin` was captured under. */
   sceneSnapshotKey: string;
+  /**
+   * `false`: the writer checked that this model offers no World View, so its scene can draw before the
+   * metadata decodes. Absent on entries written before the check was recorded: every section is validated first.
+   */
+  worldView?: false;
   /** Total OPFS disk footprint of this entry in bytes (metadata, GPU, source, and CPU geometry). */
   totalBytes: number;
   createdAt: number;
@@ -193,6 +205,17 @@ export function unpackFramedSection<T extends { payloadBytes: number }>(
   expectedVersion: number,
   verifyPayload = true,
 ): UnpackedSection<T> | null {
+  const frame = unpackFrameTable<T>(buffer, buffer.byteLength, expectedMagic, expectedVersion);
+  if (!frame) return null;
+  const { payloadStart, table } = frame;
+  if (verifyPayload && checksumPayload(buffer, payloadStart, table.payloadBytes) !== new DataView(buffer).getUint32(16, true)) return null;
+  return { ...frame, buffer, payloadBytes: table.payloadBytes };
+}
+
+/** Range readers verify the table here and each referenced range separately. */
+export function unpackFrameTable<T extends { payloadBytes: number }>(
+  buffer: ArrayBuffer, fileSize: number, expectedMagic: number, expectedVersion: number,
+): { table: T; payloadStart: number } | null {
   if (buffer.byteLength < HEADER_BYTES) return null;
   const header = new DataView(buffer, 0, HEADER_BYTES);
   if (header.getUint32(0, true) !== expectedMagic) return null;
@@ -204,7 +227,8 @@ export function unpackFramedSection<T extends { payloadBytes: number }>(
   let table: T;
   try {
     table = JSON.parse(utf8Decoder.decode(tableView)) as T;
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
     // swallow-ok: corrupt header JSON falls back to cache miss / fresh parse
     return null;
   }
@@ -212,12 +236,8 @@ export function unpackFramedSection<T extends { payloadBytes: number }>(
     return null;
   }
   const payloadStart = (HEADER_BYTES + tableLen + PAYLOAD_ALIGN - 1) & -PAYLOAD_ALIGN;
-  if (payloadStart + table.payloadBytes !== buffer.byteLength) return null;
-  if (verifyPayload) {
-    const expectedChecksum = header.getUint32(16, true);
-    if (checksumPayload(buffer, payloadStart, table.payloadBytes) !== expectedChecksum) return null;
-  }
-  return { table, buffer, payloadStart, payloadBytes: table.payloadBytes };
+  if (payloadStart + table.payloadBytes !== fileSize) return null;
+  return { table, payloadStart };
 }
 
 /** Validate header CRC-32, version, bounds, and payload checksum off the main thread (inside OPFS worker). */
@@ -282,3 +302,7 @@ export function selectOpfsEvictionVictims(
   }
   return freed >= needBytes ? victims : null;
 }
+
+/** Whether a file is there. One that the browser refuses to open is. */
+export const isThere = (dir: FileSystemDirectoryHandle, name: string): Promise<boolean> =>
+  dir.getFileHandle(name).then(() => true, (error: unknown) => (error as { name?: string } | null)?.name !== 'NotFoundError');

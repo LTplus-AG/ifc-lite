@@ -348,6 +348,7 @@ export function useAnimationLoop(params: UseAnimationLoopParams): void {
         animationFrameRef.current = null;
       }
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- One loop per renderer. `params` is new on every render, but its refs and callbacks always read current values.
   }, [isInitialized]);
 }
 

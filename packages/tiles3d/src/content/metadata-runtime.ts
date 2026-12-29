@@ -4,7 +4,9 @@
 
 import type { MetadataDecoder, MetadataOptions, StructuralMetadataResult } from './structural-metadata.js';
 
-let runtime: Promise<typeof import('../metadata-wasm/ifc_lite_context.js')> | undefined;
+type ContextRuntime = typeof import('../metadata-wasm/ifc_lite_context.js');
+
+let runtime: Promise<ContextRuntime> | undefined;
 /** Shared lazy Rust context runtime; metadata, coverage, and site-context analyses reuse one WASM instance. */
 export function loadContextRuntime(options: MetadataOptions['metadataWasm'] = {}): Promise<typeof import('../metadata-wasm/ifc_lite_context.js')> {
   if (!runtime) {
@@ -26,11 +28,23 @@ export function loadContextRuntime(options: MetadataOptions['metadataWasm'] = {}
   }
   return runtime;
 }
+/**
+ * Call the Rust context core. The core refuses a request by throwing a plain string, which has
+ * no `message`, so callers get an Error that carries it. Anything else is rethrown unchanged.
+ */
+async function callContextCore(call: (core: ContextRuntime) => string, options?: MetadataOptions['metadataWasm']): Promise<string> {
+  const core = await loadContextRuntime(options);
+  try {
+    return call(core);
+  } catch (error) {
+    throw typeof error === 'string' ? new Error(error) : error;
+  }
+}
 /** Lazy standalone decoder. Missing build artifacts explicitly reduce metadata completeness. */
 export function defaultMetadataDecoder(options: MetadataOptions['metadataWasm'] = {}): MetadataDecoder {
   return async request => {
-    const module = await loadContextRuntime(options);
-    return JSON.parse(module.decode_context_metadata(request.extensionJson, request.bytes, request.spansJson)) as StructuralMetadataResult;
+    const json = await callContextCore(core => core.decode_context_metadata(request.extensionJson, request.bytes, request.spansJson), options);
+    return JSON.parse(json) as StructuralMetadataResult;
   };
 }
 /** Transport for the bounded Rust received-coverage planner. Returns its JSON result.
@@ -39,32 +53,37 @@ export function defaultMetadataDecoder(options: MetadataOptions['metadataWasm'] 
  */
 export async function resolveContextCoverage(requestJson: string, options: MetadataOptions['metadataWasm'] = {}): Promise<string> {
   if (requestJson.length > 128 * 1024) throw new RangeError('coverage request exceeds 128 KiB');
-  const module = await loadContextRuntime(options);
-  return module.plan_context_coverage(requestJson);
+  return callContextCore(core => core.plan_context_coverage(requestJson), options);
 }
 
 /** Subtract actual received terrain footprints in the shared Rust geometry core. */
 export async function clipContextTerrain(requestJson: string): Promise<string> {
   if (requestJson.length > 64 * 1024 * 1024) throw new RangeError('terrain clipping request exceeds 64 MiB');
-  return (await loadContextRuntime()).clip_context_terrain(requestJson);
+  return callContextCore(core => core.clip_context_terrain(requestJson));
 }
 
 /** Plan a bounded corridor across qualified frames in the shared Rust context core. */
 export async function planContextCorridor(requestJson: string): Promise<string> {
   if (requestJson.length > 4 * 1024 * 1024) throw new RangeError('corridor plan request exceeds 4 MiB');
-  return (await loadContextRuntime()).plan_context_corridor(requestJson);
+  return callContextCore(core => core.plan_context_corridor(requestJson));
 }
 
 /** Extrude footprint rings into 3D massing prisms in the shared Rust context core. */
 export async function extrudeContextMassing(requestJson: string): Promise<string> {
   if (requestJson.length > 32 * 1024 * 1024) throw new RangeError('massing request exceeds 32 MiB');
-  return (await loadContextRuntime()).extrude_context_massing(requestJson);
+  return callContextCore(core => core.extrude_context_massing(requestJson));
+}
+
+/** Compute exact analytical cut/fill volumes, graded TIN mesh, and LandXML in Rust. */
+export async function computeContextEarthworks(requestJson: string): Promise<string> {
+  if (requestJson.length > 32 * 1024 * 1024) throw new RangeError('earthworks request exceeds 32 MiB');
+  return callContextCore(core => core.compute_context_earthworks(requestJson));
 }
 
 /** Run per-object AABB-accelerated ray-triangle neighborhood solar/shadow occlusion analysis in Rust. */
 export async function analyzeContextShadows(requestJson: string): Promise<string> {
   if (requestJson.length > 32 * 1024 * 1024) throw new RangeError('solar shadow request exceeds 32 MiB');
-  return (await loadContextRuntime()).analyze_context_shadows(requestJson);
+  return callContextCore(core => core.analyze_context_shadows(requestJson));
 }
 
 /** Decode, SHA-256 verify, and bilinearly evaluate a binary IFCG geoid/datum shift grid in Rust. */
@@ -75,11 +94,11 @@ export async function evaluateGeoidGridPoints(
 ): Promise<string> {
   if (gridBytes.byteLength > 32 * 1024 * 1024) throw new RangeError('geoid grid exceeds 32 MiB');
   if (pointsJson.length > 8 * 1024 * 1024) throw new RangeError('geoid points request exceeds 8 MiB');
-  return (await loadContextRuntime()).evaluate_geoid_grid_points(gridBytes, expectedSha256, pointsJson);
+  return callContextCore(core => core.evaluate_geoid_grid_points(gridBytes, expectedSha256, pointsJson));
 }
 
 /** Certify survey control-point residuals and emit a deterministic SHA-256 placement receipt in Rust. */
 export async function certifyGeodeticControls(requestJson: string): Promise<string> {
   if (requestJson.length > 4 * 1024 * 1024) throw new RangeError('control certification request exceeds 4 MiB');
-  return (await loadContextRuntime()).certify_geodetic_controls(requestJson);
+  return callContextCore(core => core.certify_geodetic_controls(requestJson));
 }

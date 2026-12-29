@@ -1,0 +1,188 @@
+{
+  "form": "source",
+  "kind": "definition",
+  "id": "example.org/ventilation/duct-valve",
+  "version": "1.0.0",
+  "language": "ifcx-param/1.0",
+  "class": "IfcDamper",
+  "label": { "en": "Non-return valve for a round duct", "de": "Rückschlagklappe für ein rundes Rohr" },
+  "description": {
+    "en": "Reference definition with invented products, not tested on real manufacturer data. The flap is not drawn, since ETIM has no size for it. ETIM does not say which port is the inlet, so this is an assumption: port 1 is the inlet and port 2 the outlet. A maker who numbers them the other way swaps the flow of the two ports in their copy. The outer diameter is taken as that of the casing, which is drawn straight from port to port. The ends that go into the duct are drawn in the size of the duct; real ones are often a little smaller. The rim is drawn 5 mm higher than the duct, a size that is not from ETIM.",
+    "de": "Referenzdefinition mit erfundenen Produkten, nicht an echten Herstellerdaten geprüft. Die Klappe ist nicht dargestellt, weil ETIM kein Maß dafür hat. ETIM sagt nicht, welcher Port der Eintritt ist, deshalb ist dies eine Annahme: Port 1 ist der Eintritt und Port 2 der Austritt. Wer andersherum nummeriert, tauscht in der eigenen Kopie den Durchfluss der beiden Ports. Der Außendurchmesser gilt als der des Gehäuses, das von Port zu Port gerade dargestellt ist. Die Enden, die ins Rohr gehen, sind in der Größe des Rohrs dargestellt; echte sind oft etwas kleiner. Der Rand ist 5 mm höher als das Rohr dargestellt; dieses Maß ist nicht von ETIM."
+  },
+  "classification": [
+    { "system": "ETIM", "code": "EC011281", "version": "4",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/class/EC011281" },
+    { "system": "ETIM MC", "code": "MC000092", "version": "3",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/class/MC000092" }
+  ],
+  "frameConvention": "etim-mc",
+  "manufacturer": "Example Air Ltd",
+  "uri": "https://example.org/ifcx-param/ventilation/duct-valve/1.0.0.json",
+  "licence": "Apache-2.0",
+  "outputGrant": "ifcx-param-output-1.0",
+  "disclaimer": { "en": "Planning geometry. Check the product data sheet before ordering.",
+                  "de": "Planungsgeometrie. Vor der Bestellung das Produktdatenblatt prüfen." },
+
+  "inputs": {
+    "diameter": { "type": "length", "default": {"q": "160", "u": "mm"}, "displayUnit": "mm", "range": [{"q": "50", "u": "mm"}, {"q": "2000", "u": "mm"}],
+      "schedulable": true, "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF000015",
+      "label": {"en": "Outer diameter", "de": "Außendurchmesser"}, "ui": {"group": "body", "order": 1} },
+    "plate": { "type": "length", "default": {"q": "0.5", "u": "mm"}, "displayUnit": "mm", "range": [{"q": "0.3", "u": "mm"}, {"q": "10", "u": "mm"}],
+      "schedulable": true, "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF006112",
+      "label": {"en": "Sheet thickness", "de": "Blechdicke"}, "ui": {"group": "body", "order": 2} },
+    "dn1": { "type": "length", "default": {"q": "160", "u": "mm"}, "displayUnit": "mm", "range": [{"q": "50", "u": "mm"}, {"q": "2000", "u": "mm"}],
+      "schedulable": true, "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF020311", "portCode": "1",
+      "label": {"en": "Duct size at port 1 (inlet)", "de": "Rohrnennweite an Port 1 (Eintritt)"}, "ui": {"group": "port1", "order": 1} },
+    "insert1": { "type": "length", "default": {"q": "40", "u": "mm"}, "displayUnit": "mm", "range": [{"q": "5", "u": "mm"}, {"q": "500", "u": "mm"}],
+      "schedulable": true, "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF020279", "portCode": "1",
+      "label": {"en": "Insertion length at port 1 (inlet)", "de": "Einstecklänge an Port 1 (Eintritt)"}, "ui": {"group": "port1", "order": 2} },
+    "rim1": { "type": "length", "optional": true, "displayUnit": "mm", "range": [{"q": "0.5", "u": "mm"}, {"q": "100", "u": "mm"}],
+      "schedulable": true, "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/prop/EF010038", "portCode": "1",
+      "label": {"en": "Rim width at port 1 (inlet)", "de": "Randbreite an Port 1 (Eintritt)"}, "ui": {"group": "port1", "order": 3} },
+    "length1": { "type": "length", "default": {"q": "85", "u": "mm"}, "displayUnit": "mm", "range": [{"q": "5", "u": "mm"}, {"q": "2500", "u": "mm"}],
+      "schedulable": true, "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF020151", "portCode": "1",
+      "label": {"en": "Centre to the end at port 1 (inlet)", "de": "Mitte bis Ende an Port 1 (Eintritt)"}, "ui": {"group": "port1", "order": 4} },
+    "working1": { "type": "length", "default": {"q": "45", "u": "mm"}, "displayUnit": "mm", "range": [{"q": "1", "u": "mm"}, {"q": "2000", "u": "mm"}],
+      "schedulable": true, "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF020153", "portCode": "1",
+      "label": {"en": "Centre to the rim at port 1 (inlet)", "de": "Mitte bis Rand an Port 1 (Eintritt)"}, "ui": {"group": "port1", "order": 5} },
+    "dn2": { "type": "length", "default": {"q": "160", "u": "mm"}, "displayUnit": "mm", "range": [{"q": "50", "u": "mm"}, {"q": "2000", "u": "mm"}],
+      "schedulable": true, "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF020311", "portCode": "2",
+      "label": {"en": "Duct size at port 2 (outlet)", "de": "Rohrnennweite an Port 2 (Austritt)"}, "ui": {"group": "port2", "order": 1} },
+    "insert2": { "type": "length", "default": {"q": "40", "u": "mm"}, "displayUnit": "mm", "range": [{"q": "5", "u": "mm"}, {"q": "500", "u": "mm"}],
+      "schedulable": true, "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF020279", "portCode": "2",
+      "label": {"en": "Insertion length at port 2 (outlet)", "de": "Einstecklänge an Port 2 (Austritt)"}, "ui": {"group": "port2", "order": 2} },
+    "rim2": { "type": "length", "optional": true, "displayUnit": "mm", "range": [{"q": "0.5", "u": "mm"}, {"q": "100", "u": "mm"}],
+      "schedulable": true, "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/prop/EF010038", "portCode": "2",
+      "label": {"en": "Rim width at port 2 (outlet)", "de": "Randbreite an Port 2 (Austritt)"}, "ui": {"group": "port2", "order": 3} },
+    "length2": { "type": "length", "default": {"q": "85", "u": "mm"}, "displayUnit": "mm", "range": [{"q": "5", "u": "mm"}, {"q": "2500", "u": "mm"}],
+      "schedulable": true, "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF020152", "portCode": "2",
+      "label": {"en": "Centre to the end at port 2 (outlet)", "de": "Mitte bis Ende an Port 2 (Austritt)"}, "ui": {"group": "port2", "order": 4} },
+    "working2": { "type": "length", "default": {"q": "45", "u": "mm"}, "displayUnit": "mm", "range": [{"q": "1", "u": "mm"}, {"q": "2000", "u": "mm"}],
+      "schedulable": true, "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF020154", "portCode": "2",
+      "label": {"en": "Centre to the rim at port 2 (outlet)", "de": "Mitte bis Rand an Port 2 (Austritt)"}, "ui": {"group": "port2", "order": 5} }
+  },
+
+  "tables": {
+    "products": { "catalog": "example.org/ventilation/duct-valve-catalog", "mustMatchRow": true }
+  },
+
+  "derived": {
+    "rimHeight": { "type": "length", "expr": "= 5 mm" }
+  },
+
+  "checks": {
+    "end1": { "expr": "= approx(length1, working1 + insert1, 1.6 mm)", "severity": "error",
+      "message": {"en": "At port 1, centre to end is not centre to rim plus the insertion length", "de": "An Port 1 ist Mitte bis Ende nicht Mitte bis Rand plus Einstecklänge"} },
+    "end2": { "expr": "= approx(length2, working2 + insert2, 1.6 mm)", "severity": "error",
+      "message": {"en": "At port 2, centre to end is not centre to rim plus the insertion length", "de": "An Port 2 ist Mitte bis Ende nicht Mitte bis Rand plus Einstecklänge"} },
+    "rimsInside": { "expr": "= if(isSet(rim1), rim1, 0 mm) + if(isSet(rim2), rim2, 0 mm) < working1 + working2", "severity": "error",
+      "message": {"en": "The two rims leave no casing between them", "de": "Die beiden Ränder lassen kein Gehäuse zwischen sich"} },
+    "sheetInside": { "expr": "= 2 * plate <= working1 + working2", "severity": "error",
+      "message": {"en": "The sheet is too thick for the length between the ports", "de": "Das Blech ist zu dick für die Länge zwischen den Ports"} },
+    "connectionsInside": { "expr": "= max(dn1, dn2) <= diameter + 1.6 mm + max(dn1, dn2) / 200", "severity": "warning",
+      "message": {"en": "A connection is wider than the outer diameter", "de": "Ein Anschluss ist weiter als der Außendurchmesser"} }
+  },
+
+  "representations": [
+    { "identifier": "Body", "ops": [
+      { "id": "end1", "op": "revolve", "angle": {"q": "360", "u": "deg"},
+        "at": { "axis": [0, 1, 0], "refDirection": [0, 0, 1] },
+        "profile": { "op": "polygon", "points": [["= dn1 / 2", "= -length1"], ["= dn1 / 2", "= plate - working1"], ["= dn1 / 2 - plate", "= plate - working1"], ["= dn1 / 2 - plate", "= -length1"]] } },
+      { "id": "shoulder1", "op": "revolve", "angle": {"q": "360", "u": "deg"},
+        "at": { "axis": [0, 1, 0], "refDirection": [0, 0, 1] },
+        "profile": { "op": "polygon", "points": [["= max(dn1, diameter) / 2", "= -working1"], ["= max(dn1, diameter) / 2", "= plate - working1"], ["= min(dn1, diameter) / 2 - plate", "= plate - working1"], ["= min(dn1, diameter) / 2 - plate", "= -working1"]] } },
+      { "id": "casing", "op": "revolve", "angle": {"q": "360", "u": "deg"},
+        "at": { "axis": [0, 1, 0], "refDirection": [0, 0, 1] },
+        "profile": { "op": "polygon", "points": [["= diameter / 2", "= -working1"], ["= diameter / 2", "= working2"], ["= diameter / 2 - plate", "= working2"], ["= diameter / 2 - plate", "= -working1"]] } },
+      { "id": "shoulder2", "op": "revolve", "angle": {"q": "360", "u": "deg"},
+        "at": { "axis": [0, 1, 0], "refDirection": [0, 0, 1] },
+        "profile": { "op": "polygon", "points": [["= max(dn2, diameter) / 2", "= working2 - plate"], ["= max(dn2, diameter) / 2", "= working2"], ["= min(dn2, diameter) / 2 - plate", "= working2"], ["= min(dn2, diameter) / 2 - plate", "= working2 - plate"]] } },
+      { "id": "end2", "op": "revolve", "angle": {"q": "360", "u": "deg"},
+        "at": { "axis": [0, 1, 0], "refDirection": [0, 0, 1] },
+        "profile": { "op": "polygon", "points": [["= dn2 / 2", "= working2 - plate"], ["= dn2 / 2", "= length2"], ["= dn2 / 2 - plate", "= length2"], ["= dn2 / 2 - plate", "= working2 - plate"]] } },
+      { "id": "rim1", "op": "revolve", "when": "= isSet(rim1)", "angle": {"q": "360", "u": "deg"},
+        "at": { "axis": [0, 1, 0], "refDirection": [0, 0, 1] },
+        "profile": { "op": "polygon", "points": [["= dn1 / 2 + rimHeight", "= -working1"], ["= dn1 / 2 + rimHeight", "= rim1 - working1"], ["= dn1 / 2 - plate", "= rim1 - working1"], ["= dn1 / 2 - plate", "= -working1"]] } },
+      { "id": "rim2", "op": "revolve", "when": "= isSet(rim2)", "angle": {"q": "360", "u": "deg"},
+        "at": { "axis": [0, 1, 0], "refDirection": [0, 0, 1] },
+        "profile": { "op": "polygon", "points": [["= dn2 / 2 + rimHeight", "= working2 - rim2"], ["= dn2 / 2 + rimHeight", "= working2"], ["= dn2 / 2 - plate", "= working2"], ["= dn2 / 2 - plate", "= working2 - rim2"]] } }
+    ] }
+  ],
+
+  "interface": {
+    "ports": {
+      "p1": { "code": "1", "domain": "DUCT", "flow": "SINK", "system": "VENTILATION",
+        "label": {"en": "Inlet (assumed to be port 1)", "de": "Eintritt (angenommen: Port 1)"},
+        "frame": { "origin": ["= -working1", {"q": "0", "u": "mm"}, {"q": "0", "u": "mm"}], "axis": [-1, 0, 0], "refDirection": [0, 0, 1] },
+        "size": "= dn1", "nominalSize": "= concat(\"DN \", format(dn1 / 1 mm, \"0\"))" },
+      "p2": { "code": "2", "domain": "DUCT", "flow": "SOURCE", "system": "VENTILATION",
+        "label": {"en": "Outlet (assumed to be port 2)", "de": "Austritt (angenommen: Port 2)"},
+        "frame": { "origin": ["= working2", {"q": "0", "u": "mm"}, {"q": "0", "u": "mm"}], "axis": [1, 0, 0], "refDirection": [0, 0, 1] },
+        "size": "= dn2", "nominalSize": "= concat(\"DN \", format(dn2 / 1 mm, \"0\"))" }
+    }
+  },
+
+  "properties": {
+    "org.example::prop::OuterDiameter": "= diameter",
+    "org.example::prop::InsertLength1": "= insert1",
+    "org.example::prop::InsertLength2": "= insert2",
+    "org.example::prop::InstalledLength": "= working1 + working2",
+    "org.example::prop::TotalLength": "= length1 + length2"
+  },
+
+  "ifc": { "type": { "PredefinedType": "BACKDRAFTDAMPER" } },
+
+  "flex": [
+    { "values": {},
+      "expect": { "checks": {"end1": "pass", "end2": "pass", "rimsInside": "pass", "sheetInside": "pass", "connectionsInside": "pass"},
+        "ports": { "p1": {"frame": {"origin": [-0.045, 0, 0], "axis": [-1, 0, 0], "refDirection": [0, 0, 1]}, "domain": "DUCT", "flow": "SINK", "system": "VENTILATION", "code": "1", "nominalSize": "DN 160", "size": 0.16},
+                   "p2": {"frame": {"origin": [0.045, 0, 0], "axis": [1, 0, 0], "refDirection": [0, 0, 1]}, "domain": "DUCT", "flow": "SOURCE", "system": "VENTILATION", "code": "2", "nominalSize": "DN 160", "size": 0.16} },
+        "properties": {"org.example::prop::OuterDiameter": {"q": "0.16", "u": "m"}, "org.example::prop::InsertLength1": {"q": "0.04", "u": "m"}, "org.example::prop::InsertLength2": {"q": "0.04", "u": "m"}, "org.example::prop::InstalledLength": {"q": "0.09", "u": "m"}, "org.example::prop::TotalLength": {"q": "0.17", "u": "m"}} } },
+    { "values": {"diameter": {"q": "2000", "u": "mm"}, "plate": {"q": "10", "u": "mm"}, "dn1": {"q": "2000", "u": "mm"}, "dn2": {"q": "2000", "u": "mm"}, "insert1": {"q": "500", "u": "mm"}, "insert2": {"q": "500", "u": "mm"}, "rim1": {"q": "100", "u": "mm"}, "rim2": {"q": "100", "u": "mm"}, "length1": {"q": "2500", "u": "mm"}, "length2": {"q": "2500", "u": "mm"}, "working1": {"q": "2000", "u": "mm"}, "working2": {"q": "2000", "u": "mm"}},
+      "expect": { "checks": {"end1": "pass", "end2": "pass", "rimsInside": "pass", "sheetInside": "pass", "connectionsInside": "pass"},
+        "ports": { "p1": {"frame": {"origin": [-2, 0, 0], "axis": [-1, 0, 0], "refDirection": [0, 0, 1]}, "domain": "DUCT", "flow": "SINK", "system": "VENTILATION", "code": "1", "nominalSize": "DN 2000", "size": 2.0},
+                   "p2": {"frame": {"origin": [2, 0, 0], "axis": [1, 0, 0], "refDirection": [0, 0, 1]}, "domain": "DUCT", "flow": "SOURCE", "system": "VENTILATION", "code": "2", "nominalSize": "DN 2000", "size": 2.0} },
+        "properties": {"org.example::prop::OuterDiameter": {"q": "2", "u": "m"}, "org.example::prop::InsertLength1": {"q": "0.5", "u": "m"}, "org.example::prop::InsertLength2": {"q": "0.5", "u": "m"}, "org.example::prop::InstalledLength": {"q": "4", "u": "m"}, "org.example::prop::TotalLength": {"q": "5", "u": "m"}} } },
+    { "values": {"diameter": {"q": "200", "u": "mm"}, "dn1": {"q": "200", "u": "mm"}, "dn2": {"q": "125", "u": "mm"}, "insert2": {"q": "35", "u": "mm"}, "rim1": {"q": "3", "u": "mm"}, "rim2": {"q": "4", "u": "mm"}, "length2": {"q": "90", "u": "mm"}, "working2": {"q": "55", "u": "mm"}},
+      "expect": { "checks": {"end1": "pass", "end2": "pass", "rimsInside": "pass", "sheetInside": "pass", "connectionsInside": "pass"},
+        "ports": { "p1": {"frame": {"origin": [-0.045, 0, 0], "axis": [-1, 0, 0], "refDirection": [0, 0, 1]}, "domain": "DUCT", "flow": "SINK", "system": "VENTILATION", "code": "1", "nominalSize": "DN 200", "size": 0.2},
+                   "p2": {"frame": {"origin": [0.055, 0, 0], "axis": [1, 0, 0], "refDirection": [0, 0, 1]}, "domain": "DUCT", "flow": "SOURCE", "system": "VENTILATION", "code": "2", "nominalSize": "DN 125", "size": 0.125} },
+        "properties": {"org.example::prop::OuterDiameter": {"q": "0.2", "u": "m"}, "org.example::prop::InsertLength1": {"q": "0.04", "u": "m"}, "org.example::prop::InsertLength2": {"q": "0.035", "u": "m"}, "org.example::prop::InstalledLength": {"q": "0.1", "u": "m"}, "org.example::prop::TotalLength": {"q": "0.175", "u": "m"}} } },
+    { "values": {"diameter": {"q": "160.5", "u": "mm"}, "insert1": {"q": "38.4", "u": "mm"}, "rim1": {"q": "3", "u": "mm"}, "length1": {"q": "85", "u": "mm"}, "working1": {"q": "46", "u": "mm"}, "dn2": {"q": "162", "u": "mm"}},
+      "expect": { "checks": {"end1": "pass", "end2": "pass", "rimsInside": "pass", "sheetInside": "pass", "connectionsInside": "pass"},
+        "ports": { "p1": {"frame": {"origin": [-0.046, 0, 0], "axis": [-1, 0, 0], "refDirection": [0, 0, 1]}, "domain": "DUCT", "flow": "SINK", "system": "VENTILATION", "code": "1", "nominalSize": "DN 160", "size": 0.16},
+                   "p2": {"frame": {"origin": [0.045, 0, 0], "axis": [1, 0, 0], "refDirection": [0, 0, 1]}, "domain": "DUCT", "flow": "SOURCE", "system": "VENTILATION", "code": "2", "nominalSize": "DN 162", "size": 0.162} },
+        "properties": {"org.example::prop::OuterDiameter": {"q": "0.1605", "u": "m"}, "org.example::prop::InsertLength1": {"q": "0.0384", "u": "m"}, "org.example::prop::InsertLength2": {"q": "0.04", "u": "m"}, "org.example::prop::InstalledLength": {"q": "0.091", "u": "m"}, "org.example::prop::TotalLength": {"q": "0.17", "u": "m"}} } },
+    { "values": {"diameter": {"q": "998", "u": "mm"}, "plate": {"q": "1", "u": "mm"}, "dn1": {"q": "1000", "u": "mm"}, "dn2": {"q": "1000", "u": "mm"}, "length1": {"q": "240", "u": "mm"}, "length2": {"q": "240", "u": "mm"}, "working1": {"q": "200", "u": "mm"}, "working2": {"q": "200", "u": "mm"}},
+      "expect": { "checks": {"end1": "pass", "end2": "pass", "rimsInside": "pass", "sheetInside": "pass", "connectionsInside": "pass"},
+        "ports": { "p1": {"frame": {"origin": [-0.2, 0, 0], "axis": [-1, 0, 0], "refDirection": [0, 0, 1]}, "domain": "DUCT", "flow": "SINK", "system": "VENTILATION", "code": "1", "nominalSize": "DN 1000", "size": 1.0},
+                   "p2": {"frame": {"origin": [0.2, 0, 0], "axis": [1, 0, 0], "refDirection": [0, 0, 1]}, "domain": "DUCT", "flow": "SOURCE", "system": "VENTILATION", "code": "2", "nominalSize": "DN 1000", "size": 1.0} },
+        "properties": {"org.example::prop::OuterDiameter": {"q": "0.998", "u": "m"}, "org.example::prop::InsertLength1": {"q": "0.04", "u": "m"}, "org.example::prop::InsertLength2": {"q": "0.04", "u": "m"}, "org.example::prop::InstalledLength": {"q": "0.4", "u": "m"}, "org.example::prop::TotalLength": {"q": "0.48", "u": "m"}} } },
+    { "values": {"dn2": {"q": "170", "u": "mm"}},
+      "expect": { "checks": {"end1": "pass", "end2": "pass", "rimsInside": "pass", "sheetInside": "pass", "connectionsInside": "fail"},
+        "ports": { "p1": {"frame": {"origin": [-0.045, 0, 0], "axis": [-1, 0, 0], "refDirection": [0, 0, 1]}, "domain": "DUCT", "flow": "SINK", "system": "VENTILATION", "code": "1", "nominalSize": "DN 160", "size": 0.16},
+                   "p2": {"frame": {"origin": [0.045, 0, 0], "axis": [1, 0, 0], "refDirection": [0, 0, 1]}, "domain": "DUCT", "flow": "SOURCE", "system": "VENTILATION", "code": "2", "nominalSize": "DN 170", "size": 0.17} },
+        "properties": {"org.example::prop::OuterDiameter": {"q": "0.16", "u": "m"}, "org.example::prop::InsertLength1": {"q": "0.04", "u": "m"}, "org.example::prop::InsertLength2": {"q": "0.04", "u": "m"}, "org.example::prop::InstalledLength": {"q": "0.09", "u": "m"}, "org.example::prop::TotalLength": {"q": "0.17", "u": "m"}} } },
+    { "values": {"length1": {"q": "86.5", "u": "mm"}},
+      "expect": { "checks": {"end1": "pass", "end2": "pass", "rimsInside": "pass", "sheetInside": "pass", "connectionsInside": "pass"},
+        "ports": { "p1": {"frame": {"origin": [-0.045, 0, 0], "axis": [-1, 0, 0], "refDirection": [0, 0, 1]}, "domain": "DUCT", "flow": "SINK", "system": "VENTILATION", "code": "1", "nominalSize": "DN 160", "size": 0.16},
+                   "p2": {"frame": {"origin": [0.045, 0, 0], "axis": [1, 0, 0], "refDirection": [0, 0, 1]}, "domain": "DUCT", "flow": "SOURCE", "system": "VENTILATION", "code": "2", "nominalSize": "DN 160", "size": 0.16} },
+        "properties": {"org.example::prop::OuterDiameter": {"q": "0.16", "u": "m"}, "org.example::prop::InsertLength1": {"q": "0.04", "u": "m"}, "org.example::prop::InsertLength2": {"q": "0.04", "u": "m"}, "org.example::prop::InstalledLength": {"q": "0.09", "u": "m"}} } },
+    { "values": {"length1": {"q": "87", "u": "mm"}},
+      "expect": {"checks": {"end1": "fail"}, "geometry": "none"} },
+    { "values": {"length1": {"q": "83", "u": "mm"}},
+      "expect": {"checks": {"end1": "fail"}, "geometry": "none"} },
+    { "values": {"working2": {"q": "47", "u": "mm"}},
+      "expect": {"checks": {"end2": "fail"}, "geometry": "none"} },
+    { "values": {"insert2": {"q": "42", "u": "mm"}},
+      "expect": {"checks": {"end2": "fail"}, "geometry": "none"} },
+    { "values": {"rim1": {"q": "50", "u": "mm"}, "rim2": {"q": "40", "u": "mm"}},
+      "expect": {"checks": {"rimsInside": "fail"}, "geometry": "none"} },
+    { "values": {"rim1": {"q": "90", "u": "mm"}},
+      "expect": {"checks": {"rimsInside": "fail"}, "geometry": "none"} },
+    { "values": {"plate": {"q": "10", "u": "mm"}, "length1": {"q": "50", "u": "mm"}, "working1": {"q": "10", "u": "mm"}, "length2": {"q": "49", "u": "mm"}, "working2": {"q": "9", "u": "mm"}},
+      "expect": {"checks": {"sheetInside": "fail"}, "geometry": "none"} },
+    { "values": {"plate": {"q": "0", "u": "mm"}}, "expect": { "error": "range", "geometry": "none" } }
+  ]
+}

@@ -18,11 +18,7 @@ use super::transform::{parse_axis2_placement_2d, Transform2D};
 /// [`Transform2D::unresolved`]: the plan centre stays at the local origin, as
 /// for every unresolved placement in `transform.rs`, and `tz = NaN` marks the
 /// result unresolved (#2256's convention) instead of a finite elevation 0.
-pub(super) fn conic_basis(
-    conic: &DecodedEntity,
-    decoder: &mut EntityDecoder,
-    unit_scale: f64,
-) -> Transform2D {
+fn conic_basis(conic: &DecodedEntity, decoder: &mut EntityDecoder, unit_scale: f64) -> Transform2D {
     let Some(pos_ref) = conic.get_ref(slot::IfcConic::POSITION.index()) else {
         return Transform2D::unresolved(); // mandatory Position absent
     };

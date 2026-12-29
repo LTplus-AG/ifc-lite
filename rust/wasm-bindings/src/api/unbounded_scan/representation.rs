@@ -299,7 +299,7 @@ impl UnboundedStreamScannerCore {
                 continue;
             };
             for &item in items {
-                let map = if let Some(map) = self.m_get(M_DRAWABLE_ITEMS, item) {
+                let map = if let Some(map) = self.drawable_map_id(item) {
                     map
                 } else if let Some(kind) = self.non_drawable_kind(item) {
                     if kind != MEMBER_FACE || !member { continue; }

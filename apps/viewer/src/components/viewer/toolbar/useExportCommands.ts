@@ -12,17 +12,19 @@
  * format is written once. Dialog formats keep their `trigger` prop.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import { useCallback, useMemo } from 'react';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { captureViewportFrame } from '@/lib/viewport-capture';
 import { selectHasModelsLoaded, selectModelCount } from '@/hooks/model-presence';
-import { useChangedModels } from '@/hooks/useUnexportedChanges';
-import { totalChangeCount } from '@/lib/export/model-changes';
+import { useHasChangesToReview } from '@/hooks/useUnexportedChanges';
 import { useExtensionExporters } from '@/components/extensions/useExtensionExporters';
 import { useViewerStore } from '@/store';
 import { listIonExportModels } from '../export-model-selection';
-import { MESH_DERIVED_EXPORTS, EXACT_ONLY_EXPORTS } from '@/lib/export/native-policy';
+import { MESH_DERIVED_EXPORTS, EXACT_ONLY_EXPORTS, STEP_MODEL_EXPORTS, needsEnabledLayers } from '@/lib/export/native-policy';
 import { activeModelName, downloadBlob, downloadFile, downloadDataUrl, modelExportFilename } from '@/lib/export/download';
+import { LEGACY_MODEL_ID } from '@/lib/export/model-changes';
+import { hasAllFederatedLayersDisabled, isFederatedIfcxStore } from '@/lib/export/step-records-reason';
 import { capturePhotorealScreenshot, photorealActive } from '@/lib/photoreal/photoreal-host';
 import { toast } from '@/components/ui/toast';
 import { recordActivity } from '@/lib/activity/activity-journal';
@@ -71,9 +73,7 @@ const CSV_ACTIVITY_TITLE = {
 
 function activeModelExportNote(modelCount: number): string {
   const otherModelCount = Math.max(0, modelCount - 1);
-  return otherModelCount > 0
-    ? ` — active model only, ${otherModelCount} other loaded model${otherModelCount === 1 ? '' : 's'} not included`
-    : '';
+  return otherModelCount > 0 ? ` — ${translate('notices.export.activeModelOnly', { count: otherModelCount })}` : '';
 }
 
 export function useExportCommands(surface: ExportSurface) {
@@ -85,8 +85,8 @@ export function useExportCommands(surface: ExportSurface) {
   // `models` and leave the legacy single-model `geometryResult` null.
   const hasModelsLoaded = useViewerStore(selectHasModelsLoaded);
   const canExport = hasModelsLoaded || Boolean(ifcDataStore);
-  // The same live change set the amber Export modified IFC button counts.
-  const hasChanges = totalChangeCount(useChangedModels()) > 0;
+  // The same live change set (or left-out IFCX schedule) the amber Export modified IFC button opens for.
+  const hasChanges = useHasChangesToReview();
   const shapeOnly = useViewerStore((s) => hasRetainedShapeOnlyModel(s.models));
   const retained = useViewerStore((s) => hasRetainedGeometryModel(s.models));
   const unboundedStreaming = useViewerStore((s) => hasUnboundedStreamingModel(s.models));
@@ -110,12 +110,17 @@ export function useExportCommands(surface: ExportSurface) {
   const handleExportCSV = useCallback(async (type: CsvExportType) => {
     const state = useViewerStore.getState();
     const sourceStore = state.ifcDataStore;
-    if (!sourceStore || sourceStore.source.byteLength <= 0 || hasUnboundedStreamingModel(state.models)) return;
+    if (!sourceStore || hasUnboundedStreamingModel(state.models)) return;
+    if (isFederatedIfcxStore(sourceStore)) {
+      toast.error(t('notices.export.noStepSource'));
+      return;
+    }
+    if (sourceStore.source.byteLength <= 0) return;
     try {
       const activeModelOnlyNote = activeModelExportNote(selectModelCount(state));
       const sourceName = activeModelName(state);
       const filename = modelExportFilename(sourceName, 'csv', CSV_SUFFIX[type]);
-      const mutationView = state.activeModelId ? state.getMutationView(state.activeModelId) : null;
+      const mutationView = state.getMutationView(state.activeModelId ?? LEGACY_MODEL_ID);
       await recordActivity({ kind: 'export', title: CSV_ACTIVITY_TITLE[type],
         subject: `${sourceName}${activeModelOnlyNote}` }, async () => {
         // The model as edited, not the file as loaded (#5397).
@@ -129,10 +134,10 @@ export function useExportCommands(surface: ExportSurface) {
         downloadFile(csv, filename, 'text/csv');
       });
       trackExportCompleted({ format: 'csv', surface });
-      toast.success(`Exported ${type} CSV${activeModelOnlyNote}`);
+      toast.success(t(`notices.export.csv.${type}`) + activeModelOnlyNote);
     } catch (err) {
       console.error('CSV export failed:', err);
-      toast.error(`CSV export failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      toast.error(t('notices.export.csvFailed', { reason: err instanceof Error ? err.message : t('bulkPropertyEditor.unknownError') }));
     }
   }, [surface, t]);
 
@@ -143,19 +148,23 @@ export function useExportCommands(surface: ExportSurface) {
     try {
       const note = activeModelExportNote(selectModelCount(state));
       const filename = modelExportFilename(activeModelName(state), 'json', '_data');
-      const mutationView = state.activeModelId ? state.getMutationView(state.activeModelId) : null;
+      const mutationView = state.getMutationView(state.activeModelId ?? LEGACY_MODEL_ID);
       // One row builder for both JSON exports; the model as edited (#5249).
       const { buildCommandPaletteJsonEntities } = await import('../commandPaletteJsonExport');
       if (hasUnboundedStreamingModel(useViewerStore.getState().models)) throw new Error(t(UNBOUNDED_READ_ONLY_REASON));
       const entities = buildCommandPaletteJsonEntities(sourceStore, mutationView);
+      if (entities.length === 0 && hasAllFederatedLayersDisabled(sourceStore)) {
+        toast.error(t('notices.export.allLayersDisabled'));
+        return;
+      }
 
       const json = JSON.stringify({ entities }, null, 2);
       downloadFile(json, filename, 'application/json');
       trackExportCompleted({ format: 'json', surface, row_count: entities.length });
-      toast.success(`Exported ${entities.length} entities as JSON${note}`);
+      toast.success(t('notices.export.json', { count: entities.length }) + note);
     } catch (err) {
       console.error('JSON export failed:', err);
-      toast.error(`JSON export failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      toast.error(t('notices.export.jsonFailed', { reason: err instanceof Error ? err.message : t('bulkPropertyEditor.unknownError') }));
     }
   }, [surface, t]);
 
@@ -192,6 +201,12 @@ export function useExportCommands(surface: ExportSurface) {
     else void handleScreenshot();
   }, [handleExportJSON, handleScreenshot]);
 
+  // CSV targets the active model. Dialogs can choose another model, so
+  // keep them available in mixed sessions and check the chosen source too.
+  const activeLayered = !!ifcDataStore && isFederatedIfcxStore(ifcDataStore);
+  const stores = models.size === 0 ? [ifcDataStore] : Array.from(models.values(), model => model.ifcDataStore);
+  const allLayered = stores.every(store => store && isFederatedIfcxStore(store));
+  const allOff = allLayered && stores.every(store => store && hasAllFederatedLayersDisabled(store));
   const commands = useMemo<ResolvedExportCommand[]>(
     () => EXPORT_COMMANDS.filter(isExportCommandAvailable).map((command) => unboundedStreaming && command.id !== 'screenshot'
       ? { command, disabled: true, disabledReasonKey: UNBOUNDED_READ_ONLY_REASON }
@@ -199,6 +214,10 @@ export function useExportCommands(surface: ExportSurface) {
       ? { command, disabled: true, disabledReasonKey: RETAINED_SHAPE_ONLY_REASON }
       : retained && EXACT_ONLY_EXPORTS.has(command.id)
       ? { command, disabled: true, disabledReasonKey: RETAINED_EXACT_ONLY_REASON }
+      : (command.id === 'csv' ? activeLayered : allLayered && STEP_MODEL_EXPORTS.has(command.id))
+      ? { command, disabled: true, disabledReasonKey: 'notices.export.noStepSource' }
+      : allOff && needsEnabledLayers(command.id)
+      ? { command, disabled: true, disabledReasonKey: 'notices.export.allLayersDisabled' }
       : command.id === 'ion'
       ? { command, disabled: !hasIonModel, disabledReasonKey: hasIonModel ? undefined : 'ionUpload.noModel' }
       : {
@@ -207,7 +226,7 @@ export function useExportCommands(surface: ExportSurface) {
           : command.requires === 'changes' ? !hasChanges
           : !canExport,
       }),
-    [ifcDataStore, canExport, hasChanges, shapeOnly, retained, unboundedStreaming, hasIonModel],
+    [ifcDataStore, canExport, hasChanges, shapeOnly, retained, unboundedStreaming, hasIonModel, activeLayered, allLayered, allOff],
   );
 
   return {

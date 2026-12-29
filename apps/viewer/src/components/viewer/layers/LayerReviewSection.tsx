@@ -21,7 +21,7 @@ import { PlainButton } from '@/components/ui/plain-button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type ViewerState } from '@/store';
 import { useTranslation } from '@/i18n';
 import { useBCF } from '@/hooks/useBCF';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
@@ -32,16 +32,14 @@ import { downloadBlob } from '@/lib/export/download';
 import type { LayerRegistryClient, RegistryReviewSummary, RegistryReviewTopic } from '@/lib/layers/registry-client';
 import { ensureCandidateOnRegistry } from '@/lib/layers/merge';
 import { getBrowserLayerStore } from '@/lib/layers/browser-store';
-import { pathTail } from '@/lib/layers/stack';
+import { layerEntityId, layerEntityPath, pathTail } from '@/lib/layers/stack';
 
 // The active selection wins, with the set as a fallback for single-select.
-function selectedLayerPath(activeId: number | null, selectedIds: ReadonlySet<number>, pathToId: ReadonlyMap<string, number> | null): string | null {
+type SelectedLayerState = Pick<ViewerState, 'models' | 'layerStackModelId' | 'layerStackPathToId'>;
+
+function selectedLayerPath(activeId: number | null, selectedIds: ReadonlySet<number>, state: SelectedLayerState): string | null {
   const target = activeId ?? selectedIds.values().next().value;
-  if (target == null || !pathToId) return null;
-  for (const [path, id] of pathToId) {
-    if (id === target) return path;
-  }
-  return null;
+  return target == null ? null : layerEntityPath(state, target);
 }
 
 function TopicRow({ topic, onSelect }: { topic: RegistryReviewTopic; onSelect: (entity: string) => void }) {
@@ -91,7 +89,9 @@ function CandidateReview({
   const { createViewpointFromState } = useBCF();
   const selectedEntityIds = useViewerStore((s) => s.selectedEntityIds);
   const activeEntityId = useViewerStore((s) => s.selectedEntityId);
-  const pathToId = useViewerStore((s) => s.layerStackPathToId);
+  const layerStackPathToId = useViewerStore((s) => s.layerStackPathToId);
+  const layerStackModelId = useViewerStore((s) => s.layerStackModelId);
+  const models = useViewerStore((s) => s.models);
 
   const [review, setReview] = useState<RegistryReviewSummary | null>(null);
   const [stagedEntity, setStagedEntity] = useState<string | null>(null);
@@ -129,8 +129,8 @@ function CandidateReview({
   const busy = flight.busy;
   const runAction = flight.start;
 
-  const selectedPath = useMemo(() => selectedLayerPath(activeEntityId, selectedEntityIds, pathToId),
-    [activeEntityId, selectedEntityIds, pathToId]);
+  const selectedPath = useMemo(() => selectedLayerPath(activeEntityId, selectedEntityIds, { models, layerStackModelId, layerStackPathToId }),
+    [activeEntityId, selectedEntityIds, models, layerStackModelId, layerStackPathToId]);
 
   const commentEntity = stagedEntity ?? selectedPath;
   // A staged comment can keep its entity after selection changes. A viewpoint
@@ -195,7 +195,7 @@ function CandidateReview({
             isCurrent, t('bcf.panel.captureViewpointFailed'), 'layer review');
           if (!captured.ok || !isCurrent()) return;
           const live = useViewerStore.getState();
-          if (selectedLayerPath(live.selectedEntityId, live.selectedEntityIds, live.layerStackPathToId) !== commentEntity) {
+          if (selectedLayerPath(live.selectedEntityId, live.selectedEntityIds, live) !== commentEntity) {
             toast.error(t('bcf.panel.captureViewpointFailed'));
             return;
           }
@@ -203,7 +203,7 @@ function CandidateReview({
           // snapshotData is a Uint8Array (not JSON); the data-URL `snapshot`
           // field carries the image across the wire instead.
           const { snapshotData: _drop, ...serializable } = vp as BCFViewpoint & { snapshotData?: Uint8Array };
-          viewpoint = serializable as unknown as Record<string, unknown>;
+          viewpoint = serializable;
         }
         // The section unmounted, or a newer action withdrew this staged comment, while the viewpoint was captured.
         if (!isCurrent() || withdrawals.current !== staging) return;
@@ -228,10 +228,10 @@ function CandidateReview({
 
   const selectEntity = useCallback(
     (entity: string) => {
-      const id = pathToId?.get(entity);
-      if (id !== undefined) useViewerStore.getState().setSelectedEntityIds([id]);
+      const state = useViewerStore.getState(), id = layerEntityId(state, entity);
+      if (id !== undefined) state.setSelectedEntityIds([id]);
     },
-    [pathToId],
+    [],
   );
 
   const exportBcf = useCallback(async () => {

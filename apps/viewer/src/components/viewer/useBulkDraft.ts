@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { BulkAction } from '@ifc-lite/mutations';
 import type { FilterGroup } from '@ifc-lite/rules';
 import { useViewerStore } from '@/store';
@@ -12,16 +12,13 @@ type Targets = ReturnType<typeof captureBulkTargetEngines>;
 
 /** Infer the initial source on first open; subsequent openings retain the user's draft. */
 export function useBulkTargetSource(open: boolean) {
-  const [source, setSource] = useState<BulkTargetSource>('query');
-  const initialized = useRef(false);
-  useEffect(() => {
-    if (!open || initialized.current) return;
-    initialized.current = true;
+  const [source, setSource] = useState<BulkTargetSource | null>(null);
+  if (open && source === null) {
     const state = useViewerStore.getState();
     setSource(state.models.size > 0 && (state.selectedEntityIds.size > 0 || state.selectedEntityId !== null)
       ? 'selection' : 'query');
-  }, [open]);
-  return [source, setSource] as const;
+  }
+  return [source ?? 'query', setSource] as const;
 }
 
 /** Only inputs consumed by the chosen source/action identify the semantic draft. */

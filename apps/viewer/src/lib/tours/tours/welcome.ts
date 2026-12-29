@@ -9,6 +9,8 @@
  */
 
 import { resolve } from '@/i18n/registry';
+import { opfsFlatEntityIds } from '@/services/opfs-cache/opfs-analysis-backing';
+import { toGlobalIdFromModels } from '@/store/globalId';
 import { TOUR_ANCHORS } from '../anchors';
 import { ensureTourModel, loadDemoProject } from '../demo-kit';
 import { EVENT_CAMERA_INTERACTED } from '../events';
@@ -23,10 +25,18 @@ import type { TourDefinition, ViewerStoreApi } from '../types';
  */
 export function representativeElementId(store: ViewerStoreApi): number | null {
   let fallback: number | null = null;
-  for (const model of store.getState().models.values()) {
+  const { models } = store.getState();
+  for (const model of models.values()) {
     for (const mesh of model.geometryResult?.meshes ?? []) {
       if (mesh.ifcType?.startsWith('IfcWall')) return mesh.expressId;
       fallback ??= mesh.expressId;
+    }
+    if (!model.ifcDataStore) continue;
+    // A model reopened from its stored copy has its flat shapes there.
+    for (const expressId of opfsFlatEntityIds(model.ifcDataStore)) {
+      const id = toGlobalIdFromModels(models, model.id, expressId);
+      if (model.ifcDataStore.entities.getTypeName(expressId).startsWith('IfcWall')) return id;
+      fallback ??= id;
     }
   }
   return fallback;

@@ -5,7 +5,7 @@
 /** IFC's parser-shaped georeference adapted to the format-neutral geometry contract. */
 
 import type { CoordinateInfo, ModelSpatialReference } from '@ifc-lite/geometry';
-import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
+import { mapAxisPair, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
 import { wellKnownCrsCode } from '@ifc-lite/geo';
 import { getEffectiveAxisScales, resolveMapUnitToMetreScale } from './geo-scale.js';
 import { effectiveMapConversionForGeometry } from './map-absolute.js';
@@ -47,6 +47,14 @@ export function crsAssumedFromName(name: string | undefined): string | undefined
 const VERTICAL_DATUM_ALIASES: Record<string, string> = {
   'NAVD88': 'EPSG:5703', 'NORTH AMERICAN VERTICAL DATUM 1988': 'EPSG:5703',
   'NAP': 'EPSG:5709', 'NORMAAL AMSTERDAMS PEIL': 'EPSG:5709',
+  'ODN': 'EPSG:5701', 'ORDNANCE DATUM NEWLYN': 'EPSG:5701',
+  'IGN69': 'EPSG:5720', 'NGF-IGN69': 'EPSG:5720',
+  'DHHN2016': 'EPSG:7837',
+  'WIENER NULL': 'EPSG:8881',
+  'GHA HEIGHT': 'EPSG:5778', 'GEBRAUCHSHÖHEN ADRIA': 'EPSG:5778',
+  // Not the Austrian heights in everyday use (EPSG:5778), which lie up to half a metre off (0.47 m in Vienna).
+  'EVRF2000 AUSTRIA': 'EPSG:9274', 'EVRF2000 AUSTRIA HEIGHT': 'EPSG:9274',
+  'N2000': 'EPSG:3900',
   // Switzerland: LN02 (levelling network 1902, what swissALTI3D and the
   // cadastral survey use) and LHN95 (the 1995 orthometric height network).
   // Not interchangeable: they differ by decimetres and more in the Alps.
@@ -77,6 +85,7 @@ export function spatialReferenceFromIfc(input: IfcSpatialReferenceInput): ModelS
   const scale = getEffectiveAxisScales(conversion, mapUnitScale, lengthUnitScale);
   const epsg = declaredEpsg(input.projectedCRS.name);
   const verticalEpsg = declaredVerticalEpsg(input.projectedCRS.verticalDatum);
+  const [xAxisAbscissa, xAxisOrdinate] = mapAxisPair(conversion.xAxisAbscissa, conversion.xAxisOrdinate);
   return Object.freeze({
     source: Object.freeze({
       axes: ['east', 'up', 'south'],
@@ -90,8 +99,8 @@ export function spatialReferenceFromIfc(input: IfcSpatialReferenceInput): ModelS
       eastings: conversion.eastings * mapUnitScale,
       northings: conversion.northings * mapUnitScale,
       orthogonalHeight: conversion.orthogonalHeight * mapUnitScale,
-      xAxisAbscissa: conversion.xAxisAbscissa ?? 1,
-      xAxisOrdinate: conversion.xAxisOrdinate ?? 0,
+      xAxisAbscissa,
+      xAxisOrdinate,
       scaleX: scale.x,
       scaleY: scale.y,
       scaleZ: scale.z,

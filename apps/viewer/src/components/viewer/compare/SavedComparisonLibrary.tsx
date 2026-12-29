@@ -6,7 +6,7 @@
 import { ReportDeletionPreview } from '../ReportDeletionPreview';
 import { SavedComparisonHistoryNotice } from './SavedComparisonHistoryNotice';
 import { analysisStampOf, useAnalysisStaleness } from '@/hooks/useAnalysisStaleness';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSavedComparisonFocus } from '@/lib/panels/evidence-focus';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
@@ -37,13 +37,12 @@ export function SavedComparisonLibrary({ result, running }: { result: CompareRes
     setSelectedId('');
   }
   const requested = useSavedComparisonFocus(s => s.record);
-  const consumed = useRef<typeof requested>(null);
-  useEffect(() => {
-    const entry = saved.find(item => item.id === requested?.comparisonId);
-    if (entry && requested !== consumed.current) {
-      consumed.current = requested; setConfirming(null); setSelectedId(entry.id); setRenamed(entry.name);
-    }
-  }, [requested, saved]);
+  const [consumed, setConsumed] = useState<typeof requested>(null);
+  // Each request selects its report once, as soon as that report has loaded.
+  const requestedEntry = requested && requested !== consumed ? saved.find(item => item.id === requested.comparisonId) : undefined;
+  if (requestedEntry) {
+    setConsumed(requested); setConfirming(null); setSelectedId(requestedEntry.id); setRenamed(requestedEntry.name);
+  }
   const selected = saved.find((c) => c.id === selectedId);
   const visibleRows = selected?.report.rows.slice(0, 100) ?? [];
   const requestedRow = requested?.comparisonId === selected?.id
@@ -75,12 +74,12 @@ export function SavedComparisonLibrary({ result, running }: { result: CompareRes
       <div className="font-semibold">{t('comparePanel.saved.title')}</div>
       <SavedComparisonHistoryNotice />
       <div className="flex flex-wrap gap-2">
-        <Input className="h-auto w-auto min-w-32 flex-1 rounded border-border bg-background px-2 py-1 text-xs shadow-none" value={name} onChange={(e) => setName(e.target.value)}
+        <Input className="h-auto w-auto flex-1 basis-32 min-w-0 rounded border-border bg-background px-2 py-1 text-xs shadow-none" value={name} onChange={(e) => setName(e.target.value)}
           aria-label={t('comparePanel.saved.name')} placeholder={result ? `${result.baseName} → ${result.headName}` : t('comparePanel.saved.name')} />
         <Button size="sm" variant="outline" disabled={!canSave} onClick={saveCurrent}>{t('comparePanel.saved.save')}</Button>
       </div>
       <label className="flex flex-wrap items-center gap-2">{t('comparePanel.saved.pick')}
-        <select className="min-w-32 flex-1 rounded border bg-background px-2 py-1" value={selected?.id ?? ''} onChange={(e) => {
+        <select className="grow shrink basis-32 min-w-0 rounded border bg-background px-2 py-1" value={selected?.id ?? ''} onChange={(e) => {
           setConfirming(null); setSelectedId(e.target.value); setRenamed(saved.find((c) => c.id === e.target.value)?.name ?? '');
         }}>
           <option value="">{t('comparePanel.saved.placeholder', { count: saved.length })}</option>
@@ -90,7 +89,7 @@ export function SavedComparisonLibrary({ result, running }: { result: CompareRes
       {selected && <>
         <div className="space-y-1" data-saved-comparison-summary>{comparisonSummary(selected).map((line, i) => <p key={i}>{line}</p>)}</div>
         <div className="flex flex-wrap gap-2">
-          <Input className="h-auto w-auto min-w-32 flex-1 rounded border-border bg-background px-2 py-1 text-xs shadow-none" value={renamed} onChange={(e) => setRenamed(e.target.value)} aria-label={t('comparePanel.saved.renameName')} />
+          <Input className="h-auto w-auto flex-1 basis-32 min-w-0 rounded border-border bg-background px-2 py-1 text-xs shadow-none" value={renamed} onChange={(e) => setRenamed(e.target.value)} aria-label={t('comparePanel.saved.renameName')} />
           <Button size="sm" variant="outline" disabled={!renamed.trim()} onClick={() => void rename(selected.id, renamed).then(persisted)}>{t('common.rename')}</Button>
           <Button size="sm" variant="outline" onClick={() => download(selected, 'csv')}>CSV</Button>
           <Button size="sm" variant="outline" onClick={() => download(selected, 'json')}>JSON</Button>

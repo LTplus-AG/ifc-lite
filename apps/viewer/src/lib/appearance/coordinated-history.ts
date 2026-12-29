@@ -6,6 +6,7 @@ import type { StoreApi } from 'zustand';
 import type { ViewerState } from '@/store/index.js';
 import type { AppearanceHistoryPublication } from './history.js';
 import { dropFromChangeSets, moveChangeSetEntries, recordHistory } from '@/store/slices/mutation-history-record.js';
+import { markReverted } from '@/store/slices/mutation-inverse-registry.js';
 
 export interface AppearanceHistoryParticipant {
   modelId: string;
@@ -16,7 +17,7 @@ interface Command {
   replay(direction: 'undo' | 'redo'): AppearanceHistoryPublication;
   dispose(): void;
 }
-interface Member { modelId: string; view: MutablePropertyView; marker: Mutation }
+interface Member extends AppearanceHistoryParticipant { marker: Mutation }
 interface Group { members: Member[]; command: Command }
 interface Registry { groups: Set<Group>; markers: Map<string, Group>; unsubscribe(): void; replaying: boolean }
 const registries = new WeakMap<StoreApi<ViewerState>['getState'], Registry>();
@@ -60,7 +61,7 @@ export function prepareCoordinatedAppearanceHistory(store: StoreApi<ViewerState>
       if (allIds.has(mutation.id)) throw new Error('Coordinated appearance history repeats a mutation.');
       allIds.add(mutation.id);
     }
-    return { modelId, view, marker };
+    return { modelId, view, mutations, marker };
   });
   let committed = false;
   return (publication: AppearanceHistoryPublication) => {
@@ -112,6 +113,7 @@ export function replayCoordinatedAppearanceHistory(store: StoreApi<ViewerState>,
   let publication: AppearanceHistoryPublication;
   try { publication = group.command.replay(direction); }
   finally { registry.replaying = false; }
+  for (const member of group.members) markReverted(store, member.modelId, member.mutations, direction === 'undo');
   store.setState(current => {
     const from = new Map(current[source]), to = new Map(current[destination]);
     for (const member of group.members) {

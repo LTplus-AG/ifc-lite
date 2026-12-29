@@ -107,6 +107,7 @@ pub(super) fn finish(sink: Sink, hygiene: SourceHygiene) -> Result<Prepared> {
                 merged.combined.instance_meta = merged.single_instance_meta;
             }
             merged.combined.local_bounds = merged.bounds;
+            merged.combined.drop_duplicate_restored_needles_with_origin(&mut merged.combined_origin);
             let corners = hygiene.apply_by_origin(&mut merged.combined, &merged.combined_origin);
             Ok(Prepared::Merged {
                 primary: merged.combined,

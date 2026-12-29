@@ -73,8 +73,8 @@ function resolveCutPolygonFill(
   let fillColor = getFillColorForType(polygon.ifcType, inputs.isDarkPaper);
   let opacity = 1;
   if (inputs.useIfcMaterials) {
-    // Sliced layers carry their own material color.
-    const materialColor = polygon.color ?? inputs.entityColorMap.get(polygon.entityId);
+    // Sliced layers carry their own material color; an element without a mesh in memory has the one it was cut with.
+    const materialColor = polygon.color ?? inputs.entityColorMap.get(polygon.entityId) ?? polygon.sourceColor;
     if (materialColor) {
       fillColor = rgbaTupleToHex(materialColor);
       opacity = materialColor[3];

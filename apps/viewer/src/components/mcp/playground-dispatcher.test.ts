@@ -19,6 +19,7 @@ import { readFile } from 'node:fs/promises';
 import { GeometryProcessor, type GeometryResult } from '@ifc-lite/geometry';
 import { ToolErrorCode } from '@ifc-lite/mcp/browser';
 import { countStepEntities } from '@ifc-lite/export';
+import { PropertyValueType } from '@ifc-lite/data';
 import type { Clash } from '@ifc-lite/clash';
 import { dispatch, parsePlaygroundModel, topClashRows, type LoadedPlaygroundModel } from './playground-dispatcher.js';
 import { playgroundFiles } from './playground-files.js';
@@ -118,6 +119,10 @@ describe('meshForClash WASM disposal (#1959 P0 leak)', () => {
   });
 });
 
+/** Express ids of the records in the STEP bytes handed to the mesher. */
+const recordIds = (bytes: Uint8Array): number[] =>
+  [...new TextDecoder().decode(bytes).matchAll(/^#(\d+)\s*=/gm)].map((match) => Number(match[1]));
+
 it('clash meshes the effective entity set after playground edits (#5249)', async () => {
   const model = await schemaOnlyModel('0aBcDeFgHiJkLmNoPqRsTA');
   const created = await dispatch(model, 'entity_create', {
@@ -130,9 +135,9 @@ it('clash meshes the effective entity set after playground edits (#5249)', async
 
   const observed: Array<{ source: boolean; created: boolean }> = [];
   const initMock = mock.method(GeometryProcessor.prototype, 'init', async () => undefined);
-  const processMock = mock.method(GeometryProcessor.prototype, 'process', async (_bytes: Uint8Array, index?: Map<number, unknown>) => {
-    assert.ok(index);
-    observed.push({ source: index.has(1), created: index.has(newId) });
+  const processMock = mock.method(GeometryProcessor.prototype, 'process', async (bytes: Uint8Array) => {
+    const ids = recordIds(bytes);
+    observed.push({ source: ids.includes(1), created: ids.includes(newId) });
     return { meshes: [] } as unknown as GeometryResult;
   });
   const disposeMock = mock.method(GeometryProcessor.prototype, 'dispose', () => undefined);
@@ -159,9 +164,8 @@ it('clash re-meshes after a later playground edit (#5249)', async () => {
   };
   const seen: number[][] = [];
   const initMock = mock.method(GeometryProcessor.prototype, 'init', async () => undefined);
-  const processMock = mock.method(GeometryProcessor.prototype, 'process', async (_bytes: Uint8Array, index?: Map<number, unknown>) => {
-    assert.ok(index);
-    seen.push([...index.keys()]);
+  const processMock = mock.method(GeometryProcessor.prototype, 'process', async (bytes: Uint8Array) => {
+    seen.push(recordIds(bytes));
     return { meshes: [triangle] } as unknown as GeometryResult;
   });
   const disposeMock = mock.method(GeometryProcessor.prototype, 'dispose', () => undefined);
@@ -178,6 +182,7 @@ it('clash re-meshes after a later playground edit (#5249)', async () => {
     assert.equal((await dispatch(model, 'clash_check', {})).isError, false);
     const secondId = (second.structured as { expressId: number }).expressId;
     assert.equal(processMock.mock.callCount(), 2, 'a later edit must bypass earlier clash meshes');
+    assert.equal(seen[0].includes((first.structured as { expressId: number }).expressId), true);
     assert.equal(seen[0].includes(secondId), false);
     assert.equal(seen[1].includes(secondId), true);
   } finally {
@@ -370,5 +375,26 @@ describe('playground export_ifc with global_ids that match nothing (#4738)', () 
     assert.match(zero.text, /No entity matches any of the 1 requested global_ids/);
     // Nothing reached the Downloads panel, so the user cannot save it either.
     assert.equal(playgroundFiles.list().length, stagedBefore);
+  });
+});
+
+describe('playground exports report a value saved without its unit (#14672)', () => {
+  for (const tool of ['export_ifc', 'model_save']) it(tool, async () => {
+    const bytes = new Uint8Array(await readFile(new URL('../../../public/samples/hello-wall.ifc', import.meta.url)));
+    const model = await parsePlaygroundModel(bytes.buffer as ArrayBuffer, 'hello-wall.ifc');
+    const wall = model.store.entityIndex.byType.get('IFCWALL')?.[0] ?? model.store.entityIndex.byType.get('IFCWALLSTANDARDCASE')?.[0];
+    assert.ok(wall);
+    const clean = await dispatch(model, tool, {});
+    assert.equal(clean.isError, false);
+    assert.doesNotMatch(clean.text, /Warning/);
+
+    model.bim.mutate.setProperty({ modelId: model.id, expressId: wall }, 'Pset_New', 'B', 'text');
+    const view = model.backend.getMutationView();
+    assert.ok(view);
+    view.setProperty(wall, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
+    const saved = await dispatch(model, tool, {});
+    assert.equal(saved.isError, false, 'the file is still written');
+    assert.match(saved.text, /\nWarning: The unit "furlong" could not be written for Pset_New\.A of IfcWall/);
+    assert.equal((saved.structured as { warnings?: string[] }).warnings?.length, 1);
   });
 });

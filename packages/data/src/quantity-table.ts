@@ -191,10 +191,10 @@ export function quantityTableFromColumns(columns: QuantityTableColumns, strings:
 
     getQuantityValue: (id, qset, quant) => {
       const rowIndices = entityIndex.get(id) || [];
-      const qsetIdx = strings.indexOf(qset);
-      const quantIdx = strings.indexOf(quant);
+      const qsetSlots = strings.slotsOf(qset);
+      const quantSlots = strings.slotsOf(quant);
       for (const idx of rowIndices) {
-        if (qsetName[idx] === qsetIdx && quantityName[idx] === quantIdx) {
+        if (qsetSlots.includes(qsetName[idx]) && quantSlots.includes(quantityName[idx])) {
           return value[idx];
         }
       }
@@ -202,14 +202,11 @@ export function quantityTableFromColumns(columns: QuantityTableColumns, strings:
     },
 
     findByQuantity: (quantName, operator, filterValue, qset) => {
-      const quantIdx = strings.indexOf(quantName);
-      if (quantIdx < 0) return [];
-      const qsetIdx = qset === undefined ? -1 : strings.indexOf(qset);
-      if (qset !== undefined && qsetIdx < 0) return [];
-      const rowIndices = quantityIndex.get(quantIdx) || [];
+      const qsetSlots = qset === undefined ? undefined : strings.slotsOf(qset);
+      if (qsetSlots?.length === 0) return [];
       const results: number[] = [];
-      for (const idx of rowIndices) {
-        if (qsetIdx >= 0 && qsetName[idx] !== qsetIdx) continue;
+      for (const idx of strings.rowsOf(quantityIndex, quantName)) {
+        if (qsetSlots && !qsetSlots.includes(qsetName[idx])) continue;
         if (comparePropertyValues(value[idx], operator, filterValue)) results.push(entityId[idx]);
       }
       return results;
@@ -223,11 +220,8 @@ export function quantityTableFromColumns(columns: QuantityTableColumns, strings:
             'entities.getByType(elementType) and sum the matching rows yourself.',
         );
       }
-      const quantIdx = strings.indexOf(quantName);
-      if (quantIdx < 0) return 0;
-      const rowIndices = quantityIndex.get(quantIdx) || [];
       let sum = 0;
-      for (const idx of rowIndices) sum += value[idx];
+      for (const idx of strings.rowsOf(quantityIndex, quantName)) sum += value[idx];
       return sum;
     },
   };

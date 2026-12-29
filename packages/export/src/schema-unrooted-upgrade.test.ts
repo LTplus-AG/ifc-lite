@@ -41,15 +41,21 @@ it('prunes references to removed IFC2X3 resources using IFC4 slot cardinality (#
   expect(typeOnly.entries.some(entry => entry.sourceType === 'IFCCOMPOSITEPROFILEDEF')).toBe(false);
 });
 
-it('reports populated task losses alongside cascaded omissions (#11326, #10970)', async () => {
-  const store = await parse(envelope([
+it.each([
+  ['read at once', false],
+  // On a large file the property values are in an index of their own (#14624).
+  ['with a deferred property index', true],
+])('reports populated task losses alongside cascaded omissions, %s (#11326, #10970)', async (_case, deferPropertyAtomIndex) => {
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(envelope([
     '#1=IFCBEZIERCURVE(1,(#2,#3),.UNSPECIFIED.,.F.,.F.);',
     '#2=IFCCARTESIANPOINT((0.,0.));',
     '#3=IFCCARTESIANPOINT((1.,1.));',
     '#4=IFCGEOMETRICCURVESET((#1));',
     "#5=IFCORDERACTION('0EvctVUKr0kugbFTf53O95',$,'O',$,$,'T',$,$,.F.,1,/* unset */$);",
     "#6=IFCORDERACTION('0EvctVUKr0kugbFTf53O96',$,'O',$,$,'T',$,$,.F.,1,'A');",
-  ].join('\n')));
+    "#7=IFCPROPERTYSINGLEVALUE('N',$,IFCLABEL('x'),$);",
+  ].join('\n'))).buffer, { disableWorkerScan: true, deferPropertyAtomIndex });
+  expect(store.deferredEntityIndex?.has(7) ?? false).toBe(deferPropertyAtomIndex);
   const report = analyzeConversionLoss(store, 'IFC2X3', 'IFC4');
   expect(report.describe()).toContain('1 × IFCGEOMETRICCURVESET (#4) will be omitted because a required IFC4 attribute lost a reference.');
   expect(report.entries.find(e => e.sourceType === 'IFCORDERACTION')).toMatchObject({
@@ -59,6 +65,17 @@ it('reports populated task losses alongside cascaded omissions (#11326, #10970)'
   const output = new TextDecoder().decode(content);
   expect(output).not.toMatch(/^#(?:1|4)=/m);
   expect(output).toMatch(/^#5=IFCTASK\(/m);
+  // #14777 Only the second order has an ActionID. Keep its name and the count in both merge paths.
+  const merged = new MergedExporter([{ id: 'm', name: 'M', dataStore: store }]);
+  const options = { schema: 'IFC4', projectStrategy: 'keep-first' } as const;
+  for (const { stats } of [merged.export(options), await merged.exportAsync(options)]) {
+    const line = stats.warnings.find(item => item.includes('IfcOrderAction'));
+    expect(line).toContain('action IDs');
+    expect(stats.warningDetails).toContainEqual(expect.objectContaining({
+      code: 'mergeTaskFields', message: line,
+      params: expect.objectContaining({ type: 'IFCORDERACTION', total: 1, attributes: 'ActionID' }),
+    }));
+  }
   expect(output).toMatch(/^#6=IFCTASK\(/m);
 });
 

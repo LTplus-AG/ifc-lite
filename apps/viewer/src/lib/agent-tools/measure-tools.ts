@@ -2,9 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { extractLengthUnitScale, extractProjectUnits } from '@ifc-lite/parser';
+import { extractLengthUnitScale } from '@ifc-lite/parser';
 import { QuantityType } from '@ifc-lite/data';
 import { formatQuantityUnit } from '@/lib/units/display';
+import { entityProjectUnits } from '@/lib/units/entity-project-units';
 import { resolveRef } from './refs.js';
 import type { ModelTool } from './types.js';
 
@@ -40,13 +41,13 @@ export const measureTools: Record<'units' | 'geometry_bbox' | 'geometry_volume' 
       const qsets = m.bim.quantities(ref);
       let vol: number | null = null;
       for (const q of qsets) for (const x of q.quantities) if (/Volume/i.test(x.name) && typeof x.value === 'number') { vol = x.value; break; }
-      // Label with the file's declared VOLUMEUNIT (issue #1573) rather than
+      // Label with the VOLUMEUNIT the element's project declares (issue #1573) rather than
       // assuming m³ — the quantity value is stored in whatever unit the
       // project declares.
       const unit = m.store.source.length > 0
-        ? formatQuantityUnit(QuantityType.Volume, extractProjectUnits(m.store.source, m.store.entityIndex))
+        ? formatQuantityUnit(QuantityType.Volume, entityProjectUnits(m.store, m.mutationView()).of(ref.expressId))
         : 'm³';
-      return { text: vol == null ? 'No Volume quantity present.' : `Volume = ${vol.toFixed(3)} ${unit}.`, structured: { volume: vol, unit } };
+      return { text: vol == null ? 'No Volume quantity present.' : `Volume = ${vol.toFixed(3)} ${unit ?? '(in a unit that is not known)'}.`, structured: { volume: vol, unit } };
     },
   },
 
@@ -58,9 +59,9 @@ export const measureTools: Record<'units' | 'geometry_bbox' | 'geometry_volume' 
       let area: number | null = null;
       for (const q of qsets) for (const x of q.quantities) if (/Area/i.test(x.name) && typeof x.value === 'number') { area = x.value; break; }
       const unit = m.store.source.length > 0
-        ? formatQuantityUnit(QuantityType.Area, extractProjectUnits(m.store.source, m.store.entityIndex))
+        ? formatQuantityUnit(QuantityType.Area, entityProjectUnits(m.store, m.mutationView()).of(ref.expressId))
         : 'm²';
-      return { text: area == null ? 'No Area quantity present.' : `Area = ${area.toFixed(3)} ${unit}.`, structured: { area, unit } };
+      return { text: area == null ? 'No Area quantity present.' : `Area = ${area.toFixed(3)} ${unit ?? '(in a unit that is not known)'}.`, structured: { area, unit } };
     },
   },
 };

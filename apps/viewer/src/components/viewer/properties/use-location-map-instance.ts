@@ -338,11 +338,14 @@ export function useLocationMapInstance({
       return;
     }
 
-    if (map.isStyleLoaded()) {
-      addFootprintToMap(map, footprint);
-    } else {
-      map.once('style.load', () => addFootprintToMap(map, footprint));
+    const draw = () => addFootprintToMap(map, footprint);
+    // Not `isStyleLoaded()`: it also waits for tiles, and by then `style.load` has already fired.
+    if (map.getStyle()) {
+      draw();
+      return;
     }
+    map.once('style.load', draw);
+    return () => { map.off('style.load', draw); };
   }, [footprint, styleVersion, theme, mapRef]);
 
   // Cleanup on unmount

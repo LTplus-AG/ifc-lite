@@ -1,0 +1,8 @@
+diff --git a/packages/create/src/ifcx-export/ports.ts b/packages/create/src/ifcx-export/ports.ts
+--- a/packages/create/src/ifcx-export/ports.ts
++++ b/packages/create/src/ifcx-export/ports.ts
+@@ -88,3 +88,3 @@
+       ...attributes, GlobalId: roleGuid(anchor, `#port/${id}`),
+-      ObjectPlacement: placements.at(placement, turn(frame.origin), along(frame.axis), turn(frame.refDirection)),
++      ObjectPlacement: placements.at(placement, turn(frame.origin), along(frame.axis), along(frame.refDirection)),
+     });

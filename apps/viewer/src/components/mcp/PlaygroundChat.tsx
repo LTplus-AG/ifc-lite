@@ -91,11 +91,13 @@ export function PlaygroundChat({
   }
   const next = nextRef.current;
   useEffect(() => {
+    // Read now: React may run the updater after the ref below has moved on.
+    const previous = lastLoaded.current;
+    if (next !== null) lastLoaded.current = next;
     setMessages((prior) => {
-      const notice = modelSwapNotice(lastLoaded.current, next, prior.length);
+      const notice = modelSwapNotice(previous, next, prior.length);
       return notice ? [...prior, notice] : prior;
     });
-    if (next !== null) lastLoaded.current = next;
   }, [next]);
 
   useEffect(() => {

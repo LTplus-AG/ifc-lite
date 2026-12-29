@@ -159,8 +159,8 @@ fn admit_point_list(
         Some(positions) if !narrowed || positions.iter().all(|v| v.is_finite()) => Ok(positions),
         Some(_) => Err(decoder.refuse_record(id).into()),
         None => match decoder.decode_by_id(id) {
-            // A strict decoder has already counted this refusal.
-            Err(refused @ ifc_lite_core::Error::UnrepresentableReal(_)) => Err(refused.into()),
+            // The decoder has already counted this refusal.
+            Err(refused) if refused.refused_record().is_some() => Err(refused.into()),
             Err(_) => Ok(Vec::new()),
             Ok(list) => {
                 let rows = list

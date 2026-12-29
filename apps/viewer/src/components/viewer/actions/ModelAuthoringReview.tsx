@@ -11,6 +11,7 @@
  * with undo (`ReceiptSummary`).
  */
 
+import { refusal, refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Box, Crosshair, Hammer } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -27,6 +28,7 @@ import { authoringCounts, previewModelAuthoring, type AuthoringRow, type Authori
 import { commitModelAuthoring, writableRows } from '@/lib/actions/model-authoring-commit';
 import { prepareReviewedAlignments } from '@/lib/actions/model-authoring-align';
 import { authoringGhosts } from '@/lib/actions/model-authoring-ghost';
+import { readToolShapes } from '@/lib/geometry-backing/tool-shapes';
 import type { ModelChangeReceipt } from '@/lib/actions/model-change-commit';
 import { modelChangeLibrary } from '@/lib/actions/receipts';
 import { captureValidationBefore } from '@/lib/actions/validation-verdicts';
@@ -38,6 +40,9 @@ const AUTHORING_STATUS: Record<AuthoringRowStatus, { key: TranslationKey; tone: 
   invalid: { key: 'modelAuthoring.status.invalid', tone: 'border border-transparent bg-warn-surface text-warn' },
   blocked: { key: 'modelAuthoring.status.blocked', tone: 'border border-transparent bg-muted text-muted-foreground' },
 };
+
+/** Operations whose preview is made from the element's own meshes. */
+const GHOSTED_AS_DRAWN: ReadonlySet<string> = new Set(['element.move', 'element.rotate', 'element.copy', 'element.array', 'element.delete']);
 
 function Row({ row, batch, checked, onToggle }: { row: AuthoringRow; batch: ModelAuthoringBatch; checked: boolean; onToggle: (on: boolean) => void }) {
   const checkboxId = useId();
@@ -54,7 +59,7 @@ function Row({ row, batch, checked, onToggle }: { row: AuthoringRow; batch: Mode
       <p className="break-words"><span className="line-through text-muted-foreground">{summary.before}</span>
         {' → '}<span className="font-medium">{summary.after}</span></p>
       {summary.previewNote && <p className="text-muted-foreground break-words">{summary.previewNote}</p>}
-      {row.issue && <p className={row.status === 'denied' || row.status === 'blocked' ? 'text-muted-foreground break-words' : 'text-warn break-words'}>{row.issue}</p>}
+      {row.issue && <p className={row.status === 'denied' || row.status === 'blocked' ? 'text-muted-foreground break-words' : 'text-warn break-words'}>{shownRefusal({ reason: row.issue, message: row.issueMessage }, t)}</p>}
     </div>
     <div className="flex flex-col items-end gap-1">
       <span className={cn('rounded px-1.5 py-0.5 text-2xs font-medium', status.tone)}>{t(status.key)}</span>
@@ -75,14 +80,15 @@ export function ModelAuthoringReview({ batch, origin }: { batch: ModelAuthoringB
   const [preparedVersion, setPreparedVersion] = useState(0);
   const [preparing, setPreparing] = useState(false);
   const preparation = useRef<AbortController | null>(null);
-  useEffect(() => () => preparation.current?.abort(), [batch]);
+  const shapes = useRef<AbortController | null>(null);
+  useEffect(() => () => { preparation.current?.abort(); shapes.current?.abort(); }, [batch]);
   // Recomputed whenever the model or edit gate changes, so statuses (and the dry run) are always current.
   const preview = useMemo(() => previewModelAuthoring(useViewerStore.getState(), batch),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the preview reads the live store; these are its inputs
     [batch, mutationVersion, editEnabled, models, modelPlacement, preparedVersion]);
   const [excluded, setExcluded] = useState<ReadonlySet<number>>(new Set());
   const [receipt, setReceipt] = useState<ModelChangeReceipt | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Refusal | null>(null);
   const [ghosts, setGhosts] = useState(false);
   const counts = authoringCounts(preview.rows);
   const chosen = writableRows(preview, new Set(preview.rows.filter((row) => !excluded.has(row.index)).map((row) => row.index)));
@@ -97,6 +103,14 @@ export function ModelAuthoringReview({ batch, origin }: { batch: ModelAuthoringB
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `approved` is derived from these
   }, [showGhosts, preview, excluded]);
 
+  const toggleGhosts = () => {
+    shapes.current?.abort();
+    setGhosts(!ghosts);
+    if (ghosts) return;
+    // These ghosts are the element itself, moved or copied. A reopened model has it in its stored copy; once it is read, `models` changes and the ghosts follow (#14770).
+    shapes.current = new AbortController();
+    void readToolShapes(useViewerStore, chosen.flatMap((row) => row.modelId && GHOSTED_AS_DRAWN.has(row.op.op) ? [row.modelId] : []), shapes.current.signal);
+  };
   const prepareAlignment = async () => {
     preparation.current?.abort();
     const controller = new AbortController(); preparation.current = controller; setPreparing(true);
@@ -104,14 +118,14 @@ export function ModelAuthoringReview({ batch, origin }: { batch: ModelAuthoringB
       await prepareReviewedAlignments(useViewerStore.getState, batch, controller.signal);
       if (!controller.signal.aborted) { setError(null); setPreparedVersion(v => v + 1); }
     } catch (failure) {
-      if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : String(failure));
+      if (!controller.signal.aborted) setError(refusalFrom(failure));
     } finally { if (preparation.current === controller) { preparation.current = null; setPreparing(false); } }
   };
   const apply = () => {
     // As for reviewed changes: the loaded check's counts first, so Re-run validation can show what the apply changed.
     const validation = captureValidationBefore(useViewerStore.getState());
     const outcome = commitModelAuthoring(useViewerStore, preview, approved, origin);
-    if (!outcome.ok) { setError(outcome.detail ?? t(`modelChanges.refused.${outcome.reason}`)); return; }
+    if (!outcome.ok) { setError(outcome.detail === undefined ? refusal(`modelChanges.refused.${outcome.reason}`) : { reason: outcome.detail, message: outcome.message }); return; }
     setError(null);
     setGhosts(false);
     const applied = validation ? { ...outcome.receipt, validation } : outcome.receipt;
@@ -150,7 +164,7 @@ export function ModelAuthoringReview({ batch, origin }: { batch: ModelAuthoringB
       </Button>}
       {!receipt && <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" className="h-7" disabled={approved.size === 0} onClick={apply}>{t('modelAuthoring.apply', { count: approved.size })}</Button>
-        <Button size="sm" variant="outline" className="h-7" aria-pressed={ghosts} disabled={approved.size === 0} onClick={() => setGhosts((on) => !on)}>
+        <Button size="sm" variant="outline" className="h-7" aria-pressed={ghosts} disabled={approved.size === 0} onClick={toggleGhosts}>
           <Box className="h-3 w-3 mr-1" aria-hidden="true" />{t(ghosts ? 'modelAuthoring.previewHide' : 'modelAuthoring.previewShow')}
         </Button>
       </div>}
@@ -158,7 +172,7 @@ export function ModelAuthoringReview({ batch, origin }: { batch: ModelAuthoringB
       {!receipt && batch.operations.some(op => op.op === 'element.copy' || op.op === 'element.array') &&
         <p className="text-muted-foreground">{t('modelAuthoring.copyPreviewHint')}</p>}
       {receipt && <ReceiptSummary receipt={receipt} />}
-      {error && <p role="alert" className="rounded border border-destructive/40 bg-destructive/10 p-2 text-destructive">{error}</p>}
+      {error && <p role="alert" className="rounded border border-destructive/40 bg-destructive/10 p-2 text-destructive">{shownRefusal(error, t)}</p>}
     </div>
   </section>;
 }

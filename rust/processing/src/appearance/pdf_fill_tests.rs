@@ -519,4 +519,31 @@ fn issue_14048_fill_plan_request_digest_binds_the_conversion_clip() {
     assert_ne!(clipped.request_sha256, full.request_sha256);
     let again = plan_pdf_fill_annotation_with_clip(source.as_bytes(), &request, Some([2., 2., 6., 6.])).unwrap();
     assert_eq!(again.request_sha256, clipped.request_sha256);
+
+    // #14203. Reconstruct the two persisted request identities independently.
+    // The request prefixes differ, but the optional clip suffix is identical.
+    let source_hash = sha256_hex(source.as_bytes());
+    let page_json = serde_json::to_vec(&request.page).unwrap();
+    let request_json = serde_json::to_vec(&request).unwrap();
+    for (clip, plan, suffix) in [
+        (None, &full, &b""[..]),
+        (
+            Some([2., 2., 6., 6.]),
+            &clipped,
+            &b"conversion-clip-pdf\0[2.0,2.0,6.0,6.0]"[..],
+        ),
+    ] {
+        let page = prepare_pdf_vector_page_with_clip(&request.page, clip).unwrap();
+        let page_bytes = [page.algorithm.as_bytes(), &page_json, suffix].concat();
+        let plan_bytes = [
+            plan.algorithm.as_bytes(),
+            b"\0",
+            source_hash.as_bytes(),
+            &request_json,
+            suffix,
+        ]
+        .concat();
+        assert_eq!(page.request_sha256, sha256_hex(&page_bytes));
+        assert_eq!(plan.request_sha256, sha256_hex(&plan_bytes));
+    }
 }

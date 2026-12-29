@@ -170,3 +170,23 @@ fn dominant_breaks_a_tie_by_palette_order_not_hash_order() {
         );
     }
 }
+
+/// A palette component outside IFC's 0..1 is drawn at the nearer end, as an
+/// `IfcColourRgb` is, and the rows keep their indices.
+#[test]
+fn a_palette_component_outside_zero_to_one_is_limited() {
+    let ifc = MULTI_COLOUR_IFC.replace(
+        "((0.9,0.1,0.1),(0.1,0.9,0.1))",
+        "((7.,0.1,-7.),(0.1,1.E40,0.1))",
+    );
+    let mut colours: Vec<_> = process_geometry(&ifc)
+        .meshes
+        .iter()
+        .map(|m| (m.color, m.indices.len() / 3))
+        .collect();
+    colours.sort_by(|a, b| b.0[0].total_cmp(&a.0[0]));
+    assert_eq!(
+        colours,
+        [([1.0, 0.1, 0.0, 1.0], 6), ([0.1, 1.0, 0.1, 1.0], 6)]
+    );
+}

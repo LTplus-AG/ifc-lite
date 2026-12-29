@@ -260,7 +260,7 @@ function CatalogToolDetail({
             // also copy the deep link to clipboard for sharing
             const url = new URL(window.location.href);
             url.hash = tool.name;
-            void navigator.clipboard?.writeText(url.toString()).catch(() => undefined);
+            void copy(url.toString(), `link-${tool.name}`);
           }}
         >
           {t('mcp.mcpLanding.toolShareLink', { name: tool.name })}

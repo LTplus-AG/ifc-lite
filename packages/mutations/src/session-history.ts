@@ -14,6 +14,6 @@ export function recordSessionMutation(view: MutablePropertyView, entityId: numbe
   const access = cooperativeOverlay(view), state = access.capture();
   const mutation: Mutation = { id: generateMutationId(), type: 'SESSION_EDIT', timestamp: Date.now(), modelId: access.modelId, entityId, sessionKind: kind };
   state.mutationHistory.push(mutation);
-  access.publish(state);
+  access.publish(state, undefined, 'session');
   return mutation;
 }

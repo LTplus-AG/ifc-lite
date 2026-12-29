@@ -133,6 +133,7 @@ export function ChatComposer({
 
           <Textarea
             ref={inputRef}
+            data-chat-input=""
             value={inputText}
             aria-label={t('chat.panel.messageLabel')}
             onChange={(e) => onInputChange(e.target.value)}

@@ -1,5 +1,25 @@
 # @ifc-lite/extensions
 
+## 0.14.3
+
+### Patch Changes
+
+- [#15320](https://github.com/LTplus-AG/ifc-lite/pull/15320) [`3fa84d8`](https://github.com/LTplus-AG/ifc-lite/commit/3fa84d82fc97a88e521b367ffb946aa23d268451) Thanks [@louistrue](https://github.com/louistrue)! - Expose project length, area and volume units via `bim.model.units(modelId?)` (returning `{ symbol, siScale }` or `{ unresolved: true }` per dimension). Resolve owning-project units in multi-project STEP files, mass and time units in single and federated models, and IFCX stated quantity units without a mutation view. Preserve `explicitUnit`, `explicitUnitSiScale` and `explicitUnitUnresolved` on quantities returned by `bim.query.quantities()`.
+  
+  When the project length unit changes during a session, CSV export recalculates the conversion for derived lengths using the new unit if it is readable. Derived areas and volumes become unresolved. Changing only the area or volume unit makes only the corresponding derived quantities unresolved.
+  
+  In a STEP file with multiple projects, a new element in the second project may use the first project's length unit. If the units differ, the exported length can be scaled incorrectly.
+  
+  Add optional host-side `targetUnits`, `quantityColumns` (`nameIncludes`, `maxColumns`, `includeOpeningDimensions`), and `onWarnings` on `ExportCsvOptions`, plus optional `QueryBackendMethods.entityUnits(ref)` for per-entity owning-project units (leaving existing `bim.export.csv()` callers byte-identical and falling back to `model.units(modelId)` when `entityUnits` is absent). Planned quantity columns scan all exported entities on the host without re-parsing header text, disambiguate colliding unit symbols by SI scale (such as `(ton, 907.18474 kg)`), keep readable zeros (`0`) and opening-only Door/Window `OverallWidth`/`OverallHeight` fallbacks, and report unreadable, mixed-unit, or `maxColumns`-truncated columns via `onWarnings` (and sandbox script logs).
+
+## 0.14.2
+
+### Patch Changes
+
+- [#15313](https://github.com/LTplus-AG/ifc-lite/pull/15313) [`7eac730`](https://github.com/LTplus-AG/ifc-lite/commit/7eac73074eff025c2c90b1cc073f2afde64341bf) Thanks [@louistrue](https://github.com/louistrue)! - `ExtensionRuntime.disposeAll()` now continues disposing the remaining active extension sandboxes when one sandbox fails to dispose, instead of leaving later extensions active across a restart ([#15240](https://github.com/LTplus-AG/ifc-lite/issues/15240)). A single failure is still thrown directly; multiple failures are surfaced together in an `AggregateError`.
+
+- [#15294](https://github.com/LTplus-AG/ifc-lite/pull/15294) [`b196318`](https://github.com/LTplus-AG/ifc-lite/commit/b196318f4eefde227a0ce38dbd4be42fb9a5049f) Thanks [@louistrue](https://github.com/louistrue)! - Speed up restoring large action and audit logs at startup by trimming directly to the retained tail instead of shifting evicted entries one by one.
+
 ## 0.14.1
 
 ### Patch Changes

@@ -25,6 +25,7 @@ use ifc_lite_core::{DecodedEntity, EntityDecoder, EntityScanner};
 
 mod raster;
 mod raster_header;
+mod raster_size;
 mod source;
 pub use raster::{embedded_raster_dimensions, MAX_TEX_DIM as MAX_TEXTURE_DIMENSION};
 use source::resolve_surface_texture;

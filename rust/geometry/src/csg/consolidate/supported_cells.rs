@@ -108,8 +108,9 @@ pub(super) fn find_with_policy(buckets: &BTreeMap<Bucket, Vec<PlaneTri>>, preser
 }
 
 /// The isolated-cell certificate extends to a connected thin patch: internal
-/// edges must pair along strictly convex ridges, and every external edge must
-/// have a healthy opposite cell. Coplanar fans and concave opening rims keep
+/// edges must pair along strictly convex ridges or triangulate a continuous
+/// band of rectangular sides (#15059). Every external edge must have a
+/// healthy opposite cell. Coplanar fans and concave opening rims keep
 /// ordinary cleanup; topology alone does not distinguish those from a feature.
 /// Walk iteratively and visit each needle once, including rejected components.
 /// A closed all-needle shell has no healthy boundary and cannot certify itself.
@@ -131,10 +132,15 @@ fn retain_supported_patches(
         let mut touched = FxHashSet::default();
         let mut valid = true;
         let mut supported_boundary = false;
+        let mut has_diagonal = false;
+        let mut band = true;
         while let Some(i) = pending.pop() {
+            let (mut diagonal, mut ridge, mut support) = (None, None, None);
             patch.push(i);
             touched.insert(faces[i].0);
-            let p = cell_key(&faces[i].1.v);
+            let v = &faces[i].1.v;
+            let length = |k: usize| (v[k] - v[(k + 1) % 3]).norm_squared();
+            let p = cell_key(v);
             for k in 0..3 {
                 let (a, b) = (p[k], p[(k + 1) % 3]);
                 let Some(incident) = edges.get(&(a.min(b), a.max(b))) else {
@@ -151,30 +157,48 @@ fn retain_supported_patches(
                 };
                 if forward == (a < b) { valid = false; }
                 touched.insert(faces[j].0);
-                if needles[j] {
-                    let opposite = faces[j].1.v.iter().find(|p| {
-                        let key = point_key(p);
-                        key != a && key != b
-                    });
-                    // Positive orient3d means the opposite vertex is strictly
-                    // behind the outward face: a convex exterior ridge.
-                    let plane = faces[i].1.v.map(|p| [p.x, p.y, p.z]);
-                    let convex = opposite.is_some_and(|p| {
-                        plane.iter().flatten().chain(p.iter()).all(|v| v.is_finite())
-                            && crate::kernel::predicates::orient3d_explicit(
-                                plane[0], plane[1], plane[2], [p.x, p.y, p.z],
-                            ) == crate::kernel::Sign::Positive
-                    });
-                    if !convex { valid = false; }
-                    if !visited[j] {
-                        visited[j] = true;
-                        pending.push(j);
-                    }
-                } else {
+                if !needles[j] {
                     supported_boundary = true;
+                    if !band { continue; }
+                } else if !visited[j] {
+                    visited[j] = true;
+                    pending.push(j);
+                }
+                let opposite = faces[j].1.v.iter().find(|p| {
+                    let key = point_key(p);
+                    key != a && key != b
+                });
+                // Positive orient3d means the opposite vertex is strictly
+                // behind the outward face: a convex exterior ridge.
+                let plane = v.map(|p| [p.x, p.y, p.z]);
+                let turn = opposite.filter(|p| plane.iter().flatten()
+                    .chain(p.iter()).all(|v| v.is_finite())).map(|q| {
+                    (q, crate::kernel::predicates::orient3d_explicit(
+                        plane[0], plane[1], plane[2], [q.x, q.y, q.z],
+                    ))
+                });
+                match turn {
+                    // An outer slab side turns convexly onto both caps. A step
+                    // riser turns inward along one long edge (#15059).
+                    Some((_, crate::kernel::Sign::Positive)) if !needles[j]
+                        && length(k) >= length((k + 1) % 3).min(length((k + 2) % 3)) => support = Some(k),
+                    Some((_, crate::kernel::Sign::Positive)) => ridge = Some(k),
+                    Some((q, crate::kernel::Sign::Zero)) if needles[j] && faces[i].0 == faces[j].0 => {
+                        let (a, b, c) = (v[k], v[(k + 1) % 3], v[(k + 2) % 3]);
+                        // The two diagonals bisect one another and the
+                        // corner opposite this one is a right angle.
+                        band &= a - c == *q - b && (a - c).dot(&(b - c)) == 0.;
+                        diagonal = Some(k);
+                        has_diagonal = true;
+                    }
+                    _ if needles[j] => valid = false,
+                    _ => band = false,
                 }
             }
+            band &= matches!((diagonal, ridge, support),
+                (Some(_), Some(r), Some(s)) if length(r) < length(s));
         }
+        if has_diagonal && !band { continue; }
         if valid && supported_boundary && (preserve_connected || patch.len() == 1)
             && touched.into_iter().all(|key| {
             *disjoint.entry(key).or_insert_with(|| nonoverlapping(&buckets[&key]))

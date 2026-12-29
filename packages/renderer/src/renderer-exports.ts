@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** Re-exports of `renderer.ts`, kept here so that module stays within its size budget. */
+/** What `renderer.ts` re-exports next to the `Renderer` class. */
 export { WebGPUDevice, ADAPTER_REQUEST_TIMEOUT_MS, prewarmAdapterWithTimeout, requestAdapterWithTimeout } from './device.js';
 export type { AdapterInfoSnapshot } from './device.js';
 export { RenderPipeline } from './pipeline.js';
@@ -45,7 +45,11 @@ export { Raycaster } from './raycaster.js';
 export { SnapDetector, SnapType } from './snap-detector.js';
 export { BVH } from './bvh.js';
 export { hostsOtherEntities } from './mesh-entity-hosting.js';
+export { instanceNormalMatrix } from './instance-normal-matrix.js';
 export { materializeShardOccurrences } from './scene-instance-materialization.js';
+export { measureShardInstances } from './scene-instance-measure.js';
+export { emptyInstanceExtent, sourceDisplacement } from './instance-frame.js';
+export type { InstanceExtent, InstanceFrame, InstancePointMap } from './instance-frame.js';
 export { OverlayIdSpaceExhaustedError } from './overlay-id-space-exhausted-error.js';
 export { FederationRegistry, federationRegistry, ModelRangeExtensionRefusedError } from './federation-registry.js';
 export type { ModelRange, GlobalIdLookup } from './federation-registry.js';

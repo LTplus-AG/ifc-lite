@@ -18,8 +18,9 @@ import type { MeshLease, ReadOptions } from './backing-reader';
 import type { ModelGeometryBacking } from './geometry-backing-registry';
 
 export class GeometryUnavailableError extends Error {
-  constructor(message: string) {
-    super(message);
+  /** `modelId`: the one model whose geometry could not be read, where that is known. */
+  constructor(message: string, readonly modelId?: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = 'GeometryUnavailableError';
   }
 }

@@ -275,7 +275,7 @@ describe('an edit in the properties panel after the model was built again (#1487
 
   it('an edit that sent another type than the file has is not taken for a change by someone else', async () => {
     const room = await join(), old = held(room);
-    state().setProperty(room.modelId, room.id(WALL), 'Pset_Own', 'Status', 'Mine');
+    state().setProperty(room.modelId, room.id(WALL), 'Pset_Own', 'Status', 'Mine', PropertyValueType.Text);
     const mine = held(room);
     assert.deepEqual(mine['Pset_Own.Status'], { type: 'IFCTEXT', value: 'Mine', unit: undefined });
     await room.rebuild();
@@ -285,20 +285,20 @@ describe('an edit in the properties panel after the model was built again (#1487
     assert.deepEqual(held(room), mine);
   });
 
-  /** Two edits that name no declared type, so the room gets another one than it had. What it has before and after each. */
-  const twice = async (set: string, name: string, type: PropertyValueType, values: [string | number, string | number], given?: (doc: RoomDoc) => void) => {
+  /** Capture the room before and after each edit, including any chosen change of type. */
+  const twice = async (set: string, name: string, type: PropertyValueType, values: [string | number, string | number], given?: (doc: RoomDoc) => void, dataType?: string) => {
     const room = await join();
     if (given) await room.rebuild(given);
     const had = [held(room)];
     for (const value of values) {
-      state().setProperty(room.modelId, room.id(WALL), set, name, value, type);
+      state().setProperty(room.modelId, room.id(WALL), set, name, value, type, dataType);
       had.push(held(room));
     }
     return { room, had };
   };
 
   it('two edits of a label, sent as text, go back one at a time and forward again', async () => {
-    const { room, had: [old, one, two] } = await twice('Pset_Own', 'Status', PropertyValueType.String, ['One', 'Two']);
+    const { room, had: [old, one, two] } = await twice('Pset_Own', 'Status', PropertyValueType.Text, ['One', 'Two']);
     assert.deepEqual([old, one, two].map((each) => each['Pset_Own.Status']), [
       { type: 'IFCLABEL', value: 'New', unit: undefined }, { type: 'IFCTEXT', value: 'One', unit: undefined }, { type: 'IFCTEXT', value: 'Two', unit: undefined },
     ]);
@@ -309,7 +309,7 @@ describe('an edit in the properties panel after the model was built again (#1487
   });
 
   it('two edits of a label, the second undone before the rebuild: the first goes back too', async () => {
-    const { room, had: [old, one, two] } = await twice('Pset_Own', 'Status', PropertyValueType.String, ['One', 'Two']);
+    const { room, had: [old, one, two] } = await twice('Pset_Own', 'Status', PropertyValueType.Text, ['One', 'Two']);
     room.undo();
     assert.deepEqual(held(room), one);
     await room.rebuild();
@@ -319,8 +319,19 @@ describe('an edit in the properties panel after the model was built again (#1487
     for (const want of [one, two]) { room.redo(); assert.deepEqual(held(room), want); }
   });
 
+  it('plain numeric edits retain the room measure and unit through rebuilt undo and redo (#15790)', async () => {
+    const { room, had: [old, one, two] } = await twice('Pset_Span', 'Span', PropertyValueType.Real, [3, 4],
+      give('Pset_Span', 'Span', 2, 'IfcLengthMeasure', 'm'));
+    assert.deepEqual([old, one, two].map(each => each['Pset_Span.Span']),
+      [2, 3, 4].map(value => ({ type: 'IFCLENGTHMEASURE', value, unit: 'm' })));
+    await room.rebuild();
+    for (const want of [one, old]) { room.undo(); assert.deepEqual(held(room), want); }
+    await room.rebuild();
+    for (const want of [one, two]) { room.redo(); assert.deepEqual(held(room), want); }
+  });
+
   it('two edits of a length, sent as a number, go back and forward again over rebuilds', async () => {
-    const { room, had: [old, one, two] } = await twice('Pset_Span', 'Span', PropertyValueType.Real, [3, 4], give('Pset_Span', 'Span', 2, 'IfcLengthMeasure'));
+    const { room, had: [old, one, two] } = await twice('Pset_Span', 'Span', PropertyValueType.Real, [3, 4], give('Pset_Span', 'Span', 2, 'IfcLengthMeasure'), 'IfcReal');
     assert.deepEqual([old, one, two].map((each) => each['Pset_Span.Span']), [
       { type: 'IFCLENGTHMEASURE', value: 2, unit: undefined }, { type: 'IFCREAL', value: 3, unit: undefined }, { type: 'IFCREAL', value: 4, unit: undefined },
     ]);

@@ -316,13 +316,13 @@ impl Mesh {
         self.positions.is_empty()
     }
 
-    /// Calculate bounds (min, max); out-of-line on wasm32 to avoid 50+ inlined loops.
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
-    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    /// Calculate bounds (min, max) - optimized with chunk iteration
+    #[cfg_attr(not(target_arch = "wasm32"), inline)] #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn bounds(&self) -> (Point3<f32>, Point3<f32>) {
         if self.is_empty() {
             return (Point3::origin(), Point3::origin());
         }
+
         let mut min = Point3::new(f32::MAX, f32::MAX, f32::MAX);
         let mut max = Point3::new(f32::MIN, f32::MIN, f32::MIN);
 

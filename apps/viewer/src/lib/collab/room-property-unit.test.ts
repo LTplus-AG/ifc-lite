@@ -755,4 +755,179 @@ describe('shared room property unit preservation (#14996 A1)', () => {
     );
     assert.match(widthLine(lateStep), /IFCREAL\(6\.5\),#31\);/);
   });
+
+  it('preserves inherited explicit generic declaration provenance during connected participant STEP replay', async () => {
+    const { doc: seeded, ownerStore } = await seedRoom();
+
+    // Two separate updates: manual:explicit IfcReal 5 mm, then legacy manual IfcInteger 7 mm.
+    const updatesDoc: RoomDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(updatesDoc, roomYjs.encodeStateAsUpdate(seeded));
+    collab.setPropertyValue(updatesDoc, path(WALL), 'Pset_Custom', 'Width', {
+      type: 'IfcReal', value: 5, unit: 'mm', source: 'manual:explicit',
+    });
+    const explicitRealUpdate = roomYjs.encodeStateAsUpdate(updatesDoc);
+    collab.setPropertyValue(updatesDoc, path(WALL), 'Pset_Custom', 'Width', {
+      type: 'IfcInteger', value: 7, unit: 'mm', source: 'manual',
+    });
+    const legacyIntUpdate = roomYjs.encodeStateAsUpdate(updatesDoc);
+
+    // Connected participant receives both updates in order: live view and STEP export both stay IFCREAL(7.),#31.
+    const connectedPeer = await startPeer(seeded);
+    roomYjs.applyUpdate(connectedPeer.doc, explicitRealUpdate);
+    roomYjs.applyUpdate(connectedPeer.doc, legacyIntUpdate);
+    const peerView = state().getMutationView(connectedPeer.modelId)!;
+    const peerWidth = peerView.getForEntity(connectedPeer.wallId).flatMap((s) => s.properties).find((p) => p.name === 'Width');
+    assert.equal(peerWidth?.value, 7);
+    assert.equal(peerWidth?.dataType?.toUpperCase(), 'IFCREAL', 'connected peer live row keeps IFCREAL');
+    assert.equal(peerWidth?.unit, 'mm', 'connected peer live row keeps mm');
+    const peerSource = roomStepExportSource(connectedPeer.store, peerView, connectedPeer.modelId);
+    assert.ok(peerSource);
+    assert.deepEqual(peerSource.omittedProperties, []);
+    const peerStep = new TextDecoder().decode(
+      new StepExporter(peerSource.dataStore, peerSource.mutationView).export({ schema: 'IFC4', applyMutations: true, preserveSource: true }).content,
+    );
+    assert.match(widthLine(peerStep), /IFCREAL\(7\.?\),#31\);/);
+
+    // Connected owner receiving the same two updates also stays IFCREAL(7.),#31 on live view and STEP export.
+    const owner = await startPeer(seeded, ownerStore);
+    roomYjs.applyUpdate(owner.doc, explicitRealUpdate);
+    roomYjs.applyUpdate(owner.doc, legacyIntUpdate);
+    const ownerView = state().getMutationView(owner.modelId)!;
+    const ownerWidth = ownerView.getForEntity(owner.wallId).flatMap((s) => s.properties).find((p) => p.name === 'Width');
+    assert.equal(ownerWidth?.value, 7);
+    assert.equal(ownerWidth?.dataType?.toUpperCase(), 'IFCREAL', 'connected owner live row keeps IFCREAL');
+    assert.equal(ownerWidth?.unit, 'mm');
+    const ownerStep = new TextDecoder().decode(
+      new StepExporter(owner.store, ownerView).export({ schema: 'IFC4', applyMutations: true, preserveSource: true }).content,
+    );
+    assert.match(widthLine(ownerStep), /IFCREAL\(7\.?\),#31\);/);
+
+    // Control: two implicit manual updates (IfcReal 5 mm, then IfcInteger 7 mm) still stay IFCLENGTHMEASURE(7.),#31.
+    const implicitDoc: RoomDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(implicitDoc, roomYjs.encodeStateAsUpdate(seeded));
+    collab.setPropertyValue(implicitDoc, path(WALL), 'Pset_Custom', 'Width', {
+      type: 'IfcReal', value: 5, unit: 'mm', source: 'manual',
+    });
+    const implicitRealUpdate = roomYjs.encodeStateAsUpdate(implicitDoc);
+    collab.setPropertyValue(implicitDoc, path(WALL), 'Pset_Custom', 'Width', {
+      type: 'IfcInteger', value: 7, unit: 'mm', source: 'manual',
+    });
+    const implicitIntUpdate = roomYjs.encodeStateAsUpdate(implicitDoc);
+
+    const implicitPeer = await startPeer(seeded);
+    roomYjs.applyUpdate(implicitPeer.doc, implicitRealUpdate);
+    roomYjs.applyUpdate(implicitPeer.doc, implicitIntUpdate);
+    const implicitView = state().getMutationView(implicitPeer.modelId)!;
+    const implicitSource = roomStepExportSource(implicitPeer.store, implicitView, implicitPeer.modelId);
+    assert.ok(implicitSource);
+    const implicitStep = new TextDecoder().decode(
+      new StepExporter(implicitSource.dataStore, implicitSource.mutationView).export({ schema: 'IFC4', applyMutations: true, preserveSource: true }).content,
+    );
+    assert.match(widthLine(implicitStep), /IFCLENGTHMEASURE\(7\.?\),#31\);/);
+  });
+
+  it('keeps an existing authored unit on a dimensionless ratio property across live peer/owner edits while still rejecting new incompatible units', async () => {
+    const ratioUnitStep = [
+      'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",
+      "FILE_NAME('room-ratio-unit.ifc','',(''),(''),'','','');", "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+      "#1=IFCPROJECT('0proj00000000000000000',$,'P',$,$,$,$,(#7),#9);",
+      '#5=IFCCARTESIANPOINT((0.,0.,0.));', '#6=IFCAXIS2PLACEMENT3D(#5,$,$);',
+      "#7=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#6,$);",
+      '#8=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#11=IFCSIUNIT(*,.MASSUNIT.,.KILO.,.GRAM.);',
+      '#9=IFCUNITASSIGNMENT((#8,#11));',
+      '#31=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+      '#20=IFCLOCALPLACEMENT($,#6);',
+      `#30=IFCBUILDINGSTOREY('${STOREY}',$,'Level 0',$,$,#20,$,$,.ELEMENT.,0.);`,
+      `#50=IFCWALL('${WALL}',$,'Wall','As drawn','Type A',$,$,$,$);`,
+      "#60=IFCPROPERTYSET('0pset00000000000000000',$,'Pset_Custom',$,(#63));",
+      "#63=IFCPROPERTYSINGLEVALUE('RatioU',$,IFCNORMALISEDRATIOMEASURE(0.5),#31);",
+      "#62=IFCRELDEFINESBYPROPERTIES('0reldef000000000000000',$,$,$,(#50),#60);",
+      "#40=IFCRELAGGREGATES('0relagg000000000000000',$,$,$,#1,(#30));",
+      "#41=IFCRELCONTAINEDINSPATIALSTRUCTURE('0relcon000000000000000',$,$,$,(#50),#30);",
+      'ENDSEC;', 'END-ISO-10303-21;',
+    ].join('\n');
+
+    const customStore = await parse(ratioUnitStep);
+    const seeded: RoomDoc = collab.createCollabDoc();
+    const blobs = await collab.createIndexedDbBlobStore();
+    registerStoreSlot(customStore, SLOT);
+    await ownerShare(seeded, blobs, [{
+      modelId: 'owner', name: 'room-ratio-unit.ifc', store: customStore, isIfcx: false, meshes: [], idOffset: 0,
+      schemaVersion: 'IFC4', fileName: 'room-ratio-unit.ifc', portableStepSource: new TextEncoder().encode(ratioUnitStep),
+    }], new Map([['owner', SLOT]]));
+
+    // 1. Peer edits RatioU in-domain (0.25) and then out-of-domain (48): live owner accepts both without dropping #31.
+    const peer = await startPeer(seeded);
+    state().setProperty(peer.modelId, peer.wallId, 'Pset_Custom', 'RatioU', 0.25, PropertyValueType.Real);
+    const inDomainUpdate = roomYjs.encodeStateAsUpdate(peer.doc);
+    state().setProperty(peer.modelId, peer.wallId, 'Pset_Custom', 'RatioU', 48, PropertyValueType.Integer);
+    const outOfDomainUpdate = roomYjs.encodeStateAsUpdate(peer.doc);
+
+    const owner = await startPeer(seeded, customStore);
+    roomYjs.applyUpdate(owner.doc, inDomainUpdate);
+    const ownerView = state().getMutationView(owner.modelId)!;
+    const ownerInDomain = ownerView.getForEntity(owner.wallId).flatMap((s) => s.properties).find((p) => p.name === 'RatioU');
+    assert.equal(ownerInDomain?.value, 0.25, 'live owner accepts in-domain edit keeping authored #31 on RatioU');
+    assert.equal(ownerInDomain?.unit, 'mm');
+    const ownerInDomainStep = new TextDecoder().decode(
+      new StepExporter(owner.store, ownerView).export({ schema: 'IFC4', applyMutations: true, preserveSource: true }).content,
+    );
+    assert.match(propLine(ownerInDomainStep, 'RatioU'), /IFCNORMALISEDRATIOMEASURE\(0\.25\),#31\);/);
+
+    roomYjs.applyUpdate(owner.doc, outOfDomainUpdate);
+    const ownerOutOfDomain = ownerView.getForEntity(owner.wallId).flatMap((s) => s.properties).find((p) => p.name === 'RatioU');
+    assert.equal(ownerOutOfDomain?.value, 48, 'live owner accepts out-of-domain edit keeping authored #31 on RatioU');
+    assert.equal(ownerOutOfDomain?.unit, 'mm');
+    const ownerOutOfDomainStep = new TextDecoder().decode(
+      new StepExporter(owner.store, ownerView).export({ schema: 'IFC4', applyMutations: true, preserveSource: true }).content,
+    );
+    assert.match(propLine(ownerOutOfDomainStep, 'RatioU'), /IFCRATIOMEASURE\(48\.?\),#31\);/);
+
+    // 2. Owner edits RatioU to 3.5 -> connected participant live view and STEP export both accept and preserve #31.
+    const ownerSender = await startPeer(seeded, customStore);
+    state().setProperty(ownerSender.modelId, ownerSender.wallId, 'Pset_Custom', 'RatioU', 3.5, PropertyValueType.Real);
+    const ownerDecimalUpdate = roomYjs.encodeStateAsUpdate(ownerSender.doc);
+
+    const connectedPeer = await startPeer(seeded);
+    roomYjs.applyUpdate(connectedPeer.doc, ownerDecimalUpdate);
+    const peerView = state().getMutationView(connectedPeer.modelId)!;
+    const peerRatio = peerView.getForEntity(connectedPeer.wallId).flatMap((s) => s.properties).find((p) => p.name === 'RatioU');
+    assert.equal(peerRatio?.value, 3.5, 'live peer accepts owner decimal edit keeping authored #31 on RatioU');
+    assert.equal(peerRatio?.unit, 'mm');
+    const peerSource = roomStepExportSource(connectedPeer.store, peerView, connectedPeer.modelId);
+    assert.ok(peerSource);
+    assert.deepEqual(peerSource.omittedProperties, []);
+    const peerStep = new TextDecoder().decode(
+      new StepExporter(peerSource.dataStore, peerSource.mutationView).export({ schema: 'IFC4', applyMutations: true, preserveSource: true }).content,
+    );
+    assert.match(propLine(peerStep, 'RatioU'), /IFCRATIOMEASURE\(3\.5\),#31\);/);
+
+    // 3. Control: naming a different incompatible unit ('kg') on RatioU is still rejected live and omitted on STEP export.
+    const badUnitDoc: RoomDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(badUnitDoc, roomYjs.encodeStateAsUpdate(seeded));
+    collab.setPropertyValue(badUnitDoc, path(WALL), 'Pset_Custom', 'RatioU', {
+      type: 'IfcInteger', value: 10, unit: 'kg', source: 'manual',
+    });
+    const badUnitUpdate = roomYjs.encodeStateAsUpdate(badUnitDoc);
+
+    const ownerBad = await startPeer(seeded, customStore);
+    roomYjs.applyUpdate(ownerBad.doc, badUnitUpdate);
+    const ownerBadView = state().getMutationView(ownerBad.modelId)!;
+    const ownerBadRatio = ownerBadView.getForEntity(ownerBad.wallId).flatMap((s) => s.properties).find((p) => p.name === 'RatioU');
+    assert.equal(ownerBadRatio?.value, 0.5, 'live owner still rejects a new incompatible kg unit on RatioU');
+    assert.equal(ownerBadRatio?.unit, 'mm');
+
+    const lateBadDoc: RoomDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(lateBadDoc, badUnitUpdate);
+    const { reconstructor, store: lateBadStore } = joiner(lateBadDoc, blobs, 'late-ratio-bad-unit');
+    await reconstructor.reconstruct();
+    const lateBadModel = [...lateBadStore.get().models.values()][0].ifcDataStore!;
+    const lateBadSource = roomStepExportSource(lateBadModel, undefined, 'late-ratio-bad-unit');
+    assert.ok(lateBadSource);
+    assert.ok(
+      lateBadSource.omittedProperties?.some((entry) => entry.includes('Pset_Custom.RatioU') && entry.includes('unit cannot be written to STEP')),
+      `RatioU with new incompatible kg unit must be omitted, got: ${JSON.stringify(lateBadSource.omittedProperties)}`,
+    );
+  });
 });

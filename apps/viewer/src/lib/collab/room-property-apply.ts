@@ -13,6 +13,7 @@ import { mirrorProperty, type CollabDocApi } from './mutation-bridge';
 import {
   EXPLICIT_PROPERTY_SOURCE,
   isGenericNumericDataType,
+  isImplicitRemoteProperty,
   isNumericMeasureDataType,
   noteImplicitRemoteProperty,
   roomPropertyDeclaration,
@@ -67,6 +68,24 @@ function isExplicitPropertySend(
     && (isNumericMeasureDataType(portableType) || (outgoingType === 'IFCINTEGER' && portableType === 'IFCREAL'));
 }
 
+function priorPropertyHasExplicitDeclaration(
+  view: MutablePropertyView, entityId: number, pset: string, prop: string,
+): boolean {
+  const history = view.getMutationsForEntity(entityId);
+  for (let i = history.length - 1; i >= 0; i--) {
+    const mutation = history[i];
+    if (mutation.undone) continue;
+    if (
+      (mutation.type === 'UPDATE_PROPERTY' || mutation.type === 'CREATE_PROPERTY')
+      && mutation.psetName === pset
+      && mutation.propName === prop
+    ) {
+      return mutation.dataType !== undefined && !isImplicitRemoteProperty(view, mutation.id);
+    }
+  }
+  return false;
+}
+
 /** Write a property another person set. Their edit names every unit it has, so one without a unit takes ours away. */
 export function applyRemoteProperty(
   view: MutablePropertyView, entityId: number, pset: string, prop: string,
@@ -79,9 +98,21 @@ export function applyRemoteProperty(
   const declared = roomPropertyDeclaration(dataType, unit, value, own, named, explicit);
   // Retaining a prior SET overlay's `dataType` when `declared.dataType` is omitted keeps the live target consistent
   // with unit validation instead of reverting to the underlying file row's original type (#14996).
+  const inheritedPriorDataType = declared.dataType === undefined && prior?.operation === 'SET' && prior.dataType !== undefined;
   const appliedDataType = declared.dataType ?? (prior?.operation === 'SET' ? prior.dataType : undefined);
+  const preservesPriorExplicit = !explicit
+    && prior?.operation === 'SET'
+    && prior.dataType !== undefined
+    && priorPropertyHasExplicitDeclaration(view, entityId, pset, prop)
+    && (
+      inheritedPriorDataType
+      || (appliedDataType !== undefined && (
+        appliedDataType.trim().toUpperCase() === prior.dataType.trim().toUpperCase()
+        || (isGenericNumericDataType(prior.dataType) && isGenericNumericDataType(appliedDataType))
+      ))
+    );
   const mutation = view.setProperty(entityId, pset, prop, value, type, unit === undefined ? null : declared.unit, false, appliedDataType);
-  if (!explicit) noteImplicitRemoteProperty(view, mutation.id);
+  if (!explicit && !preservesPriorExplicit) noteImplicitRemoteProperty(view, mutation.id);
 }
 
 /** Send a property as it is here, with its unit. False when the room cannot take it. */

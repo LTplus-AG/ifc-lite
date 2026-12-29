@@ -51,31 +51,64 @@ function buildRelBytes(lines: Array<{ expressId: number; text: string }>): {
   return { bytes, refs };
 }
 
-async function measureArrayIncludes<T>(
+async function measureDedupOps<T>(
   run: () => Promise<T> | T,
-): Promise<{ result: T; calls: number; scanned: number }> {
-  const original = Array.prototype.includes;
-  let calls = 0;
-  let scanned = 0;
+  ignoredSets: readonly object[] = [],
+): Promise<{
+  result: T;
+  includesCalls: number;
+  includesScanned: number;
+  setHasCalls: number;
+  setAddCalls: number;
+}> {
+  const originalIncludes = Array.prototype.includes;
+  const originalSetHas = Set.prototype.has;
+  const originalSetAdd = Set.prototype.add;
+  let includesCalls = 0;
+  let includesScanned = 0;
+  let setHasCalls = 0;
+  let setAddCalls = 0;
+  const isIgnoredSet = (target: object): boolean => {
+    for (let i = 0; i < ignoredSets.length; i++) {
+      if (ignoredSets[i] === target) return true;
+    }
+    return false;
+  };
   try {
     Array.prototype.includes = function (
       this: unknown[],
       searchElement: unknown,
       fromIndex?: number,
     ): boolean {
-      calls++;
-      scanned += this.length;
-      return original.call(this, searchElement, fromIndex);
+      includesCalls++;
+      includesScanned += this.length;
+      return originalIncludes.call(this, searchElement, fromIndex);
+    };
+    Set.prototype.has = function (
+      this: Set<unknown>,
+      value: unknown,
+    ): boolean {
+      if (!isIgnoredSet(this)) setHasCalls++;
+      return originalSetHas.call(this, value);
+    };
+    Set.prototype.add = function (
+      this: Set<unknown>,
+      value: unknown,
+    ) {
+      if (!isIgnoredSet(this)) setAddCalls++;
+      return originalSetAdd.call(this, value);
     };
     const result = await run();
-    return { result, calls, scanned };
+    return { result, includesCalls, includesScanned, setHasCalls, setAddCalls };
   } finally {
-    Array.prototype.includes = original;
+    Array.prototype.includes = originalIncludes;
+    Set.prototype.has = originalSetHas;
+    Set.prototype.add = originalSetAdd;
   }
 }
 
 describe('property relationship indexing and direct set lookup (#15259)', () => {
-  it('deduplicates large property and quantity set lists without quadratic includes scans', async () => {
+  it('deduplicates large property and quantity set lists via Set promotion without quadratic includes scans', async () => {
     const count = 128;
     const psetIds = Array.from({ length: count }, (_, i) => 1001 + i);
     const qsetIds = Array.from({ length: count }, (_, i) => 2001 + i);
@@ -120,25 +153,71 @@ describe('property relationship indexing and direct set lookup (#15259)', () => 
     const typeIds = new Set<number>();
     const graph = new RelationshipGraphBuilder();
     const index = newSelectionRelationshipIndex();
-    const { result, calls, scanned } = await measureArrayIncludes(() =>
-      indexPropertyRelationships(
-        bytes,
-        refs,
-        { propertySetIds, quantitySetIds },
-        graph,
-        typeIds,
-        index,
-        noYield,
-      ),
-    );
+    const { result, includesCalls, includesScanned, setHasCalls, setAddCalls } =
+      await measureDedupOps(
+        () =>
+          indexPropertyRelationships(
+            bytes,
+            refs,
+            { propertySetIds, quantitySetIds },
+            graph,
+            typeIds,
+            index,
+            noYield,
+          ),
+        [propertySetIds, quantitySetIds, typeIds],
+      );
 
+    const linearLimit = 8;
+    const postPromotionDupsPerKind = 4; // 2 duplicates at i = 64 and 2 at i = count - 1
     expect(result.onDemandPropertyMap.get(10)).toEqual(psetIds);
     expect(result.onDemandQuantityMap.get(10)).toEqual(qsetIds);
     expect(index.typeRows).toBe(refs.length);
     expect(index.unverifiedTypeRows).toEqual([]);
     expect(index.missing).toEqual([]);
-    expect(calls).toBe(0);
-    expect(scanned).toBe(0);
+    expect(includesCalls).toBe(0);
+    expect(includesScanned).toBe(0);
+    expect(setHasCalls).toBe((count - linearLimit + postPromotionDupsPerKind) * 2);
+    expect(setAddCalls).toBe(count * 2);
+
+    // At or below 8 targets, stay on the linear path with no Set promotion.
+    const smallIds = psetIds.slice(0, linearLimit);
+    const smallLines: Array<{ expressId: number; text: string }> = [];
+    let smallRelId = 9000;
+    for (let i = 0; i < smallIds.length; i++) {
+      smallLines.push({
+        expressId: ++smallRelId,
+        text: `#${smallRelId}=IFCRELDEFINESBYPROPERTIES('${guid(smallRelId)}',$,$,$,(#11),#${smallIds[i]});`,
+      });
+      if (i === 3) {
+        smallLines.push({
+          expressId: ++smallRelId,
+          text: `#${smallRelId}=IFCRELDEFINESBYPROPERTIES('${guid(smallRelId)}',$,$,$,(#11),#${smallIds[0]});`,
+        });
+      }
+    }
+    const small = buildRelBytes(smallLines);
+    const smallPsets = new Set(smallIds);
+    const smallQsets = new Set<number>();
+    const smallTypes = new Set<number>();
+    const smallMeasured = await measureDedupOps(
+      () =>
+        indexPropertyRelationships(
+          small.bytes,
+          small.refs,
+          { propertySetIds: smallPsets, quantitySetIds: smallQsets },
+          new RelationshipGraphBuilder(),
+          smallTypes,
+          newSelectionRelationshipIndex(),
+          noYield,
+        ),
+      [smallPsets, smallQsets, smallTypes],
+    );
+    expect(smallMeasured.result.onDemandPropertyMap.get(11)).toEqual(smallIds);
+    expect(smallMeasured.includesCalls).toBe(0);
+    expect(smallMeasured.includesScanned).toBe(0);
+    expect(smallMeasured.setHasCalls).toBe(0);
+    expect(smallMeasured.setAddCalls).toBe(0);
   });
 
   it('skips type-definition scans when typeIds is empty and avoids per-row Set allocations for occurrence rows', async () => {
@@ -236,7 +315,7 @@ describe('property relationship indexing and direct set lookup (#15259)', () => 
     expect(quantitySetIds.hasCalls).toBe(count);
   });
 
-  it('directDefinedSetIds deduplicates large target lists in linear time without array includes scans', async () => {
+  it('directDefinedSetIds deduplicates large target lists via Set promotion without array includes scans', async () => {
     const psetCount = 128;
     const qsetCount = 16;
     const psetIds = Array.from({ length: psetCount }, (_, i) => 1001 + i);
@@ -267,10 +346,13 @@ ENDSEC;END-ISO-10303-21;`;
       disableWorkerScan: true,
     });
 
-    const measured = await measureArrayIncludes(() => directDefinedSetIds(store, 10, 'IFCPROPERTYSET'));
+    const linearLimit = 8;
+    const measured = await measureDedupOps(() => directDefinedSetIds(store, 10, 'IFCPROPERTYSET'));
     expect(measured.result).toEqual(psetIds);
-    expect(measured.calls).toBe(0);
-    expect(measured.scanned).toBe(0);
+    expect(measured.includesCalls).toBe(0);
+    expect(measured.includesScanned).toBe(0);
+    expect(measured.setHasCalls).toBe(psetCount - linearLimit);
+    expect(measured.setAddCalls).toBe(psetCount);
 
     const dupTargets = [
       1001, 1002, 1001, 2001, 1003, 1004, 1005, 1006,
@@ -286,12 +368,16 @@ ENDSEC;END-ISO-10303-21;`;
         },
       },
     };
-    const dedupPsets = await measureArrayIncludes(() => directDefinedSetIds(wrappedStore, 10, 'IFCPROPERTYSET'));
+    const dedupPsets = await measureDedupOps(() => directDefinedSetIds(wrappedStore, 10, 'IFCPROPERTYSET'));
     expect(dedupPsets.result).toEqual([1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010]);
-    expect(dedupPsets.calls).toBe(0);
-    const dedupQsets = await measureArrayIncludes(() => directDefinedSetIds(wrappedStore, 10, 'IFCELEMENTQUANTITY'));
+    expect(dedupPsets.includesCalls).toBe(0);
+    expect(dedupPsets.setHasCalls).toBe(5);
+    expect(dedupPsets.setAddCalls).toBe(10);
+    const dedupQsets = await measureDedupOps(() => directDefinedSetIds(wrappedStore, 10, 'IFCELEMENTQUANTITY'));
     expect(dedupQsets.result).toEqual([2001, 2002]);
-    expect(dedupQsets.calls).toBe(0);
+    expect(dedupQsets.includesCalls).toBe(0);
+    expect(dedupQsets.setHasCalls).toBe(0);
+    expect(dedupQsets.setAddCalls).toBe(0);
   });
 
   it('preserves file order, typeDefinitions deduplication, multi-target sets, and unverified rows', async () => {

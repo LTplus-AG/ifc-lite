@@ -9,10 +9,12 @@ use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::math::v3;
 use crate::source_origin::RangeCursor;
 use crate::Mesh;
+use incidence::Edges;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod incidence;
 mod settle;
 
 type Key = [u32; 3];
@@ -33,7 +35,7 @@ pub fn take_source_corner_fallbacks() -> u64 {
 pub(crate) struct AuthoredCorners<'a> {
     cut: &'a [Range<usize>],
     in_cut: RangeCursor<'a>,
-    kept: Option<FxHashSet<usize>>,
+    kept: Option<Vec<bool>>,
     /// The index position each output triangle came from, when asked for.
     pub(crate) from: Option<Vec<usize>>,
 }
@@ -48,11 +50,18 @@ impl<'a> AuthoredCorners<'a> {
     pub(crate) fn keep(&mut self, mesh: &Mesh, at: usize, points: Corners, height: f64) -> bool {
         !self.in_cut.contains(at)
             && resolved_corner(points, height)
-            && self.kept.get_or_insert_with(|| {
-                let (kept, fallbacks) = decide(mesh, self.cut);
-                FALLBACKS.fetch_add(fallbacks, Ordering::Relaxed);
-                kept
-            }).contains(&at)
+            && self.is_kept_cold(mesh, at)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn is_kept_cold(&mut self, mesh: &Mesh, at: usize) -> bool {
+        let kept = self.kept.get_or_insert_with(|| {
+            let (kept, fallbacks) = decide_mask(mesh, self.cut);
+            FALLBACKS.fetch_add(fallbacks, Ordering::Relaxed);
+            kept
+        });
+        kept.get(at / 3).copied().unwrap_or(false)
     }
 }
 
@@ -63,6 +72,8 @@ impl<'a> AuthoredCorners<'a> {
 /// at least 30 degrees (sin = 1/2), so that a sub-grid triangle must be
 /// at least half as tall as its shortest edge. Use this only below the
 /// snap grid on source surfaces, never to admit boolean operands.
+#[cold]
+#[inline(never)]
 fn resolved_corner(points: Corners, height: f64) -> bool {
     let [shortest, _] = sides(points);
     shortest > 0.0 && height >= 0.5 * shortest && !exact_collinear(points)
@@ -74,12 +85,22 @@ fn sides([a, b, c]: Corners) -> [f64; 2] {
     [x.min(y).min(z), x.max(y).max(z)]
 }
 
+#[inline(never)]
 pub(crate) fn exact_collinear(points: Corners) -> bool {
-    points.iter().flatten().all(|v| v.is_finite())
-        && [(0, 1), (1, 2), (2, 0)].into_iter().all(|(x, y)| {
-            let p = points.map(|p| [p[x], p[y]]);
-            crate::math::geom2d::orientation(p[0], p[1], p[2]) == 0
-        })
+    for p in points {
+        if !p[0].is_finite() || !p[1].is_finite() || !p[2].is_finite() {
+            return false;
+        }
+    }
+    for (x, y) in [(0, 1), (1, 2), (2, 0)] {
+        let p0 = [points[0][x], points[0][y]];
+        let p1 = [points[1][x], points[1][y]];
+        let p2 = [points[2][x], points[2][y]];
+        if crate::math::geom2d::orientation(p0, p1, p2) != 0 {
+            return false;
+        }
+    }
+    true
 }
 
 pub(crate) fn pos_of(mesh: &Mesh, i: u32) -> [f64; 3] {
@@ -100,23 +121,49 @@ pub(crate) fn height(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Option<f64> {
 /// A point, with both signed zeros as one.
 fn key(mesh: &Mesh, i: u32) -> Key {
     let b = i as usize * 3;
-    [0, 1, 2].map(|k| (mesh.positions[b + k] + 0.0).to_bits())
+    [
+        (mesh.positions[b] + 0.0).to_bits(),
+        (mesh.positions[b + 1] + 0.0).to_bits(),
+        (mesh.positions[b + 2] + 0.0).to_bits(),
+    ]
 }
 
 fn points(mesh: &Mesh, t: &[u32]) -> Corners {
-    [t[0], t[1], t[2]].map(|i| pos_of(mesh, i))
+    [pos_of(mesh, t[0]), pos_of(mesh, t[1]), pos_of(mesh, t[2])]
 }
 
-/// The triangles of `mesh` whose vertices exist, by number.
+fn valid_tri(t: &[u32], count: usize) -> bool {
+    (t[0] as usize) < count && (t[1] as usize) < count && (t[2] as usize) < count
+}
+
+fn tri_edges(vid: &[u32], t: &[u32]) -> [(u32, u32); 3] {
+    let (a, b, c) = (vid[t[0] as usize], vid[t[1] as usize], vid[t[2] as usize]);
+    [(a, b), (b, c), (c, a)]
+}
+
+fn canon_pair(a: u32, b: u32) -> (u32, u32) {
+    if a < b { (a, b) } else { (b, a) }
+}
+
+fn dir_key(a: u32, b: u32) -> u64 {
+    (u64::from(a) << 32) | u64::from(b)
+}
+
+#[cfg(test)]
 fn triangles(mesh: &Mesh) -> impl Iterator<Item = (usize, &[u32])> {
     let count = mesh.positions.len() / 3;
-    mesh.indices.chunks_exact(3).enumerate().filter(move |(_, t)| t.iter().all(|&i| (i as usize) < count))
+    mesh.indices.chunks_exact(3).enumerate().filter(move |(_, t)| valid_tri(t, count))
 }
 
-/// The directed edges of a triangle that have a length.
+#[cfg(test)]
 fn edges(mesh: &Mesh, t: &[u32]) -> impl Iterator<Item = (Key, Key)> {
-    let k = [t[0], t[1], t[2]].map(|i| key(mesh, i));
+    let k = [key(mesh, t[0]), key(mesh, t[1]), key(mesh, t[2])];
     [(k[0], k[1]), (k[1], k[2]), (k[2], k[0])].into_iter().filter(|(a, b)| a != b)
+}
+
+#[cfg(test)]
+fn undirected((a, b): (Key, Key)) -> (Key, Key) {
+    if a < b { (a, b) } else { (b, a) }
 }
 
 /// The triangles that share edges, transitively. Cleanup of one part never
@@ -128,44 +175,54 @@ struct Part {
     corners: Vec<usize>,
 }
 
-/// The index positions of the corners to keep in `mesh`, none of them in `cut`,
+/// The per-triangle mask of corners to keep in `mesh`, none of them in `cut`,
 /// and how many parts keep none because of the last rule.
-///
-/// Even a sharp corner can be a collapse remnant on an open surface, so extreme
-/// needles need a closed surface. Distinct collinear edges count there: their
-/// ear is still awaiting repair. A corner that no remaining triangle borders goes
-/// too: it alone would only add open edges. And a part keeps none if the
-/// grid-based cleanup closes a surface that its corners would leave open, or
-/// puts fewer triangles on an edge.
-///
-/// The per-element backstop drops needles of a kept corner's shape unless the
-/// whole mesh is exactly closed, each edge once in each direction. It splits no
-/// side, so it would open the surface: those corners stay only in such a mesh.
-fn decide(mesh: &Mesh, cut: &[Range<usize>]) -> (FxHashSet<usize>, u64) {
+#[cold]
+#[inline(never)]
+fn decide_mask(mesh: &Mesh, cut: &[Range<usize>]) -> (Vec<bool>, u64) {
     let (kept, fallbacks) = choose(mesh, cut, true);
-    if !kept.iter().any(|&at| needle(mesh, &mesh.indices[at..at + 3])) {
+    let has_needle = kept
+        .iter()
+        .enumerate()
+        .any(|(n, &k)| k && needle(mesh, &mesh.indices[3 * n..3 * n + 3]));
+    if !has_needle {
         return (kept, fallbacks);
     }
     let mut whole = mesh.clone();
-    whole.clean_with_corners(&mut AuthoredCorners { kept: Some(kept.clone()), ..AuthoredCorners::default() });
+    whole.clean_with_corners(&mut AuthoredCorners {
+        kept: Some(kept.clone()),
+        ..AuthoredCorners::default()
+    });
     if crate::exact_topology::strict_closed_mesh(&whole) {
         return (kept, fallbacks);
     }
     choose(mesh, cut, false)
 }
 
+#[cfg(test)]
+fn decide(mesh: &Mesh, cut: &[Range<usize>]) -> (FxHashSet<usize>, u64) {
+    let (mask, fallbacks) = decide_mask(mesh, cut);
+    let kept = mask.into_iter().enumerate().filter_map(|(n, k)| k.then_some(3 * n)).collect();
+    (kept, fallbacks)
+}
+
 fn needle(mesh: &Mesh, t: &[u32]) -> bool {
     mesh.is_degenerate_triangle([t[0], t[1], t[2]])
 }
 
-/// [`decide`] without its last rule, with or without `needles`.
-fn choose(mesh: &Mesh, cut: &[Range<usize>], needles: bool) -> (FxHashSet<usize>, u64) {
-    let (mut kept, mut fallbacks) = (FxHashSet::default(), 0);
-    let sides_of = Edges::new(mesh);
+/// [`decide_mask`] without its last rule, with or without `needles`.
+#[cold]
+#[inline(never)]
+fn choose(mesh: &Mesh, cut: &[Range<usize>], needles: bool) -> (Vec<bool>, u64) {
+    let mut kept: Vec<bool> = Vec::new();
+    let mut fallbacks = 0;
+    let mut intern: FxHashMap<Key, u32> = FxHashMap::default();
+    let sides_of = Edges::new_with_interner(mesh, &mut intern);
     let closed = sides_of.closed(mesh);
+    let ntri = mesh.indices.len() / 3;
     for mut part in sides_of.parts(mesh) {
         let mut in_cut = RangeCursor(cut);
-        let mut stays: FxHashSet<(Key, Key)> = FxHashSet::default();
+        let mut stays: FxHashSet<u64> = FxHashSet::default();
         for &at in &part.at {
             let t = &mesh.indices[at..at + 3];
             let p = points(mesh, t);
@@ -179,152 +236,95 @@ fn choose(mesh: &Mesh, cut: &[Range<usize>], needles: bool) -> (FxHashSet<usize>
                 }
                 part.corners.push(at);
             }
-            stays.extend(edges(mesh, t));
+            for (a, b) in tri_edges(&sides_of.vid, t) {
+                if a != b {
+                    stays.insert(dir_key(a, b));
+                }
+            }
         }
         // One pass will do: dropping a corner that nothing borders takes no
         // neighbour from another.
-        part.corners.retain(|&at| edges(mesh, &mesh.indices[at..at + 3]).any(|(a, b)| stays.contains(&(b, a))));
+        part.corners.retain(|&at| {
+            tri_edges(&sides_of.vid, &mesh.indices[at..at + 3])
+                .into_iter()
+                .any(|(a, b)| a != b && stays.contains(&dir_key(b, a)))
+        });
         if part.corners.is_empty() {
             continue;
         }
         if opens(mesh, &part) {
             fallbacks += 1;
         } else {
-            kept.extend(part.corners);
+            if kept.is_empty() {
+                kept.resize(ntri, false);
+            }
+            for at in part.corners {
+                kept[at / 3] = true;
+            }
         }
     }
     (kept, fallbacks)
 }
 
-/// Disjoint sets of triangles; the lowest number names each.
-struct Sets(Vec<usize>);
-
-impl Sets {
-    fn root(&mut self, mut i: usize) -> usize {
-        while self.0[i] != i {
-            self.0[i] = self.0[self.0[i]];
-            i = self.0[i];
-        }
-        i
-    }
-
-    fn join(&mut self, i: usize, j: usize) {
-        let (i, j) = (self.root(i), self.root(j));
-        self.0[i.max(j)] = i.min(j);
-    }
-}
-
-fn undirected((a, b): (Key, Key)) -> (Key, Key) {
-    if a < b { (a, b) } else { (b, a) }
-}
-
-/// How many triangles use each edge of a mesh, and the first of them.
-struct Edges(FxHashMap<(Key, Key), (u32, usize)>);
-
-impl Edges {
-    fn new(mesh: &Mesh) -> Self {
-        let mut uses: FxHashMap<(Key, Key), (u32, usize)> = FxHashMap::default();
-        for (n, t) in triangles(mesh) {
-            for side in edges(mesh, t).map(undirected) {
-                uses.entry(side).or_insert((0, n)).0 += 1;
-            }
-        }
-        Self(uses)
-    }
-
-    /// Join the triangles of every edge whose number of uses passes `over`.
-    fn joined(&self, mesh: &Mesh, over: impl Fn(u32) -> bool) -> Sets {
-        let mut sets = Sets((0..mesh.indices.len() / 3).collect());
-        for (n, t) in triangles(mesh) {
-            for side in edges(mesh, t).map(undirected) {
-                let (uses, first) = self.0[&side];
-                if over(uses) {
-                    sets.join(first, n);
-                }
-            }
-        }
-        sets
-    }
-
-    /// Whether each triangle lies in a closed surface: one connected over edges
-    /// of two triangles, that uses every edge an even number of times. Solids
-    /// that only touch along an edge are closed each for itself, and so is one
-    /// with a loose face on its edge.
-    fn closed(&self, mesh: &Mesh) -> Vec<bool> {
-        let mut sets = self.joined(mesh, |uses| uses == 2);
-        let mut odd: FxHashSet<(usize, (Key, Key))> = FxHashSet::default();
-        for (n, t) in triangles(mesh) {
-            for side in edges(mesh, t).map(undirected).filter(|side| self.0[side].0 != 2) {
-                let use_of = (sets.root(n), side);
-                if !odd.remove(&use_of) {
-                    odd.insert(use_of);
-                }
-            }
-        }
-        let open: FxHashSet<usize> = odd.into_iter().map(|(set, _)| set).collect();
-        (0..mesh.indices.len() / 3).map(|n| !open.contains(&sets.root(n))).collect()
-    }
-
-    /// The parts of `mesh`, in the order of their first triangle.
-    fn parts(&self, mesh: &Mesh) -> Vec<Part> {
-        let mut sets = self.joined(mesh, |_| true);
-        let mut slot: FxHashMap<usize, usize> = FxHashMap::default();
-        let mut parts: Vec<Part> = Vec::new();
-        for (n, _) in triangles(mesh) {
-            let i = *slot.entry(sets.root(n)).or_insert(parts.len());
-            if i == parts.len() {
-                parts.push(Part::default());
-            }
-            parts[i].at.push(3 * n);
-        }
-        parts
-    }
-}
-
 /// One part after a cleanup.
 struct Cleaned {
-    /// The input triangle of each output triangle.
     from: Vec<usize>,
     uses: Edges,
     closed: Vec<bool>,
 }
 
 impl Cleaned {
-    fn new(mut mesh: Mesh, corners: FxHashSet<usize>) -> Self {
-        let mut corners = AuthoredCorners { kept: Some(corners), from: Some(Vec::new()), ..AuthoredCorners::default() };
+    #[cold]
+    #[inline(never)]
+    fn new(mut mesh: Mesh, corners: Vec<bool>, intern: &mut FxHashMap<Key, u32>) -> Self {
+        let mut corners = AuthoredCorners {
+            kept: Some(corners),
+            from: Some(Vec::new()),
+            ..AuthoredCorners::default()
+        };
         mesh.clean_with_corners(&mut corners);
-        let uses = Edges::new(&mesh);
+        let uses = Edges::new_with_interner(&mesh, intern);
         let closed = uses.closed(&mesh);
         Self { from: corners.from.unwrap_or_default(), uses, closed }
     }
 }
 
 /// Whether a surface that the grid-based cleanup of `part` closes is open once
-/// its corners stay, or any edge has more triangles than there. The latter
-/// happens when two faces cut the same corner off, as one triangle seen from
-/// both sides: the grid-based cleanup drops both (#14343). It counts on open
-/// surfaces too, since those can still close at the weld grid.
+/// its corners stay, or any edge has more triangles than there (#14343).
+#[cold]
+#[inline(never)]
 fn opens(mesh: &Mesh, part: &Part) -> bool {
+    let alone_ntri = part.at.len();
     let mut alone = Mesh::new();
-    let mut corners = FxHashSet::default();
-    for &at in &part.at {
-        if part.corners.binary_search(&at).is_ok() {
-            corners.insert(alone.indices.len());
+    let mut corners = vec![false; alone_ntri];
+    let mut ci = 0usize;
+    for (tri_idx, &at) in part.at.iter().enumerate() {
+        if part.corners.get(ci) == Some(&at) {
+            corners[tri_idx] = true;
+            ci += 1;
         }
         for &i in &mesh.indices[at..at + 3] {
             alone.indices.push(alone.indices.len() as u32);
             alone.positions.extend_from_slice(&mesh.positions[3 * i as usize..][..3]);
         }
     }
-    let grid = Cleaned::new(alone.clone(), FxHashSet::default());
-    let with = Cleaned::new(alone, corners);
-    let most = |side| grid.uses.0.get(&side).map_or(2, |(uses, _)| (*uses).max(2));
-    if with.uses.0.iter().any(|(&side, &(uses, _))| uses > most(side)) {
-        return true;
+    let mut intern: FxHashMap<Key, u32> = FxHashMap::default();
+    let grid = Cleaned::new(alone.clone(), Vec::new(), &mut intern);
+    let with = Cleaned::new(alone, corners, &mut intern);
+    for (&edge, &id) in &with.uses.edge_id {
+        let uses = with.uses.uses[id as usize].0;
+        let most = grid.uses.edge_id.get(&edge).map_or(2, |&gid| grid.uses.uses[gid as usize].0.max(2));
+        if uses > most {
+            return true;
+        }
     }
-    let closed: FxHashSet<usize> =
-        grid.from.iter().zip(&grid.closed).filter(|(_, closed)| **closed).map(|(at, _)| *at).collect();
-    with.from.iter().zip(&with.closed).any(|(at, still)| !still && closed.contains(at))
+    let mut closed = vec![false; alone_ntri];
+    for (&at, &is_closed) in grid.from.iter().zip(&grid.closed) {
+        if is_closed {
+            closed[at / 3] = true;
+        }
+    }
+    with.from.iter().zip(&with.closed).any(|(&at, &still)| !still && closed[at / 3])
 }
 
 #[cfg(test)]

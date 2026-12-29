@@ -29,7 +29,8 @@ impl FacetedBrepProcessor {
     /// For infrastructure models with world-space coordinates (e.g. Y ≈ 6.2M),
     /// f32 only has ~0.5m precision. Subtracting RTC in f64 first brings
     /// values near origin where f32 has sub-mm precision, eliminating jitter.
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn triangulate_face(face: &FaceData, rtc: (f64, f64, f64)) -> FaceResult {
         use crate::triangulation::{
             calculate_polygon_normal, quad_split_3d, triangulate_planar_face,
@@ -90,37 +91,59 @@ impl FacetedBrepProcessor {
     // best, so that cleanup keeps or repairs them all: any other ring keeps its
     // fan, because these faces are boolean operands too. On a small convex ring
     // (5..=8) the start changes no boundary edge.
+    // Of ear `i` from corner `r`: height over the shortest side, by which
+    // source cleanup keeps a corner, and shortest over longest side.
+    fn fan_ear_shape(ring: &[Point3<f64>], r: usize, i: usize) -> (f64, f64) {
+        let n = ring.len();
+        let (a, b, c) = (ring[r], ring[(r + i) % n], ring[(r + i + 1) % n]);
+        let (ab, bc, ca) = ((b - a).norm(), (c - b).norm(), (a - c).norm());
+        let least = ab.min(bc).min(ca);
+        let most = ab.max(bc).max(ca);
+        if least > 0.0 {
+            ((b - a).cross(&(c - a)).norm() / (most * least), least / most)
+        } else {
+            (0.0, 0.0)
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn best_fan_root(ring: &[Point3<f64>]) -> usize {
+        let n = ring.len();
+        let mut root = 0;
+        let mut best = 0.0;
+        for r in 0..n {
+            let mut worst = f64::INFINITY;
+            for i in 1..n - 1 {
+                worst = worst.min(Self::fan_ear_shape(ring, r, i).0);
+            }
+            if worst > best {
+                (root, best) = (r, worst);
+            }
+        }
+        root
+    }
+
+    #[inline(never)]
     fn convex_fan(ring: &[Point3<f64>]) -> Vec<u32> {
         let n = ring.len();
-        // Of ear `i` from corner `r`: height over the shortest side, by which
-        // source cleanup keeps a corner, and shortest over longest side.
-        let shape = |r: usize, i: usize| {
-            let [a, b, c] = [ring[r], ring[(r + i) % n], ring[(r + i + 1) % n]];
-            let sides = [(b - a).norm(), (c - b).norm(), (a - c).norm()];
-            let [least, most] = [f64::min, f64::max].map(|pick| sides.into_iter().fold(sides[0], pick));
-            if least > 0.0 { ((b - a).cross(&(c - a)).norm() / (most * least), least / most) } else { (0.0, 0.0) }
-        };
         // Exactly flat. Rounding on a tilted face gives the ear some area, but
         // its size against the grid is not known here, in file units, and a
         // tolerance also moves fans of corners that cleanup never drops.
-        let near_end = |i| {
-            let (sharpness, ratio) = shape(0, i);
-            sharpness == 0.0 && ratio < crate::triangulation::straight_corners::SLIVER_TOLERANCE
-        };
-        let mut root = 0;
-        if (1..n - 1).any(near_end) {
-            let mut best = 0.0;
-            for r in 0..n {
-                let worst = (1..n - 1).map(|i| shape(r, i).0).fold(f64::INFINITY, f64::min);
-                if worst > best {
-                    (root, best) = (r, worst);
-                }
+        let mut needs_reroot = false;
+        for i in 1..n - 1 {
+            let (sharpness, ratio) = Self::fan_ear_shape(ring, 0, i);
+            if sharpness == 0.0 && ratio < crate::triangulation::straight_corners::SLIVER_TOLERANCE {
+                needs_reroot = true;
+                break;
             }
         }
-        (1..n - 1)
-            .flat_map(|i| [root, (root + i) % n, (root + i + 1) % n])
-            .map(|i| i as u32)
-            .collect()
+        let root = if needs_reroot { Self::best_fan_root(ring) } else { 0 };
+        let mut out = Vec::with_capacity((n - 2) * 3);
+        for i in 1..n - 1 {
+            out.extend_from_slice(&[root as u32, ((root + i) % n) as u32, ((root + i + 1) % n) as u32]);
+        }
+        out
     }
 
     /// Whether every corner of the ring turns the same way about `normal`.

@@ -25,6 +25,7 @@ enum Hosts {
 }
 
 impl Parts {
+    #[inline(never)]
     pub(super) fn new(mut hosts: ProductOutput, context: &VoidContext) -> Result<Self> {
         let aside: Vec<_> = match &mut hosts {
             ProductOutput::Retained(..) => return Err(protocol("retained opening requires J2")),
@@ -53,6 +54,7 @@ impl Parts {
 }
 
 /// Keep a cleaned part, with what was set aside from it behind it.
+#[inline(never)]
 pub(super) fn keep_cut(parts: &mut Parts, id: u32, mut mesh: Mesh) {
     let aside = parts.aside.next().flatten();
     let from = aside.as_ref().map(|_| mesh.indices.len());
@@ -79,6 +81,7 @@ pub(super) fn keep_cut(parts: &mut Parts, id: u32, mut mesh: Mesh) {
 
 /// The next part to cut, and its geometry id. A part set aside whole has
 /// nothing to cut and is kept as it is.
+#[inline(never)]
 pub(super) fn take_part(parts: &mut Parts) -> Option<(u32, Mesh)> {
     loop {
         let (id, mesh) = match &mut parts.hosts {

@@ -134,6 +134,7 @@ impl Mesh {
         self.drop_duplicate_restored_needles_inner(Some(origin));
     }
 
+    #[inline(never)]
     fn drop_duplicate_restored_needles_inner(
         &mut self,
         origin: Option<&mut crate::source_origin::SourceOrigin>,

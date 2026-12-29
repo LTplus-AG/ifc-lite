@@ -140,6 +140,7 @@ pub(crate) type FramePart = (Mesh, Option<[f32; 6]>, SourceOrigin);
 impl FrameParts {
     /// Merge a non-empty `mesh` into the first part sharing its frame, or
     /// open a new part.
+    #[inline(never)]
     pub(crate) fn merge(&mut self, mesh: &Mesh, bounds: [f32; 6], authored: bool) {
         let index = match matching_frame(self.parts.iter().map(|(part, ..)| part.origin), mesh.origin) {
             Ok(index) => index,
@@ -263,6 +264,7 @@ impl GeometryRouter {
     /// first part sharing their placed frame, or keep them as their own part.
     /// Reads no source: `placement` was resolved once for the product. `kept`:
     /// source cleanup kept a sub-grid corner in the primary part.
+    #[inline(never)]
     pub(crate) fn place_frame_parts(
         &self,
         placement: &ObjectPlacement,

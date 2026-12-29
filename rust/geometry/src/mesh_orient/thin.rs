@@ -15,10 +15,9 @@
 use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::math::v3;
 use crate::Mesh;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 type Key = [u32; 3];
-type Edge = (Key, Key);
 
 /// Collect such corners in `thin` and mark them visited: they are in no
 /// component. `push` gets the welded edges of every other triangle, each with
@@ -33,7 +32,7 @@ pub(super) fn split_off(
     thin.clear();
     for (t, visited) in visited.iter_mut().enumerate() {
         let v = corners(t);
-        if is_thin(mesh, t, v) {
+        if (v[0] == v[1] || v[1] == v[2] || v[2] == v[0]) && is_subgrid_triangle(mesh, t) {
             thin.push(t);
             *visited = true;
             continue;
@@ -45,29 +44,35 @@ pub(super) fn split_off(
     }
 }
 
-/// Whether triangle `t`, with the welded corners `v`, is such a corner.
-fn is_thin(mesh: &Mesh, t: usize, v: [u32; 3]) -> bool {
-    if v[0] != v[1] && v[1] != v[2] && v[2] != v[0] {
-        return false;
-    }
-    let [a, b, c] = [0, 1, 2].map(|c| {
+/// Whether collapsed-weld triangle `t` has positive height below `SNAP_GRID`.
+#[cold]
+#[inline(never)]
+fn is_subgrid_triangle(mesh: &Mesh, t: usize) -> bool {
+    let pos = |c: usize| {
         let at = mesh.indices[3 * t + c] as usize * 3;
-        [0, 1, 2].map(|i| f64::from(mesh.positions[at + i]))
-    });
+        [
+            f64::from(mesh.positions[at]),
+            f64::from(mesh.positions[at + 1]),
+            f64::from(mesh.positions[at + 2]),
+        ]
+    };
+    let (a, b, c) = (pos(0), pos(1), pos(2));
     let longest = v3::dist(a, b).max(v3::dist(b, c)).max(v3::dist(c, a));
     let height = v3::norm(v3::tri_normal(a, b, c)) / longest;
     height > 0.0 && height < SNAP_GRID
 }
 
-/// The exact edges of triangle `t` that have a length: sorted ends, and whether
-/// the triangle runs from the first to the second.
-fn edges(mesh: &Mesh, t: usize) -> impl Iterator<Item = (Edge, bool)> {
-    let k = [0, 1, 2].map(|c| {
+/// The three exact vertex keys of triangle `t`, with signed zeros folded.
+fn tri_keys(mesh: &Mesh, t: usize) -> [Key; 3] {
+    let key = |c: usize| {
         let b = mesh.indices[3 * t + c] as usize * 3;
-        [0, 1, 2].map(|i| (mesh.positions[b + i] + 0.0).to_bits())
-    });
-    [(k[0], k[1]), (k[1], k[2]), (k[2], k[0])].into_iter().filter(|(a, b)| a != b)
-        .map(|(a, b)| if a < b { ((a, b), true) } else { ((b, a), false) })
+        [
+            (mesh.positions[b] + 0.0).to_bits(),
+            (mesh.positions[b + 1] + 0.0).to_bits(),
+            (mesh.positions[b + 2] + 0.0).to_bits(),
+        ]
+    };
+    [key(0), key(1), key(2)]
 }
 
 /// The first two triangles on an exact edge, each with its direction, and how
@@ -79,35 +84,74 @@ type OnEdge = ([(usize, bool); 2], usize);
 /// two triangles names a neighbour: on any other, such as the root of a
 /// two-sided fin, the partner is a guess. A triangle not reached this way keeps
 /// its authored winding.
+#[cold]
+#[inline(never)]
 pub(super) fn follow_closed(mesh: &Mesh, thin: &[usize], closed: &[usize], flip: &mut [bool]) {
     if thin.is_empty() || closed.is_empty() {
         return;
     }
-    let mut on_edge: FxHashMap<Edge, OnEdge> = FxHashMap::default();
+    // Intern exact vertex keys of `thin` triangles into dense `u32` IDs so WASM
+    // reuses existing `FxHashMap<[u32; 3], u32>` and `FxHashMap<(u32, u32), u32>`
+    // tables instead of monomorphizing a 24-byte-key `OnEdge` map.
+    let mut vid: FxHashMap<Key, u32> = FxHashMap::default();
+    let mut edge_slot: FxHashMap<(u32, u32), u32> = FxHashMap::default();
+    let mut on_edge: Vec<OnEdge> = Vec::new();
     for &t in thin {
-        for (edge, _) in edges(mesh, t) {
-            on_edge.insert(edge, ([(0, false); 2], 0));
+        let k = tri_keys(mesh, t);
+        let mut intern = |key: Key| {
+            let next = vid.len() as u32;
+            *vid.entry(key).or_insert(next)
+        };
+        let v = [intern(k[0]), intern(k[1]), intern(k[2])];
+        for (a, b) in [(v[0], v[1]), (v[1], v[2]), (v[2], v[0])] {
+            if a == b {
+                continue;
+            }
+            let edge = if a < b { (a, b) } else { (b, a) };
+            edge_slot.entry(edge).or_insert_with(|| {
+                let slot = on_edge.len() as u32;
+                on_edge.push(([(0, false); 2], 0));
+                slot
+            });
         }
     }
     for t in 0..flip.len() {
-        for (edge, forward) in edges(mesh, t) {
-            if let Some((first, count)) = on_edge.get_mut(&edge) {
-                if let Some(slot) = first.get_mut(*count) {
-                    *slot = (t, forward);
+        let k = tri_keys(mesh, t);
+        let v = [vid.get(&k[0]).copied(), vid.get(&k[1]).copied(), vid.get(&k[2]).copied()];
+        for (a, b) in [(v[0], v[1]), (v[1], v[2]), (v[2], v[0])] {
+            let (Some(a), Some(b)) = (a, b) else { continue };
+            if a == b {
+                continue;
+            }
+            let (edge, forward) = if a < b { ((a, b), true) } else { ((b, a), false) };
+            if let Some(&slot) = edge_slot.get(&edge) {
+                let (first, count) = &mut on_edge[slot as usize];
+                if let Some(entry) = first.get_mut(*count) {
+                    *entry = (t, forward);
                 }
                 *count += 1;
             }
         }
     }
-    let mut unsettled: FxHashSet<usize> = thin.iter().copied().collect();
+    let mut unsettled = vec![false; flip.len()];
+    for &t in thin {
+        unsettled[t] = true;
+    }
     let mut next: Vec<usize> = closed.to_vec();
     while let Some(t) = next.pop() {
-        for (edge, forward) in edges(mesh, t) {
-            let Some(&([a, b], 2)) = on_edge.get(&edge) else {
+        let k = tri_keys(mesh, t);
+        let v = [vid.get(&k[0]).copied(), vid.get(&k[1]).copied(), vid.get(&k[2]).copied()];
+        for (a, b) in [(v[0], v[1]), (v[1], v[2]), (v[2], v[0])] {
+            let (Some(a), Some(b)) = (a, b) else { continue };
+            if a == b {
                 continue;
-            };
-            let (other, same) = if a.0 == t { b } else { a };
-            if unsettled.remove(&other) {
+            }
+            let (edge, forward) = if a < b { ((a, b), true) } else { ((b, a), false) };
+            let Some(&slot) = edge_slot.get(&edge) else { continue };
+            let ([first, second], 2) = on_edge[slot as usize] else { continue };
+            let (other, same) = if first.0 == t { second } else { first };
+            if unsettled[other] {
+                unsettled[other] = false;
                 flip[other] = flip[t] ^ (forward == same);
                 next.push(other);
             }

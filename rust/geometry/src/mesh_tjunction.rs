@@ -55,6 +55,7 @@ impl Mesh {
         self.drop_thin(h_eps, repair, &mut AuthoredCorners::default());
     }
 
+    #[inline(never)]
     fn drop_thin(&mut self, h_eps: f64, repair: Repair, corners: &mut AuthoredCorners) -> bool {
         if self.indices.len() < 3 {
             return false;
@@ -85,7 +86,9 @@ impl Mesh {
                         }
                     }
                     kept.extend_from_slice(tri);
-                    corners.from.iter_mut().for_each(|from| from.push(3 * t));
+                    if let Some(from) = corners.from.as_mut() {
+                        from.push(3 * t);
+                    }
                 }
                 if repair != Repair::ExactIndexed || exact_collinear([a, b, c]) {
                     slivers.push(([tri[0], tri[1], tri[2]], corner));
@@ -98,7 +101,9 @@ impl Mesh {
                 }
             }
             kept.extend_from_slice(tri);
-            corners.from.iter_mut().for_each(|from| from.push(3 * t));
+            if let Some(from) = corners.from.as_mut() {
+                from.push(3 * t);
+            }
         }
         // The split below clears `plane_tags` on its own path too; surviving
         // `restored_needles` are remapped across both compaction and splitting.
@@ -117,6 +122,7 @@ impl Mesh {
 /// Split the kept triangles across the long edges of the dropped `slivers`.
 /// `kept` and `from` are rewritten in place; an apex copy (when normals differ)
 /// is appended to `mesh`.
+#[inline(never)]
 fn split_across_dropped_slivers(
     mesh: &mut Mesh,
     kept: &mut Vec<u32>,
@@ -161,9 +167,22 @@ fn split_across_dropped_slivers(
     }
 }
 
+#[cold]
+#[inline(never)]
+fn remap_from(from: &mut Vec<usize>, starts: &[usize]) {
+    let mut next = Vec::with_capacity(starts.last().copied().unwrap_or(0));
+    for (&at, w) in from.iter().zip(starts.windows(2)) {
+        for _ in w[0]..w[1] {
+            next.push(at);
+        }
+    }
+    *from = next;
+}
+
 /// Re-emit the kept triangles, fanning each one that sits on a split edge.
 /// Returns whether any was split, remapping `restored` markers to the emitted
 /// triangle indices.
+#[inline(never)]
 fn emit_all(
     mesh: &mut Mesh,
     plan: &mut Plan,
@@ -185,7 +204,11 @@ fn emit_all(
             starts.push(start); // where its pieces start
         }
         let tri = [tri[0], tri[1], tri[2]];
-        if tri.iter().filter(|&&i| plan.on_chain(i)).count() < 2 {
+        if usize::from(plan.on_chain(tri[0]))
+            + usize::from(plan.on_chain(tri[1]))
+            + usize::from(plan.on_chain(tri[2]))
+            < 2
+        {
             out.extend_from_slice(&tri); // no edge can lie on a long edge
         } else {
             plan.start_triangle(mesh, tri, h_eps);
@@ -199,7 +222,7 @@ fn emit_all(
     }
     if let Some(from) = from {
         starts.push(out.len() / 3);
-        *from = from.iter().zip(starts.windows(2)).flat_map(|(&at, w)| std::iter::repeat_n(at, w[1] - w[0])).collect();
+        remap_from(from, &starts);
     }
     *kept = out;
     if restored_set.is_some() {
@@ -208,16 +231,11 @@ fn emit_all(
     split
 }
 
-/// Push `tri`, split along the first of its edges that carries apexes. Each
-/// level consumes one of the triangle's original edges, so three levels cover
-/// every edge; the cap is a backstop, not a limit real input reaches.
-///
-/// A split whose pieces would include a sub-grid sliver is refused and the
-/// triangle kept whole (the T-junction stays). That happens when the
-/// triangle's third vertex lies on the line of the split edge, e.g. a fan of
-/// thin triangles from one far vertex onto a row of collinear points:
-/// splitting there would emit exactly the zero-area triangle this pass exists
-/// to remove.
+/// Emit `tri`, splitting the first edge with an approved apex list and
+/// recursing on the resulting fan (a triangle can sit on two long edges, or
+/// a sub-triangle on a nested sliver's edge). Depth is capped so a cyclic
+/// arrangement cannot loop.
+#[inline(never)]
 fn emit(
     mesh: &mut Mesh,
     plan: &mut Plan,
@@ -233,10 +251,10 @@ fn emit(
             continue;
         };
         let (lo, hi) = if forward { (u, v) } else { (v, u) };
-        // Coordinate-only matches across another face may require a new
-        // vertex/normal/UV. Index-only cleanup cannot make that change.
         if repair == Repair::ExactIndexed
-            && list.iter().any(|a| a.source.0 != lo || a.source.1 != hi)
+            && !list
+                .iter()
+                .all(|a| a.source.0 == lo && a.source.1 == hi)
         {
             continue;
         }
@@ -281,6 +299,7 @@ fn emit(
 /// position with the normal interpolated along the edge. A position buffer
 /// that is not whole vertices takes the reuse path too: an index appended
 /// after its stray floats would name a vertex straddling them.
+#[inline(never)]
 fn apex_vertex(mesh: &mut Mesh, apex: &Apex, lo: u32, hi: u32) -> u32 {
     let has_normals = mesh.normals.len() == mesh.positions.len();
     let whole_vertices = mesh.positions.len().is_multiple_of(3);

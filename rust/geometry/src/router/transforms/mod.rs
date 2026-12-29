@@ -151,6 +151,7 @@ impl GeometryRouter {
 
     /// [`Self::place_mesh`], then settle the sub-grid corners that source cleanup
     /// kept in `mesh`, if any (`corners`).
+    #[inline(never)]
     pub(crate) fn place_cleaned(&self, mesh: &mut Mesh, placement: &ObjectPlacement, corners: bool) {
         self.place_mesh(mesh, placement);
         if corners {
@@ -190,8 +191,10 @@ impl GeometryRouter {
         for sub in sub_meshes.subs_mut(0) {
             self.transform_mesh_world(&mut sub.mesh, &placement.transform);
         }
-        for part in sub_meshes.parts.iter_mut().filter(|part| part.corners) {
-            part.sub.mesh.settle_corners();
+        for part in &mut sub_meshes.parts {
+            if part.corners {
+                part.sub.mesh.settle_corners();
+            }
         }
     }
 

@@ -226,6 +226,7 @@ pub(in crate::router::voids) fn host_face_inside_opening(
     })
 }
 
+#[inline(never)]
 pub(in crate::router::voids) fn triangle_intersects_inset_box(
     points: [Point3<f64>; 3],
     lower: Point3<f64>,

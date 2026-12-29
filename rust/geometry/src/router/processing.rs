@@ -71,6 +71,7 @@ impl SourceHygiene {
     /// remnants. Returns whether a sub-grid corner was kept: placement can
     /// collapse one, see [`Mesh::settle_corners`]. What a void host keeps is
     /// cleaned after placement instead.
+    #[inline(never)]
     pub(crate) fn apply_by_origin(self, mesh: &mut Mesh, origin: &SourceOrigin) -> bool {
         match self {
             Self::Watertight => return origin.clean(mesh),
@@ -81,6 +82,7 @@ impl SourceHygiene {
     }
 
     /// `Watertight` and `VoidHost` here take the whole mesh as authored.
+    #[inline(never)]
     pub(crate) fn apply(self, mesh: &mut Mesh) {
         match self {
             Self::Watertight => { mesh.clean_source_surface(&[]); }

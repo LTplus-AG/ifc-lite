@@ -42,6 +42,7 @@ impl<'a> VoidControl<'a> {
 
     /// Place a completed cut into the caller's frame, once. The small parts
     /// that rejoined it were rounded again, so their corners settle here.
+    #[inline(never)]
     pub(super) fn place(&mut self, router: &GeometryRouter) {
         let (mut output, rejoined) = match std::mem::replace(&mut self.phase, Phase::Taken) {
             Phase::Placing(output, rejoined) => (output, rejoined),
@@ -52,18 +53,21 @@ impl<'a> VoidControl<'a> {
             }
         };
         if let Some(at) = self.frame.take_placement() {
-            let from = rejoined.iter().copied().chain(std::iter::repeat(None));
             match &mut output {
                 ProductOutput::Parts(parts) => {
-                    for (part, from) in parts.iter_mut().zip(from) {
+                    for (idx, part) in parts.iter_mut().enumerate() {
                         router.place_root_frame_cut(part, &at);
-                        from.into_iter().for_each(|from| settle_aside(part, from));
+                        if let Some(from) = rejoined.get(idx).copied().flatten() {
+                            settle_aside(part, from);
+                        }
                     }
                 }
                 ProductOutput::Styled(subs) => {
-                    for (sub, from) in subs.subs_mut(0).zip(from) {
+                    for (idx, sub) in subs.subs_mut(0).enumerate() {
                         router.place_root_frame_cut_sub(sub, &at);
-                        from.into_iter().for_each(|from| settle_aside(&mut sub.mesh, from));
+                        if let Some(from) = rejoined.get(idx).copied().flatten() {
+                            settle_aside(&mut sub.mesh, from);
+                        }
                     }
                 }
                 ProductOutput::Retained(..) => {}

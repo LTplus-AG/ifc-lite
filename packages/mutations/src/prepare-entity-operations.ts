@@ -62,7 +62,7 @@ export async function prepareEntityOperations(
     input = await cloneCooperatively(operations, control);
     original = await cloneOverlayCooperatively(live!.capture(), control);
     // All draft inputs are now private. No asynchronous callback receives them.
-    const draft = live!.draft(await cloneOverlayCooperatively(original, control));
+    const draft = live!.draft(await cloneOverlayCooperatively(original, control), 'trial');
     const editor = createEditor(draft);
     // Keep synchronous input/source capture above; execution is only needed
     // once this asynchronous action owns its checkpoints.

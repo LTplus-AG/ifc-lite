@@ -70,7 +70,8 @@ export function ToastMessages({ items, insideDialog = false }: { items: Toast[];
         )}
       >
         <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className="font-mono text-xs flex-1 min-w-0 break-words">{item.message}</span>
+        {/* Names from a file can be long: the text scrolls, so three notices and their buttons stay in view. */}
+        <span className="font-mono text-xs flex-1 min-w-0 max-h-40 overflow-y-auto break-words">{item.message}</span>
         {item.count > 1 && (
           <span className="shrink-0 text-2xs font-semibold tabular-nums opacity-70" aria-hidden="true">
             ×{item.count}

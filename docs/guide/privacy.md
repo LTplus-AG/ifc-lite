@@ -23,6 +23,9 @@ All four live in your browser's IndexedDB. None of it is sent off-device unless 
 | `ifc-lite:has-loaded-model` | localStorage | One flag hides the first-use tips after a model loads. Existing recent files count as prior use when no flag exists. No file details are stored in this flag. | Until site data is cleared |
 | `ifc-lite-file-cache` | IndexedDB (plus names, sizes and times in localStorage) | The model files you opened recently, so the recent files list can reopen them without the file picker | Up to five recent files, each at most 150 MiB |
 | `ifc-lite-cache` | IndexedDB | Parsed data and geometry for eligible local IFC loads of 10 MiB or more, keyed by a source fingerprint, for faster reopening | Oldest entries are evicted when space is needed |
+| `ifc-lite-opfs` | Browser file storage | A second copy of the parsed data, geometry and file content of models of the same kind, for opening them again at once | Oldest copies are removed when space is needed |
+| `ifc-lite-unbounded-v1` | Browser file storage | The index and geometry of very large files that are streamed from disk | Data of the files opened longest ago is removed above about 10 GiB, or when a new file needs the space |
+| `ifc-lite:stored-model-lock:…` | localStorage | For each entry of `ifc-lite-cache`, the time it was stored, so the viewer knows it can tell whether a tab uses it | Until the entry is cleared or evicted, or site data is cleared |
 
 The action and audit logs are held in an in-memory ring buffer and mirrored to IndexedDB, so they survive a reload (both are hydrated from IDB on startup). Clearing a log wipes both the in-memory copy and its persisted copy.
 
@@ -31,6 +34,18 @@ The action and audit logs are held in an in-memory ring buffer and mirrored to I
 Open **Settings → Privacy** to control product analytics and inspect or clear local data. The hosted viewer sends anonymous, coarse usage and error events unless you opt out. The switch is stored in this browser and stops both explicit event calls and PostHog automatic capture. A self-hosted viewer without a PostHog key sends no product analytics.
 
 The page also contains these local-data controls:
+
+### Stored models
+
+The viewer keeps prepared data of the models you open, for some of them also a copy of the file's content, so that they open faster the next time. It stays in this browser. Your own IFC files are not changed or deleted. This section shows how much space that takes and how much of it can be cleared now. **Clear stored models** asks first, with the space it will free, and then shows what was freed.
+
+It deletes entries of `ifc-lite-cache`, `ifc-lite-opfs` and `ifc-lite-unbounded-v1`, and nothing else. Your IFC files, unsaved edits, the recent files list, settings, reviews, layers, flows and extensions stay. A cleared model is prepared again when you next open its file.
+
+Some entries stay:
+
+- The model is open or loading, in this tab or another one. Close it and clear again.
+- It could not be checked whether another tab uses the entry. This is the case for entries of `ifc-lite-cache` that an older version of the viewer stored. Open the model once and close it, then it can be cleared.
+- The browser refused to delete it, for example because a tab with an older version of the viewer has it open. The other entries are deleted anyway.
 
 ### What we store locally
 
@@ -136,19 +151,34 @@ The customisation system itself does not make network calls. The default local-f
 
    Vendor passwords are entered on the vendor's sign-in page. IFClite keeps delegated access and refresh tokens in backend memory; the browser receives a secure HttpOnly session cookie. Gateways use temporary artifact files while preparing and delivering imports, with deletion on completed, cancelled or expired jobs. Unclaimed prepared results expire after two minutes and active jobs are bounded to fifteen minutes. Sign-out or gateway restart ends the IFClite session. See [Cloud storage](cloud-sources.md) for consent, source access and deployment details.
 
-5. **Third-party map and geodata services.** Some viewer features ask services outside the deployment directly from the browser: the hosted icon font, map tiles for georeferenced models, the 3D world context, projection and terrain lookups (epsg.io, cdn.proj.org, Open-Meteo), and the Swiss [Site context](site-context.md) and Surface runoff sections. bSDD lookups go through the deployment's `/api/bsdd` proxy. Site context and Surface runoff send map coordinates derived from the model (the site centre and chosen radius, or the bounding box of the area the flood check reads) to the federal geodata services (geo.admin.ch), and only when you click their load, drape or run controls; no model file, property value or GlobalId is sent. A deployment turns all of these off with the `privacy.third-party` feature.
+5. **Third-party map and geodata services.** Some viewer features ask services outside the deployment directly from the browser. As with any web request, each service also receives your IP address. A deployment turns off everything in this item with the `privacy.third-party` feature.
+
+   | Feature | Services | When, and what is sent |
+   |---------|----------|------------------------|
+   | Icon font | Google Fonts (`fonts.googleapis.com`, `fonts.gstatic.com`) | When the page loads. Nothing about the model. |
+   | Location map | CARTO (`basemaps.cartocdn.com` and its tile servers) | When the map in the Location tab, the Properties panel or the sun study is shown. The map tiles show the area around the model. |
+   | Place search | OpenStreetMap Nominatim (`nominatim.openstreetmap.org`). The 3D globe with Photorealistic tiles uses Google through Cesium ion instead. | When you search for a place. The text you type. |
+   | Ground height | Mapterhorn (`tiles.mapterhorn.com`) | When the viewer suggests a ground height for a model or a picked place. The terrain tiles covering the point. |
+   | Coordinate systems | epsg.io and `cdn.proj.org` | When a model needs a coordinate system or datum grid that the viewer does not carry. The EPSG code or the name of the grid file. |
+   | 3D World, base map and 3D globe | Cesium ion, with the imagery and Google 3D tiles it provides. OpenStreetMap (`tile.openstreetmap.org`) for **OSM Map**. Your own server for the two **Custom** choices. | When the 3D World or the globe is open. The tiles show the area you look at. |
+   | Surroundings in **Solar analysis** | Overpass (`overpass-api.de`) and terrain tiles on AWS (`s3.amazonaws.com`) | When you choose **Load surroundings** or **Refresh surroundings**. Overpass receives the site's coordinates and the radius. It is not asked when you supply a local OSM file. |
+   | [Site context](site-context.md) and Surface runoff in Switzerland | Federal geodata services (`geo.admin.ch`) | When you use their load, drape or run controls. The site centre and radius, or the box the flood check reads. |
+   | Site context outside Switzerland | See the lists below | When you load it. A box around the site. |
+
+   None of these requests carries a model file, a property value or a GlobalId. bSDD lookups go through the deployment's `/api/bsdd` proxy, and the same feature turns them off.
 
    Outside Switzerland, Site context loads its [worldwide surroundings](site-context.md#worldwide-surroundings) from the services the site and the chosen layers call for:
 
    - worldwide terrain, and the ground under worldwide buildings: Mapterhorn (`tiles.mapterhorn.com`), or Microsoft Planetary Computer (`planetarycomputer.microsoft.com`, `elevationeuwest.blob.core.windows.net`) when Mapterhorn cannot be read
    - worldwide buildings: Overture Maps (`stac.overturemaps.org`, `overturemaps-us-west-2.s3.us-west-2.amazonaws.com`)
-   - Netherlands: 3DBAG (`api.3dbag.nl`)
+   - Netherlands: 3DBAG (`archive.3dbag.nl`) and terrain via PDOK (`service.pdok.nl`)
    - France: IGN Géoplateforme (`data.geopf.fr`)
    - Berlin: the state's geodata service (`gdi.berlin.de`)
    - Helsinki: City of Helsinki (`kartta.hel.fi`)
    - England: Environment Agency terrain on Source Cooperative (`data.source.coop`)
+   - Austria: terrain of the Bundesamt für Eich- und Vermessungswesen, and its height grid, one file for the whole country (`data.bev.gv.at`)
 
-   These requests go out only when you choose **Load site context** or open a context source file. A panel request names a box around the site, or the map tiles and file ranges that cover it. The box depends only on the radius and on the grid cell the site lies in. The cell is at least 100 m wide and the same for every source and radius, so the requests do not carry the building's exact position, not even together. No model file, property value or GlobalId is sent. The `privacy.third-party` feature turns this off as well. A deployment can replace the two worldwide sources with its own service (`VITE_ELEVATION_SERVICE_URL`, `VITE_FOOTPRINT_SERVICE_URL`).
+   The requests for terrain, buildings and site plan go out only when you choose **Load site context**, **Load Estimated 3D** or **Load Flat 2D**, or open a context source file. A panel request names a box around the site, or the map tiles and file ranges that cover it. The box depends only on the radius and on the grid cell the site lies in. The cell is at least 100 m wide and the same for every source and radius, so the requests do not carry the building's exact position, not even together. No model file, property value or GlobalId is sent. The `privacy.third-party` feature turns this off as well. A deployment can replace the two worldwide sources with its own service (`VITE_ELEVATION_SERVICE_URL`, `VITE_FOOTPRINT_SERVICE_URL`).
 
    **Site plan** in the same panel, on by default, asks these services for streets, water, bridges, trees, vegetation and, in the Netherlands and Helsinki, building outlines. The panel names them under **Data** below the checkbox before you load:
 
@@ -161,7 +191,15 @@ The customisation system itself does not make network calls. The default local-f
 
    Sites within a few kilometres of the Dutch or French border may also ask the neighbour's service. The boxes follow the same rule: they depend only on the grid cell the site lies in, and a service that is asked for more than one layer always gets boxes around the same cell.
 
-6. **IFCRender in the Render panel.** Preparing a shot and importing a result happen locally. Copy actions place the selected image or brief on your system clipboard. Pasting into the import area uses only the image you paste. **Open Gemini** opens a link without attaching anything. **Share images and brief** opens your device’s share sheet with the numbered images and prompt. Choose a destination only if you have permission to share those inputs. The viewer cannot control which apps appear or retrieve results from Gemini.
+6. **Other services you use yourself.**
+
+   - **Life cycle assessment** downloads the KBOB data set from `www.lcadata.ch` when the panel needs it. Materials are matched in your browser, and nothing about the model is sent. The `privacy.third-party` feature does not turn this off.
+   - **Upload to Cesium ion** sends the IFC model with your pending edits and all its properties to your own Cesium ion account (`api.cesium.com` and the upload address it returns). This happens only when you choose **Upload**.
+   - The anniversary film on the start screen comes from Vercel Blob when you play it. The `privacy.third-party` feature hides it.
+   - The viewer's MCP pages (`/mcp`) load their fonts from Google Fonts. The `privacy.third-party` feature does not turn this off.
+   - A BCF server or another source you connect receives your sign-in and the requests you make there. See [BCF](bcf.md) and [Cloud storage](cloud-sources.md).
+
+7. **IFCRender in the Render panel.** Preparing a shot and importing a result happen locally. Copy actions place the selected image or brief on your system clipboard. Pasting into the import area uses only the image you paste. **Open Gemini** opens a link without attaching anything. **Share images and brief** opens your device’s share sheet with the numbered images and prompt. Choose a destination only if you have permission to share those inputs. The viewer cannot control which apps appear or retrieve results from Gemini.
 
    If you choose **Gemini API**, confirm the inputs and click **Generate**, the browser sends the reviewed images and prompt directly to Google using your key. Images can include a selection guide, reference photo and previous result. The prompt can include material cues and lighting. Review visible text, dimensions and surroundings before sharing. The viewer does not attach the IFC file, camera metadata, model identifiers or coordinates. Use a restricted key on a trusted deployment. The key stays in memory across model changes and closing Render. Remove it under **Settings → API keys → Gemini**, reload or leave the page to clear it. Review [Google’s processing terms](https://ai.google.dev/gemini-api/terms) before sharing project information.
 
@@ -172,9 +210,10 @@ The customisation system itself does not make network calls. The default local-f
 | Goal | How |
 |------|-----|
 | Audit what's stored | Settings → Privacy → **Export JSON** on the action log; Extensions → Audit → **Export** on the audit log |
+| Free the space of stored models | Settings → Privacy → **Clear stored models** |
 | Wipe pattern suggestions | Settings → Privacy → **Clear** the action log |
 | Stop the assistant from "remembering" preferences | Settings → Privacy → clear the textarea + Save overlay |
-| Stop product analytics (PostHog) | Settings → Privacy → **Opt out of product analytics**. Vercel page-view analytics keep running; a deployment turns them off with `privacy.vercel-analytics` (see above) |
+| Stop analytics (PostHog and Vercel) | Settings → Privacy → **Opt out of product analytics**. This also stops the Vercel page-view analytics |
 | Stop the miner entirely | There is no switch for this. **Clear** removes the log's history, but new actions are logged again from then on |
 | Forget an extension | Extensions tab → trash icon — removes bundle bytes, install record, granted capabilities |
 | Forget a profile (flavor) | **Profiles** dialog → delete on the row (the active profile can't be deleted; switch first) |

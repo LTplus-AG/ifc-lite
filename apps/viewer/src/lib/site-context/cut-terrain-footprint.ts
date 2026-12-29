@@ -12,8 +12,11 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
+import { missingFileRefusal } from '@/lib/missing-file';
+import { refusalFrom, type Refusal } from '@/lib/refusal';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { subtractTerrain, type TerrainTriangle } from './terrain-replacement-geometry';
+import { viewerIssue } from './shown-issue';
 import { uploadTerrainReplacement } from './terrain-replacement-upload';
 import {
   baselineTerrainForCut,
@@ -104,8 +107,8 @@ export function anchorFootprintMask(anchorModelId: string, marginMetres = 0.25):
 export interface PadCutResult {
   /** Models of the terrains that were cut. */
   cut: string[];
-  /** Terrains that could not be cut, and why. */
-  refused: Array<{ modelId: string; reason: string }>;
+  /** Terrains that could not be cut, and why. `missingFile`: a file of the app did not load, so another radius does not help. */
+  refused: Array<Refusal & { modelId: string; missingFile?: true }>;
   /** Terrains left alone because they, the building or the renderer changed while the cut ran. */
   skipped: string[];
 }
@@ -216,22 +219,20 @@ export async function cutAnchorFootprintFromTerrain(anchorModelId: string, margi
           if (!uploaded.queued && !isLast) return 'again';
           const live = useViewerStore.getState();
           const liveInfo = live.siteContextModels.get(modelId);
-          if (liveInfo && !liveInfo.issues.some((issue) => issue.code === 'terrain-cut-upload-refused' && issue.message === uploaded.message)) {
+          if (liveInfo && !liveInfo.issues.some((issue) => issue.code === 'terrain-cut-upload-refused' && issue.message === uploaded.refusal.reason)) {
             live.updateSiteContextModel(modelId, {
-              issues: [...liveInfo.issues, {
-                code: 'terrain-cut-upload-refused', severity: 'warning', message: uploaded.message,
-              }],
+              issues: [...liveInfo.issues, viewerIssue('terrain-cut-upload-refused', 'warning', uploaded.refusal)],
             });
           }
           if (uploaded.queued && base.hadReplacement) {
             releaseTerrainReplacementForCut(modelId, true);
-            if (live.geometryResult === displayedGeometry) live.setGeometryResult(geometry);
+            if (live.geometryResult === displayedGeometry) live.setGeometryResult(modelId, geometry);
             live.updateModel(modelId, {
               geometryResult: geometry,
               ...(base.preAlignment !== undefined || model.preAlignment !== undefined ? { preAlignment: base.preAlignment } : {}),
             });
           }
-          result.refused.push({ modelId, reason: uploaded.message });
+          result.refused.push({ modelId, ...uploaded.refusal });
           return 'refused';
         }
         renderer.requestRender();
@@ -241,7 +242,7 @@ export async function cutAnchorFootprintFromTerrain(anchorModelId: string, margi
         needsReconcile = true;
       }
       const latest = useViewerStore.getState();
-      if (latest.geometryResult === displayedGeometry || latest.geometryResult === geometry) latest.setGeometryResult(nextGeometry);
+      if (latest.geometryResult === displayedGeometry || latest.geometryResult === geometry) latest.setGeometryResult(modelId, nextGeometry);
       latest.updateModel(modelId, {
         geometryResult: nextGeometry,
         ...(prevPre || model.preAlignment ? { preAlignment: snapshotForMeshes(preAlignmentOf(cut), cutMeshes, nextMeshes) } : {}),
@@ -293,7 +294,8 @@ export async function cutAnchorFootprintFromTerrain(anchorModelId: string, margi
     } catch (error) {
       if (changed()) continue;
       console.warn('[site-context] building pad not cut:', error);
-      result.refused.push({ modelId, reason: error instanceof Error ? error.message : String(error) });
+      const missing = missingFileRefusal(error);
+      result.refused.push(missing ? { modelId, ...missing, missingFile: true } : { modelId, ...refusalFrom(error) });
     }
   }
   if (needsReconcile) await reconcileTerrainReplacement();

@@ -5,7 +5,8 @@
 import { assertModelTranslation, assertModelYaw, type ModelYaw, yawEqual } from './model-translation.js';
 import { bucketModelIndex } from './scene-batch-rebuild.js';
 import type { SceneEntityTransformBridge } from './scene-entity-transforms.js';
-import { rotateSceneModelInstances, translateSceneModel } from './scene-model-translation.js';
+import type { InstanceExtent, InstanceFrame, InstancePointMap } from './instance-frame.js';
+import { frameSceneModelInstances, measureSceneModelInstances, rotateSceneModelInstances, translateSceneModel } from './scene-model-translation.js';
 import type { SceneEntityLayer } from './scene-entity-layer.js';
 
 /** Shared `TranslationScene` view for `setModelTranslation`/`setModelRotation`
@@ -25,12 +26,22 @@ function translationScope(scene: SceneEntityLayer, bridge: SceneEntityTransformB
     placedTemplate: (slot: number) => scene.refreshPoolTemplates([slot]),
     unionBounds: (id: number, view: DataView, offset: number, anchors: Float64Array, min: [number, number, number], max: [number, number, number]) =>
       scene.unionInstancedWorldAabb(id, view, offset, anchors, ...min, ...max),
+    clearUnfolded: (id: number) => { scene.flatBoundsUnfolded.delete(id); },
   };
 }
 
 function dropOrphanedSuppressedBounds(scene: SceneEntityLayer): void {
-  for (const id of scene.instanceSuppression.suppressedIds()) if (!scene.meshDataMap.has(id)) scene.boundingBoxes.delete(id);
+  for (const id of scene.instanceSuppression.suppressedIds()) {
+    if (!scene.meshDataMap.has(id)) {
+      scene.boundingBoxes.delete(id);
+      scene.flatBoundsUnfolded.delete(id);
+    }
+  }
 }
+
+// Rebuilds replace the frame tuple. A new tuple starts a new baseline.
+type Frame = [number, number, number];
+const frameSources = new WeakMap<Frame, Frame>();
 
 /**
  * A bucket's routing frame is a placed (world) point, like its batch origin, so it moves with its
@@ -39,14 +50,20 @@ function dropOrphanedSuppressedBounds(scene: SceneEntityLayer): void {
  * rebuild threw "Unable to resolve a topology-safe GPU frame". The stream's topology verdicts
  * were taken against the old placement too.
  */
-function moveBucketFrames(scene: SceneEntityLayer, modelIndex: number, from: readonly [number, number, number], to: readonly [number, number, number]): void {
-  const delta = [to[0] - from[0], to[1] - from[1], to[2] - from[2]] as const;
+function stageBucketFrames(scene: SceneEntityLayer, modelIndex: number, from: readonly [number, number, number], to: readonly [number, number, number]): () => void {
+  const moved: { bucket: { frameOrigin?: [number, number, number] }; frame: [number, number, number] }[] = [];
   for (const bucket of scene.buckets.values()) {
     if (!bucket.frameOrigin || bucketModelIndex(bucket.key) !== modelIndex) continue;
     const [x, y, z] = bucket.frameOrigin;
-    bucket.frameOrigin = [x + delta[0], y + delta[1], z + delta[2]];
+    const base: Frame = frameSources.get(bucket.frameOrigin) ?? [x - from[0], y - from[1], z - from[2]];
+    const frame: Frame = [base[0] + to[0], base[1] + to[1], base[2] + to[2]];
+    frameSources.set(frame, base);
+    moved.push({ bucket, frame });
   }
-  scene.streamWork.forgetVerdicts();
+  return () => {
+    for (const { bucket, frame } of moved) bucket.frameOrigin = frame;
+    scene.streamWork.forgetVerdicts();
+  };
 }
 
 /** Apply an absolute workspace translation for `modelIndex` (#4226). */
@@ -57,12 +74,10 @@ export function setModelTranslationIn(scene: SceneEntityLayer, bridge: SceneEnti
     scene.compact?.demote({ modelIndex }); // pages cannot follow this: the model draws from buckets first
     scene.keyedInstancing.seal(scene, modelIndex); // placement sizes records from instanceData
   }
-  const previous = scene.modelTranslations.get(modelIndex);
-  const changed = translateSceneModel(translationScope(scene, bridge), modelIndex, translation);
-  if (changed) {
-    moveBucketFrames(scene, modelIndex, previous, translation);
-    bridge.gpuBatches(scene).translateModelBounds(modelIndex, previous, translation);
-  }
+  const changed = translateSceneModel(translationScope(scene, bridge), modelIndex, translation, (from, to) => {
+    const frames = stageBucketFrames(scene, modelIndex, from, to), boxes = bridge.gpuBatches(scene).stageModelBounds(modelIndex, from, to);
+    return () => { frames(); boxes(); };
+  });
   dropOrphanedSuppressedBounds(scene);
   if (changed) scene.bumpPickGeometryRevision();
   return changed;
@@ -80,4 +95,19 @@ export function setModelRotationIn(scene: SceneEntityLayer, bridge: SceneEntityT
   dropOrphanedSuppressedBounds(scene);
   if (changed) scene.bumpPickGeometryRevision();
   return changed;
+}
+
+/** Show `modelIndex`'s instanced occurrences in the frame its flat meshes were aligned into (#14862). */
+export function setModelInstanceFrameIn(scene: SceneEntityLayer, bridge: SceneEntityTransformBridge, modelIndex: number, frame: InstanceFrame | null): boolean {
+  if (scene.modelTranslations.getInstanceFrame(modelIndex) === frame && !scene.modelTranslations.instancesPending(modelIndex)) return false;
+  scene.keyedInstancing.seal(scene, modelIndex);
+  frameSceneModelInstances(translationScope(scene, bridge), modelIndex, frame);
+  dropOrphanedSuppressedBounds(scene);
+  scene.bumpPickGeometryRevision();
+  return true;
+}
+
+export function measureModelInstancesIn(scene: SceneEntityLayer, modelIndex: number, map: InstancePointMap, toleranceM: number): InstanceExtent {
+  return measureSceneModelInstances({ translations: scene.modelTranslations, templates: scene.instancedTemplates,
+    cpu: scene.instancedTemplateCpu, occurrences: scene.instancedEntityMap }, modelIndex, map, toleranceM);
 }

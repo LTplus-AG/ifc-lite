@@ -13,9 +13,11 @@
  * for IDS et al).
  */
 
+import { downloadedModelFile } from '@/lib/downloaded-model';
 import { getViewerStoreApi } from '@/store';
 import { isFeatureEnabled } from '@/lib/features';
 import type { ViewerState } from '@/store';
+import { requestReplacingLoad } from '@/lib/load-request';
 import { EVENT_ADD_MODEL, EVENT_LOAD_FILE } from './events';
 
 const BASE_NAME = 'building-architecture.ifc';
@@ -68,7 +70,7 @@ export async function fetchSampleFile(path: string, name: string, signal?: Abort
   const res = await fetch(path, signal ? { signal } : undefined);
   if (!res.ok) throw new Error(`demo kit fetch failed: ${res.status} ${path}`);
   const blob = await res.blob();
-  return new File([blob], name, { type: 'application/x-step' });
+  return downloadedModelFile(blob, name, 'application/x-step');
 }
 
 /**
@@ -89,7 +91,7 @@ let demoProjectInFlight: Promise<void> | null = null;
  */
 export function loadDemoProject(): Promise<void> {
   // detail IS the File - useFileCommands reads e.detail directly.
-  return loadDemoProjectVia((file) => { window.dispatchEvent(new CustomEvent(EVENT_LOAD_FILE, { detail: file })); });
+  return loadDemoProjectVia((file) => requestReplacingLoad(EVENT_LOAD_FILE, file));
 }
 
 /**
@@ -166,8 +168,7 @@ export async function loadDemoRevisions(): Promise<void> {
  * but rev B carries an injected duct that clashes with an existing wall.
  */
 export async function loadDemoClashModel(): Promise<void> {
-  const file = await fetchSampleFile(DEMO_KIT_PATHS.revB, REV_B_NAME);
-  window.dispatchEvent(new CustomEvent(EVENT_LOAD_FILE, { detail: file }));
+  await requestReplacingLoad(EVENT_LOAD_FILE, await fetchSampleFile(DEMO_KIT_PATHS.revB, REV_B_NAME));
 }
 
 /**

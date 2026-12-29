@@ -14,6 +14,9 @@ export { ParquetExporter, type ParquetExportOptions } from './parquet-exporter.j
 // JSONLDExporter removed — JSON-LD is now produced in Rust (ifc-lite-export).
 // Use GeometryProcessor.exportJsonld(bytes, …).
 export { StepExporter, exportToStep, type StepExportOptions, type StepExportResult, type StepExportProgress } from './step-exporter.js';
+export type { ChangedValue } from './changed-integer-values.js';
+export type { RecordWarning } from './record-warnings.js';
+export { leftOutDetail, type ExportWarningCode, type ExportWarningDetail } from './export-warning-details.js';
 export { isGeorefRefusal } from './step-coordinate-options.js';
 export { mergeWarningLabel } from './merged-bake.js';
 export { isExpressibleMapUnit } from './step-map-unit.js';
@@ -58,6 +61,10 @@ export {
   type EntityConversionKind,
 } from './schema-conversion-loss-report.js';
 export { Ifc5Exporter, type Ifc5ExportOptions, type Ifc5ExportResult } from './ifc5-exporter.js';
+export type { Ifc5ElementRef, Ifc5LeftOutElement } from './ifc5-left-out.js';
+export type { Ifc5LeftOutProperty } from './ifc5-property-units.js';
+export type { Ifc5LeftOutQuantity } from './ifc5-quantities.js';
+export { resolveIfc5Georeference, type Ifc5Georeference, type Ifc5GeoreferenceInput, type Ifc5GeoreferenceLeftOut } from './ifc5-georeference.js';
 export {
   exportIfcxToStep,
   type IfcxToStepOptions,
@@ -101,6 +108,20 @@ export { columnsToParquet, isParquet } from './columns-to-parquet.js';
 // directly. Callers need the two functions and the options type.
 export { escapeCsvCell, guardSpreadsheetFormula, type CsvCellOptions } from './csv-cell.js';
 export { sanitizeSheetName, clampXlsxCellText } from './xlsx-limits.js';
+export { escapeXlsxCellText } from './xlsx-text-escape.js';
+export {
+  readXlsxWorkbook,
+  XlsxReadError,
+  MAX_XLSX_ROWS,
+  MAX_XLSX_COLS,
+  MAX_XLSX_CELLS,
+  MAX_XLSX_EMPTY_CELLS,
+  MAX_XLSX_TEXT_CHARS,
+  type XlsxLimitKind,
+  type XlsxSheetDescriptor,
+  type XlsxWorkbookSheet,
+} from './xlsx-reader.js';
+export { deduplicateXlsxHeaders, selectXlsxHeaderRow } from './xlsx-header.js';
 // THE CSV table writer: header + rows of row objects through the escaper above.
 export { tableToCsv, csvCellOf, type TableToCsvOptions, type TableColumn } from './csv-table.js';
 
@@ -130,6 +151,7 @@ export { validatePropertyDataType } from './declared-property-type.js';
 export { expandAffectedSet, type RemeshCause } from './affected-set.js';
 export { serializeStepValue } from './step-serialization.js';
 export { editOwnershipRefusal, effectiveReferencers, sourceReferencers } from './edit-ownership.js';
+export { hasOtherSourceReferencer, prefetchSourceReferencers } from './edit-ownership-source.js';
 
 export { exportSectionedStep, type SectionExportPlane, type SectionExportOptions } from './section-export-entry.js';
 
@@ -138,3 +160,64 @@ export { exportEnergyArtifact } from './energy-artifact.js';
 export { exportRustArtifact } from './rust-artifact.js';
 export { skipStepTrivia } from './step-slot-grammar.js';
 export { frameArgs, literalClosedCleanly, stepArgumentListOpenInBytes, stepRecordFrame } from './step-record-frame.js';
+
+export {
+  USDZ_DEFAULTS,
+  UsdzExportError,
+  type UsdzExportErrorCode,
+  type UsdzUnits,
+  type UsdzUpAxis,
+  type UsdzArchiveEntry,
+  type UsdzArchiveEntryInfo,
+  type UsdzArchiveReport,
+  type UsdzExportOptions,
+  type UsdzExportResult,
+} from './usdz-types.js';
+export { writeUsdzArchive, readUsdzArchive } from './usdz-archive.js';
+export { encodeRgbaToPng, detectImageExtension } from './usdz-png.js';
+export {
+  packageUsdaToUsdz,
+  exportMeshesToUsdz,
+  exportUsdzFromIfc,
+  normalizeUsdzArchiveResources,
+  type UsdzArchiveResourceSource,
+} from './usdz-exporter.js';
+
+// Radiance daylight simulation export
+export {
+  RADIANCE_DEFAULTS,
+  RadianceExportError,
+  type RadianceExportErrorCode,
+  type RadianceSkyType,
+  type RadianceSunAngles,
+  type RadianceExportOptions,
+  type RadianceMaterialPrimitive,
+  type RadianceMaterialInfo,
+  type RadianceSkyInfo,
+  type RadianceSensorPoint,
+  type RadianceSpaceGrid,
+  type RadianceExportStats,
+  type RadianceExportResult,
+  type ParsedRadianceMaterial,
+  type ParsedRadiancePolygon,
+  type ParsedRadianceBundle,
+} from './radiance-types.js';
+export {
+  RadianceMaterialLibrary,
+  srgbToLinear,
+  radiancePhotopicValue,
+  transmittanceToTransmissivity,
+  transmissivityToTransmittance,
+} from './radiance-materials.js';
+export { generateRadianceSky, type GeneratedRadianceSky } from './radiance-sky.js';
+export {
+  generateSpaceSensorGrids,
+  formatRadiancePts,
+  parseRadiancePts,
+  validateSensorGridConfig,
+  viewerPointToRadianceZUp,
+  type SensorGridConfig,
+  type SpaceMetadata,
+} from './radiance-sensors.js';
+export { exportRadianceFromMeshes, exportRadianceFromIfc } from './radiance-exporter.js';
+export { packRadianceBundle, parseRadianceRad, parseRadianceBundle } from './radiance-bundle.js';

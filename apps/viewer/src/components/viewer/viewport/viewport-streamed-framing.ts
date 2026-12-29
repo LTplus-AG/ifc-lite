@@ -39,7 +39,8 @@ type Frame = (box: BoundingBox3D) => boolean | Promise<boolean>;
  * Framing elements of a streamed model (#14750). Its scene holds no meshes to
  * measure, so the box is read from the file on request, also for elements whose
  * tile is not loaded. A request ends without a word when a newer one, a move of
- * the camera, another selection or the end of the model or its 3D view overtakes it.
+ * the camera or the end of the model or its 3D view overtakes it, and when
+ * `isWanted` says no: F and Frame do so once something else is selected.
  */
 export function createStreamedFraming(camera: FramedCamera, isViewOpen: () => boolean) {
   let pending: AbortController | null = null;
@@ -48,6 +49,10 @@ export function createStreamedFraming(camera: FramedCamera, isViewOpen: () => bo
     { store, expressIds }: { store: UnboundedDataStore; expressIds: number[] },
     apply: Frame, isWanted: () => boolean, request: AbortController,
   ): Promise<boolean> => {
+    if (store.isSessionEnded()) {
+      toast.error(resolve('unboundedStreaming.frame.ended'));
+      return false;
+    }
     if (!store.isIndexReady()) {
       toast.info(resolve('unboundedStreaming.frame.indexing'));
       return false;

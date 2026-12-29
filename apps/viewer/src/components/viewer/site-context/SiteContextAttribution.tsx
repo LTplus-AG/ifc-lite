@@ -11,19 +11,21 @@
  * It reads the model records, not the fetch, so a site-context GLB dropped on
  * the viewer is attributed exactly like a fetched one, and the imagery's own
  * line appears once it is draped, and the overland flow map's (© FOEN) while
- * that is draped.
+ * that is draped. The roads on the terrain are credited while they are drawn.
  */
 
 import { Fragment, useMemo } from 'react';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { visibleSiteContextModels } from '@/store/slices/siteContextSlice';
+import type { SiteTerrainRoads } from '@/store/slices/siteRoadsSlice';
 import { HudItem } from '@/components/viewport-ui/hud/HudItem';
 
 /** The distinct attribution texts of the visible context models, in first-seen order. */
 export function siteContextAttributionTexts(
   records: Parameters<typeof visibleSiteContextModels>[0],
   models: Parameters<typeof visibleSiteContextModels>[1],
+  roads: SiteTerrainRoads | null = null,
 ): string[] {
   const texts: string[] = [];
   for (const [, info] of visibleSiteContextModels(records, models)) {
@@ -31,10 +33,19 @@ export function siteContextAttributionTexts(
     if (info.imagery && !texts.includes(info.imagery.attribution.text)) texts.push(info.imagery.attribution.text);
     if (info.hazard && !texts.includes(info.hazard.attribution.text)) texts.push(info.hazard.attribution.text);
   }
+  if (roads?.drawn && models.get(roads.terrainId)?.visible !== false) {
+    for (const { text } of roads.attribution) if (!texts.includes(text)) texts.push(text);
+  }
   return texts;
 }
 
 const CC_BY_4 = 'CC BY 4.0';
+/** Owners of CC BY 4.0 data by the start of their credit line, and the official page it links to. */
+const CC_BY_OWNERS = [
+  ['© 3DBAG by tudelft3d and 3DGI', 'https://docs.3dbag.nl/en/copyright/'],
+  ['Bundesamt für Eich- und Vermessungswesen (BEV), Höhen-Grid', 'https://www.bev.gv.at/Services/Produkte/Grundlagenvermessung/Hoehen-Grid.html'],
+  ['Bundesamt für Eich- und Vermessungswesen (BEV)', 'https://www.bev.gv.at/Services/Produkte/Digitales-Gelaendehoehenmodell/ALS-Hoehenraster.html'],
+] as const;
 
 /**
  * Tell messages how high the credits reach, so that they stay above them: the credits must be
@@ -67,11 +78,25 @@ function keepMessagesAbove(credits: HTMLParagraphElement): () => void {
   };
 }
 
+/** A credit line linked to its owner, and its licence. Any other text as it is. */
+function Credit({ text }: { text: string }) {
+  const owner = CC_BY_OWNERS.find(([start]) => text.startsWith(start));
+  if (owner) return (
+    <>
+      <a className="pointer-events-auto underline" href={owner[1]} target="_blank" rel="noreferrer">{text}</a>
+      {' · '}
+      <a className="pointer-events-auto underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">{CC_BY_4}</a>
+    </>
+  );
+  return text;
+}
+
 export function SiteContextAttribution() {
   const { t } = useTranslation();
   const records = useViewerStore((s) => s.siteContextModels);
   const models = useViewerStore((s) => s.models);
-  const texts = useMemo(() => siteContextAttributionTexts(records, models), [records, models]);
+  const roads = useViewerStore((s) => (s.siteRoadsVisible ? s.siteTerrainRoads : null));
+  const texts = useMemo(() => siteContextAttributionTexts(records, models, roads), [records, models, roads]);
   if (texts.length === 0) return null;
   // Wraps rather than truncates: attribution is a licence condition, so no source may be cut off
   // behind an ellipsis on a narrow viewport (#10481 review).
@@ -87,13 +112,7 @@ export function SiteContextAttribution() {
         {texts.map((entry, index) => (
           <Fragment key={entry}>
             {index > 0 && ' · '}
-            {entry.startsWith('© 3DBAG by tudelft3d and 3DGI') ? (
-              <>
-                <a className="pointer-events-auto underline" href="https://docs.3dbag.nl/en/copyright/" target="_blank" rel="noreferrer">{entry}</a>
-                {' · '}
-                <a className="pointer-events-auto underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">{CC_BY_4}</a>
-              </>
-            ) : entry}
+            <Credit text={entry} />
           </Fragment>
         ))}
       </p>

@@ -1,0 +1,24 @@
+{
+  "name": "@ifc-lite/certify-service",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-retention HTTP API that runs the formally verified Rattle IFC programs and signs the result",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "node ../../scripts/tsc7.mjs --noEmit",
+    "test": "vitest run",
+    "start": "node dist/bin.js"
+  },
+  "dependencies": {
+    "@ifc-lite/certify-receipt": "workspace:^",
+    "@ifc-lite/validate": "workspace:^",
+    "pdf-lib": "^1.17.1"
+  },
+  "devDependencies": {
+    "@mergifyio/vitest": "^2026.11.8",
+    "@types/node": "^26.6.6",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.0"
+  }
+}

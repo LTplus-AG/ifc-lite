@@ -2,16 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { uuidToIfcGuid } from '@ifc-lite/encoding';
 import type { ExportElement, IfcxFile, IfcxNode } from '@ifc-lite/ifcx';
-import { baked, model, moved, node, PROJECT, readBack, rows, TETRAHEDRON, volume, worldTriangles, type NodeOptions } from './__test__/ifcx-models.oracle.js';
+import { baked, catalogExample, digestOf, model, moved, node, PROJECT, readBack, rows, TETRAHEDRON, volume, worldTriangles, type NodeOptions } from './__test__/ifcx-models.oracle.js';
 import { exportParametricIfcx } from './export-parametric-ifcx.js';
 import { shapesOf } from './shapes.js';
 
-const catalog = JSON.parse(readFileSync(
-  new URL('../../../../tests/vectors/ifcx-param/catalog-products.ifcx', import.meta.url), 'utf8')) as IfcxFile;
+const catalog = catalogExample();
 const SCHEMAS = ['IFC4', 'IFC4X3'] as const;
 
 const guids = (content: string): string[] => [...content.matchAll(/^#\d+=(IFC\w+)\('([0-9A-Za-z_$]{22})',\$/gm)].map(([, type, id]) => `${type} ${id}`);
@@ -58,19 +56,22 @@ describe('exportParametricIfcx: the catalogue example of ifcx-param', () => {
     expect(contained.attributes[4]).toHaveLength(4);
     expect(file.get(contained.attributes[5]).attributes[2]).toBe('Level_1');
 
-    // Nothing is dropped, and what later parts of the mapping write is reported until they do.
-    expect(dropped(issues)).toEqual([]);
-    expect(new Set(issues.map(({ code }) => code))).toEqual(new Set(['notMapped']));
-    expect(issues.filter(({ message }) => message.includes('ports'))).toHaveLength(4);
-    expect(issues.filter(({ message }) => message.includes('ifcxparam::catalog'))).toHaveLength(3);
+    // Two ports for each of four occurrences and three types.
+    expect(file.of('IfcDistributionPort')).toHaveLength(14);
+    expect(file.of('IfcRelNests')).toHaveLength(7);
+    expect(file.of('IfcMaterial').map(({ attributes }) => attributes[0])).toEqual(['CERAMIC', 'COPPER']);
+    expect(file.of('IfcRelAssociatesMaterial')).toHaveLength(3);
+    expect(file.of('IfcClassificationReference').map(({ attributes }) => attributes[1])).toEqual(['MC000287']);
+    expect(file.of('IfcRelAssociatesLibrary')).toHaveLength(3);
+    expect(issues).toEqual([]);
   });
 
   it('gives one entity the same GlobalId in every export and in both schemas', async () => {
     const [first, second] = await Promise.all([0, 1].map(async () => (await exportParametricIfcx([structuredClone(catalog)], { schema: 'IFC4' })).content));
     expect(second).toBe(first);
     const ids = guids(first);
-    expect(ids).toHaveLength(19);
-    expect(new Set(ids).size).toBe(19);
+    expect(ids).toHaveLength(85);
+    expect(new Set(ids).size).toBe(85);
     expect(guids((await exportParametricIfcx([catalog], { schema: 'IFC4X3' })).content)).toEqual(ids);
     // Pinned against the reference exporter of ifcx-param: a node's own id, and one for an entity that is no node.
     expect(ids).toContain('IFCPROJECT 1BFt2yqnDSZANNYTMiYRmE');
@@ -112,6 +113,24 @@ describe('exportParametricIfcx: the catalogue example of ifcx-param', () => {
     const { content, issues } = await exportParametricIfcx([catalog, overlay], { schema: 'IFC4' });
     expect((await readBack(content)).of('IfcSanitaryTerminal').map(({ attributes }) => attributes[2])).toEqual(['Basin_3']);
     expect(dropped(issues).map(([, code]) => code)).toEqual(['instanceStatus', 'instanceStatus']);
+  });
+
+  it('counts no inputs that come through an edge which is not that to the type', async () => {
+    const file = baked(storeyModel({ V: node('v', 'IfcValve', { mesh: true, inherits: { valveType: 't' } }) },
+      [node('t', 'IfcValve', { attributes: { 'ifcxparam::row': 'DN25' } })]));
+    const valve = file.data.find(({ path }) => path === 'v')!;
+    valve.inherits = { wallType: 't' };
+    const result = async (): Promise<unknown[]> => {
+      const { content, issues } = await exportParametricIfcx([file], { schema: 'IFC4' });
+      expect(issues.some(({ path, message }) => path === 'v' && message.includes('wallType'))).toBe(true);
+      return [(await readBack(content)).of('IfcValve').length, dropped(issues)];
+    };
+    // Its stamp still has the row of the type, which it has no more.
+    expect(await result()).toEqual([0, [['v', 'instanceStatus']]]);
+    // The pin comes through any edge, and it is all that a current stamp covers.
+    const pin = file.data.find(({ path }) => path === 't')!.attributes!['ifcxparam::ref'];
+    (valve.attributes!['ifcxparam::derived'] as { inputsHash: string }).inputsHash = digestOf({ v: 'ifcx-param-inputs/1', attributes: { 'ifcxparam::ref': pin } });
+    expect(await result()).toEqual([1, []]);
   });
 });
 
@@ -261,7 +280,7 @@ describe('exportParametricIfcx: types and structure', () => {
     const { content, issues } = await exportParametricIfcx([storeyModel({
       Generic: node('generic', 'IfcFlowTerminal'), Device: node('device', 'IfcEnergyConversionDevice'), Basin: node('basin', 'IfcSanitaryTerminal'),
     })], { schema });
-    expect(dropped(issues)).toEqual([['generic', 'classNotInSchema'], ['device', 'classNotInSchema']]);
+    expect(dropped(issues)).toEqual([['device', 'classNotInSchema'], ['generic', 'classNotInSchema']]);
     expect(content).toContain('=IFCSANITARYTERMINAL(');
   });
 
@@ -289,11 +308,22 @@ describe('exportParametricIfcx: types and structure', () => {
     ['a building without a storey', { B: 'b' }, [node('b', 'IfcBuilding', { children: { V: 'v' } }), node('v', 'IfcValve')], 1, [null]],
     ['a building with storeys', { B: 'b' }, [
       node('b', 'IfcBuilding', { children: { V: 'v', Two: 's2', One: 's1' } }), node('s1', 'IfcBuildingStorey'), node('s2', 'IfcBuildingStorey'), node('v', 'IfcValve'),
-    ], 2, ['Two']],
+    ], 2, ['One']],
+    ['storeys whose names are numbers', { B: 'b' }, [
+      node('b', 'IfcBuilding', { children: { V: 'v', 2: 's2', 10: 's1' } }), node('s2', 'IfcBuildingStorey'), node('s1', 'IfcBuildingStorey'), node('v', 'IfcValve'),
+    ], 2, ['10']],
+    // By UTF-16 units U+1F3E0 would come first.
+    ['storeys by code points', { B: 'b' }, [
+      node('b', 'IfcBuilding', { children: { V: 'v', '\u{1f3e0}': 's1', '\uff21': 's2' } }), node('s1', 'IfcBuildingStorey'), node('s2', 'IfcBuildingStorey'), node('v', 'IfcValve'),
+    ], 2, ['\uff21']],
+    ['a storey in a group before another one', { B: 'b' }, [
+      node('b', 'IfcBuilding', { children: { V: 'v', B: 's1', A: 'a' } }), node('s1', 'IfcBuildingStorey'),
+      node('a', undefined, { children: { Z: 's2' } }), node('s2', 'IfcBuildingStorey'), node('v', 'IfcValve'),
+    ], 2, ['Z']],
     ['an element beside two buildings', { V: 'v', B: 'b', A: 'a' }, [
       node('a', 'IfcBuilding', { children: { One: 's1' } }), node('b', 'IfcBuilding', { children: { Two: 's2' } }),
       node('s1', 'IfcBuildingStorey'), node('s2', 'IfcBuildingStorey'), node('v', 'IfcValve'),
-    ], 2, ['Two'], 2],
+    ], 2, ['One'], 2],
     ['an element beside a building that is made and one of the file', { V: 'v', S: 's', T: 't' }, [
       node('t', 'IfcSite', { children: { B: 'b' } }), node('b', 'IfcBuilding', { children: { Two: 's2' } }), node('s2', 'IfcBuildingStorey'),
       node('s', 'IfcSite', { children: { One: 's1' } }), node('s1', 'IfcBuildingStorey'), node('v', 'IfcValve'),
@@ -312,6 +342,45 @@ describe('exportParametricIfcx: types and structure', () => {
     const parts = file.of('IfcRelAggregates').flatMap(({ attributes }) => attributes[5] as number[]);
     expect(parts).toHaveLength(sites + buildings + storeys);
     expect(new Set(parts).size).toBe(parts.length);
+  });
+
+  it('names the storey of an element that the file puts in none, once and not for what it hosts', async () => {
+    const noted = async (building: Record<string, string>, ...nodes: IfcxNode[]): Promise<string[][]> => {
+      const file = model([node(PROJECT, 'IfcProject', { children: { B: 'b' } }), node('b', 'IfcBuilding', { children: building }),
+        node('v', 'IfcValve', { children: { Hosted: 'hosted' } }), node('hosted', 'IfcValve'), ...nodes]);
+      const { issues } = await exportParametricIfcx([file], { schema: 'IFC4' });
+      return issues.filter(({ code }) => code === 'noStorey').map(({ path, effect, message }) => [path, effect, message]);
+    };
+    const storeys = [node('s2', 'IfcBuildingStorey'), node('s1', 'IfcBuildingStorey')];
+    expect(await noted({ V: 'v', Two: 's2', One: 's1' }, ...storeys)).toEqual([['v', 'notice', 'It is in no storey of the file, and is written in the storey One, s1']]);
+    expect(await noted({ V: 'v' })).toEqual([['v', 'notice', 'It is in no storey of the file, and is written in a storey that the export makes']]);
+    expect(await noted({ Two: 's2' }, node('s2', 'IfcBuildingStorey', { children: { V: 'v' } }))).toEqual([]);
+  });
+
+  it('writes a node that the tree reaches twice at its first place by name', async () => {
+    const file = storeyModel({ B: node('twin', 'IfcValve'), A: node('group', undefined, { transform: moved(2, 0, 0), children: { Twin: 'twin' } }) });
+    const { content, issues } = await exportParametricIfcx([file], { schema: 'IFC4' });
+    expect((await readBack(content)).of('IfcValve').map(({ attributes }) => attributes[2])).toEqual(['Twin']);
+    expect(issues.filter(({ code }) => code === 'sharedNode').map(({ path }) => path)).toEqual(['twin']);
+  });
+
+  it('leaves the project where it is when a storey names it as a child', async () => {
+    const file = storeyModel({ V: node('v', 'IfcValve') });
+    const { content } = await exportParametricIfcx([file], { schema: 'IFC4' });
+    file.data.find(({ path }) => path === 'storey')!.children!.Home = PROJECT;
+    const looped = await exportParametricIfcx([file], { schema: 'IFC4' });
+    expect(looped.content).toBe(content);
+    expect(looped.issues.filter(({ code }) => code === 'sharedNode').map(({ path }) => path)).toEqual([PROJECT]);
+  });
+
+  it('gives the same file whatever the order in which nodes name their children', async () => {
+    const levels = storeyModel({ B: node('b', 'IfcValve'), A: node('a', 'IfcWall') }, [], { transform: moved(0, 0, 3) });
+    for (const file of [catalog, levels]) {
+      const turned = structuredClone(file);
+      for (const entry of turned.data) if (entry.children) entry.children = Object.fromEntries(Object.entries(entry.children).reverse());
+      const [one, other] = await Promise.all([file, turned].map(layer => exportParametricIfcx([layer], { schema: 'IFC4' })));
+      expect(other.content).toBe(one.content);
+    }
   });
 
   it('states the elevation of a storey in IFC4, where IFC4.3 deprecates it', async () => {
@@ -333,7 +402,7 @@ describe('exportParametricIfcx: types and structure', () => {
 
 describe('exportParametricIfcx: strings and reports', () => {
   it('encodes names and texts, and a reader gets them back', async () => {
-    const names = ["Tür 'links' \\ #1);", 'Zeile\r\nzwei\tTab\u0000\u0007', '\u{1F3E0} 洗面器', '*/ENDSEC;'];
+    const names = ['*/ENDSEC;', "Tür 'links' \\ #1);", 'Zeile\r\nzwei\tTab\u0000\u0007', '\u{1F3E0} 洗面器'];
     const file = storeyModel(Object.fromEntries(names.map((name, i) =>
       [name, node(`v${i}`, 'IfcValve', { attributes: { 'ifcxparam::ifc': { occurrence: { Description: name } } } })])));
     const { content } = await exportParametricIfcx([file], { schema: 'IFC4' });
@@ -362,7 +431,7 @@ describe('exportParametricIfcx: strings and reports', () => {
     Object.assign(file, { header: { ifcxVersion: 'ifcx_alpha' } });
     const { content, issues } = await exportParametricIfcx([file], { schema: 'IFC4' });
     expect(content).toContain("FILE_NAME('model.ifc','1970-01-01T00:00:00Z',(''),");
-    expect(content).toMatch(/=IFCPROJECT\('[^']{22}',\$,\$,/);
+    expect(content).toMatch(/=IFCPROJECT\('[^']{22}',\$,'model',/);
     expect(issues.map(({ path }) => path)).toEqual([PROJECT, PROJECT]);
   });
 
@@ -379,6 +448,9 @@ describe('exportParametricIfcx: strings and reports', () => {
     const kept = uuidToIfcGuid(uuid);
     const both = (first: string, second: string) => exportParametricIfcx([storeyModel({ A: node(uuid, first), B: node(kept, second) })], { schema: 'IFC4' });
     await expect(both('IfcWall', 'IfcValve')).rejects.toThrow(kept);
+    // A type and an occurrence too.
+    await expect(exportParametricIfcx([baked(storeyModel(
+      { A: node(uuid, 'IfcWall'), V: node('v', 'IfcValve', { inherits: { valveType: kept } }) }, [node(kept, 'IfcValve')]))], { schema: 'IFC4' })).rejects.toThrow(kept);
     // One that is not written takes nothing from the other.
     const { content, issues } = await both('IfcWall', 'IfcKerb');
     expect(guids(content)).toContain(`IFCWALL ${kept}`);
@@ -447,12 +519,14 @@ describe('exportParametricIfcx: strings and reports', () => {
     expect(content).toMatch(/=IFCSHAPEASPECT\([^;]*'Body\.',[^;]*;[^]*=IFCSHAPEASPECT\([^;]*'Body@',/);
   });
 
-  it('names what a layer says of a node by a path of child names, which composing layers skips', async () => {
+  it('names the layer of what it leaves out: a path of child names, and a node that is not below the project', async () => {
     const base = storeyModel({ Wall: node('w', 'IfcWall', { children: { V: 'v' } }) }, [node('v', 'IfcValve')]);
     const over = (id: string, ...paths: string[]): IfcxFile => model(paths.map(path => node(path, undefined, { transform: moved(5, 0, 0) })), id);
-    const { issues } = await exportParametricIfcx([base, over('second', 'w/V', 'nowhere/V'), over('third', 'w/V')], { schema: 'IFC4' });
-    expect(issues.map(({ path, effect, message }) => [path, effect, /layer \d \(\w+\)/.exec(message)?.[0]])).toEqual([
-      ['w/V', 'dropped', 'layer 2 (second)'], ['nowhere/V', 'dropped', 'layer 2 (second)'], ['w/V', 'dropped', 'layer 3 (third)'],
+    const { issues } = await exportParametricIfcx([base, over('second', 'w/V', 'nowhere/V', 'loose'), over('third', 'w/V', 'loose')], { schema: 'IFC4' });
+    // No node is called `nowhere`, so `nowhere/V` is the path of a node of its own, as `loose` is.
+    expect(issues.map(({ path, code, effect, message }) => [path, code, effect, message.match(/layer \d \(\w+\)/g)])).toEqual([
+      ['nowhere/V', 'notInProject', 'dropped', ['layer 2 (second)']], ['loose', 'notInProject', 'dropped', ['layer 2 (second)', 'layer 3 (third)']],
+      ['w/V', 'notMapped', 'dropped', ['layer 2 (second)']], ['w/V', 'notMapped', 'dropped', ['layer 3 (third)']],
     ]);
   });
 
@@ -461,7 +535,7 @@ describe('exportParametricIfcx: strings and reports', () => {
       {
         Opening: node('opening', 'IfcOpeningElement'), Grid: node('grid', 'IfcGrid', { children: { Below: 'below' } }),
         Valve: node('valve', 'IfcValve', { attributes: {
-          'org.example::prop::Colour': 'red', 'bsi::ifc::presentation::diffuseColor': [1, 0, 0],
+          'bsi::ifc::presentation::diffuseColor': [1, 0, 0],
           'ifcxparam::ifc': { occurrence: { Name: 'x' } },
           'usd::usdgeom::mesh': { points: [[0, 0, 0]], faceVertexIndices: [0, 1, 2] },
         } }),
@@ -474,7 +548,7 @@ describe('exportParametricIfcx: strings and reports', () => {
     ]);
     expect(issues.filter(({ path, effect }) => path === 'valve' && effect === 'loss').map(({ code }) => code).sort())
       .toEqual(['attribute', 'geometryNotWritten', 'notMapped']);
-    expect(issues.find(({ path, code }) => path === 'valve' && code === 'notMapped')?.message).toMatch(/diffuseColor.*prop::Colour/);
+    expect(issues.find(({ path, code }) => path === 'valve' && code === 'notMapped')?.message).toMatch(/diffuseColor/);
     expect(content.match(/=IFCVALVE\(/g)).toHaveLength(3);
   });
 });

@@ -10,13 +10,12 @@
  *     structuredContent.
  */
 
-import { EntityNode } from '@ifc-lite/query';
-import { iterateEffectiveEntityIds } from '@ifc-lite/mutations';
 import type { CallToolResult, ContentBlock } from '../protocol/index.js';
 import type { LoadedModel, ToolContext } from '../context.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { modelAllowed } from '../auth/scope.js';
 import { pendingOverlay } from '@ifc-lite/sdk/headless';
+import { collectStoreCarriersByGlobalIds, findStoreExpressIdByGlobalId } from './global-id-index.js';
 
 /**
  * Throw PERMISSION_DENIED when the caller's scope carries a model allowlist
@@ -130,27 +129,22 @@ export function withScanHint(err: ToolExecutionError, ctx: ToolContext, modelId?
  */
 
 /** The expressId carrying `globalId` in this session, or null — the first entry
- *  {@link resolveGlobalIds} would list for it. Early-exits on the first match,
- *  which is why it is the single-lookup path; error policy is the caller's, so
+ *  {@link resolveGlobalIds} would list for it. Error policy is the caller's, so
  *  it returns null rather than throwing. */
 export function findByGlobalId(model: LoadedModel, globalId: string): number | null {
   const overlay = pendingOverlay(model);
   for (const created of overlay?.created ?? []) {
     if (created.globalId === globalId) return created.expressId;
   }
-  for (const { expressId, overlayCreated } of iterateEffectiveEntityIds(model.store, model.backend.getMutationView())) {
-    if (overlayCreated) continue; // Queued carriers already took precedence.
-    if (new EntityNode(model.store, expressId).globalId === globalId) return expressId;
-  }
-  return null;
+  return findStoreExpressIdByGlobalId(model, globalId);
 }
 
 /**
  * Every live carrier of each requested GlobalId, in the precedence above.
  *
- * One pass over the store for the whole request rather than one per key, which
- * is why bulk readers use this instead of calling {@link findByGlobalId} in a
- * loop. Keys with no carrier are absent from the result.
+ * Bulk readers use this rather than {@link findByGlobalId} in a loop, because it
+ * reports every carrier and reads the pending overlay once for the whole
+ * request. Keys with no carrier are absent from the result.
  */
 export function resolveGlobalIds(model: LoadedModel, globalIds: Iterable<string>): Map<string, number[]> {
   const wanted = new Set(globalIds);
@@ -165,14 +159,10 @@ export function resolveGlobalIds(model: LoadedModel, globalIds: Iterable<string>
   for (const created of overlay?.created ?? []) {
     if (wanted.has(created.globalId)) note(created.globalId, created.expressId);
   }
-  for (const { expressId, overlayCreated } of iterateEffectiveEntityIds(model.store, model.backend.getMutationView())) {
-    if (overlayCreated) continue; // Queued carriers already took precedence.
-    // A store entity's GlobalId is the one attribute no MCP write can change —
-    // `entity_set_attribute` accepts Name/Description/ObjectType/Tag — so
-    // reading it off the store is exact, not stale.
-    const globalId = new EntityNode(model.store, expressId).globalId;
-    if (wanted.has(globalId)) note(globalId, expressId);
-  }
+  // A store entity's GlobalId is the one attribute no MCP write can change —
+  // `entity_set_attribute` accepts Name/Description/ObjectType/Tag — so
+  // reading it off the per-store index with live tombstone filtering is exact.
+  collectStoreCarriersByGlobalIds(model, wanted, note);
   return carriers;
 }
 

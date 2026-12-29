@@ -103,6 +103,13 @@ class MutableSourceBytes implements IfcSourceBytes {
 
   get length(): number { return this.byteLength; }
 
+  /** Candidate block indices admitting `#targetId` from the per-block reference filter, or null when resident/unindexed. */
+  candidateRefBlocks(targetId: number): { readonly blockSize: number; readonly blocks: readonly number[] } | null {
+    if (this.#blocks === null) return null;
+    const blocks = this.#blocks.candidateRefBlocks(targetId);
+    return blocks === null ? null : { blockSize: this.#blocks.blockSize, blocks };
+  }
+
   /** Compressed-storage stats, or null while resident. For the dev counter. */
   get blockStats(): { stored: number; resident: number; counters: BlockStoreCounters } | null {
     if (this.#blocks === null) return null;
@@ -267,6 +274,11 @@ class MutableSourceBytes implements IfcSourceBytes {
   }
 }
 
+/** Parser-owned bytes may change storage representation while the content stays fixed. */
+export function isNativeSourceBytes(source: IfcSourceBytes): boolean {
+  return source instanceof MutableSourceBytes;
+}
+
 /**
  * Wrap a resident buffer. Zero-copy: `slice` returns views into `view`.
  *
@@ -342,6 +354,18 @@ export function sourceBlockStats(
   source: IfcSourceBytes,
 ): { stored: number; resident: number; counters: BlockStoreCounters } | null {
   return source instanceof MutableSourceBytes ? source.blockStats : null;
+}
+
+/**
+ * When `source` is block-compressed with a per-block `#id` reference Bloom filter,
+ * returns `{ blockSize, blocks }` listing every block whose filter admits `targetId`.
+ * Returns `null` when resident or when no block filter is attached (#15459).
+ */
+export function sourceCandidateRefBlocks(
+  source: IfcSourceBytes,
+  targetId: number,
+): { readonly blockSize: number; readonly blocks: readonly number[] } | null {
+  return source instanceof MutableSourceBytes ? source.candidateRefBlocks(targetId) : null;
 }
 
 /** Accept either shape and normalise. Lets a helper widen without its callers

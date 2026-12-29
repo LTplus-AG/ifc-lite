@@ -77,6 +77,7 @@ export const pack14It = {
   "comparePanel.changeDetail.headlineGeometryChanged": "Geometria modificata",
   "comparePanel.changeDetail.movedLine": "{distance} m (Δx {dx}, Δy {dy}, Δz {dz})",
   "comparePanel.changeDetail.sizeLine": "dimensioni (Δx {dx}, Δy {dy}, Δz {dz}) m",
+  "comparePanel.changeDetail.unmeasured": "L’elemento è cambiato, ma al momento non è possibile confrontarne posizione e dimensioni. Uno spostamento o una nuova forma non viene quindi mostrato.",
   "comparePanel.changeDetail.unchangedShapeHash": "L'hash della forma differisce, ma posizione e dimensioni dell'elemento sono invariate.",
   "comparePanel.blacklist.ignoreLabel": "Ignora",
   "comparePanel.blacklist.pickerTitle": "Ignora una classe IFC: non conteggiata come modifica",

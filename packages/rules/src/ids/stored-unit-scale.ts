@@ -10,7 +10,7 @@
  * search evaluator and read with `readSubject`, the same reader the rule
  * engine compares with. Every value must be recorded with the same SI factor
  * (an explicit `Unit` on one element can differ from the project unit on
- * another); mixed factors, or no element having the value at all, is
+ * another); mixed factors, a unit that cannot be read, or no element having the value at all, is
  * `unknown` with the reason, and the export refuses that rule.
  */
 
@@ -55,7 +55,8 @@ export function storedUnitScaleOf(models: ReadonlyArray<EvaluatorModel>): Stored
       result = { kind: 'unknown', reason: `${label(rule)} is recorded in different units across the loaded elements, so no single SI value matches all of them` };
     } else {
       const [only] = scales;
-      result = only === 'unitless' ? { kind: 'unitless' } : { kind: 'scale', scale: only };
+      result = Number.isNaN(only) ? { kind: 'unknown', reason: `the unit of ${label(rule)} cannot be read, so the SI value IDS needs is unknown` }
+        : only === 'unitless' ? { kind: 'unitless' } : { kind: 'scale', scale: only };
     }
     cache.set(key, result);
     return result;

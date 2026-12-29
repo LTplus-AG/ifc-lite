@@ -6,7 +6,7 @@ import { before, describe, it } from 'node:test';
 import { createStore } from 'zustand/vanilla';
 import { recordMutationBatch } from '@/store/slices/mutation-history-replay.js';
 import assert from 'node:assert/strict';
-import { MutablePropertyView } from '@ifc-lite/mutations';
+import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import {
   EntityTableBuilder,
@@ -23,9 +23,11 @@ import {
   registerEntityPath,
   registerStoreSlot,
   unregisterEntityPath,
+  pathForEntity,
 } from '@/lib/collab/entity-paths.js';
 import { deleteRemoteOverlayEntity } from '@/lib/collab/remote-entity-delete.js';
 import { createStoreAdapter } from './store-adapter.js';
+import { mirrorStoreOverlayDelta, snapshotOverlay } from './store-adapter-cost.js';
 
 const MODEL = 'model';
 let dataStore: IfcDataStore;
@@ -487,7 +489,7 @@ describe('bim.store collaboration mirroring (#5008)', () => {
     assert.equal(sourceCreate?.args[6], 3);
   });
 
-  it('shares one bounded work budget across broad source reference attributes', () => {
+  it('leaves out a list of the file that is too long to follow, and publishes the edit (#14773)', () => {
     const broadStore = Object.create(dataStore) as IfcDataStore;
     const references = Array.from({ length: 5_000 }, () => '#4');
     Object.defineProperty(broadStore, 'getEntity', {
@@ -499,11 +501,59 @@ describe('bim.store collaboration mirroring (#5008)', () => {
     });
     const { adapter, calls } = fixture(true, broadStore, () => true);
 
-    assert.throws(
-      () => adapter.setPositionalAttribute({ modelId: MODEL, expressId: 3 }, 1, '#4'),
-      /traversal work budget/,
-    );
-    assert.deepEqual(calls, [], 'budget exhaustion must happen before any room shell is published');
+    adapter.setPositionalAttribute({ modelId: MODEL, expressId: 3 }, 1, '#4');
+    const sent = calls.flatMap((call) => call.kind === 'attribute' && call.args[1] === 3 ? [call.args[2]] : []);
+    assert.ok(sent.includes('bsi::ifc::prop::FirstOperand'));
+    assert.ok(!sent.includes('bsi::ifc::prop::SecondOperand'));
+  });
+
+  it('publishes one step that adds more records than the bound for the file allows (#14743)', async () => {
+    const { view, calls, store } = fixture(true, await parseStoreyStore());
+    const before = snapshotOverlay(view), modelStore = store.getState().ifcDataStore!;
+    const editor = new StoreEditor(modelStore, view);
+    const create = (type: string, attributes: Parameters<typeof editor.addEntity>[1]) => editor.addEntity(type, attributes).expressId;
+    const lines = new Map(Array.from({ length: 4_000 }, () => {
+      const points = [0, 1].map(x => create('IFCCARTESIANPOINT', [[x, 0]]));
+      return [create('IFCPOLYLINE', [points.map(id => `#${id}`)]), points] as const;
+    }));
+    mirrorStoreOverlayDelta(store, MODEL, editor, modelStore, before, 'modelling');
+    assert.equal(calls.filter(call => call.kind === 'create').length, 12_000);
+    const published = new Map(calls.filter(call => call.kind === 'attribute' && call.args[2] === 'bsi::ifc::prop::Points')
+      .map(call => [call.args[1], call.args[3]]));
+    assert.equal(published.size, lines.size);
+    for (const [line, points] of lines) {
+      assert.deepEqual(published.get(line), points.map(id => ({ 'ifc-lite::entityPath': pathForEntity(modelStore, id) })));
+    }
+  });
+
+  describe('an edited list of a record of the file that the room does not have yet (#14773)', () => {
+    const lineStore = () => {
+      const store = Object.create(dataStore) as IfcDataStore;
+      Object.defineProperty(store, 'getEntity', {
+        value: (expressId: number) => expressId === 3
+          ? { expressId, type: 'IfcPolyline', attributes: [[4, 4]] }
+          : expressId === 4
+            ? { expressId, type: 'IfcCartesianPoint', attributes: [[0, 0, 0]] }
+            : undefined,
+      });
+      return store;
+    };
+    const boundary = { type: 'IFCARBITRARYCLOSEDPROFILEDEF', attributes: ['.AREA.', null, '#3'] };
+
+    it('is published as long as it is', () => {
+      const { adapter, calls, view } = fixture(true, lineStore(), () => true);
+      view.setPositionalAttribute(3, 0, Array.from({ length: 5_000 }, () => '#4'));
+      adapter.addEntity(MODEL, boundary);
+      const sent = calls.find((call) => call.kind === 'attribute' && call.args[1] === 3 && call.args[2] === 'bsi::ifc::prop::Points');
+      assert.equal((sent?.args[3] as unknown[] | undefined)?.length, 5_000);
+    });
+
+    it('is refused when it refers to nothing', () => {
+      const { adapter, calls, view } = fixture(true, lineStore(), () => true);
+      view.setPositionalAttribute(3, 0, ['#4', '#999']);
+      assert.throws(() => adapter.addEntity(MODEL, boundary), /Points of #3 refers to #999/);
+      assert.deepEqual(calls, []);
+    });
   });
 
   for (const scope of ['single', 'private'] as const) {

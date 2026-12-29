@@ -18,15 +18,15 @@
  */
 
 import { coverageReason, type QuantityCoverage } from './properties/quantity-coverage';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Scissors, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { useZoneApportionment } from '@/hooks/useZoneApportionment';
+import { apportionmentDrainStateKey, subscribeDrainStaleness, validFreshEntry } from '@/lib/zones/scene-drain-state';
 import {
   allBasisBreakdowns,
-  validEntry,
   volumeBasisLabel,
   volumeBasisRatioNote,
   VOLUME_BASIS_LEGEND,
@@ -46,9 +46,9 @@ const KNOWN_REFUSALS: ReadonlySet<string> = new Set([
   'unproved-solid',
   'rescaled-by-alignment',
 ]);
-import { resolveQuantityDisplay, formatConverted, QUANTITY_TYPE_UNIT } from '@/lib/units/display';
+import { resolveQuantityDisplay, formatConverted, knownProjectUnit, QUANTITY_TYPE_UNIT } from '@/lib/units/display';
 import { VOLUME_QUANTITY_TYPE } from '@/lib/zones';
-import type { ProjectUnits } from '@ifc-lite/parser';
+import { ProjectUnits, projectUnitSiScale } from '@ifc-lite/parser';
 
 interface Props {
   zoneSet: ZoneSet;
@@ -62,21 +62,22 @@ interface Props {
   quantityUnitCoverage?: QuantityCoverage;
 }
 
-/** Render a cubic-metre value in the file's declared volume unit (or the user's
- *  override), through the canonical resolver. Never hand-rolled: a
- *  millimetre-length file can still declare cubic metres, so deriving one from
- *  the other is wrong by a factor of a billion. */
+/** Render a cubic-metre value in the file's volume unit (declared, or derived
+ *  from its length unit when omitted — #14995) or the user's override, through
+ *  the canonical resolver. */
 function useVolumeFormatter(projectUnits: ProjectUnits, overrides: Record<string, string>) {
   return useMemo(() => {
     const entry = QUANTITY_TYPE_UNIT[VOLUME_QUANTITY_TYPE];
-    const fileScale = projectUnits.resolvedForUnitType(entry?.unitType ?? 'VOLUMEUNIT')?.siScale ?? 1;
+    const fileScale = projectUnitSiScale(projectUnits, entry?.unitType ?? 'VOLUMEUNIT');
     const scale = Number.isFinite(fileScale) && fileScale > 0 ? fileScale : 1;
     return {
       /** SI cubic metres -> the file's declared volume unit. */
       siScale: scale,
       format(valueM3: number): string {
         const inFileUnit = valueM3 / scale;
-        const display = resolveQuantityDisplay(inFileUnit, VOLUME_QUANTITY_TYPE, projectUnits, overrides);
+        // These numbers are measured, so they are cubic metres where the file's own unit is not known.
+        const units = knownProjectUnit(projectUnits, { unitType: 'VOLUMEUNIT', defaultSymbol: 'm³' }) ? projectUnits : ProjectUnits.empty();
+        const display = resolveQuantityDisplay(inFileUnit, VOLUME_QUANTITY_TYPE, units, overrides);
         const shown = display.converted ?? inFileUnit;
         return `${formatConverted(shown)}${display.unit ? ` ${display.unit}` : ''}`;
       },
@@ -127,11 +128,18 @@ export function ZoneVolumeBreakdown({ zoneSet, globalId, quantitySets, projectUn
   // the second one's Split button — a dead control with an explanation for
   // somebody else's element.
   const identity = `${globalId}|${zoneSetRevision(zoneSet)}`;
-  const [local, setLocal] = useState<{ key: string; refusal: string | null }>({ key: identity, refusal: null });
+  const [local, setLocal] = useState<{ key: string; refusal: string | null; error: string | null }>({ key: identity, refusal: null, error: null });
+  const runningRef = useRef(false);
+  const [running, setRunning] = useState(false);
   const refusal = local.key === identity ? local.refusal : null;
+  const errorMessage = local.key === identity ? local.error : null;
   const volume = useVolumeFormatter(projectUnits, unitDisplayOverrides);
+  // A quantity without a unit of its own is in the project's, so nothing is known of it where that cannot be read (#14926).
+  const volumeUnitUnknown = Number.isNaN(projectUnitSiScale(projectUnits, 'VOLUMEUNIT'));
 
-  const entry = validEntry(cache, zoneSet);
+  const drainKey = useSyncExternalStore(subscribeDrainStaleness, apportionmentDrainStateKey);
+  void drainKey;
+  const entry = validFreshEntry(cache, zoneSet);
   const apportionment = entry?.byElement.get(globalId) ?? null;
   const cachedRefusal = entry?.refused.get(globalId) ?? null;
 
@@ -140,17 +148,19 @@ export function ZoneVolumeBreakdown({ zoneSet, globalId, quantitySets, projectUn
     // The same canonical traversal chooses physical rows and unavailable-unit
     // notices. Previous zone output never claims a native declared basis.
     const declared = declaredVolumeBases(quantitySets.filter(set => !set.name.startsWith(ZONE_QUANTITY_SET_NAME_PREFIX)),
-      quantityUnitCoverage?.status === 'unavailable' ? null : volume.siScale, unresolvedBasisNames);
+      quantityUnitCoverage?.status === 'unavailable' || volumeUnitUnknown ? null : volume.siScale, unresolvedBasisNames);
     return { breakdowns: apportionment ? allBasisBreakdowns(apportionment, declared) : null,
       unresolvedMemberUnit: unresolvedBasisNames.size > 0 };
-  }, [apportionment, quantitySets, volume.siScale, quantityUnitCoverage?.status]);
+  }, [apportionment, quantitySets, volume.siScale, volumeUnitUnknown, quantityUnitCoverage?.status]);
 
   const reason = cachedRefusal ?? refusal;
   const inheritedUnavailable = inheritedQuantityCoverage?.status === 'unavailable'
     ? <output className="block px-3 py-2 text-xs text-muted-foreground">{t('zonesPanel.volumeBreakdown.inheritedUnavailable', { reason: coverageReason(t, inheritedQuantityCoverage) })}</output> : null;
 
-  const unitsUnavailable = quantityUnitCoverage?.status === 'unavailable' || unresolvedMemberUnit
-    ? <output className="block px-3 py-2 text-xs text-muted-foreground">{t('zonesPanel.volumeBreakdown.quantityUnitsUnavailable', { reason: unresolvedMemberUnit ? t('zonesPanel.volumeBreakdown.reason.unitUnresolved') : coverageReason(t, quantityUnitCoverage) })}</output> : null;
+  const unitsUnavailable = quantityUnitCoverage?.status === 'unavailable' || unresolvedMemberUnit || volumeUnitUnknown
+    ? <output className="block px-3 py-2 text-xs text-muted-foreground">{t('zonesPanel.volumeBreakdown.quantityUnitsUnavailable', { reason: unresolvedMemberUnit ? t('zonesPanel.volumeBreakdown.reason.unitUnresolved')
+      : quantityUnitCoverage?.status === 'unavailable' ? coverageReason(t, quantityUnitCoverage)
+        : t('zonesPanel.volumeBreakdown.reason.projectUnitUnresolved') })}</output> : null;
 
   if (!apportionment) {
     return (
@@ -183,14 +193,32 @@ export function ZoneVolumeBreakdown({ zoneSet, globalId, quantitySets, projectUn
             {t('zonesPanel.volumeBreakdown.unknownReasonMessage', { reason })}
           </p>
         )}
+        {errorMessage && (
+          <p className="text-xs text-muted-foreground flex items-center gap-1.5">
+            <TriangleAlert className="h-3.5 w-3.5" />
+            {errorMessage}
+          </p>
+        )}
         {!reason && (
           <Button
             size="sm"
             variant="outline"
             className="h-7 text-xs"
+            disabled={running}
             onClick={() => {
-              const result = computeElement(zoneSet, globalId);
-              setLocal({ key: identity, refusal: result.refusal });
+              if (runningRef.current) return;
+              runningRef.current = true;
+              setRunning(true);
+              void computeElement(zoneSet, globalId).then(
+                (result) => { setLocal({ key: identity, refusal: result.refusal, error: null }); },
+                (error: unknown) => {
+                  console.error('[zones] element apportionment failed', error);
+                  setLocal({ key: identity, refusal: null, error: error instanceof Error ? error.message : String(error) });
+                },
+              ).finally(() => {
+                runningRef.current = false;
+                setRunning(false);
+              });
             }}
           >
             <Scissors className="h-3.5 w-3.5 mr-1.5" /> {t('zonesPanel.volumeBreakdown.splitButton')}

@@ -77,9 +77,14 @@ impl MutationLog {
         self
     }
 
+    /// Rows still in effect. Raw getMutations() also contains undone rows.
+    pub(crate) fn active_mutations(&self) -> impl Iterator<Item = &LogMutation> {
+        self.mutations.iter().filter(|row| row.undone != Some(true))
+    }
+
     /// Whether the log asks for nothing at all.
     pub fn is_empty(&self) -> bool {
-        self.mutations.is_empty() && self.new_entities.is_empty() && self.georef_mutations.is_none()
+        self.active_mutations().next().is_none() && self.new_entities.is_empty() && self.georef_mutations.is_none()
     }
 }
 
@@ -115,6 +120,8 @@ pub enum MutationKind {
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct LogMutation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) undone: Option<bool>,
     #[serde(default)]
     pub id: String,
     #[serde(rename = "type")]
@@ -144,6 +151,12 @@ pub struct LogMutation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) unit_removed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) unit_from_file: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) unit_si_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attribute_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entity_type: Option<String>,
@@ -162,6 +175,7 @@ impl LogMutation {
     /// A record of `kind` against `entity_id`, every optional member unset.
     pub fn new(kind: MutationKind, entity_id: u32) -> Self {
         LogMutation {
+            undone: None,
             id: String::new(),
             kind,
             timestamp: 0.0,
@@ -175,6 +189,9 @@ impl LogMutation {
             data_type: None,
             quantity_type: None,
             unit: None,
+            unit_removed: None,
+            unit_from_file: None,
+            unit_si_scale: None,
             attribute_name: None,
             entity_type: None,
             predefined_type: None,
@@ -198,11 +215,14 @@ pub struct LogNewEntity {
     pub entity_type: String,
     #[serde(default)]
     pub attributes: Vec<Value>,
+    /// The `id` of the `CREATE_ENTITY` row that created it; absent on older payloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) creation_id: Option<String>,
 }
 
 impl LogNewEntity {
     pub fn new(express_id: u32, entity_type: impl Into<String>, attributes: Vec<Value>) -> Self {
-        LogNewEntity { express_id, entity_type: entity_type.into(), attributes }
+        LogNewEntity { express_id, entity_type: entity_type.into(), attributes, creation_id: None }
     }
 }
 

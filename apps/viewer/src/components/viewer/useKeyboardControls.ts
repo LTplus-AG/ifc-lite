@@ -124,7 +124,7 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
           if (seq === walkLoadSeq) walkLoading = false;
           if (aborted || seq !== walkLoadSeq) return;
           console.warn('[walk] Failed to load walk controller:', error);
-          if (isChunkLoadError(error)) recoverChunkLoad();
+          if (isChunkLoadError(error)) recoverChunkLoad(error);
         });
       } else {
         walkLoadSeq += 1;

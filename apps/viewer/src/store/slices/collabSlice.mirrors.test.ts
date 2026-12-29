@@ -42,6 +42,7 @@ function harness(stored: { live?: LocalPlacement; baseline?: LocalPlacement }) {
       placement: {
         getEntityPlacement: (_doc: unknown, path: string) => (path === PATH ? stored.live ?? null : null),
         getPlacementBaseline: (_doc: unknown, path: string) => (path === PATH ? stored.baseline ?? null : null),
+        setPlacementBaseline: (_doc: unknown, _path: string, start: LocalPlacement) => { stored.baseline = start; },
       },
     } as never,
     rt: {

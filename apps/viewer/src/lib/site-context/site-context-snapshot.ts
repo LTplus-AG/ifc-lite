@@ -9,10 +9,21 @@ import {
 } from '@ifc-lite/site-context';
 import type { ModelSpatialReference } from '@ifc-lite/geometry';
 
-/** Issue emitted when 3D footprint placement is suppressed because terrain ground elevation is unavailable. */
-export const FOOTPRINT_GROUND_UNAVAILABLE = 'footprint-terrain-ground-unavailable';
-/** Issue emitted when one or more footprint features lack a valid ground elevation sample and are omitted from 3D. */
-export const FOOTPRINT_PREVIEW_UNPLACED = 'footprint-preview-unplaced';
+import {
+  FOOTPRINT_GROUND_UNAVAILABLE,
+  FOOTPRINT_PREVIEW_UNPLACED,
+  FOOTPRINT_SOURCE_HEIGHTS_EMPTY,
+  OVERTURE_BUILDINGS_EMPTY,
+  OVERTURE_BUILDINGS_UNDERGROUND_ONLY,
+} from './site-context-issue-codes';
+
+export {
+  FOOTPRINT_GROUND_UNAVAILABLE,
+  FOOTPRINT_PREVIEW_UNPLACED,
+  FOOTPRINT_SOURCE_HEIGHTS_EMPTY,
+  OVERTURE_BUILDINGS_EMPTY,
+  OVERTURE_BUILDINGS_UNDERGROUND_ONLY,
+};
 
 export type FootprintGroundStatus = 'grounded' | 'partial-unplaced' | 'ground-unavailable' | 'planar-only' | 'empty';
 
@@ -58,7 +69,10 @@ export function inspectFootprintGroundState(layer: SiteContextLayer): FootprintG
     return { status: 'ground-unavailable', placedCount, unplacedCount, totalCount, approximatePreview, groundIssue: unavailableIssue };
   }
   if (totalCount === 0) {
-    return { status: 'empty', placedCount: 0, unplacedCount: 0, totalCount: 0, approximatePreview, groundIssue: null };
+    const emptyIssue = layer.issues.find(
+      (issue) => issue.code === OVERTURE_BUILDINGS_EMPTY || issue.code === OVERTURE_BUILDINGS_UNDERGROUND_ONLY,
+    ) ?? null;
+    return { status: 'empty', placedCount: 0, unplacedCount: 0, totalCount: 0, approximatePreview, groundIssue: emptyIssue };
   }
   if (unplacedIssue || (groundedCount > 0 && unplacedCount > 0)) {
     return { status: 'partial-unplaced', placedCount, unplacedCount, totalCount, approximatePreview, groundIssue: unplacedIssue };

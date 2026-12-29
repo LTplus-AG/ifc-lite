@@ -13,7 +13,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { escapeStepString } from './step-serialization.js';
 import type { PropertySetContext } from './step-property-set-readers.js';
 import { AMBIGUOUS_ENUM_MEMBER } from './step-property-set-generators.js';
-import { attributeEdit } from './step-pset-copy-on-write.js';
+import { attributeEdit } from './step-native-set-record.js';
 import type { LiveMember } from './step-pset-live-members.js';
 
 /** An edited `IfcPropertyEnumeratedValue`'s enumeration: its reference, member tokens, optional unedited Unit ref, and any edit-declared dataType. */

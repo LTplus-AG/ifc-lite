@@ -7,15 +7,18 @@ import type { StoreEditor } from '@ifc-lite/mutations';
 import { addSlabToStore } from './slab.js';
 import { addRoofToStore } from './roof.js';
 import { addPlateToStore } from './plate.js';
-import { addSpaceToStore } from './space.js';
+import { buildSpaceInStore } from './space.js';
 import { reassignHostedOpeningsInStore } from './hosted-placement-edit.js';
-import { splitAnchor } from './element-split-placement.js';
+import { preserveSplitParentPlacement, readSplitPlacement, splitAnchor } from './element-split-placement.js';
 import { toNativeLength, type SpatialAnchor } from './anchor.js';
 import { computeSlabSplitGeometry } from './edit/slab-edit.js';
 import { keepsFirstPiece } from './edit/split-guid.js';
 import type { Point2D } from './edit/polygon-clip.js';
 import { pointInPolygon, polygonArea } from './polygon-2d.js';
 import { cloneElementMetadata } from './edit/metadata-clone.js';
+import { attachSavedSpaceCommon, carrySpaceCommonProperties, savedSpaceCommonSets, setSpaceAreasInStore } from './edit/space-areas.js';
+import { withSplitProductAttributes } from './split-identity.js';
+import { polygonPerimeter } from './base-quantities-measure.js';
 import { planSlabOpeningCarry } from './edit/slab-opening-carry.js';
 import type { SlabSplitChain } from './edit/split-target.js';
 import type { ElementSplitResult, SplitEnvironment } from './element-split.js';
@@ -45,8 +48,8 @@ export function emitClippedProfile(editor: StoreEditor, outline: readonly Point2
   return { profile, solidPosition, direction };
 }
 
-function buildPiece(editor: StoreEditor, anchor: SpatialAnchor, env: SplitEnvironment, type: string, outline: Point2D[], thickness: number, originZ: number, hanging: boolean): { expressId: number; element: OrdinaryInStoreElement } {
-  const base = { Profile: 'polygon' as const, Position: [0, 0, originZ] as [number, number, number], OuterCurve: outline, Name: env.name, GlobalId: env.newGlobalId };
+function buildPiece(editor: StoreEditor, anchor: SpatialAnchor, env: SplitEnvironment, type: string, outline: Point2D[], thickness: number, originZ: number, hanging: boolean, omitCommonPset = false): { expressId: number; element: OrdinaryInStoreElement } {
+  const base = { Profile: 'polygon' as const, Position: [0, 0, originZ] as [number, number, number], OuterCurve: outline, ...env.identity, GlobalId: env.newGlobalId };
   const params = { ...base, Thickness: thickness };
   switch (type) {
     case 'IfcSlab': {
@@ -56,13 +59,14 @@ function buildPiece(editor: StoreEditor, anchor: SpatialAnchor, env: SplitEnviro
     case 'IfcRoof': return { expressId: addRoofToStore(editor, anchor, params).roofId, element: { kind: 'roof', params } };
     case 'IfcPlate': return { expressId: addPlateToStore(editor, anchor, params).plateId, element: { kind: 'plate', params } };
     default: {
-      const params = { ...base, Height: thickness };
-      return { expressId: addSpaceToStore(editor, anchor, params).spaceId, element: { kind: 'space', params } };
+      const params = { ...base, Height: thickness, ...(env.external ? { PredefinedType: 'EXTERNAL' } : {}) };
+      return { expressId: buildSpaceInStore(editor, anchor, params, { omitCommonPset }).spaceId, element: { kind: 'space', params } };
     }
   }
 }
 
 export function splitSlabDraft(env: SplitEnvironment, expressId: number, chain: SlabSplitChain, cutA: Point2D, cutB: Point2D): ElementSplitResult {
+  const parent = readSplitPlacement(env, expressId).parent;
   const ownership = editOwnershipRefusal(env.dataStore, env.view, [chain.extrudedSolidId], new Set([expressId]));
   if (ownership) throw new Error(ownership);
   const geo = computeSlabSplitGeometry(chain, cutA, cutB);
@@ -77,14 +81,26 @@ export function splitSlabDraft(env: SplitEnvironment, expressId: number, chain: 
   const moves = planSlabOpeningCarry(env, expressId, chain, cut, cutA, cutB, originZ);
   const { editor, dataStore, view } = env;
   const anchor = splitAnchor(env);
-  const added = buildPiece(editor, anchor, env, chain.elementType, cut, geo.thickness, originZ, hanging);
+  const savedCommon = chain.elementType === 'IfcSpace' ? savedSpaceCommonSets(dataStore, editor, expressId, env.external) : [];
+  const added = withSplitProductAttributes(editor, env.source, patched =>
+    buildPiece(patched, anchor, env, chain.elementType, cut, geo.thickness, originZ, hanging, savedCommon.length > 0));
+  preserveSplitParentPlacement(env, added.expressId, parent);
   const origin = chain.placementOrigin;
   const emitted = emitClippedProfile(editor, kept, origin, originZ - origin[2], env.lengthUnitScale, hanging);
   editor.setPositionalAttribute(chain.extrudedSolidId, 0, `#${emitted.profile}`);
   editor.setPositionalAttribute(chain.extrudedSolidId, 1, `#${emitted.solidPosition}`);
   editor.setPositionalAttribute(chain.extrudedSolidId, 2, `#${emitted.direction}`);
   reassignHostedOpeningsInStore(dataStore, editor, expressId, moves.map(move => ({ ...move, hostId: added.expressId })));
+  attachSavedSpaceCommon(editor, anchor.ownerHistoryId, [added.expressId], savedCommon, env.guidRandom);
   cloneElementMetadata(dataStore, view, editor, expressId, [added.expressId], env.guidRandom);
+  if (chain.elementType === 'IfcSpace') {
+    carrySpaceCommonProperties(dataStore, editor, expressId, [added.expressId], env.external, savedCommon.length > 0, env.guidRandom);
+    // Slab and wall quantities are derived from the body; a space stores its own, so both pieces get the areas of their outlines.
+    for (const [id, outline] of [[expressId, kept], [added.expressId, cut]] as const) {
+      const area = polygonArea(outline), perimeter = polygonPerimeter(outline);
+      setSpaceAreasInStore(dataStore, editor, id, { grossArea: area, netArea: area, grossPerimeter: perimeter, netPerimeter: perimeter }, geo.thickness, id !== expressId);
+    }
+  }
   const [leftId, rightId] = keepFirst === leftIsFirst ? [expressId, added.expressId] : [added.expressId, expressId];
   return { sourceId: expressId, addedId: added.expressId, leftId, rightId, storeyId: env.storeyExpressId, element: added.element,
     openings: { toLeft: 0, toRight: 0, skipped: 0 } };

@@ -19,12 +19,19 @@ import { discardInstancedShards } from '@/store/instancedShardQueue';
 import { fixtureModel } from '@/test/store-fixture';
 import { editable, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, SHAPE_EDITS, SHAPELESS_EDITS, wall } from '@/test/reopened-model-fixture';
 import { PdfViewExportDialog } from './PdfViewExportDialog';
+import { subscribeModelRotationSync } from './useModelRotationSync';
 
 const state = () => useViewerStore.getState();
 const place = (x: number, angle = 0) => {
   useViewerStore.setState({ modelPlacement: importPlacements(emptyPlacementState(), new Map([[MODEL, { translation: [x, 0, 0], rotation: { angle, pivot: [0, 0, 0] }, locked: false }]])) });
   const geometry = state().models.get(MODEL)?.geometryResult;
   if (geometry) modelRotationBaker.reconcile(new Map([[MODEL, { geometry, rotation: { angle, pivot: [0, 0, 0] } }]]));
+};
+/** What Exploded records for the storeys of the model. */
+const lift = (y: number) => {
+  const { ifcDataStore: store } = state().models.get(MODEL)!;
+  assert.ok(store);
+  useViewerStore.setState({ appliedEntityLevelOffsets: new Map([[MODEL, { store, offsets: new Map([[1, y]]), geometryRefs: new Map() }]]) });
 };
 const camera = {
   getPosition: () => ({ x: 5, y: 5, z: 50 }), getTarget: () => ({ x: 5, y: 0, z: 0 }), getUp: () => ({ x: 0, y: 1, z: 0 }),
@@ -49,7 +56,8 @@ beforeEach(() => {
   discardInstancedShards();
   modelRotationBaker.clear();
   for (const { id } of getToasts()) dismiss(id);
-  useViewerStore.setState({ mutationViews: new Map(), modelPlacement: emptyPlacementState() });
+  useViewerStore.setState({ mutationViews: new Map(), modelPlacement: emptyPlacementState(),
+    appliedEntityLevelOffsets: new Map(), pendingMeshTranslations: null, pendingMeshRotations: null });
   saved = 0;
   during = () => {};
   mock.method(URL, 'createObjectURL', () => { saved++; return 'blob:pdf'; });
@@ -78,6 +86,7 @@ async function dialog(): Promise<void> {
 const CHANGES: Record<string, () => void> = {
   turned: () => place(0, Math.PI / 2),
   moved: () => place(50),
+  'exploded into its storeys': () => lift(3),
   removed: () => useViewerStore.setState({ models: new Map() }),
   'meshed again': () => { state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, 3, [1, 0, 0, 1])]]])); },
   ...Object.fromEntries(Object.entries(SHAPE_EDITS).map(([what, edit]) => [what, () => edit(editable())])),
@@ -165,16 +174,37 @@ it('#14770 a view PDF is not saved when its model was turned and turned back mea
   assert.equal(saved, 0);
 });
 
-it('#14770 the dialog reads a reopened model again when it is turned while the dialog is open', async () => {
+it('#14787 the dialog exports a reopened model that is turned while the dialog is open', async () => {
   await firstOpening();
   await reopen();
   await dialog();
-  await act(async () => place(0, Math.PI / 2));
-  await until('it says why there is nothing to export', () => /“house” was turned/.test(document.body.textContent ?? ''));
-  assert.equal(exportButton()?.disabled, true);
-  await act(async () => place(0));
-  await until('heading 0', () => exportButton()?.disabled === false);
-  const before = saved;
-  await act(async () => { exportButton()!.click(); });
-  await until('saved', () => saved > before);
+  const stop = subscribeModelRotationSync();
+  try {
+    for (const angle of [Math.PI / 2, 0]) {
+      await act(async () => { await state().setModelRotation([MODEL], { angle, pivot: [0, 0, 0] }); });
+      await until(`heading ${angle}`, () => exportButton()?.disabled === false);
+      const before = saved;
+      await act(async () => { exportButton()!.click(); });
+      await until(`saved at heading ${angle}`, () => saved > before);
+      assert.equal(state().models.get(MODEL)?.geometryResult?.meshes.length, 3, 'its shapes are in memory now');
+      await closed();
+      if (angle) await dialog();
+    }
+  } finally { stop(); }
 });
+
+for (const [what, before, whileOpen] of [
+  ['the storeys are exploded', () => {}, () => lift(3)],
+  ['a waiting move reaches the shapes', () => state().setPendingMeshTranslations(new Map([[1, [0, 2, 0]]])), () => state().clearPendingMeshTranslations()],
+  ['a waiting turn reaches the shapes', () => state().setPendingMeshRotations(new Map([[1, { angle: 1, pivot: [0, 0, 0] }]])), () => state().clearPendingMeshRotations()],
+] satisfies [string, () => void, () => void][]) {
+  it(`#14845 the view PDF can still be saved in an open dialog after ${what}`, async () => {
+    await firstOpening();
+    before();
+    await dialog();
+    await act(async () => whileOpen());
+    await act(async () => { exportButton()!.click(); });
+    await until('an outcome', () => getToasts().length > 0);
+    assert.equal(saved, 1, getToasts()[0].message);
+  });
+}

@@ -25,7 +25,9 @@
  * shared one.
  */
 
-import type { IfcAttributeValue, StoreEditor } from '@ifc-lite/mutations';
+import { copiedAttributes } from './schema-attributes.js';
+import { stepText } from './_emit-helpers.js';
+import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { remapRefs, type LiveRead } from './copy-frame.js';
 import { asRef, refList } from './style-entity-reader.js';
@@ -56,7 +58,15 @@ export function cloneShape(ctx: ShapeCopyContext, shapeId: number | null, mode: 
   const created = (id: number) => view.getNewEntity(id) !== null && !view.isDeleted(id);
   const records = new Map<number, { type: string; attributes: readonly unknown[] } | null>();
   const record = (id: number) => {
-    if (!records.has(id)) records.set(id, created(id) ? ctx.read(id) : mode !== 'shared' ? readFileRecord(ctx.store, view, id) : null);
+    if (!records.has(id)) {
+      // File records retain their lexical kinds. The live reader returns decoded text.
+      if (created(id)) {
+        const rec = ctx.read(id);
+        records.set(id, rec && { type: rec.type, attributes: copiedAttributes(rec.type, rec.attributes, ctx.store.schemaVersion) });
+      } else {
+        records.set(id, mode !== 'shared' ? readFileRecord(ctx.store, view, id) : null);
+      }
+    }
     return records.get(id)!;
   };
   // `'shared'` keeps copying exactly what it always has: the session's own records.
@@ -96,7 +106,7 @@ export function cloneShape(ctx: ShapeCopyContext, shapeId: number | null, mode: 
     const styledItem = ctx.styledBy.get(from);
     const style = styledItem === undefined ? null : ctx.read(styledItem);
     // IfcStyledItem(Item, Styles, Name): the same styles, on the copied item.
-    if (style) ctx.editor.addEntity('IfcStyledItem', [`#${to}`, refList(style.attributes[1]).map((id) => `#${id}`), (style.attributes[2] ?? null) as IfcAttributeValue]);
+    if (style) ctx.editor.addEntity('IfcStyledItem', [`#${to}`, refList(style.attributes[1]).map((id) => `#${id}`), stepText(style.attributes[2])]);
   }
   return copies.get(shapeId) ?? null;
 }

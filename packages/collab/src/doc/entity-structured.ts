@@ -11,7 +11,11 @@ import {
   type PropertyValue,
 } from './schema.js';
 import { noteChild } from './child-history.js';
-import { assertStructuredName, getEntity } from './entity-core.js';
+import { declareQuantity, forgetQuantity, type QuantityDeclaration } from './quantity-types.js';
+import { assertStructuredName, getEntity, SPACE_QUANTITIES } from './entity-core.js';
+import { isOlderAttributeEdit } from '../snapshot/older-attribute-edits.js';
+
+const CANONICAL_PROP_PREFIX = 'bsi::ifc::prop::';
 
 /* ------------------------------------------------------------------ */
 /* Attributes                                                          */
@@ -26,6 +30,19 @@ export function setAttribute(doc: Y.Doc, path: string, name: string, value: unkn
   if (!entity) throw new Error(`@ifc-lite/collab: entity "${path}" not found`);
   const attrs = entity.get(ENTITY_KEY.ATTRIBUTES) as Y.Map<unknown> | undefined;
   if (!attrs) throw new Error(`@ifc-lite/collab: entity "${path}" missing attributes map`);
+  if (name.startsWith(CANONICAL_PROP_PREFIX)) {
+    const plain = name.slice(CANONICAL_PROP_PREFIX.length);
+    if (attrs.has(plain)) {
+      const snapshot = attrs.toJSON();
+      if (snapshot['bsi::ifc::class'] && isOlderAttributeEdit(snapshot, plain, snapshot[plain])) {
+        doc.transact(() => {
+          attrs.set(name, value);
+          attrs.delete(plain);
+        });
+        return;
+      }
+    }
+  }
   attrs.set(name, value);
 }
 
@@ -115,6 +132,20 @@ export function moveEntity(
   });
 }
 
+/**
+ * Note on an entity that one of its sets was emptied (#15606). An emptied set keeps its map, since another peer may be
+ * adding to that very map. So a set that was emptied and filled again looks like one with a few members edited, and
+ * only this number, one higher each time, says that it was replaced. An undo puts the lower number back.
+ *
+ * Like the placement notes in `meta` it stays in the room: no snapshot has it. The viewer reads the key in
+ * `remote-set-events.ts`.
+ */
+function noteEmptied(entity: Y.Map<unknown>, bucket: string, setName: string): void {
+  const meta = entity.get(ENTITY_KEY.META) as Y.Map<unknown> | undefined;
+  const key = `setEmptied::${bucket}::${setName}`, times = meta?.get(key);
+  meta?.set(key, (typeof times === 'number' ? times : 0) + 1);
+}
+
 /* ------------------------------------------------------------------ */
 /* Property sets                                                        */
 /* ------------------------------------------------------------------ */
@@ -142,20 +173,21 @@ export function setPropertyValue(
   pset.set(propName, value);
 }
 
+/** Delete a property. The set's map stays when it was the last one: a peer may be adding to it (#15606). */
 export function deletePropertyValue(
   doc: Y.Doc,
   path: string,
   psetName: string,
   propName: string,
 ): boolean {
-  const psets = getEntity(doc, path)?.get(ENTITY_KEY.PSETS) as
-    | Y.Map<Y.Map<PropertyValue>>
-    | undefined;
+  const entity = getEntity(doc, path);
+  const psets = entity?.get(ENTITY_KEY.PSETS) as Y.Map<Y.Map<PropertyValue>> | undefined;
   const pset = psets?.get(psetName);
-  if (!pset || !pset.has(propName)) return false;
-  pset.delete(propName);
-  // Clean up empty psets.
-  if (pset.size === 0) psets!.delete(psetName);
+  if (!entity || !pset || !pset.has(propName)) return false;
+  doc.transact(() => {
+    pset.delete(propName);
+    if (pset.size === 0) noteEmptied(entity, ENTITY_KEY.PSETS, psetName);
+  });
   return true;
 }
 
@@ -181,6 +213,8 @@ export function setQuantityValue(
   qsetName: string,
   qtyName: string,
   value: number,
+  /** What the number measures. Without it, whatever was noted before no longer holds. */
+  declaration?: QuantityDeclaration,
 ): void {
   assertStructuredName('quantity set name', qsetName);
   assertStructuredName('quantity name', qtyName);
@@ -194,22 +228,27 @@ export function setQuantityValue(
     qsets.set(qsetName, qset);
   }
   qset.set(qtyName, value);
+  if (declaration) declareQuantity(doc, path, qsetName, qtyName, value, declaration);
+  else forgetQuantity(doc, path, qsetName, qtyName);
 }
 
+/** Delete a quantity. As with a property, the set's map stays (#15606). */
 export function deleteQuantityValue(
   doc: Y.Doc,
   path: string,
   qsetName: string,
   qtyName: string,
 ): boolean {
-  const qsets = getEntity(doc, path)?.get(ENTITY_KEY.QUANTITIES) as
-    | Y.Map<Y.Map<number>>
-    | undefined;
+  const entity = getEntity(doc, path);
+  const qsets = entity?.get(ENTITY_KEY.QUANTITIES) as Y.Map<Y.Map<number>> | undefined;
   const qset = qsets?.get(qsetName);
-  if (!qset || !qset.has(qtyName)) return false;
-  qset.delete(qtyName);
-  // Clean up empty qsets, mirroring deletePropertyValue.
-  if (qset.size === 0) qsets!.delete(qsetName);
+  if (!entity || !qset || !qset.has(qtyName)) return false;
+  doc.transact(() => {
+    qset.delete(qtyName);
+    forgetQuantity(doc, path, qsetName, qtyName);
+    // A space has its set from the start and never lost the map, so its members are always compared one by one.
+    if (qset.size === 0 && qsetName !== SPACE_QUANTITIES) noteEmptied(entity, ENTITY_KEY.QUANTITIES, qsetName);
+  });
   return true;
 }
 

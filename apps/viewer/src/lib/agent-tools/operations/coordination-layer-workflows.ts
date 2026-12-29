@@ -4,6 +4,7 @@
 import { useViewerStore } from '@/store';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { getBrowserLayerStore } from '@/lib/layers/browser-store';
+import { layerEntityId } from '@/lib/layers/stack';
 import { coordinationComposition } from '@/services/coordination-loader';
 import { coordination, idSchema, withLayerRegistry } from './coordination-common';
 import { emptySchema } from './contract';
@@ -61,10 +62,10 @@ export const coordinationLayerWorkflowOperations = [
   coordination<{ ref_name: string; expected_ref_json: string }>('layers.loadLocalRef', 'Load one exact native local ref through the canonical federated IFCX loader, retaining native composition diagnostics.', ['configuration', 'view'], {
     type: 'object', properties: { ref_name: short, expected_ref_json: { type: 'string', maxLength: 1000000 } }, required: ['ref_name', 'expected_ref_json'], additionalProperties: false,
   }, async (i, c) => {
-    const [{ refStackFiles }, store, { collectChangedModels, totalChangeCount }] = await Promise.all([import('@/lib/layers/merge'), getBrowserLayerStore(), import('@/lib/export/model-changes')]); const host = coordinationComposition();
+    const [{ refStackFiles }, store, { unexportedEdits }] = await Promise.all([import('@/lib/layers/merge'), getBrowserLayerStore(), import('@/lib/export/unexported-edits')]); const host = coordinationComposition();
     const checkAdmission = () => {
       if (JSON.stringify(store.getRef(i.ref_name) ?? null) !== i.expected_ref_json) throw stale('Native local ref changed.');
-      if (totalChangeCount(collectChangedModels(useViewerStore.getState())) > 0) throw unavailable('Loading a ref replaces the federation; export or discard the unexported edits first.');
+      if (unexportedEdits().count > 0) throw unavailable('Loading a ref replaces the federation; export or discard the unexported edits first.');
     };
     // The loader awaits file reads before its reset, so the check runs again right before the reset.
     return c.commitAsync(async () => {
@@ -93,7 +94,7 @@ export const coordinationLayerWorkflowOperations = [
     const client = LayerRegistryClient.fromCollabConfig(useViewerStore.getState().collabSelfToken ?? undefined);
     if (!client || client.authorizationDenied) throw unavailable('Native layer registry is unavailable.');
     return c.commit(() => {
-      if (i.action === 'comment') { const entity = useViewerStore.getState().layerStackPathToId?.get(i.entity); if (entity === undefined || !i.title.trim()) throw invalidInput('invalid-value', 'A loaded native composition path and nonempty comment title are required.'); // Both selection channels, as focusLoadReportEntity sets them, so Properties and the highlight agree.
+      if (i.action === 'comment') { const entity = layerEntityId(useViewerStore.getState(), i.entity); if (entity === undefined || !i.title.trim()) throw invalidInput('invalid-value', 'A loaded native composition path and nonempty comment title are required.'); // Both selection channels, as focusLoadReportEntity sets them, so Properties and the highlight agree.
         const state = useViewerStore.getState(); state.setSelectedEntityIds([]); state.setSelectedEntityId(entity); state.setSelectedEntity(resolveEntityRef(entity)); }
       const candidate = { id: crypto.randomUUID(), candidateId: i.candidate_id, refName: i.ref_name, action: i.action, entity: i.entity, title: i.title, description: i.description, withViewpoint: i.with_viewpoint }; useLayerAutomationReview.setState({ candidate }); useViewerStore.getState().openWorkspacePanel('layers'); return { state: 'waiting-for-approval', candidate };
     });

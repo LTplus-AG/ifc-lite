@@ -46,6 +46,9 @@
  * another machine. Format 1 files read as format 2 with no tags.
  */
 
+import { featureFailure } from '../feature-refusals.js';
+import { startupFailure } from '../startup-refusals.js';
+import type { FailedResult } from '../refusal.js';
 import { computeSourceFingerprint } from '@ifc-lite/cache';
 import type { FederatedModel } from '../../store/types.js';
 import type { ModelTag } from '@ifc-lite/rules';
@@ -182,7 +185,7 @@ export function serializeFederationSetupFile(setup: FederationSetupFile): string
 
 export type FederationSetupParseResult =
   | { ok: true; setup: FederationSetupFile }
-  | { ok: false; error: string };
+  | FailedResult;
 
 /**
  * Parse and strictly validate a federation setup file. Fails loudly (returns
@@ -195,28 +198,25 @@ export function parseFederationSetupFile(raw: string): FederationSetupParseResul
   try {
     json = JSON.parse(raw);
   } catch {
-    return { ok: false, error: 'Not valid JSON.' };
+    return startupFailure('notJson');
   }
   if (typeof json !== 'object' || json === null || Array.isArray(json)) {
-    return { ok: false, error: 'Expected a JSON object at the top level.' };
+    return featureFailure('setup.notObject');
   }
   const obj = json as Record<string, unknown>;
 
   if (typeof obj.formatVersion !== 'number' || !READABLE_FORMAT_VERSIONS.includes(obj.formatVersion)) {
-    return {
-      ok: false,
-      error: `Unsupported federation setup version: ${JSON.stringify(obj.formatVersion)} (expected ${READABLE_FORMAT_VERSIONS.join(' or ')}).`,
-    };
+    return featureFailure('setup.version', { version: String(JSON.stringify(obj.formatVersion)), oldest: READABLE_FORMAT_VERSIONS[0], newest: READABLE_FORMAT_VERSIONS[READABLE_FORMAT_VERSIONS.length - 1] });
   }
   const tagsResult = parseSetupTags(obj.formatVersion, obj.tags);
   if (!tagsResult.ok) return tagsResult;
   const tags = tagsResult.tags;
   const declaredTagIds = new Set(tags.map((t) => t.id));
   if (!Array.isArray(obj.slots)) {
-    return { ok: false, error: '"slots" must be an array.' };
+    return featureFailure('field.array', { field: '"slots"' });
   }
   if (obj.slots.length === 0) {
-    return { ok: false, error: 'A federation setup with zero model slots is not valid.' };
+    return featureFailure('setup.noSlots');
   }
 
   const slots: FederationSetupSlot[] = [];
@@ -224,35 +224,35 @@ export function parseFederationSetupFile(raw: string): FederationSetupParseResul
   for (let i = 0; i < obj.slots.length; i++) {
     const raw = obj.slots[i];
     if (typeof raw !== 'object' || raw === null) {
-      return { ok: false, error: `slots[${i}] is not an object.` };
+      return featureFailure('field.object', { field: `slots[${i}]` });
     }
     const s = raw as Record<string, unknown>;
     if (typeof s.name !== 'string' || s.name.length === 0) {
-      return { ok: false, error: `slots[${i}].name must be a non-empty string.` };
+      return featureFailure('field.text', { field: `slots[${i}].name` });
     }
     if (typeof s.fileSize !== 'number' || !Number.isFinite(s.fileSize) || s.fileSize < 0) {
-      return { ok: false, error: `slots[${i}].fileSize must be a non-negative number.` };
+      return featureFailure('field.size', { field: `slots[${i}].fileSize` });
     }
     if (s.fingerprintHex !== null && typeof s.fingerprintHex !== 'string') {
-      return { ok: false, error: `slots[${i}].fingerprintHex must be a string or null.` };
+      return featureFailure('field.textOrNull', { field: `slots[${i}].fingerprintHex` });
     }
     if (typeof s.visible !== 'boolean') {
-      return { ok: false, error: `slots[${i}].visible must be a boolean.` };
+      return featureFailure('field.flag', { field: `slots[${i}].visible` });
     }
     if (typeof s.collapsed !== 'boolean') {
-      return { ok: false, error: `slots[${i}].collapsed must be a boolean.` };
+      return featureFailure('field.flag', { field: `slots[${i}].collapsed` });
     }
     if (typeof s.anchor !== 'boolean') {
-      return { ok: false, error: `slots[${i}].anchor must be a boolean.` };
+      return featureFailure('field.flag', { field: `slots[${i}].anchor` });
     }
     if (s.anchor) anchorCount += 1;
-    const tagIds = parseSlotTagIds(obj.formatVersion, s.tagIds, declaredTagIds);
-    if (typeof tagIds === 'string') return { ok: false, error: `slots[${i}].tagIds ${tagIds}` };
+    const tagIds = parseSlotTagIds(obj.formatVersion, s.tagIds, declaredTagIds, `slots[${i}].tagIds`);
+    if ('ok' in tagIds) return tagIds;
     const upAxis = s.gaussianUpAxis;
-    if (upAxis !== undefined && upAxis !== 'z' && upAxis !== 'y') return { ok: false, error: `slots[${i}].gaussianUpAxis must be z or y.` };
+    if (upAxis !== undefined && upAxis !== 'z' && upAxis !== 'y') return featureFailure('field.upAxis', { field: `slots[${i}].gaussianUpAxis` });
     const placement = s.gaussianPlacement;
     if (placement !== undefined && !(Array.isArray(placement) && placement.length === 16 && placement.every(Number.isFinite))) {
-      return { ok: false, error: `slots[${i}].gaussianPlacement must be 16 finite numbers.` };
+      return featureFailure('field.placement', { field: `slots[${i}].gaussianPlacement` });
     }
     slots.push({
       name: s.name,
@@ -267,34 +267,34 @@ export function parseFederationSetupFile(raw: string): FederationSetupParseResul
     });
   }
   if (anchorCount > 1) {
-    return { ok: false, error: `Exactly one slot may be the anchor; found ${anchorCount}.` };
+    return featureFailure('setup.anchors', { count: anchorCount });
   }
 
   return { ok: true, setup: { formatVersion: FEDERATION_SETUP_FORMAT_VERSION, tags, slots } };
 }
 
 /** Format 1 has no tags; format 2 must declare a well-formed, id-unique list. */
-function parseSetupTags(formatVersion: number, raw: unknown): { ok: true; tags: ModelTag[] } | { ok: false; error: string } {
+function parseSetupTags(formatVersion: number, raw: unknown): { ok: true; tags: ModelTag[] } | FailedResult {
   if (formatVersion === 1) return { ok: true, tags: [] };
-  if (!Array.isArray(raw)) return { ok: false, error: '"tags" must be an array.' };
+  if (!Array.isArray(raw)) return featureFailure('field.array', { field: '"tags"' });
   const tags: ModelTag[] = [];
   const ids = new Set<string>();
   for (let i = 0; i < raw.length; i++) {
     const tag = parseModelTag(raw[i]);
-    if (!tag) return { ok: false, error: `tags[${i}] must be { id, name, color? } with non-empty id and name.` };
-    if (ids.has(tag.id)) return { ok: false, error: `tags[${i}] repeats the id ${JSON.stringify(tag.id)}.` };
+    if (!tag) return featureFailure('field.tag', { field: `tags[${i}]` });
+    if (ids.has(tag.id)) return featureFailure('field.tagRepeated', { field: `tags[${i}]`, id: JSON.stringify(tag.id) });
     ids.add(tag.id);
     tags.push(tag);
   }
   return { ok: true, tags };
 }
 
-/** A slot's tag ids, or the reason (as a string) they are unreadable. Every id must be declared. */
-function parseSlotTagIds(formatVersion: number, raw: unknown, declared: ReadonlySet<string>): string[] | string {
+/** A slot's tag ids, or why `field` is unreadable. Every id must be declared. */
+function parseSlotTagIds(formatVersion: number, raw: unknown, declared: ReadonlySet<string>, field: string): string[] | FailedResult {
   if (formatVersion === 1) return [];
-  if (!Array.isArray(raw) || !raw.every((t) => typeof t === 'string')) return 'must be an array of strings.';
+  if (!Array.isArray(raw) || !raw.every((t) => typeof t === 'string')) return featureFailure('field.strings', { field });
   const undeclared = (raw as string[]).find((t) => !declared.has(t));
-  if (undeclared !== undefined) return `references an undeclared tag ${JSON.stringify(undeclared)}.`;
+  if (undeclared !== undefined) return featureFailure('field.tagUndeclared', { field, id: JSON.stringify(undeclared) });
   return [...new Set(raw as string[])];
 }
 

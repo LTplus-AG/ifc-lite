@@ -185,3 +185,172 @@ fn flush_band_is_read_at_the_farthest_corner_of_a_turned_frame() {
     let band = flush_band(&frame);
     assert!((band - expected).abs() <= 1.0e-3 * expected, "flush band {band}, expected {expected}");
 }
+
+/// #14571: a recess floor lying on the plane where three touching wall bodies
+/// meet (core + two split finish slabs across the footprint) has opposite-facing
+/// host faces over the same area and must not be pulled 1 mm short of the core.
+#[test]
+fn touching_three_body_recess_floor_is_not_pulled_in_14571() {
+    let mut host =
+        GeometryRouter::make_box_mesh(Point3::new(0.0, 0.0, 0.0), Point3::new(4.0, 3.0, 0.2));
+    host.merge(&GeometryRouter::make_box_mesh(
+        Point3::new(0.0, 0.0, 0.2),
+        Point3::new(1.5, 3.0, 0.212),
+    ));
+    host.merge(&GeometryRouter::make_box_mesh(
+        Point3::new(1.5, 0.0, 0.2),
+        Point3::new(4.0, 3.0, 0.212),
+    ));
+    let cutter =
+        GeometryRouter::make_box_mesh(Point3::new(1.0, 1.0, 0.2), Point3::new(2.0, 2.0, 0.212));
+    let out = GeometryRouter::extend_opening_mesh_through_host(&cutter, &host, Vector3::z());
+    let floor = out.positions.chunks_exact(3).map(|p| p[2]).fold(f32::MAX, f32::min);
+    assert!(
+        (f64::from(floor) - 0.2).abs() < 1.0e-6,
+        "recess floor at {floor}, expected full depth 0.2 (not pulled 1 mm into finish)"
+    );
+}
+
+/// #14571 audit guards: a genuine one-sided jamb — whether accompanied by a
+/// degenerate zero-area triangle on the cap, a tiny one-sided sliver smaller
+/// than the cancellation slack, or an unbalanced multi-body partial cover —
+/// must keep its jamb pull-in.
+#[test]
+fn one_sided_jamb_and_partial_touch_still_pull_in_14571() {
+    let cutter =
+        GeometryRouter::make_box_mesh(Point3::new(1.0, 1.0, 0.2), Point3::new(2.0, 2.0, 0.212));
+
+    // 1. One-sided jamb with an added degenerate triangle on the cap plane.
+    let mut degen_host =
+        GeometryRouter::make_box_mesh(Point3::new(0.0, 0.0, 0.0), Point3::new(4.0, 3.0, 0.2));
+    let base = (degen_host.positions.len() / 3) as u32;
+    let n = Vector3::new(0.0, 0.0, 1.0);
+    degen_host.add_vertex(Point3::new(1.2, 1.2, 0.2), n);
+    degen_host.add_vertex(Point3::new(1.5, 1.2, 0.2), n);
+    degen_host.add_vertex(Point3::new(1.8, 1.2, 0.2), n);
+    degen_host.add_triangle(base, base + 1, base + 2);
+    let out = GeometryRouter::extend_opening_mesh_through_host(&cutter, &degen_host, Vector3::z());
+    let floor = out.positions.chunks_exact(3).map(|p| p[2]).fold(f32::MAX, f32::min);
+    assert!(
+        (f64::from(floor) - 0.201).abs() < 1.0e-5,
+        "one-sided jamb + degenerate tri at {floor}, expected 1 mm pull-in to 0.201"
+    );
+
+    // 2. Tiny one-sided sliver on the cap plane (area ~1e-6 m² < slack) over
+    // solid host material 2 mm behind the cap (inside `probe_offset` = 4 mm,
+    // outside `cap_band` = 1 mm): no opposite-facing face exists, so
+    // `between_solids` must not treat it as balanced.
+    let mut sliver_host =
+        GeometryRouter::make_box_mesh(Point3::new(0.0, 0.0, 0.0), Point3::new(4.0, 3.0, 0.198));
+    sliver_host.merge(&GeometryRouter::make_box_mesh(
+        Point3::new(1.0, 1.0, 0.198),
+        Point3::new(1.000001, 2.0, 0.2),
+    ));
+    let out =
+        GeometryRouter::extend_opening_mesh_through_host(&cutter, &sliver_host, Vector3::z());
+    let floor = out.positions.chunks_exact(3).map(|p| p[2]).fold(f32::MAX, f32::min);
+    assert!(
+        (f64::from(floor) - 0.201).abs() < 1.0e-5,
+        "tiny one-sided jamb sliver at {floor}, expected 1 mm pull-in to 0.201"
+    );
+
+    // 3. Unbalanced multi-body partial cover (two split slabs covering only
+    // x <= 1.5 of the [1.0, 2.0] footprint): neither `paired_exact_jambs` nor
+    // `between_solids` rescues it, so the cap stays a jamb.
+    let mut partial_host =
+        GeometryRouter::make_box_mesh(Point3::new(0.0, 0.0, 0.0), Point3::new(4.0, 3.0, 0.2));
+    partial_host.merge(&GeometryRouter::make_box_mesh(
+        Point3::new(0.0, 0.0, 0.2),
+        Point3::new(1.25, 3.0, 0.212),
+    ));
+    partial_host.merge(&GeometryRouter::make_box_mesh(
+        Point3::new(1.25, 0.0, 0.2),
+        Point3::new(1.5, 3.0, 0.212),
+    ));
+    let out =
+        GeometryRouter::extend_opening_mesh_through_host(&cutter, &partial_host, Vector3::z());
+    let floor = out.positions.chunks_exact(3).map(|p| p[2]).fold(f32::MAX, f32::min);
+    assert!(
+        (f64::from(floor) - 0.201).abs() < 1.0e-5,
+        "unbalanced partial multi-body cover at {floor}, expected 1 mm pull-in to 0.201"
+    );
+
+    // 4. Disjoint opposite-facing faces with identical total area (0.375 m²)
+    // and identical centroid (1.5, 1.5) over the [1, 2]² cutter footprint:
+    // core x in [1.3125, 1.6875] ending at z = 0.2, two strips x in [1, 1.1875]
+    // and [1.8125, 2] starting at z = 0.2. Because the faces do not cover the
+    // same 2D region, the real jamb on the core must stay pulled in.
+    let mut disjoint_host = GeometryRouter::make_box_mesh(
+        Point3::new(1.3125, 1.0, 0.0),
+        Point3::new(1.6875, 2.0, 0.2),
+    );
+    disjoint_host.merge(&GeometryRouter::make_box_mesh(
+        Point3::new(1.0, 1.0, 0.2),
+        Point3::new(1.1875, 2.0, 0.212),
+    ));
+    disjoint_host.merge(&GeometryRouter::make_box_mesh(
+        Point3::new(1.8125, 1.0, 0.2),
+        Point3::new(2.0, 2.0, 0.212),
+    ));
+    let out = GeometryRouter::extend_opening_mesh_through_host(&cutter, &disjoint_host, Vector3::z());
+    let floor = out.positions.chunks_exact(3).map(|p| p[2]).fold(f32::MAX, f32::min);
+    assert!(
+        (f64::from(floor) - 0.201).abs() < 1.0e-5,
+        "disjoint equal-area/centroid faces at {floor}, expected 1 mm pull-in to 0.201"
+    );
+
+    // 5. Separate isolated 10 mm × 10 mm one-sided jamb (`[1.495, 1.505]²`,
+    // area 1e-4 m²) under the probe, 245 mm away from a paired `[1, 1.25] ×
+    // [1, 2]` patch (area 0.25 m²): local coverage within `flush_band` must
+    // reject the unmatched post and keep the 1 mm pull-in.
+    let mut isolated_post_host =
+        GeometryRouter::make_box_mesh(Point3::new(0.0, 0.0, 0.0), Point3::new(3.0, 3.0, 0.198));
+    isolated_post_host.merge(&GeometryRouter::make_box_mesh(
+        Point3::new(1.0, 1.0, 0.198),
+        Point3::new(1.25, 2.0, 0.2),
+    ));
+    isolated_post_host.merge(&GeometryRouter::make_box_mesh(
+        Point3::new(1.0, 1.0, 0.2),
+        Point3::new(1.25, 2.0, 0.212),
+    ));
+    isolated_post_host.merge(&GeometryRouter::make_box_mesh(
+        Point3::new(1.495, 1.495, 0.198),
+        Point3::new(1.505, 1.505, 0.2),
+    ));
+    let out = GeometryRouter::extend_opening_mesh_through_host(
+        &cutter,
+        &isolated_post_host,
+        Vector3::z(),
+    );
+    let floor = out.positions.chunks_exact(3).map(|p| p[2]).fold(f32::MAX, f32::min);
+    assert!(
+        (f64::from(floor) - 0.201).abs() < 1.0e-5,
+        "isolated one-sided post beside paired patch at {floor}, expected 1 mm pull-in to 0.201"
+    );
+}
+
+/// #14571: a sub-millimetre finish (0.8 mm, z in [0.2, 0.2008]) places its
+/// outer face inside `cap_band` (1 mm) of the floor plane z = 0.2, yet outside
+/// `flush_band` (~61 µm). That separate outer plane must not veto the paired
+/// three-body interface at z = 0.2.
+#[test]
+fn sub_mm_three_body_finish_outer_face_does_not_veto_floor_14571() {
+    let mut host =
+        GeometryRouter::make_box_mesh(Point3::new(0.0, 0.0, 0.0), Point3::new(4.0, 3.0, 0.2));
+    host.merge(&GeometryRouter::make_box_mesh(
+        Point3::new(0.0, 0.0, 0.2),
+        Point3::new(1.5, 3.0, 0.2008),
+    ));
+    host.merge(&GeometryRouter::make_box_mesh(
+        Point3::new(1.5, 0.0, 0.2),
+        Point3::new(4.0, 3.0, 0.2008),
+    ));
+    let cutter =
+        GeometryRouter::make_box_mesh(Point3::new(1.0, 1.0, 0.2), Point3::new(2.0, 2.0, 0.2008));
+    let out = GeometryRouter::extend_opening_mesh_through_host(&cutter, &host, Vector3::z());
+    let floor = out.positions.chunks_exact(3).map(|p| p[2]).fold(f32::MAX, f32::min);
+    assert!(
+        (f64::from(floor) - 0.2).abs() < 1.0e-6,
+        "sub-mm finish floor at {floor}, expected full depth 0.2 (not 0.2 mm pull-in)"
+    );
+}

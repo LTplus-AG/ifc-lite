@@ -7,7 +7,7 @@ use crate::services::data_model::{DataModel, MaterialAssociation, Property, Prop
 use arrow::array::{Array, BooleanArray, Float64Array};
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
-fn read_section(section: &[u8]) -> RecordBatch {
+pub(super) fn read_section(section: &[u8]) -> RecordBatch {
     let reader = ParquetRecordBatchReaderBuilder::try_new(bytes::Bytes::copy_from_slice(section))
         .expect("parquet reader")
         .build()
@@ -17,7 +17,7 @@ fn read_section(section: &[u8]) -> RecordBatch {
 }
 
 /// Split the combined data-model payload into its length-prefixed sections.
-fn split_sections(payload: &[u8]) -> Vec<Vec<u8>> {
+pub(super) fn split_sections(payload: &[u8]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     let mut offset = 0usize;
     while offset + 4 <= payload.len() {
@@ -182,21 +182,16 @@ fn serializes_and_reads_back_property_values_json() {
             pset_id: 42,
             pset_name: "Pset_WallCommon".into(),
             properties: vec![
-                Property {
-                    property_name: "AcousticRating".into(),
-                    property_value: "R1, R2".into(),
-                    property_type: "string".into(),
-                    data_type: None,
-                    data_type_mixed: true,
-                    values: Some(vec!["R1".into(), "R2".into()]),
+                {
+                    let mut prop = Property::new("AcousticRating", "R1, R2", "string");
+                    prop.data_type_mixed = true;
+                    prop.values = Some(vec!["R1".into(), "R2".into()]);
+                    prop
                 },
-                Property {
-                    property_name: "FireRating".into(),
-                    property_value: "REI 120".into(),
-                    property_type: "string".into(),
-                    data_type: Some("IFCLABEL".into()),
-                    data_type_mixed: false,
-                    values: None,
+                {
+                    let mut prop = Property::new("FireRating", "REI 120", "string");
+                    prop.data_type = Some("IFCLABEL".into());
+                    prop
                 },
             ],
         }],

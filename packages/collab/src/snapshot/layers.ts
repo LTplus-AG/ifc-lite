@@ -5,25 +5,16 @@
 /**
  * Per-user layer extraction.
  *
- * Composed with the baseline they fork from, these layers reproduce the
- * full live state — that's the IFCX layer composition contract from spec
- * §2 / §10.
- *
- * v0.1 strategy: "snapshot of current state, scoped to one client" by
- * applying the *full* update history to a fresh replay doc, not just the
- * post-baseline diff. The diff-only approach can't render IFCX nodes for
- * entities created before the baseline (their parent struct isn't in the
- * filtered update). The full-history approach correctly renders any
- * entity the client has touched, with all of that client's writes
- * reflected — at the cost of also including their pre-baseline writes.
- *
- * v0.7 (branching) introduces a proper layer composer that produces
- * minimal-diff layers; the v0.1 implementation is the foundation.
+ * A layer includes the client's surviving writes, including those made
+ * before the baseline. Yjs records who inserted each item, but its delete
+ * set does not identify who removed a value. This is a snapshot of current
+ * contributions, not a history of edits or a differential against a fork.
  */
 
 import type { IfcxFile } from '@ifc-lite/ifcx';
 import * as Y from 'yjs';
 import { createCollabDoc } from '../doc/schema.js';
+import { readableLayer, readableSnapshot } from './readable.js';
 import { snapshotToIfcx, type SnapshotOptions } from './to-ifcx.js';
 
 export interface LayerExtractionOptions {
@@ -45,10 +36,9 @@ export function captureBaseline(doc: Y.Doc): Uint8Array {
 /**
  * Extract a per-user IFCX layer from `doc`.
  *
- * Replays `doc`'s full state filtered by `clientId` onto a fresh doc and
- * snapshots that. The resulting IFCX is a complete description of every
- * entity the chosen client touched, with that client's view of the
- * attributes.
+ * A write can depend on another client's parent map or on an earlier
+ * value of the same key. Integrate all dependencies before selecting the
+ * client's entries so a missing dependency cannot block later writes.
  *
  * `baseline` is currently unused at the per-write level (the v0.1
  * limitation noted above) but kept in the signature so callers don't have
@@ -60,17 +50,42 @@ export function extractUserLayer(
   options: LayerExtractionOptions = {},
 ): IfcxFile {
   void baseline;
-  const fullUpdate = Y.encodeStateAsUpdate(doc);
-  const filtered =
-    options.clientId !== undefined ? filterUpdateByClient(fullUpdate, options.clientId) : fullUpdate;
+  if (options.clientId === undefined) return readableSnapshot(snapshotToIfcx(doc, options.snapshot));
 
   const replay = createCollabDoc({ gc: false });
-  if (filtered.byteLength > 0) {
-    Y.applyUpdate(replay, filtered);
+  try {
+    Y.applyUpdate(replay, Y.encodeStateAsUpdate(doc));
+    retainClientWrites(replay, options.clientId);
+    const layer = snapshotToIfcx(replay, { author: `client-${options.clientId}`, ...options.snapshot });
+    return readableLayer(layer, snapshotToIfcx(doc, options.snapshot));
+  } finally {
+    replay.destroy();
   }
-  return snapshotToIfcx(replay, {
-    author: options.clientId !== undefined ? `client-${options.clientId}` : undefined,
-    ...options.snapshot,
+}
+
+/**
+ * Keep just the containers needed to reach live items by this client.
+ * Item ids survive replay, including in nested maps and arrays. Deleting
+ * an enclosing type also deletes its contents, so mark ancestors first.
+ * Only ever run this on the disposable copy.
+ */
+function retainClientWrites(replay: Y.Doc, clientId: number): void {
+  const parents = new Set<Y.Item>();
+  for (const item of replay.store.clients.get(clientId) ?? []) {
+    if (!(item instanceof Y.Item) || item.deleted) continue;
+    let parent = item.parent;
+    while (parent instanceof Y.AbstractType && parent._item && !parents.has(parent._item)) {
+      parents.add(parent._item);
+      parent = parent._item.parent;
+    }
+  }
+  replay.transact(transaction => {
+    for (const [author, items] of replay.store.clients) {
+      if (author === clientId) continue;
+      for (const item of items) {
+        if (item instanceof Y.Item && !item.deleted && !parents.has(item)) item.delete(transaction);
+      }
+    }
   });
 }
 

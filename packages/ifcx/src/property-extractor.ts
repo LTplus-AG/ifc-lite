@@ -9,13 +9,17 @@
 
 import type { ComposedNode } from './types.js';
 import { ATTR, IFCLITE_ATTR, isTypedPropertyValue, parseV5aKey } from './types.js';
+import { isQuantityProperty, quantityTypeOf } from './quantity-records.js';
 import { mirroredFlatPropertyKeys } from './flat-property-mirror.js';
 import { embeddedDefinitionReader } from './param/embedded-definitions.js';
-import { PARAMETER_VALUES_SET } from '@ifc-lite/mutations';
+import { parseUserKey } from './user-key.js';
+import { PARAMETER_VALUES_SET } from '@ifc-lite/data';
 import { EXPORTED_VALUES_PREFIX, PARAM_PREFIX, parameterValueReader, withoutStatedValues } from './param/parameter-values.js';
 
-export { mirroredFlatPropertyKeys };
+export { isQuantityProperty, mirroredFlatPropertyKeys };
 import {
+  holdsInteger,
+  largeIntegerDigits,
   StringTable,
   PropertyTableBuilder,
   PropertyValueType,
@@ -215,10 +219,13 @@ function groupAttributesByNamespace(
     // v5a keys carry the authored set name (`Pset_WallCommon`) — keep it
     // exact so consumers that match on real IFC pset names (e.g.
     // whereProperty) find these properties, mirroring the quantity
-    // extractor. Other namespaces keep the display formatting.
+    // extractor. A `user::` set shows its exact name too, after "User", so that
+    // no two of them become one (#15572). Other namespaces keep the display
+    // formatting.
     const v5a = parseV5aKey(key);
-    const psetName = v5a ? v5a.setName : formatNamespace(namespace);
-    const memberName = v5a ? v5a.name : propName;
+    const user = parseUserKey(key);
+    const psetName = v5a ? v5a.setName : user ? `User ${user.setName}` : formatNamespace(namespace);
+    const memberName = (v5a ?? user)?.name ?? propName;
 
     if (!grouped.has(psetName)) {
       grouped.set(psetName, new Map());
@@ -275,6 +282,8 @@ function convertPropertyValue(value: unknown): {
 } {
   // Typed records (#1031) expose their actual scalar, not a JSON blob.
   if (isTypedPropertyValue(value)) {
+    const digits = holdsInteger(value.type) ? largeIntegerDigits(value.value) : null;
+    if (digits !== null) return { propType: PropertyValueType.Integer, propValue: digits };
     return convertPropertyValue(value.value);
   }
 
@@ -332,7 +341,8 @@ function convertPropertyValue(value: unknown): {
  * with (#1031): `Pset_*` members are properties no matter what they're
  * called (IFC psets legitimately hold `Length`/`Area`/… properties),
  * `Qto_*` members are quantities, and custom sets route typed records to
- * properties and raw numbers to quantities. Keys outside v5a keep the
+ * properties and raw numbers to quantities. A record that names a quantity
+ * type (`IfcQuantityLength`) is a quantity in any set. Keys outside v5a keep the
  * legacy quantity-like-name heuristic.
  */
 export function routesToQuantityTable(key: string, value: unknown): boolean {
@@ -341,48 +351,10 @@ export function routesToQuantityTable(key: string, value: unknown): boolean {
   if (typeof effective !== 'number') return false;
   const v5a = parseV5aKey(key);
   if (v5a) {
+    if (quantityTypeOf(value) !== undefined) return true;
     if (v5a.setName.startsWith('Pset_')) return false;
     if (v5a.setName.startsWith('Qto_')) return true;
     return !isTypedPropertyValue(value);
   }
   return isQuantityProperty(key.split('::').pop() ?? '');
-}
-
-export function isQuantityProperty(propName: string): boolean {
-  // Exact matches for common quantity names
-  const exactQuantityNames = new Set([
-    'Volume',
-    'Area',
-    'Length',
-    'Width',
-    'Height',
-    'Depth',
-    'Thickness',
-    'Weight',
-    'Mass',
-    'Count',
-    'Perimeter',
-    'CrossSectionArea',
-  ]);
-
-  // Suffix patterns for compound quantity names
-  const suffixPatterns = [
-    'Volume',
-    'Area',
-    'Length',
-    'Weight',
-    'Mass',
-    'Count',
-    'Perimeter',
-  ];
-
-  // Check exact match
-  if (exactQuantityNames.has(propName)) {
-    return true;
-  }
-
-  // Check suffix patterns (e.g., GrossArea, NetVolume, SideArea)
-  return suffixPatterns.some(pattern =>
-    propName.endsWith(pattern) && propName !== pattern
-  );
 }

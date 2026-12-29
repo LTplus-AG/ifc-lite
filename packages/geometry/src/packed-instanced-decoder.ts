@@ -31,6 +31,9 @@
  *         indices stay local to each template's vertex range (0-based).
  *         The encoders give each template its own range in each pool; the reader
  *         only checks that all templates together read no more than a pool holds.
+ *   Trailers, each optional, in this order; a reader that does not know them
+ *         stops at the end of the pools: the `IFNL` template keys, then the
+ *         `IFNO` own-order mark (magic, version).
  *
  * VERSIONING: APPEND-ONLY FIELDS AND A STRIDE THE READER READS.
  *
@@ -114,6 +117,9 @@ export interface DecodedInstance {
   color: [number, number, number, number];
   /** Row-major mat4 mapping the template's world geometry onto this occurrence. */
   transform: Float32Array;
+  /** Added to the translation in f64, native IFC frame: a move of the occurrence that f32 could not hold at
+   *  national-grid coordinates. Never in a shard; set by a host that moved the occurrence since. */
+  offset?: readonly [number, number, number];
   /** The `IfcRepresentationItem` this occurrence's geometry was tessellated
    *  from, so a host can drill from a rendered instanced piece back to the
    *  entity in the IFC source. Undefined when the shard's stride declares no
@@ -149,10 +155,19 @@ export interface DecodedInstancedShard {
    *  has no trailer. Records of one model sharing a key are one template: a
    *  consumer may draw them as one (the renderer's keyed slots). */
   templateKeys?: string[];
+  /** Every template lists its triangles in the order of the shape itself (the
+   *  `IFNO` mark), so an occurrence whose transform mirrors has them reversed.
+   *  Undefined on a shard without the mark: which order its mirrored
+   *  occurrences need is unknown, and they keep the template's. */
+  ownOrder?: true;
 }
 
 /** `"IFNL"` little-endian: the template-key trailer magic (u64 keys). */
 export const INSTANCED_KEY_TRAILER_MAGIC = 0x4946_4e4c;
+/** `"IFNO"` little-endian: the own-order mark; must match `OWN_ORDER_MAGIC` in wire.rs. */
+export const INSTANCED_OWN_ORDER_MAGIC = 0x4946_4e4f;
+/** The rule the mark states; another version is another rule and reads as unmarked. */
+export const INSTANCED_OWN_ORDER_VERSION = 1;
 
 /** Whether a payload's leading magic marks it as an instanced ("IFNS") shard. */
 export function isInstancedShard(payload: unknown): boolean {
@@ -165,11 +180,28 @@ export function isInstancedShard(payload: unknown): boolean {
   }
 }
 
+/** A shard's validated tables: its templates, and where its instance records lie. */
+export interface InstancedShardTables {
+  buffer: ArrayBuffer;
+  version: number;
+  templates: DecodedInstancedTemplate[];
+  instanceCount: number;
+  /** Byte offset of the first instance record; a multiple of 4. */
+  instanceTableOffset: number;
+  /** Bytes per instance record; a multiple of 4. */
+  instanceRecordStride: number;
+  /** Where the pools end; an optional key trailer follows. */
+  poolsEnd: number;
+}
+
+/** Byte offset of the transform (16 x f32, row-major) within an instance record. */
+export const INSTANCE_TRANSFORM_OFFSET = 24;
+
 /**
- * Decode an instanced ("IFNS") geometry shard. Throws on bad magic/version or a
- * truncated buffer.
+ * Read a shard's header and templates without materialising its occurrences.
+ * Throws on bad magic/version or a truncated buffer.
  */
-export function decodeInstancedShard(payload: unknown): DecodedInstancedShard {
+export function readInstancedShardTables(payload: unknown): InstancedShardTables {
   const buffer = toArrayBuffer(payload);
   if (buffer.byteLength < HEADER_WORDS * 4) {
     throw new Error('Instanced shard too small for header');
@@ -219,10 +251,6 @@ export function decodeInstancedShard(payload: unknown): DecodedInstancedShard {
       `Instanced shard instance stride ${instanceRecordStride} is not a multiple of 4`
     );
   }
-  const carriesItemIds = instanceRecordStride >= INSTANCE_RECORD_ITEM_ID_BYTES;
-  const carriesFinishes = instanceRecordStride >= INSTANCE_RECORD_FINISH_BYTES;
-  const carriesStyles = version >= 4 && instanceRecordStride >= INSTANCE_RECORD_FINISH_BYTES + 4;
-
   const templateTableOffset = HEADER_WORDS * 4;
   const instanceTableOffset = templateTableOffset + templateCount * TEMPLATE_RECORD_BYTES;
   const dataOffset = instanceTableOffset + instanceCount * instanceRecordStride;
@@ -242,7 +270,6 @@ export function decodeInstancedShard(payload: unknown): DecodedInstancedShard {
   const indices = new Uint32Array(buffer, indicesByteOffset, indicesLen);
 
   const view = new DataView(buffer);
-
   const templates: DecodedInstancedTemplate[] = [];
   let posRead = 0, nrmRead = 0, idxRead = 0;
   for (let t = 0; t < templateCount; t += 1) {
@@ -284,6 +311,21 @@ export function decodeInstancedShard(payload: unknown): DecodedInstancedShard {
     });
   }
 
+  return { buffer, version, templates, instanceCount, instanceTableOffset, instanceRecordStride, poolsEnd: expectedBytes };
+}
+
+/**
+ * Decode an instanced ("IFNS") geometry shard. Throws on bad magic/version or a
+ * truncated buffer.
+ */
+export function decodeInstancedShard(payload: unknown): DecodedInstancedShard {
+  const { buffer, version, templates, instanceCount, instanceTableOffset, instanceRecordStride, poolsEnd } =
+    readInstancedShardTables(payload);
+  const carriesItemIds = instanceRecordStride >= INSTANCE_RECORD_ITEM_ID_BYTES;
+  const carriesFinishes = instanceRecordStride >= INSTANCE_RECORD_FINISH_BYTES;
+  const carriesStyles = version >= 4 && instanceRecordStride >= INSTANCE_RECORD_FINISH_BYTES + 4;
+  const view = new DataView(buffer);
+
   const instances: DecodedInstance[] = [];
   for (let i = 0; i < instanceCount; i += 1) {
     const base = instanceTableOffset + i * instanceRecordStride;
@@ -302,7 +344,7 @@ export function decodeInstancedShard(payload: unknown): DecodedInstancedShard {
     ];
     const transform = new Float32Array(16);
     for (let k = 0; k < 16; k += 1) {
-      transform[k] = view.getFloat32(base + 24 + k * 4, true);
+      transform[k] = view.getFloat32(base + INSTANCE_TRANSFORM_OFFSET + k * 4, true);
     }
     // Trailing field 1, present only when the stride makes room for it; a
     // stride that reaches further still carries fields appended by a newer
@@ -334,17 +376,23 @@ export function decodeInstancedShard(payload: unknown): DecodedInstancedShard {
 
   // Optional key trailer after the pools; readers that predate it stop above.
   let templateKeys: string[] | undefined;
-  const trailerBytes = 8 + templateCount * 8;
-  if (buffer.byteLength >= expectedBytes + trailerBytes
-    && view.getUint32(expectedBytes, true) === INSTANCED_KEY_TRAILER_MAGIC
-    && view.getUint32(expectedBytes + 4, true) === templateCount) {
-    templateKeys = new Array<string>(templateCount);
-    for (let t = 0; t < templateCount; t += 1) {
-      const hi = view.getUint32(expectedBytes + 8 + t * 8, true);
-      const lo = view.getUint32(expectedBytes + 12 + t * 8, true);
+  let trailersEnd = poolsEnd;
+  const trailerBytes = 8 + templates.length * 8;
+  if (buffer.byteLength >= poolsEnd + trailerBytes
+    && view.getUint32(poolsEnd, true) === INSTANCED_KEY_TRAILER_MAGIC
+    && view.getUint32(poolsEnd + 4, true) === templates.length) {
+    templateKeys = new Array<string>(templates.length);
+    for (let t = 0; t < templates.length; t += 1) {
+      const hi = view.getUint32(poolsEnd + 8 + t * 8, true);
+      const lo = view.getUint32(poolsEnd + 12 + t * 8, true);
       templateKeys[t] = hi === 0 && lo === 0 ? '' : `${hi}:${lo}`;
     }
+    trailersEnd += trailerBytes;
   }
 
-  return { templates, instances, carriesItemIds, carriesFinishes, ...(templateKeys ? { templateKeys } : {}) };
+  const ownOrder = buffer.byteLength >= trailersEnd + 8
+    && view.getUint32(trailersEnd, true) === INSTANCED_OWN_ORDER_MAGIC
+    && view.getUint32(trailersEnd + 4, true) === INSTANCED_OWN_ORDER_VERSION;
+
+  return { templates, instances, carriesItemIds, carriesFinishes, ...(templateKeys ? { templateKeys } : {}), ...(ownOrder ? { ownOrder } : {}) };
 }

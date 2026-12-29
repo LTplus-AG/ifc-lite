@@ -61,4 +61,72 @@ describe('replaceEntityMeshesPatch (#6232)', () => {
     const next = patch.models!.get('m')!.preAlignment!;
     assert.deepEqual(next.positions.map((p) => [...p]), [[3], [42]], "entity 3's slot kept; the new mesh's slot is its pre-alignment copy");
   });
+
+  describe('pictures of image textures', () => {
+    const picture = () => ({ width: 1, height: 1 }) as ImageBitmap;
+    const textured = (expressId: number, textureId: number, url: string, textureBitmap?: ImageBitmap): MeshData => ({
+      ...mesh(expressId, 0), uvs: new Float32Array(6), textureRef: { textureId, url, repeatS: true, repeatT: true },
+      ...(textureBitmap ? { textureBitmap } : {}),
+    });
+    /** Replace `id` in `before`; the state after it. `reads` counts how often each mesh was read. */
+    const replace = (before: ReplaceMeshesState, id: number, next: MeshData, reads?: number[]): ReplaceMeshesState => {
+      if (reads) {
+        const geometry = before.geometryResult!;
+        geometry.meshes = new Proxy(geometry.meshes, {
+          get(target, key) {
+            if (typeof key === 'string' && /^\d+$/.test(key)) reads[Number(key)] = (reads[Number(key)] ?? 0) + 1;
+            return Reflect.get(target, key);
+          },
+        });
+      }
+      return { ...before, ...replaceEntityMeshesPatch(before, 'm', new Map([[id, [next]]])) };
+    };
+    const open = (meshes: MeshData[]): ReplaceMeshesState => {
+      const opened = state(meshes);
+      opened.models.get('m')!.ifcDataStore = {} as FederatedModel['ifcDataStore'];
+      return opened;
+    };
+
+    it('come from the mesh with the same texture record and file, also for a copy', () => {
+      const brick = picture(), tile = picture();
+      const loaded = open([textured(1, 105, 'a/brick.png', brick), textured(2, 106, 'b/brick.png', tile)]);
+      const moved = textured(1, 105, 'a/brick.png'), copy = textured(9, 106, 'b/brick.png'), missing = textured(8, 107, 'c/brick.png');
+      const after = replace(replace(replace(loaded, 1, moved), 9, copy), 8, missing);
+      assert.equal(moved.textureBitmap, brick);
+      assert.equal(copy.textureBitmap, tile, 'not the other picture with that file name');
+      assert.equal(missing.textureBitmap, undefined, 'a picture the model never had');
+      assert.deepEqual(after.geometryResult!.meshes.map((m) => m.expressId), [2, 1, 9, 8]);
+    });
+
+    it('survive the only mesh that showed them: a door placed in a wall and undone', () => {
+      const brick = picture();
+      const cut = replace(open([textured(1, 105, 'brick.png', brick)]), 1, mesh(1, 0));
+      assert.ok(cut.geometryResult!.meshes.every((m) => !m.textureBitmap));
+      const whole = textured(1, 105, 'brick.png');
+      replace(cut, 1, whole);
+      assert.equal(whole.textureBitmap, brick);
+    });
+
+    it('stay with their model: another one can have the same record number and file name', () => {
+      // Each model's records are offset on load, so record 5 is 105 here and 1005 there.
+      const here = picture(), there = picture();
+      const both = open([textured(1, 105, 'brick.png', here)]);
+      const second = open([textured(1001, 1005, 'brick.png', there)]);
+      both.models.set('n', { ...second.models.get('m')!, id: 'n' });
+      const moved = textured(1, 105, 'brick.png'), theirs = textured(1001, 1005, 'brick.png');
+      const after = replace(both, 1, moved);
+      replaceEntityMeshesPatch(after, 'n', new Map([[1001, [theirs]]]));
+      assert.equal(moved.textureBitmap, here);
+      assert.equal(theirs.textureBitmap, there);
+    });
+
+    it('cost no extra walk over the meshes of the model', () => {
+      const others = [2, 3, 4].map((id) => textured(id, 100 + id, `${id}.png`, picture()));
+      for (const [name, next] of [['plain', mesh(1, 5)], ['found', textured(1, 102, '2.png')], ['missing', textured(1, 999, 'x.png')]] as const) {
+        const reads: number[] = [];
+        replace(open([mesh(1, 0), ...others]), 1, next, reads);
+        assert.deepEqual(reads, [1, 1, 1, 1], name);
+      }
+    });
+  });
 });

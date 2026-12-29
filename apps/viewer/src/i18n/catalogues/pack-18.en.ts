@@ -12,6 +12,9 @@ export const pack18En = {
   'hierarchy.layerGrouping.none': 'None',
   'hierarchy.layerGrouping.unavailable': 'Classification unavailable',
   'hierarchy.layerGrouping.unclassified': 'Unclassified',
+  'hierarchy.classification.noSystem': 'No classification source',
+  'hierarchy.classification.editionNotSpecified': 'not specified',
+  'hierarchy.classification.editions': { one: '{name} ({count} edition)', other: '{name} ({count} editions)' },
   // HierarchyNode: model-header row
   'hierarchy.node.repositionAriaLabel': 'Reposition model {name}',
   'hierarchy.node.repositionTooltip': 'Reposition model',
@@ -39,6 +42,9 @@ export const pack18En = {
   'hierarchy.node.action.isolate': 'Isolate',
   'hierarchy.node.action.filter': 'Filter by this',
   'hierarchy.node.action.solo': 'Solo storey',
+  'hierarchy.node.action.soloSelected': 'Solo selected storeys',
+  'hierarchy.node.action.addToSolo': 'Add to Solo',
+  'hierarchy.node.action.removeFromSolo': 'Remove from Solo',
   'hierarchy.node.actionAriaLabel': '{action} {name}',
   'hierarchy.node.actionsAriaLabel': 'Actions for {name}',
   'hierarchy.node.nameAndSecondaryTitle': '{name} - {secondaryName}',
@@ -144,11 +150,13 @@ export const pack18En = {
   'hierarchy.panel.grouping.presentationLayersTooltip': 'Presentation layers',
   'hierarchy.panel.loadingPresentationLayers': 'Loading presentation layers…',
   'hierarchy.panel.presentationLayersError': 'Unable to load presentation layers',
+  'hierarchy.panel.groupingError': 'Unable to load this grouping',
   'hierarchy.panel.noPresentationLayersTitle': 'No presentation layers',
   'hierarchy.panel.noPresentationLayersHint': 'This model has no presentation layer assignments with product members.',
   // HierarchyPanel: Groups-tab sub-filter chips
   'hierarchy.panel.groupFilter.systems': 'Systems',
   'hierarchy.panel.groupFilter.zones': 'Zones',
+  'hierarchy.panel.groupFilter.classifications': 'Classifications',
   'hierarchy.panel.groupFilter.other': 'Other',
   // HierarchyPanel: section headers per grouping mode
   'hierarchy.panel.sectionTitle.spatial': 'Hierarchy',

@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { ContextBudgetLedger } from '@ifc-lite/renderer/core';
+import { resolve as translate } from '@/i18n/registry';
+import { isMissingWorkerScript, recoverMissingFile } from '@/lib/missing-file';
 import { contextBudgetLedger } from '@/lib/site-context/context-budget-session';
 
 interface OwnedContextWorker<Request, Reply> {
@@ -73,9 +75,11 @@ export async function runContextWorker<Request, Reply, Result>(options: ContextW
     try {
       signal.addEventListener('abort', abort, { once: true });
       worker.onmessage = ({ data }) => finish(() => options.readReply(data));
-      worker.onerror = event => fail(new Error(event.message
-        // No message: the worker's own script did not load (offline, or the app was updated since this page opened).
-        || `${options.errorMessage}: the app could not load the part it needs. Reload the page and try again.`));
+      worker.onerror = event => {
+        if (!isMissingWorkerScript(event)) { fail(new Error(event.message || options.errorMessage)); return; }
+        void recoverMissingFile({ shownByCaller: true });
+        fail(new Error(`${options.errorMessage}: ${translate('viewerShell.missingFile.message')}`));
+      };
       worker.onmessageerror = () => fail(new Error(`${options.errorMessage}: reply could not be decoded`));
       // Construction is injectable and may synchronously abort; don't post into
       // that stale owner or wait for an abort event that has already happened.

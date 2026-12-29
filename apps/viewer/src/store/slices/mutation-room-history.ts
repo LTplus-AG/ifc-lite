@@ -18,7 +18,9 @@ import { PropertyValueType } from '@ifc-lite/data';
 import type { Mutation, MutablePropertyView } from '@ifc-lite/mutations';
 import { findPropertyInSets } from '@ifc-lite/query';
 import type { ViewerState } from '../index.js';
+import { resolve as translate } from '@/i18n/registry';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
+import { noteOrigin } from '@/lib/collab/sent-edits.js';
 
 interface ValueTypes { type: PropertyValueType; dataType?: string }
 type Session = NonNullable<ViewerState['collabSession']>;
@@ -33,12 +35,25 @@ interface PublishedEdit {
   /** The attribute's value before the edit, which an undo publishes: null when it was unset. Absent when the caller
    * did not know it. */
   attributePrior?: string | null;
-  /** A move's element and IFC-frame delta (metres), which an undo publishes reversed and a redo again. */
-  placement?: { entityId: number; delta: readonly [number, number, number] };
+  /** The element of a move or a turn, its IFC-frame delta (metres) and its turn about Z (radians), which an undo
+   * publishes reversed and a redo again. `applied` tracks whether the room currently holds this delta so a failed
+   * undo (or role flap) followed by redo never publishes the move twice. */
+  placement?: { entityId: number; delta: readonly [number, number, number]; yaw: number; applied?: boolean };
 }
 
 const published = new WeakMap<Mutation, PublishedEdit>();
+const movedEntities = new WeakMap<Mutation, number>();
+const unmirrored = new WeakSet<Mutation>();
 const sessionTokens = new WeakMap<Session, symbol>();
+
+/** Mark mutations whose forward commit stayed local (`mirror = false`), so undo/redo never leaks them to the room. */
+export function markUnmirrored(mutations: readonly Mutation[]): void {
+  for (const mutation of mutations) unmirrored.add(mutation);
+}
+
+export function isUnmirroredMutation(mutation: Mutation): boolean {
+  return unmirrored.has(mutation);
+}
 function tokenOf(session: Session): symbol {
   let token = sessionTokens.get(session);
   if (!token) sessionTokens.set(session, token = Symbol('collab-session'));
@@ -59,7 +74,7 @@ export function propertyBefore(view: MutablePropertyView, entityId: number, pset
 
 /** The element a recorded move moved, whose mutation is its placement point's: a peer edit of it must clear the move. */
 export function movedEntityOf(mutation: Mutation): number | undefined {
-  return published.get(mutation)?.placement?.entityId;
+  return movedEntities.get(mutation) ?? published.get(mutation)?.placement?.entityId;
 }
 
 /** Record that `mutation` was mirrored into `session`, so its undo and redo are too. */
@@ -67,10 +82,56 @@ export function rememberPublishedEdit(mutation: Mutation, session: Session, type
   published.set(mutation, { session: tokenOf(session), ...types });
 }
 
-/** Mirror a move into the room and record it against its mutation, so its undo and redo move the room's copy too. */
-export function publishMove(state: ViewerState, modelId: string, mutation: Mutation | null | undefined,
-  entityId: number, delta: readonly [number, number, number]): void {
-  state.mirrorPlacementEdit(modelId, entityId, [delta[0], delta[1], delta[2]]);
+export function publishedInSession(mutation: Mutation, session: Session): boolean {
+  return publishedEdit(mutation, session) !== undefined;
+}
+
+/** What `session` was told of `mutation`; undefined when it did not get it. */
+export function publishedEdit(mutation: Mutation, session: Session): Omit<PublishedEdit, 'session'> | undefined {
+  const edit = published.get(mutation);
+  return edit?.session === tokenOf(session) ? edit : undefined;
+}
+
+const PLACEMENT_RECORD_TYPES = new Set([
+  'IFCLOCALPLACEMENT',
+  'IFCAXIS2PLACEMENT2D',
+  'IFCAXIS2PLACEMENT3D',
+  'IFCCARTESIANPOINT',
+  'IFCDIRECTION',
+]);
+
+/** Note a move the room took. Marks only the successful operation's own placement mutations
+ * (positional updates and cloned placement records created by copy-on-write, never real elements
+ * or earlier unsent operations that happened to share `batchId`). */
+export function noteMove(
+  state: ViewerState, modelId: string, mutation: Mutation | null | undefined, sent: boolean | void,
+  operationMutationIds?: readonly string[],
+): void {
+  const view = state.getMutationView(modelId);
+  if (!sent || !mutation || !view) return;
+  const opIds = operationMutationIds ? new Set(operationMutationIds) : null;
+  const batch = opIds ? undefined : state.mutationBatchTags.get(mutation.id);
+  const mates = !opIds && batch === undefined ? [] : (state.undoStacks.get(modelId) ?? []).filter((entry) => {
+    if (opIds ? !opIds.has(entry.id) : state.mutationBatchTags.get(entry.id) !== batch) return false;
+    if (entry.type === 'UPDATE_POSITIONAL_ATTRIBUTE') return true;
+    if (entry.type !== 'CREATE_ENTITY') return false;
+    const createdType = (entry.attributeName ?? view.getNewEntity(entry.entityId)?.type ?? '').toUpperCase();
+    return PLACEMENT_RECORD_TYPES.has(createdType);
+  });
+  noteOrigin(view, [mutation, ...mates].map(({ id }) => id), 'sent');
+}
+
+function mirrorPlacement(state: ViewerState, modelId: string, entityId: number, delta: [number, number, number], yaw: number): boolean | void {
+  return yaw === 0 ? state.mirrorPlacementEdit(modelId, entityId, delta) : state.mirrorPlacementEdit(modelId, entityId, delta, yaw);
+}
+
+/** Mirror a move or a turn into the room and record it against its mutation, so its undo and redo reach the room's copy too. */
+export function publishMove(
+  state: ViewerState, modelId: string, mutation: Mutation | null | undefined,
+  entityId: number, delta: readonly [number, number, number], yaw = 0, operationMutationIds?: readonly string[],
+): void {
+  const sent = mirrorPlacement(state, modelId, entityId, [delta[0], delta[1], delta[2]], yaw);
+  noteMove(state, modelId, mutation, sent, operationMutationIds);
   const session = mirroredSession(state, modelId);
   if (!session || !mutation) return;
   // History holds the committed copy of an atomic edit's mutation, so the record goes on that one, found by id from
@@ -80,8 +141,11 @@ export function publishMove(state: ViewerState, modelId: string, mutation: Mutat
   for (let index = stack.length - 1; index >= 0; index--) {
     if (stack[index].id === mutation.id) { committed = stack[index]; break; }
   }
+  // Track history invalidation separately from publication: a failed mirror (`false`) must never send an inverse on undo.
+  movedEntities.set(committed, entityId);
+  if (sent === false) return;
   // A copy of the delta: the caller's array may be reused, as a drag's per-frame one is.
-  rememberPublishedEdit(committed, session, { placement: { entityId, delta: [delta[0], delta[1], delta[2]] } });
+  rememberPublishedEdit(committed, session, { placement: { entityId, delta: [delta[0], delta[1], delta[2]], yaw, applied: true } });
 }
 
 /** Send what an undo or redo step left, if it left anything; false when the room cannot be given the prior value. */
@@ -89,9 +153,12 @@ function publishStep(state: ViewerState, modelId: string, mutation: Mutation, ed
   const { entityId, psetName, propName, attributeName } = mutation;
   // A move's record sits on one mutation of its batch, whatever that mutation's own type.
   if (edit.placement) {
+    const wantApplied = direction === 'redo';
+    if (edit.placement.applied === wantApplied) return true;
     const sign = direction === 'undo' ? -1 : 1, [x, y, z] = edit.placement.delta;
-    state.mirrorPlacementEdit(modelId, edit.placement.entityId, [sign * x, sign * y, sign * z]);
-    return true;
+    const ok = mirrorPlacement(state, modelId, edit.placement.entityId, [sign * x, sign * y, sign * z], sign * edit.placement.yaw) !== false;
+    if (ok) edit.placement.applied = wantApplied;
+    return ok;
   }
   if (mutation.type === 'UPDATE_ATTRIBUTE') {
     if (!attributeName) return true;
@@ -99,10 +166,27 @@ function publishStep(state: ViewerState, modelId: string, mutation: Mutation, ed
       if (mutation.newValue !== undefined) state.mirrorAttributeEdit(modelId, entityId, attributeName, mutation.newValue === null ? '$' : String(mutation.newValue));
       return true;
     }
-    // An undo restores the prior value only when the forward caller recorded it: it is not known here for a created
-    // entity's payload, a select or a reference slot. An unset prior publishes `$`, as clearing the attribute does.
+    // Undo restores the same positional value that the local history applied.
+    // The canonical room key keeps a typed literal or a real/reference value intact.
+    const displaced = mutation.displacedAttribute;
+    if (displaced && 'index' in displaced) {
+      return state.mirrorAttributeEdit(modelId, entityId, `bsi::ifc::prop::${attributeName}`, displaced.value) !== false;
+    }
+    // Otherwise an undefined prior was never recorded. An unset prior publishes the clear sentinel.
     if (edit.attributePrior === undefined) return false;
-    state.mirrorAttributeEdit(modelId, entityId, attributeName, edit.attributePrior ?? '$');
+    // A literal '$' from the file is NOT the clear sentinel: publish `{ literal: '$' }` under the canonical room key so `roomAttributeEdit` keeps it as literal '$' rather than null (#14996, #14568).
+    const isPropertyAttr = !attributeName.includes('::') || attributeName.startsWith('bsi::ifc::prop::');
+    const literalFileDollar = mutation.oldFromFile === true && edit.attributePrior === '$' && isPropertyAttr;
+    state.mirrorAttributeEdit(
+      modelId,
+      entityId,
+      literalFileDollar && !attributeName.includes('::') ? `bsi::ifc::prop::${attributeName}` : attributeName,
+      literalFileDollar ? { literal: '$' } : (edit.attributePrior ?? '$'),
+    );
+    return true;
+  }
+  if (mutation.type === 'CREATE_PROPERTY_SET' || mutation.type === 'DELETE_PROPERTY_SET') {
+    if (psetName) state.mirrorPropertySet(modelId, entityId, psetName);
     return true;
   }
   if (!psetName || !propName) return true;
@@ -132,5 +216,5 @@ export function mirrorHistoryStep(get: () => ViewerState, set: (patch: Partial<V
     console.error(`[collab] ${direction} of #${mutation.entityId} was not published to the room`, error);
     shared = false;
   }
-  if (!shared) set({ collabGeometryNotice: `Your ${direction} was applied locally, but could not be shared with the room.` });
+  if (!shared) set({ collabGeometryNotice: translate(direction === 'undo' ? 'notices.collab.undoNotShared' : 'notices.collab.redoNotShared') });
 }

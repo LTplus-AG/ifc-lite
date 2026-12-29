@@ -38,23 +38,27 @@ export function useViewPdfSource(open: boolean, triggers: readonly unknown[]): V
   const revision = useReleasedGeometryRevision();
   // A turn or a move changes what the sheet shows, and a turn rewrites the meshes already read in place (#14770).
   const placement = useViewerStore((s) => s.modelPlacement), content = useViewerStore((s) => s.geometryContentVersion);
+  // So do exploded storeys and the moves of elements. Those wait for a render to reach the shapes: read once more when they have (#14845).
+  const lifts = useViewerStore((s) => s.appliedEntityLevelOffsets), moving = useViewerStore((s) => Boolean(s.pendingMeshTranslations?.size || s.pendingMeshRotations?.size));
+  // A model without geometry yet, be it one whose stored scene is drawn already or was withdrawn (#14752): the sheet would be empty.
+  const opening = useViewerStore((s) => [...s.models.values()].some((model) => model.visible && !model.geometryResult && model.loadState === 'streaming-geometry'));
   const gpuRevision = useSyncExternalStore(subscribeGpuParametricBlobs, gpuParametricGlobalRevision);
   const hasGpuBatches = Boolean(getGlobalRenderer()?.getScene()?.hasGpuTessellatedBatches?.());
   const gpuPending = hasPendingGpuParametricBlobs();
   const hasGpuGeometry = hasGpuBatches || hasRetainedGpuParametricBlobs();
   const needsAsyncReadback = geometryReleased() || hasGpuGeometry || [...useViewerStore.getState().models.values()].some(drawsStoredMeshes);
   const resident = useMemo(
-    () => (open && !gpuPending && !needsAsyncReadback ? readViewPdfSource(useViewerStore.getState()) : null),
+    () => (open && !gpuPending && !opening && !needsAsyncReadback ? readViewPdfSource(useViewerStore.getState()) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- invalidation triggers, values read from getState().
-    [open, revision, placement, content, gpuRevision, gpuPending, needsAsyncReadback, ...triggers],
+    [open, revision, placement, content, lifts, moving, gpuRevision, gpuPending, needsAsyncReadback, opening, ...triggers],
   );
   // A token per request, minted during render: a source read for an older request (a previous
   // visibility, backing or view revision) is never returned, not even for the render before its
   // effect runs. Until the current request's source arrives the dialog sees `loading`.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- same invalidation triggers as the resident source.
-  const request = useMemo(() => ({}), [open, revision, placement, content, gpuRevision, gpuPending, needsAsyncReadback, ...triggers]);
+  const request = useMemo(() => ({}), [open, revision, placement, content, lifts, moving, gpuRevision, gpuPending, needsAsyncReadback, opening, ...triggers]);
   const [released, setReleased] = useState<ViewPdfSourceResult & { request: object }>();
-  const shouldRead = open && !gpuPending && needsAsyncReadback;
+  const shouldRead = open && !gpuPending && !opening && needsAsyncReadback;
   // Drop the previous mesh buffers as soon as the dialog closes or the view changes.
   if (released && (!shouldRead || released.request !== request)) setReleased(undefined);
 
@@ -110,7 +114,7 @@ export function useViewPdfSource(open: boolean, triggers: readonly unknown[]): V
     };
   }, [request, shouldRead]);
 
-  if (open && gpuPending) return { source: null, status: 'loading' };
+  if (open && (gpuPending || opening)) return { source: null, status: 'loading' };
   if (resident) return { source: resident, status: 'ready' };
   if (!shouldRead) return { source: null, status: 'none' };
   return released?.request === request ? released : { source: null, status: 'loading' };

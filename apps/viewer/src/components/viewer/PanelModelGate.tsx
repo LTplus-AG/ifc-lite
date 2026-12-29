@@ -39,6 +39,7 @@ import { PlainButton } from '@/components/ui/plain-button';
 import { TEXT_LINK_CLASS } from '@/components/ui/text-link';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { trackUiEvent } from '@/lib/analytics';
+import { OpenModelsKept } from '@/lib/load-request';
 import { getPanelDef, panelTitleKey, type PanelModelGateMode, type WorkspacePanelId } from '@/lib/panels/registry';
 import { isViewerEmpty, loadDemoProject } from '@/lib/tours/demo-kit';
 import { useViewerStore } from '@/store';
@@ -112,6 +113,7 @@ function useNoModelActions(id: WorkspacePanelId) {
     try {
       await loadDemoProject();
     } catch (err) {
+      if (err instanceof OpenModelsKept) return;
       console.error('[panel-no-model] demo project failed to load', err);
       toast.error(t('viewportLighting.container.emptyState.loadDemo.failed'));
     } finally {

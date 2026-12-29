@@ -6,24 +6,22 @@
  * `loadFile` for a local file once it is admitted: unbounded streaming, the
  * OPFS fast reopen, preflight and Gaussian admission, LandXML, the source read
  * and identity, and the per-format branches. A STEP/IFC source continues in
- * `wasmModelLoad.ts`. Moved out of `useIfcLoader.ts` (module-size budget);
- * behaviour is unchanged.
+ * `wasmModelLoad.ts`. Moved out of `useIfcLoader.ts` (module-size budget).
  */
 
 import { computeSourceFingerprint, computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
 import type { TessellationQuality } from '@ifc-lite/geometry';
 import { attachCapturedLoad } from '@/lib/error-reports/correlation';
-import { noteStaleDeploymentLoadFailure } from '@/lib/reload-resume';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import { detectFormat, unwrapIfcZipWithResources } from '@ifc-lite/parser';
 import { startLoadSourceIdentity } from '@/lib/model-placement/loaded-source-identity';
 import { type ViewerState, useViewerStore } from '@/store';
+import type { ModelDataWriters } from './modelDataWriters.js';
 import { modelAppearanceAssets } from '../../lib/appearance/model-assets.js';
 import { posthog } from '../../lib/analytics.js';
 import { importOptionalChunk } from '../../lib/chunk-version-skew.js';
 import { classifyLoadError, errorCaptureProps } from '../../lib/load-errors.js';
 import { formatLoadError } from '../../lib/load-error-message.js';
-import { surfaceStaleDeployment } from '../../lib/stale-deployment.js';
 import { serverUploadsEnabled } from '../../lib/processing-server.js';
 import { isMeshOnlyCacheEnabled } from '../../store/constants.js';
 import { acquireFileBuffer, type AcquiredBuffer } from '../../utils/acquireFileBuffer.js';
@@ -39,11 +37,10 @@ import type { GeometryKernelLoad } from './geometryEventSource.js';
 import type { GeometryProcessorDisposer } from './geometryHandleDisposal.js';
 import type { FirstPaintMarks, StreamFacts } from './geometryStreamState.js';
 import type { createResourceRetry } from './geometryStreamLoop.js';
-import { inspectGaussianAdmission } from './gaussianAdmission.js';
-import { loadGaussianCapture } from './gaussianLoad.js';
+import { mayBeGaussianCapture } from './gaussianCandidate.js';
 import { contextModelFormat } from './contextJson';
 import { publishLandXmlRefusalPrompts } from './landXmlRefusalPrompts.js';
-import type { LoadFailureReporter } from './loadFailureReport.js';
+import { announceOrShowFailure, type LoadFailureReporter } from './loadFailureReport.js';
 import type { FinalizeModel, LiveLoadFacts, LoadBranchContext, ModelFinalizerContext } from './modelFinalize.js';
 import type { createModelLoadCompletion } from './modelLoadCompletion.js';
 import type { LoadSessionState } from './modelInitialize.js';
@@ -56,6 +53,7 @@ import type { localStreamingMode } from './unboundedEligibility.js';
 import { loadWasmModel } from './wasmModelLoad.js';
 import type { LoadTarget } from '../useIfcLoader.js';
 import type { useIfcCache } from '../useIfcCache.js';
+import { fileOpeningText } from '@/lib/file-opening-text';
 
 export type LoadFormat = ReturnType<typeof detectFormat> | NonNullable<ReturnType<typeof detectPointCloudFormat>> | 'landxml' | 'cityjson' | 'citygml';
 export type LoadStage = 'read-file' | 'cache-lookup' | 'server-fetch' | 'engine-init' | 'parse' | 'geometry-stream' | 'finalize';
@@ -75,7 +73,7 @@ export interface LoadBindings {
   readonly serverAttempted: boolean;
 }
 
-export interface LocalLoadContext {
+export interface LocalLoadContext extends ModelDataWriters {
   file: File;
   modelId: string;
   target: LoadTarget;
@@ -120,13 +118,9 @@ export interface LocalLoadContext {
   saveToCache: ReturnType<typeof useIfcCache>['saveToCache'];
   setProgress: ViewerState['setProgress'];
   setError: ViewerState['setError'];
-  setGeometryResult: ViewerState['setGeometryResult'];
-  setIfcDataStore: ViewerState['setIfcDataStore'];
   updateModel: ViewerState['updateModel'];
   setGeometryStreamingActive: ViewerState['setGeometryStreamingActive'];
   appendGeometryBatch: ViewerState['appendGeometryBatch'];
-  updateMeshColors: ViewerState['updateMeshColors'];
-  updateCoordinateInfo: ViewerState['updateCoordinateInfo'];
 }
 
 export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
@@ -151,12 +145,18 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
       const outcome = await loadUnboundedIfc({
         file, modelId, signal: metadataAbort.signal, isCurrent, onError: showLoadError, settle: () => settleLoadUi(),
         fallbackAllowed: streamingMode === 'optional', begin: () => initializeModel('unbounded'),
-        publish: () => { activity.published = true; trace.finish({ loadPath: 'wasm' }); settleLoadUi(LOAD_COMPLETE); },
+        publish: () => {
+          activity.published = true;
+          activity.streamedModel = useViewerStore.getState().models.get(modelId);
+          trace.finish({ loadPath: 'wasm' });
+          settleLoadUi(LOAD_COMPLETE);
+        },
       });
       if (outcome === 'handled') return;
     }
   }
   // Try OPFS first. Replacing an open model shares the ordinary fallback's preflight decision.
+  let keepOpfsCopy = false;
   const opfsSizeEligible = (bytes: number) => bytes >= 4096 && bytes <= (isMeshOnlyCacheEnabled() ? CACHE_MESH_ONLY_MAX_SIZE : CACHE_MAX_SOURCE_SIZE);
   if (isOpfsCacheEnabled() && geometryKernel.kind === 'exact' && target.kind === 'primary' && !options?.ifcxOverlays && opfsSizeEligible(file.size)
     && typeof navigator !== 'undefined' && typeof navigator.storage?.getDirectory === 'function' && typeof Worker === 'function') {
@@ -166,10 +166,12 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
       const opfsOutcome = await fastReopen?.({
         file, target, modelId, fileSizeMB, options, totalStartTime, wasHidden, isResourceRetryLoad, isStale, trace,
         preflightReplacement: async () => (await localAdmission.preflight()) !== null,
+        keepStoredCopy: () => { keepOpfsCopy = true; },
         beginLoad: (skip = false) => { try { beginLoad(skip); } catch (e) { opfsBeginThrew = true; opfsBeginErr = e; throw e; } },
         setProgress, setGeometryResult, updateModel, finalizeModel, settleLoadUi, revalidateServedCacheHit, watchLoadSupersession,
       });
-      if (opfsOutcome === 'served' || opfsOutcome === 'stale') { if (opfsOutcome === 'stale' && !isStale()) { activity.cancelled = true; settleLoadUi(); } return; }
+      if (opfsOutcome === 'served') { initializeModel(); return; } // already initialized: this releases the adds that waited for its ids
+      if (opfsOutcome === 'stale') { if (!isStale()) { activity.cancelled = true; settleLoadUi(); } return; }
     } catch (err) { if (opfsBeginThrew) throw opfsBeginErr; console.warn('[OPFS Cache] fast reopen unavailable; falling back to cold parse:', err); }
     if (opfsBeginThrew) throw opfsBeginErr;
   }
@@ -178,9 +180,12 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
   if (preflightHead === null || isStale()) return;
   const headBuf = preflightHead ?? await file.slice(0, FORMAT_HEAD_BYTES).arrayBuffer(); if (isStale()) return;
   const headFormat = detectFormat(headBuf);
-  const gaussianAdmission = headFormat === 'ifc' ? ({ kind: 'ordinary' } as const) : await inspectGaussianAdmission(file, headBuf); if (isStale()) return;
-  if (gaussianAdmission.kind !== 'ordinary') { // #8565: every entry reaches this one admission decision
-    const outcome = await loadGaussianCapture({ file, admission: gaussianAdmission, target, modelId, options,
+  // Loaded on demand, both at once: if they cannot be, the load ends here, before it has replaced anything.
+  const gaussian = headFormat !== 'ifc' && mayBeGaussianCapture(file, headBuf)
+    ? await Promise.all([import('./gaussianAdmission.js'), import('./gaussianLoad.js')]) : null; if (isStale()) return;
+  const gaussianAdmission = gaussian && await gaussian[0].inspectGaussianAdmission(file, headBuf); if (isStale()) return;
+  if (gaussian && gaussianAdmission && gaussianAdmission.kind !== 'ordinary') { // #8565: every entry reaches this one admission decision
+    const outcome = await gaussian[1].loadGaussianCapture({ file, admission: gaussianAdmission, target, modelId, options,
       signal: metadataAbort.signal, isCurrent, begin: beginLoad, showLoadError, settleLoadUi, finalize: finalizeModel });
     options?.onGaussianLoadSettled?.(isCurrent() ? outcome : 'cancelled'); return;
   }
@@ -224,7 +229,7 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
       onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel,
       onError: (message, error) => {
         updateModel(modelId, { loadState: 'error', loadError: message });
-        showLoadError(`LandXML parsing failed: ${message}`, 'landxml_parse_failed');
+        showLoadError(fileOpeningText('error.parsing', { format: 'LandXML', reason: message }), 'landxml_parse_failed');
         // A units (#5175) or georef-assumption prompt, only for the failure its choice can fix.
         publishLandXmlRefusalPrompts(message, error, file.name, (retry) => { void loadFileRef.current?.(file, target, { ...options, replacedScene: undefined, supersessionExempt: undefined, freedBefore: undefined, ...retry }); }); // the user's choice starts a fresh load, as Retry does
       },
@@ -234,7 +239,7 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
 
   if (contextFormat) {
     b.format = contextFormat === 'context-source' ? 'glb' : contextFormat;
-    await (await import('./cityModelLoad.js')).runContextModelBranch({ file, contentKind: contextFormat, onSourcePrepared: prepareContextSource, onIdentity: (id, pi) => { identity.modelSourceIdentity = id; identity.placementIdentity = pi; if (target.kind === 'primary') updateModel(modelId, { sourceFingerprint: id }); }, signal: metadataAbort.signal, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, loadSibling: (sibling, name) => { void loadFileRef.current?.(sibling, { kind: 'federated', modelId: crypto.randomUUID(), name, loadedAt: Date.now() }); }, onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `city_model_${code.replace(/-/g, '_')}`); }, ...(options?.siteContextArrival ? { arrival: options.siteContextArrival } : {}) }); return;
+    await (await import('./cityModelLoad.js')).runContextModelBranch({ file, contentKind: contextFormat, onSourcePrepared: prepareContextSource, onIdentity: (id, pi) => { identity.modelSourceIdentity = id; identity.placementIdentity = pi; if (target.kind === 'primary') updateModel(modelId, { sourceFingerprint: id }); }, signal: metadataAbort.signal, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, loadSibling: (sibling, name) => { void loadFileRef.current?.(sibling, { kind: 'federated', modelId: crypto.randomUUID(), name, loadedAt: Date.now() }); }, onHandledEmpty: () => activity.completeWithoutModel(), onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `city_model_${code.replace(/-/g, '_')}`); }, ...(options?.siteContextArrival ? { arrival: options.siteContextArrival } : {}) }); return;
   }
 
   if (!pointCloudFormat && (headFormat === 'ifc' || headIsZip(headBuf))) {
@@ -303,11 +308,11 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
   // IFCX files must be parsed client-side (server only supports IFC4 STEP)
   if (b.format === 'ifcx') {
     const { loadIfcxModel } = await import('./ifcxModelLoad.js'); if (isStale()) return;
-    await loadIfcxModel({ ...branch, buffer, overlays: target.kind === 'primary' ? options?.ifcxOverlays : undefined, describeSession });
+    await loadIfcxModel({ ...branch, buffer, overlays: options?.ifcxOverlays, holdLayerStack: options?.holdLayerStack, describeSession });
     return;
   }
 
-  if (b.format === 'glb' && (await import('../../lib/site-context/site-context-glb.js')).isSiteContextGlbHead(headBuf)) { await (await import('./siteContextLoad.js')).loadSiteContextModel({ buffer, onSourcePrepared: prepareContextSource, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, loadSibling: (sibling, name) => { void loadFileRef.current?.(sibling, { kind: 'federated', modelId: crypto.randomUUID(), name, loadedAt: Date.now() }); }, ...(options?.siteContextArrival ? { arrival: options.siteContextArrival } : {}), onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `site_context_${code.replace(/-/g, '_')}`); } }); return; } // before the generic GLB branch: a site-context GLB carries its own frame and semantics
+  if (b.format === 'glb' && (await import('../../lib/site-context/site-context-glb.js')).isSiteContextGlbHead(headBuf)) { await (await import('./siteContextLoad.js')).loadSiteContextModel({ buffer, onSourcePrepared: prepareContextSource, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, loadSibling: (sibling, name) => { void loadFileRef.current?.(sibling, { kind: 'federated', modelId: crypto.randomUUID(), name, loadedAt: Date.now() }); }, ...(options?.siteContextArrival ? { arrival: options.siteContextArrival } : {}), onHandledEmpty: () => activity.completeWithoutModel(), onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `site_context_${code.replace(/-/g, '_')}`); } }); return; } // before the generic GLB branch: a site-context GLB carries its own frame and semantics
   // GLB files: parse directly to MeshData (no data model, geometry only)
   if (b.format === 'glb') {
     const { loadGlbModel } = await import('./glbModelLoad.js');
@@ -318,7 +323,8 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
   if (b.format === '3dm') { await (await import('./rhinoLoad.js')).loadRhino3dmModel({ buffer, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, signal: metadataAbort.signal, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `rhino3dm_${code.replace(/-/g, '_')}`); } }); return; }  // awaited, never returned as a promise: the `finally` in `loadFile` aborts `metadataAbort`, which would cancel the read mid-flight.
 
   await loadWasmModel({
-    ...ctx, headBuf, mergeLayersAtLoad, streamingFileOoc, textureBitmaps, sourceKeyFingerprint, fileReadMs, opfsSizeEligible, branch,
+    ...ctx, headBuf, mergeLayersAtLoad, streamingFileOoc, textureBitmaps, sourceKeyFingerprint, fileReadMs, branch,
+    opfsSizeEligible: (bytes) => !keepOpfsCopy && opfsSizeEligible(bytes),
     source: { get buffer() { return buffer; }, set buffer(next) { buffer = next; } },
   });
 }
@@ -357,8 +363,7 @@ export async function settleLoadFailure(ctx: LoadFailureContext, err: unknown): 
     loadState: 'error',
     loadError: friendly,
   });
-  if (file && surfaceStaleDeployment(err) && !options?.ifcxOverlays) noteStaleDeploymentLoadFailure(file); // resumed after the reload; a composition is not, so it gets the card
-  else showLoadError(friendly, kind);
+  if (!await announceOrShowFailure(err, options?.ifcxOverlays ? undefined : file, isStale, () => showLoadError(friendly, kind))) return;
   // Flat, and enough to identify the failure WITHOUT a stack: a fetch
   // rejection ("Load failed" / "Failed to fetch") carries no frames of
   // ours, so `load_stage` + `error_type` + `online` are all the triage

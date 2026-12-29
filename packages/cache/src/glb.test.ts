@@ -2,7 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { Buffer } from 'node:buffer';
 import { describe, it, expect } from 'vitest';
+import type { GLTFDocument, GLTFMesh, GLTFNode } from './glb-types.js';
 import { parseGLBToMeshData, loadGLBToMeshData } from './glb.js';
 
 /**
@@ -30,9 +32,9 @@ function buildGLB(materials: Array<[number, number, number, number]>): Uint8Arra
   const normBytes = new Uint8Array(norms.buffer);
   const idxBytes = new Uint8Array(idx.buffer);
 
-  const accessors: any[] = [];
-  const meshes: any[] = [];
-  const nodes: any[] = [];
+  const accessors: NonNullable<GLTFDocument['accessors']> = [];
+  const meshes: GLTFMesh[] = [];
+  const nodes: GLTFNode[] = [];
 
   for (let i = 0; i < triCount; i++) {
     const posIdx = accessors.length;
@@ -559,6 +561,25 @@ describe('parseGLBToMeshData — node matrix (instanced occurrence)', () => {
     };
     return { doc, bin, tmpl };
   }
+
+  it.each([
+    { firstScaleX: -1, firstIndices: [0, 2, 1] },
+    { firstScaleX: 1, firstIndices: [0, 1, 2] },
+  ])('keeps shared 32-bit indices independent with a Node Buffer (first scale $firstScaleX, #14991)', ({
+    firstScaleX,
+    firstIndices,
+  }) => {
+    const mirrorX = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const { doc, bin } = buildInstancedDoc([0, 0, 0], [firstScaleX, ...mirrorX.slice(1)]);
+    doc.nodes[0].children = [1, 2];
+    doc.nodes.push({ mesh: 0, matrix: mirrorX });
+    const input = Buffer.from(bin);
+
+    const meshes = parseGLBToMeshData(doc, input);
+
+    expect(meshes.map((mesh) => Array.from(mesh.indices))).toEqual([firstIndices, [0, 2, 1]]);
+    expect(input).toEqual(Buffer.from(bin));
+  });
 
   it('bakes node-matrix rotation into vertices + normals, translation into origin', () => {
     // 90 deg about Z (column-major) + local translation [10, 20, 0].

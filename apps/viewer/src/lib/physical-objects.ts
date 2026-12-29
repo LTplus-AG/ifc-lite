@@ -59,46 +59,17 @@
  * `lib/compare/compareScope.ts`, the sibling `IfcProduct`-level predicate).
  */
 
-import { getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import { sourceEntityClasses } from '@ifc-lite/data';
-
-/** Ancestor that makes an entity a physical object. */
-const PHYSICAL_ROOT = 'IFCELEMENT';
-
-/** Ancestors that disqualify it again, checked after `PHYSICAL_ROOT`. */
-const NON_PHYSICAL_ROOTS = new Set(['IFCFEATUREELEMENT', 'IFCVIRTUALELEMENT']);
-
-/**
- * Cache keyed by the exact string handed in. The entity index has O(10)–O(100)
- * distinct type names for O(10^6) entities, and callers pass index keys, so
- * this collapses the schema walk to once per type name per session.
- */
-const physicalTypeCache = new Map<string, boolean>();
+import { isPhysicalObjectClass } from './ifc-class-roles.js';
 
 /**
  * True when `typeName` (any case; STEP convention is uppercase) names a
  * physical object per the rule documented above.
  */
 export function isPhysicalObjectType(typeName: string): boolean {
-  const cached = physicalTypeCache.get(typeName);
-  if (cached !== undefined) return cached;
-
-  const chain = getInheritanceChainAcrossSchemas(typeName.toUpperCase());
-  let physical = false;
-  for (const ancestor of chain) {
-    const upper = ancestor.toUpperCase();
-    if (NON_PHYSICAL_ROOTS.has(upper)) {
-      // A disqualifying ancestor wins outright — IfcOpeningElement is an
-      // IfcElement too, so an early `true` on IFCELEMENT would be wrong.
-      physical = false;
-      break;
-    }
-    if (upper === PHYSICAL_ROOT) physical = true;
-  }
-
-  physicalTypeCache.set(typeName, physical);
-  return physical;
+  return isPhysicalObjectClass(typeName);
 }
 
 /** The `entityIndex.byType` shape this module needs — uppercase type -> ids. */

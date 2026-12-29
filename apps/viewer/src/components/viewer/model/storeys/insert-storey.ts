@@ -4,6 +4,8 @@
 
 import { refusal, refused, type Refused } from '@/lib/refusal';
 import { addStoreyInStore, applyStoreyLevelEdit, planStoreyLevelEdit, planAttachmentBindings, readStoreyInventory } from '@ifc-lite/create';
+import { referenceFloor } from '@/lib/geo/storey-heights';
+import { storeyAddOptions } from '@/store/slices/mutation-storey';
 import { useViewerStore } from '@/store';
 import { modelEditTarget, recordModellingCommit } from '@/store/slices/mutation-modelling-records';
 import { runTransaction } from '@/lib/commands/modeling/transaction';
@@ -46,7 +48,9 @@ export function reviewStoreyInsertion(modelId: string, referenceId: number, fall
   }
   const plan = planStoreyLevelEdit(inventory, { kind: 'floorHeight', storeyId: lowerId, Height: lower.height * 2 });
   const params = { Name, Elevation: lower.elevation + lower.height, referenceStoreyId: lowerId };
-  const bindings = plan.refusals.length ? [] : planAttachmentBindings(inventory, params.Elevation, home.parentId).bindings;
+  const floor = referenceFloor(target.dataStore, target.view, lowerId, lower.elevation, s.models.get(modelId));
+  const newFloor = floor === undefined ? undefined : floor + lower.height;
+  const bindings = plan.refusals.length ? [] : planAttachmentBindings(inventory, params.Elevation, home.parentId, newFloor).bindings;
   // Relative tops can still resize when physical floor frames differ from Elevation.
   const unchanged = new Set(bindings.filter(binding => binding.kind === 'wall' && Math.abs(binding.to - binding.from) < 1e-9).map(binding => binding.elementId));
   const reboundWallIds = plan.walls.filter(wall => wall.storeyId === lowerId && unchanged.has(wall.wallId)).map(wall => wall.wallId);
@@ -64,7 +68,7 @@ export function commitStoreyInsertion(modelId: string, reviewed: StoreyInsertion
       const remesh = recordModellingCommit(tx.api, modelId, (editor, dataStore) => editor.runAtomic(draft => {
         const shifted = applyStoreyLevelEdit(dataStore, draft, reviewed.plan.edit, reviewed.plan);
         for (const rename of reviewed.renames) draft.setAttribute(rename.id, 'Name', rename.Name);
-        const added = addStoreyInStore(dataStore, draft, reviewed.params);
+        const added = addStoreyInStore(dataStore, draft, reviewed.params, storeyAddOptions(tx.store.models.get(modelId)));
         storeyId = added.storeyId;
         return [...new Set([...shifted.plan.moved, ...shifted.reshaped, ...added.reshaped])];
       }), tx.batchId);

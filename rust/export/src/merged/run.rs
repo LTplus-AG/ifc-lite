@@ -89,9 +89,15 @@ pub(super) struct MergeRun<'r> {
     offset: u32,
     /// True once any model claimed an id (distinguishing `#0` from empty).
     placed_any: bool,
+    /// What was added to the ids of each model written, in their order (#14870).
+    pub(super) offsets: Vec<u32>,
+    /// Model warning labels (`Model "<id>"`) for each model written, in their order (#15066).
+    model_labels: Vec<String>,
     slot_fill: Ifc2x3SlotFill,
     checks: ConversionChecks,
     parents: single_parents::ParentClaims, // one rel per single-valued inverse (#5727, #5802, #5774, #5923)
+    /// Multi-set `IfcRelDefinesByProperties` final ids -> all sets named in source order, for IFC2X3 settlement (#14665).
+    multi_sets: HashMap<u32, Vec<u32>>,
 }
 
 impl<'r> MergeRun<'r> {
@@ -117,9 +123,12 @@ impl<'r> MergeRun<'r> {
             moved_storeys: Vec::new(),
             offset: 0,
             placed_any: false,
+            offsets: Vec::new(),
+            model_labels: Vec::new(),
             slot_fill: Ifc2x3SlotFill::new(None),
             checks,
             parents: single_parents::ParentClaims::for_schema(schema),
+            multi_sets: HashMap::new(),
         }
     }
 
@@ -202,6 +211,8 @@ impl<'r> MergeRun<'r> {
 
         let converting = index.add_materials(&mut self.checks.materials, &source_schema, schema, &included, &plan, offset);
         out.begin(offset);
+        self.offsets.push(offset);
+        self.model_labels.push(warnings::model_warning_label(model, i));
         let writes = Writes { included: &included, plan: &plan };
         let mut pass = ModelPass {
             i,
@@ -212,10 +223,17 @@ impl<'r> MergeRun<'r> {
             plan: &plan,
             writes,
             dropped_containers,
+            // A selection reserves missing ids for renumbering too. Only the
+            // selected closure enumerates every such reference (#15065).
+            missing: if model.included.is_some() {
+                included.iter().copied().filter(|id| !index.type_of.contains_key(id)).collect()
+            } else {
+                HashSet::new()
+            },
             salt: &salt,
             source_schema: &source_schema,
             converting,
-            upgrading: crate::schema_unrooted_upgrade::Upgrade::between(&source_schema, schema),
+            upgrading: crate::schema_unrooted_upgrade::Upgrade::merging(&source_schema, schema),
             preserve_latin1: crate::schema_typed_properties::applies_to_source(model.content, &source_schema, schema),
             flatten: crate::schema_style_flatten::StyleFlatten::for_export(model.content, &source_schema, schema), // D57
             reserved: None, // `plan::reserved_guids`, read at the first re-stamp (#12719)
@@ -234,6 +252,93 @@ impl<'r> MergeRun<'r> {
         Ok(true)
     }
 
+    /// Settle IFC2X3 multi-set `IfcRelDefinesByProperties` records together with
+    /// any relations sharing their sets, after folds and omissions (#14665).
+    fn settle_split_relations(
+        multi_sets: &mut HashMap<u32, Vec<u32>>,
+        offset: u32,
+        body: &mut super::output::Body<'_>,
+        stats: &mut MergedStats,
+    ) {
+        use crate::relation_set_split::{
+            apply_settled, set_name_from_line, settle, RelationRecord, DEFINITION, RELATION,
+        };
+        use crate::step_log::read_slots;
+        use crate::step_reference_list::slot_references;
+        use crate::step_text::data_scanner;
+
+        if multi_sets.is_empty() {
+            return;
+        }
+        let mut max_id = offset;
+        let mut positions: Vec<(usize, usize)> = Vec::new();
+        let mut records: Vec<RelationRecord> = Vec::new();
+        let mut blocked_sets: HashSet<u32> = HashSet::new();
+        let mut set_names: HashMap<u32, String> = HashMap::new();
+        for (pos, line) in body.rows() {
+            let mut scanner = data_scanner(line.as_bytes());
+            while let Some((id, ty, start, end)) = scanner.next_entity() {
+                max_id = max_id.max(id);
+                let slice = &line[start..end];
+                if ty.eq_ignore_ascii_case(RELATION) {
+                    positions.push(pos);
+                    let multi = multi_sets.remove(&id);
+                    records.push(RelationRecord {
+                        id,
+                        line: slice.to_owned(),
+                        multi_sets: multi,
+                    });
+                } else if ty.eq_ignore_ascii_case("IFCRELOVERRIDESPROPERTIES") {
+                    if let Some((_, slots)) = read_slots(slice) {
+                        if let Some(def) = slots.get(DEFINITION) {
+                            blocked_sets.extend(slot_references(def));
+                        }
+                    }
+                } else if ty.eq_ignore_ascii_case("IFCPROPERTYSET")
+                    || ty.eq_ignore_ascii_case("IFCELEMENTQUANTITY")
+                {
+                    if let Some(name) = set_name_from_line(slice) {
+                        set_names.insert(id, name);
+                    }
+                }
+            }
+        }
+        let mut ids = crate::step_ids::IdAllocator::after(max_id);
+        let plan = settle(
+            &records,
+            &blocked_sets,
+            false,
+            |set| set_names.get(&set).cloned(),
+            || {
+                body.lines()
+                    .filter_map(|line| super::guid::leading_rooted_global_id(line.as_bytes()))
+                    .collect()
+            },
+            &mut ids,
+        );
+        let mut by_model: HashMap<usize, HashMap<usize, Vec<String>>> = HashMap::new();
+        for (pos, rec) in positions.into_iter().zip(&records) {
+            if plan.drop.contains(&rec.id) {
+                by_model.entry(pos.0).or_default().insert(pos.1, Vec::new());
+                stats.written = stats.written.saturating_sub(1);
+            } else if let Some(settled) = plan.keep.get(&rec.id) {
+                let own = apply_settled(&rec.line, settled).unwrap_or_else(|| rec.line.clone());
+                let added_count = settled.added.len();
+                let mut lines = Vec::with_capacity(1 + added_count);
+                lines.push(own);
+                for (_, part) in &settled.added {
+                    lines.push(part.clone());
+                }
+                by_model.entry(pos.0).or_default().insert(pos.1, lines);
+                stats.written += added_count;
+            }
+        }
+        if !by_model.is_empty() {
+            body.apply_row_replacements(by_model);
+        }
+        stats.warnings.extend(plan.warnings);
+    }
+
     /// Push the merge warnings and run the deferred passes over the whole
     /// output, once every model is written.
     pub(super) fn finish(
@@ -249,13 +354,15 @@ impl<'r> MergeRun<'r> {
         body.typed(&mut self.checks, self.offset, &mut stats);
         stats.warnings.extend(self.slot_fill.warnings());
         body.temporal(&mut self.checks, &mut stats);
-        // Folding can save a relationship from omission. Retyping must wait
-        // until the surviving owners are known.
+        // Folding can save a relationship from omission. Split multi-set IFC2X3
+        // relations right after folds so omission pruning sees each set's own
+        // relation and never drops a surviving sibling set or leaves a dangling ref (#14665).
         body.relationships(&self.parents, |text| stats.warnings.extend(self.parents.apply_folds(text, 0)));
+        Self::settle_split_relations(&mut self.multi_sets, self.offset, &mut body, &mut stats);
         if crate::schema_convert::targets_ifc2x3(schema) {
             body.placements(&mut stats);
         }
-        if let Some(dropped) = body.omissions(schema, &self.upgrade.omitted, &mut stats) {
+        if let Some(dropped) = body.omissions(schema, &self.upgrade.omitted, &self.model_labels, &mut stats) {
             self.parents.release_omitted(&dropped);
             self.kept_apart.release_omitted(&dropped);
         }

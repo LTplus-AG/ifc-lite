@@ -22,7 +22,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, wr
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tarballNameFromPackOutput } from './lib/npm-pack-output.mjs';
-import { installPrebuiltContextWasm } from './lib/prebuilt-context-wasm.mjs';
+import { installPrebuiltContextWasm, matchesRelease, warnUnlessRelease } from './lib/prebuilt-context-wasm.mjs';
+import { readInputList } from './lib/wasm-build-inputs.mjs';
 import { compareWasmExports } from './lib/wasm-export-parity.mjs';
 import { assertWasmRuntimeDestinations, wasmRuntimeAssets } from './lib/wasm-runtime-assets.mjs';
 
@@ -265,7 +266,17 @@ rmSync(join(rootDir, tgzName), { force: true });
 warnExtra(fetchedParity.extra);
 
 console.log(`Installed prebuilt WASM runtime to ${wasmOut}`);
+warnEngineSources();
 installContextOrExit();
+
+/** Only after a fetch: an engine that was already there may be a source build. */
+function warnEngineSources() {
+  let matches = null;
+  try {
+    matches = matchesRelease(rootDir, tarball, readInputList(rootDir, { published: true }));
+  } catch { /* An unreadable input list leaves it unknown. */ }
+  warnUnlessRelease(matches, tarball, 'geometry engine');
+}
 
 function installContextOrExit() {
   try {

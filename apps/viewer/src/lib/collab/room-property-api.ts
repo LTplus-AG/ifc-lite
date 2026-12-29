@@ -4,12 +4,16 @@
 
 // Synchronous roof edits reuse the runtime already loaded by startCollab.
 // A runtime import here would pull Yjs into the viewer's eager boot graph.
-type PropertyApi = Pick<typeof import('@ifc-lite/collab'), 'getPropertyValue' | 'setPropertyValue' | 'deletePropertyValue' | 'getQuantityValue' | 'setQuantityValue' | 'deleteQuantityValue'>;
+type PropertyApi = Pick<typeof import('@ifc-lite/collab'), 'getPropertyValue' | 'setPropertyValue' | 'deletePropertyValue' | 'getQuantityValue' | 'setQuantityValue' | 'deleteQuantityValue' | 'declaredQuantity'>;
 let api: PropertyApi | null = null;
 
 export function bindRoomPropertyApi<T extends PropertyApi>(runtime: T): T {
   api = runtime;
   return runtime;
+}
+
+export function hasRoomPropertyApi(): boolean {
+  return api !== null;
 }
 
 export function roomPropertyApi(): PropertyApi {

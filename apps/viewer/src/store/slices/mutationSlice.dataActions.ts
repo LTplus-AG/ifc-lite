@@ -9,73 +9,96 @@
  */
 
 import { registerOverlayView } from './register-overlay-view.js';
-import { getLegacySourceMutationView, isLegacySourceRef, LEGACY_MUTATION_MODEL_IDS } from '@/sdk/adapters/model-compat';
-import type { Mutation, PropertyValue } from '@ifc-lite/mutations';
+import { getLegacySourceMutationView, getModelForRef, isLegacySourceRef, LEGACY_MUTATION_MODEL_IDS } from '@/sdk/adapters/model-compat';
+import type { Mutation } from '@ifc-lite/mutations';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { validatePropertyDataType } from '@ifc-lite/export';
-import type { MapConversion } from '@ifc-lite/parser';
-import { positionCompletion } from '@/lib/geo/complete-position.js';
+import { prepareGeorefWrite } from './georef-write.js';
+import { georefEditRefusal } from '@/lib/geo/georef-edit-refusal.js';
 import { pruneStashByModel } from './mutation-mesh-stash.js';
 import { mirroredSession, propertyBefore, rememberPublishedEdit } from './mutation-room-history.js';
 import { isGeorefMutation, pruneMutationHistory } from './mutation-history-prune.js';
 import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
 import { hasPendingScheduleEdits } from './pending-outside-view.js';
 import { newMutationBatchId, withMutationBatchTags } from './mutation-batch-tags.js';
-import { canMutateData, canMutate } from '../mutation-permission.js';
+import { canMutateData, canMutate, mutationRefusal } from '../mutation-permission.js';
 import { syncTypeOverride } from './mutation-history-apply.js';
 import { recordMutationBatch } from './mutation-history-replay.js';
+import { historyRecorder } from './mutation-held-history.js';
 import { dropFromChangeSets, recordHistory } from './mutation-history-record.js';
 import { positionalMutations } from './mutation-positional-batch.js';
+import { shareQuantities } from './mutation-quantity-room.js';
+import {
+  applyMapConversionOrigin,
+  readMapConversionOrigin,
+  recordGeorefFieldOrigin,
+  clearGeorefFieldOnUndo,
+  type MapConversionField,
+  type MapConversionOrigin,
+} from './georef-explicit-notes.js';
 import { getOrCreateStoreEditor, writeView, type MutationGet, type MutationSet } from './mutationSlice.editor.js';
-import type { GeorefMutationData, MutationSlice } from './mutationSlice.types.js';
+import type { MutationSlice } from './mutationSlice.types.js';
 
 type DataActions = Pick<MutationSlice,
-  | 'setGeorefField' | 'setGeorefFields' | 'getGeorefMutations' | 'getMutationView' | 'registerMutationView'
+  | 'editTogether' | 'setGeorefField' | 'setGeorefFields' | 'getGeorefMutations' | 'getMutationView' | 'registerMutationView'
   | 'clearMutationView' | 'setProperty' | 'deleteProperty' | 'createPropertySet' | 'deletePropertySet'
   | 'setQuantity' | 'createQuantitySet' | 'setAttribute' | 'setEntityType' | 'setPositionalAttribute'
   | 'setPositionalAttributesBatch' | 'recordMutationBatch' | 'tagMutationBatch'>;
 
-export const createDataActions = (set: MutationSet, get: MutationGet): DataActions => ({
+/** Give the room a set that was made or removed as a whole, and let its undo and redo do the same. */
+function sharePropertySet(get: MutationGet, modelId: string, mutation: Mutation): void {
+  get().mirrorPropertySet(modelId, mutation.entityId, mutation.psetName!);
+  const session = mirroredSession(get(), modelId);
+  if (session) rememberPublishedEdit(mutation, session);
+}
+
+export const createDataActions = (set: MutationSet, get: MutationGet, { record, editTogether } = historyRecorder(set, get)): DataActions => ({
+  editTogether,
+
   // Georeferencing Mutations
   setGeorefField: (modelId, entity, field, value, oldValue) => {
-    get().setGeorefFields(modelId, entity, [{ field, value, oldValue }]);
+    return get().setGeorefFields(modelId, entity, [{ field, value, oldValue }]);
   },
 
-  setGeorefFields: (modelId, entity, fields, batch) => {
-    if (fields.length === 0) return;
-    if (!canMutate(get(), modelId)) return;
+  setGeorefFields: (modelId, entity, fields, batch, options) => {
+    if (fields.length === 0) return null;
+    // Resolves the ids that stand for a store without a model row too: what the file states is read, never assumed (#14848).
+    const dataStore = getModelForRef(get(), modelId)?.ifcDataStore;
+    const refused = mutationRefusal(get(), modelId) ?? georefEditRefusal(dataStore);
+    if (refused) return refused;
+    const view = get().getMutationView(modelId) ?? undefined;
     set((state) => {
       const newGeorefMuts = new Map(state.georefMutations);
       const modelMuts = { ...newGeorefMuts.get(modelId) };
-      const entityMuts = { ...modelMuts[entity] } as Record<string, unknown>;
-      for (const entry of fields) {
-        entityMuts[entry.field] = entry.value;
-      }
-      // An edit that leaves the map position incomplete completes it here, in the same undo step (see complete-position.ts).
-      type Written = { entity: 'projectedCRS' | 'mapConversion'; field: string; value: string | number; oldValue?: string | number };
-      const written: Written[] = fields.map((f) => ({ entity, ...f }));
-      const pending = { ...modelMuts, [entity]: entityMuts } as GeorefMutationData;
-      const completion = positionCompletion(state.models.get(modelId)?.ifcDataStore, pending, state.mutationViews.get(modelId));
-      const conversionMuts = { ...(entity === 'mapConversion' ? entityMuts : modelMuts.mapConversion) } as Record<string, unknown>;
-      for (const done of completion) {
-        conversionMuts[done.field] = done.value;
-        written.push({ entity: 'mapConversion', field: done.field, value: done.value });
-      }
-      newGeorefMuts.set(modelId, { ...modelMuts, [entity]: entityMuts, ...(completion.length ? { mapConversion: conversionMuts as Partial<MapConversion> } : {}) });
+      const { written, nextModelMuts, clearOnUndo } = prepareGeorefWrite(
+        dataStore, view, modelMuts, entity, fields, options?.keepPlace === true,
+      );
 
       // Track undo
-      const nextMutations: Mutation[] = written.map(entry => ({
-        id: `mut_georef_${entry.entity}_${entry.field}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
-        type: 'UPDATE_ATTRIBUTE',
-        timestamp: Date.now(),
-        modelId,
-        entityId: 0, // georef entities don't map to a specific element
-        attributeName: `georef.${entry.entity}.${entry.field}`,
-        oldValue: entry.oldValue,
-        newValue: entry.value,
-        propName: entry.field,
-        psetName: entry.entity,
-      }));
+      const nextMutations: Mutation[] = written.map(entry => {
+        const mutation: Mutation = {
+          id: `mut_georef_${entry.entity}_${entry.field}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+          type: 'UPDATE_ATTRIBUTE',
+          timestamp: Date.now(),
+          modelId,
+          entityId: 0, // georef entities don't map to a specific element
+          attributeName: `georef.${entry.entity}.${entry.field}`,
+          oldValue: entry.oldValue,
+          newValue: entry.value,
+          propName: entry.field,
+          psetName: entry.entity,
+        };
+        if (clearOnUndo(entry)) clearGeorefFieldOnUndo(mutation);
+        if (entry.entity === 'mapConversion' && entry.origin) {
+          const mapField = entry.field as MapConversionField;
+          const prev = readMapConversionOrigin(nextModelMuts, mapField);
+          const next: MapConversionOrigin = entry.origin === 'preserve' ? prev : entry.origin;
+          recordGeorefFieldOrigin(mutation, { prev, next });
+          applyMapConversionOrigin(nextModelMuts, mapField, next);
+        }
+        return mutation;
+      });
+      newGeorefMuts.set(modelId, nextModelMuts);
       // An edit and its completion are one undo step (and one row in the Changes panel).
       const batchId = batch ?? (nextMutations.length > 1 ? newMutationBatchId() : null);
       return {
@@ -83,6 +106,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
         ...(batchId ? { mutationBatchTags: withMutationBatchTags(state.mutationBatchTags, nextMutations.map((m) => m.id), batchId) } : {}),
       };
     });
+    return null;
   },
 
   getGeorefMutations: (modelId) => {
@@ -160,7 +184,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     const session = mirroredSession(get(), modelId), previous = session ? propertyBefore(view, entityId, psetName, propName) : undefined;
     const mutation = view.setProperty(entityId, psetName, propName, value, valueType, undefined, false, dataType);
 
-    set((state) => recordHistory(state, modelId, [mutation]));
+    record(modelId, mutation);
 
     // Mirror into the collab CRDT (no-op without a session, and no-op unless
     // `modelId` is the ROOM's model — the mirror gates itself on the modelId it
@@ -181,7 +205,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     const mutation = view.deleteProperty(entityId, psetName, propName);
     if (!mutation) return null;
 
-    set((state) => recordHistory(state, modelId, [mutation]));
+    record(modelId, mutation);
 
     // Mirror into the collab CRDT — room model only, gated in the callee. See
     // the note in `setProperty`.
@@ -194,9 +218,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
   },
 
   createPropertySet: (modelId, entityId, psetName, properties) => {
-    // Shared mutation gate before the local commit — see setProperty. (Pset
-    // creation isn't mirrored yet, which is all the more reason a read-only
-    // role must not accumulate local-only psets in a shared session.)
+    // Shared mutation gate before the local commit — see setProperty.
     if (!canMutateData(get(), modelId)) return null;
     const view = get().getMutationView(modelId);
     if (!view) return null;
@@ -204,6 +226,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     const mutation = view.createPropertySet(entityId, psetName, properties);
 
     set((state) => recordHistory(state, modelId, [mutation]));
+    sharePropertySet(get, modelId, mutation);
 
     return mutation;
   },
@@ -220,37 +243,28 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     const mutation = view.deletePropertySet(entityId, psetName);
 
     set((state) => recordHistory(state, modelId, [mutation]));
+    sharePropertySet(get, modelId, mutation);
 
     return mutation;
   },
 
   // Quantity Mutations
   setQuantity: (modelId, entityId, qsetName, quantName, value, quantityType = QuantityType.Count, unit) => {
-    // Same gate as setProperty/setAttribute/createPropertySet, for the reason
-    // spelled out there: a viewer-role user must not accumulate local-only
-    // edits that silently never reach the room. This was missing here, so a
-    // read-only participant's quantity edits committed locally, marked the
-    // model dirty and entered their undo stack.
-    //
-    // NOTE the sync half of that comment is NOT yet true for quantities even
-    // for an editor: there is no `mirrorQuantityEdit`, and `attachRemoteApply`
-    // has no `quantities` arm, so a quantity edit still reaches no peer. That
-    // is a separate, larger gap — see the tests below and the PR discussion.
-    // Gating here at least stops an unauthorised writer, and stops the local
-    // state diverging further than it already does.
+    // Shared mutation gate before the local commit — see setProperty.
     if (!canMutateData(get(), modelId)) return null;
     const view = get().getMutationView(modelId);
     if (!view) return null;
 
     const mutation = view.setQuantity(entityId, qsetName, quantName, value, quantityType, unit);
 
-    set((state) => recordHistory(state, modelId, [mutation]));
+    record(modelId, mutation);
+    shareQuantities(set, get, modelId, mutation);
 
     return mutation;
   },
 
   createQuantitySet: (modelId, entityId, qsetName, quantities) => {
-    // See setQuantity above — same omission, same reason.
+    // Shared mutation gate before the local commit — see setProperty.
     if (!canMutateData(get(), modelId)) return null;
     const view = get().getMutationView(modelId);
     if (!view) return null;
@@ -258,6 +272,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     const mutation = view.createQuantitySet(entityId, qsetName, quantities);
 
     set((state) => recordHistory(state, modelId, [mutation]));
+    shareQuantities(set, get, modelId, mutation);
 
     return mutation;
   },
@@ -272,7 +287,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     // An unset prior has no value to restore locally: the undo drops the overlay.
     const mutation = view.setAttribute(entityId, attrName, value, oldValue ?? undefined);
 
-    set((state) => recordHistory(state, modelId, [mutation]));
+    record(modelId, mutation);
 
     // Mirror into the collab CRDT — room model only, gated in the callee. See
     // the note in `setProperty`.
@@ -326,19 +341,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     // base STEP value from here without parsing the source — that's the
     // RawStepRow's job — so undo of "first override" simply removes the
     // override, falling back to the original buffer value.
-    const prior = view.getPositionalMutationsForEntity(entityId)?.get(index);
-    editor.setPositionalAttribute(entityId, index, value);
-
-    const mutation: Mutation = {
-      id: `mut_pos_${entityId}_${index}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
-      type: 'UPDATE_POSITIONAL_ATTRIBUTE',
-      timestamp: Date.now(),
-      modelId,
-      entityId,
-      attributeName: `@${index}`,
-      oldValue: (prior ?? null) as PropertyValue,
-      newValue: value as PropertyValue,
-    };
+    const [mutation] = positionalMutations(editor, modelId, [{ entityId, index, value }]);
     set((state) => recordHistory(state, modelId, [mutation]));
     return mutation;
   },

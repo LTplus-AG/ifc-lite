@@ -73,32 +73,50 @@ impl Mesh {
         for &k in slivers.iter().chain(&gone) {
             stay[k as usize] = false;
         }
-        let kept = if repair == Repair::None || slivers.is_empty() {
-            let kept = self.indices.chunks_exact(3).zip(&stay).filter(|&(_, &stays)| stays);
-            kept.flat_map(|(tri, _)| tri).copied().collect()
+        let (kept, new_restored) = if repair == Repair::None || slivers.is_empty() {
+            let restored_set = self.restored_index_set();
+            let mut new_restored = Vec::new();
+            let mut kept = Vec::with_capacity(whole);
+            for (k, (tri, &stays)) in self.indices.chunks_exact(3).zip(&stay).enumerate() {
+                if !stays {
+                    continue;
+                }
+                if let Some(ref set) = restored_set {
+                    if set.contains(&(k as u32)) {
+                        new_restored.push((kept.len() / 3) as u32);
+                    }
+                }
+                kept.extend_from_slice(tri);
+            }
+            (kept, restored_set.is_some().then_some(new_restored))
         } else {
-            self.repaired_without(slivers, stay, h_eps, repair)
+            let tris = self.repaired_without(slivers, stay, h_eps, repair);
+            let new_restored = (!self.restored_needles.is_empty()).then_some(tris.restored);
+            (tris.indices, new_restored)
         };
         // Another list of triangles: a stale tag would mis-bucket
         // `consolidate_coplanar` (`Mesh::plane_tags`).
         self.forget_plane_tags_unless(kept == self.indices[..whole]);
         self.indices = kept;
+        if let Some(restored) = new_restored {
+            self.restored_needles = restored;
+        }
     }
 
     /// The triangles that `stay`, repaired where the `slivers` went.
     /// `Repair::Watertight` keeps the slivers the surface needs.
-    fn repaired_without(&mut self, mut slivers: Vec<u32>, mut stay: Vec<bool>, h_eps: f64, repair: Repair) -> Vec<u32> {
+    fn repaired_without(&mut self, mut slivers: Vec<u32>, mut stay: Vec<bool>, h_eps: f64, repair: Repair) -> Tris {
         let mut edges = Edges::new(self, &slivers);
         let mut round = 0;
         loop {
             let (positions, normals) = (self.positions.len(), self.normals.len());
             let tris = split_across_dropped_slivers(self, &mut edges, &stay, &slivers, h_eps, repair, MAX_REPEAT_PASSES);
             if repair != Repair::Watertight {
-                return tris.indices;
+                return tris;
             }
             let opened = opened::opened_edges(edges.folded(), &tris, &slivers);
             if opened.is_empty() {
-                return tris.indices;
+                return tris;
             }
             // Without these slivers the surface has a hole it did not have:
             // they stay, and the others are judged again.
@@ -144,13 +162,18 @@ impl Mesh {
 struct Tris {
     indices: Vec<u32>,
     origin: Vec<u32>,
+    restored: Vec<u32>,
 }
 
 impl Tris {
     /// Without a triangle, with room for a few more than `mesh` has.
     fn new(mesh: &Mesh) -> Self {
         let triangles = mesh.indices.len() / 3 + 2;
-        Self { indices: Vec::with_capacity(triangles * 3), origin: Vec::with_capacity(triangles) }
+        Self {
+            indices: Vec::with_capacity(triangles * 3),
+            origin: Vec::with_capacity(triangles),
+            restored: Vec::new(),
+        }
     }
 
     fn push(&mut self, tri: [u32; 3], origin: u32) {
@@ -198,24 +221,39 @@ fn split_across_dropped_slivers(
     max_repeat_passes: usize,
 ) -> Tris {
     let mut plan = Plan::new(mesh, edges, stay, slivers, h_eps, repair);
+    let restored_set = mesh.restored_index_set();
     let mut kept = Tris::new(mesh);
     for (k, _) in stay.iter().enumerate().filter(|&(_, &stays)| stays) {
+        let start = kept.origin.len() as u32;
         let (tri, k) = (mesh.triangle(k as u32), k as u32);
         emit(mesh, edges, &mut plan, tri, k, 0, h_eps, repair, &mut kept);
+        if let Some(ref set) = restored_set {
+            if set.contains(&k) {
+                kept.restored.extend(start..kept.origin.len() as u32);
+            }
+        }
     }
     // The folded edges get their own pass over that result, so every triangle
     // still on one is split at the same list. If one of them refuses, the list
     // goes and the pass starts again: splitting only its neighbours would open
     // a solid that was closed. The number of repeat passes is limited; at the
     // limit the first pass's result stays as it is.
+    let folded_restored: Option<rustc_hash::FxHashSet<u32>> =
+        (!kept.restored.is_empty()).then(|| kept.restored.iter().copied().collect());
     for _ in 0..=max_repeat_passes {
         if !plan.start_folded_pass() {
             break;
         }
         let (positions, normals) = (mesh.positions.len(), mesh.normals.len());
         let mut tris = Tris::new(mesh);
-        for (tri, origin) in kept.iter() {
+        for (tri_idx, (tri, origin)) in kept.iter().enumerate() {
+            let start = tris.origin.len() as u32;
             emit(mesh, edges, &mut plan, tri, origin, 0, h_eps, repair, &mut tris);
+            if let Some(ref set) = folded_restored {
+                if set.contains(&(tri_idx as u32)) {
+                    tris.restored.extend(start..tris.origin.len() as u32);
+                }
+            }
         }
         if !plan.drop_refused() {
             return tris;

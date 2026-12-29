@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { zip, strToU8 } from 'fflate';
-import type { ArtifactFile } from './model-changes';
+import type { ArtifactFile } from './changed-artifacts';
 
 /** Bundle produced files into a zip off the main thread (fflate async `zip`). */
 export function zipArtifacts(files: ArtifactFile[]): Promise<Uint8Array> {

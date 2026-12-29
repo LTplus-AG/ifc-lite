@@ -1,5 +1,23 @@
 # @ifc-lite/site-context
 
+## 0.5.0
+
+### Minor Changes
+
+- [#15171](https://github.com/LTplus-AG/ifc-lite/pull/15171) [`4988e11`](https://github.com/LTplus-AG/ifc-lite/commit/4988e11be21471e4d0cc22302142a5a6624b2718) Thanks [@louistrue](https://github.com/louistrue)! - `readOvertureFootprints` now resolves with an explicit empty building footprint result carrying structured diagnostics (`overture-buildings-empty`, or `overture-buildings-underground-only` with `count`) when Overture Maps lists no above-ground buildings in the requested area instead of throwing an exception, and `contextSnapshotFromFootprintIntermediate` validates empty-feature snapshots and rejects invalid diagnostic counts. In the viewer, handled empty Overture areas complete cleanly in the activity tray with `published = false` and show a localized inline notice scoped to the requesting anchor without reporting an error or hiding a retained buildings layer ([#15131](https://github.com/LTplus-AG/ifc-lite/issues/15131)).
+
+- [#15150](https://github.com/LTplus-AG/ifc-lite/pull/15150) [`e9de7e2`](https://github.com/LTplus-AG/ifc-lite/commit/e9de7e2f2fcb4207ae0f22c9b91c589a5f20bb19) Thanks [@louistrue](https://github.com/louistrue)! - New `readTerrainHeight` reads the terrain height at one WGS84 point from the finest published Mapterhorn tile. It returns the height, whether it comes from a detailed national or regional model, and the credit, or `null` where no terrain is published or a pixel around the point is damaged or transparent. Points at the date line are read from the tiles on both sides.
+
+### Patch Changes
+
+- [#15339](https://github.com/LTplus-AG/ifc-lite/pull/15339) [`d6eebe9`](https://github.com/LTplus-AG/ifc-lite/commit/d6eebe981128376d80fc36e2c5c3713c3571ed56) Thanks [@louistrue](https://github.com/louistrue)! - Detailed 3DBAG buildings load again in the Netherlands. The publisher now redirects `api.3dbag.nl` to `archive.3dbag.nl`, and the loader refuses redirects, so every request failed. Requests go straight to the current address.
+
+- [#15213](https://github.com/LTplus-AG/ifc-lite/pull/15213) [`5e4044b`](https://github.com/LTplus-AG/ifc-lite/commit/5e4044b9656911b5593af75ec5532ca82665e95f) Thanks [@louistrue](https://github.com/louistrue)! - Worldwide terrain takes no height from a transparent or damaged pixel ([#14828](https://github.com/LTplus-AG/ifc-lite/issues/14828)). A pixel without a value was read as 32,768 m below sea level, which put a hole in the terrain and a wrong ground height under buildings near it. Such points are now marked as missing.
+- Updated dependencies [[`8dc85ec`](https://github.com/LTplus-AG/ifc-lite/commit/8dc85ecc8138d5b57b471331b8762b4091e63f67), [`e54311a`](https://github.com/LTplus-AG/ifc-lite/commit/e54311a4feb9927c533b359fc09626910470020e), [`bf69a6c`](https://github.com/LTplus-AG/ifc-lite/commit/bf69a6c79b8318d965ac8abf3c2fbb9e0e0b52bb), [`43be9b6`](https://github.com/LTplus-AG/ifc-lite/commit/43be9b6ddcce68b4236f74f1e796736ca3ef6bf5), [`7204068`](https://github.com/LTplus-AG/ifc-lite/commit/720406841cea4ed3728ee479889bc15a1ebde17a), [`6b8a864`](https://github.com/LTplus-AG/ifc-lite/commit/6b8a8640ef28133cd4543821271fdb7b0ec40832), [`5dc8d3f`](https://github.com/LTplus-AG/ifc-lite/commit/5dc8d3f02c384952c33ec843a66e66e090383d8b), [`0411e5a`](https://github.com/LTplus-AG/ifc-lite/commit/0411e5a21c1014af70bf78f7fb9f9653e7932a2e)]:
+  - @ifc-lite/data@7.5.0
+  - @ifc-lite/geo@0.4.1
+  - @ifc-lite/solar@1.15.7
+
 ## 0.4.0
 
 ### Minor Changes

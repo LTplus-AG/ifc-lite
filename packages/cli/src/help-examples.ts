@@ -61,15 +61,25 @@ export const HELP_EXAMPLES = `
     ifc-lite schema --compact
     ifc-lite merge arch.ifc struct.ifc mep.ifc --out federated.ifc
     ifc-lite convert model.ifc --schema IFC4 --out model-ifc4.ifc
+    ifc-lite convert investigation.ags --out boreholes.ifc --json
     ifc-lite diff model-v1.ifc model-v2.ifc --json
     ifc-lite diff model-v1.ifc model-v2.ifc --by-entity
     ifc-lite diff model-v1.ifc model-v2.ifc --by-content --identity-out renames.json
     ifc-lite diff model-v1.ifc model-v2.ifc --identity-in renames.json
     ifc-lite diff model-v1.ifc model-v2.ifc --geometry --split-merge --successors --json
     ifc-lite diff model-v1.ifc model-v2.ifc --key-from Pset_Asset.AssetId --lineage-out lineage.json
+    ifc-lite git-setup
+    ifc-lite git-setup --write
+    ifc-lite git-diff model-v1.ifc model-v2.ifc
+    ifc-lite git-diff model-v1.ifc model-v2.ifc --json
+    ifc-lite git-merge base.ifc ours.ifc theirs.ifc --out merged.ifc
     ifc-lite rekey costs.csv --lineage lineage.json --key-column GlobalId --out costs-v2.csv
     ifc-lite validate model.ifc --json
     ifc-lite validate model.ifc --express --json
+    ifc-lite validate model.ifc --verified --rattle-bin ./rattle/bin --json
+    ifc-lite validate model.ifc --verified --rattle-docker ghcr.io/ltplus-ag/ifc-lite-rattle:latest --json
+    ifc-lite verify-receipt model.receipt.json model.ifc
+    ifc-lite verify-receipt model.receipt.json model.ifc --pubkey ifc-certify-keys.json --json
     ifc-lite lca model.ifc
     ifc-lite lca model.ifc --json
     ifc-lite lca model.ifc --csv --out lca.csv

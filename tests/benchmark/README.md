@@ -89,6 +89,15 @@ different speed class — **never commit locally recorded numbers**.
 2. Download the `benchmark-baseline` artifact from the run.
 3. Commit the refreshed `tests/benchmark/baseline.json` via a normal PR.
 
+One run is one noisy sample: the slowest of 61 `main` runs took about twice as
+long as the fastest. Prefer the per-metric median of many successful `main`
+runs, taken from their `benchmark-results` artifacts, and say so in
+`environment`. Medians are taken per metric, so they need not add up to one load.
+
+The CI entries keep the older `geometry-pool` value of `firstBatchWaitMs`. The
+fast-path wait is only a few milliseconds on FZK-Haus, so a +50% limit on it
+would fire on normal runs.
+
 Only the two CI fixtures (FZK-Haus + Snowdon) are refreshed this way; the
 BWK-BIM / Holter Tower entries only serve local stress runs. They were
 recorded locally on 2026-02-21 and carry no `environment` field.

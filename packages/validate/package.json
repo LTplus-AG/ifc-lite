@@ -16,6 +16,11 @@
       "import": "./dist/runtime/index.js",
       "default": "./dist/runtime/index.js"
     },
+    "./rattle": {
+      "types": "./dist/rattle/index.d.ts",
+      "import": "./dist/rattle/index.js",
+      "default": "./dist/rattle/index.js"
+    },
     "./ifc2x3/zod": {
       "types": "./dist/generated/ifc2x3/zod.d.ts",
       "import": "./dist/generated/ifc2x3/zod.js",
@@ -33,7 +38,7 @@
     }
   },
   "scripts": {
-    "build": "pnpm exec tsc",
+    "build": "pnpm exec tsc && pnpm exec tsc -p tsconfig.rattle.json",
     "typecheck": "node ../../scripts/typecheck-tests.mjs",
     "dev": "pnpm exec tsc --watch",
     "test": "vitest run && tsx parity/run-parity.ts --check",

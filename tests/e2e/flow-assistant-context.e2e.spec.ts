@@ -14,6 +14,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import { ViewerBenchmarkPage } from '../benchmark/viewer-benchmark-page';
+import { interceptFromStart } from './request-interception';
 
 // Room for the assistant's review cards beside the bottom Flow panel in the screenshots.
 test.use({ viewport: { width: 1600, height: 1000 } });
@@ -62,8 +63,9 @@ const ANSWERS: Array<[RegExp, unknown]> = [
 test('#6919 Flow authoring and debugging with the assistant on a real sample', async ({ page }, testInfo) => {
   // The one-time privacy toast would cover the review cards in the screenshots.
   await page.addInitScript(() => localStorage.setItem('ifclite.extensions.privacy-disclosure.v2', 'e2e'));
+  await interceptFromStart(page);
   const viewer = new ViewerBenchmarkPage(page);
-  await viewer.setup();
+  await viewer.setup({ until: 'file-input' });
   await viewer.loadFile(fixture);
   await expect.poll(async () => { const s = await store(page); return s.models === 1 && !s.loading && !s.streaming && s.entities > 100; },
     { timeout: 120_000 }).toBe(true);

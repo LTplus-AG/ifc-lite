@@ -5,6 +5,7 @@ import '@/test/setup-dom.js';
 import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { IfcParser } from '@ifc-lite/parser';
+import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { PLUGIN_API_VERSION, type FileSourceProvider, type SourceTag, type UploadTarget, type UploadResult } from '@ifc-lite/plugin-api';
 import { useViewerStore } from '@/store';
@@ -66,6 +67,14 @@ it('#9522 sends the actual edited model and loaded base revision; same-named mod
   assert.equal(useViewerStore.getState().sourceTags.has('other'),false);
   assert.equal((await parse(editedModelBytes(s.store,s.view).slice().buffer)).entities.getName(10),'After');
 });
+it('#14672 the saved outcome names a value the file holds without its unit', async () => {
+  const s = await setup(async () => success);
+  s.view.setProperty(10, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
+  const result = await saveSourceModel(s.host, s.binding, destination);
+  assert.ok(result.kind === 'saved');
+  assert.equal(result.warnings?.length, 1);
+  assert.match(result.warnings[0], /^The unit "furlong" could not be written for Pset_New\.A of IfcWall "Before" \(#10\)\./);
+});
 it('#9522 refuses a swapped model/revision before serializing or writing', async () => {
   let writes=0; const s=await setup(async()=>{writes++;return success;});
   useViewerStore.getState().setSourceTag('m',{...tag,revisionId:'remote-new'});
@@ -77,18 +86,38 @@ it('#9522 conflicts never advance provenance or retry with a missing base', asyn
   assert.equal(writes,1);assert.equal(useViewerStore.getState().sourceTags.get('m')?.revisionId,'v1');
 });
 it('#9522 an upload completing after unload does not reattach provenance', async () => {
-  let finish: (r:UploadResult)=>void = ()=>{throw Error('Upload not started');};
-  const s=await setup(async()=>new Promise(resolve=>{finish=resolve;}));
-  const pending=saveSourceModel(s.host,s.binding,destination);
-  useViewerStore.setState({models:new Map(),sourceTags:new Map()});finish(success);
-  assert.deepEqual(await pending,{kind:'saved',result:success,linked:false});assert.equal(useViewerStore.getState().sourceTags.size,0);
+  let started!: () => void;
+  const uploading = new Promise<void>(resolve => { started = resolve; });
+  let finish!: (result: UploadResult) => void;
+  const s = await setup(async () => new Promise(resolve => { finish = resolve; started(); }));
+  const pending = saveSourceModel(s.host, s.binding, destination);
+  await uploading;
+  useViewerStore.setState({ models: new Map(), sourceTags: new Map() });
+  finish(success);
+  assert.deepEqual(await pending, { kind: 'saved', result: success, linked: false });
+  assert.equal(useViewerStore.getState().sourceTags.size, 0);
 });
-it('#9522 later edits survive upload completion and are excluded from the already-sent snapshot', async () => {
-  let finish: (r:UploadResult)=>void = ()=>{throw Error('Upload not started');};let sent:ArrayBuffer|undefined;
-  const s=await setup(async(_ctx,_target,bytes)=>{sent=bytes;return new Promise(resolve=>{finish=resolve;});});
-  s.view.setAttribute(10,'Name','Sent','Before');const pending=saveSourceModel(s.host,s.binding,destination);
-  s.view.setAttribute(10,'Name','Later','Sent');finish(success);await pending;
-  assert.ok(sent);assert.equal((await parse(sent)).entities.getName(10),'Sent');assert.equal((await parse(editedModelBytes(s.store,s.view).slice().buffer)).entities.getName(10),'Later');
+it('#9522 / #15259 takes one snapshot at confirmation and excludes later edits without losing them', async t => {
+  let sent: ArrayBuffer | undefined;
+  const s = await setup(async (_ctx, _target, bytes) => { sent = bytes; return success; });
+  s.view.setAttribute(10, 'Name', 'Sent', 'Before');
+  const copies = t.mock.method(MutablePropertyView.prototype, 'snapshotForInspection');
+  const pending = saveSourceModel(s.host, s.binding, destination);
+  s.view.setAttribute(10, 'Name', 'Later', 'Sent');
+  await pending;
+  assert.equal(copies.mock.callCount(), 1, 'one full overlay copy per upload');
+  assert.ok(sent);
+  assert.equal((await parse(sent)).entities.getName(10), 'Sent');
+  assert.equal((await parse(editedModelBytes(s.store, s.view).slice().buffer)).entities.getName(10), 'Later');
+});
+it('#15259 refuses a model unloaded while preparing the edited upload', async () => {
+  let uploads = 0;
+  const s = await setup(async () => { uploads++; return success; });
+  s.view.setAttribute(10, 'Name', 'Sent', 'Before');
+  const pending = saveSourceModel(s.host, s.binding, destination);
+  useViewerStore.setState({ models: new Map(), sourceTags: new Map() });
+  assert.deepEqual(await pending, { kind: 'model-changed' });
+  assert.equal(uploads, 0);
 });
 it('#9522 new-file stays in the original folder; new-location uses the chosen folder', async () => {
   const targets:UploadTarget[]=[];const s=await setup(async(_ctx,target)=>{targets.push(target);return {ok:false,conflict:{kind:'name-exists',existingFileId:'existing'}};});

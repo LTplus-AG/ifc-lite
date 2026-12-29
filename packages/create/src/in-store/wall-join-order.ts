@@ -27,12 +27,15 @@ export function orderedWallJoinCandidates(
   store: IfcDataStore, view: MutablePropertyView | null | undefined,
   walls: ReadonlySet<number> | undefined, reader: AnchorEntityReader, type = TYPE,
 ): Iterable<number> {
-  if (!walls) return reader.ids(type);
+  // The STEP inverse index is absent on a reconstructed room.
+  if (!walls || store.sharedFile) return reader.ids(type);
   if (view && (typeof view.getNewEntityCreationOrder !== 'function'
     || typeof view.getNewEntitiesReferencing !== 'function'
     || typeof view.getAttributeOverrideReferenceCandidates !== 'function')) return reader.ids(type);
-  // Without a view the bounded source-inverse lookup still applies; nothing was created this session.
-  const referencing = view ? effectiveReferencers(store, view) : sourceReferencers(store);
+  // Retypes can bring a parent into this class from another source bucket.
+  // Keep the complete scan if we cannot rule them out.
+  const sourceClass = !view || view.getTypeMutations?.().size === 0 ? type : undefined;
+  const referencing = view ? effectiveReferencers(store, view, sourceClass) : sourceReferencers(store, sourceClass);
   const candidates = [...new Set([...walls].flatMap(id => referencing(id)))];
   return orderEntityCandidates(store, view ?? NO_CREATIONS, reader, type, candidates) ?? reader.ids(type);
 }

@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createCollabDoc } from '@ifc-lite/collab';
+import { createCollabDoc, createEntity, setAttribute } from '@ifc-lite/collab';
 import { MemoryPersistence } from '../src/persistence.js';
 import { RoomManager } from '../src/room-manager.js';
 import { SnapshotWorker } from '../src/snapshot-worker.js';
@@ -79,6 +79,17 @@ describe('SnapshotWorker', () => {
     await mgr.unloadAll();
   });
 
+  it('writes a name held as { literal } as plain text (#14568)', async () => {
+    const mgr = new RoomManager({ persistence: new MemoryPersistence() });
+    const room = await mgr.getOrCreate('room-x');
+    createEntity(room.doc, '/m0/0wall', { ifcClass: 'IfcWall', attributes: { 'bsi::ifc::prop::Name': { literal: '#12' } } });
+    const worker = new SnapshotWorker({ roomManager: mgr, outputDir: tmpDir, intervalMs: 60_000, includeIdle: true });
+    const [{ filePath }] = await worker.runOnce();
+    const file = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as { data: { path: string; attributes: Record<string, unknown> }[] };
+    expect(file.data.find((node) => node.path === '/m0/0wall')?.attributes['bsi::ifc::prop::Name']).toBe('#12');
+    await mgr.unloadAll();
+  });
+
   it('gives rooms that differ only in unsafe characters distinct snapshot files', async () => {
     // `FilePersistence.logPath` deliberately encodes room ids rather than
     // replacing unsafe characters, because a lossy `[^a-zA-Z0-9._-] -> _`
@@ -110,6 +121,38 @@ describe('SnapshotWorker', () => {
     for (const r of results) expect(fs.existsSync(r.filePath)).toBe(true);
     expect(fs.readdirSync(tmpDir).length).toBe(2);
 
+    await mgr.unloadAll();
+  });
+
+  it('writes an edit an older viewer sent where a reader looks for it (#14822)', async () => {
+    const mgr = new RoomManager({ persistence: new MemoryPersistence() });
+    const { doc } = await mgr.getOrCreate('renamed');
+    createEntity(doc, 'wall', { ifcClass: 'IfcWall', attributes: { 'bsi::ifc::class': { code: 'IfcWall' }, 'bsi::ifc::prop::Name': 'Wall' } });
+    setAttribute(doc, 'wall', 'Name', 'Renamed');
+    const [{ filePath }] = await new SnapshotWorker({ roomManager: mgr, outputDir: tmpDir, includeIdle: true }).runOnce();
+    const { attributes } = JSON.parse(fs.readFileSync(filePath, 'utf8')).data.find((node: { path: string }) => node.path === 'wall');
+    expect(attributes['bsi::ifc::prop::Name']).toBe('Renamed');
+    expect(attributes).not.toHaveProperty('Name');
+    setAttribute(doc, 'wall', 'bsi::ifc::prop::Name', 'Current');
+    const [{ filePath: nextFile }] = await new SnapshotWorker({ roomManager: mgr, outputDir: tmpDir, includeIdle: true }).runOnce();
+    const { attributes: nextAttrs } = JSON.parse(fs.readFileSync(nextFile, 'utf8')).data.find((node: { path: string }) => node.path === 'wall');
+    expect(nextAttrs['bsi::ifc::prop::Name']).toBe('Current');
+    expect(nextAttrs).not.toHaveProperty('Name');
+    await mgr.unloadAll();
+  });
+
+  it('puts an element added after sharing under its storey (#14791)', async () => {
+    const mgr = new RoomManager({ persistence: new MemoryPersistence() });
+    const { doc } = await mgr.getOrCreate('added');
+    const create = (path: string, code: string, props: Record<string, unknown> = {}) => createEntity(doc, path, { attributes: { 'bsi::ifc::class': { code }, ...props } });
+    create('storey', 'IfcBuildingStorey');
+    create('wall', 'IfcWall');
+    create('relation', 'IfcRelContainedInSpatialStructure', {
+      'bsi::ifc::prop::RelatingStructure': { 'ifc-lite::entityPath': 'storey' }, 'bsi::ifc::prop::RelatedElements': [{ 'ifc-lite::entityPath': 'wall' }],
+    });
+    const [{ filePath }] = await new SnapshotWorker({ roomManager: mgr, outputDir: tmpDir, includeIdle: true }).runOnce();
+    const { data } = JSON.parse(fs.readFileSync(filePath, 'utf8')) as { data: Array<{ path: string; children?: Record<string, string> }> };
+    expect(data.filter(({ path, children }) => path === 'storey' && children).map(({ children }) => children)).toEqual([{ wall: 'wall' }]);
     await mgr.unloadAll();
   });
 });

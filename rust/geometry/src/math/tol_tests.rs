@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 /// F2c is a refactor, so each constant must equal the literal that shipped. A
 /// deliberate policy change edits this table in the same commit (C3 does).
 #[test]
+#[allow(deprecated)] // MIN_PROFILE_DIMENSION stays public until the next major version
 fn values_are_the_shipped_literals() {
     let pins: &[(&str, f64, f64)] = &[
         ("SINGULAR_DET_EPS", SINGULAR_DET_EPS, 1e-18),
@@ -48,6 +49,8 @@ fn values_are_the_shipped_literals() {
         ("PARTIAL_VOID_EPS", PARTIAL_VOID_EPS, 0.001),
         ("MIN_PROFILE_DIMENSION", MIN_PROFILE_DIMENSION, 0.001),
         ("EXTRUSION_AXIS_COMPONENT_EPS", EXTRUSION_AXIS_COMPONENT_EPS, 0.001),
+        ("SEAM_PLANE_TOL", SEAM_PLANE_TOL, 1.0e-5),
+        ("PHYSICAL_WELD_M", f64::from(PHYSICAL_WELD_M), f64::from(1.0e-5_f32)),
         ("RETAINED_MIN_LENGTH_M", RETAINED_MIN_LENGTH_M, 1e-12),
         ("RETAINED_RECTANGLE_EDGE_EPS_M", RETAINED_RECTANGLE_EDGE_EPS_M, 1e-12),
         ("RETAINED_BOUNDARY_JOIN_EPS_M", RETAINED_BOUNDARY_JOIN_EPS_M, 1e-10),

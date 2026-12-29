@@ -5,8 +5,11 @@
 /** Which regions have detailed layers and their height reference. Information only. */
 
 import { useMemo } from 'react';
+import { crsLabel, useEpsgIndex } from '@/hooks/useEpsgIndex';
 import { useTranslation } from '@/i18n';
-import { buildRegionalCoverageSummary, type RegionalCoverageLayer } from '@/lib/site-context/regional-coverage';
+import type { RegionalCoverageLayer } from '@/lib/site-context/regional-coverage';
+import { regionalCoverageSummary } from '@/lib/site-context/regional-coverage-summary';
+import { useHeightLabel } from './useHeightLabel';
 
 const LAYER_KEY = {
   terrain: 'siteContext.category.terrain',
@@ -16,7 +19,9 @@ const LAYER_KEY = {
 
 export function RegionalCoverageSummary({ defaultOpen }: { defaultOpen: boolean }) {
   const { t } = useTranslation();
-  const entries = useMemo(() => buildRegionalCoverageSummary(), []);
+  const heightLabel = useHeightLabel();
+  const epsg = useEpsgIndex();
+  const entries = useMemo(() => regionalCoverageSummary(), []);
 
   return (
     <details open={defaultOpen} className="space-y-1.5 border-t border-border pt-2" data-testid="regional-coverage-summary">
@@ -28,9 +33,9 @@ export function RegionalCoverageSummary({ defaultOpen }: { defaultOpen: boolean 
         {entries.map(entry => (
           <li key={entry.id} className="rounded border border-border p-1.5 space-y-0.5" data-region={entry.id}>
             <div className="flex flex-wrap items-baseline justify-between gap-1">
-              <span className="text-xs font-medium text-foreground">{t(entry.regionKey)}</span>
-              <span className="text-2xs font-mono text-muted-foreground">
-                {entry.verticalCrs ? `${entry.crs} / ${entry.verticalCrs}` : entry.crs}
+              <span className="min-w-0 text-xs font-medium text-foreground">{t(entry.regionKey)}</span>
+              <span className="min-w-0 text-2xs font-mono text-muted-foreground">
+                {entry.verticalCrs ? `${entry.crs} / ${crsLabel(epsg, heightLabel(entry.verticalCrs))}` : entry.crs}
               </span>
             </div>
             <p className="text-2xs text-foreground">{entry.layers.map(layer => t(LAYER_KEY[layer])).join(' · ')}</p>

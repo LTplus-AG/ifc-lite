@@ -4,6 +4,13 @@ These controls apply to the first-party web viewer, with one model or a federati
 For [large local IFC files](parsing.md#opening-large-ifc-files-in-the-web-viewer),
 the read-only streaming banner explains which tools are unavailable, including measurement snapping.
 
+In a streamed IFC file, a missing `ObjectPlacement` leaves the object's
+position unknown until the viewer loads its geometry. A placement explicitly
+set to the origin stays there. Empty tiles cannot frame the camera. If eight
+consecutive searches for tiles with unknown positions bring nothing into view,
+move the camera to resume the search. The viewer rebuilds saved indexes from
+before this change on the next open.
+
 | Gesture | Action |
 | --- | --- |
 | Left drag | Orbit, except when the active tool claims the drag |
@@ -99,6 +106,15 @@ you pick: orbit or pan to it, then click it. You stand there at eye height,
 facing the way you looked at it. A click on a wall stands you on the floor in
 front of it. A click on empty space cancels the pick.
 
+**Walk** keeps you on the side of the walls you are on. Started outside the
+building at or below roof height, it puts you on the ground at that spot, or on
+the nearest edge of the terrain. Without terrain in the model you stand level
+with the model's lowest point. Started indoors, it puts you on the floor below.
+Started from higher up, it takes you into the building where the view points.
+Zooming or choosing a preset view while you walk follows the same rule, except
+that once you are outdoors, zooming up above the roof does not take you inside
+unless the camera ends up over the building.
+
 | Key | Walking | Floating (G, collision off) |
 |-----|---------|-----------------------------|
 | W A S D, arrows | Move | Move |
@@ -153,15 +169,34 @@ can hide or reorder rail icons; Browse panels still lists every available panel.
 
 | Group | Use it for |
 | --- | --- |
-| Coordinate | Model hierarchy, properties, Cloud storage, zones, placement, the Assistant, Linked records, Review, and the Collaboration room |
-| Check | Topics, validation, IDS Studio, lenses, clashes, changes, model comparison, the Layer stack, and the Load report |
-| Quantify | Measurements, lists, charts, costs, and schedules |
+| Coordinate | Model hierarchy, properties, Cloud storage, the Layer stack, the Assistant, Linked records, Review, and the Collaboration room |
+| Check | Topics, validation, IDS Studio, lenses, clashes, model comparison, and the Load report |
+| Quantify | Measurements, lists, charts, zones, costs, schedules, and Life cycle assessment |
+| Publish | Drawings, documents, presentations, Render, and appearance |
 | Automate | Scripts, flows, and extensions |
-| Site | Point clouds, appearance, environment, drawings, documents, presentations, and InfluxDB 2 time series |
-| Author | The Model inspector and change sets of the Model workspace |
+| Site | The Site panel, point clouds, environment, placement, and InfluxDB 2 time series |
+| Author | The Model inspector, changes, and change sets of the Model workspace |
 
 The Point Clouds panel remains available before a scan loads; it explains what
 to load. The Collaboration room panel appears only when collaboration is enabled.
+
+### The Site panel
+
+Open it with **View → Site**, from the **Site** group above, or with **Site** in the
+command palette. It has five tabs:
+
+| Tab | Use it for |
+| --- | --- |
+| Location | The model's coordinate system and map position. See [Georeferencing](georeferencing.md#place-a-model-in-the-viewer). |
+| Placement | Moving and rotating the model |
+| Layers | Terrain, buildings and a 2D site plan around the model, and the Swiss surface runoff check. See [Site Context](site-context.md#in-the-viewer). |
+| Base map | The map or 3D tiles drawn in the 3D World |
+| Environment | Sun, sky and shadows |
+
+With several models open, **Model** at the top selects the one the panel works on. In
+the ribbon, **Site context** and **Runoff** open the **Layers** tab at that section. A
+deployment can switch off tabs. Without the `privacy.third-party` feature, **Layers**
+and **Base map** are not available.
 
 ### Viewer terms
 
@@ -262,6 +297,17 @@ For access errors, verify that the project allows the model and that the key is 
 See [privacy](./privacy.md) for what gets shared and stored.
 
 ## Storeys
+
+With multiple models loaded, **Building Storeys** groups floors by relative
+elevation rounded to the nearest half metre. The height beside a row can
+include a geographic offset. Two floors can therefore show the same height
+and name yet occupy separate rows.
+
+To isolate floors manually, expand each building in **Models**. Choose
+**Solo storey** on the first floor, then **Add to Solo** on another floor.
+**Remove from Solo** drops one floor and **Stacked** clears the floor filter.
+You can also Ctrl-click (⌘-click on Mac) multiple floors and choose
+**Solo selected storeys** on a selected row before entering Solo.
 
 In the Model workspace, the storey chip and the plan's storey picker list the
 storeys of the model you are drawing in. Each list ends with **Add storey

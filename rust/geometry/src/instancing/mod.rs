@@ -99,6 +99,18 @@
 //!   Data: positions (f32 × positionsLen), normals (f32 × normalsLen),
 //!         indices (u32 × indicesLen). Offsets/lengths are ELEMENT counts; indices
 //!         stay local to each template's vertex range (0-based).
+//!   Trailers, each optional, in this order, read only by readers that know them
+//!   (every other reader stops at the end of the pools):
+//!     `"IFNL"` + template count (2 u32), then a u64 key per template as (hi, lo).
+//!     `"IFNO"` + version (2 u32, version 1): OWN ORDER. Every template's
+//!       triangles are listed in the order of the shape itself, never of a
+//!       mirrored copy. An occurrence whose transform mirrors (negative
+//!       determinant) therefore has them reversed, second and third corner
+//!       swapped, and every other occurrence has them as listed. The writer
+//!       keeps out every copy whose stored f32 transform does not give that
+//!       answer clearly (`is_mirroring_f32`). Without this
+//!       mark a reader cannot tell which order a mirrored occurrence needs: a
+//!       keyed template used to keep the order of the copy it was taken from.
 //!
 //! VERSIONING: APPEND-ONLY FIELDS AND A STRIDE THE READER READS.
 //!
@@ -144,8 +156,10 @@
 //! [`InstanceMeta`]: crate::mesh::InstanceMeta
 
 mod collate;
+mod compensated;
 mod dont_bake;
 mod group;
+mod rel_anchor;
 mod verify;
 mod wire;
 mod wire_decode;
@@ -154,13 +168,16 @@ mod wire_decode;
 mod tests;
 
 pub use collate::{
-    bake_source_at_world, collate_instances, compose_instance_world_row_major,
-    instance_rel_row_major_f32, recomposes, verify_recomposition, Collated, InstanceMeshRef,
+    bake_source_at_world, bake_source_with_origin, bake_template_at_world, collate_instances,
+    compose_instance_world_row_major, instance_rel_row_major_f32,
+    recomposes, verify_recomposition, Collated, InstanceMeshRef,
     InstanceOccurrence, InstanceTemplate,
 };
 pub use group::{collate_refs, collate_refs_in_basis, collate_refs_verified_in};
+pub use rel_anchor::RelAnchor;
 pub use wire::{
     collate_and_encode, encode_instanced, encode_refs, encode_refs_with_finishes, encode_refs_with_styles, DecodedInstance,
-    DecodedInstanced, DecodedTemplate, INSTANCED_MAGIC, INSTANCED_VERSION,
+    append_own_order_mark, DecodedInstanced, DecodedTemplate, INSTANCED_MAGIC, INSTANCED_VERSION, OWN_ORDER_MAGIC,
+    OWN_ORDER_VERSION,
 };
 pub use wire_decode::{decode_instance_finishes, decode_instanced};

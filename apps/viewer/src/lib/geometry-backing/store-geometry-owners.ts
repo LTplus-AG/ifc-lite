@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { ViewerState } from '@/store';
 
+export type StoreGeometryOwner = ReturnType<typeof storeGeometryOwners>[number];
+
 /** Canonical geometry owners, including the supported top-level legacy store. */
 export function storeGeometryOwners(state: Pick<ViewerState, 'models' | 'geometryResult'>) {
   if (state.models.size > 0) return [...state.models].map(([modelId, model]) => ({ modelId, geometryResult: model.geometryResult }));

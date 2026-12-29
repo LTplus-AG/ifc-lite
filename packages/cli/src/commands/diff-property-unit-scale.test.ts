@@ -31,6 +31,7 @@ import {
   UNIT_SCALE_COMBINED_MILLIMETRE_MODEL,
   UNIT_SCALE_COMBINED_PROPERTY_EDITED_MODEL,
   UNIT_SCALE_COMBINED_QUANTITY_EDITED_MODEL,
+  UNIT_SCALE_COMBINED_UNKNOWN_MODEL,
   UNIT_SCALE_METRE_MODEL,
   UNIT_SCALE_MILLIMETRE_EDITED_MODEL,
   UNIT_SCALE_MILLIMETRE_MODEL,
@@ -45,6 +46,33 @@ async function fingerprintsOf(source: string) {
 }
 
 describe('diff --by-content: measure-property unit scale', () => {
+  it('keeps length and area distinct when their scaled magnitudes agree', async () => {
+    const size = (amount: string, unit: string) => fingerprintsOf(UNIT_SCALE_METRE_MODEL
+      .replace('#40=', '#32= IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n#33= IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);\n#40=')
+      .replace("'Width',$,IFCLENGTHMEASURE(2.5),$", `'Size',$,${amount},${unit}`));
+    const base = await size('IFCREAL(2000.)', '#32');
+    const compare = async (amount: string, unit: string) =>
+      diffModels(base, await size(amount, unit), { scope: 'data' }).byKey.get(guid('WALL'));
+    expect((await compare('IFCREAL(2.)', '#33'))?.changedComponents).toContain('pset:Pset_X');
+    expect((await compare('IFCAREAMEASURE(2.)', '$'))?.state).toBe('modified');
+    expect((await compare('IFCREAL(2.)', '$'))?.state).toBe('modified');
+    expect((await compare('IFCREAL(2.)', '#31'))?.state).toBe('unchanged');
+    expect((await compare('IFCLENGTHMEASURE(2.)', '$'))?.state).toBe('unchanged');
+  });
+
+  it('compares the explicit Unit even when the project assignment stays in metres', async () => {
+    const explicitWidth = (value: string, unit: string) => UNIT_SCALE_METRE_MODEL
+      .replace('#40=', '#32= IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n#40=')
+      .replace('IFCLENGTHMEASURE(2.5),$', `IFCLENGTHMEASURE(${value}),${unit}`);
+    const base = await fingerprintsOf(explicitWidth('2.', '#31'));
+    const compare = async (value: string) => {
+      const head = await fingerprintsOf(explicitWidth(value, '#32'));
+      return diffModels(base, head, { scope: 'data' }).byKey.get(guid('WALL'));
+    };
+    expect((await compare('2.'))?.changedComponents).toContain('pset:Pset_X');
+    expect((await compare('2000.'))?.state).toBe('unchanged');
+  });
+
   it('does not report a re-export as changed when only the project length unit changed', async () => {
     const base = await fingerprintsOf(UNIT_SCALE_METRE_MODEL);
     const head = await fingerprintsOf(UNIT_SCALE_MILLIMETRE_MODEL);
@@ -112,5 +140,16 @@ describe('diff --by-content: quantity and property unit scale do not interfere',
     expect(wall?.state).toBe('modified');
     expect(wall?.changedComponents).toContain('pset:Pset_X');
     expect(wall?.changedComponents).not.toContain('qset:Qto_WallBaseQuantities');
+  });
+});
+
+describe('diff --by-content: a length unit that cannot be read (#14926)', () => {
+  it('reports the same numbers in metres and in an unknown unit as changed, and a file against itself as unchanged', async () => {
+    const metre = await fingerprintsOf(UNIT_SCALE_COMBINED_METRE_MODEL);
+    const unknown = await fingerprintsOf(UNIT_SCALE_COMBINED_UNKNOWN_MODEL);
+    const again = await fingerprintsOf(UNIT_SCALE_COMBINED_UNKNOWN_MODEL);
+    const wall = (base: typeof metre, head: typeof metre) => diffModels(base, head, { scope: 'data' }).byKey.get(guid('WALL'))?.state;
+    expect(wall(metre, unknown)).toBe('modified');
+    expect(wall(unknown, again)).toBe('unchanged');
   });
 });

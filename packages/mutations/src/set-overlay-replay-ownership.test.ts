@@ -21,7 +21,7 @@ function open(file: Record<string, Record<string, number>>): MutablePropertyView
 const properties = (view: MutablePropertyView, id = 1) => Object.fromEntries(view.getForEntity(id).map(set => [set.name, Object.fromEntries(set.properties.map(p => [p.name, p.value]))]));
 const quantities = (view: MutablePropertyView, id = 1) => Object.fromEntries(view.getQuantitiesForEntity(id).map(set => [set.name, Object.fromEntries(set.quantities.map(q => [q.name, q.value]))]));
 
-describe('a row of another set that has the same key', () => {
+describe('a row of another set that has the same joined name', () => {
   it('stays when the deletion of a property set names it, also through undo and redo', () => {
     const session = open({ P: { 'Extra:A': 5 } }), target = open({ 'P:Extra': { A: 1 } });
     session.deletePropertySet(1, 'P');
@@ -53,7 +53,7 @@ describe('a row of another set that has the same key', () => {
   });
 });
 
-describe('a recorded change whose row key another set can have', () => {
+describe('a recorded change whose joined name another set can have', () => {
   type Kind = 'property' | 'quantity';
   const read = (view: MutablePropertyView, kind: Kind) => (kind === 'property' ? properties : quantities)(view);
   /** A copy: write the set, then change its rows; null deletes. */
@@ -107,23 +107,25 @@ describe('a recorded change whose row key another set can have', () => {
   });
 
   it.each([['property', 'Q', 'X:A'], ['quantity', 'Q', 'X:A'], ['property', 'Q:Extra', 'A'], ['quantity', 'Q:Extra', 'A']] as const)(
-    'writes the plain %s values of %s with the member %s, and passes the record on', (kind, set, member) => {
+    'gives the copied %s values of %s with the member %s, and passes the record on (#14841)', (kind, set, member) => {
       const members = { [member]: 4, B: 2 }, journal = copied(kind, set, members, { [member]: 7, B: null });
       const target = open({ Other: { A: 1 } }), next = open({});
+      const row = (view: MutablePropertyView) => (kind === 'property' ? view.getPropertyMutation(1, set, member) : view.getQuantityMutation(1, set, member))?.value;
       target.importMutations(journal);
       expect(read(target, kind)).toEqual({ Other: { A: 1 }, [set]: members });
-      const { before, after, recorded } = target.getMutations().at(-1)!.setOverlay!;
+      const { before, after } = target.getMutations().at(-1)!.setOverlay!;
       target.restoreSetOverlay(before);
       expect(read(target, kind)).toEqual({ Other: { A: 1 } });
       target.restoreSetOverlay(after);
       expect(read(target, kind)).toEqual({ Other: { A: 1 }, [set]: members });
-      expect(recorded).toEqual(JSON.parse(journal).mutations[0].setOverlay);
+      expect(row(target)).toBe(7);
       next.importMutations(target.exportMutations());
       expect(read(next, kind)).toEqual({ [set]: members });
+      expect(row(next)).toBe(7);
     });
 });
 
-describe.each(['property', 'quantity'] as const)('a copied %s set with a shared key gives the plain values', kind => {
+describe.each(['property', 'quantity'] as const)('a copied %s set beside the same joined name gives the values of the copy (#14841)', kind => {
   const create = (view: MutablePropertyView, set: string, members: Record<string, number>) => {
     const rows = Object.entries(members);
     return (kind === 'property' ? view.createPropertySet(1, set, rows.map(([name, value]) => ({ name, value, type })))
@@ -140,7 +142,8 @@ describe.each(['property', 'quantity'] as const)('a copied %s set with a shared 
     else if (after.created) after.created.quantities = [{ name: 'A', value: 50, type: quantityType }];
     session.restoreSetOverlay(after);
     target.importMutations(session.exportMutations());
-    expect(read(target)).toEqual({ Q: { 'X:A': 3 }, 'Q:X': {} });
+    expect(read(target)).toEqual({ Q: { 'X:A': 3 }, 'Q:X': { A: 50 } });
+    expect(read(target)).toEqual(read(session));
   });
 
   it('when the member was already deleted before', () => {
@@ -153,7 +156,8 @@ describe.each(['property', 'quantity'] as const)('a copied %s set with a shared 
       session.restoreSetOverlay(after);
     }
     target.importMutations(session.exportMutations());
-    expect(read(target)).toEqual({ Q: { 'X:A': 5 } });
+    expect(read(target)).toEqual({ Q: {} });
+    expect(read(target)).toEqual(read(session));
   });
 });
 
@@ -168,12 +172,12 @@ describe.each(['property', 'quantity'] as const)('a %s record that carries a row
     view.restoreSetOverlay(after);
   };
 
-  it('stays plain like the record that wrote the row', () => {
+  it('keeps the row, as it does without a colon', () => {
     const session = new MutablePropertyView(null, 'm'), target = new MutablePropertyView(null, 'm');
     copy(session, { 'X:A': 5 });
     copy(session, { A: 3 });
     target.importMutations(session.exportMutations());
-    expect(read(target)).toEqual({ Q: { A: 3 } });
+    expect(read(target)).toEqual({ Q: { 'X:A': 5, A: 3 } });
   });
 });
 

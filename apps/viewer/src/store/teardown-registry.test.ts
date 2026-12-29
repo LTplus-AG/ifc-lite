@@ -32,6 +32,7 @@ const PINNED_SESSION_RESET_KEYS: readonly string[] = [
   'serverPropertiesRuns', // #9538 model-owned optional property polling
   'appearanceReferenceEntry', // #6615 unopened section requests cannot outlive their live model session
   'siteContextAbort', 'siteContextCategories', 'siteContextError', 'siteContextRunModelId', 'siteContextModels', 'siteContextProgress', 'siteContextRequest', 'siteContextStats', 'siteContextVisualStyle', 'siteStreetscapePlan', 'siteStreetscapeError', 'swissContextChoice', 'worldwideContextChoice', // site context: the fetch, its context models, and visual style reset with the session
+  'siteRoadsVisible', 'siteTerrainRoads', // #14522 roads on the terrain: what is drawn belongs to the loaded terrain
   'floodCheck', 'floodColoursShown', // flood check: the screening result belongs to the session's checked model
   'lcaOverrides', 'lcaColoursShown', // #13356 LCA: overrides name the assessed models' materials
   'workspaceMode', 'session', // #6232 authoring session: it names one model and storey
@@ -48,9 +49,9 @@ const PINNED_SESSION_RESET_KEYS: readonly string[] = [
   'activeWorkScheduleId', 'animationEnabled', 'annotation2DActiveTool',
   'annotation2DCursorPos', 'basketVisibilityOwned', 'basketPresentationVisible', 'basketViews', 'bcfError',
   'bcfLoading', 'bcfPanelVisible', 'cameraRotation', 'cesiumAvailable', 'cesiumEnabled',
-  'cesiumGlbLoaded', 'cesiumGlobePlacementStatus', 'cesiumHeightsAreEllipsoidal', 'cesiumPlacementDraft',
+  'cesiumGlbLoaded', 'cesiumGlobePlacementStatus', 'cesiumEllipsoidalModelIds', 'cesiumHeightsAreEllipsoidal', 'cesiumPlacementDraft',
   'cesiumPlacementDraftModelId', 'cesiumPlacementEditMode', 'cesiumSourceModelId',
-  'cesiumTerrainClipY', 'cesiumTerrainHeight', 'cesiumTerrainSaveHeight', 'changeSets',
+  'cesiumTerrainClipY', 'cesiumTerrainHeight', 'cesiumTerrainSaveHeight', 'cesiumTerrainSource', 'changeSets',
   'chatAbortController', 'chatError', 'chatStatus', 'chatStreamingContent', 'classFilter',
   'cloudAnnotation2DPoints', 'cloudAnnotations2D', 'compareAcceptedIdentity', 'compareError', 'compareKeyProperty', 'compareRejectedClaims', 'compareResult', // #4955/#4989 reviewed identity and its authored-key scheme name the outgoing files' entities
   'compareReconciliation', 'compareRunCaptures', // #6921 captured runs name the outgoing federation's model ids
@@ -90,7 +91,8 @@ const PINNED_SESSION_RESET_KEYS: readonly string[] = [
   'pointCloudRoundShape', 'pointCloudSizeMode', 'pointCloudWorldRadius', 'polygonArea2DPoints',
   'scanDetectionJob', 'scanDetectionRun', 'scanCreatedGlobalIds', 'scanProposalCreated', 'scanProposalDecisions', 'scanProposalFilter', // #6894 scan-to-BIM review
   'polygonArea2DResults', 'progress', 'projectionMode', 'redoStacks', 'scheduleData',
-  'scheduleRange', 'scriptAssistantTurnSnapshot', 'scriptDeleteConfirmId',
+  'scheduleIsEdited', 'scheduleRange', 'scheduleRedoStack', 'scheduleSourceModelId',
+  'scheduleTransaction', 'scheduleUndoStack', 'scriptAssistantTurnSnapshot', 'scriptDeleteConfirmId',
   'scriptExecutionState', 'scriptLastDiagnostics', 'scriptLastError', 'scriptLastResult',
   'searchFieldFilter', 'searchFilter', 'searchFilterActiveGroup', 'searchFilterError', 'searchFilterResult',
   'searchFilterRunning', 'searchFilterSchema', 'searchHighlightIndex', 'searchIndexes',
@@ -104,13 +106,16 @@ const PINNED_SESSION_RESET_KEYS: readonly string[] = [
   'titleBlockEditorVisible', 'typeViewMode',
   'structuralViewMode', 'typeVisibility', 'undoStacks', 'visualEnhancementsEnabled', 'zoneApportionment',
   'zoneAssignmentTiming', 'zoneAssignments',
+  'pendingMeshTranslations', 'pendingElementMoves', 'levelOffsetsBeforePending', // #14907 moves and lifts still to be drawn: the next file gives the ids out again
   'analysisRunGeneration', // A1/A2: a session reset ends every in-flight analysis run
 ];
 
 /** The same, for `all-models-cleared`. */
 const PINNED_ALL_MODELS_CLEARED_KEYS: readonly string[] = [
+  'pendingMeshTranslations', 'pendingElementMoves', 'levelOffsetsBeforePending', // #14907 moves and lifts still to be drawn: ids are given out again, and the lift record holds the closed files
   'structuralViewMode',
   'siteContextAbort', 'siteContextCategories', 'siteContextModels', 'siteContextProgress', 'siteContextRequest', 'siteContextVisualStyle', 'siteStreetscapePlan', 'siteStreetscapeError', // site context: every context-model record goes with the models, no category stays reported loaded, a running fetch ends, and the visual style returns to its default (#10481 review)
+  'siteTerrainRoads', // #14522 roads on the terrain go with it
   'floodCheck', // flood check: the result and its verdict colours go with the checked model
   'lcaOverrides', 'lcaColoursShown', // #13356 LCA: overrides name the cleared models' materials
   'serverPropertiesRuns', // #9538 model-owned optional property polling
@@ -130,6 +135,7 @@ const PINNED_ALL_MODELS_CLEARED_KEYS: readonly string[] = [
   'hierarchyBasketSelection', 'hoverState', 'ifcDataStore', 'isolatedEntities',
   'layerDiffBusy', 'layerStack', 'layerStackDiff', 'layerStackModelId', 'layerStackPathToId',
   'meshColorBackup', 'models', 'pinboardEntities', 'sceneState', // #5893: every model gone is a new scene too
+  'searchModelFilter', // #15626 full unload drops any per-model text search restriction
   'selectedEntities', 'selectedEntitiesSet',
   'selectedEntity', 'selectedEntityId', 'selectedEntityIds', 'selectedLandXmlSource', 'selectedModelId', 'selectedStoreys', 'selectionRevision',
   'validationRuleSetDraft', 'validationRuleSetEditing', // #5825 full unload discards the unsaved editor
@@ -173,6 +179,7 @@ const PINNED_ALL_MODELS_CLEARED_KEYS: readonly string[] = [
  * like this one a compile error.
  */
 const PINNED_MODEL_REMOVED_KEYS: readonly string[] = [
+  'pendingMeshTranslations', 'pendingElementMoves', 'levelOffsetsBeforePending', // #14907 moves and lifts still to be drawn: ids are given out again, and the lift record holds the closed files
   'serverPropertiesRuns', // #9538 model-owned optional property polling
   'modelTagAssignments', // #4215 model tags: assignments die with the model, definitions survive
   'flowLastRun', 'flowLastError', 'flowLastRunWindow', // #5167 flow: the last run's outputs hold handles into the removed model
@@ -186,6 +193,7 @@ const PINNED_MODEL_REMOVED_KEYS: readonly string[] = [
   'measure2DCurrent', 'measure2DResults', 'measure2DSnapPoint', 'measure2DStart', 'meshColorBackup', 'models', 'pinboardEntities',
   'pointCloudDeviationStatistics', // #6833 the run measured scan points against the removed model's meshes
   'polygonArea2DPoints', 'polygonArea2DResults',
+  'searchModelFilter', // #15626 removing a model reconciles stale model filter restrictions
   'selectedAnnotation2D', 'selectedEntities', 'selectedEntitiesSet',
   'selectedEntity', 'selectedEntityId', 'selectedEntityIds', 'selectedModelId', 'selectedStoreys', 'selectionRevision',
   'textAnnotation2DEditing', 'textAnnotations2D', 'tagAnnotations2D', 'dimension2DPoints', 'dimensions2D', 'dimension2DUndo', 'dimension2DRedo',
@@ -234,6 +242,8 @@ function modelRemovedFixture() {
     modelTagAssignments: new Map([['A', new Set(['tag-1'])]]),
     // #6833: a stored deviation run, measured against A's meshes among others.
     pointCloudDeviationStatistics: { revision: 0, clipRange: 1, overall: {}, assets: [], withinTolerance: null },
+    // #15626: model filter naming removed model 'A'.
+    searchModelFilter: new Set(['A']),
   } as unknown as Parameters<typeof modelRemovedScope>[0];
 }
 
@@ -245,10 +255,12 @@ function modelRemovedFixture() {
  * `owns` list fails even when no scope emits it under an empty state.
  */
 const PINNED_OWNED_KEYS: readonly string[] = [
+  'pendingMeshTranslations', 'pendingElementMoves', 'levelOffsetsBeforePending', // #14907 moves and lifts still to be drawn: ids are given out again, and the lift record holds the closed files
   'groundXrayEnabled', 'groundOpacity', // Discussion #12466 World context session preferences
   'serverPropertiesRuns', // #9538 model-owned optional property polling
   'appearanceReferenceEntry', // #6615 unopened section requests cannot outlive their live model session
   'siteContextAbort', 'siteContextCategories', 'siteContextError', 'siteContextRunModelId', 'siteContextModels', 'siteContextProgress', 'siteContextRequest', 'siteContextStats', 'siteContextVisualStyle', 'siteStreetscapePlan', 'siteStreetscapeError', 'swissContextChoice', 'worldwideContextChoice', // site context: the fetch, its context models, and visual style reset with the session
+  'siteRoadsVisible', 'siteTerrainRoads', // #14522 roads on the terrain: what is drawn belongs to the loaded terrain
   'floodCheck', 'floodColoursShown', // flood check: the screening result belongs to the session's checked model
   'lcaOverrides', 'lcaColoursShown', 'overlayLayers', // #13356 LCA: overrides name the assessed models' materials; the impact layer goes with them
   'workspaceMode', 'session', // #6232 authoring session: it names one model and storey
@@ -267,9 +279,9 @@ const PINNED_OWNED_KEYS: readonly string[] = [
   'animationEnabled', 'annotation2DActiveTool', 'annotation2DCursorPos',
   'basketVisibilityOwned', 'basketPresentationVisible', 'basketViews', 'bcfError', 'bcfLoading', 'bcfPanelVisible',
   'cameraRotation', 'cesiumAvailable', 'cesiumEnabled', 'cesiumGlbLoaded',
-  'cesiumGlobePlacementStatus', 'cesiumHeightsAreEllipsoidal', 'cesiumPlacementDraft', 'cesiumPlacementDraftModelId',
+  'cesiumGlobePlacementStatus', 'cesiumEllipsoidalModelIds', 'cesiumHeightsAreEllipsoidal', 'cesiumPlacementDraft', 'cesiumPlacementDraftModelId',
   'cesiumPlacementEditMode', 'cesiumSourceModelId', 'cesiumTerrainClipY',
-  'cesiumTerrainHeight', 'cesiumTerrainSaveHeight', 'changeSets', 'chatAbortController',
+  'cesiumTerrainHeight', 'cesiumTerrainSaveHeight', 'cesiumTerrainSource', 'changeSets', 'chatAbortController',
   'chatError', 'chatStatus', 'chatStreamingContent', 'classFilter', 'cloudAnnotation2DPoints',
   'cloudAnnotations2D', 'compareAcceptedIdentity', 'compareError', 'compareKeyProperty', 'compareRejectedClaims', 'compareResult', 'compareRunning', // #4955/#4989
   'compareReconciliation', 'compareRunCaptures', // #6921
@@ -310,7 +322,8 @@ const PINNED_OWNED_KEYS: readonly string[] = [
   'pointCloudRoundShape', 'pointCloudSizeMode', 'pointCloudWorldRadius', 'polygonArea2DPoints',
   'scanDetectionJob', 'scanDetectionRun', 'scanCreatedGlobalIds', 'scanProposalCreated', 'scanProposalDecisions', 'scanProposalFilter', // #6894 scan-to-BIM review
   'polygonArea2DResults', 'progress', 'projectionMode', 'redoStacks', 'scheduleData',
-  'scheduleRange', 'scriptAssistantTurnSnapshot', 'scriptDeleteConfirmId',
+  'scheduleIsEdited', 'scheduleRange', 'scheduleRedoStack', 'scheduleSourceModelId',
+  'scheduleTransaction', 'scheduleUndoStack', 'scriptAssistantTurnSnapshot', 'scriptDeleteConfirmId',
   'scriptExecutionState', 'scriptLastDiagnostics', 'scriptLastError', 'scriptLastResult',
   'searchFieldFilter', 'searchFilter', 'searchFilterActiveGroup', 'searchFilterError', 'searchFilterResult',
   'searchFilterRunning', 'searchFilterSchema', 'searchHighlightIndex', 'searchIndexes',

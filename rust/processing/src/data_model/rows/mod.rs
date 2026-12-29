@@ -31,6 +31,7 @@ use super::render::flat::{
     new_property_decoder, opt_string, render_attributes, resolve_pset_defs_with_kinds,
 };
 use super::property::{PropertyDecoder, PropertyKind};
+use super::refused::RefusedRecords;
 
 mod classified;
 mod scan;
@@ -117,6 +118,8 @@ fn stream_rows(
     // export must fail closed rather than assign IFC4 names to unknown slots.
     let source_schema = attribute_schema(content);
     let mut decoder = EntityDecoder::with_arc_index(content, entity_index.clone());
+    let refusals = RefusedRecords::default();
+    refusals.watch(&mut decoder);
     let mut props = new_property_decoder(content.len());
     let facts = scan::ScanFacts::collect(content, &mut decoder, opts);
     // Type id → its resolved sets, so one IfcWallType typing 5000 walls is
@@ -141,8 +144,7 @@ fn stream_rows(
     // `unit_scale` to 1.0 and `scale_transform` only scales when it was given
     // the real one, so the difference is silently-millimetre translations.
     // Constructed only when asked — it registers its processor table.
-    let router = opts
-        .placements
+    let router = (opts.placements && units.unreadable_length_project().is_none())
         .then(|| GeometryRouter::with_scale(units.length_unit_scale));
 
     // Pass 2 — emit a row per IfcProduct occurrence, resolving its property/quantity sets.
@@ -232,6 +234,8 @@ fn stream_rows(
         source_schema: source_schema.as_deref(),
     }
     .emit(&mut decoder, &mut props, &mut f);
+    refusals.collect(&decoder);
+    refusals.warn(content);
 
     units
 }

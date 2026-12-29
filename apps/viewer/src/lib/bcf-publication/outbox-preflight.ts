@@ -66,18 +66,28 @@ export async function preflightPublication(client: PreflightClient, record: BcfP
     for (const [field, value] of Object.entries(entry.withheld ?? {})) {
       warnings.push({ ...at, kind: 'withheld', field, value: String(value), topicType: String(entry.payload.topic_type ?? '') });
     }
+    const baseline = record.origin === 'panel' && entry.operation === 'updateTopic' ? entry.baseline : undefined;
     const check = (field: string, value: unknown, list: string[] | undefined, kind: PreflightIssue['kind']) => {
       if (value === undefined || value === null) return;
       const text = String(value);
       if (!list) warnings.push({ ...at, kind: 'unverified', field, value: text });
       else if (!list.includes(text)) issues.push({ ...at, kind, field, value: text, allowed: list });
     };
-    for (const [field, list] of VOCABULARY) check(field, entry.payload[field], allowed(extensions[list]), 'vocabulary');
+    for (const [field, list] of VOCABULARY) {
+      if (baseline && entry.payload[field] === baseline[field]) continue;
+      check(field, entry.payload[field], allowed(extensions[list]), 'vocabulary');
+    }
     const labels = entry.payload.labels;
-    if (Array.isArray(labels)) for (const label of labels) check('labels', label, allowed(extensions.topic_label), 'vocabulary');
+    if (Array.isArray(labels)) {
+      const baselineLabels = Array.isArray(baseline?.labels) ? new Set(baseline.labels.map(String)) : undefined;
+      for (const label of labels) {
+        if (baselineLabels?.has(String(label))) continue;
+        check('labels', label, allowed(extensions.topic_label), 'vocabulary');
+      }
+    }
     // An assignee is never sent unverified: it must be one of the project's own users.
     const assignee = entry.payload.assigned_to;
-    if (assignee !== undefined && assignee !== null) {
+    if (assignee !== undefined && assignee !== null && !(baseline && assignee === baseline.assigned_to)) {
       const users = allowed(extensions.user_id_type) ?? [];
       if (!users.includes(String(assignee))) issues.push({ ...at, kind: 'assignee', field: 'assigned_to', value: String(assignee), allowed: users });
     }

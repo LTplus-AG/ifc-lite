@@ -217,6 +217,8 @@ export function noteStoredOccurrences(modelId: string, shards: readonly { readon
   for (const { instances } of shards) for (const { entityId } of instances) if (drawn(entityId)) owners[count++] = entityId;
   storedOccurrences.set(loadKey(modelId, instancedShardSupplyToken(modelId)), owners.slice(0, count));
 }
+/** The stored scene of load `from` was withdrawn, so what it gave no longer counts. A later load of the same model keeps its own. */
+export function forgetStoredOccurrences(modelId: string, from: Pick<InstancedShardSupplyToken, 'generation' | 'discards'>): void { storedOccurrences.delete(loadKey(modelId, from)); }
 /** The elements that must still have instanced shapes in the scene, unless edited since, when `modelId` was opened from its stored copy. */
 export function storedOccurrenceOwners(modelId: string): ReadonlySet<number> {
   return new Set(storedOccurrences.get(loadKey(modelId, instancedShardSupplyToken(modelId))));
@@ -282,6 +284,11 @@ export function unattestInstancedShards(modelId: string): void {
 
 export function hasPendingInstancedShards(modelId?: string): boolean {
   return modelId === undefined ? pending.length > 0 : pending.some((shard) => shard.modelId === modelId);
+}
+
+/** The bytes still queued for a model, in order. They stay in the queue. */
+export function pendingInstancedShardBytes(modelId: string): ArrayBuffer[] {
+  return pending.flatMap((shard) => (shard.modelId === modelId ? [shard.bytes] : []));
 }
 
 export function subscribeInstancedShards(listener: Listener): () => void {

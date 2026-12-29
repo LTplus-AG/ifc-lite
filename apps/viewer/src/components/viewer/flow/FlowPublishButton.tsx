@@ -27,10 +27,11 @@ import { getBrowserLayerStore, DEFAULT_LOCAL_REF } from '@/lib/layers/browser-st
 import { publishViewerDraft } from '@/lib/layers/publish';
 import { pendingCompositionMutations } from '@/lib/layers/pending';
 import { whileLayerPublishes } from '@/lib/layers/publish-lock';
-import { publishBlocker, publishClosesModels } from '@/lib/layers/publish-scope';
+import { clearPublishedEdits, publishBlocker, stackPendingEdits } from '@/lib/layers/publish-scope';
 import { asLayerNotLoaded, LayerNotLoaded } from '@/lib/layers/layer-not-loaded';
 import { flowPublishEligibility, flowPublishIntent, writingNodes, FLOW_PUBLISH_AUTHOR_KIND, mutationsInRun, countPendingOutsideRun } from '@/lib/flow/publish-provenance';
 import { FLOW_BUTTON } from './flow-button';
+import type { Refusal } from '@/lib/refusal';
 
 const AUTHOR_STORAGE_KEY = 'ifc-lite:layer-author';
 
@@ -48,7 +49,7 @@ function storedAuthor(): string {
 export interface FlowPublishButtonProps {
   readonly registry: NodeRegistry<unknown>;
   readonly lastRun: RunResult | null;
-  readonly lastError: string | null;
+  readonly lastError: Refusal | null;
 }
 
 export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishButtonProps) {
@@ -63,10 +64,10 @@ export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishB
   // Publish until it is published or undone.
   const { pendingOutsideRun, pendingInRun } = useMemo(() => {
     const state = useViewerStore.getState();
-    const all = [...state.undoStacks.values()].flat();
+    const { mutations, georef } = stackPendingEdits(state);
     return {
-      pendingOutsideRun: countPendingOutsideRun(all, runWindow, state.georefMutations.size),
-      pendingInRun: runWindow ? mutationsInRun(all, runWindow).length : 0,
+      pendingOutsideRun: countPendingOutsideRun(mutations, runWindow, georef),
+      pendingInRun: runWindow ? mutationsInRun(mutations, runWindow).length : 0,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mutationVersion is the change signal for the store read above
   }, [runWindow, mutationVersion]);
@@ -84,14 +85,10 @@ export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishB
     if (!eligibility.canPublish || runWindow === null) return;
     const doc = runWindow.doc;
     setBusy(true);
-    /** Edits pending right now that this run did not make. */
+    /** Edits of the layer stack pending right now that this run did not make. */
     const outsideNow = (): number => {
-      const now = useViewerStore.getState();
-      return countPendingOutsideRun([...now.undoStacks.values()].flat(), runWindow, now.georefMutations.size);
-    };
-    /** Runs before the scene is replaced: a model may have been added while the layer was written. */
-    const refuseToCloseModels = () => {
-      if (publishClosesModels(useViewerStore.getState())) throw new LayerNotLoaded();
+      const { mutations, georef } = stackPendingEdits(useViewerStore.getState());
+      return countPendingOutsideRun(mutations, runWindow, georef);
     };
     try {
       const store = await getBrowserLayerStore();
@@ -129,7 +126,7 @@ export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishB
       // The edits are not cleared here, though a failure after the scene reset has dropped them.
       // Native edits wait while it runs: one made then would be in no layer and lost with the scene reset (#12340).
       const file = new File([json], fileName, { type: 'application/json' });
-      const load = await whileLayerPublishes(useViewerStore, () => addIfcxOverlays([file], { offerRetry: false, requireIdle: true, beforePrimaryReset: refuseToCloseModels })).catch((refusal: unknown) => { throw asLayerNotLoaded(refusal); });
+      const load = await whileLayerPublishes(useViewerStore, () => addIfcxOverlays([file], { offerRetry: false, requireIdle: true, keepOtherModels: true })).catch((refusal: unknown) => { throw asLayerNotLoaded(refusal); });
       if (load !== 'loaded') {
         toast.error(t('flowPanel.publish.notLoaded', { ref: DEFAULT_LOCAL_REF }));
         return;
@@ -140,7 +137,7 @@ export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishB
         toast.error(t('flowPanel.publish.keptPending'));
         return;
       }
-      useViewerStore.getState().clearAllMutations();
+      clearPublishedEdits(useViewerStore.getState());
       toast.success(t('flowPanel.publish.success', { layerId: result.layerId.slice(0, 15), ref: DEFAULT_LOCAL_REF }));
     } catch (err) {
       toast.error(err instanceof LayerNotLoaded ? t('layersPanel.draft.storedNotLoaded', { ref: DEFAULT_LOCAL_REF }) : err instanceof Error ? err.message : String(err));

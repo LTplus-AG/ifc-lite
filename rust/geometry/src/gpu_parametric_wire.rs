@@ -17,7 +17,7 @@ mod validate;
 pub(crate) use validate::{
     eval_placed_f32, far_world_exceeds_f32_tolerance, is_affine_invertible_f32, is_f32_finite, is_f32_pos,
     is_placed_box_non_degenerate_in_f32, is_placed_parametric_non_degenerate_in_f32,
-    mat4_to_affine3x4, rebase_affine_translation_2d, transform_aabb_finite, validate_profile_2d,
+    mat4_to_affine3x4, rebase_affine_translation_2d, stable_wire_ring, transform_aabb_finite, validate_profile_2d,
     GPU_DISK_MAX_VERTS, GPU_F32_POS_EPS, GPU_MAX_POLY_VERTS, GPU_SWEEP_MAX_PTS, GPU_SWEEP_MAX_SEGS,
     GPU_SWEEP_MAX_STATIONS, GPU_SWEEP_MAX_WORK,
 };

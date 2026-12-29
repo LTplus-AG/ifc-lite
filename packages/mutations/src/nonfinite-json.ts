@@ -34,7 +34,7 @@ function isNonFiniteNumberMarker(value: unknown): value is NonFiniteNumberMarker
   );
 }
 
-/** `JSON.stringify` replacer for `MutablePropertyView.exportMutations()`. */
+/** `JSON.stringify` replacer for `MutablePropertyView.exportMutations()` and `ChangeSetManager.exportChangeSet()`. */
 export function encodeNonFiniteNumbers(key: string, value: unknown): unknown {
   if (NON_FINITE_NUMBER_KEYS.has(key) && typeof value === 'number' && !Number.isFinite(value)) {
     const token: NonFiniteNumberMarker['__nonFiniteNumber'] = Number.isNaN(value)
@@ -48,8 +48,8 @@ export function encodeNonFiniteNumbers(key: string, value: unknown): unknown {
 }
 
 /**
- * `JSON.parse` reviver for `MutablePropertyView.importMutations()`; inverse
- * of {@link encodeNonFiniteNumbers}.
+ * `JSON.parse` reviver for `MutablePropertyView.importMutations()` and
+ * `ChangeSetManager.importChangeSet()`; inverse of {@link encodeNonFiniteNumbers}.
  */
 export function decodeNonFiniteNumbers(key: string, value: unknown): unknown {
   if (NON_FINITE_NUMBER_KEYS.has(key) && isNonFiniteNumberMarker(value)) {

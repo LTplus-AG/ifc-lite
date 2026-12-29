@@ -8,8 +8,10 @@ import { setImmediate } from 'node:timers/promises';
 import { indexStreamed, MemoryOpfs, MemoryStorageWorker, STREAMED } from '../../test/memory-opfs.js';
 import { streamTiles } from '../../test/streamed-tiles.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
-import { isStorageLost } from './opfs-storage-error.js';
+import { isStorageLost, storageFailure } from './opfs-storage-error.js';
 import { createBrowserOpfsHost, reportSteps, signsOfLife } from './opfs-storage-host.js';
+import type { UnboundedManifest } from './opfs-storage-session.js';
+import { SHADOWED_PAGE_BYTES, SHADOWED_RECORD_BYTES, SHADOWED_RECORDS_NAME } from './shadowed-record-file.js';
 
 const worker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
 afterEach(() => {
@@ -92,6 +94,50 @@ describe('storage worker while tiles load (#14653)', () => {
     assert.ok(hits >= 2 && hits < crashes.length, `${hits} of ${crashes.length} were served`);
   });
 
+  it('rejects same-size warm masks with damaged ranges or ordering across pages (#14979)', async t => {
+    const opfs = new MemoryOpfs();
+    const first = tab(opfs);
+    t.after(() => first.client.dispose());
+    await indexStreamed(first.client, 1);
+    first.client.dispose();
+
+    const entries = SHADOWED_PAGE_BYTES / SHADOWED_RECORD_BYTES + 1;
+    const fileSize = entries * 2;
+    const mask = new DataView(new ArrayBuffer(entries * SHADOWED_RECORD_BYTES));
+    for (let i = 0; i < entries; i++) {
+      const end = fileSize - i * 2;
+      mask.setFloat64(i * SHADOWED_RECORD_BYTES, end - 2, true);
+      mask.setFloat64(i * SHADOWED_RECORD_BYTES + 8, end, true);
+    }
+    const manifest = JSON.parse(new TextDecoder().decode(opfs.files.get('manifest.json'))) as UnboundedManifest;
+    opfs.files.set('manifest.json', new TextEncoder().encode(JSON.stringify({
+      ...manifest, fileSize, shadowedRecordBytes: mask.byteLength,
+    })));
+    opfs.files.set(SHADOWED_RECORDS_NAME, new Uint8Array(mask.buffer));
+    const check = async () => {
+      const { client } = tab(opfs);
+      try {
+        return (await client.checkWarm(STREAMED.key, fileSize, STREAMED.lastModified)).hit;
+      } finally {
+        client.dispose();
+      }
+    };
+    assert.equal(await check(), true, 'adjacent ranges at the page boundary do not overlap');
+
+    const nextPage = SHADOWED_PAGE_BYTES;
+    mask.setFloat64(nextPage, 4, true);
+    mask.setFloat64(nextPage + 8, 6, true);
+    assert.equal(await check(), false, 'the second page starts higher than the first page ends');
+
+    mask.setFloat64(nextPage, 0, true);
+    mask.setFloat64(nextPage + 8, 3, true);
+    assert.equal(await check(), false, 'the ranges are descending but overlap across the page boundary');
+
+    mask.setFloat64(nextPage + 8, 2, true);
+    mask.setFloat64(8, fileSize + 1, true);
+    assert.equal(await check(), false, 'the first range extends past the IFC file');
+  });
+
   it('leaves no old bytes behind when the tile list gets shorter', async () => {
     const opfs = new MemoryOpfs();
     const { client } = tab(opfs);
@@ -138,8 +184,10 @@ describe('storage worker while tiles load (#14653)', () => {
     const first = tab(opfs), second = tab(opfs);
     await indexStreamed(first.client, 3);
     await first.client.writeCachedTile(1, tile(1), true);
-    assert.equal((await reopen(second.client)).hit, false);
-    await assert.rejects(second.client.beginCold(STREAMED.key), /locked/);
+    const { hit, inUse } = await reopen(second.client);
+    assert.deepEqual([hit, inUse], [false, true]);
+    const refused = await second.client.beginCold(STREAMED.key).catch((error: unknown) => error);
+    assert.equal(storageFailure(refused)?.code, 'unbounded_already_open', String(refused));
     second.client.dispose();
     assert.equal(await first.client.writeCachedTile(2, tile(2), true), true);
     first.client.dispose();
@@ -147,6 +195,200 @@ describe('storage worker while tiles load (#14653)', () => {
     assert.equal((await reopen(third.client)).hit, true);
     assert.deepEqual(await third.client.readCachedTile(1), tile(1));
     assert.deepEqual(await third.client.readCachedTile(2), tile(2));
+  });
+
+  it('keeps the index the first tab is saving when a second tab opens the same file at that moment (#14916)', async () => {
+    const opfs = new MemoryOpfs(), first = tab(opfs), second = tab(opfs);
+    let refused: unknown;
+    // blocks.bin and tiles_meta.bin are written and closed by now, and manifest.json is about to be.
+    opfs.onOpen = async name => {
+      if (name !== 'manifest.json' || refused) return;
+      refused = 'pending';
+      refused = await second.client.beginCold(STREAMED.key).catch((error: unknown) => error);
+    };
+    await indexStreamed(first.client, 3);
+    assert.equal(storageFailure(refused)?.code, 'unbounded_already_open', String(refused));
+    second.client.dispose();
+    first.client.dispose();
+    assert.equal((await reopen(tab(opfs).client)).hit, true, 'the file opens from its stored index afterwards');
+  });
+
+  for (const [what, act] of [
+    ['builds a new index', (client: OpfsStorageClient) => client.beginCold(STREAMED.key)],
+    ['discards the index', (client: OpfsStorageClient) => client.invalidate(STREAMED.key)],
+  ] as const) it(`keeps the index the first tab is opening when a second tab ${what} at that moment (#14916)`, async () => {
+    const opfs = new MemoryOpfs(), first = tab(opfs), second = tab(opfs), stored = tab(opfs);
+    await indexStreamed(stored.client, 3);
+    stored.client.dispose();
+    let seen: unknown[] | undefined;
+    // The tables are open by now, and manifest.json is about to be.
+    opfs.onOpen = async name => {
+      if (name !== 'manifest.json' || seen) return;
+      seen = [];
+      const { hit, inUse } = await reopen(second.client);
+      seen = [hit, inUse, storageFailure(await act(second.client).catch((error: unknown) => error))?.code];
+    };
+    assert.equal((await reopen(first.client)).hit, true);
+    assert.deepEqual(seen, [false, true, 'unbounded_already_open']);
+    second.client.dispose();
+    first.client.dispose();
+    assert.equal((await reopen(tab(opfs).client)).hit, true, 'the first tab saved no tile, and the index is still there');
+  });
+
+  it('discards no index when it cannot tell who has the file (#14916)', async () => {
+    const opfs = new MemoryOpfs(), first = tab(opfs), second = tab(opfs), stored = tab(opfs);
+    await indexStreamed(stored.client, 3);
+    stored.client.dispose();
+    let refused: unknown;
+    opfs.onOpen = async name => {
+      if (name !== 'manifest.json' || refused) return;
+      opfs.onOpen = () => { throw Object.assign(new Error('the disk is busy'), { name: 'NotReadableError' }); };
+      refused = await second.client.invalidate(STREAMED.key).catch((error: unknown) => error);
+      opfs.onOpen = undefined;
+    };
+    assert.equal((await reopen(first.client)).hit, true);
+    assert.match(String(refused), /the disk is busy/);
+    first.client.dispose();
+    assert.equal((await reopen(second.client)).hit, true);
+  });
+
+  it('knows that a file is open while its index is built, opened and used, and reads nothing for it (#14916)', async () => {
+    const opfs = new MemoryOpfs(), first = tab(opfs), second = tab(opfs);
+    const reads: string[] = [];
+    opfs.onRead = name => { reads.push(name); };
+    assert.equal(await second.client.isInUse(STREAMED.key), false, 'never stored');
+    await first.client.beginCold(STREAMED.key);
+    assert.equal(await second.client.isInUse(STREAMED.key), true, 'no manifest yet');
+    first.client.dispose();
+    const next = tab(opfs);
+    await indexStreamed(next.client, 3);
+    reads.length = 0;
+    assert.equal(await second.client.isInUse(STREAMED.key), true);
+    next.client.dispose();
+    assert.equal(await second.client.isInUse(STREAMED.key), false);
+    assert.deepEqual(reads, []);
+    assert.equal((await reopen(second.client)).hit, true, 'asking changed nothing');
+  });
+
+  it('leaves no gap in which another tab opens the index that the first one is discarding (#14916)', async () => {
+    const opfs = new MemoryOpfs(), first = tab(opfs), second = tab(opfs);
+    await indexStreamed(first.client, 3);
+    const discarded = first.client.invalidate(STREAMED.key), taken = reopen(second.client);
+    await discarded;
+    assert.equal((await taken).hit, false);
+    assert.ok(!opfs.files.has('manifest.json'));
+    assert.equal(await second.client.isInUse(STREAMED.key), false, 'and it is free afterwards');
+  });
+
+  for (const [what, act] of [
+    ['discards', async () => {}],
+    ['replaces', (client: OpfsStorageClient) => indexStreamed(client, 5)],
+  ] as const) it(`does not open an index that another tab ${what} after it was read (#14916)`, async () => {
+    const opfs = new MemoryOpfs(), first = tab(opfs), second = tab(opfs);
+    await indexStreamed(first.client, 3);
+    // The manifest has been read by now, and no table is open yet.
+    opfs.onRead = async name => {
+      if (name !== 'blocks.bin') return;
+      opfs.onRead = undefined;
+      await first.client.invalidate(STREAMED.key);
+      await act(first.client);
+      first.client.dispose();
+    };
+    const { hit, inUse } = await reopen(second.client);
+    assert.deepEqual([hit, inUse], [false, false]);
+    assert.equal(await second.client.isInUse(STREAMED.key), false, 'nothing stays open');
+    await indexStreamed(second.client, 4);
+  });
+
+  it('frees every file when a new index cannot replace the old one (#14916)', async () => {
+    const opfs = new MemoryOpfs(), first = tab(opfs), second = tab(opfs), folder = opfs.folder.bind(opfs);
+    opfs.folder = owner => Object.assign(folder(owner), {
+      removeEntry: async (name: string) => { if (name === 'hlod.bin') throw Object.assign(new Error('no access'), { name: 'NoAccessError' }); },
+    });
+    const failing = new OpfsStorageClient(undefined, new MemoryStorageWorker(opfs));
+    await assert.rejects(failing.beginCold(STREAMED.key), /no access/);
+    assert.equal(await second.client.isInUse(STREAMED.key), false);
+    await first.client.beginCold(STREAMED.key);
+  });
+
+  it('keeps a cold scan’s duplicate mask when a second cold open loses the writer lock (#14979)', async t => {
+    const opfs = new MemoryOpfs();
+    const first = tab(opfs), second = tab(opfs);
+    t.after(() => { first.client.dispose(); second.client.dispose(); });
+    await first.client.beginCold(STREAMED.key);
+    const mask = Uint8Array.of(10, 20);
+    opfs.files.set('shadowed.bin', mask);
+    const refused = await second.client.beginCold(STREAMED.key).catch((error: unknown) => error);
+    assert.equal(storageFailure(refused)?.code, 'unbounded_already_open', String(refused));
+    assert.deepEqual(opfs.files.get('shadowed.bin'), mask);
+  });
+
+  it('keeps ownership until a failed cold open has finished removing sidecars (#14979, #14916)', async t => {
+    const opfs = new MemoryOpfs();
+    const folder = opfs.folder.bind(opfs);
+    let removingMask!: () => void, finishRemoval!: () => void;
+    const started = new Promise<void>(resolve => { removingMask = resolve; });
+    const release = new Promise<void>(resolve => { finishRemoval = resolve; });
+    opfs.folder = owner => {
+      const dir = folder(owner);
+      const remove = dir.removeEntry.bind(dir);
+      return Object.assign(dir, {
+        async removeEntry(name: string) {
+          if (name === 'hlod.bin') throw new Error('cannot remove HLOD');
+          if (name === 'shadowed.bin') { removingMask(); await release; }
+          await remove(name);
+        },
+      });
+    };
+    const first = tab(opfs), second = tab(opfs);
+    t.after(() => { first.client.dispose(); second.client.dispose(); });
+    const opening = assert.rejects(first.client.beginCold(STREAMED.key), /cannot remove HLOD/);
+    try {
+      await Promise.race([started, opening.then(() => assert.fail('open ended before removing its mask'))]);
+      await setImmediate();
+      assert.equal(await second.client.isInUse(STREAMED.key), true, 'the first tab is still removing its mask');
+    } finally {
+      finishRemoval();
+      await opening;
+    }
+    assert.equal(await second.client.isInUse(STREAMED.key), false);
+  });
+
+  it('reports lost storage when another sidecar removal also failed (#14979, #14704)', async t => {
+    const opfs = new MemoryOpfs();
+    const folder = opfs.folder.bind(opfs);
+    opfs.folder = owner => {
+      const dir = folder(owner);
+      const remove = dir.removeEntry.bind(dir);
+      return Object.assign(dir, {
+        async removeEntry(name: string) {
+          if (name === 'hlod.bin') throw new Error('cannot remove HLOD');
+          if (name === 'shadowed.bin') {
+            opfs.dropped = 'normal';
+            throw Object.assign(new Error('storage was dropped'), { name: 'NotReadableError' });
+          }
+          await remove(name);
+        },
+      });
+    };
+    const { client } = tab(opfs);
+    t.after(() => client.dispose());
+    const opening = client.beginCold(STREAMED.key).catch((error: unknown) => error);
+    const result = await Promise.race([opening, settled().then(() => 'no answer')]);
+    assert.ok(isStorageLost(result), String(result));
+  });
+
+  it('invalidates a saved index before clearing its tile segments during a cold open (#14979)', async t => {
+    const opfs = new MemoryOpfs();
+    const first = tab(opfs), restart = tab(opfs), reopenTab = tab(opfs);
+    t.after(() => { restart.client.dispose(); reopenTab.client.dispose(); });
+    await indexStreamed(first.client, 3);
+    await first.client.writeCachedTile(1, tile(1), true);
+    first.client.dispose();
+    opfs.onOpen = name => { if (name === 'tiles_cache_1.bin') throw new Error('cannot open the next segment'); };
+    await assert.rejects(restart.client.beginCold(STREAMED.key), /cannot open the next segment/);
+    opfs.onOpen = undefined;
+    assert.equal((await reopen(reopenTab.client)).hit, false);
   });
 
   for (const dropped of ['normal', 'private'] as const) {
@@ -221,6 +463,17 @@ describe('storage worker while tiles load (#14653)', () => {
       storage.stuck = true;
       const results = await Promise.all([client.writeCachedTile(1, tile(1), true), client.readTileProducts(2)].map(request => outcome(request, 1000)));
       for (const result of results) assert.ok(isStorageLost(result?.error));
+    });
+
+    it('gives a worker 30 seconds for its first sign of life, whatever was asked first (#14797)', async () => {
+      for (const ask of [(client: OpfsStorageClient) => client.probeSyncAccessHandle(), reopen]) {
+        const { storage, client } = tab(new MemoryOpfs());
+        // Its script never starts to run.
+        storage.stuck = true;
+        const result = await outcome(ask(client), 1000);
+        assert.deepEqual([(result?.error as Error)?.name, result?.after], ['TimeoutError', 35], 'never less than its 30 seconds');
+        assert.ok(storage.terminated);
+      }
     });
 
     it('takes silence for nothing while no request waits, also after one that could not be sent', async () => {
@@ -313,6 +566,43 @@ describe('storage worker while tiles load (#14653)', () => {
       assert.deepEqual([...opfs.files.keys()], []);
     });
 
+    it('removes test files of earlier days, and nothing else (#14797)', async () => {
+      const opfs = new MemoryOpfs(), HOUR = 3_600_000;
+      for (const [name, hours] of [
+        ['_ifc_lite_sync_probe.old.tmp', 25], ['_ifc_lite_sync_probe.older.tmp', 900], ['_ifc_lite_sync_probe.other-tab.tmp', 23], ['somebody-elses.tmp', 900],
+      ] as const) {
+        opfs.files.set(name, Uint8Array.of(1));
+        opfs.changedAt.set(name, Date.now() - hours * HOUR);
+      }
+      serve(async () => opfs.folder({}));
+      assert.deepEqual(await createBrowserOpfsHost().probeSyncAccessHandle(), { supported: true });
+      await settled();
+      assert.deepEqual([...opfs.files.keys()].sort(), ['_ifc_lite_sync_probe.other-tab.tmp', 'somebody-elses.tmp']);
+    });
+
+    it('goes on removing old test files when another tab was faster with one of them (#14797)', async () => {
+      for (const gone of ['getFile', 'removeEntry']) {
+        const opfs = new MemoryOpfs(), first = '_ifc_lite_sync_probe.1.tmp', second = '_ifc_lite_sync_probe.2.tmp';
+        for (const name of [first, second]) { opfs.files.set(name, Uint8Array.of(1)); opfs.changedAt.set(name, 0); }
+        const folder = opfs.folder({}), remove = folder.removeEntry;
+        if (gone === 'getFile') opfs.onRead = name => { if (name === first) opfs.files.delete(name); };
+        else folder.removeEntry = async name => { if (name === first) opfs.files.delete(name); await remove(name); };
+        serve(async () => folder);
+        await createBrowserOpfsHost().probeSyncAccessHandle();
+        await settled();
+        assert.deepEqual([...opfs.files.keys()], [], gone);
+      }
+    });
+
+    it('fails the first test of the storage when its write is cut short (#14797)', async () => {
+      for (const [reported, name] of [[0, 'QuotaExceededError'], [-4, 'NotReadableError']] as const) {
+        const opfs = new MemoryOpfs();
+        opfs.onWrite = () => reported;
+        serve(async () => opfs.folder({}));
+        await assert.rejects(createBrowserOpfsHost().probeSyncAccessHandle(), { name });
+      }
+    });
+
     it('lacks direct file access only when the browser says so', async () => {
       const opfs = new MemoryOpfs(), probe = () => createBrowserOpfsHost().probeSyncAccessHandle();
       serve(async () => opfs.folder({}));
@@ -352,15 +642,28 @@ describe('storage worker while tiles load (#14653)', () => {
     await indexStreamed(tab(opfs).client, 3);
   });
 
+  for (const file of ['tile_products.run', 'tile_products.sst', 'guid.run', 'guid.sst', 'blocks.bin']) {
+    it(`says that the disk is full, or the storage lost, when a write to ${file} is cut short (#14797)`, async () => {
+      // Chromium answers -4 when the file is gone. As an unsigned number that is more than was to be written.
+      for (const [reported, code] of [[0, 'unbounded_storage_full'], [-4, 'unbounded_storage_lost'], [2 ** 64 - 4, 'unbounded_storage_lost']] as const) {
+        const opfs = new MemoryOpfs();
+        opfs.onWrite = name => (name === file ? reported : undefined);
+        const error = await indexStreamed(tab(opfs).client, 3).catch((reason: unknown) => reason);
+        assert.equal(storageFailure(error)?.code, code, String(error));
+      }
+    });
+  }
+
   it('answers a request it cannot read with an error, and only that one', async () => {
     const opfs = new MemoryOpfs();
     const { storage, client } = tab(opfs);
     await indexStreamed(client, 3);
     storage.unreadable = request => request.kind === 'readTileProducts' && request.tileId !== 3;
-    const ids = Uint32Array.of(1);
+    const detached = new ArrayBuffer(4);
+    structuredClone(detached, { transfer: [detached] });
     const results = await Promise.race([
       Promise.allSettled([
-        client.readCachedTile(1), client.lookupTileSideData(ids, [ids.buffer, ids.buffer]), // never sent
+        client.readCachedTile(1), client.writeCachedTile(1, detached), // never sent
         client.readTileProducts(1), client.readTileProducts(2), client.readTileProducts(3),
       ]),
       settled().then(() => 'a request got no answer'),

@@ -295,21 +295,27 @@ export async function readOvertureFootprints(options: OvertureFootprintOptions):
   }
 
   const objects: Record<string, unknown> = {};
+  const seenIds = new Set<string>();
   const vertices: number[][] = [];
   const datasets = new Set<string>();
   const parents = new Map<string, string>();
   const firstPoint = new Map<string, readonly [number, number]>();
   let underground = 0, unreadable = 0;
   for (const [type, rows] of [['Building', buildings], ['BuildingPart', parts]] as const) for (const row of rows) {
-    if (typeof row.id !== 'string' || !row.id || Object.hasOwn(objects, row.id)) {
+    if (typeof row.id !== 'string' || !row.id || seenIds.has(row.id)) {
       throw new Error('Overture building has no unique id');
     }
-    if (row.is_underground === true) { underground++; continue; }
+    seenIds.add(row.id);
+    const sources = sourceRecords(row.sources);
+    if (row.is_underground === true) {
+      for (const { dataset } of sources) if (typeof dataset === 'string') datasets.add(dataset);
+      underground++;
+      continue;
+    }
     if (!(row.geometry instanceof Uint8Array)) { unreadable++; continue; }
     const wkb = hex(row.geometry);
     const polygons = decodeWkbPolygons(wkb);
     if (!polygons || !polygons.length || !polygons[0]?.length || !polygons[0][0]?.length) { unreadable++; continue; }
-    const sources = sourceRecords(row.sources);
     for (const { dataset } of sources) if (typeof dataset === 'string') datasets.add(dataset);
     if (typeof row.building_id === 'string') parents.set(row.id, row.building_id);
     firstPoint.set(row.id, polygons[0][0][0]);
@@ -326,14 +332,34 @@ export async function readOvertureFootprints(options: OvertureFootprintOptions):
   if (unreadable > 0) {
     throw new Error(`Overture returned ${unreadable} ${unreadable === 1 ? 'building' : 'buildings'} with unreadable geometry`);
   }
-  if (!Object.keys(objects).length) throw new Error('Overture lists no buildings in this area');
+  const metadata: CityModelData['metadata'] = {
+    artifact_kind: 'context-footprint-intermediate-v1', horizontal_crs: 'OGC:CRS84', height_reference: 'unknown', massing: 'disabled', trusted_placement: false,
+    release: `Overture ${release}`, license: 'ODbL-1.0', terms_url: 'https://docs.overturemaps.org/attribution/',
+    attribution: `© OpenStreetMap contributors, Overture Maps Foundation. Building sources here: ${[...datasets].sort().join(', ') || 'not stated'}`,
+  };
+  if (!Object.keys(objects).length) {
+    const diagnostic = underground > 0
+      ? {
+        code: 'overture-buildings-underground-only',
+        object_id: null,
+        count: underground,
+        message: underground === 1
+          ? 'Overture lists only 1 underground building in this area; underground buildings are omitted.'
+          : `Overture lists only ${underground} underground buildings in this area; underground buildings are omitted.`,
+      }
+      : {
+        code: 'overture-buildings-empty',
+        object_id: null,
+        message: 'Overture lists no buildings in this area.',
+      };
+    return {
+      model: { version: '2.0', complete: true, diagnostics: [diagnostic], metadata, features: [] },
+      release,
+      transport: { requests: http.usage.requests, bytes: http.usage.bytes },
+    };
+  }
   const model = options.parseCityJson(new TextEncoder().encode(JSON.stringify({
-    type: 'CityJSON', version: '2.0', CityObjects: objects, vertices,
-    metadata: {
-      artifact_kind: 'context-footprint-intermediate-v1', horizontal_crs: 'OGC:CRS84', height_reference: 'unknown', massing: 'disabled', trusted_placement: false,
-      release: `Overture ${release}`, license: 'ODbL-1.0', terms_url: 'https://docs.overturemaps.org/attribution/',
-      attribution: `© OpenStreetMap contributors, Overture Maps Foundation. Building sources here: ${[...datasets].sort().join(', ') || 'not stated'}`,
-    },
+    type: 'CityJSON', version: '2.0', CityObjects: objects, vertices, metadata,
   })));
   // Survey points on a straight wall can leave a triangle too thin to draw flat. The outline in
   // source_wkb_hex was decoded above and is what massing extrudes, so the building is kept.

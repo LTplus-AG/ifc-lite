@@ -65,12 +65,12 @@ impl Ledger {
     }
 
     /// Distinct entities with at least one delivered nomination.
-    pub(crate) fn modified_count(&self) -> usize {
+    pub(crate) fn modified_count(&self, omitted: &HashSet<u32>) -> usize {
         let mut entities = HashSet::new();
         for (kind, ids) in &self.nominated {
             let delivered = self.delivered.get(kind);
             for id in ids {
-                if delivered.is_some_and(|d| d.contains(id)) {
+                if !omitted.contains(id) && delivered.is_some_and(|d| d.contains(id)) {
                     entities.insert(*id);
                 }
             }
@@ -85,6 +85,8 @@ pub(crate) struct Delivery {
     pub(crate) attributed: bool,
     pub(crate) retyped: bool,
     pub(crate) positional: bool,
+    /// The whole numbers written in place of the values given (#14870).
+    pub(crate) rounded: super::rounded::Rounded,
 }
 
 /// The ids whose attribute / georeferencing edits a pass may nominate when

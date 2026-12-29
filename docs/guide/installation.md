@@ -424,6 +424,8 @@ ifc-lite/
 │   ├── cloud-service/         # Hosted Dropbox and Microsoft read gateway
 │   ├── autodesk-service/      # Autodesk cloud API gateway
 │   ├── autodesk-exchange-worker/ # Windows .NET Autodesk Data Exchange worker
+│   ├── certify-web/           # certify.ifclite.dev: check files, verify receipts
+│   ├── certify-service/       # Signs receipts for files checked by the verified programs
 │   └── report-service/        # Private model reports and GitHub issue submission
 │
 └── docs/                      # Documentation (MkDocs)

@@ -20,14 +20,14 @@
 
 import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import type { StoreEditor, IfcAttributeValue } from '@ifc-lite/mutations';
-import { ownerHistoryRef } from './_emit-helpers.js';
+import { ownerHistoryRef, stepText } from './_emit-helpers.js';
 import {
   requireAssignableIfcObjectDefinition, requireEntitySubtype, requireEntityType, requireEntityTypeOneOf,
   requireMatchingCostSchema,
 } from './cost-reference-validation.js';
 import {
   COST_ITEM_TYPES, COST_SCHEDULE_TYPES, QUANTITY_KINDS,
-  assertCostSchema, assertOneOf, requireRef, validateArithmeticOperator, validateRefList, validateTypedValue,
+  assertCostSchema, assertOneOf, assertStepIntegerRange, requireRef, validateArithmeticOperator, validateRefList, validateTypedValue,
   type CostSchema, type CostTypedValueInput,
 } from '../cost-authoring-rules.js';
 import type {
@@ -77,14 +77,14 @@ export function addCostScheduleToStore(editor: StoreEditor, anchor: CostAnchor, 
   return editor.addEntity('IfcCostSchedule', [
     generateIfcGuid(anchor.guidRandom),
     ownerHistoryRef(anchor.ownerHistoryId),
-    params.Name,
-    params.Description ?? null,
-    params.ObjectType ?? null,
-    params.Identification ?? null,
+    stepText(params.Name),
+    stepText(params.Description),
+    stepText(params.ObjectType),
+    stepText(params.Identification),
     params.PredefinedType ? `.${params.PredefinedType}.` : null,
-    params.Status ?? null,
-    params.SubmittedOn ?? null,
-    params.UpdateDate ?? null,
+    stepText(params.Status),
+    stepText(params.SubmittedOn),
+    stepText(params.UpdateDate),
   ]).expressId;
 }
 
@@ -113,10 +113,10 @@ export function addCostItemToStore(editor: StoreEditor, anchor: CostAnchor, para
   return editor.addEntity('IfcCostItem', [
     generateIfcGuid(anchor.guidRandom),
     ownerHistoryRef(anchor.ownerHistoryId),
-    params.Name,
-    params.Description ?? null,
-    params.ObjectType ?? null,
-    params.Identification ?? null,
+    stepText(params.Name),
+    stepText(params.Description),
+    stepText(params.ObjectType),
+    stepText(params.Identification),
     params.PredefinedType ? `.${params.PredefinedType}.` : null,
     refListAttr(costValues),
     refListAttr(costQuantities),
@@ -153,14 +153,14 @@ export function addCostValueToStore(editor: StoreEditor, anchor: CostAnchor, par
   validateRefList(params.Components, 'Components', 'addCostValue');
   for (const id of params.Components ?? []) requireEntityTypeOneOf(editor, id, APPLIED_VALUE_ENTITY_TYPES, 'Components', 'addCostValue');
   return editor.addEntity('IfcCostValue', [
-    params.Name ?? null,
-    params.Description ?? null,
+    stepText(params.Name),
+    stepText(params.Description),
     applied,
     params.UnitBasis === undefined ? null : `#${params.UnitBasis}`,
-    params.ApplicableDate ?? null,
-    params.FixedUntilDate ?? null,
-    params.Category ?? null,
-    params.Condition ?? null,
+    stepText(params.ApplicableDate),
+    stepText(params.FixedUntilDate),
+    stepText(params.Category),
+    stepText(params.Condition),
     params.ArithmeticOperator ? `.${params.ArithmeticOperator}.` : null,
     refListAttr(params.Components),
   ]).expressId;
@@ -193,12 +193,13 @@ export function addCostQuantityToStore(editor: StoreEditor, anchor: CostAnchor, 
   if (isInteger && !Number.isInteger(params.Value)) {
     throw new Error(`addCostQuantity: ${params.Kind} value must be a finite integer in IFC4X3`);
   }
+  if (isInteger) assertStepIntegerRange(params.Value, `addCostQuantity: ${params.Kind} '${params.Name}'`);
   return editor.addEntity(params.Kind, [
-    params.Name,
-    params.Description ?? null,
+    stepText(params.Name),
+    stepText(params.Description),
     params.Unit === undefined ? null : `#${params.Unit}`,
     isInteger ? params.Value : { real: params.Value },
-    params.Formula ?? null,
+    stepText(params.Formula),
   ]).expressId;
 }
 

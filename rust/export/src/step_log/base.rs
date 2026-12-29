@@ -62,6 +62,7 @@ pub(crate) struct Prop {
     /// `PropertyValue`: string, number, boolean, null or a list of those.
     pub(crate) value: Value,
     pub(crate) unit: Option<String>,
+    pub(crate) unit_si_scale: Option<f64>,
     pub(crate) data_type: Option<String>,
 }
 
@@ -77,11 +78,19 @@ pub(crate) struct Quantity {
     pub(crate) name: String,
     pub(crate) ty: u8,
     pub(crate) value: f64,
+    pub(crate) unit: Option<String>,
+    /// Scale recorded for the overlay unit, independent of the file's explicit unit.
+    pub(crate) unit_si_scale: Option<f64>,
+    pub(crate) explicit_unit: Option<String>,
+    pub(crate) explicit_unit_si_scale: Option<f64>,
+    pub(crate) explicit_unit_unresolved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct QSet {
     pub(crate) name: String,
+    /// The record it was read from; `None` for a set of the session.
+    pub(crate) source: Option<u32>,
     pub(crate) quantities: Vec<Quantity>,
 }
 
@@ -109,10 +118,11 @@ pub(crate) struct BaseSets<'s, 'a> {
     complex: OnceCell<ComplexValues>,
 }
 
-/// One entity's live property base at one overlay revision.
+/// One entity's live property base at one overlay revision and creation position.
 #[derive(Default)]
 struct Live {
     revision: u64,
+    pending_creations: usize,
     psets: Vec<PSet>,
     predefined: Vec<PredefinedSet>,
 }
@@ -126,6 +136,17 @@ mod live;
 pub(crate) use live::PredefinedSet;
 
 impl<'s, 'a> BaseSets<'s, 'a> {
+    /// The working class and source schema used to match a named edit to an argument slot.
+    pub(crate) fn attribute_class(&self, overlay: &Overlay, id: u32) -> Option<(String, &'static str)> {
+        let kind = overlay.retypes.get(&id).map(|(name, _)| name.as_str())
+            .or_else(|| overlay.created(id).map(|row| row.entity_type.as_str()));
+        let upper = match kind {
+            Some(name) => name.to_ascii_uppercase(),
+            None => self.src.type_of(id)?,
+        };
+        Some((upper, self.schema))
+    }
+
     pub(crate) fn new(src: &'s Source<'a>, schema: &'static str, wanted: &HashSet<u32>) -> Self {
         let qset_ids: HashSet<u32> = src.of_type("IFCELEMENTQUANTITY").iter().copied().collect();
         let mut rels_of: HashMap<u32, Vec<u32>> = HashMap::new();
@@ -133,7 +154,7 @@ impl<'s, 'a> BaseSets<'s, 'a> {
         for &rel in src.of_type("IFCRELDEFINESBYPROPERTIES") {
             let Some((_, attrs)) = src.entity(rel) else { continue };
             let related = refs(attrs.get(slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index()));
-            let defs = refs(attrs.get(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index()));
+            let defs = definition_refs(attrs.get(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index()));
             for &obj in related.iter().filter(|obj| wanted.contains(obj)) {
                 let rels = rels_of.entry(obj).or_default();
                 if !rels.contains(&rel) {
@@ -147,6 +168,7 @@ impl<'s, 'a> BaseSets<'s, 'a> {
                 }
             }
         }
+        super::type_owned_quantities::seed_type_qsets(src, wanted, &qset_ids, &mut qsets_of);
         BaseSets {
             src,
             schema,
@@ -170,7 +192,9 @@ impl<'s, 'a> BaseSets<'s, 'a> {
     }
 
     fn current(&mut self, o: &Overlay, id: u32) -> &Live {
-        if self.cache_p.get(&id).is_none_or(|hit| hit.revision != o.entity_revision) {
+        if self.cache_p.get(&id).is_none_or(|hit| {
+            hit.revision != o.entity_revision || hit.pending_creations != o.pending_creates.len()
+        }) {
             let live = self.read_live(o, id);
             self.cache_p.insert(id, live);
         }
@@ -186,6 +210,20 @@ impl<'s, 'a> BaseSets<'s, 'a> {
         let sets: Vec<QSet> = ids.iter().filter_map(|&q| self.read_qset(q)).collect();
         self.cache_q.insert(id, sets.clone());
         sets
+    }
+
+    /// Replay looks up the original owners. For export, a relationship edit
+    /// can give a different owner the same source quantities (#14625).
+    pub(super) fn attached_qsets(&mut self, id: u32, rels: &[(u32, u32)]) -> Vec<QSet> {
+        let mut seen = HashSet::new();
+        let ids: Vec<_> = rels.iter()
+            .map(|&(_, set)| set)
+            .filter(|&set| seen.insert(set) && self.src.type_of(set).as_deref() == Some("IFCELEMENTQUANTITY"))
+            .collect();
+        if self.qsets_of.get(&id) == Some(&ids) {
+            return self.qsets(id);
+        }
+        ids.into_iter().filter_map(|set| self.read_qset(set)).collect()
     }
 
     /// Complex values are budgeted by position in the source set. A live
@@ -206,26 +244,26 @@ impl<'s, 'a> BaseSets<'s, 'a> {
     /// export writes it and under its Name. A complex member's parts come from
     /// set `set`'s source listing where the source set lists it, else the
     /// budget marker.
-    pub(crate) fn member_rows(&self, set: u32, members: &[LiveMember]) -> Vec<Prop> {
+    pub(crate) fn member_rows(&self, o: &Overlay, set: u32, members: &[LiveMember]) -> Vec<Prop> {
         let first_index = self.source_member_indices(set);
         members
             .iter()
             .map(|m| {
                 let index = first_index.get(&m.id).copied().unwrap_or(usize::MAX);
-                self.row(set, index, &m.ty, &m.attrs, &m.name)
+                self.row(o, set, index, &m.ty, &m.attrs, &m.name)
             })
             .collect()
     }
 
     /// One property row of set `set`, its member at `index` read under `name`.
-    fn row(&self, set: u32, index: usize, pty: &str, pattrs: &[JsVal], name: &str) -> Prop {
+    fn row(&self, o: &Overlay, set: u32, index: usize, pty: &str, pattrs: &[JsVal], name: &str) -> Prop {
         let (ty, value, data_type) = if pty == "IFCCOMPLEXPROPERTY" {
             self.complex_values().get(&(set, index)).cloned().unwrap_or_else(complex::budget_spent)
         } else {
             self.property_value(pty, pattrs)
         };
-        let unit = explicit_unit(self.src, pty, pattrs);
-        Prop { name: name.to_string(), ty, value, unit, data_type }
+        let (unit, unit_si_scale) = super::units::explicit_property_unit(self, o, pty, pattrs, data_type.as_deref());
+        Prop { name: name.to_string(), ty, value, unit, unit_si_scale, data_type }
     }
 
     /// `parsePropertyValueWithComplex` for a non-complex property: an
@@ -254,6 +292,10 @@ impl<'s, 'a> BaseSets<'s, 'a> {
 
     /// `readQuantitySet`, with `collectQuantitiesFromRefs`.
     fn read_qset(&self, qid: u32) -> Option<QSet> {
+        self.read_qset_with(qid, true)
+    }
+
+    fn read_qset_with(&self, qid: u32, fallback_length_name: bool) -> Option<QSet> {
         let (_, attrs) = self.src.entity(qid)?;
         let name = attrs.get(slot::IfcElementQuantity::NAME.index()).and_then(JsVal::as_str).unwrap_or("").to_string();
         let mut quantities = Vec::new();
@@ -278,14 +320,30 @@ impl<'s, 'a> BaseSets<'s, 'a> {
                     continue;
                 }
                 let value = raw.and_then(JsVal::as_num).unwrap_or(0.0);
-                quantities.push(Quantity { name: qname.to_string(), ty: quantity_type_of(&qty_type), value });
+                let qty_ty = quantity_type_of(&qty_type);
+                let (explicit_unit, explicit_unit_si_scale, explicit_unit_unresolved) = super::units::quantity_explicit_unit(
+                    self.src,
+                    qty_ty,
+                    qattrs.get(slot::IfcPhysicalSimpleQuantity::UNIT.index()),
+                    fallback_length_name,
+                );
+                quantities.push(Quantity {
+                    name: qname.to_string(),
+                    ty: qty_ty,
+                    value,
+                    unit: None,
+                    unit_si_scale: None,
+                    explicit_unit,
+                    explicit_unit_si_scale,
+                    explicit_unit_unresolved,
+                });
             }
         }
-        (!quantities.is_empty()).then_some(QSet { name, quantities })
+        (!quantities.is_empty()).then_some(QSet { name, source: Some(qid), quantities })
     }
 }
 
-fn quantity_value_slot(upper: &str) -> usize {
+pub(super) fn quantity_value_slot(upper: &str) -> usize {
     match upper {
         "IFCQUANTITYLENGTH" => slot::IfcQuantityLength::LENGTH_VALUE.index(),
         "IFCQUANTITYAREA" => slot::IfcQuantityArea::AREA_VALUE.index(),
@@ -327,28 +385,12 @@ pub(crate) fn refs(v: Option<&JsVal>) -> Vec<u32> {
     }
 }
 
-/// The unit symbol `resolvePropertyUnit` reports for an explicit `Unit`.
-///
-/// Only its ability to name a project LENGTH unit reaches the file (the
-/// regenerated line writes `findUnitId(symbol)` or `$`), and no SI, derived or
-/// monetary symbol normalises to a length-unit NAME. A conversion-based unit's
-/// symbol can: an uncommon name passes through `conversionUnitSymbol`
-/// unchanged. So SI and derived units report a symbol that cannot match, and
-/// conversion-based ones report their name's symbol.
-fn explicit_unit(src: &Source<'_>, ty: &str, attrs: &[JsVal]) -> Option<String> {
-    let slot = match ty {
-        "IFCPROPERTYBOUNDEDVALUE" => slot::IfcPropertyBoundedValue::UNIT.index(),
-        "IFCPROPERTYSINGLEVALUE" => slot::IfcPropertySingleValue::UNIT.index(),
-        "IFCPROPERTYLISTVALUE" => slot::IfcPropertyListValue::UNIT.index(),
-        _ => return None,
-    };
-    let unit_ref = attrs.get(slot)?.as_num()? as u32;
-    match src.entity(unit_ref) {
-        Some((uty, uattrs)) if uty == "IFCCONVERSIONBASEDUNIT" => {
-            let name = uattrs.get(slot::IfcConversionBasedUnit::NAME.index()).and_then(JsVal::as_str).unwrap_or("");
-            Some(super::units::conversion_unit_symbol(name))
-        }
-        _ => Some(format!("#{unit_ref}")),
+/// The sets a `RelatingPropertyDefinition` names: [`refs`], also inside the
+/// typed `IFCPROPERTYSETDEFINITIONSET((#a,#b))` (#14625).
+pub(crate) fn definition_refs(v: Option<&JsVal>) -> Vec<u32> {
+    match v.and_then(JsVal::as_arr) {
+        Some([JsVal::Str(name), sets]) if name.eq_ignore_ascii_case(crate::step_reference_list::DEFINITION_SET) => refs(Some(sets)),
+        _ => refs(v),
     }
 }
 

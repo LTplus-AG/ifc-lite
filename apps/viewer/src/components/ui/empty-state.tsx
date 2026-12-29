@@ -37,7 +37,7 @@ export function EmptyState({ icon, title, description, action, align = 'center',
     <Tag
       data-empty-state=""
       className={cn(
-        'flex flex-col items-center px-6 text-center',
+        'flex flex-col items-center px-6 text-center @max-3xs/panel:px-3',
         align === 'center' ? 'justify-center py-8' : 'justify-start pb-6 pt-8',
         className,
       )}
@@ -49,7 +49,7 @@ export function EmptyState({ icon, title, description, action, align = 'center',
       >
         {icon}
       </div>
-      <p className="text-sm font-semibold text-foreground">{title}</p>
+      <p className="max-w-full text-sm font-semibold text-foreground">{title}</p>
       {description && <p className="mt-1 max-w-64 text-xs text-muted-foreground">{description}</p>}
       {action && <div className="mt-4 flex flex-col items-center gap-2">{action}</div>}
     </Tag>

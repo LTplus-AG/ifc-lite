@@ -182,6 +182,9 @@ describe('in-store authoring over the edited model (#5249)', () => {
     editor.addEntity('IfcRelContainedInSpatialStructure', [
       '2RELCONT000000000000', null, null, null, ['#50'], `#${createdStorey}`,
     ]);
+    // It counts before it has a building as well (#14643).
+    expect(resolveDuplicateSource(store, 50, editor).storeyId).toBe(createdStorey);
+    editor.addEntity('IfcRelAggregates', ['2RELAGG0000000000000', null, null, null, '#3', [`#${createdStorey}`]]);
     expect(resolveDuplicateSource(store, 50, editor).storeyId).toBe(createdStorey);
     expect(resolveDuplicateSource(store, 51, editor).storeyId).toBeNull();
   });

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useCallback } from 'react';
+import { stringifyIfcx } from '@ifc-lite/ifcx';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { useIfc } from '@/hooks/useIfc';
@@ -44,7 +45,7 @@ export function useLoadMergedRef(target: MergeTarget | null, setBusy: (busy: boo
       };
       const store = await getBrowserLayerStore();
       const files = refStackFiles(store, ref).map(
-        (file, i) => new File([JSON.stringify(file)], `${ref}-${i}.ifcx`, { type: 'application/json' }),
+        (file, i) => new File([stringifyIfcx(file, false)], `${ref}-${i}.ifcx`, { type: 'application/json' }),
       );
       // A failed or cancelled composition resolves too; a failure's error card says why (#12335).
       if (await loadFederatedIfcx(files, keepNewEdits, undefined, true, { requireIdle: true }) === 'loaded') toast.success(t('layersPanel.merge.toastLoadedRef', { ref, count: files.length }));

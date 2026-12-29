@@ -9,6 +9,9 @@
  * so Vite continues to bundle every worker statically.
  */
 
+import { resolve as translate } from '@/i18n/registry';
+import { isMissingWorkerScript, recoverMissingFile } from '@/lib/missing-file';
+
 export interface OneShotWorkerLike<TResponse> {
   onmessage: ((event: MessageEvent<TResponse>) => void) | null;
   onerror: ((event: ErrorEvent) => void) | null;
@@ -28,6 +31,8 @@ export interface OneShotWorkerOptions<
   TResult,
 > {
   createWorker: () => TWorker;
+  /** The caller does the job another way when the worker fails, so a missing worker script needs no notice to the user. */
+  hasFallback?: boolean;
   signal?: AbortSignal;
   timeoutMs?: number;
   registerCancel?: (cancel: () => void) => void;
@@ -35,7 +40,8 @@ export interface OneShotWorkerOptions<
   createAbortError?: () => unknown;
   createStartError: (error: unknown) => unknown;
   createTimeoutError?: () => unknown;
-  createCrashError: (event: ErrorEvent) => unknown;
+  /** `message` is empty for a crash the browser does not explain, and names a missing worker script (#14702). */
+  createCrashError: (crash: { message: string }) => unknown;
   createMessageError?: () => unknown;
   createPostError?: (error: unknown) => unknown;
   onMessage: (message: TResponse, controls: OneShotWorkerCallbacks<TResult>) => void;
@@ -109,7 +115,12 @@ export function oneShotWorkerRun<
         settle(() => reject(error instanceof Error ? error : new Error(String(error))));
       }
     };
-    worker.onerror = (event) => settle(() => reject(options.createCrashError(event)));
+    worker.onerror = (event) => settle(() => {
+      // The caller shows the text.
+      const missing = isMissingWorkerScript(event);
+      if (missing && !options.hasFallback) void recoverMissingFile({ shownByCaller: true });
+      reject(options.createCrashError({ message: missing ? translate('viewerShell.missingFile.message') : event.message }));
+    });
     if (options.createMessageError) {
       const createMessageError = options.createMessageError;
       worker.onmessageerror = () => settle(() => reject(createMessageError()));

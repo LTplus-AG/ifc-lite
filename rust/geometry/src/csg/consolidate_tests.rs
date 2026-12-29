@@ -349,3 +349,257 @@
             "consolidate must preserve the curved-wall opening seam (was torn)"
         );
     }
+
+    fn push_tri(mesh: &mut Mesh, a: [f32; 3], b: [f32; 3], c: [f32; 3]) {
+        let pa = Point3::new(a[0] as f64, a[1] as f64, a[2] as f64);
+        let pb = Point3::new(b[0] as f64, b[1] as f64, b[2] as f64);
+        let pc = Point3::new(c[0] as f64, c[1] as f64, c[2] as f64);
+        let n = (pb - pa).cross(&(pc - pa));
+        let n = if n.norm() > 0.0 { n.normalize() } else { Vector3::z() };
+        let base = mesh.vertex_count() as u32;
+        mesh.add_vertex(pa, n);
+        mesh.add_vertex(pb, n);
+        mesh.add_vertex(pc, n);
+        mesh.add_triangle(base, base + 1, base + 2);
+    }
+
+    fn push_quad(mesh: &mut Mesh, a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3]) {
+        push_tri(mesh, a, b, c);
+        push_tri(mesh, a, c, d);
+    }
+
+    /// Closed L-section prism along X in `[x0, x1]` with a `0.04`-wide step at
+    /// `z = 50`, `y in [99.96, 100.0]`: `0.04 < floor_pow2(5000) * 2^-13 = 0.5`
+    /// triggers the needle drop during ordinary conform and exercises the
+    /// strict-closed retry path.
+    pub(in crate::csg::consolidate) fn needle_step_prism(x0: f32, x1: f32, y_segs: usize) -> Mesh {
+        let mut m = Mesh::new();
+        // Profile in (y, z) CCW when viewed from +X:
+        // (0,0) -> (100,0) -> (100,50) -> (99.96,50) -> (99.96,100) -> (0,100)
+        // Subdivide the bottom edge (0,0)..(100,0) into `y_segs` sawtooth
+        // corners when `y_segs > 1` so every vertex survives collinear
+        // simplify and lands in SeamMap on the constant-X cap planes.
+        let mut prof: Vec<[f32; 2]> = Vec::with_capacity(y_segs + 6);
+        for i in 0..=y_segs {
+            let y = 100.0 * (i as f32) / (y_segs as f32);
+            let z = if y_segs > 1 && i > 0 && i < y_segs && i % 2 == 1 { 0.01 } else { 0.0 };
+            prof.push([y, z]);
+        }
+        prof.push([100.0, 50.0]);
+        prof.push([99.96, 50.0]);
+        prof.push([99.96, 100.0]);
+        prof.push([0.0, 100.0]);
+        prof.push([0.0, 50.0]);
+        let n = prof.len();
+        // Side quads along X (outward normal = (0, +dz, -dy))
+        for i in 0..n {
+            let [y0, z0] = prof[i];
+            let [y1, z1] = prof[(i + 1) % n];
+            push_quad(&mut m, [x0, y0, z0], [x0, y1, z1], [x1, y1, z1], [x1, y0, z0]);
+        }
+        // Caps at x = x0 (-X normal) and x = x1 (+X normal) via fan from (50, 25)
+        // for the lower polygon + quad for upper rectangle:
+        let mid = [50.0_f32, 25.0_f32];
+        let mut lower: Vec<[f32; 2]> = Vec::with_capacity(y_segs + 4);
+        for i in 0..=y_segs {
+            let y = 100.0 * (i as f32) / (y_segs as f32);
+            let z = if y_segs > 1 && i > 0 && i < y_segs && i % 2 == 1 { 0.01 } else { 0.0 };
+            lower.push([y, z]);
+        }
+        lower.push([100.0, 50.0]);
+        lower.push([99.96, 50.0]);
+        lower.push([0.0, 50.0]);
+        for i in 0..lower.len() {
+            let [y0, z0] = lower[i];
+            let [y1, z1] = lower[(i + 1) % lower.len()];
+            push_tri(&mut m, [x1, mid[0], mid[1]], [x1, y0, z0], [x1, y1, z1]);
+            push_tri(&mut m, [x0, mid[0], mid[1]], [x0, y1, z1], [x0, y0, z0]);
+        }
+        // Upper cap quad (0,50)-(99.96,50)-(99.96,100)-(0,100)
+        push_quad(&mut m, [x1, 0.0, 50.0], [x1, 99.96, 50.0], [x1, 99.96, 100.0], [x1, 0.0, 100.0]);
+        push_quad(&mut m, [x0, 0.0, 50.0], [x0, 0.0, 100.0], [x0, 99.96, 100.0], [x0, 99.96, 50.0]);
+        m
+    }
+
+    /// #14833 Finding 1: snapping during retry must never erase a separate small
+    /// closed component whose four vertices share a single SeamMap cell.
+    #[test]
+    fn issue_14833_retry_snap_never_erases_small_closed_tetrahedron() {
+        let prism = needle_step_prism(100.0, 5100.0, 1);
+        assert!(crate::exact_topology::strict_closed_mesh(&prism), "input prism must be closed");
+        let alone = ClippingProcessor::with_unit_scale(0.001).consolidate_operand(prism.clone());
+        assert!(
+            crate::exact_topology::strict_closed_mesh(&alone),
+            "baseline prism alone must close via retry"
+        );
+
+        let mut combined = prism;
+        // Isolated tetrahedron at integer origin O = (-10,-10,-10) with edge
+        // 4e-5: none of its four planes coincide with the prism, all four raw
+        // triangles clear SNAP_GRID (~1.53e-5), yet all four vertices hash to
+        // one SeamMap key (-100000, -100000, -100000).
+        let e = 4.0e-5_f32;
+        let o = [-10.0_f32, -10.0, -10.0];
+        let x = [o[0] + e, o[1], o[2]];
+        let y = [o[0], o[1] + e, o[2]];
+        let z = [o[0], o[1], o[2] + e];
+        push_tri(&mut combined, o, y, x);
+        push_tri(&mut combined, o, x, z);
+        push_tri(&mut combined, o, z, y);
+        push_tri(&mut combined, x, y, z);
+        assert!(crate::exact_topology::strict_closed_mesh(&combined));
+
+        let out = ClippingProcessor::with_unit_scale(0.001).consolidate_operand(combined);
+        let near_tet = out
+            .indices
+            .chunks_exact(3)
+            .filter(|t| {
+                t.iter().all(|&i| {
+                    let b = i as usize * 3;
+                    (out.positions[b] - o[0]).abs() < 1.0e-3
+                        && (out.positions[b + 1] - o[1]).abs() < 1.0e-3
+                        && (out.positions[b + 2] - o[2]).abs() < 1.0e-3
+                })
+            })
+            .count();
+        assert_eq!(
+            near_tet, 4,
+            "the 4e-5 tetrahedron must survive intact (retry must be refused if snapping collapses it)"
+        );
+    }
+
+    /// Closed polyhedron whose `z=0` bottom face ends at `x=10000` (after
+    /// collinear simplify drops the 1-ULP kink `(10000.0009765625, 50, 0)`),
+    /// while a 45° sloped half (`y in [0, 50]`), a vertical `y=50` step face,
+    /// and a vertical `+X` half (`y in [50, 100]`) all meet at that exact
+    /// hard corner (10 lattice cells beyond `x=10000`, inside `perp_tol`).
+    /// Setting `swap_xy = true` mirrors the exact geometry across X=Y.
+    fn ulp_kink_box(swap_xy: bool) -> Mesh {
+        let mut m = Mesh::new();
+        let pt = |x: f32, y: f32, z: f32| if swap_xy { [y, x, z] } else { [x, y, z] };
+        let mut tri = |a: [f32; 3], b: [f32; 3], c: [f32; 3]| {
+            if swap_xy {
+                push_tri(&mut m, a, c, b);
+            } else {
+                push_tri(&mut m, a, b, c);
+            }
+        };
+        let x0 = 9900.0_f32;
+        let x1 = 10000.0_f32;
+        let x1_ulp = x1.next_up(); // 10000.0009765625
+        let x2 = 10010.0_f32;
+        let x2_ulp = x2.next_up(); // 10010.0009765625
+        let (y0, ym, y1) = (0.0_f32, 50.0_f32, 100.0_f32);
+        let (z0, z1) = (0.0_f32, 10.0_f32);
+        let (b00, b10, b1m, b11, b01) = (
+            pt(x0, y0, z0), pt(x1, y0, z0), pt(x1_ulp, ym, z0), pt(x1, y1, z0), pt(x0, y1, z0),
+        );
+        let (t00, t20, t2m, t1m, t11, t01) = (
+            pt(x0, y0, z1), pt(x2, y0, z1), pt(x2_ulp, ym, z1),
+            pt(x1_ulp, ym, z1), pt(x1, y1, z1), pt(x0, y1, z1),
+        );
+        // Bottom z=0 (-Z outward) with an interior T-junction at (9950, 50, 0)
+        // so only 2D-overlay union + conform_plans_ulp can close it (neither
+        // raw fallback nor source_boundary can hide a missed ULP range query).
+        let (xm, b_m0, b_mm, b_m1) = (
+            9950.0_f32, pt(9950.0, y0, z0), pt(9950.0, ym, z0), pt(9950.0, y1, z0),
+        );
+        let _ = xm;
+        // Left half: single unsplit edge b_m0 -- b_m1
+        tri(b00, b_m1, b_m0);
+        tri(b00, b01, b_m1);
+        // Right half: split at b_mm and b1m (simplify drops b1m: sin ~ 3.9e-5 < 1e-4)
+        tri(b_m0, b_mm, b10);
+        tri(b10, b_mm, b1m);
+        tri(b_mm, b_m1, b1m);
+        tri(b1m, b_m1, b11);
+        // Top z=10 (6 coplanar tris, +Z outward; y=25 keeps tm off the y=50 step line)
+        let tm = pt(9950.0, 25.0, z1);
+        tri(tm, t00, t20);
+        tri(tm, t20, t2m);
+        tri(tm, t2m, t1m);
+        tri(tm, t1m, t11);
+        tri(tm, t11, t01);
+        tri(tm, t01, t00);
+        // 45° sloped +X face on y in [0, 50] (hard corner at b1m)
+        tri(b10, b1m, t2m);
+        tri(b10, t2m, t20);
+        // Vertical y=50 step triangle (+Y normal, hard corner at b1m)
+        tri(b1m, t1m, t2m);
+        // Vertical +X face on y in [50, 100] (hard corner at b1m)
+        tri(b1m, b11, t11);
+        tri(b1m, t11, t1m);
+        // Remaining 3 axis-aligned side walls
+        tri(b00, b10, t20);
+        tri(b00, t20, t00);
+        tri(b11, b01, t01);
+        tri(b11, t01, t11);
+        tri(b01, b00, t00);
+        tri(b01, t00, t01);
+        m
+    }
+
+    /// #14833 Finding 2: expanding the BTree X query by `perp_tol` makes the
+    /// ULP conform pass symmetric under swapping X and Y.
+    #[test]
+    fn issue_14833_ulp_conform_range_is_symmetric_under_xy_swap() {
+        let raw_x = ulp_kink_box(false);
+        let raw_y = ulp_kink_box(true);
+        // Raw has an interior coplanar T-junction on z=0, so neither raw
+        // fallback nor source_boundary can close it without ULP conform.
+        assert!(!crate::exact_topology::strict_closed_mesh(&raw_x));
+        assert!(!crate::exact_topology::strict_closed_mesh(&raw_y));
+
+        let out_x = ClippingProcessor::with_unit_scale(0.001).consolidate_operand(raw_x.clone());
+        let out_y = ClippingProcessor::with_unit_scale(0.001).consolidate_operand(raw_y.clone());
+        assert!(
+            crate::exact_topology::strict_closed_mesh(&out_x),
+            "X-oriented 1-ULP kink must close via ULP conform"
+        );
+        assert!(
+            crate::exact_topology::strict_closed_mesh(&out_y),
+            "Y-oriented 1-ULP kink must close via ULP conform"
+        );
+        assert_eq!(
+            out_x.triangle_count(),
+            out_y.triangle_count(),
+            "swapping X and Y must produce the same consolidated triangle count"
+        );
+    }
+
+    /// #14833 Finding 3a: bounded XYZ cell probing keeps retry snapping fast
+    /// and bit-deterministic even with thousands of seam entries on a single X.
+    #[test]
+    fn issue_14833_retry_snap_is_bounded_and_deterministic_on_constant_x() {
+        let raw = needle_step_prism(100.0, 5100.0, 1000);
+        assert!(crate::exact_topology::strict_closed_mesh(&raw));
+        let out1 = ClippingProcessor::with_unit_scale(0.001).consolidate_operand(raw.clone());
+        let out2 = ClippingProcessor::with_unit_scale(0.001).consolidate_operand(raw);
+        assert!(
+            crate::exact_topology::strict_closed_mesh(&out1),
+            "constant-X subdivided prism must close via bounded retry snap"
+        );
+        assert_eq!(out1.positions, out2.positions, "retry snap positions must be deterministic");
+        assert_eq!(out1.indices, out2.indices, "retry snap indices must be deterministic");
+    }
+
+    /// #14833 Finding 3b: a raised cancellation token stops `retry_conformed`
+    /// instead of running unbounded retry passes.
+    #[test]
+    fn issue_14833_retry_stops_when_cancelled() {
+        use std::sync::{atomic::AtomicBool, Arc};
+        let raw = needle_step_prism(100.0, 5100.0, 1);
+        let uncancelled = ClippingProcessor::with_unit_scale(0.001).consolidate_operand(raw.clone());
+        assert!(
+            crate::exact_topology::strict_closed_mesh(&uncancelled),
+            "uncancelled prism must close via retry"
+        );
+        let cancelled = crate::resource::with_cancellation(
+            Some(Arc::new(AtomicBool::new(true))),
+            || ClippingProcessor::with_unit_scale(0.001).consolidate_operand(raw),
+        );
+        assert!(
+            !crate::exact_topology::strict_closed_mesh(&cancelled),
+            "cancelled retry must stop before adopting the retried candidate"
+        );
+    }

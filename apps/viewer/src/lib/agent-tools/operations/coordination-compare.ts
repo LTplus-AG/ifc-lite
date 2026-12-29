@@ -15,7 +15,7 @@ export const comparisonInputSchema = { type: 'object', properties: {
 export const coordinationCompareOperations = [
   coordination('compare.read', 'Read current native comparison configuration and report.', ['read'], emptySchema, () => {
     const s = useViewerStore.getState(); return { base_model_id: s.compareBaseModelId, head_model_id: s.compareHeadModelId,
-      scope: s.compareScope, excluded_types: s.compareExcludedTypes, match_by_content: s.compareMatchByContent, running: s.compareRunning, error: s.compareError,
+      scope: s.compareScope, excluded_types: s.compareExcludedTypes, match_by_content: s.compareMatchByContent, running: s.compareRunning, error: s.compareError?.reason ?? null,
       result: s.compareResult ? { ...s.compareResult, comparedStores: undefined } : null };
   }),
   coordination('compare.showUnchanged', 'Set the native unchanged-entity overlay visibility channel.', ['view'], boolSchema, (i, c) => c.commit(() => { useViewerStore.getState().setCompareShowUnchanged(i.value); return { show_unchanged: useViewerStore.getState().compareShowUnchanged }; })),

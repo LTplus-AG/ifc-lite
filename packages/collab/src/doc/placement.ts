@@ -178,3 +178,26 @@ export function getPlacementBaseline(doc: Y.Doc, path: string): LocalPlacement |
   if (!xform || !Array.isArray(xform.transform)) return null;
   return matrixToPlacement(xform.transform);
 }
+
+/** `meta.placementPoint` key. Room-only, as the baseline above. */
+const PLACEMENT_POINT_META = 'placementPoint';
+
+/**
+ * Record the point that turns of this entity go about: where its own placement
+ * stands before any move, in the coordinates of its geometry blobs. An IFC file
+ * turns an element about that point, and a client without the file cannot know
+ * it. Unlike the baseline it can change, with new geometry made after an edit.
+ */
+export function setPlacementPoint(doc: Y.Doc, path: string, point: readonly [number, number, number]): void {
+  const meta = getEntity(doc, path)?.get(ENTITY_KEY.META) as Y.Map<unknown> | undefined;
+  if (!meta || !point.every(Number.isFinite)) return;
+  const before = getPlacementPoint(doc, path);
+  if (!before?.every((value, i) => value === point[i])) meta.set(PLACEMENT_POINT_META, [...point]);
+}
+
+/** Read the point turns go about, or null if none was recorded. */
+export function getPlacementPoint(doc: Y.Doc, path: string): [number, number, number] | null {
+  const meta = getEntity(doc, path)?.get(ENTITY_KEY.META) as Y.Map<unknown> | undefined;
+  const point = meta?.get(PLACEMENT_POINT_META);
+  return Array.isArray(point) && point.length === 3 && point.every((value) => Number.isFinite(value)) ? point as [number, number, number] : null;
+}

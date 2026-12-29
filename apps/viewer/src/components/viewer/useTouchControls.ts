@@ -15,11 +15,8 @@ import { invalidateSelectionPick, markTouchSelection, selectViewportTarget } fro
 import { focusedClashOrbitPivot, sceneAnchorOrbitPivot } from './orbitPivot.js';
 import { cameraPoseKey, createZoomSurfacePicker, isPointInFrontOfCamera, type SurfacePoint } from './zoomSurface.js';
 import { useViewerStore } from '@/store';
-import { toast } from '@/components/ui/toast';
-import { pickViewportAppearanceFace, viewportFacePickError } from './appearance/face-mask/viewport-face-picker.js';
-import { resolve as translate } from '@/i18n/registry';
 import { beginMeasurePress, canvasTouches, notePenTouches, routeMeasureTap, viewportHandlerContext } from './touchRouting.js';
-import { placesOnTap, routeToolTap } from './toolTap.js';
+import { pickAppearanceFaceAt, placesOnTap, routeToolTap } from './toolTap.js';
 import { createCommandTouchPress } from './commandTouchPress.js';
 import { applyDragNavigation, dragNavigationFor, type DragNavigation } from './dragNavigation.js';
 import { createDragPanAnchor } from './panSurface.js';
@@ -334,10 +331,7 @@ export function useTouchControls(params: UseTouchControlsParams): void {
             // the browser's compatibility click cannot toggle the same face a
             // second time through handleSelectionClick (#4555).
             markTouchSelection(canvas, x, y);
-            const message = viewportFacePickError(pickViewportAppearanceFace(
-              renderer.raycastScene(x, y, getPickOptions())?.intersection ?? null,
-            ));
-            if (message) toast.error(translate(message));
+            pickAppearanceFaceAt(renderer, canvas, x, y, getPickOptions, () => activeToolRef.current === 'appearance-face');
           } else if (routeToolTap(viewportHandlerContext(canvas), tool, x, y)) { /* Section face-pick (#9042), an Annotate pin (#9123), a walk start (#12224) */ }
           else if (tool === 'select') {
             markTouchSelection(canvas, x, y);

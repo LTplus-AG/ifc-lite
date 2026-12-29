@@ -10,21 +10,25 @@
  * building keeps one decomposition), and its IfcLocalPlacement hangs from the
  * same PlacementRelTo with the same axes, lifted by the elevation difference.
  * Whatever offset the file keeps between Elevation and placement Z (a project
- * base point, a building lift) is therefore preserved.
+ * base point, a building lift) is therefore preserved. When labels alone
+ * separate floors at one origin, lift from the datum of that origin.
  */
 
 import { generateIfcGuid, isValidIfcGuid } from '@ifc-lite/encoding';
 import { StoreEditor, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { AuthoringGuidOptions } from '../anchor.js';
-import { ownerHistoryRef } from '../_emit-helpers.js';
+import { ownerHistoryRef, stepText } from '../_emit-helpers.js';
 import { placementInAncestor, refId } from '../host-geometry-frame.js';
 import { assertHostedGlobalIdAvailable } from '../hosted-global-id.js';
 import { readStoreyInventory, ref, type StoreyInventory, type StoreyRecord } from './storey-model.js';
-import { readPlacementLeaf, worldLiftInParent } from './storey-placement.js';
+import { readPlacementLeaf, worldLiftInParent, type PlacementLeaf } from './storey-placement.js';
+import { AnchorEntityReader } from '../resolve-anchor.js';
+import { placeholderDatum, placeholderHeight, sameHeight, spatialParents } from './placeholder-storeys.js';
 import { MIN_STOREY_SPACING, StoreyEditRefusedError, describeElevation } from './storey-validation.js';
 import { planAttachmentBindings, type StoreyBinding, type WallHeightChange } from './storey-dependents.js';
 import { writeTopAttachment } from './storey-attachment.js';
+import { assertElementUnit } from '../edit/element-unit-guard.js';
 import { writeAttachedTop } from './storey-attached.js';
 import { dryRunTransaction } from './storey-dry-run.js';
 
@@ -43,6 +47,11 @@ export interface AddStoreyParams {
    * several buildings, or with none of its storeys aggregated yet.
    */
   readonly buildingId?: number;
+}
+
+export interface AddStoreyOptions extends AuthoringGuidOptions {
+  /** World Z in metres when the reference has no placement, resolved from the source model's frame. */
+  readonly unplacedStoreyHeight?: (inventory: StoreyInventory, reference: StoreyRecord) => number | undefined;
 }
 
 export interface AddStoreyResult {
@@ -139,18 +148,20 @@ export interface StoreyAddPlan {
  * opening above a wall's new top) is reported here exactly as the add would
  * refuse it. Writes nothing.
  */
-export function planStoreyAdd(inventory: StoreyInventory, params: AddStoreyParams): StoreyAddPlan {
+export function planStoreyAdd(
+  inventory: StoreyInventory, params: AddStoreyParams, options: Pick<AddStoreyOptions, 'unplacedStoreyHeight'> = {},
+): StoreyAddPlan {
   const refused = (error: unknown): StoreyAddPlan => ({
     refusal: error instanceof Error ? error.message.replace(`${OP}: `, '') : String(error), bindings: [], unresized: [],
   });
   try {
-    const added = dryRunTransaction(inventory.view, draft => addStoreyInStore(inventory.store, new StoreEditor(inventory.store, draft), params));
+    const added = dryRunTransaction(inventory.view, draft => addStoreyInStore(inventory.store, new StoreEditor(inventory.store, draft), params, options));
     return { refusal: null, bindings: added.bindings, unresized: added.unresizedWalls };
   } catch (error) { return refused(error); }
 }
 
 /** Add a storey atomically. Throws (writing nothing) when the storey cannot be placed. */
-export function addStoreyInStore(store: IfcDataStore, editor: StoreEditor, params: AddStoreyParams, options: AuthoringGuidOptions = {}): AddStoreyResult {
+export function addStoreyInStore(store: IfcDataStore, editor: StoreEditor, params: AddStoreyParams, options: AddStoreyOptions = {}): AddStoreyResult {
   return editor.runAtomic((draft) => {
     const inventory = readStoreyInventory(store, draft.getMutationView());
     if (params.GlobalId !== undefined) {
@@ -164,10 +175,11 @@ export function addStoreyInStore(store: IfcDataStore, editor: StoreEditor, param
     // The building first: a reference storey names it; otherwise the one
     // building the storeys share, or the sole IfcBuilding (or `buildingId`).
     const { parentId, requested } = joinedBuilding(inventory, params);
+    assertElementUnit(store, draft.getMutationView(), parentId);
     const refusal = addStoreyRefusal(inventory, params, parentId);
     if (refusal) throw new Error(refusal);
     const reference = requested ?? nearest(inventory, params.Elevation, parentId);
-    const placementId = emitStoreyPlacement(draft, inventory, reference, parentId, params.Elevation);
+    const placementId = emitStoreyPlacement(draft, inventory, reference, parentId, params.Elevation, options);
     const elevationAttribute = reference?.elevationAttribute !== null && reference?.elevationAttribute !== undefined
       ? reference.elevationAttribute + (params.Elevation - reference.elevation) / inventory.scale
       : params.Elevation / inventory.scale;
@@ -175,12 +187,12 @@ export function addStoreyInStore(store: IfcDataStore, editor: StoreEditor, param
     const storeyId = draft.addEntity('IfcBuildingStorey', [
       params.GlobalId ?? generateIfcGuid(options.guidRandom),
       ownerHistoryRef(ownerHistoryId),
-      params.Name.trim(),
-      params.Description ?? null,
+      stepText(params.Name.trim()),
+      stepText(params.Description),
       null,
       ref(placementId),
       null,
-      params.LongName ?? null,
+      stepText(params.LongName),
       '.ELEMENT.',
       { real: roundNative(elevationAttribute) },
     ]).expressId;
@@ -227,15 +239,54 @@ function roundNative(value: number): number {
   return Math.round(value * 1e9) / 1e9;
 }
 
+/** The Elevation at the point being copied. A placeholder's label can be
+ * several floors above its actual placement, so a label difference alone
+ * would lose those floors when the new placement is read back (#15348). */
+function placementElevation(inventory: StoreyInventory, reference: StoreyRecord, leaf: PlacementLeaf): number {
+  const { store, scale } = inventory;
+  const hierarchy = store.spatialHierarchy;
+  if (!hierarchy) return reference.elevation;
+  // A re-level can replace the point or the entire leaf. Classify the
+  // untouched source first, including its original siblings and labels.
+  const source = new AnchorEntityReader(store, null);
+  const originalId = source.storeyPlacementId(reference.expressId);
+  const original = originalId === null ? null : readPlacementLeaf(source, originalId);
+  if (!original || !sameHeight(original.location[2] * scale, 0)) return reference.elevation;
+  const parents = spatialParents(hierarchy.project), parent = parents.get(reference.expressId);
+  if (parent === undefined) return reference.elevation;
+  const scope = [...hierarchy.storeyElevations].flatMap(([expressId, elevation]) => {
+    if (parents.get(expressId) !== parent) return [];
+    const id = expressId === reference.expressId ? originalId : source.storeyPlacementId(expressId);
+    const part = id === originalId ? original : id === null ? null : readPlacementLeaf(source, id);
+    if (!part || part.parentId !== original.parentId) return [];
+    const frame = placementInAncestor(source, part.placementId, null);
+    if (!frame) return [];
+    const local = { x: part.location[0] * scale, y: part.location[1] * scale };
+    const placement = { local, localZ: part.location[2] * scale, origin: { z: frame.o[2] * scale } };
+    return [{ expressId, elevation, placement }];
+  });
+  const here = scope.find(other => other.expressId === reference.expressId);
+  if (!here) return reference.elevation;
+  const datum = placeholderDatum(here, scope);
+  if (datum === undefined) return reference.elevation;
+  const frame = placementInAncestor(inventory.reader, leaf.placementId, null);
+  if (!frame) throw new Error(`${OP}: the placement of ${reference.Name} cannot be read`);
+  const now = { localZ: leaf.location[2] * scale, origin: { z: frame.o[2] * scale } };
+  const floor = placeholderHeight(here, datum, now, reference.elevation);
+  return reference.elevation - (floor - now.origin.z);
+}
+
 function emitStoreyPlacement(
   draft: StoreEditor, inventory: StoreyInventory, reference: StoreyRecord | null, parentId: number, elevation: number,
+  options: AddStoreyOptions,
 ): number {
   const leaf = reference?.placementId != null ? readPlacementLeaf(inventory.reader, reference.placementId) : null;
   // A neighbour whose placement cannot be read must not be replaced by a
   // default: the new storey would silently lose its axes and offset.
   if (reference?.placementId != null && !leaf) throw new Error(`${OP}: the placement of ${reference.Name} cannot be read, so the new storey cannot follow it`);
   if (reference && leaf) {
-    const lift = worldLiftInParent(inventory.reader, leaf.parentId, (elevation - reference.elevation) / inventory.scale);
+    const from = placementElevation(inventory, reference, leaf);
+    const lift = worldLiftInParent(inventory.reader, leaf.parentId, (elevation - from) / inventory.scale);
     if (!lift) throw new Error(`${OP}: the placement of ${reference.Name} cannot be read`);
     const point = draft.addEntity('IfcCartesianPoint', [[0, 1, 2].map((i) => roundNative(leaf.location[i] + lift[i]))]).expressId;
     const axis = draft.addEntity('IfcAxis2Placement3D', [ref(point), directionRef(leaf.axis), directionRef(leaf.refDirection)]).expressId;
@@ -245,7 +296,18 @@ function emitStoreyPlacement(
   // IfcCreator does, lifted along WORLD +Z however that placement is turned.
   const parent = inventory.reader.entity(parentId);
   const parentPlacement = parent ? refId(parent.attributes[5]) : null;
-  const lift = worldLiftInParent(inventory.reader, parentPlacement, elevation / inventory.scale);
+  // The inferred height already includes any building lift. Express its
+  // world target relative to the actual parent before rotating the lift.
+  let dz = elevation / inventory.scale;
+  if (reference) {
+    const floor = options.unplacedStoreyHeight?.(inventory, reference);
+    if (floor !== undefined) {
+      const parentZ = parentPlacement === null ? 0 : placementInAncestor(inventory.reader, parentPlacement, null)?.o[2];
+      if (parentZ === undefined || !Number.isFinite(floor)) throw new Error(`${OP}: the reference floor cannot be read`);
+      dz = (floor + elevation - reference.elevation) / inventory.scale - parentZ;
+    }
+  }
+  const lift = worldLiftInParent(inventory.reader, parentPlacement, dz);
   if (!lift) throw new Error(`${OP}: the placement of building #${parentId} cannot be read, so the new storey cannot be placed in it`);
   const point = draft.addEntity('IfcCartesianPoint', [lift.map((v) => roundNative(v) + 0)]).expressId;
   const axis = draft.addEntity('IfcAxis2Placement3D', [ref(point), null, null]).expressId;

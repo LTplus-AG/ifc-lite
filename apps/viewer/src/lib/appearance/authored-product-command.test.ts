@@ -149,9 +149,10 @@ for (const federated of [false, true]) test(`native multicolour PDF owner is one
     const bakedRoomSource = roomStepExportSource(guestModel.ifcDataStore, emptyRoomView, guestModel.id);
     assert.ok(bakedRoomSource?.mutationView, 'fresh join state is replayed over the immutable share-time STEP');
     const bakedEditorBeforeExport = new StoreEditor(bakedRoomSource.dataStore, bakedRoomSource.mutationView);
+    // Annotation frame origin is [2, 3, 4] and the room applies delta [4, 5, 6] from its zero baseline (#14949).
     assert.deepEqual(
       resolvePlacementChain(bakedRoomSource.dataStore, bakedRoomSource.mutationView, bakedEditorBeforeExport, result.expressId)?.coordinates,
-      [4, 5, 6],
+      [6, 8, 10],
     );
     const bakedExport = await new StepExporter(bakedRoomSource.dataStore, bakedRoomSource.mutationView).exportAsync({
       schema: 'IFC4', applyMutations: true, includeGeometry: true,
@@ -168,7 +169,7 @@ for (const federated of [false, true]) test(`native multicolour PDF owner is one
     const bakedView = new MutablePropertyView(bakedReopened.properties, 'reopened');
     configureMutationView(bakedView, bakedReopened);
     const bakedEditor = new StoreEditor(bakedReopened, bakedView);
-    assert.deepEqual(resolvePlacementChain(bakedReopened, bakedView, bakedEditor, result.expressId)?.coordinates, [4, 5, 6]);
+    assert.deepEqual(resolvePlacementChain(bakedReopened, bakedView, bakedEditor, result.expressId)?.coordinates, [6, 8, 10]);
 
     const merged = await new MergedExporter([{
       id: guestModel.id,

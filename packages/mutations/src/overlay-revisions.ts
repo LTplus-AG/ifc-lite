@@ -1,9 +1,17 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { expandTypeNamesToDescendants } from '@ifc-lite/data';
 import type { OverlaySnapshot } from './cooperative-overlay-access.js';
 import { overlayChanged, subscribeOverlayChanges } from './overlay-change-tracker.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
+
+let rootTypes: ReadonlySet<string> | null = null;
+/** Whether `ifcType` inherits from `IfcRoot`, so positions 0..3 are GlobalId, OwnerHistory, Name and Description. */
+export function isIfcRootType(ifcType: string): boolean {
+  rootTypes ??= new Set(expandTypeNamesToDescendants(['IfcRoot'], 'IFC4X3'));
+  return rootTypes.has(ifcType.toUpperCase());
+}
 
 /**
  * The only edits that leave {@link OverlayRevisions.getShapeRevision} alone (#14770): properties, quantities, an
@@ -23,7 +31,7 @@ const isLabel = (entityId: number, attribute: string | number, hasGlobalId: (id:
 /** Where an overlay keeps its shapeless edits, and what does not say anything on its own: indexes of rows that are
  * looked at themselves, the journal and the next free id. A collection that is not named here counts. */
 const SHAPELESS_ROWS: ReadonlySet<string> = new Set<keyof OverlaySnapshot>([
-  'propertyTargets', 'propertyMutations', 'propertyKeysByEntity', 'newPsets', 'deletedPsets',
+  'propertyTargets', 'propertyMutations', 'propertyKeysByEntity', 'newPsets', 'deletedPsets', 'blindPropertyEntities',
   'quantityTargets', 'quantityMutations', 'quantityKeysByEntity', 'newQsets', 'deletedQsets', 'detachedSets',
   'attributeKeysByEntity', 'overriddenEntities', 'overriddenSourceIds', 'mutationHistory', 'nextAllocatedId',
 ]);

@@ -11,9 +11,14 @@ import { cleanup, click, render, waitFor } from '@/test/render';
 import { renderPanelBody } from '@/lib/panels/renderPanelBody';
 import { useViewerStore } from '@/store';
 import { DEFAULT_OPTIONS, generateScheduleFromSpatialHierarchy } from '@/components/viewer/schedule/generate-schedule';
+import { EvidenceSummary } from '@/components/viewer/assistant/EvidenceSummary';
+import { EntityBlockIndex } from '@/lib/unbounded/entity-block-index';
+import { UnboundedDataStore } from '@/lib/unbounded/unbounded-data-store';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { captureEvidence, evidenceIsCurrent } from '../evidence';
 import { cancelAssistant, useAssistant } from '../conversation';
 import { architectureSample, sampleModel } from './coordination.test-support';
+import { scheduleAdapter } from './schedule';
 
 const initial = useViewerStore.getState();
 afterEach(() => {
@@ -162,3 +167,27 @@ for (const [label, duration] of [['past the Date range', 'P999999999D'], ['in ye
     assert.match(summary.dateRangeNote, /outside years 0000-9999/);
   });
 }
+
+test('#14837 schedule: a streamed model says that its schedule was not read, not that it has none', async () => {
+  const streamed = { ...fixtureModel('streamed'), ifcDataStore: new UnboundedDataStore(new Blob(['x']), new EntityBlockIndex(64), {
+    lookupGuid: async () => [], lookupEntityRels: async () => ({ psetIds: [], typeIds: [] }) }) };
+  const normal = { ...sampleModel('normal', await architectureSample(), 100_000) };
+  const activate = (model: typeof streamed | typeof normal) => useViewerStore.setState({ ...fixtureModels(streamed, normal),
+    activeModelId: model.id, ifcDataStore: model.ifcDataStore, scheduleData: null });
+  const shown = (snapshot: ReturnType<typeof captureEvidence>) =>
+    render(<EvidenceSummary evidence={snapshot} state="captured" onReturn={() => {}} onRefresh={() => {}} onChange={() => {}} />).textContent ?? '';
+  const status = () => scheduleAdapter.readiness(useViewerStore.getState()).status.labelKey;
+
+  activate(streamed);
+  const snapshot = captureEvidence('schedule');
+  assert.equal(JSON.parse(snapshot.payload).sourceAvailability, 'unavailable');
+  assert.match(JSON.stringify(summaryOf(snapshot.payload)), /streaming mode/, 'the assistant is told as well');
+  assert.match(shown(snapshot), /does not read schedules from files in read-only streaming mode/);
+  assert.doesNotMatch(shown(snapshot), /Generate or import/i);
+  assert.equal(status(), 'unboundedStreaming.schedule.title');
+
+  activate(normal);
+  assert.equal(evidenceIsCurrent(snapshot), false, 'the answer belongs to the streamed model');
+  assert.doesNotMatch(shown(captureEvidence('schedule')), /streaming mode/);
+  assert.equal(status(), 'assistantSources.schedule.none');
+});

@@ -128,6 +128,8 @@ export interface TreeNode {
    * this flag changes only how a row is *shown*, never what is *counted*.
    */
   noGeometry?: boolean;
+  /** A `group-member` row that opens and scrolls to its element when that is selected outside the tree (#14504). */
+  followsSelection?: boolean;
 }
 
 /** Data for a storey from a single model */

@@ -19,11 +19,15 @@ import { dismiss, getToasts } from '@/components/ui/toast-store';
 import type { CesiumBridge } from '@/lib/geo/cesium-bridge';
 import { AppearancePreviewSession, type AppearancePreviewParts } from '@/lib/appearance/preview';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
-import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
+import { modelIndices } from '@/lib/model-placement/model-indices';
+import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
+import { emptyPlacementState } from '@/lib/model-placement/state';
 import { useViewerStore } from '@/store';
 import { discardInstancedShards } from '@/store/instancedShardQueue';
-import { addStoredModel, disk, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, roomAndOpening, wall } from '@/test/reopened-model-fixture';
+import { fixtureModel } from '@/test/store-fixture';
+import { addOccurrences, addStoredModel, disk, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, roomAndOpening, wall } from '@/test/reopened-model-fixture';
 import { useFilteredGeometry } from '../useFilteredGeometry';
+import { subscribeModelRotationSync } from '../useModelRotationSync';
 import { loadCesium } from './cesium-module';
 import { CesiumViewerLifetime } from './cesium-viewer-lifetime';
 import { useCesiumModel, type UseCesiumModelParams } from './useCesiumModel';
@@ -75,7 +79,7 @@ const until = async (what: string, done: () => boolean) => {
   assert.ok(done(), `${what}; on the globe: ${onGlobe()}; messages: ${getToasts().map((toast) => toast.message)}`);
 };
 /** Run `change` and wait until its model is on the globe. */
-const rebuilt = async (what: string, change: () => void) => {
+const rebuilt = async (what: string, change: () => void | Promise<void>) => {
   const before = installed;
   await act(async () => change());
   await until(what, () => installed > before);
@@ -101,6 +105,7 @@ after(() => { mock.restoreAll(); restoreBrowser(); });
 beforeEach(async () => {
   discardInstancedShards();
   for (const { id } of getToasts()) dismiss(id);
+  modelRotationBaker.clear();
   useViewerStore.setState({ mutationViews: new Map(), modelPlacement: emptyPlacementState() });
   show({ spaces: false, openings: false });
   await firstOpening([[3, 10]], roomAndOpening());
@@ -147,16 +152,21 @@ it('#14770 when the shapes cannot be read after a change, the old building leave
   assert.equal(useViewerStore.getState().cesiumGlbLoaded, false);
 });
 
-it('#14770 turning a reopened model takes it off the map with a message, and heading 0 brings it back', async () => {
-  await reopen();
-  const first = await rebuilt('opened again', () => root.render(<WorldView />));
-  const turn = (angle: number) => useViewerStore.setState({ modelPlacement: importPlacements(emptyPlacementState(),
-    new Map([[MODEL, { translation: [0, 0, 0], rotation: { angle, pivot: [0, 0, 0] }, locked: false }]])) });
-  await act(async () => turn(1));
-  await until('a message', () => getToasts().length > 0);
-  assert.match(getToasts()[0].message, /“house” was turned/);
-  assert.deepEqual(onGlobe(), []);
-  assert.deepEqual(await rebuilt('heading 0', () => turn(0)), first);
+it('#14787 a reopened model turns on the map like on a first opening, and back at heading 0', async () => {
+  const stop = subscribeModelRotationSync();
+  const turn = (angle: number) => useViewerStore.getState().setModelRotation([MODEL], { angle, pivot: [0, 0, 0] });
+  const seen = async () => [await rebuilt('opened', () => root.render(<WorldView />)), await rebuilt('turned', () => turn(Math.PI / 4)), await rebuilt('heading 0', () => turn(0))];
+  try {
+    const first = await seen();
+    assert.notDeepEqual(first[1], first[0]);
+    assert.deepEqual(first[2], first[0]);
+    await act(async () => root.unmount());
+    primitives.removeAll();
+    discardInstancedShards();
+    await reopen();
+    root = createRoot(document.createElement('div'));
+    assert.deepEqual(await seen(), first);
+  } finally { stop(); }
 });
 
 it('#14770 a building refused during an appearance preview is back on the map once the preview is cancelled', async () => {
@@ -179,3 +189,26 @@ it('#14770 a building refused during an appearance preview is back on the map on
   await act(() => new Promise<void>((resolve) => { setTimer(resolve, 100); }));
   assert.equal(installed, before, 'a building that stayed on the map is not built again');
 });
+
+for (const opened of ['the first time', 'again'] as const) {
+  it(`#14811 the repeated shapes of a hidden model opened ${opened} leave the map with it, also when the model has no others`, async () => {
+    const scene = opened === 'again' ? await reopen() : getGlobalRenderer()!.getScene();
+    addStoredModel('annex', [wall(1, 100, [1, 0, 0, 1])]);
+    const { models } = useViewerStore.getState();
+    const annex = models.get('annex');
+    assert.ok(annex?.geometryResult);
+    const idOffset = (annex.idOffset ?? 0) + 1000;
+    useViewerStore.setState({ models: new Map(models).set('clones', { ...fixtureModel('clones', { idOffset }), maxExpressId: 7, geometryResult: { ...annex.geometryResult, meshes: [] } }) });
+    const index = modelIndices(useViewerStore.getState().models).get('clones');
+    assert.ok(index);
+    addOccurrences(scene, [[idOffset + 3, 200]], index);
+
+    const all = [0, 0.5, 10, 20, 100, 200];
+    assert.deepEqual(await rebuilt('all', () => root.render(<WorldView />)), all);
+    assert.deepEqual(await rebuilt('the model of repeated shapes hidden', () => setVisible('clones', false)), [0, 0.5, 10, 20, 100]);
+    assert.deepEqual(await rebuilt('shown again', () => setVisible('clones', true)), all);
+    assert.deepEqual(await rebuilt('the first model hidden', () => setVisible(MODEL, false)), [100, 200]);
+    assert.deepEqual(await rebuilt('only repeated shapes left', () => setVisible('annex', false)), [200]);
+    assert.deepEqual(getToasts(), []);
+  });
+}

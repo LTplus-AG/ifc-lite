@@ -76,13 +76,14 @@ ENDSEC;
 DATA;
 #1=IFCPROJECT('0OSuGGYUFyIf0LtE29OSuG',$,'My Project',$,$,$,$,$,$);
 #8=IFCWALL('0OSuGGYUFyIf0LtE29OSuH',$,'Existing Wall',$,$,$,$,$,$);
-#50=IFCPROPERTYSET('0OSuGGYUFyIf0LtE29OSuQ',$,'Pset_Constrained',$,(#51,#52,#53,#54,#55,#56));
+#50=IFCPROPERTYSET('0OSuGGYUFyIf0LtE29OSuQ',$,'Pset_Constrained',$,(#51,#52,#53,#54,#55,#56,#57));
 #51=IFCPROPERTYSINGLEVALUE('Thickness',$,IFCPOSITIVELENGTHMEASURE(5.),$);
 #52=IFCPROPERTYSINGLEVALUE('Clearance',$,IFCNONNEGATIVELENGTHMEASURE(4.),$);
 #53=IFCPROPERTYSINGLEVALUE('Ratio',$,IFCNORMALISEDRATIOMEASURE(0.5),$);
 #54=IFCPROPERTYSINGLEVALUE('Scale',$,IFCPOSITIVERATIOMEASURE(2.),$);
 #55=IFCPROPERTYSINGLEVALUE('Slope',$,IFCPOSITIVEPLANEANGLEMEASURE(0.4),$);
 #56=IFCPROPERTYSINGLEVALUE('Leaves',$,IFCPOSITIVEINTEGER(3),$);
+#57=IFCPROPERTYSINGLEVALUE('RecordedAt',$,IFCTIMESTAMP(3),$);
 #58=IFCRELDEFINESBYPROPERTIES('0OSuGGYUFyIf0LtE29OSuR',$,$,$,(#8),#50);
 ENDSEC;
 END-ISO-10303-21;`;
@@ -104,14 +105,15 @@ ENDSEC;
 END-ISO-10303-21;`;
 
 /**
- * `source` plus a second, distinct `setName` on the wall. Two same-named source
- * sets on one element turn member reuse off for that name (#5794), so every
+ * `source` plus a second, distinct `setName` on the wall, with the GlobalId of
+ * the first. Nothing tells the two apart then, which turns member reuse off for
+ * that name (#5794, #15377), so every
  * untouched member of the first set goes back through `serializeNominalValue`
  * and its `dataType` — the path these tests pin.
  */
 function withSecondSameNamedSet(source: string, setName: string): string {
   return source.replace('ENDSEC;\nEND-ISO', [
-    `#90=IFCPROPERTYSET('0OSuGGYUFyIf0LtE29OSu9',$,'${setName}',$,(#91));`,
+    `#90=IFCPROPERTYSET('0OSuGGYUFyIf0LtE29OSuQ',$,'${setName}',$,(#91));`,
     "#91=IFCPROPERTYSINGLEVALUE('Other',$,IFCLABEL('o'),$);",
     "#92=IFCRELDEFINESBYPROPERTIES('0OSuGGYUFyIf0LtE29OSu8',$,$,$,(#8),#90);",
     'ENDSEC;\nEND-ISO',
@@ -264,6 +266,18 @@ describe('a regeneration leaves its neighbours’ declared types alone', () => {
 });
 
 describe('a constrained declared type is not reused for a value it cannot hold', () => {
+  it.each(['IFC4', 'IFC4X3'] as const)('keeps whole-number property types after rounding in %s (#14986)', async (schema) => {
+    const store = await parse(CONSTRAINED_IFC.replace("FILE_SCHEMA(('IFC4'));", `FILE_SCHEMA(('${schema}'));`));
+    const view = sourceBackedView(store);
+    view.setProperty(WALL_ID, 'Pset_Constrained', 'Leaves', 2.5, PropertyValueType.Integer);
+    view.setProperty(WALL_ID, 'Pset_Constrained', 'RecordedAt', 2.5, PropertyValueType.Integer);
+
+    const { content } = new StepExporter(store, view).export({ schema });
+    const text = new TextDecoder().decode(content);
+    expect(text).toContain("IFCPROPERTYSINGLEVALUE('Leaves',$,IFCPOSITIVEINTEGER(3),$)");
+    expect(text).toContain("IFCPROPERTYSINGLEVALUE('RecordedAt',$,IFCTIMESTAMP(3),$)");
+  });
+
   it('an edit that violates the WHERE rule relaxes to the unconstrained ancestor', async () => {
     const store = await parse(CONSTRAINED_IFC);
     const view = sourceBackedView(store);
@@ -275,7 +289,7 @@ describe('a constrained declared type is not reused for a value it cannot hold',
     view.setProperty(WALL_ID, 'Pset_Constrained', 'Ratio', 2, PropertyValueType.Real);
     view.setProperty(WALL_ID, 'Pset_Constrained', 'Scale', 0, PropertyValueType.Real);
     view.setProperty(WALL_ID, 'Pset_Constrained', 'Slope', -0.4, PropertyValueType.Real);
-    view.setProperty(WALL_ID, 'Pset_Constrained', 'Leaves', 0, PropertyValueType.Integer);
+    view.setProperty(WALL_ID, 'Pset_Constrained', 'Leaves', 0.4, PropertyValueType.Integer);
 
     const text = exportText(store, view);
 
@@ -307,7 +321,7 @@ describe('a constrained declared type is not reused for a value it cannot hold',
     const store = await parse(withSecondSameNamedSet(CONSTRAINED_IFC, 'Pset_Constrained'));
     const view = sourceBackedView(store);
     // One in-range edit; the other five are untouched neighbours, regenerated
-    // because the second same-named set turns reuse off. Without this the test above is satisfied by a gate that refuses every
+    // because the second set of that name and GlobalId turns reuse off. Without this the test above is satisfied by a gate that refuses every
     // constrained member outright — which would re-inflict #2482 on the entire
     // constrained half of `IfcValue`.
     view.setProperty(WALL_ID, 'Pset_Constrained', 'Thickness', 7.5, PropertyValueType.Real);

@@ -6,6 +6,7 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ContextBudgetLedger } from '@ifc-lite/renderer/core';
+import { resolve } from '@/i18n/registry';
 import { runContextWorker } from './runContextWorker';
 
 const MiB=1024*1024;
@@ -78,11 +79,18 @@ test('#13091 postMessage, worker-error and reply-reader exceptions all terminate
   }
 });
 
-test('a worker whose script does not load says what to do',async()=>{
+test('a worker whose script does not load says so without advising a reload (#14702)',async()=>{
+  const budget=ledger();let worker:ControlledWorker|undefined;
+  const job=start(budget,new AbortController(),()=>worker=new ControlledWorker(budget));
+  worker?.onerror?.(new Event('error') as ErrorEvent);
+  await assert.rejects(job,(error:Error)=>error.message.includes(resolve('viewerShell.missingFile.message'))&&!/reload/i.test(error.message));empty(budget);
+});
+
+test('a worker that crashes without a text does not blame a missing file (#14702)',async()=>{
   const budget=ledger();let worker:ControlledWorker|undefined;
   const job=start(budget,new AbortController(),()=>worker=new ControlledWorker(budget));
   worker?.onerror?.(new ErrorEvent('error'));
-  await assert.rejects(job,/Reload the page and try again/);empty(budget);
+  await assert.rejects(job,{message:'Worker failed'});empty(budget);
 });
 
 test('#13091 worker constructor failure and already stale abort cannot leak a pending reservation',async()=>{

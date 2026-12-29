@@ -13,6 +13,8 @@ import { parse as parseYaml } from 'yaml';
 import { permissionBlocks, scan } from './lib/workflow-permissions.mjs';
 import { decideBatch, scriptImports } from './lib/native-adapter-batch.mjs';
 import { SPLIT_LANE_JOBS } from './lib/native-adapter-split.mjs';
+import { INPUTS_FILE } from './lib/wasm-build-inputs.mjs';
+import tiles3d from '../packages/tiles3d/package.json' with { type: 'json' };
 
 const REPO = join(import.meta.dirname, '..');
 const WORKFLOW = '.github/workflows/geometry-platform.yml';
@@ -342,6 +344,20 @@ test('a geometry change in the first stacked entry still runs under a viewer-onl
   const result = decide();
   assert.equal(result.run, true);
   assert.match(result.reason, /rust\/geometry\/src\/foo.rs/);
+});
+
+test('#14816 a batch with only one file of the tiles3d build runs the lane', (context) => {
+  // From the build line and the imports, so that the next script cannot be forgotten. The input list is read, not imported.
+  // Not package.json itself: half of its changes are version bumps, and each would run the lane of over an hour.
+  const steps = [...tiles3d.scripts.build.matchAll(/node (scripts\/\S+)/g)].map((step) => `packages/tiles3d/${step[1]}`);
+  assert.notEqual(steps.length, 0, 'the build line names no script, so nothing would be checked');
+  for (const file of [...scriptImports(REPO, steps), INPUTS_FILE]) {
+    const { root, commit } = batchRepo(context);
+    commit(file);
+    const decision = decideBatch(root, eventPaths(realWorkflow(), 'pull_request'), decider, queue);
+    // The whole answer: a failed decision runs the lane too, with another reason.
+    assert.deepEqual(decision, { run: true, reason: `1 of 1 changed file(s) are batch triggers: ${file}` });
+  }
 });
 
 test('a linear queue push editing the decision itself runs even before glob matching', (context) => {

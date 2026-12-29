@@ -66,7 +66,7 @@ it('measures a moved and turned instance while its tile is being loaded (#14750)
           return { ...rest, buffer: encodeTilePayload(tile) };
         },
       },
-      layer: { hasTile: () => false, evictTile() {}, uploadTile: () => true },
+      layer: { hasTile: () => false, evictTile() {}, uploadTile: () => true, fitsBeside: () => true, isFull: () => false, memoryFreed: async () => false },
       signal: session.signal, onWarning: assert.fail, onUpload() {},
     },
   );

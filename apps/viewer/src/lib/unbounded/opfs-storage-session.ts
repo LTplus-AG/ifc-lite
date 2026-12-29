@@ -13,13 +13,16 @@
  */
 
 import { GEOMETRY_OUTPUT_REVISION } from '../geometry-output-revision.js';
-import { isLostStorageError } from './opfs-storage-error.js';
+import { folderInUse, OWNER_FILE, removeOwnManifest } from './opfs-folder-owner.js';
+import { isInUseStorageError, isLostStorageError } from './opfs-storage-error.js';
 import { SortedU32PairTable, type SyncAccessHandleLike } from './sorted-run-table.js';
 import { SortedGuidTable } from './sorted-guid-table.js';
+import { clearColdIndexFiles, readWarmShadowedRecords } from './shadowed-record-file.js';
 import { RING_SEGMENT_COUNT, SegmentedTileCacheRing } from './tile-cache-ring.js';
 import {
   isOpfsNotFoundError,
   isValidUnboundedManifest,
+  holdsContent,
   replaceContent,
   UNBOUNDED_MANIFEST_VERSION,
   type AppendScanPayload,
@@ -66,16 +69,14 @@ interface ActiveSession {
 }
 
 export class OpfsStorageController {
-  private readonly host: OpfsStorageHost;
   private session: ActiveSession | null = null;
 
-  constructor(host: OpfsStorageHost) {
-    this.host = host;
-  }
-
+  constructor(readonly host: OpfsStorageHost) {}
   async probeSyncAccessHandle(): Promise<{ supported: boolean; reason?: string }> {
     return this.host.probeSyncAccessHandle();
   }
+
+  isInUse(key: string): Promise<boolean> { return folderInUse(this.host, key); }
 
   close(): void { this.abandon(this.session?.handles ?? []); }
 
@@ -93,13 +94,17 @@ export class OpfsStorageController {
     const makePair = async (name: string, bufMb: number) =>
       new SortedU32PairTable(withRunFiles ? await open(`${name}.run`) : null, await open(`${name}.sst`), bufMb * 1024 * 1024);
     try {
-      const props = await makePair('props', 8);
+      const owner = await open(OWNER_FILE);
+      // Owned now, so no other tab loses its manifest. It goes before a table is overwritten: after a crash it would name wrong data.
+      if (withRunFiles) await dir.removeEntry('manifest.json');
+      const props = new SortedU32PairTable(withRunFiles ? await open('props.run') : null, owner, 8 * 1024 * 1024);
       const types = await makePair('types', 2);
       const voids = await makePair('voids', 1);
       const styles = await makePair('styles', 4);
       const materials = await makePair('materials', 1);
       const tileProducts = await makePair('tile_products', 4);
       const guid = new SortedGuidTable(withRunFiles ? await open('guid.run') : null, await open('guid.sst'), 12 * 1024 * 1024);
+      if (withRunFiles) await clearColdIndexFiles(dir);
       const ringHandles: SyncAccessHandleLike[] = [];
       for (let i = 0; i < RING_SEGMENT_COUNT; i++) {
         const rh = await open(`tiles_cache_${i}.bin`);
@@ -116,9 +121,10 @@ export class OpfsStorageController {
     }
   }
 
-  private async openManifestFile(s: ActiveSession): Promise<void> {
-    s.manifestFile = await s.dir.openSync('manifest.json');
-    s.handles.push(s.manifestFile);
+  private async openManifestFile(s: ActiveSession): Promise<SyncAccessHandleLike> {
+    const file = s.manifestFile = await s.dir.openSync('manifest.json');
+    s.handles.push(file);
+    return file;
   }
 
   private saveManifest(s: ActiveSession): void {
@@ -126,11 +132,11 @@ export class OpfsStorageController {
     replaceContent(s.manifestFile, 'manifest.json', new TextEncoder().encode(JSON.stringify(s.manifest)));
   }
 
-  async checkWarm(msg: { key: string; fileSize: number; lastModified: number }): Promise<WarmCheckResult> {
+  async checkWarm(msg: { key: string; fileSize: number; lastModified: number; folder?: string }): Promise<WarmCheckResult> {
     this.close();
     let dir: OpfsDirLike;
     try {
-      dir = await this.host.getKeyDir(msg.key, false);
+      dir = await this.host.getKeyDir(msg.key, false, msg.folder);
     } catch {
       // swallow-ok: cold cache miss when directory does not exist yet
       return { hit: false };
@@ -138,13 +144,9 @@ export class OpfsStorageController {
     const manifestBuf = await dir.readSmallFile('manifest.json');
     if (!manifestBuf) return { hit: false };
     let parsed: unknown;
-    try {
-      parsed = JSON.parse(new TextDecoder().decode(manifestBuf));
-    } catch {
-      // swallow-ok: corrupt manifest JSON treated as cold miss
-      return { hit: false };
-    }
-    if (!isValidUnboundedManifest(parsed, msg.fileSize, msg.lastModified)) return { hit: false };
+    try { parsed = JSON.parse(new TextDecoder().decode(manifestBuf)); }
+    catch { return { hit: false }; /* swallow-ok: corrupt manifest JSON treated as cold miss */ }
+    if (!isValidUnboundedManifest(parsed, msg.fileSize, msg.lastModified) || (parsed.unresolvedDuplicates && !msg.folder)) return { hit: false };
 
     const [blocksBuf, tilesMetaBuf, hlodBuf, protosBuf, spatialTreeBuf] = await Promise.all([
       dir.readSmallFile('blocks.bin'),
@@ -153,7 +155,8 @@ export class OpfsStorageController {
       dir.readSmallFile('protos.bin'),
       dir.readSmallFile('spatial_tree.bin'),
     ]);
-    if (!blocksBuf || !tilesMetaBuf) return { hit: false };
+    const shadowedRecords = await readWarmShadowedRecords(dir, msg.fileSize, parsed.shadowedRecordBytes);
+    if (!blocksBuf || !tilesMetaBuf || shadowedRecords === null) return { hit: false };
 
     let s: ActiveSession;
     try {
@@ -161,7 +164,7 @@ export class OpfsStorageController {
     } catch (err) {
       if (isLostStorageError(err)) throw err;
       console.warn('[opfs-storage] warm table open failed; falling back to cold scan:', err);
-      return { hit: false };
+      return { hit: false, inUse: isInUseStorageError(err) };
     }
     try {
       const tf = parsed.tableFences;
@@ -173,20 +176,19 @@ export class OpfsStorageController {
       s.tileProducts.loadExisting(tf.tileProducts.count, Uint32Array.from(tf.tileProducts.fences));
       s.guid.loadExisting(tf.guid.count, Uint32Array.from(tf.guid.fenceHi), Uint32Array.from(tf.guid.fenceLo));
       s.tileRing.restore(parsed.tileRing);
-      await this.openManifestFile(s);
+      // All of it was read before the folder was ours. Another tab may have discarded or replaced the index since.
+      if (!holdsContent(await this.openManifestFile(s), manifestBuf)) throw new Error('the stored index changed while it was opened');
       s.manifest = parsed;
       this.session = s;
     } catch (err) {
       this.abandon(s.handles, err);
       if (isLostStorageError(err)) throw err;
       console.warn('[opfs-storage] warm restore failed; falling back to cold scan:', err);
-      return { hit: false };
+      return { hit: false, inUse: isInUseStorageError(err) };
     }
 
     const transfers: Transferable[] = [blocksBuf, tilesMetaBuf];
-    if (hlodBuf) transfers.push(hlodBuf);
-    if (protosBuf) transfers.push(protosBuf);
-    if (spatialTreeBuf) transfers.push(spatialTreeBuf);
+    for (const buf of [hlodBuf, protosBuf, spatialTreeBuf]) if (buf) transfers.push(buf);
     return {
       hit: true,
       manifest: parsed,
@@ -195,25 +197,16 @@ export class OpfsStorageController {
       hlodBuf: hlodBuf ?? undefined,
       protosBuf: protosBuf ?? undefined,
       spatialTreeBuf: spatialTreeBuf ?? undefined,
+      shadowedRecords,
       transfers,
     };
   }
 
-  async beginCold(msg: { key: string }): Promise<{ quotaBytes: number; usageBytes: number }> {
+  async beginCold(msg: { key: string }): Promise<{ folder: string }> {
     this.close();
-    const est = await this.host.estimateQuota();
     const dir = await this.host.getKeyDir(msg.key, true);
-    // First, and alone: it fails while another tab has this file open, whose cache then stays whole.
-    await dir.removeEntry('manifest.json');
-    await Promise.all([
-      dir.removeEntry('blocks.bin'),
-      dir.removeEntry('tiles_meta.bin'),
-      dir.removeEntry('hlod.bin'),
-      dir.removeEntry('protos.bin'),
-      dir.removeEntry('spatial_tree.bin'),
-    ]);
     this.session = await this.openTables(msg.key, dir, true);
-    return est;
+    return { folder: this.host.folderFor(msg.key) };
   }
 
   appendScan(msg: AppendScanPayload): void {
@@ -242,6 +235,10 @@ export class OpfsStorageController {
       }
     }
     try {
+      if (msg.restart) {
+        for (const { table } of pairInputs) table.discardPending();
+        s.guid.discardPending();
+      }
       if (hasGuid) s.guid.appendBatch(msg.guidHashLo!, msg.guidHashHi!, msg.guidIds!);
       for (const p of pairInputs) {
         if (p.keys?.length && p.vals?.length) p.table.appendBatch(p.keys, p.vals);
@@ -304,7 +301,12 @@ export class OpfsStorageController {
   }
 
   async invalidate(key: string): Promise<void> {
-    if (this.session?.key === key) this.close();
+    if (this.session?.key === key) {
+      // Its first handle is the owner's: kept until the manifest is gone, or another tab could open the old index.
+      const { dir, handles } = this.session, owner = handles.shift();
+      this.close();
+      return removeOwnManifest(dir, owner);
+    }
     let dir: OpfsDirLike;
     try {
       dir = await this.host.getKeyDir(key, false);
@@ -312,7 +314,7 @@ export class OpfsStorageController {
       if (isOpfsNotFoundError(err)) return;
       throw err;
     }
-    await dir.removeEntry('manifest.json');
+    await removeOwnManifest(dir);
   }
 
   private requireReadySession(): ActiveSession {
@@ -345,13 +347,12 @@ export class OpfsStorageController {
     if (!Number.isInteger(productId) || productId < 0 || productId > 0xffffffff) return null;
     const uid = productId >>> 0;
     if (hintTileId !== undefined && Number.isInteger(hintTileId) && hintTileId >= 0 && hintTileId <= 0xffffffff) {
-      const candidates = s.tileProducts.lookupOne(hintTileId >>> 0);
-      for (let i = 0; i < candidates.length; i++) {
-        if ((candidates[i]! >>> 0) === uid) return hintTileId >>> 0;
-      }
+      if (s.tileProducts.lookupOne(hintTileId >>> 0).some(id => id >>> 0 === uid)) return hintTileId >>> 0;
     }
     return s.tileProducts.findFirstKeyForValue(uid);
   }
+
+  findTilesForProducts(productIds: Uint32Array): Uint32Array { return this.requireReadySession().tileProducts.findFirstKeysForValues(productIds); }
 
   lookupTileSideData(sortedIds: Uint32Array): {
     voidKeys: Uint32Array; voidVals: Uint32Array;

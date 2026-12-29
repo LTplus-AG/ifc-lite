@@ -1,0 +1,42 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# certify-service behind a TLS proxy on the same host. See ../DEPLOY.md.
+#   docker compose --env-file ~/certify-keys/certify.env -f apps/certify-service/deploy/docker-compose.yml up -d
+
+name: certify
+
+services:
+  certify-service:
+    image: ghcr.io/ltplus-ag/ifc-lite-certify-service:${CERTIFY_IMAGE_TAG:-v0.1.0}
+    platform: linux/amd64
+    restart: unless-stopped
+    # The service finishes running checks for up to 25 s.
+    stop_grace_period: 30s
+    ports:
+      # Only the TLS proxy may reach it. Others could forge X-Forwarded-For.
+      - '127.0.0.1:3006:3006'
+    environment:
+      CERTIFY_SIGNING_KEY_PEM: ${CERTIFY_SIGNING_KEY_PEM:?make one with deploy/keygen.mjs and pass certify.env with --env-file}
+      CERTIFY_ISSUER: ${CERTIFY_ISSUER:-https://certify.ifclite.dev}
+      # The service reads ALLOWED_ORIGINS. The prefix is only for the variable of this file.
+      ALLOWED_ORIGINS: ${CERTIFY_ALLOWED_ORIGINS:-https://certify.ifclite.dev,https://certify.ifclite.com}
+      # One proxy in front. With 0, all clients would share one rate limit.
+      TRUST_PROXY_HOPS: ${CERTIFY_TRUST_PROXY_HOPS:-1}
+      PORT: '3006'
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=256m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 1g
+    cpus: 2.0
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3006/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

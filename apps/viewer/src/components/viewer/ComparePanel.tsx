@@ -14,9 +14,11 @@ import { lazyChunk } from '@/lib/lazy-chunk';
 import { GitCompareArrows, ChevronLeft } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
+import { shownRefusal } from '@/lib/refusal';
 import { useCompare } from '@/hooks/useCompare';
 import { useCompareOverlay } from '@/hooks/useCompareOverlay';
 import type { CompareRef } from '@/lib/compare/buildFingerprints';
+import { placementFor } from '@/lib/model-placement/state';
 import { modelsAsCompared } from '@/lib/compare/comparedModels';
 import { describeChange, type ChangeDetail } from '@/lib/compare/describeChange';
 import { ChangeDetailView } from './compare/ChangeDetailView';
@@ -29,6 +31,7 @@ import { CompareRunControls } from './compare/CompareRunControls';
 import { SavedComparisonLibrary } from './compare/SavedComparisonLibrary';
 import { CompareExportBar } from './compare/CompareExportBar';
 const CompareAnalysisSections = lazyChunk(() => import('./compare/CompareAnalysisSections').then(module => ({ default: module.CompareAnalysisSections })));
+import { useAssistantAction } from './assistant/AssistantAction';
 import { AnalysisPanel, AnalysisStaleRegion } from './analysis/AnalysisPanel';
 import { AnalysisEmptyState } from './analysis/AnalysisEmptyState';
 import { loadDemoRevisions } from '@/lib/tours/demo-kit';
@@ -48,6 +51,7 @@ interface ComparePanelProps {
 }
 
 export function ComparePanel({ onClose }: ComparePanelProps) {
+  const assistant = useAssistantAction();
   const { t } = useTranslation();
 
   const liveModels = useViewerStore((s) => s.models);
@@ -190,11 +194,15 @@ export function ComparePanel({ onClose }: ComparePanelProps) {
 
   // "What changed" detail for the selected entry — computed lazily from both
   // stores so a huge diff stays cheap (only the selection is described).
+  // Its boxes follow a turn of either model (#14846): by the heading, and by the content version once meshes are rewritten.
+  const boxesOf = useViewerStore((s) => result && [s.geometryContentVersion,
+    ...[result.baseModelId, result.headModelId].map((id) => placementFor(s.modelPlacement, id).rotation.angle)].join());
   const detail = useMemo<ChangeDetail | null>(() => {
+    void boxesOf;
     if (!result || !selectedKey) return null;
     const entry = result.diff.byKey.get(selectedKey);
     return entry ? describeChange(entry, models) : null;
-  }, [result, selectedKey, models]);
+  }, [result, selectedKey, models, boxesOf]);
 
   const selectedRow = useMemo<CompareRow | null>(() => {
     if (!selectedKey) return null;
@@ -232,6 +240,7 @@ export function ComparePanel({ onClose }: ComparePanelProps) {
 
   return (
     <AnalysisPanel
+      assistant={assistant}
       icon={<GitCompareArrows className="text-primary" />}
       title={t('comparePanel.panel.title')}
       onClose={onClose}
@@ -245,7 +254,7 @@ export function ComparePanel({ onClose }: ComparePanelProps) {
         cancelLabel: t('comparePanel.runControls.cancel'),
       }}
       onClearResults={clearCompare}
-      error={bcfComposing ? null : error}
+      error={bcfComposing || !error ? null : shownRefusal(error, t)}
       progress={running ? { label: t('comparePanel.panel.comparing') } : null}
       staleFor={result}
     >

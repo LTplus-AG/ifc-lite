@@ -14,7 +14,7 @@
  * `Readonly`-wrapped view of its own maps at call time).
  */
 
-import type { DetachedSet, DetachedSets } from './detached-sets.js';
+import type { DetachedSets } from './detached-sets.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import type {
   AttributeMutation,
@@ -25,7 +25,7 @@ import type {
   PropertyMutation,
   QuantityMutation,
 } from './types.js';
-import { propertyKey, quantityKey } from './types.js';
+import { overlayRowKey, overlayRowPrefix } from './overlay-row-key.js';
 
 /** Base-value extractor for an entity attribute — see `MutablePropertyView.setAttributeExtractor`. */
 export type AttributeExtractor = (entityId: number, attrName: string) => string | null;
@@ -47,6 +47,8 @@ export interface EffectiveChangesSnapshot {
   deletedQsets: ReadonlySet<string>;
   propertyKeysByEntity: ReadonlyMap<number, ReadonlySet<string>>;
   propertyMutations: ReadonlyMap<string, PropertyMutation>;
+  propertyTargets?: ReadonlyMap<string, readonly [psetName: string, propName: string]>;
+  quantityTargets?: ReadonlyMap<string, readonly [string, string]>;
   quantityKeysByEntity: ReadonlyMap<number, ReadonlySet<string>>;
   quantityMutations: ReadonlyMap<string, QuantityMutation>;
   newEntities: ReadonlyMap<number, NewEntity>;
@@ -74,8 +76,9 @@ export interface EffectiveChangesResolvers {
   getBasePropertiesForEntity: (entityId: number) => PropertySet[];
   /** `MutablePropertyView`'s private `getBaseQuantitiesForEntity`. */
   getBaseQuantitiesForEntity: (entityId: number) => QuantitySet[];
-  /** Whether a detach names a read-only set, which stays, so that nothing changed (#14584). */
-  detachesNothing?: (entityId: number, row: DetachedSet) => boolean;
+  /** `MutablePropertyView.hasPropertyBase`. */
+  hasPropertyBase?: () => boolean;
+  hasQuantityBase?: () => boolean;
 }
 
 /** Stringify an overlay value for `EffectiveChange.previousValue` / `.newValue`. */
@@ -143,11 +146,9 @@ function collectAttributeAndTypeChanges(
 }
 
 /** Whole-pset / whole-qset add-or-delete overlay entries. */
-function collectSetLevelChanges(snapshot: EffectiveChangesSnapshot, resolvers: EffectiveChangesResolvers, changes: EffectiveChange[]): void {
+function collectSetLevelChanges(snapshot: EffectiveChangesSnapshot, changes: EffectiveChange[]): void {
   for (const [entityId, rows] of snapshot.detachedSets ?? []) {
-    for (const row of rows.values()) {
-      if (resolvers.detachesNothing?.(entityId, row)) continue;
-      const { kind, name, globalId, expressId } = row;
+    for (const { kind, name, globalId, expressId } of rows.values()) {
       changes.push({ entityId, kind: kind === 'property' ? 'pset-deleted' : 'qset-deleted', setName: name, setGlobalId: globalId,
         ...(expressId !== undefined && { setExpressId: expressId }) });
     }
@@ -175,25 +176,26 @@ function collectSetLevelChanges(snapshot: EffectiveChangesSnapshot, resolvers: E
   }
 }
 
-/**
- * Look up the overlay mutation for a key already confirmed present in the
- * entity's `*KeysByEntity` index. The single lookup path
- * `collectPropertyChanges` and `collectQuantityChanges` both use (each calls
- * it twice: once walking base-pset/qset properties, once walking overlay-only
- * keys for newly-added properties/quantities on an existing set) so the two
- * call sites can't silently diverge on how a missing entry is handled.
- */
-function resolveMutation<T>(mutations: ReadonlyMap<string, T>, key: string): T | undefined {
-  return mutations.get(key);
+/** Without a reader a retained DELETE may be the only evidence of the file member (#14977). */
+function collectUnseenDeletes(
+  changes: EffectiveChange[], entityId: number, kind: 'property' | 'quantity',
+  keys: ReadonlySet<string>, visited: ReadonlySet<string>, masked: ReadonlySet<string>,
+  created: ReadonlyMap<string, PropertySet | QuantitySet> | undefined,
+  mutations: ReadonlyMap<string, PropertyMutation | QuantityMutation>,
+  targets?: ReadonlyMap<string, readonly [string, string]>,
+): void {
+  for (const key of keys) {
+    if (visited.has(key) || mutations.get(key)?.operation !== 'DELETE') continue;
+    const target = targets?.get(key);
+    if (!target || created?.has(target[0]) || masked.has(`${entityId}:${target[0]}`)) continue;
+    changes.push({ entityId, kind, setName: target[0], name: target[1], deleted: true });
+  }
 }
 
 /**
  * Individual property mutations on EXISTING (base) psets. Mirrors
  * `MutablePropertyView.getForEntity()`'s own base-pset walk so prefix
- * stripping (not colon-splitting, which would break on a name containing
- * ':') recovers propName safely. Properties belonging to a newly-created or
- * wholly-deleted pset are reported by `collectSetLevelChanges` and skipped
- * here.
+ * stripping recovers propName safely even when the name contains a colon.
  */
 function collectPropertyChanges(
   snapshot: EffectiveChangesSnapshot,
@@ -213,10 +215,10 @@ function collectPropertyChanges(
       if (pset.predefined) continue;
 
       for (const prop of pset.properties) {
-        const key = propertyKey(entityId, pset.name, prop.name);
+        const key = overlayRowKey(entityId, pset.name, prop.name);
         if (!entityPropKeys.has(key)) continue;
         visited.add(key);
-        const mutation = resolveMutation(snapshot.propertyMutations, key);
+        const mutation = snapshot.propertyMutations.get(key);
         if (!mutation) continue;
         const change: EffectiveChange = {
           entityId,
@@ -236,11 +238,11 @@ function collectPropertyChanges(
         changes.push(change);
       }
 
-      const psetPrefix = `${entityId}:${pset.name}:`;
+      const psetPrefix = overlayRowPrefix(entityId, pset.name);
       for (const key of entityPropKeys) {
         if (visited.has(key) || !key.startsWith(psetPrefix)) continue;
         visited.add(key);
-        const mutation = resolveMutation(snapshot.propertyMutations, key);
+        const mutation = snapshot.propertyMutations.get(key);
         if (!mutation) continue;
         changes.push({
           entityId,
@@ -251,6 +253,11 @@ function collectPropertyChanges(
           deleted: mutation.operation === 'DELETE' ? true : undefined,
         });
       }
+    }
+
+    if (resolvers.hasPropertyBase?.() === false) {
+      collectUnseenDeletes(changes, entityId, 'property', entityPropKeys, visited, snapshot.deletedPsets,
+        snapshot.newPsets.get(entityId), snapshot.propertyMutations, snapshot.propertyTargets);
     }
   }
 }
@@ -271,10 +278,10 @@ function collectQuantityChanges(
       if (snapshot.newQsets.get(entityId)?.has(qset.name)) continue;
 
       for (const q of qset.quantities) {
-        const key = quantityKey(entityId, qset.name, q.name);
+        const key = overlayRowKey(entityId, qset.name, q.name);
         if (!entityQtyKeys.has(key)) continue;
         visited.add(key);
-        const mutation = resolveMutation(snapshot.quantityMutations, key);
+        const mutation = snapshot.quantityMutations.get(key);
         if (!mutation) continue;
         changes.push({
           entityId,
@@ -287,11 +294,11 @@ function collectQuantityChanges(
         });
       }
 
-      const qsetPrefix = `${entityId}:${qset.name}:`;
+      const qsetPrefix = overlayRowPrefix(entityId, qset.name);
       for (const key of entityQtyKeys) {
         if (visited.has(key) || !key.startsWith(qsetPrefix)) continue;
         visited.add(key);
-        const mutation = resolveMutation(snapshot.quantityMutations, key);
+        const mutation = snapshot.quantityMutations.get(key);
         if (!mutation) continue;
         changes.push({
           entityId,
@@ -302,6 +309,10 @@ function collectQuantityChanges(
           deleted: mutation.operation === 'DELETE' ? true : undefined,
         });
       }
+    }
+    if (resolvers.hasQuantityBase?.() === false) {
+      collectUnseenDeletes(changes, entityId, 'quantity', entityQtyKeys, visited, snapshot.deletedQsets,
+        snapshot.newQsets.get(entityId), snapshot.quantityMutations, snapshot.quantityTargets);
     }
   }
 }
@@ -371,7 +382,7 @@ export function collectEffectiveChanges(
   const preserveNoOp = new WeakSet<EffectiveChange>();
 
   collectAttributeAndTypeChanges(snapshot, resolvers, changes);
-  collectSetLevelChanges(snapshot, resolvers, changes);
+  collectSetLevelChanges(snapshot, changes);
   collectPropertyChanges(snapshot, resolvers, changes, preserveNoOp);
   collectQuantityChanges(snapshot, resolvers, changes);
   collectEntityChanges(snapshot, changes);

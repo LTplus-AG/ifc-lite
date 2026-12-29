@@ -55,7 +55,7 @@ async function setup(t: TestContext) {
     const color: MeshData['color'] = [0.25, 0.5, 0.75, 1];
     const state = useViewerStore.getState();
     state.updateZone(fixture.zoneSet.id, 'whole', { color: [0.25, 0.5, 0.75] });
-    state.updateMeshColors(new Map([[fixture.wall.expressId, color]]));
+    state.updateMeshColors(state.activeModelId, new Map([[fixture.wall.expressId, color]]));
     useViewerStore.setState(now => ({
       zoneAssignments: new Map(now.zoneAssignments),
     }));

@@ -39,12 +39,15 @@ mod ray_parity;
 pub(crate) use ray_parity::exact_ray_hits_tri;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod split_crossings_tests;
 
 pub use self::admission::{operands_admitted, MAX_OPERAND_COORD};
 pub use self::boolean::{
     boolean, boolean_manifest, boolean_topology_hash, boolean_with_conformity, box_mesh, cube_mesh,
     difference_all, difference_all_lenient, difference_all_lenient_with_conformity, union_all,
 };
+pub(crate) use self::boolean::difference_capped;
 pub type Tri = [[f64; 3]; 3];
 
 /// Boolean operation.
@@ -65,6 +68,10 @@ pub struct Arrangement {
     pub tris_a: Vec<[Vid; 3]>,
     /// Operand B's conforming sub-triangles.
     pub tris_b: Vec<[Vid; 3]>,
+    /// How many of `tris_a` belong to the operand itself. The rest are the caps
+    /// of an open one ([`difference_capped`]): they bound the solid, but are
+    /// never part of a result.
+    owned_a: usize,
     /// Source cutter component, repeated over each original parent's children.
     component_b: Vec<usize>,
     /// Identical per(A,Bk) scatter context for construction and classification.
@@ -144,7 +151,7 @@ fn split_crossings(t: &Tri, raws: &[RawSeg]) -> Vec<mixed::Supported> {
     };
     let n = raws.len();
     // Cache each endpoint's interval lambda ONCE (Attene "Indirect Predicates" §5.4):
-    // the O(n²) crossing loop reuses every endpoint across many `orient2d` calls and
+    // the crossing loop reuses every endpoint across many `orient2d` calls and
     // would otherwise re-derive its degree-4/7 LPI/TPI lambda on each. Byte-identical
     // — the cached lambda equals a fresh one and the exact tiers are unchanged.
     let iv: Vec<(super::interval::IvLam, super::interval::IvLam)> = raws
@@ -152,9 +159,12 @@ fn split_crossings(t: &Tri, raws: &[RawSeg]) -> Vec<mixed::Supported> {
         .map(|r| (super::interval::ilambda_cached(&r.a), super::interval::ilambda_cached(&r.b)))
         .collect();
     let mut splits: Vec<Vec<ImplicitPoint>> = vec![Vec::new(); n];
+    // Segments whose extents lie apart cannot cross (#14931). `after` keeps the order of the
+    // plain loop, which stays for the few segments an ordinary triangle has.
+    let near = (n > 64).then(|| mixed::Candidates::projected(&iv, axis));
     for k in 0..n {
         let (ka, kb) = ((&iv[k].0, &raws[k].a), (&iv[k].1, &raws[k].b));
-        for l in (k + 1)..n {
+        let check = |l: usize| {
             let (la, lb) = ((&iv[l].0, &raws[l].a), (&iv[l].1, &raws[l].b));
             if segments_cross(ka, kb, la, lb, axis) {
                 let x = ImplicitPoint::Tpi(Tpi {
@@ -163,6 +173,13 @@ fn split_crossings(t: &Tri, raws: &[RawSeg]) -> Vec<mixed::Supported> {
                 splits[k].push(x.clone());
                 splits[l].push(x);
             }
+        };
+        if let Some(tree) = &near {
+            // The caller discards a tripped cut. Stop before another tree query.
+            if super::budget::tripped() { return Vec::new(); }
+            tree.after(k).into_iter().for_each(check);
+        } else {
+            (k + 1..n).for_each(check);
         }
     }
     let mut out = Vec::new();

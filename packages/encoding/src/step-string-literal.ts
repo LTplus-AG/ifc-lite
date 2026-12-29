@@ -60,6 +60,7 @@ import { decodeIfcString } from './ifc-string.js';
 export function decodeStepStringLiteral(inner: string): string {
   const value = inner.replace(/''/g, "'");
   let out = '';
+  let activePage = '';
   let seg = ''; // pending directive-bearing text, flushed through decodeIfcString
   let i = 0;
   while (i < value.length) {
@@ -82,13 +83,17 @@ export function decodeStepStringLiteral(inner: string): string {
         i += 5;
         continue;
       } else if (/^\\P[A-Z]\\/.test(value.slice(i, i + 4))) {
-        seg += value.slice(i, i + 4);
+        const directive = value.slice(i, i + 4);
+        // Unknown pages leave the current selection unchanged in decodeIfcString.
+        if (directive[2] >= 'A' && directive[2] <= 'I') activePage = directive;
+        seg += directive;
         i += 4;
         continue;
       }
       if (value[i + 1] === '\\') {
         out += decodeIfcString(seg) + '\\';
-        seg = '';
+        // Each decodeIfcString call starts on page A. Replay the last valid selection.
+        seg = activePage;
         i += 2;
         continue;
       }

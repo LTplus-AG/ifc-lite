@@ -29,6 +29,8 @@
  *    matches nothing.
  */
 
+import { codedLine, shortList, type ExportWarningDetail } from './export-warning-details.js';
+
 /** Below a floor height, and a length: the same in a metre and a millimetre file. */
 const STOREY_TOLERANCE_METRES = 0.5;
 /** Heights this close are equal: unit conversion rounds the last digits. */
@@ -59,8 +61,11 @@ export interface StoreyMatches {
   /** Later id to first id. */
   matches: Map<number, number>;
   /** By later id, what a warning says of a storey that joined one at another height. */
-  moved: Map<number, string>;
+  moved: Map<number, MovedStorey>;
 }
+
+/** A storey and the one it joined, in English and without words: `"EG" (0 m) → – (0.5 m)`. */
+export interface MovedStorey { english: string; neutral: string }
 
 export type StoreyMode = 'by-name' | 'by-elevation' | 'by-name-then-elevation';
 
@@ -70,7 +75,7 @@ const heightGap = (a: StoreyRow, b: StoreyRow): number =>
 const sameHeight = (a: StoreyRow, b: StoreyRow): boolean => heightGap(a, b) <= STOREY_TOLERANCE_METRES + HEIGHT_NOISE_METRES;
 const sameName = (a: StoreyRow, b: StoreyRow): boolean => a.name !== null && a.name === b.name;
 
-const describe = (row: StoreyRow): string => `${row.label ? `"${row.label}"` : 'unnamed'} (${Math.round(row.metres! * 1000) / 1000} m)`;
+const describe = (row: StoreyRow, unnamed: string): string => `${row.label ? `"${row.label}"` : unnamed} (${Math.round(row.metres! * 1000) / 1000} m)`;
 
 /** `items` by GlobalId. A GlobalId on two of them says nothing about which is meant, so it is left out. */
 export function byUniqueGuid<T>(items: Iterable<T>, guidOf: (item: T) => string | null): Map<string, T> {
@@ -222,12 +227,14 @@ export function matchStoreys(
   }
 
   // A repeated GlobalId says which storey is meant, and `by-name` rules heights out.
-  const moved = new Map<number, string>();
+  const moved = new Map<number, MovedStorey>();
   const firstById = new Map(first.rows.map(b => [b.id, b]));
   for (const a of mode === 'by-name' ? [] : later.rows) {
     const b = byGuid.has(a.id) ? undefined : firstById.get(matches.get(a.id) ?? -1);
     if (!b || heightGap(a, b) === Infinity) continue;
-    if (sameName(a, b) ? !sameHeight(a, b) : heightGap(a, b) >= SHOWN_METRES - HEIGHT_NOISE_METRES) moved.set(a.id, `${describe(a)} into ${describe(b)}`);
+    if (sameName(a, b) ? !sameHeight(a, b) : heightGap(a, b) >= SHOWN_METRES - HEIGHT_NOISE_METRES) {
+      moved.set(a.id, { english: `${describe(a, 'unnamed')} into ${describe(b, 'unnamed')}`, neutral: `${describe(a, '–')} → ${describe(b, '–')}` });
+    }
   }
   return { matches, moved };
 }
@@ -236,9 +243,12 @@ export function matchStoreys(
 const NAMED_IN_WARNING = 10;
 
 /** The warning for all {@link StoreyMatches.moved} of a merge, if any. */
-export function movedStoreysWarning(moved: readonly string[]): string[] {
+export function movedStoreysWarning(moved: readonly MovedStorey[], details: ExportWarningDetail[] = []): string[] {
   if (moved.length === 0) return [];
-  const more = moved.length > NAMED_IN_WARNING ? `; and ${moved.length - NAMED_IN_WARNING} more` : '';
-  return [`${moved.length} storey(s) were merged into a storey of the first model at another height, and their elements ` +
-    `are now listed there: ${moved.slice(0, NAMED_IN_WARNING).join('; ')}${more}.`];
+  const named = moved.slice(0, NAMED_IN_WARNING), more = moved.length - named.length;
+  return [codedLine(details, 'mergeStoreysMoved', {
+    count: moved.length,
+    listEn: named.map(({ english }) => english).join('; ') + (more > 0 ? `; and ${more} more` : ''),
+    storeys: shortList(named.map(({ neutral }) => neutral), more, '; '),
+  })];
 }

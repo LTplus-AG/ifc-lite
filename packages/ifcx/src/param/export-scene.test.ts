@@ -23,9 +23,10 @@ const layer = (...data: IfcxNode[]): IfcxFile => ({ ...catalog, data });
 it('reads places, types, checked meshes and envelope kinds of the catalogue example', () => {
   const scene = readExportScene([catalog]);
   assert.deepEqual(scene.spatial.map(({ name, elevation }) => [name, elevation]), [['Level_1', undefined]]);
-  assert.deepEqual(scene.types.map(({ name, tag, className }) => [name, tag, className]), [
+  assert.deepEqual(scene.types.map(({ name, catalog, className }) => [name, catalog.articleNumber, className]), [
     ['B600', 'WB-600-450', 'IfcSanitaryTerminal'], ['B500', 'WB-500-400', 'IfcSanitaryTerminal'], ['DN25-90', undefined, 'IfcPipeFitting'],
   ]);
+  assert.deepEqual(scene.types.map(({ tag }) => tag), ['WB-600-450', 'WB-500-400', undefined]);
   const [basin, second] = scene.elements;
   assert.deepEqual(basin.meshes.map(({ name }) => name), ['Body', 'Clearance.functional', 'Clearance.installation']);
   assert.deepEqual(basin.meshes.map(({ key }) => key), second.meshes.map(({ key }) => key));
@@ -70,6 +71,16 @@ it('writes a node once, and names the second place', () => {
   assert.deepEqual(scene.issues.filter(({ code }) => code === 'sharedNode').map(issue => [issue.path, issue.effect]), [[path, 'dropped']]);
 });
 
+it('gives each entry a place that sorts its list as it stands, by child name and not by the file', () => {
+  const at = (path: string, className: string, children = {}): IfcxNode => ({ path, children, attributes: { 'bsi::ifc::class': { code: className } } });
+  const { spatial, elements } = readExportScene([layer(at('b', 'IfcWall'), at('c', 'IfcWall'), at('a', 'IfcWall'), at('s', 'IfcBuildingStorey', { 2: 'b', 10: 'a' }),
+    at('t', 'IfcBuildingStorey', { X: 'c' }), at('project', 'IfcProject', { Upper: 't', Lower: 's' }))]);
+  assert.deepEqual([spatial, elements].map(list => list.map(({ path }) => path)), [['s', 't'], ['a', 'b', 'c']]);
+  for (const list of [spatial, elements, readExportScene([catalog]).types]) assert.deepEqual([...list].reverse().sort((a, b) => a.order - b.order), list);
+  // A storey comes before what stands in it, and that before the next storey.
+  assert.deepEqual([...elements, ...spatial].sort((a, b) => a.order - b.order).map(({ path }) => path), ['s', 'a', 'b', 't', 'c']);
+});
+
 it('leaves out the one output whose digest is wrong or whose node is missing, and keeps the others', () => {
   const names = (file: IfcxFile) => {
     const { elements, issues } = readExportScene([file]);
@@ -88,7 +99,10 @@ it('leaves out the one output whose digest is wrong or whose node is missing, an
 
 it('names each node that has no place in the tree, no class or no target, and nothing the elements use', () => {
   const at = (file: IfcxFile) => readExportScene([file]).issues.filter(({ message }) => !message.startsWith('Not written'));
-  assert.deepEqual(at(catalog), []);
+  // Ports without a digest, as in files of ifcx-param 0.4.0.
+  const undigested = structuredClone(catalog);
+  for (const { attributes } of undigested.data) delete (attributes?.['ifcxparam::derived'] as { portsDigest?: string } | undefined)?.portsDigest;
+  assert.deepEqual(at(undigested).map(({ code }) => code), Array(4).fill('port'));
   const code = (code: string) => ({ attributes: { 'bsi::ifc::class': { code } } });
   const file = layer(
     { path: 'project', children: { Group: 'group', Again: 'group', Gone: 'gone' }, ...code('IfcProject') },
@@ -184,7 +198,7 @@ it('takes a child for a part when its name ends in the id of an element op of th
   const element = (path: string): IfcxNode => ({ path, attributes: { 'bsi::ifc::class': { code: 'IfcMember' } } });
   file.data.push({ path: 'railing', attributes: { 'ifcxparam::definition': json } }, element('part'), element('hosted'));
   const made = readExportScene([file]).elements.filter(({ className }) => className === 'IfcMember').map(({ name, generated }) => [name, generated]);
-  assert.deepEqual(made, [['post:P1', true], ['Post', false]]);
+  assert.deepEqual(made, [['Post', false], ['post:P1', true]]);
 });
 
 it('takes a mesh without a bake as its name says, and leaves out one that its transform makes flat', () => {

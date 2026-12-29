@@ -90,6 +90,37 @@ describe('MergedExporter georeference edits it cannot write (#10669)', () => {
     expect(content).toMatch(/IFCMAPCONVERSION\(#\d+,#\d+,2600000\./);
   });
 
+  it('keeps both quantity omissions when georeference edits convert an IFC2X3 model during the bake (#15066)', async () => {
+    const source = model('A', '0ProjectA000000000000a')
+      .replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('IFC2X3'))")
+      .replace('ENDSEC;\nEND-ISO', `#20=IFCWALL('0OSuGGYUFyIf0LtE29OSuH',$,'Wall',$,$,$,$,$);
+#21=IFCQUANTITYLENGTH('Ratio',$,$,0.5);
+#22=IFCQUANTITYLENGTH('Ratio',$,$,0.5);
+#23=IFCPHYSICALCOMPLEXQUANTITY('First',$,(#21),'Breakdown',$,$);
+#24=IFCPHYSICALCOMPLEXQUANTITY('Second',$,(#22),'Breakdown',$,$);
+#25=IFCQUANTITYLENGTH('Kept',$,$,1.);
+#26=IFCELEMENTQUANTITY('0OSuGGYUFyIf0LtE29OSuL',$,'Qto_File',$,$,(#23,#24,#25));
+#27=IFCRELDEFINESBYPROPERTIES('0OSuGGYUFyIf0LtE29OSuM',$,$,$,(#20),#26);
+ENDSEC;
+END-ISO`);
+    const store = await parse(source);
+    const view = new MutablePropertyView(store.properties, 'a');
+    view.setEntityType(21, 'IfcQuantityNumber');
+    view.setEntityType(22, 'IfcQuantityNumber');
+    const merged = new MergedExporter([{ id: 'a', name: 'A', dataStore: store, mutationView: view, georefMutations: GEOREF }]);
+    const buffered = await merged.exportAsync({ schema: 'IFC4' });
+    const blob = await merged.exportBlobAsync({ schema: 'IFC4' });
+    const warning = "A: Quantity 'Ratio' in 'Qto_File' of #20 (0OSuGGYUFyIf0LtE29OSuH): 0.5 was left out, because IFC4 has no IfcQuantityNumber.";
+    for (const { stats } of [buffered, blob]) {
+      expect(stats.warnings.filter((line) => line.includes('IfcQuantityNumber'))).toEqual([warning, warning]);
+    }
+    for (const content of [decode(buffered.content), await blob.content.text()]) {
+      expect(content).toMatch(/IFCMAPCONVERSION\(#\d+,#\d+,2600000\.,1200000\.,500\./);
+      expect(content).toContain("IFCQUANTITYLENGTH('Kept'");
+      expect(content).not.toContain('IFCQUANTITYNUMBER');
+    }
+  });
+
   it('names an edit the exporter wrote only in part (#10669)', async () => {
     // With no context to reference as SourceCRS, only the projected CRS can be written.
     const source = model('A', '0ProjectA000000000000a')
@@ -165,5 +196,22 @@ describe('mergeWarningLabel (#10669)', () => {
     ];
     for (const models of sets) expect(new Set(labels(models)).size, JSON.stringify(labels(models))).toBe(models.length);
     expect(labels([{ id: 'a', name: 'House' }, { id: 'b', name: 'Terrain' }])).toEqual(['House', 'Terrain']);
+  });
+
+  it('falls back to the model id when the name is empty or only spaces (#15066)', () => {
+    expect(labels([{ id: 'a', name: '' }])).toEqual(['a']);
+    expect(labels([{ id: 'a', name: '   ' }])).toEqual(['a']);
+    expect(labels([{ id: 'a', name: '' }, { id: 'b', name: '' }])).toEqual(['a', 'b']);
+    expect(labels([{ id: 'a', name: '  ' }, { id: 'b', name: '\t' }])).toEqual(['a', 'b']);
+    expect(labels([{ id: 'a', name: '' }, { id: 'b', name: 'a' }])).toEqual(['a (a)', 'a (b)']);
+    expect(labels([{ id: 'a', name: '' }, { id: 'b', name: 'a (a)' }])).toEqual(['a', 'a (a) (b)']);
+  });
+
+  it('uses the model position when both the model name and id are blank (#15066)', () => {
+    expect(labels([{ id: '', name: ' ' }])).toEqual(['Model 0']);
+    expect(labels([{ id: '  ', name: ' ' }])).toEqual(['Model 0']);
+    expect(labels([{ id: ' a ', name: ' ' }])).toEqual([' a ']);
+    expect(labels([{ id: 'a', name: 'A' }, { id: '', name: '' }])).toEqual(['A', 'Model 1']);
+    expect(labels([{ id: '', name: '' }, { id: 'b', name: 'Model 0' }])).toEqual(['Model 0 ()', 'Model 0 (b)']);
   });
 });

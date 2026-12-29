@@ -6,14 +6,14 @@
 
 import type { IfcPropertyInfo, IfcPropertySetInfo } from '@ifc-lite/data';
 import type { IDSPropertyFacet, IFCVersion } from '@ifc-lite/ids';
-import type { VersionTables } from '../../gate/context.js';
+import { inheritanceChain, type VersionTables } from '../../gate/context.js';
 import { isReservedPsetName } from '../../gate/grounding-pset.js';
 import { rankCandidates } from '../../gate/rank.js';
 import { quickFix } from '../fix.js';
 import type { FacetView, Finding, LintContext, SpecRule, SpecView } from '../types.js';
 import { at } from '../walk.js';
 import { setValues } from './entity.js';
-import { applicabilityEntityNames, gated, isSubtypeOf, listSome, literals, single, tables } from './util.js';
+import { applicabilityEntityNames, gated, listSome, literals, single, tables } from './util.js';
 
 interface PropertySite {
   view: FacetView;
@@ -33,19 +33,26 @@ function standardProperty(t: VersionTables, facet: IDSPropertyFacet): { pset: If
   return { pset, prop: name ? pset.properties.find((p) => p.name === name) : undefined };
 }
 
-/** `applicableEntities` plus each class's companion type (mirrors the audit, #1441). */
-function applicableWithTypes(t: VersionTables, pset: IfcPropertySetInfo): string[] {
-  const out = new Set(pset.applicableEntities);
-  for (const name of pset.applicableEntities) {
-    const e = t.entities.get(name.toUpperCase());
-    if (e?.typeEntity) out.add(e.typeEntity);
-    else if (t.entities.has(`${name.toUpperCase()}TYPE`)) out.add(`${name}Type`);
-  }
-  return [...out];
+function ancestorSet(t: VersionTables, entity: string): Set<string> {
+  const out = new Set<string>();
+  for (const e of inheritanceChain(t, entity)) out.add(e.name.toUpperCase());
+  return out;
 }
 
-function psetApplies(t: VersionTables, pset: IfcPropertySetInfo, entity: string): boolean {
-  return applicableWithTypes(t, pset).some((a) => isSubtypeOf(t, entity, a));
+/** Matches `applicableEntities` plus each class's companion type (mirrors the audit, #1441). */
+function psetAppliesToAncestors(t: VersionTables, pset: IfcPropertySetInfo, ancestors: ReadonlySet<string>): boolean {
+  for (const name of pset.applicableEntities) {
+    const upper = name.toUpperCase();
+    if (ancestors.has(upper)) return true;
+    const e = t.entities.get(upper);
+    if (e?.typeEntity) {
+      if (ancestors.has(e.typeEntity.toUpperCase())) return true;
+    } else {
+      const typeUpper = `${upper}TYPE`;
+      if (t.entities.has(typeUpper) && ancestors.has(typeUpper)) return true;
+    }
+  }
+  return false;
 }
 
 export const PSET_001: SpecRule = {
@@ -62,22 +69,42 @@ export const PSET_001: SpecRule = {
   check(spec, { ctx, doc }) {
     const entities = applicabilityEntityNames(spec);
     if (!entities.length) return [];
+    const sites = propertySites(spec);
+    if (!sites.length) return [];
     const out: Finding[] = [];
-    for (const { view, facet } of propertySites(spec)) {
+    const ancestorsByVersion = new Map<IFCVersion, Set<string>[]>();
+    const ancestorsFor = (v: IFCVersion, t: VersionTables): Set<string>[] => {
+      let list = ancestorsByVersion.get(v);
+      if (!list) {
+        list = entities.map((e) => ancestorSet(t, e));
+        ancestorsByVersion.set(v, list);
+      }
+      return list;
+    };
+    for (const { view, facet } of sites) {
       const psetName = single(facet.propertySet);
       if (!psetName) continue;
       const version = spec.versions.find((v) => {
         const t = tables(ctx, v);
         const pset = t.psets.get(psetName);
         if (!pset || !pset.applicableEntities.length || entities.some((e) => !t.entities.has(e))) return false;
-        return !entities.some((e) => psetApplies(t, pset, e));
+        return !ancestorsFor(v, t).some((anc) => psetAppliesToAncestors(t, pset, anc));
       });
       if (!version) continue;
       const t = tables(ctx, version);
+      const ancList = ancestorsFor(version, t);
       const name = single(facet.baseName);
-      const alternatives = name
-        ? (t.psetsByProperty.get(name) ?? []).filter((p) => p !== psetName && entities.some((e) => psetApplies(t, t.psets.get(p) as IfcPropertySetInfo, e))).slice(0, 3)
-        : [];
+      const alternatives: string[] = [];
+      if (name) {
+        for (const p of t.psetsByProperty.get(name) ?? []) {
+          if (p === psetName) continue;
+          const candidate = t.psets.get(p) as IfcPropertySetInfo;
+          if (ancList.some((anc) => psetAppliesToAncestors(t, candidate, anc))) {
+            alternatives.push(p);
+            if (alternatives.length === 3) break;
+          }
+        }
+      }
       const fixes = alternatives.map((p) => quickFix(`Use ${p}`, this.code, view.facetId, p, [setValues(view.facetId, 'property.propertySet', [p])]));
       out.push({
         ...at(view, 'property.propertySet'),

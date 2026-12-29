@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>One level</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #0e0e0c; }
+      canvas { display: block; width: 100vw; height: 100vh; }
+      #note { position: fixed; left: 8px; bottom: 8px; font: 11px/1.4 monospace; padding: 4px 6px; background: #fcfcfa; color: #111110; white-space: pre; }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="note">loading</div>
+    <script type="module" src="/src/level-harness.ts"></script>
+  </body>
+</html>

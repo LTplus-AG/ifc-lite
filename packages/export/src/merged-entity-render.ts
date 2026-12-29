@@ -8,11 +8,15 @@
  * unit/georef rescaling, schema conversion, and GlobalId collision re-stamping.
  */
 
+import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 import type { IfcSourceBytes } from '@ifc-lite/parser';
-import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
+import { modelWarningDetails, warningDetail, type ExportWarningDetail } from './export-warning-details.js';
+import { filterHiddenRefsFromRelationshipLine, hostedFeatureExcludedWarnings } from './reference-collector.js';
 import { STYLE_RESCUE_TYPES } from './style-closure.js';
 import { finishMergedConversion } from './merged-header.js';
-import type { MergedUpgradePruning } from './schema-converter-unrooted-upgrade.js';
+import { settleEditedRecords, type MergedUpgradePruning } from './schema-converter-unrooted-upgrade.js';
+import { finishStepWork } from './step-work.js';
+import { relationshipWithheldWarning, styleEntityWithheldWarning } from './step-export-types.js';
 import { convertStepLine, needsConversion, type IfcSchemaVersion } from './schema-converter.js';
 import type { StyleFlatten } from './schema-style-flatten.js';
 import type { Ifc2x3SlotFill } from './schema-converter-ifc2x3-slots.js';
@@ -25,13 +29,14 @@ import { rescaleEntityLengths, toStepRealScaled } from './unit-normalize.js';
 import { georefNormalizeCaveat, normalizeGeorefRecord, type GeorefNormalizePlan } from './merged-georef-normalize.js';
 import { listKeptContexts } from './merged-project-contexts.js';
 import { remapEntityText } from './merged-remap.js';
+import type { MergedRelationSplits } from './merged-relation-splits.js';
 import type { SharedProductShapes } from './merged-shared-shape.js';
 import type { MergedGuids } from './merged-content-guids.js';
 import {
   canUnifyEmittedRecord, isRootedType, isRelationshipType,
   mintUniqueGuid, readLeadingGuid, replaceGlobalId, reservedGuids,
 } from './merged-guid.js';
-import { applyRelMemberStrip, applyRetypes } from './merged-inverse-claims.js';
+import { applyRelMemberStrip, applyRetypes, type InverseClaims } from './merged-inverse-claims.js';
 import { movedStoreysWarning } from './merged-storey-match.js';
 import type { MergeExportResult, MergeModelInput, MergeSetup, ModelMergePlan, ModelMode } from './merged-exporter-types.js';
 import type { UnitWarnings } from './merged-unit-verdict.js';
@@ -59,7 +64,9 @@ export function renderMergedEntity(
   slotFill: Ifc2x3SlotFill,
   ifc4Slots: Ifc4SlotCheck,
   enums: EnumReconciliation,
+  splits: MergedRelationSplits,
   styles?: StyleFlatten,
+  withheldIds?: Map<number, string>,
 ): string | null {
   let entityText = decodeTypedPropertyRecord(source, entityRef, sourceSchema, targetSchema);
   // D57 style-assignment flatten, in LOCAL id space (before the remap).
@@ -75,7 +82,10 @@ export function renderMergedEntity(
         : null;
     if (isExcluded) {
       const filtered = filterHiddenRefsFromRelationshipLine(entityText, isExcluded, sourceSchema);
-      if (filtered === null) return null;
+      if (filtered === null) {
+        withheldIds?.set(localId + offset, entityTypeUpper);
+        return null;
+      }
       entityText = filtered;
     }
   }
@@ -111,6 +121,9 @@ export function renderMergedEntity(
       ));
   }
 
+  // IFC2X3 names one property set per relation: a relation over several is cut to the first (#14665).
+  const cut = converting ? splits.cut(finalText) : null;
+  if (cut !== null) finalText = cut.line;
   if (converting) {
     const converted = convertStepLine(
       finalText, sourceSchema, targetSchema, undefined, slotFill, undefined, ifc4Slots, enums,
@@ -151,7 +164,44 @@ export function renderMergedEntity(
     }
   }
 
+  if (cut !== null) splits.note(localId + offset, finalText, cut.sets);
   return finalText;
+}
+
+/** Cascade records withheld by visibility filtering before GUID/upgrade finalization (#15065). */
+export function settleMergedVisibilityWithheld(
+  allEntityLines: string[],
+  modelStart: number,
+  offset: number,
+  filtered: ReadonlyMap<number, string>,
+  schema: IfcSchemaVersion,
+  claims: InverseClaims,
+  guids: MergedGuids,
+  warnings: Set<string>,
+  warningDetails: ExportWarningDetail[],
+  warningLabel: string,
+): void {
+  const report = (mergedId: number, type: string) => {
+    // The model label identifies the source file, so name the record in that file.
+    const localId = mergedId - offset;
+    const warning = type.startsWith('IFCREL') ? relationshipWithheldWarning : styleEntityWithheldWarning;
+    const [detail] = modelWarningDetails(warningLabel, [warning(localId, IFC_ENTITY_NAMES[type] ?? type)]);
+    warnings.add(detail.message);
+    warningDetails.push(detail);
+  };
+  // A hidden product can intentionally remove its relationships. Report styles
+  // whose targets are missing, and every further loss caused by the filter.
+  for (const [id, type] of filtered) if (STYLE_RESCUE_TYPES.has(type)) report(id, type);
+  const withheldIds = new Set(filtered.keys());
+  const slice = modelStart === 0 ? allEntityLines : allEntityLines.slice(modelStart);
+  finishStepWork(settleEditedRecords(slice, withheldIds, schema, report));
+  if (modelStart > 0) {
+    allEntityLines.length = modelStart;
+    for (const line of slice) allEntityLines.push(line);
+  }
+  claims.releaseOmitted(withheldIds);
+  guids.releaseOmitted(withheldIds);
+  for (const [guid, prior] of guids) if (prior.canUnify && withheldIds.has(prior.finalId)) guids.delete(guid);
 }
 
 /** Record advisories for a model being normalized into the primary unit. */
@@ -159,19 +209,29 @@ export function collectNormalizeCaveats(
   model: MergeModelInput,
   allModels: MergeModelInput[],
   warnings: Set<string>,
+  warningDetails: ExportWarningDetail[],
   georef: GeorefNormalizePlan | undefined,
 ): void {
   const schema = (model.dataStore.schemaVersion ?? '').toUpperCase();
   const label = mergeWarningLabel(model, allModels);
-  if (NORMALIZE_UNCOVERED_SCHEMAS.has(schema)) {
-    warnings.add(
-      `Model "${label}" (${schema}) was normalized using the IFC4 length-attribute schema; ` +
-      `length values on ${schema}-specific entities (e.g. alignment / linear-referencing segment ` +
-      `lengths and radii) may not have been rescaled. Verify infrastructure geometry.`,
-    );
-  }
   const georefCaveat = georefNormalizeCaveat(label, model.dataStore, georef);
-  if (georefCaveat) warnings.add(georefCaveat);
+  for (const detail of [
+    ...(NORMALIZE_UNCOVERED_SCHEMAS.has(schema) ? [warningDetail('mergeUncoveredSchema', { model: label, schema })] : []),
+    ...(georefCaveat ? [georefCaveat] : []),
+  ]) {
+    warnings.add(detail.message);
+    warningDetails.push(detail);
+  }
+}
+
+/** Adds the lines of one model that a selection left without their host to the warnings of the merge. */
+export function noteExcludedFeatures(
+  excludedIds: ReadonlySet<number> | undefined, model: MergeModelInput, label: string, warnings: Set<string>, warningDetails: ExportWarningDetail[],
+): void {
+  for (const detail of modelWarningDetails(label, hostedFeatureExcludedWarnings(excludedIds, model.dataStore))) {
+    warnings.add(detail.message);
+    warningDetails.push(detail);
+  }
 }
 
 /** Shared post-loop finalization for both sync `export()` and async `collectMergedDocument()`. */
@@ -181,11 +241,13 @@ export function finishMergedEntityLines(
   slotFill: Ifc2x3SlotFill,
   ifc4Slots: Ifc4SlotCheck,
   enums: EnumReconciliation,
+  splits: MergedRelationSplits,
   upgradePruning: MergedUpgradePruning,
   sharedShapes: SharedProductShapes,
   guidToFinalId: MergedGuids,
   normalizeWarnings: Set<string>,
-): void {
+  warningDetails: ExportWarningDetail[],
+): string[] {
   listKeptContexts(
     allEntityLines,
     setup.firstProjectIds.length ? setup.firstProjectIds[0] + setup.firstModelOffset : undefined,
@@ -193,19 +255,22 @@ export function finishMergedEntityLines(
   );
   setup.minted.appendTo(allEntityLines);
   enums.typedProperties.finish(allEntityLines, ifc4Slots, setup.nextAvailableId, enums.structural, Number.MAX_SAFE_INTEGER);
-  for (const warning of finishMergedConversion(allEntityLines, slotFill, ifc4Slots, enums, setup.parentClaims)) {
+  for (const warning of finishMergedConversion(allEntityLines, slotFill, ifc4Slots, enums, setup.parentClaims, warningDetails)) {
     normalizeWarnings.add(warning);
   }
-  const pruned = upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId);
+  // Split multi-set IFC2X3 relations before omission pruning so each set has its own relation (#14665).
+  splits.finish(allEntityLines, setup.nextAvailableId, normalizeWarnings, warningDetails);
+  const { warnings: pruned, quantityWarnings } = upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId, warningDetails);
   const retyped = applyRetypes(allEntityLines, setup.parentClaims.retyped);
   for (const warning of [
-    ...movedStoreysWarning(setup.movedStoreys),
+    ...movedStoreysWarning(setup.movedStoreys, warningDetails),
     ...pruned,
-    ...sharedShapes.finish(allEntityLines),
-    ...guidToFinalId.warnings(allEntityLines, setup.modelOffsets, retyped),
+    ...sharedShapes.finish(allEntityLines, warningDetails),
+    ...guidToFinalId.warnings(allEntityLines, setup.modelOffsets, retyped, warningDetails),
   ]) {
     normalizeWarnings.add(warning);
   }
+  return quantityWarnings;
 }
 
 /** Assemble the result stats, including any federation conformance warnings. */
@@ -217,10 +282,14 @@ export function buildMergeStats(
   normalizedModelCount: number,
   normalizeWarnings: Set<string>,
   droppedContainerCount: number,
+  /** One line per changed value: two equal ones are two values (#14819). */
+  changedValueWarnings: readonly string[] = [],
+  warningDetails: ExportWarningDetail[] = [],
 ): MergeExportResult['stats'] {
-  const warnings = [...unitWarnings.warnings(), ...normalizeWarnings];
+  const unitDetails = unitWarnings.details();
+  const warnings = [...unitDetails.map(({ message }) => message), ...normalizeWarnings, ...changedValueWarnings];
   return {
     modelCount, totalEntityCount, fileSize,
-    federatedModelCount: unitWarnings.federatedCount, normalizedModelCount, droppedContainerCount, warnings,
+    federatedModelCount: unitWarnings.federatedCount, normalizedModelCount, droppedContainerCount, warnings, warningDetails: [...unitDetails, ...warningDetails],
   };
 }

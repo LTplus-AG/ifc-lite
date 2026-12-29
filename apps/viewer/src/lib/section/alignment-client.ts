@@ -1,6 +1,8 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { resolve as translate } from '@/i18n/registry';
+import { isMissingWorkerScript, recoverMissingFile } from '@/lib/missing-file';
 import type { AlignmentRequest, AlignmentResponse } from './alignment-contract';
 
 export type AlignmentWorker = Pick<Worker, 'postMessage' | 'terminate' | 'onmessage' | 'onerror' | 'onmessageerror'>;
@@ -28,7 +30,11 @@ export class AlignmentClient {
       if (response.ok) pending.resolve(response);
       else { pending.reject(new Error(response.error)); this.close(); }
     };
-    this.worker.onerror = () => this.close(new Error('Alignment worker failed'));
+    this.worker.onerror = (event?: ErrorEvent) => {
+      if (!event || !isMissingWorkerScript(event)) { this.close(new Error(event?.message || 'Alignment worker failed')); return; }
+      void recoverMissingFile({ shownByCaller: true });
+      this.close(new Error(translate('viewerShell.missingFile.message')));
+    };
     this.worker.onmessageerror = () => this.close(new Error('Alignment worker response could not be decoded'));
   }
 

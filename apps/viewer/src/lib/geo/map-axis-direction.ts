@@ -23,6 +23,8 @@
  * including the degenerate ones.
  */
 
+import { mapAxisPair } from '@ifc-lite/parser';
+
 /** Cosine and sine of the authored X-axis direction, i.e. a unit vector. */
 export interface MapAxisDirection {
   readonly a: number;
@@ -38,8 +40,8 @@ const MIN_AXIS_LENGTH = 1e-12;
 /**
  * Normalise an authored axis vector to its unit direction.
  *
- * An absent component takes the IFC default (`XAxisAbscissa` 1,
- * `XAxisOrdinate` 0), as every consumer did before. Returns `null`, an explicit
+ * The two are a direction only as a pair: one stated alone is no rotation
+ * (`mapAxisPair`, #14849). Returns `null`, an explicit
  * refusal, when the pair carries no direction: a non-finite component (the
  * whole pair is discarded, never half-repaired into a rotation the file did
  * not author) or a length below {@link MIN_AXIS_LENGTH}.
@@ -48,8 +50,7 @@ export function resolveMapAxisDirection(
   abscissa: number | undefined,
   ordinate: number | undefined,
 ): MapAxisDirection | null {
-  const a = abscissa ?? 1;
-  const b = ordinate ?? 0;
+  const [a, b] = mapAxisPair(abscissa, ordinate);
   const length = Math.hypot(a, b);
   if (!Number.isFinite(length) || length < MIN_AXIS_LENGTH) return null;
   return { a: a / length, b: b / length };
@@ -65,5 +66,5 @@ export function refusedAxisDelta(
   abscissa: number | undefined,
   ordinate: number | undefined,
 ): number {
-  return Number.isFinite(abscissa ?? 1) && Number.isFinite(ordinate ?? 0) ? 0 : Number.NaN;
+  return mapAxisPair(abscissa, ordinate).every(Number.isFinite) ? 0 : Number.NaN;
 }

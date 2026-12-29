@@ -26,9 +26,10 @@ import { yieldToTimer } from '@ifc-lite/data';
 import { useViewerStore } from '@/store';
 import { getReportPrompt, offerErrorReport, subscribeReportPrompt, withdrawErrorReport, type ReportPrompt } from '@/lib/error-reports/context';
 import { isModelLoadPending, watchLoadSupersession, whenNoLoadPending } from '../modelLoadCanceller.js';
-import { convergeFederationRtcFrame } from './federationRtcRebase.js';
+import { convergeAfterAdd, endAdd, hideUntilConverged, type AddedModel } from './federationStoredModels.js';
 import type { ModelLoadOptions } from '../modelLoadOptions.js';
 import type { FederatedModel } from '@/store/types';
+import { carryEllipsoidalMark } from '@/lib/geo/ellipsoidal-mark';
 import type { ProcessedModelRecord } from '@/lib/processed-model';
 import { isStaleDeploymentLoadFailure } from '@/lib/reload-resume';
 
@@ -43,6 +44,8 @@ interface ReplacedModel {
   loadedAt: number;
   source: ModelSource;
   sourceTag?: SourceTag;
+  /** Its heights were marked as ellipsoidal. */
+  ellipsoidal?: boolean;
   /** The load options that made the model what it was: its file handle (Refresh), a capture's placement, the kernel. */
   options: Pick<ModelLoadOptions, 'sourceHandle' | 'exactKernel' | 'gaussianPlacement' | 'gaussianUpAxis' | 'gaussianAttribution' | 'assumedLinearUnit' | 'landXmlAssumptions'>;
 }
@@ -58,13 +61,13 @@ export function captureReplacedScene(models: ReadonlyMap<string, FederatedModel>
   if (open.length === 0 || open.some((model) => !model.sourceFile && !model.processedModel)) return undefined;
   const stores = open.flatMap((model) => (model.ifcDataStore ? [model.ifcDataStore] : []));
   if (new Set(stores).size !== stores.length) return undefined; // layers of one composed stack
-  const { sourceTags, siteContextModels } = useViewerStore.getState();
+  const { sourceTags, siteContextModels, cesiumEllipsoidalModelIds } = useViewerStore.getState();
   if (open.filter((model) => siteContextModels.has(model.id)).length > 1) return undefined; // split site-context layers
   return open.map((model) => {
     const capture = model.gaussianSplat;
     return {
       id: model.id, name: model.name, visible: model.visible, collapsed: model.collapsed, loadedAt: model.loadedAt,
-      sourceTag: sourceTags.get(model.id),
+      sourceTag: sourceTags.get(model.id), ellipsoidal: cesiumEllipsoidalModelIds.has(model.id),
       source: model.sourceFile ? { file: model.sourceFile } : { name: model.name, processedModel: model.processedModel! },
       options: {
         sourceHandle: model.sourceHandle,
@@ -208,12 +211,14 @@ export function planReplacedSceneRestore(
     // with the reopen's options, so neither aborts it. Federated loads never abort a primary watch.
     const newer = watchLoadSupersession('primary');
     const takenOver = () => newer.signal.aborted || useViewerStore.getState().loadCancelSeq !== cancels;
+    const joined = new Map<string, AddedModel>();
     try {
       for (const [index, model] of scene.entries()) {
         if (takenOver()) return;
         const reopening = reopen(model.source, index === 0 ? { kind: 'primary', modelId: model.id }
           : { kind: 'federated', modelId: model.id, name: model.name, visible: model.visible, collapsed: model.collapsed, loadedAt: model.loadedAt }, {
             ...model.options, ...(index === 0 && scene.length > 1 ? { disableOptionalStreaming: true } : {}),
+            ...(index > 0 ? { onModelRegistered: () => { joined.set(model.id, hideUntilConverged(model.id)); } } : {}),
             onLoadError: reopenOffers.onLoadError, supersessionExempt: newer.signal,
           });
         await reopening;
@@ -223,9 +228,13 @@ export function planReplacedSceneRestore(
           if (index === 0) break; // the primary did not come back: no federated models without it
           continue;
         }
-        if (index > 0) convergeFederationRtcFrame(); // then the frame converges, as after any federated add (#4897)
+        // Then the frame converges, as after any federated add (#4897).
+        const added = joined.get(model.id);
+        if (added && !await convergeAfterAdd(added)) continue;
+        if (takenOver()) return;
         // clearAllModels emptied the source tags; revision checks need them back (as realign-loaded-models does).
         if (model.sourceTag) state.setSourceTag(model.id, model.sourceTag);
+        if (model.ellipsoidal) carryEllipsoidalMark(new Set([model.id]), model.id);
         if (index === 0) {
           // Federated targets carry these; anchor selection and Refresh order models by loadedAt.
           state.updateModel(model.id, { loadedAt: model.loadedAt });
@@ -239,6 +248,7 @@ export function planReplacedSceneRestore(
       console.warn('[primaryReplacement] reopening the replaced scene failed:', error);
       if (!takenOver()) restoreFailureUi(reopenOffers.current());
     } finally {
+      for (const added of joined.values()) endAdd(added);
       newer.stop();
       reopenOffers.stop();
     }

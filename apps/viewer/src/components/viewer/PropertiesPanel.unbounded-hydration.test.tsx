@@ -41,6 +41,7 @@ interface MockHydrationEvent {
 
 interface MockAsyncStore extends IfcDataStore {
   hydrateEntityAsync: (expressId: number) => Promise<unknown>;
+  isEntityUnread: (expressId: number) => boolean;
   isEntitySetsTruncated: (expressId: number) => boolean;
   hasOmittedPredefinedSets: (expressId: number) => boolean;
   onHydrationChange: (listener: (event?: MockHydrationEvent) => void) => () => void;
@@ -105,6 +106,7 @@ function createMockAsyncStore(expressId: number): MockAsyncStore {
     getProperties: (id: number): PropertySet[] => (hydrated && id === expressId ? hydratedPsets : []),
     getQuantities: (): QuantitySet[] => [],
     hydrateCalls,
+    isEntityUnread: () => rejectNext,
     isEntitySetsTruncated: (id: number) => hydrated && id === expressId && setsTruncated,
     hasOmittedPredefinedSets: (id: number) => hydrated && id === expressId && predefinedSetsOmitted,
     setServerState: (ready: boolean) => {
@@ -251,6 +253,18 @@ describe('PropertiesPanel async unbounded entity hydration (#13165)', () => {
       /Pset_WallCommon/,
       'stale memoized properties must clear immediately on invalidation even when re-hydration rejects',
     );
+  });
+
+  it('says that the data of an object could not be read (#14661)', async () => {
+    const store = createMockAsyncStore(9001);
+    seedFederatedStore('unbounded-unread', store, 9001);
+    const container = render(<PropertiesPanel />);
+    await settle();
+    assert.doesNotMatch(container.textContent ?? '', /could not be read/);
+    store.setRejectNextHydrate(true);
+    store.setServerState(true);
+    await settle();
+    assert.match(container.textContent ?? '', /The data of this object could not be read/);
   });
 
   it('refreshes selectedEntityGlobalId and GlobalId-linked ScheduleCard once async hydration completes (#13194)', async () => {

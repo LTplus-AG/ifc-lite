@@ -5,6 +5,7 @@
 import { useViewerStore } from '@/store';
 import { activateStorey } from '@/lib/storeys/storey-session';
 import { modelStoreys } from '@/lib/commands/modeling/workspace-storeys';
+import '@/lib/commands/modeling/builtin-resolvers';
 import { resolveWorkplane } from '@/lib/commands/modeling/registry';
 import { applyLevelDisplayMode } from '@/store/levelDisplay';
 import { mutationDenialLabel } from '@/store/mutation-permission';

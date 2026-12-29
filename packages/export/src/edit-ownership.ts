@@ -2,47 +2,28 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { getAttributeNamesAcrossSchemas, getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
+import { getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
 import { type MutablePropertyView } from '@ifc-lite/mutations';
+import { schemaAttributeNames } from './schema-attribute-names.js';
 import { getRealTypedSlots, serializeAttributeSlot } from './attribute-real-slots.js';
 import { collectRefsInByteRange } from './reference-collector.js';
-import { getCompleteEntityIndex } from './entity-iteration.js';
+import { normalizeScope, sourceReferencersForId, type ClassScope } from './edit-ownership-source.js';
 import { effectiveCreatedRecord, effectiveSourceRecord } from './effective-source-record.js';
 import { retypeArgTokens } from './retype.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { serializeNamedAttribute, serializePositionalOverride } from './step-attribute-serializers.js';
 
-/** The parsed source/index are immutable. Build their reverse references once
- * per loaded model; slot edits and indexed created-reference candidates are read per edit. */
-const sourceReferences = new WeakMap<IfcDataStore, {
-  source: IfcDataStore['source'];
-  primary: IfcDataStore['entityIndex']['byId'];
-  deferred: IfcDataStore['deferredEntityIndex'];
-  inverse: Map<number, number[]>;
-}>();
+type Referencers = (id: number) => readonly number[];
 
-function sourceInverse(store: IfcDataStore): Map<number, number[]> {
-  const cached = sourceReferences.get(store);
-  // @raw-entity-enumeration-ok identity comparison only; enumeration below uses the complete index
-  if (cached?.source === store.source && cached.primary === store.entityIndex.byId
-    && cached.deferred === store.deferredEntityIndex) return cached.inverse;
-  const inverse = new Map<number, number[]>();
-  for (const [id, record] of getCompleteEntityIndex(store)) {
-    for (const ref of new Set(collectRefsInByteRange(store.source, record.byteOffset, record.byteLength))) {
-      if (ref === id) continue;
-      const parents = inverse.get(ref) ?? [];
-      parents.push(id); inverse.set(ref, parents);
-    }
-  }
-  // @raw-entity-enumeration-ok retain immutable index identity only for inverse-cache invalidation
-  sourceReferences.set(store, { source: store.source, primary: store.entityIndex.byId, deferred: store.deferredEntityIndex, inverse });
-  return inverse;
-}
-
-/** Source-only reverse references, for readers with no edit session. */
-export function sourceReferencers(store: IfcDataStore): (id: number) => readonly number[] {
-  const inverse = sourceInverse(store);
-  return (id) => [...(inverse.get(id) ?? [])];
+/** Source-only reverse references, for ids of one exact STEP class or of the classes a test accepts.
+ * The test receives the uppercase class name and must always give the same answer for it: its scan is cached by the
+ * function for as long as that function lives. Pass the same function again, as a new one scans again. */
+export function sourceReferencers(store: IfcDataStore, sourceClass: string | ((sourceClass: string) => boolean) | undefined): Referencers;
+/** Source-only reverse references. This form stays last, for `bind`, `Parameters` and `map` callbacks take the last one. */
+export function sourceReferencers(store: IfcDataStore): Referencers;
+export function sourceReferencers(store: IfcDataStore, sourceClass?: ClassScope): Referencers {
+  const scope = normalizeScope(sourceClass);
+  return (id) => sourceReferencersForId(store, scope, id);
 }
 
 /**
@@ -50,10 +31,16 @@ export function sourceReferencers(store: IfcDataStore): (id: number) => readonly
  * overlay is applied (created records, edited source records and tombstones).
  * The immutable source inverse is cached per model; authored and edited
  * creations are read by indexed reference candidate on demand.
- * Build one lookup per synchronous planning request.
+ * Build one lookup per synchronous planning request. The optional exact class,
+ * or test for class names as in `sourceReferencers`, restricts only the source
+ * scan. Always check live types for overlay candidates. Omit it when a class it
+ * leaves out could hold the reference, or when a retype could add a source parent.
  */
-export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView): (id: number) => readonly number[] {
-  let baseline: Map<number, number[]> | undefined;
+export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView, sourceClass: string | ((sourceClass: string) => boolean) | undefined): Referencers;
+/** Every source class. This form stays last, for `bind`, `Parameters` and `map` callbacks take the last one. */
+export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView): Referencers;
+export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView, sourceClass?: ClassScope): Referencers {
+  const scanned = normalizeScope(sourceClass);
   const encoder = new TextEncoder();
   const cached = new Map<number, readonly number[]>();
   let legacyEdited: number[] | undefined;
@@ -62,7 +49,7 @@ export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyV
     const found = cached.get(id);
     if (found) return found;
     // Newly allocated ids can only be referenced by creations or slot edits.
-    const sourceParents = view.hasNewEntity(id) ? undefined : (baseline ??= sourceInverse(store)).get(id);
+    const sourceParents = view.hasNewEntity(id) ? undefined : sourceReferencersForId(store, scanned, id);
     const parents: number[] = [], original = new Set(sourceParents);
     const overrideCandidates = view.getAttributeOverrideReferenceCandidates?.(id);
     const overrideSet = overrideCandidates ? new Set(overrideCandidates) : undefined;
@@ -126,7 +113,7 @@ function fallbackCreatedReferences(
   const retype = view.getEntityTypeMutation?.(expressId) ?? null;
   const effectiveType = retype?.newType ?? row.type;
   const realSlots = getRealTypedSlots(effectiveType, schema);
-  const attrNames = getAttributeNamesAcrossSchemas(effectiveType);
+  const attrNames = schemaAttributeNames(effectiveType, schema);
   const coveredSlots = new Set<number>();
   let failedTokens: Map<string, unknown> | undefined;
   const rawTokens = row.attributes.map((value, i) => {
@@ -143,7 +130,7 @@ function fallbackCreatedReferences(
     ? retypeArgTokens(rawTokens, row.type, effectiveType, retype.predefinedType, schema).tokens
     : rawTokens;
   const needsPad = Boolean(named?.some(({ name }) => attrNames.indexOf(name) >= tokens.length))
-    || (positional ? [...positional.keys()].some(index => index >= tokens.length && index < attrNames.length) : false);
+    || (positional ? Array.from(positional.keys()).some(index => index >= tokens.length && index < attrNames.length) : false);
   const effectiveLength = needsPad ? Math.max(tokens.length, attrNames.length) : tokens.length;
   const authoredToken = (targetIndex: number): string => {
     const token = tokens[targetIndex];
@@ -179,7 +166,7 @@ function fallbackCreatedReferences(
     for (const { name, value } of named) {
       const index = attrNames.indexOf(name);
       if (index < 0 || coveredSlots.has(index)) continue;
-      if (mentionsId(index, () => serializeNamedAttribute(effectiveType, index, value, authoredToken(index), realSlots), value)) return true;
+      if (mentionsId(index, () => serializeNamedAttribute(effectiveType, index, value, authoredToken(index), realSlots, schema), value)) return true;
     }
   }
   // Scan the exporter-ordered authored tokens for slots no override decided.

@@ -25,6 +25,7 @@ import type { LandXmlTinDocument } from '@/hooks/ingest/landXmlSemantics.js';
 import type { TerrainImageryDrape } from '@/lib/terrain-imagery/drape-state.js';
 import type { UseTranslationResult } from '@/i18n';
 import { computeFullSourceHashFromBlob } from '@/utils/sourceContentHash.js';
+import { shownRefusal, type Refusal } from '@/lib/refusal';
 
 export interface LandXmlIfcDownloadInput {
   document: LandXmlTinDocument;
@@ -45,7 +46,7 @@ export interface LandXmlIfcDownloadInput {
 export type LandXmlIfcDownloadResult =
   | {
     status: 'exported'; filename: string; surfaces: number; surveyPoints: number; alignments: number;
-    imagery: { status: 'exported'; entryName: string } | { status: 'none' } | { status: 'refused'; reason: string };
+    imagery: { status: 'exported'; entryName: string } | { status: 'none' } | { status: 'refused' } & Refusal;
   }
   | { status: 'refused'; reason: string };
 
@@ -157,7 +158,7 @@ export async function landXmlIfcExportOutcome(
     const imagery = result.imagery.status === 'exported'
       ? ` ${t('exportDialog.landXml.imageryExported', { entry: result.imagery.entryName })}`
       : result.imagery.status === 'refused'
-        ? ` ${t('exportDialog.landXml.imageryRefused', { reason: result.imagery.reason })}`
+        ? ` ${t('exportDialog.landXml.imageryRefused', { reason: shownRefusal(result.imagery, t) })}`
         : '';
     return { success: true, message: t('exportDialog.landXml.exported', { records }) + imagery };
   } catch (error) {

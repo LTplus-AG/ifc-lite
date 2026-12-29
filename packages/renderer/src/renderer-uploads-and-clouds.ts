@@ -15,6 +15,7 @@ import type { GeometryResult, MeshData, PointCloudAsset } from '@ifc-lite/geomet
 import type { WebGPUDevice } from './device.js';
 import type { RenderPipeline } from './pipeline.js';
 import type { ModelBoundsBox } from './model-bounds-tracker.js';
+import type { InstanceFrame } from './instance-frame.js';
 import type { PointCloudAssetHandle, PointCloudRenderer, PointCloudRenderOptions } from './pointcloud/point-cloud-renderer.js';
 import type { DeviationComputeContext, DeviationComputeOptions, DeviationComputeResult, DeviationComputer } from './deviation/deviation-computer.js';
 import {
@@ -53,6 +54,7 @@ export interface RendererPointCloudHost {
         getModelTranslation(modelIndex: number): readonly [number, number, number];
         setModelTranslation(modelIndex: number, translation: readonly [number, number, number]): boolean;
         setModelRotation(modelIndex: number, angle: number, pivot: readonly [number, number, number]): boolean;
+        setModelInstanceFrame(modelIndex: number, frame: InstanceFrame | null): boolean;
     };
     readonly pickSources: {
         setEmbeddedClouds(points: PointCloudRenderer, assets: ReadonlyArray<PointCloudAsset>): boolean;
@@ -210,6 +212,20 @@ export function setRendererModelRotation(
 ): boolean {
     const changed = host.scene.setModelRotation(modelIndex, angle, pivot);
     if (!changed) return false;
+    host.clearCaches();
+    refreshRendererPlacementBounds(host);
+    return true;
+}
+
+export function setRendererModelInstanceFrame(
+    host: BoundsRefreshHost & {
+        readonly scene: Pick<RendererPointCloudHost['scene'], 'setModelInstanceFrame'>;
+        readonly clearCaches: () => void;
+    },
+    modelIndex: number,
+    frame: InstanceFrame | null,
+): boolean {
+    if (!host.scene.setModelInstanceFrame(modelIndex, frame)) return false;
     host.clearCaches();
     refreshRendererPlacementBounds(host);
     return true;

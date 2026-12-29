@@ -7,9 +7,10 @@ import { editRefusalError } from '@/lib/edit-refusals';
 import { RefusalError, type Refusal } from '@/lib/refusal';
 import { readStoreyInventory, readTopAttachment, setTopConstraintInStore, type TopConstraint } from '@ifc-lite/create';
 import { PropertyValueType } from '@ifc-lite/data';
+import { noteSentTogether } from '@/lib/collab/sent-edits';
 import { useViewerStore } from '@/store';
 import { modelEditTarget, recordModellingEdit } from '@/store/slices/mutation-modelling-records';
-import { modelStoreys } from '@/lib/commands/modeling/workspace-storeys';
+import { modelStoreys, storeyAbove, storeyRise } from '@/lib/commands/modeling/workspace-storeys';
 import { effectiveStoreyId } from '@/lib/effective-storey';
 import { commitElementSize } from '@/lib/element-size-commit';
 import { runInspectorEdit } from './inspector-edits';
@@ -24,10 +25,12 @@ export function attachWallTop(modelId: string, wallId: number, constraint: TopCo
     // Native graph publication covers geometry. Attachment properties are
     // overlay mutations and use the same property mirror as inspector fields.
     const view = useViewerStore.getState().mutationViews.get(modelId);
-    for (const name of ['TopConstraint', 'TopBinding']) {
-      const value = view?.getPropertyValue(wallId, 'IfcLite_StoreyAttachment', name);
-      if (value !== undefined && value !== null) tx.store.mirrorPropertyEdit(modelId, wallId, 'IfcLite_StoreyAttachment', name, value, PropertyValueType.Label);
-    }
+    noteSentTogether(() => {
+      for (const name of ['TopConstraint', 'TopBinding']) {
+        const value = view?.getPropertyValue(wallId, 'IfcLite_StoreyAttachment', name);
+        if (value !== undefined && value !== null) tx.store.mirrorPropertyEdit(modelId, wallId, 'IfcLite_StoreyAttachment', name, value, PropertyValueType.Label);
+      }
+    });
     return remesh;
   }, onError);
 }
@@ -41,10 +44,10 @@ export function wallOffsets(modelId: string, wallId: number) {
   const home = levels.find(level => level.expressId === effectiveStoreyId(target.dataStore, target.view, wallId));
   const attachment = readTopAttachment(readStoreyInventory(target.dataStore, target.view), wallId);
   const above = attachment?.binding === 'relative' && home
-    ? levels[levels.indexOf(home) + 1]
+    ? storeyAbove(levels, home)
     : levels.find(level => level.expressId === attachment?.targetStoreyId);
   const top = attachment?.kind === 'storey' && above && home
-    ? wall.start[2] + wall.height + home.elevation - above.elevation : null;
+    ? wall.start[2] + wall.height - storeyRise(home, above) : null;
   return { base: wall.start[2], top, attached: !!attachment, wall };
 }
 

@@ -16,8 +16,8 @@ import {
 } from './engine-state.js';
 import type { CrsLoaders } from './loaders.js';
 import { projectedLinearUnit, type LinearUnit } from './projected-units.js';
-import { computeGridPointFactors, isGeographicProj4, type GridPointFactors } from './proj4-utils.js';
-import { coordinatesToLatLon, latLonToCoordinates } from './reproject-point.js';
+import { computeGridPointFactorsWith, isGeographicProj4, type GridPointFactors } from './proj4-utils.js';
+import { createPointReprojector } from './reproject-point.js';
 import { declaredEpsgCode, resolveDefinition } from './resolve-projection.js';
 
 export type { CrsDatumShift } from './engine-state.js';
@@ -146,6 +146,7 @@ async function resolveCrsWith(state: EngineState, input: CrsInput): Promise<CrsT
   const { definition, datumShift } = resolved;
   const code = declaredEpsgCode(descriptor);
   const geographic = isGeographicProj4(definition);
+  const reprojector = createPointReprojector(definition);
   return {
     definition,
     kind: geographic ? 'geographic' : 'projected',
@@ -154,20 +155,20 @@ async function resolveCrsWith(state: EngineState, input: CrsInput): Promise<CrsT
     datumShift,
     toWgs84([x, y, z]) {
       if (z !== undefined && !Number.isFinite(z)) return null;
-      const position = coordinatesToLatLon(definition, x, y);
+      const position = reprojector.toLatLon(x, y);
       return position && withZ(position.lon, position.lat, z);
     },
     fromWgs84([lon, lat, z]) {
       if (z !== undefined && !Number.isFinite(z)) return null;
-      const position = latLonToCoordinates(definition, lon, lat);
+      const position = reprojector.fromLatLon(lon, lat);
       return position && withZ(position.x, position.y, z);
     },
     gridFactors(x, y) {
       if (geographic) return null;
-      const position = coordinatesToLatLon(definition, x, y);
+      const position = reprojector.toLatLon(x, y);
       if (!position || Math.abs(position.lat) >= 89.9) return null;
       try {
-        return computeGridPointFactors(definition, x, y);
+        return computeGridPointFactorsWith(reprojector.forwardToWgs84, x, y);
       } catch (error) {
         reportCrsDiagnostic('[reproject] grid factors could not be evaluated', error);
         return null;

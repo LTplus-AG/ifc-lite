@@ -17,6 +17,7 @@ import { ViewportContainer } from './ViewportContainer';
 import {
   AnonymizedExportDialogHost,
   EntityContextMenuHost,
+  ExportChangesWarningsHost,
   ModelToolRailHost,
   SearchModalHost,
   TourHostLazy,
@@ -62,6 +63,7 @@ import { FlowStartupPrompt } from './flow/FlowStartupPrompt';
 import { SidebarDock } from './sidebar/SidebarDock';
 import { useEmptyStartFold, useIsEmptyStart } from './welcome/useEmptyStartFold';
 import { WorkspaceMigrationNotice } from './WorkspaceMigrationNotice';
+import { MissingLocationNotice } from './MissingLocationNotice';
 import { FloatingPanelHostLazy, PanelWindowHostLazy } from './dock/DockLazyHosts';
 import {
   getAnalysisExtensionById,
@@ -255,11 +257,9 @@ export function ViewerLayout() {
         <SearchModalHost />
         <TourHostLazy />
         <FlowStartupPrompt />
-        {/* Trigger-less: this instance exists so the entity context menu's
-            "Export anonymized…" (which only sets `anonymizedExportRequested`,
-            no trigger of its own) has a mounted dialog regardless of whether the export toolbar
-            dropdown is open. Same persistent host pattern as `FlavorDialogHost`; `toolbar/export-commands.ts` owns the `trigger` one. */}
+        {/* Mounted here so they open even when the export dropdown or asking panel is closed. */}
         <AnonymizedExportDialogHost />
+        <ExportChangesWarningsHost />
         {/* The compact mobile controls (below or beside the viewport) and the desktop ribbon share command homes. */}
         <header>
         {safeMode && (
@@ -276,6 +276,7 @@ export function ViewerLayout() {
           ? <Suspense fallback={null}><MobileSearchInline /></Suspense>
           : <RibbonToolbar onShowShortcuts={shortcutsDialog.toggle} />}
         <WorkspaceMigrationNotice />
+        <MissingLocationNotice />
         </header>
 
         {/* Main content, both form factors: the one <main> landmark and <h1>. */}
@@ -284,8 +285,7 @@ export function ViewerLayout() {
         <HoverTooltip />
         {!isMobile && (
           <div ref={containerRef} className="flex-1 min-h-0 flex flex-col relative">
-            {/* Top: hierarchy | viewport split, with the unified sidebar (#1208)
-                pinned to the right edge (its own activity bar + docked pane). */}
+            {/* Top: hierarchy | viewport split, with the unified sidebar (#1208) pinned to the right edge. */}
             <div className="flex-1 min-h-0 flex">
               <div className="flex-1 min-w-0">
                 <PanelGroup orientation="horizontal" className="h-full">

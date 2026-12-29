@@ -49,11 +49,11 @@ export function ManualValidationAnswerRow({ item, answer, canAnswer, onVerdict, 
   return (
     <li className="flex flex-col gap-1.5 border-b border-border/60 py-2 last:border-b-0" data-testid="manual-check" data-status={status ?? 'unanswered'}>
       <div className="flex flex-wrap items-start gap-2">
-        <div className="min-w-40 flex-1">
+        <div className="grow shrink basis-40 min-w-0">
           <div className="text-xs font-medium break-words">{checkName}</div>
           {item.description && <div className="text-2xs text-muted-foreground break-words">{item.description}</div>}
         </div>
-        <fieldset className="m-0 flex items-center gap-1 border-0 p-0">
+        <fieldset className="m-0 flex min-w-0 max-w-full flex-wrap items-center gap-1 border-0 p-0">
           <legend className="sr-only">{t('manualValidation.item.verdictGroup', { check: checkName })}</legend>
           {MANUAL_VERDICTS.map((verdict) => {
             const active = status === verdict;
@@ -64,12 +64,12 @@ export function ManualValidationAnswerRow({ item, answer, canAnswer, onVerdict, 
                 disabled={!canAnswer}
                 onClick={() => onVerdict(active ? null : verdict)}
                 className={cn(
-                  'inline-flex h-7 items-center gap-1 rounded border px-2 text-2xs disabled:opacity-50',
+                  'inline-flex min-h-7 h-auto max-w-full items-center gap-1 rounded border px-2 py-1 text-left text-2xs whitespace-normal wrap-anywhere disabled:opacity-50 @max-3xs/panel:px-1',
                   active ? 'font-semibold text-foreground' : 'border-border text-muted-foreground hover:bg-muted/60',
                 )}
                 style={active ? { borderColor: RING_COLORS[verdict], backgroundColor: `${RING_COLORS[verdict]}1f` } : undefined}
               >
-                <VerdictIcon bucket={verdict} className="h-3 w-3" />
+                <VerdictIcon bucket={verdict} className="h-3 w-3 shrink-0" />
                 {t(VERDICT_LABEL[verdict])}
               </PlainButton>
             );
@@ -107,8 +107,8 @@ interface EditRowProps {
 export function ManualValidationEditRow({ item, isFirst, isLast, onChange, onMove, onRemove }: EditRowProps) {
   const { t } = useTranslation();
   return (
-    <li className="flex items-start gap-1 border-b border-border/60 py-1.5 last:border-b-0" data-testid="manual-check-edit">
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
+    <li className="flex flex-wrap items-start gap-1 border-b border-border/60 py-1.5 last:border-b-0" data-testid="manual-check-edit">
+      <div className="flex min-w-0 grow shrink basis-28 flex-col gap-1">
         <Input
           aria-label={t('manualValidation.item.textLabel')}
           placeholder={t('manualValidation.item.textPlaceholder')}

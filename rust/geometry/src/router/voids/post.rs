@@ -10,7 +10,8 @@
 use super::malformed_opening_repair::recut_malformed_openings;
 use super::sweep::drop_faces_outside_host;
 use super::VoidContext;
-use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+use crate::math::tol::ORTHO_EPS;
+use crate::mesh_check::{bits_zero_folded, Degenerate, EdgeLedger, VertexKey};
 use crate::program::openings::execute::{Execution, FailureCapture};
 use crate::{Mesh, Point3};
 
@@ -33,7 +34,7 @@ pub(super) struct PostContext<'a> {
 }
 
 /// Failure drain, cut vertex canonicalization, malformed recut, flap clip, conditional
-/// shard sweep, cut effect — in that order.
+/// shard sweep, ulp seam closure, cut effect — in that order.
 pub(super) fn finish(result: Mesh, context: PostContext<'_>) -> Mesh {
     let PostContext {
         execution,
@@ -120,6 +121,15 @@ pub(super) fn finish(result: Mesh, context: PostContext<'_>) -> Mesh {
         finish_mesh(result)
     };
 
+    let result = if (host_mutated || !malformed_openings.is_empty())
+        && has_sloped_face(original_host)
+        && has_unbalanced_exact_edge(&result)
+    {
+        close_ulp_seams(result, original_host, wall_min, wall_max)
+    } else {
+        result
+    };
+
     // Per-host cut-effect snapshot: tris_before / tris_after lets the
     // diagnostic surface the silent-no-op case (rectangular boxes
     // processed but the host mesh came out unchanged — the box
@@ -135,46 +145,241 @@ pub(super) fn finish(result: Mesh, context: PostContext<'_>) -> Mesh {
     result
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::csg::ClippingProcessor;
-    use crate::mesh_check::edge_multiplicity_defects;
-
-    #[test]
-    fn exact_cut_keeps_edges_that_canonicalization_would_join_10511() {
-        let mut cut = Mesh::new();
-        for offset in [0.0_f32, 2.0e-5, 4.0e-5] {
-            cut.positions.extend_from_slice(&[
-                0.0, offset, 0.0, 4.0, offset, 0.0, 0.0, offset, 0.1,
-            ]);
+/// Whether `mesh` carries any face that is neither horizontal nor vertical
+/// (sloped by more than `ORTHO_EPS` rad, ~0.006°, off both horizontal and
+/// vertical). Level slabs, straight walls, and vertical curved/plan-rotated
+/// walls skip ULP seam recovery entirely; non-level slabs, pitched roofs, and
+/// ramps enter the zero-allocation exact-edge balance check (#15128).
+fn has_sloped_face(mesh: &Mesh) -> bool {
+    let eps = ORTHO_EPS as f32;
+    let is_sloped = |nx: f32, ny: f32, nz: f32| {
+        let max = nx.max(ny).max(nz);
+        max > 0.0 && nz > max * eps && (nx + ny) > max * eps
+    };
+    if !mesh.normals.is_empty() && mesh.normals.len() == mesh.positions.len() {
+        return mesh
+            .normals
+            .chunks_exact(3)
+            .any(|n| is_sloped(n[0].abs(), n[1].abs(), n[2].abs()));
+    }
+    let vertex_count = mesh.positions.len() / 3;
+    if vertex_count == 0
+        || !mesh.positions.len().is_multiple_of(3)
+        || !mesh.indices.len().is_multiple_of(3)
+    {
+        return false;
+    }
+    let p = &mesh.positions;
+    for tri in mesh.indices.chunks_exact(3) {
+        let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+        if i0 >= vertex_count || i1 >= vertex_count || i2 >= vertex_count {
+            return false;
         }
-        cut.indices.extend(0..9);
-        assert_eq!(edge_multiplicity_defects(&cut).over_used, 0);
-        let rebuilt = crate::facet_weld::canonicalize_cut_vertices(&cut, None).unwrap();
-        assert!(edge_multiplicity_defects(&rebuilt).over_used > 0);
+        let (b0, b1, b2) = (i0 * 3, i1 * 3, i2 * 3);
+        let (ax, ay, az) = (p[b1] - p[b0], p[b1 + 1] - p[b0 + 1], p[b1 + 2] - p[b0 + 2]);
+        let (bx, by, bz) = (p[b2] - p[b0], p[b2 + 1] - p[b0 + 1], p[b2 + 2] - p[b0 + 2]);
+        let nx = (ay * bz - az * by).abs();
+        let ny = (az * bx - ax * bz).abs();
+        let nz = (ax * by - ay * bx).abs();
+        if is_sloped(nx, ny, nz) {
+            return true;
+        }
+    }
+    false
+}
 
-        let execution = Execution::new(Default::default());
-        let clipper = ClippingProcessor::new();
-        let context = VoidContext {
-            openings: vec![],
-            merged_openings: vec![],
-            param: None,
-            bool2d: None,
+/// Branchless zero-allocation exact-bit directed-edge balance check
+/// (`VertexKey::BitsZeroFolded`, `Degenerate::SkipTriangle`).
+///
+/// For each triangle `(a, b, c)`, every directed edge `(u, v)` adds the
+/// anti-symmetric bilinear term `rotl(hu, 17)*hv - rotl(hv, 17)*hu`. Because
+/// `f(u, v) == -f(v, u)` and `f(a, a) == 0`, opposite edges cancel identically
+/// AND degenerate triangles (`a == b || b == c || c == a`) contribute `0` with
+/// zero branches in the inner loop.
+fn has_unbalanced_exact_edge(mesh: &Mesh) -> bool {
+    if mesh.positions.is_empty()
+        || !mesh.positions.len().is_multiple_of(3)
+        || !mesh.indices.len().is_multiple_of(3)
+    {
+        return false;
+    }
+    let positions = &mesh.positions;
+    let mut sum: u64 = 0;
+    for tri in mesh.indices.chunks_exact(3) {
+        let b0 = (tri[0] as usize).saturating_mul(3);
+        let b1 = (tri[1] as usize).saturating_mul(3);
+        let b2 = (tri[2] as usize).saturating_mul(3);
+        let (Some(pa), Some(pb), Some(pc)) = (
+            positions.get(b0..b0.saturating_add(3)),
+            positions.get(b1..b1.saturating_add(3)),
+            positions.get(b2..b2.saturating_add(3)),
+        ) else {
+            return false;
         };
-        let result = finish(cut.clone(), PostContext {
-            execution: &execution,
-            kernel_failures: execution.capture_failures(&clipper, 1),
-            ctx: &context,
-            element_id: 1,
-            tris_before: 3,
-            host_bounds_capture: ((-1.0, -1.0, -1.0), (5.0, 1.0, 1.0)),
-            wall_min: Point3::new(-1.0, -1.0, -1.0),
-            wall_max: Point3::new(5.0, 1.0, 1.0),
-            original_host: &cut,
-            host_mutated: false,
-        });
-        assert_eq!(result.positions, cut.positions);
-        assert_eq!(result.indices, cut.indices);
+        let ha = vertex_tag(pa);
+        let hb = vertex_tag(pb);
+        let hc = vertex_tag(pc);
+        sum = sum
+            .wrapping_add(ha.rotate_left(17).wrapping_mul(hb))
+            .wrapping_sub(hb.rotate_left(17).wrapping_mul(ha))
+            .wrapping_add(hb.rotate_left(17).wrapping_mul(hc))
+            .wrapping_sub(hc.rotate_left(17).wrapping_mul(hb))
+            .wrapping_add(hc.rotate_left(17).wrapping_mul(ha))
+            .wrapping_sub(ha.rotate_left(17).wrapping_mul(hc));
+    }
+    sum != 0
+}
+
+#[inline]
+fn vertex_tag(p: &[f32]) -> u64 {
+    let x = u64::from((p[0] + 0.0_f32).to_bits());
+    let y = u64::from((p[1] + 0.0_f32).to_bits());
+    let z = u64::from((p[2] + 0.0_f32).to_bits());
+    let h = x.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ y.wrapping_mul(0xbf58_476d_1ce4_e5b9)
+        ^ z.wrapping_mul(0x94d0_49bb_1331_11eb);
+    h ^ (h >> 31)
+}
+
+/// Whether the unbalanced-edge endpoints contain at least one distinct pair
+/// within `2 * weld_tolerance` (triangle-inequality bound covering both direct
+/// and host-anchored 4-ulp merges). When no such pair exists, 4-ulp welding
+/// cannot reduce the unbalanced-edge count, so skip cloning and welding.
+fn has_ulp_near_pair(before: &EdgeLedger, wall_min: Point3<f64>, wall_max: Point3<f64>) -> bool {
+    let mut keys: Vec<[u32; 3]> = Vec::new();
+    for (lo, hi, _) in before.unbalanced() {
+        keys.push([lo[0] as u32, lo[1] as u32, lo[2] as u32]);
+        keys.push([hi[0] as u32, hi[1] as u32, hi[2] as u32]);
+    }
+    if keys.len() < 2 {
+        return false;
+    }
+    keys.sort_unstable();
+    keys.dedup();
+    let mut mag = 1.0_f64
+        .max(wall_min.x.abs())
+        .max(wall_min.y.abs())
+        .max(wall_min.z.abs())
+        .max(wall_max.x.abs())
+        .max(wall_max.y.abs())
+        .max(wall_max.z.abs());
+    let mut pts: Vec<[f64; 3]> = Vec::with_capacity(keys.len());
+    for k in keys {
+        let p = [
+            f64::from(f32::from_bits(k[0])),
+            f64::from(f32::from_bits(k[1])),
+            f64::from(f32::from_bits(k[2])),
+        ];
+        mag = mag.max(p[0].abs()).max(p[1].abs()).max(p[2].abs());
+        pts.push(p);
+    }
+    let two_tol = 2.0 * mag * (4.0 / 8_388_608.0);
+    let two_tol2 = two_tol * two_tol;
+    pts.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
+    for i in 0..pts.len() {
+        let a = pts[i];
+        for &b in &pts[i + 1..] {
+            let dx = b[0] - a[0];
+            if dx > two_tol {
+                break;
+            }
+            let dy = b[1] - a[1];
+            let dz = b[2] - a[2];
+            if dx * dx + dy * dy + dz * dz <= two_tol2 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Close exact-bit open edges left by per-bucket float scatter on non-level
+/// exact cuts (#15128).
+///
+/// The analytic prism path already runs [`super::prism_cut::dedup_cut_vertices`]
+/// in `prism_cut/finish.rs`, pinning host corners to `original_host` and
+/// merging cut-rim copies within 4 f32 ulps. The exact tail only ran the
+/// coarser `canonicalize_cut_vertices` when a sliver was present, leaving
+/// well-shaped tilted cuts with ulp-scale corner mismatches across adjacent
+/// consolidation plane buckets.
+///
+/// Reached only after `has_sloped_face(original_host)` and the zero-allocation
+/// `has_unbalanced_exact_edge(&result)` pass. Adopts the welded mesh only when
+/// exact-bit unbalanced edges strictly decrease without increasing multiplicity
+/// defects.
+fn close_ulp_seams(
+    result: Mesh,
+    original_host: &Mesh,
+    wall_min: Point3<f64>,
+    wall_max: Point3<f64>,
+) -> Mesh {
+    if result.positions.iter().any(|v| !v.is_finite()) {
+        return result;
+    }
+    let before = EdgeLedger::build(&result, VertexKey::BitsZeroFolded, Degenerate::SkipTriangle);
+    if before.directed_closed() || !has_ulp_near_pair(&before, wall_min, wall_max) {
+        return result;
+    }
+    let before_open = before.unbalanced().count();
+    let before_defects = before.multiplicity_defects();
+
+    let mut welded = super::prism_cut::dedup_cut_vertices(&result, original_host);
+    strip_collapsed_triangles(&mut welded);
+
+    let after = EdgeLedger::build(&welded, VertexKey::BitsZeroFolded, Degenerate::SkipTriangle);
+    let after_open = after.unbalanced().count();
+    let after_defects = after.multiplicity_defects();
+    if !after.is_empty()
+        && after_open < before_open
+        && !after.overuse_increased_from(&before)
+        && after_defects.over_used <= before_defects.over_used
+        && after_defects.same_direction <= before_defects.same_direction
+    {
+        welded.plane_tags = None;
+        welded.instance_meta = None;
+        welded
+    } else {
+        result
     }
 }
+
+/// Drop only triangles whose welded vertices collapsed to duplicate
+/// zero-folded `f32` positions, remapping `restored_needles` when anything is
+/// removed. Leaves `indices` untouched when no triangle collapsed.
+fn strip_collapsed_triangles(mesh: &mut Mesh) {
+    let key = |index: u32| {
+        let base = index as usize * 3;
+        bits_zero_folded([
+            mesh.positions[base],
+            mesh.positions[base + 1],
+            mesh.positions[base + 2],
+        ])
+    };
+    let any_collapsed = mesh.indices.chunks_exact(3).any(|tri| {
+        let (a, b, c) = (key(tri[0]), key(tri[1]), key(tri[2]));
+        a == b || b == c || c == a
+    });
+    if !any_collapsed {
+        return;
+    }
+    let marked = mesh.restored_index_set().unwrap_or_default();
+    let mut kept = Vec::with_capacity(mesh.indices.len());
+    let mut restored = Vec::new();
+    for (tri_idx, tri) in mesh.indices.chunks_exact(3).enumerate() {
+        let (a, b, c) = (key(tri[0]), key(tri[1]), key(tri[2]));
+        if a == b || b == c || c == a {
+            continue;
+        }
+        if marked.contains(&(tri_idx as u32)) {
+            restored.push((kept.len() / 3) as u32);
+        }
+        kept.extend_from_slice(tri);
+    }
+    mesh.indices = kept;
+    mesh.restored_needles = restored;
+    mesh.plane_tags = None;
+}
+
+#[cfg(test)]
+#[path = "post_tests.rs"]
+mod tests;

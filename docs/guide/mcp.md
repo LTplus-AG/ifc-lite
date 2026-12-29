@@ -293,7 +293,8 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
 
 !!! tip "Reading back an edit you just made"
     A `model_id` names a *session*, not a file. `entity_set_property`,
-    `entity_set_attribute`, `entity_create` and `entity_delete` queue their edits
+    `entity_set_attribute` (where passing `"$"` clears an optional attribute to
+    STEP unset), `entity_create` and `entity_delete` queue their edits
     in an overlay that only reaches disk at `export_ifc` / `model_save`, so the
     read tools fold that overlay in and answer about the model as the session
     has it.
@@ -367,6 +368,9 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
     `model_save`.
 
     **The saved file agrees with the session, including under a filter.**
+    When a value had to be saved without its unit, the result of the tool that
+    wrote the file lists it in `warnings`. This also holds for formats made from
+    the edited IFC, such as GLB or USD.
     `export_ifc`'s optional `global_ids` allowlist resolves against the folded
     model, so an entity this session created can be named in it and lands in the
     file. It used to be resolved and then filtered against the parsed model

@@ -11,6 +11,7 @@
  */
 
 import { useViewerStore } from '../../store/index.js';
+import { loadedModelData, modelDataWriters } from './modelDataWriters.js';
 import type { MeshData, CoordinateInfo } from '@ifc-lite/geometry';
 import {
   IfcServerClient,
@@ -22,7 +23,6 @@ import {
   type ParquetStreamResult,
   type ParseResponse,
   type ModelMetadata,
-  type ProcessingStats,
 } from '@ifc-lite/server-client';
 import type { ProcessedModelSource } from '../../lib/processed-model.js';
 import { getProcessingServerUrl, hasRuntimeProcessingServer } from '../../lib/processing-server.js';
@@ -31,6 +31,7 @@ import { ProcessedModelUnavailable } from './processedModel.js';
 import { ServedInstancing } from './servedInstancing.js';
 import { serverModelProperties } from './useServerModelProperties.js';
 import {
+  type Bounds3D,
   createEmptyBounds,
   updateBoundsFromPositions,
   calculateMeshBounds,
@@ -41,6 +42,25 @@ import { convertServerDataModel, type ServerParseResult } from '../../utils/serv
 import { convertServerMesh } from '../../utils/serverMesh.js';
 import { serverOriginShift } from '../../utils/serverOriginShift.js';
 import { mergeBounds } from '../../utils/serverInstancing.js';
+import { loadPhase } from '@/lib/file-opening-text';
+import { toast } from '../../components/ui/toast.js';
+import { reportRefusedLengthUnit } from '../modelLoadedGeometryProps.js';
+import { resolve } from '@/i18n/registry';
+
+function reportServerLengthUnit(name: string, metadata: ModelMetadata): void {
+  const id = metadata.length_unit_refused;
+  if (id != null) {
+    const projects = metadata.projects;
+    const cause = projects?.length
+      ? (projects.some(project => project.project_id === id) ? 'project' : 'factor')
+      : undefined;
+    reportRefusedLengthUnit(name, toast.error, cause);
+    return;
+  }
+  // Other projects can have unreadable units even when the first one drew.
+  const project = metadata.projects?.find(row => row.length_unit_status === 'unreadable');
+  if (project) toast.info(resolve('loadReportPanel.unreadableProjectLength', { name, id: project.project_id }));
+}
 
 type ServerParseResultType = ParquetParseResponse | ParquetStreamResult | ParseResponse;
 
@@ -52,6 +72,102 @@ export interface LoadFromServerArgs {
   modelId: string;
   beforePublish?: () => void;
   sink?: import('./processedModelLoad.js').ServedModelSink;
+}
+
+function serverCoordinates(bounds: Bounds3D, metadata: ModelMetadata): CoordinateInfo {
+  const originShift = serverOriginShift(metadata?.coordinate_info?.origin_shift);
+  return {
+    originShift,
+    originalBounds: {
+      min: {
+        x: bounds.min.x + originShift.x,
+        y: bounds.min.y + originShift.y,
+        z: bounds.min.z + originShift.z,
+      },
+      max: {
+        x: bounds.max.x + originShift.x,
+        y: bounds.max.y + originShift.y,
+        z: bounds.max.z + originShift.z,
+      },
+    },
+    shiftedBounds: bounds,
+    hasLargeCoordinates: metadata?.coordinate_info?.is_geo_referenced ?? false,
+  };
+}
+
+// The stream can publish intermediate geometry before metadata arrives.
+// Only the final response carries the project's unit status.
+function createStreamReceiver(
+  sizeMB: number,
+  instancing: ServedInstancing,
+  cancelled: () => boolean | undefined,
+  setProgress: ReturnType<typeof useViewerStore.getState>['setProgress'],
+  publishGeometry: ReturnType<typeof modelDataWriters>['setGeometryResult'],
+) {
+  const allMeshes: MeshData[] = [];
+  let totalVertices = 0;
+  let totalTriangles = 0;
+  let batchCount = 0;
+
+  const bounds = createEmptyBounds();
+  let lastServerStreamRenderTime = 0;
+  const SERVER_STREAM_INTERVAL_MS = getServerStreamIntervalMs(sizeMB);
+
+  function onBatch(batch: ParquetBatch) {
+    if (cancelled()) return;
+
+    batchCount++;
+
+    const batchMeshes: MeshData[] = [...batch.meshes, ...instancing.add(batch.shared_shapes, bounds)].map(convertServerMesh);
+
+    for (const mesh of batchMeshes) {
+      updateBoundsFromPositions(bounds, mesh.positions, MAX_VALID_COORD, mesh.origin ?? null);
+      totalVertices += mesh.positions.length / 3;
+      totalTriangles += mesh.indices.length / 3;
+    }
+
+    for (let i = 0; i < batchMeshes.length; i++) allMeshes.push(batchMeshes[i]);
+
+    const now = performance.now();
+    const shouldRender = batchCount === 1 || (now - lastServerStreamRenderTime >= SERVER_STREAM_INTERVAL_MS);
+
+    if (shouldRender) {
+      lastServerStreamRenderTime = now;
+
+      setProgress({
+        ...loadPhase('batch', { number: batchCount }),
+        percent: Math.min(15 + (batchCount * 5), 85),
+      });
+
+      const coordinateInfo = {
+        originShift: { x: 0, y: 0, z: 0 },
+        originalBounds: bounds,
+        shiftedBounds: bounds,
+        hasLargeCoordinates: false,
+      };
+
+      publishGeometry({
+        meshes: [...allMeshes],
+        totalVertices,
+        totalTriangles,
+        coordinateInfo,
+      });
+    }
+  }
+
+  function finish(metadata: ModelMetadata): MeshData[] {
+    const coordinateInfo = serverCoordinates(bounds, metadata);
+    const instancedGeometryAabbs = instancing.aabbs(new Set(allMeshes.map((m) => m.expressId)), coordinateInfo.originShift);
+    publishGeometry({
+      meshes: allMeshes,
+      totalVertices,
+      totalTriangles,
+      coordinateInfo,
+      ...(instancedGeometryAabbs ? { instancedGeometryAabbs } : {}),
+    });
+    return allMeshes;
+  }
+  return { onBatch, finish };
 }
 
 export async function loadFromServerImpl({
@@ -67,7 +183,8 @@ export async function loadFromServerImpl({
   const cancelled = () => signal?.aborted || isStale?.();
   if (cancelled()) return false;
   if (!beforePublish && !sink) cancelProperties(modelId);
-  const { setProgress: storeProgress, setGeometryResult } = useViewerStore.getState();
+  const { setProgress: storeProgress } = useViewerStore.getState();
+  const { setGeometryResult } = modelDataWriters(modelId);
   const setProgress: typeof storeProgress = sink ? () => {} : storeProgress;
   // A processed model has no fallback, so its failures reach the caller to be worded; an
   // upload's stay silent here and fall back to local processing.
@@ -88,7 +205,7 @@ export async function loadFromServerImpl({
     instancing.begin();
   };
   try {
-    setProgress({ phase: 'Connecting to server', percent: 5 });
+    setProgress({ ...loadPhase('connecting'), percent: 5 });
 
     const serverUrl = (processed ? file.serverUrl : undefined) ?? getProcessingServerUrl();
     const client = new IfcServerClient({ baseUrl: serverUrl });
@@ -110,7 +227,7 @@ export async function loadFromServerImpl({
     const openedBytes = processed ? parsedBytes : file.size;
 
     if (cancelled()) return false;
-    setProgress({ phase: 'Processing on server (parallel)', percent: 15 });
+    setProgress({ ...loadPhase('onServer'), percent: 15 });
 
     // Check if Parquet is supported (requires parquet-wasm)
     const parquetSupported = await client.isParquetSupported();
@@ -126,105 +243,18 @@ export async function loadFromServerImpl({
     const streaming = parquetSupported && (fileSizeMB > USE_STREAMING_THRESHOLD_MB || (processed && parsedBytes === 0));
 
     if (streaming) {
-      allMeshes = [];
-      let totalVertices = 0;
-      let totalTriangles = 0;
-      let cacheKey = '';
-      let streamMetadata: ModelMetadata | null = null;
-      let streamStats: ProcessingStats | null = null;
-      let batchCount = 0;
-
-      const bounds = createEmptyBounds();
-      let lastServerStreamRenderTime = 0;
-      const SERVER_STREAM_INTERVAL_MS = getServerStreamIntervalMs(parsedBytes === 0 ? Infinity : fileSizeMB);
-
-      const streamResult = await client.parseParquetStream(file, (batch: ParquetBatch) => {
-        if (cancelled()) return;
-
-        batchCount++;
-
-        const batchMeshes: MeshData[] = [...batch.meshes, ...instancing.add(batch.shared_shapes, bounds)].map(convertServerMesh);
-
-        for (const mesh of batchMeshes) {
-          updateBoundsFromPositions(bounds, mesh.positions, MAX_VALID_COORD, mesh.origin ?? null);
-          totalVertices += mesh.positions.length / 3;
-          totalTriangles += mesh.indices.length / 3;
-        }
-
-        for (let i = 0; i < batchMeshes.length; i++) allMeshes.push(batchMeshes[i]);
-
-        const now = performance.now();
-        const shouldRender = batchCount === 1 || (now - lastServerStreamRenderTime >= SERVER_STREAM_INTERVAL_MS);
-
-        if (shouldRender) {
-          lastServerStreamRenderTime = now;
-
-          setProgress({
-            phase: `Streaming batch ${batchCount}`,
-            percent: Math.min(15 + (batchCount * 5), 85),
-          });
-
-          const coordinateInfo = {
-            originShift: { x: 0, y: 0, z: 0 },
-            originalBounds: bounds,
-            shiftedBounds: bounds,
-            hasLargeCoordinates: false,
-          };
-
-          publishGeometry({
-            meshes: [...allMeshes],
-            totalVertices,
-            totalTriangles,
-            coordinateInfo,
-          });
-        }
-      }, { signal, sharedShapes: true, sharedBuffers: true });
-
+      const receiver = createStreamReceiver(
+        parsedBytes === 0 ? Infinity : fileSizeMB, instancing, cancelled, setProgress, publishGeometry,
+      );
+      result = await client.parseParquetStream(file, receiver.onBatch, { signal, sharedShapes: true, sharedBuffers: true });
       if (cancelled()) return false;
-
-      cacheKey = streamResult.cache_key;
-      streamMetadata = streamResult.metadata;
-      streamStats = streamResult.stats;
-
-      result = {
-        cache_key: cacheKey,
-        metadata: streamMetadata,
-        stats: streamStats,
-      } as ParquetStreamResult;
-
-      const originShift = serverOriginShift(streamMetadata?.coordinate_info?.origin_shift);
-      const finalCoordinateInfo = {
-        originShift,
-        originalBounds: {
-          min: {
-            x: bounds.min.x + originShift.x,
-            y: bounds.min.y + originShift.y,
-            z: bounds.min.z + originShift.z,
-          },
-          max: {
-            x: bounds.max.x + originShift.x,
-            y: bounds.max.y + originShift.y,
-            z: bounds.max.z + originShift.z,
-          },
-        },
-        shiftedBounds: bounds,
-        hasLargeCoordinates: streamMetadata?.coordinate_info?.is_geo_referenced ?? false,
-      };
-
-      const instancedGeometryAabbs = instancing.aabbs(new Set(allMeshes.map((m) => m.expressId)), originShift);
-      publishGeometry({
-        meshes: allMeshes,
-        totalVertices,
-        totalTriangles,
-        coordinateInfo: finalCoordinateInfo,
-        ...(instancedGeometryAabbs ? { instancedGeometryAabbs } : {}),
-      });
+      allMeshes = receiver.finish(result.metadata);
     } else if (parquetSupported) {
       const parquetResult = await client.parseParquet(file, { signal, sharedShapes: true, sharedBuffers: true });
       if (cancelled()) return false;
       result = parquetResult;
 
-      setProgress({ phase: 'Converting meshes', percent: 70 });
+      setProgress({ ...loadPhase('convertingMeshes'), percent: 70 });
 
       allMeshes = [...parquetResult.meshes, ...instancing.add(parquetResult.shared_shapes, sharedBounds)].map(convertServerMesh);
     } else {
@@ -232,7 +262,7 @@ export async function loadFromServerImpl({
       result = await client.parse(file, { signal });
       if (cancelled()) return false;
 
-      setProgress({ phase: 'Converting meshes', percent: 70 });
+      setProgress({ ...loadPhase('convertingMeshes'), percent: 70 });
 
       const jsonResult = result as ParseResponse;
       allMeshes = jsonResult.meshes.map(convertServerMesh);
@@ -242,31 +272,9 @@ export async function loadFromServerImpl({
       const { bounds } = calculateMeshBounds(allMeshes);
       mergeBounds(bounds, sharedBounds);
 
-      const serverCoordInfo = result.metadata.coordinate_info;
-      const originShift = serverOriginShift(serverCoordInfo?.origin_shift);
-
-      const coordinateInfo: CoordinateInfo = {
-        originShift,
-        originalBounds: {
-          min: {
-            x: bounds.min.x + originShift.x,
-            y: bounds.min.y + originShift.y,
-            z: bounds.min.z + originShift.z,
-          },
-          max: {
-            x: bounds.max.x + originShift.x,
-            y: bounds.max.y + originShift.y,
-            z: bounds.max.z + originShift.z,
-          },
-        },
-        shiftedBounds: {
-          min: { x: bounds.min.x, y: bounds.min.y, z: bounds.min.z },
-          max: { x: bounds.max.x, y: bounds.max.y, z: bounds.max.z },
-        },
-        hasLargeCoordinates: serverCoordInfo?.is_geo_referenced ?? false,
-      };
-
-      setProgress({ phase: 'Rendering geometry', percent: 80 });
+      const coordinateInfo = serverCoordinates(bounds, result.metadata);
+      const { originShift } = coordinateInfo;
+      setProgress({ ...loadPhase('renderingGeometry'), percent: 80 });
       const instancedGeometryAabbs = instancing.aabbs(new Set(allMeshes.map((m) => m.expressId)), originShift);
       publishGeometry({
         meshes: allMeshes,
@@ -278,6 +286,7 @@ export async function loadFromServerImpl({
     }
 
     if (cancelled()) return false;
+    reportServerLengthUnit(processed ? file.sha256.slice(0, 12) : file.name, result.metadata);
     if (instancing.occurrences > 0) console.log(`[useIfc] Server geometry: ${allMeshes.length} flat meshes, ${instancing.occurrences} instanced occurrences in ${instancing.shards.length} shards`);
     const properties = async (propertySignal: AbortSignal) => {
       const included = 'data_model' in result ? result.data_model : null;
@@ -288,13 +297,13 @@ export async function loadFromServerImpl({
     };
     if (sink) Object.assign(sink, { instancedShards: [...instancing.shards], properties });
     else { instancing.complete(); hydrateProperties(modelId, isStale, properties); }
-    setProgress({ phase: 'Complete', percent: 100 });
+    setProgress({ ...loadPhase('complete'), percent: 100 });
     return true;
   } catch (err) {
     if (cancelled()) return false;
     if (processed || (beforePublish && published)) {
       // What was drawn stays on screen: the model keeps the boxes that name its instances (#14549).
-      const drawn = published ? useViewerStore.getState().geometryResult : null;
+      const drawn = published ? loadedModelData(modelId).geometryResult : null;
       const instancedGeometryAabbs = drawn && instancing.aabbs(new Set(drawn.meshes.map((m) => m.expressId)), drawn.coordinateInfo.originShift);
       if (instancedGeometryAabbs) setGeometryResult({ ...drawn, instancedGeometryAabbs });
       throw err;

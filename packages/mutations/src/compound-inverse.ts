@@ -8,11 +8,14 @@ import type { OverlaySnapshot } from './cooperative-overlay-access.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { OrderedOverlayMap } from './ordered-overlay-map.js';
 import { NewEntityMap } from './new-entity-map.js';
+import { withoutEntityExposure } from './entity-read-barrier.js';
 import type { Mutation, NewEntity } from './types.js';
 
 type MapField = { [K in keyof OverlaySnapshot]: OverlaySnapshot[K] extends Map<infer _Key, infer _Value> ? K : never }[keyof OverlaySnapshot];
 type SetField = { [K in keyof OverlaySnapshot]: OverlaySnapshot[K] extends Set<infer _Value> ? K : never }[keyof OverlaySnapshot];
-interface Entry { key: unknown; present: boolean; value?: unknown; nested?: ValueInverse; position?: number }
+/** `bucket`: the edit added or removed the whole nested collection. Its members are restored one by one,
+ * because after a merge the collection can also hold members of the other view (#14779). */
+interface Entry { key: unknown; present: boolean; value?: unknown; nested?: ValueInverse; bucket?: true; position?: number }
 type Anchor = { key: unknown; before?: unknown };
 type CollectionInverse = ({ kind: 'map'; entries: Entry[] }
   | { kind: 'set'; entries: Array<{ key: unknown; present: boolean }> }) & { keyOrder?: Anchor[] };
@@ -38,6 +41,14 @@ export function priorKeyOrder(old: Map<unknown, unknown> | Set<unknown>, next: M
     current = keys.next();
   }
   return displaced.length ? displaced : undefined;
+}
+
+function bucketInverse(key: unknown, old: unknown, next: unknown): Entry | undefined {
+  const bucket = old ?? next;
+  if ((old && next) || !(bucket instanceof Map || bucket instanceof Set)) return undefined;
+  const none = bucket instanceof Map ? new Map<unknown, unknown>() : new Set<unknown>();
+  const nested = collectionInverse((old ?? none) as typeof none, (next ?? none) as typeof none, 1);
+  return { key, present: Boolean(old), nested, bucket: true };
 }
 
 function entryInverse(key: unknown, present: boolean, old: unknown, next: unknown, depth: number): Entry {
@@ -91,7 +102,7 @@ function collectionInverse(old: Map<unknown, unknown> | Set<unknown>, next: Map<
   for (const key of new Set([...old.keys(), ...next.keys()])) {
     const a: unknown = old.get(key), b: unknown = next.get(key);
     if (old.has(key) === next.has(key) && sameOverlayValue(a, b)) continue;
-    entries.push(entryInverse(key, old.has(key), a, b, depth + 1));
+    entries.push((depth === 0 && bucketInverse(key, a, b)) || entryInverse(key, old.has(key), a, b, depth + 1));
   }
   return { kind: 'map', entries };
 }
@@ -102,6 +113,18 @@ function putBack(target: Map<unknown, unknown>, { key, value, position }: Entry)
   else target.set(key, structuredClone(value));
 }
 
+function restoreNested(target: Map<unknown, unknown>, key: unknown, nested: ValueInverse): void {
+  if (!(target instanceof NewEntityMap)) {
+    restoreValue(target.get(key), nested);
+    return;
+  }
+  // The map finds the old class of a record by the record it holds, so hand it a new one (#14741).
+  const present: unknown = target.get(key as number);
+  const child: unknown = withoutEntityExposure(() => structuredClone(present));
+  restoreValue(child, nested);
+  target.set(key as number, child as NewEntity);
+}
+
 function restoreCollection(target: Map<unknown, unknown> | Set<unknown>, inverse: CollectionInverse): void {
   if (target instanceof Set && inverse.kind === 'set') {
     for (const entry of inverse.entries) {
@@ -110,9 +133,13 @@ function restoreCollection(target: Map<unknown, unknown> | Set<unknown>, inverse
     }
   } else if (target instanceof Map && inverse.kind === 'map') {
     for (const entry of inverse.entries) {
-      if (entry.nested) {
-        const child: unknown = target.get(entry.key);
-        restoreValue(child, entry.nested);
+      if (entry.bucket && entry.nested) {
+        const present: unknown = target.get(entry.key), bucket: unknown = present ?? (entry.nested.kind === 'set' ? new Set() : new Map());
+        if (!present) target.set(entry.key, bucket);
+        restoreValue(bucket, entry.nested);
+        if (!entry.present && (bucket as Map<unknown, unknown> | Set<unknown>).size === 0) target.delete(entry.key);
+      } else if (entry.nested) {
+        restoreNested(target, entry.key, entry.nested);
       } else if (entry.present) putBack(target, entry);
       else target.delete(entry.key);
     }
@@ -152,8 +179,10 @@ export interface CompoundInverse {
   sets: Array<{ field: SetField; keyOrder?: Anchor[]; entries: Array<{ key: unknown; present: boolean }> }>;
   /** Prior positions of records that the edit removed and added again elsewhere (#14449). */
   places?: Array<{ field: MapField; positions: Array<[id: number, position: number]> }>;
-  historyLength: number;
-  history: Array<{ index: number; mutation: Mutation; beforeId?: string | null; update?: true }>;
+  /** Null after a merge, which puts rows of the other view between (#14779). */
+  historyLength: number | null;
+  /** `nextId` is the row after a row that is known by its index. */
+  history: Array<{ index: number; mutation: Mutation; beforeId?: string | null; nextId?: string | null; update?: true }>;
 }
 
 export function captureCompoundInverse(
@@ -179,7 +208,9 @@ export function captureCompoundInverse(
   }
   const remaining = new Map(after.mutationHistory.map(m => [m.id, m]));
   before.mutationHistory.forEach((mutation, index) => {
-    if (!sameOverlayValue(mutation, remaining.get(mutation.id))) inverse.history.push({ index, mutation: structuredClone(mutation) });
+    if (!sameOverlayValue(mutation, remaining.get(mutation.id))) {
+      inverse.history.push({ index, mutation: structuredClone(mutation), nextId: before.mutationHistory[index + 1]?.id ?? null });
+    }
   });
   return inverse;
 }
@@ -233,6 +264,6 @@ export function restoreCompoundInverse(state: OverlaySnapshot, inverse: Compound
     if (index < 0) throw new Error('Edited journal row disappeared before undo');
     state.mutationHistory[index] = structuredClone(mutation);
   }
-  if (state.mutationHistory.length !== inverse.historyLength) throw new Error('Compound history changed; cannot restore its journal');
+  if (inverse.historyLength !== null && state.mutationHistory.length !== inverse.historyLength) throw new Error('Compound history changed; cannot restore its journal');
   // Preserve the current allocator: undo never permits express ID reuse.
 }

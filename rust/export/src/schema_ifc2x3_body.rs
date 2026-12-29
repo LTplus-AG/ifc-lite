@@ -10,14 +10,15 @@ use crate::schema_ifc2x3_records::text_of;
 use crate::step_text::data_scanner;
 use crate::schema_unrooted_upgrade::Upgrade;
 
-/// Holds DATA for IFC2X3 placements or a conversion that rewrites the emitted records. Other exports stream directly.
+/// Hold DATA for placements, conversions or edits that need final reference repair.
 pub(crate) struct Body<'w> {
     out: &'w mut dyn Write,
     held: Option<Held>,
     ifc2x3: bool,
     prune_upgrade: Option<Upgrade>,
     omitted: HashSet<u32>,
-    assignment_target: Option<&'static str>,
+    /// Log target and whether the reference filter withheld any records of its own.
+    log_target: Option<(&'static str, bool)>,
 }
 
 pub(crate) type DeferredBody<'a> = dyn FnMut(&str) -> io::Result<Option<(String, isize)>> + 'a;
@@ -142,17 +143,20 @@ impl<'w> Body<'w> {
     }
 
     pub(crate) fn for_conversion(out: &'w mut dyn Write, ifc2x3: bool, deferred: bool, prune_upgrade: Option<Upgrade>) -> Self {
-        Body { out, held: (ifc2x3 || deferred || prune_upgrade.is_some()).then(|| Held::new(ifc2x3)), ifc2x3, prune_upgrade, omitted: HashSet::new(), assignment_target: None }
+        Body { out, held: (ifc2x3 || deferred || prune_upgrade.is_some()).then(|| Held::new(ifc2x3)), ifc2x3, prune_upgrade, omitted: HashSet::new(), log_target: None }
     }
 
     /// Keep omitted IDs for the final dependency pass, even when their lines were never written.
     pub(crate) fn note_omitted(&mut self, id: u32) {
-        if self.prune_upgrade.is_some() { self.omitted.insert(id); }
+        self.omitted.insert(id);
     }
 
     pub(crate) fn prune_type_assignments(&mut self, target: &str, ids: HashSet<u32>) {
-        if !ids.is_empty() {
-            self.assignment_target = Some(crate::schema_convert::canon(target));
+        if !ids.is_empty() || !self.omitted.is_empty() {
+            // A retype can already have reported the same id through note_omitted.
+            let filtered = !self.prune_upgrade.is_some_and(Upgrade::removes_obsolete)
+                && !self.omitted.is_subset(&ids);
+            self.log_target = Some((crate::schema_convert::canon(target), filtered));
             self.omitted.extend(ids);
         }
     }
@@ -188,7 +192,7 @@ impl<'w> Body<'w> {
         // clause is a pass besides placements that may rewrite the section; a
         // new one adds its own.
         let mut found = None;
-        if deferred.is_none() && self.prune_upgrade.is_none() && self.assignment_target.is_none() {
+        if deferred.is_none() && self.prune_upgrade.is_none() && self.log_target.is_none() {
             let named = if self.ifc2x3 { users(&chunks) } else { Users::default() };
             if !named.has_work() {
                 header(self.out, &HashSet::new())?;
@@ -206,10 +210,18 @@ impl<'w> Body<'w> {
             let rewritten = deferred(text)?;
             let source = rewritten.as_ref().map_or(text, |(s, _)| s.as_str());
             let added = rewritten.as_ref().map_or(0, |(_, n)| *n);
-            let pruned = if let Some(upgrade) = self.prune_upgrade {
+            let pruned = if let Some((target, true)) = self.log_target {
+                // Settle all losses together. A user may lose entries to both
+                // the edit filter and the conversion, in either order (#15065).
+                let mut seeds = self.omitted;
+                if let Some(upgrade) = self.prune_upgrade {
+                    seeds.extend(upgrade.section_seeds(source.as_bytes()));
+                }
+                crate::schema_unrooted_upgrade::prune_with_issue(source, &seeds, target, 15065)
+            } else if let Some(upgrade) = self.prune_upgrade {
                 upgrade.prune(source, self.omitted)
             } else {
-                self.assignment_target.and_then(|target| crate::schema_unrooted_upgrade::prune_with_issue(source, &self.omitted, target, 11500))
+                self.log_target.and_then(|(target, _)| crate::schema_unrooted_upgrade::prune_assignments(source, &self.omitted, target))
             };
             let (rewritten, delta, omitted) = match pruned {
                 Some((body, omitted, losses)) => {

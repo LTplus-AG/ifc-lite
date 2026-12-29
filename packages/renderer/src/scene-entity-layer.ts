@@ -8,6 +8,7 @@
  * scene-core.ts.
  */
 
+import { runEntityMove } from './entity-move.js';
 import { SceneOverrideLayer } from './scene-override-layer.js';
 import {
   evictHighlightMeshesIn, removeInstancedEntityIn, removeMeshesForEntitiesIn, removeMeshesForEntityIn,
@@ -17,7 +18,9 @@ import {
   recomputeInstancedBoundsIn, rotateMeshesForEntitiesIn, rotateMeshesForEntityIn, translateInstancedEntityIn,
   translateMeshesForEntitiesIn, translateMeshesForEntityIn, type SceneEntityTransformBridge,
 } from './scene-entity-transforms.js';
-import { setModelRotationIn, setModelTranslationIn } from './scene-model-placement.js';
+import { measureModelInstancesIn, setModelInstanceFrameIn, setModelRotationIn, setModelTranslationIn } from './scene-model-placement.js';
+import { INSTANCE_STRIDE_BYTES } from './instanced-render.js';
+import type { InstanceExtent, InstanceFrame, InstancePointMap } from './instance-frame.js';
 import { computeEntityLocalBounds, computeEntityTransform } from './scene-entity-bounds.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { ModelYaw } from './model-translation.js';
@@ -64,6 +67,11 @@ export abstract class SceneEntityLayer extends SceneOverrideLayer {
     return removeMeshesForEntitiesIn(this, expressIds);
   }
 
+  /** Group scene edits and the caller's in-place edits to other meshes into one retryable move. */
+  withEntityMoves(apply: (save: (mesh: MeshData, rotates: boolean) => void) => number): number {
+    return runEntityMove(this.modelTranslations, move => apply(move.saveMesh));
+  }
+
   /**
    * Translate every mesh for `expressId` by `delta` in renderer
    * world frame (Y-up). Modifies `positions` in place and marks
@@ -86,7 +94,7 @@ export abstract class SceneEntityLayer extends SceneOverrideLayer {
    * to a full reload if needed.
    */
   translateMeshesForEntity(expressId: number, delta: [number, number, number], beforeWrite?: (mesh: MeshData) => void): boolean {
-    return translateMeshesForEntityIn(this, SceneEntityLayer.editBridge, expressId, delta, beforeWrite);
+    return runEntityMove(this.modelTranslations, () => translateMeshesForEntityIn(this, SceneEntityLayer.editBridge, expressId, delta, beforeWrite));
   }
 
   /**
@@ -107,7 +115,17 @@ export abstract class SceneEntityLayer extends SceneOverrideLayer {
    * a non-instanced id or a zero delta.
    */
   translateInstancedEntity(expressId: number, delta: [number, number, number]): boolean {
-    return translateInstancedEntityIn(this, expressId, delta);
+    return runEntityMove(this.modelTranslations, () => translateInstancedEntityIn(this, expressId, delta));
+  }
+
+  getInstancedEntitySource(expressId: number): [number, number, number] | null {
+    const occ = this.instancedEntityMap.get(expressId)?.[0], cpu = occ && this.instancedTemplateCpu[occ.templateIndex];
+    return cpu ? this.modelTranslations.instanceSourceAnchor(cpu.instanceData, occ.byteOffset / INSTANCE_STRIDE_BYTES, cpu.canonicalAnchors) : null;
+  }
+
+  instancedSourceMove(expressId: number, delta: readonly [number, number, number]): [number, number, number] | null {
+    const occ = this.instancedEntityMap.get(expressId)?.[0], cpu = occ && this.instancedTemplateCpu[occ.templateIndex];
+    return cpu ? this.modelTranslations.instanceSourceMove(cpu.instanceData, occ.byteOffset / INSTANCE_STRIDE_BYTES, delta) : null;
   }
 
   protected recomputeInstancedBounds(expressId: number): void {
@@ -139,9 +157,18 @@ export abstract class SceneEntityLayer extends SceneOverrideLayer {
     return setModelRotationIn(this, SceneEntityLayer.editBridge, modelIndex, angle, pivot);
   }
 
+  /** The frame federation alignment put this model's instanced occurrences in (#14862), and what a frame would do to them. */
+  getModelInstanceFrame(modelIndex: number): InstanceFrame | null { return this.modelTranslations.getInstanceFrame(modelIndex); }
+  setModelInstanceFrame(modelIndex: number, frame: InstanceFrame | null): boolean {
+    return setModelInstanceFrameIn(this, SceneEntityLayer.editBridge, modelIndex, frame);
+  }
+  measureModelInstances(modelIndex: number, map: InstancePointMap, toleranceM: number): InstanceExtent {
+    return measureModelInstancesIn(this, modelIndex, map, toleranceM);
+  }
+
   /** Bulk variant of `translateMeshesForEntity`. */
   translateMeshesForEntities(updates: Map<number, [number, number, number]>, beforeWrite?: (mesh: MeshData) => void): number {
-    return translateMeshesForEntitiesIn(this, updates, beforeWrite);
+    return runEntityMove(this.modelTranslations, () => translateMeshesForEntitiesIn(this, updates, beforeWrite));
   }
 
   /**
@@ -160,12 +187,12 @@ export abstract class SceneEntityLayer extends SceneOverrideLayer {
    * Returns true when a mesh was modified.
    */
   rotateMeshesForEntity(expressId: number, angleRad: number, pivot: [number, number, number], beforeWrite?: (mesh: MeshData) => void): boolean {
-    return rotateMeshesForEntityIn(this, SceneEntityLayer.editBridge, expressId, angleRad, pivot, beforeWrite);
+    return runEntityMove(this.modelTranslations, () => rotateMeshesForEntityIn(this, SceneEntityLayer.editBridge, expressId, angleRad, pivot, beforeWrite));
   }
 
   /** Bulk variant of `rotateMeshesForEntity`. */
   rotateMeshesForEntities(updates: Map<number, { angle: number; pivot: [number, number, number] }>, beforeWrite?: (mesh: MeshData) => void): number {
-    return rotateMeshesForEntitiesIn(this, updates, beforeWrite);
+    return runEntityMove(this.modelTranslations, () => rotateMeshesForEntitiesIn(this, updates, beforeWrite));
   }
 
   /**

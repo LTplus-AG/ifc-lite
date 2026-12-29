@@ -14,13 +14,14 @@
  */
 
 import { EntityExtractor, effectiveStoreyId, propertyDefinitionsInModel, relatingValue, type IfcDataStore } from '@ifc-lite/parser';
-import { type IfcAttributeValue, type StoreEditor } from '@ifc-lite/mutations';
-import { resolvedTypeName } from '@ifc-lite/data';
+import { type IfcAttributeValue, type NewEntity, type StoreEditor } from '@ifc-lite/mutations';
+import { IfcTypeEnumFromString, isSpatialStructureType, resolvedTypeName } from '@ifc-lite/data';
 import { asRef, createStyleEntityReader, refList } from './style-entity-reader.js';
 import type { SourceAttributes, SourceAssociation, Vec3 } from './duplicate.js';
 import { deletedDefinitions } from './deleted-definitions.js';
 import { sourceAssociationCandidates, sourceSpatialContext } from './source-relationships.js';
-import { safeLengthUnitScale } from './length-unit-scale.js';
+import { assertElementUnit } from './edit/element-unit-guard.js';
+import { writableLengthUnitScale } from './project-measure-scales.js';
 
 /**
  * Rel types whose `RelatedObjects` list is replayed against a
@@ -60,6 +61,9 @@ function asNumber(v: IfcAttributeValue | undefined): number | null {
  */
 export interface DuplicateSourceScope {
   readonly storeys: Map<number, number | null>;
+  /** The session's relationships that place an object, by that object: the sources of a batch share their storey's.
+   * Optional: without it every source looks them up itself. */
+  readonly placing?: Map<number, readonly NewEntity[]>;
 }
 
 /** The storey saving this session would give `sourceExpressId`, memoised in `scope`. */
@@ -68,7 +72,7 @@ export function duplicateSourceStoreyId(store: IfcDataStore, sourceExpressId: nu
   // The duplicate must inherit the storey that saving this session would
   // produce, including edited/deleted containment and aggregate ancestors.
   const view = editor?.getMutationView();
-  const spatialContext = view?.hasPendingChanges() ? sourceSpatialContext(store, view, sourceExpressId) : null;
+  const spatialContext = view?.hasPendingChanges() ? sourceSpatialContext(store, view, sourceExpressId, scope?.placing) : null;
   const storeyId = effectiveStoreyId(store, sourceExpressId, spatialContext) ?? null;
   scope?.storeys.set(sourceExpressId, storeyId);
   return storeyId;
@@ -91,11 +95,12 @@ export function resolveDuplicateSource(
   if (editor?.getMutationView().isDeleted(sourceExpressId)) {
     throw new Error(`resolveDuplicateSource: entity #${sourceExpressId} was deleted`);
   }
+  assertElementUnit(store, editor?.getMutationView(), sourceExpressId);
   const extractor = new EntityExtractor(store.source);
   // With a session editor, every record is read as the next export writes it:
   // an element created this session (it has no source bytes) and a moved one
   // (its placement point edited) are duplicated as they are now (#6232 C3).
-  const read = editor ? createStyleEntityReader(store, editor) : (id: number) => {
+  const read = editor ? createStyleEntityReader(store, editor, 'copy') : (id: number) => {
     // @raw-entity-enumeration-ok point read of the duplicated source product's own placement chain when no session editor was supplied
     const ref = store.entityIndex.byId.get(id);
     return ref ? extractor.extractEntity(ref) : null;
@@ -103,6 +108,10 @@ export function resolveDuplicateSource(
   const sourceEntity = read(sourceExpressId);
   if (!sourceEntity) {
     throw new Error(`resolveDuplicateSource: entity #${sourceExpressId} not found`);
+  }
+  const sourceUpper = sourceEntity.type.toUpperCase();
+  if (sourceUpper === 'IFCEXTERNALSPATIALELEMENT' || isSpatialStructureType(IfcTypeEnumFromString(sourceUpper))) {
+    throw new Error(`resolveDuplicateSource: spatial structure entity #${sourceExpressId} (${sourceEntity.type}) cannot be duplicated`);
   }
 
   const attrs = [...sourceEntity.attributes] as IfcAttributeValue[];
@@ -174,8 +183,9 @@ export function resolveDuplicateSource(
 
   // Metres per native unit (0.001 for a millimetre file) — lets the
   // duplicate flow convert its metre offset onto the native-unit
-  // sourceLocation. Falls back to 1 (metres) on extraction failure.
-  const lengthUnitScale = safeLengthUnitScale(store.source, store.entityIndex, 'resolveDuplicateSource') ?? 1.0;
+  // sourceLocation. Falls back to 1 (metres) on extraction failure, except
+  // in a shared model that says its unit is not known.
+  const lengthUnitScale = writableLengthUnitScale(store, 'resolveDuplicateSource');
 
   // Canonical PascalCase, or the raw STEP type as parsed (#4933).
   const type = resolvedTypeName(store.entities, sourceExpressId) ?? sourceEntity.type;
@@ -223,7 +233,7 @@ function collectSourceAssociations(
   const isDeleted = deletedDefinitions(view, sourceId);
 
   const read = editor
-    ? createStyleEntityReader(store, editor)
+    ? createStyleEntityReader(store, editor, 'copy')
     : (id: number) => {
       // @raw-entity-enumeration-ok point read of one effective candidate's source bytes when no session editor was supplied
       const ref = store.entityIndex.byId.get(id);
@@ -232,8 +242,23 @@ function collectSourceAssociations(
   for (const { expressId: relId, type } of sourceAssociationCandidates(store, view, sourceId, ASSOCIATION_REL_TYPES)) {
     const entity = read(relId);
     if (!entity) continue;
-    // RelatedObjects: a parsed `#N` is a number, an authored one a `#N` string.
-    if (!refList(entity.attributes[4]).includes(sourceId)) continue;
+    // Decoded '#12' text looks like an authored reference. Check the actual
+    // tokens only on candidate rows, before copying the association (#14669).
+    const members = entity.attributes[4];
+    if (!Array.isArray(members) || !members.some(member => asRef(member) === sourceId)) continue;
+    const edits = view?.getPositionalMutationsForEntity(relId);
+    const created = view?.readNewEntity?.(relId) ?? view?.getNewEntity(relId);
+    let relatedIds: number[];
+    if (edits?.has(4) || created) {
+      // Read before literal markers are unwrapped. Positional edits win.
+      relatedIds = refList(edits?.has(4) ? edits.get(4) : created?.attributes[4]);
+    } else {
+      // @raw-entity-enumeration-ok point lookup of an unedited RelatedObjects slot
+      const ref = store.entityIndex.byId.get(relId) ?? store.deferredEntityIndex?.get(relId);
+      if (!ref) continue;
+      relatedIds = extractor.referencesInList(ref, 4).filter(id => id > 0);
+    }
+    if (!relatedIds.includes(sourceId)) continue;
 
     const ownerHistoryId = asRef(entity.attributes[1]);
     // RelatingPropertyDefinition is an IfcPropertySetDefinitionSelect: one
@@ -268,7 +293,7 @@ function collectSourceAssociations(
       relatingExpressId,
       ...(relatingExpressIds.length > 1 ? { relatingExpressIds } : {}),
       relId,
-      relatedIds: refList(entity.attributes[4]),
+      relatedIds,
     });
   }
   return out;

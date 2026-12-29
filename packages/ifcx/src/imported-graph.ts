@@ -15,6 +15,7 @@ import { sourceGraph, writeNodeSource, resolveImportedColor } from './imported-g
 import { IFCX_APPEARANCE, IFCX_IMAGE, createIfcxImageDecoder, decodeIfcxAppearance } from './appearance-wire.js';
 import type { EvaluatedScene } from './param/evaluator.js';
 import { typeNodes } from './param/type-node.js';
+import { ifcClassCode } from './definitions.js';
 
 /**
  * The host supplies reached source/asset replies. Rust owns traversal, pass
@@ -70,7 +71,7 @@ export function executeImportedGraph(
       if (!contextNode || !frame || frame.node !== node) throw new Error('Imported geometry: stale reached occurrence');
       const expressId = pathToId.get(contextNode.path);
       if (expressId === undefined) throw new Error('Imported geometry: context changed during admission');
-      const ifcType = (contextNode.attributes.get(ATTR.CLASS) as { code?: string } | undefined)?.code;
+      const ifcType = ifcClassCode(contextNode);
       const identity = { store: source.store, revision: source.revision, definition: nodeIndex + 1, occurrence };
       if (kind === 2) {
         const transform = event.floats();

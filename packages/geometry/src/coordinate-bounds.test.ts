@@ -36,7 +36,9 @@ describe('CoordinateHandler bounds and shifting helpers', () => {
       min: { x: -1, y: -2, z: 0 },
       max: { x: 1, y: 2, z: 0 },
     });
-    expect(mesh.positions[0]).toBe(-50_001);
+    // The shift goes to the f64 origin; the f32 vertices keep their values (#15633).
+    expect(mesh.origin).toEqual([-1, -2, 0]);
+    expect(Array.from(mesh.positions)).toEqual([0, 0, 0, 2, 0, 0, 0, 4, 0]);
     expect(handler.toWorldCoordinates({ x: -1, y: 0, z: 0 })).toEqual({ x: 50_000, y: 2, z: 0 });
     expect(handler.toLocalCoordinates({ x: 50_000, y: 0, z: 0 })).toEqual({ x: -1, y: -2, z: 0 });
   });
@@ -60,7 +62,7 @@ describe('CoordinateHandler bounds and shifting helpers', () => {
     ]);
   });
 
-  it('accumulates trusted incremental batches using fast bounds sampling and preserves origin', () => {
+  it('accumulates trusted incremental batches and preserves origin', () => {
     const handler = new CoordinateHandler();
 
     handler.processTrustedMeshesIncremental([]);

@@ -43,6 +43,7 @@ import type { IfcSourceBytes } from '@ifc-lite/parser';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
 import type { EffectiveEntityIndex } from './effective-index.js';
+import { addWarning, type ExportWarningDetail, type WarningDetailSink } from './export-warning-details.js';
 import type { AnonymizeOptions } from './anonymize-types.js';
 import { attrIndex, readEntityArgs, type EntityByteRangeIndex } from './subset-entity-reader.js';
 import { splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
@@ -66,6 +67,8 @@ export interface PlacementAnonymizationResult {
    *  bounded before it reached one (256-hop cap, see "Bounding walks over
    *  file-supplied references", AGENTS.md). */
   warnings: string[];
+  /** Which warning each line is. */
+  warningDetails: ExportWarningDetail[];
 }
 
 const IFC_SITE_ADDRESS_ATTRIBUTES = [
@@ -96,19 +99,19 @@ export function applyPlacementAnonymization(
   view: MutablePropertyView,
   opts?: PlacementAnonymizationOptions,
 ): PlacementAnonymizationResult {
-  const warnings: string[] = [];
+  const sink: WarningDetailSink = { warnings: [], warningDetails: [] };
   const zeroedPlacements: { expressId: number; translation: number[] }[] = [];
 
   if (opts?.zeroRootPlacement !== false) {
-    zeroRootPlacements(store, index, includedIds, editor, warnings, zeroedPlacements);
-    zeroWorldCoordinateSystems(store, index, editor, warnings);
+    zeroRootPlacements(store, index, includedIds, editor, sink, zeroedPlacements);
+    zeroWorldCoordinateSystems(store, index, editor, sink);
   }
 
   if (opts?.removeGeoreferencing !== false) {
     blankSiteAndBuildingAddresses(index, includedIds, view);
   }
 
-  return { zeroedPlacements, warnings };
+  return { zeroedPlacements, ...sink };
 }
 
 // ---------------------------------------------------------------------------
@@ -125,7 +128,7 @@ function zeroRootPlacements(
   index: EntityByteRangeIndex,
   includedIds: ReadonlySet<number>,
   editor: StoreEditor,
-  warnings: string[],
+  sink: WarningDetailSink,
   zeroedPlacements: { expressId: number; translation: number[] }[],
 ): void {
   // Memoised by placementId: the root a placement chain terminates at is a
@@ -146,31 +149,25 @@ function zeroRootPlacements(
 
     let root = rootCache.get(placementId);
     if (root === undefined) {
-      root = findRootPlacement(store, index, placementId, warnings);
+      root = findRootPlacement(store, index, placementId, sink);
       rootCache.set(placementId, root);
     }
     if (!root) continue;
 
     if (root.rootType !== 'IFCLOCALPLACEMENT') {
-      warnings.push(
-        `#${root.rootId} (${root.rootType}) is a root placement this export cannot zero — only ` +
-          `IfcLocalPlacement roots are supported; left untouched, so its absolute position is still in the file.`,
-      );
+      addWarning(sink, 'anonymizePlacementKind', { id: root.rootId, type: root.rootType });
       continue;
     }
     localPlacementRoots.add(root.rootId);
   }
 
   for (const rootId of localPlacementRoots) {
-    const translation = zeroAxisPlacementSlot(store, index, editor, rootId, 'IFCLOCALPLACEMENT', 'RelativePlacement', warnings);
+    const translation = zeroAxisPlacementSlot(store, index, editor, rootId, 'IFCLOCALPLACEMENT', 'RelativePlacement', sink);
     if (translation) zeroedPlacements.push({ expressId: rootId, translation });
   }
 
   if (zeroedPlacements.length > 1) {
-    warnings.push(
-      `${zeroedPlacements.length} independent root placements were each zeroed to the origin; ` +
-        `their original relative offset from one another is not preserved.`,
-    );
+    addWarning(sink, 'anonymizeSeveralRoots', { count: zeroedPlacements.length });
   }
 }
 
@@ -189,7 +186,7 @@ function findRootPlacement(
   store: { readonly source: IfcSourceBytes },
   index: EntityByteRangeIndex,
   startPlacementId: number,
-  warnings: string[],
+  sink: WarningDetailSink,
 ): RootPlacement | null {
   const types = new Map<number, string>();
   let unreadableId: number | null = null;
@@ -205,15 +202,11 @@ function findRootPlacement(
     return relToIdx >= 0 && relToIdx < rec.args.length ? parseRef(rec.args[relToIdx]) : null;
   });
   if (walked.end === 'cycle') {
-    warnings.push(
-      `Placement chain from #${startPlacementId} revisits #${walked.revisited} (PlacementRelTo cycle); left untouched.`,
-    );
+    addWarning(sink, 'anonymizePlacementCycle', { start: startPlacementId, id: walked.revisited! });
     return null;
   }
   if (unreadableId !== null) {
-    warnings.push(
-      `Placement #${unreadableId} in the chain from #${startPlacementId} could not be read; left untouched.`,
-    );
+    addWarning(sink, 'anonymizePlacementUnreadable', { start: startPlacementId, id: unreadableId });
     return null;
   }
   const rootId = walked.ids[walked.ids.length - 1]!;
@@ -236,14 +229,14 @@ function zeroWorldCoordinateSystems(
   store: { readonly source: IfcSourceBytes },
   index: EffectiveEntityIndex,
   editor: StoreEditor,
-  warnings: string[],
+  sink: WarningDetailSink,
 ): void {
   for (const [id, ref] of index) {
     if (index.effectiveType(id, ref.type) !== 'IFCGEOMETRICREPRESENTATIONCONTEXT') continue;
     // `TrueNorth` is deliberately left alone — only the origin offset is
     // identifying; the survey rotation is exactly the kind of
     // geometry-relevant signal this feature is written to keep (#2934).
-    zeroAxisPlacementSlot(store, index, editor, id, 'IFCGEOMETRICREPRESENTATIONCONTEXT', 'WorldCoordinateSystem', warnings);
+    zeroAxisPlacementSlot(store, index, editor, id, 'IFCGEOMETRICREPRESENTATIONCONTEXT', 'WorldCoordinateSystem', sink);
   }
 }
 
@@ -269,7 +262,7 @@ function zeroAxisPlacementSlot(
   entityId: number,
   entityType: string,
   slotName: string,
-  warnings: string[],
+  sink: WarningDetailSink,
 ): number[] | null {
   const slotIdx = attrIndex(entityType, slotName); // entityType/slotName always fixed literals, order verified identical across all 3 schemas (#3309)
   if (slotIdx < 0) return null;
@@ -281,18 +274,13 @@ function zeroAxisPlacementSlot(
 
   const axisRec = readEntityArgs(store, index, axisId);
   if (!axisRec) {
-    warnings.push(
-      `#${entityId} ${slotName} references #${axisId}, which could not be read; left untouched.`,
-    );
+    addWarning(sink, 'anonymizeSlotUnreadable', { id: entityId, attribute: slotName, target: axisId });
     return null;
   }
   const is3D = axisRec.type === 'IFCAXIS2PLACEMENT3D';
   const is2D = axisRec.type === 'IFCAXIS2PLACEMENT2D';
   if (!is3D && !is2D) {
-    warnings.push(
-      `#${entityId} ${slotName} resolves to #${axisId} (${axisRec.type}), not an ` +
-        `IfcAxis2Placement2D/3D; left untouched.`,
-    );
+    addWarning(sink, 'anonymizeSlotKind', { id: entityId, attribute: slotName, target: axisId, type: axisRec.type });
     return null;
   }
 
@@ -302,9 +290,7 @@ function zeroAxisPlacementSlot(
 
   const pointRec = readEntityArgs(store, index, pointId);
   if (!pointRec || pointRec.type !== 'IFCCARTESIANPOINT') {
-    warnings.push(
-      `#${entityId} ${slotName} → #${axisId} → Location #${pointId} is not an IfcCartesianPoint; left untouched.`,
-    );
+    addWarning(sink, 'anonymizeSlotPoint', { id: entityId, attribute: slotName, target: axisId, point: pointId });
     return null;
   }
   const coords = parseCoordinateList(pointRec.args[0]);

@@ -10,24 +10,16 @@
  * Extracted from useIfc.ts for better separation of concerns
  */
 
-import { resolve as translate } from '@/i18n/registry';
 import { assertWorkflowOwner } from '@/lib/flow/run-session';
 import type { ModelLoadOptions, FederationAddModelOptions, CompositionOutcome, CompositionReplacement, IfcxOverlayAddOptions } from './modelLoadOptions.js';
-import { commitRealignmentFrame } from '@/lib/model-placement/realignment-frame';
-import { getGlobalRenderer } from '@/lib/renderer-ref';
-import { remeshAlignedGpuParametricModels } from '../components/viewer/gpu-parametric-fallback.js';
 import { useCallback, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { useViewerStore, type FederatedModel } from '../store/index.js';
-import { IfcQuery } from '@ifc-lite/query';
-import { extractModelSpatialPlacement, findReferenceSpatialModel } from './ingest/federationAlign.js';
-import { realignFederationModels } from './ingest/federationRealign.js';
-import { withModelRotationsUnbaked } from '../components/viewer/useModelRotationSync.js';
-import { convergeFederationRtcFrame } from './ingest/federationRtcRebase.js';
-import { toast } from '../components/ui/toast.js';
+import { useViewerStore } from '../store/index.js';
+import { realignLoadedFederation } from './ingest/realignLoadedFederation.js';
+import { convergeAfterAdd, endAdd, hideUntilConverged, type AddedModel } from './ingest/federationStoredModels.js';
+import { streamedFailureShown } from './ingest/loadFailureReport.js';
 import { acquireFederationLoadSlot, releaseFederationLoadSlot } from './federationLoadGate.js';
 import { watchLoadSupersession } from './modelLoadCanceller.js';
-import { realignFederatedPointClouds } from './ingest/pointCloudFederationLifecycle.js';
 import { removeFederatedModel } from './ingest/federationRemove.js';
 import type { FiledProcessedModelRequest } from '@/lib/processed-model';
 import type { ModelLoadSource } from './ingest/processedModel.js';
@@ -36,6 +28,7 @@ import {
   loadFederatedIfcxFiles,
   reportFederationError,
 } from './ingest/federatedIfcxActions.js';
+import { fileOpeningText, loadPhase } from '@/lib/file-opening-text';
 
 const refuseProcessedModel = async (): Promise<void> => { throw new Error('This federation was given no processed-model loader'); };
 
@@ -60,7 +53,6 @@ export function useIfcFederation(
     setError,
     setProgress,
     // Multi-model state and actions
-    getModel,
     // Federation Registry helpers
     fromGlobalId,
     findModelForGlobalId,
@@ -69,7 +61,6 @@ export function useIfcFederation(
     setLoading: s.setLoading,
     setError: s.setError,
     setProgress: s.setProgress,
-    getModel: s.getModel,
     fromGlobalId: s.fromGlobalId,
     findModelForGlobalId: s.findModelForGlobalId,
     resolveGlobalIdFromModels: s.resolveGlobalIdFromModels,
@@ -80,7 +71,7 @@ export function useIfcFederation(
   // their captured value before mutating, so a cancelled load A doesn't
   // overwrite progress for a newer load B that started after A's abort.
   // Mirrors the same pattern in useIfcLoader.ts.
-  const loadSessionRef = useRef(0), realignSessionRef = useRef(0);
+  const loadSessionRef = useRef(0);
 
   /**
    * Add a model to the federation (multi-model support)
@@ -101,12 +92,11 @@ export function useIfcFederation(
     // Request order, not completion order, decides the RTC anchor of overlapping loads (#4897).
     const loadedAt = options?.loadedAt ?? Date.now();
     const addStart = performance.now();
-    // Bump the per-call ownership token first so that any error path
-    // (including the load gate) can compare against this captured value
-    // before mutating shared loading/error/progress state. It guards shared
-    // state only; the result below reports this add's own outcome.
+    // Bump the per-call ownership token first so that any error path (including the load
+    // gate) can compare against this captured value before mutating shared loading/error/
+    // progress state. It guards shared state only; the result reports this add's own outcome.
     const currentSession = ++loadSessionRef.current;
-    const thisAdd = { registered: false }; // set by loadFile when THIS load registers the model
+    const thisAdd: { model?: AddedModel } = {}; // set by loadFile when THIS load registers the model
     // Memory-aware load gate: if a previous federation load is still in
     // flight on this tab and admitting this one would exceed the device
     // memory budget, wait until headroom frees. Single-file loads never
@@ -135,8 +125,8 @@ export function useIfcFederation(
       // upsertModel/finalizeModel, so a top-level-only "legacy" model can no
       // longer exist. See PR description for the audit.)
       setLoading(true);
-      setError(null);
-      setProgress({ phase: 'Loading file', percent: 0 });
+      if (!streamedFailureShown()) setError(null); // this add will be refused (#14726)
+      setProgress({ ...loadPhase('loadingFile'), percent: 0 });
 
       // THE canonical load path. loadFile acquires bytes, detects format
       // (IFC / IFCX / GLB / point cloud), produces geometry through the single
@@ -145,7 +135,7 @@ export function useIfcFederation(
       // builds the spatial index, and registers the model via addModel. loadFile
       // awaits that finalize, so on return the model is already in the map.
       const target = { kind: 'federated', modelId, name: options?.name, visible: options?.visible, collapsed: options?.collapsed, loadedAt } as const;
-      const loadOptions: ModelLoadOptions = { siteContextArrival: options?.siteContextArrival, sourceHandle: options?.sourceHandle, retryOperation: options?.retryOperation, workflowOwner: options?.workflowOwner, gaussianPlacement: options?.gaussianPlacement, gaussianUpAxis: options?.gaussianUpAxis, gaussianAttribution: options?.gaussianAttribution, gaussianReplacingModelId: options?.gaussianReplacingModelId, onGaussianBudgetReserved: options?.onGaussianBudgetReserved, onGaussianLoadSettled: options?.onGaussianLoadSettled, onLoadError: options?.onError, onModelRegistered: () => { thisAdd.registered = true; } };
+      const loadOptions: ModelLoadOptions = { ifcxOverlays: options?.ifcxOverlays, holdLayerStack: options?.holdLayerStack, siteContextArrival: options?.siteContextArrival, sourceHandle: options?.sourceHandle, retryOperation: options?.retryOperation, workflowOwner: options?.workflowOwner, gaussianPlacement: options?.gaussianPlacement, gaussianUpAxis: options?.gaussianUpAxis, gaussianAttribution: options?.gaussianAttribution, gaussianReplacingModelId: options?.gaussianReplacingModelId, onGaussianBudgetReserved: options?.onGaussianBudgetReserved, onGaussianLoadSettled: options?.onGaussianLoadSettled, onLoadError: options?.onError, onModelRegistered: () => { thisAdd.model = hideUntilConverged(modelId); } };
       if (source.file) await loadFile(source.file, target, loadOptions);
       else await (loadProcessedModel ?? refuseProcessedModel)({ name: source.name, ...source.processedModel }, target, loadOptions);
 
@@ -153,8 +143,8 @@ export function useIfcFederation(
       // a superseded load still settled a model (#4897, `federationRtcRebase.ts`).
       // THIS load must have registered it (overlapping reloads can share an
       // explicit id), and it must still be there (a primary load clears it).
-      if (!thisAdd.registered || !useViewerStore.getState().models.has(modelId)) return null;
-      convergeFederationRtcFrame();
+      if (!thisAdd.model?.open) return null;
+      if (!await convergeAfterAdd(thisAdd.model, options?.onError)) return null;
       if (options?.failIfSuperseded && loadSessionRef.current !== currentSession) return null; // its caller cleans up (#8566)
       console.log(`[ifc-lite] Added model ${sourceName} (${fileSizeForGateMB.toFixed(1)}MB) in ${(performance.now() - addStart).toFixed(0)}ms`);
       return modelId;
@@ -172,22 +162,24 @@ export function useIfcFederation(
         console.log('[useIfc] addModel cancelled by user');
         if (isCurrent) {
           setError(null);
-          setProgress({ phase: 'Cancelled', percent: 0 });
+          setProgress({ ...loadPhase('cancelled'), percent: 0 });
           setLoading(false);
         }
         return null;
       }
       console.error('[useIfc] addModel failed:', err);
-      const message = err instanceof Error ? err.message : 'Unknown error';
+      const message = err instanceof Error ? err.message : fileOpeningText('error.unknown');
       // The caller learns why THIS add failed even when a newer add owns the shared error state.
       options?.onError?.(message);
       if (isCurrent) {
-        reportFederationError(message, 'federated_add_failed',
+        // Surroundings say so in their own panel; the card would say the open model failed (#14702).
+        if (!options?.siteContextArrival) reportFederationError(message, 'federated_add_failed',
           options?.retryOperation === undefined ? () => { void addSource(source, options); } : options.retryOperation);
         setLoading(false);
       }
       return null;
     } finally {
+      endAdd(thisAdd.model); // also when the load failed after registering the model
       releaseFederationLoadSlot(gateSlot);
     }
   }, [loadFile, loadProcessedModel, setLoading, setError, setProgress]);
@@ -196,119 +188,9 @@ export function useIfcFederation(
   const addProcessedModel = useCallback(({ name, ...processedModel }: FiledProcessedModelRequest, options?: FederationAddModelOptions) => addSource({ name, processedModel }, options), [addSource]);
 
   /**
-   * Re-apply federation alignment using the currently selected anchor
-   * (`anchorModelIdOverride` from the store, falling back to earliest-loaded).
-   *
-   * Restores every model's geometry from its pre-alignment snapshot — the
-   * anchor included, because it may have been aligned under a previous anchor
-   * (#2007) — then re-runs alignment on the non-anchors. Models with no
-   * geometry or no georeference are left in their own frame and counted as
-   * skipped. Updates `federationAlignmentStatus` on every touched model so the
-   * UI badges reflect the new state.
-   *
-   * The mechanics live in `ingest/federationRealign.ts`; what stays here is the
-   * store and toast wiring.
-   *
-   * Per user preference: this is an explicit operation, not auto-triggered by
-   * remove/reorder/anchor-change. Wire it to a "Re-align federation" button.
-   */
-  const realignFederation = useCallback(async (): Promise<void> => {
-    const realignSession = ++realignSessionRef.current;
-    const state = useViewerStore.getState();
-    if (state.models.size === 0) { toast.info(translate('notices.federation.noModels')); return; }
-
-    const referenceSelection = findReferenceSpatialModel();
-    if (!referenceSelection) {
-      realignFederatedPointClouds(null);
-      toast.error(translate('notices.federation.noGeoreference'));
-      return;
-    }
-    // Snapshot edits: an awaited cross-CRS pass must never mix old and new frames.
-    const georefMutations = state.georefMutations;
-    const selectedAnchor = state.models.get(referenceSelection.modelId);
-    if (!selectedAnchor) return;
-    state.closeReposition();
-    // Keep rotations outside preAlignment; useModelRotationSync reapplies headings once.
-    const { counts, anchorGeoref, movedModelIds, stale } = await withModelRotationsUnbaked(() => realignFederationModels({
-      models: () => Array.from(useViewerStore.getState().models.entries()) as Array<[string, FederatedModel]>,
-      getModel: (modelId) => useViewerStore.getState().models.get(modelId),
-      anchorModelId: referenceSelection.modelId,
-      anchorModel: selectedAnchor,
-      anchorGeoref: referenceSelection.placement,
-      assumeIfcSharedVerticalDatum: state.ifcSharedVerticalDatum,
-      resolveGeoref: (modelId, model) => (
-        model.geometryResult && model.spatialReference
-          ? { spatialReference: model.spatialReference, coordinateInfo: model.geometryResult.coordinateInfo }
-          : model.ifcDataStore && model.geometryResult
-            ? extractModelSpatialPlacement(
-            model.ifcDataStore,
-            model.geometryResult.coordinateInfo,
-            georefMutations.get(modelId),
-          )
-          : null
-      ),
-      updateModel: state.updateModel,
-      isCurrent: () => realignSession === realignSessionRef.current,
-    }));
-    if (stale || realignSession !== realignSessionRef.current) return; // Stale rollback must not publish frame/index/scan work.
-    // Manual offsets remain explicit workspace vectors after re-alignment.
-    // Picked anchors were cancelled above; exchange files must name the new frame.
-    const frameCommitted = commitRealignmentFrame(state.models, anchorGeoref);
-    remeshAlignedGpuParametricModels(getGlobalRenderer());
-
-    // Everything keyed on "whose geometry actually moved", not on the align
-    // count — a restored anchor (#2007) and a restored-then-skipped model both
-    // move without being aligned.
-    if (movedModelIds.length > 0) {
-      // Signal that mesh content was mutated in place — forces the merged-mesh
-      // cache in ViewportContainer to rebuild AND the streaming hook to clear
-      // the WebGPU scene and re-upload buffers. Without this, the success toast
-      // fires but the visible model doesn't move because the GPU still has the
-      // old vertex positions cached.
-      useViewerStore.getState().bumpGeometryContentVersion();
-
-      // The placement index sync observes the content revision and rebuilds
-      // from placed flat meshes plus any uploaded instances.
-      const models = useViewerStore.getState().models;
-      for (const modelId of movedModelIds) {
-        const moved = models.get(modelId) as FederatedModel | undefined;
-        if (moved?.ifcDataStore && moved.geometryResult) {
-          useViewerStore.getState().updateModel(modelId, {});
-        }
-      }
-    }
-
-    realignFederatedPointClouds(findReferenceSpatialModel()?.placement ?? null);
-
-    if (!frameCommitted) return; // Surviving geometry still needed the invalidation above.
-    const messageParts: string[] = [];
-    if (counts.aligned > 0) messageParts.push(translate('notices.federation.count.aligned', { number: counts.aligned }));
-    if (counts.reprojected > 0) messageParts.push(translate('notices.federation.count.reprojected', { number: counts.reprojected }));
-    if (counts.skipped > 0) messageParts.push(translate('notices.federation.count.skipped', { number: counts.skipped }));
-    if (counts.failed > 0) messageParts.push(translate('notices.federation.count.failed', { number: counts.failed }));
-    const summary = messageParts.length > 0 ? messageParts.join(', ') : translate('notices.federation.count.none');
-    const crs = anchorGeoref.spatialReference.horizontal?.id ?? translate('notices.federation.unknownCrs');
-    const message = translate('notices.federation.realigned', { crs, summary });
-    if (counts.failed > 0) {
-      toast.error(message);
-    } else {
-      toast.success(message);
-    }
-  }, []);
-
-  /**
    * Remove a model from the federation
    */
   const removeModel = useCallback((modelId: string) => removeFederatedModel(modelId), []);
-
-  /**
-   * Get query instance for a specific model
-   */
-  const getQueryForModel = useCallback((modelId: string): IfcQuery | null => {
-    const model = getModel(modelId);
-    if (!model || !model.ifcDataStore) return null;
-    return new IfcQuery(model.ifcDataStore);
-  }, [getModel]);
 
   /**
    * Load multiple files sequentially (WASM parser isn't thread-safe)
@@ -348,11 +230,12 @@ export function useIfcFederation(
    * Add IFCX overlay files to existing federated model
    * Re-composes all layers including new overlays
    * Also handles adding overlays to a single IFCX file that wasn't loaded via federated loading
+   * With `keepOtherModels`, other open models stay open (#14633)
    */
   const addIfcxOverlays = useCallback(
     (files: File[], options: IfcxOverlayAddOptions = {}): Promise<CompositionOutcome> =>
-      addIfcxOverlayFiles(loadFile, files, options),
-    [loadFile],
+      addIfcxOverlayFiles(loadFile, files, options, addModel),
+    [loadFile, addModel],
   );
 
   // Both resolvers below go through the store's canonical
@@ -383,12 +266,11 @@ export function useIfcFederation(
   return {
     addModel, addProcessedModel,
     removeModel,
-    getQueryForModel,
     loadFilesSequentially,
     loadFederatedIfcx,
     addIfcxOverlays,
     findModelForEntity,
     resolveGlobalId,
-    realignFederation,
+    realignFederation: realignLoadedFederation,
   };
 }

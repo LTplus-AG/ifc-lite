@@ -7,11 +7,12 @@ import { expandTypeNamesToDescendants, getAggregatedChildren, yieldForPaint } fr
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { copyMeshShell } from '@ifc-lite/geometry/compact';
+import { storedModelChangesSettled } from '@/lib/geometry-backing/stored-model-residency';
 import { decodeCompactPositionsIndices } from '@ifc-lite/geometry/compact-shell';
 import { getInheritanceChainAcrossSchemas, isIfcTypeLikeEntity, type IfcDataStore } from '@ifc-lite/parser';
 import { resolveEntityPredefinedType } from '@ifc-lite/rules';
 import { meshIsResident } from '@/lib/geometry-backing/geometry-readback';
-import { assertModelShapesComplete, mergeStoredFlatMeshes, readStoredFlatMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
+import { assertModelShapesComplete, liveFlatMeshesForCpu, mergeStoredFlatMeshes, readStoredFlatMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
 import { resolveEntityRef, toGlobalIdFromModels, useViewerStore } from '@/store';
 import { instancedModelRangeOf, withInstancedMeshes, withReleasedExportGeometry } from '@/utils/instancedExport';
 import type { Source } from './types.js';
@@ -95,6 +96,8 @@ function copyTriangles(parts: MeshData[], checkCurrent: () => void): Float32Arra
 
 /** Snapshot placed geometry independent of renderer visibility and section controls. */
 export async function collectSources(selected: number[], signal: AbortSignal, modelIds?: string[]): Promise<Source[]> {
+  const settling = storedModelChangesSettled(modelIds && new Set(modelIds), signal); // a turn or shift that waits for a reopened model's shapes comes first (#14787)
+  if (settling) (await settling)();
   const state = useViewerStore.getState();
   const wanted = new Set(
     modelIds ?? [...state.models.keys()].filter(id => !state.siteContextModels.has(id)),
@@ -129,20 +132,26 @@ export async function collectSources(selected: number[], signal: AbortSignal, mo
       const store = model.ifcDataStore;
       const resident = model.geometryResult ?? EMPTY_GEOMETRY;
       const edits = state.getMutationView(modelId);
-      const stored = await readStoredFlatMeshes(model);
+      const stored = await readStoredFlatMeshes(model, { signal });
       checkCurrent();
       // A re-mesh publishes all replacement pieces of an entity; an emptied mesh in memory replaces nothing.
-      const geometry = stored ? { ...resident, meshes: mergeStoredFlatMeshes(ids, modelId, stored,
-        resident.meshes.filter((mesh) => !meshIsResident(mesh) || mesh.indices.length || mesh.compact)) } : resident;
-      const flatCount = geometry.meshes.length;
+      const geometry = stored
+        ? { ...resident, meshes: mergeStoredFlatMeshes(ids, modelId, stored,
+          resident.meshes.filter((mesh) => !meshIsResident(mesh) || mesh.indices.length || mesh.compact)) }
+        : resident;
+      const rawFlatCount = geometry.meshes.length;
       const complete = withInstancedMeshes(geometry, instancedModelRangeOf(modelId, state.models), context);
-      assertModelShapesComplete(state, model, complete.meshes, flatCount);
+      const rawFlat = complete.meshes.slice(0, rawFlatCount);
+      const flatMeshes = liveFlatMeshesForCpu(ids, modelId, rawFlat);
+      const flatCount = flatMeshes.length;
+      const allMeshes = flatMeshes === rawFlat ? complete.meshes : [...flatMeshes, ...complete.meshes.slice(rawFlatCount)];
+      assertModelShapesComplete(state, model, allMeshes, flatCount);
       const receivers = !store ? (selectedIds.size ? selectedIds : null) : selectedIds.size
         ? expandReceivers(store, modelId, state.models, byModel.get(modelId) ?? [])
         : roofReceivers(store, edits, modelId, state.models);
       const groups = new Map<number, MeshData[]>();
-      for (let i = 0; i < complete.meshes.length; i++) {
-        const mesh = complete.meshes[i];
+      for (let i = 0; i < allMeshes.length; i++) {
+        const mesh = allMeshes[i];
         const pending = i < flatCount ? state.pendingMeshTranslations?.get(mesh.expressId) : undefined;
         const part = pending ? copyMeshShell(mesh) : mesh;
         if (pending) {

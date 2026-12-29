@@ -201,12 +201,15 @@ Many more on-demand extractors are exported (classifications, materials, documen
 
 `secondsToIso8601Duration(seconds: number): string | undefined` is a new export: it renders a signed number of seconds as an ISO 8601 duration string suitable for `IfcDuration` (`86400` -> `"P1D"`, `-172800` -> `"-P2D"`), preferring the coarsest whole unit that divides cleanly and falling back to a decimal-seconds form for fractional values. It returns `undefined` for non-finite input (`NaN`, `±Infinity`) rather than fabricating `"PT0S"`. `parseIso8601Duration(value: string | undefined): number | undefined` is its decode counterpart — already public before this change — and the two form a round trip: `parseIso8601Duration(secondsToIso8601Duration(s)) === s` for every finite, representable `s`. Both also accept/emit the ISO 8601-2 signed extension (`-P2D`) to carry IFC schedule lead time; see `docs/guide/schedule-import.md`.
 
-Other exports include the STEP scanning/tokenizing building blocks (`StepTokenizer`, `EntityExtractor`, `scanIfcEntities`, `CompactEntityIndex`), unit extraction (`extractProjectUnits`, `ProjectUnits`), the STEP serializer helpers (`generateStepFile`, `toStepLine`, `serializeValue`), the generated IFC schema registry (`SCHEMA_REGISTRY`, `getAttributeNames`), and re-exported IFCX parsing from `@ifc-lite/ifcx`.
+Other exports include the STEP scanning/tokenizing building blocks (`StepTokenizer`, `EntityExtractor`, `scanIfcEntities`, `CompactEntityIndex`), unit extraction (`extractProjectUnits`, `ProjectUnits`, and for building geometry `resolveLengthUnit`, `declaredPlaneAngleToRadians`), the STEP serializer helpers (`generateStepFile`, `toStepLine`, `serializeValue`), the generated IFC schema registry (`SCHEMA_REGISTRY`, `getAttributeNames`), and re-exported IFCX parsing from `@ifc-lite/ifcx`.
 
 `EntityExtractor.extractAttribute(ref, index)` reads one zero-based positional
 attribute with the same STEP value rules as `extractEntity`, without decoding
 unrequested values. Missing attributes return `undefined`. It reads source data;
 use the effective metadata APIs when mutation overlays must be applied.
+`EntityExtractor.isReference(ref, index)` tells the reference `#12` from the
+number `12`, which both decode to `12`. `EntityExtractor.referencesInList(ref, index)`
+gives the entities that a list names, without the plain numbers in it.
 
 
 ---
@@ -255,6 +258,7 @@ class GeometryProcessor {
   exportJson(/* ... */): Uint8Array | null;
   exportJsonld(/* ... */): Uint8Array | null;
   exportStep(/* ... */): Uint8Array | null;
+  exportStepWithWarnings(/* as exportStep */): { content: Uint8Array; warnings: string[] } | null;
   exportIfcx(buffer, onlyKnownProperties?, pretty?): Uint8Array | null;
   exportMerged(buffers: Uint8Array[], schema?): Uint8Array | null;
   exportUsd(buffer): Uint8Array | null;
@@ -562,7 +566,7 @@ carries a stable `reason`, including `cpu-geometry-released`,
 `scene-restore-failed`. Recovery preserves the renderer and camera rather than
 remounting the viewport.
 
-`PickResult` carries `expressId` (the product) plus the optional `modelIndex`, `worldXYZ` and `geometryItemId`. The last is the `IfcRepresentationItem` the clicked surface was built from, and the key is absent, never `0`, where the renderer has no item identity for that hit. See [Which representation item was picked](../guide/rendering.md#which-representation-item-was-picked).
+`PickResult` carries `expressId` (the product) plus the optional `modelIndex`, `worldXYZ` and `geometryItemId`. The last is the `IfcRepresentationItem` the clicked surface was built from, and the key is absent, never `0`, where the renderer has no item identity for that hit. `cpuRay` is set when a CPU raycast found `worldXYZ`: the point then lies on the exact pointer ray, while a GPU pick samples the centre of its texel. `cpuRay: 'partial'` means that the raycast could not test everything on screen, so a nearer surface may be missing. See [Which representation item was picked](../guide/rendering.md#which-representation-item-was-picked).
 
 Other exports: `Camera`, `Picker`, `Raycaster`, `SnapDetector`, `BVH`, `RaycastEngine`, `SectionPlaneRenderer`, `PointCloudRenderer`, `FederationRegistry` (multi-model id ranges), and the section-cap / plane-basis helpers.
 
@@ -694,6 +698,7 @@ function collectStyleEntities(closure: Set<number>, source: Uint8Array | IfcSour
 - `Ifc5Exporter`: IFC5/IFCX JSON export
 - Schema conversion helpers: `convertEntityType`, `convertStepLine`, `needsConversion`
 - GLB helpers: `parseGLB`, `parseGLBToMeshData`, `extractGlbMapping`, `countGlbMeshes`
+- `@ifc-lite/export/artifact-content`, a small entry point that only counts what an exported file holds: `countGlbMeshes`, `countObjVertices`, `countUsdMeshes`, `countStepEntities`, `countJsonldNodes`
 - LOD generators: `generateLod0`, `generateLod1`
 
 ### glTF / GLB and CSV export
@@ -936,7 +941,7 @@ For editing an **already-parsed** `IfcDataStore`, the package exposes anchored b
 
 Hosted builders take a `HostAnchor` from `resolveHostAnchor(dataStore, hostExpressId, mutationView)` instead: `addOpeningToStore` (IfcOpeningElement + IfcRelVoidsElement in an IfcWall or IfcSlab), `addHostedDoorToStore` and `addHostedWindowToStore` (the opening plus an IfcDoor / IfcWindow filling it through IfcRelFillsElement).
 
-`addHostedElementInStore(dataStore, editor, hostExpressId, spec, options?)` is the atomic hosted command operation used by the viewer, SDK and MCP. A spec chooses `kind: 'opening' | 'door' | 'window'` and the corresponding builder `params`. It resolves the live anchor and refuses wall cuts outside the host, overlapping existing openings, or having unreadable geometry. `readHostOpeningExtents(dataStore, hostExpressId, mutationView)` returns host-frame native-unit bounds and reports unreadable openings.
+`addHostedElementInStore(dataStore, editor, hostExpressId, spec, options?)` is the atomic hosted command operation used by the viewer, SDK and MCP. A spec chooses `kind: 'opening' | 'door' | 'window'` and the corresponding builder `params`. It resolves the live anchor and refuses wall cuts outside the host, entirely in a gap between wall solids, overlapping existing openings, on a corner, leg or step of the wall, with another part of the same wall in line, or having unreadable geometry. `editHostedElementInStore` also refuses a slide that would leave the centre of the door or window outside the wall even when the cut spans the wall. `readHostOpeningExtents(dataStore, hostExpressId, mutationView)` returns host-frame native-unit bounds and reports unreadable openings.
 
 `bim.store.joinWalls(modelId, aExpressId, bExpressId, options?)` exposes the existing `joinWallsInStore` core through SDK, sandbox and MCP. It returns the new `IfcRelConnectsPathElements` reference. The core now atomically protects hosted cuts against both joined end faces and refuses unreadable cut geometry. `recordCompoundMutation` and `undoRecordedMutationOperations` in `@ifc-lite/mutations` record and restore complete compound overlay graphs, including forgotten earlier entities, as one operation.
 

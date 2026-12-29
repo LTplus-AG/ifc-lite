@@ -38,7 +38,7 @@ export function streamTiles(client: OpfsStorageClient, tileCount: number) {
   Object.defineProperty(globalThis, 'Worker', { configurable: true, value: LookupMesher });
   const meshers = new RecyclingMesherPool({
     file: new File([], 'streamed.ifc'), blocks: {} as never, frame: {} as never, wasmModule: null,
-  }, ids => client.lookupTileSideData(ids, [ids.buffer]));
+  }, ids => client.lookupTileSideData(ids));
   const tiles: UnboundedTileMeta[] = Array.from({ length: tileCount }, (_, i) => ({
     tileId: i + 1, min: [i * 10, 0, 0], max: [i * 10 + 10, 10, 10], productCount: 1, sampleProductId: i + 1001, rgba8: 0,
   }));
@@ -47,7 +47,7 @@ export function streamTiles(client: OpfsStorageClient, tileCount: number) {
   const abort = new AbortController();
   const demand = new TileDemand(tiles, {
     cache: client, meshers, signal: abort.signal,
-    layer: { hasTile: id => shown.has(id), evictTile: id => { shown.delete(id); }, uploadTile: tile => { shown.add(tile.tileId); return true; } },
+    layer: { hasTile: id => shown.has(id), evictTile: id => { shown.delete(id); }, uploadTile: tile => { shown.add(tile.tileId); return true; }, fitsBeside: () => true, isFull: () => false, memoryFreed: async () => false },
     onWarning: error => { warnings.push(error.message); },
     onUpload: () => {},
   });

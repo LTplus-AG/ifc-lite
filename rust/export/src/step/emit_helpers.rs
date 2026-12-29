@@ -17,6 +17,49 @@ pub(super) struct ConvertCtx<'a> {
     pub(super) target_schema: &'a str,
 }
 
+/// Source records indexed once before emission, with kept `IfcOwnerHistory` and
+/// (when converting to IFC2X3) `IfcRelDefinesByProperties` ids.
+pub(super) struct ScannedSource {
+    pub(super) index: crate::step_index::RecordIndex,
+    pub(super) may_prune_upgrade: bool,
+    pub(super) owner_histories: Vec<u32>,
+    pub(super) rel_defines: Vec<u32>,
+}
+
+/// Index every record in source order in a single scan (#7682, #14665).
+pub(super) fn scan_source(
+    content: &[u8],
+    upgrading: Option<crate::schema_unrooted_upgrade::Upgrade>,
+    settle_relations: bool,
+) -> ScannedSource {
+    let mut may_prune_upgrade = false;
+    let mut owner_histories: Vec<(u32, usize)> = Vec::new();
+    let mut rel_defines: Vec<(u32, usize)> = Vec::new();
+    let index = crate::step_index::RecordIndex::build(content, |id, type_name, start| {
+        may_prune_upgrade |=
+            !may_prune_upgrade && upgrading.is_some_and(|upgrade| upgrade.omitted_type(type_name));
+        if type_name.eq_ignore_ascii_case("IFCOWNERHISTORY") {
+            owner_histories.push((id, start));
+        } else if settle_relations
+            && type_name.eq_ignore_ascii_case(crate::relation_set_split::RELATION)
+        {
+            rel_defines.push((id, start));
+        }
+    });
+    let kept = |rows: Vec<(u32, usize)>| {
+        rows.into_iter()
+            .filter(|&(id, start)| index.is_kept(id, start))
+            .map(|(id, _)| id)
+            .collect()
+    };
+    ScannedSource {
+        owner_histories: kept(owner_histories),
+        rel_defines: kept(rel_defines),
+        index,
+        may_prune_upgrade,
+    }
+}
+
 /// Write one record this exporter SYNTHESIZES (a property set, its properties,
 /// the relationship that attaches it), through the IFC2X3 required-slot fills
 /// when the output is IFC2X3.
@@ -97,8 +140,36 @@ pub(super) fn resolve_included_closure(
     (included, refused_refs)
 }
 
+/// Convert (when converting schemas) and write one source or copy record,
+/// applying any planned IFC2X3 relation rewrite and immediately emitting its
+/// split relations through the same conversion path (#14665).
+pub(super) fn write_settled_record<W: Write>(
+    body: &mut W,
+    text: String,
+    id: u32,
+    settled: Option<crate::relation_set_split::SettledLine>,
+    ctx: &ConvertCtx<'_>,
+    slot_fill: &mut crate::schema_ifc2x3_slots::Ifc2x3SlotFill,
+    checks: &mut crate::schema_enum::ConversionChecks,
+) -> std::io::Result<usize> {
+    let rewritten = settled
+        .as_ref()
+        .and_then(|s| crate::relation_set_split::apply_settled(&text, s));
+    let line = rewritten.unwrap_or(text);
+    if !write_step_record(body, &line, id, ctx, slot_fill, checks)? {
+        return Ok(0);
+    }
+    let mut written = 1usize;
+    for (part_id, part_line) in settled.into_iter().flat_map(|s| s.added) {
+        if write_step_record(body, &part_line, part_id, ctx, slot_fill, checks)? {
+            written += 1;
+        }
+    }
+    Ok(written)
+}
+
 /// Convert (when converting schemas) and write one source or copy record.
-pub(super) fn write_step_record<W: Write>(
+fn write_step_record<W: Write>(
     body: &mut W,
     text: &str,
     id: u32,
@@ -125,6 +196,106 @@ pub(super) fn write_step_record<W: Write>(
     }
     body.write_all(b"\n")?;
     Ok(true)
+}
+
+/// Plan IFC2X3 `IfcRelDefinesByProperties` splits and shared-set settlement
+/// before emission (#14665), so split relations are written right after their
+/// original and go through `convert_step_line`.
+pub(super) fn plan_ifc2x3_relations(
+    ctx: &super::StepRecords<'_>,
+    ids: &mut crate::step_ids::IdAllocator,
+) -> crate::relation_set_split::SettledPlan {
+    use crate::relation_set_split::{set_name_from_line, settle, RelationRecord, RELATION};
+    use crate::step_text::{apply_attr_mutations_counted, merge_edits, renumber};
+
+    let mut records = Vec::new();
+    let mut ignored = 0usize;
+    for &id in ctx.rel_defines {
+        if !ctx.included.contains(&id)
+            || ctx.flatten.drops(id)
+            || ctx.checks.drops(id)
+            || ctx.checks.georef.drops(id)
+        {
+            continue;
+        }
+        let Some(&(s, e)) = ctx.line_of.get(&id) else {
+            continue;
+        };
+        let raw = String::from_utf8_lossy(&ctx.content[s..e]);
+        let line = match merge_edits(ctx.muts_by_id.get(&id), ctx.repointed.get(&id)) {
+            Some(edits) => apply_attr_mutations_counted(&raw, &edits, &mut ignored),
+            None => raw.into_owned(),
+        };
+        records.push(RelationRecord {
+            id,
+            line,
+            multi_sets: None,
+        });
+    }
+    for (copy_id, source_id, edits) in ctx.copies.iter().filter(|c| !ctx.flatten.drops(c.0)) {
+        let Some(&(s0, e0)) = ctx.line_of.get(source_id) else {
+            continue;
+        };
+        let raw = String::from_utf8_lossy(&ctx.content[s0..e0]);
+        let is_rel = crate::step_record_frame::record_head(&raw)
+            .is_some_and(|head| head.type_name(&raw).eq_ignore_ascii_case(RELATION));
+        if !is_rel {
+            continue;
+        }
+        let edited = crate::step_cow::apply_copy_edits(
+            &raw,
+            ctx.muts_by_id.get(source_id),
+            edits,
+            &mut ignored,
+        );
+        records.push(RelationRecord {
+            id: *copy_id,
+            line: renumber(&edited, *copy_id),
+            multi_sets: None,
+        });
+    }
+    if records.is_empty() {
+        return Default::default();
+    }
+    settle(
+        &records,
+        &HashSet::new(),
+        true,
+        |set_id| {
+            let &(s, e) = ctx.line_of.get(&set_id)?;
+            let raw = String::from_utf8_lossy(&ctx.content[s..e]);
+            let mut ignored = 0usize;
+            let line = match merge_edits(ctx.muts_by_id.get(&set_id), ctx.repointed.get(&set_id)) {
+                Some(edits) => apply_attr_mutations_counted(&raw, &edits, &mut ignored),
+                None => raw.into_owned(),
+            };
+            set_name_from_line(&line)
+        },
+        || {
+            let mut used: HashSet<String> = ctx
+                .order
+                .iter()
+                .filter_map(|id| ctx.line_of.get(id))
+                .filter_map(|&(s, e)| crate::merged::leading_rooted_global_id(&ctx.content[s..e]))
+                .collect();
+            let guid_slot = ifc_lite_core::slot::IfcRoot::GLOBAL_ID.index();
+            for edits in ctx
+                .muts_by_id
+                .values()
+                .chain(ctx.copies.iter().map(|(_, _, edits)| edits))
+            {
+                if let Some(raw) = edits.get(&guid_slot) {
+                    if let Some(decoded) =
+                        ifc_lite_core::step_encoding::decode_step_literal(raw.trim().as_bytes())
+                    {
+                        used.insert(decoded.into_owned());
+                    }
+                }
+            }
+            used
+        },
+        ids,
+    )
 }
 
 /// Synthesize new property sets from property mutations (fresh ids past

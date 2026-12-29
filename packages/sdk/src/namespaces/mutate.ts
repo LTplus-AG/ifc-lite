@@ -21,7 +21,7 @@ export class MutateNamespace {
     else this.backend.mutate.setProperty(ref, psetName, propName, value, validatePropertyDataType(value, dataType).dataType);
   }
 
-  /** Set a root IFC attribute on an entity */
+  /** Set a root IFC attribute on an entity. Pass `'$'` to clear an optional attribute to STEP unset (`$`). */
   setAttribute(ref: EntityRef, attrName: string, value: string): void {
     this.backend.mutate.setAttribute(ref, attrName, value);
   }

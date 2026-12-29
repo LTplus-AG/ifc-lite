@@ -75,6 +75,37 @@ fn watertight_limits_the_number_of_repeat_passes_14122() {
     );
 }
 
+/// Folded-pass rollback at limit `0` preserves `[2, 5]`; at limit `1`,
+/// splitting face `2` fans it into `[2, 3]` and shifts face `5` to `6`.
+#[test]
+fn folded_rollback_preserves_and_remaps_restored_markers() {
+    let mut mesh = Mesh::new();
+    let (first, first_sliver) = add_seam(&mut mesh, 0.0, [0.5, -1.0]);
+    let (second, second_sliver) = add_seam(&mut mesh, 4.0, [3.0, -4.0 / 65536.0]);
+    let kept = [first, second].concat();
+    mesh.indices = [&kept[..], &first_sliver, &second_sliver].concat();
+    mesh.restored_needles = vec![2, 5];
+    let slivers = [6, 7];
+    let stay: Vec<bool> = (0..8).map(|k| k < 6).collect();
+
+    let run = |limit| {
+        let mut m = mesh.clone();
+        let mut edges = Edges::new(&m, &slivers);
+        split_across_dropped_slivers(
+            &mut m,
+            &mut edges,
+            &stay,
+            &slivers,
+            SNAP_GRID,
+            Repair::Watertight,
+            limit,
+        )
+        .restored
+    };
+    assert_eq!(run(0), vec![2, 5], "rollback at limit 0 keeps original markers");
+    assert_eq!(run(1), vec![2, 3, 6], "split at limit 1 fans 2 -> [2, 3] and shifts 5 -> 6");
+}
+
 // #15102. M lies on AB. Dropping both AMB and DMA exposes AM after
 // splitting ABP. Putting DMA back lets AMP pair with it instead of AMB.
 fn mixed_fan() -> Mesh {

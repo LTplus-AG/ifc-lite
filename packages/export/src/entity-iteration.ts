@@ -25,7 +25,9 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { EffectiveEntityIndex } from './effective-index.js';
+import { finishStepWork } from './step-work.js';
+import { warnAboutRecords, type WarningSink } from './record-warnings.js';
+import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 
 /** The subset of an entity reference the exporters read. */
 export interface ExportEntityRef {
@@ -42,14 +44,17 @@ export interface CompleteEntityIndex {
   get(id: number): ExportEntityRef | undefined;
   has(id: number): boolean;
   readonly size: number;
+  /** The primary and the deferred index of a combined view, each in ascending id order. */
+  readonly parts?: readonly [CompleteEntityIndex, CompleteEntityIndex];
   [Symbol.iterator](): IterableIterator<[number, ExportEntityRef]>;
 }
 
 /**
  * Returns a view over the COMPLETE set of source entities — the primary
- * `entityIndex.byId` plus any `deferredEntityIndex`. The two indexes are
- * disjoint by construction (deferred atoms are removed from `byId`), so the
- * merged view never yields a duplicate id.
+ * `entityIndex.byId` plus any `deferredEntityIndex`. A record is in one of the
+ * two (deferred atoms are removed from `byId`), so the merged view yields an id
+ * twice only when the file does. `get` then answers with the primary one, wherever
+ * it stands in the file, while a save writes the last one ({@link replacedRecords}).
  *
  * Fast path: when there is no deferred index the primary index is returned
  * directly (no wrapper allocation, identical iteration order and cost).
@@ -63,6 +68,7 @@ export function getCompleteEntityIndex(dataStore: Pick<IfcDataStore, 'entityInde
   }
 
   return {
+    parts: [byId, deferred],
     get: (id: number) => byId.get(id) ?? deferred.get(id),
     has: (id: number) => byId.has(id) || deferred.has(id),
     get size() {
@@ -79,19 +85,24 @@ export function getCompleteEntityIndex(dataStore: Pick<IfcDataStore, 'entityInde
  * `index` in source byte order, Rust's `ModelIndex::order`. `CompactEntityIndex`
  * iterates by ascending express id, which differs when a model's DATA section
  * is not in ascending id order; the merged writers emit, and mint re-stamped
- * GlobalIds, in source order (#12719). An index already in order is returned
+ * GlobalIds, in source order (#12719), and `StepExporter` writes in it through
+ * {@link writtenSourceRecords} (#14624). An index already in order is returned
  * as is. One already sorted for a single drop in offsets (the primary index,
  * then deferred atoms) is merged as two runs without a copy.
  */
 export function inSourceOrder(index: CompleteEntityIndex): Iterable<[number, ExportEntityRef]> {
+  return finishStepWork(orderSourceRecords(index));
+}
+
+function* orderSourceRecords(index: CompleteEntityIndex): Generator<void, Iterable<[number, ExportEntityRef]>> {
   let prev = -1, descents = 0, split = 0, position = 0;
   for (const [, ref] of index) {
     if (ref.byteOffset < prev && descents++ === 0) split = position;
     prev = ref.byteOffset;
-    position++;
+    if ((++position & 4095) === 0) yield;
   }
   if (descents === 0) return index;
-  return descents === 1 ? mergedRuns(index, split) : sortedBySource(index);
+  return descents === 1 ? mergedRuns(index, split) : yield* sortedBySource(index);
 }
 
 /** The ascending runs `[0, split)` and `[split, size)` of `index`, merged by byte offset. */
@@ -110,10 +121,13 @@ function mergedRuns(index: CompleteEntityIndex, split: number): Iterable<[number
 }
 
 /** `index` sorted by byte offset, held as columns rather than one ref object per record. */
-function sortedBySource(index: CompleteEntityIndex): Iterable<[number, ExportEntityRef]> {
+function* sortedBySource(index: CompleteEntityIndex): Generator<void, Iterable<[number, ExportEntityRef]>> {
   const n = index.size, ids = new Uint32Array(n), offsets = new Float64Array(n), lengths = new Float64Array(n), types = new Array<string>(n);
   let i = 0;
-  for (const [id, ref] of index) { ids[i] = id; offsets[i] = ref.byteOffset; lengths[i] = ref.byteLength; types[i++] = ref.type; }
+  for (const [id, ref] of index) {
+    ids[i] = id; offsets[i] = ref.byteOffset; lengths[i] = ref.byteLength; types[i++] = ref.type;
+    if ((i & 4095) === 0) yield;
+  }
   const order = new Uint32Array(n).map((_, k) => k).sort((x, y) => offsets[x] - offsets[y]);
   return {
     *[Symbol.iterator]() {
@@ -122,53 +136,93 @@ function sortedBySource(index: CompleteEntityIndex): Iterable<[number, ExportEnt
   };
 }
 
+/** `index` in ascending id order: its two parts, each in that order, walked side by side. */
+function* byNumber(index: CompleteEntityIndex): Generator<[number, ExportEntityRef]> {
+  if (!index.parts) return yield* index;
+  const primary = index.parts[0][Symbol.iterator](), deferred = index.parts[1][Symbol.iterator]();
+  let a = primary.next(), b = deferred.next();
+  while (!a.done || !b.done) {
+    if (b.done || (!a.done && a.value[0] <= b.value[0])) { yield a.value; a = primary.next(); }
+    else { yield b.value; b = deferred.next(); }
+  }
+}
+
 /**
- * The records of `index` that `read` yields (ascending by id), with each
- * `IfcRelDefinesByProperties` in the place of the one the file has at that
- * turn. Everything else stays put. `read` runs a second time, with a list of
- * warnings that is thrown away, when the relations are not in order already.
- *
- * A reader takes an element's property sets in the order of their relations,
- * and a relation an earlier save split off stands right beside its original
- * under a high number. Written by number it would move behind later relations,
- * and an edit by name would reach another of two sets with one name (#14588).
+ * The byte offsets of the records whose express id a later record of the file has
+ * too: the LAST one counts, as in core's index (#7682, EXPORT-STEP-11; the Rust
+ * twin is `step_index::RecordIndex`). `onReplaced` gets the id once per such record.
  */
-export function propertyRelationsInFileOrder(
-  index: EffectiveEntityIndex,
-  read: (index: EffectiveEntityIndex, warnings: string[]) => Iterable<[number, ExportEntityRef]>,
-  warnings: string[],
-): Iterable<[number, ExportEntityRef]> {
-  const records = read(index, warnings);
-  // Nearly every file has them in order already, which takes no copy to see.
-  let lastId = -1, lastOffset = -1;
-  const inOrder = (index.byType.get('IFCRELDEFINESBYPROPERTIES') ?? []).every(id => {
-    const ref = index.isOverlayCreated(id) ? undefined : index.get(id);
-    if (!ref) return true;
-    const follows = id > lastId && ref.byteOffset > lastOffset;
-    lastId = id;
-    lastOffset = ref.byteOffset;
-    return follows;
+export function replacedRecords(index: CompleteEntityIndex, onReplaced?: (id: number) => void): ReadonlySet<number> {
+  return finishStepWork(findReplacedRecords(index, onReplaced));
+}
+
+function* findReplacedRecords(index: CompleteEntityIndex, onReplaced?: (id: number) => void): Generator<void, ReadonlySet<number>> {
+  let scanned = 0;
+  const replaced = new Set<number>();
+  let heldId = -1, heldOffset = -1;
+  for (const [id, { byteOffset }] of byNumber(index)) {
+    if ((++scanned & 4095) === 0) yield;
+    if (id === heldId && byteOffset !== heldOffset) {
+      replaced.add(Math.min(heldOffset, byteOffset));
+      onReplaced?.(id);
+      heldOffset = Math.max(heldOffset, byteOffset);
+    } else {
+      heldId = id;
+      heldOffset = byteOffset;
+    }
+  }
+  return replaced;
+}
+
+/** What a writer reports for each record {@link replacedRecords} drops, in the words of the Rust writer. */
+export function repeatedIdWarning(id: number): ExportWarningDetail {
+  return warningDetail('repeatedId', { id });
+}
+
+/**
+ * The records of a source `index` that `StepExporter` writes, in source order
+ * ({@link inSourceOrder}): the order readers list an element's property sets in,
+ * so a save must not change it (#14624). Pass the source index, not one with the
+ * session's own records in it: those have no place in the file, and would make an
+ * ordered index look unordered and be sorted.
+ *
+ * A repeated express id keeps its last record ({@link replacedRecords}), and each
+ * record dropped is reported in the warnings of `sink`. The Rust writer adds that ifc-lite
+ * reads that record; here a reader can get the primary index's one instead.
+ */
+export function* writtenSourceRecords(
+  index: CompleteEntityIndex,
+  isDeleted: (id: number) => boolean,
+  sink: WarningSink,
+): Generator<[number, ExportEntityRef]> {
+  yield* finishStepWork(prepareSourceRecords(index, isDeleted, sink));
+}
+
+export function* prepareSourceRecords(
+  index: CompleteEntityIndex,
+  isDeleted: (id: number) => boolean,
+  sink: WarningSink,
+): Generator<void, Iterable<[number, ExportEntityRef]>> {
+  const replaced = yield* findReplacedRecords(index, (id) => {
+    if (!isDeleted(id)) warnAboutRecords(sink, [id], repeatedIdWarning(id));
   });
-  if (inOrder) return records;
-  // Taken from the records themselves: for a number the file repeats, the list
-  // above can name a record that is not written, or one written as a wall.
-  const isRelation = ([id, ref]: [number, ExportEntityRef]) =>
-    index.effectiveType(id, ref.type) === 'IFCRELDEFINESBYPROPERTIES' && !index.isOverlayCreated(id);
-  const inFile: [number, ExportEntityRef][] = [];
-  for (const record of read(index, [])) if (isRelation(record)) inFile.push(record);
-  inFile.sort(([, a], [, b]) => a.byteOffset - b.byteOffset);
-  return {
-    *[Symbol.iterator]() {
-      let turn = 0;
-      for (const record of records) yield isRelation(record) ? inFile[turn++] : record;
-    },
-  };
+  const ordered = yield* orderSourceRecords(index);
+  return (function* () {
+    for (const entry of ordered) {
+      if (!replaced.has(entry[1].byteOffset) && !isDeleted(entry[0])) yield entry;
+    }
+  })();
 }
 
 /** Largest EXPRESS id across a (complete) entity index. */
 export function getMaxExpressId(index: CompleteEntityIndex): number {
-  let max = 0;
+  return finishStepWork(scanMaxExpressId(index));
+}
+
+export function* scanMaxExpressId(index: CompleteEntityIndex): Generator<void, number> {
+  let max = 0, scanned = 0;
   for (const [id] of index) {
+    if ((++scanned & 4095) === 0) yield;
     if (id > max) max = id;
   }
   return max;

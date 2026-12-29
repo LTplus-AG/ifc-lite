@@ -7,19 +7,27 @@
  * (`--quantity-names`, `--property-names`, `--unique`, `--spatial`).
  */
 
-import type { createReadContext } from '../type-inherited-values.js';
+import type { EntityData } from '@ifc-lite/sdk';
+import type { createReadOnlyInheritedContext } from '../type-inherited-values.js';
 import { printJson, fatal } from '../output.js';
 import { STANDARD_QTO_MAP } from './query-aggregation.js';
 import { resolveStoreys, storeyTreeKeys } from './query-storey.js';
 import { computeUniqueValues } from './query-output.js';
 
-type QueryReadBim = Awaited<ReturnType<typeof createReadContext>>['bim'];
+type QueryReadBim = Awaited<ReturnType<typeof createReadOnlyInheritedContext>>['bim'];
 
 /** List available quantity sets and quantity names sampled for the requested IFC type(s). */
-export function outputQuantityNames(bim: QueryReadBim, targetType: string | undefined, jsonOutput: boolean): void {
+export function outputQuantityNames(
+  bim: QueryReadBim,
+  targetType: string | undefined,
+  jsonOutput: boolean,
+  filteredEntities?: readonly EntityData[],
+): void {
   if (!targetType) fatal('--quantity-names requires --type (e.g., --type IfcWall --quantity-names)');
 
-  const entities = bim.query().byType(...targetType.split(',')).limit(50).toArray();
+  const entities = filteredEntities
+    ? filteredEntities.slice(0, 50)
+    : bim.query().byType(...targetType.split(',')).limit(50).toArray();
   // Collect all quantity names seen, grouped by qset
   const qsetMap: Record<string, Map<string, { count: number; sampleValues: number[] }>> = {};
 
@@ -92,10 +100,17 @@ export function outputQuantityNames(bim: QueryReadBim, targetType: string | unde
 }
 
 /** List available property sets and property names sampled for the requested IFC type(s). */
-export function outputPropertyNames(bim: QueryReadBim, targetType: string | undefined, jsonOutput: boolean): void {
+export function outputPropertyNames(
+  bim: QueryReadBim,
+  targetType: string | undefined,
+  jsonOutput: boolean,
+  filteredEntities?: readonly EntityData[],
+): void {
   if (!targetType) fatal('--property-names requires --type (e.g., --type IfcWall --property-names)');
 
-  const entities = bim.query().byType(...targetType.split(',')).limit(50).toArray();
+  const entities = filteredEntities
+    ? filteredEntities.slice(0, 50)
+    : bim.query().byType(...targetType.split(',')).limit(50).toArray();
   const psetMap: Record<string, Map<string, { count: number; sampleValues: string[] }>> = {};
 
   for (const e of entities) {
@@ -145,10 +160,18 @@ export function outputPropertyNames(bim: QueryReadBim, targetType: string | unde
 }
 
 /** Count distinct values for a property path, material, or storey across matching entities. */
-export function outputUniqueValues(bim: QueryReadBim, targetType: string | undefined, uniqueProp: string, jsonOutput: boolean): void {
+export function outputUniqueValues(
+  bim: QueryReadBim,
+  targetType: string | undefined,
+  uniqueProp: string,
+  jsonOutput: boolean,
+  filteredEntities?: readonly EntityData[],
+): void {
   if (!targetType) fatal('--unique requires --type (e.g., --type IfcWall --unique material)');
 
-  const entities = bim.query().byType(...targetType.split(',')).toArray();
+  const entities = filteredEntities
+    ? [...filteredEntities]
+    : bim.query().byType(...targetType.split(',')).toArray();
   const valueCounts = computeUniqueValues(entities, uniqueProp, bim);
 
   if (jsonOutput) {
@@ -181,9 +204,10 @@ export function outputSpatialTree(bim: QueryReadBim, storeyFilter: string | unde
   } else {
     // Fall back to buildings when no storeys exist
     const buildings = bim.query().byType('IfcBuilding').toArray();
-    for (const building of buildings) {
+    const keys = storeyTreeKeys(buildings, 'Building');
+    for (const [i, building] of buildings.entries()) {
       const contained = bim.contains(building.ref);
-      tree[building.name || `Building #${building.ref.expressId}`] = contained.map(e => ({
+      tree[keys[i]] = contained.map(e => ({
         type: e.type,
         name: e.name,
         globalId: e.globalId,

@@ -129,6 +129,38 @@ test('addDataSourceLayer makes zero Cesium ion requests without an ion token (#1
   }
 });
 
+for (const route of ['osm-buildings', 'google-photorealistic', 'ion-fallback'] as const) {
+  test(`#15830 discards a pending ${route} tileset when the ion token changes`, async (t) => {
+    const viewer = createCesiumViewer(Cesium, document.createElement('div'), 'initial');
+    const lifetime = new CesiumViewerLifetime(viewer);
+    const tileset = await Cesium.createGooglePhotorealistic3DTileset();
+    const destroy = t.mock.method(tileset, 'destroy');
+    let token = 'initial';
+    const load = async () => {
+      await Promise.resolve();
+      token = route === 'osm-buildings' ? '' : 'replacement';
+      return tileset;
+    };
+    if (route === 'ion-fallback') t.mock.method(Cesium.Cesium3DTileset, 'fromIonAssetId', load);
+    try {
+      const layer = await addDataSourceLayer({
+        ...Cesium,
+        createOsmBuildingsAsync: load,
+        createGooglePhotorealistic3DTileset: route === 'ion-fallback'
+          ? async () => { throw new Error('use ion fallback'); }
+          : load,
+      }, viewer, route === 'ion-fallback' ? 'google-photorealistic' : route,
+      token, lifetime, () => {}, () => token === 'initial');
+      assert.equal(layer, null);
+      assert.equal(destroy.mock.callCount(), 1);
+      assert.equal(stubViewers[0].addedPrimitives.length, 0);
+    } finally {
+      lifetime.retire();
+      viewer.destroy();
+    }
+  });
+}
+
 test('a delayed Google rejection only retries ion asset 2275207 for a live viewer (#14678)', async (t) => {
   const fallback = t.mock.method(Cesium.Cesium3DTileset, 'fromIonAssetId');
   for (const retire of [true, false]) {

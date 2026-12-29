@@ -54,7 +54,7 @@ export async function addDataSourceLayer(
         // OpenStreetMap Buildings — flat-shaded extruded footprints, the grey
         // massing context used for sun-path / overshadowing studies.
         const tileset = await Cesium.createOsmBuildingsAsync();
-        if (!lifetime.isLive(viewer)) {
+        if (!lifetime.isLive(viewer) || !tokenIsCurrent()) {
           tileset.destroy();
           return null;
         }
@@ -66,7 +66,7 @@ export async function addDataSourceLayer(
       default: {
         try {
           const tileset = await Cesium.createGooglePhotorealistic3DTileset();
-          if (!lifetime.isLive(viewer)) {
+          if (!lifetime.isLive(viewer) || !tokenIsCurrent()) {
             tileset.destroy();
             return null;
           }
@@ -76,7 +76,7 @@ export async function addDataSourceLayer(
           if (!lifetime.isLive(viewer) || !tokenIsCurrent()) return null;
           console.warn('[CesiumOverlay] createGooglePhotorealistic3DTileset failed, falling back to Ion asset:', err);
           const tileset = await Cesium.Cesium3DTileset.fromIonAssetId(2275207);
-          if (!lifetime.isLive(viewer)) {
+          if (!lifetime.isLive(viewer) || !tokenIsCurrent()) {
             tileset.destroy();
             return null;
           }

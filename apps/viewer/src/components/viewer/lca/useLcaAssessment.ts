@@ -13,7 +13,7 @@ import { yieldForPaint } from '@ifc-lite/data';
 import { shallow } from 'zustand/shallow';
 import { applyOverrides, calculate, matchMaterials, type Assignment, type LcaDataset, type LcaResult, type MaterialQuantity } from '@ifc-lite/lca';
 import { useShallow } from 'zustand/react/shallow';
-import { useViewerStore } from '@/store';
+import { getViewerStoreApi, settledStoreOf, useViewerStore } from '@/store';
 import { collectShares, collectShareSlices, lcaModelInputs, lcaShareKey } from '@/lib/lca/collect-shares';
 import { loadLcaDataset } from '@/lib/lca/dataset';
 import { readElementVolumes, type ReadElementVolumes } from '@/lib/lca/volumes-reader';
@@ -64,10 +64,12 @@ export function useLcaAssessment(read: ReadElementVolumes = readElementVolumes):
     const { signal } = abort;
     const current = () => {
       if (signal.aborted) return false;
-      if (shallow(request.key, lcaShareKey(useViewerStore.getState()))) return true;
-      // A graph can settle in place without a store notification. Force a
-      // fresh snapshot before resuming a pass or publishing a match.
-      retry();
+      const live = useViewerStore.getState();
+      if (shallow(request.key, lcaShareKey(live))) return true;
+      // While an edit is held, the panel can only read the previous snapshot.
+      // Retrying synchronously starves the frames that publish the new key.
+      // Once settled, in-place graph edits still need an explicit refresh.
+      if (settledStoreOf(getViewerStoreApi()).getState() === live) retry();
       return false;
     };
     async function assess() {

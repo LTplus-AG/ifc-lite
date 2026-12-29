@@ -242,8 +242,16 @@ function buildRelationships(
   return builder.build();
 }
 
+const EMPTY_NODES: readonly ComposedNode[] = [];
+
 /** The entities directly below `node`: a node without a class, such as a plain transform, stands for the ones below it. */
 function nearestEntities(node: ComposedNode, pathToId: Map<string, number>): Iterable<ComposedNode> {
+  if (node.children.size === 0) return EMPTY_NODES;
+  if (node.children.size === 1) {
+    const only = node.children.values().next().value!;
+    if (only.path === node.path) return EMPTY_NODES;
+    if (pathToId.has(only.path)) return [only];
+  }
   const found = new Set<ComposedNode>();
   const visited = new Set<string>([node.path]);
   const pending = [node.children.values()];

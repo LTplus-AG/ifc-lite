@@ -191,15 +191,23 @@ export function createPoolSetup(host: SetupHost) {
           const mAxis = mliAxis.slice(), mCounts = mliLayerCounts.slice();
           const mDir = mliDirectionSense.slice(), mOff = mliOffset.slice();
           const mMatIds = mliLayerMaterialIds.slice(), mThick = mliLayerThicknesses.slice();
+          const gp = globalPlanColumns(evt, globalPlan);
+          const transfers: ArrayBuffer[] = [
+            rRepmaps.buffer, rTypeIds.buffer, rMappedPlan.buffer,
+            mIds.buffer, mAxis.buffer, mCounts.buffer, mDir.buffer, mOff.buffer, mMatIds.buffer, mThick.buffer,
+          ];
+          if (gp.mappedInstanceCounts && gp.mappedInstanceCounts.buffer instanceof ArrayBuffer) {
+            transfers.push(gp.mappedInstanceCounts.buffer);
+          }
           w.postMessage(
             {
               type: 'set-prepass-columns' as const,
               referencedRepmaps: rRepmaps, instantiatedTypeIds: rTypeIds,
-              mappedInstancePlan: rMappedPlan, ...globalPlanColumns(evt, globalPlan),
+              mappedInstancePlan: rMappedPlan, ...gp,
               mliElementIds: mIds, mliAxis: mAxis, mliLayerCounts: mCounts,
               mliDirectionSense: mDir, mliOffset: mOff, mliLayerMaterialIds: mMatIds, mliLayerThicknesses: mThick,
             },
-            [rRepmaps.buffer, rTypeIds.buffer, rMappedPlan.buffer, mIds.buffer, mAxis.buffer, mCounts.buffer, mDir.buffer, mOff.buffer, mMatIds.buffer, mThick.buffer],
+            transfers,
           );
         } catch (err) {
           prepassColumnsFailed = true;

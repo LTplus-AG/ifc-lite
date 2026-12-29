@@ -1,13 +1,5 @@
 # @ifc-lite/bcf
 
-## 6.2.3
-
-### Patch Changes
-
-- [#15474](https://github.com/LTplus-AG/ifc-lite/pull/15474) [`ea4aaf6`](https://github.com/LTplus-AG/ifc-lite/commit/ea4aaf68a852f3dcb1fd7768b86058f6a13992ec) Thanks [@louistrue](https://github.com/louistrue)! - Decode XML references once and keep viewpoint snapshots linked.
-- Updated dependencies [[`943022b`](https://github.com/LTplus-AG/ifc-lite/commit/943022bec77b8cc75a1d4b5625c3c258ce14b511)]:
-  - @ifc-lite/encoding@2.6.1
-
 ## 6.2.2
 
 ### Patch Changes

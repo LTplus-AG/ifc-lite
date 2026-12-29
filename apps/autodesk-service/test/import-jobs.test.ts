@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { harness, login, origin } from './handler-fixture.js';
 import type { NativeArtifactAdapter } from '../src/config.js';
 
@@ -66,6 +66,51 @@ describe('session-owned asynchronous native imports', () => {
     expect(busy.status).toBe(429);
     await artifact.arrayBuffer();
     expect((await h.handler(request(`imports/${id}/artifact`, a))).status).toBe(404);
+  });
+  it.each(['ordinary', 'shared'])('snapshots only the artifact window with %s backing (#15259)', async (backing) => {
+    const buffer = backing === 'shared' ? new SharedArrayBuffer(8) : new ArrayBuffer(8);
+    const bytes = Buffer.from(buffer, 2, 3);
+    new Uint8Array(buffer).fill(255);
+    bytes.set([3, 1, 4]);
+    const adapter: NativeArtifactAdapter = { kind: 'proposal', convert: async () => ({
+      revisionId: ref.revisionId, format: 'ifcx', bytes,
+    }) };
+    const { handler } = harness({ adapters: [adapter] });
+    try {
+      const auth = await sessionCsrf(handler, await login(handler));
+      const accepted = await handler(request('import', auth, 'POST', { kind: 'proposal', ref, region: 'EMEA' }));
+      expect(accepted.status).toBe(202);
+      const { id } = await accepted.json() as { id: string };
+      expect(await (await handler(request(`imports/${id}`, auth))).json()).toEqual({ state: 'ready' });
+
+      // Observe the backing store going into the real Response, which still copies its input.
+      let responseBytes: Uint8Array | undefined;
+      vi.stubGlobal('Response', new Proxy(Response, {
+        construct(target, args) {
+          if (args[0] instanceof Uint8Array) responseBytes = args[0];
+          return Reflect.construct(target, args);
+        },
+      }));
+      let claimed: Response;
+      try {
+        claimed = await handler(request(`imports/${id}/artifact`, auth));
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      bytes.fill(0);
+      expect(claimed.status).toBe(200);
+      expect(new Uint8Array(await claimed.arrayBuffer())).toEqual(new Uint8Array([3, 1, 4]));
+      expect(responseBytes?.byteLength).toBe(bytes.byteLength);
+      if (backing === 'shared') {
+        expect(responseBytes?.buffer).toBeInstanceOf(ArrayBuffer);
+      } else {
+        expect(responseBytes?.buffer).toBe(buffer);
+        expect(responseBytes?.byteOffset).toBe(bytes.byteOffset);
+      }
+      expect((await handler(request(`imports/${id}/artifact`, auth))).status).toBe(404);
+    } finally {
+      await handler.close();
+    }
   });
   it('bounds preparing jobs and retained artifacts until cancelled work settles', async () => {
     const d = deferred(); const h = harness({ adapters: [d.adapter], maxConcurrentImports: 2 });

@@ -18,7 +18,7 @@ import {
   opensLiteralOrComment,
   skipComment,
   skipTrivia,
-  upperKeywordByte,
+  upperKeywordByte, decodeAsciiUpper,
 } from './step-lexing.js';
 import { headerScan, skipOutsideRecord } from './step-header-quotes.js';
 import {
@@ -256,7 +256,7 @@ export class StepTokenizer {
         // `type === undefined` is implied by !cacheHitMatches, but naming it
         // here lets TS narrow `type` to `string` on the fall-through path.
         if (type === undefined || !cacheHitMatches) {
-          type = String.fromCharCode(...buf.subarray(typeStart, pos)).toUpperCase();
+          type = decodeAsciiUpper(buf, typeStart, pos);
           typeCache.set(cacheKey, type);
         }
 

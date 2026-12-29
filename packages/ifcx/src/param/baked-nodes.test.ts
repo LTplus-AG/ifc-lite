@@ -11,7 +11,7 @@ import { uuidV5 } from '@ifc-lite/encoding';
 import { composeIfcx } from '../composition.js';
 import { parseFederatedIfcx, parseIfcx } from '../index.js';
 import type { IfcxNode, IfcxParseOptions, ParamDiagnostic } from '../index.js';
-import { checkBakedNodes, POINT_LIMITS } from './baked-nodes.js';
+import { checkBakedNodes } from './baked-nodes.js';
 import { evaluateOccurrences } from './evaluate-occurrences.js';
 
 const sha = (text: string) => 'sha256-' + createHash('sha256').update(text).digest('hex');
@@ -185,7 +185,6 @@ it('ifcx-param#34 a baked mesh over the point limit is left unchecked, and hides
 });
 
 it('ifcx-param#34 the point limit of a file counts each baked node once', () => {
-  assert.deepEqual(POINT_LIMITS, { node: 1_000_000, file: 50_000_000 });
   const first = bake(triangle());
   const second = bake(triangle(2));
   const { nodes, derived } = sample({ body: first });

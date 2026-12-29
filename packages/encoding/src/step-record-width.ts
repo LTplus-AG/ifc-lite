@@ -37,6 +37,9 @@ export function stepRecordWidthRefusal(text: string, open: number): string | und
   let tokens = 0;
   // Whether the next character that is not trivia starts a value.
   let expectValue = true;
+  // Whether we are immediately after an identifier (e.g. `IFCLABEL`) whose
+  // opening `(` belongs to that typed value rather than starting a new token.
+  let afterTypeName = false;
   for (let i = open; i < text.length; i++) {
     const ch = text.charCodeAt(i);
     if (ch <= 0x20) continue;
@@ -47,30 +50,48 @@ export function stepRecordWidthRefusal(text: string, open: number): string | und
       continue;
     }
     if (ch === 0x29 /* ) */) {
-      if (depth === 0) return undefined;
+      if (depth === 0) {
+        // Count a trailing empty slot after a top-level comma (e.g. `(1,2,)`).
+        if (expectValue && attributes > 0) {
+          if (++tokens > MAX_STEP_RECORD_TOKENS) return refusal(MAX_STEP_RECORD_TOKENS, 'values');
+          if (++attributes > MAX_STEP_RECORD_ATTRIBUTES) {
+            return refusal(MAX_STEP_RECORD_ATTRIBUTES, 'attributes');
+          }
+        }
+        return undefined;
+      }
       depth--;
       expectValue = false;
+      afterTypeName = false;
       continue;
     }
     if (ch === 0x2c /* , */) {
+      afterTypeName = false;
       // An empty slot (`,,`) is still a slot the splitter would build.
       if (!expectValue) { expectValue = true; continue; }
     } else if (!expectValue) {
       // `(` after a type name opens its arguments; the name was counted.
-      if (ch === 0x28 /* ( */) { depth++; expectValue = true; }
-      continue;
+      // Adjacent `()()...` after `)` is NOT a type name and must be counted.
+      if (ch === 0x28 /* ( */) {
+        if (afterTypeName) { depth++; expectValue = true; afterTypeName = false; continue; }
+      } else {
+        continue;
+      }
     }
     if (++tokens > MAX_STEP_RECORD_TOKENS) return refusal(MAX_STEP_RECORD_TOKENS, 'values');
     if (depth === 0 && ++attributes > MAX_STEP_RECORD_ATTRIBUTES) {
       return refusal(MAX_STEP_RECORD_ATTRIBUTES, 'attributes');
     }
     if (ch === 0x2c) continue;
-    if (ch === 0x28) { depth++; continue; }
+    if (ch === 0x28) { depth++; expectValue = true; afterTypeName = false; continue; }
     expectValue = false;
     if (ch === 0x27 /* ' */) {
+      afterTypeName = false;
       const close = stepStringLiteralEnd(text, i);
       if (close < 0) return undefined;
       i = close - 1;
+    } else {
+      afterTypeName = true;
     }
   }
   return undefined;

@@ -4,9 +4,13 @@
 use ifc_lite_processing::style::SpecularMaterial;
 use ifc_lite_processing::ProcessingSink;
 
-pub(super) use crate::material_key::MaterialKey;
+pub(super) type MaterialKey = crate::material_key::Key<(i32, i32, i32, i32)>;
 
 impl MaterialKey {
+    pub(super) fn new(color: [f32; 4], finish: Option<SpecularMaterial>) -> Self {
+        Self::with_finish(crate::color_space::material_key(color), finish)
+    }
+
     pub(super) fn name(self) -> String {
         let (r, g, b, a) = self.color;
         let [metallic, roughness] = self.finish_bits();

@@ -29,7 +29,7 @@ import {
   type Ifc5LeftOutQuantity,
   type IfcSchemaVersion,
 } from '@ifc-lite/export';
-import { parseIfcxJson, type IfcxFile } from '@ifc-lite/ifcx';
+import { IfcxIntakeError, parseIfcxJson, readIfcxStack, type IfcxFile } from '@ifc-lite/ifcx';
 import {
   checkAgs4LocalSize,
   hasAgsExtension,
@@ -75,8 +75,10 @@ function decodeStrictUtf8(bytes: Uint8Array): string {
 function parseIfcx(bytes: Uint8Array, filePath: string): IfcxFile {
   let parsed: { header?: { ifcxVersion?: unknown }; data?: unknown };
   try {
-    parsed = parseIfcxJson(decodeStrictUtf8(bytes)) as typeof parsed;
+    [parsed] = readIfcxStack([{ content: bytes, label: `IFCX file ${filePath}` }],
+      ({ content }) => parseIfcxJson(decodeStrictUtf8(content)) as typeof parsed);
   } catch (err) {
+    if (err instanceof IfcxIntakeError) fatal(err.message);
     fatal(`Invalid IFCX file ${filePath}: ${err instanceof Error ? err.message : String(err)}`);
   }
   const version = parsed?.header?.ifcxVersion;

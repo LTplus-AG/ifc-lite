@@ -12,7 +12,7 @@ import { roundedPropertyValue, type Property, type PropertyValue } from '@ifc-li
 import { PROPERTY_TYPE_NAMES } from '@ifc-lite/ifcx';
 import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { dependentSnapshotWrites, cancelPriorQueued, withoutSelectedMembers, detachedMembers, omissionKey, omitProperty, SkippedRenames, UNSEEDED_SET, UNSHARED_NAME, unsharedSetReason } from './room-property-omissions';
+import { rejectedPropertyUnit, type propertyUnitsOf, dependentSnapshotWrites, cancelPriorQueued, withoutSelectedMembers, detachedMembers, omissionKey, omitProperty, SkippedRenames, UNSEEDED_SET, UNSHARED_NAME, unsharedSetReason } from './room-property-omissions';
 
 export const DUPLICATE_PROP_REASON = 'the set or property name appears more than once';
 export const LEGACY_ROOM_REASON = 'the shared model is from an older version, kept as in the file';
@@ -225,6 +225,7 @@ export interface FilteredReplayResult {
 }
 
 export function filterReplayedPropertyMutations(input: {
+  propertyUnits: ReturnType<typeof propertyUnitsOf>;
   rawEdits: readonly Mutation[];
   sourceEdit: (mutation: Mutation) => Mutation;
   sourceIdByRoomId: ReadonlyMap<number, number>;
@@ -353,6 +354,7 @@ export function filterReplayedPropertyMutations(input: {
       }
     }
 
+    const converted = input.sourceEdit(mutation);
     if (psetName && mutation.propName
       && (mutation.type === 'CREATE_PROPERTY' || mutation.type === 'UPDATE_PROPERTY' || mutation.type === 'DELETE_PROPERTY')) {
       const propName = mutation.propName;
@@ -361,6 +363,10 @@ export function filterReplayedPropertyMutations(input: {
         continue;
       }
       if (mutation.type === 'CREATE_PROPERTY' || mutation.type === 'UPDATE_PROPERTY') {
+        if (rejectedPropertyUnit(input.propertyUnits, converted.unit, converted.dataType ?? lastSeededProperty(originalPsets, psetName, propName)?.dataType)) {
+          omitProperty(omittedProperties, sourceId, psetName, 'unit cannot be written to STEP', propName);
+          continue;
+        }
         clearAfterReplay.delete(clearKey(sourceId, psetName, propName));
         omittedProperties.delete(omissionKey(sourceId, psetName, propName));
       }
@@ -381,12 +387,10 @@ export function filterReplayedPropertyMutations(input: {
         || (mutation.type === 'DETACH_PROPERTY_SET' && set.globalId !== mutation.setGlobalId)));
     }
 
-    // A detachment also pins the room's own set record. In the source file that
-    // id is another record, so the set's GlobalId alone selects it (#14641).
     // Room set deletions only address ordinary sets, so keep any same-named predefined set.
-    // Keep the room owner for retype and list provenance until this final conversion.
+    // Detachment selects by GlobalId because room record ids differ (#14641).
     mutations.push({
-      ...input.sourceEdit(mutation),
+      ...converted,
       ...(mutation.type === 'DELETE_PROPERTY_SET' ? { besidePredefined: true as const } : {}),
       modelId,
     });

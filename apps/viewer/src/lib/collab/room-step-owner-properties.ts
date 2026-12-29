@@ -11,7 +11,7 @@ import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
 import { findPropertyInSets } from '@ifc-lite/query';
 import { EXPLICIT_PROPERTY_SOURCE, propertyValueTypeFor, roomPropertyDeclaration } from './property-type';
 import type { RoomExportQuantities } from './room-export-quantities';
-import { canShareProperty, omitProperty, UNSEEDED_SET, UNSHARED_NAME, unsharedSetReason, type propertyUnitsOf } from './room-property-omissions';
+import { canShareProperty, rejectedPropertyUnit, omitProperty, UNSEEDED_SET, UNSHARED_NAME, unsharedSetReason, type propertyUnitsOf } from './room-property-omissions';
 import {
   DUPLICATE_PROP_REASON,
   LEGACY_ROOM_REASON,
@@ -129,8 +129,7 @@ export function reconcileOwnerProperties(
     }
     const own = original ?? findPropertyInSets(originalPsets, psetName, propName); // one without a value can have a unit (#14996)
     const { dataType, unit } = roomPropertyDeclaration(declaration?.dataType, value.unit, scalar, own, false, value.source === EXPLICIT_PROPERTY_SOURCE);
-    if (unit !== undefined && (typeof unit !== 'string' || !unit.trim()
-      || snapshot.propertyUnits.choose(unit, { measure: dataType ?? own?.dataType }).kind === 'unwritable')) {
+    if (rejectedPropertyUnit(snapshot.propertyUnits, unit, dataType ?? own?.dataType)) {
       omitProperty(omittedProperties, sourceId, psetName, 'unit cannot be written to STEP', propName);
       continue;
     }

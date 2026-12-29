@@ -325,6 +325,7 @@ export function roomStepExportSource(
     view, quantities, attributeOmissions, legacyProtectedNames, originalPsetsBySource, snapshotWrittenProps, omittedProperties,
   } = snapshot;
   const { mutations, clearAfterReplay } = filterReplayedPropertyMutations({
+    propertyUnits: snapshot.propertyUnits,
     rawEdits: quantities.takeEdits(roomView, liveEdits, sourceIdByRoomId),
     sourceEdit: mutation => sourceEdit(mutation, portable.dataStore, sourceIdByRoomId, roomView, portable.structuredPsets),
     sourceIdByRoomId,

@@ -20,6 +20,7 @@
 //! each level's recovery check in turn.
 use super::inner::{ProgramError, ProgramStage};
 use super::inner_cache::{CacheControl, CacheReply};
+use super::boolean::{fold_straight_points, is_boolean};
 use super::item::{ItemControl, ItemStep};
 use crate::processors::texture::ResolvedTextureMap;
 use crate::router::frame_parts::SourceParts;
@@ -145,7 +146,7 @@ impl ChildControl {
                 router.finish_mapped_boolean(item, mark);
                 Merging::Item(mesh)
             }
-            Self::Cache(_) => Merging::Styled(item.id, mesh),
+            Self::Cache(_) => Merging::Styled(item.id, mesh, is_boolean(item)),
         }
     }
 
@@ -167,8 +168,8 @@ enum Merging {
     Nested(Vec<Mesh>),
     /// A textured face set with its UVs (#961, #1781).
     Textured(u32, Mesh, Vec<f32>),
-    /// A styled plain item's mesh, kept under its own id.
-    Styled(u32, Mesh),
+    /// A styled plain item's mesh, kept under its own id, and whether it is a boolean.
+    Styled(u32, Mesh, bool),
 }
 
 enum Placing {
@@ -315,6 +316,20 @@ pub(super) struct MappingControl<'a> {
     /// The structural member the walk meshes for, whose items take the
     /// member rule (#9668). See [`Self::shares_sources`].
     member: Option<&'a ifc_lite_core::DecodedEntity>,
+    folding: Folding,
+}
+
+/// Whether the walk folds the straight edges of mapped booleans for the
+/// watertight cleanup (#14833). It does so in the source's own frame, where the
+/// points of an edge are still on one line; a mapping rounds them off it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Folding {
+    Off,
+    /// Each boolean of a styled source, on its own.
+    Items,
+    /// A merged occurrence whose source holds nothing but booleans: its items
+    /// are one mesh, so they are folded together or not at all.
+    Source,
 }
 
 impl<'a> MappingControl<'a> {
@@ -357,6 +372,8 @@ mod stop;
 
 #[path = "mapping_execute.rs"]
 mod execute;
+#[path = "mapping_place.rs"]
+mod place;
 #[path = "mapping_affine.rs"]
 mod affine;
 

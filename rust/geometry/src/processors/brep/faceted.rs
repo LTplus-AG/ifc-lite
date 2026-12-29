@@ -29,7 +29,8 @@ impl FacetedBrepProcessor {
     /// For infrastructure models with world-space coordinates (e.g. Y ≈ 6.2M),
     /// f32 only has ~0.5m precision. Subtracting RTC in f64 first brings
     /// values near origin where f32 has sub-mm precision, eliminating jitter.
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn triangulate_face(face: &FaceData, rtc: (f64, f64, f64)) -> FaceResult {
         use crate::triangulation::{
             calculate_polygon_normal, quad_split_3d, triangulate_planar_face,

@@ -20,6 +20,22 @@ import {
 } from '@/utils/aggregation';
 import { isPhysicalObjectType } from '@/lib/physical-objects';
 import { isProductTreeClass } from './productTreeClasses';
+import { activeTreeView } from './treeOverlay.js';
+
+const identityId = (expressId: number): number => expressId;
+const EMPTY_ID_SET: ReadonlySet<number> = new Set<number>();
+
+/** Hoist model membership and store lookup once per model-scoped tree walk. */
+export function createTreeGlobalIdResolver(
+  modelId: string,
+  models: Map<string, FederatedModel>,
+): (expressId: number) => number {
+  if (modelId === 'legacy' || !models.has(modelId)) {
+    return identityId;
+  }
+  const storeToGlobalId = useViewerStore.getState().toGlobalId;
+  return (expressId: number) => storeToGlobalId(modelId, expressId);
+}
 
 /** Resolve a model-local express id to the federated global id the tree uses. */
 export function resolveTreeGlobalId(
@@ -33,6 +49,8 @@ export function resolveTreeGlobalId(
 
   return useViewerStore.getState().toGlobalId(modelId, expressId);
 }
+
+export type ProductTreeClassification = 'render' | 'other' | 'exclude';
 
 /** Per-model view of "what renders" for the 3D-oriented class/type trees, with
  *  assemblies resolved to their `IfcRelAggregates` parts. */
@@ -54,6 +72,8 @@ export interface AssemblyGeometry {
    * geometry of its own).
    */
   isOther(typeName: string, expressId: number, globalId: number): boolean;
+  /** Single-pass equivalent of `renders() ? 'render' : isOther() ? 'other' : 'exclude'`. */
+  classify?(typeName: string, expressId: number, globalId: number): ProductTreeClassification;
   /** Geometry-bearing aggregated parts for a row whose own id carries none —
    *  what click / eye / isolate must act on instead (undefined if not an
    *  assembly, or if the row renders under its own id). `typeName` is the
@@ -101,41 +121,29 @@ export function makeAssemblyGeometry(
   view?: MutablePropertyView | null,
 ): AssemblyGeometry {
   const applyFilter = geometryKnown;
-  const knownGeometryIds = geometricIds ?? new Set<number>();
-  const relationships = ownedAggregationRelationships(dataStore, view);
-  const toGlobal = (expressId: number) => resolveTreeGlobalId(modelId, expressId, models);
+  const knownGeometryIds = geometricIds ?? EMPTY_ID_SET;
+  const activeView = activeTreeView(view);
+  const relationships = ownedAggregationRelationships(dataStore, activeView);
+  const toGlobal = createTreeGlobalIdResolver(modelId, models);
   const cache = new Map<number, boolean>();
   const isSpatial = (typeName: string) => isSpatialStructureType(IfcTypeEnumFromString(typeName));
+  const classify = (typeName: string, expressId: number, globalId: number): ProductTreeClassification => {
+    if (!isProductTreeClass(typeName)) return 'exclude';
+    const physical = isPhysicalObjectType(typeName);
+    if (!applyFilter) return physical ? 'render' : 'exclude';
+    if (knownGeometryIds.has(globalId)) return 'render';
+    if (!physical) return 'exclude';
+    return hasAggregatedGeometry(relationships, expressId, toGlobal, knownGeometryIds, cache)
+      ? 'render'
+      : 'other';
+  };
   return {
+    classify,
     renders(typeName, expressId, globalId) {
-      // The class test comes first and is independent of the geometry filter.
-      // While a model streams, `geometricIds` is still empty and the filter is
-      // inert — without a class test every parsed entity passed, so groups,
-      // zones, systems and the spatial chain appeared in the products trees
-      // until the first geometry batch landed, and a count read off the tab in
-      // that window counted them.
-      if (!isProductTreeClass(typeName)) return false;
-      // While the filter is inert nothing can be known to be meshless, so
-      // every physical object is listed optimistically and the set narrows as
-      // geometry arrives. The shown-but-not-counted classes earn their row by
-      // actually rendering, which is the whole reason they are shown — so a
-      // non-object never appears in the streaming window, which is where a
-      // count read off the tab used to pick up groups, zones and containers.
-      const physical = isPhysicalObjectType(typeName);
-      if (!applyFilter) return physical;
-      if (knownGeometryIds.has(globalId)) return true;
-      if (!physical) return false;
-      return hasAggregatedGeometry(relationships, expressId, toGlobal, knownGeometryIds, cache);
+      return classify(typeName, expressId, globalId) === 'render';
     },
     isOther(typeName, expressId, globalId) {
-      // Mirrors `renders` exactly, but isolates the ONE branch that means
-      // "belongs here, but has no shape" rather than "belongs here" or
-      // "doesn't belong at all" — see the interface doc above.
-      if (!applyFilter) return false;
-      if (!isProductTreeClass(typeName)) return false;
-      if (knownGeometryIds.has(globalId)) return false;
-      if (!isPhysicalObjectType(typeName)) return false;
-      return !hasAggregatedGeometry(relationships, expressId, toGlobal, knownGeometryIds, cache);
+      return classify(typeName, expressId, globalId) === 'other';
     },
     parts(expressId, typeName) {
       if (!relationships) return undefined;
@@ -161,8 +169,18 @@ export function makeAssemblyGeometry(
 export function partsOrOwnIds(rows: readonly { globalId: number; parts?: number[] }[]): number[] {
   const out: number[] = [];
   const seen = new Set<number>();
-  for (const row of rows) {
-    for (const id of row.parts && row.parts.length > 0 ? row.parts : [row.globalId]) {
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const parts = row.parts;
+    if (parts && parts.length > 0) {
+      for (let j = 0; j < parts.length; j++) {
+        const id = parts[j];
+        if (seen.has(id)) continue;
+        seen.add(id);
+        out.push(id);
+      }
+    } else {
+      const id = row.globalId;
       if (seen.has(id)) continue;
       seen.add(id);
       out.push(id);

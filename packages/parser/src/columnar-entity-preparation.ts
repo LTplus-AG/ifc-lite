@@ -12,12 +12,17 @@ import { compactEntityIndexFromColumns } from './compact-entity-index-transport.
 import { buildCompactEntityIndexAsync } from './compact-entity-index.js';
 import { LazyByTypeMap } from './lazy-by-type-map.js';
 import { selectEntityColumns } from './select-entity-columns.js';
-import { getInheritanceChain, isKnownType } from './ifc-schema.js';
+import {
+  isElementEntityType,
+  isGroupEntityType,
+  isKnownEntityType,
+  isSpatialEntityType,
+} from './worker-schema-facts.js';
 import {
   GEOMETRY_TYPES, SPATIAL_TYPES, getHierarchyRelTypes, PROPERTY_REL_TYPES,
   PROPERTY_ENTITY_TYPES, PROPERTY_CONTAINER_TYPES, ASSOCIATION_REL_TYPES, isIfcTypeLikeEntity,
   REPORTED_HELPER_TYPES,
-  REL_TYPE_MAP, SECONDARY_REL_TYPE_MAP,
+  REL_TYPE_MAP, SECONDARY_REL_TYPE_MAP, isRootDescendantType,
 } from './columnar-parser-indexes.js';
 import { reportedRecords } from './record-width.js';
 import { buildDropCensus, type DropCensus, type DropCategory } from './drop-census.js';
@@ -40,12 +45,11 @@ export type ColumnarEntityInput = EntityRef[] | ScannedEntityColumns;
 let rootDerivationVerified = false;
 export function assertRootDerivationIsLive(): void {
   if (rootDerivationVerified) return;
-  const chain = getInheritanceChain('IFCWALL').map(c => c.toUpperCase());
-  if (!chain.includes('IFCROOT')) {
+  if (!isRootDescendantType('IFCWALL')) {
     throw new Error(
       'IfcRoot-descendant retention (#4204) derives from the schema registry, and its ' +
-      "sanity check failed: getInheritanceChain('IFCWALL') did not reach IFCROOT " +
-      `(got: [${chain.join(', ')}]). This would silently CAT_SKIP every IfcRoot ` +
+      "sanity check failed: isRootDescendantType('IFCWALL') did not reach IFCROOT. " +
+      'This would silently CAT_SKIP every IfcRoot ' +
       'descendant instead of retaining it — refusing to parse rather than drop entities silently.'
     );
   }
@@ -126,44 +130,25 @@ export async function prepareColumnarEntities(
   // Keep both: the schema-derived check for its added coverage, the
   // `IFCREL` prefix as the safety net for names the registry can't
   // resolve.
-  const ROOT_TYPES = new Set(['IFCROOT']);
-
-  // IfcGroup family (IfcZone, IfcSystem, IfcDistributionSystem,
-  // IfcBuildingSystem, IfcDistributionCircuit, …). These are NOT
-  // IfcProduct subtypes, so without an explicit branch they fall through
-  // to CAT_SKIP and never enter the EntityTable — leaving their Name
-  // unresolvable (`getName` → '') and making them invisible to
-  // `getByType`. The Relationships card then shows "Group #<id>" and the
-  // lens/lists can't surface them. Route them into their own bucket so we
-  // can extract Name/LongName/ObjectType for the group label (#1075).
-  const GROUP_ROOTS = new Set(['IFCGROUP']);
-
   // Category constants for the lookup cache
   const CAT_SKIP = 0, CAT_SPATIAL = 1, CAT_GEOMETRY = 2, CAT_HIERARCHY_REL = 3,
         CAT_PROPERTY_REL = 4, CAT_PROPERTY_ENTITY = 5, CAT_ASSOCIATION_REL = 6,
         CAT_TYPE_OBJECT = 7, CAT_RELEVANT = 8, CAT_GROUP = 9;
 
-
-  /** Returns true if `upper` (already uppercased) is a subtype of any type in `set`. */
-  function isSubtypeOfAny(upper: string, set: Set<string>): boolean {
-      const chain = getInheritanceChain(upper);
-      return chain.some(ancestor => set.has(ancestor.toUpperCase()));
-  }
-
   const hierarchyRelTypes = getHierarchyRelTypes();
 
   function getCategory(upper: string): number {
-    if (SPATIAL_TYPES.has(upper) || isSubtypeOfAny(upper, SPATIAL_TYPES)) return CAT_SPATIAL;
-    if (GEOMETRY_TYPES.has(upper) || isSubtypeOfAny(upper, GEOMETRY_TYPES)) return CAT_GEOMETRY;
+    if (SPATIAL_TYPES.has(upper) || isSpatialEntityType(upper)) return CAT_SPATIAL;
+    if (GEOMETRY_TYPES.has(upper) || isElementEntityType(upper)) return CAT_GEOMETRY;
     if (hierarchyRelTypes.has(upper)) return CAT_HIERARCHY_REL;
     if (PROPERTY_REL_TYPES.has(upper)) return CAT_PROPERTY_REL;
     if (PROPERTY_ENTITY_TYPES.has(upper)) return CAT_PROPERTY_ENTITY;
     if (ASSOCIATION_REL_TYPES.has(upper)) return CAT_ASSOCIATION_REL;
     if (isIfcTypeLikeEntity(upper)) return CAT_TYPE_OBJECT;
-    if (isSubtypeOfAny(upper, GROUP_ROOTS)) return CAT_GROUP;
+    if (isGroupEntityType(upper)) return CAT_GROUP;
     if (
       RELEVANT_NON_PRODUCT_HELPERS.has(upper)
-      || isSubtypeOfAny(upper, ROOT_TYPES)
+      || isRootDescendantType(upper)
       || upper.startsWith('IFCREL')
     ) return CAT_RELEVANT;
     return CAT_SKIP;
@@ -241,15 +226,12 @@ export async function prepareColumnarEntities(
     }
 
     censusCategoryByType.set(upper, CAT_LABELS[cat]);
-    censusKnownByType.set(upper, isKnownType(upper));
-    // Same inheritance walk `isSubtypeOfAny` uses above, reused here to
+    censusKnownByType.set(upper, isKnownEntityType(upper));
+    // Same IfcRoot ancestry check `getCategory` uses above, reused here to
     // tell "a resource record with no GlobalId" (never IfcRoot) apart
     // from "an entity with its own identity that still got dropped" —
     // see ClassCensusEntry.isRootDescendant in drop-census.ts.
-    censusRootDescendantByType.set(
-      upper,
-      getInheritanceChain(upper).some(ancestor => ancestor.toUpperCase() === 'IFCROOT'),
-    );
+    censusRootDescendantByType.set(upper, isRootDescendantType(upper));
     if (upper.startsWith('IFCREL')) {
       censusRelSeenTypes.add(upper);
       // Being admitted to `relationshipRefs` is not the same as being

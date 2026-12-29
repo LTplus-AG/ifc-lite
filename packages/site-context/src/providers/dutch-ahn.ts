@@ -5,7 +5,7 @@
 import { BudgetedFetcher } from '@ifc-lite/tiles3d';
 import type { ContextDatasetDescriptor } from '../catalog/types.js';
 import type { ContextSnapshot, ContextSnapshotLayer } from '../snapshot-types.js';
-import { interpolateTerrainGaps } from '../terrain-gaps.js';
+import { countMissing, interpolateTerrainGaps, shareOf } from '../terrain-gaps.js';
 import { buildTerrainMeshes, sampleTerrain, type TerrainGrid } from '../terrain-mesh.js';
 import { boundedBlocks } from './bounded-blocks.js';
 import { DUTCH_BANDS, type DutchContextBounds } from './dutch-catalog.js';
@@ -130,9 +130,6 @@ async function readRaster(window: SampleWindow, url: string, options: DutchTerra
   }
 }
 
-const share = (part: number, whole: number) => part / whole < 0.01 ? 'Less than 1 %' : `${Math.round(100 * part / whole)} %`;
-const countMissing = (values: Float32Array) => values.reduce((count, value) => count + Number(!Number.isFinite(value)), 0);
-
 /** Cut the area out of a raster that starts at `read`. Samples the raster does not have stay missing. */
 function cutArea(values: Float32Array, { width, height, read, origin, resolution }: SampleWindow): TerrainGrid {
   const area = new Float32Array(width * height).fill(NaN);
@@ -171,7 +168,7 @@ export async function loadDutchTerrain(options: DutchTerrainOptions): Promise<Co
   if (!chunks.length) throw new Error('The Dutch terrain model (AHN) has no ground in this area.');
 
   const dataset = DUTCH_TERRAIN_DATASET;
-  const reasons = open ? [`${share(open, grid.values.length)} of this area has no ground in the AHN and stays open, for example wide water or land outside the Netherlands.`] : [];
+  const reasons = open ? [`${shareOf(open, grid.values.length)} of this area has no ground in the AHN and stays open, for example wide water or land outside the Netherlands.`] : [];
   const interpolated = unmeasured - open;
   const received: DutchContextBounds = [origin.x, origin.y - (height - 1) * resolution, origin.x + (width - 1) * resolution, origin.y];
   const layer: ContextSnapshotLayer = {
@@ -179,7 +176,7 @@ export async function loadDutchTerrain(options: DutchTerrainOptions): Promise<Co
     issues: [
       ...reasons.map(message => ({ code: 'ahn-ground-missing', severity: 'warning' as const, message, count: open })),
       ...(interpolated ? [{ code: 'ahn-ground-interpolated', severity: 'warning' as const, count: interpolated,
-        message: `${share(interpolated, grid.values.length)} of the ground was not measured, mostly under buildings and on water. It is interpolated between the ground around it, across at most ${MAX_GAP} m.` }] : []),
+        message: `${shareOf(interpolated, grid.values.length)} of the ground was not measured, mostly under buildings and on water. It is interpolated between the ground around it, across at most ${MAX_GAP} m.` }] : []),
     ],
     coverage: { status: open ? 'partial' : 'complete', requestedExtent: [...bounds], receivedExtent: open ? null : [...received], reasons },
     provenance: { samplingMetres: resolution, width, height, interpolatedSamples: interpolated, missingSamples: open, maxInterpolatedGapMetres: MAX_GAP },

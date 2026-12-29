@@ -153,20 +153,51 @@ opt-level = "z"
 [profile.wasm-core.package.quick-xml]
 opt-level = "z"
 [profile.wasm-core.package.serde_json]
-opt-level = "s"
+opt-level = "z"
+[profile.wasm-core.package.serde]
+opt-level = "z"
+[profile.wasm-core.package.serde_core]
+opt-level = "z"
 [profile.wasm-core.package.serde-wasm-bindgen]
 opt-level = "z"
+[profile.wasm-core.package.itoa]
+opt-level = "z"
+[profile.wasm-core.package.zmij]
+opt-level = "z"
 
+# Image decoders (IfcBlobTexture only, off cold geometry paths) and deflate/checksum
+# leaves: size-optimize aggressively in core WASM without touching native release.
 [profile.wasm-core.package.png]
-opt-level = "s"
+opt-level = "z"
 [profile.wasm-core.package.jpeg-decoder]
-opt-level = "s"
+opt-level = "z"
 [profile.wasm-core.package.flate2]
-opt-level = "s"
+opt-level = "z"
 [profile.wasm-core.package.miniz_oxide]
-opt-level = "s"
+opt-level = "z"
 [profile.wasm-core.package.fdeflate]
-opt-level = "s"
+opt-level = "z"
+[profile.wasm-core.package.crc32fast]
+opt-level = "z"
+[profile.wasm-core.package.simd-adler32]
+opt-level = "z"
+[profile.wasm-core.package.adler2]
+opt-level = "z"
+[profile.wasm-core.package.zlib-rs]
+opt-level = "z"
+
+# Cold exact-predicate fallback crates: hot exact paths use Shewchuk
+# (`geometry-predicates`), directed f64 intervals, native `FixedInt<K>` limbs,
+# and `bnum` (kept at `-O3` for per-triangle `I256` kernel-grid/facet-weld ops);
+# `num-bigint`/`num-rational`/`num-integer` serve only rare Tier-4 fallbacks.
+[profile.wasm-core.package.num-bigint]
+opt-level = "z"
+[profile.wasm-core.package.num-rational]
+opt-level = "z"
+[profile.wasm-core.package.num-integer]
+opt-level = "z"
+
+# Cold runtime, panic, async-stream, tracing, and JS interop leaves.
 [profile.wasm-core.package.sha2]
 opt-level = "z"
 [profile.wasm-core.package.regex]
@@ -181,7 +212,29 @@ opt-level = "z"
 opt-level = "z"
 [profile.wasm-core.package.wasm-bindgen]
 opt-level = "z"
+[profile.wasm-core.package.wasm-bindgen-shared]
+opt-level = "z"
 [profile.wasm-core.package.web-sys]
+opt-level = "z"
+[profile.wasm-core.package.console_error_panic_hook]
+opt-level = "z"
+[profile.wasm-core.package.futures-core]
+opt-level = "z"
+[profile.wasm-core.package.futures-util]
+opt-level = "z"
+[profile.wasm-core.package.futures-task]
+opt-level = "z"
+[profile.wasm-core.package.futures-channel]
+opt-level = "z"
+[profile.wasm-core.package.futures-io]
+opt-level = "z"
+[profile.wasm-core.package.futures-sink]
+opt-level = "z"
+[profile.wasm-core.package.tracing]
+opt-level = "z"
+[profile.wasm-core.package.tracing-core]
+opt-level = "z"
+[profile.wasm-core.package.once_cell]
 opt-level = "z"
 
 # Lazy secondary WASM extras profile (`packages/wasm/pkg-extras`): exporters,

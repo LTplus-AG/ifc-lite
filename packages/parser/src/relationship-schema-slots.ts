@@ -1,42 +1,19 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { getCanonicalEntityName } from './schema-entity-name.js';
 
 /**
  * Schema-derived relationship attribute slots (#4205).
  *
- * `extractRelFast` (`columnar-parser-relationships.ts`) used to dispatch on a
- * hand-written `typeUpper === 'IFCREL...'` ladder, one branch per STEP
- * keyword, each hardcoding which attribute index carried `RelatingX` and
- * which carried `RelatedY`. Every `IfcRelationship` subtype not in that
- * ladder fell through to a "default" branch that assumed positions 4/5 —
- * wrong for several real subtypes — or was never routed to `extractRelFast`
- * at all (the hand-written gate sets in `columnar-parser-indexes.ts`).
- *
- * This module derives the same information from the codegen-generated
- * schema registries instead: EXPRESS `IfcRelationship` subtypes normally
- * name their two graph-relevant attributes `RelatingX` (a single reference)
- * and `RelatedY` (a single reference or a list). IFC2X3 IfcRelCoversSpaces
- * predates that naming pair but still declares two ordered reference slots,
- * which the same schema walk can derive. Walking
- * `allAttributes` (root → leaf, the same order the STEP file writes them
- * in) and picking out the first `Relating*`/`Related*` attribute whose
- * EXPRESS type is an entity or a select (never an enum or a defined
- * primitive type — `IfcRelConnectsPathElements.RelatingPriorities` is an
- * `IfcInteger` LIST and `RelatingConnectionType` an enum; neither is a
- * reference) gives the exact byte position to scan to, for every subtype
- * across every bundled schema version, without a per-type table.
+ * Carries the compact slot-plan table and concrete `IfcRelationship` lists
+ * derived from the bundled IFC2X3, IFC4, and IFC4X3 EXPRESS registries so
+ * `parser.worker.ts` does not need to bundle the 487 KB full registries just
+ * to resolve relationship endpoints. `relationship-schema-slots.test.ts`
+ * and `parser-worker-trim3-parity.test.ts` pin every row against the full
+ * decoded registries and `apps/server/tests/golden/relationship-slots.json`.
  */
 
-import {
-    getSchemaRegistryForVersion,
-    type SchemaVersionWithRegistry,
-    type SchemaRegistry,
-} from './generated/schema-registry-by-version.js';
-import { CONCRETE_RELATIONSHIP_TYPES as CONCRETE_RELATIONSHIP_TYPES_IFC4 } from './generated/schema-registry.js';
-import { CONCRETE_RELATIONSHIP_TYPES as CONCRETE_RELATIONSHIP_TYPES_IFC4X3 } from './generated/ifc4x3/schema-registry.js';
-import { CONCRETE_RELATIONSHIP_TYPES as CONCRETE_RELATIONSHIP_TYPES_IFC2X3 } from './generated/ifc2x3/schema-registry.js';
+import type { SchemaVersionWithRegistry } from './generated/schema-registry-by-version.js';
 
 /** One relating/related attribute's position and cardinality. */
 interface RelationshipSlot {
@@ -58,103 +35,6 @@ export interface RelationshipSlotPlan {
     related: RelationshipSlot;
 }
 
-// GlobalId, OwnerHistory, Name, Description — every IfcRoot descendant,
-// IfcRelationship included, starts with exactly these 4.
-const ROOT_ATTR_COUNT = 4;
-
-// Most-featured schema first: an IFC4X3-only class (IfcRelPositions,
-// IfcRelAdheresToElement, …) must resolve even though the parser's own
-// codegen pin (`./generated/schema-registry.ts`) is IFC4. A class present
-// in more than one bundled version (the overwhelming majority) has an
-// identical attribute layout in every version that declares it, so which
-// one answers first does not matter for those.
-const VERSIONS: readonly SchemaVersionWithRegistry[] = ['IFC4X3', 'IFC4', 'IFC2X3'];
-
-/** A reference-typed EXPRESS attribute points at an entity or a SELECT —
- *  never at an enum or a defined type aliasing a primitive (IfcLabel,
- *  IfcInteger, IfcLengthMeasure, …).
- *
- * `registry.selects` must be checked BEFORE `registry.types`: a SELECT
- * declaration (`TYPE IfcProductSelect = SELECT (...)`) is recorded in
- * *both* — `registry.types['IfcProductSelect']` holds its literal EXPRESS
- * source (`'SELECT (IfcProduct, ...)'`), the same dict slot every plain
- * primitive alias (`IfcLabel`, `IfcInteger`) occupies. Checking `.types`
- * first misclassified every select-typed `Relating*`/`Related*` attribute
- * as a non-reference — `IfcRelDeclares.RelatingContext`/
- * `RelatedDefinitions` (`IfcContext`/`IfcDefinitionSelect`) resolved to no
- * plan at all, caught by `relationship-schema-slots.test.ts` and the
- * `IfcRelDeclares` case in `relationship-subtype-coverage.test.ts`. */
-function isReferenceType(registry: SchemaRegistry, typeName: string): boolean {
-    if (Object.prototype.hasOwnProperty.call(registry.selects, typeName)) return true;
-    if (Object.prototype.hasOwnProperty.call(registry.enums, typeName)) return false;
-    if (Object.prototype.hasOwnProperty.call(registry.types, typeName)) return false;
-    return true;
-}
-
-/** True when a reference-typed attribute can appear in STEP as a
- *  parenthesised aggregate `(#a,#b)` rather than a bare `#id` — NOT because
- *  the attribute itself is declared LIST/SET/ARRAY (that case is already
- *  covered by `attr.isList/isSet/isArray`), but because it is a SELECT one
- *  of whose alternatives is a defined TYPE that is itself an aggregate.
- *
- *  `IfcRelDefinesByProperties.RelatingPropertyDefinition` is the
- *  motivating case: typed `IfcPropertySetDefinitionSelect = SELECT
- *  (IfcPropertySetDefinition, IfcPropertySetDefinitionSet)`, and
- *  `IfcPropertySetDefinitionSet` is `TYPE ... = SET [1:?] OF
- *  IfcPropertySetDefinition` — a defined type, not an entity, so a value
- *  of that alternative is written inline as `(#20,#21)` with no entity
- *  line of its own. `attr.isList` is false here (the ATTRIBUTE is not
- *  declared as a list — only one alternative of its select is), so it
- *  alone cannot see this. Recurses through nested selects (depth-capped)
- *  since a select's alternatives can themselves be selects.
- *
- *  Same order-of-checks trap as {@link isReferenceType}: `registry.types`
- *  ALSO holds every select's own name (mapped to its literal `SELECT (...)`
- *  source), so `registry.selects` must be checked first or a select name
- *  passed in here would resolve against its own entry in `.types` instead
- *  of recursing into its alternatives. */
-function resolvesToAggregate(registry: SchemaRegistry, typeName: string, depth = 0): boolean {
-    if (depth > 4) return false;
-    if (Object.prototype.hasOwnProperty.call(registry.selects, typeName)) {
-        return registry.selects[typeName].some((alt) => resolvesToAggregate(registry, alt, depth + 1));
-    }
-    if (Object.prototype.hasOwnProperty.call(registry.enums, typeName)) return false;
-    if (Object.prototype.hasOwnProperty.call(registry.types, typeName)) {
-        return /^\s*(LIST|SET|ARRAY|BAG)\b/i.test(registry.types[typeName]);
-    }
-    return false;
-}
-
-function computeSlotPlan(registry: SchemaRegistry, entityName: string): RelationshipSlotPlan | undefined {
-    const meta = registry.entities[entityName];
-    const allAttrs = meta?.allAttributes;
-    if (!allAttrs || allAttrs.length <= ROOT_ATTR_COUNT) return undefined;
-
-    const relatingCandidates: RelationshipSlot[] = [];
-    const relatedCandidates: RelationshipSlot[] = [];
-    for (let i = ROOT_ATTR_COUNT; i < allAttrs.length; i++) {
-        const attr = allAttrs[i];
-        if (!isReferenceType(registry, attr.type)) continue;
-        const slot: RelationshipSlot = {
-            index: i - ROOT_ATTR_COUNT,
-            isList: attr.isList || attr.isSet || attr.isArray || resolvesToAggregate(registry, attr.type),
-        };
-        if (attr.name.startsWith('Relating')) relatingCandidates.push(slot);
-        else if (attr.name.startsWith('Related')) relatedCandidates.push(slot);
-    }
-    let relating = relatingCandidates[0];
-    let related = relatedCandidates[0];
-    // IFC2X3 IfcRelCoversSpaces predates the Relating*/Related* naming pair:
-    // its two endpoints are RelatedSpace (single) and RelatedCoverings (set).
-    // Derive that exceptional shape from the schema's two reference slots,
-    // without a relationship-name table.
-    if (!relating && relatedCandidates.length >= 2) {
-        [relating, related] = relatedCandidates;
-    }
-    if (!relating || !related) return undefined;
-    return { relating, related };
-}
-
 /**
  * What the byte reader (`extractRelFast`) needs per class: the two slots in
  * the order they are written, and the position of the class's last declared
@@ -169,6 +49,86 @@ export interface RelationshipReadPlan {
     lastIndex: number;
 }
 interface RelationshipReadSlot extends RelationshipSlot { relating: boolean }
+
+/** [relatingIndex, relatingIsList, relatedIndex, relatedIsList, lastIndex] (post-IfcRoot 0-based). */
+type CompactPlanTuple = readonly [number, 0 | 1, number, 0 | 1, number];
+
+const VERSIONS: readonly SchemaVersionWithRegistry[] = ['IFC4X3', 'IFC4', 'IFC2X3'];
+
+/** Relationship classes with identical slot plans across IFC2X3, IFC4, and IFC4X3. */
+const COMMON_PLANS: Readonly<Record<string, CompactPlanTuple>> = {
+    IFCRELAGGREGATES: [0, 0, 1, 1, 1],
+    IFCRELASSIGNSTOACTOR: [2, 0, 0, 1, 3],
+    IFCRELASSIGNSTOCONTROL: [2, 0, 0, 1, 2],
+    IFCRELASSIGNSTOGROUP: [2, 0, 0, 1, 2],
+    IFCRELASSIGNSTOPROCESS: [2, 0, 0, 1, 3],
+    IFCRELASSIGNSTOPRODUCT: [2, 0, 0, 1, 2],
+    IFCRELASSIGNSTORESOURCE: [2, 0, 0, 1, 2],
+    IFCRELASSOCIATESAPPROVAL: [1, 0, 0, 1, 1],
+    IFCRELASSOCIATESCLASSIFICATION: [1, 0, 0, 1, 1],
+    IFCRELASSOCIATESCONSTRAINT: [2, 0, 0, 1, 2],
+    IFCRELASSOCIATESDOCUMENT: [1, 0, 0, 1, 1],
+    IFCRELASSOCIATESLIBRARY: [1, 0, 0, 1, 1],
+    IFCRELASSOCIATESMATERIAL: [1, 0, 0, 1, 1],
+    IFCRELCONNECTSELEMENTS: [1, 0, 2, 0, 2],
+    IFCRELCONNECTSPATHELEMENTS: [1, 0, 2, 0, 6],
+    IFCRELCONNECTSPORTS: [0, 0, 1, 0, 2],
+    IFCRELCONNECTSPORTTOELEMENT: [0, 0, 1, 0, 1],
+    IFCRELCONNECTSSTRUCTURALACTIVITY: [0, 0, 1, 0, 1],
+    IFCRELCONNECTSSTRUCTURALMEMBER: [0, 0, 1, 0, 5],
+    IFCRELCONNECTSWITHECCENTRICITY: [0, 0, 1, 0, 6],
+    IFCRELCONNECTSWITHREALIZINGELEMENTS: [1, 0, 2, 0, 4],
+    IFCRELCONTAINEDINSPATIALSTRUCTURE: [1, 0, 0, 1, 1],
+    IFCRELCOVERSBLDGELEMENTS: [0, 0, 1, 1, 1],
+    IFCRELCOVERSSPACES: [0, 0, 1, 1, 1],
+    IFCRELDEFINESBYTYPE: [1, 0, 0, 1, 1],
+    IFCRELFILLSELEMENT: [0, 0, 1, 0, 1],
+    IFCRELFLOWCONTROLELEMENTS: [1, 0, 0, 1, 1],
+    IFCRELNESTS: [0, 0, 1, 1, 1],
+    IFCRELPROJECTSELEMENT: [0, 0, 1, 0, 1],
+    IFCRELREFERENCEDINSPATIALSTRUCTURE: [1, 0, 0, 1, 1],
+    IFCRELSERVICESBUILDINGS: [0, 0, 1, 1, 1],
+    IFCRELSPACEBOUNDARY: [0, 0, 1, 0, 4],
+    IFCRELVOIDSELEMENT: [0, 0, 1, 0, 1],
+};
+
+/** Relationship classes scoped to a subset of schemas or with version-specific layouts. */
+const VERSION_PLANS: Readonly<Record<string, Partial<Record<SchemaVersionWithRegistry, CompactPlanTuple>>>> = {
+    IFCRELADHERESTOELEMENT: { IFC4X3: [0, 0, 1, 1, 1] },
+    IFCRELASSIGNSTASKS: { IFC2X3: [2, 0, 0, 1, 3] },
+    IFCRELASSIGNSTOGROUPBYFACTOR: { IFC4X3: [2, 0, 0, 1, 3], IFC4: [2, 0, 0, 1, 3] },
+    IFCRELASSIGNSTOPROJECTORDER: { IFC2X3: [2, 0, 0, 1, 2] },
+    IFCRELASSOCIATESAPPLIEDVALUE: { IFC2X3: [1, 0, 0, 1, 1] },
+    IFCRELASSOCIATESPROFILEDEF: { IFC4X3: [1, 0, 0, 1, 1] },
+    IFCRELASSOCIATESPROFILEPROPERTIES: { IFC2X3: [1, 0, 0, 1, 3] },
+    IFCRELCONNECTSSTRUCTURALELEMENT: { IFC2X3: [0, 0, 1, 0, 1] },
+    IFCRELDECLARES: { IFC4X3: [0, 0, 1, 1, 1], IFC4: [0, 0, 1, 1, 1] },
+    IFCRELDECOMPOSES: { IFC2X3: [0, 0, 1, 1, 1] },
+    IFCRELDEFINESBYOBJECT: { IFC4X3: [1, 0, 0, 1, 1], IFC4: [1, 0, 0, 1, 1] },
+    IFCRELDEFINESBYPROPERTIES: { IFC4X3: [1, 1, 0, 1, 1], IFC4: [1, 1, 0, 1, 1], IFC2X3: [1, 0, 0, 1, 1] },
+    IFCRELDEFINESBYTEMPLATE: { IFC4X3: [1, 0, 0, 1, 1], IFC4: [1, 0, 0, 1, 1] },
+    IFCRELINTERACTIONREQUIREMENTS: { IFC2X3: [4, 0, 3, 0, 4] },
+    IFCRELINTERFERESELEMENTS: { IFC4X3: [0, 0, 1, 0, 5], IFC4: [0, 0, 1, 0, 4] },
+    IFCRELOCCUPIESSPACES: { IFC2X3: [2, 0, 0, 1, 3] },
+    IFCRELOVERRIDESPROPERTIES: { IFC2X3: [1, 0, 0, 1, 2] },
+    IFCRELPOSITIONS: { IFC4X3: [0, 0, 1, 1, 1] },
+    IFCRELSCHEDULESCOSTITEMS: { IFC2X3: [2, 0, 0, 1, 2] },
+    IFCRELSEQUENCE: { IFC4X3: [0, 0, 1, 0, 4], IFC4: [0, 0, 1, 0, 4], IFC2X3: [0, 0, 1, 0, 3] },
+    IFCRELSPACEBOUNDARY1STLEVEL: { IFC4X3: [0, 0, 1, 0, 5], IFC4: [0, 0, 1, 0, 5] },
+    IFCRELSPACEBOUNDARY2NDLEVEL: { IFC4X3: [0, 0, 1, 0, 6], IFC4: [0, 0, 1, 0, 6] },
+};
+
+function buildReadPlan(tuple: CompactPlanTuple): RelationshipReadPlan {
+    const relatingSlot: RelationshipSlot = { index: tuple[0], isList: tuple[1] === 1 };
+    const relatedSlot: RelationshipSlot = { index: tuple[2], isList: tuple[3] === 1 };
+    const relating: RelationshipReadSlot = { ...relatingSlot, relating: true };
+    const related: RelationshipReadSlot = { ...relatedSlot, relating: false };
+    return {
+        slots: { relating: relatingSlot, related: relatedSlot },
+        order: relating.index < related.index ? [relating, related] : [related, relating],
+        lastIndex: tuple[4],
+    };
+}
 
 const PLAN_CACHE = new Map<string, RelationshipReadPlan | undefined>();
 
@@ -195,39 +155,33 @@ export function getRelationshipReadPlan(
     const cached = PLAN_CACHE.get(cacheKey);
     if (cached !== undefined || PLAN_CACHE.has(cacheKey)) return cached;
 
-    let plan: RelationshipReadPlan | undefined;
-    const versions = VERSIONS.includes(schemaVersion as SchemaVersionWithRegistry)
-        ? [schemaVersion as SchemaVersionWithRegistry]
-        : VERSIONS;
-    for (const version of versions) {
-        const registry = getSchemaRegistryForVersion(version);
-        const canonical = getCanonicalEntityName(registry, typeUpper);
-        if (!canonical) continue;
-        const slots = computeSlotPlan(registry, canonical);
-        if (!slots) continue;
-        const relating = { ...slots.relating, relating: true };
-        const related = { ...slots.related, relating: false };
-        plan = {
-            slots,
-            order: relating.index < related.index ? [relating, related] : [related, relating],
-            lastIndex: (registry.entities[canonical]?.allAttributes?.length ?? 0) - 1 - ROOT_ATTR_COUNT,
-        };
-        break;
+    const key = typeUpper.toUpperCase();
+    let tuple: CompactPlanTuple | undefined;
+    if (Object.hasOwn(COMMON_PLANS, key)) {
+        tuple = COMMON_PLANS[key];
+    } else if (Object.hasOwn(VERSION_PLANS, key)) {
+        const byVersion = VERSION_PLANS[key];
+        const versions = VERSIONS.includes(schemaVersion as SchemaVersionWithRegistry)
+            ? [schemaVersion as SchemaVersionWithRegistry]
+            : VERSIONS;
+        for (const version of versions) {
+            const candidate = byVersion[version];
+            if (candidate !== undefined) {
+                tuple = candidate;
+                break;
+            }
+        }
     }
+    const plan = tuple !== undefined ? buildReadPlan(tuple) : undefined;
     PLAN_CACHE.set(cacheKey, plan);
     return plan;
 }
 
-// Generated with each registry (`@ifc-lite/codegen`'s `concreteRelationshipTypes`,
-// the walk this module used to run over the decoded registries: every
-// non-abstract entity whose ancestry reaches `IfcRelationship`, in registry
-// order). Reading the lists decodes no registry; `scripts/check-codegen-sync.mjs`
-// keeps them in step with the schemas, and `relationship-schema-slots.test.ts`
-// runs the walk over the decoded registries as their oracle.
+/** Concrete (non-abstract) `IfcRelationship` subtype STEP keywords per schema, in registry order. */
 const CONCRETE_TYPES_BY_VERSION: Record<SchemaVersionWithRegistry, readonly string[]> = {
-    IFC2X3: CONCRETE_RELATIONSHIP_TYPES_IFC2X3,
-    IFC4: CONCRETE_RELATIONSHIP_TYPES_IFC4,
-    IFC4X3: CONCRETE_RELATIONSHIP_TYPES_IFC4X3,
+    IFC2X3: ['IFCRELAGGREGATES', 'IFCRELASSIGNSTASKS', 'IFCRELASSIGNSTOACTOR', 'IFCRELASSIGNSTOCONTROL', 'IFCRELASSIGNSTOGROUP', 'IFCRELASSIGNSTOPROCESS', 'IFCRELASSIGNSTOPRODUCT', 'IFCRELASSIGNSTOPROJECTORDER', 'IFCRELASSIGNSTORESOURCE', 'IFCRELASSOCIATES', 'IFCRELASSOCIATESAPPLIEDVALUE', 'IFCRELASSOCIATESAPPROVAL', 'IFCRELASSOCIATESCLASSIFICATION', 'IFCRELASSOCIATESCONSTRAINT', 'IFCRELASSOCIATESDOCUMENT', 'IFCRELASSOCIATESLIBRARY', 'IFCRELASSOCIATESMATERIAL', 'IFCRELASSOCIATESPROFILEPROPERTIES', 'IFCRELCONNECTSELEMENTS', 'IFCRELCONNECTSPATHELEMENTS', 'IFCRELCONNECTSPORTTOELEMENT', 'IFCRELCONNECTSPORTS', 'IFCRELCONNECTSSTRUCTURALACTIVITY', 'IFCRELCONNECTSSTRUCTURALELEMENT', 'IFCRELCONNECTSSTRUCTURALMEMBER', 'IFCRELCONNECTSWITHECCENTRICITY', 'IFCRELCONNECTSWITHREALIZINGELEMENTS', 'IFCRELCONTAINEDINSPATIALSTRUCTURE', 'IFCRELCOVERSBLDGELEMENTS', 'IFCRELCOVERSSPACES', 'IFCRELDEFINESBYPROPERTIES', 'IFCRELDEFINESBYTYPE', 'IFCRELFILLSELEMENT', 'IFCRELFLOWCONTROLELEMENTS', 'IFCRELINTERACTIONREQUIREMENTS', 'IFCRELNESTS', 'IFCRELOCCUPIESSPACES', 'IFCRELOVERRIDESPROPERTIES', 'IFCRELPROJECTSELEMENT', 'IFCRELREFERENCEDINSPATIALSTRUCTURE', 'IFCRELSCHEDULESCOSTITEMS', 'IFCRELSEQUENCE', 'IFCRELSERVICESBUILDINGS', 'IFCRELSPACEBOUNDARY', 'IFCRELVOIDSELEMENT'],
+    IFC4: ['IFCRELAGGREGATES', 'IFCRELASSIGNSTOACTOR', 'IFCRELASSIGNSTOCONTROL', 'IFCRELASSIGNSTOGROUP', 'IFCRELASSIGNSTOGROUPBYFACTOR', 'IFCRELASSIGNSTOPROCESS', 'IFCRELASSIGNSTOPRODUCT', 'IFCRELASSIGNSTORESOURCE', 'IFCRELASSOCIATESAPPROVAL', 'IFCRELASSOCIATESCLASSIFICATION', 'IFCRELASSOCIATESCONSTRAINT', 'IFCRELASSOCIATESDOCUMENT', 'IFCRELASSOCIATESLIBRARY', 'IFCRELASSOCIATESMATERIAL', 'IFCRELCONNECTSELEMENTS', 'IFCRELCONNECTSPATHELEMENTS', 'IFCRELCONNECTSPORTTOELEMENT', 'IFCRELCONNECTSPORTS', 'IFCRELCONNECTSSTRUCTURALACTIVITY', 'IFCRELCONNECTSSTRUCTURALMEMBER', 'IFCRELCONNECTSWITHECCENTRICITY', 'IFCRELCONNECTSWITHREALIZINGELEMENTS', 'IFCRELCONTAINEDINSPATIALSTRUCTURE', 'IFCRELCOVERSBLDGELEMENTS', 'IFCRELCOVERSSPACES', 'IFCRELDECLARES', 'IFCRELDEFINESBYOBJECT', 'IFCRELDEFINESBYPROPERTIES', 'IFCRELDEFINESBYTEMPLATE', 'IFCRELDEFINESBYTYPE', 'IFCRELFILLSELEMENT', 'IFCRELFLOWCONTROLELEMENTS', 'IFCRELINTERFERESELEMENTS', 'IFCRELNESTS', 'IFCRELPROJECTSELEMENT', 'IFCRELREFERENCEDINSPATIALSTRUCTURE', 'IFCRELSEQUENCE', 'IFCRELSERVICESBUILDINGS', 'IFCRELSPACEBOUNDARY', 'IFCRELSPACEBOUNDARY1STLEVEL', 'IFCRELSPACEBOUNDARY2NDLEVEL', 'IFCRELVOIDSELEMENT'],
+    IFC4X3: ['IFCRELADHERESTOELEMENT', 'IFCRELAGGREGATES', 'IFCRELASSIGNSTOACTOR', 'IFCRELASSIGNSTOCONTROL', 'IFCRELASSIGNSTOGROUP', 'IFCRELASSIGNSTOGROUPBYFACTOR', 'IFCRELASSIGNSTOPROCESS', 'IFCRELASSIGNSTOPRODUCT', 'IFCRELASSIGNSTORESOURCE', 'IFCRELASSOCIATESAPPROVAL', 'IFCRELASSOCIATESCLASSIFICATION', 'IFCRELASSOCIATESCONSTRAINT', 'IFCRELASSOCIATESDOCUMENT', 'IFCRELASSOCIATESLIBRARY', 'IFCRELASSOCIATESMATERIAL', 'IFCRELASSOCIATESPROFILEDEF', 'IFCRELCONNECTSELEMENTS', 'IFCRELCONNECTSPATHELEMENTS', 'IFCRELCONNECTSPORTTOELEMENT', 'IFCRELCONNECTSPORTS', 'IFCRELCONNECTSSTRUCTURALACTIVITY', 'IFCRELCONNECTSSTRUCTURALMEMBER', 'IFCRELCONNECTSWITHECCENTRICITY', 'IFCRELCONNECTSWITHREALIZINGELEMENTS', 'IFCRELCONTAINEDINSPATIALSTRUCTURE', 'IFCRELCOVERSBLDGELEMENTS', 'IFCRELCOVERSSPACES', 'IFCRELDECLARES', 'IFCRELDEFINESBYOBJECT', 'IFCRELDEFINESBYPROPERTIES', 'IFCRELDEFINESBYTEMPLATE', 'IFCRELDEFINESBYTYPE', 'IFCRELFILLSELEMENT', 'IFCRELFLOWCONTROLELEMENTS', 'IFCRELINTERFERESELEMENTS', 'IFCRELNESTS', 'IFCRELPOSITIONS', 'IFCRELPROJECTSELEMENT', 'IFCRELREFERENCEDINSPATIALSTRUCTURE', 'IFCRELSEQUENCE', 'IFCRELSERVICESBUILDINGS', 'IFCRELSPACEBOUNDARY', 'IFCRELSPACEBOUNDARY1STLEVEL', 'IFCRELSPACEBOUNDARY2NDLEVEL', 'IFCRELVOIDSELEMENT'],
 };
 
 const CONCRETE_TYPES_CACHE = new Map<SchemaVersionWithRegistry, ReadonlySet<string>>();
@@ -238,8 +192,10 @@ export function getConcreteRelationshipTypes(version: SchemaVersionWithRegistry)
     const cached = CONCRETE_TYPES_CACHE.get(version);
     if (cached) return cached;
     if (!Object.prototype.hasOwnProperty.call(CONCRETE_TYPES_BY_VERSION, version)) {
-        // Unknown version: the registry lookup throws its usual error.
-        getSchemaRegistryForVersion(version);
+        throw new Error(
+            `getSchemaRegistryForVersion(${JSON.stringify(version)}): no codegen-generated registry exists for ` +
+                `this schema version. Supported versions: ${Object.keys(CONCRETE_TYPES_BY_VERSION).join(', ')}.`,
+        );
     }
     const result: ReadonlySet<string> = new Set(CONCRETE_TYPES_BY_VERSION[version]);
     CONCRETE_TYPES_CACHE.set(version, result);

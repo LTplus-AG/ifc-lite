@@ -10,6 +10,7 @@
  * Writer for building binary buffers
  */
 export class BufferWriter {
+  private stringEncoder?: TextEncoder;
   private chunks: Uint8Array[] = [];
   private currentChunk: Uint8Array;
   private view: DataView;
@@ -87,8 +88,8 @@ export class BufferWriter {
   }
 
   writeString(str: string): void {
-    const encoder = new TextEncoder();
-    const bytes = encoder.encode(str);
+    this.stringEncoder ??= new TextEncoder();
+    const bytes = this.stringEncoder.encode(str);
     this.writeUint32(bytes.length);
     this.writeBytes(bytes);
   }
@@ -172,6 +173,7 @@ export class ArrayArena {
  */
 export class BufferReader {
   private view: DataView;
+  private stringDecoder?: TextDecoder;
   private bytes: Uint8Array;
   private offset: number = 0;
   /** When set, 4-byte arrays are copied into it instead of one ArrayBuffer each. */
@@ -323,8 +325,9 @@ export class BufferReader {
   readString(): string {
     const length = this.readUint32();
     const bytes = this.readBytes(length);
-    const decoder = new TextDecoder();
-    return decoder.decode(bytes);
+    // Non-streaming decode resets UTF-8 and BOM handling for each field.
+    this.stringDecoder ??= new TextDecoder();
+    return this.stringDecoder.decode(bytes);
   }
 
   /** Skip to alignment boundary */

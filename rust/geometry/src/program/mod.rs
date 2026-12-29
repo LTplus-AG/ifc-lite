@@ -4,6 +4,7 @@
 
 pub(crate) mod constructor;
 mod boolean;
+pub(crate) use boolean::is_boolean;
 mod execute;
 mod inner;
 // Refs #7955: first cross-crate consumer.

@@ -12,7 +12,8 @@ const MAX_ASPECT: f64 = 1.0e5;
 impl Mesh {
     /// Remove triangle indices that reference vertices beyond the positions array.
     /// This prevents panics from malformed IFC data (e.g. Revit exports with invalid indices).
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn validate_indices(&mut self) {
         let vertex_count = self.positions.len() / 3;
         if vertex_count == 0 {

@@ -6,6 +6,7 @@ import { solarReviewFr } from './fr/solar-review';
 import type { Catalogue } from '../registry';
 import { paramDefinitionFr } from './fr/param-definition';
 import { siteLayersFr } from './fr/site-layers';
+import { siteIssuesFr } from './fr/site-issues';
 import { noticesFr } from './fr/notices';
 import { editRefusalsFr } from './fr/edit-refusals';
 import { featureRefusalsFr } from './fr/feature-refusals';
@@ -120,6 +121,7 @@ export default {
   ...lcaPanelFr,
   ...paramDefinitionFr,
   ...siteLayersFr,
+  ...siteIssuesFr,
   ...noticesFr,
   ...editRefusalsFr,
   ...featureRefusalsFr,

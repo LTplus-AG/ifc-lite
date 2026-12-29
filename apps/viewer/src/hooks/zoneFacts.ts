@@ -25,7 +25,6 @@ import { isAnalysisStale } from '@/hooks/useAnalysisStaleness';
 import { entityUnitContexts, type EntityUnits } from '@/lib/units/entity-project-units';
 import { zoneResultSource } from '@/lib/zones/result-source';
 import {
-  assertNoDisplacedStoredModels,
   captureZoneWaitPin,
   finalizeZoneExecution,
   waitZoneReads,
@@ -277,7 +276,6 @@ export function freshZoneApportionmentEntry(
 
 export function ensureZoneApportionment(zoneSet: ZoneSet) {
   const state = useViewerStore.getState();
-  assertNoDisplacedStoredModels(state);
   return freshZoneApportionmentEntry(state, zoneSet) ?? computeZoneApportionmentNow(zoneSet);
 }
 
@@ -285,7 +283,7 @@ export function ensureZoneApportionment(zoneSet: ZoneSet) {
 export async function ensureZoneApportionmentAsync(zoneSet: ZoneSet, signal?: AbortSignal) {
   const pin = captureZoneWaitPin(zoneSet, signal);
   const waited = await waitZoneReads(pin, signal);
-  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { checkDisplaced: true });
+  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited);
   const liveSet = settled.zoneSet!;
   return freshZoneApportionmentEntry(useViewerStore.getState(), liveSet) ?? computeZoneApportionmentAsync(liveSet, signal);
 }

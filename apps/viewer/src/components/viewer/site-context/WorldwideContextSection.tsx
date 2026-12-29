@@ -15,6 +15,7 @@ import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useViewerStore } from '@/store';
+import { crsLabel, useEpsgIndex } from '@/hooks/useEpsgIndex';
 import { SITE_CONTEXT_RADII, siteContextCategoryFor, type SiteContextRadius } from '@/store/slices/siteContextSlice';
 import type { FederationAddModelOptions } from '@/hooks/modelLoadOptions';
 import { CONTEXT_VISUAL_STYLES, type ContextVisualStyle } from '@/lib/site-context/context-lookdev';
@@ -44,6 +45,7 @@ import { RegionalCoverageSummary } from './RegionalCoverageSummary';
 import { RestoreContextBuildings } from './ContextBuildingVisibility';
 import { StreetscapeCredit, StreetscapeReach } from './StreetscapeCredit';
 import { StreetscapePlanView } from './StreetscapePlanView';
+import { useHeightLabel } from './useHeightLabel';
 import { WorldContextToggle } from './WorldContextToggle';
 
 const STYLE_LABEL_KEY = {
@@ -61,6 +63,7 @@ const MASSING_OPTIONS = [
 const GROUND_NOTICES = [
   ['ahn-ground-interpolated', 'siteContext.worldwide.groundInterpolated'],
   ['ahn-ground-missing', 'siteContext.worldwide.groundMissing'],
+  ['bev-ground-missing', 'siteContext.worldwide.groundMissing'],
 ] as const;
 const KINDS = ['terrain', 'buildings'] as const;
 const SOURCE_KEY = {
@@ -76,6 +79,8 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
   onConfirmVerticalDatum?: (verticalCrs: string) => void;
 }) {
   const { t } = useTranslation();
+  const heightLabel = useHeightLabel();
+  const epsg = useEpsgIndex();
   const models = useViewerStore(s => s.models);
   const categories = useViewerStore(s => s.siteContextCategories);
   const visualStyle = useViewerStore(s => s.siteContextVisualStyle);
@@ -133,15 +138,15 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
       {plan && (
         <>
           <p className="text-xs text-muted-foreground">
-            {plan.lat.toFixed(4)}°, {plan.lon.toFixed(4)}° · {plan.crs}{plan.verticalCrs && ` / ${plan.verticalCrs}`}
+            {plan.lat.toFixed(4)}°, {plan.lon.toFixed(4)}° · {plan.crs}{plan.verticalCrs && ` / ${crsLabel(epsg, heightLabel(plan.verticalCrs))}`}
           </p>
           {!plan.verticalCrs && <p className="text-xs text-warn">{t('siteContext.worldwide.heightRequired')}</p>}
           {onConfirmVerticalDatum && !!plan.heightReferences?.length && (
             <div className="space-y-1" data-testid="worldwide-confirm-height">
               <div className="flex flex-wrap gap-1">
                 {plan.heightReferences.map(crs => (
-                  <Button key={crs} type="button" size="sm" variant="outline" className="h-6 px-2 text-2xs" disabled={busy} onClick={() => onConfirmVerticalDatum(crs)}>
-                    {t('siteContext.worldwide.confirmHeight', { crs })}
+                  <Button key={crs} type="button" size="sm" variant="outline" className="h-auto min-h-6 whitespace-normal px-2 py-0.5 text-left text-2xs" disabled={busy} onClick={() => onConfirmVerticalDatum(crs)}>
+                    {t('siteContext.worldwide.confirmHeight', { crs: crsLabel(epsg, heightLabel(crs)) })}
                   </Button>
                 ))}
               </div>
@@ -165,6 +170,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
               const source = loadedFrom(kind);
               const unavailable = plan.unavailable.includes(kind);
               const planned = plannedFrom(kind);
+              const within = source && !source.approximate && !planned ? undefined : plan.detailedWithin[kind];
               const standIn = source?.approximate ? undefined : planned?.fallback;
               // The category forgets its credits when a load starts, while its layer is still in the scene.
               const shown = inScene(kind)?.attribution ?? [];
@@ -205,6 +211,11 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
                       {t('siteContext.worldwide.next', { source: t(SOURCE_KEY[kind][planned.approximatePreview ? 'approximate' : 'measured']) })}{unconfirmed}
                     </p>
                   )}
+                  {within && (
+                    <p className="text-2xs text-foreground break-words" data-testid={`worldwide-detailed-within-${kind}`}>
+                      {t('siteContext.worldwide.detailedWithin', { source: t(SOURCE_KEY[kind].measured), radius: within })}
+                    </p>
+                  )}
                   {unavailable && (
                     <div className="space-y-1">
                       <p className="text-2xs text-warn">{t('siteContext.worldwide.sourceUnavailable')}</p>
@@ -214,6 +225,8 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
                   {source?.standsIn && <p className="text-2xs text-warn">{t('siteContext.worldwide.standsIn')}</p>}
                   {GROUND_NOTICES.map(([code, key]) => inScene(kind)?.issues.some(issue => issue.code === code)
                     && <p key={code} className="text-2xs text-warn">{t(key)}</p>)}
+                  {inScene(kind)?.issues.some(issue => issue.code === 'bev-heights-converted') && plan.verticalCrs
+                    && <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.heightsConverted', { crs: crsLabel(epsg, heightLabel(plan.verticalCrs)) })}</p>}
                   {result && !(result.status === 'idle' && (unplacedIssue || emptyAreaIssue)) && (
                     <output className="block text-2xs text-muted-foreground">{t(`siteContext.status.${result.status}`)}</output>
                   )}

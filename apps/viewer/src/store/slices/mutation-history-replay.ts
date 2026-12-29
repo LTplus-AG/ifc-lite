@@ -24,6 +24,7 @@ import { applyRedoToView, applyUndoToView } from './mutation-history-apply.js';
 import { inverseMutationTargets, markReverted, pruneInverseMutationTargets } from './mutation-inverse-registry.js';
 import { newMutationBatchId, withMutationBatchTags } from './mutation-batch-tags.js';
 import { remeshForBatch } from '@/lib/remesh/remesh-registry.js';
+import { takeGap } from './mutation-history-gap.js';
 import { moveChangeSetEntries, recordHistory } from './mutation-history-record.js';
 import { isGeorefMutation } from './mutation-history-prune.js';
 import { applyMapConversionOrigin, getGeorefFieldOrigin, previousGeorefValue, type MapConversionField } from './georef-explicit-notes.js';
@@ -31,6 +32,7 @@ import { getModelForRef, isLegacyMutationRef } from '@/sdk/adapters/model-compat
 import { transientMutationDenialReason } from '../mutation-permission.js';
 import { toast } from '@/components/ui/toast';
 import { resolve } from '@/i18n/registry';
+import { collabNotice } from '@/lib/collab/collab-notices.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 import { mirrorTreeMoves, storeySourcesBeforeReplay } from '@/lib/collab/room-tree-moves.js';
 import { treeBefore } from '@/lib/collab/tree-relations.js';
@@ -111,6 +113,7 @@ import { prepareUnlinkReplay } from './mutation-room-slots.js';
 export function replayHistory(get: Get, set: Set, api: StoreApi<ViewerState>, modelId: string, direction: Direction): void {
   if (transientMutationDenialReason()) return;
   const state = get();
+  if (takeGap(state[stackKeys(direction).source].get(modelId))) return set({ collabGeometryNotice: collabNotice.stepGone(direction) });
   const session = state.collabSession && roomSlotFor(state, modelId) ? state.collabSession : null;
   const replay = () => {
     const store = session && getModelForRef(state, modelId)?.ifcDataStore, view = session && state.getMutationView(modelId);

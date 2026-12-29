@@ -13,13 +13,11 @@ import {
   keepsFlatMeshesStored,
   mergeStoredFlatMeshes,
   ModelShapesChangedError,
-  ModelShapesUnreadableError,
   readStoredFlatMeshes,
   shapeEdits,
   shapesEditedSince,
   type ShapeEdits,
 } from '@/lib/geometry-backing/stored-flat-meshes';
-import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
 import { placementSnapshot, placementSnapshotIsCurrent } from '@/lib/model-placement/placement-snapshot';
 import { displayedTranslation } from '@/lib/model-placement/state';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
@@ -44,7 +42,6 @@ interface GuardedClashModel {
   readonly edits: ShapeEdits;
   readonly place: ReturnType<typeof placementSnapshot>;
   readonly levelOffsets: AppliedLevelOffsetEntry;
-  readonly usesStoredCoords: boolean;
 }
 
 function sameModelLevelOffsets(before: AppliedLevelOffsetEntry, now: AppliedLevelOffsetEntry): boolean {
@@ -228,7 +225,6 @@ export function resolveClashElementOnDemand(ref: ClashElementRef): ResolvedFocus
 export function captureClashPairGuard(
   refA: ClashElementRef,
   refB: ClashElementRef,
-  storedCoordModels?: ReadonlySet<string>,
   liveOperands: readonly GuardedLiveOperand[] = [],
 ): ClashPairGuard {
   const state = useViewerStore.getState();
@@ -249,7 +245,6 @@ export function captureClashPairGuard(
       edits: shapeEdits(state, modelId),
       place: placementSnapshot(state, [modelId], false),
       levelOffsets: state.appliedEntityLevelOffsets.get(modelId),
-      usesStoredCoords: Boolean(storedCoordModels?.has(modelId) && keepsFlatMeshesStored(model)),
     });
   }
   return {
@@ -265,9 +260,6 @@ export function assertClashPairCurrent(guard: ClashPairGuard): void {
   for (const entry of guard.models) {
     const now = state.models.get(entry.model.id);
     if (!now || now.ifcDataStore !== entry.model.ifcDataStore) throw new ModelShapesChangedError(entry.model);
-    if (entry.usesStoredCoords && storedShapesDisplaced(state, entry.model)) {
-      throw new ModelShapesUnreadableError(entry.model, undefined, 'modelLoad.shapesDisplaced');
-    }
     if (now.geometryResult !== entry.geometryResult) throw new ModelShapesChangedError(entry.model);
     const meshes = now.geometryResult?.meshes;
     if (meshes !== entry.meshes || (meshes?.length ?? 0) !== entry.meshCount) throw new ModelShapesChangedError(entry.model);

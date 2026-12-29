@@ -109,15 +109,18 @@ A recipient with the **Editor** role can add walls, slabs, columns and other
 elements with the modelling tools. They are written in the schema and the
 length unit of the shared file and stand in the frame of their storey, so the
 owner's IFC export has them like elements the owner added. Editors can place
-doors, windows and openings in walls whose placement and body the room
-contains. The opening follows the wall when it moves. Only the person who
-shared the file can place slab openings. Editors can assign materials and
-types to their new elements even after the room refreshes.
+doors, windows and openings in walls, and openings in slabs, whose placement
+and body the room contains. The opening follows the wall or slab when it
+moves. Rooms shared with an older version do not contain the bodies of the
+slabs: the tools say so, and the file has to be shared again in a new room.
+Only the person who shared the file can place openings in the planes of a
+roof. Editors can assign materials and types to their new elements even after
+the room refreshes.
 
-If a colleague deletes the wall, replaces its placement or changes its body
+If a colleague deletes the wall or slab, replaces its placement or changes its body
 (even by editing the existing solid), the room keeps the opening and its door
 or window under their original paths. A notice names the hidden item. The IFC
-export omits it and lists it in the warnings. Undoing the wall change restores
+export omits it and lists it in the warnings. Undoing the change restores
 the same paths. A joiner can download a
 STEP file only if the room also has a portable source covering its edits.
 `IfcOwnerHistory` references to people, organisations and applications are

@@ -24,6 +24,7 @@ import { totalYupOffset } from '@/lib/geo/coordinate-frame';
 import { restartCrsNetwork } from '@/lib/geo/crs-network';
 import { resolveProjectionId } from '@/lib/geo/reproject';
 import { useViewerStore } from '@/store';
+import { SITE_CONTEXT_RADII, type SiteContextRadius } from '@/store/slices/siteContextSlice';
 import { configuredContextServices, contextServiceCapabilities, footprintGroundPolicy } from './context-services';
 import { declarableHeightReferences } from './regional-coverage';
 import { registerSiteContextCleanup } from './session-cleanup';
@@ -50,6 +51,8 @@ export interface WorldwideContextPlanResult {
   layers: WorldwideLayer[];
   /** Kinds whose detailed source could not be placed; the planned layer, if any, is the approximate one. */
   unavailable: WorldwideLayer['kind'][];
+  /** The widest radius at which a detailed source serves a kind that only has the approximate one, or none, here. */
+  detailedWithin: Partial<Record<WorldwideLayer['kind'], SiteContextRadius>>;
   streetscape: StreetscapeQueries;
   /** Where the street plan asks for what its own services leave out. */
   streetscapeFallback: StreetscapeArea;
@@ -147,6 +150,7 @@ export async function resolveWorldwideContextPlan(
   const heightReferences = declarableHeightReferences(own.spatialReference, geoBounds, height);
   const capabilities = [...DEFAULT_CAPABILITIES, ...contextServiceCapabilities()];
   const unreachable = new Set<WorldwideLayer['kind']>();
+  const detailedWithin: WorldwideContextPlanResult['detailedWithin'] = {};
   const configured = configuredContextServices();
   // Read by the browser itself, so it needs no declared height system; an operator's own service does.
   const isBrowserDirect = (d: Dataset) => (d.adapterId === GLOBAL_ELEVATION_ADAPTER_ID && !configured.elevation) || (d.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID && !configured.footprints);
@@ -174,7 +178,11 @@ export async function resolveWorldwideContextPlan(
         choice.providerId === dataset.providerId && choice.datasetId === dataset.datasetId))) continue;
       try {
         const extent = await layerBounds(dataset, cell, geoBounds, radiusMetres, requestBoxes);
-        if (!extent) continue;
+        if (!extent) {
+          const within = await widestRadius(dataset, cell, geoBounds, radiusMetres);
+          if (within && within > (detailedWithin[kind] ?? 0)) detailedWithin[kind] = within;
+          continue;
+        }
         const candidate: WorldwideLayer = { kind, dataset, bounds: extent, ...(isApproximate(dataset) ? { approximatePreview: true } : {}) };
         if (preferred) { preferred.fallback = candidate; break; }
         preferred = candidate;
@@ -190,9 +198,10 @@ export async function resolveWorldwideContextPlan(
     radius: radiusMetres, cell, project: (target, radius) => projectedBox(cell, radius, target),
   });
   if (cache && streetscape.unplaced.length) cache.expires = 0;
+  for (const layer of layers) if (!layer.approximatePreview) delete detailedWithin[layer.kind];
   const unavailable = [...unreachable].filter(kind => layers.every(layer => layer.kind !== kind || layer.approximatePreview));
   return captureSiteContextAnchorInputs(modelId).placement === inputs.placement
-    ? { lon, lat, crs, projectedCenter: [projected[0], projected[1]], verticalCrs, heightReferences, bounds: geoBounds, area: { cell, radius: radiusMetres, projected: requestBoxes }, placementKey: inputs.placement, layers, unavailable,
+    ? { lon, lat, crs, projectedCenter: [projected[0], projected[1]], verticalCrs, heightReferences, bounds: geoBounds, area: { cell, radius: radiusMetres, projected: requestBoxes }, placementKey: inputs.placement, layers, unavailable, detailedWithin,
         streetscape, streetscapeFallback: streetscapeArea(cell, radiusMetres, 'osm') }
     : null;
 }
@@ -206,6 +215,14 @@ async function layerBounds(dataset: Dataset, cell: RequestBox, wgs84: RequestBox
   const box = projected[crs] ??= await projectedBox(cell, radius, crs);
   const [west, south, east, north] = box;
   return Math.max(east - west, north - south) <= adapter.maxWidth ? box : null;
+}
+
+/** The widest radius on offer below `radius` that `dataset` serves around the cell. */
+async function widestRadius(dataset: Dataset, cell: RequestBox, wgs84: RequestBox, radius: number): Promise<SiteContextRadius | null> {
+  for (const smaller of SITE_CONTEXT_RADII.filter(offered => offered < radius).sort((a, b) => b - a)) {
+    if (await layerBounds(dataset, cell, wgs84, smaller, {})) return smaller;
+  }
+  return null;
 }
 
 export function buildThreeDBagAreaRequestFile(bounds: [number, number, number, number]): File {

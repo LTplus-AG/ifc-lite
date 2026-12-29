@@ -226,10 +226,13 @@ impl ClippingProcessor {
         let mut planned = plans::build_with_cache(
             buckets, &shared.merged_bucket_keys, &supported, length_unit_scale, usage, subs.baseline_plans(),
         );
-        let output = candidates::emit(&mut planned, buckets, &supported)?;
+        let retry_ok = preserve_folds && matches!(usage, ConsolidationUse::BooleanOperand);
+        let output = candidates::emit(
+            Some(mesh), &mut planned, buckets, &supported, retry_ok, length_unit_scale,
+        )?;
         if output.is_empty() { return None; }
         subs.dropped.append(&mut planned.dropped);
-        let output = candidates::prefer_raw_if_cleaner(mesh, output, buckets, &supported);
+        subs.retried |= planned.retried;
         // Fold retention may leave the fold's own boundary open, never the rest
         // of the host: where it does, the fold-free result is the better one.
         // The fold-free consolidation is the same call in both checks below, so
@@ -285,10 +288,14 @@ impl ClippingProcessor {
             let baseline = subs.run(mesh, length_unit_scale,
                 supported.has_connected_patch, preserve_folds, usage, false);
             // An already closed ordinary boundary needs no source-cell rescue.
-            if crate::exact_topology::strict_closed_mesh(&baseline) { return Some(ConsolidationOutcome::established(baseline)); }
+            let baseline_closed = crate::exact_topology::strict_closed_mesh(&baseline);
+            if baseline_closed && !subs.retried { return Some(ConsolidationOutcome::established(baseline)); }
             let exact = crate::exact_topology::strict_closed_mesh(&output);
             let certified = !supported_cells::has_uncertified_needle(&output, &supported);
             let public = preservation::public_weld_closed(&output);
+            // The retry closes by moving corners onto the seam (#14833), so it
+            // gives way to certified cells that are closed as they are.
+            if baseline_closed && !(exact && certified && public) { return Some(ConsolidationOutcome::established(baseline)); }
             // Connected thin patches change the input to subsequent boolean
             // cuts. A partial boundary improvement cannot certify that input
             // (#8051): require closure before adopting a connected rescue.
@@ -310,6 +317,7 @@ impl ClippingProcessor {
             {
                 return Some(ConsolidationOutcome::established(baseline));
             }
+            subs.retried = false; // the retried baseline is not the result
         }
         let mut output = recovery::retry_closed_input(
             mesh, output, buckets, planned, length_unit_scale, &supported, prism_host,

@@ -14,6 +14,7 @@ import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { encodeContextSnapshotGlb } from '@ifc-lite/site-context';
 import { IfcAPI, initSync } from '@ifc-lite/wasm';
+import { assertIssuesTranslated } from '@/test/translated-issues';
 import { decodeThreeDBagArea } from './threeDBagAreaDecode';
 
 const wasmPath = fileURLToPath(new URL('../../../../../packages/wasm/pkg/ifc-lite_bg.wasm', import.meta.url));
@@ -111,6 +112,8 @@ test('surfaces the decoder refuses, and buildings the service left out, make the
   assert.match(said, /refused 1 source surfaces/);
   assert.match(said, /reported 2 matches .* returned 1 unique parent buildings/);
   assert.deepEqual(layer.issues.filter(issue => issue.code === '3dbag-area-partial').map(issue => issue.message), layer.coverage.reasons);
+  // The decoder's own remark on a single surface stays in English.
+  assertIssuesTranslated(layer.issues.filter(issue => issue.code === '3dbag-area-partial'));
   assert.equal(freed.callCount(), 1);
   assert.ok((await encodeContextSnapshotGlb(snapshot)).byteLength > 0);
 });

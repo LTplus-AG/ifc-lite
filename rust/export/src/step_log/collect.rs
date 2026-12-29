@@ -12,7 +12,7 @@ use ifc_lite_core::slot;
 use crate::generated::step_log_tables::TYPE_OBJECT_CLASSES;
 
 use super::base::{BaseSets, PSet};
-use super::cow::{attribute_edit, retain_reused_source_members, ReuseByName, SharedSetDetachments};
+use super::cow::{attribute_edit, namesake_sources, retain_reused_source_members, ReuseByName, SharedSetDetachments};
 use super::unit_kind::edited_psets;
 use super::extract::extract_entity;
 use super::jsval::JsVal;
@@ -112,6 +112,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         let mut sorted = Offers::sort(pass, &index, entity, &names, &owned);
         let sets = base.psets(&pass.overlay, entity);
         let (base_sets, mut live, mut unwritable) = live_set_members(pass, base, entity, sets, &sorted.sources);
+        let namesakes = namesake_sources(pass, entity, &sorted.sources, &base_sets);
         let mut relevant: Vec<PSet> =
             edited_psets(&pass.overlay, base_sets, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
         let regenerated: HashSet<String> = relevant.iter().map(|s| s.name.clone()).collect();
@@ -141,7 +142,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
             }
         }
         refuse_unwritable_members(pass, entity, &regenerated, unwritable)?;
-        let mut reuse = ReuseByName::default();
+        let mut reuse = ReuseByName::with_namesakes(namesakes);
         for (name, set, rel) in offers.iter().filter(|(name, ..)| regenerated.contains(name)) {
             reuse.offer(pass, entity, name, *set, *rel, live.get(name).map_or(&[], Vec::as_slice));
         }

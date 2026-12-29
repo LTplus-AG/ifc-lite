@@ -15,7 +15,7 @@ import type { EntityRef } from './types.js';
 import type { IfcSourceBytes } from './source-bytes.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import { EntityExtractor } from './entity-extractor.js';
-import { getRootAttrIndices } from './columnar-parser-root-attributes.js';
+import { getRootAttrIndices } from './root-attribute-indices.js';
 import {
   findQuotedAttrRange,
   hasAttrValueAt,

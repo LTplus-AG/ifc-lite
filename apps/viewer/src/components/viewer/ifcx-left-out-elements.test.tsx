@@ -107,18 +107,22 @@ describe('IFCX export names the elements it leaves out (#14869)', () => {
     assert.ok(shell().includes('1 changed type is not in the file, which holds only the elements themselves: Type W'));
   });
 
-  it('param-slice.ifcx: writes both elements and says that their parametric data is missing, but not for changes only', async () => {
+  it('param-slice.ifcx: names the edited element, which has no parametric data any more, but not for changes only', async () => {
     const bytes = await readFile(new URL('../../../public/samples/param-slice.ifcx', import.meta.url));
     const buffer = new Uint8Array(bytes).buffer;
     const load = async (): Promise<void> => seed([model('A', buildIfcxDataStore(await parseIfcx(buffer), buffer), { schemaVersion: 'IFC5' })]);
     await load();
     assert.deepEqual((await run()).sort(), ['basin', 'handle']);
-    assert.match(said[0], /^info: /);
-    await waitFor(() => /2 elements are in the file without their parametric data: (basin, handle|handle, basin)/.test(shell()), 'the parametric data is not mentioned');
+    assert.match(said[0], /^success: /);
     cleanup();
     written = []; said = [];
     const { entities } = useViewerStore.getState().models.get('A')!.ifcDataStore!;
     edit(Array.from(entities.expressId).find(id => entities.getName(id) === 'handle')!);
+    assert.deepEqual((await run()).sort(), ['basin', 'handle']);
+    assert.match(said[0], /^info: /);
+    await waitFor(() => shell().includes('1 element is in the file without its parametric data: handle'), 'the parametric data is not mentioned');
+    cleanup();
+    written = []; said = [];
     assert.deepEqual(await run(true), ['handle']);
     assert.match(said[0], /^success: /);
   });

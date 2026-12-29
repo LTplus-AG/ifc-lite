@@ -63,13 +63,18 @@ pub(super) fn noise_radius(_contours: &[Vec<Point2<f64>>]) -> f64 {
 
 /// Snap every vertex of every contour onto the nearest vertex of an earlier
 /// contour within `tau`, else onto the nearest point of an earlier contour's
-/// edge within `tau`. Returns how many vertices moved.
+/// edge within `tau`. Returns how many vertices moved. An earlier contour whose
+/// bounds do not come near the vertex holds no such point and is skipped: the
+/// scan is quadratic, and a slab part can bring thousands of cap triangles
+/// (#14136). The bounds are padded by twice `tau`, so rounding skips none.
 pub(super) fn snap_onto_earlier(contours: &mut [Vec<Point2<f64>>], tau: f64) -> usize {
     let mut moved = 0;
+    let mut bounds: Vec<[f64; 4]> = Vec::with_capacity(contours.len());
     for i in 1..contours.len() {
         let (earlier, rest) = contours.split_at_mut(i);
+        bounds.push(padded_bounds(&earlier[i - 1], 2.0 * tau)); // settled: it never moves again
         for p in rest[0].iter_mut() {
-            if let Some(q) = nearest_on(earlier, *p, tau) {
+            if let Some(q) = nearest_on(earlier, &bounds, *p, tau) {
                 if q != *p {
                     *p = q;
                     moved += 1;
@@ -142,9 +147,18 @@ fn overlap(a: &[f64; 4], b: &[f64; 4]) -> bool {
 /// The nearest vertex of `contours` within `tau` of `p`, else the nearest edge
 /// point within `tau`. Vertices first: a corner that lands on a corner must
 /// land on it exactly, not on a point of one of its edges a rounding away.
-fn nearest_on(contours: &[Vec<Point2<f64>>], p: Point2<f64>, tau: f64) -> Option<Point2<f64>> {
+/// Only contours whose `bounds` hold `p` are read.
+fn nearest_on(
+    contours: &[Vec<Point2<f64>>],
+    bounds: &[[f64; 4]],
+    p: Point2<f64>,
+    tau: f64,
+) -> Option<Point2<f64>> {
+    let at = [p.x, p.y, p.x, p.y];
+    let near: Vec<&Vec<Point2<f64>>> =
+        contours.iter().zip(bounds).filter(|(_, b)| overlap(&at, b)).map(|(c, _)| c).collect();
     let mut best: Option<(f64, Point2<f64>)> = None;
-    for q in contours.iter().flatten() {
+    for q in near.iter().copied().flatten() {
         let d = (q - p).norm();
         if d <= tau && best.is_none_or(|(bd, _)| d < bd) {
             best = Some((d, *q));
@@ -153,7 +167,7 @@ fn nearest_on(contours: &[Vec<Point2<f64>>], p: Point2<f64>, tau: f64) -> Option
     if best.is_some() {
         return best.map(|(_, q)| q);
     }
-    for c in contours {
+    for c in near {
         for k in 0..c.len() {
             let (a, b) = (c[k], c[(k + 1) % c.len()]);
             let ab = b - a;

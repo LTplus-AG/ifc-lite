@@ -48,7 +48,7 @@ macro_rules! diag_warn {
         {
             ::tracing::warn!($($trace)+);
         }
-        #[cfg(not(feature = "observability"))]
+        #[cfg(all(not(feature = "observability"), not(all(target_arch = "wasm32", target_os = "unknown"))))]
         {
             $($legacy)*
         }
@@ -64,7 +64,7 @@ macro_rules! diag_debug {
         {
             ::tracing::debug!($($trace)+);
         }
-        #[cfg(not(feature = "observability"))]
+        #[cfg(all(not(feature = "observability"), not(all(target_arch = "wasm32", target_os = "unknown"))))]
         {
             $($legacy)*
         }

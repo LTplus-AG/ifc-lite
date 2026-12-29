@@ -4,6 +4,10 @@
 
 import type { TerrainGrid } from './terrain-mesh.js';
 
+/** How large a part is, as the sources word it. */
+export const shareOf = (part: number, whole: number) => part / whole < 0.01 ? 'Less than 1 %' : `${Math.round(100 * part / whole)} %`;
+export const countMissing = (values: Float32Array) => values.reduce((count, value) => count + Number(!Number.isFinite(value)), 0);
+
 /** East, south, south-east and south-west: with their opposites, the eight directions of a grid. */
 const DIRECTIONS = [[1, 0], [0, 1], [1, 1], [-1, 1]] as const;
 const NONE = 0xffff;

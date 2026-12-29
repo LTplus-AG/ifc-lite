@@ -13,9 +13,12 @@ import { remoteEntityDefinition } from './remote-entity-definition';
 
 const PROP = 'bsi::ifc::prop::';
 const HOST = 'ifc-lite::wallHost';
+/** The elements that a joiner can place an opening in: their placement and body are shared too. */
+export const OPENING_HOST_CLASS = /^Ifc(Wall|Slab)(StandardCase|ElementedCase)?$/i;
 type Entities = ReturnType<CollabSession['doc']['getMap']>;
 type Row = { get(key: string): unknown };
 export interface WallDependency {
+  /** The path of the wall, or of the slab that has the opening. */
   wall: string;
   placement: string;
   body: string;
@@ -83,17 +86,17 @@ export function wallDependency(
   if (index < 0) return undefined;
   const wall = ref(attributes[index][PROP + 'RelatingBuildingElement']);
   const host = wall && remoteEntityDefinition(entities.get(wall));
-  if (!wall || !host) throw new Error('This wall is no longer in the room.');
+  if (!wall || !host) throw new Error('This wall or slab is no longer in the room.');
   const placement = ref(host.attributes[PROP + 'ObjectPlacement']);
   const body = ref(host.attributes[PROP + 'Representation']);
-  if (!placement || !body) throw new Error('The room has no complete placement and body for this wall.');
+  if (!placement || !body) throw new Error('The room has no complete placement and body for this wall or slab.');
   const fill = types.findIndex(type => type.toUpperCase() === 'IFCRELFILLSELEMENT');
   const product = fill < 0 ? ref(attributes[index][PROP + 'RelatedOpeningElement']) : ref(attributes[fill][PROP + 'RelatedBuildingElement']);
   if (!product) throw new Error('The hosted element has no room path.');
   const primary = types.findIndex(type => (fill < 0 ? /^IfcOpeningElement$/i : /^Ifc(Door|Window)$/i).test(type));
   const name = attributes[primary]?.[PROP + 'Name'];
   const shape = bodySnapshot(entities, body);
-  if (!shape) throw new Error('The wall body is incomplete or too large to check for changes.');
+  if (!shape) throw new Error('The body of this wall or slab is incomplete or too large to check for changes.');
   return { wall, placement, body, shape, product, name: typeof name === 'string' && name ? name : product };
 }
 
@@ -106,7 +109,7 @@ function dependency(row: unknown): WallDependency | undefined {
 
 function usable(entities: Entities, held: WallDependency): boolean {
   const host = remoteEntityDefinition(entities.get(held.wall));
-  return !!host && /^IfcWall(StandardCase|ElementedCase)?$/i.test(host.ifcClass)
+  return !!host && OPENING_HOST_CLASS.test(host.ifcClass)
     && ref(host.attributes[PROP + 'ObjectPlacement']) === held.placement
     && ref(host.attributes[PROP + 'Representation']) === held.body
     && entities.has(held.placement) && entities.has(held.body);

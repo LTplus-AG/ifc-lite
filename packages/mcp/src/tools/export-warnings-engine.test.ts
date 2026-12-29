@@ -45,6 +45,19 @@ vi.mock('@ifc-lite/export', async (importOriginal) => ({
     entryCount: 1,
     warnings: [ENGINE_WARNING],
   }),
+  exportRadianceFromIfc: async () => ({
+    files: { 'scene.rif': 'ZONE=I 0 1 0 1 0 1\n' },
+    materials: [],
+    grids: [],
+    sky: {
+      skyType: 'cie-clear', latitude: 47.3769, longitude: 8.5417, elevation: 0, northAngle: 0,
+      dateIso: '2026-06-21T12:00:00.000Z', solarAltitude: 60, solarAzimuth: 180,
+      sunAboveHorizon: true, zenithRadiance: 10, groundReflectance: 0.2, locationSource: 'option',
+    },
+    stats: { meshCount: 1, polygonCount: 1, glazingPolygonCount: 0, materialCount: 0, spaceCount: 0, totalSensorPoints: 0 },
+    warnings: [ENGINE_WARNING],
+  }),
+  packRadianceBundle: () => FILE_BYTES,
   countGlbMeshes: () => 1, countObjVertices: () => 1, countJsonldNodes: () => 1, countUsdMeshes: () => 1,
   generateLod0: async () => ({ elements: [{}] }),
   generateLod1: async () => ({ glb: FILE_BYTES, meta: { status: 'ok', failedElements: [] } }),
@@ -90,7 +103,7 @@ const TOOLS: [string, Record<string, unknown>, string[]][] = [
     .map((name): [string, Record<string, unknown>, string[]] => [name, {}, []]),
   ['model_lod', { level: 0 }, []],
   ['model_lod', { level: 1 }, []],
-  ...['export_3dm', 'export_cityjson', 'export_cityjsonseq', 'export_hbjson', 'export_dfjson', 'export_usdz']
+  ...['export_3dm', 'export_cityjson', 'export_cityjsonseq', 'export_hbjson', 'export_dfjson', 'export_usdz', 'export_radiance']
     .map((name): [string, Record<string, unknown>, string[]] => [name, {}, [ENGINE_WARNING]]),
 ];
 

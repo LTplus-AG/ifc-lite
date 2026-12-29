@@ -14,7 +14,6 @@
 import type { CommentThread, StudioDocument } from '../document/types.js';
 import type { PrimitiveOp } from '../ops/types.js';
 import { applyPrimitive } from '../reducer/apply.js';
-import { findThread } from '../reducer/comment-ops.js';
 import { deriveId, type Uuid } from '../uuid.js';
 
 interface Site {
@@ -42,6 +41,7 @@ export function commentMergeOps(base: StudioDocument, ours: StudioDocument, thei
   const b = threads(base);
   const o = threads(ours);
   const t = threads(theirs);
+  const presentThreads = new Set(threads(doc).keys());
   for (const id of new Set([...b.keys(), ...o.keys(), ...t.keys()])) {
     const bs = b.get(id);
     const os = o.get(id);
@@ -49,15 +49,26 @@ export function commentMergeOps(base: StudioDocument, ours: StudioDocument, thei
     if (!bs) {
       // New on one side (thread ids are fresh UUIDs, so never on both).
       const site = os ?? ts;
-      if (site && !findThread(doc, id)) push('meta.comment.restoreThread', { nodeId: site.nodeId, index: (doc.meta.comments[site.nodeId] ?? []).length, thread: site.thread });
+      if (site && !presentThreads.has(id)) {
+        push('meta.comment.restoreThread', { nodeId: site.nodeId, index: (doc.meta.comments[site.nodeId] ?? []).length, thread: site.thread });
+        presentThreads.add(id);
+      }
       continue;
     }
     const n = bs.thread.comments.length;
     const extra = (s: Site | undefined) => (s ? s.thread.comments.slice(n) : []);
     const added = [...extra(os)];
-    for (const c of extra(ts)) if (!added.some((x) => key(x) === key(c))) added.push(c);
+    const addedKeys = new Set(added.map(key));
+    for (const c of extra(ts)) {
+      const k = key(c);
+      if (!addedKeys.has(k)) {
+        addedKeys.add(k);
+        added.push(c);
+      }
+    }
     if ((!os || !ts) && !added.length) {
       push('meta.comment.removeThread', { threadId: id });
+      presentThreads.delete(id);
       continue;
     }
     if (!added.length) {

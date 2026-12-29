@@ -5,7 +5,7 @@
 /** Decimals of an xChange file as exact text. They never become a floating-point number. */
 
 /** The numbers of xChange V2.0: up to 12 digits, and up to 4 after the point. */
-export const ETIM_DECIMAL = /^-?[0-9]{1,12}\.?[0-9]{0,4}$/;
+export const ETIM_DECIMAL = /^-?[0-9]{1,12}(?:\.[0-9]{0,4})?$/;
 
 /** The shortest text of the same value: `007.50` is `7.5`, `5.` is `5` and `-0.0` is `0`. */
 export function exactDecimal(text: string): string {

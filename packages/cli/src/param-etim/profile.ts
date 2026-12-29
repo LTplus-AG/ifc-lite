@@ -81,11 +81,16 @@ export function parseProfile(value: unknown, name: string): Profile {
   if (root.format !== FORMAT) read.fail('/format', `is not ${FORMAT}`);
   read.only(root, '', ['format', 'status', 'note', 'definition', 'dictionary', 'classes', 'axes', 'origin', 'readings', 'features', 'ignored', 'otherFeatures', 'notInClass']);
   const classes = read.object(root.classes, '/classes');
+  read.only(classes, '/classes', ['product', 'modelling']);
   const others = read.object(root.otherFeatures, '/otherFeatures');
+  read.only(others, '/otherFeatures', ['product', 'modelling']);
   if (others.modelling !== 'refuse') read.fail('/otherFeatures/modelling', 'is not refuse');
   const otherProductFeatures = others.product === 'refuse' || others.product === 'report' ? others.product
     : read.fail('/otherFeatures/product', 'is neither report nor refuse');
   const axes = read.object(root.axes, '/axes');
+  read.only(axes, '/axes', AXES);
+  const notInClass = root.notInClass === undefined ? undefined : read.object(root.notInClass, '/notInClass');
+  if (notInClass) read.only(notInClass, '/notInClass', ['inputs', 'note']);
   const profile: Profile = {
     product: classOf(read, classes.product, '/classes/product', /^EC[0-9]{6}$/),
     modelling: classOf(read, classes.modelling, '/classes/modelling', /^MC[0-9]{6}$/),
@@ -99,8 +104,7 @@ export function parseProfile(value: unknown, name: string): Profile {
       return { ...place(read, entry, at), reason: read.text(entry.reason, `${at}/reason`) };
     }),
     otherProductFeatures,
-    notInClass: root.notInClass === undefined ? []
-      : Object.keys(read.object(read.object(root.notInClass, '/notInClass').inputs, '/notInClass/inputs')),
+    notInClass: notInClass ? Object.keys(read.object(notInClass.inputs, '/notInClass/inputs')) : [],
   };
   if (new Set(AXES.map((a) => profile.axes[a].from)).size !== 3) read.fail('/axes', 'names one axis of the class twice');
   // An accepted reading counts for one version of the modelling class.
@@ -173,6 +177,7 @@ function feature(read: Reader, value: unknown, at: string): Feature {
   const base: FeatureBase = { ...place(read, entry, at), required: read.flag(entry.required, `${at}/required`) };
   if (entry.onlyWhen !== undefined) {
     const when = read.object(entry.onlyWhen, `${at}/onlyWhen`);
+    read.only(when, `${at}/onlyWhen`, ['input', 'is']);
     const is = read.list(when.is, `${at}/onlyWhen/is`).map((v) => (typeof v === 'boolean' ? v : read.text(v, `${at}/onlyWhen/is`)));
     base.onlyWhen = { input: read.text(when.input, `${at}/onlyWhen/input`), is };
   }

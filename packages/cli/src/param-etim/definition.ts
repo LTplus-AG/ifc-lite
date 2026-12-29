@@ -6,6 +6,7 @@
 
 import { plain } from '../param/finding.js';
 import { InputError, isObject, own, type JsonObject } from '../param/json-input.js';
+import { inputSchema } from '../param-batch/schemas.js';
 import type { Feature, Profile } from './profile.js';
 
 export interface DefinitionFacts {
@@ -81,7 +82,9 @@ function inputFaults(feature: Feature, part: string | undefined, id: string, inp
   if (input.part !== part) differs('part');
   if (feature.required !== (input.default !== undefined)) faults.push(`${id} ${feature.required ? 'has no default, and' : 'has a default, and'} ${feature.feature} is ${feature.required ? '' : 'not '}required`);
   const enumName = isObject(input.type) && typeof input.type.enum === 'string' ? input.type.enum : undefined;
-  const kind = enumName !== undefined ? 'value' : input.type === 'boolean' ? 'logical' : 'number';
+  const dataType = inputSchema(input.type)?.value.dataType;
+  const kind = enumName !== undefined ? 'value' : dataType === 'Boolean' ? 'logical'
+    : dataType === 'Real' || dataType === 'Integer' ? 'number' : undefined;
   const wants = feature.type === 'range' || feature.type === 'coordinate' ? 'number' : feature.type;
   if (kind !== wants) differs('type');
   else if (kind === 'number' && (!('unit' in feature) ? undefined : feature.unit) !== input.displayUnit) differs('unit');

@@ -6,7 +6,7 @@ import type { DerivedEntities, StringTable, SpatialHierarchy, EntityTable, Prope
 import type { MeshData } from './geometry-extractor.js';
 import type { PointCloudExtraction } from './pointcloud-extractor.js';
 import type { IfcxGeoreference } from './georeference.js';
-import type { Evaluator, ParamDiagnostic } from './param/evaluator.js';
+import type { EvaluationFile, Evaluator, ParamDiagnostic } from './param/evaluator.js';
 import type { ParametricScene } from './param/parametric-scene.js';
 
 /**
@@ -73,5 +73,7 @@ export interface IfcxParseOptions {
   knownIds?: ReadonlyMap<string, number>;
   /** Keep the parametric occurrences of the scene as `IfcxParseResult.parametric`. */
   retainParametric?: boolean;
+  /** Called once with the definitions, data packages and meshes the file embeds, when it embeds any. */
+  onEmbeddedDocuments?: (file: EvaluationFile) => void;
 }
 

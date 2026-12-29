@@ -97,4 +97,12 @@ export function embeddedDefinitionReader(composed: ReadonlyMap<string, ComposedN
   return Object.assign(getDefinition, { file });
 }
 
+/**
+ * The definitions, data packages and supplied meshes that a composed scene embeds, such as the ones a pin of an
+ * object may name. A document whose name is not the digest of its text is left out.
+ */
+export function embeddedDocuments(composed: ReadonlyMap<string, ComposedNode>): EvaluationFile {
+  return embeddedDefinitionReader(composed).file();
+}
+
 export type EmbeddedDefinitionReader = ReturnType<typeof embeddedDefinitionReader>;

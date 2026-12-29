@@ -674,6 +674,10 @@ evaluates: a value of the wrong kind, or values that no row of the catalog has,
 report `failed` with the code of ifcx-param, such as `valueType` or `rowNoMatch`,
 and the stored geometry stays.
 
+To use the embedded documents yourself, pass `onEmbeddedDocuments` to `parseIfcx`,
+or call `embeddedDocuments` with a composed scene. Both give the canonical text of
+each definition, data package and mesh.
+
 An evaluation that needs too much is `pending`, which is no error of the file:
 
 | Watchdog | Value | Option of `createIfcxEvaluator` |

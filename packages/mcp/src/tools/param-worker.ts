@@ -39,6 +39,11 @@ function packageModules(): ParamModules {
   return { evaluator: url('ifcx-param'), tools: url('ifcx-param/tools'), wasm: require.resolve('ifcx-param/wasm') };
 }
 
+/** No pinned document: what a new thread has. */
+const NOTHING: readonly string[] = [];
+
+const sameTexts = (a: readonly string[], b: readonly string[]) => a === b || (a.length === b.length && a.every((text, i) => text === b[i]));
+
 /**
  * The arguments cross as JSON text: a structured clone overflows the stack at
  * a nesting the evaluator itself answers with a diagnostic.
@@ -69,13 +74,18 @@ export class ParamWorker {
   private worker: Worker | null = null;
   private last: Promise<void> = Promise.resolve();
   private calls = 0;
+  /** The documents the thread's tools were made with: sent again only when a call brings others. */
+  private held = NOTHING;
   /** A call is using the thread, so a failure of the thread is that call's to report. */
   private busy = false;
 
   constructor(private readonly modules: () => ParamModules = packageModules, private readonly limitMs = LIMIT_MS) {}
 
-  /** Runs tool `name` after the calls before it. */
-  async call(name: string, args: Record<string, unknown>, ctx: Pick<ToolContext, 'signal' | 'progress' | 'log'>): Promise<ParamAnswer> {
+  /**
+   * Runs tool `name` after the calls before it. A pin is found in `documents` only, and in none without them: every
+   * session shares the thread. `'unused'` is for a tool that looks nothing up, so that the thread keeps those it has.
+   */
+  async call(name: string, args: Record<string, unknown>, ctx: Pick<ToolContext, 'signal' | 'progress' | 'log'>, documents: readonly string[] | 'unused' = NOTHING): Promise<ParamAnswer> {
     if (ctx.signal.aborted) throw cancelled();
     if (this.calls >= MAX_CALLS) {
       throw new ToolExecutionError({
@@ -98,7 +108,7 @@ export class ParamWorker {
     this.last = before.then(() => ended);
     try {
       await turn(before, ctx.signal);
-      return await this.run(name, text, ctx);
+      return await this.run(name, text, documents, ctx);
     } finally {
       clearInterval(heartbeat);
       this.calls -= 1;
@@ -106,7 +116,7 @@ export class ParamWorker {
     }
   }
 
-  private async run(name: string, args: string, ctx: Pick<ToolContext, 'signal' | 'log'>): Promise<ParamAnswer> {
+  private async run(name: string, args: string, documents: readonly string[] | 'unused', ctx: Pick<ToolContext, 'signal' | 'log'>): Promise<ParamAnswer> {
     if (ctx.signal.aborted) throw cancelled();
     const worker = this.worker ??= this.start();
     // Holds the process only while a call runs; an idle worker does not keep it alive.
@@ -130,7 +140,9 @@ export class ParamWorker {
         };
         signal.addEventListener('abort', onAbort, { once: true });
         worker.on('message', resolve).on('error', reject).on('exit', onExit);
-        worker.postMessage({ name, args });
+        const changed = documents === 'unused' || sameTexts(documents, this.held) ? undefined : { documents };
+        worker.postMessage({ name, args, ...changed });
+        if (changed) this.held = changed.documents;
       });
       if ('error' in reply) throw new Error(reply.error);
       this.busy = false;
@@ -153,6 +165,7 @@ export class ParamWorker {
   }
 
   private start(): Worker {
+    this.held = NOTHING;
     // No host preloads (--require, --import) and no environment: the evaluator reads neither.
     const worker = new Worker(PARAM_WORKER_SOURCE, { eval: true, workerData: this.modules(), execArgv: [], env: {}, name: 'ifcx-param' });
     // For the thread's whole life: an 'error' nobody listens to would end the server, and a

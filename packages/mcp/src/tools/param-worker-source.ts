@@ -8,8 +8,9 @@
  * from `dist/` and from a test run of `src/`.
  *
  * `workerData` names the modules as file URLs and the wasm as a path, all
- * resolved by the host from its own dependency. The worker gets no bundle and
- * no path from a call. Anything a tool throws is reported as `error`: a tool
+ * resolved by the host from its own dependency. The worker gets no path from a
+ * call. `documents`, when a message has it, replaces every document a pin was
+ * found in before. Anything a tool throws is reported as `error`: a tool
  * returns wrong input as a result, so a throw is a wasm trap, a stack that ran
  * out, or a fault of the package, and the host drops this worker for it.
  */
@@ -17,17 +18,19 @@ export const PARAM_WORKER_SOURCE = String.raw`
 const { readFileSync } = require('node:fs');
 const { parentPort, workerData } = require('node:worker_threads');
 
+let make;
 let tools;
 
 async function load() {
   const [evaluator, { createTools }] = await Promise.all([import(workerData.evaluator), import(workerData.tools)]);
   evaluator.initSync(readFileSync(workerData.wasm));
-  return new Map(createTools(evaluator).map((tool) => [tool.name, tool]));
+  return (bundle) => new Map(createTools(evaluator, { bundle }).map((tool) => [tool.name, tool]));
 }
 
-parentPort.on('message', async ({ name, args }) => {
+parentPort.on('message', async ({ name, args, documents }) => {
   try {
-    tools ??= await load();
+    make ??= await load();
+    if (documents || !tools) tools = make(documents ?? []);
     const result = tools.get(name).call(JSON.parse(args));
     parentPort.postMessage({ result, text: JSON.stringify(result) });
   } catch (err) {

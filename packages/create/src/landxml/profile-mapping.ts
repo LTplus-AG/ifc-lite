@@ -68,13 +68,19 @@ function mapDesignProfile(
 
   const gradeOf = (a: ProfileVertex, b: ProfileVertex): number => (b.height - a.height) / (b.distAlong - a.distAlong);
   const curves: VerticalSegment[][] = vertices.map(() => []);
+  // A station maps to a single distance, and the distances above strictly
+  // increase. Match the authored elevation too, before accepting the curve.
+  const stationIndex = new Map<number, number>();
+  if (profile.verticalCurves.length > 0) {
+    profile.pvis.forEach((pvi, index) => stationIndex.set(pvi.station, index));
+  }
   const seen = new Set<number>();
   profile.verticalCurves.forEach((curve, curveIndex) => {
     const label = `vertical curve ${curveIndex + 1}`;
     // The parser records a curve's PVI in `pvis` with the same station and
     // elevation — the same pairing `rust/landxml`'s profile evaluator uses.
-    const index = profile.pvis.findIndex((pvi) => pvi.station === curve.station && pvi.elevation === curve.elevation);
-    if (index <= 0 || index >= vertices.length - 1) {
+    const index = stationIndex.get(curve.station);
+    if (index === undefined || index <= 0 || index >= vertices.length - 1 || profile.pvis[index].elevation !== curve.elevation) {
       refuseProfile(`${label} is not at an interior PVI, so it has no grade on both sides`);
     }
     if (seen.has(index)) refuseProfile(`PVI ${index + 1} carries more than one vertical curve`);
@@ -102,7 +108,10 @@ export function mapProfiles(
   stationing: ReadonlyMap<string, StationEquationMapping> = new Map(),
 ): ProfileMapping {
   const result: ProfileMapping = { mapped: [], refused: [] };
-  const records = (alignments ?? []).filter(isAlignmentRecord);
+  const records = new Map<string, LandXmlIfcAlignment>();
+  for (const record of alignments ?? []) {
+    if (isAlignmentRecord(record) && !records.has(record.sourceId)) records.set(record.sourceId, record);
+  }
   const written = new Map(alignmentMapping.mapped.map((alignment) => [alignment.sourceId, alignment]));
   const designCount = new Map<string, number>();
   const valid: LandXmlIfcProfile[] = [];
@@ -126,7 +135,7 @@ export function mapProfiles(
   // lists its profiles, lists this one. Only LINKED design profiles compete
   // for the alignment's one vertical layout: an unlinked sibling is refused
   // on its own and must not make the linked one look ambiguous (#5930 review).
-  const alignmentOf = (profile: LandXmlIfcProfile) => records.find((record) => record.sourceId === profile.parentAlignmentSourceId);
+  const alignmentOf = (profile: LandXmlIfcProfile) => records.get(profile.parentAlignmentSourceId);
   const isLinked = (profile: LandXmlIfcProfile): boolean => {
     const alignment = alignmentOf(profile);
     const listed = alignment?.profileSourceIds ?? [];

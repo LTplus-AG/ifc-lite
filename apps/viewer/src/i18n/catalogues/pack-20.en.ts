@@ -360,7 +360,7 @@ export const pack20En = {
   'siteContext.trust.declaredFrame': 'Declared coordinate frame',
   'siteContext.trust.contextualAssumed': 'Contextual placement (assumed/unverified)',
   'siteContext.trust.rmse': 'RMSE {xy} m XY / {z} m Z',
-  'siteContext.world3d.toggle': '3D World (Photorealistic / OSM)',
+  'siteContext.world3d.toggle': '3D World',
   'siteContext.world3d.source': '3D tiles',
   'siteContext.world3d.photorealistic': 'Photorealistic',
   'siteContext.world3d.osm': 'OSM 3D',

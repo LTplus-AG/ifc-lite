@@ -159,6 +159,7 @@ export function CesiumOverlay({
           viewer,
           lifetime,
           dataSource,
+          ionToken,
           customBasemap,
           customTilesetUrl,
           isCancelled: () => cancelled,
@@ -171,17 +172,19 @@ export function CesiumOverlay({
         });
         if (cancelled || !lifetime.isLive(viewer)) { destroyOwnedViewer(); return; }
 
-        if (terrainEnabled && (ionToken || dataSource === 'osm-buildings' || dataSource === 'osm-map')) {
+        if (terrainEnabled && ionToken) {
           try {
-            const terrainProvider = ionToken ? await Cesium.CesiumTerrainProvider.fromIonAssetId(1)
-              : typeof Cesium.createWorldTerrainAsync === 'function' ? await Cesium.createWorldTerrainAsync() : null;
+            const terrainProvider = await Cesium.CesiumTerrainProvider.fromIonAssetId(1);
             if (terrainProvider && lifetime.isLive(viewer)) viewer.terrainProvider = terrainProvider;
           } catch (err) {
             if (lifetime.isLive(viewer)) console.warn('[CesiumOverlay] terrain unavailable:', err);
           }
         }
         if (dataSource !== 'custom-3dtiles') {
-          const tileset = await addDataSourceLayer(Cesium, viewer, dataSource, ionToken, lifetime, () => setOsmIncomplete(true));
+          const tileset = await addDataSourceLayer(
+            Cesium, viewer, dataSource, ionToken, lifetime, () => setOsmIncomplete(true),
+            () => useViewerStore.getState().cesiumIonToken === ionToken,
+          );
           if (!cancelled && lifetime.isLive(viewer)) {
             tilesetRef.current = tileset;
             if (!tileset && dataSource === 'osm-buildings') setOsmIncomplete(true);

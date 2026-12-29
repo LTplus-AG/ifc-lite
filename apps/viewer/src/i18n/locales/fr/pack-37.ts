@@ -359,6 +359,7 @@ export const pack37Fr = {
   "siteContext.worldwide.next": "Au prochain chargement : {source}",
   "siteContext.worldwide.fallback": "Si elle ne peut pas être chargée : {source}",
   "siteContext.worldwide.standsIn": "La source prévue n’a pas pu être chargée. Une autre la remplace ; la cause figure sous « Problèmes ».",
+  "siteContext.worldwide.standsInWholeArea": "Les bâtiments détaillés n’ont pas pu être chargés en entier ici. Des bâtiments plus simples les remplacent dans toute la zone ; une partie de leurs hauteurs est estimée.",
   "siteContext.worldwide.heightRequired": "Confirmez le référentiel altimétrique du projet sous Site → Emplacement pour placer les environs à la bonne altitude.",
   "siteContext.worldwide.coverageUnconfirmed": "Couverture vérifiée au chargement",
   "siteContext.worldwide.noCompatibleSource": "Aucune source compatible ne couvre cette zone pour le rayon sélectionné.",

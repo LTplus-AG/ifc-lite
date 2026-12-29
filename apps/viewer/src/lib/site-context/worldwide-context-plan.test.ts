@@ -103,6 +103,11 @@ test('worldwide request builders produce canonical IfcLiteContextSource descript
   const dutchBounds: [number, number, number, number] = [120600, 487100, 120800, 487300];
   const bagFile = worldwideContextPlan.buildThreeDBagAreaRequestFile(dutchBounds);
   assert.deepEqual(regionalContextRequest(JSON.parse(await bagFile.text())), { provider: '3dbag-area', bounds: dutchBounds });
+  const wholeFile = worldwideContextPlan.buildThreeDBagAreaRequestFile(dutchBounds, true);
+  assert.deepEqual(regionalContextRequest(JSON.parse(await wholeFile.text())), { provider: '3dbag-area', bounds: dutchBounds, requireAll: true });
+  assert.throws(() => regionalContextRequest({
+    type: 'IfcLiteContextSource', version: 1, provider: '3dbag-area', bounds: dutchBounds, requireAll: false,
+  }), /3DBAG area descriptor/);
   assert.throws(() => regionalContextRequest({
     type: 'IfcLiteContextSource', version: 1, provider: '3dbag-area', bounds: dutchBounds, endpoint: 'https://example.com',
   }), /3DBAG area descriptor/);

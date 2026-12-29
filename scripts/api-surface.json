@@ -12533,6 +12533,7 @@
     "StreetscapeCreditProvider: type",
     "SunVectorStep: interface",
     "THREE_D_BAG_AREA_ADAPTER_ID: const",
+    "THREE_D_BAG_AREA_INCOMPLETE: const",
     "TerrainHeight: interface",
     "TerrainMeshInput: interface",
     "TerrainTileOptions: interface",

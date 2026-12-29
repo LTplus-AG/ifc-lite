@@ -13,7 +13,7 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { afterEach, before, test } from 'node:test';
+import { afterEach, before, test, type TestContext } from 'node:test';
 import { act } from 'react';
 import { configureCrsLoaders } from '@ifc-lite/geo';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
@@ -105,6 +105,10 @@ type Kind = 'terrain' | 'buildings';
  */
 class Loader {
   readonly calls: Array<{ kind: Kind; provider: string }> = [];
+  /** The calls that refuse an area with gaps. */
+  readonly requireAll: number[] = [];
+  /** How each request for footprints asks for heights. */
+  readonly massing: Array<string | undefined> = [];
   /** Every model that got as far as the scene, also those taken out again. */
   readonly arrived: string[] = [];
   finished = 0;
@@ -112,27 +116,40 @@ class Loader {
   issues: SiteContextIssue[] = [];
   /** What the next buildings lack: they arrive incomplete. */
   gaps: string[] = [];
+  emptyPreview?: 'no-buildings' | 'underground-only';
   /** The credit of every loaded layer, in place of a made-up one. */
   credit: { datasetId: string; text: string } | null = null;
   private readonly downloads = new Map<Kind, Deferred<void>>();
   private readonly arrivals = new Map<Kind, Deferred<void>>();
-  private readonly failures = new Map<Kind, { how: 'report' | 'throw'; message: string; always?: boolean }>();
+  private readonly failures = new Map<Kind, { how: 'report' | 'throw'; message: string; always?: boolean; later?: string[] }>();
 
   holdDownload(kind: Kind): Deferred<void> { return this.hold(this.downloads, kind); }
   holdAfterArrival(kind: Kind): Deferred<void> { return this.hold(this.arrivals, kind); }
   fail(kind: Kind, how: 'report' | 'throw', message: string): void { this.failures.set(kind, { how, message }); }
+  /** The next loads of this kind fail, one for each message. */
+  failEach(kind: Kind, message: string, ...later: string[]): void { this.failures.set(kind, { how: 'report', message, later }); }
   /** Every source of this kind fails from now on. */
   failAlways(kind: Kind, message: string): void { this.failures.set(kind, { how: 'report', message, always: true }); }
 
   readonly addModel = async (file: File, options: FederationAddModelOptions): Promise<string | null> => {
-    const source: { provider: string; layer?: Kind } = JSON.parse(await file.text());
+    const source: { provider: string; layer?: Kind; requireAll?: boolean; massing?: string } = JSON.parse(await file.text());
     const kind = source.layer ?? (source.provider === 'copernicus-pilot' ? 'terrain' : 'buildings');
     this.calls.push({ kind, provider: source.provider });
+    if (source.provider === 'prepared-footprints') this.massing.push(source.massing);
+    if (source.requireAll) this.requireAll.push(this.calls.length);
     const id = `${kind}-${this.calls.length}`;
     try {
       await this.next(this.downloads, kind)?.promise;
+      if (source.provider === 'prepared-footprints' && this.emptyPreview) {
+        const reason = this.emptyPreview;
+        if (options.siteContextArrival?.onEmptyFootprintPreview?.({
+          kind: 'buildings', reason, totalCount: 0, unplacedCount: 0, message: reason, issues: [], attribution: [],
+          ...(reason === 'underground-only' ? { undergroundCount: 3 } : {}),
+        })) return null;
+      }
       const failure = this.failures.get(kind);
       if (!failure?.always) this.failures.delete(kind);
+      if (failure?.later?.length) this.failEach(kind, failure.later[0], ...failure.later.slice(1));
       if (failure?.how === 'throw') throw new Error(failure.message);
       if (failure) {
         options.onError?.(failure.message);
@@ -631,6 +648,109 @@ test('the panel credits the datum grid that places a Dutch project', async t => 
   const [east, north] = WESTERTOREN.projected;
   const { root } = await openReady(await projectAt({ crs: WESTERTOREN.crs, east, north, height: 2, verticalDatum: 'NAP' }));
   assert.match(root.textContent ?? '', /Datum grid nl_nsgi_rdtrans2018\.tif[^·]*NSGI/);
+});
+
+/** A project in Amsterdam, where the detailed buildings are 3DBAG's. */
+async function amsterdam(t: TestContext) {
+  const loaders = configureCrsLoaders({ gridFile: async () => datumGrid(WESTERTOREN) });
+  t.after(() => { configureCrsLoaders(loaders); });
+  const [east, north] = WESTERTOREN.projected;
+  return openReady(await projectAt({ crs: WESTERTOREN.crs, east, north, height: 2, verticalDatum: 'NAP' }));
+}
+const TOO_MANY = 'The 3DBAG buildings of this area cannot be loaded completely. 3DBAG reported 2001 matches.';
+const buildingCalls = (loader: Loader) => loader.calls.filter(call => call.kind === 'buildings').map(call => call.provider);
+
+test('an area the detailed buildings cannot fill gets the worldwide ones throughout, and the panel says so', async t => {
+  const { root, loader } = await amsterdam(t);
+  loader.fail('buildings', 'report', TOO_MANY);
+  await loadAll(root);
+  assert.deepEqual(buildingCalls(loader), ['3dbag-area', 'prepared-footprints']);
+  assert.deepEqual(contextKinds().filter(kind => kind === 'buildings'), ['buildings'], 'one source for the whole area');
+  assert.ok(says(root, 'siteContext.worldwide.standsInWholeArea'), 'the panel says that others fill the area');
+  assert.equal(says(root, 'siteContext.worldwide.standsIn'), false);
+  assert.ok(says(root, 'siteContext.worldwide.caveat'), 'and that their heights are not measured');
+  assert.deepEqual(issuesListed(root).at(-1), [TOO_MANY]);
+  expectSceneMatchesCategories();
+
+  // Nothing failed this time, so the detailed ones fill the area.
+  await loadAll(root);
+  assert.deepEqual(buildingCalls(loader).slice(2), ['3dbag-area']);
+  assert.equal(says(root, 'siteContext.worldwide.standsInWholeArea'), false);
+  expectSceneMatchesCategories();
+});
+
+for (const { cause, message, notice } of [
+  { cause: 'cannot fill the area', message: TOO_MANY, notice: 'siteContext.worldwide.standsInWholeArea' },
+  { cause: 'are unavailable', message: 'HTTP 503 from the national service', notice: 'siteContext.worldwide.standsIn' },
+] as const) for (const chosen of ['source-heights', 'planar'] as const) {
+  test(`simpler buildings have estimated heights where the detailed ones ${cause}, also after ${chosen} was chosen elsewhere`, async t => {
+    const tokyo = await openReady(await projectAt(TOKYO));
+    click(tokyo.root.querySelector(`input[type="radio"][value="${chosen}"]`)!);
+    await loadAll(tokyo.root);
+    assert.deepEqual(tokyo.loader.massing, [chosen], 'the choice applies where it was made');
+    cleanup();
+    act(() => state().clearAllModels());
+
+    const { root, loader } = await amsterdam(t);
+    assert.equal(state().worldwideContextChoice.massing, chosen, 'the choice is remembered');
+    assert.equal(root.querySelector(`input[type="radio"][value="${chosen}"]`), null, 'and cannot be seen here');
+    loader.fail('buildings', 'report', message);
+    await loadAll(root);
+    assert.deepEqual(loader.massing, ['estimated']);
+    assert.ok(says(root, notice), 'the panel says that others stand in');
+    expectSceneMatchesCategories();
+  });
+}
+
+for (const reason of ['no-buildings', 'underground-only'] as const) {
+  test(`an empty worldwide preview (${reason}) still lets partial 3DBAG buildings load (#14522)`, async t => {
+    const { root, loader } = await amsterdam(t);
+    loader.fail('buildings', 'report', TOO_MANY);
+    loader.emptyPreview = reason;
+    loader.gaps = ['Some buildings are missing'];
+    await loadAll(root);
+    assert.deepEqual(buildingCalls(loader), ['3dbag-area', 'prepared-footprints', '3dbag-area']);
+    assert.deepEqual(loader.requireAll, [2]);
+    const buildings = state().siteContextCategories.buildings;
+    assert.equal(buildings?.status, 'partial');
+    assert.ok(buildings?.modelId);
+    assert.equal(state().siteContextModels.get(buildings.modelId)?.worldwideAnchor?.hasGaps, true);
+    assert.deepEqual(buildings.issues.map(issue => issue.code), ['site-context-fallback', 'gap']);
+    expectSceneMatchesCategories();
+  });
+}
+
+test('an empty worldwide preview stays visible if the partial 3DBAG retry fails (#14522)', async t => {
+  const { root, loader } = await amsterdam(t);
+  loader.failEach('buildings', TOO_MANY, 'HTTP 503 on retry');
+  loader.emptyPreview = 'underground-only';
+  await loadAll(root);
+  assert.deepEqual(buildingCalls(loader), ['3dbag-area', 'prepared-footprints', '3dbag-area']);
+  const buildings = state().siteContextCategories.buildings;
+  assert.ok(buildings);
+  assert.equal(buildings.status, 'idle');
+  assert.equal(buildings.issues[0]?.message, `${TOO_MANY} HTTP 503 on retry`);
+  assert.deepEqual(buildings.issues.map(issue => issue.code), ['site-context-load-failed', 'overture-buildings-underground-only']);
+  assert.equal(buildings.issues.at(-1)?.count, 3);
+  expectSceneMatchesCategories();
+});
+
+test('detailed buildings with gaps are loaded when the worldwide source fails too, and give way to it later', async t => {
+  const { root, loader } = await amsterdam(t);
+  loader.failEach('buildings', TOO_MANY, 'HTTP 503 from the worldwide source');
+  await loadAll(root);
+  assert.deepEqual(buildingCalls(loader), ['3dbag-area', 'prepared-footprints', '3dbag-area']);
+  assert.deepEqual(loader.requireAll, [2], 'the last request takes what there is');
+  assert.ok(says(root, 'siteContext.source.buildingsMeasured'), 'the detailed buildings are credited');
+  assert.equal(says(root, 'siteContext.worldwide.standsInWholeArea'), false);
+  assert.deepEqual(issuesListed(root).at(-1), [`${TOO_MANY} HTTP 503 from the worldwide source`]);
+  expectSceneMatchesCategories();
+
+  loader.fail('buildings', 'report', TOO_MANY);
+  await loadAll(root);
+  assert.deepEqual(buildingCalls(loader).slice(3), ['3dbag-area', 'prepared-footprints'], 'the layer with gaps does not stay');
+  assert.ok(says(root, 'siteContext.worldwide.standsInWholeArea'), 'the panel says that others fill the area');
+  expectSceneMatchesCategories();
 });
 
 test('Dutch terrain says beside the layer where its ground was not measured, and gives way when its service is down', async t => {

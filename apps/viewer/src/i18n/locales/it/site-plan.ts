@@ -25,4 +25,5 @@ export const sitePlanIt = {
   "siteContext.worldwide.next": "Al prossimo caricamento: {source}",
   "siteContext.worldwide.fallback": "Se non può essere caricata: {source}",
   "siteContext.worldwide.standsIn": "La fonte prevista non è stata caricata. Un’altra la sostituisce; la causa è indicata in «Problemi».",
+  "siteContext.worldwide.standsInWholeArea": "Gli edifici dettagliati non sono stati caricati per intero qui. Edifici più semplici li sostituiscono in tutta l’area; alcune altezze sono stimate.",
 } as const;

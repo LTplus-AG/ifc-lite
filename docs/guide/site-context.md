@@ -144,7 +144,12 @@ Footprints that cannot be placed vertically are left out and reported.
 - Coverage of most sources is only confirmed on load. Where a detailed source fails, the
   viewer loads the next eligible one, usually the approximate worldwide source. The layer
   then says so and describes the source it loaded; the cause is listed under **Issues**. A
-  layer without any usable source says so.
+  layer without any usable source says so. Stand-in buildings always use estimated heights.
+- In dense Dutch areas 3DBAG cannot be loaded completely, for example in central Amsterdam at
+  500 m. The simpler worldwide buildings then fill the whole area instead of leaving gaps,
+  and the layer says that some of their heights are estimated. If those fail too, the
+  incomplete 3DBAG buildings are loaded. A smaller radius often keeps the detailed ones: at
+  200 m, central Amsterdam fits.
 - When you load the same site again at the same or a smaller radius and a detailed source
   fails, its layer from the previous load stays, with its issues.
 - Each layer has its own show/hide box, its source credits under **Data** and its gaps

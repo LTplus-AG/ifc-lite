@@ -28,7 +28,7 @@ const COMMANDS_WITH_OUT = new Set([
 export const SUBCOMMANDS_WITH_OUT: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['ext', new Set(['keygen', 'pack', 'sign'])],
   ['layer', new Set(['bake'])],
-  ['param', new Set(['batch'])],
+  ['param', new Set(['import-etim', 'batch'])],
 ]);
 
 /** Whether `command` (with its own `args`, subcommand first) writes to `--out`. */

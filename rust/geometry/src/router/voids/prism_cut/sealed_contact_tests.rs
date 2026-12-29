@@ -284,8 +284,7 @@ fn undecided() -> (Mesh, Mesh) {
     let former = block([-0.25, -0.25, -0.3], [0.25, 0.25, -0.2]);
     let centre = |former: &Mesh| {
         let mut solids = Vec::new();
-        let opening = mesh_opening(former.clone(), Some(Vector3::z()));
-        solids_of(0, &opening, vec![former.clone()], &slab(), Default::default(), &mut solids);
+        solids_of(0, Some(Vector3::z()), vec![former.clone()], &slab(), Default::default(), &mut solids);
         solids[0].centre
     };
     let c = centre(&former);

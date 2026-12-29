@@ -51,19 +51,7 @@ export function buildHierarchy(
   const storeyHeights = new Map<number, number>();
   const elementToStorey = new Map<number, number>();
 
-  // Traverse and populate maps
-  populateMaps(
-    projectSpatial,
-    null,
-    null,
-    null,
-    storeys,
-    buildings,
-    sites,
-    bySpace,
-    storeyElevations,
-    elementToStorey
-  );
+  populateMaps(projectSpatial, storeys, buildings, sites, bySpace, storeyElevations, elementToStorey);
 
   // Note: storeyHeights remains empty - uses on-demand property extraction
 
@@ -97,15 +85,11 @@ export function buildHierarchy(
       return null;
     },
     getPath(elementId: number): SpatialNode[] {
-      const stack: Array<{ node: SpatialNode; childIndex: number }> = [
-        { node: projectSpatial, childIndex: 0 },
-      ];
+      const stack = [{ node: projectSpatial, childIndex: 0 }];
       while (stack.length > 0) {
         const top = stack[stack.length - 1];
-        if (top.childIndex === 0) {
-          if (top.node.expressId === elementId || top.node.elements.includes(elementId)) {
-            return stack.map((entry) => entry.node);
-          }
+        if (top.childIndex === 0 && (top.node.expressId === elementId || top.node.elements.includes(elementId))) {
+          return stack.map((entry) => entry.node);
         }
         if (top.childIndex < top.node.children.length) {
           stack.push({ node: top.node.children[top.childIndex++], childIndex: 0 });
@@ -176,9 +160,22 @@ function createSpatialNode(
   return { node, spatialNode, nodeClass };
 }
 
+const MAX_DUPLICATE_SPATIAL_EXPANSIONS = 1_024;
+
+interface BuildFrame {
+  node: ComposedNode;
+  spatialNode: SpatialNode;
+  nodeClass: string | undefined;
+  pathKey: string;
+  childIter: Iterator<[string, ComposedNode]>;
+  elementIds: Set<number>;
+  visitedElements: Set<string>;
+}
+
 /**
  * Build a SpatialNode tree iteratively from a root ComposedNode.
- * Tracks visited spatial paths so cycles and spatial DAG diamonds expand linearly.
+ * Tracks active ancestors to break cycles and bounds repeated spatial DAG expansions
+ * while preserving direct-parent containment semantics for shared rooms/spaces.
  */
 function buildSpatialNode(
   rootNode: ComposedNode,
@@ -188,42 +185,49 @@ function buildSpatialNode(
   types: ReadonlyMap<string, string>,
 ): SpatialNode {
   const root = createSpatialNode(rootNode, pathToId, incomingEdgeNames, siblingEdgeNames);
-  const visitedSpatial = new Set<string>([rootNode.path]);
-  const stack = [root];
+  const activeAncestors = new Set<string>([rootNode.path]);
+  const seenSpatial = new Set<string>([rootNode.path]);
+  let duplicateSpatial = 0;
+  const stack: BuildFrame[] = [{
+    ...root, pathKey: rootNode.path, childIter: rootNode.children.entries(),
+    elementIds: new Set(), visitedElements: new Set(),
+  }];
 
   while (stack.length > 0) {
-    const { node, spatialNode, nodeClass } = stack.pop()!;
-    const elementIds = new Set<number>();
-    const visitedElements = new Set<string>();
-    const pendingChildren: typeof stack = [];
-
-    for (const [, child] of node.children) {
-      if (types.has(child.path)) continue;
-      const childCode = ifcClassCode(child);
-
-      if (childCode && SPATIAL_TYPES.has(childCode)) {
-        if (visitedSpatial.has(child.path)) continue;
-        visitedSpatial.add(child.path);
-        const childEntry = createSpatialNode(child, pathToId, incomingEdgeNames, siblingEdgeNames);
-        spatialNode.children.push(childEntry.spatialNode);
-        pendingChildren.push(childEntry);
-      } else {
-        if (nodeClass === 'IfcSpace' && isSpaceBoundaryRelationshipClass(childCode)) {
-          collectSpaceBoundaryElementIds(child, pathToId, elementIds);
-          continue;
-        }
-
-        collectElementIds(child, pathToId, elementIds, visitedElements, types);
-        if (nodeClass === 'IfcSpace') {
-          collectSpaceBoundaryElementIds(child, pathToId, elementIds);
-        }
-      }
-      // Geometry-only children (Body, Axis, etc.) are skipped
+    const top = stack[stack.length - 1];
+    const next = top.childIter.next();
+    if (next.done) {
+      top.spatialNode.elements = [...top.elementIds];
+      activeAncestors.delete(top.pathKey);
+      stack.pop();
+      continue;
     }
 
-    spatialNode.elements = [...elementIds];
-    for (let i = pendingChildren.length - 1; i >= 0; i--) {
-      stack.push(pendingChildren[i]);
+    const [, child] = next.value;
+    if (types.has(child.path)) continue;
+    const childCode = ifcClassCode(child);
+
+    if (childCode && SPATIAL_TYPES.has(childCode)) {
+      const childPath = child.path;
+      if (activeAncestors.has(childPath)) continue;
+      if (seenSpatial.has(childPath)) {
+        if (duplicateSpatial >= MAX_DUPLICATE_SPATIAL_EXPANSIONS) continue;
+        duplicateSpatial++;
+      } else {
+        seenSpatial.add(childPath);
+      }
+      activeAncestors.add(childPath);
+      const childEntry = createSpatialNode(child, pathToId, incomingEdgeNames, siblingEdgeNames);
+      top.spatialNode.children.push(childEntry.spatialNode);
+      stack.push({
+        ...childEntry, pathKey: childPath, childIter: child.children.entries(),
+        elementIds: new Set(), visitedElements: new Set(),
+      });
+    } else if (top.nodeClass === 'IfcSpace' && isSpaceBoundaryRelationshipClass(childCode)) {
+      collectSpaceBoundaryElementIds(child, pathToId, top.elementIds);
+    } else {
+      collectElementIds(child, pathToId, top.elementIds, top.visitedElements, types);
+      if (top.nodeClass === 'IfcSpace') collectSpaceBoundaryElementIds(child, pathToId, top.elementIds);
     }
   }
 
@@ -235,9 +239,6 @@ function buildSpatialNode(
  */
 function populateMaps(
   root: SpatialNode,
-  initialStorey: number | null,
-  initialBuilding: number | null,
-  initialSite: number | null,
   byStorey: Map<number, Set<number>>,
   byBuilding: Map<number, Set<number>>,
   bySite: Map<number, Set<number>>,
@@ -245,19 +246,15 @@ function populateMaps(
   storeyElevations: Map<number, number>,
   elementToStorey: Map<number, number>
 ): void {
-  const stack: Array<{
-    node: SpatialNode;
-    storey: number | null;
-    building: number | null;
-    site: number | null;
-  }> = [{ node: root, storey: initialStorey, building: initialBuilding, site: initialSite }];
+  const stack: Array<{ node: SpatialNode; storey: number | null; building: number | null; site: number | null }> = [
+    { node: root, storey: null, building: null, site: null },
+  ];
 
   while (stack.length > 0) {
-    const frame = stack.pop()!;
-    const { node } = frame;
-    let currentStorey = frame.storey;
-    let currentBuilding = frame.building;
-    let currentSite = frame.site;
+    const { node, storey: prevStorey, building: prevBuilding, site: prevSite } = stack.pop()!;
+    let currentStorey = prevStorey;
+    let currentBuilding = prevBuilding;
+    let currentSite = prevSite;
 
     // Update current context based on node type
     if (node.type === IfcTypeEnum.IfcBuildingStorey) {
@@ -301,12 +298,7 @@ function populateMaps(
     }
 
     for (let i = node.children.length - 1; i >= 0; i--) {
-      stack.push({
-        node: node.children[i],
-        storey: currentStorey,
-        building: currentBuilding,
-        site: currentSite,
-      });
+      stack.push({ node: node.children[i], storey: currentStorey, building: currentBuilding, site: currentSite });
     }
   }
 }
@@ -363,9 +355,7 @@ function collectElementIds(
 
     if (node.children.size > 0) {
       const children = [...node.children.values()];
-      for (let i = children.length - 1; i >= 0; i--) {
-        stack.push(children[i]);
-      }
+      for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
     }
   }
 }

@@ -14,13 +14,57 @@ import { ImportReader, ImportWriter } from './imported-wire.js';
 import { sourceGraph, writeNodeSource, resolveImportedColor, validUsdMesh } from './imported-graph-source.js';
 import { IFCX_APPEARANCE, IFCX_IMAGE, createIfcxImageDecoder, decodeIfcxAppearance } from './appearance-wire.js';
 import type { EvaluatedScene } from './param/evaluator.js';
-import { typeNodes } from './param/type-node.js';
+import { isOccurrenceOf, typeNodes } from './param/type-node.js';
 import { ifcClassCode } from './definitions.js';
 
-/** Hard ceiling on host<->kernel events to prevent exponential DAG hangs. */
+/** Hard ceilings on graph expansion and host<->kernel events to prevent exponential DAG hangs. */
+const MAX_IMPORT_VISITS = 500_000;
 const MAX_IMPORT_EVENTS = 2_000_000;
-const MIN_IMPORT_EVENTS = 8_192;
-const MAX_EVENTS_PER_EDGE = 128;
+
+function assertBoundedExpansion(
+  nodes: readonly ComposedNode[],
+  indices: ReadonlyMap<ComposedNode, number>,
+  types: ReadonlyMap<string, unknown>,
+  edges?: ReadonlyMap<ComposedNode, ReadonlyMap<string, ComposedNode>>,
+): void {
+  const count = nodes.length;
+  const inDegree = new Uint32Array(count);
+  const childrenOf: number[][] = Array.from({ length: count }, () => []);
+  for (let i = 0; i < count; i++) {
+    const node = nodes[i];
+    const vis = (node.attributes.get(ATTR.VISIBILITY) as { visibility?: unknown } | undefined)?.visibility;
+    if (vis === 'invisible') continue;
+    const isType = types.has(node.path);
+    const children = edges?.get(node) ?? node.children;
+    for (const child of children.values()) {
+      if (isType && !isOccurrenceOf(child, node.path)) continue;
+      const idx = indices.get(child);
+      if (idx === undefined) continue;
+      childrenOf[i].push(idx);
+      inDegree[idx]++;
+    }
+  }
+  const visits = new Float64Array(count);
+  const queue: number[] = [];
+  for (let i = 0; i < count; i++) {
+    if (inDegree[i] === 0) {
+      visits[i] = 1;
+      queue.push(i);
+    }
+  }
+  let totalVisits = 0;
+  for (let head = 0; head < queue.length; head++) {
+    const u = queue[head];
+    totalVisits += visits[u];
+    if (totalVisits > MAX_IMPORT_VISITS) {
+      throw new RangeError(`Imported geometry traversal exceeded event budget (${MAX_IMPORT_VISITS} visits)`);
+    }
+    for (const v of childrenOf[u]) {
+      visits[v] += visits[u];
+      if (--inDegree[v] === 0) queue.push(v);
+    }
+  }
+}
 
 /**
  * The host supplies reached source/asset replies. Rust owns traversal, pass
@@ -36,12 +80,11 @@ export function executeImportedGraph(
 ) {
   const { nodes, indices } = sourceGraph(composed, evaluated?.edges);
   const types = typeNodes(composed);
+  assertBoundedExpansion(nodes, indices, types, evaluated?.edges);
   const source = new ImportedSourceDocument();
   const open = new ImportWriter(100).u64(source.store).u64(source.revision).u32(mode).u32(composed.size).u32(nodes.length);
-  let edgeCount = 0;
   for (const node of nodes) {
     const children = evaluated?.edges.get(node) ?? node.children;
-    edgeCount += children.size;
     open.identityString(node.path).u32(children.size);
     for (const [edge, child] of children) {
       const index = indices.get(child);
@@ -50,7 +93,6 @@ export function executeImportedGraph(
     }
   }
   const handle = open.run().u32();
-  const maxEvents = Math.min(MAX_IMPORT_EVENTS, Math.max(MIN_IMPORT_EVENTS, (nodes.length + edgeCount) * MAX_EVENTS_PER_EDGE));
   const meshes: MeshData[] = [];
   const displayOnlyMeshes: MeshData[] = [];
   const pointClouds: PointCloudExtraction[] = [];
@@ -60,8 +102,8 @@ export function executeImportedGraph(
   let events = 0;
   try {
     for (;;) {
-      if (++events > maxEvents) {
-        throw new RangeError(`Imported geometry traversal exceeded event budget (${maxEvents})`);
+      if (++events > MAX_IMPORT_EVENTS) {
+        throw new RangeError(`Imported geometry traversal exceeded event budget (${MAX_IMPORT_EVENTS})`);
       }
       const event = new ImportWriter(101).u32(handle).run();
       const kind = event.u32();

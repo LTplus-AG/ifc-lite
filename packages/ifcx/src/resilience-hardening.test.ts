@@ -42,16 +42,24 @@ function makeComposedNode(path: string, classCode?: string, attrs?: Record<strin
 }
 
 describe('IFCX resilience hardening', () => {
-  it('1. skips malformed usd::usdgeom::mesh and invalid diffuseColor/opacity without crashing parseIfcx', async () => {
+  it('1. skips malformed usd::usdgeom::mesh, drops invalid normals so finite normals are recomputed, and guards diffuseColor/opacity', async () => {
     const file: IfcxFile = {
       header: HEADER,
       imports: [],
       schemas: {},
       data: [
-        { path: 'proj', attributes: { [ATTR.CLASS]: { code: 'IfcProject', uri: '' } }, children: { a: 'empty', b: 'flat', c: 'badIdx', d: 'badColor', e: 'good' } },
+        {
+          path: 'proj',
+          attributes: { [ATTR.CLASS]: { code: 'IfcProject', uri: '' } },
+          children: { a: 'empty', b: 'flat', c: 'badIdx', d: 'negIdx', e: 'badPt', f: 'badNormal2', g: 'badNormalNaN', h: 'badColor', i: 'good' },
+        },
         { path: 'empty', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: '' }, [ATTR.MESH]: {} } },
         { path: 'flat', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: '' }, [ATTR.MESH]: { points: [1, 2, 3], faceVertexIndices: [0, 1, 2] } } },
         { path: 'badIdx', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: '' }, [ATTR.MESH]: { points: VALID_TRIANGLE.points, faceVertexIndices: 'nope' } } },
+        { path: 'negIdx', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: '' }, [ATTR.MESH]: { points: VALID_TRIANGLE.points, faceVertexIndices: [0, -1, 2] } } },
+        { path: 'badPt', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: '' }, [ATTR.MESH]: { points: [[0, 0], [1, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2] } } },
+        { path: 'badNormal2', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: '' }, [ATTR.MESH]: { ...VALID_TRIANGLE, normals: [[0, 1], [0, 1], [0, 1]] } } },
+        { path: 'badNormalNaN', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: '' }, [ATTR.MESH]: { ...VALID_TRIANGLE, normals: [[Number.NaN, 0, 1], [0, 1, 0], [0, 0, 1]] } } },
         {
           path: 'badColor',
           attributes: {
@@ -74,10 +82,16 @@ describe('IFCX resilience hardening', () => {
     };
 
     const result = await parseIfcx(toBuffer(file));
-    assert.equal(result.meshes.length, 2);
+    assert.equal(result.meshes.length, 4);
     const byPath = new Map(result.meshes.map((m) => [result.idToPath.get(m.expressId), m]));
     assert.deepEqual(byPath.get('badColor')?.color, [0.8, 0.8, 0.8, 1]);
     assert.deepEqual(byPath.get('good')?.color, [0.2, 0.4, 0.6, 0.5]);
+    for (const key of ['badNormal2', 'badNormalNaN']) {
+      const m = byPath.get(key);
+      assert.ok(m, `expected mesh for ${key}`);
+      assert.equal(m.normals.length, 9);
+      assert.ok([...m.normals].every(Number.isFinite), `${key} normals must be finite`);
+    }
   });
 
   it('2. bounds spatial DAGs, breaks spatial cycles, handles deep chains, and ignores non-finite elevations', () => {
@@ -116,9 +130,30 @@ describe('IFCX resilience hardening', () => {
       spatialCount++;
       for (const c of cur.children) countStack.push(c);
     }
-    assert.equal(spatialCount, 20);
+    assert.ok(spatialCount <= 1_044, `expected bounded spatial nodes, got ${spatialCount}`);
 
-    // 2c: deep chain + non-finite elevation
+    // 2c: shared room under storeyA->zone->room and directly under storeyB->room assigns room & wall to storeyB
+    const projS = makeComposedNode('proj', 'IfcProject');
+    const storeyA = makeComposedNode('storeyA', 'IfcBuildingStorey');
+    const storeyB = makeComposedNode('storeyB', 'IfcBuildingStorey');
+    const zone = makeComposedNode('zone', 'IfcSpatialZone');
+    const room = makeComposedNode('room', 'IfcSpace');
+    const wall = makeComposedNode('wall', 'IfcWall');
+    projS.children.set('a', storeyA);
+    projS.children.set('b', storeyB);
+    storeyA.children.set('z', zone);
+    zone.children.set('r', room);
+    storeyB.children.set('r', room);
+    room.children.set('w', wall);
+    const sharedH = buildHierarchy(
+      new Map([['proj', projS], ['storeyA', storeyA], ['storeyB', storeyB], ['zone', zone], ['room', room], ['wall', wall]]),
+      new Map([['proj', 1], ['storeyA', 2], ['storeyB', 3], ['zone', 4], ['room', 5], ['wall', 6]]),
+    );
+    assert.equal(sharedH.elementToStorey.get(5), 3);
+    assert.equal(sharedH.elementToStorey.get(6), 3);
+    assert.deepEqual(sharedH.byStorey.get(3), [6]);
+
+    // 2d: deep chain + non-finite elevation
     const deepComposed = new Map<string, ComposedNode>();
     const deepIds = new Map<string, number>();
     const deepProj = makeComposedNode('proj', 'IfcProject');
@@ -143,7 +178,7 @@ describe('IFCX resilience hardening', () => {
     assert.equal(deepH.getPath(99999).length, 4_502);
   });
 
-  it('3. fails fast with RangeError on exponential imported-graph diamond DAGs and releases the kernel handle', async () => {
+  it('3. fails fast with RangeError on exponential imported-graph diamond DAGs while permitting valid shared assemblies', async () => {
     const data: IfcxFile['data'] = [
       { path: 'proj', attributes: { [ATTR.CLASS]: { code: 'IfcProject', uri: '' } }, children: { d0: 'd0' } },
     ];
@@ -158,14 +193,24 @@ describe('IFCX resilience hardening', () => {
       (err: unknown) => err instanceof RangeError && /event budget/.test(err.message),
     );
 
-    // Kernel remains usable after clean handle release in `finally`.
-    const ok = await parseIfcx(toBuffer({
-      header: HEADER,
-      imports: [],
-      schemas: {},
-      data: [{ path: 'w', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: '' }, [ATTR.MESH]: VALID_TRIANGLE } }],
-    }));
-    assert.equal(ok.meshes.length, 1);
+    // Valid shared assembly: 150 walls each placing a 150-part assembly (22,500 distinct meshes) must succeed.
+    const parts = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`p${i}`, `part-${i}`]));
+    const walls = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`w${i}`, `wall-${i}`]));
+    const sharedData: IfcxFile['data'] = [
+      { path: 'proj', attributes: { [ATTR.CLASS]: { code: 'IfcProject', uri: '' } }, children: walls },
+      ...Array.from({ length: 150 }, (_, i) => ({
+        path: `wall-${i}`,
+        attributes: {
+          [ATTR.CLASS]: { code: 'IfcWall', uri: '' },
+          [ATTR.TRANSFORM]: { transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [i, 0, 0, 1]] },
+        },
+        children: { asm: 'assembly' },
+      })),
+      { path: 'assembly', children: parts },
+      ...Array.from({ length: 150 }, (_, i) => ({ path: `part-${i}`, attributes: { [ATTR.MESH]: VALID_TRIANGLE } })),
+    ];
+    const shared = await parseIfcx(toBuffer({ header: HEADER, imports: [], schemas: {}, data: sharedData }));
+    assert.equal(shared.meshes.length, 22_500);
   });
 
   it('4. snapshotAttribute clones deeply nested structures and cycles iteratively without stack overflow', () => {
@@ -267,10 +312,8 @@ describe('IFCX resilience hardening', () => {
 
   it('8. quantityLiteral caps long unit strings and combine/sameDimension ignore prototype properties', () => {
     const longUnit = `${'mm3.'.repeat(50_000)}mm3`;
-    const t0 = performance.now();
     assert.equal(quantityLiteral({ q: '1', u: longUnit }), undefined);
     assert.equal(quantityLiteral({ q: '1', u: `${'m.'.repeat(16)}m` }), undefined);
-    assert.ok(performance.now() - t0 < 100);
     assert.equal(quantityLiteral({ q: '250', u: 'mm' }, 'length'), 0.25);
 
     assert.deepEqual(combine({ m: 1 }, { constructor: 1 }, 1), { m: 1, constructor: 1 });

@@ -7,27 +7,45 @@ import { getNodeLineage, type TraversalFrame } from './traversal.js';
 import { ImportWriter } from './imported-wire.js';
 import { isOccurrenceOf } from './param/type-node.js';
 
-function isNumericArray(value: unknown): value is readonly number[] {
-  return Array.isArray(value) && value.every((item) => typeof item === 'number');
+function isFiniteTriple(value: unknown): value is [number, number, number] {
+  return Array.isArray(value)
+    && value.length === 3
+    && typeof value[0] === 'number' && Number.isFinite(value[0])
+    && typeof value[1] === 'number' && Number.isFinite(value[1])
+    && typeof value[2] === 'number' && Number.isFinite(value[2]);
 }
 
-function isNumericRows(value: unknown): value is readonly (readonly number[])[] {
-  return Array.isArray(value) && value.every(isNumericArray);
+function isFiniteTripleRows(value: unknown): value is number[][] {
+  return Array.isArray(value) && value.every(isFiniteTriple);
 }
 
-function isUsdMesh(value: unknown): value is UsdMesh {
+function isNonNegativeIntArray(value: unknown): value is number[] {
+  return Array.isArray(value)
+    && value.every((item) => typeof item === 'number' && Number.isSafeInteger(item) && item >= 0);
+}
+
+function isUsdMeshCore(value: unknown): value is Omit<UsdMesh, 'normals'> & { normals?: unknown } {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   const raw = value as Record<string, unknown>;
-  if (!isNumericRows(raw.points)) return false;
-  if (raw.faceVertexIndices !== undefined && !isNumericArray(raw.faceVertexIndices)) return false;
-  if (raw.faceVertexCounts !== undefined && !isNumericArray(raw.faceVertexCounts)) return false;
-  if (raw.normals !== undefined && !isNumericRows(raw.normals)) return false;
+  if (!isFiniteTripleRows(raw.points)) return false;
+  if (raw.faceVertexIndices !== undefined && !isNonNegativeIntArray(raw.faceVertexIndices)) return false;
+  if (raw.faceVertexCounts !== undefined && !isNonNegativeIntArray(raw.faceVertexCounts)) return false;
   return true;
 }
 
-/** Validate `usd::usdgeom::mesh` structure before advertising or serializing it. */
+/** Validate `usd::usdgeom::mesh` structure before advertising or serializing it.
+ * Invalid `normals` are discarded so the geometry kernel can recompute finite normals. */
 export function validUsdMesh(value: unknown): UsdMesh | undefined {
-  return isUsdMesh(value) ? value : undefined;
+  if (!isUsdMeshCore(value)) return undefined;
+  if (value.normals === undefined) return value as UsdMesh;
+  if (isFiniteTripleRows(value.normals) && value.normals.length > 0) {
+    return value as UsdMesh;
+  }
+  return {
+    points: value.points,
+    faceVertexIndices: value.faceVertexIndices,
+    ...(value.faceVertexCounts !== undefined ? { faceVertexCounts: value.faceVertexCounts } : {}),
+  };
 }
 
 function validDiffuseColor(value: unknown): readonly [number, number, number] | undefined {
@@ -87,7 +105,7 @@ export function writeNodeSource(
   if (diffuse) writer.values([diffuse[0], diffuse[1], diffuse[2]]);
   writer.f64(opacity).u32(matrix ? 1 : 0);
   if (matrix) writer.matrix(matrix);
-  writer.u32(!isType && (hasEvaluatedMesh || isUsdMesh(node.attributes.get(ATTR.MESH))) ? 1 : 0);
+  writer.u32(!isType && (hasEvaluatedMesh || isUsdMeshCore(node.attributes.get(ATTR.MESH))) ? 1 : 0);
   writer.u32(!isType && [...POINTCLOUD_ATTR_KEYS].some(key => node.attributes.has(key)) ? 1 : 0);
 }
 

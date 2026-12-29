@@ -53,7 +53,10 @@ export function toSi({ q, u }: Quantity): number | undefined {
   if (!match || q.length > MAX_DIGITS) return undefined;
   const [, sign, whole = '', fraction = '', exponent = '0'] = match;
   if (!whole && !fraction) return undefined;
-  if (u === 'deg') return Number(q) * DEGREE || 0;
+  if (u === 'deg') {
+    const angle = Number(q) * DEGREE;
+    return Number.isFinite(angle) ? angle || 0 : undefined;
+  }
   const factor = Object.hasOwn(FACTORS, u) ? FACTORS[u] : undefined;
   if (!factor) return undefined;
   const power = Number(exponent) - fraction.length;
@@ -68,36 +71,68 @@ export function isUnit(u: string): boolean {
   return u === 'deg' || Object.hasOwn(FACTORS, u);
 }
 
-/** A number without an exponent, as an input field and the evaluator take it. */
-function plain(value: number, digits: number): string {
-  if (value === 0) return '0';
-  const [mantissa, exponent] = value.toExponential(digits - 1).split('e');
-  const negative = mantissa.startsWith('-');
-  const all = mantissa.replace(/[-.]/g, '');
-  const point = 1 + Number(exponent);
-  const text = point <= 0 ? `0.${'0'.repeat(-point)}${all}`
-    : point >= all.length ? all + '0'.repeat(point - all.length) : `${all.slice(0, point)}.${all.slice(point)}`;
-  const short = text.includes('.') ? text.replace(/\.?0+$/, '') : text;
-  return negative && short !== '0' ? `-${short}` : short;
+/** Write coefficient × 10^power without an exponent or redundant fractional zeros. */
+function plain(coefficient: bigint, power: number): string {
+  if (coefficient === 0n) return '0';
+  const sign = coefficient < 0n ? '-' : '';
+  const digits = String(coefficient < 0n ? -coefficient : coefficient);
+  if (power >= 0) return sign + digits + '0'.repeat(power);
+  const padded = digits.padStart(1 - power, '0');
+  const fraction = padded.slice(power).replace(/0+$/, '');
+  return sign + padded.slice(0, power) + (fraction ? '.' + fraction : '');
 }
 
-/** The shortest decimal in `u` that stores the same double. */
+/** Exact magnitude of a finite double, including subnormals with no implicit leading bit. */
+function ratio(value: number): [bigint, bigint] {
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, Math.abs(value));
+  const raw = view.getBigUint64(0);
+  const exponent = Number(raw >> 52n);
+  const leading = 1n << 52n;
+  const significand = (raw & (leading - 1n)) + (exponent ? leading : 0n);
+  const shift = BigInt(Math.max(1, exponent) - 1023 - 52);
+  return shift >= 0n ? [significand << shift, 1n] : [significand, 1n << -shift];
+}
+
+const degreeRatio = ratio(DEGREE);
+
+/** Try successively finer decimals in the display unit without first rounding the scaled value. */
 export function fromSi(value: number, u: string): string {
   if (value === 0) return '0';
-  const factor = u === 'deg' ? DEGREE : Number(FACTORS[u][0]) / Number(FACTORS[u][1]);
-  const scaled = value / factor;
-  for (let digits = 1; digits <= 17; digits++) {
-    const q = plain(scaled, digits);
-    if (toSi({ q, u }) === value) return q;
+  const [top, bottom] = ratio(value);
+  const [factor, divisor] = u === 'deg' ? degreeRatio : FACTORS[u];
+  let numerator = top * divisor;
+  let denominator = bottom * factor;
+  // Normalize to [1, 10), then move one decimal place at a time.
+  let power = String(numerator).length - String(denominator).length;
+  if (power > 0) denominator *= 10n ** BigInt(power);
+  else numerator *= 10n ** BigInt(-power);
+  if (numerator < denominator) {
+    numerator *= 10n;
+    power--;
   }
-  return plain(scaled, 17);
+  let q = '';
+  for (let digits = 1; digits <= 17; digits++) {
+    const nearest = (numerator + denominator / 2n) / denominator;
+    q = plain(value < 0 ? -nearest : nearest, power);
+    if (toSi({ q, u }) === value) return q;
+    numerator *= 10n;
+    power--;
+  }
+  // Degree conversion rounds before multiplying, so some radians have no exact preimage.
+  return q;
 }
 
-/** `q` one step up or down, kept inside the limits. All decimals are in one unit. */
+/** One step on the common decimal grid of the displayed value, step and limits. */
 export function stepDecimal(q: string, step: string, direction: 1 | -1, min?: string, max?: string): string {
-  const next = plain(Number(q) + direction * Number(step), 12);
-  if (min !== undefined && Number(next) < Number(min)) return min;
-  return max !== undefined && Number(next) > Number(max) ? max : next;
+  const places = Math.max(...[q, step, min, max].map((part) => part?.split('.')[1]?.length ?? 0));
+  const units = (text: string) => {
+    const [whole, fraction = ''] = text.split('.');
+    return BigInt(whole + fraction.padEnd(places, '0'));
+  };
+  const next = units(q) + BigInt(direction) * units(step);
+  if (min !== undefined && next < units(min)) return min;
+  return max !== undefined && next > units(max) ? max : plain(next, -places);
 }
 
 /** What a user typed as a plain decimal: a comma may stand for the point. Undefined when it is no number. */

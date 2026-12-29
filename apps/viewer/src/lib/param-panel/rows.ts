@@ -85,14 +85,15 @@ export type RowFit =
   /** `type`: the type of the file that is made from this row. */
   | { fits: false; inputs: readonly PanelInput[]; type?: string };
 
-/** What choosing `row` sets, or the locked inputs that keep it from being chosen. */
+/** What choosing `row` sets, or the inputs whose locked values or defaults prevent a match. */
 export function rowFit(
   table: InputTable, row: TableRow, values: Values, isLocked: (input: PanelInput) => boolean, types: readonly ParametricType[], own?: ParametricType,
 ): RowFit {
-  const other = table.inputs.filter((input) => isLocked(input) && !sameValue(row.values[input.id], resolved(input, values)));
-  if (!other.length) {
-    return { fits: true, values: Object.fromEntries(table.inputs.filter((input) => !isLocked(input)).map((input) => [input.id, row.values[input.id]])) };
-  }
+  const changes = Object.fromEntries(table.inputs.filter((input) => !isLocked(input)).map((input) => [input.id, row.values[input.id]]));
+  // Clearing an editable input restores its default, which can contradict an empty cell.
+  const proposed = { ...values, ...changes };
+  const other = table.inputs.filter((input) => !sameValue(row.values[input.id], resolved(input, proposed)));
+  if (!other.length) return { fits: true, values: changes };
   const type = types.find((candidate) => candidate.path !== own?.path && candidate.row === row.id
     && (table.digest === undefined || candidate.catalog?.digest === table.digest)
     && candidate.definition.digest === own?.definition.digest);

@@ -69,6 +69,10 @@ it('ifcx-param#95 a catalog table has the rows of the package its type pins, and
   assert.deepEqual([table.missing, table.rows.length], [false, 6]);
   const old = table.rows.find(({ id }) => id === 'Old')!;
   assert.deepEqual([old.discontinued, old.article, old.values.width], [true, undefined, undefined]);
+  // #15853 Clearing the width would restore 600 mm and select C600 instead of Old.
+  const fit = rowFit(table, old, { depth: 0.4, width: 0.9 }, (field) => field.id === 'depth', [pinned], pinned);
+  assert.equal(fit.fits, false);
+  if (!fit.fits) assert.deepEqual(fit.inputs.map(({ id }) => id), ['width']);
   assert.deepEqual([undefined, pinned].map((owner) => inputTables(catalogue, owner, () => undefined)[0].missing), [true, true]);
 });
 

@@ -19,6 +19,7 @@ import { publishViewerDraft } from './publish.js';
 
 const V5A = 'bsi::ifc::v5a::', WALL = 'wall-guid-1', ID = 7;
 const FIRE = `${V5A}Pset_WallCommon::FireRating`, LENGTH = `${V5A}Qto_WallBaseQuantities::Length`;
+const CLASS = 'bsi::ifc::class', PREDEFINED = 'bsi::ifc::prop::PredefinedType';
 const text = (value: string) => ({ type: 'IfcLabel', value });
 let models = 0;
 
@@ -159,6 +160,38 @@ describe('publishing a deletion that others need (#14827)', () => {
     assert.deepEqual(mine.shared(FIRE), text('F90'));
     mine.remove(); mine.publish();
     assert.equal(mine.shared(FIRE), undefined);
+  });
+
+  it('clears an incompatible PredefinedType published before a later class change (#15380)', async () => {
+    const mine = await session();
+    mine.edit(mine.view.setAttribute(ID, 'PredefinedType', 'SOLIDWALL'));
+    assert.equal(mine.publish().skippedCount, 0);
+    assert.equal(mine.shared(PREDEFINED), 'SOLIDWALL');
+    mine.edit(mine.view.setEntityType(ID, 'IfcSlab'));
+    assert.equal(mine.publish().skippedCount, 1);
+    assert.deepEqual(mine.shared(CLASS), { code: 'IfcSlab' });
+    assert.equal(mine.shared(PREDEFINED), undefined);
+
+    const undone = await session();
+    undone.edit(undone.view.setAttribute(ID, 'PredefinedType', 'SOLIDWALL'));
+    undone.publish();
+    undone.undo();
+    undone.view.removeAttributeMutation(ID, 'PredefinedType');
+    undone.edit(undone.view.setEntityType(ID, 'IfcSlab'));
+    assert.equal(undone.publish().skippedCount, 0);
+    assert.deepEqual(undone.shared(CLASS), { code: 'IfcSlab' });
+    assert.equal(undone.shared(PREDEFINED), undefined);
+  });
+
+  it('preserves a valid base PredefinedType when an earlier publish wrote one invalid for the new class (#15380)', async () => {
+    const mine = await session({ [PREDEFINED]: 'NOTDEFINED' });
+    mine.edit(mine.view.setAttribute(ID, 'PredefinedType', 'SOLIDWALL'));
+    mine.publish();
+    assert.equal(mine.shared(PREDEFINED), 'SOLIDWALL');
+    mine.edit(mine.view.setEntityType(ID, 'IfcSlab'));
+    assert.equal(mine.publish().skippedCount, 1);
+    assert.deepEqual(mine.shared(CLASS), { code: 'IfcSlab' });
+    assert.equal(mine.shared(PREDEFINED), 'NOTDEFINED');
   });
 
   it('deletes it when the published value was undone and another one written', async () => {

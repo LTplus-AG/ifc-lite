@@ -104,6 +104,39 @@ export function applyUndoToView(get: Get, set: Set, modelId: string, view: Mutab
   mirrorHistoryStep(get, set, modelId, mutation, 'undo');
 }
 
+/** Restore both edit slots. Older records only stored the previous class, so
+ * replay this element's earlier choices in journal order, ignoring undone edits. */
+function undoClassChoice(view: MutablePropertyView, row: Mutation): boolean {
+  const id = row.entityId, before = row.predefinedBefore;
+  const earlier = before ? [] : view.getMutationsForEntity(id);
+  const at = before ? 0 : earlier.findIndex(edit => edit.id === row.id);
+  if (at < 0) return false;
+  view.removeTypeMutation(id);
+  if (before?.type) view.setEntityType(id, before.type.newType, before.type.predefinedType, before.type.oldType, true);
+  // Also what the way back through the first class carried there from another slot (#15380).
+  view.removeAttributeMutation(id, 'PredefinedType');
+  if (before?.named) view.setAttribute(id, 'PredefinedType', before.named.value, before.named.oldValue, true);
+  if (before?.positional) view.setPositionalAttribute(id, before.positional.index, before.positional.value, true);
+  const displaced = row.displacedAttribute;
+  if (displaced && 'index' in displaced) view.setPositionalAttribute(id, displaced.index, displaced.value, true);
+  for (const edit of earlier.slice(0, at)) {
+    if (edit.undone) continue;
+    if (edit.type === 'UPDATE_ENTITY_TYPE' && edit.entityType) {
+      view.setEntityType(id, edit.entityType, edit.predefinedType, typeof edit.oldValue === 'string' ? edit.oldValue : undefined, true);
+    } else if (edit.type === 'UPDATE_ATTRIBUTE' && edit.attributeName === 'PredefinedType' && typeof edit.newValue === 'string') {
+      view.setAttribute(id, 'PredefinedType', edit.newValue, undefined, true);
+    }
+  }
+  // An edit can name the value it replaced though no other edit wrote it (#15337).
+  if (row.type === 'UPDATE_ATTRIBUTE' && typeof row.oldValue === 'string' && !displaced
+    && !(row.oldFromFile && row.oldValue.trim() === '$')
+    && !view.getEntityTypeMutation(id)?.predefinedType
+    && !view.getAttributeMutationsForEntity(id).some(({ name }) => name === 'PredefinedType')) {
+    view.setAttribute(id, 'PredefinedType', row.oldValue, undefined, true);
+  }
+  return true;
+}
+
 function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation, stash?: Map<string, NewEntity>): void {
   if (mutation.setOverlay) {
     // A whole-set edit carries its set's overlay rows from right before (#5965).
@@ -115,6 +148,9 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     view.removeQuantityMutation(mutation.entityId, mutation.psetName!);
   } else if (mutation.type === 'CREATE_QUANTITY' || mutation.type === 'UPDATE_QUANTITY') {
     replayQuantityMutation(view, mutation, 'undo', true);
+  } else if ((mutation.type === 'UPDATE_ENTITY_TYPE' || (mutation.type === 'UPDATE_ATTRIBUTE' && mutation.attributeName === 'PredefinedType'))
+    && undoClassChoice(view, mutation)) {
+    if (mutation.type === 'UPDATE_ENTITY_TYPE') syncTypeOverride(get, modelId, mutation.entityId);
   } else if (mutation.type === 'UPDATE_ATTRIBUTE') {
     if (mutation.attributeName) {
       const displaced = mutation.displacedAttribute;
@@ -143,6 +179,10 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
         view.removePositionalMutation(mutation.entityId, index);
       } else {
         view.setPositionalAttribute(mutation.entityId, index, (mutation.oldValue ?? null) as IfcAttributeValue, true);
+      }
+      if (mutation.predefinedBefore?.type) {
+        const { newType, predefinedType, oldType } = mutation.predefinedBefore.type;
+        view.setEntityType(mutation.entityId, newType, predefinedType, oldType, true);
       }
     }
     // If this mutation carried a mesh translation (gizmo / numeric

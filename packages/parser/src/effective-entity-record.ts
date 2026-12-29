@@ -108,7 +108,9 @@ function applyRetypePredefinedType(
   while (attributes.length < targetNames.length) attributes.push(null);
   if (predefinedType != null && predefinedType !== '') {
     const sym = (enumSymbol(predefinedType) ?? predefinedType).trim().toUpperCase();
-    if (domain.includes(sym)) {
+    if (sym === '' || sym === '$' || sym === '*') {
+      attributes[predefinedIdx] = null;
+    } else if (domain.includes(sym)) {
       attributes[predefinedIdx] = `.${sym}.`;
     } else {
       attributes[predefinedIdx] = '.USERDEFINED.';
@@ -122,6 +124,15 @@ function applyRetypePredefinedType(
     const carried = typeof current === 'string' ? enumSymbol(current) : null;
     if (carried !== null && !domain.includes(carried)) attributes[predefinedIdx] = null;
   }
+}
+
+/** Whether export writes this edit of `PredefinedType` after a class change. It leaves out one the
+ * new class cannot hold, and then the class's choice or the source value stays (#15380). */
+function fitsRetypedClass(value: unknown, domain: readonly string[] | undefined): boolean {
+  if (!domain?.length || value === null || value === undefined) return true;
+  if (typeof value !== 'string') return false;
+  const symbol = (enumSymbol(value) ?? value).trim().toUpperCase();
+  return symbol === '' || symbol === '$' || symbol === '*' || domain.includes(symbol);
 }
 
 function normalizePositionalToken(value: unknown): unknown {
@@ -161,11 +172,15 @@ export function resolveEffectiveEntityRecord(
   } else {
     attributes = [...entity.attributes];
   }
+  const predefinedIdx = edits.retype ? names.indexOf('PredefinedType') : -1;
+  const domain = predefinedIdx < 0 ? undefined : lookupPredefinedTypes(schemaVersion, type);
   for (const [name, value] of edits.named) {
     const index = names.indexOf(name);
-    if (index >= 0) attributes[index] = value;
+    if (index >= 0 && (index !== predefinedIdx || fitsRetypedClass(value, domain))) attributes[index] = value;
   }
-  for (const [index, value] of edits.positional) attributes[index] = normalizePositionalToken(value);
+  for (const [index, value] of edits.positional) {
+    if (index !== predefinedIdx || fitsRetypedClass(value, domain)) attributes[index] = normalizePositionalToken(value);
+  }
   const checkArray = beforeMaterialize?.(attributes);
   return { type, attributes: literalReadValues(attributes, checkArray), names };
 }

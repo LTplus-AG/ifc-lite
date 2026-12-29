@@ -5,11 +5,22 @@
 //! (an unknown one becomes `.USERDEFINED.` plus `ObjectType` / `ElementType`,
 //! as IfcOpenShell's `reassign_class` does).
 
+use std::borrow::Cow;
+
+use serde_json::Value;
+
 use crate::generated::step_log_tables::{NAME_LISTS, RETYPE_ROWS};
 use crate::step_text::quoted;
 
+use super::attrs::{attr_index, schema_names};
+use super::base::BaseSets;
 use super::lines::split_args;
+use super::overlay::Overlay;
+use super::pass::RecordEdits;
 use crate::step_record_frame::record_frame;
+
+type NamedEdits<'e> = Cow<'e, [(String, String)]>;
+type PositionalEdits<'e> = Cow<'e, [(usize, Value)]>;
 
 struct Info {
     attributes: &'static [&'static str],
@@ -54,6 +65,99 @@ fn enum_value(token: &str) -> Option<&str> {
     (t.len() >= 2 && t.starts_with('.') && t.ends_with('.')).then(|| &t[1..t.len() - 1])
 }
 
+/// A named choice must be a member of the new class's domain (#15380).
+/// Keep the normal missing-attribute diagnostic for classes without this slot.
+pub(crate) fn rejected_choice(schema: &str, name: &str, value: &str) -> Option<String> {
+    let target = lookup(schema, name)?;
+    let symbol = enum_value(value).unwrap_or(value).trim().to_uppercase();
+    if target.predefined.is_empty() || matches!(symbol.as_str(), "" | "$" | "*") || target.predefined.contains(&symbol.as_str()) {
+        return None;
+    }
+    Some(format!("{} is not a PredefinedType of {name} in {schema}", serde_json::Value::from(value)))
+}
+
+/// An explicit class choice on a target class that has no `PredefinedType` attribute (#15380).
+pub(crate) fn rejected_class_choice(schema: &str, name: &str, value: &str) -> Option<String> {
+    let target = lookup(schema, name)?;
+    let symbol = enum_value(value).unwrap_or(value).trim().to_uppercase();
+    if target.attributes.contains(&"PredefinedType") || matches!(symbol.as_str(), "" | "$" | "*") {
+        return None;
+    }
+    Some(format!("{} cannot be written — {name} has no PredefinedType attribute in {schema}", serde_json::Value::from(value)))
+}
+
+/// `namedAfterRetype`: the named edits without a choice `class` cannot hold, and why it is left out.
+pub(crate) fn named_after<'e>(schema: &str, class: &str, edits: &'e [(String, String)]) -> (NamedEdits<'e>, Option<String>) {
+    let refused = edits.iter().find(|(name, _)| name == "PredefinedType").and_then(|(_, value)| rejected_choice(schema, class, value));
+    match refused {
+        Some(_) => (edits.iter().filter(|(name, _)| name != "PredefinedType").cloned().collect(), refused),
+        None => (Cow::Borrowed(edits), None),
+    }
+}
+
+/// `positionalsAfterRetype`: the same for a positional edit of the slot that is
+/// `PredefinedType` in `class`. It is written by index and would put any token there (#15380).
+/// An accepted value becomes the enum token, however it was spelled.
+pub(crate) fn positionals_after<'e>(schema: &str, class: &str, edits: &'e [(usize, Value)]) -> (PositionalEdits<'e>, Option<String>) {
+    let slot = layout(schema, class).and_then(|names| names.iter().position(|name| *name == "PredefinedType"));
+    let refused = edits.iter().find(|(index, _)| Some(*index) == slot).and_then(|(_, value)| match value {
+        Value::Null => None,
+        Value::String(text) => rejected_choice(schema, class, text),
+        other => rejected_choice(schema, class, &other.to_string()),
+    });
+    if refused.is_some() {
+        return (edits.iter().filter(|(index, _)| Some(*index) != slot).cloned().collect(), refused);
+    }
+    let token = |value: &Value| match slot_text(value).trim().to_uppercase() {
+        symbol if symbol.is_empty() => Value::Null,
+        symbol => Value::String(format!(".{symbol}.")),
+    };
+    (edits.iter().map(|(index, value)| (*index, if Some(*index) == slot { token(value) } else { value.clone() })).collect(), None)
+}
+
+/// Filter named and positional edits against a record's retype target, reporting refused `PredefinedType` choices, its own too (#15380).
+pub(crate) fn filter_after_retype<'e>(
+    id: u32,
+    schema: &str,
+    edits: &RecordEdits<'e>,
+    warnings: &mut Vec<String>,
+) -> (NamedEdits<'e>, PositionalEdits<'e>) {
+    let Some((class, choice)) = edits.retype else {
+        return (Cow::Borrowed(edits.named), Cow::Borrowed(edits.positionals));
+    };
+    let class_refused = choice.as_deref().and_then(|value| rejected_class_choice(schema, class, value));
+    let (named, name_refused) = named_after(schema, class, edits.named);
+    let (positionals, slot_refused) = positionals_after(schema, class, edits.positionals);
+    let refused = class_refused.into_iter().chain(name_refused).chain(slot_refused);
+    warnings.extend(refused.map(|reason| format!("entity #{id}: attribute PredefinedType not written - {reason}")));
+    (named, positionals)
+}
+
+/// A value from a slot as the text of a named edit (`slotText`): an enum
+/// token without its dots, an unset one empty (#15380).
+fn slot_text(value: &Value) -> String {
+    let Value::String(text) = value else {
+        return if value.is_null() { String::new() } else { value.to_string() };
+    };
+    let text = text.trim();
+    if matches!(text, "$" | "*") { String::new() } else { enum_value(text).unwrap_or(text).to_string() }
+}
+
+/// The class change `to`, or `choice` with it, takes the `PredefinedType` out of
+/// the slot it has in the class before (`supersededSlot`, `nextClass`): a choice
+/// replaces it, and a class that keeps the attribute elsewhere carries it by
+/// name. That slot is another attribute in the new class (#15380).
+pub(super) fn leave_slot(o: &mut Overlay, base: &BaseSets<'_, '_>, e: u32, to: &str, choice: Option<&str>) {
+    if !o.positional.contains_key(&e) { return; }
+    let Some((from, schema)) = base.attribute_class(o, e) else { return };
+    let Some(slot) = attr_index(&from, "PredefinedType", schema) else { return };
+    let chosen = choice.is_some_and(|p| !p.trim().is_empty());
+    let to = to.to_ascii_uppercase();
+    if !chosen && (schema_names(&to, schema).is_empty() || attr_index(&to, "PredefinedType", schema) == Some(slot)) { return; }
+    let Some(value) = o.remove_positional(e, slot) else { return };
+    if !chosen { o.set_attribute(e, "PredefinedType", slot_text(&value)); }
+}
+
 /// `retypeArgTokens`: `(tokens, resolved)`.
 pub(crate) fn retype_tokens(
     tokens: &[String],
@@ -79,7 +183,9 @@ pub(crate) fn retype_tokens(
         match predefined.filter(|p| !p.is_empty()) {
             Some(requested) => {
                 let symbol = enum_value(requested).unwrap_or(requested).trim().to_uppercase();
-                if target.predefined.contains(&symbol.as_str()) {
+                if matches!(symbol.as_str(), "" | "$" | "*") {
+                    out[slot] = "$".to_string();
+                } else if target.predefined.contains(&symbol.as_str()) {
                     out[slot] = format!(".{symbol}.");
                 } else {
                     out[slot] = ".USERDEFINED.".to_string();

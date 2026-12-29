@@ -49,7 +49,7 @@ import { getNonRelRefListTypes } from './nonrel-ref-list-types.js';
 import { narrowNonRelPositionalRefLists } from './nonrel-positional-ref-narrowing.js';
 import { settleCreatedRecords } from './step-withheld-cascade.js';
 import { styleEntityWithheldWarning, type relationshipWithheldWarning } from './step-export-types.js';
-import { retypeArgTokens } from './retype.js';
+import { namedAfterRetype, positionalsAfterRetype, retypeArgTokens } from './retype.js';
 import { HAS_PROPERTY_SETS_SLOT, isTypeClass, narrowTypeOwnedPsetLine } from './type-owned-psets.js';
 import { narrowSplitRelation, splitRelationLines } from './step-relation-splits.js';
 import { serializeEntityArgs, serializeAttributeSlot } from './attribute-real-slots.js';
@@ -163,6 +163,7 @@ export function* writeOverlayCreatedEntities(
         effectiveType,
         typeMut.predefinedType ?? null,
         pass.sourceSchema,
+        reportRejected,
       );
       argsText = tokens.join(',');
       rounded = retypeRoundedSlots(rounded, entity.type, effectiveType, pass.sourceSchema);
@@ -179,10 +180,12 @@ export function* writeOverlayCreatedEntities(
     //
     // Order mirrors the source pass: retype (above) -> named attributes ->
     // positional overrides, all resolved against the EFFECTIVE class.
-    const attributeOverrides = pass.modifiedAttributes.get(entity.expressId) ?? null;
-    const queuedPositional = typeof ctx.mutationView.getPositionalMutationsForEntity === 'function'
+    const named = pass.modifiedAttributes.get(entity.expressId);
+    const attributeOverrides = named && typeMut ? namedAfterRetype(named, typeMut, pass.sourceSchema, reportRejected) : named ?? null;
+    const ownPositional = typeof ctx.mutationView.getPositionalMutationsForEntity === 'function'
       ? ctx.mutationView.getPositionalMutationsForEntity(entity.expressId)
       : null;
+    const queuedPositional = typeMut ? positionalsAfterRetype(ownPositional, typeMut.newType, pass.sourceSchema, reportRejected) : ownPositional;
     // A created TYPE object owns its psets through HasPropertySets, and the
     // ids of the psets this export generated are only known now — so they
     // arrive as one more slot override rather than through the overlay.

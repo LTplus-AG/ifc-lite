@@ -165,7 +165,7 @@ export function summarizeSelection(
       psets: !sharedProperties.empty,
       // A session view can refuse a quantity read, and every refusal is reported below; a plain source read cannot.
       qsets: !sharedQuantities.empty || source?.view !== undefined,
-    });
+    }, store?.schemaVersion);
     if (data.quantityStatus === 'unavailable') quantityUnavailable.push({ modelId: ref.modelId, expressId: ref.expressId, reason: data.quantityReason ?? 'Unknown occurrence coverage' });
 
     const attributes: ElementValues = new Map();

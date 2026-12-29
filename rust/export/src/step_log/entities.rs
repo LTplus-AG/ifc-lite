@@ -113,12 +113,45 @@ impl Overlay {
         slots.splice(at..at, kept.into_iter().chain([value]).map(|v| (index, v)));
     }
 
+    /// Removes the edits queued for slot `index`, a refused one with the one kept before it ([`take_positional`]).
+    pub(crate) fn remove_positional(&mut self, id: u32, index: usize) -> Option<Value> {
+        take_positional(&mut self.positional, id, index)
+    }
+
     /// `setEntityType`'s overlay write.
     pub(crate) fn set_retype(&mut self, id: u32, new_type: String, predefined: Option<String>) {
         self.entity_revision += 1;
-        if self.retypes.insert(id, (new_type, predefined)).is_none() {
+        // A class choice displaces the named edit. With no choice, keep
+        // the last one, validating it as a named attribute on a new class.
+        let mut choice = predefined.filter(|value| !value.is_empty());
+        if choice.is_some() {
+            if let Some(edits) = self.attributes.get_mut(&id) {
+                edits.retain(|(name, _)| name != "PredefinedType");
+                if edits.is_empty() {
+                    self.attributes.remove(&id);
+                }
+            }
+        } else if let Some((same, carried)) = self
+            .retypes
+            .get(&id)
+            .and_then(|(prev, val)| val.as_ref().map(|v| (prev.eq_ignore_ascii_case(&new_type), v.clone())))
+        {
+            if same {
+                choice = Some(carried);
+            } else {
+                self.set_attribute(id, "PredefinedType", carried);
+            }
+        }
+        if self.retypes.insert(id, (new_type, choice)).is_none() {
             self.retype_order.push(id);
         }
+    }
+
+    /// Whether the log has given the set `id` a name so far.
+    pub(super) fn renames(&self, id: u32) -> bool {
+        let slot = ifc_lite_core::slot::IfcElementQuantity::NAME.index();
+        self.attributes.get(&id).is_some_and(|a| a.iter().any(|(name, _)| name == "Name"))
+            || self.positional.get(&id).is_some_and(|a| a.iter().any(|(index, _)| *index == slot))
     }
 
     /// Whether the session edited record `id` itself (other than deleting it).
@@ -133,7 +166,7 @@ impl Overlay {
 }
 
 /// Takes record `id`'s edits of slot `index` away and returns the first: the last writable one, if one was kept.
-pub(super) fn take_positional(positional: &mut HashMap<u32, Vec<(usize, Value)>>, id: u32, index: usize) -> Option<Value> {
+fn take_positional(positional: &mut HashMap<u32, Vec<(usize, Value)>>, id: u32, index: usize) -> Option<Value> {
     let slots = positional.get_mut(&id)?;
     let first = slots.iter().find(|(i, _)| *i == index).map(|(_, value)| value.clone());
     slots.retain(|(i, _)| *i != index);
@@ -150,4 +183,25 @@ pub(crate) fn is_entity_name(name: &str) -> bool {
         && b[..3].eq_ignore_ascii_case(b"IFC")
         && b[3].is_ascii_alphabetic()
         && b[4..].iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_')
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// A refused value is queued after the one kept (#14996). Removing the slot takes both (#15380).
+    #[test]
+    fn removing_a_slot_queued_twice_leaves_neither_value() {
+        let mut o = Overlay::default();
+        o.set_positional_after(1, 2, Some(json!("kept")), json!("refused"));
+        o.set_positional(1, 3, json!("other"));
+        assert_eq!(o.positionals(1).len(), 3);
+        assert_eq!(o.remove_positional(1, 2), Some(json!("kept")));
+        assert_eq!(o.positionals(1), &[(3, json!("other"))]);
+        assert_eq!(o.remove_positional(1, 2), None);
+        assert_eq!(o.remove_positional(1, 3), Some(json!("other")));
+        assert!(!o.has_record_edits(1), "no empty entry stays");
+    }
 }

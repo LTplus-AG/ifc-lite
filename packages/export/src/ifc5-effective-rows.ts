@@ -8,7 +8,7 @@ import { extractProperties, V5A_ATTR_PREFIX, type ComposedNode } from '@ifc-lite
 import {
   effectiveMetadataRecord, extractEntityAttributesOnDemand, type IfcDataStore,
 } from '@ifc-lite/parser';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { resolvePredefinedTypeChoice, type MutablePropertyView } from '@ifc-lite/mutations';
 import { asMetadataReadView } from './step-overlay-property-base.js';
 import { composeIfcxStore, isStepBackedStore } from './ifc5-ifcx-compose.js';
 import {
@@ -23,6 +23,10 @@ export interface Ifc5EntityRow {
   globalId: string;
   name: string;
   description: string;
+  /** An explicit clear is null. A row without an edit that its class can hold leaves it to the source (#15380). */
+  predefinedType?: string | null;
+  /** Free-text ObjectType fallback when a class choice maps to USERDEFINED (#15380). */
+  classObjectType?: string;
 }
 
 /** Root-level string attributes carried on IFCX nodes beyond `Name` (#15115). `undefined` marks absent/cleared; `''` keeps an explicit empty source value. */
@@ -31,6 +35,7 @@ export interface Ifc5RootAttributes {
   objectType: string | undefined;
   tag: string | undefined;
   longName: string | undefined;
+  predefinedType?: string | null;
 }
 
 /** IFCX attribute keys for root attributes outside `Name`. */
@@ -39,6 +44,7 @@ export const IFCX_ROOT_ATTR_KEYS = {
   objectType: 'bsi::ifc::prop::ObjectType',
   tag: 'bsi::ifc::prop::Tag',
   longName: 'bsi::ifc::prop::LongName',
+  predefinedType: 'bsi::ifc::prop::PredefinedType',
 } as const;
 
 /** Root attribute keys not declared in buildingSMART's official `prop@v5a.ifcx` schema. */
@@ -46,6 +52,7 @@ const EXTENSION_ROOT_ATTR_KEYS = [
   IFCX_ROOT_ATTR_KEYS.objectType,
   IFCX_ROOT_ATTR_KEYS.tag,
   IFCX_ROOT_ATTR_KEYS.longName,
+  IFCX_ROOT_ATTR_KEYS.predefinedType,
 ] as const;
 
 /** A flat root key is a root text only when its value is a string (#15115). A present flat value is checked on its own. */
@@ -94,6 +101,7 @@ function latestRootEdit(view: MutablePropertyView, id: number, name: string, typ
       latest = 'property';
     }
     if (mutation.type === 'DELETE_PROPERTY_SET' && mutation.psetName === 'IFC Properties') latest = 'property';
+    if (mutation.type === 'UPDATE_ENTITY_TYPE' && name === 'PredefinedType' && mutation.predefinedType) latest = 'attribute';
   }
   return latest;
 }
@@ -120,6 +128,7 @@ function rootAttributesFromRecord(
     objectType: pick('ObjectType'),
     tag: pick('Tag'),
     longName: pick('LongName'),
+    predefinedType: pick('PredefinedType'),
   };
 }
 
@@ -148,6 +157,19 @@ function applyRootMutations(
   return values;
 }
 
+/** The value a projected `IFC Properties` edit gives a flat root key: null when it removes it, undefined without such an
+ * edit, when a later edit of the attribute itself replaces it, or when the source has an own v5a property of that name. */
+function projectedRootEdit(
+  view: MutablePropertyView, id: number, name: string, type: string, node: ComposedNode | undefined, schemaVersion: string | undefined,
+): string | null | undefined {
+  if (!node || typeof view.getPropertyMutation !== 'function') return undefined;
+  if (ifcxOwnsRootProperty(node, name) || !isIfcxRootText(node, name)) return undefined;
+  if (latestRootEdit(view, id, name, type, schemaVersion) === 'attribute') return undefined;
+  const mut = view.getPropertyMutation(id, 'IFC Properties', name);
+  if (!mut) return undefined;
+  return mut.operation === 'DELETE' || mut.value == null ? null : String(mut.value);
+}
+
 /** Projected `IFC Properties` edits of a flat root key, when the source has no own v5a property for that field. */
 function applyProjectedRootPropertyEdits(
   base: Ifc5RootAttributes,
@@ -157,20 +179,16 @@ function applyProjectedRootPropertyEdits(
   node: ComposedNode | undefined,
   schemaVersion: string | undefined,
 ): Ifc5RootAttributes {
-  if (!node || typeof view.getPropertyMutation !== 'function') return base;
   const values = { ...base };
-  const apply = (field: keyof Ifc5RootAttributes, name: string): void => {
-    if (ifcxOwnsRootProperty(node, name)) return;
-    if (!isIfcxRootText(node, name)) return;
-    if (latestRootEdit(view, id, name, type, schemaVersion) === 'attribute') return;
-    const mut = view.getPropertyMutation(id, 'IFC Properties', name);
-    if (!mut) return;
-    values[field] = mut.operation === 'DELETE' || mut.value == null ? undefined : (String(mut.value) || undefined);
+  const apply = (field: 'description' | 'objectType' | 'tag' | 'longName', name: string): void => {
+    const edit = projectedRootEdit(view, id, name, type, node, schemaVersion);
+    if (edit !== undefined) values[field] = edit || undefined;
   };
   apply('description', 'Description');
   apply('objectType', 'ObjectType');
   apply('tag', 'Tag');
   apply('longName', 'LongName');
+  // `predefinedType` stays that of the source: `resolveIfc5Predefined` checks its edit against the class (#15380).
   return values;
 }
 
@@ -183,13 +201,8 @@ export function effectiveIfc5Name(
   node: ComposedNode | undefined,
   schemaVersion: string | undefined,
 ): string {
-  if (!view || !node || typeof view.getPropertyMutation !== 'function') return sourceName;
-  if (ifcxOwnsRootProperty(node, 'Name')) return sourceName;
-  if (!isIfcxRootText(node, 'Name')) return sourceName;
-  if (latestRootEdit(view, id, 'Name', type, schemaVersion) === 'attribute') return sourceName;
-  const mut = view.getPropertyMutation(id, 'IFC Properties', 'Name');
-  if (!mut) return sourceName;
-  return mut.operation === 'DELETE' || mut.value == null ? '' : String(mut.value);
+  const edit = view ? projectedRootEdit(view, id, 'Name', type, node, schemaVersion) : undefined;
+  return edit === undefined ? sourceName : edit ?? '';
 }
 
 export interface Ifc5RootAttributeReader {
@@ -244,6 +257,7 @@ export function createIfc5RootAttributeReader(
       objectType: ifcxText(IFCX_ROOT_ATTR_KEYS.objectType, store.entities.getObjectType(id) || ''),
       tag: ifcxText(IFCX_ROOT_ATTR_KEYS.tag, ''),
       longName: ifcxText(IFCX_ROOT_ATTR_KEYS.longName, ''),
+      predefinedType: ifcxText(IFCX_ROOT_ATTR_KEYS.predefinedType, ''),
     };
   };
 
@@ -254,9 +268,12 @@ export function createIfc5RootAttributeReader(
     const created = activeView.readNewEntity ? activeView.readNewEntity(id) : activeView.getNewEntity?.(id);
     if (isStepSource && metadataView && (!created || activeView.getEntityTypeMutation(id))) {
       const record = effectiveMetadataRecord(store, id, metadataView);
-      if (record && (record.names.length > 0 || resolvedSchemaSlots(record.type, store.schemaVersion) !== undefined)) {
-        return rootAttributesFromRecord(record.names, record.attributes, id, activeView);
-      }
+      if (record && (record.names.length > 0 || resolvedSchemaSlots(record.type, store.schemaVersion) !== undefined)) return {
+        ...rootAttributesFromRecord(record.names, record.attributes, id, activeView),
+        // A class change is checked against the value of the file: a refused edit does not stand in for it (#15380).
+        predefinedType: (activeView.getEntityTypeMutation ? activeView.getEntityTypeMutation(id) : activeView.getTypeMutations?.().get(id))
+          ? source(id).predefinedType : undefined,
+      };
     }
     if (created) {
       const record = createdRawRecord(created, activeView, id, store.schemaVersion);
@@ -272,17 +289,53 @@ export function createIfc5RootAttributeReader(
   return { source, effective, ifcxNode: ifcxNodeOf };
 }
 
+/** Resolve effective PredefinedType for full and changes-only IFC5 export: a later edit of it as an IFCX property first, then the
+ * row's own choice. Null removes the value, also an incompatible source value on a class-only retype (#15380). */
+export function resolveIfc5Predefined(
+  row: Ifc5EntityRow,
+  root: Ifc5RootAttributes,
+  view: MutablePropertyView | null,
+  schema: 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5',
+  node?: ComposedNode,
+  warnings?: string[],
+): string | null | undefined {
+  const edit = view ? projectedRootEdit(view, row.expressId, 'PredefinedType', row.type, node, schema) : undefined;
+  if (edit !== undefined) {
+    const res = resolvePredefinedTypeChoice(row.type, edit, 'named', schema);
+    if (!res.warning) return res.predefinedType ?? null;
+    warnings?.push(`entity #${row.expressId}: attribute PredefinedType not written - ${res.warning}`);
+  }
+  if (row.predefinedType !== undefined) return row.predefinedType;
+  if (view?.getEntityTypeMutation?.(row.expressId) && typeof root.predefinedType === 'string' && root.predefinedType) {
+    if (resolvePredefinedTypeChoice(row.type, root.predefinedType, 'source', schema).predefinedType === null) return null;
+  }
+  return undefined;
+}
+
 /** Write root attributes onto an IFCX node attribute map. */
-export function writeIfc5RootAttributes(attributes: Record<string, unknown>, root: Ifc5RootAttributes): void {
+export function writeIfc5RootAttributes(
+  attributes: Record<string, unknown>,
+  root: Ifc5RootAttributes,
+  predefinedType?: string | null,
+  changesOnly = false,
+  isIfcxSource = false,
+  classObjectType?: string,
+): void {
+  const writtenPredefined = predefinedType !== undefined
+    ? (predefinedType ?? undefined)
+    : (!changesOnly && isIfcxSource && typeof root.predefinedType === 'string' ? root.predefinedType : undefined);
+  if (writtenPredefined !== undefined) attributes[IFCX_ROOT_ATTR_KEYS.predefinedType] = writtenPredefined;
   if (root.description !== undefined) attributes[IFCX_ROOT_ATTR_KEYS.description] = root.description;
-  if (root.objectType !== undefined) attributes[IFCX_ROOT_ATTR_KEYS.objectType] = root.objectType;
+  // The free text belongs to USERDEFINED, not to a later edit of the property.
+  const objectType = (predefinedType === 'USERDEFINED' ? classObjectType : undefined) ?? root.objectType;
+  if (objectType !== undefined) attributes[IFCX_ROOT_ATTR_KEYS.objectType] = objectType;
   if (root.tag !== undefined) attributes[IFCX_ROOT_ATTR_KEYS.tag] = root.tag;
   if (root.longName !== undefined) attributes[IFCX_ROOT_ATTR_KEYS.longName] = root.longName;
 }
 
 /**
  * Inline IFCX schema entries for emitted root attributes that buildingSMART's
- * `prop@v5a.ifcx` does not declare (`ObjectType`, `Tag`, `LongName`), so output
+ * `prop@v5a.ifcx` does not declare (`ObjectType`, `Tag`, `LongName`, `PredefinedType`), so output
  * files stay schema-valid without adding unused schema noise (#15115).
  */
 export function ifc5RootAttributeSchemas(

@@ -22,6 +22,7 @@ import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
 import { hasPendingScheduleEdits } from './pending-outside-view.js';
 import { newMutationBatchId, withMutationBatchTags } from './mutation-batch-tags.js';
 import { canMutateData, canMutate, mutationRefusal } from '../mutation-permission.js';
+import { classLabelPrior } from './class-label-prior.js';
 import { syncTypeOverride } from './mutation-history-apply.js';
 import { recordMutationBatch } from './mutation-history-replay.js';
 import { historyRecorder } from './mutation-held-history.js';
@@ -284,8 +285,11 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
     const view = get().getMutationView(modelId);
     if (!view) return null;
 
-    // An unset prior has no value to restore locally: the undo drops the overlay.
-    const mutation = view.setAttribute(entityId, attrName, value, oldValue ?? undefined);
+    // An unset prior has no value to restore locally: the undo drops the overlay. So does the undo of an edit over the
+    // free text of a class choice, which then shows again (#15380). The room does not have that text.
+    const label = classLabelPrior(view, getModelForRef(get(), modelId)?.ifcDataStore, entityId, attrName);
+    const prior = label ? label.own : oldValue;
+    const mutation = view.setAttribute(entityId, attrName, value, label ? undefined : oldValue ?? undefined);
 
     record(modelId, mutation);
 
@@ -293,7 +297,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
     // the note in `setProperty`.
     get().mirrorAttributeEdit(modelId, entityId, attrName, value);
     const session = mirroredSession(get(), modelId);
-    if (session) rememberPublishedEdit(mutation, session, oldValue === undefined ? {} : { attributePrior: oldValue });
+    if (session) rememberPublishedEdit(mutation, session, prior === undefined ? {} : { attributePrior: prior });
 
     return mutation;
   },

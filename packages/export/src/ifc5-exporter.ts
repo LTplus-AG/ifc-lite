@@ -32,7 +32,7 @@ import { removedValues } from './ifc5-removed-values.js';
 import { addClassificationAttribute } from './ifc5-classification.js';
 import { buildIfc5TreeScope } from './ifc5-tree-scope.js';
 import {
-  createIfc5RootAttributeReader, effectiveIfc5Name, ifc5EntityRows, ifc5RootAttributeSchemas, writeIfc5RootAttributes, type Ifc5EntityRow,
+  createIfc5RootAttributeReader, effectiveIfc5Name, ifc5EntityRows, ifc5RootAttributeSchemas, resolveIfc5Predefined, writeIfc5RootAttributes, type Ifc5EntityRow,
 } from './ifc5-effective-rows.js';
 import { ifc5ElementIds, ifc5ElementKinds, parametricDataLeftOut, type Ifc5LeftOutElement } from './ifc5-left-out.js';
 import { changedPlaces, globalIdsLeftOut, ifcxSourceTree, rowsOfSource, sourcePaths } from './ifc5-changes-only.js';
@@ -100,13 +100,9 @@ export class Ifc5Exporter {
     // asks this instead of `this.dataStore` directly, so a deleted entity
     // cannot reappear either as its own node or as another node's child
     // reference (#2046).
-    const effective = getEffectiveEntityIndex(
-      this.dataStore,
-      this.mutationView,
-      options.applyMutations !== false,
-    );
-
-    const rows = ifc5EntityRows(this.dataStore, this.mutationView, options.applyMutations !== false);
+    const effective = getEffectiveEntityIndex(this.dataStore, this.mutationView, options.applyMutations !== false);
+    const warnings: string[] = [];
+    const rows = ifc5EntityRows(this.dataStore, this.mutationView, options.applyMutations !== false, warnings);
     const { visibleIds, excludedWithHost } = buildIfc5VisibleSet(options, rows, this.dataStore, effective);
 
     // One effective graph drives membership and parent selection, including overlay endpoint edits.
@@ -223,8 +219,9 @@ export class Ifc5Exporter {
         attributes['bsi::ifc::prop::Name'] = name ?? '';
       }
 
-      // Description, ObjectType, Tag, LongName → bsi::ifc::prop::* (#15115)
-      writeIfc5RootAttributes(attributes, root);
+      // Root text and the effective class choice (#15115, #15380)
+      const effectivePredefined = resolveIfc5Predefined(row, root, options.applyMutations !== false ? this.mutationView : null, sourceSchema, ifcxNode, warnings);
+      writeIfc5RootAttributes(attributes, root, effectivePredefined, options.changesOnly === true, Boolean(ifcxNode), row.classObjectType);
 
       // Properties
       if (options.includeProperties !== false) {
@@ -241,7 +238,7 @@ export class Ifc5Exporter {
       }
 
       addClassificationAttribute(this.dataStore, expressId, attributes);
-      addRemovals(attributes, expressId, { name: editedName, ...root });
+      addRemovals(attributes, expressId, { name: editedName, ...root, predefinedType: effectivePredefined });
 
       // Build node
       const node: IfcxNodeOutput = { path };
@@ -347,6 +344,7 @@ export class Ifc5Exporter {
         globalIdsLeftOut: options.changesOnly ? globalIdsLeftOut(this.dataStore, emittedRows) : [],
         quantitiesLeftOut: quantities.leftOut,
         propertiesLeftOut: sinks.propertiesLeftOut,
+        ...(warnings.length ? { warnings } : {}),
         ...(quantities.serverLengthUnitNote ? { serverLengthUnitNote: quantities.serverLengthUnitNote } : {}),
       },
     };

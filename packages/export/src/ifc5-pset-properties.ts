@@ -126,7 +126,7 @@ function typeNameOf(type: PropertyValueType, dataType: string | undefined, value
 }
 
 const IFCX_PROJECTED_SET = 'IFC Properties';
-const IFCX_ROOT_PROP_NAMES: ReadonlySet<string> = new Set(['Name', 'Description', 'ObjectType', 'Tag', 'LongName']);
+const IFCX_ROOT_PROP_NAMES: ReadonlySet<string> = new Set(['Name', 'Description', 'ObjectType', 'Tag', 'LongName', 'PredefinedType']);
 const TYPED_VALUE_TYPES: Readonly<Record<string, PropertyValueType>> = {
   IFCLABEL: PropertyValueType.Label,
   IFCIDENTIFIER: PropertyValueType.Identifier,
@@ -167,7 +167,7 @@ function qualifiedIfcxProperty(name: string, v5aKey: string, raw: unknown): (Uni
 }
 
 /**
- * Strip root attributes (`Name`, `Description`, `ObjectType`, `Tag`, `LongName`) that the
+ * Strip root attributes (`Name`, `Description`, `ObjectType`, `Tag`, `LongName`, `PredefinedType`) that the
  * IFCX reader projected from flat `bsi::ifc::prop::*` keys into the synthetic `IFC Properties`
  * set, while restoring any independently authored `bsi::ifc::v5a::IFC Properties::*` value,
  * type, and unit directly from the composed source node regardless of key/layer order (#15115).

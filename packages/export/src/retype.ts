@@ -27,6 +27,8 @@
  */
 
 import { getEntitiesIfc2x3, getEntitiesIfc4Express, getEntitiesIfc4x3 } from '@ifc-lite/data';
+import { resolvePredefinedTypeChoice } from '@ifc-lite/mutations';
+import type { IfcAttributeValue } from '@ifc-lite/parser';
 import { escapeStepString } from './step-serialization.js';
 import { frameArgs, stepRecordFrame } from './step-record-frame.js';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
@@ -91,9 +93,39 @@ function enumValue(token: string): string | null {
   return null;
 }
 
-/** Normalize a caller-supplied predefined type to a bare enum symbol. */
-function normalizePredefined(value: string): string {
-  return (enumValue(value) ?? value).trim().toUpperCase();
+/** A named choice carried to a new class must fit that class. Its own choice is written by the retype (#15380). */
+export function namedAfterRetype(
+  edits: Map<string, string>, target: { newType: string },
+  schema: IfcSchemaVersion, rejected?: (name: string, reason: string) => void,
+): Map<string, string> {
+  const name = 'PredefinedType', value = edits.get(name);
+  if (value === undefined) return edits;
+  const res = resolvePredefinedTypeChoice(target.newType, value, 'named', schema);
+  // Keep missing-slot diagnostics on the regular named-attribute path so existing messages stay consistent.
+  if (!res.warning || !res.hasSlot) return edits;
+  rejected?.(name, res.warning);
+  const remaining = new Map(edits);
+  remaining.delete(name);
+  return remaining;
+}
+
+/** The same check for a positional edit of the slot that is PredefinedType in the
+ * new class: it is written after the retype, by index, and would put any token there (#15380).
+ * An accepted value becomes the enum token, however it was spelled. */
+export function positionalsAfterRetype(
+  edits: Map<number, IfcAttributeValue> | null, newType: string,
+  schema: IfcSchemaVersion, rejected?: (name: string, reason: string) => void,
+): Map<number, IfcAttributeValue> | null {
+  const name = 'PredefinedType';
+  const slot = edits?.size ? lookupEntityInfo(schema, newType)?.attributes.indexOf(name) ?? -1 : -1;
+  const value = edits?.get(slot);
+  if (!edits || value === undefined || value === null) return edits;
+  const { warning, predefinedType } = resolvePredefinedTypeChoice(newType, typeof value === 'string' ? value : JSON.stringify(value), 'positional', schema);
+  const checked = new Map(edits);
+  if (!warning) return checked.set(slot, predefinedType ? `.${predefinedType}.` : null);
+  rejected?.(name, warning);
+  checked.delete(slot);
+  return checked;
 }
 
 export interface RetypeArgsResult {
@@ -117,6 +149,7 @@ export function retypeArgTokens(
   newType: string,
   predefinedType: string | null | undefined,
   schema: IfcSchemaVersion,
+  onRejected?: (name: string, reason: string) => void,
 ): RetypeArgsResult {
   const sourceInfo = lookupEntityInfo(schema, sourceType);
   const targetInfo = lookupEntityInfo(schema, newType);
@@ -137,29 +170,27 @@ export function retypeArgTokens(
   const tokens = targetInfo.attributes.map((name) => byName.get(name) ?? '$');
 
   const predefinedIdx = targetInfo.attributes.indexOf('PredefinedType');
-  if (predefinedIdx >= 0) {
-    if (predefinedType != null && predefinedType !== '') {
-      const sym = normalizePredefined(predefinedType);
-      if (targetInfo.predefinedTypes.includes(sym)) {
-        tokens[predefinedIdx] = `.${sym}.`;
+  if (predefinedType != null && predefinedType !== '') {
+    const res = resolvePredefinedTypeChoice(newType, predefinedType, 'class', schema);
+    if (res.warning) {
+      onRejected?.('PredefinedType', res.warning);
+    } else if (predefinedIdx >= 0) {
+      if (res.predefinedType === null || res.predefinedType === undefined) {
+        tokens[predefinedIdx] = '$';
       } else {
-        // Unknown enum value → USERDEFINED + carry the literal on ObjectType /
-        // ElementType, mirroring IfcOpenShell's reassign_class fallback.
-        tokens[predefinedIdx] = '.USERDEFINED.';
-        const labelIdx = targetInfo.attributes.indexOf('ObjectType') >= 0
-          ? targetInfo.attributes.indexOf('ObjectType')
-          : targetInfo.attributes.indexOf('ElementType');
-        if (labelIdx >= 0) {
-          tokens[labelIdx] = `'${escapeStepString(predefinedType)}'`;
+        tokens[predefinedIdx] = `.${res.predefinedType}.`;
+        if (res.objectType !== undefined && res.objectTypeAttribute) {
+          const labelIdx = targetInfo.attributes.indexOf(res.objectTypeAttribute);
+          if (labelIdx >= 0) tokens[labelIdx] = `'${escapeStepString(res.objectType)}'`;
         }
       }
-    } else {
-      // No override: sanitize a carried-over enum that isn't valid for the
-      // target class. PredefinedType is optional, so dropping to `$` is valid.
-      const carried = enumValue(tokens[predefinedIdx]);
-      if (carried !== null && !targetInfo.predefinedTypes.includes(carried)) {
-        tokens[predefinedIdx] = '$';
-      }
+    }
+  } else if (predefinedIdx >= 0) {
+    // No override: sanitize a carried-over enum that isn't valid for the
+    // target class. PredefinedType is optional, so dropping to `$` is valid.
+    const carried = enumValue(tokens[predefinedIdx]);
+    if (carried !== null && !targetInfo.predefinedTypes.includes(carried)) {
+      tokens[predefinedIdx] = '$';
     }
   }
 
@@ -187,6 +218,7 @@ export function retypeStepLine(
   newType: string,
   predefinedType: string | null | undefined,
   schema: IfcSchemaVersion,
+  onRejected?: (name: string, reason: string) => void,
 ): string {
   // The one record frame (#7682): trivia between the `)` and the `;` is valid
   // Part 21, and a literal `');'` bound dropped every retype on such a record.
@@ -204,7 +236,7 @@ export function retypeStepLine(
   // source wrote it, which the caller reads as `retyped: false`.
   const argTokens = splitTopLevelStepArguments(frameArgs(entityText, frame));
   if (argTokens === null) return entityText;
-  const { tokens, resolved } = retypeArgTokens(argTokens, sourceType, newType, predefinedType, schema);
+  const { tokens, resolved } = retypeArgTokens(argTokens, sourceType, newType, predefinedType, schema, onRejected);
 
   // The keyword is swapped in place: every other character of the record
   // (trivia around it, the closing `)`, `;` and anything after) is kept.

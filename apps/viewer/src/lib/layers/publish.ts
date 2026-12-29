@@ -265,11 +265,31 @@ export function publishViewerDraft(init: PublishDraftInit): PublishDraftResult {
     mutations: [...init.mutations],
     applied: true,
   };
+  const earlierFiles = layersPublishedBefore(init);
+  const needsBaseState = (init.stackFiles.length > 0 || earlierFiles.length > 0) && init.mutations.some(
+    (m) => m.type === 'UPDATE_ENTITY_TYPE' || m.type === 'UPDATE_POSITIONAL_ATTRIBUTE' || (m.type === 'UPDATE_ATTRIBUTE' && m.attributeName === 'PredefinedType'),
+  );
+  const baseState = needsBaseState && init.stackFiles.length > 0 ? extractStackState(init.stackFiles) : null;
+  const earlierState = needsBaseState && earlierFiles.length > 0 ? extractStackState(earlierFiles) : null;
+  const predefinedTypeIn = (state: ReturnType<typeof extractStackState> | null, expressId: number): string | undefined => {
+    if (!state) return undefined;
+    const path = init.pathOf(expressId);
+    const value = path ? state.get(path)?.components.get('attr:prop:PredefinedType')?.[`${ATTR.PROP_PREFIX}PredefinedType`] : undefined;
+    return typeof value === 'string' ? value : undefined;
+  };
   const { ops: allOps, identityMap, unresolved, skipped } = changeSetToOps(changeSet, {
     globalIdOf: (expressId) => init.pathOf(expressId),
+    ifcTypeOf: (expressId) => {
+      const path = init.pathOf(expressId);
+      const cls = path ? baseState?.get(path)?.components.get('attr:class')?.[ATTR.CLASS] : undefined;
+      return cls && typeof cls === 'object' && 'code' in cls && typeof cls.code === 'string' ? cls.code : undefined;
+    },
+    predefinedTypeOf: (expressId) => predefinedTypeIn(baseState, expressId),
+    publishedPredefinedTypeOf: (expressId) => predefinedTypeIn(earlierState, expressId),
+    // A layer stack is IFC5, whose classes and values are those of IFC4X3 (#15380).
+    schemaVersion: 'IFC5',
   });
   const unrepresentedOps: ChangeSetOp[] = [];
-  const earlierFiles = layersPublishedBefore(init);
   const ops = withNeededDeletions(allOps, init, earlierFiles);
   const data = buildDeltaNodes(ops, init.stackFiles, unrepresentedOps, earlierFiles);
   if (data.length === 0) {

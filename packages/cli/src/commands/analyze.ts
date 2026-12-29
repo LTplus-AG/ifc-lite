@@ -261,23 +261,27 @@ async function runRule(
 
   if (rule.heatmap) {
     const palette = rule.palette ?? 'blue-red';
-    const values = matched.map(e => ({
-      id: e.ref.expressId,
-      value: getNumericValue(bim, e.ref, rule.heatmap!) ?? 0,
-    }));
-    const numericValues = values.map(v => v.value);
-    const min = Math.min(...numericValues);
-    const max = Math.max(...numericValues);
+    // Spreading every match into Math.min/max exceeds the engine's argument
+    // limit on large models. Keep only the numeric values alongside matchedIds.
+    const values = new Float64Array(matched.length);
+    let min = Infinity;
+    let max = -Infinity;
+    for (let i = 0; i < matched.length; i++) {
+      const value = getNumericValue(bim, matched[i].ref, rule.heatmap) ?? 0;
+      values[i] = value;
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
     const range = max - min || 1;
 
     // Batch by color bucket (~20 steps) to minimize HTTP roundtrips
     const BUCKET_COUNT = 20;
     const buckets = new Map<number, number[]>();
-    for (const v of values) {
-      const t = (v.value - min) / range;
+    for (let i = 0; i < values.length; i++) {
+      const t = (values[i] - min) / range;
       const bucket = Math.min(BUCKET_COUNT - 1, Math.floor(t * BUCKET_COUNT));
       if (!buckets.has(bucket)) buckets.set(bucket, []);
-      buckets.get(bucket)!.push(v.id);
+      buckets.get(bucket)!.push(matchedIds[i]);
     }
     for (const [bucket, ids] of buckets) {
       const t = (bucket + 0.5) / BUCKET_COUNT;

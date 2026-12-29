@@ -35,10 +35,14 @@ const STEP = stepFile([
 ]);
 const state = () => useViewerStore.getState();
 
-/** A room with a wall of one's own, and two materials of which both walls have the first. All of it was built again once. */
-async function join() {
+/** A room with a wall of one's own, and two materials of which both walls have the first. All of it was built again once.
+ * With `older`, a tag was given to the wall of the file before that. */
+async function join({ older = false } = {}) {
   const joined = await joinRoom(STEP), { doc, modelId } = joined;
   const dataStore = () => state().models.get(modelId)!.ifcDataStore!;
+  if (older) recordModellingEdit(useViewerStore, modelId, (_methods, draft) => {
+    draft.setPositionalAttribute(entityForPath(dataStore(), roomPath(WALL))!, 7, 'Older');
+  });
   const made = recordModellingCommit(useViewerStore, modelId, (editor) => {
     const oak = editor.addEntity('IfcMaterial', ['Oak', null, null]).expressId;
     const steel = editor.addEntity('IfcMaterial', ['Steel', null, null]).expressId;
@@ -141,12 +145,13 @@ for (const { kind, slot: [key, index, name], value, after, theirs } of CASES) {
     });
 
     it('stays as someone else wrote it since, and undo says so', async () => {
-      const room = await join();
+      // With nothing older left, the message about the cleared history comes at once instead.
+      const room = await join({ older: true });
       write(room, key, index, value(room));
       const changed = theirs(room);
       await room.rebuild((doc) => collab.setAttribute(doc, room.path(key), `bsi::ifc::prop::${name}`, changed));
       room.undo();
-      assert.deepEqual(room.held(key, name), changed);
+      assert.deepEqual([room.held(key, name), room.held(WALL, 'Tag')], [changed, 'Older']);
       assert.match(String(state().collabGeometryNotice), /can no longer be undone/);
     });
   });

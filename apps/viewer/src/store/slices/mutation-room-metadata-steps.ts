@@ -85,8 +85,9 @@ export class MetadataSteps {
     return this.copies;
   }
 
-  /** The step of `mutation` on `entityId`, which now has `side` in effect. Goes on past it. `types`: for a single property. */
-  step(mutation: Mutation, entityId: number, side: Side, types?: SentTypes): MetadataStep {
+  /** The step of `mutation` on `entityId`, which now has `side` in effect. Goes on past it. `types`: for a single property.
+   * `absent`: the element is not there now and comes back with this side, so there is nothing to compare with. */
+  step(mutation: Mutation, entityId: number, side: Side, types?: SentTypes, absent = false): MetadataStep {
     const { type, psetName: set, propName } = mutation;
     if (!set || !REPLAYED.has(type) || mutation.setGlobalId || mutation.besidePredefined) return null;
     const { now, room } = this.open(), kind: Kind = type.includes('QUANTITY') ? 'quantity' : 'property';
@@ -94,7 +95,7 @@ export class MetadataSteps {
     if (!sides || !held) return null;
     const other = side === 'after' ? 'before' : 'after';
     const read = (members: RoomMembers) => propName === undefined ? members : memberOnly(members, propName);
-    if (!sameMembers(read(held), sides[side])) return 'changed';
+    if (!absent && !sameMembers(read(held), sides[side])) return 'changed';
     if ([...sides.before.values(), ...sides.after.values()].some(({ unknownUnit }) => unknownUnit)) return null;
     const step = propName === undefined ? this.wholeSet(mutation, entityId, kind, set, sides) : this.member(mutation, entityId, kind, propName, sides);
     if (!step) return null;

@@ -9,7 +9,8 @@
  * applied again to the new view, each on the same element: found by its place in the room, and so are the records a
  * value refers to. A record the room never got is made again, under a new number. Their undo and redo steps come along,
  * and so do those of edits the document holds, as far as `mutation-room-sent-steps.ts` can still replay them.
- * The author's own hosted creation steps refer to existing rows after a rebuild.
+ * The author's own hosted creation steps refer to existing rows after a rebuild. They stay as they are when they are all
+ * of their action. Any other action that made or deleted something has one step for all of it (#14874).
  */
 
 import type { MutablePropertyView, Mutation, IfcAttributeValue } from '@ifc-lite/mutations';
@@ -221,6 +222,12 @@ function restoreHistory(before: History, now: ViewerState, modelId: string, carr
   };
 }
 
+/** Those of the hosted creations `steps` that are all of their action. A door that also got a type is not among them. */
+function wholeActions(steps: readonly Mutation[], stack: readonly Mutation[], tags: ReadonlyMap<string, string>): Mutation[] {
+  const hosted = new Set(steps), mixed = new Set(stack.filter((step) => !hosted.has(step)).map(({ id }) => tags.get(id)));
+  return steps.filter(({ id }) => { const tag = tags.get(id); return tag === undefined || !mixed.has(tag); });
+}
+
 /**
  * Exchange the data of a room's model for its rebuilt data, which `install` puts in place, and keep the edits the
  * document does not hold. Names those that had to go, because their element or something they refer to is gone.
@@ -228,8 +235,9 @@ function restoreHistory(before: History, now: ViewerState, modelId: string, carr
 export function rebuildKeepingEdits(api: StoreApi<ViewerState>, modelId: string, install: () => void): string[] {
   const get = api.getState, before = get(), old = before.getMutationView(modelId), from = before.models.get(modelId)?.ifcDataStore;
   const session = before.collabSession;
-  const hosted = from?.sharedFile && session ? hostedHistory(from, session, before.undoStacks.get(modelId) ?? [], false) : [];
-  const removed = new Set(from?.sharedFile && session ? hostedHistory(from, session, before.redoStacks.get(modelId) ?? [], true) : []);
+  const creations = (stack: readonly Mutation[] = [], isUndone: boolean): Mutation[] => from?.sharedFile && session
+    ? wholeActions(hostedHistory(from, session, stack, isUndone), stack, before.mutationBatchTags) : [];
+  const hosted = creations(before.undoStacks.get(modelId), false), removed = new Set(creations(before.redoStacks.get(modelId), true));
   const reverted = revertedMutationIds(api, modelId);
   const droppedBySet = old ? droppedByRemoteSetDelete(old, reverted) : [];
   const edits = old && from ? editsToCarry(old, from, reverted) : [];
@@ -255,9 +263,12 @@ export function rebuildKeepingEdits(api: StoreApi<ViewerState>, modelId: string,
   if (!target || !old || !from) return lost(new Map());
   const ids = new Renumbering(from, target.dataStore, old);
   // Before anything is written: these are compared with what the room gave.
-  const sent = sentSteps(stacks[0], undone, {
-    old, from, target, idOf: (id) => ids.idOf(id), session: before.collabSession, tags: before.mutationBatchTags,
+  const asTheyAre = new Set([...hosted, ...removed]), others = (stack: readonly Mutation[]) => stack.filter((step) => !asTheyAre.has(step));
+  const sent = sentSteps(others(stacks[0]), others(undone), {
+    old, from, target, session: before.collabSession, tags: before.mutationBatchTags,
     placeOf: (id) => get().readCollabPlacement(modelId, id),
+    meshesOf: (id) => before.removedMeshes.get(`${modelId}:${id}`)?.meshes,
+    removedOf: (id) => before.removedNewEntities.get(`${modelId}:${id}`),
   });
   const targets = new Map(stacks.flat().map((mutation) => [mutation, targetOf(mutation, old, from)]));
   const offered: Offered = (stack, stays) => keptSteps(stack, (mutation) => stays(mutation) || sent.absorbed.has(mutation.id), before.mutationBatchTags, (mutation) => targets.get(mutation)!);

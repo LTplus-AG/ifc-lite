@@ -23,7 +23,7 @@ import { joinRoom, leaveRoom, roomPath, stepFile } from '@/test/room-viewer-harn
 import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
 import { entityForPath } from './entity-paths.js';
 
-const WALL = '0wall00000000000000000', OTHER = '1wall00000000000000000', MINE = '2wall00000000000000000';
+const WALL = '0wall00000000000000000', OTHER = '1wall00000000000000000', MINE = '2wall00000000000000000', NEST = '0relnew000000000000000';
 const STEP = stepFile([
   "#1=IFCPROJECT('0proj00000000000000000',$,'P',$,$,$,$,(#7),#9);",
   '#5=IFCCARTESIANPOINT((0.,0.,0.));', '#6=IFCAXIS2PLACEMENT3D(#5,$,$);',
@@ -371,6 +371,10 @@ describe('a move after the model was built again (#14874)', () => {
     const placement = editor.addEntity('IfcLocalPlacement', [null, `#${axis}`]).expressId;
     editor.addEntity('IfcWall', [MINE, null, 'Mine', null, null, `#${placement}`, null, null, null]);
   });
+  /** Puts one wall of the file under the other. That moves an element that stays, so there is no way back after a rebuild. */
+  const nestWalls = (room: Room) => recordModellingCommit(useViewerStore, room.modelId, (editor) => {
+    editor.addEntity('IfcRelAggregates', [NEST, null, null, null, `#${room.id(WALL)}`, [`#${room.id(OTHER)}`]]);
+  });
   const place = (doc: RoomDoc) => {
     const { location, refDirection: [x, y] = [1, 0] } = collab.getEntityPlacement(doc, roomPath(MINE))!;
     const rounded = (value: number) => Math.round(value * 1e6) / 1e6;
@@ -464,13 +468,22 @@ describe('a move after the model was built again (#14874)', () => {
     assert.deepEqual(place(room.doc), theirs);
   });
 
-  it('the new wall itself has no way back: undo says so, and then goes on with the older step', async () => {
+  it('the new wall itself goes back too, below its moves', async () => {
+    const { room } = await moved();
+    await room.rebuild();
+    for (let count = 0; count < 3; count++) room.undo();
+    assert.ok(collab.hasEntity(room.doc, roomPath(MINE)));
+    room.undo();
+    assert.equal(collab.hasEntity(room.doc, roomPath(MINE)), false);
+  });
+
+  it('a wall put under another has no way back: undo says so, and then goes on with the older step', async () => {
     const room = await join();
     setStatus(room, WALL, 'Mine');
-    addMine(room);
+    nestWalls(room);
     await room.rebuild();
     room.undo();
-    assert.ok(collab.getEntity(room.doc, roomPath(MINE)), 'the wall stays');
+    assert.ok(collab.getEntity(room.doc, roomPath(NEST)), 'the relationship stays');
     assert.equal(status(room, WALL), 'Mine');
     assert.match(String(state().collabGeometryNotice), /can no longer be undone/);
     room.undo();
@@ -482,7 +495,7 @@ describe('a move after the model was built again (#14874)', () => {
       const room = await join();
       const modelMove = { id: 1, timestamp: 0, before: new Map(), after: new Map() };
       useViewerStore.setState({ activeModelId: room.modelId, modelPlacement: { ...state().modelPlacement, undo: older ? [modelMove] : [] } });
-      addMine(room);
+      nestWalls(room);
       setStatus(room, WALL, 'Mine');
       room.peer(give('Pset_Own', 'Status', 'Theirs'));
       await room.rebuild();
@@ -497,14 +510,14 @@ describe('a move after the model was built again (#14874)', () => {
 
   it('undo says so too when nothing older is left', async () => {
     const room = await join();
-    addMine(room);
+    nestWalls(room);
     await room.rebuild();
     assert.ok(room.canUndo(), 'the button is there to say it');
     await room.rebuild();
     assert.ok(room.canUndo(), 'also after one more rebuild');
     room.undo();
     assert.match(String(state().collabGeometryNotice), /can no longer be undone/);
-    assert.ok(collab.getEntity(room.doc, roomPath(MINE)));
+    assert.ok(collab.getEntity(room.doc, roomPath(NEST)));
     assert.equal(room.canUndo(), false);
   });
 

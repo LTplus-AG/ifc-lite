@@ -222,6 +222,20 @@ fn a_former_inside_another_is_no_cavity_14136() {
     expect_pair("nested", &outer, &inner, 0);
 }
 
+/// The former is 20 mm clear of an authored hole. After a turn the world
+/// box of the through opening covers it even though their footprints are apart.
+#[test]
+fn an_idle_shaft_beside_a_former_does_not_unseal_it_14136() {
+    let lines: &[f64] = &[-2.0, -0.5, 0.5, 2.0];
+    let host = cells([lines, lines, &[-0.4, 0.0]], |[x, y, _]| x != 1 || y != 1);
+    let former = vertical(block([0.52, -0.1, -0.3], [0.82, 0.1, -0.1]));
+    let shaft = |end| vertical(block([-0.5, -0.5, -0.6], [end, 0.5, 0.2]));
+    for (end, count, what) in [(0.5, 1, "duplicate"), (0.54, 0, "20 mm overlap")] {
+        expect(what, &host, &[former.clone(), shaft(end)], count);
+        expect(what, &host, &[shaft(end), former.clone()], count);
+    }
+}
+
 #[test]
 fn a_former_in_an_existing_opening_is_no_cavity_14136() {
     let former = vertical(block([-0.2, -0.2, -0.25], [0.2, 0.2, -0.15]));

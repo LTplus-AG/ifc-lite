@@ -54,6 +54,7 @@ struct Solid {
     mesh: Mesh,
     bounds: Option<Obb>,
     centre: Point3<f64>,
+    candidate: bool,
     /// A clean vertical prism, sealed as far as the checks so far can tell.
     sealed: bool,
     /// Which way the host's shell around it is wound, once it is sealed.
@@ -92,8 +93,7 @@ pub(in crate::router::voids) fn split(
         let (lo, hi) = shell.bounds();
         (0..3).all(|k| lo[k] > min[k] && hi[k] < max[k])
     };
-    // Only whole openings enter the candidate loops. If one shell goes
-    // through, keep every shell of that opening as a contact blocker.
+    // Either every shell is a candidate or none is.
     let groups: Vec<_> = openings.iter().map(|opening| {
         let shells = shells_of(opening, host.origin);
         let depth = vertical_depth(opening).filter(|_| shells.iter().all(within));
@@ -117,7 +117,10 @@ pub(in crate::router::voids) fn split(
         solid.sealed = around.is_some();
         solid.around = around.unwrap_or(0);
     }
-    unseal_touching(&mut solids, margin);
+    // A rotated through opening's box can reach a former even when the
+    // entire opening lies in a profile hole. Check only on contact or commit.
+    let idle = std::cell::LazyCell::new(|| idle(host, ctx).unwrap_or_else(|| vec![false; openings.len()]));
+    unseal_touching(&mut solids, margin, |op| idle[op]);
 
     let mut sealed = vec![false; openings.len()];
     solids.iter().for_each(|s| sealed[s.op] = true);
@@ -126,10 +129,8 @@ pub(in crate::router::voids) fn split(
         return None;
     }
     solids.retain(|s| sealed[s.op]);
-    // The attempt is dropped when its cut comes out open, so the idle openings
-    // can stay out of it here.
-    let idle = idle(host, ctx).unwrap_or_else(|| vec![false; openings.len()]);
-    let done: Vec<bool> = sealed.iter().zip(idle).map(|(&sealed, idle)| sealed || idle).collect();
+    // An open cut discards the attempt, including the idle exclusions.
+    let done: Vec<bool> = sealed.iter().zip(idle.iter()).map(|(&sealed, &idle)| sealed || idle).collect();
     Some(Split { cavities: SealedCavities(solids, margin), rest: ctx.without(&done), closed_host: close_dropped_slivers(host) })
 }
 
@@ -227,6 +228,7 @@ fn solids_of(
         volume += prism.as_ref().map_or(0.0, PrismFrame::volume);
         out.push(Solid {
             op,
+            candidate: depth.is_some(),
             bounds: prism.as_ref().map(edge_obb).or_else(|| opening_aabb_obb(&as_opening, host.origin)),
             centre: prism.as_ref().map_or(Point3::origin(), |pf| {
                 let [u, v] = pf.slab_interior[0];
@@ -271,8 +273,8 @@ fn lies_inside(solid: &Solid, host: &Mesh, triangles: &[[V3; 3]], margin: f64) -
     enclosing_winding_agreed(host, solid.centre)
 }
 
-/// Unseal every solid that touches another one, sealed or not.
-fn unseal_touching(solids: &mut [Solid], margin: f64) {
+/// Only proven idle noncandidates may stop blocking contact.
+fn unseal_touching(solids: &mut [Solid], margin: f64, idle: impl Fn(usize) -> bool) {
     let spheres: Vec<Option<(V3, f64)>> = solids.iter().map(|s| s.bounds.as_ref().map(sphere)).collect();
     let mut touching = vec![false; solids.len()];
     for (i, a) in solids.iter().enumerate().filter(|(_, s)| s.sealed) {
@@ -280,10 +282,10 @@ fn unseal_touching(solids: &mut [Solid], margin: f64) {
             if i == j || (j < i && b.sealed) {
                 continue;
             }
-            let (Some(a), Some(b)) = (&a.bounds, &b.bounds) else { continue };
+            let (Some(box_a), Some(box_b)) = (&a.bounds, &b.bounds) else { continue };
             let (Some((ca, ra)), Some((cb, rb))) = (spheres[i], spheres[j]) else { continue };
             let (d, reach) = (sub(ca, cb), ra + rb + margin);
-            if dot(d, d) <= reach * reach && obb_overlaps(a, b, margin) {
+            if dot(d, d) <= reach * reach && obb_overlaps(box_a, box_b, margin) && (b.candidate || !idle(b.op)) {
                 touching[i] = true;
                 touching[j] = true;
             }

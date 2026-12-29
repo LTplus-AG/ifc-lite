@@ -15,15 +15,19 @@ ifc-lite reads, writes, checks and fixes all of these, from the CLI, the MCP ser
 
 ## Place a model in the viewer
 
-Open the model’s **Information** panel and choose **Location & context**. For a model without a position, choose **Add Georeferencing**. You can start in View mode.
+Open **View → Site**. The **Site** panel opens on its **Location** tab. For a model without a position, choose **Add Georeferencing**. You can start without opening the Model workspace first.
+
+The same controls are in the **Properties** panel: select the model and choose **Location & context**.
 
 1. Search for a city or a projected EPSG code. **Paris** previews the Eiffel Tower in Lambert-93. **Manhattan** previews Times Square in UTM zone 18N. Each shortcut shows its projected coordinate system.
-2. On the 3D globe, click a region to zoom in, then click the site to preview the **model centre**. Confirm with **Place and refine in 3D**. Close the globe to use a map or surveyed coordinates instead.
-3. On the map, place the **project origin** at the suggested pin, search for an address, or click a point on the map. For surveyed coordinates, expand **Enter exact origin coordinates** and enter easting, northing and height in the displayed map unit. City pins offer the ground height for local Z = 0. Disable it to start at zero, which is also the start when there is no terrain data; the panel then says why. Check the height and vertical datum before using the placement for analysis.
-4. Confirm the position to enter Model mode. Cancelling the preview leaves the file untouched. A single Undo removes the new placement.
-5. Choose **Adjust placement in 3D** to move and rotate the model in World View. Refine the values in the Georeference tab and apply the adjustment.
+2. The 3D globe opens (**Place on 3D globe**). Click a region to zoom in, then click the site to preview the **model centre**. Confirm with **Place and refine in 3D**. Close the globe to use a map or surveyed coordinates instead.
+3. On the map, place the **project origin** at the suggested pin, search for an address, or click a point on the map. For surveyed coordinates, expand **Enter exact origin coordinates** and enter **Easting**, **Northing** and **Elevation** in the displayed map unit. City pins offer the ground height for local Z = 0. Disable it to start at zero, which is also the start when there is no terrain data; the panel then says why. Check the height and vertical datum before using the placement for analysis.
+4. Confirm the position. This writes it to the open model and opens the Model workspace. Cancelling the preview leaves the file untouched. A single Undo removes the new placement.
+5. Choose **Adjust placement in 3D** to move and rotate the model in World View. From Site, the panel changes to its **Placement** tab. From Properties with Site closed, the standalone **Placement** panel opens on its **Georeference** tab. Refine the values under **Georeference** and choose **Set as georeference**.
 
-For an already positioned model, open **Site** from the View tab and choose **Layers**. If the model names no height reference, you can declare one, but only if it matches the model's existing heights: this does not convert elevations. **Regional coverage** lists the regions with detailed layers and the height reference they need. Check the available layers and radius before loading. Loading sends the area to the listed providers. Service configuration, coverage and height compatibility all affect availability. Expand the notes on a partial layer to see which source data was unavailable.
+To load terrain and neighbouring buildings around a positioned model, open **Site → Layers**. Loading sends a box around the site to the listed providers. See [Site Context](site-context.md) for the available data, its limits and the messages in the panel.
+
+If the model names no height reference, the panel can offer to declare one, for example **Declare EPSG:5709**. Do this only if the model's heights already use that reference. It writes the name of the height reference into the model. It converts no elevation and moves nothing. **Regional coverage** lists the regions with detailed layers and the height reference each one needs.
 
 If a source building overlaps the project, select it and choose **Hide context building** in Properties. **Restore hidden context buildings** in the Buildings layer brings back only those you hid this way.
 

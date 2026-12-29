@@ -70,5 +70,6 @@ it('trust-data.json has the format the page reads and no added axiom', () => {
 it('answers every page address with the app and keeps the keys on this origin', () => {
   const { rewrites } = json('vercel.json') as { rewrites: Array<{ source: string; destination: string }> };
   expect(rewrites.some(({ source }) => source === '/.well-known/ifc-certify-keys.json')).toBe(true);
-  expect(rewrites.find(({ destination }) => destination === '/index.html')?.source).toBe('/(verify|scoreboard|trust)');
+  const spaSources = rewrites.filter(({ destination }) => destination === '/index.html').map(({ source }) => source);
+  expect(spaSources).toEqual(['/verify', '/scoreboard', '/trust']);
 });

@@ -37,6 +37,7 @@ export {
   sourceBytesFromTransferable,
   compressSourceInPlace,
   sourceBlockStats,
+  sourceCandidateRefBlocks,
   EMPTY_SOURCE_BYTES,
 } from './source-bytes.js';
 export {

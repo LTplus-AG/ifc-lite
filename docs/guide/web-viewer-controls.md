@@ -169,15 +169,34 @@ can hide or reorder rail icons; Browse panels still lists every available panel.
 
 | Group | Use it for |
 | --- | --- |
-| Coordinate | Model hierarchy, properties, Cloud storage, zones, placement, the Assistant, Linked records, Review, and the Collaboration room |
-| Check | Topics, validation, IDS Studio, lenses, clashes, changes, model comparison, the Layer stack, and the Load report |
-| Quantify | Measurements, lists, charts, costs, and schedules |
+| Coordinate | Model hierarchy, properties, Cloud storage, the Layer stack, the Assistant, Linked records, Review, and the Collaboration room |
+| Check | Topics, validation, IDS Studio, lenses, clashes, model comparison, and the Load report |
+| Quantify | Measurements, lists, charts, zones, costs, schedules, and Life cycle assessment |
+| Publish | Drawings, documents, presentations, Render, and appearance |
 | Automate | Scripts, flows, and extensions |
-| Site | Point clouds, appearance, environment, drawings, documents, presentations, and InfluxDB 2 time series |
-| Author | The Model inspector and change sets of the Model workspace |
+| Site | The Site panel, point clouds, environment, placement, and InfluxDB 2 time series |
+| Author | The Model inspector, changes, and change sets of the Model workspace |
 
 The Point Clouds panel remains available before a scan loads; it explains what
 to load. The Collaboration room panel appears only when collaboration is enabled.
+
+### The Site panel
+
+Open it with **View → Site**, from the **Site** group above, or with **Site** in the
+command palette. It has five tabs:
+
+| Tab | Use it for |
+| --- | --- |
+| Location | The model's coordinate system and map position. See [Georeferencing](georeferencing.md#place-a-model-in-the-viewer). |
+| Placement | Moving and rotating the model |
+| Layers | Terrain, buildings and a 2D site plan around the model, and the Swiss surface runoff check. See [Site Context](site-context.md#in-the-viewer). |
+| Base map | The map or 3D tiles drawn in the 3D World |
+| Environment | Sun, sky and shadows |
+
+With several models open, **Model** at the top selects the one the panel works on. In
+the ribbon, **Site context** and **Runoff** open the **Layers** tab at that section. A
+deployment can switch off tabs. Without the `privacy.third-party` feature, **Layers**
+and **Base map** are not available.
 
 ### Viewer terms
 

@@ -284,12 +284,12 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     return readRoomEntityPlacement(session, store, apis, entityId);
   },
 
-  collabTranslateEntity: (modelId, entityId, deltaIfc) => {
+  collabTranslateEntity: (modelId, entityId, deltaIfc, to) => {
     const session = get().collabSession, store = roomStoreFor(get(), modelId);
     const attempt = liveCollabAttempt(), apis = attempt?.apis, rt = collabSessionRuntime;
     if (!session || !store || !attempt || !apis || !rt || !get().canCollabEdit()) return false;
     return rt.applyCollabTranslateEntity({
-      session, store, apis, rt, entityId, deltaIfc,
+      session, store, apis, rt, entityId, deltaIfc, to,
       reconcile: (next) => rt.reconcilePlacement(attempt, get, set, modelId, store, session.doc, entityId, next),
     });
   },

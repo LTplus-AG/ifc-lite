@@ -388,7 +388,7 @@ export const pack45It = {
   "siteContext.trust.declaredFrame": "Sistema di coordinate dichiarato",
   "siteContext.trust.contextualAssumed": "Posizionamento contestuale (presunto/non verificato)",
   "siteContext.trust.rmse": "RMSE {xy} m XY / {z} m Z",
-  "siteContext.world3d.toggle": "Mondo 3D (Fotorealistico / OSM)",
+  "siteContext.world3d.toggle": "Mondo 3D",
   "siteContext.world3d.source": "Tile 3D",
   "siteContext.world3d.photorealistic": "Fotorealistico",
   "siteContext.world3d.osm": "OSM 3D",

@@ -203,21 +203,15 @@ pub(super) fn chord_distance(p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>) 
     (p - (a + ab * s)).norm()
 }
 
-/// Distinct knot values with their multiplicities. Knots within
-/// [`tol::KNOT_MERGE_EPS`] of the range (of one unit, on a longer range) are
-/// one knot, valued at the last of them: a corner split into a sliver of a
-/// span is still one corner. A fixed distance merged every knot of a tiny
-/// range (#14262).
+/// Distinct knot values with their multiplicities. Only exact equality
+/// repeats a knot, matching the evaluator's `denominator == 0.0` rule (#14262):
+/// any positive knot difference is an evaluable span checked independently of
+/// knot scale.
 fn distinct_knots(knots: &[f64]) -> Vec<(f64, usize)> {
-    let range = knots.last().zip(knots.first()).map_or(0.0, |(hi, lo)| hi - lo);
-    let hair = tol::KNOT_MERGE_EPS * range.min(1.0);
     let mut distinct: Vec<(f64, usize)> = Vec::new();
     for &knot in knots {
         match distinct.last_mut() {
-            Some((value, multiplicity)) if knot == *value || (knot - *value).abs() < hair => {
-                *value = knot;
-                *multiplicity += 1;
-            }
+            Some((value, multiplicity)) if knot == *value => *multiplicity += 1,
             _ => distinct.push((knot, 1)),
         }
     }

@@ -279,6 +279,10 @@ pub(super) fn tessellate_bspline_surface(
 /// With `weights` (one per control point) the curve is rational (NURBS): the
 /// de Boor sum runs in homogeneous coordinates, `sum(N_i w_i P_i) / sum(N_i
 /// w_i)` (Piegl & Tiller eq. 4.9), as `evaluate_bspline_surface` does (#7750).
+/// Every nonzero basis value counts (polynomial or rational), however small:
+/// a distant pole or heavy weight can still move the point (#14733, #14262).
+/// Where the largest product `N_i w_i` is near an end of the f64 range, all
+/// take one power of two, so their sum neither overflows nor vanishes (#14225).
 pub(super) fn evaluate_bspline_curve(
     t: f64,
     degree: usize,
@@ -286,15 +290,32 @@ pub(super) fn evaluate_bspline_curve(
     weights: Option<&[f64]>,
     knots: &[f64],
 ) -> Point3<f64> {
+    /// 2^-664, about 1e-200. Rescale rational basis terms by 2^±600 when their
+    /// largest product approaches underflow or overflow.
+    const TINY: f64 = f64::from_bits((1023 - 664) << 52);
     let mut result = Point3::new(0.0, 0.0, 0.0);
     let mut weight_sum = 0.0;
     // One table build for the whole curve point, not one per control point
     // (see `evaluate_bspline_surface` — same reasoning, #4901).
     let table = bspline_basis_table(degree, t, knots, control_points.len());
+    let mut scale = 1.0;
+    if let Some(weights) = weights {
+        let largest = table
+            .iter()
+            .zip(weights)
+            .fold(0.0, |largest: f64, (basis, weight)| {
+                largest.max(basis.abs() * weight)
+            });
+        if largest < TINY {
+            scale = 2f64.powi(600);
+        } else if largest > 1.0 / TINY {
+            scale = 2f64.powi(-600);
+        }
+    }
     for (i, cp) in control_points.iter().enumerate() {
         let basis = table.get(i).copied().unwrap_or(0.0);
-        if basis.abs() > tol::BASIS_EPS {
-            let weighted = basis * weights.and_then(|ws| ws.get(i)).copied().unwrap_or(1.0);
+        if basis.abs() > 0.0 {
+            let weighted = basis * scale * weights.and_then(|ws| ws.get(i)).copied().unwrap_or(1.0);
             result.x += weighted * cp.x;
             result.y += weighted * cp.y;
             result.z += weighted * cp.z;

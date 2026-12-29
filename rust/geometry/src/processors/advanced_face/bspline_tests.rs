@@ -474,3 +474,43 @@ fn a_tiny_knot_range_tessellates_the_same_surface_14262() {
         }
     }
 }
+
+/// #14262: a polynomial curve keeps every nonzero basis contribution, even
+/// below `tol::BASIS_EPS`, where a distant pole still moves the point.
+#[test]
+fn polynomial_curve_keeps_tiny_nonzero_basis_contributions_14262() {
+    let end_knot = 2f64.powi(-34);
+    let trim_end = 2f64.powi(-68);
+    let cps = [Point3::new(0.0, 0.0, 0.0), Point3::new(16_777_216.0, 0.0, 0.0)];
+    let knots = [0.0, 0.0, end_knot, end_knot];
+    for frac in [0.25, 0.5, 0.75, 1.0] {
+        let got = evaluate_bspline_curve(trim_end * frac, 1, &cps, None, &knots);
+        let want_x = 2f64.powi(-10) * frac;
+        assert!(
+            (got.x - want_x).abs() < 1e-12 && got.y == 0.0 && got.z == 0.0,
+            "frac {frac}: got {got:?}, want x={want_x}"
+        );
+    }
+}
+
+/// #14225 / #14733: a rational curve keeps a heavy pole whose basis is below
+/// `tol::BASIS_EPS` and rescales extreme weights without overflow or collapse.
+#[test]
+fn rational_curve_keeps_tiny_basis_with_heavy_and_extreme_weights_14225() {
+    let cps = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(0.0, 10.0, 0.0),
+        Point3::new(10.0, 0.0, 0.0),
+    ];
+    let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    // At t = 1e-11, N_1 = 2e-11 <= 1e-10; weight 1e11 yields w1*N1 = 2 vs w0*N0 = 1.
+    let heavy = evaluate_bspline_curve(1e-11, 2, &cps, Some(&[1.0, 1e11, 1.0]), &knots);
+    assert!((heavy.y - 20.0 / 3.0).abs() < 1e-6, "heavy pole dropped: {heavy:?}");
+    for w in [1e-300, 1e300] {
+        let mid = evaluate_bspline_curve(0.5, 2, &cps, Some(&[w, w, w]), &knots);
+        assert!(
+            (mid - Point3::new(2.5, 5.0, 0.0)).norm() < 1e-12,
+            "weight {w:e}: {mid:?}"
+        );
+    }
+}

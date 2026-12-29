@@ -203,11 +203,8 @@ pub(crate) const TRIM_SEARCH_REL: f64 = 1e-9;
 /// Surface end margin in parameter units, scaled by domains shorter than one.
 pub const PARAM_END_MARGIN: f64 = 1e-6;
 
-/// A B-spline basis value or surface weight sum below this is zero. No unit.
+/// A B-spline surface basis value or weight sum below this is zero. No unit.
 pub const BASIS_EPS: f64 = 1e-10;
-
-/// Corner search knot tolerance in parameter units, scaled by ranges shorter than one.
-pub const KNOT_MERGE_EPS: f64 = 1e-10;
 
 /// A loop point farther than this fraction of its loops' size from a curved
 /// B-spline surface is not on it, and the face is not trimmed. Unit:

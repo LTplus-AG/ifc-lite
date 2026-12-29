@@ -502,3 +502,21 @@ fn with_knot_breaks_reports_cap_fallback() {
     assert_eq!(kept, grid);
     assert!(degraded, "exceeding corner cap must report degraded");
 }
+
+/// #14262 / review `PRRT_kwDOQ3UF-87J4lHg`: degree-1 knots spaced below 1e-10
+/// stay distinct at every knot scale, keeping both polygon corners.
+#[test]
+fn close_degree_one_knots_keep_both_corners_and_ignore_knot_scale_14262() {
+    for scale in [1e-12, 1.0, 100.0] {
+        let k1 = 0.31 * scale;
+        let k2 = (0.31 + 1e-12) * scale;
+        let step = format!(
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((1.,0.,0.));\n\
+#3=IFCCARTESIANPOINT((1.,1.,0.));\n#4=IFCCARTESIANPOINT((2.,1.,0.));\n\
+#10=IFCBSPLINECURVEWITHKNOTS(1,(#1,#2,#3,#4),.UNSPECIFIED.,.F.,.F.,(2,1,1,2),(0.,{k1:.17E},{k2:.17E},{scale:.17E}),.UNSPECIFIED.);\n"
+        );
+        let points = sample(&step);
+        assert_near_any(&points, [1.0, 0.0]);
+        assert_near_any(&points, [1.0, 1.0]);
+    }
+}

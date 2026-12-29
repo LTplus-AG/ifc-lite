@@ -599,3 +599,27 @@ fn issue_14115_a_long_gentle_bspline_reads_with_few_points() {
         assert!(vertices <= 6 * (128 + 4), "{what}: {vertices} vertices");
     }
 }
+
+/// #14262 / review `PRRT_kwDOQ3UF-87J4lHg`: a degree-1 B-spline profile segment
+/// with two interior knots 1e-12 apart keeps both polygon corners `(1, 0)` and
+/// `(1, 1)` (area 3.0, not 3.5 from dropping `(1, 0)`), across knot scales.
+#[test]
+fn issue_14115_close_degree_one_knots_keep_both_profile_corners() {
+    for scale in [1e-12, 1.0, 100.0] {
+        let k1 = 0.31 * scale;
+        let k2 = (0.31 + 1e-12) * scale;
+        let data = format!(
+            "{HOST}\
+#30=IFCCARTESIANPOINTLIST2D(((2.,1.),(2.,-1.),(0.,-1.),(0.,0.)));\n\
+#31=IFCINDEXEDPOLYCURVE(#30,$,.F.);\n\
+#32=IFCCARTESIANPOINT((0.,0.));\n#33=IFCCARTESIANPOINT((1.,0.));\n\
+#34=IFCCARTESIANPOINT((1.,1.));\n#35=IFCCARTESIANPOINT((2.,1.));\n\
+#36=IFCBSPLINECURVEWITHKNOTS(1,(#32,#33,#34,#35),.UNSPECIFIED.,.F.,.F.,(2,1,1,2),(0.,{k1:.17E},{k2:.17E},{scale:.17E}),.UNSPECIFIED.);\n\
+#37=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#31);\n#38=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#36);\n\
+#39=IFCCOMPOSITECURVE((#37,#38),.F.);\n#40=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#39);\n\
+#41=IFCEXTRUDEDAREASOLID(#40,#4,#2,1.);\n"
+        );
+        mesh_item_at(&data, 41, TessellationQuality::Medium)
+            .assert_volume(3.0, 0.01, &format!("scale {scale:e}"));
+    }
+}

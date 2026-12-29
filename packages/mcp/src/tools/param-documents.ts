@@ -35,6 +35,8 @@ export interface PinnedDocuments {
   file: EvaluationFile;
   /** What to add to the message of a pin that was not found. */
   absent: string;
+  /** The definition itself may be present but unable to load a dependency. */
+  searched?: string;
 }
 
 /** The documents the call may use. Throws for a model or a draft that is unknown to the caller. */
@@ -66,7 +68,8 @@ export function pinnedDocuments(ctx: ToolContext, modelId?: string, draftId?: st
     return { modelId: model?.id, file: { documents: [], meshes: [] }, absent: `None of the documents in ${places.join(' and ')} was used: together they hold more than ${MAX_BUNDLE} bytes (limitEmbedded).${unnamed}` };
   }
   const where = places.length ? `It is not in ${places.join(' or ')}.` : open.length ? '' : 'No model is open to find it in.';
-  return { modelId: model?.id, file, absent: `${where}${unnamed}`.trim() };
+  const searched = places.length ? `Searched ${places.join(' and ')}.` : undefined;
+  return { modelId: model?.id, file, absent: `${where}${unnamed}`.trim(), searched };
 }
 
 interface Entry { diagnostic: { code?: string }; message: string; hint?: string }
@@ -74,17 +77,17 @@ interface Entry { diagnostic: { code?: string }; message: string; hint?: string 
 const isAbsent = ({ diagnostic: { code } }: Entry) => code === 'unresolved' || code === 'meshUnresolved';
 
 /** `result` with the place that was searched at each pin that was not found, or `result` itself when all were. */
-export function withPlace(result: ToolResult, absent: string): ToolResult {
-  // A package's check that names the definition has found it: what is wrong is inside that definition.
-  if (typeof result.definition === 'string') return result;
+export function withPlace(result: ToolResult, source: PinnedDocuments): ToolResult {
   const { diagnostics = [], check } = result as { diagnostics?: Entry[]; check?: ToolResult };
-  const checked = check && withPlace(check, absent);
+  const checked = check && withPlace(check, source);
   if (checked === check && !diagnostics.some(isAbsent)) return result;
   const told = (entry: Entry): Entry => {
     if (!isAbsent(entry)) return entry;
     // A mesh that was placed may also be there and not on the pin list. param_pin, which gives a kind, only looks for it.
     const missing = entry.diagnostic.code === 'unresolved' || result.kind === 'mesh';
-    return { ...entry, message: missing ? `${entry.message}. ${absent}` : entry.message, hint: HINT };
+    const place = typeof result.definition === 'string' ? source.searched ?? source.absent : source.absent;
+    const hint = entry.hint ? `${entry.hint} ${HINT}` : HINT;
+    return { ...entry, message: missing ? `${entry.message}. ${place}` : entry.message, hint };
   };
   return {
     ...result,

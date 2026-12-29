@@ -80,7 +80,7 @@ export const paramTools: Tool[] = createTools(DEFINITIONS_ONLY).map(({ name, sco
       if (documents?.modelId !== undefined && !mayRead(ctx, { id: documents.modelId })) {
         throw new ToolExecutionError({ code: ToolErrorCode.PERMISSION_DENIED, message: 'The token no longer covers the selected model.' });
       }
-      const result = documents ? withPlace(answered.result, documents.absent) : answered.result;
+      const result = documents ? withPlace(answered.result, documents) : answered.result;
       const { ok: _ok, ...details } = result;
       if (result.problems) throw refusal(name, result.problems, details);
       const answer = okResult(summary(name, result), result);

@@ -159,6 +159,20 @@ describe('param_* tools with an open model', () => {
     expect(await call('param_check', { doc: ELBOW })).toMatchObject({ ok: true });
   });
 
+  it('#15900 names the searched model when a found definition has an unresolved pin', async () => {
+    await open('nested', embedding(ELBOW));
+    const doc = embedded('example.org/pipe/copper-elbow-dims');
+    const result = await call('param_check', { doc });
+    expect(result).toMatchObject({
+      ok: false, definition: 'example.org/pipe/copper-elbow@1.0.0',
+      diagnostics: [{
+        diagnostic: { code: 'unresolved', path: '#/for' },
+        message: expect.stringContaining("the open model 'nested'"),
+        hint: expect.stringMatching(/param_check.*model_load/),
+      }],
+    });
+  });
+
   it('says which model does not hold a package', async () => {
     await open('products', PRODUCTS);
     const r = await session.call('param_flex', { doc: VESSEL, row: 'V2000' });

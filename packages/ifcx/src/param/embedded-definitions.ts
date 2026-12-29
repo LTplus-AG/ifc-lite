@@ -54,20 +54,31 @@ export function embeddedDefinitionReader(composed: ReadonlyMap<string, ComposedN
 
   function indexDocuments() {
     const indexed = new Map<string, string>();
+    // Multiple project edges can name the same payload, including under wrong
+    // digests. Cache only for this pass and still verify every edge's name.
+    const digests = new Map<string, string>();
+    function digestOf(text: string): string {
+      let digest = digests.get(text);
+      if (digest === undefined) {
+        digest = sha256Digest(encoder.encode(text));
+        digests.set(text, digest);
+      }
+      return digest;
+    }
     for (const node of scene?.values() ?? []) {
       if (paramRecord(node.attributes.get(ATTR.CLASS))?.code !== 'IfcProject') continue;
       for (const [name, child] of node.children) {
         const meshName = MESH_NAME.exec(name);
         if (meshName) {
           const mesh = child.attributes.get('ifcxparam::mesh');
-          if (typeof mesh === 'string' && sha256Digest(encoder.encode(mesh)) === `sha256-${meshName[1]}`) meshes.add(mesh);
+          if (typeof mesh === 'string' && digestOf(mesh) === `sha256-${meshName[1]}`) meshes.add(mesh);
           continue;
         }
         const match = DOCUMENT_NAME.exec(name);
         if (!match) continue;
         const digest = `sha256-${match[1]}`;
         const json = child.attributes.get('ifcxparam::definition');
-        if (typeof json === 'string' && !indexed.has(digest) && sha256Digest(encoder.encode(json)) === digest) {
+        if (typeof json === 'string' && !indexed.has(digest) && digestOf(json) === digest) {
           indexed.set(digest, json);
         }
       }

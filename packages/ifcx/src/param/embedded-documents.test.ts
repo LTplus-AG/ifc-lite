@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as ifcx from '../index.js';
@@ -15,6 +16,28 @@ const read = async (file: IfcxFile) => {
   await ifcx.parseIfcx(new TextEncoder().encode(ifcx.stringifyIfcx(file, false)).buffer as ArrayBuffer, { onEmbeddedDocuments: (f) => seen.push(f) });
   return seen;
 };
+
+test('#15900 aliases of one embedded payload encode it once, even when the correct name comes last', (t) => {
+  const file = products();
+  const mesh = 'triangle';
+  const definition = '{"id":"test"}';
+  const children: Record<string, string> = {};
+  for (const [kind, payload] of [['mesh', mesh], ['definition', definition]] as const) {
+    for (let i = 0; i < 12; i++) children[`${kind}:${i.toString(16).padStart(64, '0')}`] = kind;
+    children[`${kind}:${createHash('sha256').update(payload).digest('hex')}`] = kind;
+  }
+  file.data = [
+    { path: 'project', children, attributes: { 'bsi::ifc::class': { code: 'IfcProject' } } },
+    { path: 'mesh', attributes: { 'ifcxparam::mesh': mesh } },
+    { path: 'definition', attributes: { 'ifcxparam::definition': definition } },
+  ];
+  const scene = ifcx.composeIfcx(file);
+  const encode = t.mock.method(TextEncoder.prototype, 'encode');
+  assert.deepEqual(ifcx.embeddedDocuments(scene), { meshes: [mesh], documents: [definition] });
+  for (const payload of [mesh, definition]) {
+    assert.equal(encode.mock.calls.filter(call => call.arguments[0] === payload).length, 1);
+  }
+});
 
 test('a reader is given the definitions and data packages a file embeds, once', async () => {
   const seen = await read(products());

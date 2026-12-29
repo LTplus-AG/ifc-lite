@@ -73,13 +73,15 @@ function visitEntityIndex(
   const contiguous = source instanceof Uint8Array ? source : undefined;
 
   // Current pre-pass columns are already ID-ordered (#1682). Only allocate
-  // and sort a permutation for producers that actually send unsorted IDs.
-  // Keep equal IDs in their input order, matching the stable typed-array sort.
+  // and sort a permutation for producers that send unsorted IDs or equal IDs
+  // with out-of-order source offsets. Order equal IDs by ascending byteOffset
+  // (breaking ties by input order) so CompactEntityIndex's last slot matches
+  // the last record in source order.
   let order: Uint32Array | undefined;
   for (let i = 1; i < n; i++) {
-    if (ids[i] < ids[i - 1]) {
+    if (ids[i] < ids[i - 1] || (ids[i] === ids[i - 1] && starts[i] < starts[i - 1])) {
       order = Uint32Array.from({ length: n }, (_, index) => index);
-      order.sort((a, b) => ids[a] - ids[b]);
+      order.sort((a, b) => ids[a] - ids[b] || starts[a] - starts[b] || a - b);
       break;
     }
   }
@@ -246,7 +248,7 @@ export function buildEntityColumnsFromIndex(
   }
   let alreadySorted = true;
   for (let i = 1; i < n; i++) {
-    if (ids[i] < ids[i - 1]) {
+    if (ids[i] < ids[i - 1] || (ids[i] === ids[i - 1] && starts[i] < starts[i - 1])) {
       alreadySorted = false;
       break;
     }
@@ -310,7 +312,7 @@ export function buildEntityColumnsFromIndex(
     }
     const order = new Uint32Array(n);
     for (let i = 0; i < n; i++) order[i] = i;
-    order.sort((a, b) => ids[a] - ids[b]);
+    order.sort((a, b) => ids[a] - ids[b] || starts[a] - starts[b] || a - b);
     const expressIds = allocU32(n, useShared);
     const byteOffsets = allocU32(n, useShared);
     const byteLengths = allocU32(n, useShared);

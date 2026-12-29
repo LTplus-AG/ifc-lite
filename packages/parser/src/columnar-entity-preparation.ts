@@ -21,6 +21,7 @@ import {
 } from './columnar-parser-indexes.js';
 import { reportedRecords } from './record-width.js';
 import { buildDropCensus, type DropCensus, type DropCategory } from './drop-census.js';
+import { collectPrimaryRowIndices, createDeferredRowPredicate, findReplacedEntityRows } from './repeated-express-ids.js';
 
 export type ColumnarEntityInput = EntityRef[] | ScannedEntityColumns;
 
@@ -169,9 +170,13 @@ export async function prepareColumnarEntities(
     return CAT_SKIP;
   }
 
+  const isPropertyAtom = (upper: string) => getCategory(upper) === CAT_PROPERTY_ENTITY && !PROPERTY_CONTAINER_TYPES.has(upper);
   const refs = Array.isArray(input) ? input : undefined;
   const columns = Array.isArray(input) ? undefined : input;
-  const useLazyByType = lazyIndexes && columns !== undefined
+  const repeatedExpressIds = findReplacedEntityRows(input);
+  const replacedRows = repeatedExpressIds?.replacedRows;
+  const isDeferredRow = repeatedExpressIds ? createDeferredRowPredicate(input, repeatedExpressIds.winnerRowById, (t) => isPropertyAtom(getTypeUpper(t))) : undefined;
+  const useLazyByType = lazyIndexes && replacedRows === undefined && columns !== undefined
     && columns.typeIndices instanceof Uint16Array
     && columns.typeStrings.length <= 0x10000;
   const primaryTypeOrder: string[] = [];
@@ -275,6 +280,13 @@ export async function prepareColumnarEntities(
 
   for (let i = 0; i < count; i++) {
     if ((i & 0x3FF) === 0) await yieldIfNeeded();
+    if (replacedRows?.has(i)) {
+      if (deferPropertyAtomIndex && isDeferredRow!(i)) {
+        propertyAtomCount++;
+        if (refs) propertyAtomRefs.push(refs[i]); else deferredRows.push(i);
+      }
+      continue;
+    }
     let bucket: TypeBucket | undefined;
     if (columns) {
       const slot = columns.typeIndices[i];
@@ -341,7 +353,7 @@ export async function prepareColumnarEntities(
     else if (cat === CAT_RELEVANT) otherRelevantRefs.push(ref);
   }
 
-  const isPrimary = (type: string) => !buckets.get(getTypeUpper(type))?.atom;
+  const isPrimary = (type: string) => { const u = getTypeUpper(type); const b = buckets.get(u); return b ? !b.atom : !isPropertyAtom(u); };
   const censusScannedByType = new Map<string, number>();
   for (const [upper, bucket] of buckets) censusScannedByType.set(upper, bucket.scanned);
   const indexedCount = count - (deferPropertyAtomIndex ? propertyAtomCount : 0);
@@ -363,19 +375,19 @@ export async function prepareColumnarEntities(
       }
       return lazyByTypeCache;
     },
-    getTypeUpper, indexedCount, propertyAtomCount, dropCensus,
+    getTypeUpper, indexedCount, propertyAtomCount, dropCensus, repeatedExpressIds,
     spatialRefs, geometryRefs, relationshipRefs, propertyRelRefs,
     propertySetIds, quantitySetIds, associationRelRefs, typeObjectRefs, otherRelevantRefs, groupRefs,
     buildByType(primaryIndex: CompactEntityIndex): Map<string, number[]> {
       return useLazyByType ? new LazyByTypeMap(primaryIndex.getColumns(), primaryTypeOrder) : byType;
     },
     async buildPrimaryIndex() {
-      if (refs) return buildCompactEntityIndexAsync(deferPropertyAtomIndex ? refs.filter(ref => isPrimary(ref.type)) : refs);
+      if (refs) return buildCompactEntityIndexAsync(deferPropertyAtomIndex ? refs.filter((ref, i) => isDeferredRow ? !isDeferredRow(i) : isPrimary(ref.type)) : refs);
       if (!deferPropertyAtomIndex || propertyAtomCount === 0) return compactEntityIndexFromColumns({
         ...columns!, typeIndices: columns!.typeIndices instanceof Uint16Array
           ? columns!.typeIndices : Uint16Array.from(columns!.typeIndices),
       });
-      return selectEntityColumns(columns!, indexedCount, isPrimary);
+      return isDeferredRow ? selectEntityColumns(columns!, indexedCount, undefined, collectPrimaryRowIndices(count, isDeferredRow)) : selectEntityColumns(columns!, indexedCount, isPrimary);
     },
     async buildDeferredIndex() {
       if (!deferPropertyAtomIndex || propertyAtomCount === 0) return undefined;

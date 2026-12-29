@@ -639,17 +639,6 @@ from #12982 and #12990, and size-optimizing additional external leaf crates)
 shrinks the single-thread engine WASM with zero JS/TS API changes while
 preserving `#1196/#2527` panic-location telemetry (`panic = "abort"`).
 
-## Faceted BREP output: one buffer pair per shell (#13918)
-
-Each face used to return its own vertex and index vectors, which a second pass
-concatenated. A shell, or an ordered Rayon chunk of it, now writes one pair,
-and hole-free faces share their projection scratch. Positions, indices and
-refusal records are unchanged: a refused face still leaves no gap in the index
-base. Holed faces are left out of the sizing pass, and resource accounting
-charges capacity, so the finished mesh is shrunk to its lengths. Not yet
-measured: judge it by instruction count on a BREP-heavy model, and check peak
-memory, since a chunk buffer can grow while it fills.
-
 Dead ends refuted during this work (do not re-spike without a new mechanism):
 - Setting `opt-level = "z"` on `ifc-lite-{geometry,processing,wasm}` (even with
   per-function `#[optimize(speed)]` overrides on hot kernels) breaks cross-crate
@@ -666,6 +655,24 @@ Dead ends refuted during this work (do not re-spike without a new mechanism):
   re-enables `wasm-opt` (ignoring `[package.metadata.wasm-pack.profile.release]`);
   and `strip = "none"` leaves the `name` custom section intact. Always pair
   `--profile wasm-core` with `--no-opt` and `strip = true`.
+
+## Faceted BREP output: one buffer pair per shell (#13918)
+
+**Verified native instruction-count win (`Ir`); end-to-end worker-pool timing,
+WASM size, and peak-memory checks still pending.** Each face used to return its
+own vertex and index vectors, which a second pass concatenated. A shell, or an
+ordered Rayon chunk of it, now writes one pair, and hole-free faces share their
+projection scratch. Positions, indices and refusal records are unchanged: a
+refused face still leaves no gap in the index base. Holed faces are left out of
+the sizing pass, and resource accounting charges capacity, so the finished mesh
+is shrunk to its lengths.
+
+- **Evidence status:** Paired native instruction-count runs on the Pop!_OS
+  benchmark host verified lower instruction counts on both `AC20-FZK-Haus` and
+  `ISSUE_129` with unchanged mesh output. End-to-end worker-pool throughput,
+  WASM binary size, and peak memory (since a chunk buffer can grow while it
+  fills, before shrinking to its lengths) remain pending before closing the
+  end-to-end perf verdict.
 
 ## Indexed curves in IFC2X3 export (#12611)
 

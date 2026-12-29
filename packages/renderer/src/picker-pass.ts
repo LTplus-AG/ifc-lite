@@ -14,7 +14,7 @@ import type { InstancedTemplateGPU } from './scene.js';
 import type { PointPicker, PointPickNode } from './point-picker.js';
 import { pointCloudSupport } from './point-cloud-support.js';
 import type { RelativeToEyeSnapshot } from './relative-to-eye.js';
-import { writeFlatPickUniform, writeInstancedPickUniforms, writePickUniforms } from './picker-rte-uniforms.js';
+import { stageFlatPickSlot, writeInstancedPickUniforms, writePickUniforms } from './picker-rte-uniforms.js';
 import { drawInstanceRuns, uploadInstancedRteDeltas } from './instanced-rte.js';
 import { INSTANCED_RTE_DELTA_SLOT, INSTANCED_VERTEX_BUFFERS } from './instanced-vertex-layout.js';
 import { EXTRA_CLIP_BYTES, EXTRA_CLIP_FLOATS, packExtraClip } from './extra-clip-planes.js';
@@ -64,6 +64,10 @@ export interface PickPassResult {
 
 /** Smallest per-mesh slot allocation (64 KB of uniforms), so small models never regrow. */
 const MIN_PICK_MESH_SLOTS = 256;
+const PICK_SLOT_BYTES = 256;
+const PICK_SLOT_FLOATS = 64;
+
+interface PickMeshSlots { uniform: GPUBuffer; expressIds: GPUBuffer; bindGroup: GPUBindGroup; staging: Float32Array<ArrayBuffer>; expressIdStaging: Uint32Array<ArrayBuffer>; capacity: number }
 
 export class PickerPass {
   /** Extra cutting planes (#7545), shared across flat/lane/instanced pick pipelines; rewritten per pass. */
@@ -85,14 +89,16 @@ export class PickerPass {
    * actually drawn instead of reserving 100K 256-byte slots up front.
    */
   private targets: { color: GPUTexture; depth: GPUTexture } | null = null;
-  private meshSlots: { uniform: GPUBuffer; expressIds: GPUBuffer; bindGroup: GPUBindGroup; capacity: number } | null = null;
+  private meshSlots: PickMeshSlots | null = null;
   private pointPicker: PointPicker | null = null;
   private destroyed = false;
   // Flat meshes each bind a dynamic 256-byte slot: RTE view projection +
-  // model linear transform + clip state + split drawable origin. A single
-  // uniform rewritten in a loop would make every draw observe the last mesh.
+  // model linear transform + clip state + split drawable origin.
   private readonly uniformScratch = new Float32Array(64);
+  private readonly frame = this.uniformScratch.subarray(0, 48);
   private readonly clipFlags = new Uint32Array(this.uniformScratch.buffer, 44 * 4, 4);
+  private readonly dynamicOffset = new Uint32Array(1);
+  private readonly originScratch: [number, number, number] = [0, 0, 0];
   private readonly instancedUniformScratch = new Float32Array(40);
   private readonly instancedClipFlags = new Uint32Array(this.instancedUniformScratch.buffer, 112, 4);
 
@@ -280,40 +286,40 @@ export class PickerPass {
     clip: PickClipState | null | undefined,
     pointRteSnapshot?: RelativeToEyeSnapshot,
   ): void {
-    const slots = this.ensureMeshSlots(meshes.length);
-    const meshIndexArray = new Uint32Array(meshes.length);
-    for (let i = 0; i < meshes.length; i++) {
-      if (meshes[i]) meshIndexArray[i] = i + 1;  // +1 so 0 means no hit
-    }
-    this.device.queue.writeBuffer(slots.expressIds, 0, meshIndexArray);
-
     // One block for every draw of this pass: the cutting planes beyond the first,
     // in the frame the pass rasterises (eye-relative when an RTE snapshot drives it).
     packExtraClip(clip?.extraPlanes, pointRteSnapshot?.getCameraWorld() ?? null, this.extraClipScratch, 0);
     this.device.queue.writeBuffer(this.extraClipBuffer, 0, this.extraClipScratch);
-
     sectionExclusions(this.device).update(clip?.sectionExcludedIds);
-    pass.setPipeline(this.pipeline);
-    bindSectionExclusions(pass, this.device, 1);
+    if (meshes.length === 0) return;
+
+    const slots = this.ensureMeshSlots(meshes.length);
+    const { staging, expressIdStaging } = slots;
+    for (let i = 0; i < meshes.length; i++) expressIdStaging[i] = meshes[i] ? i + 1 : 0; // +1 so 0 means no hit
+    this.device.queue.writeBuffer(slots.expressIds, 0, expressIdStaging.buffer, 0, meshes.length * 4);
+
+    let drawn = 0;
+    let first = 0;
+    let end = 0;
     for (let i = 0; i < meshes.length; i++) {
       const mesh = meshes[i];
       if (!mesh) continue;
-      if (pointRteSnapshot) {
-        const drawable = writeFlatPickUniform(
-          this.device, slots.uniform, this.uniformScratch, this.clipFlags, mesh, pointRteSnapshot, clip, i,
-        );
-        if (!drawable) continue;
-      } else {
-        // Compatibility for direct Picker callers that predate RTE snapshots.
-        // Renderer/PickingManager always supplies one so production draws use
-        // the per-mesh immutable RTE slots above.
-        writePickUniforms(this.device, slots.uniform, this.uniformScratch, this.clipFlags, viewProj, clip, mesh.expressId, i);
+      const offset = i * PICK_SLOT_BYTES;
+      if (!stageFlatPickSlot(staging, i * PICK_SLOT_FLOATS, this.frame, this.clipFlags, this.originScratch, mesh, viewProj, clip, pointRteSnapshot, drawn > 0)) continue;
+      if (drawn === 0) {
+        first = offset;
+        pass.setPipeline(this.pipeline);
+        bindSectionExclusions(pass, this.device, 1);
       }
-      pass.setBindGroup(0, slots.bindGroup, [i * 256]);
+      end = offset + PICK_SLOT_BYTES;
+      this.dynamicOffset[0] = offset;
+      pass.setBindGroup(0, slots.bindGroup, this.dynamicOffset, 0, 1);
       pass.setVertexBuffer(0, mesh.vertexBuffer);
       pass.setIndexBuffer(mesh.indexBuffer, 'uint32');
       pass.drawIndexed(mesh.indexCount, 1, 0, 0, i);
+      drawn++;
     }
+    if (drawn) this.device.queue.writeBuffer(slots.uniform, first, staging.buffer, first, end - first);
   }
 
   private drawInstanced(
@@ -369,14 +375,16 @@ export class PickerPass {
    * flat mesh, so the encoder binds each draw's immutable payload after every
    * queue write. Grown with 50% headroom when a pick draws more meshes.
    */
-  private ensureMeshSlots(count: number): { uniform: GPUBuffer; expressIds: GPUBuffer; bindGroup: GPUBindGroup } {
+  private ensureMeshSlots(count: number): PickMeshSlots {
     const current = this.meshSlots;
     if (current && count <= current.capacity) return current;
     current?.uniform.destroy();
     current?.expressIds.destroy();
     const capacity = Math.max(MIN_PICK_MESH_SLOTS, Math.ceil(count * 1.5));
-    const uniform = this.device.createBuffer({ label: 'pick-mesh-uniforms', size: capacity * 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const uniform = this.device.createBuffer({ label: 'pick-mesh-uniforms', size: capacity * PICK_SLOT_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const expressIds = this.device.createBuffer({ label: 'pick-mesh-ids', size: capacity * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    const staging = new Float32Array(capacity * PICK_SLOT_FLOATS);
+    const expressIdStaging = new Uint32Array(capacity);
     const bindGroup = this.device.createBindGroup({
       layout: this.pipeline.getBindGroupLayout(0),
       entries: [
@@ -385,7 +393,7 @@ export class PickerPass {
         { binding: 2, resource: { buffer: this.extraClipBuffer } },
       ],
     });
-    this.meshSlots = { uniform, expressIds, bindGroup, capacity };
+    this.meshSlots = { uniform, expressIds, bindGroup, staging, expressIdStaging, capacity };
     return this.meshSlots;
   }
 }

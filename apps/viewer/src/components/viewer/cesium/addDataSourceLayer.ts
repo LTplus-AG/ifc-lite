@@ -23,7 +23,7 @@ export function watchOsmFailures(
  * `custom-3dtiles` source are NOT handled here: they are loaded inline in
  * `CesiumOverlay`'s init effect, where a failure can be surfaced as a visible
  * `basemapWarning` rather than swallowed by this function's catch-all. This
- * function owns only the three sources whose failure is non-fatal-by-design
+ * function owns only the two sources whose failure is non-fatal-by-design
  * (the caller surfaces missing OSM buildings so a study cannot mistake
  * a failed load for an unobstructed site).
  */
@@ -34,7 +34,10 @@ export async function addDataSourceLayer(
   ionToken: string,
   lifetime: CesiumViewerLifetime,
   onOsmFailure: () => void,
+  tokenIsCurrent: () => boolean = () => true,
 ): Promise<InstanceType<typeof import('cesium').Cesium3DTileset> | null> {
+  // Both built-in tilesets use ion. Terrain may have finished after retirement.
+  if (!ionToken || !lifetime.isLive(viewer) || !tokenIsCurrent()) return null;
   try {
     switch (dataSource) {
       case 'osm-map':
@@ -69,17 +72,16 @@ export async function addDataSourceLayer(
           }
           viewer.scene.primitives.add(tileset);
           return tileset;
-        } catch {
-          if (ionToken) {
-            const tileset = await Cesium.Cesium3DTileset.fromIonAssetId(2275207);
-            if (!lifetime.isLive(viewer)) {
-              tileset.destroy();
-              return null;
-            }
-            viewer.scene.primitives.add(tileset);
-            return tileset;
+        } catch (err) {
+          if (!lifetime.isLive(viewer) || !tokenIsCurrent()) return null;
+          console.warn('[CesiumOverlay] createGooglePhotorealistic3DTileset failed, falling back to Ion asset:', err);
+          const tileset = await Cesium.Cesium3DTileset.fromIonAssetId(2275207);
+          if (!lifetime.isLive(viewer)) {
+            tileset.destroy();
+            return null;
           }
-          return null;
+          viewer.scene.primitives.add(tileset);
+          return tileset;
         }
       }
     }

@@ -117,6 +117,7 @@ function resetStudy() {
 
 function SceneControls({ onReset }: { onReset: () => void }) {
   const allowed = useSyncExternalStore(subscribeFeatureSelection, () => isFeatureEnabled('privacy.third-party'));
+  const hasIonToken = useViewerStore((s) => Boolean(s.cesiumIonToken));
   const worldAvailable = useViewerStore((s) => s.cesiumAvailable);
   const worldEnabled = useViewerStore((s) => s.cesiumEnabled && s.cesiumAvailable);
   const source = useViewerStore((s) => s.cesiumDataSource);
@@ -141,11 +142,11 @@ function SceneControls({ onReset }: { onReset: () => void }) {
       }}>
         {t('viewportLighting.sunSkyPanel.sunStudy.shadowsToggle')}
       </Button>
-      {allowed && <Button type="button" variant="toggle" size="segment" className="min-h-7" disabled={!worldAvailable && !osmEnabled} aria-pressed={osmEnabled} onClick={() => {
+      {allowed && hasIonToken && <Button type="button" variant="toggle" size="segment" className="min-h-7" disabled={!worldAvailable && !osmEnabled} aria-pressed={osmEnabled} onClick={() => {
         if (!isFeatureEnabled('privacy.third-party')) return;
         const state = useViewerStore.getState();
+        if (!state.cesiumIonToken || !state.cesiumAvailable) return;
         state.setSolarPlaying(false);
-        if (!state.cesiumAvailable) return;
         if (!state.cesiumEnabled || osmEnabled) toggleWorldContext();
         if (!osmEnabled && useViewerStore.getState().cesiumEnabled) state.setCesiumDataSource('osm-buildings');
       }}>

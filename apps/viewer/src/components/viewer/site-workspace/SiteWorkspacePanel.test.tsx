@@ -114,7 +114,7 @@ describe('Site workspace navigation', () => {
   it('keeps the chosen host model active and routes existing georeference/context entry points into the right tab', async () => {
     const first = fixtureModel('eiffel.ifc');
     const second = fixtureModel('corpus.ifc', { idOffset: 1_000_000 });
-    useViewerStore.setState({ ...fixtureModels(first, second), activeModelId: first.id, selectedModelId: first.id });
+    useViewerStore.setState({ ...fixtureModels(first, second), activeModelId: first.id, selectedModelId: first.id, cesiumIonToken: 'test-token' });
 
     const ui = render(<SiteWorkspacePanel onClose={() => undefined} />);
     await choose(ui, 'Model', second.name);

@@ -589,6 +589,8 @@ If you know which class can hold the reference, pass its exact name, for example
 
 To search several classes in one scan, pass a function that receives the uppercase class name and answers whether to read its records. The function must always give the same answer for a class, because the scan is cached under the function itself. Keep one function and pass it again: a new function, such as one written inline, scans again. The cached scan is released with the function.
 
+On block-compressed sources built with `compressSource` (which attach a per-block reference filter queried via `sourceCandidateRefBlocks` from `@ifc-lite/parser`) and on large resident sources, `sourceReferencers` and `effectiveReferencers` resolve the first targets on demand without scanning unrelated records. Once those reads have cost about as much as one full scan, that scan is made and answers all further targets. When a writer only needs to know whether any other source entity references a target (for example before copy-on-write cloning a shared point or direction), `hasOtherSourceReferencer(store, targetId, knownHolderId, sourceClass?)` stops at the first matching holder; `prefetchSourceReferencers(store, targets)` reads several targets, a map from ID to `{ sourceClass?, knownHolderId? }`, in a single pass over a large resident buffer.
+
 `serializeStepValue(value, forceReal?)` from `@ifc-lite/export` or `@ifc-lite/export/step-records` writes one STEP token without looking up an attribute's schema. It recognises references, enums, omissions and derived values in strings. Use `stepString` from `@ifc-lite/data` to quote token-like text, or pass `true` for `forceReal` to write whole numbers as REAL literals.
 
 ### Reserving express IDs

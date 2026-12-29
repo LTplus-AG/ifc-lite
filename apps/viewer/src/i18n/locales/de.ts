@@ -6,6 +6,7 @@ import { solarReviewDe } from './de/solar-review';
 import type { Catalogue } from '../registry';
 import { paramDefinitionDe } from './de/param-definition';
 import { siteLayersDe } from './de/site-layers';
+import { siteIssuesDe } from './de/site-issues';
 import { noticesDe } from './de/notices';
 import { editRefusalsDe } from './de/edit-refusals';
 import { featureRefusalsDe } from './de/feature-refusals';
@@ -126,6 +127,7 @@ export default {
   ...pack43De,
   ...paramDefinitionDe,
   ...siteLayersDe,
+  ...siteIssuesDe,
   ...noticesDe,
   ...editRefusalsDe,
   ...featureRefusalsDe,

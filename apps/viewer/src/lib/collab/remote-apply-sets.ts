@@ -19,6 +19,7 @@ import { liveRoomMembers } from './quantity-set-send.js';
 import { applyChangedProperty, type RemotePropertyValue } from './remote-create-data.js';
 import { declaredAs, namedUnitsOf, scaleOfNamedUnit } from './quantity-declaration.js';
 import { roomMutationViewFor, roomStoreFor, type RoomModelTargetState } from './room-model-target.js';
+import type { EditPlace } from './sent-edits.js';
 import { replacedPsetValues, replacedQsetValues } from './remote-set-delete.js';
 import type { CollabDocApi, RemoteApplyHandlers, RoomEntityResolver, RoomEntityTarget } from './mutation-bridge.js';
 
@@ -335,7 +336,7 @@ export function attachQuantityTypesObserver(
 /** State hooks needed to apply inbound remote quantity events in `collabSlice`. */
 export interface RemoteQuantityStoreState extends RoomModelTargetState {
   mutationVersion: number;
-  invalidateHistoryForEntity(modelId: string, entityId: number): void;
+  invalidateHistoryForEntity(modelId: string, entityId: number, place?: EditPlace): void;
 }
 
 /** Build the inbound `onQuantity` / `onQuantityDelete` / `onQsetDelete` handlers for a room session. */
@@ -350,14 +351,14 @@ export function remoteQuantityHandlers(
       if (!view || !store) return;
       const rejected = applyRemoteQuantity(view, store, entityId, qset, qty, value, declaration);
       if (rejected) return rejectRemoteWrite(rejected);
-      get().invalidateHistoryForEntity(modelId, entityId);
+      get().invalidateHistoryForEntity(modelId, entityId, { group: 'quantity', set: qset, name: qty });
       set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
     },
     onQuantityDelete: (modelId, entityId, qset, qty) => {
       const view = roomMutationViewFor(get(), modelId);
       if (!view) return;
       view.deleteQuantity(entityId, qset, qty);
-      get().invalidateHistoryForEntity(modelId, entityId);
+      get().invalidateHistoryForEntity(modelId, entityId, { group: 'quantity', set: qset, name: qty });
       set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
     },
     onQsetDelete: (modelId, entityId, qset) => {

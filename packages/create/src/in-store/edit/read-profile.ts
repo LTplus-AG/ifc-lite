@@ -43,6 +43,72 @@ const OPTIONAL: Readonly<Partial<Record<ProfileSectionType, readonly string[]>>>
   C: ['InternalFilletRadius'], RectangleHollow: ['InnerFilletRadius', 'OuterFilletRadius'],
 };
 
+/** Assemble a typed `ProfileSection` variant from extracted metre values without double casts. */
+function assembleSection(type: ProfileSectionType, values: ReadonlyMap<string, number>): ProfileSection | null {
+  switch (type) {
+    case 'Rectangle': {
+      const XDim = values.get('XDim'), YDim = values.get('YDim');
+      return XDim !== undefined && YDim !== undefined ? { Type: 'Rectangle', XDim, YDim } : null;
+    }
+    case 'I': {
+      const OverallWidth = values.get('OverallWidth'), OverallDepth = values.get('OverallDepth'),
+        WebThickness = values.get('WebThickness'), FlangeThickness = values.get('FlangeThickness');
+      if (OverallWidth === undefined || OverallDepth === undefined || WebThickness === undefined || FlangeThickness === undefined) return null;
+      const FilletRadius = values.get('FilletRadius');
+      return { Type: 'I', OverallWidth, OverallDepth, WebThickness, FlangeThickness, ...(FilletRadius !== undefined ? { FilletRadius } : {}) };
+    }
+    case 'L': {
+      const Depth = values.get('Depth'), Width = values.get('Width'), Thickness = values.get('Thickness');
+      if (Depth === undefined || Width === undefined || Thickness === undefined) return null;
+      const FilletRadius = values.get('FilletRadius');
+      return { Type: 'L', Depth, Width, Thickness, ...(FilletRadius !== undefined ? { FilletRadius } : {}) };
+    }
+    case 'T': {
+      const Depth = values.get('Depth'), FlangeWidth = values.get('FlangeWidth'),
+        WebThickness = values.get('WebThickness'), FlangeThickness = values.get('FlangeThickness');
+      if (Depth === undefined || FlangeWidth === undefined || WebThickness === undefined || FlangeThickness === undefined) return null;
+      const FilletRadius = values.get('FilletRadius');
+      return { Type: 'T', Depth, FlangeWidth, WebThickness, FlangeThickness, ...(FilletRadius !== undefined ? { FilletRadius } : {}) };
+    }
+    case 'U': {
+      const Depth = values.get('Depth'), FlangeWidth = values.get('FlangeWidth'),
+        WebThickness = values.get('WebThickness'), FlangeThickness = values.get('FlangeThickness');
+      if (Depth === undefined || FlangeWidth === undefined || WebThickness === undefined || FlangeThickness === undefined) return null;
+      const FilletRadius = values.get('FilletRadius');
+      return { Type: 'U', Depth, FlangeWidth, WebThickness, FlangeThickness, ...(FilletRadius !== undefined ? { FilletRadius } : {}) };
+    }
+    case 'C': {
+      const Depth = values.get('Depth'), Width = values.get('Width'),
+        WallThickness = values.get('WallThickness'), Girth = values.get('Girth');
+      if (Depth === undefined || Width === undefined || WallThickness === undefined || Girth === undefined) return null;
+      const InternalFilletRadius = values.get('InternalFilletRadius');
+      return { Type: 'C', Depth, Width, WallThickness, Girth, ...(InternalFilletRadius !== undefined ? { InternalFilletRadius } : {}) };
+    }
+    case 'Circle': {
+      const Radius = values.get('Radius');
+      return Radius !== undefined ? { Type: 'Circle', Radius } : null;
+    }
+    case 'RectangleHollow': {
+      const XDim = values.get('XDim'), YDim = values.get('YDim'), WallThickness = values.get('WallThickness');
+      if (XDim === undefined || YDim === undefined || WallThickness === undefined) return null;
+      const InnerFilletRadius = values.get('InnerFilletRadius');
+      const OuterFilletRadius = values.get('OuterFilletRadius');
+      return {
+        Type: 'RectangleHollow',
+        XDim,
+        YDim,
+        WallThickness,
+        ...(InnerFilletRadius !== undefined ? { InnerFilletRadius } : {}),
+        ...(OuterFilletRadius !== undefined ? { OuterFilletRadius } : {}),
+      };
+    }
+    case 'CircleHollow': {
+      const Radius = values.get('Radius'), WallThickness = values.get('WallThickness');
+      return Radius !== undefined && WallThickness !== undefined ? { Type: 'CircleHollow', Radius, WallThickness } : null;
+    }
+  }
+}
+
 /** Read a profile in metres without dropping geometry when it is rebuilt. */
 export function sectionFromProfile(
   stepType: string,
@@ -66,7 +132,7 @@ export function sectionFromProfile(
   if (!declared || declared.length === 0) return null;
   // Extra positional values cannot be recreated by a builder using this registry.
   if (attributes.slice(declared.length).some((value) => value != null)) return null;
-  const section: Record<string, unknown> = { Type: layout.type };
+  const values = new Map<string, number>();
   const optional = OPTIONAL[layout.type] ?? [];
   for (let i = 3; i < declared.length; i++) {
     const field = declared[i];
@@ -78,10 +144,10 @@ export function sectionFromProfile(
     if (!required && !optional.includes(field)) return null;
     const value = realOf(raw);
     if (value === null || (required ? value <= 0 : value < 0)) return null;
-    section[field] = fromNativeLength({ lengthUnitScale }, value);
+    values.set(field, fromNativeLength({ lengthUnitScale }, value));
   }
-  // Built field by field, so TypeScript cannot see the shape; `validateProfileSection` checks it before it is returned.
-  const result = section as unknown as ProfileSection;
+  const result = assembleSection(layout.type, values);
+  if (!result) return null;
   try {
     validateProfileSection(result, 'profile');
   } catch (error) {

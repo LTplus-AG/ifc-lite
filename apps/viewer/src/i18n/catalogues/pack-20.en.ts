@@ -332,7 +332,7 @@ export const pack20En = {
   'siteContext.worldwide.standsIn': 'The planned source could not be loaded. Another one stands in; the cause is listed under Issues.',
   'siteContext.worldwide.loadingBuildings': 'Loading buildings…',
   'siteContext.worldwide.loadingPlan': 'Loading the site plan…',
-  'siteContext.worldwide.heightRequired': 'Confirm the project’s vertical datum in Georeference to place surroundings at the correct height.',
+  'siteContext.worldwide.heightRequired': 'Confirm the project’s vertical datum under Site → Location to place surroundings at the correct height.',
   'siteContext.worldwide.coverageUnconfirmed': 'Coverage confirmed on load',
   'siteContext.worldwide.noCompatibleSource': 'No compatible source covers this area at the selected radius.',
   'siteContext.worldwide.showLayer': '{layer} visible in 3D',

@@ -11,6 +11,7 @@
 import { Mountain, X } from 'lucide-react';
 import { SWISS_CONTEXT_CATALOG, type SiteContextLayerKind, type SiteContextProgress } from '@ifc-lite/site-context';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { crsLabel, useEpsgIndex } from '@/hooks/useEpsgIndex';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { useViewerStore } from '@/store';
 import type { FederationAddModelOptions } from '@/hooks/modelLoadOptions';
@@ -64,7 +65,8 @@ const STATUS_KEY = {
   error: 'siteContext.status.error',
 } as const satisfies Record<SiteContextCategoryStatus, string>;
 
-const SWISS_FRAME_LABEL = 'EPSG:2056 / EPSG:5728';
+const SWISS_CRS = 'EPSG:2056';
+const SWISS_HEIGHTS = 'EPSG:5728';
 
 export type SwissContextLoader = () => Promise<Pick<typeof import('@/lib/site-context/site-context-fetch'), 'loadSiteContext'>>;
 
@@ -91,6 +93,7 @@ export function SwissLayersPanel({
   loadContext,
 }: SwissLayersPanelProps) {
   const { t, locale } = useTranslation();
+  const epsg = useEpsgIndex();
   const models = useViewerStore((s) => s.models);
   const categories = useViewerStore((s) => s.siteContextCategories);
   const contextModels = useViewerStore((s) => s.siteContextModels);
@@ -150,7 +153,7 @@ export function SwissLayersPanel({
     <div className="space-y-2" data-testid="swiss-context-section">
       <p className="text-xs text-muted-foreground">{t('siteContext.section.intro')}</p>
       <p className="text-2xs font-mono text-muted-foreground">
-        {SWISS_FRAME_LABEL}
+        {SWISS_CRS} / {crsLabel(epsg, SWISS_HEIGHTS)}
       </p>
       <WorldContextToggle />
       <LabeledChoice

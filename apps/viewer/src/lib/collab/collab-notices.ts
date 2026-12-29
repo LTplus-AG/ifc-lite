@@ -29,6 +29,8 @@ export const collabNotice = {
   elementHistoryCleared: () => resolve('notices.collab.elementHistoryCleared'),
   historyNotShared: (direction: 'undo' | 'redo') =>
     resolve(direction === 'undo' ? 'notices.collab.undoNotShared' : 'notices.collab.redoNotShared'),
+  stepGone: (direction: 'undo' | 'redo') =>
+    resolve(direction === 'undo' ? 'notices.collab.undoStepGone' : 'notices.collab.redoStepGone'),
   editNotShared: () => resolve('notices.collab.editNotShared'),
   newElementNotShared: () => resolve('notices.collab.newElementNotShared'),
   updatedGeometryNotShared: () => resolve('notices.collab.updatedGeometryNotShared'),

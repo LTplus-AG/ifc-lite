@@ -58,6 +58,11 @@ it('#9296 copying edited #40 retains distinct same-named #71 and untouched share
   expect(sets(reopened, copy)).toHaveLength(2);
   expect(sets(reopened, copy).map(set => set.properties.find(member => member.name === 'B1')?.value)).toEqual(['edited', 'second']);
   expect(sets(reopened, copy).map(set => set.properties)).toEqual(sets(reopened, 20).map(set => set.properties));
+  // Equal is not enough: both once lost the value of `Range` (#15377).
+  for (const id of [20, copy]) {
+    expect(sets(reopened, id)[0].properties.filter(member => member.name !== 'B1'))
+      .toEqual(sets(store, 20)[0].properties.filter(member => member.name !== 'B1'));
+  }
   for (const id of [21, 22]) {
     expect(sets(reopened, id)).toHaveLength(1);
     expect(sets(reopened, id)[0].properties).toEqual(sets(store, id)[0].properties);

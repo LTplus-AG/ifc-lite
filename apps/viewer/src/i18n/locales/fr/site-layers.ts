@@ -106,4 +106,11 @@ export const siteLayersFr = {
   "siteContext.roads.unstated": "Non dessinées, car la source n’indique pas si la route est au sol : {count}",
   "siteContext.roads.none": "Aucune route n’est dessinée sur le terrain.",
   "siteContext.roads.failed": "Les routes n’ont pas pu être posées sur le terrain.",
+  "siteContext.worldwide.detailedWithin": "{source} : disponible jusqu’à un rayon de {radius} m.",
+  "siteContext.worldwide.unknownCrs": "{crs} n’est pas un système de coordonnées cartographiques connu ; la position du projet ne peut donc pas être déterminée. Corrigez-le sous Site → Emplacement.",
+  "siteContext.worldwide.openLocation": "Ouvrir Emplacement",
+  "siteContext.noLocation.title": "Emplacement du modèle",
+  "siteContext.noLocation.text": "Ce modèle n’a pas d’emplacement. Ajoutez-en un pour le voir sur la carte et dans ses environs.",
+  "siteContext.noLocation.add": "Ajouter un emplacement",
+  "siteContext.noLocation.dismiss": "Masquer l’indication d’emplacement",
 } as const;

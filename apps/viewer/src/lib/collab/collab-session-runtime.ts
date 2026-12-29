@@ -59,7 +59,7 @@ export {
   attachAnnotationInbound,
   annotationToCrdtFields,
 } from './annotation-sync';
-export { noteSent, noteTheirs } from './sent-edits';
+export { attributePlace, noteSent, noteTheirs } from './sent-edits';
 export { bindRoomPropertyApi } from './room-property-api';
 export { watchUnsentEdits } from '@/store/slices/unsent-edit-watch';
 export { hasOwnFile } from './placement-into-file';

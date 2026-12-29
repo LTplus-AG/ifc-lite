@@ -16,6 +16,7 @@ import { createContentLibrary, initialContentStatus, type ContentStatus } from '
 import { whenUnused } from '../storage/in-use-lock.js';
 import type { ContentDefinition } from '../storage/content-migration.js';
 import { decodePublication } from './outbox-codec.js';
+import { markBcfOutboxStoreLoaded, syncBcfOutboxRunningCount } from './outbox-running-count.js';
 import { recoverInterrupted } from './outbox-state.js';
 import type { BcfPublication } from './outbox-types.js';
 
@@ -27,6 +28,11 @@ export const bcfOutboxContent: ContentDefinition<BcfPublication> = {
 export const useBcfOutbox = create<{ entries: BcfPublication[]; status: ContentStatus }>(() => ({
   entries: [], status: initialContentStatus(),
 }));
+markBcfOutboxStoreLoaded();
+useBcfOutbox.subscribe((state) => {
+  syncBcfOutboxRunningCount(state.entries);
+});
+syncBcfOutboxRunningCount(useBcfOutbox.getState().entries);
 export const bcfOutboxLibrary = createContentLibrary(bcfOutboxContent,
   () => useBcfOutbox.getState().entries,
   (entries, status) => useBcfOutbox.setState({ entries, status }),

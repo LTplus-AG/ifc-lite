@@ -14,7 +14,7 @@
 //! native and wasm32 agree bit for bit.
 
 use super::bspline_budget::MAX_BSPLINE_DEGREE;
-use super::bspline_weights::{is_denominator, scale_pow2, scaled_product3, update_max_exp3};
+use super::bspline_weights::{is_denominator, scale_pow2, scaled_product3, scaled_product4, ExpTracker};
 use crate::Point3;
 use nalgebra::Vector3;
 
@@ -203,7 +203,7 @@ impl SpanSurface<'_> {
         weights: &[Vec<f64>],
     ) -> (Point3<f64>, f64, i32) {
         let (p, q) = (self.degrees.0.min(W - 1), self.degrees.1.min(W - 1));
-        let mut max_exp = None;
+        let mut exp = ExpTracker::default();
         for a in 0..=p {
             let Some(row) = self.control_points.get(bu.first + a) else { continue };
             let row_w = weights.get(bu.first + a);
@@ -213,10 +213,10 @@ impl SpanSurface<'_> {
                     continue;
                 }
                 let w = row_w.and_then(|ws| ws.get(bv.first + b)).copied().unwrap_or(1.0);
-                update_max_exp3(&mut max_exp, nu, bv.value[b], w);
+                exp.update3(nu, bv.value[b], w);
             }
         }
-        let shift = max_exp.unwrap_or(0);
+        let shift = exp.shift(3);
         let mut s = [0.0; 3];
         let (mut w_sum, mut w_size) = (0.0, 0.0);
         for a in 0..=p {
@@ -245,8 +245,9 @@ impl SpanSurface<'_> {
     }
 
     /// Evaluate one rational surface partial `sum(fa * fb * w * (P - point)) / W`,
-    /// scaling active `fa * fb * w` terms by `2^(-d_shift)` and restoring
-    /// `2^(d_shift - w_shift)` after dividing by `w_sum` (#14225).
+    /// scaling each coordinate axis independently over nonzero `cp[k] - point[k]`
+    /// terms by `2^(-d_shift[k])` and restoring `2^(d_shift[k] - w_shift)` after
+    /// dividing by `w_sum` (#14225).
     fn rational_partial<const W: usize>(
         &self,
         first: (usize, usize),
@@ -257,43 +258,65 @@ impl SpanSurface<'_> {
     ) -> Vector3<f64> {
         let (p, q) = (self.degrees.0.min(W - 1), self.degrees.1.min(W - 1));
         let (fa, fb) = factors;
-        let mut max_exp = None;
+        let mut exps = [ExpTracker::default(); 3];
         for a in 0..=p {
             let Some(row) = self.control_points.get(first.0 + a) else { continue };
-            let row_w = weights.get(first.0 + a);
-            for b in 0..=q {
-                if row.get(first.1 + b).is_none() {
-                    continue;
-                }
-                let w = row_w.and_then(|ws| ws.get(first.1 + b)).copied().unwrap_or(1.0);
-                update_max_exp3(&mut max_exp, fa[a], fb[b], w);
+            let f_a = fa[a];
+            if f_a == 0.0 {
+                continue;
             }
-        }
-        let d_shift = max_exp.unwrap_or(0);
-        let mut num = [0.0; 3];
-        for a in 0..=p {
-            let Some(row) = self.control_points.get(first.0 + a) else { continue };
             let row_w = weights.get(first.0 + a);
             for b in 0..=q {
                 let Some(cp) = row.get(first.1 + b) else { continue };
+                let f_b = fb[b];
+                if f_b == 0.0 {
+                    continue;
+                }
                 let w = row_w.and_then(|ws| ws.get(first.1 + b)).copied().unwrap_or(1.0);
-                let term = scaled_product3(fa[a], fb[b], w, d_shift);
-                if term != 0.0 {
-                    num[0] += term * (cp.x - point.x);
-                    num[1] += term * (cp.y - point.y);
-                    num[2] += term * (cp.z - point.z);
+                let deltas = [cp.x - point.x, cp.y - point.y, cp.z - point.z];
+                for (exp, &delta) in exps.iter_mut().zip(&deltas) {
+                    if delta != 0.0 {
+                        exp.update4(f_a, f_b, w, delta);
+                    }
+                }
+            }
+        }
+        let d_shift = [exps[0].shift(4), exps[1].shift(4), exps[2].shift(4)];
+        let mut num = [0.0; 3];
+        for a in 0..=p {
+            let Some(row) = self.control_points.get(first.0 + a) else { continue };
+            let f_a = fa[a];
+            if f_a == 0.0 {
+                continue;
+            }
+            let row_w = weights.get(first.0 + a);
+            for b in 0..=q {
+                let Some(cp) = row.get(first.1 + b) else { continue };
+                let f_b = fb[b];
+                if f_b == 0.0 {
+                    continue;
+                }
+                let w = row_w.and_then(|ws| ws.get(first.1 + b)).copied().unwrap_or(1.0);
+                let deltas = [cp.x - point.x, cp.y - point.y, cp.z - point.z];
+                for ((sum, &delta), &shift) in num.iter_mut().zip(&deltas).zip(&d_shift) {
+                    if delta != 0.0 {
+                        *sum += scaled_product4(f_a, f_b, w, delta, shift);
+                    }
                 }
             }
         }
         let (w_sum, w_shift) = denom;
         if w_sum == 0.0 {
-            return Vector3::new(scale_pow2(num[0], d_shift), scale_pow2(num[1], d_shift), scale_pow2(num[2], d_shift));
+            return Vector3::new(
+                scale_pow2(num[0], d_shift[0]),
+                scale_pow2(num[1], d_shift[1]),
+                scale_pow2(num[2], d_shift[2]),
+            );
         }
-        let net_shift = d_shift - w_shift;
         Vector3::new(
-            scale_pow2(num[0] / w_sum, net_shift),
-            scale_pow2(num[1] / w_sum, net_shift),
-            scale_pow2(num[2] / w_sum, net_shift),
+            scale_pow2(num[0] / w_sum, d_shift[0] - w_shift),
+            scale_pow2(num[1] / w_sum, d_shift[1] - w_shift),
+            scale_pow2(num[2] / w_sum, d_shift[2] - w_shift),
         )
     }
 

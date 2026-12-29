@@ -200,3 +200,56 @@ fn span_evaluator_handles_extreme_rational_weights_14225() {
         assert!((jet.sv - base_jet.sv).norm() < 1e-11, "scale {scale:e} sv: {:?}", jet.sv);
     }
 }
+
+/// #14225: a huge-weight control with zero offset from `point` along an axis
+/// must not set a shared shift that underflows a small-weight nonzero tangent
+/// contribution on that axis.
+#[test]
+fn zero_offset_huge_weight_keeps_nonzero_tangent_14225() {
+    use super::SpanSurface;
+
+    let knots = [0.0, 0.0, 1.0, 1.0];
+    let cps = vec![
+        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 2.0, 0.0)],
+        vec![Point3::new(0.0, 1.0, 0.0), Point3::new(1e-6, 1.0, 0.0)],
+    ];
+    let weights = vec![vec![2e-10, 2e-10], vec![1e308, 2e-10]];
+    let surf = SpanSurface {
+        degrees: (1, 1),
+        control_points: &cps,
+        columns: 2,
+        knots: (&knots, &knots),
+        weights: Some(&weights),
+    };
+    let jet = surf.jet(0.0, 0.5);
+    assert!((jet.point - Point3::new(0.0, 1.0, 0.0)).norm() < 1e-12, "point: {:?}", jet.point);
+    assert!(jet.su.x.is_finite(), "su.x must be finite: {:?}", jet.su);
+    assert!((jet.su.x - 5e-7).abs() / 5e-7 < 1e-12, "su.x: {:?}", jet.su);
+}
+
+/// #14225: scaling rational span weights must retain headroom
+/// (`sum(|term|) <= 1`) so control coordinates near `f64::MAX` do not overflow
+/// before division.
+#[test]
+fn rational_span_point_keeps_coordinate_headroom_14225() {
+    use super::SpanSurface;
+
+    let knots = [0.0, 0.0, 1.0, 1.0];
+    let cps = vec![
+        vec![Point3::new(1e308, 0.0, 0.0), Point3::new(1e308, 1.0, 0.0)],
+        vec![Point3::new(1e308, 0.0, 1.0), Point3::new(1e308, 1.0, 1.0)],
+    ];
+    let weights = vec![vec![1.0, 1.0], vec![1.0, 1.0]];
+    let surf = SpanSurface {
+        degrees: (1, 1),
+        control_points: &cps,
+        columns: 2,
+        knots: (&knots, &knots),
+        weights: Some(&weights),
+    };
+    let pt = surf.grid(&[0.5], &[0.5])[0];
+    assert!(pt.x.is_finite() && (pt.x - 1e308).abs() / 1e308 < 1e-12, "grid pt: {pt:?}");
+    assert!((pt.y - 0.5).abs() < 1e-12 && (pt.z - 0.5).abs() < 1e-12, "grid pt: {pt:?}");
+    let jet = surf.jet(0.5, 0.5);
+    assert!(jet.point.x.is_finite() && (jet.point.x - 1e308).abs() / 1e308 < 1e-12, "jet pt: {:?}", jet.point);
+}

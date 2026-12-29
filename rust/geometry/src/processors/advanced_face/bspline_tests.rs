@@ -533,3 +533,25 @@ fn far_span_huge_weight_keeps_local_curve_ratios_14225() {
     let join = evaluate_bspline_curve(1.0, 2, &cps, Some(&[1.0, 2.0, 1.0, f64::MAX, 1.0]), &knots);
     assert!((join - Point3::new(2.0, 0.0, 0.0)).norm() < 1e-12, "t=1.0: {join:?}");
 }
+
+/// #14225: scaling active weighted terms must retain coordinate headroom
+/// (`sum(|term|) <= 1`) so large control coordinates near `f64::MAX` do not
+/// overflow to infinity before dividing by `weight_sum`.
+#[test]
+fn large_coordinates_keep_headroom_before_rational_division_14225() {
+    let knots = [0.0, 0.0, 1.0, 1.0];
+    let curve_cps = [Point3::new(1e308, 0.0, 0.0), Point3::new(1e308, 1.0, 0.0)];
+    let got = evaluate_bspline_curve(0.5, 1, &curve_cps, Some(&[1.0, 1.0]), &knots);
+    assert!(got.x.is_finite() && (got.x - 1e308).abs() / 1e308 < 1e-12, "curve: {got:?}");
+    assert!((got.y - 0.5).abs() < 1e-12 && got.z.abs() < 1e-12, "curve: {got:?}");
+
+    let surf_cps = vec![
+        vec![Point3::new(1e308, 0.0, 0.0), Point3::new(1e308, 1.0, 0.0)],
+        vec![Point3::new(1e308, 0.0, 1.0), Point3::new(1e308, 1.0, 1.0)],
+    ];
+    let bu = surface_basis(1, 0.5, &knots, 2);
+    let bv = surface_basis(1, 0.5, &knots, 2);
+    let got = evaluate_bspline_surface(&bu, &bv, &surf_cps, Some(&[vec![1.0, 1.0], vec![1.0, 1.0]]));
+    assert!(got.x.is_finite() && (got.x - 1e308).abs() / 1e308 < 1e-12, "surface: {got:?}");
+    assert!((got.y - 0.5).abs() < 1e-12 && (got.z - 0.5).abs() < 1e-12, "surface: {got:?}");
+}

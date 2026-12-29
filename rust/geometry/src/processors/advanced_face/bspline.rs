@@ -5,7 +5,7 @@
 //! Pure B-spline / NURBS surface and curve math, plus B-spline attribute parsing.
 
 use super::bspline_budget::MAX_BSPLINE_DEGREE;
-use super::bspline_weights::{is_denominator, scale_pow2, scaled_product2, update_max_exp2};
+use super::bspline_weights::{is_denominator, scale_pow2, scaled_product2, ExpTracker};
 use crate::math::tol;
 use crate::Point3;
 
@@ -117,7 +117,7 @@ fn evaluate_bspline_surface(
     weights: Option<&[Vec<f64>]>,
 ) -> Point3<f64> {
     let shift = weights.map_or(0, |ws| {
-        let mut max_exp = None;
+        let mut exp = ExpTracker::default();
         for &(i, n_i) in u_basis {
             let Some(row) = control_points.get(i) else { continue };
             let row_w = ws.get(i);
@@ -128,11 +128,11 @@ fn evaluate_bspline_surface(
                 let basis = n_i * n_j;
                 if basis.abs() > tol::BASIS_EPS {
                     let w = row_w.and_then(|rw| rw.get(j)).copied().unwrap_or(1.0);
-                    update_max_exp2(&mut max_exp, basis, w);
+                    exp.update2(basis, w);
                 }
             }
         }
-        max_exp.unwrap_or(0)
+        exp.shift(2)
     });
 
     let mut result = Point3::new(0.0, 0.0, 0.0);
@@ -297,15 +297,15 @@ pub(super) fn evaluate_bspline_curve(
     // (see `evaluate_bspline_surface` — same reasoning, #4901).
     let table = bspline_basis_table(degree, t, knots, control_points.len());
     let shift = weights.map_or(0, |ws| {
-        let mut max_exp = None;
+        let mut exp = ExpTracker::default();
         for (i, _) in control_points.iter().enumerate() {
             let basis = table.get(i).copied().unwrap_or(0.0);
             if basis.abs() > tol::BASIS_EPS {
                 let w = ws.get(i).copied().unwrap_or(1.0);
-                update_max_exp2(&mut max_exp, basis, w);
+                exp.update2(basis, w);
             }
         }
-        max_exp.unwrap_or(0)
+        exp.shift(2)
     });
 
     let mut result = Point3::new(0.0, 0.0, 0.0);

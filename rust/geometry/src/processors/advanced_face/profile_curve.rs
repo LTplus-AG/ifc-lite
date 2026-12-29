@@ -36,6 +36,10 @@ pub(crate) fn sample_bspline_profile_curve(
         .filter(|parsed| has_consistent_knots(parsed) && has_positive_multiplicities(curve))
         .and_then(|parsed| {
             let points = sample_whole(&parsed, decoder, quality);
+            if parsed.degraded() {
+                note_curve_capped();
+                return None;
+            }
             (points.len() >= 2 && !parsed.overflowed()).then_some(points)
         })
         .ok_or_else(|| Error::geometry(format!("B-spline curve #{} does not describe a profile segment", curve.id)))

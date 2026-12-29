@@ -150,6 +150,9 @@ pub(super) struct BSplineCurve {
     /// Set once [`Self::at`] gave a point that is not finite. The sampler
     /// skips a NaN, so its points alone do not show it.
     overflowed: Cell<bool>,
+    /// Set once [`with_knot_breaks`] hit the per-edge segment cap and fell
+    /// back to a coarser grid, potentially dropping authored corners or bends.
+    degraded: Cell<bool>,
 }
 
 impl BSplineCurve {
@@ -169,6 +172,10 @@ impl BSplineCurve {
 
     pub(super) fn overflowed(&self) -> bool {
         self.overflowed.get()
+    }
+
+    pub(super) fn degraded(&self) -> bool {
+        self.degraded.get()
     }
 }
 
@@ -232,7 +239,14 @@ pub(super) fn parse_bspline_curve(
     if knots.len() <= degree {
         return Ok(None);
     }
-    Ok(Some(BSplineCurve { degree, control_points, weights, knots, overflowed: Cell::new(false) }))
+    Ok(Some(BSplineCurve {
+        degree,
+        control_points,
+        weights,
+        knots,
+        overflowed: Cell::new(false),
+        degraded: Cell::new(false),
+    }))
 }
 
 /// Sample points along a B-spline curve edge.
@@ -347,7 +361,10 @@ fn sample_between(
     // A knot repeated past the degree lets the curve jump, a corner anyway.
     let p = parsed.degree;
     let corner = |last: usize, count: usize| count > p || turns_at(&parsed.control_points, last.saturating_sub(p));
-    let breaks = with_knot_breaks(&grid, &parsed.knots, p, cap, corner, |t, a, b| refine && bends(t, a, b));
+    let (breaks, degraded) = with_knot_breaks(&grid, &parsed.knots, p, cap, corner, |t, a, b| refine && bends(t, a, b));
+    if degraded {
+        parsed.degraded.set(true);
+    }
     let depths = if refine { span_depths(&breaks, cap, seeds, breaks != grid) } else { vec![0; breaks.len() - 1] };
 
     // Keep the authored vertex separate from the evaluated start used for

@@ -205,9 +205,8 @@ pub const TRIM_SPAN_MIN: f64 = 1e-12;
 /// Stop point inversion when its whole control box is this fraction of the curve size.
 pub(crate) const TRIM_SEARCH_REL: f64 = 1e-9;
 
-/// The last sampled surface parameter stays this far inside the span end so
-/// the evaluator never reads on the closing knot. Unit: parameter units,
-/// scaled by a domain shorter than one.
+/// Last sampled surface parameter stays this far inside the span end,
+/// scaled by a domain shorter than one. Unit: parameter units.
 pub const PARAM_END_MARGIN: f64 = 1e-6;
 
 /// A B-spline basis value or surface weight sum below this is zero. No unit.

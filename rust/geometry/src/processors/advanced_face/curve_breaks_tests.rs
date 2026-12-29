@@ -14,7 +14,7 @@ use ifc_lite_core::EntityDecoder;
 
 /// [`super::with_knot_breaks`] on a curve that turns at every repeated knot.
 fn with_knot_breaks(grid: &[f64], knots: &[f64], degree: usize, cap: usize, bends: impl Fn(f64, f64, f64) -> bool) -> Vec<f64> {
-    super::with_knot_breaks(grid, knots, degree, cap, |_, _| true, bends)
+    super::with_knot_breaks(grid, knots, degree, cap, |_, _| true, bends).0
 }
 
 /// The curve bends off its chords at every knot and nowhere else.
@@ -448,6 +448,57 @@ fn only_a_turning_control_polygon_makes_a_corner() {
 
     // Only the corner is told apart, by its last knot index and multiplicity.
     let (grid, knots) = ([0.0, 0.5, 1.0], [0.0, 0.0, 0.0, 0.2, 0.2, 0.45, 0.45, 1.0, 1.0, 1.0]);
-    let kept = super::with_knot_breaks(&grid, &knots, 2, 128, |last, count| (last, count) == (6, 2), at_knots(&knots));
+    let (kept, degraded) = super::with_knot_breaks(&grid, &knots, 2, 128, |last, count| (last, count) == (6, 2), at_knots(&knots));
     assert_eq!(kept, [0.0, 0.45, 1.0]);
+    assert!(!degraded);
+}
+
+#[test]
+fn displaced_non_knot_bending_grid_sample_is_restored() {
+    // Four-piece cubic with breaks [0, 0.49, 0.495, 0.515, 1], mults [4, 3, 3, 3, 4],
+    // x(t) = t, and Bézier y controls:
+    //   [0, 1/3, 2/3, 1], [1, 2/3, 1/3, 0], [0, 1, -1, 0], [0, 0, 0, 0].
+    // Grid sample 0.5 is NOT a knot (it sits inside [0.495, 0.515] with y = 0.28125),
+    // while 0.495, 0.505, 0.515 all have y = 0. Taking slot 0.5 for 0.49 must
+    // still restore 0.5 so the interior bend is not replaced by a flat chord.
+    let controls: Vec<(f64, f64)> = vec![
+        (0.0, 0.0),
+        (0.49 / 3.0, 1.0 / 3.0),
+        (0.98 / 3.0, 2.0 / 3.0),
+        (0.49, 1.0),
+        (0.49 + 0.005 / 3.0, 2.0 / 3.0),
+        (0.49 + 0.010 / 3.0, 1.0 / 3.0),
+        (0.495, 0.0),
+        (0.495 + 0.02 / 3.0, 1.0),
+        (0.495 + 0.04 / 3.0, -1.0),
+        (0.515, 0.0),
+        (0.515 + 0.485 / 3.0, 0.0),
+        (0.515 + 0.970 / 3.0, 0.0),
+        (1.0, 0.0),
+    ];
+    let mut content = String::new();
+    let mut refs = Vec::with_capacity(controls.len());
+    for (i, (x, y)) in controls.iter().enumerate() {
+        let id = 100 + i;
+        content.push_str(&format!("#{id}=IFCCARTESIANPOINT(({x:.12},{y:.12},0.));\n"));
+        refs.push(format!("#{id}"));
+    }
+    content.push_str(&format!(
+        "#10=IFCBSPLINECURVEWITHKNOTS(3,({}),.UNSPECIFIED.,.F.,.F.,(4,3,3,3,4),(0.,0.49,0.495,0.515,1.),.UNSPECIFIED.);\n",
+        refs.join(",")
+    ));
+    let points = sample(&content);
+    assert!(
+        points.iter().any(|p| p.x > 0.495 && p.x < 0.515 && p.y > 0.2),
+        "displaced non-knot bending sample at t=0.5 was lost: {points:?}"
+    );
+}
+
+#[test]
+fn with_knot_breaks_reports_cap_fallback() {
+    let grid = [0.0, 0.5, 1.0];
+    let knots = [0.0, 0.0, 0.1, 0.2, 0.3, 0.4, 1.0, 1.0];
+    let (kept, degraded) = super::with_knot_breaks(&grid, &knots, 1, 3, |_, _| true, at_knots(&knots));
+    assert_eq!(kept, grid);
+    assert!(degraded, "exceeding corner cap must report degraded");
 }

@@ -18,6 +18,7 @@
 
 use ifc_lite_core::EntityDecoder;
 use ifc_lite_geometry::kernel::mesh_volume::mesh_volume;
+use ifc_lite_geometry::mesh_check::{Degenerate, EdgeLedger, VertexKey};
 use ifc_lite_geometry::{BoolFailureReason, GeometryRouter, Mesh};
 use std::f64::consts::FRAC_PI_4;
 
@@ -74,6 +75,13 @@ impl Meshed {
         let mesh = self.result.as_ref().unwrap_or_else(|error| {
             panic!("the item must mesh, not error: {error}; failures {:?}", self.failures)
         });
+        let ledger = EdgeLedger::build(mesh, VertexKey::GridDiv(1e-4), Degenerate::SkipTriangle);
+        assert!(
+            !ledger.is_empty() && ledger.strictly_paired(),
+            "mesh must be closed before checking volume: {} unbalanced edge(s); failures {:?}",
+            ledger.unbalanced().count(),
+            self.failures
+        );
         mesh_volume(mesh)
     }
 
@@ -475,4 +483,39 @@ fn issue_14115_a_dropped_cutter_referenced_twice_drops_twice_and_is_not_a_cycle(
     meshed.assert_volume(16.0, 1e-6, "host kept through both references");
     // One record per dropped reference, and no cycle or EmptyOperand record.
     assert_eq!(meshed.failures, vec![BoolFailureReason::UnsupportedOperand("IfcExtrudedAreaSolid".into()); 2]);
+}
+
+#[test]
+fn issue_14115_profile_refuses_bspline_that_exceeds_corner_cap() {
+    // Degree-1 sawtooth with 257 control points (i, i % 2) and 255 interior
+    // corners (> 128 Medium cap). Falling back to the uniform grid would drop
+    // authored corners and enclose a larger area; the profile path refuses it.
+    let mut data = String::from(HOST);
+    let mut pt_refs = Vec::with_capacity(257);
+    for i in 0..=256 {
+        let id = 100 + i;
+        let y = (i % 2) as f64;
+        data.push_str(&format!("#{id}=IFCCARTESIANPOINT(({i}.,{y}.,0.));\n"));
+        pt_refs.push(format!("#{id}"));
+    }
+    let mults: Vec<&str> = (0..=256).map(|i| if i == 0 || i == 256 { "2" } else { "1" }).collect();
+    let knots: Vec<String> = (0..=256).map(|i| format!("{i}.")).collect();
+    data.push_str(&format!(
+        "#400=IFCBSPLINECURVEWITHKNOTS(1,({}),.UNSPECIFIED.,.F.,.F.,({}),({}),.UNSPECIFIED.);\n\
+#401=IFCCARTESIANPOINTLIST2D(((256.,0.),(256.,2.),(0.,2.),(0.,0.)));\n\
+#402=IFCINDEXEDPOLYCURVE(#401,$,.F.);\n\
+#403=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#400);\n\
+#404=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#402);\n\
+#405=IFCCOMPOSITECURVE((#403,#404),.F.);\n\
+#406=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#405);\n\
+#407=IFCEXTRUDEDAREASOLID(#406,#4,#2,1.);\n",
+        pt_refs.join(","),
+        mults.join(","),
+        knots.join(",")
+    ));
+    let meshed = mesh_item(&data, 407);
+    assert!(
+        meshed.result.is_err(),
+        "profile B-spline that dropped corners at the cap must be refused, not meshed"
+    );
 }

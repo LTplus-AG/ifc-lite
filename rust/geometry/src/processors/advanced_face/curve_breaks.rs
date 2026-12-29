@@ -37,12 +37,12 @@ pub(super) fn with_knot_breaks(
     cap: usize,
     corner: impl Fn(usize, usize) -> bool,
     bends: impl Fn(f64, f64, f64) -> bool,
-) -> Vec<f64> {
+) -> (Vec<f64>, bool) {
     let (lo, hi) = (grid[0], grid[grid.len() - 1]);
     // An overflowing knot range (a NaN or infinite grid end) has no order
     // to break the grid in.
     if !(lo.is_finite() && hi.is_finite() && lo < hi) {
-        return grid.to_vec();
+        return (grid.to_vec(), true);
     }
     let distinct = distinct_knots(knots);
     // A rejected bend costs a full curve evaluation too. Check the budget
@@ -56,27 +56,29 @@ pub(super) fn with_knot_breaks(
         Some((t, a, b))
     });
     if candidates.clone().nth(cap).is_some() {
-        return grid.to_vec();
+        return (grid.to_vec(), true);
     }
     let mut corners = Vec::new();
     for (knot, a, b) in candidates {
         if bends(knot, a, b) {
             corners.push(knot);
             if corners.len() >= cap {
-                return grid.to_vec();
+                return (grid.to_vec(), true);
             }
         }
     }
-    let mut breaks = skipped_span_ends(&distinct, grid, cap, &bends);
+    let (mut breaks, spans_capped) = skipped_span_ends(&distinct, grid, cap, &bends);
     breaks.extend_from_slice(&corners);
     if breaks.is_empty() {
-        return grid.to_vec();
+        return (grid.to_vec(), spans_capped);
     }
-    settle(grid, breaks, &distinct, cap, &bends)
-        // Over the cap: the corners, which a chord cuts worst, plus the ends
-        // of any span a corner empties.
-        .or_else(|| settle(grid, corners, &distinct, cap, &bends))
-        .unwrap_or_else(|| grid.to_vec())
+    if let Some(settled) = settle(grid, breaks, &distinct, cap, &bends) {
+        return (settled, spans_capped);
+    }
+    // Over the cap: the corners, which a chord cuts worst, plus the ends
+    // of any span a corner empties.
+    let fallback = settle(grid, corners, &distinct, cap, &bends).unwrap_or_else(|| grid.to_vec());
+    (fallback, true)
 }
 
 /// `grid` with `breaks` joined ([`take_grid_slots`]), plus the bending ends
@@ -94,13 +96,13 @@ fn settle(
     let mut merged = take_grid_slots(grid, breaks, cap)?;
     let (lo, hi) = (grid[0], grid[grid.len() - 1]);
     let original_len = merged.len();
-    // A displaced grid point exactly on a knot is inside neither adjacent
-    // span. Test it against its replacement chord before restoring spans.
-    // Only displaced slots can trigger an evaluation.
+    // Test every displaced grid point against its replacement chord before
+    // restoring robbed spans: a displaced interior sample can catch a bend
+    // that the robbed span's ends and midpoint miss. Only displaced slots
+    // trigger an evaluation.
     for &t in grid {
         if let Some((a, b)) = chord(t, &merged[..original_len]) {
-            let i = distinct.partition_point(|&(k, _)| k < t);
-            if i < distinct.len() && distinct[i].0 == t && bends(t, a, b) {
+            if bends(t, a, b) {
                 merged.push(t);
             }
         }
@@ -121,10 +123,10 @@ fn settle(
     (merged.len() - 1 <= cap).then_some(merged)
 }
 
-// Share the existing f64 ordering used by B-spline trim and surface cuts.
+// Share the crate's NaN-last, -0.0 == +0.0 float ordering.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn order(points: &mut Vec<f64>) {
-    points.sort_by(f64::total_cmp);
+    points.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b));
     points.dedup();
 }
 
@@ -253,7 +255,7 @@ fn skipped_span_ends(
     samples: &[f64],
     cap: usize,
     bends: &impl Fn(f64, f64, f64) -> bool,
-) -> Vec<f64> {
+) -> (Vec<f64>, bool) {
     let (lo, hi) = (samples[0], samples[samples.len() - 1]);
     let long = (hi - lo) / (samples.len() - 1) as f64 / 4.0;
     // Check the budget before evaluating the curve. Keep only a cursor
@@ -268,7 +270,7 @@ fn skipped_span_ends(
         (after >= b && (before, after) != (a, b)).then_some((a, b, before, after))
     });
     if spans.clone().nth(cap).is_some() {
-        return Vec::new();
+        return (Vec::new(), true);
     }
     let mut ends = Vec::new();
     for (a, b, before, after) in spans {
@@ -288,7 +290,7 @@ fn skipped_span_ends(
             }
         }
     }
-    ends
+    (ends, false)
 }
 
 /// How many times each span between consecutive `breaks` may be halved so

@@ -7,12 +7,12 @@
  * stack states, since a layer above it can replace a value or mask it but never take it back.
  */
 
-import { composeIfcx } from '../../composition.js';
-import { ATTR, IFCLITE_ATTR, type ComposedNode, type IfcxFile, type IfcxNode } from '../../types.js';
+import { composeNodes } from '../../composition.js';
+import { ATTR, type ComposedNode, type IfcxFile, type IfcxNode } from '../../types.js';
 import { jcsCanonicalString } from '../jcs.js';
 import { paramRecord } from '../inputs-hash.js';
 import { valueRefs } from '../value-refs.js';
-import { ParamDraftError } from './errors.js';
+import { ParamDraftError, ParamWriteError } from './errors.js';
 
 type Edges = Record<string, string | null>;
 interface FlatNode { attributes: Record<string, unknown>; children: Edges; inherits: Edges }
@@ -79,13 +79,17 @@ export class DraftScene {
   private readonly start: ReadonlyMap<string, FlatNode>;
   private readonly nodes: Map<string, FlatNode>;
   private readonly touched = new Set<string>();
+  private readonly state?: IfcxFile;
+  private composed?: Map<string, ComposedNode>;
   private parents?: Map<string, Set<string>>;
+  private readonly effective = new Map<string, FlatNode>();
 
   /** `stack` is what the draft lies on, weakest first. `draft` is what it adds, and `state` all it holds, stack included. */
   constructor(private readonly stack: readonly IfcxFile[], content: { draft?: readonly IfcxNode[]; state?: IfcxFile } = {}) {
     if (content.state !== undefined && content.draft !== undefined) {
       throw new ParamDraftError(0, 'Supply either the draft nodes or the full state', 'invalid');
     }
+    this.state = content.state;
     this.base = flatten(stack);
     if (content.state) this.start = flatten([content.state]);
     else {
@@ -96,10 +100,42 @@ export class DraftScene {
     this.nodes = new Map(this.start);
   }
 
-  /** A node that is not deleted. */
+  /**
+   * Compose exactly what the caller would install. Keep the history of removed edges so a detached
+   * subtree cannot reappear. Both aliases and inheritance can depend on nodes outside the edit.
+   */
+  compose(): Map<string, ComposedNode> {
+    if (this.composed) return this.composed;
+    const { nodes, removed } = this.changes(this.state ? 'draft' : 'stack');
+    const gone = new Set(removed);
+    const data = this.state ? this.state.data.filter(node => !gone.has(node.path)) : this.stack.flatMap(file => file.data);
+    try {
+      this.composed = composeNodes(data.concat(nodes), (path, active) => {
+        if (active.has(path) || active.size >= 256) {
+          throw new ParamWriteError(`Cannot edit a cyclic or deeply nested scene at ${path}`, 'unsupported');
+        }
+      });
+    } catch (error) {
+      // Path resolution also bounds the work of following aliases.
+      if (error instanceof RangeError) throw new ParamWriteError(error.message, 'unsupported');
+      throw error;
+    }
+    return this.composed;
+  }
+
+  /** Decisions use effective edges and attributes. Only authored opinions belong in the delta. */
   get(path: string): Readonly<FlatNode> | undefined {
-    const node = this.nodes.get(path);
-    return node?.attributes[IFCLITE_ATTR.DELETED] === true ? undefined : node;
+    const prior = this.effective.get(path);
+    if (prior) return prior;
+    const node = this.compose().get(path);
+    if (!node || !this.nodes.has(path)) return undefined;
+    const flat = {
+      attributes: Object.fromEntries(node.attributes),
+      children: Object.fromEntries([...node.children].map(([name, child]) => [name, child.path])),
+      inherits: node.inherits ?? {},
+    };
+    this.effective.set(path, flat);
+    return flat;
   }
 
   isNew(path: string): boolean {
@@ -115,51 +151,47 @@ export class DraftScene {
     for (const path of this.nodes.keys()) if (this.get(path)) yield path;
   }
 
+  private invalidate(): void {
+    this.parents = undefined;
+    this.composed = undefined;
+    this.effective.clear();
+  }
+
   put(node: NodePatch): void {
-    const parents = this.parents;
-    if (parents) for (const child of Object.values(this.nodes.get(node.path)?.children ?? {})) if (child) parents.get(child)?.delete(node.path);
     merge(this.nodes, node);
     this.touched.add(node.path);
-    if (parents) this.index(parents, node.path, this.nodes.get(node.path)!);
+    this.invalidate();
   }
 
   /** Takes a node of the draft away with the edges to it. */
   drop(path: string): void {
     if (!this.isNew(path)) throw new Error(`${path} is not a node of the draft`);
-    for (const parent of [...this.parentsOf(path)]) {
-      const edges = Object.entries(this.nodes.get(parent)?.children ?? {}).filter(([, child]) => child === path);
+    for (const parent of this.parentsOf(path)) {
+      const edges = Object.entries(this.get(parent)!.children).filter(([, child]) => child === path);
       this.put({ path: parent, children: Object.fromEntries(edges.map(([edge]) => [edge, undefined])) });
     }
-    this.put({ path, children: Object.fromEntries(Object.keys(this.nodes.get(path)?.children ?? {}).map(edge => [edge, null])) });
     this.nodes.delete(path);
     this.touched.add(path);
+    this.invalidate();
   }
 
   parentsOf(path: string): ReadonlySet<string> {
     if (!this.parents) {
       this.parents = new Map();
-      for (const [parent, node] of this.nodes) this.index(this.parents, parent, node);
+      for (const parent of this.compose().values()) {
+        for (const child of parent.children.values()) {
+          const known = this.parents.get(child.path);
+          if (known) known.add(parent.path);
+          else this.parents.set(child.path, new Set([parent.path]));
+        }
+      }
     }
     return this.parents.get(path) ?? new Set();
   }
 
-  private index(parents: Map<string, Set<string>>, parent: string, node: FlatNode): void {
-    for (const child of Object.values(node.children)) {
-      if (!child) continue;
-      const known = parents.get(child);
-      if (known) known.add(parent);
-      else parents.set(child, new Set([parent]));
-    }
-  }
-
-  /** `path` composed, with what it inherits, the way from its project and the documents of the file, and nothing else. */
-  compose(path: string): Map<string, ComposedNode> {
-    return composeIfcx({ data: this.gather([path], false, ({ attributes }) => ({ [ATTR.CLASS]: attributes[ATTR.CLASS] ?? null, [PROFILE]: attributes[PROFILE] ?? null })) } as IfcxFile);
-  }
-
-  /** The nodes of `paths` as `compose` takes them, with all that places and colours them. */
+  /** Only the requested objects and what places and colours them. */
   extract(paths: readonly string[]): IfcxNode[] {
-    const nodes = this.gather(paths, true, ({ attributes }) => Object.fromEntries(Object.entries(attributes).filter(([key]) => key !== ATTR.MESH)));
+    const nodes = this.gather(paths);
     const known = new Set(nodes.map(({ path }) => path));
     for (const { attributes } of nodes) {
       for (const value of Object.values(attributes ?? {})) {
@@ -175,24 +207,24 @@ export class DraftScene {
     return nodes;
   }
 
-  /** `deep` also takes what hangs below the children, and below what a node inherits. */
-  private gather(paths: readonly string[], deep: boolean, ofAncestor: (node: Readonly<FlatNode>) => Record<string, unknown>): IfcxNode[] {
+  private gather(paths: readonly string[]): IfcxNode[] {
     const data = new Map<string, IfcxNode>();
-    const wanted = new Set(paths);
     const inherited = [...paths];
     for (const next of inherited) {
       const node = this.get(next);
       if (!node || data.has(next)) continue;
-      // Keep inherited child edges even in a shallow read. A deletion would shadow those children too.
-      data.set(next, { path: next, attributes: node.attributes, inherits: node.inherits, children: node.children });
+      // Keep authored masks and values (in particular, a type input must not become an
+      // occurrence override), but resolve path aliases before pruning their source branches.
+      const raw = this.nodes.get(next)!;
+      const children = Object.fromEntries(Object.entries(raw.children).map(([name, target]) =>
+        [name, target === null ? null : node.children[name] ?? null]));
+      data.set(next, { path: next, attributes: raw.attributes, inherits: node.inherits, children });
       for (const target of Object.values(node.inherits)) if (target !== null) inherited.push(target);
-      if (deep || wanted.has(next)) {
-        for (const target of Object.values(node.children)) if (target !== null) inherited.push(target);
-      }
+      for (const target of Object.values(node.children)) if (target !== null) inherited.push(target);
     }
     const way = [...paths];
     const link = (parent: string, edges: [string, string | null][]) => {
-      const known = data.get(parent) ?? { path: parent, attributes: ofAncestor(this.get(parent)!) };
+      const known = data.get(parent) ?? { path: parent, attributes: Object.fromEntries(Object.entries(this.get(parent)!.attributes).filter(([key]) => key !== ATTR.MESH)) };
       data.set(parent, { ...known, children: { ...known.children, ...Object.fromEntries(edges) } });
     };
     const seen = new Set(way);
@@ -247,5 +279,4 @@ export class DraftScene {
   }
 }
 
-const PROFILE = 'ifcxparam::bakeProfile';
 const DOCUMENT = /^(?:definition|mesh):[0-9a-f]{64}$/;

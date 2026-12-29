@@ -3,8 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * What an editor needs to show a draft of parametric objects without composing the whole model again: what can be
- * placed and where, where the objects of the draft stand, and a small file that holds these objects and nothing else.
+ * Read placements and available types from the composed draft. Extract a preview of the requested objects.
  */
 
 import { IFCX_VERSION } from '@ifc-lite/data';

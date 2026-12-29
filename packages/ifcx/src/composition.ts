@@ -36,9 +36,16 @@ interface PreComposedNode {
  * 6. Drop children whose every lost edge was removed with `null` (see removed-children.ts)
  */
 export function composeIfcx(file: IfcxFile): Map<string, ComposedNode> {
+  return composeNodes(file.data);
+}
+
+// A writer must not make decisions from the stubs that a tolerant read returns at a cycle.
+type CheckVisit = (path: string, active: ReadonlySet<string>) => void;
+
+export function composeNodes(data: readonly IfcxNode[], checkVisit?: CheckVisit): Map<string, ComposedNode> {
   // Phase 1: Group nodes by path
   const nodesByPath = new Map<string, IfcxNode[]>();
-  for (const node of file.data) {
+  for (const node of data) {
     let existing = nodesByPath.get(node.path);
     if (!existing) {
       existing = [];
@@ -64,7 +71,7 @@ export function composeIfcx(file: IfcxFile): Map<string, ComposedNode> {
   const visited = new Set<string>();
   for (const path of preComposed.keys()) {
     if (!composed.has(path)) {
-      composeNode(path, preComposed, composed, visited);
+      composeNode(path, preComposed, composed, visited, checkVisit);
     }
   }
 
@@ -118,7 +125,8 @@ function composeNode(
   path: string,
   preComposed: Map<string, PreComposedNode>,
   composed: Map<string, ComposedNode>,
-  visited: Set<string>
+  visited: Set<string>,
+  checkVisit?: CheckVisit,
 ): ComposedNode {
   // Already composed?
   const existing = composed.get(path);
@@ -126,6 +134,7 @@ function composeNode(
     return existing;
   }
 
+  checkVisit?.(path, visited);
   // Cycle detection: break the cycle gracefully instead of aborting the parse.
   // (Mirrors federated-composition.ts and traversal.ts, which both tolerate cycles.)
   if (visited.has(path)) {
@@ -153,7 +162,7 @@ function composeNode(
     const links = inheritsField(pre.inherits);
     for (const inheritPath of Object.values(links.inherits ?? {})) {
       if (inheritPath) {
-        const inherited = composeNode(inheritPath, preComposed, composed, visited);
+        const inherited = composeNode(inheritPath, preComposed, composed, visited, checkVisit);
         // Composed maps omit removals. Carry them across templates so a later
         // inherit can mask an earlier value and a stronger value can restore it.
         // A deletion is about the template's own path and is never inherited (#15570).
@@ -205,7 +214,7 @@ function composeNode(
         node.children.delete(name);
       } else if (childPath) {
         pre.removedChildren?.delete(name);
-        const child = composeNode(childPath, preComposed, composed, visited);
+        const child = composeNode(childPath, preComposed, composed, visited, checkVisit);
         node.children.set(name, child);
       }
     }

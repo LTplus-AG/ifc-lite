@@ -30,17 +30,18 @@ export class DraftWriter {
     if (storey !== undefined) this.storey(storey, path);
     // Read where it still hangs in its old parent.
     const transform = movedTo(this.scene, path, op);
-    if (storey !== undefined) {
-      let name: string | undefined;
-      for (const parent of [...this.scene.parentsOf(path)]) {
-        const edges = Object.entries(this.scene.get(parent)?.children ?? {}).filter(([, child]) => child === path).map(([edge]) => edge);
-        // What it is called, when it has no name of its own.
-        name ??= edges[0];
-        this.scene.put({ path: parent, children: Object.fromEntries(edges.map(edge => [edge, undefined])) });
-      }
-      this.scene.put({ path: storey, children: { [this.freeEdge(storey, name ?? path)]: path } });
+    const parent = parentOf(this.scene, path)!; // occurrence() requires one unambiguous placement.
+    if (storey !== undefined && parent !== storey) {
+      const edges = Object.entries(this.scene.get(parent)!.children).filter(([, child]) => child === path).map(([edge]) => edge);
+      // Reserve the name before detaching anything. An alias at the destination may rely on the old edge.
+      const name = this.freeEdge(storey, edges[0] ?? path);
+      this.scene.put({ path: parent, children: Object.fromEntries(edges.map(edge => [edge, undefined])) });
+      this.scene.put({ path: storey, children: { [name]: path } });
     }
     if (transform) this.scene.put({ path, attributes: { [ATTR.TRANSFORM]: { transform } } });
+    if (storey !== undefined && parentOf(this.scene, path) !== storey) {
+      throw new ParamWriteError(`${path} cannot be placed in ${storey}`, 'unsupported');
+    }
   }
 
   private delete(path: string): void {
@@ -66,22 +67,10 @@ export class DraftWriter {
   private occurrence(path: string) {
     if (!this.scene.get(path)) throw new ParamWriteError(`${path} is not in the draft or its base`, 'notFound');
     // A type also has a pin, but does not have a placement.
-    const seen = new Set<string>();
-    for (let next: string | undefined = path; next !== undefined; next = parentOf(this.scene, next)) {
-      if (seen.has(next)) throw new ParamWriteError('The placement contains a cycle', 'unsupported');
-      seen.add(next);
-      for (const parent of this.scene.parentsOf(next)) {
-        if (!this.scene.get(parent)) throw new ParamWriteError(`${path} is under a deleted node`, 'notFound');
-      }
-    }
-    if (seen.size === 1) throw new ParamWriteError(`${path} has no placement`, 'notParametric');
-    const composed = this.scene.compose(path).get(path);
+    if (!parentOf(this.scene, path)) throw new ParamWriteError(`${path} has no placement`, 'notParametric');
+    const composed = this.scene.compose().get(path);
     if (!composed || !pinnedDefinition(composed.attributes.get(PARAM_REF))) {
       throw new ParamWriteError(`${path} is not a placed parametric object`, 'notParametric');
-    }
-    // The draft stores local transforms. Do not replace a transform supplied only by a template.
-    if (composed.attributes.has(ATTR.TRANSFORM) && !Object.hasOwn(this.scene.get(path)!.attributes, ATTR.TRANSFORM)) {
-      throw new ParamWriteError(`${path} inherits its placement`, 'unsupported');
     }
     return composed;
   }

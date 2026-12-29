@@ -159,3 +159,44 @@ it('ifcx-param#95 a preview includes the material of a nested slot and its image
   const { file: preview } = viewParamDraft({ stack: [base], draft }, ['a']);
   assert.deepEqual(preview.data.map(node => node.path).filter(path => ['oak', 'image'].includes(path)).sort(), ['image', 'oak']);
 });
+
+it('ifcx-param#95 a delete cannot tombstone a wall reached by a child path outside the edited branch', () => {
+  const stack = [base, file([{ path: 'a', children: { Other: 'first/Shelf' } }])];
+  const snapshot = structuredClone(stack);
+  const scene = composeIfcx(file(stack.flatMap(layer => layer.data)));
+  assert.equal(scene.get('a')?.children.get('Other')?.path, 'wall');
+  assert.throws(() => applyParamDraftOps({ stack }, [move, remove]), refused(1, 'unsupported'));
+  assert.deepEqual(stack, snapshot);
+  assert.equal(composeIfcx(file(stack.flatMap(layer => layer.data))).get('first')?.children.get('Shelf')?.path, 'wall');
+});
+
+it('ifcx-param#95 a move through an inherited space placement reaches the requested storey point', () => {
+  const stack = [base, file([
+    room.data[0],
+    { path: 'template', attributes: room.data[1].attributes },
+    { path: 'room', inherits: { placement: 'template' }, children: { Shelf: 'a' } },
+  ])];
+  const { layer } = applyParamDraftOps({ stack }, [move]);
+  const scene = composeIfcx(file([...stack.flatMap(source => source.data), ...layer]));
+  assert.deepEqual(scene.get('a')?.attributes.get(ATTR.TRANSFORM), frame(2, 99, 3));
+  const preview = viewParamDraft({ stack, draft: layer }, ['a']);
+  assert.deepEqual(preview.objects[0].position, [1, 2, 3]);
+  assert.deepEqual(composeIfcx(preview.file).get('room')?.attributes.get(ATTR.TRANSFORM), room.data[1].attributes?.[ATTR.TRANSFORM]);
+});
+
+it('ifcx-param#95 reparenting allocates a new edge when a template already supplies the requested name', () => {
+  const stack = [file([...levels.filter(node => node.path !== 'first'), ...objects,
+    { path: 'template', children: { Shelf: 'wall' } },
+    { path: 'first', attributes: { [ATTR.CLASS]: { code: 'IfcBuildingStorey' } }, inherits: { template: 'template' } },
+  ])];
+  const { layer } = applyParamDraftOps({ stack }, [{ op: 'move', path: 'a', storey: 'first' }]);
+  const scene = composeIfcx(file([...stack[0].data, ...layer]));
+  assert.equal(scene.get('first')?.children.get('Shelf')?.path, 'wall');
+  assert.equal(scene.get('first')?.children.get('Shelf_2')?.path, 'a');
+  assert.equal(scene.get('ground')?.children.has('Shelf'), false);
+});
+
+it('ifcx-param#95 refuses an unsafe composition depth before returning edits', () => {
+  const chain = Array.from({ length: 1000 }, (_, i) => ({ path: `link${i}`, children: { Next: `link${i + 1}` } }));
+  assert.throws(() => applyParamDraftOps({ stack: [base, file(chain)] }, [move]), refused(0, 'unsupported'));
+});

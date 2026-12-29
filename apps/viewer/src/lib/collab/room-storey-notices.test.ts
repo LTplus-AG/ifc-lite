@@ -121,11 +121,13 @@ function roomLocations(doc: RoomDoc, wallName: string) {
 it('#14789 independently moving the same wall reports a single notice', async () => {
   const first = await joinRoom(STEP, { owner: true });
   const seededRoom = { update: roomYjs.encodeStateAsUpdate(first.doc), blobs: first.blobs };
+  first.doc.clientID = 100;
   moveWall(first.modelId, TOP);
   const top = roomYjs.encodeStateAsUpdate(first.doc);
   leaveRoom();
 
   const second = await joinRoom(STEP, { owner: true, seededRoom });
+  second.doc.clientID = 200; // Its copy of #41 wins. Both say the same.
   moveWall(second.modelId, UPPER);
   roomYjs.applyUpdate(second.doc, top);
   roomYjs.applyUpdate(second.doc, top);
@@ -133,7 +135,7 @@ it('#14789 independently moving the same wall reports a single notice', async ()
   assert.deepEqual(messages.map(({ message, count }) => [message, count]), [
     ['You and a collaborator changed the storey of “A” at the same time. Check its placement.', 1],
   ]);
-  assert.deepEqual(roomLocations(second.doc, 'A'), { held: ['Level 1', 'Level 2'], records: ['Level 1', 'Level 2'] });
+  assert.deepEqual(roomLocations(second.doc, 'A'), { held: ['Level 1'], records: ['Level 1'] });
   toast.info('Unrelated notice');
   leaveRoom();
   assert.ok(getToasts().some(({ message }) => message === 'Unrelated notice'));
@@ -171,19 +173,24 @@ for (const { name, destination, storey, edit } of UNDONE_EDITS) {
       }
     }
 
-    for (const undoLocally of [true, false]) {
+    for (const [undoLocally, undoneWins] of [[true, true], [true, false], [false, true], [false, false]]) {
+      const idOf = (undoes: boolean) => (undoes ? (undoneWins ? 300 : 100) : 200);
       const sender = await joinRoom(STEP, { owner: true, seededRoom });
+      sender.doc.clientID = idOf(!undoLocally);
       apply(sender.modelId, !undoLocally);
       const update = roomYjs.encodeStateAsUpdate(sender.doc);
       leaveRoom();
 
       const receiver = await joinRoom(STEP, { owner: true, seededRoom });
+      receiver.doc.clientID = idOf(undoLocally);
       apply(receiver.modelId, undoLocally);
       roomYjs.applyUpdate(receiver.doc, update);
       roomYjs.applyUpdate(receiver.doc, update);
       await Promise.resolve();
 
-      assert.deepEqual(roomLocations(receiver.doc, 'A').held, ['Level 0', storey]);
+      // Only the copy of relationship #41 of who undid lists A.
+      const place = undoneWins ? 'Level 0' : storey;
+      assert.deepEqual(roomLocations(receiver.doc, 'A'), { held: [place], records: [place] });
       const messages = getToasts().filter(({ message }) => message.includes('changed the storey of “A”'));
       assert.deepEqual(messages.map(({ count }) => count), [1], undoLocally ? 'editor who undid' : 'editor who moved');
       leaveRoom();
@@ -211,7 +218,7 @@ it('#14789 redoing a storey deletion still reports a concurrent move out of that
     && message.includes('“A”')));
 });
 
-it('#14789 the notice leaves room and STEP containment of reused relationship #41 alone', async () => {
+it('#14789 competing moves of what relationship #41 is reused for leave the room and STEP with one containment', async () => {
   const solo = STEP.replace('(#50,#51,#52),#30);', "(#50),#30);\n#42=IFCRELCONTAINEDINSPATIALSTRUCTURE('2relcon000000000000000',$,$,$,(#51,#52),#30);")
     .replace('#61=IFCLOCALPLACEMENT(#20,#6);', '#61=IFCLOCALPLACEMENT(#22,#6);');
   const author = await joinRoom(solo, { owner: true });
@@ -226,6 +233,7 @@ it('#14789 the notice leaves room and STEP containment of reused relationship #4
       'bsi::ifc::prop::RelatingStructure': { 'ifc-lite::entityPath': roomPath(STOREY_GUID[UPPER]) },
     },
   });
+  author.doc.clientID = 200;
   moveWall(author.modelId, TOP);
   const movedA = roomYjs.encodeStateAsUpdate(author.doc);
   assert.ok(collab.getEntity(author.doc, RECORD), 'the move reused file relationship #41');
@@ -237,23 +245,26 @@ it('#14789 the notice leaves room and STEP containment of reused relationship #4
   leaveRoom();
 
   const receiver = await joinRoom(solo, { owner: true, seededRoom: seed });
+  receiver.doc.clientID = 100;
   roomYjs.applyUpdate(receiver.doc, movedA);
   roomYjs.applyUpdate(receiver.doc, roomYjs.encodeStateAsUpdate(legacy));
   legacy.destroy();
   await Promise.resolve();
-  assert.ok(collab.getEntity(receiver.doc, RECORD), 'competing moves leave reused relationship #41 in place');
+  assert.deepEqual(roomLocations(receiver.doc, 'A'), { held: ['Level 1'], records: ['Level 1'] });
+  assert.equal(collab.getEntity(receiver.doc, RECORD), undefined, 'a relationship that nothing is left in goes');
   roomYjs.applyUpdate(receiver.doc, joinedB);
   await Promise.resolve();
   assert.deepEqual(roomLocations(receiver.doc, 'B'), { held: ['Level 2'], records: ['Level 2'] });
-  assert.deepEqual(await stepContainment(receiver.modelId, 'B'), [
-    { id: 41, globalId: '0relcon000000000000000', storey: 'Level 2' },
-  ]);
+  assert.deepEqual((await stepContainment(receiver.modelId, 'B')).map(({ storey }) => storey), ['Level 2']);
+  const [[replacement, members], ...others] = [...collab.iterEntities(receiver.doc)].map(([path, entity]) =>
+    [path, collab.entityToJSON(entity).attributes[LISTED]]).filter(([, listed]) => JSON.stringify(listed ?? []).includes(roomPath(WALLS.B)));
+  assert.match(String(replacement), /^\/m0\/[0-3][0-9A-Za-z_$]{21}$/, 'a relationship of its own, not #41 again');
+  assert.deepEqual([members, others], [[{ 'ifc-lite::entityPath': roomPath(WALLS.B) }], []]);
   leaveRoom();
 
   const stale = await joinRoom(solo, { owner: true });
   moveWall(stale.modelId, UPPER);
-  const relation = collab.getEntity(stale.doc, RECORD);
-  assert.ok(relation);
+  assert.ok(collab.getEntity(stale.doc, RECORD));
   const peer = collab.createCollabDoc();
   roomYjs.applyUpdate(peer, roomYjs.encodeStateAsUpdate(stale.doc));
   collab.setAttribute(peer, RECORD, 'bsi::ifc::prop::RelatingStructure',
@@ -261,11 +272,10 @@ it('#14789 the notice leaves room and STEP containment of reused relationship #4
   roomYjs.applyUpdate(stale.doc, roomYjs.encodeStateAsUpdate(peer));
   peer.destroy();
   await Promise.resolve();
-  assert.equal(collab.getEntity(stale.doc, RECORD), relation);
-  assert.deepEqual(roomLocations(stale.doc, 'A'), { held: ['Level 1'], records: ['Level 0'] });
-  assert.deepEqual(await stepContainment(stale.modelId, 'A'), [
-    { id: 41, globalId: '0relcon000000000000000', storey: 'Level 0' },
-  ]);
+  // Someone whose viewer writes no edges moved it on, after the move they had received: no conflict, so the tree follows.
+  assert.deepEqual(roomLocations(stale.doc, 'A'), { held: ['Level 0'], records: ['Level 0'] });
+  assert.deepEqual(collab.entityToJSON(collab.getEntity(stale.doc, RECORD)!).attributes[LISTED], [{ 'ifc-lite::entityPath': roomPath(WALLS.A) }]);
+  assert.deepEqual((await stepContainment(stale.modelId, 'A')).map(({ storey }) => storey), ['Level 0']);
 });
 
 it('#14789 concurrently moving a session-added wall warns both its creator and another editor', async () => {

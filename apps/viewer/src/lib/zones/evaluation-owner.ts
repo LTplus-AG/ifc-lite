@@ -18,12 +18,15 @@ function signature(state: ViewerState) {
       coordinates: JSON.stringify(model.geometryResult?.coordinateInfo), alignment: model.federationAlignmentStatus,
       view: state.mutationViews.get(id), revision: state.mutationViews.get(id)?.getMutationRevision() })) };
 }
+
+/** The boxes as one string, whatever order the scene has them in: that changes when an entity is drawn anew. */
+const boundsKey = (elements: readonly ElementAABB[]) => JSON.stringify([...elements].sort((a, b) => a.globalId - b.globalId));
 const savedOwners = new WeakMap<ViewerState['zoneAssignments'], ReturnType<typeof signature>>();
 export function recordZoneEvaluationOwner(state: ViewerState, elements: ElementAABB[]): void {
   if (elements.length > 10000 || state.zoneSets.length > 10) return;
   const current = signature(state);
   savedOwners.set(state.zoneAssignments, current);
-  owners.set(state.zoneAssignments, { id: crypto.randomUUID(), signature: JSON.stringify([...state.zoneAssignments]), scene: getGlobalRenderer()?.getScene(), bounds: JSON.stringify(elements) });
+  owners.set(state.zoneAssignments, { id: crypto.randomUUID(), signature: JSON.stringify([...state.zoneAssignments]), scene: getGlobalRenderer()?.getScene(), bounds: boundsKey(elements) });
 }
 export function zoneEvaluationIsCurrent(state: ViewerState, initializingModel?: string): boolean {
   const owner = owners.get(state.zoneAssignments), saved = savedOwners.get(state.zoneAssignments);
@@ -39,7 +42,7 @@ export function zoneEvaluationIsCurrent(state: ViewerState, initializingModel?: 
     }))) return false;
   const elements = gatherZoneElementBounds(state, scene, 10000);
   if (!elements) return false;
-  return JSON.stringify(elements) === owner.bounds;
+  return boundsKey(elements) === owner.bounds;
 }
 
 /** The evaluation that produced these assignments, whether or not it is still current; null before any recorded one. */

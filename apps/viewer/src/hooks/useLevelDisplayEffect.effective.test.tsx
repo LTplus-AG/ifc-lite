@@ -9,6 +9,7 @@ import { act, useEffect, useMemo, useRef } from 'react';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { currentLevelYForModels, placeNewMeshesAtCurrentLevel } from '@/lib/level-arrival';
+import { setMeshPreview } from '@/lib/mesh-preview';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { cleanup, render, settle } from '@/test/render';
@@ -189,6 +190,38 @@ describe('Exploded level display with spatial edits (#5249)', () => {
       useViewerStore.setState({ models });
     });
     assert.deepEqual(useViewerStore.getState().pendingMeshTranslations?.get(OFFSET + FIXTURE_WALL_B), [0, 2, 0]);
+  });
+
+  it('ifcx-param#95 lifts the preview of an entity without a mesh, for as long as it is drawn', async () => {
+    const store = await parseFixtureModel();
+    const model = { ...fixtureModel('m', { idOffset: OFFSET }), ifcDataStore: store, geometryResult: geometryOf([]), maxExpressId: 88 };
+    useViewerStore.setState({
+      ...fixtureModels(model), mutationViews: new Map(), mutationVersion: 0,
+      levelDisplayMode: 'exploded', explodedGap: 5,
+      appliedStoreyOffsets: new Map(), appliedEntityLevelOffsets: new Map(),
+      pendingMeshTranslations: null,
+    });
+    await settle();
+    render(<LevelEffect />);
+    const wall = OFFSET + FIXTURE_WALL_B;
+    const lifts = () => {
+      const { models, appliedEntityLevelOffsets, pendingMeshTranslations } = useViewerStore.getState();
+      return [[...currentLevelYForModels(models, appliedEntityLevelOffsets)], pendingMeshTranslations && [...pendingMeshTranslations]];
+    };
+    const { meshes } = geometryOf([wall]);
+    try {
+      // Hidden, so nothing is drawn for it.
+      act(() => setMeshPreview(wall, { meshes, added: false }));
+      assert.deepEqual(lifts(), [[], null]);
+      act(() => setMeshPreview(wall, { meshes, added: true }));
+      assert.deepEqual(lifts(), [[[wall, 2]], [[wall, [0, 2, 0]]]]);
+      act(() => useViewerStore.getState().clearPendingMeshTranslations());
+      act(() => setMeshPreview(wall, { meshes: [...meshes], added: true }));
+      assert.deepEqual(lifts(), [[[wall, 2]], null], 'other meshes stand on the same storey');
+    } finally {
+      act(() => setMeshPreview(wall, null));
+    }
+    assert.deepEqual(lifts(), [[], [[wall, [0, -2, 0]]]]);
   });
 
   it('pre-lifts replacement geometry once without queuing a duplicate entity delta', async () => {

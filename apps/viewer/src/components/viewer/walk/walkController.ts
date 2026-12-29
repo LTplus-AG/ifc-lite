@@ -15,6 +15,7 @@
  */
 
 import type { Renderer, SceneContents } from '@ifc-lite/renderer';
+import { fileScene } from '@/lib/file-scene';
 import { WalkCollisionWorld, type WalkGeometrySource } from './walkCollisionWorld.js';
 import { prefetchAround } from './walkPrefetch.js';
 import { NO_INPUT, WalkSession, type Vec3, type WalkInput, type WalkSpawn } from './walkSession.js';
@@ -44,11 +45,11 @@ export interface WalkController {
 /** The scene's resident geometry, flat and instanced, as the collision world reads it. */
 export function sceneWalkSource(scene: SceneContents, entityType?: (id: number) => string | undefined): WalkGeometrySource {
   return {
-    entityIds: () => scene.getAllMeshDataExpressIds(),
+    entityIds: () => fileScene(scene).getAllMeshDataExpressIds(),
     entityType,
     bounds: (id) => {
       // An entity can have flat pieces AND instanced occurrences: cover both.
-      const flat = scene.getEntityBoundingBox(id);
+      const flat = fileScene(scene).getEntityBoundingBox(id);
       const instanced = scene.isInstancedEntity(id) ? scene.getInstancedEntityBounds(id) : null;
       if (!flat || !instanced) return flat ?? instanced;
       return {
@@ -57,7 +58,7 @@ export function sceneWalkSource(scene: SceneContents, entityType?: (id: number) 
       };
     },
     pieces: (id) => {
-      const flat = scene.getMeshDataPieces(id);
+      const flat = fileScene(scene).getMeshDataPieces(id);
       if (!scene.isInstancedEntity(id)) return flat;
       const instanced = scene.getInstancedMeshDataPieces(id);
       return flat && instanced ? [...flat, ...instanced] : flat ?? instanced;

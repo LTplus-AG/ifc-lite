@@ -19,6 +19,7 @@ import { ATTR, SPATIAL_TYPES, isTypedPropertyValue, parseV5aKey } from './types.
 import { quantityTypeOf } from './quantity-records.js';
 import { extractEntities } from './entity-extractor.js';
 import { guessQuantityType } from './quantity-type-guess.js';
+import { bindOrigins } from './property-origins.js';
 import { extractProperties, mirroredFlatPropertyKeys, routesToQuantityTable } from './property-extractor.js';
 import { extractImportedScene } from './imported-scene.js';
 import { buildHierarchy } from './hierarchy-builder.js';
@@ -64,6 +65,7 @@ export async function finalizeIfcx(
   // Phase 4: Extract properties
   options.onProgress?.({ phase: 'properties', percent: 0 });
   const properties = extractProperties(composed, pathToId, strings, getDefinition);
+  bindOrigins(entities, properties);
   options.onProgress?.({ phase: 'properties', percent: 100 });
 
   // Phase 5: Extract geometry

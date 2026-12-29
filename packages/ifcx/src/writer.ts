@@ -13,7 +13,7 @@ import type { DerivedEntities, EntityTable, PropertyTable, SpatialHierarchy } fr
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { IFCX_VERSION } from '@ifc-lite/data';
 import { ifcxPropertyValue, integerRounding, stringifyIfcx, type RoundedInteger } from './integer-json.js';
-import { userPropertyKey } from './user-key.js';
+import { reservedNames, sourceKey } from './property-origins.js';
 import { collectRequiredImports } from './writer-imports.js';
 import { rootAttributeSchemas, writerEntities } from './writer-entities.js';
 import { hasSpatialRelationshipEdits, indexSpatialEdges } from './writer-spatial.js';
@@ -272,9 +272,15 @@ export class IfcxWriter {
     );
     // The mutation view is the effective state; the table is the file's.
     const psets = useView ? mutationView.getForEntity(entityId, base && (() => base)) : properties?.getForEntity(entityId) ?? [];
+    const sourceId = useView ? mutationView.resolveBaseEntityId?.(entityId) ?? entityId : entityId;
+    const table = properties ?? this.data.entities;
+    const reserved = reservedNames(table, sourceId, psets);
     for (const pset of psets) {
       for (const prop of pset.properties) {
-        target[userPropertyKey(pset.name, prop.name)] = ifcxPropertyValue(prop.value, prop.type);
+        const key = sourceKey(table, sourceId, pset.name, prop.name, reserved);
+        if (key === undefined) continue;
+        // Repeated members of the same set retain the existing last-write rule.
+        target[key] = ifcxPropertyValue(prop.value, prop.type);
         added = true;
         const rounding = integerRounding(prop.value, prop.type, true);
         if (rounding) roundedIntegers.push({ entityId, psetName: pset.name, propertyName: prop.name, ...rounding });

@@ -7775,6 +7775,12 @@ Quantities are compared as read, not through `getEffectiveChanges()`, which leav
 
 **Lesson:** a check that was proven for one reader does not hold for the next. This check compares quantities as shown, where a missing volume and a volume set to zero look the same; `extractMaterialVolumes` tells them apart. Reading the edited elements again closes that gap for any reader, without a longer list of conditions. What is kept is read without edits, or a pending one would outlive its undo. Measure a short path with every element edited as well: the first version lost there.
 
+## First LCA assessment (#15259)
+
+**Responsiveness win in the mounted panel under Node, with a cached synthetic edition.** The first assessment now pauses between element reads. The longest gap between timer callbacks fell substantially on Schependomlaan. The same pass runs synchronously for the agent tools and for edits once the table is visible. Only a complete file read enters the cache. The panel checks the model, view, edit revision and replaceable store inputs before resuming and publishing.
+
+**Lesson:** measure the time to the first total as well as the longest gap. Starting a timer after each slice added that delay to the whole action. Start it before reading, so its delay overlaps the work. The slice budget cannot interrupt a single parser call, conversion to shares, calculation or rendering. The timer measures opportunities to run other tasks. Browser frame times remain unmeasured.
+
 ## Opt-in alignment section worker (#6603)
 
 The retained WASM axis handle and dedicated evaluator worker are opened only by

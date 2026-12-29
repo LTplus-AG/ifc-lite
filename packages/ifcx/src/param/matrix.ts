@@ -28,10 +28,11 @@ export function affineMatrix(value: unknown): Matrix | undefined {
 }
 
 /** `local` placed in `parent`. An identity operand returns the other as it is, so stored numbers stay exact. */
-export function multiply(local: Matrix, parent: Matrix): Matrix {
+export function multiply(local: Matrix, parent: Matrix): Matrix | undefined {
   if (parent === IDENTITY) return local;
   if (local === IDENTITY) return parent;
-  return local.map(row => [0, 1, 2, 3].map(c => row[0] * parent[0][c] + row[1] * parent[1][c] + row[2] * parent[2][c] + row[3] * parent[3][c]));
+  const result = local.map(row => [0, 1, 2, 3].map(c => row[0] * parent[0][c] + row[1] * parent[1][c] + row[2] * parent[2][c] + row[3] * parent[3][c]));
+  return result.every(row => row.every(Number.isFinite)) ? result : undefined;
 }
 
 export function determinant(m: Matrix): number {

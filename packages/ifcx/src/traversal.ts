@@ -46,7 +46,7 @@ export function walkComposedFrames(
   visit: (frame: TraversalFrame) => void
 ): void {
   for (const seed of findTraversalSeeds(composed)) {
-    traverse(seed, null, null, new Set([seed.path]), visit);
+    traverse(seed, visit);
   }
 }
 
@@ -143,36 +143,55 @@ export function buildReachableAttributeIndex(
   composed: Map<string, ComposedNode>,
   attributeKey: string
 ): Map<string, boolean> {
-  const memo = new Map<string, boolean>();
-  const visiting = new Set<string>();
+  const result = new Map<string, boolean>();
+  const parents = new Map<string, string[]>();
+  const queue: string[] = [];
 
-  const hasAttributeInReachableSubtree = (node: ComposedNode): boolean => {
-    const cached = memo.get(node.path);
-    if (cached !== undefined) return cached;
-    if (visiting.has(node.path)) return false;
-
-    visiting.add(node.path);
-    let result = node.attributes.has(attributeKey);
-
-    if (!result) {
-      for (const child of node.children.values()) {
-        if (hasAttributeInReachableSubtree(child)) {
-          result = true;
-          break;
-        }
-      }
-    }
-
-    visiting.delete(node.path);
-    memo.set(node.path, result);
-    return result;
-  };
-
+  const seenNodes = new Set<ComposedNode>();
+  const discoverStack: ComposedNode[] = [];
   for (const node of composed.values()) {
-    hasAttributeInReachableSubtree(node);
+    if (!seenNodes.has(node)) {
+      seenNodes.add(node);
+      discoverStack.push(node);
+    }
   }
 
-  return memo;
+  while (discoverStack.length > 0) {
+    const node = discoverStack.pop()!;
+    if (!result.has(node.path)) {
+      result.set(node.path, false);
+    }
+    if (node.attributes.has(attributeKey) && result.get(node.path) !== true) {
+      result.set(node.path, true);
+      queue.push(node.path);
+    }
+    for (const child of node.children.values()) {
+      let incoming = parents.get(child.path);
+      if (!incoming) {
+        incoming = [];
+        parents.set(child.path, incoming);
+      }
+      incoming.push(node.path);
+      if (!seenNodes.has(child)) {
+        seenNodes.add(child);
+        discoverStack.push(child);
+      }
+    }
+  }
+
+  for (let head = 0; head < queue.length; head++) {
+    const path = queue[head];
+    const incoming = parents.get(path);
+    if (!incoming) continue;
+    for (const parentPath of incoming) {
+      if (result.get(parentPath) !== true) {
+        result.set(parentPath, true);
+        queue.push(parentPath);
+      }
+    }
+  }
+
+  return result;
 }
 
 function markReachable(
@@ -201,27 +220,53 @@ function markReachable(
   }
 }
 
+interface WalkStackEntry {
+  frame: TraversalFrame;
+  pathKey: string;
+  iter: Iterator<[string, ComposedNode]>;
+}
+
 function traverse(
-  node: ComposedNode,
-  parent: TraversalFrame | null,
-  edgeName: string | null,
-  path: Set<string>,
+  seed: ComposedNode,
   visit: (frame: TraversalFrame) => void
 ): void {
-  const frame: TraversalFrame = {
-    node,
-    parent,
-    edgeName,
-    depth: parent ? parent.depth + 1 : 0,
+  const seedPath = seed.path;
+  const activePath = new Set<string>([seedPath]);
+  const rootFrame: TraversalFrame = {
+    node: seed,
+    parent: null,
+    edgeName: null,
+    depth: 0,
   };
+  visit(rootFrame);
 
-  visit(frame);
+  const stack: WalkStackEntry[] = [
+    { frame: rootFrame, pathKey: seedPath, iter: seed.children.entries() },
+  ];
 
-  for (const [childEdgeName, child] of node.children) {
+  while (stack.length > 0) {
+    const top = stack[stack.length - 1];
+    const next = top.iter.next();
+    if (next.done) {
+      activePath.delete(top.pathKey);
+      stack.pop();
+      continue;
+    }
+    const [childEdgeName, child] = next.value;
     const childPath = child.path;
-    if (path.has(childPath)) continue;
-    path.add(childPath);
-    traverse(child, frame, childEdgeName, path, visit);
-    path.delete(childPath);
+    if (activePath.has(childPath)) continue;
+    activePath.add(childPath);
+    const childFrame: TraversalFrame = {
+      node: child,
+      parent: top.frame,
+      edgeName: childEdgeName,
+      depth: top.frame.depth + 1,
+    };
+    visit(childFrame);
+    if (child.children.size > 0) {
+      stack.push({ frame: childFrame, pathKey: childPath, iter: child.children.entries() });
+    } else {
+      activePath.delete(childPath);
+    }
   }
 }

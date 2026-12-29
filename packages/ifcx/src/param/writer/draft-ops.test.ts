@@ -46,6 +46,27 @@ const remove = { op: 'delete', path: 'a' } satisfies ParamDraftOp;
 const refused = (index: number, code: string) => (error: unknown) =>
   error instanceof ParamDraftError && error.index === index && error.code === code;
 
+// #15899: two individually valid translations can overflow when composed.
+const far = { [ATTR.TRANSFORM]: frame(Number.MAX_VALUE, 0, 0) };
+
+it('refuses a storey whose placement overflows in the file frame', () => {
+  const stack = [base, file([{ path: 'project', attributes: far }, { path: 'ground', attributes: far }])];
+  assert.throws(() => viewParamDraft({ stack }, []), { name: 'ParamWriteError', code: 'unsupported' });
+});
+
+it('refuses a move when the object placement overflows in its space', () => {
+  const stack = [base, room, file([{ path: 'room', attributes: far }, { path: 'a', attributes: far }])];
+  assert.throws(() => applyParamDraftOps({ stack }, [move]), refused(0, 'unsupported'));
+});
+
+it('does not treat overflow between two parent spaces as a direct storey placement', () => {
+  const stack = [base, room, file([
+    { path: 'room', attributes: far, children: { Shelf: 'inner' } },
+    { path: 'inner', attributes: far, children: { Shelf: 'a' } },
+  ])];
+  assert.throws(() => applyParamDraftOps({ stack }, [move]), refused(0, 'unsupported'));
+});
+
 it('ifcx-param#95 converts a move in the storey frame back to the space, leaving rotation and siblings alone', () => {
   const stack = [base, room];
   const snapshot = structuredClone(stack);

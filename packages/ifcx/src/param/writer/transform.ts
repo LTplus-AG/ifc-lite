@@ -5,7 +5,7 @@
 /** Stored placements: four rows of four, a point as a row before the matrix. */
 
 import { ATTR } from '../../types.js';
-import { affineMatrix, IDENTITY, type Matrix } from '../matrix.js';
+import { affineMatrix, IDENTITY, multiply, type Matrix } from '../matrix.js';
 import { ParamWriteError } from './errors.js';
 
 export function transformOf(attributes: Readonly<Record<string, unknown>>): Matrix {
@@ -14,6 +14,13 @@ export function transformOf(attributes: Readonly<Record<string, unknown>>): Matr
   const matrix = affineMatrix(value);
   if (!matrix) throw new ParamWriteError('The placement is not a finite affine matrix', 'unsupported');
   return matrix;
+}
+
+/** An overflowing placement must never look like an absent parent transform. */
+export function composePlacement(local: Matrix, parent: Matrix): Matrix {
+  const result = multiply(local, parent);
+  if (!result) throw new ParamWriteError('The composed placement is not finite', 'unsupported');
+  return result;
 }
 
 /** The rows of a rotation about Z. A quarter turn is exact. */

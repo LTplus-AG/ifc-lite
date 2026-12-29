@@ -330,6 +330,7 @@ export const pack20En = {
   'siteContext.worldwide.next': 'Next load: {source}',
   'siteContext.worldwide.fallback': 'If it cannot be loaded: {source}',
   'siteContext.worldwide.standsIn': 'The planned source could not be loaded. Another one stands in; the cause is listed under Issues.',
+  'siteContext.worldwide.standsInWholeArea': 'The detailed buildings could not be loaded completely here. Simpler ones stand in for the whole area; some of their heights are estimated.',
   'siteContext.worldwide.loadingBuildings': 'Loading buildings…',
   'siteContext.worldwide.loadingPlan': 'Loading the site plan…',
   'siteContext.worldwide.heightRequired': 'Confirm the project’s vertical datum under Site → Location to place surroundings at the correct height.',

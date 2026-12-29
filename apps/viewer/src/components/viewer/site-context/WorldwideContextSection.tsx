@@ -225,7 +225,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
                       {retry}
                     </div>
                   )}
-                  {source?.standsIn && <p className="text-2xs text-warn">{t('siteContext.worldwide.standsIn')}</p>}
+                  {source?.standsIn && <p className="text-2xs text-warn">{t(source.standsIn === 'whole-area' ? 'siteContext.worldwide.standsInWholeArea' : 'siteContext.worldwide.standsIn')}</p>}
                   {GROUND_NOTICES.map(([code, key]) => inScene(kind)?.issues.some(issue => issue.code === code)
                     && <p key={code} className="text-2xs text-warn">{t(key)}</p>)}
                   {inScene(kind)?.issues.some(issue => issue.code === 'bev-heights-converted') && plan.verticalCrs

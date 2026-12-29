@@ -25,4 +25,5 @@ export const sitePlanDe = {
   "siteContext.worldwide.next": "Beim nächsten Laden: {source}",
   "siteContext.worldwide.fallback": "Falls sie nicht geladen werden kann: {source}",
   "siteContext.worldwide.standsIn": "Die vorgesehene Quelle konnte nicht geladen werden. Eine andere springt ein; die Ursache steht unter „Hinweise“.",
+  "siteContext.worldwide.standsInWholeArea": "Die detaillierten Gebäude konnten hier nicht vollständig geladen werden. Für das ganze Gebiet springen einfachere ein; ihre Höhen sind teilweise geschätzt.",
 } as const;

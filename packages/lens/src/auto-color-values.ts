@@ -63,14 +63,15 @@ export function collectAutoColorGroups(
   scopedIds: ReadonlySet<number> | undefined,
 ): {
   valueGroups: Map<string, number[]>;
-  valueLabels: Map<string, string>;
+  valueLabels: Map<string, string> | undefined;
   ghostIds: number[];
   noClassificationIds: number[];
   notInSystemIds: number[];
   hasMultiGroupEntity: boolean;
 } {
   const valueGroups = new Map<string, number[]>();
-  const valueLabels = new Map<string, string>();
+  // Only classifications need a separate display label for each grouping key.
+  let valueLabels: Map<string, string> | undefined;
   const ghostIds: number[] = [];
   const noClassificationIds: number[] = [];
   const notInSystemIds: number[] = [];
@@ -81,7 +82,6 @@ export function collectAutoColorGroups(
     if (!group) {
       group = [globalId];
       valueGroups.set(key, group);
-      valueLabels.set(key, key);
     } else {
       group.push(globalId);
     }
@@ -157,6 +157,8 @@ export function collectAutoColorGroups(
     }
 
     case 'classification': {
+      const labels = new Map<string, string>();
+      valueLabels = labels;
       const getCls = provider.getClassifications;
       const wantsAbsence = spec.includeUnclassified === true;
       const lowerPset = spec.psetName ? spec.psetName.toLowerCase() : '';
@@ -191,7 +193,7 @@ export function collectAutoColorGroups(
           if (!group) {
             group = [globalId];
             valueGroups.set(key, group);
-            valueLabels.set(key, formatClassificationLabel(key, code, identification, name));
+            labels.set(key, formatClassificationLabel(key, code, identification, name));
           } else {
             group.push(globalId);
           }

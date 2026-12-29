@@ -13,8 +13,8 @@ import { typePathOf } from '../type-node.js';
 import type { ParamDraftContent, ParamPoint } from './draft-ops.js';
 import { DraftScene, pinnedDefinition } from './draft-scene.js';
 import { inStorey, parentOf as parentIn } from './placement.js';
-import { multiply, type Matrix } from '../matrix.js';
-import { rotationOf, transformOf } from './transform.js';
+import type { Matrix } from '../matrix.js';
+import { composePlacement, rotationOf, transformOf } from './transform.js';
 
 export interface ParamDraftStorey {
   path: string;
@@ -66,7 +66,7 @@ export function viewParamDraft(content: ParamDraftContent, paths: readonly strin
     const seen = new Set([path]);
     for (let parent = parentOf(path); parent !== undefined && !seen.has(parent); parent = parentOf(parent)) {
       seen.add(parent);
-      matrix = multiply(matrix, transformOf(scene.get(parent)!.attributes));
+      matrix = composePlacement(matrix, transformOf(scene.get(parent)!.attributes));
     }
     return matrix;
   }

@@ -10,8 +10,8 @@
 import type { ParamPoint } from './draft-ops.js';
 import { ParamWriteError } from './errors.js';
 import type { DraftScene } from './draft-scene.js';
-import { IDENTITY, multiply, type Matrix } from '../matrix.js';
-import { pointBefore, rotated, rotationOf, rowsBefore, transformOf } from './transform.js';
+import { IDENTITY, type Matrix } from '../matrix.js';
+import { composePlacement, pointBefore, rotated, rotationOf, rowsBefore, transformOf } from './transform.js';
 
 export function parentOf(scene: DraftScene, path: string): string | undefined {
   const parents = [...scene.parentsOf(path)].filter(parent => scene.get(parent));
@@ -33,7 +33,7 @@ export function storeyFrame(scene: DraftScene, path: string): StoreyFrame {
     if (seen.has(parent)) throw new ParamWriteError('The placement contains a cycle', 'unsupported');
     if (scene.classOf(parent) === 'IfcBuildingStorey') return { storey: parent, ...(between && { between }) };
     seen.add(parent);
-    between = multiply(between ?? IDENTITY, transformOf(scene.get(parent)!.attributes));
+    between = composePlacement(between ?? IDENTITY, transformOf(scene.get(parent)!.attributes));
   }
   return { ...(between && { between }) };
 }
@@ -42,7 +42,7 @@ export function storeyFrame(scene: DraftScene, path: string): StoreyFrame {
 export function inStorey(scene: DraftScene, path: string): StoreyFrame & { placement: Matrix } {
   const frame = storeyFrame(scene, path);
   const own = transformOf(scene.get(path)!.attributes);
-  return { ...frame, placement: frame.between ? multiply(own, frame.between) : own };
+  return { ...frame, placement: frame.between ? composePlacement(own, frame.between) : own };
 }
 
 function checked(position?: ParamPoint, rotation?: number): void {

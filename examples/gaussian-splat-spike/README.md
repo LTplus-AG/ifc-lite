@@ -168,7 +168,18 @@ Fixtures stay in `~/.cache/ifc-lite/gaussian-splat-spike`, outside Git. Pass an
 absolute directory as the first argument to change that location, and set
 `SPLAT_SPIKE_ASSETS` to the same directory for subsequent commands.
 
-Launch the example:
+Preparation uses `tar` to extract the runtime and needs network access even
+when the captures are cached. If it reports `Fixture integrity failed`,
+retry with a fresh cache directory. The script checks existing files before
+using them and only downloads missing captures and IFC data.
+
+```sh
+# From the repository root in a POSIX shell
+export SPLAT_SPIKE_ASSETS="$(mktemp -d)"
+node examples/gaussian-splat-spike/prepare.mjs "$SPLAT_SPIKE_ASSETS"
+```
+
+Launch the example in the same shell.
 
 ```sh
 pnpm --filter ifc-lite-gaussian-splat-spike dev

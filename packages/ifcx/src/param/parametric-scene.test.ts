@@ -1,0 +1,264 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { it } from 'node:test';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+import { uuidV5 } from '@ifc-lite/encoding';
+import { parseFederatedIfcx, parseIfcx, type EvaluationFile, type EvaluationRequest, type Evaluator, type ParametricScene } from '../index.js';
+import { composeIfcx } from '../composition.js';
+import { IFCX_APPEARANCE, IFCX_IMAGE } from '../appearance-wire.js';
+import { finalizeIfcx } from '../finalize.js';
+import { ATTR, type IfcxFile, type IfcxNode } from '../types.js';
+import { jcsCanonicalString } from './jcs.js';
+
+const digest = (text: string) => `sha256-${createHash('sha256').update(text).digest('hex')}`;
+const definitionJson = jcsCanonicalString({
+  id: 'example.org/test/block', version: '1.0.0',
+  inputs: {
+    width: { scope: 'instance', type: 'length' }, depth: { type: 'length' }, finish: { scope: 'instance', type: 'material' },
+  },
+});
+const pin = { definition: 'example.org/test/block@1.0.0', digest: digest(definitionJson) };
+const key = (id: string) => `ifcxparam::value::org.example::test.block::${id}`;
+const triangle = (width: number) => ({ points: [[0, 0, 0], [width, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2] });
+const at = (x: number) => ({ transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [x, 0, 0, 1]] });
+
+/** Two blocks of one type, 10 m apart on a storey 100 m out. The first states its width, and both share the stored mesh. */
+function file(extend?: (nodes: Map<string, IfcxNode>) => void): ArrayBuffer {
+  const mesh = { [ATTR.MESH]: triangle(1) };
+  const output = digest(jcsCanonicalString({ attributes: mesh, inherits: {} }));
+  const body = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', `baked/${output}`);
+  const derived = { inputsHash: digest('other'), sourceHash: digest('stored'), evaluator: 'fixture@1.0.0', outputDigest: { Body: output } };
+  const block = (path: string, x: number, attributes: Record<string, unknown>, children = {}): IfcxNode => ({
+    path, inherits: { buildingElementProxyType: 'type' }, children: { Body: body, ...children },
+    attributes: { [ATTR.CLASS]: { code: 'IfcBuildingElementProxy' }, [ATTR.TRANSFORM]: at(x), 'ifcxparam::derived': derived, ...attributes },
+  });
+  const list: IfcxNode[] = [
+    { path: 'project', attributes: { [ATTR.CLASS]: { code: 'IfcProject' } }, children: { storey: 'storey', [`definition:${pin.digest.slice(7)}`]: 'definition' } },
+    { path: 'definition', attributes: { 'ifcxparam::definition': definitionJson } },
+    { path: 'storey', attributes: { [ATTR.CLASS]: { code: 'IfcBuildingStorey' }, [ATTR.TRANSFORM]: at(100) }, children: { first: 'first', second: 'second', wall: 'wall' } },
+    { path: 'oak', attributes: { [ATTR.MATERIAL]: { code: 'Oak' } } },
+    { path: 'type', attributes: { [ATTR.CLASS]: { code: 'IfcBuildingElementProxyType' }, 'bsi::ifc::prop::Name': 'B1', 'ifcxparam::ref': pin,
+      'ifcxparam::row': 'B1', 'ifcxparam::catalog': { package: 'example.org/test/rows@1.0.0', digest: digest('rows') },
+      [key('width')]: 1, [key('depth')]: 0.5 } },
+    block('first', 0, { [key('width')]: 2, [key('finish')]: { ref: 'oak' } }, { Detail: 'detail' }),
+    block('second', 10, {}),
+    { path: 'detail', attributes: { [ATTR.MESH]: triangle(7) } },
+    { path: 'wall', attributes: { [ATTR.CLASS]: { code: 'IfcWall' }, [ATTR.MESH]: triangle(5) } },
+    { path: body, attributes: { ...mesh, 'ifcxparam::baked': { outputDigest: output } } },
+  ];
+  const nodes = new Map(list.map(node => [node.path, node]));
+  extend?.(nodes);
+  return new TextEncoder().encode(JSON.stringify({ header: { ifcxVersion: 'ifcx_alpha' }, data: [...nodes.values()] })).buffer;
+}
+
+/** Answers with a triangle as wide as the input says, and keeps what it was asked. */
+function recorder(answer?: Awaited<ReturnType<Evaluator['evaluate']>>) {
+  const requests: EvaluationRequest[] = [];
+  const released: EvaluationFile[] = [];
+  const evaluator: Evaluator = {
+    evaluate: async request => {
+      requests.push(request);
+      const { width } = JSON.parse(request.valuesJson) as { width: number };
+      return answer ?? {
+        status: 'ok', sourceHash: digest(`source ${width}`), records: { representations: { Body: [{}] } },
+        meshes: [{ name: 'Body', positions: new Float64Array([0, 0, 0, width, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) }],
+      };
+    },
+    release: source => { released.push(source); },
+  };
+  return { evaluator, requests, released };
+}
+
+async function open(extend?: Parameters<typeof file>[0]) {
+  const model = await parseIfcx(file(extend), { retainParametric: true });
+  assert.ok(model.parametric);
+  const id = (path: string) => model.pathToId.get(path)!;
+  return { model, scene: model.parametric, id };
+}
+
+async function reach(scene: ParametricScene, id: number, own: Record<string, unknown>, evaluator: Evaluator) {
+  const result = await scene.evaluate(id, own, evaluator);
+  assert.equal(result.status, 'ok', JSON.stringify(result));
+  return result.meshes.map(mesh => Math.max(...mesh.positions.filter((_, i) => i % 3 === 0))).sort((a, b) => a - b);
+}
+
+it('ifcx-param#95 a parse keeps its parametric occurrences only when asked, and nothing for a file without one', async () => {
+  assert.equal((await parseIfcx(file())).parametric, undefined);
+  const plain = await parseIfcx(file(nodes => { for (const path of ['first', 'second']) nodes.delete(path); }), { retainParametric: true });
+  assert.equal(plain.parametric, undefined);
+  const { scene, id } = await open();
+  assert.deepEqual([...scene.expressIds].sort(), [id('first'), id('second')].sort());
+  assert.deepEqual(scene.types, [{
+    path: 'type', name: 'B1', definition: pin, row: 'B1',
+    catalog: { package: 'example.org/test/rows@1.0.0', digest: digest('rows') },
+    values: Object.assign(Object.create(null), { width: 1, depth: 0.5 }),
+  }]);
+  const first = scene.occurrence(id('first'))!;
+  assert.deepEqual({ ...first.values }, { width: 2, depth: 0.5, finish: { ref: 'oak' } });
+  assert.deepEqual([...first.own].sort(), ['finish', 'width']);
+  assert.equal(first.type, scene.types[0]);
+  assert.equal(first.definitionJson, definitionJson);
+  assert.equal(first.fault, undefined);
+  assert.equal(scene.materialName('oak'), 'Oak');
+  assert.equal(scene.occurrence(id('wall')), undefined);
+});
+
+it('ifcx-param#95 evaluates one occurrence where the file places it, with its authored parts and nothing else', async () => {
+  const { model, scene, id } = await open();
+  const { evaluator, requests, released } = recorder();
+  const before = model.meshes.map(mesh => [...mesh.positions]);
+  assert.deepEqual(await reach(scene, id('first'), { width: 3 }, evaluator), [103, 107]);
+  assert.deepEqual(await reach(scene, id('second'), { width: 4 }, evaluator), [114]);
+  // Without a value of its own, the occurrence has the one of its type again.
+  assert.deepEqual(await reach(scene, id('first'), {}, evaluator), [101, 107]);
+  assert.deepEqual(requests.map(request => JSON.parse(request.valuesJson)), [{ width: 3, depth: 0.5 }, { width: 4, depth: 0.5 }, { width: 1, depth: 0.5 }]);
+  const sent = JSON.parse(requests[0].nodesJson) as Record<string, { attributes: Record<string, unknown> }>;
+  assert.deepEqual(Object.keys(sent).sort(), ['first', 'type']);
+  assert.equal(sent.first.attributes[key('width')], 3);
+  assert.equal(Object.hasOwn(sent.first.attributes, key('depth')), false, 'a value of the type is not stated by the occurrence');
+  assert.deepEqual(released, requests.map(request => request.file));
+  assert.equal(new Set(released).size, 3, 'each evaluation has its own time');
+  assert.deepEqual(model.meshes.map(mesh => [...mesh.positions]), before);
+  assert.deepEqual({ ...scene.occurrence(id('first'))!.values }, { width: 2, depth: 0.5, finish: { ref: 'oak' } });
+});
+
+it('ifcx-param#95 an overlay is part of what is evaluated', async () => {
+  const overlay = new TextEncoder().encode(JSON.stringify({
+    header: { ifcxVersion: 'ifcx_alpha' }, data: [{ path: 'storey', attributes: { [ATTR.TRANSFORM]: at(200) } }],
+  })).buffer;
+  const model = await parseFederatedIfcx([{ name: 'base', buffer: file() }, { name: 'overlay', buffer: overlay }], {
+    retainParametric: true, knownIds: new Map([['second', 42]]),
+  });
+  assert.ok(model.parametric);
+  assert.equal(model.parametric.occurrence(42)?.path, 'second');
+  assert.deepEqual(await reach(model.parametric, 42, { width: 4 }, recorder().evaluator), [214]);
+});
+
+it('ifcx-param#95 passes on what the evaluator could not do, and refuses what it must not be asked', async () => {
+  const { scene, id } = await open();
+  const pending = { status: 'pending', message: 'later', code: 'limitFuel' } as const;
+  const limited = recorder(pending);
+  assert.deepEqual(await scene.evaluate(id('first'), { width: 3 }, limited.evaluator), pending);
+  assert.equal(limited.released.length, 1);
+  assert.equal(limited.released[0], limited.requests[0].file);
+  const asked = recorder();
+  const locked = await scene.evaluate(id('first'), { depth: 1 }, asked.evaluator);
+  assert.deepEqual([locked.status, 'code' in locked && locked.code], ['failed', 'typeOverride']);
+  assert.equal(asked.requests.length, 0);
+  const envelope = recorder({
+    status: 'ok', sourceHash: digest('x'), records: {},
+    meshes: [{ name: 'Clearance.front', positions: new Float64Array(9), indices: new Uint32Array([0, 1, 2]) }],
+  });
+  const profile = await scene.evaluate(id('first'), { width: 3 }, envelope.evaluator);
+  assert.deepEqual([profile.status, 'code' in profile && profile.code], ['failed', 'profile']);
+});
+
+it('ifcx-param#95 says why an occurrence cannot be evaluated', async () => {
+  const { scene, id } = await open(nodes => { nodes.delete('definition'); delete nodes.get('project')!.children![`definition:${pin.digest.slice(7)}`]; });
+  const { fault, definitionJson: json } = scene.occurrence(id('first'))!;
+  assert.deepEqual([fault?.code, json], ['unresolved', undefined]);
+  const result = await scene.evaluate(id('first'), { width: 3 }, recorder().evaluator);
+  assert.deepEqual([result.status, 'code' in result && result.code], ['failed', 'unresolved']);
+});
+
+it('ifcx-param#95 a requested Clearance cannot replace Body when representation records are absent', async () => {
+  const { scene, id } = await open(nodes => {
+    const json = jcsCanonicalString({ ...JSON.parse(definitionJson), interface: { envelopes: { front: {} } } });
+    const updated = { ...pin, digest: digest(json) };
+    const project = nodes.get('project')!;
+    project.attributes!['ifcxparam::bakeProfile'] = { representations: ['Body', 'Clearance'] };
+    project.children = { storey: 'storey', [`definition:${updated.digest.slice(7)}`]: 'definition' };
+    nodes.get('definition')!.attributes!['ifcxparam::definition'] = json;
+    nodes.get('type')!.attributes!['ifcxparam::ref'] = updated;
+  });
+  const clearance = { name: 'Clearance.front', positions: new Float64Array(9), indices: new Uint32Array([0, 1, 2]) };
+  const answer = { status: 'ok', sourceHash: digest('changed'), records: {}, meshes: [clearance] } as const;
+  const partial = recorder(answer);
+  const result = await scene.evaluate(id('first'), { width: 3 }, partial.evaluator);
+  assert.deepEqual(partial.requests[0].profile, ['Body', 'Clearance']);
+  assert.deepEqual([result.status, 'code' in result && result.code], ['failed', 'profile']);
+  const full = recorder({ ...answer, meshes: [{ ...clearance, name: 'Body' }, clearance] });
+  assert.equal((await scene.evaluate(id('first'), { width: 3 }, full.evaluator)).status, 'ok');
+});
+
+it('ifcx-param#95 retained sources still identify the author of an input and preserve null opinions', async () => {
+  const { scene, id } = await open(nodes => {
+    const type = nodes.get('type')!;
+    type.inherits = { base: 'base' };
+    delete type.attributes![key('width')];
+    nodes.set('base', { path: 'base', attributes: { [key('width')]: 1, 'example::tag': 'old' } });
+    type.attributes!['example::tag'] = null;
+    nodes.get('first')!.attributes!['example::other'] = null;
+  });
+  const { evaluator, requests } = recorder();
+  assert.deepEqual(await reach(scene, id('first'), {}, evaluator), [101, 107]);
+  const sent = JSON.parse(requests[0].nodesJson) as Record<string, { attributes: Record<string, unknown> }>;
+  assert.equal(sent.base.attributes[key('width')], 1);
+  assert.equal(Object.hasOwn(sent.type.attributes, key('width')), false);
+  assert.equal(sent.type.attributes['example::tag'], null);
+  assert.equal(sent.first.attributes['example::other'], null);
+});
+
+it('ifcx-param#95 a missing type remains missing in the retained scene', async () => {
+  const { scene, id } = await open(nodes => {
+    nodes.delete('type');
+    nodes.get('first')!.attributes!['ifcxparam::ref'] = pin;
+  });
+  assert.equal(scene.occurrence(id('first'))?.fault?.code, 'invalidTypeEdge');
+});
+
+it('ifcx-param#95 retaining a wide occurrence does not pass its children as function arguments', async () => {
+  const buffer = file();
+  const composed = composeIfcx(JSON.parse(new TextDecoder().decode(buffer)) as IfcxFile);
+  const first = composed.get('first')!;
+  const detail = composed.get('detail')!;
+  detail.attributes.delete(ATTR.MESH);
+  for (let i = 0; i < 150_000; i++) first.children.set(String(i), detail);
+  const model = await finalizeIfcx(composed, buffer.byteLength, performance.now(), { retainParametric: true });
+  assert.equal(model.parametric?.occurrence(model.pathToId.get('first')!)?.path, 'first');
+});
+
+it('ifcx-param#95 lets go of the rest of the file, which can be large', async () => {
+  setFlagsFromString('--expose_gc');
+  const gc = runInNewContext('gc') as () => void;
+  /** Keep only the parametric scene from the parser's actual extraction step. */
+  async function retain() {
+    const buffer = file(nodes => {
+      // Both occurrences override this edge. Neither the type nor the image should retain the wall.
+      nodes.get('type')!.children = { Body: 'wall' };
+      nodes.get('first')!.attributes![IFCX_APPEARANCE] = { image: { ref: 'image' } };
+      nodes.set('image', { path: 'image', attributes: { [IFCX_IMAGE]: {} }, children: { unused: 'wall' } });
+    });
+    const composed = composeIfcx(JSON.parse(new TextDecoder().decode(buffer)) as IfcxFile);
+    const { parametric: scene, pathToId: ids } = await finalizeIfcx(composed, buffer.byteLength, performance.now(), { retainParametric: true });
+    assert.ok(scene);
+    const held = {
+      wall: new WeakRef(composed.get('wall')!), type: new WeakRef(composed.get('type')!), image: new WeakRef(composed.get('image')!),
+      composed: new WeakRef(composed), ids: new WeakRef(ids),
+    };
+    return { scene, first: ids.get('first')!, held };
+  }
+  const { scene, first, held } = await retain();
+  for (let i = 0; i < 10; i++) {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    gc();
+  }
+  assert.deepEqual(Object.entries(held).filter(([, ref]) => ref.deref()).map(([name]) => name), []);
+  assert.deepEqual(await reach(scene, first, { width: 3 }, recorder().evaluator), [103, 107]);
+});
+
+it('ifcx-param#95 says before any change that a child the file does not mark as evaluated is in the way', async () => {
+  const { scene, id } = await open(nodes => {
+    const first = nodes.get('first')!;
+    nodes.set('first', { ...first, children: { ...first.children, Body: 'detail' } });
+  });
+  assert.deepEqual([scene.occurrence(id('first'))!.fault?.code, scene.occurrence(id('second'))!.fault], ['authoredChild', undefined]);
+  const asked = recorder();
+  const result = await scene.evaluate(id('first'), { width: 3 }, asked.evaluator);
+  assert.deepEqual([result.status, 'code' in result && result.code, asked.requests.length], ['failed', 'authoredChild', 0]);
+});

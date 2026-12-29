@@ -63,6 +63,18 @@ export function transferOwn(source: object, target: ComposedNode, removed?: Set<
   if (nulls) ownNulls.set(target, nulls);
 }
 
+/** A retained source supplies values, never its child graph. Keep the composition evidence keyed by node identity. */
+export function retainedSource(source: ComposedNode): ComposedNode {
+  const node = { ...source, children: new Map<string, ComposedNode>() };
+  transferOwn(source, node);
+  const inputs = maskedInputs.get(source);
+  const presentation = renderMasks.get(source);
+  if (inputs) maskedInputs.set(node, inputs);
+  if (presentation) renderMasks.set(node, presentation);
+  if (missingReferences.has(source)) missingReferences.add(node);
+  return node;
+}
+
 export const MAX_CARRIER_WORK = 65_536;
 /** The mesh and everything that places, hides or colours it. */
 export const renderedAttributes = [ATTR.MESH, ...PRESENTATION];

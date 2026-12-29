@@ -1124,6 +1124,14 @@ describe('invalid input content refusals', () => {
     );
     assert.doesNotMatch(formatLoadError(new Error('Invalid IFCX file: missing or invalid header.ifcxVersion')), /IFCX:/);
   });
+  it('#15852 keeps quoted IFCX file and overlay names out of the displayed refusal', () => {
+    const reason = 'an object has two members of the same name, at byte 16 (duplicateMember)';
+    for (const label of ['file "a"b.ifcx"', 'overlay "a": b.ifcx"']) {
+      const error = new Error('Invalid IFCX ' + label + ': ' + reason);
+      assert.equal(classifyLoadError(error), 'invalid_input');
+      assert.equal(formatLoadError(error).split(' IFCX: ')[1], reason + '.');
+    }
+  });
   it('uses stable STEP error codes without matching arbitrary parser prose', () => {
     for (const code of ['EMPTY_INPUT', 'INVALID_STEP', 'MISSING_DATA']) {
       assert.equal(classifyLoadError(Object.assign(new Error('synthetic'), { name: 'IfcInputError', code })), 'invalid_input');

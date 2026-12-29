@@ -17,8 +17,9 @@ export function isInvalidInputError(err: unknown, message: string): boolean {
   return CONTENT_REFUSALS.some((pattern) => pattern.test(message));
 }
 
-/** What ifcx-param does not allow in a file: `IfcxIntakeError` of `@ifc-lite/ifcx`, with its reason. */
-const IFCX_INTAKE = /^Invalid IFCX (?:file|overlay)(?: "[^"\r\n]*")?: ([^\r\n]+ \((?:limit(?:FileBytes|Embedded|Mesh|Structure|JsonDepth)|fileEncoding|duplicateMember)\))$/;
+// IfcxIntakeError inserts names verbatim. Only the name can contain double quotes,
+// so use its last closing quote even when the name itself contains '": '.
+const IFCX_INTAKE = /^Invalid IFCX (?:file|overlay)(?: "[^\r\n]*")?: ([^"\r\n]+ \((?:limit(?:FileBytes|Embedded|Mesh|Structure|JsonDepth)|fileEncoding|duplicateMember)\))$/;
 
 /** Why an IFCX file with parametric data was refused, such as `a mesh has more than 1,000,000 points (limitMesh)`. */
 export function ifcxIntakeReason(message: string): string | undefined {

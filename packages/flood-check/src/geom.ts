@@ -8,11 +8,8 @@
  * of raw rings.
  */
 
+import { closestOnSegment, rayCrossesEdge } from './edge.js';
 import type { MapBBox, MapPoint } from './types.js';
-
-export function rayCrossesEdge(p: MapPoint, a: MapPoint, b: MapPoint): boolean {
-  return a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x;
-}
 
 /** Even-odd point-in-ring test. */
 export function insideRing(p: MapPoint, ring: readonly MapPoint[]): boolean {
@@ -67,15 +64,6 @@ function ringsTouchOrCross(a: readonly MapPoint[], b: readonly MapPoint[]): bool
 /** True only when a simple ring lies strictly inside another without touching or crossing its boundary. */
 export function ringContainsRing(inner: readonly MapPoint[], outer: readonly MapPoint[]): boolean {
   return inner.length >= 3 && outer.length >= 3 && !ringsTouchOrCross(inner, outer) && insideRing(inner[0], outer);
-}
-
-export function closestOnSegment(p: MapPoint, a: MapPoint, b: MapPoint, out: MapPoint): void {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const len2 = dx * dx + dy * dy;
-  const t = len2 > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0;
-  out.x = a.x + t * dx;
-  out.y = a.y + t * dy;
 }
 
 /** The closest point on any ring's boundary, its distance and the index of that ring. */

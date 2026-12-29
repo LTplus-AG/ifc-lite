@@ -12,7 +12,7 @@
  * outside by the check.
  */
 
-import { closestOnSegment, rayCrossesEdge } from '../geom.js';
+import { closestOnSegment, rayCrossesEdge } from '../edge.js';
 import type { CoverageTest, MapPoint } from '../types.js';
 import { BAFU_COVERAGE_RINGS, BAFU_COVERAGE_TOLERANCE } from './coverage-data.js';
 

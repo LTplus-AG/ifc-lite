@@ -7,7 +7,7 @@ There is no write API that targets a published layer or a ref. Every mutation, f
 ## 6.2 Draft lifecycle
 
 ```text
-create_draft_layer(base?, intent, scope?)   optional base, draft held in the session's draft space
+create_draft_layer(base?, intent, scope?)   optional ref, layer or clean loaded IFCX model, draft held in the session's draft space
   └─ draft_apply_ops(draft_id, ops)        each op checked against the draft's scope claims first
   └─ dry_run_merge(layer_or_draft, into)   optional, any time
 publish_layer(draft_id)                    freeze: minimal layer + tombstones, canonicalize,
@@ -23,7 +23,7 @@ A draft may be co-edited live by humans and agents in the same CRDT session (`au
 
 | Tool | Notes |
 |---|---|
-| `create_draft_layer(base?, intent, scope?)` | scope is a capability expression (07); omitted or empty means unrestricted |
+| `create_draft_layer(base?, intent, scope?)` | The scope bounds edits (07). A loaded IFCX base requires read access. Its content ID goes into provenance and the file stays private to the draft. |
 | `publish_layer(draft_id)` | returns layer id, op count and `scope_verified` (plus any mismatches); `checks` is empty today |
 | `diff_layer(layer_or_draft, against?)` | structured diff, same JSON the review UI consumes; `against` defaults to the candidate's base |
 | `dry_run_merge(layer_or_draft, into)` | MergePlan preview: conflicts, auto-op count, whether the base resolved; no side effects. Does not evaluate checks |

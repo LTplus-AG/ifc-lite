@@ -95,7 +95,9 @@ describe('lists large-model execution performance', () => {
     const count = 120;
     for (const withNamed of [true, false]) {
       const { provider, psetReads, qsetReads, getAggregateParents } = makeBatchProvider(count, withNamed);
-      const bindSpy = vi.spyOn(getAggregateParents, 'bind');
+      // The inferred call signature has no keys for spyOn. Keep the original receiver.
+      const bindTarget: { bind: typeof getAggregateParents.bind } = getAggregateParents;
+      const bindSpy = vi.spyOn(bindTarget, 'bind');
 
       const definition: ListDefinition = {
         id: 'multi-cond',

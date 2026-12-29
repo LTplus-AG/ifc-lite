@@ -300,7 +300,7 @@ describe('concurrent storey moves and scripted containment reconciliation (#1478
       roomYjs.applyUpdate(room.doc, update);
       assert.deepEqual(containmentRecordParents(room.doc, wallB), [both[0]], `${label}: the room has the relationship that A left`);
       assert.deepEqual(olderViewerHolders(room.doc, wallB), both, `${label}: B in the room`);
-      assert.deepEqual(olderViewerHolders(room.doc, wallB, collab.readableSnapshot(collab.snapshotToIfcx(room.doc))), both, `${label}: B for a reader`);
+      assert.deepEqual(olderViewerHolders(room.doc, wallB, collab.readableSnapshot(collab.snapshotToIfcx(room.doc), room.doc)), both, `${label}: B for a reader`);
       assert.deepEqual(await stepContainmentStoreys(room.modelId, 'B'), ['Level 0', 'Level 2'], `${label}: B in STEP`);
       assert.deepEqual(olderViewerHolders(room.doc, wallA), [roomPath(STOREYS['Level 1'])], `${label}: A`);
       assert.deepEqual(await stepContainmentStoreys(room.modelId, 'A'), ['Level 1'], `${label}: A in STEP`);
@@ -738,5 +738,135 @@ describe('concurrent storey moves and scripted containment reconciliation (#1478
     assert.equal(parentScans, 1, 'isRecordOnly scans S2 children once per record instead of once per child');
     assert.deepEqual(olderViewerHolders(room.doc, wallPaths[0]), [s2]);
     assert.deepEqual(olderViewerHolders(room.doc, wallPaths[49]), [s2]);
+  });
+
+  it('reconciles concurrent moves of an edge-free session-added element live without writing a tree edge', async () => {
+    const base = await seedBase(STEP_MULTI);
+    const [s0, s1, s2] = ['Level 0', 'Level 1', 'Level 2'].map((name) => roomPath(STOREYS[name]));
+    const added = roomPath('5wall00000000000000000');
+    const rel0 = roomPath('5relcon000000000000000'), rel1 = roomPath('6relcon000000000000000'), rel2 = roomPath('7relcon000000000000000');
+
+    // Seed an edge-free session-added wall initially contained on Level 0.
+    const addedDoc: RoomDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(addedDoc, base.update);
+    addedDoc.transact(() => {
+      collab.createEntity(addedDoc, added, {
+        ifcClass: 'IfcWall',
+        attributes: { 'bsi::ifc::class': { code: 'IfcWall' }, 'bsi::ifc::prop::Name': 'Added' },
+        stampCreatedAt: false,
+      });
+      collab.createEntity(addedDoc, rel0, {
+        ifcClass: 'IfcRelContainedInSpatialStructure',
+        meta: { 'ifc-lite::stepRecord': 1 },
+        attributes: containmentAttributes(s0, [added]),
+        stampCreatedAt: false,
+      });
+    });
+    const addedUpdate = roomYjs.encodeStateAsUpdate(addedDoc);
+
+    // Two peers concurrently move the session-added wall to Level 1 and Level 2 (records only, no tree edges).
+    const moveTo = (clientID: number, relPath: string, target: string) => {
+      const peer: RoomDoc = collab.createCollabDoc();
+      peer.clientID = clientID;
+      roomYjs.applyUpdate(peer, addedUpdate);
+      peer.transact(() => {
+        collab.deleteEntity(peer, rel0);
+        collab.createEntity(peer, relPath, {
+          ifcClass: 'IfcRelContainedInSpatialStructure',
+          meta: { 'ifc-lite::stepRecord': 1 },
+          attributes: containmentAttributes(target, [added]),
+          stampCreatedAt: false,
+        });
+      });
+      return roomYjs.encodeStateAsUpdate(peer);
+    };
+    const u1 = moveTo(100, rel1, s1);
+    const u2 = moveTo(200, rel2, s2);
+
+    for (const [label, updates] of [['1 then 2', [u1, u2]], ['2 then 1', [u2, u1]]] as const) {
+      const room = await joinRoom(STEP_MULTI, { owner: true, seededRoom: base });
+      roomYjs.applyUpdate(room.doc, addedUpdate);
+      assert.deepEqual(olderViewerHolders(room.doc, added), [], `${label}: session-added wall starts edge-free`);
+      assert.deepEqual(containmentRecordParents(room.doc, added), [s0], `${label}: starts on Level 0`);
+      for (const update of updates) roomYjs.applyUpdate(room.doc, update);
+      assert.deepEqual(olderViewerHolders(room.doc, added), [], `${label}: live reconciliation writes no tree edge`);
+      assert.deepEqual(containmentRecordParents(room.doc, added), [s1], `${label}: winning containment record stays`);
+      assert.equal(collab.getEntity(room.doc, rel2), undefined, `${label}: emptied losing containment record deleted`);
+      assert.deepEqual(
+        olderViewerHolders(room.doc, added, collab.readableSnapshot(collab.snapshotToIfcx(room.doc), room.doc)),
+        [s1],
+        `${label}: readable snapshot agrees`,
+      );
+      assert.deepEqual(await stepContainmentStoreys(room.modelId, 'Added'), ['Level 1'], `${label}: live STEP export`);
+      leaveRoom();
+    }
+
+    // Original IFCX record-only multi-placement (no session-added record, no edges) stays untouched on live updates.
+    const ifcxWall = roomPath('6wall00000000000000000');
+    const ifcxRel0 = roomPath('8relcon000000000000000'), ifcxRel2 = roomPath('9relcon000000000000000');
+    const ifcxSeed: RoomDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(ifcxSeed, base.update);
+    collab.seedFromIfcx(ifcxSeed, {
+      ...collab.snapshotToIfcx(ifcxSeed),
+      data: [
+        { path: ifcxWall, attributes: { 'bsi::ifc::class': { code: 'IfcWall' }, 'bsi::ifc::prop::Name': 'IfcxDual' } },
+        { path: ifcxRel0, attributes: containmentAttributes(s0, [ifcxWall, roomPath(WALLS.A)]) },
+        { path: ifcxRel2, attributes: containmentAttributes(s2, [ifcxWall]) },
+      ],
+    });
+    const ifcxRoom = await joinRoom(STEP_MULTI, {
+      owner: true,
+      seededRoom: { update: roomYjs.encodeStateAsUpdate(ifcxSeed), blobs: base.blobs },
+    });
+    const peer: RoomDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(peer, roomYjs.encodeStateAsUpdate(ifcxRoom.doc));
+    peer.transact(() => {
+      collab.setAttribute(peer, ifcxRel0, 'bsi::ifc::prop::RelatedElements', [ref(ifcxWall)]);
+    });
+    roomYjs.applyUpdate(ifcxRoom.doc, roomYjs.encodeStateAsUpdate(peer));
+    assert.deepEqual(olderViewerHolders(ifcxRoom.doc, ifcxWall), [], 'IFCX record-only wall stays edge-free');
+    assert.deepEqual(containmentRecordParents(ifcxRoom.doc, ifcxWall), [s0, s2], 'IFCX original multi-placement preserved');
+    assert.deepEqual(containmentRecordParents(asRead(ifcxRoom.doc), ifcxWall), [s0, s2], 'IFCX readable snapshot preserves both');
+  });
+
+  it('follows a subsequent older-viewer record-only move after another peer reconciles a concurrent move', async () => {
+    const base = await seedBase(STEP_MULTI);
+    const wallA = roomPath(WALLS.A);
+    const [s1, s3] = ['Level 1', 'Level 3'].map((name) => roomPath(STOREYS[name]));
+    const u1 = await recordEditorMove(STEP_MULTI, base, LOWER, UPPER, 100);
+    const u2 = await recordEditorMove(STEP_MULTI, base, LOWER, TOP, 200);
+
+    // A third peer (distinct clientID from both movers) reconciles the concurrent moves onto Level 1.
+    const room = await joinRoom(STEP_MULTI, { owner: true, seededRoom: base });
+    room.doc.clientID = 300;
+    roomYjs.applyUpdate(room.doc, u1);
+    roomYjs.applyUpdate(room.doc, u2);
+    assert.deepEqual(olderViewerHolders(room.doc, wallA), [s1], 'reconciled tree puts A on Level 1');
+    const [winningRecord, ...extra] = recordsOf(room.doc, wallA);
+    assert.ok(winningRecord, 'winning containment record exists');
+    assert.equal(extra.length, 0, 'one containment record remains after reconciliation');
+    assert.equal(winningRecord.parent, s1, 'winning containment record points to Level 1');
+
+    // An older viewer (writes no tree edges) syncs the reconciled room, then moves A to Level 3 via RelatingStructure only.
+    const olderPeer: RoomDoc = collab.createCollabDoc();
+    olderPeer.clientID = 400;
+    roomYjs.applyUpdate(olderPeer, roomYjs.encodeStateAsUpdate(room.doc));
+    olderPeer.transact(() => {
+      collab.setAttribute(olderPeer, winningRecord.path, 'bsi::ifc::prop::RelatingStructure', ref(s3));
+    });
+    const olderMove = roomYjs.encodeStateAsUpdate(olderPeer);
+
+    // Both a read-only snapshot reader before live cleanup and the live editor follow the older viewer to Level 3.
+    const unread: RoomDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(unread, roomYjs.encodeStateAsUpdate(room.doc));
+    roomYjs.applyUpdate(unread, olderMove);
+    assert.deepEqual(olderViewerHolders(asRead(unread), wallA), [s3], 'readableSnapshot follows older-viewer move');
+    assert.deepEqual(containmentRecordParents(asRead(unread), wallA), [s3], 'readableSnapshot keeps Level 3 record');
+
+    roomYjs.applyUpdate(room.doc, olderMove);
+    assert.deepEqual(olderViewerHolders(room.doc, wallA), [s3], 'live reconciliation moves tree edge to Level 3');
+    assert.deepEqual(containmentRecordParents(room.doc, wallA), [s3], 'live reconciliation keeps Level 3 record');
+    assert.equal(storeyOf(await room.late(), 'A'), '3', 'late joiner tree + IFCX agree on Level 3');
+    assert.deepEqual(await stepContainmentStoreys(room.modelId, 'A'), ['Level 3'], 'live STEP export agrees on Level 3');
   });
 });

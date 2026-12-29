@@ -36,12 +36,13 @@ interface Plan {
   readonly keep: Array<Edge & { readonly child: string }>;
   readonly cut: Edge[];
   readonly records: RecordEdit[];
+  readonly restamp: Array<{ readonly path: string; readonly value: unknown }>;
 }
 
 const RELATING = `${PROPERTY}RelatingStructure`;
 
 function planFor(index: RoomTreeIndex, { touched, named }: TreeDelta): Plan {
-  const plan: Plan = { keep: [], cut: [], records: [] };
+  const plan: Plan = { keep: [], cut: [], records: [], restamp: [] };
   const leaving = new Map<TreeRecord, Set<string>>(), created: RecordEdit[] = [], taken = new Set<string>(), followed = new Set<string>();
   const recordOnlyCache = new Map<TreeRecord, boolean>();
   const isRecordOnly = (record: TreeRecord): boolean => {
@@ -60,7 +61,17 @@ function planFor(index: RoomTreeIndex, { touched, named }: TreeDelta): Plan {
     const records = index.recordsOf(child), holders = new Set(held.keys()), lost = held.size === 0;
     // Two people can each remove the edge that the other keeps. The records still say where the element was put.
     if (lost && index.wasMoved(child)) for (const { contains, parent } of records) if (contains && parent !== undefined) holders.add(parent);
-    if (holders.size === 0) continue;
+    if (holders.size === 0) {
+      // One added in the session has no edge: its records alone say where it is.
+      const contained = records.filter(({ contains }) => contains);
+      if (contained.length >= 2 && contained.some(({ path }) => index.rules.isAdded(path))) {
+        const place = smallest(contained.flatMap(({ parent }) => parent ?? []));
+        for (const record of contained) {
+          if (record.parent !== place) leaving.set(record, (leaving.get(record) ?? new Set<string>()).add(child));
+        }
+      }
+      continue;
+    }
     let place = smallest(holders);
     if (lost || holders.size > 1) {
       if (!index.wasMoved(child)) continue;
@@ -69,6 +80,8 @@ function planFor(index: RoomTreeIndex, { touched, named }: TreeDelta): Plan {
       // Written anew, so that someone who removes an older copy of it at the same time does not leave the element nowhere.
       plan.keep.push({ holder: place, name: kept, child });
       for (const [holder, own] of held) for (const name of own) if (holder !== place || name !== kept) plan.cut.push({ holder, name });
+      // Re-stamp winning containment records alongside the rewritten edge so subsequent older-viewer moves match it.
+      for (const { path, contains, parent } of records) if (contains && parent === place) followed.add(path);
     }
     // Someone whose viewer writes no edges moved it since: the tree follows. Their record is written anew along with the
     // edge, so that the next such move shows that it came after this one too.
@@ -110,7 +123,7 @@ function planFor(index: RoomTreeIndex, { touched, named }: TreeDelta): Plan {
     // A relationship of nothing is no valid record, and later moves are refused for a model that has one.
     plan.records.push(left.length === 0 ? { kind: 'delete', path } : { kind: 'set', path, name: listed, value: left });
   }
-  for (const path of followed) plan.records.push({ kind: 'set', path, name: RELATING, value: index.attribute(path, RELATING) });
+  for (const path of followed) plan.restamp.push({ path, value: index.attribute(path, RELATING) });
   plan.records.push(...created);
   return plan;
 }
@@ -126,7 +139,7 @@ interface RoomTreeReconcileOptions {
   readonly resolve: RoomEntityResolver;
 }
 
-function writePlan(doc: RoomDoc, { keep, cut, records }: Plan, { tree, docApi }: RoomTreeReconcileOptions): void {
+function writePlan(doc: RoomDoc, { keep, cut, records, restamp }: Plan, { tree, docApi }: RoomTreeReconcileOptions): void {
   doc.transact(() => {
     for (const { holder, name, child } of keep) tree.setChild(doc, holder, name, child);
     for (const { holder, name } of cut) tree.removeChild(doc, holder, name);
@@ -140,6 +153,7 @@ function writePlan(doc: RoomDoc, { keep, cut, records }: Plan, { tree, docApi }:
         attributes: { 'bsi::ifc::class': { code: CONTAINMENT_CLASS, uri: ifcClassUri(CONTAINMENT_CLASS) }, ...edit.attributes },
       });
     }
+    for (const { path, value } of restamp) docApi.setAttribute(doc, path, RELATING, value);
   }, TREE_RECONCILE_ORIGIN);
 }
 
@@ -178,7 +192,7 @@ function watchRoomTreeReconcile(doc: RoomDoc, options: RoomTreeReconcileOptions)
     // One's own edits have the tree and the records right already, this one's included.
     if (local || !options.isReady()) return;
     const plan = planFor(index, delta);
-    if (plan.keep.length + plan.cut.length + plan.records.length > 0 && options.canEdit()) writePlan(doc, plan, options);
+    if (plan.keep.length + plan.cut.length + plan.records.length + plan.restamp.length > 0 && options.canEdit()) writePlan(doc, plan, options);
     showRecords(doc, delta.replaced, plan.records, options);
   };
   entities.observeDeep(observer);

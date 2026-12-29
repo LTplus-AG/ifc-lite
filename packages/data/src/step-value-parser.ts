@@ -6,55 +6,75 @@
  * Schema-agnostic STEP (ISO 10303-21) value parsing helpers.
  */
 
-import { decodeStepStringLiteral, splitStepTopLevel } from '@ifc-lite/encoding';
+import { decodeStepStringLiteral, splitStepTopLevel, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { isCompleteStepNumericLiteral } from './step-numeric-literal.js';
 import type { StepValue } from './step-serializers.js';
 
-/**
- * Parse a STEP value from string
- */
-export function parseStepValue(str: string): StepValue {
-  str = str.trim();
+/** Hard bound on nested STEP list parsing so hostile `((...))` inputs stay O(N) and never overflow the stack. */
+const MAX_STEP_LIST_DEPTH = 256;
 
-  // Null
-  if (str === '$') {
-    return null;
+/** Whether `str` (already starting with `(` and ending with `)`) is one parenthesized list rather than `(1),(2)`. */
+function isSingleParenthesizedList(str: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (ch === "'") {
+      const close = stepStringLiteralEnd(str, i);
+      if (close < 0) return false;
+      i = close - 1;
+    } else if (ch === '/' && str[i + 1] === '*') {
+      const close = str.indexOf('*/', i + 2);
+      if (close < 0) return false;
+      i = close + 1;
+    } else if (ch === '(') {
+      depth++;
+    } else if (ch === ')') {
+      depth--;
+      if (depth === 0) return i === str.length - 1;
+    }
   }
+  return false;
+}
 
-  // Derived
-  if (str === '*') {
-    return '*';
-  }
+/** Split the members of a verified `(...)` STEP list. */
+function splitStepListMembers(str: string): string[] {
+  const inner = str.substring(1, str.length - 1).trim();
+  if (inner === '') return [];
+  const parts = splitStepTopLevel(inner);
+  if (parts[parts.length - 1] === '') parts.pop();
+  return parts;
+}
 
-  // Boolean
-  if (str === '.T.') {
-    return true;
-  }
-  if (str === '.F.') {
-    return false;
-  }
-  if (str === '.U.') {
-    return null; // Unknown/indeterminate
-  }
+/** Parse a non-list STEP token (or return `undefined` when it is a valid `(...)` list to expand). */
+function parseStepAtom(str: string): StepValue | undefined {
+  if (str === '$') return null;
+  if (str === '*') return '*';
+  if (str === '.T.') return true;
+  if (str === '.F.') return false;
+  if (str === '.U.') return null;
 
-  // Entity reference
+  // Entity reference: `#<digits>` only (reject `#`, `#abc`, `#12abc`, `#-5`).
   if (str.startsWith('#')) {
-    return { ref: parseInt(str.substring(1), 10) };
+    if (/^#[0-9]+$/.test(str)) {
+      const id = Number(str.substring(1));
+      if (Number.isSafeInteger(id)) return { ref: id };
+    }
+    return str;
   }
 
-  // Enum
-  if (str.startsWith('.') && str.endsWith('.')) {
+  // Enum: `.NAME.` with at least one character and no interior dots.
+  if (str.length >= 3 && str.startsWith('.') && str.endsWith('.') && str.indexOf('.', 1) === str.length - 1) {
     return { enum: str.substring(1, str.length - 1) };
   }
 
-  // String
-  if (str.startsWith("'") && str.endsWith("'")) {
+  // String: outer quotes must belong to one complete STEP string literal (`'a','b'` stays raw).
+  if (str.length >= 2 && str.startsWith("'") && str.endsWith("'") && stepStringLiteralEnd(str, 0) === str.length) {
     return unescapeStepString(str.substring(1, str.length - 1));
   }
 
-  // List
-  if (str.startsWith('(') && str.endsWith(')')) {
-    return parseStepList(str);
+  // List: defer to the iterative expander when the opening `(` matches the final `)`.
+  if (str.length >= 2 && str.startsWith('(') && str.endsWith(')') && isSingleParenthesizedList(str)) {
+    return undefined;
   }
 
   // Number: only a whole STEP literal. `parseFloat` reads a prefix, so `1.52.3`
@@ -67,28 +87,46 @@ export function parseStepValue(str: string): StepValue {
     if (Number.isFinite(num)) return num;
   }
 
-  // Unknown
   return str;
 }
 
 /**
- * Parse a STEP list. Members split through `splitStepTopLevel` (@ifc-lite/encoding),
- * which respects paren/bracket nesting, string literals (`('a,b','c')`) and
- * `/* ... *\/` comments.
+ * Parse a STEP value from string. Lists expand iteratively up to
+ * {@link MAX_STEP_LIST_DEPTH} so deeply nested parentheses cannot overflow the
+ * call stack.
  */
-function parseStepList(str: string): StepValue[] {
-  // Remove outer parentheses
-  const inner = str.substring(1, str.length - 1).trim();
-  if (inner === '') {
-    return [];
+export function parseStepValue(raw: string): StepValue {
+  const trimmed = raw.trim();
+  const atom = parseStepAtom(trimmed);
+  if (atom !== undefined) return atom;
+
+  const root: StepValue[] = [];
+  const stack: Array<{ target: StepValue[]; raw: string; depth: number }> = [
+    { target: root, raw: trimmed, depth: 0 },
+  ];
+
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    const members = splitStepListMembers(frame.raw);
+    frame.target.length = members.length;
+    for (let i = members.length - 1; i >= 0; i--) {
+      const part = members[i].trim();
+      if (frame.depth + 1 >= MAX_STEP_LIST_DEPTH) {
+        frame.target[i] = parseStepAtom(part) ?? part;
+        continue;
+      }
+      const parsed = parseStepAtom(part);
+      if (parsed !== undefined) {
+        frame.target[i] = parsed;
+      } else {
+        const child: StepValue[] = [];
+        frame.target[i] = child;
+        stack.push({ target: child, raw: part, depth: frame.depth + 1 });
+      }
+    }
   }
 
-  // The one shared splitter (#7785): quote-, nesting- and comment-aware. An
-  // empty trailing member is dropped (STEP has no trailing comma); empty
-  // interior members stay.
-  const parts = splitStepTopLevel(inner);
-  if (parts[parts.length - 1] === '') parts.pop();
-  return parts.map(parseStepValue);
+  return root;
 }
 
 /**

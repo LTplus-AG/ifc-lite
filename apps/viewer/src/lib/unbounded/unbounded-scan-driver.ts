@@ -103,8 +103,11 @@ export function runHeadTailScout(file: File, wasmModule: WebAssembly.Module | nu
 
 function collectScan(options: ScanOptions, folder?: string): Promise<ScanCompletePayload> {
   const { file, scout, worker, signal, opfs, onProgress } = options;
-  const { rtcZup, needsShift, lengthScale, lengthUnitRefused } = scout;
-  const frame = { rtcZup, needsShift, lengthScale, ...(lengthUnitRefused && { lengthUnitRefused }) };
+  const { rtcZup, needsShift, lengthScale, lengthUnitRefused, lengthUnitPending } = scout;
+  const frame = {
+    rtcZup, needsShift, lengthScale,
+    ...(lengthUnitRefused && { lengthUnitRefused }), ...(lengthUnitPending && { lengthUnitPending }),
+  };
   let inFlight = 0;
   let scanned = 0;
   let entities = 0;
@@ -168,8 +171,9 @@ function collectScan(options: ScanOptions, folder?: string): Promise<ScanComplet
           (entities > 0 && !result.blocks.count) ||
           !Number.isSafeInteger(result.totalProducts) || result.totalProducts < 0 || result.totalProducts > entities ||
           (result.totalProducts > 0 && !result.tiles.length) ||
-          result.stripeHashes.length !== expectedStripeCount(file.size) || Boolean(result.shadowedRecords) !== replaying ||
-          (Boolean(result.unresolvedDuplicates) && replaying)) {
+          result.stripeHashes.length !== expectedStripeCount(file.size) ||
+          Boolean(result.shadowedRecords || lengthUnitPending) !== replaying ||
+          Boolean(result.replayUnits) !== replaying || (replaying && result.unresolvedDuplicates)) {
         throw new Error('Incomplete IFC scan');
       }
       complete = result;
@@ -261,7 +265,7 @@ export async function driveFullBackgroundScan(options: ScanOptions): Promise<Sca
     signal.throwIfAborted();
     options.onProgress?.(loadPhase('unboundedMergeIndex'), 96);
     signal.throwIfAborted();
-    const blob = result.shadowedRecords ? null : options.takeWindow0Blob?.();
+    const blob = result.replayUnits ? null : options.takeWindow0Blob?.();
     if (blob) await opfs.writeCachedTile(0, blob);
     signal.throwIfAborted();
     const payload = coldPayload(options, result);

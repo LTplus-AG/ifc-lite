@@ -14,8 +14,10 @@ import { parseRefList, splitStepArgs, unescapeStepString, type DecodedStepRecord
 export interface ScoutUnitScales {
   lengthScale: number;
   planeAngleToRadians: number;
-  /** The length unit is declared, but a conversion factor is unusable, so the size of the model is unknown. */
+  /** The length unit is declared, but a conversion factor is unusable or its units lead to no metre, so the size of the model is unknown. */
   lengthUnitRefused: boolean;
+  /** The scout needs the full index to settle the project or a length reference. */
+  lengthUnitPending?: true;
   /** What the parser assumed about these units, for instance about an SI prefix that IFC does not define (#14565). */
   unitReports: string[];
 }
@@ -107,8 +109,10 @@ export function declaredUnitScale(records: ReadonlyMap<number, UnitRecord>, proj
   return guessed ? undefined : angle;
 }
 
-/** @param whole The records are those of the whole file, so a missing one is missing in the file. */
-export function scoutUnitScales(found: ReadonlyMap<number, DecodedStepRecord>, whole: boolean): ScoutUnitScales {
+/** Indexed replay has checked every project ID, but without a project it only follows units seeded by the scout. */
+export function scoutUnitScales(
+  found: ReadonlyMap<number, DecodedStepRecord>, coverage: 'windows' | 'whole' | 'indexed',
+): ScoutUnitScales {
   const records = new Map<number, UnitRecord>(found);
   // Records made up here must not get the number of one that the file has, or only names.
   let taken: Set<number> | undefined;
@@ -129,10 +133,12 @@ export function scoutUnitScales(found: ReadonlyMap<number, DecodedStepRecord>, w
   }
   // Without the project, every assignment counts, and without one of those every unit.
   const known = project !== undefined;
+  const whole = coverage === 'whole' || (coverage === 'indexed' && known);
   const units = (assigned.length ? assigned : loose).map(id => `#${id}`).join(',');
   const root = project ?? add('IFCPROJECT', `($,$,$,$,$,$,$,$,#${add('IFCUNITASSIGNMENT', `((${units}))`)})`);
 
   let source = new RecordSource(records);
+  let usedNameAtGap = false;
   /** One read of the parser. A gap below a unit with a name gives that unit the size its name tells, and reads again. */
   const read = <T>(reader: (bytes: Uint8Array, index: ReturnType<RecordSource['index']>, project: number) => T): T => {
     for (;;) {
@@ -142,6 +148,7 @@ export function scoutUnitScales(found: ReadonlyMap<number, DecodedStepRecord>, w
         const unit = error instanceof GapBelowNamedUnit ? error.unit : undefined;
         const named = unit && sizeByName(unit);
         if (!named) throw error;
+        usedNameAtGap = true;
         const si = add('IFCSIUNIT', `(*,.${named.kind}.,$,$)`);
         const factor = add('IFCMEASUREWITHUNIT', `(IFCRATIOMEASURE(${named.size}),#${si})`);
         records.set(unit.expressId, { ...unit, body: `($,.${named.kind}.,'BY NAME',#${factor})` });
@@ -151,10 +158,21 @@ export function scoutUnitScales(found: ReadonlyMap<number, DecodedStepRecord>, w
   };
   const unitReports: string[] = [];
   const report = (message: string) => { unitReports.push(message); };
-  // This one also writes its report to the console.
-  const length = read((bytes, index, id) => resolveLengthUnit(bytes, index, id, report));
-  // The reader stops at the first length unit and its chain at the first gap, so a chain with a gap ends with one.
-  const lengthGap = !whole && source.lastMissed;
+  let lengthReport: string | undefined;
+  let lengthWarning: string | undefined;
+  const length = read((bytes, index, id) => resolveLengthUnit(bytes, index, id,
+    message => { lengthReport = message; }, message => { lengthWarning = message; }));
+  // A synthetic assignment can resolve without a single miss while the real project lies between the windows.
+  const missingProject = coverage === 'windows' && !known;
+  // Indexed replay checked the assignment's references, so a skipped sibling cannot
+  // override a declared length. A scale inferred by name at a gap is still provisional.
+  const pendingMiss = source.missed && (coverage === 'windows' || length.source !== 'declared');
+  const lengthPending = missingProject || (!whole && (pendingMiss || usedNameAtGap));
+  const lengthScale = !whole && source.lastMissed ? 1 : length.scale;
+  if (!lengthPending) {
+    if (lengthWarning) console.warn(lengthWarning);
+    if (lengthReport) report(lengthReport);
+  }
   const angle = read((bytes, index, id) => declaredPlaneAngleToRadians(bytes, index, id, message => {
     console.warn(message);
     report(message);
@@ -163,10 +181,11 @@ export function scoutUnitScales(found: ReadonlyMap<number, DecodedStepRecord>, w
   // No angle unit in the project is the radian, but only when all of its units were there to look at.
   const undeclared = known && (whole || !source.missed) ? 1 : UNKNOWN_ANGLE;
   return {
-    lengthScale: lengthGap ? 1 : length.scale,
+    lengthScale,
+    ...(lengthPending && { lengthUnitPending: true as const }),
     planeAngleToRadians: angle === undefined ? undeclared : angleGap ? UNKNOWN_ANGLE : angle,
     // A loose unit need not be the project's.
-    lengthUnitRefused: !lengthGap && (known || assigned.length > 0) && length.unusableFactor === true,
+    lengthUnitRefused: !lengthPending && (known || assigned.length > 0) && length.unusableFactor === true,
     unitReports,
   };
 }

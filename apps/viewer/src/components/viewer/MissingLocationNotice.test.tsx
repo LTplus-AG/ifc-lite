@@ -11,7 +11,7 @@ import { afterEach, test } from 'node:test';
 import { act } from 'react';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { resetFeaturesForTest } from '@/lib/features';
-import { pendingGeorefSectionFocus } from '@/lib/site-context/georef-section-focus';
+import { GEOREF_FOCUS_ATTRIBUTE, pendingGeorefSectionFocus } from '@/lib/site-context/georef-section-focus';
 import { getSiteWorkspaceRequest } from '@/lib/site-workspace/navigation';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { parseIfcBytes } from '@/test/georef-check-fixture';
@@ -62,6 +62,16 @@ const shown = (root: HTMLElement) => notice(root) !== null;
 const notice = (root: HTMLElement) => root.querySelector('[data-testid="missing-location-notice"]');
 const button = (root: HTMLElement, name: string) => [...(notice(root)?.querySelectorAll('button') ?? [])]
   .find(element => element.textContent?.trim() === name || element.getAttribute('aria-label') === name);
+/**
+ * The Site panel loads lazily: on the first click the focus request stays pending
+ * while its chunk loads; once cached, GeorefEmptyState mounts inside `click()` and
+ * consumes the request onto `[data-georef-focus]`.
+ */
+const focusedAddGeoref = (root: HTMLElement, modelId: string): boolean => {
+  const pending = pendingGeorefSectionFocus();
+  if (pending) return pending.modelId === modelId && pending.section === 'addGeoref';
+  return root.querySelector(`[${GEOREF_FOCUS_ATTRIBUTE}]`) !== null;
+};
 
 test('a file without a location gets a hint that leads to Site → Location', async () => {
   const root = renderViewerLayout();
@@ -73,7 +83,7 @@ test('a file without a location gets a hint that leads to Site → Location', as
   assert.ok(add.tabIndex >= 0 && !add.disabled, 'the keyboard reaches it');
   click(add);
   assert.deepEqual([getSiteWorkspaceRequest().tab, getSiteWorkspaceRequest().modelId], ['location', 'plain']);
-  assert.equal(pendingGeorefSectionFocus()?.section, 'addGeoref');
+  assert.equal(focusedAddGeoref(root, 'plain'), true, 'Add georeferencing is focused or queued');
   assert.equal(shown(root), false, 'a hint that was followed is done');
 });
 
@@ -139,7 +149,7 @@ test('switching the active or selected unlocated model updates which model Add l
   assert.ok(add, 'the way to add a location is offered');
   click(add);
   assert.deepEqual([getSiteWorkspaceRequest().tab, getSiteWorkspaceRequest().modelId], ['location', 'second']);
-  assert.equal(pendingGeorefSectionFocus()?.section, 'addGeoref');
+  assert.equal(focusedAddGeoref(root, 'second'), true, 'Add georeferencing is focused or queued for the active model');
 });
 
 test('switching selectedModelId when no model is active updates which unlocated model Add location opens', async () => {
@@ -150,5 +160,5 @@ test('switching selectedModelId when no model is active updates which unlocated 
   assert.ok(add, 'the way to add a location is offered');
   click(add);
   assert.deepEqual([getSiteWorkspaceRequest().tab, getSiteWorkspaceRequest().modelId], ['location', 'second']);
-  assert.equal(pendingGeorefSectionFocus()?.section, 'addGeoref');
+  assert.equal(focusedAddGeoref(root, 'second'), true, 'Add georeferencing is focused or queued for the selected model');
 });

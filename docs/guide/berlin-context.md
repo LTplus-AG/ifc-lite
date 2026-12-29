@@ -46,10 +46,14 @@ returned identical payload digests.
 Forced WCS failure loaded the small DGM from one official XYZ archive with all
 20,800 samples.
 
-All LoD2 runs retained usable geometry and reported partial coverage. The
-shared parser rejected some source polygons at its relative planarity
+All LoD2 runs retained usable geometry and reported partial coverage. In these
+runs the shared parser still rejected source polygons at its relative planarity
 tolerance of `1e-6`, and some building parents had no renderable surfaces.
-Source geometry is left unaltered. Per-surface diagnostic ledgers remain
+
+Berlin publishes its coordinates in millimetres, and that rounding alone bends
+many roofs by more than this tolerance. The parser now keeps a surface if the
+rounding explains the bend, and still reports the others. The triangle counts
+above are from before this change. Source geometry is left unaltered. Per-surface diagnostic ledgers remain
 transient in the worker; snapshots retain display ranges, source attributes,
 observed surface counts and bounded diagnostics.
 

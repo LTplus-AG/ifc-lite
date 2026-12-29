@@ -160,22 +160,39 @@ function createSpatialNode(
   return { node, spatialNode, nodeClass };
 }
 
-const MAX_DUPLICATE_SPATIAL_EXPANSIONS = 1_024;
-
-interface BuildFrame {
-  node: ComposedNode;
-  spatialNode: SpatialNode;
-  nodeClass: string | undefined;
-  pathKey: string;
-  childIter: Iterator<[string, ComposedNode]>;
-  elementIds: Set<number>;
-  visitedElements: Set<string>;
+/**
+ * Collect spatial children listed directly under an IfcBuildingStorey so indirect
+ * paths (e.g. storeyA -> zone -> room) never steal a room that has a direct storey parent.
+ */
+function findDirectStoreySpatialChildren(
+  rootNode: ComposedNode,
+  types: ReadonlyMap<string, string>,
+): Set<string> {
+  const direct = new Set<string>();
+  const seen = new Set<string>([rootNode.path]);
+  const queue: ComposedNode[] = [rootNode];
+  for (let head = 0; head < queue.length; head++) {
+    const node = queue[head];
+    const isStorey = ifcClassCode(node) === 'IfcBuildingStorey';
+    for (const child of node.children.values()) {
+      if (types.has(child.path)) continue;
+      const code = ifcClassCode(child);
+      if (!code || !SPATIAL_TYPES.has(code)) continue;
+      if (isStorey) direct.add(child.path);
+      if (!seen.has(child.path)) {
+        seen.add(child.path);
+        queue.push(child);
+      }
+    }
+  }
+  return direct;
 }
 
 /**
- * Build a SpatialNode tree iteratively from a root ComposedNode.
- * Tracks active ancestors to break cycles and bounds repeated spatial DAG expansions
- * while preserving direct-parent containment semantics for shared rooms/spaces.
+ * Build a SpatialNode tree iteratively (BFS) from a root ComposedNode.
+ * Each spatial node is claimed at most once (eliminating cycles and exponential DAGs),
+ * with direct IfcBuildingStorey containment taking precedence over indirect nesting
+ * regardless of sibling insertion order.
  */
 function buildSpatialNode(
   rootNode: ComposedNode,
@@ -184,51 +201,38 @@ function buildSpatialNode(
   siblingEdgeNames: ReadonlyMap<string, ReadonlySet<string>>,
   types: ReadonlyMap<string, string>,
 ): SpatialNode {
+  const directStoreyChildren = findDirectStoreySpatialChildren(rootNode, types);
   const root = createSpatialNode(rootNode, pathToId, incomingEdgeNames, siblingEdgeNames);
-  const activeAncestors = new Set<string>([rootNode.path]);
-  const seenSpatial = new Set<string>([rootNode.path]);
-  let duplicateSpatial = 0;
-  const stack: BuildFrame[] = [{
-    ...root, pathKey: rootNode.path, childIter: rootNode.children.entries(),
-    elementIds: new Set(), visitedElements: new Set(),
-  }];
+  const claimedSpatial = new Set<string>([rootNode.path]);
+  const queue = [root];
 
-  while (stack.length > 0) {
-    const top = stack[stack.length - 1];
-    const next = top.childIter.next();
-    if (next.done) {
-      top.spatialNode.elements = [...top.elementIds];
-      activeAncestors.delete(top.pathKey);
-      stack.pop();
-      continue;
-    }
+  for (let head = 0; head < queue.length; head++) {
+    const current = queue[head];
+    const elementIds = new Set<number>();
+    const visitedElements = new Set<string>();
+    const isStorey = current.nodeClass === 'IfcBuildingStorey';
 
-    const [, child] = next.value;
-    if (types.has(child.path)) continue;
-    const childCode = ifcClassCode(child);
+    for (const child of current.node.children.values()) {
+      if (types.has(child.path)) continue;
+      const childCode = ifcClassCode(child);
 
-    if (childCode && SPATIAL_TYPES.has(childCode)) {
-      const childPath = child.path;
-      if (activeAncestors.has(childPath)) continue;
-      if (seenSpatial.has(childPath)) {
-        if (duplicateSpatial >= MAX_DUPLICATE_SPATIAL_EXPANSIONS) continue;
-        duplicateSpatial++;
+      if (childCode && SPATIAL_TYPES.has(childCode)) {
+        const childPath = child.path;
+        if (claimedSpatial.has(childPath)) continue;
+        if (!isStorey && directStoreyChildren.has(childPath)) continue;
+        claimedSpatial.add(childPath);
+        const childEntry = createSpatialNode(child, pathToId, incomingEdgeNames, siblingEdgeNames);
+        current.spatialNode.children.push(childEntry.spatialNode);
+        queue.push(childEntry);
+      } else if (current.nodeClass === 'IfcSpace' && isSpaceBoundaryRelationshipClass(childCode)) {
+        collectSpaceBoundaryElementIds(child, pathToId, elementIds);
       } else {
-        seenSpatial.add(childPath);
+        collectElementIds(child, pathToId, elementIds, visitedElements, types);
+        if (current.nodeClass === 'IfcSpace') collectSpaceBoundaryElementIds(child, pathToId, elementIds);
       }
-      activeAncestors.add(childPath);
-      const childEntry = createSpatialNode(child, pathToId, incomingEdgeNames, siblingEdgeNames);
-      top.spatialNode.children.push(childEntry.spatialNode);
-      stack.push({
-        ...childEntry, pathKey: childPath, childIter: child.children.entries(),
-        elementIds: new Set(), visitedElements: new Set(),
-      });
-    } else if (top.nodeClass === 'IfcSpace' && isSpaceBoundaryRelationshipClass(childCode)) {
-      collectSpaceBoundaryElementIds(child, pathToId, top.elementIds);
-    } else {
-      collectElementIds(child, pathToId, top.elementIds, top.visitedElements, types);
-      if (top.nodeClass === 'IfcSpace') collectSpaceBoundaryElementIds(child, pathToId, top.elementIds);
     }
+
+    current.spatialNode.elements = [...elementIds];
   }
 
   return root.spatialNode;

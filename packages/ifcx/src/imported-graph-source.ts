@@ -7,12 +7,16 @@ import { getNodeLineage, type TraversalFrame } from './traversal.js';
 import { ImportWriter } from './imported-wire.js';
 import { isOccurrenceOf } from './param/type-node.js';
 
+function isFiniteF32(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(Math.fround(value));
+}
+
 function isFiniteTriple(value: unknown): value is [number, number, number] {
   return Array.isArray(value)
     && value.length === 3
-    && typeof value[0] === 'number' && Number.isFinite(value[0])
-    && typeof value[1] === 'number' && Number.isFinite(value[1])
-    && typeof value[2] === 'number' && Number.isFinite(value[2]);
+    && isFiniteF32(value[0])
+    && isFiniteF32(value[1])
+    && isFiniteF32(value[2]);
 }
 
 function isFiniteTripleRows(value: unknown): value is number[][] {

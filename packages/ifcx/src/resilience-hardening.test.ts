@@ -51,15 +51,17 @@ describe('IFCX resilience hardening', () => {
         {
           path: 'proj',
           attributes: { [ATTR.CLASS]: { code: 'IfcProject', uri: '' } },
-          children: { a: 'empty', b: 'flat', c: 'badIdx', d: 'negIdx', e: 'badPt', f: 'badNormal2', g: 'badNormalNaN', h: 'badColor', i: 'good' },
+          children: { a: 'empty', b: 'flat', c: 'badIdx', d: 'negIdx', e: 'badPt', e2: 'hugePt', f: 'badNormal2', g: 'badNormalNaN', g2: 'hugeNormal', h: 'badColor', i: 'good' },
         },
         { path: 'empty', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: '' }, [ATTR.MESH]: {} } },
         { path: 'flat', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: '' }, [ATTR.MESH]: { points: [1, 2, 3], faceVertexIndices: [0, 1, 2] } } },
         { path: 'badIdx', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: '' }, [ATTR.MESH]: { points: VALID_TRIANGLE.points, faceVertexIndices: 'nope' } } },
         { path: 'negIdx', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: '' }, [ATTR.MESH]: { points: VALID_TRIANGLE.points, faceVertexIndices: [0, -1, 2] } } },
         { path: 'badPt', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: '' }, [ATTR.MESH]: { points: [[0, 0], [1, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2] } } },
+        { path: 'hugePt', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: '' }, [ATTR.MESH]: { points: [[1e39, 0, 0], [1, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2] } } },
         { path: 'badNormal2', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: '' }, [ATTR.MESH]: { ...VALID_TRIANGLE, normals: [[0, 1], [0, 1], [0, 1]] } } },
         { path: 'badNormalNaN', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: '' }, [ATTR.MESH]: { ...VALID_TRIANGLE, normals: [[Number.NaN, 0, 1], [0, 1, 0], [0, 0, 1]] } } },
+        { path: 'hugeNormal', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: '' }, [ATTR.MESH]: { ...VALID_TRIANGLE, normals: [[1e39, 0, 0], [0, 1, 0], [0, 0, 1]] } } },
         {
           path: 'badColor',
           attributes: {
@@ -82,11 +84,12 @@ describe('IFCX resilience hardening', () => {
     };
 
     const result = await parseIfcx(toBuffer(file));
-    assert.equal(result.meshes.length, 4);
+    assert.equal(result.meshes.length, 5);
     const byPath = new Map(result.meshes.map((m) => [result.idToPath.get(m.expressId), m]));
+    assert.equal(byPath.has('hugePt'), false);
     assert.deepEqual(byPath.get('badColor')?.color, [0.8, 0.8, 0.8, 1]);
     assert.deepEqual(byPath.get('good')?.color, [0.2, 0.4, 0.6, 0.5]);
-    for (const key of ['badNormal2', 'badNormalNaN']) {
+    for (const key of ['badNormal2', 'badNormalNaN', 'hugeNormal']) {
       const m = byPath.get(key);
       assert.ok(m, `expected mesh for ${key}`);
       assert.equal(m.normals.length, 9);
@@ -130,28 +133,36 @@ describe('IFCX resilience hardening', () => {
       spatialCount++;
       for (const c of cur.children) countStack.push(c);
     }
-    assert.ok(spatialCount <= 1_044, `expected bounded spatial nodes, got ${spatialCount}`);
+    assert.equal(spatialCount, 20);
 
-    // 2c: shared room under storeyA->zone->room and directly under storeyB->room assigns room & wall to storeyB
-    const projS = makeComposedNode('proj', 'IfcProject');
-    const storeyA = makeComposedNode('storeyA', 'IfcBuildingStorey');
-    const storeyB = makeComposedNode('storeyB', 'IfcBuildingStorey');
-    const zone = makeComposedNode('zone', 'IfcSpatialZone');
-    const room = makeComposedNode('room', 'IfcSpace');
-    const wall = makeComposedNode('wall', 'IfcWall');
-    projS.children.set('a', storeyA);
-    projS.children.set('b', storeyB);
-    storeyA.children.set('z', zone);
-    zone.children.set('r', room);
-    storeyB.children.set('r', room);
-    room.children.set('w', wall);
-    const sharedH = buildHierarchy(
-      new Map([['proj', projS], ['storeyA', storeyA], ['storeyB', storeyB], ['zone', zone], ['room', room], ['wall', wall]]),
-      new Map([['proj', 1], ['storeyA', 2], ['storeyB', 3], ['zone', 4], ['room', 5], ['wall', 6]]),
-    );
-    assert.equal(sharedH.elementToStorey.get(5), 3);
-    assert.equal(sharedH.elementToStorey.get(6), 3);
-    assert.deepEqual(sharedH.byStorey.get(3), [6]);
+    // 2c: shared room under storeyA->zone->room and directly under storeyB->room assigns room & wall to storeyB in BOTH orders
+    for (const reverseOrder of [false, true]) {
+      const projS = makeComposedNode('proj', 'IfcProject');
+      const storeyA = makeComposedNode('storeyA', 'IfcBuildingStorey');
+      const storeyB = makeComposedNode('storeyB', 'IfcBuildingStorey');
+      const zone = makeComposedNode('zone', 'IfcSpatialZone');
+      const room = makeComposedNode('room', 'IfcSpace');
+      const wall = makeComposedNode('wall', 'IfcWall');
+      if (reverseOrder) {
+        projS.children.set('b', storeyB);
+        projS.children.set('a', storeyA);
+      } else {
+        projS.children.set('a', storeyA);
+        projS.children.set('b', storeyB);
+      }
+      storeyA.children.set('z', zone);
+      zone.children.set('r', room);
+      storeyB.children.set('r', room);
+      room.children.set('w', wall);
+      const sharedH = buildHierarchy(
+        new Map([['proj', projS], ['storeyA', storeyA], ['storeyB', storeyB], ['zone', zone], ['room', room], ['wall', wall]]),
+        new Map([['proj', 1], ['storeyA', 2], ['storeyB', 3], ['zone', 4], ['room', 5], ['wall', 6]]),
+      );
+      assert.equal(sharedH.elementToStorey.get(5), 3);
+      assert.equal(sharedH.elementToStorey.get(6), 3);
+      assert.deepEqual(sharedH.byStorey.get(3), [6]);
+      assert.deepEqual(sharedH.byStorey.get(2), []);
+    }
 
     // 2d: deep chain + non-finite elevation
     const deepComposed = new Map<string, ComposedNode>();
@@ -179,19 +190,34 @@ describe('IFCX resilience hardening', () => {
   });
 
   it('3. fails fast with RangeError on exponential imported-graph diamond DAGs while permitting valid shared assemblies', async () => {
-    const data: IfcxFile['data'] = [
-      { path: 'proj', attributes: { [ATTR.CLASS]: { code: 'IfcProject', uri: '' } }, children: { d0: 'd0' } },
-    ];
-    const depth = 18;
-    for (let i = 0; i < depth; i++) {
-      data.push({ path: `d${i}`, children: { a: `d${i + 1}`, b: `d${i + 1}` } });
-    }
-    data.push({ path: `d${depth}`, attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: '' }, [ATTR.MESH]: VALID_TRIANGLE } });
+    // Ordinary, invisible, type-node, and cyclic depth-18 diamonds (524,287 visits > 500,000) all fail fast in preflight.
+    const makeDiamond = (variant: 'plain' | 'invisible' | 'type' | 'cyclic'): IfcxFile['data'] => {
+      const depth = 18;
+      const d: IfcxFile['data'] = [
+        { path: 'proj', attributes: { [ATTR.CLASS]: { code: 'IfcProject', uri: '' } }, children: { d0: 'd0' } },
+      ];
+      for (let i = 0; i < depth; i++) {
+        const attrs = i === 0 && variant === 'invisible'
+          ? { [ATTR.VISIBILITY]: { visibility: 'invisible' } }
+          : i === 0 && variant === 'type'
+            ? { [ATTR.CLASS]: { code: 'IfcWallType', uri: '' } }
+            : undefined;
+        d.push({ path: `d${i}`, ...(attrs ? { attributes: attrs } : {}), children: { a: `d${i + 1}`, b: `d${i + 1}` } });
+      }
+      d.push({
+        path: `d${depth}`,
+        attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: '' }, [ATTR.MESH]: VALID_TRIANGLE },
+        ...(variant === 'cyclic' ? { children: { back: 'd0' } } : {}),
+      });
+      return d;
+    };
 
-    await assert.rejects(
-      () => parseIfcx(toBuffer({ header: HEADER, imports: [], schemas: {}, data })),
-      (err: unknown) => err instanceof RangeError && /event budget/.test(err.message),
-    );
+    for (const variant of ['plain', 'invisible', 'type', 'cyclic'] as const) {
+      await assert.rejects(
+        () => parseIfcx(toBuffer({ header: HEADER, imports: [], schemas: {}, data: makeDiamond(variant) })),
+        (err: unknown) => err instanceof RangeError && /event budget/.test(err.message),
+      );
+    }
 
     // Valid shared assembly: 150 walls each placing a 150-part assembly (22,500 distinct meshes) must succeed.
     const parts = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`p${i}`, `part-${i}`]));

@@ -14,7 +14,7 @@ import { ImportReader, ImportWriter } from './imported-wire.js';
 import { sourceGraph, writeNodeSource, resolveImportedColor, validUsdMesh } from './imported-graph-source.js';
 import { IFCX_APPEARANCE, IFCX_IMAGE, createIfcxImageDecoder, decodeIfcxAppearance } from './appearance-wire.js';
 import type { EvaluatedScene } from './param/evaluator.js';
-import { isOccurrenceOf, typeNodes } from './param/type-node.js';
+import { typeNodes } from './param/type-node.js';
 import { ifcClassCode } from './definitions.js';
 
 /** Hard ceilings on graph expansion and host<->kernel events to prevent exponential DAG hangs. */
@@ -24,7 +24,6 @@ const MAX_IMPORT_EVENTS = 2_000_000;
 function assertBoundedExpansion(
   nodes: readonly ComposedNode[],
   indices: ReadonlyMap<ComposedNode, number>,
-  types: ReadonlyMap<string, unknown>,
   edges?: ReadonlyMap<ComposedNode, ReadonlyMap<string, ComposedNode>>,
 ): void {
   const count = nodes.length;
@@ -32,18 +31,15 @@ function assertBoundedExpansion(
   const childrenOf: number[][] = Array.from({ length: count }, () => []);
   for (let i = 0; i < count; i++) {
     const node = nodes[i];
-    const vis = (node.attributes.get(ATTR.VISIBILITY) as { visibility?: unknown } | undefined)?.visibility;
-    if (vis === 'invisible') continue;
-    const isType = types.has(node.path);
     const children = edges?.get(node) ?? node.children;
     for (const child of children.values()) {
-      if (isType && !isOccurrenceOf(child, node.path)) continue;
       const idx = indices.get(child);
       if (idx === undefined) continue;
       childrenOf[i].push(idx);
       inDegree[idx]++;
     }
   }
+  const origInDegree = inDegree.slice();
   const visits = new Float64Array(count);
   const queue: number[] = [];
   for (let i = 0; i < count; i++) {
@@ -64,6 +60,48 @@ function assertBoundedExpansion(
       if (--inDegree[v] === 0) queue.push(v);
     }
   }
+  // If any cycle prevented Kahn's sort from visiting all nodes, bound simple-path expansion iteratively.
+  if (queue.length < count) {
+    const seenAny = new Uint8Array(count);
+    const active = new Uint8Array(count);
+    let dfsVisits = 0;
+    const walkFrom = (start: number) => {
+      const nodeStack: number[] = [start];
+      const nextChild: number[] = [0];
+      active[start] = 1;
+      seenAny[start] = 1;
+      dfsVisits++;
+      while (nodeStack.length > 0) {
+        if (dfsVisits > MAX_IMPORT_VISITS) {
+          throw new RangeError(`Imported geometry traversal exceeded event budget (${MAX_IMPORT_VISITS} visits)`);
+        }
+        const top = nodeStack.length - 1;
+        const u = nodeStack[top];
+        const ci = nextChild[top];
+        const kids = childrenOf[u];
+        if (ci >= kids.length) {
+          active[u] = 0;
+          nodeStack.pop();
+          nextChild.pop();
+          continue;
+        }
+        nextChild[top] = ci + 1;
+        const v = kids[ci];
+        if (active[v]) continue;
+        active[v] = 1;
+        seenAny[v] = 1;
+        dfsVisits++;
+        nodeStack.push(v);
+        nextChild.push(0);
+      }
+    };
+    for (let i = 0; i < count; i++) {
+      if (origInDegree[i] === 0) walkFrom(i);
+    }
+    for (let i = 0; i < count; i++) {
+      if (!seenAny[i]) walkFrom(i);
+    }
+  }
 }
 
 /**
@@ -80,7 +118,7 @@ export function executeImportedGraph(
 ) {
   const { nodes, indices } = sourceGraph(composed, evaluated?.edges);
   const types = typeNodes(composed);
-  assertBoundedExpansion(nodes, indices, types, evaluated?.edges);
+  assertBoundedExpansion(nodes, indices, evaluated?.edges);
   const source = new ImportedSourceDocument();
   const open = new ImportWriter(100).u64(source.store).u64(source.revision).u32(mode).u32(composed.size).u32(nodes.length);
   for (const node of nodes) {

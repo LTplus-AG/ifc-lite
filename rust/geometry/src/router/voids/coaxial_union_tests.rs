@@ -11,6 +11,9 @@ use crate::mesh::Mesh;
 use crate::router::GeometryRouter;
 use nalgebra::{Point2, Point3, Vector3};
 
+#[path = "coaxial_union_budget_tests.rs"]
+mod budget_tests;
+
 impl GeometryRouter {
     /// Test entry to the owned execution's coaxial prism builder.
     fn build_coaxial_prisms(

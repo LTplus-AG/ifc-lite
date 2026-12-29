@@ -99,17 +99,9 @@ export class EntityQuery {
   // ═══════════════════════════════════════════════════════════════
   
   execute(): QueryResultEntity[] {
-    let ids = this.getCandidateIds();
-    ids = this.applyPropertyFilters(ids);
-    
-    if (this.offsetCount > 0) {
-      ids = ids.slice(this.offsetCount);
-    }
-    if (this.limitCount !== null) {
-      ids = ids.slice(0, this.limitCount);
-    }
-    
+    const ids = this.pageIds();
     const results = ids.map(id => new QueryResultEntity(this.store, id, this.includeFlags));
+    if (!this.includeFlags.properties && !this.includeFlags.quantities && !this.includeFlags.geometry) return results;
     
     // Eager load based on flags
     for (const result of results) {
@@ -128,11 +120,7 @@ export class EntityQuery {
   }
   
   async ids(): Promise<number[]> {
-    let ids = this.getCandidateIds();
-    ids = this.applyPropertyFilters(ids);
-    if (this.offsetCount > 0) ids = ids.slice(this.offsetCount);
-    if (this.limitCount !== null) ids = ids.slice(0, this.limitCount);
-    return ids;
+    return this.pageIds();
   }
   
   async count(): Promise<number> {
@@ -161,6 +149,16 @@ export class EntityQuery {
   // PRIVATE
   // ═══════════════════════════════════════════════════════════════
   
+  private pageIds(): number[] {
+    const ids = this.applyPropertyFilters(this.getCandidateIds());
+    const start = this.offsetCount > 0 ? Math.trunc(this.offsetCount) : 0;
+    // A negative limit is relative to the end of the post-offset array.
+    // Keep slice's own coercion for fractional limits, NaN and infinities.
+    if (this.limitCount === null) return start === 0 ? ids : ids.slice(start);
+    if (this.limitCount >= 0) return ids.slice(start, start + Math.trunc(this.limitCount));
+    return ids.slice(start, this.limitCount);
+  }
+
   private getCandidateIds(): number[] {
     if (this.idFilter) return [...this.idFilter];
     if (this.typeFilter || this.unmappedTypeNames.size > 0) {
@@ -274,8 +272,6 @@ export class EntityQuery {
     const psetCache = new Map<number, PropertySet[]>();
     const qsetCache = new Map<number, QuantitySet[]>();
 
-    let filteredIds = ids;
-
     for (const filter of this.propertyFilters) {
       const matches = new Set<number>();
 
@@ -284,7 +280,7 @@ export class EntityQuery {
           matches.add(id);
         }
       } else {
-        for (const id of filteredIds) {
+        for (const id of ids) {
           let psets = psetCache.get(id);
           if (!psets) {
             psets = this.store.getProperties(id);
@@ -308,7 +304,7 @@ export class EntityQuery {
         // No index available: the on-demand path (where the columnar quantity
         // table is empty by construction), or a duck-typed table that does not
         // implement `findByQuantity`.
-        for (const id of filteredIds) {
+        for (const id of ids) {
           if (matches.has(id)) continue;
           let qsets = qsetCache.get(id);
           if (!qsets) {
@@ -319,9 +315,15 @@ export class EntityQuery {
         }
       }
 
-      filteredIds = filteredIds.filter(id => matches.has(id));
+      // getCandidateIds always owns its buffer, including for caller-supplied
+      // ids. Compact after both passes, keeping duplicates and candidate order.
+      let kept = 0;
+      for (const id of ids) {
+        if (matches.has(id)) ids[kept++] = id;
+      }
+      ids.length = kept;
     }
 
-    return filteredIds;
+    return ids;
   }
 }

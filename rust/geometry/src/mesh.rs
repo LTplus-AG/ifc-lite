@@ -230,7 +230,7 @@ impl Mesh {
     /// different non-zero origins, `other` is rebased into self's frame so the
     /// merged positions stay consistent (correct, though large-coordinate if the
     /// origins are far apart — which the pre-transform merge order avoids).
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)] #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn merge(&mut self, other: &Mesh) {
         if other.is_empty() {
             return;
@@ -279,7 +279,7 @@ impl Mesh {
     }
 
     /// Batch merge multiple meshes at once (more efficient than individual merges)
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)] #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn merge_all(&mut self, meshes: &[Mesh]) {
         // Calculate total size needed
         let total_positions: usize = meshes.iter().map(|m| m.positions.len()).sum();
@@ -342,7 +342,7 @@ impl Mesh {
 
     /// Calculate centroid in f64 precision (for RTC offset calculation)
     /// Returns the average of all vertex positions
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)] #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn centroid_f64(&self) -> Point3<f64> {
         if self.is_empty() {
             return Point3::origin();

@@ -28,7 +28,8 @@ use nalgebra::{Matrix4, Point2, Point3, Vector3};
 /// length) so a side wall can always be built. Holes are paired by index; any
 /// pair where either side has fewer than 3 vertices is dropped from both caps
 /// so the mesh stays manifold.
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn extrude_profile_lofted(
     start: &Profile2D,
     end: &Profile2D,

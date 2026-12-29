@@ -110,25 +110,43 @@ fn finish_guarded_partial(
     }
 
     let trial = Execution::new(execution.tessellation_quality);
-    let (base_final, base_tel) = capture(|| {
-        commit_telemetry(&base);
-        match base.outcome.take() {
-            Some((base_mesh, Some(base_rest))) => {
-                trial.run_stages(&super::RESIDUAL_STAGES, base_mesh, &base_rest, element_id)
-            }
-            Some((base_mesh, None)) => {
-                trial.record_host_cut_effect(
-                    element_id,
-                    prism_tris_before,
-                    base_mesh.triangle_count(),
-                    ctx.rect_opening_count(),
-                    prism_bounds,
-                );
-                base_mesh
-            }
-            None => trial.cut_in_host_frame(host.clone(), ctx, element_id),
+    let (base_final, base_tel) = match base.outcome.take() {
+        // Already computed with no residual boolean work: evaluate directly so an
+        // exhausted second-try allowance cannot drop a zero-cost base mesh.
+        Some((base_mesh, None)) => capture(|| {
+            commit_telemetry(&base);
+            trial.record_host_cut_effect(
+                element_id,
+                prism_tris_before,
+                base_mesh.triangle_count(),
+                ctx.rect_opening_count(),
+                prism_bounds,
+            );
+            base_mesh
+        }),
+        base_work => {
+            let residual_pass = base_work.and_then(|(mesh, rest)| rest.map(|r| (mesh, r)));
+            // The base fallback is a second full void pass after the extended pass failed
+            // post-residual validation: give it the bounded second-try allowance so a
+            // discarded extended pass cannot starve it (#14136).
+            let Some(result) = crate::kernel::budget::second_try(0, || {
+                Some(capture(|| {
+                    commit_telemetry(&base);
+                    match residual_pass {
+                        Some((base_mesh, base_rest)) => {
+                            trial.run_stages(&super::RESIDUAL_STAGES, base_mesh, &base_rest, element_id)
+                        }
+                        None => trial.cut_in_host_frame(host.clone(), ctx, element_id),
+                    }
+                }))
+            }) else {
+                commit_telemetry(&ext);
+                ext_rest_tel.commit();
+                return ext_final;
+            };
+            result
         }
-    });
+    };
     let base_open = open_edge_count(&base_final);
     let base_folded = folded_edge_count(&base_final);
     if prefer_base_after_residual(
@@ -151,3 +169,7 @@ fn finish_guarded_partial(
     ext_rest_tel.commit();
     ext_final
 }
+
+#[cfg(test)]
+#[path = "prism_tests.rs"]
+mod tests;

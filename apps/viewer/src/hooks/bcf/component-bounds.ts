@@ -4,9 +4,7 @@
 
 import type { OverlayBBox } from '@ifc-lite/bcf';
 import type { Renderer } from '@ifc-lite/renderer';
-import { storedShapeOutOfPlace } from '@/lib/geometry-backing/stored-flat-evidence';
 import { createPlacedEntityBoundsLookup } from '@/lib/model-placement/selection-bounds';
-import { useViewerStore } from '@/store';
 import type { IdLookupResult } from '../bcfIdLookup';
 
 /**
@@ -15,7 +13,7 @@ import type { IdLookupResult } from '../bcfIdLookup';
  */
 export function bcfComponentBounds(renderer: Pick<Renderer, 'getScene'>, element: IdLookupResult | null): OverlayBBox | null {
   if (!element) return null;
-  const { expressId, modelId } = element, drawn = renderer.getScene().getEntityBoundingBox(expressId);
-  if (drawn || storedShapeOutOfPlace(useViewerStore.getState(), modelId, expressId)) return drawn;
+  const { expressId } = element, drawn = renderer.getScene().getEntityBoundingBox(expressId);
+  if (drawn) return drawn;
   return createPlacedEntityBoundsLookup(null)(expressId);
 }

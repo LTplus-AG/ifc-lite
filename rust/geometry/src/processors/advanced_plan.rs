@@ -27,14 +27,14 @@ fn trace_capped_advanced_brep_face(face_id: u32, error: &Error) {
 pub(crate) struct AdvancedBrepPlan {
     faces: Vec<FaceEntry>,
     rtc_applied: bool,
-    #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+    #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
     entity_id: u32,
 }
 #[derive(Debug, Clone)]
 struct FaceEntry {
     id: u32,
     plan: Option<FacePlan>,
-    #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+    #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
     surface_kind: String,
 }
 
@@ -68,7 +68,7 @@ pub(crate) fn lower_brep(
                 plans.push(FaceEntry {
                     id,
                     plan: None,
-                    #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+                    #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
                     surface_kind: "<unresolved>".to_string(),
                 });
                 continue;
@@ -81,7 +81,7 @@ pub(crate) fn lower_brep(
                 None
             }
         };
-        #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+        #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
         let surface_kind = match &plan {
             Some(plan) => plan.surface_kind().to_owned(),
             None => face
@@ -93,14 +93,14 @@ pub(crate) fn lower_brep(
         plans.push(FaceEntry {
             id,
             plan,
-            #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+            #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
             surface_kind,
         });
     }
     Ok(AdvancedBrepPlan {
         faces: plans,
         rtc_applied: rtc_file_units.is_some(),
-        #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+        #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
         entity_id: entity.id,
     })
 }
@@ -109,7 +109,7 @@ impl AdvancedBrepPlan {
     pub(crate) fn evaluate(self) -> Result<Mesh> {
         let mut mesh = Mesh::new();
         mesh.rtc_applied = self.rtc_applied;
-        #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+        #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
         let mut empty_faces = Vec::new();
         for entry in self.faces {
             let result = entry.plan.map(FacePlan::evaluate);
@@ -129,11 +129,11 @@ impl AdvancedBrepPlan {
                 mesh.indices
                     .extend(indices.into_iter().map(|index| base_idx + index));
             } else {
-                #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+                #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
                 empty_faces.push((entry.id, entry.surface_kind));
             }
         }
-        #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+        #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
         if !empty_faces.is_empty() {
             crate::diag::diag_warn!(
                 { entity_id = self.entity_id, empty_faces = empty_faces.len(),

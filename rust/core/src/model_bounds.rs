@@ -9,7 +9,7 @@
 //! to avoid Float32 precision loss with large coordinates (e.g., Swiss UTM).
 
 use crate::EntityScanner;
-use std::collections::HashSet;
+use rustc_hash::FxHashSet;
 
 /// Model bounds in f64 precision
 #[derive(Debug, Clone)]
@@ -212,8 +212,8 @@ where
     let mut bounds = ModelBounds::new();
     let mut scanner = EntityScanner::new(content);
 
-    // Track which cartesian point IDs are referenced by placements (HashSet for O(1) lookups)
-    let mut placement_point_ids: HashSet<u32> = HashSet::new();
+    // Track which cartesian point IDs are referenced by placements (FxHashSet for O(1) lookups)
+    let mut placement_point_ids: FxHashSet<u32> = FxHashSet::default();
 
     // First pass: find cartesian points referenced by Axis2Placement3D
     while let Some((_id, type_name, start, end)) = scanner.next_entity() {

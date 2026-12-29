@@ -181,15 +181,22 @@ function markReachable(
 ): void {
   if (reachable.has(start.path)) return;
   reachable.add(start.path);
+  if (start.children.size === 0) return;
 
-  const stack: ComposedNode[] = [start];
+  const stack: Array<Iterator<ComposedNode>> = [start.children.values()];
   while (stack.length > 0) {
-    const node = stack.pop();
-    if (!node) continue;
-    for (const child of node.children.values()) {
-      if (reachable.has(child.path)) continue;
-      reachable.add(child.path);
-      stack.push(child);
+    const iter = stack[stack.length - 1];
+    if (!iter) break;
+    const next = iter.next();
+    if (next.done) {
+      stack.pop();
+      continue;
+    }
+    const child = next.value;
+    if (reachable.has(child.path)) continue;
+    reachable.add(child.path);
+    if (child.children.size > 0) {
+      stack.push(child.children.values());
     }
   }
 }

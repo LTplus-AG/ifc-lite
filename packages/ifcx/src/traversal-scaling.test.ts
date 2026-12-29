@@ -4,7 +4,8 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import type { ComposedNode } from './types.js';
+import type { ComposedNode, IfcxFile } from './types.js';
+import { composeIfcx } from './composition.js';
 import {
   collectIncomingEdgeNames,
   findTraversalSeeds,
@@ -47,6 +48,42 @@ describe('traversal linear scaling', () => {
 
     assert.deepStrictEqual(seeds.map((n) => n.path), ['n0']);
     assert.ok(addCalls <= depth * 4, `expected linear Set.add count (<= ${depth * 4}), got ${addCalls}`);
+  });
+
+  it('findTraversalSeeds preserves DFS discovery order across composeIfcx cycle stubs', () => {
+    const file: IfcxFile = {
+      header: {
+        id: 'cycle-stub-order',
+        ifcxVersion: 'ifcx_alpha',
+        dataVersion: '1.0.0',
+        author: 'test',
+        timestamp: '2026-01-01T00:00:00Z',
+      },
+      imports: [],
+      schemas: {},
+      data: [
+        { path: 'A', children: { b: 'B', x: 'X' } },
+        { path: 'B', children: { a: 'A' } },
+        { path: 'X', children: {} },
+        { path: 'P', children: { a: 'A' } },
+        { path: 'R', children: { p: 'P', b: 'B' } },
+      ],
+    };
+
+    const composed = composeIfcx(file);
+    assert.deepStrictEqual(
+      findTraversalSeeds(composed).map((node) => node.path),
+      ['R']
+    );
+
+    const xLineages: string[][] = [];
+    walkComposedFrames(composed, (frame) => {
+      if (frame.node.path === 'X') {
+        xLineages.push(getFrameLineage(frame).map((entry) => entry.node.path));
+      }
+    });
+
+    assert.deepStrictEqual(xLineages, [['R', 'P', 'A', 'X']]);
   });
 
   it('walkComposedFrames backtracks the active path in place in O(N) Set.add calls', () => {

@@ -80,6 +80,7 @@ fn direction(a: Point, b: Point) -> Result<Point, String> {
 fn emit(
     out: &mut PathRings,
     p: &[Point],
+    hole: bool,
     state: &PdfVectorGraphicsState,
     remaining: &mut u64,
 ) -> Result<(), String> {
@@ -91,14 +92,12 @@ fn emit(
         .iter()
         .map(|p| point(state.model_metres_from_path, *p))
         .collect::<Result<_, _>>()?;
-    let a = ring[0];
-    let area = (1..ring.len() - 1)
-        .map(|i| cross(sub(ring[i], a), sub(ring[i + 1], a)))
-        .sum::<f64>();
+    let area = signed_area(&ring);
     if !area.is_finite() || area == 0. {
         return Err("PDF stroke outline collapses at model precision".into());
     }
-    if area < 0. {
+    // Normalize winding in model space, including reflected transforms.
+    if (area < 0.) != hole {
         ring.reverse();
     }
     out.rings.push(ring);
@@ -149,10 +148,14 @@ fn join(
     }
 }
 fn signed_area(p: &[Point]) -> f64 {
-    (1..p.len() - 1)
-        .map(|i| cross(sub(p[i], p[0]), sub(p[i + 1], p[0])))
+    let Some((&origin, rest)) = p.split_first() else {
+        return 0.;
+    };
+    rest.windows(2)
+        .map(|pair| cross(sub(pair[0], origin), sub(pair[1], origin)))
         .sum()
 }
+
 fn outline(
     points: &[Point],
     closed: bool,
@@ -193,9 +196,8 @@ fn outline(
             return Err("PDF stroke join is numerically unresolved".into());
         }
     }
-    let mut sides = Vec::with_capacity(2);
-    for side in [1., -1.] {
-        let mut edge = vec![];
+    let mut sides = [Vec::new(), Vec::new()];
+    for (edge, side) in sides.iter_mut().zip([1., -1.]) {
         // The first and last outline point at each vertex: a join's ends, or
         // the cap point itself. Each join (and its round-join arc budget) is
         // computed once and then read by the advance check below.
@@ -235,46 +237,63 @@ fn outline(
                 return Err("PDF stroke width collapses an offset segment".into());
             }
         }
-        sides.push(edge);
     }
     if closed {
-        super::stroke_topology::qualify(&sides, remaining)?;
-        let source_area = signed_area(points);
-        if source_area == 0. {
-            return Err("PDF closed stroke has unresolved orientation".into());
-        }
-        let inner = usize::from(source_area < 0.);
-        for (i, edge) in sides.iter().enumerate() {
-            if signed_area(edge) * source_area <= 0. {
-                return Err("PDF stroke offset collapses or reverses its boundary".into());
-            }
-            emit(out, edge, state, remaining)?;
-            // emit normalizes metric winding; the inner boundary is a hole.
-            if i == inner {
-                out.rings.last_mut().unwrap().reverse();
-            }
-        }
+        emit_closed(points, &sides, state, out, remaining)
     } else {
-        let mut edge = sides.remove(0);
-        let other = sides.remove(0);
-        if state.line_cap == 1 {
-            let end = *points.last().unwrap();
-            let cap = arc(end, *edge.last().unwrap(), -std::f64::consts::PI, state, tolerance, remaining)?;
-            let interior = cap.len().saturating_sub(2);
-            edge.extend(cap.into_iter().skip(1).take(interior));
+        emit_open(points, sides, state, out, remaining, tolerance)
+    }
+}
+
+fn emit_closed(
+    points: &[Point],
+    sides: &[Ring2D; 2],
+    state: &PdfVectorGraphicsState,
+    out: &mut PathRings,
+    remaining: &mut u64,
+) -> Result<(), String> {
+    super::stroke_topology::qualify(sides, remaining)?;
+    let source_area = signed_area(points);
+    if source_area == 0. {
+        return Err("PDF closed stroke has unresolved orientation".into());
+    }
+    let inner = usize::from(source_area < 0.);
+    for (i, edge) in sides.iter().enumerate() {
+        if signed_area(edge) * source_area <= 0. {
+            return Err("PDF stroke offset collapses or reverses its boundary".into());
         }
-        edge.extend(other.iter().rev().copied());
-        if state.line_cap == 1 {
-            let start = points[0];
-            let cap = arc(start, other[0], -std::f64::consts::PI, state, tolerance, remaining)?;
-            let interior = cap.len().saturating_sub(2);
-            edge.extend(cap.into_iter().skip(1).take(interior));
-        }
-        super::stroke_topology::qualify(std::slice::from_ref(&edge), remaining)?;
-        emit(out, &edge, state, remaining)?;
+        emit(out, edge, i == inner, state, remaining)?;
     }
     Ok(())
 }
+
+fn emit_open(
+    points: &[Point],
+    [mut edge, other]: [Ring2D; 2],
+    state: &PdfVectorGraphicsState,
+    out: &mut PathRings,
+    remaining: &mut u64,
+    tolerance: f64,
+) -> Result<(), String> {
+    let [start, .., end] = points else {
+        return Err("PDF stroke has a degenerate subpath".into());
+    };
+    let mut append_cap = |edge: &mut Ring2D, centre| -> Result<(), String> {
+        if state.line_cap == 1 {
+            let tip = *edge.last().ok_or("PDF stroke cap has no outline point")?;
+            let cap = arc(centre, tip, -std::f64::consts::PI, state, tolerance, remaining)?;
+            let interior = cap.len().saturating_sub(2);
+            edge.extend(cap.into_iter().skip(1).take(interior));
+        }
+        Ok(())
+    };
+    append_cap(&mut edge, *end)?;
+    edge.extend(other.into_iter().rev());
+    append_cap(&mut edge, *start)?;
+    super::stroke_topology::qualify(std::slice::from_ref(&edge), remaining)?;
+    emit(out, &edge, false, state, remaining)
+}
+
 pub(super) fn rings(
     commands: &[f64],
     close_last: bool,
@@ -286,11 +305,11 @@ pub(super) fn rings(
     if state.line_width <= 0. {
         return Err("Planner invariant: the interpreter must omit strokes without positive width".into());
     }
+    let mut out = PathRings { rings: vec![], curved: vec![] };
     if !state.dash_lengths.is_empty() {
         if !super::dashes::supported(commands, close_last, &state.dash_lengths) {
             return Err("Planner invariant: unsupported dashed stroke reached composition".into());
         }
-        let mut out = PathRings { rings: vec![], curved: vec![] };
         for run in super::dashes::expand(
             commands,
             close_last,
@@ -301,46 +320,10 @@ pub(super) fn rings(
         )? {
             outline(&run.points, run.closed, state, &mut out, remaining, tolerance)?;
         }
-        return Ok(out);
-    }
-    let mut out = PathRings {
-        rings: vec![],
-        curved: vec![],
-    };
-    let mut points = vec![];
-    let mut cursor = 0;
-    let mut just_closed = false;
-    while cursor < commands.len() {
-        let op = commands[cursor];
-        cursor += 1;
-        match op as u8 {
-            0 => {
-                if points.len() > 1 || (!points.is_empty() && !just_closed) {
-                    outline(&points, false, state, &mut out, remaining, tolerance)?;
-                }
-                points = vec![[commands[cursor], commands[cursor + 1]]];
-                cursor += 2;
-                just_closed = false;
-            }
-            1 => {
-                points.push([commands[cursor], commands[cursor + 1]]);
-                cursor += 2;
-                just_closed = false;
-            }
-            4 => {
-                if !just_closed {
-                    outline(&points, true, state, &mut out, remaining, tolerance)?;
-                }
-                points.truncate(1);
-                just_closed = true;
-            }
-            _ => {
-                return Err("Planner invariant: the interpreter must omit curved strokes".into())
-            }
-        }
-    }
-    if points.len() > 1 || (!points.is_empty() && !just_closed) {
-        outline(&points, close_last, state, &mut out, remaining, tolerance)?;
+    } else {
+        super::walk_straight(commands, close_last, |points, closed| {
+            outline(points, closed, state, &mut out, remaining, tolerance)
+        })?;
     }
     Ok(out)
 }

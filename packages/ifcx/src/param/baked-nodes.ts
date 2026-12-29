@@ -23,7 +23,7 @@ function isProduct(node: ComposedNode) {
 
 // Output digests cover the listed node, never its children. Walk all geometry
 // owned by this occurrence, stopping at separate IFC products.
-function checkOutputEdges(node: ComposedNode, outputs: Record<string, unknown>, legacy: boolean) {
+export function checkOutputEdges(node: ComposedNode, outputs: Record<string, unknown>, legacy: boolean) {
   if (node.attributes.has(ATTR.MESH)) throw new CarrierError('outputDigest', node.path);
   const visited = new Set([node]);
   const queue = [node];

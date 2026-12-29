@@ -507,3 +507,23 @@ it('indexes release failures without masking an earlier failure or stale revisio
   await assert.rejects(apply({}, [PLACE, { op: 'delete', path: 'missing' }], { ...host, evaluator }),
     refused(1, /missing/));
 });
+
+it('checks evaluated properties against fixed schemas even without a stack declaration (#15905)', async () => {
+  const name = 'bsi::ifc::prop::Name';
+  const { host } = fakeHost();
+  const place = (value: number | boolean | string) => apply({}, [PLACE], {
+    ...host,
+    async values(request) {
+      const result = await host.values(request);
+      if (result.status !== 'ok') return result;
+      return { ...result, properties: { ...result.properties, [name]: value } };
+    },
+  });
+  for (const value of [42, false]) {
+    await assert.rejects(place(value), (error: unknown) => error instanceof ParamDraftError
+      && error.index === 0 && error.code === 'conflict' && error.message.includes(name));
+  }
+  const result = await place('Shelf type');
+  assert.equal(nodeOf(result, result.applied[0].type!)!.attributes![name], 'Shelf type');
+  assert.equal(result.schemas[name].value.dataType, 'String');
+});

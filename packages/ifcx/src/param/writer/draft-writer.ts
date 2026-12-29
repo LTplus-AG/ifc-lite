@@ -16,7 +16,7 @@ import { ParamWriteError } from './errors.js';
 import { pinnedDefinition, type DraftScene } from './draft-scene.js';
 import { documentDigest, embeddedDocument, ifcClass, materialNode } from './nodes.js';
 import { movedTo, parentOf, placedAt } from './placement.js';
-import { checkSchema, inputSchema, propertySchema } from './schemas.js';
+import { checkSchema, fixedSchema, inputSchema, propertySchema } from './schemas.js';
 import { storedLiteral } from './values.js';
 
 type Op<Kind extends ParamDraftOp['op']> = Extract<ParamDraftOp, { op: Kind }>;
@@ -148,6 +148,7 @@ export class DraftWriter {
   }
 
   private describeKey(key: string, schema: IfcxSchema): void {
+    checkSchema(key, fixedSchema(key), schema);
     checkSchema(key, this.scene.schema(key), schema);
     const previous = this.schemas[key];
     checkSchema(key, previous, schema);

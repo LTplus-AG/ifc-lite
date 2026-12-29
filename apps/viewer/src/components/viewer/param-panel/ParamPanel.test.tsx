@@ -98,7 +98,55 @@ it('ifcx-param#95 an error stands at its input, one message for a check, and the
   await waitFor(() => /Too many shelves/.test(row('width').textContent!), 'the check message');
   assert.doesNotMatch(row('shelves').textContent!, /Too many shelves/);
   assert.ok(describing(field('shelves')).includes('Too many shelves for the width'));
+  assert.equal(field('shelves').getAttribute('aria-invalid'), 'true');
   assert.deepEqual(evaluator.asked, []);
+});
+
+it('#15902 describes the control with its help and a linked warning without marking it invalid', async () => {
+  const cabinet = JSON.parse(CABINET);
+  // Keep the embedded definition in canonical key order.
+  const { default: initial, ...rest } = cabinet.inputs.shelves;
+  cabinet.inputs.shelves = { default: initial, description: { en: 'Count only adjustable shelves' }, ...rest };
+  cabinet.checks.shelfSpace.severity = 'warning';
+  const { field, describing, until } = await mount({ definition: JSON.stringify(cabinet) },
+    () => ({ ...CLEAN, failedChecks: ['shelfSpace'] }));
+  await until('file');
+  const shelves = field('shelves');
+  assert.ok(describing(shelves).includes('Count only adjustable shelves'));
+  assert.match(describing(shelves).join(' '), /Too many shelves for the width/);
+  assert.equal(shelves.hasAttribute('aria-invalid'), false);
+});
+
+it('#15902 keeps separate checks with identical messages at the field and in the summary', async (t) => {
+  const cabinet = JSON.parse(CABINET);
+  cabinet.checks = { second: cabinet.checks.shelfSpace, ...cabinet.checks };
+  const error = t.mock.method(console, 'error');
+  const { ui, row, until } = await mount({ definition: JSON.stringify(cabinet) }, () => ({
+    ...CLEAN, failedChecks: ['shelfSpace', 'second'],
+    problems: [{ code: 'one', message: 'Missing size' }, { code: 'two', message: 'Missing size' }],
+  }));
+  await until('file');
+  assert.equal(row('width').textContent?.match(/Too many shelves/g)?.length, 2);
+  assert.equal(ui.textContent?.match(/Missing size/g)?.length, 2);
+  assert.ok(!error.mock.calls.some(call => /same key/.test(String(call.arguments[0]))));
+});
+
+it('#15902 keeps unreadable text outside the chosen row until it is corrected or reset', async () => {
+  const { ui, field, until } = await mount();
+  await until('file');
+  type(field('shelves'), 'many');
+  blur(field('shelves'));
+  await until('invalid');
+  const label = [...ui.querySelectorAll('label')].find(item => item.textContent!.startsWith('4002'))!;
+  click(label.querySelector<HTMLInputElement>('input[type=radio]')!);
+  await until('invalid');
+  assert.equal(field('width').value, '900');
+  assert.equal(field('shelves').value, 'many');
+  assert.equal(field('shelves').getAttribute('aria-invalid'), 'true');
+  click([...ui.querySelectorAll('button')].find(button => button.textContent === 'Restore the values of the file')!);
+  await until('file');
+  assert.equal(field('shelves').value, '2');
+  assert.equal(field('shelves').hasAttribute('aria-invalid'), false);
 });
 
 it('ifcx-param#95 hides and disables inputs as the definition says, and moves a hidden message to the end', async () => {
@@ -181,6 +229,7 @@ it('ifcx-param#95 says that the view does not show the values only when they are
   assert.doesNotMatch(ui.textContent!, /3D view shows|Restore the values/);
   type(field('width'), '900');
   press(field('width'), 'Enter');
+  await until('failed');
   assert.match(ui.textContent!, /The 3D view shows the geometry of the file, not these values\./);
   assert.match(ui.textContent!, /Restore the values of the file/);
 });

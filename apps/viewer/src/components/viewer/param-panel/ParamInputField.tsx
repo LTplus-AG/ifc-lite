@@ -25,6 +25,7 @@ export interface ParamInputFieldProps {
   notesId: string;
   /** Ids of messages at other inputs that concern this one too. */
   linkedNotes: readonly string[];
+  invalid: boolean;
   text: PanelText;
   unreadable: boolean;
   /** `undefined` unsets the input. */
@@ -41,15 +42,15 @@ interface ControlProps extends Pick<ParamInputFieldProps, 'input' | 'values' | '
 
 /** One input of the panel: a control, or its value and why it cannot be changed. */
 export function ParamInputField(props: ParamInputFieldProps) {
-  const { input, values, lock, notes, notesId, linkedNotes, text } = props;
+  const { input, values, lock, notes, notesId, linkedNotes, invalid, text } = props;
   const id = `${notesId}-control`;
   const hintId = `${notesId}-hint`;
+  const descriptionId = `${notesId}-description`;
   const labelId = `${notesId}-label`;
   const description = localised(input.description, text.locale);
   const hint = lock ? undefined : limitsText(input, text);
-  const describedBy = [hint && hintId, notes.length > 0 && notesId, ...linkedNotes].filter(Boolean).join(' ') || undefined;
+  const describedBy = [description && descriptionId, hint && hintId, notes.length > 0 && notesId, ...linkedNotes].filter(Boolean).join(' ') || undefined;
   const label = labelOf(input, text);
-  const invalid = notes.some(({ severity }) => severity === 'error');
   const control = { id, labelId, describedBy, invalid, input, values, text, unreadable: props.unreadable, onChange: props.onChange, onUnreadable: props.onUnreadable };
   return (
     <div className="flex flex-col gap-1 px-3 py-1.5 text-xs" data-param-input={input.id}>
@@ -71,8 +72,9 @@ export function ParamInputField(props: ParamInputFieldProps) {
           {hint && <p id={hintId} className="text-2xs text-muted-foreground">{hint}</p>}
         </>
       )}
+      {description && <span id={descriptionId} className="sr-only">{description}</span>}
       <div id={notesId} aria-live="polite" className="empty:hidden">
-        {notes.map((note) => <NoteLine key={note.text} note={note} />)}
+        {notes.map((note) => <NoteLine key={note.key} note={note} />)}
       </div>
     </div>
   );

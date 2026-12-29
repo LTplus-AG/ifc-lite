@@ -59,11 +59,18 @@ function OpenPanel(props: ParamPanelProps) {
 function PanelInputs({ session, scene, text }: { session: PanelSession; scene: ParametricScene; text: PanelText }) {
   const id = useId();
   const state = useSyncExternalStore(session.subscribe, session.getState);
-  /** A new number drops what is typed in the fields: a row or the file has given the inputs their values. */
-  const [replaced, setReplaced] = useState(0);
+  // Remount only fields the row replaces. Unrelated fields keep their typed text and validation state.
+  const [replaced, setReplaced] = useState(() => new Map<string, number>());
+  function replaceFields(ids: string[]) {
+    setReplaced(previous => {
+      const next = new Map(previous);
+      for (const input of ids) next.set(input, (previous.get(input) ?? 0) + 1);
+      return next;
+    });
+  }
   const { t } = text;
   const { definition, occurrence: { type } } = session;
-  const { byInput, linked, rest } = notesOf(definition, state, text);
+  const { byInput, linked, invalid, rest } = notesOf(definition, state, text);
   const groups = grouped(definition.inputs.filter((input) => !state.report?.hidden.includes(input.id)));
   const typeLocked = definition.inputs.some((input) => session.lock(input) === 'type');
   const typeName = type && (type.name ?? type.row);
@@ -77,7 +84,7 @@ function PanelInputs({ session, scene, text }: { session: PanelSession; scene: P
       {session.tables.map((table) => (
         <RowChooser
           key={table.name} table={table} session={session} state={state} types={scene.types} text={text}
-          onChoose={(values) => { session.set(values); setReplaced((count) => count + 1); }}
+          onChoose={(values) => { session.set(values); replaceFields(Object.keys(values)); }}
         />
       ))}
       {groups.map(({ group, inputs }) => (
@@ -85,16 +92,16 @@ function PanelInputs({ session, scene, text }: { session: PanelSession; scene: P
           {groups.length > 1 && <p className={`${INSPECTOR_SUBHEADING} px-3 pt-1.5`}>{group ?? t('paramPanel.group.other')}</p>}
           {inputs.map((input) => (
             <ParamInputField
-              key={`${input.id}:${replaced}`} input={input} values={state.values} lock={session.lock(input)} text={text}
+              key={`${input.id}:${replaced.get(input.id) ?? 0}`} input={input} values={state.values} lock={session.lock(input)} text={text}
               notes={byInput.get(input.id) ?? []} notesId={notesId(input.id)} linkedNotes={[...linked.get(input.id) ?? []].map(notesId)}
-              unreadable={state.unreadable.has(input.id)}
+              unreadable={state.unreadable.has(input.id)} invalid={invalid.has(input.id)}
               onChange={(value) => session.set({ [input.id]: value })} onUnreadable={() => session.setUnreadable(input.id)}
             />
           ))}
         </fieldset>
       ))}
       <div className="px-3 py-1.5 text-xs">
-        {rest.map((note) => <NoteLine key={note.text} note={note} />)}
+        {rest.map((note) => <NoteLine key={note.key} note={note} />)}
         {!session.occurrence.fault && (
           <output className="block" data-param-status={state.status.is} data-param-view={state.view}>
             <span className="block text-muted-foreground">{statusText(state.status, text)}</span>
@@ -104,7 +111,7 @@ function PanelInputs({ session, scene, text }: { session: PanelSession; scene: P
           </output>
         )}
         {state.changed && !session.occurrence.fault && (
-          <Button variant="outline" size="sm" className="mt-1.5 h-auto min-h-8 whitespace-normal py-1 text-left" onClick={() => { session.reset(); setReplaced((count) => count + 1); }}>
+          <Button variant="outline" size="sm" className="mt-1.5 h-auto min-h-8 whitespace-normal py-1 text-left" onClick={() => { session.reset(); replaceFields(definition.inputs.map(input => input.id)); }}>
             {t('paramPanel.reset')}
           </Button>
         )}

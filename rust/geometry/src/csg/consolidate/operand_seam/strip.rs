@@ -8,7 +8,7 @@
 //! two parallel axis-aligned rails qualify, so the new vertices are exactly
 //! on that edge even after f32 rounding. Never move an existing corner.
 
-use super::{clears_grid, scale_point, to_f64, v3, Mesh, MAX_FACES};
+use super::{clears_grid, placed::find_directed_edge, scale_point, to_f64, tri_normal_f64, v3, Mesh, MAX_FACES};
 
 type Point = [f32; 3];
 type Tri = [u32; 3];
@@ -64,20 +64,50 @@ struct StripRails {
 }
 
 #[cold] #[inline(never)]
+fn on_rail(p: Point, base: Point, axis: usize) -> bool {
+    (0..3).all(|k| k == axis || p[k] == base[k])
+}
+
+#[cold] #[inline(never)]
+fn sort_rail(ids: &mut [u32], points: &[Point], axis: usize, direction: f32) {
+    for i in 1..ids.len() {
+        let mut j = i;
+        while j > 0
+            && (points[ids[j - 1] as usize][axis] * direction)
+                .total_cmp(&(points[ids[j] as usize][axis] * direction))
+                .is_gt()
+        {
+            ids.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+}
+
+#[cold] #[inline(never)]
+fn all_clear(positions: &[Point], tris: &[Tri], scale: f32) -> bool {
+    tris.iter().all(|&tri| {
+        clears_grid([
+            scale_point(positions[tri[0] as usize], scale),
+            scale_point(positions[tri[1] as usize], scale),
+            scale_point(positions[tri[2] as usize], scale),
+        ])
+    })
+}
+
+#[cold] #[inline(never)]
 fn collect_rails(points: &[Point], faces: &[Tri], axis: usize, [a, b, c]: [Point; 3]) -> Option<StripRails> {
     let p = |v: u32| points[v as usize];
     let z = |v: u32| p(v)[axis];
-    let along = |v: u32, base: Point| (0..3).all(|k| k == axis || p(v)[k] == base[k]);
     let (mut strip, mut strip_len) = ([0usize; 3], 0usize);
     let (mut left, mut left_len) = ([0u32; 2], 0usize);
     let (mut right, mut right_len) = ([0u32; 3], 0usize);
     for (i, &tri) in faces.iter().enumerate() {
-        if !tri.iter().all(|&v| along(v, a) || along(v, b)) { continue; }
+        if !tri.iter().all(|&v| on_rail(p(v), a, axis) || on_rail(p(v), b, axis)) { continue; }
         if strip_len == 3 { return None; }
         strip[strip_len] = i;
         strip_len += 1;
         for v in tri {
-            if along(v, a) {
+            if on_rail(p(v), a, axis) {
                 if !left[..left_len].iter().any(|&u| p(u) == p(v)) {
                     if left_len == 2 { return None; }
                     left[left_len] = v;
@@ -94,13 +124,8 @@ fn collect_rails(points: &[Point], faces: &[Tri], axis: usize, [a, b, c]: [Point
     // Stable sort for 2-element `left` and 2..=3-element `right` without
     // monomorphising `slice::sort_by` (driftsort) in WASM.
     let direction = (c[axis] - b[axis]).signum();
-    let greater = |u: u32, v: u32| (z(u) * direction).total_cmp(&(z(v) * direction)).is_gt();
-    if greater(left[0], left[1]) { left.swap(0, 1); }
-    if greater(right[0], right[1]) { right.swap(0, 1); }
-    if right_len == 3 && greater(right[1], right[2]) {
-        right.swap(1, 2);
-        if greater(right[0], right[1]) { right.swap(0, 1); }
-    }
+    sort_rail(&mut left, points, axis, direction);
+    sort_rail(&mut right[..right_len], points, axis, direction);
     let (lo, hi) = (left[0], left[1]);
     let right_last = right[right_len - 1];
     if (z(right[0]) - z(lo)) * direction < 0.0 || (z(hi) - z(right_last)) * direction < 0.0 {
@@ -116,7 +141,7 @@ fn collect_rails(points: &[Point], faces: &[Tri], axis: usize, [a, b, c]: [Point
         rim[rim_len] = (p(pair[0]), p(pair[1]));
         rim_len += 1;
     }
-    let normal = |[u, v, w]: [Point; 3]| v3::tri_normal(to_f64(u), to_f64(v), to_f64(w));
+    let normal = |[u, v, w]: [Point; 3]| tri_normal_f64(to_f64(u), to_f64(v), to_f64(w));
     let outward = normal([a, b, c]);
     for &i in &strip[..strip_len] {
         let tri = faces[i];
@@ -147,15 +172,7 @@ fn subdivide(mesh: &Mesh, scale: f32, axis: usize, tri_pts: [Point; 3]) -> Optio
     let right = &rails.right[..rails.right_len];
     let right_last = right[right.len() - 1];
     // Find the other normal copy, including across a sharp crease.
-    let mut twin = None;
-    for (i, &face) in faces.iter().enumerate() {
-        if let Some(pos) = face.iter().position(|&j| p(j) == p(lo)) {
-            let mut t = face;
-            t.rotate_left(pos);
-            if p(t[1]) == p(hi) && !strip.contains(&i) { twin = Some((i, t)); break; }
-        }
-    }
-    let (other, [u, v, w]) = twin?;
+    let (other, [u, v, w]) = find_directed_edge(points, faces, 0, p(lo), p(hi), strip)?;
     let mut next = mesh.clone();
     let mut add = |xyz: Point, copy: u32| {
         let id = next.vertex_count() as u32;
@@ -185,14 +202,10 @@ fn subdivide(mesh: &Mesh, scale: f32, axis: usize, tri_pts: [Point; 3]) -> Optio
     across[across_len] = [r, v, w];
     across_len += 1;
     let positions = next.positions.as_chunks::<3>().0;
-    for tris in [&side[..side_len], &across[..across_len]] {
-        for &tri in tris {
-            if !clears_grid([
-                scale_point(positions[tri[0] as usize], scale),
-                scale_point(positions[tri[1] as usize], scale),
-                scale_point(positions[tri[2] as usize], scale),
-            ]) { return None; }
-        }
+    if !all_clear(positions, &side[..side_len], scale)
+        || !all_clear(positions, &across[..across_len], scale)
+    {
+        return None;
     }
     // Replace in place so the outer scan cannot skip an unrelated ear.
     let out = next.indices.as_chunks_mut::<3>().0;

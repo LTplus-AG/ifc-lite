@@ -6,8 +6,8 @@
 //! Use projected points for incidence alone. All edits are in file units.
 
 use super::{
-    clears_grid, repair_diagonals, scale_point, to_f64, Degenerate, EdgeLedger, Mesh, VertexKey,
-    MAX_FACES, SNAP_GRID,
+    clears_grid, placed::find_directed_edge, repair_diagonals, scale_point, to_f64, tri_normal_f64,
+    Degenerate, EdgeLedger, Mesh, VertexKey, MAX_FACES, SNAP_GRID,
 };
 use crate::mesh_check::Key3;
 
@@ -47,6 +47,15 @@ impl Grid {
         }
         EdgeLedger::build_raw(&positions, &mesh.indices, VertexKey::GridMul(self.per_unit), Degenerate::SkipTriangle)
     }
+}
+
+#[cold] #[inline(never)]
+pub(super) fn grids_strictly_paired(mesh: &Mesh, scale: f32, grids: &[Grid]) -> bool {
+    for &grid in grids {
+        let ledger = grid.ledger(mesh, scale);
+        if ledger.is_empty() || !ledger.strictly_paired() { return false; }
+    }
+    true
 }
 
 /// Probe the millimetre census weld and axis-aligned local placements.
@@ -93,11 +102,7 @@ pub(super) fn refine(mesh: &Mesh, scale: f64) -> Option<Mesh> {
     }
     let next = candidate?;
     // A later flip must not trade one diagonal collision for another.
-    for &grid in &grids {
-        let ledger = grid.ledger(&next, s);
-        if ledger.is_empty() || !ledger.strictly_paired() { return None; }
-    }
-    Some(next)
+    grids_strictly_paired(&next, s, &grids).then_some(next)
 }
 
 // Only split a two-sided edge whose endpoints and both apexes have
@@ -128,15 +133,7 @@ pub(super) fn split_pair_at(
             let (pa, pb, pc) = (p(a), p(b), p(c));
             let (ka, kb, kc) = (key(pa), key(pb), key(pc));
             if ka == kb || kc == ka || kc == kb || edges.directed_uses(ka, kb).0 < 2 { continue; }
-            let mut twin = None;
-            for (j, &t) in faces.iter().enumerate().skip(i + 1) {
-                if let Some(pos) = t.iter().position(|&k| p(k) == pb) {
-                    let mut other = t;
-                    other.rotate_left(pos);
-                    if p(other[1]) == pa { twin = Some((j, other)); break; }
-                }
-            }
-            let Some((j, [u, v, d])) = twin else { continue };
+            let Some((j, [u, v, d])) = find_directed_edge(points, faces, i + 1, pb, pa, &[]) else { continue };
             // Only i and j are replaced. All other triangle numbers survive.
             let pd = p(d);
             let kd = key(pd);
@@ -189,13 +186,13 @@ fn inside_pair([a, b, c, d]: [[f64; 3]; 4], mid: [f64; 3]) -> bool {
     if crate::kernel::retriangulate::projection_axis(&[a, mid, b]).is_none() { return true; }
     // The new fan must tile exactly the old planar perimeter. In particular
     // a rounded midpoint must not cross a short outside edge of a thin ear.
-    let normal = v3::tri_normal(a, b, c);
+    let normal = tri_normal_f64(a, b, c);
     if orient3d_explicit(a, b, c, d) != Sign::Zero
         || orient3d_explicit(a, b, c, mid) != Sign::Zero
-        || v3::dot(normal, v3::tri_normal(b, a, d)) <= 0.0
+        || v3::dot(normal, tri_normal_f64(b, a, d)) <= 0.0
     { return false; }
     for (u, v) in [(a, c), (c, b), (b, d), (d, a)] {
-        if v3::dot(normal, v3::tri_normal(u, mid, v)) <= 0.0 { return false; }
+        if v3::dot(normal, tri_normal_f64(u, mid, v)) <= 0.0 { return false; }
     }
     true
 }

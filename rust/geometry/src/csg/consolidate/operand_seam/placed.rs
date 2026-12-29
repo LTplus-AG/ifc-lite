@@ -5,10 +5,10 @@
 //! opening. A triangle pair on each of two skins can share a projected
 //! edge even when every exact edge is used just once each way (#14671).
 
-use super::coarse::{split_pair, split_pair_at, FINE, MILLIMETRE};
+use super::coarse::{grids_strictly_paired, split_pair, split_pair_at, FINE, MILLIMETRE};
 use super::{
     is_watertight, shell_count, signed_volume, strict_closed_mesh, surface_area, FxHashMap, Mesh,
-    MAX_FACES,
+    MAX_FACES, SNAP_GRID,
 };
 use crate::csg::ClippingProcessor;
 
@@ -59,13 +59,16 @@ impl ClippingProcessor {
 // than one fine step can occupy the same millimetre cell.
 #[inline(never)]
 fn nearby_skins(mesh: &Mesh, uncut: bool) -> bool {
-    let mut fine = FxHashMap::default();
-    let mut first = FxHashMap::default();
-    for &p in mesh.positions.as_chunks::<3>().0 {
-        if ClippingProcessor::key_point_entry(&mut fine, FINE.point(p), p, false).unwrap_or(p) != p {
+    let mut seen = FxHashMap::default();
+    let pts = mesh.positions.as_chunks::<3>().0;
+    for &p in pts {
+        if ClippingProcessor::key_point_entry(&mut seen, FINE.point(p), p, false).unwrap_or(p) != p {
             return true;
         }
-        let q = ClippingProcessor::key_point_entry(&mut first, MILLIMETRE.point(p), p, false).unwrap_or(p);
+    }
+    seen.clear();
+    for &p in pts {
+        let q = ClippingProcessor::key_point_entry(&mut seen, MILLIMETRE.point(p), p, false).unwrap_or(p);
         if p != q
             && (uncut
                 || ((f64::from(p[0]) - f64::from(q[0])).abs() * 1e4 <= 1.0
@@ -114,28 +117,48 @@ fn separate(mesh: &Mesh, uncut: bool) -> Option<Mesh> {
     // Local subdivisions cannot discard an isolated component. Keep all
     // shells of a finished product, and the single-shell rule after a cut.
     let expected = if uncut { shell_count(mesh) } else { 1 };
-    if !strict_closed_mesh(&next) || shell_count(&next) != expected || !is_watertight(&next) {
+    if !strict_closed_mesh(&next)
+        || shell_count(&next) != expected
+        || !is_watertight(&next)
+        || !grids_strictly_paired(&next, 1.0, &[FINE, MILLIMETRE])
+    {
         return None;
-    }
-    for grid in [FINE, MILLIMETRE] {
-        let ledger = grid.ledger(&next, 1.0);
-        if ledger.is_empty() || !ledger.strictly_paired() {
-            return None;
-        }
     }
     // Every edit is a retriangulation with the same oriented perimeter.
     // Check the aggregate as well, using the stored f32 precision.
-    let area = surface_area(mesh)?;
-    let volume = signed_volume(mesh);
-    let relative = f64::from(f32::EPSILON);
-    if volume > 0.0
-        && (signed_volume(&next) - volume).abs() <= volume * relative
-        && (surface_area(&next)? - area).abs() <= area * relative
-    {
+    if preserves_measure(mesh, &next, f64::from(f32::EPSILON), None) {
         next.welded_in_object_frame = false;
         return Some(next);
     }
     None
+}
+
+#[cold] #[inline(never)]
+pub(super) fn find_directed_edge(
+    points: &[[f32; 3]], faces: &[[u32; 3]], start: usize, from: [f32; 3], to: [f32; 3], skip: &[usize],
+) -> Option<(usize, [u32; 3])> {
+    for (j, &face) in faces.iter().enumerate().skip(start) {
+        if skip.contains(&j) { continue; }
+        if let Some(pos) = face.iter().position(|&k| points[k as usize] == from) {
+            let mut rotated = face;
+            rotated.rotate_left(pos);
+            if points[rotated[1] as usize] == to { return Some((j, rotated)); }
+        }
+    }
+    None
+}
+
+#[cold] #[inline(never)]
+pub(super) fn preserves_measure(raw: &Mesh, candidate: &Mesh, relative: f64, scale: Option<f64>) -> bool {
+    let (Some(area), Some(next_area)) = (surface_area(raw), surface_area(candidate)) else { return false };
+    let volume = signed_volume(raw);
+    let budget = match scale {
+        Some(s) => (area * SNAP_GRID / s).min(volume.abs() * relative),
+        None => volume * relative,
+    };
+    volume > 0.0
+        && (next_area - area).abs() <= area * relative
+        && (signed_volume(candidate) - volume).abs() <= budget
 }
 
 // A welded endpoint may carry a different normal. Use each incident

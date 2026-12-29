@@ -118,18 +118,12 @@ fn reframe(mut mesh: Mesh, origin: [f64; 3]) -> Option<Mesh> {
     }
     let old_pts = old.as_chunks::<3>().0;
     let new_pts = mesh.positions.as_chunks::<3>().0;
-    let normal = |pts: &[[f32; 3]], face: [u32; 3]| {
-        let a = pts[face[0] as usize];
-        let b = pts[face[1] as usize];
-        let c = pts[face[2] as usize];
-        v3::tri_normal(
-            [f64::from(a[0]), f64::from(a[1]), f64::from(a[2])],
-            [f64::from(b[0]), f64::from(b[1]), f64::from(b[2])],
-            [f64::from(c[0]), f64::from(c[1]), f64::from(c[2])],
-        )
-    };
     for &face in mesh.indices.as_chunks::<3>().0 {
-        if v3::dot(normal(old_pts, face), normal(new_pts, face)) <= 0.0 {
+        if v3::dot(
+            ClippingProcessor::tri_normal_f32(old_pts, face),
+            ClippingProcessor::tri_normal_f32(new_pts, face),
+        ) <= 0.0
+        {
             return None;
         }
     }

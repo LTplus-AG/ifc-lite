@@ -171,6 +171,7 @@ impl NumericalOutcome {
     /// [`Self::publish`] a part of `host`, then count it toward the host's
     /// cut-cache observation: only an accepted part is observed, on the
     /// synchronous and the stepped driver alike.
+    #[inline(never)]
     pub(crate) fn accept(self, router: &GeometryRouter, host: &ifc_lite_core::DecodedEntity) -> Result<Mesh> {
         self.effects.publish_refusals(router, host);
         #[cfg(not(target_arch = "wasm32"))]
@@ -184,6 +185,7 @@ impl NumericalOutcome {
 
 /// Cut one host part by a classified context. The one place that decides a
 /// host was consumed: see the rule inside.
+#[inline(never)]
 pub(crate) fn execute(
     mesh: Mesh,
     context: &VoidContext,

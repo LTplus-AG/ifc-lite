@@ -47,7 +47,15 @@ impl ClippingProcessor {
             std::collections::hash_map::Entry::Vacant(e) => { e.insert(point); None }
         }
     }
+
+    #[cold] #[inline(never)]
+    pub(crate) fn tri_normal_f32(points: &[[f32; 3]], tri: [u32; 3]) -> [f64; 3] {
+        tri_normal_f64(to_f64(points[tri[0] as usize]), to_f64(points[tri[1] as usize]), to_f64(points[tri[2] as usize]))
+    }
 }
+
+#[cold] #[inline(never)]
+pub(super) fn tri_normal_f64(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> [f64; 3] { v3::tri_normal(a, b, c) }
 
 #[inline]
 pub(super) fn to_f64(p: [f32; 3]) -> [f64; 3] { [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])] }
@@ -113,7 +121,7 @@ fn common_corners(raw: &Mesh, patch: &Mesh, scale: f64) -> Option<Mesh> {
 fn clears_grid(points: [[f32; 3]; 3]) -> bool {
     let [a, b, c] = [to_f64(points[0]), to_f64(points[1]), to_f64(points[2])];
     let span = v3::dist(a, b).max(v3::dist(b, c)).max(v3::dist(c, a));
-    span > 0.0 && v3::norm(v3::tri_normal(a, b, c)) / span >= SNAP_GRID
+    span > 0.0 && v3::norm(tri_normal_f64(a, b, c)) / span >= SNAP_GRID
 }
 
 // A shallow ear of a planar step can be lower than the cleanup grid even
@@ -131,9 +139,9 @@ fn repair_diagonals(mesh: &mut Mesh, scale: f64, collisions: Option<(coarse::Gri
     let key = |i: u32| grid.point(physical(i));
     let survives = |tri: [u32; 3]| clears_grid([physical(tri[0]), physical(tri[1]), physical(tri[2])]);
     // Two opposing faces can have both diagonals in common on the grid.
-    // Track flipped edges as delta lists over the existing EdgeLedger.
+    // Track flipped edges by vertex-index pairs over the immutable `points`.
     let edge = |i: u32, j: u32| { let (ka, kb) = (key(i), key(j)); (ka.min(kb), ka.max(kb)) };
-    let (mut decremented, mut added): (Vec<(Key3, Key3)>, Vec<(Key3, Key3)>) = (Vec::new(), Vec::new());
+    let (mut decremented, mut added): (Vec<(u32, u32)>, Vec<(u32, u32)>) = (Vec::new(), Vec::new());
     let triangles = mesh.indices.as_chunks_mut::<3>().0;
     for i in 0..triangles.len() {
         let mut first = triangles[i];
@@ -144,35 +152,33 @@ fn repair_diagonals(mesh: &mut Mesh, scale: f64, collisions: Option<(coarse::Gri
             if let Some((_, edges)) = collisions {
                 let e = edge(a, b);
                 let (forward, reverse) = edges.directed_uses(e.0, e.1);
-                let dec = decremented.iter().filter(|&&d| d == e).count() as u32;
+                let dec = decremented.iter().filter(|&&(x, y)| edge(x, y) == e).count() as u32;
                 if forward.saturating_sub(dec) < 2 || reverse.saturating_sub(dec) < 2 { continue; }
             }
             let (p, q, r) = (point(a), point(b), point(c));
-            let n = v3::tri_normal(p, q, r);
-            for j in 0..triangles.len() {
-                if i == j { continue; }
-                let mut other = triangles[j];
-                let Some(k) = other.iter().position(|&v| point(v) == q) else { continue };
-                other.rotate_left(k);
-                let [u, v, d] = other;
-                if point(v) != p { continue; }
+            let n = tri_normal_f64(p, q, r);
+            let mut next_j = 0;
+            while let Some((j, [u, _v, d])) = placed::find_directed_edge(
+                points, triangles, next_j, points[b as usize], points[a as usize], &[i],
+            ) {
+                next_j = j + 1;
                 if let Some((_, edges)) = collisions {
                     let (ka, kb, kc, kd) = (key(a), key(b), key(c), key(d));
                     let new_edge = (kc.min(kd), kc.max(kd));
                     if kc == ka || kc == kb || kd == ka || kd == kb || kc == kd
                         || edges.directed_uses(new_edge.0, new_edge.1) != (0, 0)
-                        || added.contains(&new_edge)
+                        || added.iter().any(|&(x, y)| edge(x, y) == new_edge)
                     { continue; }
                 }
                 let s = point(d);
                 if crate::kernel::predicates::orient3d_explicit(p, q, r, s) != crate::kernel::Sign::Zero
-                    || v3::dot(n, v3::tri_normal(q, p, s)) <= 0.0
-                    || v3::dot(n, v3::tri_normal(r, p, s)) <= 0.0
-                    || v3::dot(n, v3::tri_normal(s, q, r)) <= 0.0
+                    || v3::dot(n, tri_normal_f64(q, p, s)) <= 0.0
+                    || v3::dot(n, tri_normal_f64(r, p, s)) <= 0.0
+                    || v3::dot(n, tri_normal_f64(s, q, r)) <= 0.0
                 { continue; }
                 let (left, right) = ([c, a, d], [d, u, c]);
                 if survives(left) && survives(right) {
-                    if collisions.is_some() { decremented.push(edge(a, b)); added.push(edge(c, d)); }
+                    if collisions.is_some() { decremented.push((a, b)); added.push((c, d)); }
                     triangles[i] = left;
                     triangles[j] = right;
                     mesh.plane_tags = None;
@@ -228,32 +234,39 @@ fn certify(raw: &Mesh, mesh: Mesh, scale: f64, support: &Supported) -> Option<Me
     if !strict_closed_mesh(&mesh) || !one_shell(&mesh)
         || !public_weld_closed(&mesh) || has_uncertified_needle(&mesh, support)
     { return None; }
-    // One grid interval swept over the surface bounds the volume change.
-    // Also bound relative drift on thin material where this is too generous.
-    let area = surface_area(raw)?;
-    let volume = signed_volume(raw);
-    let relative = f64::from(f32::EPSILON).sqrt();
-    let budget = (area * SNAP_GRID / scale).min(volume.abs() * relative);
-    ((surface_area(&mesh)? - area).abs() <= area * relative
-        && (signed_volume(&mesh) - volume).abs() <= budget && volume > 0.0)
-        .then_some(mesh)
-}
-
-#[cold] #[inline(never)]
-fn tri_normal_f32(points: &[[f32; 3]], tri: [u32; 3]) -> [f64; 3] {
-    v3::tri_normal(to_f64(points[tri[0] as usize]), to_f64(points[tri[1] as usize]), to_f64(points[tri[2] as usize]))
+    placed::preserves_measure(raw, &mesh, f64::from(f32::EPSILON).sqrt(), Some(scale)).then_some(mesh)
 }
 
 #[cold] #[inline(never)]
 fn reverses_face(before: &Mesh, after: &Mesh) -> bool {
     let (bp, ap) = (before.positions.as_chunks::<3>().0, after.positions.as_chunks::<3>().0);
-    before.indices.as_chunks::<3>().0.iter().any(|&tri| v3::dot(tri_normal_f32(bp, tri), tri_normal_f32(ap, tri)) < 0.0)
+    before.indices.as_chunks::<3>().0.iter().any(|&tri| {
+        v3::dot(ClippingProcessor::tri_normal_f32(bp, tri), ClippingProcessor::tri_normal_f32(ap, tri)) < 0.0
+    })
 }
 
 /// Only rescue one edge-connected shell. Incidence and aggregate volume
 /// alone cannot distinguish deletion of a small isolated second shell.
 /// Both callers already require a nonempty, exactly paired triangle soup.
 fn one_shell(mesh: &Mesh) -> bool { shell_count(mesh) == 1 }
+
+#[cold] #[inline(never)]
+fn find_root(parent: &mut [u32], mut x: u32) -> u32 {
+    while parent[x as usize] != x { let p = parent[x as usize]; parent[x as usize] = parent[p as usize]; x = p; }
+    x
+}
+
+#[cold] #[inline(never)]
+fn link_shell_edge(
+    owners: &mut FxHashMap<(Key3, Key3), (u32, u32)>, parent: &mut [u32], face: u32, u: Key3, v: Key3,
+) {
+    let slot = owners.entry((u.min(v), u.max(v))).or_default();
+    if slot.0 != 0 {
+        let (ra, rb) = (find_root(parent, face), find_root(parent, slot.0 - 1));
+        if ra != rb { parent[ra as usize] = rb; }
+    }
+    slot.0 = face + 1;
+}
 
 #[cold] #[inline(never)]
 fn shell_count(mesh: &Mesh) -> usize {
@@ -269,16 +282,9 @@ fn shell_count(mesh: &Mesh) -> usize {
             bits_zero_folded(points[tri[1] as usize]),
             bits_zero_folded(points[tri[2] as usize]),
         ];
-        for (u, v) in [(a, b), (b, c), (c, a)] {
-            let slot = owners.entry((u.min(v), u.max(v))).or_default();
-            if slot.0 != 0 {
-                let (mut ra, mut rb) = (face, slot.0 - 1);
-                while parent[ra as usize] != ra { let p = parent[ra as usize]; parent[ra as usize] = parent[p as usize]; ra = p; }
-                while parent[rb as usize] != rb { let p = parent[rb as usize]; parent[rb as usize] = parent[p as usize]; rb = p; }
-                if ra != rb { parent[ra as usize] = rb; }
-            }
-            slot.0 = face + 1;
-        }
+        link_shell_edge(&mut owners, &mut parent, face, a, b);
+        link_shell_edge(&mut owners, &mut parent, face, b, c);
+        link_shell_edge(&mut owners, &mut parent, face, c, a);
     }
     parent.iter().enumerate().filter(|&(i, &p)| p == i as u32).count()
 }

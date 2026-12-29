@@ -373,7 +373,9 @@ describe('a move after the model was built again (#14874)', () => {
   });
   const place = (doc: RoomDoc) => {
     const { location, refDirection: [x, y] = [1, 0] } = collab.getEntityPlacement(doc, roomPath(MINE))!;
-    return [...location, Math.atan2(y, x)].map((value) => Math.round(value * 1e6) / 1e6);
+    const rounded = (value: number) => Math.round(value * 1e6) / 1e6;
+    // The default +X direction can give atan2 a -0 yaw. Undoing a turn can give +0 for the same direction.
+    return [...location.map(rounded), rounded(Math.atan2(y, x)) + 0];
   };
   const moveTo = (x: number) => (doc: RoomDoc) => {
     const now = collab.getEntityPlacement(doc, roomPath(MINE))!;
@@ -514,8 +516,10 @@ describe('a move after the model was built again (#14874)', () => {
     setStatus(room, WALL, 'Mine');
     assert.ok(state().rotateEntity(room.modelId, room.id(MINE), 0.5).ok);
     const turned = place(room.doc);
+    assert.deepEqual(turned, [1, 2, 0, 0.5], 'the rotation changes only the yaw by half a radian');
     assert.notDeepEqual(turned, before);
     room.undo();
+    assert.deepEqual(place(room.doc), before, 'one undo reverses the whole rotation batch');
     const rotationRecords = state().redoStacks.get(room.modelId)!.length;
     assert.ok(rotationRecords > 1, 'rotation left noted and absorbed records on redo');
     room.undo();
@@ -542,11 +546,13 @@ describe('a move after the model was built again (#14874)', () => {
     setStatus(room, OTHER, 'Middle');
     assert.ok(state().rotateEntity(room.modelId, room.id(MINE), 0.5).ok);
     const turned = place(room.doc);
+    assert.deepEqual(turned, [1, 2, 0, 0.5], 'the rotation changes only the yaw by half a radian');
     const rotBatch = state().mutationBatchTags.get(state().undoStacks.get(room.modelId)!.at(-1)!.id)!;
     assert.ok(rotBatch, 'rotation carries a batch tag');
     state().tagMutationBatch([older.id], rotBatch);
 
     room.undo();
+    assert.deepEqual(place(room.doc), before, 'one undo reverses the whole rotation batch');
     const rotationRecords = state().redoStacks.get(room.modelId)!.length;
     assert.ok(rotationRecords > 1, 'rotation left noted and absorbed records on redo');
     room.undo();

@@ -357,3 +357,43 @@ ENDSEC;\nEND-ISO-10303-21;\n", many(64), many(65));
         assert_eq!(GeometryRouter::maps_only_booleans(&item, &mut decoder), expected, "{what}");
     }
 }
+
+#[test]
+fn issue_14833_repeated_mapped_sources_still_count_against_the_item_limit() {
+    let repeat = |item, count| vec![item; count].join(",");
+    let content = format!(
+        "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n\
+#1=IFCCSGSOLID(#2);\n\
+#3=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#1,#1);\n\
+#10=IFCSHAPEREPRESENTATION($,'Body','CSG',(#3));\n\
+#11=IFCREPRESENTATIONMAP($,#10);\n#12=IFCMAPPEDITEM(#11,$);\n\
+#20=IFCSHAPEREPRESENTATION($,'Body','CSG',({}));\n\
+#21=IFCREPRESENTATIONMAP($,#20);\n#22=IFCMAPPEDITEM(#21,$);\n\
+#30=IFCSHAPEREPRESENTATION($,'Body','CSG',({}));\n\
+#31=IFCREPRESENTATIONMAP($,#30);\n#32=IFCMAPPEDITEM(#31,$);\n\
+#40=IFCSHAPEREPRESENTATION($,'Body','CSG',({}));\n\
+#41=IFCREPRESENTATIONMAP($,#40);\n#42=IFCMAPPEDITEM(#41,$);\n\
+#50=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#22,{}));\n\
+#51=IFCREPRESENTATIONMAP($,#50);\n#52=IFCMAPPEDITEM(#51,$);\n\
+#60=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#32,{}));\n\
+#61=IFCREPRESENTATIONMAP($,#60);\n#62=IFCMAPPEDITEM(#61,$);\n\
+#70=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#42,{}));\n\
+#71=IFCREPRESENTATIONMAP($,#70);\n#72=IFCMAPPEDITEM(#71,$);\n\
+ENDSEC;\nEND-ISO-10303-21;\n",
+        repeat("#3", 31),
+        repeat("#3", 32),
+        repeat("#3", 61),
+        repeat("#12", 31),
+        repeat("#12", 31),
+        repeat("#12", 31),
+    );
+    let mut decoder = EntityDecoder::new(content.as_bytes());
+    for (id, expected, what) in [
+        (52, true, "32 root refs (31 repeated) + 1 + 31 = 64"),
+        (62, false, "32 root refs (31 repeated) + 1 + 32 = 65"),
+        (72, false, "32 root refs (31 repeated) + 1 + 61 = 94"),
+    ] {
+        let item = decoder.decode_by_id(id).unwrap();
+        assert_eq!(GeometryRouter::maps_only_booleans(&item, &mut decoder), expected, "{what}");
+    }
+}

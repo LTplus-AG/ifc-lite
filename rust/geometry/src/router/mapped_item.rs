@@ -126,7 +126,7 @@ impl GeometryRouter {
     /// `false` past [`MAX_BOOLEAN_ITEMS`] items or for a source it cannot read,
     /// whose mesh then stays as it is.
     pub(crate) fn maps_only_booleans(root: &DecodedEntity, decoder: &mut EntityDecoder) -> bool {
-        let (mut maps, mut seen, mut booleans) = (vec![root.clone()], Vec::new(), 0);
+        let (mut maps, mut seen, mut has_boolean, mut reads) = (vec![root.clone()], Vec::new(), false, 0);
         while let Some(item) = maps.pop() {
             let Ok(source) = source::mapping_source(&item, decoder) else { return false };
             if seen.contains(&source.id) {
@@ -135,19 +135,19 @@ impl GeometryRouter {
             seen.push(source.id);
             let Ok(representation) = source::mapped_representation(&source, decoder) else { return false };
             let items = source::items(&representation).and_then(|items| items.as_list()).unwrap_or(&[]);
-            // The root is not one of the items.
-            if booleans + maps.len() + (seen.len() - 1) + items.len() > MAX_BOOLEAN_ITEMS {
+            if items.len() > MAX_BOOLEAN_ITEMS - reads {
                 return false;
             }
+            reads += items.len();
             for item in items {
                 match item.as_entity_ref().map(|id| decoder.decode_by_id(id)) {
                     Some(Ok(item)) if item.ifc_type == IfcType::IfcMappedItem => maps.push(item),
-                    Some(Ok(item)) if crate::program::is_boolean(&item) => booleans += 1,
+                    Some(Ok(item)) if crate::program::is_boolean(&item) => has_boolean = true,
                     _ => return false,
                 }
             }
         }
-        booleans > 0
+        has_boolean
     }
 
     /// Admit one styled mapped item: its `MappingSource`, the source's

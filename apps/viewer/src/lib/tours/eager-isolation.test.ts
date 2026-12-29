@@ -260,3 +260,64 @@ test('direct leaveAlignmentMode() invalidates a pending chooseAlignmentModeLazy(
     controllerMod.useAlignmentToolState.setState({ choosing: false, busy: false, error: undefined });
   }
 });
+
+test('startTourWithLoader reports false on chunk load or start refusal and true when started', async () => {
+  const tourMetaPath = resolve(TOURS_DIR, 'tour-meta.ts');
+  assert.equal(existsSync(tourMetaPath), true, 'Expected boot-light tour-meta.ts module');
+  const { startTourWithLoader } = await import('./tour-meta.js');
+  assert.equal(typeof startTourWithLoader, 'function');
+
+  const warnings: unknown[][] = [];
+  const origWarn = console.warn;
+  console.warn = (...args: unknown[]) => { warnings.push(args); };
+  try {
+    const rejected = await startTourWithLoader(
+      () => Promise.reject(new Error('chunk-load-failed')),
+      'ribbon',
+      'invite',
+    );
+    assert.equal(rejected, false);
+    assert.equal(warnings.length, 1);
+
+    const threwSync = await startTourWithLoader(
+      () => { throw new Error('sync-load-failed'); },
+      'ribbon',
+      'invite',
+    );
+    assert.equal(threwSync, false);
+    assert.equal(warnings.length, 2);
+
+    const declined = await startTourWithLoader(
+      async () => ({ startTour: () => false }),
+      'ribbon',
+      'invite',
+    );
+    assert.equal(declined, false);
+    assert.equal(warnings.length, 2);
+
+    const threwInStart = await startTourWithLoader(
+      async () => ({ startTour: () => { throw new Error('start-failed'); } }),
+      'ribbon',
+      'invite',
+    );
+    assert.equal(threwInStart, false);
+    assert.equal(warnings.length, 3);
+
+    const calls: Array<[string, string]> = [];
+    const started = await startTourWithLoader(
+      async () => ({
+        startTour: (id, source) => {
+          calls.push([id, source]);
+          return true;
+        },
+      }),
+      'ribbon',
+      'invite',
+    );
+    assert.equal(started, true);
+    assert.deepEqual(calls, [['ribbon', 'invite']]);
+    assert.equal(warnings.length, 3);
+  } finally {
+    console.warn = origWarn;
+  }
+});

@@ -56,11 +56,24 @@ export function isWelcomeTourAvailable(): boolean {
   return isFeatureEnabled('help.tours') && isFeatureEnabled('files.samples') && isPanelAvailable('properties');
 }
 
-/** Lazily load the tour controller chunk and start `id`. */
-export function startTourLazy(id: TourId, source: TourSource): Promise<void> {
-  return import('./controller')
-    .then(({ startTour }) => { startTour(id, source); })
-    .catch((err) => { console.warn('[tours] failed to load tour controller:', err); });
+/** Lazily load a tour controller and start `id`; returns whether the tour started. */
+export function startTourWithLoader(
+  loadController: () => Promise<{ startTour: (id: TourId, source: TourSource) => boolean | void }>,
+  id: TourId,
+  source: TourSource,
+): Promise<boolean> {
+  return Promise.resolve()
+    .then(loadController)
+    .then(({ startTour }) => startTour(id, source) !== false)
+    .catch((err) => {
+      console.warn('[tours] failed to load tour controller:', err);
+      return false;
+    });
+}
+
+/** Lazily load the tour controller chunk and start `id`; returns whether the tour started. */
+export function startTourLazy(id: TourId, source: TourSource): Promise<boolean> {
+  return startTourWithLoader(() => import('./controller'), id, source);
 }
 
 /** Lazily load `demo-kit` and open the bundled sample project via the file bus. */

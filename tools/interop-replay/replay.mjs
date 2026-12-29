@@ -56,13 +56,13 @@ try {
       assert(readFileSync(join(scratch,name)).equals(readFileSync(file('v1/fixtures/'+name))),name);
     for(const name of ['web-ifc','ifc-lite','ifcopenshell','placements','volume']) {
       const track=['placements','volume'].includes(name)?name:'semantic';
-      const path=name==='volume'?'geometry/measurements.json':'evidence/'+name+'.json';
+      const path=name==='volume'?'geometry/measurements.json':'tests/fixtures/'+name+'.json';
       output({suite,name,report:score(track,read(file(path)))});
     }
     for(const mutate of [x=>x.cm.scale=1,x=>delete x.m.walls[Object.keys(x.m.walls)[0]],
       x=>Object.values(x.mm.walls)[0].corners[0][0]+=0.001,
       x=>Object.values(x.cm.walls)[0].storey='wrong']) {
-      const rows=read(file('evidence/placements.json'));
+      const rows=read(file('tests/fixtures/placements.json'));
       mutate(rows);
       assert.equal(score('placements',rows).passed,false);
     }

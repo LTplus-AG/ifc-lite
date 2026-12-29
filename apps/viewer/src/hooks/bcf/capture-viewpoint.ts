@@ -71,7 +71,8 @@ export async function captureNativeBcfViewpoint(renderer: Renderer | null, canva
       if (id !== componentState.selectedEntityId) selectedRefs.push(id);
     }
   }
-  selectedRefs.push(...(additionalSelectedRefs ?? []));
+  // A batch selection can exceed the engine’s call argument limit.
+  for (const ref of additionalSelectedRefs ?? []) selectedRefs.push(ref);
   const selectedGuids = resolveUniqueGlobalIds(selectedRefs, resolveCapturedRef);
   const seenGuids = new Set(selectedGuids);
   for (const guid of opts.additionalSelectedGuids ?? []) {

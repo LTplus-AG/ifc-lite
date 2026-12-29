@@ -51,3 +51,24 @@ test('failures and host pressure still take precedence over paired timings', () 
   assert.equal(busy.pass, false);
   assert.match(busy.verdict, /under host load/);
 });
+
+for (const [lane, key] of [['browser-cold', 'frameMs'], ['browser-warm', 'metadataFrameMs']]) {
+  test(`an unverifiable ${key} calibration cannot authorize a later gain`, () => {
+    const plan = { fixtures: [{ name: 'model' }], lanes: [lane], reopenVerdictMark: 'metadata' };
+    const rows = (pairs) => pairs.flatMap((pair, round) => pair.map((value, i) => ({
+      fixture: 'model', lane, side: i ? 'branch' : 'base', round, ok: true, fingerprint: 'same',
+      interactiveMs: 90, frameMs: 200, [key]: value,
+    })));
+    const complete = Array(5).fill([100, 100]);
+    const aa = (pairs) => summarize({ ...plan, kind: 'aa' }, rows(pairs));
+    const compare = ({ floors }) => summarize(plan, rows(Array(5).fill([100, 95])), { floors })
+      .fixtures[0].lanes[lane].primary;
+    const incomplete = aa([...complete, ...Array(3).fill([200, null])]);
+    assert.match(incomplete.fixtures[0].lanes[lane].primary.verdict, /unverifiable/);
+    assert.equal(incomplete.floors.model[lane][key], null);
+    assert.equal(incomplete.floors.model[lane].interactiveMs, 0);
+    assert.equal(compare(incomplete).pass, false);
+    assert.match(compare(incomplete).verdict, /no A\/A floor/);
+    assert.equal(compare(aa(complete)).pass, true);
+  });
+}

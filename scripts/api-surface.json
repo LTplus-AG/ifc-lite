@@ -8453,6 +8453,7 @@
     "createPathIndex: function",
     "createProvenanceManifest: function",
     "detectFormat: function",
+    "embeddedDocuments: function",
     "encodeIfcxImage: function",
     "exportToIfcx: function",
     "extractEntities: function",

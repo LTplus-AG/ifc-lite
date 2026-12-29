@@ -55,6 +55,10 @@ export async function finalizeIfcx(
   const { georeference: georeferencing, paths: georeferencePaths } = extractGeoreference(composed);
   const types = typeDefinitions(composed);
   const getDefinition = embeddedDefinitionReader(composed);
+  if (options.onEmbeddedDocuments) {
+    const embedded = getDefinition.file();
+    if (embedded.documents.length + embedded.meshes.length > 0) options.onEmbeddedDocuments(embedded);
+  }
 
   // Phase 3: Extract entities
   options.onProgress?.({ phase: 'entities', percent: 0 });

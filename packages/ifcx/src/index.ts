@@ -38,6 +38,7 @@ export { detectFormat } from './detect-format.js';
 export { guessQuantityType } from './quantity-type-guess.js';
 export * from './types.js';
 export { QUANTITY_TYPE_NAMES } from './quantity-records.js';
+export { embeddedDocuments } from './param/embedded-definitions.js';
 export { storedBakeDiagnostics } from './param/stored-bake-diagnostics.js';
 export { EXPORTED_VALUES_PREFIX, isQuantityProperty } from './integer-json-constants.js';
 export { parseUserKey } from './user-key.js';

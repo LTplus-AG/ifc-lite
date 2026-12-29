@@ -8,20 +8,32 @@ import { OFFICIAL_IMAGERY, type OfficialImagerySource } from './official-imagery
 import { OFFICIAL_IMAGERY_AREAS } from './official-imagery-areas.js';
 import type { PlanBounds, TileRange } from './tile-source.js';
 
-function ringContains(ring: readonly number[], lon: number, lat: number): boolean {
+/** Does any part of the segment, including its endpoints, meet the closed box? */
+function meetsBox(ax: number, ay: number, bx: number, by: number, [west, south, east, north]: PlanBounds): boolean {
+  if (Math.max(ax, bx) < west || Math.min(ax, bx) > east || Math.max(ay, by) < south || Math.min(ay, by) > north) return false;
+  if (ax === bx || ay === by) return true;
+  // Clip the segment to the longitude interval, then check the latitude span of what remains.
+  const slope = (by - ay) / (bx - ax);
+  const yWest = ay + (Math.max(west, Math.min(ax, bx)) - ax) * slope;
+  const yEast = ay + (Math.min(east, Math.max(ax, bx)) - ax) * slope;
+  return Math.max(yWest, yEast) >= south && Math.min(yWest, yEast) <= north;
+}
+
+function ringContains(ring: readonly number[], box: PlanBounds): boolean {
+  // With no boundary in the box, every point is on the same side as its southwest corner.
+  const [lon, lat] = box;
   let inside = false;
   for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
     const [ax, ay, bx, by] = [ring[i], ring[i + 1], ring[j], ring[j + 1]];
+    if (meetsBox(ax, ay, bx, by, box)) return false;
     if ((ay > lat) !== (by > lat) && lon < ((bx - ax) * (lat - ay)) / (by - ay) + ax) inside = !inside;
   }
   return inside;
 }
 
 /** The services whose area holds the whole longitude/latitude box. Anywhere else nothing is asked for. */
-export function officialImageryFor([west, south, east, north]: PlanBounds): OfficialImagerySource[] {
-  const points = [[west, south], [east, south], [east, north], [west, north], [(west + east) / 2, (south + north) / 2]];
-  return OFFICIAL_IMAGERY.filter(({ area }) => points.every(([lon, lat]) => (
-    OFFICIAL_IMAGERY_AREAS[area].some((ring) => ringContains(ring, lon, lat)))));
+export function officialImageryFor(box: PlanBounds): OfficialImagerySource[] {
+  return OFFICIAL_IMAGERY.filter(({ area }) => OFFICIAL_IMAGERY_AREAS[area].some(ring => ringContains(ring, box)));
 }
 
 /** Emptiness is judged in squares of this many pixels. */

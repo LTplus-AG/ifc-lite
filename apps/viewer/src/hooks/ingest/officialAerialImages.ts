@@ -78,7 +78,9 @@ async function fetchImage(source: OfficialImagerySource, ranges: readonly TileRa
       if (error instanceof TileServerAnswer && error.status === 404) continue;
       throw error;
     }
-    return hasImage(context, terrainPixels(box, range)) ? { bitmap: canvas.transferToImageBitmap(), placement } : null;
+    // A service can return a blank image with HTTP 200 only at its finest levels.
+    if (!hasImage(context, terrainPixels(box, range))) continue;
+    return { bitmap: canvas.transferToImageBitmap(), placement };
   }
   return null;
 }

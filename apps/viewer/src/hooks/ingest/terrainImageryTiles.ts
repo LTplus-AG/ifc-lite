@@ -144,8 +144,11 @@ export async function stitchTiles(
   const load = async ([x, y]: [number, number]) => {
     check();
     const tile = await fetchBitmap(xyzTileUrl(urlTemplate, range.zoom, x, y));
-    context.drawImage(tile, (x - range.xMin) * 256, (y - range.yMin) * 256, 256, 256);
-    tile.close();
+    try {
+      context.drawImage(tile, (x - range.xMin) * 256, (y - range.yMin) * 256, 256, 256);
+    } finally {
+      tile.close();
+    }
   };
   await Promise.all(tiles.filter(isCorner).map(load));
   const rest = tiles.filter((tile) => !isCorner(tile));

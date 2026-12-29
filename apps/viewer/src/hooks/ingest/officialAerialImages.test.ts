@@ -54,6 +54,8 @@ let onRender: () => void;
 let sourceBitmaps: { created: number; closed: number };
 let textureBitmaps: { created: number; closed: number };
 let open: number;
+let onTileDraw: () => void;
+let closedTiles: number;
 
 const zoomOf = (url: URL) => Number(url.searchParams.get('TILEMATRIX') ?? /\/(\d+)\/\d+\/\d+(\.jpeg)?$/.exec(url.pathname)?.[1] ?? NaN);
 const zooms = () => [...new Set(requested.map(zoomOf))];
@@ -66,6 +68,7 @@ const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
 /** Loaded late, so that this file also runs without the module under test. Settles once every import asked for before it has. */
 const lateModule = () => { const path = './officialAerialImages'; return import(path).catch(() => undefined); };
 type CoverageModule = {
+  officialImageryFor: (bounds: readonly [number, number, number, number]) => { area: string }[];
   hasImage: (context: OffscreenCanvasRenderingContext2D, rect: readonly [number, number, number, number]) => boolean;
   terrainPixels: (
     bounds: readonly [number, number, number, number],
@@ -128,20 +131,24 @@ const removeTerrain = () => useViewerStore.setState({ models: new Map(), siteCon
 
 /** A canvas that knows which picture lies where. */
 class PaintedCanvas {
-  private painted: Array<{ picture: Picture; x: number; y: number }> = [];
+  private painted: Array<{ picture: Picture; x: number; y: number; right: number; bottom: number }> = [];
   constructor(readonly width: number, readonly height: number) {}
   getContext() {
     if (this.width % 256 === 2) onTexture();
     return {
       fillStyle: '', fillRect() {},
-      drawImage: (image: { picture: Picture }, x: number, y: number) => { this.painted.push({ picture: image.picture, x, y }); },
+      drawImage: (image: { picture: Picture }, x: number, y: number, width = this.width, height = this.height) => {
+        if (image.picture) onTileDraw();
+        this.painted.push({ picture: image.picture, x, y, right: x + width, bottom: y + height });
+      },
       getImageData: (left: number, top: number, width: number, height: number) => {
         const data = new Uint8ClampedArray(width * height * 4);
         const last = [...this.painted].reverse();
         for (let row = 0; row < height; row += 1) {
           for (let col = 0; col < width; col += 1) {
             const [x, y] = [left + col, top + row];
-            const picture = last.find(entry => entry.x <= x && entry.y <= y)?.picture ?? null;
+            const picture = last.find(entry => entry.x <= x && x < entry.right && entry.y <= y && y < entry.bottom)?.picture;
+            if (!picture) continue;
             const white = picture === 'white' || (picture === 'half white' && y < this.height / 2);
             data.fill(white ? 255 : picture === 'black' ? 0 : picture === 'grey' ? 204 : 90 + ((x * 7 + y * 13) % 60), (row * width + col) * 4, (row * width + col) * 4 + 3);
           }
@@ -171,6 +178,8 @@ beforeEach(() => {
   resetFeaturesForTest({ default: 'all' });
   requested = []; uploads = []; messages = []; notices = []; status = 200; open = 0;
   answer = () => 'photo'; onDownload = () => {}; holdDownload = null; onTexture = () => {}; onRender = () => {};
+  onTileDraw = () => {};
+  closedTiles = 0;
   sourceBitmaps = { created: 0, closed: 0 };
   textureBitmaps = { created: 0, closed: 0 };
   toast.error = (message: string) => { messages.push(message); };
@@ -186,7 +195,10 @@ beforeEach(() => {
     const picture = answer(zoomOf(url));
     return picture === null ? new Response('gone', { status: 404 }) : new Response(picture, { status, headers: { 'content-type': 'image/jpeg' } });
   }) as typeof globalThis.fetch;
-  globalThis.createImageBitmap = (async (blob: Blob) => ({ picture: await blob.text(), close() {} })) as unknown as typeof globalThis.createImageBitmap;
+  globalThis.createImageBitmap = (async (blob: Blob) => ({
+    picture: await blob.text(),
+    close() { closedTiles += 1; },
+  })) as unknown as typeof globalThis.createImageBitmap;
   globalThis.OffscreenCanvas = PaintedCanvas as unknown as typeof globalThis.OffscreenCanvas;
   setGlobalRendererRef({ current: {
     isReady: () => true, requestRender() { onRender(); }, getScene: () => ({ removeMeshesForEntities() {} }),
@@ -224,6 +236,14 @@ for (const [place, host, zoom, credit] of [
   });
 }
 
+// #15789: all four corners and the centre are inside, but the northern edge crosses the boundary twice.
+test('Berlin coverage excludes a box straddling the inward bend at 13.438° E', async () => {
+  const coverage = await lateCoverage();
+  assert.ok(coverage);
+  assert.deepEqual(coverage.officialImageryFor([13.433, 52.637, 13.443, 52.6429]), []);
+  assert.deepEqual(coverage.officialImageryFor([13.433, 52.637, 13.443, 52.641]).map(source => source.area), ['berlin']);
+});
+
 test('Berlin\'s service draws the whole area in one image, placed on the tile grid', async () => {
   loadTerrain('berlin');
   await natural();
@@ -256,7 +276,8 @@ test('says so in the chosen language', async () => {
 
 for (const picture of ['white', 'black', 'grey', 'half white'] as const) {
   test(`a service that answers ${picture} for a place without images is not believed`, async () => {
-    answer = () => picture;
+    // A smaller crop can fall entirely in the photographed half of a lower zoom.
+    answer = zoom => picture === 'half white' && zoom < 21 ? null : picture;
     loadTerrain('utrecht');
     await natural();
     assert.deepEqual(notices, ['No openly licensed aerial images are available for this area, so the terrain stays plain.']);
@@ -265,6 +286,45 @@ for (const picture of ['white', 'black', 'grey', 'half white'] as const) {
     assert.equal(imagery(), undefined);
   });
 }
+
+// #15789: a successful download can still mean the service has no photo at this zoom.
+test('Graz falls back from white HTTP 200 tiles at zoom 20 to photos at zoom 19', async () => {
+  answer = zoom => zoom === 20 ? 'white' : 'photo';
+  loadTerrain('graz');
+  await natural();
+  assert.deepEqual(zooms(), [20, 19]);
+  assert.ok(hasTexture());
+  assert.equal(imagery()?.attribution.text, 'Data source: basemap.at');
+  assert.deepEqual(notices, []);
+  assert.deepEqual(messages, []);
+});
+
+test('a photo beside or below a late white tile still covers its own crop (#15789)', async () => {
+  const coverage = await lateCoverage();
+  assert.ok(coverage);
+  const context = new OffscreenCanvas(512, 512).getContext('2d');
+  assert.ok(context);
+  const photo = await createImageBitmap(new Blob(['photo']));
+  const white = await createImageBitmap(new Blob(['white']));
+  context.drawImage(photo, 256, 0, 256, 256);
+  context.drawImage(photo, 0, 256, 256, 256);
+  context.drawImage(white, 0, 0, 256, 256);
+  photo.close();
+  white.close();
+  assert.equal(coverage.hasImage(context, [256, 0, 288, 32]), true);
+  assert.equal(coverage.hasImage(context, [0, 256, 32, 288]), true);
+  assert.equal(coverage.hasImage(context, [224, 0, 288, 32]), false);
+});
+
+test('closes each downloaded tile even when drawing the mosaic throws (#15789)', async () => {
+  onTileDraw = () => { throw new Error('tile draw failed'); };
+  loadTerrain('graz');
+  await natural();
+  assert.deepEqual(messages, ['tile draw failed']);
+  assert.ok(requested.length > 0);
+  assert.equal(closedTiles, requested.length);
+  assert.equal(sourceBitmaps.created, 0);
+});
 
 test('takes the sharpest level the service has for the whole terrain', async () => {
   answer = zoom => (zoom > 18 ? null : 'photo');

@@ -28,6 +28,7 @@
  * revert-oracle compatibility.
  */
 
+import 'fake-indexeddb/auto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -38,8 +39,10 @@ import { create, type StateCreator } from 'zustand';
 import { MEASURE_MODE_LABELS } from '../components/viewer/tools/measure-modes/readouts.js';
 import { footprintBounds, isConvexFootprint, normalizePrismBounds } from '../lib/zones/prism.js';
 import { DEFAULT_ANIMATION_SETTINGS, DEFAULT_PALETTE } from '../components/viewer/schedule/schedule-animator.js';
-import { useBcfOutbox } from '../lib/bcf-publication/outbox-store.js';
+import { decodePublication } from '../lib/bcf-publication/outbox-codec.js';
 import type { BcfPublication, OutboxEntry } from '../lib/bcf-publication/outbox-types.js';
+import { contentTransaction, readContentRows, transactionDone, writeContent } from '../lib/storage/content-database.js';
+import { activateContentLibraries } from '../lib/storage/content-library.js';
 import { createLocaleActivator } from '../i18n/locale-activation.js';
 import { getLocale, setLocale } from '../i18n/registry.js';
 import { DOCUMENT_VERSION } from '../lib/document/document-version.js';
@@ -99,7 +102,25 @@ const EAGER_WAVE2_CHECKS: ReadonlyArray<{ readonly file: string; readonly forbid
   },
   {
     file: 'lib/bcf-publication/outbox-running-count.ts',
-    forbidden: new Set(['./outbox-store', '@/lib/bcf-publication/outbox-store']),
+    forbidden: new Set([
+      './outbox-store',
+      '@/lib/bcf-publication/outbox-store',
+      './outbox-panel-recovery',
+      '@/lib/bcf-publication/outbox-panel-recovery',
+      './outbox-codec',
+      '@/lib/bcf-publication/outbox-codec',
+      './outbox-state',
+      '@/lib/bcf-publication/outbox-state',
+    ]),
+  },
+  {
+    file: 'lib/bcf-publication/outbox-panel-recovery.ts',
+    forbidden: new Set([
+      './outbox-store',
+      '@/lib/bcf-publication/outbox-store',
+      '../storage/content-library',
+      '@/lib/storage/content-library',
+    ]),
   },
   {
     file: 'store/slices/scriptSlice.editor-ops.ts',
@@ -292,21 +313,223 @@ test('documentSlice bails out on codec load failure without migrating legacy sto
   }
 });
 
-test('outbox-running-count tracks useBcfOutbox live and refreshes cross-tab sending rows on cold tabs', async () => {
+async function clearContentStores(): Promise<void> {
+  const tx = await contentTransaction(['items', 'migrations', 'recovery'], 'readwrite');
+  const done = transactionDone(tx);
+  for (const name of ['items', 'migrations', 'recovery']) tx.objectStore(name).clear();
+  await done;
+}
+
+function createTestLockManager(initiallyHeld: readonly string[] = []) {
+  const held = new Set<string>(initiallyHeld);
+  const requested: string[] = [];
+  const locks: LockManager = {
+    async request(name, optionsOrCallback, maybeCallback?) {
+      const options = typeof optionsOrCallback === 'function' ? {} : optionsOrCallback;
+      const run = typeof optionsOrCallback === 'function' ? optionsOrCallback : maybeCallback;
+      assert.equal(typeof run, 'function', 'LockManager.request requires a callback');
+      if (typeof run !== 'function') throw new Error('LockManager.request requires a callback');
+      requested.push(name);
+      if (held.has(name)) {
+        if (options.ifAvailable) return await run(null);
+        throw new Error(`Unexpected blocking wait for held lock ${name}`);
+      }
+      held.add(name);
+      try {
+        return await run({ name, mode: options.mode ?? 'exclusive' });
+      } finally {
+        held.delete(name);
+      }
+    },
+    async query() {
+      return {
+        held: [...held].map((name) => ({ name, mode: 'exclusive' as const })),
+        pending: [],
+      };
+    },
+  };
+  return { locks, held, requested };
+}
+
+function makePersistedPublication(
+  id: string,
+  origin: BcfPublication['origin'],
+  state: 'sending' | 'done',
+): BcfPublication {
+  const entry: OutboxEntry = {
+    id: `entry-${id}`,
+    operation: 'createTopic',
+    topicGuid: `topic-${id}`,
+    payload: { title: `Topic ${id}` },
+    digest: `digest-${id}`,
+    state,
+    attempts: 1,
+    queuedAt: '2026-01-01T00:00:00.000Z',
+    sentAt: '2026-01-01T00:00:01.000Z',
+    ...(state === 'done'
+      ? { receipt: { remoteGuid: `remote-${id}`, at: '2026-01-01T00:00:02.000Z', evidence: 'response' as const } }
+      : {}),
+  };
+  return {
+    version: 1,
+    id,
+    origin,
+    target: { serverUrl: 'https://example.invalid', projectId: 'p1', projectName: 'P1', userId: 'u1' },
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:01.000Z',
+    entries: [entry],
+  };
+}
+
+test('cold outbox recovery scopes to orphaned panel rows under their lock without touching live cross-tab draft/flow sends or auto-activating outbox-store', async () => {
+  const countPath = resolve(VIEWER_SRC, 'lib/bcf-publication/outbox-running-count.ts');
+  const recoveryPath = resolve(VIEWER_SRC, 'lib/bcf-publication/outbox-panel-recovery.ts');
+  assert.equal(existsSync(countPath), true, 'Expected boot-light lib/bcf-publication/outbox-running-count.ts');
+  assert.equal(existsSync(recoveryPath), true, 'Expected lazy lib/bcf-publication/outbox-panel-recovery.ts');
+
+  const {
+    panelLockName,
+    refreshColdBcfOutboxRunningCount,
+    useBcfOutboxRunningCount,
+  } = await import('../lib/bcf-publication/outbox-running-count.js');
+
+  const previousRunningCount = useBcfOutboxRunningCount.getState();
+  const hadNavigator = 'navigator' in globalThis && globalThis.navigator !== undefined;
+  const origNavigatorDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const origLocksDesc = hadNavigator ? Object.getOwnPropertyDescriptor(globalThis.navigator, 'locks') : undefined;
+  const lockMgr = createTestLockManager([panelLockName('panel-live')]);
+
+  try {
+    await clearContentStores();
+
+    // Activate content libraries as content-boot.ts does on startup. If cold
+    // recovery accidentally imported outbox-store.ts, bcfOutboxLibrary would
+    // immediately auto-activate initializeBcfOutbox() on a microtask and mark
+    // other tabs' live draft/flow 'sending' rows as 'uncertain'.
+    const origWarn = console.warn;
+    console.warn = () => {};
+    try {
+      await activateContentLibraries();
+    } finally {
+      console.warn = origWarn;
+    }
+
+    if (!hadNavigator) {
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: lockMgr.locks } });
+    } else {
+      Object.defineProperty(globalThis.navigator, 'locks', { configurable: true, value: lockMgr.locks });
+    }
+
+    const seeded: readonly BcfPublication[] = [
+      makePersistedPublication('panel-orphan', 'panel', 'sending'),
+      makePersistedPublication('panel-live', 'panel', 'sending'),
+      makePersistedPublication('draft-live', 'draft', 'sending'),
+      makePersistedPublication('flow-live', 'flow', 'sending'),
+    ];
+    for (const record of seeded) {
+      const writeResult = await writeContent('bcfOutbox', record.id, record, 0);
+      assert.equal(writeResult.ok, true, `Failed to seed bcfOutbox row ${record.id}`);
+    }
+
+    // Exercise the real production cold recovery path (readContentRows ->
+    // heldLocks(navigator.locks) -> recoverOrphanedPanelOutbox ->
+    // recoverOrphanedPanelPublications under withPanelLock).
+    const runningCount = await refreshColdBcfOutboxRunningCount();
+    // Flush microtasks + macrotask tick so any unintended outbox-store
+    // auto-activation (queueMicrotask -> initializeBcfOutbox) would execute.
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 0));
+
+    assert.equal(runningCount, 3, 'Live panel, draft, and flow sends must remain counted');
+    assert.equal(useBcfOutboxRunningCount.getState(), 3);
+    assert.deepEqual(
+      lockMgr.requested,
+      [panelLockName('panel-orphan')],
+      'Cold recovery must acquire only the orphaned panel lock',
+    );
+
+    const rowsAfter = new Map((await readContentRows('bcfOutbox')).map((row) => [row.id, row]));
+    const orphanRow = rowsAfter.get('panel-orphan');
+    const livePanelRow = rowsAfter.get('panel-live');
+    const liveDraftRow = rowsAfter.get('draft-live');
+    const liveFlowRow = rowsAfter.get('flow-live');
+    assert.ok(orphanRow && livePanelRow && liveDraftRow && liveFlowRow);
+
+    const orphanDecoded = decodePublication(orphanRow.payload);
+    const livePanelDecoded = decodePublication(livePanelRow.payload);
+    const liveDraftDecoded = decodePublication(liveDraftRow.payload);
+    const liveFlowDecoded = decodePublication(liveFlowRow.payload);
+    assert.ok(orphanDecoded && livePanelDecoded && liveDraftDecoded && liveFlowDecoded);
+
+    assert.equal(orphanRow.revision, 2, 'Orphaned panel row must be recovered in storage');
+    assert.equal(orphanDecoded.entries[0]?.state, 'uncertain');
+    assert.equal(orphanDecoded.entries[0]?.failure?.code, 'interrupted');
+
+    assert.equal(livePanelRow.revision, 1, 'Lock-held live panel send must stay untouched');
+    assert.equal(livePanelDecoded.entries[0]?.state, 'sending');
+    assert.equal(liveDraftRow.revision, 1, 'Live cross-tab draft send must stay untouched');
+    assert.equal(liveDraftDecoded.entries[0]?.state, 'sending');
+    assert.equal(liveFlowRow.revision, 1, 'Live cross-tab flow send must stay untouched');
+    assert.equal(liveFlowDecoded.entries[0]?.state, 'sending');
+
+    // Cold refresher must remain active (proving outbox-store.ts was not loaded
+    // and markBcfOutboxStoreLoaded() was never called): completing draft-live in
+    // another tab must drop the cold running badge from 3 -> 2.
+    const draftDone = makePersistedPublication('draft-live', 'draft', 'done');
+    const doneWrite = await writeContent('bcfOutbox', draftDone.id, draftDone, 1);
+    assert.equal(doneWrite.ok, true);
+    assert.equal(await refreshColdBcfOutboxRunningCount(), 2);
+    assert.equal(
+      useBcfOutboxRunningCount.getState(),
+      2,
+      'Cold refresher must keep updating after scoped recovery because outbox-store stays unloaded',
+    );
+    assert.deepEqual(
+      lockMgr.requested,
+      [panelLockName('panel-orphan')],
+      'Second cold refresh must not re-acquire locks once orphan is already recovered',
+    );
+
+    // Defense in depth: direct recovery refuses held panel locks and non-panel origins.
+    const { recoverOrphanedPanelPublications } = await import('../lib/bcf-publication/outbox-panel-recovery.js');
+    assert.equal(
+      await recoverOrphanedPanelPublications(['panel-live', 'draft-live', 'flow-live']),
+      0,
+      'Scoped recovery must never recover lock-held panel rows or non-panel origins',
+    );
+    const rowsFinal = new Map((await readContentRows('bcfOutbox')).map((row) => [row.id, row]));
+    assert.equal(rowsFinal.get('panel-live')?.revision, 1);
+    assert.equal(rowsFinal.get('flow-live')?.revision, 1);
+    assert.equal(decodePublication(rowsFinal.get('panel-live')?.payload)?.entries[0]?.state, 'sending');
+    assert.equal(decodePublication(rowsFinal.get('flow-live')?.payload)?.entries[0]?.state, 'sending');
+  } finally {
+    if (!hadNavigator) {
+      if (origNavigatorDesc) Object.defineProperty(globalThis, 'navigator', origNavigatorDesc);
+      else Reflect.deleteProperty(globalThis, 'navigator');
+    } else if (origLocksDesc) {
+      Object.defineProperty(globalThis.navigator, 'locks', origLocksDesc);
+    } else {
+      Reflect.deleteProperty(globalThis.navigator, 'locks');
+    }
+    await clearContentStores();
+    useBcfOutboxRunningCount.setState(previousRunningCount);
+  }
+});
+
+test('outbox-running-count distinguishes live cross-tab panel sends from orphaned panel rows and preserves count across lazy store hydration', async () => {
   const countPath = resolve(VIEWER_SRC, 'lib/bcf-publication/outbox-running-count.ts');
   assert.equal(existsSync(countPath), true, 'Expected boot-light lib/bcf-publication/outbox-running-count.ts');
   const {
     countRunningBcfPublications,
     countSendingOutboxRows,
     createColdOutboxRunningCountRefresher,
+    inspectSendingOutboxRows,
+    panelLockName,
     useBcfOutboxRunningCount,
   } = await import('../lib/bcf-publication/outbox-running-count.js');
 
-  const previous = useBcfOutbox.getState();
+  const previousRunningCount = useBcfOutboxRunningCount.getState();
+  let restoreOutbox: (() => void) | undefined;
   try {
-    useBcfOutbox.setState({ entries: [] });
-    assert.equal(useBcfOutboxRunningCount.getState(), 0);
-
     const sampleRecords = [
       { entries: [{ state: 'sending' }, { state: 'done' }] },
       { entries: [{ state: 'failed' }] },
@@ -320,34 +543,217 @@ test('outbox-running-count tracks useBcfOutbox live and refreshes cross-tab send
       { deleted: false, payload: null },
     ]), 1);
 
-    // Cold-tab cross-tab visibility refresher: strictly read-only (updates badge count
-    // without hydrating outbox-store or running recovery), and yields once live store loads.
+    // Pure lock-aware classification: held panel locks are live cross-tab sends,
+    // unheld panel rows are orphaned, non-panel rows stay read-only, and null
+    // lock snapshots degrade conservatively without speculative recovery.
+    const mixedRows = [
+      { id: 'panel-live', deleted: false, payload: { id: 'panel-live', origin: 'panel', entries: [{ state: 'sending' }] } },
+      { id: 'panel-orphan', deleted: false, payload: { id: 'panel-orphan', origin: 'panel', entries: [{ state: 'sending' }] } },
+      { id: 'panel-deleted', deleted: true, payload: { id: 'panel-deleted', origin: 'panel', entries: [{ state: 'sending' }] } },
+      { id: 'panel-done', deleted: false, payload: { id: 'panel-done', origin: 'panel', entries: [{ state: 'done' }] } },
+      { id: 'draft-live', deleted: false, payload: { id: 'draft-live', origin: 'draft', entries: [{ state: 'sending' }] } },
+      { id: 'flow-live', deleted: false, payload: { id: 'flow-live', origin: 'flow', entries: [{ state: 'sending' }] } },
+    ];
+    assert.deepEqual(
+      inspectSendingOutboxRows(mixedRows, new Set([panelLockName('panel-live')])),
+      { running: 3, orphanedPanelIds: ['panel-orphan'] },
+    );
+    assert.deepEqual(
+      inspectSendingOutboxRows(mixedRows, null),
+      { running: 4, orphanedPanelIds: [] },
+    );
+
+    // Cold-tab refresher: live cross-tab sends update badge read-only without
+    // triggering recovery; unheld orphaned panel rows trigger lazy recovery
+    // without touching live cross-tab sends.
     let observed = 0;
     let storeLoaded = false;
-    let rowsToReturn: Array<{ deleted: boolean; payload: unknown }> = [];
+    let lockQueryCalls = 0;
+    let rowsToReturn: Array<{ id?: string; deleted: boolean; payload: unknown }> = [];
+    let heldLockSet: ReadonlySet<string | undefined> | null = new Set();
+    const recoveredBatches: Array<readonly string[]> = [];
     const refreshCold = createColdOutboxRunningCountRefresher(
       async () => rowsToReturn,
       (next) => { observed = next; },
       () => storeLoaded,
+      {
+        getHeldLocks: async () => {
+          lockQueryCalls += 1;
+          return heldLockSet;
+        },
+        recoverOrphaned: (ids) => {
+          recoveredBatches.push(ids);
+        },
+      },
     );
 
     assert.equal(await refreshCold(), 0);
     assert.equal(observed, 0);
+    assert.equal(lockQueryCalls, 0);
+    assert.deepEqual(recoveredBatches, []);
 
-    rowsToReturn = [{ deleted: false, payload: { entries: [{ state: 'sending' }] } }];
+    // Non-panel cross-tab sending row: counted read-only, zero lock queries, zero recovery.
+    rowsToReturn = [{ id: 'draft-1', deleted: false, payload: { id: 'draft-1', origin: 'draft', entries: [{ state: 'sending' }] } }];
     assert.equal(await refreshCold(), 1);
-    assert.equal(observed, 1, 'Cold tab must reflect active cross-tab sending publication read-only');
+    assert.equal(observed, 1, 'Cold tab must reflect active cross-tab draft publication read-only');
+    assert.equal(lockQueryCalls, 0, 'Non-panel sending rows must not query Web Locks');
+    assert.deepEqual(recoveredBatches, []);
 
-    rowsToReturn = [{ deleted: false, payload: { entries: [{ state: 'done' }] } }];
+    // Held cross-tab panel sending row: counted read-only, never recovered.
+    rowsToReturn = [{ id: 'panel-live', deleted: false, payload: { id: 'panel-live', origin: 'panel', entries: [{ state: 'sending' }] } }];
+    heldLockSet = new Set([panelLockName('panel-live')]);
+    assert.equal(await refreshCold(), 1);
+    assert.equal(observed, 1, 'Cold tab must reflect held cross-tab panel send read-only');
+    assert.equal(lockQueryCalls, 1);
+    assert.deepEqual(recoveredBatches, [], 'Held cross-tab panel send must never trigger recovery');
+
+    // Cross-tab panel send completes: badge drops back to 0 without querying locks or recovering.
+    rowsToReturn = [{ id: 'panel-live', deleted: false, payload: { id: 'panel-live', origin: 'panel', entries: [{ state: 'done' }] } }];
     assert.equal(await refreshCold(), 0);
     assert.equal(observed, 0, 'Cold tab must drop badge back to 0 when cross-tab publication finishes');
+    assert.equal(lockQueryCalls, 1);
+    assert.deepEqual(recoveredBatches, []);
+
+    // Unheld orphaned crashed panel row: excluded from running count and triggers lazy recovery.
+    rowsToReturn = [{ id: 'panel-orphan', deleted: false, payload: { id: 'panel-orphan', origin: 'panel', entries: [{ state: 'sending' }] } }];
+    heldLockSet = new Set();
+    assert.equal(await refreshCold(), 0);
+    assert.equal(observed, 0, 'Orphaned panel row must not leave a stuck running badge');
+    assert.deepEqual(recoveredBatches, [['panel-orphan']], 'Unheld orphaned panel row must trigger lazy recovery');
+
+    // Mixed live cross-tab panel send + orphaned panel row: keeps live count 1 and recovers only orphan.
+    rowsToReturn = [
+      { id: 'panel-live', deleted: false, payload: { id: 'panel-live', origin: 'panel', entries: [{ state: 'sending' }] } },
+      { id: 'panel-orphan', deleted: false, payload: { id: 'panel-orphan', origin: 'panel', entries: [{ state: 'sending' }] } },
+    ];
+    heldLockSet = new Set([panelLockName('panel-live')]);
+    assert.equal(await refreshCold(), 1);
+    assert.equal(observed, 1, 'Live cross-tab panel send must remain counted alongside orphaned row');
+    assert.deepEqual(recoveredBatches, [['panel-orphan'], ['panel-orphan']]);
+
+    // Concurrent cold refreshes share single-flight recovery for the same orphan
+    // and coalesce distinct newly discovered orphaned panel ids into a follow-up batch.
+    {
+      const resolvers: Array<() => void> = [];
+      let markStarted!: () => void;
+      let markSecondSetCount!: () => void;
+      const recoveryStarted = new Promise<void>((resolvePromise) => { markStarted = resolvePromise; });
+      const secondReachedSetCount = new Promise<void>((resolvePromise) => { markSecondSetCount = resolvePromise; });
+      let setCountCalls = 0;
+      const sfBatches: Array<readonly string[]> = [];
+      let sfRows: Array<{ id: string; deleted: boolean; payload: unknown }> = [
+        { id: 'panel-sf-1', deleted: false, payload: { id: 'panel-sf-1', origin: 'panel', entries: [{ state: 'sending' }] } },
+      ];
+      const refreshSingleFlight = createColdOutboxRunningCountRefresher(
+        async () => sfRows,
+        () => {
+          setCountCalls += 1;
+          if (setCountCalls === 2) markSecondSetCount();
+        },
+        () => false,
+        {
+          getHeldLocks: async () => new Set(),
+          recoverOrphaned: (ids) => {
+            sfBatches.push(ids);
+            if (sfBatches.length === 1) markStarted();
+            return new Promise<void>((resolvePromise) => {
+              resolvers.push(resolvePromise);
+            });
+          },
+        },
+      );
+      const first = refreshSingleFlight();
+      await recoveryStarted;
+      assert.deepEqual(sfBatches, [['panel-sf-1']]);
+      sfRows = [
+        { id: 'panel-sf-1', deleted: false, payload: { id: 'panel-sf-1', origin: 'panel', entries: [{ state: 'sending' }] } },
+        { id: 'panel-sf-2', deleted: false, payload: { id: 'panel-sf-2', origin: 'panel', entries: [{ state: 'sending' }] } },
+      ];
+      const second = refreshSingleFlight();
+      await secondReachedSetCount;
+      assert.equal(sfBatches.length, 1, 'Concurrent cold refresh must share in-flight orphaned recovery');
+      resolvers.shift()?.();
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 0));
+      assert.deepEqual(sfBatches, [['panel-sf-1'], ['panel-sf-2']], 'New distinct orphaned id must drain without duplicating in-flight id');
+      resolvers.shift()?.();
+      await Promise.all([first, second]);
+      assert.deepEqual(sfBatches, [['panel-sf-1'], ['panel-sf-2']]);
+    }
+
+    // Failed orphaned recovery logs and retries; Web Locks query failure degrades conservatively.
+    {
+      const warnings: unknown[][] = [];
+      const origWarn = console.warn;
+      console.warn = (...args: unknown[]) => { warnings.push(args); };
+      try {
+        let failAttempts = 0;
+        const refreshRetry = createColdOutboxRunningCountRefresher(
+          async () => [{ id: 'panel-retry', deleted: false, payload: { id: 'panel-retry', origin: 'panel', entries: [{ state: 'sending' }] } }],
+          () => {},
+          () => false,
+          {
+            getHeldLocks: async () => new Set(),
+            recoverOrphaned: async () => {
+              failAttempts += 1;
+              if (failAttempts === 1) throw new Error('simulated chunk load failure');
+            },
+          },
+        );
+        assert.equal(await refreshRetry(), 0);
+        assert.equal(failAttempts, 1);
+        assert.ok(warnings.length >= 1, 'Failed orphaned recovery must log a warning');
+        assert.equal(await refreshRetry(), 0);
+        assert.equal(failAttempts, 2, 'Failed orphaned recovery must not poison retry');
+
+        let fallbackObserved = -1;
+        let fallbackRecoveries = 0;
+        const refreshLocksError = createColdOutboxRunningCountRefresher(
+          async () => [{ id: 'panel-lock-err', deleted: false, payload: { id: 'panel-lock-err', origin: 'panel', entries: [{ state: 'sending' }] } }],
+          (next) => { fallbackObserved = next; },
+          () => false,
+          {
+            getHeldLocks: async () => { throw new Error('locks query denied'); },
+            recoverOrphaned: () => { fallbackRecoveries += 1; },
+          },
+        );
+        assert.equal(await refreshLocksError(), 1);
+        assert.equal(fallbackObserved, 1);
+        assert.equal(fallbackRecoveries, 0, 'Locks query failure must not trigger speculative recovery');
+      } finally {
+        console.warn = origWarn;
+      }
+    }
 
     // Once outbox-store has loaded, stale cold refreshes become no-ops.
     observed = 2;
     storeLoaded = true;
-    rowsToReturn = [];
+    rowsToReturn = [{ id: 'panel-orphan', deleted: false, payload: { id: 'panel-orphan', origin: 'panel', entries: [{ state: 'sending' }] } }];
     await refreshCold();
     assert.equal(observed, 2, 'Cold refresher must not overwrite count once outbox-store owns it');
+    assert.equal(recoveredBatches.length, 2, 'Cold refresher must not trigger recovery once outbox-store owns it');
+
+    // Lazy-loading outbox-store.ts and pre-load initialize() emit() must NOT clobber
+    // the cold-tab running count N -> 0 before hydration replaces `entries`.
+    useBcfOutboxRunningCount.setState(2);
+    const { initializeBcfOutbox, useBcfOutbox } = await import('../lib/bcf-publication/outbox-store.js');
+    const previous = useBcfOutbox.getState();
+    restoreOutbox = () => useBcfOutbox.setState(previous);
+    assert.equal(
+      useBcfOutboxRunningCount.getState(),
+      2,
+      'Lazy-loading outbox-store.ts must not clobber cold-tab running count before hydration',
+    );
+
+    const initial = useBcfOutbox.getState();
+    useBcfOutbox.setState({
+      entries: initial.entries,
+      status: { ...initial.status, phase: 'loading' },
+    });
+    assert.equal(
+      useBcfOutboxRunningCount.getState(),
+      2,
+      'Pre-load initialize() emit() with unchanged entries reference must not clobber cold-tab running count',
+    );
 
     const makeEntry = (id: string, state: OutboxEntry['state']): OutboxEntry => ({
       id,
@@ -369,6 +775,7 @@ test('outbox-running-count tracks useBcfOutbox live and refreshes cross-tab send
       entries,
     });
 
+    // Hydration replaces `entries` with a fresh array reference, handing over authoritative count.
     useBcfOutbox.setState({
       entries: [
         makePublication('pub-1', [makeEntry('e1', 'sending')]),
@@ -379,8 +786,10 @@ test('outbox-running-count tracks useBcfOutbox live and refreshes cross-tab send
 
     useBcfOutbox.setState({ entries: [] });
     assert.equal(useBcfOutboxRunningCount.getState(), 0);
+    await initializeBcfOutbox();
   } finally {
-    useBcfOutbox.setState(previous);
+    restoreOutbox?.();
+    useBcfOutboxRunningCount.setState(previousRunningCount);
   }
 });
 

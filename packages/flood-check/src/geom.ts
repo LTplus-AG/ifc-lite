@@ -10,13 +10,17 @@
 
 import type { MapBBox, MapPoint } from './types.js';
 
+export function rayCrossesEdge(p: MapPoint, a: MapPoint, b: MapPoint): boolean {
+  return a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x;
+}
+
 /** Even-odd point-in-ring test. */
 export function insideRing(p: MapPoint, ring: readonly MapPoint[]): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const a = ring[i];
     const b = ring[j];
-    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+    if (rayCrossesEdge(p, a, b)) inside = !inside;
   }
   return inside;
 }
@@ -65,12 +69,13 @@ export function ringContainsRing(inner: readonly MapPoint[], outer: readonly Map
   return inner.length >= 3 && outer.length >= 3 && !ringsTouchOrCross(inner, outer) && insideRing(inner[0], outer);
 }
 
-function closestOnSegment(p: MapPoint, a: MapPoint, b: MapPoint): MapPoint {
+export function closestOnSegment(p: MapPoint, a: MapPoint, b: MapPoint, out: MapPoint): void {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const len2 = dx * dx + dy * dy;
   const t = len2 > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0;
-  return { x: a.x + t * dx, y: a.y + t * dy };
+  out.x = a.x + t * dx;
+  out.y = a.y + t * dy;
 }
 
 /** The closest point on any ring's boundary, its distance and the index of that ring. */
@@ -78,15 +83,26 @@ export function closestBoundaryPoint(
   p: MapPoint,
   rings: readonly (readonly MapPoint[])[],
 ): { point: MapPoint; distance: number; ring: number } | null {
-  let best: { point: MapPoint; distance: number; ring: number } | null = null;
-  rings.forEach((ring, r) => {
+  const point = { x: 0, y: 0 };
+  const q = { x: 0, y: 0 };
+  let distance = Infinity;
+  let bestRing = -1;
+  for (let r = 0; r < rings.length; r++) {
+    if (!(r in rings)) continue;
+    const ring = rings[r];
     for (let i = 0; i < ring.length; i++) {
-      const q = closestOnSegment(p, ring[i], ring[(i + 1) % ring.length]);
+      closestOnSegment(p, ring[i], ring[(i + 1) % ring.length], q);
       const d = Math.hypot(q.x - p.x, q.y - p.y);
-      if (!best || d < best.distance) best = { point: q, distance: d, ring: r };
+      // The first segment wins ties, even if its distance is non-finite.
+      if (bestRing < 0 || d < distance) {
+        point.x = q.x;
+        point.y = q.y;
+        distance = d;
+        bestRing = r;
+      }
     }
-  });
-  return best;
+  }
+  return bestRing < 0 ? null : { point, distance, ring: bestRing };
 }
 
 export function ringArea(ring: readonly MapPoint[]): number {
@@ -134,6 +150,43 @@ export function expandBBox(box: MapBBox, by: number): MapBBox {
   return { minX: box.minX - by, minY: box.minY - by, maxX: box.maxX + by, maxY: box.maxY + by };
 }
 
+// Each endpoint's ordinal encodes line order, then start before end. Search
+// the narrower coordinate interval and keep the smallest matching ordinal.
+function endpointIndex(lines: readonly (readonly MapPoint[])[], tolerance: number) {
+  const points: MapPoint[] = [];
+  for (const line of lines) points.push(line[0], line[line.length - 1]);
+  const ids = points.map((_, i) => i).filter(i => Number.isFinite(points[i].x) && Number.isFinite(points[i].y));
+  const byX = ids.slice().sort((i, j) => points[i].x - points[j].x);
+  const byY = ids.sort((i, j) => points[i].y - points[j].y);
+  // Subtract in the same direction as the distance test. Computing end ±
+  // tolerance instead could round the interval inward at a boundary.
+  function bound(order: number[], axis: 'x' | 'y', value: number, upper: boolean): number {
+    let lo = 0, hi = order.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      const delta = points[order[mid]][axis] - value;
+      if (upper ? delta <= tolerance : delta < -tolerance) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+  return (end: MapPoint, used: Uint8Array): number => {
+    const x0 = bound(byX, 'x', end.x, false), x1 = bound(byX, 'x', end.x, true);
+    const y0 = bound(byY, 'y', end.y, false), y1 = bound(byY, 'y', end.y, true);
+    const useX = x1 - x0 <= y1 - y0;
+    const order = useX ? byX : byY;
+    const stop = useX ? x1 : y1;
+    let best = -1;
+    for (let i = useX ? x0 : y0; i < stop; i++) {
+      const id = order[i];
+      if ((best >= 0 && id >= best) || used[Math.floor(id / 2)]) continue;
+      const p = points[id];
+      if (Math.hypot(p.x - end.x, p.y - end.y) <= tolerance) best = id;
+    }
+    return best;
+  };
+}
+
 /**
  * Join polylines end to end into ONE closed ring, matching endpoints within
  * `tolerance`. Null unless every polyline is used and the chain closes (a
@@ -144,18 +197,25 @@ export function chainIntoRing(polylines: readonly (readonly MapPoint[])[], toler
   if (lines.length < 3) return null;
   const near = (a: MapPoint, b: MapPoint) => Math.hypot(a.x - b.x, a.y - b.y) <= tolerance;
   const used = new Uint8Array(lines.length);
+  const lookup = lines.length >= 32 && Number.isFinite(tolerance) ? endpointIndex(lines, tolerance) : null;
   const ring: MapPoint[] = [...lines[0]];
   used[0] = 1;
   for (let placed = 1; placed < lines.length; placed++) {
     const end = ring[ring.length - 1];
     let next = -1;
     let reversed = false;
-    for (let i = 0; i < lines.length && next < 0; i++) {
-      if (used[i]) continue;
-      if (near(lines[i][0], end)) next = i;
-      else if (near(lines[i][lines[i].length - 1], end)) {
-        next = i;
-        reversed = true;
+    if (lookup) {
+      const ordinal = lookup(end, used);
+      next = Math.floor(ordinal / 2);
+      reversed = ordinal % 2 === 1;
+    } else {
+      for (let i = 0; i < lines.length && next < 0; i++) {
+        if (used[i]) continue;
+        if (near(lines[i][0], end)) next = i;
+        else if (near(lines[i][lines[i].length - 1], end)) {
+          next = i;
+          reversed = true;
+        }
       }
     }
     if (next < 0) return null;

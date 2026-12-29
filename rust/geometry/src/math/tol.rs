@@ -200,15 +200,13 @@ pub const TRIM_SPAN_MIN: f64 = 1e-12;
 /// Stop point inversion when its whole control box is this fraction of the curve size.
 pub(crate) const TRIM_SEARCH_REL: f64 = 1e-9;
 
-/// Last sampled surface parameter stays this far inside the span end,
-/// scaled by a domain shorter than one. Unit: parameter units.
+/// Surface end margin in parameter units, scaled by domains shorter than one.
 pub const PARAM_END_MARGIN: f64 = 1e-6;
 
 /// A B-spline basis value or surface weight sum below this is zero. No unit.
 pub const BASIS_EPS: f64 = 1e-10;
 
-/// Knots closer than this are one knot to the curve sampler's corner search.
-/// Unit: parameter units, scaled by a knot range shorter than one.
+/// Corner search knot tolerance in parameter units, scaled by ranges shorter than one.
 pub const KNOT_MERGE_EPS: f64 = 1e-10;
 
 /// A loop point farther than this fraction of its loops' size from a curved

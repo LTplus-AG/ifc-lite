@@ -3,12 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** The IFC5 writer's columnar source domain, with live entity edits folded in. */
-import { StringTable } from '@ifc-lite/data';
+import { resolvePredefinedTypeChoice, StringTable } from '@ifc-lite/data';
 import { extractProperties, V5A_ATTR_PREFIX, type ComposedNode } from '@ifc-lite/ifcx';
 import {
   effectiveMetadataRecord, extractEntityAttributesOnDemand, type IfcDataStore,
 } from '@ifc-lite/parser';
-import { resolvePredefinedTypeChoice, type MutablePropertyView } from '@ifc-lite/mutations';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { asMetadataReadView } from './step-overlay-property-base.js';
 import { composeIfcxStore, isStepBackedStore } from './ifc5-ifcx-compose.js';
 import {

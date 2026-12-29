@@ -1,4 +1,5 @@
 ---
+"@ifc-lite/data": minor
 "@ifc-lite/mutations": minor
 "@ifc-lite/viewer": patch
 "@ifc-lite/wasm": patch

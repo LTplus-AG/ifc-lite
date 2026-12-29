@@ -5,12 +5,13 @@
 /** Columnar IFC5 rows, with live creates, retypes, and name edits folded in. */
 
 import {
-  IfcTypeEnumToString, iterateEffectiveEntities, resolveSchemaEntityAttributeNames, type IfcTypeEnum,
+  IfcTypeEnumToString, iterateEffectiveEntities, resolvePredefinedTypeChoice, resolveSchemaEntityAttributeNames,
+  type IfcTypeEnum, type PredefinedTypeResolution,
 } from '@ifc-lite/data';
 import {
   getAttributeNamesAcrossSchemas, getAttributeNamesForSchema, type IfcDataStore,
 } from '@ifc-lite/parser';
-import { resolvePredefinedTypeChoice, type MutablePropertyView, type PredefinedTypeResolution } from '@ifc-lite/mutations';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { Ifc5EntityRow } from './ifc5-effective-rows.js';
 import { getEnumTypedSlots, serializeEnumToken } from './attribute-slot-types.js';
 import { originalSourceType } from './effective-root-fields.js';

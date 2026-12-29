@@ -26,8 +26,12 @@
  * raw argument tokens are preserved byte-for-byte.
  */
 
-import { getEntitiesIfc2x3, getEntitiesIfc4Express, getEntitiesIfc4x3 } from '@ifc-lite/data';
-import { resolvePredefinedTypeChoice } from '@ifc-lite/mutations';
+import {
+  getEntitiesIfc2x3,
+  getEntitiesIfc4Express,
+  getEntitiesIfc4x3,
+  resolvePredefinedTypeChoice,
+} from '@ifc-lite/data';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
 import { escapeStepString } from './step-serialization.js';
 import { frameArgs, stepRecordFrame } from './step-record-frame.js';

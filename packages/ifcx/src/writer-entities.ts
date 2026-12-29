@@ -3,10 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import {
+  resolvePredefinedTypeChoice,
   resolveSchemaEntityAttributeNames,
   IFC_ENTITY_NAMES, IfcTypeEnumToString, iterateEffectiveEntities, type IfcTypeEnum,
 } from '@ifc-lite/data';
-import { resolvePredefinedTypeChoice, type MutablePropertyView, type NewEntity } from '@ifc-lite/mutations';
+import type { MutablePropertyView, NewEntity } from '@ifc-lite/mutations';
 import type { IfcxSchema } from './types.js';
 import type { IfcxExportData } from './writer.js';
 

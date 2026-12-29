@@ -42,3 +42,48 @@ it('rechecks moved occupancy between batches and preserves custom callback order
   roomCandidatesFromFaces(faces, point => { seen.push(point[1]); return false; });
   expect(seen).toEqual(faces.map(f => 5 * f.face + 1.5));
 });
+
+it('retains source order for tied rooms and face order for repeated IDs (#15259)', () => {
+  const faces = layout(64);
+  const spaces = faces.map(({ inner, face }) => ({ footprint: inner, expressId: face + 100 }));
+  const crossed: Pt[] = [[0, 0], [4, 3], [0, 3], [4, 0]];
+  spaces.unshift({ footprint: crossed, expressId: 2 }, { footprint: [], expressId: 3 },
+    { footprint: rectangle(0), expressId: 5 }, { footprint: rectangle(5), expressId: 5 });
+  const linked = linkFaces(faces, spaces);
+  expect(linked.get(0)).toEqual({ expressId: 5, boundary: 'inner' });
+  expect(linked.get(1)).toEqual({ expressId: 101, boundary: 'inner' });
+  expect(linked.size).toBe(64);
+});
+
+it('limits occupancy reads while keeping triangle hits and live ring edits (#15259)', () => {
+  const faces = layout(256);
+  let reads = 0;
+  const rings = faces.slice(0, 192).map(({ face }) => {
+    const ring = rectangle(5 * face);
+    const y = ring[0][1];
+    Object.defineProperty(ring[0], 1, { get() { reads++; return y; } });
+    return ring;
+  });
+  const occupied = occupancyTest(rings, [[[0, 1000], [4, 1000], [2, 1003]]]);
+  rings[20].length = 0;
+  reads = 0;
+  const result = roomCandidatesFromFaces(faces, occupied);
+  expect(result.map(room => room.taken)).toEqual(faces.map(({ face }) => (face < 192 && face !== 20) || face === 200));
+  expect(reads).toBeLessThan(32 * faces.length);
+});
+
+it('matches direct ray tests at extremes, shared edges and oversized bands (#15259)', () => {
+  const ys = [-1, 0, 3, 5, 8, 318, 320, NaN];
+  const faces = layout(64).map((f, i) => ({ ...f, inner: rectangle(ys[i % ys.length] - 1.5) }));
+  const groups: Pt[][][] = [
+    layout(64).map(f => f.inner),
+    Array.from({ length: 64 }, () => rectangle(0)),
+    Array.from({ length: 64 }, () => [[0, 1], [1, 1], [2, 1]] as Pt[]),
+    [...layout(64).map(f => f.inner), [[0, NaN], [1, 3], [2, 4]]],
+  ];
+  for (const rings of groups) {
+    const occupied = occupancyTest(rings, []);
+    const direct = roomCandidatesFromFaces(faces, p => occupied(p));
+    expect(roomCandidatesFromFaces(faces, occupied)).toEqual(direct);
+  }
+});

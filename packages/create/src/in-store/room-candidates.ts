@@ -33,7 +33,7 @@ function inTriangle(p: Pt, [a, b, c]: RoomTriangle): boolean {
   return !(neg && pos);
 }
 
-
+const MIN_BAND_ITEMS = 32;
 type Occupied = (p: Pt) => boolean;
 // Keep direct calls live. Rebuild only for one synchronous batch and only
 // for the polygon predicate we own. Arbitrary callbacks run unchanged.
@@ -41,12 +41,10 @@ const batchOf = new WeakMap<Occupied, () => Occupied>();
 
 // A ray crossing needs one endpoint above y and one at or below y.
 // Keep input order within each band for equal-area and duplicate-ID ties.
-// Only index the vertical axis. A horizontal ray may start outside a
-// polygon's x range, but a crossing must straddle the query's y value.
 // A span shared by many rings can be cheaper to scan than to duplicate.
 function inBand<T>(items: readonly T[], ringOf: (item: T) => Pt[]): (y: number) => readonly T[] {
   const all = () => items;
-  if (items.length < 32) return all;
+  if (items.length < MIN_BAND_ITEMS) return all;
   let low = Infinity, high = -Infinity;
   const limits = items.map(item => {
     let lo = Infinity, hi = -Infinity;
@@ -65,12 +63,14 @@ function inBand<T>(items: readonly T[], ringOf: (item: T) => Pt[]): (y: number) 
   const bands = Array.from({ length: count }, (): T[] => []);
   let budget = 8 * items.length;
   for (const { item, lo, hi } of limits) {
+    if (lo > hi) continue; // A retained occupancy ring may have been cleared.
     const first = band(lo), last = band(hi);
     budget -= last - first + 1;
     if (budget < 0) return all;
     for (let i = first; i <= last; i++) bands[i].push(item);
   }
-  return y => bands[band(y)] ?? items;
+  const empty: readonly T[] = [];
+  return y => y >= low && y < high ? bands[band(y)] : empty;
 }
 
 /** Whether a plan point lies in a room that already exists. */
@@ -110,9 +110,10 @@ export function linkFaces(
   faces: readonly { face: number; interior: Pt; inner: Pt[]; centre: Pt[]; outer: Pt[] }[],
   spaces: readonly { expressId: number; footprint: Pt[] }[],
 ): Map<number, RoomLink> {
-  const best = new Map<number, { face: number; boundary: RoomLink['boundary']; err: number }>();
   if (faces.length === 0 || spaces.length === 0) return new Map();
-  const candidates = inBand(spaces.filter(space => isSimpleRing(space.footprint)), space => space.footprint);
+  const best = new Map<number, { face: number; boundary: RoomLink['boundary']; err: number }>();
+  const valid = spaces.filter(space => isSimpleRing(space.footprint));
+  const candidates = faces.length < MIN_BAND_ITEMS ? () => valid : inBand(valid, space => space.footprint);
   for (const f of faces) {
     for (const space of candidates(f.interior[1])) {
       if (!pointInPoly(f.interior[0], f.interior[1], space.footprint)) continue;
@@ -195,7 +196,17 @@ export function roomCandidatesFromFaces(
 ): RoomCandidate[] {
   const withInterior = faces.map((face) => ({ ...face, interior: interiorPoint(face.inner.length >= 3 ? face.inner : face.centre) }));
   const links = linkFaces(withInterior, spaces as { expressId: number; footprint: Pt[] }[]);
-  const check = faces.length < 32 ? occupied : batchOf.get(occupied)?.() ?? occupied;
+  let check = occupied;
+  const batch = batchOf.get(occupied);
+  if (batch && faces.length >= MIN_BAND_ITEMS) {
+    let unlinked = 0;
+    for (const face of withInterior) {
+      if (!links.has(face.face) && ++unlinked >= MIN_BAND_ITEMS) {
+        check = batch();
+        break;
+      }
+    }
+  }
   return withInterior.map((face) => {
     const room = links.get(face.face) ?? null;
     return {

@@ -52,6 +52,8 @@ export const noticesEn = {
   'notices.collab.redoNotShared': 'Your redo was applied locally, but could not be shared with the room.',
   'notices.collab.undoStepGone': 'A collaborator changed what your last edit changed, so that edit can no longer be undone. Undo again to take back the edit before it.',
   'notices.collab.redoStepGone': 'A collaborator changed what the next edit changes, so that edit can no longer be redone. Redo again to go on with the edit after it.',
+  'notices.collab.undoStepRebuilt': 'Your last edit can no longer be undone. The model was built again after a change in the room, and some edits, such as a new or a deleted element, cannot be taken back after that. Nothing was changed. Undo again for the edit before it, if there is one.',
+  'notices.collab.redoStepRebuilt': 'The next edit can no longer be redone. The model was built again after a change in the room, and some edits, such as a new or a deleted element, cannot be brought back after that. Nothing was changed. Redo again for the edit after it, if there is one.',
   'notices.collab.editNotShared': 'An edit could not be shared with the room.',
   'notices.collab.newElementNotShared': 'The new element could not be shared with the room.',
   'notices.collab.updatedGeometryNotShared': 'The updated geometry could not be shared with the room.',

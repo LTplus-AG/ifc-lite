@@ -118,9 +118,13 @@ class StreamingDecoder<T> {
     buffer: Uint8Array,
     geometry: GeometryProcessor
   ): AsyncGenerator<T> {
+    // One entity can emit several meshes (one per material or part)
+    const seen = new Set<number>();
     for await (const event of geometry.processStreaming(buffer)) {
       if (event.type === 'batch') {
         for (const mesh of event.meshes) {
+          if (seen.has(mesh.expressId)) continue;
+          seen.add(mesh.expressId);
           const entityRef = store.entityIndex.byId.get(mesh.expressId);
           if (entityRef) {
             const handler = this.handlers.get(entityRef.type);

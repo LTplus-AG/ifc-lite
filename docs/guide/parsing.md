@@ -674,6 +674,10 @@ evaluates: a value of the wrong kind, or values that no row of the catalog has,
 report `failed` with the code of ifcx-param, such as `valueType` or `rowNoMatch`,
 and the stored geometry stays.
 
+To use the embedded documents yourself, pass `onEmbeddedDocuments` to `parseIfcx`,
+or call `embeddedDocuments` with a composed scene. Both give the canonical text of
+each definition, data package and mesh.
+
 An evaluation that needs too much is `pending`, which is no error of the file:
 
 | Watchdog | Value | Option of `createIfcxEvaluator` |
@@ -1382,7 +1386,7 @@ reading `computeTransformMatrix` uses.
 
 The classification readers accept an optional native mutation view: `extractClassificationsOnDemand(store, entityId, mutationView)` and `extractClassificationSystemsOnDemand(store, mutationView)`. Definitions, references and association/type memberships then use the effective IFC records, with the same named/positional attribute precedence as export. Model-local caches refresh at the overlay revision. Source-empty stores retain unresolved markers for source attributes they cannot reconstruct; complete authored records remain readable. Source association endpoint edits require the original source bytes: forwarded immutable memberships cannot reconstruct those live edits, so callers must refuse population claims for that case. An unresolved classification chain does not establish that an explicitly named system is absent.
 
-`buildClassificationUsageTree(store, mutationView)` answers the reverse question for a whole model: which classifications are used, how their references nest through `ReferencedSource`, and which elements carry each one. Classifications with the same `Name` form one node whose `editions` list every distinct `Source` and `Edition`; references merge only when classification, code and name agree. A reference on a type is listed under the type's occurrences. `no-system` holds references that end without an `IfcClassification`, and `unresolved` holds broken chains and IFC2X3 `IfcClassificationNotation` targets. The result is memoised per store until an edit can change it, so an unrelated property edit returns the same tree; it must not be modified.
+`buildClassificationUsageTree(store, mutationView)` answers the reverse question for a whole model: which classifications are used, how their references nest through `ReferencedSource`, and which elements carry each one. Classifications with the same `Name` form one node whose `editions` list every distinct `Source` and `Edition`; references merge only when classification, code and name agree. By default a reference on a type is listed under the type's occurrences. Pass `buildClassificationUsageTree(store, mutationView, 'direct')` to keep each reference on its assigned entity, including types. Direct mode also includes unassigned systems declared in the STEP file. To browse direct assignments to elements only, intersect each node's `elementIds` with the model's `IfcElement` occurrences. `no-system` holds references that end without an `IfcClassification`, and `unresolved` holds broken chains and IFC2X3 `IfcClassificationNotation` targets. The result is memoised per store until an edit can change it, so an unrelated property edit returns the same tree; it must not be modified.
 
 ## Material occurrence precedence
 

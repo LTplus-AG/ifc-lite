@@ -213,7 +213,7 @@ Common flags: `--start/--end/--position <x,y,z>` · `--height/--width/--depth/--
 ```bash
 ifc-lite merge arch.ifc struct.ifc --out federated.ifc --json   # unifies storeys by name+elevation, offsets ids
 ifc-lite convert model.ifc --schema IFC4 --out v4.ifc           # IFC2X3|IFC4|IFC4X3|IFC5
-ifc-lite convert m.ifcx --schema IFC4X3 --ifcx-mode products --out m.ifc  # IFC types, ports and property sets without the embedded document
+ifc-lite convert m.ifcx --schema IFC4X3 --ifcx-mode products --out m.ifc  # add --ifcx-geometry solids to evaluate extrusions and revolutions
 ifc-lite diff v1.ifc v2.ifc --by-entity --json                  # GlobalId-based entity tracking
 ifc-lite validate model.ifc --json                              # required entities, single IfcProject, GlobalId uniqueness
 ```

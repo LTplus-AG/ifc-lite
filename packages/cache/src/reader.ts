@@ -7,11 +7,15 @@
  */
 
 import {
+  HEADER_SIZE,
+  SECTION_ENTRY_SIZE,
+  SectionFlags,
   SectionType,
   type CacheHeaderInfo,
   type CacheReadOptions,
   type CacheReadResult,
   type CacheDataStore,
+  type SectionEntry,
 } from './types.js';
 import { BufferReader } from './utils/buffer-utils.js';
 import { xxhash64 } from './utils/hash.js';
@@ -83,48 +87,64 @@ export class BinaryCacheReader {
       }
     }
 
-    // Find sections by type
-    const sectionMap = new Map(header.sections.map((s) => [s.type, s]));
+    // Validate section table before reading any section payload
+    const minOffset = HEADER_SIZE + header.sections.length * SECTION_ENTRY_SIZE;
+    const sectionMap = new Map<SectionType, SectionEntry>();
+    for (const s of header.sections) {
+      if (sectionMap.has(s.type)) {
+        throw new Error(`Invalid cache: duplicate section type ${s.type}`);
+      }
+      if (s.flags !== SectionFlags.None) {
+        throw new Error(`Invalid cache: unsupported section flags 0x${s.flags.toString(16)} on section ${s.type}`);
+      }
+      if (s.offset < minOffset || s.offset + s.size > buffer.byteLength) {
+        throw new Error(`Invalid cache: section ${s.type} range [${s.offset}, ${s.offset + s.size}) out of bounds`);
+      }
+      sectionMap.set(s.type, s);
+    }
+    const readSection = <T>(section: SectionEntry, fn: (sr: BufferReader) => T): T => {
+      const sr = new BufferReader(buffer, section.offset, section.size);
+      const out = fn(sr);
+      if (sr.remaining !== 0) {
+        throw new Error(`Invalid cache: section ${section.type} has ${sr.remaining} unconsumed byte(s)`);
+      }
+      return out;
+    };
 
     // Read strings first (required by other sections)
     const stringsSection = sectionMap.get(SectionType.Strings);
     if (!stringsSection) {
       throw new Error('Missing required Strings section');
     }
-    reader.position = stringsSection.offset;
-    const strings = readStrings(reader);
+    const strings = readSection(stringsSection, (sr) => readStrings(sr));
 
     // Read entities
     const entitiesSection = sectionMap.get(SectionType.Entities);
     if (!entitiesSection) {
       throw new Error('Missing required Entities section');
     }
-    reader.position = entitiesSection.offset;
-    const entities = readEntities(reader, strings, header.version);
+    const entities = readSection(entitiesSection, (sr) => readEntities(sr, strings, header.version));
 
     // Read properties
     const propertiesSection = sectionMap.get(SectionType.Properties);
     if (!propertiesSection) {
       throw new Error('Missing required Properties section');
     }
-    reader.position = propertiesSection.offset;
-    const properties = readProperties(reader, strings);
+    const properties = readSection(propertiesSection, (sr) => readProperties(sr, strings));
 
     // Read quantities
     const quantitiesSection = sectionMap.get(SectionType.Quantities);
     if (!quantitiesSection) {
       throw new Error('Missing required Quantities section');
     }
-    reader.position = quantitiesSection.offset;
-    const quantities = readQuantities(reader, strings);
+    const quantities = readSection(quantitiesSection, (sr) => readQuantities(sr, strings));
 
     // Read relationships
     const relationshipsSection = sectionMap.get(SectionType.Relationships);
     if (!relationshipsSection) {
       throw new Error('Missing required Relationships section');
     }
-    reader.position = relationshipsSection.offset;
-    const relationships = readRelationships(reader, header.version);
+    const relationships = readSection(relationshipsSection, (sr) => readRelationships(sr, header.version));
 
     const dataStore: CacheDataStore = {
       schema: header.schema,
@@ -140,9 +160,10 @@ export class BinaryCacheReader {
 
     const entityIndexSection = sectionMap.get(SectionType.EntityIndex);
     if (entityIndexSection) {
-      reader.position = entityIndexSection.offset;
-      result.entityIndex = readEntityIndex(reader);
-      if (header.version >= 28) dataStore.selectionRelationshipIndex = readSelectionRelationships(reader);
+      readSection(entityIndexSection, (sr) => {
+        result.entityIndex = readEntityIndex(sr);
+        if (header.version >= 28) dataStore.selectionRelationshipIndex = readSelectionRelationships(sr);
+      });
     }
 
     // Read geometry (optional)
@@ -160,14 +181,19 @@ export class BinaryCacheReader {
         }
         // v13: chunked section — decode every chunk sequentially. Streamed
         // consumers use openGeometryChunksV13 instead of this full read.
-        result.geometry = await readGeometryV13(buffer, geometrySection.offset, header.version, { sharedArena: options.sharedArena === true });
+        result.geometry = await readGeometryV13(
+          buffer,
+          geometrySection.offset,
+          header.version,
+          { sharedArena: options.sharedArena === true },
+          geometrySection.size,
+        );
       }
       // GPU-instancing shards (cache v10+): opaque repeated occurrences that were
       // partitioned off the flat geometry section. Restored via the instanced path.
       const shardsSection = sectionMap.get(SectionType.InstancedShards);
       if (shardsSection && result.geometry) {
-        reader.position = shardsSection.offset;
-        result.geometry.instancedShards = readInstancedShards(reader);
+        result.geometry.instancedShards = readSection(shardsSection, (sr) => readInstancedShards(sr));
       }
     }
 

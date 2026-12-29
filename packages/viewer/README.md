@@ -32,6 +32,11 @@ curl -X POST http://127.0.0.1:3456/api/command \
   -d '{"action":"colorize","type":"IfcWall","color":[1,0,0,1]}'
 ```
 
+The server answers only local callers. It refuses a request whose `Host` is
+not `localhost`, `127.0.0.1` or `[::1]`, one whose `Origin` is not a page on
+one of those hosts, and a browser's cross-site request without an `Origin`
+(other than opening the viewer page itself).
+
 Routes while the server runs (bound to `127.0.0.1`):
 
 | Route | Purpose |

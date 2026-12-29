@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * An ETIM xChange V2.0 file, an importer profile and a definition to a data package and a report.
+ * An ETIM xChange V2.0 file, an importer profile and a definition to data packages and a report.
  *
  * A row is written whole or not at all: any finding in `problems` keeps it out of the package.
  * Nothing here reads or writes a file.
@@ -11,13 +11,14 @@
 
 import { canonicalStringify } from '@ifc-lite/ifcx';
 import type { Evaluator } from '../param/evaluator.js';
-import { checkPackage, loadDefinition, readChecks, runCases } from '../param/evaluate.js';
+import { loadDefinition, readChecks, runCases } from '../param/evaluate.js';
 import { evaluateRow } from './evaluate-row.js';
 import { shown, type Finding } from '../param/finding.js';
-import { Findings, firstOf, MAX_ALL_FINDINGS, MAX_ALL_NOTES, MAX_FINDINGS, type Budget } from './findings.js';
+import { firstOf, MAX_ALL_FINDINGS, MAX_ALL_NOTES, MAX_FINDINGS, type Budget } from './findings.js';
 import { checkFit, copyDefinition, readDefinition, type CopyOptions } from './definition.js';
 import { InputError, own } from '../param/json-input.js';
-import { articleOf, OTHER_ROW, readMetadata, ROW_ID, rowIdOf, shared, successorCell, type Metadata } from './numbers.js';
+import { articleOf, OTHER_ROW, readMetadata, ROW_ID, rowIdOf, shared } from './numbers.js';
+import { checkRowCount, lostNotes, lostRows, readPrevious, refuseMoved, splitBy, writePackages, type Candidate, type Definition, type LostRows, type PackageOptions } from './packages.js';
 import { axesReading, parseProfile, type Profile, type Reading } from './profile.js';
 import { readRow, type Cell } from './row.js';
 import { readCatalogue, XCHANGE_SCHEMA, type XProduct } from './xchange.js';
@@ -34,7 +35,13 @@ export interface ImportRequest {
   maker?: string;
   /** With it, the definition is a reference definition and gets a copy. Without it, it is the maker's own. */
   copy?: Omit<CopyOptions, 'manufacturer' | 'outputGrant'>;
-  package: { version: string; licence: string; outputGrant: string };
+  package: PackageOptions;
+  /** The input or feature whose values part the rows into packages. Without it there is one package. */
+  splitBy?: string;
+  /** The names of parts, by the value they stand for. */
+  partNames?: ReadonlyMap<string, string>;
+  /** The packages of an earlier release, whose rows keep their part. */
+  previous?: { value: unknown; name: string }[];
   /** Ids of the readings accepted in this run. */
   accept: string[];
   /** Answers of earlier runs. */
@@ -61,8 +68,11 @@ export interface ImportReport {
   manufacturer: string;
   classes: { product: string; modelling: string };
   definition: { id: string; version: string; digest: string; copiedFrom?: string; notes: string[] };
-  /** One entry, or none when nothing is written. */
   packages: { id: string; version: string; digest: string; rows: number; bytes: number }[];
+  /** What the packages are split by, and the names of `--part` that were used, for the next release. Null without a split. */
+  split: { by: string; names: Record<string, string> } | null;
+  /** What is not written any more of each package of `--previous`. */
+  previous: LostRows[];
   /** What the import takes from ETIM without a public source, and whether the user accepted it. */
   readings: (Pick<Reading, 'id' | 'reading' | 'note'> & { state: 'accepted' | 'open' | 'reported' })[];
   /** What to answer before the refused rows can be written. */
@@ -76,14 +86,12 @@ export interface ImportReport {
 export interface ImportResult {
   report: ImportReport;
   /** Null when no row was accepted, so that nothing is written. */
-  files: { definition: string | null; package: string } | null;
-  /** The id of the package, also when none is written. */
-  packageId: string;
+  files: { definition: string | null; packages: { id: string; text: string }[] } | null;
+  /** The id of the package family, which is the package when the rows are not split. */
+  family: string;
   /** The answers of this maker and class that now hold, for the next run. */
   answers: Answer[];
 }
-
-interface Candidate { product: XProduct; article: string; row: string | null; problems: Findings; notes: Findings; written: boolean; cells: Record<string, Cell>; metadata: Metadata }
 
 /** How many problems and notes all products together may add to the report. */
 const REPORT_LIMITS = { problems: MAX_ALL_FINDINGS, notes: MAX_ALL_NOTES };
@@ -107,6 +115,11 @@ export function importEtim(request: ImportRequest, evaluator: Evaluator, limits 
       if (failed.length > 0) throw new InputError(`the copy of ${given.facts.id} fails its flex case ${failed.join(', ')}`);
       if (undecided.length > 0) definition.notes.push(`Flex case ${undecided.join(', ')} needs a geometry kernel or reached a limit, and was not decided.`);
     }
+    const family = definition.facts.catalog;
+    const partNames = request.partNames ?? new Map<string, string>();
+    if (request.splitBy === undefined && partNames.size > 0) fail('--part names a part of --split-by, which is not given');
+    const split = request.splitBy === undefined ? undefined : splitBy(request.splitBy, partNames, definition.facts.inputs, profile);
+    const previous = readPrevious(request.previous ?? [], family);
     const { accepted, answers } = acceptedReadings(request, profile, maker);
     const asks = new Map<string, number>();
     const candidates = products.map((product): Candidate => {
@@ -119,12 +132,16 @@ export function importEtim(request: ImportRequest, evaluator: Evaluator, limits 
       problems.add(...meta.problems);
       notes.add(...meta.notes);
       if (article !== '' && !ROW_ID.test(row)) problems.add({ code: 'rowId', path: product.path, message: `${shown(row)} is no row id. Name one for this product with --row-ids` });
+      const part = split?.partOf(values);
+      // A product that was refused before its values were read has its own message.
+      if (part && 'problem' in part && values.entry) problems.add({ code: 'part', path: product.path, message: part.problem });
       const cells: Record<string, Cell> = Object.fromEntries(profile.notInClass.map((id) => [id, null]));
-      return { product, article, row: ROW_ID.test(row) ? row : null, problems, notes, written: false, cells: { ...values.cells, ...cells }, metadata: meta.metadata };
+      return { product, article, row: ROW_ID.test(row) ? row : null, package: part && 'part' in part ? `${family}/${part.part}` : family, problems, notes, written: false, cells: { ...values.cells, ...cells }, metadata: meta.metadata };
     });
+    split?.checkNames();
     refuseShared(candidates);
-    const usable = candidates.filter((c) => c.problems.size === 0).length;
-    if (usable > MAX_ROWS) fail(`${usable} rows are more than the ${MAX_ROWS} of one package. Split the file`);
+    refuseMoved(candidates.filter((c) => c.problems.size === 0), previous);
+    checkRowCount(candidates);
     const representations = [...new Set(document.describe().representations)];
     const checks = readChecks(document);
     for (const c of candidates) {
@@ -132,17 +149,17 @@ export function importEtim(request: ImportRequest, evaluator: Evaluator, limits 
       const { problems, notes } = evaluateRow(document, c.cells, representations, checks);
       c.problems.add(...problems);
       c.notes.add(...notes);
+      // One place stays free for the note on the successor, which is known only when the packages are written.
+      if (c.notes.size >= MAX_FINDINGS) c.problems.add({ code: 'notesMany', path: c.product.path, message: `the import would change or leave out ${c.notes.size} things of this product, more than the ${MAX_FINDINGS - 1} that the report lists` });
     }
-    const written = writePackage(request, evaluator, definition, candidates);
+    const packages = writePackages(request.package, request.rowIds, evaluator, definition, names.definition, candidates);
     const unseen = candidates.find((c) => c.written && c.notes.left > 0);
-    if (unseen) {
-      const { size, left } = unseen.notes;
-      const [limit, way] = size > MAX_FINDINGS ? [`${MAX_FINDINGS} notes for one product`, 'Take this product out of the file'] : [`${limits.notes} notes for all products`, 'Split the file'];
-      fail(`the report has no room for ${left} notes about the product ${shown(unseen.article)}. It lists up to ${limit}, and no row is written with a change nobody can see. ${way}`);
-    }
+    if (unseen) fail(`the report has no room for ${unseen.notes.left} notes about the product ${shown(unseen.article)}, and no row is written with a change nobody can see. Split the file`);
     const digest = evaluator.digest(document.canonical);
     if (!digest.ok) throw new InputError(`${names.definition} has no digest`);
-    const refused = candidates.length - (written?.rows ?? 0);
+    const written = candidates.filter((c) => c.written).length;
+    const lost = lostRows(previous, candidates);
+    const unusedParts = [...partNames.keys()].filter((value) => !split?.used.has(value));
     const report: ImportReport = {
       format: 'ifc-lite-etim-import-report/0',
       notice: NOT_TESTED,
@@ -154,16 +171,18 @@ export function importEtim(request: ImportRequest, evaluator: Evaluator, limits 
         id: definition.facts.id, version: definition.facts.version, digest: digest.digest,
         ...(definition.copied ? { copiedFrom: `${given.facts.id}@${given.facts.version}` } : {}), notes: definition.notes,
       },
-      packages: written ? [{ id: written.id, version: request.package.version, digest: written.digest, rows: written.rows, bytes: Buffer.byteLength(written.text) }] : [],
+      packages: packages.map(({ id, digest: pin, rows, text }) => ({ id, version: request.package.version, digest: pin, rows, bytes: Buffer.byteLength(text) })),
+      split: split && request.splitBy !== undefined ? { by: request.splitBy, names: Object.fromEntries([...split.used].sort(([a], [b]) => (a < b ? -1 : 1))) } : null,
+      previous: lost,
       readings: readings(profile).filter((r) => !r.confirmed).map(({ id, reading, note, refuseUnlessAccepted }) => ({
         id, reading, note, state: !refuseUnlessAccepted ? 'reported' : accepted.has(id) ? 'accepted' : 'open',
       })),
       questions: readings(profile).filter((r) => asks.has(r.id)).map(({ id, reading, note }) => ({ id, reading, note, rows: asks.get(id)!, answer: `--accept ${id}` })),
-      counts: { written: written?.rows ?? 0, refused, otherMakers: catalogue.products.length - products.length, otherClasses: catalogue.otherProducts, notes: candidates.reduce((n, c) => n + c.notes.size, 0) },
-      notes: unusedRowIds(request.rowIds, candidates),
-      rows: candidates.map((c): RowReport => ({ article: c.article, path: c.product.path, row: c.row, package: c.written ? definition.facts.catalog : null, written: c.written, problems: c.problems.listed(), notes: c.notes.listed() })),
+      counts: { written, refused: candidates.length - written, otherMakers: catalogue.products.length - products.length, otherClasses: catalogue.otherProducts, notes: candidates.reduce((n, c) => n + c.notes.size, 0) },
+      notes: [...lostNotes(lost), ...unusedRowIds(request.rowIds, candidates), ...(unusedParts.length > 0 ? [`--part names values that no product has: ${firstOf(unusedParts.map(shown))}`] : [])],
+      rows: candidates.map((c): RowReport => ({ article: c.article, path: c.product.path, row: c.row, package: c.written ? c.package : null, written: c.written, problems: c.problems.listed(), notes: c.notes.listed() })),
     };
-    return { report, files: written && { definition: definition.copied ? definition.text : null, package: written.text }, packageId: definition.facts.catalog, answers };
+    return { report, files: packages.length === 0 ? null : { definition: definition.copied ? definition.text : null, packages: packages.map(({ id, text }) => ({ id, text })) }, family, answers };
   } finally {
     document.free();
   }
@@ -184,8 +203,6 @@ function theMaker(products: readonly XProduct[], wanted: string | undefined, pro
 function fail(message: string): never {
   throw new InputError(message);
 }
-
-type Definition = ReturnType<typeof readDefinition> & { text: string; copied: boolean; notes: string[] };
 
 function makerDefinition(request: ImportRequest, given: ReturnType<typeof readDefinition>, maker: string): Definition {
   if (!request.copy) {
@@ -236,58 +253,6 @@ function unusedRowIds(given: ReadonlyMap<string, string>, candidates: readonly C
   const unused = [...given.keys()].filter((number) => !known.has(number));
   if (unused.length === 0) return [];
   return [`The file of row ids names products that are not in this import: ${firstOf(unused.map(shown))}`];
-}
-
-const ROLES = { articleNumber: 'article', gtin: 'gtin', gln: 'gln', status: 'status', successor: 'successor', validFrom: 'validFrom', validTo: 'validTo', name: 'text' } as const;
-
-/** `limitTable` and `limitEmbedded` of ifcx-param. */
-const MAX_ROWS = 10_000;
-const MAX_PACKAGE_BYTES = 4_194_304;
-
-/** Builds the package from the rows without a problem, and again without those the evaluator refuses. */
-function writePackage(request: ImportRequest, evaluator: Evaluator, definition: Definition, candidates: Candidate[]) {
-  const taken = Object.keys(definition.facts.inputs);
-  const columnOf = (name: string): string => (taken.includes(name) ? columnOf(`${name}_`) : name);
-  const columns = Object.fromEntries([
-    ...taken.map((id) => [id, { role: 'input' }]),
-    ...Object.entries(ROLES).map(([name, role]) => [columnOf(name), { role }]),
-  ]);
-  const id = definition.facts.catalog;
-  for (;;) {
-    const rows = candidates.flatMap((c) => (c.problems.size === 0 && c.row !== null ? [{ ...c, candidate: c, row: c.row }] : []));
-    if (rows.length === 0) return null;
-    const rowOf = new Map(rows.map((c) => [c.article, c.row]));
-    const successors = new Map(rows.map((c) => [c, successorCell(c.product, c.row, rowOf, request.rowIds)]));
-    const text = canonicalStringify({
-      form: 'canonical', kind: 'package', id, version: request.package.version, for: definition.facts.id, language: definition.facts.language,
-      licence: request.package.licence, outputGrant: request.package.outputGrant, columns,
-      rows: Object.fromEntries(rows.map((c) => [c.row, {
-        ...c.cells,
-        ...Object.fromEntries(Object.entries({ ...c.metadata, successor: successors.get(c)!.cell }).map(([name, cell]) => [columnOf(name), cell])),
-      }])),
-    });
-    const bytes = Buffer.byteLength(text);
-    if (bytes > MAX_PACKAGE_BYTES) fail(`the package of ${rows.length} rows would be larger than ${MAX_PACKAGE_BYTES} bytes, which hold about ${Math.floor((rows.length * MAX_PACKAGE_BYTES) / bytes)} of them. Split the file`);
-    const digest = evaluator.digest(text);
-    if (!digest.ok) return fail('the package has no digest');
-    const document = loadDefinition(evaluator, definition.text, [text], request.names.definition);
-    let refused: Map<string, Finding[]>;
-    try {
-      refused = checkPackage(document, text, { package: `${id}@${request.package.version}`, digest: digest.digest }, rows.map((c) => c.row));
-    } finally {
-      document.free();
-    }
-    if (refused.size === 0) {
-      for (const c of rows) {
-        c.candidate.written = true;
-        const { note } = successors.get(c)!;
-        if (note) c.notes.add(note);
-      }
-      return { id, digest: digest.digest, text, rows: rows.length };
-    }
-    const byRow = new Map(rows.map((c) => [c.row, c]));
-    for (const [row, findings] of refused) (byRow.get(row) ?? fail(`the evaluator refuses the row ${shown(row)}, which is not in the package`)).problems.add(...findings);
-  }
 }
 
 /** The `--row-ids` file: an object of product number to row id, or to a row of another package. */

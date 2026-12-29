@@ -9,10 +9,10 @@
  * one `extractClassificationsOnDemand` gives per element.
  */
 
-import { RelationshipType } from '@ifc-lite/data';
+import { iterateEffectiveEntities, RelationshipType } from '@ifc-lite/data';
 import { getReference } from './attribute-helpers.js';
 import { classificationEdges, classificationRecord, type ClassificationReadView } from './classification-overlay.js';
-import { associatedClassificationIds, extractClassificationsOnDemand } from './classification-resolver.js';
+import { associatedClassificationIds, readClassifications } from './classification-resolver.js';
 import type { IfcDataStore } from './columnar-parser.js';
 
 /** `IfcClassification.Source` and `.Edition` of one merged classification. */
@@ -40,7 +40,7 @@ export interface ClassificationUsageNode {
     /** Distinct editions merged into a `system`; an entity naming neither is `{}`. */
     editions: ClassificationEdition[];
     children: ClassificationUsageNode[];
-    /** Entities associated with this very node, without its children's. A type
+    /** Entities associated with this very node, without its children's. By default a type
      *  is represented by its occurrences, or by itself when it has none. */
     elementIds: number[];
 }
@@ -150,12 +150,13 @@ interface Candidates {
     hasOccurrences(typeId: number): boolean;
 }
 
-function candidates(store: IfcDataStore, view: ClassificationReadView | undefined): Candidates {
+function candidates(store: IfcDataStore, view: ClassificationReadView | undefined, includeTypes: boolean): Candidates {
     const subjects = new Set<number>();
     const typed = new Set<number>();
     const add = (subjectIds: Iterable<number>, occurrences: (id: number) => Iterable<number>) => {
         for (const id of subjectIds) {
             subjects.add(id);
+            if (!includeTypes) continue;
             for (const occurrence of occurrences(id)) {
                 if (view?.isDeleted(occurrence)) continue;
                 typed.add(id);
@@ -167,7 +168,7 @@ function candidates(store: IfcDataStore, view: ClassificationReadView | undefine
     const edges = view ? classificationEdges(store, view) : undefined;
     if (edges) {
         const occurrencesOf = new Map<number, number[]>();
-        for (const [occurrence, typeIds] of edges.types) {
+        for (const [occurrence, typeIds] of includeTypes ? edges.types : []) {
             for (const typeId of typeIds) {
                 const bucket = occurrencesOf.get(typeId);
                 if (bucket) bucket.push(occurrence);
@@ -198,18 +199,23 @@ function candidates(store: IfcDataStore, view: ClassificationReadView | undefine
     return { subjects, hasOccurrences: id => typed.has(id) };
 }
 
-function build(store: IfcDataStore, view: ClassificationReadView | undefined): ClassificationUsageNode[] {
+function build(store: IfcDataStore, view: ClassificationReadView | undefined, includeTypes: boolean): ClassificationUsageNode[] {
     const tree = new TreeBuilder();
-    const { subjects, hasOccurrences } = candidates(store, view);
+    const { subjects, hasOccurrences } = candidates(store, view, includeTypes);
     const place = createPlacer(store, view, tree);
+    // #15849: a declared system with no codes is still a meaningful choice
+    // in an occurrence browser. Leave the default usage-only tree unchanged.
+    if (!includeTypes && store.source?.length) {
+        for (const { expressId } of iterateEffectiveEntities(store, view, ['IFCCLASSIFICATION'])) place(expressId);
+    }
     for (const id of subjects) {
         if (hasOccurrences(id)) continue;
         if (store.source?.length) {
-            for (const target of associatedClassificationIds(store, id, view).references) tree.associate(place(target), id);
+            for (const target of associatedClassificationIds(store, id, view, includeTypes).references) tree.associate(place(target), id);
             continue;
         }
         // Without source bytes only the forwarded rows can name a reference.
-        for (const info of extractClassificationsOnDemand(store, id, view)) {
+        for (const info of readClassifications(store, id, view, includeTypes)) {
             const [system, Identification, Name, Location] = [text(info.system), text(info.identification), text(info.name), text(info.location)];
             const root = info.unresolved ? tree.special('unresolved') : system ? tree.system(system, {}) : tree.special('no-system');
             // An association with the IfcClassification itself comes with its Name as both system and name.
@@ -256,15 +262,25 @@ interface Memo {
     edits: string | undefined;
     tree: ClassificationUsageNode[];
 }
-const memos = new WeakMap<IfcDataStore, { plain?: Memo; views: WeakMap<ClassificationReadView, Memo> }>();
+interface ModelMemo { plain?: Memo; views: WeakMap<ClassificationReadView, Memo> }
+const effective = new WeakMap<IfcDataStore, ModelMemo>();
+const direct = new WeakMap<IfcDataStore, ModelMemo>();
 
 /**
  * Every classification used in the model, with its references and elements.
- * Classifications and references that apply to nothing are left out. Memoised
+ * By default unused classifications and references are left out. Memoised
  * per store until an edit can change it: a property edit does not read the
  * relations of a large model again. Callers must not change the result.
+ * Direct mode includes declared systems when STEP records are available
+ * and keeps type assignments on the type itself. Intersect the returned
+ * elementIds with an occurrence set to exclude non-element assignments.
  */
-export function buildClassificationUsageTree(store: IfcDataStore, view?: ClassificationReadView): ClassificationUsageNode[] {
+export function buildClassificationUsageTree(
+    store: IfcDataStore,
+    view?: ClassificationReadView,
+    scope: 'effective' | 'direct' = 'effective',
+): ClassificationUsageNode[] {
+    const memos = scope === 'direct' ? direct : effective;
     let model = memos.get(store);
     if (!model) memos.set(store, model = { views: new WeakMap() });
     const revision = view?.getMutationRevision();
@@ -276,7 +292,7 @@ export function buildClassificationUsageTree(store: IfcDataStore, view?: Classif
         known.revision = revision;
         return known.tree;
     }
-    const memo: Memo = { source: store.source, relationships: store.relationships, revision, edits, tree: build(store, view) };
+    const memo: Memo = { source: store.source, relationships: store.relationships, revision, edits, tree: build(store, view, scope === 'effective') };
     if (view) model.views.set(view, memo); else model.plain = memo;
     return memo.tree;
 }

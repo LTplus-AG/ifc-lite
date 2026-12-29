@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Skip the final revision check and return edits for a draft that changed during the batch.",
+  "key": "packages/ifcx/src/param/writer/draft-ops.ts",
+  "mutation": "tests/evidence/ifcx-draft-scene/regression.oracle.patch",
+  "test": "packages/ifcx/src/param/writer/draft-ops.test.ts"
+}

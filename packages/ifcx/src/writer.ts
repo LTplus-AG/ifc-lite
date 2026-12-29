@@ -13,9 +13,9 @@ import type { DerivedEntities, EntityTable, PropertyTable, SpatialHierarchy } fr
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { IFCX_VERSION } from '@ifc-lite/data';
 import { ifcxPropertyValue, integerRounding, stringifyIfcx, type RoundedInteger } from './integer-json.js';
-import { userPropertyKey } from './user-key.js';
+import { reservedNames, sourceKey } from './property-origins.js';
 import { collectRequiredImports } from './writer-imports.js';
-import { writerEntities } from './writer-entities.js';
+import { rootAttributeSchemas, writerEntities } from './writer-entities.js';
 import { hasSpatialRelationshipEdits, indexSpatialEdges } from './writer-spatial.js';
 
 /**
@@ -65,6 +65,8 @@ export interface IfcxExportData {
   mutationView?: MutablePropertyView;
   /** ID to path mapping (for round-trip scenarios) */
   idToPath?: Map<number, string>;
+  /** Source model schema used for PredefinedType validation (default `'IFC4'`). */
+  schemaVersion?: 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
 }
 
 /**
@@ -80,6 +82,8 @@ export interface IfcxExportResult {
     fileSize: number;
     /** Integer properties beyond 2^53 that are, or will be read as, rounded numbers. */
     roundedIntegers: RoundedInteger[];
+    /** Rejected root attribute choices (e.g. PredefinedType incompatible with target class, #15380). */
+    warnings?: string[];
   };
 }
 
@@ -99,12 +103,14 @@ export class IfcxWriter {
   export(options: IfcxExportOptions = {}): IfcxExportResult {
     const header = this.createHeader(options);
     const roundedIntegers: RoundedInteger[] = [];
-    const nodes = this.collectNodes(options, roundedIntegers);
+    const warnings: string[] = [];
+    const rows = writerEntities(this.data, options.applyMutations !== false, warnings);
+    const nodes = this.collectNodes(options, roundedIntegers, rows);
 
     const file: IfcxFile = {
       header,
       imports: collectRequiredImports(nodes),
-      schemas: {},
+      schemas: rootAttributeSchemas(rows),
       data: nodes,
     };
 
@@ -124,6 +130,7 @@ export class IfcxWriter {
         propertyCount,
         fileSize: new TextEncoder().encode(content).length,
         roundedIntegers,
+        ...(warnings.length ? { warnings } : {}),
       },
     };
   }
@@ -144,10 +151,9 @@ export class IfcxWriter {
   /**
    * Collect all nodes for export
    */
-  private collectNodes(options: IfcxExportOptions, roundedIntegers: RoundedInteger[]): IfcxNode[] {
+  private collectNodes(options: IfcxExportOptions, roundedIntegers: RoundedInteger[], rows: ReturnType<typeof writerEntities>): IfcxNode[] {
     const nodes: IfcxNode[] = [];
     const { spatialHierarchy, mutationView, idToPath } = this.data;
-    const rows = writerEntities(this.data, options.applyMutations !== false);
     const effectiveSpatial = options.applyMutations !== false
       ? this.data.effectiveSpatialEdges : undefined;
     if (mutationView && options.applyMutations !== false
@@ -217,6 +223,9 @@ export class IfcxWriter {
         hasAttributes = true;
       }
 
+      if (row.predefinedType !== undefined) attributes['bsi::ifc::prop::PredefinedType'] = row.predefinedType;
+      if (row.classLabel) attributes[`bsi::ifc::prop::${row.classLabel.name}`] = row.classLabel.value;
+
       // Add properties if requested
       if (options.includeProperties !== false) {
         if (this.appendPropertiesForEntity(expressId, options, roundedIntegers, attributes)) {
@@ -263,9 +272,15 @@ export class IfcxWriter {
     );
     // The mutation view is the effective state; the table is the file's.
     const psets = useView ? mutationView.getForEntity(entityId, base && (() => base)) : properties?.getForEntity(entityId) ?? [];
+    const sourceId = useView ? mutationView.resolveBaseEntityId?.(entityId) ?? entityId : entityId;
+    const table = properties ?? this.data.entities;
+    const reserved = reservedNames(table, sourceId, psets);
     for (const pset of psets) {
       for (const prop of pset.properties) {
-        target[userPropertyKey(pset.name, prop.name)] = ifcxPropertyValue(prop.value, prop.type);
+        const key = sourceKey(table, sourceId, pset.name, prop.name, reserved);
+        if (key === undefined) continue;
+        // Repeated members of the same set retain the existing last-write rule.
+        target[key] = ifcxPropertyValue(prop.value, prop.type);
         added = true;
         const rounding = integerRounding(prop.value, prop.type, true);
         if (rounding) roundedIntegers.push({ entityId, psetName: pset.name, propertyName: prop.name, ...rounding });

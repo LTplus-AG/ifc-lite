@@ -1,0 +1,8 @@
+diff --git a/packages/mcp/src/tools/layer-base.ts b/packages/mcp/src/tools/layer-base.ts
+--- a/packages/mcp/src/tools/layer-base.ts
++++ b/packages/mcp/src/tools/layer-base.ts
+@@ -143,3 +143,3 @@
+     visited.add(file);
+-    files.unshift(file);
++    files.push(file);
+   }

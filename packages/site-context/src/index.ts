@@ -137,7 +137,7 @@ export {
   type GeoidGridEvaluationResult,
 } from './geodetic-cert.js';
 
-export { fetchThreeDBagArea, validateThreeDBagAreaBounds, type ThreeDBagAreaOptions, type ThreeDBagAreaResult } from './providers/three-d-bag-area.js';
+export { fetchThreeDBagArea, THREE_D_BAG_AREA_INCOMPLETE, validateThreeDBagAreaBounds, type ThreeDBagAreaOptions, type ThreeDBagAreaResult } from './providers/three-d-bag-area.js';
 export { fetchBerlinLod2, berlinLod2Snapshot, type BerlinLod2Result } from './providers/berlin/lod2.js';
 export { fetchBerlinDgm1, type BerlinDgm1Result } from './providers/berlin/dgm.js';
 export type { BerlinAreaOptions } from './providers/berlin/request.js';

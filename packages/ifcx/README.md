@@ -42,8 +42,11 @@ coefficients and traversal identities.
 
 `readExportScene(layers)` gives an exporter what a composed file holds: spatial
 nodes, elements, product types, checked geometry, stated IFC attributes, typed
-values, catalogue entries, ports and materials, with a list of what it left out. `exportParametricIfcx` in `@ifc-lite/create` writes
-the result as IFC4 or IFC4.3.
+values, catalogue entries, ports and materials, with a list of what it left out.
+`readEvaluatedExportScene(layers, evaluator)` adds the extruded and revolved solids
+that the definitions evaluate to. `ifcxParamEvaluator` makes the evaluator of the
+package `ifcx-param`, which this package does not depend on. `exportParametricIfcx`
+in `@ifc-lite/create` writes the result as IFC4 or IFC4.3.
 
 ## Auto-detect format
 

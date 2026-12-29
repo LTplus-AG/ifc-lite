@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { expandTypeNamesToDescendants } from '@ifc-lite/data';
+import { INTAKE_LIMITS, type IntakeLimits } from '../intake.js';
 import { ATTR, type ComposedNode } from '../types.js';
 import {
   bakedDigest, bakedPath, MAX_CARRIER_WORK, missingReferences, ownOpinions, renderedAttributes, renderMasksOf,
@@ -108,12 +109,8 @@ function completeBakeTemplates(child: ComposedNode, scene: ReadonlyMap<string, C
   return true;
 }
 
-export interface PointLimits {
-  node: number;
-  file: number;
-}
-/** `limitMesh` of the ifcx-param resource profile: the points of one baked node, and of one file. */
-export const POINT_LIMITS: PointLimits = { node: 1_000_000, file: 50_000_000 };
+/** The points of one baked node, and of one file. Intake counts each file before composition; this counts the scene. */
+type PointLimits = IntakeLimits['limitMesh'];
 
 interface VerifiedChild {
   digest: string;
@@ -219,7 +216,7 @@ function verifyOutput(node: ComposedNode, name: string, expected: unknown, verif
  * What is wrong with one output of a node, for a reader that keeps the others when `checkBakedNodes` finds an error. It
  * is `usable` when the stored bytes match their digest and only a template is missing.
  */
-export function outputFaultReader(scene: ReadonlyMap<string, ComposedNode>, limits: PointLimits = POINT_LIMITS) {
+export function outputFaultReader(scene: ReadonlyMap<string, ComposedNode>, limits: PointLimits = INTAKE_LIMITS.limitMesh) {
   const verifyChild = childVerifier(scene, limits);
   return (node: ComposedNode, name: string, expected: unknown): { error: CarrierError; usable: boolean } | undefined => {
     try {
@@ -266,7 +263,7 @@ function checkNode(node: ComposedNode, verifyChild: ChildVerifier): BakedNodeChe
  */
 export function checkBakedNodes(
   scene: ReadonlyMap<string, ComposedNode>,
-  limits: PointLimits = POINT_LIMITS,
+  limits: PointLimits = INTAKE_LIMITS.limitMesh,
 ): Map<ComposedNode, BakedNodeCheck> {
   const verifyChild = childVerifier(scene, limits);
   const checks = new Map<ComposedNode, BakedNodeCheck>();

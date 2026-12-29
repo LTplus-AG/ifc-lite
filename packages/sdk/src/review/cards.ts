@@ -14,7 +14,13 @@
  * merged: it gets a card of its own marked unvalidated.
  */
 
-import { elementKey, resolveElement, type ElementResolution } from './identity.js';
+import {
+  createReviewModelIndex,
+  elementKey,
+  resolveElementWithIndex,
+  type ElementResolution,
+  type ReviewModelIndex,
+} from './identity.js';
 import type { FindingElement, FindingSourceKind, ReviewFinding, ReviewModel, ReviewMessage } from './types.js';
 
 export interface CardElement extends FindingElement {
@@ -64,70 +70,202 @@ export interface ReviewTotals {
 const ANALYSIS_CURRENT = new Set(['observed', 'new', 'persistent', 'changed']);
 
 function cardState<Message extends ReviewMessage>(findings: readonly ReviewFinding<Message>[]): CardState {
-  if (findings.some(finding => finding.source !== 'bcf' && ANALYSIS_CURRENT.has(finding.lifecycle))) return 'current';
-  const historical = findings.filter(finding => finding.lifecycle !== 'record');
-  if (historical.length === 0) return 'record';
-  // A partial or missing re-run leaves at least one item not evaluated, which blocks a resolution candidate.
-  return historical.every(finding => finding.lifecycle === 'no-longer-observed') ? 'resolution-candidate' : 'not-evaluated';
+  let hasHistorical = false;
+  let allNoLongerObserved = true;
+  for (const finding of findings) {
+    if (finding.source !== 'bcf' && ANALYSIS_CURRENT.has(finding.lifecycle)) return 'current';
+    if (finding.lifecycle !== 'record') {
+      hasHistorical = true;
+      // A partial or missing re-run leaves at least one item not evaluated, which blocks a resolution candidate.
+      if (finding.lifecycle !== 'no-longer-observed') allNoLongerObserved = false;
+    }
+  }
+  if (!hasHistorical) return 'record';
+  return allNoLongerObserved ? 'resolution-candidate' : 'not-evaluated';
 }
 
 const STATE_ORDER: Record<CardState, number> = { current: 0, 'not-evaluated': 1, 'resolution-candidate': 2, record: 3 };
 
-export function buildCards<Message extends ReviewMessage>(findings: readonly ReviewFinding<Message>[], models: readonly ReviewModel[]): { cards: CoordinationCard<Message>[]; totals: ReviewTotals } {
+function validatedCardKey(elements: readonly CardElement[]): string {
+  if (elements.length === 1) {
+    return elements[0]?.key ?? '';
+  }
+  if (elements.length === 2) {
+    const k0 = elements[0]?.key ?? '';
+    const k1 = elements[1]?.key ?? '';
+    return k0 === k1 ? k0 : (k0 < k1 ? `${k0}\n${k1}` : `${k1}\n${k0}`);
+  }
+  const uniqueKeys = new Set<string>();
+  for (const element of elements) {
+    if (element.key !== null) uniqueKeys.add(element.key);
+  }
+  const sorted = [...uniqueKeys];
+  if (sorted.length > 1) sorted.sort();
+  return sorted.join('\n');
+}
+
+function relatedCardKeys(
+  key: string,
+  elements: ReadonlyMap<string, CardElement>,
+  byElement: ReadonlyMap<string, readonly string[]>,
+): string[] {
+  let singleList: readonly string[] | null = null;
+  let multiSet: Set<string> | null = null;
+  for (const elementId of elements.keys()) {
+    const list = byElement.get(elementId);
+    if (!list || list.length <= 1) continue;
+    if (multiSet !== null) {
+      for (const other of list) if (other !== key) multiSet.add(other);
+    } else if (singleList === null) {
+      singleList = list;
+    } else {
+      multiSet = new Set<string>();
+      for (const other of singleList) if (other !== key) multiSet.add(other);
+      for (const other of list) if (other !== key) multiSet.add(other);
+    }
+  }
+  if (multiSet !== null) {
+    const related = [...multiSet];
+    if (related.length > 1) related.sort();
+    return related;
+  }
+  if (singleList !== null) {
+    const related: string[] = [];
+    for (const other of singleList) if (other !== key) related.push(other);
+    return related;
+  }
+  return [];
+}
+
+export function buildCards<Message extends ReviewMessage>(
+  findings: readonly ReviewFinding<Message>[],
+  models: readonly ReviewModel[],
+): { cards: CoordinationCard<Message>[]; totals: ReviewTotals } {
+  if (findings.length === 0) {
+    return {
+      cards: [],
+      totals: { uniqueElements: 0, unverifiedElements: 0, currentFindings: 0, historicalFindings: 0, cards: 0, topics: 0 },
+    };
+  }
+  const modelIndex: ReviewModelIndex = createReviewModelIndex(models);
   const groups = new Map<string, { identity: CoordinationCard<Message>['identity']; elements: Map<string, CardElement>; findings: ReviewFinding<Message>[] }>();
   for (const finding of findings) {
-    const elements = finding.elements.map((element): CardElement => {
-      const resolution = resolveElement(element, models);
+    const elements: CardElement[] = [];
+    let validated = finding.elements.length > 0;
+    for (const element of finding.elements) {
+      const resolution = resolveElementWithIndex(element, modelIndex);
       if (resolution.state !== 'resolved') {
-        return { ...element, key: null, resolution: resolution.state, expressId: null, resolvedModelId: null };
+        validated = false;
+        elements.push({ ...element, key: null, resolution: resolution.state, expressId: null, resolvedModelId: null });
+      } else {
+        const sourceIdentity = modelIndex.byId.get(resolution.modelId)?.sourceIdentity;
+        elements.push({
+          ...element,
+          modelName: resolution.modelName,
+          key: elementKey(resolution.modelName, element.globalId, sourceIdentity),
+          resolution: 'resolved',
+          expressId: resolution.expressId,
+          resolvedModelId: resolution.modelId,
+        });
       }
-      return { ...element, modelName: resolution.modelName, key: elementKey(resolution.modelName, element.globalId, models.find(model => model.id === resolution.modelId)?.sourceIdentity),
-        resolution: 'resolved', expressId: resolution.expressId, resolvedModelId: resolution.modelId };
-    });
-    const validated = elements.length > 0 && elements.every(element => element.key !== null);
-    const key = validated ? [...new Set(elements.map(element => element.key!))].sort().join('\n') : `finding:${finding.id}`;
-    const group = groups.get(key) ?? { identity: validated ? 'validated' as const : 'unvalidated' as const, elements: new Map<string, CardElement>(), findings: [] as ReviewFinding<Message>[] };
+    }
+    const key = validated ? validatedCardKey(elements) : `finding:${finding.id}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = { identity: validated ? 'validated' : 'unvalidated', elements: new Map<string, CardElement>(), findings: [] };
+      groups.set(key, group);
+    }
     for (const element of elements) {
       const id = element.key ?? `${element.modelName ?? ''}\u001f${element.globalId}`;
       if (!group.elements.has(id)) group.elements.set(id, element);
     }
     group.findings.push(finding);
-    groups.set(key, group);
   }
   const byElement = new Map<string, string[]>();
   for (const [key, group] of groups) {
     if (group.identity !== 'validated') continue;
-    for (const elementId of group.elements.keys()) byElement.set(elementId, [...(byElement.get(elementId) ?? []), key]);
-  }
-  const cards: CoordinationCard<Message>[] = [...groups].map(([key, group]) => {
-    const related = new Set<string>();
-    if (group.identity === 'validated') for (const elementId of group.elements.keys()) {
-      for (const other of byElement.get(elementId) ?? []) if (other !== key) related.add(other);
+    for (const elementId of group.elements.keys()) {
+      let list = byElement.get(elementId);
+      if (!list) {
+        list = [];
+        byElement.set(elementId, list);
+      }
+      list.push(key);
     }
+  }
+  for (const list of byElement.values()) {
+    if (list.length > 1) list.sort();
+  }
+  const cards: CoordinationCard<Message>[] = [];
+  for (const [key, group] of groups) {
+    const related = group.identity === 'validated' ? relatedCardKeys(key, group.elements, byElement) : [];
     const elements = [...group.elements.values()];
-    return { key, identity: group.identity, elements, findings: group.findings,
-      sources: [...new Set(group.findings.map(finding => finding.source))], state: cardState(group.findings),
-      topics: [...new Set(group.findings.flatMap(finding => finding.evidence.kind === 'bcf' ? [finding.evidence.topicGuid] : []))],
-      related: [...related].sort(),
-      disciplines: [...new Set(group.findings.flatMap(finding => finding.disciplines))].sort(),
-      storeys: [...new Set(group.findings.flatMap(finding => finding.storeys))].sort(),
-      models: [...new Set(elements.flatMap(element => element.modelName ? [element.modelName] : []))].sort() };
-  }).sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || b.sources.length - a.sources.length
-    || b.findings.length - a.findings.length || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    const sourcesSet = new Set<FindingSourceKind>();
+    const topicsSet = new Set<string>();
+    const disciplinesSet = new Set<string>();
+    const storeysSet = new Set<string>();
+    for (const finding of group.findings) {
+      sourcesSet.add(finding.source);
+      if (finding.evidence.kind === 'bcf') topicsSet.add(finding.evidence.topicGuid);
+      for (const discipline of finding.disciplines) disciplinesSet.add(discipline);
+      for (const storey of finding.storeys) storeysSet.add(storey);
+    }
+    const modelsSet = new Set<string>();
+    for (const element of elements) {
+      if (element.modelName) modelsSet.add(element.modelName);
+    }
+    const disciplines = [...disciplinesSet];
+    if (disciplines.length > 1) disciplines.sort();
+    const storeys = [...storeysSet];
+    if (storeys.length > 1) storeys.sort();
+    const cardModels = [...modelsSet];
+    if (cardModels.length > 1) cardModels.sort();
+    cards.push({
+      key,
+      identity: group.identity,
+      elements,
+      findings: group.findings,
+      sources: [...sourcesSet],
+      state: cardState(group.findings),
+      topics: [...topicsSet],
+      related,
+      disciplines,
+      storeys,
+      models: cardModels,
+    });
+  }
+  if (cards.length > 1) {
+    cards.sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || b.sources.length - a.sources.length
+      || b.findings.length - a.findings.length || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  }
   return { cards, totals: totalsForCards(cards) };
 }
 
 /** Totals for the exact cards included in an action, independently of workspace filters. */
 export function totalsForCards<Message extends ReviewMessage>(cards: readonly CoordinationCard<Message>[]): ReviewTotals {
-  const validatedElements = new Set(cards.flatMap(card => card.elements.flatMap(element => element.key ? [element.key] : [])));
-  const unverifiedElements = new Set(cards.flatMap(card => card.elements.filter(element => !element.key).map(element => `${element.modelName ?? ''}\u001f${element.globalId}`)));
-  const analysis = cards.flatMap(card => card.findings).filter(finding => finding.lifecycle !== 'record');
+  const validatedElements = new Set<string>();
+  const unverifiedElements = new Set<string>();
+  const topics = new Set<string>();
+  let currentFindings = 0;
+  let historicalFindings = 0;
+  for (const card of cards) {
+    for (const element of card.elements) {
+      if (element.key) validatedElements.add(element.key);
+      else unverifiedElements.add(`${element.modelName ?? ''}\u001f${element.globalId}`);
+    }
+    for (const finding of card.findings) {
+      if (finding.lifecycle === 'record') continue;
+      if (finding.run.temporal === 'current') currentFindings++;
+      else if (finding.run.temporal === 'historical') historicalFindings++;
+    }
+    for (const topic of card.topics) topics.add(topic);
+  }
   return {
     uniqueElements: validatedElements.size,
     unverifiedElements: unverifiedElements.size,
-    currentFindings: analysis.filter(finding => finding.run.temporal === 'current').length,
-    historicalFindings: analysis.filter(finding => finding.run.temporal === 'historical').length,
+    currentFindings,
+    historicalFindings,
     cards: cards.length,
-    topics: new Set(cards.flatMap(card => card.topics)).size,
+    topics: topics.size,
   };
 }

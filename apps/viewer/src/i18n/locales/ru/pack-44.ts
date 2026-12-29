@@ -336,7 +336,7 @@ export const pack44Ru = {
   "siteContext.worldwide.coverageUnconfirmed": "Покрытие проверяется при загрузке",
   "siteContext.worldwide.noCompatibleSource": "Нет совместимого источника для этой области с выбранным радиусом.",
   "siteContext.worldwide.showLayer": "{layer}: видно в 3D",
-  "siteContext.worldwide.privacy": "При загрузке прямоугольник вокруг участка передаётся поставщикам, указанным в разделе «Данные». Он привязан к сетке с шагом не менее 100 м и поэтому не раскрывает точное положение. Глобальный рельеф поступает из Mapterhorn или Microsoft Planetary Computer, здания по всему миру — из Overture Maps.",
+  "siteContext.worldwide.privacy": "При загрузке прямоугольник вокруг участка передаётся поставщикам, указанным в разделе «Данные». Он привязан к сетке с шагом не менее 100 м и поэтому не раскрывает точное положение. Глобальный рельеф поступает из Mapterhorn или Microsoft Planetary Computer, здания по всему миру — из Overture Maps. Стиль «Естеств.» также запрашивает аэрофотоснимки этой территории у официальной службы Нидерландов (PDOK), Австрии (basemap.at), Франции (IGN), Испании (IGN), Берлина или США (USGS), если участок находится там.",
   "siteContext.worldwide.planning": "Поиск источников данных…",
   "siteContext.worldwide.locationFailed": "Не удалось определить положение проекта. Проверьте подключение и систему координат и повторите попытку.",
   "siteContext.worldwide.retry": "Повторить",

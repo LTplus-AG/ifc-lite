@@ -18,12 +18,12 @@ const IMAGE_CREDIT = { datasetId: 'test-images', text: 'Test Survey Office', lic
 const initial = useViewerStore.getState();
 afterEach(() => { cleanup(); useViewerStore.setState(initial, true); });
 
-function showImagery() {
+function showImagery(attribution = IMAGE_CREDIT) {
   const terrain = { ...fixtureModel('terrain'), visible: true };
   useViewerStore.setState({ models: new Map([[terrain.id, terrain]]) });
   useViewerStore.getState().registerSiteContextModel(terrain.id, {
     kind: 'terrain', attribution: [], issues: [], complete: true, origin: [0, 0, 0],
-    imagery: { attribution: IMAGE_CREDIT, groundSampleDistance: 0.3 },
+    imagery: { attribution, groundSampleDistance: 0.3 },
   });
   return terrain.id;
 }
@@ -36,6 +36,37 @@ test('the image credit is in the viewport for as long as the images are', () => 
   assert.equal(credit()?.textContent, IMAGE_CREDIT.text);
   hideImagery(id);
   assert.equal(credit(), null);
+});
+
+test('the credit of an official image service links to it and to its licence', () => {
+  for (const [text, shown, expected] of [
+    [
+      'Data source: basemap.at',
+      'Data source: basemap.at · CC BY 4.0',
+      [
+        ['Data source: basemap.at', 'https://basemap.at'],
+        ['CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'],
+      ],
+    ],
+    // The provider's credit line already names the licence: link both without repeating either.
+    [
+      'CC BY 4.0 scne.es',
+      'CC BY 4.0 scne.es',
+      [
+        ['CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'],
+        ['scne.es', 'https://www.scne.es/'],
+      ],
+    ],
+  ] as const) {
+    const id = showImagery({ ...IMAGE_CREDIT, text });
+    const root = render(<><ViewportHud /><SiteContextAttribution /></>);
+    const credit = root.querySelector('[data-testid="site-context-attribution"]');
+    const links = [...credit?.querySelectorAll('a') ?? []];
+    assert.equal(credit?.textContent, shown);
+    assert.deepEqual(links.map(link => [link.textContent, link.getAttribute('href')]), expected);
+    hideImagery(id);
+    cleanup();
+  }
 });
 
 test('the credit of the Austrian terrain links to its official page and to its licence', () => {

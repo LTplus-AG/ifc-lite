@@ -1,0 +1,10 @@
+diff --git a/packages/drawing-2d/src/cut-join-grid.ts b/packages/drawing-2d/src/cut-join-grid.ts
+--- a/packages/drawing-2d/src/cut-join-grid.ts
++++ b/packages/drawing-2d/src/cut-join-grid.ts
+@@ -160,5 +160,5 @@
+       if (x1 >= x0 && y1 >= y0) {
+         totalMemberships += (x1 - x0 + 1) * (y1 - y0 + 1);
+-        if (false && totalMemberships > maxMemberships) return null;
++        if (totalMemberships > maxMemberships) return null;
+       }
+     }

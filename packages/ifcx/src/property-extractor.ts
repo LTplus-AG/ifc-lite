@@ -236,31 +236,35 @@ function groupAttributesByNamespace(
   return grouped;
 }
 
+const NAMESPACE_MAP: Record<string, string> = {
+  'bsi::ifc::prop': 'IFC Properties',
+  'bsi::ifc::presentation': 'Presentation',
+  'bsi::ifc::material': 'Material',
+  'bsi::ifc::spaceBoundary': 'Space Boundary',
+  'bsi::ifc': 'IFC',
+  'usd::usdgeom': 'Geometry',
+  'usd': 'USD',
+};
+
+const NAMESPACE_PREFIXES: ReadonlyArray<readonly [prefixWithSep: string, name: string]> =
+  Object.entries(NAMESPACE_MAP).map(([prefix, name]) => [`${prefix}::`, name] as const);
+
 /**
  * Format namespace for display as PropertySet name.
  * Maps technical namespaces to user-friendly names.
  */
 function formatNamespace(namespace: string): string {
-  // Map common IFC5 namespaces to user-friendly names
-  const namespaceMap: Record<string, string> = {
-    'bsi::ifc::prop': 'IFC Properties',
-    'bsi::ifc::presentation': 'Presentation',
-    'bsi::ifc::material': 'Material',
-    'bsi::ifc::spaceBoundary': 'Space Boundary',
-    'bsi::ifc': 'IFC',
-    'usd::usdgeom': 'Geometry',
-    'usd': 'USD',
-  };
-
   // Check for exact match first
-  if (namespaceMap[namespace]) {
-    return namespaceMap[namespace];
+  const exact = Object.hasOwn(NAMESPACE_MAP, namespace) ? NAMESPACE_MAP[namespace] : undefined;
+  if (exact) {
+    return exact;
   }
 
   // Check for prefix match (e.g., custom extensions)
-  for (const [prefix, name] of Object.entries(namespaceMap)) {
-    if (namespace.startsWith(prefix + '::')) {
-      const suffix = namespace.slice(prefix.length + 2);
+  for (let i = 0; i < NAMESPACE_PREFIXES.length; i++) {
+    const [prefixWithSep, name] = NAMESPACE_PREFIXES[i];
+    if (namespace.startsWith(prefixWithSep)) {
+      const suffix = namespace.slice(prefixWithSep.length);
       return `${name} - ${suffix}`;
     }
   }

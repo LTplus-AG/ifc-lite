@@ -26,6 +26,11 @@ const SEARCH_LIMIT_MAX = 200;
 const SEARCH_OFFSET_MAX = 50_000;
 const enc = encodeURIComponent;
 
+interface FolderDocuments {
+  documents: BuildagilDocument[];
+  sorted?: true;
+}
+
 function toFile(doc: BuildagilDocument): SourceFile {
   return {
     id: doc.guid, name: doc.filename, containerId: doc.folder, sizeBytes: doc.sizeBytes,
@@ -68,6 +73,7 @@ export class BuildagilProvider implements FileSourceProvider {
   readonly auth: BuildagilAuth;
   private readonly client: BuildagilClient;
   private readonly scans = new Map<string, { at: number; documents: Promise<BuildagilDocument[]> }>();
+  private readonly foldersByScan = new WeakMap<BuildagilDocument[], Map<string, FolderDocuments>>();
 
   constructor(options: BuildagilProviderOptions) {
     // A scan belongs to the account that made it.
@@ -103,11 +109,29 @@ export class BuildagilProvider implements FileSourceProvider {
   }
 
   async listFiles(ctx: PluginContext, projectId: string, containerId: string, filter?: FileFilter, options?: ListOptions) {
-    const files = (await this.documents(ctx, projectId, options?.signal))
-      .filter((doc) => doc.folder === containerId && accepts(doc.filename, filter))
-      .sort((a, b) => a.filename.localeCompare(b.filename))
-      .map(toFile);
-    return slice(files, options);
+    const documents = await this.documents(ctx, projectId, options?.signal);
+    const folder = this.indexFolders(documents).get(containerId);
+    if (folder && !folder.sorted) {
+      folder.documents.sort((a, b) => a.filename.localeCompare(b.filename));
+      folder.sorted = true;
+    }
+    const ordered = folder?.documents ?? [];
+    const filtered = filter?.namePatterns?.length ? ordered.filter((doc) => accepts(doc.filename, filter)) : ordered;
+    const { items, cursor } = slice(filtered, options);
+    return { items: items.map(toFile), cursor };
+  }
+
+  private indexFolders(documents: BuildagilDocument[]): Map<string, FolderDocuments> {
+    const cached = this.foldersByScan.get(documents);
+    if (cached) return cached;
+    const folders = new Map<string, FolderDocuments>();
+    for (const doc of documents) {
+      const folder = folders.get(doc.folder);
+      if (folder) folder.documents.push(doc);
+      else folders.set(doc.folder, { documents: [doc] });
+    }
+    this.foldersByScan.set(documents, folders);
+    return folders;
   }
 
   async searchFiles(ctx: PluginContext, projectId: string, query: string, filter?: FileFilter, options?: ListOptions) {

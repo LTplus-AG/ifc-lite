@@ -102,7 +102,7 @@ enum Action {
     /// One item through the mapping controller (the walk's `Child::Mapping`).
     Mapping { role: Role },
     /// Merge an item's meshes into the accumulators, in item order.
-    Merge(Vec<Mesh>),
+    Merge { parts: Vec<Mesh>, boolean: bool },
     /// Close the accumulators under the requested hygiene.
     Finish,
     /// Resolve the product's placement.
@@ -244,7 +244,7 @@ impl<'a> ProductControl<'a> {
                     Child::None => Err(ProgramError::Outstanding),
                 }
             }
-            Action::AnnotationMesh(..) | Action::Merge(_) | Action::Finish | Action::Place(_) => {
+            Action::AnnotationMesh(..) | Action::Merge { .. } | Action::Finish | Action::Place(_) => {
                 Some(ProgramStage::Numerical)
             }
             Action::Complete(_) => None,
@@ -301,8 +301,8 @@ impl<'a> ProductControl<'a> {
         }
         Ok(match std::mem::replace(&mut self.action, Action::Taken) {
             Action::AnnotationMesh(id, rings) => ProductReply::AnnotationMesh(id, rings.evaluate(router.unit_scale())),
-            Action::Merge(parts) => match &mut self.body {
-                Body::Sink(Sink::Merged(merged)) => ProductReply::Merged(merged.merge(parts)),
+            Action::Merge { parts, boolean } => match &mut self.body {
+                Body::Sink(Sink::Merged(merged)) => ProductReply::Merged(merged.merge(parts, boolean)),
                 _ => return Err(ProgramError::StaleRequest),
             },
             Action::Finish if self.retained.is_some() => ProductReply::Finished(Ok(())),

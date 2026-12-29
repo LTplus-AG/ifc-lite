@@ -2,7 +2,7 @@
 //! The product walk's numerical accumulation, finish and placement. Nothing
 //! here reads source: placement arrives already resolved.
 use super::{ProductOutput, Sink};
-use crate::router::frame_parts::{frames_mergeable, merge_admitted, mesh_bounds, union_bounds, FrameParts};
+use crate::router::frame_parts::{frames_mergeable, mesh_bounds, FramePart, FrameParts};
 use crate::router::processing::SourceHygiene;
 use crate::router::transforms::{instancing_enabled, ObjectPlacement};
 use crate::{GeometryRouter, InstanceMeta, Mesh, Result, styled_parts::StyledParts};
@@ -10,13 +10,10 @@ use crate::{GeometryRouter, InstanceMeta, Mesh, Result, styled_parts::StyledPart
 /// The merged walk's accumulators.
 #[derive(Default)]
 pub(in crate::program) struct Merged {
-    pub(super) boolean: bool,
-    combined: Mesh,
-    rebased: Mesh,
-    bounds: Option<[f32; 6]>,
-    /// #6349: items too far from `combined`'s frame, and the RTC-frame items' own bounds.
+    combined: FramePart,
+    rebased: FramePart,
+    /// #6349: items too far from the primary frame.
     far: FrameParts,
-    rebased_bounds: Option<[f32; 6]>,
     /// Instancing: an element is cleanly shareable only when its whole body is
     /// exactly ONE representation item that itself carried instance metadata
     /// (a mapped item). `Mesh::merge` does not propagate the side-channel, so
@@ -30,7 +27,7 @@ impl Merged {
     /// Merge one item's meshes in order. `false` when a merge was refused,
     /// which ends the walk: the refusal only records the account's sticky
     /// stop, surfaced at finish before hygiene or placement run.
-    pub(super) fn merge(&mut self, parts: Vec<Mesh>) -> bool {
+    pub(super) fn merge(&mut self, parts: Vec<Mesh>, boolean: bool) -> bool {
         for mesh in parts {
             if mesh.positions.is_empty() {
                 continue; // Mesh::merge would ignore it too
@@ -44,21 +41,17 @@ impl Merged {
             // #5684: early f64 processors and ordinary f32 processors can
             // return different RTC frames. Merge only like frames until
             // placement has brought both into the world/RTC frame.
-            if mesh.rtc_applied {
-                if !merge_admitted(&mut self.rebased, &mesh) {
-                    return false;
-                }
-                union_bounds(&mut self.rebased_bounds, bounds);
-                continue;
-            } else if self.combined.positions.is_empty() || frames_mergeable(self.combined.origin, mesh.origin) {
-                if !merge_admitted(&mut self.combined, &mesh) {
-                    return false;
-                }
+            let frame = if mesh.rtc_applied {
+                &mut self.rebased
+            } else if self.combined.mesh.is_empty() || frames_mergeable(self.combined.mesh.origin, mesh.origin) {
+                &mut self.combined
             } else {
-                self.far.merge(&mesh, bounds);
+                self.far.merge(&mesh, bounds, boolean);
                 continue;
+            };
+            if !frame.merge(&mesh, bounds, boolean) {
+                return false;
             }
-            union_bounds(&mut self.bounds, bounds);
         }
         true
     }
@@ -66,7 +59,7 @@ impl Merged {
 
 /// Finished geometry awaiting its placement.
 pub(in crate::program) enum Prepared {
-    Merged { boolean: bool, primary: Mesh, far: FrameParts, rebased: (Mesh, Option<[f32; 6]>), hygiene: SourceHygiene },
+    Merged { primary: FramePart, far: FrameParts, rebased: FramePart, hygiene: SourceHygiene },
     /// An `IfcAlignment`'s axis: placed alone, with no source hygiene.
     Alignment(Mesh),
     Styled(StyledParts),
@@ -87,23 +80,20 @@ pub(super) fn finish(sink: Sink, hygiene: SourceHygiene) -> Result<Prepared> {
             if crate::resource::is_active() {
                 crate::resource::check_current()?;
             }
-            if merged.combined.positions.is_empty() {
+            if merged.combined.mesh.is_empty() {
                 std::mem::swap(&mut merged.combined, &mut merged.rebased);
-                merged.bounds = merged.rebased_bounds.take();
             }
             // Re-attach single-item instance metadata so placement can fold the
             // element's world placement into `transform`.
             if instancing_enabled() {
-                merged.combined.instance_meta = merged.single_instance_meta;
+                merged.combined.mesh.instance_meta = merged.single_instance_meta;
             }
-            merged.combined.local_bounds = merged.bounds;
-            merged.combined.drop_duplicate_restored_needles();
-            hygiene.apply(&mut merged.combined);
+            merged.combined.mesh.drop_duplicate_restored_needles();
+            hygiene.apply(&mut merged.combined.mesh);
             Ok(Prepared::Merged {
-                boolean: merged.boolean,
                 primary: merged.combined,
                 far: merged.far,
-                rebased: (merged.rebased, merged.rebased_bounds),
+                rebased: merged.rebased,
                 hygiene,
             })
         }
@@ -125,12 +115,8 @@ impl Prepared {
     /// Place the finished geometry by the product's resolved placement.
     pub(super) fn place(self, placement: &ObjectPlacement, router: &GeometryRouter) -> Result<ProductOutput> {
         match self {
-            Self::Merged { boolean, mut primary, far, rebased, hygiene } => {
-                router.place_mesh(&mut primary, placement);
-                // A void operand must keep its original triangulation until after the cut.
-                if boolean && hygiene == SourceHygiene::Watertight {
-                    crate::csg::ClippingProcessor::separate_uncut_skin_edges(&mut primary);
-                }
+            Self::Merged { mut primary, far, rebased, hygiene } => {
+                router.place_mesh(&mut primary.mesh, placement);
                 router.place_frame_parts(placement, hygiene, primary, far, rebased).map(ProductOutput::Parts)
             }
             Self::Alignment(mut mesh) => {

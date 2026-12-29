@@ -55,16 +55,13 @@ impl<'a> ProductControl<'a> {
         match &self.action {
             Action::Cache { item, raw } => {
                 let result = source_mesh(item, control.take_result()?, hygiene);
-                if let Body::Sink(Sink::Merged(merged)) = &mut self.body {
-                    merged.boolean |= result.is_ok() && is_boolean(item);
-                }
-                let (id, raw) = (item.id, *raw);
+                let (id, raw, boolean) = (item.id, *raw, is_boolean(item));
                 // While a later body tier remains, a failed item is a recorded
                 // drop, as in the styled walk: the tier keeps its other items,
                 // and an empty tier moves on. A program stop ends the product.
                 self.child = Child::None;
                 Some(match result {
-                    Ok(mesh) => self.mesh_done(Ok(mesh), id, raw),
+                    Ok(mesh) => self.mesh_done(Ok(mesh), id, raw, boolean),
                     Err(error) if self.fallback.is_some() => {
                         match MappingControl::drop_styled_root(item, error, router) {
                             Ok(()) => self.advance(),
@@ -92,9 +89,10 @@ impl<'a> ProductControl<'a> {
         let Child::Mapping(control) = &mut self.child else { return None };
         let Action::Mapping { role } = &self.action else { return None };
         let result = control.take_result()?;
+        let boolean = control.boolean_source();
         let role = *role;
         self.child = Child::None;
-        Some(self.mapping_done(result, role))
+        Some(self.mapping_done(result, role, boolean))
     }
 
     fn step(&mut self, action: Action, reply: ProductReply, router: &GeometryRouter) -> Action {
@@ -112,7 +110,7 @@ impl<'a> ProductControl<'a> {
             },
             // A numerical step moved its action into the reply it executed.
             (Action::Taken, ProductReply::AnnotationMesh(id, reply)) => match reply {
-                Ok(mesh) => self.mesh_done(Ok(mesh), id, false),
+                Ok(mesh) => self.mesh_done(Ok(mesh), id, false, false),
                 Err(error) => fill_refused(error, router),
             },
             (Action::Raw(item), ProductReply::Raw(Ok(offset))) => self.child(item, offset, router),
@@ -291,13 +289,13 @@ impl<'a> ProductControl<'a> {
 
     /// One item's mesh: merged in order, or kept under the item's own id. A
     /// raw styled item keeps only a non-empty mesh.
-    fn mesh_done(&mut self, result: Result<Mesh>, id: u32, raw: bool) -> Action {
+    fn mesh_done(&mut self, result: Result<Mesh>, id: u32, raw: bool, boolean: bool) -> Action {
         let mesh = match result {
             Ok(mesh) => mesh,
             Err(error) => return Action::Complete(Err(error)),
         };
         match &mut self.body {
-            Body::Sink(Sink::Merged(_)) => Action::Merge(vec![mesh]),
+            Body::Sink(Sink::Merged(_)) => Action::Merge { parts: vec![mesh], boolean },
             Body::Sink(Sink::Styled(sub_meshes)) => {
                 if !raw || !mesh.is_empty() {
                     sub_meshes.add(id, mesh);
@@ -325,16 +323,16 @@ impl<'a> ProductControl<'a> {
         }
     }
 
-    fn mapping_done(&mut self, result: Result<MappingOutput>, role: Role) -> Action {
+    fn mapping_done(&mut self, result: Result<MappingOutput>, role: Role, boolean: bool) -> Action {
         match (role, result) {
             (_, Ok(MappingOutput::Retained(values))) if self.retained.is_some() => self.accept_retained_mapping(values),
             (Role::Parts, Ok(MappingOutput::Parts(parts))) => match &self.body {
-                Body::Sink(Sink::Merged(_)) => Action::Merge(parts),
+                Body::Sink(Sink::Merged(_)) => Action::Merge { parts, boolean },
                 _ => Action::Complete(Err(protocol("merged accumulator"))),
             },
             (Role::Single(id), Ok(MappingOutput::Parts(parts))) => {
                 let mesh = single_frame_source("IfcMappedItem", id, parts);
-                self.mesh_done(mesh, id, true)
+                self.mesh_done(mesh, id, true, boolean)
             }
             (Role::Styled, Ok(MappingOutput::Styled(meshes))) => {
                 self.body = Body::Sink(Sink::Styled(meshes));

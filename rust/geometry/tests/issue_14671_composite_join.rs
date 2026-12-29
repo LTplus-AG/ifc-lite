@@ -100,10 +100,27 @@ static SETTINGS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 // puts them on opposite sides of the 1000.5 mm rounding boundary.
 #[test]
 fn only_the_retriangulated_boolean_loses_its_instance_14671() {
+    check_boolean_instances("#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));");
+}
+
+#[test]
+fn mapped_boolean_repairs_only_the_coincident_occurrence_14671() {
+    check_boolean_instances(
+        "
+#30=IFCREPRESENTATIONMAP(#2,#12);
+#31=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#1,1.,$);
+#32=IFCMAPPEDITEM(#30,#31);
+#33=IFCSHAPEREPRESENTATION(#4,'Body','MappedRepresentation',(#32));
+#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#33));
+",
+    );
+}
+
+fn check_boolean_instances(shape: &str) {
     let _lock = SETTINGS.lock().unwrap_or_else(|poison| poison.into_inner());
     let _reset = Reset;
     local_frame_set_enabled_override(Some(false));
-    let mut decoder = EntityDecoder::new(
+    let content = format!(
         "
 #1=IFCCARTESIANPOINT((0.,0.,0.));
 #2=IFCAXIS2PLACEMENT3D(#1,$,$);
@@ -117,7 +134,7 @@ fn only_the_retriangulated_boolean_loses_its_instance_14671() {
 #10=IFCEXTRUDEDAREASOLID(#5,#9,#6,1.);
 #11=IFCBOOLEANRESULT(.UNION.,#7,#10);
 #12=IFCSHAPEREPRESENTATION(#4,'Body','CSG',(#11));
-#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));
+{shape}
 #14=IFCCARTESIANPOINT((0.,0.,0.0003662109375));
 #15=IFCAXIS2PLACEMENT3D(#14,$,$);
 #16=IFCLOCALPLACEMENT($,#15);
@@ -125,6 +142,7 @@ fn only_the_retriangulated_boolean_loses_its_instance_14671() {
 #21=IFCWALL('0000000000000000000021',$,'Separate',$,$,#16,#13,$,$);
 ",
     );
+    let mut decoder = EntityDecoder::new(&content);
     let router = ifc_lite_geometry::GeometryRouter::new();
     let board = decoder.decode_by_id(20).unwrap();
     let lifted = decoder.decode_by_id(21).unwrap();

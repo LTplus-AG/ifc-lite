@@ -137,7 +137,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     };
     const { attachRemoteApply, createRemoteSetDeleter, noteTheirs, watchUnsentEdits } = rt;
     const remoteSetDeleter = createRemoteSetDeleter(api);
-    const detachRemoteApply = attachRemoteApply(apis.doc, session, (path) => roomEntityTargetForPath(get(), path), noteTheirs((modelId) => roomMutationViewFor(get(), modelId) ?? null, {
+    let theirs: ReturnType<typeof noteTheirs>; // Set within the call, where the room-model guard looks for these handlers.
+    const detachRemoteApply = attachRemoteApply(apis.doc, session, (path) => roomEntityTargetForPath(get(), path), theirs = noteTheirs((modelId) => roomMutationViewFor(get(), modelId) ?? null, {
       isLocallyDeleted: (modelId, entityId) => roomMutationViewFor(get(), modelId)?.isDeleted(entityId) ?? false,
       onRejectedWrite: rejectRemoteWrite,
       onPeerEdit: path => rt.invalidateHeldCreation(session, path),
@@ -201,6 +202,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       },
     }), rt.takeEarlierEdits(api, session));
 
+    rt.attachRoomTreeReconcile(attempt, session, apis, get, theirs);
     if (seed) rt.takeEarlierPlacements(get, apis, session.doc, onPlacement);
     const detachSpatial = rt.attachRoomSpatialContextMirror(api, session);
     attempt.onRetire(rt.watchRoomStoreyToasts(session, collabMod, roomId, () => current() && get().collabSession === session));

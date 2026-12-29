@@ -11,12 +11,15 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
+import { toast } from '@/components/ui/toast';
 import { registerSiteContextCleanup } from './session-cleanup';
 import type { SiteContextModelInfo } from '@/store/slices/siteContextSlice';
 import type { LightingPresetId } from '@/lib/lighting-presets';
 import { getGlobalRenderer } from '@/hooks/useBCF';
+import { resolve as translate } from '@/i18n/registry';
 import { isFeatureEnabled } from '@/lib/features';
 import { modelIndices } from '@/lib/model-placement/model-indices';
+import { hasOwnImage } from '@/lib/terrain-imagery/official-imagery';
 import { buildingColour, surfaceColour } from './context-materials';
 import { resolveContextPalette, type ContextVisualStyle } from './context-lookdev';
 import { baselineTerrainForCut, reconcileTerrainReplacement, releaseTerrainReplacementForCut } from './terrain-replacement';
@@ -74,7 +77,57 @@ export function clearSavedSiteContextDrapes(modelId?: string): void {
   }
 }
 
+/** Drop a cached official credit once a user image replaces it, without touching saved base meshes. */
+export function clearSavedSiteContextImagery(modelId: string): void {
+  savedImageryMeta.delete(modelId);
+}
+
 registerSiteContextCleanup('drapes', clearSavedSiteContextDrapes);
+
+const drapingForStyle = new Map<string, Promise<void>>();
+
+/**
+ * Drape the official aerial images on a worldwide terrain that the Natural style shows, also one that
+ * loads while it is selected. The one way to them, so that every caller gets the same clean-up when
+ * the style changes or the terrain goes; a second call while one runs joins it.
+ */
+export function drapeWorldwideTerrainForStyle(modelId: string): Promise<void> {
+  const running = drapingForStyle.get(modelId);
+  if (running) return running;
+  const run = drapeOfficialImagesWhileNatural(modelId).finally(() => drapingForStyle.delete(modelId));
+  drapingForStyle.set(modelId, run);
+  return run;
+}
+
+async function drapeOfficialImagesWhileNatural(modelId: string): Promise<void> {
+  const state = useViewerStore.getState;
+  const wanted = () => {
+    const current = state();
+    const model = current.models.get(modelId);
+    return current.siteContextVisualStyle === 'satellite-natural'
+      && model !== undefined
+      && !hasOwnImage(model.terrainImagery)
+      && isFeatureEnabled('privacy.third-party');
+  };
+  let failure: string | null = null;
+  let none = false;
+  try {
+    // Again when the terrain changed meanwhile, such as by a style picked and dropped.
+    for (let attempt = 0; attempt < 3 && wanted(); attempt += 1) {
+      const { drapeOfficialAerialImages } = await import('@/hooks/ingest/officialAerialImages');
+      const result = await drapeOfficialAerialImages(modelId, wanted);
+      if (result === 'changed') continue;
+      if (result === 'none') none = true;
+      else if (result !== 'draped') failure = result.failure;
+      break;
+    }
+  } catch (error) {
+    console.error('[site-context] aerial images failed:', error);
+    failure = error instanceof Error ? error.message : String(error);
+  }
+  if (none && wanted()) toast.info(translate('terrainImagery.failure.noOfficialImages'));
+  if (failure && wanted()) toast.error(failure);
+}
 
 /** Apply `style` immediately to all loaded site-context models and scene look-dev settings. */
 export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
@@ -111,7 +164,7 @@ export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
   const palette = resolveContextPalette(style);
   const renderer = getGlobalRenderer();
   const indices = modelIndices(state.models);
-  const swissTerrainsToDrape: string[] = [];
+  const terrainsToDrape: Array<{ modelId: string; isSwiss: boolean }> = [];
   let underRegional = false;
 
   for (const [modelId, info] of state.siteContextModels) {
@@ -138,7 +191,8 @@ export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
     } else if (hasDraped) {
       savedDrapedMeshes.set(modelId, currentMeshes);
     }
-    if (info.imagery) savedImageryMeta.set(modelId, info.imagery);
+    if (hasOwnImage(model.terrainImagery)) savedImageryMeta.delete(modelId);
+    else if (info.imagery) savedImageryMeta.set(modelId, info.imagery);
 
     const baseMeshes = info.kind === 'terrain' ? (savedOriginalMeshes.get(modelId) ?? currentMeshes) : currentMeshes;
     let imageryPatch: { hasPatch: boolean; value: SiteContextModelInfo['imagery'] } = { hasPatch: false, value: undefined };
@@ -148,7 +202,7 @@ export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
       const cached = savedDrapedMeshes.get(modelId);
       if (cached && cached.length === baseMeshes.length) {
         nextMeshes = cached;
-        if (!info.imagery && savedImageryMeta.has(modelId)) {
+        if (!info.imagery && !hasOwnImage(model.terrainImagery) && savedImageryMeta.has(modelId)) {
           imageryPatch = { hasPatch: true, value: savedImageryMeta.get(modelId) };
         }
       } else {
@@ -159,8 +213,10 @@ export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
           const base = isSkirtMesh(mesh, anyHasUvs) ? palette.skirt : palette.terrain;
           return { ...mesh, color: [base[0], base[1], base[2], base[3]] };
         });
-        if (!hasDraped && !info.imagery && !model.terrainImagery && info.planBox && isFeatureEnabled('privacy.third-party')) {
-          swissTerrainsToDrape.push(modelId);
+        if (!hasDraped && !info.imagery && isFeatureEnabled('privacy.third-party')) {
+          if (info.planBox) {
+            if (!model.terrainImagery) terrainsToDrape.push({ modelId, isSwiss: true });
+          } else if (model.spatialReference?.horizontal?.id && !hasOwnImage(model.terrainImagery)) terrainsToDrape.push({ modelId, isSwiss: false });
         }
       }
     } else if (info.kind === 'terrain') {
@@ -205,8 +261,9 @@ export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
 
   if (underRegional) void reconcileTerrainReplacement();
 
-  for (const modelId of swissTerrainsToDrape) {
-    void import('./site-context-imagery')
+  for (const { modelId, isSwiss } of terrainsToDrape) {
+    if (!isSwiss) void drapeWorldwideTerrainForStyle(modelId);
+    else void import('./site-context-imagery')
       .then(({ drapeSiteContextTerrain }) => drapeSiteContextTerrain(modelId, { imagery: true }))
       .catch((err: unknown) => console.warn('[site-context] auto aerial drape skipped:', err));
   }

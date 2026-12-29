@@ -11,6 +11,7 @@
 use crate::error::{Error, Result};
 use crate::scalar::GeomScalar;
 use nalgebra::Point2;
+use std::borrow::Cow;
 
 #[path = "profile_cap.rs"]
 mod cap;
@@ -28,42 +29,51 @@ pub(crate) fn triangulate_rings<S: GeomScalar>(
     outer: &[Point2<S>],
     holes: &[Vec<Point2<S>>],
 ) -> Result<TriangulationOf<S>> {
+    let indices = cap_indices(outer, holes)?.into_owned();
+    let mut points = Vec::with_capacity(outer.len() + holes.iter().map(Vec::len).sum::<usize>());
+    points.extend_from_slice(outer);
+    for hole in holes {
+        points.extend_from_slice(hole);
+    }
+    Ok(TriangulationOf { points, indices })
+}
+
+/// Indices address the original outer ring followed by the holes. Extrusions
+/// can emit both caps directly from those slices without owning another copy.
+pub(crate) fn cap_indices<S: GeomScalar>(
+    outer: &[Point2<S>],
+    holes: &[Vec<Point2<S>>],
+) -> Result<Cow<'static, [usize]>> {
     if outer.len() < 3 {
         return Err(Error::InvalidProfile(
             "Profile must have at least 3 vertices".to_string(),
         ));
     }
 
-    // Flatten vertices for earcutr
-    let mut vertices =
-        Vec::with_capacity((outer.len() + holes.iter().map(|h| h.len()).sum::<usize>()) * 2);
-    let mut points: Vec<Point2<S>> = Vec::with_capacity(vertices.capacity() / 2);
-
-    // Add outer boundary
-    for p in outer {
-        vertices.push(p.x.value());
-        vertices.push(p.y.value());
-        points.push(*p);
-    }
-
-    // Add holes
-    let mut hole_indices = Vec::with_capacity(holes.len());
-    for hole in holes {
-        hole_indices.push(vertices.len() / 2);
-        for p in hole {
-            vertices.push(p.x.value());
-            vertices.push(p.y.value());
-            points.push(*p);
+    // Let the differential oracle substitute its own diagonal on every call.
+    #[cfg(not(feature = "triangulation-alt"))]
+    if let ([a, b, c, d], []) = (outer, holes) {
+        let quad = [a, b, c, d].map(|p| [p.x.value(), p.y.value()]);
+        if let Some(indices) = quad_ears(quad) {
+            return Ok(Cow::Borrowed(indices));
         }
     }
 
-    // Triangulate (guarded — see `triangulation::safe_earcut`)
-    let mut indices = if hole_indices.is_empty() {
-        crate::triangulation::safe_earcut(&vertices, &[], 2).map_err(Error::TriangulationError)?
-    } else {
-        crate::triangulation::safe_earcut(&vertices, &hole_indices, 2)
-            .map_err(Error::TriangulationError)?
-    };
+    let count = outer.len() + holes.iter().map(Vec::len).sum::<usize>();
+    let mut vertices = Vec::with_capacity(count * 2);
+    let mut hole_indices = Vec::with_capacity(holes.len());
+    for p in outer {
+        vertices.extend([p.x.value(), p.y.value()]);
+    }
+    for hole in holes {
+        hole_indices.push(vertices.len() / 2);
+        for p in hole {
+            vertices.extend([p.x.value(), p.y.value()]);
+        }
+    }
+
+    let mut indices = crate::triangulation::safe_earcut(&vertices, &hole_indices, 2)
+        .map_err(Error::TriangulationError)?;
 
     // Missing edges at a hole bridge (#7631) or a straight subdivision
     // on a single rim (#14671) can open a cap against its side walls.
@@ -72,7 +82,47 @@ pub(crate) fn triangulate_rings<S: GeomScalar>(
         indices = constrained;
     }
 
-    Ok(TriangulationOf { points, indices })
+    Ok(Cow::Owned(indices))
+}
+
+/// Certify the first two clips of earcutr 0.5.0's unhashed loop. Keep the
+/// exact operand order of Vertices::signed_area and NodeTriangle::area, even
+/// for translated profiles where the winding sum can lose precision.
+#[cfg(not(feature = "triangulation-alt"))]
+fn quad_ears(mut p: [[f64; 2]; 4]) -> Option<&'static [usize]> {
+    // Direct profile callers can exceed the extrusion range. Stay within
+    // it so even the ear clipper's final two-node turn cannot overflow.
+    if !p.iter().flatten().all(|v| v.abs() <= f64::from(f32::MAX)) {
+        return None;
+    }
+    let winding = (0..4).fold(0.0, |sum, i| {
+        let [x, y] = p[i];
+        let [px, py] = p[(i + 3) % 4];
+        sum + (px - x) * (y + py)
+    });
+    let forward = winding > 0.0;
+    if !forward {
+        p.reverse();
+    }
+    let [a, b, c, d] = p;
+    let ear = |[px, py]: [f64; 2], [qx, qy]: [f64; 2], [rx, ry]: [f64; 2]| {
+        (qy - py) * (rx - qx) - (qx - px) * (ry - qy) < 0.0
+    };
+
+    // The last inserted node d is tested first. Only b can veto it, and
+    // only if b is reflex or flat. These strict turns also rule out every
+    // adjacent or closing duplicate that safe_earcut would have remapped.
+    // After removing d, earcut skips a and clips b. Its circular iterator
+    // visits all three remaining nodes, so check each cyclic evaluation.
+    if ear(c, d, a) && ear(a, b, c) && ear(b, c, a) && ear(c, a, b) {
+        Some(if forward {
+            &[2, 3, 0, 0, 1, 2]
+        } else {
+            &[1, 0, 3, 3, 2, 1]
+        })
+    } else {
+        None
+    }
 }
 
 /// Rectangle ring builder shared by [`create_rectangle`] and the

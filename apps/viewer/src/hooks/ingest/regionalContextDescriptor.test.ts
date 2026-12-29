@@ -46,6 +46,13 @@ test('prepared footprint descriptor bounds the site and never admits a URL or pa
   if (parsedMasked.provider === 'prepared-footprints') {
     assert.deepEqual(parsedMasked.groundGrid, maskedGrid);
   }
+  const namedGrid = { ...sparseGrid, verticalCrs: 'EPSG:5701', sourceDatasetId: 'ea-lidar-composite-dtm-1m-cog' };
+  const parsedNamed = regionalContextRequest({ ...source, groundGrid: namedGrid });
+  assert.ok(parsedNamed.provider === 'prepared-footprints');
+  assert.deepEqual(parsedNamed.groundGrid, namedGrid);
+  for (const sourceDatasetId of [7, '', 'https://example.com/terrain']) {
+    assert.throws(() => regionalContextRequest({ ...source, groundGrid: { ...namedGrid, sourceDatasetId } }));
+  }
   assert.throws(() => regionalContextRequest({ ...source, groundGrid: { ...maskedGrid, cellCovered: [true] } }));
   assert.throws(() => regionalContextRequest({ ...source, groundGrid: { ...maskedGrid, cellCovered: [false, false] } }));
 });

@@ -70,9 +70,12 @@ export function useHierarchyTreeKeyboard({
     handleNodeClick(node, modifiers, section, index);
   }, [handleModelHeaderClick, handleNodeClick]);
 
-  const storeysAriaAttrs = useMemo(() => computeAriaTreeAttrs(storeysNodes), [storeysNodes]);
-  const modelsAriaAttrs = useMemo(() => computeAriaTreeAttrs(modelsNodes), [modelsNodes]);
   const filteredAriaAttrs = useMemo(() => computeAriaTreeAttrs(filteredNodes), [filteredNodes]);
+  const storeysAriaAttrs = useMemo(
+    () => (storeysNodes === filteredNodes ? filteredAriaAttrs : computeAriaTreeAttrs(storeysNodes)),
+    [storeysNodes, filteredNodes, filteredAriaAttrs],
+  );
+  const modelsAriaAttrs = useMemo(() => computeAriaTreeAttrs(modelsNodes), [modelsNodes]);
 
   const storeysTreeKeyboard = useTreeKeyboard({
     nodes: storeysNodes, containerRef: storeysRef, virtualizer: storeysVirtualizer, onToggleExpand: toggleExpand, onActivate: activateInSection('storeys'),

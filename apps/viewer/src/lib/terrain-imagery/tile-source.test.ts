@@ -22,6 +22,13 @@ describe('XYZ tiles (#5942)', () => {
     assert.equal(bern.xMax, 34_122);
   });
 
+  it('covers a box across the date line with the tiles on both sides of it', () => {
+    // Zoom 4 has 16 columns: 179.9° E is in the last one, 180.1° (179.9° W) in the first.
+    const range = xyzTileRange([179.9, -17, 180.1, -16.9], 4);
+    assert.ok(range.xMin === 15 && range.xMax === 16, `two columns, not the world: ${range.xMin} to ${range.xMax}`);
+    assert.equal(xyzTileUrl('{z}/{x}/{y}', 4, range.xMax, 8), '4/0/8');
+  });
+
   it('places a tile range exactly in EPSG:3857', () => {
     // Zoom 0 is one 256 px tile spanning ±20 037 508.34 m.
     const world = xyzPlacement({ zoom: 0, xMin: 0, xMax: 0, yMin: 0, yMax: 0 });

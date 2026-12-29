@@ -1769,8 +1769,12 @@ metric and the run's own floor. The run's own floor is one robust standard
 deviation (interquartile range / 1.349) of what the run can see: each side's
 relative scatter and the scatter of the paired per-round differences. An A/A
 run's floor also includes its own |gain|. A change counts only when
-|gain| >= 2 x floor, with at least 5 successful samples per side; fewer than
-3 samples is never summarized as a median. A branch with more failed loads
+|gain| >= 2 x floor, with at least 5 complete pairs for that metric. Only
+rounds with finite measurements on both sides enter the verdict medians,
+spreads, bootstrap and A/A floor. If a successful browser sample lacks a
+frame or reopen metadata mark, the A/A report withholds the floor for that
+mark. Other metrics keep their own floors. The report still counts all failed loads
+and lists individual observations below 3 samples. A branch with more failed loads
 than the base is a regression. The timed A/A of the baseline picked this
 estimator. A range or a 5-round paired bootstrap let one outlier hide a
 consistent +37% regression. A median absolute deviation read bimodal metrics
@@ -4782,6 +4786,19 @@ measured; this result does not establish a browser worker-pool speed change.
 For an opt-in bridge, prove the default path is unchanged separately from
 measuring the new call when a frequent caller exists.
 
+## Extrusion cap storage and repeated normals
+
+**Unmeasured.** Emit both caps from the original rings and reserve space for
+the wall quads of every ring. For a single quadrilateral, reuse the ordered
+indices only when the pinned ear clipper's winding and strict turn tests
+prove its clip order. Recheck that proof when upgrading the triangulator.
+Other profiles keep the guarded triangulation and boundary recovery.
+
+A flat face often repeats the same normal. Reuse the inverse-transpose result
+only for adjacent bit-identical inputs within a transform. Measure curved
+meshes as well as flat faces, since a stream of distinct normals pays for
+the comparison without saving any normalizations.
+
 ## Exact extrusion source profiles (#5784)
 
 Five interleaved fresh-process native pairs compared merged #5810 main
@@ -7762,6 +7779,12 @@ Quantities are compared as read, not through `getEffectiveChanges()`, which leav
 
 **Lesson:** a check that was proven for one reader does not hold for the next. This check compares quantities as shown, where a missing volume and a volume set to zero look the same; `extractMaterialVolumes` tells them apart. Reading the edited elements again closes that gap for any reader, without a longer list of conditions. What is kept is read without edits, or a pending one would outlive its undo. Measure a short path with every element edited as well: the first version lost there.
 
+## First LCA assessment (#15259)
+
+**Responsiveness win in the mounted panel under Node, with a cached synthetic edition.** The first assessment now pauses between element reads. The longest gap between timer callbacks fell substantially on Schependomlaan. The same pass runs synchronously for the agent tools and for edits once the table is visible. Only a complete file read enters the cache. The panel checks the model, view, edit revision and replaceable store inputs before resuming and publishing.
+
+**Lesson:** measure the time to the first total as well as the longest gap. Starting a timer after each slice added that delay to the whole action. Start it before reading, so its delay overlaps the work. The slice budget cannot interrupt a single parser call, conversion to shares, calculation or rendering. The timer measures opportunities to run other tasks. Browser frame times remain unmeasured.
+
 ## Opt-in alignment section worker (#6603)
 
 The retained WASM axis handle and dedicated evaluator worker are opened only by
@@ -9631,3 +9654,15 @@ Repeated runs showed no gain.
 
 **Open:** placements stand all over a file, so nearly every block is still inflated
 once. Going lower needs the placement references kept from the parse.
+
+## Refused opening unions no longer spend the exact cuts' budget (#14136)
+
+The coaxial opening union (#1815) tries to merge overlapping openings and leaves a refused cluster to the exact cuts. Both run on one per-element exact-work budget. The sloped-surface fix (#7607) made each boolean count more exact work, so on a voided slab part the refused unions alone could reach the cap. Every later cut then tripped and became a #635 box: fast, and wrong. Refused work is now returned to the element, at most one allowance per element.
+
+This does not make the pass cheaper. On the reduced file from #14136 the union pass costs about 60 times the rest of the load, in `plane_weld` work that no budget counts, and that is unchanged. 269 cuts still fail there on the incidence-traversal guard, which is not refunded. With only that guard lifted (and the union off) one cut fails, but the load goes from 28 G to 439 G instructions.
+
+Models whose elements stay under the cap keep byte-identical output. An element that used to trip costs more, because its openings are really cut: compare it with the cost of a correct cut, not with the tripped run.
+
+Follow-up: the union pass now estimates its alignment work (operands x triangles) and skips a cluster above 2^21. A first limit of 2^18 was too low: eight synthetic slabs lost a merge that works, and seven of them were no longer closed. The largest needs 2.04 million. The figures below were measured with 2^18. On the reduced file one call aligned 3133 prisms with 37,636 triangles and was then discarded. Skipping it takes the load from 1312 G to 27 G instructions, with the same 269 failed cuts. Footprint snapping took most of what the pass still cost: it compared every vertex with every earlier contour. It now skips contours out of reach, which changes no coordinate, and the load is at 22 G (20.6 G with the pass off). The largest fuse any local model keeps needs about 2,400, and all 164 local models stay byte-identical. A refused cluster also no longer leaves its own failure on record, so failure counts can drop without a geometry change.
+
+**Lesson:** a speculative pass that promises to be "never worse than exact" must not draw on the budget of the path it falls back to. A drop in geometry time that comes with `OperandTooLarge` failures is lost work, not a win.

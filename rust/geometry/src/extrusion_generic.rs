@@ -7,12 +7,11 @@
 //! `extrusion::extrude_profile` and `extrusion::apply_transform` are the `f64`
 //! instantiations of the functions here, and are the only non-test
 //! instantiations in the tree. Split out of `extrusion.rs` to keep both files
-//! inside the module-size ratchet; the code is otherwise unchanged, and
-//! `extrusion_byte_identity_tests` asserts it bit-for-bit against verbatim
-//! copies of the pre-generic implementations.
+//! inside the module-size ratchet. Tests in `extrusion_byte_identity_tests`
+//! compare emitted bits against the pre-generic implementations.
 
-use crate::math::tol;
 use crate::error::Result;
+use crate::math::tol;
 use crate::profile::TriangulationOf;
 use crate::scalar::{magnitude_squared3, transform_point4, try_normalize3, GeomScalar, MeshSink};
 use nalgebra::{Matrix4, Point2, Point3, Vector3};
@@ -38,16 +37,16 @@ pub(crate) fn extrude_rings_into<S: GeomScalar, M: MeshSink<S>>(
 ) -> Result<()> {
     crate::extrusion::validate_extrusion(depth.value(), outer.iter().chain(holes.iter().flatten()))?;
 
-    let tri = crate::profile::triangulate_rings(outer, holes)?;
+    let indices = crate::profile_generic::cap_indices(outer, holes)?;
+    let count = outer.len() + holes.iter().map(Vec::len).sum::<usize>();
+    // Two cap vertices and at most one four-vertex wall quad per ring
+    // point, including holes. Duplicate edges can leave spare capacity.
+    mesh.reserve(count * 6, indices.len() * 2 + count * 6);
 
-    let total_vertices = tri.points.len() * 2 + outer.len() * 2;
-    mesh.reserve(total_vertices, tri.indices.len() * 2 + outer.len() * 6);
-
-    // Bottom and top caps, whatever the profile's proportions: a solid without
-    // them is open and has the wrong volume.
+    let points = || outer.iter().chain(holes.iter().flatten());
     let up = |z: f64| Vector3::new(S::from_f64(0.0), S::from_f64(0.0), S::from_f64(z));
-    create_cap_mesh(&tri, S::from_f64(0.0), up(-1.0), mesh);
-    create_cap_mesh(&tri, depth, up(1.0), mesh);
+    emit_cap(points(), &indices, S::from_f64(0.0), up(-1.0), mesh);
+    emit_cap(points(), &indices, depth, up(1.0), mesh);
 
     // Create side walls
     create_side_walls(outer, S::from_f64(0.0), depth, Ring::Outer, mesh);
@@ -73,21 +72,32 @@ pub(crate) fn create_cap_mesh<S: GeomScalar, M: MeshSink<S>>(
     normal: Vector3<S>,
     mesh: &mut M,
 ) {
-    let base_index = mesh.vertex_count() as u32;
+    emit_cap(
+        triangulation.points.iter(),
+        &triangulation.indices,
+        z,
+        normal,
+        mesh,
+    );
+}
 
-    // Add vertices
-    for point in &triangulation.points {
+#[inline]
+fn emit_cap<'a, S: GeomScalar, M: MeshSink<S>>(
+    points: impl Iterator<Item = &'a Point2<S>>,
+    indices: &[usize],
+    z: S,
+    normal: Vector3<S>,
+    mesh: &mut M,
+) {
+    let base_index = mesh.vertex_count() as u32;
+    for point in points {
         mesh.add_vertex(Point3::new(point.x, point.y, z), normal);
     }
 
-    // Add triangles
-    for i in (0..triangulation.indices.len()).step_by(3) {
-        if i + 2 >= triangulation.indices.len() {
-            break;
-        }
-        let i0 = base_index + triangulation.indices[i] as u32;
-        let i1 = base_index + triangulation.indices[i + 1] as u32;
-        let i2 = base_index + triangulation.indices[i + 2] as u32;
+    for &[a, b, c] in indices.as_chunks::<3>().0 {
+        let i0 = base_index + a as u32;
+        let i1 = base_index + b as u32;
+        let i2 = base_index + c as u32;
 
         // Reverse winding for bottom cap
         if z.value() == 0.0 {

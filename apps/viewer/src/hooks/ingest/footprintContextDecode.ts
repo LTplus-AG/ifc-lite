@@ -18,8 +18,9 @@ import {
 } from '@ifc-lite/site-context';
 import { COPERNICUS_DIRECT_BUDGET } from './elevationContextDecode';
 import { decodeTerrainTile } from '@/lib/site-context/terrain-tile-decode';
+import { surfaceForFootprints } from './footprintSurface';
 import { sampleTerrainGroundGrid, type TerrainGroundGrid } from './terrainGroundGrid';
-import { FOOTPRINT_GROUND_UNAVAILABLE, FOOTPRINT_PREVIEW_UNPLACED } from '@/lib/site-context/site-context-snapshot';
+import { BUILDING_HEIGHTS_NOT_MEASURED, FOOTPRINT_GROUND_UNAVAILABLE, FOOTPRINT_PREVIEW_UNPLACED } from '@/lib/site-context/site-context-snapshot';
 
 const BYTE_CAP = 16 * 1024 * 1024;
 
@@ -233,15 +234,22 @@ export async function decodeFootprintContext(
       groundUnavailableReason = 'No loaded terrain ground grid is available for 3D building placement.';
     }
   }
+  const { surface, unavailable } = await surfaceForFootprints(parsed, massingMode, targetCrs, groundGrid, deps);
   const massing: FootprintMassingOptions | undefined = massingMode !== 'planar' && sampleGround
     ? {
       mode: massingMode,
       extrude: deps.extrude ?? (await import('@ifc-lite/tiles3d')).extrudeContextMassing,
       sampleGroundElevation: sampleGround,
       foundationDepthMetres: 3,
+      ...(surface ? { surface } : {}),
     }
     : undefined;
   const snapshot = await contextSnapshotFromFootprintIntermediate(parsed, sourceMeta, targetCrs, massing, engine);
+  const outlines = snapshot.sources.filter(source => source !== surface?.source);
+  if (unavailable) for (const layer of snapshot.layers) {
+    layer.issues.push({ code: BUILDING_HEIGHTS_NOT_MEASURED, severity: 'warning',
+      message: `No building height could be measured by lidar, so missing heights are estimated: ${unavailable}` });
+  }
   if (sampleGround) {
     if (groundGrid?.verticalCrs) snapshot.frame.verticalCrs = groundGrid.verticalCrs;
     for (const layer of snapshot.layers) {
@@ -293,7 +301,7 @@ export async function decodeFootprintContext(
       ];
     }
   }
-  for (const source of snapshot.sources) {
+  for (const source of outlines) {
     source.providerId = providerId;
     source.provenance = {
       ...source.provenance,

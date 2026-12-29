@@ -9,6 +9,7 @@ import { findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
 import { watchLoadSupersession } from '@/hooks/modelLoadCanceller';
 import type { EmptyFootprintPreviewDetail, FederationAddModelOptions } from '@/hooks/modelLoadOptions';
 import { isKeptLayer, watchModelPlace, worldwideAnchorDeclaration, watchWorldwideContextPlacement } from './worldwide-context-lifetime';
+import { drapeWorldwideTerrainForStyle } from './apply-lookdev-style';
 import { captureSiteContextAnchorInputs } from './site-context-anchor';
 import { useViewerStore } from '@/store';
 import type { SiteContextRadius } from '@/store/slices/siteContextSlice';
@@ -181,6 +182,8 @@ export async function loadWorldwideContext(
             continue categories;
           }
           if (added && store().siteContextCategories[layer.kind]?.modelId === added) {
+            // A style click drapes only what is loaded; the terrain that arrives after it needs its images too.
+            if (layer.kind === 'terrain') void drapeWorldwideTerrainForStyle(added);
             const isCut = choice.bounds === plan.bounds && endsAtLimit(plan.bounds);
             if (failures.length || isCut) {
               const issues = [

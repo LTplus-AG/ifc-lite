@@ -5,7 +5,7 @@
 //! Project reconciled cutter caps and extrude the contributing footprints
 //! over the exact depth intervals they span.
 
-use super::{mesh_is_closed_exact, mesh_signed_volume, snap, UnionCand, NORMALIZE_EPSILON};
+use super::{mesh_is_closed_exact, mesh_signed_volume, snap, union3d, UnionCand, NORMALIZE_EPSILON};
 use crate::bool2d::union_contours_to_shapes;
 use crate::extrusion::{apply_transform, extrude_profile_watertight};
 use crate::mesh::Mesh;
@@ -32,7 +32,8 @@ impl Execution {
     /// stretched to a through-cut. Slabs are Z-disjoint (they share only boundary
     /// planes, which the conforming N-ary subtract dissolves). Returns `None`
     /// (defer to `union_many`) when a footprint can't be recovered, the cluster has
-    /// too many distinct depths, or a re-extrude/watertight check fails.
+    /// too many distinct depths, a re-extrude/watertight check fails, or the prisms
+    /// of several slabs are too large to fuse (#14136).
     ///
     /// The third tuple element lists the `members`-relative indices that fed ≥ 1
     /// emitted slab prism; a cutter below the geometry epsilon spans no slab
@@ -106,7 +107,13 @@ impl Execution {
             0.0, 0.0, 0.0, 1.0,
         );
 
+        // `multi_slab` when the depth axis was cut into more than one slab: those
+        // prisms share coplanar boundary planes, so the subtract must FUSE them
+        // first (see `subtract_prisms`). A single slab yields footprint-disjoint
+        // prisms that the N-ary subtract handles directly.
+        let multi_slab = coalesced.len() > 2;
         let mut prisms: Vec<Mesh> = Vec::new();
+        let mut prism_tris = 0;
         // Which members (by fps/`members` position) contributed to ≥ 1 emitted slab.
         let mut contributed = vec![false; fps.len()];
         for w in coalesced.windows(2) {
@@ -146,17 +153,16 @@ impl Execution {
                 if !mesh_is_closed_exact(&prism) {
                     return None;
                 }
+                prism_tris += prism.triangle_count();
                 prisms.push(prism);
+                if multi_slab && union3d::too_large_to_fuse(prisms.len(), prism_tris) {
+                    return None;
+                }
             }
         }
         if prisms.is_empty() {
             return None;
         }
-        // `multi_slab` when the depth axis was cut into more than one slab: those
-        // prisms share coplanar boundary planes, so the subtract must FUSE them
-        // first (see `subtract_prisms`). A single slab yields footprint-disjoint
-        // prisms that the N-ary subtract handles directly.
-        let multi_slab = coalesced.len() > 2;
         let contributors: Vec<usize> = (0..fps.len()).filter(|&i| contributed[i]).collect();
         // The reconstructed union cannot remove more than the sum of its
         // prepared cutters' volumes; retain the existing 2% f32 slack. Use the

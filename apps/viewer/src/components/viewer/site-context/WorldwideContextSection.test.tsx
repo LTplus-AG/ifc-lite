@@ -30,7 +30,7 @@ import { clearWorldwideContextPlanCache, getWorldwideContextPlanSnapshot } from 
 import { useViewerStore, type FederatedModel } from '@/store';
 import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.lazy';
 import { parseIfcBytes } from '@/test/georef-check-fixture';
-import { datumGrid, WESTERTOREN } from '@/test/datum-grid';
+import { datumGrid, LONDON, WESTERTOREN } from '@/test/datum-grid';
 import { deferred, type Deferred } from '@/test/race';
 import { cleanup, click, render, settle, waitFor } from '@/test/render';
 import { arriveInScene, expectSceneMatchesCategories } from '@/test/site-context-scene';
@@ -698,6 +698,49 @@ test('an Austrian project without a height system can declare each Austrian one 
   ]);
   offers.forEach(offer => click(offer));
   assert.deepEqual(declared, ['EPSG:5778', 'EPSG:8881', 'EPSG:9274', 'EPSG:3855']);
+});
+
+test('English terrain at 500 m gives way when it cannot be read, and says beside the layer that it has a height every 2 m', async t => {
+  registerLocale('de', de);
+  const loaders = configureCrsLoaders({ gridFile: async () => datumGrid(LONDON) });
+  t.after(() => { configureCrsLoaders(loaders); setLocale('en'); });
+  const [east, north] = LONDON.projected;
+  const { root, loader } = await openReady(await projectAt({ crs: LONDON.crs, east, north, height: 5, verticalDatum: 'ODN' }));
+  await choose(root, 500);
+  loader.fail('terrain', 'report', 'TQ37nw_DTM_1m: DTM tile has no 2 m overview');
+  await loadAll(root);
+  const asked = () => loader.calls.filter(call => call.kind === 'terrain').map(call => call.provider);
+  assert.deepEqual(asked(), ['england-cog', 'copernicus-pilot']);
+  assert.ok(says(root, 'siteContext.worldwide.standsIn'), 'the panel says that another source stands in');
+  assert.deepEqual(issuesListed(root)[0], ['TQ37nw_DTM_1m: DTM tile has no 2 m overview']);
+
+  const coarse = 'For an area this large the terrain has a height every 2 m, averaged from the 1 m survey. Where building heights are measured, that is done at 1 m.';
+  const beside = () => [...root.querySelectorAll('p')].filter(line => !line.closest('details')).map(line => line.textContent);
+  assert.equal(beside().includes(coarse), false, 'the worldwide terrain has no such remark');
+  loader.issues = [{ code: 'england-terrain-2m', severity: 'info', message: coarse }];
+  await loadAll(root);
+  assert.deepEqual(asked().slice(2), ['england-cog']);
+  assert.ok(beside().includes(coarse), 'the spacing is named beside the layer');
+  act(() => setLocale('de'));
+  assert.ok(beside().some(line => line?.startsWith('Bei einer so großen Fläche hat das Gelände alle 2 m einen Höhenwert')), 'also in German');
+});
+
+test('the panel says beside the buildings how many heights were measured and estimated, and why none was measured', async () => {
+  registerLocale('de', de);
+  const measured = { code: 'building-heights-measured', severity: 'info' as const, message: 'Building heights measured by lidar (Environment Agency): 96. Estimated, for lack of a usable measurement: 4.' };
+  const failed = { code: 'building-heights-not-measured', severity: 'warning' as const, message: 'No building height could be measured by lidar, so missing heights are estimated: TQ37nw_FZ_DSM_1m: HTTP 503' };
+  const { root, loader } = await openReady(await projectAt(TOKYO));
+  const beside = (code: string) => root.querySelector(`fieldset > div:nth-of-type(2) > p[data-testid="${code}"]`)?.textContent;
+  loader.issues = [measured, failed];
+  await loadAll(root);
+  assert.equal(beside(measured.code), measured.message);
+  assert.equal(beside(failed.code), failed.message);
+  try {
+    act(() => setLocale('de'));
+    assert.equal(beside(measured.code), 'Gebäudehöhen per Lidar gemessen (Environment Agency): 96. Geschätzt, weil keine brauchbare Messung vorliegt: 4.');
+  } finally {
+    act(() => setLocale('en'));
+  }
 });
 
 test('a long list of issues is cut after ten, says how many are left, and shows them when asked', async () => {

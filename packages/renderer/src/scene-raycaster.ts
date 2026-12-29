@@ -20,7 +20,6 @@ import {
   pointClipped,
   rayBoxDistance,
   rayIntersectsBox,
-  rayTriangleIntersect,
   type BoundingBox,
 } from './ray-primitives.js';
 
@@ -132,6 +131,11 @@ export function raycastTriangles(
   }
 
   // Second pass: test triangles for candidates (accurate)
+  const rdx = rayDir.x;
+  const rdy = rayDir.y;
+  const rdz = rayDir.z;
+  const EPSILON = 1e-7;
+
   for (const expressId of candidates) {
     const pieces = meshDataMap.get(expressId);
     if (!pieces) continue;
@@ -149,9 +153,9 @@ export function raycastTriangles(
       // local frame once (a pure translation; rayDir + the returned distance t
       // are translation-invariant). No-op when origin is absent/[0,0,0].
       const o = piece.origin;
-      const localRayOrigin: Vec3 = o
-        ? { x: rayOrigin.x - o[0], y: rayOrigin.y - o[1], z: rayOrigin.z - o[2] }
-        : rayOrigin;
+      const ox = o ? rayOrigin.x - o[0] : rayOrigin.x;
+      const oy = o ? rayOrigin.y - o[1] : rayOrigin.y;
+      const oz = o ? rayOrigin.z - o[2] : rayOrigin.z;
 
       for (let i = 0; i < indices.length; i += 3) {
         // For color-merged meshes, skip triangles that don't belong to
@@ -165,20 +169,47 @@ export function raycastTriangles(
         const i1 = indices[i + 1] * 3;
         const i2 = indices[i + 2] * 3;
 
-        const v0: Vec3 = { x: positions[i0], y: positions[i0 + 1], z: positions[i0 + 2] };
-        const v1: Vec3 = { x: positions[i1], y: positions[i1 + 1], z: positions[i1 + 2] };
-        const v2: Vec3 = { x: positions[i2], y: positions[i2 + 1], z: positions[i2 + 2] };
+        const v0x = positions[i0];
+        const v0y = positions[i0 + 1];
+        const v0z = positions[i0 + 2];
 
-        const t = rayTriangleIntersect(localRayOrigin, rayDir, v0, v1, v2);
-        if (t !== null && t < closestDistance) {
+        // Scalar Möller–Trumbore matching rayTriangleIntersect without per-triangle Vec3 allocations.
+        const e1x = positions[i1] - v0x;
+        const e1y = positions[i1 + 1] - v0y;
+        const e1z = positions[i1 + 2] - v0z;
+        const e2x = positions[i2] - v0x;
+        const e2y = positions[i2 + 1] - v0y;
+        const e2z = positions[i2 + 2] - v0z;
+
+        const hx = rdy * e2z - rdz * e2y;
+        const hy = rdz * e2x - rdx * e2z;
+        const hz = rdx * e2y - rdy * e2x;
+        const a = e1x * hx + e1y * hy + e1z * hz;
+        if (a > -EPSILON && a < EPSILON) continue;
+
+        const f = 1.0 / a;
+        const sx = ox - v0x;
+        const sy = oy - v0y;
+        const sz = oz - v0z;
+        const u = f * (sx * hx + sy * hy + sz * hz);
+        if (u < 0.0 || u > 1.0) continue;
+
+        const qx = sy * e1z - sz * e1y;
+        const qy = sz * e1x - sx * e1z;
+        const qz = sx * e1y - sy * e1x;
+        const v = f * (rdx * qx + rdy * qy + rdz * qz);
+        if (v < 0.0 || u + v > 1.0) continue;
+
+        const t = f * (e2x * qx + e2y * qy + e2z * qz);
+        if (t > EPSILON && t < closestDistance) {
           // Reject hits the user has sectioned/cropped away so the pick falls
           // through to the nearest VISIBLE surface behind the cut. World hit =
           // rayOrigin + t*rayDir (the local-frame origin offset cancels).
           if (hasClip && pointClipped(
             entityClip(clip, expressId),
-            rayOrigin.x + t * rayDir.x,
-            rayOrigin.y + t * rayDir.y,
-            rayOrigin.z + t * rayDir.z,
+            rayOrigin.x + t * rdx,
+            rayOrigin.y + t * rdy,
+            rayOrigin.z + t * rdz,
           )) continue;
           closestDistance = t;
           closestHit = { expressId, distance: t, modelIndex: piece.modelIndex, geometryItemId: pieceItemId };

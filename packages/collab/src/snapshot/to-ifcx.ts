@@ -86,8 +86,8 @@ export function writeSnapshot(
     const json = entityToJSON(entity);
     const node: IfcxNode = { path };
 
-    const [children, ...laterChildren] = writeChildren(path, json.children, history.get(path), options.sortChildren);
-    if (children) node.children = children;
+    const records = writeChildren(path, json.children, history.get(path), options.sortChildren);
+    if (records.length) node.children = records[0];
 
     const inheritsKeys = options.sortChildren
       ? Object.keys(json.inherits).sort()
@@ -105,16 +105,19 @@ export function writeSnapshot(
     // reader's contract on the way out instead of losing the key on
     // the next round-trip.
     const flattened = flattenStructuredBranches(json, { geometryRecordFor, preserveLiteralText });
-    const attributes: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(flattened)) {
-      if (value !== null) attributes[key] = value;
-    }
-    if (Object.keys(attributes).length > 0) {
-      node.attributes = attributes;
+    // Flattening already returned a fresh record. Reuse it when no
+    // removal opinions need stripping, without allocating entry pairs.
+    const keys = Object.keys(flattened);
+    if (keys.length > 0) {
+      if (keys.some(key => flattened[key] === null || key === '__proto__')) {
+        const attributes: Record<string, unknown> = {};
+        for (const key of keys) if (flattened[key] !== null) attributes[key] = flattened[key];
+        if (Object.keys(attributes).length > 0) node.attributes = attributes;
+      } else node.attributes = flattened;
     }
 
     data.push(node);
-    for (const later of laterChildren) data.push({ path, children: later });
+    for (let i = 1; i < records.length; i++) data.push({ path, children: records[i] });
   }
 
   // No other node can say that a deleted entity had removed a child before.
@@ -138,7 +141,9 @@ function writeChildren(
   past: ReadonlyMap<string, EdgePast> | undefined,
   sort: boolean | undefined,
 ): Array<Record<string, string | null>> {
-  const names = past ? [...new Set([...Object.keys(current), ...past.keys()])] : Object.keys(current);
+  const names = Object.keys(current);
+  if (past) for (const name of past.keys()) if (!Object.hasOwn(current, name)) names.push(name);
+  if (names.length === 0) return [];
   if (sort) names.sort();
   return childRecords(names.map(name => {
     const child = Object.hasOwn(current, name) ? current[name] : undefined;

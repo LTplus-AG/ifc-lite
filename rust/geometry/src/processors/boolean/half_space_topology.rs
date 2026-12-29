@@ -9,31 +9,14 @@ use crate::mesh_check::{bits_zero_folded, Key3};
 use crate::UnionFind;
 use rustc_hash::FxHashMap;
 
-type Edge = (Key3, Key3);
+pub(super) type Edge = (Key3, Key3);
 
-/// The six f32 patterns of an edge in three words, for a cheaper hash.
-pub(super) type Packed = (u64, u64, u64);
-
-/// Shared map representation across component discovery, seam peeling, and ledge checks.
-pub(super) type EdgeMap = FxHashMap<Packed, [u32; 3]>;
+/// Shared map type matching `EdgeLedger`'s existing `FxHashMap<(Key3, Key3), (u32, u32)>`.
+pub(super) type EdgeTable = FxHashMap<Edge, (u32, u32)>;
 
 const SPLIT_BIT: u32 = 1 << 31;
 
-fn pack((a, b): Edge) -> Packed {
-    let two = |lo: i64, hi: i64| (hi as u64) << 32 | lo as u64;
-    (two(a[0], a[1]), two(a[2], b[0]), two(b[1], b[2]))
-}
-
-pub(super) fn pack_ordered(a: Key3, b: Key3) -> Packed {
-    pack(ordered((a, b)))
-}
-
-fn unpack((x, y, z): Packed) -> Edge {
-    let (lo, hi) = (|w: u64| i64::from(w as u32), |w: u64| (w >> 32) as i64);
-    ([lo(x), hi(x), lo(y)], [hi(y), lo(z), hi(z)])
-}
-
-fn ordered((a, b): Edge) -> Edge {
+pub(super) fn ordered((a, b): Edge) -> Edge {
     (a.min(b), a.max(b))
 }
 
@@ -47,22 +30,20 @@ use lines::f32_sort_key;
 
 // Peeling can expose a seam whose long and short edges all started
 // with two uses. Split every multi-edge line at all of its endpoints.
-#[cold]
-#[inline(never)]
-fn subdivisions(uses: &EdgeMap) -> Option<Vec<(Packed, Vec<Packed>)>> {
-    let edges: Vec<Packed> = uses.keys().copied().collect();
+#[cold] #[inline(never)]
+fn subdivisions(edges: &[Edge], stats: &[[u32; 3]]) -> Option<Vec<(u32, Vec<Edge>)>> {
     let mut splits = Vec::new();
     // Adversarial overlapping intervals can have quadratic incidence.
     // Reject this component before peeling if expansion is excessive.
-    let mut budget = (uses.len() as u64).saturating_mul(16);
-    for (axis, group) in lines::group(&edges) {
+    let mut budget = (edges.len() as u64).saturating_mul(16);
+    for (axis, group) in lines::group(edges) {
         if group.len() < 2 {
             continue;
         }
         let mut raw = Vec::with_capacity(group.len() * 2);
         let mut order = Vec::with_capacity(group.len() * 2);
         for &idx in &group {
-            let (a, b) = unpack(edges[idx as usize]);
+            let (a, b) = edges[idx as usize];
             for p in [a, b] {
                 let key = f32_sort_key(p[axis] as u32);
                 order.push((u64::from(key) << 32) | raw.len() as u64);
@@ -80,23 +61,22 @@ fn subdivisions(uses: &EdgeMap) -> Option<Vec<(Packed, Vec<Packed>)>> {
             }
         }
         for idx in group {
-            let packed = edges[idx as usize];
-            let (a, b) = unpack(packed);
-            let i = coords
-                .binary_search(&f32_sort_key(a[axis] as u32))
-                .expect("edge endpoint");
-            let j = coords
-                .binary_search(&f32_sort_key(b[axis] as u32))
-                .expect("edge endpoint");
+            let (a, b) = edges[idx as usize];
+            let Ok(i) = coords.binary_search(&f32_sort_key(a[axis] as u32)) else {
+                continue;
+            };
+            let Ok(j) = coords.binary_search(&f32_sort_key(b[axis] as u32)) else {
+                continue;
+            };
             let span = i.abs_diff(j);
             if span > 1 {
                 budget =
-                    budget.checked_sub((span as u64).checked_mul(u64::from(uses[&packed][0]))?)?;
-                let pieces = knots[i.min(j)..=i.max(j)]
-                    .windows(2)
-                    .map(|pair| pack(ordered((pair[0], pair[1]))))
-                    .collect();
-                splits.push((packed, pieces));
+                    budget.checked_sub((span as u64).checked_mul(u64::from(stats[idx as usize][0]))?)?;
+                let mut pieces = Vec::with_capacity(span);
+                for pair in knots[i.min(j)..=i.max(j)].windows(2) {
+                    pieces.push(ordered((pair[0], pair[1])));
+                }
+                splits.push((idx, pieces));
             }
         }
     }
@@ -135,25 +115,24 @@ pub(super) fn leaves_an_opening(mesh: &crate::Mesh, plane: &crate::csg::Plane) -
 
 /// A thin covered host can be closed through subdivisions even when
 /// the ordinary directed ledger has unmatched whole edges.
-#[cold]
-#[inline(never)]
+#[cold] #[inline(never)]
 pub(super) fn balanced_seams(ledger: &crate::mesh_check::EdgeLedger) -> bool {
     // The change in signed coverage at every knot must be zero. Starting
     // outside the first interval at zero, this proves zero on every span.
-    let mut packed = Vec::new();
+    let mut edges = Vec::new();
     let mut counts = Vec::new();
     for (a, b, count) in ledger.unbalanced() {
-        packed.push(pack((a, b)));
+        edges.push((a, b));
         counts.push(count);
     }
-    for (axis, group) in lines::group(&packed) {
+    for (axis, group) in lines::group(&edges) {
         if group.len() < 2 {
             return false;
         }
         let mut deltas = Vec::with_capacity(group.len() * 2);
         let mut events = Vec::with_capacity(group.len() * 2);
         for idx in group {
-            let (a, b) = unpack(packed[idx as usize]);
+            let (a, b) = edges[idx as usize];
             let count = counts[idx as usize];
             events.push((u64::from(a[axis] as u32) << 32) | deltas.len() as u64);
             deltas.push(count);
@@ -185,24 +164,23 @@ pub(super) fn balanced_seams(ledger: &crate::mesh_check::EdgeLedger) -> bool {
 /// subdivision budget. An interval sweep needs one entry per distinct
 /// edge even when the number of overlapping pairs would be quadratic.
 /// Touching only at an endpoint never joins two components.
-#[cold]
-#[inline(never)]
-fn join_overlaps(sets: &mut UnionFind, edges: EdgeMap) {
-    let mut packed = Vec::with_capacity(edges.len());
+#[cold] #[inline(never)]
+fn join_overlaps(sets: &mut UnionFind, edges: EdgeTable) {
+    let mut keys = Vec::with_capacity(edges.len());
     let mut owners = Vec::with_capacity(edges.len());
     for (edge, slot) in edges {
-        packed.push(edge);
-        owners.push(slot[0]);
+        keys.push(edge);
+        owners.push(slot.0);
     }
     // Only set membership escapes the sweep. Assign output slots in face order.
-    for (axis, group) in lines::group(&packed) {
+    for (axis, group) in lines::group(&keys) {
         if group.len() < 2 {
             continue;
         }
         let mut spans = Vec::with_capacity(group.len());
         let mut order = Vec::with_capacity(group.len());
         for (k, idx) in group.into_iter().enumerate() {
-            let (a, b) = unpack(packed[idx as usize]);
+            let (a, b) = keys[idx as usize];
             let (ka, kb) = (f32_sort_key(a[axis] as u32), f32_sort_key(b[axis] as u32));
             let (lo, hi) = (ka.min(kb), ka.max(kb));
             spans.push((hi, owners[idx as usize]));
@@ -226,18 +204,20 @@ fn join_overlaps(sets: &mut UnionFind, edges: EdgeMap) {
 
 /// Charge each edge-connected component separately, including seams
 /// whose two sides have different subdivisions.
-#[inline(never)]
-pub(super) fn components(points: &[[f32; 3]], faces: &[[u32; 3]]) -> Vec<Vec<[u32; 3]>> {
+#[cold] #[inline(never)]
+pub(super) fn components(points: &[[f32; 3]], faces: &[[u32; 3]]) -> Vec<Vec<u32>> {
     let mut sets = UnionFind::new(faces.len());
-    let mut first: EdgeMap =
-        FxHashMap::with_capacity_and_hasher(faces.len() * 3 / 2, Default::default());
+    let mut first: EdgeTable = FxHashMap::default();
     let mut count = faces.len();
     for (i, face) in faces.iter().enumerate() {
         if let Some(edges) = face_edges(points, face) {
             for edge in edges {
-                let slot = first.entry(pack(ordered(edge))).or_insert([i as u32, 0, 0]);
-                slot[1] += 1;
-                if slot[0] != i as u32 && sets.union(slot[0], i as u32) {
+                let slot = first.entry(ordered(edge)).or_insert((u32::MAX, 0));
+                if slot.0 == u32::MAX {
+                    slot.0 = i as u32;
+                }
+                slot.1 += 1;
+                if slot.0 != i as u32 && sets.union(slot.0, i as u32) {
                     count -= 1;
                 }
             }
@@ -245,13 +225,12 @@ pub(super) fn components(points: &[[f32; 3]], faces: &[[u32; 3]]) -> Vec<Vec<[u3
     }
     // Closed exact shells have no seam to reconcile. In particular a
     // plain cut through many separate boxes needs no rational line keys.
-    if count > 1 && first.values().any(|slot| slot[1] != 2) {
+    if count > 1 && first.values().any(|slot| slot.1 != 2) {
         join_overlaps(&mut sets, first);
     }
-    if count <= 1 {
-        return vec![faces.to_vec(); count];
-    }
-    let mut groups = Vec::<Vec<[u32; 3]>>::new();
+    if count == 0 { return Vec::new(); }
+    if count == 1 { return vec![faces.as_flattened().to_vec()]; }
+    let mut groups = Vec::<Vec<u32>>::new();
     let mut slots = vec![u32::MAX; faces.len()];
     for (i, face) in faces.iter().enumerate() {
         let root = sets.find(i as u32) as usize;
@@ -259,7 +238,7 @@ pub(super) fn components(points: &[[f32; 3]], faces: &[[u32; 3]]) -> Vec<Vec<[u3
             slots[root] = groups.len() as u32;
             groups.push(Vec::new());
         }
-        groups[slots[root] as usize].push(*face);
+        groups[slots[root] as usize].extend_from_slice(face);
     }
     groups
 }
@@ -269,24 +248,43 @@ pub(super) struct Part {
     pub open: bool,
 }
 
-fn leaf_edges<'a>(key: &'a Packed, tag: u32, chains: &'a [Vec<Packed>]) -> &'a [Packed] {
+#[inline]
+fn intern_edge(
+    edge_ids: &mut EdgeTable,
+    edge_keys: &mut Vec<Edge>,
+    stats: &mut Vec<[u32; 3]>,
+    key: Edge,
+) -> u32 {
+    let slot = edge_ids.entry(key).or_insert((u32::MAX, 0));
+    if slot.0 == u32::MAX {
+        slot.0 = stats.len() as u32;
+        stats.push([0, 0, 0]);
+        edge_keys.push(key);
+    }
+    slot.0
+}
+
+#[inline]
+fn leaf_ids<'a>(id: &'a u32, tag: u32, chains: &'a [Vec<u32>]) -> &'a [u32] {
     if tag & SPLIT_BIT != 0 {
         &chains[(tag & !SPLIT_BIT) as usize]
     } else {
-        std::slice::from_ref(key)
+        std::slice::from_ref(id)
     }
 }
 
 /// Peel each free face once. Only then connect the remaining faces, so a
 /// sheet touching two solids cannot couple their closure decisions.
-#[inline(never)]
+#[cold] #[inline(never)]
 pub(super) fn parts(points: &[[f32; 3]], faces: &[[u32; 3]]) -> Option<Vec<Part>> {
-    let mut uses: EdgeMap =
-        FxHashMap::with_capacity_and_hasher(faces.len() * 3 / 2, Default::default());
+    let mut edge_ids: EdgeTable = FxHashMap::default();
+    let mut edge_keys: Vec<Edge> = Vec::new();
+    let mut stats: Vec<[u32; 3]> = Vec::new();
     for (i, face) in faces.iter().enumerate() {
         if let Some(edges) = face_edges(points, face) {
             for edge in edges {
-                let slot = uses.entry(pack(ordered(edge))).or_default();
+                let id = intern_edge(&mut edge_ids, &mut edge_keys, &mut stats, ordered(edge));
+                let slot = &mut stats[id as usize];
                 slot[0] += 1;
                 slot[1] ^= i as u32;
             }
@@ -294,81 +292,65 @@ pub(super) fn parts(points: &[[f32; 3]], faces: &[[u32; 3]]) -> Option<Vec<Part>
     }
     // A split only adds uses to its pieces. Without a free edge nothing
     // peels, and the whole component stays one part without any line keys.
-    if uses.values().all(|u| u[0] != 1) {
+    if stats.iter().all(|u| u[0] != 1) {
         return Some(vec![Part {
             indices: faces.as_flattened().to_vec(),
             open: false,
         }]);
     }
-    let split_pairs = subdivisions(&uses)?;
-    let mut chains: Vec<Vec<Packed>> = Vec::with_capacity(split_pairs.len());
-    for (long, chain) in split_pairs {
-        let orig = uses.get_mut(&long)?;
+    let split_pairs = subdivisions(&edge_keys, &stats)?;
+    let mut chains: Vec<Vec<u32>> = Vec::with_capacity(split_pairs.len());
+    for (long_id, pieces) in split_pairs {
+        let orig = stats[long_id as usize];
         let (orig_count, orig_owner) = (orig[0], orig[1]);
-        *orig = [0, 0, SPLIT_BIT | (chains.len() as u32)];
-        for &edge in &chain {
-            let piece = uses.entry(edge).or_default();
-            piece[0] += orig_count;
-            piece[1] ^= orig_owner;
+        stats[long_id as usize] = [0, 0, SPLIT_BIT | (chains.len() as u32)];
+        let mut chain = Vec::with_capacity(pieces.len());
+        for piece in pieces {
+            let pid = intern_edge(&mut edge_ids, &mut edge_keys, &mut stats, piece);
+            let slot = &mut stats[pid as usize];
+            slot[0] += orig_count;
+            slot[1] ^= orig_owner;
+            chain.push(pid);
         }
         chains.push(chain);
     }
     // A fin and an open shell can both peel. Remember the attachment
     // before peeling erases its third incidence.
-    let mut rim = Vec::new();
-    for u in uses.values_mut() {
-        if u[2] & SPLIT_BIT != 0 {
-            continue;
-        }
-        if u[0] > 2 {
-            u[2] = 1;
-        } else if u[0] == 1 {
-            rim.push(u[1] as usize);
-        }
+    let mut rim: Vec<u32> = Vec::new();
+    for u in &mut stats {
+        if u[2] & SPLIT_BIT != 0 { continue; }
+        if u[0] > 2 { u[2] = 1; } else if u[0] == 1 { rim.push(u[1]); }
     }
     let mut peeled = vec![false; faces.len()];
     while let Some(i) = rim.pop() {
-        if peeled[i] {
-            continue;
-        }
-        peeled[i] = true;
-        for edge in face_edges(points, &faces[i]).expect("rim face") {
-            let key = pack(ordered(edge));
-            for k in leaf_edges(&key, uses[&key][2], &chains) {
-                let usage = uses.get_mut(k).expect("counted edge");
+        let iu = i as usize;
+        if peeled[iu] { continue; }
+        peeled[iu] = true;
+        let Some(edges) = face_edges(points, &faces[iu]) else { continue; };
+        for edge in edges {
+            let Some(&(eid, _)) = edge_ids.get(&ordered(edge)) else { continue; };
+            for &leaf in leaf_ids(&eid, stats[eid as usize][2], &chains) {
+                let usage = &mut stats[leaf as usize];
                 usage[0] -= 1;
-                usage[1] ^= i as u32;
-                if usage[0] == 1 {
-                    rim.push(usage[1] as usize);
-                }
+                usage[1] ^= i;
+                if usage[0] == 1 { rim.push(usage[1]); }
             }
         }
     }
-    for u in uses.values_mut() {
-        if u[2] & SPLIT_BIT == 0 {
-            u[0] = u32::MAX;
-            u[1] = u32::MAX;
-        }
+    for u in &mut stats {
+        if u[2] & SPLIT_BIT == 0 { u[0] = u32::MAX; u[1] = u32::MAX; }
     }
     let mut sets = UnionFind::new(faces.len());
     for (i, face) in faces.iter().enumerate() {
-        let Some(edges) = face_edges(points, face) else {
-            continue;
-        };
+        let Some(edges) = face_edges(points, face) else { continue; };
         let is_peeled = peeled[i];
         for edge in edges {
-            let key = pack(ordered(edge));
-            for k in leaf_edges(&key, uses[&key][2], &chains) {
-                let entry = uses.get_mut(k).expect("counted edge");
-                if is_peeled && entry[2] != 0 {
-                    continue;
-                }
+            let Some(&(eid, _)) = edge_ids.get(&ordered(edge)) else { continue; };
+            for &leaf in leaf_ids(&eid, stats[eid as usize][2], &chains) {
+                let entry = &mut stats[leaf as usize];
+                if is_peeled && entry[2] != 0 { continue; }
                 let slot = &mut entry[usize::from(is_peeled)];
-                if *slot == u32::MAX {
-                    *slot = i as u32;
-                } else {
-                    sets.union(*slot, i as u32);
-                }
+                if *slot == u32::MAX { *slot = i as u32; } else { sets.union(*slot, i as u32); }
             }
         }
     }

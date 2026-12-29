@@ -106,11 +106,10 @@ impl Section {
         self.boundary.loose.is_empty() && !self.boundary.loops.is_empty()
     }
 
+    #[cold] #[inline(never)]
     pub(super) fn omit_rings(&mut self, omit: &[bool]) {
-        let mut flags = omit.iter();
-        self.boundary
-            .loops
-            .retain(|_| !*flags.next().expect("one flag per ring"));
+        let mut idx = 0;
+        self.boundary.loops.retain(|_| { let keep = !omit[idx]; idx += 1; keep });
     }
 
     pub(super) fn weld_id(&self, vertex: usize) -> u32 {
@@ -119,14 +118,13 @@ impl Section {
 
     // The weld can promote a later on-plane point over its first
     // vertex. Remap the actual representative into a seam probe.
-    #[cold]
-    #[inline(never)]
-    pub(super) fn representatives(&self, mesh: &Mesh) -> Vec<usize> {
-        let mut indices = vec![0; self.pos.len()];
+    #[cold] #[inline(never)]
+    pub(super) fn representatives(&self, mesh: &Mesh) -> Vec<u32> {
+        let mut indices = vec![0u32; self.pos.len()];
         for (i, p) in mesh.positions.as_chunks::<3>().0.iter().enumerate() {
             let id = self.welded[i] as usize;
             if self.pos[id] == Point3::from(p.map(f64::from)) {
-                indices[id] = i;
+                indices[id] = i as u32;
             }
         }
         indices
@@ -138,6 +136,7 @@ impl Section {
 
     // Reconstruct only for a seam probe. A tail can touch a closed
     // ring at a vertex, so ownership must follow edges, not vertices.
+    #[cold] #[inline(never)]
     pub(super) fn boundary_edges(&self, mesh: &Mesh) -> Option<Vec<(u32, u32)>> {
         EdgeLedger::section_boundary(&mesh.indices, &self.welded, &self.on_plane)
     }
@@ -278,6 +277,7 @@ pub(super) fn spacing_for_bounds(bounds: (Point3<f32>, Point3<f32>)) -> f64 {
 /// for bit, unless that overflows: a span past ~1.8e19 squares to infinity in
 /// f32, and an infinite tolerance quantised every vertex into one weld cell.
 /// Then it is taken in f64, where no finite f32 span overflows.
+#[inline(never)]
 fn bounds_diagonal((mn, mx): (Point3<f32>, Point3<f32>)) -> f64 {
     let narrow = ((mx.x - mn.x).powi(2) + (mx.y - mn.y).powi(2) + (mx.z - mn.z).powi(2)).sqrt();
     if narrow.is_finite() {
@@ -295,36 +295,30 @@ struct Boundary {
 /// Remove dangling paths from the walk, never from the mesh. A fin
 /// ending at a ring vertex can face either way. Counting undirected
 /// incidences first avoids choosing a successor by face order.
-#[cold]
-#[inline(never)]
+#[cold] #[inline(never)]
 fn peel_tails(edges: &mut Vec<(u32, u32)>, count: usize) -> Vec<u32> {
-    let mut degree = vec![(0usize, 0u32); count];
+    let mut degree = vec![(0u32, 0u32); count];
     for &(a, b) in edges.iter() {
         for (i, j) in [(a, b), (b, a)] {
             degree[i as usize].0 += 1;
             degree[i as usize].1 ^= j;
         }
     }
-    let mut ends: Vec<_> = degree
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &(n, _))| (n == 1).then_some(i))
-        .collect();
+    let mut ends: Vec<u32> = Vec::new();
+    for (i, &(n, _)) in degree.iter().enumerate() {
+        if n == 1 { ends.push(i as u32); }
+    }
     let mut loose = Vec::new();
     while let Some(i) = ends.pop() {
-        let (n, j) = degree[i];
-        if n != 1 {
-            continue;
-        }
+        let (n, j) = degree[i as usize];
+        if n != 1 { continue; }
         // At degree one the XOR is the sole surviving neighbour.
-        degree[i].0 = 0;
-        loose.extend([i as u32, j]);
+        degree[i as usize].0 = 0;
+        loose.extend([i, j]);
         let other = &mut degree[j as usize];
         other.0 -= 1;
-        other.1 ^= i as u32;
-        if other.0 == 1 {
-            ends.push(j as usize);
-        }
+        other.1 ^= i;
+        if other.0 == 1 { ends.push(j); }
     }
     edges.retain(|&(a, b)| degree[a as usize].0 != 0 && degree[b as usize].0 != 0);
     loose
@@ -348,21 +342,23 @@ fn section_loops(
     } else {
         Vec::new()
     };
-    let mut next = vec![None; on_plane.len()];
+    let mut next = vec![u32::MAX; on_plane.len()];
     let mut branches = Vec::new();
     for (a, b) in edges {
-        if let Some(other) = next[a as usize].replace(b) {
+        let slot = &mut next[a as usize];
+        if *slot != u32::MAX {
             if !contact {
                 return None;
             }
             // No arbitrary successor at an ambiguous junction. Refuse
             // its walk without suppressing a disconnected simple ring.
             branches.push(a);
-            loose.extend([a, b, other]);
+            loose.extend([a, b, *slot]);
         }
+        *slot = b;
     }
     for a in branches {
-        next[a as usize] = None;
+        next[a as usize] = u32::MAX;
     }
 
     // Keep ascending welded IDs, including for a cycle with a tail (#2260).
@@ -370,17 +366,18 @@ fn section_loops(
     // its walk ends early. Only a return to the start completes a ring.
     let mut loops = Vec::new();
     for start in 0..next.len() {
-        if next[start].is_none() {
+        if next[start] == u32::MAX {
             continue;
         }
         let mut ring = Vec::new();
         let mut current = start;
         loop {
-            let Some(successor) = next[current].take() else {
+            let successor = std::mem::replace(&mut next[current], u32::MAX);
+            if successor == u32::MAX {
                 loose.extend(ring);
                 loose.push(current as u32);
                 break;
-            };
+            }
             ring.push(current as u32);
             current = successor as usize;
             if current == start {

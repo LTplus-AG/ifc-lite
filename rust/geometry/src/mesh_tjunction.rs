@@ -22,13 +22,17 @@ mod plan;
 /// How often the pass over the folded edges may start again.
 const MAX_REPEAT_PASSES: usize = 8;
 
-/// Recursion cap for nested T-junction splits inside [`emit`]. Real walls with
-/// long runs of collinear boundary vertices can nest binary earcut fans deeper
-/// than 4 levels (#14763).
-const MAX_SPLIT_DEPTH: u32 = 64;
+/// Legacy recursion cap for [`Repair::Watertight`] and [`Repair::ExactIndexed`]
+/// so uncut source meshes stay bit-identical (e.g. `472_2222.ifc`).
+const DEFAULT_MAX_SPLIT_DEPTH: u32 = 4;
+
+/// Recursion cap for [`Repair::WatertightDeep`] during void-host and void-cut
+/// T-junction repair: real walls with long runs of collinear boundary vertices
+/// can nest binary earcut fans deeper than 4 levels (#14763).
+const VOID_HOST_MAX_SPLIT_DEPTH: u32 = 64;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Repair { None, Watertight, ExactIndexed }
+pub(super) enum Repair { None, Watertight, WatertightDeep, ExactIndexed }
 
 impl Mesh {
     /// Index-only source cleanup, retaining exact collinear boundary subdivisions
@@ -36,6 +40,15 @@ impl Mesh {
     /// Positions, normals and parallel vertex buffers are never extended or moved.
     pub(crate) fn clean_degenerate_exact_indexed(&mut self) {
         self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, Repair::ExactIndexed);
+    }
+
+    /// Watertight T-junction repair with deep collinear split recursion for
+    /// void-host and void-cut cleanup (#14763).
+    pub(crate) fn clean_degenerate_watertight_deep(&mut self) {
+        self.drop_thin_triangles_inner(
+            crate::kernel::mesh_bridge::SNAP_GRID,
+            Repair::WatertightDeep,
+        );
     }
 
     pub(super) fn drop_thin_triangles_inner(&mut self, h_eps: f64, repair: Repair) {
@@ -197,10 +210,10 @@ fn emit_all(
     split
 }
 
-/// Push `tri`, split along the first of its edges that carries apexes. A
-/// nested collinear earcut fan can cascade across multiple split edges, so
-/// [`MAX_SPLIT_DEPTH`] is a cycle backstop rather than a shallow cut-off
-/// (#14763).
+/// Push `tri`, split along the first of its edges that carries apexes. Uncut
+/// source cleanup keeps [`DEFAULT_MAX_SPLIT_DEPTH`], while void-host and
+/// void-cut repair uses [`VOID_HOST_MAX_SPLIT_DEPTH`] so nested collinear
+/// earcut fans finish splitting cleanly (#14763).
 ///
 /// A split whose pieces would include a sub-grid sliver is refused and the
 /// triangle kept whole (the T-junction stays). That happens when the
@@ -239,7 +252,12 @@ fn emit(
         if repair == Repair::ExactIndexed && !pw.iter().all(|v| v.is_finite()) {
             continue; // invalid geometry keeps the legacy index-only path
         }
-        let refused = depth == MAX_SPLIT_DEPTH || {
+        let max_depth = if repair == Repair::WatertightDeep {
+            VOID_HOST_MAX_SPLIT_DEPTH
+        } else {
+            DEFAULT_MAX_SPLIT_DEPTH
+        };
+        let refused = depth == max_depth || {
             let mut points = Vec::with_capacity(ordered.len() + 2);
             points.push(pos_of(mesh, u));
             points.extend(

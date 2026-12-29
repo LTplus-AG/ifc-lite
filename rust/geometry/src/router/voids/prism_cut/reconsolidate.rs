@@ -84,6 +84,93 @@ pub(super) fn consolidate(
     (ConsolidationOutcome { mesh: raw, boundary }, raw_verdict)
 }
 
+/// Narrow raw-cut fallback for a local-frame (`host.origin != [0.0; 3]`) host
+/// after consolidation and `#5739` seam repair (`tjunction_close::close_seams`)
+/// both left the cut open on the 1 mm grid (`open_edges(&out) > 0`).
+///
+/// Enforces the exact same strict raw verdict as [`consolidate`]
+/// (`open_edges(&raw) == 0`, finished strictly directed-closed under
+/// [`ConsolidationBoundary::Established`] with `open_edges(&finished) == 0`),
+/// keeps `host`'s coordinate frame (`origin` + `rtc_applied` from
+/// `mesh_from_ptris`), honours cancellation and resource limits
+/// (`crate::resource::is_stopped`, covering both independent request tokens
+/// and `ExecutionAccount` / allowance stops), and preserves measurable-change
+/// rejection (`Err(4)`).
+pub(super) fn recover_local_raw(
+    out: Mesh,
+    unresolved: bool,
+    host: &Mesh,
+    raw: impl FnOnce() -> Mesh,
+    refine_boxes: &[([f64; 3], [f64; 3])],
+    final_cut: bool,
+) -> Result<(Mesh, bool), usize> {
+    if !unresolved || host.origin == [0.0; 3] {
+        return Ok((out, unresolved));
+    }
+    crate::progress::tick();
+    if crate::resource::is_stopped() {
+        return Ok((out, unresolved));
+    }
+    if open_edges(&out) == 0 || crate::resource::is_stopped() {
+        return Ok((out, unresolved));
+    }
+    let raw = raw();
+    if crate::resource::is_stopped() || open_edges(&raw) != 0 {
+        return Ok((out, unresolved));
+    }
+    let raw_verdict = ClosureVerdict::for_mesh(&raw);
+    if crate::resource::is_stopped() {
+        return Ok((out, unresolved));
+    }
+    if raw_verdict.closed_enough_to_emit() {
+        let measurable = super::checks::consolidated_change_is_measurable(host, &raw);
+        if crate::resource::is_stopped() {
+            return Ok((out, unresolved));
+        }
+        if !measurable {
+            return Err(4);
+        }
+    }
+    let boundary = ConsolidationBoundary::Established;
+    let Some((pre_finished, pre_directed)) = finish_cut_verdict(raw.clone(), host, boundary) else {
+        return Ok((out, unresolved));
+    };
+    if crate::resource::is_stopped() || !pre_directed || open_edges(&pre_finished) != 0 {
+        return Ok((out, unresolved));
+    }
+    let finished = if final_cut && raw_verdict.is_directed_closed() {
+        if crate::resource::is_stopped() {
+            return Ok((out, unresolved));
+        }
+        let refined = super::rim_refine::canonicalize_rim_vertices(raw, refine_boxes, boundary);
+        if crate::resource::is_stopped() {
+            return Ok((out, unresolved));
+        }
+        let Some((refined_finished, refined_directed)) =
+            finish_cut_verdict(refined, host, boundary)
+        else {
+            return Ok((out, unresolved));
+        };
+        if crate::resource::is_stopped() || !refined_directed || open_edges(&refined_finished) != 0 {
+            return Ok((out, unresolved));
+        }
+        refined_finished
+    } else {
+        pre_finished
+    };
+    if crate::resource::is_stopped() {
+        return Ok((out, unresolved));
+    }
+    let measurable = super::checks::consolidated_change_is_measurable(host, &finished);
+    if crate::resource::is_stopped() {
+        return Ok((out, unresolved));
+    }
+    if !measurable {
+        return Err(4);
+    }
+    Ok((finished, false))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,5 +194,129 @@ mod tests {
         assert!(!verdict.is_directed_closed());
         assert_eq!(outcome.mesh.positions, expected.positions);
         assert_eq!(outcome.mesh.indices, expected.indices);
+    }
+
+    #[test]
+    fn recover_local_raw_only_fires_after_failed_local_seam_repair_with_1mm_opening() {
+        let mut host = tris_to_mesh(&box_mesh([0.0; 3], [1.0; 3]));
+        host.origin = [1.5, 0.0, 1.5];
+        let mut open = host.clone();
+        open.indices.truncate(open.indices.len() - 6);
+
+        let (m, u) = recover_local_raw(open.clone(), false, &host, || panic!("resolved"), &[], true).unwrap();
+        assert!(!u && m.indices == open.indices);
+
+        let world_host = tris_to_mesh(&box_mesh([0.0; 3], [1.0; 3]));
+        let (m, u) = recover_local_raw(open.clone(), true, &world_host, || panic!("world"), &[], true).unwrap();
+        assert!(u && m.indices == open.indices);
+
+        let (m, u) = recover_local_raw(host.clone(), true, &host, || panic!("closed 1mm"), &[], true).unwrap();
+        assert!(u && m.indices == host.indices);
+    }
+
+    #[test]
+    fn recover_local_raw_preserves_cancellation_rejection_and_frame() {
+        use crate::resource::{ExecutionAccount, ExecutionPolicy, ResourceLimits};
+
+        let mut host = tris_to_mesh(&box_mesh([0.0; 3], [1.0; 3]));
+        host.origin = [1.5, 0.0, 1.5];
+        host.rtc_applied = true;
+        let mut open = host.clone();
+        open.indices.truncate(open.indices.len() - 6);
+
+        let account = ExecutionAccount::new(ExecutionPolicy::Bounded(ResourceLimits::default()));
+        account.cancel();
+        let (cancelled, u) = account
+            .scope(|| recover_local_raw(open.clone(), true, &host, || panic!("cancelled"), &[], true))
+            .unwrap();
+        assert!(u && cancelled.indices == open.indices);
+
+        let (still_open, u) =
+            recover_local_raw(open.clone(), true, &host, || open.clone(), &[], true).unwrap();
+        assert!(u && still_open.indices == open.indices);
+
+        assert_eq!(
+            recover_local_raw(open.clone(), true, &host, || host.clone(), &[], true).err(),
+            Some(4),
+        );
+
+        let mut cut_raw = tris_to_mesh(&box_mesh([0.0; 3], [0.5, 1.0, 1.0]));
+        cut_raw.origin = host.origin;
+        cut_raw.rtc_applied = true;
+        let (recovered, u) =
+            recover_local_raw(open, true, &host, || cut_raw.clone(), &[], true).unwrap();
+        assert!(!u);
+        assert_eq!(recovered.origin, [1.5, 0.0, 1.5]);
+        assert!(recovered.rtc_applied);
+        assert_eq!(open_edges(&recovered), 0);
+        assert!(ClosureVerdict::for_mesh(&recovered).is_directed_closed());
+    }
+
+    #[test]
+    fn recover_local_raw_skips_raw_when_request_token_preset() {
+        use crate::resource::with_cancellation;
+        use std::sync::{atomic::AtomicBool, Arc};
+
+        let mut host = tris_to_mesh(&box_mesh([0.0; 3], [1.0; 3]));
+        host.origin = [1.5, 0.0, 1.5];
+        host.rtc_applied = true;
+        let mut open = host.clone();
+        open.indices.truncate(open.indices.len() - 6);
+
+        let token = Arc::new(AtomicBool::new(true));
+        let (returned, u) = with_cancellation(Some(token), || {
+            recover_local_raw(
+                open.clone(),
+                true,
+                &host,
+                || panic!("raw must not run when request cancellation token is already set"),
+                &[],
+                false,
+            )
+        })
+        .unwrap();
+        assert!(u);
+        assert_eq!(returned.positions, open.positions);
+        assert_eq!(returned.indices, open.indices);
+    }
+
+    #[test]
+    fn recover_local_raw_stops_after_raw_when_request_token_set() {
+        use crate::resource::with_cancellation;
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+
+        let mut host = tris_to_mesh(&box_mesh([0.0; 3], [1.0; 3]));
+        host.origin = [1.5, 0.0, 1.5];
+        host.rtc_applied = true;
+        let mut open = host.clone();
+        open.indices.truncate(open.indices.len() - 6);
+
+        let mut cut_raw = tris_to_mesh(&box_mesh([0.0; 3], [0.5, 1.0, 1.0]));
+        cut_raw.origin = host.origin;
+        cut_raw.rtc_applied = true;
+
+        let token = Arc::new(AtomicBool::new(false));
+        let hook = Arc::clone(&token);
+        let (returned, u) = with_cancellation(Some(Arc::clone(&token)), || {
+            recover_local_raw(
+                open.clone(),
+                true,
+                &host,
+                move || {
+                    hook.store(true, Ordering::Release);
+                    cut_raw
+                },
+                &[],
+                false,
+            )
+        })
+        .unwrap();
+        assert!(token.load(Ordering::Acquire));
+        assert!(u);
+        assert_eq!(returned.positions, open.positions);
+        assert_eq!(returned.indices, open.indices);
     }
 }

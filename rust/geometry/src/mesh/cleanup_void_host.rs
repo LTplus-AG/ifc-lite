@@ -22,7 +22,7 @@ impl Mesh {
     /// a non-exact-collinear sub-grid sliver or a flat-shaded
     /// `IfcPolygonalFaceSet` whose neighbours do not share vertex indices),
     /// retries from the pre-cleanup mesh with
-    /// [`Self::clean_degenerate_watertight`] and adopts that result only when
+    /// [`Self::clean_degenerate_watertight_deep`] and adopts that result only when
     /// it drops all sub-grid slivers, stays closed without degrading edge
     /// pairing, and preserves signed volume and surface area.
     pub(crate) fn clean_degenerate_void_host(&mut self) {
@@ -41,7 +41,7 @@ impl Mesh {
         let Some(metrics) = HostMetrics::measure(&repaired, &before_ledger) else {
             return;
         };
-        repaired.clean_degenerate_watertight();
+        repaired.clean_degenerate_watertight_deep();
         if metrics.adopts(&repaired) {
             *self = repaired;
         }
@@ -85,8 +85,10 @@ impl HostMetrics {
             return false;
         }
         let after_volume = signed_volume_about(after, &self.origin);
-        let volume_tol = (MAX_VOID_HOST_RELATIVE_CHANGE * self.volume.abs()).max(1.0e-12);
-        if !after_volume.is_finite() || (after_volume - self.volume).abs() > volume_tol {
+        if !after_volume.is_finite()
+            || (after_volume - self.volume).abs()
+                > MAX_VOID_HOST_RELATIVE_CHANGE * self.volume.abs()
+        {
             return false;
         }
         keeps_closure(after, self.strictly_paired)

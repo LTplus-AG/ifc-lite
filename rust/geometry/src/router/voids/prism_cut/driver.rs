@@ -393,6 +393,7 @@ pub(super) fn finish_prism(
         let closed = tjunction_close::close_seams(&out, mesh);
         unresolved = closed.is_none();
         out = finish::adopt_seam_closure(out, closed, boundary);
+        (out, unresolved) = reconsolidate::recover_local_raw(out, unresolved, mesh, || mesh_from_ptris(tris, mesh), refine_boxes, final_cut)?;
     }
     Ok((out, unresolved))
 }

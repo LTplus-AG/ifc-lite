@@ -24,7 +24,7 @@ pub(crate) fn clean_void_output(mesh: &mut Mesh) {
     if strict_closed_mesh(mesh) {
         return;
     }
-    mesh.clean_degenerate_watertight();
+    mesh.clean_degenerate_watertight_deep();
 }
 
 #[cfg(test)]

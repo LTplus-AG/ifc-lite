@@ -175,6 +175,10 @@ fn check_void_paths(ifc: &str, expected_vol: f64, strict: bool, name: &str) {
 
 #[test]
 fn oblique_extruded_wall_with_subgrid_stub_stays_closed_when_voided() {
+    // Original 200 um end stub (below consolidation's 244 um needle/ring-weld
+    // cap on a 3.0 m wall) with a 1 um non-exact-collinear sub-grid cap ear.
+    // Verifies both pre-cut void-host repair and local_frame=true raw fallback
+    // when prism consolidation drops the 200 um stub and seam repair fails.
     let pts = [
         (-0.001, -62.3),
         (0.0, -62.5),
@@ -184,7 +188,25 @@ fn oblique_extruded_wall_with_subgrid_stub_stays_closed_when_voided() {
     ];
     let ifc = extruded_wall_ifc(&pts, 3000.0, 1400.0, 800.0);
     // 3.0 * 0.125 * 3.0 - 0.8 * 0.125 * 2.1 = 0.915 m^3
-    check_void_paths(&ifc, 0.915, true, "oblique_stub");
+    check_void_paths(&ifc, 0.915, true, "oblique_stub_200um");
+}
+
+#[test]
+fn oblique_extruded_wall_with_2mm_stub_stays_closed_when_voided() {
+    // 2.0 mm end stub (above consolidation's 244 um needle/ring-weld cap on a
+    // 3.0 m wall) with a 10 um non-exact-collinear sub-grid cap ear
+    // (h = 1e-5 m < SNAP_GRID = 15.26 um) that BooleanOperand drops without
+    // splitting.
+    let pts = [
+        (-0.01, -60.5),
+        (0.0, -62.5),
+        (3000.0, -62.5),
+        (3000.0, 62.5),
+        (0.0, 62.5),
+    ];
+    let ifc = extruded_wall_ifc(&pts, 3000.0, 1400.0, 800.0);
+    // 3.0 * 0.125 * 3.0 - 0.8 * 0.125 * 2.1 = 0.915 m^3
+    check_void_paths(&ifc, 0.915, true, "oblique_stub_2mm");
 }
 
 #[test]
@@ -232,7 +254,7 @@ fn grazing_opening_on_polygonal_faceset_sliver_stays_closed() {
 }
 
 #[test]
-fn deep_collinear_arch_wall_stays_closed_uncut_and_voided() {
+fn deep_collinear_arch_wall_stays_closed_when_voided() {
     let mut pts = vec![(0.0, -100.0), (3000.0, -100.0)];
     for k in 0..=24 {
         let t = 1.0 - (k as f64) / 24.0;
@@ -242,16 +264,133 @@ fn deep_collinear_arch_wall_stays_closed_uncut_and_voided() {
     }
     let ifc = extruded_wall_ifc(&pts, 3000.0, 1400.0, 800.0);
 
-    // Uncut wall also exercises the raised T-junction split depth cap.
-    let index = build_entity_index(&ifc);
-    let mut decoder = EntityDecoder::with_index(&ifc, index);
-    let router = GeometryRouter::with_units(&ifc, &mut decoder);
-    let wall = decoder.decode_by_id(WALL_ID).expect("decode wall");
-    let uncut = router.process_element(&wall, &mut decoder).expect("mesh uncut wall");
-    assert_strictly_closed(&uncut, 1.800, "deep_collinear_arch (uncut)");
-
+    // 25-vertex shallow arch nests binary earcut slivers past depth 4; voided
+    // host cleanup uses deep T-junction repair while uncut Watertight keeps
+    // legacy depth 4.
     // 3.0 * 0.2 * 3.0 - 0.8 * 0.2 * 2.1 = 1.464 m^3
     check_void_paths(&ifc, 1.464, true, "deep_collinear_arch");
+}
+
+fn small_tetrahedron_void_host_ifc(apex_z: f64) -> String {
+    // 5-vertex closed tetrahedron + sub-grid sliver (metres, |V| = 1.667e-8 m^3):
+    // A=(0,0,0), B=(0.01,0,0), C=(0,0.01,0), D=(0,0,0.001), M=(0.005,0,apex_z).
+    // Sliver (A,B,M) has height = apex_z < SNAP_GRID and shifts signed volume by
+    // (0.01 * 0.01 * apex_z) / 6 when dropped and split across (A,C,B), while
+    // relative area drift stays below 1e-6. The empty opening selects VoidHost
+    // hygiene and returns the cleaned host mesh untouched via is_noop().
+    format!(
+        "ISO-10303-21;\n\
+         HEADER;\n\
+         FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');\n\
+         FILE_NAME('issue-14763-small-vol.ifc','2026-12-29T00:00:00',(''),(''),'','','');\n\
+         FILE_SCHEMA(('IFC4'));\n\
+         ENDSEC;\n\
+         DATA;\n\
+         #1=IFCCARTESIANPOINT((0.,0.,0.));\n\
+         #2=IFCDIRECTION((0.,0.,1.));\n\
+         #3=IFCDIRECTION((1.,0.,0.));\n\
+         #4=IFCAXIS2PLACEMENT3D(#1,#2,#3);\n\
+         #5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#4,$);\n\
+         #6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
+         #7=IFCUNITASSIGNMENT((#6));\n\
+         #8=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'Issue 14763',$,$,$,$,(#5),#7);\n\
+         #9=IFCLOCALPLACEMENT($,#4);\n\
+         #10=IFCSITE('2HuWnXnmD7ExF2vmEYS7ag',$,'Site',$,$,#9,$,$,.ELEMENT.,$,$,$,$,$);\n\
+         #11=IFCRELAGGREGATES('1zr0I8kDH1Eu7tOy3a8eE_',$,$,$,#8,(#10));\n\
+         #12=IFCLOCALPLACEMENT(#9,#4);\n\
+         #20=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(0.01,0.,0.),(0.,0.01,0.),(0.,0.,0.001),(0.005,0.,{apex_z:.12})),$);\n\
+         #21=IFCINDEXEDPOLYGONALFACE((1,3,2));\n\
+         #22=IFCINDEXEDPOLYGONALFACE((1,2,5));\n\
+         #23=IFCINDEXEDPOLYGONALFACE((1,5,4));\n\
+         #24=IFCINDEXEDPOLYGONALFACE((5,2,4));\n\
+         #25=IFCINDEXEDPOLYGONALFACE((1,4,3));\n\
+         #26=IFCINDEXEDPOLYGONALFACE((2,3,4));\n\
+         #27=IFCPOLYGONALFACESET(#20,.T.,(#21,#22,#23,#24,#25,#26),$);\n\
+         #13=IFCSHAPEREPRESENTATION(#5,'Body','Tessellation',(#27));\n\
+         #14=IFCPRODUCTDEFINITIONSHAPE($,$,(#13));\n\
+         #50=IFCWALL('3vB2YO$MX4xv5uCqZZG05x',$,'Wall',$,$,#12,#14,$,$);\n\
+         #69=IFCOPENINGELEMENT('1vB2YO$MX4xv5uCqZZG05y',$,'Opening',$,$,#12,$,$,.OPENING.);\n\
+         #70=IFCRELVOIDSELEMENT('2vB2YO$MX4xv5uCqZZG05z',$,$,$,#50,#69);\n\
+         #71=IFCRELCONTAINEDINSPATIALSTRUCTURE('0Kx4pYK9H0ZeOpkMtWj8Hy',$,$,$,(#50),#10);\n\
+         ENDSEC;\n\
+         END-ISO-10303-21;\n"
+    )
+}
+
+#[test]
+fn small_volume_void_host_enforces_strict_relative_volume_limit() {
+    let expected_vol: f64 = (0.01 * 0.01 * 0.001) / 6.0;
+
+    // |V| = 1.667e-8 m^3; apex_z = 1e-8 m gives |dV| = 1.667e-13 m^3 < 1e-12
+    // but 1e-5 relative drift (10x the 1e-6 limit), while area drift is
+    // 4.52e-7 <= 1e-6. Escalation must reject it and keep the 5-triangle
+    // index-only fallback rather than adopting a 1e-5 volume shift.
+    let reject_ifc = small_tetrahedron_void_host_ifc(1.0e-8);
+    // |V| = 1.667e-8 m^3; apex_z = 5e-10 m gives |dV| = 8.333e-15 m^3
+    // (5e-7 relative drift, within 1e-6 * |V|). Escalation must adopt the
+    // 6-triangle strictly paired repair.
+    let adopt_ifc = small_tetrahedron_void_host_ifc(5.0e-10);
+
+    for local_frame in [false, true] {
+        for (expect_adopted, ifc, tag) in [
+            (false, reject_ifc.as_str(), "small_volume_reject_1e-5"),
+            (true, adopt_ifc.as_str(), "small_volume_adopt_5e-7"),
+        ] {
+            let index = build_entity_index(ifc);
+            let mut decoder = EntityDecoder::with_index(ifc, index);
+            let scale = GeometryRouter::with_units(ifc, &mut decoder).unit_scale();
+            let voids = void_index_from_content(ifc, &mut decoder);
+            let wall = decoder.decode_by_id(WALL_ID).expect("decode wall");
+            let router = GeometryRouter::with_scale_and_local_frame(scale, local_frame);
+
+            let merged = router
+                .process_element_with_voids(&wall, &mut decoder, &voids)
+                .expect("process merged small-volume void host");
+            let styled = router
+                .process_element_with_submeshes_and_voids(&wall, &mut decoder, &voids)
+                .expect("process styled small-volume void host")
+                .into_combined_mesh();
+
+            for (mode, mesh) in [("merged", merged), ("styled", styled)] {
+                let label = format!("{tag} ({mode}, local_frame={local_frame})");
+                let ledger = EdgeLedger::build_raw(
+                    &mesh.positions,
+                    &mesh.indices,
+                    VertexKey::BitsZeroFolded,
+                    Degenerate::Reject,
+                );
+                if expect_adopted {
+                    assert_eq!(
+                        mesh.triangle_count(),
+                        6,
+                        "{label}: expected 6-triangle repaired mesh",
+                    );
+                    assert!(
+                        !ledger.is_empty() && ledger.strictly_paired(),
+                        "{label}: expected strictly paired repair, got rejected={} unbalanced={} defects={}",
+                        ledger.rejected(),
+                        ledger.unbalanced().count(),
+                        ledger.undirected_defects(),
+                    );
+                    let vol = signed_volume(&mesh.positions, &mesh.indices);
+                    assert!(
+                        (vol - expected_vol).abs() <= 1.0e-6 * expected_vol,
+                        "{label}: volume drift exceeded 1e-6: got {vol:.12e}, expected {expected_vol:.12e}",
+                    );
+                } else {
+                    assert_eq!(
+                        mesh.triangle_count(),
+                        5,
+                        "{label}: expected 5-triangle index-only fallback when relative volume drift exceeds 1e-6",
+                    );
+                    assert!(
+                        !ledger.directed_closed(),
+                        "{label}: escalation must not adopt a 1e-5 relative volume drift",
+                    );
+                }
+            }
+        }
+    }
 }
 
 fn assert_corpus_host_closed(

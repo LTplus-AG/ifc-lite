@@ -150,6 +150,13 @@ export interface QuantityTableColumns {
 /** Rebuild a live `QuantityTable` (closures + indices) from column data. */
 export function quantityTableFromColumns(columns: QuantityTableColumns, strings: StringTable): QuantityTable {
   const { count, entityId, qsetName, qsetGlobalId, quantityName, quantityType, value, unitId, formula } = columns;
+  const minLen = Math.min(
+    entityId.length, qsetName.length, qsetGlobalId.length, quantityName.length,
+    quantityType.length, value.length, unitId.length, formula.length,
+  );
+  if (!Number.isInteger(count) || count < 0 || count > minLen) {
+    throw new RangeError(`Invalid QuantityTable column count: ${count}`);
+  }
 
   const entityIndex = new Map<number, number[]>();
   const qsetIndex = new Map<number, number[]>();

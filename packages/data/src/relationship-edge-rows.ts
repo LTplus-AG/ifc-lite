@@ -64,8 +64,19 @@ export function packEdgeRows(
 
 export function edgeRowLookup(rows: RelationshipEdgeRows, edgeCount: number): EdgeRowLookup {
   const { ids, starts } = rows;
-  if (starts.length !== ids.length + 1 || starts[0] !== 0 || starts[ids.length] !== edgeCount) {
+  if (
+    !Number.isInteger(edgeCount) ||
+    edgeCount < 0 ||
+    starts.length !== ids.length + 1 ||
+    starts[0] !== 0 ||
+    starts[ids.length] !== edgeCount
+  ) {
     throw new Error('Invalid relationship edge rows');
+  }
+  for (let i = 0; i < ids.length; i++) {
+    if (!(starts[i] <= starts[i + 1]) || starts[i] > edgeCount) {
+      throw new Error('Invalid relationship edge rows');
+    }
   }
   let rowOf: ((id: number) => number) | null = null; // built by the first lookup
   return {

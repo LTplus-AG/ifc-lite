@@ -25,10 +25,8 @@ import { placedMesh } from '@/lib/model-placement/placed-geometry';
 import { displayedTranslation } from '@/lib/model-placement/state';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { useViewerStore, type ViewerState } from '@/store';
-import { assertNoDisplacedStoredModels } from './zone-wait-gate';
 
 export {
-  assertNoDisplacedStoredModels,
   assertZoneInputsCurrent,
   captureZoneInputsSnapshot,
   captureZoneWaitPin,
@@ -58,7 +56,6 @@ export function zoneModelIdsForElements(state: ViewerState, globalIds: Iterable<
 
 /** Refuse a synchronous caller that skipped reading stored flat meshes for a reopened model. */
 export function assertNoUnreadStoredModels(state: ViewerState, globalIds: Iterable<number>): void {
-  assertNoDisplacedStoredModels(state);
   for (const modelId of zoneModelIdsForElements(state, globalIds)) {
     const model = state.models.get(modelId);
     if (model && keepsFlatMeshesStored(model)) {
@@ -69,8 +66,8 @@ export function assertNoUnreadStoredModels(state: ViewerState, globalIds: Iterab
 
 /**
  * Bind and read stored flat meshes for every reopened model owning any element
- * in `globalIds`. Refuses immediately if any loaded reopened model is displaced.
- * Returns `null` when none of the targeted models keep flat meshes in OPFS.
+ * in `globalIds`. Returns `null` when none of the targeted models keep flat
+ * meshes in OPFS.
  */
 export async function readZoneStoredPieces(
   globalIds: Iterable<number>,
@@ -83,7 +80,6 @@ export async function readZoneStoredPieces(
     signal?.throwIfAborted();
   }
   const initial = useViewerStore.getState();
-  assertNoDisplacedStoredModels(initial);
   const modelIds = zoneModelIdsForElements(initial, globalIds);
   if (modelIds.length === 0) return null;
   const bound = bindStoredModels(modelIds);
@@ -94,7 +90,6 @@ export async function readZoneStoredPieces(
   assertBoundInPlace(bound);
 
   const state = useViewerStore.getState();
-  assertNoDisplacedStoredModels(state);
   const piecesByGlobalId = new Map<number, MeshData[]>();
   const flatMeshesByModel = new Map<string, readonly MeshData[]>();
   for (const [modelId, read] of stored.flat) {
@@ -119,7 +114,6 @@ export async function readZoneStoredPieces(
 export function verifyZoneStoredPieces(loaded: ZoneStoredPieces): void {
   assertBoundInPlace(loaded.bound);
   const state = useViewerStore.getState();
-  assertNoDisplacedStoredModels(state);
   for (const [modelId, merged] of loaded.flatMeshesByModel) {
     const model = state.models.get(modelId);
     if (model) assertModelShapesComplete(state, model, merged, merged.length, true);

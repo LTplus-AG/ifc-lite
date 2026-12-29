@@ -72,7 +72,23 @@ export interface ReadApi {
   InstanceDefinitionUpdateType: Record<'Linked' | 'LinkedAndEmbedded', EnumValue>;
 }
 
+const READ_API_KEYS = Object.keys({
+  File3dm: true, Mesh: true, Brep: true, Extrusion: true, SubD: true,
+  PointCloud: true, TextDot: true, Curve: true, InstanceReferenceGeometry: true,
+  UnitSystem: true, MeshType: true, ObjectMode: true,
+  ObjectColorSource: true, ObjectMaterialSource: true, InstanceDefinitionUpdateType: true,
+} satisfies Record<keyof ReadApi, true>);
+
+function isReadApi(value: unknown): value is ReadApi {
+  return typeof value === 'object' && value !== null && READ_API_KEYS.every(key => key in value);
+}
+
 export function readApi(rhino: Rhino): ReadApi {
-  // The generated declarations contradict the runtime (see the top of this file), so no narrowing connects the two.
-  return rhino as unknown as ReadApi;
+  // The generated declarations contradict the runtime (see the top of this file); verify the required
+  // top-level bindings at the runtime boundary and narrow from `unknown` to `ReadApi`.
+  const runtime: unknown = rhino;
+  if (!isReadApi(runtime)) {
+    throw new Error('rhino3dm runtime is missing required read API bindings');
+  }
+  return runtime;
 }

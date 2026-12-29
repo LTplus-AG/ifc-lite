@@ -301,3 +301,11 @@ it('startup metadata matches every key and placeholder of the roads on the terra
     assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
   }
 });
+
+it('startup metadata matches every key and placeholder of the site context issue remarks (#14522)', async () => {
+  const { siteIssuesEn } = await requiredModule(() => import('./catalogues/site-issues.en'), 'the site context issue catalogue exists');
+  for (const [key, value] of Object.entries(siteIssuesEn)) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
+  }
+  assert.equal(lazyMessageParameters('siteContext.issue.unknown'), null);
+});

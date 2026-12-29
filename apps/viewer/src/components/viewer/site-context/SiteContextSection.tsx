@@ -17,7 +17,8 @@ import { isFeatureEnabled } from '@/lib/features';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { useViewerStore } from '@/store';
 import { useIfc } from '@/hooks/useIfc';
-import { crsNetworkStarts, restartCrsNetwork, subscribeCrsNetworkStarts } from '@/lib/geo/crs-network';
+import { crsLabel, useEpsgIndex } from '@/hooks/useEpsgIndex';
+import { crsNetworkStarts, subscribeCrsNetworkStarts } from '@/lib/geo/crs-network';
 import { GEOREF_FOCUS_CLASS, useGeorefSectionFocus } from '@/lib/site-context/georef-section-focus';
 import {
   captureSiteContextAnchorInputs,
@@ -26,6 +27,7 @@ import {
   siteContextPlacementKey,
   type SiteContextAnchor,
 } from '@/lib/site-context/site-context-anchor';
+import { UnknownPosition } from './UnknownPosition';
 import { RegionalCoverageSummary } from './RegionalCoverageSummary';
 import type { SwissContextLoader } from './SwissLayersPanel';
 
@@ -80,6 +82,7 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
   loadContext?: SwissContextLoader;
 }) {
   const { t } = useTranslation();
+  const epsg = useEpsgIndex();
   const anchor = useSiteContextAnchor(modelId);
   const sectionRef = useRef<HTMLElement>(null);
   const titleId = useId();
@@ -117,12 +120,7 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
           {t(anchor.reason === 'loading' ? 'siteContext.worldwide.planning' : 'unboundedStreaming.readOnlyReason')}
         </p>
       ) : anchor.reason === 'position-unknown' ? (
-        <div className="space-y-1" data-testid="site-context-refusal" data-reason={anchor.reason}>
-          <p role="alert" className="text-xs text-error">{t('siteContext.worldwide.locationFailed')}</p>
-          <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-2xs" onClick={restartCrsNetwork}>
-            {t('siteContext.worldwide.retry')}
-          </Button>
-        </div>
+        <UnknownPosition modelId={modelId} crs={anchor.detail ?? ''} />
       ) : (
         <>
           <div className="space-y-1" data-testid="site-context-refusal" data-reason={anchor.reason}>
@@ -130,7 +128,7 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
               {anchor.reason === 'shapes-unreadable'
                 ? (anchor.detail ?? '')
                 : anchor.reason === 'height-datum'
-                ? t('siteContext.refusal.heightDatum', { datum: anchor.detail ?? '' })
+                ? t('siteContext.refusal.heightDatum', { datum: crsLabel(epsg, anchor.detail ?? '') })
                 : anchor.reason === 'height-unknown' ? t('siteContext.refusal.heightUnknown')
                 : anchor.reason === 'unknown-crs'
                   ? t('siteContext.refusal.unknownCrs', { crs: anchor.detail ?? '' })

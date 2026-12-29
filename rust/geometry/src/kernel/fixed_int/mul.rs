@@ -32,6 +32,7 @@ pub(super) fn mul_low<const K: usize>(a: &[u64; K], b: &[u64; K]) -> [u64; K] {
 /// Bit lengths come from its existing overflow precheck, not a new scan.
 /// Wrapping signed callers must retain full widths (sign-extension is real).
 #[inline]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(super) fn mul_low_magnitude<const K: usize>(
     a: &[u64; K], b: &[u64; K], a_bits: usize, b_bits: usize,
 ) -> [u64; K] {
@@ -94,18 +95,21 @@ pub(super) fn mul_low_u32<const K: usize>(a: &[u64; K], b: &[u64; K]) -> [u64; K
     mul_low_u32_bounded(a, b, 2 * K, 2 * K)
 }
 
-/// Same fresh carry-slot proof as the u64 core, in radix 2^32. Preserves the
-/// existing zero-A-digit skip; this prototype does not introduce that skip.
-#[inline]
-pub(super) fn mul_low_u32_bounded<const K: usize>(
-    a: &[u64; K], b: &[u64; K], active_a: usize, active_b: usize,
-) -> [u64; K] {
-    debug_assert!(K <= 32, "FixedInt u32-digit scratch supports only K <= 32");
-    let n = 2 * K;
+/// Non-generic u32-digit schoolbook low product shared across all `FixedInt<K>`
+/// widths (`K ∈ {4, 8, 16, 32}`) so wasm32 compiles one multiply body instead
+/// of stamping four width-specialized copies at every call site.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(super) fn mul_low_u32_slices(
+    a: &[u64], b: &[u64], res: &mut [u64], active_a: usize, active_b: usize,
+) {
+    let k = a.len();
+    debug_assert!(k <= 32 && b.len() == k && res.len() == k, "FixedInt u32-digit scratch supports only K <= 32");
+    let n = 2 * k;
     debug_assert!(active_a <= n && active_b <= n);
     let mut ad = [0u32; 64];
     let mut bd = [0u32; 64];
-    for i in 0..K {
+    for i in 0..k {
         ad[2 * i] = a[i] as u32;
         ad[2 * i + 1] = (a[i] >> 32) as u32;
         bd[2 * i] = b[i] as u32;
@@ -133,10 +137,19 @@ pub(super) fn mul_low_u32_bounded<const K: usize>(
             out[i + j] = carry as u32;
         }
     }
-    let mut res = [0u64; K];
-    for i in 0..K {
+    for i in 0..k {
         res[i] = (out[2 * i] as u64) | ((out[2 * i + 1] as u64) << 32);
     }
+}
+
+/// Same fresh carry-slot proof as the u64 core, in radix 2^32. Preserves the
+/// existing zero-A-digit skip; this prototype does not introduce that skip.
+#[inline]
+pub(super) fn mul_low_u32_bounded<const K: usize>(
+    a: &[u64; K], b: &[u64; K], active_a: usize, active_b: usize,
+) -> [u64; K] {
+    let mut res = [0u64; K];
+    mul_low_u32_slices(a, b, &mut res, active_a, active_b);
     res
 }
 
@@ -149,6 +162,7 @@ pub(super) fn mul_low_u32_bounded<const K: usize>(
 /// dirty buffer the two digit widths would silently diverge — exactly the
 /// bit-identity this module promises. The sole caller passes a fresh array.
 #[inline]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(super) fn mul_full<const K: usize>(ma: &[u64; K], mb: &[u64; K], full: &mut [u64; 64]) {
     debug_assert!(
         full[..2 * K].iter().all(|&limb| limb == 0),
@@ -180,16 +194,18 @@ pub(super) fn mul_full_u64<const K: usize>(ma: &[u64; K], mb: &[u64; K], full: &
     }
 }
 
-/// u32-digit schoolbook full product (wasm32; see [`mul_low_u32`]). Requires
-/// the zeroed buffer [`mul_full`] asserts.
-#[inline]
+/// Non-generic u32-digit schoolbook full product (cold ambiguous-band overflow
+/// check on wasm32), shared across all `FixedInt<K>` widths.
+#[cold]
+#[inline(never)]
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub(super) fn mul_full_u32<const K: usize>(ma: &[u64; K], mb: &[u64; K], full: &mut [u64; 64]) {
-    debug_assert!(K <= 32, "FixedInt u32-digit scratch supports only K <= 32");
-    let n = 2 * K;
+pub(super) fn mul_full_u32_slices(ma: &[u64], mb: &[u64], full: &mut [u64; 64]) {
+    let k = ma.len();
+    debug_assert!(k <= 32 && mb.len() == k, "FixedInt u32-digit scratch supports only K <= 32");
+    let n = 2 * k;
     let mut ad = [0u32; 64];
     let mut bd = [0u32; 64];
-    for i in 0..K {
+    for i in 0..k {
         ad[2 * i] = ma[i] as u32;
         ad[2 * i + 1] = (ma[i] >> 32) as u32;
         bd[2 * i] = mb[i] as u32;
@@ -213,6 +229,14 @@ pub(super) fn mul_full_u32<const K: usize>(ma: &[u64; K], mb: &[u64; K], full: &
     for (i, slot) in full.iter_mut().enumerate().take(n) {
         *slot = (out[2 * i] as u64) | ((out[2 * i + 1] as u64) << 32);
     }
+}
+
+/// u32-digit schoolbook full product (wasm32; see [`mul_low_u32`]). Requires
+/// the zeroed buffer [`mul_full`] asserts.
+#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(super) fn mul_full_u32<const K: usize>(ma: &[u64; K], mb: &[u64; K], full: &mut [u64; 64]) {
+    mul_full_u32_slices(ma, mb, full);
 }
 
 #[cfg(test)]

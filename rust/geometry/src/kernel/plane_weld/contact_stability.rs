@@ -66,6 +66,8 @@ fn either_direction_escapes(a: &[V], b: &[V], body: &Body) -> bool {
     a.iter().any(|p| endpoint_escapes(p, b, body)) || b.iter().any(|p| endpoint_escapes(p, a, body))
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn escapes_original_contact(
     source: &Tri, original: [f64; 3], initial_foot: [f64; 3], face: &Face, band: &NearBand,
 ) -> bool {

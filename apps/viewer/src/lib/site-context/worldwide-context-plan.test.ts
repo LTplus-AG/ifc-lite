@@ -27,6 +27,7 @@ import {
 } from './worldwide-context-plan';
 import * as worldwideContextPlan from './worldwide-context-plan';
 import { requestCell } from './request-boxes';
+import { AREA_ADAPTERS } from './worldwide-adapters';
 import { canFreezeContextModel } from './site-context-freeze-export';
 
 type Point = readonly [number, number];
@@ -729,11 +730,28 @@ test('a detailed source that cannot serve the whole radius gives way to the appr
   assert.deepEqual(summary(await planFor(berlin, 300)), [['terrain', 'berlin-dgm1', false], ['buildings', 'berlin-lod2', false]]);
   const helsinki = placedModel('helsinki', 'EPSG:3879', [25496730, 6672940], 'N2000');
   assert.deepEqual(summary(await planFor(helsinki, 300)), [['terrain', 'elevation-model', false], APPROXIMATE_ONLY[1]]);
-  for (const model of [berlin, helsinki]) {
+  const within = { terrain: 300, buildings: 300 };
+  for (const [model, detailedWithin] of [[berlin, within], [helsinki, { terrain: 300 }]] as const) {
     const beyond = await planFor(model, 500);
+    assert.deepEqual(beyond.detailedWithin, detailedWithin, 'the radius that would bring the detailed source is named');
+    assert.deepEqual((await planFor(model, 300)).detailedWithin, {}, 'nothing to say where that source is planned');
     assert.deepEqual(summary(beyond), APPROXIMATE_ONLY);
     assert.deepEqual(beyond.unavailable, [], 'a radius the source does not serve is not a failure');
   }
+});
+
+test('the radius named for a detailed source follows from what that source serves', async t => {
+  restoreAfter(t);
+  const terrain = AREA_ADAPTERS['berlin-dgm1'];
+  const { maxWidth } = terrain;
+  t.after(() => { terrain.maxWidth = maxWidth; });
+  const berlin = placedModel('berlin', 'EPSG:25833', [391730, 5819960], 'DHHN2016');
+  terrain.maxWidth = 600;
+  assert.deepEqual((await planFor(berlin, 500)).detailedWithin, { terrain: 200, buildings: 300 });
+  terrain.maxWidth = 100;
+  assert.deepEqual((await planFor(berlin, 500)).detailedWithin, { buildings: 300 }, 'no radius on offer is small enough');
+  // Without a height system the source is refused whatever the radius, so no radius is recommended.
+  assert.deepEqual((await planFor(placedModel('berlin', 'EPSG:25833', [391730, 5819960]), 500)).detailedWithin, {});
 });
 
 test('a Dutch project with NAP heights gets the Dutch terrain at every radius, and the worldwide one behind it', async t => {

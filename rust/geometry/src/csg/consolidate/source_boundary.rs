@@ -76,6 +76,8 @@ fn certify_height_span(source: &Partition, drop: usize) -> Option<()> {
     rational_height_span(source, drop)
 }
 
+#[cold]
+#[inline(never)]
 fn rational_height_span(source: &Partition, drop: usize) -> Option<()> {
     let points: Vec<[BigRational;3]> = source.points.iter().map(|p| Some([
         BigRational::from_float(p.x)?, BigRational::from_float(p.y)?,

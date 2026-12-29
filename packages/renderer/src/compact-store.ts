@@ -323,6 +323,7 @@ export class CompactGeometryStore {
     this.origin = null;
     this.untrimmed = false;
     this.uploadScratch.vertices = new Uint8Array(0);
+    this.uploadScratch.indices = new Uint16Array(0);
     this.version++;
     // What is held now; the write and timing counters stay cumulative.
     Object.assign(this.stats, { meshes: 0, pages: 0, vertices: 0, triangles: 0, usedBytes: 0, allocatedBytes: 0, lod1Bytes: 0 });

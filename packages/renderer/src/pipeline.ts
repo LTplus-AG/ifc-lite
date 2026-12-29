@@ -172,8 +172,9 @@ export class RenderPipeline {
         // OR extra bits into flags.x (u32 at byte 176) for this synchronous upload
         // and restore immediately so the caller's shared template stays unchanged.
         if (this.lastRawData !== data) {
+            const view = new Uint32Array(data.buffer, data.byteOffset + MESH_FLAGS_BYTE_OFFSET, 1);
             this.lastRawData = data;
-            this.lastRawFlagsView = new Uint32Array(data.buffer, data.byteOffset + MESH_FLAGS_BYTE_OFFSET, 1);
+            this.lastRawFlagsView = view;
         }
         const flagsView = this.lastRawFlagsView!;
         const baseFlagsX = flagsView[0];

@@ -254,6 +254,37 @@ describe('ShadowPass batching, pipeline uniform upload, and zero-alloc hot paths
     pipeline.destroy();
   });
 
+  it('does not poison RenderPipeline.writeRawUniforms cache when flags view construction throws', () => {
+    const h = createComputeShadowDevice();
+    const webgpu = Object.assign(new WebGPUDevice(), { getDevice: () => h.device, getFormat: (): GPUTextureFormat => 'bgra8unorm' });
+    const pipeline = new RenderPipeline(webgpu, 32, 32);
+    const shortData = new Float32Array(4);
+    const tpl = new Float32Array(MESH_UNIFORM_FLOATS);
+    const tplWords = new Uint32Array(tpl.buffer);
+    tplWords[MESH_FLAGS_BYTE_OFFSET / 4] = 0x20;
+    h.writes.length = 0;
+
+    // Fresh pipeline: repeated invalid calls must keep throwing RangeError (not TypeError on null view).
+    assert.throws(() => pipeline.writeRawUniforms(shortData, 0x4), RangeError);
+    assert.throws(() => pipeline.writeRawUniforms(shortData, 0x4), RangeError);
+    assert.equal(h.writes.length, 0);
+
+    // Primed cache: invalid buffer must not overwrite lastRawData or reuse the prior template's flags view.
+    pipeline.writeRawUniforms(tpl, 0x4);
+    h.writes.length = 0;
+    assert.throws(() => pipeline.writeRawUniforms(shortData, 0x8), RangeError);
+    assert.throws(() => pipeline.writeRawUniforms(shortData, 0x8), RangeError);
+    assert.equal(h.writes.length, 0);
+    assert.equal(tplWords[MESH_FLAGS_BYTE_OFFSET / 4], 0x20);
+
+    // Valid template still uploads cleanly after rejected calls.
+    pipeline.writeRawUniforms(tpl, 0x8);
+    assert.equal(h.writes.length, 1);
+    assert.equal(new Uint32Array(h.writes[0]!.bytes.buffer)[MESH_FLAGS_BYTE_OFFSET / 4], 0x20 | 0x8);
+    assert.equal(tplWords[MESH_FLAGS_BYTE_OFFSET / 4], 0x20);
+    pipeline.destroy();
+  });
+
   it('preserves SectionExclusions in-place mutation tracking and bit-identical quantizeInterleaved normals', () => {
     const h = createComputeShadowDevice();
     const exclusions = sectionExclusions(h.device);

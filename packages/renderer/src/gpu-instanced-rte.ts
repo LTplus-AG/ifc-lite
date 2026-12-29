@@ -375,7 +375,7 @@ export function uploadInstancedRteDeltasGpu(
         const fail = () => { for (const { stream, cache } of group) if (stream.gpu === cache) { destroyGpuRteStreamCache(cache); stream.gpu = undefined; stream.camera = null; if (solo) { isolatedRteStreams.delete(stream); failedRteStreams.add(stream); } else isolatedRteStreams.add(stream); } };
         void device.popErrorScope().then((err) => {
           if (err) fail();
-          else if (solo && group[0]!.stream.gpu === group[0]!.cache) isolatedRteStreams.delete(group[0]!.stream);
+          else if (submitted && solo && group[0]!.stream.gpu === group[0]!.cache) isolatedRteStreams.delete(group[0]!.stream);
         }, fail);
       }
     }

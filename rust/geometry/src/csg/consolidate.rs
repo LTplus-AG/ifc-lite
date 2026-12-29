@@ -377,7 +377,7 @@ fn complete_conformed_candidate(
         return None; // nothing was dropped, so there is nothing to repair
     }
     candidate.indices = original;
-    candidate.clean_degenerate_watertight();
+    candidate.clean_degenerate_by_splits();
     closed(&candidate).then_some(candidate)
 }
 

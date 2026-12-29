@@ -76,6 +76,35 @@ describe('smooth outline triangle boxes (#15259)', () => {
     expect(lines.map((line) => line.ownOccluders)).toStrictEqual(expected);
   });
 
+  it('retains seams along the maximum x and y of each leaf', () => {
+    const mesh = stacks(Array.from({ length: 128 }, (_, i) => i));
+    // Mirror each right triangle across its hypotenuse.
+    for (let k = 0; k < mesh.positions.length; k += 9) {
+      mesh.positions[k]++;
+      mesh.positions[k + 1]++;
+    }
+    const lines = Array.from({ length: 16 }, (_, i) => {
+      const { x, y } = corner(i);
+      const start = { x: x + 1, y: y + 1 };
+      const end = i % 2 ? { x, y: y + 1 } : { x: x + 1, y };
+      return { ...rim(i), line: { start, end } };
+    });
+    addOwnOccluders(lines, mesh, plane);
+    for (const line of lines) expect(line.ownOccluders).toHaveLength(7 * 9);
+  });
+
+  it('handles many rims with one projected face or only edge-on faces', () => {
+    const lines = Array.from({ length: 16 }, (_, i) => rim(i));
+    addOwnOccluders(lines, stacks([0]), plane);
+    expect(lines[0].ownOccluders).toHaveLength(9);
+    for (const line of lines.slice(1)) expect(line.ownOccluders).toEqual([]);
+
+    const mesh = stacks(Array.from({ length: 128 }, (_, i) => i));
+    for (let k = 0; k < mesh.positions.length; k += 3) mesh.positions[k] = 0;
+    addOwnOccluders(lines, mesh, plane);
+    for (const line of lines) expect(line.ownOccluders).toEqual([]);
+  });
+
   it('leaves transparent elements out of self-occlusion even with many rims', () => {
     const mesh = stacks(Array.from({ length: 128 }, (_, i) => i));
     mesh.color[3] = 0.3;

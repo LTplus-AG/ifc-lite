@@ -62,7 +62,8 @@ export class Placements {
     return this.records.add('IfcLocalPlacement', { PlacementRelTo: relativeTo, RelativePlacement: this.axes(origin, z, x) });
   }
 
-  private axes(origin: readonly number[], z: readonly number[], x: readonly number[]): StepToken {
+  /** Axes for a placement or a solid, both of length 1. */
+  axes(origin: readonly number[], z: readonly number[], x: readonly number[]): StepToken {
     const { records } = this;
     return records.add('IfcAxis2Placement3D', {
       Location: records.add('IfcCartesianPoint', { Coordinates: triple(origin) }),

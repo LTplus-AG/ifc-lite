@@ -170,13 +170,19 @@ export function bakedPath(digest: string) {
   return uuidV5(IDENTITY_NAMESPACE, 'baked/' + digest);
 }
 
-function verifiedDependencies(dependencies: Record<string, unknown> | undefined) {
+/** Whether the definition's digest covers everything a record says it was made from: `packages` are its pins by table. */
+function verifiedDependencies(dependencies: Record<string, unknown> | undefined, tables: Record<string, unknown> | undefined) {
   if (!dependencies?.definition || !paramRecord(dependencies.uses) || !paramRecord(dependencies.packages)) return false;
   for (const [key, value] of Object.entries(dependencies)) {
     if (key === 'definition') continue;
     if (!['uses', 'packages', 'meshes'].includes(key)) return false;
     const entries = paramRecord(value);
-    if (!entries || Object.keys(entries).length) return false;
+    if (!entries) return false;
+    for (const [name, digest] of Object.entries(entries)) {
+      if (key !== 'packages' || !tables || !Object.hasOwn(tables, name)) return false;
+      const table = paramRecord(tables[name]);
+      if (typeof table?.package !== 'string' || table.digest !== digest) return false;
+    }
   }
   return true;
 }
@@ -198,7 +204,7 @@ export function matchesProfile(outputs: readonly string[], profile: BakeProfile)
 
 /** Compare a stamp whose baked nodes `checkBakedNodes` has verified with the pin and the effective profile. */
 export function compareStamp(
-  stamp: Record<string, unknown>, pin: string, profile: BakeProfile, emptyOutput: boolean,
+  stamp: Record<string, unknown>, pin: string, tables: Record<string, unknown> | undefined, profile: BakeProfile, emptyOutput: boolean,
 ): { stale?: 'dependencies' | 'profile'; unverified: boolean } {
   const dependencies = paramRecord(stamp.dependencies);
   if (dependencies && dependencies.definition !== undefined && dependencies.definition !== pin)
@@ -206,5 +212,5 @@ export function compareStamp(
   const changed = emptyOutput || !matchesProfile(Object.keys(paramRecord(stamp.outputDigest) ?? {}), profile);
   // A stamp that lacks a member, or names documents this reader does not resolve, is only partly checked.
   return { stale: changed ? 'profile' : undefined,
-    unverified: ['language', 'sourceHash', 'evaluator'].some(name => stamp[name] === undefined) || !verifiedDependencies(dependencies) };
+    unverified: ['language', 'sourceHash', 'evaluator'].some(name => stamp[name] === undefined) || !verifiedDependencies(dependencies, tables) };
 }

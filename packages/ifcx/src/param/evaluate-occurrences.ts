@@ -211,7 +211,7 @@ function* staleOccurrences(
       const requested = effectiveProfile(definition, profiles.get(node), path);
       ({ effective, profile } = requested);
       if (bake.error) throw bake.error;
-      const { stale: reason, unverified } = compareStamp(stamp, pin.digest, effective, bake.emptyOutput);
+      const { stale: reason, unverified } = compareStamp(stamp, pin.digest, document.tables, effective, bake.emptyOutput);
       // A record has ports exactly when its definition declares some.
       const otherPorts = definition.ports !== Object.hasOwn(stamp, 'ports');
       profileChanged = reason === 'profile';

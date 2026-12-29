@@ -119,6 +119,21 @@ describe('IFCX re-export of parsed property sets (#15572)', () => {
     }
   });
 
+  it('keeps colliding literal and projected sets distinct across saves (#15859)', async () => {
+    const model = await parseIfcx(new TextEncoder().encode(input).buffer);
+    const id = model.pathToId.get(WALL)!;
+    const view = new MutablePropertyView(model.properties, 'r');
+    view.setProperty(id, 'Fidelity', 'Mark', 'literal', PropertyValueType.Label);
+    let content = new IfcxWriter({ ...model, mutationView: view }).export().content;
+    for (let pass = 0; pass < 2; pass++) {
+      const attrs = JSON.parse(content).data[0].attributes;
+      assert.equal(attrs['user::Fidelity::Mark'], 'literal');
+      assert.equal(attrs['user::User Fidelity::Mark'], 'old');
+      assert.equal(attrs['user::User User Fidelity::Name'], 'Separate property');
+      if (!pass) content = new IfcxWriter(await parseIfcx(new TextEncoder().encode(content).buffer)).export().content;
+    }
+  });
+
   it('does not reinterpret display-like names on a STEP table', () => {
     assert.deepStrictEqual(write([['User Fidelity', 'Name', 'literal'], ['IFC Properties', 'Name', 'stored']], false).keys,
       ['user::User Fidelity::Name', 'user::IFC Properties::Name']);

@@ -5,6 +5,7 @@
 import { IfcTypeEnum, isSpaceLikeSpatialType, isStoreyLikeSpatialType, type SpatialNode } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { FederatedModel } from '@/store';
+import { effectiveSpatialMembersReader } from '@/lib/effective-spatial-members';
 import { entityOwnership } from '@/utils/entity-ownership';
 import { createStoreyDisplayElevationResolver } from '@/lib/geo/storey-elevation';
 import type { GeorefMutationDataLike } from '@/lib/geo/effective-georef';
@@ -103,6 +104,7 @@ export function buildUnifiedStoreys(
     const view = activeTreeView(overlayViewFor(overlay, modelId));
     const project = effectiveSpatialProject(dataStore, view);
     const spatialNodes = project ? indexSpatialNodes(project) : new Map<number, SpatialNode>();
+    const membersOf = effectiveSpatialMembersReader(dataStore, view);
     const descendantSpaceCache = new Map<number, Set<number>>();
     const displayElevationOf = storeyDisplayElevationFor(modelId, dataStore, model, georefMutations);
     const hasShape = makeShapeTest(dataStore, view, modelId, models, geometricIds, geometryReadyModelIds?.has(modelId));
@@ -112,7 +114,7 @@ export function buildUnifiedStoreys(
       const key = elevationKey(elevation);
       const storeyNode = spatialNodes.get(storeyId);
       const directElements = storeyNode
-        ? directSpatialElements(storeyNode, dataStore, 'IfcBuildingStorey', descendantSpaceCache, view)
+        ? directSpatialElements(storeyNode, dataStore, 'IfcBuildingStorey', descendantSpaceCache, view, membersOf)
         : (elements as number[]).filter(owns);
       const spacesNotCounted = storeyNode
         ? (storeyNode.children ?? []).filter((child) => isSpaceLikeSpatialType(child.type)).length

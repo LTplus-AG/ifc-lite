@@ -9594,3 +9594,23 @@ Repeated runs showed no gain.
 
 **Open:** placements stand all over a file, so nearly every block is still inflated
 once. Going lower needs the placement references kept from the parse.
+
+## GLB/glTF unused scan phases and bulk binary encoding
+
+The bounded single-GLB and multi-buffer glTF assemblers previously drove the
+streaming processor with space/zone property resolution and presentation-layer
+assignment enabled, even though glTF/GLB export never reads either field.
+Streamed passes now disable unused properties and presentation layers on all
+targets while keeping default chunking unchanged so cut-cache representative
+eligibility across chunk boundaries remains identical.
+
+Across the bounded, in-memory, from-meshes, and multi-buffer assemblers, binary
+attribute writing now uses bulk slice copies and stack-batched `bytemuck` writes
+instead of per-scalar byte loops and per-vertex `Vec::extend_from_slice` calls,
+skips copying triangle indices through `YUpScratch` (a proper rotation leaves
+indices unchanged), skips normal and index conversion during multi-buffer
+first-pass bounds collection, hoists the model-wide instancing conjugation basis
+out of per-occurrence loops, replaces per-node `serde_json::Value` maps with
+typed `NodeExtras` and `AssetExtras` structs using interned `Arc<str>` fields,
+and pre-sizes node lists and the JSON serialization buffer. Output bytes are
+unchanged (unmeasured; pending runner verification).

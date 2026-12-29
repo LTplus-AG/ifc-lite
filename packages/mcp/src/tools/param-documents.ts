@@ -32,7 +32,7 @@ const HINT = 'A pinned definition, data package or mesh is found by its digest i
 export interface PinnedDocuments {
   /** Recheck access after the evaluator has finished, including for an implicit selection. */
   modelId: string | undefined;
-  texts: readonly string[];
+  file: EvaluationFile;
   /** What to add to the message of a pin that was not found. */
   absent: string;
 }
@@ -55,14 +55,18 @@ export function pinnedDocuments(ctx: ToolContext, modelId?: string, draftId?: st
     places.push(`the draft '${draftId}'`);
   }
 
-  const texts = [...new Set(files.flatMap((file) => (file ? [...file.documents, ...file.meshes] : [])))];
+  // Keep the declared kind through deduplication and the worker cache. Identical text under
+  // a different project edge is a different input, even when it came from the previous call.
+  const collect = (key: 'documents' | 'meshes') => [...new Set(files.flatMap((file) => file?.[key] ?? []))];
+  const file = { documents: collect('documents'), meshes: collect('meshes') };
+  const size = (texts: readonly string[]) => texts.reduce((bytes, text) => bytes + Buffer.byteLength(text), 0);
   const unnamed = model || draftId || !open.length ? '' : ` ${open.length} models are open: name the one to look in with \`model_id\`.`;
-  if (texts.reduce((bytes, text) => bytes + Buffer.byteLength(text), 0) > MAX_BUNDLE) {
+  if (size(file.documents) + size(file.meshes) > MAX_BUNDLE) {
     // The tools would refuse the whole bundle at the first pin, and a definition without one needs none.
-    return { modelId: model?.id, texts: [], absent: `None of the documents in ${places.join(' and ')} was used: together they hold more than ${MAX_BUNDLE} bytes (limitEmbedded).${unnamed}` };
+    return { modelId: model?.id, file: { documents: [], meshes: [] }, absent: `None of the documents in ${places.join(' and ')} was used: together they hold more than ${MAX_BUNDLE} bytes (limitEmbedded).${unnamed}` };
   }
   const where = places.length ? `It is not in ${places.join(' or ')}.` : open.length ? '' : 'No model is open to find it in.';
-  return { modelId: model?.id, texts, absent: `${where}${unnamed}`.trim() };
+  return { modelId: model?.id, file, absent: `${where}${unnamed}`.trim() };
 }
 
 interface Entry { diagnostic: { code?: string }; message: string; hint?: string }

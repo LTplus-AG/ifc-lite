@@ -8,7 +8,7 @@ import { paramRecord, sha256Digest } from './inputs-hash.js';
 import { jcsCanonicalString } from './jcs.js';
 
 const DOCUMENT_NAME = /^definition:([0-9a-f]{64})$/;
-const MESH_NAME = /^mesh:[0-9a-f]{64}$/;
+const MESH_NAME = /^mesh:([0-9a-f]{64})$/;
 
 /** The ids of the `element` ops in a definition, at any depth: each makes children named after it. */
 function elementOps(document: unknown): ReadonlySet<string> {
@@ -57,8 +57,12 @@ export function embeddedDefinitionReader(composed: ReadonlyMap<string, ComposedN
     for (const node of scene?.values() ?? []) {
       if (paramRecord(node.attributes.get(ATTR.CLASS))?.code !== 'IfcProject') continue;
       for (const [name, child] of node.children) {
-        const mesh = MESH_NAME.test(name) && child.attributes.get('ifcxparam::mesh');
-        if (typeof mesh === 'string') meshes.add(mesh);
+        const meshName = MESH_NAME.exec(name);
+        if (meshName) {
+          const mesh = child.attributes.get('ifcxparam::mesh');
+          if (typeof mesh === 'string' && sha256Digest(encoder.encode(mesh)) === `sha256-${meshName[1]}`) meshes.add(mesh);
+          continue;
+        }
         const match = DOCUMENT_NAME.exec(name);
         if (!match) continue;
         const digest = `sha256-${match[1]}`;

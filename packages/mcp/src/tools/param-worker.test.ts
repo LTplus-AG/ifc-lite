@@ -30,6 +30,7 @@ const modules: ParamModules = {
   evaluator: file('evaluator.mjs', 'export let trap; export const initSync = (b) => { trap = new WebAssembly.Instance(new WebAssembly.Module(b)).exports.trap; };'),
   tools: file('tools.mjs', `
     import { parentPort } from 'node:worker_threads';
+    export const MAX_DOCUMENT = 4_194_304;
     const instance = Math.random();
     let calls = 0;
     let made = 0;
@@ -60,22 +61,25 @@ describe('ParamWorker', () => {
 
   it('gives a call its own documents, and reads those of the call before only once', async () => {
     const worker = new ParamWorker(() => modules);
-    const held = async (documents?: string[] | 'unused') => (await worker.call('bundle', {}, ctx(), documents)).result;
+    const a = '{"kind":"definition"}';
+    const b = '{"kind":"package"}';
+    const held = async (documents: string[], meshes: string[] = []) => (await worker.call('bundle', {}, ctx(), { documents, meshes })).result;
     expect(await held([])).toMatchObject({ made: 1, bundle: [] });
-    expect(await held(['a', 'b'])).toMatchObject({ made: 2, bundle: ['a', 'b'] });
-    expect(await held(['a', 'b'])).toMatchObject({ made: 2, bundle: ['a', 'b'] });
+    expect(await held([a, b])).toMatchObject({ made: 2, bundle: [a, b] });
+    expect(await held([a, b])).toMatchObject({ made: 2, bundle: [a, b] });
     // A tool that says it looks nothing up leaves them, so the next call need not read them again.
     await worker.call('count', {}, ctx(), 'unused');
-    expect(await held(['a', 'b'])).toMatchObject({ made: 2 });
-    expect(await held(['b'])).toMatchObject({ made: 3, bundle: ['b'] });
-    expect(await held()).toMatchObject({ made: 4, bundle: [] });
+    expect(await held([a, b])).toMatchObject({ made: 2 });
+    expect(await held([a], [b])).toMatchObject({ made: 3, bundle: [a] });
+    expect((await worker.call('bundle', {}, ctx())).result).toMatchObject({ made: 4, bundle: [] });
   });
 
   it('gives a new thread the documents again', async () => {
     const worker = new ParamWorker(() => modules);
-    await worker.call('bundle', {}, ctx(), ['a']);
-    await expect(worker.call('trap', {}, ctx(), ['a'])).rejects.toMatchObject({ code: 'INTERNAL_ERROR' });
-    expect((await worker.call('bundle', {}, ctx(), ['a'])).result).toMatchObject({ made: 1, bundle: ['a'] });
+    const file = { documents: ['{"kind":"definition"}'], meshes: [] };
+    await worker.call('bundle', {}, ctx(), file);
+    await expect(worker.call('trap', {}, ctx(), file)).rejects.toMatchObject({ code: 'INTERNAL_ERROR' });
+    expect((await worker.call('bundle', {}, ctx(), file)).result).toMatchObject({ made: 1, bundle: file.documents });
   });
 
   it('answers a trap with an error and gives the next call a new instance', async () => {

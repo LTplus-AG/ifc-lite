@@ -76,7 +76,7 @@ export const paramTools: Tool[] = createTools(DEFINITIONS_ONLY).map(({ name, sco
     async handler(input, ctx) {
       const { model_id, draft_id, ...own } = input as { model_id?: string; draft_id?: string };
       const documents = looksUp ? pinnedDocuments(ctx, model_id, draft_id) : undefined;
-      const answered = await worker.call(name, own, ctx, documents?.texts ?? 'unused');
+      const answered = await worker.call(name, own, ctx, documents?.file ?? 'unused');
       if (documents?.modelId !== undefined && !mayRead(ctx, { id: documents.modelId })) {
         throw new ToolExecutionError({ code: ToolErrorCode.PERMISSION_DENIED, message: 'The token no longer covers the selected model.' });
       }

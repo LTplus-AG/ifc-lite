@@ -49,6 +49,13 @@ function embedding(...documents: string[]): IfcxFile {
   };
 }
 
+function supplyingMesh(text: string, name = `mesh:${digest(text).slice(7)}`): IfcxFile {
+  const file = embedding();
+  file.data[0].children = { [name]: 'supplied' };
+  file.data.push({ path: 'supplied', attributes: { 'ifcxparam::mesh': text } });
+  return file;
+}
+
 let session: Awaited<ReturnType<typeof liveToolSession>>;
 const structured = (r: CallToolResult) => r.structuredContent as Record<string, unknown>;
 const call = async (name: string, args: Record<string, unknown>) => structured(await session.call(name, args));
@@ -107,6 +114,35 @@ describe('param_* tools with an open model', () => {
     expect(await call('param_cases', { doc: ELBOW })).toMatchObject({ ok: true });
     expect(await call('param_check', { doc: BASIN_ROWS })).toMatchObject({ ok: true, definition: 'example.org/sanitary/wall-basin@1.0.0' });
     expect(await call('param_pin', { doc: ELBOW, path: '#/tables/dims' })).toMatchObject({ ok: true, matches: true });
+  });
+
+  it('leaves a catalog package unresolved when the project supplies it as a mesh (ifcx-param#34)', async () => {
+    const dims = embedded('example.org/pipe/copper-elbow-dims');
+    await open('catalog', embedding(dims));
+    await open('misplaced', supplyingMesh(dims));
+    // Only the declared kind changes between calls. Reusing the preceding bundle would resolve this pin.
+    const pin = (model_id: string) => call('param_pin', { model_id, doc: ELBOW, path: '#/tables/dims' });
+    expect(await pin('catalog')).toMatchObject({ ok: true, matches: true });
+    expect(await pin('misplaced')).toMatchObject({ ok: false, diagnostics: [{ diagnostic: { code: 'unresolved' } }] });
+    expect(await call('param_check', { model_id: 'misplaced', doc: ELBOW })).toMatchObject({
+      ok: false, diagnostics: [{ diagnostic: { code: 'unresolved', path: '#/tables/dims' }, message: expect.stringContaining("'misplaced'") }],
+    });
+    expect(await pin('catalog')).toMatchObject({ ok: true, matches: true });
+  });
+
+  it('resolves a mesh only under its own mesh name and digest (ifcx-param#34)', async () => {
+    const mesh = '{"faceVertexIndices":[0,1,2],"points":[[0,0,0],[1,0,0],[0,1,0]]}';
+    const doc = { op: 'mesh', digest: digest(mesh) };
+    const pin = (model_id: string) => call('param_pin', { model_id, doc, path: '#' });
+    await open('triangle', supplyingMesh(mesh));
+    await open('document', embedding(mesh));
+    await open('wrong', supplyingMesh(mesh, `mesh:${digest('other').slice(7)}`));
+    await open('malformed', supplyingMesh(mesh, 'mesh:other'));
+    expect(await pin('triangle')).toMatchObject({ ok: true, matches: true, kind: 'mesh', digest: doc.digest });
+    for (const id of ['document', 'wrong', 'malformed']) {
+      expect(await pin(id)).toMatchObject({ ok: false, diagnostics: [{ diagnostic: { code: 'meshUnresolved' } }] });
+    }
+    expect(await pin('triangle')).toMatchObject({ ok: true, matches: true });
   });
 
   it('distinguishes a wrong digest from a missing package without silently changing the pin', async () => {

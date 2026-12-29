@@ -15,6 +15,7 @@
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
+import type { EvaluationFile } from '@ifc-lite/ifcx';
 import type { ToolResult } from 'ifcx-param/tools';
 import type { ToolContext } from '../context.js';
 import { ToolErrorCode, ToolExecutionError, describeThrown } from '../errors.js';
@@ -40,7 +41,7 @@ function packageModules(): ParamModules {
 }
 
 /** No pinned document: what a new thread has. */
-const NOTHING: readonly string[] = [];
+const NOTHING: EvaluationFile = { documents: [], meshes: [] };
 
 const sameTexts = (a: readonly string[], b: readonly string[]) => a === b || (a.length === b.length && a.every((text, i) => text === b[i]));
 
@@ -82,10 +83,10 @@ export class ParamWorker {
   constructor(private readonly modules: () => ParamModules = packageModules, private readonly limitMs = LIMIT_MS) {}
 
   /**
-   * Runs tool `name` after the calls before it. A pin is found in `documents` only, and in none without them: every
+   * Runs tool `name` after the calls before it. A pin is found in `file` only, and in none without them: every
    * session shares the thread. `'unused'` is for a tool that looks nothing up, so that the thread keeps those it has.
    */
-  async call(name: string, args: Record<string, unknown>, ctx: Pick<ToolContext, 'signal' | 'progress' | 'log'>, documents: readonly string[] | 'unused' = NOTHING): Promise<ParamAnswer> {
+  async call(name: string, args: Record<string, unknown>, ctx: Pick<ToolContext, 'signal' | 'progress' | 'log'>, file: EvaluationFile | 'unused' = NOTHING): Promise<ParamAnswer> {
     if (ctx.signal.aborted) throw cancelled();
     if (this.calls >= MAX_CALLS) {
       throw new ToolExecutionError({
@@ -108,7 +109,7 @@ export class ParamWorker {
     this.last = before.then(() => ended);
     try {
       await turn(before, ctx.signal);
-      return await this.run(name, text, documents, ctx);
+      return await this.run(name, text, file, ctx);
     } finally {
       clearInterval(heartbeat);
       this.calls -= 1;
@@ -116,7 +117,7 @@ export class ParamWorker {
     }
   }
 
-  private async run(name: string, args: string, documents: readonly string[] | 'unused', ctx: Pick<ToolContext, 'signal' | 'log'>): Promise<ParamAnswer> {
+  private async run(name: string, args: string, file: EvaluationFile | 'unused', ctx: Pick<ToolContext, 'signal' | 'log'>): Promise<ParamAnswer> {
     if (ctx.signal.aborted) throw cancelled();
     const worker = this.worker ??= this.start();
     // Holds the process only while a call runs; an idle worker does not keep it alive.
@@ -140,9 +141,9 @@ export class ParamWorker {
         };
         signal.addEventListener('abort', onAbort, { once: true });
         worker.on('message', resolve).on('error', reject).on('exit', onExit);
-        const changed = documents === 'unused' || sameTexts(documents, this.held) ? undefined : { documents };
-        worker.postMessage({ name, args, ...changed });
-        if (changed) this.held = changed.documents;
+        const changed = file !== 'unused' && (!sameTexts(file.documents, this.held.documents) || !sameTexts(file.meshes, this.held.meshes));
+        worker.postMessage({ name, args, file: changed ? file : undefined });
+        if (changed) this.held = file;
       });
       if ('error' in reply) throw new Error(reply.error);
       this.busy = false;

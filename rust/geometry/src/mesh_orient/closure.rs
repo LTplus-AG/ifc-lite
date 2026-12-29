@@ -8,12 +8,36 @@
 
 use crate::kernel::arrangement::Tri;
 use crate::kernel::signed_volume::{
-    aabb_centre, joined_volume6_of, signed_volume6_of, sum_about,
+    aabb_centre, joined_volume6_of, signed_volume6_dyn, sum_about,
 };
-use crate::{Mesh, Vector3};
+use crate::Mesh;
+
+#[inline]
+fn sub3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+#[inline]
+fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+#[inline]
+fn dot3(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+#[inline]
+fn abs_dot3(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+    a[0].abs() * b[0] + a[1].abs() * b[1] + a[2].abs() * b[2]
+}
 
 /// Signed sixfold volume of a component that closed without joining corners,
-/// about its AABB centre as in [`signed_volume6_of`]. Every welded vertex is
+/// about its AABB centre as in `signed_volume6_of`. Every welded vertex is
 /// referenced by at least one triangle, so a single-component mesh reads its
 /// AABB directly from `vertices` without looking up every triangle corner twice.
 pub(super) fn closed_volume(
@@ -42,17 +66,20 @@ pub(super) fn component_volume(
     flip: &[bool],
     corners: &dyn Fn(usize, bool) -> Tri,
 ) -> Result<f64, usize> {
-    let triangles = comp.iter().map(|&t| corners(t, flip[t]));
+    let tri = |i: usize| {
+        let t = comp[i];
+        corners(t, flip[t])
+    };
     let pieces = if open_seeds.is_empty() {
         0
     } else {
         comp.iter().filter(|&&t| open_seeds[t]).count()
     };
     if pieces == 0 {
-        return Ok(signed_volume6_of(triangles));
+        return Ok(signed_volume6_dyn(comp.len(), &tri));
     }
 
-    let vol6 = joined_volume6_of(triangles);
+    let vol6 = joined_volume6_of(comp.len(), &tri);
     if vol6 == 0.0 {
         return Err(pieces);
     }
@@ -70,9 +97,9 @@ pub(super) fn component_volume(
     let uncertainty: f64 = comp
         .iter()
         .map(|&t| {
-            let [a, b, c] = corners(t, false).map(Vector3::from);
-            let normal = (b - a).cross(&(c - a));
-            normal.abs().dot(&steps) + envelope.project(&normal)
+            let [a, b, c] = corners(t, false);
+            let normal = cross3(sub3(b, a), sub3(c, a));
+            abs_dot3(&normal, &steps) + envelope.project(&normal)
         })
         .sum();
     // Each cross product has length 2A, so 1.5 * uncertainty bounds |6V| <= 1.5 * sum(2A * h).
@@ -89,21 +116,21 @@ const SHIFT_CAP: usize = 8;
 
 #[derive(Default)]
 struct JoinEnvelope {
-    extent: Vector3<f32>,
-    shifts: [Vector3<f64>; SHIFT_CAP],
+    extent: [f32; 3],
+    shifts: [[f64; 3]; SHIFT_CAP],
     count: usize,
     overflow: bool,
-    max_shift: Vector3<f64>,
+    max_shift: [f64; 3],
 }
 
 impl JoinEnvelope {
     fn include(&mut self, source: [f32; 3], point: [f64; 3]) {
-        let shift = Vector3::from(point) - Vector3::from(source.map(f64::from));
+        let shift = sub3(point, source.map(f64::from));
         for (axis, value) in source.into_iter().enumerate() {
             self.extent[axis] = self.extent[axis].max(value.abs());
             self.max_shift[axis] = self.max_shift[axis].max(shift[axis].abs());
         }
-        if shift == Vector3::zeros() {
+        if shift == [0.0; 3] {
             return;
         }
         if self.overflow || self.shifts[..self.count].contains(&shift) {
@@ -117,13 +144,13 @@ impl JoinEnvelope {
         }
     }
 
-    fn project(&self, normal: &Vector3<f64>) -> f64 {
+    fn project(&self, normal: &[f64; 3]) -> f64 {
         if self.overflow {
-            return normal.abs().dot(&self.max_shift);
+            return abs_dot3(normal, &self.max_shift);
         }
         self.shifts[..self.count]
             .iter()
-            .map(|shift| normal.dot(shift).abs())
+            .map(|shift| dot3(normal, shift).abs())
             .fold(0.0, f64::max)
     }
 }
@@ -132,12 +159,14 @@ impl JoinEnvelope {
 /// volume below one source ULP (e.g. a needle tetrahedron). Accept it only when
 /// both weld endpoints enclose nonzero volume and every vertex separates from
 /// its opposite face beyond one source rounding step.
+#[cold]
+#[inline(never)]
 fn one_corner_split(
     mesh: &Mesh,
     comp: &[usize],
     flip: &[bool],
     corners: &dyn Fn(usize, bool) -> Tri,
-    steps: &Vector3<f64>,
+    steps: &[f64; 3],
 ) -> bool {
     let positions = mesh.positions.as_chunks::<3>().0;
     let faces = mesh.indices.as_chunks::<3>().0;
@@ -168,10 +197,11 @@ fn one_corner_split(
     {
         return false;
     }
-    let alternate = comp
-        .iter()
-        .map(|&t| corners(t, flip[t]).map(|p| if p == representative { source } else { p }));
-    if joined_volume6_of(alternate) == 0.0 {
+    let alternate = |i: usize| {
+        let t = comp[i];
+        corners(t, flip[t]).map(|p| if p == representative { source } else { p })
+    };
+    if joined_volume6_of(comp.len(), &alternate) == 0.0 {
         return false;
     }
 
@@ -185,29 +215,42 @@ fn one_corner_split(
     if opposite.next().is_some() {
         return false;
     }
-    [representative, source].into_iter().all(|a| {
-        outside_rounded_fan([b, c, d], a, steps)
-            && outside_rounded_fan([a, c, d], b, steps)
-            && outside_rounded_fan([a, b, d], c, steps)
-            && outside_rounded_fan([a, b, c], d, steps)
-    })
+    for a in [representative, source] {
+        for (rim, apex) in [([b, c, d], a), ([a, c, d], b), ([a, b, d], c), ([a, b, c], d)] {
+            if !outside_rounded_fan(rim, apex, steps) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// Separating-axis check between a triangle `rim` and a rounding box of radius
 /// `steps` around `centre`. Rejects planar fans that only gain volume from f32
 /// rounding while preserving genuine thin tetrahedra.
-fn outside_rounded_fan(rim: Tri, centre: [f64; 3], steps: &Vector3<f64>) -> bool {
-    let centre = Vector3::from(centre);
-    let points = rim.map(|p| Vector3::from(p) - centre);
-    let separated = |axis: Vector3<f64>| {
-        let radius = axis.abs().dot(steps) * (1.0 + f64::from(f32::EPSILON));
-        let dots = points.map(|p| axis.dot(&p));
+#[cold]
+#[inline(never)]
+fn outside_rounded_fan(rim: Tri, centre: [f64; 3], steps: &[f64; 3]) -> bool {
+    let points = rim.map(|p| sub3(p, centre));
+    let separated = |axis: [f64; 3]| {
+        let radius = abs_dot3(&axis, steps) * (1.0 + f64::from(f32::EPSILON));
+        let dots = points.map(|p| dot3(&axis, &p));
         dots.iter().all(|&d| d > radius) || dots.iter().all(|&d| d < -radius)
     };
-    let [a, b, c] = rim.map(Vector3::from);
-    let edges = [b - a, c - b, a - c];
-    separated((b - a).cross(&(c - a)))
-        || [Vector3::x(), Vector3::y(), Vector3::z()]
-            .into_iter()
-            .any(|axis| separated(axis) || edges.iter().any(|edge| separated(edge.cross(&axis))))
+    let [a, b, c] = rim;
+    let edges = [sub3(b, a), sub3(c, b), sub3(a, c)];
+    if separated(cross3(edges[0], sub3(c, a))) {
+        return true;
+    }
+    for axis in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
+        if separated(axis) {
+            return true;
+        }
+        for edge in edges {
+            if separated(cross3(edge, axis)) {
+                return true;
+            }
+        }
+    }
+    false
 }

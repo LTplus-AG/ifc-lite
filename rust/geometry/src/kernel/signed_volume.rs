@@ -91,7 +91,11 @@ pub(crate) fn aabb_centre<const N: usize>(
 }
 
 fn centre(lo: [f64; 3], hi: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|k| (lo[k] + hi[k]) * 0.5)
+    [
+        (lo[0] + hi[0]) * 0.5,
+        (lo[1] + hi[1]) * 0.5,
+        (lo[2] + hi[2]) * 0.5,
+    ]
 }
 
 fn bounds<const N: usize>(
@@ -112,47 +116,94 @@ fn bounds<const N: usize>(
     any.then_some((lo, hi))
 }
 
+#[cold]
+#[inline(never)]
+fn bounds_dyn(len: usize, tri: &dyn Fn(usize) -> Tri) -> Option<([f64; 3], [f64; 3])> {
+    if len == 0 {
+        return None;
+    }
+    let mut lo = [f64::MAX; 3];
+    let mut hi = [f64::MIN; 3];
+    for i in 0..len {
+        for v in &tri(i) {
+            for k in 0..3 {
+                lo[k] = lo[k].min(v[k]);
+                hi[k] = hi[k].max(v[k]);
+            }
+        }
+    }
+    Some((lo, hi))
+}
+
+#[cold]
+#[inline(never)]
+fn sum_about_dyn(len: usize, tri: &dyn Fn(usize) -> Tri, o: &[f64; 3]) -> f64 {
+    let mut total = 0.0;
+    for i in 0..len {
+        let t = tri(i);
+        total += tetra_volume6(&t[0], &t[1], &t[2], o);
+    }
+    total
+}
+
+/// Non-generic cold counterpart to [`signed_volume6_of`] for dynamic triangle
+/// callbacks on boundary-joined shells.
+#[cold]
+#[inline(never)]
+pub(crate) fn signed_volume6_dyn(len: usize, tri: &dyn Fn(usize) -> Tri) -> f64 {
+    bounds_dyn(len, tri).map_or(0.0, |(lo, hi)| sum_about_dyn(len, tri, &centre(lo, hi)))
+}
+
 /// Signed sixfold volume for newly joined, consistently oriented shells of
-/// finite `f32` vertices. Falls back to exact integer arithmetic only when the
+/// finite `f32` vertices. Falls back to exact rational arithmetic only when the
 /// `f64` sum is within its own rounding bound; displacement is checked by the
 /// caller.
-pub(crate) fn joined_volume6_of(tris: impl ExactSizeIterator<Item = Tri> + Clone) -> f64 {
-    if tris.len() < 4 {
+#[cold]
+#[inline(never)]
+pub(crate) fn joined_volume6_of(len: usize, tri: &dyn Fn(usize) -> Tri) -> f64 {
+    if len < 4 {
         return 0.0;
     }
-    let Some((lo, hi)) = bounds(tris.clone()) else {
+    let Some((lo, hi)) = bounds_dyn(len, tri) else {
         return 0.0;
     };
     let box_volume = (hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]);
-    if box_volume == 0.0 {
+    if !box_volume.is_finite() || box_volume == 0.0 {
         return 0.0;
     }
-    let vol6 = sum_about(tris.clone(), &centre(lo, hi));
-    let n = tris.len() as f64;
+    let vol6 = sum_about_dyn(len, tri, &centre(lo, hi));
+    let n = len as f64;
     let error = 12.0 * n * (n + 16.0) * f64::EPSILON * box_volume;
     if vol6.abs() > error {
         return vol6;
     }
-    exact_f32_volume6(tris)
+    exact_f32_volume6(len, tri)
 }
 
-/// Exact sixfold signed volume for finite `f32` vertices. Every finite `f32`
-/// is an integer multiple of `2^-149` with fewer than 278 magnitude bits, so
-/// the summed triple products fit in `I1024`.
+/// Exact sixfold signed volume for finite vertices, reusing the kernel's
+/// existing `BigRational` determinant when the `f64` sum is within its own
+/// rounding bound.
 #[cold]
-fn exact_f32_volume6(tris: impl Iterator<Item = Tri>) -> f64 {
-    use bnum::cast::CastFrom;
-    use bnum::types::I1024;
+#[inline(never)]
+fn exact_f32_volume6(len: usize, tri: &dyn Fn(usize) -> Tri) -> f64 {
+    use super::rational::{det3, vec};
+    use num_rational::BigRational;
+    use num_traits::{Signed, ToPrimitive, Zero};
 
-    let unit = f64::from(f32::MIN_POSITIVE) * f64::from(f32::EPSILON);
-    let mut total = I1024::cast_from(0_i32);
-    for tri in tris {
-        let [a, b, c] = tri.map(|p| p.map(|x| I1024::cast_from(x / unit)));
-        total += a[0] * (b[1] * c[2] - b[2] * c[1])
-            + a[1] * (b[2] * c[0] - b[0] * c[2])
-            + a[2] * (b[0] * c[1] - b[1] * c[0]);
+    let total = (0..len).fold(BigRational::zero(), |acc, i| {
+        let [a, b, c] = tri(i);
+        acc + det3(&vec(a), &vec(b), &vec(c))
+    });
+    if total.is_zero() {
+        return 0.0;
     }
-    f64::cast_from(total) * (unit * unit * unit)
+    total.to_f64().unwrap_or_else(|| {
+        if total.is_negative() {
+            -f64::MIN_POSITIVE
+        } else {
+            f64::MIN_POSITIVE
+        }
+    })
 }
 
 pub(crate) fn sum_about(tris: impl Iterator<Item = Tri>, o: &[f64; 3]) -> f64 {

@@ -133,15 +133,26 @@ fn floor_i64(x: f64) -> i64 {
     truncated - i64::from((truncated as f64) > x)
 }
 
+/// Order-preserving IEEE-754 `f32 -> u32` bijection matching `f32::total_cmp`
+/// (and `f64::total_cmp` for finite `f32` values widened via `f64::from`).
+#[inline(always)]
+fn f32_sort_key(v: f32) -> u32 {
+    let bits = v.to_bits();
+    let mask = if (bits >> 31) != 0 { u32::MAX } else { 1u32 << 31 };
+    bits ^ mask
+}
+
 /// Narrow boundary vertices to those that have at least one other boundary
 /// vertex within `CELL` on every axis. Returns `Some(any)` when the bounded
 /// sweep completed (`flags[id] == 2` for candidates), or `None` when a dense
 /// cluster exceeded the window cap and all boundary vertices (`>= 1`) should
 /// enter the spatial hash.
-fn filter_close_boundary(vpos: &[[f64; 3]], bverts: &mut [u32], flags: &mut [u8]) -> Option<bool> {
+#[cold]
+#[inline(never)]
+fn filter_close_boundary(vpos: &[[f64; 3]], bverts: &[u32], flags: &mut [u8]) -> Option<bool> {
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
-    for &id in bverts.iter() {
+    for &id in bverts {
         let p = vpos[id as usize];
         for k in 0..3 {
             lo[k] = lo[k].min(p[k]);
@@ -161,20 +172,27 @@ fn filter_close_boundary(vpos: &[[f64; 3]], bverts: &mut [u32], flags: &mut [u8]
         1 => (0, 2),
         _ => (0, 1),
     };
-    bverts.sort_unstable_by(|&u, &v| vpos[u as usize][ax].total_cmp(&vpos[v as usize][ax]));
+    // Pack the order-preserving f32 key with the vertex ID so sorting reuses
+    // the workspace's existing `<[u64]>::sort_unstable` instead of emitting a
+    // closure-specialized `sort_unstable_by` instance in WASM.
+    let mut keys: Vec<u64> = bverts
+        .iter()
+        .map(|&id| (u64::from(f32_sort_key(vpos[id as usize][ax] as f32)) << 32) | u64::from(id))
+        .collect();
+    keys.sort_unstable();
     let mut any = false;
     let mut start = 0usize;
-    for end in 0..bverts.len() {
-        let u = bverts[end] as usize;
+    for end in 0..keys.len() {
+        let u = (keys[end] as u32) as usize;
         let pu = vpos[u];
-        while start < end && pu[ax] - vpos[bverts[start] as usize][ax] > CELL {
+        while start < end && pu[ax] - vpos[(keys[start] as u32) as usize][ax] > CELL {
             start += 1;
         }
         if end - start > 16 {
             return None;
         }
-        for &vid in &bverts[start..end] {
-            let v = vid as usize;
+        for &key in &keys[start..end] {
+            let v = (key as u32) as usize;
             let pv = vpos[v];
             if (pu[ay] - pv[ay]).abs() <= CELL && (pu[az] - pv[az]).abs() <= CELL {
                 flags[u] = 2;
@@ -184,6 +202,29 @@ fn filter_close_boundary(vpos: &[[f64; 3]], bverts: &mut [u32], flags: &mut [u8]
         }
     }
     Some(any)
+}
+
+#[cold]
+#[inline(never)]
+fn probe_cell(
+    heads: &FxHashMap<(i64, i64, i64), u32>,
+    vpos: &[[f64; 3]],
+    next: &[u32],
+    p: [f64; 3],
+    cell: (i64, i64, i64),
+    mut target: u32,
+) -> u32 {
+    let Some(&first) = heads.get(&cell) else {
+        return target;
+    };
+    let mut other = first;
+    while other != u32::MAX {
+        if nearby(p, vpos[other as usize]) {
+            target = target.min(other);
+        }
+        other = next[other as usize];
+    }
+    target
 }
 
 /// #15035. Only boundary vertices are candidates. Index representatives,
@@ -217,7 +258,7 @@ pub(super) fn join_boundaries(mesh: &Mesh, scratch: &mut super::OrientScratch) -
         return false;
     }
 
-    let min_flag = match filter_close_boundary(&scratch.vpos, &mut bverts, &mut flags) {
+    let min_flag = match filter_close_boundary(&scratch.vpos, &bverts, &mut flags) {
         Some(false) => return false,
         Some(true) => 2u8,
         None => 1u8,
@@ -238,14 +279,7 @@ pub(super) fn join_boundaries(mesh: &Mesh, scratch: &mut super::OrientScratch) -
                 for i in (x - 1)..=(x + 1) {
                     for j in (y - 1)..=(y + 1) {
                         for k in (z - 1)..=(z + 1) {
-                            let Some(&first) = heads.get(&(i, j, k)) else { continue };
-                            let mut other = first;
-                            while other != u32::MAX {
-                                if nearby(p, scratch.vpos[other as usize]) {
-                                    target = target.min(other);
-                                }
-                                other = next[other as usize];
-                            }
+                            target = probe_cell(heads, &scratch.vpos, &next, p, (i, j, k), target);
                         }
                     }
                 }
@@ -289,7 +323,7 @@ pub(super) fn join_boundaries(mesh: &Mesh, scratch: &mut super::OrientScratch) -
 
 #[cfg(test)]
 mod tests {
-    use super::floor_i64;
+    use super::{f32_sort_key, floor_i64};
 
     #[test]
     fn floor_i64_matches_f64_floor_in_grid_range_15035() {
@@ -299,6 +333,26 @@ mod tests {
             4_503_599_627_370_496.0, -4_503_599_627_370_496.0, 1.0e18, -1.0e18,
         ] {
             assert_eq!(floor_i64(x), x.floor() as i64, "{x}");
+        }
+    }
+
+    #[test]
+    fn f32_sort_key_matches_total_cmp_15035() {
+        let vals = [
+            -f32::MAX, -1e6, -512.0, -1.0, -f32::MIN_POSITIVE, -f32::from_bits(1),
+            -0.0, 0.0, f32::from_bits(1), f32::MIN_POSITIVE, 1.0, 512.0, 1e6, f32::MAX,
+        ];
+        for pair in vals.windows(2) {
+            assert!(
+                f32_sort_key(pair[0]) < f32_sort_key(pair[1]),
+                "{} vs {}",
+                pair[0],
+                pair[1]
+            );
+            assert_eq!(
+                f32_sort_key(pair[0]).cmp(&f32_sort_key(pair[1])),
+                f64::from(pair[0]).total_cmp(&f64::from(pair[1]))
+            );
         }
     }
 }

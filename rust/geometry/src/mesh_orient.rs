@@ -244,6 +244,7 @@ fn build_edges(
     }
 }
 
+#[inline(never)]
 fn orient_components(mesh: &Mesh, scratch: &mut OrientScratch, joined: bool) -> OrientVerdict {
     let ntri = mesh.indices.len() / 3;
     let OrientScratch {

@@ -302,6 +302,14 @@ describe('IFCX resilience hardening', () => {
       baseJson.replace('"attributes":{}', `"attributes":{"__proto__":{"x":1},"name":"a","${IFCLITE_ATTR.DERIVED}::cache":123}`),
     ) as IfcxFile;
 
+    for (const layer of [withoutDerived, withDerived]) {
+      const parsed = JSON.parse(new TextDecoder().decode(canonicalizeLayer(layer))) as {
+        data: Array<{ attributes: Record<string, unknown> }>;
+      };
+      const attrs = parsed.data[0].attributes;
+      assert.equal(Object.hasOwn(attrs, '__proto__'), true);
+      assert.deepEqual(attrs['__proto__'], { x: 1 });
+    }
     assert.equal(computeLayerId(withoutDerived), computeLayerId(withDerived));
 
     const arrayManifestFile = JSON.parse(JSON.stringify({

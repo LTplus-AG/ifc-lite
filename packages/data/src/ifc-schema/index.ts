@@ -123,6 +123,10 @@ export async function findPropertySet(
   return list.find((p) => p.name === name);
 }
 
+// Loaders return stable readonly tables. Key by the actual table so IFC4
+// uses its EXPRESS corrections and IFC4X3 shares its index with IFC4X3_ADD2.
+const inheritanceIndexes = new WeakMap<readonly IfcEntityInfo[], Map<string, IfcEntityInfo>>();
+
 /**
  * Walk the EXPRESS inheritance chain. Returns the named entity plus
  * every supertype, with `IfcRoot` last. `[]` when the entity isn't in
@@ -133,8 +137,12 @@ export async function getInheritanceChain(
   name: string,
 ): Promise<readonly IfcEntityInfo[]> {
   const list = await getEntities(v);
-  const byName = new Map<string, IfcEntityInfo>();
-  for (const e of list) byName.set(e.name.toUpperCase(), e);
+  let byName = inheritanceIndexes.get(list);
+  if (!byName) {
+    byName = new Map<string, IfcEntityInfo>();
+    for (const e of list) byName.set(e.name.toUpperCase(), e);
+    inheritanceIndexes.set(list, byName);
+  }
   const chain: IfcEntityInfo[] = [];
   let cursor: IfcEntityInfo | undefined = byName.get(name.toUpperCase());
   const seen = new Set<string>();

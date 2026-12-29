@@ -39,6 +39,7 @@ import { embeddedDefinitionReader } from './param/embedded-definitions.js';
 import type { ParamDiagnostic } from './param/evaluator.js';
 import { evaluateOccurrences } from './param/evaluate-occurrences.js';
 import { parseUserKey } from './user-key.js';
+import { retainParametricScene } from './param/parametric-scene.js';
 
 /**
  * Extract entities, properties, geometry, hierarchy, relationships and
@@ -94,6 +95,8 @@ export async function finalizeIfcx(
   // Phase 8: Build quantities (from properties that look like quantities)
   const quantities = buildQuantities(composed, pathToId, strings);
 
+  const parametric = options.retainParametric ? retainParametricScene(composed, pathToId, getDefinition) : undefined;
+
   const parseTime = performance.now() - startTime;
   // @raw-entity-enumeration-ok parser construction reports the count of freshly composed IFCX source rows before any live mutation view exists
   return {
@@ -107,6 +110,7 @@ export async function finalizeIfcx(
     meshes,
     ...(displayOnlyMeshes.length ? { displayOnlyMeshes } : {}),
     ...(paramDiagnostics.length > 0 ? { paramDiagnostics } : {}),
+    ...(parametric ? { parametric } : {}),
     pointClouds,
     pathToId,
     idToPath,

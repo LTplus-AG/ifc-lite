@@ -89,7 +89,9 @@ export function withMaterialLayerFills<P extends LayerPolygon>(polygons: readonl
   for (const polygon of polygons) {
     if (polygon.materialId === undefined || !polygon.color) continue;
     const element = `${polygon.modelIndex}:${polygon.entityId}`;
-    byElement.set(element, [...(byElement.get(element) ?? []), polygon]);
+    const layers = byElement.get(element);
+    if (layers) layers.push(polygon);
+    else byElement.set(element, [polygon]);
   }
   const fills = new Map<P, Rgb>();
   for (const layers of byElement.values()) {

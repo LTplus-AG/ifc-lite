@@ -52,7 +52,7 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
     if meshes.len() == 1 {
         return (meshes[0].to_vec(), true);
     }
-    use std::collections::HashMap;
+    use rustc_hash::FxHashMap;
     let arr = arrange_many(meshes);
     if super::super::budget::tripped() {
         return (Vec::new(), false);
@@ -67,7 +67,7 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
     let bands: Vec<_> = meshes.iter().map(|m| NearBand::from_tris(m)).collect();
     // Owner map: oriented (winding-preserving) Vid key → lowest mesh index that
     // KEEPS that face. A later mesh's identical co-oriented copy is dropped.
-    let mut owner: HashMap<[Vid; 3], usize> = HashMap::new();
+    let mut owner: FxHashMap<[Vid; 3], usize> = FxHashMap::default();
     // First pass: decide keep per sub-triangle (boundary of the union), recording
     // the canonical owner of each kept oriented face.
     let mut keep: Vec<Vec<bool>> = Vec::with_capacity(meshes.len());

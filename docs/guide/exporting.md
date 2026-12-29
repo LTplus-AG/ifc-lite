@@ -1685,6 +1685,7 @@ Unicode code point order. Use the list order in place of `order` and
 Colours, georeferencing, openings and connections between ports are not written
 yet, and are reported. Unlike
 `exportIfcxToStep`, the output does not embed the IFCX document.
+On the command line, `ifc-lite convert --ifcx-mode products` runs this export.
 
 ## OpenUSD (.usda) Export
 

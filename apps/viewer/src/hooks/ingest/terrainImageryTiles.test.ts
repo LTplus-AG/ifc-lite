@@ -12,8 +12,11 @@
  * (the bare TypeError a CORS refusal produces) keeps the CORS explanation.
  */
 
-import { afterEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import proj4 from 'proj4';
+import type { MeshData } from '@ifc-lite/geometry';
+import { siteContextSpatialReference } from '@/lib/site-context/site-context-model';
 import { fixtureModel } from '@/test/store-fixture.js';
 import { orthoTerrainDocument } from '@/lib/terrain-imagery/synthetic-orthophoto.fixture.js';
 import { drapeTileSource } from './terrainImageryTiles.js';
@@ -75,5 +78,49 @@ describe('tile-source server answers (#5942 follow-up)', () => {
     answer(() => { throw new TypeError('Failed to fetch'); });
     const result = await drapeTileSource(terrain(), WMS);
     assert.match(result.ok ? '' : result.reason, /could not be fetched \(Failed to fetch\)\. The server must allow cross-origin requests/);
+  });
+});
+
+/** A surroundings terrain at `lon`, `lat`, `size` metres on a side. */
+function surroundings(crs: string, definition: string, [lon, lat]: [number, number], size: number) {
+  proj4.defs(crs, definition);
+  const [east, north] = proj4('EPSG:4326', crs, [lon, lat]).map(Math.round);
+  const bounds = { min: { x: 0, y: 0, z: -size }, max: { x: size, y: 0, z: 0 } };
+  const mesh: MeshData = {
+    expressId: 1, color: [0.5, 0.5, 0.5, 1], positions: new Float32Array([0, 0, 0, size, 0, 0, size, 0, -size]),
+    normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]),
+  };
+  return {
+    ...fixtureModel('terrain'), spatialReference: siteContextSpatialReference({ crs, verticalCrs: 'EPSG:3855', origin: [east, north, 0] }, 'terrain', true),
+    geometryResult: {
+      meshes: [mesh], totalVertices: 3, totalTriangles: 1,
+      coordinateInfo: { originShift: { x: 0, y: 0, z: 0 }, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false },
+    },
+  };
+}
+
+describe('own tiles, asked for only when they can be shown', () => {
+  const originalCanvas = globalThis.OffscreenCanvas;
+  beforeEach(() => {
+    globalThis.OffscreenCanvas = class { getContext() { return { drawImage() {} }; } transferToImageBitmap() { return { close() {} }; } } as unknown as typeof OffscreenCanvas;
+  });
+  afterEach(() => { globalThis.OffscreenCanvas = originalCanvas; });
+  const tiles = (zoom: number) => ({ kind: 'xyz', urlTemplate: 'https://tiles.example.org/{z}/{x}/{y}.png', zoom }) as const;
+
+  it('refuses a terrain far north, where the tiles do not lie flat, before the first request', async () => {
+    const requested = answer(() => new Response('gone', { status: 503 }));
+    const svalbard = surroundings('EPSG:25833', '+proj=utm +zone=33 +datum=WGS84 +units=m +no_defs', [15.6, 78.2], 3000);
+    const result = await drapeTileSource(svalbard, tiles(15));
+    assert.ok(!result.ok && /not planar/.test(result.reason), result.ok ? 'draped' : result.reason);
+    assert.equal(requested.length, 0, 'nothing is downloaded for it');
+  });
+
+  it('asks for the tiles on both sides of the date line only', async () => {
+    const requested = answer(() => new Response('gone', { status: 503 }));
+    const fiji = surroundings('EPSG:32701', '+proj=utm +zone=1 +south +datum=WGS84 +units=m +no_defs', [179.998, -16.8], 500);
+    const result = await drapeTileSource(fiji, tiles(16));
+    assert.ok(!result.ok && /tiles\.example\.org answered HTTP 503/.test(result.reason), result.ok ? 'draped' : result.reason);
+    const columns = new Set(requested.map(url => new URL(url).pathname.split('/')[2]));
+    assert.deepEqual([...columns].sort(), ['0', '65535']);
   });
 });

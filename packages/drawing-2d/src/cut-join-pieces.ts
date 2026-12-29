@@ -17,18 +17,15 @@
  */
 
 import type { Point2D, Polygon2D } from './types.js';
+import { buildSegmentGrid, FaceBoxIndex, type FaceBox } from './cut-join-grid.js';
 
-/**
- * Points this close are one (drawing units, metres in practice): faces that
- * meet in the model meet here only to the float32 noise of their meshes, a few
- * micrometres for a building-sized mesh; 0.05 mm is far below anything a
- * drawing shows.
- */
 export const JOIN_TOL = 5e-5;
 const TOL = JOIN_TOL;
+const TOL2 = TOL * TOL;
 /** How close a point must be to an edge to touch it. Closing the kept rings accepts the same gap, so a contact found while splitting never leaves a ring open. */
 export const JOIN_CONTACT = TOL * 10;
 const CONTACT = JOIN_CONTACT;
+const CONTACT2 = CONTACT * CONTACT;
 /** How far beside an edge its inside is looked for, when no edge of the other face runs along it to say. */
 const SIDE = 1e-3;
 
@@ -81,34 +78,37 @@ export function onSegment(p: Point2D, a: Point2D, b: Point2D): boolean {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const len2 = dx * dx + dy * dy;
-  if (len2 < TOL * TOL) return Math.hypot(p.x - a.x, p.y - a.y) < TOL;
+  if (len2 < TOL2) {
+    const ex = p.x - a.x;
+    const ey = p.y - a.y;
+    return ex * ex + ey * ey <= TOL2 * 1.01 && Math.hypot(ex, ey) < TOL;
+  }
   const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
   if (t < -TOL || t > 1 + TOL) return false;
-  return Math.hypot(a.x + t * dx - p.x, a.y + t * dy - p.y) < CONTACT;
+  const ex = a.x + t * dx - p.x;
+  const ey = a.y + t * dy - p.y;
+  return ex * ex + ey * ey <= CONTACT2 * 1.01 && Math.hypot(ex, ey) < CONTACT;
 }
 
 function insideRing(p: Point2D, ring: readonly Point2D[]): boolean {
   let inside = false;
+  const px = p.x;
+  const py = p.y;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const a = ring[i];
     const b = ring[j];
-    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+    if ((a.y > py) !== (b.y > py) && px < ((b.x - a.x) * (py - a.y)) / (b.y - a.y) + a.x) inside = !inside;
   }
   return inside;
 }
 
-/**
- * Whether `o` runs the same way as `e` where the piece midpoint `m` lies on it
- * (both inside-left, so the two faces lie on one side of it: they overlap
- * there), `false` when it runs the opposite way (they abut), `undefined` when
- * `o` is not along `e` at `m`. A local test: no sample point to cross a thin face.
- */
 function sameDirection(e: Seg, m: Point2D, edges: readonly Seg[]): boolean | undefined {
   const ex = e.b.x - e.a.x, ey = e.b.y - e.a.y;
   const elen = Math.hypot(ex, ey);
   let best: boolean | undefined;
   let bestSin = 0.1;
-  for (const o of edges) {
+  for (let i = 0; i < edges.length; i++) {
+    const o = edges[i];
     if (!onSegment(m, o.a, o.b)) continue;
     const ox = o.b.x - o.a.x, oy = o.b.y - o.a.y;
     const olen = Math.hypot(ox, oy);
@@ -120,84 +120,82 @@ function sameDirection(e: Seg, m: Point2D, edges: readonly Seg[]): boolean | und
 }
 
 const insideFace = (p: Point2D, f: Polygon2D): boolean => insideRing(p, f.outer) && !f.holes.some((h) => insideRing(p, h));
-const onEdges = (p: Point2D, edges: readonly Seg[]): boolean => edges.some((e) => onSegment(p, e.a, e.b));
+
+function onEdges(p: Point2D, edges: readonly Seg[]): boolean {
+  for (let i = 0; i < edges.length; i++) {
+    if (onSegment(p, edges[i].a, edges[i].b)) return true;
+  }
+  return false;
+}
 
 /** Parameters along a→b where c→d crosses it or its ends touch it (collinear overlaps included). */
-function splits(a: Point2D, b: Point2D, c: Point2D, d: Point2D): number[] {
+function splits(a: Point2D, b: Point2D, c: Point2D, d: Point2D, out: number[]): void {
   const rx = b.x - a.x;
   const ry = b.y - a.y;
   const sx = d.x - c.x;
   const sy = d.y - c.y;
   const len2 = rx * rx + ry * ry;
-  const out: number[] = [];
-  for (const p of [c, d]) if (onSegment(p, a, b)) out.push(((p.x - a.x) * rx + (p.y - a.y) * ry) / len2);
+  if (onSegment(c, a, b)) out.push(((c.x - a.x) * rx + (c.y - a.y) * ry) / len2);
+  if (onSegment(d, a, b)) out.push(((d.x - a.x) * rx + (d.y - a.y) * ry) / len2);
   const den = rx * sy - ry * sx;
   if (Math.abs(den) > 1e-12) {
     const t = ((c.x - a.x) * sy - (c.y - a.y) * sx) / den;
     const u = ((c.x - a.x) * ry - (c.y - a.y) * rx) / den;
     if (t > 0 && t < 1 && u >= -1e-9 && u <= 1 + 1e-9) out.push(t);
   }
-  return out;
 }
 
 /** A coarse grid over segments: `near(q)` gives the segments whose cells `q`'s box (grown by the tolerance) touches. */
 export function segmentGrid<S extends Seg>(segs: readonly S[]): (q: Seg) => S[] {
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const e of segs) {
-    minX = Math.min(minX, e.a.x, e.b.x); maxX = Math.max(maxX, e.a.x, e.b.x);
-    minY = Math.min(minY, e.a.y, e.b.y); maxY = Math.max(maxY, e.a.y, e.b.y);
-  }
-  const n = Math.max(1, Math.min(1024, Math.ceil(Math.sqrt(segs.length / 4))));
-  const cw = Math.max((maxX - minX) / n, TOL);
-  const ch = Math.max((maxY - minY) / n, TOL);
-  const cells = new Map<number, S[]>();
-  const clamp = (v: number) => Math.max(0, Math.min(n, v));
-  const range = (e: Seg, f: (k: number) => void) => {
-    const x0 = clamp(Math.floor((Math.min(e.a.x, e.b.x) - minX - CONTACT) / cw));
-    const x1 = clamp(Math.floor((Math.max(e.a.x, e.b.x) - minX + CONTACT) / cw));
-    const y0 = clamp(Math.floor((Math.min(e.a.y, e.b.y) - minY - CONTACT) / ch));
-    const y1 = clamp(Math.floor((Math.max(e.a.y, e.b.y) - minY + CONTACT) / ch));
-    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) f(x * 1031 + y);
-  };
-  for (const e of segs) range(e, (k) => { const c = cells.get(k); if (c) c.push(e); else cells.set(k, [e]); });
-  return (q) => {
-    const seen = new Set<S>();
-    range(q, (k) => { for (const o of cells.get(k) ?? []) seen.add(o); });
-    return [...seen];
-  };
+  return buildSegmentGrid(segs, TOL, CONTACT);
 }
 
+const MAX_STAMP = 0x7fffffff;
 const cell = (v: number): number => Math.round(v / CONTACT);
-const key = (p: Point2D): string => `${cell(p.x)},${cell(p.y)}`;
-/** The keys of the cells round `p`: points within `CONTACT` of each other are at most one cell apart. */
-const keysNear = (p: Point2D): string[] => {
-  const cx = cell(p.x), cy = cell(p.y);
-  const out: string[] = [];
-  for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) out.push(`${cx + dx},${cy + dy}`);
-  return out;
+const near2 = (p: Point2D, q: Point2D): boolean => {
+  const dx = p.x - q.x, dy = p.y - q.y;
+  return dx * dx + dy * dy <= CONTACT2 * 1.01 && Math.hypot(dx, dy) <= CONTACT;
 };
-const near2 = (p: Point2D, q: Point2D): boolean => Math.hypot(p.x - q.x, p.y - q.y) <= CONTACT;
-/**
- * Whether two piece ends are the same vertex: within the `TOL` gaps that skipped sub-`TOL` edges leave, two in a row at most.
- * Tighter than `near2`: runs keep only one of the two, so it must not merge distinct corners of a thin face.
- */
 const sameVertex = (p: Point2D, q: Point2D): boolean => Math.hypot(p.x - q.x, p.y - q.y) <= TOL * 2;
 
 /** Whether the pieces chain, end to start, into closed rings. */
 function closes(pieces: readonly Seg[]): boolean {
-  const from = new Map<string, number[]>();
-  pieces.forEach((s, i) => { const k = key(s.a); const l = from.get(k); if (l) l.push(i); else from.set(k, [i]); });
-  const used = new Set<number>();
+  // Exact nested (cx -> cy -> piece indices) map: collision-free and preserves
+  // exact (-1,-1)..(1,1) cell visit order without string allocations.
+  const from = new Map<number, Map<number, number[]>>();
   for (let i = 0; i < pieces.length; i++) {
-    if (used.has(i)) continue;
+    const pcx = cell(pieces[i].a.x);
+    const pcy = cell(pieces[i].a.y);
+    let col = from.get(pcx);
+    if (!col) { col = new Map(); from.set(pcx, col); }
+    const l = col.get(pcy);
+    if (l) l.push(i); else col.set(pcy, [i]);
+  }
+  const used = new Uint8Array(pieces.length);
+  for (let i = 0; i < pieces.length; i++) {
+    if (used[i]) continue;
     const start = pieces[i].a;
     let j = i;
     for (let steps = 0; ; steps++) {
-      used.add(j);
+      used[j] = 1;
       const end = pieces[j].b;
       if (near2(end, start) && steps > 0) break;
-      const next = keysNear(end).flatMap((k) => from.get(k) ?? []).find((n) => !used.has(n) && near2(pieces[n].a, end));
-      if (next === undefined) {
+      const cx = cell(end.x), cy = cell(end.y);
+      let next = -1;
+      for (let dx = -1; dx <= 1 && next === -1; dx++) {
+        const col = from.get(cx + dx);
+        if (!col) continue;
+        for (let dy = -1; dy <= 1; dy++) {
+          const bucket = col.get(cy + dy);
+          if (!bucket) continue;
+          for (let b = 0; b < bucket.length; b++) {
+            const n = bucket[b];
+            if (!used[n] && near2(pieces[n].a, end)) { next = n; break; }
+          }
+          if (next !== -1) break;
+        }
+      }
+      if (next === -1) {
         if (near2(end, start)) break;
         return false;
       }
@@ -211,26 +209,52 @@ function closes(pieces: readonly Seg[]): boolean {
 export function joinPieces(faces: readonly Polygon2D[]): JoinPieces | null {
   const edges = faces.flatMap((f, i) => edgesOf(f, i));
   const near = segmentGrid(edges);
-  // A face can contain a piece without any edge of it in the piece's grid cells (a big face round small ones),
-  // so containment is asked of every face whose box holds the piece, not only those the grid hands back.
-  const boxes = faces.map((f) => {
+  const boxes: FaceBox[] = faces.map((f) => {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const p of f.outer) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
     return { x0: x0 - CONTACT, y0: y0 - CONTACT, x1: x1 + CONTACT, y1: y1 + CONTACT };
   });
+  const faceGrid = faces.length > 16 ? FaceBoxIndex.tryCreate(boxes) : null;
   const byFace: Edge[][] = faces.map(() => []);
-  for (const e of edges) byFace[e.face].push(e);
+  for (let i = 0; i < edges.length; i++) byFace[edges[i].face].push(edges[i]);
   const kept: Seg[][][] = faces.map((f) => [f.outer, ...f.holes].map(() => []));
   const interior: Seg[][] = faces.map(() => []);
   const changed = faces.map(() => false);
-  for (const e of edges) {
-    const others = near(e).filter((o) => o.face !== e.face);
-    const ts = [0, 1];
-    for (const o of others) ts.push(...splits(e.a, e.b, o.a, o.b));
-    const sorted = [...new Set(ts.map((t) => Math.min(1, Math.max(0, t))))].sort((p, q) => p - q);
-    const touching = new Set(others.map((o) => o.face));
-    for (let i = 0; i + 1 < sorted.length; i++) {
-      const t0 = sorted[i], t1 = sorted[i + 1];
+  const ts: number[] = [];
+  const candidateFaces: number[] = [];
+  const touchingSeen = new Int32Array(faces.length);
+  let touchingStamp = 0;
+  const touchingList: number[] = [];
+
+  for (let ei = 0; ei < edges.length; ei++) {
+    const e = edges[ei];
+    const nearAll = near(e);
+    ts.length = 0;
+    ts.push(0, 1);
+    touchingList.length = 0;
+    if (touchingStamp >= MAX_STAMP) {
+      touchingSeen.fill(0);
+      touchingStamp = 0;
+    }
+    const tStamp = ++touchingStamp;
+    for (let k = 0; k < nearAll.length; k++) {
+      const o = nearAll[k];
+      if (o.face === e.face) continue;
+      splits(e.a, e.b, o.a, o.b, ts);
+      if (touchingSeen[o.face] !== tStamp) {
+        touchingSeen[o.face] = tStamp;
+        touchingList.push(o.face);
+      }
+    }
+    for (let k = 0; k < ts.length; k++) {
+      if (ts[k] < 0) ts[k] = 0;
+      else if (ts[k] > 1) ts[k] = 1;
+    }
+    ts.sort((p, q) => p - q);
+
+    for (let i = 0; i + 1 < ts.length; i++) {
+      const t0 = ts[i], t1 = ts[i + 1];
+      if (t0 === t1) continue;
       const a = { x: e.a.x + (e.b.x - e.a.x) * t0, y: e.a.y + (e.b.y - e.a.y) * t0 };
       const b = { x: e.a.x + (e.b.x - e.a.x) * t1, y: e.a.y + (e.b.y - e.a.y) * t1 };
       const len = Math.hypot(b.x - a.x, b.y - a.y);
@@ -239,19 +263,26 @@ export function joinPieces(faces: readonly Polygon2D[]): JoinPieces | null {
       const nx = -((b.y - a.y) / len) * SIDE, ny = ((b.x - a.x) / len) * SIDE;
       const inSide = { x: m.x + nx, y: m.y + ny };
       const outSide = { x: m.x - nx, y: m.y - ny };
+
       let verdict: 'kept' | 'interior' | 'twin' = 'kept';
-      for (let f = 0; f < faces.length; f++) {
-        if (f === e.face) continue;
-        const box = boxes[f];
-        if (!touching.has(f) && !(m.x >= box.x0 && m.x <= box.x1 && m.y >= box.y0 && m.y <= box.y1)) continue;
+      if (faceGrid) {
+        faceGrid.candidatesAt(m, e.face, touchingList, candidateFaces);
+      } else {
+        candidateFaces.length = 0;
+        for (let f = 0; f < faces.length; f++) {
+          if (f === e.face) continue;
+          const box = boxes[f];
+          if (touchingSeen[f] === tStamp || (m.x >= box.x0 && m.x <= box.x1 && m.y >= box.y0 && m.y <= box.y1)) {
+            candidateFaces.push(f);
+          }
+        }
+      }
+
+      for (let ci = 0; ci < candidateFaces.length; ci++) {
+        const f = candidateFaces[ci];
         if (onEdges(m, byFace[f])) {
-          // Shared: abutting faces (the other's inside on our outside) are joined there; overlapping ones keep the edge once.
           const along = sameDirection(e, m, byFace[f]);
           if (along === undefined) {
-            // No edge along ours, so no other edge strokes this piece, and the side probes decide. The other face on our
-            // outside abuts (or, on both sides, holds the piece); on our inside only, the piece bounds the union and is
-            // kept. On neither side (they can step over a face thinner than SIDE), the face holds the piece if it holds
-            // its midpoint (a thin face crossed), else it only grazes it (a thin strip's end on a block).
             if (insideFace(outSide, faces[f]) || (!insideFace(inSide, faces[f]) && insideFace(m, faces[f]))) {
               verdict = 'interior';
               break;

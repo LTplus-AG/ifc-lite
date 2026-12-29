@@ -3,8 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { IfcxFile, IfcxNode } from '@ifc-lite/ifcx';
+import type * as Y from 'yjs';
 import { withOlderAttributeEdits } from './older-attribute-edits.js';
 import { addRelationChildren, relationChildren } from './relation-children.js';
+import { resolveTreeConflicts } from './tree-conflict.js';
+import { roomTreeRules } from './tree-rules.js';
 
 function withCurrentAttributes(node: IfcxNode): IfcxNode {
   if (!node.attributes) return node;
@@ -15,13 +18,16 @@ function withCurrentAttributes(node: IfcxNode): IfcxNode {
 
 /**
  * A room's snapshot with everything in the place an IFCX reader looks for it: attribute edits of older viewers, and the
- * place in the tree of elements added after sharing, which the room has as relationship records.
+ * place in the tree of elements added after sharing, which the room has as relationship records. An element that several
+ * people moved at once is in one place. With the document that `file` was written from, it is the place where an editor
+ * puts it: a snapshot alone does not say what was in the original file, or which edit came after which.
  *
  * `snapshotToIfcx` writes the document as it is, so that it can be seeded again. Some of what viewers put there is in a
  * form only they know: this is for a file, or a model, that something else reads.
  */
-export function readableSnapshot(file: IfcxFile): IfcxFile {
-  return addRelationChildren({ ...file, data: file.data.map(withCurrentAttributes) });
+export function readableSnapshot(file: IfcxFile, doc?: Y.Doc): IfcxFile {
+  const current = { ...file, data: file.data.map(withCurrentAttributes) };
+  return addRelationChildren(resolveTreeConflicts(current, doc && roomTreeRules(doc)));
 }
 
 /**

@@ -26,6 +26,7 @@ type RoomIfcxParser = (buffer: ArrayBuffer, knownIds?: ReadonlyMap<string, numbe
 
 export { ROOM_STOREY_NOTICE_LIMIT, watchRoomStoreyNotices } from './room-storey-notices';
 export { watchRoomStoreyToasts } from './room-storey-toasts';
+export { attachRoomTreeReconcile } from './room-tree-reconcile';
 export { attachRoomSpatialContextMirror } from './room-spatial-context-mirror';
 export {
   attachRemoteApply,

@@ -22,7 +22,7 @@ import {
 import type { EntityRef } from './types.js';
 import { EntityExtractor } from './entity-extractor.js';
 import type { IfcSourceBytes } from './source-bytes.js';
-import { getAttributeNamesAcrossSchemas } from './ifc-schema.js';
+import { getLongNameAttributeIndex } from './worker-schema-facts.js';
 
 const log = createLogger('SpatialHierarchy');
 
@@ -57,7 +57,7 @@ export function extractLongName(
   try {
     const entity = attrExtractor.extractEntity(ref);
     if (!entity) return undefined;
-    const idx = getAttributeNamesAcrossSchemas(entity.type).indexOf('LongName');
+    const idx = getLongNameAttributeIndex(entity.type);
     if (idx < 0) return undefined;
     const raw = (entity.attributes || [])[idx];
     const value = typeof raw === 'string' ? raw.trim() : '';

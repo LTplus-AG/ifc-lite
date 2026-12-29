@@ -21,6 +21,7 @@ export {
 } from './from-step.js';
 export { snapshotToIfcx, serializeIfcx, type SnapshotOptions } from './to-ifcx.js';
 export { readableSnapshot } from './readable.js';
+export { roomTreeRules } from './tree-rules.js';
 export { withOlderAttributeEdits } from './older-attribute-edits.js';
 export {
   captureBaseline,

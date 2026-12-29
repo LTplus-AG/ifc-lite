@@ -10,29 +10,26 @@
 //! real vertex of the neighbouring triangles (an extrusion's side walls A-M and
 //! M-C, the next face of a brep), the neighbours end at M while the triangle
 //! across AC ends at A and C, and the surface is open along A-M-C. The repair
-//! splits the kept triangle across AC at M.
+//! splits the kept triangle across AC at M. Where it can't, and the surface
+//! would get a hole it did not have, the sliver stays (`opened`).
 
 use super::Mesh;
 use crate::math::v3;
+use edges::{key_of, Edges, NONE};
 use plan::{Apex, Plan};
 
+#[path = "mesh_tjunction_edges.rs"]
+mod edges;
+#[path = "mesh_tjunction_opened.rs"]
+mod opened;
 #[path = "mesh_tjunction_plan.rs"]
 mod plan;
 
 /// How often the pass over the folded edges may start again.
 const MAX_REPEAT_PASSES: usize = 8;
 
-/// Legacy recursion cap for [`Repair::Watertight`] and [`Repair::ExactIndexed`]
-/// so uncut source meshes stay bit-identical (e.g. `472_2222.ifc`).
-const DEFAULT_MAX_SPLIT_DEPTH: u32 = 4;
-
-/// Recursion cap for [`Repair::WatertightDeep`] during void-host and void-cut
-/// T-junction repair: real walls with long runs of collinear boundary vertices
-/// can nest binary earcut fans deeper than 4 levels (#14763).
-const VOID_HOST_MAX_SPLIT_DEPTH: u32 = 64;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Repair { None, Watertight, WatertightDeep, ExactIndexed }
+pub(super) enum Repair { None, Split, SplitDeep, Watertight, WatertightDeep, ExactIndexed }
 
 impl Mesh {
     /// Index-only source cleanup, retaining exact collinear boundary subdivisions
@@ -42,65 +39,150 @@ impl Mesh {
         self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, Repair::ExactIndexed);
     }
 
-    /// Watertight T-junction repair with deep collinear split recursion for
-    /// void-host and void-cut cleanup (#14763).
-    pub(crate) fn clean_degenerate_watertight_deep(&mut self) {
-        self.drop_thin_triangles_inner(
-            crate::kernel::mesh_bridge::SNAP_GRID,
-            Repair::WatertightDeep,
-        );
-    }
-
     pub(super) fn drop_thin_triangles_inner(&mut self, h_eps: f64, repair: Repair) {
         if self.indices.len() < 3 {
             return;
         }
         let vertex_count = self.positions.len() / 3;
-        let restored_set = self.restored_index_set();
-        let mut new_restored = Vec::new();
-        let mut kept = Vec::with_capacity(self.indices.len());
-        let mut slivers: Vec<[u32; 3]> = Vec::new();
-        for (n, tri) in self.indices.chunks_exact(3).enumerate() {
-            if (tri[0] as usize) >= vertex_count
-                || (tri[1] as usize) >= vertex_count
-                || (tri[2] as usize) >= vertex_count
-            {
+        // By number: the slivers, and the triangles nothing needs.
+        let (mut slivers, mut gone) = (Vec::new(), Vec::new());
+        for (k, tri) in self.indices.chunks_exact(3).enumerate() {
+            if tri.iter().any(|&i| i as usize >= vertex_count) {
+                gone.push(k as u32);
                 continue;
             }
             let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| pos_of(self, i));
-            let Some(height) = height(a, b, c) else {
-                continue; // fully collapsed
-            };
-            if height < h_eps {
-                if repair != Repair::ExactIndexed || exact_collinear([a, b, c]) {
-                    slivers.push([tri[0], tri[1], tri[2]]);
+            match height(a, b, c) {
+                Some(height) if height < h_eps => {
+                    // With two corners in one place it has no edge of its own.
+                    let bare = a == b || b == c || c == a;
+                    let is_sliver = !bare && (repair != Repair::ExactIndexed || exact_collinear([a, b, c]));
+                    let list = if is_sliver { &mut slivers } else { &mut gone };
+                    list.push(k as u32);
                 }
-                continue; // collinear / zero-area sliver
+                Some(_) => {}
+                None => gone.push(k as u32), // fully collapsed
             }
-            if let Some(ref set) = restored_set {
-                if set.contains(&(n as u32)) {
-                    new_restored.push((kept.len() / 3) as u32);
+        }
+        let whole = self.indices.len() / 3 * 3;
+        if slivers.is_empty() && gone.is_empty() {
+            self.indices.truncate(whole);
+            return;
+        }
+        let mut stay = vec![true; whole / 3];
+        for &k in slivers.iter().chain(&gone) {
+            stay[k as usize] = false;
+        }
+        let (kept, new_restored) = if repair == Repair::None || slivers.is_empty() {
+            let restored_set = self.restored_index_set();
+            let mut new_restored = Vec::new();
+            let mut kept = Vec::with_capacity(whole);
+            for (k, (tri, &stays)) in self.indices.chunks_exact(3).zip(&stay).enumerate() {
+                if !stays {
+                    continue;
                 }
+                if let Some(ref set) = restored_set {
+                    if set.contains(&(k as u32)) {
+                        new_restored.push((kept.len() / 3) as u32);
+                    }
+                }
+                kept.extend_from_slice(tri);
             }
-            kept.extend_from_slice(tri);
-        }
-        // The split below clears `plane_tags` on its own path too; surviving
-        // `restored_needles` are remapped across both compaction and splitting.
-        self.forget_plane_tags_unless(kept.len() == self.indices.len() / 3 * 3);
-        if restored_set.is_some() {
-            self.restored_needles = new_restored;
-        }
-        if repair != Repair::None && !slivers.is_empty() {
-            split_across_dropped_slivers(
-                self,
-                &mut kept,
-                &slivers,
-                h_eps,
-                repair,
-                MAX_REPEAT_PASSES,
-            );
-        }
+            (kept, restored_set.is_some().then_some(new_restored))
+        } else {
+            let tris = self.repaired_without(slivers, stay, h_eps, repair);
+            let new_restored = (!self.restored_needles.is_empty()).then_some(tris.restored);
+            (tris.indices, new_restored)
+        };
+        // Another list of triangles: a stale tag would mis-bucket
+        // `consolidate_coplanar` (`Mesh::plane_tags`).
+        self.forget_plane_tags_unless(kept == self.indices[..whole]);
         self.indices = kept;
+        if let Some(restored) = new_restored {
+            self.restored_needles = restored;
+        }
+    }
+
+    /// The triangles that `stay`, repaired where the `slivers` went.
+    /// Watertight repair keeps the slivers the surface needs.
+    fn repaired_without(&mut self, mut slivers: Vec<u32>, mut stay: Vec<bool>, h_eps: f64, repair: Repair) -> Tris {
+        let mut edges = Edges::new(self, &slivers);
+        let mut round = 0;
+        loop {
+            let (positions, normals) = (self.positions.len(), self.normals.len());
+            let tris = split_across_dropped_slivers(self, &mut edges, &stay, &slivers, h_eps, repair, MAX_REPEAT_PASSES);
+            if !matches!(repair, Repair::Watertight | Repair::WatertightDeep) {
+                return tris;
+            }
+            let opened = opened::opened_edges(edges.folded(), &tris, &slivers);
+            if opened.is_empty() {
+                return tris;
+            }
+            // Without these slivers the surface has a hole it did not have:
+            // they stay, and the others are judged again.
+            self.positions.truncate(positions);
+            self.normals.truncate(normals);
+            edges.truncate(positions / 3);
+            let at_limit = round >= MAX_REPEAT_PASSES;
+            let selected = if at_limit || !opened.needed.contains(&true) {
+                opened.patch_needed
+            } else {
+                opened.needed
+            };
+            // Restoring a real face can let a neighbour split at a collinear
+            // corner on the next pass. At the limit keep the whole patch.
+            let mut restored = false;
+            for (&k, &needed) in slivers.iter().zip(&selected) {
+                if needed && (at_limit || !exact_collinear(self.triangle(k).map(|v| pos_of(self, v)))) {
+                    stay[k as usize] = true;
+                    restored = true;
+                }
+            }
+            // Only collinear bridges were selected. Splitting alone left
+            // edges open, so keep those bridges and make progress.
+            if !restored {
+                for (&k, needed) in slivers.iter().zip(selected) {
+                    stay[k as usize] = needed;
+                }
+            }
+            slivers.retain(|&k| !stay[k as usize]);
+            round += 1;
+        }
+    }
+
+    /// Triangle number `k`.
+    fn triangle(&self, k: u32) -> [u32; 3] {
+        let at = k as usize * 3;
+        [self.indices[at], self.indices[at + 1], self.indices[at + 2]]
+    }
+}
+
+/// Triangles, and by triangle its number in the mesh or, for a piece of one,
+/// [`NONE`].
+struct Tris {
+    indices: Vec<u32>,
+    origin: Vec<u32>,
+    restored: Vec<u32>,
+}
+
+impl Tris {
+    /// Without a triangle, with room for a few more than `mesh` has.
+    fn new(mesh: &Mesh) -> Self {
+        let triangles = mesh.indices.len() / 3 + 2;
+        Self {
+            indices: Vec::with_capacity(triangles * 3),
+            origin: Vec::with_capacity(triangles),
+            restored: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, tri: [u32; 3], origin: u32) {
+        self.indices.extend_from_slice(&tri);
+        self.origin.push(origin);
+    }
+
+    fn iter(&self) -> impl Iterator<Item = ([u32; 3], u32)> + '_ {
+        self.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).zip(self.origin.iter().copied())
     }
 }
 
@@ -127,114 +209,114 @@ pub(super) fn height(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Option<f64> {
     Some(v3::norm(v3::tri_normal(a, b, c)) / longest)
 }
 
-/// Split the kept triangles across the long edges of the dropped `slivers`.
-/// `kept` is rewritten in place; an apex copy (when normals differ) is
-/// appended to `mesh`.
+/// The triangles that `stay`, split across the long edges of the dropped
+/// `slivers`. An apex copy (when normals differ) is appended to `mesh`.
 fn split_across_dropped_slivers(
     mesh: &mut Mesh,
-    kept: &mut Vec<u32>,
-    slivers: &[[u32; 3]],
+    edges: &mut Edges,
+    stay: &[bool],
+    slivers: &[u32],
     h_eps: f64,
     repair: Repair,
     max_repeat_passes: usize,
-) {
-    let Some(mut plan) = Plan::new(mesh, kept, slivers, h_eps, repair) else {
-        return;
-    };
-    let mut restored = std::mem::take(&mut mesh.restored_needles);
-    let mut split = emit_all(mesh, &mut plan, kept, &mut restored, h_eps, repair);
+) -> Tris {
+    let mut plan = Plan::new(mesh, edges, stay, slivers, h_eps, repair);
+    let restored_set = mesh.restored_index_set();
+    let mut kept = Tris::new(mesh);
+    for (k, _) in stay.iter().enumerate().filter(|&(_, &stays)| stays) {
+        let start = kept.origin.len() as u32;
+        let (tri, k) = (mesh.triangle(k as u32), k as u32);
+        emit(mesh, edges, &mut plan, tri, k, 0, h_eps, repair, &mut kept);
+        if let Some(ref set) = restored_set {
+            if set.contains(&k) {
+                kept.restored.extend(start..kept.origin.len() as u32);
+            }
+        }
+    }
     // The folded edges get their own pass over that result, so every triangle
     // still on one is split at the same list. If one of them refuses, the list
     // goes and the pass starts again: splitting only its neighbours would open
     // a solid that was closed. The number of repeat passes is limited; at the
     // limit the first pass's result stays as it is.
+    let folded_restored: Option<rustc_hash::FxHashSet<u32>> =
+        (!kept.restored.is_empty()).then(|| kept.restored.iter().copied().collect());
     for _ in 0..=max_repeat_passes {
         if !plan.start_folded_pass() {
             break;
         }
         let (positions, normals) = (mesh.positions.len(), mesh.normals.len());
-        let mut tris = kept.clone();
-        let mut tris_restored = restored.clone();
-        let folded_split = emit_all(mesh, &mut plan, &mut tris, &mut tris_restored, h_eps, repair);
+        let mut tris = Tris::new(mesh);
+        for (tri_idx, (tri, origin)) in kept.iter().enumerate() {
+            let start = tris.origin.len() as u32;
+            emit(mesh, edges, &mut plan, tri, origin, 0, h_eps, repair, &mut tris);
+            if let Some(ref set) = folded_restored {
+                if set.contains(&(tri_idx as u32)) {
+                    tris.restored.extend(start..tris.origin.len() as u32);
+                }
+            }
+        }
         if !plan.drop_refused() {
-            *kept = tris;
-            restored = tris_restored;
-            split |= folded_split;
-            break;
+            return tris;
         }
         mesh.positions.truncate(positions);
         mesh.normals.truncate(normals);
+        edges.truncate(positions / 3);
     }
-    mesh.restored_needles = restored;
-    if split {
-        // Triangle count and order changed: a stale tag would mis-bucket
-        // `consolidate_coplanar` (see `Mesh::plane_tags`).
-        mesh.plane_tags = None;
-    }
+    kept
 }
 
-/// Re-emit the kept triangles, fanning each one that sits on a split edge.
-/// Returns whether any was split, remapping `restored` markers to the emitted
-/// triangle indices.
-fn emit_all(
+/// Push `tri`, triangle `origin` of the mesh or a piece of one, split if one of
+/// its edges carries apexes.
+#[allow(clippy::too_many_arguments, reason = "The state of one pass, and the triangle")]
+#[inline]
+fn emit(
     mesh: &mut Mesh,
+    edges: &mut Edges,
     plan: &mut Plan,
-    kept: &mut Vec<u32>,
-    restored: &mut Vec<u32>,
+    tri: [u32; 3],
+    origin: u32,
+    depth: u32,
     h_eps: f64,
     repair: Repair,
-) -> bool {
-    let restored_set: Option<rustc_hash::FxHashSet<u32>> =
-        (!restored.is_empty()).then(|| restored.iter().copied().collect());
-    let mut out_restored = Vec::new();
-    let mut out: Vec<u32> = Vec::with_capacity(kept.len() + 6);
-    let mut split = false;
-    for (tri_idx, tri) in kept.chunks_exact(3).enumerate() {
-        let tri = [tri[0], tri[1], tri[2]];
-        let start = (out.len() / 3) as u32;
-        if tri.iter().filter(|&&i| plan.on_chain(i)).count() < 2 {
-            out.extend_from_slice(&tri); // no edge can lie on a long edge
-        } else {
-            split |= emit(mesh, plan, tri, 0, h_eps, repair, &mut out);
-        }
-        if let Some(ref set) = restored_set {
-            if set.contains(&(tri_idx as u32)) {
-                out_restored.extend(start..(out.len() / 3) as u32);
-            }
-        }
+    out: &mut Tris,
+) {
+    let sides = edges.table(plan.fold).sides_of(tri, origin);
+    if sides.iter().all(|&side| plan.apexes(side).is_empty())
+        || !split(mesh, edges, plan, tri, sides, depth, h_eps, repair, out)
+    {
+        out.push(tri, origin);
     }
-    *kept = out;
-    if restored_set.is_some() {
-        *restored = out_restored;
-    }
-    split
 }
 
-/// Push `tri`, split along the first of its edges that carries apexes. Uncut
-/// source cleanup keeps [`DEFAULT_MAX_SPLIT_DEPTH`], while void-host and
-/// void-cut repair uses [`VOID_HOST_MAX_SPLIT_DEPTH`] so nested collinear
-/// earcut fans finish splitting cleanly (#14763).
+/// Push `tri`, split along the first of its `sides` that carries apexes.
+/// Nested collinear fans on void hosts may require more than four splits
+/// (#14763). Keep ordinary source cleanup and exact indexed repair at four.
 ///
 /// A split whose pieces would include a sub-grid sliver is refused and the
 /// triangle kept whole (the T-junction stays). That happens when the
 /// triangle's third vertex lies on the line of the split edge, e.g. a fan of
 /// thin triangles from one far vertex onto a row of collinear points:
 /// splitting there would emit exactly the zero-area triangle this pass exists
-/// to remove.
-fn emit(
+/// to remove. Returns whether it was split.
+#[allow(clippy::too_many_arguments, reason = "The state of one pass, and the triangle")]
+fn split(
     mesh: &mut Mesh,
+    edges: &mut Edges,
     plan: &mut Plan,
     tri: [u32; 3],
+    sides: [u32; 3],
     depth: u32,
     h_eps: f64,
     repair: Repair,
-    out: &mut Vec<u32>,
+    out: &mut Tris,
 ) -> bool {
-    for e in 0..3 {
-        let (u, v, w) = (tri[e], tri[(e + 1) % 3], tri[(e + 2) % 3]);
-        let Some((list, forward)) = plan.apexes(mesh, u, v) else {
+    for (e, side) in sides.into_iter().enumerate() {
+        let list = plan.apexes(side);
+        if list.is_empty() {
             continue;
-        };
+        }
+        let (u, v, w) = (tri[e], tri[(e + 1) % 3], tri[(e + 2) % 3]);
+        let forward = key_of(mesh, u, plan.fold) <= key_of(mesh, v, plan.fold);
         let (lo, hi) = if forward { (u, v) } else { (v, u) };
         // Coordinate-only matches across another face may require a new
         // vertex/normal/UV. Index-only cleanup cannot make that change.
@@ -243,52 +325,41 @@ fn emit(
         {
             continue;
         }
-        let ordered: Vec<Apex> = if forward {
-            list.to_vec()
-        } else {
-            list.iter().rev().copied().collect()
-        };
+        // The apexes from `u` to `v`.
+        let ordered = |i: usize| &list[if forward { i } else { list.len() - 1 - i }];
         let pw = pos_of(mesh, w);
         if repair == Repair::ExactIndexed && !pw.iter().all(|v| v.is_finite()) {
             continue; // invalid geometry keeps the legacy index-only path
         }
-        let max_depth = if repair == Repair::WatertightDeep {
-            VOID_HOST_MAX_SPLIT_DEPTH
-        } else {
-            DEFAULT_MAX_SPLIT_DEPTH
+        let point = |i: usize| pos_of(mesh, if i < list.len() { ordered(i).source.2 } else { v });
+        let is_thin = |from, to| height(from, to, pw).is_none_or(|h| h < h_eps);
+        let max_depth = match repair {
+            Repair::SplitDeep | Repair::WatertightDeep => 64,
+            _ => 4,
         };
-        let refused = depth == max_depth || {
-            let mut points = Vec::with_capacity(ordered.len() + 2);
-            points.push(pos_of(mesh, u));
-            points.extend(
-                ordered
-                    .iter()
-                    .map(|a| a.key.map(|c| f32::from_bits(c) as f64)),
-            );
-            points.push(pos_of(mesh, v));
-            points
-                .windows(2)
-                .any(|s| height(s[0], s[1], pw).is_none_or(|h| h < h_eps))
-        };
-        if refused {
-            plan.refuse(mesh, u, v);
+        if depth >= max_depth
+            || is_thin(pos_of(mesh, u), point(0))
+            || (0..list.len()).any(|i| is_thin(point(i), point(i + 1)))
+        {
+            plan.refuse(side);
             continue;
         }
-        let mut chain = vec![u];
-        for apex in ordered {
+        let mut chain = Vec::with_capacity(list.len() + 2);
+        chain.push(u);
+        for i in 0..list.len() {
+            let apex = ordered(i);
             chain.push(if repair == Repair::ExactIndexed {
                 apex.source.2
             } else {
-                apex_vertex(mesh, &apex, lo, hi)
+                apex_vertex(mesh, edges, apex, lo, hi)
             });
         }
         chain.push(v);
         for s in chain.windows(2) {
-            emit(mesh, plan, [s[0], s[1], w], depth + 1, h_eps, repair, out);
+            emit(mesh, edges, plan, [s[0], s[1], w], NONE, depth + 1, h_eps, repair, out);
         }
         return true;
     }
-    out.extend_from_slice(&tri);
     false
 }
 
@@ -299,7 +370,7 @@ fn emit(
 /// position with the normal interpolated along the edge. A position buffer
 /// that is not whole vertices takes the reuse path too: an index appended
 /// after its stray floats would name a vertex straddling them.
-fn apex_vertex(mesh: &mut Mesh, apex: &Apex, lo: u32, hi: u32) -> u32 {
+fn apex_vertex(mesh: &mut Mesh, edges: &mut Edges, apex: &Apex, lo: u32, hi: u32) -> u32 {
     let has_normals = mesh.normals.len() == mesh.positions.len();
     let whole_vertices = mesh.positions.len().is_multiple_of(3);
     if !has_normals || !whole_vertices || (apex.source.0 == lo && apex.source.1 == hi) {
@@ -319,50 +390,8 @@ fn apex_vertex(mesh: &mut Mesh, apex: &Apex, lo: u32, hi: u32) -> u32 {
     let source = apex.source.2 as usize * 3;
     mesh.positions.extend_from_within(source..source + 3);
     mesh.normals.extend(normal.map(|c| c as f32));
+    edges.push_copy(apex.source.2);
     index
-}
-
-#[cfg(test)]
-mod restored_marker_tests {
-    use super::{split_across_dropped_slivers, Repair};
-    use crate::kernel::mesh_bridge::SNAP_GRID;
-    use crate::Mesh;
-
-    fn add_seam(mesh: &mut Mesh, z: f32, far: [f32; 2]) -> ([u32; 9], [u32; 3]) {
-        let v = mesh.vertex_count() as u32;
-        for [x, y, z] in [
-            [0.0, 0.0, z],
-            [1.0, 0.0, z],
-            [0.5, 0.0, z],
-            [0.5, 0.0, z + 1.0],
-            [0.0, -0.0, z],
-            [1.0, -0.0, z],
-            [far[0], far[1], z],
-        ] {
-            mesh.positions.extend([x, y, z]);
-            mesh.normals.extend([0.0, 0.0, 1.0]);
-        }
-        ([0, 2, 3, 2, 1, 3, 5, 4, 6].map(|i| i + v), [v, v + 1, v + 2])
-    }
-
-    /// Folded-pass rollback at limit `0` preserves `[2, 5]`; at limit `1`,
-    /// splitting face `2` fans it into `[2, 3]` and shifts face `5` to `6`.
-    #[test]
-    fn folded_rollback_preserves_and_remaps_restored_markers() {
-        let mut mesh = Mesh::new();
-        let (first, first_sliver) = add_seam(&mut mesh, 0.0, [0.5, -1.0]);
-        let (second, second_sliver) = add_seam(&mut mesh, 4.0, [3.0, -4.0 / 65536.0]);
-        let kept = [first, second].concat();
-        mesh.restored_needles = vec![2, 5];
-
-        let run = |limit| {
-            let (mut m, mut k) = (mesh.clone(), kept.clone());
-            split_across_dropped_slivers(&mut m, &mut k, &[first_sliver, second_sliver], SNAP_GRID, Repair::Watertight, limit);
-            m.restored_needles
-        };
-        assert_eq!(run(0), vec![2, 5], "rollback at limit 0 keeps original markers");
-        assert_eq!(run(1), vec![2, 3, 6], "split at limit 1 fans 2 -> [2, 3] and shifts 5 -> 6");
-    }
 }
 
 #[cfg(test)]

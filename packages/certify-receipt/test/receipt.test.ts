@@ -44,7 +44,7 @@ describe.each([['node', node.verifyReceipt], ['browser', browser.verifyReceipt]]
       draft => { draft.issuedAt = '2026-12-29T12:00:00.000Z'; },
       draft => { draft.verifier.binarySha256s['ifc-certify'] = 'c'.repeat(64); },
       draft => { Object.assign(draft, { note: 'added' }); },
-      draft => { draft.signature.value = `${draft.signature.value.slice(0, -2)}AA`; },
+      draft => { draft.signature.value = `${draft.signature.value.startsWith('A') ? 'B' : 'A'}${draft.signature.value.slice(1)}`; },
       draft => { draft.signature.value = `${draft.signature.value}==`; },
       draft => { draft.findings[0].message = '\ud800'; },
     ];

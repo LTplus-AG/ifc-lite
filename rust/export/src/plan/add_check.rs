@@ -6,6 +6,7 @@
 use ifc_lite_core::{entity_info_for_schema, is_subtype_of_for_schema};
 
 use crate::plan::add_profile::validate_extrusion;
+use crate::plan::add_geometry::validate_meshes;
 use crate::plan::tessellation::{validate_colour, validate_mesh};
 use crate::plan::add_props::validate_psets;
 use crate::plan::add_rels::RelKind;
@@ -386,6 +387,7 @@ fn check_representation(rep: &Representation, style: Option<&SurfaceColour>) -> 
             }
         }
         Representation::Mesh(m) => validate_mesh(m)?,
+        Representation::Meshes(ms) => return validate_meshes(ms, style),
     }
     if let Some(c) = style {
         if matches!(rep, Representation::None) {

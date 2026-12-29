@@ -8,6 +8,8 @@ import { useViewerStore } from '@/store';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { Field } from '@/components/ui/field';
+import { CompactSelect } from '@/components/ui/select';
 import { useAnalysisHost, type ResolvedSite } from '@/lib/solar-analysis/host';
 import { patch, current, cancel, prepare, fail, useAnalysis } from '@/lib/solar-analysis/session';
 import { compute, ready } from '@/lib/solar-analysis/engine';
@@ -17,9 +19,7 @@ import { Surroundings } from './Surroundings';
 import { ContextReview } from './ContextReview';
 import { SolarLocationControls } from '../solar/SolarLocationControls';
 
-const field = 'w-full min-w-0 rounded border bg-background px-2 py-1.5';
-/** `Input` brings a fixed height, a larger type size and a shadow; the panel's compact field keeps none of them. */
-const inputField = `${field} h-auto text-xs shadow-none`;
+const inputField = 'h-auto w-full min-w-0 rounded border bg-background px-2 py-1.5 text-xs shadow-none';
 const locationKey = (s: ResolvedSite) => [s.latitude,s.longitude].join('/');
 async function loadWeather(file: File, site: ResolvedSite) {
   if (file.size > 12_000_000) throw new Error('EPW > 12 MB');
@@ -102,23 +102,32 @@ export function Setup() {
       {participants.map(([id,m])=><label className="flex gap-2" key={id}><Checkbox checked={ids.includes(id)}
         onCheckedChange={on=>ignore(on ? ignored.filter(k=>k!==id) : [...ignored,id])}/><span className="truncate">{m.name}</span></label>)}
       <p className="text-muted-foreground">{t('solarAnalysis.context')}</p>
-      <select className={field} aria-label={t('solarAnalysis.coverage')} value={manual?'selected':'auto'} onChange={e=>setManual(e.target.value==='selected')}>
-        <option value="auto">{t('solarAnalysis.auto')}</option>
-        <option value="selected">{t('solarAnalysis.selected')} ({selected.length})</option>
-      </select>
+      <CompactSelect aria-label={t('solarAnalysis.coverage')} value={manual ? 'selected' : 'auto'}
+        onValueChange={value => setManual(value === 'selected')}
+        options={[
+          { value: 'auto', label: t('solarAnalysis.auto') },
+          { value: 'selected', label: `${t('solarAnalysis.selected')} (${selected.length})` },
+        ]}
+      />
     </fieldset>
     <div className="grid grid-cols-2 gap-2">
       <label>{t('solarAnalysis.year')}<Input className={inputField} type="number" min={1900} max={2100} value={year||''} onChange={e=>setYear(Number(e.target.value))}/></label>
-      <label>{t('solarAnalysis.period')}<select className={field} value={month} onChange={e=>setMonth(Number(e.target.value))}>
-        <option value={0}>{t('solarAnalysis.annual')}</option>
-        {Array.from({length:12},(_,i)=><option key={i} value={i+1}>{monthName.format(Date.UTC(2025,i,1))}</option>)}
-      </select></label>
-      <label>{t('solarAnalysis.step')}<select className={field} value={step} onChange={e=>setStep(Number(e.target.value))}>
-        {[.1,.25,.5,1,2,5].map(n=><option key={n} value={n}>{n.toLocaleString(locale)}</option>)}
-      </select></label>
-      <label>{t('solarAnalysis.minutes')}<select className={field} value={minutes} onChange={e=>setMinutes(Number(e.target.value))}>
-        {[5,10,15,30,60].map(n=><option key={n}>{n}</option>)}
-      </select></label>
+      <Field label={t('solarAnalysis.period')} labelClassName="text-xs font-normal">
+        <CompactSelect value={month} onValueChange={setMonth} options={[
+          { value: 0, label: t('solarAnalysis.annual') },
+          ...Array.from({ length: 12 }, (_, i) => ({
+            value: i + 1, label: monthName.format(Date.UTC(2025, i, 1)),
+          })),
+        ]} />
+      </Field>
+      <Field label={t('solarAnalysis.step')} labelClassName="text-xs font-normal">
+        <CompactSelect value={step} onValueChange={setStep}
+          options={[.1, .25, .5, 1, 2, 5].map(value => ({ value, label: value.toLocaleString(locale) }))} />
+      </Field>
+      <Field label={t('solarAnalysis.minutes')} labelClassName="text-xs font-normal">
+        <CompactSelect value={minutes} onValueChange={setMinutes}
+          options={[5, 10, 15, 30, 60].map(value => ({ value, label: String(value) }))} />
+      </Field>
     </div>
     {site && <Surroundings key={locationKey(site)} site={site} onLoadingChange={setLoadingSurroundings}/>}
     <label className="space-y-2 border-t pt-2">{t('solarAnalysis.weather')}

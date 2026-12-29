@@ -45,6 +45,8 @@ export type EmbeddedDefinition = ReturnType<typeof parseDefinition>;
 
 /** A lazy registry for one composed scene. Unreadable documents retain their error for diagnostics. */
 export function embeddedDefinitionReader(composed: ReadonlyMap<string, ComposedNode>) {
+  // A reader outlives the parse, so it lets go of the scene once it has read the documents.
+  let scene: ReadonlyMap<string, ComposedNode> | undefined = composed;
   let documents: Map<string, string> | undefined;
   const meshes = new Set<string>();
   const parsed = new Map<string, EmbeddedDefinition | Error>();
@@ -52,7 +54,7 @@ export function embeddedDefinitionReader(composed: ReadonlyMap<string, ComposedN
 
   function indexDocuments() {
     const indexed = new Map<string, string>();
-    for (const node of composed.values()) {
+    for (const node of scene?.values() ?? []) {
       if (paramRecord(node.attributes.get(ATTR.CLASS))?.code !== 'IfcProject') continue;
       for (const [name, child] of node.children) {
         const mesh = MESH_NAME.test(name) && child.attributes.get('ifcxparam::mesh');
@@ -66,6 +68,7 @@ export function embeddedDefinitionReader(composed: ReadonlyMap<string, ComposedN
         }
       }
     }
+    scene = undefined;
     return indexed;
   }
 

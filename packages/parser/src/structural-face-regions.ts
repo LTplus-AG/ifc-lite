@@ -88,8 +88,10 @@ function clear(outer: Flat, ring: Flat): boolean {
   });
 }
 
-/** Max edge-pair work for nested-region containment checks before falling back to single-polygon mode. */
+/** Max edge-pair work for nested-region containment checks. */
 const MAX_REGION_EDGE_PAIRS = 1_000_000;
+/** Max grid-indexed edge tests per ring pair for adversarial overlapping polygons. */
+const MAX_GRID_EDGE_OPS = 4_000_000;
 /** Max edge checks across scanlines in `interiorPoint`. */
 const MAX_INTERIOR_SCANLINE_EDGES = 200_000;
 
@@ -120,20 +122,145 @@ const area = (poly: Flat): number => {
   return Math.abs(twice) / 2;
 };
 
-/** Bounded containment check when `ring.length * outer.length > MAX_REGION_EDGE_PAIRS`, avoiding O(N*M) stalls without inverting topology. */
-function containsSampled(ring: Flat, outer: Flat, ringScale: number, outerScale: number): boolean {
-  const innerStep = Math.max(1, Math.floor(ring.length / Math.max(16, Math.floor(MAX_REGION_EDGE_PAIRS / (4 * outer.length)))));
-  for (let k = 0; k < ring.length; k += innerStep) {
+interface EdgeGrid {
+  poly: Flat;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  ySpan: number;
+  tol: number;
+  strips: number[][];
+  longEdges: number[];
+}
+
+function stripIndex(y: number, minY: number, ySpan: number, count: number): number {
+  if (!(ySpan > 0)) return 0;
+  const idx = Math.floor(((y - minY) / ySpan) * count);
+  return idx < 0 ? 0 : idx >= count ? count - 1 : idx;
+}
+
+function buildEdgeGrid(poly: Flat, box: readonly [number, number, number, number], scale: number): EdgeGrid {
+  const [minX, maxX, minY, maxY] = box;
+  const ySpan = maxY - minY;
+  const count = Math.min(512, Math.max(16, Math.ceil(Math.sqrt(poly.length) * 4)));
+  const strips: number[][] = Array.from({ length: count }, () => []);
+  const longEdges: number[] = [];
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const y0 = poly[j][1];
+    const y1 = poly[i][1];
+    const s0 = stripIndex(Math.min(y0, y1), minY, ySpan, count);
+    const s1 = stripIndex(Math.max(y0, y1), minY, ySpan, count);
+    if (s1 - s0 <= 4) {
+      for (let s = s0; s <= s1; s++) strips[s].push(i);
+    } else {
+      longEdges.push(i);
+    }
+  }
+  return { poly, minX, maxX, minY, maxY, ySpan, tol: 1e-9 * scale, strips, longEdges };
+}
+
+function insideGrid(x: number, y: number, grid: EdgeGrid, ops: { n: number }): boolean {
+  if (x < grid.minX || x > grid.maxX || y < grid.minY || y > grid.maxY) return false;
+  const { poly, strips, longEdges } = grid;
+  const n = poly.length;
+  let hit = false;
+  const check = (edges: readonly number[]) => {
+    ops.n += edges.length;
+    for (let k = 0; k < edges.length; k++) {
+      const i = edges[k];
+      const j = i === 0 ? n - 1 : i - 1;
+      const [xi, yi] = poly[i];
+      const [xj, yj] = poly[j];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) hit = !hit;
+    }
+  };
+  check(strips[stripIndex(y, grid.minY, grid.ySpan, strips.length)]);
+  if (longEdges.length > 0) check(longEdges);
+  return hit;
+}
+
+function onBoundaryGrid(x: number, y: number, grid: EdgeGrid, ops: { n: number }): boolean {
+  const tol = grid.tol;
+  if (x < grid.minX - tol || x > grid.maxX + tol || y < grid.minY - tol || y > grid.maxY + tol) return false;
+  const { poly, strips, longEdges } = grid;
+  const n = poly.length;
+  const s0 = stripIndex(y - tol, grid.minY, grid.ySpan, strips.length);
+  const s1 = stripIndex(y + tol, grid.minY, grid.ySpan, strips.length);
+  const check = (edges: readonly number[]) => {
+    ops.n += edges.length;
+    for (let k = 0; k < edges.length; k++) {
+      const i = edges[k];
+      const j = i === 0 ? n - 1 : i - 1;
+      const [ax, ay] = poly[j];
+      const ex = poly[i][0] - ax;
+      const ey = poly[i][1] - ay;
+      const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey || 1)));
+      if (Math.hypot(x - ax - t * ex, y - ay - t * ey) <= tol) return true;
+    }
+    return false;
+  };
+  for (let s = s0; s <= s1; s++) {
+    if (check(strips[s])) return true;
+  }
+  return longEdges.length > 0 && check(longEdges);
+}
+
+function anyEdgeCrossesGrid(
+  a: readonly [number, number],
+  b: readonly [number, number],
+  grid: EdgeGrid,
+  ops: { n: number },
+): boolean {
+  const loX = Math.min(a[0], b[0]);
+  const hiX = Math.max(a[0], b[0]);
+  const loY = Math.min(a[1], b[1]);
+  const hiY = Math.max(a[1], b[1]);
+  if (hiX < grid.minX || loX > grid.maxX || hiY < grid.minY || loY > grid.maxY) return false;
+  const { poly, strips, longEdges } = grid;
+  const n = poly.length;
+  const s0 = stripIndex(loY, grid.minY, grid.ySpan, strips.length);
+  const s1 = stripIndex(hiY, grid.minY, grid.ySpan, strips.length);
+  const check = (edges: readonly number[]) => {
+    ops.n += edges.length;
+    for (let k = 0; k < edges.length; k++) {
+      const i = edges[k];
+      const j = i === 0 ? n - 1 : i - 1;
+      const c = poly[j];
+      const d = poly[i];
+      if (Math.max(c[0], d[0]) < loX || Math.min(c[0], d[0]) > hiX) continue;
+      if (crosses(a, b, c, d)) return true;
+    }
+    return false;
+  };
+  for (let s = s0; s <= s1; s++) {
+    if (check(strips[s])) return true;
+    if (ops.n > MAX_GRID_EDGE_OPS) return false;
+  }
+  return longEdges.length > 0 && check(longEdges);
+}
+
+/** Exact Y-strip-indexed containment check for large polygons, preserving full boundary/slit detection without O(N*M) stalls. */
+function containsIndexed(ring: Flat, outer: Flat, ringGrid: EdgeGrid, outerGrid: EdgeGrid): boolean {
+  const ops = { n: 0 };
+  for (let k = 0; k < ring.length; k++) {
     const p = ring[k];
     const q = ring[(k + 1) % ring.length];
-    const mid: readonly [number, number] = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-    if (!(inside(p, outer) || onBoundary(p, outer, outerScale))) return false;
-    if (!(inside(mid, outer) || onBoundary(mid, outer, outerScale))) return false;
+    if (!(insideGrid(p[0], p[1], outerGrid, ops) || onBoundaryGrid(p[0], p[1], outerGrid, ops))) return false;
+    const mx = (p[0] + q[0]) / 2;
+    const my = (p[1] + q[1]) / 2;
+    if (!(insideGrid(mx, my, outerGrid, ops) || onBoundaryGrid(mx, my, outerGrid, ops))) return false;
+    if (anyEdgeCrossesGrid(p, q, outerGrid, ops)) return false;
+    if (ops.n > MAX_GRID_EDGE_OPS) return false;
   }
-  const outerStep = Math.max(1, Math.floor(outer.length / Math.max(16, Math.floor(MAX_REGION_EDGE_PAIRS / (4 * ring.length)))));
-  for (let k = 0; k < outer.length; k += outerStep) {
+  const strictlyInsideRing = (x: number, y: number) =>
+    x >= ringGrid.minX && x <= ringGrid.maxX && y >= ringGrid.minY && y <= ringGrid.maxY
+    && insideGrid(x, y, ringGrid, ops) && !onBoundaryGrid(x, y, ringGrid, ops);
+  for (let k = 0; k < outer.length; k++) {
     const v = outer[k];
-    if (inside(v, ring) && !onBoundary(v, ring, ringScale)) return false;
+    const w = outer[(k + 1) % outer.length];
+    if (strictlyInsideRing(v[0], v[1]) || strictlyInsideRing((v[0] + w[0]) / 2, (v[1] + w[1]) / 2)) return false;
+    if (ops.n > MAX_GRID_EDGE_OPS) return false;
   }
   return true;
 }
@@ -190,6 +317,8 @@ export function faceRegionsOfOuterBounds(allRings: readonly Vec3[][]): FaceRegio
     Math.max(Math.abs(minX), Math.abs(maxX), Math.abs(minY), Math.abs(maxY), 1));
   const middle = flat.map(interiorPoint);
   const boxTol = 1e-6 * extent + 1e-9;
+  const grids: Array<EdgeGrid | undefined> = new Array(flat.length);
+  const gridOf = (idx: number): EdgeGrid => (grids[idx] ??= buildEdgeGrid(flat[idx], boxes[idx], scales[idx]));
   const containers: number[][] = [];
   for (let i = 0; i < flat.length; i++) {
     const ring = flat[i];
@@ -201,7 +330,7 @@ export function faceRegionsOfOuterBounds(allRings: readonly Vec3[][]): FaceRegio
       if (iMinX < jMinX - boxTol || iMaxX > jMaxX + boxTol || iMinY < jMinY - boxTol || iMaxY > jMaxY + boxTol) continue;
       if (!inside(middle[i], flat[j])) continue;
       const contained = ring.length * flat[j].length > MAX_REGION_EDGE_PAIRS
-        ? containsSampled(ring, flat[j], scales[i], scales[j])
+        ? containsIndexed(ring, flat[j], gridOf(i), gridOf(j))
         : ring.every((p) => inside(p, flat[j]) || onBoundary(p, flat[j], scales[j]))
           && stays(ring, flat[j]) && clear(flat[j], ring);
       if (contained) parents.push(j);

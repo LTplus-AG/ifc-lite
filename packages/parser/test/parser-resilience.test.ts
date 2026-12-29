@@ -340,6 +340,27 @@ describe('parser malformed-input resilience', () => {
     expect(Math.hypot(regions![0].polygon[0][0], regions![0].polygon[0][1])).toBeCloseTo(10, 4);
     expect(regions![0].innerBounds).toHaveLength(1);
     expect(Math.hypot(regions![0].innerBounds[0][0][0], regions![0].innerBounds[0][0][1])).toBeCloseTo(2, 4);
+
+    // Subdivided thin-slit fixture (1,058 x 1,053 vertices) must preserve boundary-crossing detection as 2 regions.
+    const subdivideFirstEdge = (poly: Array<readonly [number, number, number]>, extra: number) => {
+      const [a, b, ...rest] = poly;
+      const pts: Array<readonly [number, number, number]> = [a];
+      for (let i = 1; i <= extra; i++) {
+        const t = i / (extra + 1);
+        pts.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 0]);
+      }
+      pts.push(b, ...rest);
+      return pts;
+    };
+    const slitOuter = subdivideFirstEdge(
+      [[0, 0, 0], [10, 0, 0], [10, 10, 0], [3.2, 10, 0], [3.2, 9, 0], [3.1, 2, 0], [3, 9, 0], [3, 10, 0], [0, 10, 0]],
+      1049,
+    );
+    const slitRect = subdivideFirstEdge([[1, 2, 0], [9, 2, 0], [9, 9, 0], [1, 9, 0]], 1049);
+    const slitRegions = faceRegionsOfOuterBounds([slitOuter, slitRect]);
+    expect(slitRegions).toHaveLength(2);
+    expect(slitRegions![0].innerBounds).toHaveLength(0);
+    expect(slitRegions![1].innerBounds).toHaveLength(0);
   });
 
   it('rejects deflate bombs and overlong deflate blocks in BlockStore without huge allocation', () => {

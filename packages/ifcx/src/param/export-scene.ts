@@ -308,7 +308,8 @@ export function readExportScene(layers: readonly IfcxFile[]): ExportScene {
       if (className && SPATIAL.has(className) && !host) {
         setRole(path, 'spatial');
         const entry: ExportNode = { path, name, className, order: visits, matrix };
-        scene.spatial.push(spatial = { ...entry, parent: spatial, elevation: matrix === IDENTITY ? undefined : matrix?.[3][2] });
+        const z = matrix === IDENTITY ? undefined : matrix?.[3][2];
+        scene.spatial.push(spatial = { ...entry, parent: spatial, elevation: typeof z === 'number' && Number.isFinite(z) ? z : undefined });
       } else if (className && isElement(className)) {
         setRole(path, 'element');
         ({ element: host, outputs } = readElement(frame, node, className, matrix, visits));

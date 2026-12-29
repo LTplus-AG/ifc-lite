@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { decodeIfcxPointSource } from '@ifc-lite/pointcloud/ifcx';
-import { ATTR, type ComposedNode, type UsdMesh } from './types.js';
+import { ATTR, type ComposedNode } from './types.js';
 import type { MeshData } from './geometry-extractor.js';
 import type { PointCloudExtraction } from './pointcloud-extractor.js';
 import { getNodeLineage, type TraversalFrame } from './traversal.js';
@@ -11,11 +11,16 @@ import { appendSourceTransform, ImportedSourceDocument, retainImportedSource } f
 import type { TransformStack } from './imported-kernel.js';
 import { stageUvs } from './imported-kernel.js';
 import { ImportReader, ImportWriter } from './imported-wire.js';
-import { sourceGraph, writeNodeSource, resolveImportedColor } from './imported-graph-source.js';
+import { sourceGraph, writeNodeSource, resolveImportedColor, validUsdMesh } from './imported-graph-source.js';
 import { IFCX_APPEARANCE, IFCX_IMAGE, createIfcxImageDecoder, decodeIfcxAppearance } from './appearance-wire.js';
 import type { EvaluatedScene } from './param/evaluator.js';
 import { typeNodes } from './param/type-node.js';
 import { ifcClassCode } from './definitions.js';
+
+/** Hard ceiling on host<->kernel events to prevent exponential DAG hangs. */
+const MAX_IMPORT_EVENTS = 2_000_000;
+const MIN_IMPORT_EVENTS = 8_192;
+const MAX_EVENTS_PER_EDGE = 128;
 
 /**
  * The host supplies reached source/asset replies. Rust owns traversal, pass
@@ -33,8 +38,10 @@ export function executeImportedGraph(
   const types = typeNodes(composed);
   const source = new ImportedSourceDocument();
   const open = new ImportWriter(100).u64(source.store).u64(source.revision).u32(mode).u32(composed.size).u32(nodes.length);
+  let edgeCount = 0;
   for (const node of nodes) {
     const children = evaluated?.edges.get(node) ?? node.children;
+    edgeCount += children.size;
     open.identityString(node.path).u32(children.size);
     for (const [edge, child] of children) {
       const index = indices.get(child);
@@ -43,14 +50,19 @@ export function executeImportedGraph(
     }
   }
   const handle = open.run().u32();
+  const maxEvents = Math.min(MAX_IMPORT_EVENTS, Math.max(MIN_IMPORT_EVENTS, (nodes.length + edgeCount) * MAX_EVENTS_PER_EDGE));
   const meshes: MeshData[] = [];
   const displayOnlyMeshes: MeshData[] = [];
   const pointClouds: PointCloudExtraction[] = [];
   const decodeImage = createIfcxImageDecoder();
   let frame: TraversalFrame | null = null;
   let transforms: TransformStack = [];
+  let events = 0;
   try {
     for (;;) {
+      if (++events > maxEvents) {
+        throw new RangeError(`Imported geometry traversal exceeded event budget (${maxEvents})`);
+      }
       const event = new ImportWriter(101).u32(handle).run();
       const kind = event.u32();
       if (kind === 0) break;
@@ -86,14 +98,18 @@ export function executeImportedGraph(
           // Feed evaluated buffers into the same Rust placement and normals path.
           reply.triples(mesh.positions).values(mesh.indices).u32(0).u32(0);
         } else {
-          const raw = node.attributes.get(ATTR.MESH) as UsdMesh;
-          const { definition } = source.admitMesh(frame, transforms, raw, identity);
-          // Older sources may omit faceVertexIndices.
-          reply.rows(definition.points).values(definition.faceVertexIndices ?? [])
-            .u32(definition.faceVertexCounts ? 1 : 0);
-          if (definition.faceVertexCounts) reply.values(definition.faceVertexCounts);
-          reply.u32(definition.normals ? 1 : 0);
-          if (definition.normals) reply.rows(definition.normals);
+          const raw = validUsdMesh(node.attributes.get(ATTR.MESH));
+          if (!raw) {
+            reply.u32(0).u32(0).u32(0).u32(0);
+          } else {
+            const { definition } = source.admitMesh(frame, transforms, raw, identity);
+            // Older sources may omit faceVertexIndices.
+            reply.rows(definition.points).values(definition.faceVertexIndices ?? [])
+              .u32(definition.faceVertexCounts ? 1 : 0);
+            if (definition.faceVertexCounts) reply.values(definition.faceVertexCounts);
+            reply.u32(definition.normals ? 1 : 0);
+            if (definition.normals) reply.rows(definition.normals);
+          }
         }
         reply.run();
       } else if (kind === 4) {

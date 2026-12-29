@@ -97,31 +97,23 @@ export function buildHierarchy(
       return null;
     },
     getPath(elementId: number): SpatialNode[] {
-      const path: SpatialNode[] = [];
-
-      function findPath(node: SpatialNode): boolean {
-        if (node.expressId === elementId) {
-          path.push(node);
-          return true;
-        }
-
-        if (node.elements.includes(elementId)) {
-          path.push(node);
-          return true;
-        }
-
-        for (const child of node.children) {
-          if (findPath(child)) {
-            path.unshift(node);
-            return true;
+      const stack: Array<{ node: SpatialNode; childIndex: number }> = [
+        { node: projectSpatial, childIndex: 0 },
+      ];
+      while (stack.length > 0) {
+        const top = stack[stack.length - 1];
+        if (top.childIndex === 0) {
+          if (top.node.expressId === elementId || top.node.elements.includes(elementId)) {
+            return stack.map((entry) => entry.node);
           }
         }
-
-        return false;
+        if (top.childIndex < top.node.children.length) {
+          stack.push({ node: top.node.children[top.childIndex++], childIndex: 0 });
+        } else {
+          stack.pop();
+        }
       }
-
-      findPath(projectSpatial);
-      return path;
+      return [];
     },
   };
 }
@@ -138,20 +130,15 @@ function findProjectRoot(composed: Map<string, ComposedNode>): ComposedNode | nu
   return null;
 }
 
-/**
- * Build a SpatialNode from a ComposedNode.
- */
-function buildSpatialNode(
+function createSpatialNode(
   node: ComposedNode,
   pathToId: Map<string, number>,
   incomingEdgeNames: ReadonlyMap<string, string[]>,
   siblingEdgeNames: ReadonlyMap<string, ReadonlySet<string>>,
-  types: ReadonlyMap<string, string>,
-): SpatialNode {
+): { node: ComposedNode; spatialNode: SpatialNode; nodeClass: string | undefined } {
   const nodeClass = ifcClassCode(node);
   const expressId = pathToId.get(node.path) ?? 0;
   const typeEnum = IfcTypeEnumFromString(nodeClass ?? '');
-  const elementIds = new Set<number>();
 
   // No source attribute means the spatial node genuinely has no Name —
   // stay '' rather than fabricating one from a slice of the internal IFCX
@@ -183,43 +170,74 @@ function buildSpatialNode(
     // Elevation is optional; without it the Z of the storey's own placement stands in, as the STEP builder's
     // `extractPlacementElevation` does, so the storey orders and levels the same whether the file says an
     // Elevation or not, and the same as the STEP export of the same model.
-    spatialNode.elevation = typeof elevation === 'number' ? elevation : localZ(node);
+    spatialNode.elevation = typeof elevation === 'number' && Number.isFinite(elevation) ? elevation : localZ(node);
   }
 
-  // Process children
-  for (const [, child] of node.children) {
-    if (types.has(child.path)) continue;
-    const childCode = ifcClassCode(child);
-
-    if (childCode && SPATIAL_TYPES.has(childCode)) {
-      // Spatial child - recurse
-      spatialNode.children.push(buildSpatialNode(child, pathToId, incomingEdgeNames, siblingEdgeNames, types));
-    } else {
-      if (nodeClass === 'IfcSpace' && isSpaceBoundaryRelationshipClass(childCode)) {
-        collectSpaceBoundaryElementIds(child, pathToId, elementIds);
-        continue;
-      }
-
-      collectElementIds(child, pathToId, elementIds, new Set(), types);
-      if (nodeClass === 'IfcSpace') {
-        collectSpaceBoundaryElementIds(child, pathToId, elementIds);
-      }
-    }
-    // Geometry-only children (Body, Axis, etc.) are skipped
-  }
-
-  spatialNode.elements = [...elementIds];
-  return spatialNode;
+  return { node, spatialNode, nodeClass };
 }
 
 /**
- * Populate lookup maps by traversing the spatial hierarchy.
+ * Build a SpatialNode tree iteratively from a root ComposedNode.
+ * Tracks visited spatial paths so cycles and spatial DAG diamonds expand linearly.
+ */
+function buildSpatialNode(
+  rootNode: ComposedNode,
+  pathToId: Map<string, number>,
+  incomingEdgeNames: ReadonlyMap<string, string[]>,
+  siblingEdgeNames: ReadonlyMap<string, ReadonlySet<string>>,
+  types: ReadonlyMap<string, string>,
+): SpatialNode {
+  const root = createSpatialNode(rootNode, pathToId, incomingEdgeNames, siblingEdgeNames);
+  const visitedSpatial = new Set<string>([rootNode.path]);
+  const stack = [root];
+
+  while (stack.length > 0) {
+    const { node, spatialNode, nodeClass } = stack.pop()!;
+    const elementIds = new Set<number>();
+    const visitedElements = new Set<string>();
+    const pendingChildren: typeof stack = [];
+
+    for (const [, child] of node.children) {
+      if (types.has(child.path)) continue;
+      const childCode = ifcClassCode(child);
+
+      if (childCode && SPATIAL_TYPES.has(childCode)) {
+        if (visitedSpatial.has(child.path)) continue;
+        visitedSpatial.add(child.path);
+        const childEntry = createSpatialNode(child, pathToId, incomingEdgeNames, siblingEdgeNames);
+        spatialNode.children.push(childEntry.spatialNode);
+        pendingChildren.push(childEntry);
+      } else {
+        if (nodeClass === 'IfcSpace' && isSpaceBoundaryRelationshipClass(childCode)) {
+          collectSpaceBoundaryElementIds(child, pathToId, elementIds);
+          continue;
+        }
+
+        collectElementIds(child, pathToId, elementIds, visitedElements, types);
+        if (nodeClass === 'IfcSpace') {
+          collectSpaceBoundaryElementIds(child, pathToId, elementIds);
+        }
+      }
+      // Geometry-only children (Body, Axis, etc.) are skipped
+    }
+
+    spatialNode.elements = [...elementIds];
+    for (let i = pendingChildren.length - 1; i >= 0; i--) {
+      stack.push(pendingChildren[i]);
+    }
+  }
+
+  return root.spatialNode;
+}
+
+/**
+ * Populate lookup maps by traversing the spatial hierarchy iteratively.
  */
 function populateMaps(
-  node: SpatialNode,
-  currentStorey: number | null,
-  currentBuilding: number | null,
-  currentSite: number | null,
+  root: SpatialNode,
+  initialStorey: number | null,
+  initialBuilding: number | null,
+  initialSite: number | null,
   byStorey: Map<number, Set<number>>,
   byBuilding: Map<number, Set<number>>,
   bySite: Map<number, Set<number>>,
@@ -227,61 +245,69 @@ function populateMaps(
   storeyElevations: Map<number, number>,
   elementToStorey: Map<number, number>
 ): void {
-  // Update current context based on node type
-  if (node.type === IfcTypeEnum.IfcBuildingStorey) {
-    currentStorey = node.expressId;
-    if (node.elevation !== undefined) {
-      storeyElevations.set(node.expressId, node.elevation);
+  const stack: Array<{
+    node: SpatialNode;
+    storey: number | null;
+    building: number | null;
+    site: number | null;
+  }> = [{ node: root, storey: initialStorey, building: initialBuilding, site: initialSite }];
+
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    const { node } = frame;
+    let currentStorey = frame.storey;
+    let currentBuilding = frame.building;
+    let currentSite = frame.site;
+
+    // Update current context based on node type
+    if (node.type === IfcTypeEnum.IfcBuildingStorey) {
+      currentStorey = node.expressId;
+      if (node.elevation !== undefined) {
+        storeyElevations.set(node.expressId, node.elevation);
+      }
+      byStorey.set(node.expressId, new Set());
+      // The storey's spaces are child nodes, not elements it contains, so they would sit on no storey. The STEP
+      // builder maps them to it all the same (a selected space must resolve its storey, and a room list
+      // reads a room's level through it); IFCX does too.
+      for (const child of node.children) {
+        if (isSpaceLikeSpatialType(child.type)) elementToStorey.set(child.expressId, node.expressId);
+      }
+    } else if (node.type === IfcTypeEnum.IfcBuilding) {
+      currentBuilding = node.expressId;
+      byBuilding.set(node.expressId, new Set());
+    } else if (node.type === IfcTypeEnum.IfcSite) {
+      currentSite = node.expressId;
+      bySite.set(node.expressId, new Set());
+    } else if (node.type === IfcTypeEnum.IfcSpace) {
+      // buildSpatialNode already deduplicated this room. Keep the lookup
+      // independent of the tree's mutable elements array.
+      bySpace.set(node.expressId, node.elements.slice());
     }
-    byStorey.set(node.expressId, new Set());
-    // The storey's spaces are child nodes, not elements it contains, so they would sit on no storey. The STEP
-    // builder maps them to it all the same (a selected space must resolve its storey, and a room list
-    // reads a room's level through it); IFCX does too.
-    for (const child of node.children) {
-      if (isSpaceLikeSpatialType(child.type)) elementToStorey.set(child.expressId, node.expressId);
+
+    // A space nested in another space is on the storey around them both (#14643).
+    // A storey that lists it directly wins.
+    if (currentStorey !== null && isSpaceLikeSpatialType(node.type) && !elementToStorey.has(node.expressId)) {
+      elementToStorey.set(node.expressId, currentStorey);
     }
-  } else if (node.type === IfcTypeEnum.IfcBuilding) {
-    currentBuilding = node.expressId;
-    byBuilding.set(node.expressId, new Set());
-  } else if (node.type === IfcTypeEnum.IfcSite) {
-    currentSite = node.expressId;
-    bySite.set(node.expressId, new Set());
-  } else if (node.type === IfcTypeEnum.IfcSpace) {
-    // buildSpatialNode already deduplicated this room. Keep the lookup
-    // independent of the tree's mutable elements array.
-    bySpace.set(node.expressId, node.elements.slice());
-  }
 
-  // A space nested in another space is on the storey around them both (#14643).
-  // A storey that lists it directly wins.
-  if (currentStorey !== null && isSpaceLikeSpatialType(node.type) && !elementToStorey.has(node.expressId)) {
-    elementToStorey.set(node.expressId, currentStorey);
-  }
+    const storey = currentStorey === null ? undefined : byStorey.get(currentStorey);
+    const building = currentBuilding === null ? undefined : byBuilding.get(currentBuilding);
+    const site = currentSite === null ? undefined : bySite.get(currentSite);
+    for (const elementId of node.elements) {
+      storey?.add(elementId);
+      building?.add(elementId);
+      site?.add(elementId);
+      if (currentStorey !== null) elementToStorey.set(elementId, currentStorey);
+    }
 
-  const storey = currentStorey === null ? undefined : byStorey.get(currentStorey);
-  const building = currentBuilding === null ? undefined : byBuilding.get(currentBuilding);
-  const site = currentSite === null ? undefined : bySite.get(currentSite);
-  for (const elementId of node.elements) {
-    storey?.add(elementId);
-    building?.add(elementId);
-    site?.add(elementId);
-    if (currentStorey !== null) elementToStorey.set(elementId, currentStorey);
-  }
-
-  // Recurse to children
-  for (const child of node.children) {
-    populateMaps(
-      child,
-      currentStorey,
-      currentBuilding,
-      currentSite,
-      byStorey,
-      byBuilding,
-      bySite,
-      bySpace,
-      storeyElevations,
-      elementToStorey
-    );
+    for (let i = node.children.length - 1; i >= 0; i--) {
+      stack.push({
+        node: node.children[i],
+        storey: currentStorey,
+        building: currentBuilding,
+        site: currentSite,
+      });
+    }
   }
 }
 
@@ -314,26 +340,33 @@ function createEmptyHierarchy(): SpatialHierarchy {
 }
 
 function collectElementIds(
-  node: ComposedNode,
+  root: ComposedNode,
   pathToId: Map<string, number>,
   elementIds: Set<number>,
   visited: Set<string>,
   types: ReadonlyMap<string, string>,
 ): void {
-  if (visited.has(node.path) || types.has(node.path)) return;
-  visited.add(node.path);
+  const stack: ComposedNode[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (visited.has(node.path) || types.has(node.path)) continue;
+    visited.add(node.path);
 
-  const code = ifcClassCode(node);
-  if (code) {
-    if (SPATIAL_TYPES.has(code) || isSpaceBoundaryRelationshipClass(code)) return;
-    const elementId = pathToId.get(node.path);
-    if (elementId !== undefined) {
-      elementIds.add(elementId);
+    const code = ifcClassCode(node);
+    if (code) {
+      if (SPATIAL_TYPES.has(code) || isSpaceBoundaryRelationshipClass(code)) continue;
+      const elementId = pathToId.get(node.path);
+      if (elementId !== undefined) {
+        elementIds.add(elementId);
+      }
     }
-  }
 
-  for (const child of node.children.values()) {
-    collectElementIds(child, pathToId, elementIds, visited, types);
+    if (node.children.size > 0) {
+      const children = [...node.children.values()];
+      for (let i = children.length - 1; i >= 0; i--) {
+        stack.push(children[i]);
+      }
+    }
   }
 }
 

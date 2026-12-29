@@ -1,11 +1,48 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { ATTR, type ComposedNode, type UsdTransform } from './types.js';
+import { ATTR, type ComposedNode, type UsdMesh, type UsdTransform } from './types.js';
 import { POINTCLOUD_ATTR_KEYS } from '@ifc-lite/pointcloud/ifcx';
 import { getNodeLineage, type TraversalFrame } from './traversal.js';
 import { ImportWriter } from './imported-wire.js';
 import { isOccurrenceOf } from './param/type-node.js';
+
+function isNumericArray(value: unknown): value is readonly number[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'number');
+}
+
+function isNumericRows(value: unknown): value is readonly (readonly number[])[] {
+  return Array.isArray(value) && value.every(isNumericArray);
+}
+
+function isUsdMesh(value: unknown): value is UsdMesh {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const raw = value as Record<string, unknown>;
+  if (!isNumericRows(raw.points)) return false;
+  if (raw.faceVertexIndices !== undefined && !isNumericArray(raw.faceVertexIndices)) return false;
+  if (raw.faceVertexCounts !== undefined && !isNumericArray(raw.faceVertexCounts)) return false;
+  if (raw.normals !== undefined && !isNumericRows(raw.normals)) return false;
+  return true;
+}
+
+/** Validate `usd::usdgeom::mesh` structure before advertising or serializing it. */
+export function validUsdMesh(value: unknown): UsdMesh | undefined {
+  return isUsdMesh(value) ? value : undefined;
+}
+
+function validDiffuseColor(value: unknown): readonly [number, number, number] | undefined {
+  if (!Array.isArray(value) || value.length < 3) return undefined;
+  const [r, g, b] = value;
+  return typeof r === 'number' && Number.isFinite(r)
+    && typeof g === 'number' && Number.isFinite(g)
+    && typeof b === 'number' && Number.isFinite(b)
+    ? [r, g, b]
+    : undefined;
+}
+
+function validOpacity(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 1;
+}
 
 /** Snapshot ordered source edges. This enumerates source, never geometry work. */
 export function sourceGraph(
@@ -41,16 +78,16 @@ export function writeNodeSource(
   const customData = node.attributes.get('customdata') as { originalStepInstance?: unknown } | undefined;
   const original = isTypePart ? TYPE_INSTANCE : customData?.originalStepInstance;
   const visibility = (node.attributes.get(ATTR.VISIBILITY) as { visibility?: unknown } | undefined)?.visibility;
-  const diffuse = node.attributes.get(ATTR.DIFFUSE_COLOR) as number[] | undefined;
-  const opacity = node.attributes.get(ATTR.OPACITY) as number | undefined;
+  const diffuse = validDiffuseColor(node.attributes.get(ATTR.DIFFUSE_COLOR));
+  const opacity = validOpacity(node.attributes.get(ATTR.OPACITY));
   const matrix = (node.attributes.get(ATTR.TRANSFORM) as UsdTransform | undefined)?.transform;
   writer.u32(isTypePart || pathToId.get(node.path) !== undefined ? 1 : 0)
     .optionalString(typeof original === 'string' ? original : undefined)
     .optionalString(typeof visibility === 'string' ? visibility : undefined).u32(diffuse ? 1 : 0);
   if (diffuse) writer.values([diffuse[0], diffuse[1], diffuse[2]]);
-  writer.f64(opacity ?? 1).u32(matrix ? 1 : 0);
+  writer.f64(opacity).u32(matrix ? 1 : 0);
   if (matrix) writer.matrix(matrix);
-  writer.u32(!isType && (hasEvaluatedMesh || node.attributes.get(ATTR.MESH)) ? 1 : 0);
+  writer.u32(!isType && (hasEvaluatedMesh || isUsdMesh(node.attributes.get(ATTR.MESH))) ? 1 : 0);
   writer.u32(!isType && [...POINTCLOUD_ATTR_KEYS].some(key => node.attributes.has(key)) ? 1 : 0);
 }
 
@@ -58,9 +95,11 @@ export function writeNodeSource(
 export function resolveImportedColor(frame: TraversalFrame): [number, number, number, number] | null {
   const lineage = getNodeLineage(frame);
   for (let i = lineage.length - 1; i >= 0; i--) {
-    const diffuse = lineage[i].attributes.get(ATTR.DIFFUSE_COLOR) as number[] | undefined;
-    const opacity = lineage[i].attributes.get(ATTR.OPACITY) as number | undefined;
-    if (diffuse) { const [r, g, b] = diffuse; return [r, g, b, opacity ?? 1]; }
+    const diffuse = validDiffuseColor(lineage[i].attributes.get(ATTR.DIFFUSE_COLOR));
+    if (diffuse) {
+      const opacity = validOpacity(lineage[i].attributes.get(ATTR.OPACITY));
+      return [diffuse[0], diffuse[1], diffuse[2], opacity];
+    }
   }
   return null;
 }

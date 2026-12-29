@@ -7,6 +7,7 @@
  * geometry splitting (#14770), through the canonical PR #14831 readback APIs.
  */
 
+import { fileScene } from '@/lib/file-scene';
 import type { MeshData } from '@ifc-lite/geometry';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import {
@@ -133,9 +134,9 @@ export function resolveZoneMeshPieces(globalId: number, loaded: ZoneStoredPieces
     const ref = state.resolveGlobalIdFromModels(globalId) ?? resolveEntityRef(globalId);
     flat = ref?.modelId && loaded.flatMeshesByModel.has(ref.modelId)
       ? loaded.piecesByGlobalId.get(globalId)
-      : scene?.getMeshDataPieces(globalId);
+      : scene && fileScene(scene).getMeshDataPieces(globalId);
   } else {
-    flat = scene?.getMeshDataPieces(globalId);
+    flat = scene && fileScene(scene).getMeshDataPieces(globalId);
   }
   const instanced = scene?.getInstancedMeshDataPieces?.(globalId);
   const hasFlat = Boolean(flat && flat.length > 0);

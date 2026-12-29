@@ -37,6 +37,7 @@ fn edge(a: usize, b: usize) -> Edge {
 /// Normalise only consecutive and closing coordinate duplicates, exactly as
 /// safe_earcut does. Retain collinear corners and distinct nearly equal points.
 /// `original` supplies an index remap, never a floating-point coordinate lookup.
+#[cold] #[inline(never)]
 fn normalized_ring(data: &[f64], start: usize, end: usize) -> Vec<usize> {
     let mut original = Vec::with_capacity((end - start).min(MAX_RECOVERY_VERTICES));
     for i in start..end {
@@ -66,6 +67,7 @@ fn ring_len(data: &[f64], start: usize, end: usize) -> usize {
     count - usize::from(count > 1 && point(data, start) == point(data, end - 1))
 }
 
+#[cold] #[inline(never)]
 fn contains(p: [f64; 2], ring: &[usize], data: &[f64]) -> bool {
     let mut inside = false;
     for i in 0..ring.len() {
@@ -82,6 +84,7 @@ fn contains(p: [f64; 2], ring: &[usize], data: &[f64]) -> bool {
 
 /// Decline malformed profiles rather than reinterpret safe_earcut's outside
 /// rings (separate polygons), straddlers, touching rings or nested holes.
+#[cold] #[inline(never)]
 fn simple_domain(rings: &[Vec<usize>], data: &[f64]) -> bool {
     let edges: Vec<Edge> = rings
         .iter()
@@ -127,6 +130,7 @@ fn simple_domain(rings: &[Vec<usize>], data: &[f64]) -> bool {
 /// A CCW planar cap has every boundary edge once and every other edge once
 /// each way. Requiring the COMPLETE edge set also rejects extra boundaries,
 /// duplicate faces, zero-area triangles and a missing disconnected region.
+#[cold] #[inline(never)]
 fn complete_cap(indices: &[usize], rings: &[Vec<usize>], data: &[f64]) -> bool {
     if !indices.len().is_multiple_of(3) {
         return false;
@@ -168,6 +172,7 @@ fn complete_cap(indices: &[usize], rings: &[Vec<usize>], data: &[f64]) -> bool {
 /// is finite and positive in f64, but at least one is zero/reversed after the
 /// mesh's local f32 cast. Nonfinite casts are unsupported, not a repair trigger.
 /// This selects a bounded retry; it does not certify later placement or RTC.
+#[cold] #[inline(never)]
 fn unrepresentable_face(data: &[f64], indices: &[usize]) -> Option<bool> {
     if !indices.len().is_multiple_of(3) {
         return None;
@@ -192,91 +197,82 @@ fn unrepresentable_face(data: &[f64], indices: &[usize]) -> Option<bool> {
     Some(found)
 }
 
-/// A short single rim can have a string of straight corners after the f32
-/// cast. Clipping an ear between three of them (or filtering its middle
-/// corner) loses an edge that the side walls still use (#14671). Try a fan
-/// from an existing corner, keeping every boundary subdivision. Require the
-/// same simple domain and orientation in both precisions. No new vertices.
+fn stored_point(data: &[f64], i: usize) -> [f64; 2] { [f64::from(data[2 * i] as f32), f64::from(data[2 * i + 1] as f32)] }
+
+fn tri_height_sq(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> (f64, f64) {
+    let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let edge = |p: [f64; 2], q: [f64; 2]| { let (dx, dy) = (p[0] - q[0], p[1] - q[1]); dx * dx + dy * dy };
+    let span = edge(a, b).max(edge(b, c)).max(edge(c, a));
+    (area * area / span, span)
+}
+
+/// Try a fan from an existing corner on a straight single rim (#14671).
+#[inline(never)]
 fn recover_straight_rim(data: &[f64], indices: &[usize]) -> Option<Vec<usize>> {
-    // At most 32 distinct corners and a repeated closing point. Keep the
-    // common case free of allocations and exact-predicate calls.
     let n = data.len() / 2;
-    if !(4..=33).contains(&n) || indices.is_empty() {
-        return None;
-    }
+    if !(4..=33).contains(&n) || indices.is_empty() { return None; }
     let count = ring_len(data, 0, n);
-    if !(4..=32).contains(&count) || indices.len() > 3 * (count - 2) {
-        return None;
-    }
-    if !indices.len().is_multiple_of(3) || indices.iter().any(|&i| i >= n) {
-        return None;
-    }
-    let stored = |i| point(data, i).map(|v| f64::from(v as f32));
-    // An ear may still have positive area but be so shallow that
-    // cleanup loses it. Compare squared height to squared span in the
-    // profile's own units. A 65536:1 aspect ratio only triggers a search.
+    if !(4..=32).contains(&count) || indices.len() > 3 * (count - 2)
+        || !indices.len().is_multiple_of(3) || indices.iter().any(|&i| i >= n)
+    { return None; }
     const ASPECT: f64 = 65536.0;
-    let shape = |[a, b, c]: [[f64; 2]; 3]| {
-        let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-        let edge = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2);
-        let span = edge(a, b).max(edge(b, c)).max(edge(c, a));
-        (area * area / span, span)
-    };
     let mut height_sq = 0.0;
     if indices.len() == 3 * (count - 2) {
         let mut thin = false;
         height_sq = f64::INFINITY;
         for &tri in indices.as_chunks::<3>().0 {
-            let (h, span) = shape(tri.map(stored));
+            let (h, span) = tri_height_sq(stored_point(data, tri[0]), stored_point(data, tri[1]), stored_point(data, tri[2]));
             thin |= h * ASPECT * ASPECT < span;
             height_sq = height_sq.min(h);
         }
         if !thin { return None; }
     }
+    search_straight_rim(data, n, count, height_sq)
+}
+
+#[cold] #[inline(never)]
+fn search_straight_rim(data: &[f64], n: usize, count: usize, mut height_sq: f64) -> Option<Vec<usize>> {
     let ring = normalized_ring(data, 0, n);
-    let rounded: Vec<_> = (0..n).flat_map(stored).collect();
-    if !rounded.iter().all(|v| v.is_finite())
-        || !simple_domain(std::slice::from_ref(&ring), data)
-        || !simple_domain(std::slice::from_ref(&ring), &rounded)
-    {
+    let mut rounded = Vec::with_capacity(2 * n);
+    for i in 0..n {
+        let p = stored_point(data, i);
+        if !p[0].is_finite() || !p[1].is_finite() { return None; }
+        rounded.push(p[0]);
+        rounded.push(p[1]);
+    }
+    if !simple_domain(std::slice::from_ref(&ring), data) || !simple_domain(std::slice::from_ref(&ring), &rounded) {
         return None;
     }
-    // Only recover a straight boundary, never a collapsed step or hole.
     let at = |i: usize| ring[i % count];
-    if !(0..count).any(|i| orientation(stored(at(i)), stored(at(i + 1)), stored(at(i + 2))) == 0) {
+    if !(0..count).any(|i| orientation(stored_point(data, at(i)), stored_point(data, at(i + 1)), stored_point(data, at(i + 2))) == 0) {
         return None;
     }
     let mut best = None;
     for root in 0..count {
         let mut fan = Vec::with_capacity(3 * (count - 2));
         let mut minimum = f64::INFINITY;
-        let clockwise = orientation(stored(at(root)), stored(at(root + 1)), stored(at(root + 2))) < 0;
+        let clockwise = orientation(stored_point(data, at(root)), stored_point(data, at(root + 1)), stored_point(data, at(root + 2))) < 0;
         for k in 1..count - 1 {
             let mut tri = [at(root), at(root + k), at(root + k + 1)];
-            if clockwise {
-                tri.swap(1, 2);
-            }
-            minimum = minimum.min(shape(tri.map(stored)).0);
-            fan.extend(tri);
+            if clockwise { tri.swap(1, 2); }
+            minimum = minimum.min(tri_height_sq(stored_point(data, tri[0]), stored_point(data, tri[1]), stored_point(data, tri[2])).0);
+            fan.extend_from_slice(&tri);
         }
         if minimum > height_sq && complete_cap(&fan, std::slice::from_ref(&ring), data)
             && unrepresentable_face(data, &fan) == Some(false)
-        {
-            height_sq = minimum;
-            best = Some(fan);
-        }
+        { height_sq = minimum; best = Some(fan); }
     }
     best
 }
 
-pub(super) fn recover_missing_boundaries(
-    data: &[f64],
-    holes: &[usize],
-    earcut: &[usize],
-) -> Option<Vec<usize>> {
-    if holes.is_empty() {
-        return recover_straight_rim(data, earcut);
-    }
+#[inline(never)]
+pub(super) fn recover_missing_boundaries(data: &[f64], holes: &[usize], earcut: &[usize]) -> Option<Vec<usize>> {
+    if holes.is_empty() { return recover_straight_rim(data, earcut); }
+    recover_holed_boundaries(data, holes, earcut)
+}
+
+#[cold] #[inline(never)]
+fn recover_holed_boundaries(data: &[f64], holes: &[usize], earcut: &[usize]) -> Option<Vec<usize>> {
     let mut count = 0usize;
     let mut start = 0;
     for end in holes.iter().copied().chain(std::iter::once(data.len() / 2)) {

@@ -30,7 +30,17 @@ pub(crate) fn cut(
     {
         return execute(host, ctx, id, quality);
     }
+    cut_paired(host, ctx, id, quality)
+}
 
+#[cold]
+#[inline(never)]
+fn cut_paired(
+    host: Mesh,
+    ctx: &VoidContext,
+    id: u32,
+    quality: TessellationQuality,
+) -> NumericalOutcome {
     let mut first = execute(host.clone(), ctx, id, quality);
     let Ok(mesh) = &first.result else {
         return first;
@@ -73,6 +83,8 @@ pub(crate) fn cut(
     first
 }
 
+#[cold]
+#[inline(never)]
 fn balanced_overlap(mesh: &Mesh) -> bool {
     let edges = EdgeLedger::build(mesh, VertexKey::BitsZeroFolded, Degenerate::Reject);
     edges.directed_closed() && !edges.strictly_paired()
@@ -81,6 +93,8 @@ fn balanced_overlap(mesh: &Mesh) -> bool {
 // A georeferenced placement may not fit in f32. Reject any displacement
 // beyond half a reconcile cell, merged corner or reversed face. Reframing
 // does not change indices, crease normals, or the host's placement metadata.
+#[cold]
+#[inline(never)]
 fn reframe(mut mesh: Mesh, origin: [f64; 3]) -> Option<Mesh> {
     let old = mesh.positions.clone();
     let mut prior = FxHashMap::default();
@@ -96,20 +110,26 @@ fn reframe(mut mesh: Mesh, origin: [f64; 3]) -> Option<Mesh> {
                 return None;
             }
         }
-        if prior
-            .insert(bits_zero_folded(*point), source)
+        if ClippingProcessor::key_point_entry(&mut prior, bits_zero_folded(*point), source, true)
             .is_some_and(|p| p != source)
         {
             return None;
         }
     }
-    for face in mesh.indices.as_chunks::<3>().0 {
-        let normal = |positions: &[f32]| {
-            let points = positions.as_chunks::<3>().0;
-            let [a, b, c] = face.map(|i| points[i as usize].map(f64::from));
-            v3::tri_normal(a, b, c)
-        };
-        if v3::dot(normal(&old), normal(&mesh.positions)) <= 0.0 {
+    let old_pts = old.as_chunks::<3>().0;
+    let new_pts = mesh.positions.as_chunks::<3>().0;
+    let normal = |pts: &[[f32; 3]], face: [u32; 3]| {
+        let a = pts[face[0] as usize];
+        let b = pts[face[1] as usize];
+        let c = pts[face[2] as usize];
+        v3::tri_normal(
+            [f64::from(a[0]), f64::from(a[1]), f64::from(a[2])],
+            [f64::from(b[0]), f64::from(b[1]), f64::from(b[2])],
+            [f64::from(c[0]), f64::from(c[1]), f64::from(c[2])],
+        )
+    };
+    for &face in mesh.indices.as_chunks::<3>().0 {
+        if v3::dot(normal(old_pts, face), normal(new_pts, face)) <= 0.0 {
             return None;
         }
     }
@@ -118,6 +138,8 @@ fn reframe(mut mesh: Mesh, origin: [f64; 3]) -> Option<Mesh> {
     Some(mesh)
 }
 
+#[cold]
+#[inline(never)]
 fn restore(candidate: &Mesh, origin: [f64; 3], before: f64, original: &Mesh) -> Option<Mesh> {
     if !strict_closed_mesh(candidate) {
         return None;

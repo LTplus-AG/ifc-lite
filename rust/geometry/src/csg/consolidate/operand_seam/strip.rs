@@ -8,11 +8,13 @@
 //! two parallel axis-aligned rails qualify, so the new vertices are exactly
 //! on that edge even after f32 rounding. Never move an existing corner.
 
-use super::{clears_grid, v3, Mesh, MAX_FACES};
+use super::{clears_grid, scale_point, to_f64, v3, Mesh, MAX_FACES};
 
 type Point = [f32; 3];
 type Tri = [u32; 3];
 
+#[cold]
+#[inline(never)]
 pub(super) fn repair(mesh: &mut Mesh, scale: f32) {
     if !mesh.restored_needles.is_empty() || mesh.normals.len() != mesh.positions.len() {
         return;
@@ -23,10 +25,19 @@ pub(super) fn repair(mesh: &mut Mesh, scale: f32) {
     while i < mesh.triangle_count() && mesh.triangle_count() + 4 <= MAX_FACES {
         let points = mesh.positions.as_chunks::<3>().0;
         let mut tri = mesh.indices.as_chunks::<3>().0[i];
-        if !clears_grid(tri.map(|v| points[v as usize].map(|x| x * scale))) {
+        let scaled = [
+            scale_point(points[tri[0] as usize], scale),
+            scale_point(points[tri[1] as usize], scale),
+            scale_point(points[tri[2] as usize], scale),
+        ];
+        if !clears_grid(scaled) {
             for _ in 0..3 {
                 tri.rotate_left(1);
-                let [a, b, c] = tri.map(|v| points[v as usize]);
+                let [a, b, c] = [
+                    points[tri[0] as usize],
+                    points[tri[1] as usize],
+                    points[tri[2] as usize],
+                ];
                 let Some(axis) = (0..3).find(|&k| b[k] != c[k]) else {
                     continue;
                 };
@@ -43,119 +54,158 @@ pub(super) fn repair(mesh: &mut Mesh, scale: f32) {
     }
 }
 
-fn subdivide(mesh: &Mesh, scale: f32, axis: usize, [a, b, c]: [Point; 3]) -> Option<Mesh> {
-    let points = mesh.positions.as_chunks::<3>().0;
+struct StripRails {
+    strip: [usize; 3],
+    strip_len: usize,
+    lo: u32,
+    hi: u32,
+    right: [u32; 3],
+    right_len: usize,
+}
+
+#[cold] #[inline(never)]
+fn collect_rails(points: &[Point], faces: &[Tri], axis: usize, [a, b, c]: [Point; 3]) -> Option<StripRails> {
     let p = |v: u32| points[v as usize];
     let z = |v: u32| p(v)[axis];
-    let along = |v, base: Point| (0..3).all(|k| k == axis || p(v)[k] == base[k]);
-    let faces = mesh.indices.as_chunks::<3>().0;
-    let mut strip = Vec::new();
-    let mut left = Vec::new();
-    let mut right = Vec::new();
+    let along = |v: u32, base: Point| (0..3).all(|k| k == axis || p(v)[k] == base[k]);
+    let (mut strip, mut strip_len) = ([0usize; 3], 0usize);
+    let (mut left, mut left_len) = ([0u32; 2], 0usize);
+    let (mut right, mut right_len) = ([0u32; 3], 0usize);
     for (i, &tri) in faces.iter().enumerate() {
-        if !tri.iter().all(|&v| along(v, a) || along(v, b)) {
-            continue;
-        }
-        if strip.len() == 3 {
-            return None;
-        }
-        strip.push(i);
+        if !tri.iter().all(|&v| along(v, a) || along(v, b)) { continue; }
+        if strip_len == 3 { return None; }
+        strip[strip_len] = i;
+        strip_len += 1;
         for v in tri {
-            let rail = if along(v, a) { &mut left } else { &mut right };
-            if !rail.iter().any(|&u| p(u) == p(v)) {
-                rail.push(v);
+            if along(v, a) {
+                if !left[..left_len].iter().any(|&u| p(u) == p(v)) {
+                    if left_len == 2 { return None; }
+                    left[left_len] = v;
+                    left_len += 1;
+                }
+            } else if !right[..right_len].iter().any(|&u| p(u) == p(v)) {
+                if right_len == 3 { return None; }
+                right[right_len] = v;
+                right_len += 1;
             }
         }
     }
-    if left.len() != 2 || !(2..=3).contains(&right.len()) || strip.len() != right.len() {
-        return None;
-    }
+    if left_len != 2 || !(2..=3).contains(&right_len) || strip_len != right_len { return None; }
+    // Stable sort for 2-element `left` and 2..=3-element `right` without
+    // monomorphising `slice::sort_by` (driftsort) in WASM.
     let direction = (c[axis] - b[axis]).signum();
-    let order = |&u: &u32, &v: &u32| (z(u) * direction).total_cmp(&(z(v) * direction));
-    left.sort_by(order);
-    right.sort_by(order);
+    let greater = |u: u32, v: u32| (z(u) * direction).total_cmp(&(z(v) * direction)).is_gt();
+    if greater(left[0], left[1]) { left.swap(0, 1); }
+    if greater(right[0], right[1]) { right.swap(0, 1); }
+    if right_len == 3 && greater(right[1], right[2]) {
+        right.swap(1, 2);
+        if greater(right[0], right[1]) { right.swap(0, 1); }
+    }
     let (lo, hi) = (left[0], left[1]);
-    if (z(right[0]) - z(lo)) * direction < 0.0 || (z(hi) - z(*right.last()?)) * direction < 0.0 {
+    let right_last = right[right_len - 1];
+    if (z(right[0]) - z(lo)) * direction < 0.0 || (z(hi) - z(right_last)) * direction < 0.0 {
         return None;
     }
-
     // Require the exact directed perimeter, cancelling internal edges.
-    let mut rim = vec![
-        (p(hi), p(lo)),
-        (p(lo), p(right[0])),
-        (p(*right.last()?), p(hi)),
-    ];
-    rim.extend(right.windows(2).map(|w| (p(w[0]), p(w[1]))));
-    let normal = |[u, v, w]: [Point; 3]| {
-        v3::tri_normal(u.map(f64::from), v.map(f64::from), w.map(f64::from))
-    };
+    let mut rim = [([0.0; 3], [0.0; 3]); 14];
+    rim[0] = (p(hi), p(lo));
+    rim[1] = (p(lo), p(right[0]));
+    rim[2] = (p(right_last), p(hi));
+    let mut rim_len = 3usize;
+    for pair in right[..right_len].windows(2) {
+        rim[rim_len] = (p(pair[0]), p(pair[1]));
+        rim_len += 1;
+    }
+    let normal = |[u, v, w]: [Point; 3]| v3::tri_normal(to_f64(u), to_f64(v), to_f64(w));
     let outward = normal([a, b, c]);
-    for &i in &strip {
-        let [u, v, w] = faces[i].map(p);
-        if v3::dot(outward, normal([u, v, w])) <= 0.0 {
-            return None;
-        }
+    for &i in &strip[..strip_len] {
+        let tri = faces[i];
+        let [u, v, w] = [p(tri[0]), p(tri[1]), p(tri[2])];
+        if v3::dot(outward, normal([u, v, w])) <= 0.0 { return None; }
         for edge in [(u, v), (v, w), (w, u)] {
-            if let Some(j) = rim.iter().position(|e| *e == edge) {
-                rim.swap_remove(j);
+            if let Some(j) = rim[..rim_len].iter().position(|e| *e == edge) {
+                rim_len -= 1;
+                rim[j] = rim[rim_len];
             } else {
-                rim.push((edge.1, edge.0));
+                rim[rim_len] = (edge.1, edge.0);
+                rim_len += 1;
             }
         }
     }
-    if !rim.is_empty() {
-        return None;
-    }
+    (rim_len == 0).then_some(StripRails { strip, strip_len, lo, hi, right, right_len })
+}
+
+#[cold] #[inline(never)]
+fn subdivide(mesh: &Mesh, scale: f32, axis: usize, tri_pts: [Point; 3]) -> Option<Mesh> {
+    let points = mesh.positions.as_chunks::<3>().0;
+    let faces = mesh.indices.as_chunks::<3>().0;
+    let rails = collect_rails(points, faces, axis, tri_pts)?;
+    let p = |v: u32| points[v as usize];
+    let z = |v: u32| p(v)[axis];
+    let (lo, hi) = (rails.lo, rails.hi);
+    let strip = &rails.strip[..rails.strip_len];
+    let right = &rails.right[..rails.right_len];
+    let right_last = right[right.len() - 1];
     // Find the other normal copy, including across a sharp crease.
-    let (other, [u, v, w]) = faces.iter().enumerate().find_map(|(i, &face)| {
-        let mut t = face;
-        t.rotate_left(face.iter().position(|&j| p(j) == p(lo))?);
-        (p(t[1]) == p(hi) && !strip.contains(&i)).then_some((i, t))
-    })?;
+    let mut twin = None;
+    for (i, &face) in faces.iter().enumerate() {
+        if let Some(pos) = face.iter().position(|&j| p(j) == p(lo)) {
+            let mut t = face;
+            t.rotate_left(pos);
+            if p(t[1]) == p(hi) && !strip.contains(&i) { twin = Some((i, t)); break; }
+        }
+    }
+    let (other, [u, v, w]) = twin?;
     let mut next = mesh.clone();
     let mut add = |xyz: Point, copy: u32| {
         let id = next.vertex_count() as u32;
-        next.positions.extend(xyz);
-        next.normals
-            .extend(mesh.normals.as_chunks::<3>().0[copy as usize]);
+        next.positions.extend_from_slice(&xyz);
+        next.normals.extend_from_slice(&mesh.normals.as_chunks::<3>().0[copy as usize]);
         id
     };
-    let mut side: Vec<Tri> = Vec::new();
-    let mut across: Vec<Tri> = Vec::new();
+    let (mut side, mut side_len) = ([[0u32; 3]; 5], 0usize);
+    let (mut across, mut across_len) = ([[0u32; 3]; 3], 0usize);
     let (mut l, mut r) = (lo, u);
     for pair in right.windows(2) {
         let (x, y) = (z(pair[0]), z(pair[1]));
         // Bias toward a flush end to avoid a new long needle there.
-        let t = if x == z(lo) {
-            0.25
-        } else if y == z(hi) {
-            0.75
-        } else {
-            0.5
-        };
+        let t = if x == z(lo) { 0.25 } else if y == z(hi) { 0.75 } else { 0.5 };
         let mut q = p(lo);
         q[axis] = (f64::from(x) + t * (f64::from(y) - f64::from(x))) as f32;
         let (s, n) = (add(q, lo), add(q, u));
-        side.extend([[l, pair[0], s], [s, pair[0], pair[1]]]);
-        across.push([r, n, w]);
+        side[side_len] = [l, pair[0], s];
+        side[side_len + 1] = [s, pair[0], pair[1]];
+        side_len += 2;
+        across[across_len] = [r, n, w];
+        across_len += 1;
         (l, r) = (s, n);
     }
-    side.push([l, *right.last()?, hi]);
-    across.push([r, v, w]);
+    side[side_len] = [l, right_last, hi];
+    side_len += 1;
+    across[across_len] = [r, v, w];
+    across_len += 1;
     let positions = next.positions.as_chunks::<3>().0;
-    for &tri in side.iter().chain(&across) {
-        if !clears_grid(tri.map(|j| positions[j as usize].map(|x| x * scale))) {
-            return None;
+    for tris in [&side[..side_len], &across[..across_len]] {
+        for &tri in tris {
+            if !clears_grid([
+                scale_point(positions[tri[0] as usize], scale),
+                scale_point(positions[tri[1] as usize], scale),
+                scale_point(positions[tri[2] as usize], scale),
+            ]) { return None; }
         }
     }
     // Replace in place so the outer scan cannot skip an unrelated ear.
     let out = next.indices.as_chunks_mut::<3>().0;
-    for i in strip {
-        out[i] = side.pop()?;
+    for &i in strip {
+        if side_len == 0 { return None; }
+        side_len -= 1;
+        out[i] = side[side_len];
     }
-    out[other] = across.pop()?;
-    next.indices
-        .extend(side.into_iter().chain(across).flatten());
+    if across_len == 0 { return None; }
+    across_len -= 1;
+    out[other] = across[across_len];
+    for &tri in &side[..side_len] { next.indices.extend_from_slice(&tri); }
+    for &tri in &across[..across_len] { next.indices.extend_from_slice(&tri); }
     next.plane_tags = None;
     Some(next)
 }

@@ -34,6 +34,7 @@ impl ClippingProcessor {
         Self::separate_placed(mesh, true);
     }
 
+    #[inline(never)]
     fn separate_placed(mesh: &mut Mesh, uncut: bool) {
         if mesh.triangle_count() + 2 > MAX_FACES
             || mesh.vertex_count() > 3 * MAX_FACES
@@ -56,16 +57,20 @@ impl ClippingProcessor {
 // Hard edges carry duplicate positions. Only distinct stored corners
 // can create an alias. On the uncut board even points separated by more
 // than one fine step can occupy the same millimetre cell.
+#[inline(never)]
 fn nearby_skins(mesh: &Mesh, uncut: bool) -> bool {
     let mut fine = FxHashMap::default();
     let mut first = FxHashMap::default();
     for &p in mesh.positions.as_chunks::<3>().0 {
-        if *fine.entry(FINE.point(p)).or_insert(p) != p {
+        if ClippingProcessor::key_point_entry(&mut fine, FINE.point(p), p, false).unwrap_or(p) != p {
             return true;
         }
-        let q = *first.entry(MILLIMETRE.point(p)).or_insert(p);
+        let q = ClippingProcessor::key_point_entry(&mut first, MILLIMETRE.point(p), p, false).unwrap_or(p);
         if p != q
-            && (uncut || (0..3).all(|k| (f64::from(p[k]) - f64::from(q[k])).abs() * 1e4 <= 1.0))
+            && (uncut
+                || ((f64::from(p[0]) - f64::from(q[0])).abs() * 1e4 <= 1.0
+                    && (f64::from(p[1]) - f64::from(q[1])).abs() * 1e4 <= 1.0
+                    && (f64::from(p[2]) - f64::from(q[2])).abs() * 1e4 <= 1.0))
         {
             return true;
         }
@@ -73,7 +78,10 @@ fn nearby_skins(mesh: &Mesh, uncut: bool) -> bool {
     false
 }
 
+#[cold]
+#[inline(never)]
 fn separate(mesh: &Mesh, uncut: bool) -> Option<Mesh> {
+    const FRACTIONS: [f64; 7] = [0.5, 0.25, 0.75, 0.375, 0.625, 0.125, 0.875];
     let mut changed = None;
     for grid in [FINE, MILLIMETRE] {
         let mut ledger = grid.ledger(changed.as_ref().unwrap_or(mesh), 1.0);
@@ -87,11 +95,15 @@ fn separate(mesh: &Mesh, uncut: bool) -> Option<Mesh> {
             }
             // Preserve the first valid constant-normal midpoint. When
             // blocked, try both sides of the edge in a fixed order.
-            let split = split_pair(next, 1.0, grid, &ledger)
-                || (uncut
-                    && [0.5, 0.25, 0.75, 0.375, 0.625, 0.125, 0.875]
-                        .into_iter()
-                        .any(|t| split_pair_at(next, 1.0, grid, &ledger, Some(t))));
+            let mut split = split_pair(next, 1.0, grid, &ledger);
+            if !split && uncut {
+                for t in FRACTIONS {
+                    if split_pair_at(next, 1.0, grid, &ledger, Some(t)) {
+                        split = true;
+                        break;
+                    }
+                }
+            }
             if !split {
                 return None;
             }
@@ -102,15 +114,14 @@ fn separate(mesh: &Mesh, uncut: bool) -> Option<Mesh> {
     // Local subdivisions cannot discard an isolated component. Keep all
     // shells of a finished product, and the single-shell rule after a cut.
     let expected = if uncut { shell_count(mesh) } else { 1 };
-    if !strict_closed_mesh(&next)
-        || shell_count(&next) != expected
-        || !is_watertight(&next)
-        || ![FINE, MILLIMETRE].into_iter().all(|grid| {
-            let ledger = grid.ledger(&next, 1.0);
-            !ledger.is_empty() && ledger.strictly_paired()
-        })
-    {
+    if !strict_closed_mesh(&next) || shell_count(&next) != expected || !is_watertight(&next) {
         return None;
+    }
+    for grid in [FINE, MILLIMETRE] {
+        let ledger = grid.ledger(&next, 1.0);
+        if ledger.is_empty() || !ledger.strictly_paired() {
+            return None;
+        }
     }
     // Every edit is a retriangulation with the same oriented perimeter.
     // Check the aggregate as well, using the stored f32 precision.
@@ -130,11 +141,18 @@ fn separate(mesh: &Mesh, uncut: bool) -> Option<Mesh> {
 // A welded endpoint may carry a different normal. Use each incident
 // face's own interpolation, rejecting a cancelling or non-finite blend.
 // The operand and final-cut paths only accept constant endpoint normals.
+#[cold]
+#[inline(never)]
 pub(super) fn split_normal(a: [f32; 3], b: [f32; 3], fraction: Option<f64>) -> Option<[f32; 3]> {
     if a == b {
         return Some(a);
     }
     let t = fraction?;
-    let blended = std::array::from_fn(|k| f64::from(a[k]) * (1.0 - t) + f64::from(b[k]) * t);
-    crate::math::v3::normalize(blended, 0.0).map(|n| n.map(|x| x as f32))
+    let w = 1.0 - t;
+    let blended = [
+        f64::from(a[0]) * w + f64::from(b[0]) * t,
+        f64::from(a[1]) * w + f64::from(b[1]) * t,
+        f64::from(a[2]) * w + f64::from(b[2]) * t,
+    ];
+    crate::math::v3::normalize(blended, 0.0).map(|n| [n[0] as f32, n[1] as f32, n[2] as f32])
 }

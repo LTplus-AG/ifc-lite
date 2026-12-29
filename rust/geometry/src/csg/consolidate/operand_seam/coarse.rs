@@ -6,50 +6,46 @@
 //! Use projected points for incidence alone. All edits are in file units.
 
 use super::{
-    clears_grid, repair_diagonals, Degenerate, EdgeLedger, Mesh, VertexKey, MAX_FACES, SNAP_GRID,
+    clears_grid, repair_diagonals, scale_point, to_f64, Degenerate, EdgeLedger, Mesh, VertexKey,
+    MAX_FACES, SNAP_GRID,
 };
 use crate::mesh_check::Key3;
 
 #[derive(Clone, Copy)]
 pub(super) struct Grid {
-    key: VertexKey,
+    per_unit: f64,
     origin: [f64; 3],
 }
 
-pub(super) const FINE: Grid = Grid {
-    key: VertexKey::GridMul(1e4),
-    origin: [0.0; 3],
-};
-pub(super) const MILLIMETRE: Grid = Grid {
-    key: VertexKey::GridMul(1e3),
-    ..FINE
-};
+pub(super) const FINE: Grid = Grid { per_unit: 1e4, origin: [0.0; 3] };
+pub(super) const MILLIMETRE: Grid = Grid { per_unit: 1e3, ..FINE };
 
 impl Grid {
     fn project(self, p: [f32; 3]) -> [f32; 3] {
-        std::array::from_fn(|k| (f64::from(p[k]) - self.origin[k]) as f32)
+        [
+            (f64::from(p[0]) - self.origin[0]) as f32,
+            (f64::from(p[1]) - self.origin[1]) as f32,
+            (f64::from(p[2]) - self.origin[2]) as f32,
+        ]
     }
 
+    #[inline(never)]
     pub(super) fn point(self, physical: [f32; 3]) -> Key3 {
-        self.key
-            .point(self.project(physical))
-            .expect("position grid")
+        let q = self.project(physical);
+        [
+            (f64::from(q[0]) * self.per_unit).round() as i64,
+            (f64::from(q[1]) * self.per_unit).round() as i64,
+            (f64::from(q[2]) * self.per_unit).round() as i64,
+        ]
     }
 
+    #[cold] #[inline(never)]
     pub(super) fn ledger(self, mesh: &Mesh, scale: f32) -> EdgeLedger {
-        let positions: Vec<_> = mesh
-            .positions
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .flat_map(|p| self.project(p.map(|x| x * scale)))
-            .collect();
-        EdgeLedger::build_raw(
-            &positions,
-            &mesh.indices,
-            self.key,
-            Degenerate::SkipTriangle,
-        )
+        let mut positions = Vec::with_capacity(mesh.positions.len());
+        for &p in mesh.positions.as_chunks::<3>().0 {
+            positions.extend_from_slice(&self.project(scale_point(p, scale)));
+        }
+        EdgeLedger::build_raw(&positions, &mesh.indices, VertexKey::GridMul(self.per_unit), Degenerate::SkipTriangle)
     }
 }
 
@@ -58,65 +54,50 @@ impl Grid {
 /// object space that shifts each axis by at most half a step. Probe both
 /// ends and the actual snapped centre. These checks are no guarantee
 /// for arbitrary rotations or every intermediate rounding.
+#[cold] #[inline(never)]
 pub(super) fn refine(mesh: &Mesh, scale: f64) -> Option<Mesh> {
-    if mesh.triangle_count() > MAX_FACES || mesh.vertex_count() > 3 * MAX_FACES {
-        return None;
-    }
+    if mesh.triangle_count() > MAX_FACES || mesh.vertex_count() > 3 * MAX_FACES { return None; }
     let (lo, hi) = mesh.bounds();
     let s = scale as f32;
-    let local = |mask: u8| Grid {
-        origin: std::array::from_fn(|k| {
-            let delta = if mask & (1 << k) == 0 {
-                -SNAP_GRID
-            } else {
-                SNAP_GRID
-            };
-            (f64::from(lo[k] * s) + f64::from(hi[k] * s) + delta) * 0.5
-        }),
+    let sum = [f64::from(lo[0] * s) + f64::from(hi[0] * s), f64::from(lo[1] * s) + f64::from(hi[1] * s), f64::from(lo[2] * s) + f64::from(hi[2] * s)];
+    let mut grids = [FINE; 11];
+    grids[1] = MILLIMETRE;
+    grids[2] = Grid {
+        origin: [
+            ((sum[0] * 0.5) / SNAP_GRID).round() * SNAP_GRID,
+            ((sum[1] * 0.5) / SNAP_GRID).round() * SNAP_GRID,
+            ((sum[2] * 0.5) / SNAP_GRID).round() * SNAP_GRID,
+        ],
         ..FINE
     };
-    let snapped = Grid {
-        origin: std::array::from_fn(|k| {
-            let centre = (f64::from(lo[k] * s) + f64::from(hi[k] * s)) * 0.5;
-            (centre / SNAP_GRID).round() * SNAP_GRID
-        }),
-        ..FINE
-    };
-    let grids = || {
-        [FINE, MILLIMETRE, snapped]
-            .into_iter()
-            .chain((0..8).map(local))
-    };
+    for mask in 0..8u8 {
+        let d0 = if mask & 1 == 0 { -SNAP_GRID } else { SNAP_GRID };
+        let d1 = if mask & 2 == 0 { -SNAP_GRID } else { SNAP_GRID };
+        let d2 = if mask & 4 == 0 { -SNAP_GRID } else { SNAP_GRID };
+        grids[3 + mask as usize] = Grid { origin: [(sum[0] + d0) * 0.5, (sum[1] + d1) * 0.5, (sum[2] + d2) * 0.5], ..FINE };
+    }
     let mut candidate: Option<Mesh> = None;
-    for grid in grids() {
+    for &grid in &grids {
         let current = candidate.as_ref().unwrap_or(mesh);
         let mut edges = grid.ledger(current, s);
-        if edges.strictly_paired() || !edges.directed_closed() {
-            continue;
-        }
+        if edges.strictly_paired() || !edges.directed_closed() { continue; }
         // Try a coplanar flip first. At a crease the shared edge can
         // instead be subdivided in both incident faces without flattening it.
         let mut next = current.clone();
         repair_diagonals(&mut next, scale, Some((grid, &edges)));
         edges = grid.ledger(&next, s);
-        while !edges.strictly_paired()
-            && next.triangle_count() + 2 <= MAX_FACES
-            && split_pair(&mut next, s, grid, &edges)
-        {
+        while !edges.strictly_paired() && next.triangle_count() + 2 <= MAX_FACES && split_pair(&mut next, s, grid, &edges) {
             edges = grid.ledger(&next, s);
         }
-        if !edges.is_empty() && edges.strictly_paired() {
-            candidate = Some(next);
-        }
+        if !edges.is_empty() && edges.strictly_paired() { candidate = Some(next); }
     }
     let next = candidate?;
     // A later flip must not trade one diagonal collision for another.
-    grids()
-        .all(|grid| {
-            let ledger = grid.ledger(&next, s);
-            !ledger.is_empty() && ledger.strictly_paired()
-        })
-        .then_some(next)
+    for &grid in &grids {
+        let ledger = grid.ledger(&next, s);
+        if ledger.is_empty() || !ledger.strictly_paired() { return None; }
+    }
+    Some(next)
 }
 
 // Only split a two-sided edge whose endpoints and both apexes have
@@ -126,91 +107,74 @@ pub(super) fn split_pair(mesh: &mut Mesh, scale: f32, grid: Grid, edges: &EdgeLe
     split_pair_at(mesh, scale, grid, edges, None)
 }
 
+#[cold] #[inline(never)]
 pub(super) fn split_pair_at(
-    mesh: &mut Mesh,
-    scale: f32,
-    grid: Grid,
-    edges: &EdgeLedger,
-    fraction: Option<f64>,
+    mesh: &mut Mesh, scale: f32, grid: Grid, edges: &EdgeLedger, fraction: Option<f64>,
 ) -> bool {
-    if (fraction.is_none() && !mesh.restored_needles.is_empty())
-        || mesh.normals.len() != mesh.positions.len()
-    {
+    if (fraction.is_none() && !mesh.restored_needles.is_empty()) || mesh.normals.len() != mesh.positions.len() {
         return false;
     }
     let points = mesh.positions.as_chunks::<3>().0;
     let normals = mesh.normals.as_chunks::<3>().0;
     let p = |i: u32| points[i as usize];
-    let physical = |q: [f32; 3]| q.map(|x| x * scale);
-    let key = |q| grid.point(physical(q));
+    let physical = |q: [f32; 3]| scale_point(q, scale);
+    let key = |q: [f32; 3]| grid.point(physical(q));
     let faces = mesh.indices.as_chunks::<3>().0;
     for (i, &face) in faces.iter().enumerate() {
         let mut first = face;
         for _ in 0..3 {
             first.rotate_left(1);
             let [a, b, c] = first;
-            let (ka, kb, kc) = (key(p(a)), key(p(b)), key(p(c)));
-            if ka == kb || kc == ka || kc == kb || edges.directed_uses(ka, kb).0 < 2 {
-                continue;
+            let (pa, pb, pc) = (p(a), p(b), p(c));
+            let (ka, kb, kc) = (key(pa), key(pb), key(pc));
+            if ka == kb || kc == ka || kc == kb || edges.directed_uses(ka, kb).0 < 2 { continue; }
+            let mut twin = None;
+            for (j, &t) in faces.iter().enumerate().skip(i + 1) {
+                if let Some(pos) = t.iter().position(|&k| p(k) == pb) {
+                    let mut other = t;
+                    other.rotate_left(pos);
+                    if p(other[1]) == pa { twin = Some((j, other)); break; }
+                }
             }
-            let Some((j, [u, v, d])) = faces.iter().enumerate().skip(i + 1).find_map(|(j, &t)| {
-                let mut other = t;
-                other.rotate_left(t.iter().position(|&k| p(k) == p(b))?);
-                (p(other[1]) == p(a)).then_some((j, other))
-            }) else {
-                continue;
-            };
+            let Some((j, [u, v, d])) = twin else { continue };
             // Only i and j are replaced. All other triangle numbers survive.
-            if [ka, kb, kc].contains(&key(p(d)))
-                || [i, j]
-                    .iter()
-                    .any(|&t| mesh.restored_needles.contains(&(t as u32)))
-            {
-                continue;
-            }
-            let x = p(a).map(f64::from);
-            let y = p(b).map(f64::from);
-            let mid: [f32; 3] = std::array::from_fn(|k| match fraction {
-                None => x[k].midpoint(y[k]) as f32,
-                Some(t) => (x[k] + t * (y[k] - x[k])) as f32,
-            });
+            let pd = p(d);
+            let kd = key(pd);
+            if kd == ka || kd == kb || kd == kc
+                || mesh.restored_needles.contains(&(i as u32))
+                || mesh.restored_needles.contains(&(j as u32))
+            { continue; }
+            let (x, y) = (to_f64(pa), to_f64(pb));
+            let mid = match fraction {
+                None => [x[0].midpoint(y[0]) as f32, x[1].midpoint(y[1]) as f32, x[2].midpoint(y[2]) as f32],
+                Some(t) => [(x[0] + t * (y[0] - x[0])) as f32, (x[1] + t * (y[1] - x[1])) as f32, (x[2] + t * (y[2] - x[2])) as f32],
+            };
             // A crease needs an exactly collinear point. On a flat patch
             // f32 rounding may instead leave it inside the same two faces.
-            if points.iter().any(|&q| key(q) == key(mid))
-                || !inside_pair(
-                    [x, y, p(c).map(f64::from), p(d).map(f64::from)],
-                    mid.map(f64::from),
-                )
-            {
+            let kmid = key(mid);
+            if points.iter().any(|&q| key(q) == kmid) || !inside_pair([x, y, to_f64(pc), to_f64(pd)], to_f64(mid)) {
                 continue;
             }
-            if ![
-                [p(a), mid, p(c)],
-                [mid, p(b), p(c)],
-                [p(u), mid, p(d)],
-                [mid, p(v), p(d)],
-            ]
-            .iter()
-            .all(|tri| clears_grid(tri.map(physical)))
-            {
-                continue;
-            }
+            let (pm, ppa, ppb, ppc) = (physical(mid), physical(pa), physical(pb), physical(pc));
+            let (ppu, ppv, ppd) = (physical(p(u)), physical(p(v)), physical(pd));
+            if !clears_grid([ppa, pm, ppc]) || !clears_grid([pm, ppb, ppc])
+                || !clears_grid([ppu, pm, ppd]) || !clears_grid([pm, ppv, ppd])
+            { continue; }
             let m = mesh.vertex_count() as u32;
             let n = m + 1;
             // u is the copy of b, v the copy of a. Keep the sides independent.
-            let normal = |i: u32, j: u32| {
-                super::placed::split_normal(normals[i as usize], normals[j as usize], fraction)
-            };
-            let (Some(left), Some(right)) = (normal(a, b), normal(v, u)) else {
-                continue;
-            };
-            let copies = [left, right];
-            mesh.positions.extend([mid, mid].into_iter().flatten());
-            mesh.normals.extend(copies.into_iter().flatten());
+            let (Some(left), Some(right)) = (
+                super::placed::split_normal(normals[a as usize], normals[b as usize], fraction),
+                super::placed::split_normal(normals[v as usize], normals[u as usize], fraction),
+            ) else { continue };
+            mesh.positions.extend_from_slice(&mid);
+            mesh.positions.extend_from_slice(&mid);
+            mesh.normals.extend_from_slice(&left);
+            mesh.normals.extend_from_slice(&right);
             let out = mesh.indices.as_chunks_mut::<3>().0;
             out[i] = [a, m, c];
             out[j] = [u, n, d];
-            mesh.indices.extend([m, b, c, n, v, d]);
+            mesh.indices.extend_from_slice(&[m, b, c, n, v, d]);
             mesh.plane_tags = None;
             return true;
         }
@@ -218,21 +182,22 @@ pub(super) fn split_pair_at(
     false
 }
 
+#[cold] #[inline(never)]
 fn inside_pair([a, b, c, d]: [[f64; 3]; 4], mid: [f64; 3]) -> bool {
     use crate::kernel::{predicates::orient3d_explicit, Sign};
     use crate::math::v3;
-    if crate::kernel::retriangulate::projection_axis(&[a, mid, b]).is_none() {
-        return true;
-    }
+    if crate::kernel::retriangulate::projection_axis(&[a, mid, b]).is_none() { return true; }
     // The new fan must tile exactly the old planar perimeter. In particular
     // a rounded midpoint must not cross a short outside edge of a thin ear.
     let normal = v3::tri_normal(a, b, c);
-    orient3d_explicit(a, b, c, d) == Sign::Zero
-        && orient3d_explicit(a, b, c, mid) == Sign::Zero
-        && v3::dot(normal, v3::tri_normal(b, a, d)) > 0.0
-        && [(a, c), (c, b), (b, d), (d, a)]
-            .into_iter()
-            .all(|(u, v)| v3::dot(normal, v3::tri_normal(u, mid, v)) > 0.0)
+    if orient3d_explicit(a, b, c, d) != Sign::Zero
+        || orient3d_explicit(a, b, c, mid) != Sign::Zero
+        || v3::dot(normal, v3::tri_normal(b, a, d)) <= 0.0
+    { return false; }
+    for (u, v) in [(a, c), (c, b), (b, d), (d, a)] {
+        if v3::dot(normal, v3::tri_normal(u, mid, v)) <= 0.0 { return false; }
+    }
+    true
 }
 
 #[cfg(test)]

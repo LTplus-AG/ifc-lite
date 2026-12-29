@@ -5,7 +5,7 @@ use crate::processors::boolean::{BoundedPrismPlan, HalfSpacePlan};
 use crate::processors::BooleanClippingProcessor;
 use crate::{BoolOp, Mesh, Point3, Vector3};
 use ifc_lite_core::{DecodedEntity, IfcType};
-use std::collections::HashSet;
+use rustc_hash::FxHashSet;
 
 /// A meshed operand and whether its emptiness is explained: a loss already on
 /// record, or nothing there as authored (#14799).
@@ -16,7 +16,7 @@ pub(super) struct Walk {
     pub current: DecodedEntity,
     /// Nodes above `current`, outermost first.
     pub spine: Vec<DecodedEntity>,
-    pub seen: HashSet<u32>,
+    pub seen: FxHashSet<u32>,
     /// Shorter groups that still contain a cutter whose trial rejected this base.
     pub skip_batch_steps: usize,
     pub depth: u32,
@@ -28,7 +28,7 @@ pub(super) struct Walk {
 impl Walk {
     pub fn new(current: DecodedEntity, depth: u32, recorder: &BooleanClippingProcessor) -> Self {
         let (mark, doubts) = (recorder.failure_mark(), recorder.doubts());
-        Self { current, depth, mark, doubts, spine: Vec::new(), seen: HashSet::new(), skip_batch_steps: 0 }
+        Self { current, depth, mark, doubts, spine: Vec::new(), seen: FxHashSet::default(), skip_batch_steps: 0 }
     }
 
     /// Start applying the spine to `(mesh, empty_explained)`. `batched` is true

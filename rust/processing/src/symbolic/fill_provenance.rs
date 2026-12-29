@@ -15,7 +15,7 @@ pub(super) fn direct_fill_ids(items: &[DecodedEntity], single_representation: bo
         | IfcType::IfcEllipse | IfcType::IfcTrimmedCurve | IfcType::IfcLine)) {
         return HashSet::new();
     }
-    let mut seen = HashSet::new();
+    let mut seen = rustc_hash::FxHashSet::default();
     let mut repeated = HashSet::new();
     for item in items {
         if !seen.insert(item.id) { repeated.insert(item.id); }

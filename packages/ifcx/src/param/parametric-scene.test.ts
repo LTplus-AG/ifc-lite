@@ -139,6 +139,46 @@ it('ifcx-param#95 an overlay is part of what is evaluated', async () => {
   assert.deepEqual(await reach(model.parametric, 42, { width: 4 }, recorder().evaluator), [214]);
 });
 
+it('ifcx-param#95 a width edit can retain the occurrence finish without overriding the type depth', async () => {
+  const { scene, id } = await open();
+  const first = scene.occurrence(id('first'))!;
+  const own = Object.fromEntries([...first.own].map(input => [input, first.values[input]]));
+  const { evaluator, requests } = recorder();
+  assert.deepEqual(await reach(scene, first.expressId, { ...own, width: 0.9 }, evaluator), [Math.fround(100.9), 107]);
+  assert.deepEqual(JSON.parse(requests[0].valuesJson), { width: 0.9, depth: 0.5, finish: { ref: 'oak' } });
+  const sent = JSON.parse(requests[0].nodesJson) as Record<string, { attributes: Record<string, unknown> }>;
+  assert.equal(Object.hasOwn(sent.first.attributes, key('depth')), false);
+});
+
+it('ifcx-param#95 refuses undeclared preview inputs before dispatch, including Object prototype names', async () => {
+  const { scene, id } = await open();
+  const { evaluator, requests } = recorder();
+  for (const input of ['widht', 'constructor', '__proto__']) {
+    const result = await scene.evaluate(id('first'), { width: 3, [input]: 0.9 }, evaluator);
+    assert.equal(result.status, 'failed');
+    assert.equal(result.message, `Undeclared parametric input key ${input}`);
+  }
+  assert.equal(requests.length, 0);
+});
+
+it('ifcx-param#95 reports the same bake profile conflict before and during a preview', async () => {
+  for (const representations of [[], ['Body', 'Clearance']]) {
+    const { scene, id } = await open(nodes => {
+      nodes.set('other', {
+        path: 'other', children: { shared: 'first' },
+        attributes: { [ATTR.CLASS]: { code: 'IfcProject' }, 'ifcxparam::bakeProfile': { representations } },
+      });
+    });
+    const first = scene.occurrence(id('first'))!;
+    assert.equal(first.fault?.code, 'profileConflict');
+    const { evaluator, requests } = recorder();
+    assert.deepEqual(await scene.evaluate(first.expressId, {}, evaluator), { status: 'failed', ...first.fault });
+    assert.equal(requests.length, 0);
+    assert.equal(scene.occurrence(id('second'))!.fault, undefined);
+    assert.deepEqual(await reach(scene, id('second'), {}, evaluator), [111]);
+  }
+});
+
 it('ifcx-param#95 passes on what the evaluator could not do, and refuses what it must not be asked', async () => {
   const { scene, id } = await open();
   const pending = { status: 'pending', message: 'later', code: 'limitFuel' } as const;

@@ -655,17 +655,19 @@ const evaluator = createIfcxEvaluator();
 const { parametric } = await parseIfcx(buffer, { retainParametric: true });
 for (const expressId of parametric?.expressIds ?? []) {
   const occurrence = parametric?.occurrence(expressId);
-  console.log(occurrence?.pin.definition, occurrence?.values);
-  // The values the occurrence states itself, by input id, with lengths in metres.
-  const result = await parametric?.evaluate(expressId, { width: 0.9 }, evaluator);
+  if (!occurrence?.own.has('width')) continue;
+  // Keep the other values stated by this occurrence and change only its width, in metres.
+  const own = Object.fromEntries([...occurrence.own].map(id => [id, occurrence.values[id]]));
+  const result = await parametric?.evaluate(expressId, { ...own, width: 0.9 }, evaluator);
   if (result?.status === 'ok') console.log(result.meshes.length);
 }
 evaluator.dispose();
 ```
 
-`evaluate` changes neither the parse result nor the file. An input left out has the
-value of the type or its default. A value that belongs to the type reports `failed`
-with `typeOverride`.
+`evaluate` leaves the parse result and file unchanged. Pass the full set of values
+the occurrence should state. Omitted inputs inherit the type value or use their
+default. Undeclared inputs fail the preview. Overriding a type-only input reports
+`failed` with `typeOverride`.
 
 The per-file limits of ifcx-param, such as 100,000 instances, count over all
 occurrences of a parse. Occurrences are evaluated in the order of their paths, so

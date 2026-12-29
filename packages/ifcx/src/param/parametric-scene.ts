@@ -77,7 +77,8 @@ export interface ParametricScene {
   materialName(path: string): string | undefined;
   /**
    * The meshes the occurrence has with `own` as the values it states itself. An input it leaves out has the value of
-   * the type or its default. The placement, colour and authored parts are those of the parse.
+   * the type or its default. Undeclared inputs fail the preview. The placement, colour and authored parts are those
+   * of the parse.
    */
   evaluate(expressId: number, own: Readonly<Record<string, unknown>>, evaluator: Evaluator): Promise<ParametricEvaluation>;
 }
@@ -243,6 +244,12 @@ export function retainParametricScene(
 
   const withNode = (node: ComposedNode) => new Map(sources).set(node.path, node);
 
+  function previewProfile(node: ComposedNode, document: EmbeddedDefinition, scene: ReadonlyMap<string, ComposedNode>) {
+    const result = effectiveProfile(bakeDefinition(document), projectContext(scene).get(node), node.path);
+    if (result.ambiguous) throw new CarrierError('profileConflict', node.path);
+    return result;
+  }
+
   function check(node: ComposedNode): ParametricOccurrence['fault'] {
     try {
       const { document } = definitionOf(pinOf(node)!);
@@ -250,7 +257,7 @@ export function retainParametricScene(
       hashInputs(attributes, document, typedOwn);
       if (unsupported) throw new CarrierError('unverified', node.path);
       if (generated.has(node.path)) return { message: 'Shared use evaluation requires the whole instance group', code: 'sharedUse' };
-      const { effective } = effectiveProfile(bakeDefinition(document), projectContext(placedScene(node)).get(node), node.path);
+      const { effective } = previewProfile(node, document, placedScene(node));
       const baked = recordedBakes(node, paramRecord(node.attributes.get(PARAM_DERIVED))?.outputDigest);
       const authored = [...node.children.keys()].find(name => effective.allowed.includes(name) && !baked.has(name));
       return authored === undefined ? undefined
@@ -262,6 +269,9 @@ export function retainParametricScene(
 
   /** The occurrence with other values of its own. */
   function changed(node: ComposedNode, document: EmbeddedDefinition, own: Readonly<Record<string, unknown>>): ComposedNode {
+    for (const id of Object.keys(own)) {
+      if (!Object.hasOwn(document.inputs, id)) throw new Error(`Undeclared parametric input key ${id}`);
+    }
     const definitionKey = definitionKeyOf(document.id);
     const keys = ownKeys(node);
     const type = sources.get(typePathOf(node) ?? '');
@@ -318,8 +328,7 @@ export function retainParametricScene(
         const { attributes, typedOwn } = carrier(node, scene);
         const { values } = hashInputs(attributes, document, typedOwn);
         const drawn = placedScene(node);
-        const { effective, profile, ambiguous } = effectiveProfile(bakeDefinition(document), projectContext(drawn).get(node), node.path);
-        if (ambiguous) throw new CarrierError('profileConflict', node.path);
+        const { effective, profile } = previewProfile(node, document, drawn);
         const result = readEvaluationResult(await evaluator.evaluate({
           file: source, nodesJson: evaluationNodes(node, scene), definitionJson: json, definitionDigest: pin.digest,
           valuesJson: jcsCanonicalString(values), profile: [...profile], occurrence: { expressId, node, scene },

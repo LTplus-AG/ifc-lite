@@ -10,10 +10,11 @@
 
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { unitChoices, type IfcDataStore, type UnitChoices } from '@ifc-lite/parser';
+import { findPropertyInSets } from '@ifc-lite/query';
 import { resolve } from '@/i18n/registry';
 import { collabNotice } from './collab-notices';
 import { entityForPath } from './entity-paths';
-import { EXPLICIT_PROPERTY_SOURCE, propertyValueTypeFor } from './property-type';
+import { EXPLICIT_PROPERTY_SOURCE, propertyValueTypeFor, resolveRoomPropertyDataType } from './property-type';
 import { attemptNewElement } from './remote-write-guard';
 import { roomSymbolicSource } from './room-symbolic-source';
 import type { RemoteApplyHandlers, RoomEntityTarget, ScalarValue } from './mutation-bridge';
@@ -84,14 +85,18 @@ export function applyChangedProperty(
   let declaration: ReturnType<typeof validatePropertyDataType>;
   try { declaration = validatePropertyDataType(value, dataType); }
   catch { console.warn('Rejected remote property with an invalid IFC declaration'); return; }
-  const unit = propertyUnit(hit.store, pv.unit, declaration.dataType);
+  const explicit = pv.source === EXPLICIT_PROPERTY_SOURCE;
+  const ownSets = handlers.viewForModel?.(hit.modelId)?.getForEntity(id) ?? hit.store.getProperties?.(id);
+  const ownDataType = ownSets ? findPropertyInSets(ownSets, set, prop)?.dataType : undefined;
+  const effectiveMeasure = resolveRoomPropertyDataType(declaration.dataType, ownDataType, value, explicit) ?? ownDataType;
+  const unit = propertyUnit(hit.store, pv.unit, effectiveMeasure ?? declaration.dataType);
   if (unit === null) {
     rejectedUnits.push(set + '.' + prop);
     return;
   }
   beforeApply?.();
   const type = dataType === 'IfcLogical' ? declaration.valueType : propertyValueTypeFor(dataType);
-  if (pv.source === EXPLICIT_PROPERTY_SOURCE) {
+  if (explicit) {
     handlers.onProperty(hit.modelId, id, set, prop, value, type, declaration.dataType, unit, true);
   } else {
     handlers.onProperty(hit.modelId, id, set, prop, value, type, declaration.dataType, ...(unit === undefined ? [] : [unit]));

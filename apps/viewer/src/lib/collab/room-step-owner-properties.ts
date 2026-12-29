@@ -130,7 +130,7 @@ export function reconcileOwnerProperties(
     const own = original ?? findPropertyInSets(originalPsets, psetName, propName); // one without a value can have a unit (#14996)
     const { dataType, unit } = roomPropertyDeclaration(declaration?.dataType, value.unit, scalar, own, false, value.source === EXPLICIT_PROPERTY_SOURCE);
     if (unit !== undefined && (typeof unit !== 'string' || !unit.trim()
-      || snapshot.propertyUnits.choose(unit, { measure: current.dataType }).kind === 'unwritable')) {
+      || snapshot.propertyUnits.choose(unit, { measure: dataType ?? own?.dataType }).kind === 'unwritable')) {
       omitProperty(omittedProperties, sourceId, psetName, 'unit cannot be written to STEP', propName);
       continue;
     }

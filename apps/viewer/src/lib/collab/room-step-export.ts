@@ -58,9 +58,18 @@ function sourceList(value: IfcAttributeValue | undefined, ids: ReadonlyMap<numbe
   return typeof value === 'string' ? `(${mapped.join(',')})` : mapped;
 }
 
-function sourceEdit(mutation: Mutation, file: IfcDataStore, ids: ReadonlyMap<number, number>, view?: MutablePropertyView): Mutation {
+function sourceEdit(
+  mutation: Mutation,
+  file: IfcDataStore,
+  ids: ReadonlyMap<number, number>,
+  view?: MutablePropertyView,
+  structuredPsets?: ReadonlyMap<number, Readonly<Record<string, Record<string, { type?: string; unit?: string; source?: string }>>>>,
+): Mutation {
   const entityId = ids.get(mutation.entityId)!;
-  const edit = sourcePropertyEdit({ ...mutation, entityId }, file, view);
+  const roomEntry = mutation.psetName && mutation.propName
+    ? structuredPsets?.get(entityId)?.[mutation.psetName]?.[mutation.propName]
+    : undefined;
+  const edit = sourcePropertyEdit({ ...mutation, entityId }, file, view, roomEntry);
   if (mutation.type !== 'UPDATE_ATTRIBUTE' && mutation.type !== 'UPDATE_POSITIONAL_ATTRIBUTE') return edit;
   const type = view?.getEntityTypeMutation(mutation.entityId)?.newType ?? file.entities.getTypeName(entityId);
   const name = mutation.attributeName ?? '';
@@ -317,7 +326,7 @@ export function roomStepExportSource(
   } = snapshot;
   const { mutations, clearAfterReplay } = filterReplayedPropertyMutations({
     rawEdits: quantities.takeEdits(roomView, liveEdits, sourceIdByRoomId),
-    sourceEdit: mutation => sourceEdit(mutation, portable.dataStore, sourceIdByRoomId, roomView),
+    sourceEdit: mutation => sourceEdit(mutation, portable.dataStore, sourceIdByRoomId, roomView, portable.structuredPsets),
     sourceIdByRoomId,
     modelId,
     roomView,

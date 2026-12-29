@@ -17,7 +17,7 @@ import { prepareGeorefWrite } from './georef-write.js';
 import { georefEditRefusal } from '@/lib/geo/georef-edit-refusal.js';
 import { pruneStashByModel } from './mutation-mesh-stash.js';
 import { mirroredSession, propertyBefore, rememberPublishedEdit } from './mutation-room-history.js';
-import { mirroredPropertyDataType } from '@/lib/collab/property-type';
+import { inheritedLocalPropertyDeclaration, mirroredPropertyDataType } from '@/lib/collab/property-type';
 import { isGeorefMutation, pruneMutationHistory } from './mutation-history-prune.js';
 import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
 import { hasPendingScheduleEdits } from './pending-outside-view.js';
@@ -183,10 +183,11 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
       valueType = declaration.valueType;
     }
     const session = mirroredSession(get(), modelId), previous = session ? propertyBefore(view, entityId, psetName, propName) : undefined;
-    const mutation = view.setProperty(entityId, psetName, propName, value, valueType, undefined, false, dataType);
+    const inherited = inheritedLocalPropertyDeclaration(view.getPropertyMutation(entityId, psetName, propName), value, valueType, dataType);
+    const mutation = view.setProperty(entityId, psetName, propName, value, inherited.valueType, inherited.unit, false, inherited.dataType);
     const effective = session ? propertyBefore(view, entityId, psetName, propName) : undefined;
-    const mirroredDataType = mirroredPropertyDataType(dataType, effective?.dataType, value, valueType);
-    const mirroredType = mirroredDataType !== undefined ? (effective?.type ?? valueType) : valueType;
+    const mirroredDataType = mirroredPropertyDataType(inherited.dataType, effective?.dataType, value, inherited.valueType);
+    const mirroredType = mirroredDataType !== undefined ? (effective?.type ?? inherited.valueType) : inherited.valueType;
 
     record(modelId, mutation);
 

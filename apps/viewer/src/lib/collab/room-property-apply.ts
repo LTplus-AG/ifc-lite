@@ -8,8 +8,64 @@ import type { CollabSession } from '@ifc-lite/collab';
 import type { PropertyValueType } from '@ifc-lite/data';
 import type { MutablePropertyView, PropertyValue } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { pathForEntity } from './entity-paths';
 import { mirrorProperty, type CollabDocApi } from './mutation-bridge';
-import { noteImplicitRemoteProperty, roomPropertyDeclaration } from './property-type';
+import {
+  EXPLICIT_PROPERTY_SOURCE,
+  isGenericNumericDataType,
+  isNumericMeasureDataType,
+  noteImplicitRemoteProperty,
+  roomPropertyDeclaration,
+} from './property-type';
+import { roomSymbolicSource } from './room-symbolic-source';
+
+interface RoomMap { get?(key: string): unknown }
+
+function existingRoomProperty(
+  session: CollabSession, store: IfcDataStore, entityId: number, pset: string, prop: string,
+): { type?: unknown; source?: unknown } | undefined {
+  const path = pathForEntity(store, entityId);
+  if (!path) return undefined;
+  const entity = session.doc.getMap('entities').get(path) as RoomMap | undefined;
+  const psets = entity?.get?.('psets') as RoomMap | undefined;
+  const set = psets?.get?.(pset) as RoomMap | undefined;
+  const entry = set?.get?.(prop);
+  return entry && typeof entry === 'object' ? entry as { type?: unknown; source?: unknown } : undefined;
+}
+
+function sourceIdForRoomEntity(store: IfcDataStore, entityId: number): number | undefined {
+  const portable = roomSymbolicSource(store);
+  if (!portable) return undefined;
+  for (const [sourceId, roomId] of portable.ownerIds) {
+    if (roomId === entityId) return sourceId;
+  }
+  return undefined;
+}
+
+function isExplicitPropertySend(
+  view: MutablePropertyView | null | undefined, api: CollabDocApi, session: CollabSession, store: IfcDataStore,
+  entityId: number, pset: string, prop: string, valueType: PropertyValueType, dataType?: string,
+): boolean {
+  if (dataType !== undefined && view?.getPropertyMutation(entityId, pset, prop)?.dataType !== undefined) return true;
+  const outgoingType = (dataType ?? api.PROPERTY_TYPE_NAMES[valueType] ?? 'IfcLabel').trim().toUpperCase();
+  const existing = existingRoomProperty(session, store, entityId, pset, prop);
+  if (existing?.source === EXPLICIT_PROPERTY_SOURCE && typeof existing.type === 'string') {
+    const existingType = existing.type.trim().toUpperCase();
+    if (existingType === outgoingType || (isGenericNumericDataType(existingType) && isGenericNumericDataType(outgoingType))) {
+      return true;
+    }
+  }
+  if (!isGenericNumericDataType(outgoingType) || existing?.source === 'manual') return false;
+  const portable = roomSymbolicSource(store);
+  const sourceId = sourceIdForRoomEntity(store, entityId);
+  if (!portable || sourceId === undefined) return false;
+  const baseType = findPropertyInSets(store.getProperties?.(entityId) ?? [], pset, prop)?.dataType?.trim().toUpperCase();
+  const portableType = findPropertyInSets(portable.dataStore.getProperties?.(sourceId) ?? [], pset, prop)?.dataType?.trim().toUpperCase();
+  return isGenericNumericDataType(baseType)
+    && portableType !== undefined
+    && portableType !== baseType
+    && (isNumericMeasureDataType(portableType) || (outgoingType === 'IFCINTEGER' && portableType === 'IFCREAL'));
+}
 
 /** Write a property another person set. Their edit names every unit it has, so one without a unit takes ours away. */
 export function applyRemoteProperty(
@@ -18,9 +74,13 @@ export function applyRemoteProperty(
   explicit = false,
 ): void {
   const own = findPropertyInSets(view.getForEntity(entityId), pset, prop);
-  const named = view.getPropertyMutation(entityId, pset, prop)?.unit !== undefined;
+  const prior = view.getPropertyMutation(entityId, pset, prop);
+  const named = prior?.unit !== undefined;
   const declared = roomPropertyDeclaration(dataType, unit, value, own, named, explicit);
-  const mutation = view.setProperty(entityId, pset, prop, value, type, unit === undefined ? null : declared.unit, false, declared.dataType);
+  // Retaining a prior SET overlay's `dataType` when `declared.dataType` is omitted keeps the live target consistent
+  // with unit validation instead of reverting to the underlying file row's original type (#14996).
+  const appliedDataType = declared.dataType ?? (prior?.operation === 'SET' ? prior.dataType : undefined);
+  const mutation = view.setProperty(entityId, pset, prop, value, type, unit === undefined ? null : declared.unit, false, appliedDataType);
   if (!explicit) noteImplicitRemoteProperty(view, mutation.id);
 }
 
@@ -31,7 +91,7 @@ export function sendProperty(
 ): boolean {
   const unit = view?.getForEntity(entityId, undefined, { asked: (name) => name === pset })
     .flatMap((set) => set.properties).find((property) => property.name === prop)?.unit;
-  const explicit = dataType !== undefined && view?.getPropertyMutation(entityId, pset, prop)?.dataType !== undefined;
+  const explicit = isExplicitPropertySend(view, api, session, store, entityId, pset, prop, valueType, dataType);
   try {
     return mirrorProperty(api, session, store, entityId, pset, prop, value, valueType, dataType, unit, explicit);
   } catch (error) {

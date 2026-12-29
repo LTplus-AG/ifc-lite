@@ -5,13 +5,24 @@
 import { PropertyValueType, type Property } from '@ifc-lite/data';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { measureUnit, type IfcDataStore } from '@ifc-lite/parser';
 import { findPropertyInSets } from '@ifc-lite/query';
 
 const GENERIC_NUMERIC_TYPES = new Set(['IFCREAL', 'IFCINTEGER']);
+const RATIO_MEASURES = new Set(['RATIOMEASURE', 'NORMALISEDRATIOMEASURE', 'POSITIVERATIOMEASURE']);
+const EXTRA_NUMERIC_TYPES = new Set([
+  'REAL', 'INTEGER', 'COUNTMEASURE', 'NUMERICMEASURE',
+  'POSITIVEINTEGER', 'NONNEGATIVEINTEGER', 'PARAMETERVALUE', 'CONTEXTDEPENDENTMEASURE',
+]);
 /** Wire provenance marker for a property edit whose IFC `dataType` was explicitly chosen by the caller (#14996). */
 export const EXPLICIT_PROPERTY_SOURCE = 'manual:explicit';
 const implicitRemotePropertyIds = new WeakMap<MutablePropertyView, Set<string>>();
+
+/** Whether an IFC dataType token is generic `IfcReal` or `IfcInteger`. */
+export function isGenericNumericDataType(dataType: string | undefined): boolean {
+  const up = dataType?.trim().toUpperCase();
+  return Boolean(up && GENERIC_NUMERIC_TYPES.has(up));
+}
 
 /** Record a remote property mutation that arrived without an explicit-type marker so export still treats generic types as legacy. */
 export function noteImplicitRemoteProperty(view: MutablePropertyView, mutationId: string): void {
@@ -103,28 +114,147 @@ export function resolveRoomPropertyDataType(
   return incomingDataType;
 }
 
+function isNumericDataType(dataType: string): boolean {
+  const up = dataType.trim().toUpperCase();
+  const key = up.startsWith('IFC') ? up.slice(3) : up;
+  if (key === 'DESCRIPTIVEMEASURE') return false;
+  return RATIO_MEASURES.has(key) || EXTRA_NUMERIC_TYPES.has(key) || measureUnit(up) !== undefined;
+}
+
+function measureKindOf(dataType: string | undefined): string | undefined {
+  const trimmed = dataType?.trim();
+  if (!trimmed) return undefined;
+  const up = trimmed.toUpperCase();
+  const key = up.startsWith('IFC') ? up.slice(3) : up;
+  if (key === 'REAL' || key === 'INTEGER') return 'NUMBER';
+  if (RATIO_MEASURES.has(key)) return 'RATIO';
+  const unit = measureUnit(up);
+  if (unit?.kind === 'typed') return unit.unitType;
+  if (unit?.kind === 'monetary') return 'MONETARY';
+  return key;
+}
+
+function valueFamilyOf(dataType: string | undefined, value: unknown): 'number' | 'string' | 'boolean' | 'logical' | undefined {
+  if (dataType !== undefined) {
+    const up = dataType.trim().toUpperCase();
+    if (isNumericDataType(up)) return 'number';
+    if (up.includes('BOOLEAN')) return 'boolean';
+    if (up.includes('LOGICAL')) return 'logical';
+    return 'string';
+  }
+  if (typeof value === 'number') return 'number';
+  if (typeof value === 'boolean') return 'boolean';
+  if (typeof value === 'string') return 'string';
+  return undefined;
+}
+
+function declarationKeepsOwnKind(
+  own: { dataType?: string; value?: unknown },
+  resolved: string | undefined,
+  nextFamily: 'number' | 'string' | 'boolean' | 'logical' | undefined,
+): boolean {
+  if (own.value === null && own.dataType === undefined && nextFamily === 'number') {
+    return resolved === undefined || isNumericDataType(resolved);
+  }
+  if (resolved !== undefined) {
+    return own.dataType !== undefined && measureKindOf(own.dataType) === measureKindOf(resolved);
+  }
+  const ownFamily = valueFamilyOf(own.dataType, own.value);
+  return ownFamily === undefined || nextFamily === undefined || ownFamily === nextFamily;
+}
+
+/** Whether omitting `unit` (`undefined`) over `own` still inherits `own.unit` (mirrors `keepsPropertyUnit`). */
+function declarationKeepsOwnUnit(
+  own: { dataType?: string; unit?: string; value?: unknown } | undefined,
+  resolved: string | undefined,
+  value: unknown,
+): boolean {
+  if (!own) return false;
+  const nextFamily = valueFamilyOf(resolved, value);
+  const effectiveFamily = nextFamily ?? valueFamilyOf(own.dataType, own.value);
+  if ((value === null || value === undefined) && (effectiveFamily === 'number' || effectiveFamily === 'string' || effectiveFamily === undefined)) {
+    return resolved === undefined || !isNumericDataType(resolved) || declarationKeepsOwnKind(own, resolved, 'number');
+  }
+  if (effectiveFamily !== 'number') return false;
+  return declarationKeepsOwnKind(own, resolved, nextFamily);
+}
+
+/**
+ * When a local plain edit (`explicitDataType === undefined`) overwrites an existing SET overlay row that carried
+ * an explicit/remote `dataType` (such as explicit `IFCINTEGER` or `IFCREAL` + `mm` over a file `IFCLENGTHMEASURE`),
+ * carry that overlay declaration and compatible unit forward while the new value fits, instead of reverting to the
+ * underlying file row (#14996).
+ */
+export function inheritedLocalPropertyDeclaration(
+  prior: { operation: string; dataType?: string; unit?: string; value?: unknown } | undefined,
+  value: unknown,
+  valueType: PropertyValueType,
+  explicitDataType: string | undefined,
+): { valueType: PropertyValueType; dataType: string | undefined; unit: string | undefined } {
+  if (explicitDataType !== undefined || prior?.operation !== 'SET' || prior.dataType === undefined) {
+    return { valueType, dataType: explicitDataType, unit: undefined };
+  }
+  const inherited = mirroredPropertyDataType(undefined, prior.dataType, value, valueType);
+  if (inherited !== undefined && (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')) {
+    const validated = validatePropertyDataType(value, inherited);
+    const keepUnit = prior.unit !== undefined && declarationKeepsOwnUnit(prior, validated.dataType, value);
+    return { valueType: validated.valueType, dataType: validated.dataType, unit: keepUnit ? prior.unit : undefined };
+  }
+  if (
+    isGenericNumericDataType(prior.dataType)
+    && typeof value === 'number'
+    && Number.isFinite(value)
+    && (valueType === PropertyValueType.Real || valueType === PropertyValueType.Integer)
+  ) {
+    return { valueType: PropertyValueType.Real, dataType: 'IFCREAL', unit: prior.unit };
+  }
+  return { valueType, dataType: undefined, unit: undefined };
+}
+
 /**
  * The measure type and unit to write for a property as the room has it, over `own`, the property as it is here.
  * No unit means: the one the property has in the file, by its own reference, while the kind of measure stays.
- * A unit that is named again is that one, unless it was `named` in this session: written by its name, it could
- * become another record, or none. It stays named where the measure type of `own` is not known (#14996).
+ * A unit that is named again is that one, unless it was `named` in this session or the edit changed measure kind
+ * (in which case omitting `unit` would drop it instead of inheriting `own.unit`) (#14996).
  */
 export function roomPropertyDeclaration(
   dataType: string | undefined, unit: string | undefined, value: unknown,
   own: Pick<Property, 'dataType' | 'unit' | 'value'> | undefined, named = false, explicit = false,
 ): { dataType: string | undefined; unit: string | undefined } {
   const resolved = resolveRoomPropertyDataType(dataType, own?.dataType, value, explicit);
-  const comparable = resolved === undefined || own?.dataType !== undefined || own?.value === null;
-  return { dataType: resolved, unit: !named && comparable && unit === own?.unit ? undefined : unit };
+  const keepsOwnUnit = declarationKeepsOwnUnit(own, resolved, value);
+  return { dataType: resolved, unit: !named && keepsOwnUnit && unit === own?.unit ? undefined : unit };
 }
 
 /** An edit made in the room, for the same property of `file`. A renamed one keeps the unit marks it was recorded with. */
-export function sourcePropertyEdit(edit: Mutation, file: IfcDataStore, view?: MutablePropertyView): Mutation {
+export function sourcePropertyEdit(
+  edit: Mutation,
+  file: IfcDataStore,
+  view?: MutablePropertyView,
+  roomEntry?: { type?: string; unit?: string; source?: string },
+): Mutation {
   if ((edit.type !== 'UPDATE_PROPERTY' && edit.type !== 'CREATE_PROPERTY') || !edit.psetName || !edit.propName) return edit;
   const own = findPropertyInSets(file.getProperties(edit.entityId), edit.psetName, edit.propName);
   if (!own) return edit;
-  const { dataType: givenType, unit: givenUnit, ...rest } = edit;
-  const explicit = givenType !== undefined && !isImplicitRemoteProperty(view, edit.id);
+  const { dataType: rawType, unit: rawUnit, ...rest } = edit;
+  let givenType = rawType;
+  let givenUnit = rawUnit;
+  let explicit = givenType !== undefined && !isImplicitRemoteProperty(view, edit.id);
+  const numericEdit = edit.valueType === PropertyValueType.Integer || edit.valueType === PropertyValueType.Real;
+  if (givenType === undefined && typeof roomEntry?.type === 'string' && numericEdit) {
+    const roomType = roomEntry.type.trim().toUpperCase();
+    const roomUnit = givenUnit === undefined && !edit.unitRemoved && typeof roomEntry.unit === 'string' && roomEntry.unit.trim().length > 0
+      ? roomEntry.unit.trim()
+      : undefined;
+    if (roomEntry.source === EXPLICIT_PROPERTY_SOURCE && isGenericNumericDataType(roomType)) {
+      givenType = roomType === 'IFCINTEGER' && edit.valueType === PropertyValueType.Real ? 'IFCREAL' : roomType;
+      explicit = true;
+      if (roomUnit !== undefined) givenUnit = roomUnit;
+    } else if (!isGenericNumericDataType(roomType) && isNumericDataType(roomType) && measureKindOf(roomType) !== measureKindOf(own.dataType)) {
+      givenType = roomType;
+      if (roomUnit !== undefined) givenUnit = roomUnit;
+    }
+  }
   const { dataType, unit } = roomPropertyDeclaration(givenType, givenUnit, edit.newValue, own, edit.propertyRename === true, explicit);
   return { ...rest, ...(dataType !== undefined && { dataType }), ...(unit !== undefined && { unit }) };
 }

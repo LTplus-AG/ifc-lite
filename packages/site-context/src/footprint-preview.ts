@@ -12,8 +12,9 @@ import {
   samplePolygonGroundElevation,
   type Polygon2D,
 } from './footprint-rings.js';
-import { extrudeBatch, mergeExtrudedParts, type RustMassingMesh } from './footprint-massing.js';
+import { describePreview, extrudeBatch, mergeExtrudedParts, type RustMassingMesh } from './footprint-massing.js';
 import { createFootprintHierarchy } from './footprint-hierarchy.js';
+import { createHeightMeasurer, creditMeasuredHeights, MEASURED_HEIGHT, type MeasuredSurface } from './measured-heights.js';
 import { SiteContextFormatError } from './glb-validation.js';
 import { array, object, string, finite, jsonObject, requireCondition as check } from './snapshot-validation-data.js';
 
@@ -92,6 +93,8 @@ export interface FootprintMassingOptions {
   sampleGroundElevation?: (x: number, y: number) => number | null;
   /** Optional downward skirt below sampled ground elevation so buildings on slopes never float (metres). */
   foundationDepthMetres?: number;
+  /** 'estimated' only: measure a missing height here, and estimate it where that gives none. Needs `sampleGroundElevation` in the same height system. */
+  surface?: MeasuredSurface;
   /** Shared Rust `extrude_context_massing` bridge (JSON in -> JSON out, sync or async). */
   extrude?: (inputJson: string) => Promise<string> | string;
 }
@@ -161,6 +164,7 @@ export async function contextSnapshotFromFootprintIntermediate(
     featureIndex: number;
     groundZ: number | null;
     foundationDepth: number;
+    measured: boolean;
     input: Record<string, unknown>;
   };
   type FeatureExtrusionPlan = {
@@ -172,6 +176,10 @@ export async function contextSnapshotFromFootprintIntermediate(
     unplacedGroundParts: number;
   };
   const extrusionPlans = new Map<string, FeatureExtrusionPlan>();
+  const surface = massingMode === 'estimated' && massing?.sampleGroundElevation ? massing.surface : undefined;
+  /** Put on what is drawn only: a building drawn by its parts has no height of its own. */
+  const heightEvidence = new Map<number, Record<string, string | number>>();
+  const measureHeight = surface && createHeightMeasurer(surface.grid);
   const features = model.features.map((feature, featureIndex) => {
     const origin = project(feature.origin);
     const positions: number[] = [];
@@ -191,12 +199,8 @@ export async function contextSnapshotFromFootprintIntermediate(
     let ringVertices = 0;
     const hasOutline = positions.length >= 9 || (typeof attrs.source_wkb_hex === 'string' && attrs.source_wkb_hex.length > 0);
     if (massingMode !== 'planar' && massing?.extrude && hasOutline) {
-      const heightSpec = srcHeight !== null && srcHeight > srcMin
-        ? { kind: 'source-attribute', height_m: srcHeight, min_height_m: srcMin }
-        : massingMode === 'estimated'
-          ? { kind: 'estimated', height_m: floors ? floors * STOREY_METRES : estHeight }
-          : null;
-      if (heightSpec) {
+      const stated = srcHeight !== null && srcHeight > srcMin;
+      if (stated || massingMode === 'estimated') {
         const explicitPolys = extractExplicitPolygons(feature, attrs);
         const wkbPolys = explicitPolys ? null : decodeWkbPolygons(attrs.source_wkb_hex as string);
         const projectedPolys = explicitPolys
@@ -214,6 +218,16 @@ export async function contextSnapshotFromFootprintIntermediate(
         if (missingGround > 0) {
           unplacedGroundParts = missingGround;
         } else if (validPolys.length > 0) {
+          const measurement = stated ? undefined
+            : measureHeight?.(validPolys.map((rings, index) => ({ rings, ground: partGrounds[index]! })), srcMin);
+          const isMeasured = measurement !== undefined && 'heightMetres' in measurement;
+          if (measurement) heightEvidence.set(featureIndex, isMeasured
+            ? { measured_height_m: measurement.heightMetres, measured_height_samples: measurement.samples }
+            : { height_not_measured: measurement.reason });
+          // The massing engine knows given and estimated heights. A measured one is given; the result says where it is from.
+          const given = stated ? srcHeight : isMeasured ? measurement.heightMetres : null;
+          const heightSpec = given !== null ? { kind: 'source-attribute', height_m: given, min_height_m: srcMin }
+            : { kind: 'estimated', height_m: floors ? floors * STOREY_METRES : estHeight };
           for (let partIndex = 0; partIndex < validPolys.length; partIndex++) {
             const rings = validPolys[partIndex];
             for (const ring of rings) ringVertices += ring.length;
@@ -225,6 +239,7 @@ export async function contextSnapshotFromFootprintIntermediate(
               featureIndex,
               groundZ: partGrounds[partIndex]!,
               foundationDepth: srcMin === 0 ? foundationDepth : 0,
+              measured: isMeasured,
               input: {
                 id: compactId,
                 rings,
@@ -290,8 +305,8 @@ export async function contextSnapshotFromFootprintIntermediate(
         attributes.refused_massing_parts = Number(attributes.refused_massing_parts ?? 0) + 1;
         continue;
       }
-      const extruded = result.mesh;
       const req = batch[i];
+      const extruded = req.measured ? { ...result.mesh, height_provenance: MEASURED_HEIGHT } : result.mesh;
       let list = grouped.get(req.featureIndex);
       if (!list) { list = []; grouped.set(req.featureIndex, list); }
       list.push({ mesh: extruded, groundZ: req.groundZ, foundationDepth: req.foundationDepth });
@@ -322,9 +337,7 @@ export async function contextSnapshotFromFootprintIntermediate(
   for (const id of hierarchy.collectSuppressed(extrudedResults)) {
     replacedByParts.add(id);
   }
-  let estimatedCount = 0;
-  let extrudedCount = 0;
-  let groundedCount = 0;
+  let estimatedCount = 0, extrudedCount = 0, groundedCount = 0, measuredCount = 0;
   for (const [featureId, { featureIndex, merged }] of extrudedResults) {
     if (replacedByParts.has(featureId)) continue;
     const targetFeature = features[featureIndex];
@@ -333,22 +346,20 @@ export async function contextSnapshotFromFootprintIntermediate(
     const targetAttrs = targetFeature.attributes as Record<string, unknown>;
     targetAttrs.estimated_height = merged.estimated;
     targetAttrs.height_provenance = merged.heightProvenance;
+    Object.assign(targetAttrs, heightEvidence.get(featureIndex));
     if (merged.groundElevation !== null) {
       targetAttrs.ground_elevation_m = merged.groundElevation;
       groundedCount++;
     }
     extrudedCount++;
     if (merged.estimated) estimatedCount++;
+    if (merged.heightProvenance === MEASURED_HEIGHT) measuredCount++;
   }
   if (extrudedCount === 0) {
     if (recoverableAllRefusedError !== undefined) throw recoverableAllRefusedError;
     if (expectedParts.size >= 2 && refusals.length > 0) throw new Error(refusals[0].message);
   }
-  const warning = extrudedCount > 0
-    ? groundedCount > 0
-      ? `OPT-IN MASSING PREVIEW (${extrudedCount} extruded, ${estimatedCount} visibly estimated, ${groundedCount} seated on sampled terrain): Missing heights remain unmeasured; horizontal conversion accuracy is unestablished.`
-      : `OPT-IN MASSING PREVIEW (${extrudedCount} extruded, ${estimatedCount} visibly estimated): Z=0 base plane is not measured ground elevation. Missing heights remain unmeasured; horizontal conversion accuracy is unestablished.`
-    : 'VISUALIZATION PLANE ONLY: Z=0 is not ground height or measured elevation. Vertical CRS and source heights are unknown; no extrusion or trusted analysis placement. Horizontal conversion accuracy is unestablished.';
+  const warning = describePreview({ extruded: extrudedCount, measured: measuredCount, estimated: estimatedCount, grounded: groundedCount });
   const attribution = typeof model.metadata.attribution === 'string' && model.metadata.attribution
     ? [{ datasetId: source.id, text: model.metadata.attribution,
       licence: typeof model.metadata.license === 'string' ? model.metadata.license : '',
@@ -381,6 +392,7 @@ export async function contextSnapshotFromFootprintIntermediate(
   for (const layer of snapshot.layers) {
     layer.issues.push({ code: 'context-heights-approximate', severity: 'warning', message: 'Buildings stand on context terrain, not on surveyed ground.' });
   }
+  if (surface) creditMeasuredHeights(snapshot, surface, measuredCount, estimatedCount);
   snapshot.originHeight = { terrainHeight: null, reason: originReason };
   if (features.length === 0) validateContextSnapshot(snapshot);
   return snapshot;

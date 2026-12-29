@@ -55,10 +55,14 @@ export function validateTileSource(spec: TileSourceSpec): string | null {
   return null;
 }
 
-/** Tiles of the EPSG:3857 grid covering a longitude/latitude box at `zoom`. */
+/**
+ * Tiles of the EPSG:3857 grid covering a longitude/latitude box at `zoom`. A box across the date line
+ * ends beyond 180°, and its columns count on past the last one; `xyzTileUrl` wraps them.
+ */
 export function xyzTileRange(bounds: PlanBounds, zoom: number): TileRange {
   const count = 2 ** zoom;
-  const x = (lon: number) => Math.min(count - 1, Math.max(0, Math.floor(((lon + 180) / 360) * count)));
+  const lastColumn = bounds[2] > 180 ? 2 * count - 1 : count - 1;
+  const x = (lon: number) => Math.min(lastColumn, Math.max(0, Math.floor(((lon + 180) / 360) * count)));
   const y = (lat: number) => {
     const radians = (Math.max(-85.05112878, Math.min(85.05112878, lat)) * Math.PI) / 180;
     const fraction = (1 - Math.log(Math.tan(radians) + 1 / Math.cos(radians)) / Math.PI) / 2;
@@ -86,7 +90,7 @@ export function xyzPlacement(range: TileRange): GeoRasterPlacement {
 }
 
 export function xyzTileUrl(template: string, zoom: number, x: number, y: number): string {
-  return template.replace('{z}', String(zoom)).replace('{x}', String(x)).replace('{y}', String(y));
+  return template.replace('{z}', String(zoom)).replace('{x}', String(x % 2 ** zoom)).replace('{y}', String(y));
 }
 
 /** A WMS 1.1.1 GetMap over `bounds` in `crs`, and the placement it yields. */

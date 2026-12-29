@@ -21,10 +21,9 @@ export function withAggregateInheritance(
   read: (id: number) => CellValue,
 ): CellValue {
   const own = read(entityId);
-  const parentsOf = provider.getAggregateParents?.bind(provider);
-  if ((own !== null && own !== '') || condition.inherit !== 'aggregation' || !parentsOf) return own;
+  if ((own !== null && own !== '') || condition.inherit !== 'aggregation' || !provider.getAggregateParents) return own;
   const visited = new Set<number>([entityId]);
-  let frontier = parentsOf(entityId);
+  let frontier = provider.getAggregateParents(entityId);
   while (frontier.length > 0) {
     const next: number[] = [];
     for (const parent of frontier) {
@@ -32,7 +31,8 @@ export function withAggregateInheritance(
       visited.add(parent);
       const value = read(parent);
       if (value !== null && value !== '') return value;
-      next.push(...parentsOf(parent));
+      const parents = provider.getAggregateParents(parent);
+      for (let i = 0; i < parents.length; i++) next.push(parents[i]);
     }
     frontier = next;
   }

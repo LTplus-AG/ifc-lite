@@ -20,6 +20,8 @@ pub(in crate::router::voids) struct PassResult {
 }
 
 impl PassResult {
+    #[cfg(test)]
+    pub(in crate::router::voids) fn for_test(outcome: Option<(Mesh, Option<VoidContext>)>) -> Self { Self { outcome, committed_ops: 0, residual_len: 0, defers: Vec::new(), used_ext: false } }
     pub(super) fn metrics(&self) -> Option<PassMetrics> {
         let (out, rem) = self.outcome.as_ref()?;
         Some(PassMetrics {

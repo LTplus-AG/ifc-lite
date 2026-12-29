@@ -53,6 +53,24 @@ it('Dutch compound normalization is an offline identity, without the missing dat
   assert.equal(fetch.mock.callCount(), 0);
 });
 
+it('keeps axis-swapped results independent when a caller reuses a coordinate tuple (#13918)', async () => {
+  const op = await resolveTransformOperation({
+    source: frame(4326), target: { ...frame(4326), axisOrder: 'north-east' }, requestedToleranceMetres: 0,
+  });
+  assert.ok(op.kind === 'supported');
+  const point: [number, number, number] = [8, 47, -0];
+  const first = op.transform(point);
+  point[0] = 9;
+  point[1] = 48;
+  point[2] = 125;
+  assert.deepEqual(op.transform(point), [48, 9, 125]);
+  assert.deepEqual(first, [47, 8, -0]);
+  assert.equal(op.transform([NaN, 48]), null);
+  assert.equal(op.transform([9, Infinity]), null);
+  assert.equal(op.transform([9, 48, NaN]), null);
+  assert.deepEqual(op.transform([9, 48]), [48, 9]);
+});
+
 it('normalizes source and target axes and US survey feet independently of vertical units (#13091)', async () => {
   const resolved = await resolveTransformOperation({
     source: { ...frame(2263), axisOrder: 'north-east' },

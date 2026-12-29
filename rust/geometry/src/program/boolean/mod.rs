@@ -220,7 +220,7 @@ impl BooleanMachine {
             if let Some(selection) = self.retained_selection() {
                 return Err(selection.refuse_bound(self.visited.len() as u64 + 1).into());
             }
-            return Err(Error::geometry(format!("Cyclic boolean/CSG operand reference at #{id}")));
+            return Err(Error::geometry_fmt(format_args!("Cyclic boolean/CSG operand reference at #{id}")));
         }
         self.frames.push(Frame::ExitPath(id));
         Ok(())
@@ -238,7 +238,7 @@ impl BooleanMachine {
             }
         }
         if self.visited.len() >= MAX_OPERAND_PATH_NODES {
-            return Err(Error::geometry(format!(
+            return Err(Error::geometry_fmt(format_args!(
                 "Boolean/CSG operand chain exceeds {MAX_OPERAND_PATH_NODES} nested nodes at #{}",
                 entity.id
             )));
@@ -251,14 +251,14 @@ impl BooleanMachine {
                 return Err(selection.refuse_bound(MAX_OPERAND_VISITS as u64 + 1).into());
             }
             recorder.record_failure(BoolOp::Unknown, BoolFailureReason::OperandBudgetExhausted);
-            return Err(Error::geometry(format!(
+            return Err(Error::geometry_fmt(format_args!(
                 "Boolean/CSG operand walk exceeds {MAX_OPERAND_VISITS} node visits at #{}",
                 entity.id
             )));
         }
         self.enter_path(entity.id)?;
         if depth > MAX_BOOLEAN_DEPTH {
-            return Err(Error::geometry(format!(
+            return Err(Error::geometry_fmt(format_args!(
                 "Boolean nesting depth {depth} exceeds limit {MAX_BOOLEAN_DEPTH}"
             )));
         }

@@ -75,6 +75,8 @@ export function buildHelp(version: string): string {
     schema                                        Dump SDK API schema (for LLM tools)
     merge     <f1.ifc> <f2.ifc> --out F           Merge multiple IFC files
     convert   <file.ifc|file.ifcx> --schema VER --out F  Convert between IFC schemas (--schema required for IFC/IFCX)
+              [--ifcx-mode embed|products]  For IFCX to IFC4 or IFC4X3, embed (default) preserves the document.
+                                    products writes IFC types, ports and properties without the original document.
               <file.ags> [--schema IFC4X3] [--crs CRS] [--diameter M] [--no-rebase] --out F  Convert AGS 4 ground data -> IFC4X3
     diff      <f1.ifc> <f2.ifc>                   Compare two IFC files
               [--by-content] [--identity-out F] [--identity-in F]  Match re-GUIDed elements by content; save/replay the identity map

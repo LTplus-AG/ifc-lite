@@ -91,13 +91,16 @@ it is structured properties, such as addresses and external references, and the
 attributes of boundary surfaces, doors, windows, rooms and installations.
 
 `parseCityJsonBytes` and `parseThreeDBagCityJsonBytes` list every problem.
-`parseCityGmlBytes` lists at most 1,000; if there are more, the last diagnostic is
+`parseCityGmlBytes` lists at most 1,000 problems, besides its notes; if there are more, the last diagnostic is
 `diagnostics_not_listed` and its `count` is the number of the others.
 
 CityJSON preserves source transforms, object IDs, attributes, hierarchy and
 surface semantics. Call `parseThreeDBagCityJsonBytes` with one normalized
 EPSG:7415 page at a time after establishing 3DBAG provenance. That
-entry point uses the declared source grid for display tessellation. CityGML supports the documented building subset of versions
+entry point uses the declared source grid for display tessellation. `parseCityGmlBytes`
+keeps a slightly bent surface if the rounding of its coordinates, written with three
+or more decimals, explains the bend, and notes it as `surface_quantization_accepted`.
+CityGML supports the documented building subset of versions
 1/2, rejects DTD/entity expansion and reports unsupported geometry. An attribute
 record holds the last value of a property; if the source repeats the property, its
 `earlierValues` lists the records before it. `genericAttributeSet` records hold their

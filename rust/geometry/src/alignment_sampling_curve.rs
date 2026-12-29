@@ -6,7 +6,7 @@
 use crate::curve_segment::placement::SegmentPlacement;
 use crate::{Error, Result};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
-use std::collections::HashSet;
+use rustc_hash::FxHashSet;
 
 pub(super) fn validate_composite(curve: &DecodedEntity, decoder: &mut EntityDecoder) -> Result<()> {
     validate_composite_with_budget(curve, decoder, 100_000)
@@ -17,7 +17,7 @@ pub(super) fn validate_composite_with_budget(
 ) -> Result<()> {
     let _budget = crate::curve_segment::budget::scope();
     let mut stack = vec![(curve.id, false)];
-    let mut visited = HashSet::new();
+    let mut visited = FxHashSet::default();
     let mut work = 1usize;
     charge_references(&mut work, 0, max_work)?;
     while let Some((id, segment_required)) = stack.pop() {
@@ -25,7 +25,7 @@ pub(super) fn validate_composite_with_budget(
         let item = decoder.decode_by_id(id)?;
         if segment_required && !matches!(item.ifc_type,
             IfcType::IfcCurveSegment | IfcType::IfcCompositeCurveSegment) {
-            return Err(Error::geometry(format!("Unsupported composite segment {}", item.ifc_type)));
+            return Err(Error::geometry_fmt(format_args!("Unsupported composite segment {}", item.ifc_type)));
         }
         if !visited.insert(id) { continue; }
         match item.ifc_type {
@@ -56,13 +56,13 @@ pub(super) fn validate_composite_with_budget(
                     || item.real_at(slot::IfcCurveSegment::SEGMENT_LENGTH)
                         .is_none_or(|v| !v.is_finite())
                 {
-                    return Err(Error::geometry(format!("CurveSegment #{} missing finite start/length", id)));
+                    return Err(Error::geometry_fmt(format_args!("CurveSegment #{} missing finite start/length", id)));
                 }
                 let points = crate::curve_segment::try_sample_curve_segment(&item, decoder)
                     .transpose()?
-                    .ok_or_else(|| Error::geometry(format!("CurveSegment #{} is unsupported or incomplete; sparse fallback refused", id)))?;
+                    .ok_or_else(|| Error::geometry_fmt(format_args!("CurveSegment #{} is unsupported or incomplete; sparse fallback refused", id)))?;
                 if points.len() < 2 || points.iter().any(|p| !p.iter().all(|v| v.is_finite())) {
-                    return Err(Error::geometry(format!("Invalid sampled CurveSegment #{}", id)));
+                    return Err(Error::geometry_fmt(format_args!("Invalid sampled CurveSegment #{}", id)));
                 }
             }
             IfcType::IfcCompositeCurveSegment | IfcType::IfcTrimmedCurve => {
@@ -143,7 +143,7 @@ fn validate_primitive(
     dimension: usize,
 ) -> Result<Vec<f64>> {
     if entity.ifc_type != expected {
-        return Err(Error::geometry(format!(
+        return Err(Error::geometry_fmt(format_args!(
             "Expected {expected}, got {}",
             entity.ifc_type
         )));

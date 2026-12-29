@@ -15,8 +15,6 @@ import type { Renderer } from '@ifc-lite/renderer';
 import type { MouseHandlerContext } from './mouseHandlerTypes.js';
 import type { MouseState, UseMouseControlsParams } from './useMouseControls.types.js';
 import { getEntityCenter } from '../../utils/viewportUtils.js';
-import { storedShapeOutOfPlace } from '@/lib/geometry-backing/stored-flat-evidence';
-import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { createPlacedEntityBoundsLookup } from '@/lib/model-placement/selection-bounds';
 import { focusedClashOrbitPivot, sceneAnchorOrbitPivot } from './orbitPivot.js';
 import type { orbitPivotStore } from './orbitPivotStore.js';
@@ -105,9 +103,8 @@ export interface OrbitPivotDownArgs {
   isPendingCurrent: (pending: PendingOrbitPivot) => boolean;
 }
 
-/** The centre of an element whose shape is only in the stored copy of a reopened model, unless that model was moved since (#14770). */
+/** The centre of an element whose shape is only in the stored copy of a reopened model. */
 function storedEntityCenter(id: number): { x: number; y: number; z: number } | null {
-  if (storedShapeOutOfPlace(useViewerStore.getState(), resolveEntityRef(id).modelId, id)) return null;
   const box = createPlacedEntityBoundsLookup(null)(id);
   return box && { x: (box.min.x + box.max.x) / 2, y: (box.min.y + box.max.y) / 2, z: (box.min.z + box.max.z) / 2 };
 }

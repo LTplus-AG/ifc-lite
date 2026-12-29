@@ -42,10 +42,10 @@ pub(super) fn weld_clipped_section(
     weld_eps: f64,
     clip_eps: f64,
 ) -> (Vec<Point3<f64>>, Vec<bool>, Vec<u32>) {
-    use std::collections::HashMap;
+    use rustc_hash::FxHashMap;
     let vcount = mesh.positions.len() / 3;
     let quant = |c: f32| -> i64 { (c as f64 / weld_eps).round() as i64 };
-    let mut weld: HashMap<[i64; 3], u32> = HashMap::new();
+    let mut weld: FxHashMap<[i64; 3], u32> = FxHashMap::default();
     let mut pos: Vec<Point3<f64>> = Vec::new();
     let mut on_plane: Vec<bool> = Vec::new();
     let mut exact: Vec<bool> = Vec::new();

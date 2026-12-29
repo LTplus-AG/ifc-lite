@@ -527,6 +527,49 @@ template edge inspections and nested alias expansions combined. Exceeding
 that budget raises a `RangeError` with `IFCX path resolution work limit exceeded`
 so callers can distinguish exhaustion from an explicit child removal.
 
+### Limits of files with parametric data
+
+An IFCX file that holds [ifcx-param](https://github.com/LTplus-AG/ifcx-param)
+data has to stay within the
+[limits of ifcx-param](https://github.com/LTplus-AG/ifcx-param/blob/main/spec/limits.md),
+and so does every file that is composed with one. `parseIfcx`,
+`parseFederatedIfcx` and `addIfcxOverlay` check the bytes before they parse them,
+and throw an `IfcxIntakeError` for any of the following violations.
+
+| `code` | Requirement or maximum |
+|--------|-------------------------|
+| `limitFileBytes` | 500,000,000 bytes |
+| `fileEncoding` | Valid UTF-8 without a leading byte order mark |
+| `limitStructure` | 1,000,000 entries in `data`, 10,000,000 attributes, 64 levels of nested JSON |
+| `limitMesh` | 1,000,000 points in one mesh, 50,000,000 in all |
+| `limitEmbedded` | 4 MiB in one embedded definition or mesh, 64 MiB in all |
+| `limitJsonDepth` | 600 levels in an embedded mesh |
+| `duplicateMember` | one member of each name in an object |
+
+The checks apply to every file in a stack if any file contains the literal text
+`ifcxparam::`, even in a note. An escaped attribute name can trigger the checks
+after parsing. A standalone file without parametric data keeps its existing behavior.
+
+The reader checks file size first, then encoding, then structure and duplicate names.
+Supply raw bytes to check encoding. When passing decoded strings, the caller is
+responsible for checking the original encoding.
+
+`exportIfcxToStep` and the CLI commands `convert` and `layer` follow the same rules.
+The checks do not yet cover `seedFromIfcx` in `@ifc-lite/collab`, the layer registry
+in `@ifc-lite/collab-server` or objects passed to `exportIfcxToStep` after parsing.
+
+To read files with your own parser, pass all files of a stack to `readIfcxStack`.
+The callback must return the parsed file itself.
+
+```typescript
+import { readIfcxStack, parseIfcxJson, type IfcxFile } from '@ifc-lite/ifcx';
+
+const files = readIfcxStack(
+  [{ content: bytes, label: 'IFCX file "a.ifcx"' }],
+  ({ content }) => parseIfcxJson(new TextDecoder().decode(content)) as IfcxFile,
+);
+```
+
 ### Direct IFCX Parsing
 
 ```typescript
@@ -643,6 +686,32 @@ An evaluation that needs too much is `pending`, which is no error of the file:
 The bake and its boolean operations have no memory watchdog. The output limit of
 ifcx-param and the operation budget of the geometry kernel bound them.
 
+To evaluate one occurrence with other values after the parse, set
+`retainParametric`. The result then has `parametric`, or nothing when the file has
+no parametric occurrence:
+
+```typescript
+import { parseIfcx } from '@ifc-lite/ifcx';
+import { createIfcxEvaluator } from '@ifc-lite/param-runtime';
+
+const evaluator = createIfcxEvaluator();
+const { parametric } = await parseIfcx(buffer, { retainParametric: true });
+for (const expressId of parametric?.expressIds ?? []) {
+  const occurrence = parametric?.occurrence(expressId);
+  if (!occurrence?.own.has('width')) continue;
+  // Keep the other values stated by this occurrence and change only its width, in metres.
+  const own = Object.fromEntries([...occurrence.own].map(id => [id, occurrence.values[id]]));
+  const result = await parametric?.evaluate(expressId, { ...own, width: 0.9 }, evaluator);
+  if (result?.status === 'ok') console.log(result.meshes.length);
+}
+evaluator.dispose();
+```
+
+`evaluate` leaves the parse result and file unchanged. Pass the full set of values
+the occurrence should state. Omitted inputs inherit the type value or use their
+default. Undeclared inputs fail the preview. Overriding a type-only input reports
+`failed` with `typeOverride`.
+
 The per-file limits of ifcx-param, such as 100,000 instances, count over all
 occurrences of a parse. Occurrences are evaluated in the order of their paths, so
 a per-file limit leaves the same ones `pending` each time. The watchdogs depend on
@@ -717,8 +786,10 @@ Each occurrence reports at most one status, and at most one fault of its stored
 ports beside it. An occurrence whose stamps and digests match its inputs reports
 `unverified` without a code, because matching stamps do not show that the geometry follows from the inputs. With a code, a
 check could not finish: `unverified` for the cases above, or `limitMesh` for a
-baked mesh of more than 1,000,000 points (50,000,000 in one file). An occurrence
-the evaluator refreshed is current and reports nothing. If the evaluator finds
+baked mesh of more than 1,000,000 points (50,000,000 in one file). A record may name
+the data packages its definition pins by table name and digest. A different
+package, a nested definition or a supplied mesh leaves the record `unverified`
+with code `unverified`. An occurrence the evaluator refreshed is current and reports nothing. If the evaluator finds
 the same source hash but other geometry, the stored geometry stays and the
 occurrence reports `unverified` with code `outputDigest`. A bake whose digests do
 not match is `invalid`, also when the file does not hold its definition or

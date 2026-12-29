@@ -63,6 +63,17 @@ test('Height-grid seam WASM bridges compatible border cells and refuses mismatch
   assert.equal(refused, undefined);
 }));
 
+test('CityGML WASM keeps a roof that the rounding of its coordinates bent, and reports one bent by more', async t => withEngine(t, api => {
+  const parse = corner => JSON.parse(api.parseCityGmlBytes(new TextEncoder().encode(`<c:CityModel xmlns:c="http://www.opengis.net/citygml/1.0" xmlns:b="http://www.opengis.net/citygml/building/1.0" xmlns:g="http://www.opengis.net/gml"><c:cityObjectMember><b:Building g:id="building"><b:lod2MultiSurface><g:MultiSurface><g:surfaceMember><g:Polygon><g:exterior><g:LinearRing><g:posList srsDimension="3">391700.000 5819600.000 30.000 391710.000 5819600.000 30.000 391710.000 5819610.000 ${corner} 391700.000 5819610.000 30.000 391700.000 5819600.000 30.000</g:posList></g:LinearRing></g:exterior></g:Polygon></g:surfaceMember></g:MultiSurface></b:lod2MultiSurface></b:Building></c:cityObjectMember></c:CityModel>`), '2'));
+  const kept = parse('30.001');
+  assert.equal(kept.complete, true);
+  assert.equal(kept.features[0].mesh.indices.length, 6);
+  assert.deepEqual(kept.diagnostics.map(diagnostic => diagnostic.code), ['surface_quantization_accepted']);
+  const refused = parse('30.005');
+  assert.equal(refused.complete, false);
+  assert.equal(refused.features[0].mesh.indices.length, 0);
+}));
+
 test('3DBAG WASM admits a one-cell display roof while the generic decoder stays strict', async t => withEngine(t, api => {
   const input = bytes({
     type: 'CityJSON',

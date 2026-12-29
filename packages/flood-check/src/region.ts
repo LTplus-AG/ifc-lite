@@ -31,6 +31,12 @@ import type { MapPoint } from './types.js';
 const OUTLINE_PROBE = 0.55;
 const OUTLINE_CLEARANCE = 0.38;
 
+/** The same sixteen bearings are probed at every outline point and sample ring. */
+export const sampleDirections: readonly Readonly<MapPoint>[] = Array.from({ length: 16 }, (_, k) => {
+  const angle = (2 * Math.PI * k) / 16;
+  return { x: Math.cos(angle), y: Math.sin(angle) };
+});
+
 type Rings = readonly (readonly MapPoint[])[];
 
 export interface PreparedFootprint {
@@ -118,7 +124,7 @@ function isOutline(fp: PreparedFootprint, q: MapPoint, r: number, i: number): bo
       dirs.push(m, { x: -m.x, y: -m.y }, bis, bis && { x: -bis.x, y: -bis.y });
     }
   }
-  for (let k = 0; k < 16; k++) dirs.push({ x: Math.cos((2 * Math.PI * k) / 16), y: Math.sin((2 * Math.PI * k) / 16) });
+  dirs.push(...sampleDirections);
   // The ground must be open right from `q` to the disc (not across a strip of building into a courtyard behind it).
   const openPath = (u: { x: number; y: number }) => {
     for (let t = 0.01; t < OUTLINE_PROBE; t += 0.05) if (solid(fp, { x: q.x + t * u.x, y: q.y + t * u.y })) return false;

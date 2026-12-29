@@ -31,7 +31,8 @@
 
 use crate::mesh::PlaneTag;
 use nalgebra::{Point3, Vector3};
-use std::collections::{BTreeMap, HashSet};
+use rustc_hash::FxHashSet;
+use std::collections::BTreeMap;
 
 /// A triangle inside one of `consolidate_coplanar`'s plane buckets.
 #[derive(Clone)]
@@ -167,15 +168,15 @@ fn tag_consensus(tris: &[PlaneTri], tol: f64) -> Option<(Vector3<f64>, f64)> {
 /// rather than attempting it.
 pub(super) fn merge_rounding_split_buckets(
     buckets: &mut BTreeMap<(i64, i64, i64, i64), Vec<PlaneTri>>,
-) -> HashSet<(i64, i64, i64, i64)> {
+) -> FxHashSet<(i64, i64, i64, i64)> {
     const TAG_MERGE_REL_EPS: f64 = 8.0 * f32::EPSILON as f64;
     const TAG_MERGE_TOL_FLOOR: f64 = 1.0e-9;
     const MERGE_SAFE_MAGNITUDE: f64 = 128.0;
     let tag_merge_tol_cap = crate::kernel::mesh_bridge::SNAP_GRID / 128.0;
 
-    let mut merged_bucket_keys: HashSet<(i64, i64, i64, i64)> = HashSet::new();
+    let mut merged_bucket_keys: FxHashSet<(i64, i64, i64, i64)> = FxHashSet::default();
     let candidate_keys: Vec<(i64, i64, i64, i64)> = buckets.keys().copied().collect();
-    let mut absorbed: HashSet<(i64, i64, i64, i64)> = HashSet::new();
+    let mut absorbed: FxHashSet<(i64, i64, i64, i64)> = FxHashSet::default();
     for key in candidate_keys {
         if absorbed.contains(&key) {
             continue;

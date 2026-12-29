@@ -59,6 +59,7 @@ interface OverlayEdges {
 interface OverlayRelations {
   store: IfcDataStore;
   revision: number;
+  hasChanges: boolean;
   aggregates: OverlayEdges;
   containment: OverlayEdges;
   supersededSourceIds: ReadonlySet<number>;
@@ -80,6 +81,7 @@ function overlayRelationsOf(store: IfcDataStore, view: MutablePropertyView): Ove
   const empty: OverlayRelations = {
     store,
     revision,
+    hasChanges: false,
     aggregates: { forward: new Map(), inverse: new Map() },
     containment: { forward: new Map(), inverse: new Map() },
     supersededSourceIds: new Set(),
@@ -105,7 +107,7 @@ function overlayRelationsOf(store: IfcDataStore, view: MutablePropertyView): Ove
       }
     }
   }
-  const resolved = { store, revision, aggregates, containment, supersededSourceIds: overlay.supersededSourceIds };
+  const resolved = { store, revision, hasChanges: true, aggregates, containment, supersededSourceIds: overlay.supersededSourceIds };
   // Never poison-cache an empty fallback computed before the lazy mutation bridge hydrated.
   if (bridgeReady) overlayRelationsByView.set(view, resolved);
   return resolved;
@@ -147,12 +149,17 @@ export function ownedAggregationRelationships(
       if (!owns(id)) return [];
       const folded = type === RelationshipType.Aggregates ? 'aggregates'
         : type === RelationshipType.ContainsElements ? 'containment' : null;
-      if (!folded || !view?.hasPendingChanges()) {
-        return relationships.getRelated(id, type, direction).filter(owns);
+      const overlay = folded && view
+        ? (typeof view.getMutationRevision === 'function'
+          ? overlayRelationsOf(store, view)
+          : (view.hasPendingChanges() ? overlayRelationsOf(store, view) : null))
+        : null;
+      if (!folded || !overlay?.hasChanges) {
+        const raw = relationships.getRelated(id, type, direction);
+        return raw.length === 0 ? raw : raw.filter(owns);
       }
-      const overlay = overlayRelationsOf(store, view);
       const superseded = (relationshipId: number) =>
-        view.isDeleted(relationshipId) || overlay.supersededSourceIds.has(relationshipId);
+        view!.isDeleted(relationshipId) || overlay.supersededSourceIds.has(relationshipId);
       const source = (direction === 'forward' ? relationships.forward : relationships.inverse)
         .getEdges(id, type)
         .filter((edge) => edgeSurvives(edge, superseded))

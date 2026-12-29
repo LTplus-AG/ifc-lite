@@ -13,7 +13,7 @@ import { expandMaterialLayers } from './material-layers.js';
 import { resolveSourceSet } from './source-set.js';
 import { summariseListRows } from './grouping.js';
 import { columnSetReaders, extractColumnValues, type ColumnMeta } from './column-values.js';
-import { matchesAllConditions } from './conditions.js';
+import { createConditionsMatcher } from './conditions.js';
 import type { ListDataProvider, ListDefinition, ListResult, ListRow, CellValue } from './types.js';
 
 export { groupingColumnIds, summariseListRows, groupPathKey, toScheduleRows } from './grouping.js';
@@ -37,7 +37,7 @@ export function executeList(
     throw new Error('executeList requires Rules groups to be evaluated before provider-only execution');
   const startTime = performance.now();
 
-  const matchedIds = resolveSourceSet(definition, provider, modelId, matchesAllConditions, capturedExpressIds);
+  const matchedIds = resolveSourceSet(definition, provider, modelId, createConditionsMatcher, capturedExpressIds);
 
   // Step 2: Extract column values for matched entities. `columnMeta` collects,
   // per quantity/property column, the QuantityType / measure dataType of the

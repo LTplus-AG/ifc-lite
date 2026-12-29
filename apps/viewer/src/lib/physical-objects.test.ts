@@ -11,6 +11,7 @@ import {
   isPhysicalObjectType,
   collectPhysicalEntityIds,
   collectEffectivePhysicalEntityIds,
+  sharedEffectivePhysicalEntityIds,
   countPhysicalObjects,
   type EntityIdsByType,
 } from './physical-objects.js';
@@ -116,6 +117,24 @@ describe('collectEffectivePhysicalEntityIds #5477', () => {
       [...expected].sort((a, b) => a - b),
     );
     assert.deepEqual([...expected].sort((a, b) => a - b), [3, beam.expressId, fromNonPhysical.expressId]);
+  });
+
+  it('shares IDs only for the same overlay revision and store version (#15259)', () => {
+    const store = storeFor([['IFCWALL', [1, 2]]]);
+    const view = new MutablePropertyView(null, 'model');
+    view.setExpressIdWatermark(2);
+    const current = () => sharedEffectivePhysicalEntityIds(store, view, 0);
+    const original = current();
+    assert.strictEqual(current(), original);
+    view.deleteEntity(1);
+    assert.deepEqual([...current()], [2]);
+    const beam = view.createEntity('IfcBeam', []);
+    assert.deepEqual([...current()].sort((a, b) => a - b), [2, beam.expressId]);
+    view.setEntityType(2, 'IfcPropertySet', null, 'IfcWall');
+    assert.deepEqual([...current()], [beam.expressId]);
+    assert.deepEqual([...original], [1, 2], 'previous readers keep their snapshot');
+    assert.deepEqual([...sharedEffectivePhysicalEntityIds(store, null, 0)], [1, 2]);
+    assert.notStrictEqual(sharedEffectivePhysicalEntityIds(store, view, 1), current());
   });
 
   it('returns empty for a source with no physical class, without scanning its non-physical rows', () => {

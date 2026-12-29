@@ -17,6 +17,10 @@ export function propertyUnitsOf(store: IfcDataStore) {
   });
 }
 
+export function rejectedPropertyUnit(units: ReturnType<typeof propertyUnitsOf>, unit?: string, measure?: string): boolean {
+  return unit !== undefined && (typeof unit !== 'string' || !unit.trim() || units.choose(unit, { measure }).kind === 'unwritable');
+}
+
 // A structured IFCX key cannot distinguish a literal delimiter from a namespace.
 export const UNSHARED_NAME = 'name contains "::" and cannot be shared, kept in the STEP file';
 

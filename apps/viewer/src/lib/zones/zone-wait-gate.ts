@@ -7,11 +7,7 @@
  * shared by every async zone UI hook and agent operation (#14770).
  */
 
-import {
-  ModelShapesChangedError,
-  ModelShapesUnreadableError,
-} from '@/lib/geometry-backing/stored-flat-meshes';
-import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
+import { ModelShapesChangedError } from '@/lib/geometry-backing/stored-flat-meshes';
 import {
   pendingStoredSceneEntries,
   pendingStoredSceneIds,
@@ -84,15 +80,6 @@ export interface SettledZoneExecution<TSet extends ZoneSet | null = ZoneSet> {
   readonly waited: boolean;
 }
 
-/** Refuse whenever any reopened model's stored flat shapes are displaced (turned or realigned). */
-export function assertNoDisplacedStoredModels(state: ViewerState): void {
-  for (const model of state.models.values()) {
-    if (storedShapesDisplaced(state, model)) {
-      throw new ModelShapesUnreadableError(model, undefined, 'modelLoad.shapesDisplaced');
-    }
-  }
-}
-
 function sameExcept(a: object, b: object, ignored: string): boolean {
   if (a === b) return true;
   const keys = Object.keys(a).filter((key) => key !== ignored);
@@ -157,7 +144,6 @@ export function assertZoneInputsCurrent(zoneSet: ZoneSet, before: ZoneInputsSnap
   if (!sceneHandleMatches(before.scene)) {
     throw new ModelShapesChangedError({ id: state.models.keys().next().value ?? '', name: zoneSet.name });
   }
-  assertNoDisplacedStoredModels(state);
   const liveSet = state.zoneSets.find((s) => s.id === zoneSet.id);
   const setChanged = requireLiveSet || before.hadSet
     ? !liveSet || liveSet.name !== before.name || zoneSetRevision(liveSet) !== before.revision
@@ -360,7 +346,7 @@ export function finalizeZoneExecution(
   pin: ZoneWaitPin,
   refreshAssignments?: (force: boolean) => void,
   waited = false,
-  options: { requireLiveSet?: boolean; checkDisplaced?: boolean; requireScene?: boolean } = {},
+  options: { requireLiveSet?: boolean; requireScene?: boolean } = {},
 ): SettledZoneExecution<ZoneSet | null> {
   pin.disposeListener?.();
   pin.disposeListener = null;
@@ -378,7 +364,6 @@ export function finalizeZoneExecution(
   const liveSet = assertZoneWaitPinCurrent(pin, state, options.requireLiveSet ?? false);
   refreshAssignments?.(waited);
   const settledState = useViewerStore.getState();
-  if (options.checkDisplaced) assertNoDisplacedStoredModels(settledState);
   return {
     zoneSet: liveSet,
     assignments: settledState.zoneAssignments,

@@ -30,9 +30,8 @@ import { WORKSPACE_PANELS, getPanelDef, panelGroupDefinition, panelModelGateMode
 import { useRailPanelIds } from '@/hooks/useRailPanelIds';
 import { useRenderedPanelIds } from '@/hooks/useRenderedPanelIds';
 import { pendingCompositionMutations } from '@/lib/layers/pending';
-import { isViewerEmpty } from '@/lib/tours/demo-kit';
-import { useTourStore } from '@/lib/tours/tour-store';
-import { getTour } from '@/lib/tours/registry';
+import { isViewerEmpty } from '@/lib/tours/viewer-empty';
+import { resolveTourAnchor, useTourStore } from '@/lib/tours/tour-store';
 import { ActivityBarItem } from './ActivityBarItem';
 import { ActivityBarOverflow } from './ActivityBarOverflow';
 import { ActivityBarFooter } from './ActivityBarFooter';
@@ -116,7 +115,7 @@ export function ActivityBar() {
   // into More, the menu opens so the resolver still finds its live anchor.
   const tourRailAnchor = useTourStore((s) => {
     if (!s.tourId || s.status === 'idle') return null;
-    const anchor = getTour(s.tourId)?.steps[s.stepIndex]?.anchor;
+    const anchor = s.activeAnchor ?? resolveTourAnchor(s.tourId, s.stepIndex);
     return anchor?.startsWith('activity-') ? (anchor.slice('activity-'.length) as WorkspacePanelId) : null;
   });
 

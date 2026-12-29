@@ -27,6 +27,7 @@
 import type { StateCreator } from 'zustand';
 import type { Drawing2D } from '@ifc-lite/drawing-2d';
 import type { SectionPlane, SectionPlaneAxis } from '../types.js';
+import { invalidateAlignmentBridge } from '@/lib/section/alignment-bridge';
 import { DEFAULT_SECTION_ZOOM, type SectionZoomSpec } from '@/lib/section/section-zoom-spec';
 import type { SectionSlice } from './sectionSlice.js';
 import type { SectionVisibilityView } from './crossSliceViews.js';
@@ -152,6 +153,7 @@ export const createSectionPlaneSetSlice: StateCreator<SectionSlice & SectionVisi
       const room = withRoomForNew(get());
       if (!room) return null;
       set({ sectionPlane: room.active, inactiveSectionPlanes: room.inactive });
+      invalidateAlignmentBridge();
       // The active plane is now the new one: the existing action cuts it exactly as it always has.
       get().setSectionPlaneAxis(axis);
       return get().sectionPlane.id;
@@ -169,22 +171,28 @@ export const createSectionPlaneSetSlice: StateCreator<SectionSlice & SectionVisi
       const room = withRoomForNew(get());
       if (!room) return false;
       set({ sectionPlane: room.active, inactiveSectionPlanes: room.inactive });
+      invalidateAlignmentBridge();
       return true;
     },
 
-    activateSectionPlane: (id) => set((state) => {
-      if (state.sectionPlane.id === id) return state;
-      const target = state.inactiveSectionPlanes.find((p) => p.id === id);
-      if (!target) return state;
-      return {
-        sectionPlane: target,
-        inactiveSectionPlanes: [...state.inactiveSectionPlanes.filter((p) => p.id !== id), state.sectionPlane],
-        // A pending pick belongs to the plane that was active when it was armed.
-        sectionPickMode: false,
-        sectionPickPreview: null,
-        sectionPickTarget: 'replace',
-      };
-    }),
+    activateSectionPlane: (id) => {
+      let switched = false;
+      set((state) => {
+        if (state.sectionPlane.id === id) return state;
+        const target = state.inactiveSectionPlanes.find((p) => p.id === id);
+        if (!target) return state;
+        switched = true;
+        return {
+          sectionPlane: target,
+          inactiveSectionPlanes: [...state.inactiveSectionPlanes.filter((p) => p.id !== id), state.sectionPlane],
+          // A pending pick belongs to the plane that was active when it was armed.
+          sectionPickMode: false,
+          sectionPickPreview: null,
+          sectionPickTarget: 'replace',
+        };
+      });
+      if (switched) invalidateAlignmentBridge();
+    },
 
     removeSectionPlane: (id) => {
       const state = get();
@@ -194,18 +202,21 @@ export const createSectionPlaneSetSlice: StateCreator<SectionSlice & SectionVisi
       const record: SectionUndoRecord = {
         label: 'removed', name: ordered[index]!.name, active: state.sectionPlane, inactive: state.inactiveSectionPlanes,
       };
+      const removingActive = state.sectionPlane.id === id;
       const rest = ordered.filter((p) => p.id !== id);
       if (rest.length === 0) {
         set({ sectionPlane: placeholder(state), inactiveSectionPlanes: [], sectionUndo: record, sectionPickMode: false, sectionPickPreview: null, sectionPickTarget: 'replace' });
+        invalidateAlignmentBridge();
         return;
       }
-      const nextActive = state.sectionPlane.id === id ? rest[Math.max(0, index - 1)]! : state.sectionPlane;
+      const nextActive = removingActive ? rest[Math.max(0, index - 1)]! : state.sectionPlane;
       set({
         sectionPlane: nextActive,
         inactiveSectionPlanes: rest.filter((p) => p.id !== nextActive.id),
         sectionUndo: record,
-        ...(state.sectionPlane.id === id ? { sectionPickMode: false, sectionPickPreview: null, sectionPickTarget: 'replace' as const } : {}),
+        ...(removingActive ? { sectionPickMode: false, sectionPickPreview: null, sectionPickTarget: 'replace' as const } : {}),
       });
+      if (removingActive) invalidateAlignmentBridge();
     },
 
     renameSectionPlane: (id, name) => set((state) => {
@@ -229,6 +240,7 @@ export const createSectionPlaneSetSlice: StateCreator<SectionSlice & SectionVisi
         custom: source.custom ? { ...source.custom, alignment: undefined } : undefined,
       };
       set({ sectionPlane: copy, inactiveSectionPlanes: [...state.inactiveSectionPlanes, state.sectionPlane] });
+      invalidateAlignmentBridge();
       reveal();
       return copy.id;
     },
@@ -240,6 +252,7 @@ export const createSectionPlaneSetSlice: StateCreator<SectionSlice & SectionVisi
         label: 'cleared', name: state.sectionPlane.name, active: state.sectionPlane, inactive: state.inactiveSectionPlanes,
       };
       set({ sectionPlane: placeholder(state), inactiveSectionPlanes: [], sectionUndo: record, sectionPickMode: false, sectionPickPreview: null, sectionPickTarget: 'replace' });
+      invalidateAlignmentBridge();
     },
 
     setSectionPlaneCutting: (id, enabled) => {
@@ -281,7 +294,9 @@ export const createSectionPlaneSetSlice: StateCreator<SectionSlice & SectionVisi
       const pool = [...live, ...restored];
       const back = restored.find((p) => p.id === record.active.id);
       const active = back ?? (live.length > 0 ? state.sectionPlane : restored[0]!);
+      const activeChanged = active.id !== state.sectionPlane.id;
       set({ sectionPlane: active, inactiveSectionPlanes: pool.filter((p) => p.id !== active.id), sectionUndo: null });
+      if (activeChanged) invalidateAlignmentBridge();
       if (pool.some((p) => p.enabled)) reveal();
     },
 
@@ -305,6 +320,7 @@ export const createSectionPlaneSetSlice: StateCreator<SectionSlice & SectionVisi
         sectionPickPreview: null,
         sectionPickTarget: 'replace',
       });
+      invalidateAlignmentBridge();
       if (stamped.some((p) => p.enabled)) reveal();
     },
   };

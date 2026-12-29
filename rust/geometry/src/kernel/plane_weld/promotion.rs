@@ -23,7 +23,20 @@ struct Selected<'a> {
     answer: Option<([u64; 3], bool)>,
 }
 
-pub(super) fn promote<const KEEP_INCIDENCE: bool, const FINITE_INCIDENCE: bool>(cutter: &mut [Tri], host: &[Tri]) -> usize {
+pub(super) fn promote<const KEEP_INCIDENCE: bool, const FINITE_INCIDENCE: bool>(
+    cutter: &mut [Tri],
+    host: &[Tri],
+) -> usize {
+    promote_inner(cutter, host, KEEP_INCIDENCE, FINITE_INCIDENCE)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn promote_inner(
+    cutter: &mut [Tri],
+    host: &[Tri],
+    keep_incidence: bool,
+    finite_incidence: bool,
+) -> usize {
     if cutter.is_empty() || host.is_empty() { return 0; }
     let (mut welded, mut band) = (0usize, NearBand::default());
     [cutter as &[Tri], host].into_iter().for_each(|t| band.observe_tris(t));
@@ -42,9 +55,9 @@ pub(super) fn promote<const KEEP_INCIDENCE: bool, const FINITE_INCIDENCE: bool>(
             let best = selected_cache.entry(vbits).or_insert_with(|| {
                 let mut on = Vec::new();
                 let best = selection::select_noting_contacts(
-                    *v, &faces, &band, &host_verts, KEEP_INCIDENCE.then_some(&mut on),
+                    *v, &faces, &band, &host_verts, keep_incidence.then_some(&mut on),
                 );
-                let keep = KEEP_INCIDENCE && best.is_some() && contacts + on.len() <= MAX_CONTACTS;
+                let keep = keep_incidence && best.is_some() && contacts + on.len() <= MAX_CONTACTS;
                 if keep { contacts += on.len(); }
                 Selected { best, on: keep.then_some(on), answer: None }
             }).best;
@@ -144,8 +157,8 @@ pub(super) fn promote<const KEEP_INCIDENCE: bool, const FINITE_INCIDENCE: bool>(
         }
         // Every certificate sees immutable ORIGINAL source facets. Rejected raw
         // keys retain their exact original bits; no alternate lift is attempted.
-        if KEEP_INCIDENCE && proposals.iter().any(|proposal| proposal.target.is_some())
-            && drop_refused::<FINITE_INCIDENCE>(cutter, &mut proposals, &mut selected_cache, &mut guard).is_err()
+        if keep_incidence && proposals.iter().any(|proposal| proposal.target.is_some())
+            && drop_refused(cutter, &mut proposals, &mut selected_cache, &mut guard, finite_incidence).is_err()
         {
             return welded; // caller rejects the whole Boolean on budget exhaustion
         }
@@ -164,13 +177,14 @@ pub(super) fn promote<const KEEP_INCIDENCE: bool, const FINITE_INCIDENCE: bool>(
 }
 
 /// Clear the target of every proposal the separate-surface guard refuses.
-fn drop_refused<const FINITE_INCIDENCE: bool>(
+fn drop_refused(
     cutter: &[Tri], proposals: &mut [transversal::Proposal],
     selected: &mut rustc_hash::FxHashMap<[u64; 3], Selected>, guard: &mut separate_incidence::Guard,
+    finite_incidence: bool,
 ) -> Result<(), crate::kernel::budget::incidence_work::Exhausted> {
     // No finite index or budget charge until an actual movement
     // survives the established admission rules.
-    let cutter_edges = if FINITE_INCIDENCE { Some(super::finite::CutterEdges::new(cutter)?) } else { None };
+    let cutter_edges = if finite_incidence { Some(super::finite::CutterEdges::new(cutter)?) } else { None };
     // The triangles that meet at a corner each propose the same move. The
     // guard's answer depends on nothing else, so it is asked once (#15111: a
     // large slab ran out of its allowance on repeats).

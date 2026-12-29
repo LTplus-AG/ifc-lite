@@ -32,7 +32,7 @@ function projectProfile(value: unknown): [Profile, string[]] {
   return [names.includes('Clearance') ? 'Clearance' : 'Body', names];
 }
 
-function projectContext(composed: ReadonlyMap<string, ComposedNode>) {
+export function projectContext(composed: ReadonlyMap<string, ComposedNode>) {
   const profiles = new Map<ComposedNode, Map<Profile, string[] | null>>();
   const projects: ComposedNode[] = [];
   for (const node of composed.values()) {
@@ -67,7 +67,7 @@ function projectContext(composed: ReadonlyMap<string, ComposedNode>) {
   return profiles;
 }
 
-function bakeDefinition(doc: EmbeddedDefinition) {
+export function bakeDefinition(doc: EmbeddedDefinition) {
   const envelopes = paramRecord(doc.interface)?.envelopes;
   const named = paramRecord(envelopes) ?? {};
   const volumes = Array.isArray(envelopes) ? envelopes : Object.values(named);
@@ -80,6 +80,34 @@ function bakeDefinition(doc: EmbeddedDefinition) {
   const requiresClearance = [...volumes, ...entries].some(r => paramRecord(r)?.when === undefined);
   const ports = Object.hasOwn(paramRecord(doc.interface) ?? {}, 'ports');
   return { clearance, requiresClearance, requiredEnvelopes, ports };
+}
+
+/** What the bake of one occurrence may and must hold, from the profiles of the projects that place it. */
+export function effectiveProfile(
+  definition: ReturnType<typeof bakeDefinition>,
+  requested: ReadonlyMap<Profile, string[] | null> | undefined,
+  path: string,
+) {
+  // A project's requested Clearance does not require an envelope on a handle.
+  if (requested?.has('invalid')) throw new Error('Invalid ifcx-param 1.0 bake profile');
+  if (definition.clearance && requested?.has('Body') && requested.has('Clearance')) {
+    throw new CarrierError('profileConflict', path);
+  }
+  const clearance = requested?.size === 1 && requested.has('Clearance');
+  // A profile requests evaluation. Conditional geometry can emit no
+  // records, so the stored child names need not cover every identifier.
+  const effective: BakeProfile = {
+    allowed: clearance && definition.clearance ? WITH_CLEARANCE : DEFAULT_PROFILE,
+    required: clearance && definition.requiresClearance ? ['Clearance'] : [],
+    requiredEnvelopes: clearance ? definition.requiredEnvelopes : [],
+  };
+  const authored = requested?.get(clearance ? 'Clearance' : 'Body');
+  return {
+    effective,
+    profile: authored ?? DEFAULT_PROFILE,
+    /** The projects ask for different profiles, or for the same outputs in different words. */
+    ambiguous: requested !== undefined && (requested.size > 1 || authored === null),
+  };
 }
 
 function errorMessage(error: unknown): string {
@@ -180,29 +208,14 @@ function* staleOccurrences(
       }
       projection = hashInputs(projected.attributes, document, projected.typedOwn);
       if (!stamp) throw new CarrierError('invalidStamp', path);
-      // A project's requested Clearance does not require an envelope on a handle.
-      const requested = profiles.get(node);
-      if (requested?.has('invalid')) throw new Error('Invalid ifcx-param 1.0 bake profile');
-      if (definition.clearance && requested?.has('Body') && requested.has('Clearance')) {
-        throw new CarrierError('profileConflict', path);
-      }
-      const clearance = requested?.size === 1 && requested.has('Clearance');
-      // A profile requests evaluation. Conditional geometry can emit no
-      // records, so the stored child names need not cover every identifier.
-      effective = {
-        allowed: clearance && definition.clearance ? WITH_CLEARANCE : DEFAULT_PROFILE,
-        required: clearance && definition.requiresClearance ? ['Clearance'] : [],
-        requiredEnvelopes: clearance ? definition.requiredEnvelopes : [],
-      };
-      const authored = requested?.get(clearance ? 'Clearance' : 'Body');
-      const ambiguous = requested && (requested.size > 1 || authored === null);
-      profile = authored ?? DEFAULT_PROFILE;
+      const requested = effectiveProfile(definition, profiles.get(node), path);
+      ({ effective, profile } = requested);
       if (bake.error) throw bake.error;
-      const { stale: reason, unverified } = compareStamp(stamp, pin.digest, effective, bake.emptyOutput);
+      const { stale: reason, unverified } = compareStamp(stamp, pin.digest, document.tables, effective, bake.emptyOutput);
       // A record has ports exactly when its definition declares some.
       const otherPorts = definition.ports !== Object.hasOwn(stamp, 'ports');
       profileChanged = reason === 'profile';
-      if (ambiguous && (profileChanged || projection.inputsHash !== stamp.inputsHash)) {
+      if (requested.ambiguous && (profileChanged || projection.inputsHash !== stamp.inputsHash)) {
         throw new CarrierError('profileConflict', path);
       }
       // Missing freshness evidence cannot excuse a malformed carrier or bake.
@@ -264,6 +277,20 @@ async function evaluateStale(
   return scene;
 }
 
+/** Both a stale bake and an interactive preview must account for the whole requested output. */
+export function matchesEvaluationProfile(
+  result: Extract<EvaluationResult, { status: 'ok' }>, effective: BakeProfile, profileChanged: boolean,
+): boolean {
+  // Older evaluators signal an empty result with meshes alone. Without representation
+  // records a nonempty result must include Body, even when clearance is also requested.
+  const emptyWithoutRecords = !profileChanged && result.meshes.length === 0
+    && result.records.representations === undefined && result.records.envelopes === undefined;
+  const expected = result.records.representations === undefined && !emptyWithoutRecords
+    ? { ...effective, required: ['Body', ...effective.required] } : effective;
+  const names = result.meshes.map(m => m.name);
+  return matchesProfile(names, expected) && matchesRecordedOutputs(names, result.records);
+}
+
 async function evaluateInto(
   scene: EvaluatedScene,
   occurrences: Iterable<StaleOccurrence>,
@@ -293,16 +320,7 @@ async function evaluateInto(
       }));
       // An explicit default can change inputsHash without changing sourceHash.
       if (result.status === 'ok' && (profileChanged || result.sourceHash !== stamp.sourceHash)) {
-        // The evaluator's record format is independent of the stored stamp
-        // language. Older evaluators signal an empty result with meshes alone.
-        const emptyWithoutRecords = !profileChanged && result.meshes.length === 0
-          && result.records.representations === undefined && result.records.envelopes === undefined;
-        // Without representation records, require Body for a nonempty result.
-        // Clearance remains subject to the definition's own conditions.
-        const expected = result.records.representations === undefined && !emptyWithoutRecords
-          ? { ...effective, required: ['Body', ...effective.required] } : effective;
-        const names = result.meshes.map(m => m.name);
-        if (matchesProfile(names, expected) && matchesRecordedOutputs(names, result.records)) {
+        if (matchesEvaluationProfile(result, effective, profileChanged)) {
           applyEvaluatedMeshes(scene, composed, node, stamp.outputDigest, result.meshes);
         } else {
           result = { status: 'failed', code: 'profile', message: 'Evaluated outputs do not match the effective bake profile' };

@@ -119,7 +119,8 @@ pub fn translation(t: V3) -> M4 {
 /// SINGULAR_DET_EPS`, or when any entry of the inverse is not finite (a NaN or
 /// infinite translation), so a non-finite placement is refused rather than
 /// inverted to NaN.
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn affine_inverse(m: &M4) -> Option<M4> {
     let a = m[0]; let b = m[1]; let c = m[2];
     let d = m[4]; let e = m[5]; let f = m[6];

@@ -52,11 +52,6 @@ function assignModelIndex(mesh: MeshData, modelIndex: number): MeshData {
   return shell;
 }
 
-function sceneModelRotated(scene: object, modelIndex: number): boolean {
-  if (!('getModelRotation' in scene) || typeof scene.getModelRotation !== 'function') return false;
-  return scene.getModelRotation(modelIndex) !== null;
-}
-
 /**
  * Content/roster/edit signature of every visible stored model. When `renderer`
  * is passed, also includes model placement and pick-geometry revision; omitting
@@ -325,9 +320,6 @@ export class StoredMeasureFeeder {
         const modelIndex = indices.get(modelId) ?? 0;
         const storedOnlyCount = merged.length - resident.length;
         if (storedOnlyCount === 0) continue;
-        if (sceneModelRotated(scene, modelIndex)) {
-          throw new ModelShapesUnreadableError(model, undefined, 'modelLoad.shapesDisplaced');
-        }
         const place = scene.placeAppearanceSource?.bind(scene);
         if (!place) {
           throw new ModelShapesUnreadableError(model, new Error('Renderer cannot place stored measure geometry'));

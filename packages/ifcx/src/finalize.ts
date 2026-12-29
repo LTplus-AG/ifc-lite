@@ -39,6 +39,7 @@ import { embeddedDefinitionReader } from './param/embedded-definitions.js';
 import type { ParamDiagnostic } from './param/evaluator.js';
 import { evaluateOccurrences } from './param/evaluate-occurrences.js';
 import { parseUserKey } from './user-key.js';
+import { retainParametricScene } from './param/parametric-scene.js';
 
 /**
  * Extract entities, properties, geometry, hierarchy, relationships and
@@ -94,6 +95,8 @@ export async function finalizeIfcx(
   // Phase 8: Build quantities (from properties that look like quantities)
   const quantities = buildQuantities(composed, pathToId, strings);
 
+  const parametric = options.retainParametric ? retainParametricScene(composed, pathToId, getDefinition) : undefined;
+
   const parseTime = performance.now() - startTime;
   // @raw-entity-enumeration-ok parser construction reports the count of freshly composed IFCX source rows before any live mutation view exists
   return {
@@ -107,6 +110,7 @@ export async function finalizeIfcx(
     meshes,
     ...(displayOnlyMeshes.length ? { displayOnlyMeshes } : {}),
     ...(paramDiagnostics.length > 0 ? { paramDiagnostics } : {}),
+    ...(parametric ? { parametric } : {}),
     pointClouds,
     pathToId,
     idToPath,
@@ -238,8 +242,16 @@ function buildRelationships(
   return builder.build();
 }
 
+const EMPTY_NODES: readonly ComposedNode[] = [];
+
 /** The entities directly below `node`: a node without a class, such as a plain transform, stands for the ones below it. */
 function nearestEntities(node: ComposedNode, pathToId: Map<string, number>): Iterable<ComposedNode> {
+  if (node.children.size === 0) return EMPTY_NODES;
+  if (node.children.size === 1) {
+    const only = node.children.values().next().value!;
+    if (only.path === node.path) return EMPTY_NODES;
+    if (pathToId.has(only.path)) return [only];
+  }
   const found = new Set<ComposedNode>();
   const visited = new Set<string>([node.path]);
   const pending = [node.children.values()];

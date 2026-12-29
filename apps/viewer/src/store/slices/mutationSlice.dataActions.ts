@@ -17,6 +17,7 @@ import { prepareGeorefWrite } from './georef-write.js';
 import { georefEditRefusal } from '@/lib/geo/georef-edit-refusal.js';
 import { pruneStashByModel } from './mutation-mesh-stash.js';
 import { mirroredSession, propertyBefore, rememberPublishedEdit, sharedTypesBefore } from './mutation-room-history.js';
+import { inheritedLocalPropertyDeclaration, mirroredPropertyDataType } from '@/lib/collab/property-type';
 import { isGeorefMutation, pruneMutationHistory } from './mutation-history-prune.js';
 import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
 import { hasPendingScheduleEdits } from './pending-outside-view.js';
@@ -182,7 +183,11 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
       valueType = declaration.valueType;
     }
     const session = mirroredSession(get(), modelId), previous = session ? propertyBefore(view, entityId, psetName, propName) : undefined;
-    const mutation = view.setProperty(entityId, psetName, propName, value, valueType, undefined, false, dataType);
+    const inherited = inheritedLocalPropertyDeclaration(view.getPropertyMutation(entityId, psetName, propName), value, valueType, dataType);
+    const mutation = view.setProperty(entityId, psetName, propName, value, inherited.valueType, inherited.unit, false, inherited.dataType);
+    const effective = session ? propertyBefore(view, entityId, psetName, propName) : undefined;
+    const mirroredDataType = mirroredPropertyDataType(inherited.dataType, effective?.dataType, value, inherited.valueType);
+    const mirroredType = mirroredDataType !== undefined ? (effective?.type ?? inherited.valueType) : inherited.valueType;
 
     record(modelId, mutation);
     const inverse = session ? sharedTypesBefore(get(), session, modelId, mutation, previous) : undefined;
@@ -191,8 +196,8 @@ export const createDataActions = (set: MutationSet, get: MutationGet, { record, 
     // `modelId` is the ROOM's model — the mirror gates itself on the modelId it
     // is handed, so this call site cannot get the subject wrong. See
     // `@/lib/collab/room-model-target`.)
-    get().mirrorPropertyEdit(modelId, entityId, psetName, propName, value, valueType, dataType);
-    if (session) rememberPublishedEdit(mutation, session, { forward: { type: valueType, dataType }, inverse });
+    get().mirrorPropertyEdit(modelId, entityId, psetName, propName, value, mirroredType, mirroredDataType);
+    if (session) rememberPublishedEdit(mutation, session, { forward: { type: mirroredType, dataType: mirroredDataType }, inverse });
 
     return mutation;
   },

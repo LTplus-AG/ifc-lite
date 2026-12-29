@@ -152,9 +152,25 @@ it('keeps added, updated, removed order and connection ownership across reconnec
     room.removeConnection(origin.conn);
     expect(room.awareness.getStates().size).toBe(0);
     expect(observer.sent.at(-1)).toEqual(expected([...origin.conn.awarenessClients]));
+
+    // Disconnect retains the clock. Exercise the same-ID update and
+    // explicit departure separately from ownership of a new addition.
     room.handleMessage(returning.conn, presence([[a, 4, 'back']]));
-    expect([...returning.conn.awarenessClients]).toEqual([a]);
+    expect(room.awareness.getStates().get(a)).toEqual({ name: 'back' });
     expect(observer.sent.at(-1)).toEqual(expected([a]));
+    room.handleMessage(returning.conn, presence([[a, 5, null]]));
+    expect(room.awareness.getStates().has(a)).toBe(false);
+    expect(observer.sent.at(-1)).toEqual(expected([a]));
+
+    // A fresh ID is an addition owned and cleaned up by the returning socket.
+    const fresh = c + 1;
+    room.handleMessage(returning.conn, presence([[fresh, 1, 'fresh']]));
+    expect([...returning.conn.awarenessClients]).toEqual([fresh]);
+    expect(room.awareness.getStates().get(fresh)).toEqual({ name: 'fresh' });
+    expect(observer.sent.at(-1)).toEqual(expected([fresh]));
+    room.removeConnection(returning.conn);
+    expect(room.awareness.getStates().has(fresh)).toBe(false);
+    expect(observer.sent.at(-1)).toEqual(expected([fresh]));
   } finally {
     await room.destroy();
   }

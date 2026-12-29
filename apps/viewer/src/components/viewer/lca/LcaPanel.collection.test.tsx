@@ -9,9 +9,10 @@ import { act } from 'react';
 import { IfcParser } from '@ifc-lite/parser';
 import { createModelMutationView } from '@/utils/model-mutation-view';
 import { stubLcaEdition } from '@/test/lca-edition';
-import { render, cleanup, waitFor } from '@/test/render.js';
+import { renderCommits, cleanup, settle, waitFor } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
-import { useViewerStore } from '@/store';
+import { getViewerStoreApi, settledStoreOf, useViewerStore } from '@/store';
+import { holdSettledState } from '@/store/settled-store';
 import { collectShares, lcaModelInputs } from '@/lib/lca/collect-shares';
 import type { ReadElementVolumes } from '@/lib/lca/volumes-reader';
 import { LcaPanel } from './LcaPanel.js';
@@ -40,11 +41,11 @@ async function load() {
   return install();
 }
 
-// Each volume read exhausts a slice regardless of the machine's speed.
-function reader(t: TestContext) {
+// With a test clock, each volume read exhausts a slice regardless of the machine's speed.
+function reader(t?: TestContext) {
   const now = performance.now.bind(performance);
   const reads: number[] = [];
-  t.mock.method(performance, 'now', () => now() + reads.length * 50);
+  t?.mock.method(performance, 'now', () => now() + reads.length * 50);
   let materialName = 'Beton';
   const read: ReadElementVolumes = (_store, entityId) => {
     reads.push(entityId);
@@ -54,6 +55,15 @@ function reader(t: TestContext) {
   return { read, reads, change: () => { materialName = 'Brettschichtholz'; } };
 }
 
+// A synchronous retry loop prevents waitFor's timeout from firing (#15259).
+function mountPanel(read: ReadElementVolumes) {
+  let commits = 0;
+  return renderCommits(<LcaPanel readVolumes={read} />, () => {
+    commits++;
+    assert.ok(commits <= 16, 'LCA assessment must not spin while an edit is held');
+  }).container;
+}
+
 describe('first LCA collection (#15259)', () => {
   stubLcaEdition();
   afterEach(cleanup);
@@ -61,7 +71,7 @@ describe('first LCA collection (#15259)', () => {
   it('returns control between reads and keeps only the complete ordered file', async (t) => {
     await load();
     const { read, reads } = reader(t);
-    const panel = render(<LcaPanel readVolumes={read} />);
+    const panel = mountPanel(read);
     assert.deepEqual(reads, [10]);
     assert.equal(panel.querySelector('tbody'), null);
     await waitFor(() => !!panel.querySelector('tbody'), 'assessment');
@@ -71,10 +81,34 @@ describe('first LCA collection (#15259)', () => {
     assert.deepEqual(reads, [10, 11, 12], 'a repeat reads nothing');
   });
 
+  it('waits for a held edit to publish before reading the model, even with a real clock', async () => {
+    const { view } = await load();
+    const { read, reads } = reader();
+    const settled = settledStoreOf(getViewerStoreApi());
+    // An existing panel keeps the settled snapshot alive across the edit.
+    const unsubscribe = settled.subscribe(() => {});
+    const release = holdSettledState();
+    let panel: HTMLElement;
+    try {
+      view.deleteEntity(10);
+      act(() => useViewerStore.setState({ mutationVersion: 1 }));
+      assert.equal(settled.getState().mutationVersion, 0);
+      panel = mountPanel(read);
+      assert.deepEqual(reads, [], 'no stale reads during the hold');
+    } finally {
+      release();
+      unsubscribe();
+    }
+    await settle();
+    await waitFor(() => !!panel.querySelector('tbody'), 'published edit');
+    assert.deepEqual(reads, [11, 12]);
+    assert.match(panel.querySelector('tbody')!.textContent ?? '', /2 elements/);
+  });
+
   it('abandons the first read pass on an edit and prices only the remaining walls', async (t) => {
     const { view } = await load();
     const { read, reads } = reader(t);
-    const panel = render(<LcaPanel readVolumes={read} />);
+    const panel = mountPanel(read);
     view.deleteEntity(10);
     act(() => useViewerStore.setState({ mutationVersion: 1 }));
     await waitFor(() => !!panel.querySelector('tbody'), 'edited assessment');
@@ -85,7 +119,7 @@ describe('first LCA collection (#15259)', () => {
   it('refreshes physical IDs after a deletion between slices without a store notification', async (t) => {
     const { view } = await load();
     const { read, reads } = reader(t);
-    const panel = render(<LcaPanel readVolumes={read} />);
+    const panel = mountPanel(read);
     assert.deepEqual(reads, [10]);
     view.deleteEntity(10);
     await waitFor(() => !!panel.querySelector('tbody'), 'assessment after in-place deletion');
@@ -97,7 +131,7 @@ describe('first LCA collection (#15259)', () => {
   it('discards a partial read when the graph changes inside the same store', async (t) => {
     const { store } = await load();
     const { read, reads, change } = reader(t);
-    const panel = render(<LcaPanel readVolumes={read} />);
+    const panel = mountPanel(read);
     change();
     store.relationships = { ...store.relationships };
     await waitFor(() => !!panel.querySelector('tbody'), 'replacement graph');
@@ -110,7 +144,7 @@ describe('first LCA collection (#15259)', () => {
     const replace = await prepareModel();
     await load();
     const { read, reads, change } = reader(t);
-    const panel = render(<LcaPanel readVolumes={read} />);
+    const panel = mountPanel(read);
     change();
     replace();
     await waitFor(() => !!panel.querySelector('tbody'), 'replacement store');

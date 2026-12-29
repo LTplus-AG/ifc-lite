@@ -405,3 +405,74 @@ it('ifcx-param#95 refuses to reuse baked geometry with an unrecorded mesh descen
   await assert.rejects(apply({ stack }, [{ ...PLACE, path: 'shelf-2' }]),
     (error: unknown) => error instanceof ParamDraftError && error.code === 'outputDigest');
 });
+
+// #15905: the writer must not return attributes that disagree with the reader's effective schemas.
+it('validates the strongest schema and leaves compatible metadata in place', async () => {
+  const kind = 'org.example::prop::Kind';
+  const incompatible = layer([]);
+  incompatible.schemas[kind] = { value: { dataType: 'Real' } };
+  const compatible = layer([]);
+  compatible.schemas[kind] = { uri: 'https://example.org/kind', value: { dataType: 'String', optional: true } };
+  const original = structuredClone(compatible);
+  const result = await apply({ stack: [base, incompatible, compatible] }, [PLACE]);
+  assert.equal(Object.hasOwn(result.schemas, kind), false);
+  assert.deepEqual(compatible, original);
+  const badTransform = layer([]);
+  badTransform.schemas[ATTR.TRANSFORM] = { value: { dataType: 'String' } };
+  await assert.rejects(apply({ stack: [base, layer(result.layer), badTransform] },
+    [{ op: 'move', path: 'shelf-1', position: [1, 2, 3] }]), refused(0, /usd::xformop/));
+  await assert.rejects(apply({ stack: [base, compatible, incompatible] }, [PLACE]), refused(0, /org.example::prop::Kind/));
+});
+
+it('refuses conflicting input and property schemas within the effective draft', async () => {
+  const state = layer(base.data);
+  state.schemas[key('width')] = { value: { dataType: 'Real', quantityKind: 'Area' } };
+  await assert.rejects(apply({ state }, [PLACE]), refused(0, /width/));
+  const { host } = fakeHost();
+  const ops: ParamDraftOp[] = [PLACE, { op: 'set_inputs', path: 'shelf-1', inputs: { width: 1 } }];
+  await assert.rejects(apply({}, ops, {
+    ...host,
+    async values(request) {
+      const result = await host.values(request);
+      if (result.status !== 'ok' || request.values.width !== 1) return result;
+      return { ...result, properties: { ...result.properties, 'org.example::prop::Width': 'wide' } };
+    },
+  }), refused(1, /org.example::prop::Width/));
+});
+
+it('reports the failing operation for a rejected evaluator and malformed geometry', async () => {
+  const { host } = fakeHost();
+  const placed = await apply({}, [PLACE]);
+  const stack = [base, layer(placed.layer)];
+  const before = JSON.stringify(stack);
+  const ops: ParamDraftOp[] = [
+    { op: 'move', path: 'shelf-1', position: [2, 3, 4] },
+    { op: 'set_inputs', path: 'shelf-1', inputs: { width: 1 } },
+  ];
+  await assert.rejects(apply({ stack }, ops, { ...host, async values() { throw new Error('host offline'); } }),
+    refused(1, /host offline/));
+  await assert.rejects(apply({ stack }, ops, {
+    ...host, evaluator: { async evaluate(request) {
+      const result = await host.evaluator.evaluate(request);
+      if (result.status !== 'ok') return result;
+      return { ...result, meshes: [...result.meshes, ...result.meshes] };
+    } },
+  }), refused(1, /Invalid IFCX evaluator mesh/));
+  assert.equal(JSON.stringify(stack), before);
+});
+
+it('removes stack-stated opinions from full state while an overlay still needs a fallback', async () => {
+  const placed = await apply({}, [{ ...PLACE, inputs: { width: 0.9, note: 'draft' } }]);
+  const stack = [base, layer(placed.layer)];
+  const state = layer([...base.data, ...placed.layer]);
+  const reset = (inputs: Record<string, null>): ParamDraftOp => ({ op: 'set_inputs', path: 'shelf-1', inputs });
+  const result = await apply({ stack, state }, [reset({ width: null, note: null })]);
+  const attrs = nodeOf(result, 'shelf-1')!.attributes!;
+  assert.equal(attrs[key('width')], null);
+  assert.equal(attrs[key('note')], null);
+  assert.equal(attrs['org.example::prop::Width'], 0.6);
+  assert.deepEqual(result.layer, []);
+  await assert.rejects(apply({ stack }, [reset({ note: null })]), refused(0, /no default/));
+  const overlay = await apply({ stack }, [reset({ width: null })]);
+  assert.equal(nodeOf(overlay, 'shelf-1')!.attributes![key('width')], 0.6);
+});

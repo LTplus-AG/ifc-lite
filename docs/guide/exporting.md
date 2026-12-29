@@ -1602,7 +1602,11 @@ A `place` operation takes a storey path, a position and either a type path or a
 definition. Positions are in metres in the storey's local frame with Z up.
 Rotation is in degrees counterclockwise from above. Use `set_inputs` with input
 ids and SI numbers or quantities such as `{ q: '900', u: 'mm' }` for a length.
-A null input resets the value where the underlying layers permit it.
+In a full state, a null input removes the override. In an overlay, if the
+underlying stack already states the input, a reset must write the inherited
+value or default instead. Without either, the writer refuses that reset.
+An existing schema retains its metadata. A conflicting data type or two
+different declared quantity kinds cause the batch to fail.
 
 Both operations require a `ParamWriterHost` with compatible value and geometry
 evaluators. To embed a new definition, supply its `canonical` checker too.

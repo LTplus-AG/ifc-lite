@@ -95,7 +95,8 @@ export async function applyParamDraftOps(
   } catch (error) {
     check();
     if (error instanceof ParamWriteError || error instanceof CarrierError) throw new ParamDraftError(index, error.message, error.code);
-    throw error;
+    if (error instanceof ParamDraftError) throw error;
+    throw new ParamDraftError(index, error instanceof Error ? error.message : String(error), 'evaluation');
   } finally {
     documents.release();
   }

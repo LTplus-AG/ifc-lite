@@ -8,11 +8,12 @@
  */
 
 import { composeNodes } from '../../composition.js';
-import { ATTR, type ComposedNode, type IfcxFile, type IfcxNode } from '../../types.js';
+import { ATTR, type ComposedNode, type IfcxFile, type IfcxNode, type IfcxSchema } from '../../types.js';
 import { jcsCanonicalString } from '../jcs.js';
 import { PARAM_BAKED, paramRecord } from '../inputs-hash.js';
 import { valueRefs } from '../value-refs.js';
 import { ParamDraftError, ParamWriteError } from './errors.js';
+import { checkSchema, fixedSchema } from './schemas.js';
 
 type Edges = Record<string, string | null>;
 interface FlatNode { attributes: Record<string, unknown>; children: Edges; inherits: Edges }
@@ -173,7 +174,9 @@ export class DraftScene {
     return this.nodes.get(path);
   }
 
-  isStated(path: string, key: string): boolean {
+  /** Full state replaces the stack, so removing an opinion cannot expose a lower layer. */
+  hasLowerOpinion(path: string, key: string): boolean {
+    if (this.state) return false;
     const base = this.base.get(path);
     return base !== undefined && Object.hasOwn(base.attributes, key);
   }
@@ -198,6 +201,10 @@ export class DraftScene {
   }
 
   put(node: NodePatch): void {
+    for (const [key, value] of Object.entries(node.attributes ?? {})) {
+      const fixed = fixedSchema(key);
+      if (fixed && value != null) checkSchema(key, this.schema(key), fixed);
+    }
     merge(this.nodes, node);
     this.touched.add(node.path);
     this.invalidate();
@@ -313,9 +320,18 @@ export class DraftScene {
     return { nodes, removed: paths.filter(path => !this.nodes.has(path) && from.has(path)) };
   }
 
-  /** Whether the stack states a schema for a key, or imports files that may. */
+  /** As in mergeSchemas, the strongest declaration wins. */
+  schema(key: string): IfcxSchema | undefined {
+    if (this.state?.schemas && Object.hasOwn(this.state.schemas, key)) return this.state.schemas[key];
+    for (let i = this.stack.length - 1; i >= 0; i--) {
+      const { schemas } = this.stack[i];
+      if (schemas && Object.hasOwn(schemas, key)) return schemas[key];
+    }
+    return undefined;
+  }
+
   hasSchema(key: string): boolean {
-    return this.stack.some(({ schemas, imports }) => (schemas && Object.hasOwn(schemas, key)) || (imports?.length > 0 && /^(?:bsi|usd)::/.test(key)));
+    return this.schema(key) !== undefined || (/^(?:bsi|usd)::/.test(key) && this.stack.some(file => file.imports?.length));
   }
 }
 

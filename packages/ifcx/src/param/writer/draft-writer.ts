@@ -16,7 +16,7 @@ import { ParamWriteError } from './errors.js';
 import { pinnedDefinition, type DraftScene } from './draft-scene.js';
 import { documentDigest, embeddedDocument, ifcClass, materialNode } from './nodes.js';
 import { movedTo, parentOf, placedAt } from './placement.js';
-import { inputSchema, propertySchema } from './schemas.js';
+import { checkSchema, inputSchema, propertySchema } from './schemas.js';
 import { storedLiteral } from './values.js';
 
 type Op<Kind extends ParamDraftOp['op']> = Extract<ParamDraftOp, { op: Kind }>;
@@ -147,12 +147,18 @@ export class DraftWriter {
     this.describe(definition, properties);
   }
 
+  private describeKey(key: string, schema: IfcxSchema): void {
+    checkSchema(key, this.scene.schema(key), schema);
+    checkSchema(key, this.schemas[key], schema);
+    this.schemas[key] = schema;
+  }
+
   private describe({ inputs, propertyUnits }: WritableDefinition, properties: Readonly<Record<string, unknown>>): void {
-    for (const { key, type } of inputs.values()) this.schemas[key] = inputSchema(type)!;
+    for (const { key, type } of inputs.values()) this.describeKey(key, inputSchema(type)!);
     for (const [key, value] of Object.entries(properties)) {
       const schema = propertySchema(value, propertyUnits.get(key));
       if (!schema) throw new ParamWriteError(`The property ${key} has a value of an unknown kind`, 'unsupported');
-      this.schemas[key] = schema;
+      this.describeKey(key, schema);
     }
   }
 
@@ -218,7 +224,7 @@ export class DraftWriter {
 
   /** A layer cannot take back a value the stack below it states, so what holds without it is stated instead. */
   private unset(path: string, input: WritableInput, type?: string): unknown {
-    if (!this.scene.isStated(path, input.key)) return undefined;
+    if (!this.scene.hasLowerOpinion(path, input.key)) return undefined;
     const fallback = (type !== undefined ? this.scene.get(type)?.attributes[input.key] : undefined) ?? input.fallback;
     if (fallback === undefined) throw new ParamWriteError(`${input.id} has a value in the layers below the draft and no default, so a draft cannot unset it`, 'unset');
     return this.stored(input, fallback);

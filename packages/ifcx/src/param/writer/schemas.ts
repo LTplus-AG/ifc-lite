@@ -8,6 +8,7 @@
  */
 
 import type { DataType, IfcxSchema as Schema, IfcxValueDescription } from '../../types.js';
+import { ParamWriteError } from './errors.js';
 
 type Type = IfcxValueDescription;
 
@@ -53,6 +54,21 @@ const FIXED: Readonly<Record<string, Schema>> = {
   'ifcxparam::definition': of('String'),
 };
 
+export function fixedSchema(key: string): Schema | undefined {
+  return Object.hasOwn(FIXED, key) ? FIXED[key] : undefined;
+}
+
+/** A layer can add metadata or omit the quantity kind, but two stated kinds must agree. */
+export function checkSchema(key: string, existing: Schema | undefined, generated: Schema): void {
+  if (existing === undefined) return;
+  const prior = existing?.value;
+  const next = generated.value;
+  if (prior?.dataType !== next.dataType || (prior.quantityKind !== undefined && next.quantityKind !== undefined
+    && prior.quantityKind !== next.quantityKind)) {
+    throw new ParamWriteError(`Incompatible schema for ${key}`, 'conflict');
+  }
+}
+
 /** The descriptor of an input or a `property` column by its type, as `spec/schemas/generated-1.json` gives it. */
 const INPUTS: Readonly<Record<string, Schema>> = {
   length: of('Real', 'Length'), angle: of('Real', 'Plane angle'), area: of('Real', 'Area'), volume: of('Real', 'Volume'), mass: of('Real', 'Mass'),
@@ -82,7 +98,7 @@ export function propertySchema(value: unknown, unit: unknown): Schema | undefine
 /** The schema of every key in `used`, in name order. `own` holds those of the inputs, the properties and the `property` columns. */
 export function schemasFor(used: Iterable<string>, own: Readonly<Record<string, Schema>>): Record<string, Schema> {
   return Object.fromEntries([...new Set(used)].sort().map((key) => {
-    const schema = Object.hasOwn(FIXED, key) ? FIXED[key] : Object.hasOwn(own, key) ? own[key] : undefined;
+    const schema = fixedSchema(key) ?? (Object.hasOwn(own, key) ? own[key] : undefined);
     if (schema === undefined) throw new Error(`no schema for the key ${key}`);
     return [key, schema];
   }));

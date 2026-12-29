@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { PlainButton } from '@/components/ui/plain-button';
 import { useAnalysisHost } from '@/lib/solar-analysis/host';
-import { activeFace, area, domain, equivalent, mean, units, yieldAc } from '@/lib/solar-analysis/metrics';
+import { activeFace, area, domain, equivalent, mean, solarLegendGradient, units, yieldAc } from '@/lib/solar-analysis/metrics';
 import { patch, showMap, updateStudy, useAnalysis } from '@/lib/solar-analysis/session';
 import type { Metric, Study } from '@/lib/solar-analysis/types';
 import { ResultView } from '../result/ResultView';
@@ -20,7 +20,7 @@ export function Legend({study,range}:{study:Study;range:[number,number]}) {
   const {t,locale}=useTranslation();
   return <div className="flex items-center gap-2 text-xs tabular-nums">
     <span>{range[0].toLocaleString(locale)}</span>
-    <span className="h-2 min-w-16 flex-1 rounded" style={{background:'linear-gradient(90deg,#283663,#287a98,#54bda0,#f3d867,#e27a32)'}}/>
+    <span className="h-2 min-w-16 flex-1 rounded" style={{background: solarLegendGradient}}/>
     <span>{range[1].toLocaleString(locale)} {units[study.metric]}</span>
     <span className="sr-only">{t(`solarAnalysis.${study.metric}`)}</span>
   </div>;

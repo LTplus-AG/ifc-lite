@@ -18,10 +18,10 @@ const LOCALITY_SLICE_JOBS = 512;
 const MAX_IN_FLIGHT_SLICES_PER_WORKER = 2;
 
 export interface SparseLocalityWorkQueue {
-  /** Enqueue a chunk of flat `[id, start, end]` jobs (small waves interleave immediately; large chunks queue contiguous 512-job slices). */
-  enqueue(jobs: Uint32Array): void;
+  /** Enqueue a chunk of flat `[id, start, end]` jobs (small waves interleave immediately; large chunks queue contiguous slices). */
+  enqueue(jobs: Uint32Array, sliceJobs?: number): void;
   /** Enqueue a sticky per-worker affinity slice under the same `<= 2` in-flight backpressure bound. */
-  enqueueForWorker(workerIndex: number, jobs: Uint32Array): void;
+  enqueueForWorker(workerIndex: number, jobs: Uint32Array, sliceJobs?: number): void;
   /** Enqueue a hung-worker recovery replay slice (preserving exact slice & `maxBatchJobs` order under the `<= 2` in-flight cap). */
   enqueueReplay(workerIndex: number, jobs: Uint32Array, maxBatchJobs?: number): void;
   /** Defer a replacement worker's `stream-end` when replay slices are still queued for it; returns `true` if deferred. */
@@ -147,13 +147,14 @@ export function createSparseLocalityQueue(
   };
 
   return {
-    enqueue(jobs) {
+    enqueue(jobs, sliceJobs) {
       const totalSubJobs = Math.floor(jobs.length / 3);
       if (workerCount <= 0 || totalSubJobs === 0) return;
+      const step = sliceJobs !== undefined && sliceJobs > 0 ? Math.floor(sliceJobs) : LOCALITY_SLICE_JOBS;
       if (workerCount === 1) {
         const q = workerPending[0];
-        for (let start = 0; start < totalSubJobs; start += LOCALITY_SLICE_JOBS) {
-          const end = Math.min(totalSubJobs, start + LOCALITY_SLICE_JOBS);
+        for (let start = 0; start < totalSubJobs; start += step) {
+          const end = Math.min(totalSubJobs, start + step);
           q.push({ jobs: start === 0 && end === totalSubJobs ? jobs : jobs.slice(start * 3, end * 3) });
           workerPendingCount++;
         }
@@ -176,18 +177,19 @@ export function createSparseLocalityQueue(
         pumpAll();
         return;
       }
-      for (let start = 0; start < totalSubJobs; start += LOCALITY_SLICE_JOBS) {
-        const end = Math.min(totalSubJobs, start + LOCALITY_SLICE_JOBS);
+      for (let start = 0; start < totalSubJobs; start += step) {
+        const end = Math.min(totalSubJobs, start + step);
         pending.push(jobs.slice(start * 3, end * 3));
       }
       pumpAll();
     },
-    enqueueForWorker(workerIndex, jobs) {
+    enqueueForWorker(workerIndex, jobs, sliceJobs) {
       const totalSubJobs = Math.floor(jobs.length / 3);
       if (workerIndex < 0 || workerIndex >= workerCount || totalSubJobs === 0) return;
+      const step = sliceJobs !== undefined && sliceJobs > 0 ? Math.floor(sliceJobs) : LOCALITY_SLICE_JOBS;
       const q = workerPending[workerIndex];
-      for (let start = 0; start < totalSubJobs; start += LOCALITY_SLICE_JOBS) {
-        const end = Math.min(totalSubJobs, start + LOCALITY_SLICE_JOBS);
+      for (let start = 0; start < totalSubJobs; start += step) {
+        const end = Math.min(totalSubJobs, start + step);
         q.push({ jobs: start === 0 && end === totalSubJobs ? jobs : jobs.slice(start * 3, end * 3) });
         workerPendingCount++;
       }

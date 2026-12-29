@@ -113,7 +113,7 @@ export function createPoolOutput(host: OutputHost, eventQueue: StreamingGeometry
       }
       if (msg.type === 'slice-done') {
         ledger.onSliceDone(workerIndex, msg.seq, performance.now());
-        dispatch.sparseQueue?.onSliceDone(workerIndex);
+        dispatch.onSliceDone(workerIndex);
         return;
       }
       if (msg.type === 'batch') {

@@ -16,11 +16,9 @@
  */
 
 import { PlainButton } from '@/components/ui/plain-button';
-import { isTourIdAvailable } from '@/lib/tours/tour-availability';
 import { useMemo, useState } from 'react';
 import { PanelTop, X } from 'lucide-react';
-import { startTour } from '@/lib/tours/controller';
-import { getTour } from '@/lib/tours/registry';
+import { isRibbonTourAvailable, RIBBON_TOUR_VERSION, startTourLazy } from '@/lib/tours/tour-meta';
 import { dismissNotice, isNoticeDismissed, isTourCompleted } from '@/lib/tours/storage';
 import { trackUiEvent } from '@/lib/analytics';
 import type { OnboardingAction } from '@/lib/analytics-ui-events';
@@ -70,8 +68,7 @@ export function RibbonSwitchNotice() {
   // Re-read only when a tour ends, so finishing the ribbon tour retires the
   // notice without re-reading localStorage on every ribbon render.
   const tourDone = useMemo(() => {
-    const tour = getTour('ribbon');
-    return tour ? isTourCompleted(tour.id, tour.version) : false;
+    return isTourCompleted('ribbon', RIBBON_TOUR_VERSION);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tourStatus is the change key: completion is read from localStorage, which changes when a tour ends
   }, [tourStatus]);
 
@@ -89,13 +86,13 @@ export function RibbonSwitchNotice() {
       <span className="min-w-0 truncate text-foreground/80">
         {t('ribbon.notice.message')}
       </span>
-      {!isMobile && isTourIdAvailable('ribbon') && (
+      {!isMobile && isRibbonTourAvailable() && (
         <>
           <PlainButton
             className="shrink-0 font-medium text-primary underline-offset-2 hover:underline"
             onClick={() => {
               close('start_tour');
-              startTour('ribbon', 'invite');
+              void startTourLazy('ribbon', 'invite');
             }}
           >
             {t('ribbon.notice.showTour')}

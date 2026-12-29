@@ -191,6 +191,7 @@ async function goToStep(r: RunRecord, index: number): Promise<void> {
     stepIndex: index,
     stepPhase: 'preparing',
     targetEl: null,
+    activeAnchor: step.anchor ?? null,
     hintVisible: false,
     gateBroken: false,
     redockedPanel: false,

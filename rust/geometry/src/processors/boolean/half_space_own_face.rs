@@ -117,23 +117,29 @@ fn clip_parts(
         };
         for part in parts {
             let mut mesh = compact(points, &part.indices);
-            if half_space_covers_host(&mesh, plane.point, plane.normal, true) {
-                if !has_material_behind(&mesh, plane, eps) {
-                    result.merge(&processor.clip_mesh_at(&mesh, plane, eps));
-                }
-                continue;
-            }
+            let covered = half_space_covers_host(&mesh, plane.point, plane.normal, true);
             let deep = mesh.positions.as_chunks::<3>().0.iter()
                 .any(|p| plane.signed_distance(&at(p)) < -eps);
-            let own = mesh.indices.as_chunks::<3>().0.iter()
+            if covered && deep { continue; }
+            let own = !covered && mesh.indices.as_chunks::<3>().0.iter()
                 .any(|face| is_own_face(&mesh, face, plane, eps));
+            let mut clip_eps = eps;
             if !deep && (part.open || !own) {
-                result.merge(&processor.clip_mesh_at(&mesh, plane, eps));
-                continue;
+                // Test the other side with the same directional half-step slack.
+                // Only a closed shell has volume to discard in the band.
+                let behind = !half_space_covers_host(&mesh, plane.point, plane.normal, false);
+                if covered && behind && is_closed(&mesh) { continue; }
+                if covered || part.open || !behind {
+                    result.merge(&processor.clip_mesh_at(&mesh, plane, eps));
+                    continue;
+                }
+                // A closed part genuinely crosses the plane inside the band.
+                // Split its edges at the plane and cap the resulting section.
+                clip_eps = 0.0;
             }
             let saved = (own && part.open).then(|| mesh.indices.clone());
             if own { remove_covered(&mut mesh, plane); }
-            let mut clipped = processor.clip_mesh_at(&mesh, plane, eps);
+            let mut clipped = processor.clip_mesh_at(&mesh, plane, clip_eps);
             if own { align_rim(&mut clipped, plane, eps); }
             let original = saved.map(|indices| { mesh.indices = indices; mesh });
             cuts.push(Cut { spacing: None, mesh: clipped, section: None, original });
@@ -292,22 +298,6 @@ fn ledges_on_rings(
         }
     }
     true
-}
-
-/// Whether a host that the half-space covers has material behind the plane. One
-/// that reaches deeper than the tolerance has. A thinner one can also be an open
-/// sheet, which has none. It has material if it is closed and some corner lies
-/// behind the plane by more than its rounding.
-#[cold] #[inline(never)]
-fn has_material_behind(mesh: &Mesh, plane: &Plane, clip_eps: f64) -> bool {
-    let away = -plane.normal;
-    let mut behind = false;
-    for &i in &mesh.indices {
-        let Some(p) = corner(mesh, i) else { continue; };
-        if plane.signed_distance(&at(p)) < -clip_eps { return true; }
-        behind |= !is_covered(p, &plane.point, &away);
-    }
-    behind && is_closed(mesh)
 }
 
 /// The cap moves corners near the plane onto its weld. Beside a wide part that is

@@ -343,6 +343,34 @@ fn a_layer_of_one_step_at_a_power_of_two_stays() {
     );
 }
 
+// #15161. All three levels fit inside the clip band. Keeping the entire
+// block would leave 1.5 times the upper volume or 3 times the lower one.
+#[test]
+fn a_thin_block_straddling_the_plane_keeps_only_the_requested_side() {
+    let (low, high) = (512.0 - STEP_BELOW, 512.0 + STEP_ABOVE);
+    for levels in [&[low, 512.0, high][..], &[low, high][..]] {
+        let body = blocks(&[Block(0.0, 0.0, 1.0, 1.0, levels)], false);
+        for (inverted, height) in [(false, STEP_ABOVE), (true, STEP_BELOW)] {
+            let mesh = cut(&body, 512.0, inverted);
+            assert_solid(&mesh, 512.0, inverted, height, height, "thin crossing");
+        }
+    }
+}
+
+// #15161. A plane within rounding of the end face should not split the walls.
+#[test]
+fn rounding_near_an_end_face_does_not_split_a_thin_block() {
+    for (inverted, levels, step) in [
+        (false, [512.0, 512.0 + STEP_ABOVE], STEP_ABOVE),
+        (true, [512.0 - STEP_BELOW, 512.0], -STEP_BELOW),
+    ] {
+        let body = blocks(&[Block(0.0, 0.0, 1.0, 1.0, &levels)], false);
+        let mesh = cut(&body, 512.0 + step / 4.0, inverted);
+        assert_solid(&mesh, 512.0, inverted, step.abs(), step.abs(), "rounded face");
+        assert_eq!(mesh.triangle_count(), 12, "six unsplit quads");
+    }
+}
+
 /// A closed box thinner than the clip's tolerance goes when it is all behind the
 /// plane, on the plane or one step away from it.
 #[test]

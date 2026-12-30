@@ -447,22 +447,25 @@ describe('someone who joined a shared room sees what they add in 3D (#14903)', (
   }
 
   it('places an off-centre door once when a symmetric wall already has a half turn in its records', async () => {
-    const room = await joinRoom(fileOf('IFC4', 'metre')), id = await addWall(room);
-    const wall = pathForEntity(room.store(), id)!.split('/').pop()!;
+    const builder = await joinRoom(fileOf('IFC4', 'metre')), id = await addWall(builder);
+    const wall = pathForEntity(builder.store(), id)!.split('/').pop()!;
     // Centre the rectangular profile on its placement. Rotating by pi can no longer change its bounds.
-    const centre = follow(room, solidOf(room, id), 0, 2, 0);
-    recordModellingEdit(useViewerStore, room.modelId, (_methods, editor) => editor.setPositionalAttribute(centre, 0, [0, 0]));
-    remeshAfterCommit(useViewerStore.getState, room.modelId, lastBatch(room), [id], 'shape');
+    const centre = follow(builder, solidOf(builder, id), 0, 2, 0);
+    recordModellingEdit(useViewerStore, builder.modelId, (_methods, editor) => editor.setPositionalAttribute(centre, 0, [0, 0]));
+    remeshAfterCommit(useViewerStore.getState, builder.modelId, lastBatch(builder), [id], 'shape');
     await settleRemesh();
-    await shared(room, wall);
-    await room.rebuilt();
+    // Start from a fully hydrated wall. A replacement store can arrive before its geometry.
+    const room = await comeLater(builder, wall);
     const wallId = room.id(wall), records = room.store().sharedFile!.records;
     assertExtent(onScreen(room, wall), [[9.9, 10.1], [3, 5.5], [-23, -19]]);
     // Reproduce an edited RefDirection on an existing record alongside the room's displayed turn.
     const dir = [5, 1, 2].reduce((from, slot) => Number(String(records.get(from)!.attributes[slot]).slice(1)), wallId);
     assert.ok(state().collabRotateEntity(room.modelId, wallId, Math.PI));
     state().mutationViews.get(room.modelId)!.setPositionalAttribute(dir, 0, [-1, 0, 0]);
-    const door = pathForEntity(room.store(), await addDoor(room, wallId, 1))!.split('/').pop()!;
+    const doorId = await addDoor(room, wallId, 1);
+    const door = pathForEntity(room.store(), doorId)!.split('/').pop()!;
+    assert.equal(room.id(door), doorId);
+    assert.equal(meshesOf(room, doorId).length, 1, 'the local door has a mesh before the next rebuild');
     const check = (viewer: Room) => {
       assertExtent(onScreen(viewer, door), DOOR_EXTENT(-20.45, -19.55));
       assert.equal(facesAlongX(onScreen(viewer, wall), 4.03, -20.07), 0);

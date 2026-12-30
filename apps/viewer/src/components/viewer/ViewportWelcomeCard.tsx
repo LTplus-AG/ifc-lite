@@ -14,8 +14,8 @@ import { isFeatureEnabled } from '@/lib/features';
 import { isPanelAvailable } from '@/lib/panels/availability';
 import { isSurfaceCommandAvailable } from './surface-command-features';
 import { openFederationSetup, surfaceCommand } from './surface-command-registry';
-import { useEffect, useState } from 'react';
-import { Upload, Cloud, PackagePlus, Building2, FolderOpen, GitMerge, ShieldCheck } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Upload, Cloud, PackagePlus, Building2, FolderOpen, GitMerge, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { useTranslation } from '@/i18n';
@@ -25,6 +25,7 @@ import { useViewerStore } from '@/store';
 import type { WebGPUStatus } from '@/hooks/useWebGPU';
 import { useHasLoadedModel } from '@/lib/model-load-history';
 import { getCachedFile, type RecentFileEntry } from '@/lib/recent-files';
+import { openParamSample } from './welcome/param-sample';
 import { WelcomeFormats } from './welcome/WelcomeFormats';
 import { WelcomeRecentFiles } from './welcome/WelcomeRecentFiles';
 import { WebGpuDisabledCaption } from './WebGpuTroubleshooting';
@@ -66,9 +67,16 @@ export function hostOpensModel(): boolean {
 export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentFiles, loadFile }: ViewportWelcomeCardProps) {
   const { t } = useTranslation();
   const actionsDisabled = !webgpu.supported || webgpu.checking;
-  const [demoLoading, setDemoLoading] = useState(false);
-  // One impression per mount: the denominator for the clicks below.
-  useEffect(() => { trackUiEvent('onboarding_surface', { surface: 'welcome_card', action: 'shown' }); }, []);
+  const [loadingSample, setLoadingSample] = useState<'building' | 'parametric' | null>(null);
+  const demoLoading = loadingSample === 'building';
+  const paramLoading = loadingSample === 'parametric';
+  const paramHintId = useId();
+  const paramFetch = useRef<AbortController | null>(null);
+  useEffect(() => {
+    // One impression per mount. A pending sample download belongs to this card.
+    trackUiEvent('onboarding_surface', { surface: 'welcome_card', action: 'shown' });
+    return () => paramFetch.current?.abort();
+  }, []);
   // `viewer_boot` (#6961): navigation -> this drop target accepting a model.
   useEffect(() => {
     if (actionsDisabled) return;
@@ -82,7 +90,7 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
     markLoadIntent(); // the sample is fetched before the load starts
     // Which way in a first visit takes; the panel empty state reports the same pair.
     trackUiEvent('onboarding_surface', { surface: 'welcome_card', action: 'load_sample' });
-    setDemoLoading(true);
+    setLoadingSample('building');
     try {
       await loadDemoProjectViaLazy(loadFile);
     } catch (err) {
@@ -90,7 +98,26 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
       console.error('[welcome] demo project failed to load', err);
       toast.error(t('viewportLighting.container.emptyState.loadDemo.failed'));
     } finally {
-      setDemoLoading(false);
+      setLoadingSample(null);
+    }
+  };
+
+  const loadParametric = async () => {
+    markLoadIntent();
+    const controller = new AbortController();
+    paramFetch.current = controller;
+    setLoadingSample('parametric');
+    try {
+      if (await openParamSample(loadFile, controller)) {
+        toast.info(t('viewportLighting.container.emptyState.paramSample.guide'), undefined, 8000);
+      }
+    } catch (err) {
+      if (err instanceof OpenModelsKept) return;
+      console.error('[welcome] parametric sample failed to load', err);
+      toast.error(t('viewportLighting.container.emptyState.loadDemo.failed'));
+    } finally {
+      paramFetch.current = null;
+      setLoadingSample(null);
     }
   };
 
@@ -130,7 +157,7 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
       variant={returning ? 'ghost' : 'outline'}
       type="button"
       onClick={() => { void loadDemo(); }}
-      disabled={actionsDisabled || demoLoading}
+      disabled={actionsDisabled || loadingSample !== null}
       aria-busy={demoLoading}
       className={`${returning ? `${SAMPLE} h-auto justify-start px-0 font-normal hover:bg-transparent disabled:pointer-events-auto` : `${ACTION} border-border hover:bg-muted disabled:pointer-events-auto`}${demoLoading ? ' [&_svg]:size-3.5' : ''}`}
     >
@@ -181,6 +208,27 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
         </Button>}
         {!returning && sampleButton}
       </div>
+
+      {samples && isFeatureEnabled('edit.model') && (
+        <Button
+          variant="outline"
+          type="button"
+          disabled={actionsDisabled || loadingSample !== null}
+          aria-busy={paramLoading}
+          aria-label={t('viewportLighting.container.emptyState.paramSample.title')}
+          aria-describedby={paramHintId}
+          onClick={() => { void loadParametric(); }}
+          className={`group mt-3 h-auto w-full items-start justify-start gap-3 px-4 py-3 text-left whitespace-normal disabled:pointer-events-auto ${FOCUS}`}
+        >
+          {paramLoading ? <Spinner size="sm" /> : <SlidersHorizontal className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
+          <span className="flex min-w-0 flex-col gap-1">
+            <span className={SAMPLE_TITLE}>{t('viewportLighting.container.emptyState.paramSample.title')}</span>
+            <span id={paramHintId} className={`text-xs leading-relaxed font-normal ${MUTED}`}>
+              {t('viewportLighting.container.emptyState.paramSample.select')} {t('viewportLighting.container.emptyState.paramSample.guide')}
+            </span>
+          </span>
+        </Button>
+      )}
 
       <div className="mt-2 flex flex-wrap items-center gap-1 empty:hidden">
         {sources && <Button

@@ -52,6 +52,16 @@ fn a_split_must_not_duplicate_the_adjacent_cap_in_reverse() {
     assert_closed_after_cleanup(mesh);
 }
 
+// PR #15948. The two faces can spell the same diagonal with different indices and zero signs.
+#[test]
+fn the_paired_diagonal_survives_a_vertex_seam() {
+    let mut mesh = strip();
+    mesh.positions.extend([1., 1., 1., -0., 0., 0., 1., 1., 1.]);
+    mesh.normals.extend([0., 0., 1., 0., 0., 1., 0., 0., 1.]);
+    mesh.indices.extend([0, 5, 6, 5, 3, 6, 3, 4, 6, 4, 7, 8]);
+    assert_closed_after_cleanup(mesh);
+}
+
 fn assert_closed_after_cleanup(mut mesh: Mesh) {
     let original = EdgeLedger::build(&mesh, VertexKey::BitsZeroFolded, Degenerate::Reject);
     assert_eq!(original.undirected_defects(), 0);

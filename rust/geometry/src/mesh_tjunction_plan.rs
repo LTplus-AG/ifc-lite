@@ -6,7 +6,6 @@
 //! slivers are split, and at which apexes.
 
 use super::edges::{key_of, Edges, Key, Table, NONE};
-use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
 use super::{pos_of, Mesh, Repair};
 use crate::math::v3;
 
@@ -41,7 +40,10 @@ pub(super) struct Plan {
     refused: Vec<u32>,
     /// Splitting connects an apex to the opposite corner twice. A diagonal
     /// already paired on the kept surface would then have four faces.
-    kept_edges: Option<EdgeLedger>,
+    /// By folded sliver corner, the first kept face there. Each link holds
+    /// the previous link and the outgoing and incoming neighbours in face order.
+    first: Vec<usize>,
+    links: Vec<(usize, u32, u32)>,
 }
 
 impl Plan {
@@ -72,31 +74,41 @@ impl Plan {
             Splits::default()
         };
         let spelled = valid_splits(edges.table(false), stay, spelled);
-        let kept_edges = if repair == Repair::Watertight && (spelled.edges != 0 || folded.edges != 0) {
-            // Only triangles with a sliver corner can touch a proposed diagonal.
+        let mut first = Vec::new();
+        let mut links = Vec::new();
+        if repair == Repair::Watertight && (spelled.edges != 0 || folded.edges != 0) {
             let table = edges.table(true);
-            let mut indices = Vec::new();
-            for (k, &keep) in stay.iter().enumerate() {
+            // Only a sliver corner can be the apex of a proposed split.
+            first.resize(table.ends.len() * 2, usize::MAX);
+            for (tri, &keep) in mesh.indices.chunks_exact(3).zip(stay) {
                 if keep {
-                    let tri = mesh.triangle(k as u32);
-                    if tri.iter().any(|&i| table.place(i) != NONE) {
-                        indices.extend(tri);
+                    for i in 0..3 {
+                        let place = table.place(tri[i]);
+                        if place != NONE {
+                            let head = &mut first[place as usize];
+                            links.push((*head, tri[(i + 1) % 3], tri[(i + 2) % 3]));
+                            *head = links.len() - 1;
+                        }
                     }
                 }
             }
-            Some(EdgeLedger::build_raw(&mesh.positions, &indices, VertexKey::BitsZeroFolded, Degenerate::SkipEdge))
-        } else {
-            None
-        };
-        Self { spelled, folded, fold: false, refused: Vec::new(), kept_edges }
+        }
+        Self { spelled, folded, fold: false, refused: Vec::new(), first, links }
     }
 
-    pub(super) fn already_paired(&self, mesh: &Mesh, apex: u32, opposite: u32) -> bool {
-        let key = |i| key_of(mesh, i, true).map(i64::from);
-        self.kept_edges.as_ref().is_some_and(|edges| {
-            let (forward, reverse) = edges.directed_uses(key(apex), key(opposite));
-            forward > 0 && reverse > 0
-        })
+    pub(super) fn already_paired(&self, mesh: &Mesh, apex_place: u32, opposite: u32) -> bool {
+        let Some(mut index) = self.first.get(apex_place as usize).copied() else { return false };
+        let key = key_of(mesh, opposite, true);
+        let (mut forward, mut reverse) = (false, false);
+        while let Some(&(next, out, into)) = self.links.get(index) {
+            forward |= key_of(mesh, out, true) == key;
+            reverse |= key_of(mesh, into, true) == key;
+            if forward && reverse {
+                return true;
+            }
+            index = next;
+        }
+        false
     }
 
     /// Look edges up folded from now on, or `false` when no folded edge is left.

@@ -72,15 +72,13 @@ pub(super) fn opened_edges(mesh: &Mesh, table: &mut Table, after: &Tris, slivers
     }
     // By corner, the sliver edges across from it. Few edges ask for them.
     let mut opposite: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
-    let mut more_open = vec![0_i64; slivers.len()];
-    let mut borders: FxHashMap<usize, Border> = FxHashMap::default();
+    let mut borders = vec![Border::default(); slivers.len()];
     for (edge, (&before, &after)) in table.odd.iter().zip(&odd).enumerate() {
         if before == after {
             continue;
         }
-        let mut patches: Vec<usize> = if owner[edge] != NONE {
-            vec![owner[edge] as usize]
-        } else {
+        let change = i64::from(after) - i64::from(before);
+        if owner[edge] == NONE {
             if opposite.is_empty() {
                 for &sliver in slivers {
                     let sides = table.sides[sliver as usize];
@@ -92,61 +90,64 @@ pub(super) fn opened_edges(mesh: &Mesh, table: &mut Table, after: &Tris, slivers
             let [Some(a), Some(b)] = table.ends[edge].map(|place| opposite.get(&place)) else {
                 continue;
             };
-            a.iter().filter(|side| b.contains(side)).map(|&side| owner[side as usize] as usize).collect()
-        };
-        patches.iter_mut().for_each(|k| *k = first_of(&mut patch, *k));
-        patches.sort_unstable();
-        patches.dedup();
-        for k in patches {
-            more_open[k] += i64::from(after) - i64::from(before);
-            let border = borders.entry(k).or_default();
-            if owner[edge] == NONE {
+            let mut patches: Vec<_> = a.iter().filter(|side| b.contains(side))
+                .map(|&side| first_of(&mut patch, owner[side as usize] as usize)).collect();
+            patches.sort_unstable();
+            patches.dedup();
+            for k in patches {
+                borders[k].change += change;
                 // A split changes the border independently of the dropped fan.
-                border.split = true;
-                continue;
+                borders[k].split = true;
             }
-            let sliver = slivers[owner[edge] as usize];
-            let sides = table.sides[sliver as usize];
-            let side = if sides[0] == edge as u32 { 0 } else if sides[1] == edge as u32 { 1 } else { 2 };
-            let tri = mesh.triangle(sliver);
-            let length = v3::dist(pos_of(mesh, tri[side]), pos_of(mesh, tri[(side + 1) % 3]));
-            if before {
-                if border.removed < 2 {
-                    border.legs[border.removed] = table.ends[edge];
-                }
-                border.removed += 1;
-                border.shorter_by += length;
-            } else {
-                border.shorter_by -= length;
+            continue;
+        }
+        let k = owner[edge] as usize;
+        let border = &mut borders[first_of(&mut patch, k)];
+        border.change += change;
+        let sliver = slivers[k];
+        let sides = table.sides[sliver as usize];
+        let side = if sides[0] == edge as u32 { 0 } else if sides[1] == edge as u32 { 1 } else { 2 };
+        let tri = mesh.triangle(sliver);
+        let length = v3::dist(pos_of(mesh, tri[side]), pos_of(mesh, tri[(side + 1) % 3]));
+        if before {
+            if border.removed < 2 {
+                border.legs[border.removed] = table.ends[edge];
             }
+            border.removed += 1;
+            border.shorter_by += length;
+        } else {
+            border.shorter_by -= length;
         }
     }
-    let mut tips = FxHashMap::default();
-    for (&root, border) in &borders {
-        if more_open[root] > 0 && !border.split && border.removed == 2 && border.shorter_by > h_eps {
+    let mut used = Vec::new();
+    for border in &mut borders {
+        if border.change > 0 && !border.split && border.removed == 2 && border.shorter_by > h_eps {
             if let Some(tip) = border.legs[0].into_iter().find(|p| border.legs[1].contains(p)) {
-                tips.entry(tip).or_insert_with(Vec::new).push(root);
+                // All candidate tips are folded sliver corners. Mark them in
+                // one pass, only when a fan could shorten the boundary.
+                if used.is_empty() {
+                    used.resize(table.ends.len() * 2, false);
+                    for &i in &after.indices {
+                        if let Some(seen) = used.get_mut(table.place(i) as usize) {
+                            *seen = true;
+                        }
+                    }
+                }
+                if !used[tip as usize] {
+                    border.change = 0;
+                }
             }
-        }
-    }
-    if !tips.is_empty() {
-        for (tri, _) in after.iter() {
-            for i in tri {
-                tips.remove(&table.place(i));
-            }
-        }
-        for &root in tips.values().flatten() {
-            more_open[root] = 0;
         }
     }
     let opened = |edge: u32| !table.odd[edge as usize] && odd[edge as usize];
-    let patch_needed: Vec<bool> = (0..slivers.len()).map(|k| more_open[first_of(&mut patch, k)] > 0).collect();
+    let patch_needed: Vec<bool> = (0..slivers.len()).map(|k| borders[first_of(&mut patch, k)].change > 0).collect();
     let needed = slivers.iter().zip(&patch_needed).map(|(&k, &patch)| patch && table.sides[k as usize].into_iter().any(opened));
     Opened { needed: needed.collect(), patch_needed }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Border {
+    change: i64,
     split: bool,
     legs: [[u32; 2]; 2],
     removed: usize,

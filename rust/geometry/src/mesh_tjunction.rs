@@ -202,11 +202,13 @@ pub(super) fn pos_of(mesh: &Mesh, i: u32) -> [f64; 3] {
 /// Height of triangle (a, b, c) over its longest edge (= 2·area / longest),
 /// the measure a sliver is judged by. `None` when all three points coincide.
 pub(super) fn height(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Option<f64> {
-    let longest = v3::dist(a, b).max(v3::dist(b, c)).max(v3::dist(c, a));
+    // Square root preserves order. Take it once and reuse both sides of the normal.
+    let (ab, ac, bc) = (v3::sub(b, a), v3::sub(c, a), v3::sub(c, b));
+    let longest = v3::dot(ab, ab).max(v3::dot(bc, bc)).max(v3::dot(ac, ac)).sqrt();
     if longest <= 0.0 {
         return None;
     }
-    Some(v3::norm(v3::tri_normal(a, b, c)) / longest)
+    Some(v3::norm(v3::cross(ab, ac)) / longest)
 }
 
 /// The triangles that `stay`, split across the long edges of the dropped
@@ -336,7 +338,7 @@ fn split(
         if depth == 4
             || is_thin(pos_of(mesh, u), point(0))
             || (0..list.len()).any(|i| is_thin(point(i), point(i + 1)))
-            || list.iter().any(|apex| plan.already_paired(mesh, apex.source.2, w))
+            || list.iter().any(|apex| plan.already_paired(mesh, edges.table(true).place(apex.source.2), w))
         {
             plan.refuse(side);
             continue;

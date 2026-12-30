@@ -53,6 +53,7 @@ impl Mesh {
 
     /// `plane_tags` are 1:1 with the triangles, so a compaction that dropped
     /// one leaves them describing other triangles (see `Mesh::plane_tags`).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn forget_plane_tags_unless(&mut self, every_triangle_kept: bool) {
         if !every_triangle_kept {
             self.plane_tags = None;
@@ -86,6 +87,7 @@ impl Mesh {
     /// needle whose every edge is shared with a neighbour; dropping that one
     /// opens the mesh. The per-element funnel therefore calls
     /// [`Self::drop_degenerate_triangles_unless_closed`] (#8156).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn drop_degenerate_triangles(&mut self) {
         if self.indices.len() < 3 {
             return;
@@ -126,6 +128,7 @@ impl Mesh {
     /// zero-area triangles, so a mesh carrying the collapse this backstop is for
     /// is not exempt. The same exemption guards the void-output hygiene
     /// (`clean_void_output`, #7292).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn drop_degenerate_triangles_unless_closed(&mut self) {
         self.drop_duplicate_restored_needles();
         // An incomplete trailing triangle is discarded as before (#3988).
@@ -143,10 +146,12 @@ impl Mesh {
 
     /// The backstop's test: an out-of-range index, a bit-identical f32 vertex
     /// pair (exact zero area), or a longest/shortest edge ratio above 1e5.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn is_degenerate_triangle(&self, t: [u32; 3]) -> bool {
         self.is_collapsed_or_longer_than(t, MAX_ASPECT)
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn is_collapsed_or_longer_than(&self, [ia, ib, ic]: [u32; 3], max_aspect: f64) -> bool {
         let vertex_count = self.positions.len() / 3;
         // Guard before indexing positions; invalid triangles are dropped.
@@ -176,10 +181,12 @@ impl Mesh {
     /// Whether a later cleanup may drop triangle `t` of this mesh in metres: the
     /// aspect test above, or a height below the grid of [`Self::clean_degenerate`].
     /// Both limits are doubled, because placing the mesh rounds its corners again.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn a_cleanup_may_drop(&self, t: [u32; 3]) -> bool {
         self.is_collapsed_or_longer_than(t, 0.5 * MAX_ASPECT) || self.is_below_the_grid(t)
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn is_below_the_grid(&self, t: [u32; 3]) -> bool {
         let [a, b, c] = t.map(|i| tjunction::pos_of(self, i));
         tjunction::height(a, b, c).is_none_or(|h| h < 2.0 * crate::kernel::mesh_bridge::SNAP_GRID)
@@ -201,6 +208,7 @@ impl Mesh {
     ///
     /// `position_eps` is the bucket size in metres (1 µm is a safe
     /// default for IFC).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn welded_by_position(&self, position_eps: f32) -> Mesh {
         weld_impl(self, position_eps)
     }
@@ -266,6 +274,7 @@ impl Mesh {
 
     /// Cheap probe for the canonical cleanup, so void outputs without slivers
     /// avoid topology hashing and rollback snapshots.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn needs_degenerate_cleanup(&self) -> bool {
         if !self.indices.len().is_multiple_of(3) { return true; }
         let count = self.positions.len() / 3;
@@ -278,6 +287,7 @@ impl Mesh {
 
     /// Whether [`clean_degenerate`](Self::clean_degenerate) would leave a triangle:
     /// a mesh of slivers has triangles, but no surface.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn has_surface(&self) -> bool {
         let count = self.positions.len() / 3;
         self.indices.chunks_exact(3).any(|t| {

@@ -19,6 +19,11 @@ thread_local! {
     static SUBGRID_PEEL_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn is_strict_closed(mesh: &Mesh) -> bool {
+    crate::exact_topology::strict_closed_mesh(mesh)
+}
+
 impl Mesh {
     /// A shell with no surviving triangles leaves no open edges for the
     /// usual repair to detect. Keep its faces without bypassing repair of
@@ -31,7 +36,7 @@ impl Mesh {
             return;
         }
         if slivers.len() == stay.len() {
-            if crate::exact_topology::strict_closed_mesh(self) {
+            if is_strict_closed(self) {
                 stay.fill(true);
                 slivers.clear();
             }
@@ -62,7 +67,7 @@ impl Mesh {
                 return;
             }
             if ledger.strictly_paired() {
-                if crate::exact_topology::strict_closed_mesh(self) {
+                if is_strict_closed(self) {
                     for &f in &cand {
                         stay[f as usize] = true;
                     }
@@ -76,15 +81,15 @@ impl Mesh {
                     let b = i as usize * 3;
                     bits_zero_folded([self.positions[b], self.positions[b + 1], self.positions[b + 2]])
                 });
-                ledger.directed_uses(a, b) == (1, 1)
-                    && ledger.directed_uses(b, c) == (1, 1)
-                    && ledger.directed_uses(c, a) == (1, 1)
+                [(a, b), (b, c), (c, a)]
+                    .into_iter()
+                    .all(|(u, v)| ledger.directed_uses(u, v) == (1, 1))
             });
             if cand.len() == before {
                 return;
             }
         }
-        if cand.len() < 2 || !crate::exact_topology::strict_closed_mesh(self) {
+        if cand.len() < 2 || !is_strict_closed(self) {
             return;
         }
         let Some(mut sets) = self.closed_face_components() else {

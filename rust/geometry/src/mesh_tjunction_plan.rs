@@ -49,6 +49,7 @@ pub(super) struct Plan {
 impl Plan {
     /// What to split for the dropped `slivers`, when the triangles that `stay`
     /// are kept.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn new(
         mesh: &Mesh,
         edges: &Edges,
@@ -96,6 +97,7 @@ impl Plan {
         Self { spelled, folded, fold: false, refused: Vec::new(), first, links }
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn already_paired(&self, mesh: &Mesh, apex_place: u32, opposite: u32) -> bool {
         let Some(mut index) = self.first.get(apex_place as usize).copied() else { return false };
         let key = key_of(mesh, opposite, true);
@@ -112,6 +114,7 @@ impl Plan {
     }
 
     /// Look edges up folded from now on, or `false` when no folded edge is left.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn start_folded_pass(&mut self) -> bool {
         self.fold = true;
         self.folded.edges > 0
@@ -119,6 +122,7 @@ impl Plan {
 
     /// Note that a triangle could not be split at the folded `edge`. A refusal
     /// at an edge as spelled leaves that triangle whole and no more.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn refuse(&mut self, edge: u32) {
         if self.fold {
             self.refused.push(edge);
@@ -126,6 +130,7 @@ impl Plan {
     }
 
     /// Drop the lists refused in this pass, and whether there were any.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn drop_refused(&mut self) -> bool {
         let any = !self.refused.is_empty();
         for edge in self.refused.drain(..) {
@@ -177,6 +182,7 @@ pub(super) struct Apex {
 /// Coincident-pair needles (apex within `h_eps` of an end) are left alone:
 /// their crack is sub-grid, and a split there would make a new needle.
 /// `fold` picks the keys, see [`key_of`].
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn long_edges(mesh: &Mesh, table: &Table, slivers: &[u32], h_eps: f64, fold: bool) -> Vec<Apex> {
     let mut apexes: Vec<Apex> = Vec::with_capacity(slivers.len());
     for &k in slivers {
@@ -221,6 +227,7 @@ fn long_edges(mesh: &Mesh, table: &Table, slivers: &[u32], h_eps: f64, fold: boo
 /// ever adds edges, so it terminates. An apex kept triangles merely touch
 /// elsewhere is left alone: splitting A-C there would trade one open edge for
 /// two.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn valid_splits(table: &Table, stay: &[bool], mut apexes: Vec<Apex>) -> Splits {
     if apexes.is_empty() {
         return Splits::default();

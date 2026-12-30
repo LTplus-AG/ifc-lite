@@ -18,6 +18,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { RecordBodies } from '@/lib/authoring/record-bodies.js';
 import { pathForEntity } from '@/lib/collab/entity-paths.js';
 import { roomPlacementCarriers } from '@/lib/collab/placement-dependents.js';
+import { isFileRecordPath } from '@/lib/collab/room-hosted.js';
 import { liveCollabAttempt } from '@/lib/collab/session-attempt.js';
 import { withoutPlacement } from '@/lib/collab/unplaced-shape.js';
 import { rotateWorkspacePoint } from '@/lib/model-placement/rotation.js';
@@ -81,12 +82,21 @@ export function recordFrames(
   const session = state.collabSession, path = pathForEntity(store, wall);
   if (!session || !path || storeyId === undefined
     || !/^IFCWALL(STANDARDCASE|ELEMENTEDCASE)?$/i.test(bodies.typeOf(wall) ?? '') || !bodies.isExact(wall)) return null;
-  const start = attempt?.apis?.placement.getPlacementPoint(session.doc, path), origin = bodies.originOf(wall, storeyId);
-  if (!start || !origin) return null;
+  const origin = bodies.originOf(wall, storeyId), placement = bodies.recordedPlacement(wall, storeyId);
+  if (!origin || !placement) return null;
+  const recorded = placement.yaw;
+  let start = attempt?.apis?.placement.getPlacementPoint(session.doc, path);
+  // A meshless file wall can have a translation but no published pivot. Its
+  // unchanged IFC placement still gives the baseline. A room-drawn placement
+  // may already include the move, and a turn always needs the shared pivot.
+  if (!start && !yaw && !turn?.angle && placement.unchangedId !== null) {
+    const source = pathForEntity(store, placement.unchangedId);
+    if (source && isFileRecordPath(source)) start = origin;
+  }
+  if (!start) return null;
   const pivot = plus(start, move);
   const baked = near(origin, start) ? STILL : near(origin, pivot) ? move : null;
-  const recorded = bodies.recordedYaw(wall, storeyId);
-  if (!baked || recorded === null) return null;
+  if (!baked) return null;
 
   // All viewers apply the full placement to a shared mesh. Locally a newly added door may
   // have no queued turn even when its host is waiting for the next renderer frame.

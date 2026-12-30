@@ -140,6 +140,14 @@ async function inOwnersFile(room: Room, guid: string) {
   return { element: written(file, id), holders: holders.map((holder) => written(file, holder.expressId)) };
 }
 
+const waitForGeometryRef = async (doc: RoomDoc, path: string): Promise<boolean> => {
+  for (const end = Date.now() + 2_000; Date.now() < end;) {
+    if (collab.getGeometryRef(doc, path)) return true;
+    await new Promise((next) => setTimeout(next, 15));
+  }
+  return Boolean(collab.getGeometryRef(doc, path));
+};
+
 let mesher: ReturnType<typeof installScriptedMesher>;
 beforeEach(() => { mesher = installScriptedMesher(); });
 afterEach(async () => { await settleRemesh(); leaveRoom(); mesher.restore(); });
@@ -222,14 +230,6 @@ describe('someone who joined a shared room adds an element (#14903)', () => {
     } finally {
       peer.destroy();
     }
-  };
-
-  const waitForGeometryRef = async (doc: RoomDoc, path: string): Promise<boolean> => {
-    for (const end = Date.now() + 2_000; Date.now() < end;) {
-      if (collab.getGeometryRef(doc, path)) return true;
-      await new Promise((next) => setTimeout(next, 15));
-    }
-    return Boolean(collab.getGeometryRef(doc, path));
   };
 
   it('applies a remote Storey Manager height edit (3 m -> 7 m) to the owner export and to a joiner adding immediately before rebuild', async () => {
@@ -1438,6 +1438,9 @@ describe('the records of the file in a room (#14903)', () => {
       const paths = () => [...room.doc.getMap('entities').keys()].sort();
       const authored = paths();
       await settleRemesh();
+      if (order === 'move first') {
+        assert.ok(await waitForGeometryRef(room.doc, path), 'the door mesh reaches the room even without a wall pivot');
+      }
       const compare = async () => {
         const currentWall = displayed(room.id(existing)), currentProduct = displayed(entityForPath(room.store(), path)!);
         assert.ok(!state().hiddenEntities.has(currentWall) && !state().hiddenEntities.has(currentProduct));

@@ -58,6 +58,14 @@ const shape = {
   'status.undrawable': [],
   'view.file': [],
   'view.earlier': [],
+  'apply': [],
+  'applying': [],
+  'applied': [],
+  'local': [],
+  'restoreDraft': [],
+  'cancel': [],
+  'undo': [],
+  'applyError': ['reason'],
   'reset': [],
 } as const satisfies Record<Key, readonly string[]>;
 

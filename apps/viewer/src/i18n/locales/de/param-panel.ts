@@ -55,5 +55,13 @@ export const paramPanelDe = {
   'paramPanel.status.undrawable': 'Die 3D-Ansicht kann für dieses Modell keine Vorschau zeigen.',
   'paramPanel.view.file': 'Die 3D-Ansicht zeigt die Geometrie der Datei, nicht diese Werte.',
   'paramPanel.view.earlier': 'Die 3D-Ansicht zeigt die letzten gültigen Werte, nicht diese.',
+  'paramPanel.apply': 'In Entwurf übernehmen',
+  'paramPanel.applying': 'Wird in den Entwurf übernommen…',
+  'paramPanel.applied': 'Diese Werte sind im lokalen Entwurf.',
+  'paramPanel.local': 'Der Entwurf ist privat und wird beim Schließen des Modells gelöscht. Die Datei bleibt unverändert.',
+  'paramPanel.restoreDraft': 'Entwurfswerte wiederherstellen',
+  'paramPanel.cancel': 'Abbrechen',
+  'paramPanel.undo': 'Letzte Übernahme rückgängig machen',
+  'paramPanel.applyError': 'Der Entwurf konnte nicht geändert werden. {reason}',
   'paramPanel.reset': 'Werte der Datei wiederherstellen',
 } as const satisfies Catalogue;

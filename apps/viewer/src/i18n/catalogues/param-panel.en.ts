@@ -59,5 +59,13 @@ export const paramPanelEn = {
   'paramPanel.status.undrawable': 'The 3D view cannot show a preview for this model.',
   'paramPanel.view.file': 'The 3D view shows the geometry of the file, not these values.',
   'paramPanel.view.earlier': 'The 3D view shows the last valid values, not these.',
+  'paramPanel.apply': 'Apply to draft',
+  'paramPanel.applying': 'Applying to draft…',
+  'paramPanel.applied': 'These values are in the local draft.',
+  'paramPanel.local': 'The draft is private and clears when you close the model. The file stays unchanged.',
+  'paramPanel.restoreDraft': 'Restore draft values',
+  'paramPanel.cancel': 'Cancel',
+  'paramPanel.undo': 'Undo last apply',
+  'paramPanel.applyError': 'The draft could not be changed. {reason}',
   'paramPanel.reset': 'Restore the values of the file',
 } as const satisfies Record<string, TranslationValue>;

@@ -55,5 +55,13 @@ export const paramPanelIt = {
   'paramPanel.status.undrawable': 'La vista 3D non può mostrare un’anteprima per questo modello.',
   'paramPanel.view.file': 'La vista 3D mostra la geometria del file, non questi valori.',
   'paramPanel.view.earlier': 'La vista 3D mostra gli ultimi valori validi, non questi.',
+  'paramPanel.apply': 'Applica alla bozza',
+  'paramPanel.applying': 'Applicazione alla bozza…',
+  'paramPanel.applied': 'Questi valori sono nella bozza locale.',
+  'paramPanel.local': 'La bozza è privata e viene eliminata alla chiusura del modello. Il file resta invariato.',
+  'paramPanel.restoreDraft': 'Ripristina i valori della bozza',
+  'paramPanel.cancel': 'Annulla',
+  'paramPanel.undo': 'Annulla l’ultima applicazione',
+  'paramPanel.applyError': 'Impossibile modificare la bozza. {reason}',
   'paramPanel.reset': 'Ripristina i valori del file',
 } as const satisfies Catalogue;

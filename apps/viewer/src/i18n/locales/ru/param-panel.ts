@@ -55,5 +55,13 @@ export const paramPanelRu = {
   'paramPanel.status.undrawable': '3D-вид не может показать предпросмотр для этой модели.',
   'paramPanel.view.file': '3D-вид показывает геометрию файла, а не эти значения.',
   'paramPanel.view.earlier': '3D-вид показывает последние допустимые значения, а не эти.',
+  'paramPanel.apply': 'Применить к черновику',
+  'paramPanel.applying': 'Применение к черновику…',
+  'paramPanel.applied': 'Эти значения в локальном черновике.',
+  'paramPanel.local': 'Черновик виден только вам и удаляется при закрытии модели. Файл остаётся без изменений.',
+  'paramPanel.restoreDraft': 'Вернуть значения черновика',
+  'paramPanel.cancel': 'Отмена',
+  'paramPanel.undo': 'Отменить последнее применение',
+  'paramPanel.applyError': 'Не удалось изменить черновик. {reason}',
   'paramPanel.reset': 'Вернуть значения файла',
 } as const satisfies Catalogue;

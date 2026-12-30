@@ -55,5 +55,13 @@ export const paramPanelFr = {
   'paramPanel.status.undrawable': 'La vue 3D ne peut pas afficher d’aperçu pour ce modèle.',
   'paramPanel.view.file': 'La vue 3D montre la géométrie du fichier, pas ces valeurs.',
   'paramPanel.view.earlier': 'La vue 3D montre les dernières valeurs valides, pas celles-ci.',
+  'paramPanel.apply': 'Appliquer au brouillon',
+  'paramPanel.applying': 'Application au brouillon…',
+  'paramPanel.applied': 'Ces valeurs figurent dans le brouillon local.',
+  'paramPanel.local': 'Le brouillon est privé et disparaît à la fermeture du modèle. Le fichier reste inchangé.',
+  'paramPanel.restoreDraft': 'Rétablir les valeurs du brouillon',
+  'paramPanel.cancel': 'Annuler',
+  'paramPanel.undo': 'Annuler la dernière application',
+  'paramPanel.applyError': 'Impossible de modifier le brouillon. {reason}',
   'paramPanel.reset': 'Rétablir les valeurs du fichier',
 } as const satisfies Catalogue;

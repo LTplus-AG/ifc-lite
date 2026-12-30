@@ -5,6 +5,8 @@
 import { useEffect, useState } from 'react';
 import type { ParametricOccurrence, ParametricScene } from '@ifc-lite/ifcx';
 import { ifcxParamEvaluator } from '@/hooks/ingest/ifcxParamEvaluation';
+import { createViewerDraftActions } from '@/lib/param-draft/viewer';
+import { openPanelDraft } from '@/lib/param-panel/local-draft';
 import { createOccurrencePreview } from '@/lib/param-panel/occurrence-preview';
 import { openPanelSession, type PanelServices, type PanelSession } from '@/lib/param-panel/session';
 import { createValuesClient } from '@/lib/param-panel/values-client';
@@ -12,11 +14,21 @@ import { createValuesClient } from '@/lib/param-panel/values-client';
 export interface ParamPanelProps { modelId: string; expressId: number; scene: ParametricScene; services?: OpenServices }
 
 /** What the panel works with, ended by `dispose`. A test passes its own. */
-type OpenServices = (modelId: string, expressId: number, scene: ParametricScene) => PanelServices & { dispose(): void };
+type OpenServices = (modelId: string, expressId: number, scene: ParametricScene) => Omit<PanelServices, 'draft'> & {
+  draftActions?: ReturnType<typeof createViewerDraftActions>;
+  dispose(): void;
+};
+
+// Shared across panel mounts. Draft actions forget the overlay when its store goes away.
+let pageDraft: ReturnType<typeof createViewerDraftActions> | undefined;
 
 const pageServices: OpenServices = (modelId, expressId, scene) => {
   const checker = createValuesClient();
-  return { checker, evaluator: ifcxParamEvaluator, preview: createOccurrencePreview(modelId, expressId, scene), dispose: checker.dispose };
+  pageDraft ??= createViewerDraftActions();
+  return {
+    checker, evaluator: ifcxParamEvaluator, preview: createOccurrencePreview(modelId, expressId, scene),
+    draftActions: pageDraft, dispose: checker.dispose,
+  };
 };
 
 interface Opened { modelId: string; expressId: number; scene: ParametricScene; occurrence: ParametricOccurrence; session?: PanelSession; error?: string }
@@ -29,7 +41,10 @@ export function useParamPanelSession({ modelId, expressId, scene, services = pag
     const next: Opened = { modelId, expressId, scene, occurrence };
     const used = occurrence.definitionJson ? services(modelId, expressId, scene) : undefined;
     try {
-      if (used) next.session = openPanelSession(scene, occurrence, used);
+      if (used) {
+        const draft = used.draftActions && openPanelDraft(used.draftActions, modelId, expressId, scene);
+        next.session = openPanelSession(scene, occurrence, { ...used, draft });
+      }
     } catch (error) {
       next.error = error instanceof Error ? error.message : String(error);
     }

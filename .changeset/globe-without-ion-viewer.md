@@ -1,5 +1,5 @@
 ---
-"@ifc-lite/viewer": minor
+"@ifc-lite/viewer": major
 ---
 
 The 3D World no longer needs Cesium ion. Terrain and satellite images come from Mapterhorn, streets from OpenFreeMap and buildings around the model from Overture Maps, all without a token or account (#14678).

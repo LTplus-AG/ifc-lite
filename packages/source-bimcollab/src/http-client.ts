@@ -26,7 +26,15 @@ export interface BimcollabTransport {
 
 export async function checked(response: Response): Promise<Response> {
   if (response.ok) return response;
-  const body = response.status === 404 || response.status === 502 ? await response.text() : '';
+  let body = '';
+  if (response.status === 404 || response.status === 502) {
+    try {
+      body = await response.text();
+    } catch (error) {
+      if ((error instanceof DOMException || error instanceof Error) && error.name === 'AbortError') throw error;
+      console.debug('[source-bimcollab] failed to read error response body', error instanceof Error ? error.name : error);
+    }
+  }
   const unavailable = response.status === 404 && /No download URL available for this document/i.test(body);
   const indexTooLarge = response.status === 502 && /index_too_large/i.test(body);
   throw new BimcollabHttpError(response.status, unavailable, indexTooLarge);

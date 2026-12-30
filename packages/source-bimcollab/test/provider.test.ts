@@ -308,6 +308,25 @@ describe('BIMcollab source provider (fake transport only)', () => {
     expect(String(error)).not.toContain('secret-token');
     expect(String(error)).not.toContain('6123');
   });
+  it('preserves status-bearing BimcollabHttpError when a 404 or 502 body read fails, while rethrowing aborts (#15947)', async () => {
+    const { provider, ctx, fetchFn } = setup();
+    // Settle the EU region first so a 404 does not retry UK.
+    await provider.listProjects(ctx);
+    for (const status of [404, 502] as const) {
+      const brokenBody = new ReadableStream<Uint8Array>({
+        start(controller) { controller.error(new TypeError('stream truncated')); },
+      });
+      fetchFn.mockResolvedValueOnce(new Response(brokenBody, { status }));
+      const error = await provider.listProjects(ctx).catch((err: unknown) => err);
+      expect(error).toBeInstanceOf(BimcollabHttpError);
+      expect((error as BimcollabHttpError).status).toBe(status);
+    }
+    const abortedBody = new ReadableStream<Uint8Array>({
+      start(controller) { controller.error(new DOMException('aborted', 'AbortError')); },
+    });
+    fetchFn.mockResolvedValueOnce(new Response(abortedBody, { status: 502 }));
+    await expect(provider.listProjects(ctx)).rejects.toMatchObject({ name: 'AbortError' });
+  });
   it('refuses (never guesses) when two projects have a same-named phase holding the same document number', async () => {
     const phaseRecord = { ...record, projectId: null, projectName: null, projectPhaseName: 'Design' };
     const { provider, ctx, fetchFn } = setup({ records: [phaseRecord, { ...phaseRecord, versionId: 66 }] });

@@ -26,6 +26,30 @@ import { fileURLToPath } from 'node:url';
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const WASM_HEADER = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
 
+function seedAllWasmRuntimeArtifacts(root) {
+  const pkg = JSON.parse(readFileSync(join(REPO_ROOT, 'packages/wasm/package.json'), 'utf8'));
+  const writeAsset = (relPath, data) => {
+    const full = join(root, relPath);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, data);
+  };
+  for (const target of Object.values(pkg.exports ?? {})) {
+    const entry = typeof target === 'string'
+      ? target
+      : (target && typeof target === 'object' ? (target.import ?? target.default) : null);
+    if (typeof entry !== 'string' || !entry.startsWith('./pkg')) continue;
+    const rel = entry.slice(2);
+    if (rel.endsWith('.js')) {
+      const dir = posix.dirname(rel);
+      const stem = posix.basename(rel, '.js');
+      writeAsset(`packages/wasm/${rel}`, 'export default function init() {}\n');
+      writeAsset(`packages/wasm/${dir}/${stem}_bg.wasm`, WASM_HEADER);
+    } else if (rel.endsWith('.wasm')) {
+      writeAsset(`packages/wasm/${rel}`, WASM_HEADER);
+    }
+  }
+}
+
 function makeWorkspaceFixture(t, prefix = 'ifc-vercel-wasm-') {
   const root = mkdtempSync(join(tmpdir(), prefix));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -40,25 +64,6 @@ function makeWorkspaceFixture(t, prefix = 'ifc-vercel-wasm-') {
     const full = join(root, relPath);
     mkdirSync(dirname(full), { recursive: true });
     copyFileSync(join(REPO_ROOT, relPath), full);
-  };
-
-  const populateAllWasmRuntimeArtifacts = () => {
-    const pkg = JSON.parse(readFileSync(join(REPO_ROOT, 'packages/wasm/package.json'), 'utf8'));
-    for (const target of Object.values(pkg.exports ?? {})) {
-      const entry = typeof target === 'string'
-        ? target
-        : (target && typeof target === 'object' ? (target.import ?? target.default) : null);
-      if (typeof entry !== 'string' || !entry.startsWith('./pkg')) continue;
-      const rel = entry.slice(2);
-      if (rel.endsWith('.js')) {
-        const dir = posix.dirname(rel);
-        const stem = posix.basename(rel, '.js');
-        write(`packages/wasm/${rel}`, 'export default function init() {}\n');
-        write(`packages/wasm/${dir}/${stem}_bg.wasm`, WASM_HEADER);
-      } else if (rel.endsWith('.wasm')) {
-        write(`packages/wasm/${rel}`, WASM_HEADER);
-      }
-    }
   };
 
   const run = (cmd, args, envOverrides = {}) => {
@@ -81,7 +86,7 @@ function makeWorkspaceFixture(t, prefix = 'ifc-vercel-wasm-') {
     return spawnSync(cmd, args, { cwd: root, encoding: 'utf8', env });
   };
 
-  return { root, write, copy, run, populateAllWasmRuntimeArtifacts };
+  return { root, write, copy, run };
 }
 
 test('turbo.json separates soft-skip builds from runtime-requiring builds for @ifc-lite/wasm and @ifc-lite/tiles3d', () => {
@@ -104,7 +109,7 @@ test('turbo.json separates soft-skip builds from runtime-requiring builds for @i
 });
 
 test('run-build-wasm.mjs rejects soft-skip when runtime is required while preserving wasm-free typecheck and prebuilt fast path', (t) => {
-  const { root, write, copy, run, populateAllWasmRuntimeArtifacts } = makeWorkspaceFixture(t, 'ifc-run-wasm-');
+  const { root, write, copy, run } = makeWorkspaceFixture(t, 'ifc-run-wasm-');
   copy('scripts/run-build-wasm.mjs');
   copy('scripts/lib/is-main-entry.mjs');
   copy('packages/wasm/package.json');
@@ -133,7 +138,7 @@ test('run-build-wasm.mjs rejects soft-skip when runtime is required while preser
   assert.equal(freshRequired.status, 1, `${freshRequired.stdout}\n${freshRequired.stderr}`);
 
   // 4. Complete prebuilt runtime on disk succeeds under IFC_LITE_REQUIRE_WASM_RUNTIME=1.
-  populateAllWasmRuntimeArtifacts();
+  seedAllWasmRuntimeArtifacts(root);
   const prebuiltOk = run(process.execPath, ['scripts/run-build-wasm.mjs'], {
     IFC_LITE_REQUIRE_WASM_RUNTIME: '1',
   });
@@ -222,7 +227,7 @@ test('tiles3d copy-metadata-wasm.mjs fails closed when runtime is required even 
 });
 
 test('vercel-build.sh sets cache-safe WASM env for source and prebuilt modes and verifies all runtime assets for viewer and viewer-embed', (t) => {
-  const { root, write, copy, run, populateAllWasmRuntimeArtifacts } = makeWorkspaceFixture(t, 'ifc-vercel-build-');
+  const { root, write, copy, run } = makeWorkspaceFixture(t, 'ifc-vercel-build-');
   copy('scripts/vercel-build.sh');
   copy('scripts/lib/vercel-sourcemaps.sh');
   copy('scripts/lib/vercel-node-heap.sh');
@@ -237,7 +242,7 @@ printf 'ARGS=%s\\nREQUIRE_RUNTIME=%s\\nREQUIRE_FRESH=%s\\n' "$*" "\${IFC_LITE_RE
 exit 0
 `, { mode: 0o755 });
 
-  populateAllWasmRuntimeArtifacts();
+  seedAllWasmRuntimeArtifacts(root);
   write('packages/tiles3d/dist/metadata-wasm/ifc_lite_context_bg.wasm', WASM_HEADER);
   write('packages/tiles3d/dist/metadata-wasm/ifc_lite_context.js', 'export default function init() {}\n');
 
@@ -292,7 +297,7 @@ exit 0
   assert.match(missingWasm.stdout, /packages\/wasm is missing required runtime artifacts; refusing to deploy/);
 
   // 4. Restoring @ifc-lite/wasm and dropping tiles3d context binary alone fails the deploy for both viewer filters.
-  populateAllWasmRuntimeArtifacts();
+  seedAllWasmRuntimeArtifacts(root);
   rmSync(join(root, 'packages/tiles3d/dist/metadata-wasm/ifc_lite_context_bg.wasm'));
   for (const filter of ['@ifc-lite/viewer...', '@ifc-lite/viewer-embed...']) {
     const missingTilesBinary = run('bash', ['scripts/vercel-build.sh', filter]);

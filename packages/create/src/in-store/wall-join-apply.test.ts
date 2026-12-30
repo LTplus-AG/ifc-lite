@@ -23,7 +23,11 @@ function setup(schema?: SpatialAnchorSchema, lengthUnitScale?: number) {
   const anchor: SpatialAnchor = {
     ownerHistoryId: 5, bodyContextId: 14, axisContextId: 15, storeyId: 43, storeyPlacementId: 20, schema, lengthUnitScale,
   };
-  const entity = (id: number | string) => view.getNewEntity(typeof id === 'string' ? Number(id.slice(1)) : id);
+  const entity = (id: number | string) => {
+    const record = view.getNewEntity(typeof id === 'string' ? Number(id.slice(1)) : id);
+    if (!record) throw new Error(`Missing wall join entity ${id}`);
+    return record;
+  };
   /** Attribute `index` of overlay entity `id`, with a positional edit winning over the authored value. */
   const attr = (id: number, index: number) => {
     const edits = view.getPositionalMutationsForEntity(id);
@@ -69,14 +73,14 @@ describe('applyWallJoinToStore', () => {
     expect(result.join.kind).toBe('L');
     // A runs through: 5.1 long, centred 0.05 past its middle.
     const profileA = entity(result.a.profileId);
-    expect(profileA?.type).toBe('IfcRectangleProfileDef');
-    expect(profileA?.attributes[3]).toBeCloseTo(5.1, 12);
-    expect(entity(entity(profileA?.attributes[2] as string)?.attributes[0] as string)?.attributes[0]).toEqual([2.55, 0]);
+    expect(profileA.type).toBe('IfcRectangleProfileDef');
+    expect(profileA.attributes[3]).toBeCloseTo(5.1, 12);
+    expect(entity(entity(profileA.attributes[2] as string).attributes[0] as string).attributes[0]).toEqual([2.55, 0]);
     expect(attr(a.solidId, 0)).toBe(`#${result.a.profileId}`);
     // B stops at A's face: 3.9 long, from 0.1 to 4.
     const profileB = entity(result.b.profileId);
-    expect(profileB?.attributes[3]).toBeCloseTo(3.9, 12);
-    expect((entity(entity(profileB?.attributes[2] as string)?.attributes[0] as string)?.attributes[0] as number[])[0]).toBeCloseTo(2.05, 12);
+    expect(profileB.attributes[3]).toBeCloseTo(3.9, 12);
+    expect((entity(entity(profileB.attributes[2] as string).attributes[0] as string).attributes[0] as number[])[0]).toBeCloseTo(2.05, 12);
 
     // The old overlay profile and axis are gone, the new axis replaced it in place.
     expect(view.getNewEntity(oldProfile)).toBeNull();
@@ -87,8 +91,8 @@ describe('applyWallJoinToStore', () => {
 
     // Placements are untouched.
     const rel = entity(result.relId);
-    expect(rel?.type).toBe('IfcRelConnectsPathElements');
-    expect(rel?.attributes).toEqual([
+    expect(rel.type).toBe('IfcRelConnectsPathElements');
+    expect(rel.attributes).toEqual([
       expect.stringMatching(/^.{22}$/), '#5', null, null, null,
       `#${a.wallId}`, `#${b.wallId}`, [], [], '.ATSTART.', '.ATEND.',
     ]);
@@ -104,14 +108,14 @@ describe('applyWallJoinToStore', () => {
     expect(result.b.origin).toEqual([-5, 0]);
     // B's axis now runs from -0.3 (the corner) to 3.7 in its frame, which starts at y = 0.3.
     const axis = entity(result.a.axisRepId!);
-    const polyline = entity((axis?.attributes[3] as string[])[0]);
-    const [from, to] = (polyline?.attributes[0] as string[]).map((ref) => entity(ref)?.attributes[0] as number[]);
+    const polyline = entity((axis.attributes[3] as string[])[0]);
+    const [from, to] = (polyline.attributes[0] as string[]).map((ref) => entity(ref).attributes[0] as number[]);
     expect(from[0]).toBeCloseTo(-0.3, 12);
     expect(to[0]).toBeCloseTo(3.7, 12);
     // The body starts at A's face, y = 0.1: x = -0.2 in B's frame.
     const profile = entity(result.a.profileId);
-    const centre = entity(entity(profile?.attributes[2] as string)?.attributes[0] as string)?.attributes[0] as number[];
-    expect(centre[0] - (profile?.attributes[3] as number) / 2).toBeCloseTo(-0.2, 12);
+    const centre = entity(entity(profile.attributes[2] as string).attributes[0] as string).attributes[0] as number[];
+    expect(centre[0] - (profile.attributes[3] as number) / 2).toBeCloseTo(-0.2, 12);
   });
 
   it('chains: a wall joined at both ends keeps the first cut', () => {
@@ -123,7 +127,7 @@ describe('applyWallJoinToStore', () => {
     const second = applyWallJoinToStore(editor, anchor, first.b, c, { priority: 'b' });
     expect(second.a.wall.startCut).toEqual(first.b.wall.startCut);
     // B: from y = 0.1 (A's face) to y = 3.9 (C's face).
-    expect(entity(second.a.profileId)?.attributes[3]).toBeCloseTo(3.8, 12);
+    expect(entity(second.a.profileId).attributes[3]).toBeCloseTo(3.8, 12);
   });
 
   it('a T leaves the through wall alone and slants the other at an angle', () => {
@@ -137,13 +141,13 @@ describe('applyWallJoinToStore', () => {
     expect(result.b).toMatchObject({ profileId: r.profileId, wall: r.wall });
     expect(result.b.axisRepId).not.toBeNull();
     expect(attr(r.productShapeId, 2)).toEqual([`#${r.representationIds[0]}`, `#${result.b.axisRepId}`]);
-    const polyline = entity((entity(result.b.axisRepId!)?.attributes[3] as string[])[0]);
-    expect((polyline?.attributes[0] as string[]).map((ref) => entity(ref)?.attributes[0])).toEqual([[0, 0], [8, 0]]);
+    const polyline = entity((entity(result.b.axisRepId!).attributes[3] as string[])[0]);
+    expect((polyline.attributes[0] as string[]).map((ref) => entity(ref).attributes[0])).toEqual([[0, 0], [8, 0]]);
     // A through wall that already has an Axis is left alone.
     const again = applyWallJoinToStore(editor, anchor, build({ Start: [-2, 0, 0], End: [-2, 3, 0], Thickness: 0.2, Height: 3 }), result.b);
     expect(again.b.axisRepId).toBe(result.b.axisRepId);
-    expect(entity(result.a.profileId)?.type).toBe('IfcArbitraryClosedProfileDef');
-    expect(entity(result.relId)?.attributes.slice(5)).toEqual([`#${r.wallId}`, `#${w.wallId}`, [], [], '.ATSTART.', '.ATPATH.']);
+    expect(entity(result.a.profileId).type).toBe('IfcArbitraryClosedProfileDef');
+    expect(entity(result.relId).attributes.slice(5)).toEqual([`#${r.wallId}`, `#${w.wallId}`, [], [], '.ATSTART.', '.ATPATH.']);
   });
 
   it('passes layer priorities through by wall', () => {
@@ -151,14 +155,14 @@ describe('applyWallJoinToStore', () => {
     const a = build(WALL_A);
     const b = build(WALL_B);
     const result = applyWallJoinToStore(editor, anchor, a, b, { priority: 'b', priorities: { a: [10], b: [80, 20] } });
-    expect(entity(result.relId)?.attributes.slice(5, 9)).toEqual([`#${b.wallId}`, `#${a.wallId}`, [80, 20], [10]]);
+    expect(entity(result.relId).attributes.slice(5, 9)).toEqual([`#${b.wallId}`, `#${a.wallId}`, [80, 20], [10]]);
   });
 
   it.each(['IFC2X3', 'IFC4X3'] as const)('writes the %s layout', (schema) => {
     const { editor, anchor, entity, build } = setup(schema);
     const result = applyWallJoinToStore(editor, anchor, build(WALL_A), build(WALL_B));
-    expect(entity(result.relId)?.attributes).toHaveLength(11);
-    expect(entity(result.relId)?.attributes.slice(9)).toEqual(['.ATSTART.', '.ATEND.']);
+    expect(entity(result.relId).attributes).toHaveLength(11);
+    expect(entity(result.relId).attributes.slice(9)).toEqual(['.ATSTART.', '.ATEND.']);
   });
 
   it.each(['IFC5', 'IFCX'])('refuses %s before writing anything', (schema) => {
@@ -192,7 +196,7 @@ describe('addRelConnectsPathElementsToStore', () => {
     const relId = addRelConnectsPathElementsToStore(editor, anchor, {
       RelatingElement: a.wallId, RelatedElement: b.wallId, RelatingConnectionType: 'ATPATH', RelatedConnectionType: 'ATEND', Name: 'Join',
     });
-    expect(entity(relId)?.attributes.slice(2)).toEqual(['Join', null, null, `#${a.wallId}`, `#${b.wallId}`, [], [], '.ATEND.', '.ATPATH.']);
+    expect(entity(relId).attributes.slice(2)).toEqual(['Join', null, null, `#${a.wallId}`, `#${b.wallId}`, [], [], '.ATEND.', '.ATPATH.']);
     const params = { RelatingElement: a.wallId, RelatedElement: b.wallId, RelatingConnectionType: 'ATSTART', RelatedConnectionType: 'ATEND' } as const;
     expect(() => addRelConnectsPathElementsToStore(editor, anchor, { ...params, RelatedElement: a.wallId })).toThrow(/itself/);
     expect(() => addRelConnectsPathElementsToStore(editor, anchor, { ...params, RelatedElement: a.solidId })).toThrow(/not an IfcElement/);

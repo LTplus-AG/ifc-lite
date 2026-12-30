@@ -267,6 +267,7 @@ pub(super) fn emit(
 // buckets per normal direction (an f32-jittered opening-dense wall like the
 // curved reception counter, distinct_normals=5 / 168 planes). A box wall has
 // only axis-aligned planes and consolidates watertight -> skipped.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn prefer_raw_if_cleaner(
     mesh: &Mesh, mut output: Mesh, buckets: &Buckets, supported: &supported_cells::Supported,
 ) -> Mesh {

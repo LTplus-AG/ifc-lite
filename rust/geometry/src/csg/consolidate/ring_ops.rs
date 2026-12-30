@@ -56,6 +56,7 @@ pub(super) struct Welded {
 
 /// How close two consecutive vertices of `ring` must be to merge. `None` for a
 /// ring without a finite, positive extent.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn weld_reach(ring: &[nalgebra::Point2<f64>]) -> Option<f64> {
     let (mut minx, mut miny, mut maxx, mut maxy) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
     for p in ring {
@@ -102,6 +103,7 @@ fn weld_reach(ring: &[nalgebra::Point2<f64>]) -> Option<f64> {
 ///
 /// Also returns each vertex merged away from more than `CONFORM_TOL` off its
 /// kept neighbour, in the order `conform::restore` reads it back.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn weld_near_coincident_2d_tracked(
     ring: &[nalgebra::Point2<f64>],
 ) -> (Vec<nalgebra::Point2<f64>>, Vec<Welded>) {
@@ -184,6 +186,7 @@ pub(super) fn simplify_2d_collinear(ring: &[nalgebra::Point2<f64>]) -> Vec<nalge
     simplify_with_guard(ring, |_, _, _, _, _, _| true)
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn simplify_with_guard(
     ring: &[nalgebra::Point2<f64>],
     mut admits: impl FnMut(&[nalgebra::Point2<f64>], &[bool], usize, usize, usize, usize) -> bool,
@@ -311,6 +314,7 @@ pub(super) fn clean_ring(
 /// is noise, and so is a ring whose area is not finite: a NaN or infinite
 /// coordinate makes every comparison below meaningless.
 ///
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn ring_is_noise(
     ring: &[nalgebra::Point2<f64>],
     plane_area: f64,
@@ -344,6 +348,7 @@ const NOISE_AREA: f64 = 1.0e-8;
 const NOISE_PLANE_SHARE: f64 = 1.0e-4;
 
 /// `2^floor(log2(x))`, exactly, for every positive finite `x` (0 otherwise).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn floor_pow2(x: f64) -> f64 {
     if !x.is_finite() || x <= 0.0 {
         return 0.0;

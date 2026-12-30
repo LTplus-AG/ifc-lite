@@ -176,6 +176,11 @@ describe('someone who joined moves an element of the file (#14874)', () => {
     room.undo();
     assert.deepEqual(room.place(), start);
     assert.equal(room.canUndo(), false);
+    assert.equal(room.canRedo(), true);
+    room.redo();
+    assert.deepEqual(room.place(), by(start, [1, 1, 0, 0]));
+    assert.equal(room.canRedo(), false);
+    assert.equal(state().collabGeometryNotice, null);
   });
 
   it('a move that goes nowhere is no step', async () => {

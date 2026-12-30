@@ -19,13 +19,15 @@ import type { MutablePropertyView, Mutation, NewEntity } from '@ifc-lite/mutatio
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { LocalPlacement } from '@ifc-lite/collab';
 import type { MeshData } from '@ifc-lite/geometry';
-import { attributeNamesForStore, roomAttributeEntityType } from '@/lib/collab/schema-attribute-names.js';
+import { referencedExpressIds, withStepReferences } from '@/lib/collab/entity-reference-wire.js';
+import { attributeNamesForStore, referenceAttributeSlotsForStore, roomAttributeEntityType } from '@/lib/collab/schema-attribute-names.js';
 import { overlap, plainName, sentByUs, type EditPlace } from '@/lib/collab/sent-edits.js';
 import { operationLike } from '@/lib/model-placement/operation-order.js';
 import type { ViewerState } from '../index.js';
 import { gapLike } from './mutation-history-gap.js';
 import { fileLike } from './mutation-history-record.js';
 import type { ModelEditTarget } from './mutation-modelling-records.js';
+import { classIn, parentSlotOf } from './mutation-room-element-replay.js';
 import { attributeIn, elementActions, elementChange, RoomElements } from './mutation-room-element-step.js';
 import { publishedMetadataNames, rememberPublishedMetadata } from '@/sdk/adapters/store-adapter-metadata.js';
 import { publishedEdit, rememberPublishedEdit, PLACEMENT_RECORD_TYPES } from './mutation-room-history.js';
@@ -119,7 +121,13 @@ function moveStep(mutation: Mutation, side: Side, values: RoomValues, of: StepEl
 
 /** The new step of a sent edit, `changed` when someone else changed its value, or null when it cannot be replayed for
  * another reason. Moves `values` on past it. */
-function stepOf(mutation: Mutation, side: Side, values: RoomValues, rebuild: Rebuild): Mutation | 'changed' | null {
+function stepOf(
+  mutation: Mutation,
+  side: Side,
+  values: RoomValues,
+  rebuild: Rebuild,
+  priorTypes?: ReadonlyMap<string, { type: PropertyValueType; dataType?: string }>,
+): Mutation | 'changed' | null {
   const { session } = rebuild, shared = session ? publishedEdit(mutation, session) : undefined;
   const names = session ? publishedMetadataNames(mutation, session) : undefined;
   if (!session || (!shared && !names)) return null;
@@ -147,10 +155,16 @@ function stepOf(mutation: Mutation, side: Side, values: RoomValues, rebuild: Reb
     } else if (!step) {
       // What a panel sent went with the types it named, and an undo sends the earlier ones: see `publishStep`.
       const types = shared && !names ? { after: shared.forward, before: shared.inverse ?? shared.forward ?? { type: PropertyValueType.String } } : undefined;
-      step = values.metadata.step(mutation, id, side, types, of.waits);
+      step = values.metadata.step(mutation, id, side, types, of.waits, priorTypes);
     }
     if (!step || step === 'changed') return step;
-    if (shared) rememberPublishedEdit(step, session, { forward: shared.forward, inverse: shared.inverse, attributePrior: shared.attributePrior });
+    if (mutation.type === 'UPDATE_ATTRIBUTE' || mutation.type === 'UPDATE_POSITIONAL_ATTRIBUTE') {
+      const parentSlot = parentSlotOf(classIn(known));
+      if (parentSlot && held.has(`${id}:${parentSlot}`)) elements.setRelationParent(path, held.get(`${id}:${parentSlot}`));
+    }
+    if (shared) rememberPublishedEdit(step, session, {
+      forward: shared.forward, inverse: shared.inverse, setBefore: shared.setBefore, attributePrior: shared.attributePrior,
+    });
     if (names) rememberPublishedMetadata(step, session, names);
     of.note(step, put);
     return step;
@@ -169,23 +183,83 @@ function elementStep(action: readonly Mutation[], side: Side, { elements, attrib
   }
 }
 
+/** Records transitively referenced by non-placement created/deleted entities in a batch: those belong to the element step. */
+function ownedByElements(group: readonly Mutation[], rebuild: Rebuild): Set<number> {
+  const { old, from, removedOf } = rebuild;
+  const placement = (type: string | undefined) => type !== undefined && PLACEMENT_RECORD_TYPES.has(type.toUpperCase());
+  const roots = group.filter(({ type, entityId }) => (type === 'CREATE_ENTITY' || type === 'DELETE_ENTITY')
+    && !placement(typeIn(rebuild, entityId))).map(({ entityId }) => entityId);
+  const owned = new Set<number>(roots);
+  if (roots.length === 0) return owned;
+  const queue = [...roots];
+  for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
+    const record = old.readNewEntity(id) ?? removedOf(id) ?? from.getEntity?.(id);
+    if (!record) continue;
+    const refSlots = referenceAttributeSlotsForStore(from, record.type), edited = old.getPositionalMutationsForEntity(id);
+    for (let slot = 0; slot < Math.max(record.attributes.length, refSlots.length); slot++) {
+      if (!refSlots[slot]) continue;
+      const raw = edited?.has(slot) ? edited.get(slot) : record.attributes[slot];
+      for (const refId of referencedExpressIds(withStepReferences(raw, true), true)) {
+        if (!owned.has(refId)) { owned.add(refId); queue.push(refId); }
+      }
+    }
+  }
+  return owned;
+}
+
 /** The records that the moves of a stack wrote beside the one that is noted as the move. The rebuilt model has none of them. */
 function recordsOfMoves(stack: readonly Mutation[], rebuild: Rebuild): Set<string> {
   const { old, session, tags } = rebuild;
   const noted = (mutation: Mutation) => session !== null && publishedEdit(mutation, session)?.placement !== undefined;
   const moves = new Set(stack.filter(noted).map(({ id }) => tags.get(id)));
   moves.delete(undefined);
-  const own = moves.size === 0 ? [] : stack.filter((mutation) => moves.has(tags.get(mutation.id)) && !noted(mutation) && sentByUs(old, mutation.id));
+  if (moves.size === 0) return new Set();
+  const ownedByBatch = new Map<string, Set<number>>();
+  for (const tag of moves) ownedByBatch.set(tag!, ownedByElements(stack.filter(({ id }) => tags.get(id) === tag), rebuild));
+  const own = stack.filter((mutation) => moves.has(tags.get(mutation.id)) && !noted(mutation) && sentByUs(old, mutation.id));
   const placement = (type: string | undefined) => type !== undefined && PLACEMENT_RECORD_TYPES.has(type.toUpperCase());
-  return new Set(own.filter(({ type, entityId }) => (type === 'CREATE_ENTITY' || type === 'UPDATE_POSITIONAL_ATTRIBUTE')
-    && placement(typeIn(rebuild, entityId))).map(({ id }) => id));
+  return new Set(own.filter(({ id, type, entityId }) => (type === 'CREATE_ENTITY' || type === 'UPDATE_POSITIONAL_ATTRIBUTE')
+    && placement(typeIn(rebuild, entityId)) && !ownedByBatch.get(tags.get(id)!)?.has(entityId)).map(({ id }) => id));
+}
+
+/** Panel-written property types in effect on `(entityId, psetName)` immediately before a whole-set edit ran (#14874). */
+function priorPanelTypes(
+  stack: readonly Mutation[],
+  undo: readonly Mutation[],
+  index: number,
+  side: Side,
+  session: Rebuild['session'],
+): ReadonlyMap<string, { type: PropertyValueType; dataType?: string }> | undefined {
+  const target = stack[index];
+  if (!session || !target.psetName || target.propName !== undefined
+    || (target.type !== 'DELETE_PROPERTY_SET' && target.type !== 'CREATE_PROPERTY_SET')) return undefined;
+  // Panel actions capture the room declarations before the set disappears. For edits
+  // made through a draft, infer them from the earlier published member steps.
+  const captured = publishedEdit(target, session)?.setBefore;
+  if (captured) return captured;
+  const earlier: Mutation[] = side === 'after'
+    ? stack.slice(0, index).reverse()
+    : [...stack.slice(index + 1), ...[...undo].reverse()];
+  const seen = new Set<string>(), found = new Map<string, { type: PropertyValueType; dataType?: string }>();
+  for (const prev of earlier) {
+    if (prev.entityId !== target.entityId || prev.psetName !== target.psetName) continue;
+    if (prev.propName === undefined) break;
+    if (seen.has(prev.propName)) continue;
+    seen.add(prev.propName);
+    if (prev.type === 'CREATE_PROPERTY' || prev.type === 'UPDATE_PROPERTY') {
+      const shared = publishedEdit(prev, session), names = publishedMetadataNames(prev, session);
+      if (shared?.forward && !names) found.set(prev.propName, shared.forward);
+    }
+  }
+  return found.size > 0 ? found : undefined;
 }
 
 /** Go through both stacks from their tops. Call it before the unsent edits are written into the rebuilt model. */
 export function sentSteps(undo: readonly Mutation[], redo: readonly Mutation[], rebuild: Rebuild): SentSteps {
   const steps = new Map<string, Mutation>(), covered = new Set<string>(), absorbed = new Set<string>(), changed = new Set<string>();
   for (const [stack, side] of [[undo, 'after'], [redo, 'before']] as const) {
-    const values = new RoomValues(rebuild), records = recordsOfMoves(stack, rebuild), actions = elementActions(stack, rebuild.tags, rebuild);
+    const values = new RoomValues(rebuild), records = recordsOfMoves(stack, rebuild);
+    const actions = elementActions(stack, rebuild.tags, rebuild, records);
     for (const id of records) absorbed.add(id);
     const above = new Map<number, Array<{ place: EditPlace; sent: boolean }>>();
     for (let index = stack.length - 1; index >= 0; index--) {
@@ -198,7 +272,9 @@ export function sentSteps(undo: readonly Mutation[], redo: readonly Mutation[], 
       const action = actions.get(mutation), { session } = rebuild;
       const step = action && session
         ? action[0] === mutation ? elementStep(action, side, values, { ...rebuild, session }) : null
-        : sent && !(side === 'before' && under(false)) ? stepOf(mutation, side, values, rebuild) : null;
+        : sent && !(side === 'before' && under(false))
+          ? stepOf(mutation, side, values, rebuild, priorPanelTypes(stack, undo, index, side, session))
+          : null;
       if (action && step) for (const { id } of action) {
         if (step === 'changed') changed.add(id);
         else if (id !== mutation.id) absorbed.add(id);

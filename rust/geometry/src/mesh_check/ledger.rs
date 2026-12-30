@@ -49,7 +49,10 @@ fn bits(p: [f32; 3]) -> Key3 {
 
 #[inline]
 pub(crate) fn bits_zero_folded(p: [f32; 3]) -> Key3 {
-    p.map(|c| i64::from((if c == 0.0 { 0.0f32 } else { c }).to_bits()))
+    p.map(|c| {
+        let b = c.to_bits();
+        i64::from(if b == 0x8000_0000 { 0 } else { b })
+    })
 }
 
 #[inline]
@@ -113,59 +116,40 @@ impl EdgeLedger {
 
     /// [`build`](Self::build) over raw `positions` (xyz triples) and `indices`.
     pub fn build_raw(positions: &[f32], indices: &[u32], key: VertexKey, degenerate: Degenerate) -> Self {
-        Self::build_raw_filtered(positions, indices, key, degenerate, |_| true)
-    }
-
-    /// [`build_raw`](Self::build_raw) restricted to edges whose endpoints both satisfy `include`.
-    #[inline]
-    pub fn build_raw_filtered(
-        positions: &[f32], indices: &[u32], key: VertexKey, degenerate: Degenerate,
-        include: impl Fn(u32) -> bool,
-    ) -> Self {
         let at = |i: u32| position(positions, i);
         match key {
-            VertexKey::Bits => Self::walk(indices, degenerate, |i| bits(at(i)), &include),
-            VertexKey::BitsZeroFolded => Self::walk(indices, degenerate, |i| bits_zero_folded(at(i)), &include),
-            VertexKey::GridDiv(q) => Self::walk(indices, degenerate, |i| grid_div(at(i), q), &include),
-            VertexKey::GridMul(k) => Self::walk(indices, degenerate, |i| grid_mul(at(i), k), &include),
-            VertexKey::Index => Self::walk(indices, degenerate, |i| [i64::from(i), 0, 0], &include),
+            VertexKey::Bits => Self::walk(indices, degenerate, |i| bits(at(i))),
+            VertexKey::BitsZeroFolded => Self::walk(indices, degenerate, |i| bits_zero_folded(at(i))),
+            VertexKey::GridDiv(q) => Self::walk(indices, degenerate, |i| grid_div(at(i), q)),
+            VertexKey::GridMul(k) => Self::walk(indices, degenerate, |i| grid_mul(at(i), k)),
+            VertexKey::Index => Self::walk(indices, degenerate, |i| [i64::from(i), 0, 0]),
         }
     }
 
+    /// Create an empty ledger with reserved edge capacity for [`refill_filtered`](Self::refill_filtered).
+    pub(crate) fn with_capacity(edges: usize) -> Self {
+        Self { uses: FxHashMap::with_capacity_and_hasher(edges, Default::default()), rejected: false }
+    }
+
     #[inline]
-    fn walk(
-        indices: &[u32], degenerate: Degenerate, key: impl Fn(u32) -> Key3,
-        include: &impl Fn(u32) -> bool,
-    ) -> Self {
-        let mut ledger = Self { uses: FxHashMap::default(), rejected: false };
-        for &[i0, i1, i2] in indices.as_chunks::<3>().0 {
-            let [in0, in1, in2] = [include(i0), include(i1), include(i2)];
-            let count = u8::from(in0) + u8::from(in1) + u8::from(in2);
-            if degenerate == Degenerate::SkipEdge {
-                if count == 3 {
-                    let (ka, kb, kc) = (key(i0), key(i1), key(i2));
-                    for (x, y) in [(ka, kb), (kb, kc), (kc, ka)] { if x != y { ledger.record_edge(x, y); } }
-                } else if count == 2 {
-                    let (u, v) = if !in0 { (i1, i2) } else if !in1 { (i2, i0) } else { (i0, i1) };
-                    let (ku, kv) = (key(u), key(v));
-                    if ku != kv { ledger.record_edge(ku, kv); }
-                }
-                continue;
-            }
-            if degenerate == Degenerate::SkipTriangle && count < 2 { continue; }
-            let (ka, kb, kc) = (key(i0), key(i1), key(i2));
-            if ka == kb || kb == kc || kc == ka {
+    fn walk(indices: &[u32], degenerate: Degenerate, key: impl Fn(u32) -> Key3) -> Self {
+        let mut ledger = Self::with_capacity(indices.len() / 2);
+        for t in indices.chunks_exact(3) {
+            let (ka, kb, kc) = (key(t[0]), key(t[1]), key(t[2]));
+            if degenerate != Degenerate::SkipEdge && (ka == kb || kb == kc || kc == ka) {
                 if degenerate == Degenerate::Reject { ledger.rejected = true; break; }
                 continue;
             }
-            for ((x, in_x), (y, in_y)) in [((ka, in0), (kb, in1)), ((kb, in1), (kc, in2)), ((kc, in2), (ka, in0))] {
-                if in_x && in_y { ledger.record_edge(x, y); }
+            for (x, y) in [(ka, kb), (kb, kc), (kc, ka)] {
+                if degenerate == Degenerate::SkipEdge && x == y { continue; }
+                ledger.record_edge(x, y);
             }
         }
         ledger
     }
 
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn record_edge(&mut self, from: Key3, to: Key3) -> &(u32, u32) {
         let (lo, hi, forward) = if from < to { (from, to, true) } else { (to, from, false) };
         let slot = self.uses.entry((lo, hi)).or_insert((0, 0));
@@ -324,20 +308,23 @@ impl EdgeLedger {
     /// The signed tally of directed edge `a -> b`: uses `a->b` minus uses
     /// `b->a`. Zero for an edge never seen.
     pub fn net(&self, a: Key3, b: Key3) -> i64 {
-        let (lo, hi, sign) = if a < b { (a, b, 1) } else { (b, a, -1) };
-        self.uses.get(&(lo, hi)).map_or(0, |&(f, r)| sign * (i64::from(f) - i64::from(r)))
+        let (f, r) = self.directed_uses(a, b);
+        i64::from(f) - i64::from(r)
     }
 
     /// Total undirected uses of edge `{a, b}` (`uses a->b + uses b->a`). Zero if never seen.
     pub fn undirected_uses(&self, a: Key3, b: Key3) -> u32 {
-        let (lo, hi) = if a < b { (a, b) } else { (b, a) };
-        self.uses.get(&(lo, hi)).map_or(0, |&(f, r)| f + r)
+        let (f, r) = self.directed_uses(a, b);
+        f + r
     }
 
     /// How often the edge is used `(a -> b, b -> a)`.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn directed_uses(&self, a: Key3, b: Key3) -> (u32, u32) {
-        let (f, r) = self.uses.get(&(a.min(b), a.max(b))).copied().unwrap_or_default();
-        if a < b { (f, r) } else { (r, f) }
+        let (lo, hi, forward) = if a < b { (a, b, true) } else { (b, a, false) };
+        let (f, r) = self.uses.get(&(lo, hi)).copied().unwrap_or_default();
+        if forward { (f, r) } else { (r, f) }
     }
 
     /// Edges with a net directed tally, oriented so the tally is positive.
@@ -393,6 +380,9 @@ impl EdgeLedger {
         defects
     }
 }
+
+#[path = "ledger_filtered.rs"]
+mod filtered;
 
 #[cfg(test)]
 #[path = "ledger_tests.rs"]

@@ -53,12 +53,12 @@ impl Corners {
 /// Exclude vertices outside the sliver corners before reading positions. A
 /// collapsed triangle still contributes both of its nonzero sides.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-pub(super) fn ledger(mesh: &Mesh, table: &Table, indices: &[u32]) -> EdgeLedger {
-    EdgeLedger::build_raw_filtered(
+pub(super) fn refill_ledger(ledger: &mut EdgeLedger, mesh: &Mesh, table: &Table, indices: &[u32]) {
+    ledger.refill_filtered(
         &mesh.positions,
         indices,
         VertexKey::BitsZeroFolded,
         Degenerate::SkipEdge,
         |i| table.place(i) != NONE,
-    )
+    );
 }

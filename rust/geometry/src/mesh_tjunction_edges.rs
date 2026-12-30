@@ -73,6 +73,7 @@ impl Table {
         edge
     }
 
+    #[inline]
     pub(super) fn place(&self, vertex: u32) -> u32 {
         self.place.get(vertex as usize).copied().unwrap_or(NONE)
     }

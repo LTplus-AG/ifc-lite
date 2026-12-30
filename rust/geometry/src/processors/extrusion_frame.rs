@@ -12,6 +12,7 @@ fn f32_step(magnitude: f64) -> f64 {
     f64::from(v.next_up() - v)
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn extend_bounds(groups: [&[Profile2D]; 2], min: &mut [f64; 2], max: &mut [f64; 2]) {
     let mut visit = |p: &Point2<f64>| {
         min[0] = min[0].min(p.x);
@@ -33,6 +34,7 @@ fn extend_bounds(groups: [&[Profile2D]; 2], min: &mut [f64; 2], max: &mut [f64; 
     }
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn all_points_not_coarser(groups: [&[Profile2D]; 2], axis: usize, shift: f64) -> bool {
     for group in groups {
         for profile in group {
@@ -55,6 +57,7 @@ fn all_points_not_coarser(groups: [&[Profile2D]; 2], axis: usize, shift: f64) ->
     true
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn shift_profiles(groups: [&mut [Profile2D]; 2], x: f64, y: f64) {
     for group in groups {
         for profile in group {

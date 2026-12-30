@@ -62,7 +62,8 @@ pub(crate) fn extrude_rings_into<S: GeomScalar, M: MeshSink<S>>(
 }
 
 /// Create a cap mesh (top or bottom) from triangulation
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn create_cap_mesh<S: GeomScalar, M: MeshSink<S>>(
     triangulation: &TriangulationOf<S>,
     z: S,
@@ -78,7 +79,8 @@ pub(crate) fn create_cap_mesh<S: GeomScalar, M: MeshSink<S>>(
     );
 }
 
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn emit_cap<'a, S: GeomScalar, M: MeshSink<S>>(
     points: impl Iterator<Item = &'a Point2<S>>,
     indices: &[usize],
@@ -133,6 +135,7 @@ pub(crate) fn ring_signed_area2<S: GeomScalar>(ring_pts: &[nalgebra::Point2<S>])
 /// Side walls for a profile ring between `z0` and `z1`, wound and shaded
 /// OUTWARD from the solid whatever the ring's authored winding: into the void
 /// for a hole (#5410).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn create_side_walls<S: GeomScalar, M: MeshSink<S>>(
     boundary: &[nalgebra::Point2<S>],
     z0: S,
@@ -264,7 +267,8 @@ pub(crate) fn create_side_walls<S: GeomScalar, M: MeshSink<S>>(
 ///
 /// Circular profiles generated from IFC circles typically have many segments with
 /// low radial variance relative to the centroid. Rectangles/most polygons do not.
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn is_approximately_circular_profile<S: GeomScalar>(
     boundary: &[Point2<S>],
     cx: S,
@@ -311,7 +315,8 @@ pub(crate) fn is_approximately_circular_profile<S: GeomScalar>(
 /// nalgebra's `Matrix4::transform_point`, asserted in `scalar::tests`); the
 /// normal buffer is the sink's business because it needs a 4x4 inverse and
 /// never enters the divergence-theorem volume.
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn apply_transform_generic<S: GeomScalar, M: MeshSink<S>>(
     mesh: &mut M,
     transform: &Matrix4<S>,

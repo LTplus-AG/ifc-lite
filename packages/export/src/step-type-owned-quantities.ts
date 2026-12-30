@@ -17,6 +17,7 @@ import { copySetIdentity } from './step-overlay-property-base.js';
 import { nativeSetLine, decodeNativeSetLine } from './step-native-set-record.js';
 import { warnAboutRecords } from './record-warnings.js';
 import { retainReusedMember } from './step-shared-atom-retention.js';
+import { carryRenamedTypeQuantityEdits } from './step-renamed-set-carry.js';
 
 /** Native atoms are retained independently of the lossy numeric quantity projection. */
 export interface TypeQuantitySource {
@@ -59,7 +60,7 @@ export function retainTypeQuantityMembers(pass: ExportPass, ctx: PropertySetCont
 
 /** Use canonical full-base claims; only unchanged relationship-owned siblings can pass through. */
 export function projectTypeQuantityEdits(
-  pass: ExportPass, ctx: PropertySetContext, entityId: number, qsetNames: ReadonlySet<string>,
+  pass: ExportPass, ctx: PropertySetContext, entityId: number, qsetNames: Set<string>,
   relationships: readonly { relId: number; psetId: number }[],
 ): { qsets: QuantitySet[] } {
   const mutationView = ctx.mutationView!;
@@ -114,7 +115,8 @@ export function projectTypeQuantityEdits(
     }
   }
   const relatedGuids = new Set(relatedBase.map(set => set.globalId));
-  return { qsets: projected.filter(set => !relatedGuids.has(set.globalId)) };
+  const ownProjected = projected.filter(set => !relatedGuids.has(set.globalId));
+  return { qsets: carryRenamedTypeQuantityEdits(mutationView, entityId, ownBase, sourceBase, ownProjected, qsetNames) };
 }
 
 /** Associate regenerated instances with their canonical source identity, not merely their name. */

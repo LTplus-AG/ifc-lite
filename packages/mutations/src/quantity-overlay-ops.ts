@@ -7,7 +7,7 @@
  */
 
 import type { ShapelessEdit } from './overlay-revisions.js';
-import { attached, type DetachedSets } from './detached-sets.js';
+import { attached, withSetRecordId, type DetachedSets } from './detached-sets.js';
 import { isBaseSetMasked, type DeletedSetRecords } from './deleted-set-records.js';
 import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
 import { quantityHistoryBefore } from './quantity-history-before.js';
@@ -109,7 +109,7 @@ export function readQuantitiesForEntity(
     );
 
     if (mutatedQuantities.length > 0 || includeEmptyInstances) {
-      result.push({ name: qset.name, globalId: qset.globalId, quantities: mutatedQuantities });
+      result.push(withSetRecordId(qset, { name: qset.name, globalId: qset.globalId, quantities: mutatedQuantities }));
     }
   }
 

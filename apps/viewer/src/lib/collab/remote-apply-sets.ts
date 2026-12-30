@@ -21,6 +21,7 @@ import { declaredAs, namedUnitsOf, scaleOfNamedUnit } from './quantity-declarati
 import { roomMutationViewFor, roomStoreFor, type RoomModelTargetState } from './room-model-target.js';
 import type { EditPlace } from './sent-edits.js';
 import { replacedPsetValues, replacedQsetValues } from './remote-set-delete.js';
+import { resolveRemoteRenamedSetName } from './remote-set-rename.js';
 import type { CollabDocApi, RemoteApplyHandlers, RoomEntityResolver, RoomEntityTarget } from './mutation-bridge.js';
 
 interface IterableMap {
@@ -223,19 +224,21 @@ export function dispatchSetEvent(
   noteQuantity: (entityPath: string, qset: string, qty: string) => void,
 ): void {
   const { modelId, store } = hit;
+  const view = handlers.viewForModel?.(modelId);
   if (path[1] === 'psets' && path.length === 3 && typeof path[2] === 'string') {
-    const psetName = path[2];
+    const psetName = resolveRemoteRenamedSetName(view, store, entityId, path[2], 'property');
     for (const [prop, change] of changes.keys) {
       if (change.action === 'delete') { handlers.onPropertyDelete(modelId, entityId, psetName, prop); continue; }
       const pv = target.get(prop) as RemotePropertyValue | undefined;
       if (pv) applyChangedProperty(handlers, hit, entityId, psetName, prop, pv, rejectedUnits);
     }
   } else if (path[1] === 'psets' && path.length === 2) {
-    for (const [psetName, change] of changes.keys) {
+    for (const [rawPsetName, change] of changes.keys) {
+      const psetName = resolveRemoteRenamedSetName(view, store, entityId, rawPsetName, 'property');
       if (change.action === 'delete') { handlers.onPsetDelete?.(modelId, entityId, psetName); continue; }
       // Delete + recreate in one transaction or catch-up sync reports 'update':
       // defer clearing absent members until the first valid incoming property.
-      const added = target.get(psetName) as { forEach?(fn: (v: unknown, k: string) => void): void } | undefined;
+      const added = target.get(rawPsetName) as { forEach?(fn: (v: unknown, k: string) => void): void } | undefined;
       let cleared = false;
       const clearOnce = change.action === 'update'
         ? () => { if (!cleared) { cleared = true; handlers.onPsetDelete?.(modelId, entityId, psetName, replacedPsetValues(added)); } }
@@ -246,19 +249,20 @@ export function dispatchSetEvent(
       });
     }
   } else if (path[1] === 'quantities' && path.length === 3 && typeof path[2] === 'string') {
-    const qsetName = path[2];
+    const qsetName = resolveRemoteRenamedSetName(view, store, entityId, path[2], 'quantity');
     for (const [qty, change] of changes.keys) {
       if (change.action === 'delete') { handlers.onQuantityDelete?.(modelId, entityId, qsetName, qty); continue; }
       noteQuantity(entityPath, qsetName, qty);
       dispatchRemoteQuantity(api, doc, handlers, modelId, entityId, entityPath, qsetName, qty, target.get(qty));
     }
   } else if (path[1] === 'quantities' && path.length === 2) {
-    for (const [qsetName, change] of changes.keys) {
+    for (const [rawQsetName, change] of changes.keys) {
+      const qsetName = resolveRemoteRenamedSetName(view, store, entityId, rawQsetName, 'quantity');
       if (change.action === 'delete') { handlers.onQsetDelete?.(modelId, entityId, qsetName); continue; }
       // Delete + recreate in one transaction or catch-up sync reports 'update':
       // defer masking absent source members until the first valid incoming quantity.
       let cleared = false;
-      const added = target.get(qsetName) as { forEach?(fn: (v: unknown, k: string) => void): void } | undefined;
+      const added = target.get(rawQsetName) as { forEach?(fn: (v: unknown, k: string) => void): void } | undefined;
       added?.forEach?.((v, qty) => {
         noteQuantity(entityPath, qsetName, qty);
         if (change.action === 'update' && !cleared && typeof v === 'number') {

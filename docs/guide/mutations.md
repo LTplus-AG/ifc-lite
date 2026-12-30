@@ -62,6 +62,32 @@ Use `view.propertyPathStatus(entityId, from)` to filter owners before a rename. 
 
 The operation reads effective values, including earlier edits. It creates a missing destination set and removes an emptied source. A missing or ambiguous source or an occupied destination aborts the whole selection. STEP export separates selected owners from others sharing the set. For type properties, supply the type object's express ID and an extractor that reads its directly owned sets.
 
+### Changing a set record's Name
+
+Changing the `Name` of an `IfcPropertySet` or `IfcElementQuantity` affects
+every occurrence and type that owns the record. For example, if you edit
+`P.N` to `z` and then rename the set record to `Safety`, the edit follows
+it to `Safety.N`. Undoing the rename restores `P.N` with the value `z`.
+
+A local rename throws `SetRenameConflictError` if a pending edit or deletion
+could land in another set. This can happen when the destination already
+contains the same member, or when an earlier set would receive a newly added
+member. Choose a different name or undo the conflicting edit. The error
+identifies the owner (`entityId`), set (`setId`), `memberName`, `oldName` and
+`newName`. Its `kind` has type `SetRenameKind`, either `'property'` or `'quantity'`.
+
+Undo, redo, journal import and remote changes apply the rename, leave a
+conflicting edit under the old name and warn about it. Room integrations
+can wrap a synchronous incoming write in `withRemoteApply(view, fn)`.
+`isRemoteApply(view)` is true inside that callback. For a late edit,
+`getPriorSetNames(view, setId)` returns the earlier names the view has
+observed for that record. Check the current sets and the original file name
+too, since the view may have no earlier edit for the record.
+
+For metadata and export, `view.getMutationsForCurrentSets(entityId?)` returns
+member edits under the names their overlay rows moved to. Use
+`view.getMutations()` for replay so that edits retain their original addresses.
+
 ### Detaching one of several same-named sets
 
 Pass the source set's `globalId` from `view.getForEntity(entityId)` or

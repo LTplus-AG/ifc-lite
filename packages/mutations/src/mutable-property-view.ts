@@ -29,10 +29,10 @@ import { replayOverlayMutations } from './apply-mutations.js';
 import { retainedDeletion } from './retained-journal-rows.js';
 import type { Overlay } from './settled-journal-slots.js';
 import { MutableOverlayState } from './mutable-overlay-state.js';
-import { createPropertySetOverlay, deletePropertySetOverlay, readPropertiesForEntity,
-  readPropertyMutation, readPropertyValue, removePropertyOverlay, writePropertyOverlay, type OverlayPropertySet } from './property-overlay-ops.js';
-import { createQuantitySetOverlay, deleteQuantityOverlay, deleteQuantitySetOverlayOp,
-  readQuantitiesForEntity, removeQuantityMutationOverlay, settlePendingQuantityUnits, writeQuantityOverlay } from './quantity-overlay-ops.js';
+import { createPropertySetOverlay, deletePropertySetOverlay, readPropertiesForEntity, readPropertyMutation, readPropertyValue, removePropertyOverlay, writePropertyOverlay, type OverlayPropertySet } from './property-overlay-ops.js';
+import { createQuantitySetOverlay, deleteQuantityOverlay, deleteQuantitySetOverlayOp, readQuantitiesForEntity, removeQuantityMutationOverlay, settlePendingQuantityUnits, writeQuantityOverlay } from './quantity-overlay-ops.js';
+import { currentSetJournal } from './current-set-journal.js';
+import { namedSetValue, withSetNameChange } from './set-rename-edits.js';
 import { clearAllOverlayState, computeCreatedExpressIdBounds, deleteEntityOverlay,
   hasEntityOverlayChanges, readAttributeMutationsByEntity, readAttributeMutationsForEntity,
   restoreEntityRecord, writeEntityTypeOverlay, writePositionalAttributeOverlay } from './entity-overlay-ops.js';
@@ -244,16 +244,14 @@ export class MutablePropertyView extends MutableOverlayState {
   getAttributeSlotNames(id: number): readonly string[] | undefined { return attributeLayout(this.attributeSource, id, this.typeMutations.get(id)?.newType ?? this.getNewEntityType(id)); }
   setAttribute(entityId: number, attrName: string, value: string, oldValue?: string, skipHistory: boolean = false): Mutation {
     const index = this.positionalAttrMutations.has(entityId) ? this.getAttributeSlotNames(entityId)?.indexOf(attrName) ?? -1 : -1;
-    return this.write(skipHistory, entityId, ['attribute', attrName], () => batchOverlayChanges(this,
-      () => writeAttributeOverlay(this.overlayContext(), entityId, attrName, value, oldValue, skipHistory, index < 0 ? undefined : index, this.replaying.undo)));
+    return this.write(skipHistory, entityId, ['attribute', attrName], () => batchOverlayChanges(this, () => withSetNameChange(this, this.overlayState(), () => this.overlayContext(), entityId, attrName === 'Name', skipHistory || this.replaying.id !== null, namedSetValue(value), () => writeAttributeOverlay(this.overlayContext(), entityId, attrName, value, oldValue, skipHistory, index < 0 ? undefined : index, this.replaying.undo))));
   }
   setPositionalAttribute(entityId: number, index: number, value: IfcAttributeValue, skipHistory: boolean = false): Mutation {
     const name = this.attributeKeysByEntity.has(entityId) || this.typeMutations.get(entityId)?.predefinedType ? this.getAttributeSlotNames(entityId)?.[index] : undefined;
-    return this.write(skipHistory, entityId, ['attribute', `@${index}`], () => batchOverlayChanges(this,
-      () => writePositionalAttributeOverlay(this.overlayContext(), entityId, index, value, skipHistory, name)));
+    return this.write(skipHistory, entityId, ['attribute', `@${index}`], () => batchOverlayChanges(this, () => withSetNameChange(this, this.overlayState(), () => this.overlayContext(), entityId, index === 2, skipHistory || this.replaying.id !== null, typeof value === 'string' ? value : '', () => writePositionalAttributeOverlay(this.overlayContext(), entityId, index, value, skipHistory, name))));
   }
   getPositionalMutationsForEntity(entityId: number): Map<number, IfcAttributeValue> | null { return this.positionalAttrMutations.get(entityId) ?? null; }
-  removePositionalMutation(entityId: number, index: number): void { if (!holdsOtherSpelling(this.overlayContext(), entityId, index, this.getAttributeSlotNames(entityId))) this.write(true, entityId, ['attribute', `@${index}`], () => removePositionalAttributeOverlay(this.overlayContext(), entityId, index)); }
+  removePositionalMutation(entityId: number, index: number): void { if (!holdsOtherSpelling(this.overlayContext(), entityId, index, this.getAttributeSlotNames(entityId))) this.write(true, entityId, ['attribute', `@${index}`], () => withSetNameChange(this, this.overlayState(), () => this.overlayContext(), entityId, index === 2, true, undefined, () => removePositionalAttributeOverlay(this.overlayContext(), entityId, index))); }
   setEntityType(entityId: number, newType: string, predefinedType?: string | null, oldType?: string, skipHistory: boolean = false): Mutation {
     return this.write(skipHistory, entityId, ['type', ''], () => writeEntityTypeOverlay(this.overlayContext(), entityId, newType, predefinedType, oldType, skipHistory), predefinedType ? 'explicit-retype' : undefined);
   }
@@ -322,8 +320,10 @@ export class MutablePropertyView extends MutableOverlayState {
   /** Include earlier list candidates only when a writer must resolve a refused override. */
   getAttributeMutationsForEntity(entityId: number, includeEarlier = false) { return readAttributeMutationsForEntity(this.overlayState(), entityId, includeEarlier); }
   getAttributeMutationsByEntity(): Map<number, Map<string, string>> { return readAttributeMutationsByEntity(this.overlayState()); }
-  removeAttributeMutation(entityId: number, attrName: string): void { if (attrName !== 'PredefinedType' || !holdsOtherSpelling(this.overlayContext(), entityId, undefined, this.getAttributeSlotNames(entityId))) this.write(true, entityId, ['attribute', attrName], () => this.deleteAttributeMutation(entityId, attributeKey(entityId, attrName))); }
+  removeAttributeMutation(entityId: number, attrName: string): void { if (attrName !== 'PredefinedType' || !holdsOtherSpelling(this.overlayContext(), entityId, undefined, this.getAttributeSlotNames(entityId))) this.write(true, entityId, ['attribute', attrName], () => withSetNameChange(this, this.overlayState(), () => this.overlayContext(), entityId, attrName === 'Name', true, undefined, () => this.deleteAttributeMutation(entityId, attributeKey(entityId, attrName)))); }
   getMutations(since = 0): Mutation[] { return liveJournal(this.mutationHistory.slice(since), this.detachedSets); }
+  /** Read edits by current set name for export and metadata, never for replay. */
+  getMutationsForCurrentSets(id?: number): Mutation[] { return currentSetJournal(this.overlayState(), id === undefined ? this.getMutations() : this.getMutationsForEntity(id), id); }
   getMutationCount(): number { return this.mutationHistory.length; }
   getMutationsForEntity(entityId: number): Mutation[] { return liveJournal(historyForEntity(this.mutationHistory, entityId), this.detachedSets); }
   /** The edit of a property, if the list shows it. Without a reader, and while a record is replayed, the row as stored: an export with the file's own sets needs it (#14735). */ getPropertyMutation(entityId: number, psetName: string, propName: string, options?: { includeReplaced?: boolean }): Readonly<PropertyMutation> | undefined { const row = !options?.includeReplaced && this.replaying.id === null && this.hasPropertyBase() && isUnlistedProperty({ propertyMutations: this.propertyMutations, newPsets: this.newPsets }, () => this.overlayContext(), entityId, psetName, propName, true) ? undefined : readPropertyMutation(this.propertyMutations, entityId, psetName, propName); return row && (options?.includeReplaced || this.replaying.id !== null || withoutCoveredRows([[propName, row]], () => this.overlayContext(), entityId, psetName).length) ? ownPropertyRow(row) : undefined; } override getPropertyMutationsForSet(entityId: number, psetName: string): ReturnType<MutableOverlayState['getPropertyMutationsForSet']> { return withoutCoveredRows(super.getPropertyMutationsForSet(entityId, psetName), () => this.overlayContext(), entityId, psetName); }

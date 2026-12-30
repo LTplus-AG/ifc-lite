@@ -218,12 +218,13 @@ impl Slot<'_> {
 }
 
 fn apply_named_attribute(
-    o: &mut Overlay, base: &BaseSets<'_, '_>, m: &LogMutation,
+    o: &mut Overlay, base: &mut BaseSets<'_, '_>, m: &LogMutation,
     final_types: &HashMap<u32, String>, earlier: &mut MovedValues,
 ) {
     let e = m.entity_id;
     let Some(attr) = m.attribute_name.as_deref().filter(|a| !a.is_empty()) else { return };
     let Some(value) = m.new_value.as_ref() else { return };
+    let rename = (attr == "Name").then(|| super::set_rename::capture_before_name_write(o, base, e)).flatten();
     let text = json_to_js_string(value);
     let previous = o.attributes.get(&e).and_then(|entries| entries.iter().find(|(name, _)| name == attr)).map(|(_, text)| text.clone());
     let class = (o.positional.contains_key(&e) || previous.is_some()).then(|| base.attribute_class(o, e)).flatten();
@@ -251,12 +252,14 @@ fn apply_named_attribute(
     }
     o.set_attribute(e, attr, text);
     o.note_attachment_write(base, m);
+    if let Some(cap) = rename { super::set_rename::migrate_after_name_write(o, base, cap); }
 }
 
 fn apply_positional_attribute(
-    o: &mut Overlay, base: &BaseSets<'_, '_>, e: u32, index: usize, value: &Value,
+    o: &mut Overlay, base: &mut BaseSets<'_, '_>, e: u32, index: usize, value: &Value,
     final_types: &HashMap<u32, String>, earlier: &mut MovedValues,
 ) {
+    let rename = (index == 2).then(|| super::set_rename::capture_before_name_write(o, base, e)).flatten();
     let prior = o.positionals(e).iter().find(|(i, _)| *i == index);
     let mut kept = None;
     let class = (prior.is_some() || o.attributes.contains_key(&e) || o.retypes.get(&e).is_some_and(|(_, p)| p.is_some())).then(|| base.attribute_class(o, e)).flatten();
@@ -285,6 +288,7 @@ fn apply_positional_attribute(
         if let Some((name, text)) = fallback { o.set_attribute(e, name, text); }
     }
     o.set_positional_after(e, index, kept, value.clone());
+    if let Some(cap) = rename { super::set_rename::migrate_after_name_write(o, base, cap); }
 }
 
 /// `applyMutationsBatch`.

@@ -132,6 +132,11 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
             }
         }
     }
+    if conforming {
+        if let Some(repaired) = super::box_union::repair(meshes, &aabbs, &out) {
+            return (repaired, true);
+        }
+    }
     (out, conforming)
 }
 

@@ -714,6 +714,14 @@ test('a declared height system without measured terrain nearby gets the approxim
   // Lower Manhattan: no catalogued source has NAVD88 heights.
   const planned = await planFor(placedModel('new-york', 'EPSG:32618', [583960, 4507380], 'NAVD88'), 200);
   assert.equal(planned.verticalCrs, 'EPSG:5703');
+  const buildings = planned.layers.find(layer => layer.kind === 'buildings');
+  assert.ok(buildings);
+  assert.deepEqual(buildings.dataset.attribution.map(a => a.datasetId), ['5zhs-2jue', 'overture-footprints-preview']);
+  const descriptor = regionalContextRequest(JSON.parse(await worldwideContextPlan.buildWorldwideLayerFile(
+    buildings, planned.crs, 'estimated',
+  ).text()));
+  assert.equal(descriptor.provider, 'prepared-footprints');
+  assert.deepEqual(descriptor.bounds, planned.bounds, 'both providers get the same grid box');
   assert.deepEqual(summary(planned), APPROXIMATE_ONLY);
   assert.deepEqual(planned.unavailable, [], 'no detailed source was tried, so none failed');
 });

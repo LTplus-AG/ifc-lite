@@ -27,6 +27,7 @@ import { resolveProjectionId } from '@/lib/geo/reproject';
 import { useViewerStore } from '@/store';
 import { SITE_CONTEXT_RADII, type SiteContextRadius } from '@/store/slices/siteContextSlice';
 import { configuredContextServices, contextServiceCapabilities, footprintGroundPolicy } from './context-services';
+import { nycCovers, NYC_CREDIT } from './nyc-coverage';
 import { declarableHeightReferences } from './regional-coverage';
 import { registerSiteContextCleanup } from './session-cleanup';
 import { AREA_ADAPTERS, DEFAULT_ADAPTERS, DEFAULT_CAPABILITIES } from './worldwide-adapters';
@@ -176,6 +177,10 @@ export async function resolveWorldwideContextPlan(
           continue;
         }
         const candidate: WorldwideLayer = { kind, dataset, bounds: extent, ...(isApproximate(dataset) ? { approximatePreview: true } : {}) };
+        // The direct 3D preview tries NYC first. Show both possible recipients before loading.
+        if (dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID && !configured.footprints && nycCovers(extent)) {
+          candidate.dataset = { ...dataset, attribution: [NYC_CREDIT, ...dataset.attribution] };
+        }
         if (preferred) { preferred.fallback = candidate; break; }
         preferred = candidate;
         layers.push(preferred);

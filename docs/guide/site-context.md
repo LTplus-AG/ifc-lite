@@ -122,9 +122,28 @@ sources:
 - **Terrain** comes from Mapterhorn, or from Copernicus data at Microsoft Planetary Computer
   when Mapterhorn cannot be read. It has a 30 m grid worldwide and is finer where national
   models are open. The 30 m data can include trees and buildings in the ground height.
-- **Buildings** are Overture Maps footprints, raised to simple blocks.
+- **Buildings** use Overture Maps footprints, with a local source for 3D in New York City.
 
-**3D massing** applies to these footprints only:
+#### New York City
+
+For a site box wholly inside the city, the browser first requests [Building Footprints](https://data.cityofnewyork.us/d/5zhs-2jue)
+from the City of New York, Office of Technology and Innovation ([NYC Open Data, § 23-502(d)](https://legistar.council.nyc.gov/LegislationDetail.aspx?GUID=0144E84F-0BEC-4DB9-ABC6-B564DE4F717C&ID=3136796)).
+The credit links to the [NYC Open Data public policies](https://cityofnewyork.github.io/opendatatsm/publicpolicies.html).
+It identifies the live extract by retrieval date and the first 12 digits of the response’s SHA-256 digest.
+The local coverage check uses a simplified, inset [city boundary from NYC Planning](https://data.cityofnewyork.us/d/wh2p-dxnf).
+Only buildings (code 2100) are requested. Each outline keeps its courtyards and separate parts.
+The [city's roof height](https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md)
+comes from measurements or as-built drawings. It is a single height above ground in feet.
+The viewer converts it to metres and raises a flat roof above the context terrain. It does
+not use the city's ground elevations or reproduce roof details and setbacks.
+
+Zero and missing heights follow the choice below. Flat 2D, boxes crossing the boundary,
+and unavailable, empty or oversized responses use Overture for the whole area. A configured
+footprint service still takes precedence.
+
+#### Building heights
+
+**3D massing** applies to the worldwide footprints and New York City buildings:
 
 | Choice | Result |
 |---|---|

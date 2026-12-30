@@ -180,6 +180,7 @@ The customisation system itself does not make network calls. The default local-f
    Outside Switzerland, Site context loads its [worldwide surroundings](site-context.md#worldwide-surroundings) from the services the site and the chosen layers call for:
 
    - worldwide terrain, and the ground under worldwide buildings: Mapterhorn (`tiles.mapterhorn.com`), or Microsoft Planetary Computer (`planetarycomputer.microsoft.com`, `elevationeuwest.blob.core.windows.net`) when Mapterhorn cannot be read
+   - 3D buildings inside New York City use NYC Open Data (`data.cityofnewyork.us`) first. The browser sends the same grid-aligned box without credentials or a referrer. The city boundary check runs locally.
    - worldwide buildings: Overture Maps (`stac.overturemaps.org`, `overturemaps-us-west-2.s3.us-west-2.amazonaws.com`)
    - Netherlands: 3DBAG (`archive.3dbag.nl`) and terrain via PDOK (`service.pdok.nl`)
    - France: IGN Géoplateforme (`data.geopf.fr`)

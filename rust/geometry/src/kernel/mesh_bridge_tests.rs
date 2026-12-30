@@ -1300,3 +1300,53 @@ fn issue_14980_mesh_to_tris_avoids_pinned_adjacent_fold() {
         assert!(nz > 0.0, "triangle {idx} must preserve +Z orientation: nz={nz}");
     }
 }
+
+/// #14980: when corner `A` is temporarily blocked by healthy pinned-incident
+/// `ABC` while `ADE` folds, promoting `B` later clears `ABC`'s block and must
+/// wake `A` so all six triangles end `+Z` regardless of seed emission order.
+#[test]
+fn issue_14980_mesh_to_tris_wakes_blocked_corner_after_neighbor_promotes() {
+    let g = SNAP_GRID as f32;
+    let pt = |x: f32, yg: f32| [x, yg * g, 0.0];
+    let sym = |x: f32, yg: f32| pt(1.0 - x, -1.0 - yg);
+
+    let a = pt(0.0, 3.0 / 8.0);
+    let b = pt(1.0, -11.0 / 8.0);
+    let c = pt(0.25, 1.0 / 16.0);
+    let c_prime = pt(0.25, 1.0 / 8.0);
+    let f = pt(0.0, 65_536.0);
+    let d = pt(-1.0, 5.0 / 8.0);
+    let e = pt(-0.5, 7.0 / 16.0);
+    let h = pt(-0.25, 0.0);
+    let d2 = sym(-1.0, 5.0 / 8.0);
+    let e2 = sym(-0.5, 7.0 / 16.0);
+    let h2 = sym(-0.25, 0.0);
+
+    let orders = [
+        ("given", [[a, b, c], [a, c_prime, f], [a, d, e], [b, d2, e2], [e, d, h], [e2, d2, h2]]),
+        ("swapped", [[a, b, c], [a, c_prime, f], [a, d, e], [b, d2, e2], [e2, d2, h2], [e, d, h]]),
+    ];
+    for (label, faces) in orders {
+        let mut mesh = Mesh::new();
+        for tri in faces {
+            let base = (mesh.positions.len() / 3) as u32;
+            for p in tri {
+                mesh.positions.extend_from_slice(&p);
+                mesh.normals.extend_from_slice(&[0.0, 0.0, 1.0]);
+            }
+            mesh.indices.extend_from_slice(&[base, base + 1, base + 2]);
+        }
+        let tris = mesh_to_tris(&mesh);
+        assert_eq!(tris.len(), 6, "{label}: triangle count changed");
+        assert_eq!(
+            [tris[0][2], tris[1][1]],
+            [[0.25, 0.0, 0.0]; 2],
+            "{label}: C and C' must remain welded on the coarse SNAP_GRID cell"
+        );
+        for (idx, t) in tris.iter().enumerate() {
+            let nz = (t[1][0] - t[0][0]) * (t[2][1] - t[0][1])
+                - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0]);
+            assert!(nz > 0.0, "{label}: triangle {idx} folded: nz={nz}");
+        }
+    }
+}

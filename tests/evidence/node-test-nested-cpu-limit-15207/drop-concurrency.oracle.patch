@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/scripts/lib/node-test-workers.mjs b/scripts/lib/node-test-workers.mjs
+--- a/scripts/lib/node-test-workers.mjs
++++ b/scripts/lib/node-test-workers.mjs
+@@ -37,7 +37,7 @@
+  */
+ export function nodeTestConcurrency({ available = availableParallelism(), ...paths } = {}) {
+   const limit = cgroupCpuLimit(paths);
+-  return undefined;
++  return limit !== undefined && limit < available ? Math.max(1, limit - 1) : undefined;
+ }
+ 
+ /**

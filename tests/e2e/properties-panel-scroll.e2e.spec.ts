@@ -8,7 +8,7 @@
  * got only the leftover height: 0 px for an IfcSpace at 1280x720, and for a
  * wall too once the sidebar was split in two.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ViewerState } from '../../apps/viewer/src/store';
 
 declare global { var __ifc_lite_viewer_store__: { getState(): ViewerState }; }
@@ -68,6 +68,15 @@ async function expectPropertySetReachable(page: Page) {
   }, { intervals: [100], timeout: 30_000 }).toBe(true);
 }
 
+/** Every control is on top at its centre, so no sticky element covers it. */
+async function expectUncovered(controls: Locator) {
+  await expect(controls.first()).toBeVisible();
+  await expect.poll(() => controls.evaluateAll((els) => els.filter((el) => {
+    const box = el.getBoundingClientRect();
+    return !el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }).map((el) => el.textContent || el.tagName))).toEqual([]);
+}
+
 for (const { name, viewport, entity, split, nameStays } of [
   { name: 'a space in a short window', viewport: { width: 1280, height: 720 }, entity: SPACE, split: false, nameStays: true },
   { name: 'a wall in a short window with the sidebar split', viewport: { width: 1280, height: 720 }, entity: WALL, split: true, nameStays: false },
@@ -84,6 +93,8 @@ for (const { name, viewport, entity, split, nameStays } of [
       await expect.poll(async () => (await measure(page)).content).toBeGreaterThanOrEqual(USABLE);
       await expect(pane.locator('input[type="search"]')).toBeInViewport({ ratio: 1 });
       await expect(page.locator('.properties-tabs-list')).toBeInViewport({ ratio: 1 });
+      await expectUncovered(pane.locator('input[type="search"]'));
+      await expectUncovered(page.locator('.properties-tabs-list').getByRole('tab'));
       const title = pane.getByRole('heading', { level: 2 });
       if (nameStays) await expect(title).toBeInViewport({ ratio: 1 });
       else await expect(title).not.toBeInViewport();

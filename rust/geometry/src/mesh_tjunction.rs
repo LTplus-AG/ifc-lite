@@ -11,7 +11,7 @@
 //! M-C, the next face of a brep), the neighbours end at M while the triangle
 //! across AC ends at A and C, and the surface is open along A-M-C. The repair
 //! splits the kept triangle across AC at M. Where it can't, and the surface
-//! would get a hole it did not have, the sliver stays (`opened`).
+//! would get a hole it did not have, the sliver stays (`opened`; all-sliver parts: `parts`).
 
 use super::Mesh;
 use crate::math::v3;
@@ -22,6 +22,7 @@ use plan::{Apex, Plan};
 mod edges;
 #[path = "mesh_tjunction_opened.rs"]
 mod opened;
+#[path = "mesh_tjunction_parts.rs"] mod parts;
 #[path = "mesh_tjunction_plan.rs"]
 mod plan;
 
@@ -103,10 +104,10 @@ impl Mesh {
         }
     }
 
-    /// The triangles that `stay`, repaired where the `slivers` went.
-    /// `Repair::Watertight` keeps the slivers the surface needs.
+    /// Triangles that `stay`, repaired where `slivers` went; `Watertight` keeps needed ones.
     fn repaired_without(&mut self, mut slivers: Vec<u32>, mut stay: Vec<bool>, h_eps: f64, repair: Repair) -> Tris {
         let mut edges = Edges::new(self, &slivers);
+        if repair == Repair::Watertight { parts::keep_sliver_parts(self, edges.folded(), &mut stay, &mut slivers, h_eps); }
         let mut round = 0;
         loop {
             let (positions, normals) = (self.positions.len(), self.normals.len());

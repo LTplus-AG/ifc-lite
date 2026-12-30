@@ -8,12 +8,12 @@
 use super::super::geom::{
     rotate_mesh_from_frame, rotate_mesh_into_frame, rotate_point, signed_permutation_map, thin_axis,
 };
-use super::super::hygiene;
+use super::super::{hygiene, RectParam};
 use super::{Cut, VoidContext};
 use crate::math::aabb::Aabb3;
 use crate::math::winding::rewind_if_mirrored;
 use crate::program::openings::execute::Execution;
-use crate::{Mesh, Point3};
+use crate::{Mesh, Point3, Vector3};
 
 /// Flag-gated. ORIGIN-AWARE: it handles both the world mesh (origin 0, native
 /// default) AND a per-element local-frame mesh (origin != 0, the wasm default —
@@ -83,6 +83,7 @@ impl Execution {
             return None;
         }
         let mut authored = Vec::with_capacity(param.openings.len());
+        let mut overhang = false;
         for op in &param.openings {
             let map = signed_permutation_map(&(rt * op.r), 1.0e-3)?;
             let cf = rotate_point(
@@ -102,8 +103,8 @@ impl Execution {
             for i in 0..3 {
                 half_f[i] = op.half[map[i].0];
             }
-            // In-bounds: the opening must lie within the wall on the in-face axes; an
-            // overrun is a partial intersection where box-clamp ≠ exact mesh-intersect.
+            // Keep the in-face guard unless the whole set proves to be short
+            // through openings below. A box missing the face still defers.
             for i in 0..3 {
                 if i == pen {
                     continue;
@@ -112,7 +113,10 @@ impl Execution {
                 if cf[i] - half_f[i] < -host.half[i] - tol
                     || cf[i] + half_f[i] > host.half[i] + tol
                 {
-                    return None;
+                    if cf[i] + half_f[i] <= -host.half[i] || cf[i] - half_f[i] >= host.half[i] {
+                        return None;
+                    }
+                    overhang = true;
                 }
             }
             let min: [f64; 3] = std::array::from_fn(|i| cf[i] - half_f[i]);
@@ -123,6 +127,9 @@ impl Execution {
             authored.push((min, max, pen));
         }
 
+        if overhang && !self.extend_overhanging_through_openings(mesh, host, &mut authored) {
+            return None;
+        }
         let boxes = padded_boxes(authored, host.half);
         // No-overlap: overlapping cutter boxes can diverge from the union-subtract.
         for a in 0..boxes.len() {
@@ -137,8 +144,8 @@ impl Execution {
 
         let mut stats = crate::rect_fast::RectFastStats::default();
         let cut_f = crate::rect_fast::subtract_rect_openings(&host_f, &boxes, &mut stats)?;
-        let merged = if boxes.len() < param.openings.len() {
-            // Keep the conforming grid if merging the shared jamb would tear it.
+        let merged = if overhang || boxes.len() < param.openings.len() {
+            // Keep the conforming grid if merging a thin web or shared jamb would tear it.
             crate::rect_fast::consolidate_keeping_closed(cut_f)
         } else {
             crate::csg::ClippingProcessor::consolidate_coplanar(cut_f)
@@ -159,6 +166,43 @@ impl Execution {
         self.record_rect_fast(&stats);
         crate::rect_fast::param_record_fire();
         Some(out)
+    }
+
+    /// #14570: a window past the wall top can reach the prism cut before
+    /// the wall's short-opening rule runs. A prism preserves interior caps.
+    /// Test the unpadded f64 bounds in the common placement frame first.
+    /// Only a full through cut of aligned boxes can be clipped to the face
+    /// here. Recesses, mixed sets and plates keep their previous route.
+    fn extend_overhanging_through_openings(
+        &self,
+        mesh: &Mesh,
+        host: &RectParam,
+        authored: &mut [([f64; 3], [f64; 3], usize)],
+    ) -> bool {
+        let pose = super::inner::HostPose::new(mesh, false);
+        let wall = (Point3::from(host.half.map(|h| -h)), Point3::from(host.half));
+        for (lo, hi, axis) in authored {
+            let k = *axis;
+            if host.r[(2, k)].abs() > 0.2 || lo[k] <= -host.half[k] || hi[k] >= host.half[k] {
+                return false;
+            }
+            let mut dir = Vector3::zeros();
+            dir[k] = 1.0;
+            let (start, end) = self.extend_opening_along_direction(
+                (Point3::from(*lo), Point3::from(*hi)),
+                wall,
+                dir,
+                0.0,
+                &|| pose.lies_flat(),
+            );
+            if start[k] >= -host.half[k] || end[k] <= host.half[k] {
+                return false;
+            }
+            // padded_boxes supplies the crossing margin once.
+            lo[k] = -host.half[k];
+            hi[k] = host.half[k];
+        }
+        true
     }
 }
 

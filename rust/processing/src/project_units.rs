@@ -31,16 +31,13 @@ pub struct ProjectUnitWire {
 #[derive(Clone, Debug)]
 pub struct ProjectUnitPlan {
     classes: Vec<UnitScales>,
-    /// Non-class-0 entity id → class index (`1..classes.len()`).
-    /// Stored as `u32` (not `usize`) to reuse the existing `FxHashMap<u32, u32>`
-    /// monomorphization in `wasm32`. Empty whenever `classes.len() <= 1`.
+    /// Non-class-0 entity id → class index (`1..classes.len()`), stored as `u32`
+    /// to reuse the existing `FxHashMap<u32, u32>` monomorphization in `wasm32`.
     entity_classes: FxHashMap<u32, u32>,
 }
 
 impl Default for ProjectUnitPlan {
-    fn default() -> Self {
-        Self::uniform(UnitScales::default())
-    }
+    fn default() -> Self { Self::uniform(UnitScales::default()) }
 }
 
 impl ProjectUnitPlan {
@@ -50,9 +47,7 @@ impl ProjectUnitPlan {
     }
 
     /// Resolve per-project units from `project_ids` (in file order).
-    ///
-    /// Performs zero ownership work unless at least two projects resolve to
-    /// different `(length_scale / refused, plane_angle)` classes.
+    /// Performs zero ownership work unless at least two projects differ.
     pub fn resolve(
         content: &[u8],
         project_ids: &[u32],
@@ -73,84 +68,82 @@ impl ProjectUnitPlan {
         decoder: &mut EntityDecoder,
     ) -> Self {
         let mut classes = vec![*first_scales];
-        // Unique `(project_id, class_idx)` pairs in file order; the slice index is rank.
-        let mut projects: Vec<(u32, u32)> = Vec::with_capacity(project_ids.len());
-        projects.push((project_ids[0], 0));
+        // Reuses `FxHashMap<u32, Vec<u32>>` (already monomorphized in wasm32)
+        // for O(1) class lookup with exact `(bool, u64, u64)` key comparison.
+        let mut class_buckets: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+        push_edge(&mut class_buckets, scale_bucket(scale_key(first_scales)), 0);
+
+        // `project_rank` maps project id → file-order rank (`0..project_classes.len()`)
+        // using the existing `FxHashMap<u32, u32>` monomorphization for O(1) lookup.
+        let mut project_rank: FxHashMap<u32, u32> = FxHashMap::default();
+        let mut project_classes: Vec<u32> = vec![0];
+        project_rank.insert(project_ids[0], 0);
 
         for &pid in &project_ids[1..] {
-            if projects.iter().any(|&(id, _)| id == pid) {
+            if project_rank.contains_key(&pid) {
                 continue;
             }
             let scales = resolve_later_project_scales(decoder, pid, *first_scales);
             let key = scale_key(&scales);
-            let class_idx = match classes.iter().position(|c| scale_key(c) == key) {
-                Some(idx) => idx as u32,
+            let bucket = scale_bucket(key);
+            let class_idx = match class_buckets
+                .get(&bucket)
+                .and_then(|idxs| idxs.iter().copied().find(|&i| scale_key(&classes[i as usize]) == key))
+            {
+                Some(idx) => idx,
                 None => {
                     let idx = classes.len() as u32;
                     classes.push(scales);
+                    push_edge(&mut class_buckets, bucket, idx);
                     idx
                 }
             };
-            projects.push((pid, class_idx));
+            let rank = project_classes.len() as u32;
+            project_rank.insert(pid, rank);
+            project_classes.push(class_idx);
         }
         if classes.len() <= 1 {
             return Self::uniform(*first_scales);
         }
 
         let graph = OwnershipGraph::scan(content);
-        let entity_classes = resolve_entity_classes(&graph, &projects);
+        let entity_classes = resolve_entity_classes(&graph, &project_rank, &project_classes);
         Self { classes, entity_classes }
     }
 
     /// Standalone helper for readers that did not pre-collect `project_ids`.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
-    pub fn from_decoder(
-        content: &[u8],
-        first_scales: &UnitScales,
-        decoder: &mut EntityDecoder,
-    ) -> Self {
+    pub fn from_decoder(content: &[u8], first_scales: &UnitScales, decoder: &mut EntityDecoder) -> Self {
         let project_ids = decoder.project_ids();
         Self::resolve(content, &project_ids, first_scales, decoder)
     }
 
     /// True when every project shares class 0 (single-project fast path).
     #[inline]
-    pub fn is_uniform(&self) -> bool {
-        self.classes.len() <= 1
-    }
+    pub fn is_uniform(&self) -> bool { self.classes.len() <= 1 }
 
     /// True when every unit class has a refused length unit.
     #[inline]
-    pub fn all_refused(&self) -> bool {
-        self.classes.iter().all(|c| c.length_unit_refused.is_some())
-    }
+    pub fn all_refused(&self) -> bool { self.classes.iter().all(|c| c.length_unit_refused.is_some()) }
 
     /// Number of distinct unit classes (always `>= 1`).
     #[inline]
-    pub fn class_count(&self) -> usize {
-        self.classes.len()
-    }
+    pub fn class_count(&self) -> usize { self.classes.len() }
 
     /// Class index (`0..class_count()`) for `entity_id`.
     #[inline]
     pub fn class_for(&self, entity_id: u32) -> usize {
-        if self.entity_classes.is_empty() {
-            return 0;
-        }
+        if self.entity_classes.is_empty() { return 0; }
         self.entity_classes.get(&entity_id).copied().unwrap_or(0) as usize
     }
 
     /// Unit scales for a specific class index.
     #[inline]
-    pub fn scales_for_class(&self, class_idx: usize) -> &UnitScales {
-        &self.classes[class_idx]
-    }
+    pub fn scales_for_class(&self, class_idx: usize) -> &UnitScales { &self.classes[class_idx] }
 
     /// Unit scales for `entity_id`.
     #[inline]
-    pub fn scales_for(&self, entity_id: u32) -> &UnitScales {
-        &self.classes[self.class_for(entity_id)]
-    }
+    pub fn scales_for(&self, entity_id: u32) -> &UnitScales { &self.classes[self.class_for(entity_id)] }
 
     /// Resolve `entity_id`'s length scale (seeding `decoder` when non-uniform),
     /// returning `None` if the owning project's length unit is refused.
@@ -210,12 +203,15 @@ fn scale_key(scales: &UnitScales) -> (bool, u64, u64) {
     (refused, len_bits, scales.plane_angle_to_radians.to_bits())
 }
 
+fn scale_bucket(key: (bool, u64, u64)) -> u32 {
+    let h = key.1.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ key.2.wrapping_mul(0xbf58_476d_1ce4_e5b9)
+        ^ u64::from(key.0);
+    (h ^ (h >> 32)) as u32
+}
+
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn resolve_later_project_scales(
-    decoder: &mut EntityDecoder,
-    project_id: u32,
-    first: UnitScales,
-) -> UnitScales {
+fn resolve_later_project_scales(decoder: &mut EntityDecoder, project_id: u32, first: UnitScales) -> UnitScales {
     let units = ProjectUnits::resolve(decoder, project_id);
     let own = units.scales();
     let length = units.length_unit_or_inherit(first.length_unit());
@@ -290,12 +286,7 @@ fn add_parent_to_list(
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn add_parent_to_single(
-    raw: &[u8],
-    parent_idx: usize,
-    child_idx: usize,
-    parents: &mut FxHashMap<u32, Vec<u32>>,
-) {
+fn add_parent_to_single(raw: &[u8], parent_idx: usize, child_idx: usize, parents: &mut FxHashMap<u32, Vec<u32>>) {
     let Some(rec) = StepRecord::parse(raw) else { return };
     if let (Some(parent), Some(child)) = (rec.ref_at(parent_idx), rec.ref_at(child_idx)) {
         push_edge(parents, child, parent);
@@ -319,21 +310,21 @@ fn add_type_peers(raw: &[u8], refs: &mut Vec<u32>, type_peers: &mut FxHashMap<u3
 fn climb_earliest_project(
     start: u32,
     parents: &FxHashMap<u32, Vec<u32>>,
-    projects: &[(u32, u32)],
+    project_rank: &FxHashMap<u32, u32>,
     visited: &mut FxHashSet<u32>,
     stack: &mut Vec<u32>,
-) -> Option<(usize, u32)> {
+) -> Option<u32> {
     visited.clear();
     stack.clear();
     stack.push(start);
-    let mut best: Option<(usize, u32)> = None;
+    let mut best_rank: Option<u32> = None;
     while let Some(node) = stack.pop() {
         if !visited.insert(node) {
             continue;
         }
-        if let Some((rank, &(_, cls))) = projects.iter().enumerate().find(|(_, &(id, _))| id == node) {
-            if best.is_none_or(|(best_rank, _)| rank < best_rank) {
-                best = Some((rank, cls));
+        if let Some(&rank) = project_rank.get(&node) {
+            if best_rank.is_none_or(|best| rank < best) {
+                best_rank = Some(rank);
             }
             // Never climb through a project into another project.
             continue;
@@ -346,13 +337,17 @@ fn climb_earliest_project(
             }
         }
     }
-    best
+    best_rank
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn resolve_entity_classes(graph: &OwnershipGraph, projects: &[(u32, u32)]) -> FxHashMap<u32, u32> {
+fn resolve_entity_classes(
+    graph: &OwnershipGraph,
+    project_rank: &FxHashMap<u32, u32>,
+    project_classes: &[u32],
+) -> FxHashMap<u32, u32> {
     let mut candidates = FxHashSet::default();
-    for &(pid, _) in projects {
+    for &pid in project_rank.keys() {
         candidates.insert(pid);
     }
     for map in [&graph.parents, &graph.type_peers] {
@@ -365,18 +360,18 @@ fn resolve_entity_classes(graph: &OwnershipGraph, projects: &[(u32, u32)]) -> Fx
     let mut stack = Vec::new();
     let mut entity_classes = FxHashMap::default();
     for id in candidates {
-        let mut best = climb_earliest_project(id, &graph.parents, projects, &mut visited, &mut stack);
-        if best.is_none() {
+        let mut best_rank = climb_earliest_project(id, &graph.parents, project_rank, &mut visited, &mut stack);
+        if best_rank.is_none() {
             // One-hop type fallback: occurrence -> type, or type -> occurrences.
             for &peer in graph.type_peers.get(&id).into_iter().flatten() {
-                if let Some(cand) = climb_earliest_project(peer, &graph.parents, projects, &mut visited, &mut stack)
-                    .filter(|cand| best.is_none_or(|(r, _)| cand.0 < r))
+                if let Some(rank) = climb_earliest_project(peer, &graph.parents, project_rank, &mut visited, &mut stack)
+                    .filter(|&r| best_rank.is_none_or(|best| r < best))
                 {
-                    best = Some(cand);
+                    best_rank = Some(rank);
                 }
             }
         }
-        if let Some((_, cls)) = best.filter(|&(_, cls)| cls != 0) {
+        if let Some(cls) = best_rank.and_then(|r| project_classes.get(r as usize).copied()).filter(|&cls| cls != 0) {
             entity_classes.insert(id, cls);
         }
     }

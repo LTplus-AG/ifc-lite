@@ -343,6 +343,7 @@ pub fn boolean_topology_hash(a: &[Tri], b: &[Tri], op: BoolOp) -> u64 {
 }
 
 /// Axis-aligned box `[lo,hi]` as 12 outward-wound triangles.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn box_mesh(lo: [f64; 3], hi: [f64; 3]) -> Vec<Tri> {
     let p = [
         [lo[0], lo[1], lo[2]], [hi[0], lo[1], lo[2]], [hi[0], hi[1], lo[2]], [lo[0], hi[1], lo[2]],

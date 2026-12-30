@@ -2,14 +2,15 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use super::classify::{cross3, sub_f64};
+use super::classify::{cross3, strict_closed, sub_f64};
 use super::{box_mesh, Tri};
-use crate::exact_topology::strict_closed;
 use crate::kernel::broadphase::Aabb;
 
 /// #14590. On four shared planes, two different diagonals can leave duplicate
 /// patches in the classified union. For two boxes with the same cross-section,
 /// the exact boundary follows from the union of their overlapping intervals.
+#[cold]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn repair(meshes: &[&[Tri]], bounds: &[Aabb], out: &[Tri]) -> Option<Vec<Tri>> {
     let ([a, b], &[(lo, hi), (other_lo, other_hi)]) = (meshes, bounds) else {
         return None;
@@ -30,7 +31,7 @@ pub(super) fn repair(meshes: &[&[Tri]], bounds: &[Aabb], out: &[Tri]) -> Option<
     }
     if !is_box(a, (lo, hi))
         || !is_box(b, (other_lo, other_hi))
-        || strict_closed(out.iter().copied())
+        || strict_closed(out)
     {
         return None;
     }
@@ -43,6 +44,7 @@ pub(super) fn repair(meshes: &[&[Tri]], bounds: &[Aabb], out: &[Tri]) -> Option<
 /// Every triangle must span half an outward box face. Its diagonal must
 /// have one opposite use, forcing the complementary half on that same face.
 /// This accepts either diagonal and any triangle order.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn is_box(tris: &[Tri], (lo, hi): Aabb) -> bool {
     if (0..3).any(|i| lo[i] >= hi[i]) {
         return false;
@@ -60,5 +62,5 @@ fn is_box(tris: &[Tri], (lo, hi): Aabb) -> bool {
                 && a[i] == c[i]
                 && ((a[i] == lo[i] && normal[i] < 0.0) || (a[i] == hi[i] && normal[i] > 0.0))
         })
-    }) && strict_closed(tris.iter().copied())
+    }) && strict_closed(tris)
 }

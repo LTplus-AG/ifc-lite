@@ -16,7 +16,7 @@ use super::{Arrangement, BoolOp, Tri};
 use num_traits::ToPrimitive;
 #[path = "closed_source.rs"]
 mod closed_source;
-use closed_source::strict_closed;
+pub(super) use closed_source::strict_closed;
 mod components;
 pub(super) use components::BComponents;
 #[path = "finite_patch.rs"]

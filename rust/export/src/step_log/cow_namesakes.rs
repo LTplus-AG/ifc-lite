@@ -33,12 +33,15 @@ impl ReuseByName {
 
     /// The source set `set` replaces: its own among several of one name, else the only one of the name.
     pub(crate) fn source_of(&self, set: &PSet) -> Option<&SourceSet<PropertyMembers>> {
+        self.namesake_of(set).or_else(|| self.get(&set.name))
+    }
+
+    /// The own source set of `set` among several of its name.
+    pub(crate) fn namesake_of(&self, set: &PSet) -> Option<&SourceSet<PropertyMembers>> {
         if self.namesakes.is_empty() {
-            return self.get(&set.name);
+            return None;
         }
-        self.namesakes
-            .get(&(set.name.clone(), set.global_id.clone()))
-            .or_else(|| self.get(&set.name))
+        self.namesakes.get(&(set.name.clone(), set.global_id.clone()))
     }
 }
 

@@ -37,7 +37,7 @@ export function splitStepTopLevel(text: string): string[] {
       current = '';
     } else {
       if (ch === '(' || ch === '[') depth++;
-      else if (ch === ')' || ch === ']') depth--;
+      else if ((ch === ')' || ch === ']') && depth > 0) depth--;
       current += ch;
     }
   }

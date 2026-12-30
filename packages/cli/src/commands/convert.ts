@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * ifc-lite convert <file.ifc|file.ifcx|file.ags> [--schema IFC4X3] [--ifcx-mode embed|products] [--crs CRS] [--diameter M] --out <output.ifc>
+ * ifc-lite convert <file.ifc|file.ifcx|file.ags> [--schema IFC4X3] [--ifcx-mode embed|products] [--ifcx-geometry stored|solids] [--crs CRS] [--diameter M] --out <output.ifc>
  *
  * Convert an IFC file between schema versions (IFC2X3, IFC4, IFC4X3, IFC5)
  * or convert AGS 4 ground investigation data into an IFC4X3 file.
@@ -29,7 +29,9 @@ import {
   type Ifc5LeftOutQuantity,
   type IfcSchemaVersion,
 } from '@ifc-lite/export';
-import { parseIfcxJson, type IfcxFile } from '@ifc-lite/ifcx';
+import { loadEvaluator } from '../param/evaluator.js';
+import { MAX_BYTES } from '../param/evaluate.js';
+import { IfcxIntakeError, ifcxParamEvaluator, parseIfcxJson, readIfcxStack, type IfcxFile } from '@ifc-lite/ifcx';
 import {
   checkAgs4LocalSize,
   hasAgsExtension,
@@ -56,7 +58,7 @@ const PROPERTY_REASONS: Record<Ifc5LeftOutProperty['reason'], string> = {
 };
 
 /** Flags that take a value: the value is never the model path (`--out x.ifc m.ifc`). */
-const CONVERT_VALUE_FLAGS = new Set(['--out', '--schema', '--crs', '--diameter', '--ifcx-mode']);
+const CONVERT_VALUE_FLAGS = new Set(['--out', '--schema', '--crs', '--diameter', '--ifcx-mode', '--ifcx-geometry']);
 
 function startsWithJsonObject(bytes: Uint8Array): boolean {
   let i = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
@@ -75,8 +77,10 @@ function decodeStrictUtf8(bytes: Uint8Array): string {
 function parseIfcx(bytes: Uint8Array, filePath: string): IfcxFile {
   let parsed: { header?: { ifcxVersion?: unknown }; data?: unknown };
   try {
-    parsed = parseIfcxJson(decodeStrictUtf8(bytes)) as typeof parsed;
+    [parsed] = readIfcxStack([{ content: bytes, label: `IFCX file ${filePath}` }],
+      ({ content }) => parseIfcxJson(decodeStrictUtf8(content)) as typeof parsed);
   } catch (err) {
+    if (err instanceof IfcxIntakeError) fatal(err.message);
     fatal(`Invalid IFCX file ${filePath}: ${err instanceof Error ? err.message : String(err)}`);
   }
   const version = parsed?.header?.ifcxVersion;
@@ -97,8 +101,14 @@ export async function convertCommand(rawArgs: string[]): Promise<void> {
     if (ifcxMode !== 'embed' && ifcxMode !== 'products') fatal('--ifcx-mode must be embed or products');
     if (args.indexOf('--ifcx-mode') !== args.lastIndexOf('--ifcx-mode')) fatal('Pass --ifcx-mode only once');
   }
+  const geometry = getFlag(args, '--ifcx-geometry');
+  if (hasFlag(args, '--ifcx-geometry')) {
+    if (geometry !== 'stored' && geometry !== 'solids') fatal('--ifcx-geometry must be stored or solids');
+    if (args.indexOf('--ifcx-geometry') !== args.lastIndexOf('--ifcx-geometry')) fatal('Pass --ifcx-geometry only once');
+    if (ifcxMode !== 'products') fatal('--ifcx-geometry needs --ifcx-mode products');
+  }
   const [filePath] = positionals(args, CONVERT_VALUE_FLAGS);
-  if (!filePath) fatal('Usage: ifc-lite convert <file.ifc|file.ifcx|file.ags> [--schema IFC4X3] [--ifcx-mode embed|products] [--crs CRS] [--diameter M] --out output.ifc');
+  if (!filePath) fatal('Usage: ifc-lite convert <file.ifc|file.ifcx|file.ags> [--schema IFC4X3] [--ifcx-mode embed|products] [--ifcx-geometry stored|solids] [--crs CRS] [--diameter M] --out output.ifc');
 
   const crsFlag = getFlag(args, '--crs');
   if (hasFlag(args, '--crs') && (crsFlag === undefined || crsFlag.trim() === '' || crsFlag.startsWith('-'))) {
@@ -184,7 +194,8 @@ export async function convertCommand(rawArgs: string[]): Promise<void> {
     const document = parseIfcx(input.bytes, filePath);
     let result: ParametricIfcxExportResult;
     try {
-      result = await exportParametricIfcx([document], { schema: targetSchemaVersion });
+      const evaluator = geometry === 'solids' ? ifcxParamEvaluator(await loadEvaluator(), MAX_BYTES) : undefined;
+      result = await exportParametricIfcx([document], { schema: targetSchemaVersion, evaluator });
     } catch (err) {
       fatal(sanitizeTerminalText(`Cannot convert ${filePath} to ${targetSchemaVersion}: ${err instanceof Error ? err.message : String(err)}`));
     }

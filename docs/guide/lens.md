@@ -17,21 +17,28 @@ Alternatively, a lens can use **auto-color**: instead of hand-written rules, it 
 ## Quick Start
 
 ```typescript
-import { evaluateLens, BUILTIN_LENSES } from '@ifc-lite/lens';
+import { evaluateAutoColorLens, type LensDataProvider } from '@ifc-lite/lens';
 
-// BUILTIN_LENSES includes a "Structural" preset:
-// columns red, beams blue, slabs yellow, footings green
-const structural = BUILTIN_LENSES.find((l) => l.id === 'lens-structural')!;
+// A small model with two walls and a door. Replace this adapter with yours.
+const classes = new Map([[11, 'IfcWall'], [12, 'IfcDoor'], [13, 'IfcWall']]);
+const provider: LensDataProvider = {
+  getEntityCount: () => classes.size,
+  forEachEntity: visit => classes.forEach((_, id) => visit(id, 'model-a')),
+  getEntityType: id => classes.get(id),
+  getPropertyValue: () => undefined,
+  getPropertySets: () => [],
+};
 
-declare const selectedByRule: ReadonlyMap<string, ReadonlySet<number>>;
-const result = evaluateLens(structural, provider, selectedByRule);
-
-result.colorMap;      // Map<globalId (number), [r, g, b, a]> (0-1 range)
-result.hiddenIds;     // Set<globalId (number)> from 'hide' rules
-result.ruleCounts;    // Map<ruleId, matchCount>
-result.ruleEntityIds; // Map<ruleId, globalId[]>, for isolating one rule's matches
-result.executionTime; // ms
+const result = evaluateAutoColorLens({ source: 'ifcType' }, provider);
+for (const entry of result.legend) {
+  console.log(entry.name, entry.count, result.ruleEntityIds.get(entry.id));
+}
 ```
+
+Expect `IfcWall 2 [11, 13]` followed by `IfcDoor 1 [12]`. The two walls
+share a color. Use each legend entry’s `id` to find the members of that group
+in the same result. Colors and generated IDs follow group size, so a value
+can move to a different color after a model change.
 
 The `provider` is a `LensDataProvider`, an adapter interface over your parsed model data (entity types, property values, materials, and so on), so the package is renderer- and parser-agnostic.
 
@@ -112,13 +119,19 @@ const fireLens: Lens = {
   ],
 };
 
-// Evaluate each rule's groups with @ifc-lite/rules, then map its rows to
-// global IDs before applying the Lens actions.
-declare const selectedByRule: ReadonlyMap<string, ReadonlySet<number>>;
+// Suppose the host matched global IDs 11 and 13 for this rule.
+const selectedByRule = new Map([['fr-90', new Set([11, 13])]]);
 const result = evaluateLens(fireLens, provider, selectedByRule);
+console.log(result.ruleCounts.get('fr-90')); // 2 if both IDs are in scope
 ```
 
-Or let auto-color enumerate every distinct rating and build the palette and legend for you:
+For a real check, evaluate each rule’s groups with `@ifc-lite/rules` and
+replace the example set with the matched global IDs. The label **REI 90**
+does not determine the filter value. This example looks for `90`. If your
+model stores `REI 90`, change the value to match.
+
+To see which ratings the model actually contains, use auto-color with a
+provider that reads the property values.
 
 ```typescript
 import { evaluateAutoColorLens, type AutoColorSpec } from '@ifc-lite/lens';
@@ -131,10 +144,16 @@ const spec: AutoColorSpec = {
 
 const result = evaluateAutoColorLens(spec, provider);
 
-result.legend; // [{ label, color, count }, ...] one entry per distinct value
+result.legend; // [{ id, name, color, count }, ...] one entry per distinct rating
 ```
 
-Auto-color groups entities by value in a single pass, sorts groups by size, assigns stable distinct colors, and ghosts entities without a value. `AutoColorSpec.source` accepts `ifcType`, `attribute`, `property`, `quantity`, `classification`, `material`, `model`, or `group`.
+Auto-color groups entities by value, assigns colors in descending order of
+group size and normally ghosts entities without a value. An element with
+several materials can appear in multiple legend counts. The first of those
+groups supplies its displayed color. Use `result.colorMap.size` for the
+number of painted entities, including ghosts.
+
+`AutoColorSpec.source` accepts `ifcType`, `attribute`, `property`, `quantity`, `classification`, `material`, `model`, or `group`.
 
 Property set and property names are matched as exact strings against whatever the model actually contains; use discovery (below) to find the real names first.
 
@@ -157,17 +176,26 @@ const sources = discoverDataSources(provider, { properties: true, materials: tru
 `result.colorMap` is a `Map<number, [r, g, b, a]>` with components in the 0-1 range, which is exactly what `SceneContents.setColorOverrides` in `@ifc-lite/renderer` accepts:
 
 ```typescript
-import { evaluateLens, BUILTIN_LENSES } from '@ifc-lite/lens';
+import { evaluateAutoColorLens, BUILTIN_LENSES } from '@ifc-lite/lens';
 
-declare const selectedByRule: ReadonlyMap<string, ReadonlySet<number>>;
-const lensResult = evaluateLens(BUILTIN_LENSES[0], provider, selectedByRule);
+const lens = BUILTIN_LENSES.find(item => item.id === 'lens-by-class');
+if (!lens?.autoColor) throw new Error('Expected the By IFC Class preset');
+const lensResult = evaluateAutoColorLens(lens.autoColor, provider, lens.capturedScope);
 
 // scene is a SceneContents, from renderer.getScene()
 scene.setColorOverrides(lensResult.colorMap, device, pipeline);
-
-// remove the lens
-scene.clearColorOverrides();
 ```
+
+Keep the overrides in place while the lens is active. When the user turns
+it off, call `scene.clearColorOverrides()` and restore any visibility
+changes your host made for the lens.
+
+If **By IFC Class** gives an empty map, check the evaluator first. The
+preset has `autoColor` and an empty `rules` array, so `evaluateLens` has
+no rules to apply. For a manual preset such as **Structural**, use
+`evaluateLens` with the host’s matches keyed by rule ID. If everything is
+ghosted, check that the map uses IDs like `col` and `beam` and that its
+sets contain the same numeric global IDs the provider iterates.
 
 Color overrides are shaded from a per-entity color table during opaque model draws, so the base model is never modified or copied. An eligible opaque mesh that streams in after the call is painted too; `hiddenIds` is applied separately through your visibility mechanism. Ghosted (unmatched) entries carry a shared ghost color you can detect with `isGhostColor` if you want to filter them out of legends.
 

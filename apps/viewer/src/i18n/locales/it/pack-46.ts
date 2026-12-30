@@ -314,6 +314,7 @@ export const pack46It = {
   "viewerShell.hostConfig.viewerLoadBody": "Non è stato possibile scaricare i suoi file di programma, quindi non viene mostrato nulla. Ricarica la pagina. Se il problema si ripete, avvisa chi gestisce questo sito.",
   "viewerShell.hostConfig.errorDetail": "Dettaglio tecnico: {detail}",
   "viewerShell.chunkLabel.appearancePanel": "Pannello Aspetto",
+  "viewerShell.chunkLabel.parameterPanel": "Pannello Parametri",
   "viewerShell.chunkLabel.chartsPanel": "Pannello Grafici",
   "viewerShell.chunkLabel.flowPanel": "Pannello Flusso",
   "viewerShell.chunkLabel.drawingPanel": "Pannello Disegno",

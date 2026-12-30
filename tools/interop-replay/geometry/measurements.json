@@ -1,0 +1,17 @@
+{
+  "reader": "IfcOpenShell 0.9.0.post1",
+  "walls": [
+    {
+      "step_id": 19,
+      "volume_m3": 11.027099609375
+    },
+    {
+      "step_id": 34,
+      "volume_m3": 16.5406494140625
+    },
+    {
+      "step_id": 42,
+      "volume_m3": 19.51123046875
+    }
+  ]
+}

@@ -8,7 +8,14 @@
  * encoded since its last batch post.
  */
 
-import { compactPayloadTransfers, encodeCompactCollection, isCompactCellSize, type CompactPayload, type CompactWireRef } from './compact-geometry.js';
+import {
+  compactPayloadByteLength,
+  encodeCompactCollection,
+  isCompactCellSize,
+  pushCompactPayloadTransfers,
+  type CompactPayload,
+  type CompactWireRef,
+} from './compact-geometry.js';
 
 /** Turn the compact encoder on at this cell size (metres) for the worker's loads; `null` turns it off. */
 export interface GeometryWorkerSetCompactGeometryMessage {
@@ -34,8 +41,8 @@ export function encodeSessionCompact(session: { cumulativeMeshBytes: number }, c
   const before = payloads.length;
   const rows = encodeCompactCollection(collection, cellSize, payloads);
   // The records are this batch's geometry bytes: the encoded meshes' own arrays are empty.
-  for (const payload of payloads.slice(before)) {
-    for (const buffer of compactPayloadTransfers(payload)) session.cumulativeMeshBytes += buffer.byteLength;
+  for (let i = before; i < payloads.length; i++) {
+    session.cumulativeMeshBytes += compactPayloadByteLength(payloads[i]);
   }
   return rows;
 }
@@ -75,6 +82,6 @@ export function takeSessionCompact(session: object, transfers: ArrayBuffer[]): {
   const payloads = pending.get(session);
   if (!payloads || payloads.length === 0) return {};
   pending.delete(session);
-  for (const payload of payloads) transfers.push(...compactPayloadTransfers(payload));
+  for (let i = 0; i < payloads.length; i++) pushCompactPayloadTransfers(payloads[i], transfers);
   return { compactBatches: payloads };
 }

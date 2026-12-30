@@ -111,7 +111,9 @@ impl BaseSets<'_, '_> {
         let Some((ty, attrs)) = self.live(o, id) else {
             return Live { revision, pending_creations, ..Live::default() };
         };
-        let (own, relations) = self.property_set_attachments(o, id, &ty, &attrs);
+        let (mut own, mut relations) = self.property_set_attachments(o, id, &ty, &attrs);
+        own.retain(|&set| !o.attachments.is_detached(id, (set, None)));
+        relations.retain(|&(set, rel)| !o.attachments.is_detached(id, (set, Some(rel))));
         let mut related = Vec::new();
         for (set, _) in relations {
             if !related.contains(&set) {
@@ -141,6 +143,16 @@ impl BaseSets<'_, '_> {
             related.extend(defs.unwrap_or_default().into_iter().map(|set| (set, rel)));
         }
         (own, related)
+    }
+
+    /// How `owner` reaches each set `name` that shows a property.
+    pub(crate) fn pset_attachments(&mut self, o: &Overlay, owner: u32, name: &str) -> Vec<(u32, Option<u32>)> {
+        let Some((ty, attrs)) = self.live(o, owner) else { return Vec::new() };
+        let (own, related) = self.property_set_attachments(o, owner, &ty, &attrs);
+        let related = related.into_iter().map(|(set, rel)| (set, Some(rel)));
+        own.into_iter().map(|set| (set, None)).chain(related)
+            .filter(|&(set, _)| self.psets_from_ids(o, &[set]).iter().any(|pset| pset.name == name))
+            .collect()
     }
 
     /// Attachments to explicit empty source sets at the moment a journal row deletes them.

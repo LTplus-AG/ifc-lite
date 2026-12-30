@@ -12,7 +12,8 @@ import { useTranslation } from '@/i18n';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
-import type { EntityRef } from '@/store/types';
+import { selectedParametricScene } from '@/lib/param-panel/selected-scene.js';
+import type { EntityRef, FederatedModel } from '@/store/types';
 import type { createQueryAdapter } from '@/sdk/adapters/query-adapter';
 import { EditToolbar } from '../PropertyEditor';
 import { GeometryEditCard } from '../GeometryEditCard';
@@ -38,6 +39,7 @@ import type { useSelectedEntityData } from './useSelectedEntityData';
 // Loaded on demand so heavy cards stay out of the entry chunk (#9668).
 const StructuralCard = lazyChunk(() => import('./StructuralCard').then((m) => ({ default: m.StructuralCard })));
 const TaskEditCard = lazyChunk(() => import('./TaskEditCard').then((m) => ({ default: m.TaskEditCard })));
+const ParamPanel = lazyChunk(() => import('../param-panel/ParamPanel').then((m) => ({ default: m.ParamPanel })));
 const RawStepCard = lazyChunk(() => import('./RawStepCard').then((m) => ({ default: m.RawStepCard })));
 
 export interface PropertiesTabsContentProps {
@@ -45,6 +47,7 @@ export interface PropertiesTabsContentProps {
   propertiesActiveTab: 'properties' | 'quantities' | 'bsdd' | 'raw-step';
   setPropertiesActiveTab: (tab: 'properties' | 'quantities' | 'bsdd' | 'raw-step') => void;
   selectedEntity: EntityRef | null;
+  models: ReadonlyMap<string, FederatedModel>;
   entityType: string;
   activeDataStore: IfcDataStore | null | undefined;
   mutationViews: Map<string, MutablePropertyView>;
@@ -79,6 +82,7 @@ export function PropertiesTabsContent(props: PropertiesTabsContentProps) {
     visibleMaterialCount, visibleDocumentCount, onSelectRelatedEntity, onIsolateGroupMembers,
   } = props;
   const { t } = useTranslation();
+  const parametric = selectedParametricScene(selectedEntity, props.models, activeDataStore);
   const unitsAvailable = data.quantityUnitContext.status !== 'unavailable';
   // Quantities in such a unit are shown without one, and the app writes none in it (#14926).
   const unitUnresolved = unitsAvailable && ['LENGTHUNIT', 'AREAUNIT', 'VOLUMEUNIT'].some((type) => Number.isNaN(projectUnitSiScale(data.projectUnits, type)));
@@ -126,6 +130,11 @@ export function PropertiesTabsContent(props: PropertiesTabsContentProps) {
               )}
               <EditToolbar modelId={selectedEntity.modelId} entityId={selectedEntity.expressId} entityType={entityType} existingPsets={data.mergedProperties.map((p) => p.name)} existingQtos={data.quantities.map((q) => q.name)} schemaVersion={activeDataStore?.schemaVersion} inheritedFrom={data.inheritedFrom} />
             </div>
+          )}
+          {!findQuery && selectedEntity && parametric && (
+            <ChunkErrorBoundary label="Parameter panel">
+              <Suspense fallback={null}><ParamPanel modelId={selectedEntity.modelId} expressId={selectedEntity.expressId} scene={parametric} /></Suspense>
+            </ChunkErrorBoundary>
           )}
           {selectedEntity && <FloodExposureCard modelId={selectedEntity.modelId} expressId={selectedEntity.expressId} projectUnits={data.projectUnits} projectUnitsAvailable={unitsAvailable} />}
           {foundOccurrence.length === 0 && foundInherited.length === 0 && foundMaterialProperties.length === 0

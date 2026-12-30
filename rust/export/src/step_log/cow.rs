@@ -364,12 +364,7 @@ impl ReuseByName {
     #[inline(never)] // Kept out of line for the engine WASM size (#12655).
     pub(crate) fn offer(&mut self, pass: &Pass<'_, '_>, entity: u32, name: &str, set: u32, rel: Option<u32>, live: &[LiveMember]) {
         if let Some(members) = self.note(name, set, rel) {
-            if is_deleted_self_set(pass, entity, name) {
-                // A restored set gives just the members the session's own set left out (`merge_restored`, #15365).
-                for member in live.iter().filter(|_| pass.overlay.attachments.is_restored(entity, (set, rel))) {
-                    members.atoms.entry(member.name.clone()).or_default().push(member.id);
-                }
-            } else {
+            if !is_deleted_self_set(pass, entity, name) {
                 members.atoms = unmodified_source_members(pass, entity, name, live);
                 members.enums = edited_source_enumerations(pass, entity, name, live);
                 members.units = edited_source_member_units(pass, entity, name, live);

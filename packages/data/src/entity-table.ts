@@ -15,7 +15,7 @@ import { idRowLookup } from './id-row-lookup.js';
 
 /** Convert UPPERCASE IFC type name to PascalCase using the generated schema name map */
 function normalizeIfcUpperCase(upper: string): string {
-  return IFC_ENTITY_NAMES[upper] ?? upper;
+  return Object.hasOwn(IFC_ENTITY_NAMES, upper) ? IFC_ENTITY_NAMES[upper] : upper;
 }
 
 export interface EntityTable {
@@ -96,30 +96,46 @@ export class EntityTableBuilder {
 
   constructor(capacity: number, strings: StringTable) {
     this.strings = strings;
+    const cap = Number.isInteger(capacity) && capacity > 0 ? capacity : 0;
 
-    this.expressId = new Uint32Array(capacity);
-    this.typeEnum = new Uint16Array(capacity);
-    this.globalId = new Uint32Array(capacity);
-    this.name = new Uint32Array(capacity);
-    this.description = new Uint32Array(capacity);
-    this.objectType = new Uint32Array(capacity);
-    this.flags = new Uint8Array(capacity);
-    this.containedInStorey = new Int32Array(capacity).fill(-1);
-    this.definedByType = new Int32Array(capacity).fill(-1);
-    this.geometryIndex = new Int32Array(capacity).fill(-1);
-    this.rawTypeName = new Uint32Array(capacity);
+    this.expressId = new Uint32Array(cap);
+    this.typeEnum = new Uint16Array(cap);
+    this.globalId = new Uint32Array(cap);
+    this.name = new Uint32Array(cap);
+    this.description = new Uint32Array(cap);
+    this.objectType = new Uint32Array(cap);
+    this.flags = new Uint8Array(cap);
+    this.containedInStorey = new Int32Array(cap).fill(-1);
+    this.definedByType = new Int32Array(cap).fill(-1);
+    this.geometryIndex = new Int32Array(cap).fill(-1);
+    this.rawTypeName = new Uint32Array(cap);
   }
-  
+
+  private grow(): void {
+    const next = Math.max(this.expressId.length * 2, 16);
+    const copy = <T extends TypedArray>(src: T, dst: T, fill?: number): T => {
+      if (fill !== undefined) dst.fill(fill, src.length);
+      dst.set(src);
+      return dst;
+    };
+    this.expressId = copy(this.expressId, new Uint32Array(next));
+    this.typeEnum = copy(this.typeEnum, new Uint16Array(next));
+    this.globalId = copy(this.globalId, new Uint32Array(next));
+    this.name = copy(this.name, new Uint32Array(next));
+    this.description = copy(this.description, new Uint32Array(next));
+    this.objectType = copy(this.objectType, new Uint32Array(next));
+    this.flags = copy(this.flags, new Uint8Array(next));
+    this.containedInStorey = copy(this.containedInStorey, new Int32Array(next), -1);
+    this.definedByType = copy(this.definedByType, new Int32Array(next), -1);
+    this.geometryIndex = copy(this.geometryIndex, new Int32Array(next), -1);
+    this.rawTypeName = copy(this.rawTypeName, new Uint32Array(next));
+  }
+
   add(
-    expressId: number,
-    type: string,
-    globalId: string,
-    name: string | undefined,
-    description: string,
-    objectType: string,
-    hasGeometry: boolean = false,
-    isType: boolean = false
+    expressId: number, type: string, globalId: string, name: string | undefined,
+    description: string, objectType: string, hasGeometry: boolean = false, isType: boolean = false,
   ): void {
+    if (this.count >= this.expressId.length) this.grow();
     const i = this.count++;
 
     this.expressId[i] = expressId;
@@ -215,6 +231,14 @@ export interface EntityTableColumns {
  */
 export function entityTableFromColumns(columns: EntityTableColumns, strings: StringTable): EntityTable {
   const { count, expressId, typeEnum, globalId, name, description, objectType, flags, containedInStorey, definedByType, geometryIndex } = columns;
+  const minLen = Math.min(
+    expressId.length, typeEnum.length, globalId.length, name.length, description.length,
+    objectType.length, flags.length, containedInStorey.length, definedByType.length, geometryIndex.length,
+    columns.rawTypeName ? columns.rawTypeName.length : count,
+  );
+  if (!Number.isInteger(count) || count < 0 || count > minLen) {
+    throw new RangeError(`Invalid EntityTable column count: ${count}`);
+  }
   const rawTypeName = columns.rawTypeName ?? new Uint32Array(count);
 
   // Lazy per-type index, typeRanges, id lookup, and GlobalId map (avoid eager O(N) Map builds on hydration).

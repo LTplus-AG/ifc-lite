@@ -59,12 +59,13 @@ describe('columnsToParquet: unsigned columns', () => {
     expect(table.ExpressId).toEqual([1, OVER_INT32, 4_294_967_295]);
   });
 
-  it('wraps that same id when the column is NOT declared unsigned', async () => {
-    // The counterfactual, so the test above cannot pass for an unrelated
-    // reason: inference alone reaches for Int32 and the value goes negative.
+  it('promotes an undeclared out-of-Int32 integer to Float64 instead of wrapping (unlike Uint32)', async () => {
+    // Without uintColumns, values past 2^31-1 promote to Float64 (never Int32 wrap),
+    // distinct from the Uint32 schema declared above.
     const bytes = await columnsToParquet({ ExpressId: [OVER_INT32] });
+    expect(await readBackType(bytes, 'ExpressId')).toBe('Float64');
     const table = await readBack(bytes);
-    expect(table.ExpressId[0]).toBe(-2_147_483_648);
+    expect(table.ExpressId[0]).toBe(OVER_INT32);
   });
 
   it('keeps an empty unsigned column typed, so two exports share a schema', async () => {

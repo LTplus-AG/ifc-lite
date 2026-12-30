@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { indexStreamed, MemoryOpfs, MemoryStorageWorker, STREAMED } from '../../test/memory-opfs.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
-import type { UnboundedManifest } from './opfs-storage-host.js';
+import { UNBOUNDED_MANIFEST_VERSION, type UnboundedManifest } from './opfs-storage-host.js';
 
 it('rebuilds an origin-based v8 index before reading any tile tables (#14994)', async t => {
   const disk = new MemoryOpfs();
@@ -39,6 +39,6 @@ it('rebuilds an origin-based v8 index before reading any tile tables (#14994)', 
   const last = open();
   const warm = await last.checkWarm(key, fileSize, lastModified);
   assert.equal(warm.hit, true);
-  assert.equal(warm.manifest?.version, 9);
+  assert.equal(warm.manifest?.version, UNBOUNDED_MANIFEST_VERSION);
   assert.deepEqual(await last.readTileProducts(2), Uint32Array.of(1002));
 });

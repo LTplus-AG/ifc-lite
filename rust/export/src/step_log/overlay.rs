@@ -268,6 +268,7 @@ impl Overlay {
 
     /// `setProperty(entity, set, name, value, valueType, …, dataType)` as the replay calls it.
     pub(crate) fn set_property(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, prop: Prop) -> Result<(), String> {
+        self.settle_restored(base, e, set);
         self.refuse_predefined(base, e, set, "edit", Some(&prop.name))?;
         // A set masked by `deletePropertySet` is re-created, not edited in place.
         let in_base = self.base_has_set(base, e, set);
@@ -293,6 +294,7 @@ impl Overlay {
 
     /// `deleteProperty`.
     pub(crate) fn delete_property(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, name: &str) -> Result<(), String> {
+        self.settle_restored(base, e, set);
         self.refuse_predefined(base, e, set, "delete from", Some(name))?;
         if !self.has_property(base, e, set, name) {
             return Ok(());
@@ -319,6 +321,7 @@ impl Overlay {
     /// `createPropertySet`.
     pub(crate) fn create_property_set(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, members: &[Value]) -> Result<(), String> {
         self.refuse_predefined(base, e, set, "replace", None)?;
+        self.settle_restored(base, e, set);
         let mut properties = Vec::new();
         for m in members {
             let name = m.get("name").map(json_to_js_string).unwrap_or_else(|| "undefined".to_string());
@@ -362,7 +365,7 @@ impl Overlay {
         } else {
             self.empty_only_pset_deletions.remove(&name_key);
         }
-        self.delete_attachments(base, e, set, empty_attachments);
+        self.delete_attachments(e, set, empty_attachments);
         if !base_sets.is_empty() {
             self.deleted_psets.insert(name_key);
         }
@@ -377,6 +380,7 @@ impl Overlay {
 
     pub(crate) fn set_attribute(&mut self, e: u32, name: &str, value: String) {
         self.entity_revision += 1;
+        if let Some((_, choice)) = self.retypes.get_mut(&e).filter(|_| name == "PredefinedType") { *choice = None; }
         let attrs = self.attributes.entry(e).or_default();
         if attrs.is_empty() && !self.attribute_order.contains(&e) {
             self.attribute_order.push(e);

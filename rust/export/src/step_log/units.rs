@@ -269,7 +269,7 @@ fn enumeration_unit_ref(base: &BaseSets<'_, '_>, o: &Overlay, reference: Option<
     matches!(kind, Some(MeasureUnit::Typed { .. } | MeasureUnit::Monetary)).then_some(id)
 }
 
-fn source_pset_description(pass: &Pass<'_, '_>, set_id: u32) -> Option<String> {
+pub(super) fn source_pset_description(pass: &Pass<'_, '_>, set_id: u32) -> Option<String> {
     let line = current_line(pass, set_id).ok()??;
     let (_, slots) = read_slots(&line)?;
     Some(slots.get(slot::IfcPropertySet::DESCRIPTION.index()).cloned().unwrap_or_else(|| "$".to_string()))
@@ -283,11 +283,9 @@ pub(crate) fn collect_pset_descriptions(
     regenerated: &HashSet<String>,
 ) -> HashMap<String, String> {
     let mut seen: HashMap<&str, (u32, Option<String>)> = HashMap::new();
-    for (name, set_id, rel) in offers {
-        // A deleted set gives its description only when it is attached again (#15365).
-        let deleted = super::cow::is_deleted_self_set(pass, entity, name)
-            && !pass.overlay.attachments.is_restored(entity, (*set_id, *rel));
-        if deleted || !regenerated.contains(name) {
+    for (name, set_id, _) in offers {
+        // A set made anew after a deletion of the name takes none of the deleted ones.
+        if super::cow::is_deleted_self_set(pass, entity, name) || !regenerated.contains(name) {
             continue;
         }
         match seen.get_mut(name.as_str()) {

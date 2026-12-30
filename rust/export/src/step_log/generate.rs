@@ -213,7 +213,9 @@ fn pset_lines(
         let set_id = pass.allocate()?;
         let kept = source.map(|source| (source.set, source.rels.as_slice()));
         let guid = set_global_id(pass, claimed, kept, Part::Set, host, set_id);
-        let desc = descriptions.get(&pset.name).map_or("$", String::as_str);
+        // Among several sets of one name each keeps its own description (#15377).
+        let own = reuse.namesake_of(pset).map(|source| super::units::source_pset_description(pass, source.set));
+        let desc = own.as_ref().map_or_else(|| descriptions.get(&pset.name), Option::as_ref).map_or("$", String::as_str);
         lines.push(set_record(set_id, &guid, &owner, "IFCPROPERTYSET", &pset.name, desc, &refs));
         if type_owned.contains(&pset.name) {
             owned_ids.push((pset.name.clone(), set_id));

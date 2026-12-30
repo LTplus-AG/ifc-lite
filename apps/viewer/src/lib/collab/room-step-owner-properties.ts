@@ -8,9 +8,10 @@ import { validatePropertyDataType } from '@ifc-lite/export';
 import { getInheritanceChainAcrossSchemas, normalizeIfcTypeName } from '@ifc-lite/parser';
 import type { Property } from '@ifc-lite/data';
 import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
-import { propertyValueTypeFor } from './property-type';
+import { findPropertyInSets } from '@ifc-lite/query';
+import { EXPLICIT_PROPERTY_SOURCE, propertyValueTypeFor, roomPropertyDeclaration } from './property-type';
 import type { RoomExportQuantities } from './room-export-quantities';
-import { canShareProperty, omitProperty, UNSEEDED_SET, UNSHARED_NAME, unsharedSetReason, type propertyUnitsOf } from './room-property-omissions';
+import { canShareProperty, rejectedPropertyUnit, omitProperty, UNSEEDED_SET, UNSHARED_NAME, unsharedSetReason, type propertyUnitsOf } from './room-property-omissions';
 import {
   DUPLICATE_PROP_REASON,
   LEGACY_ROOM_REASON,
@@ -126,14 +127,14 @@ export function reconcileOwnerProperties(
       omitProperty(omittedProperties, sourceId, psetName, DUPLICATE_PROP_REASON, propName);
       continue;
     }
-    const unit = value.unit === original?.unit ? undefined : value.unit;
-    if (unit !== undefined && (typeof unit !== 'string' || !unit.trim()
-      || snapshot.propertyUnits.choose(unit, { measure: current.dataType }).kind === 'unwritable')) {
+    const own = original ?? findPropertyInSets(originalPsets, psetName, propName); // one without a value can have a unit (#14996)
+    const { dataType, unit } = roomPropertyDeclaration(declaration?.dataType, value.unit, scalar, own, false, value.source === EXPLICIT_PROPERTY_SOURCE);
+    if (rejectedPropertyUnit(snapshot.propertyUnits, unit, dataType ?? own?.dataType)) {
       omitProperty(omittedProperties, sourceId, psetName, 'unit cannot be written to STEP', propName);
       continue;
     }
     view.setProperty(sourceId, psetName, propName, scalar, declaration?.valueType ?? original?.type ?? current.type,
-      unit, false, declaration?.dataType);
+      unit, false, dataType);
     const setKey = `${sourceId}:${psetName}`;
     let written = snapshotWrittenProps.get(setKey);
     if (!written) snapshotWrittenProps.set(setKey, written = new Set());

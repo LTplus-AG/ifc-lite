@@ -85,8 +85,8 @@ The fastest way to get started is using the `create-ifc-lite` CLI:
     # With rendering
     pnpm add @ifc-lite/parser @ifc-lite/geometry @ifc-lite/renderer
 
-    # Server client SDK
-    pnpm add @ifc-lite/server-client
+    # Server client SDK (the last two are needed for parseParquet)
+    pnpm add @ifc-lite/server-client parquet-wasm apache-arrow
 
     # IFC5 support
     pnpm add @ifc-lite/ifcx
@@ -101,8 +101,8 @@ The fastest way to get started is using the `create-ifc-lite` CLI:
     # With rendering
     npm install @ifc-lite/parser @ifc-lite/geometry @ifc-lite/renderer
 
-    # Server client SDK
-    npm install @ifc-lite/server-client
+    # Server client SDK (the last two are needed for parseParquet)
+    npm install @ifc-lite/server-client parquet-wasm apache-arrow
 
     # IFC5 support
     npm install @ifc-lite/ifcx
@@ -117,12 +117,14 @@ The fastest way to get started is using the `create-ifc-lite` CLI:
     # With rendering
     yarn add @ifc-lite/parser @ifc-lite/geometry @ifc-lite/renderer
 
-    # Server client SDK
-    yarn add @ifc-lite/server-client
+    # Server client SDK (the last two are needed for parseParquet)
+    yarn add @ifc-lite/server-client parquet-wasm apache-arrow
 
     # IFC5 support
     yarn add @ifc-lite/ifcx
     ```
+
+The `ifc-lite` CLI (`@ifc-lite/cli`) needs Node.js 22 or later.
 
 ### Available Packages
 
@@ -255,15 +257,13 @@ pnpm fixtures tests/models/ara3d/AC20-FZK-Haus.ifc
 !!! note "Prerequisites for a Desktop Build"
     Building a desktop app on the packages requires the Rust toolchain. See [Tauri Prerequisites](https://v2.tauri.app/start/prerequisites/).
 
-### Desktop vs Web Comparison
+### Choosing a runtime
 
-| Feature | Web (WASM) | Desktop (Native) |
-|---------|-----------|------------------|
-| **Parsing** | Single-threaded | Multi-threaded (Rayon) |
-| **Memory** | WASM 4GB limit | System RAM |
-| **File Access** | User upload only | Direct filesystem |
-| **Startup** | Download WASM | Instant |
-| **Large Files** | ~100MB practical limit | 500MB+ supported |
+The browser viewer loads the WASM engine and processes selected files locally.
+For a native integration, package the Rust engine with your application and
+configure filesystem access for the target platform. Test representative models
+on the intended hardware. Geometry complexity, available memory and GPU limits
+all affect how large a model you can work with.
 
 ## Building from Source
 

@@ -365,10 +365,7 @@ export async function prepareColumnarEntities(
     },
     async buildPrimaryIndex() {
       if (refs) return buildCompactEntityIndexAsync(deferPropertyAtomIndex ? refs.filter((ref, i) => isDeferredRow ? !isDeferredRow(i) : isPrimary(ref.type)) : refs);
-      if (!deferPropertyAtomIndex || propertyAtomCount === 0) return compactEntityIndexFromColumns({
-        ...columns!, typeIndices: columns!.typeIndices instanceof Uint16Array
-          ? columns!.typeIndices : Uint16Array.from(columns!.typeIndices),
-      });
+      if (!deferPropertyAtomIndex || propertyAtomCount === 0) return compactEntityIndexFromColumns(columns!);
       return isDeferredRow ? selectEntityColumns(columns!, indexedCount, undefined, collectPrimaryRowIndices(count, isDeferredRow)) : selectEntityColumns(columns!, indexedCount, isPrimary);
     },
     async buildDeferredIndex() {

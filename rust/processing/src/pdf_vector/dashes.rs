@@ -17,16 +17,7 @@ pub(super) fn supported(commands: &[f64], _close_last: bool, pattern: &[f64]) ->
     if pattern.is_empty() || pattern.iter().any(|length| *length <= 0.) {
         return false;
     }
-    let mut cursor = 0;
-    while cursor < commands.len() {
-        match commands[cursor] {
-            0. | 1. => cursor += 3,
-            2. | 3. => return false,
-            4. => cursor += 1,
-            _ => return false,
-        }
-    }
-    true
+    super::draw_ops(commands).all(|command| matches!(command, Ok((0 | 1 | 4, _))))
 }
 
 /// The effective even pattern: PDF repeats an odd dash array once.
@@ -62,49 +53,6 @@ fn perimeter(points: &[Point]) -> f64 {
         .sum()
 }
 
-/// Visit each straight subpath as `(points, closed)`. After `h` the current
-/// point only starts a new subpath if a segment follows. Qualification and
-/// expansion share this walk, so they always see the same subpaths.
-fn walk(
-    commands: &[f64],
-    close_last: bool,
-    mut visit: impl FnMut(&[Point], bool) -> Result<(), String>,
-) -> Result<(), String> {
-    let mut points = Vec::new();
-    let mut just_closed = false;
-    let mut cursor = 0;
-    while cursor < commands.len() {
-        match commands[cursor] {
-            0. => {
-                visit(&points, false)?;
-                points.clear();
-                points.push([commands[cursor + 1], commands[cursor + 2]]);
-                cursor += 3;
-                just_closed = false;
-            }
-            1. => {
-                points.push([commands[cursor + 1], commands[cursor + 2]]);
-                cursor += 3;
-                just_closed = false;
-            }
-            4. => {
-                if !just_closed {
-                    visit(&points, true)?;
-                }
-                points.truncate(1);
-                cursor += 1;
-                just_closed = true;
-            }
-            _ => return Err("Planner invariant: unsupported dashed PDF path reached expansion".into()),
-        }
-    }
-    if just_closed {
-        Ok(())
-    } else {
-        visit(&points, close_last)
-    }
-}
-
 /// A capped closed dash whose first on interval covers the whole perimeter has
 /// coincident, independently capped ends. The general open-stroke contour is
 /// self-touching there, so this remains an explicit topology omission until it
@@ -119,7 +67,7 @@ pub(super) fn has_capped_loop(
     let mut found = false;
     // An unsupported opcode ends the walk early; `supported` refuses those
     // paths before any seam check runs.
-    let _ = walk(commands, close_last, |points, closed| {
+    let _ = super::walk_straight(commands, close_last, |points, closed| {
         if index % 2 == 1 || !closed || points.len() < 2 {
             return Ok(());
         }
@@ -157,7 +105,7 @@ pub(super) fn has_coincident_caps(
     }
     let effective = even(pattern);
     let mut found = false;
-    walk(commands, close_last, |points, closed| {
+    super::walk_straight(commands, close_last, |points, closed| {
         let Some(first) = points.first().filter(|_| closed && !found) else {
             return Ok(());
         };
@@ -318,19 +266,24 @@ fn subpath(
     finish(&mut run, &mut raw_runs)?;
 
     let ends_on = pattern_index % 2 == 0 && dash_left < pattern[pattern_index];
-    if closed && join_seam && starts_on && ends_on && !raw_runs.is_empty() {
-        if raw_runs.len() == 1 {
-            return Ok(vec![DashRun { points: raw_runs.pop().unwrap(), closed: true }]);
-        }
-        let first = raw_runs.remove(0);
-        let last = raw_runs.last_mut().unwrap();
-        if last.last() == first.first() {
-            last.extend(first.into_iter().skip(1));
-        } else {
-            last.extend(first);
-        }
+    Ok(finish_runs(raw_runs, closed && join_seam && starts_on && ends_on))
+}
+
+/// A continuous run around the whole perimeter is closed. Otherwise join
+/// the two seam fragments at the end, keeping all other runs in paint order.
+fn finish_runs(raw_runs: Vec<Vec<Point>>, join_seam: bool) -> Vec<DashRun> {
+    let mut runs = raw_runs.into_iter();
+    if join_seam {
+        let Some(first) = runs.next() else {
+            return Vec::new();
+        };
+        let Some(last) = runs.as_mut_slice().last_mut() else {
+            return vec![DashRun { points: first, closed: true }];
+        };
+        let skip = usize::from(last.last() == first.first());
+        last.extend(first.into_iter().skip(skip));
     }
-    Ok(raw_runs.into_iter().map(|points| DashRun { points, closed: false }).collect())
+    runs.map(|points| DashRun { points, closed: false }).collect()
 }
 
 /// Split all straight subpaths into their visible on-runs. An odd pattern
@@ -345,7 +298,7 @@ pub(super) fn expand(
     }
     let effective = even(pattern);
     let mut runs = Vec::new();
-    walk(commands, close_last, |points, closed| {
+    super::walk_straight(commands, close_last, |points, closed| {
         let next = subpath(points, closed, join_seam, &effective, phase, remaining)
             .map_err(|error| match error {
                 DashError::Budget(message) => message,

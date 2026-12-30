@@ -42,10 +42,6 @@ export class Findings {
   has(test: (finding: Finding) => boolean): boolean {
     return this.#list.some(test);
   }
-  drop(test: (finding: Finding) => boolean): void {
-    const at = this.#list.findIndex(test);
-    if (at >= 0) this.#list.splice(at, 1);
-  }
   /** The findings for the report, with a last line for those left out. */
   listed(): Finding[] {
     return this.#more === 0 ? [...this.#list] : [...this.#list, { code: 'more', message: `and ${this.#more} more` }];

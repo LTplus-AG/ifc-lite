@@ -59,6 +59,25 @@ export interface BoundsScan {
     dropped: boolean;
 }
 
+/** Package-internal fast hook allowing `compact-shell.ts` to feed `CoordinateHandler` without stand-in allocations. */
+export type CompactBoundsConsumer = (
+    scan: (limit: number) => BoundsScan,
+    majority: (threshold: number) => number,
+    inferLocal: (threshold: number) => boolean,
+) => boolean;
+
+const compactBoundsHandlers = new WeakMap<object, CompactBoundsConsumer>();
+
+/** Register a `CoordinateHandler` instance for zero-allocation compact batch bounds scanning. */
+export function registerCompactBoundsHandler(handler: object, consumer: CompactBoundsConsumer): void {
+    compactBoundsHandlers.set(handler, consumer);
+}
+
+/** Look up the zero-allocation compact bounds consumer for `handler`, if registered. */
+export function getCompactBoundsHandler(handler: object): CompactBoundsConsumer | undefined {
+    return compactBoundsHandlers.get(handler);
+}
+
 /** An AABB holding no point; expanding it by any box gives that box. */
 export function createEmptyBounds(): AABB {
     return {
@@ -92,10 +111,13 @@ export function expandBoundsInPlace(target: AABB, addition: AABB): void {
 
 /** True when all six coordinates of `bounds` lie within `limit`. */
 export function boundsWithin(bounds: AABB, limit: number): boolean {
-    return [
-        bounds.min.x, bounds.min.y, bounds.min.z,
-        bounds.max.x, bounds.max.y, bounds.max.z,
-    ].every((value) => Math.abs(value) < limit);
+    const { min, max } = bounds;
+    return Math.abs(min.x) < limit
+        && Math.abs(min.y) < limit
+        && Math.abs(min.z) < limit
+        && Math.abs(max.x) < limit
+        && Math.abs(max.y) < limit
+        && Math.abs(max.z) < limit;
 }
 
 /** True when `bounds` centroid distance or extent exceeds `NORMAL_COORD_THRESHOLD_M`. */
@@ -154,18 +176,21 @@ export function scanBounds(
     let minX = Infinity, minY = Infinity, minZ = Infinity;
     let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     let dropped = false;
+    const negThreshold = -threshold;
 
-    for (const mesh of meshes) {
+    for (let m = 0; m < meshes.length; m++) {
+        const mesh = meshes[m];
         const positions = mesh.positions;
         // world = origin + position (per-element local frame); without folding
         // the origin, bounds collapse to each element's local frame near 0.
         const o = mesh.origin;
         const ox = o ? o[0] : 0, oy = o ? o[1] : 0, oz = o ? o[2] : 0;
-        for (let i = 0; i < positions.length; i += 3) {
+        const len = positions.length;
+        for (let i = 0; i < len; i += 3) {
             const x = positions[i] + ox;
             const y = positions[i + 1] + oy;
             const z = positions[i + 2] + oz;
-            if (x > -threshold && x < threshold && y > -threshold && y < threshold && z > -threshold && z < threshold) {
+            if (x > negThreshold && x < threshold && y > negThreshold && y < threshold && z > negThreshold && z < threshold) {
                 if (x < minX) minX = x;
                 if (x > maxX) maxX = x;
                 if (y < minY) minY = y;
@@ -212,18 +237,31 @@ export function shiftPositionsInPlace(
     shift: Vec3,
     maxCoord: number = MAX_REASONABLE_COORD,
 ): void {
-    for (let i = 0; i < positions.length; i += 3) {
+    const sx = shift.x, sy = shift.y, sz = shift.z;
+    const negMax = -maxCoord;
+    const len = positions.length;
+    // Only skip stores when every shift component is +0 (`-0 - (-0)` flips to `+0`, so `-0` shifts take the full loop).
+    if (Object.is(sx, 0) && Object.is(sy, 0) && Object.is(sz, 0)) {
+        for (let i = 0; i < len; i += 3) {
+            const x = positions[i];
+            const y = positions[i + 1];
+            const z = positions[i + 2];
+            if (!(x > negMax && x < maxCoord && y > negMax && y < maxCoord && z > negMax && z < maxCoord)) {
+                positions[i] = 0;
+                positions[i + 1] = 0;
+                positions[i + 2] = 0;
+            }
+        }
+        return;
+    }
+    for (let i = 0; i < len; i += 3) {
         const x = positions[i];
         const y = positions[i + 1];
         const z = positions[i + 2];
-
-        const coordsValid = Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) &&
-            Math.abs(x) < maxCoord && Math.abs(y) < maxCoord && Math.abs(z) < maxCoord;
-
-        if (coordsValid) {
-            positions[i] = x - shift.x;
-            positions[i + 1] = y - shift.y;
-            positions[i + 2] = z - shift.z;
+        if (x > negMax && x < maxCoord && y > negMax && y < maxCoord && z > negMax && z < maxCoord) {
+            positions[i] = x - sx;
+            positions[i + 1] = y - sy;
+            positions[i + 2] = z - sz;
         } else {
             positions[i] = 0;
             positions[i + 1] = 0;

@@ -31,7 +31,8 @@ export interface Write { slot: Slot; before: State | undefined; after: State; fi
 /** `shown` and `quantities`: what was read before or after one write, since many edits ask for the same. `quantities`
  * gives all of the element, for the edits of a whole set; without them a single one is read. */
 export type Overlay = PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs & {
-  attributeLayout(entityId: number): readonly string[] | undefined;
+  /** Attribute names of the class now, or of `type`. `null` names the class without a class change. */
+  attributeLayout(entityId: number, type?: string | null): readonly string[] | undefined;
   shown?: Map<string, State>;
   quantities?: () => QuantitySet[] | undefined;
 };
@@ -129,7 +130,10 @@ export function writesOf(overlay: Overlay, record: Mutation): Write[] {
       const retype = overlay.typeMutations.get(entityId);
       return retype ? set(retype.newType, retype.predefinedType ?? null) : NONE;
     };
-    return [{ slot: { key: '', row }, before: earlier, after: set(newValue, record.predefinedType ?? null) }];
+    // Undo of the first retype restores an empty class slot even when the
+    // host supplied the original class in oldValue. Redo can start there.
+    return [{ slot: { key: '', row }, before: earlier, after: set(newValue, record.predefinedType ?? null),
+      file: record.predefinedBefore?.type === null ? true : undefined }];
   }
   if (attributeName !== undefined && (type === 'UPDATE_ATTRIBUTE' || type === 'UPDATE_POSITIONAL_ATTRIBUTE')) {
     const layout = overlay.attributeLayout(entityId);

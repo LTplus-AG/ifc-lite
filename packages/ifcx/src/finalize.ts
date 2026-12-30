@@ -19,6 +19,7 @@ import { ATTR, SPATIAL_TYPES, isTypedPropertyValue, parseV5aKey } from './types.
 import { quantityTypeOf } from './quantity-records.js';
 import { extractEntities } from './entity-extractor.js';
 import { guessQuantityType } from './quantity-type-guess.js';
+import { bindOrigins } from './property-origins.js';
 import { extractProperties, mirroredFlatPropertyKeys, routesToQuantityTable } from './property-extractor.js';
 import { extractImportedScene } from './imported-scene.js';
 import { buildHierarchy } from './hierarchy-builder.js';
@@ -54,6 +55,10 @@ export async function finalizeIfcx(
   const { georeference: georeferencing, paths: georeferencePaths } = extractGeoreference(composed);
   const types = typeDefinitions(composed);
   const getDefinition = embeddedDefinitionReader(composed);
+  if (options.onEmbeddedDocuments) {
+    const embedded = getDefinition.file();
+    if (embedded.documents.length + embedded.meshes.length > 0) options.onEmbeddedDocuments(embedded);
+  }
 
   // Phase 3: Extract entities
   options.onProgress?.({ phase: 'entities', percent: 0 });
@@ -64,6 +69,7 @@ export async function finalizeIfcx(
   // Phase 4: Extract properties
   options.onProgress?.({ phase: 'properties', percent: 0 });
   const properties = extractProperties(composed, pathToId, strings, getDefinition);
+  bindOrigins(entities, properties);
   options.onProgress?.({ phase: 'properties', percent: 100 });
 
   // Phase 5: Extract geometry
@@ -242,8 +248,16 @@ function buildRelationships(
   return builder.build();
 }
 
+const EMPTY_NODES: readonly ComposedNode[] = [];
+
 /** The entities directly below `node`: a node without a class, such as a plain transform, stands for the ones below it. */
 function nearestEntities(node: ComposedNode, pathToId: Map<string, number>): Iterable<ComposedNode> {
+  if (node.children.size === 0) return EMPTY_NODES;
+  if (node.children.size === 1) {
+    const only = node.children.values().next().value!;
+    if (only.path === node.path) return EMPTY_NODES;
+    if (pathToId.has(only.path)) return [only];
+  }
   const found = new Set<ComposedNode>();
   const visited = new Set<string>([node.path]);
   const pending = [node.children.values()];

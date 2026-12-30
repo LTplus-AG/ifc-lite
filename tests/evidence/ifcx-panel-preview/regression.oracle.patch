@@ -1,0 +1,8 @@
+diff --git a/apps/viewer/src/lib/param-panel/occurrence-preview.ts b/apps/viewer/src/lib/param-panel/occurrence-preview.ts
+--- a/apps/viewer/src/lib/param-panel/occurrence-preview.ts
++++ b/apps/viewer/src/lib/param-panel/occurrence-preview.ts
+@@ -97,3 +97,3 @@
+     // An edit during async placement must not publish a stale result. Keep the last valid preview.
+-    if (request.isCurrent && disposed) {
++    if (request.isCurrent && !request.isCurrent()) {
+       requested = shown && { meshes: shown };

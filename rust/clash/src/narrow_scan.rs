@@ -11,6 +11,27 @@ use crate::tri_mesh::TriMesh;
 use crate::triangle::{tri_tri_distance, tri_tri_intersect, tri_tri_plane_separated};
 use crate::vec3::{centroid, mid, Vec3};
 
+// Keep at most 16 KiB per buffer between pairs. A pair may use more while it runs.
+const MAX_RETAINED_TRIANGLE_IDS: usize = 4_096;
+
+#[derive(Default)]
+pub(crate) struct PairScratch {
+    active_small: Vec<u32>,
+    hits: Vec<u32>,
+}
+
+impl PairScratch {
+    fn finish_pair(&mut self) {
+        for buffer in [&mut self.active_small, &mut self.hits] {
+            if buffer.capacity() > MAX_RETAINED_TRIANGLE_IDS {
+                *buffer = Vec::new();
+            } else {
+                buffer.clear();
+            }
+        }
+    }
+}
+
 pub(crate) struct ScanSummary {
     pub(crate) intersects: bool,
     pub(crate) contact_sum: [f64; 3],
@@ -28,6 +49,7 @@ pub(crate) struct ScanSummary {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub(crate) fn scan_triangle_pairs(
     small: &TriMesh,
     large: &TriMesh,
@@ -36,6 +58,22 @@ pub(crate) fn scan_triangle_pairs(
     contained: bool,
     tolerance: f64,
     margin: f64,
+) -> ScanSummary {
+    scan_triangle_pairs_with_scratch(
+        small, large, aabb_a_min, aabb_b_min, contained, tolerance, margin, &mut PairScratch::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn scan_triangle_pairs_with_scratch(
+    small: &TriMesh,
+    large: &TriMesh,
+    aabb_a_min: Vec3,
+    aabb_b_min: Vec3,
+    contained: bool,
+    tolerance: f64,
+    margin: f64,
+    scratch: &mut PairScratch,
 ) -> ScanSummary {
     // A CONTAINED pair (one element's AABB wholly inside the other's) is the
     // one class whose AABB estimate is fabricated — the signed gap reads the
@@ -66,15 +104,14 @@ pub(crate) fn scan_triangle_pairs(
     let mut closest_a: Vec3 = aabb_a_min;
     let mut closest_b: Vec3 = aabb_b_min;
 
-    let mut active_small: Vec<u32> = Vec::new();
-    let used_dual = small.collect_overlapping_tris(large, margin, &mut active_small);
-    let mut hits = Vec::new();
+    let PairScratch { active_small, hits } = scratch;
+    let used_dual = small.collect_overlapping_tris(large, margin, active_small);
     let mut check_tri = |ts: usize| {
         hits.clear();
-        large.query_tris_into(&small.tri_bounds(ts).inflate(margin), &mut hits);
+        large.query_tris_into(&small.tri_bounds(ts).inflate(margin), hits);
         if hits.is_empty() { return; }
         let [s0, s1, s2] = small.tri(ts);
-        for &tl in &hits {
+        for &tl in hits.iter() {
             let [l0, l1, l2] = large.tri(tl as usize);
             if tri_tri_intersect(s0, s1, s2, l0, l1, l2) {
                 intersects = true;
@@ -112,10 +149,11 @@ pub(crate) fn scan_triangle_pairs(
         }
     };
     if used_dual {
-        for &ts in &active_small { check_tri(ts as usize); }
+        for &ts in active_small.iter() { check_tri(ts as usize); }
     } else {
         for ts in 0..small.count { check_tri(ts); }
     }
+    scratch.finish_pair();
 
     ScanSummary {
         intersects,
@@ -168,5 +206,81 @@ pub(crate) fn compute_contact_bounds(scan: &ScanSummary, overlap: Aabb) -> Aabb 
         Aabb::new(min, max)
     } else {
         overlap
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use super::*;
+    use crate::narrow::{test_pair_with_scratch, ClashStatus};
+    use crate::tri_mesh::TriMeshScratch;
+
+    fn compact_triangles(positions: Vec<f32>) -> TriMesh {
+        let indices: Vec<_> = (0..(positions.len() / 3) as u32).collect();
+        let (pos_len, idx_len) = (positions.len(), indices.len());
+        TriMesh::from_flat_f32(
+            Rc::new(positions), 0, pos_len, Rc::new(indices), 0, idx_len,
+            &mut TriMeshScratch::default(),
+        )
+    }
+
+    #[test]
+    fn dense_pair_releases_only_the_oversized_buffer_15259() {
+        let count = MAX_RETAINED_TRIANGLE_IDS + 1;
+        let mut strip = Vec::new();
+        for i in 0..count {
+            let x = (i * 2) as f32;
+            strip.extend_from_slice(&[x, 0.0, 0.0, x + 1.0, 0.0, 0.0, x, 1.0, 0.0]);
+        }
+        let strip = compact_triangles(strip);
+        let wide = compact_triangles(vec![0.0, 0.0, 0.0, (count * 2) as f32, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        let sparse = compact_triangles(vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        let mut scratch = PairScratch::default();
+        let scan = |a: &TriMesh, b: &TriMesh, scratch: &mut PairScratch| {
+            scan_triangle_pairs_with_scratch(a, b, [0.0; 3], [0.0; 3], false, 0.0, 0.0, scratch)
+        };
+
+        // Every aliased triangle is active, with one hit per query.
+        assert_eq!(scan(&strip, &strip, &mut scratch).nc_n, count as u32);
+        assert_eq!(scratch.active_small.capacity(), 0);
+        let sparse_hit_capacity = scratch.hits.capacity();
+        assert!((1..=MAX_RETAINED_TRIANGLE_IDS).contains(&sparse_hit_capacity));
+        assert_eq!(scan(&sparse, &sparse, &mut scratch).nc_n, 1);
+        assert_eq!(scratch.hits.capacity(), sparse_hit_capacity);
+
+        // A single wide query hits every leaf and grows only the other buffer.
+        let sparse_active_capacity = scratch.active_small.capacity();
+        assert_eq!(scan(&wide, &strip, &mut scratch).nc_n, count as u32);
+        assert_eq!(scratch.hits.capacity(), 0);
+        assert_eq!(scratch.active_small.capacity(), sparse_active_capacity);
+        assert_eq!(scan(&sparse, &sparse, &mut scratch).nc_n, 1);
+    }
+
+    #[test]
+    fn scratch_stays_clear_across_suppressed_touch_and_dop_rejection_15259() {
+        let sparse = compact_triangles(vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        let far = compact_triangles(vec![1.0, 1.0, 0.0, 1.0, 0.75, 0.0, 0.75, 1.0, 0.0]);
+        let bounds = Aabb::new([0.0; 3], [1.0, 1.0, 0.0]);
+        let far_bounds = Aabb::new([0.75, 0.75, 0.0], [1.0, 1.0, 0.0]);
+        let mut scratch = PairScratch::default();
+        assert!(test_pair_with_scratch(
+            &bounds, &sparse, &bounds, &sparse, 0, 0.0, 0.0, false, &mut scratch,
+        ).is_none());
+        assert!(scratch.active_small.is_empty() && scratch.hits.is_empty());
+        let capacities = (scratch.active_small.capacity(), scratch.hits.capacity());
+        assert!(capacities.0 > 0 && capacities.1 > 0);
+
+        assert!(sparse.dop_separated_from(&far, 0.0));
+        assert!(test_pair_with_scratch(
+            &bounds, &sparse, &far_bounds, &far, 0, 0.0, 0.0, true, &mut scratch,
+        ).is_none());
+        assert_eq!(capacities, (scratch.active_small.capacity(), scratch.hits.capacity()));
+        let result = test_pair_with_scratch(
+            &bounds, &sparse, &bounds, &sparse, 0, 0.0, 0.0, true, &mut scratch,
+        ).expect("opted-in contact survives the earlier suppressed and rejected pairs");
+        assert_eq!(result.status, ClashStatus::Touch);
+        assert_eq!(result.distance.to_bits(), 0.0f64.to_bits());
     }
 }

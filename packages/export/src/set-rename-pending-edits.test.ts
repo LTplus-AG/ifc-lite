@@ -305,14 +305,22 @@ describe('#15089 renaming a set keeps pending edits', () => {
 
   for (const unit of [null, 'mm']) {
     it(`carries a type-owned unit change to ${unit ?? 'no explicit unit'} through rename`, async () => {
-      const s = await open(MODEL.replace("'TL',$,$,4.", "'TL',$,#8,4.")
-        .replace('#101=', '#9=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n#101='), false);
+      // Named units require a project (#14048). Keep metres as the project
+      // unit so the writer must preserve an explicit millimetre override.
+      const model = MODEL.replace("'TL',$,$,4.", "'TL',$,#8,4.").replace('DATA;', `DATA;
+#4=IFCPROJECT('${guid(4)}',$,'Project',$,$,$,$,$,#5);
+#5=IFCUNITASSIGNMENT((#8));
+#9=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);`);
+      const s = await open(model, false);
+      const [before] = extractTypeEntityOwnQuantities(s.store, WALL_TYPE, s.view);
+      expect(before.quantities[0].explicitUnit).toBe('m');
       s.view.setQuantity(WALL_TYPE, 'TQ', 'TL', 13, QuantityType.Length, unit);
       s.view.setAttribute(TQ1, 'Name', 'After');
       const reopened = await open(save(s));
       expect(qsets(reopened, WALL_TYPE)).toEqual(['After{TL=13}']);
       const [source] = extractTypeEntityOwnQuantities(reopened.store, WALL_TYPE, reopened.view);
       expect(source.quantities[0].explicitUnit).toBe(unit ?? undefined);
+      expect(source.quantities[0].explicitUnitSiScale).toBe(unit === 'mm' ? 0.001 : undefined);
     });
   }
 

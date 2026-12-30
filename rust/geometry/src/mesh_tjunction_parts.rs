@@ -98,7 +98,10 @@ pub(super) fn keep_sliver_parts(
 /// Whether `a` comes before `b` by x, then y, then z, treating `-0.0` as `0.0`.
 #[inline]
 fn pos_lt(a: [f64; 3], b: [f64; 3]) -> bool {
-    a.partial_cmp(&b) == Some(Ordering::Less)
+    crate::cmp_f64_nan_last(a[0], b[0])
+        .then_with(|| crate::cmp_f64_nan_last(a[1], b[1]))
+        .then_with(|| crate::cmp_f64_nan_last(a[2], b[2]))
+        == Ordering::Less
 }
 
 /// Corner of the part farthest from `from`, breaking ties by largest position.

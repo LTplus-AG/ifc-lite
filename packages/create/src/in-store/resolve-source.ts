@@ -15,7 +15,7 @@
 
 import { EntityExtractor, effectiveStoreyId, propertyDefinitionsInModel, relatingValue, type IfcDataStore } from '@ifc-lite/parser';
 import { type IfcAttributeValue, type NewEntity, type StoreEditor } from '@ifc-lite/mutations';
-import { IfcTypeEnumFromString, isSpatialStructureType, recordSchemaOf, resolvedTypeName } from '@ifc-lite/data';
+import { IfcTypeEnumFromString, isSpatialStructureType, isStoreyLikeSpatialTypeName, recordSchemaOf, resolvedTypeName } from '@ifc-lite/data';
 import { asRef, createStyleEntityReader, refList } from './style-entity-reader.js';
 import type { SourceAttributes, SourceAssociation, Vec3 } from './duplicate.js';
 import { deletedDefinitions } from './deleted-definitions.js';
@@ -78,7 +78,9 @@ export function duplicateSourceStoreyId(store: IfcDataStore, sourceExpressId: nu
   // that original assignment only while the source and its route are still live.
   if (storeyId === null && store.sharedFile && spatialContext && !spatialContext.removedParent && !spatialContext.isDeleted(sourceExpressId)) {
     const original = effectiveStoreyId(store, sourceExpressId);
-    if (original !== undefined && !spatialContext.isDeleted(original)) storeyId = original;
+    if (original !== undefined && !spatialContext.isDeleted(original) && isStoreyLikeSpatialTypeName(spatialContext.typeName(original))) {
+      storeyId = original;
+    }
   }
   scope?.storeys.set(sourceExpressId, storeyId);
   return storeyId;

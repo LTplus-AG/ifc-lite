@@ -1,6 +1,6 @@
 ---
 "@ifc-lite/viewer": patch
-"@ifc-lite/create": patch
+"@ifc-lite/create": minor
 "@ifc-lite/mutations": minor
 ---
 
@@ -9,5 +9,7 @@ Someone who joined a shared room as an editor can now copy what was drawn in it,
 A grid drawn in a shared room stays visible in 3D after the room refreshes, and drawing snaps to its axes at the right place in files that are not in metres.
 
 `@ifc-lite/create`: the copy functions read the elements that a model rebuilt from a shared room has records of, `extractGridAxesForStorey` uses the length unit of the shared file for such a model, and `addStoreyInStore` writes `Elevation` in the shared file's native length unit.
+
+In a shared room, `copyProductInStore` and `copyBatchInStore` throw and roll back the whole operation if the source property and quantity sets and their entries exceed 50,000 in total. Each call starts with a fresh budget, including when it reuses the same editor.
 
 `@ifc-lite/mutations`: `StoreEditor.getSharedEntityRecord(id)` exposes one rebuilt room record for read-only relationship integrity checks.

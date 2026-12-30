@@ -8,8 +8,10 @@ import { copiedUnits } from './copied-quantity-unit.js';
 import type { CopyContext } from './copy-product.js';
 import { asRef, refList } from './style-entity-reader.js';
 
-/** Values one operation may write; an ordinary element has some dozens. */
+/** Count each non-predefined property set, quantity set and their entries before deduplication. */
 const MAX_SHARED_SET_WRITES = 50_000;
+// Both public copy paths use runAtomic. Each call forks a fresh draft editor,
+// shared by all products and transforms in that call, even on the same live editor.
 const writesByEditor = new WeakMap<StoreEditor, number>();
 
 /**

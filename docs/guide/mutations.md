@@ -1333,6 +1333,14 @@ conversion and placement composition also refuse nonfinite output atomically. Th
 its compound Undo
 batch and re-meshes returned products after success.
 
+For a model rebuilt from a shared room, `copyProductInStore` and
+`copyBatchInStore` also carry property and quantity sets stored on the source
+elements. Each call can process up to 50,000 entries across all copies. Each
+non-predefined property set, quantity set and each member counts once per copy,
+before checking which sets are already supplied by relationships. Exceeding
+the limit throws and rolls back the entire call. A later call on the same
+editor starts with a fresh budget.
+
 ### Physical command edits on loaded models
 
 The SDK's `bim.store` methods use the same atomic geometry edit cores as the

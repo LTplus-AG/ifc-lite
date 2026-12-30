@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
@@ -30,7 +30,7 @@ function fixture(t, { pending = true, second = false } = {}) {
   function commit(files) {
     for (const [path, contents] of Object.entries(files)) {
       if (contents === null) rmSync(join(cwd, path));
-      else writeFileSync(join(cwd, path), contents);
+      else { mkdirSync(dirname(join(cwd, path)), { recursive: true }); writeFileSync(join(cwd, path), contents); }
     }
     git('add', '.');
     git('commit', '-m', 'fixture');
@@ -81,7 +81,7 @@ echo "$RESPONSE"
   }
   const stub = join(dir, 'registry.mjs');
   writeFileSync(stub, `
-    const { ifcx = '7.0.0', runtime = '0.2.0', rust = '40.2.0', taken, offline } = JSON.parse(process.env.REGISTRY);
+    const { ifcx = '7.0.0', runtime = '0.2.0', rust = '40.2.0', taken, offline, bootstrap } = JSON.parse(process.env.REGISTRY);
     globalThis.fetch = async input => {
       if (offline) throw new Error('registry unavailable');
       const { origin, pathname } = new URL(input);
@@ -91,7 +91,8 @@ echo "$RESPONSE"
       }
       if (origin !== 'https://registry.npmjs.org') throw new Error('unexpected origin');
       if (path === '/-/package/@ifc-lite/param-runtime/dist-tags') return Response.json({ latest: runtime });
-      if (path === '/-/package/@ifc-lite/ifcx/dist-tags') return Response.json({ latest: ifcx });
+      if (path === '/-/package/@ifc-lite/ifcx/dist-tags') return Response.json(bootstrap ? { bootstrap: '0.0.0-bootstrap' } : { latest: ifcx });
+      if (path === '/@ifc-lite/ifcx/0.0.0-bootstrap' && bootstrap) return Response.json({ name: '@ifc-lite/ifcx', version: bootstrap });
       if (path === '/@ifc-lite/ifcx/7.1.0') return taken ? Response.json({ version: '7.1.0' }) : new Response(null, { status: 404 });
       throw new Error('unexpected path ' + path);
     };
@@ -104,7 +105,7 @@ echo "$RESPONSE"
     assert.equal(git('worktree', 'list', '--porcelain'), before);
     return result;
   }
-  return { check, squash, judge };
+  return { check, squash, judge, commit };
 }
 
 test('#14086 --judge rejects stale version inputs and accepts a clean squash', t => {
@@ -123,16 +124,52 @@ test('#15945 / #15951 admission checks the previous release, including unchanged
     '.changeset/first.md': null,
   });
   const [{ head }] = JSON.parse(response);
-  for (const registry of [
-    { ifcx: '6.0.0' }, { runtime: '0.1.0' }, { rust: '40.1.0' }, { offline: true }, { taken: true },
+  for (const [registry, remedy] of [
+    [{ ifcx: '6.0.0' }, /Remedy: Finish or reconcile the predecessor release on main/],
+    [{ runtime: '0.1.0' }, /Remedy: Finish or reconcile the predecessor release on main/],
+    [{ rust: '40.1.0' }, /Remedy: Finish or reconcile the predecessor release on main/],
+    [{ bootstrap: '0.0.1' }, /invalid npm bootstrap version for @ifc-lite\/ifcx: 0\.0\.1\. Remedy: Finish or reconcile the predecessor release on main/],
+    [{ offline: true }, /Remedy: Restore npm\/crates\.io registry access and re-run Version Packages PR freshness on main without rewriting the branch\./],
+    [{ taken: true }, /Remedy: Fix the Version Packages PR manifests and regenerate with valid, unused, advancing stable versions\./],
   ]) {
     const result = judge(head.sha, registry);
     assert.equal(result.status, 3, JSON.stringify(registry) + ': ' + result.stderr);
+    // @source-text-assertion-ok asserts on the spawned CLI's runtime stderr warning, not source text
+    assert.match(result.stderr, remedy, JSON.stringify(registry) + ': ' + result.stderr);
   }
   // A registry lag must not trigger regeneration or require a new commit to clear.
   check(response, false);
   const ready = judge(head.sha);
   assert.equal(ready.status, 0, ready.stderr);
+});
+
+test('#15945 / #15951 local manifest errors fail before registry calls with non-registry remedies', t => {
+  for (const [prFiles, expected] of [
+    [{ 'packages/ifcx/package.json': JSON.stringify({ name: '@ifc-lite/ifcx', version: '7.1.0-beta.1' }) }, /invalid public package version in version PR squash for @ifc-lite\/ifcx: 7\.1\.0-beta\.1\. Remedy: Fix the Version Packages PR manifests and regenerate/],
+    [{ 'packages/ifcx/package.json': JSON.stringify({ name: 'bad-name', version: '7.1.0' }) }, /invalid public package name in version PR squash: packages\/ifcx\/package\.json\. Remedy: Fix the Version Packages PR manifests and regenerate/],
+    [{ 'packages/ifcx/package.json': JSON.stringify({ version: '7.1.0' }) }, /invalid public package name in version PR squash: packages\/ifcx\/package\.json\. Remedy: Fix the Version Packages PR manifests and regenerate/],
+    [{ 'packages/ifcx/package.json': JSON.stringify({ name: '@ifc-lite/ifcx', version: { toString: null } }) }, /invalid public package version in version PR squash for @ifc-lite\/ifcx: object\. Remedy: Fix the Version Packages PR manifests and regenerate/],
+    [{ 'packages/ifcx/package.json': JSON.stringify({ name: '@ifc-lite/ifcx', version: '7.1.0' }), 'examples/babylonjs-viewer/package.json': 'null' }, /invalid package manifest in version PR squash: examples\/babylonjs-viewer\/package\.json\. Remedy: Fix the Version Packages PR manifests and regenerate/],
+  ]) {
+    const { squash, judge } = fixture(t);
+    const [{ head }] = JSON.parse(squash({ 'main.txt': 'unrelated' }, {
+      ...prFiles, '.changeset/first.md': null,
+    }));
+    const result = judge(head.sha, { offline: true });
+    assert.equal(result.status, 3, result.stderr);
+    // @source-text-assertion-ok asserts on the spawned CLI's runtime stderr warning, not source text
+    assert.match(result.stderr, expected, result.stderr);
+  }
+  const { squash, judge, commit } = fixture(t);
+  commit({ 'Cargo.toml': '[workspace.package]\nversion = "40.2.0-rc.1"\n' });
+  const [{ head }] = JSON.parse(squash({ 'main.txt': 'unrelated' }, {
+    'packages/ifcx/package.json': JSON.stringify({ name: '@ifc-lite/ifcx', version: '7.1.0' }),
+    '.changeset/first.md': null,
+  }));
+  const result = judge(head.sha, { offline: true });
+  assert.equal(result.status, 3, result.stderr);
+  // @source-text-assertion-ok asserts on the spawned CLI's runtime stderr warning, not source text
+  assert.match(result.stderr, /invalid Cargo\.toml workspace version on main: 40\.2\.0-rc\.1\. Remedy: Fix the invalid workspace package\.json or Cargo\.toml manifest on main/, result.stderr);
 });
 
 test('#14086 no pending changesets skips even the API read', t => {

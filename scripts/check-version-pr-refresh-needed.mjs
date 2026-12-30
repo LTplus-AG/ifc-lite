@@ -19,6 +19,13 @@ function stale(reason) {
   return true;
 }
 
+const BASELINE_REMEDIES = {
+  'main-input': 'Fix the invalid workspace package.json or Cargo.toml manifest on main, then refresh the Version Packages PR.',
+  target: 'Fix the Version Packages PR manifests and regenerate with valid, unused, advancing stable versions.',
+  predecessor: 'Finish or reconcile the predecessor release on main (or complete first-publication bootstrap) without retrying a superseded release; a successful push-triggered Release run rechecks automatically.',
+  registry: 'Restore npm/crates.io registry access and re-run Version Packages PR freshness on main without rewriting the branch.',
+};
+
 // Both workflows evaluate the same pair using main's checker, never PR code.
 async function assess(root, head, judge = false) {
   if (typeof head !== 'string' || !/^[0-9a-f]{40}$/.test(head)) return stale('Invalid version PR head');
@@ -48,7 +55,9 @@ async function assess(root, head, judge = false) {
           await checkReleaseBaseline(root, scratch);
         } catch (error) {
           process.exitCode = 3;
-          return stale('Release baseline unavailable: ' + error.message);
+          const message = error?.message ?? String(error);
+          const remedy = BASELINE_REMEDIES[error?.baselineClass] ?? BASELINE_REMEDIES.registry;
+          return stale(`Release baseline unavailable: ${message}. Remedy: ${remedy}`);
         }
       }
       return false;

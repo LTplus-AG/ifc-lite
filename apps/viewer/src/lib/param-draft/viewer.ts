@@ -7,12 +7,14 @@ import { subscribeWorkflowModelReads } from '@/lib/flow/run-session';
 import { useViewerStore } from '@/store';
 import { dataMutationPermission, subscribeLayerPublish } from '@/store/mutation-permission';
 import { createDraftActions } from './actions.js';
-import { createDraftHost } from './host.js';
+import { createDraftHost, type DraftHost } from './host.js';
+import { loadedSources } from './loaded-source.js';
 
 /** The owner of this session must dispose it when finished. Importing this module starts no session. */
-export function createViewerDraftActions() {
+export function createViewerDraftActions(createHost: () => DraftHost = () => createDraftHost(ifcxParamEvaluator)) {
   return createDraftActions({
     getState: useViewerStore.getState,
+    loadedSource: store => loadedSources.get(store),
     subscribe(listener) {
       const off = [useViewerStore.subscribe(listener), subscribeLayerPublish(listener), subscribeWorkflowModelReads(listener)];
       return () => { for (const unsubscribe of off) unsubscribe(); };
@@ -21,5 +23,5 @@ export function createViewerDraftActions() {
       const access = dataMutationPermission(useViewerStore.getState(), modelId);
       return access.allowed ? undefined : access.reason;
     },
-  }, () => createDraftHost(ifcxParamEvaluator));
+  }, createHost);
 }

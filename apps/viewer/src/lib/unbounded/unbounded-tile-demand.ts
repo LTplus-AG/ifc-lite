@@ -197,7 +197,7 @@ export class TileDemand {
     parts.splice(parts.findIndex(part => part.tileId === tile.tileId) + 1, 0, other);
     this.parts.set(first, parts).set(other.tileId, parts);
     this.split.set(tile.tileId, productIds.slice(0, half)).set(other.tileId, productIds.slice(half));
-    this.places.split(tile, other, first);
+    this.places.split(tile, other, first); this.missing.forget(tile.tileId);
     // A split continues the same search. Refund its slot unless a view change or upload already reset the budget.
     if (this.placing === tile.tileId && this.placedInVain) this.placedInVain--;
     this.attempted.delete(tile.tileId);
@@ -254,6 +254,7 @@ export class TileDemand {
       this.places.couldNotRead(id);
     }).finally(() => {
       this.running.delete(id);
+      if (this.resident.has(id) || this.unread.has(id) || this.excluded.has(id)) this.missing.forget(id);
       if (job === this.place) this.placing = undefined;
       this.pump();
       if (!signal.aborted) unshown?.judge(this.places.unplaced, this.split, !this.running.size);
@@ -271,7 +272,6 @@ export class TileDemand {
 
   private setPlace(tile: UnboundedTileMeta, payload: UnboundedTilePayload): void {
     const parts = this.parts.get(tile.tileId) ?? [tile];
-    this.proxies.sample(tile, payload);
     this.places.set(tile, parts[0]!, payload);
     this.missing.viewChanged();
     for (const part of parts) if (part !== tile) this.attempted.delete(part.tileId);
@@ -281,8 +281,8 @@ export class TileDemand {
   private cannotEvictWanted(id: number): boolean { return this.stability.isOutside(id) && !this.priorityIds.has(id); }
 
   /** Upload in place of less important tiles, as soon as the GPU has freed their memory. */
-  private async upload(id: number, payload: UnboundedTilePayload): Promise<boolean> {
-    const { layer, signal } = this.options;
+  private async upload(tile: UnboundedTileMeta, payload: UnboundedTilePayload): Promise<boolean> {
+    const { layer, signal } = this.options, id = tile.tileId;
     let left = false, done = false, refusedByRoom = false;
     try {
       while (this.wanted(id)) {
@@ -304,9 +304,8 @@ export class TileDemand {
         const beside = [...this.resident].filter(key => !spare.includes(key)), { changes } = this.sizes;
         this.stability.enterWaitingRoom(id);
         if (await awaitMemoryFreed(() => layer.memoryFreed(), signal)) continue;
-        refusedByRoom = layer.isFull();
-        if (refusedByRoom && this.wanted(id)) this.proxies.refused(id);
-        refusedByRoom ||= offscreen && beside.length > 0;
+        refusedByRoom = layer.isFull() || (offscreen && beside.length > 0);
+        if (refusedByRoom && this.wanted(id)) { this.proxies.refused(id); this.missing.noRoom(tile, payload); }
         if (refusedByRoom) this.sizes.refuse(id, beside, changes);
         break;
       }
@@ -349,7 +348,7 @@ export class TileDemand {
       if (!signal.aborted && this.split.has(id) && !this.excluded.has(id)) this.attempted.delete(id);
       return;
     }
-    if (await this.upload(id, ready.payload)) onUpload(ready.payload);
+    if (await this.upload(tile, ready.payload)) onUpload(ready.payload);
     else if (!signal.aborted && this.split.has(id) && !this.wanted(id) && !this.unread.has(id)) this.attempted.delete(id);
     if (!signal.aborted && this.split.has(id) && this.places.drawable(tile, this.parts.get(id), ready.payload)) this.rankAgain();
     // Also without room, for the next view. decodeTilePayload owns its page data, so the encoded bytes can move.
@@ -392,6 +391,7 @@ export class TileDemand {
       return;
     }
     this.sizes.set(id, this.productsIn(tile), tilePoolBytes(payload));
+    this.proxies.sample(tile, payload, this.parts.get(id)?.[0]?.tileId, this.targets, this.running);
     const measured = (!part || this.placing === id) && this.places.drawable(tile, this.parts.get(id), payload);
     if (this.places.isOpen(tile)) this.setPlace(tile, payload);
     else if (measured) this.rankAgain();

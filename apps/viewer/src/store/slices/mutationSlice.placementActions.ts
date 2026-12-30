@@ -21,6 +21,7 @@ import { remeshGridPlacementAfterCommit } from './mutation-grid-remesh';
 import { formatPlacementRefusal, notifyLeftBehindFollowers, presentEntityRotation, rotateStepEntity, writeOwnedPosition, writeOwnedTranslation } from './mutation-rotate-entity.js';
 import { composedDisplayOrigin, directionInLocalFrame, pointInLocalFrame, resolveHungDisplayFrame, resolveHungRotationRef } from './mutation-placement-frame.js';
 import { publishMove } from './mutation-room-history.js';
+import { recordRoomMove } from './mutation-room-move-record.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { asExpressIdRef, readPlacementAttributes } from '@/lib/placement-core.js';
@@ -90,7 +91,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       // Route the move through the collab doc (`usd::xformop`) instead, which
       // syncs to peers and moves the local mesh. Returns false outside a room.
       const [rx, ry, rz] = moveInModelAxes(get(), modelId, expressId, delta);
-      if (get().collabTranslateEntity(modelId, expressId, [rx, 0 - rz, ry])) {
+      if (recordRoomMove(get, set, modelId, expressId, () => get().collabTranslateEntity(modelId, expressId, [rx, 0 - rz, ry]), batchId)) {
         return { ok: true, newCoordinates: delta };
       }
       return refused(refusal('notices.edit.placementChain'));
@@ -197,7 +198,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
         if (delta[0] === 0 && delta[1] === 0 && delta[2] === 0) {
           return { ok: true, newCoordinates: current.location };
         }
-        if (get().collabTranslateEntity(modelId, expressId, delta)) {
+        if (recordRoomMove(get, set, modelId, expressId, () => get().collabTranslateEntity(modelId, expressId, delta))) {
           return { ok: true, newCoordinates: position };
         }
       }
@@ -310,7 +311,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     }
     // No STEP rotation chain (recipient's IFCX-reconstructed store): rotate via
     // the collab doc, which syncs + live-rotates the local mesh.
-    if (get().collabRotateEntity(modelId, expressId, deltaYaw)) {
+    if (recordRoomMove(get, set, modelId, expressId, () => get().collabRotateEntity(modelId, expressId, deltaYaw))) {
       notifySkippedRoomRotation(api, modelId, expressId);
       return { ok: true, newYawZ: deltaYaw };
     }

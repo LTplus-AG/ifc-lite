@@ -8,7 +8,7 @@ import type { StoreApi } from 'zustand';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
 import { hostedHistory } from '@/lib/collab/room-hosted';
 import type { ViewerState } from '../index.js';
-import { bottomGapLike, clearGap, gapOver } from './mutation-history-gap.js';
+import { bottomGapLike, resumeGapSteps } from './mutation-history-gap.js';
 import { fileLike, moveChangeSetEntries } from './mutation-history-record.js';
 import { modelEditTarget } from './mutation-modelling-records.js';
 
@@ -86,8 +86,7 @@ export function restoreHeldCreations(api: StoreApi<ViewerState>, modelId: string
     while (next && index > 0 && tags.get(stack[index - 1].id) === next) index--;
     const resumedIds = new Set(batch.records.map(({ step }) => step.id));
     const beneath: Mutation | readonly Mutation[] = index > 0 ? stack[index - 1] : stack;
-    const gap = gapOver(beneath);
-    if (gap?.reason === 'changed' && gap.command && resumedIds.has(gap.command.id)) clearGap(beneath);
+    resumeGapSteps(beneath, resumedIds, steps.at(-1)!);
     stack.splice(index, 0, ...steps);
     resumed.push(...steps);
   }

@@ -259,12 +259,13 @@ export function elementActions(
  * The step of an action from its own edits, in the order that they are undone (`after` is in effect) or redone in;
  * null when it cannot be told or replayed as a whole.
  */
-function stepFrom(action: readonly Mutation[], side: Side, context: ElementContext): ElementStep | 'changed' | null {
+export function stepFrom(action: readonly Mutation[], side: Side, context: ElementContext, prior?: ElementStep): ElementStep | 'changed' | null {
   const { old, from, session, elements, removedOf } = context;
-  const made = new Set<string>(), gone = new Set<string>(), passing = new Set<string>();
-  const ids = new Map<string, number>(), slots = new Map<string, ElementSlot>(), createdList = new Map<string, unknown>();
+  const made = new Set(prior?.made), gone = new Set(prior?.gone), passing = new Set<string>();
+  const ids = new Map(prior?.ids), slots = new Map<string, ElementSlot>(), createdList = new Map(prior?.lists);
+  for (const slot of prior?.slots ?? []) slots.set(`${slot.path}\0${slot.name}`, slot);
   const forward = side === 'after' ? [...action].reverse() : action;
-  const moves = batchTreeMoves(forward, session);
+  const moves = batchTreeMoves(forward, session, prior?.moves);
   if (!moves) return 'changed';
   for (const mutation of forward) {
     const { type, entityId } = mutation, path = pathForEntity(from, entityId);
@@ -308,7 +309,7 @@ function stepFrom(action: readonly Mutation[], side: Side, context: ElementConte
   for (const { path } of slots.values()) {
     if (childListOf(classIn(elements.attributes(path)))) relations.add(ids.get(path)!);
   }
-  return { made: [...made], gone: [...gone], slots: [...slots.values()], moves, lists, ids, meshes: new Map(), relations };
+  return { made: [...made], gone: [...gone], slots: [...slots.values()], moves, lists, ids, meshes: new Map(prior?.meshes), relations };
 }
 
 /** Whether any leaving container still holds elements that this step neither removes nor moves out, in simulated room state. */

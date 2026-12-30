@@ -13,13 +13,41 @@
  */
 
 import type { Mutation } from '@ifc-lite/mutations';
+import { operationLike } from '@/lib/model-placement/operation-order.js';
 
-export interface Gap {
+interface MissingStep {
   /** Someone else changed the same value, or the rebuilt model has no way back over this kind of step. */
   reason: 'changed' | 'rebuilt';
-  /** The newest of the steps that are gone, for its place among the other operations. */
-  command?: Mutation;
+  /** Its place among the other operations. */
+  command?: Pick<Mutation, 'id' | 'timestamp'>;
 }
+/** The newest missing step orders the notice. A held action may later return without the others. */
+export interface Gap extends MissingStep {
+  older?: readonly MissingStep[];
+}
+
+export class MissingSteps {
+  private readonly steps: MissingStep[] = [];
+
+  add(gap: Gap | undefined): void {
+    if (!gap) return;
+    // Retain ordering and identity, never a discarded set snapshot or mesh graph.
+    const command = gap.command && { id: gap.command.id, timestamp: gap.command.timestamp };
+    if (command && gap.command) operationLike(command, gap.command);
+    this.steps.push({ reason: gap.reason, command });
+    for (const older of gap.older ?? []) this.steps.push(older);
+  }
+
+  /** Above this survivor, combine newly lost steps with those already missing immediately above it. */
+  mark(beneath: Mutation | Stack, existing: Gap | undefined): void {
+    if (!this.steps.length) return;
+    this.add(existing);
+    const [newest, ...older] = this.steps;
+    markGap(beneath, older.length ? { ...newest, older } : newest);
+    this.steps.length = 0;
+  }
+}
+
 type Stack = readonly Mutation[];
 
 const gaps = new WeakMap<Mutation | Stack, Gap>();
@@ -28,7 +56,8 @@ const splits = new WeakSet<Mutation>();
 
 /** Mark the step beneath each one of `stack` that `ended` takes out whole. A step that keeps a part is still offered. */
 export function markGaps(stack: Stack, ended: ReadonlySet<Mutation>, tags: ReadonlyMap<string, string>): void {
-  let gap: Gap | undefined, split = false;
+  const missing = new MissingSteps();
+  let split = false;
   for (let end = stack.length - 1; end >= 0;) {
     const tag = tags.get(stack[end].id);
     let start = end;
@@ -40,16 +69,13 @@ export function markGaps(stack: Stack, ended: ReadonlySet<Mutation>, tags: Reado
     for (let index = end; index >= start; index--) {
       const mutation = stack[index];
       if (!ended.has(mutation)) {
-        if (gap) { gaps.set(mutation, gap); splits.add(mutation); }
-        else if (split) splits.add(mutation);
-        gap = undefined;
+        missing.mark(mutation, gaps.get(mutation));
+        if (split) splits.add(mutation);
         split = false;
       } else {
         if (splits.has(mutation)) split = true;
-        if (!partly || gaps.has(mutation)) {
-          const over = gaps.get(mutation);
-          gap ??= over ? { ...over, command: over.command ?? mutation } : { reason: 'changed', command: mutation };
-        }
+        missing.add(gaps.get(mutation));
+        if (!partly) missing.add({ reason: 'changed', command: mutation });
       }
     }
     end = start - 1;
@@ -77,9 +103,20 @@ export function markGap(beneath: Mutation | Stack, gap: Gap): void {
   if ('id' in beneath) splits.add(beneath);
 }
 
-/** Clear a gap mark that is no longer missing (such as a held hosted creation that returned). */
-export function clearGap(beneath: Mutation | Stack): void {
+/** A returning creation accounts only for its own records, even if another step vanished beneath it. */
+export function resumeGapSteps(beneath: Mutation | Stack, resumed: ReadonlySet<string>, top: Mutation): void {
+  const gap = gaps.get(beneath);
+  if (!gap) return;
+  const newer = new MissingSteps(), older = new MissingSteps();
+  let side = newer;
+  for (const { command, reason } of [gap, ...(gap.older ?? [])]) {
+    if (command && resumed.has(command.id)) side = older;
+    else side.add({ command, reason });
+  }
+  if (side === newer) return;
   gaps.delete(beneath);
+  older.mark(beneath, undefined);
+  newer.mark(top, undefined);
 }
 
 /** The step that is gone above the top of `stack`. */

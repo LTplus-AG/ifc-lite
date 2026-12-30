@@ -16,7 +16,7 @@ import { replayPropertyMutation, replayQuantityMutation, type MutablePropertyVie
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { declaredInRoom, RoomSetReader, sameMembers, type RoomMember, type RoomMembers } from '@/lib/collab/room-set-values.js';
 import type { ModelEditTarget } from './mutation-modelling-records.js';
-import { undoPropertyEdit } from './mutation-property-undo.js';
+import { restoreHistoryOverlay, undoPropertyEdit } from './mutation-property-undo.js';
 import { deleteQuantityAgain } from './mutation-quantity-alone.js';
 
 type Side = 'before' | 'after';
@@ -35,7 +35,7 @@ const REPLAYED: ReadonlySet<Mutation['type']> = new Set([
 
 function replay(view: MutablePropertyView, mutation: Mutation, direction: 'undo' | 'redo'): void {
   const { type, entityId, psetName, propName, setOverlay } = mutation;
-  if (setOverlay) view.restoreSetOverlay(setOverlay[direction === 'undo' ? 'before' : 'after']);
+  if (setOverlay) restoreHistoryOverlay(view, setOverlay[direction === 'undo' ? 'before' : 'after'], propName);
   else if (type === 'DELETE_QUANTITY' && direction === 'redo') deleteQuantityAgain(view, entityId, psetName!, propName!);
   else if (type.includes('QUANTITY')) replayQuantityMutation(view, mutation, direction, true);
   else if (direction === 'undo') undoPropertyEdit(view, mutation);

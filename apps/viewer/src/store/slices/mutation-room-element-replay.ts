@@ -124,7 +124,8 @@ export function moveTargetsAvailable(
   const [leaving, coming] = to === 'before' ? [step.made, step.gone] : [step.gone, step.made];
   const leavingSet = new Set(leaving), comingSet = new Set(coming);
   return step.moves.every((move) => {
-    if (leavingSet.has(move.child)) return false;
+    // Redo moves the wall before deleting it. Undo restores it before reversing that edge.
+    if (to === 'before' && leavingSet.has(move.child)) return false;
     const target = to === 'before' ? move.from : move.to;
     if (target === null) return true;
     if (leavingSet.has(target)) return false;
@@ -142,10 +143,11 @@ export function hasSide(
   listOf: (path: string) => unknown,
 ): boolean {
   const [there, absent] = side === 'after' ? [step.made, step.gone] : [step.gone, step.made];
+  const absentPaths = new Set(absent);
   return there.every(has) && absent.every((path) => !has(path) || isPart(path))
     && there.every((path) => !step.lists.has(path) || sameWire(listOf(path), step.lists.get(path)))
     && step.slots.every((slot) => has(slot.path) && holds(slot, slot[side]))
-    && step.moves.every((move) => moveHolds(move, side, holdersOf, has));
+    && step.moves.every((move) => (absentPaths.has(move.child) && !has(move.child)) || moveHolds(move, side, holdersOf, has));
 }
 
 /** The record that `copy` was, for the model on screen; null when its class is not known. */

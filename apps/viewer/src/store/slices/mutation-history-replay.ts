@@ -25,7 +25,8 @@ import { inverseMutationTargets, markReverted, pruneInverseMutationTargets } fro
 import { newMutationBatchId, withMutationBatchTags } from './mutation-batch-tags.js';
 import { remeshForBatch } from '@/lib/remesh/remesh-registry.js';
 import { bottomGapLike, clearSplit, markSplit, splitOver, takeGap } from './mutation-history-gap.js';
-import { moveChangeSetEntries, recordHistory } from './mutation-history-record.js';
+import { moveChangeSetEntries } from './mutation-history-record.js';
+import { recordRoomBatch } from './mutation-room-batch.js';
 import { isGeorefMutation } from './mutation-history-prune.js';
 import { applyMapConversionOrigin, getGeorefFieldOrigin, previousGeorefValue, type MapConversionField } from './georef-explicit-notes.js';
 import { getModelForRef, isLegacyMutationRef } from '@/sdk/adapters/model-compat';
@@ -378,13 +379,11 @@ export function recordMutationBatch(
   if (mutations.length === 0) return null;
   const batchId = continuing ?? newMutationBatchId();
   set((s) => {
-    // `recordHistory` always copies the stack: `withPlacementHistory` tells a
-    // new operation from a replayed one by comparing the new top against the
-    // PREVIOUS stack, so appending in place would hide this chunk from it.
+    // Keep a fresh stack so placement history can distinguish an append from a replay.
     let tags = s.mutationBatchTags;
     if (continuing !== undefined && batchOwned.get(tags) === batchId) for (const m of mutations) tags.set(m.id, batchId);
     else batchOwned.set(tags = withMutationBatchTags(tags, mutations.map((m) => m.id), batchId), batchId);
-    return { ...recordHistory(s, modelId, mutations), mutationBatchTags: tags };
+    return { ...recordRoomBatch(s, modelId, mutations, tags, continuing), mutationBatchTags: tags };
   });
   return batchId;
 }

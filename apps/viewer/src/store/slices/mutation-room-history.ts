@@ -153,9 +153,9 @@ export function publishedTreeMoves(mutation: Mutation, session: Session): readon
 
 /** Each commit shares one move array among its mutations. A batch can span
  * several commits, but a rebuilt step sees only the two ends of each path. */
-export function batchTreeMoves(forward: readonly Mutation[], session: Session): RoomTreeEdgeMove[] | null {
+export function batchTreeMoves(forward: readonly Mutation[], session: Session, previous: readonly RoomTreeEdgeMove[] = []): RoomTreeEdgeMove[] | null {
   const seen = new Set<readonly RoomTreeEdgeMove[]>();
-  const byChild = new Map<string, RoomTreeEdgeMove>();
+  const byChild = new Map(previous.map(move => [move.child, move]));
   for (const mutation of forward) {
     const moves = publishedTreeMoves(mutation, session);
     if (!moves || seen.has(moves)) continue;
@@ -271,8 +271,16 @@ function publishStep(state: ViewerState, modelId: string, mutation: Mutation, ed
     );
     return true;
   }
-  if (mutation.type === 'CREATE_PROPERTY_SET' || mutation.type === 'DELETE_PROPERTY_SET'
-    || (mutation.setOverlay && psetName && mutation.type.includes('PROPERTY'))) {
+  if (mutation.setOverlay && psetName && propName && mutation.setOverlay.before.kind === 'property') {
+    // A unit edit uses a whole-set mask locally. Publish only its member, never carried siblings.
+    const property = state.getMutationView(modelId)?.getForEntity(entityId, undefined, { asked: name => name === psetName })
+      .flatMap(set => set.properties).find(p => p.name === propName);
+    if (!property) return state.mirrorPropertyDelete(modelId, entityId, psetName, propName) !== false;
+    const types = direction === 'undo' ? edit.inverse : edit.forward;
+    return state.mirrorPropertyEdit(modelId, entityId, psetName, propName, property.value,
+      types?.type ?? property.type, types?.dataType ?? property.dataType) !== false;
+  }
+  if (mutation.type === 'CREATE_PROPERTY_SET' || mutation.type === 'DELETE_PROPERTY_SET') {
     if (psetName && direction === 'undo' && edit.setBefore) state.mirrorPropertySet(modelId, entityId, psetName, edit.setBefore);
     else if (psetName) state.mirrorPropertySet(modelId, entityId, psetName);
     return true;

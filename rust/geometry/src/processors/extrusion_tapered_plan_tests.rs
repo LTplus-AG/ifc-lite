@@ -292,3 +292,24 @@ fn both_ends_share_one_composite_budget() {
         (2000, Some(2000))
     );
 }
+
+/// #15208: the start and end of a taper share one shift. A distant start may
+/// not round a thin end near the origin so coarsely that it loses its width.
+#[test]
+fn a_distant_start_does_not_erase_a_thin_near_end_15208() {
+    let source = "#1=IFCRECTANGLEPROFILEDEF(.AREA.,$,#11,1.,1.);
+#2=IFCRECTANGLEPROFILEDEF(.AREA.,$,#21,0.00002,1.);
+#3=IFCDIRECTION((0.,0.,1.));
+#4=IFCCARTESIANPOINT((-1.,0.,0.));
+#5=IFCAXIS2PLACEMENT3D(#4,$,$);
+#6=IFCEXTRUDEDAREASOLIDTAPERED(#1,#5,#3,1.,#2);
+#10=IFCCARTESIANPOINT((1023.50001,0.));
+#11=IFCAXIS2PLACEMENT2D(#10,$);
+#20=IFCCARTESIANPOINT((1.,0.));
+#21=IFCAXIS2PLACEMENT2D(#20,$);";
+    let mesh = lower(source).unwrap().evaluate().unwrap();
+    let top = || mesh.positions.chunks_exact(3).filter(|p| p[2] == 1.).map(|p| p[0]);
+    let (low, high) = (top().fold(f32::MAX, f32::min), top().fold(f32::MIN, f32::max));
+    let width = f64::from(high) - f64::from(low);
+    assert!((width - 0.00002).abs() <= f64::from(1_f32.next_up() - 1.), "{low}..{high}");
+}

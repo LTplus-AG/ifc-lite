@@ -7,6 +7,7 @@
 
 use crate::{
     extrusion::{apply_transform, extrude_regions},
+    processors::extrusion_frame::center_returned_profiles,
     profile::Profile2D,
     profiles::ProfileProcessor,
     Error, Mesh, Result, TessellationQuality, Vector3,
@@ -14,7 +15,7 @@ use crate::{
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 use nalgebra::Matrix4;
 
-/// Raw file-unit regions and production-decoded parameters, before unit scale,
+/// File-unit regions and their matching placement, before unit scale,
 /// object/mapping placement or RTC publication. Source IDs retain attribution.
 /// Empty profiles short-circuit before direction/depth/Position admission.
 #[derive(Debug, Clone)]
@@ -64,12 +65,15 @@ pub(super) fn lower(
     let super::super::extrusion_params::ExtrusionParams {
         direction,
         depth,
-        position,
+        mut position,
     } = super::super::extrusion_params::ExtrusionParams::decode(
         entity,
         decoder,
         "ExtrudedAreaSolid",
     )?;
+    if let Some(frame) = &mut position {
+        center_returned_profiles(regions.iter_mut().collect(), frame);
+    }
     Ok(ExtrusionPlan::Regions {
         source_id: entity.id,
         profile_id: profile.id,

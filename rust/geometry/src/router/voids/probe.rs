@@ -6,6 +6,7 @@
 
 use super::{GeometryRouter, RectParam};
 use crate::placement::Axis2Placement;
+use crate::processors::extrusion_frame::center_returned_profiles;
 use crate::profile::Profile2D;
 use crate::profiles::ProfileProcessor;
 use crate::{Error, Mesh, Point3, Result, Vector3};
@@ -292,7 +293,7 @@ impl GeometryRouter {
         let profile_entity = decoder.resolve_ref(solid.attr(slot::IfcExtrudedAreaSolid::SWEPT_AREA)?).ok()??;
         // The 2D path re-extrudes ONE outer ring with holes; a composite of
         // several disjoint areas (#7685) defers to the 3D path.
-        let [profile] = <[_; 1]>::try_from(
+        let [mut profile] = <[_; 1]>::try_from(
             ProfileProcessor::new(self.schema.clone())
                 .process_regions(&profile_entity, decoder, self.tessellation_quality())
                 .ok()?,
@@ -313,7 +314,9 @@ impl GeometryRouter {
             return None;
         }
         let dir_sign = if dir_local.z >= 0.0 { 1.0 } else { -1.0 };
-        let solid_pos = sweep::position(&solid, decoder)?;
+        let mut solid_pos = sweep::position(&solid, decoder)?;
+        // The re-extrusion rounds to f32 like the solid's own mesh (#15208).
+        center_returned_profiles(vec![&mut profile], &mut solid_pos);
         Some(ExtrudedSolidInfo {
             profile,
             depth,

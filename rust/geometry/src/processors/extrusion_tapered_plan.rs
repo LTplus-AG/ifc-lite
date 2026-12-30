@@ -5,7 +5,7 @@
 
 use crate::{
     extrusion::{apply_transform, extrude_profile_lofted, extrude_regions},
-    processors::extrusion::extrusion_local_transform,
+    processors::{extrusion::extrusion_local_transform, extrusion_frame::center_returned_profiles},
     profile::Profile2D,
     profiles::{is_walk_refusal, ProfileProcessor},
     Error, Mesh, Result, TessellationQuality, Vector3,
@@ -48,7 +48,7 @@ pub(super) fn lower(
     let crate::processors::extrusion_params::ExtrusionParams {
         direction,
         depth,
-        position,
+        mut position,
     } = crate::processors::extrusion_params::ExtrusionParams::decode(
         entity,
         decoder,
@@ -60,7 +60,7 @@ pub(super) fn lower(
     // still renders rather than dropping geometry entirely. A refusal of the
     // profile walk itself (the solid's composite budget, the nesting cap, a
     // program stop) is not an unreadable profile: it refuses the solid.
-    let end_regions_opt =
+    let mut end_regions_opt =
         match entity.get(slot::IfcExtrudedAreaSolidTapered::END_SWEPT_AREA.index()) {
             Some(attr) if !attr.is_null() => match decoder.resolve_ref(attr)? {
                 Some(end_entity) => {
@@ -78,6 +78,10 @@ pub(super) fn lower(
             _ => None,
         };
 
+    if let Some(frame) = &mut position {
+        let ends = end_regions_opt.iter_mut().flatten();
+        center_returned_profiles(start_regions.iter_mut().chain(ends).collect(), frame);
+    }
     Ok(TaperedExtrusionPlan::Regions {
         start_regions,
         end_regions: end_regions_opt,

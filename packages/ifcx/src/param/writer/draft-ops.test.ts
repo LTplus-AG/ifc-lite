@@ -54,23 +54,23 @@ it('refuses a storey whose placement overflows in the file frame', () => {
   assert.throws(() => viewParamDraft({ stack }, []), { name: 'ParamWriteError', code: 'unsupported' });
 });
 
-it('refuses a move when the object placement overflows in its space', () => {
+it('refuses a move when the object placement overflows in its space', async () => {
   const stack = [base, room, file([{ path: 'room', attributes: far }, { path: 'a', attributes: far }])];
-  assert.throws(() => applyParamDraftOps({ stack }, [move]), refused(0, 'unsupported'));
+  await assert.rejects(() => applyParamDraftOps({ stack }, [move]), refused(0, 'unsupported'));
 });
 
-it('does not treat overflow between two parent spaces as a direct storey placement', () => {
+it('does not treat overflow between two parent spaces as a direct storey placement', async () => {
   const stack = [base, room, file([
     { path: 'room', attributes: far, children: { Shelf: 'inner' } },
     { path: 'inner', attributes: far, children: { Shelf: 'a' } },
   ])];
-  assert.throws(() => applyParamDraftOps({ stack }, [move]), refused(0, 'unsupported'));
+  await assert.rejects(() => applyParamDraftOps({ stack }, [move]), refused(0, 'unsupported'));
 });
 
-it('ifcx-param#95 converts a move in the storey frame back to the space, leaving rotation and siblings alone', () => {
+it('ifcx-param#95 converts a move in the storey frame back to the space, leaving rotation and siblings alone', async () => {
   const stack = [base, room];
   const snapshot = structuredClone(stack);
-  const result = applyParamDraftOps({ stack }, [move]);
+  const result = await applyParamDraftOps({ stack }, [move]);
   assert.deepEqual(result.nodes, [{ path: 'a', attributes: { [ATTR.TRANSFORM]: frame(2, 99, 3) } }]);
   assert.deepEqual(Object.keys(result.schemas), [ATTR.TRANSFORM]);
   const view = viewParamDraft({ stack, draft: result.layer }, ['a']);
@@ -82,9 +82,9 @@ it('ifcx-param#95 converts a move in the storey frame back to the space, leaving
   assert.deepEqual(stack, snapshot);
 });
 
-it('ifcx-param#95 moves between storeys without overwriting an existing edge and composes the returned layer', () => {
+it('ifcx-param#95 moves between storeys without overwriting an existing edge and composes the returned layer', async () => {
   const stack = [base, room];
-  const result = applyParamDraftOps({ stack }, [
+  const result = await applyParamDraftOps({ stack }, [
     { op: 'move', path: 'a', storey: 'first' },
     { op: 'move', path: 'a', rotation: 180 },
   ]);
@@ -96,11 +96,11 @@ it('ifcx-param#95 moves between storeys without overwriting an existing edge and
   assert.deepEqual([a.storey, a.position, a.rotation], ['first', [100, 10, 0], 180]);
 });
 
-it('ifcx-param#95 uses the full state for a delta, and preserves unrelated draft opinions and null masks', () => {
+it('ifcx-param#95 uses the full state for a delta, and preserves unrelated draft opinions and null masks', async () => {
   const stack = [base];
   const draft: IfcxNode[] = [{ path: 'a', attributes: { comment: 'pending', hidden: null } }, { path: 'wall', attributes: { note: 'keep' } }];
-  const fromLayer = applyParamDraftOps({ stack, draft }, [move]);
-  const fromState = applyParamDraftOps({ stack, state: file([...base.data, ...draft]) }, [move]);
+  const fromLayer = await applyParamDraftOps({ stack, draft }, [move]);
+  const fromState = await applyParamDraftOps({ stack, state: file([...base.data, ...draft]) }, [move]);
   assert.deepEqual(fromState.nodes, fromLayer.nodes);
   assert.deepEqual(fromState.layer, []);
   assert.equal(fromLayer.layer.length, 2);
@@ -108,11 +108,11 @@ it('ifcx-param#95 uses the full state for a delta, and preserves unrelated draft
   assert.deepEqual(fromLayer.layer.find(node => node.path === 'a')?.attributes, {
     ...draft[0].attributes, [ATTR.TRANSFORM]: frame(1, 2, 3),
   });
-  assert.throws(() => applyParamDraftOps({ stack, state: base, draft }, [move]), refused(0, 'invalid'));
+  await assert.rejects(() => applyParamDraftOps({ stack, state: base, draft }, [move]), refused(0, 'invalid'));
 });
 
-it('ifcx-param#95 deleting one occurrence preserves a shared bake after recomposition', () => {
-  const result = applyParamDraftOps({ stack: [base] }, [remove]);
+it('ifcx-param#95 deleting one occurrence preserves a shared bake after recomposition', async () => {
+  const result = await applyParamDraftOps({ stack: [base] }, [remove]);
   assert.deepEqual(result.nodes, [{ path: 'a', attributes: { [IFCLITE_ATTR.DELETED]: true }, children: { Body: null } }]);
   const scene = composeIfcx(file([...base.data, ...result.layer]));
   assert.equal(scene.has('a'), false);
@@ -121,40 +121,41 @@ it('ifcx-param#95 deleting one occurrence preserves a shared bake after recompos
   assert.deepEqual(result.removed, []);
 });
 
-it('ifcx-param#95 a draft-only bake is removed only with its last occurrence', () => {
+it('ifcx-param#95 a draft-only bake is removed only with its last occurrence', async () => {
   const stack = [file(levels)];
-  const first = applyParamDraftOps({ stack, draft: objects }, [remove]);
+  const first = await applyParamDraftOps({ stack, draft: objects }, [remove]);
   assert.deepEqual(first.removed, ['a']);
-  const last = applyParamDraftOps({ stack, draft: first.layer }, [{ op: 'delete', path: 'b' }]);
+  const last = await applyParamDraftOps({ stack, draft: first.layer }, [{ op: 'delete', path: 'b' }]);
   assert.deepEqual(last.removed.sort(), ['b', 'shape']);
   assert.deepEqual(last.layer, []);
 });
 
-it('ifcx-param#95 refuses a stale batch on entry and before returning changes, and discards an invalid batch', () => {
+it('ifcx-param#95 refuses a stale batch on entry and before returning changes, and discards an invalid batch', async () => {
   const stack = [base];
   const snapshot = structuredClone(stack);
-  assert.throws(() => applyParamDraftOps({ stack, isCurrent: () => false }, [remove]), refused(0, 'stale'));
+  await assert.rejects(() => applyParamDraftOps({ stack, isCurrent: () => false }, [remove]), refused(0, 'stale'));
   let current = true;
-  const isCurrent = () => { const wasCurrent = current; current = false; return wasCurrent; };
-  assert.throws(() => applyParamDraftOps({ stack, isCurrent }, [move]), refused(0, 'stale'));
-  assert.throws(() => applyParamDraftOps({ stack }, [move, remove, move]), refused(2, 'notFound'));
+  const pending = applyParamDraftOps({ stack, isCurrent: () => current }, [move]);
+  current = false;
+  await assert.rejects(pending, refused(0, 'stale'));
+  await assert.rejects(() => applyParamDraftOps({ stack }, [move, remove, move]), refused(2, 'notFound'));
   assert.deepEqual(stack, snapshot);
 });
 
-it('ifcx-param#95 refuses invalid moves, non-occurrences, ambiguous placement and deletion of authored children', () => {
+it('ifcx-param#95 refuses invalid moves, non-occurrences, ambiguous placement and deletion of authored children', async () => {
   const stack = [base];
   const edit = (patch: IfcxNode[], op: ParamDraftOp) => applyParamDraftOps({ stack, draft: patch }, [op]);
-  assert.throws(() => edit([], { ...move, rotation: Infinity }), refused(0, 'invalid'));
-  assert.throws(() => edit([], { ...move, position: [1, NaN, 3] }), refused(0, 'invalid'));
-  assert.throws(() => edit([], { ...move, storey: 'wall' }), refused(0, 'notStorey'));
-  for (const path of ['type', 'wall']) assert.throws(() => edit([], { ...remove, path }), refused(0, 'notParametric'));
-  assert.throws(() => edit([{ path: 'a', attributes: { [PARAM_REF]: { ...pin, digest: 'broken' } } }], move), refused(0, 'notParametric'));
-  assert.throws(() => edit([{ path: 'first', children: { Also: 'a' } }], move), refused(0, 'unsupported'));
-  assert.throws(() => edit([{ path: 'a', children: { Other: 'wall' } }], remove), refused(0, 'unsupported'));
-  assert.throws(() => edit([{ path: 'type', children: { Shared: 'wall' } }], remove), refused(0, 'unsupported'));
-  assert.throws(() => edit([{ path: 'ground', children: { Shelf: null } }, { path: 'a', children: { Self: 'a' } }], move), refused(0, 'unsupported'));
-  assert.throws(() => edit([{ path: 'project', attributes: { [IFCLITE_ATTR.DELETED]: true } }], move), refused(0, 'notFound'));
-  assert.throws(() => edit([{ path: 'a', attributes: { [ATTR.TRANSFORM]: { transform: [] } } }], move), refused(0, 'unsupported'));
+  await assert.rejects(() => edit([], { ...move, rotation: Infinity }), refused(0, 'invalid'));
+  await assert.rejects(() => edit([], { ...move, position: [1, NaN, 3] }), refused(0, 'invalid'));
+  await assert.rejects(() => edit([], { ...move, storey: 'wall' }), refused(0, 'notStorey'));
+  for (const path of ['type', 'wall']) await assert.rejects(() => edit([], { ...remove, path }), refused(0, 'notParametric'));
+  await assert.rejects(() => edit([{ path: 'a', attributes: { [PARAM_REF]: { ...pin, digest: 'broken' } } }], move), refused(0, 'notParametric'));
+  await assert.rejects(() => edit([{ path: 'first', children: { Also: 'a' } }], move), refused(0, 'unsupported'));
+  await assert.rejects(() => edit([{ path: 'a', children: { Other: 'wall' } }], remove), refused(0, 'unsupported'));
+  await assert.rejects(() => edit([{ path: 'type', children: { Shared: 'wall' } }], remove), refused(0, 'unsupported'));
+  await assert.rejects(() => edit([{ path: 'ground', children: { Shelf: null } }, { path: 'a', children: { Self: 'a' } }], move), refused(0, 'unsupported'));
+  await assert.rejects(() => edit([{ path: 'project', attributes: { [IFCLITE_ATTR.DELETED]: true } }], move), refused(0, 'notFound'));
+  await assert.rejects(() => edit([{ path: 'a', attributes: { [ATTR.TRANSFORM]: { transform: [] } } }], move), refused(0, 'unsupported'));
 });
 
 // #15899: the parent is finite, but its determinant can overflow during inversion.
@@ -169,25 +170,25 @@ function scaledRoom(scale: number) {
   ])];
 }
 
-it('refuses a position instead of storing the origin when the parent determinant overflows', () => {
+it('refuses a position instead of storing the origin when the parent determinant overflows', async () => {
   const stack = scaledRoom(2 ** 400);
-  assert.throws(() => applyParamDraftOps({ stack }, [move]), refused(0, 'unsupported'));
+  await assert.rejects(() => applyParamDraftOps({ stack }, [move]), refused(0, 'unsupported'));
 });
 
-it('refuses a rotation instead of storing zero axes when the parent determinant overflows', () => {
+it('refuses a rotation instead of storing zero axes when the parent determinant overflows', async () => {
   const stack = scaledRoom(2 ** 400);
   assert.equal(viewParamDraft({ stack }, ['a']).objects[0].rotation, 0);
-  assert.throws(() => applyParamDraftOps({ stack }, [{ op: 'move', path: 'a', rotation: 90 }]), refused(0, 'unsupported'));
+  await assert.rejects(() => applyParamDraftOps({ stack }, [{ op: 'move', path: 'a', rotation: 90 }]), refused(0, 'unsupported'));
 });
 
-it('keeps the requested position and rotation for a large but invertible parent', () => {
+it('keeps the requested position and rotation for a large but invertible parent', async () => {
   const stack = scaledRoom(2 ** 300);
-  const result = applyParamDraftOps({ stack }, [{ ...move, rotation: 90 }]);
+  const result = await applyParamDraftOps({ stack }, [{ ...move, rotation: 90 }]);
   const [object] = viewParamDraft({ stack, draft: result.layer }, ['a']).objects;
   assert.deepEqual([object.position, object.rotation], [[1, 2, 3], 90]);
 });
 
-it('ifcx-param#95 recognises rounded turns, and preserves a mirror without assigning it an angle', () => {
+it('ifcx-param#95 recognises rounded turns, and preserves a mirror without assigning it an angle', async () => {
   const stack = [base];
   const withRows = (x: number[], y: number[]): IfcxNode[] => [
     { path: 'a', attributes: { [ATTR.TRANSFORM]: { transform: [x, y, [0, 0, 1, 0], [1, 0, 0, 1]] } } },
@@ -196,12 +197,12 @@ it('ifcx-param#95 recognises rounded turns, and preserves a mirror without assig
   const [a] = viewParamDraft({ stack, draft: rounded }, ['a']).objects;
   assert.ok(a.rotation !== undefined && Math.abs(a.rotation - 30) < 0.001);
   const draft = withRows([-1, 0, 0, 0], [0, 1, 0, 0]);
-  const moved = applyParamDraftOps({ stack, draft }, [move]);
+  const moved = await applyParamDraftOps({ stack, draft }, [move]);
   assert.deepEqual(moved.nodes[0].attributes?.[ATTR.TRANSFORM], { transform: [[-1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [1, 2, 3, 1]] });
-  assert.throws(() => applyParamDraftOps({ stack, draft }, [{ ...move, rotation: 0 }]), refused(0, 'unsupported'));
+  await assert.rejects(() => applyParamDraftOps({ stack, draft }, [{ ...move, rotation: 0 }]), refused(0, 'unsupported'));
 });
 
-it('ifcx-param#95 a preview includes the material of a nested slot and its image', () => {
+it('ifcx-param#95 a preview includes the material of a nested slot and its image', async () => {
   const draft = [
     { path: 'a', attributes: { slot: { values: { nested: { values: { finish: { ref: 'oak' } } } } } } },
     { path: 'oak', attributes: { display: { image: { ref: 'image' } } } },
@@ -213,23 +214,23 @@ it('ifcx-param#95 a preview includes the material of a nested slot and its image
   assert.equal(preview.data.find(node => node.path === 'image')?.attributes?.data, 'pixels');
 });
 
-it('ifcx-param#95 a delete cannot tombstone a wall reached by a child path outside the edited branch', () => {
+it('ifcx-param#95 a delete cannot tombstone a wall reached by a child path outside the edited branch', async () => {
   const stack = [base, file([{ path: 'a', children: { Other: 'first/Shelf' } }])];
   const snapshot = structuredClone(stack);
   const scene = composeIfcx(file(stack.flatMap(layer => layer.data)));
   assert.equal(scene.get('a')?.children.get('Other')?.path, 'wall');
-  assert.throws(() => applyParamDraftOps({ stack }, [move, remove]), refused(1, 'unsupported'));
+  await assert.rejects(() => applyParamDraftOps({ stack }, [move, remove]), refused(1, 'unsupported'));
   assert.deepEqual(stack, snapshot);
   assert.equal(composeIfcx(file(stack.flatMap(layer => layer.data))).get('first')?.children.get('Shelf')?.path, 'wall');
 });
 
-it('ifcx-param#95 a move through an inherited space placement reaches the requested storey point', () => {
+it('ifcx-param#95 a move through an inherited space placement reaches the requested storey point', async () => {
   const stack = [base, file([
     room.data[0],
     { path: 'template', attributes: room.data[1].attributes },
     { path: 'room', inherits: { placement: 'template' }, children: { Shelf: 'a' } },
   ])];
-  const { layer } = applyParamDraftOps({ stack }, [move]);
+  const { layer } = await applyParamDraftOps({ stack }, [move]);
   const scene = composeIfcx(file([...stack.flatMap(source => source.data), ...layer]));
   assert.deepEqual(scene.get('a')?.attributes.get(ATTR.TRANSFORM), frame(2, 99, 3));
   const preview = viewParamDraft({ stack, draft: layer }, ['a']);
@@ -237,12 +238,12 @@ it('ifcx-param#95 a move through an inherited space placement reaches the reques
   assert.deepEqual(composeIfcx(preview.file).get('room')?.attributes.get(ATTR.TRANSFORM), room.data[1].attributes?.[ATTR.TRANSFORM]);
 });
 
-it('ifcx-param#95 reparenting allocates a new edge when a template already supplies the requested name', () => {
+it('ifcx-param#95 reparenting allocates a new edge when a template already supplies the requested name', async () => {
   const stack = [file([...levels.filter(node => node.path !== 'first'), ...objects,
     { path: 'template', children: { Shelf: 'wall' } },
     { path: 'first', attributes: { [ATTR.CLASS]: { code: 'IfcBuildingStorey' } }, inherits: { template: 'template' } },
   ])];
-  const { layer } = applyParamDraftOps({ stack }, [{ op: 'move', path: 'a', storey: 'first' }]);
+  const { layer } = await applyParamDraftOps({ stack }, [{ op: 'move', path: 'a', storey: 'first' }]);
   const scene = composeIfcx(file([...stack[0].data, ...layer]));
   assert.equal(scene.get('first')?.children.get('Shelf')?.path, 'wall');
   assert.equal(scene.get('first')?.children.get('Shelf_2')?.path, 'a');
@@ -251,39 +252,39 @@ it('ifcx-param#95 reparenting allocates a new edge when a template already suppl
 
 // #15899 A cached subtree still contributes its full height to a later parent.
 for (const edge of ['children', 'inherits'] as const) {
-  it(`ifcx-param#95 enforces the 256-node limit for ${edge} in either file order`, () => {
+  it(`ifcx-param#95 enforces the 256-node limit for ${edge} in either file order`, async () => {
     const chain: IfcxNode[] = Array.from({ length: 256 }, (_, i) => ({
       path: `link${i}`, ...(i < 255 ? { [edge]: { Next: `link${i + 1}` } } : {}),
     }));
     const extra = { path: 'parent', [edge]: { Next: 'link0' } };
     for (const data of [chain, [...chain].reverse()]) {
-      assert.deepEqual(applyParamDraftOps({ stack: [base, room, file(data)] }, [move]).nodes,
+      assert.deepEqual((await applyParamDraftOps({ stack: [base, room, file(data)] }, [move])).nodes,
         [{ path: 'a', attributes: { [ATTR.TRANSFORM]: frame(2, 99, 3) } }]);
     }
     for (const data of [[extra, ...chain], [...chain].reverse().concat(extra)]) {
-      assert.throws(() => applyParamDraftOps({ stack: [base, room, file(data)] }, [move]), refused(0, 'unsupported'));
+      await assert.rejects(() => applyParamDraftOps({ stack: [base, room, file(data)] }, [move]), refused(0, 'unsupported'));
     }
   });
 }
 
-it('ifcx-param#95 refuses to strand a shared bake reached through the edge being removed', () => {
+it('ifcx-param#95 refuses to strand a shared bake reached through the edge being removed', async () => {
   const stack = [base, file([{ path: 'b', children: { Body: 'ground/Shelf/Body' } }])];
   const before = structuredClone(stack);
   const scene = composeIfcx(file(stack.flatMap(layer => layer.data)));
   assert.equal(scene.get('b')?.children.get('Body')?.path, 'shape');
   for (const op of [remove, { ...move, storey: 'first' }]) {
-    assert.throws(() => applyParamDraftOps({ stack }, [move, op]), refused(1, 'unsupported'));
+    await assert.rejects(() => applyParamDraftOps({ stack }, [move, op]), refused(1, 'unsupported'));
     assert.deepEqual(stack, before);
   }
   // A position change keeps the alias valid.
-  const result = applyParamDraftOps({ stack }, [move]);
+  const result = await applyParamDraftOps({ stack }, [move]);
   const moved = composeIfcx(file([...base.data, ...stack[1].data, ...result.layer]));
   assert.equal(moved.get('b')?.children.get('Body')?.path, 'shape');
 });
 
-it('ifcx-param#95 protects a template inherited through the old placement', () => {
+it('ifcx-param#95 protects a template inherited through the old placement', async () => {
   const stack = [base, file([{ path: 'wall', inherits: { template: 'ground/Shelf/Body' } }])];
   const scene = composeIfcx(file(stack.flatMap(layer => layer.data)));
   assert.equal(scene.get('wall')?.inherits?.template, 'shape');
-  assert.throws(() => applyParamDraftOps({ stack }, [{ ...move, storey: 'first' }]), refused(0, 'unsupported'));
+  await assert.rejects(() => applyParamDraftOps({ stack }, [{ ...move, storey: 'first' }]), refused(0, 'unsupported'));
 });

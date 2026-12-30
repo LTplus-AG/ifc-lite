@@ -21,7 +21,10 @@ export interface ResolvedLengthUnit {
   reason?: string;
   /** How the unit was read instead; absent when it defaulted to metres. */
   assumption?: string;
-  /** The unit is declared, but a conversion factor in its chain is unusable: geometry refuses such a model (#7678). */
+  /**
+   * The unit is declared, but a conversion factor in its chain is unusable (#7678) or the chain cannot be followed to
+   * metres (#15458): geometry refuses such a model.
+   */
   unusableFactor?: true;
 }
 
@@ -34,6 +37,9 @@ export const withoutPrefix = (reason: string, scale: number): ResolvedLengthUnit
   ({ scale, source: 'default', reason, assumption: WITHOUT_PREFIX });
 export const unusableFactor = (): ResolvedLengthUnit =>
   ({ ...defaulted('ConversionFactor is not a positive finite number'), unusableFactor: true });
+/** The size of the unit is as unknown as with an unusable factor; only the reason differs. */
+export const unfollowedChain = (): ResolvedLengthUnit =>
+  ({ ...unusableFactor(), reason: 'The units that the ConversionFactor is given in cannot be followed to metres' });
 
 /**
  * The sentence both channels carry for a unit whose scale is unconfirmed: the

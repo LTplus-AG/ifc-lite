@@ -389,5 +389,6 @@ pub(crate) fn replay(log: &MutationLog, base: &mut BaseSets<'_, '_>) -> Result<O
             o.set_positional(e, index, value);
         }
     }
+    o.settle_written(base);
     Ok(o)
 }

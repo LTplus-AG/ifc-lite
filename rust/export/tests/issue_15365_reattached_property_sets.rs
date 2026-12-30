@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A property set deleted by name and attached again later in the log (#15365).
-//! `packages/export/src/reattached-property-sets.test.ts` runs the same cases
-//! through the TypeScript writer.
+//! Keep the expanded Rust cases separate until the TypeScript writer also
+//! supports the new attachment semantics (#15377).
 
 use std::collections::BTreeMap;
 
@@ -39,7 +39,7 @@ fn references(slot: &str) -> Vec<String> {
 
 #[test]
 fn a_later_explicit_write_restores_the_attachments_it_names() {
-    let fixture: Fixture = serde_json::from_str(include_str!("fixtures/reattached_property_sets.json")).expect("fixture parses");
+    let fixture: Fixture = serde_json::from_str(include_str!("fixtures/reattached_property_sets_15377.json")).expect("fixture parses");
     let mut failures = Vec::new();
     for case in &fixture.cases {
         let source = [fixture.header.as_slice(), &fixture.sources[&case.source], fixture.footer.as_slice()].concat().join("\n");

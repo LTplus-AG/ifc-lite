@@ -19,26 +19,27 @@ pub(super) enum Layer {
 // An edge shorter than a 1 mm cell diagonal can collapse after undoing
 // the wall frame. Rounded coordinates here would depend on the temporary
 // rotation and grid origin. Defer to ordinary cutting and cleanup (#15940).
-#[cfg_attr(target_arch = "wasm32", inline(never))]
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn may_collapse_at_millimetre_scale(host: &Mesh) -> bool {
     const CELL_DIAGONAL_SQUARED: f64 = 3.0 * 0.001 * 0.001;
-    host.indices.chunks_exact(3).any(|face| {
-        (0..3).any(|i| {
-            let a = 3 * face[i] as usize;
-            let b = 3 * face[(i + 1) % 3] as usize;
-            let length_squared = (0..3)
-                .map(|axis| {
-                    let delta =
-                        f64::from(host.positions[a + axis]) - f64::from(host.positions[b + axis]);
-                    delta * delta
-                })
-                .sum::<f64>();
-            length_squared <= CELL_DIAGONAL_SQUARED
-        })
-    })
+    for face in host.indices.chunks_exact(3) {
+        for (u, v) in [(face[0], face[1]), (face[1], face[2]), (face[2], face[0])] {
+            let a = 3 * u as usize;
+            let b = 3 * v as usize;
+            let pa = &host.positions[a..a + 3];
+            let pb = &host.positions[b..b + 3];
+            let dx = f64::from(pa[0]) - f64::from(pb[0]);
+            let dy = f64::from(pa[1]) - f64::from(pb[1]);
+            let dz = f64::from(pa[2]) - f64::from(pb[2]);
+            if dx * dx + dy * dy + dz * dz <= CELL_DIAGONAL_SQUARED {
+                return true;
+            }
+        }
+    }
+    false
 }
 
-#[cfg_attr(target_arch = "wasm32", inline(never))]
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 pub(super) fn classify(execution: &Execution, host: &Mesh, ctx: &VoidContext) -> Layer {
     // Empty space inside a single solid's bounds — or alongside a disconnected
     // sibling — does not prove a pre-cut layer. Require the geometric proof of
@@ -151,7 +152,7 @@ impl Layer {
 
     /// Through cuts add no depth planes. Undo the kernel grid's thickness
     /// change only when every output level has one unambiguous source level.
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     pub(super) fn restore_depth(&self, source: &Mesh, cut: &mut Mesh) {
         let Self::Through(d) = *self else { return };
         if cut.origin != source.origin || !directed_closed_exact(cut) {

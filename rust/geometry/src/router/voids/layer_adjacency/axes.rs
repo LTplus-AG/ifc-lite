@@ -32,7 +32,7 @@ impl ProvenAxes {
         out
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     pub(crate) fn push(&mut self, axis: Vector3<f64>) {
         if self.contains_axis(axis) || usize::from(self.len) >= 3 {
             return;
@@ -53,7 +53,7 @@ impl ProvenAxes {
             .any(|a| a[axis].abs() >= COS_ALIGN)
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     pub(crate) fn in_frame(&self, frame: &[Vector3<f64>; 3]) -> Self {
         let mut out = Self::default();
         for a in &self.axes[..usize::from(self.len)] {
@@ -96,60 +96,81 @@ pub(super) struct OpeningCavity {
     pub(super) d_range: (f64, f64),
 }
 
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-pub(super) fn extract_opening_cavity_sets(
-    openings: &[CutterKind],
-) -> Option<Vec<(Vector3<f64>, Vec<OpeningCavity>)>> {
-    let mut base_axes: Vec<[Vector3<f64>; 3]> = Vec::new();
-    match openings.first()? {
+/// Stack-allocated candidate depth axes (`0..=3`) derived from the first opening.
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+pub(super) fn extract_candidate_axes(openings: &[CutterKind]) -> ([Vector3<f64>; 3], usize) {
+    let mut axes = [Vector3::zeros(); 3];
+    let Some(first) = openings.first() else {
+        return (axes, 0);
+    };
+    match first {
         CutterKind::Rectangular(min, max, Some(dir)) => {
-            if !min.iter().all(|x| x.is_finite())
-                || !max.iter().all(|x| x.is_finite())
-                || !dir.iter().all(|x| x.is_finite())
+            if !finite3(min.coords.as_slice())
+                || !finite3(max.coords.as_slice())
+                || !finite3(dir.as_slice())
                 || !is_axis_aligned_direction(dir)
             {
-                return None;
+                return (axes, 0);
             }
-            base_axes.push(canonical_axis_basis(dir.iamax()));
+            axes[0] = canonical_axis_basis(dir.iamax())[2];
+            (axes, 1)
         }
         CutterKind::DiagonalRectangular(_, frame) => {
-            let (d, a, b) = (unit_vec(frame.depth)?, unit_vec(frame.cross_a)?, unit_vec(frame.cross_b)?);
-            if a.dot(&b).abs() > 1.0e-3 || a.dot(&d).abs() > 1.0e-3 || b.dot(&d).abs() > 1.0e-3 {
-                return None;
-            }
-            base_axes.push(make_right_handed(a, b, d));
-            if !frame.depth_is_authored {
-                base_axes.push(make_right_handed(b, d, a));
-                base_axes.push(make_right_handed(d, a, b));
-            }
-        }
-        _ => return None,
-    }
-
-    let mut sets = Vec::new();
-    for basis in base_axes {
-        let mut cavities = Vec::with_capacity(openings.len());
-        let mut ok = true;
-        for op in openings {
-            let Some(cav) = opening_cavity_aligned(op, basis[2]) else {
-                ok = false;
-                break;
+            let (Some(d), Some(a), Some(b)) = (
+                unit_vec(frame.depth),
+                unit_vec(frame.cross_a),
+                unit_vec(frame.cross_b),
+            ) else {
+                return (axes, 0);
             };
-            cavities.push(cav);
+            if a.dot(&b).abs() > 1.0e-3 || a.dot(&d).abs() > 1.0e-3 || b.dot(&d).abs() > 1.0e-3 {
+                return (axes, 0);
+            }
+            axes[0] = d;
+            if frame.depth_is_authored {
+                (axes, 1)
+            } else {
+                axes[1] = a;
+                axes[2] = b;
+                (axes, 3)
+            }
         }
-        if ok && !cavities.is_empty() {
-            sets.push((basis[2], cavities));
-        }
+        _ => (axes, 0),
     }
-    (!sets.is_empty()).then_some(sets)
 }
 
-#[cfg_attr(target_arch = "wasm32", inline(never))]
+/// Populate `out` with every opening aligned to `d_canon`; returns `false` if any
+/// opening cannot be represented along `d_canon`.
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+pub(super) fn fill_opening_cavities(
+    openings: &[CutterKind],
+    d_canon: Vector3<f64>,
+    out: &mut Vec<OpeningCavity>,
+) -> bool {
+    out.clear();
+    for op in openings {
+        let Some(cav) = opening_cavity_aligned(op, d_canon) else {
+            return false;
+        };
+        out.push(cav);
+    }
+    !out.is_empty()
+}
+
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 pub(super) fn contact_tol_for(c: &OpeningCavity) -> f64 {
-    let mag = [c.u_range.0, c.u_range.1, c.v_range.0, c.v_range.1, c.d_range.0, c.d_range.1]
-        .into_iter()
-        .fold(1.0_f64, |acc, x| acc.max(x.abs()));
+    let mag = 1.0_f64
+        .max(c.u_range.0.abs())
+        .max(c.u_range.1.abs())
+        .max(c.v_range.0.abs())
+        .max(c.v_range.1.abs())
+        .max(c.d_range.0.abs())
+        .max(c.d_range.1.abs());
     (4.0 * f64::from(f32::EPSILON) * mag).max(BASE_CONTACT_TOL_M).min(MAX_CONTACT_TOL_M)
+}
+
+fn finite3(v: &[f64]) -> bool {
+    v.len() == 3 && v[0].is_finite() && v[1].is_finite() && v[2].is_finite()
 }
 
 fn canonical_axis_basis(d_axis: usize) -> [Vector3<f64>; 3] {
@@ -165,16 +186,20 @@ fn make_right_handed(u: Vector3<f64>, v: Vector3<f64>, d: Vector3<f64>) -> [Vect
 }
 
 fn unit_vec(v: Vector3<f64>) -> Option<Vector3<f64>> {
-    v.iter().all(|x| x.is_finite()).then(|| v.try_normalize(1.0e-12)).flatten()
+    if !finite3(v.as_slice()) {
+        return None;
+    }
+    let n = v.norm();
+    (n > 1.0e-12).then(|| v / n)
 }
 
-#[cfg_attr(target_arch = "wasm32", inline(never))]
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn opening_cavity_aligned(op: &CutterKind, d_canon: Vector3<f64>) -> Option<OpeningCavity> {
     match op {
         CutterKind::Rectangular(min, max, Some(dir)) => {
-            if !min.iter().all(|x| x.is_finite())
-                || !max.iter().all(|x| x.is_finite())
-                || !dir.iter().all(|x| x.is_finite())
+            if !finite3(min.coords.as_slice())
+                || !finite3(max.coords.as_slice())
+                || !finite3(dir.as_slice())
                 || !is_axis_aligned_direction(dir)
             {
                 return None;
@@ -190,20 +215,24 @@ fn opening_cavity_aligned(op: &CutterKind, d_canon: Vector3<f64>) -> Option<Open
         }
         CutterKind::DiagonalRectangular(mesh, frame) => {
             if mesh.positions.len() < 9
-                || !mesh.origin.iter().all(|x| x.is_finite())
+                || !finite3(&mesh.origin)
                 || !mesh.positions.iter().all(|x| x.is_finite())
             {
                 return None;
             }
-            let cands = [
-                (unit_vec(frame.cross_a)?, unit_vec(frame.cross_b)?, unit_vec(frame.depth)?),
-                (unit_vec(frame.cross_b)?, unit_vec(frame.depth)?, unit_vec(frame.cross_a)?),
-                (unit_vec(frame.depth)?, unit_vec(frame.cross_a)?, unit_vec(frame.cross_b)?),
-            ];
-            let (u0, v0, d0) = if frame.depth_is_authored {
-                cands[0]
+            let (a, b, d) = (
+                unit_vec(frame.cross_a)?,
+                unit_vec(frame.cross_b)?,
+                unit_vec(frame.depth)?,
+            );
+            let (u0, v0, d0) = if frame.depth_is_authored || d.dot(&d_canon).abs() >= COS_ALIGN {
+                (a, b, d)
+            } else if a.dot(&d_canon).abs() >= COS_ALIGN {
+                (b, d, a)
+            } else if b.dot(&d_canon).abs() >= COS_ALIGN {
+                (d, a, b)
             } else {
-                cands.into_iter().find(|(_, _, d)| d.dot(&d_canon).abs() >= COS_ALIGN)?
+                return None;
             };
             let dot_d = d0.dot(&d_canon);
             if dot_d.abs() < COS_ALIGN {
@@ -217,7 +246,7 @@ fn opening_cavity_aligned(op: &CutterKind, d_canon: Vector3<f64>) -> Option<Open
     }
 }
 
-#[cfg_attr(target_arch = "wasm32", inline(never))]
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn box_ranges_in_basis(
     min: &Point3<f64>,
     max: &Point3<f64>,
@@ -226,17 +255,22 @@ fn box_ranges_in_basis(
     d: Vector3<f64>,
 ) -> ((f64, f64), (f64, f64), (f64, f64)) {
     let range = |axis: Vector3<f64>| {
-        (0..3).fold((0.0_f64, 0.0_f64), |(lo, hi), k| {
+        let (mut lo, mut hi) = (0.0_f64, 0.0_f64);
+        for k in 0..3 {
             let (a, b) = (axis[k] * min[k], axis[k] * max[k]);
-            (lo + a.min(b), hi + a.max(b))
-        })
+            lo += a.min(b);
+            hi += a.max(b);
+        }
+        (lo, hi)
     };
     (range(u), range(v), range(d))
 }
 
 fn validate_cavity(c: OpeningCavity) -> Option<OpeningCavity> {
-    [c.u_range.1 - c.u_range.0, c.v_range.1 - c.v_range.0, c.d_range.1 - c.d_range.0]
-        .iter()
-        .all(|&s| s.is_finite() && s > 2.0 * SNAP_GRID)
+    let min_span = 2.0 * SNAP_GRID;
+    let su = c.u_range.1 - c.u_range.0;
+    let sv = c.v_range.1 - c.v_range.0;
+    let sd = c.d_range.1 - c.d_range.0;
+    (su.is_finite() && su > min_span && sv.is_finite() && sv > min_span && sd.is_finite() && sd > min_span)
         .then_some(c)
 }

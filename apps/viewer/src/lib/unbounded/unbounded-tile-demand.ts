@@ -43,9 +43,8 @@ export class TileDemand {
   private readonly running = new Set<number>();
   private readonly attempted = new Set<number>();
   private readonly excluded = new Set<number>();
-  /** The parts of tiles that were too large, by the id of each part. The first keeps the id of the tile. */
+  /** Split parts and their product ids. The first part keeps the original tile id. */
   private readonly parts = new Map<number, UnboundedTileMeta[]>();
-  /** The products of each part. */
   private readonly split = new Map<number, Uint32Array>();
   private lastId?: number;
   private readonly sizes = new TileSizes();
@@ -226,18 +225,19 @@ export class TileDemand {
       const id = tile.tileId;
       if (worthLoading(id, this.productsIn(tile)) && !this.running.has(id) && !this.excluded.has(id)) this.start(tile, this.load);
     }
+    const absent = ({ tileId }: UnboundedTileMeta) => !this.resident.has(tileId) && !this.unread.has(tileId) && !this.excluded.has(tileId);
     this.missing.judge(this.last, this.places.known, this.running.size === Number(this.placing !== undefined),
-      tile => this.partsOf(tile).some(({ tileId }) => !this.resident.has(tileId) && !this.unread.has(tileId)));
+      tile => this.partsOf(tile).some(absent), absent);
     if (signal.aborted || this.placing !== undefined || this.running.size + this.bounds.running >= DEFAULT_MAX_CONCURRENT_DEMAND) return;
     const ready = (id: number) => !this.running.has(id) && !this.attempted.has(id);
     const boxes = !this.targets.length && this.options.onFirstPlace ? (root: UnboundedTileMeta) => this.partsOf(root) : undefined;
     const next = this.placedInVain < MAX_PLACED_IN_VAIN ? this.places.next(ready, boxes) : undefined;
-    if (!next) {
-      if (!this.running.size && !this.bounds.running) this.proxies.settle(this.targets, this.attempted, this.unread, this.excluded);
-      return;
+    if (next) {
+      this.placing = next.tileId; this.placedInVain++;
+      this.start(next, this.place);
+    } else if (!this.running.size && !this.bounds.running) {
+      this.proxies.settle(this.targets, this.attempted, this.unread, this.excluded, this.missing.visibleMeshes(this.last));
     }
-    this.placing = next.tileId; this.placedInVain++;
-    this.start(next, this.place);
   }
 
   private productsIn(tile: UnboundedTileMeta): number { return this.split.get(tile.tileId)?.length ?? tile.productCount; }
@@ -254,7 +254,7 @@ export class TileDemand {
       this.places.couldNotRead(id);
     }).finally(() => {
       this.running.delete(id);
-      if (this.resident.has(id) || this.unread.has(id) || this.excluded.has(id)) this.missing.forget(id);
+      if (this.unread.has(id) || this.excluded.has(id)) this.missing.forget(id);
       if (job === this.place) this.placing = undefined;
       this.pump();
       if (!signal.aborted) unshown?.judge(this.places.unplaced, this.split, !this.running.size);
@@ -305,14 +305,14 @@ export class TileDemand {
         this.stability.enterWaitingRoom(id);
         if (await awaitMemoryFreed(() => layer.memoryFreed(), signal)) continue;
         refusedByRoom = layer.isFull() || (offscreen && beside.length > 0);
-        if (refusedByRoom && this.wanted(id)) { this.proxies.refused(id); this.missing.noRoom(tile, payload); }
+        if (refusedByRoom && this.wanted(id)) { this.proxies.refused(id); this.missing.remember(tile, payload); }
         if (refusedByRoom) this.sizes.refuse(id, beside, changes);
         break;
       }
     } finally {
       this.stability.leaveWaitingRoom(id);
     }
-    if (done) this.placedInVain = 0;
+    if (done) { this.placedInVain = 0; this.missing.remember(tile, payload); }
     if (left) this.retryBelow(id);
     if (!done && this.wanted(id) && !refusedByRoom) {
       this.unread.add(id);
@@ -333,7 +333,7 @@ export class TileDemand {
     const lost = [...this.resident].filter(id => !this.options.layer.hasTile(id));
     for (const id of lost) {
       this.resident.delete(id);
-      if (!this.options.layer.isFull()) this.unread.add(id);
+      if (!this.options.layer.isFull()) { this.unread.add(id); this.missing.forget(id); }
       this.sizes.memoryChanged();
       this.retryBelow(id);
     }

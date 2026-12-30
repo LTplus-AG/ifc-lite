@@ -278,6 +278,83 @@ it('#14618 origin-placed suppressHlod tiles whose drawn mesh sits kilometres awa
   assert.deepEqual(residentWhenCleared, [false, true], 'only the second clear follows a successful upload');
 });
 
+it('#14618 eviction at Home keeps a never-refused mesh visible after its scan falls below one pixel', async t => {
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const tiles: UnboundedTileMeta[] = [
+    { tileId: 1, min: [-1, -1, -1], max: [1, 1, 1], suppressHlod: true, productCount: 2, sampleProductId: 1001, rgba8: WHITE },
+    { tileId: 2, min: [4999, 0, 47980], max: [5001, 2, 47981], productCount: 1, sampleProductId: 2001, rgba8: WHITE },
+  ];
+  const resident = new Set<number>(), uploads: number[] = [], warnings: Error[] = [], missing: boolean[] = [];
+  let boxes: UnboundedHlodBoxRecord[] = [];
+  let room = 1;
+  let release!: () => void;
+  const secondRead = new Promise<void>(resolve => { release = resolve; });
+  const demand = new TileDemand(tiles, {
+    signal: controller.signal, onUpload() {}, onWarning: e => warnings.push(e), onPartsMissing: value => missing.push(value),
+    layer: {
+      hasTile: id => resident.has(id),
+      evictTile: id => { resident.delete(id); },
+      uploadTile({ tileId }, limits) {
+        uploads.push(tileId);
+        for (const id of limits?.spare ?? []) if (resident.size >= room) resident.delete(id);
+        if (resident.size >= room) throw new Error('neither upload should be refused');
+        resident.add(tileId);
+        return true;
+      },
+      fitsBeside: () => true, isFull: () => resident.size >= room, memoryFreed: async () => false,
+      setHlodBoxes(next) { boxes = next; },
+    },
+    cache: {
+      async readCachedTile(id) {
+        if (id === 1) return flatTile(1, [4000, 6000]);
+        await secondRead;
+        return flatTile(2, [0], [4999, 0, 47980]);
+      },
+      readTileProducts: async () => { throw new Error('unexpected cache miss'); },
+      writeCachedTile: async () => true,
+    },
+    meshers: { mesh: async () => { throw new Error('unexpected mesh'); } },
+  });
+
+  demand.update([0, 1, 20], 800, 0, [0, 0, -1]);
+  await settleTicks();
+  assert.deepEqual([[...resident], missing, boxes], [[1], [false], []]);
+  const eye = [5000, 1, 48000] as const;
+  const lens = { up: [0, 1, 0] as const, fovY: Math.PI / 4, aspect: 1.5 };
+  demand.update(eye, 800, 200, [0, 0, -1], lens);
+  await setImmediate();
+  assert.deepEqual(missing, [false], 'loading the new target is not an eviction');
+  release();
+  await settleTicks();
+  assert.deepEqual([uploads, [...resident], warnings], [[1, 2], [2], []]);
+  // The 2 m scan radius now projects to 0.03 px, the 1001 m measured radius to 17 px.
+  assert.deepEqual(missing, [false, true], 'the measured mesh is still in the picture');
+  const proxies = boxes.filter(box => box.tileId === 1);
+  assert.deepEqual(proxies.map(box => box.sampleProductId).sort(), [1001, 1002]);
+  assert.ok(proxies.some(box => box.min[0] <= 4001 && box.max[0] >= 4001));
+
+  demand.update(eye, 800, 400, [0, 0, 1], lens);
+  await settleTicks();
+  assert.deepEqual(missing, [false, true, false]);
+  demand.update(eye, 800, 600, [0, 0, -1], lens);
+  await settleTicks();
+  assert.deepEqual(missing, [false, true, false, true]);
+  assert.deepEqual(uploads, [1, 2], 'the measured extent does not promote a new demand target');
+  room = 2;
+  demand.setProbeTile(tiles[0]);
+  await settleTicks();
+  assert.deepEqual([[...resident], missing, warnings], [[2, 1], [false, true, false, true, false], []]);
+  assert.deepEqual(boxes.filter(box => box.tileId === 1), proxies, 'returning does not duplicate stand-ins');
+
+  demand.setProbeTile();
+  resident.delete(1);
+  demand.update([5001, 1, 48000], 800, 800, [0, 0, -1], lens);
+  await settleTicks();
+  assert.deepEqual([...resident], [2]);
+  assert.deepEqual(missing, [false, true, false, true, false], 'a later loss with space available is not a room eviction');
+});
+
 it('#14618 refused flat buildings retain face extents across cells without filling streets', async t => {
   const vertices = new Uint8Array(64 * 20), data = new DataView(vertices.buffer);
   const indices: number[] = [];

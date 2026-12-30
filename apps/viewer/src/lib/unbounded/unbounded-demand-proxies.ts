@@ -332,21 +332,29 @@ export class DemandProxies {
 
   /** After a complete idle scheduling pass a sampled tile has a known size.
    * An unattempted nonresident target was skipped by inOrder for lack of room.
-   * Attempted tiles require an explicit full-pool refusal. */
-  settle(targets: readonly UnboundedTileMeta[], attempted: ReadonlySet<number>, unread: ReadonlySet<number>, failed: ReadonlySet<number>): void {
+   * After eviction the scan can be below threshold while the measured mesh remains
+   * in view. Give current targets first use of the remaining stand-in budget. */
+  settle(
+    targets: readonly UnboundedTileMeta[], attempted: ReadonlySet<number>, unread: ReadonlySet<number>,
+    failed: ReadonlySet<number>, visibleMeshes: readonly UnboundedTileMeta[],
+  ): void {
     const { layer, hlod } = this.options;
     if (!this.samples.size && !this.changed) return;
     const before = this.extra.length;
     const addedIds: number[] = [];
-    for (const { tileId: id } of targets) {
+    const commit = ({ tileId: id }: UnboundedTileMeta) => {
       const boxes = this.samples.get(id);
-      if (!boxes || layer.hasTile(id) || unread.has(id) || failed.has(id)) continue;
-      if (attempted.has(id) && !this.refusedIds.has(id)) continue;
-      if (this.extra.length + boxes.length > MAX_EXTRA) continue;
+      if (!boxes || layer.hasTile(id) || unread.has(id) || failed.has(id)) return;
+      if (this.extra.length + boxes.length > MAX_EXTRA) return;
       this.extra.push(...boxes);
       addedIds.push(id);
       this.samples.delete(id);
+    };
+    for (const tile of targets) {
+      if (!attempted.has(tile.tileId) || this.refusedIds.has(tile.tileId)) commit(tile);
     }
+    // Measured meshes were previously uploaded or explicitly refused. A cancelled read alone never qualifies.
+    for (const tile of visibleMeshes) commit(tile);
     this.refusedIds.clear();
     if (this.extra.length === before && !this.changed) return;
     this.changed = false;

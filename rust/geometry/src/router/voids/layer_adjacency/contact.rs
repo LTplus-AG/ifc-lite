@@ -14,17 +14,18 @@ const MAX_RAW_PAIR_SCANS: usize = MAX_POLY_PAIR_TESTS * 4;
 pub(super) struct BudgetExceeded;
 
 pub(super) struct Poly2d {
+    ord: u32,
     aabb: [f64; 4], // [u_lo, v_lo, u_hi, v_hi]
     verts: Vec<[f64; 2]>,
 }
 
 impl Poly2d {
-    fn new(verts: Vec<[f64; 2]>) -> Self {
+    fn new(ord: u32, verts: Vec<[f64; 2]>) -> Self {
         let aabb = verts.iter().fold(
             [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY],
             |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])],
         );
-        Self { aabb, verts }
+        Self { ord, aabb, verts }
     }
 }
 
@@ -115,7 +116,7 @@ pub(super) fn extract_part_slice(
         if any_2d.len() >= MAX_SLICE_POLYS_PER_PART {
             return Err(BudgetExceeded);
         }
-        let poly = Poly2d::new(verts);
+        let poly = Poly2d::new(any_2d.len() as u32, verts);
         let e1 = Vector3::new(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]);
         let e2 = Vector3::new(p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]);
         let normal = e1.cross(&e2) * sign;
@@ -133,7 +134,7 @@ pub(super) fn extract_part_slice(
                 caps.push(CapPoly {
                     d_lo: tri_d_lo,
                     d_hi: tri_d_hi,
-                    poly: Poly2d { aabb: poly.aabb, verts: poly.verts.clone() },
+                    poly: Poly2d { ord: poly.ord, aabb: poly.aabb, verts: poly.verts.clone() },
                 });
             }
         }
@@ -246,11 +247,11 @@ pub(super) fn small_sort<T>(items: &mut [T], lt: fn(&T, &T) -> bool) {
 }
 
 fn cap_u_lt(a: &CapPoly, b: &CapPoly) -> bool {
-    a.poly.aabb[0].total_cmp(&b.poly.aabb[0]).is_lt()
+    poly_u_lt(&a.poly, &b.poly)
 }
 
 fn poly_u_lt(a: &Poly2d, b: &Poly2d) -> bool {
-    a.aabb[0].total_cmp(&b.aabb[0]).is_lt()
+    a.aabb[0].total_cmp(&b.aabb[0]).then_with(|| a.ord.cmp(&b.ord)).is_lt()
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -344,4 +345,21 @@ fn convex_intersection_area(a: &Poly2d, b: &Poly2d) -> f64 {
         subject = out;
     }
     signed_area_2d(&subject).abs()
+}
+
+#[cfg(test)]
+pub(super) fn cap_tie_test_slice(
+    d_lo: f64,
+    d_hi: f64,
+    pos_rects: &[[f64; 4]],
+    neg_rects: &[[f64; 4]],
+) -> PartSlice {
+    let make = |rects: &[[f64; 4]], d: f64| -> Vec<CapPoly> {
+        let mut caps: Vec<CapPoly> = rects.iter().enumerate().map(|(i, &[u0, v0, u1, v1])| CapPoly {
+            d_lo: d, d_hi: d, poly: Poly2d::new(i as u32, vec![[u0, v0], [u1, v0], [u1, v1], [u0, v1]]),
+        }).collect();
+        small_sort(&mut caps, cap_u_lt);
+        caps
+    };
+    PartSlice { d_lo, d_hi, pos_caps: make(pos_rects, d_hi), neg_caps: make(neg_rects, d_lo), any_2d: Vec::new() }
 }

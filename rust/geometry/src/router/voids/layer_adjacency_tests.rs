@@ -2,7 +2,7 @@
 //! Positive and negative geometric/topological tests for ordered layer
 //! adjacency right at the opening cavity (#15940).
 
-use super::contact::MAX_SLICE_POLYS_PER_PART;
+use super::contact::{cap_tie_test_slice, shared_interface_meets, MAX_SLICE_POLYS_PER_PART};
 use super::{prove_ordered_layer_parts, MAX_ACTIVE_SLICES_PER_OPENING};
 use crate::extrusion::extrude_profile_watertight;
 use crate::profile::Profile2D;
@@ -471,4 +471,36 @@ fn negative_single_part_always_rejected_15940() {
     let core = pre_cut_wall_layer((0.0, 4.0), (0.0, 0.25), (0.0, 3.0), (1.0, 2.0), (1.0, 2.0));
     let ctx = rect_ctx([1.0, -0.05, 1.0], [2.0, 0.30, 2.0], Vector3::y());
     assert!(prove_ordered_layer_parts(&[&core], &ctx)[0].is_empty());
+}
+
+#[test]
+fn cap_sort_preserves_original_order_on_equal_u_lo_ties_15940() {
+    // 129 positive caps on A with u_lo = [1.0 x 128, 0.0] and 128 negative caps on B
+    // all starting at u_lo = 0.0. Only A[71] overlaps B[0] above min_area.
+    // Stable order places A[71] at index 72 (hit on raw scan 9,217 <= 16,384);
+    // unstable Shellsort gap 57 would move A[71] to index 128 and exhaust 16,384 scans.
+    let mut pos_rects = Vec::with_capacity(129);
+    for i in 0..128 {
+        if i == 71 {
+            pos_rects.push([1.0, 0.0, 2.0, 1.0]);
+        } else {
+            let v = 10.0 + i as f64;
+            pos_rects.push([1.0, v, 2.0, v + 0.5]);
+        }
+    }
+    pos_rects.push([0.0, 500.0, 0.5, 500.5]);
+
+    let mut neg_rects = Vec::with_capacity(128);
+    neg_rects.push([0.0, 0.0, 2.0, 1.0]);
+    for j in 1..128 {
+        let v = -10.0 - j as f64;
+        neg_rects.push([0.0, v, 2.0, v + 0.5]);
+    }
+
+    let slice_a = cap_tie_test_slice(-0.1, 0.0, &pos_rects, &[]);
+    let slice_b = cap_tie_test_slice(0.0, 0.1, &[], &neg_rects);
+    assert!(
+        shared_interface_meets(&slice_a, &slice_b, 5.0e-4, 1.0e-4),
+        "equal-u_lo cap ties must preserve original order so A[71] hits before raw scan budget"
+    );
 }

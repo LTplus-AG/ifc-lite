@@ -50,6 +50,8 @@ export class MutableOverlayState extends OverlayRevisions {
   protected propertyKeysByEntity: Map<number, Set<string>> = new OrderedOverlayMap();
   protected quantityKeysByEntity: Map<number, Set<string>> = new Map();
   protected attributeKeysByEntity: Map<number, Set<string>> = new Map();
+  /** Earlier names for late room edits, scoped to this session and its committed drafts (#15089). */
+  protected priorSetNames: Map<number, Set<string>> = new Map();
   protected detachedSets: DetachedSets = new Map();
   protected deletedPsets: Set<string> = new Set(); protected deletedPsetRecords: DeletedSetRecords = new Map();
   protected deletedQsets: Set<string> = new Set(); protected deletedQsetRecords: DeletedSetRecords = new Map();
@@ -79,10 +81,7 @@ export class MutableOverlayState extends OverlayRevisions {
   /**
    * Overlay-entity → source-entity aliases for property/quantity reads.
    *
-   * When the viewer duplicates an existing entity, the new entity has
-   * no row in the parsed property table — `getBasePropertiesForEntity`
-   * would return `[]` and the property panel would show "No property
-   * sets". Aliasing redirects the BASE read to the source entity so
+   * A duplicate has no parsed property row. Redirect its base read so
    * the duplicate inherits its psets / qsets visually, while overlay
    * mutations (overrides, creates, deletes) stay scoped to the
    * overlay-entity's own id — so editing a property on the duplicate
@@ -339,6 +338,7 @@ export class MutableOverlayState extends OverlayRevisions {
       propertyKeysByEntity: this.propertyKeysByEntity,
       quantityKeysByEntity: this.quantityKeysByEntity,
       attributeKeysByEntity: this.attributeKeysByEntity,
+      priorSetNames: this.priorSetNames,
       detachedSets: this.detachedSets,
       deletedPsets: this.deletedPsets, deletedPsetRecords: this.deletedPsetRecords,
       blindPropertyEntities: this.blindPropertyEntities,

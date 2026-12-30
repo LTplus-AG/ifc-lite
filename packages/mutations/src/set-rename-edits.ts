@@ -8,6 +8,8 @@
  */
 
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
+import { tryCooperativeOverlay } from './cooperative-overlay-access.js';
+import type { MutablePropertyView } from './mutable-property-view.js';
 import { isBaseSetMasked, type DeletedSetRecords } from './deleted-set-records.js';
 import { recordId } from './detached-sets.js';
 import type { NewEntityMap } from './new-entity-map.js';
@@ -79,7 +81,6 @@ export interface SetRenameContext {
 }
 
 const remoteApplyDepth = new WeakMap<object, number>();
-const priorNamesByView = new WeakMap<object, Map<number, Set<string>>>();
 
 /** Run remote-origin room edits against `view` without refusing set-rename conflicts (#15089). */
 export function withRemoteApply<T>(view: object, fn: () => T): T {
@@ -99,23 +100,18 @@ export function isRemoteApply(view: object): boolean {
 }
 
 /** Prior names observed for set record `setId` on `view` before renames in this session. */
-export function getPriorSetNames(view: object, setId: number): ReadonlySet<string> {
-  return priorNamesByView.get(view)?.get(setId) ?? EMPTY_SET;
+export function getPriorSetNames(view: MutablePropertyView, setId: number): ReadonlySet<string> {
+  return new Set(tryCooperativeOverlay(view)?.capture().priorSetNames.get(setId));
 }
 
-const EMPTY_SET: ReadonlySet<string> = new Set();
-
-function recordPriorSetName(view: object, setId: number, oldName: string): void {
-  if (!oldName) return;
-  let bySet = priorNamesByView.get(view);
-  if (!bySet) priorNamesByView.set(view, bySet = new Map());
+function recordPriorSetName({ priorSetNames: bySet }: RenameState, setId: number, oldName: string): void {
   let names = bySet.get(setId);
   if (!names) bySet.set(setId, names = new Set());
   names.add(oldName);
 }
 
 type RenameState = Pick<SetRenameContext, 'attributeMutations' | 'positionalAttrMutations' | 'newEntities'
-  | 'propertyKeysByEntity' | 'quantityKeysByEntity'>;
+  | 'propertyKeysByEntity' | 'quantityKeysByEntity'> & { priorSetNames: Map<number, Set<string>> };
 
 /** A runtime object is retained by the attribute writer, but cannot name a set (#13360). */
 export function namedSetValue(value: unknown): string {
@@ -332,7 +328,7 @@ export function withSetNameChange<T>(
   // Undo may restore the file name before any member edit has arrived.
   // A later room event can still address the override we just removed.
   if (overrideBefore && overrideBefore !== overrideAfter) {
-    recordPriorSetName(view, setId, overrideBefore);
+    recordPriorSetName(state, setId, overrideBefore);
   }
 
   if (!ctx) return result;
@@ -341,7 +337,7 @@ export function withSetNameChange<T>(
       ? (nextValue ?? '')
       : resolveAfterName(ctx, plan, setId, overrideAfter);
     if (plan.oldName && newName && plan.oldName !== newName) {
-      recordPriorSetName(view, setId, plan.oldName);
+      recordPriorSetName(state, setId, plan.oldName);
     }
     if (!newName || plan.oldName === newName) continue;
     // A file-only quantity reader still joins edits by the native name.

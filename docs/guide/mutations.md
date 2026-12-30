@@ -81,8 +81,10 @@ conflicting edit under the old name and warn about it. Room integrations
 can wrap a synchronous incoming write in `withRemoteApply(view, fn)`.
 `isRemoteApply(view)` is true inside that callback. For a late edit,
 `getPriorSetNames(view, setId)` returns the earlier names the view has
-observed for that record. Check the current sets and the original file name
-too, since the view may have no earlier edit for the record.
+observed for that record. Atomic edits publish those names on commit.
+Rolling back restores the previous names, and `view.clear()` forgets them.
+Check the current sets and the original file name too, since the view may
+have no earlier edit for the record.
 
 For metadata and export, `view.getMutationsForCurrentSets(entityId?)` returns
 member edits under the names their overlay rows moved to. Use

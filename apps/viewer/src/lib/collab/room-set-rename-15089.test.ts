@@ -110,6 +110,59 @@ describe('#15089 shared rooms and 5-language refusal', () => {
     assert.equal(view.getPropertyMutation(50, 'P', 'Shared')?.value, 'edited');
   });
 
+  it('routes a late edit through an intermediate name after direct writes or atomic journal replay', async () => {
+    const store = await parse(STEP);
+    const direct = createModelMutationView(store, 'm');
+    direct.setAttribute(11, 'Name', 'TemporaryP');
+    direct.setAttribute(11, 'Name', 'FinalP');
+    const replay = createModelMutationView(store, 'm');
+    replay.applyMutations(direct.getMutations());
+    const path = roomSlotPath(SLOT, WALL);
+    for (const view of [direct, replay]) {
+      dispatchSetEvent(docApi, collab.createCollabDoc(), { modelId: 'm', store }, roomHandlers(store, view),
+        [path, 'psets', 'TemporaryP'], new Map([['N', { type: 'IfcLabel', value: 'late' }]]),
+        { keys: new Map([['N', { action: 'update' }]]) }, 50, path, [], () => {});
+      const sets = view.getForEntity(50);
+      assert.deepEqual(sets.map(set => set.name).sort(), ['FinalP', 'R']);
+      assert.equal(sets.find(set => set.name === 'FinalP')?.properties.find(p => p.name === 'N')?.value, 'late');
+    }
+  });
+
+  it('publishes room aliases only on commit and drops them on rollback or clear', async () => {
+    const store = await parse(STEP);
+    const view = createModelMutationView(store, 'm');
+    const path = roomSlotPath(SLOT, WALL);
+    const target = (name: string) => {
+      const routed: string[] = [];
+      dispatchSetEvent(docApi, collab.createCollabDoc(), { modelId: 'm', store }, {
+        ...roomHandlers(store, view), onProperty: (_model, _id, set) => { routed.push(set); },
+      }, [path, 'psets', name], new Map([['N', { type: 'IfcLabel', value: 'late' }]]),
+      { keys: new Map([['N', { action: 'update' }]]) }, 50, path, [], () => {});
+      return routed;
+    };
+    view.setAttribute(11, 'Name', 'FirstP');
+    view.setAttribute(11, 'Name', 'CurrentP');
+    const rename = (draft: typeof view) => {
+      draft.setAttribute(11, 'Name', 'TemporaryP');
+      draft.setAttribute(11, 'Name', 'FinalP');
+    };
+    assert.throws(() => view.runAtomic(draft => { rename(draft); throw new Error('abort rename'); }), /abort rename/);
+    assert.deepEqual(target('TemporaryP'), ['TemporaryP']);
+    const prepared = view.prepareAtomic(rename, 'edit');
+    assert.deepEqual(target('TemporaryP'), ['TemporaryP']);
+    prepared.commit();
+    assert.deepEqual(target('TemporaryP'), ['FinalP']);
+    prepared.rollback();
+    assert.deepEqual(target('TemporaryP'), ['TemporaryP']);
+    assert.deepEqual(target('FirstP'), ['CurrentP']);
+    view.runAtomic(draft => draft.clear());
+    assert.deepEqual(target('FirstP'), ['FirstP']);
+    view.runAtomic(rename);
+    assert.deepEqual(target('TemporaryP'), ['FinalP']);
+    view.clear();
+    assert.deepEqual(target('TemporaryP'), ['TemporaryP']);
+  });
+
   for (const undoFirst of [true, false]) {
     it(`routes remote property and quantity edits ${undoFirst ? 'after' : 'before'} undo of Name`, async () => {
       const store = await parse(STEP);

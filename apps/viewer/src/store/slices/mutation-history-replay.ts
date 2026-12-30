@@ -25,7 +25,8 @@ import { inverseMutationTargets, markReverted, pruneInverseMutationTargets } fro
 import { newMutationBatchId, withMutationBatchTags } from './mutation-batch-tags.js';
 import { remeshForBatch } from '@/lib/remesh/remesh-registry.js';
 import { bottomGapLike, clearSplit, markSplit, splitOver, takeGap } from './mutation-history-gap.js';
-import { moveChangeSetEntries, recordHistory } from './mutation-history-record.js';
+import { moveChangeSetEntries } from './mutation-history-record.js';
+import { recordRoomBatch } from './mutation-room-batch.js';
 import { isGeorefMutation } from './mutation-history-prune.js';
 import { applyMapConversionOrigin, getGeorefFieldOrigin, previousGeorefValue, type MapConversionField } from './georef-explicit-notes.js';
 import { getModelForRef, isLegacyMutationRef } from '@/sdk/adapters/model-compat';
@@ -37,7 +38,9 @@ import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 import { mirrorTreeMoves, storeySourcesBeforeReplay } from '@/lib/collab/room-tree-moves.js';
 import { treeBefore } from '@/lib/collab/tree-relations.js';
 import { ElementInUseError, PartsInUse } from './mutation-parts-in-use.js';
-import { mirrorSlotStep } from './mutation-room-slots.js';
+import { elementStepStatus } from './mutation-room-element-replay.js';
+import { roomMovesGone } from './mutation-room-move.js';
+import { mirrorSlotStep, prepareUnlinkReplay } from './mutation-room-slots.js';
 import { mirrorMetadataReplayStep } from '@/sdk/adapters/store-adapter-metadata.js';
 
 type Get = () => ViewerState;
@@ -115,8 +118,6 @@ export function georefPatch(s: ViewerState, modelId: string, mutation: Mutation,
   return { georefMutations };
 }
 
-import { prepareUnlinkReplay } from './mutation-room-slots.js';
-
 /** One undo or redo: the top mutation, or the whole batch it belongs to. */
 export function replayHistory(get: Get, set: Set, api: StoreApi<ViewerState>, modelId: string, direction: Direction): void {
   if (transientMutationDenialReason()) return;
@@ -125,6 +126,14 @@ export function replayHistory(get: Get, set: Set, api: StoreApi<ViewerState>, mo
   // A new map, since a button may only have been enabled for this.
   if (gap) return set({ [source]: new Map(state[source]), collabGeometryNotice: collabNotice.stepGone(direction, gap.reason) });
   const session = state.collabSession && roomSlotFor(state, modelId) ? state.collabSession : null;
+  const topStack = state[source].get(modelId) ?? [];
+  const topBatch = [...topStep(api, topStack, state.mutationBatchTags)];
+  if (topBatch.length > 1 && (roomMovesGone(state, modelId, topStack.slice(-topBatch.length).reverse(), direction) || topBatch.some((m) => elementStepStatus(state, modelId, m, direction) === 'gone'))) {
+    const raw = topStack.slice(topStack.length - topBatch.length).reverse();
+    set((s) => ({ ...moveTop(s, direction, modelId, raw), collabGeometryNotice: collabNotice.stepGone(direction) }));
+    markReverted(api, modelId, raw, direction === 'undo');
+    return;
+  }
   const replay = () => {
     const store = session && getModelForRef(state, modelId)?.ifcDataStore, view = session && state.getMutationView(modelId);
     const stack = state[stackKeys(direction).source].get(modelId) ?? [];
@@ -370,13 +379,11 @@ export function recordMutationBatch(
   if (mutations.length === 0) return null;
   const batchId = continuing ?? newMutationBatchId();
   set((s) => {
-    // `recordHistory` always copies the stack: `withPlacementHistory` tells a
-    // new operation from a replayed one by comparing the new top against the
-    // PREVIOUS stack, so appending in place would hide this chunk from it.
+    // Keep a fresh stack so placement history can distinguish an append from a replay.
     let tags = s.mutationBatchTags;
     if (continuing !== undefined && batchOwned.get(tags) === batchId) for (const m of mutations) tags.set(m.id, batchId);
     else batchOwned.set(tags = withMutationBatchTags(tags, mutations.map((m) => m.id), batchId), batchId);
-    return { ...recordHistory(s, modelId, mutations), mutationBatchTags: tags };
+    return { ...recordRoomBatch(s, modelId, mutations, tags, continuing), mutationBatchTags: tags };
   });
   return batchId;
 }

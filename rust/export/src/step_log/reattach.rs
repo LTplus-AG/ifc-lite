@@ -209,6 +209,13 @@ impl Overlay {
             return;
         }
         self.deleted_psets.remove(&key);
+        if let Some(by_name) = self.deleted_pset_records.get_mut(&owner) {
+            if let Some(ids) = by_name.get_mut(name) {
+                for &(set, _) in &later { ids.remove(&set); }
+                if ids.is_empty() { by_name.remove(name); }
+            }
+            if by_name.is_empty() { self.deleted_pset_records.remove(&owner); }
+        }
         self.attachments.detached.entry(owner).or_default().extend(earlier);
         // The deletion left these for the members of the sets it covers.
         let left: Vec<String> = self.prop_keys.get(&owner).into_iter().flatten()
@@ -255,27 +262,62 @@ pub(crate) struct Offers {
 }
 
 impl Offers {
+    /// Whether `set` stays in place via a restored attachment and is not also offered as a regeneration source.
+    pub(crate) fn is_kept_restored(&self, set: u32) -> bool {
+        self.restored.iter().any(|(_, id, _)| *id == set)
+            && !self.sources.iter().any(|(_, id, _)| *id == set)
+    }
+
     /// Sort the attachments of `entity`: those of `index`, then its own list `owned`.
     pub(crate) fn sort(pass: &Pass<'_, '_>, index: &RelationIndex, entity: u32, names: &[String], owned: &[u32]) -> Self {
         let mut out = Self::default();
         let edits = &pass.overlay.attachments;
         let deleted_empty = edits.deleted_empty.get(&entity);
         let empty = |line: &str| has_empty_source_members(line, "IFCPROPERTYSET", HAS_PROPERTIES_SLOT);
-        let related = index.attachments(entity).map(|(rel, set)| (set, Some(rel)));
-        for (set, rel) in related.chain(owned.iter().map(|&set| (set, None))) {
+        let related: Vec<_> = index.attachments(entity).map(|(rel, set)| (set, Some(rel))).collect();
+        let all_sets = related.iter().copied().chain(owned.iter().map(|&set| (set, None)));
+        let has_pset_edits = |name: &str| {
+            pass.overlay.prop_keys.get(&entity).is_some_and(|keys| keys.iter().any(|(set, _)| set == name))
+                || pass.overlay.new_psets.get(&entity).is_some_and(|sets| sets.iter().any(|set| set.name == name))
+        };
+        let keeps_restored = |name: &str, set: u32, rel: Option<u32>| {
+            edits.is_restored(entity, name, (set, rel))
+                && is_deleted_self_set(pass, entity, name, None)
+                && (is_deleted_self_set(pass, entity, name, Some(set)) || !has_pset_edits(name))
+        };
+        let mut live_named: HashSet<String> = HashSet::new();
+        for (set, rel) in all_sets.clone() {
+            if let Some(name) = current_set_name(pass, set)
+                .filter(|n| !n.is_empty() && !pass.overlay.is_pset_deleted(entity, n, Some(set)) && !keeps_restored(n, set, rel))
+            {
+                live_named.insert(name);
+            }
+        }
+        for (set, rel) in all_sets {
             if deleted_empty.is_some_and(|attachments| attachments.contains(&(set, rel))) || edits.is_detached(entity, (set, rel)) {
                 out.detached.push((set, rel));
                 if rel.is_none() { out.removed_empty_owned.insert(set); }
                 continue;
             }
-            let Some(name) = current_set_name(pass, set).filter(|n| !n.is_empty()) else { continue };
+            let name = current_set_name(pass, set).filter(|n| !n.is_empty());
+            let restored = name.as_deref().is_some_and(|n| edits.is_restored(entity, n, (set, rel)));
+            let name_str = name.as_deref().unwrap_or("");
+            if !restored
+                && pass.overlay.is_pset_deleted(entity, name_str, Some(set))
+                && (name.is_none() || !pass.overlay.is_pset_deleted(entity, name_str, None) || live_named.contains(name_str))
+            {
+                out.detached.push((set, rel));
+                if rel.is_none() { out.removed_empty_owned.insert(set); }
+                continue;
+            }
+            let Some(name) = name else { continue };
             if rel.is_some() { out.rel_defined.insert(name.clone()); }
             if !names.contains(&name) { continue; }
             if pass.src.line(set).as_deref().is_some_and(empty)
                 && (!pass.overlay.has_record_edits(set) || current_line(pass, set).ok().flatten().as_deref().is_some_and(empty))
             {
                 out.empty.push((name, set, rel));
-            } else if is_deleted_self_set(pass, entity, &name) && edits.is_restored(entity, &name, (set, rel)) {
+            } else if keeps_restored(&name, set, rel) {
                 out.restored.push((name, set, rel));
             } else {
                 out.detached.push((set, rel));

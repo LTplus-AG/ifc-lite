@@ -25,7 +25,7 @@ const KINDS = {
   bag: ['building'], bgt: ['road', 'water', 'bridge', 'tree'], helsinki: ['road', 'building'],
   france: ['road', 'water', 'tree'], berlin: ['road', 'water', 'bridge', 'tree'], vienna: ['tree'],
 } as const satisfies Record<StreetscapeQuery['provider'], readonly PlanKind[]>;
-const FALLBACK_KINDS = ['road', 'water', 'bridge', 'tree', 'vegetation'] as const;
+const FALLBACK_KINDS = ['road', 'water', 'bridge', 'tree', 'vegetation', 'rail'] as const;
 
 type SourcePoint = readonly [number, number] | readonly [number, number, number];
 type SourceGeometry = { type: 'Point'; coordinates: SourcePoint }

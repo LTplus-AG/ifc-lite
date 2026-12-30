@@ -159,8 +159,22 @@ function contextOf<C extends PropertyOverlayContext>(ctx: C, entityId: number, l
   }
   const deletedPsets = new Set(ctx.deletedPsets);
   for (const name of later.keys()) deletedPsets.delete(`${entityId}:${name}`);
+  let deletedPsetRecords = ctx.deletedPsetRecords;
+  const entityRecords = deletedPsetRecords?.get(entityId);
+  if (entityRecords) {
+    const nextByName = new Map<string, Set<number>>();
+    for (const [setName, ids] of entityRecords) {
+      const found = later.get(setName);
+      if (!found) { nextByName.set(setName, ids); continue; }
+      const kept = new Set([...ids].filter(id => !found.records.has(id)));
+      if (kept.size) nextByName.set(setName, kept);
+    }
+    deletedPsetRecords = new Map(deletedPsetRecords);
+    if (nextByName.size) deletedPsetRecords.set(entityId, nextByName);
+    else deletedPsetRecords.delete(entityId);
+  }
   return {
-    ...ctx, propertyMutations, propertyKeysByEntity: new Map([[entityId, keys]]), deletedPsets,
+    ...ctx, propertyMutations, propertyKeysByEntity: new Map([[entityId, keys]]), deletedPsets, deletedPsetRecords,
     later, getBasePropertiesForEntity: (id: number, asked?: (setName: string) => boolean) => {
       const sets = ctx.getBasePropertiesForEntity(id, asked);
       return id === entityId ? sets.filter(isLater) : sets;
@@ -176,8 +190,9 @@ function contextOf<C extends PropertyOverlayContext>(ctx: C, entityId: number, l
       keys.delete(key);
       const target = ctx.propertyTargets.get(key);
       // What the deletion left for its own sets comes back, for an undo of the attachment.
-      if (target && later.has(target[0]) && ctx.getBasePropertiesForEntity(id, name => name === target[0])
-        .some(set => set.name === target[0] && !isLater(set) && set.properties.some(property => property.name === target[1]))) {
+      if (target && later.has(target[0]) && !ctx.deletedPsetRecords?.get(id)?.has(target[0])
+        && ctx.getBasePropertiesForEntity(id, name => name === target[0])
+          .some(set => set.name === target[0] && !isLater(set) && set.properties.some(property => property.name === target[1]))) {
         ctx.setPropertyMutation(id, key, { operation: 'DELETE' }, target);
       } else ctx.deletePropertyMutation(id, key);
     },
@@ -236,6 +251,12 @@ export function settleLaterSets<V>(
     if (detached.size) ctx.detachedSets.set(entityId, detached);
     for (const key of covered) ctx.deletePropertyMutation(entityId, key);
     ctx.deletedPsets.delete(mask);
+    const records = ctx.deletedPsetRecords, byName = records?.get(entityId), ids = byName?.get(name);
+    if (records && byName && ids) {
+      for (const id of later.records) ids.delete(id);
+      if (ids.size === 0) byName.delete(name);
+      if (byName.size === 0) records.delete(entityId);
+    }
   }
   return target?.view;
 }

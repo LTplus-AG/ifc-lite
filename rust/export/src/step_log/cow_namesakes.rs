@@ -138,7 +138,7 @@ pub(crate) fn namesake_sources(
     let mut found = Namesakes::new();
     for (name, sources) in by_name {
         // A set made anew after a deletion of the name replaces none of them.
-        if sources.len() < 2 || is_deleted_self_set(pass, entity, name) {
+        if sources.len() < 2 || is_deleted_self_set(pass, entity, name, None) {
             continue;
         }
         let ids: Vec<String> = sources

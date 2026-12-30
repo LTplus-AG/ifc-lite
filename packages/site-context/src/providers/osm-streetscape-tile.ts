@@ -27,7 +27,14 @@ export function streetscapeTiles([west, south, east, north]: ContextBounds): Til
   return tiles;
 }
 
-function classify(layer: string, cls: string, brunnel: string): [StreetscapeKind, StreetscapeMeshRole] | null {
+// OpenMapTiles groups trams, metros and light rail under transit. Skip platforms
+// and other non-track features even when they share a transport layer.
+const URBAN_RAIL = new Set(['tram', 'subway', 'light_rail', 'monorail', 'funicular']);
+
+function classify(layer: string, cls: string, brunnel: string, subclass: string, type: number): [StreetscapeKind, StreetscapeMeshRole] | null {
+  if (layer === 'transportation' && type === 2 && (cls === 'rail' || (cls === 'transit' && URBAN_RAIL.has(subclass)))) {
+    return ['rail', null];
+  }
   if (layer === 'transportation' && ROAD_CLASSES.has(cls)) {
     return brunnel === 'bridge' ? ['bridge', 'bridge'] : ['road', 'road'];
   }
@@ -127,7 +134,7 @@ export function decodeStreetscapeTile(bytes: Uint8Array, tile: Tile, release: st
         const item = layer.feature(i);
         const cls = item.properties.class;
         const brunnel = String(item.properties.brunnel ?? '');
-        const role = classify(name, String(cls ?? ''), brunnel);
+        const role = classify(name, String(cls ?? ''), brunnel, String(item.properties.subclass ?? ''), item.type);
         if (!role || !kinds.has(role[0])) continue;
         // Refuse unreasonable geometry before it is read, projected and clipped.
         if (refused.has(i)) throw new Error('Invalid or oversized tile feature');

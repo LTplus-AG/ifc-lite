@@ -3,9 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { ComposedNode } from '../types.js';
-import { bakeProfileDigest } from './bake-profile.js';
-import { RECORD_LANGUAGE } from './derived-record.js';
-import { carrier, missingReferences, ownKeys } from './carrier.js';
+import { bakeDefinition, effectiveProfile, profileRequirements, projectProfile } from './bake-profile.js';
+import { isDigest, RECORD_LANGUAGE } from './derived-record.js';
+import { carrier, matchesProfile, ownKeys } from './carrier.js';
 import type { EmbeddedDefinition, EmbeddedDefinitionReader } from './embedded-definitions.js';
 import type { ExportElement } from './export-scene-types.js';
 import { canReadDeclarations, CarrierError, hashInputs, PARAM_DERIVED, PARAM_REF, paramRecord, storedInputsHash } from './inputs-hash.js';
@@ -45,6 +45,7 @@ export function instanceFault(
   inputs: ReadonlyMap<string, unknown>,
   type: ComposedNode | undefined,
   profile: unknown,
+  outputs: ReadonlySet<string>,
 ): ExportElement['fault'] {
   const fault = (message: string): ExportElement['fault'] => ({ code: 'instanceStatus', message });
   const stale = node.attributes.get('ifcxparam::stale');
@@ -61,23 +62,23 @@ export function instanceFault(
   // The pin is one of the inputs, so a record with a hash is compared even where the pin is gone.
   if (!pinned && record.inputsHash === undefined) return undefined;
   try {
-    if (definition && record.language === RECORD_LANGUAGE && record.bakeProfileDigest !== bakeProfileDigest(definition, profile)) {
-      return fault('The stored geometry has no matching bake profile. Evaluate this occurrence again before exporting.');
-    }
-    const isCurrent = storedInputsHash(inputs) === record.inputsHash;
-    try {
-      carrier(node, composed);
-    } catch (error) {
-      // A node that is missing somewhere above it could have added an input, but not when those that are there have the hash.
-      if (!(error instanceof CarrierError) || !isCurrent || (error.code !== 'unverified' && error.code !== 'inheritsMissing')) throw error;
-      // An unrelated missing node must never hide a missing or ambiguous type edge.
-      const types = Object.entries(node.inherits ?? {}).filter(([edge]) => edge.endsWith('Type'));
-      if (types.length > 1) throw new CarrierError('typeAmbiguous', node.path, types[1][0]);
-      for (const [edge, path] of types) {
-        const target = composed.get(path);
-        if (!target || missingReferences.has(target)) throw new CarrierError('inheritsMissing', node.path, edge);
+    if (pinned && record.language === RECORD_LANGUAGE) {
+      // A missing definition prevents comparison, but a 1.0 occurrence still needs its stamp.
+      const [kind, representations] = projectProfile(profile);
+      if (!isDigest(record.bakeProfileDigest) || kind === 'invalid') {
+        return fault('The occurrence has an invalid or missing bake profile or digest.');
+      }
+      if (definition) {
+        // The 1.0 evaluator and writer stamp representation names only. cutHeight belongs to 1.1.
+        const expected = profileRequirements(bakeDefinition(definition), effectiveProfile(definition, { representations }));
+        if (record.bakeProfileDigest !== expected.digest || !matchesProfile([...outputs], expected)) {
+          return fault('The stored geometry has no matching bake profile. Evaluate this occurrence again before exporting.');
+        }
       }
     }
+    const isCurrent = storedInputsHash(inputs) === record.inputsHash;
+    // A matching hash accounts for absent inputs. Present branches must still agree on their authors.
+    carrier(node, composed, { allowMissingAncestors: isCurrent });
     if (definition) hashInputs(inputs, definition, type ? ownKeys(node) : undefined);
     if (!isCurrent) return fault('The inputs have changed since the geometry was stored');
   } catch (error) {

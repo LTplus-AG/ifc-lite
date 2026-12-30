@@ -21,16 +21,19 @@ import { authoredDataStore, syncAuthoredTreeEntry } from './authoredTreeEntry.js
 import { mirrorCreateEntityRedo, mirrorSourceEntityRestore } from './mutation-cost-undo.js';
 import { mayBeDrawn, stashAndPruneEntityMesh, restoreStashedEntityMesh } from './mutation-mesh-stash.js';
 import { readEffectiveEntity } from '@/lib/effective-entity';
-import { undoPropertyEdit } from './mutation-property-undo.js';
+import { restoreHistoryOverlay, undoPropertyEdit } from './mutation-property-undo.js';
 import { deleteQuantityAgain, replayedRecord } from './mutation-quantity-alone.js';
 import { isTargetTombstoned } from './mutation-redo-remote-guard.js';
 import { moveElementMeshes } from '@/lib/model-placement/move-element';
 import { forgetReverted } from './mutation-inverse-registry.js';
 import { restoreHostedPath } from '@/lib/collab/room-hosted';
+import { collabNotice } from '@/lib/collab/collab-notices.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 import { toast } from '@/components/ui/toast';
 import { isUnmirroredMutation, mirrorHistoryStep } from './mutation-room-history.js';
+import { replayElementStep } from './mutation-room-element-replay.js';
 import { replayRoomMove } from './mutation-room-move.js';
+import { isWaiting } from './mutation-room-waiting-steps.js';
 
 type Get = () => ViewerState;
 type Set = (partial: Partial<ViewerState> | ((s: ViewerState) => Partial<ViewerState>)) => void;
@@ -98,10 +101,23 @@ const deletesOneQuantity = ({ type, propName, oldValue, oldQuantityType }: Mutat
 const mayHaveMesh = (added: NewEntity | null): boolean =>
   !added || (!/^IfcRel/i.test(added.type) && getAttributeNamesAcrossSchemas(added.type)[0] === 'GlobalId');
 
+/** The steps a rebuilt shared model has for what the room holds (#14874). False for one that the view replays. */
+function replaysInRoom(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation, direction: 'undo' | 'redo'): boolean {
+  if (mutation.type === 'SESSION_EDIT') {
+    replayRoomMove(get, set, modelId, mutation, direction);
+    replayElementStep(get, set, modelId, mutation, direction, {
+      takeOut: (deletion) => applyRedoToView(get, set, modelId, view, deletion),
+      putBack: (deletion) => applyUndoToView(get, set, modelId, view, deletion),
+    });
+  } else if (isWaiting(get(), mutation)) set({ collabGeometryNotice: collabNotice.stepGone(direction) });
+  else return false;
+  return true;
+}
+
 /** Apply the inverse of `mutation` to `view` (one undo step, stacks untouched). A batch passes `stash` to collect the
  * records it takes back and stores them itself in one update: a store update per record is most of the cost. */
 export function applyUndoToView(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation, stash?: Map<string, NewEntity>): void {
-  if (mutation.type === 'SESSION_EDIT') return replayRoomMove(get, set, modelId, mutation, 'undo'); // Other retained domain state follows the Undo head.
+  if (replaysInRoom(get, set, modelId, view, mutation, 'undo')) return; // Other retained domain state follows the Undo head.
   // Apply inverse mutation (skipHistory=true); skip onto a peer-deleted entity (#5223, see mutation-redo-remote-guard.ts)
   if (isTargetTombstoned(view, mutation)) {
     set({ collabGeometryNotice: translate('notices.collab.historySkipped') });
@@ -149,7 +165,7 @@ function undoClassChoice(view: MutablePropertyView, row: Mutation): boolean {
 function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation, stash?: Map<string, NewEntity>): void {
   if (mutation.setOverlay) {
     // A whole-set edit carries its set's overlay rows from right before (#5965).
-    view.restoreSetOverlay(mutation.setOverlay.before);
+    restoreHistoryOverlay(view, mutation.setOverlay.before, mutation.propName);
   } else if (mutation.type === 'CREATE_PROPERTY' || mutation.type === 'UPDATE_PROPERTY' || mutation.type === 'DELETE_PROPERTY') {
     undoPropertyEdit(view, mutation);
   } else if (mutation.type === 'CREATE_QUANTITY' && !mutation.propName) {
@@ -272,7 +288,7 @@ const sharesReplay = (state: ViewerState, modelId: string): boolean => Boolean(r
 
 /** Re-apply `mutation` to `view` (one redo step, stacks untouched). */
 export function applyRedoToView(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation): void {
-  if (mutation.type === 'SESSION_EDIT') return replayRoomMove(get, set, modelId, mutation, 'redo'); // Revisit other retained domain state at the Redo head.
+  if (replaysInRoom(get, set, modelId, view, mutation, 'redo')) return; // Revisit other retained domain state at the Redo head.
   // Re-apply mutation (skipHistory=true); same tombstone guard as undo() (#5223)
   if (isTargetTombstoned(view, mutation)) {
     set({ collabGeometryNotice: translate('notices.collab.historySkipped') });
@@ -287,7 +303,7 @@ export function applyRedoToView(get: Get, set: Set, modelId: string, view: Mutab
 function writeRedo(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation): void {
   if (mutation.setOverlay) {
     // ...and from right after, so redo lands the edit exactly again (#5965).
-    view.restoreSetOverlay(mutation.setOverlay.after);
+    restoreHistoryOverlay(view, mutation.setOverlay.after, mutation.propName);
   } else if (mutation.type === 'CREATE_PROPERTY' || mutation.type === 'UPDATE_PROPERTY' || mutation.type === 'DELETE_PROPERTY') {
     replayPropertyMutation(view, mutation, 'redo', true);
   } else if (mutation.type === 'CREATE_QUANTITY' || mutation.type === 'UPDATE_QUANTITY') {

@@ -129,6 +129,13 @@ It includes Body and requested representations the definition declares.
 Clearance applies when the definition provides envelopes. A layer can change
 this profile without changing a single input.
 
+Both stored and evaluated exports check the profile before writing an occurrence.
+A pinned 1.0 occurrence needs a well-formed profile digest even when its definition
+is unavailable. With the definition present, a matching digest alone is
+insufficient. The outputs must also include every unconditional clearance the
+profile requires. A conditional clearance can be absent when its condition is
+false. Use only strings in the project's `representations` array.
+
 | Symptom | What to do |
 | --- | --- |
 | An older bake is unverified or lacks a profile digest | Keep the original and regenerate from the pinned definition, package and inputs with the matching evaluator. Never paste a digest into an old record. |

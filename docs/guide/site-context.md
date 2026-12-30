@@ -54,6 +54,7 @@ and the model declares its height reference:
 | Netherlands | 3DBAG LoD2.2 | AHN4 | up to 500 m | NAP (EPSG:5709) |
 | Mainland France | IGN BD TOPO | IGN RGE ALTI | up to 500 m | IGN69 (EPSG:5720) |
 | Austria | worldwide source | BEV airborne laser scanning, 1 m to 4 m | up to 500 m | Trieste heights (EPSG:5778), Wiener Null in Vienna (EPSG:8881) or EVRF2000 Austria (EPSG:9274) |
+| Vienna | building blocks (flat tops at the eaves) | BEV airborne laser scanning, 1 m to 4 m | up to 500 m | Wiener Null (EPSG:8881) or Trieste heights (EPSG:5778) |
 | Berlin | LoD2 | DGM1 | up to 300 m | DHHN2016 (EPSG:7837) |
 | England | worldwide source, [missing heights measured](#measured-building-heights-in-england) | Environment Agency LiDAR, 1 m up to 300 m, 2 m at 500 m | up to 500 m | ODN (EPSG:5701) |
 | Helsinki | worldwide source | elevation model 2021 | up to 300 m | N2000 (EPSG:3900) |
@@ -217,7 +218,7 @@ as Berlin at 500 m, the panel offers the worldwide source instead. The [privacy 
 
 ### Site plan
 
-Outside Switzerland, **Site plan** also draws a 2D plan of streets, water,
+Outside Switzerland, **Site plan** also draws a 2D plan of streets, railways, water,
 bridges, trees and vegetation around the site, with a cross at the project centre. The plan
 is a drawing in the panel. On loaded terrain its roads are also drawn in 3D, as described
 below; its other layers stay in the plan. In the Netherlands and Helsinki it also draws
@@ -245,6 +246,11 @@ could not be worked out is named with **Try again**. The Dutch layers need the
 datum grid of their coordinate system. When it does not download they are left out and say
 why, because they would lie beside their true position. The plan carries no measured heights
 and casts no shadows.
+
+**Railways** shows mapped train tracks, trams, metro and light rail as dashed
+lines from OpenFreeMap. The plan includes bridges and tunnels in projection.
+The lines have no surveyed heights and stay in the plan. An empty layer
+means the tiles supplied no usable tracks in the requested area.
 
 With terrain loaded, the plan's roads are also drawn on it in 3D: dark grey on
 a plain ground, light with a dark edge on aerial images. Borders between neighbouring road areas,
@@ -566,11 +572,11 @@ required before placing it with another model. A single-building response does
 not certify neighborhood coverage.
 
 `fetchThreeDBagArea`, `fetchFranceContext`, `fetchBerlinLod2`, `fetchBerlinDgm1`,
-`loadEnglandContext`, `loadEnglandSurface` and `loadHelsinkiTerrain` read a bounded area from the sources behind the viewer's
+`fetchViennaBlocks`, `loadEnglandContext`, `loadEnglandSurface` and `loadHelsinkiTerrain` read a bounded area from the sources behind the viewer's
 [worldwide surroundings](#worldwide-surroundings). The
 [package README](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/site-context#readme)
-has the frames and limits of these readers. The catalogue also lists Vienna's buildings
-and terrain. The package has no reader for them yet, and the viewer does not load them.
+has the frames and limits of these readers. The catalogue also lists Vienna's LoD2.1 roof
+model and 1 m DGM, which remain degraded until a CORS relay is configured.
 
 `prepareBasemapContext()` refuses before network access: the current publisher
 terms permit runtime service use but prohibit the persistent storage used by the

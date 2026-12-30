@@ -17,21 +17,24 @@ import { escapeStepString } from './step-serialization.js';
  * a set's deleted state blocks reuse only when the set maps to itself (delete
  * then recreate under the same name), never when it is a whole-set rename
  * source (including a round-trip rename P -> R -> P whose set carries
- * `renamedFrom === name`).
+ * `renamedFrom === name`), and never when a surviving source record carries
+ * the deleted name (e.g. a sibling set renamed to a deleted set's name).
  */
 export function memberReuseDestination(
   view: MutablePropertyView,
   entityId: number,
   destination: (name: string) => string | undefined,
   sets?: ReadonlyArray<{ readonly name: string; readonly renamedFrom?: string }>,
-): (name: string) => string | undefined {
+  sourceSetIds?: ReadonlyMap<string, number | undefined>,
+): (name: string, sourceId?: number) => string | undefined {
   const selfRenamed = new Set<string>();
   for (const set of sets ?? []) {
     if (set.renamedFrom === set.name) selfRenamed.add(set.name);
   }
-  return (name) => {
+  return (name, sourceId) => {
     const target = destination(name);
-    return target === name && !selfRenamed.has(name) && view.isPropertySetDeleted?.(entityId, name) === true
+    const id = sourceId ?? sourceSetIds?.get(name);
+    return target === name && !selfRenamed.has(name) && view.isPropertySetDeleted?.(entityId, name, id) === true
       ? undefined
       : target;
   };
@@ -42,6 +45,7 @@ export function memberReuseDestination(
 export function collectRenameSources(
   view: MutablePropertyView, entityId: number, sets: ReturnType<MutablePropertyView['getForEntity']>, live: LiveMembers,
   conflictLive?: LiveMembers, reattached?: LiveMembers, detached?: DetachedRenameSources,
+  sourceSetIds?: ReadonlyMap<string, number | undefined>,
 ) {
   const renamedSets = new Map<string, string>();
   for (const set of sets) {
@@ -54,7 +58,7 @@ export function collectRenameSources(
   // Its earlier name is one of a set attached later, which keeps its own identity (#15377).
   for (const set of sets) if (set.renamedFrom && detached?.reusedNames.has(set.renamedFrom)) destinations.add(set.name);
   const destination = (name: string) => renamedSets.get(name) ?? (destinations.has(name) ? undefined : name);
-  const memberDestination = memberReuseDestination(view, entityId, destination, sets);
+  const memberDestination = memberReuseDestination(view, entityId, destination, sets, sourceSetIds);
   const moved = new Map<number, string>();
   const reused = new Map<string, Map<string, Array<SourceMember | null>>>();
   const metadata = new Map<string, LiveMember[]>();

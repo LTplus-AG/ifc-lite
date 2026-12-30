@@ -149,7 +149,7 @@ pub(crate) fn refuse_unwritable_members(
         if !regenerated.contains(&set_name) {
             continue;
         }
-        let deleted_self = is_deleted_self_set(pass, entity, &set_name);
+        let deleted_self = is_deleted_self_set(pass, entity, &set_name, None);
         for UnwritableMember { name, set_level, error } in entries {
             if !set_level && deleted_self {
                 continue;
@@ -259,8 +259,9 @@ pub(crate) fn live_set_members(
             unwritable.push((set_name.to_string(), set_unwritable));
         }
         if touched {
-            if let Some(at) = base.iter().position(|s| s.name == set_name) {
-                if base[at + 1..].iter().any(|s| s.name == set_name) {
+            let matches_live = |s: &PSet| s.name == set_name && !pass.overlay.is_pset_deleted(entity, &s.name, s.source);
+            if let Some(at) = base.iter().position(matches_live) {
+                if base[at + 1..].iter().any(matches_live) {
                     continue;
                 }
                 base[at].properties = reader.member_rows(&pass.overlay, set, &members);
@@ -272,7 +273,7 @@ pub(crate) fn live_set_members(
                     .entity(set)
                     .and_then(|(_, attrs)| attrs.first().and_then(JsVal::as_str).map(str::to_string))
                     .unwrap_or_default();
-                base.push(PSet { name: set_name.to_string(), global_id, properties: reader.member_rows(&pass.overlay, set, &members) });
+                base.push(PSet { name: set_name.to_string(), global_id, source: Some(set), properties: reader.member_rows(&pass.overlay, set, &members) });
             } else {
                 continue;
             }

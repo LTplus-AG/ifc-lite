@@ -34,6 +34,7 @@ import { createStoreAdapter } from '@/sdk/adapters/store-adapter.js';
 import type { AuthoredElement } from '@/store/slices/authoredElement.js';
 import { addCurtainWallIn, addGridIn } from '@/store/slices/mutation-curtain-grid.js';
 import { addGridColumnIn } from '@/store/slices/mutation-grid-column.js';
+import { recordModellingEdit } from '@/store/slices/mutation-modelling-records.js';
 import { addRailingIn, addStairIn } from '@/store/slices/mutation-stair-railing.js';
 import { commitStoreyOp, storeyOpRefusals } from '@/store/slices/mutation-storey.js';
 import { editsLostByLeaving } from '@/store/slices/unsent-edit-leave.js';
@@ -1199,6 +1200,49 @@ describe('the records of the file in a room (#14903)', () => {
     const guest = await guestFile(room, room.store());
     assert.equal(guest.getEntitiesByType('IFCDOOR').length, 1);
     assert.equal(guest.getEntitiesByType('IFCRELVOIDSELEMENT').length, 1);
+  });
+
+  it('takes a door and the type it got in the same action back and forward as one, after the room refreshes (#14874)', async () => {
+    const file = withExistingWall.replace("FILE_SCHEMA(('IFC2X3'))", "FILE_SCHEMA(('IFC4'))").replace('#208,#216,$);', '#208,#216,$,$);');
+    const room = await joinRoom(file), script = createStoreAdapter(useViewerStore);
+    const paths = () => [...room.doc.getMap('entities').keys()].sort();
+    const type = script.addElementType(room.modelId, { Type: 'IfcDoorType', Name: 'Default door' });
+    const before = paths(), depth = state().undoStacks.get(room.modelId)!.length;
+    const door = state().addHostedFill(room.modelId, room.id(existing), specs[0]);
+    assert.ok('expressId' in door, JSON.stringify(door));
+    recordModellingEdit(useViewerStore, room.modelId, (methods) => methods.assignType(room.modelId, type.expressId, [door.expressId]));
+    // The door tool gives it the default type like this: both are one step.
+    state().tagMutationBatch(state().undoStacks.get(room.modelId)!.slice(depth).map(({ id }) => id), 'door-with-type');
+    await settleRemesh();
+    const placed = paths();
+    useViewerStore.setState({ collabGeometryNotice: null });
+    for (let count = 0; count < 2; count++) {
+      await room.rebuilt();
+      state().undo(room.modelId);
+      assert.deepEqual(paths(), before);
+      await room.rebuilt();
+      state().redo(room.modelId);
+      assert.deepEqual(paths(), placed);
+    }
+    assert.equal(state().collabGeometryNotice, null);
+  });
+
+  it('a placed door can still be undone after a later edit of it and two refreshes (#14874)', async () => {
+    const room = await joinRoom(withExistingWall, { schema: 'IFC2X3' });
+    const paths = () => [...room.doc.getMap('entities').keys()].sort(), before = paths();
+    const door = state().addHostedFill(room.modelId, room.id(existing), specs[0]);
+    assert.ok('expressId' in door, JSON.stringify(door));
+    const path = pathForEntity(room.store(), door.expressId)!;
+    const name = () => collab.entityToJSON(collab.getEntity(room.doc, path)!).attributes['bsi::ifc::prop::Name'];
+    await settleRemesh();
+    await room.rebuilt();
+    state().setAttribute(room.modelId, entityForPath(room.store(), path)!, 'Name', 'Renamed', 'South door');
+    assert.equal(name(), 'Renamed');
+    await room.rebuilt();
+    state().undo(room.modelId);
+    assert.equal(name(), 'South door');
+    state().undo(room.modelId);
+    assert.deepEqual(paths(), before);
   });
 
   it('restores a rebuilt door only locally when the editor becomes a viewer before Redo (#14903)', async () => {

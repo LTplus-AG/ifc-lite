@@ -1,5 +1,11 @@
 # create-ifc-lite
 
+## 1.16.5
+
+### Patch Changes
+
+- [#15878](https://github.com/LTplus-AG/ifc-lite/pull/15878) [`337cd1a`](https://github.com/LTplus-AG/ifc-lite/commit/337cd1a7a045ed5256f30642aee898fc49fcf58e) Thanks [@louistrue](https://github.com/louistrue)! - Scan JavaScript tokens once when checking packaged worker URLs during project creation. This avoids rebuilding a string of token labels for every position in a bundle.
+
 ## 1.16.4
 
 ### Patch Changes

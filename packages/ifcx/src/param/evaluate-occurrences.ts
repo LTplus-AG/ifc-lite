@@ -5,7 +5,7 @@
 import type { IfcxParseOptions } from '../parse-result.js';
 import { ATTR, type ComposedNode } from '../types.js';
 import type { EvaluatedScene, EvaluationFile, EvaluationResult, Evaluator } from './evaluator.js';
-import { BAKE_PROFILE, digestOfProfile, effectiveProfile as projectSelection, evaluationProfile, listsRepresentations } from './bake-profile.js';
+import { BAKE_PROFILE, bakeDefinition, effectiveProfile as projectSelection, evaluationProfile, profileRequirements, projectProfile, type Profile } from './bake-profile.js';
 import { generatedUseMembers } from './generated-use.js';
 import { checkBakedNodes, hasBakedChildren, matchesStoredOutputs } from './baked-nodes.js';
 import { carrier, compareStamp, matchesProfile, ownKeys, type BakeProfile } from './carrier.js';
@@ -15,20 +15,13 @@ import { checkDerivedRecord, checkPorts, RECORD_LANGUAGE, type DerivedFault } fr
 import { evaluationNodes } from './evaluation-nodes.js';
 import { applyEvaluatedMeshes, matchesRecordedOutputs, readEvaluationResult } from './evaluated-meshes.js';
 import { typeNodes } from './type-node.js';
-import { embeddedDefinitionReader, type EmbeddedDefinition, type EmbeddedDefinitionReader } from './embedded-definitions.js';
+import { embeddedDefinitionReader, type EmbeddedDefinitionReader } from './embedded-definitions.js';
 
 const DEFAULT_PROFILE = ['Body'];
 const DIGEST = /^sha256-[0-9a-f]{64}$/;
 
 /** Codes of a check that could not finish, so nothing is known to be wrong. */
 const UNFINISHED = new Set(['unverified', 'limitMesh']);
-
-type Profile = 'Body' | 'Clearance' | 'invalid';
-function projectProfile(value: unknown): [Profile, string[]] {
-  const names = listsRepresentations(value) ? paramRecord(value)?.representations : DEFAULT_PROFILE;
-  if (!Array.isArray(names) || !names.every(name => typeof name === 'string')) return ['invalid', []];
-  return [names.includes('Clearance') ? 'Clearance' : 'Body', names];
-}
 
 export function projectContext(composed: ReadonlyMap<string, ComposedNode>) {
   const profiles = new Map<ComposedNode, Map<Profile, string[] | null>>();
@@ -65,21 +58,6 @@ export function projectContext(composed: ReadonlyMap<string, ComposedNode>) {
   return profiles;
 }
 
-export function bakeDefinition(doc: EmbeddedDefinition) {
-  const envelopes = paramRecord(doc.interface)?.envelopes;
-  const named = paramRecord(envelopes) ?? {};
-  const volumes = Array.isArray(envelopes) ? envelopes : Object.values(named);
-  const requiredEnvelopes = Object.entries(named)
-    .filter(([, volume]) => paramRecord(volume)?.when === undefined)
-    .map(([id]) => 'Clearance.' + id);
-  const entries = Array.isArray(doc.representations)
-    ? doc.representations.filter(r => paramRecord(r)?.identifier === 'Clearance') : [];
-  const clearance = volumes.length > 0 || entries.length > 0;
-  const requiresClearance = [...volumes, ...entries].some(r => paramRecord(r)?.when === undefined);
-  const ports = Object.hasOwn(paramRecord(doc.interface) ?? {}, 'ports');
-  return { doc, clearance, requiresClearance, requiredEnvelopes, ports };
-}
-
 /** What the bake of one occurrence may and must hold, from the profiles of the projects that place it. */
 export function effectiveProfile(
   definition: ReturnType<typeof bakeDefinition>,
@@ -97,12 +75,7 @@ export function effectiveProfile(
   const authored = requested?.get(clearance ? 'Clearance' : 'Body');
   const request = { representations: authored ?? DEFAULT_PROFILE };
   const selected = projectSelection(definition.doc, request);
-  const effective: BakeProfile = {
-    digest: digestOfProfile(selected),
-    allowed: selected.representations,
-    required: clearance && definition.requiresClearance ? ['Clearance'] : [],
-    requiredEnvelopes: clearance ? definition.requiredEnvelopes : [],
-  };
+  const effective = profileRequirements(definition, selected);
   return {
     effective,
     bakeProfileDigest: effective.digest,

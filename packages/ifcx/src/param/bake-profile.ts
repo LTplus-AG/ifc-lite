@@ -7,6 +7,7 @@
  * an evaluator compares the digest with `bakeProfileDigest` of the derived record.
  */
 
+import type { BakeProfile } from './carrier.js';
 import type { EmbeddedDefinition } from './embedded-definitions.js';
 import { paramRecord, sha256Digest } from './inputs-hash.js';
 import { jcsCanonicalBytes } from './jcs.js';
@@ -59,4 +60,37 @@ export function evaluationProfile(doc: ProfiledDefinition & { hasUse: boolean },
     return [...new Set(['Body', ...requested])].sort();
   }
   return selected.representations;
+}
+
+export type Profile = 'Body' | 'Clearance' | 'invalid';
+export function projectProfile(value: unknown): [Profile, string[]] {
+  const names = listsRepresentations(value) ? paramRecord(value)?.representations : ['Body'];
+  if (!Array.isArray(names) || !names.every(name => typeof name === 'string')) return ['invalid', []];
+  return [names.includes('Clearance') ? 'Clearance' : 'Body', names];
+}
+
+export function bakeDefinition(doc: EmbeddedDefinition) {
+  const envelopes = paramRecord(doc.interface)?.envelopes;
+  const named = paramRecord(envelopes) ?? {};
+  const volumes = Array.isArray(envelopes) ? envelopes : Object.values(named);
+  const requiredEnvelopes = Object.entries(named)
+    .filter(([, volume]) => paramRecord(volume)?.when === undefined)
+    .map(([id]) => 'Clearance.' + id);
+  const entries = Array.isArray(doc.representations)
+    ? doc.representations.filter(r => paramRecord(r)?.identifier === 'Clearance') : [];
+  const clearance = volumes.length > 0 || entries.length > 0;
+  const requiresClearance = [...volumes, ...entries].some(r => paramRecord(r)?.when === undefined);
+  const ports = Object.hasOwn(paramRecord(doc.interface) ?? {}, 'ports');
+  return { doc, clearance, requiresClearance, requiredEnvelopes, ports };
+}
+
+/** Check both the effective stamp and each unconditional envelope in a stored bake. */
+export function profileRequirements(definition: ReturnType<typeof bakeDefinition>, selected: EffectiveProfile): BakeProfile {
+  const clearance = selected.representations.includes('Clearance');
+  return {
+    digest: digestOfProfile(selected),
+    allowed: selected.representations,
+    required: clearance && definition.requiresClearance ? ['Clearance'] : [],
+    requiredEnvelopes: clearance ? definition.requiredEnvelopes : [],
+  };
 }

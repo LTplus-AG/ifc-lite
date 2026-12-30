@@ -2379,6 +2379,25 @@
    "#54=IFCRELDEFINESBYPROPERTIES('1pSetProjectedRel00001',#5,$,$,(#15),#53);",
    "ENDSEC;",
    "END-ISO-10303-21;"
+  ],
+  "several-sets-deleted-rename": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [DesignTransferView]'),'2;1');",
+   "FILE_NAME('src.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCWALL('1AAAAAAAAAAAAAAAAAA001',$,'Wall 1',$,$,$,$,$,$);",
+   "#2=IFCWALL('1AAAAAAAAAAAAAAAAAA002',$,'Wall 2',$,$,$,$,$,$);",
+   "#10=IFCPROPERTYSINGLEVALUE('Fire',$,IFCLABEL('EI60'),$);",
+   "#11=IFCPROPERTYSET('1AAAAAAAAAAAAAAAAAA011',$,'P',$,(#10));",
+   "#12=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA012',$,$,$,(#1),IFCPROPERTYSETDEFINITIONSET((#11,#31)));",
+   "#30=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
+   "#31=IFCPROPERTYSET('1AAAAAAAAAAAAAAAAAA031',$,'P2',$,(#30));",
+   "#40=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA040',$,$,$,(#2),#11);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
   ]
  },
  "cases": [
@@ -21644,6 +21663,94 @@
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
+  },
+  {
+   "name": "several-sets-deleted-set-shared-other-wall",
+   "why": "#14625: deleting P on #1 removes #11 from its multi-set relation #12 leaving #31 only, while #40 keeps #11 alive on #2.",
+   "source": "several-sets-deleted-rename",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "DELETE_PROPERTY_SET",
+      "entityId": 1,
+      "psetName": "P"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [DesignTransferView]','Re-exported by ifc-lite, 1 modification'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCWALL('1AAAAAAAAAAAAAAAAAA001',$,'Wall 1',$,$,$,$,$,$);",
+    "#2=IFCWALL('1AAAAAAAAAAAAAAAAAA002',$,'Wall 2',$,$,$,$,$,$);",
+    "#10=IFCPROPERTYSINGLEVALUE('Fire',$,IFCLABEL('EI60'),$);",
+    "#11=IFCPROPERTYSET('1AAAAAAAAAAAAAAAAAA011',$,'P',$,(#10));",
+    "#12=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA012',$,$,$,(#1),#31);",
+    "#30=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
+    "#31=IFCPROPERTYSET('1AAAAAAAAAAAAAAAAAA031',$,'P2',$,(#30));",
+    "#40=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA040',$,$,$,(#2),#11);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "warnings": []
+  },
+  {
+   "name": "several-sets-deleted-set-renamed-on-other-wall",
+   "why": "#14625: deleting P on #1 then renaming #11 to R keeps #11 off #1 (#12 names #31 only) while #40 keeps #11 as R on #2.",
+   "source": "several-sets-deleted-rename",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "DELETE_PROPERTY_SET",
+      "entityId": 1,
+      "psetName": "P"
+     },
+     {
+      "id": "m2",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_ATTRIBUTE",
+      "entityId": 11,
+      "attributeName": "Name",
+      "newValue": "R",
+      "oldValue": "P"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [DesignTransferView]','Re-exported by ifc-lite, 2 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCWALL('1AAAAAAAAAAAAAAAAAA001',$,'Wall 1',$,$,$,$,$,$);",
+    "#2=IFCWALL('1AAAAAAAAAAAAAAAAAA002',$,'Wall 2',$,$,$,$,$,$);",
+    "#10=IFCPROPERTYSINGLEVALUE('Fire',$,IFCLABEL('EI60'),$);",
+    "#11=IFCPROPERTYSET('1AAAAAAAAAAAAAAAAAA011',$,'R',$,(#10));",
+    "#12=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA012',$,$,$,(#1),#31);",
+    "#30=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
+    "#31=IFCPROPERTYSET('1AAAAAAAAAAAAAAAAAA031',$,'P2',$,(#30));",
+    "#40=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA040',$,$,$,(#2),#11);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "warnings": []
   }
  ],
  "mergedCases": [

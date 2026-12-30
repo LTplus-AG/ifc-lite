@@ -5,6 +5,7 @@
 import type { Mutation } from '@ifc-lite/mutations';
 import { overlap, plainName, type EditPlace } from '@/lib/collab/sent-edits.js';
 import { replayedRecord } from './mutation-quantity-alone.js';
+import { elementStepOf } from './mutation-room-element-replay.js';
 import { movedEntityOf } from './mutation-room-history.js';
 
 /** The slot in which a relationship lists its children. An element has one place in the tree, so it is in one list. */
@@ -21,13 +22,14 @@ const VALUE_EDITS: ReadonlySet<Mutation['type']> = new Set([
 
 /**
  * The named value or set an edit writes and replays on its own; null for one that reaches further, as a rename does.
- * One with a `setOverlay` replays every value of its set. The deletion of a single quantity can do without: see `peerChangedSet`.
+ * A rebuilt unit edit masks a set but writes only its named property. A quantity deletion can shed its snapshot in `peerChangedSet`.
  */
 function ownPlace(mutation: Mutation): EditPlace | null {
   const { type, psetName: set, propName: name, attributeName } = mutation;
   if (type === 'SESSION_EDIT' && movedEntityOf(mutation) !== undefined) return { group: 'placement' };
   if (!VALUE_EDITS.has(type) || mutation.renamedPath || mutation.propertyRename || mutation.renameRemoval || mutation.rows) return null;
-  if (type !== 'UPDATE_ATTRIBUTE') return { group: type.includes('QUANTITY') ? 'quantity' : 'property', set, name: replayedRecord(mutation).setOverlay ? undefined : name };
+  if (type.includes('QUANTITY')) return { group: 'quantity', set, name: replayedRecord(mutation).setOverlay ? undefined : name };
+  if (type !== 'UPDATE_ATTRIBUTE') return { group: 'property', set, name };
   return attributeName && attributeName[0] !== '@' ? { group: 'attribute', name: plainName(attributeName) } : null;
 }
 
@@ -45,7 +47,8 @@ function ownPlace(mutation: Mutation): EditPlace | null {
  * Each list edit holds the full list, so a step fits only once every step above it was replayed. When one goes, the
  * steps beneath it that write the same list go too: they would bring back an element that has moved on since.
  * When the step that adds or deletes the relationship goes, so does everything beneath it on that relationship: it
- * would run on a record that is not there, and only the other half of the move would take effect.
+ * would run on a record that is not there, and only the other half of the move would take effect. The one step that a
+ * rebuilt model has for new or deleted elements counts for each record it names (#14874).
  *
  * With `place`, the peer changed that one value only. A step that writes another value of the element stays (#14874),
  * unless its other records on the element clash: half an action on one element is not taken back.
@@ -55,7 +58,7 @@ export function historyEndedByPeer(
   typeOf: (entityId: number) => string | undefined, place?: EditPlace,
 ): ReadonlySet<Mutation> {
   const ended = new Set<Mutation>();
-  const onElement = (m: Mutation) => m.entityId === entityId || movedEntityOf(m) === entityId;
+  const onElement = (m: Mutation) => m.entityId === entityId || movedEntityOf(m) === entityId || [...elementStepOf(m)?.ids.values() ?? []].includes(entityId);
   if (!stacks.some((stack) => stack.some(onElement))) return ended;
 
   const listSlots = new Map<number, string | undefined>();
@@ -73,10 +76,11 @@ export function historyEndedByPeer(
       && (attributeName === '@4' || attributeName === '@5') && listSlotOf(entityId) === attributeName;
   };
   const addsOrDeletes = (m: Mutation) => m.type === 'CREATE_ENTITY' || m.type === 'DELETE_ENTITY';
+  const relationsOf = (m: Mutation) => [...elementStepOf(m)?.relations ?? []];
   const whole = new Set<string>();
   for (const m of stacks.flat()) {
     const tag = tags.get(m.id);
-    if (tag !== undefined && (addsOrDeletes(m) || movedEntityOf(m) !== undefined || writesList(m))) whole.add(tag);
+    if (tag !== undefined && (addsOrDeletes(m) || elementStepOf(m) !== undefined || movedEntityOf(m) !== undefined || writesList(m))) whole.add(tag);
   }
 
   const clashes = (m: Mutation) => {
@@ -95,10 +99,12 @@ export function historyEndedByPeer(
       const lists = new Set<number>(), absent = new Set<number>();
       for (let i = stack.length - 1; i >= 0; i--) {
         const m = stack[i], tag = tags.get(m.id);
-        const stale = absent.has(m.entityId) || (lists.has(m.entityId) && (addsOrDeletes(m) || writesList(m)));
+        const stale = absent.has(m.entityId) || (lists.has(m.entityId) && (addsOrDeletes(m) || writesList(m)))
+          || relationsOf(m).some((id) => absent.has(id) || lists.has(id));
         if (!hit(m) && !stale && (tag === undefined || !endedBatches.has(tag))) continue;
         ended.add(m);
         if (tag !== undefined && whole.has(tag)) endedBatches.add(tag);
+        for (const id of relationsOf(m)) absent.add(id);
         if (writesList(m)) lists.add(m.entityId);
         else if (addsOrDeletes(m) && listSlotOf(m.entityId) !== undefined) absent.add(m.entityId);
       }

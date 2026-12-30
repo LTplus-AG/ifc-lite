@@ -8,6 +8,7 @@
 
 import type { ShapelessEdit } from './overlay-revisions.js';
 import { attached, type DetachedSets } from './detached-sets.js';
+import { isBaseSetMasked, type DeletedSetRecords } from './deleted-set-records.js';
 import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
 import { quantityHistoryBefore } from './quantity-history-before.js';
 import { findQuantityInBaseSets, rememberQuantitySource } from './base-qset-lookup.js';
@@ -33,6 +34,7 @@ export interface QuantityOverlayContext {
   quantityKeysByEntity: Map<number, Set<string>>;
   quantityTargets: Map<string, readonly [string, string]>;
   deletedQsets: Set<string>;
+  deletedQsetRecords?: DeletedSetRecords;
   newQsets: Map<number, Map<string, QuantitySet>>;
   refuseParameterValues: (entityId: number, name: string, action: string) => void;
   resolveBaseEntityId: (entityId: number) => number;
@@ -60,7 +62,11 @@ export function readQuantitiesForEntity(
     ? attached(ctx.detachedSets, entityId, 'quantity', baseProvider(ctx.resolveBaseEntityId(entityId)),
       () => ctx.originalQuantitySets(entityId))
     : ctx.getBaseQuantitiesForEntity(entityId);
-  const claims = computeSetClaims(baseQsets, qset => qset.quantities);
+  const claims = computeSetClaims(
+    baseQsets,
+    qset => qset.quantities,
+    qset => !isBaseSetMasked(ctx.deletedQsets, ctx.deletedQsetRecords, entityId, qset),
+  );
 
   const checkPending = baseProvider !== undefined || ctx.hasQuantityBase();
   const resolvePendingRow = (qsetName: string, quantName: string, qType: QuantityType, mutation: QuantityMutation, own: Quantity | undefined): QuantityMutation => {
@@ -70,7 +76,7 @@ export function readQuantitiesForEntity(
   };
 
   for (const qset of baseQsets) {
-    if (ctx.deletedQsets.has(`${entityId}:${qset.name}`)) continue;
+    if (isBaseSetMasked(ctx.deletedQsets, ctx.deletedQsetRecords, entityId, qset)) continue;
     seenQsets.add(qset.name);
 
     const mutatedQuantities = mutatedMembersForInstance<QuantitySet, Quantity, QuantityMutation, Quantity>(
@@ -125,8 +131,8 @@ export function readQuantitiesForEntity(
 
   if (baseQsets.length && ctx.quantityKeysByEntity.has(entityId)) {
     // A deleted member can still regain its file unit. A deleted set cannot.
-    rememberQuantitySource(result, ctx.deletedQsets.size
-      ? baseQsets.filter(set => !ctx.deletedQsets.has(`${entityId}:${set.name}`))
+    rememberQuantitySource(result, ctx.deletedQsets.size || ctx.deletedQsetRecords?.has(entityId)
+      ? baseQsets.filter(set => !isBaseSetMasked(ctx.deletedQsets, ctx.deletedQsetRecords, entityId, set))
       : baseQsets);
   }
   return result;
@@ -209,8 +215,10 @@ export function writeQuantityOverlay(
   const key = overlayRowKey(entityId, qsetName, quantName);
   const baseQsets = ctx.getBaseQuantitiesForEntity(entityId);
 
-  const setMasked = ctx.deletedQsets.has(`${entityId}:${qsetName}`);
-  const own = setMasked ? undefined : findQuantityInBaseSets(baseQsets, qsetName, quantName);
+  const liveBaseQsets = baseQsets.filter(q => !isBaseSetMasked(ctx.deletedQsets, ctx.deletedQsetRecords, entityId, q));
+  const qsetExistsInBase = liveBaseQsets.some(q => q.name === qsetName);
+  const setMasked = !qsetExistsInBase && ctx.deletedQsets.has(`${entityId}:${qsetName}`);
+  const own = setMasked ? undefined : findQuantityInBaseSets(liveBaseQsets, qsetName, quantName);
   const existing = ctx.quantityMutations.get(key);
   const hasSource = ctx.hasQuantityBase();
   let effectiveRecorded = typeof requested === 'object' && requested !== null ? requested : undefined;
@@ -227,7 +235,7 @@ export function writeQuantityOverlay(
   const existingNewQset = ctx.newQsets.get(entityId)?.get(qsetName);
   const before = quantityHistoryBefore(
     existing,
-    setMasked ? [] : baseQsets, // A new set takes nothing from the deleted one, no unit either (#14827).
+    setMasked ? [] : liveBaseQsets, // A new set takes nothing from the deleted one, no unit either (#14827).
     findNamedMember(existingNewQset?.quantities, quantName),
     qsetName,
     quantName,
@@ -247,7 +255,7 @@ export function writeQuantityOverlay(
   const rowSiScale = effectiveUnit !== undefined && ownUnitSize(own, qType, effectiveUnit) === undefined
     ? recordedScale : undefined;
 
-  const qsetExistsInBase = !setMasked && baseQsets.some(q => q.name === qsetName);
+  // `qsetExistsInBase` resolved above against unmasked base sets.
   const qsetExistsInNew = existingNewQset !== undefined;
 
   if (!qsetExistsInBase && !qsetExistsInNew) {

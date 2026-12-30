@@ -250,6 +250,12 @@ export function validateSnapshot(value: unknown): asserts value is OverlaySnapsh
     for (const item of list(created[kind])) { const row = tuple(item, 2); id(row[0]); sets(row[1], kind); }
     for (const item of list(deleted[kind])) { const row = tuple(item, 2); id(row[0]); text(row[1]); }
   }
+  if (state.deletedSetRecords !== undefined) {
+    const bound = record(state.deletedSetRecords);
+    for (const kind of ['property', 'quantity'] as const) {
+      for (const item of list(bound[kind])) { const row = tuple(item, 3); id(row[0]); text(row[1]); for (const rec of list(row[2])) id(rec); }
+    }
+  }
   for (const item of list(state.detachedSets ?? [])) { const row = tuple(item, 2); id(row[0]); detached(row[1]); }
   for (const item of list(state.createdEntities)) entity(item);
   for (const item of list(state.tombstones)) id(item);

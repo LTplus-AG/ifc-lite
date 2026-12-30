@@ -7,13 +7,14 @@
  * whether the 3D view shows them. A change is checked first and evaluated only when the check passes. One change is
  * worked on at a time, the newest one waits, and a result for values that are no longer shown is dropped.
  *
- * Nothing here writes to the model: ending the session draws the geometry of the file again.
+ * Only an explicit Apply writes to the private overlay. Ending the session restores the file geometry.
  */
 
 import type { Evaluator, ParametricOccurrence, ParametricScene } from '@ifc-lite/ifcx';
 import {
-  readDefinition, sameValue, type PanelDefinition, type PanelInput, type StoredValue, type Values,
+  readDefinition, resolved, sameValue, type PanelDefinition, type PanelInput, type StoredValue, type Values,
 } from './definition.js';
+import type { PanelDraft } from './local-draft.js';
 import type { OccurrencePreview } from './occurrence-preview.js';
 import { inputTables, matchingRow, type InputTable } from './rows.js';
 import type { OpenDefinition, ValueReport } from './values-check.js';
@@ -38,14 +39,15 @@ export type PanelStatus =
 
 export interface PanelState {
   values: Values;
+  draft?: { saved: boolean; dirty: boolean; ready: boolean; busy: boolean; undo: boolean; error?: string };
   status: PanelStatus;
   /** Which geometry the 3D view has: of the file, of the shown values, or of values shown before. */
   view: 'file' | 'current' | 'earlier';
   /** The panel shows other values than the file has, or text that is no value. */
   changed: boolean;
   report?: ValueReport;
-  /** Inputs whose typed text is no value. */
-  unreadable: ReadonlySet<string>;
+  /** Keep the typed text with its error, even while a check hides or locks the field. */
+  unreadable: ReadonlyMap<string, string>;
   /** Tables none of whose rows has the values. */
   misses: ReadonlySet<string>;
 }
@@ -61,12 +63,16 @@ export interface PanelSession {
   /** `undefined` unsets an input. */
   set(values: Values): void;
   /** The text typed for an input is no value: the last valid geometry stays. */
-  setUnreadable(input: string): void;
+  setUnreadable(input: string, text: string): void;
+  typing(id: string, pending: boolean): void;
+  apply(): Promise<void>;
+  undo(): Promise<void>;
   reset(): void;
   dispose(): void;
 }
 
 export interface PanelServices {
+  draft?: PanelDraft;
   checker: Pick<ValuesClient, 'check'>;
   evaluator: Evaluator;
   preview: OccurrencePreview;
@@ -74,7 +80,7 @@ export interface PanelServices {
 
 /** Throws when the occurrence cannot be read: the caller shows its `fault` instead. */
 export function openPanelSession(
-  scene: ParametricScene, occurrence: ParametricOccurrence, { checker, evaluator, preview }: PanelServices,
+  scene: ParametricScene, occurrence: ParametricOccurrence, { checker, evaluator, preview, draft }: PanelServices,
 ): PanelSession {
   if (!occurrence.definitionJson) throw new Error('The file does not embed the definition');
   const definition = readDefinition(occurrence.definitionJson);
@@ -85,31 +91,45 @@ export function openPanelSession(
   const fileOwn: Values = Object.fromEntries([...occurrence.own].map((id) => [id, stated[id]]));
   const typeValues = (type?.values ?? {}) as Values;
 
-  let own = fileOwn;
+  let saved = draft?.saved();
+  let own = saved ?? fileOwn;
+  let writing: AbortController | undefined;
+  let errorMessage: string | undefined;
+  const typing = new Set<string>();
   let revision = 0;
   let running = false;
   let disposed = false;
-  let state: PanelState = { values: stated, status: { is: 'busy' }, view: 'file', changed: false, unreadable: new Set(), misses: new Set() };
+  let state: PanelState = { values: stated, status: { is: 'busy' }, view: 'file', changed: false, unreadable: new Map(), misses: new Set() };
   const listeners = new Set<() => void>();
 
   function update(next: Partial<PanelState>): void {
     if (disposed) return;
     state = { ...state, ...next };
-    for (const listener of [...listeners]) listener();
+    if (draft) {
+      const dirty = typing.size > 0 || state.unreadable.size > 0 || differs(saved ?? fileOwn);
+      state.draft = {
+        dirty, saved: !!saved, busy: !!writing, undo: draft.canUndo(), error: errorMessage,
+        ready: dirty && !writing && !typing.size && !state.unreadable.size
+          && state.status.is === 'shown' && state.view === 'current' && !occurrence.fault,
+      };
+    }
+    // Subscribers may detach and reattach during notification. Only visit the original set.
+    for (const listener of Array.from(listeners)) listener();
   }
 
-  const isFile = () => definition.inputs.every(({ id }) => sameValue(own[id], fileOwn[id]));
+  const differs = (base: Values) => definition.inputs.some(({ id }) => !sameValue(own[id], base[id]));
   /** Without what is unset, as the evaluator takes it. */
   const present = (values: Values) => Object.fromEntries(
     Object.entries(values).filter((entry): entry is [string, StoredValue] => entry[1] !== undefined));
 
-  function change(nextOwn: Values, unreadable: ReadonlySet<string>): void {
+  function change(nextOwn: Values, unreadable: ReadonlyMap<string, string>): void {
     if (disposed) return;
+    errorMessage = undefined;
     own = nextOwn;
     revision++;
     const values: Values = { ...typeValues, ...present(own) };
     const misses = new Set(tables.filter((table) => !table.missing && !matchingRow(table, values)).map(({ name }) => name));
-    const changed = unreadable.size > 0 || !isFile();
+    const changed = unreadable.size > 0 || differs(fileOwn) || (!!saved && differs(saved));
     // Even an undrawable preview can be waiting for a frame change. Cancel it before waiting on any running job.
     if (!changed && state.changed) void preview.show(null);
     update({
@@ -148,6 +168,16 @@ export function openPanelSession(
     if (report.pending !== undefined) return { report, status: { is: 'stopped', message: report.pending } };
     // The geometry of the file belongs to its values, whatever a check says about them.
     if (file) return { report, status: { is: 'file' } };
+    // A private overlay cannot erase a file opinion. Clearing it needs a
+    // type value or default for the writer to state instead (DraftWriter.unset).
+    if (draft) {
+      const blocked = definition.inputs.filter(input => input.optional
+        && occurrence.own.has(input.id) && resolved(input, values) === undefined);
+      if (blocked.length) {
+        const problems = blocked.map(({ id }) => ({ input: id, code: 'draftUnset', message: `Cannot clear ${id} in a draft` }));
+        return { report: { ...report, problems: [...report.problems, ...problems] }, status: { is: 'invalid' } };
+      }
+    }
     const errors = report.failedChecks.some((id) => definition.checks.find((check) => check.id === id)?.severity !== 'warning');
     if (unreadable.size || misses.size || report.problems.length || errors) return { report, status: { is: 'invalid' } };
     update({ report });
@@ -174,6 +204,33 @@ export function openPanelSession(
     else update(drawn ? { status: { is: 'shown' }, view: 'current' } : { status: { is: 'undrawable' }, view: 'file' });
   };
 
+  async function write(undo: boolean) {
+    if (!draft || disposed || writing || !state.draft) return;
+    if (undo ? !state.draft.undo || state.draft.dirty : !state.draft.ready) return;
+    const request = new AbortController();
+    const mine = revision;
+    writing = request;
+    errorMessage = undefined;
+    update({});
+    try {
+      if (undo) await draft.undo();
+      else {
+        const base = saved ?? fileOwn;
+        const inputs = Object.fromEntries(definition.inputs
+          .filter(({ id }) => !sameValue(own[id], base[id])).map(({ id }) => [id, own[id]]));
+        await draft.apply(inputs, own, request.signal, () => !disposed && mine === revision
+          && !typing.size && state.status.is === 'shown' && state.view === 'current');
+      }
+      saved = draft.saved();
+      if (undo) change(saved ?? fileOwn, new Map());
+    } catch (error) {
+      if (!request.signal.aborted) errorMessage = error instanceof Error ? error.message : String(error);
+    } finally {
+      writing = undefined;
+      update({});
+    }
+  }
+
   const session: PanelSession = {
     occurrence, definition, tables,
     lock(input) {
@@ -187,23 +244,38 @@ export function openPanelSession(
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    typing(id, pending) {
+      if (!draft || disposed) return;
+      if (pending) typing.add(id);
+      else typing.delete(id);
+      update({});
+    },
+    apply: () => write(false),
+    undo: () => write(true),
     set(values) {
-      const unreadable = new Set([...state.unreadable].filter((id) => !Object.hasOwn(values, id)));
+      if (writing) return;
+      const unreadable = new Map(state.unreadable);
+      for (const id of Object.keys(values)) { unreadable.delete(id); typing.delete(id); }
       change({ ...own, ...values }, unreadable);
     },
-    setUnreadable(input) {
-      change(own, new Set([...state.unreadable, input]));
+    setUnreadable(input, text) {
+      if (writing) return;
+      typing.delete(input);
+      change(own, new Map(state.unreadable).set(input, text));
     },
     reset() {
-      change(fileOwn, new Set());
+      writing?.abort();
+      typing.clear();
+      change(saved ?? fileOwn, new Map());
     },
     dispose() {
       disposed = true;
+      writing?.abort();
       listeners.clear();
       preview.dispose();
     },
   };
-  // The values of the file are checked too: they decide which inputs are hidden, and may be at fault themselves.
-  change(fileOwn, new Set());
+  // Recheck the last applied values on reopening, including field visibility and locks.
+  change(own, new Map());
   return session;
 }

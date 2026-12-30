@@ -168,16 +168,11 @@ export function recordResolvedModellingCommit<T>(
   // The room can get the edits before the view has them.
   const result = noteSentTogether(run);
   const written = seen === null ? view.getMutations(cursor) : view.getMutations().filter(m => !seen!.has(m.id));
-  // #15350. Record only containment lists the room accepted from this commit.
+  // Record the slots the room accepted from this commit, so that undo and redo publish them too (#14874, #15350).
   // An earlier session's history must never publish into a new room.
   if (room && state.collabSession) {
     for (const mutation of written) {
-      if (mutation.type !== 'UPDATE_POSITIONAL_ATTRIBUTE' || mutation.attributeName !== '@4'
-        || !sentByUs(view, mutation.id)) continue;
-      const record = view.getNewEntity(mutation.entityId) ?? dataStore.getEntity?.(mutation.entityId);
-      if (record?.type.toUpperCase() === 'IFCRELCONTAINEDINSPATIALSTRUCTURE') {
-        rememberPublishedEdit(mutation, state.collabSession);
-      }
+      if (mutation.type === 'UPDATE_POSITIONAL_ATTRIBUTE' && sentByUs(view, mutation.id)) rememberPublishedEdit(mutation, state.collabSession);
     }
   }
   if (!mirror) markUnmirrored(written);

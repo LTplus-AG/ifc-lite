@@ -24,7 +24,7 @@ import { applyRedoToView, applyUndoToView } from './mutation-history-apply.js';
 import { inverseMutationTargets, markReverted, pruneInverseMutationTargets } from './mutation-inverse-registry.js';
 import { newMutationBatchId, withMutationBatchTags } from './mutation-batch-tags.js';
 import { remeshForBatch } from '@/lib/remesh/remesh-registry.js';
-import { takeGap } from './mutation-history-gap.js';
+import { bottomGapLike, clearSplit, markSplit, splitOver, takeGap } from './mutation-history-gap.js';
 import { moveChangeSetEntries, recordHistory } from './mutation-history-record.js';
 import { isGeorefMutation } from './mutation-history-prune.js';
 import { applyMapConversionOrigin, getGeorefFieldOrigin, previousGeorefValue, type MapConversionField } from './georef-explicit-notes.js';
@@ -61,18 +61,26 @@ function stackKeys(direction: Direction): { source: StackKey; destination: Stack
 }
 
 /** Move `moved` (popped top-first) from the source stack to the destination stack, and out of / back into its change set. */
-function moveTop(s: ViewerState, direction: Direction, modelId: string, moved: readonly Mutation[]): Partial<ViewerState> {
+function moveTop(
+  s: ViewerState, direction: Direction, modelId: string, moved: readonly Mutation[], separate = false,
+): Partial<ViewerState> {
   const { source, destination } = stackKeys(direction);
-  const from = new Map(s[source]);
-  from.set(modelId, (from.get(modelId) ?? []).slice(0, -moved.length));
-  const to = new Map(s[destination]);
-  to.set(modelId, [...(to.get(modelId) ?? []), ...moved]);
+  const from = new Map(s[source]), to = new Map(s[destination]);
+  const stack = from.get(modelId) ?? [], receiving = to.get(modelId);
+  const prevTop = receiving?.at(-1);
+  if (separate && prevTop && moved.length > 0) {
+    const tag = s.mutationBatchTags.get(moved[0].id);
+    if (tag !== undefined && s.mutationBatchTags.get(prevTop.id) === tag) markSplit(prevTop);
+  }
+  for (const mutation of moved) clearSplit(mutation);
+  from.set(modelId, bottomGapLike(stack.slice(0, -moved.length), stack));
+  to.set(modelId, bottomGapLike([...(receiving ?? []), ...moved], receiving));
   return { [source]: from, [destination]: to, mutationVersion: s.mutationVersion + 1, ...moveChangeSetEntries(s, moved, direction) };
 }
 
 /** Georeference edits live in `georefMutations`, not in the view. */
-function replayGeorefStep(set: Set, modelId: string, mutation: Mutation, direction: Direction): void {
-  set((s) => ({ ...moveTop(s, direction, modelId, [mutation]), ...georefPatch(s, modelId, mutation, direction) }));
+function replayGeorefStep(set: Set, modelId: string, mutation: Mutation, direction: Direction, separate = false): void {
+  set((s) => ({ ...moveTop(s, direction, modelId, [mutation], separate), ...georefPatch(s, modelId, mutation, direction) }));
 }
 
 const POSITION_FIELDS: readonly MapConversionField[] = ['eastings', 'northings', 'orthogonalHeight'];
@@ -113,7 +121,9 @@ import { prepareUnlinkReplay } from './mutation-room-slots.js';
 export function replayHistory(get: Get, set: Set, api: StoreApi<ViewerState>, modelId: string, direction: Direction): void {
   if (transientMutationDenialReason()) return;
   const state = get();
-  if (takeGap(state[stackKeys(direction).source].get(modelId))) return set({ collabGeometryNotice: collabNotice.stepGone(direction) });
+  const { source } = stackKeys(direction), gap = takeGap(state[source].get(modelId));
+  // A new map, since a button may only have been enabled for this.
+  if (gap) return set({ [source]: new Map(state[source]), collabGeometryNotice: collabNotice.stepGone(direction, gap.reason) });
   const session = state.collabSession && roomSlotFor(state, modelId) ? state.collabSession : null;
   const replay = () => {
     const store = session && getModelForRef(state, modelId)?.ifcDataStore, view = session && state.getMutationView(modelId);
@@ -167,11 +177,11 @@ function replayStep(replay: Replay, mutation: Mutation, direction: Direction): b
     if (target.type === 'CREATE_ENTITY' && replay.inUse.mustStay(target.entityId)) return true;
     applyUndoToView(get, set, modelId, view, target, stash);
     // What the batch added is on its way out; only the records it edited go back to a value of their own.
-    if (created && !created.has(target.entityId)) mirrorSlotStep(get(), modelId, view, target, created);
+    if (!created?.has(target.entityId)) mirrorSlotStep(get(), modelId, view, target, created);
     if (!created?.has(target.entityId)) mirrorMetadataReplayStep(get(), modelId, view, target);
   } else {
     applyRedoToView(get, set, modelId, view, target);
-    if (created) mirrorSlotStep(get(), modelId, view, target, created);
+    mirrorSlotStep(get(), modelId, view, target, created);
     mirrorMetadataReplayStep(get(), modelId, view, target);
   }
   return true;
@@ -192,7 +202,7 @@ function commitStash(replay: Replay): void {
 /** The step on top of the stack: one mutation or a batch, and for a synthetic one what it reverses. */
 function* topStep(api: StoreApi<ViewerState>, stack: readonly Mutation[], tags: ReadonlyMap<string, string>): Generator<Mutation> {
   const top = stack[stack.length - 1], tag = top && tags.get(top.id);
-  for (let i = stack.length - 1; i >= 0 && (stack[i] === top || (tag !== undefined && tags.get(stack[i].id) === tag)); i--) {
+  for (let i = stack.length - 1; i >= 0 && (stack[i] === top || (tag !== undefined && tags.get(stack[i].id) === tag && !splitOver(stack[i]))); i--) {
     yield inverseMutationTargets(api).get(stack[i].id) ?? stack[i];
   }
 }
@@ -242,10 +252,16 @@ function replayHistoryBatch(
   pruneInverseMutationTargets(api);
   const { source } = stackKeys(direction);
   const moved: Mutation[] = [];
+  let pushed = false;
+  const takeSeparate = () => {
+    const separate = !restoring && !pushed;
+    pushed = true;
+    return separate;
+  };
   const flush = () => {
     if (moved.length === 0) return commitStash(replay);
-    const run = moved.splice(0), stashed = takeStash(replay);
-    set((s) => ({ ...moveTop(s, direction, modelId, run), ...stashed(s) }));
+    const run = moved.splice(0), stashed = takeStash(replay), separate = takeSeparate();
+    set((s) => ({ ...moveTop(s, direction, modelId, run, separate), ...stashed(s) }));
     markReverted(api, modelId, run, direction === 'undo');
     // Undoing a Revert puts the reverted edit back into effect.
     const targets = inverseMutationTargets(api);
@@ -259,7 +275,7 @@ function replayHistoryBatch(
     let whole = takeBack(replay, applied, direction);
     // Members of this batch that went to the other stack before it failed come back too.
     const other = get()[stackKeys(direction).destination].get(modelId) ?? [];
-    if (!restoring && batchId !== undefined && get().mutationBatchTags.get(other[other.length - 1]?.id ?? '') === batchId) {
+    if (!restoring && pushed && batchId !== undefined && get().mutationBatchTags.get(other[other.length - 1]?.id ?? '') === batchId) {
       whole = replayHistoryBatch(get, set, api, modelId, direction === 'undo' ? 'redo' : 'undo', true) && whole;
     }
     if (restoring) console.error(`could not bring back the rest of a failed step (${direction})`, error);
@@ -272,7 +288,7 @@ function replayHistoryBatch(
     const mutation = stack[stack.length - 1 - moved.length];
     if (!mutation) break;
     const tag = get().mutationBatchTags.get(mutation.id);
-    if (!first && (batchId === undefined || tag !== batchId)) break;
+    if (!first && (batchId === undefined || tag !== batchId || splitOver(mutation))) break;
     batchId = tag;
 
     const inverseTarget = inverseMutationTargets(api).get(mutation.id);
@@ -290,11 +306,11 @@ function replayHistoryBatch(
 
     if (hasAppearanceHistoryEntry(api, mutation.id)) {
       flush();
-      if (replayAppearanceHistory(api, modelId, direction)) continue;
+      if (replayAppearanceHistory(api, modelId, direction)) { pushed = true; continue; }
     }
     if (isGeorefMutation(mutation)) {
       flush();
-      replayGeorefStep(set, modelId, mutation, direction);
+      replayGeorefStep(set, modelId, mutation, direction, takeSeparate());
       continue;
     }
     try {

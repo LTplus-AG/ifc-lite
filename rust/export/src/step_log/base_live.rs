@@ -82,6 +82,23 @@ impl BaseSets<'_, '_> {
         own.contains(&id) || related.iter().any(|&(set, _)| set == id)
     }
 
+    /// Live `IfcElementQuantity` record IDs currently attached to `owner` under `name`.
+    pub(crate) fn live_qset_ids(&mut self, o: &Overlay, owner: u32, name: &str) -> Vec<u32> {
+        let Some((ty, attrs)) = self.live(o, owner) else { return Vec::new() };
+        let (own, related) = self.property_set_attachments(o, owner, &ty, &attrs);
+        let mut ids = Vec::new();
+        for qid in own.into_iter().chain(related.into_iter().map(|(set, _)| set)) {
+            if ids.contains(&qid) { continue; }
+            if self.live(o, qid).is_some_and(|(qty, qattrs)| {
+                qty == "IFCELEMENTQUANTITY"
+                    && qattrs.get(slot::IfcElementQuantity::NAME.index()).and_then(JsVal::as_str) == Some(name)
+            }) {
+                ids.push(qid);
+            }
+        }
+        ids
+    }
+
     /// `effectiveMetadataRecord`: record `id` (UPPER class, attributes) as the
     /// view reads it now, `None` once deleted or unreadable.
     pub(crate) fn live(&self, o: &Overlay, id: u32) -> Option<(String, Vec<JsVal>)> {
@@ -111,7 +128,9 @@ impl BaseSets<'_, '_> {
         let Some((ty, attrs)) = self.live(o, id) else {
             return Live { revision, pending_creations, ..Live::default() };
         };
-        let (own, relations) = self.property_set_attachments(o, id, &ty, &attrs);
+        let (mut own, mut relations) = self.property_set_attachments(o, id, &ty, &attrs);
+        own.retain(|&set| !o.attachments.is_detached(id, (set, None)));
+        relations.retain(|&(set, rel)| !o.attachments.is_detached(id, (set, Some(rel))));
         let mut related = Vec::new();
         for (set, _) in relations {
             if !related.contains(&set) {
@@ -141,6 +160,16 @@ impl BaseSets<'_, '_> {
             related.extend(defs.unwrap_or_default().into_iter().map(|set| (set, rel)));
         }
         (own, related)
+    }
+
+    /// How `owner` reaches each set `name` that shows a property.
+    pub(crate) fn pset_attachments(&mut self, o: &Overlay, owner: u32, name: &str) -> Vec<(u32, Option<u32>)> {
+        let Some((ty, attrs)) = self.live(o, owner) else { return Vec::new() };
+        let (own, related) = self.property_set_attachments(o, owner, &ty, &attrs);
+        let related = related.into_iter().map(|(set, rel)| (set, Some(rel)));
+        own.into_iter().map(|set| (set, None)).chain(related)
+            .filter(|&(set, _)| self.psets_from_ids(o, &[set]).iter().any(|pset| pset.name == name))
+            .collect()
     }
 
     /// Attachments to explicit empty source sets at the moment a journal row deletes them.
@@ -236,7 +265,7 @@ impl BaseSets<'_, '_> {
                 }
             }
             if !properties.is_empty() {
-                out.push(PSet { name, global_id, properties });
+                out.push(PSet { name, global_id, source: Some(pid), properties });
             }
         }
         out

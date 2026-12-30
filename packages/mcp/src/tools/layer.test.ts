@@ -143,10 +143,10 @@ describe('a changed parametric input (ifcx-param#34)', () => {
 });
 
 describe('create_draft_layer', () => {
-  it('rejects invalid scope claims with a structured error', () => {
-    expect(() =>
+  it('rejects invalid scope claims with a structured error', async () => {
+    await expect(
       tool('create_draft_layer').handler({ intent: 'x', scope: ['definitely not a capability'] }, makeCtx()),
-    ).toThrowError(ToolExecutionError);
+    ).rejects.toThrowError(ToolExecutionError);
   });
 
   it('resolves a ref base to its stack identity', async () => {

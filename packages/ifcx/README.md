@@ -107,6 +107,14 @@ containing the **complete** current spatial edge set (`sourceId`, `targetId`,
 an error if it detects such an edit without them. `applyMutations: false` uses
 the parsed hierarchy.
 
+## Edit a parametric draft
+
+Use `viewParamDraft(content, paths)` to preview occurrences and
+`await applyParamDraftOps(content, ops, host)` to prepare an atomic draft update.
+Pass a `ParamWriterHost` for placement and input changes. Moving or deleting an
+occurrence needs only the layer stack and draft. The caller checks the revision
+and applies the result. See the [draft guide](../../docs/guide/exporting.md#editing-parametric-ifcx-objects-in-a-draft).
+
 ## Other exports
 
 - `addIfcxOverlay(baseResult, overlayBuffer, overlayName)` adds one more layer to a `parseFederatedIfcx` result. `parseFederatedIfcx` also takes `maxInheritDepth` (default 10) and `retainOpinions`; with `retainOpinions` the result carries `attributeOpinions`, which `findDivergentAttributes` turns into a list of attributes where layers disagree.

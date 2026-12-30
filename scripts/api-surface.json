@@ -5204,6 +5204,7 @@
     "USED_AGS4_GROUPS: const",
     "USection: interface",
     "UShapeProfile: interface",
+    "UnownedWallError: class",
     "VerticalSegment: interface",
     "VerticalSegmentType: type",
     "WallAlignment: type",
@@ -8407,6 +8408,19 @@
     "PROVENANCE_KEY: const",
     "PROVENANCE_VERSION: const",
     "ParamDiagnostic: interface",
+    "ParamDraftContent: interface",
+    "ParamDraftError: class",
+    "ParamDraftObject: interface",
+    "ParamDraftOp: type",
+    "ParamDraftResult: interface",
+    "ParamDraftStorey: interface",
+    "ParamDraftView: interface",
+    "ParamFailure: interface",
+    "ParamInputs: type",
+    "ParamPoint: type",
+    "ParamValues: type",
+    "ParamValuesRequest: interface",
+    "ParamWriterHost: interface",
     "ParametricEvaluation: type",
     "ParametricOccurrence: interface",
     "ParametricPin: interface",
@@ -8436,6 +8450,7 @@
     "V5A_ATTR_PREFIX: const",
     "WaivedCheck: interface",
     "addIfcxOverlay: function",
+    "applyParamDraftOps: function",
     "applyTombstones: function",
     "bakeLayers: function",
     "blake3Digest: function",
@@ -8453,6 +8468,7 @@
     "createPathIndex: function",
     "createProvenanceManifest: function",
     "detectFormat: function",
+    "embeddedDocuments: function",
     "encodeIfcxImage: function",
     "exportToIfcx: function",
     "extractEntities: function",
@@ -8491,6 +8507,7 @@
     "storedBakeDiagnostics: function",
     "stringifyIfcx: function",
     "validateProvenance: function",
+    "viewParamDraft: function",
     "walkComposedFrames: function"
   ],
   "@ifc-lite/lca": [
@@ -9190,6 +9207,13 @@
   ],
   "@ifc-lite/param-runtime": [
     "createIfcxEvaluator: function"
+  ],
+  "@ifc-lite/param-runtime/local": [
+    "LocalKernel: interface",
+    "LocalValues: type",
+    "ValuesEvaluator: interface",
+    "createLocalParamHost: function",
+    "createLocalValues: function"
   ],
   "@ifc-lite/parser": [
     "AttributeOpinion: interface",
@@ -12562,6 +12586,7 @@
     "StreetscapeCreditProvider: type",
     "SunVectorStep: interface",
     "THREE_D_BAG_AREA_ADAPTER_ID: const",
+    "THREE_D_BAG_AREA_INCOMPLETE: const",
     "TerrainHeight: interface",
     "TerrainMeshInput: interface",
     "TerrainTileOptions: interface",

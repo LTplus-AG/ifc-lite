@@ -40,6 +40,8 @@ import { emptyPropertySetDeletions } from './step-empty-source-psets.js';
 import { nominateViewBaseQuantitySets } from './step-derived-quantities.js';
 import { type PropertySetContext } from './step-property-set-readers.js';
 import { applyGeoreferencingMutations, type GeorefContext } from './step-georeferencing.js';
+import { updateGeoreferencingPropertySets } from './step-georef-property-sets.js';
+import { retainReusedSourceMembers } from './step-pset-copy-on-write.js';
 import { splitRelationsForIfc2x3, type DefinedRelation } from './step-relation-splits.js';
 import { isDecompositionRelation, isOmittedFromPassOutput } from './step-omission-predicates.js';
 import { writableNamedValue } from './step-earlier-list.js';
@@ -276,16 +278,15 @@ export function* collectModifications(
     const before = pass.warnings.length;
     applyGeoreferencingMutations(pass, options.georefMutations, ctx.georefContext(options.deltaOnly === true));
     pass.georeferencingWarnings.push(...pass.warnings.slice(before));
+    updateGeoreferencingPropertySets(pass, options.georefMutations, ctx.propertySetContext(), options.deltaOnly === true);
   }
+  retainReusedSourceMembers(pass);
 }
 
 const setKey = (isQuantity: boolean, entityId: number, name: string): string => `${isQuantity ? 'q' : 'p'}:${entityId}:${name}`;
-
 function addSetTarget(map: Map<number, Set<string>>, entityId: number, setName: string): void {
   if (!setName) return;
-  let sets = map.get(entityId);
-  if (!sets) map.set(entityId, sets = new Set());
-  sets.add(setName);
+  (map.get(entityId) ?? map.set(entityId, new Set()).get(entityId)!).add(setName);
 }
 
 /** Enumerate effective detachments and property/set renames when a restored overlay has no journal. */

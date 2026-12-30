@@ -1900,25 +1900,41 @@ the package and lists zero rows written. An explicit `--answers` file can still 
 | `--accept <id,...>` | Accept a reading that ETIM does not settle |
 | `--answers <file>` | Remember accepted readings for each maker and class, and use those in the file |
 | `--row-ids <file>` | JSON object of product number to row id, for numbers that give no id or the same one |
+| `--split-by <input or feature>` | Write one package for each value of an input of the definition, or of an ETIM feature: `EF000040` of the product class, `EF000040@0` of port 0 of the modelling class |
+| `--part <value=name,...>` | Name the part of a value, such as `EV000460=stainless-steel`. Repeatable |
+| `--previous <file,...>` | The packages of the last release. A row that was in another part is refused |
 | `--out <dir>` | Write the files there. Without it nothing is written but the file of `--answers` |
 | `--json` | Print the report as JSON |
 
 - **A row is written whole or not at all.** An unknown value code, a missing size, a second product with
   the same number or a failing check of the definition refuses the row. The report lists what was
-  refused, changed or left out, with the place in the file, up to 1,000 findings for a product.
-  The import stops before writing if the changes exceed 1,000 for one product or 500,000 overall.
-  The error identifies the product that exceeded the limit.
+  refused, changed or left out, with the place in the file. It reserves one of the 1,000 notes per product
+  for a successor. A product that needs more than 999 other notes is refused. Other products can still
+  be written. If the report cannot list all changes to the products to be written, the import stops
+  before writing and identifies the product that exceeded the overall budget of 500,000 notes.
 - **The file has to fit the schema.** A member that ETIM xChange V2.0 does not know refuses the product
   it is in, or the whole file when it is outside a product.
 - **One classification of the class.** A product that is classified twice in it is refused, also when both
   say the same. Its other classifications are in the report and are not read.
-- **One package holds up to 10,000 rows and 4 MiB**, about 5,000 to 8,000 products. Split a larger file.
+- **One package holds up to 10,000 rows and 4 MiB**, about 5,000 to 8,000 products. `--split-by` parts a
+  larger catalogue. With `--id example.com/air/valve --split-by diameter`, the valves of 180 mm are in the package
+  `example.com/air/valve-catalog/180`, in the file `valve-catalog.180.json`. The value goes into the id as it
+  is, which takes small letters, digits and `-`. Name the part of any other value, such as `455.5` or an ETIM value
+  code, with `--part EV000460=stainless-steel`; without a name its rows are refused. Values with one name go into
+  one package. A name may not be another value of the file, unless that one is named too (`11=11`). A part that is still too large stops the import, which never cuts by the number of rows.
+- **A row keeps its part.** Planning files name the package of a row, so choose an input or a feature that never
+  changes for a product, repeat the names of `--part`, which are under `split` in the report, and give the last
+  release with `--previous`. A part with another name counts as another part. If a row has to move, keep it in the
+  earlier package as discontinued, with the successor `<package id>#<row>`, and give that package with
+  `--previous`. The import does not write the earlier row again. Its report lists every row and package of the last
+  release that is not written, under `previous`, and you decide which products are discontinued.
 - **Open questions.** ETIM does not say, for example, which end of a non-return valve is the inlet. The
   import refuses the rows and names the reading. Pass its id to `--accept` to confirm it.
 - **A second import** for the same maker takes the maker's definition as `--definition`, without `--id`.
   A maker with another reading, such as port 2 as the inlet, changes the definition and the profile.
 
-`param batch` writes the rows of a data package as products in an IFCX file. Each row gives a type and
+`param batch` writes the rows of a data package as products in an IFCX file. A split catalogue takes one run for
+each of its packages. Each row gives a type and
 one placed object with its geometry, side by side. The definition and the package are in the file, so it
 needs nothing from outside.
 

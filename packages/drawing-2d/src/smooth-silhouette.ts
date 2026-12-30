@@ -218,6 +218,74 @@ function depthOnTriangle(tris: ArrayLike<number>, k: number, px: number, py: num
   return tris[k + 2] + u * (tris[k + 5] - tris[k + 2]) + v * (tris[k + 8] - tris[k + 2]);
 }
 
+const LEAF_STRIDE = 8 * OCCLUDER_STRIDE;
+// Preorder node layout: minX, minY, maxX, maxY, leaf offset in tris (-1 for a branch), offset past subtree.
+const NODE_STRIDE = 6;
+
+/**
+ * Group consecutive projected triangles so visiting leaves in order reproduces the scan,
+ * including repeated faces. Halving the leaf range bounds build depth by 1 + ceil(log2(leaves)).
+ * A full binary tree needs exactly two nodes per leaf minus one, each 48 bytes.
+ */
+function triangleBoxTree(tris: Float64Array): Float64Array {
+  const leaves = Math.ceil(tris.length / LEAF_STRIDE);
+  const nodes = new Float64Array((2 * leaves - 1) * NODE_STRIDE);
+  let next = 0;
+  function build(lo: number, hi: number): number {
+    const node = next;
+    next += NODE_STRIDE;
+    if (hi - lo === 1) {
+      const start = lo * LEAF_STRIDE, end = Math.min(start + LEAF_STRIDE, tris.length);
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (let k = start; k < end; k += 3) {
+        minX = Math.min(minX, tris[k]);
+        minY = Math.min(minY, tris[k + 1]);
+        maxX = Math.max(maxX, tris[k]);
+        maxY = Math.max(maxY, tris[k + 1]);
+      }
+      nodes[node] = minX;
+      nodes[node + 1] = minY;
+      nodes[node + 2] = maxX;
+      nodes[node + 3] = maxY;
+      nodes[node + 4] = start;
+    } else {
+      const mid = Math.floor((lo + hi) / 2);
+      const left = build(lo, mid), right = build(mid, hi);
+      nodes[node] = Math.min(nodes[left], nodes[right]);
+      nodes[node + 1] = Math.min(nodes[left + 1], nodes[right + 1]);
+      nodes[node + 2] = Math.max(nodes[left + 2], nodes[right + 2]);
+      nodes[node + 3] = Math.max(nodes[left + 3], nodes[right + 3]);
+      nodes[node + 4] = -1;
+    }
+    nodes[node + 5] = next;
+    return node;
+  }
+  build(0, leaves);
+  return nodes;
+}
+
+function scanOccluders(tris: Float64Array, start: number, end: number, line: DrawingLine, found: number[]): void {
+  for (let k = start; k < end; k += OCCLUDER_STRIDE) {
+    if (hidesPart(tris, k, line)) for (let i = 0; i < OCCLUDER_STRIDE; i++) found.push(tris[k + i]);
+  }
+}
+
+function visitTriangleBoxes(nodes: Float64Array, tris: Float64Array, line: DrawingLine, found: number[]): void {
+  const { start: a, end: b } = line.line;
+  const minX = Math.min(a.x, b.x), minY = Math.min(a.y, b.y);
+  const maxX = Math.max(a.x, b.x), maxY = Math.max(a.y, b.y);
+  for (let node = 0; node < nodes.length;) {
+    // As in hidesPart, equality can be a seam. Skip only strictly disjoint subtrees.
+    if (maxX < nodes[node] || maxY < nodes[node + 1] || minX > nodes[node + 2] || minY > nodes[node + 3]) {
+      node = nodes[node + 5];
+      continue;
+    }
+    const start = nodes[node + 4];
+    if (start >= 0) scanOccluders(tris, start, Math.min(start + LEAF_STRIDE, tris.length), line, found);
+    node += NODE_STRIDE;
+  }
+}
+
 /**
  * Fill each curved outline of `lines` (a line with `ownOccluders`) drawn from `mesh` with the triangles of `mesh` that
  * lie in front of part of it. The element's own surface is then tested exactly, at any raster resolution: a pipe's
@@ -228,11 +296,11 @@ export function addOwnOccluders(lines: readonly DrawingLine[], mesh: MeshData, p
   const rims = lines.filter((line) => line.ownOccluders);
   if (rims.length === 0) return;
   const tris = projectedTriangles(mesh, plane);
+  const tree = rims.length >= 16 && tris.length >= 128 * OCCLUDER_STRIDE ? triangleBoxTree(tris) : null;
   for (const line of rims) {
     const found: number[] = [];
-    for (let k = 0; k < tris.length; k += OCCLUDER_STRIDE) {
-      if (hidesPart(tris, k, line)) for (let i = 0; i < OCCLUDER_STRIDE; i++) found.push(tris[k + i]);
-    }
+    if (tree) visitTriangleBoxes(tree, tris, line, found);
+    else scanOccluders(tris, 0, tris.length, line, found);
     line.ownOccluders = found;
   }
 }

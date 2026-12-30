@@ -27,8 +27,8 @@ time-budgeted policy. The viewer URL equivalent is
 ### Run Default Benchmark
 
 ```bash
-# Build viewer first
-pnpm --filter viewer build
+# Build the viewer and the workspace packages it needs first
+pnpm turbo build --filter=@ifc-lite/viewer
 
 # Fetch one small fixture on demand (fixtures come from a GitHub Release,
 # see tests/models/manifest.json — the repo no longer uses Git LFS)
@@ -62,6 +62,10 @@ VIEWER_BENCHMARK_FILES="tests/models/various/O-S1-BWK-BIM architectural - BIM bo
 pnpm benchmark:check
 ```
 
+On local hardware a check against the committed baseline is not evidence of
+anything (the baseline is CI-recorded). Use a
+[local scratch baseline](#local-scratch-baselines).
+
 ## Test Models
 
 The benchmark suite includes 4 models covering different scenarios:
@@ -84,35 +88,250 @@ different speed class — **never commit locally recorded numbers**.
 
 ### Refreshing the committed baseline
 
-1. Dispatch the **Benchmark** workflow on `main` with `record_baseline`
-   enabled (`gh workflow run benchmark.yml -f record_baseline=true`).
-2. Download the `benchmark-baseline` artifact from the run.
-3. Commit the refreshed `tests/benchmark/baseline.json` via a normal PR.
-
-One run is one noisy sample: the slowest of 61 `main` runs took about twice as
-long as the fastest. Prefer the per-metric median of many successful `main`
-runs, taken from their `benchmark-results` artifacts, and say so in
-`environment`. Medians are taken per metric, so they need not add up to one load.
-
-The CI entries keep the older `geometry-pool` value of `firstBatchWaitMs`. The
-fast-path wait is only a few milliseconds on FZK-Haus, so a +50% limit on it
-would fire on normal runs.
-
-Only the two CI fixtures (FZK-Haus + Snowdon) are refreshed this way; the
+Only the two CI fixtures (FZK-Haus + Snowdon) are refreshed from CI. The
 BWK-BIM / Holter Tower entries only serve local stress runs. They were
 recorded locally on 2026-02-21 and carry no `environment` field.
+
+#### Inputs and versions
+
+| Item | Value | Defined in |
+|------|-------|------------|
+| Model files | the two CI fixtures, verified against their sha256 | `tests/models/manifest.json`, `.github/workflows/benchmark.yml:173-189` |
+| Runner | `ubuntu-latest` (a moving label) | `.github/workflows/benchmark.yml:121` |
+| Node | major 22 in CI; local range in `engines.node` | `.github/workflows/benchmark.yml:142`, `package.json:160` |
+| pnpm | `packageManager` | `package.json:7` |
+| Playwright | resolved `@playwright/test` version | `pnpm-lock.yaml:98-100` |
+| Rust (only when wasm is built from source) | pinned nightly | `rust-toolchain.toml:2` |
+| Browser | the runner's installed Chrome, not pinned | `playwright.config.ts`, project `viewer-benchmark-ci` |
+| WASM | prebuilt from npm when the sources match the release, else built | `.github/workflows/benchmark.yml:131-171` |
+
+Result files record the build mode, cache mode and upload mode, but no commit,
+tool or browser version (`tests/benchmark/viewer-benchmark.spec.ts`, `result`).
+Put the run ids and their commit SHAs in the PR.
+
+#### Single CI run
+
+One run is one noisy sample: the slowest of 61 `main` runs took about twice as
+long as the fastest. Use it when a metric's meaning or route changed and older
+runs no longer compare.
+
+1. Dispatch the workflow on `main`
+   (`.github/workflows/benchmark.yml:89-97`):
+
+   ```bash
+   gh workflow run benchmark.yml --ref main -f record_baseline=true
+   ```
+
+2. Download the baseline it produced
+   (`.github/workflows/benchmark.yml:291-308`) and copy it into place:
+
+   ```bash
+   RUN_ID=...   # from: gh run list --workflow=benchmark.yml --event workflow_dispatch
+   OUT=$(mktemp -d)
+   gh run download "$RUN_ID" -n benchmark-baseline -D "$OUT"
+   cp "$OUT/baseline.json" tests/benchmark/baseline.json
+   ```
+
+#### CI median (preferred)
+
+Take the per-metric median of many successful `main` runs. Medians are taken
+per metric, so they need not add up to one load. The workflow does not compute
+a median and the repository has no script for it, so the block below does. It
+writes median result files to a temporary directory and lets
+`update-benchmark-baseline.mjs` write the baseline.
+
+1. List candidate runs, then pick runs whose commits you want to represent.
+   Exclude runs from before a change to the harness, a fixture or a metric.
+   Result artifacts are kept for 30 days
+   (`.github/workflows/benchmark.yml:265-276`).
+
+   ```bash
+   gh run list --workflow=benchmark.yml --branch main --event push \
+     --status success --limit 100 --json databaseId,headSha,createdAt
+   ```
+
+2. Download each chosen run into its own directory:
+
+   ```bash
+   export WORK=$(mktemp -d)
+   for id in RUN_ID_1 RUN_ID_2; do   # replace with the chosen ids
+     gh run download "$id" -n benchmark-results -D "$WORK/runs/$id"
+   done
+   ```
+
+3. From the repository root, compute the medians and write the baseline. The
+   block skips samples that lost their GPU device and non-production builds,
+   and takes `firstBatchWaitMs` from `geometry-pool` samples only:
+
+   ```bash
+   node --input-type=module <<'NODE'
+   import { readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+   import { execFileSync } from 'node:child_process';
+   import { join, basename } from 'node:path';
+   import { firstBatchSource } from './scripts/lib/benchmark-first-batch.js';
+
+   const work = process.env.WORK;
+   if (!work) throw new Error('set WORK to the download directory');
+   const wanted = ['AC20-FZK-Haus.ifc', '01_Snowdon_Towers_Sample_Structural(1).ifc'];
+   const samples = readdirSync(join(work, 'runs'), { recursive: true })
+     .filter((p) => /^viewer-.*\.json$/.test(basename(p)))
+     .map((p) => ({ run: p.split(/[\\/]/)[0], ...JSON.parse(readFileSync(join(work, 'runs', p), 'utf8')) }))
+     .filter((s) => s.gpuHealth?.contaminated !== true && s.environment?.buildMode === 'production');
+   const median = (values) => {
+     const v = [...values].sort((a, b) => a - b);
+     return (v[(v.length - 1) >> 1] + v[v.length >> 1]) / 2;
+   };
+   mkdirSync(join(work, 'median'));
+   const used = [];
+   wanted.forEach((file, i) => {
+     const set = samples.filter((s) => s.file === file)
+       .sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+     if (set.length === 0) throw new Error(`no usable sample for ${file}`);
+     const last = set.at(-1);
+     const metrics = { ...last.metrics };
+     let source = 'not-applicable';
+     for (const key of Object.keys(metrics)) {
+       const pool = key === 'firstBatchWaitMs'
+         ? set.filter((s) => firstBatchSource(s) === 'geometry-pool') : set;
+       const values = pool.map((s) => s.metrics[key]).filter((v) => typeof v === 'number');
+       if (values.length) metrics[key] = median(values);
+       if (key === 'firstBatchWaitMs' && values.length) source = 'geometry-pool';
+     }
+     writeFileSync(join(work, 'median', `viewer-${i}.json`),
+       JSON.stringify({ ...last, firstBatchWaitSource: source, metrics }));
+     used.push(...set);
+     console.log(`${file}: ${set.length} samples`);
+   });
+   const days = used.map((s) => s.timestamp.slice(0, 10)).sort();
+   const environment = 'github-actions ubuntu-latest, viewer-benchmark-ci (headless Chrome, SwiftShader ANGLE), ' +
+     `production build; per-metric median of ${new Set(used.map((s) => s.run)).size} main push runs, ` +
+     `${days[0]} to ${days.at(-1)}`;
+   execFileSync('node', ['scripts/update-benchmark-baseline.mjs', '--environment', environment], {
+     stdio: 'inherit',
+     env: { ...process.env, BENCHMARK_RESULTS_DIR: join(work, 'median') },
+   });
+   NODE
+   ```
+
+   If no sample of a model used the `geometry-pool` route, the previous
+   `firstBatchWaitMs` is kept (`scripts/update-benchmark-baseline.mjs:92-97`).
+   The fast-path wait is only a few milliseconds on FZK-Haus, so a +50% limit
+   on it would fire on normal runs.
+
+#### Regenerate, check and review
+
+```bash
+pnpm docs:generate          # stamps docs/guide/performance.md from baseline.json
+pnpm docs:check-generated   # must report every region up to date
+node --test scripts/update-benchmark-baseline.test.mjs scripts/check-benchmark-regression.test.mjs
+git diff --stat
+```
+
+Before opening the PR, check that:
+
+- only `tests/benchmark/baseline.json` and the `perf-numbers` region of
+  `docs/guide/performance.md` changed;
+- only the two CI entries changed, and each `environment` names the source and,
+  for a median, the run count and date range;
+- `totalMeshes` and `entityCount` changes are explained by a code change, since
+  they are correctness counts, not timings;
+- no number was typed or edited by hand.
+
+`perf-numbers` treats every entry that has an `environment` field as CI-recorded
+(`scripts/docs/generate-docs-sections.mjs:220-229`). Never give a locally
+recorded entry one.
+
+### Local reference runs
+
+A local reference answers "how fast is this machine", and is not comparable
+with the CI median. It needs a display and an installed Google Chrome: the
+`viewer-benchmark` project is headed, uses the `chrome` channel and default
+ANGLE (`playwright.config.ts`, project `viewer-benchmark`).
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build:wasm                 # or: pnpm build:wasm:fetch (no Rust; published wasm, not your rust/ edits)
+node scripts/fixtures/fetch-fixtures.mjs "ara3d/AC20-FZK-Haus.ifc" "various/01_Snowdon_Towers_Sample_Structural(1).ifc"
+node scripts/fixtures/fetch-fixtures.mjs --check "ara3d/AC20-FZK-Haus.ifc" "various/01_Snowdon_Towers_Sample_Structural(1).ifc"
+pnpm turbo build --filter=@ifc-lite/viewer
+export VIEWER_BENCHMARK_FILES="tests/models/ara3d/AC20-FZK-Haus.ifc,tests/models/various/01_Snowdon_Towers_Sample_Structural(1).ifc"
+pnpm exec playwright test tests/benchmark/viewer-benchmark.spec.ts --project=viewer-benchmark --list   # lists, runs nothing
+```
+
+A server already listening on port 3000 is reused, even one from another
+checkout; set `PLAYWRIGHT_PORT` to avoid that (`playwright.config.ts:12-18`).
+Record the commit, machine, OS and `node -v`, `pnpm -v` and Chrome versions
+with the results.
 
 ### Local scratch baselines
 
 To compare your own before/after runs at local machine speed, record and
-check against an uncommitted scratch baseline:
+check against an uncommitted scratch baseline. After the setup above:
 
 ```bash
-VIEWER_BENCHMARK_FILES="..." pnpm test:benchmark:viewer
-BENCHMARK_BASELINE=/tmp/my-baseline.json node scripts/update-benchmark-baseline.mjs
-# ...make changes, rerun the benchmark...
-BENCHMARK_BASELINE=/tmp/my-baseline.json pnpm benchmark:check
+export VIEWER_BENCHMARK_BUILD_MODE=production   # label only; recorded as "dev" otherwise
+export VIEWER_BENCHMARK_ADVISORY=1   # the spec's own thresholds read the committed baseline
+export BENCHMARK_BASELINE="$(mktemp -d)/baseline.json"
+rm -f tests/benchmark/benchmark-results/viewer-*.json   # old results would be merged in
+pnpm test:benchmark:viewer
+node scripts/update-benchmark-baseline.mjs
+# ...make changes, rebuild...
+rm -f tests/benchmark/benchmark-results/viewer-*.json
+pnpm test:benchmark:viewer
+pnpm benchmark:check
 ```
+
+`pnpm benchmark:baseline` builds and runs the benchmark but writes no baseline
+(`package.json:124`).
+
+## Landing page comparison data
+
+The table on ifclite.dev is a different dataset from `baseline.json`: it
+compares engines, not viewer loads. `pnpm docs:generate` stamps
+`apps/landing/src/content/bench-rows.html` from `apps/landing/bench-data.json`
+(`scripts/docs/generate-docs-sections.mjs:238-253`), and
+`apps/landing/src/content/facts.ts:50-80` derives the prose figures from the
+same file.
+
+The measuring harness is **not in this repository**. `bench-data.json` names it
+in `meta.methodology`: `louistrue/profiling`, branch
+`apples-to-apples-with-native`, with the commit used. Take its commands from
+that commit. No script here converts its output to `bench-data.json`; produce
+the file with a script and keep that script and the raw runs with the harness.
+If that is not possible, do not refresh.
+
+A refresh is apples-to-apples only if:
+
+- every column is measured again on one machine, with `meta.hardware`,
+  `meta.recorded` and the exact version of each engine in `meta.engines`;
+- all engines get the same files (record a sha256 per file) and the same
+  exclude sets, with one cold run per file, as the page states;
+- both WebAssembly engines are timed up to per-element, JS-readable vertices
+  (parse + geometry, in seconds), as `meta.methodology` describes;
+- both IFClite entries name the same release, and the model with id `i053`
+  stays (`facts.ts:52-56` fails the build otherwise);
+- the difference in boolean handling (exact against approximate) stays stated.
+
+The `ifcopenshell`, `iosmax` and `ios1c` values were published by a third party
+from other hardware. They are not rendered in the table
+(`generate-docs-sections.mjs:249`); do not compare them with the other columns.
+`size` matches the manifest byte count divided by 1024 × 1024 for the files
+whose names match. Some names in `bench-data.json` are not in
+`tests/models/manifest.json`, so confirm those inputs by hash.
+
+Then regenerate and check:
+
+```bash
+pnpm docs:generate
+pnpm docs:check-generated
+pnpm --filter @ifc-lite/landing typecheck
+pnpm --filter @ifc-lite/landing test
+```
+
+Review that the diff is `bench-data.json` plus the generated rows, and read the
+rendered page. Some wording is typed, not derived: the thread counts and "one
+cold run" (`apps/landing/src/content/sheet-index.html:59-62`,
+`apps/landing/src/content/stops/1-city.html`).
 
 ## Metrics Captured
 
@@ -222,13 +441,16 @@ For current figures, see the [performance guide](../../docs/guide/performance.md
 
 ## CI Integration
 
-`.github/workflows/benchmark.yml` runs on PRs that touch performance-relevant
-paths: it builds the viewer (production), benchmarks FZK-Haus + Snowdon with
-the `viewer-benchmark-ci` Playwright project, and posts the per-metric delta
-vs `baseline.json` as a sticky PR comment + step summary. The job is
-**advisory** — it reports regressions but never fails the PR (promote to
-blocking once runner noise is characterized). `VIEWER_BENCHMARK_ADVISORY=1`
-is what keeps the spec's own threshold check from failing the run there.
+`.github/workflows/benchmark.yml` runs on pushes to `main` that touch
+performance-relevant paths, weekly, on manual dispatch, and on non-draft PRs
+carrying the `ci:benchmark` label (`.github/workflows/benchmark.yml:30-117`).
+It builds the viewer (production), benchmarks FZK-Haus + Snowdon with the
+`viewer-benchmark-ci` Playwright project, and writes the per-metric delta vs
+`baseline.json` to the step summary, plus a sticky comment on PRs. Regressions
+are **advisory**, but a harness fault (no baseline to compare with, or a lost
+metric) fails the job (`scripts/check-benchmark-regression.js`, `main`).
+`VIEWER_BENCHMARK_ADVISORY=1` is what keeps the spec's own threshold check from
+failing the run there.
 
 To reproduce the CI mode locally:
 
@@ -242,7 +464,7 @@ This runs headless Chrome with software rendering (`--use-angle=swiftshader`) an
 ## Troubleshooting
 
 **Benchmarks fail with "No baseline available"**:
-- Fetch the fixtures you want to baseline, then run `VIEWER_BENCHMARK_FILES="..." pnpm test:benchmark:viewer` and `node scripts/update-benchmark-baseline.mjs` (use `BENCHMARK_BASELINE=...` for a local scratch baseline)
+- The file `BENCHMARK_BASELINE` points to (default `baseline.json`) does not exist. Record one as in [Local scratch baselines](#local-scratch-baselines)
 
 **Performance regressions detected**:
 - Check if optimizations broke geometry (mesh count validation)

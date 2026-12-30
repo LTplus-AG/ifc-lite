@@ -93,8 +93,10 @@ export function shared<T>(items: readonly T[], keysOf: (item: T) => readonly str
   return new Map([...byKey].filter(([, group]) => group.length > 1).flatMap(([key, group]) => group.map((item) => [item, key] as const)));
 }
 
-/** The successor cell: a row of this package, a row of another one that the user named, or nothing with a reason. */
-export function successorCell(product: XProduct, own: string, rowOf: ReadonlyMap<string, string>, given: ReadonlyMap<string, string>): { cell: string | null; note?: Finding } {
+interface PlacedRow { row: string; package: string }
+
+/** The successor cell: a row of this package, one of another package of this import or that the user named, or nothing with a reason. */
+export function successorCell(product: XProduct, own: PlacedRow, rowOf: ReadonlyMap<string, PlacedRow>, given: ReadonlyMap<string, string>): { cell: string | null; note?: Finding } {
   const path = `${product.path}/ProductRelations`;
   const numbers = [...new Set(product.successors.map((s) => s.normalize('NFC')))];
   if (numbers.length === 0) return { cell: null };
@@ -102,7 +104,8 @@ export function successorCell(product: XProduct, own: string, rowOf: ReadonlyMap
   if (numbers.length > 1) return left(`the product has ${numbers.length} successors, and a row names one`);
   const number = numbers[0]!;
   const other = given.get(number);
-  const cell = rowOf.get(number) ?? (other !== undefined && OTHER_ROW.test(other) ? other : undefined);
-  if (cell === undefined) return left(`the successor ${shown(number)} has no row in this package`);
-  return cell === own ? left('the product names itself as its successor') : { cell };
+  const place = rowOf.get(number);
+  if (place && place.package === own.package && place.row === own.row) return left('the product names itself as its successor');
+  const cell = place ? `${place.package === own.package ? '' : `${place.package}#`}${place.row}` : (other !== undefined && OTHER_ROW.test(other) ? other : undefined);
+  return cell === undefined ? left(`the successor ${shown(number)} has no row in this import`) : { cell };
 }

@@ -87,7 +87,7 @@ export function buildWorldwideLayerFile(
   }
   const adapter = AREA_ADAPTERS[layer.dataset.adapterId];
   if (!adapter) throw new Error('Unsupported context adapter');
-  if (adapter.provider === '3dbag-area') return buildThreeDBagAreaRequestFile(layer.bounds);
+  if (adapter.provider === '3dbag-area') return buildThreeDBagAreaRequestFile(layer.bounds, layer.fallback !== undefined);
   return new File([JSON.stringify({ type: 'IfcLiteContextSource', version: 1, provider: adapter.provider, bounds: layer.bounds, layer: layer.kind })], `${adapter.provider}.context.json`, { type: 'application/json' });
 }
 
@@ -225,9 +225,10 @@ async function widestRadius(dataset: Dataset, cell: RequestBox, wgs84: RequestBo
   return null;
 }
 
-export function buildThreeDBagAreaRequestFile(bounds: [number, number, number, number]): File {
+/** `requireAll`: another source can stand in, so an area with gaps is refused. */
+export function buildThreeDBagAreaRequestFile(bounds: [number, number, number, number], requireAll = false): File {
   validateThreeDBagAreaBounds(bounds);
-  const payload = JSON.stringify({ type: 'IfcLiteContextSource', version: 1, provider: '3dbag-area', bounds });
+  const payload = JSON.stringify({ type: 'IfcLiteContextSource', version: 1, provider: '3dbag-area', bounds, ...(requireAll ? { requireAll } : {}) });
   return new File([payload], '3dbag-area.context.json', { type: 'application/json' });
 }
 

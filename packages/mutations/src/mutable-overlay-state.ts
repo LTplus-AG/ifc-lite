@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { detachedIds, restoreDetached, type DetachedSets, type DetachedSet } from './detached-sets.js';
+import { deletedRecordIdsForSnapshot, isSetRecordDeleted, restoreDeletedRecordIds, type DeletedSetRecords } from './deleted-set-records.js';
 import { overlayChanged } from './overlay-change-tracker.js';
 import { isIfcRootType, OverlayRevisions, type ShapelessEdit } from './overlay-revisions.js';
 import { bumpHistoryRewrites, historyRewriteCount, indexedHistory } from './indexed-mutation-history.js';
@@ -31,8 +32,8 @@ export interface ForgottenEntityOverlay {
   newPsets: Map<string, PropertySet> | null;
   newQsets: Map<string, QuantitySet> | null;
   detachedSets?: Map<string, DetachedSet>;
-  deletedPsetKeys: string[];
-  deletedQsetKeys: string[];
+  deletedPsetKeys: string[]; deletedPsetRecords?: Map<string, Set<number>>;
+  deletedQsetKeys: string[]; deletedQsetRecords?: Map<string, Set<number>>;
   createdEntity?: NewEntity;
   /** This entity's own records, removed from the append-only `mutationHistory`. */
   historyEntries: Mutation[];
@@ -50,8 +51,8 @@ export class MutableOverlayState extends OverlayRevisions {
   protected quantityKeysByEntity: Map<number, Set<string>> = new Map();
   protected attributeKeysByEntity: Map<number, Set<string>> = new Map();
   protected detachedSets: DetachedSets = new Map();
-  protected deletedPsets: Set<string> = new Set(); // `${entityId}:${psetName}`
-  protected deletedQsets: Set<string> = new Set(); // `${entityId}:${qsetName}`
+  protected deletedPsets: Set<string> = new Set(); protected deletedPsetRecords: DeletedSetRecords = new Map();
+  protected deletedQsets: Set<string> = new Set(); protected deletedQsetRecords: DeletedSetRecords = new Map();
   protected newPsets: Map<number, Map<string, OverlayPropertySet>> = new OrderedOverlayMap(); // entityId -> psetName -> PropertySet
   protected blindPropertyEntities: Set<number> = new Set();
   protected newQsets: Map<number, Map<string, QuantitySet>> = new Map(); // entityId -> qsetName -> QuantitySet
@@ -271,12 +272,12 @@ export class MutableOverlayState extends OverlayRevisions {
     const detached = detachedIds(this.detachedSets, entityId, kind, setName), ownRows = true;
     return structuredClone(kind === 'property'
       ? {
-        kind, entityId, setName, ownRows, ...detached, masked: this.deletedPsets.has(maskKey),
+        kind, entityId, setName, ownRows, ...detached, ...deletedRecordIdsForSnapshot(this.deletedPsetRecords, entityId, setName), masked: this.deletedPsets.has(maskKey),
         entries: rowsUnder(this.propertyKeysByEntity.get(entityId), this.propertyMutations),
         created: this.newPsets.get(entityId)?.get(setName) ?? null,
       }
       : {
-        kind, entityId, setName, ownRows, ...detached, masked: this.deletedQsets.has(maskKey),
+        kind, entityId, setName, ownRows, ...detached, ...deletedRecordIdsForSnapshot(this.deletedQsetRecords, entityId, setName), masked: this.deletedQsets.has(maskKey),
         entries: rowsUnder(this.quantityKeysByEntity.get(entityId), this.quantityMutations),
         created: this.newQsets.get(entityId)?.get(setName) ?? null,
       });
@@ -287,7 +288,7 @@ export class MutableOverlayState extends OverlayRevisions {
     const copy = structuredClone(snapshot);
     validatePropertySetOverlay(copy);
     const { entityId, setName } = copy;
-    restoreDetached(this.detachedSets, copy);
+    restoreDetached(this.detachedSets, copy); restoreDeletedRecordIds(copy.kind === 'property' ? this.deletedPsetRecords : this.deletedQsetRecords, copy);
     this.markOverlayChanged(entityId, copy.kind);
     const prefix = overlayRowPrefix(entityId, setName);
     const maskKey = `${entityId}:${setName}`;
@@ -324,25 +325,24 @@ export class MutableOverlayState extends OverlayRevisions {
   }
 
   /** Whether a base property set is masked by a whole-set deletion. */
-  isPropertySetDeleted(entityId: number, psetName: string): boolean { return this.deletedPsets.has(`${entityId}:${psetName}`); }
+  isPropertySetDeleted(entityId: number, psetName: string, recordId?: number): boolean { return isSetRecordDeleted(this.deletedPsets, this.deletedPsetRecords, entityId, psetName, recordId); }
 
   /** Whether a base quantity set is masked by a whole-set deletion. */
-  isQuantitySetDeleted(entityId: number, qsetName: string): boolean { return this.deletedQsets.has(`${entityId}:${qsetName}`); }
+  isQuantitySetDeleted(entityId: number, qsetName: string, recordId?: number): boolean { return isSetRecordDeleted(this.deletedQsets, this.deletedQsetRecords, entityId, qsetName, recordId); }
 
   /** Borrowed only for synchronous comparison; never returned to callers. */
   protected overlayState() {
     return {
-      propertyTargets: this.propertyTargets,
-      quantityTargets: this.quantityTargets,
+      propertyTargets: this.propertyTargets, quantityTargets: this.quantityTargets,
       propertyMutations: this.propertyMutations,
       quantityMutations: this.quantityMutations,
       propertyKeysByEntity: this.propertyKeysByEntity,
       quantityKeysByEntity: this.quantityKeysByEntity,
       attributeKeysByEntity: this.attributeKeysByEntity,
       detachedSets: this.detachedSets,
-      deletedPsets: this.deletedPsets,
+      deletedPsets: this.deletedPsets, deletedPsetRecords: this.deletedPsetRecords,
       blindPropertyEntities: this.blindPropertyEntities,
-      deletedQsets: this.deletedQsets,
+      deletedQsets: this.deletedQsets, deletedQsetRecords: this.deletedQsetRecords,
       newPsets: this.newPsets,
       newQsets: this.newQsets,
       attributeMutations: this.attributeMutations,

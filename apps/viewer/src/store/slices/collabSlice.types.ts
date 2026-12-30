@@ -230,11 +230,13 @@ export interface CollabSlice {
    * Collab-native MOVE for a store with no STEP chain (recipient): composes
    * `deltaIfc` onto the entity's current placement, writes `usd::xformop`,
    * mirrors to peers, and moves the local mesh. Returns true when applied.
+   * With `to`, writes exactly that placement instead, its axes included (#14874).
    */
   collabTranslateEntity: (
     modelId: string,
     entityId: number,
     deltaIfc: [number, number, number],
+    to?: LocalPlacement,
   ) => boolean;
   /**
    * Collab-native ROTATE (yaw about Z) for a store with no STEP chain. Composes
@@ -275,7 +277,7 @@ export interface CollabSlice {
    * baseline to identity for the new blob. No-op without a session, edit
    * rights or meshes.
    */
-  mirrorEntityGeometry: (modelId: string, entityId: number, meshes: readonly MeshData[], bakedPlacement?: BakedFilePlacement) => void;
+  mirrorEntityGeometry: (modelId: string, entityId: number, meshes: readonly MeshData[], bakedPlacement?: BakedFilePlacement | 'room-baseline') => void;
   // ── Annotation mirror (collab markup) — called by annotationsSlice after a
   //    local create/edit/delete. No-ops without a session or comment permission.
   mirrorAnnotationUpsert: (annotation: Annotation) => void;

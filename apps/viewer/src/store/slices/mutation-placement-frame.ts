@@ -48,17 +48,23 @@ const IDENTITY_LOCAL_FRAME: LocalFrame3 = {
   isIdentityAxes: true,
 };
 
+function realNumber(value: unknown): number {
+  return Number(typeof value === 'object' && value !== null && 'real' in value && !('typed' in value) && !('literal' in value)
+    ? (value as { real: unknown }).real
+    : value);
+}
+
 function asRatios(value: unknown): number[] | null {
   if (!Array.isArray(value) || value.length < 2) return null;
-  const nums = value.map(Number);
+  const nums = value.map(realNumber);
   return nums.every(Number.isFinite) ? nums : null;
 }
 
 function asOrigin(value: unknown): [number, number, number] | null {
   if (!Array.isArray(value) || value.length < 2) return null;
-  const x = Number(value[0]);
-  const y = Number(value[1]);
-  const z = value.length >= 3 ? Number(value[2]) : 0;
+  const x = realNumber(value[0]);
+  const y = realNumber(value[1]);
+  const z = value.length >= 3 ? realNumber(value[2]) : 0;
   return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) ? [x, y, z] : null;
 }
 
@@ -113,6 +119,7 @@ function entityTypeOf(
     ?? view.readNewEntity?.(id)?.type
     ?? view.getNewEntity(id)?.type
     ?? dataStore.getEntity(id)?.type
+    ?? dataStore.sharedFile?.records.get(id)?.type
     ?? ''
   ).toUpperCase();
 }

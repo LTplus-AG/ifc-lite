@@ -52,6 +52,11 @@ pub(crate) enum SourceHygiene {
     /// Boolean inputs also split exactly collinear cap seams at an existing
     /// same-face apex index, without changing vertex arrays (#7292).
     BooleanOperand,
+    /// [`Self::BooleanOperand`] for a host with openings, cleaning small
+    /// connected parts that operand cleanup would erase with [`Self::Watertight`]
+    /// in the object frame so parts no opening reaches match an unvoided host
+    /// (#14427).
+    VoidHost,
 }
 
 impl SourceHygiene {
@@ -66,6 +71,7 @@ impl SourceHygiene {
             Self::Watertight => mesh.clean_degenerate_watertight(),
             Self::IndexOnly => mesh.clean_degenerate(),
             Self::BooleanOperand => mesh.clean_degenerate_exact_indexed(),
+            Self::VoidHost => super::voids::small_parts::clean_host(mesh),
         }
     }
 }
@@ -97,7 +103,7 @@ impl GeometryRouter {
     }
 
     /// [`Self::process_element_parts`] with an explicit [`SourceHygiene`]; the
-    /// void path passes `IndexOnly` for hosts and cutters.
+    /// void path uses `VoidHost` for hosts and `BooleanOperand` for cutters.
     pub(crate) fn process_element_parts_with_hygiene(
         &self,
         element: &DecodedEntity,

@@ -13,7 +13,7 @@
 
 use std::collections::VecDeque;
 
-use super::{Joint, Leg, Point3, Station, Vector3, TUBE_DEDUPE_EPS};
+use super::{Joint, Point3, Station, Vector3, TUBE_DEDUPE_EPS};
 use crate::math::tol::DIRECTION_MIN_LEN;
 
 /// Widest rounding gap closed between consecutive stations, in section radii.
@@ -30,24 +30,31 @@ const WORST_SCAN_LIMIT: usize = 64;
 /// conservatively so worst-case cumulative work stays strictly O(N).
 const MAX_EXACT_SPAN: usize = 32;
 const NONE: usize = usize::MAX;
+const ALIVE: u8 = 1;
+const TOUCHED: u8 = 2;
+const IN_DIRTY: u8 = 4;
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn close_gaps(
-    stations: VecDeque<Station>,
+    stations: &mut VecDeque<Station>,
     closed: bool,
     radius: f64,
     tol: f64,
-) -> (VecDeque<Station>, bool) {
-    let mut chain = GapChain::new(Vec::from(stations), closed, radius, tol);
-    chain.resolve_crowded();
-    chain.prune_touched_redundant();
-    chain.into_kept()
+) -> bool {
+    let (kept, changed) = {
+        let mut chain = GapChain::new(stations.make_contiguous(), closed, radius, tol);
+        chain.resolve_crowded();
+        chain.prune_touched_redundant();
+        chain.compact()
+    };
+    if changed {
+        stations.truncate(kept);
+    }
+    changed
 }
 
-fn opt(i: usize) -> Option<usize> { (i != NONE).then_some(i) }
-fn is_bare(s: Station) -> bool { s.arcs.incoming.is_none() && s.arcs.outgoing.is_none() }
+fn is_bare(s: &Station) -> bool { s.arcs.incoming.is_none() && s.arcs.outgoing.is_none() }
 
-#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn distance_to_segment(point: Point3<f64>, start: Point3<f64>, end: Point3<f64>) -> f64 {
     let leg = end - start;
     let len_sq = leg.norm_squared();
@@ -58,59 +65,75 @@ fn distance_to_segment(point: Point3<f64>, start: Point3<f64>, end: Point3<f64>)
     (point - (start + leg * along)).norm()
 }
 
-fn checked_joint(a: Vector3<f64>, b: Vector3<f64>, radius: f64) -> Option<Joint> {
+fn leg_tangents(
+    a: &Station,
+    b: &Station,
+    clear_out: bool,
+    clear_in: bool,
+) -> Option<(Vector3<f64>, Vector3<f64>, f64, bool)> {
+    let chord = b.point - a.point;
+    let len = chord.norm();
+    if len < TUBE_DEDUPE_EPS { return None; }
+    let dir = chord / len;
+    let arc = if !clear_out && !clear_in { a.arcs.outgoing.zip(b.arcs.incoming) } else { None };
+    let (out_t, in_t) = arc.unwrap_or((dir, dir));
+    Some((out_t, in_t, len, arc.is_some()))
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn end_joint(
+    orig: &[Station],
+    u: usize,
+    v: usize,
+    cur_t: Vector3<f64>,
+    is_prev: bool,
+    cleared_out: usize,
+    cleared_in: usize,
+    radius: f64,
+) -> Option<Joint> {
+    let (out_t, in_t, _, _) = leg_tangents(&orig[u], &orig[v], u == cleared_out, v == cleared_in)?;
+    let (a, b) = if is_prev { (in_t, cur_t) } else { (cur_t, out_t) };
     ((a + b).norm() > DIRECTION_MIN_LEN).then(|| Joint::new(a, b, radius))
 }
 
-/// Crowding score and raw reach/length ratio of straight or curved leg `a -> b`.
-/// Returns `0.0` crowding when the leg is at least `tol` long and its end cuts
-/// fit without narrowing, using the same criterion as `taper::straight_limits`.
+/// Crowding score and raw reach/length ratio of leg `a -> b`.
+/// `cleared_out` / `cleared_in` name stations whose outgoing/incoming arc
+/// tangent would be cleared by a speculative drop, avoiding `Station` copies.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn leg_metrics(
-    prev: Option<Station>,
-    a: Station,
-    b: Station,
-    next: Option<Station>,
+    orig: &[Station],
+    prev: usize,
+    a: usize,
+    b: usize,
+    next: usize,
+    cleared_out: usize,
+    cleared_in: usize,
     radius: f64,
     tol: f64,
 ) -> (f64, f64) {
-    let length = (b.point - a.point).norm();
-    if length < TUBE_DEDUPE_EPS {
-        return (RETRACED_CROWD, RETRACED_CROWD);
-    }
-    let cur = Leg::new(a, b);
-    let ja = if let Some(p) = prev {
-        if (a.point - p.point).norm() < TUBE_DEDUPE_EPS {
-            return (RETRACED_CROWD, RETRACED_CROWD);
-        }
-        let Some(j) = checked_joint(Leg::new(p, a).incoming, cur.outgoing, radius) else {
+    let Some((cur_out, cur_in, length, curved)) =
+        leg_tangents(&orig[a], &orig[b], a == cleared_out, b == cleared_in)
+    else { return (RETRACED_CROWD, RETRACED_CROWD); };
+    let ja = if prev != NONE {
+        let Some(j) = end_joint(orig, prev, a, cur_out, true, cleared_out, cleared_in, radius) else {
             return (RETRACED_CROWD, RETRACED_CROWD);
         };
         j
-    } else {
-        Joint::default()
-    };
-    let jb = if let Some(n) = next {
-        if (n.point - b.point).norm() < TUBE_DEDUPE_EPS {
-            return (RETRACED_CROWD, RETRACED_CROWD);
-        }
-        let Some(j) = checked_joint(cur.incoming, Leg::new(b, n).outgoing, radius) else {
+    } else { Joint::default() };
+    let jb = if next != NONE {
+        let Some(j) = end_joint(orig, b, next, cur_in, false, cleared_out, cleared_in, radius) else {
             return (RETRACED_CROWD, RETRACED_CROWD);
         };
         j
-    } else {
-        Joint::default()
-    };
+    } else { Joint::default() };
     let sum_reach = ja.reach + jb.reach;
     let util = sum_reach / length;
     if length < tol {
         return ((MICRO_LEG_BIAS + tol / length + util).min(MICRO_LEG_CAP), util);
     }
     let available = AVAILABLE_SHARE * length;
-    if sum_reach < available {
-        return (0.0, util);
-    }
-    if !cur.curved && !ja.capped && !jb.capped
+    if sum_reach < available { return (0.0, util); }
+    if !curved && !ja.capped && !jb.capped
         && (ja.outgoing_slope - jb.incoming_slope).norm() * radius < length
     {
         return (0.0, util);
@@ -128,22 +151,13 @@ fn score_less(a: [f64; 4], b: [f64; 4]) -> bool {
     false
 }
 
-#[derive(Clone, Copy)]
-struct Node {
-    prev: usize,
-    next: usize,
-    crowd: f64,
-    /// Conservative upper bound on the max distance from bypassed original
-    /// stations strictly between this node and `next` to the chord `self -> next`.
-    err: f64,
-    alive: bool,
-    gap_touched: bool,
-    in_dirty: bool,
-}
-
-struct GapChain {
-    orig: Vec<Station>,
-    nodes: Vec<Node>,
+struct GapChain<'a> {
+    orig: &'a mut [Station],
+    prev: Vec<usize>,
+    next: Vec<usize>,
+    crowd: Vec<f64>,
+    err: Vec<f64>,
+    flags: Vec<u8>,
     dirty: Vec<usize>,
     alive_count: usize,
     exact_checks_left: usize,
@@ -154,18 +168,22 @@ struct GapChain {
     tol: f64,
 }
 
-impl GapChain {
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
-    fn new(orig: Vec<Station>, closed: bool, radius: f64, tol: f64) -> Self {
+impl<'a> GapChain<'a> {
+    fn new(orig: &'a mut [Station], closed: bool, radius: f64, tol: f64) -> Self {
         let n = orig.len();
-        let mut nodes = Vec::with_capacity(n);
+        let mut prev = vec![NONE; n];
+        let mut next = vec![NONE; n];
         for i in 0..n {
-            let prev = if closed { (i + n - 1) % n } else if i > 0 { i - 1 } else { NONE };
-            let next = if closed { (i + 1) % n } else if i + 1 < n { i + 1 } else { NONE };
-            nodes.push(Node { prev, next, crowd: 0.0, err: 0.0, alive: true, gap_touched: false, in_dirty: false });
+            prev[i] = if closed { (i + n - 1) % n } else if i > 0 { i - 1 } else { NONE };
+            next[i] = if closed { (i + 1) % n } else if i + 1 < n { i + 1 } else { NONE };
         }
         let mut chain = Self {
-            orig, nodes, dirty: Vec::new(), alive_count: n,
+            orig, prev, next,
+            crowd: vec![0.0; n],
+            err: vec![0.0; n],
+            flags: vec![ALIVE; n],
+            dirty: Vec::new(),
+            alive_count: n,
             exact_checks_left: n.saturating_mul(MAX_EXACT_SPAN),
             #[cfg(test)] distance_checks: 0,
             closed, radius, tol,
@@ -174,37 +192,33 @@ impl GapChain {
         chain
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn refresh_leg(&mut self, i: usize) {
-        if i == NONE || !self.nodes[i].alive || self.nodes[i].next == NONE {
-            return;
-        }
-        let j = self.nodes[i].next;
-        let p = opt(self.nodes[i].prev).map(|id| self.orig[id]);
-        let n = opt(self.nodes[j].next).map(|id| self.orig[id]);
-        let (c, _) = leg_metrics(p, self.orig[i], self.orig[j], n, self.radius, self.tol);
-        self.nodes[i].crowd = c;
-        if c > 0.0 && !self.nodes[i].in_dirty {
-            self.nodes[i].in_dirty = true;
+        if i == NONE || self.flags[i] & ALIVE == 0 || self.next[i] == NONE { return; }
+        let j = self.next[i];
+        let (c, _) = leg_metrics(
+            self.orig, self.prev[i], i, j, self.next[j], NONE, NONE, self.radius, self.tol,
+        );
+        self.crowd[i] = c;
+        if c > 0.0 && self.flags[i] & IN_DIRTY == 0 {
+            self.flags[i] |= IN_DIRTY;
             self.dirty.push(i);
         }
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn pop_worst_dirty(&mut self) -> Option<usize> {
         while !self.dirty.is_empty() {
             let last = self.dirty.len() - 1;
             let mut pick = last;
             if self.dirty.len() <= WORST_SCAN_LIMIT {
-                let mut best_c = self.nodes[self.dirty[last]].crowd;
+                let mut best_c = self.crowd[self.dirty[last]];
                 for idx in 0..last {
-                    let c = self.nodes[self.dirty[idx]].crowd;
+                    let c = self.crowd[self.dirty[idx]];
                     if c > best_c { best_c = c; pick = idx; }
                 }
             }
             let i = self.dirty.swap_remove(pick);
-            self.nodes[i].in_dirty = false;
-            if self.nodes[i].alive && self.nodes[i].next != NONE && self.nodes[i].crowd > 0.0 {
+            self.flags[i] &= !IN_DIRTY;
+            if self.flags[i] & ALIVE != 0 && self.next[i] != NONE && self.crowd[i] > 0.0 {
                 return Some(i);
             }
         }
@@ -217,10 +231,10 @@ impl GapChain {
     /// exceed the bounded exact-rescan budget.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn admissible(&mut self, k: usize) -> Option<f64> {
-        if !self.nodes[k].alive || self.alive_count <= 2 + usize::from(self.closed) {
+        if self.flags[k] & ALIVE == 0 || self.alive_count <= 2 + usize::from(self.closed) {
             return None;
         }
-        let (p, n) = (self.nodes[k].prev, self.nodes[k].next);
+        let (p, n) = (self.prev[k], self.next[k]);
         if p == NONE || n == NONE || p == n { return None; }
         let (a, b) = (self.orig[p].point, self.orig[n].point);
         if (b - a).norm() < TUBE_DEDUPE_EPS { return None; }
@@ -229,7 +243,7 @@ impl GapChain {
         if dk > self.tol { return None; }
         // Convexity of distance-to-segment + triangle inequality give an O(1)
         // conservative upper bound over all bypassed stations in (p, n).
-        let bound = self.nodes[p].err.max(self.nodes[k].err) + dk;
+        let bound = self.err[p].max(self.err[k]) + dk;
         if bound <= self.tol { return Some(bound); }
         let len = self.orig.len();
         let span = ((n + len - p) % len).saturating_sub(1);
@@ -246,35 +260,29 @@ impl GapChain {
         Some(max_d)
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn after_drop_metrics(&self, k: usize) -> (f64, f64, f64) {
-        let (p, n) = (self.nodes[k].prev, self.nodes[k].next);
-        let (pp, nn) = (self.nodes[p].prev, self.nodes[n].next);
-        let (mut sp, mut sn) = (self.orig[p], self.orig[n]);
-        sp.arcs.outgoing = None;
-        sn.arcs.incoming = None;
-        let at = |id: usize| if id == p { sp } else if id == n { sn } else { self.orig[id] };
+        let (p, n) = (self.prev[k], self.next[k]);
+        let (pp, nn) = (self.prev[p], self.next[n]);
         let (mut max_c, mut sum_c, mut max_u) = (0.0_f64, 0.0_f64, 0.0_f64);
         let mut acc = |(c, u): (f64, f64)| { max_c = max_c.max(c); sum_c += c; max_u = max_u.max(u); };
         if pp != NONE {
-            acc(leg_metrics(opt(self.nodes[pp].prev).map(at), at(pp), sp, Some(sn), self.radius, self.tol));
+            acc(leg_metrics(self.orig, self.prev[pp], pp, p, n, p, n, self.radius, self.tol));
         }
-        acc(leg_metrics(opt(pp).map(at), sp, sn, opt(nn).map(at), self.radius, self.tol));
+        acc(leg_metrics(self.orig, pp, p, n, nn, p, n, self.radius, self.tol));
         if nn != NONE {
-            acc(leg_metrics(Some(sp), sn, at(nn), opt(self.nodes[nn].next).map(at), self.radius, self.tol));
+            acc(leg_metrics(self.orig, p, n, nn, self.next[nn], p, n, self.radius, self.tol));
         }
         (max_c, sum_c, max_u)
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn score_drop(&mut self, k: usize, is_micro: bool) -> Option<([f64; 4], f64)> {
         let new_err = self.admissible(k)?;
-        let (p, n) = (self.nodes[k].prev, self.nodes[k].next);
-        let pp = self.nodes[p].prev;
+        let (p, n) = (self.prev[k], self.next[k]);
+        let pp = self.prev[p];
         let (mut before_max, mut before_sum) = (0.0_f64, 0.0_f64);
         for leg in [pp, p, k, n] {
-            if leg != NONE && self.nodes[leg].alive && self.nodes[leg].next != NONE {
-                let c = self.nodes[leg].crowd;
+            if leg != NONE && self.flags[leg] & ALIVE != 0 && self.next[leg] != NONE {
+                let c = self.crowd[leg];
                 before_max = before_max.max(c);
                 before_sum += c;
             }
@@ -287,32 +295,30 @@ impl GapChain {
                 || (after_sum < 0.85 * before_sum && after_max < 1.5 * before_max)
         };
         if !ok { return None; }
-        Some(([after_max, after_sum, if is_bare(self.orig[k]) { 0.0 } else { 1.0 }, after_util], new_err))
+        Some(([after_max, after_sum, if is_bare(&self.orig[k]) { 0.0 } else { 1.0 }, after_util], new_err))
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn remove_station(&mut self, k: usize, new_err: f64) {
-        let (p, n) = (self.nodes[k].prev, self.nodes[k].next);
-        self.nodes[k].alive = false;
-        self.nodes[k].crowd = 0.0;
-        self.nodes[p].next = n;
-        self.nodes[p].err = new_err;
-        self.nodes[n].prev = p;
+        let (p, n) = (self.prev[k], self.next[k]);
+        self.flags[k] &= !ALIVE;
+        self.crowd[k] = 0.0;
+        self.next[p] = n;
+        self.err[p] = new_err;
+        self.prev[n] = p;
         self.alive_count -= 1;
         self.orig[p].arcs.outgoing = None;
         self.orig[n].arcs.incoming = None;
-        let pp = self.nodes[p].prev;
+        let pp = self.prev[p];
         self.refresh_leg(pp);
         self.refresh_leg(p);
         self.refresh_leg(n);
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn resolve_crowded(&mut self) {
         while let Some(i) = self.pop_worst_dirty() {
-            let j = self.nodes[i].next;
+            let j = self.next[i];
             let is_micro = (self.orig[j].point - self.orig[i].point).norm() < self.tol
-                || self.nodes[i].crowd >= RETRACED_CROWD;
+                || self.crowd[i] >= RETRACED_CROWD;
             let mut best: Option<(usize, [f64; 4], f64)> = None;
             for k in [i, j] {
                 if let Some((score, new_err)) = self.score_drop(k, is_micro) {
@@ -322,19 +328,15 @@ impl GapChain {
                 }
             }
             if let Some((k, _, new_err)) = best {
-                if is_micro {
-                    let survivor = if k == i { j } else { i };
-                    self.nodes[survivor].gap_touched = true;
-                }
+                if is_micro { self.flags[if k == i { j } else { i }] |= TOUCHED; }
                 self.remove_station(k, new_err);
             }
         }
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn prune_touched_redundant(&mut self) {
         for k in 0..self.orig.len() {
-            if !self.nodes[k].alive || !self.nodes[k].gap_touched || !is_bare(self.orig[k]) {
+            if self.flags[k] & (ALIVE | TOUCHED) != (ALIVE | TOUCHED) || !is_bare(&self.orig[k]) {
                 continue;
             }
             if let Some(new_err) = self.admissible(k) {
@@ -345,15 +347,17 @@ impl GapChain {
         }
     }
 
-    fn into_kept(self) -> (VecDeque<Station>, bool) {
-        if self.alive_count == self.orig.len() {
-            return (VecDeque::from(self.orig), false);
+    fn compact(self) -> (usize, bool) {
+        let n = self.orig.len();
+        if self.alive_count == n { return (n, false); }
+        let mut w = 0usize;
+        for r in 0..n {
+            if self.flags[r] & ALIVE != 0 {
+                self.orig[w] = self.orig[r];
+                w += 1;
+            }
         }
-        let mut out = VecDeque::with_capacity(self.alive_count);
-        for (station, node) in self.orig.into_iter().zip(self.nodes) {
-            if node.alive { out.push_back(station); }
-        }
-        (out, true)
+        (w, true)
     }
 }
 
@@ -367,21 +371,22 @@ mod tests {
         let (n, radius) = (2_000usize, 10.0);
         let tol = MAX_GAP * radius;
         for amp in [4.0e-4, 4.0e-3] {
-            let orig: Vec<Station> = (0..n)
+            let mut orig: Vec<Station> = (0..n)
                 .map(|i| Station {
                     point: Point3::new(i as f64 * 0.005, if i.is_multiple_of(2) { 0.0 } else { amp }, 0.0),
                     arcs: ArcTangents::default(),
                 })
                 .collect();
-            let mut chain = GapChain::new(orig, false, radius, tol);
+            let mut chain = GapChain::new(&mut orig, false, radius, tol);
             chain.resolve_crowded();
             chain.prune_touched_redundant();
             let checks = chain.distance_checks;
-            let (kept, changed) = chain.into_kept();
+            let (kept, changed) = chain.compact();
+            orig.truncate(kept);
             assert!(changed, "amp={amp}");
-            assert!(kept.len() < n / 10, "amp={amp}: kept {}", kept.len());
-            assert_eq!(kept.front().unwrap().point, Point3::new(0.0, 0.0, 0.0));
-            assert_eq!(kept.back().unwrap().point, Point3::new((n - 1) as f64 * 0.005, amp, 0.0));
+            assert!(orig.len() < n / 10, "amp={amp}: kept {}", orig.len());
+            assert_eq!(orig.first().unwrap().point, Point3::new(0.0, 0.0, 0.0));
+            assert_eq!(orig.last().unwrap().point, Point3::new((n - 1) as f64 * 0.005, amp, 0.0));
             // Strictly O(n): far below the ~n^2/2 (~2,000,000) quadratic rescan count.
             assert!(checks <= n * 40, "amp={amp}: expected O(n) checks, got {checks}");
         }

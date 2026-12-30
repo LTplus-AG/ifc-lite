@@ -31,8 +31,7 @@ mod retained;
 mod state;
 mod straight_points;
 mod walk;
-pub(super) use straight_points::fold_straight_points;
-pub(crate) use straight_points::is_boolean;
+pub(crate) use straight_points::{fold_straight_points, is_boolean, parts as connected_parts, MAX_RELATIVE_CHANGE};
 use state::{Frame, Value, Walk};
 
 /// Owned continuation state. Holds no decoder and no processor: each step

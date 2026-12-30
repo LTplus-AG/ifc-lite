@@ -186,7 +186,7 @@ fn append_split_attributes(closed: &mut Mesh, cut: &Mesh, attributes: Vec<(u32, 
 /// its endpoint band; on the exact keys even a very short sub-edge is real.
 /// Callers certify the resulting boundary in its original frame. Every open edge
 /// is compared with every endpoint; above `max_pairs` nothing is done.
-fn close_t_junctions(
+pub(crate) fn close_t_junctions(
     cut: &Mesh,
     tol: f64,
     lattice: VertexKey,

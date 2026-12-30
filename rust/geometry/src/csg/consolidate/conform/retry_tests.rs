@@ -6,6 +6,7 @@ use super::*;
 use crate::csg::consolidate::conform::{
     conform_plans, conform_plans_inner, emit::emit_plans_inner, record_seam_vert, PlanRegion,
 };
+use crate::csg::consolidate::reclose::REPAIR_GATE_VISITS;
 use crate::csg::consolidate::tests::needle_step_prism;
 use crate::csg::ClippingProcessor;
 use nalgebra::{Point3, Vector3};
@@ -25,12 +26,14 @@ fn with_post_snap_probe<T>(probe: impl FnMut(usize) + 'static, f: impl FnOnce() 
     }
     POST_SNAP_PROBE.with_borrow_mut(|slot| *slot = Some(Box::new(probe)));
     let _reset = Reset;
+    REPAIR_GATE_VISITS.set(0);
     f()
 }
 
 /// #14833: cancellation raised strictly after snapping during the post-snap
 /// triangle scan must stop both at the next 256-triangle stride checkpoint
 /// and when raised after the final stride before cleanup/adoption.
+/// Neither stop may start the #14762 boundary scan on the retained merge.
 #[test]
 fn issue_14833_post_snap_cancellation_stops_second_scan_and_adoption() {
     let raw = needle_step_prism(100.0, 5100.0, 200);
@@ -52,6 +55,7 @@ fn issue_14833_post_snap_cancellation_stops_second_scan_and_adoption() {
         crate::exact_topology::strict_closed_mesh(&control),
         "control retry with clear token must adopt a strictly closed mesh"
     );
+    assert_eq!(REPAIR_GATE_VISITS.get(), 1, "live operand must reach the repair gate");
     let total_visits = control_visits.get();
     assert!(
         total_visits > 600,
@@ -78,6 +82,7 @@ fn issue_14833_post_snap_cancellation_stops_second_scan_and_adoption() {
         )
     });
     assert!(mid_tok.load(Ordering::Acquire), "post-snap probe must fire at idx 257");
+    assert_eq!(REPAIR_GATE_VISITS.get(), 0, "mid-scan stop must skip the repair gate");
     assert!(
         !crate::exact_topology::strict_closed_mesh(&mid_cancelled),
         "post-snap cancellation during second scan must refuse adoption"
@@ -105,6 +110,7 @@ fn issue_14833_post_snap_cancellation_stops_second_scan_and_adoption() {
         )
     });
     assert!(late_tok.load(Ordering::Acquire), "post-snap probe must fire at last idx {last_idx}");
+    assert_eq!(REPAIR_GATE_VISITS.get(), 0, "late stop must skip the repair gate");
     assert!(
         !crate::exact_topology::strict_closed_mesh(&late_cancelled),
         "cancellation raised after final scan stride must still refuse adoption before cleanup/return"

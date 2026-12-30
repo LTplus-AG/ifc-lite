@@ -72,6 +72,18 @@ def measurements(raw, digest, job, fixtures, baseline):
     return {k: rows[k] for k in fixtures}
 
 
+def successful_runs():
+    # Stop requesting pages as soon as the caller selects a viewer attempt.
+    page, size = 1, 30
+    while True:
+        data = api(f'workflows/benchmark.yml/runs?branch=main&status=success&per_page={size}&page={page}')
+        runs = data['workflow_runs']
+        yield from sorted(runs, key=lambda r: r['run_number'], reverse=True)
+        if len(runs) < size:
+            return
+        page += 1
+
+
 def latest(repo, ref):
     def git(*args):
         return subprocess.check_output(['git', '-C', str(repo), *args], text=True).strip()
@@ -83,9 +95,8 @@ def latest(repo, ref):
     head = git('rev-parse', '--verify', '--end-of-options', ref + '^{commit}')
     models = fixtures(head)
     baseline = json.loads(git('show', head + ':tests/benchmark/baseline.json'))
-    data = api('workflows/benchmark.yml/runs?branch=main&status=success&per_page=30')
     # Prefer the newest run number, never the quickest timing or a retry of an older revision.
-    for run in sorted(data['workflow_runs'], key=lambda r: r['run_number'], reverse=True):
+    for run in successful_runs():
         if (run['event'] not in ('push', 'schedule', 'workflow_dispatch') or
                 run['head_branch'] != 'main' or run['conclusion'] != 'success' or
                 run['head_repository']['full_name'].lower() != REPO.lower()):

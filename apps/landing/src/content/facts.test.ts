@@ -25,6 +25,7 @@ const run = {
 
 test('one CI attempt preserves both models, including when the second loads faster', () => {
   const facts = viewerFacts(run);
+  assert.equal(facts['viewer.commit'], 'aaaaaaaaaaaa');
   assert.equal(facts['viewer.recorded'], '2026-06-21 00:00 UTC');
   assert.equal(facts['viewer.source'], 'https://github.com/LTplus-AG/ifc-lite/actions/runs/123/attempts/2');
   assert.equal(facts['house.first'], '351');
@@ -54,3 +55,13 @@ test('reject partial, mixed or invalid viewer data and never infer an absent cou
       .map(values => ({ metrics: { ...row.metrics, ...values } })),
   ]) assert.throws(() => changeTower(change), /viewer CI/);
 });
+
+for (const field of ['commit', 'digest', 'sha256'] as const) {
+  test(`reject an array that coerces to a valid ${field}`, () => {
+    const model = run.models[house];
+    const invalid = field === 'sha256'
+      ? { ...run, models: { ...run.models, [house]: { ...model, sha256: [model.sha256] } } }
+      : { ...run, [field]: [run[field]] };
+    assert.throws(() => viewerFacts(invalid), /viewer CI/);
+  });
+}

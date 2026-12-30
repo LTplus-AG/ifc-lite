@@ -6,15 +6,18 @@
 export function viewerFacts(snapshot) {
   const { run, attempt, commit, environment: env, models, artifact, digest } = snapshot;
   const positive = (n) => Number.isSafeInteger(n) && n > 0;
-  if (![run, attempt, artifact].every(positive) || !/^[a-f0-9]{40}$/.test(commit)
-      || !/^sha256:[a-f0-9]{64}$/.test(digest) || env?.runtime !== 'browser-wasm'
+  if (![run, attempt, artifact].every(positive)
+      || typeof commit !== 'string' || !/^[a-f0-9]{40}$/.test(commit)
+      || typeof digest !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(digest)
+      || env?.runtime !== 'browser-wasm'
       || env.buildMode !== 'production' || env.cacheMode !== 'default' || env.uploadMode !== 'timed'
       || Object.keys(models ?? {}).length !== 2) throw new Error('Invalid viewer CI source');
   const house = models['AC20-FZK-Haus.ifc'];
   const tower = models['01_Snowdon_Towers_Sample_Structural(1).ifc'];
   for (const row of [house, tower]) {
     const m = row?.metrics;
-    if (!m || !/^[a-f0-9]{64}$/.test(row.sha256) || !Number.isFinite(Date.parse(row.timestamp))
+    if (!m || typeof row.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(row.sha256)
+        || !Number.isFinite(Date.parse(row.timestamp))
         || new Date(row.timestamp).toISOString() !== row.timestamp
         || !Number.isFinite(m.fileSizeMB) || m.fileSizeMB <= 0 || !positive(m.totalMeshes)
         || (m.entityCount !== null && !positive(m.entityCount))

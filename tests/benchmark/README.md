@@ -220,16 +220,38 @@ writes median result files to a temporary directory and lets
 
 #### Regenerate, check and review
 
+For timing-only changes, keep the diff to `tests/benchmark/baseline.json`
+and go straight to the checks below.
+
+If a code change explains a new mesh or entity count, verify the affected
+geometry first. Start the refresh branch from freshly fetched main that
+includes the measured commit. Commit the reviewed baseline locally, then
+import the latest successful viewer run against that commit. The importer
+reads the baseline from Git, so an unstaged or staged edit alone has no effect.
+
+```bash
+git commit -m "Refresh verified viewer coverage" -- tests/benchmark/baseline.json
+python3 scripts/docs/refresh-viewer-ci.py --ref HEAD
+pnpm docs:generate
+python3 scripts/docs/refresh-viewer-ci.py --ref HEAD --check
+```
+
+If the new run does not match the reviewed counts, stop and investigate.
+Include the updated `apps/landing/viewer-ci.json` and regenerated
+`docs/guide/performance.md` in the same PR as the baseline. Review the full
+branch diff against main, including the local baseline commit.
+
+Run these checks for both paths.
+
 ```bash
 pnpm docs:check-generated   # must report every region up to date
 node --test scripts/update-benchmark-baseline.test.mjs scripts/check-benchmark-regression.test.mjs
-git diff --stat
+git diff --stat origin/main
 ```
 
 Before opening the PR, check that:
 
-- only `tests/benchmark/baseline.json` changed;
-- only the two CI entries changed, and each `environment` names the source and,
+- only the two CI entries in the baseline changed, and each `environment` names the source and,
   for a median, the run count and date range;
 - `totalMeshes` and `entityCount` changes are explained by a code change, since
   they are correctness counts, not timings;

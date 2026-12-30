@@ -20,12 +20,11 @@
 //! to a position where its face already has one.
 //! A result that does not close exactly is dropped.
 
-use super::{buckets::Buckets, conform::PlanBucket, plane_merge::PlaneTri, ring_ops::crossing_seam_ends};
+use super::{buckets::Buckets, conform::PlanBucket, plane_merge::PlaneTri, ring_ops::{crossing_seam_ends, sort_indices}};
 use crate::exact_topology::strict_closed_mesh;
 use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::mesh::Mesh;
 use nalgebra::{Point2, Point3};
-use rustc_hash::FxHashMap;
 
 /// An emitted position by its bits, with one key for both signed zeros.
 type Key = [u32; 3];
@@ -45,19 +44,13 @@ fn vertex(plan: &PlanBucket, at: Point3<f64>) -> Vertex { (key(emitted(at)), pla
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn vertex_at(p: &[f32], n: &[f32]) -> Vertex { (key([p[0], p[1], p[2]]), key([n[0], n[1], n[2]])) }
 
-/// `ends` in order of x. Sorts plain integers, so that the engine does not carry
-/// another copy of the library sort for this rare path.
+/// `ends` in order of x, preserving input order on ties (with `-0.0 == +0.0`).
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn by_x(ends: &[[f32; 3]]) -> Vec<[f32; 3]> {
-    let rank = |v: f32| {
-        let bits = (v + 0.0).to_bits();
-        if bits >> 31 == 0 { bits | 1 << 31 } else { !bits }
-    };
-    let mut order = Vec::with_capacity(ends.len());
-    for (i, end) in ends.iter().enumerate() { order.push(u64::from(rank(end[0])) << 32 | i as u64); }
-    order.sort_unstable();
+    let mut order: Vec<usize> = (0..ends.len()).collect();
+    sort_indices(&mut order, &|a, b| (ends[a][0] + 0.0).total_cmp(&(ends[b][0] + 0.0)).then(a.cmp(&b)).is_lt());
     let mut sorted = Vec::with_capacity(ends.len());
-    for entry in order { sorted.push(ends[entry as u32 as usize]); }
+    for idx in order { sorted.push(ends[idx]); }
     sorted
 }
 
@@ -117,8 +110,7 @@ impl<'a> Faces<'a> {
             let start = self.arena.len() as u32;
             self.arena.reserve(face.len() * 3);
             for tri in face { self.arena.extend_from_slice(&tri.v); }
-            self.ranges[slot] = start;
-            self.ranges[slot + 1] = (face.len() * 3) as u32;
+            (self.ranges[slot], self.ranges[slot + 1]) = (start, (face.len() * 3) as u32);
         }
         let (start, len) = (self.ranges[slot] as usize, self.ranges[slot + 1] as usize);
         nearest_source(&self.arena[start..start + len], at)
@@ -199,49 +191,59 @@ fn is_split(output: &Mesh, plans: &[PlanBucket], seams: &Seams) -> bool {
     false
 }
 
-/// Positions to move and positions that must remain unoccupied share one O(1)
-/// indexed table reusing `FxHashMap<[u32; 3], u32>` and `FxHashMap<u64, u32>`
-/// already present in the geometry crate (zero new `RawTable` in wasm32).
+/// Positions to move and positions that must remain unoccupied share one sorted
+/// binary-searched table (O(M log M) build, O(log M) lookup) with zero
+/// `hashbrown` inlining and zero new `Vec` monomorphizations in wasm32.
 /// Invalidating a move clears `has_to[slot]` without erasing `observed[slot]`.
 #[derive(Default)]
 struct Moves {
-    triples: FxHashMap<Key, u32>,
-    slot_of: FxHashMap<u64, u32>,
-    has_to: Vec<bool>,
-    to: Vec<[f32; 3]>,
-    ring_points: Vec<usize>,
-    observed: Vec<usize>,
+    pos: Vec<Key>, norm: Vec<Key>, has_to: Vec<bool>, to: Vec<[f32; 3]>,
+    ring_points: Vec<usize>, observed: Vec<usize>,
 }
 
 impl Moves {
-    fn is_empty(&self) -> bool { self.has_to.is_empty() }
-    fn intern(&mut self, k: Key) -> u32 { let n = self.triples.len() as u32; *self.triples.entry(k).or_insert(n) }
+    fn is_empty(&self) -> bool { self.pos.is_empty() }
 
-    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
-    fn slot(&self, vertex: Vertex) -> Option<usize> {
-        let pair = (u64::from(*self.triples.get(&vertex.0)?) << 32) | u64::from(*self.triples.get(&vertex.1)?);
-        self.slot_of.get(&pair).map(|&s| s as usize)
-    }
-
-    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
-    fn ensure_slot(&mut self, vertex: Vertex) -> usize {
-        let pair = (u64::from(self.intern(vertex.0)) << 32) | u64::from(self.intern(vertex.1));
-        let next = self.has_to.len() as u32;
-        let slot = *self.slot_of.entry(pair).or_insert(next) as usize;
-        if slot == self.has_to.len() {
-            self.has_to.push(false);
-            self.to.push([0.0; 3]);
-            self.ring_points.push(0);
-            self.observed.push(0);
-        }
-        slot
+    fn push_raw(&mut self, vertex: Vertex, has_to: bool, to: [f32; 3]) {
+        self.pos.push(vertex.0); self.norm.push(vertex.1); self.has_to.push(has_to); self.to.push(to);
     }
 
     #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     fn propose(&mut self, from: Vertex, to: [f32; 3]) {
-        let slot = self.ensure_slot(from);
-        if !self.has_to[slot] { self.has_to[slot] = true; self.to[slot] = to; }
-        self.ensure_slot((key(to), from.1));
+        self.push_raw(from, true, to);
+        self.push_raw((key(to), from.1), false, [0.0; 3]);
+    }
+
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+    fn finalize(&mut self) {
+        let raw = self.pos.len();
+        if raw == 0 { return; }
+        let mut order: Vec<usize> = (0..raw).collect();
+        sort_indices(&mut order, &|a, b| (self.pos[a], self.norm[a], a) < (self.pos[b], self.norm[b], b));
+        let (mut pos, mut norm) = (Vec::with_capacity(raw), Vec::with_capacity(raw));
+        let (mut has_to, mut to) = (Vec::<bool>::with_capacity(raw), Vec::with_capacity(raw));
+        for idx in order {
+            let v = (self.pos[idx], self.norm[idx]);
+            if pos.last().copied().zip(norm.last().copied()) == Some(v) {
+                let last = has_to.len() - 1;
+                if !has_to[last] && self.has_to[idx] { (has_to[last], to[last]) = (true, self.to[idx]); }
+            } else {
+                pos.push(v.0); norm.push(v.1); has_to.push(self.has_to[idx]); to.push(self.to[idx]);
+            }
+        }
+        let n = pos.len();
+        (self.pos, self.norm, self.has_to, self.to) = (pos, norm, has_to, to);
+        (self.ring_points, self.observed) = (vec![0; n], vec![0; n]);
+    }
+
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+    fn slot(&self, vertex: Vertex) -> Option<usize> {
+        let (mut lo, mut hi) = (0, self.pos.len());
+        while lo < hi {
+            let mid = lo + ((hi - lo) >> 1);
+            if (self.pos[mid], self.norm[mid]) < vertex { lo = mid + 1; } else { hi = mid; }
+        }
+        (lo < self.pos.len() && (self.pos[lo], self.norm[lo]) == vertex).then_some(lo)
     }
 }
 
@@ -253,13 +255,11 @@ fn crossing_seams(plans: &[PlanBucket]) -> Seams {
         for region in &plan.regions {
             if region.outer_welded.is_empty() && region.holes_welded.iter().all(Vec::is_empty) { continue; }
             for p in crossing_seam_ends(&region.outer, &region.outer_welded) {
-                seams.plans.push(index);
-                seams.points.push(p);
+                seams.plans.push(index); seams.points.push(p);
             }
             for (ring, welded) in region.holes.iter().zip(&region.holes_welded) {
                 for p in crossing_seam_ends(ring, welded) {
-                    seams.plans.push(index);
-                    seams.points.push(p);
+                    seams.plans.push(index); seams.points.push(p);
                 }
             }
         }
@@ -296,18 +296,15 @@ fn proposed_moves(plans: &[PlanBucket], faces: &mut Faces<'_>, ends: &[[f32; 3]]
             }
             let from_key = key(emitted_at);
             if from_key != to_key {
-                claim_from.push(from_key);
-                claim_to.push(to);
-                claim_end.push(end);
+                claim_from.push(from_key); claim_to.push(to); claim_end.push(end);
             }
         });
         for (i, &end) in claim_end.iter().enumerate() {
             if claim_state[end] == tag { moves.propose((claim_from[i], normal), claim_to[i]); }
         }
-        claim_from.clear();
-        claim_to.clear();
-        claim_end.clear();
+        claim_from.clear(); claim_to.clear(); claim_end.clear();
     }
+    moves.finalize();
     moves
 }
 

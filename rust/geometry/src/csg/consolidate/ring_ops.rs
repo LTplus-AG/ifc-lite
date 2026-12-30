@@ -13,7 +13,7 @@ mod topology;
 mod regions;
 #[path = "ring_corner.rs"]
 mod corner;
-pub(super) use corner::crossing_seam_ends;
+pub(super) use corner::{crossing_seam_ends, sort_indices};
 use corner::is_crossing_beside_corner;
 #[cfg(test)]
 pub(super) use regions::clean_shapes;

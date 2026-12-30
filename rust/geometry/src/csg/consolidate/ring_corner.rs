@@ -17,32 +17,43 @@ use super::{weld_reach, within_conform_tol, Welded};
 use crate::csg::consolidate::conform::CONFORM_TOL;
 use crate::kernel::mesh_bridge::SNAP_GRID;
 use nalgebra::Point2;
-use rustc_hash::FxHashMap;
 
 type P = Point2<f64>;
-
-/// Sentinel for a point met more than once in `ring` or claimed by more than
-/// one welded record.
-const AMBIGUOUS: u32 = u32::MAX;
-/// High-bit tag marking a unique ring index claimed once by `welded`.
-const CLAIMED: u32 = 1 << 31;
 
 fn point_key(p: P) -> [u64; 2] {
     [p.x.to_bits(), p.y.to_bits()]
 }
 
-fn pack_u32_pair(a: u32, b: u32) -> u64 {
-    (u64::from(a) << 32) | u64::from(b)
-}
-
+/// Sort `order` in place using `is_less(a, b)` on the elements at indices `a`
+/// and `b`. One non-generic heapsort (`&dyn Fn`) avoids per-type `driftsort`
+/// and `hashbrown` monomorphizations in wasm32 while staying O(N log N).
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
-fn intern_u64(ids: &mut FxHashMap<u64, u32>, bits: u64) -> u32 {
-    let next = ids.len() as u32;
-    *ids.entry(bits).or_insert(next)
-}
-
-fn lookup_key(coords: &FxHashMap<u64, u32>, p: P) -> Option<u64> {
-    Some(pack_u32_pair(*coords.get(&p.x.to_bits())?, *coords.get(&p.y.to_bits())?))
+pub(in crate::csg::consolidate) fn sort_indices(
+    order: &mut [usize],
+    is_less: &dyn Fn(usize, usize) -> bool,
+) {
+    let n = order.len();
+    if n < 2 { return; }
+    let sift = |slice: &mut [usize], mut root: usize, end: usize| {
+        while root * 2 + 1 < end {
+            let left = root * 2 + 1;
+            let right = left + 1;
+            let best = if right < end && is_less(slice[left], slice[right]) { right } else { left };
+            if is_less(slice[root], slice[best]) {
+                slice.swap(root, best);
+                root = best;
+            } else {
+                break;
+            }
+        }
+    };
+    for start in (0..n / 2).rev() {
+        sift(order, start, n);
+    }
+    for end in (1..n).rev() {
+        order.swap(0, end);
+        sift(order, 0, end);
+    }
 }
 
 /// The distance of `x` from the edge `a`-`b`. `None` where the foot of `x` is
@@ -114,32 +125,30 @@ pub(in crate::csg::consolidate) fn crossing_seam_ends(ring: &[P], welded: &[Weld
         if let Some(at) = found { push_if_crossing(ring, at, *gone, eps, &mut ends); }
         return ends;
     }
-    if ring.len() >= (CLAIMED - 1) as usize { return ends; }
-    // Reuse `FxHashMap<u64, u32>` (already instantiated in `mesh_tjunction_edges`)
-    // so multi-weld rings stay O(W + N) without adding a new RawTable in wasm32.
-    let mut coords: FxHashMap<u64, u32> = FxHashMap::default();
-    let mut at_of: FxHashMap<u64, u32> = FxHashMap::default();
-    for (at, &p) in ring.iter().enumerate() {
-        let key = pack_u32_pair(
-            intern_u64(&mut coords, p.x.to_bits()),
-            intern_u64(&mut coords, p.y.to_bits()),
-        );
-        let slot = at_of.entry(key).or_insert(at as u32);
-        if *slot != at as u32 { *slot = AMBIGUOUS; }
-    }
-    for gone in welded {
-        let Some(key) = lookup_key(&coords, gone.kept) else { continue };
-        let slot = at_of.entry(key).or_insert(AMBIGUOUS);
-        if *slot != AMBIGUOUS {
-            *slot = if *slot & CLAIMED != 0 { AMBIGUOUS } else { *slot | CLAIMED };
+    let mut ring_ord: Vec<usize> = (0..ring.len()).collect();
+    sort_indices(&mut ring_ord, &|a, b| point_key(ring[a]) < point_key(ring[b]));
+    let mut welded_ord: Vec<usize> = (0..welded.len()).collect();
+    sort_indices(&mut welded_ord, &|a, b| point_key(welded[a].kept) < point_key(welded[b].kept));
+    let mut unique = vec![true; welded.len()];
+    for pair in welded_ord.windows(2) {
+        if point_key(welded[pair[0]].kept) == point_key(welded[pair[1]].kept) {
+            unique[pair[0]] = false;
+            unique[pair[1]] = false;
         }
     }
-    for gone in welded {
-        let Some(v) = lookup_key(&coords, gone.kept).and_then(|k| at_of.get(&k).copied()) else {
-            continue;
-        };
-        if v != AMBIGUOUS && v & CLAIMED != 0 {
-            push_if_crossing(ring, (v & !CLAIMED) as usize, *gone, eps, &mut ends);
+    for (wi, &gone) in welded.iter().enumerate() {
+        if !unique[wi] { continue; }
+        let wanted = point_key(gone.kept);
+        let (mut lo, mut hi) = (0, ring_ord.len());
+        while lo < hi {
+            let mid = lo + ((hi - lo) >> 1);
+            if point_key(ring[ring_ord[mid]]) < wanted { lo = mid + 1; } else { hi = mid; }
+        }
+        if lo < ring_ord.len()
+            && point_key(ring[ring_ord[lo]]) == wanted
+            && !(lo + 1 < ring_ord.len() && point_key(ring[ring_ord[lo + 1]]) == wanted)
+        {
+            push_if_crossing(ring, ring_ord[lo], gone, eps, &mut ends);
         }
     }
     ends

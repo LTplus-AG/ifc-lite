@@ -1,8 +1,8 @@
 {
   "SPDX-License-Identifier": "MPL-2.0",
   "issue": 7955,
-  "why": "For #15108, counting only forward uses at sliver corners loses the opposite face. A full revert restores the previous equivalent parity calculation.",
-  "key": "rust/geometry/src/mesh_tjunction_ledger.rs",
+  "why": "For #15108, clearing parity in NumberedEdgeLedger::record_parity hides opened edges after sliver removal. A full revert restores the previous equivalent parity calculation.",
+  "key": "rust/geometry/src/mesh_check/ledger_numbered.rs",
   "mutation": "tests/evidence/15108-sliver-ledger/behaviour.oracle.patch",
   "test": "rust/geometry/tests/cleanup_keeps_closed.rs"
 }

@@ -5,9 +5,8 @@
 //! Which edges a removal of slivers left open, and which slivers closed them.
 
 use super::edges::{Table, NONE};
-use super::ledger::{refill_ledger, Corners};
 use super::{pos_of, v3, Mesh, Tris};
-use crate::mesh_check::EdgeLedger;
+use crate::mesh_check::NumberedEdgeLedger;
 use rustc_hash::FxHashMap;
 
 /// What the removal of the slivers did to the surface.
@@ -26,39 +25,34 @@ impl Opened {
 
 /// Snapshot of the original sliver edges, shared by all repair rounds.
 pub(super) struct Original {
-    corners: Corners,
-    uses: Vec<u32>,
-    ledger: EdgeLedger,
+    before: NumberedEdgeLedger,
     pub(super) balance: Option<Balance>,
 }
 
 impl Original {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn new(mesh: &Mesh, table: &Table, slivers: &[u32]) -> Self {
-        let corners = Corners::new(mesh, table, slivers);
-        let mut ledger = EdgeLedger::with_capacity(table.ends.len());
-        refill_ledger(&mut ledger, mesh, table, &mesh.indices);
-        let mut uses = Vec::with_capacity(table.ends.len());
-        for &ends in &table.ends {
-            uses.push(corners.uses(&ledger, ends));
-        }
+        let before = NumberedEdgeLedger::count_sides(table.ends.len(), &table.sides);
         let multi = slivers.iter().any(|&k| {
-            table.sides[k as usize].iter().any(|&e| uses[e as usize] > 2)
+            table.sides[k as usize].iter().any(|&e| before.undirected_uses(e as usize) > 2)
         });
         let balance = multi.then(|| {
-            let mut protected = vec![false; uses.len()];
-            for (slot, &count) in protected.iter_mut().zip(&uses) {
+            let mut before_net = vec![0; table.ends.len()];
+            for (tri, &sides) in mesh.indices.chunks_exact(3).zip(&table.sides) {
+                if sides != [NONE; 3] {
+                    let places = [table.place(tri[0]), table.place(tri[1]), table.place(tri[2])];
+                    NumberedEdgeLedger::record_directed(&mut before_net, &table.ends, places, sides);
+                }
+            }
+            let mut protected = vec![false; table.ends.len()];
+            for (slot, &count) in protected.iter_mut().zip(before.uses()) {
                 if count > 2 {
                     *slot = true;
                 }
             }
-            Balance {
-                before: corners.signed(table, &ledger),
-                protected,
-                on_multi: Vec::new(),
-            }
+            Balance { before: before_net, protected, on_multi: Vec::new() }
         });
-        Self { corners, uses, ledger, balance }
+        Self { before, balance }
     }
 }
 
@@ -82,26 +76,24 @@ pub(super) fn opened_edges(
     mesh: &Mesh, table: &mut Table, after: &Tris, slivers: &[u32], h_eps: f64,
     original: &mut Original,
 ) -> Opened {
+    let mut odd = vec![false; table.ends.len()];
     for (tri, origin) in after.iter() {
-        if origin == NONE {
-            table.numbered(tri);
-        }
+        let sides = if origin == NONE {
+            let sides = table.numbered(tri);
+            odd.resize(table.ends.len(), false);
+            sides
+        } else {
+            table.sides[origin as usize]
+        };
+        NumberedEdgeLedger::record_parity(&mut odd, sides);
     }
     let table = &*table;
-    let Original { corners, uses, ledger, balance } = original;
+    let Original { before, balance } = original;
     // A split can append edges. They had no uses in the original mesh.
-    uses.resize(table.ends.len(), 0);
-    refill_ledger(ledger, mesh, table, &after.indices);
-    let mut odd = vec![false; table.ends.len()];
-    let mut any_diff = false;
-    for ((slot, &ends), &count) in odd.iter_mut().zip(&table.ends).zip(&*uses) {
-        let now = corners.uses(ledger, ends) & 1 != 0;
-        if now {
-            *slot = true;
-        }
-        any_diff |= now != (count & 1 != 0);
-    }
-    if balance.is_none() && !any_diff {
+    before.resize(table.ends.len());
+    if balance.is_none()
+        && before.uses().iter().zip(&odd).all(|(&count, &now)| (count & 1 != 0) == now)
+    {
         return Opened { patch_needed: Vec::new(), needed: Vec::new() };
     }
     // Join the slivers at each edge; the lowest index stands for the patch.
@@ -117,16 +109,14 @@ pub(super) fn opened_edges(
             patch[a.max(b)] = a.min(b);
         }
     }
-    let mut directed = balance.as_mut().map(|b| {
-        b.compare(table, corners.signed(table, ledger), slivers, &mut patch)
-    });
+    let mut directed = balance.as_mut().map(|b| b.compare(table, after, slivers, &mut patch));
     // By corner, the sliver edges across from it. Few edges ask for them.
     let mut opposite: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
     let mut patches: Vec<usize> = Vec::new();
     let mut borders = vec![Border::default(); slivers.len()];
-    for (edge, (&count, &after_odd)) in uses.iter().zip(&odd).enumerate() {
-        let before = count & 1 != 0;
-        let parity_changed = before != after_odd;
+    for (edge, (&count, &after_odd)) in before.uses().iter().zip(&odd).enumerate() {
+        let before_odd = count & 1 != 0;
+        let parity_changed = before_odd != after_odd;
         if !parity_changed && directed.as_ref().is_none_or(|d| !d.changed(edge)) {
             continue;
         }
@@ -146,7 +136,7 @@ pub(super) fn opened_edges(
             }
             patches.sort_unstable();
             patches.dedup();
-            let change = i64::from(after_odd) - i64::from(before);
+            let change = i64::from(after_odd) - i64::from(before_odd);
             for &k in &patches {
                 if parity_changed {
                     borders[k].change += change;
@@ -162,7 +152,7 @@ pub(super) fn opened_edges(
         let k = owner[edge] as usize;
         let root = first_of(&mut patch, k);
         if parity_changed {
-            record_border_edge(mesh, table, slivers[k], edge, before, &mut borders[root]);
+            record_border_edge(mesh, table, slivers[k], edge, before_odd, &mut borders[root]);
         }
         if let Some(d) = &mut directed {
             d.visit(edge, root, count == 0);
@@ -178,7 +168,7 @@ pub(super) fn opened_edges(
         let lost_balance = directed.as_ref().is_some_and(|d| d.needs_repair(root));
         if parity || lost_balance {
             patch_needed[k] = true;
-            if (parity && sides.into_iter().any(|e| uses[e as usize] & 1 == 0 && odd[e as usize]))
+            if (parity && sides.into_iter().any(|e| !before.is_odd(e as usize) && odd[e as usize]))
                 || (lost_balance && directed.as_ref().is_some_and(|d| d.helps(table, sides)))
             {
                 needed[k] = true;
@@ -300,11 +290,19 @@ impl Balance {
 
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn compare<'a>(
-        &'a mut self, table: &Table, after: Vec<i64>, slivers: &[u32], patch: &mut [usize],
+        &'a mut self, table: &Table, tris: &Tris, slivers: &[u32], patch: &mut [usize],
     ) -> Directed<'a> {
         // Numbering a split can append edges. They had zero uses before cleanup.
         self.before.resize(table.ends.len(), 0);
         self.protected.resize(table.ends.len(), false);
+        let mut after = vec![0; table.ends.len()];
+        for (tri, origin) in tris.iter() {
+            let sides = table.sides_of(tri, origin);
+            if sides != [NONE; 3] {
+                let places = [table.place(tri[0]), table.place(tri[1]), table.place(tri[2])];
+                NumberedEdgeLedger::record_directed(&mut after, &table.ends, places, sides);
+            }
+        }
         let mut flags = vec![0_u8; slivers.len()];
         for (k, &sliver) in slivers.iter().enumerate() {
             let root = first_of(patch, k);

@@ -1,9 +1,12 @@
-diff --git a/rust/geometry/src/mesh_tjunction_ledger.rs b/rust/geometry/src/mesh_tjunction_ledger.rs
---- a/rust/geometry/src/mesh_tjunction_ledger.rs
-+++ b/rust/geometry/src/mesh_tjunction_ledger.rs
-@@ -35,4 +35,4 @@
-     pub(super) fn uses(&self, ledger: &EdgeLedger, ends: [u32; 2]) -> u32 {
-         let [a, b] = ends.map(|place| self.0[place as usize]);
--        ledger.directed_uses(a, b).0
-+        ledger.undirected_uses(a, b)
+diff --git a/rust/geometry/src/mesh_check/ledger_numbered.rs b/rust/geometry/src/mesh_check/ledger_numbered.rs
+--- a/rust/geometry/src/mesh_check/ledger_numbered.rs
++++ b/rust/geometry/src/mesh_check/ledger_numbered.rs
+@@ -62,7 +62,7 @@
+     pub(crate) fn record_parity(odd: &mut [bool], sides: [u32; 3]) {
+         for edge in sides {
+             if let Some(slot) = odd.get_mut(edge as usize) {
+-                *slot = false;
++                *slot ^= true;
+             }
+         }
      }

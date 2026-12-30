@@ -20,8 +20,6 @@ use plan::{Apex, Plan};
 
 #[path = "mesh_tjunction_edges.rs"]
 mod edges;
-#[path = "mesh_tjunction_ledger.rs"]
-mod ledger;
 #[path = "mesh_tjunction_opened.rs"]
 mod opened;
 #[path = "mesh_tjunction_plan.rs"]

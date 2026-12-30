@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use super::{bits_zero_folded, Degenerate, EdgeLedger, VertexKey};
+use super::{bits_zero_folded, Degenerate, EdgeLedger, NumberedEdgeLedger, VertexKey};
 
 #[test]
 fn indexed_boundary_skips_only_collapsed_edges_13373() {
@@ -50,45 +50,36 @@ fn undirected_uses_sums_both_directions_and_folds_zero_15108() {
 }
 
 #[test]
-fn build_raw_filtered_restricts_edges_and_skips_excluded_vertices_15108() {
-    let positions = [
-        0.0_f32, 0.0, 0.0, // 0 (included)
-        1.0, 0.0, 0.0, // 1 (included)
-        0.0, 1.0, 0.0, // 2 (excluded)
-        0.0, -1.0, 0.0, // 3 (excluded)
-    ];
-    // Triangle [0, 1, 99] has an out-of-range excluded vertex; [0, 0, 1] is collapsed.
-    let indices = [0, 1, 2, 1, 0, 3, 0, 1, 99, 0, 0, 1];
-    let include = |i: u32| i < 2;
-    let k0 = bits_zero_folded([0.0, 0.0, 0.0]);
-    let k1 = bits_zero_folded([1.0, 0.0, 0.0]);
+fn numbered_edge_ledger_counts_undirected_parity_and_directed_net_15108() {
+    const NONE: u32 = u32::MAX;
+    // Edge 0: places [0, 1]; Edge 1: places [1, 2]; Edge 2: places [2, 0].
+    let ends = [[0, 1], [1, 2], [2, 0]];
+    // Triangle 0 uses (0->1, 1->2, 2->0); triangle 1 reverses edge 0 and skips
+    // untracked sides; triangle 2 repeats edge 0 forward; triangle 3 skips all.
+    let sides = [[0, 1, 2], [0, NONE, NONE], [0, NONE, NONE], [NONE, NONE, NONE]];
+    let mut ledger = NumberedEdgeLedger::count_sides(ends.len(), &sides);
+    assert_eq!(ledger.uses(), &[3, 1, 1]);
+    assert_eq!(ledger.undirected_uses(0), 3);
+    assert!(ledger.is_odd(0));
+    assert!(ledger.is_odd(1));
 
-    let skip_edge = EdgeLedger::build_raw_filtered(
-        &positions,
-        &indices,
-        VertexKey::BitsZeroFolded,
-        Degenerate::SkipEdge,
-        include,
-    );
-    assert_eq!(skip_edge.edges().count(), 1);
-    assert_eq!(skip_edge.undirected_uses(k0, k1), 5);
+    // Appended split edge starts at zero uses.
+    ledger.resize(4);
+    assert_eq!(ledger.undirected_uses(3), 0);
+    assert!(!ledger.is_odd(3));
 
-    let skip_tri = EdgeLedger::build_raw_filtered(
-        &positions,
-        &[0, 1, 2, 1, 0, 3, 0, 0, 1],
-        VertexKey::BitsZeroFolded,
-        Degenerate::SkipTriangle,
-        include,
-    );
-    assert_eq!(skip_tri.edges().count(), 1);
-    assert_eq!(skip_tri.undirected_uses(k0, k1), 2);
+    // Parity toggles on tracked sides and ignores NONE.
+    let mut odd = vec![false; 3];
+    for s in [[0, 1, 2], [0, NONE, NONE]] {
+        NumberedEdgeLedger::record_parity(&mut odd, s);
+    }
+    assert_eq!(odd, vec![false, true, true]);
 
-    let reject = EdgeLedger::build_raw_filtered(
-        &positions,
-        &[0, 1, 2, 0, 0, 1],
-        VertexKey::BitsZeroFolded,
-        Degenerate::Reject,
-        include,
-    );
-    assert!(reject.rejected());
+    // Signed directed tally cancels opposite directions on edge 0 and leaves +1 on third use.
+    let mut net = vec![0_i64; 3];
+    NumberedEdgeLedger::record_directed(&mut net, &ends, [0, 1, 2], [0, 1, 2]);
+    NumberedEdgeLedger::record_directed(&mut net, &ends, [1, 0, 3], [0, NONE, NONE]);
+    assert_eq!(net, vec![0, 1, 1]);
+    NumberedEdgeLedger::record_directed(&mut net, &ends, [0, 1, 4], [0, NONE, NONE]);
+    assert_eq!(net, vec![1, 1, 1]);
 }

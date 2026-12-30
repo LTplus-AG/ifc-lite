@@ -126,8 +126,8 @@ impl EdgeLedger {
         }
     }
 
-    /// Create an empty ledger with reserved edge capacity for [`refill_filtered`](Self::refill_filtered).
-    pub(crate) fn with_capacity(edges: usize) -> Self {
+    /// Create an empty ledger with reserved edge capacity.
+    fn with_capacity(edges: usize) -> Self {
         Self { uses: FxHashMap::with_capacity_and_hasher(edges, Default::default()), rejected: false }
     }
 
@@ -313,6 +313,7 @@ impl EdgeLedger {
     }
 
     /// Total undirected uses of edge `{a, b}` (`uses a->b + uses b->a`). Zero if never seen.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn undirected_uses(&self, a: Key3, b: Key3) -> u32 {
         let (f, r) = self.directed_uses(a, b);
         f + r
@@ -381,8 +382,9 @@ impl EdgeLedger {
     }
 }
 
-#[path = "ledger_filtered.rs"]
-mod filtered;
+#[path = "ledger_numbered.rs"]
+mod numbered;
+pub(crate) use numbered::NumberedEdgeLedger;
 
 #[cfg(test)]
 #[path = "ledger_tests.rs"]

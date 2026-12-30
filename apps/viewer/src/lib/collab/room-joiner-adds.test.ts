@@ -1414,34 +1414,41 @@ describe('the records of the file in a room (#14903)', () => {
     assert.deepEqual(paths(), placed, 'a replacement belongs to the peer');
   });
 
-  for (const [change, distance] of [['turn', 0], ['move and turn', 2], ['move without turning', 2]] as const) {
-    it(`checks a meshless file wall's room heading before adding a door: ${change} (#14903)`, async () => {
-      const room = await joinRoom(withExistingWall, { schema: 'IFC2X3' });
-      const wall = roomPath(existing), peer = collab.createCollabDoc();
-      const turns = change !== 'move without turning';
-      try {
-        roomYjs.applyUpdate(peer, roomYjs.encodeStateAsUpdate(room.doc));
-        peer.transact(() => {
-          collab.setPlacementBaseline(peer, wall, { location: [0, 0, 0], refDirection: turns ? [1, 0, 0] : [0, 1, 0] });
-          collab.setEntityPlacement(peer, wall, { location: [distance, 0, 0], refDirection: [0, 1, 0] });
-        });
-        roomYjs.applyUpdate(room.doc, roomYjs.encodeStateAsUpdate(peer));
-      } finally {
-        peer.destroy();
-      }
-      await room.rebuilt();
-      assert.equal(collab.getPlacementPoint(room.doc, wall), null);
-      const paths = () => new Set(room.doc.getMap('entities').keys());
-      const before = paths();
-      const result = state().addHostedFill(room.modelId, room.id(existing), specs[0]);
-      if (turns) {
-        assert.match('error' in result ? result.error : 'added', /cannot determine where to place/);
-        assert.deepEqual(paths(), before, 'no opening, door or relationship was published');
-      } else {
-        assert.ok('expressId' in result, JSON.stringify(result));
-        assert.ok(await waitForGeometryRef(room.doc, pathForEntity(room.store(), result.expressId)!));
-      }
-    });
+  for (const cold of [false, true]) {
+    for (const [change, distance] of [['turn', 0], ['move and turn', 2], ['move without turning', 2]] as const) {
+      it(`checks a meshless file wall's room heading before adding a door: ${change}, ${cold ? 'before the first edit' : 'with a view'} (#14903)`, async () => {
+        const room = await joinRoom(withExistingWall, { schema: 'IFC2X3' });
+        const wall = roomPath(existing), peer = collab.createCollabDoc();
+        const turns = change !== 'move without turning';
+        try {
+          roomYjs.applyUpdate(peer, roomYjs.encodeStateAsUpdate(room.doc));
+          peer.transact(() => {
+            collab.setPlacementBaseline(peer, wall, { location: [0, 0, 0], refDirection: turns ? [1, 0, 0] : [0, 1, 0] });
+            collab.setEntityPlacement(peer, wall, { location: [distance, 0, 0], refDirection: [0, 1, 0] });
+          });
+          roomYjs.applyUpdate(room.doc, roomYjs.encodeStateAsUpdate(peer));
+        } finally {
+          peer.destroy();
+        }
+        await room.rebuilt();
+        assert.equal(collab.getPlacementPoint(room.doc, wall), null);
+        if (cold) useViewerStore.setState({ mutationViews: new Map(), storeEditors: new Map() });
+        const paths = () => new Set(room.doc.getMap('entities').keys());
+        const before = paths();
+        const result = state().addHostedFill(room.modelId, room.id(existing), specs[0]);
+        if (turns) {
+          assert.match('error' in result ? result.error : 'added', /cannot determine where to place/);
+          assert.deepEqual(paths(), before, 'no opening, door or relationship was published');
+          if (cold) {
+            assert.equal(state().mutationViews.has(room.modelId), false);
+            assert.equal(state().storeEditors.has(room.modelId), false);
+          }
+        } else {
+          assert.ok('expressId' in result, JSON.stringify(result));
+          assert.ok(await waitForGeometryRef(room.doc, pathForEntity(room.store(), result.expressId)!));
+        }
+      });
+    }
   }
 
   for (const order of ['move first', 'place first', 'delete concurrently'] as const) {

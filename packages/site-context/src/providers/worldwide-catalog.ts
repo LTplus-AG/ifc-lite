@@ -17,7 +17,9 @@ import { DUTCH_BAG_FOOTPRINTS_DATASET } from './dutch-bag-footprints.js';
 import { DUTCH_TREES_DATASET } from './dutch-catalog.js';
 import { englandCogTerrainDataset } from './england-cog.js';
 import { VIENNA_TREES_DATASET } from './vienna/trees.js';
-import { VIENNA_BUILDINGS_DATASET, VIENNA_TERRAIN_DATASET } from './vienna/catalog.js';
+import {
+  VIENNA_BLOCKS_DATASET, VIENNA_BLOCKS_TRIESTE_DATASET, VIENNA_BUILDINGS_DATASET, VIENNA_TERRAIN_DATASET,
+} from './vienna/catalog.js';
 import { HELSINKI_CONTEXT_CATALOG } from './helsinki/catalog.js';
 import { FRANCE_CONTEXT_DATASETS } from './france-catalog.js';
 import { MAPTERHORN_CREDIT } from './mapterhorn.js';
@@ -90,7 +92,7 @@ const FOOTPRINT_BASELINE_DESCRIPTOR: ContextDatasetDescriptor = {
 
 export const WORLDWIDE_CONTEXT_CATALOG: ContextCatalog = {
   schemaVersion: 1,
-  revision: 'worldwide-context-2026-12-28.2',
+  revision: 'worldwide-context-2026-12-29.1',
   datasets: [
     ...SWISS_CONTEXT_CATALOG.datasets.map((d) => ({ ...d, priority: 20 })),
     ...THREE_D_BAG_CONTEXT_CATALOG.datasets.map((d) => ({ ...d, priority: 15 })),
@@ -101,7 +103,7 @@ export const WORLDWIDE_CONTEXT_CATALOG: ContextCatalog = {
     BERLIN_LOD2_DATASET, BERLIN_DGM1_DATASET,
     ...HELSINKI_CONTEXT_CATALOG.datasets,
     ...AUSTRIA_TERRAIN_DATASETS,
-    VIENNA_BUILDINGS_DATASET, VIENNA_TERRAIN_DATASET, VIENNA_TREES_DATASET,
+    VIENNA_BUILDINGS_DATASET, VIENNA_BLOCKS_DATASET, VIENNA_BLOCKS_TRIESTE_DATASET, VIENNA_TERRAIN_DATASET, VIENNA_TREES_DATASET,
     englandCogTerrainDataset,
     ...PLATEAU_CONTEXT_CATALOG.datasets,
     COPERNICUS_GLOBAL_DESCRIPTOR,

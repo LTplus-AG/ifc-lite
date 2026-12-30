@@ -294,12 +294,12 @@ describe('new and deleted elements that someone else changed since (#14874)', ()
     const room = await join();
     addWall(room, MINE);
     await room.rebuild();
-    // This also lists a wall of the file, so it has no way back after the next rebuild.
     recordModellingEdit(useViewerStore, room.modelId, (_methods, draft) => {
       const wall = draft.addEntity('IfcWall', [SECOND, null, 'Later', null, null, null, null, null, null]).expressId;
-      draft.setPositionalAttribute(room.id(LIST), 4, [room.id(MINE), wall, room.id(OTHER)].map((id) => `#${id}`));
+      draft.setPositionalAttribute(room.id(LIST), 4, [room.id(MINE), wall].map((id) => `#${id}`));
     });
-    await room.rebuild();
+    // Someone else changed the list since, so the step that added SECOND is gone; Step 1 must still not drop LIST.
+    await room.rebuild((doc) => collab.setAttribute(doc, roomPath(LIST), 'bsi::ifc::prop::RelatedElements', [MINE, SECOND, OTHER].map(reference)));
     const now = room.held();
     for (let count = 0; count < 2; count++) {
       room.undo();

@@ -1,5 +1,17 @@
 # @ifc-lite/source-bimcollab
 
+## 0.4.0
+
+### Minor Changes
+
+- [#15546](https://github.com/LTplus-AG/ifc-lite/pull/15546) [`cbd9863`](https://github.com/LTplus-AG/ifc-lite/commit/cbd9863704e9855eeb1723b6823439c82e454c1c) Thanks [@louistrue](https://github.com/louistrue)! - Open current BIMcollab models through the connected space when a download link points to a host outside the viewer's public allowlist. The new optional `canFetchPublicHost` callback lets other hosts opt into the same fallback. The viewer keeps the original network restrictions and refuses to substitute the latest model for an older revision.
+
+### Patch Changes
+
+- [#15903](https://github.com/LTplus-AG/ifc-lite/pull/15903) [`4d8aabc`](https://github.com/LTplus-AG/ifc-lite/commit/4d8aabc8f9180eec8635a6e44b8a1e893416fd31) Thanks [@louistrue](https://github.com/louistrue)! - Update package READMEs with setup instructions, usage examples and links to the relevant guides. Package APIs and runtime behavior are unchanged.
+- Updated dependencies [[`4d8aabc`](https://github.com/LTplus-AG/ifc-lite/commit/4d8aabc8f9180eec8635a6e44b8a1e893416fd31)]:
+  - @ifc-lite/plugin-api@0.7.2
+
 ## 0.3.0
 
 ### Minor Changes

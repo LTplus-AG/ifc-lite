@@ -35,7 +35,7 @@ export function RegionalCoverageSummary({ defaultOpen }: { defaultOpen: boolean 
             <div className="flex flex-wrap items-baseline justify-between gap-1">
               <span className="min-w-0 text-xs font-medium text-foreground">{t(entry.regionKey)}</span>
               <span className="min-w-0 text-2xs font-mono text-muted-foreground">
-                {entry.verticalCrs ? `${entry.crs} / ${crsLabel(epsg, heightLabel(entry.verticalCrs))}` : entry.crs}
+                {[entry.crs, ...entry.heights.map(crs => crsLabel(epsg, heightLabel(crs)))].join(' / ')}
               </span>
             </div>
             <p className="text-2xs text-foreground">{entry.layers.map(layer => t(LAYER_KEY[layer])).join(' · ')}</p>

@@ -7,7 +7,7 @@
 import type { Mutation, MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { overlap, placeOf, type EditPlace } from '@/lib/collab/sent-edits.js';
-import { bottomGapLike, gapOver, markGap, markSplit, splitOver, type Gap } from './mutation-history-gap.js';
+import { bottomGapLike, gapOver, MissingSteps, markSplit, splitOver, type Gap } from './mutation-history-gap.js';
 import { movedEntityOf } from './mutation-room-history.js';
 
 type Tags = ReadonlyMap<string, string>;
@@ -63,24 +63,25 @@ export function markMissing(stack: readonly Mutation[], next: readonly Mutation[
     const reason = kept.has(mutation) ? undefined : reasonOf(mutation), key = actionOf(mutation, tags) ?? mutation;
     if (reason !== undefined && reasons.get(key) !== 'rebuilt') reasons.set(key, reason);
   }
-  let gap: Gap | undefined, split = false;
+  const missing = new MissingSteps();
+  let split = false;
   for (let index = stack.length - 1; index >= 0; index--) {
     const mutation = stack[index];
     if (!kept.has(mutation)) {
-      gap ??= { command: mutation, ...(gapOver(mutation) ?? { reason: reasons.get(actionOf(mutation, tags) ?? mutation) ?? 'rebuilt' }) };
+      missing.add(gapOver(mutation));
+      missing.add({ command: mutation, reason: reasons.get(actionOf(mutation, tags) ?? mutation) ?? 'rebuilt' });
       continue;
     }
     const step = standsFor(mutation);
     if (!step) {
-      gap ??= gapOver(mutation);
+      missing.add(gapOver(mutation));
       if (splitOver(mutation)) split = true;
       continue;
     }
-    if (gap) markGap(step, gap);
-    else if (split) markSplit(step);
-    gap = undefined;
+    missing.mark(step, gapOver(mutation));
+    if (split) markSplit(step);
     split = false;
   }
-  if (gap) markGap(next, gap);
-  else bottomGapLike(next, stack);
+  bottomGapLike(next, stack);
+  missing.mark(next, gapOver(stack));
 }

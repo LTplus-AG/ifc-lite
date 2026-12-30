@@ -31,6 +31,26 @@ export function roomMoveStep({ id, timestamp, modelId }: Mutation, entityId: num
   return { id, type: 'SESSION_EDIT', sessionKind: ROOM_MOVE, timestamp, modelId, entityId };
 }
 
+/** Whether a rebuilt room-move step can no longer replay because the element moved elsewhere or is gone. */
+export function roomMoveGone(state: ViewerState, modelId: string, mutation: Mutation, direction: 'undo' | 'redo'): boolean {
+  if (mutation.sessionKind !== ROOM_MOVE) return false;
+  const places = state.collabSession ? publishedEdit(mutation, state.collabSession)?.placement?.places : undefined;
+  const now = places ? state.readCollabPlacement(modelId, mutation.entityId) : null;
+  const [from, to] = direction === 'undo' ? [places?.after, places?.before] : [places?.before, places?.after];
+  if (now && to && samePlacement(now, to)) return false;
+  return !now || !from || !to || !samePlacement(now, from);
+}
+
+/** As `roomMoveGone` for one action, in replay order. Only the first move of an element starts from where it is now. */
+export function roomMovesGone(state: ViewerState, modelId: string, mutations: readonly Mutation[], direction: 'undo' | 'redo'): boolean {
+  const seen = new Set<number>();
+  return mutations.some((mutation) => {
+    if (mutation.sessionKind !== ROOM_MOVE || seen.has(mutation.entityId)) return false;
+    seen.add(mutation.entityId);
+    return roomMoveGone(state, modelId, mutation, direction);
+  });
+}
+
 /** Nothing for a session edit of another kind. Throws when the room does not take the placement. */
 export function replayRoomMove(get: () => ViewerState, set: (patch: Partial<ViewerState>) => void, modelId: string, mutation: Mutation, direction: 'undo' | 'redo'): void {
   if (mutation.sessionKind !== ROOM_MOVE) return;

@@ -6,7 +6,7 @@ import type { SiteContextLayer, StreetscapeCreditProvider } from '@ifc-lite/site
 
 export type StreetscapeBounds = [number, number, number, number];
 export type PlanPoint = [number, number];
-export type PlanKind = 'building' | 'road' | 'water' | 'bridge' | 'tree' | 'vegetation';
+export type PlanKind = 'building' | 'road' | 'water' | 'bridge' | 'tree' | 'vegetation' | 'rail';
 
 export type PlanGeometry =
   | { type: 'Point'; coordinates: PlanPoint }

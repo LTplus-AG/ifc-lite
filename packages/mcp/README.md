@@ -396,14 +396,16 @@ npx @ifc-lite/mcp --bridge --read-only   # tools the tab marks as mutating stay 
 model open in an ifc-lite browser tab: a model loaded from a cloud source, or
 one with unsaved edits. It adds to the normal stdio server rather than
 replacing it: every headless tool, resource and prompt stays, on models loaded
-in this process. The standard viewer tools are pre-registered statically as
-`tab_<name>` at startup (returning `VIEWER_NOT_CONNECTED` until a tab is
-paired) so MCP clients that do not refresh after
-`notifications/tools/list_changed` still expose them. Once a tab pairs, the
-server switches to the paired tab's live tool list (the tab's `model_audit` is
+in this process. The standard viewer tools (plus `tab_show_ui`) are
+pre-registered statically as `tab_<name>` at startup so MCP clients that do not
+refresh after `notifications/tools/list_changed` still expose them; forwarded
+`tab_*` calls and `tab_show_ui` return `VIEWER_NOT_CONNECTED` until a tab is
+paired (`tab_ui_events` continues to drain clicks queued before disconnect and
+returns `VIEWER_NOT_CONNECTED` once empty). Once a tab pairs, the server
+switches to the paired tab's live tool list (the tab's `model_audit` is
 `tab_model_audit`, next to this server's own `model_audit`) and emits
-`notifications/tools/list_changed` on connect, permission change and
-disconnect. `tab_*` calls go over a WebSocket on
+`notifications/tools/list_changed` on connect, disconnect, replacement, and
+effective permission or tool-list updates. `tab_*` calls go over a WebSocket on
 `127.0.0.1` to the paired tab, which runs them against its model. `viewer_*`
 tools drive this process's local viewer page. `--transport http` is refused. With the default port, nothing is bound
 until the agent first calls `bridge_status`, so a session that never pairs
@@ -553,8 +555,10 @@ palette. Reads, selection inspection and palette discovery are available initial
 - **No tab.** Before pairing and after disconnect, the static viewer `tab_*`
   catalog (plus `tab_show_ui`, and `tab_ui_events` while it still holds clicks
   from a tab that went away) stays discoverable in `tools/list` (filtered by
-  `--read-only`), while calling any `tab_*` tool without a paired tab fails at
-  once with `VIEWER_NOT_CONNECTED` (`Viewer not connected`).
+  `--read-only`). Without a paired tab, forwarded `tab_*` calls and
+  `tab_show_ui` fail at once with `VIEWER_NOT_CONNECTED`
+  (`Viewer not connected`), while `tab_ui_events` remains readable until
+  drained and fails with `VIEWER_NOT_CONNECTED` once empty.
   `notifications/tools/list_changed` is sent when the listed tools can change:
   on connect, disconnect, replacement, and an `update` that actually changes
   the effective permission or the tool list. At most one is sent per 200 ms;

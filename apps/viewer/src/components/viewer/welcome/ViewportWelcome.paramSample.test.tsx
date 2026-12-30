@@ -15,6 +15,7 @@ import { selectedParametricScene } from '@/lib/param-panel/selected-scene';
 import { resolveEntityRef, useViewerStore } from '@/store';
 import { captureFetch } from '@/test/fetch-stub';
 import { cleanup, click, render, waitFor } from '@/test/render';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { ViewportWelcomeCard } from '../ViewportWelcomeCard';
 
 const original = useViewerStore.getState();
@@ -24,7 +25,8 @@ const props = {
   onStartBlank: () => assert.fail('unexpected blank project'),
   recentFiles: [],
 };
-const sample = (card: HTMLElement) => card.querySelector<HTMLButtonElement>('button[aria-label="Try parametric objects"]');
+const sample = (card: HTMLElement) => Array.from(card.querySelectorAll('button'))
+  .find(button => button.textContent?.includes('Try parametric objects')) ?? null;
 const unexpected = async () => assert.fail('unexpected model open');
 
 afterEach(() => {
@@ -99,7 +101,7 @@ it('ifcx-param#95 leaving the welcome card cancels an unfinished sample download
   assert.equal(signals[0].aborted, true);
 });
 
-it('ifcx-param#95 a late sample download cannot replace a newer open', async () => {
+async function expectLateSampleIgnored(duringDownload: () => void) {
   let finish!: (response: Response) => void;
   const response = new Promise<Response>(resolve => { finish = resolve; });
   const request = captureFetch(() => response);
@@ -108,7 +110,7 @@ it('ifcx-param#95 a late sample download cannot replace a newer open', async () 
     const button = sample(render(<ViewportWelcomeCard {...props} loadFile={async file => { loaded.push(file); }} />))!;
     click(button);
     await waitFor(() => request.sent.length === 1, 'the sample download starts');
-    markLoadIntent();
+    duringDownload();
     finish(new Response('late'));
     await waitFor(() => !button.disabled, 'the superseded request finishes');
     assert.deepEqual(loaded, []);
@@ -116,4 +118,10 @@ it('ifcx-param#95 a late sample download cannot replace a newer open', async () 
   } finally {
     request.restore();
   }
+}
+
+it('ifcx-param#95 a late sample download cannot replace a newer open', () => expectLateSampleIgnored(markLoadIntent));
+
+it('#15935 rechecks for a model after download even without a new load intent', () => {
+  return expectLateSampleIgnored(() => useViewerStore.setState(fixtureModels(fixtureModel('already-open'))));
 });

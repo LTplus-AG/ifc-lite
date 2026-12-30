@@ -14,7 +14,7 @@ import { isFeatureEnabled } from '@/lib/features';
 import { isPanelAvailable } from '@/lib/panels/availability';
 import { isSurfaceCommandAvailable } from './surface-command-features';
 import { openFederationSetup, surfaceCommand } from './surface-command-registry';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Upload, Cloud, PackagePlus, Building2, FolderOpen, GitMerge, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
@@ -70,7 +70,6 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
   const [loadingSample, setLoadingSample] = useState<'building' | 'parametric' | null>(null);
   const demoLoading = loadingSample === 'building';
   const paramLoading = loadingSample === 'parametric';
-  const paramHintId = useId();
   const paramFetch = useRef<AbortController | null>(null);
   useEffect(() => {
     // One impression per mount. A pending sample download belongs to this card.
@@ -215,15 +214,13 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
           type="button"
           disabled={actionsDisabled || loadingSample !== null}
           aria-busy={paramLoading}
-          aria-label={t('viewportLighting.container.emptyState.paramSample.title')}
-          aria-describedby={paramHintId}
           onClick={() => { void loadParametric(); }}
           className={`group mt-3 h-auto w-full items-start justify-start gap-3 px-4 py-3 text-left whitespace-normal disabled:pointer-events-auto ${FOCUS}`}
         >
           {paramLoading ? <Spinner size="sm" /> : <SlidersHorizontal className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
           <span className="flex min-w-0 flex-col gap-1">
             <span className={SAMPLE_TITLE}>{t('viewportLighting.container.emptyState.paramSample.title')}</span>
-            <span id={paramHintId} className={`text-xs leading-relaxed font-normal ${MUTED}`}>
+            <span className={`text-xs leading-relaxed font-normal ${MUTED}`}>
               {t('viewportLighting.container.emptyState.paramSample.select')} {t('viewportLighting.container.emptyState.paramSample.guide')}
             </span>
           </span>

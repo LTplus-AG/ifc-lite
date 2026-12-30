@@ -473,6 +473,35 @@ fn remaining_edge_cases_from_issue_15901() {
     assert!((kinked_vol / base_vol - 1.0).abs() < 5e-3, "{kinked_vol} against {base_vol}");
 }
 
+#[test]
+fn gap_threshold_checks_raw_steps_with_exact_norm() {
+    let corner = [[-100.0, 0.0], [0.0, 0.0], [0.0, 100.0]];
+    // After deduping the 5e-10 step (0,0)->(3e-10,4e-10), the retained step is
+    // 0.02000000024 >= 0.02, while the raw step is 0.01999999974 < 0.02:
+    // gap repair must still fire and close the corner cleanly.
+    let sub_dedupe_then_gap = [
+        [-100.0, 0.0],
+        [0.0, 0.0],
+        [3e-10, 4e-10],
+        [0.012, 0.0160000003],
+        [0.012, 100.0],
+    ];
+    assert_meshed_alike(&sub_dedupe_then_gap, &corner);
+
+    // (0,0)->(0.012,0.016) has exact Euclidean norm 0.02 == MAX_GAP * 10,
+    // even though 0.012^2 + 0.016^2 rounds 1 ULP below 0.02^2 in f64:
+    // an exact-threshold clean leg must NOT trigger gap repair.
+    let exact_threshold = [[-100.0, 0.0], [0.0, 0.0], [0.012, 0.016], [0.012, 100.0]];
+    let exact_mesh = disk_along(10.0, &exact_threshold);
+    let corner_mesh = disk_along(10.0, &corner);
+    assert!(
+        exact_mesh.triangle_count() > corner_mesh.triangle_count(),
+        "exact 0.02 leg unexpectedly triggered gap repair ({} vs {} triangles)",
+        exact_mesh.triangle_count(),
+        corner_mesh.triangle_count()
+    );
+}
+
 fn assert_meshed_alike(stations: &[[f64; 2]], plain: &[[f64; 2]]) {
     let (disk, expected) = (disk_along(10.0, stations), disk_along(10.0, plain));
     assert_eq!(disk.triangle_count(), expected.triangle_count(), "{stations:?}");

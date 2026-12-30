@@ -157,30 +157,30 @@ pub const F32_ULP_8: f64 = F32_ULP_REL * 8.0;
 
 // Curves and profiles (all in model units unless stated)
 
-/// Two consecutive profile or curve points closer than this (per axis, or in
-/// norm) are the same point and the second is dropped. Unit: model units.
+/// Consecutive curve or profile points this close (per axis or in norm) coincide. Unit: model units.
 pub const POINT_COINCIDENT_EPS: f64 = 1e-9;
 
 /// A radius, segment or span at or below this is zero length. Unit: model units.
 pub const LENGTH_ZERO_EPS: f64 = 1e-9;
 
-/// First and last point of a swept curve closer than this per axis close the
-/// loop. Unit: model units. Coarser than [`POINT_COINCIDENT_EPS`] because the
-/// two ends come from independently evaluated parametrisations.
+/// Independently evaluated swept-curve ends close the loop within this per-axis gap in model units.
 pub const CURVE_JUNCTION_EPS: f64 = 1e-6;
 
-/// Endpoints this close meet at a bounded surface's loop or segment joint.
-/// Unit: model length for a bounded plane, basis parameter coordinates for a p-curve.
+/// Loop or segment joint tolerance in model units on a plane or parameter units on a p-curve.
 pub(crate) const SURFACE_BOUNDARY_JOIN_EPS: f64 = 1e-7;
 
-/// A bounded patch's loop point this close to a side of the loop's parameter
-/// rectangle, as a fraction of that rectangle's extent along the side's
-/// normal axis, lies on the side. Unit: relative.
+/// A point lies on a parameter rectangle's side within this fraction of its normal extent.
 pub(crate) const SURFACE_RECTANGLE_REL: f64 = 1e-6;
 
-/// A parameter this close to a polyline vertex of a swept surface's curve is at the vertex, so
-/// an edge ending there does not cross it. Unit: polyline parameter (one per segment).
+/// Snap a swept-surface edge end to a crease within this many polyline segments.
 pub(crate) const SURFACE_CREASE_EPS: f64 = 1e-9;
+
+/// Assign boundary samples to a rim within this fraction of the cylinder height
+/// or the separation between revolved profile ends. This absorbs projection error.
+pub(crate) const ANALYTIC_RIM_REL: f64 = 1e-6;
+
+/// Below this fraction of the cylinder radius, an axial point has no reliable angle.
+pub(crate) const CYLINDER_AXIS_REL: f64 = 1e-12;
 
 /// Two consecutive composite-curve segment end points closer than this (per
 /// axis) are the same joint and the repeat is dropped. Unit: model units.

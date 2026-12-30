@@ -5,12 +5,13 @@
 //! Source admission for planar boundaries and cylindrical patches.
 
 use super::analytic_plan::{CylinderPlan, PlanarPlan};
-use super::angular::{angular_extent, full_turn_angle, Polar};
+use super::angular::{angle_apart, angular_rim_steps, full_turn_angle, Polar, Rim, RimSteps};
 use super::bounds::noting_refusal;
-use super::edge_loop::extract_boundary_loops;
+use super::edge_loop::{extract_boundary_loops, BoundaryLoop};
 use super::plan::FaceGeometry;
+use crate::math::tol;
 use crate::placement::Axis2Placement;
-use crate::{scale_segments, Error, Result, TessellationQuality};
+use crate::{Error, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 use nalgebra::Matrix4;
 
@@ -75,11 +76,11 @@ pub(super) fn lower_cylindrical(
     quality: TessellationQuality,
     rtc: (f64, f64, f64),
 ) -> Result<Option<CylinderPlan>> {
-    // Radius (attribute 1) is an IfcPositiveLengthMeasure. A zero one divides
-    // the height-segment count by zero and a negative one mirrors the patch
-    // to the far side of the axis from its bounds, so either refuses the
-    // face, counted (D3) like every other refusal here: the brep skips a
-    // refused face, and uncounted it vanished without a trace.
+    // Radius (attribute 1) is an IfcPositiveLengthMeasure. A zero one leaves
+    // no cylinder and a negative one mirrors the patch to the far side of the
+    // axis from its bounds, so either refuses the face, counted (D3) like
+    // every other refusal here: the brep skips a refused face, and uncounted
+    // it vanished without a trace.
     let radius = noting_refusal(face, surface
         .attr(slot::IfcCylindricalSurface::RADIUS)
         .and_then(|v| v.as_float())
@@ -111,31 +112,188 @@ pub(super) fn lower_cylindrical(
         p.point = inv_transform.transform_point(&p.point);
     }
 
-    let (min_angle, angle_span) = angular_extent(&loops, |p| Polar {
-        radius: p.x.hypot(p.y),
-        angle: Some(full_turn_angle(p.y, p.x)),
+    let Some((min_z, max_z)) = z_bounds(&loops) else {
+        return Ok(None);
+    };
+    let z_eps = ((max_z - min_z) * tol::ANALYTIC_RIM_REL).max(tol::LENGTH_ZERO_EPS);
+    let min_radius = radius * tol::CYLINDER_AXIS_REL;
+    let mut rims = angular_rim_steps(&loops, quality, |p| {
+        let r = p.x.hypot(p.y);
+        let angle = (r.is_finite() && r > min_radius)
+            .then(|| full_turn_angle(p.y, p.x))
+            .filter(|a| a.is_finite());
+        let rim = if !p.z.is_finite() {
+            None
+        } else if p.z <= min_z + z_eps && (p.z - min_z) <= (max_z - p.z) {
+            Some(Rim::First)
+        } else if p.z >= max_z - z_eps {
+            Some(Rim::Second)
+        } else {
+            None
+        };
+        Polar { radius: r, angle, rim }
     });
 
-    let mut min_z = f64::MAX;
-    let mut max_z = f64::MIN;
-    for p in loops.iter().flatten() {
-        min_z = min_z.min(p.point.z);
-        max_z = max_z.max(p.point.z);
+    let refined = refine_point_rims(&mut rims, &loops, min_z, max_z, z_eps, quality);
+    let RimSteps { first: bottom_rim, second: top_rim, full_turn } = rims;
+
+    let (start_mid_heights, end_mid_heights) = if full_turn {
+        (Vec::new(), Vec::new())
+    } else {
+        let start_angle = bottom_rim.first().map(|&(_, a)| a);
+        let end_angle = bottom_rim.last().map(|&(_, a)| a);
+        (
+            start_angle.map_or_else(Vec::new, |a| {
+                generator_mid_heights(&loops, a, min_z, max_z, z_eps, min_radius)
+            }),
+            end_angle.map_or_else(Vec::new, |a| {
+                generator_mid_heights(&loops, a, min_z, max_z, z_eps, min_radius)
+            }),
+        )
+    };
+
+    let interior_heights = if refined && (!start_mid_heights.is_empty() || !end_mid_heights.is_empty()) {
+        let span = bottom_rim[bottom_rim.len() - 1].0;
+        let pitch = radius * (span / bottom_rim.len() as f64);
+        interior_heights(min_z, max_z, pitch)
+    } else {
+        Vec::new()
+    };
+    let plan = CylinderPlan {
+        interior_heights,
+        radius,
+        axis_transform,
+        min_z,
+        max_z,
+        bottom_rim,
+        top_rim,
+        start_mid_heights,
+        end_mid_heights,
+        full_turn,
+        rtc,
+    };
+    noting_refusal(face, plan.checked_counts())?;
+    Ok(Some(plan))
+}
+
+/// A sloping trim can touch each height extreme at just one point.
+/// With no cap arc to sample, retain the cylinder's quality-scaled angular
+/// resolution. A single full-span chord flattens narrow patches (#14983).
+fn refine_point_rims(
+    rims: &mut RimSteps,
+    loops: &[BoundaryLoop],
+    min_z: f64,
+    max_z: f64,
+    z_eps: f64,
+    quality: TessellationQuality,
+) -> bool {
+    if rims.full_turn {
+        return false;
+    }
+    let (Some(&(_, start)), Some(&(span, end))) = (rims.first.first(), rims.first.last()) else {
+        return false;
+    };
+    // Restore the ten-degree step and six-segment floor used before rim sampling.
+    let base = (span / (std::f64::consts::PI / 18.0)).ceil() as usize;
+    let segments = crate::scale_segments(base, 6, 32, quality);
+    if rims.first.len().max(rims.second.len()) > segments {
+        return false;
     }
 
-    // Tessellation parameters
+    // Only replace synthesized stations. An interior angle or a second
+    // point on either rim can belong to a neighbour and must stay intact.
+    let mut counts = [0, 0];
+    for p in loops.iter().flatten().map(|sample| &sample.point) {
+        let side = if p.z <= min_z + z_eps {
+            0
+        } else if p.z >= max_z - z_eps {
+            1
+        } else {
+            continue;
+        };
+        counts[side] += 1;
+        let angle = full_turn_angle(p.y, p.x);
+        if counts[side] > 1 || !angle.is_finite()
+            || angle_apart(angle, start).min(angle_apart(angle, end)) >= tol::ANGLE_EPS
+        {
+            return false;
+        }
+    }
+    if counts != [1, 1] {
+        return false;
+    }
+
+    // Preserve both endpoints exactly for the generator height lookup.
+    rims.first.truncate(1);
+    for k in 1..segments {
+        let offset = span * k as f64 / segments as f64;
+        rims.first.push((offset, (start + offset).rem_euclid(std::f64::consts::TAU)));
+    }
+    rims.first.push((span, end));
+    rims.second.clone_from(&rims.first);
+    true
+}
+
+/// Limit the height of the interior bands on tall strips. A target aspect
+/// of 32 leaves room below the 50:1 sliver screen for diagonals and rounding.
+/// Bound growth independently of trim complexity and extreme aspect ratios.
+fn interior_heights(low: f64, high: f64, pitch: f64) -> Vec<f64> {
+    const TARGET_ASPECT: f64 = 32.0;
+    const MAX_BANDS: usize = 8;
+    let height = high - low;
+    if pitch <= 0.0 || height <= TARGET_ASPECT * pitch {
+        return Vec::new();
+    }
+    let bands = ((height / pitch / TARGET_ASPECT).ceil() as usize).min(MAX_BANDS);
+    // Leave half a cell at each rim for the staggered end triangles.
+    (0..=bands)
+        .map(|i| low + pitch * 0.5 + (height - pitch) * i as f64 / bands as f64)
+        .collect()
+}
+
+fn z_bounds(loops: &[BoundaryLoop]) -> Option<(f64, f64)> {
+    let mut min_z = f64::INFINITY;
+    let mut max_z = f64::NEG_INFINITY;
+    for p in loops.iter().flatten() {
+        if p.point.z.is_finite() {
+            min_z = min_z.min(p.point.z);
+            max_z = max_z.max(p.point.z);
+        }
+    }
     let height = max_z - min_z;
+    (min_z.is_finite() && max_z.is_finite() && height.is_finite() && height > 0.0)
+        .then_some((min_z, max_z))
+}
 
-    // Balance between accuracy and matching web-ifc's output
-    // Use ~10 degrees per segment for smooth handle/glazing curvature; scaled by quality.
-    let angle_base = (angle_span / (std::f64::consts::PI / 18.0)).ceil() as usize;
-    let angle_segments = scale_segments(angle_base, 6, 32, quality);
-    // Height segments based on aspect ratio - at least 1, more for tall cylinders.
-    let height_base = (height / (radius * 2.0)).ceil() as usize;
-    let height_segments = scale_segments(height_base, 1, 8, quality);
-
-    Ok(Some(CylinderPlan { radius, axis_transform, min_angle, angle_span,
-        min_z, height, angle_segments, height_segments, rtc }))
+/// Strictly interior finite heights in `(min_z, max_z)` lying on one vertical
+/// boundary generator at `target_angle`, sorted ascending and deduplicated
+/// (#14983). Each generator keeps its own heights so asymmetric stacked flat
+/// sides meet the cylinder without T-junctions on the opposite side.
+fn generator_mid_heights(
+    loops: &[BoundaryLoop],
+    target_angle: f64,
+    min_z: f64,
+    max_z: f64,
+    z_eps: f64,
+    min_radius: f64,
+) -> Vec<f64> {
+    let mut zs = Vec::new();
+    for p in loops.iter().flatten() {
+        if !p.point.z.is_finite() || p.point.z <= min_z + z_eps || p.point.z >= max_z - z_eps {
+            continue;
+        }
+        let r = p.point.x.hypot(p.point.y);
+        if !r.is_finite() || r <= min_radius {
+            continue;
+        }
+        let a = full_turn_angle(p.point.y, p.point.x);
+        if a.is_finite() && angle_apart(a, target_angle) < tol::ANGLE_EPS {
+            zs.push(p.point.z);
+        }
+    }
+    zs.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b));
+    zs.dedup_by(|a, b| (*b - *a).abs() < z_eps);
+    zs
 }
 
 #[cfg(test)]

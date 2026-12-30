@@ -3,52 +3,103 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The part of a full turn that a face on a cylinder or a surface of
-//! revolution covers, from the angles of its boundary points round the axis.
+//! revolution covers, and the per-rim angles it steps through, from its
+//! boundary points round the axis.
 //!
-//! The points alone leave it open: their largest gap is the part the face
-//! does not cover, unless the boundary runs across that gap. On a face that
-//! goes all the way round, the largest gap is one step of its own boundary
-//! (#14982). So the loops are walked too, adding up their steps.
+//! The points alone leave coverage open: their largest gap is the part the
+//! face does not cover, unless the boundary runs across that gap. On a face
+//! that goes all the way round, the largest gap is one step of its own
+//! boundary (#14982). So the loops are walked too, adding up their steps.
+//!
+//! Once the covered span is known, each rim (bottom/top on a cylinder, profile
+//! start/end on a surface of revolution) keeps its own ordered boundary angles
+//! so shared arcs have the same points on both sides even when the two rims
+//! are split differently (#14983).
 
 use super::edge_loop::BoundaryLoop;
 use crate::math::tol;
-use crate::Point3;
+use crate::{Point3, TessellationQuality};
 use std::f64::consts::{PI, TAU};
 
-/// A step this long says nothing about the way round it took: near half a
-/// turn both ways are as short.
-const LONGEST_STEP: f64 = TAU / 3.0;
+#[path = "angular_steps.rs"]
+mod rim_steps;
 
-/// A point this much nearer the axis than the farthest one has an angle made
-/// of rounding.
+/// A step this long says nothing about the way round it took: near half a
+/// turn, it cannot tell the short way from the long way.
+const LONGEST_STEP: f64 = 160.0_f64.to_radians();
+
+/// A point nearer the axis than this part of the face's reach is on it: a tip
+/// has no angle of its own, so a run cannot pass through it.
 const ON_AXIS_REL: f64 = 1e-6;
 
-/// Where a boundary point is round the axis. No angle for a point on the axis.
+/// Which of the two rims of a cylindrical or revolved patch a boundary point
+/// sits on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Rim {
+    First,
+    Second,
+}
+
+/// One boundary point, in the axis's plane: distance from the axis, angle round
+/// it when it has one, and which rim (if either) it lies on.
 pub(super) struct Polar {
     pub(super) radius: f64,
-    /// In `[0, TAU)`.
     pub(super) angle: Option<f64>,
+    pub(super) rim: Option<Rim>,
+}
+
+/// Per-rim ordered `(offset, angle)` stations along a cylindrical or revolved
+/// face's covered span.
+///
+/// - When `full_turn` is `false`: each rim runs from `(0.0, start)` to
+///   `(span, end)` with strictly increasing offsets (`len >= 2`), sharing both
+///   endpoints so vertical boundaries align.
+/// - When `full_turn` is `true`: each rim holds its distinct cyclic ring
+///   angles sorted ascending in `[0, TAU)` as `(angle, angle)` (`len >= 2`),
+///   without repeating the first angle at the end.
+pub(super) struct RimSteps {
+    pub(super) first: Vec<(f64, f64)>,
+    pub(super) second: Vec<(f64, f64)>,
+    pub(super) full_turn: bool,
 }
 
 /// `atan2` in `[0, TAU)`.
 pub(super) fn full_turn_angle(y: f64, x: f64) -> f64 {
     let a = y.atan2(x);
-    if a < 0.0 { a + TAU } else { a }
+    if a < 0.0 {
+        let wrapped = a + TAU;
+        if wrapped >= TAU { 0.0 } else { wrapped }
+    } else {
+        a
+    }
+}
+
+/// Shortest angular distance between two angles in `[0, TAU)`.
+pub(super) fn angle_apart(a: f64, b: f64) -> f64 {
+    let d = (a - b).abs();
+    d.min(TAU - d)
+}
+
+/// Per-rim angular stations a face on a cylinder or surface of revolution
+/// covers, stepped at each rim's own boundary edge points so shared arcs match
+/// adjacent caps even when the two rims are discretized differently.
+pub(super) fn angular_rim_steps(
+    loops: &[BoundaryLoop],
+    quality: TessellationQuality,
+    polar: impl Fn(&Point3<f64>) -> Polar,
+) -> RimSteps {
+    let polars: Vec<Vec<Polar>> = loops.iter().map(|l| l.iter().map(|p| polar(&p.point)).collect()).collect();
+    rim_steps::steps(loops, &polars, quality)
 }
 
 /// The first angle a face covers and how far it goes on from there.
-pub(super) fn angular_extent(loops: &[BoundaryLoop], polar: impl Fn(&Point3<f64>) -> Polar) -> (f64, f64) {
-    let polars: Vec<Vec<Polar>> = loops.iter().map(|l| l.iter().map(|p| polar(&p.point)).collect()).collect();
-    extent(loops, &polars)
-}
-
-/// [`angular_extent`] once every point has its place round the axis. Not
-/// generic and not inlined: one copy serves every surface.
-#[inline(never)]
-fn extent(loops: &[BoundaryLoop], polars: &[Vec<Polar>]) -> (f64, f64) {
-    let mut angles: Vec<f64> = polars.iter().flatten().filter_map(|p| p.angle).collect();
-    angles.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b)); // #7674
-    let on_axis = polars.iter().flatten().fold(0.0, |far: f64, p| far.max(p.radius)) * ON_AXIS_REL;
+fn extent(
+    loops: &[BoundaryLoop],
+    polars: &[Vec<Polar>],
+    angles: &[f64],
+    places: &[(f64, f64)],
+    on_axis: f64,
+) -> (f64, f64) {
     let mut runs = Vec::new();
     for (points, polars) in loops.iter().zip(polars) {
         unbroken_runs(points, polars, on_axis, &mut runs);
@@ -56,14 +107,13 @@ fn extent(loops: &[BoundaryLoop], polars: &[Vec<Polar>]) -> (f64, f64) {
     // Each run gets its real ends before one is chosen, and nothing is as good
     // as equal in the choice: neither the order of the loops nor the edge a
     // loop names first says anything about the face.
-    let places = places(&angles);
-    let ends = runs.into_iter().filter_map(|run| between_places(run, &places));
+    let ends = runs.into_iter().filter_map(|run| between_places(run, places));
     let run = ends.max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.total_cmp(&a.0))).unwrap_or((0.0, 0.0));
     if run.1 == TAU {
         return run;
     }
     let takes_all = angles.iter().all(|a| (a - run.0 + tol::ANGLE_EPS).rem_euclid(TAU) < run.1 + 2.0 * tol::ANGLE_EPS);
-    let (start, span) = outside_largest_gap(angles);
+    let (start, span) = outside_largest_gap(angles.to_vec());
     // The points of one run all lie outside the largest gap, so a run is only
     // longer than the rest when it crosses that gap.
     let longer = run.1 - span;
@@ -104,15 +154,11 @@ fn places(angles: &[f64]) -> Vec<(f64, f64)> {
 /// tells which places these are.
 fn between_places((begin, run): (f64, f64), places: &[(f64, f64)]) -> Option<(f64, f64)> {
     let n = places.len();
-    let apart = |a: f64, b: f64| {
-        let d = (a - b).abs();
-        d.min(TAU - d)
-    };
     let nearest = |angle: f64| {
         let away = |i: usize| {
             let (first, last) = places[i];
             let inside = if first <= last { first <= angle && angle <= last } else { first <= angle || angle <= last };
-            if inside { 0.0 } else { apart(first, angle).min(apart(last, angle)) }
+            if inside { 0.0 } else { angle_apart(first, angle).min(angle_apart(last, angle)) }
         };
         let above = places.partition_point(|place| place.1 < angle);
         [above % n, (above + n - 1) % n].into_iter().min_by(|&i, &j| away(i).total_cmp(&away(j)))
@@ -128,9 +174,7 @@ fn between_places((begin, run): (f64, f64), places: &[(f64, f64)]) -> Option<(f6
     Some((from, if to < from { to - from + TAU } else { to - from }))
 }
 
-/// The complement of the largest gap between the sorted angles. Robust to faces that
-/// straddle an angle of 0 or pi, where a plain minimum and maximum gave 270
-/// degrees for a quarter turn.
+/// The complement of the largest gap between the sorted angles.
 fn outside_largest_gap(mut angles: Vec<f64>) -> (f64, f64) {
     angles.dedup_by(|a, b| (*a - *b).abs() < tol::ANGLE_EPS);
     let n = angles.len();
@@ -159,12 +203,10 @@ fn outside_largest_gap(mut angles: Vec<f64>) -> (f64, f64) {
 }
 
 /// The unbroken runs of a closed loop's steps, each as the angle it begins at
-/// and how far it goes on from there. A run breaks where the way round is not known: at a
-/// point on the axis, at a step of [`LONGEST_STEP`], and at an edge of which
-/// only the two ends are known, unless it stays at its angle (a seam).
+/// and how far it goes on from there.
 fn unbroken_runs(points: &BoundaryLoop, polars: &[Polar], on_axis: f64, runs: &mut Vec<(f64, f64)>) {
     let n = points.len();
-    let angle = |i: usize| polars[i].angle.filter(|_| polars[i].radius > on_axis);
+    let angle = |i: usize| polars[i].angle.filter(|a| a.is_finite() && polars[i].radius > on_axis);
     let step = |i: usize| {
         let mut d = angle((i + 1) % n)? - angle(i)?;
         if d > PI {
@@ -175,9 +217,7 @@ fn unbroken_runs(points: &BoundaryLoop, polars: &[Polar], on_axis: f64, runs: &m
         let known = if points[i].follows_curve { LONGEST_STEP } else { tol::ANGLE_EPS };
         (d.abs() < known).then_some(d)
     };
-    // From behind a break on, so that no run is cut in two.
     let first = (0..n).find(|&i| step(i).is_none()).map_or(0, |i| i + 1);
-    // Turned so far, the least and the most of it, and the angle at the least.
     let mut run: Option<(f64, f64, f64, f64)> = None;
     for i in (0..n).map(|k| (first + k) % n) {
         let (Some(d), Some(from), Some(to)) = (step(i), angle(i), angle((i + 1) % n)) else {

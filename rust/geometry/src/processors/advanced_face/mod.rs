@@ -29,6 +29,7 @@ mod bspline_trim;
 mod bspline_trim_mesh;
 mod bspline_weights;
 mod conics;
+pub(super) mod conform;
 mod curves;
 pub(super) mod edge_loop;
 mod extrusion;
@@ -39,6 +40,8 @@ mod planar_slab;
 mod polyline;
 mod revolution;
 mod surfaces;
+#[cfg(test)]
+mod ramp_trim_tests;
 mod swept_basis;
 mod uv_refine;
 

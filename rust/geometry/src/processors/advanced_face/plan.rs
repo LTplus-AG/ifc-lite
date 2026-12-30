@@ -10,8 +10,8 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
 #[derive(Debug, Clone)]
 pub(crate) struct FacePlan {
-    geometry: FaceGeometry,
-    reverse: bool,
+    pub(super) geometry: FaceGeometry,
+    pub(super) reverse: bool,
     #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
     face_id: u32,
     #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
@@ -50,9 +50,9 @@ impl FaceGeometry {
             }
             Self::BSpline(plan) => plan.evaluate(),
             Self::TrimmedBSpline(plan) => plan.evaluate(),
-            Self::Cylinder(plan) => Ok(plan.evaluate()),
+            Self::Cylinder(plan) => plan.evaluate(),
             Self::Patch(plan) => plan.evaluate(),
-            Self::Revolution(plan) => Ok(plan.evaluate()),
+            Self::Revolution(plan) => plan.evaluate(),
             Self::Extrusion(mesh) => Ok(mesh.evaluate()),
         }
     }

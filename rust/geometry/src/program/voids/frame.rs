@@ -9,11 +9,12 @@ use crate::{GeometryRouter, Result};
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
 
 /// The walk of a host that has openings to cut.
-pub(super) fn host_walk(host: &DecodedEntity, styled: bool) -> ProductControl<'_> {
+pub(super) fn host_walk<'a>(host: &'a DecodedEntity, styled: bool, ids: &[u32]) -> ProductControl<'a> {
+    let hygiene = if ids.is_empty() { SourceHygiene::Watertight } else { SourceHygiene::VoidHost };
     if styled {
-        ProductControl::styled(host, false, None, SourceHygiene::VoidHost)
+        ProductControl::styled(host, false, None, hygiene)
     } else {
-        ProductControl::merged(host, SourceHygiene::VoidHost)
+        ProductControl::merged(host, hygiene)
     }
 }
 
@@ -34,7 +35,7 @@ impl<'a> VoidControl<'a> {
             _ => false,
         };
         if outgrown {
-            return Phase::Host(host_walk(self.host, self.styled), ids);
+            return Phase::Host(host_walk(self.host, self.styled, ids), ids);
         }
         self.hosts_complete(ids, hosts)
     }

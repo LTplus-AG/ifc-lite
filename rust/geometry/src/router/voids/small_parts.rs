@@ -6,12 +6,14 @@
 //! (#14427).
 //!
 //! A host with openings gets operand cleanup on the kernel's 1/65536 m grid,
-//! and the exact route merges its vertices in 100 µm cells. Both can erase or
-//! coarsen an authored part whose edges are shorter than that, for the sake of
-//! a cut that never comes near it. [`clean_host`] therefore gives parts that
-//! operand cleanup would erase the same [`SourceHygiene::Watertight`] cleanup
-//! an unvoided host receives in the object frame, and [`set_aside`] takes
-//! unreached small parts out before cutting and puts them back behind the cut.
+//! and the exact route merges its vertices in 100 µm cells. Both can erase,
+//! open, or coarsen an authored part whose faces or edges are smaller than
+//! that, for the sake of a cut that never comes near it. [`clean_host`]
+//! therefore preserves components that operand cleanup would erase or break
+//! closure on until reach is known, and [`set_aside`] takes unreached small
+//! parts out before cutting (giving them the same [`SourceHygiene::Watertight`]
+//! cleanup an unvoided host receives) while applying
+//! [`SourceHygiene::BooleanOperand`] to reached ones.
 //!
 //! A host with no such part keeps its buffers, and so its cut, bit for bit.
 
@@ -34,8 +36,9 @@ const ERASED_AREA: f64 = 1.0e-3;
 
 /// Object-frame source cleanup for a host with openings. Ordinary components
 /// receive [`SourceHygiene::BooleanOperand`]; components that operand cleanup
-/// would largely erase receive [`SourceHygiene::Watertight`] so unreached parts
-/// match an unvoided host. Reached parts get operand cleanup in [`set_aside`].
+/// would largely erase or break closure on are preserved until [`set_aside`]
+/// tests reach, then receive [`SourceHygiene::Watertight`] if unreached or
+/// [`SourceHygiene::BooleanOperand`] if reached.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn clean_host(mesh: &mut Mesh) {
     if !mesh.needs_degenerate_cleanup() {
@@ -54,43 +57,42 @@ fn clean_host_slow(mesh: &mut Mesh) {
         SourceHygiene::BooleanOperand.apply(mesh);
         return;
     };
-    let mut erased = vec![false; parts.len()];
+    let mut harmed = vec![false; parts.len()];
     let mut any = false;
     let mut all = true;
     for (slot, part) in parts.iter().enumerate() {
-        let is_erased = operand_cleanup_erases(mesh, part);
-        erased[slot] = is_erased;
-        any |= is_erased;
-        all &= is_erased;
+        let is_harmed = operand_cleanup_harms(mesh, part);
+        harmed[slot] = is_harmed;
+        any |= is_harmed;
+        all &= is_harmed;
     }
     if !any {
         SourceHygiene::BooleanOperand.apply(mesh);
         return;
     }
     if all {
-        SourceHygiene::Watertight.apply(mesh);
         return;
     }
     let mut keep_indices = Vec::with_capacity(mesh.indices.len());
-    let mut small_indices = Vec::new();
-    for (part, is_erased) in parts.into_iter().zip(erased) {
-        if is_erased {
-            small_indices.extend_from_slice(&part);
+    let mut spared_indices = Vec::new();
+    for (part, is_harmed) in parts.into_iter().zip(harmed) {
+        if is_harmed {
+            spared_indices.extend_from_slice(&part);
         } else {
             keep_indices.extend_from_slice(&part);
         }
     }
-    let mut small = shell(mesh, &small_indices);
+    let spared = shell(mesh, &spared_indices);
     mesh.indices = keep_indices;
     mesh.plane_tags = None;
     SourceHygiene::BooleanOperand.apply(mesh);
-    SourceHygiene::Watertight.apply(&mut small);
-    mesh.merge(&small);
+    mesh.merge(&spared);
 }
 
 /// Remove small connected parts of `mesh` that no opening in `context` reaches
-/// and return them to rejoin after cutting. Reached parts spared by
-/// [`clean_host`] get operand cleanup here and stay to be cut.
+/// and return them (cleaned with [`SourceHygiene::Watertight`]) to rejoin after
+/// cutting. Reached parts preserved by [`clean_host`] get operand cleanup here
+/// and stay to be cut.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn set_aside(mesh: &mut Mesh, context: &VoidContext) -> Option<Mesh> {
     if !has_candidate_triangle(mesh) {
@@ -102,16 +104,17 @@ pub(crate) fn set_aside(mesh: &mut Mesh, context: &VoidContext) -> Option<Mesh> 
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn set_aside_slow(mesh: &mut Mesh, context: &VoidContext) -> Option<Mesh> {
     let (parts, tri_slot) = connected_parts(mesh)?;
+    let mut checker = reach::ReachChecker::new(context);
     let mut taken = vec![false; parts.len()];
     let mut any_taken = false;
     let mut remaining_needs_operand_clean = false;
     for (slot, part) in parts.iter().enumerate() {
-        let erased = operand_cleanup_erases(mesh, part);
-        let small = erased || part_has_mergeable_edge(mesh, part);
-        if small && reach::misses_all(mesh, part, context) {
+        let harmed = operand_cleanup_harms(mesh, part);
+        let small = harmed || part_has_mergeable_edge(mesh, part);
+        if small && checker.misses_all(mesh, part) {
             taken[slot] = true;
             any_taken = true;
-        } else if erased {
+        } else if harmed {
             remaining_needs_operand_clean = true;
         }
     }
@@ -130,8 +133,9 @@ fn set_aside_slow(mesh: &mut Mesh, context: &VoidContext) -> Option<Mesh> {
             keep_indices.extend_from_slice(tri);
         }
     }
-    let aside = shell(mesh, &aside_indices);
+    let mut aside = shell(mesh, &aside_indices);
     *mesh = shell(mesh, &keep_indices);
+    SourceHygiene::Watertight.apply(&mut aside);
     if remaining_needs_operand_clean && !mesh.is_empty() {
         SourceHygiene::BooleanOperand.apply(mesh);
     }
@@ -165,7 +169,7 @@ fn has_candidate_triangle(mesh: &Mesh) -> bool {
             return true;
         }
         let n = v3::tri_normal(a, b, c);
-        if v3::dot(n, n) < snap_sq * max_sq {
+        if v3::dot(n, n) <= snap_sq * max_sq {
             return true;
         }
     }
@@ -203,6 +207,15 @@ fn connected_parts(mesh: &Mesh) -> Option<(Vec<Vec<u32>>, Vec<u32>)> {
     Some((parts, tri_slot))
 }
 
+fn pos_key(mesh: &Mesh, i: u32) -> [u32; 3] {
+    let p = i as usize * 3;
+    [
+        (if mesh.positions[p] == 0.0 { 0.0f32 } else { mesh.positions[p] }).to_bits(),
+        (if mesh.positions[p + 1] == 0.0 { 0.0f32 } else { mesh.positions[p + 1] }).to_bits(),
+        (if mesh.positions[p + 2] == 0.0 { 0.0f32 } else { mesh.positions[p + 2] }).to_bits(),
+    ]
+}
+
 /// Connect triangles by exact positions, including across duplicated vertices.
 /// Reuses the workspace's `FxHashMap<[u32; 3], u32>` with `-0.0` folded to `0.0`.
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
@@ -212,13 +225,7 @@ fn vertex_sets(mesh: &Mesh) -> UnionFind {
     let mut sets = UnionFind::new(count);
     for t in mesh.indices.chunks_exact(3) {
         for &i in t {
-            let p = i as usize * 3;
-            let key = [
-                (if mesh.positions[p] == 0.0 { 0.0f32 } else { mesh.positions[p] }).to_bits(),
-                (if mesh.positions[p + 1] == 0.0 { 0.0f32 } else { mesh.positions[p + 1] }).to_bits(),
-                (if mesh.positions[p + 2] == 0.0 { 0.0f32 } else { mesh.positions[p + 2] }).to_bits(),
-            ];
-            sets.union(*first_at.entry(key).or_insert(i), i);
+            sets.union(*first_at.entry(pos_key(mesh, i)).or_insert(i), i);
         }
         sets.union(t[0], t[1]);
         sets.union(t[0], t[2]);
@@ -256,24 +263,65 @@ fn part_has_mergeable_edge(mesh: &Mesh, part: &[u32]) -> bool {
     false
 }
 
+fn operand_sliver_area(a: v3::V3, b: v3::V3, c: v3::V3) -> Option<(f64, bool)> {
+    let twice_area = v3::norm(v3::tri_normal(a, b, c));
+    if !twice_area.is_finite() {
+        return None;
+    }
+    let longest = v3::dist(a, b).max(v3::dist(b, c)).max(v3::dist(c, a));
+    let dropped = longest.is_finite() && (longest <= 0.0 || twice_area < SNAP_GRID * longest);
+    Some((twice_area, dropped))
+}
+
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
-fn operand_cleanup_erases(mesh: &Mesh, part: &[u32]) -> bool {
+fn operand_cleanup_harms(mesh: &Mesh, part: &[u32]) -> bool {
     let (mut total, mut dropped) = (0.0, 0.0);
+    let mut any_dropped = false;
     for t in part.chunks_exact(3) {
         let Some([a, b, c]) = corners_v3(mesh, t) else {
             continue;
         };
-        let twice_area = v3::norm(v3::tri_normal(a, b, c));
-        if !twice_area.is_finite() {
+        let Some((twice_area, is_dropped)) = operand_sliver_area(a, b, c) else {
             continue;
-        }
+        };
         total += twice_area;
-        let longest = v3::dist(a, b).max(v3::dist(b, c)).max(v3::dist(c, a));
-        if longest.is_finite() && (longest <= 0.0 || twice_area < SNAP_GRID * longest) {
+        if is_dropped {
             dropped += twice_area;
+            any_dropped = true;
         }
     }
-    total > 0.0 && dropped > ERASED_AREA * total
+    if !any_dropped {
+        return false;
+    }
+    (total > 0.0 && dropped > ERASED_AREA * total) || cleanup_breaks_closure(mesh, part)
+}
+
+/// True when dropping `BooleanOperand` slivers opens a previously even-used
+/// welded edge, breaking closure or a paired seam that `Watertight` restores.
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+fn cleanup_breaks_closure(mesh: &Mesh, part: &[u32]) -> bool {
+    let mut first_at: FxHashMap<[u32; 3], u32> = FxHashMap::default();
+    let mut edges: FxHashMap<(u32, u32), u32> = FxHashMap::default();
+    for t in part.chunks_exact(3) {
+        let Some([a, b, c]) = corners_v3(mesh, t) else {
+            continue;
+        };
+        let is_dropped = operand_sliver_area(a, b, c).is_none_or(|(_, dropped)| dropped);
+        let mut weld = |idx: u32| -> u32 {
+            let next = first_at.len() as u32;
+            *first_at.entry(pos_key(mesh, idx)).or_insert(next)
+        };
+        let (v0, v1, v2) = (weld(t[0]), weld(t[1]), weld(t[2]));
+        // Bit 0: parity before cleanup; bit 1: parity of kept faces.
+        let mask = if is_dropped { 1u32 } else { 3u32 };
+        for (u, w) in [(v0, v1), (v1, v2), (v2, v0)] {
+            if u != w {
+                let key = if u < w { (u, w) } else { (w, u) };
+                *edges.entry(key).or_insert(0) ^= mask;
+            }
+        }
+    }
+    edges.values().any(|&bits| bits == 2)
 }
 
 #[cfg(test)]

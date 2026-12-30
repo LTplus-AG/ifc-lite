@@ -111,7 +111,7 @@ impl<'a> VoidControl<'a> {
         };
         control.phase = match layered {
             Some(sub_meshes) => control.hosts_complete(ids, Ok(ProductOutput::Styled(sub_meshes))),
-            None => Phase::Host(frame::host_walk(host, true), ids),
+            None => Phase::Host(frame::host_walk(host, true, ids), ids),
         };
         control
     }
@@ -315,7 +315,7 @@ impl<'a> VoidControl<'a> {
     }
     /// The host geometry is complete: capture its void context, unless there is
     /// no sub-mesh to cut or no opening to cut it by.
-    pub(super) fn hosts_complete(&mut self, ids: &'a [u32], hosts: Result<ProductOutput>) -> Phase<'a> {
+    fn hosts_complete(&mut self, ids: &'a [u32], hosts: Result<ProductOutput>) -> Phase<'a> {
         match hosts {
             Ok(ProductOutput::Styled(sub_meshes)) if sub_meshes.is_empty() => {
                 Phase::Complete(Ok(ProductOutput::Styled(StyledParts::new())))

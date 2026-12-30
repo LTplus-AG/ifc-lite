@@ -37,57 +37,190 @@ fn bounds(mesh: &Mesh, part: &[u32]) -> Option<Bounds> {
     Some((lo, hi))
 }
 
-#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
-pub(super) fn misses_all(mesh: &Mesh, part: &[u32], context: &VoidContext) -> bool {
-    let Some(extent) = bounds(mesh, part) else {
-        return false;
-    };
-    for opening in context.openings.iter().chain(&context.merged_openings) {
-        if reaches(opening, mesh, part, extent) {
-            return false;
-        }
-    }
-    true
+/// Lazily caches per-cutter manifold validation across components of one host,
+/// and per-component triangle BVH across cutters.
+pub(super) struct ReachChecker<'a> {
+    context: &'a VoidContext,
+    solid_valid: Vec<Option<bool>>,
 }
 
-/// The inset bounds can rule out side contact. Overlap alone does not establish
-/// a cut. Parts thinner than two grid steps keep the start-face contact band.
-#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
-fn reaches(opening: &CutterKind, mesh: &Mesh, part: &[u32], extent: Bounds) -> bool {
-    let (lo, hi) = extent;
-    let cutter = opening.cutter();
-    let (wmin, wmax) = cutter.world_bounds();
-    let mut min = [0.0; 3];
-    let mut max = [0.0; 3];
-    let mut band = [0.0; 3];
-    for k in 0..3 {
-        min[k] = wmin[k] - mesh.origin[k];
-        max[k] = wmax[k] - mesh.origin[k];
-        if !min[k].is_finite() || !max[k].is_finite() || min[k] >= max[k] {
-            return true;
+struct PartTarget<'b> {
+    mesh: &'b Mesh,
+    part: &'b [u32],
+    extent: Bounds,
+    bvh: Option<(Vec<Triangle>, Bvh)>,
+}
+
+impl<'a> ReachChecker<'a> {
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+    pub(super) fn new(context: &'a VoidContext) -> Self {
+        Self {
+            context,
+            solid_valid: vec![None; context.openings.len() + context.merged_openings.len()],
         }
-        let step = if hi[k] - lo[k] > 2.0 * SNAP_GRID {
-            SNAP_GRID
-        } else {
-            band[k] = SNAP_GRID;
-            -SNAP_GRID
+    }
+
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+    pub(super) fn misses_all(&mut self, mesh: &Mesh, part: &[u32]) -> bool {
+        let Some(extent) = bounds(mesh, part) else {
+            return false;
         };
-        if hi[k] - step <= min[k] || lo[k] + step >= max[k] {
+        let mut target = PartTarget { mesh, part, extent, bvh: None };
+        let context = self.context;
+        for (idx, opening) in context.openings.iter().chain(&context.merged_openings).enumerate() {
+            if self.reaches(idx, opening, &mut target) {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+    fn solid_is_valid(&mut self, idx: usize, solid: &Mesh) -> bool {
+        if let Some(valid) = self.solid_valid[idx] {
+            return valid;
+        }
+        let valid = !solid.indices.is_empty()
+            && solid.indices.len().is_multiple_of(3)
+            && solid.positions.iter().all(|v| v.is_finite())
+            && !solid.indices.iter().any(|&i| i as usize >= solid.vertex_count())
+            && cutter_is_closed_manifold(solid);
+        self.solid_valid[idx] = Some(valid);
+        valid
+    }
+
+    /// The inset bounds can rule out side contact. Overlap alone does not
+    /// establish a cut. Parts thinner than two grid steps keep the start-face
+    /// contact band.
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+    fn reaches(&mut self, idx: usize, opening: &CutterKind, target: &mut PartTarget<'_>) -> bool {
+        let (lo, hi) = target.extent;
+        let cutter = opening.cutter();
+        let (wmin, wmax) = cutter.world_bounds();
+        let mut min = [0.0; 3];
+        let mut max = [0.0; 3];
+        let mut band = [0.0; 3];
+        for k in 0..3 {
+            min[k] = wmin[k] - target.mesh.origin[k];
+            max[k] = wmax[k] - target.mesh.origin[k];
+            if !min[k].is_finite() || !max[k].is_finite() || min[k] >= max[k] {
+                return true;
+            }
+            let step = if hi[k] - lo[k] > 2.0 * SNAP_GRID {
+                SNAP_GRID
+            } else {
+                band[k] = SNAP_GRID;
+                -SNAP_GRID
+            };
+            if hi[k] - step <= min[k] || lo[k] + step >= max[k] {
+                return false;
+            }
+        }
+        match cutter.mesh() {
+            None => !misses_box(
+                target.mesh,
+                target.part,
+                target.extent,
+                (
+                    [min[0] - band[0], min[1] - band[1], min[2] - band[2]],
+                    [max[0] + band[0], max[1] + band[1], max[2] + band[2]],
+                ),
+            ),
+            Some(solid) => !self.misses_solid(idx, target, solid, band),
+        }
+    }
+
+    /// Intersect the actual surfaces in the host component's local frame,
+    /// reusing the component's BVH across cutters.
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+    fn misses_solid(
+        &mut self,
+        idx: usize,
+        target: &mut PartTarget<'_>,
+        solid: &Mesh,
+        band: [f64; 3],
+    ) -> bool {
+        if !self.solid_is_valid(idx, solid) {
             return false;
         }
+        let inv_shift = [
+            solid.origin[0] - target.mesh.origin[0],
+            solid.origin[1] - target.mesh.origin[1],
+            solid.origin[2] - target.mesh.origin[2],
+        ];
+        if !inv_shift[0].is_finite() || !inv_shift[1].is_finite() || !inv_shift[2].is_finite() {
+            return false;
+        }
+        if target.bvh.is_none() {
+            let Some(built) = build_part_bvh(target.mesh, target.part) else {
+                return false;
+            };
+            target.bvh = Some(built);
+        }
+        let Some((triangles, tree)) = target.bvh.as_ref() else {
+            return false;
+        };
+        let Some(first) = triangles.first() else {
+            return false;
+        };
+        let probe_in_solid = Point3::new(
+            first[0][0] - inv_shift[0],
+            first[0][1] - inv_shift[1],
+            first[0][2] - inv_shift[2],
+        );
+        if point_inside_mesh_agreed(solid, probe_in_solid) != Some(false) {
+            return false;
+        }
+        let mut hits = Vec::new();
+        let mut may_enclose = false;
+        for t in solid.indices.chunks_exact(3) {
+            let Some([a, b, c]) = corners_v3(solid, t) else {
+                return false;
+            };
+            let face = [
+                [a[0] + inv_shift[0], a[1] + inv_shift[1], a[2] + inv_shift[2]],
+                [b[0] + inv_shift[0], b[1] + inv_shift[1], b[2] + inv_shift[2]],
+                [c[0] + inv_shift[0], c[1] + inv_shift[1], c[2] + inv_shift[2]],
+            ];
+            let (mut lo, mut hi) = tri_aabb(&face);
+            for k in 0..3 {
+                lo[k] -= band[k];
+                hi[k] += band[k];
+            }
+            hits.clear();
+            tree.query(&(lo, hi), &mut hits);
+            for &i in &hits {
+                let tri = &triangles[i as usize];
+                match tri_tri_intersection(tri, &face) {
+                    TriTri::None if !near_flat_face(tri, &face, band) => {}
+                    TriTri::Coplanar if separated_in_projection(tri, &face) => {}
+                    _ => return false,
+                }
+            }
+            may_enclose |= contains(target.extent, face[0]);
+        }
+        !may_enclose
+            || outside_component(
+                target.mesh,
+                target.part,
+                target.extent,
+                solid,
+                [-inv_shift[0], -inv_shift[1], -inv_shift[2]],
+            )
     }
-    match cutter.mesh() {
-        None => !misses_box(
-            mesh,
-            part,
-            extent,
-            (
-                [min[0] - band[0], min[1] - band[1], min[2] - band[2]],
-                [max[0] + band[0], max[1] + band[1], max[2] + band[2]],
-            ),
-        ),
-        Some(solid) => !misses_solid(mesh, part, extent, solid, band),
+}
+
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+fn build_part_bvh(mesh: &Mesh, part: &[u32]) -> Option<(Vec<Triangle>, Bvh)> {
+    let mut triangles: Vec<Triangle> = Vec::with_capacity(part.len() / 3);
+    for t in part.chunks_exact(3) {
+        triangles.push(corners_v3(mesh, t)?);
     }
+    if triangles.is_empty() {
+        return None;
+    }
+    let tree = Bvh::build(&triangles);
+    Some((triangles, tree))
 }
 
 fn contains((lo, hi): Bounds, p: [f64; 3]) -> bool {
@@ -132,84 +265,6 @@ fn misses_box(mesh: &Mesh, part: &[u32], extent: Bounds, (min, max): Bounds) -> 
         0.5 * (min[2] + max[2]),
     );
     point_inside_mesh_agreed(&shell(mesh, part), mid) == Some(false)
-}
-
-/// Intersect the actual surfaces in the cutter frame. A BVH avoids comparing
-/// every cutter face against every face of a detailed host component.
-#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
-fn misses_solid(
-    mesh: &Mesh,
-    part: &[u32],
-    extent: Bounds,
-    solid: &Mesh,
-    band: [f64; 3],
-) -> bool {
-    if solid.indices.is_empty()
-        || !solid.indices.len().is_multiple_of(3)
-        || !solid.positions.iter().all(|v| v.is_finite())
-        || solid
-            .indices
-            .iter()
-            .any(|&i| i as usize >= solid.vertex_count())
-        || !cutter_is_closed_manifold(solid)
-    {
-        return false;
-    }
-    let shift = [
-        mesh.origin[0] - solid.origin[0],
-        mesh.origin[1] - solid.origin[1],
-        mesh.origin[2] - solid.origin[2],
-    ];
-    if !shift[0].is_finite() || !shift[1].is_finite() || !shift[2].is_finite() {
-        return false;
-    }
-    let mut triangles: Vec<Triangle> = Vec::with_capacity(part.len() / 3);
-    for t in part.chunks_exact(3) {
-        let Some([a, b, c]) = corners_v3(mesh, t) else {
-            return false;
-        };
-        triangles.push([
-            [a[0] + shift[0], a[1] + shift[1], a[2] + shift[2]],
-            [b[0] + shift[0], b[1] + shift[1], b[2] + shift[2]],
-            [c[0] + shift[0], c[1] + shift[1], c[2] + shift[2]],
-        ]);
-    }
-    let Some(first) = triangles.first() else {
-        return false;
-    };
-    if point_inside_mesh_agreed(solid, Point3::from(first[0])) != Some(false) {
-        return false;
-    }
-    let tree = Bvh::build(&triangles);
-    let mut hits = Vec::new();
-    let mut may_enclose = false;
-    for t in solid.indices.chunks_exact(3) {
-        let Some(face) = corners_v3(solid, t) else {
-            return false;
-        };
-        let (mut lo, mut hi) = tri_aabb(&face);
-        for k in 0..3 {
-            lo[k] -= band[k];
-            hi[k] += band[k];
-        }
-        hits.clear();
-        tree.query(&(lo, hi), &mut hits);
-        for &i in &hits {
-            let tri = &triangles[i as usize];
-            match tri_tri_intersection(tri, &face) {
-                TriTri::None if !near_flat_face(tri, &face, band) => {}
-                TriTri::Coplanar if separated_in_projection(tri, &face) => {}
-                _ => return false,
-            }
-        }
-        let probe = [
-            face[0][0] - shift[0],
-            face[0][1] - shift[1],
-            face[0][2] - shift[2],
-        ];
-        may_enclose |= contains(extent, probe);
-    }
-    !may_enclose || outside_component(mesh, part, extent, solid, shift)
 }
 
 /// A multi-body cutter can have one disconnected shell inside the part. Probe

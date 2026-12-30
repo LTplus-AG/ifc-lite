@@ -502,3 +502,48 @@ fn a_small_part_far_from_origin_and_determinism_14427() {
     assert_eq!(m1.normals, m2.normals, "normals must be deterministic");
     assert_eq!(m1.indices, m2.indices, "indices must be deterministic");
 }
+
+/// A closed 25 x 25 mm x 10 µm plate has thin sides below 0.1% of its total
+/// area (0.080%). Without closure preservation, operand cleanup drops all 8
+/// side triangles even when the opening is 2 m away. Verify missed vs unvoided
+/// parity (12 faces, 0 unpaired edges, matching area) and a reached control.
+#[test]
+fn a_25mm_subgrid_closed_plate_beside_opening_matches_unvoided_14427() {
+    let plate_model = |opening: OpeningSpec| {
+        with_part(opening, 0.0, |points, faces| {
+            let base = points.len();
+            for z in [0.0, 0.01] {
+                for [x, y] in [[-25.0, 0.0], [0.0, 0.0], [0.0, 25.0], [-25.0, 25.0]] {
+                    points.push([x, y, z]);
+                }
+            }
+            faces.extend([
+                vec![base, base + 3, base + 2, base + 1],
+                vec![base + 4, base + 5, base + 6, base + 7],
+                vec![base, base + 1, base + 5, base + 4],
+                vec![base + 1, base + 2, base + 6, base + 5],
+                vec![base + 2, base + 3, base + 7, base + 6],
+                vec![base + 3, base, base + 4, base + 7],
+            ]);
+        })
+    };
+
+    let expected_area = 2.0 * 25.0 * 25.0 + 4.0 * 25.0 * 0.01;
+    let uncut = measure(&plate_model(OpeningSpec::None), 0.0);
+    assert_eq!((uncut.faces, uncut.open), (12, 0), "uncut control: {uncut:?}");
+    assert!(close(uncut.area, expected_area, 1e-4), "uncut area: {uncut:?}");
+
+    let missed = measure(&plate_model(OpeningSpec::Aligned { start: 2000.0 }), 0.0);
+    assert_eq!((missed.faces, missed.open), (12, 0), "missed plate: {missed:?}");
+    assert!(
+        close(missed.area, uncut.area, 1e-4),
+        "missed plate area {} vs uncut {}",
+        missed.area,
+        uncut.area
+    );
+    assert!(close(missed.host, SOLID - 1.2e6, 1e-5), "missed host: {missed:?}");
+    assert_eq!(missed.host_open, 0, "missed host open: {missed:?}");
+
+    let reached = measure(&plate_model(OpeningSpec::Aligned { start: -500.0 }), 0.0);
+    assert_eq!(reached.faces, 0, "engulfed 25 mm plate must be cut: {reached:?}");
+}

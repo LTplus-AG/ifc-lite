@@ -210,9 +210,10 @@ fn only_the_small_part_leaves_the_host_14427() {
     );
 }
 
-/// A 1 mm x 1 mm x 10 µm closed plate has sub-grid sides (1.96% of area > 0.1%).
-/// `clean_host` gives it `Watertight` cleanup (all 12 faces stay closed); if an
-/// opening reaches it, `set_aside` applies operand cleanup (4 faces left).
+/// A 1 mm x 1 mm x 10 µm closed plate has sub-grid sides whose removal would
+/// break closure. `clean_host` preserves all 12 faces until reach is known;
+/// `set_aside` gives an unreached plate `Watertight` cleanup (12 faces) and a
+/// reached plate operand cleanup (4 faces).
 #[test]
 fn a_subgrid_closed_plate_keeps_watertight_until_reached_14427() {
     let plate = |at: [f64; 3]| {
@@ -222,7 +223,7 @@ fn a_subgrid_closed_plate_keeps_watertight_until_reached_14427() {
     };
     let mut missed = plate([2.0, 0.0, 0.0]);
     clean_host(&mut missed);
-    assert_eq!(missed.triangle_count(), 12, "watertight keeps thin closed sides");
+    assert_eq!(missed.triangle_count(), 12, "preserves thin closed sides until reach");
     let aside = set_aside(&mut missed, &wedge()).expect("plate is clear of wedge");
     assert_eq!((missed.triangle_count(), aside.triangle_count()), (0, 12));
 
@@ -237,13 +238,65 @@ fn a_subgrid_closed_plate_keeps_watertight_until_reached_14427() {
     );
 }
 
-/// A closed `w x w x 10 µm` plate's side area share is `20 µm / (w + 20 µm)`,
-/// crossing `ERASED_AREA = 0.1%` at `w = 19.98 mm`.
-#[test]
-fn a_subgrid_plate_protection_crosses_the_erased_area_threshold_14427() {
-    for (width, expected) in [(0.015, 12), (0.025, 4)] {
-        let mut plate = tris_to_mesh(&box_mesh([0.0; 3], [width, width, 10e-6]));
-        clean_host(&mut plate);
-        assert_eq!(plate.triangle_count(), expected, "width={width}");
+fn mesh_area_and_unpaired_edges(mesh: &Mesh) -> (f64, usize) {
+    let mut area = 0.0;
+    let mut first_at: FxHashMap<[u32; 3], u32> = FxHashMap::default();
+    let mut edges: FxHashMap<(u32, u32), i32> = FxHashMap::default();
+    for t in mesh.indices.chunks_exact(3) {
+        let [a, b, c] = corners_v3(mesh, t).expect("valid triangle corners");
+        area += 0.5 * v3::norm(v3::tri_normal(a, b, c));
+        let mut weld = |idx: u32| -> u32 {
+            let next = first_at.len() as u32;
+            *first_at.entry(pos_key(mesh, idx)).or_insert(next)
+        };
+        let (v0, v1, v2) = (weld(t[0]), weld(t[1]), weld(t[2]));
+        for (u, w) in [(v0, v1), (v1, v2), (v2, v0)] {
+            if u < w {
+                *edges.entry((u, w)).or_insert(0) += 1;
+            } else if w < u {
+                *edges.entry((w, u)).or_insert(0) -= 1;
+            }
+        }
     }
+    let unpaired = edges.values().filter(|&&net| net != 0).count();
+    (area, unpaired)
+}
+
+/// A closed `25 x 25 mm x 10 µm` plate has 8 thin side faces totaling 0.080%
+/// of its area (below `ERASED_AREA = 0.1%`). Dropping them breaks closure, so
+/// an untouched plate matches the unvoided `Watertight` control (12 faces,
+/// paired edges, full area), while a reached plate still gets operand cleanup.
+#[test]
+fn a_25mm_subgrid_closed_plate_keeps_closure_until_reached_14427() {
+    let plate = |at: [f64; 3]| {
+        let mut mesh = tris_to_mesh(&box_mesh([0.0; 3], [0.025, 0.025, 10e-6]));
+        mesh.origin = at;
+        mesh
+    };
+    let mut unvoided = plate([2.0, 0.0, 0.0]);
+    SourceHygiene::Watertight.apply(&mut unvoided);
+    let (unvoided_area, unvoided_open) = mesh_area_and_unpaired_edges(&unvoided);
+    assert_eq!((unvoided.triangle_count(), unvoided_open), (12, 0));
+
+    let mut missed = plate([2.0, 0.0, 0.0]);
+    clean_host(&mut missed);
+    assert_eq!(missed.triangle_count(), 12);
+    let aside = set_aside(&mut missed, &wedge()).expect("distant opening misses 25 mm plate");
+    let (aside_area, aside_open) = mesh_area_and_unpaired_edges(&aside);
+    assert_eq!((missed.triangle_count(), aside.triangle_count()), (0, 12));
+    assert_eq!(aside_open, 0, "missed plate stays watertight");
+    assert!(
+        (aside_area - unvoided_area).abs() <= unvoided_area * 1e-6,
+        "missed plate area {aside_area} vs unvoided {unvoided_area}"
+    );
+
+    let mut reached = plate([0.2, 0.2, 0.5]);
+    clean_host(&mut reached);
+    assert_eq!(reached.triangle_count(), 12);
+    assert!(set_aside(&mut reached, &wedge()).is_none());
+    assert_eq!(
+        reached.triangle_count(),
+        4,
+        "reached 25 mm plate still gets operand cleanup"
+    );
 }

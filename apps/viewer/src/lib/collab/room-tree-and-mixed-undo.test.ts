@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as collab from '@ifc-lite/collab';
 import { PropertyValueType } from '@ifc-lite/data';
+import { recordRun } from '@/lib/model-placement/history.js';
 import { createStoreAdapter } from '@/sdk/adapters/store-adapter.js';
 import { useViewerStore } from '@/store';
 import { modelEditTarget, recordModellingCommit, recordModellingEdit } from '@/store/slices/mutation-modelling-records.js';
@@ -158,6 +159,50 @@ describe('tree moves of existing elements after a rebuild (#14874)', () => {
     assert.deepEqual(room.holdersOf(WALL), [roomPath(TOP)]);
     assert.deepEqual(room.holdersOf(OTHER), [roomPath(TOP)]);
     assert.match(String(state().collabGeometryNotice), /can no longer be undone/);
+  });
+
+  for (const rebuildAgain of [false, true]) {
+    it(`keeps the first and last parent when a rebuild splits a batch (another rebuild: ${rebuildAgain})`, async () => {
+      const room = await join();
+      const move = (rel: string, parent: string) => recordModellingCommit(useViewerStore, room.modelId, editor => {
+        if (rel === REL_TOP) assert.ok(editor.removeEntity(room.id(REL_UP)));
+        editor.addEntity('IfcRelContainedInSpatialStructure', [rel, null, null, null, [`#${room.id(WALL)}`], `#${room.id(parent)}`]);
+      }, 'continued');
+      move(REL_UP, UPPER);
+      await room.rebuild();
+      move(REL_TOP, TOP);
+      assert.deepEqual(room.holdersOf(WALL), [roomPath(TOP)]);
+      if (rebuildAgain) await room.rebuild();
+      room.undo();
+      assert.deepEqual(room.holdersOf(WALL), [roomPath(STOREY)]);
+      assert.equal(room.has(REL_UP) || room.has(REL_TOP), false);
+      await room.rebuild();
+      room.redo();
+      assert.deepEqual(room.holdersOf(WALL), [roomPath(TOP)]);
+      assert.equal(room.has(REL_UP), false);
+      assert.equal(room.has(REL_TOP), true);
+    });
+  }
+
+  it('restores a moved wall before undoing its move and deletes it again on redo', async () => {
+    const room = await join();
+    recordModellingCommit(useViewerStore, room.modelId, editor => {
+      editor.addEntity('IfcRelContainedInSpatialStructure', [REL_UP, null, null, null, [`#${room.id(WALL)}`], `#${room.id(UPPER)}`]);
+    }, 'move-delete');
+    assert.deepEqual(room.holdersOf(WALL), [roomPath(UPPER)]);
+    recordModellingCommit(useViewerStore, room.modelId, editor => {
+      assert.ok(editor.removeEntity(room.id(WALL)));
+    }, 'move-delete');
+    assert.equal(room.has(WALL), false);
+    await room.rebuild();
+    room.undo();
+    assert.equal(room.has(WALL), true);
+    assert.deepEqual(room.holdersOf(WALL), [roomPath(STOREY)]);
+    assert.equal(room.has(REL_UP), false);
+    await room.rebuild();
+    room.redo();
+    assert.equal(room.has(WALL), false);
+    assert.equal(state().collabGeometryNotice, null);
   });
 
   function moveTwice(room: Room, destination: string) {
@@ -601,6 +646,32 @@ describe('mixed actions combining new elements with metadata after a rebuild (#1
 });
 
 describe('property unit changes and panel + whole-set mixes after a rebuild (#14874)', () => {
+  it('keeps an unsent sibling local through a unit undo and redo', async () => {
+    const room = await join();
+    await room.rebuild(doc => {
+      collab.setPropertyValue(doc, roomPath(WALL), 'Pset_Span', 'Span', { type: 'IfcLengthMeasure', value: 2 });
+      collab.setPropertyValue(doc, roomPath(WALL), 'Pset_Span', 'Width', { type: 'IfcLengthMeasure', value: 1 });
+    });
+    const view = () => state().getMutationView(room.modelId)!;
+    const width = () => view().getForEntity(room.id(WALL)).find(set => set.name === 'Pset_Span')?.properties.find(p => p.name === 'Width')?.value;
+    recordRun(state, room.modelId)([view().setProperty(room.id(WALL), 'Pset_Span', 'Width', 3, PropertyValueType.Real)]);
+    recordModellingEdit(useViewerStore, room.modelId, (_methods, draft) => {
+      draft.getMutationView().setProperty(room.id(WALL), 'Pset_Span', 'Span', 2, PropertyValueType.Real, 'm', false, 'IfcLengthMeasure');
+    });
+    const check = (unit: string | undefined) => {
+      assert.equal(width(), 3);
+      assert.equal(room.propsOf(WALL)['Pset_Span.Width'].value, 1);
+      assert.equal(room.propsOf(WALL)['Pset_Span.Span'].unit, unit);
+    };
+    await room.rebuild();
+    check('m');
+    room.undo();
+    check(undefined);
+    await room.rebuild();
+    room.redo();
+    check('m');
+  });
+
   it('undoes and redoes adding a unit on a property after rebuilds in both directions', async () => {
     const room = await join();
     await room.rebuild((doc) => {
@@ -679,9 +750,10 @@ describe('property unit changes and panel + whole-set mixes after a rebuild (#14
 });
 
 describe('restored hosted creations clear their stale gap notice (#14874)', () => {
-  it('does not leave a false step-gone notice on the edit beneath a restored hosted creation', async () => {
+  for (const missing of [false, true]) it(`clears only the restored hosted creation notice (older step missing: ${missing})`, async () => {
     const room = await join();
     state().setProperty(room.modelId, room.id(WALL), 'Pset_Own', 'Status', 'Older', PropertyValueType.Label);
+    if (missing) state().setProperty(room.modelId, room.id(OTHER), 'Pset_Own', 'Status', 'Newer', PropertyValueType.Label);
     recordModellingCommit(useViewerStore, room.modelId, (editor) => {
       editor.addEntity('IfcWindow', [MINE, null, 'Win', null, null, null, null, null, null]);
     });
@@ -695,12 +767,18 @@ describe('restored hosted creations clear their stale gap notice (#14874)', () =
     });
     holdHostedCreation(state(), session, room.modelId, winId);
     state().invalidateHistoryForEntity(room.modelId, winId);
+    if (missing) state().invalidateHistoryForEntity(room.modelId, room.id(OTHER));
     assert.equal(state().undoStacks.get(room.modelId)?.length, 1, 'hosted creation held off undo stack');
     restoreHeldCreations(useViewerStore, room.modelId);
     assert.equal(state().undoStacks.get(room.modelId)?.length, 2, 'hosted creation restored to undo stack');
     room.undo();
     assert.equal(state().undoStacks.get(room.modelId)?.length, 1, 'restored creation undone');
     room.undo();
+    if (missing) {
+      assert.ok(state().collabGeometryNotice);
+      assert.equal(room.propsOf(WALL)['Pset_Own.Status']?.value, 'Older');
+      room.undo();
+    }
     assert.equal(state().collabGeometryNotice, null, 'no spurious step-gone notice on the older edit');
     assert.equal(room.propsOf(WALL)['Pset_Own.Status']?.value, 'New');
   });

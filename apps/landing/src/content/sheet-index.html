@@ -55,9 +55,17 @@
       </section>
     </div>
     <section id="results" class="results" aria-labelledby="results-h">
-      <h3 id="results-h">Benchmark, all {{bench.models}} models</h3>
-      <p>Seconds to parse a file and turn it into triangles, read out in JavaScript for the two WebAssembly engines. IFClite {{bench.version}} and {{bench.webifc}} on {{bench.hardware}}. One cold run per file, {{bench.recorded}}. IFClite is at {{engine.version}} now, not measured here. IFClite cuts openings exactly, web-ifc approximates them, so the results differ in quality as well as time. <a href="https://github.com/louistrue/profiling/tree/apples-to-apples-with-native">Method and raw runs</a></p>
-      <div class="scroll" tabindex="0" role="region" aria-labelledby="results-h">
+      <h3 id="results-h">Viewer benchmarks</h3>
+      <p>Median total load time across {{viewer.runs}} runs of the production viewer on GitHub Actions, recorded {{viewer.recorded}}. The tests used headless Chrome with SwiftShader on Ubuntu.</p>
+      <ul>
+        <li>FZK-Haus ({{house.size}} MB, {{house.entities}} entities) loaded in <strong>{{house.load}} s</strong>.</li>
+        <li>Snowdon Towers structural model ({{tower.size}} MB, {{tower.entities}} entities) loaded in <strong>{{tower.load}} s</strong>.</li>
+      </ul>
+      <p><a href="/docs/guide/performance/#viewer-benchmark-reference">Performance guide</a> · <a href="https://github.com/LTplus-AG/ifc-lite/blob/main/tests/benchmark/baseline.json">Recorded measurements</a></p>
+      <h3 id="archive-h">Engine timing archive · {{bench.recorded}}</h3>
+      <p>These {{bench.models}} historical rows cover parsing and geometry in seconds. The runs used IFClite native {{bench.native}}, IFClite WebAssembly {{bench.wasm}} and {{bench.webifc}} on {{bench.hardware}}.</p>
+      <p>Product counts come from IFClite WebAssembly. The engines counted products differently and the native harness tallied only the first mesh per product. These timings cannot establish a speed ranking or predict viewer load time. <a href="https://github.com/louistrue/profiling/tree/3468366fdf4fc1f09d0bf32a4a5b7fa358c65b88">Measurement code</a></p>
+      <div class="scroll" tabindex="0" role="region" aria-labelledby="archive-h">
         <table>
           <thead><tr><th scope="col">Model</th><th scope="col">MB</th><th scope="col">Products</th><th scope="col">IFClite native<br>10 threads</th><th scope="col">IFClite WebAssembly<br>1 thread</th><th scope="col">web-ifc<br>1 thread</th></tr></thead>
           <tbody>

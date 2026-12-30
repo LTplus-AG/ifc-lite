@@ -27,55 +27,63 @@ function found(source: string, pattern: RegExp, what: string): string {
 const thousands = (n: number): string => n.toLocaleString('en-US');
 const mega = (bytes: number): string => (bytes / 1e6).toFixed(1);
 
-interface BenchModel {
-  id: string; name: string; size: number; products: number;
-  ifclite_n: number; ifclite_w: number; webifc: number; iosmax: number; ios1c: number;
-}
-interface Bench {
-  meta: { recorded: string; hardware: string; engines: Record<string, string>; methodology: string };
-  models: BenchModel[];
-}
 interface Terrace {
   file: { schema: string; bytes: number; entities: number };
   totals: { byType: Record<string, number>; spaces: number };
   elements: { type: string; properties: { set: string; name: string; value: string }[] }[];
 }
 
-const bench = (): Bench => json<Bench>('apps', 'landing', 'bench-data.json');
-
-const seconds = (value: number): string => value.toFixed(2);
-/** 2026-07-19 as 19 July 2026. */
 const day = (iso: string): string => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
-function benchFacts(): Record<string, string> {
-  const { meta, models } = bench();
-  const tower = models.find(({ id }) => id === 'i053');
-  if (!tower) throw new Error('[facts] the 169 MB tower is not in bench-data.json');
-  // Both rows of ours must come from one release, or the page would have to name two.
-  const version = found(meta.engines.ifclite_wasm, / (\d+\.\d+\.\d+)/, 'the measured version');
-  if (!meta.engines.ifclite_native.includes(` ${version} `)) throw new Error('[facts] the two IFClite rows were measured with different versions');
-  const count = (test: (m: BenchModel) => boolean): string => String(models.filter(test).length);
-  const slowest = Math.max(tower.ifclite_n, tower.ifclite_w, tower.webifc);
-  const share = (value: number): string => `${((value / slowest) * 100).toFixed(1)}%`;
+interface ViewerRun {
+  timestamp: string;
+  environment?: string;
+  metrics: { totalWallClockMs: number; fileSizeMB: number; entityCount: number };
+}
+
+/** Only pair the two standard viewer fixtures measured in the same CI cohort. */
+function viewerFacts(baseline: Record<string, ViewerRun>): Record<string, string> {
+  const house = baseline['AC20-FZK-Haus.ifc'];
+  const tower = baseline['01_Snowdon_Towers_Sample_Structural(1).ifc'];
+  const env = house?.environment;
+  const valid = (stamp: string) => typeof stamp === 'string' && Number.isFinite(Date.parse(stamp))
+    && new Date(stamp).toISOString().slice(0, 10) === stamp.slice(0, 10);
+  if (!env || !tower || env !== tower.environment || !valid(house.timestamp) || !valid(tower.timestamp)
+    || day(house.timestamp) !== day(tower.timestamp)) {
+    throw new Error('[facts] expected matching viewer CI dates and environments');
+  }
+  const runs = found(env, /^github-actions ubuntu-latest, viewer-benchmark-ci \(headless Chrome, SwiftShader ANGLE\), production build; per-metric median of ([1-9]\d*) main push runs, /, 'viewer CI sample count');
+  for (const { metrics: m } of [house, tower]) {
+    if (![m.totalWallClockMs, m.fileSizeMB, m.entityCount].every(n => Number.isFinite(n) && n > 0)) {
+      throw new Error('[facts] invalid viewer measurement');
+    }
+  }
+  const scale = Math.max(house.metrics.totalWallClockMs, tower.metrics.totalWallClockMs);
+  const model = (key: string, { metrics: m }: ViewerRun) => ({
+    [key + '.load']: (m.totalWallClockMs / 1000).toFixed(1),
+    [key + '.share']: ((m.totalWallClockMs / scale) * 100).toFixed(1) + '%',
+    [key + '.size']: m.fileSizeMB.toFixed(1),
+    [key + '.entities']: thousands(m.entityCount),
+  });
   return {
+    'viewer.runs': runs, 'viewer.recorded': day(house.timestamp),
+    ...model('house', house), ...model('tower', tower),
+  };
+}
+
+function benchFacts(baseline: Record<string, ViewerRun>): Record<string, string> {
+  const { meta, models } = json<{
+    meta: { recorded: string; hardware: string; engines: Record<string, string> };
+    models: unknown[];
+  }>('apps', 'landing', 'bench-data.json');
+  return {
+    ...viewerFacts(baseline),
     'bench.models': String(models.length),
     'bench.hardware': meta.hardware,
     'bench.recorded': day(meta.recorded),
-    'bench.month': day(meta.recorded).replace(/^\d+ /, ''),
-    'bench.version': version,
-    'bench.webifc': meta.engines.webifc.replace(/ \(.*/, ''),
-    'tower.size': tower.size.toFixed(0),
-    'tower.products': thousands(tower.products),
-    'tower.native': seconds(tower.ifclite_n),
-    'tower.wasm': seconds(tower.ifclite_w),
-    'tower.webifc': seconds(tower.webifc),
-    'tower.native.share': share(tower.ifclite_n),
-    'tower.wasm.share': share(tower.ifclite_w),
-    'tower.webifc.share': share(tower.webifc),
-    'bench.native.faster': count((m) => m.ifclite_n < m.webifc),
-    'bench.wasm.slower': count((m) => m.ifclite_w > m.webifc),
-    'bench.wasm.level': count((m) => m.ifclite_w === m.webifc),
-    'bench.wasm.faster': count((m) => m.ifclite_w < m.webifc),
+    'bench.native': found(meta.engines.ifclite_native, /ifc-lite-processing (\d+\.\d+\.\d+)/, 'native version'),
+    'bench.wasm': found(meta.engines.ifclite_wasm, /@ifc-lite\/wasm (\d+\.\d+\.\d+)/, 'WASM version'),
+    'bench.webifc': meta.engines.webifc.replace(/ \(.*\)/, ''),
   };
 }
 
@@ -144,6 +152,8 @@ function terraceFacts(): Record<string, string> {
   };
 }
 
-export const facts = (): Record<string, string> => ({
-  ...benchFacts(), ...packageFacts(), ...schemaFacts(), ...engineFacts(), ...terraceFacts(),
+export const facts = (
+  baseline: Record<string, ViewerRun> = json('tests', 'benchmark', 'baseline.json'),
+): Record<string, string> => ({
+  ...benchFacts(baseline), ...packageFacts(), ...schemaFacts(), ...engineFacts(), ...terraceFacts(),
 });

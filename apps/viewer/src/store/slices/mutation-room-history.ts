@@ -151,6 +151,25 @@ export function publishedTreeMoves(mutation: Mutation, session: Session): readon
   return entry?.session === tokenOf(session) ? entry.moves : undefined;
 }
 
+/** Each commit shares one move array among its mutations. A batch can span
+ * several commits, but a rebuilt step sees only the two ends of each path. */
+export function batchTreeMoves(forward: readonly Mutation[], session: Session): RoomTreeEdgeMove[] | null {
+  const seen = new Set<readonly RoomTreeEdgeMove[]>();
+  const byChild = new Map<string, RoomTreeEdgeMove>();
+  for (const mutation of forward) {
+    const moves = publishedTreeMoves(mutation, session);
+    if (!moves || seen.has(moves)) continue;
+    seen.add(moves);
+    for (const move of moves) {
+      const prior = byChild.get(move.child);
+      // A discontinuity may belong to a peer. Never bridge it on undo or redo.
+      if (prior && prior.to !== move.from) return null;
+      byChild.set(move.child, prior ? { ...move, from: prior.from } : move);
+    }
+  }
+  return [...byChild.values()];
+}
+
 export const PLACEMENT_RECORD_TYPES: ReadonlySet<string> = new Set([
   'IFCLOCALPLACEMENT',
   'IFCAXIS2PLACEMENT2D',

@@ -118,6 +118,69 @@ describe('tree moves of existing elements after a rebuild (#14874)', () => {
     recordModellingCommit(useViewerStore, room.modelId, (editor) =>
       editor.addEntity('IfcRelContainedInSpatialStructure', [relGuid, null, null, null, [`#${room.id(WALL)}`], `#${room.id(storeyGuid)}`]).expressId);
 
+  function movePair(room: Room) {
+    for (const [wall, rel, storey] of [[WALL, REL_UP, UPPER], [OTHER, REL_TOP, TOP]]) {
+      recordModellingCommit(useViewerStore, room.modelId, (editor) => {
+        editor.addEntity('IfcRelContainedInSpatialStructure', [rel, null, null, null, [`#${room.id(wall)}`], `#${room.id(storey)}`]);
+      }, 'move-pair');
+    }
+    assert.deepEqual(room.holdersOf(WALL), [roomPath(UPPER)]);
+    assert.deepEqual(room.holdersOf(OTHER), [roomPath(TOP)]);
+  }
+
+  it('undoes and redoes both walls moved in separate commits of one batch', async () => {
+    const room = await join();
+    movePair(room);
+    await room.rebuild();
+    room.undo();
+    assert.deepEqual(room.holdersOf(WALL), [roomPath(STOREY)]);
+    assert.deepEqual(room.holdersOf(OTHER), [roomPath(STOREY)]);
+    assert.equal(room.has(REL_UP), false);
+    assert.equal(room.has(REL_TOP), false);
+    await room.rebuild();
+    room.redo();
+    assert.deepEqual(room.holdersOf(WALL), [roomPath(UPPER)]);
+    assert.deepEqual(room.holdersOf(OTHER), [roomPath(TOP)]);
+    assert.equal(room.has(REL_UP), true);
+    assert.equal(room.has(REL_TOP), true);
+  });
+
+  it('refuses the entire batch when a peer moved the first wall after both commits', async () => {
+    const room = await join();
+    movePair(room);
+    await room.rebuild((doc) => {
+      collab.setChild(doc, roomPath(TOP), roomPath(WALL), roomPath(WALL));
+      collab.removeChild(doc, roomPath(UPPER), roomPath(WALL));
+    });
+    const before = room.held();
+    room.undo();
+    assert.deepEqual(room.held(), before);
+    assert.deepEqual(room.holdersOf(WALL), [roomPath(TOP)]);
+    assert.deepEqual(room.holdersOf(OTHER), [roomPath(TOP)]);
+    assert.match(String(state().collabGeometryNotice), /can no longer be undone/);
+  });
+
+  it('replays consecutive moves of one wall in a batch between its original and final storeys', async () => {
+    const room = await join();
+    const first = recordModellingCommit(useViewerStore, room.modelId, (editor) =>
+      editor.addEntity('IfcRelContainedInSpatialStructure', [REL_UP, null, null, null, [`#${room.id(WALL)}`], `#${room.id(UPPER)}`]).expressId, 'move-twice');
+    recordModellingCommit(useViewerStore, room.modelId, (editor) => {
+      assert.ok(editor.removeEntity(first));
+      editor.addEntity('IfcRelContainedInSpatialStructure', [REL_TOP, null, null, null, [`#${room.id(WALL)}`], `#${room.id(TOP)}`]);
+    }, 'move-twice');
+    assert.deepEqual(room.holdersOf(WALL), [roomPath(TOP)]);
+    await room.rebuild();
+    room.undo();
+    assert.deepEqual(room.holdersOf(WALL), [roomPath(STOREY)]);
+    assert.equal(room.has(REL_UP), false);
+    assert.equal(room.has(REL_TOP), false);
+    await room.rebuild();
+    room.redo();
+    assert.deepEqual(room.holdersOf(WALL), [roomPath(TOP)]);
+    assert.equal(room.has(REL_UP), false);
+    assert.equal(room.has(REL_TOP), true);
+  });
+
   it('moves an existing wall between storeys back and forward across rebuilds', async () => {
     const room = await join();
     assert.deepEqual(room.holdersOf(WALL), [roomPath(STOREY)]);

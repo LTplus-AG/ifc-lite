@@ -17,10 +17,9 @@ import { deletedRoomEntity } from '@/lib/collab/deleted-room-entities.js';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths.js';
 import { encodeRoomAttributeValue, referencedExpressIds, referencedRoomPaths } from '@/lib/collab/entity-reference-wire.js';
 import type { RoomMap } from '@/lib/collab/room-attribute-restore.js';
-import type { RoomTreeEdgeMove } from '@/lib/collab/room-tree-moves.js';
 import { attributeNamesForStore } from '@/lib/collab/schema-attribute-names.js';
 import { sentByUs } from '@/lib/collab/sent-edits.js';
-import { publishedEdit, publishedTreeMoves, rememberPublishedEdit } from './mutation-room-history.js';
+import { batchTreeMoves, publishedEdit, publishedTreeMoves, rememberPublishedEdit } from './mutation-room-history.js';
 import { childListOf, classIn, elementMutation, elementStepOf, hasSide, moveTargetsAvailable, parentSlotOf, plainWire, PROPERTY, sameWire, type ElementSlot, type ElementStep } from './mutation-room-element-replay.js';
 import { slotWires, typeIn, writesSlot, type Side, type SlotContext } from './mutation-room-slot-steps.js';
 
@@ -260,12 +259,14 @@ export function elementActions(
  * The step of an action from its own edits, in the order that they are undone (`after` is in effect) or redone in;
  * null when it cannot be told or replayed as a whole.
  */
-function stepFrom(action: readonly Mutation[], side: Side, context: ElementContext): ElementStep | null {
+function stepFrom(action: readonly Mutation[], side: Side, context: ElementContext): ElementStep | 'changed' | null {
   const { old, from, session, elements, removedOf } = context;
   const made = new Set<string>(), gone = new Set<string>(), passing = new Set<string>();
   const ids = new Map<string, number>(), slots = new Map<string, ElementSlot>(), createdList = new Map<string, unknown>();
-  const moves: readonly RoomTreeEdgeMove[] = action.map((m) => publishedTreeMoves(m, session)).find((m) => m !== undefined) ?? [];
-  for (const mutation of side === 'after' ? [...action].reverse() : action) {
+  const forward = side === 'after' ? [...action].reverse() : action;
+  const moves = batchTreeMoves(forward, session);
+  if (!moves) return 'changed';
+  for (const mutation of forward) {
     const { type, entityId } = mutation, path = pathForEntity(from, entityId);
     if (!path || !sentByUs(old, mutation.id)) return null;
     if (type === 'CREATE_ENTITY') {
@@ -358,7 +359,7 @@ function containersHeld(
 export function elementChange(action: readonly Mutation[], side: Side, context: ElementContext): Mutation | 'changed' | null {
   const { target: { dataStore }, session, elements, held, meshesOf } = context, known = elementStepOf(action[0]);
   const step = known ? (publishedEdit(action[0], session) ? known : null) : stepFrom(action, side, context);
-  if (!step) return null;
+  if (!step || step === 'changed') return step;
   const keyOf = (path: string, name: string) => `${entityForPath(dataStore, path) ?? elements.ids.get(path) ?? step.ids.get(path)}:${name}`;
   const holds = (slot: ElementSlot, wire: unknown): boolean => {
     const key = keyOf(slot.path, slot.name);

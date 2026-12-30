@@ -154,3 +154,22 @@ it('#14903 copying a room model keeps same-named property and quantity sets acro
   expect(qsets.find(set => set.name === 'Edited_P')?.quantities.find(q => q.name === 'Length')?.value).toBeCloseTo(6, 6);
   expect(qsets.find(set => set.name === 'Edited_Q')?.quantities.find(q => q.name === 'Length')?.value).toBeCloseTo(9, 6);
 });
+
+it('#14903 charges shared sets across one whole batch and starts fresh on the same editor', async () => {
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(ROOM_SETS_IFC).buffer, { disableWorkerScan: true });
+  const props = new PropertyTableBuilder(store.strings);
+  // A related set is inspected for every copy, even when its relationship supplies the values.
+  for (let i = 0; i < 5_000; i++) props.add({
+    entityId: 20, psetName: 'Overlap_P', psetGlobalId: '', propName: 'P' + i, propType: PropertyValueType.Label, value: 'v',
+  });
+  store.properties = props.build();
+  store.sharedFile = { schemaVersion: 'IFC4', records: new Map() };
+  const view = new MutablePropertyView(store.properties, 'copy'), editor = new StoreEditor(store, view);
+  const copy = (count: number) => copyBatchInStore(store, editor, [20],
+    Array.from({ length: count }, (_, i) => ({ offset: [0, i + 1, 0] })));
+  const before = view.getNewEntities().length;
+  expect(() => copy(10)).toThrow(/50000 values in one operation/);
+  expect(view.getNewEntities()).toHaveLength(before);
+  expect(copy(6)).toHaveLength(6);
+  expect(copy(6)).toHaveLength(6);
+});

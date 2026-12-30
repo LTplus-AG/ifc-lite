@@ -382,6 +382,19 @@ const AXES = 4, STRIP = 36;
 const gridIndices = () => authoredGridMeshes(state()).reduce((sum, { indices }) => sum + indices.length, 0);
 
 describe('a grid drawn in a shared room, after the room refreshes (#14903)', () => {
+  it('draws shared axes for a new arrival before they open an editor', async () => {
+    const file = fileOf('IFC4', 'millimetre'), room = await joinRoom(file);
+    added(addGridIn(useViewerStore, room.modelId, room.id(GROUND), GRID));
+    await settleRemesh();
+    const seededRoom = { update: roomYjs.encodeStateAsUpdate(room.doc), blobs: room.blobs };
+    leaveRoom();
+    await joinRoom(file, { seededRoom });
+    // The harness opens an editor for commands. The first frame of a read-only join has none.
+    const cold = { ...state(), mutationVersion: 0, mutationViews: new Map(), storeEditors: new Map() };
+    const strips = authoredGridMeshes(cold);
+    assert.equal(strips.reduce((sum, mesh) => sum + mesh.indices.length, 0), AXES * STRIP);
+  });
+
   it('is still drawn in 3D, at the same place', async () => {
     const room = await joinRoom(fileOf('IFC4', 'millimetre'));
     added(addGridIn(useViewerStore, room.modelId, room.id(GROUND), GRID));

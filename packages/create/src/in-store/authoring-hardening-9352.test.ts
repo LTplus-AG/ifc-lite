@@ -104,13 +104,14 @@ it('#9352 duplicate still replays a material association that carries only relId
   check(session(await parse(s.text())));
 });
 
-it.each(['delete', 'remove member'])('#14903 a room copy respects a containment edit (%s)', async (edit) => {
+it.each(['delete', 'remove member', 'retype storey'])('#14903 a room copy respects a spatial edit (%s)', async (edit) => {
   const { s: built, wall, home } = await setup();
   const s = session(await parse(built.text()));
   const relation = readStoreyInventory(s.store, s.view).incoming.get(wall)![0].id;
   s.store.sharedFile = { schemaVersion: 'IFC4', records: new Map() };
   expect(resolveDuplicateSource(s.store, wall, s.editor).storeyId).toBe(home);
-  if (edit === 'delete') s.editor.removeEntity(relation);
+  if (edit === 'retype storey') expect(s.editor.setEntityType(home, 'IfcBuilding')).toBe(true);
+  else if (edit === 'delete') s.editor.removeEntity(relation);
   else s.editor.setPositionalAttribute(relation, 4, []);
   expect(resolveDuplicateSource(s.store, wall, s.editor).storeyId).toBeNull();
 });

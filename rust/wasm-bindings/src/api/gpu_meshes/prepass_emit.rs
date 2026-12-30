@@ -26,6 +26,7 @@ pub(super) fn emit_scanned(
         index: entity_index_arc,
         mut discovery,
         plane_angle_to_radians,
+        first_scales,
         oversized_id_count,
         malformed_record_found,
         external_styles,
@@ -103,6 +104,23 @@ pub(super) fn emit_scanned(
         &mut decoder,
         planning == KeyPlanning::Capped,
     )?;
+    if discovery.project_ids.len() > 1 {
+        let unit_plan = ifc_lite_processing::project_units::ProjectUnitPlan::resolve(
+            content,
+            &discovery.project_ids,
+            &first_scales,
+            &mut decoder,
+        );
+        if let Some(units) = unit_plan.wire_columns(buffered_jobs, &discovery.type_candidate_spans) {
+            let ev = js_sys::Object::new();
+            crate::api::set_js_prop(&ev, "type", &"project-units".into());
+            crate::api::set_js_prop(&ev, "jobIds", &js_sys::Uint32Array::from(units.job_ids.as_slice()));
+            crate::api::set_js_prop(&ev, "jobClasses", &js_sys::Uint32Array::from(units.job_classes.as_slice()));
+            crate::api::set_js_prop(&ev, "lengthScales", &js_sys::Float64Array::from(units.length_scales.as_slice()));
+            crate::api::set_js_prop(&ev, "planeAngles", &js_sys::Float64Array::from(units.plane_angles.as_slice()));
+            crate::js_catch::call1(on_event, &JsValue::NULL, &ev.into())?;
+        }
+    }
     super::prepass_key_plan::emit_prepass_jobs(
         on_event,
         content,

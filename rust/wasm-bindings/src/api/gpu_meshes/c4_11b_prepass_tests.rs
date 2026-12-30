@@ -41,9 +41,18 @@ fn c4_11b_metadata_shares_index_and_scan_resumes_with_complete_last_record_wins(
 // once with the complete index. Both must finish with every tail record.
 #[test]
 fn c4_11b_mid_scan_meta_leases_a_partial_index_and_tail_meta_a_complete_one() {
+    use ifc_lite_core::UnitScales;
     use ifc_lite_processing::stream_meta::MetaMode;
     for jobs in [10, 61] {
-        let mut source = String::from("DATA;\n");
+        // #14634: both metadata paths must retain the project's distinct
+        // length and angle scales when they finish scanning the tail.
+        let mut source = String::from(
+            "DATA;\n\
+             #9001=IFCPROJECT('0000000000000000009001',$,'Project',$,$,$,$,$,#9002);\n\
+             #9002=IFCUNITASSIGNMENT((#9003,#9004));\n\
+             #9003=IFCSIUNIT(*,.LENGTHUNIT.,.CENTI.,.METRE.);\n\
+             #9004=IFCSIUNIT(*,.PLANEANGLEUNIT.,.MILLI.,.RADIAN.);\n",
+        );
         for id in 1..=jobs {
             source.push_str(&format!("#{id}=IFCWALL('wall',$,$,$,$,$,#9998,$,$);\n"));
         }
@@ -67,11 +76,24 @@ fn c4_11b_mid_scan_meta_leases_a_partial_index_and_tail_meta_a_complete_one() {
                     assert!(matches!(mode, MetaMode::SmallFileSingle));
                     assert!(decoder.decode_by_id(9999).is_ok());
                 }
-                Ok(1.0)
+                Ok(UnitScales::resolve(bytes, discovery.project_id, decoder))
             },
         )
         .unwrap();
         assert_eq!(calls, 1);
+        assert_eq!(
+            scan.first_scales,
+            UnitScales {
+                length_unit_scale: 0.01,
+                plane_angle_to_radians: 0.001,
+                project_id: Some(9001),
+                length_unit_refused: None,
+            }
+        );
+        assert_eq!(
+            scan.plane_angle_to_radians,
+            scan.first_scales.plane_angle_to_radians
+        );
         assert_eq!(scan.discovery.total_jobs, jobs);
         let expected = ColumnarEntityIndex::from_scan(bytes).unwrap();
         assert_eq!(scan.index.ids(), expected.ids());

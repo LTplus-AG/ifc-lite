@@ -54,6 +54,11 @@ impl UnitScales {
     /// or assignment refuses lengths. A bad conversion factor still keeps
     /// the data path's value and refuses geometry (#7678).
     pub fn resolve_complete(decoder: &mut EntityDecoder, project_id: u32) -> Self {
+        Self::resolve_with_length_source(decoder, project_id).0
+    }
+
+    /// The flag distinguishes an admitted or refused length from the metre default.
+    pub(super) fn resolve_with_length_source(decoder: &mut EntityDecoder, project_id: u32) -> (Self, bool) {
         // Data-path lossless real admission (#7678 D13): an overflowing
         // ConversionFactor (`1.E400`) must parse as `f64::INFINITY` so
         // `length_unit_refused` is set cleanly without mutating strict-real
@@ -62,15 +67,16 @@ impl UnitScales {
         // The plane angle keeps the decoder's own strictness, as
         // `EntityDecoder::plane_angle_to_radians` does.
         let prev_strict = decoder.replace_strict_reals(false);
-        let unit = LengthUnit::resolve_or_refuse(decoder, project_id);
+        let unit = LengthUnit::declared_or_refused(decoder, project_id);
         decoder.replace_strict_reals(prev_strict);
         let plane_angle_to_radians = extract_plane_angle_to_radians(decoder, project_id).unwrap_or(1.0);
-        Self {
-            length_unit_scale: unit.scale,
-            length_unit_refused: unit.unusable_factor,
+        let scales = Self {
+            length_unit_scale: unit.map_or(1.0, |length| length.scale),
+            length_unit_refused: unit.and_then(|length| length.unusable_factor),
             plane_angle_to_radians,
             project_id: Some(project_id),
-        }
+        };
+        (scales, unit.is_some())
     }
 
     /// Resolve BOTH scales once, against the decoder's (possibly partial)
@@ -177,6 +183,19 @@ impl ProjectUnits {
     /// The length unit with the unusable-factor flag geometry must refuse on.
     pub fn length_unit(&self) -> LengthUnit {
         self.scales.length_unit()
+    }
+
+    /// Resolve a later project's geometry length (#14634). Keep both valid
+    /// scales and explicit refusals. If the search ran out of candidates,
+    /// only an omitted length may inherit from the first project.
+    pub fn length_unit_or_inherit(&self, first: LengthUnit) -> LengthUnit {
+        if self.has_geometry_length {
+            self.length_unit()
+        } else if self.by_type.contains_key("LENGTHUNIT") {
+            LengthUnit { scale: 1.0, unusable_factor: self.project_id() }
+        } else {
+            first
+        }
     }
 
     /// Radians per file plane-angle unit.

@@ -70,6 +70,7 @@ content_slots! {
     cached_brep_signatures: ifc_lite_geometry::SharedBrepSignatureCache,
     cached_item_dedup: ifc_lite_geometry::ItemDedupCache,
     cached_mapped_item: ifc_lite_geometry::SharedMappedItemCache,
+    cached_mapped_item_by_unit: Arc<Mutex<rustc_hash::FxHashMap<(u64, u64), ifc_lite_geometry::SharedMappedItemCache>>>,
     cached_parts_to_skip: Arc<rustc_hash::FxHashSet<u32>>,
     cached_material_layer_index: Arc<ifc_lite_geometry::MaterialLayerIndex>,
     cached_referenced_repmaps: Arc<rustc_hash::FxHashSet<u32>>,

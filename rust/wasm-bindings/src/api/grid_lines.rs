@@ -63,11 +63,15 @@ pub(crate) fn extract_grid_axes(content: &str, frame: Option<MeshFrame>) -> Vec<
     // Reuse the geometry router for both unit-scale and the placement resolver,
     // exactly like the mesh pipeline (and the symbolic builder).
     // Not drained: meshes nothing. Pinned by rust/geometry/tests/issue_3821_auxiliary_routers_mesh_nothing.rs.
-    let router = GeometryRouter::with_units(content, &mut decoder);
-    if router.length_unit_refused() {
+    let first_scales = ifc_lite_processing::prepass::resolve_unit_scales(content.as_bytes(), None, &mut decoder);
+    let unit_plan = ifc_lite_processing::project_units::ProjectUnitPlan::from_decoder(
+        content.as_bytes(), &first_scales, &mut decoder,
+    );
+    if unit_plan.all_refused() {
         return Vec::new(); // a refused length unit draws nothing (#7678)
     }
-    let unit_scale = router.unit_scale();
+    let router = GeometryRouter::with_units(content, &mut decoder);
+    let default_scale = router.unit_scale();
 
     // RTC offset (metres): exact when supplied by the browser mesh pre-pass;
     // otherwise the standalone whole-source choice (#4665, #4799).
@@ -85,10 +89,22 @@ pub(crate) fn extract_grid_axes(content: &str, frame: Option<MeshFrame>) -> Vec<
         let Ok(grid) = decoder.decode_at_with_id(id, start, end) else {
             continue;
         };
-        // Full placement chain for the grid, translation scaled to metres.
-        // Does NOT subtract RTC — we do that per point below.
-        let Ok(matrix) = router.resolve_scaled_placement(&grid, &mut decoder) else {
-            continue; // #7779 W1: an unreadable placement cannot draw at the origin.
+        let (unit_scale, matrix) = if unit_plan.is_uniform() {
+            let Ok(m) = router.resolve_scaled_placement(&grid, &mut decoder) else {
+                continue; // #7779 W1: an unreadable placement cannot draw at the origin.
+            };
+            (default_scale, m)
+        } else {
+            let scales = unit_plan.scales_for(id);
+            if scales.length_unit_refused.is_some() {
+                continue;
+            }
+            decoder.seed_unit_scales(scales.length_unit_scale, scales.plane_angle_to_radians);
+            let item_router = GeometryRouter::with_scale(scales.length_unit_scale);
+            let Ok(m) = item_router.resolve_scaled_placement(&grid, &mut decoder) else {
+                continue;
+            };
+            (scales.length_unit_scale, m)
         };
         append_grid_axes(
             &grid,

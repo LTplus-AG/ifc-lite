@@ -1210,18 +1210,16 @@ merged into one in kilograms keeps its numbers. `stats.warnings` names the unit
 types in which the models differ. So does an area or volume unit that `normalize`
 leaves unconverted because the length units agree.
 
-A federated file is only read correctly by software that applies each project's
-own units. ifc-lite's geometry currently reads the whole file in the first
-project's units, so it draws a federated model at the wrong scale, or with the
-wrong arcs and slopes. Load the source files side by side instead, or export
-them in the same units before merging.
+ifc-lite resolves each element's length and plane-angle units from its owning
+`IfcProject` across the native engine, browser WASM pre-pass/batching, symbolic
+2D output, grid/alignment overlays, quantities, lists, and measurements. Normal
+parsed loads (including cached files and server loads) draw every project at its
+own scale and do not show a mixed-unit warning.
 
-The viewer compares the length and angle units of all projects when it loads such
-a file. If any of them differs, a warning names the units and the one the 3D view
-uses, and the **Load report** keeps it. This also covers files reopened from the
-browser cache and read-only streaming. There is no warning for a model that a
-server parsed, since the viewer then has no source to read the units from, nor in
-the CLI, the SDK or the exports. The warning does not convert anything.
+Read-only streaming of huge files still scouts a single scale from the start or
+end of the file, so the viewer compares all projects when opening a streamed file
+and warns in both the toast and the **Load report** if their length or angle
+units differ.
 
 #### Spatial matching strategy
 

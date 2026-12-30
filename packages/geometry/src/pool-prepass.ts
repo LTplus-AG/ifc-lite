@@ -16,6 +16,7 @@ import { parseOmittedTypeRecords } from './omitted-type-records.js';
 import { forwardKeyPlan } from './global-instance-plan.js';
 import { launchSparsePrepass, sparseLaunchRestarts } from './geometry-parallel-ooc-dispatch.js';
 import { postStreamingPrepass } from './pool-setup.js';
+import { hasRefusedProjectUnitClass } from './project-unit-batches.js';
 import type { OutOfCoreByteSource } from './out-of-core.js';
 import type { SharedSourceBacking } from './blocked-source-types.js';
 
@@ -54,6 +55,7 @@ export function installPoolPrepass(host: PrepassHost) {
     fileSource, snapshot, ensureSharedBuffer, broadcastSetup, wholeFileFallback } = host;
   // Pre-pass worker drives the entire pipeline via streaming events.
   let prepassMeta: PrepassMeta | null = null;
+  let unitRefusedEmitted = false;
   let prepassJobsTotal = 0;
   let omittedTypeRecords: number | undefined;
   let prepassDone = false;
@@ -140,6 +142,7 @@ export function installPoolPrepass(host: PrepassHost) {
           needsShift: evt.needsShift as boolean,
           buildingRotation: (evt.buildingRotation as number | null | undefined) ?? null, siteOrigin: (evt.siteOrigin as Float64Array | null | undefined) ?? null,
         };
+        if (prepassMeta.unitRefused) unitRefusedEmitted = true;
         console.log(`[stream] meta @ ${elapsed()}ms unitScale=${prepassMeta.unitScale} rtc=[${(prepassMeta.rtcOffset[0]).toFixed(0)},${(prepassMeta.rtcOffset[1]).toFixed(0)},${(prepassMeta.rtcOffset[2]).toFixed(0)}]`);
         shardPrepass.maybeDispatchFinalize();
         dispatch.start(prepassMeta);
@@ -163,6 +166,19 @@ export function installPoolPrepass(host: PrepassHost) {
         dispatch.enqueue(jobsArr, affinityArr);
       } else if (evt.type === 'styles') {
         setup.styles(evt);
+      } else if (evt.type === 'project-units') {
+        const projectUnits = {
+          jobIds: evt.jobIds as Uint32Array,
+          jobClasses: evt.jobClasses as Uint32Array,
+          lengthScales: evt.lengthScales as Float64Array,
+          planeAngles: evt.planeAngles as Float64Array,
+        };
+        if (!unitRefusedEmitted && hasRefusedProjectUnitClass(projectUnits)) {
+          unitRefusedEmitted = true;
+          eventQueue.push({ type: 'unitRefused' });
+          wake();
+        }
+        broadcastSetup((w) => w.postMessage({ type: 'set-project-units', projectUnits }));
       } else if (evt.type === 'entity-index') {
         // Pre-pass exported its built entity_index. In the SPIKE sharded path
         // the stitched index was already delivered early — here we only run the

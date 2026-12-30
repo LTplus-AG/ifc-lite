@@ -66,6 +66,7 @@ impl IfcAPI {
         // the index and columns a worker may already have installed.
         super::super::content_lifetime::discard(&self.content.cached_item_dedup);
         super::super::content_lifetime::discard(&self.content.cached_mapped_item);
+        super::super::content_lifetime::discard(&self.content.cached_mapped_item_by_unit);
         let mut slot = self.content.cached_source_bytes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);

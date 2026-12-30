@@ -25,12 +25,23 @@ impl GeometryRouter {
         self.shared_brep_signatures = Some(cache);
     }
 
-    fn meshed_item_key(&self, structural: u128, rtc: (f64, f64, f64)) -> u128 {
+    fn meshed_item_key(
+        &self,
+        structural: u128,
+        rtc: (f64, f64, f64),
+        plane_angle_to_radians: f64,
+    ) -> u128 {
         // Bit 0 is the frame policy; bit 1 the small-cut policy, which decides
         // whether a Boolean item's cut runs. Default keys keep bit 1 clear.
         let policy = u64::from(self.local_frame_enabled()) | (u64::from(self.skip_small_cuts()) << 1);
         let structural = super::content_hash::fold(structural, policy);
-        super::content_hash::key_with_params(structural, self.tessellation_quality().to_index(), self.unit_scale(), rtc)
+        super::content_hash::key_with_params(
+            structural,
+            self.tessellation_quality().to_index(),
+            self.unit_scale(),
+            plane_angle_to_radians,
+            rtc,
+        )
     }
 
     /// [`Self::item_dedup_key_in_frame`] at the model RTC offset.
@@ -88,11 +99,12 @@ impl GeometryRouter {
         }
         // #1909: retain the large-BREP bypass. A completed shared hit already
         // passed this threshold and can skip even the face-count traversal.
+        let plane_angle = decoder.plane_angle_to_radians();
         if item.ifc_type == IfcType::IfcFacetedBrep {
             if let Some(cache) = &self.shared_brep_signatures {
                 let hit = cache.0.lock().unwrap_or_else(|e| e.into_inner()).get(&item.id).copied();
                 if let Some(signature) = hit {
-                    return Some(self.meshed_item_key(signature, rtc));
+                    return Some(self.meshed_item_key(signature, rtc, plane_angle));
                 }
             }
             if let Some(face_count) = super::content_hash::faceted_brep_face_count(decoder, item.id) {
@@ -109,13 +121,13 @@ impl GeometryRouter {
                     if let Some(signature) = super::content_hash::try_faceted_brep_signature(decoder, item.id) {
                         self.content_sig_memo.borrow_mut().insert(item.id, signature);
                         cache.0.lock().unwrap_or_else(|e| e.into_inner()).insert(item.id, signature);
-                        return Some(self.meshed_item_key(signature, rtc));
+                        return Some(self.meshed_item_key(signature, rtc, plane_angle));
                     }
                 }
                 let mut memo = self.content_sig_memo.borrow_mut();
                 let mut refused = self.content_hash_oversized_ref_drops.borrow_mut();
                 let signature = super::content_hash::item_signature_after_failed_brep(decoder, item.id, &mut memo, &mut refused);
-                return Some(self.meshed_item_key(signature, rtc));
+                return Some(self.meshed_item_key(signature, rtc, plane_angle));
             }
         }
         let structural = {
@@ -123,7 +135,7 @@ impl GeometryRouter {
             let mut refused = self.content_hash_oversized_ref_drops.borrow_mut();
             super::content_hash::item_signature(decoder, item.id, &mut memo, &mut refused)
         };
-        Some(self.meshed_item_key(structural, rtc))
+        Some(self.meshed_item_key(structural, rtc, plane_angle))
     }
 
 }

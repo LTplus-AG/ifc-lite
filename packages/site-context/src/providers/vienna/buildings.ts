@@ -54,13 +54,7 @@ export async function fetchViennaBuildings(options: ViennaBuildingsOptions) {
     for (const batch of viennaCityGmlBatches(bytes, bounds)) {
       if (++batches > 256) throw new Error('Vienna CityGML batch budget reached');
       signal.throwIfAborted();
-      let model: CityModelData;
-      try {
-        model = options.parseCityGml(batch, '2');
-      } catch (error) {
-        sheetGaps.add(`CityGML batch in sheet ${tile.id} was refused: ${String(error)}`);
-        continue;
-      }
+      const model = options.parseCityGml(batch, '2');
       signal.throwIfAborted();
       if (!['urn:ogc:def:crs,crs:EPSG::31256', 'EPSG:31256'].includes(String(model.metadata.referenceSystem))) {
         throw new Error('Vienna CityGML must declare EPSG:31256');

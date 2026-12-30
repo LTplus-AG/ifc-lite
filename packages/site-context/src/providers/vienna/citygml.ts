@@ -28,10 +28,11 @@ export function* viennaCityGmlBatches(bytes: Uint8Array, requested: ContextBound
   const xml = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   const parser = new SaxesParser({ xmlns: true });
   const scopePolygons = new Map<string, Polygon>();
+  const memberGmlIds = new Set<string>();
   let polygonsSeen = 0;
   const replacements: Array<{ start: number; end: number; id: string }> = [];
   const stack: Array<{ start: number; member: boolean; inSolid: boolean; coordinate: boolean; id?: string }> = [];
-  const objects: Array<{ start: number; end: number; include: boolean; polygonIds: Set<string> }> = [];
+  const objects: Array<{ start: number; end: number; include: boolean; gmlIds: Set<string> }> = [];
   let object: { start: number; bounds: ContextBounds; hasCoordinates: boolean } | undefined;
 
   let start = 0;
@@ -42,13 +43,14 @@ export function* viennaCityGmlBatches(bytes: Uint8Array, requested: ContextBound
     const inSolid = (stack.at(-1)?.inSolid ?? false) || (tag.uri === BUILDING && tag.local === 'lod2Solid');
     if (tag.uri === CORE && tag.local === 'cityObjectMember' && stack.length === 1) {
       scopePolygons.clear();
+      memberGmlIds.clear();
       object = { start, bounds: [Infinity, Infinity, -Infinity, -Infinity], hasCoordinates: false };
     }
     const coordinate = tag.uri === GML && (tag.local === 'pos' || tag.local === 'posList');
     const member = tag.uri === GML && tag.local === 'surfaceMember';
-    const id = tag.uri === GML && tag.local === 'Polygon'
-      ? Object.values(tag.attributes).find(attribute => attribute.uri === GML && attribute.local === 'id')?.value
-      : undefined;
+    const gmlId = Object.values(tag.attributes).find(attribute => attribute.uri === GML && attribute.local === 'id')?.value;
+    if (object && gmlId) memberGmlIds.add(gmlId);
+    const id = tag.uri === GML && tag.local === 'Polygon' ? gmlId : undefined;
     stack.push({ start, member, inSolid, coordinate, id });
   });
   parser.on('text', value => {
@@ -75,9 +77,10 @@ export function* viennaCityGmlBatches(bytes: Uint8Array, requested: ContextBound
         start: object.start,
         end: parser.position,
         include,
-        polygonIds: include ? new Set(scopePolygons.keys()) : new Set(),
+        gmlIds: include ? new Set(memberGmlIds) : new Set(),
       });
       scopePolygons.clear();
+      memberGmlIds.clear();
       object = undefined;
     }
     const parent = stack.at(-1);
@@ -135,20 +138,28 @@ export function* viennaCityGmlBatches(bytes: Uint8Array, requested: ContextBound
   const footer = xml.slice(objects[objects.length - 1].end);
   let batch: string[] = [];
   let batchLength = 0;
-  const batchPolygonIds = new Set<string>();
+  const batchGmlIds = new Set<string>();
   for (const entry of objects) {
     if (!entry.include) continue;
     const objectLength = entry.end - entry.start;
-    const idCollision = batch.length > 0 && [...entry.polygonIds].some(id => batchPolygonIds.has(id));
+    let idCollision = false;
+    if (batch.length) {
+      for (const id of entry.gmlIds) {
+        if (batchGmlIds.has(id)) {
+          idCollision = true;
+          break;
+        }
+      }
+    }
     if (batch.length && (batch.length >= 16 || batchLength + objectLength > 2 * 1024 * 1024 || idCollision)) {
       yield encoder.encode(header + batch.join('') + footer);
       batch = [];
       batchLength = 0;
-      batchPolygonIds.clear();
+      batchGmlIds.clear();
     }
     batch.push(render(entry.start, entry.end));
     batchLength += objectLength;
-    for (const id of entry.polygonIds) batchPolygonIds.add(id);
+    for (const id of entry.gmlIds) batchGmlIds.add(id);
   }
   if (batch.length) yield encoder.encode(header + batch.join('') + footer);
 }

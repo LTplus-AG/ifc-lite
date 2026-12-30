@@ -297,6 +297,81 @@ describe('Vienna municipal context', () => {
     ]));
   });
 
+  it('splits adjacent members with distinct Polygon IDs that share a LinearRing gml:id', async () => {
+    const memberA = '<gml:surfaceMember><gml:Polygon gml:id="poly-a"><gml:exterior><gml:LinearRing gml:id="shared-ring"/></gml:exterior></gml:Polygon></gml:surfaceMember>';
+    const memberB = '<gml:surfaceMember><gml:Polygon gml:id="poly-b"><gml:exterior><gml:LinearRing gml:id="shared-ring"/></gml:exterior></gml:Polygon></gml:surfaceMember>';
+    const xml = '<core:CityModel xmlns:core="http://www.opengis.net/citygml/1.0" xmlns="http://www.opengis.net/citygml/building/1.0" xmlns:gml="http://www.opengis.net/gml">'
+      + '<core:cityObjectMember><Building gml:id="b-a"><boundedBy>' + memberA + '</boundedBy><gml:pos>325 348515 299</gml:pos></Building></core:cityObjectMember>'
+      + '<core:cityObjectMember><Building gml:id="b-b"><boundedBy>' + memberB + '</boundedBy><gml:pos>325 348515 299</gml:pos></Building></core:cityObjectMember>'
+      + '</core:CityModel>';
+    const batches: string[] = [];
+    const archive = zipSync({ 'sheet.gml': strToU8(xml) });
+    await fetchViennaBuildings({
+      bounds: [315, 348510, 350, 348550],
+      fetch: async url => String(url).includes('data.wien.gv.at')
+        ? index([cell('100-098', 0, 348500, 500)])
+        : new Response(Uint8Array.from(archive)),
+      parseCityGml(bytes) {
+        batches.push(new TextDecoder().decode(bytes));
+        return cityModel();
+      },
+    });
+    expect(batches).toHaveLength(2);
+    expect(batches[0]).toContain('gml:id="poly-a"');
+    expect(batches[1]).toContain('gml:id="poly-b"');
+    for (const batch of batches) {
+      expect(batch.match(/gml:id="shared-ring"/g)).toHaveLength(1);
+    }
+  });
+
+  it('rolls back an entire sheet when parseCityGml throws mid-sheet', async () => {
+    const makeSheet = (members: number, tag: string) => zipSync({
+      'sheet.gml': strToU8(
+        '<core:CityModel xmlns:core="http://www.opengis.net/citygml/1.0" xmlns="http://www.opengis.net/citygml/building/1.0" xmlns:gml="http://www.opengis.net/gml">'
+        + Array.from({ length: members }, (_, i) =>
+          `<core:cityObjectMember><Building gml:id="${tag}-${i}"><gml:pos>325 348515 299</gml:pos></Building></core:cityObjectMember>`,
+        ).join('')
+        + '</core:CityModel>',
+      ),
+    });
+    const sheet1 = makeSheet(1, 'ok');
+    const sheet2 = makeSheet(17, 'bad');
+    let sheet2Batch = 0;
+    const result = await fetchViennaBuildings({
+      bounds: [315, 348510, 350, 348550],
+      fetch: async url => {
+        const href = String(url);
+        if (href.includes('data.wien.gv.at')) {
+          return index([cell('100-098', 0, 348500, 500), cell('099-098', -500, 348500, 500)]);
+        }
+        return new Response(Uint8Array.from(href.includes('100098') ? sheet1 : sheet2));
+      },
+      parseCityGml(bytes) {
+        const text = new TextDecoder().decode(bytes);
+        if (text.includes('gml:id="bad-')) {
+          if (++sheet2Batch === 2) throw new Error('Malformed CityGML batch');
+          const model = cityModel();
+          model.features[0].id = 'leaked-from-batch-1';
+          return model;
+        }
+        const model = cityModel();
+        model.features[0].id = 'from-good-sheet';
+        return model;
+      },
+    });
+    expect(sheet2Batch).toBe(2);
+    expect(result.transport.tilesLoaded).toBe(1);
+    expect(result.snapshot?.layers[0].features.map(feature => feature.id)).toEqual(['from-good-sheet']);
+    expect(result.snapshot?.sources[0].provenance.provider).toMatchObject({
+      sheets: ['100-098'],
+      sheetExtents: [[0, 348500, 500, 349000]],
+    });
+    expect(result.coverage.reasons).toEqual(expect.arrayContaining([
+      expect.stringContaining('Vienna sheet 099-098 unavailable'),
+      expect.stringContaining('Malformed CityGML batch'),
+    ]));
+  });
+
   it('hands back baseline buildings when the asset host returns 403 and rewrites ZIP URLs for same-origin relay', async () => {
     const forwarded: string[] = [];
     const sameOriginFetch = siteContext.createViennaSameOriginFetch('https://viewer.example', async input => {

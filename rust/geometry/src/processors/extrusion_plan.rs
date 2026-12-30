@@ -37,6 +37,7 @@ pub(crate) enum ExtrusionPlan {
         direction: Vector3<f64>,
         depth: f64,
         position: Option<Matrix4<f64>>,
+        recentered: bool,
     },
 }
 
@@ -71,9 +72,9 @@ pub(super) fn lower(
         decoder,
         "ExtrudedAreaSolid",
     )?;
-    if let Some(frame) = &mut position {
-        center_returned_profiles(regions.iter_mut().collect(), frame);
-    }
+    let recentered = position
+        .as_mut()
+        .is_some_and(|frame| center_returned_profiles(&mut regions, &mut [], frame));
     Ok(ExtrusionPlan::Regions {
         source_id: entity.id,
         profile_id: profile.id,
@@ -81,6 +82,7 @@ pub(super) fn lower(
         direction,
         depth,
         position,
+        recentered,
     })
 }
 
@@ -95,9 +97,20 @@ impl ExtrusionPlan {
                 direction,
                 depth,
                 position,
+                recentered,
                 ..
             } => {
                 let transform = super::extrusion_local_transform(direction, *depth);
+                if *recentered {
+                    // Compose Position with any local shear in f64 so a recentered
+                    // solid skips intermediate f32 shear rounding before placement.
+                    let combined = match (position, transform) {
+                        (Some(pos), Some(t)) => Some(pos * t),
+                        (Some(pos), None) => Some(*pos),
+                        (None, t) => t,
+                    };
+                    return extrude_regions(regions, *depth, combined);
+                }
                 let mut mesh = extrude_regions(regions, *depth, transform)?;
                 if let Some(position) = position {
                     apply_transform(&mut mesh, position);

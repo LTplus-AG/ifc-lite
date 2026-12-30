@@ -22,6 +22,7 @@ pub(crate) enum TaperedExtrusionPlan {
         direction: Vector3<f64>,
         depth: f64,
         position: Option<Matrix4<f64>>,
+        recentered: bool,
     },
 }
 
@@ -78,16 +79,17 @@ pub(super) fn lower(
             _ => None,
         };
 
-    if let Some(frame) = &mut position {
-        let ends = end_regions_opt.iter_mut().flatten();
-        center_returned_profiles(start_regions.iter_mut().chain(ends).collect(), frame);
-    }
+    let recentered = position.as_mut().is_some_and(|frame| {
+        let ends = end_regions_opt.as_deref_mut().unwrap_or_default();
+        center_returned_profiles(&mut start_regions, ends, frame)
+    });
     Ok(TaperedExtrusionPlan::Regions {
         start_regions,
         end_regions: end_regions_opt,
         direction,
         depth,
         position,
+        recentered,
     })
 }
 
@@ -99,6 +101,7 @@ impl TaperedExtrusionPlan {
             direction,
             depth,
             position,
+            recentered,
         } = self
         else {
             return Ok(Mesh::new());
@@ -112,6 +115,18 @@ impl TaperedExtrusionPlan {
         // at the far end, the right way up.
         let transform = extrusion_local_transform(direction, *depth);
         let downward = direction.z < 0.0;
+        // Compose Position with any local shear in f64 on recentered solids so
+        // intermediate f32 shear rounding cannot collapse a narrow far cap.
+        let (extrude_transform, post_position) = if *recentered {
+            let combined = match (position, transform) {
+                (Some(pos), Some(t)) => Some(pos * t),
+                (Some(pos), None) => Some(*pos),
+                (None, t) => t,
+            };
+            (combined, None)
+        } else {
+            (transform, *position)
+        };
 
         let mut mesh = match end_regions {
             Some(end_regions) => {
@@ -120,16 +135,19 @@ impl TaperedExtrusionPlan {
                     // The loft's Z = 0 profile, then its Z = depth one.
                     let (swept_from, swept_to) = if downward { (end, start) } else { (start, end) };
                     mesh.merge(&extrude_profile_lofted(
-                        swept_from, swept_to, *depth, transform,
+                        swept_from,
+                        swept_to,
+                        *depth,
+                        extrude_transform,
                     )?);
                 }
                 mesh
             }
-            None => extrude_regions(start_regions, *depth, transform)?,
+            None => extrude_regions(start_regions, *depth, extrude_transform)?,
         };
 
-        if let Some(pos) = position {
-            apply_transform(&mut mesh, pos);
+        if let Some(pos) = post_position {
+            apply_transform(&mut mesh, &pos);
         }
 
         Ok(mesh)

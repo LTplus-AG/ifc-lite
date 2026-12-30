@@ -316,7 +316,7 @@ impl GeometryRouter {
         let dir_sign = if dir_local.z >= 0.0 { 1.0 } else { -1.0 };
         let mut solid_pos = sweep::position(&solid, decoder)?;
         // The re-extrusion rounds to f32 like the solid's own mesh (#15208).
-        center_returned_profiles(vec![&mut profile], &mut solid_pos);
+        center_returned_profiles(std::slice::from_mut(&mut profile), &mut [], &mut solid_pos);
         Some(ExtrudedSolidInfo {
             profile,
             depth,

@@ -68,6 +68,7 @@ fn owned_oblique_holed_plan_replays_without_source_or_decoder() {
         direction,
         depth,
         position,
+        ..
     } = &plan
     else {
         panic!("nonempty holed source must have regions")
@@ -443,4 +444,57 @@ fn a_distant_region_does_not_erase_a_thin_near_one_15208() {
         assert!(low < high, "the region at {near} lost its width");
         assert!((high - low - width).abs() <= step, "{low}..{high}, drawn {width} wide");
     }
+}
+
+/// #15208: a recentered oblique extrusion must not suffer intermediate f32
+/// shear rounding before Position is applied; the far cap at
+/// [-8191, -8190.99951171875] must keep its two distinct edges.
+#[test]
+fn a_sheared_returned_profile_keeps_distinct_far_cap_edges_15208() {
+    for direction in ["(-3.,0.,4.)", "(-3.,0.,-4.)"] {
+        let source = format!(
+            "#1=IFCCARTESIANPOINT((5000.000244140625,0.5));
+#2=IFCAXIS2PLACEMENT2D(#1,$);
+#11=IFCRECTANGLEPROFILEDEF(.AREA.,$,#2,0.00048828125,1.);
+#12=IFCDIRECTION({direction});
+#13=IFCCARTESIANPOINT((-4998.,0.,0.));
+#14=IFCAXIS2PLACEMENT3D(#13,$,$);
+#15=IFCEXTRUDEDAREASOLID(#11,#14,#12,13655.);"
+        );
+        let mesh = owned_plan(&source).unwrap().evaluate().unwrap();
+        let far_x = || {
+            mesh.positions
+                .chunks_exact(3)
+                .filter(|p| p[2].abs() > 10_000.)
+                .map(|p| p[0])
+        };
+        let low = far_x().fold(f32::INFINITY, f32::min);
+        let high = far_x().fold(f32::NEG_INFINITY, f32::max);
+        assert!(low < high, "{direction}: far cap collapsed to {low}");
+        assert_eq!(low.to_bits(), (-8191.0_f32).to_bits(), "{direction}: low");
+        assert_eq!(
+            high.to_bits(),
+            (-8191.0_f32).next_up().to_bits(),
+            "{direction}: high"
+        );
+    }
+}
+
+/// #15208: a long orthogonal span must not suppress precision recovery on a
+/// narrow axis whose offset Position cancels.
+#[test]
+fn a_narrow_cancelled_axis_recovers_precision_beside_a_long_orthogonal_span_15208() {
+    let source = "#1=IFCCARTESIANPOINT((5000.,0.));
+#2=IFCAXIS2PLACEMENT2D(#1,$);
+#11=IFCRECTANGLEPROFILEDEF(.AREA.,$,#2,0.0002,5000.);
+#12=IFCDIRECTION((0.,0.,1.));
+#13=IFCCARTESIANPOINT((-5000.,0.,0.));
+#14=IFCAXIS2PLACEMENT3D(#13,$,$);
+#15=IFCEXTRUDEDAREASOLID(#11,#14,#12,1.);";
+    let mesh = owned_plan(source).unwrap().evaluate().unwrap();
+    let (min, max) = bounds(&mesh);
+    assert!(min[0] < max[0], "narrow cancelled X axis collapsed to {}", min[0]);
+    assert!((f64::from(min[0]) + 0.0001).abs() < 1e-6, "min_x={}", min[0]);
+    assert!((f64::from(max[0]) - 0.0001).abs() < 1e-6, "max_x={}", max[0]);
+    assert!((signed_volume(&mesh) - 1.0).abs() < 1e-4, "vol={}", signed_volume(&mesh));
 }

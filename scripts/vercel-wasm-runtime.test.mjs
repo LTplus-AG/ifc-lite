@@ -291,19 +291,23 @@ exit 0
   assert.match(missingWasm.stdout + missingWasm.stderr, /packages\/wasm\/pkg-solar\/ifc-lite-solar\.js/);
   assert.match(missingWasm.stdout, /packages\/wasm is missing required runtime artifacts; refusing to deploy/);
 
-  // 4. Restoring @ifc-lite/wasm and dropping tiles3d context binary alone fails the deploy.
+  // 4. Restoring @ifc-lite/wasm and dropping tiles3d context binary alone fails the deploy for both viewer filters.
   populateAllWasmRuntimeArtifacts();
   rmSync(join(root, 'packages/tiles3d/dist/metadata-wasm/ifc_lite_context_bg.wasm'));
-  const missingTilesBinary = run('bash', ['scripts/vercel-build.sh', '@ifc-lite/viewer...']);
-  assert.equal(missingTilesBinary.status, 1);
-  assert.match(missingTilesBinary.stdout, /missing or empty required tiles3d context runtime asset \(packages\/tiles3d\/dist\/metadata-wasm\/ifc_lite_context_bg\.wasm\); refusing to deploy/);
+  for (const filter of ['@ifc-lite/viewer...', '@ifc-lite/viewer-embed...']) {
+    const missingTilesBinary = run('bash', ['scripts/vercel-build.sh', filter]);
+    assert.equal(missingTilesBinary.status, 1, `${filter} must fail when tiles3d context binary is missing`);
+    assert.match(missingTilesBinary.stdout, /missing or empty required tiles3d context runtime asset \(packages\/tiles3d\/dist\/metadata-wasm\/ifc_lite_context_bg\.wasm\); refusing to deploy/);
+  }
 
-  // 5. Restoring the context binary and dropping tiles3d JS glue alone fails the deploy.
+  // 5. Restoring the context binary and dropping tiles3d JS glue alone fails the deploy for both viewer filters.
   write('packages/tiles3d/dist/metadata-wasm/ifc_lite_context_bg.wasm', WASM_HEADER);
   rmSync(join(root, 'packages/tiles3d/dist/metadata-wasm/ifc_lite_context.js'));
-  const missingTilesGlue = run('bash', ['scripts/vercel-build.sh', '@ifc-lite/viewer-embed...']);
-  assert.equal(missingTilesGlue.status, 1);
-  assert.match(missingTilesGlue.stdout, /missing or empty required tiles3d context runtime asset \(packages\/tiles3d\/dist\/metadata-wasm\/ifc_lite_context\.js\); refusing to deploy/);
+  for (const filter of ['@ifc-lite/viewer...', '@ifc-lite/viewer-embed...']) {
+    const missingTilesGlue = run('bash', ['scripts/vercel-build.sh', filter]);
+    assert.equal(missingTilesGlue.status, 1, `${filter} must fail when tiles3d context JS glue is missing`);
+    assert.match(missingTilesGlue.stdout, /missing or empty required tiles3d context runtime asset \(packages\/tiles3d\/dist\/metadata-wasm\/ifc_lite_context\.js\); refusing to deploy/);
+  }
 
   // 6. Removing the entire packages/tiles3d/dist directory still fails the deploy for both viewer filters.
   rmSync(join(root, 'packages/tiles3d/dist'), { recursive: true, force: true });

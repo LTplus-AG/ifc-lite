@@ -22,13 +22,14 @@ const VALUE_EDITS: ReadonlySet<Mutation['type']> = new Set([
 
 /**
  * The named value or set an edit writes and replays on its own; null for one that reaches further, as a rename does.
- * One with a `setOverlay` replays every value of its set. The deletion of a single quantity can do without: see `peerChangedSet`.
+ * A rebuilt unit edit masks a set but writes only its named property. A quantity deletion can shed its snapshot in `peerChangedSet`.
  */
 function ownPlace(mutation: Mutation): EditPlace | null {
   const { type, psetName: set, propName: name, attributeName } = mutation;
   if (type === 'SESSION_EDIT' && movedEntityOf(mutation) !== undefined) return { group: 'placement' };
   if (!VALUE_EDITS.has(type) || mutation.renamedPath || mutation.propertyRename || mutation.renameRemoval || mutation.rows) return null;
-  if (type !== 'UPDATE_ATTRIBUTE') return { group: type.includes('QUANTITY') ? 'quantity' : 'property', set, name: replayedRecord(mutation).setOverlay ? undefined : name };
+  if (type.includes('QUANTITY')) return { group: 'quantity', set, name: replayedRecord(mutation).setOverlay ? undefined : name };
+  if (type !== 'UPDATE_ATTRIBUTE') return { group: 'property', set, name };
   return attributeName && attributeName[0] !== '@' ? { group: 'attribute', name: plainName(attributeName) } : null;
 }
 

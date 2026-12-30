@@ -659,7 +659,7 @@ describe('mixed actions combining new elements with metadata after a rebuild (#1
 });
 
 describe('property unit changes and panel + whole-set mixes after a rebuild (#14874)', () => {
-  it('keeps an unsent sibling local through a unit undo and redo', async () => {
+  for (const local of [true, false]) it(`keeps a ${local ? 'carried' : 'peer'} sibling through unit undo and redo`, async () => {
     const room = await join();
     await room.rebuild(doc => {
       collab.setPropertyValue(doc, roomPath(WALL), 'Pset_Span', 'Span', { type: 'IfcLengthMeasure', value: 2 });
@@ -667,16 +667,19 @@ describe('property unit changes and panel + whole-set mixes after a rebuild (#14
     });
     const view = () => state().getMutationView(room.modelId)!;
     const width = () => view().getForEntity(room.id(WALL)).find(set => set.name === 'Pset_Span')?.properties.find(p => p.name === 'Width')?.value;
-    recordRun(state, room.modelId)([view().setProperty(room.id(WALL), 'Pset_Span', 'Width', 3, PropertyValueType.Real)]);
+    if (local) recordRun(state, room.modelId)([view().setProperty(room.id(WALL), 'Pset_Span', 'Width', 3, PropertyValueType.Real)]);
     recordModellingEdit(useViewerStore, room.modelId, (_methods, draft) => {
       draft.getMutationView().setProperty(room.id(WALL), 'Pset_Span', 'Span', 2, PropertyValueType.Real, 'm', false, 'IfcLengthMeasure');
     });
     const check = (unit: string | undefined) => {
       assert.equal(width(), 3);
-      assert.equal(room.propsOf(WALL)['Pset_Span.Width'].value, 1);
+      assert.equal(room.propsOf(WALL)['Pset_Span.Width'].value, local ? 1 : 3);
       assert.equal(room.propsOf(WALL)['Pset_Span.Span'].unit, unit);
     };
     await room.rebuild();
+    if (!local) room.peer(doc => {
+      collab.setPropertyValue(doc, roomPath(WALL), 'Pset_Span', 'Width', { type: 'IfcLengthMeasure', value: 3 });
+    });
     check('m');
     room.undo();
     check(undefined);

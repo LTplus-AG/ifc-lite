@@ -18,6 +18,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { RecordBodies } from '@/lib/authoring/record-bodies.js';
 import { pathForEntity } from '@/lib/collab/entity-paths.js';
 import { roomPlacementCarriers } from '@/lib/collab/placement-dependents.js';
+import { placementChange } from '@/lib/collab/placement-sweep.js';
 import { isFileRecordPath } from '@/lib/collab/room-hosted.js';
 import { liveCollabAttempt } from '@/lib/collab/session-attempt.js';
 import { withoutPlacement } from '@/lib/collab/unplaced-shape.js';
@@ -77,15 +78,23 @@ export function recordFrames(
     if (!queued || !isMove(queued)) continue;
     if (!carried || !isMove(move) || !near(queued, state.pendingMeshTranslations?.get(key(wall)) ?? STILL)) return null;
   }
+  const session = state.collabSession, path = pathForEntity(store, wall);
+  const api = attempt?.apis?.placement;
+  // A meshless wall has no centre to turn about. The renderer may have
+  // applied only the translation, or nothing at all for a turn in place.
+  if (api && session && path) {
+    const current = api.getEntityPlacement(session.doc, path);
+    const baseline = api.getPlacementBaseline(session.doc, path);
+    if (current && baseline && placementChange(baseline, current, move, yaw)?.yaw) return null;
+  }
   if (!isMove(move) && !yaw && !turn?.angle) return identity;
 
-  const session = state.collabSession, path = pathForEntity(store, wall);
   if (!session || !path || storeyId === undefined
     || !/^IFCWALL(STANDARDCASE|ELEMENTEDCASE)?$/i.test(bodies.typeOf(wall) ?? '') || !bodies.isExact(wall)) return null;
   const origin = bodies.originOf(wall, storeyId), placement = bodies.recordedPlacement(wall, storeyId);
   if (!origin || !placement) return null;
   const recorded = placement.yaw;
-  let start = attempt?.apis?.placement.getPlacementPoint(session.doc, path);
+  let start = api?.getPlacementPoint(session.doc, path);
   // A meshless file wall can have a translation but no published pivot. Its
   // unchanged IFC placement still gives the baseline. A room-drawn placement
   // may already include the move, and a turn always needs the shared pivot.

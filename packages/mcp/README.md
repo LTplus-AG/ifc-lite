@@ -550,12 +550,15 @@ palette. Reads, selection inspection and palette discovery are available initial
   unknown id or an already answered call is ignored. Calls time out after
   120 s (`TIMEOUT`, and the tab gets a `cancel`); closing the socket fails all
   pending calls.
-- **No tab.** No `tab_*` tool is listed (except `tab_ui_events` while it
-  still holds clicks from a tab that went away), and a call to one fails at
-  once with `VIEWER_NOT_CONNECTED`. `notifications/tools/list_changed` is sent when
-  the listed tools can change: on connect, disconnect, replacement, and an
-  `update` that actually changes the effective permission or the tool list. At
-  most one is sent per 200 ms; no-op updates send none.
+- **No tab.** Before pairing and after disconnect, the static viewer `tab_*`
+  catalog (plus `tab_show_ui`, and `tab_ui_events` while it still holds clicks
+  from a tab that went away) stays discoverable in `tools/list` (filtered by
+  `--read-only`), while calling any `tab_*` tool without a paired tab fails at
+  once with `VIEWER_NOT_CONNECTED` (`Viewer not connected`).
+  `notifications/tools/list_changed` is sent when the listed tools can change:
+  on connect, disconnect, replacement, and an `update` that actually changes
+  the effective permission or the tool list. At most one is sent per 200 ms;
+  no-op updates send none.
 - **Quiet logs.** Repeated stderr lines of one kind (refused connections,
   wrong codes, stray frames) are written once, then summarised as "N more ..."
   every 10 s.

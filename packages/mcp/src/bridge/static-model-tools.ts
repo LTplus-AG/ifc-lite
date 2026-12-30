@@ -264,7 +264,14 @@ export const STATIC_MODEL_BRIDGE_TOOLS: readonly BridgeToolDescriptor[] = [
   {
     name: 'bsdd_match',
     description: 'Suggest matching bSDD classes for an entity in the loaded model.',
-    inputSchema: ENTITY_REF_SCHEMA,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        global_id: { type: 'string', description: 'IFC GlobalId. Either this or express_id is required.' },
+        express_id: { type: 'integer', description: 'STEP express id. Either this or global_id is required.' },
+        model_id: { type: 'string', description: 'Optional when only one model is loaded.' },
+      },
+    },
     readOnly: true,
   },
   {

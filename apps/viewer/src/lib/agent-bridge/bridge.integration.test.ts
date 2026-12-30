@@ -30,7 +30,7 @@ import { configureMutationView } from '@/utils/configureMutationView';
 import { registerAgentCommandHost } from './command-host';
 import { paletteSurfaceCommands } from '@/components/viewer/surface-commands';
 import { VIEWER_COMMAND_SPECS } from '@/lib/agent-tools/viewer-command-tools';
-import { MAIN_VIEWER_EDIT_TOOLS, MAIN_VIEWER_TOOL_ALLOWLIST } from '@/lib/agent-tools/main-viewer';
+import { MAIN_VIEWER_EDIT_TOOLS, MAIN_VIEWER_TOOL_ALLOWLIST, mainViewerToolDefinitions } from '@/lib/agent-tools/main-viewer';
 import { useAgentChangeLabels } from '@/lib/changes/agent-change-labels';
 import type { WebSocketConstructor, WebSocketLike } from './client';
 import { connectAgentBridge, disconnectAgentBridge, sendAgentUiEvent, setAgentBridgePermission } from './session';
@@ -150,13 +150,31 @@ describe('viewer tab <-> real MCP bridge, end to end (#9523)', () => {
   });
 
   it('pairs read-only, lists read and command-discovery tools (the edit tools stay hidden), and answers real calls from the live store including unsaved edits', async () => {
-    const before = (await mcp.request('tools/list')).tools as { name: string }[];
+    const before = (await mcp.request('tools/list')).tools as {
+      name: string;
+      inputSchema: { properties?: Record<string, Record<string, unknown>>; required?: string[] };
+    }[];
     assert.equal(before[0].name, 'bridge_status');
+    const expectedDefinitions = mainViewerToolDefinitions();
     assert.deepEqual(
       before.slice(1).map((tool) => tool.name).sort(),
-      ['tab_show_ui', ...[...MAIN_VIEWER_TOOL_ALLOWLIST, ...MAIN_VIEWER_EDIT_TOOLS, ...Object.keys(VIEWER_COMMAND_SPECS)].map((name) => `tab_${name}`)].sort(),
+      ['tab_show_ui', ...expectedDefinitions.map((tool) => `tab_${tool.name}`)].sort(),
       'no tab yet: bridge_status plus statically registered viewer tab_* tools',
     );
+    const beforeByName = new Map(before.map((tool) => [tool.name, tool]));
+    for (const expected of expectedDefinitions) {
+      const staticSchema = beforeByName.get(`tab_${expected.name}`)?.inputSchema;
+      assert.ok(staticSchema, `missing static schema for tab_${expected.name}`);
+      const staticProps = staticSchema.properties ?? {};
+      const expectedProps: Record<string, { type?: unknown; enum?: unknown; minimum?: unknown; maximum?: unknown }> = expected.inputSchema.properties;
+      assert.deepEqual(Object.keys(staticProps).sort(), Object.keys(expectedProps).sort(), `parameter keys match for tab_${expected.name}`);
+      assert.deepEqual([...(staticSchema.required ?? [])].sort(), [...(expected.inputSchema.required ?? [])].sort(), `required fields match for tab_${expected.name}`);
+      for (const [param, spec] of Object.entries(expectedProps)) {
+        for (const key of ['type', 'enum', 'minimum', 'maximum'] as const) {
+          assert.deepEqual(staticProps[param]?.[key], spec[key], `tab_${expected.name}.${param}.${key} matches viewer schema`);
+        }
+      }
+    }
 
     const bim = createBimContext({ backend: new LocalBackend(useViewerStore) });
     connectAgentBridge({ port: running.bridge.port, code: running.bridge.pairingCode(), bim, WebSocket: originWebSocket(VIEWER_ORIGIN) });

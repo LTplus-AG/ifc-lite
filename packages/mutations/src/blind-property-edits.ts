@@ -10,7 +10,7 @@
  */
 
 import type { PropertySet } from '@ifc-lite/data';
-import { attached, liveJournal } from './detached-sets.js';
+import { attached, liveJournal, recordId } from './detached-sets.js';
 import { historyForEntity, historyForMemberBefore } from './indexed-mutation-history.js';
 import { withLaterSets } from './later-sets.js';
 import { readPropertyMutation, type PropertyOverlayContext } from './property-overlay-ops.js';
@@ -63,7 +63,7 @@ const propertyOperations = new Set<Mutation['type']>([
 ]);
 
 /** The state of one element that `refuseBlindEdits` reads. */
-type Rows = Pick<PropertyOverlayContext, 'propertyMutations' | 'propertyTargets' | 'propertyKeysByEntity' | 'deletedPsets' | 'newPsets' | 'detachedSets'> & {
+type Rows = Pick<PropertyOverlayContext, 'propertyMutations' | 'propertyTargets' | 'propertyKeysByEntity' | 'deletedPsets' | 'deletedPsetRecords' | 'newPsets' | 'detachedSets'> & {
   blindPropertyEntities?: ReadonlySet<number>;
   mutationHistory?: Mutation[];
 };
@@ -152,9 +152,14 @@ export function refuseBlindEdits(
     if (renamedFrom === undefined || (lazy && !blindRename)) continue;
     // A blind set rename moved none of the file's other properties; later deletes/detaches cannot retroactively move them.
     const seen = blindRename ? undefined : new Set(rowsOf(renamedFrom).map(([member]) => member));
+    const bound = blindRename ? undefined : ctx.deletedPsetRecords?.get(entityId)?.get(renamedFrom);
     const ignored = blindDetached?.length ? new Set(blindDetached) : undefined;
     const sources = blindRename ? base.filter(set => !set.predefined && !(ignored && set.globalId && ignored.has(set.globalId))) : ordinary;
-    if (masked(renamedFrom) && sources.some(set => set.name === renamedFrom && set.properties.some(property => !seen?.has(property.name)))) {
+    if (masked(renamedFrom) && sources.some(set => {
+      if (set.name !== renamedFrom) return false;
+      const id = recordId(set);
+      return !(id !== undefined && bound?.has(id)) && set.properties.some(property => !seen?.has(property.name));
+    })) {
       refuseRename(`"${renamedFrom}"`, 'so the set\'s other properties were not renamed');
     }
     if (ordinaryNames.has(name) && !masked(name)) refuseRename(`"${renamedFrom}"`, `and the file has a set "${name}" too`);

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Property } from '@ifc-lite/data';
+import { isBaseSetMasked } from './deleted-set-records.js';
 import {
   createPropertySetOverlay, deletePropertySetOverlay, readPropertiesForEntity,
   readPropertyMutation, readPropertyValue, removePropertyOverlay, writePropertyOverlay, type PropertyOverlayContext,
@@ -52,7 +53,7 @@ export function renamePropertyOverlay(
   const { source, property, base, find } = resolved;
   const renamedPath = { from: { ...from }, to: { ...to }, operation };
   const target = find(to.psetName);
-  const baseSets = ctx.deletedPsets.has(`${id}:${source.name}`) ? [] : base.filter(set => set.name === source.name && !set.predefined);
+  const baseSets = base.filter(set => set.name === source.name && !set.predefined && !isBaseSetMasked(ctx.deletedPsets, ctx.deletedPsetRecords, id, set));
   const sourceHiddenIds = baseSets.length
     ? hiddenIdsForSet(id, source.name, ctx.propertyKeysByEntity, ctx.propertyMutations)
     : undefined;

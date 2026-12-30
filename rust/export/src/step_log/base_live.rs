@@ -82,6 +82,23 @@ impl BaseSets<'_, '_> {
         own.contains(&id) || related.iter().any(|&(set, _)| set == id)
     }
 
+    /// Live `IfcElementQuantity` record IDs currently attached to `owner` under `name`.
+    pub(crate) fn live_qset_ids(&mut self, o: &Overlay, owner: u32, name: &str) -> Vec<u32> {
+        let Some((ty, attrs)) = self.live(o, owner) else { return Vec::new() };
+        let (own, related) = self.property_set_attachments(o, owner, &ty, &attrs);
+        let mut ids = Vec::new();
+        for qid in own.into_iter().chain(related.into_iter().map(|(set, _)| set)) {
+            if ids.contains(&qid) { continue; }
+            if self.live(o, qid).is_some_and(|(qty, qattrs)| {
+                qty == "IFCELEMENTQUANTITY"
+                    && qattrs.get(slot::IfcElementQuantity::NAME.index()).and_then(JsVal::as_str) == Some(name)
+            }) {
+                ids.push(qid);
+            }
+        }
+        ids
+    }
+
     /// `effectiveMetadataRecord`: record `id` (UPPER class, attributes) as the
     /// view reads it now, `None` once deleted or unreadable.
     pub(crate) fn live(&self, o: &Overlay, id: u32) -> Option<(String, Vec<JsVal>)> {
@@ -248,7 +265,7 @@ impl BaseSets<'_, '_> {
                 }
             }
             if !properties.is_empty() {
-                out.push(PSet { name, global_id, properties });
+                out.push(PSet { name, global_id, source: Some(pid), properties });
             }
         }
         out

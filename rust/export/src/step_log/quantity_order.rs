@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Preserve the order of like-named quantity sets on a shared relation (#14625, #15056).
 
-use super::{HashSet, QSet, QuantityCopy, SourceSet, Unwritable};
+use super::{HashSet, Overlay, QSet, QuantityCopy, SourceSet, Unwritable};
 
 /// Which of the sets the log gave `name` an edit under it is about, where no set of
 /// the file claims it: the first one with the quantity, or else the first one.
-pub(super) fn renamed_claimant(sources: &[SourceSet], name: &str, quantity: &str) -> Option<u32> {
-    let mut named = sources.iter().filter(|s| s.renamed && s.name == name);
+pub(super) fn renamed_claimant(overlay: &Overlay, entity: u32, sources: &[SourceSet], name: &str, quantity: &str) -> Option<u32> {
+    let mut named = sources
+        .iter()
+        .filter(|s| s.renamed && !s.deleted && !overlay.is_qset_deleted(entity, &s.name, Some(s.id)) && s.name == name);
     let first = named.clone().next()?;
     Some(
         named
@@ -19,14 +21,16 @@ pub(super) fn renamed_claimant(sources: &[SourceSet], name: &str, quantity: &str
 /// The set an edit under `name` is about: the base has file names,
 /// and gives a member to the first set of that name that has it.
 pub(super) fn claimant(
+    overlay: &Overlay,
+    entity: u32,
     base: &[QSet],
     sources: &[SourceSet],
     name: &str,
     quantity: &str,
 ) -> Option<u32> {
-    let mut named = base.iter().filter(|s| s.name == name);
+    let mut named = base.iter().filter(|s| s.name == name && !overlay.is_qset_deleted(entity, &s.name, s.source));
     let Some(first) = named.clone().next() else {
-        return renamed_claimant(sources, name, quantity);
+        return renamed_claimant(overlay, entity, sources, name, quantity);
     };
     named
         .find(|s| s.quantities.iter().any(|q| q.name == quantity))

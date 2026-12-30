@@ -110,7 +110,11 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         let type_owner = pass.type_of(entity).is_some_and(|t| is_type_class(&t));
         let owned = if type_owner { type_owned_ids(pass, entity)? } else { Vec::new() };
         let mut sorted = Offers::sort(pass, &index, entity, &names, &owned);
-        let sets = base.psets(&pass.overlay, entity);
+        let sets: Vec<PSet> = base
+            .psets(&pass.overlay, entity)
+            .into_iter()
+            .filter(|set| set.source.is_none_or(|id| !sorted.is_kept_restored(id)))
+            .collect();
         let (base_sets, live, unwritable) = live_set_members(pass, base, entity, sets, &sorted.sources);
         let namesakes = namesake_sources(pass, entity, &sorted.sources, &base_sets);
         let relevant: Vec<PSet> =

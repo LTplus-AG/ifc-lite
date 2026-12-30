@@ -217,7 +217,7 @@ as Berlin at 500 m, the panel offers the worldwide source instead. The [privacy 
 
 ### Site plan
 
-Outside Switzerland, **Site plan** also draws a 2D plan of streets, water,
+Outside Switzerland, **Site plan** also draws a 2D plan of streets, railways, water,
 bridges, trees and vegetation around the site, with a cross at the project centre. The plan
 is a drawing in the panel. On loaded terrain its roads are also drawn in 3D, as described
 below; its other layers stay in the plan. In the Netherlands and Helsinki it also draws
@@ -245,6 +245,11 @@ could not be worked out is named with **Try again**. The Dutch layers need the
 datum grid of their coordinate system. When it does not download they are left out and say
 why, because they would lie beside their true position. The plan carries no measured heights
 and casts no shadows.
+
+**Railways** shows mapped train tracks, trams, metro and light rail as dashed
+lines from OpenFreeMap. The plan includes bridges and tunnels in projection.
+The lines have no surveyed heights and stay in the plan. An empty layer
+means the tiles supplied no usable tracks in the requested area.
 
 With terrain loaded, the plan's roads are also drawn on it in 3D: dark grey on
 a plain ground, light with a dark edge on aerial images. Borders between neighbouring road areas,

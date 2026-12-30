@@ -323,6 +323,7 @@ export const pack20En = {
   'siteContext.plan.building': 'Building outlines',
   'siteContext.plan.water': 'Water',
   'siteContext.plan.road': 'Roads',
+  'siteContext.plan.rail': 'Railways',
   'siteContext.plan.bridge': 'Bridges',
   'siteContext.plan.tree': 'Tree locations',
   'siteContext.plan.vegetation': 'Vegetation',

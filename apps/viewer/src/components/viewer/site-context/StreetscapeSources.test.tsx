@@ -129,6 +129,7 @@ test('each area is filled by itself with its own holes, then the outlines withou
   const drawn: string[] = [];
   t.mock.method(HTMLCanvasElement.prototype, 'getContext', () => ({
     fillRect() {},
+    setLineDash(pattern: number[]) { drawn.push('dash ' + pattern.join(',')); },
     stroke({ rings, points }: Path) { drawn.push(`stroke ${rings} rings, ${points} points`); },
     fill({ rings, points }: Path, rule: string) { drawn.push(`fill ${rings} rings, ${points} points, ${rule}`); },
   }));
@@ -145,6 +146,8 @@ test('each area is filled by itself with its own holes, then the outlines withou
         { id: 'arm cut off by a tile', geometry: { type: 'Polygon', coordinates: [square(0, 0.5)] }, outline: [[[0, 0], [0.5, 0], [0.5, 0.5]]] },
         { id: 'pond with an island', geometry: { type: 'Polygon', coordinates: [square(0.1, 0.9), square(0.4, 0.6)] } },
       ] },
+      { kind: 'rail', status: 'received', reasons: [], attribution: [],
+        features: [{ id: 'tram', geometry: { type: 'LineString', coordinates: [[0, 0], [1, 1]] } }] },
       { kind: 'tree', status: 'received', reasons: [], attribution: [], features: [{ id: 'oak', geometry: { type: 'Point', coordinates: [0.5, 0.5] } }] },
     ],
   }} />);
@@ -152,6 +155,7 @@ test('each area is filled by itself with its own holes, then the outlines withou
     'fill 1 rings, 5 points, evenodd', 'fill 1 rings, 4 points, evenodd', 'stroke 1 rings, 5 points', 'stroke 1 rings, 4 points',
     'fill 1 rings, 5 points, evenodd', 'fill 2 rings, 10 points, evenodd',
     'stroke 0 rings, 3 points', 'stroke 0 rings, 3 points', 'stroke 2 rings, 10 points',
+    'dash 7,4', 'stroke 0 rings, 2 points', 'dash ',
     'fill 1 rings, 0 points, evenodd', 'stroke 1 rings, 0 points',
   ]);
 });

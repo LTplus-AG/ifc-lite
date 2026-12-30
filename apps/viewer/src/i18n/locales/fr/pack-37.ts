@@ -347,6 +347,7 @@ export const pack37Fr = {
   "siteContext.plan.loadFailed": "Le plan de situation n’a pas pu être chargé.",
   "siteContext.plan.partial": "{layer} · {count} · Couverture partielle",
   "siteContext.plan.road": "Routes",
+  "siteContext.plan.rail": "Voies ferrées",
   "siteContext.plan.sources": "Le chargement du plan de situation envoie un rectangle autour du site, placé sur une grille d’au moins 100 m, à :",
   "siteContext.plan.summary": "Plan de situation · nord en haut · largeur de {width} m",
   "siteContext.plan.tree": "Emplacements des arbres",

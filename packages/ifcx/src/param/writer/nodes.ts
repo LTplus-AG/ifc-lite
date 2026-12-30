@@ -71,6 +71,7 @@ export function recordedMaterials(records: Readonly<Record<string, unknown>>): M
 export interface DerivedRecord {
   inputsHash: string;
   sourceHash: string;
+  bakeProfileDigest: string;
   /** Digest of the definition and, by table, of the data packages it pins. */
   definition: string;
   packages?: Readonly<Record<string, string>>;
@@ -87,7 +88,7 @@ export interface DerivedRecord {
 /** The value of `ifcxparam::derived` on an occurrence of release 1.0. */
 export function derivedRecord({ definition, packages = {}, handedness, ports, ...record }: DerivedRecord): Record<string, unknown> {
   return {
-    inputsHash: record.inputsHash, sourceHash: record.sourceHash,
+    inputsHash: record.inputsHash, sourceHash: record.sourceHash, bakeProfileDigest: record.bakeProfileDigest,
     ...(handedness && { context: { handedness } }),
     dependencies: { definition, uses: {}, packages },
     outputDigest: record.outputDigest,

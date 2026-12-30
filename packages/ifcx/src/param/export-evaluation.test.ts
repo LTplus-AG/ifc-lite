@@ -38,7 +38,7 @@ it('asks once for each set of values, with the packages that the record names an
   const asked = evaluator(catalog);
   const { elements, issues } = await readEvaluatedExportScene([catalog], asked);
   assert.equal(asked.requests.length, 3);
-  for (const { representations } of asked.requests) assert.deepEqual(representations, ['Body', 'Clearance']);
+  assert.deepEqual(asked.requests.map(({ representations }) => representations), [['Body', 'Clearance'], ['Body', 'Clearance'], ['Body']]);
   assert.deepEqual(asked.requests.map(({ documents }) => documents.map(json => JSON.parse(json).id)), [[], [], ['example.org/pipe/copper-elbow-dims']]);
   assert.deepEqual(asked.requests.map(({ values }) => values.width), [0.6, 0.5, undefined]);
   for (const { meshes, path } of elements) assert.equal(meshes.find(({ name }) => name === 'Body')!.solids?.length, 1, path);
@@ -282,4 +282,29 @@ it('keeps the record context in the evaluation key and refuses a malformed stamp
   const { issues } = await readEvaluatedExportScene([file], asked);
   assert.deepEqual(asked.requests.filter(r => r.values.width === 0.6).map(r => r.handedness), ['normal', 'mirrored']);
   assert.ok(issues.some(issue => issue.path === third.path && issue.message.includes('Invalid derived record at /context')));
+});
+
+it('ifcx-param#95 excludes only the occurrence with a missing, malformed or mismatched profile stamp', async () => {
+  for (const stamp of [undefined, 'malformed', `sha256-${'0'.repeat(64)}`]) {
+    const file = structuredClone(catalog);
+    const target = nodeOf(file, 'Basin_3');
+    if (stamp === undefined) Reflect.deleteProperty(recordOf(target), 'bakeProfileDigest');
+    else Object.assign(recordOf(target), { bakeProfileDigest: stamp });
+    const asked = evaluator(file);
+    for (const scene of [readExportScene([file]), await readEvaluatedExportScene([file], asked)]) {
+      assert.deepEqual(scene.elements.filter(e => e.fault).map(e => [e.path, e.fault?.code]), [[target.path, 'instanceStatus']]);
+      assert.match(scene.elements.find(e => e.path === target.path)!.fault!.message, /bake profile/);
+    }
+    assert.deepEqual(asked.requests.map(r => r.values.width), [0.6, undefined]);
+  }
+});
+
+it('ifcx-param#95 defaults an absent project profile to Body and checks each definition before dispatch', async () => {
+  const file = structuredClone(catalog);
+  const project = file.data.find(node => node.attributes?.['ifcxparam::bakeProfile'])!;
+  delete project.attributes!['ifcxparam::bakeProfile'];
+  const asked = evaluator(file);
+  const scene = await readEvaluatedExportScene([file], asked);
+  assert.deepEqual(scene.elements.filter(e => e.fault).map(e => e.name), ['Basin_1', 'Basin_2', 'Basin_3']);
+  assert.deepEqual(asked.requests.map(r => r.representations), [['Body']]);
 });

@@ -136,7 +136,7 @@ export async function bakeOccurrence(scene: DraftScene, path: string, documents:
   if (unsupported) throw new CarrierError('unverified', path);
   const { inputsHash, values } = hashInputs(attributes, embedded, typedOwn);
   const bake = bakeDefinition(embedded);
-  const { effective, profile, ambiguous } = effectiveProfile(bake, projectContext(composed).get(node), path);
+  const { effective, profile, ambiguous, bakeProfileDigest } = effectiveProfile(bake, projectContext(composed).get(node), path);
   if (ambiguous) throw new CarrierError('profileConflict', path);
 
   const evaluated = await documents.run(host => host.values({ definition: json, file, values, profile }));
@@ -148,6 +148,9 @@ export async function bakeOccurrence(scene: DraftScene, path: string, documents:
   if (drawn.status !== 'ok') throw failure(path, drawn);
   if (drawn.sourceHash !== evaluated.sourceHash) {
     throw new ParamWriteError(`${path}: the evaluator and the kernel read different values. Are they of one release of ifcx-param?`, 'sourceHash');
+  }
+  if (drawn.bakeProfileDigest !== undefined && drawn.bakeProfileDigest !== bakeProfileDigest) {
+    throw new ParamWriteError(`${path}: the kernel used a different bake profile`, 'profile');
   }
   const names = drawn.meshes.map(mesh => mesh.name);
   if (!matchesProfile(names, effective) || !matchesRecordedOutputs(names, drawn.records)) {
@@ -185,7 +188,7 @@ export async function bakeOccurrence(scene: DraftScene, path: string, documents:
     attributes: {
       ...Object.fromEntries(properties), ...(ifc && { 'ifcxparam::ifc': { occurrence: ifc } }),
       [PARAM_DERIVED]: derivedRecord({
-        inputsHash, sourceHash: evaluated.sourceHash, definition: pin.digest, packages, outputDigest,
+        inputsHash, sourceHash: evaluated.sourceHash, bakeProfileDigest, definition: pin.digest, packages, outputDigest,
         ...(definition.readsHandedness && { handedness: 'normal' }), ...(bake.ports && { ports: evaluated.ports ?? {} }),
         evaluator: documents.host.id, language: definition.language,
       }),

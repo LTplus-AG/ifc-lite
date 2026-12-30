@@ -113,7 +113,7 @@ it('ifcx-param#95 places an occurrence with its type, its values, its bake and w
     [ATTR.CLASS]: ifcClass('IfcFurniture'), 'bsi::ifc::prop::Name': 'Shelf', [key('width')]: 0.9, 'org.example::prop::Width': 0.9,
     [ATTR.TRANSFORM]: { transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [10, 0, 0, 1]] },
   });
-  assert.deepEqual(Object.keys(derived as object).sort(), ['dependencies', 'evaluator', 'inputsHash', 'language', 'outputDigest', 'sourceHash']);
+  assert.deepEqual(Object.keys(derived as object).sort(), ['bakeProfileDigest', 'dependencies', 'evaluator', 'inputsHash', 'language', 'outputDigest', 'sourceHash']);
   const oak = nodeOf(result, type!)!.attributes![key('finish')] as { ref: string };
   assert.deepEqual(nodeOf(result, type!)!.attributes, {
     [ATTR.CLASS]: ifcClass('IfcFurniture'), 'ifcxparam::ref': { definition: NAME, digest: documentDigest(SHELF) },
@@ -268,6 +268,7 @@ it('ifcx-param#95 writes nothing when the evaluator and the kernel do not agree,
       return { ...result, ...change };
     } },
   });
+  await assert.rejects(apply({}, [PLACE], evaluator({ bakeProfileDigest: documentDigest('different') })), refused(0, /different bake profile/));
   await assert.rejects(apply({}, [PLACE], evaluator({ sourceHash: documentDigest('other') })), refused(0, /one release of ifcx-param/));
   await assert.rejects(apply({}, [PLACE], evaluator({ meshes: [], records: {} })), refused(0, /no visible body/));
   await assert.rejects(apply({}, [PLACE], evaluator({ status: 'pending', message: 'fuel', code: 'limitFuel' })), refused(0, /within the limits/));

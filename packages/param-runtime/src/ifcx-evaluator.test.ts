@@ -54,7 +54,7 @@ test('#13035 uses a single lazy worker, transferring local mesh buffers and reta
       const width = JSON.parse(nodes).width;
       if (width === 2) return { status: 'evaluation-error', message: 'Bad input', code: 'range', path: '#/width', at: '#/ops/3' };
       return {
-        status: 'ok', sourceHash: 'test-hash', records: { width },
+        status: 'ok', sourceHash: 'test-hash', bakeProfileDigest: 'profile-hash', records: { width },
         children: [{ name: 'Body', path: 'body', outputDigest: 'mesh-digest', invisible: false,
           mesh: { positions: new Float64Array([0, 0, 0, width, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) } }],
       };
@@ -76,6 +76,7 @@ test('#13035 uses a single lazy worker, transferring local mesh buffers and reta
       [FILE, undefined].map(open => [open, ['definitionDigest', 'nodesJson', 'path', 'profile']]), 'the documents are sent once');
     assert.equal(success.status, 'ok');
     assert.equal(success.sourceHash, 'test-hash');
+    assert.equal(success.bakeProfileDigest, 'profile-hash');
     assert.deepEqual(success.records, { width: 1 });
     assert.deepEqual(success.meshes, [{
       name: 'Body', invisible: false, positions: new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]),

@@ -25,7 +25,8 @@ const isOneOf = (words: string): Test => {
 };
 const isDigest: Test = value => typeof value === 'string' && /^sha256-[0-9a-f]{64}$/.test(value);
 
-const token = (name: string) => name.replaceAll('~', '~0').replaceAll('/', '~1');
+/** One name as a part of a JSON Pointer. */
+export const pointerToken = (name: string) => name.replaceAll('~', '~0').replaceAll('/', '~1');
 
 /** The first member of `record` in name order that is missing, unknown or fails its test. */
 function firstFault(
@@ -48,11 +49,14 @@ const DEPENDENCIES: Record<string, Test> = {
   meshes: value => isListOf(isDigest)(value) && (value as unknown[]).length > 0
     && new Set(value as unknown[]).size === (value as unknown[]).length,
 };
+/** The language of the records this reader knows. */
+export const RECORD_LANGUAGE = 'ifcx-param/1.0';
 const HANDEDNESS = isOneOf('normal mirrored');
 
 /** The members of an occurrence's record of release 1.0. A member of a later release, such as `cuts`, is an error in
- * it, and so is `bakeProfileDigest`, which ifcx-param has not defined yet. `checkPorts` reads the two port members. */
+ * it. `checkPorts` reads the two port members. */
 const DERIVED: Record<string, Test> = {
+  bakeProfileDigest: isDigest,
   inputsHash: isDigest,
   sourceHash: isDigest,
   dependencies: value => isObject(value)
@@ -72,7 +76,7 @@ const DERIVED: Record<string, Test> = {
  */
 export function checkDerivedRecord(record: Record<string, unknown>): DerivedFault | undefined {
   const member = firstFault(record, DERIVED);
-  return member === undefined ? undefined : { code: 'invalidStamp', pointer: `/${token(member)}` };
+  return member === undefined ? undefined : { code: 'invalidStamp', pointer: `/${pointerToken(member)}` };
 }
 
 const square = (a: readonly number[], b: readonly number[]) => (a[0] * b[0] + a[1] * b[1]) + a[2] * b[2];
@@ -129,13 +133,13 @@ export function checkPorts(record: Record<string, unknown>): DerivedFault | unde
   const ports = paramRecord(record.ports);
   if (!ports) return { code: 'portShape', pointer: '/ports' };
   for (const id of Object.keys(ports).sort()) {
-    const pointer = `/ports/${token(id)}`;
+    const pointer = `/ports/${pointerToken(id)}`;
     const port = paramRecord(ports[id]);
     if (!port) return { code: 'portShape', pointer };
     const cable = port.domain === 'CABLE';
     const member = firstFault(port, cable ? CABLE_PORT : PORT,
       ['domain', 'flow', 'frame', ...(!cable || Object.hasOwn(port, 'height') ? ['size'] : [])]);
-    if (member !== undefined) return { code: 'portShape', pointer: `${pointer}/${token(member)}` };
+    if (member !== undefined) return { code: 'portShape', pointer: `${pointer}/${pointerToken(member)}` };
   }
   try {
     return sha256Digest(jcsCanonicalBytes({ v: 'ifcx-param-ports/1', ports })) === record.portsDigest ? undefined : badDigest;

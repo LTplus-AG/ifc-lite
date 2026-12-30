@@ -43,6 +43,8 @@ export { applyParamDraftOps, ParamDraftError } from './param/writer/draft-ops.js
 export type { ParamDraftContent, ParamDraftOp, ParamDraftResult, ParamInputs, ParamPoint } from './param/writer/draft-ops.js';
 export { viewParamDraft, type ParamDraftObject, type ParamDraftStorey, type ParamDraftView } from './param/writer/draft-view.js';
 export type { ParamFailure, ParamValues, ParamWriterHost, ValuesRequest as ParamValuesRequest } from './param/writer/bake-occurrence.js';
+export type { MissingMaterial } from './param/missing-materials.js';
+export { bakeProfileDigest } from './param/bake-profile.js';
 export { storedBakeDiagnostics } from './param/stored-bake-diagnostics.js';
 export { EXPORTED_VALUES_PREFIX, isQuantityProperty } from './integer-json-constants.js';
 export { parseUserKey } from './user-key.js';

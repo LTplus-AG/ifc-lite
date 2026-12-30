@@ -334,8 +334,10 @@ export function retainParametricScene(
           valuesJson: jcsCanonicalString(values), profile: [...profile], occurrence: { expressId, node, scene },
         }));
         if (result.status !== 'ok') return result;
-        const outputDigest = paramRecord(node.attributes.get(PARAM_DERIVED))?.outputDigest;
-        const profileChanged = !matchesProfile(Object.keys(paramRecord(outputDigest) ?? {}), effective);
+        const stamp = paramRecord(node.attributes.get(PARAM_DERIVED));
+        const outputDigest = stamp?.outputDigest;
+        const profileChanged = (stamp?.bakeProfileDigest !== undefined && stamp.bakeProfileDigest !== effective.digest)
+          || !matchesProfile(Object.keys(paramRecord(outputDigest) ?? {}), effective);
         if (!matchesEvaluationProfile(result, effective, profileChanged)) {
           return { status: 'failed', code: 'profile', message: 'Evaluated outputs do not match the effective bake profile' };
         }

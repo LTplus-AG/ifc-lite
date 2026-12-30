@@ -20,7 +20,7 @@ import { resolveModel } from './util.js';
 
 /** The arguments this server adds to the package's own. */
 export const DOCUMENT_ARGUMENTS = {
-  model_id: { type: 'string', description: 'The open IFCX model to look in. Needed when several models are open.' },
+  model_id: { type: 'string', description: 'IFCX model to search. Required if several models are open.' },
   draft_id: { type: 'string', description: 'A draft layer to look in instead. Give `model_id` too to use both.' },
 } as const;
 

@@ -3,12 +3,15 @@ import { uuidV5 } from '@ifc-lite/encoding';
 import { ATTR, type ComposedNode } from '../types.js';
 import { CarrierError, PARAM_BAKED, PARAM_REF, paramRecord, sha256Digest } from './inputs-hash.js';
 import { jcsCanonicalBytes, jcsCanonicalString } from './jcs.js';
+import { RECORD_LANGUAGE } from './derived-record.js';
 import { PRESENTATION, representationName } from './evaluated-meshes.js';
 import { IDENTITY_NAMESPACE } from './generated-use.js';
 
 // Keep provenance private and scoped to the lifetime of the composed node.
 // Equal values are still separate opinions, so comparing values loses information.
 export const missingReferences = new WeakSet<ComposedNode>();
+/** The nodes a scene does not have because a later opinion took them out of the project, by path. The file still has them. */
+export const removedNodes = new WeakMap<ReadonlyMap<string, ComposedNode>, Set<string>>();
 interface Opinions {
   keys: Set<string>;
   inherits: Record<string, string>;
@@ -79,7 +82,41 @@ export const MAX_CARRIER_WORK = 65_536;
 /** The mesh and everything that places, hides or colours it. */
 export const renderedAttributes = [ATTR.MESH, ...PRESENTATION];
 const resolved = /^ifcxparam::(?:ref$|row$|catalog$|(?:value|slot|bind)::)/;
+/** How many `inherits` edges may follow each other from an occurrence. */
+const MAX_INHERITS = 8;
+
+/**
+ * The first fault of the `inherits` edges of an occurrence (ifcx-param `spec/value-resolution.md`, Composition). Too deep
+ * a chain, which a circle always is, comes before the others, since the rest of the composition is not known then. An
+ * edge to a node that was taken out of the project is right, but nobody can say here what that node adds.
+ */
+function checkEdges(occurrence: ComposedNode, scene: ReadonlyMap<string, ComposedNode>) {
+  let missing: CarrierError | undefined;
+  let removed: string | undefined;
+  let level = new Set([occurrence]);
+  let work = 0;
+  for (let depth = 0; level.size; depth++) {
+    const next = new Set<ComposedNode>();
+    for (const node of level) {
+      for (const [edge, path] of Object.entries(node.inherits ?? {})) {
+        if (++work > MAX_CARRIER_WORK) throw new CarrierError('unverified', occurrence.path);
+        if (depth === MAX_INHERITS) throw new CarrierError('limitInherits', occurrence.path, edge);
+        const parent = scene.get(path);
+        if (parent && !missingReferences.has(parent)) next.add(parent);
+        else if (!parent && removedNodes.get(scene)?.has(path)) removed ??= path;
+        else missing ??= new CarrierError('inheritsMissing', node.path, edge);
+      }
+    }
+    level = next;
+  }
+  if (missing) throw missing;
+  const second = Object.keys(occurrence.inherits ?? {}).filter(edge => edge.endsWith('Type'))[1];
+  if (second !== undefined) throw new CarrierError('typeAmbiguous', occurrence.path, second);
+  if (removed !== undefined) throw new CarrierError('unverified', removed);
+}
+
 export function carrier(node: ComposedNode, scene: ReadonlyMap<string, ComposedNode>) {
+  checkEdges(node, scene);
   const keys = own.get(node)?.keys;
   const masked = maskedInputs.get(node)?.values().next().value;
   if (masked) throw new CarrierError('nullValue', masked);
@@ -100,12 +137,8 @@ export function carrier(node: ComposedNode, scene: ReadonlyMap<string, ComposedN
       stack.push({ current, leaving: true });
       for (const [edge, path] of Object.entries(current.inherits ?? {})) {
         if (++work > MAX_CARRIER_WORK) throw new CarrierError('unverified', node.path);
-        const parent = scene.get(path);
-        if (current === node && edge.endsWith('Type')) {
-          if (type || !parent || missingReferences.has(parent)) throw new CarrierError('invalidTypeEdge', edge);
-          type = parent;
-        }
-        if (!parent || missingReferences.has(parent)) throw new CarrierError('unverified', path);
+        const parent = scene.get(path)!;
+        if (current === node && edge.endsWith('Type')) type = parent;
         stack.push({ current: parent, leaving: false });
       }
       continue;
@@ -191,6 +224,8 @@ export interface BakeProfile {
   allowed: readonly string[];
   required: readonly string[];
   requiredEnvelopes: readonly string[];
+  /** The `bakeProfileDigest` of a record that was baked under it. */
+  digest: string;
 }
 
 export function matchesProfile(outputs: readonly string[], profile: BakeProfile) {
@@ -209,8 +244,10 @@ export function compareStamp(
   const dependencies = paramRecord(stamp.dependencies);
   if (dependencies && dependencies.definition !== undefined && dependencies.definition !== pin)
     return { stale: 'dependencies', unverified: false };
-  const changed = emptyOutput || !matchesProfile(Object.keys(paramRecord(stamp.outputDigest) ?? {}), profile);
+  const changed = emptyOutput
+    || (stamp.language === RECORD_LANGUAGE && typeof stamp.bakeProfileDigest === 'string' && stamp.bakeProfileDigest !== profile.digest)
+    || !matchesProfile(Object.keys(paramRecord(stamp.outputDigest) ?? {}), profile);
   // A stamp that lacks a member, or names documents this reader does not resolve, is only partly checked.
   return { stale: changed ? 'profile' : undefined,
-    unverified: ['language', 'sourceHash', 'evaluator'].some(name => stamp[name] === undefined) || !verifiedDependencies(dependencies, tables) };
+    unverified: ['language', 'sourceHash', 'evaluator', 'bakeProfileDigest'].some(name => stamp[name] === undefined) || !verifiedDependencies(dependencies, tables) };
 }

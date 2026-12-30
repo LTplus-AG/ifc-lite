@@ -37,30 +37,49 @@ it('ifcx-param#95 a definition that does not load is an error, not an empty repo
 const pending = [{ diagnostic: { path: '#/derived' }, message: 'watchdog' }];
 const cabinet = { definition: CABINET, documents: [CABINET], meshes: [] };
 
-it('ifcx-param#95 a stopped definition or UI load returns a report and releases any open document', (t) => {
-  for (const stopAt of ['definition', 'expressions']) {
-    let freed = 0;
-    const checker = openValuesChecker({
-      load(json, documents, options) {
-        if (stopAt === 'definition' || json !== CABINET) return { ok: false, diagnostics: [], unsupported: [], pending };
-        const loaded = evaluator.load(json, documents, options);
-        assert.ok(loaded.ok);
-        const release = loaded.document.free.bind(loaded.document);
-        t.mock.method(loaded.document, 'free', () => { freed++; release(); });
-        return loaded;
-      },
-    }, cabinet);
-    assert.deepEqual(checker.check({}), { problems: [], failedChecks: [], hidden: [], disabled: [], pending: 'watchdog' });
-    checker.free();
-    assert.equal(freed, stopAt === 'definition' ? 0 : 1);
-  }
+it('ifcx-param#95 a stopped definition load returns a report', () => {
+  const checker = openValuesChecker({
+    load: () => ({ ok: false, diagnostics: [], unsupported: [], pending }),
+  }, cabinet);
+  assert.deepEqual(checker.check({}), { problems: [], failedChecks: [], hidden: [], disabled: [], pending: 'watchdog' });
+  checker.free();
 });
 
-it('ifcx-param#95 the UI watchdog stops an otherwise valid value check', (t) => {
+it('ifcx-param#95 reads UI conditions from the same flex as the checks and keeps them when values are rejected', (t) => {
+  const loaded: (string | object)[] = [];
+  let freed = 0;
+  const checker = openValuesChecker({
+    load(json, documents, options) {
+      loaded.push(json);
+      const result = evaluator.load(json, documents, options);
+      assert.ok(result.ok);
+      const release = result.document.free.bind(result.document);
+      t.mock.method(result.document, 'free', () => { freed++; release(); });
+      return result;
+    },
+  }, cabinet);
+  try {
+    const failed = checker.check({ width: 0.3, shelves: 5, door: false });
+    assert.deepEqual([failed.failedChecks, failed.hidden, failed.disabled], [['shelfSpace'], ['doorKind'], []]);
+    const bare = checker.check({ shelves: 0, door: false });
+    assert.deepEqual([bare.hidden, bare.disabled], [['doorKind'], ['gap']]);
+    const rejected = checker.check({ width: 1.5 });
+    assert.equal(rejected.problems[0]?.code, 'range');
+    assert.deepEqual([rejected.hidden, rejected.disabled], [['doorKind'], ['gap']]);
+    const defaults = checker.check({});
+    assert.deepEqual([defaults.hidden, defaults.disabled], [[], []]);
+  } finally {
+    checker.free();
+  }
+  assert.deepEqual(loaded, [CABINET]);
+  assert.equal(freed, 1);
+});
+
+it('ifcx-param#95 a watchdog during flex stops the value check', (t) => {
   const checker = openValuesChecker({
     load(json, documents, options) {
       const loaded = evaluator.load(json, documents, options);
-      if (loaded.ok && json !== CABINET) t.mock.method(loaded.document, 'flex', () => ({ pending }));
+      if (loaded.ok) t.mock.method(loaded.document, 'flex', () => ({ diagnostics: [], checks: {}, pending }));
       return loaded;
     },
   }, cabinet);

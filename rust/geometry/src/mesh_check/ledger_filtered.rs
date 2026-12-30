@@ -8,7 +8,6 @@
 use super::{
     bits, bits_zero_folded, grid_div, grid_mul, position, Degenerate, EdgeLedger, Key3, VertexKey,
 };
-use rustc_hash::FxHashMap;
 
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
 #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -24,6 +23,7 @@ fn vertex_key(positions: &[f32], key: VertexKey, i: u32) -> Key3 {
 
 impl EdgeLedger {
     /// [`build_raw`](Self::build_raw) restricted to edges whose endpoints both satisfy `include`.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn build_raw_filtered(
         positions: &[f32],
         indices: &[u32],
@@ -31,7 +31,7 @@ impl EdgeLedger {
         degenerate: Degenerate,
         include: impl Fn(u32) -> bool,
     ) -> Self {
-        let mut ledger = Self { uses: FxHashMap::default(), rejected: false };
+        let mut ledger = Self::with_capacity(0);
         ledger.refill_filtered(positions, indices, key, degenerate, include);
         ledger
     }

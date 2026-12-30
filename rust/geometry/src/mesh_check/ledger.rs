@@ -133,7 +133,7 @@ impl EdgeLedger {
 
     #[inline]
     fn walk(indices: &[u32], degenerate: Degenerate, key: impl Fn(u32) -> Key3) -> Self {
-        let mut ledger = Self::with_capacity(indices.len() / 2);
+        let mut ledger = Self::with_capacity((indices.len() / 2).min(4096));
         for t in indices.chunks_exact(3) {
             let (ka, kb, kc) = (key(t[0]), key(t[1]), key(t[2]));
             if degenerate != Degenerate::SkipEdge && (ka == kb || kb == kc || kc == ka) {

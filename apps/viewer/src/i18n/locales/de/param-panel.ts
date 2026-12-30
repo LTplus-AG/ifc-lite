@@ -29,6 +29,7 @@ export const paramPanelDe = {
   'paramPanel.limits.max': 'höchstens {max}',
   'paramPanel.limits.maxStep': 'höchstens {max}, in Schritten von {step}',
   'paramPanel.limits.step': 'in Schritten von {step}',
+  'paramPanel.error.draftUnset': 'Geben Sie für {id} einen Wert ein. Die Datei legt diesen Wert fest und es gibt keinen Standardwert.',
   'paramPanel.error.number': 'Eine Zahl eingeben.',
   'paramPanel.error.integer': 'Eine ganze Zahl eingeben.',
   'paramPanel.error.range': 'Außerhalb des zulässigen Bereichs.',

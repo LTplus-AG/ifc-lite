@@ -31,8 +31,8 @@ afterEach(() => { cleanup(); useViewerStore.setState(original); });
 const WIDTH = 'ifcxparam::value::org.example::test.cabinet::width';
 const APPLY = 'Apply to draft';
 
-async function mount(t: TestContext, host = cabinetHost, drawable = true) {
-  const bytes = new TextEncoder().encode(cabinetFile());
+async function mount(t: TestContext, host = cabinetHost, drawable = true, file = cabinetFile()) {
+  const bytes = new TextEncoder().encode(file);
   const before = bytes.slice();
   const { dataStore, geometryResult } = await parseIfcxViewerModel(bytes.buffer);
   const scene = (dataStore as IfcxDataStore).parametric!;
@@ -114,6 +114,32 @@ it('ifcx-param#95 only a current preview applies, survives reopening and can be 
   await reopened.until('file');
   assert.equal(f.actions.getState().draft, null);
   assert.equal(reopened.field().value, '600');
+  f.untouched();
+});
+
+it('#15913 clearing a file value requires a fallback before preview and Apply', async t => {
+  const f = await mount(t, cabinetHost, true, cabinetFile({ own: { gap: 0.02, shelves: 3 } }));
+  const field = (id: string) => f.ui.querySelector<HTMLInputElement>(`[data-param-input="${id}"] input`)!;
+  const clear = (id: string) => { type(field(id), ''); press(field(id), 'Enter'); };
+  clear('gap');
+  await f.until('invalid');
+  assert.equal(field('gap').getAttribute('aria-invalid'), 'true');
+  assert.match(f.ui.textContent ?? '', /Enter a value for Gap/);
+  assert.equal(f.button(APPLY)?.disabled, true);
+  assert.equal(f.actions.getState().draft, null);
+
+  type(field('gap'), '0.02');
+  press(field('gap'), 'Enter');
+  await f.until('file');
+  clear('shelves');
+  await f.until('shown');
+  click(f.button(APPLY)!);
+  await waitFor(() => !!f.button('Undo last apply'), 'default applied');
+  const attrs = f.actions.getState().draft?.layer.find(node => node.path === 'cabinet')?.attributes;
+  assert.equal(attrs?.['ifcxparam::value::org.example::test.cabinet::shelves'], 2);
+  click(f.button('Undo last apply')!);
+  await f.until('file');
+  assert.equal(field('shelves').value, '3');
   f.untouched();
 });
 

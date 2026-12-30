@@ -29,6 +29,7 @@ export const paramPanelFr = {
   'paramPanel.limits.max': 'au plus {max}',
   'paramPanel.limits.maxStep': 'au plus {max}, par pas de {step}',
   'paramPanel.limits.step': 'par pas de {step}',
+  'paramPanel.error.draftUnset': 'Saisir une valeur pour {id}. Le fichier définit cette valeur et il n’y a pas de valeur par défaut à rétablir.',
   'paramPanel.error.number': 'Saisir un nombre.',
   'paramPanel.error.integer': 'Saisir un nombre entier.',
   'paramPanel.error.range': 'Hors de la plage autorisée.',

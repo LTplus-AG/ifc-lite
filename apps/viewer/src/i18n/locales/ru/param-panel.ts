@@ -29,6 +29,7 @@ export const paramPanelRu = {
   'paramPanel.limits.max': 'не больше {max}',
   'paramPanel.limits.maxStep': 'не больше {max}, с шагом {step}',
   'paramPanel.limits.step': 'с шагом {step}',
+  'paramPanel.error.draftUnset': 'Введите значение для {id}. Оно задано в файле, а значения по умолчанию нет.',
   'paramPanel.error.number': 'Введите число.',
   'paramPanel.error.integer': 'Введите целое число.',
   'paramPanel.error.range': 'Вне допустимого диапазона.',

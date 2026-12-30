@@ -32,6 +32,7 @@ const shape = {
   'limits.max': ['max'],
   'limits.maxStep': ['max', 'step'],
   'limits.step': ['step'],
+  'error.draftUnset': ['id'],
   'error.number': [],
   'error.integer': [],
   'error.range': [],

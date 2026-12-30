@@ -29,6 +29,7 @@ export const paramPanelIt = {
   'paramPanel.limits.max': 'al massimo {max}',
   'paramPanel.limits.maxStep': 'al massimo {max}, a passi di {step}',
   'paramPanel.limits.step': 'a passi di {step}',
+  'paramPanel.error.draftUnset': 'Inserire un valore per {id}. Il file specifica questo valore e non esiste un valore predefinito da ripristinare.',
   'paramPanel.error.number': 'Inserire un numero.',
   'paramPanel.error.integer': 'Inserire un numero intero.',
   'paramPanel.error.range': 'Fuori dall’intervallo consentito.',

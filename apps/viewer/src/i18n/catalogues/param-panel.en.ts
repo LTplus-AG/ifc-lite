@@ -33,6 +33,7 @@ export const paramPanelEn = {
   'paramPanel.limits.max': 'at most {max}',
   'paramPanel.limits.maxStep': 'at most {max}, in steps of {step}',
   'paramPanel.limits.step': 'in steps of {step}',
+  'paramPanel.error.draftUnset': 'Enter a value for {id}. The file sets this value and there is no default to restore.',
   'paramPanel.error.number': 'Enter a number.',
   'paramPanel.error.integer': 'Enter a whole number.',
   'paramPanel.error.range': 'Outside the allowed range.',

@@ -12,7 +12,7 @@
 
 import type { Evaluator, ParametricOccurrence, ParametricScene } from '@ifc-lite/ifcx';
 import {
-  readDefinition, sameValue, type PanelDefinition, type PanelInput, type StoredValue, type Values,
+  readDefinition, resolved, sameValue, type PanelDefinition, type PanelInput, type StoredValue, type Values,
 } from './definition.js';
 import type { PanelDraft } from './local-draft.js';
 import type { OccurrencePreview } from './occurrence-preview.js';
@@ -168,6 +168,16 @@ export function openPanelSession(
     if (report.pending !== undefined) return { report, status: { is: 'stopped', message: report.pending } };
     // The geometry of the file belongs to its values, whatever a check says about them.
     if (file) return { report, status: { is: 'file' } };
+    // A private overlay cannot erase a file opinion. Clearing it needs a
+    // type value or default for the writer to state instead (DraftWriter.unset).
+    if (draft) {
+      const blocked = definition.inputs.filter(input => input.optional
+        && occurrence.own.has(input.id) && resolved(input, values) === undefined);
+      if (blocked.length) {
+        const problems = blocked.map(({ id }) => ({ input: id, code: 'draftUnset', message: `Cannot clear ${id} in a draft` }));
+        return { report: { ...report, problems: [...report.problems, ...problems] }, status: { is: 'invalid' } };
+      }
+    }
     const errors = report.failedChecks.some((id) => definition.checks.find((check) => check.id === id)?.severity !== 'warning');
     if (unreadable.size || misses.size || report.problems.length || errors) return { report, status: { is: 'invalid' } };
     update({ report });

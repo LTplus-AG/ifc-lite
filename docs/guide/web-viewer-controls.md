@@ -456,6 +456,10 @@ made since the last application. To undo the most recent application, select
 the object you last edited and choose **Undo last apply**. Only one model
 can have a pending parameter draft at a time.
 
+Clearing an optional value set by the file restores its type value or default.
+If neither exists, enter a replacement value or reset the edit. A private
+draft cannot remove the value from the underlying file.
+
 - Typed numbers are taken over after a short pause or with <kbd>Enter</kbd>. The up
   and down arrow keys move by the step of the input.
 - Inputs with a lock belong to the type of the object. They apply to every object

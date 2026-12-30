@@ -176,10 +176,26 @@ fn padded_boxes(
 ) -> Option<Vec<Bounds>> {
     let tol = crate::math::tol::OPENING_JOIN_EPS_M;
     let face_tol = 0.5 * crate::kernel::mesh_bridge::SNAP_GRID;
+    // Tolerance is not transitive. Visit slices in sweep order with exact
+    // geometric tie-breaks, independent of the order of IfcRelVoidsElement.
+    authored.sort_unstable_by(|&(a, b, axis), &(c, d, other)| {
+        let mut order = axis
+            .cmp(&other)
+            .then_with(|| crate::cmp_f64_nan_last(a[axis], c[other]));
+        for k in 0..3 {
+            order = order
+                .then_with(|| crate::cmp_f64_nan_last(a[k], c[k]))
+                .then_with(|| crate::cmp_f64_nan_last(b[k], d[k]));
+        }
+        order
+    });
     let mut merged = Vec::with_capacity(authored.len());
     let mut i = 0;
     while i < authored.len() {
         let (mut lo, mut hi, axis) = authored[i];
+        // Keep both extrema of each footprint edge. The outer hull alone
+        // could hide a chain of small shifts whose total exceeds the tolerance.
+        let (mut max_lo, mut min_hi) = (lo, hi);
         let mut j = i + 1;
         while j < authored.len() {
             let (a, b, other) = authored[j];
@@ -187,12 +203,16 @@ fn padded_boxes(
             if axis == other
                 && (joint - lo[axis].max(a[axis])).abs() <= tol
                 && (0..3).all(|k| {
-                    k == axis || ((lo[k] - a[k]).abs() <= tol && (hi[k] - b[k]).abs() <= tol)
+                    k == axis
+                        || (max_lo[k].max(a[k]) - lo[k].min(a[k]) <= tol
+                            && hi[k].max(b[k]) - min_hi[k].min(b[k]) <= tol)
                 })
             {
                 if joint.abs() < half[axis] {
                     lo = std::array::from_fn(|k| lo[k].min(a[k]));
                     hi = std::array::from_fn(|k| hi[k].max(b[k]));
+                    max_lo = std::array::from_fn(|k| max_lo[k].max(a[k]));
+                    min_hi = std::array::from_fn(|k| min_hi[k].min(b[k]));
                     authored.remove(j);
                     // Re-scan from `i + 1`: the grown span can now touch an earlier
                     // unmerged slice in a 3+ box stack regardless of input order.
@@ -351,4 +371,26 @@ fn align_touching_planes(
         }
     }
     true
+}
+
+/// #14843: adjacent footprints match within 1 µm, but the two ends do not.
+/// A chain cannot swallow the rear step, even when its middle box comes first.
+#[test]
+fn stacked_recess_footprints_are_order_independent() {
+    let mid = 0.5 * crate::kernel::mesh_bridge::SNAP_GRID;
+    let half = [0.75, 0.1, 0.75];
+    for drift in [0.8e-6, -0.8e-6] {
+        let slice = |x, y, end| ([x, y, -0.5], [0.5, end, 0.5], 1);
+        let a = slice(mid - 0.4e-6, -0.1, -0.08);
+        let b = slice(a.0[0] + drift, -0.08, -0.06);
+        let c = slice(b.0[0] + drift, -0.06, -0.04);
+        let orders = [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]];
+        for order in orders {
+            let boxes = padded_boxes(order.to_vec(), half).unwrap();
+            assert_eq!(boxes.len(), 2);
+            assert_eq!(boxes[0].0[0], a.0[0].min(b.0[0]));
+            assert_eq!(boxes[0].1, b.1);
+            assert_eq!(boxes[1], (c.0, c.1));
+        }
+    }
 }

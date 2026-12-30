@@ -3,66 +3,93 @@
 //! centre, before the extrusion rounds it to f32 (#15208).
 
 use crate::profile::Profile2D;
-use nalgebra::{Matrix4, Point2, Point3};
+use nalgebra::{Matrix4, Point2};
 
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn f32_step(magnitude: f64) -> f64 {
     let v = magnitude as f32;
     f64::from(v.next_up() - v)
 }
 
-fn extend_bounds(group: &[Profile2D], min: &mut [f64; 2], max: &mut [f64; 2]) {
+fn extend_bounds(groups: [&[Profile2D]; 2], min: &mut [f64; 2], max: &mut [f64; 2]) {
     let mut visit = |p: &Point2<f64>| {
         min[0] = min[0].min(p.x);
         min[1] = min[1].min(p.y);
         max[0] = max[0].max(p.x);
         max[1] = max[1].max(p.y);
     };
-    for profile in group {
-        for p in &profile.outer {
-            visit(p);
-        }
-        for hole in &profile.holes {
-            for p in hole {
+    for group in groups {
+        for profile in group {
+            for p in &profile.outer {
                 visit(p);
+            }
+            for hole in &profile.holes {
+                for p in hole {
+                    visit(p);
+                }
             }
         }
     }
 }
 
-fn all_points_not_coarser(group: &[Profile2D], axis: usize, shift: f64) -> bool {
-    for profile in group {
-        for p in &profile.outer {
-            if f32_step((p[axis] - shift).abs()) <= f32_step(p[axis].abs()) {
-                continue;
-            }
-            return false;
-        }
-        for hole in &profile.holes {
-            for p in hole {
+fn all_points_not_coarser(groups: [&[Profile2D]; 2], axis: usize, shift: f64) -> bool {
+    for group in groups {
+        for profile in group {
+            for p in &profile.outer {
                 if f32_step((p[axis] - shift).abs()) <= f32_step(p[axis].abs()) {
                     continue;
                 }
                 return false;
+            }
+            for hole in &profile.holes {
+                for p in hole {
+                    if f32_step((p[axis] - shift).abs()) <= f32_step(p[axis].abs()) {
+                        continue;
+                    }
+                    return false;
+                }
             }
         }
     }
     true
 }
 
-fn shift_profiles(group: &mut [Profile2D], x: f64, y: f64) {
-    for profile in group {
-        for p in &mut profile.outer {
-            p.x -= x;
-            p.y -= y;
-        }
-        for hole in &mut profile.holes {
-            for p in hole {
+fn shift_profiles(groups: [&mut [Profile2D]; 2], x: f64, y: f64) {
+    for group in groups {
+        for profile in group {
+            for p in &mut profile.outer {
                 p.x -= x;
                 p.y -= y;
             }
+            for hole in &mut profile.holes {
+                for p in hole {
+                    p.x -= x;
+                    p.y -= y;
+                }
+            }
         }
     }
+}
+
+/// Compose `Position` with any local shear in f64 on recentered solids so
+/// intermediate f32 shear rounding cannot collapse a narrow far cap.
+/// Returns `(extrude_transform, apply_position_after)`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn compose_extrusion_transform(
+    recentered: bool,
+    position: Option<&Matrix4<f64>>,
+    local: Option<Matrix4<f64>>,
+) -> (Option<Matrix4<f64>>, bool) {
+    if !recentered {
+        return (local, true);
+    }
+    let combined = match (position, local) {
+        (Some(pos), Some(t)) => Some(crate::gpu_parametric_wire::mat4_mul(pos, &t)),
+        (Some(pos), None) => Some(*pos),
+        (None, t) => t,
+    };
+    (combined, false)
 }
 
 /// The extruders round vertices to f32 before `frame` (the solid's `Position`)
@@ -81,15 +108,14 @@ pub(crate) fn center_returned_profiles(
     secondary: &mut [Profile2D],
     frame: &mut Matrix4<f64>,
 ) -> bool {
-    let translation = frame.fixed_view::<3, 1>(0, 3);
-    if translation.iter().all(|&v| v == 0.0) {
+    let (tx, ty, tz) = (frame[(0, 3)], frame[(1, 3)], frame[(2, 3)]);
+    if tx == 0.0 && ty == 0.0 && tz == 0.0 {
         return false;
     }
 
     let mut min = [f64::INFINITY; 2];
     let mut max = [f64::NEG_INFINITY; 2];
-    extend_bounds(primary, &mut min, &mut max);
-    extend_bounds(secondary, &mut min, &mut max);
+    extend_bounds([&*primary, &*secondary], &mut min, &mut max);
 
     // Compare the first rounding step with the steps at the profile's span
     // along that axis and at its placed coordinates, in the same direction.
@@ -103,7 +129,7 @@ pub(crate) fn center_returned_profiles(
         if !lo.is_finite() || !hi.is_finite() || !axis_span.is_finite() {
             continue;
         }
-        let delta = frame.fixed_view::<3, 1>(0, axis).dot(&translation);
+        let delta = frame[(0, axis)] * tx + frame[(1, axis)] * ty + frame[(2, axis)] * tz;
         let placed = (lo + delta).abs().max((hi + delta).abs());
         let coarsest = f32_step(lo.abs().max(hi.abs()));
         if !placed.is_finite()
@@ -115,15 +141,13 @@ pub(crate) fn center_returned_profiles(
         // An even multiple of the coarsest step keeps every f32 corner on
         // its grid, so neighbours cannot meet on a rounding tie.
         let grid = 2.0 * coarsest;
-        let shift = (lo.midpoint(hi) / grid).round() * grid;
+        let shift = (0.5 * (lo + hi) / grid).round() * grid;
         if !shift.is_finite() || shift == 0.0 {
             continue;
         }
         // One shift serves all profiles. An area near the origin next to a
         // distant one would be rounded more coarsely than where it was drawn.
-        if all_points_not_coarser(primary, axis, shift)
-            && all_points_not_coarser(secondary, axis, shift)
-        {
+        if all_points_not_coarser([&*primary, &*secondary], axis, shift) {
             shifts[axis] = shift;
         }
     }
@@ -132,12 +156,15 @@ pub(crate) fn center_returned_profiles(
     if x == 0.0 && y == 0.0 {
         return false;
     }
-    let placed = frame.transform_point(&Point3::new(x, y, 0.0));
-    if !placed.x.is_finite() || !placed.y.is_finite() || !placed.z.is_finite() {
+    let px = frame[(0, 0)] * x + frame[(0, 1)] * y + tx;
+    let py = frame[(1, 0)] * x + frame[(1, 1)] * y + ty;
+    let pz = frame[(2, 0)] * x + frame[(2, 1)] * y + tz;
+    if !px.is_finite() || !py.is_finite() || !pz.is_finite() {
         return false;
     }
-    shift_profiles(primary, x, y);
-    shift_profiles(secondary, x, y);
-    frame.fixed_view_mut::<3, 1>(0, 3).copy_from(&placed.coords);
+    shift_profiles([primary, secondary], x, y);
+    frame[(0, 3)] = px;
+    frame[(1, 3)] = py;
+    frame[(2, 3)] = pz;
     true
 }

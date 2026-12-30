@@ -7,7 +7,7 @@
 
 use crate::{
     extrusion::{apply_transform, extrude_regions},
-    processors::extrusion_frame::center_returned_profiles,
+    processors::extrusion_frame::{center_returned_profiles, compose_extrusion_transform},
     profile::Profile2D,
     profiles::ProfileProcessor,
     Error, Mesh, Result, TessellationQuality, Vector3,
@@ -101,19 +101,11 @@ impl ExtrusionPlan {
                 ..
             } => {
                 let transform = super::extrusion_local_transform(direction, *depth);
-                if *recentered {
-                    // Compose Position with any local shear in f64 so a recentered
-                    // solid skips intermediate f32 shear rounding before placement.
-                    let combined = match (position, transform) {
-                        (Some(pos), Some(t)) => Some(pos * t),
-                        (Some(pos), None) => Some(*pos),
-                        (None, t) => t,
-                    };
-                    return extrude_regions(regions, *depth, combined);
-                }
-                let mut mesh = extrude_regions(regions, *depth, transform)?;
-                if let Some(position) = position {
-                    apply_transform(&mut mesh, position);
+                let (extrude_transform, apply_position) =
+                    compose_extrusion_transform(*recentered, position.as_ref(), transform);
+                let mut mesh = extrude_regions(regions, *depth, extrude_transform)?;
+                if let Some(pos) = position.as_ref().filter(|_| apply_position) {
+                    apply_transform(&mut mesh, pos);
                 }
                 Ok(mesh)
             }

@@ -5,7 +5,10 @@
 
 use crate::{
     extrusion::{apply_transform, extrude_profile_lofted, extrude_regions},
-    processors::{extrusion::extrusion_local_transform, extrusion_frame::center_returned_profiles},
+    processors::{
+        extrusion::extrusion_local_transform,
+        extrusion_frame::{center_returned_profiles, compose_extrusion_transform},
+    },
     profile::Profile2D,
     profiles::{is_walk_refusal, ProfileProcessor},
     Error, Mesh, Result, TessellationQuality, Vector3,
@@ -115,18 +118,8 @@ impl TaperedExtrusionPlan {
         // at the far end, the right way up.
         let transform = extrusion_local_transform(direction, *depth);
         let downward = direction.z < 0.0;
-        // Compose Position with any local shear in f64 on recentered solids so
-        // intermediate f32 shear rounding cannot collapse a narrow far cap.
-        let (extrude_transform, post_position) = if *recentered {
-            let combined = match (position, transform) {
-                (Some(pos), Some(t)) => Some(pos * t),
-                (Some(pos), None) => Some(*pos),
-                (None, t) => t,
-            };
-            (combined, None)
-        } else {
-            (transform, *position)
-        };
+        let (extrude_transform, apply_position) =
+            compose_extrusion_transform(*recentered, position.as_ref(), transform);
 
         let mut mesh = match end_regions {
             Some(end_regions) => {
@@ -146,8 +139,8 @@ impl TaperedExtrusionPlan {
             None => extrude_regions(start_regions, *depth, extrude_transform)?,
         };
 
-        if let Some(pos) = post_position {
-            apply_transform(&mut mesh, &pos);
+        if let Some(pos) = position.as_ref().filter(|_| apply_position) {
+            apply_transform(&mut mesh, pos);
         }
 
         Ok(mesh)

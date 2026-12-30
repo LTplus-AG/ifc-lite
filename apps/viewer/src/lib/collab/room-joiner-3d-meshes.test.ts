@@ -15,6 +15,8 @@ import assert from 'node:assert/strict';
 import * as collab from '@ifc-lite/collab';
 import { addRailingToStore, addStairToStore, resolveSpatialAnchor } from '@ifc-lite/create';
 import type { MeshData } from '@ifc-lite/geometry';
+import { cutMesh, type CutBox } from '@/lib/authoring/cut-mesh.js';
+import { modelRotationBaker } from '@/lib/model-placement/rotation-bake.js';
 import { Scene } from '../../../../../packages/renderer/src/scene.js';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId.js';
@@ -388,6 +390,50 @@ describe('someone who joined a shared room sees what they add in 3D (#14903)', (
     assert.ok(result.ok, JSON.stringify(result));
     await settleRemesh();
   }
+
+  it('cuts through flush faces with either winding and leaves a wall touching from outside intact', async () => {
+    const room = await joinRoom(fileOf('IFC4', 'metre')), wall = await addWall(room);
+    const [mesh] = meshesOf(room, wall);
+    const box: CutBox = { corner: [9.9, 3.5, -22.5], edges: [[0, 0, -1], [0, 1, 0], [0.2, 0, 0]] };
+    for (const indices of [mesh.indices, mesh.indices.slice().reverse()]) {
+      const body = { ...mesh, indices };
+      const through = cutMesh(body, [box]);
+      assert.equal(facesAlongX([through], 4.03, -23.07), 0);
+      assert.equal(facesAlongX([through], 4.03, -24.07), 2);
+      assert.equal(cutMesh(body, [{ ...box, corner: [10.1, 3.5, -22.5] }]), body);
+    }
+  });
+
+  it('moves a small through opening even when its volume and the wall bounds stay the same', async () => {
+    const room = await joinRoom(fileOf('IFC4', 'metre')), wall = await addWall(room);
+    const hatch = state().addHostedFill(room.modelId, wall, {
+      kind: 'opening', params: { Offset: 0.2, Sill: 0.17, Width: 0.05, Height: 0.05, Name: 'Vent' },
+    });
+    assert.ok('expressId' in hatch, JSON.stringify(hatch));
+    await settleRemesh();
+    const through = () => [-21.21, -21.30].map(z => facesAlongX(meshesOf(room, wall), 3.19, z));
+    assert.deepEqual(through(), [0, 2]);
+    await editDoor(room, hatch.expressId, { Offset: 0.29 });
+    assert.deepEqual(through(), [2, 0]);
+  });
+
+  it('shares a new door and its cut after a wall move and a local model heading change', async () => {
+    const { room, wall, door } = await wallWithDoor();
+    await moveWall(room, wall);
+    const geometry = state().models.get(room.modelId)!.geometryResult!;
+    let added: string;
+    try {
+      modelRotationBaker.reconcile(new Map([[room.modelId, { geometry, rotation: { angle: Math.PI / 2, pivot: [3, 0, 0] } }]]));
+      assert.ok(modelRotationBaker.turnOf(room.modelId)?.heading);
+      const id = await addDoor(room, room.id(wall), 3);
+      added = pathForEntity(room.store(), id)!.split('/').pop()!;
+    } finally {
+      modelRotationBaker.clear();
+    }
+    const later = await comeLater(room, wall, door, added);
+    assertExtent(onScreen(later, added), MOVED_DOOR(-24.45, -23.55));
+    assert.equal(facesAlongX(onScreen(later, wall), 4.03, -24.07), 0);
+  });
 
   it('a wall that moves takes its door along once, here and for who comes later', async () => {
     const { room, wall, door } = await wallWithDoor();

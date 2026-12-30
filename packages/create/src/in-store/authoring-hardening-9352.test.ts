@@ -104,6 +104,17 @@ it('#9352 duplicate still replays a material association that carries only relId
   check(session(await parse(s.text())));
 });
 
+it.each(['delete', 'remove member'])('#14903 a room copy respects a containment edit (%s)', async (edit) => {
+  const { s: built, wall, home } = await setup();
+  const s = session(await parse(built.text()));
+  const relation = readStoreyInventory(s.store, s.view).incoming.get(wall)![0].id;
+  s.store.sharedFile = { schemaVersion: 'IFC4', records: new Map() };
+  expect(resolveDuplicateSource(s.store, wall, s.editor).storeyId).toBe(home);
+  if (edit === 'delete') s.editor.removeEntity(relation);
+  else s.editor.setPositionalAttribute(relation, 4, []);
+  expect(resolveDuplicateSource(s.store, wall, s.editor).storeyId).toBeNull();
+});
+
 it('#9352 a source nested part follows its host through a new containment', async () => {
   let { s, home, wall } = await setup();
   const placement = new AnchorEntityReader(s.store, s.view).entity(wall)!.attributes[5];

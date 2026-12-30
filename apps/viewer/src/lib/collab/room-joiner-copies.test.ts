@@ -21,6 +21,7 @@ import type { CommandContext, ModelingCommand } from '@/lib/commands/modeling/ty
 import { buildStoreyWorkplane, isWorkplane } from '@/lib/commands/modeling/workplane.js';
 import { authoredGridMeshes } from '@/lib/grids/authored-grid-meshes.js';
 import { createStoreAdapter } from '@/sdk/adapters/store-adapter.js';
+import { recordModellingEdit } from '@/store/slices/mutation-modelling-records.js';
 import { addGridIn } from '@/store/slices/mutation-curtain-grid.js';
 import { commitStoreyOp } from '@/store/slices/mutation-storey.js';
 import { joiner, localIdOf, roomYjs } from '@/test/collab-room-harness.js';
@@ -243,6 +244,41 @@ describe('someone who joined a shared room copies what was drawn in it (#14903)'
       });
     }
   }
+
+  it('refuses duplicate and clipboard copy when just the bare opening moved in the room', async () => {
+    const room = await joinRoom(fileOf());
+    const wall = added(state().addWall(room.modelId, room.id(GROUND), {
+      Name: 'Own', Start: [10, 0, 0], End: [10, 4, 0], Thickness: 0.2, Height: 2.5,
+    })).expressId;
+    const opening = added(state().addHostedFill(room.modelId, wall, {
+      kind: 'opening', params: { Offset: 1, Width: 0.9, Height: 1, Sill: 0.5, Name: 'Hatch' },
+    })).expressId;
+    await settleRemesh();
+    assert.ok('ids' in copySources(state(), room.modelId, [wall]));
+    collab.setEntityPlacement(room.doc, pathForEntity(room.store(), opening)!, { location: [0, 2, 0] });
+    const duplicate = state().duplicateEntity(room.modelId, wall);
+    assert.match('error' in duplicate ? duplicate.error : 'copied', MOVED);
+    const clipboard = copySelectionToClipboard(state(), room.modelId, [wall]);
+    assert.match(clipboard.ok ? 'copied' : clipboard.reason ?? '', MOVED);
+  });
+
+  it('rolls back the entire host and opening batch when its dependency snapshot is too large', async () => {
+    const room = await joinRoom(fileOf());
+    const before = new Set(room.doc.getMap('entities').keys());
+    const view = state().mutationViews.get(room.modelId)!;
+    const count = view.getNewEntities().length;
+    assert.throws(() => recordModellingEdit(useViewerStore, room.modelId, (_methods, draft) => {
+      const add = (type: string, ...attributes: Parameters<typeof draft.addEntity>[1]) => `#${draft.addEntity(type, attributes).expressId}`;
+      const point = add('IfcCartesianPoint', [0, 0, 0]);
+      const placement = add('IfcLocalPlacement', null, add('IfcAxis2Placement3D', point, null, null));
+      const shape = add('IfcProductDefinitionShape', 'x'.repeat(132_000), null, []);
+      const wall = add('IfcWall', '0largewall000000000000', null, 'Host', null, null, placement, shape, null, null);
+      const opening = add('IfcOpeningElement', '0largevoid000000000000', null, 'Hole', null, null, placement, null, null, null);
+      add('IfcRelVoidsElement', '0largelink000000000000', null, null, null, wall, opening);
+    }), /could not be published to the room|too large to check/);
+    assert.deepEqual(new Set(room.doc.getMap('entities').keys()), before);
+    assert.equal(view.getNewEntities().length, count);
+  });
 
   it('copies a wall with its door that was drawn a moment ago', async () => {
     const room = await joinRoom(fileOf());

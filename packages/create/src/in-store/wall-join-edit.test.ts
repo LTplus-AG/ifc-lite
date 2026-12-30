@@ -147,6 +147,22 @@ describe('joinWallsInStore', () => {
     expect(s.view.isDeleted(axis)).toBe(!keep);
   });
 
+  it.each([true, false])('follows a named-only MappedRepresentation edit on a shared record (%s, #14903)', async (keep) => {
+    const s = await room(), [a, b] = s.ids;
+    const target = readWallJoinTarget(s.store, s.view, a, 1)!;
+    const axis = 99_999, map = 99_998, body = target.representationIds.find(id => id !== target.axisRepId)!;
+    s.store.sharedFile = { schemaVersion: 'IFC4', records: new Map([
+      [axis, { type: 'IfcShapeRepresentation', attributes: s.view.readNewEntity(target.axisRepId!)!.attributes }],
+      [map, { type: 'IfcRepresentationMap', attributes: [null, `#${keep ? body : axis}`] }],
+    ]) };
+    s.editor.setPositionalAttribute(target.productShapeId, 2, [`#${body}`, `#${axis}`]);
+    s.editor.setAttribute(map, 'MappedRepresentation', `#${keep ? axis : body}`);
+    expect(s.view.getPositionalMutationsForEntity(map)).toBeNull();
+    const result = joinWallsInStore(s.editor, s.store, s.joinAnchor, a, b, { ownsRecord: () => true });
+    expect(result.a.axisRepId).not.toBe(axis);
+    expect(s.view.isDeleted(axis)).toBe(!keep);
+  });
+
   it('refuses without touching the existing join', async () => {
     const s = await newStorey();
     const a = addWallToStore(s.editor, s.anchor, wall([0, 0], [4, 0])).wallId;

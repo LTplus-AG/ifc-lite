@@ -365,6 +365,27 @@ describe('#15089 renaming a set keeps pending edits', () => {
     expect(s.view.getQuantityMutation(WALL1, 'RQ', 'L')?.value).toBe(9);
   });
 
+  it('moves the sibling edit made under a reused name without moving a file-only retained edit', async () => {
+    const s = await open(MODEL);
+    s.view.setQuantityExtractor(id => extractQuantitiesOnDemand(s.store, id));
+    s.view.setQuantity(WALL1, 'Q', 'L', 9, QuantityType.Length);
+    s.view.setAttribute(Q1, 'Name', 'Mid');
+    s.view.setAttribute(Q2, 'Name', 'Q');
+    s.view.setQuantity(WALL1, 'Q', 'W', 11, QuantityType.Length);
+    s.view.setAttribute(Q2, 'Name', 'After');
+
+    expect(s.view.getQuantityMutation(WALL1, 'Q', 'L')?.value).toBe(9);
+    expect(s.view.getQuantityMutation(WALL1, 'Q', 'W')).toBeUndefined();
+    expect(s.view.getQuantityMutation(WALL1, 'After', 'W')?.value).toBe(11);
+    expect(s.view.getQuantityMutation(WALL1, 'After', 'L')).toBeUndefined();
+    const expected = ['After{SharedQ=2,W=11}', 'Mid{KeepQ=3,L=9}'];
+    expect(qsets(await open(save(s)))).toEqual(expected);
+
+    // The temporary set that exposes the edit to the file reader cannot linger.
+    s.view.setPositionalAttribute(Q2, 2, 'Final');
+    expect(qsets(await open(save(s)))).toEqual(['Final{SharedQ=2,W=11}', 'Mid{KeepQ=3,L=9}']);
+  });
+
   const twoTypeSets = MODEL.replace('(#11,#19)', '(#11,#19,#17)');
 
   it('routes an edit to its native member among type-owned namesakes and new members to the first set', async () => {

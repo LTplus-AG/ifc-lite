@@ -199,6 +199,8 @@ export interface PropertyMutation {
  * Quantity mutation for overlay tracking
  */
 export interface QuantityMutation {
+  /** Record retaining this edit at its file address when the reader ignores a rename (#15089). */
+  retainedSetId?: number;
   /** Earlier journal addresses of an edit moved by a set record's Name (#15089). */
   setRenameSources?: readonly string[];
   operation: 'SET' | 'DELETE';

@@ -13,7 +13,7 @@ import type { MutablePropertyView } from './mutable-property-view.js';
 import { isBaseSetMasked, type DeletedSetRecords } from './deleted-set-records.js';
 import { recordId } from './detached-sets.js';
 import type { NewEntityMap } from './new-entity-map.js';
-import { propertyRenameEntries } from './set-rename-ownership.js';
+import { moveFileQuantity, propertyRenameEntries } from './set-rename-ownership.js';
 import { overlayRowKey } from './overlay-row-key.js';
 import {
   attributeKey,
@@ -217,16 +217,23 @@ function collectOwnerPlans(ctx: SetRenameContext, setId: number, overrideName: s
     const oldName = overrideName ?? targetSet.name;
     const entries: PendingEntry[] = [];
     const retained: PendingEntry[] = [];
+    const current = liveSets.map(set => set.expressId === undefined ? set
+      : { ...set, name: readOverrideName(ctx, set.expressId) ?? set.name });
     for (const key of ctx.quantityKeysByEntity.get(ownerId) ?? []) {
       const target = ctx.quantityTargets.get(key);
       if (!target || (target[0] !== oldName && target[0] !== targetSet.name)) continue;
-      // A file-only reader still exposes the original record names. A
-      // sibling taking that name must not claim its retained overlay row.
-      if (target[0] !== targetSet.name && liveSets.some(s => s.name === target[0])) continue;
       const memberName = target[1];
-      if (!memberOwnedByTarget(liveSets, targetSet, setId, memberName)) continue;
       const quantityMut = ctx.quantityMutations.get(key);
       if (!quantityMut) continue;
+      // Retained edits predate name reuse. Later writes at the same name
+      // belong to the live claimant, unless the file owner still holds it.
+      if (quantityMut.retainedSetId !== undefined) {
+        if (quantityMut.retainedSetId !== setId) continue;
+      } else if (liveSets.some((s, i) => s.name === target[0] && current[i].name === target[0])) {
+        if (target[0] !== targetSet.name || !memberOwnedByTarget(liveSets, targetSet, setId, memberName)) continue;
+      } else if (current.some(s => s.name === target[0])) {
+        if (target[0] !== oldName || !memberOwnedByTarget(current, current[targetIndex], setId, memberName)) continue;
+      } else if (!memberOwnedByTarget(liveSets, targetSet, setId, memberName)) continue;
       (target[0] === oldName ? entries : retained).push({
         key,
         memberName,
@@ -234,8 +241,6 @@ function collectOwnerPlans(ctx: SetRenameContext, setId: number, overrideName: s
         isNewMember: !targetSet.members.includes(memberName),
       });
     }
-    const current = liveSets.map(set => set.expressId === undefined ? set
-      : { ...set, name: readOverrideName(ctx, set.expressId) ?? set.name });
     // Check both addresses against the live destination. Keep the native
     // address in its own plan so the post-write file-reader guard applies.
     for (const [address, rows] of [[oldName, entries], [targetSet.name, retained]] as const) {
@@ -342,8 +347,16 @@ export function withSetNameChange<T>(
     if (plan.oldName === newName) continue;
     // A file-only quantity reader still joins edits by the native name.
     // STEP's withCurrentSetNames reconciles that set with the renamed record.
-    if (plan.kind === 'quantity' && ctx.getBaseQuantitiesForEntity(plan.ownerId)
-      .some(set => recordId(set) === setId && set.name === plan.oldName)) continue;
+    const after = plan.kind === 'quantity' ? ctx.getBaseQuantitiesForEntity(plan.ownerId)
+      .find(set => recordId(set) === setId) : undefined;
+    if (after?.name === plan.oldName) {
+      for (const entry of plan.entries) {
+        if (entry.quantityMut && entry.quantityMut.retainedSetId !== setId) {
+          ctx.setQuantityMutation(plan.ownerId, entry.key, { ...entry.quantityMut, retainedSetId: setId }, [plan.oldName, entry.memberName]);
+        }
+      }
+      continue;
+    }
     let movedAny = false;
     for (const entry of plan.entries) {
       if (hasMemberConflict(ctx, plan, entry, setId, newName)) {
@@ -365,6 +378,7 @@ export function withSetNameChange<T>(
           ...entry.propertyMut, setRenameSources: [...new Set([...(entry.propertyMut.setRenameSources ?? []), plan.oldName])],
         }, [newName, entry.memberName]);
       } else if (plan.kind === 'quantity' && entry.quantityMut) {
+        if (after) moveFileQuantity(ctx, plan.ownerId, plan.oldName, newName, entry.memberName, entry.quantityMut, after);
         ctx.deleteQuantityMutation(plan.ownerId, entry.key);
         ctx.quantityTargets.delete(entry.key);
         ctx.setQuantityMutation(plan.ownerId, destKey, {

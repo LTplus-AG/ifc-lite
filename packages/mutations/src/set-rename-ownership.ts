@@ -2,14 +2,40 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { PropertySet } from '@ifc-lite/data';
+import { QuantityType, type PropertySet, type QuantitySet } from '@ifc-lite/data';
 import { isBaseSetMasked } from './deleted-set-records.js';
 import { recordId } from './detached-sets.js';
+import { upsertNamedMember } from './overlay-member-index.js';
 import { overlayRowKey } from './overlay-row-key.js';
 import { memberHiddenByRemoval, memberId, removedIdentity, removedMemberIds } from './rename-member-visibility.js';
 import { computeSetClaims, hiddenIdsForSet } from './same-name-set-claims.js';
 import type { SetRenameContext } from './set-rename-edits.js';
-import type { PropertyMutation } from './types.js';
+import type { PropertyMutation, QuantityMutation } from './types.js';
+
+/** A file-only reader has no base at a moved edit's new address. List the
+ * edit there just as setQuantity would, so STEP can join it to the record. */
+export function moveFileQuantity(
+  ctx: SetRenameContext, owner: number, from: string, to: string, name: string,
+  edit: QuantityMutation, base: QuantitySet,
+): void {
+  let sets = ctx.newQsets.get(owner);
+  const previous = sets?.get(from);
+  if (sets && previous && (base.name !== to || edit.setRenameSources?.length)) {
+    previous.quantities = previous.quantities.filter(q => q.name !== name);
+    if (!previous.quantities.length) sets.delete(from);
+    if (!sets.size) ctx.newQsets.delete(owner);
+  }
+  if (base.name === to || edit.operation !== 'SET' || edit.value === undefined) return;
+  if (!sets) sets = new Map();
+  ctx.newQsets.set(owner, sets);
+  const target: QuantitySet = sets.get(to) ?? { name: to, quantities: [] };
+  const native = base.quantities.find(q => q.name === name);
+  upsertNamedMember(target.quantities, {
+    name, value: edit.value, type: edit.quantityType ?? native?.type ?? QuantityType.Count,
+    unit: edit.unitRemoved ? undefined : edit.unit ?? native?.unit,
+  });
+  sets.set(to, target);
+}
 
 /** A single row may hide a native member on one set and edit a visible namesake on another (#15089). */
 export function* propertyRenameEntries(

@@ -5,7 +5,8 @@
 //! Planning half of the T-junction repair: which long edges of the dropped
 //! slivers are split, and at which apexes.
 
-use super::edges::{key_of, Edges, Key, Table};
+use super::edges::{key_of, Edges, Key, Table, NONE};
+use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
 use super::{pos_of, Mesh, Repair};
 use crate::math::v3;
 
@@ -38,6 +39,9 @@ pub(super) struct Plan {
     /// Which of the two this pass reads.
     pub(super) fold: bool,
     refused: Vec<u32>,
+    /// Splitting connects an apex to the opposite corner twice. A diagonal
+    /// already paired on the kept surface would then have four faces.
+    kept_edges: Option<EdgeLedger>,
 }
 
 impl Plan {
@@ -68,7 +72,31 @@ impl Plan {
             Splits::default()
         };
         let spelled = valid_splits(edges.table(false), stay, spelled);
-        Self { spelled, folded, fold: false, refused: Vec::new() }
+        let kept_edges = if repair == Repair::Watertight && (spelled.edges != 0 || folded.edges != 0) {
+            // Only triangles with a sliver corner can touch a proposed diagonal.
+            let table = edges.table(true);
+            let mut indices = Vec::new();
+            for (k, &keep) in stay.iter().enumerate() {
+                if keep {
+                    let tri = mesh.triangle(k as u32);
+                    if tri.iter().any(|&i| table.place(i) != NONE) {
+                        indices.extend(tri);
+                    }
+                }
+            }
+            Some(EdgeLedger::build_raw(&mesh.positions, &indices, VertexKey::BitsZeroFolded, Degenerate::SkipEdge))
+        } else {
+            None
+        };
+        Self { spelled, folded, fold: false, refused: Vec::new(), kept_edges }
+    }
+
+    pub(super) fn already_paired(&self, mesh: &Mesh, apex: u32, opposite: u32) -> bool {
+        let key = |i| key_of(mesh, i, true).map(i64::from);
+        self.kept_edges.as_ref().is_some_and(|edges| {
+            let (forward, reverse) = edges.directed_uses(key(apex), key(opposite));
+            forward > 0 && reverse > 0
+        })
     }
 
     /// Look edges up folded from now on, or `false` when no folded edge is left.

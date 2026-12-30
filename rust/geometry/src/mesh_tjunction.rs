@@ -114,7 +114,7 @@ impl Mesh {
             if repair != Repair::Watertight {
                 return tris;
             }
-            let opened = opened::opened_edges(edges.folded(), &tris, &slivers);
+            let opened = opened::opened_edges(self, edges.folded(), &tris, &slivers, h_eps);
             if opened.is_empty() {
                 return tris;
             }
@@ -336,6 +336,7 @@ fn split(
         if depth == 4
             || is_thin(pos_of(mesh, u), point(0))
             || (0..list.len()).any(|i| is_thin(point(i), point(i + 1)))
+            || list.iter().any(|apex| plan.already_paired(mesh, apex.source.2, w))
         {
             plan.refuse(side);
             continue;

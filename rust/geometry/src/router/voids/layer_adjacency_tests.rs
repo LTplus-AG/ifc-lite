@@ -504,3 +504,42 @@ fn cap_sort_preserves_original_order_on_equal_u_lo_ties_15940() {
         "equal-u_lo cap ties must preserve original order so A[71] hits before raw scan budget"
     );
 }
+
+#[test]
+fn negative_boundary_kissing_disconnected_tetra_triggers_depth_conflict_15940() {
+    // Opening along d=Y (canonical basis u=Z, v=X, d=Y) with collar window W = [0.0, 1.0]^2:
+    // u_span = v_span = 0.96 -> collar = 0.02 -> w_u = w_v = [0.0, 1.0].
+    // Two touching [0.25, 0.75]^2 boxes at d=[0, 0.125] and d=[0.125, 0.25],
+    // plus an outward-wound disconnected closed tetrahedron in part A touching
+    // W's u = 0 (Z = 0) boundary at (u, v, d) = (0, 0.25, 0.5), (0, 0.75, 0.5),
+    // (-0.5, 0.25, 0.5), (-0.5, 0.25, 0.75). Preserving endpoint crossings clips
+    // its faces to lengths 4, 4, 3, 3 and raises part A's d_hi to 0.5 (conflict).
+    let mut part_a = box_mesh([0.25, 0.0, 0.25], [0.75, 0.125, 0.75]);
+    let tetra = Mesh {
+        positions: vec![
+            0.25, 0.5, 0.0,
+            0.75, 0.5, 0.0,
+            0.25, 0.5, -0.5,
+            0.25, 0.75, -0.5,
+        ],
+        normals: Vec::new(),
+        indices: vec![
+            0, 2, 1,
+            0, 1, 3,
+            0, 3, 2,
+            1, 2, 3,
+        ],
+        origin: [0.0; 3],
+        ..Mesh::new()
+    };
+    part_a.merge(&tetra);
+    let part_b = box_mesh([0.25, 0.125, 0.25], [0.75, 0.25, 0.75]);
+    let ctx = rect_ctx([0.02, -0.05, 0.02], [0.98, 0.30, 0.98], Vector3::y());
+
+    assert!(
+        prove_ordered_layer_parts(&[&part_a, &part_b], &ctx)
+            .iter()
+            .all(|p| p.is_empty()),
+        "boundary-kissing disconnected tetra must raise slice d_hi and reject the pair"
+    );
+}

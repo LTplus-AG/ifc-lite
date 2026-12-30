@@ -270,9 +270,8 @@ fn clip_poly_plane(
     let mut ds = if keep_ge { s[axis] - bound } else { bound - s[axis] };
     for &p in poly {
         let dp = if keep_ge { p[axis] - bound } else { bound - p[axis] };
-        // Strict sign crossing skips zero-length duplicates when a vertex lies on the clip plane,
-        // keeping vertex count strictly `<= 7` across 4 axis-aligned clips.
-        if ds != 0.0 && dp != 0.0 && (ds > 0.0) != (dp > 0.0) && out_len < MAX_CLIP_VERTS {
+        // Preserve V6b endpoint crossings so boundary-kissing faces still update slice depth.
+        if (ds >= 0.0) != (dp >= 0.0) && out_len < MAX_CLIP_VERTS {
             let t = (ds / (ds - dp)).clamp(0.0, 1.0);
             out[out_len] = [s[0] + t * (p[0] - s[0]), s[1] + t * (p[1] - s[1]), s[2] + t * (p[2] - s[2])];
             out_len += 1;

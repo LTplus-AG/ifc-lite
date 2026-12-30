@@ -117,6 +117,7 @@ export type SetOverlaySnapshot = {
   masked: boolean; // A base set of this name is masked by a whole-set deletion.
   detachedGlobalIds?: string[];
   detachedRecords?: Array<[globalId: string, expressId: number]>;
+  deletedRecordIds?: number[];
   /** All `entries` belong to this set. Without it, an earlier version wrote the record: some may be rows of `Q:Extra` rather than `Q`. */
   ownRows?: true;
   otherSets?: Array<[key: string, row: QuantityMutation]>; // Those that such a version knew of (#14841).

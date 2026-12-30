@@ -12,6 +12,7 @@ use super::values::{positional_override, Unwritable};
 use super::retype::leave_slot;
 use super::ref_lists::{list_value, named_list};
 use super::base::{pvt, qty, BaseSets, Prop, QSet, Quantity};
+use super::deleted_set_records::add_deleted_set_record_ids;
 use super::jsval::{js_to_number, json_number, json_to_js_string};
 use super::overlay::{Op, Overlay, QuantMut};
 use super::entities::is_entity_name;
@@ -92,16 +93,16 @@ impl Overlay {
     }
 
     /// `deleteQuantitySet`, plus the replay's unconditional mask.
-    pub(crate) fn delete_quantity_set(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str) {
+    pub(crate) fn delete_quantity_set(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, recorded_ids: Option<&[u32]>) {
         self.remove_new_qset(e, set);
         self.drop_set_quants(e, set);
-        for qset in base.qsets(e) {
-            if qset.name != set { continue; }
-            self.deleted_qsets.insert((e, set.to_string()));
-            if let Some(id) = qset.source.filter(|id| !self.renames(*id)) {
-                self.deleted_before_rename.insert((e, id));
-            }
-            for q in qset.quantities { self.set_quant(e, set, &q.name, del_quant()); }
+        let bound_ids: Vec<u32> = recorded_ids.map_or_else(|| base.live_qset_ids(self, e, set).into_iter().filter(|&id| !self.is_qset_deleted(e, set, Some(id))).collect(), <[u32]>::to_vec);
+        if !bound_ids.is_empty() {
+            add_deleted_set_record_ids(&mut self.deleted_qset_records, e, set, &bound_ids);
+            for id in bound_ids { if !self.renames(id) { self.deleted_before_rename.insert((e, id)); } }
+        } else if recorded_ids.is_none() {
+            let quants: Vec<_> = base.qsets(e).into_iter().filter(|s| s.name == set && !self.is_qset_deleted(e, &s.name, s.source)).flat_map(|s| s.quantities).collect();
+            for q in quants { self.set_quant(e, set, &q.name, del_quant()); }
         }
         self.deleted_qsets.insert((e, set.to_string()));
         self.touch(e, set, true);
@@ -321,12 +322,12 @@ pub(crate) fn replay(log: &MutationLog, base: &mut BaseSets<'_, '_>) -> Result<O
             }
             MutationKind::DeletePropertySet => {
                 if let Some(set) = set {
-                    o.delete_property_set(base, e, set).map_err(Unsupported)?;
+                    o.delete_property_set(base, e, set, m.deleted_record_ids()).map_err(Unsupported)?;
                 }
             }
             MutationKind::DeleteQuantitySet => {
                 if let Some(set) = set {
-                    o.delete_quantity_set(base, e, set);
+                    o.delete_quantity_set(base, e, set, m.deleted_record_ids());
                 }
             }
             MutationKind::DeleteQuantity => {

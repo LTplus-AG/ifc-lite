@@ -131,6 +131,11 @@ export function collectTypeQuantitySources(
     const line = typeSetLine(pass, ctx, entityId, id);
     const entity = decodeNativeSetLine(line, id);
     const name = entity.attributes[2];
+    if (ctx.mutationView?.isQuantitySetDeleted?.(entityId, typeof name === 'string' ? name : '', id) === true) {
+      replacements.set(id, null);
+      detachments.withholdTypeOwned(id, entityId);
+      continue;
+    }
     if (typeof name !== 'string' || !affectedNames.has(name)) continue;
     const members = entity.attributes[5];
     if (!Array.isArray(members) || members.some(ref => typeof ref !== 'number')) {
@@ -139,10 +144,6 @@ export function collectTypeQuantitySources(
     const sources = raw.get(name) ?? [];
     sources.push({ setId: id, line, entity, members: members as number[] });
     raw.set(name, sources);
-    if (ctx.mutationView?.isQuantitySetDeleted?.(entityId, name)) {
-      replacements.set(id, null);
-      detachments.withholdTypeOwned(id, entityId);
-    }
   }
   const canonical = extractTypeEntityOwnQuantities(ctx.dataStore, entityId, ctx.mutationView ?? undefined);
   const view = ctx.mutationView;

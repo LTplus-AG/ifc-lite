@@ -102,9 +102,11 @@ it('#15946 follows edited IFC2X3 calendar references and named date components',
     view.setAttribute(10, 'EditionDate', '#12');
     view.setAttribute(12, 'YearComponent', '2024');
   });
-  const dates = [...root.querySelectorAll('details')].map(row => row.textContent);
-  assert.equal(dates.length, 2);
-  for (const text of dates) assert.match(text ?? '', /EditionDate2024-09-01/);
+  for (const name of ['DIN 276', 'CSI']) {
+    const summary = [...root.querySelectorAll('summary')].find(row => row.textContent === name);
+    assert.ok(summary);
+    assert.match(summary.closest('details')?.textContent ?? '', /EditionDate2024-09-01/);
+  }
 });
 
 it('#15946 authored attributes remain readable alongside unavailable source bytes', async () => {

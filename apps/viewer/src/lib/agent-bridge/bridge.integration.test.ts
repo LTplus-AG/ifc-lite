@@ -151,7 +151,12 @@ describe('viewer tab <-> real MCP bridge, end to end (#9523)', () => {
 
   it('pairs read-only, lists read and command-discovery tools (the edit tools stay hidden), and answers real calls from the live store including unsaved edits', async () => {
     const before = (await mcp.request('tools/list')).tools as { name: string }[];
-    assert.deepEqual(before.map((tool) => tool.name), ['bridge_status'], 'no tab yet: only bridge_status');
+    assert.equal(before[0].name, 'bridge_status');
+    assert.deepEqual(
+      before.slice(1).map((tool) => tool.name).sort(),
+      ['tab_show_ui', ...[...MAIN_VIEWER_TOOL_ALLOWLIST, ...MAIN_VIEWER_EDIT_TOOLS, ...Object.keys(VIEWER_COMMAND_SPECS)].map((name) => `tab_${name}`)].sort(),
+      'no tab yet: bridge_status plus statically registered viewer tab_* tools',
+    );
 
     const bim = createBimContext({ backend: new LocalBackend(useViewerStore) });
     connectAgentBridge({ port: running.bridge.port, code: running.bridge.pairingCode(), bim, WebSocket: originWebSocket(VIEWER_ORIGIN) });

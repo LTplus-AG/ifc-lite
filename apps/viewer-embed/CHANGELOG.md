@@ -1,15 +1,5 @@
 # @ifc-lite/viewer-embed
 
-## 1.15.49
-
-### Patch Changes
-
-- Updated dependencies [[`f3f9095`](https://github.com/LTplus-AG/ifc-lite/commit/f3f9095c2055a89c0ee1459d2eddfea6d91f5eb2)]:
-  - @ifc-lite/ifcx@7.1.0
-  - @ifc-lite/wasm@19.3.0
-  - @ifc-lite/mcp@0.46.0
-  - @ifc-lite/diff@0.13.21
-
 ## 1.15.48
 
 ### Patch Changes

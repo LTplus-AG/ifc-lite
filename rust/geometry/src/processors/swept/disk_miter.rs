@@ -6,6 +6,8 @@ use std::collections::VecDeque;
 
 use crate::profiles::indexed_3d::ArcTangents;
 
+#[path = "disk_gaps.rs"]
+mod gaps;
 #[path = "disk_layout.rs"]
 mod layout;
 #[path = "disk_taper.rs"]
@@ -72,6 +74,7 @@ struct Leg {
 }
 
 impl Leg {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn new(start: Station, end: Station) -> Self {
         let chord = end.point - start.point;
         let length = chord.norm();
@@ -84,11 +87,26 @@ impl Leg {
 
 fn simplify_stations(input: &[Point3<f64>], radius: f64, arcs: &[ArcTangents]) -> (VecDeque<Station>, bool) {
     let closed = (input[0] - input[input.len() - 1]).norm() < TUBE_DEDUPE_EPS;
-    let stations = input.iter().enumerate().map(|(i, &point)| Station {
+    let mut stations = input.iter().enumerate().map(|(i, &point)| Station {
         point: if closed && i + 1 == input.len() { input[0] } else { point },
         arcs: arcs.get(i).copied().unwrap_or_default(),
     });
-    (skip_stations(stations, closed, radius), closed)
+    let mut simplified = skip_stations(&mut stations, closed, radius);
+    let tol = TUBE_DEDUPE_EPS.max(gaps::MAX_GAP * radius);
+    let has_gap = input.windows(2).any(|w| {
+        let d = (w[1] - w[0]).norm();
+        d >= TUBE_DEDUPE_EPS && d < tol
+    });
+    if has_gap && simplified.len() > 2 + usize::from(closed) {
+        let (cleaned, changed) = gaps::close_gaps(simplified, closed, radius, tol);
+        simplified = if changed {
+            let mut iter = cleaned.iter().copied().chain(closed.then(|| cleaned[0]));
+            skip_stations(&mut iter, closed, radius)
+        } else {
+            cleaned
+        };
+    }
+    (simplified, closed)
 }
 
 /// Drop collinear stations and near-reversal corners whose capped miter
@@ -97,7 +115,8 @@ fn simplify_stations(input: &[Point3<f64>], radius: f64, arcs: &[ArcTangents]) -
 /// it instead narrows its ring until the section of the short leg and of
 /// the arc chord collapses. The leg that replaces a skipped station is a
 /// straight chord. A closed `input` repeats its first station at the end.
-fn skip_stations(input: impl Iterator<Item = Station>, closed: bool, radius: f64) -> VecDeque<Station> {
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn skip_stations(input: &mut dyn Iterator<Item = Station>, closed: bool, radius: f64) -> VecDeque<Station> {
     let mut stations: VecDeque<Station> = VecDeque::with_capacity(input.size_hint().0);
     let mut limited = 0;
     let mut omit_station = |a: Station, b: Station, c: Station| {
@@ -167,6 +186,7 @@ struct Joint {
 }
 
 impl Joint {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn new(a: Vector3<f64>, b: Vector3<f64>, radius: f64) -> Self {
         let Some(binormal) = a.cross(&b).try_normalize(DIRECTION_MIN_LEN) else {
             return Self::default();
@@ -256,8 +276,8 @@ impl MiterSections {
             eprintln!("swept disk: a run of {} stations folds, sweeping it without arc tangents", points.len());
         });
         let plain = points.iter().chain(closed.then(|| &points[0]));
-        let plain = plain.map(|s| Station { point: s.point, arcs: ArcTangents::default() });
-        let mut stations = skip_stations(plain, closed, radius);
+        let mut plain = plain.map(|s| Station { point: s.point, arcs: ArcTangents::default() });
+        let mut stations = skip_stations(&mut plain, closed, radius);
         if stations.len() < 2 + usize::from(closed) {
             return run;
         }

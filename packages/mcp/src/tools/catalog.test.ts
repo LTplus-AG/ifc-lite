@@ -126,7 +126,10 @@ describe('tool catalog', () => {
     expect(usdzBytes).toBeLessThanOrEqual(1_500);
     const radianceBytes = wireBytes(['export_radiance']);
     expect(radianceBytes).toBeLessThanOrEqual(2_400);
-    const addedBytes = scriptingBytes + healthBytes + topologyBytes + paramBytes + usdzBytes + radianceBytes;
+    // Four distinct operation schemas share one batch tool.
+    const draftBytes = wireBytes(['draft_apply_param_ops']);
+    expect(draftBytes).toBeLessThanOrEqual(2_220);
+    const addedBytes = draftBytes + scriptingBytes + healthBytes + topologyBytes + paramBytes + usdzBytes + radianceBytes;
     expect(bytes - addedBytes - transformBytes).toBeLessThanOrEqual(135_000);
     expect(bytes - addedBytes).toBeLessThanOrEqual(TOOLS_LIST_BUDGET);
   });

@@ -1070,3 +1070,82 @@ fn operand_pair_guard_keeps_touches_slab_uncertainty_and_collapsed_faces_14931()
         assert_eq!(budget::count(), 0);
     });
 }
+
+/// #14980: coarse `SNAP_GRID` rounding can push a rotated sliver's middle
+/// vertex across its chord and flip its normal to negative Z, creating a
+/// 2D Z-fold across adjacent positive faces. `mesh_to_tris` must preserve
+/// positive orientation on the sliver and keep every shared edge bit-paired.
+#[test]
+fn issue_14980_mesh_to_tris_prevents_snap_grid_sliver_fold() {
+    use std::collections::HashMap;
+
+    let a: [f32; 3] = [-1.5199704, -0.68898946, 0.0];
+    let b: [f32; 3] = [-0.75747573, -1.8631283, 0.0];
+    let mid: [f32; 3] = [-1.3157303, -1.0034907, 0.0];
+    let east: [f32; 3] = [-0.9, -0.8, 0.0];
+    let west: [f32; 3] = [-1.6, -1.6, 0.0];
+
+    let cross_z = |t: &Tri| {
+        (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0])
+    };
+    let raw_sliver: Tri = [a, b, mid].map(|p| p.map(f64::from));
+    let raw_snapped: Tri = raw_sliver.map(|p| p.map(super::snap));
+    assert!(cross_z(&raw_sliver) > 0.0, "precondition: input sliver must face +Z");
+    assert!(
+        cross_z(&raw_snapped) < 0.0,
+        "precondition: coarse SNAP_GRID must invert the rotated sliver"
+    );
+
+    // Emit unshared per-triangle vertices, matching `tris_to_mesh`, so this
+    // proves promotion keys vertices by canonical position rather than index.
+    let mut mesh = Mesh::new();
+    for tri in [[a, b, mid], [a, mid, east], [mid, b, east], [b, a, west]] {
+        let base = (mesh.positions.len() / 3) as u32;
+        for p in tri {
+            mesh.positions.extend_from_slice(&p);
+            mesh.normals.extend_from_slice(&[0.0, 0.0, 1.0]);
+        }
+        mesh.indices.extend_from_slice(&[base, base + 1, base + 2]);
+    }
+
+    let tris = mesh_to_tris(&mesh);
+    assert_eq!(tris.len(), 4);
+    for (idx, t) in tris.iter().enumerate() {
+        assert!(cross_z(t) > 0.0, "triangle {idx} folded under mesh_to_tris: nz={}", cross_z(t));
+        for p in t {
+            for &c in p {
+                assert_eq!(
+                    (c * 68_719_476_736.0).fract(),
+                    0.0,
+                    "promoted coord {c} must lie on the 2^-36 fine exact-predicate grid"
+                );
+            }
+        }
+    }
+
+    let key = |p: [f64; 3]| p.map(|x| if x == 0.0 { 0 } else { x.to_bits() });
+    let mut uses: HashMap<([u64; 3], [u64; 3]), usize> = HashMap::new();
+    for t in &tris {
+        for k in 0..3 {
+            *uses.entry((key(t[k]), key(t[(k + 1) % 3]))).or_insert(0) += 1;
+        }
+    }
+    let [ka, kb, kmid] = tris[0].map(key);
+    for (u, v) in [(ka, kb), (kb, kmid), (kmid, ka)] {
+        assert_eq!(
+            (uses.get(&(u, v)).copied().unwrap_or(0), uses.get(&(v, u)).copied().unwrap_or(0)),
+            (1, 1),
+            "shared sliver edge must remain bit-identically paired"
+        );
+    }
+
+    // Non-folding control: an ordinary off-grid cube stays on SNAP_GRID.
+    let cube = tris_to_mesh(&cube_mesh(0.1, 2.3));
+    for t in mesh_to_tris(&cube) {
+        for p in t {
+            for c in p {
+                assert_eq!(c, super::snap(c), "non-folding mesh must stay on SNAP_GRID");
+            }
+        }
+    }
+}

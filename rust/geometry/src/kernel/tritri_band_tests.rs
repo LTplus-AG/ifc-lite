@@ -180,3 +180,44 @@ fn issue_7292_global_band_symbolic_parallel_certificate_refuses_undefined_points
     assert!(!exactly_parallel_symbolic_plane([&invalid_explicit, &q, &r], &A));
     assert!(!budget::tripped());
 }
+
+/// #14980: an elongated horizontal sliver whose three vertices sit within
+/// `NEAR_BAND_FLOOR` of a 90°-perpendicular vertical cutter wall must take the
+/// transversal `TriTri::Segment` path, not `TriTri::Coplanar`.
+#[test]
+fn issue_14980_near_coplanar_rejects_perpendicular_sliver() {
+    let _lock = budget::GLOBAL_CAP_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _element = budget::enter_element();
+    budget::begin();
+    let g = crate::kernel::mesh_bridge::SNAP_GRID;
+    let sliver = [[-g, -0.75, 0.0], [g, -0.75, 0.0], [g, 0.75, 0.0]];
+    let wide = [[-g, -0.75, 0.0], [g, 0.75, 0.0], [-0.5, 0.75, 0.0]];
+    let wall = [[0.0, -0.5, -0.25], [0.0, 0.5, -0.25], [0.0, 0.0, 0.25]];
+    let local = NearBand::from_operands(&[sliver], &[wall]);
+    assert!(
+        !near_coplanar(&sliver, &wall, &local),
+        "90°-perpendicular sliver hugging a vertical wall must not classify near-coplanar"
+    );
+    match tri_tri_intersection(&sliver, &wall) {
+        TriTri::Segment([p, q]) => {
+            let mut points = [coords(&p), coords(&q)];
+            points.sort_by(|a, b| crate::cmp_f64_nan_last(a[1], b[1]));
+            assert_eq!(points, [[0.0, -0.25, 0.0], [0.0, 0.0, 0.0]]);
+        }
+        other => panic!("perpendicular sliver must produce transversal Segment, got {other:?}"),
+    }
+    let arr = arrangement::arrange(&[sliver, wide], &[wall]);
+    assert_eq!(arr.unrecovered, 0);
+    assert!(
+        arr.coplanar_a.iter().all(|&cop| !cop),
+        "neither sliver nor wide neighbor may be flagged coplanar with perpendicular wall"
+    );
+    assert!(
+        arr.tris_b.iter().any(|tri| {
+            let pts = tri.map(|v| coords(arr.interner.get(v)));
+            pts.contains(&[0.0, -0.25, 0.0]) && pts.contains(&[0.0, 0.0, 0.0])
+        }),
+        "vertical wall must receive the transversal cut segment across the sliver"
+    );
+    assert!(!budget::tripped());
+}

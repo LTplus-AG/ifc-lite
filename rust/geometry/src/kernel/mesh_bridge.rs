@@ -27,26 +27,9 @@ pub(crate) use capped_host::subtract_from_capped;
 mod solid_boolean;
 pub use solid_boolean::{subtract_solids, union_solids, SolidBooleanFailure};
 
-/// f32-near-coplanar reconciliation snap grid, in the CALLER's unit — NOT
-/// metres (#2684): 15 µm on the METRE path (`router/voids`), 15 nm on the
-/// FILE-UNIT boolean path. Past |c| = 128 CALLER UNITS the f32 spacing is
-/// itself a multiple of the grid, so every f32 is already on it and the snap
-/// is INERT — 12.8 cm in a millimetre file (so all of it), 128 m in a metre
-/// one. `csg/plane_eps.rs` records the same divergence for the clipper's
-/// floor; `tests/snap_grid_unit_denomination.rs` measures both. A POWER OF TWO
-/// so `(c/G).round()*G` is EXACT f64 ⇒ bit-deterministic across
-/// x86_64/aarch64/wasm. Real IFC is f32-authored, so an intended-flush face is
-/// NOT coplanar after import; the grid is what makes it so.
-///
-/// Canonical definition — `tritri` and `arrangement` size their near-coplanar
-/// bands to the scatter envelope this snap produces, so they import this
-/// constant rather than mirroring it.
-pub(crate) const SNAP_GRID: f64 = 1.0 / 65536.0;
-
-#[inline]
-pub(crate) fn snap(c: f64) -> f64 {
-    (c / SNAP_GRID).round() * SNAP_GRID
-}
+mod snap_guard;
+pub(crate) use snap_guard::{snap, SNAP_GRID};
+pub(super) use snap_guard::mesh_to_tris_on_grid;
 
 // The cross-operand near-coincidence weld lives in `super::plane_weld`: it was
 // split out of this module when #3353 made it a boolean-wide concern rather
@@ -57,25 +40,12 @@ use super::plane_weld::{
 };
 
 /// `Mesh` → the kernel's triangle list (f32 → f64, snapped to the reconcile
-/// grid). Panic-free: an out-of-range index OR a non-finite (NaN/Inf) coord drops
-/// that triangle rather than indexing past the end or crashing
-/// `BigRational::from_float` deep in the predicates (the two empirically-found
-/// reachable panic sites).
+/// grid, promoting vertices of any snap-folded or snap-flattened sliver onto
+/// the kernel's fine `2^-36` grid). Panic-free: an out-of-range index OR a
+/// non-finite (NaN/Inf) coord drops that triangle rather than indexing past
+/// the end or crashing `BigRational::from_float` deep in the predicates.
 pub fn mesh_to_tris(m: &Mesh) -> Vec<Tri> {
-    let vertex = |i: u32| -> Option<[f64; 3]> {
-        // Checked: a wasm32 index past 2^32/3 must drop, not wrap (#7688).
-        let b = (i as usize).checked_mul(3)?;
-        let p = m.positions.get(b..b.checked_add(3)?)?;
-        let c = [p[0] as f64, p[1] as f64, p[2] as f64];
-        if !c.iter().all(|v| v.is_finite()) {
-            return None;
-        }
-        Some([snap(c[0]), snap(c[1]), snap(c[2])])
-    };
-    m.indices
-        .chunks_exact(3)
-        .filter_map(|c| Some([vertex(c[0])?, vertex(c[1])?, vertex(c[2])?]))
-        .collect()
+    snap_guard::mesh_to_tris_checked(m, 1.0, true).unwrap_or_default()
 }
 
 /// Like [`mesh_to_tris`], scaling positions into metres before snapping when `scale != 1.0`.
@@ -83,13 +53,7 @@ pub(super) fn mesh_to_tris_scaled(m: &Mesh, scale: f64) -> Option<Vec<Tri>> {
     if scale == 1.0 {
         return Some(mesh_to_tris(m));
     }
-    let vertex = |i: u32| -> Option<[f64; 3]> {
-        let b = (i as usize).checked_mul(3)?;
-        let p = m.positions.get(b..b.checked_add(3)?)?;
-        let c = [f64::from(p[0]) * scale, f64::from(p[1]) * scale, f64::from(p[2]) * scale];
-        c.iter().all(|v| v.is_finite()).then(|| c.map(snap))
-    };
-    m.indices.chunks_exact(3).map(|c| Some([vertex(c[0])?, vertex(c[1])?, vertex(c[2])?])).collect()
+    snap_guard::mesh_to_tris_checked(m, scale, false)
 }
 
 /// The triangle's supporting plane in f64: unit normal + offset (`n . v0`),

@@ -218,6 +218,12 @@ pub(super) fn near_coplanar(t1: &[[f64; 3]; 3], t2: &[[f64; 3]; 3], band: &NearB
     if nn1 <= 0.0 || nn2 <= 0.0 || !nn1.is_finite() || !nn2.is_finite() {
         return false; // a degenerate triangle is never a flush coplanar partner
     }
+    // Require approximate plane alignment (cos²θ ≥ ½, matching `classify_surface` #4439):
+    // an elongated sliver hugging a perpendicular wall fits inside the wall's slab
+    // without being coplanar with it (#14980).
+    if !super::arrangement::coincident_planes(n1, n2) {
+        return false;
+    }
     // All three vertices of `t` within the band of `plane`'s supporting plane?
     // The band is resolved against THAT plane's own normal, so an operand far
     // from the origin along an axis the plane does not face does not widen it.
@@ -306,12 +312,11 @@ fn tri_tri_intersection_scoped(t1: &[[f64; 3]; 3], t2: &[[f64; 3]; 3], paired_ba
     // routed to the exact coplanar handler so the footprint is carved (otherwise
     // a sliver bridges the opening). See `near_coplanar`.
     let local_band = NearBand::from_operands(&[*t1], &[*t2]);
-    // Keep the legacy two-triangle slab class, including transversal microfaces.
-    // Only exact parallel planes may gain the larger operand offset allowance.
-    // The legacy local slab still admits its original tilted noise microfaces.
-    if near_coplanar(t1, t2, &local_band) || paired_band.is_some_and(|band|
-        super::arrangement::coincident_planes(plane_normal(t1), plane_normal(t2))
-            && near_coplanar(t1, t2, band) && exactly_parallel_planes(t1, t2)) {
+    // Local slab admits tilted flush pairs within `coincident_planes` (45°);
+    // only exact parallel planes may gain the larger operand offset allowance.
+    if near_coplanar(t1, t2, &local_band)
+        || paired_band.is_some_and(|band| near_coplanar(t1, t2, band) && exactly_parallel_planes(t1, t2))
+    {
         return TriTri::Coplanar;
     }
     let i1 = plane_interval(t1, t2);

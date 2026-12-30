@@ -23,6 +23,15 @@ pub(super) struct Footprint {
     pub(super) z_hi: f64,
 }
 
+/// Keep the construction prisms inseparable from their floor correction.
+pub(super) struct Batch {
+    pub(super) prisms: Vec<Mesh>,
+    pub(super) multi_slab: bool,
+    pub(super) contributors: Vec<usize>,
+    pub(super) max_removed: f64,
+    pub(super) floor: Option<super::pocket::Floor>,
+}
+
 impl Execution {
     /// Build the pairwise-disjoint re-extruded prisms for a COAXIAL cluster via
     /// 2.5D depth-slicing along `axis`: the depth axis is cut at every cutter's
@@ -36,22 +45,22 @@ impl Execution {
     /// too many distinct depths, a re-extrude/watertight check fails, or the prisms
     /// of several slabs are too large to fuse (#14136).
     ///
-    /// The third tuple element lists the `members`-relative indices that fed ≥ 1
+    /// `contributors` lists the `members`-relative indices that fed ≥ 1
     /// emitted slab prism; a cutter below the geometry epsilon spans no slab
     /// and is absent, so the caller leaves it for the exact path (never dropped).
     ///
-    /// The fourth tuple element is an UPPER BOUND on the volume this cut may remove
+    /// `max_removed` is an UPPER BOUND on the volume this cut may remove
     /// from the host: Σ over contributing cutters of `footprint_area × depth`. Since
     /// the true removal is `union(cutters) ∩ host ≤ Σ (cutter ∩ host) ≤ Σ area·depth`,
     /// A subtract removing more is rejected by `subtract_prisms`, which defers
     /// the cluster to the exact 3D union.
-    pub(super) fn build_coaxial_prisms(
+    pub(super) fn build_coaxial_batch(
         &self,
         result: &Mesh,
         cands: &[UnionCand],
         members: &[usize],
         axis: &Vector3<f64>,
-    ) -> Option<(Vec<Mesh>, bool, Vec<usize>, f64)> {
+    ) -> Option<Batch> {
         let (u, v, d) = ortho_frame(axis)?;
         let mut fps: Vec<Footprint> = Vec::with_capacity(members.len());
         let mut cutter_volumes = Vec::with_capacity(members.len());
@@ -64,6 +73,11 @@ impl Execution {
             fps.push(cutter_footprint(&prepared, &u, &v, &d)?);
             cutter_volumes.push(mesh_signed_volume(&prepared).abs());
         }
+
+        // #14980: for separated blind pockets, changing the number of depth
+        // bands can retriangulate unrelated walls. Keep the construction
+        // partition only if the extra interval can provably be undone.
+        let floor = super::pocket::partition(result, cands, members, &d, &mut fps);
 
         // Reject an invalid total depth span before constructing source slabs.
         let span_lo = fps.iter().map(|f| f.z_lo).fold(f64::INFINITY, f64::min);
@@ -169,7 +183,20 @@ impl Execution {
         // prepared cutters' volumes; retain the existing 2% f32 slack. Use the
         // same preparations as the footprints, without adjusting a seam again.
         let max_removed = 1.02 * contributors.iter().map(|&i| cutter_volumes[i]).sum::<f64>();
-        Some((prisms, multi_slab, contributors, max_removed))
+        Some(Batch { prisms, multi_slab, contributors, max_removed, floor })
+    }
+
+    /// Tuple adapter for the parent-compatible `coaxial_union_tests` suite.
+    #[cfg(test)]
+    pub(super) fn build_coaxial_prisms(
+        &self,
+        result: &Mesh,
+        cands: &[UnionCand],
+        members: &[usize],
+        axis: &Vector3<f64>,
+    ) -> Option<(Vec<Mesh>, bool, Vec<usize>, f64)> {
+        self.build_coaxial_batch(result, cands, members, axis)
+            .map(|b| (b.prisms, b.multi_slab, b.contributors, b.max_removed))
     }
 }
 
@@ -178,7 +205,7 @@ impl Execution {
 /// so `u = normalize(helper × d)` is well-conditioned. `None` for a
 /// non-normalisable axis.
 pub(super) fn ortho_frame(axis: &Vector3<f64>) -> Option<(Vector3<f64>, Vector3<f64>, Vector3<f64>)> {
-    let d = axis.try_normalize(1e-12)?;
+    let d = axis.try_normalize(NORMALIZE_EPSILON)?;
     let ax = [d.x.abs(), d.y.abs(), d.z.abs()];
     // Least-aligned world axis: smallest |component|.
     let mut min_i = 0usize;
@@ -192,7 +219,7 @@ pub(super) fn ortho_frame(axis: &Vector3<f64>) -> Option<(Vector3<f64>, Vector3<
         1 => Vector3::new(0.0, 1.0, 0.0),
         _ => Vector3::new(0.0, 0.0, 1.0),
     };
-    let u = helper.cross(&d).try_normalize(1e-12)?;
+    let u = helper.cross(&d).try_normalize(NORMALIZE_EPSILON)?;
     let v = d.cross(&u);
     if !u.iter().chain(v.iter()).chain(d.iter()).all(|c| c.is_finite()) {
         return None;

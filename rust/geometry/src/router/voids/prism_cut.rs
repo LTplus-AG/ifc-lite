@@ -92,6 +92,7 @@ pub(super) mod interface_patch;
 mod stored_seam;
 mod tjunction_close;
 mod planar_correction;
+pub(super) mod pocket_seams;
 pub(super) mod paired_cap;
 #[cfg(test)]
 #[path = "prism_cut_tests.rs"]

@@ -66,6 +66,7 @@ pub(super) fn cut_prism_mode(
 
     let aabbs: Vec<(V3, V3)> = tris.iter().map(PTri::aabb).collect();
     let band = coplanar_band(pf);
+    let cutter_mag = pf.corner_mag().max(pf.d0().abs()).max(pf.d1().abs());
     let pad = if extended { band } else { 0.0 };
     let mut cache: CrossCache = CrossCache::default();
 
@@ -88,22 +89,12 @@ pub(super) fn cut_prism_mode(
         let mut segs: Vec<(usize, V3, V3)> = Vec::new(); // (face idx, a3, b3)
         let mut edge_pts: [Vec<V3>; 3] = Default::default();
         let mut tri_n: Option<Option<V3>> = None;
-        if !coplanar_faces.is_empty() {
-            coplanar_faces.clear();
-        }
+        let roundoff = cap_roundoff(&t.p, cutter_mag, band);
+        let snap_tol = extended.then_some(roundoff);
+        coplanar_faces.clear();
         for (fi, (&face, &(m, c))) in faces.iter().zip(&planes).enumerate() {
-            // Chord of T with this face plane (strict >0 side test — symmetric
-            // and vertex-exact, so neighbours agree bit-for-bit).
-            let dist = [
-                dot(t.p[0], m) - c,
-                dot(t.p[1], m) - c,
-                dot(t.p[2], m) - c,
-            ];
-            if extended
-                && dist[0].abs() <= band
-                && dist[1].abs() <= band
-                && dist[2].abs() <= band
-            {
+            let dist = t.p.map(|p| dot(p, m) - c);
+            if extended && dist.iter().all(|d| d.abs() <= band) {
                 if let Some(tn) = *tri_n.get_or_insert_with(|| tri_unit_normal(t)) {
                     if dot(tn, m).abs() > COPLANAR_NORMAL_COS {
                         coplanar_faces.push(face);
@@ -113,23 +104,25 @@ pub(super) fn cut_prism_mode(
                     }
                 }
             }
-            let mut chord: Vec<(V3, usize)> = Vec::new(); // (point, tri edge)
+            if extended && matches!(face, Face::Cap { .. }) && existing_floors == [None; 2] {
+                if let Some(edge) = step_edge(pf, face, t, dist, band, roundoff) {
+                    let before = segs.len();
+                    clip_chord(pf, fi, face, edge, &mut segs, &mut edge_pts, None);
+                    *used_ext |= segs.len() != before;
+                    continue;
+                }
+            }
+            let mut chord: Vec<(V3, usize)> = Vec::new();
             for e in 0..3 {
                 let (da, db) = (dist[e], dist[(e + 1) % 3]);
                 if (da > 0.0) != (db > 0.0) {
-                    let p = cached_crossing(
-                        &mut cache,
-                        fi as u16,
-                        m,
-                        c,
-                        t.p[e],
-                        t.p[(e + 1) % 3],
-                    );
+                    let p = cached_crossing(&mut cache, fi as u16, m, c, t.p[e], t.p[(e + 1) % 3]);
                     chord.push((p, e));
                 }
             }
             if let &[first, second] = chord.as_slice() {
-                clip_chord(pf, fi, face, [first, second], &mut segs, &mut edge_pts);
+                *used_ext |=
+                    clip_chord(pf, fi, face, [first, second], &mut segs, &mut edge_pts, snap_tol);
             }
         }
 
@@ -149,17 +142,8 @@ pub(super) fn cut_prism_mode(
 
         // Conforming decomposition of T by the seam constraints.
         if !decompose_tri(
-            t,
-            pf,
-            &faces,
-            &segs,
-            &edge_pts,
-            resolved_n,
-            &coplanar_faces,
-            band,
-            &mut out,
-            &mut inside,
-            &mut seams,
+            t, pf, &faces, &segs, &edge_pts, resolved_n, &coplanar_faces, band,
+            &mut out, &mut inside, &mut seams,
         ) {
             return Err(7);
         }
@@ -171,15 +155,7 @@ pub(super) fn cut_prism_mode(
     }
 
     let mut caps = reconstruct_caps(
-        pf,
-        &faces,
-        &seams,
-        tris,
-        &aabbs,
-        &coplanar_hits,
-        band,
-        existing_floors,
-        used_ext,
+        pf, &faces, &seams, tris, &aabbs, &coplanar_hits, band, existing_floors, used_ext,
     )?;
 
     if !partition_consistent(tris, &out, &inside, &aabbs) {
@@ -197,6 +173,33 @@ pub(super) fn cut_prism_mode(
     Ok(out)
 }
 
+/// Coordinate-magnitude f32 roundoff bound for cap alignment, capped by `band`.
+#[inline]
+fn cap_roundoff(pts: &[V3], cutter_mag: f64, band: f64) -> f64 {
+    let mag = pts.iter().flatten().fold(cutter_mag, |m, c| m.max(c.abs()));
+    (mag * crate::math::tol::F32_ULP_SCALE).min(band)
+}
+
+/// A step can end on an outer cap (#14980). The riser's two cap vertices can
+/// sit on or straddle the cap plane within f32 roundoff, so strict crossings
+/// either miss the edge or split it partway across. Take the riser's cap edge
+/// before strict crossings whenever both near vertices lie within `roundoff`
+/// and are not both strictly on the inner side.
+fn step_edge(
+    pf: &PrismFrame, face: Face, t: &PTri, dist: V3, band: f64, roundoff: f64,
+) -> Option<[(V3, usize); 2]> {
+    let sign = match face {
+        Face::Cap { j: 0 } => -1.0,
+        Face::Cap { j } if j == pf.profiles.len() => 1.0,
+        _ => return None,
+    };
+    let far = dist.iter().position(|d| sign * d > band)?;
+    let (i, j) = ((far + 1) % 3, (far + 2) % 3);
+    let both_inner = sign * dist[i] < 0.0 && sign * dist[j] < 0.0;
+    (dist[i].abs() <= roundoff && dist[j].abs() <= roundoff && !both_inner)
+        .then_some([(t.p[i], far), (t.p[j], j)])
+}
+
 /// Restrict a host triangle's plane intersection to the exposed part of
 /// one face. Keep edge points even when the chord contributes no segment,
 /// so both triangles sharing a host edge subdivide it the same way.
@@ -207,7 +210,8 @@ fn clip_chord(
     [(q0, e0), (q1, e1)]: [(V3, usize); 2],
     segs: &mut Vec<(usize, V3, V3)>,
     edge_pts: &mut [Vec<V3>; 3],
-) {
+    snap_tol: Option<f64>,
+) -> bool {
     match face {
         Face::Cap { j } => {
             let a2 = pf.to2(q0);
@@ -255,6 +259,7 @@ fn clip_chord(
                     segs.push((fi, sa, sb));
                 }
             }
+            false
         }
         Face::Strip { k, i } => {
             let prof = &pf.profiles[k];
@@ -271,10 +276,24 @@ fn clip_chord(
             };
             let wparam = |p: V3| dot(p, pf.d);
             let (s0, s1) = (sparam(q0), sparam(q1));
-            let (wc0, wc1) = (wparam(q0), wparam(q1));
+            let (mut wc0, mut wc1) = (wparam(q0), wparam(q1));
+            let before = (segs.len(), edge_pts[e0].len(), edge_pts[e1].len());
+            let in_range = |w: f64| (w_a..=w_b).contains(&w);
+            let mut snapped = false;
+            // A flush underside's chord can drift across an f64 cap plane by
+            // f32 roundoff, with unequal endpoints on tilted axes (#14980).
+            // Snap its strip-range parameters to the cap; no 3D point moves.
+            if let Some(tol) = snap_tol {
+                for end in [w_a, w_b] {
+                    if (wc0 - end).abs() <= tol && (wc1 - end).abs() <= tol {
+                        snapped = !in_range(wc0) || !in_range(wc1);
+                        (wc0, wc1) = (end, end);
+                        break;
+                    }
+                }
+            }
             // Membership gate for T-edge subdivision.
-            let in_strip =
-                |s: f64, w: f64| (0.0..=len).contains(&s) && (w_a..=w_b).contains(&w);
+            let in_strip = |s: f64, w: f64| (0.0..=len).contains(&s) && in_range(w);
             if in_strip(s0, wc0) {
                 edge_pts[e0].push(q0);
             }
@@ -305,6 +324,7 @@ fn clip_chord(
                 let sb = if t_hi == 1.0 { q1 } else { lerp(q0, q1, t_hi) };
                 segs.push((fi, sa, sb));
             }
+            snapped && (segs.len(), edge_pts[e0].len(), edge_pts[e1].len()) != before
         }
     }
 }
@@ -347,16 +367,7 @@ fn reconstruct_caps(
             continue;
         }
         if !build_face_cap_mode(
-            pf,
-            fi,
-            face,
-            &seams[fi],
-            &plane_pts,
-            tris,
-            aabbs,
-            coplanar_hits,
-            band,
-            used_ext,
+            pf, fi, face, &seams[fi], &plane_pts, tris, aabbs, coplanar_hits, band, used_ext,
             &mut caps,
         ) {
             return Err(7);
@@ -364,3 +375,7 @@ fn reconstruct_caps(
     }
     Ok(caps)
 }
+
+#[cfg(test)]
+#[path = "cut_tests.rs"]
+mod tests;

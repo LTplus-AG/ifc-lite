@@ -90,7 +90,7 @@ const MAX_INHERITS = 8;
  * a chain, which a circle always is, comes before the others, since the rest of the composition is not known then. An
  * edge to a node that was taken out of the project is right, but nobody can say here what that node adds.
  */
-function checkEdges(occurrence: ComposedNode, scene: ReadonlyMap<string, ComposedNode>) {
+function checkEdges(occurrence: ComposedNode, scene: ReadonlyMap<string, ComposedNode>, allowMissingAncestors: boolean) {
   let missing: CarrierError | undefined;
   let removed: string | undefined;
   let level = new Set([occurrence]);
@@ -103,7 +103,10 @@ function checkEdges(occurrence: ComposedNode, scene: ReadonlyMap<string, Compose
         if (depth === MAX_INHERITS) throw new CarrierError('limitInherits', occurrence.path, edge);
         const parent = scene.get(path);
         if (parent && !missingReferences.has(parent)) next.add(parent);
-        else if (!parent && removedNodes.get(scene)?.has(path)) removed ??= path;
+        else if (allowMissingAncestors) {
+          // A matching export hash never substitutes for the occurrence's type.
+          if (node === occurrence && edge.endsWith('Type')) missing ??= new CarrierError('inheritsMissing', node.path, edge);
+        } else if (!parent && removedNodes.get(scene)?.has(path)) removed ??= path;
         else missing ??= new CarrierError('inheritsMissing', node.path, edge);
       }
     }
@@ -115,8 +118,10 @@ function checkEdges(occurrence: ComposedNode, scene: ReadonlyMap<string, Compose
   if (removed !== undefined) throw new CarrierError('unverified', removed);
 }
 
-export function carrier(node: ComposedNode, scene: ReadonlyMap<string, ComposedNode>) {
-  checkEdges(node, scene);
+export function carrier(
+  node: ComposedNode, scene: ReadonlyMap<string, ComposedNode>, { allowMissingAncestors = false } = {},
+) {
+  checkEdges(node, scene, allowMissingAncestors);
   const keys = own.get(node)?.keys;
   const masked = maskedInputs.get(node)?.values().next().value;
   if (masked) throw new CarrierError('nullValue', masked);
@@ -137,7 +142,8 @@ export function carrier(node: ComposedNode, scene: ReadonlyMap<string, ComposedN
       stack.push({ current, leaving: true });
       for (const [edge, path] of Object.entries(current.inherits ?? {})) {
         if (++work > MAX_CARRIER_WORK) throw new CarrierError('unverified', node.path);
-        const parent = scene.get(path)!;
+        const parent = scene.get(path);
+        if (!parent || missingReferences.has(parent)) continue;
         if (current === node && edge.endsWith('Type')) type = parent;
         stack.push({ current: parent, leaving: false });
       }
@@ -149,7 +155,8 @@ export function carrier(node: ComposedNode, scene: ReadonlyMap<string, ComposedN
     const supplied = new Map<string, ComposedNode>();
     const direct = new Set<ComposedNode>();
     for (const path of Object.values(current.inherits ?? {})) {
-      const parent = scene.get(path)!;
+      const parent = scene.get(path);
+      if (!parent || missingReferences.has(parent)) continue;
       // A truncated composition may have missed an inherited removal too.
       for (const key of maskedInputs.get(parent) ?? []) {
         if (++work > MAX_CARRIER_WORK) throw new CarrierError('unverified', node.path);

@@ -5,7 +5,7 @@
 import type { ComposedNode } from '../types.js';
 import { bakeDefinition, effectiveProfile, profileRequirements, projectProfile } from './bake-profile.js';
 import { isDigest, RECORD_LANGUAGE } from './derived-record.js';
-import { carrier, matchesProfile, missingReferences, ownKeys } from './carrier.js';
+import { carrier, matchesProfile, ownKeys } from './carrier.js';
 import type { EmbeddedDefinition, EmbeddedDefinitionReader } from './embedded-definitions.js';
 import type { ExportElement } from './export-scene-types.js';
 import { canReadDeclarations, CarrierError, hashInputs, PARAM_DERIVED, PARAM_REF, paramRecord, storedInputsHash } from './inputs-hash.js';
@@ -77,19 +77,8 @@ export function instanceFault(
       }
     }
     const isCurrent = storedInputsHash(inputs) === record.inputsHash;
-    try {
-      carrier(node, composed);
-    } catch (error) {
-      // A node that is missing somewhere above it could have added an input, but not when those that are there have the hash.
-      if (!(error instanceof CarrierError) || !isCurrent || (error.code !== 'unverified' && error.code !== 'inheritsMissing')) throw error;
-      // An unrelated missing node must never hide a missing or ambiguous type edge.
-      const types = Object.entries(node.inherits ?? {}).filter(([edge]) => edge.endsWith('Type'));
-      if (types.length > 1) throw new CarrierError('typeAmbiguous', node.path, types[1][0]);
-      for (const [edge, path] of types) {
-        const target = composed.get(path);
-        if (!target || missingReferences.has(target)) throw new CarrierError('inheritsMissing', node.path, edge);
-      }
-    }
+    // A matching hash accounts for absent inputs. Present branches must still agree on their authors.
+    carrier(node, composed, { allowMissingAncestors: isCurrent });
     if (definition) hashInputs(inputs, definition, type ? ownKeys(node) : undefined);
     if (!isCurrent) return fault('The inputs have changed since the geometry was stored');
   } catch (error) {

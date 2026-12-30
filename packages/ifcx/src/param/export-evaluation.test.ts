@@ -370,3 +370,23 @@ it('#15934 refuses a mixed representation array before dispatching any evaluatio
   }
   assert.equal(asked.requests.length, 0);
 });
+
+it('#15934 a dangling edge cannot hide conflicting authors with identical inherited values', async () => {
+  for (const shared of [true, false]) {
+    const file = structuredClone(catalog);
+    const elbow = nodeOf(file, 'Elbow_1');
+    const type = file.data.find(({ path }) => path === Object.values(elbow.inherits!)[0])!;
+    const key = 'ifcxparam::value::org.example::pipe.copper-elbow::angle';
+    const value = type.attributes![key];
+    assert.ok(value !== undefined);
+    file.data.push(shared ? { path: 'extra', inherits: { base: type.path } } : { path: 'extra', attributes: { [key]: value } });
+    Object.assign(elbow.inherits!, { missing: 'nowhere', extra: 'extra' });
+    const asked = evaluator(file);
+    for (const scene of [readExportScene([file]), await readEvaluatedExportScene([file], asked)]) {
+      const { fault } = scene.elements.find(e => e.path === elbow.path)!;
+      if (shared) assert.equal(fault, undefined);
+      else assert.match(fault?.message ?? '', /inheritsConflict.*angle/);
+    }
+    if (!shared) assert.ok(asked.requests.every(r => !r.definitionJson.includes('copper-elbow')));
+  }
+});

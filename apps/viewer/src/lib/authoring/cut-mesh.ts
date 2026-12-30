@@ -61,7 +61,17 @@ function cutBox(triangles: readonly Triangle[], corner: Vec3, edges: CutBox['edg
       const from = sub(vertex.position, corner);
       return { ...vertex, at: [dot(from, axes[0]), dot(from, axes[1]), dot(from, axes[2])] };
     });
-    const clear = size.some((length, axis) => own.every(({ at }) => at[axis] <= TOUCH) || own.every(({ at }) => at[axis] >= length - TOUCH));
+    // A flush cutter meets both exterior faces exactly. Cut those faces, but leave the
+    // opposite winding (a solid merely touching the outside of an end plane) intact.
+    const clear = size.some((length, axis) => {
+      const low = own.every(({ at }) => at[axis] <= TOUCH);
+      const high = own.every(({ at }) => at[axis] >= length - TOUCH);
+      if (!low && !high) return false;
+      if (axis !== 2 || !own.every(({ at }) => Math.abs(at[2] - (low ? 0 : length)) <= TOUCH)) return true;
+      const [a, b, c] = triangle;
+      const facing = dot(cross(sub(b.position, a.position), sub(c.position, a.position)), axes[2]);
+      return low ? facing >= 0 : facing <= 0;
+    });
     if (clear) { kept.push(triangle); continue; }
     const outside: Triangle[] = [], beyond: number[] = [];
     let inside = own;

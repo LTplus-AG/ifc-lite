@@ -18,12 +18,11 @@ import { cutMesh, isTextured, reshaped, type CutBox } from '@/lib/authoring/cut-
 import { boundsOf, sameBounds, sameShape, type Bounds } from '@/lib/authoring/mesh-shape.js';
 import { RecordBodies } from '@/lib/authoring/record-bodies.js';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths.js';
-import { withoutPlacement } from '@/lib/collab/unplaced-shape.js';
 import { buildFlatGhostMesh } from '@/lib/commands/modeling/ghost-shapes.js';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake.js';
 import { toGlobalIdFromModels } from '../globalId.js';
 import type { ViewerState } from '../index.js';
-import { inMovedWall, recordOffsets, type RoomModel } from './roomCarriedGeometry.js';
+import { recordFrames, type RoomModel } from './roomCarriedGeometry.js';
 
 type Get = () => ViewerState;
 
@@ -57,17 +56,14 @@ const hostOf = ({ store, view }: RoomModel, id: number): number | undefined => r
 function drawnShape(state: ViewerState, modelId: string, room: RoomModel, entityId: number, globalId: number) {
   const drawn = room.meshes.filter(({ expressId }) => expressId === globalId);
   if (drawn.length === 0 || room.model.preAlignment || drawn.some((mesh) => hostsOtherEntities(mesh) || isTextured(mesh))) return null;
-  const offsets = recordOffsets(state, modelId, room, entityId, readHostedFill(room.store, entityId, room.view), storeyOf(room.store, entityId));
-  if (!offsets) return null;
-  const { local, baked, translated } = offsets;
-  const modelMeshes = drawn.map((mesh) => modelRotationBaker.inModelFrame(mesh));
+  const frames = recordFrames(state, modelId, room, entityId, readHostedFill(room.store, entityId, room.view), storeyOf(room.store, entityId));
+  if (!frames) return null;
   return {
-    drawn: translated ? withoutPlacement(modelMeshes, local, 0, null) : modelMeshes,
+    drawn: frames.toRecords(drawn.map(mesh => modelRotationBaker.inModelFrame(mesh))),
     replace(next: MeshData[]) {
-      const here = translated ? withoutPlacement(next, [-local[0], -local[1], -local[2]], 0, null) : next;
-      const shared = translated ? withoutPlacement(next, baked, 0, null) : next;
+      const here = frames.toLocal(next), shared = frames.toRoom(next);
       state.replaceEntityMeshes(modelId, new Map([[globalId, here]]));
-      state.mirrorEntityGeometry(modelId, entityId, shared, translated ? 'room-baseline' : undefined);
+      state.mirrorEntityGeometry(modelId, entityId, shared, frames.placed ? 'room-baseline' : undefined);
     },
   };
 }
@@ -92,15 +88,11 @@ export function drawRoomElement(get: Get, modelId: string, entityId: number): bo
     ifcType: type, entityIds: new Uint32Array(faces.length * 3).fill(globalId),
   };
   if (missing) {
-    const host = hostOf(room, entityId);
-    const placed = host === undefined ? { local: [made], room: [made] } : inMovedWall(state, modelId, room, host, storeyId, made, (id) => {
-      const body = bodies.faces(id, storeyId);
-      return body && buildFlatGhostMesh(body, id, GREY);
-    });
-    // Where it cannot be told what the wall's move did to the records, the others get no shape rather than one in a wrong place.
-    if (!placed) console.warn('[remesh] the shape of an element in a moved wall was not sent to the room');
-    state.appendGeometryBatch(modelId, placed?.local ?? [made]);
-    if (placed) state.mirrorEntityGeometry(modelId, entityId, placed.room);
+    const fill = readHostedFill(store, entityId, view);
+    const frames = fill && recordFrames(state, modelId, room, entityId, fill, storeyId);
+    if (fill && !frames) console.warn('[remesh] the shape of an element in a moved wall was not sent to the room');
+    state.appendGeometryBatch(modelId, frames ? frames.toLocal([made]) : [made]);
+    if (!fill || frames) state.mirrorEntityGeometry(modelId, entityId, frames ? frames.toRoom([made]) : [made]);
     return true;
   }
   const shape = drawnShape(state, modelId, room, entityId, globalId);

@@ -94,6 +94,19 @@ it('#15946 reads the IFC2X3 calendar date referenced by EditionDate', async () =
   assert.match(root.textContent ?? '', /EditionDate2018-08-03/);
 });
 
+it('#15946 follows edited IFC2X3 calendar references and named date components', async () => {
+  const root = await show(`#10=IFCCLASSIFICATION('DIN','2018',#11,'DIN 276');
+#11=IFCCALENDARDATE(3,8,2018);
+#12=IFCCALENDARDATE(1,9,2020);
+#13=IFCCLASSIFICATION('CSI','2020',#12,'CSI');`, 'IFC2X3', view => {
+    view.setAttribute(10, 'EditionDate', '#12');
+    view.setAttribute(12, 'YearComponent', '2024');
+  });
+  const dates = [...root.querySelectorAll('details')].map(row => row.textContent);
+  assert.equal(dates.length, 2);
+  for (const text of dates) assert.match(text ?? '', /EditionDate2024-09-01/);
+});
+
 it('#15946 authored attributes remain readable alongside unavailable source bytes', async () => {
   const root = await show(records, 'IFC4', view => {
     view.createEntity('IfcClassification', ['Local', null, null, 'New system']);

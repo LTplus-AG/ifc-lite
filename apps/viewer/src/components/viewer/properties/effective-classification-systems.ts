@@ -55,6 +55,24 @@ function visitSystems(
   return unresolved;
 }
 
+/** Named edits may carry "#12" and "2024" where STEP decoding gives numbers. */
+function calendarDate(reference: unknown, read: RecordReader): string | undefined {
+  const token = typeof reference === 'string' ? reference.trim() : '';
+  const id = /^#\d+$/.test(token) ? Number(token.slice(1)) : reference;
+  if (typeof id !== 'number' || !Number.isInteger(id) || id < 1 || id > 0xffffffff) return;
+  const calendar = read(id);
+  if (calendar?.type.toUpperCase() !== 'IFCCALENDARDATE') return;
+  function integer(value: unknown): number | undefined {
+    const n = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : value;
+    return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : undefined;
+  }
+  const day = integer(calendar.attributes[0]);
+  const month = integer(calendar.attributes[1]);
+  const year = integer(calendar.attributes[2]);
+  if (!day || day > 31 || !month || month > 12 || !year) return;
+  return [String(year).padStart(4, '0'), String(month).padStart(2, '0'), String(day).padStart(2, '0')].join('-');
+}
+
 /** One row per definition, even when two editions share a Name (#15946). */
 export function classificationDetails(store: IfcDataStore, view?: MutablePropertyView | null) {
   const systems: ClassificationDetails[] = [];
@@ -67,18 +85,7 @@ export function classificationDetails(store: IfcDataStore, view?: MutablePropert
     }
     add('Source', source);
     add('Edition', edition);
-    // IFC2X3 uses a reference to IfcCalendarDate, later schemas use IfcDate.
-    if (store.schemaVersion === 'IFC2X3' && typeof date === 'number') {
-      const calendar = read(date);
-      if (calendar?.type.toUpperCase() === 'IFCCALENDARDATE') {
-        const [day, month, year] = calendar.attributes;
-        if ([day, month, year].every(Number.isInteger)) {
-          add('EditionDate', [String(year).padStart(4, '0'), String(month).padStart(2, '0'), String(day).padStart(2, '0')].join('-'));
-        }
-      }
-    } else {
-      add('EditionDate', date);
-    }
+    add('EditionDate', store.schemaVersion === 'IFC2X3' ? calendarDate(date, read) : date);
     add('Description', description);
     add(store.schemaVersion === 'IFC4X3' ? 'Specification' : 'Location', uri);
     if (Array.isArray(tokens)) add('ReferenceTokens', tokens.filter(t => typeof t === 'string').join(', '));

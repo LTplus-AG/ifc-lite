@@ -7,8 +7,8 @@
 //! triangles.
 
 use ifc_lite_core::EntityDecoder;
+use ifc_lite_geometry::mesh_check::{signed_volume, Degenerate, EdgeLedger, VertexKey};
 use ifc_lite_geometry::{GeometryRouter, Mesh, TessellationQuality};
-use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 use std::fmt::Write;
 
@@ -141,54 +141,19 @@ fn tessellate(source: &str, quality: TessellationQuality) -> Mesh {
     router.process_element(&member, &mut decoder).expect("solid meshes")
 }
 
-/// Weld near-coincident vertices on a 1e-5 m grid and return
-/// `(edges_not_shared_by_two_triangles, signed_volume)`.
-fn edge_defects_and_volume(mesh: &Mesh) -> (usize, f64) {
-    let key = |i: u32| -> (i64, i64, i64) {
-        let k = i as usize * 3;
-        let q = |v: f32| (f64::from(v) * 1.0e5).round() as i64;
-        (q(mesh.positions[k]), q(mesh.positions[k + 1]), q(mesh.positions[k + 2]))
-    };
-    let pt = |i: u32| -> [f64; 3] {
-        let k = i as usize * 3;
-        [
-            f64::from(mesh.positions[k]),
-            f64::from(mesh.positions[k + 1]),
-            f64::from(mesh.positions[k + 2]),
-        ]
-    };
-    let mut remap: BTreeMap<(i64, i64, i64), usize> = BTreeMap::new();
-    let mut edges: BTreeMap<(usize, usize), usize> = BTreeMap::new();
-    let mut v6 = 0.0;
-    for t in mesh.indices.chunks_exact(3) {
-        let [a, b, c] = [pt(t[0]), pt(t[1]), pt(t[2])];
-        let cx = b[1] * c[2] - b[2] * c[1];
-        let cy = b[2] * c[0] - b[0] * c[2];
-        let cz = b[0] * c[1] - b[1] * c[0];
-        v6 += a[0] * cx + a[1] * cy + a[2] * cz;
-
-        let ids = [t[0], t[1], t[2]].map(|i| {
-            let next = remap.len();
-            *remap.entry(key(i)).or_insert(next)
-        });
-        for (u, v) in [(ids[0], ids[1]), (ids[1], ids[2]), (ids[2], ids[0])] {
-            if u == v {
-                continue;
-            }
-            let ek = if u < v { (u, v) } else { (v, u) };
-            *edges.entry(ek).or_insert(0) += 1;
-        }
-    }
-    let bad = edges.values().filter(|&&count| count != 2).count();
-    (bad, v6 / 6.0)
-}
-
 fn assert_closed(name: &str, source: &str, exact_volume: f64) {
     for quality in QUALITIES {
         let mesh = tessellate(source, quality);
         assert!(!mesh.indices.is_empty(), "{name} at {quality:?}: empty mesh");
-        let (bad, vol) = edge_defects_and_volume(&mesh);
-        assert_eq!(bad, 0, "{name} at {quality:?}: {bad} edges without two triangles");
+        // Hard normals split vertex IDs. Weld on the 10 µm grid and
+        // require exactly one use in each direction, including the caps.
+        let edges = EdgeLedger::build(&mesh, VertexKey::GridMul(1e5), Degenerate::Reject);
+        assert!(!edges.rejected(), "{name} at {quality:?}: collapsed edge");
+        assert!(
+            !edges.is_empty() && edges.strictly_paired(),
+            "{name} at {quality:?}: expected one forward and one reverse use"
+        );
+        let vol = signed_volume(&mesh);
         assert!(
             vol > 0.85 * exact_volume && vol <= 1.005 * exact_volume,
             "{name} at {quality:?}: volume {vol} outside expected range for {exact_volume}"

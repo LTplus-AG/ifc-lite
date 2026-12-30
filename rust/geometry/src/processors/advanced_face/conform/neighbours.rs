@@ -44,10 +44,10 @@ pub(super) fn cap(buf: &Buffers, arcs: &[Vec<P>]) -> Option<Buffers> {
         .iter()
         .map(|&(a, b)| (key(pts[a]), key(pts[b])))
         .collect();
-    if indices.len() != 3 * (pts.len() - 2) || boundary(&pts, &indices)? != ring {
+    let mesh = pack(&pts, indices);
+    if mesh.1.len() != 3 * (pts.len() - 2) || boundary(&mesh)? != ring {
         return None;
     }
-    let mesh = pack(&pts, indices);
     let stored = points(&mesh)?;
     for tri in mesh.1.chunks_exact(3) {
         let [a, b, c] = [tri[0], tri[1], tri[2]].map(|j| stored[j as usize]);
@@ -169,7 +169,7 @@ pub(super) fn rim_ear(buf: &Buffers, rim: &[P]) -> Option<bool> {
 /// an inset on the strip centreline and join the fans at the side midpoints.
 pub(super) fn flat_strip(buf: &Buffers, a: &[P], b: &[P]) -> Option<Buffers> {
     let original = points(buf)?;
-    let expected = boundary(&original, &buf.1)?;
+    let expected = boundary(buf)?;
     let ab = super::path(buf, *a.last()?, *b.first()?)?;
     let ba = super::path(buf, *b.last()?, *a.first()?)?;
     let mut ring = Vec::new();
@@ -216,7 +216,7 @@ pub(super) fn flat_strip(buf: &Buffers, a: &[P], b: &[P]) -> Option<Buffers> {
     emit(n + 1, cuts[1], n);
     let result = pack(&ring, indices);
     let stored = points(&result)?;
-    if boundary(&stored, &result.1)? != expected {
+    if boundary(&result)? != expected {
         return None;
     }
     for t in result.1.chunks_exact(3) {

@@ -175,12 +175,17 @@ impl Patch {
             .zip(ring.iter().cycle().skip(1))
             .map(|(&a, &b)| (key(a), key(b)))
             .collect();
-        if boundary(&pts, &indices)? != expected {
+        let buf = pack(&pts, indices);
+        if boundary(&buf)? != expected {
             return None;
         }
-        // Reject foldovers, long diagonals and poor aspect at f32 precision.
-        let buf = pack(&pts, indices);
-        let stored = super::points(&buf)?;
+        self.validate_packed(&buf, width, error)?;
+        Some(buf)
+    }
+
+    // Check winding, triangle quality and radial limits after narrowing to f32.
+    fn validate_packed(&self, buf: &Buffers, width: f64, error: f64) -> Option<()> {
+        let stored = super::points(buf)?;
         for t in buf.1.chunks_exact(3) {
             let [a, b, c] = [t[0], t[1], t[2]].map(|v| stored[v as usize]);
             let [(x, y), (s, h), (u, v)] = [a, b, c].map(|q| self.uv(q));
@@ -214,7 +219,7 @@ impl Patch {
                 }
             }
         }
-        Some(buf)
+        Some(())
     }
 }
 

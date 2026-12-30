@@ -2,34 +2,27 @@
 //! #14983. Read the actual opposite face's perimeter, including stations
 //! inserted by its spline grid. A stand-alone cylinder has no such neighbour.
 use super::{
-    aspect, check_patch, component, sample, triangles, vertex, Axis2Placement, GeometryRouter,
-    Mesh, ShellBasedSurfaceModelProcessor, TessellationQuality, Vertex,
+    aspect, check_patch, component, ledger, sample, vertex, Axis2Placement, GeometryRouter, Mesh,
+    ShellBasedSurfaceModelProcessor, TessellationQuality, Vertex,
 };
+use crate::mesh_check::EdgeLedger;
 use ifc_lite_core::{build_entity_index, EntityDecoder};
 use std::collections::{HashMap, HashSet};
 
 type Step = (Vertex, Vertex);
 
 fn rim(mesh: &Mesh, indices: &[u32], scale: f32) -> HashMap<Vertex, Vertex> {
-    let mut directed = HashSet::new();
-    for tri in indices.chunks_exact(3) {
-        let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| vertex(mesh, i, scale));
-        for edge in [(a, b), (b, c), (c, a)] {
-            assert!(directed.insert(edge));
-        }
-    }
+    let edges = ledger(&mesh.positions, indices, scale);
+    assert!(edges.each_direction_once());
     let mut next = HashMap::new();
-    for &(a, b) in &directed {
-        if !directed.contains(&(b, a)) {
-            assert!(next.insert(a, b).is_none());
-        }
+    for (a, b, _) in edges.unbalanced() {
+        assert!(next.insert(a, b).is_none());
     }
     next
 }
 
-fn paired(uses: &HashMap<Step, usize>, (a, b): Step) {
-    assert_eq!(uses.get(&(a, b)), Some(&1), "forward {a:?} {b:?}");
-    assert_eq!(uses.get(&(b, a)), Some(&1), "reverse {a:?} {b:?}");
+fn paired(uses: &EdgeLedger, (a, b): Step) {
+    assert_eq!(uses.directed_uses(a, b), (1, 1), "step {a:?} {b:?}");
 }
 
 #[test]
@@ -50,12 +43,7 @@ fn point_rims_follow_both_complete_spline_trims_14983() {
     let ramp = decoder.decode_by_id(7963).unwrap();
     let routed = router.process_element(&ramp, &mut decoder).unwrap();
     assert_eq!(routed.origin, [0.; 3]);
-    let mut uses = HashMap::new();
-    for [a, b, c] in triangles(&routed, 1.) {
-        for edge in [(a, b), (b, c), (c, a)] {
-            *uses.entry(edge).or_insert(0usize) += 1;
-        }
-    }
+    let uses = ledger(&routed.positions, &routed.indices, 1.);
 
     // Each pair identifies one unique mate by all four source vertices.
     // Walk from the cylinder edge's end to its start on that mate.

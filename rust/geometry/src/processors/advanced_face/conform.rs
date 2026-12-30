@@ -2,6 +2,7 @@
 //! Shell-local agreement for partial cylinders with mixed or point rims.
 //! Identify neighbours by shared IfcEdgeCurve references. Commit all edits together.
 use super::{curves::extract_vertex_coords, plan::FaceGeometry, FacePlan};
+use crate::mesh_check::{bits_zero_folded, Degenerate, EdgeLedger, Key3, VertexKey};
 use crate::{math::tol, Point3};
 use ifc_lite_core::{slot, EntityDecoder, IfcType};
 use nalgebra::{Matrix4, Vector3};
@@ -12,7 +13,6 @@ mod neighbours;
 
 type Buffers = (Vec<f32>, Vec<u32>);
 type P = Point3<f64>;
-type Key = [u32; 3];
 const MAX_POINTS: usize = 4096;
 const MAX_EDGES: usize = 16384;
 
@@ -180,16 +180,25 @@ pub(in crate::processors) fn prepare<'a>(
     Some(Shell(patches))
 }
 
-fn key(p: P) -> Key {
-    [p.x, p.y, p.z].map(|v| if v == 0. { 0 } else { (v as f32).to_bits() })
+fn key(p: P) -> Key3 {
+    bits_zero_folded([p.x as f32, p.y as f32, p.z as f32])
 }
+
+// EdgeLedger assumes valid indices. Reject malformed or oversized buffers
+// before looking up positions or allocating a ledger.
+fn validate(buf: &Buffers) -> Option<()> {
+    let n = buf.0.len() / 3;
+    (n <= MAX_POINTS
+        && buf.1.len() <= 6 * MAX_POINTS
+        && buf.0.len().is_multiple_of(3)
+        && buf.1.len().is_multiple_of(3)
+        && buf.0.iter().all(|x| x.is_finite())
+        && buf.1.iter().all(|&i| (i as usize) < n))
+    .then_some(())
+}
+
 fn points(buf: &Buffers) -> Option<Vec<P>> {
-    if buf.0.len() / 3 > MAX_POINTS
-        || buf.1.len() / 3 > 2 * MAX_POINTS
-        || !buf.0.iter().all(|x| x.is_finite())
-    {
-        return None;
-    }
+    validate(buf)?;
     Some(
         buf.0
             .chunks_exact(3)
@@ -206,30 +215,23 @@ fn pack(pts: &[P], indices: Vec<u32>) -> Buffers {
     )
 }
 
-fn boundary(pts: &[P], indices: &[u32]) -> Option<BTreeSet<(Key, Key)>> {
-    let mut directed = BTreeSet::new();
-    for tri in indices.chunks_exact(3) {
-        for i in 0..3 {
-            let a = key(*pts.get(tri[i] as usize)?);
-            let b = key(*pts.get(tri[(i + 1) % 3] as usize)?);
-            if a == b || !directed.insert((a, b)) {
-                return None;
-            }
-        }
+fn boundary(buf: &Buffers) -> Option<BTreeSet<(Key3, Key3)>> {
+    validate(buf)?;
+    let ledger = EdgeLedger::build_raw(
+        &buf.0,
+        &buf.1,
+        VertexKey::BitsZeroFolded,
+        Degenerate::Reject,
+    );
+    if ledger.rejected() || !ledger.each_direction_once() {
+        return None;
     }
-    Some(
-        directed
-            .iter()
-            .filter(|&&(a, b)| !directed.contains(&(b, a)))
-            .copied()
-            .collect(),
-    )
+    Some(ledger.unbalanced().map(|(a, b, _)| (a, b)).collect())
 }
 
 fn path(buf: &Buffers, from: P, to: P) -> Option<Vec<P>> {
-    let pts = points(buf)?;
     let mut next = BTreeMap::new();
-    for (a, b) in boundary(&pts, &buf.1)? {
+    for (a, b) in boundary(buf)? {
         if next.insert(a, b).is_some() {
             return None;
         }
@@ -238,7 +240,7 @@ fn path(buf: &Buffers, from: P, to: P) -> Option<Vec<P>> {
     let mut current = key(from);
     while current != key(to) {
         current = next.remove(&current)?;
-        walk.push(P::from(current.map(|x| f32::from_bits(x) as f64)));
+        walk.push(P::from(current.map(|x| f32::from_bits(x as u32) as f64)));
     }
     (walk.len() >= 2).then_some(walk)
 }
@@ -279,21 +281,16 @@ impl Shell {
             for edge in &patch.edges {
                 let mate = faces[edge.mate].as_ref()?;
                 let mut chain;
-                if patch.point_rims && patch.generator(edge) {
-                    // Preserve only the authored interval. The synthetic
-                    // strip can extend beyond a generator at either end.
-                    generators += 1;
-                    paths.push(path(faces[patch.index].as_ref()?, edge.from, edge.to)?);
-                    continue;
-                }
                 if edge.circle && edge.planar {
                     circles += 1;
                     chain = patch.arc(edge, mate)?;
                     caps.entry(edge.mate).or_default().push(chain.clone());
                 } else if patch.generator(edge) {
                     generators += 1;
+                    // Keep only the authored interval of a point rim. Its
+                    // generator must already pair with the unmodified mate.
                     chain = path(faces[patch.index].as_ref()?, edge.from, edge.to)?;
-                    if edge.planar && chain.len() > 2 {
+                    if !patch.point_rims && edge.planar && chain.len() > 2 {
                         if mate.0.len() > 3 * MAX_POINTS || mate.1.len() > 6 * MAX_POINTS {
                             return None;
                         }
@@ -337,7 +334,7 @@ impl Shell {
         }
         for (i, chain) in pairs {
             let buf = edits.get(&i).or(faces[i].as_ref())?;
-            let outside = boundary(&points(buf)?, &buf.1)?;
+            let outside = boundary(buf)?;
             if !chain
                 .windows(2)
                 .all(|w| outside.contains(&(key(w[1]), key(w[0]))))
@@ -348,3 +345,7 @@ impl Shell {
         Some(edits)
     }
 }
+
+#[cfg(test)]
+#[path = "conform/transaction_tests.rs"]
+mod transaction_tests;

@@ -127,7 +127,7 @@ function checkSeams(collection, { height, outline }) {
     assert.notEqual(a, b, 'collapsed triangle edge');
     const key = a < b ? `${a} / ${b}` : `${b} / ${a}`;
     const incident = edges.get(key) ?? [];
-    incident.push(face);
+    incident.push({ face, forward: a < b });
     edges.set(key, incident);
   }
 
@@ -162,13 +162,14 @@ function checkSeams(collection, { height, outline }) {
 
   assert.ok(edges.size > 0, 'IfcMember #26 emitted no triangles');
   // This also catches vertical cracks where the rounded box meets a flat side.
-  const bad = [...edges].filter(([, incident]) => incident.length !== 2);
+  const bad = [...edges].filter(([, uses]) =>
+    uses.length !== 2 || uses[0].forward === uses[1].forward);
   assert.equal(bad.length, 0,
-    `${bad.length}/${edges.size} edges lack exactly two triangles. First: ${JSON.stringify(bad[0])}`);
+    `${bad.length}/${edges.size} edges lack opposite uses. First: ${JSON.stringify(bad[0])}`);
   for (const cap of ['bottom', 'top']) {
     let shared = 0;
     for (const incident of edges.values()) {
-      if (incident.includes(cap) && incident.includes('side')) shared++;
+      if (incident.some(use => use.face === cap) && incident.some(use => use.face === 'side')) shared++;
     }
     // Even the coarsest arc contributes more than its single input chord.
     assert.ok(shared > outline.length, `${cap} has only ${shared} edges shared with sides`);

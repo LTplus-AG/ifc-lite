@@ -2,19 +2,19 @@
 //! #14983. Exercise the real shell and the final routed submesh. A face
 //! evaluated alone cannot observe splits on its B-spline neighbours.
 use super::{
-    check_patch, sample_edge_curve_points, Axis2Placement, GeometryRouter, TessellationQuality,
-    Vertex,
+    check_patch, ledger, sample_edge_curve_points, Axis2Placement, GeometryRouter,
+    TessellationQuality, Vertex,
 };
 use crate::{processors::ShellBasedSurfaceModelProcessor, Mesh};
 use ifc_lite_core::{build_entity_index, EntityDecoder};
 use nalgebra::Point3;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 fn vertex(mesh: &Mesh, id: u32, scale: f32) -> Vertex {
-    [0, 1, 2].map(|k| (mesh.positions[id as usize * 3 + k] * scale).to_bits())
+    [0, 1, 2].map(|k| i64::from((mesh.positions[id as usize * 3 + k] * scale).to_bits()))
 }
 fn point(v: Vertex) -> Point3<f64> {
-    Point3::from(v.map(|x| f32::from_bits(x) as f64))
+    Point3::from(v.map(|x| f32::from_bits(x as u32) as f64))
 }
 fn aspect(v: [Vertex; 3]) -> f64 {
     let [a, b, c] = v.map(point);
@@ -30,7 +30,7 @@ fn sample(id: u32, decoder: &mut EntityDecoder, scale: f32) -> Vec<Vertex> {
         .unwrap()
         .unwrap()
         .iter()
-        .map(|p| [p.x, p.y, p.z].map(|v| (v as f32 * scale).to_bits()))
+        .map(|p| [p.x, p.y, p.z].map(|v| i64::from((v as f32 * scale).to_bits())))
         .collect()
 }
 fn triangles(mesh: &Mesh, scale: f32) -> impl Iterator<Item = [Vertex; 3]> + '_ {
@@ -124,12 +124,9 @@ fn mixed_trim_seams_and_full_triangle_radial_error_14983() {
             .unwrap()
             .mesh;
         assert_eq!(mesh.origin, [0.; 3]);
-        let mut uses = HashMap::<_, usize>::new();
+        let uses = ledger(&mesh.positions, &mesh.indices, 1.);
         let mut assembled = HashSet::new();
         for [a, b, c] in triangles(mesh, 1.) {
-            for e in [(a, b), (b, c), (c, a)] {
-                *uses.entry(e).or_default() += 1;
-            }
             let mut key = [a, b, c];
             key.sort_unstable();
             assembled.insert(key);
@@ -146,10 +143,10 @@ fn mixed_trim_seams_and_full_triangle_radial_error_14983() {
                 .try_inverse()
                 .unwrap();
             check_patch(&raw.positions, &indices, scale, &inverse, radius, limit, n);
-            let mut directed = HashSet::new();
+            let patch = ledger(&raw.positions, &indices, scale);
+            assert!(patch.each_direction_once());
             for t in indices.chunks_exact(3) {
                 let [a, b, c] = [t[0], t[1], t[2]].map(|v| vertex(&raw, v, scale));
-                directed.extend([(a, b), (b, c), (c, a)]);
                 let mut key = [a, b, c];
                 key.sort_unstable();
                 assert!(
@@ -157,19 +154,12 @@ fn mixed_trim_seams_and_full_triangle_radial_error_14983() {
                     "routed shell lost a cylinder triangle on #{item}"
                 );
             }
-            for &(u, v) in &directed {
-                if !directed.contains(&(v, u)) {
-                    assert_eq!(
-                        uses.get(&(u, v)),
-                        Some(&1),
-                        "shell #{item} forward {u:?} {v:?}"
-                    );
-                    assert_eq!(
-                        uses.get(&(v, u)),
-                        Some(&1),
-                        "shell #{item} reverse {u:?} {v:?}"
-                    );
-                }
+            for (u, v, _) in patch.unbalanced() {
+                assert_eq!(
+                    uses.directed_uses(u, v),
+                    (1, 1),
+                    "shell #{item} {u:?} {v:?}"
+                );
             }
         }
     }
@@ -197,19 +187,15 @@ fn assembled_generator_has_one_pair_per_step_14983() {
         .mesh;
     // Every step belongs to the cylinder once and to its planar neighbour
     // once. A longer chord between two stations would overlap them.
-    let mut uses = HashMap::<_, usize>::new();
-    for [a, b, c] in triangles(mesh, 1.) {
-        for e in [(a, b), (b, c), (c, a)] {
-            if chain.contains(&e.0) && chain.contains(&e.1) {
-                *uses.entry(e).or_default() += 1;
-            }
-        }
-    }
+    let uses = ledger(&mesh.positions, &mesh.indices, 1.);
     for pair in chain.windows(2) {
-        assert_eq!(uses.get(&(pair[0], pair[1])), Some(&1), "#6831 forward");
-        assert_eq!(uses.get(&(pair[1], pair[0])), Some(&1), "#6831 reverse");
+        assert_eq!(uses.directed_uses(pair[0], pair[1]), (1, 1), "#6831");
     }
-    assert_eq!(uses.len(), 24, "overlapping chords on #6831");
+    let chords = uses
+        .edges()
+        .filter(|(a, b)| chain.contains(a) && chain.contains(b))
+        .count();
+    assert_eq!(chords, 12, "overlapping chords on #6831");
 }
 
 #[path = "point_rim_tests.rs"]

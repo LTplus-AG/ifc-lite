@@ -1,26 +1,36 @@
 // SPDX-License-Identifier: MPL-2.0
 //! #14983: narrow cylinders with sloping trims on IfcRamp #7963.
 use super::{edge_loop::sample_edge_curve_points, process_advanced_face};
+use crate::mesh_check::{Degenerate, EdgeLedger, Key3 as Vertex, VertexKey};
 use crate::{placement::Axis2Placement, GeometryRouter, TessellationQuality};
 use ifc_lite_core::{build_entity_index, EntityDecoder};
 use nalgebra::{Point3, Vector2};
 
-type Vertex = [u32; 3];
+// Compare in the router's scaled f32 coordinates, without a tolerance.
+fn ledger(p: &[f32], indices: &[u32], scale: f32) -> EdgeLedger {
+    let scaled;
+    let positions = if scale == 1. {
+        p
+    } else {
+        scaled = p.iter().map(|x| x * scale).collect::<Vec<_>>();
+        &scaled
+    };
+    let uses = EdgeLedger::build_raw(positions, indices, VertexKey::Bits, Degenerate::Reject);
+    assert!(!uses.rejected(), "collapsed edge");
+    uses
+}
 
-// Both source faces must contribute each segment, and both uses must reach
-// the assembled product. Compare the router's exact scaled f32 positions.
-fn check_chain(p: &[f32], indices: &[u32], scale: f32, chain: &[Vertex], expected: usize) {
-    let vertex = |i: u32| [0, 1, 2].map(|j| (p[3 * i as usize + j] * scale).to_bits());
+// Each source face contributes the segment once. The assembled product
+// must contain both uses, in opposite directions.
+fn check_chain(p: &[f32], indices: &[u32], scale: f32, chain: &[Vertex], expected: u32) {
+    let uses = ledger(p, indices, scale);
     for edge in chain.windows(2) {
         assert_ne!(edge[0], edge[1]);
-        let uses = indices
-            .chunks_exact(3)
-            .filter(|tri| {
-                let points = [vertex(tri[0]), vertex(tri[1]), vertex(tri[2])];
-                points.contains(&edge[0]) && points.contains(&edge[1])
-            })
-            .count();
-        assert_eq!(uses, expected, "generator segment {edge:?}");
+        let (fwd, rev) = uses.directed_uses(edge[0], edge[1]);
+        assert_eq!(fwd + rev, expected, "generator segment {edge:?}");
+        if expected == 2 {
+            assert_eq!((fwd, rev), (1, 1), "generator segment {edge:?}");
+        }
     }
 }
 
@@ -47,7 +57,7 @@ fn sloping_trim_preserves_generator_and_cylinder_accuracy_14983() {
         assert_eq!(samples.len(), size, "edge #{id}");
         samples
             .iter()
-            .map(|p| [p.x, p.y, p.z].map(|v| (v as f32 * scale).to_bits()))
+            .map(|p| [p.x, p.y, p.z].map(|v| i64::from((v as f32 * scale).to_bits())))
             .collect::<Vec<Vertex>>()
     };
     let chain = generator(4056, true, 7, &mut decoder);
@@ -118,7 +128,8 @@ fn check_patch(
     limit: f64,
     boundary: usize,
 ) {
-    let mut edges = std::collections::HashSet::new();
+    let edges = EdgeLedger::build_raw(p, indices, VertexKey::Index, Degenerate::Reject);
+    assert!(!edges.rejected() && edges.each_direction_once());
     let point = |id: u32, factor: f32| {
         let k = id as usize * 3;
         Point3::new(
@@ -135,9 +146,6 @@ fn check_patch(
     let radius = signed_radius.abs();
     for tri in indices.chunks_exact(3) {
         let [i, j, k] = [tri[0], tri[1], tri[2]];
-        for edge in [(i, j), (j, k), (k, i)] {
-            assert!(edges.insert(edge), "duplicate directed edge {edge:?}");
-        }
         // Match mesh_census at the router's f32 metre precision.
         let [a, b, c] = [i, j, k].map(|id| point(id, scale));
         let longest = (a - b)
@@ -161,13 +169,7 @@ fn check_patch(
         }
     }
     // Each interior edge must have a reverse use.
-    assert_eq!(
-        edges
-            .iter()
-            .filter(|&&(a, b)| !edges.contains(&(b, a)))
-            .count(),
-        boundary
-    );
+    assert_eq!(edges.unbalanced().count(), boundary);
 }
 
 #[path = "mixed_rim_tests.rs"]

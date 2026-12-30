@@ -159,7 +159,7 @@ Tools are grouped by capability. Everything below is registered in the default t
 | Flow | `describe_flow`, `run_flow`, `propose_flow`, `resume_flow` |
 | Viewer | `viewer_ask`, `viewer_open`, `viewer_close`, `viewer_status`, `viewer_colorize`, `viewer_isolate`, `viewer_hide`, `viewer_show`, `viewer_reset`, `viewer_fly_to`, `viewer_set_section`, `viewer_clear_section`, `viewer_color_by_storey`, `viewer_color_by_property`, `viewer_get_selection`, `viewer_wait_for_selection`, `viewer_describe_selection`, `viewer_select` |
 | Result surfaces | `present_query`, `present_ids_results`, `present_clash_results`; `a2ui_viewer_action` is called by the surface itself, not by the agent |
-| Draft layers & review | `create_draft_layer`, `draft_apply_ops`, `publish_layer`, `diff_layer`, `dry_run_merge`, `list_conflicts`, `request_review`, `add_review_feedback`, `get_review_feedback`, `add_review_topic`, `respond_to_review` |
+| Draft layers & review | `create_draft_layer`, `draft_apply_ops`, `draft_apply_param_ops`, `publish_layer`, `diff_layer`, `dry_run_merge`, `list_conflicts`, `request_review`, `add_review_feedback`, `get_review_feedback`, `add_review_topic`, `respond_to_review` |
 
 File-writing tools refuse to overwrite models loaded in the caller's session,
 including symlink and hard-link aliases. Choose a separate output path, even for IFC exports.
@@ -539,6 +539,41 @@ session's draft. The loaded model and the shared layer store stay unchanged.
   replace it. Reload the original file if the server reports an incomplete base.
 - Missing layers, cycles and histories that exceed traversal limits stop the
   operation before a draft is opened or a review response is recorded.
+
+### Parametric draft operations
+
+Use `draft_apply_param_ops` with `mutate` permission to edit parametric objects
+in your session's draft. For example, if the draft contains type `shelf-type`
+and storey `ground`, you can place a shelf and set its width in one call.
+
+```json
+{
+  "draft_id": "<id returned by create_draft_layer>",
+  "ops": [
+    { "op": "place", "type": "shelf-type", "storey": "ground", "path": "shelf-1", "position": [2, 0, 0] },
+    { "op": "set_inputs", "path": "shelf-1", "inputs": { "width": { "q": "900", "u": "mm" } } }
+  ]
+}
+```
+
+- For `place`, supply a type path or a `definition` (a complete document or
+  an existing `<id>@<version>`). Omit `path` to receive a generated ID.
+  Paths in the base stay reserved even after deletion.
+- In `set_inputs`, use `null` to reset an input. If the base already states a
+  value, the layer must store a replacement from the type or the default.
+  Without either, the tool refuses the batch. A draft-only input can be cleared.
+- For `move`, supply the object's path and its new storey, position or rotation.
+  Positions are in metres relative to the storey, Z up. Positive rotation is
+  counter-clockwise in degrees viewed from above. Use `delete` with a path to remove an object.
+- Operations run in order. The reply includes `draft_id`, the `applied` count and
+  `objects` with the affected paths. The server checks all generated edits against
+  the draft's claims and installs the evaluated geometry and schemas in one update.
+  Deleting an object in the same batch still requires permission for any other
+  changes stored on that object.
+  The tool never publishes a layer.
+- A refused batch leaves the draft unchanged. A writer error identifies the
+  zero-based `ops[i]` and its cause. Correct that operation and retry the whole
+  batch. On `STATE_CHANGED`, inspect the current draft before retrying.
 
 ### Parametric definitions
 

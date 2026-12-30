@@ -1,0 +1,8 @@
+diff --git a/packages/mcp/src/tools/param-draft.ts b/packages/mcp/src/tools/param-draft.ts
+--- a/packages/mcp/src/tools/param-draft.ts
++++ b/packages/mcp/src/tools/param-draft.ts
+@@ -149,3 +149,3 @@
+   }
+-  return { stack };
++  return { stack, state };
+ }

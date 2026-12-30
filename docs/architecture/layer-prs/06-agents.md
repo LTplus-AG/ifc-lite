@@ -8,6 +8,7 @@ There is no write API that targets a published layer or a ref. Every mutation, f
 
 ```text
 create_draft_layer(base?, intent, scope?)   optional ref, layer or clean loaded IFCX model, draft held in the session's draft space
+  └─ draft_apply_param_ops(draft_id, ops)  evaluates parametric changes and installs the batch atomically
   └─ draft_apply_ops(draft_id, ops)        each op checked against the draft's scope claims first
   └─ dry_run_merge(layer_or_draft, into)   optional, any time
 publish_layer(draft_id)                    freeze: minimal layer + tombstones, canonicalize,
@@ -15,7 +16,7 @@ publish_layer(draft_id)                    freeze: minimal layer + tombstones, c
 request_review(layer_id, into, reviewers?) opens the review (the PR object)
 ```
 
-As shipped, the layer workspace (drafts, layers, refs, reviews) lives in the MCP process (`packages/mcp/src/tools/layer-store.ts`); `request_review` stores the review there, not on the registry. Registry-backed reviews are the collab-server routes (10). `publish_layer` runs no declared checks yet: its `checks` array is always empty (`packages/mcp/src/tools/layer.ts`). The existing model write tools are not yet re-targeted to a draft (6.4); the draft write path is `draft_apply_ops`.
+As shipped, the layer workspace (drafts, layers, refs, reviews) lives in the MCP process (`packages/mcp/src/tools/layer-store.ts`); `request_review` stores the review there, not on the registry. Registry-backed reviews are the collab-server routes (10). `publish_layer` runs no declared checks yet: its `checks` array is always empty (`packages/mcp/src/tools/layer.ts`). The existing model write tools are not yet re-targeted to a draft (6.4); the draft write paths are `draft_apply_ops` and `draft_apply_param_ops`.
 
 A draft may be co-edited live by humans and agents in the same CRDT session (`author.kind: hybrid`). A long-running agent task may publish a *stack* of small layers (one per sub-task) sharing a `session` id: reviewable individually, mergeable as a group.
 
@@ -38,7 +39,7 @@ Shipped beside this table (`packages/mcp/src/tools/layer.ts`, `layer-review.ts`)
 
 ## 6.4 Write-tool re-targeting
 
-(Planned, not implemented: today only `draft_apply_ops` writes to a draft, with the per-op scope check below done in `packages/mcp/src/tools/layer-ops.ts` via `findCoveringClaim` from `@ifc-lite/extensions`.) Existing mutation tools gain a mandatory draft context (from `mcp/context.ts`). Op-level enforcement: each write is matched against the draft's scope grant via `extensions/capability/match.ts` *before* it touches the Y.Doc; violations return a structured error the agent can reason about ("scope does not permit model.delete; request elevation or narrow the task").
+(Planned, not implemented: today `draft_apply_ops` and `draft_apply_param_ops` write to a draft, with the per-op scope check below done in `packages/mcp/src/tools/layer-ops.ts` via `findCoveringClaim` from `@ifc-lite/extensions`.) Existing mutation tools gain a mandatory draft context (from `mcp/context.ts`). Op-level enforcement: each write is matched against the draft's scope grant via `extensions/capability/match.ts` *before* it touches the Y.Doc; violations return a structured error the agent can reason about ("scope does not permit model.delete; request elevation or narrow the task").
 
 ## 6.5 The agentic BIM team, restated
 

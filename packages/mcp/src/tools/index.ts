@@ -18,6 +18,7 @@ import { diffTools } from './diff.js';
 import { modelHealthTools } from './model-health.js';
 import { exportTools } from './export.js';
 import { viewerTools } from './viewer.js';
+import { paramDraftTools } from './param-draft.js';
 import { draftLayerTools } from './layer.js';
 import { layerReviewTools } from './layer-review.js';
 import { costTools } from './cost.js';
@@ -33,7 +34,7 @@ import { scriptTools } from './script-run.js';
 import { transformTools } from './transform.js';
 
 /** Agent draft-layer family (06-agents.md): draft lifecycle + review loop. */
-const layerTools = [...draftLayerTools, ...layerReviewTools];
+const layerTools = [...draftLayerTools, ...paramDraftTools, ...layerReviewTools];
 
 export { ToolRegistry } from './types.js';
 export type { Tool } from './types.js';

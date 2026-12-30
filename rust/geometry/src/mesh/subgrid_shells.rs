@@ -175,7 +175,10 @@ mod tests {
         // Top cap (outward +Z)
         let top = (bands * 4) as u32;
         indices.extend_from_slice(&[top, top + 1, top + 2, top, top + 2, top + 3]);
-        Mesh::with_data(positions, Vec::new(), indices)
+        let mut mesh = Mesh::new();
+        mesh.positions = positions;
+        mesh.indices = indices;
+        mesh
     }
 
     #[test]

@@ -1613,6 +1613,14 @@ evaluators. To embed a new definition, supply its `canonical` checker too.
 The writer records package digests by input table name. A catalog reference
 alone adds no package dependency. A `move` or `delete` needs no evaluator.
 
+For local evaluation, initialize `ifcx-param` 0.5.0 and
+`@ifc-lite/wasm/ifcx-param` in the calling thread. Import
+`createLocalParamHost` from `@ifc-lite/param-runtime/local` and pass the
+initialized modules as `createLocalParamHost(kernel, evaluator)`. Use a fresh
+host for each batch and call `host.dispose()` in a `finally` block after
+awaiting the writer. The host rejects calls for released files. For values
+alone, `createLocalValues(evaluator)` needs only the initialized evaluator.
+
 The caller owns the draft. Apply the returned `nodes`, `removed` paths and
 `schemas` together, or use `layer` as the replacement overlay when working with
 draft nodes. Nothing is published. A refused operation rejects the whole batch

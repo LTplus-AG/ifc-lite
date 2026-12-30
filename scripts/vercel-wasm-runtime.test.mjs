@@ -182,22 +182,31 @@ test('tiles3d copy-metadata-wasm.mjs fails closed when runtime is required even 
     IFC_LITE_REQUIRE_WASM_RUNTIME: '1',
   });
   assert.equal(requireRuntime.status, 1);
-  assert.match(requireRuntime.stderr, /dist has no context metadata WASM/);
+  assert.match(requireRuntime.stderr, /dist\/metadata-wasm\/ifc_lite_context_bg\.wasm/);
 
   const requireFresh = run(process.execPath, ['packages/tiles3d/scripts/copy-metadata-wasm.mjs'], {
     IFC_LITE_REQUIRE_FRESH_WASM: '1',
   });
   assert.equal(requireFresh.status, 1);
 
-  // 3. Zero-byte context WASM is rejected.
+  // 3. Zero-byte context WASM or zero-byte JS glue is rejected.
   write('packages/tiles3d/src/metadata-wasm/ifc_lite_context_bg.wasm', Buffer.alloc(0));
   const emptyBinary = run(process.execPath, ['packages/tiles3d/scripts/copy-metadata-wasm.mjs'], {
     IFC_LITE_REQUIRE_WASM_RUNTIME: '1',
   });
   assert.equal(emptyBinary.status, 1);
+  assert.match(emptyBinary.stderr, /dist\/metadata-wasm\/ifc_lite_context_bg\.wasm/);
 
-  // 4. Prebuilt non-empty context WASM on disk succeeds under IFC_LITE_REQUIRE_WASM_RUNTIME=1.
   write('packages/tiles3d/src/metadata-wasm/ifc_lite_context_bg.wasm', WASM_HEADER);
+  write('packages/tiles3d/src/metadata-wasm/ifc_lite_context.js', '');
+  const emptyGlue = run(process.execPath, ['packages/tiles3d/scripts/copy-metadata-wasm.mjs'], {
+    IFC_LITE_REQUIRE_WASM_RUNTIME: '1',
+  });
+  assert.equal(emptyGlue.status, 1);
+  assert.match(emptyGlue.stderr, /dist\/metadata-wasm\/ifc_lite_context\.js/);
+
+  // 4. Prebuilt non-empty context WASM + JS glue on disk succeeds under IFC_LITE_REQUIRE_WASM_RUNTIME=1.
+  write('packages/tiles3d/src/metadata-wasm/ifc_lite_context.js', 'export default function init() {}\n');
   const prebuiltOk = run(process.execPath, ['packages/tiles3d/scripts/copy-metadata-wasm.mjs'], {
     IFC_LITE_REQUIRE_WASM_RUNTIME: '1',
   });
@@ -205,6 +214,10 @@ test('tiles3d copy-metadata-wasm.mjs fails closed when runtime is required even 
   assert.deepEqual(
     readFileSync(join(root, 'packages/tiles3d/dist/metadata-wasm/ifc_lite_context_bg.wasm')),
     WASM_HEADER,
+  );
+  assert.equal(
+    readFileSync(join(root, 'packages/tiles3d/dist/metadata-wasm/ifc_lite_context.js'), 'utf8'),
+    'export default function init() {}\n',
   );
 });
 
@@ -226,6 +239,7 @@ exit 0
 
   populateAllWasmRuntimeArtifacts();
   write('packages/tiles3d/dist/metadata-wasm/ifc_lite_context_bg.wasm', WASM_HEADER);
+  write('packages/tiles3d/dist/metadata-wasm/ifc_lite_context.js', 'export default function init() {}\n');
 
   // 1. From-source mode for both viewer-embed and main viewer exports BOTH env vars.
   write('.cache/vercel-wasm-mode', 'source\n');
@@ -269,7 +283,7 @@ exit 0
     'ARGS=turbo build --filter=@ifc-lite/viewer-embed...\nREQUIRE_RUNTIME=1\nREQUIRE_FRESH=<unset>\n',
   );
 
-  // 3. Even if turbo exits 0 (e.g. a bad cache replay), missing @ifc-lite/wasm runtime fails the deploy.
+  // 3. With stubbed turbo exit 0, missing @ifc-lite/wasm runtime (e.g. solar JS) fails the deploy via --verify-runtime.
   write('.cache/vercel-wasm-mode', 'source\n');
   rmSync(join(root, 'packages/wasm/pkg-solar/ifc-lite-solar.js'));
   const missingWasm = run('bash', ['scripts/vercel-build.sh', '@ifc-lite/viewer-embed...']);
@@ -277,12 +291,27 @@ exit 0
   assert.match(missingWasm.stdout + missingWasm.stderr, /packages\/wasm\/pkg-solar\/ifc-lite-solar\.js/);
   assert.match(missingWasm.stdout, /packages\/wasm is missing required runtime artifacts; refusing to deploy/);
 
-  // 4. Restoring @ifc-lite/wasm and dropping tiles3d context WASM still fails the deploy.
+  // 4. Restoring @ifc-lite/wasm and dropping tiles3d context binary alone fails the deploy.
   populateAllWasmRuntimeArtifacts();
   rmSync(join(root, 'packages/tiles3d/dist/metadata-wasm/ifc_lite_context_bg.wasm'));
-  const missingTiles = run('bash', ['scripts/vercel-build.sh', '@ifc-lite/viewer...']);
-  assert.equal(missingTiles.status, 1);
-  assert.match(missingTiles.stdout, /packages\/tiles3d\/dist has no context WASM; refusing to deploy/);
+  const missingTilesBinary = run('bash', ['scripts/vercel-build.sh', '@ifc-lite/viewer...']);
+  assert.equal(missingTilesBinary.status, 1);
+  assert.match(missingTilesBinary.stdout, /missing or empty required tiles3d context runtime asset \(packages\/tiles3d\/dist\/metadata-wasm\/ifc_lite_context_bg\.wasm\); refusing to deploy/);
+
+  // 5. Restoring the context binary and dropping tiles3d JS glue alone fails the deploy.
+  write('packages/tiles3d/dist/metadata-wasm/ifc_lite_context_bg.wasm', WASM_HEADER);
+  rmSync(join(root, 'packages/tiles3d/dist/metadata-wasm/ifc_lite_context.js'));
+  const missingTilesGlue = run('bash', ['scripts/vercel-build.sh', '@ifc-lite/viewer-embed...']);
+  assert.equal(missingTilesGlue.status, 1);
+  assert.match(missingTilesGlue.stdout, /missing or empty required tiles3d context runtime asset \(packages\/tiles3d\/dist\/metadata-wasm\/ifc_lite_context\.js\); refusing to deploy/);
+
+  // 6. Removing the entire packages/tiles3d/dist directory still fails the deploy for both viewer filters.
+  rmSync(join(root, 'packages/tiles3d/dist'), { recursive: true, force: true });
+  for (const filter of ['@ifc-lite/viewer...', '@ifc-lite/viewer-embed...']) {
+    const missingTilesDist = run('bash', ['scripts/vercel-build.sh', filter]);
+    assert.equal(missingTilesDist.status, 1, `${filter} must fail when packages/tiles3d/dist is absent`);
+    assert.match(missingTilesDist.stdout, /missing or empty required tiles3d context runtime asset \(packages\/tiles3d\/dist\/metadata-wasm\/ifc_lite_context_bg\.wasm\); refusing to deploy/);
+  }
 });
 
 test('vercel-install.sh records prebuilt vs source WASM mode and clears stale markers on fallback', (t) => {

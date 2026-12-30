@@ -35,16 +35,24 @@ if (existsSync(new URL(BINARY, source))) {
   for (const name of [BINARY, CONTEXT_RECORD]) await rm(new URL(name, target), { force: true });
 }
 
-const binaryPath = new URL(BINARY, target);
-const binaryInfo = statSync(binaryPath, { throwIfNoEntry: false });
-const binaryPresent = Boolean(binaryInfo?.isFile() && binaryInfo.size > 0);
+const isNonEmptyFile = (url) => {
+  const info = statSync(url, { throwIfNoEntry: false });
+  return Boolean(info?.isFile() && info.size > 0);
+};
+const binaryPresent = isNonEmptyFile(new URL(BINARY, target));
+const gluePresent = isNonEmptyFile(new URL(GLUE, target));
 
 // Runtime-requiring builds (Vercel deploys, fresh WASM builds) must fail closed
-// when the context WASM is missing so Turbo never caches a soft-skip dist/ (#15978).
+// when the context WASM or its JS glue is missing/empty so Turbo never caches an
+// incomplete dist/ (#15978).
 if ((process.env.IFC_LITE_REQUIRE_WASM_RUNTIME === '1' || process.env.IFC_LITE_REQUIRE_FRESH_WASM === '1')
-  && !binaryPresent) {
-  console.error('[tiles3d] dist has no context metadata WASM and this build requires the WASM runtime '
-    + '(IFC_LITE_REQUIRE_WASM_RUNTIME=1 / IFC_LITE_REQUIRE_FRESH_WASM=1). '
+  && (!binaryPresent || !gluePresent)) {
+  const missing = [
+    !binaryPresent ? `dist/metadata-wasm/${BINARY}` : null,
+    !gluePresent ? `dist/metadata-wasm/${GLUE}` : null,
+  ].filter(Boolean);
+  console.error(`[tiles3d] dist is missing or has empty context metadata runtime asset(s) (${missing.join(', ')}) `
+    + 'and this build requires the WASM runtime (IFC_LITE_REQUIRE_WASM_RUNTIME=1 / IFC_LITE_REQUIRE_FRESH_WASM=1). '
     + 'Install wasm-pack, or run node scripts/fetch-prebuilt-wasm.mjs.');
   process.exit(1);
 }

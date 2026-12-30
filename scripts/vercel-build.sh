@@ -210,18 +210,24 @@ npx turbo build --filter="$FILTER"
 build_status=$?
 
 # Verify required @ifc-lite/wasm runtime artifacts (core, extras, and every
-# declared pkg-* payload such as solar) alongside tiles3d context WASM (#15978,
-# #14696). Even if turbo replayed a cache entry or a build step degraded, refuse
-# to deploy without complete runtime assets.
+# declared pkg-* payload such as solar) alongside BOTH tiles3d context runtime
+# assets (binary + JS glue) (#15978, #14696). Both Vercel viewer filters
+# (@ifc-lite/viewer... and @ifc-lite/viewer-embed...) depend on @ifc-lite/tiles3d,
+# so require these unconditionally even if packages/tiles3d/dist was never emitted
+# or restored.
 if [ $build_status -eq 0 ]; then
   if ! node scripts/run-build-wasm.mjs --verify-runtime; then
     echo "❌ packages/wasm is missing required runtime artifacts; refusing to deploy"
     exit 1
   fi
-  if [ -d packages/tiles3d/dist ] && [ ! -s packages/tiles3d/dist/metadata-wasm/ifc_lite_context_bg.wasm ]; then
-    echo "❌ packages/tiles3d/dist has no context WASM; refusing to deploy"
-    exit 1
-  fi
+  for tiles3d_asset in \
+    packages/tiles3d/dist/metadata-wasm/ifc_lite_context_bg.wasm \
+    packages/tiles3d/dist/metadata-wasm/ifc_lite_context.js; do
+    if [ ! -f "$tiles3d_asset" ] || [ ! -s "$tiles3d_asset" ]; then
+      echo "❌ missing or empty required tiles3d context runtime asset ($tiles3d_asset); refusing to deploy"
+      exit 1
+    fi
+  done
 fi
 
 # Upload + strip. `sourcemap process` injects a chunk id, uploads, and with

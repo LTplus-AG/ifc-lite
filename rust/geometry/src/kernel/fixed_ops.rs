@@ -15,13 +15,19 @@ use num_traits::{CheckedAdd, CheckedMul, CheckedSub, FromPrimitive, One, Signed}
 
 type V3<const K: usize> = [FixedInt<K>; 3];
 
-#[inline]
-fn gi<const K: usize>(x: f64, scale: f64) -> Option<FixedInt<K>> {
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+fn gi_i64(x: f64, scale: f64) -> Option<i64> {
     let scaled = x * scale;
     if !scaled.is_finite() || scaled.fract() != 0.0 || scaled.abs() >= 9.0e18 {
         return None;
     }
-    FixedInt::<K>::from_i64(scaled as i64)
+    Some(scaled as i64)
+}
+
+#[inline]
+fn gi<const K: usize>(x: f64, scale: f64) -> Option<FixedInt<K>> {
+    FixedInt::<K>::from_i64(gi_i64(x, scale)?)
 }
 
 #[inline]
@@ -44,6 +50,7 @@ fn add<const K: usize>(a: FixedInt<K>, b: FixedInt<K>) -> Option<FixedInt<K>> {
     CheckedAdd::checked_add(&a, &b)
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn sub3<const K: usize>(a: &V3<K>, b: &V3<K>) -> Option<V3<K>> {
     Some([sub(a[0], b[0])?, sub(a[1], b[1])?, sub(a[2], b[2])?])
 }
@@ -136,6 +143,7 @@ fn tpi_lambda<const K: usize>(t: &Tpi, scale: f64) -> Option<(V3<K>, FixedInt<K>
     Some(([cramer(0)?, cramer(1)?, cramer(2)?], d))
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn lambda_of<const K: usize>(
     p: &ImplicitPoint,
     scale: f64,

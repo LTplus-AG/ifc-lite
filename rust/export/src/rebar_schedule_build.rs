@@ -37,9 +37,13 @@ struct SweepContext<'a> {
 /// whose declared factor is unusable keeps main's value (data path) but is no
 /// longer silent: the bar lengths are then not in metres.
 fn length_scale(project_units: &ProjectUnits, diagnostics: &mut Vec<String>) -> f64 {
-    if let Some(factor) = project_units.length_unit().unusable_factor {
+    if let Some(id) = project_units.scales().unreadable_length_project() {
         diagnostics.push(format!(
-            "project length unit unresolved: ConversionFactor #{factor} is not a positive finite number; bar lengths are not in metres"
+            "This file's length unit cannot be read (IfcProject #{id}). Bar lengths are in file units."
+        ));
+    } else if let Some(factor) = project_units.length_unit().unusable_factor {
+        diagnostics.push(format!(
+            "project length unit unresolved: ConversionFactor #{factor} gives no usable size in metres; bar lengths are not in metres"
         ));
     }
     project_units.length_unit_scale()

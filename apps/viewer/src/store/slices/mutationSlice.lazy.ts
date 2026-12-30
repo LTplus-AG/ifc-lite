@@ -17,6 +17,7 @@ import type { StoreApi as AdapterStoreApi } from '@/sdk/adapters/types';
 import { getLegacySourceMutationView, isLegacySourceRef, LEGACY_MUTATION_MODEL_IDS } from '@/sdk/adapters/model-compat';
 import { hasPendingScheduleEdits } from './pending-outside-view.js';
 import { isGeorefMutation, pruneMutationHistory } from './mutation-history-prune.js';
+import { hasHistory } from './mutation-history-gap.js';
 import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
 import { hydrateMutationRuntimeBridge, isMutationRuntimeBridgeLoaded, onMutationRuntimeBridgeHydrated } from '@/store/slices/mutationRuntimeBridge.entry';
 import { forgetGoneElements } from './mutation-room-gone.js';
@@ -215,8 +216,8 @@ export const createMutationSlice: StateCreator<ViewerState, [], [], MutationSlic
       });
     },
 
-    canUndo: (modelId) => (get().undoStacks.get(modelId)?.length ?? 0) > 0,
-    canRedo: (modelId) => (get().redoStacks.get(modelId)?.length ?? 0) > 0,
+    canUndo: (modelId) => hasHistory(get().undoStacks.get(modelId)),
+    canRedo: (modelId) => hasHistory(get().redoStacks.get(modelId)),
     getActiveChangeSet: () => { const s = get(); return s.activeChangeSetId ? (s.changeSets.get(s.activeChangeSetId) ?? null) : null; },
     setActiveChangeSet: (id) => { if (id === null || get().changeSets.has(id)) set({ activeChangeSetId: id }); },
     renameChangeSet: (id, name) => set((state) => {
@@ -229,10 +230,8 @@ export const createMutationSlice: StateCreator<ViewerState, [], [], MutationSlic
       changeSets.delete(id);
       return { changeSets, activeChangeSetId: state.activeChangeSetId === id ? null : state.activeChangeSetId };
     }),
-    exportChangeSet: (id) => {
-      const changeSet = get().changeSets.get(id);
-      return changeSet ? JSON.stringify({ version: 1, changeSet, exportedAt: Date.now() }, null, 2) : null;
-    },
+    // Only the loaded runtime creates or imports a set, and only it can write the file without losing NaN (#15630).
+    exportChangeSet: (id) => (get().changeSets.has(id) ? notLoaded('exportChangeSet') : null),
     hasChanges: (modelId) => get().dirtyModels.has(modelId) || hasPendingScheduleEdits(get(), modelId),
     getMutationsForModel: (modelId) => get().getMutationView(modelId)?.getMutations() ?? [],
 

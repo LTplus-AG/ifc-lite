@@ -224,3 +224,14 @@ export function roomMutationViewFor(
   if (!isRoomModel(state, modelId)) return undefined;
   return state.mutationViews.get(modelId);
 }
+
+/** The view of each room model and how many edits it has. */
+export type EditCounts = ReadonlyMap<string, { readonly view: MutablePropertyView; readonly count: number }>;
+
+/** Taken when a share begins: an edit the owner makes while it connects is not in the seed (#15607). */
+export function roomEditCounts(state: RoomModelTargetState): EditCounts {
+  return new Map(roomModelIds(state).flatMap((modelId) => {
+    const view = roomMutationViewFor(state, modelId);
+    return view ? [[modelId, { view, count: view.getMutationCount() }] as const] : [];
+  }));
+}

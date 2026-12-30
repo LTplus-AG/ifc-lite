@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, it } from 'node:test';
 import { initSync } from '@ifc-lite/wasm';
+import type { GeometryResult } from '@ifc-lite/geometry';
 import { subscribeModelRotationSync } from '@/components/viewer/useModelRotationSync.js';
 import { resolve as t } from '@/i18n/registry.js';
 import { cancelActivity, useActivityJournal } from '@/lib/activity/activity-journal.js';
@@ -64,11 +65,13 @@ function fresh() {
   disk.deleted.length = 0;
 }
 let plain: Awaited<ReturnType<typeof shapes>>, turned: typeof plain;
+let firstGeometry: GeometryResult | null | undefined;
 beforeEach(async () => {
   fresh();
   await firstOpening();
   turnInstancedShapes();
   plain = await shapes();
+  firstGeometry = modelNamed(MODEL).geometryResult;
   assert.equal(change(), undefined, 'the shapes of a first opening are in memory, so nothing waits');
   turned = await shapes();
   assert.notDeepEqual(turned, plain);
@@ -94,6 +97,31 @@ it('the shapes and the change appear together, and the model is then like on a f
   assert.deepEqual(seen, [false, 3], 'the shapes are there when the change is made');
   assert.deepEqual(await shapes(), turned);
   assert.deepEqual(rebuildScene(), [[1, 12], [2, 12], [3, 12], [4, 12], [5, 24]], 'drawn once each');
+});
+
+it('#15335 an Undo refused for memory leaves an unrelated turn waiting for its shapes', async ({ mock }) => {
+  assert.ok(firstGeometry?.meshes[0]);
+  const resident = { ...fixtureModel('resident'), geometryResult: firstGeometry, idOffset: 100 };
+  state().addModel(resident);
+  state().setModelRotation([resident.id], { angle: Math.PI / 4, pivot: [0, 0, 0] });
+  const before = state().modelPlacement;
+  const read = holdReads(MODEL);
+  const queued = state().setModelRotation([MODEL], { angle: Math.PI / 2, pivot: [4, 0, 0] });
+  assert.ok(queued);
+  const completed = queued.then(() => true, () => false);
+  const positions = firstGeometry.meshes[0].positions;
+  const fail = mock.method(globalThis, 'structuredClone', () => { throw new RangeError('Array buffer allocation failed'); });
+  try {
+    assert.throws(() => state().undoModelTranslation(), /Array buffer allocation failed/);
+    assert.equal(state().modelPlacement, before);
+    assert.equal(firstGeometry.meshes[0].positions, positions);
+    assert.ok(storedModelChangesSettled(new Set([MODEL])), 'the queued turn is still waiting');
+  } finally {
+    fail.mock.restore();
+    read.release();
+    assert.equal(await completed, true, 'the queued turn still finishes');
+  }
+  assert.equal(heading(), Math.PI / 2);
 });
 
 it('a read that is cancelled, that fails or whose model is closed changes nothing', async () => {

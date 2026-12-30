@@ -144,9 +144,10 @@ export function isLiteralText(value: unknown): value is { literal: string } {
     && typeof (value as { literal?: unknown }).literal === 'string';
 }
 
-/** Attribute key for one pset property / quantity. */
+/** Attribute key for one pset property / quantity; `parseV5aKey` says how a set name ending in ":" is written. */
 export function structuredAttributeKey(setName: string, name: string): string {
-  return `${V5A_ATTR_PREFIX}${setName}::${name}`;
+  const written = setName.endsWith(':') ? `::${setName.slice(0, -1)}` : setName;
+  return `${V5A_ATTR_PREFIX}${written}::${name}`;
 }
 
 /**

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * ifc-lite validate <file.ifc> [--express] [--json]
+ * ifc-lite validate <file.ifc> [--express] [--verified [--rattle-bin <dir>]] [--json]
  *
  * Perform structural validation checks on an IFC file:
  * - Schema version detection
@@ -22,23 +22,29 @@
  * / `assertParsedEntities`); malformed statements alongside at least one
  * parseable record are reported by `@ifc-lite/validate` as `record-syntax`.
  *
+ * With `--verified`, runs the formally verified Rattle engine on the same bytes
+ * (see `validate-verified.ts`).
+ *
  * Exit codes:
  * - `0` — valid
  * - `1` — invalid (structural and/or EXPRESS findings) or CLI usage error
- * - `2` — requested `--express` validation could not run or evaluate completely
- *         (unreadable/non-STEP/truncated/unparseable input, unsupported or
- *         missing schema, unevaluated rules or `evaluation_error`, or runtime
- *         validator failure)
+ * - `2` — requested `--express` or `--verified` validation could not run or
+ *         evaluate completely (unreadable/non-STEP/truncated/unparseable input,
+ *         unsupported or missing schema, unevaluated rules or `evaluation_error`,
+ *         missing verified programs without `--fallback`, or runtime validator failure)
  */
 
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { validateStepInput, type IfcDataStore } from '@ifc-lite/parser';
 import { computeValidationIssuesAsync, type ValidationIssue } from '@ifc-lite/sdk/headless/read';
 import type { FindingCategory, NotEvaluated, ValidationFinding, ValidationReport } from '@ifc-lite/validate';
 import { loadIfcFile, parseIfcBytes } from '../loader.js';
 import { openModelInput } from '../model-input.js';
 import { fatal, printJson } from '../output.js';
+import {
+  runVerifiedValidation, verifiedIssues, writeVerifiedTextHeader, type VerifiedFlags, type VerifiedIssue, type VerifiedRunner,
+} from './validate-verified.js';
 
-const USAGE = 'Usage: ifc-lite validate <file.ifc> [--express] [--json]';
+const USAGE = 'Usage: ifc-lite validate <file.ifc> [--express] [--verified [--rattle-bin <dir> | --rattle-docker <image>] [--rattle-verify-sums <SHA256SUMS>] [--rattle-schema <file.exp>] [--fallback]] [--json]';
 
 /** Cap on individual EXPRESS findings copied into `issues` (matching `validation-issues.ts`); `express.findings` stays complete. */
 const EXPRESS_ISSUE_CAP = 50;
@@ -73,12 +79,15 @@ interface ExpressValidationSummary {
 
 interface ValidateCommandDeps {
   validateExpress?: (store: IfcDataStore) => Promise<ValidationReport>;
+  validateVerified?: VerifiedRunner;
 }
 
 interface ParsedValidateArgs {
   filePath: string;
   jsonOutput: boolean;
   express: boolean;
+  /** Set when `--verified` was given. */
+  verified?: VerifiedFlags;
 }
 
 const EMPTY_EXPRESS_STATS: ValidationReport['stats'] = {
@@ -91,10 +100,13 @@ const EMPTY_EXPRESS_STATS: ValidationReport['stats'] = {
 function parseValidateArgs(args: readonly string[]): ParsedValidateArgs {
   let jsonOutput = false;
   let express = false;
+  let verified = false;
+  const flags: VerifiedFlags = { fallback: false };
   const files: string[] = [];
   let afterDoubleDash = false;
 
-  for (const arg of args) {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
     if (!afterDoubleDash && arg === '--') {
       afterDoubleDash = true;
       continue;
@@ -104,6 +116,17 @@ function parseValidateArgs(args: readonly string[]): ParsedValidateArgs {
         jsonOutput = true;
       } else if (arg === '--express') {
         express = true;
+      } else if (arg === '--verified') {
+        verified = true;
+      } else if (arg === '--fallback') {
+        flags.fallback = true;
+      } else if (arg === '--rattle-bin' || arg === '--rattle-schema' || arg === '--rattle-docker' || arg === '--rattle-verify-sums') {
+        const value = args[++i];
+        if (!value || value.startsWith('-')) fatal(`${arg} needs a value\n${USAGE}`);
+        if (arg === '--rattle-bin') flags.rattleBin = value;
+        else if (arg === '--rattle-schema') flags.rattleSchema = value;
+        else if (arg === '--rattle-docker') flags.rattleDocker = value;
+        else flags.rattleVerifySums = value;
       } else {
         fatal(`Unknown option for validate: ${arg}\n${USAGE}`);
       }
@@ -113,7 +136,18 @@ function parseValidateArgs(args: readonly string[]): ParsedValidateArgs {
   }
 
   if (files.length !== 1 || !files[0]) fatal(USAGE);
-  return { filePath: files[0], jsonOutput, express };
+  const hasVerifiedOnlyFlag = flags.fallback
+    || flags.rattleBin !== undefined
+    || flags.rattleSchema !== undefined
+    || flags.rattleDocker !== undefined
+    || flags.rattleVerifySums !== undefined;
+  if (!verified && hasVerifiedOnlyFlag) {
+    fatal(`--rattle-bin, --rattle-docker, --rattle-verify-sums, --rattle-schema and --fallback need --verified\n${USAGE}`);
+  }
+  if (flags.rattleBin !== undefined && flags.rattleDocker !== undefined) {
+    fatal(`--rattle-bin and --rattle-docker cannot be used together\n${USAGE}`);
+  }
+  return { filePath: files[0], jsonOutput, express, ...(verified ? { verified: flags } : {}) };
 }
 
 function classifyExpressStatus(report: ValidationReport): ExpressValidationStatus {
@@ -264,13 +298,16 @@ function writeExpressTextHeader(express: ExpressValidationSummary): void {
 }
 
 export async function validateCommand(args: string[], deps?: ValidateCommandDeps): Promise<void> {
-  const { filePath, jsonOutput, express: wantsExpress } = parseValidateArgs(args);
+  const { filePath, jsonOutput, express: requestsExpress, verified: verifiedFlags } = parseValidateArgs(args);
 
   let store: IfcDataStore;
-  if (wantsExpress) {
+  let stepBytes: Uint8Array | undefined;
+  if (requestsExpress || verifiedFlags) {
     try {
       const input = await openModelInput(filePath);
       store = await parseIfcBytes(input.bytes, input.label);
+      // The STEP text itself, which for an .ifczip is not the file on disk.
+      if (verifiedFlags) stepBytes = await validateStepInput(input.bytes, input.label);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       process.stderr.write(`Error: ${message}\n`);
@@ -281,20 +318,32 @@ export async function validateCommand(args: string[], deps?: ValidateCommandDeps
     store = await loadIfcFile(filePath);
   }
 
+  const verified = verifiedFlags && stepBytes ? await runVerifiedValidation(stepBytes, verifiedFlags, deps?.validateVerified) : undefined;
+  if (verified?.status === 'unavailable' && !verified.fallback) {
+    process.stderr.write(`Error: ${verified.error}\nAdd --fallback to run the unverified EXPRESS checks instead.\n`);
+    process.exitCode = 2;
+    return;
+  }
+  const wantsExpress = requestsExpress || verified?.fallback === 'express';
+
   const structuralIssues = await computeValidationIssuesAsync(store);
   const express = wantsExpress ? await runExpressValidation(store, deps?.validateExpress) : undefined;
-  const issues: ExpressValidationIssue[] = express
-    ? [...structuralIssues, ...expressSummaryToIssues(express)]
-    : structuralIssues;
+  const issues: Array<ExpressValidationIssue | VerifiedIssue> = [
+    ...structuralIssues,
+    ...(express ? expressSummaryToIssues(express) : []),
+    ...(verified ? verifiedIssues(verified) : []),
+  ];
 
   const errors = issues.filter(i => i.severity === 'error').length;
   const warnings = issues.filter(i => i.severity === 'warning').length;
   const info = issues.filter(i => i.severity === 'info').length;
-  const valid = errors === 0 && (!express || express.status === 'valid');
+  const valid = errors === 0 && (!express || express.status === 'valid') && (!verified || verified.valid || verified.fallback !== undefined);
 
   const schema = express
     ? (express.schemaIdentifiers[0] ?? null)
-    : store.schemaVersion;
+    : verified?.attestation
+      ? (verified.schemaIdentifiers[0] ?? null)
+      : store.schemaVersion;
 
   const summary = {
     file: filePath,
@@ -306,9 +355,12 @@ export async function validateCommand(args: string[], deps?: ValidateCommandDeps
     info,
     issues,
     ...(express ? { express } : {}),
+    ...(verified ? { verified } : {}),
   };
 
-  const incompleteBanner = express ? INCOMPLETE_EXPRESS_BANNERS[express.status] : undefined;
+  // An unavailable engine only reaches this point when --fallback ran the EXPRESS checks, whose status then decides.
+  const incompleteBanner = (express ? INCOMPLETE_EXPRESS_BANNERS[express.status] : undefined)
+    ?? (verified && verified.status !== 'unavailable' ? INCOMPLETE_EXPRESS_BANNERS[verified.status] : undefined);
 
   if (jsonOutput) {
     printJson(summary);
@@ -318,6 +370,7 @@ export async function validateCommand(args: string[], deps?: ValidateCommandDeps
     process.stdout.write(`  Schema: ${schema ?? 'unknown'}\n`);
     process.stdout.write(`  Entities: ${store.entityCount}\n`);
     if (express) writeExpressTextHeader(express);
+    if (verified) writeVerifiedTextHeader(verified);
     process.stdout.write('\n');
     for (const issue of issues) {
       const icon = issue.severity === 'error' ? 'ERR' : issue.severity === 'warning' ? 'WRN' : 'INF';

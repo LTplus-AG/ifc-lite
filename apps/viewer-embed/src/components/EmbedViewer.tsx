@@ -25,7 +25,7 @@ import { toGlobalIdFromModels } from '@/store/globalId';
 import { parseUrlParams, assertFetchableUrl } from '../bridge/urlParams.js';
 import { initBridge, destroyBridge, emitEvent } from '../bridge/handler.js';
 import { aroundDestructiveLoad } from '../bridge/cameraIntent.js';
-import { addFederatedModel, loadPrimaryModel } from '../bridge/loadModel.js';
+import { addFederatedModel, isSupersededPrimaryLoadError, loadPrimaryModel } from '../bridge/loadModel.js';
 import { mountBridgeLifecycle, unmountBridgeLifecycle } from '../bridge/lifecycle.js';
 import { useEmbedBridgeEvents } from './useEmbedBridgeEvents.js';
 import { useEmbedPostLoad } from './useEmbedPostLoad.js';
@@ -101,17 +101,12 @@ export function EmbedViewer() {
 
       initBridge({
         getState: () => useViewerStore.getState(),
-        loadModelFromUrl: async (url: string) => {
+        loadModelFromUrl: async (url: string) => (
           // Enforce the same http(s)-only allowlist as the URL-param path so the
-          // postMessage bridge can't be steered to file:/data:/internal targets.
-          const safeUrl = assertFetchableUrl(url);
-          const response = await fetch(safeUrl, { signal: AbortSignal.timeout(60_000) });
-          if (!response.ok) throw new Error(`Failed to fetch model: ${response.statusText}`);
-          const buffer = await response.arrayBuffer();
-          const filename = url.split('/').pop() || 'model.ifc';
-          const file = new File([buffer], filename);
-          return loadPrimaryModel(loadFile, file);
-        },
+          // postMessage bridge can't be steered to file:/data:/internal targets, and
+          // coordinate primary-load generation/abort across URL, buffer, and auto-load (#15616).
+          loadPrimaryModel(loadFile, { url, validateUrl: assertFetchableUrl })
+        ),
         loadModelFromBuffer: async (buffer: ArrayBuffer, name?: string) => {
           const file = new File([buffer], name || 'model.ifc');
           return loadPrimaryModel(loadFile, file);
@@ -161,15 +156,14 @@ export function EmbedViewer() {
         // Same scene-replacing window the bridge's LOAD_MODEL has (#3390): the
         // fetch runs long before `loadFile`'s session reset, so a host
         // SET_CAMERA arriving in between is held for the incoming model.
-        await aroundDestructiveLoad(useViewerStore.getState, async () => {
-          const response = await fetch(urlParams.modelUrl!, { signal: AbortSignal.timeout(60_000) });
-          if (!response.ok) throw new Error(`HTTP ${response.status}`);
-          const buffer = await response.arrayBuffer();
-          const filename = urlParams.modelUrl!.split('/').pop() || 'model.ifc';
-          const file = new File([buffer], filename);
-          await loadPrimaryModel(loadFile, file);
-        });
+        await aroundDestructiveLoad(useViewerStore.getState, () => (
+          loadPrimaryModel(loadFile, {
+            url: urlParams.modelUrl!,
+            formatHttpError: (response) => `HTTP ${response.status}`,
+          })
+        ));
       } catch (err) {
+        if (isSupersededPrimaryLoadError(err)) return;
         emitEvent('MODEL_ERROR', {
           error: {
             code: 'LOAD_FAILED',

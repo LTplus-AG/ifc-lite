@@ -11,12 +11,17 @@
  */
 
 import { create } from 'zustand';
-import { readContentRows, writeContent } from '../storage/content-database.js';
+import { readContentRows } from '../storage/content-database.js';
 import { createContentLibrary, initialContentStatus, type ContentStatus } from '../storage/content-library.js';
+import { whenUnused } from '../storage/in-use-lock.js';
 import type { ContentDefinition } from '../storage/content-migration.js';
 import { decodePublication } from './outbox-codec.js';
+import { mutatePublicationRow, withPanelLock } from './outbox-panel-recovery.js';
+import { markBcfOutboxStoreLoaded, syncBcfOutboxRunningCount } from './outbox-running-count.js';
 import { recoverInterrupted } from './outbox-state.js';
 import type { BcfPublication } from './outbox-types.js';
+
+export { withPanelLock };
 
 export const BCF_OUTBOX_LEGACY_KEY = 'ifc-lite-bcf-outbox';
 export const bcfOutboxContent: ContentDefinition<BcfPublication> = {
@@ -26,6 +31,10 @@ export const bcfOutboxContent: ContentDefinition<BcfPublication> = {
 export const useBcfOutbox = create<{ entries: BcfPublication[]; status: ContentStatus }>(() => ({
   entries: [], status: initialContentStatus(),
 }));
+markBcfOutboxStoreLoaded();
+useBcfOutbox.subscribe((state, prev) => {
+  if (state.entries !== prev.entries) syncBcfOutboxRunningCount(state.entries);
+});
 export const bcfOutboxLibrary = createContentLibrary(bcfOutboxContent,
   () => useBcfOutbox.getState().entries,
   (entries, status) => useBcfOutbox.setState({ entries, status }),
@@ -55,48 +64,40 @@ export async function readPublications(): Promise<BcfPublication[]> {
  */
 export async function mutatePublication(id: string,
   change: (current: BcfPublication | undefined) => BcfPublication | null): Promise<BcfPublication | null> {
-  for (let attempt = 0; attempt < 5; attempt++) {
-    let current: Awaited<ReturnType<typeof readPublication>>;
-    let revision = 0;
-    try {
-      const rows = await readContentRows('bcfOutbox');
-      const row = rows.find(item => item.id === id);
-      revision = row?.revision ?? 0;
-      if (row && !row.deleted) {
-        const record = decodePublication(row.payload);
-        if (!record) {
-          console.warn('[BCF outbox] Stored publication record is unreadable; refusing to overwrite history');
-          return null;
-        }
-        current = { record, revision };
-      }
-    } catch (error) {
-      console.warn('[BCF outbox] Could not read the publication record', error);
-      return null;
-    }
-    const next = change(current?.record);
-    if (!next) return current?.record ?? null;
-    const validated = decodePublication(next);
-    if (!validated) {
-      console.warn('[BCF outbox] Refusing to persist unreadable publication record');
-      return null;
-    }
-    const result = await writeContent('bcfOutbox', id, validated, revision);
-    if (result.ok) {
+  return mutatePublicationRow(id, change, {
+    onCommitted: () => {
       void bcfOutboxLibrary.refresh().catch(error => console.warn('[BCF outbox] Visible queue refresh failed', error));
-      return validated;
-    }
-    if (result.reason !== 'conflict') return null;
-  }
-  return null;
+    },
+  });
+}
+
+const flowLockName = (id: string) => `ifc-lite:bcf-flow:${id}`;
+
+/**
+ * Flow writes share a project journal. Hold a shared lock from before the
+ * durable claim through settlement so independent sends can still overlap.
+ * Without Web Locks we can send, but cannot prove another tab has stopped.
+ */
+export function withFlowSendLock<T>(id: string, work: () => Promise<T>): Promise<T> {
+  const locks = globalThis.navigator?.locks;
+  return locks ? locks.request(flowLockName(id), { mode: 'shared' }, work) : work();
+}
+
+async function withRecoveryLock<T>(record: BcfPublication, work: () => Promise<T>): Promise<T | null> {
+  if (record.origin === 'panel') return withPanelLock(record.id, work);
+  if (record.origin === 'draft') return work();
+  const locks = globalThis.navigator?.locks;
+  return locks ? whenUnused(locks, [flowLockName(record.id)], work) : null;
 }
 
 /** On startup, writes left `sending` by a closed page become `uncertain` (never resent). */
 export async function recoverInterruptedPublications(now = () => new Date().toISOString()): Promise<number> {
   let recovered = 0;
   for (const record of await readPublications()) {
-    const updated = await mutatePublication(record.id, current =>
-      current ? recoverInterrupted(current, inFlightEntries, now()) : null);
+    if (!record.entries.some(entry => entry.state === 'sending')) continue;
+    const recover = () => mutatePublication(record.id, current =>
+      current?.origin === record.origin ? recoverInterrupted(current, inFlightEntries, now()) : null);
+    const updated = await withRecoveryLock(record, recover);
     if (updated && updated !== record) recovered += updated.entries.filter((entry, index) =>
       entry.state === 'uncertain' && record.entries[index]?.state === 'sending').length;
   }

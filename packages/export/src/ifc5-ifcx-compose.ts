@@ -87,6 +87,12 @@ function parsedIfcxStack(store: IfcDataStore): ParsedStack {
   return parsed;
 }
 
+/** The opened stack as one file: the header and schemas of the weakest layer, the records of all. */
+export function ifcxSourceFile(store: IfcDataStore): IfcxFile | null {
+  const parsed = parsedIfcxStack(store);
+  return parsed?.first ? { ...parsed.first, data: parsed.data } : null;
+}
+
 /** Every IFCX node record of the opened stack, weakest layer first. */
 export function ifcxSourceData(store: IfcDataStore): IfcxNodeJson[] | null {
   return parsedIfcxStack(store)?.data ?? null;
@@ -94,8 +100,7 @@ export function ifcxSourceData(store: IfcDataStore): IfcxNodeJson[] | null {
 
 /** Compose the IFCX stack the store was opened from. */
 export function composeIfcxStore(store: IfcDataStore): Map<string, ComposedNode> | null {
-  const parsed = parsedIfcxStack(store);
-  if (!parsed) return null;
-  if (!parsed.first) return new Map();
-  return composeIfcx({ ...parsed.first, data: parsed.data });
+  const file = ifcxSourceFile(store);
+  if (file) return composeIfcx(file);
+  return parsedIfcxStack(store) ? new Map() : null;
 }

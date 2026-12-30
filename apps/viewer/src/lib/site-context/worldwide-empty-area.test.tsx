@@ -107,6 +107,7 @@ function footprintPlan(modelId: string): WorldwideContextPlanResult {
     placementKey: captureSiteContextAnchorInputs(modelId).placement,
     layers: [{ kind: 'buildings', dataset, bounds, approximatePreview: true }],
     unavailable: [],
+    detailedWithin: {},
     streetscape: { queries: [], unplaced: [] },
     streetscapeFallback: { bounds },
   };

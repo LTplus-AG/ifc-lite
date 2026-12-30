@@ -1,6 +1,46 @@
 # IFC-Lite server
 
-The existing server also provides a finite, offline source-index pilot for W09
+## Run the HTTP server
+
+From the repository root, start the processing server with a nonempty
+`IFC_SERVER_API_TOKEN` supplied by your environment. The listener binds to
+`0.0.0.0` on port `8080` by default. Keep the port private during this check.
+Without a configured token, anyone who can reach it can parse files and
+access the cache.
+
+```sh
+PORT=8080 IFC_SERVER_API_TOKEN="${IFC_SERVER_API_TOKEN:?Set a server token first}" \
+  cargo run --profile server-release -p ifc-lite-server
+```
+
+In a second terminal with the same token, replace `model.ifc` with a local
+STEP file. The first two requests are public. The last one exercises the
+upload and scan without generating meshes.
+
+```sh
+api=http://127.0.0.1:8080/api/v1
+curl -fsS "$api/health"
+curl -fsS "$api/ready"
+printf 'Authorization: Bearer %s\n' "${IFC_SERVER_API_TOKEN:?Set the same server token}" |
+  curl -fsS -H @- -F 'file=@model.ifc' "$api/parse/metadata"
+```
+
+- Health returns `"status":"healthy"`. Readiness normally returns `"status":"ready"`.
+  If readiness returns HTTP 503 while health succeeds, pause new uploads and
+  retry when memory pressure falls.
+- Metadata includes `schema_version`, `entity_count` and `geometry_count`.
+  The last counts scheduled geometry jobs. If `oversized_id_count` is nonzero
+  or `malformed_record_found` is true, the scan missed records even on HTTP
+  200. Check the source export before relying on the counts.
+- If metadata returns HTTP 401, check that both terminals use the same token.
+  A successful health check alone cannot verify credentials.
+
+See the [server guide](../../docs/guide/server.md) for streaming, caching and
+deployment options.
+
+## Offline context pilot
+
+The server also provides a finite, offline source-index pilot for W09
 (#13091). This command does not start an HTTP listener or fetch remote sources:
 
 ```sh

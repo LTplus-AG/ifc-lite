@@ -215,6 +215,15 @@ const WRITES: Record<string, (view: MutablePropertyView, store: IfcDataStore) =>
   createPropertySet: (view) => { view.createPropertySet(1003, 'New', [{ name: 'P', value: 'x' }]); },
   deletePropertySet: (view) => { view.deletePropertySet(1003, 'S'); view.deletePropertySet(1004, 'S', { globalId: guid(21_004) }); },
   renameProperty: (view) => { view.renameProperty([1003], { psetName: 'S' }, { psetName: 'Renamed' }); view.renameProperty([1004], { psetName: 'S', propName: 'A' }, { psetName: 'S', propName: 'Z' }); },
+  replayFileUnitProperty: (view, store) => {
+    view.renameProperty([1003], { psetName: 'S', propName: 'A' }, { psetName: 'S', propName: 'Z' });
+    // Record the edit on a copy so only replay changes the cached value on the live view (#15349).
+    const edit = view.snapshotForInspection().setProperty(1003, 'S', 'Z', 'replayed', PropertyValueType.Label);
+    assert.equal(edit.unitFromFile, true);
+    assert.deepEqual(discoverFilterValues(store, view).propertyValues.get(propValueKey('S', 'Z')), ['1003']);
+    assert.equal(view.replayFileUnitProperty(edit), true);
+    assert.equal(view.getPropertyValue(1003, 'S', 'Z'), 'replayed');
+  },
   restoreRenamedRow: (view) => {
     view.renameProperty([1003], { psetName: 'S', propName: 'A' }, { psetName: 'S', propName: 'Z' });
     for (const row of view.getMutationsForEntity(1003)) view.restoreRenamedRow(row, 'before');

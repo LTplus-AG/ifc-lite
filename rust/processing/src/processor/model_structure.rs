@@ -33,7 +33,7 @@ pub struct ModelStructure {
     /// file whose projects declare different length units differs from the
     /// data model, which resolves a unit per project.
     pub materials: Vec<MaterialAssociation>,
-    /// Set when the material rows passed their size budget (elements x
+    /// Set for an unreadable project unit or when material rows passed their size budget (elements x
     /// layers, see `DataModel::refused`); `materials` is then empty.
     pub materials_refused: Option<String>,
 }
@@ -49,7 +49,7 @@ pub struct BuildingStorey {
     /// `Name`, trimmed; `None` when absent or blank.
     pub name: Option<String>,
     /// `Elevation` in metres, as authored. `None` when the file leaves it
-    /// unset. Under a refused length unit
+    /// unset or the project unit cannot be read. Under a refused conversion factor
     /// ([`ModelMetadata::length_unit_refused`](crate::ModelMetadata::length_unit_refused))
     /// it carries the data path's value, as the data model and the material
     /// thicknesses do; [`extract_elevation_if_storey`](crate::data_model::extract_elevation_if_storey)
@@ -87,6 +87,8 @@ pub(super) fn collect(
     });
     storey_spans.sort_unstable(); // file order; ids need not follow it
     let mut data = index.decoder(content);
+    let unreadable = units.unreadable_length_project();
+    let scale = unreadable.is_none().then_some(units.length_unit_scale);
     let storeys = storey_spans
         .into_iter()
         .filter_map(|(start, end)| {
@@ -99,9 +101,16 @@ pub(super) fn collect(
                 .get_ref(Slots::OBJECT_PLACEMENT.index())
                 .and_then(|_| router.resolve_scaled_placement(&entity, decoder).ok())
                 .map(|matrix| matrix[14]);
-            Some(storey(&entity, units.length_unit_scale, placement_z))
+            Some(storey(&entity, scale, placement_z))
         })
         .collect();
+    if let Some(id) = unreadable {
+        return ModelStructure {
+            storeys,
+            materials: Vec::new(),
+            materials_refused: Some(crate::data_model::unreadable_length_message(id)),
+        };
+    }
     let (materials, materials_refused) =
         match extract_materials_from_spans(material_spans, content.len(), &mut data, units.length_unit_scale) {
             Ok(rows) => (rows, None),
@@ -110,13 +119,15 @@ pub(super) fn collect(
     ModelStructure { storeys, materials, materials_refused }
 }
 
-fn storey(entity: &DecodedEntity, length_unit_scale: f64, placement_z: Option<f64>) -> BuildingStorey {
+fn storey(entity: &DecodedEntity, length_unit_scale: Option<f64>, placement_z: Option<f64>) -> BuildingStorey {
     let text = |index| optional_text(entity.get_string(index)).map(str::to_owned);
     BuildingStorey {
         express_id: entity.id,
         global_id: text(Slots::GLOBAL_ID.index()),
         name: text(Slots::NAME.index()),
-        elevation: entity.get_float(Slots::ELEVATION.index()).map(|raw| raw * length_unit_scale),
+        elevation: length_unit_scale.and_then(|scale| {
+            entity.get_float(Slots::ELEVATION.index()).map(|raw| raw * scale)
+        }),
         placement_z,
     }
 }

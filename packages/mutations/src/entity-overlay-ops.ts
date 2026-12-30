@@ -2,12 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * MutablePropertyView uses these helpers for positional edits, IFC retyping,
- * change detection, restoring deleted creations, and clearing the overlay.
- */
+/** Positional edits, IFC retyping, change detection, restoring deleted creations,
+ * and clearing the overlay for MutablePropertyView. */
 
 import { copyOrder } from './list-edit-order.js';
+import { beforeChoice, clearClassChoice, recordClass, supersededSlot } from './predefined-type.js';
 import type { DetachedSets } from './detached-sets.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { readEntitySnapshot } from './entity-read-barrier.js';
@@ -32,6 +31,7 @@ export interface EntityOverlayStateRefs {
   attributeKeysByEntity: Map<number, Set<string>>;
   detachedSets: DetachedSets;
   deletedPsets: Set<string>;
+  blindPropertyEntities: Set<number>;
   deletedQsets: Set<string>;
   newPsets: Map<number, Map<string, PropertySet>>;
   newQsets: Map<number, Map<string, QuantitySet>>;
@@ -76,6 +76,8 @@ export function writePositionalAttributeOverlay(
   }
   const displaced = name === undefined ? undefined : ctx.attributeMutations.get(attributeKey(entityId, name));
   if (name !== undefined && displaced) ctx.deleteAttributeMutation(entityId, attributeKey(entityId, name));
+  const before = name === 'PredefinedType' && ctx.typeMutations.get(entityId)?.predefinedType ? beforeChoice(ctx, entityId) : undefined;
+  if (before) clearClassChoice(ctx, entityId);
   const entityMap = ctx.positionalAttrMutations.get(entityId) ?? new Map();
   ctx.positionalAttrMutations.set(entityId, entityMap);
   const stored = snapshotAttributeValue(value);
@@ -95,6 +97,7 @@ export function writePositionalAttributeOverlay(
     newValue: snapshotAttributeValue(stored) as PropertyValue,
     ...(wasCleared ? { oldValueCleared: true as const } : {}),
     ...copyOrder(displaced),
+    ...(before && { predefinedBefore: snapshotAttributeValue(before) }),
     ...(name !== undefined && displaced ? { displacedAttribute: {
       name, value: snapshotAttributeValue(displaced.value),
       ...(displaced.oldValue !== undefined ? { oldValue: displaced.oldValue } : {}),
@@ -106,12 +109,13 @@ export function writePositionalAttributeOverlay(
 
 /** Validate and record an in-place IFC class retype mutation for an entity. */
 export function writeEntityTypeOverlay(
-  ctx: EntityOverlayStateRefs,
+  ctx: EntityOverlayStateRefs & { attributeLayout?: (id: number, type?: string | null) => readonly string[] | undefined },
   entityId: number,
   newType: string,
   predefinedType: string | null | undefined,
   oldType: string | undefined,
   skipHistory: boolean,
+  positionalSlot?: number,
 ): Mutation {
   if (!newType || typeof newType !== 'string') {
     throw new Error('setEntityType: newType is required');
@@ -126,32 +130,14 @@ export function writeEntityTypeOverlay(
     );
   }
 
-  const newEntity = ctx.newEntities.get(entityId);
-  const existing = ctx.typeMutations.get(entityId);
-  const baseType = existing?.oldType ?? oldType ?? newEntity?.type;
-  const prevEffective = existing?.newType ?? baseType;
-
-  ctx.markOverlayChanged(entityId);
-  ctx.typeMutations.set(entityId, {
-    newType: trimmed,
-    oldType: baseType,
-    predefinedType: predefinedType ?? null,
-  });
-  ctx.indexAttributeOverride(entityId);
-
-  const mutation: Mutation = {
-    id: generateMutationId(),
-    type: 'UPDATE_ENTITY_TYPE',
-    timestamp: Date.now(),
-    modelId: ctx.modelId,
-    entityId,
-    entityType: trimmed,
-    predefinedType: predefinedType ?? null,
-    newValue: trimmed,
-    oldValue: prevEffective ?? null,
-  };
-  if (!skipHistory) ctx.mutationHistory.push(mutation);
-  return { ...mutation };
+  // Only an absent or zero-length string omits the choice. Whitespace is an
+  // explicit clear after enum normalization and displaces a bound edit (#15380).
+  const choice = predefinedType || null;
+  const slot = positionalSlot ?? (ctx.positionalAttrMutations.has(entityId)
+    ? supersededSlot(ctx.attributeLayout?.(entityId), choice ? null : ctx.attributeLayout?.(entityId, trimmed)) : undefined);
+  const mutation = recordClass(ctx, entityId, trimmed, choice, oldType, skipHistory, slot);
+  // The caller may edit the result, including the nested undo state (#15380, #15403).
+  return skipHistory ? mutation : snapshotAttributeValue(mutation);
 }
 
 /** Stash and purge all live overlay entries for a created-then-deleted entity. */
@@ -307,6 +293,7 @@ export function clearAllOverlayState(ctx: EntityOverlayStateRefs): void {
   ctx.attributeKeysByEntity.clear();
   ctx.detachedSets.clear();
   ctx.deletedPsets.clear();
+  ctx.blindPropertyEntities.clear();
   ctx.deletedQsets.clear();
   ctx.newPsets.clear();
   ctx.newQsets.clear();

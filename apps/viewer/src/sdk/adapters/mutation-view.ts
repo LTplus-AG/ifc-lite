@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { createModelMutationView } from '@/utils/model-mutation-view';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { recordSchemaOf } from '@ifc-lite/data';
+import { namedEditsAfterClassChange, type MutablePropertyView } from '@ifc-lite/mutations';
 import { getAttributeNamesForSchema, normalizeIfcTypeName } from '@ifc-lite/parser';
 import type { EntityAttributeData, EntityData } from '@ifc-lite/sdk';
 import { getModelForRef, normalizeMutationModelId, LEGACY_MUTATION_MODEL_ID } from './model-compat.js';
@@ -45,12 +46,16 @@ export function applyAttributeMutationsToEntityData(
 
   const mutations = mutationView.getAttributeMutationsForEntity(expressId);
   const positional = mutationView.getPositionalMutationsForEntity(expressId);
-  const retype = mutationView.getEntityTypeMutation(expressId)?.newType;
+  const typeEdit = mutationView.getEntityTypeMutation(expressId);
+  const retype = typeEdit?.newType;
   if (mutations.length === 0 && !positional?.size && !retype) return data;
 
   // A queued retype is the entity's class for every read, and names its slots.
   const next = { ...data, type: retype ? normalizeIfcTypeName(retype) : data.type };
-  for (const mutation of mutations) {
+  const state = store.getState();
+  const dataStore = getModelForRef(state, modelId)?.ifcDataStore;
+  const recordSchema = dataStore ? recordSchemaOf(dataStore) : undefined;
+  for (const mutation of namedEditsAfterClassChange(mutations, typeEdit, recordSchema)) {
     switch (mutation.name) {
       case 'GlobalId':
         next.globalId = mutation.value;
@@ -66,13 +71,11 @@ export function applyAttributeMutationsToEntityData(
         break;
     }
   }
-  const state = store.getState();
-  const dataStore = getModelForRef(state, modelId)?.ifcDataStore;
   if (dataStore && (positional || retype)) {
     // Positional slots are named by the EFFECTIVE class (a queued retype wins
     // over the stored type), exactly as export lays them out.
     const exactType = retype ?? (dataStore.entities.getTypeName(expressId) || data.type);
-    const names = getAttributeNamesForSchema(exactType, dataStore.schemaVersion);
+    const names = getAttributeNamesForSchema(exactType, recordSchema);
     // A retype re-lays the record out by name: a header slot the effective
     // class does not declare is gone from the saved file, so it is gone here.
     if (retype && names.length > 0 && !names.includes('ObjectType')) next.objectType = '';
@@ -105,7 +108,11 @@ export function mergeAttributeMutations(
   const mutationView = getMutationViewForModel(store, modelId);
   if (!mutationView) return baseAttributes;
 
-  const mutations = mutationView.getAttributeMutationsForEntity(expressId);
+  const dataStore = getModelForRef(store.getState(), modelId)?.ifcDataStore;
+  const mutations = namedEditsAfterClassChange(
+    mutationView.getAttributeMutationsForEntity(expressId), mutationView.getEntityTypeMutation?.(expressId),
+    dataStore ? recordSchemaOf(dataStore) : undefined,
+  );
   if (mutations.length === 0) return baseAttributes;
 
   const merged = new Map<string, string | number | boolean>();

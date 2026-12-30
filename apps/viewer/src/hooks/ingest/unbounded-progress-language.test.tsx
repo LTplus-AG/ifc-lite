@@ -51,6 +51,37 @@ afterEach(() => {
   else Reflect.deleteProperty(globalThis, 'Worker');
 });
 
+it('#14726 the status bar follows the streamed index after the preview releases the loading UI', async () => {
+  const root = render(<StatusBar />);
+  const status = () => root.querySelector('footer > div > span')?.textContent;
+  act(() => {
+    state().setLoading(false);
+    state().upsertModel({
+      id: 'large', name: 'large.ifc', ifcDataStore: null, geometryResult: null,
+      visible: true, collapsed: false, schemaVersion: 'IFC4', loadedAt: 0, fileSize: 13,
+      idOffset: 0, maxExpressId: 0xffffffff, loadState: 'complete', isUnboundedStreaming: true,
+      metadataLoadState: 'bootstrapping', geometryLoadState: 'streaming', interactiveReady: false,
+    });
+  });
+  await settle();
+  assert.equal(status(), 'Indexing IFC file…');
+  act(() => { setLocale('de'); });
+  await settle();
+  assert.equal(status(), 'IFC-Datei wird indiziert…');
+  act(() => {
+    setLocale('en');
+    state().updateModel('large', { metadataLoadState: 'lazy', interactiveReady: true });
+  });
+  await settle();
+  assert.equal(status(), 'Ready');
+  act(() => { state().updateModel('large', { loadState: 'error', metadataLoadState: 'error' }); });
+  await settle();
+  assert.equal(status(), 'Failed');
+  act(() => { state().clearAllModels(); });
+  await settle();
+  assert.equal(status(), 'Ready');
+});
+
 it('#14777 loadUnboundedIfc cold-start header progress translates live and keeps English phase', async () => {
   const opfs = new MemoryOpfs();
   Object.defineProperty(navigator, 'gpu', { configurable: true, value: {} });
@@ -156,6 +187,7 @@ it('#14777 background scan indexing and OPFS merge phases translate across local
     },
     terminate() {},
   };
+  let committedLengthScale: number | undefined;
   const opfs: Options['opfs'] = {
     deferAbortForRollback() { return undefined; },
     async beginCold() { return { folder: 'm_i18n-test' }; },
@@ -163,7 +195,7 @@ it('#14777 background scan indexing and OPFS merge phases translate across local
       return new Promise<void>((ack) => { acks.push(ack); });
     },
     async writeCachedTile() { return true; },
-    async finalizeCold() {},
+    async finalizeCold({ manifestBase }) { committedLengthScale = manifestBase.lengthScale; },
     async invalidate() {},
   };
 
@@ -293,9 +325,11 @@ it('#14777 background scan indexing and OPFS merge phases translate across local
       blocks, tiles: [], boundsMinYup: [0, 0, 0], boundsMaxYup: [0, 0, 0],
       spatialTree: { nodes: [], truncated: false },
       shadowedRecords: new File([new Uint8Array(1)], 'shadowed.bin'),
+      replayUnits: { lengthScale: 0.001, planeAngleToRadians: 1, unitReports: [] },
     },
   });
   await scanPromise;
+  assert.equal(committedLengthScale, 0.001, '#15458 the merged index uses replay units instead of the scout scale');
 
   const merging = {
     en: 'Merging external OPFS indices…',

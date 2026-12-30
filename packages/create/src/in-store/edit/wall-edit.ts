@@ -20,6 +20,8 @@ import { ensureOwnedPlacement } from './placement-ownership.js';
 import { hasSourceIndex } from './record-ownership.js';
 import { resolveRotationState } from './placement-rotate.js';
 import { moveWallAxis, wallAxisParts } from './wall-axis-edit.js';
+import { readSingleBodyItemId } from './single-body-item.js';
+import { elementUnitRefusal } from './element-unit-guard.js';
 
 /** Only these classes are walls; a beam or member built by the in-store
  * builders carries the same rectangle-profile + explicit-RefDirection shape,
@@ -103,20 +105,8 @@ export function resolveWallEditChain(
   const productShapeId = asExpressIdRef(wallAttrs[6]);
   if (productShapeId === null) return null;
 
-  const productShapeAttrs = readAttributes(dataStore, view, editor, productShapeId);
-  if (!productShapeAttrs) return null;
-  // IfcProductDefinitionShape.Representations is index 2.
-  const reps = productShapeAttrs[2];
-  if (!Array.isArray(reps) || reps.length === 0) return null;
-  const shapeRepId = asExpressIdRef(reps[0]);
-  if (shapeRepId === null) return null;
-
-  const shapeRepAttrs = readAttributes(dataStore, view, editor, shapeRepId);
-  if (!shapeRepAttrs) return null;
-  // IfcShapeRepresentation.Items is index 3.
-  const items = shapeRepAttrs[3];
-  if (!Array.isArray(items) || items.length === 0) return null;
-  const solidId = wallBaseSolid(new AnchorEntityReader(dataStore, view), view, expressId, asExpressIdRef(items[0]));
+  const bodyItemId = readSingleBodyItemId(dataStore, view, editor, productShapeId);
+  const solidId = wallBaseSolid(new AnchorEntityReader(dataStore, view), view, expressId, bodyItemId);
   if (solidId === null) return null;
 
   const solidAttrs = readAttributes(dataStore, view, editor, solidId);
@@ -346,8 +336,8 @@ export function resizeRectangleWall(
   if (!chain) {
     return {
       ok: false,
-      reason:
-        'Wall does not have a simple IfcRectangleProfileDef → IfcExtrudedAreaSolid representation',
+      reason: elementUnitRefusal(dataStore, view, expressId)
+        ?? 'Wall does not have a simple IfcRectangleProfileDef → IfcExtrudedAreaSolid representation',
     };
   }
   // These four writes would leave a roof cut in the old wall frame.

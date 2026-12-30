@@ -23,6 +23,7 @@
 import { readPlacementAttributes } from './placement-read.js';
 import { asExpressIdRef } from './placement-reference.js';
 import { ensureOwnedPlacement } from './placement-ownership.js';
+import { elementUnitRefusal } from './element-unit-guard.js';
 import { attachedKind } from '../storey/storey-attached.js';
 import { refreshTopAttachmentsInStore } from '../top-attachment-refresh.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -68,7 +69,8 @@ export interface PlacementChain {
  * Resolve the full placement chain for an IfcProduct. Returns `null`
  * if any link is missing or has the wrong shape — callers should treat
  * this as "this entity's placement isn't directly translatable" and
- * surface a clear message rather than crashing.
+ * surface a clear message rather than crashing. An element of a project with
+ * another length unit than the first one reads as null too (`elementUnitRefusal`).
  *
  * Indices follow the IfcProduct attribute order:
  *   [0] GlobalId · [1] OwnerHistory · [2] Name · [3] Description
@@ -83,6 +85,7 @@ export function resolvePlacementChain(
   editor: StoreEditor,
   expressId: number,
 ): PlacementChain | null {
+  if (elementUnitRefusal(dataStore, view, expressId)) return null;
   const productAttrs = readPlacementAttributes(dataStore, view, editor, expressId);
   if (!productAttrs) return null;
 
@@ -213,8 +216,8 @@ export function translateProduct(
   if (!chain) {
     return {
       ok: false,
-      reason:
-        'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint chain',
+      reason: elementUnitRefusal(dataStore, view, expressId)
+        ?? 'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint chain',
     };
   }
   const next = translatedCoordinates(chain.coordinates, delta);
@@ -238,8 +241,8 @@ export function setProductPosition(
   if (!chain) {
     return {
       ok: false,
-      reason:
-        'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint chain',
+      reason: elementUnitRefusal(dataStore, view, expressId)
+        ?? 'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint chain',
     };
   }
   if (!position.every(Number.isFinite)) return { ok: false, reason: 'Placement coordinates must be finite' };

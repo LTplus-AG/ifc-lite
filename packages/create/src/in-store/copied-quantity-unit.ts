@@ -66,7 +66,7 @@ export function copiedUnits(store: IfcDataStore, view: MutablePropertyView, owne
   const unresolved = unresolvedUnits(store, view, owner);
   return {
     quantity(from, quantity) {
-      if (view.getQuantityMutation(owner, from.name, quantity.name)?.unitRemoved) return null;
+      if (view.getQuantityMutation(owner, from.name, quantity.name, { includeReplaced: true })?.unitRemoved) return null;
       const { unit, explicitUnit, explicitUnitSiScale } = quantity;
       // An edit that repeats the symbol of the file's own unit means that unit, so the copy gets it too.
       if (unit !== undefined && unit !== explicitUnit) return unit;

@@ -2,7 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { LandXmlSourceRecord } from '@/hooks/ingest/landXmlSemantics';
+import type { TranslationKey } from '@/i18n';
+import type { LandXmlSourceRecord, LandXmlTinSurface } from '@/hooks/ingest/landXmlSemantics';
+
+export const surfaceStateKeys = {
+  rendered: 'properties.landXmlSource.surfaceRendered',
+  preserved_only: 'properties.landXmlSource.surfacePreserved',
+  unsupported: 'properties.landXmlSource.surfaceUnsupported',
+} as const satisfies Record<LandXmlTinSurface['renderState'], TranslationKey>;
 
 export type SemanticDetailRow = { label: string; value: string; sourceId?: string };
 export type SemanticNavigationItem = { label: string; sourceId?: string };

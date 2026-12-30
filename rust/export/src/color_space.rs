@@ -41,7 +41,7 @@ pub(crate) fn rgba_at(colors: &[f32], i: usize) -> [f32; 4] {
     std::array::from_fn(|k| colors.get(i * 4 + k).copied().unwrap_or(DEFAULT_RGBA[k]))
 }
 
-/// The one material dedup key (glTF, COLLADA, USD): RGBA rounded to 2 decimals
+/// The COLLADA and USD material dedup key uses RGBA rounded to 2 decimals
 /// (the TS exporter's resolution), a non-finite channel -> 0, then clamped to
 /// `0..=100`. Out-of-gamut colours therefore share the nearest in-gamut
 /// bucket, and USD's derived prim name stays a legal identifier (#7777).

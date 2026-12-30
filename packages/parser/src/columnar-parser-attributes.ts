@@ -8,6 +8,7 @@
  * Read STEP entity attributes directly from Uint8Array buffers.
  */
 
+import type { DescriptionReader } from './columnar-description.js';
 import type { EntityRef } from './types.js';
 import { safeUtf8Decode } from '@ifc-lite/data';
 import { decodeIfcString } from '@ifc-lite/encoding';
@@ -15,7 +16,7 @@ import { isIndexableExpressId } from './express-id.js';
 import { isSpaceByte, opensComment, skipComment, skipGap, skipStringLiteral, skipTrivia } from './step-lexing.js';
 import { findArgumentListOpen } from './step-record-boundary.js';
 import { EntityExtractor } from './entity-extractor.js';
-import { getRootAttrIndices } from './columnar-parser-root-attributes.js';
+import { getRootAttrIndices } from './root-attribute-indices.js';
 
 /** Check for a comment opener only when a declared slot missed its quote. */
 function hasCommentOpener(buffer: Uint8Array, ref: EntityRef): boolean {
@@ -324,13 +325,20 @@ class QuotedColumn {
     }
 }
 
-/** Extract schema-declared GlobalId and Name in one pass over the records. */
+type BatchRow = { globalId: string; name: string | undefined; description?: string };
+
+/** Extract identity fields and, for the entity table, the source Description. */
 export async function batchExtractGlobalIdAndName(
     buffer: Uint8Array,
     refs: EntityRef[],
     yieldIfNeeded?: () => Promise<void>,
-): Promise<Map<number, { globalId: string; name: string | undefined }>> {
-    const result = new Map<number, { globalId: string; name: string | undefined }>();
+    readDescription?: DescriptionReader,
+): Promise<Map<number, BatchRow>> {
+    const result = new Map<number, BatchRow>();
+    const save = (ref: EntityRef, row: BatchRow) => {
+        if (readDescription) row.description = readDescription(ref.type, buffer, ref.byteOffset, ref.byteLength);
+        result.set(ref.expressId, row);
+    };
     const gids = new QuotedColumn();
     const names = new QuotedColumn();
     const suspects: EntityRef[] = [];
@@ -357,7 +365,7 @@ export async function batchExtractGlobalIdAndName(
         // directives. An explicit empty Name is distinct from $ (#4930).
         const name = names.next < 0 ? undefined
             : names.plain ? raw : decodeIfcString(raw.replace(/''/g, "'"));
-        result.set(ref.expressId, { globalId, name });
+        save(ref, { globalId, name });
     }
 
     // Comment-suspect rows still win over plain duplicates, in input order.
@@ -368,7 +376,7 @@ export async function batchExtractGlobalIdAndName(
             const schema = getRootAttrIndices(ref.type);
             const globalId = attrs[schema.known ? schema.globalId : 0];
             const name = attrs[schema.known ? schema.name : 2];
-            result.set(ref.expressId, {
+            save(ref, {
                 globalId: typeof globalId === 'string' ? globalId : '',
                 name: typeof name === 'string' ? name : undefined,
             });

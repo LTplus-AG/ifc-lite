@@ -765,4 +765,57 @@ describe('differential: WASM kernel === TS kernel', () => {
       freeSpy.mockRestore();
     }
   });
+
+  it('agrees on buried disconnected shell with outside sibling and closed-cavity negative control (#15596)', async () => {
+    const mergeBoxes = (key: string, tag: string, parts: Array<[Vec3, number]>): ClashElement => {
+      const pos: number[] = [];
+      const idx: number[] = [];
+      let minX = Infinity, minY = Infinity, minZ = Infinity;
+      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+      for (let k = 0; k < parts.length; k += 1) {
+        const [c, size] = parts[k];
+        const { positions, indices } = makeBox(c, size);
+        const base = k * 8;
+        pos.push(...positions);
+        for (const i of indices) idx.push(i + base);
+        const h = size / 2;
+        minX = Math.min(minX, c[0] - h); maxX = Math.max(maxX, c[0] + h);
+        minY = Math.min(minY, c[1] - h); maxY = Math.max(maxY, c[1] + h);
+        minZ = Math.min(minZ, c[2] - h); maxZ = Math.max(maxZ, c[2] + h);
+      }
+      return {
+        key,
+        ref: refCounter++,
+        model: 'm',
+        tag,
+        positions: new Float32Array(pos),
+        indices: new Uint32Array(idx),
+        bounds: { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] },
+      };
+    };
+
+    const rules: ClashRule[] = [{ id: 'r', name: 'r', a: '*', mode: 'hard' }];
+
+    // Buried shell [1,2]^3 inside host [0,4]^3 with sibling [6,7]x[1,2]^2 outside host AABB.
+    const hostB = box('HOST_15596', 'IfcSlab', [2, 2, 2], 4);
+    const multiA = mergeBoxes('MULTI_15596', 'IfcFlowSegment', [[[1.5, 1.5, 1.5], 1], [[6.5, 1.5, 1.5], 1]]);
+    for (const els of [[multiA, hostB], [hostB, multiA]]) {
+      const a = await ts.run(els, rules, { tolerance: 0.001 });
+      const b = await wasm.run(els, rules, { tolerance: 0.001 });
+      assertParity(a, b);
+      expect(a.clashes).toHaveLength(1);
+      expect(a.clashes[0].status).toBe('hard');
+      expect(a.clashes[0].distance).toBeCloseTo(-1.0, 5);
+    }
+
+    // Negative control: solid [3,6]^3 exactly filling hollow host [0,10]^3 cavity [3,6]^3.
+    const hollowH = mergeBoxes('HOLLOW_15596', 'IfcWall', [[[5, 5, 5], 10], [[4.5, 4.5, 4.5], 3]]);
+    const plug = box('PLUG_15596', 'IfcBuildingElementProxy', [4.5, 4.5, 4.5], 3);
+    for (const els of [[hollowH, plug], [plug, hollowH]]) {
+      const a = await ts.run(els, rules, { tolerance: 0.001 });
+      const b = await wasm.run(els, rules, { tolerance: 0.001 });
+      assertParity(a, b);
+      expect(a.clashes).toHaveLength(0);
+    }
+  });
 });

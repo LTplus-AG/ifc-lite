@@ -23,9 +23,10 @@ const layer = (...data: IfcxNode[]): IfcxFile => ({ ...catalog, data });
 it('reads places, types, checked meshes and envelope kinds of the catalogue example', () => {
   const scene = readExportScene([catalog]);
   assert.deepEqual(scene.spatial.map(({ name, elevation }) => [name, elevation]), [['Level_1', undefined]]);
-  assert.deepEqual(scene.types.map(({ name, tag, className }) => [name, tag, className]), [
+  assert.deepEqual(scene.types.map(({ name, catalog, className }) => [name, catalog.articleNumber, className]), [
     ['B600', 'WB-600-450', 'IfcSanitaryTerminal'], ['B500', 'WB-500-400', 'IfcSanitaryTerminal'], ['DN25-90', undefined, 'IfcPipeFitting'],
   ]);
+  assert.deepEqual(scene.types.map(({ tag }) => tag), ['WB-600-450', 'WB-500-400', undefined]);
   const [basin, second] = scene.elements;
   assert.deepEqual(basin.meshes.map(({ name }) => name), ['Body', 'Clearance.functional', 'Clearance.installation']);
   assert.deepEqual(basin.meshes.map(({ key }) => key), second.meshes.map(({ key }) => key));
@@ -70,6 +71,16 @@ it('writes a node once, and names the second place', () => {
   assert.deepEqual(scene.issues.filter(({ code }) => code === 'sharedNode').map(issue => [issue.path, issue.effect]), [[path, 'dropped']]);
 });
 
+it('gives each entry a place that sorts its list as it stands, by child name and not by the file', () => {
+  const at = (path: string, className: string, children = {}): IfcxNode => ({ path, children, attributes: { 'bsi::ifc::class': { code: className } } });
+  const { spatial, elements } = readExportScene([layer(at('b', 'IfcWall'), at('c', 'IfcWall'), at('a', 'IfcWall'), at('s', 'IfcBuildingStorey', { 2: 'b', 10: 'a' }),
+    at('t', 'IfcBuildingStorey', { X: 'c' }), at('project', 'IfcProject', { Upper: 't', Lower: 's' }))]);
+  assert.deepEqual([spatial, elements].map(list => list.map(({ path }) => path)), [['s', 't'], ['a', 'b', 'c']]);
+  for (const list of [spatial, elements, readExportScene([catalog]).types]) assert.deepEqual([...list].reverse().sort((a, b) => a.order - b.order), list);
+  // A storey comes before what stands in it, and that before the next storey.
+  assert.deepEqual([...elements, ...spatial].sort((a, b) => a.order - b.order).map(({ path }) => path), ['s', 'a', 'b', 't', 'c']);
+});
+
 it('leaves out the one output whose digest is wrong or whose node is missing, and keeps the others', () => {
   const names = (file: IfcxFile) => {
     const { elements, issues } = readExportScene([file]);
@@ -88,7 +99,10 @@ it('leaves out the one output whose digest is wrong or whose node is missing, an
 
 it('names each node that has no place in the tree, no class or no target, and nothing the elements use', () => {
   const at = (file: IfcxFile) => readExportScene([file]).issues.filter(({ message }) => !message.startsWith('Not written'));
-  assert.deepEqual(at(catalog), []);
+  // Ports without a digest, as in files of ifcx-param 0.4.0.
+  const undigested = structuredClone(catalog);
+  for (const { attributes } of undigested.data) delete (attributes?.['ifcxparam::derived'] as { portsDigest?: string } | undefined)?.portsDigest;
+  assert.deepEqual(at(undigested).map(({ code }) => code), Array(4).fill('port'));
   const code = (code: string) => ({ attributes: { 'bsi::ifc::class': { code } } });
   const file = layer(
     { path: 'project', children: { Group: 'group', Again: 'group', Gone: 'gone' }, ...code('IfcProject') },
@@ -184,7 +198,7 @@ it('takes a child for a part when its name ends in the id of an element op of th
   const element = (path: string): IfcxNode => ({ path, attributes: { 'bsi::ifc::class': { code: 'IfcMember' } } });
   file.data.push({ path: 'railing', attributes: { 'ifcxparam::definition': json } }, element('part'), element('hosted'));
   const made = readExportScene([file]).elements.filter(({ className }) => className === 'IfcMember').map(({ name, generated }) => [name, generated]);
-  assert.deepEqual(made, [['post:P1', true], ['Post', false]]);
+  assert.deepEqual(made, [['Post', false], ['post:P1', true]]);
 });
 
 it('takes a mesh without a bake as its name says, and leaves out one that its transform makes flat', () => {
@@ -219,4 +233,40 @@ it('leaves out a mesh whose face counts do not cover its indices, and takes an e
   )]);
   assert.deepEqual(elements.map(({ path, meshes }) => [path, meshes.length]), [['few', 0], ['many', 0], ['hollow', 0], ['none', 0], ['bare', 0], ['empty', 1], ['all', 1]]);
   assert.deepEqual(issues.map(({ path, code }) => [path, code]), ['few', 'many', 'hollow'].map(path => [path, 'geometryNotWritten']));
+});
+
+it('drops an occurrence with another pin than its type, and keeps one that repeats it', () => {
+  for (const [pinOf, faults] of [['Elbow_1', ['instanceStatus']], ['Basin_3', []]] as const) {
+    const file = structuredClone(catalog);
+    const basin = nodeOf(file, 'Basin_1');
+    const other = file.data.find(({ path }) => path === Object.values(nodeOf(file, pinOf).inherits!)[0])!;
+    basin.attributes![REF] = other.attributes![REF];
+    // The record fits what the occurrence reads, so that the pin alone is wrong.
+    const type = file.data.find(({ path }) => path === basin.inherits!.sanitaryTerminalType)!;
+    const inputs = new Map(Object.entries({ ...type.attributes, ...basin.attributes }).filter(([key]) => /^ifcxparam::(ref$|row$|value::)/.test(key)));
+    (basin.attributes!['ifcxparam::derived'] as Record<string, unknown>).inputsHash = storedInputsHash(inputs);
+    const { fault } = readExportScene([file]).elements.find(({ name }) => name === 'Basin_1')!;
+    assert.deepEqual(fault ? [fault.code] : [], faults, pinOf);
+    if (fault) assert.match(fault.message, /pins another definition than its type/);
+  }
+});
+
+it('takes the inputs, pin, row and catalogue entry of a type from its edges, and nothing else', () => {
+  const file = structuredClone(catalog);
+  const path = nodeOf(file, 'Basin_1').inherits!.sanitaryTerminalType!;
+  const type = file.data.find(node => node.path === path)!;
+  const own = type.attributes!;
+  const ofBase = Object.fromEntries(Object.entries(own).filter(([key]) => key !== 'bsi::ifc::class'));
+  type.attributes = { 'bsi::ifc::class': own['bsi::ifc::class'] };
+  type.inherits = { base: 'base' };
+  file.data.push({ path: 'base', attributes: { ...ofBase, 'bsi::ifc::prop::TypeName': 'Other', 'bsi::ifc::prop::Colour': 'red', 'ifcxparam::ifc': { type: { ElementType: 'x' } } } });
+  const typeOf = (layers: IfcxFile): ReturnType<typeof readExportScene>['types'][number] | undefined => readExportScene([layers]).types.find(entry => entry.path === path);
+  const read = typeOf(file)!;
+  assert.deepEqual([read.name, read.row, read.catalog.articleNumber], ['B600', 'B600', 'WB-600-450']);
+  assert.ok(read.library && read.values.some(({ source }) => source === 'width'));
+  assert.deepEqual([read.classifications, read.attributes, read.values.filter(({ source }) => source.includes('Colour'))], [[], {}, []]);
+  // A class that only the base has makes it no type.
+  delete type.attributes['bsi::ifc::class'];
+  file.data.at(-1)!.attributes!['bsi::ifc::class'] = own['bsi::ifc::class'];
+  assert.equal(typeOf(file), undefined);
 });

@@ -16,11 +16,14 @@
  */
 
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
+import { keepDeletion } from './blind-property-edits.js';
 import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import { historyBefore, historyForEntity, historyForMember, historyRow, liveHistoryAfter, replaceHistoryRow } from './indexed-mutation-history.js';
+import { effectiveNamedScale, validatePropertyUnitMarks } from './property-replay.js';
+import { carriedByName, namedChoice, reconcilePredefinedRemoval, replacedChoice, restoreCarriedChoice } from './predefined-type.js';
 import { readQuantitiesForEntity } from './quantity-overlay-ops.js';
 import { holds, knowsDetail, precedes, sameState, writesOf, type Overlay, type State, type Write } from './settled-journal-slots.js';
-import type { Mutation, SetOverlaySnapshot } from './types.js';
+import { attributeKey, type Mutation, type SetOverlaySnapshot } from './types.js';
 
 /** `before` is undefined where the record does not know it. */
 interface Edit { row: Mutation; writes: Write[] }
@@ -59,12 +62,18 @@ function inScope(row: Mutation, [kind, name]: JournalScope, layout?: readonly st
   return scope !== null && scope[0] === kind && scope[1] === name;
 }
 
+/** How an attribute edit of the element reads for the class it has now. Other edits read as they are. */
+function readAsNow(history: Mutation[], entityId: number, kind: JournalScope[0] | undefined): (row: Mutation) => Mutation {
+  return kind === 'attribute' ? carriedByName(historyForEntity(history, entityId)) : row => row;
+}
+
 /** The edits that an unrecorded write in `scope` can undo or redo. A write of one member leaves out
  * the edits of other single members, so that undoing many of one set compares only its own. */
 function recordsOf(history: Mutation[], entityId: number, scope: JournalScope, forgets: boolean, layout?: readonly string[]): Mutation[] {
   const [, name, member] = scope;
   const rows = member === undefined || forgets ? historyForEntity(history, entityId) : historyForMember(history, entityId, name, member);
-  return rows.filter(row => inScope(row, scope, layout));
+  const asNow = readAsNow(history, entityId, scope[0]);
+  return rows.filter(row => inScope(asNow(row), scope, layout));
 }
 
 function setMark(history: Mutation[], row: Mutation, undone: boolean): void {
@@ -103,6 +112,8 @@ function markShownAgain(
 /** The record whose undo or redo is being written: its writes are not compared with the journal. */
 export interface Replaying {
   undo?: Mutation;
+  redoDelete?: Mutation;
+  readonly hasPropertyBase: () => boolean;
   id: string | null;
   readonly revision: () => number;
   attributeLayout(entityId: number): readonly string[] | undefined;
@@ -116,33 +127,54 @@ export interface Replaying {
 export function replayRecorded<T>(
   journal: () => Mutation[], context: () => Overlay, record: Mutation, direction: 'undo' | 'redo', write: (known?: boolean) => T, replaying: Replaying,
 ): T {
+  const result = settleReplay(journal, context, record, direction, write, replaying);
+  if (direction === 'undo' && replaying.id === null && scopeOf(record)?.[0] === 'property'
+    && (!replaying.hasPropertyBase() || record.type === 'CREATE_PROPERTY')) keepDeletion(journal(), context, record, record);
+  return result;
+}
+
+function settleReplay<T>(
+  journal: () => Mutation[], context: () => Overlay, record: Mutation, direction: 'undo' | 'redo', write: (known?: boolean) => T, replaying: Replaying,
+): T {
   if (replaying.id === record.id) return write(true);
   if (replaying.id !== null) throw new Error('replayRecord undoes or redoes one record at a time: it cannot name a second one inside `write`.');
   const original = scopeOf(record);
   const layout = original?.[0] === 'attribute' ? replaying.attributeLayout(record.entityId) : undefined;
-  const scope = layout ? scopeOf(record, layout) : original;
+  const asNow = readAsNow(journal(), record.entityId, original?.[0]);
+  const scope = layout ? scopeOf(asNow(record), layout) : original;
   const undo = direction === 'undo';
   if (!scope) return write(false);
   /** The row that the journal has for the record now. */
   const known = (checked = record) => {
     const row = historyRow(journal(), record.id);
-    return row === checked || (row && row.entityId === record.entityId && inScope(row, scope, layout)) ? row : undefined;
+    return row === checked || (row && row.entityId === record.entityId && inScope(asNow(row), scope, layout)) ? row : undefined;
   };
   const before = known();
   if (!before) return write(false);
+  const choice = replacedChoice(record), shown = choice ? namedChoice(context(), record.entityId) : undefined;
   const revision = replaying.revision();
   let result: T;
   replaying.id = record.id;
   if (undo) replaying.undo = before;
-  try { result = write(true); } finally { replaying.id = null; replaying.undo = undefined; }
+  // A redo restores a retained deletion only when the matching deleteProperty actually runs (#14977).
+  else if (record.type === 'DELETE_PROPERTY' && !record.rows && !replaying.hasPropertyBase()) replaying.redoDelete = record;
+  try {
+    result = write(true);
+  } finally {
+    replaying.id = null;
+    replaying.undo = undefined;
+    replaying.redoDelete = undefined;
+  }
   if (replaying.revision() === revision) return result; // refused, or nothing to do
   const history = journal(), row = known(before);
   if (!row) return result;
   setMark(history, row, undo);
   // Out of order, the write also replaced what later edits of the same value had written.
-  const covered = (other: Mutation) => inScope(other, scope, layout)
+  const covered = (other: Mutation) => inScope(asNow(other), scope, layout)
     && (record.setOverlay !== undefined || (!other.setOverlay && other.propName === record.propName));
   for (const later of liveHistoryAfter(history, row)) if (covered(later)) setMark(history, later, true);
+  // A host can go through another class on its way back, which moves a slot edit. The journal has all of them (#15380).
+  if (choice) reconcilePredefinedRemoval(context(), record.entityId, shown);
   // A single value shows again what the last edit of the whole set in effect wrote for it, not what was before that edit.
   const hides = (other: Mutation, overlay: () => Overlay) => other.setOverlay !== undefined && !other.undone && inScope(other, scope, layout)
     && writesOf(overlay(), other).some(({ slot }) => slot.key === record.propName);
@@ -152,18 +184,26 @@ export function replayRecorded<T>(
 
 /** Run a write that is not recorded, and mark the edits it undoes or redoes. One that `forgets` removes all rows of the set, one that
  * `completes` puts back the state after an edit of the whole set that is in effect, so only later edits of its members can be undone. */
-export function writeUnrecorded<T>(context: () => Overlay, entityId: number, scope: JournalScope, write: () => T, special?: 'forgets' | 'completes'): T {
+export function writeUnrecorded<T>(context: () => Overlay, entityId: number, scope: JournalScope, write: () => T, special?: 'forgets' | 'completes' | 'explicit-retype'): T {
   const [kind, name, member] = scope, current = context(), shown = new Map<string, State>();
   const layout = kind === 'attribute' ? current.attributeLayout(entityId) : undefined;
   const target = layout ? attributeScope(name, layout) : scope;
+  const isPredefinedAttr = kind === 'attribute'
+    && (name === 'PredefinedType' || (name.startsWith('@') && layout?.[Number(name.slice(1))] === 'PredefinedType'));
+  const hadNamed = isPredefinedAttr && current.attributeMutations.has(attributeKey(entityId, 'PredefinedType'));
   const rows = recordsOf(current.mutationHistory, entityId, target, special === 'forgets', layout);
   const whole = rows.some(row => row.setOverlay !== undefined);
   let base: PropertySet[] | undefined, quantities: QuantitySet[] | undefined, baseQuantities: QuantitySet[] | undefined;
   const overlay: Overlay = { ...current, shown,
     getBasePropertiesForEntity: id => base ??= current.getBasePropertiesForEntity(id),
     getBaseQuantitiesForEntity: id => baseQuantities ??= current.getBaseQuantitiesForEntity(id), quantities: () => whole ? quantities ??= readQuantitiesForEntity(current, entityId) : undefined };
-  const edits = rows.map((row): Edit => ({ row, writes: writesOf(overlay, row) }));
-  if (!edits.length) return write();
+  const asNow = readAsNow(current.mutationHistory, entityId, kind);
+  const edits = rows.map((row): Edit => ({ row, writes: writesOf(overlay, asNow(row)) }));
+  if (!edits.length) {
+    const result = write();
+    if (hadNamed && name === 'PredefinedType' && !current.attributeMutations.has(attributeKey(entityId, name))) restoreCarriedChoice(current, entityId);
+    return result;
+  }
 
   const single = kind === 'attribute' || kind === 'type';
   /** The edits with `undone` as given that this write can undo or redo, newest first. A write of one
@@ -217,16 +257,32 @@ export function writeUnrecorded<T>(context: () => Overlay, entityId: number, sco
   };
   if (special === 'completes') return settleMembers();
   const live = candidates(false);
-  // Without its override row, an attribute or class shows the file again.
-  if (single && edits[0].writes[0].slot.row().row === 'none') return mark(live, true);
+  if (single && edits[0].writes[0].slot.row().row === 'none') {
+    const marked = mark(live, true);
+    if (kind === 'type' || (isPredefinedAttr && live.length)) reconcilePredefinedRemoval(current, entityId);
+    else if (hadNamed) restoreCarriedChoice(current, entityId);
+    return marked;
+  }
   const touches = ({ writes }: Edit) => single || member === undefined || writes.some(({ slot }) => slot.key === member);
   // Back at the state before an edit, that edit and all later ones are undone.
-  const undo = (edit: Edit) => mark(edits.slice(edits.indexOf(edit)).filter(later => !later.row.undone && touches(later)), true);
+  const undo = (edit: Edit) => {
+    const marked = mark(edits.slice(edits.indexOf(edit)).filter(later => !later.row.undone && touches(later)), true);
+    // A host undoing a retype with just the previous class cannot name the
+    // PredefinedType it displaced. Restore both slots once the undo is known.
+    if ((kind === 'type' || isPredefinedAttr) && edit.row.predefinedBefore) {
+      reconcilePredefinedRemoval(current, entityId);
+    }
+    return marked;
+  };
   const reverted = live.filter(edit => edit.writes.every(({ before }) => before) && at('before', edit));
   // An edit that changed nothing, or perhaps only a unit or type, looks reverted at any time.
   const certain = reverted.find(({ writes }) => writes.some(({ before, after }) => before && !sameState(before, after, knowsDetail(before))));
+  // A host can return to the original class either by undoing a retype
+  // or by redoing a later one. Only the latter writes its explicit choice.
+  const exactRedo = redoable.find(edit => at('after', edit));
+  if (special === 'explicit-retype' && exactRedo?.row.predefinedBefore) return mark([exactRedo], false);
   // The redo of a single property may leave out its unit.
-  const redone = redoable.find(edit => at('after', edit)) ?? redoable.find(edit => !edit.row.setOverlay && at('after', edit, true));
+  const redone = exactRedo ?? redoable.find(edit => !edit.row.setOverlay && at('after', edit, true));
   // The write can look like an undo and like a redo. Then the one that takes a single step is meant.
   const newest = [...edits].reverse().find(edit => !edit.row.undone && touches(edit));
   if (certain && (!redone || certain === newest)) return undo(certain);
@@ -249,6 +305,22 @@ export function markRestored(history: Mutation[], entityId: number): void {
   }
 }
 
+/** Only a member supplied by a whole-set write or move needs a subsequent deletion.
+ * Resetting an independent edit still undoes that edit, even in an implicitly created set. */
+export function createdWithMember(overlay: Overlay, id: number, name: string, member: string, moved = false): boolean {
+  const set = overlay.newPsets.get(id)?.get(name);
+  if (!set) return false;
+  const supplied = moved || historyForMember(overlay.mutationHistory, id, name, member).some(row => {
+    const after = row.setOverlay?.after;
+    if (row.undone || row.type !== 'CREATE_PROPERTY_SET' || after?.kind !== 'property' || !after.created) return false;
+    return after.created.globalId === set.globalId && after.created.properties.some(p => p.name === member);
+  });
+  if (!supplied) return false;
+  // Resetting an override reveals the file member unless a whole-set deletion still masks it (#14668).
+  return overlay.deletedPsets.has(`${id}:${name}`) || !overlay.getBasePropertiesForEntity(id, key => key === name)
+    .some(base => !base.predefined && base.name === name && base.properties.some(prop => prop.name === member));
+}
+
 /** The records that a replay applies: all but the undone ones. A rename is a removal and a write per element, and
  * undone on that element only when both are: with one of them taken back, the renamed property still has its source. */
 export function recordsInEffect(rows: Mutation[]): Mutation[] {
@@ -263,8 +335,10 @@ export function recordsInEffect(rows: Mutation[]): Mutation[] {
       row = edit;
     }
     if (!row.undone && !row.rows) return row;
+    validatePropertyUnitMarks(row);
+    const scale = effectiveNamedScale(row);
     const { undone: _, rows: _rows, ...edit } = row; // A replay writes its own rows.
-    return edit;
+    return scale ? { ...edit, ...scale } : edit;
   });
 }
 

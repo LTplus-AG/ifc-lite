@@ -40,7 +40,7 @@ export function memberReuseDestination(
  * The effective overlay decides which origins still apply after later value edits. */
 export function collectRenameSources(
   view: MutablePropertyView, entityId: number, sets: ReturnType<MutablePropertyView['getForEntity']>, live: LiveMembers,
-  conflictLive?: LiveMembers,
+  conflictLive?: LiveMembers, reattached?: LiveMembers,
 ) {
   const renamedSets = new Map<string, string>();
   for (const set of sets) {
@@ -74,15 +74,15 @@ export function collectRenameSources(
             byIdentity.set(member.id, member);
             byIdentity.set(member.sourceName ?? member.name, member);
           }
-        } else {
-          for (const member of conflictLive?.get(origin.psetName) ?? []) {
-            byIdentity.set(member.id, member);
-            const nameKey = member.sourceName ?? member.name;
-            if (!byIdentity.has(nameKey)) {
-              byIdentity.set(nameKey, member);
-            } else if (byIdentity.get(nameKey)?.id !== member.id) {
-              byIdentity.set(nameKey, null);
-            }
+        }
+        // Members of namesakes, and of a set that was deleted and attached again (#15365).
+        for (const member of [...(members ? [] : conflictLive?.get(origin.psetName) ?? []), ...(reattached?.get(origin.psetName) ?? [])]) {
+          byIdentity.set(member.id, member);
+          const nameKey = member.sourceName ?? member.name;
+          if (!byIdentity.has(nameKey)) {
+            byIdentity.set(nameKey, member);
+          } else if (byIdentity.get(nameKey)?.id !== member.id) {
+            byIdentity.set(nameKey, null);
           }
         }
         indexed.set(origin.psetName, byIdentity);

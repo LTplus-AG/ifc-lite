@@ -173,11 +173,11 @@ const entityDeleteProperty: Tool = {
 
 const entitySetAttribute: Tool = {
   name: 'entity_set_attribute', title: 'Set attribute', annotations: DESTRUCTIVE,
-  description: 'Set a top-level IFC attribute (Name, Description, ObjectType, Tag).',
+  description: 'Set a top-level IFC attribute (Name, Description, ObjectType, Tag). Pass "$" to clear an optional attribute to STEP unset.',
   scope: 'mutate',
   inputSchema: entityTargetSchema({
     attribute: { type: 'string', enum: ['Name', 'Description', 'ObjectType', 'Tag'] },
-    value: { type: 'string' },
+    value: { type: 'string', description: 'Attribute value. Pass "$" to clear an optional attribute to STEP unset.' },
   }, ['attribute', 'value']),
   handler(input, ctx) {
     const m = resolveModel(ctx, input.model_id as string | undefined);
@@ -306,7 +306,7 @@ const mutationDiff: Tool = {
     if (!view) {
       return okResult('No pending mutations.', { count: 0, mutations: [] });
     }
-    const history = view.getMutations().map(({ rows: _, ...row }) => row); // Rows that only undo needs.
+    const history = view.getMutations().map((row) => { const copy = { ...row }; delete copy.rows; return copy; }); // Rows that only undo needs.
     return okResult(`${history.length} pending mutation(s).`, { count: history.length, mutations: history });
   },
 };

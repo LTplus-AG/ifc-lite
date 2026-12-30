@@ -13,9 +13,9 @@ import type { DerivedEntities, EntityTable, PropertyTable, SpatialHierarchy } fr
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { IFCX_VERSION } from '@ifc-lite/data';
 import { ifcxPropertyValue, integerRounding, stringifyIfcx, type RoundedInteger } from './integer-json.js';
-import { USER_PREFIX } from './param/parameter-values.js';
+import { reservedNames, sourceKey } from './property-origins.js';
 import { collectRequiredImports } from './writer-imports.js';
-import { writerEntities } from './writer-entities.js';
+import { rootAttributeSchemas, writerEntities } from './writer-entities.js';
 import { hasSpatialRelationshipEdits, indexSpatialEdges } from './writer-spatial.js';
 
 /**
@@ -65,6 +65,8 @@ export interface IfcxExportData {
   mutationView?: MutablePropertyView;
   /** ID to path mapping (for round-trip scenarios) */
   idToPath?: Map<number, string>;
+  /** Source model schema used for PredefinedType validation (default `'IFC4'`). */
+  schemaVersion?: 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
 }
 
 /**
@@ -80,6 +82,8 @@ export interface IfcxExportResult {
     fileSize: number;
     /** Integer properties beyond 2^53 that are, or will be read as, rounded numbers. */
     roundedIntegers: RoundedInteger[];
+    /** Rejected root attribute choices (e.g. PredefinedType incompatible with target class, #15380). */
+    warnings?: string[];
   };
 }
 
@@ -99,12 +103,14 @@ export class IfcxWriter {
   export(options: IfcxExportOptions = {}): IfcxExportResult {
     const header = this.createHeader(options);
     const roundedIntegers: RoundedInteger[] = [];
-    const nodes = this.collectNodes(options, roundedIntegers);
+    const warnings: string[] = [];
+    const rows = writerEntities(this.data, options.applyMutations !== false, warnings);
+    const nodes = this.collectNodes(options, roundedIntegers, rows);
 
     const file: IfcxFile = {
       header,
       imports: collectRequiredImports(nodes),
-      schemas: {},
+      schemas: rootAttributeSchemas(rows),
       data: nodes,
     };
 
@@ -124,6 +130,7 @@ export class IfcxWriter {
         propertyCount,
         fileSize: new TextEncoder().encode(content).length,
         roundedIntegers,
+        ...(warnings.length ? { warnings } : {}),
       },
     };
   }
@@ -144,10 +151,9 @@ export class IfcxWriter {
   /**
    * Collect all nodes for export
    */
-  private collectNodes(options: IfcxExportOptions, roundedIntegers: RoundedInteger[]): IfcxNode[] {
+  private collectNodes(options: IfcxExportOptions, roundedIntegers: RoundedInteger[], rows: ReturnType<typeof writerEntities>): IfcxNode[] {
     const nodes: IfcxNode[] = [];
     const { spatialHierarchy, mutationView, idToPath } = this.data;
-    const rows = writerEntities(this.data, options.applyMutations !== false);
     const effectiveSpatial = options.applyMutations !== false
       ? this.data.effectiveSpatialEdges : undefined;
     if (mutationView && options.applyMutations !== false
@@ -194,6 +200,7 @@ export class IfcxWriter {
 
       // Build attributes
       const attributes: Record<string, unknown> = {};
+      let hasAttributes = false;
 
       // Add IFC class (requires both code and uri per official schema)
       const typeName = row.typeName;
@@ -202,33 +209,38 @@ export class IfcxWriter {
           code: typeName,
           uri: `https://identifier.buildingsmart.org/uri/buildingsmart/ifc/5/class/${typeName}`,
         };
+        hasAttributes = true;
       }
 
       // IFC5 uses bsi::ifc::prop:: namespace for name/description (not bsi::ifc::name)
       if (row.name) {
         attributes['bsi::ifc::prop::Name'] = row.name;
+        hasAttributes = true;
       }
 
       if (row.description) {
         attributes['bsi::ifc::prop::Description'] = row.description;
+        hasAttributes = true;
       }
+
+      if (row.predefinedType !== undefined) attributes['bsi::ifc::prop::PredefinedType'] = row.predefinedType;
+      if (row.classLabel) attributes[`bsi::ifc::prop::${row.classLabel.name}`] = row.classLabel.value;
 
       // Add properties if requested
       if (options.includeProperties !== false) {
-        const props = this.getPropertiesForEntity(expressId, options, roundedIntegers);
-        for (const [key, value] of Object.entries(props)) {
-          attributes[key] = value;
+        if (this.appendPropertiesForEntity(expressId, options, roundedIntegers, attributes)) {
+          hasAttributes = true;
         }
       }
 
       const node: IfcxNode = {
         path,
-        attributes: Object.keys(attributes).length > 0 ? attributes : undefined,
+        attributes: hasAttributes ? attributes : undefined,
       };
 
       // Add children based on spatial hierarchy
       const children = this.getChildrenForEntity(expressId, spatialHierarchy, resolvedPaths, effectiveChildren);
-      if (Object.keys(children).length > 0) {
+      if (children) {
         node.children = children;
       }
 
@@ -239,27 +251,67 @@ export class IfcxWriter {
   }
 
   /**
-   * Get properties for an entity
+   * Append properties for an entity directly into `target`
    */
-  private getPropertiesForEntity(
+  private appendPropertiesForEntity(
     entityId: number,
     options: IfcxExportOptions,
     roundedIntegers: RoundedInteger[],
-  ): Record<string, unknown> {
-    const result: Record<string, unknown> = {};
+    target: Record<string, unknown>,
+  ): boolean {
+    let added = false;
     const { mutationView, properties } = this.data;
 
+    // A view without a property reader sees only its own edits; the table has the rest (#14977).
+    const useView = mutationView && options.applyMutations !== false;
+    const base = useView && properties && mutationView.hasPropertyBase?.() === false
+      ? properties.getForEntity(mutationView.resolveBaseEntityId?.(entityId) ?? entityId) : undefined;
+    if (useView) mutationView.refuseBlindEdits?.(
+      entityId,
+      base ?? (mutationView.hasPropertyBase?.() ? undefined : () => properties?.getForEntity(mutationView.resolveBaseEntityId?.(entityId) ?? entityId) ?? []),
+    );
     // The mutation view is the effective state; the table is the file's.
-    const source = mutationView && options.applyMutations !== false ? mutationView : properties;
-    for (const pset of source?.getForEntity(entityId) ?? []) {
+    const psets = useView ? mutationView.getForEntity(entityId, base && (() => base)) : properties?.getForEntity(entityId) ?? [];
+    const sourceId = useView ? mutationView.resolveBaseEntityId?.(entityId) ?? entityId : entityId;
+    const table = properties ?? this.data.entities;
+    const reserved = reservedNames(table, sourceId, psets);
+    for (const pset of psets) {
       for (const prop of pset.properties) {
-        result[`${USER_PREFIX}${pset.name}::${prop.name}`] = ifcxPropertyValue(prop.value, prop.type);
+        const key = sourceKey(table, sourceId, pset.name, prop.name, reserved);
+        if (key === undefined) continue;
+        // Repeated members of the same set retain the existing last-write rule.
+        target[key] = ifcxPropertyValue(prop.value, prop.type);
+        added = true;
         const rounding = integerRounding(prop.value, prop.type, true);
         if (rounding) roundedIntegers.push({ entityId, psetName: pset.name, propertyName: prop.name, ...rounding });
       }
     }
 
-    return result;
+    return added;
+  }
+
+  /**
+   * Append resolved child references for one spatial bucket.
+   */
+  private appendChildren(
+    ids: readonly number[] | undefined,
+    resolvedPaths: Map<number, string>,
+    children: Record<string, string | null> | undefined,
+  ): Record<string, string | null> | undefined {
+    if (!ids || ids.length === 0) return children;
+    for (const childId of ids) {
+      // Resolve from the same expressId -> path map used to assign the
+      // child's own node path, so a child reference can never point at a
+      // path no node in this file actually has. If the child id has no
+      // corresponding entity row (e.g. a dangling relationship in the
+      // source data), skip it rather than emit an unresolvable reference.
+      const childPath = resolvedPaths.get(childId);
+      if (childPath === undefined) continue;
+      // key = relationship/child name, value = child path
+      // (IFCX children = Record<name, path>; null is reserved for removals)
+      (children ??= {})[`element_${childId}`] = childPath;
+    }
+    return children;
   }
 
   /**
@@ -270,39 +322,23 @@ export class IfcxWriter {
     spatialHierarchy: SpatialHierarchy | undefined,
     resolvedPaths: Map<number, string>,
     effectiveChildren?: ReadonlyMap<number, readonly number[]>,
-  ): Record<string, string | null> {
-    const children: Record<string, string | null> = {};
+  ): Record<string, string | null> | undefined {
+    if (!spatialHierarchy && !effectiveChildren) return undefined;
 
-    if (!spatialHierarchy && !effectiveChildren) return children;
-
-    // Check if this entity has contained elements
-    // @raw-entity-enumeration-ok parsed hierarchy is the source-only/default path; effectiveSpatialEdges replaces it for live relationships
-    const sourceChildren = effectiveChildren ? [] : [
-      ...(spatialHierarchy?.byStorey.get(entityId) ?? []),
-      // @raw-entity-enumeration-ok source hierarchy only when complete effective edges are absent
-      ...(spatialHierarchy?.byBuilding.get(entityId) ?? []),
-      // @raw-entity-enumeration-ok source hierarchy only when complete effective edges are absent
-      ...(spatialHierarchy?.bySite.get(entityId) ?? []),
-      // @raw-entity-enumeration-ok source hierarchy only when complete effective edges are absent
-      ...(spatialHierarchy?.bySpace.get(entityId) ?? []),
-    ];
-    const containedElements = effectiveChildren ? effectiveChildren.get(entityId) ?? [] : sourceChildren;
-
-    if (containedElements) {
-      for (const childId of containedElements) {
-        // Resolve from the same expressId -> path map used to assign the
-        // child's own node path, so a child reference can never point at a
-        // path no node in this file actually has. If the child id has no
-        // corresponding entity row (e.g. a dangling relationship in the
-        // source data), skip it rather than emit an unresolvable reference.
-        const childPath = resolvedPaths.get(childId);
-        if (childPath === undefined) continue;
-        // key = relationship/child name, value = child path
-        // (IFCX children = Record<name, path>; null is reserved for removals)
-        children[`element_${childId}`] = childPath;
-      }
+    if (effectiveChildren) {
+      return this.appendChildren(effectiveChildren.get(entityId), resolvedPaths, undefined);
     }
 
+    let children: Record<string, string | null> | undefined;
+    // Check if this entity has contained elements
+    // @raw-entity-enumeration-ok parsed hierarchy is the source-only/default path; effectiveSpatialEdges replaces it for live relationships
+    children = this.appendChildren(spatialHierarchy?.byStorey.get(entityId), resolvedPaths, children);
+    // @raw-entity-enumeration-ok source hierarchy only when complete effective edges are absent
+    children = this.appendChildren(spatialHierarchy?.byBuilding.get(entityId), resolvedPaths, children);
+    // @raw-entity-enumeration-ok source hierarchy only when complete effective edges are absent
+    children = this.appendChildren(spatialHierarchy?.bySite.get(entityId), resolvedPaths, children);
+    // @raw-entity-enumeration-ok source hierarchy only when complete effective edges are absent
+    children = this.appendChildren(spatialHierarchy?.bySpace.get(entityId), resolvedPaths, children);
     return children;
   }
 

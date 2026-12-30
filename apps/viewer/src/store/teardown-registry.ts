@@ -74,6 +74,7 @@ import { scriptTeardown } from './slices/scriptSlice.teardown.js';
 import { chatTeardown } from './slices/chatSlice.teardown.js';
 import { cesiumTeardown } from './slices/cesiumSlice.teardown.js';
 import { siteContextTeardown } from './slices/siteContextSlice.js';
+import { siteRoadsTeardown } from './slices/siteRoadsSlice.js';
 import { floodCheckTeardown } from './slices/floodCheckSlice.js';
 import { lcaTeardown } from './slices/lcaSlice.js';
 import { globePlacementTeardown } from './slices/globePlacementSlice.teardown.js';
@@ -125,6 +126,7 @@ export const viewerTeardownRegistry: readonly AnySliceTeardown[] = createTeardow
   chatTeardown,
   cesiumTeardown,
   siteContextTeardown,
+  siteRoadsTeardown,
   floodCheckTeardown,
   lcaTeardown,
   globePlacementTeardown,

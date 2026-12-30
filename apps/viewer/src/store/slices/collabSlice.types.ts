@@ -230,11 +230,13 @@ export interface CollabSlice {
    * Collab-native MOVE for a store with no STEP chain (recipient): composes
    * `deltaIfc` onto the entity's current placement, writes `usd::xformop`,
    * mirrors to peers, and moves the local mesh. Returns true when applied.
+   * With `to`, writes exactly that placement instead, its axes included (#14874).
    */
   collabTranslateEntity: (
     modelId: string,
     entityId: number,
     deltaIfc: [number, number, number],
+    to?: LocalPlacement,
   ) => boolean;
   /**
    * Collab-native ROTATE (yaw about Z) for a store with no STEP chain. Composes
@@ -265,6 +267,7 @@ export interface CollabSlice {
     ifcType: string,
     guid: string | null,
     mesh: MeshData | null, initialAttributes?: Record<string, unknown>, sourceExpressId?: number,
+    host?: import('@/lib/collab/room-hosted').WallDependency,
   ) => void;
   /**
    * Mirror a geometry change by replacing the entity's room geometry with its

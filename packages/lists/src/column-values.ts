@@ -9,13 +9,20 @@ import { extractGeometryColumnValue } from './geometry-column.js';
 import { openingDimensionQuantity } from './opening-dimension.js';
 import { getAttributeValue } from './entity-attributes.js';
 import { classificationRefsInSystem } from './classification-system.js';
+import {
+  canReadNamedSet,
+  columnSetReaders,
+  EMPTY_SETS,
+  findPropertyEntryMatched,
+  findQuantityEntryMatched,
+  getColumnMatcher,
+  MAX_NAMED_SET_READ_NAMES,
+} from './set-readers.js';
 import type { ListDataProvider, ListPropertySet, CellValue, ColumnDefinition } from './types.js';
+import { recordPropertyDimension, recordQuantityType, type ColumnMeta } from './column-dimensions.js';
 
-/** Per-column derived unit metadata, keyed by column index (see `executeList`). */
-export interface ColumnMeta {
-  quantityType?: number;
-  dataType?: string;
-}
+export type { ColumnMeta };
+export { columnSetReaders, findPropertyEntryMatched, findQuantityEntryMatched, MAX_NAMED_SET_READ_NAMES };
 
 /**
  * `zone` column/condition modes that carry a VOLUME rather than a name.
@@ -115,55 +122,6 @@ export function getSpatialValue(
 // Column Value Extraction
 // ============================================================================
 
-type RowSets<T> = (name: string) => T[];
-type ColumnSetReader<T> = (entityId: number) => RowSets<T>;
-
-/** At wider selections, reading the entity's sets once costs less than probing each name. */
-export const MAX_NAMED_SET_READ_NAMES = 4;
-
-// Let the existing matcher handle all slash-prefixed selectors, including
-// malformed patterns whose warning is emitted when first evaluated.
-const canReadNamedSet = (name: string) => !name.startsWith('/');
-
-function columnSetReader<T>(
-  columns: ColumnDefinition[],
-  source: 'property' | 'quantity',
-  readAll: (id: number) => T[],
-  readNamed: ((id: number, name: string) => T[] | undefined) | undefined,
-): ColumnSetReader<T> | undefined {
-  const names = new Set(columns.filter(column => column.source === source).map(column => column.psetName ?? ''));
-  if (names.size === 0) return undefined;
-  // Once many names are requested, visiting each candidate for each name can
-  // cost more than decoding the entity's sets in a single pass.
-  if (!readNamed || names.size > MAX_NAMED_SET_READ_NAMES) return id => {
-    const sets = readAll(id);
-    return () => sets;
-  };
-  return id => {
-    const sets = new Map<string, T[]>();
-    for (const name of names) {
-      const found = readNamed(id, name);
-      if (found === undefined) {
-        const all = readAll(id);
-        return () => all;
-      }
-      sets.set(name, found);
-    }
-    return name => sets.get(name) ?? [];
-  };
-}
-
-export function columnSetReaders(columns: ColumnDefinition[], provider: ListDataProvider, materialLayers: boolean) {
-  const plain = (provider.getPropertySetsByName || provider.getQuantitySetsByName)
-    && columns.every(column => (column.source !== 'property' && column.source !== 'quantity') || canReadNamedSet(column.psetName ?? ''));
-  return {
-    properties: columnSetReader<ListPropertySet>(columns, 'property', id => provider.getPropertySets(id),
-      plain && provider.getPropertySetsByName ? (id, name) => provider.getPropertySetsByName!(id, name) : undefined),
-    quantities: materialLayers ? undefined : columnSetReader(columns, 'quantity', id => provider.getQuantitySets(id),
-      plain && provider.getQuantitySetsByName ? (id, name) => provider.getQuantitySetsByName!(id, name) : undefined),
-  };
-}
-
 export function extractColumnValues(
   columns: ColumnDefinition[],
   entityId: number,
@@ -172,22 +130,16 @@ export function extractColumnValues(
   setReaders: ReturnType<typeof columnSetReaders>,
   materialLayers: boolean,
 ): CellValue[] {
-  const psets = setReaders.properties?.(entityId);
-  const qsets = setReaders.quantities?.(entityId);
+  const propReader = setReaders.properties;
+  const quantReader = setReaders.quantities;
+  propReader?.load(entityId);
+  quantReader?.load(entityId);
 
   // Type-inherited sets are fetched lazily — only when an instance-level lookup
   // misses — so the common case (property lives on the instance) never pays for
   // resolving the element's IfcTypeProduct. Cached per entity across columns.
   let typePsets: ListPropertySet[] | undefined;
   let typeQsets: QuantitySet[] | undefined;
-  const getTypePsets = (): ListPropertySet[] => {
-    if (typePsets === undefined) typePsets = provider.getTypePropertySets?.(entityId) ?? [];
-    return typePsets;
-  };
-  const getTypeQsets = (): QuantitySet[] => {
-    if (typeQsets === undefined) typeQsets = provider.getTypeQuantitySets?.(entityId) ?? [];
-    return typeQsets;
-  };
 
   const values: CellValue[] = new Array(columns.length);
   for (let i = 0; i < columns.length; i++) {
@@ -197,18 +149,31 @@ export function extractColumnValues(
       case 'property': {
         // Automatic Type fallback (issue #1745): instance psets win; only when
         // the instance has no matching property do we consult the type's.
-        let prop = findPropertyEntry(psets?.(col.psetName ?? '') ?? [], col.psetName ?? '', col.propertyName);
-        if (!prop) prop = findPropertyEntry(getTypePsets(), col.psetName ?? '', col.propertyName);
+        const psetName = col.psetName ?? '';
+        const matchSet = getColumnMatcher(setReaders.setMatchers, i, psetName);
+        const matchProp = getColumnMatcher(setReaders.propMatchers, i, col.propertyName);
+        let prop = findPropertyEntryMatched(propReader ? propReader.get(psetName) : EMPTY_SETS, psetName, col.propertyName, matchSet, matchProp);
+        if (!prop) {
+          if (typePsets === undefined) typePsets = provider.getTypePropertySets?.(entityId) ?? [];
+          if (typePsets.length > 0) prop = findPropertyEntryMatched(typePsets, psetName, col.propertyName, matchSet, matchProp);
+        }
         values[i] = prop ? resolvePropertyValue(roundedPropertyValue(prop)) : null;
-        if (prop?.dataType && columnMeta[i].dataType === undefined) columnMeta[i].dataType = prop.dataType;
+        if (prop) recordPropertyDimension(columnMeta[i], prop.dataType, values[i]);
         break;
       }
       case 'quantity': {
         if (materialLayers) { values[i] = null; break; }
-        let quant = findQuantityEntry(qsets?.(col.psetName ?? '') ?? [], col.psetName ?? '', col.propertyName);
-        if (!quant) quant = findQuantityEntry(getTypeQsets(), col.psetName ?? '', col.propertyName) ?? openingDimensionQuantity(entityId, col.psetName ?? '', col.propertyName, provider);
+        const qsetName = col.psetName ?? '';
+        const matchSet = getColumnMatcher(setReaders.setMatchers, i, qsetName);
+        const matchQuant = getColumnMatcher(setReaders.propMatchers, i, col.propertyName);
+        let quant = findQuantityEntryMatched(quantReader ? quantReader.get(qsetName) : EMPTY_SETS, qsetName, col.propertyName, matchSet, matchQuant);
+        if (!quant) {
+          if (typeQsets === undefined) typeQsets = provider.getTypeQuantitySets?.(entityId) ?? [];
+          quant = (typeQsets.length > 0 ? findQuantityEntryMatched(typeQsets, qsetName, col.propertyName, matchSet, matchQuant) : undefined)
+            ?? openingDimensionQuantity(entityId, qsetName, col.propertyName, provider);
+        }
         values[i] = quant ? formatQuantityValue(quant) : null;
-        if (quant && columnMeta[i].quantityType === undefined) columnMeta[i].quantityType = quant.type;
+        if (quant) recordQuantityType(columnMeta[i], quant.type);
         break;
       }
       case 'material': {
@@ -227,8 +192,8 @@ export function extractColumnValues(
       case 'model': values[i] = provider.getModelName?.() || null; break;
       case 'zone':
         values[i] = getZoneValue(entityId, col.psetName ?? '', col.propertyName, provider);
-        if (isZoneVolumeMode(col.propertyName) && columnMeta[i].quantityType === undefined) {
-          columnMeta[i].quantityType = VOLUME_QUANTITY_TYPE;
+        if (isZoneVolumeMode(col.propertyName)) {
+          recordQuantityType(columnMeta[i], VOLUME_QUANTITY_TYPE);
         }
         break;
       case 'geometry':
@@ -245,6 +210,9 @@ export function extractColumnValues(
 /** Join a list of strings into a single cell value, de-duplicated and
  *  order-preserving (an element can repeat a material across layers). */
 function uniqueJoin(values: string[]): string {
+  if (values.length === 0) return '';
+  if (values.length === 1) return values[0];
+  if (values.length === 2) return values[0] === values[1] ? values[0] : `${values[0]}, ${values[1]}`;
   return Array.from(new Set(values)).join(', ');
 }
 
@@ -282,20 +250,13 @@ export function getQuantityValue(
 /** Find the raw matching property entry (name + value + dataType), so
  *  callers that need the measure `dataType` (issue #1573) don't have to
  *  re-walk the sets. */
-function findPropertyEntry(psets: ListPropertySet[], psetName: string, propName: string): Property | undefined {
+function findPropertyEntry(psets: readonly ListPropertySet[], psetName: string, propName: string): Property | undefined {
   // Set and property names support Bonsai-style `/regex/` patterns, so one
   // column can pull a value from several psets at once (issue #1591); a plain
   // name stays an exact match.
-  const matchSet = compileNameMatcher(psetName);
-  const matchProp = compileNameMatcher(propName);
-  for (const pset of psets) {
-    if (matchSet(pset.name)) {
-      for (const prop of pset.properties) {
-        if (matchProp(prop.name)) return prop;
-      }
-    }
-  }
-  return undefined;
+  const matchSet = psetName.startsWith('/') ? compileNameMatcher(psetName) : null;
+  const matchProp = propName.startsWith('/') ? compileNameMatcher(propName) : null;
+  return findPropertyEntryMatched(psets, psetName, propName, matchSet, matchProp);
 }
 
 /**
@@ -306,7 +267,7 @@ function findPropertyEntry(psets: ListPropertySet[], psetName: string, propName:
  * and `parsePropertyValue` deliberately does not decode a second time (that
  * collapses `\\` twice — see its own note).
  */
-function resolvePropertyValue(value: unknown): CellValue {
+export function resolvePropertyValue(value: unknown): CellValue {
   if (value === null || value === undefined) return null;
 
   const parsed = parsePropertyValue(value);
@@ -330,21 +291,14 @@ function resolvePropertyValue(value: unknown): CellValue {
 /** Find the raw matching quantity entry (name + value + type), so callers
  *  that need the `QuantityType` (issue #1573) don't have to re-walk the
  *  sets. */
-function findQuantityEntry(qsets: QuantitySet[], qsetName: string, quantName: string): Quantity | undefined {
+function findQuantityEntry(qsets: readonly QuantitySet[], qsetName: string, quantName: string): Quantity | undefined {
   // Qset and quantity names support `/regex/` patterns too (see findPropertyEntry).
-  const matchSet = compileNameMatcher(qsetName);
-  const matchQuant = compileNameMatcher(quantName);
-  for (const qset of qsets) {
-    if (matchSet(qset.name)) {
-      for (const quant of qset.quantities) {
-        if (matchQuant(quant.name)) return quant;
-      }
-    }
-  }
-  return undefined;
+  const matchSet = qsetName.startsWith('/') ? compileNameMatcher(qsetName) : null;
+  const matchQuant = quantName.startsWith('/') ? compileNameMatcher(quantName) : null;
+  return findQuantityEntryMatched(qsets, qsetName, quantName, matchSet, matchQuant);
 }
 
-function formatQuantityValue({ value, explicitUnit, explicitUnitUnresolved }: Quantity): CellValue {
+export function formatQuantityValue({ value, explicitUnit, explicitUnitUnresolved }: Quantity): CellValue {
   // A non-finite value has no number to show.
   if (!Number.isFinite(value)) return null;
   // A number whose own Unit has no place in the column is text, so that no sum or sort takes it for one (#14926).

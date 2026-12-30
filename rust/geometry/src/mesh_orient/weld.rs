@@ -247,6 +247,36 @@ fn find_nearby_rep(
     target
 }
 
+/// Unique endpoints of unpaired or nonmanifold edges seen during traversal.
+/// Discovery order never determines which corner represents a group.
+#[derive(Default)]
+pub(super) struct BoundaryVertices {
+    flags: Vec<u8>,
+    ids: Vec<u32>,
+}
+
+impl BoundaryVertices {
+    pub(super) fn clear(&mut self) {
+        // The sweep marks candidates with 2 and the collapse veto reuses 1.
+        // Drop both kinds of marks, even after an early return from the search.
+        self.flags.clear();
+        self.ids.clear();
+    }
+
+    pub(super) fn record(&mut self, a: u32, b: u32, vertices: usize) {
+        if self.flags.is_empty() {
+            self.flags.resize(vertices, 0);
+        }
+        for id in [a, b] {
+            let mark = &mut self.flags[id as usize];
+            if *mark == 0 {
+                *mark = 1;
+                self.ids.push(id);
+            }
+        }
+    }
+}
+
 /// #15035. Only boundary vertices are candidates. Index representatives,
 /// never their followers, so a chain of small gaps cannot bridge a wide one.
 /// Representatives are at least RADIUS apart, bounding the population of
@@ -257,30 +287,12 @@ pub(super) fn join_boundaries(mesh: &Mesh, scratch: &mut super::OrientScratch) -
     let tv = WeldTris::new(mesh, &scratch.corner);
     let ntri = mesh.indices.len() / 3;
     let nv = scratch.vpos.len();
-    let mut flags = vec![0u8; nv];
-    let mut bverts = Vec::new();
-    for t in 0..ntri {
-        let [a, b, c] = tv.tri_ids(t);
-        let edges = [(a, b), (b, c), (c, a)];
-        for slot in 0..3 {
-            let (i, j) = edges[slot];
-            if i != j && !scratch.edge_tris.neighbors((i.min(j), i.max(j)), 3 * t + slot).0 {
-                if flags[i as usize] == 0 {
-                    flags[i as usize] = 1;
-                    bverts.push(i);
-                }
-                if flags[j as usize] == 0 {
-                    flags[j as usize] = 1;
-                    bverts.push(j);
-                }
-            }
-        }
-    }
+    let BoundaryVertices { flags, ids: bverts } = &mut scratch.boundary;
     if bverts.len() < 2 {
         return false;
     }
 
-    let (min_flag, candidates) = match filter_close_boundary(&scratch.vpos, &bverts, &mut flags) {
+    let (min_flag, candidates) = match filter_close_boundary(&scratch.vpos, bverts, flags) {
         Some(0) => return false,
         Some(count) => (2u8, count),
         None => (1u8, bverts.len()),

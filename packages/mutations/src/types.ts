@@ -37,7 +37,7 @@ export interface Mutation {
 
   // Property/Quantity specific fields
   /** Hint for exporters to consult the live overlay for renamed sets and members. */
-  propertyRename?: boolean;
+  propertyRename?: boolean; blind?: true;
   /** Retain the source set's visibility when replaying a standalone removal. */
   renameRemoval?: PropertyMutation['renameRemoval'];
   /** On both records of a rename, the source removal and the destination
@@ -48,7 +48,7 @@ export interface Mutation {
   /** Property set or quantity set name */
   psetName?: string;
   setGlobalId?: string; // Restricts a set deletion to this source GlobalId (#13829).
-  besidePredefined?: true; // This set deletion keeps a predefined set of the name, also when replayed (#14924).
+  besidePredefined?: true; // This set edit keeps a predefined set of the name, also when replayed (#14924).
   setExpressId?: number; // Native record pinned at detachment.
   /** Property or quantity name */
   propName?: string;
@@ -75,11 +75,11 @@ export interface Mutation {
   /** The quantity was deleted before this CREATE_QUANTITY: an undo deletes it again. */ oldDeleted?: true;
   /** Previous unit; null records an explicitly absent unit of a quantity, and for a property that no edit had set one. */
   oldUnit?: string | null;
-  /** No edit named or removed the unit before (or by) this write: the file's own applies, with its symbol in `oldUnit` (or `unit`), or is `'unused'` by this kind (#14755). */
+  /** No edit named or removed the unit before (or by) this write: the file's own applies, with its symbol in `oldUnit` (or `unit`), or is `'unused'` by this kind (#14755, #14989). */
   oldUnitFromFile?: true | 'unused';
-  unitFromFile?: true | 'unused'; oldUnitSiScale?: number; unitSiScale?: number; // SI factor of `oldUnit` and `unit`, when that is the file's unit.
+  unitFromFile?: true | 'unused'; oldUnitSiScale?: number; unitSiScale?: number; unitSiOffset?: number; unitUnscaled?: true; unitDropped?: true; // SI factor/offset of `unit`, `unitUnscaled` when a renamed property's named unit has none, or `unitDropped` when a kind/family change dropped the file's unit (#14755, #14989, #14996).
   oldUnitRemoved?: true; // An edit had removed the unit before this write.
-  unit?: string; // Unit (for quantities)
+  unit?: string; // Unit (for quantities and properties)
   /** Explicitly removed unit in a quantity or property edit; absent in older histories. */
   unitRemoved?: boolean;
   /** Attribute name (IFC entity attributes like Name, Description, ObjectType, Tag, etc.) */
@@ -90,7 +90,12 @@ export interface Mutation {
    * target class's enum domain at export; an unknown value falls back to
    * USERDEFINED + ObjectType (mirrors IfcOpenShell's reassign_class). */
   predefinedType?: string | null;
-
+  /** Overlay slots immediately before a class or PredefinedType edit (#15380). */
+  predefinedBefore?: {
+    type: EntityTypeMutation | null;
+    named: AttributeMutation | null;
+    positional?: { index: number; value: IfcAttributeValue };
+  };
   /**
    * The touched set's overlay state right before and right after a whole-set
    * edit (`CREATE_PROPERTY_SET`, `DELETE_PROPERTY_SET`, whole-set
@@ -161,7 +166,7 @@ export interface PropertyMutation {
   /** Plain delete at a key, carried onto subsequent SET rows (including a move into a plainly deleted slot): hides every base member at the key; any removed ids are preserved. */
   deleteAll?: true;
   /** Marks a rename/move destination independently of native provenance, protecting its key from colon collisions. */
-  renameDestination?: true;
+  renameDestination?: true; blindRename?: true; blindFrom?: readonly [string, string]; blindDetached?: readonly string[];
   /** Original path and effective row. Edited values reuse source metadata, never the old value. */
   renamedFrom?: { psetName: string; sourceId?: number; property: Property; edited?: boolean; unitChanged?: boolean };
   /** Operation type */

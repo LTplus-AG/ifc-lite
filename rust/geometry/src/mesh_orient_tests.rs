@@ -1336,3 +1336,70 @@ fn a_split_corner_straddling_its_opposite_face_keeps_the_shell_open_15035() {
         assert_eq!(mesh.indices, authored);
     }
 }
+
+#[test]
+fn boundary_discovery_order_does_not_choose_the_weld_representative_15657() {
+    // The cube gives A the first source ID, but its edges are all paired.
+    // The three sheets expose A, B, C as boundary vertices in different orders.
+    // A-B and B-C each fit the 5 µm radius. A-C does not, so letting B go
+    // first would join all three corners through a non-transitive match.
+    let body = cube(&[]);
+    let start = body.indices.len();
+    let points = [
+        [0.0, 0.0, 0.0], [-2.0, 2.0, 0.0], [-2.0, 2.0, 1.0],
+        [-4e-6, 0.0, 0.0], [-2.0, 3.0, 0.0], [-2.0, 3.0, 1.0],
+        [-8e-6, 0.0, 0.0], [-2.0, 4.0, 0.0], [-2.0, 4.0, 1.0],
+    ];
+    for order in [[0, 1, 2], [1, 2, 0], [2, 0, 1]] {
+        let faces = order.map(|i| [3 * i, 3 * i + 1, 3 * i + 2]);
+        let mut mesh = merged(&[body.clone(), soup(&points, &faces)]);
+        let authored = mesh.indices.clone();
+        let verdict = orient_mesh_outward_verdict(&mut mesh);
+        assert_eq!(verdict.components, 4);
+        assert!(!verdict.all_closed);
+        assert_eq!(mesh.indices, authored);
+        // In soup, each corner slot holds its final representative ID.
+        ORIENT_SCRATCH.with(|slot| {
+            let scratch = slot.borrow();
+            let corner = &scratch.as_ref().unwrap().corner;
+            assert_eq!(corner[0], 0);
+            for (face, sheet) in order.into_iter().enumerate() {
+                assert_eq!(corner[start + 3 * face] == corner[0], sheet != 2, "{order:?}");
+            }
+        });
+    }
+}
+
+#[test]
+fn boundary_marks_do_not_survive_the_previous_mesh_15657() {
+    for edge_tris in [EdgeAdjacency::default(), EdgeAdjacency::wide_for_test()] {
+        ORIENT_SCRATCH.with(|slot| *slot.borrow_mut() = Some(OrientScratch {
+            edge_tris, ..OrientScratch::default()
+        }));
+        // 30 µm survives the sweep but fails the distance test. At 2 µm
+        // the collapse veto marks ID 0. Neither search reaches a joined pass.
+        for width in [30e-6, 2e-6] {
+            let mut sheets = soup(
+                &[
+                    [0.0, 0.0, 0.0], [width, 0.0, 0.0], [0.0, 1.0, 0.0],
+                    [4.0, 0.0, 0.0], [5.0, 0.0, 0.0], [4.0, 1.0, 0.0],
+                ],
+                &[[0, 1, 2], [3, 4, 5]],
+            );
+            let authored = sheets.indices.clone();
+            let open = orient_mesh_outward_verdict(&mut sheets);
+            assert!(!open.all_closed && !open.flipped);
+            assert_eq!(sheets.indices, authored);
+
+            // Same worker, different vertex count. The split face must weld
+            // all four corners, including ID 0, and recover the exact winding.
+            let mut body = placed_cube_15035(2.0, 0.0, [0.0; 3]);
+            let outward = body.indices.clone();
+            body.indices.swap(4, 5);
+            let closed = orient_mesh_outward_verdict(&mut body);
+            assert!(closed.is_single_closed_solid() && closed.flipped, "{width} {closed:?}");
+            assert_eq!(body.indices, outward);
+        }
+    }
+    ORIENT_SCRATCH.with(|slot| *slot.borrow_mut() = None);
+}

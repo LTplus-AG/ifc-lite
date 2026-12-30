@@ -63,7 +63,7 @@ export function finishEphemeralStreamingInScene(scene: SceneBatchLayer, bridge: 
   scene.meshDataBucket = new Map();
   scene.meshDataMap.clear();
   scene.flatBoundsUnfolded.clear();
-  scene.bumpPickGeometryRevision();
+  scene.bumpPickGeometryRevision('keep');
   // Keep occurrence transforms for placement; release heavy template vertices.
   scene.releaseInstancedCpuGeometry();
   scene.activeBucketKey.clear();
@@ -116,7 +116,7 @@ export function releaseGeometryDataInScene(scene: SceneBatchLayer): void {
   // 2. Clear the heavy data structures — typed arrays become GC-eligible
   scene.meshDataMap.clear();
   scene.flatBoundsUnfolded.clear();
-  scene.bumpPickGeometryRevision();
+  scene.bumpPickGeometryRevision('keep');
   // Keep occurrence transforms for placement; release heavy template vertices.
   scene.releaseInstancedCpuGeometry();
   // Clear meshData arrays in each bucket (typed arrays become GC-eligible)

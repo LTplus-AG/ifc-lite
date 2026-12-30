@@ -11,7 +11,7 @@ use num_rational::BigRational;
 use num_traits::{Signed, Zero};
 
 /// Invariant: operands pass `arrangement::operands_admitted` (#7677).
-#[inline]
+#[cold] #[inline(never)]
 fn r(x: f64) -> BigRational {
     BigRational::from_float(x).expect("kernel: non-finite coordinate reached the exact predicate")
 }
@@ -29,14 +29,14 @@ fn sign_of(x: &BigRational) -> Sign {
 
 pub(super) type V3 = [BigRational; 3];
 
-#[inline]
+#[cold] #[inline(never)]
 pub(super) fn vec(p: [f64; 3]) -> V3 {
     [r(p[0]), r(p[1]), r(p[2])]
 }
 
 /// Exact average of explicit points. Finite fallback for a degenerate (d==0)
 /// implicit point whose λ/d is undefined (avoids a worker-aborting div-by-zero).
-fn average(pts: &[[f64; 3]]) -> V3 {
+#[cold] #[inline(never)] fn average(pts: &[[f64; 3]]) -> V3 {
     let n = BigRational::from_float(pts.len() as f64).unwrap();
     let mut acc = [r(0.0), r(0.0), r(0.0)];
     for p in pts {
@@ -46,19 +46,19 @@ fn average(pts: &[[f64; 3]]) -> V3 {
     [&acc[0] / &n, &acc[1] / &n, &acc[2] / &n]
 }
 
-#[inline]
+#[cold] #[inline(never)]
 pub(super) fn sub3(a: &V3, b: &V3) -> V3 {
     [&a[0] - &b[0], &a[1] - &b[1], &a[2] - &b[2]]
 }
 
 /// det of the 3×3 matrix with rows u, v, w  (= u · (v × w)).
-pub(super) fn det3(u: &V3, v: &V3, w: &V3) -> BigRational {
+#[cold] #[inline(never)] pub(super) fn det3(u: &V3, v: &V3, w: &V3) -> BigRational {
     &u[0] * (&v[1] * &w[2] - &v[2] * &w[1])
         + &u[1] * (&v[2] * &w[0] - &v[0] * &w[2])
         + &u[2] * (&v[0] * &w[1] - &v[1] * &w[0])
 }
 
-#[inline]
+#[cold] #[inline(never)]
 fn cross(u: &V3, v: &V3) -> V3 {
     [
         &u[1] * &v[2] - &u[2] * &v[1],
@@ -69,12 +69,12 @@ fn cross(u: &V3, v: &V3) -> V3 {
 
 /// Exact explicit orient3d — Shewchuk's sign convention (matches
 /// `geometry_predicates::orient3d`).
-pub fn orient3d_exact(a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3]) -> Sign {
+#[cold] #[inline(never)] pub fn orient3d_exact(a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3]) -> Sign {
     orient3d_exact_pt(&vec(a), b, c, d)
 }
 
 /// Exact orient2d on the two axes remaining after dropping `axis`.
-pub fn orient2d_exact(a: [f64; 3], b: [f64; 3], c: [f64; 3], axis: DropAxis) -> Sign {
+#[cold] #[inline(never)] pub fn orient2d_exact(a: [f64; 3], b: [f64; 3], c: [f64; 3], axis: DropAxis) -> Sign {
     let (i, j) = match axis {
         DropAxis::X => (1, 2),
         DropAxis::Y => (0, 2),
@@ -90,7 +90,7 @@ pub fn orient2d_exact(a: [f64; 3], b: [f64; 3], c: [f64; 3], axis: DropAxis) -> 
 /// and `λ = d·P − n·(Q−P)` (the MINUS is load-bearing — `+` lands off the
 /// plane; verified by `tritri::edge_crossing_lpi_lies_exactly_on_the_plane`).
 /// `qp=Q−P; sr=S−R; tr=T−R; pr=P−R; d=det3(qp,sr,tr); n=det3(pr,sr,tr)`.
-pub fn lpi_lambda(l: &Lpi) -> (V3, BigRational) {
+#[cold] #[inline(never)] pub fn lpi_lambda(l: &Lpi) -> (V3, BigRational) {
     let p = vec(l.p);
     let q = vec(l.q);
     let rr = vec(l.r);
@@ -110,7 +110,7 @@ pub fn lpi_lambda(l: &Lpi) -> (V3, BigRational) {
 
 /// The materialised LPI point `λ/d` (exact). Used by the oracle test that
 /// independently checks the homogenised form in [`lpi_orient3d`].
-pub fn lpi_point(l: &Lpi) -> V3 {
+#[cold] #[inline(never)] pub fn lpi_point(l: &Lpi) -> V3 {
     let (lambda, d) = lpi_lambda(l);
     if d.is_zero() {
         // Degenerate LPI (line parallel to plane): λ/d undefined. Return the
@@ -127,7 +127,7 @@ pub fn lpi_point(l: &Lpi) -> V3 {
 /// `assemble_sign(sign(Λ′), &[sign(d)])`. Shared by LPI and TPI — the
 /// homogenisation depends only on the implicit-row count, not the point's
 /// origin. The `sign(d)` flip (odd-multiplicity denominator) is mandatory.
-fn indirect_orient3d(lambda: &V3, d: &BigRational, p2: [f64; 3], p3: [f64; 3], p4: [f64; 3]) -> Sign {
+#[cold] #[inline(never)] fn indirect_orient3d(lambda: &V3, d: &BigRational, p2: [f64; 3], p3: [f64; 3], p4: [f64; 3]) -> Sign {
     let p4r = vec(p4);
     let row1 = [
         &lambda[0] - d * &p4r[0],
@@ -140,7 +140,7 @@ fn indirect_orient3d(lambda: &V3, d: &BigRational, p2: [f64; 3], p3: [f64; 3], p
 }
 
 /// Exact `orient3d(p1=LPI, p2, p3, p4)` with `p2,p3,p4` explicit.
-pub fn lpi_orient3d(l: &Lpi, p2: [f64; 3], p3: [f64; 3], p4: [f64; 3]) -> Sign {
+#[cold] #[inline(never)] pub fn lpi_orient3d(l: &Lpi, p2: [f64; 3], p3: [f64; 3], p4: [f64; 3]) -> Sign {
     let (lambda, d) = lpi_lambda(l);
     indirect_orient3d(&lambda, &d, p2, p3, p4)
 }
@@ -149,7 +149,7 @@ pub fn lpi_orient3d(l: &Lpi, p2: [f64; 3], p3: [f64; 3], p4: [f64; 3]) -> Sign {
 /// `nᵢ·x = cᵢ`, with `nᵢ=(Bᵢ−Aᵢ)×(Cᵢ−Aᵢ)`, `cᵢ=nᵢ·Aᵢ` (un-normalised → all
 /// polynomials, no sqrt). Cite: Attene 2020 §4. `d=det3(n1,n2,n3)`, `λ` =
 /// the Cramer numerators (column k replaced by `(c1,c2,c3)`).
-pub fn tpi_lambda(t: &Tpi) -> (V3, BigRational) {
+#[cold] #[inline(never)] pub fn tpi_lambda(t: &Tpi) -> (V3, BigRational) {
     let plane = |pl: &[[f64; 3]; 3]| -> (V3, BigRational) {
         let a = vec(pl[0]);
         let ba = sub3(&vec(pl[1]), &a);
@@ -175,13 +175,13 @@ pub fn tpi_lambda(t: &Tpi) -> (V3, BigRational) {
 }
 
 /// Exact `orient3d(p1=TPI, p2, p3, p4)` with `p2,p3,p4` explicit.
-pub fn tpi_orient3d(t: &Tpi, p2: [f64; 3], p3: [f64; 3], p4: [f64; 3]) -> Sign {
+#[cold] #[inline(never)] pub fn tpi_orient3d(t: &Tpi, p2: [f64; 3], p3: [f64; 3], p4: [f64; 3]) -> Sign {
     let (lambda, d) = tpi_lambda(t);
     indirect_orient3d(&lambda, &d, p2, p3, p4)
 }
 
 /// Materialised TPI point `λ/d` (exact) — for the oracle cross-check.
-pub fn tpi_point(t: &Tpi) -> V3 {
+#[cold] #[inline(never)] pub fn tpi_point(t: &Tpi) -> V3 {
     let (lambda, d) = tpi_lambda(t);
     if d.is_zero() {
         // Degenerate TPI (planes not concurrent at a point): λ/d undefined. Fall
@@ -194,7 +194,7 @@ pub fn tpi_point(t: &Tpi) -> V3 {
 /// Oracle cross-check: orient3d with the first argument already materialised
 /// (the exact LPI point). Independent of the homogenisation above — the two
 /// MUST agree, which is what proves the `Λ′`/flip construction is correct.
-pub fn orient3d_exact_pt(a: &V3, b: [f64; 3], c: [f64; 3], d: [f64; 3]) -> Sign {
+#[cold] #[inline(never)] pub fn orient3d_exact_pt(a: &V3, b: [f64; 3], c: [f64; 3], d: [f64; 3]) -> Sign {
     let (b, c, d) = (vec(b), vec(c), vec(d));
     let ad = sub3(a, &d);
     let bd = sub3(&b, &d);
@@ -216,7 +216,7 @@ fn axis_idx(axis: DropAxis) -> (usize, usize) {
 /// `orient2d = (1/d)·Λ′₂` (the predicate is linear in the single implicit
 /// point), so `sign = assemble_sign(sign(Λ′₂), &[sign(d)])` — the same odd
 /// `sign(d)` flip as the 1-implicit orient3d.
-fn indirect_orient2d(lambda: &V3, d: &BigRational, b: [f64; 3], c: [f64; 3], axis: DropAxis) -> Sign {
+#[cold] #[inline(never)] fn indirect_orient2d(lambda: &V3, d: &BigRational, b: [f64; 3], c: [f64; 3], axis: DropAxis) -> Sign {
     let (i, j) = axis_idx(axis);
     let br = vec(b);
     let cr = vec(c);
@@ -227,19 +227,19 @@ fn indirect_orient2d(lambda: &V3, d: &BigRational, b: [f64; 3], c: [f64; 3], axi
 }
 
 /// Exact `orient2d(p1=LPI, b, c)` (b,c explicit), projected after `axis`.
-pub fn lpi_orient2d(l: &Lpi, b: [f64; 3], c: [f64; 3], axis: DropAxis) -> Sign {
+#[cold] #[inline(never)] pub fn lpi_orient2d(l: &Lpi, b: [f64; 3], c: [f64; 3], axis: DropAxis) -> Sign {
     let (lambda, d) = lpi_lambda(l);
     indirect_orient2d(&lambda, &d, b, c, axis)
 }
 
 /// Exact `orient2d(p1=TPI, b, c)` (b,c explicit), projected after `axis`.
-pub fn tpi_orient2d(t: &Tpi, b: [f64; 3], c: [f64; 3], axis: DropAxis) -> Sign {
+#[cold] #[inline(never)] pub fn tpi_orient2d(t: &Tpi, b: [f64; 3], c: [f64; 3], axis: DropAxis) -> Sign {
     let (lambda, d) = tpi_lambda(t);
     indirect_orient2d(&lambda, &d, b, c, axis)
 }
 
 /// Oracle cross-check: orient2d with the first arg already materialised.
-pub fn orient2d_exact_pt(a: &V3, b: [f64; 3], c: [f64; 3], axis: DropAxis) -> Sign {
+#[cold] #[inline(never)] pub fn orient2d_exact_pt(a: &V3, b: [f64; 3], c: [f64; 3], axis: DropAxis) -> Sign {
     let (i, j) = axis_idx(axis);
     let (br, cr) = (vec(b), vec(c));
     let det = (&a[i] - &cr[i]) * (&br[j] - &cr[j]) - (&a[j] - &cr[j]) * (&br[i] - &cr[i]);
@@ -253,7 +253,7 @@ pub fn orient2d_exact_pt(a: &V3, b: [f64; 3], c: [f64; 3], axis: DropAxis) -> Si
 /// `u` need only be APPROXIMATELY along the points' shared line L: for points on
 /// L, `proj_u(p1)−proj_u(p2) = (s1−s2)(L_dir·u)`, so as long as `L_dir·u > 0` the
 /// exact sign equals the true 1D order along L regardless of `u`'s rounding.
-pub fn lpi_compare_along(l1: &Lpi, l2: &Lpi, u: [f64; 3]) -> Sign {
+#[cold] #[inline(never)] pub fn lpi_compare_along(l1: &Lpi, l2: &Lpi, u: [f64; 3]) -> Sign {
     let (lam1, d1) = lpi_lambda(l1);
     let (lam2, d2) = lpi_lambda(l2);
     let ur = vec(u);
@@ -264,7 +264,7 @@ pub fn lpi_compare_along(l1: &Lpi, l2: &Lpi, u: [f64; 3]) -> Sign {
 }
 
 /// λ/d of ANY point; an `Explicit` coordinate is `(λ=coord, d=1)` (#7677).
-pub(crate) fn lambda_of(p: &ImplicitPoint) -> (V3, BigRational) {
+#[cold] #[inline(never)] pub(crate) fn lambda_of(p: &ImplicitPoint) -> (V3, BigRational) {
     match p {
         ImplicitPoint::Lpi(l) => lpi_lambda(l),
         ImplicitPoint::Tpi(t) => tpi_lambda(t),
@@ -284,7 +284,7 @@ pub fn orient3d_points(a: &ImplicitPoint, b: &ImplicitPoint, c: &ImplicitPoint, 
 /// Exact sign of `(a − b)·u` — order two points along direction `u`, over ANY
 /// Explicit/Lpi/Tpi mix (generalises [`lpi_compare_along`]). With `a=λa/da`,
 /// `b=λb/db`: `(a−b)·u = ((λa·u)·db − (λb·u)·da)/(da·db)`.
-pub fn cmp_along(a: &ImplicitPoint, b: &ImplicitPoint, u: [f64; 3]) -> Sign {
+#[cold] #[inline(never)] pub fn cmp_along(a: &ImplicitPoint, b: &ImplicitPoint, u: [f64; 3]) -> Sign {
     let (la, da) = lambda_of(a);
     let (lb, db) = lambda_of(b);
     let ur = vec(u);
@@ -295,7 +295,7 @@ pub fn cmp_along(a: &ImplicitPoint, b: &ImplicitPoint, u: [f64; 3]) -> Sign {
 }
 
 /// Exact materialised coordinates of any point (for the oracle).
-pub(crate) fn point_of(p: &ImplicitPoint) -> V3 {
+#[cold] #[inline(never)] pub(crate) fn point_of(p: &ImplicitPoint) -> V3 {
     match p {
         ImplicitPoint::Lpi(l) => lpi_point(l),
         ImplicitPoint::Tpi(t) => tpi_point(t),
@@ -322,7 +322,7 @@ pub(crate) fn tri_area2(a: &V3, b: &V3, c: &V3, axis: DropAxis) -> BigRational {
 /// `axis`. `orient2d = Λ′/(d1·d2)` with
 /// `Λ′ = (λ1_i−d1·c_i)(λ2_j−d2·c_j) − (λ1_j−d1·c_j)(λ2_i−d2·c_i)`; both
 /// denominators are odd → `den_signs = [sign(d1), sign(d2)]`.
-pub fn orient2d_2i(a: &ImplicitPoint, b: &ImplicitPoint, c: [f64; 3], axis: DropAxis) -> Sign {
+#[cold] #[inline(never)] pub fn orient2d_2i(a: &ImplicitPoint, b: &ImplicitPoint, c: [f64; 3], axis: DropAxis) -> Sign {
     let (i, j) = axis_idx(axis);
     let (lam1, d1) = lambda_of(a);
     let (lam2, d2) = lambda_of(b);
@@ -338,7 +338,7 @@ pub fn orient2d_2i(a: &ImplicitPoint, b: &ImplicitPoint, c: [f64; 3], axis: Drop
 /// orient2d with THREE implicit points (a,b,c), projected after `axis`, based on
 /// `a`: `Λ′ = (d1·λ2_i−d2·λ1_i)(d1·λ3_j−d3·λ1_j) − (d1·λ2_j−d2·λ1_j)(d1·λ3_i−d3·λ1_i)`.
 /// `D′ = d1²·d2·d3`, so the squared `d1` is dropped → `den_signs = [sign(d2), sign(d3)]`.
-pub fn orient2d_3i(a: &ImplicitPoint, b: &ImplicitPoint, c: &ImplicitPoint, axis: DropAxis) -> Sign {
+#[cold] #[inline(never)] pub fn orient2d_3i(a: &ImplicitPoint, b: &ImplicitPoint, c: &ImplicitPoint, axis: DropAxis) -> Sign {
     let (i, j) = axis_idx(axis);
     let (lam1, d1) = lambda_of(a);
     let (lam2, d2) = lambda_of(b);
@@ -352,7 +352,7 @@ pub fn orient2d_3i(a: &ImplicitPoint, b: &ImplicitPoint, c: &ImplicitPoint, axis
 }
 
 /// Exact sign of `a[k] − b[k]` (coordinate `k`) over any explicit/implicit mix.
-fn cmp_axis(a: &ImplicitPoint, b: &ImplicitPoint, k: usize) -> Sign {
+#[cold] #[inline(never)] fn cmp_axis(a: &ImplicitPoint, b: &ImplicitPoint, k: usize) -> Sign {
     use ImplicitPoint::Explicit;
     match (a, b) {
         (Explicit(ae), Explicit(be)) => sign_of(&(r(ae[k]) - r(be[k]))),
@@ -381,7 +381,7 @@ fn cmp_axis(a: &ImplicitPoint, b: &ImplicitPoint, k: usize) -> Sign {
 /// of `Explicit`/`Lpi`/`Tpi`. `Zero` ⇔ the two points are EXACTLY coincident —
 /// this is the interner's symbolic vertex-identity test (no float weld). A
 /// strict total order: antisymmetric, transitive (proven by property test).
-pub fn cmp_lex(a: &ImplicitPoint, b: &ImplicitPoint) -> Sign {
+#[cold] #[inline(never)] pub fn cmp_lex(a: &ImplicitPoint, b: &ImplicitPoint) -> Sign {
     for k in 0..3 {
         let s = cmp_axis(a, b, k);
         if s != Sign::Zero {

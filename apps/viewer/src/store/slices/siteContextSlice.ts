@@ -106,8 +106,9 @@ export interface WorldwideAnchor {
   request?: LayerRequest;
   /** The approximate worldwide source, rather than a measured one. */
   approximate: boolean;
-  /** Set when the planned source failed and this one was loaded instead. */
-  standsIn?: boolean;
+  /** Set when the planned source failed or left gaps and this one was loaded instead. */
+  standsIn?: true | 'whole-area';
+  hasGaps?: true; // Only some of the area's buildings: a whole-area source replaces this layer next time.
 }
 
 /** What a loaded site-context model must show wherever it is shown. */

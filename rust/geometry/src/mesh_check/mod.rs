@@ -56,6 +56,9 @@ mod volume;
 #[cfg(test)]
 pub(crate) mod closure_tests;
 
+pub(crate) use closure::{closure_pitch_in_units, validated_length_unit_scale};
+#[cfg(test)]
+pub(crate) use closure::CLOSURE_PITCH;
 pub use closure::{
     closed_enough_to_emit, directed_closed, directed_closed_exact, is_watertight, strictly_paired_at,
     undirected_defect_count, ClosureVerdict,
@@ -67,6 +70,7 @@ pub use closure::{closed_or_hairline, EdgeMultiplicityDefects};
 #[cfg_attr(not(any(test, feature = "csg_manifold_gate", feature = "test-support")), allow(unused_imports))]
 pub use closure::edge_multiplicity_defects;
 pub(crate) use area::surface_area;
+pub(crate) use hairline::MAX_UNMATCHED;
 pub(crate) use ledger::bits_zero_folded;
 pub use ledger::{Degenerate, EdgeLedger, Key3, VertexKey};
 pub use shape::triangle_shape;

@@ -20,7 +20,7 @@ import { splitTopLevelStepArguments } from './step-argument-parser.js';
 import { frameArgs, opensStepRecord, stepRecordFrame, withFrameArgs } from './step-record-frame.js';
 import { earlierList } from './step-earlier-list.js';
 import { getRealTypedSlots } from './attribute-real-slots.js';
-import { retypeStepLine } from './retype.js';
+import { namedAfterRetype, positionalsAfterRetype, retypeStepLine } from './retype.js';
 import { schemaAttributeNames } from './schema-attribute-names.js';
 import { attrIndex, stepSourceSchema } from './subset-entity-reader.js';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
@@ -106,6 +106,7 @@ export function applySourceLineMutations(
     : null;
   let retyped = false;
   if (typeMutation) {
+    if (attributeMutations) attributeMutations = namedAfterRetype(attributeMutations, typeMutation, sourceSchema, onRejected);
     const beforeRetype = text;
     text = retypeStepLine(
       text,
@@ -113,6 +114,7 @@ export function applySourceLineMutations(
       typeMutation.newType,
       typeMutation.predefinedType ?? null,
       sourceSchema,
+      onRejected,
     );
     retyped = text !== beforeRetype;
     if (rounded) rounded = retypeRoundedSlots(rounded, recordType, typeMutation.newType, sourceSchema);
@@ -128,6 +130,7 @@ export function applySourceLineMutations(
   let positionals = overlayActive && typeof mutationView!.getPositionalMutationsForEntity === 'function'
     ? mutationView!.getPositionalMutationsForEntity(expressId)
     : null;
+  if (typeMutation) positionals = positionalsAfterRetype(positionals, typeMutation.newType, sourceSchema, onRejected);
   let attributed = false;
   if (attributeMutations && attributeMutations.size > 0) {
     const beforeAttributes = text;
@@ -156,7 +159,7 @@ export function applySourceLineMutations(
   if (positionals && positionals.size > 0) {
     const beforePositionals = text;
     rounded ??= new Map();
-    text = applyPositionalMutations(text, positionals, workingType, sourceSchema, onRejected, rounded, countSchema);
+    text = applyPositionalMutations(text, positionals, workingType, sourceSchema, onRejected, rounded, countSchema, { view: mutationView, id: expressId });
     positional = text !== beforePositionals;
   }
   refuseUnwritable(rounded);
@@ -343,6 +346,7 @@ function applyPositionalMutations(
   onRejected: OnRejected | undefined,
   rounded: RoundedSlots,
   countSchema: IfcSchemaVersion | undefined,
+  source: { view: MutablePropertyView | null; id: number },
 ): string {
   const frame = stepRecordFrame(entityText);
   if (frame === null) return entityText;
@@ -356,16 +360,14 @@ function applyPositionalMutations(
   let changed = false;
   for (const [index, value] of positionals) {
     if (index < 0 || index >= args.length) continue;
-    let rejected: { value: unknown } | undefined;
+    let rejected: string | undefined;
     const serialized = noteSlot(rounded, index, (note) =>
-      serializePositionalOverride(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema, (bad) => { rejected = { value: bad }; }));
-    if (serialized === null) {
-      if (rejected) {
-        names ??= schemaAttributeNames(entityType, schemaVersion);
-        onRejected?.(names[index] ?? String(index), notANumber(rejected.value, realSlots.has(index)));
-      }
-      continue;
+      serializePositionalOverride(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema, (reason) => { rejected = reason; }, source));
+    if (rejected) {
+      names ??= schemaAttributeNames(entityType, schemaVersion);
+      onRejected?.(names[index] ?? String(index), rejected);
     }
+    if (serialized === null) continue;
     args[index] = serialized;
     changed = true;
   }

@@ -479,6 +479,9 @@ ifc-lite export model.ifc --format usd --out model.usda
 # Phone-ready USDZ (.usdz) — uncompressed 64-byte-aligned Y-up package with textures
 ifc-lite export model.ifc --format usdz --units centimeters --out model.usdz
 
+# Radiance daylight simulation bundle (directory or .zip with .rad, sky.rad, .pts, .rif)
+ifc-lite export model.ifc --format radiance --latitude 47.3769 --longitude 8.5417 --date 2026-06-21T12:00:00Z --out daylight.zip
+
 # CityJSON 2.0 (.city.json) or CityJSONSeq (.city.jsonl) — buildings for city models / GIS,
 # in the model's EPSG CRS when its IfcMapConversion resolves (whole model)
 ifc-lite export model.ifc --format cityjson --out model.city.json
@@ -498,7 +501,7 @@ ifc-lite export model.ifc --format csv --out walls.csv
 
 | Flag | Description |
 |------|-------------|
-| `--format <fmt>` | `csv`, `json`, `ifc`, `obj`, `gltf`, `glb`, `jsonld`, `step`, `ifcx`, `usd`, `usdz`, `3dm`, `hbjson`, `dfjson`, `cityjson`, `cityjsonseq`, or `geoparquet` |
+| `--format <fmt>` | `csv`, `json`, `ifc`, `obj`, `gltf`, `glb`, `jsonld`, `step`, `ifcx`, `usd`, `usdz`, `radiance`, `3dm`, `hbjson`, `dfjson`, `cityjson`, `cityjsonseq`, or `geoparquet` |
 | `--type <T>` | Filter entities by type |
 | `--where <filter>` | Property filter: `PsetName.PropName=Value` |
 | `--storey <name>` | Filter to elements in a storey |
@@ -513,7 +516,10 @@ ifc-lite export model.ifc --format csv --out walls.csv
 | `--blocks-only` | `cityjson`/`cityjsonseq`: buildings as LoD0/LoD1 only; rooms and elements keep their attributes but no geometry |
 | `--name-by-global-id` | `gltf`/`glb`: make each element one node named by its `GlobalId`, with its mesh parts as children |
 | `--units`, `--up-axis`, `--no-center`, `--no-textures` | `usdz`: output units (`centimeters`/`meters`), vertical axis (`Y`/`Z`), disable origin centering, or omit embedded textures |
-| `--out <file>` | Write to file instead of stdout |
+| `--latitude`, `--longitude`, `--elevation`, `--date`, `--sky`, `--north`, `--ground-reflectance` | `radiance`: site coordinates, elevation (m), UTC/offset ISO-8601 timestamp, sky (`cie-clear`/`cie-overcast`/`uniform`), True North offset, and ground reflectance (default 0.2) |
+| `--turbidity`, `--horizontal-illuminance` | `radiance`: Linke turbidity of `cie-clear` on the original Kasten scale (1.5 to 8.5, default 3; warns outside 2.01 to 5.56, a range derived from the aerosol limit of Molineaux et al. 1995); horizontal illuminance in lux, required for `uniform` |
+| `--workplane-height`, `--grid-spacing`, `--wall-offset`, `--glazing-transmittance` | `radiance`: per-space `.pts` sensor grid geometry and default glazing visual transmittance |
+| `--out <file>` | Write to file (or directory for `--format radiance`) instead of stdout |
 
 The CityJSON mapping, LoD claims and georeferencing rules are in the
 [exporting guide](exporting.md#cityjson-export); the GeoParquet columns and CRS
@@ -1241,6 +1247,26 @@ Converting STEP to `--schema IFC5` emits an IFCX (JSON) document with native IFC
 
 Native `.ifcx` documents (without STEP provenance) convert to schema-valid IFC4 STEP (`IfcProject`, spatial hierarchy, concrete IFC4 elements, native `IfcTriangulatedFaceSet` meshes, styles, materials, and properties) with a structured `IfcLite_IfcxDocument` property set referencing those native meshes so converting back to `--schema IFC5` restores the original IFCX losslessly.
 
+For native IFCX, choose `--ifcx-mode products` when the receiving application needs IFC product types, ports and typed properties. Both flag forms work.
+
+```bash
+ifc-lite convert products.ifcx --schema IFC4 --ifcx-mode products --out products.ifc
+ifc-lite convert products.ifcx --schema IFC4X3 --ifcx-mode=products --out products-4x3.ifc --json
+```
+
+| Mode | What the IFC file contains | Can you restore the original IFCX? |
+|------|----------------------------|------------------------------------|
+| `embed` (default) | The IFCX document, including product types and ports that remain inside the document | Yes |
+| `products` | IFC4 or IFC4X3 entities for product types, occurrences, shared geometry, ports, materials, classifications, catalogue data and typed properties | No |
+
+The [product writer](exporting.md#ifcx-with-parametric-products-to-ifc4-or-ifc43) uses the geometry stored in [ifcx-param](https://www.npmjs.com/package/ifcx-param) files. It reports omissions such as colours, georeferencing and openings on stderr or in the JSON `warnings` array. Each warning gives the node path. The prefix `dropped` means a whole node was omitted, `loss` means a detail changed or was omitted, and `notice` gives additional information.
+
+Product export uses the stored triangles by default. To evaluate the embedded definitions and write extrusions and revolutions, add `--ifcx-geometry solids`. When a representation needs a boolean operation or a supplied mesh, the writer keeps its stored triangles and reports why. A source hash mismatch excludes the occurrence from the file.
+
+```bash
+ifc-lite convert products.ifcx --schema IFC4X3 --ifcx-mode products --ifcx-geometry solids --out solids.ifc
+```
+
 Handles entity type mapping automatically (e.g., `IfcWallStandardCase` → `IfcWall` when upgrading from IFC2X3 to IFC4). An IFC4X3 target is declared as `FILE_SCHEMA(('IFC4X3_ADD2'))`, the ISO 16739-1:2024 identifier for the layouts ifc-lite writes (see [which schema identifier is written](exporting.md#which-schema-identifier-is-written)).
 
 **Flags:**
@@ -1248,6 +1274,8 @@ Handles entity type mapping automatically (e.g., `IfcWallStandardCase` → `IfcW
 | Flag | Description |
 |------|-------------|
 | `--schema <ver>` | Target schema: `IFC2X3`, `IFC4`, `IFC4X3`, `IFC5` (required for IFC/IFCX; optional for AGS 4 files, which default to `IFC4X3`) |
+| `--ifcx-mode <mode>` | For an IFCX file to IFC: `embed` (default) or `products` |
+| `--ifcx-geometry <geometry>` | With `--ifcx-mode products`, choose `stored` (default) or `solids` |
 | `--crs <name>` | AGS 4 only: override or supply `IfcProjectedCRS.Name` (e.g. `EPSG:27700`) |
 | `--diameter <m>` | AGS 4 only: default borehole diameter in metres when `HDIA` is absent (default `0.15`) |
 | `--no-rebase` | AGS 4 only: keep raw map Eastings/Northings on borehole placements instead of rebasing into `IfcMapConversion` |
@@ -1433,6 +1461,9 @@ ifc-lite validate model.ifc
 ifc-lite validate model.ifc --json
 ifc-lite validate model.ifc --express
 ifc-lite validate model.ifc --express --json
+ifc-lite validate model.ifc --verified --rattle-bin ./rattle/bin --json
+ifc-lite validate model.ifc --verified --rattle-bin ./rattle/bin --rattle-verify-sums ./rattle/bin/SHA256SUMS --json
+ifc-lite validate model.ifc --verified --rattle-docker ghcr.io/ltplus-ag/ifc-lite-rattle:latest --json
 ```
 
 Checks:
@@ -1464,20 +1495,62 @@ Without `--express`, `@ifc-lite/validate` is not imported or run, keeping the de
 
 Under `--express`, the original declared `FILE_SCHEMA` identifier is preserved in `schema` (and `express.schemaIdentifiers`), rather than replaced by a parser fallback. The `--json` output adds an `express` object carrying `status` (`valid`, `invalid`, `unsupported`, `not-evaluated`, or `error`), `valid`, `schema` (the bundled EXPRESS table name, `'unsupported'`, or `null` on runtime error), `schemaIdentifiers`, optional `schemaNote`, complete `findings` and `notEvaluated` arrays, `stats`, and optional `error`. Top-level `issues` (and human-readable text output) surface up to 50 EXPRESS findings (prioritizing `evaluation_error` findings) and up to 50 unevaluated rules plus a rollup issue when more exist, keeping text output bounded and preventing duplicate bloat while `express.findings` and `express.notEvaluated` remain complete in `--json`.
 
+With `--verified`, `validate` runs the formally verified Rattle programs on the same STEP bytes. They run natively on Linux x64 and cross-platform on macOS and Windows via Docker / WSL2 (`--rattle-docker <image>` or `IFC_LITE_RATTLE_DOCKER`, invoking `docker run --rm -i --network=none --read-only --platform=linux/amd64`). For native Linux x64 execution, the CLI looks in `--rattle-bin`, then `IFC_LITE_RATTLE_BIN`, then the optional `@ifc-lite/rattle-linux-x64` package, then `~/.cache/ifc-lite/rattle-bin`. Pass `--rattle-verify-sums <SHA256SUMS>` to verify every binary and bundle against a pinned `SHA256SUMS` manifest before execution. If the engine is missing the command exits `2`; `--fallback` runs the `--express` checks instead and marks the result as not verified (checksum or runtime errors are never hidden by `--fallback`).
+
+| Verified check | IFC4, IFC4X3 | IFC2X3 |
+|---|---|---|
+| STEP syntax, instance ids and references | yes | yes |
+| Attribute count, abstract entities, mandatory and derived attributes, sign rules, `GlobalId` form | yes | with `--rattle-schema IFC2X3_TC1.exp` |
+| `IfcShapeModel.WR11`, `INVERSE` and `UNIQUE` rules | yes | no |
+| Entity `WHERE` rules with a compiled program (651 of 652 in IFC4, 752 of 752 in IFC4X3) | with `ifc-where` and its bundle | no |
+| Attribute types: reference targets, scalars, enumerations, `SELECT` values, aggregates | with `ifc-type` and its bundle | no |
+| `IfcSingleProjectInstance` | yes | yes |
+| `IfcLocalPlacement` chains, composed exactly | yes | yes |
+
+The `--json` output adds a `verified` object with `status`, `findings`, `notEvaluated` and an `attestation`: the SHA-256 of the checked bytes and of each program, the state of each check, row counts, placement totals and `notCovered`, the rules this engine does not check. Rattle findings in `issues` have `source: "rattle"` and a `span` of byte offsets into the checked file. The proofs cover each program from input bytes to report. Starting the programs and naming their numbered rules is ordinary TypeScript.
+
+The bundles (`ifc4.wherebin`, `ifc4.where.json`, `ifc4.typebin` and their `ifc4x3` counterparts) belong in the same directory as the programs. If one is missing, the other checks still run and `attestation.checks` marks `entity-where` or `attribute-type` as `not-installed`. That does not change the exit code, so check it before relying on a valid result.
+
 Exit codes:
 
 - `0` — valid (all requested checks passed; under `--express`, the schema was supported and all rules evaluated cleanly)
 - `1` — invalid (structural and/or EXPRESS findings) or CLI usage error
-- `2` — under `--express`, validation could not run or evaluate completely (unreadable/non-STEP/truncated/unparseable input, unsupported or missing `FILE_SCHEMA`, unevaluated rules or `evaluation_error` findings, or a runtime validator error)
+- `2` — under `--express`, validation could not run or evaluate completely (unreadable/non-STEP/truncated/unparseable input, unsupported or missing `FILE_SCHEMA`, unevaluated rules or `evaluation_error` findings, or a runtime validator error); under `--verified`, also when the programs are missing without `--fallback`, fail, or leave a check undecided
 
 **Flags:**
 
 | Flag | Description |
 |------|-------------|
 | `--express` | Also run EXPRESS schema validation via `@ifc-lite/validate` |
+| `--verified` | Also run the formally verified Rattle engine (native Linux x64 or via `--rattle-docker`) |
+| `--rattle-bin <dir>` | Directory with the verified Linux x64 programs |
+| `--rattle-docker <image>` | Run the verified Linux x64 programs in an isolated Docker container (`--network=none --read-only --platform=linux/amd64`) |
+| `--rattle-verify-sums <file>` | Pin and verify Rattle binaries and bundles against a `SHA256SUMS` manifest before executing |
+| `--rattle-schema <file.exp>` | EXPRESS schema for the field checks; IFC2X3 needs `IFC2X3_TC1.exp` |
+| `--fallback` | Run the `--express` checks when the verified programs are missing |
 | `--json` | Full report as JSON |
 
 ---
+
+### `verify-receipt` - Verify a Signed Receipt
+
+Check that a receipt from [certify.ifclite.dev](https://certify.ifclite.dev) is genuine and belongs to your file:
+
+```bash
+ifc-lite verify-receipt model.receipt.json model.ifc
+ifc-lite verify-receipt model.receipt.json model.ifc --json
+ifc-lite verify-receipt model.receipt.json model.ifc --pubkey ifc-certify-keys.json
+```
+
+The command hashes the file on your computer and sends nothing. Without `--pubkey` it downloads the public keys, and only from `certify.ifclite.dev` or `certify.ifclite.com`. With `--pubkey` it works offline and accepts any issuer whose key you pass. The value is a file or a key: PEM, JWK, a key set or base64url.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | The receipt is genuine and is about this exact file |
+| `1` | The receipt was changed, has another signer, or is about another file |
+| `2` | No answer: a file cannot be read, the keys cannot be loaded, or the command is wrong |
+
+Exit code `0` does not mean that the model passed. Read the verdict in the output: `pass`, `fail`, `incomplete` or `unsupported`.
 
 ### `bsdd` — buildingSMART Data Dictionary
 
@@ -1795,6 +1868,105 @@ input. File size usually drops on tessellation-heavy models (scans, CAD
 imports), but small parametric models can GROW in bytes, since verbose
 explicit tessellation replaces compact swept solids. Check the reported
 `trianglesBefore`/`trianglesAfter` and output size for your workload.
+
+### `param` - Catalogues for parametric definitions
+
+`param import-etim` turns the products of an ETIM xChange V2.0 file into the rows of a data package
+for a parametric definition ([ifcx-param](https://github.com/LTplus-AG/ifcx-param)). It has not been
+tested on real manufacturer data, so check every row against the data sheet.
+
+```bash
+ifc-lite param import-etim catalogue.json \
+  --definition reference/duct-valve.json --profile reference/profiles/duct-valve.json \
+  --id example.com/air/valve --uri https://example.com/valve.json --namespace com.example \
+  --definition-licence Apache-2.0 --licence LicenseRef-Example --output-grant ifcx-param-output-1.0 \
+  --package-version 2026.1.0 --accept inlet --answers answers.json --out valve/
+```
+
+The definition gives the shape, and the profile says which ETIM feature fills which input. Both are in
+the `reference` folder of ifcx-param for three classes, a vehicle charger (MC000481), a non-return
+valve for a round duct (MC000092) and an expansion vessel (MC000037). `--out` receives the maker's
+copy of the definition, the data package and `import-report.json`. Each file is replaced atomically.
+If a later write fails, the error lists the files already written. Without `--out`, the report previews
+the package and lists zero rows written. An explicit `--answers` file can still be updated.
+
+| Option | Description |
+|--------|-------------|
+| `--definition <file>`, `--profile <file>` | The definition and the importer profile of its ETIM class (required) |
+| `--package-version <v>` | Version of the data package (required) |
+| `--licence <spdx>`, `--output-grant <id>` | Licence of the data package and the grant for evaluated output (required, no default: only the maker can give them) |
+| `--id`, `--uri`, `--namespace`, `--definition-licence` | Make a copy of a reference definition for the maker: its id, where it will be published, the namespace of its property keys and its licence. Supply all four or use the maker's own definition without them |
+| `--maker <name>` | The maker to import when the file has several |
+| `--accept <id,...>` | Accept a reading that ETIM does not settle |
+| `--answers <file>` | Remember accepted readings for each maker and class, and use those in the file |
+| `--row-ids <file>` | JSON object of product number to row id, for numbers that give no id or the same one |
+| `--split-by <input or feature>` | Write one package for each value of an input of the definition, or of an ETIM feature: `EF000040` of the product class, `EF000040@0` of port 0 of the modelling class |
+| `--part <value=name,...>` | Name the part of a value, such as `EV000460=stainless-steel`. Repeatable |
+| `--previous <file,...>` | The packages of the last release. A row that was in another part is refused |
+| `--out <dir>` | Write the files there. Without it nothing is written but the file of `--answers` |
+| `--json` | Print the report as JSON |
+
+- **A row is written whole or not at all.** An unknown value code, a missing size, a second product with
+  the same number or a failing check of the definition refuses the row. The report lists what was
+  refused, changed or left out, with the place in the file. It reserves one of the 1,000 notes per product
+  for a successor. A product that needs more than 999 other notes is refused. Other products can still
+  be written. If the report cannot list all changes to the products to be written, the import stops
+  before writing and identifies the product that exceeded the overall budget of 500,000 notes.
+- **The file has to fit the schema.** A member that ETIM xChange V2.0 does not know refuses the product
+  it is in, or the whole file when it is outside a product.
+- **One classification of the class.** A product that is classified twice in it is refused, also when both
+  say the same. Its other classifications are in the report and are not read.
+- **One package holds up to 10,000 rows and 4 MiB**, about 5,000 to 8,000 products. `--split-by` parts a
+  larger catalogue. With `--id example.com/air/valve --split-by diameter`, the valves of 180 mm are in the package
+  `example.com/air/valve-catalog/180`, in the file `valve-catalog.180.json`. The value goes into the id as it
+  is, which takes small letters, digits and `-`. Name the part of any other value, such as `455.5` or an ETIM value
+  code, with `--part EV000460=stainless-steel`; without a name its rows are refused. Values with one name go into
+  one package. A name may not be another value of the file, unless that one is named too (`11=11`). A part that is still too large stops the import, which never cuts by the number of rows.
+- **A row keeps its part.** Planning files name the package of a row, so choose an input or a feature that never
+  changes for a product, repeat the names of `--part`, which are under `split` in the report, and give the last
+  release with `--previous`. A part with another name counts as another part. If a row has to move, keep it in the
+  earlier package as discontinued, with the successor `<package id>#<row>`, and give that package with
+  `--previous`. The import does not write the earlier row again. Its report lists every row and package of the last
+  release that is not written, under `previous`, and you decide which products are discontinued.
+- **Open questions.** ETIM does not say, for example, which end of a non-return valve is the inlet. The
+  import refuses the rows and names the reading. Pass its id to `--accept` to confirm it.
+- **A second import** for the same maker takes the maker's definition as `--definition`, without `--id`.
+  A maker with another reading, such as port 2 as the inlet, changes the definition and the profile.
+
+`param batch` writes the rows of a data package as products in an IFCX file. A split catalogue takes one run for
+each of its packages. Each row gives a type and
+one placed object with its geometry, side by side. The definition and the package are in the file, so it
+needs nothing from outside.
+
+```bash
+ifc-lite param batch valve/valve.json --package valve/valve-catalog.json --out valves.ifcx
+```
+
+| Option | Description |
+|--------|-------------|
+| `--package <file>` | The data package of the definition (required) |
+| `--rows <id,...>` | Write only these rows |
+| `--out <file.ifcx>` | The file. Without it nothing is written |
+| `--report <file>` | Write the report as JSON to a file |
+| `--json` | Print the report as JSON |
+
+A row that does not evaluate or cannot be meshed is refused and reported, and the others are written.
+A package with a fault, such as a value outside its range, is refused whole, also when `--rows` names only
+other rows. The report lists the checks that only warn for each row.
+
+A file splits at 2 million points or 500,000,000 UTF-8 bytes including its final newline.
+A single row must fit the byte limit. Each completed part replaces its destination atomically.
+If a later write fails, the error lists the completed paths. More rows go on in `valves.part2.ifcx`, `valves.part3.ifcx` and so
+on. Each file is complete, and the parts of one run stand beside each other when they are loaded together;
+the files of two runs overlap. A material comes from the row or from the default of the definition. The
+command supports definitions of ifcx-param 1.0 without nested products, slots, supplied meshes, lookup
+packages, a context or inputs that each occurrence sets, and refuses any other by name.
+
+Both commands refuse a definition or package with a `displayUnit` that does not fit its value, such as `kg` for a
+length.
+
+Both commands return `0` when every row was accepted, `1` when at least one was refused and `2`
+for an input or output error.
 
 ### `gym` - Reset/Step/Reward Environment Loop
 
@@ -2209,7 +2381,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `query` | Query entities by type/properties/quantities |
 | `structural` | Read analysis models, members, connections, loads, reactions and physical links |
 | `props` | All properties for a single entity |
-| `export` | Export data / geometry / energy / city model |
+| `export` | Export data / geometry / daylight / energy / city model |
 | `schedule` | Tabular schedule of one class (csv/json/md/html) or IFC 4D task schedule report |
 | `diagnose-geometry` | CSG / opening diagnostics (failures, classification) |
 | `extract-entities` | Isolate entities into a small, viewable standalone IFC |
@@ -2229,6 +2401,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `git-setup` | Print (or with --write, apply) Git .gitattributes & diff.ifc.command setup for .ifc files |
 | `rekey` | Carry a table keyed on old element keys across a revision |
 | `validate` | Structural validation checks (--express: IFC EXPRESS schema rules) |
+| `verify-receipt` | Check a signed receipt of certify.ifclite.dev against the IFC file (exit 0 genuine / 1 not genuine / 2 no answer) |
 | `bsdd` | buildingSMART Data Dictionary lookup |
 | `stats` | Model KPIs and health check (areas m2, volumes m3, in SI; unreadable units left out) |
 | `lca` | Life cycle assessment (GWP, UBP, primary energy) via KBOB from lcadata.ch |
@@ -2247,6 +2420,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `ext` | Manage IFClite extensions: validate, init, keygen, pack, sign, verify, test, capabilities ("ext --help") |
 | `layer` | Layered change tracking over a local store (.ifc-lite/) |
 | `ref` | Manage named refs in the layer store |
+| `param` | Rows of a data package for a parametric definition (ifcx-param) as products in IFCX files ("param --help") |
 | `oci` | Publish an IFC file to an OCI registry (any model argument may also be oci://...) |
 | `gym` | reset/step/reward environment loop (JSONL over stdin/stdout) |
 | `delivery` | Repeatable delivery check (structural + IDS + rule sets) from a saved recipe |

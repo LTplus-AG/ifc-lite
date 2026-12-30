@@ -14,12 +14,15 @@ interface Opinions {
   inherits: Record<string, string>;
 }
 const own = new WeakMap<object, Opinions>();
+const ownNulls = new WeakMap<object, Set<string>>();
 const renderMasks = new WeakMap<ComposedNode, Set<string>>();
 const maskedInputs = new WeakMap<ComposedNode, Set<string>>();
 export function rememberOwn(node: object, pre: {
   attributes: Record<string, unknown>;
   inherits: Record<string, string | null>;
 }) {
+  const nulls = Object.entries(pre.attributes).filter(([, value]) => value === null).map(([key]) => key);
+  if (nulls.length) ownNulls.set(node, new Set(nulls));
   const edges = Object.entries(pre.inherits).filter((e): e is [string, string] => !!e[1]);
   if (!edges.length && !Object.hasOwn(pre.attributes, PARAM_BAKED)) return;
   own.set(node, {
@@ -30,6 +33,10 @@ export function rememberOwn(node: object, pre: {
 /** The node's own opinions before composition. A node that neither inherits nor carries a bake marker has no record. */
 export function ownOpinions(node: ComposedNode): Readonly<Opinions> | undefined {
   return own.get(node);
+}
+/** Attribute keys the node removes itself with `null`, which composition omits from `attributes`. */
+export function ownNullMasks(node: ComposedNode): ReadonlySet<string> | undefined {
+  return ownNulls.get(node);
 }
 /** Keys the node states itself. Without a record every composed attribute is its own. */
 export function ownKeys(node: ComposedNode): Pick<ReadonlySet<string>, 'has'> {
@@ -52,6 +59,20 @@ export function transferOwn(source: object, target: ComposedNode, removed?: Set<
   }
   const opinions = own.get(source);
   if (opinions) own.set(target, opinions);
+  const nulls = ownNulls.get(source);
+  if (nulls) ownNulls.set(target, nulls);
+}
+
+/** A retained source supplies values, never its child graph. Keep the composition evidence keyed by node identity. */
+export function retainedSource(source: ComposedNode): ComposedNode {
+  const node = { ...source, children: new Map<string, ComposedNode>() };
+  transferOwn(source, node);
+  const inputs = maskedInputs.get(source);
+  const presentation = renderMasks.get(source);
+  if (inputs) maskedInputs.set(node, inputs);
+  if (presentation) renderMasks.set(node, presentation);
+  if (missingReferences.has(source)) missingReferences.add(node);
+  return node;
 }
 
 export const MAX_CARRIER_WORK = 65_536;
@@ -149,13 +170,19 @@ export function bakedPath(digest: string) {
   return uuidV5(IDENTITY_NAMESPACE, 'baked/' + digest);
 }
 
-function verifiedDependencies(dependencies: Record<string, unknown> | undefined) {
+/** Whether the definition's digest covers everything a record says it was made from: `packages` are its pins by table. */
+function verifiedDependencies(dependencies: Record<string, unknown> | undefined, tables: Record<string, unknown> | undefined) {
   if (!dependencies?.definition || !paramRecord(dependencies.uses) || !paramRecord(dependencies.packages)) return false;
   for (const [key, value] of Object.entries(dependencies)) {
     if (key === 'definition') continue;
     if (!['uses', 'packages', 'meshes'].includes(key)) return false;
     const entries = paramRecord(value);
-    if (!entries || Object.keys(entries).length) return false;
+    if (!entries) return false;
+    for (const [name, digest] of Object.entries(entries)) {
+      if (key !== 'packages' || !tables || !Object.hasOwn(tables, name)) return false;
+      const table = paramRecord(tables[name]);
+      if (typeof table?.package !== 'string' || table.digest !== digest) return false;
+    }
   }
   return true;
 }
@@ -177,12 +204,13 @@ export function matchesProfile(outputs: readonly string[], profile: BakeProfile)
 
 /** Compare a stamp whose baked nodes `checkBakedNodes` has verified with the pin and the effective profile. */
 export function compareStamp(
-  stamp: Record<string, unknown>, pin: string, profile: BakeProfile, emptyOutput: boolean,
+  stamp: Record<string, unknown>, pin: string, tables: Record<string, unknown> | undefined, profile: BakeProfile, emptyOutput: boolean,
 ): { stale?: 'dependencies' | 'profile'; unverified: boolean } {
   const dependencies = paramRecord(stamp.dependencies);
   if (dependencies && dependencies.definition !== undefined && dependencies.definition !== pin)
     return { stale: 'dependencies', unverified: false };
   const changed = emptyOutput || !matchesProfile(Object.keys(paramRecord(stamp.outputDigest) ?? {}), profile);
-  // An unversioned stamp, or one naming documents this reader does not resolve, is only partly checked.
-  return { stale: changed ? 'profile' : undefined, unverified: stamp.language === undefined || !verifiedDependencies(dependencies) };
+  // A stamp that lacks a member, or names documents this reader does not resolve, is only partly checked.
+  return { stale: changed ? 'profile' : undefined,
+    unverified: ['language', 'sourceHash', 'evaluator'].some(name => stamp[name] === undefined) || !verifiedDependencies(dependencies, tables) };
 }

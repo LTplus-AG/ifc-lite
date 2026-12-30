@@ -9,6 +9,7 @@ mod citygml;
 mod citygml_attributes;
 mod citygml_geometry;
 mod citygml_lookup;
+mod decimals;
 mod height_grid;
 mod height_grid_seam;
 mod height_grid_strip;

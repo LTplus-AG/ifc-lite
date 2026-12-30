@@ -2,11 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { getEntitiesIfc2x3, getEntitiesIfc4Express, getEntitiesIfc4x3, type IfcAttributeValue } from '@ifc-lite/data';
+import type { IfcAttributeValue } from '@ifc-lite/data';
 import { carryIntegerDigits } from './decoded-step-kind.js';
+import { getSchemaRegistryForVersion, type SchemaVersionWithRegistry } from './generated/schema-registry-by-version.js';
 import { normalizeIfcTypeName, resolveAttributeNamesForSchema } from './ifc-schema.js';
+import { getCanonicalEntityName, type SchemaEntityNameSnapshot } from './schema-entity-name.js';
 import { schemaFromIdentifier } from './schema-family.js';
-import type { SchemaEntityNameSnapshot } from './schema-entity-name.js';
 
 /** Check a row up front and each aggregate before allocating its copy. The
  * returned check throws to refuse the row, or returns false to read that
@@ -53,32 +54,29 @@ export function retypedAttributes(
   return targetNames.map((name) => byName.get(name) ?? null);
 }
 
-type RetypeSchema = 'IFC2X3' | 'IFC4' | 'IFC4X3';
-let predefinedTypeMaps: Record<RetypeSchema, Map<string, readonly string[]>> | undefined;
-
-function getPredefinedTypeMaps(): Record<RetypeSchema, Map<string, readonly string[]>> {
-  if (predefinedTypeMaps === undefined) {
-    const build = (list: ReadonlyArray<{ name: string; predefinedTypes: readonly string[] }>) => {
-      const map = new Map<string, readonly string[]>();
-      for (const entity of list) map.set(entity.name.toUpperCase(), entity.predefinedTypes);
-      return map;
-    };
-    predefinedTypeMaps = {
-      IFC2X3: build(getEntitiesIfc2x3()),
-      IFC4: build(getEntitiesIfc4Express()),
-      IFC4X3: build(getEntitiesIfc4x3()),
-    };
-  }
-  return predefinedTypeMaps;
+function lookupSchemaPredefinedTypes(
+  schema: SchemaVersionWithRegistry,
+  type: string,
+  snapshot?: SchemaEntityNameSnapshot,
+): readonly string[] | undefined {
+  const registry = getSchemaRegistryForVersion(schema);
+  const canonical = getCanonicalEntityName(registry, type, snapshot);
+  if (canonical === undefined) return undefined;
+  const attr = registry.entities[canonical]?.allAttributes?.find((a) => a.name === 'PredefinedType');
+  if (attr === undefined || !Object.hasOwn(registry.enums, attr.type)) return [];
+  return registry.enums[attr.type];
 }
 
-function lookupPredefinedTypes(schemaVersion: string | undefined, type: string): readonly string[] | undefined {
+function lookupPredefinedTypes(
+  schemaVersion: string | undefined,
+  type: string,
+  snapshot?: SchemaEntityNameSnapshot,
+): readonly string[] | undefined {
   const detected = schemaVersion === undefined ? undefined : schemaFromIdentifier(schemaVersion);
-  const schema: RetypeSchema = detected === 'IFC2X3' ? 'IFC2X3'
+  const schema: SchemaVersionWithRegistry = detected === 'IFC2X3' ? 'IFC2X3'
     : detected === 'IFC4X3' || detected === 'IFC5' ? 'IFC4X3' : 'IFC4';
-  const upper = type.toUpperCase();
-  const maps = getPredefinedTypeMaps();
-  return maps[schema].get(upper) ?? maps.IFC4.get(upper);
+  return lookupSchemaPredefinedTypes(schema, type, snapshot)
+    ?? (schema === 'IFC4' ? undefined : lookupSchemaPredefinedTypes('IFC4', type, snapshot));
 }
 
 function enumSymbol(token: string): string | null {
@@ -100,15 +98,18 @@ function applyRetypePredefinedType(
   effectiveType: string,
   predefinedType: string | null | undefined,
   schemaVersion: string | undefined,
+  snapshot?: SchemaEntityNameSnapshot,
 ): void {
   const predefinedIdx = targetNames.indexOf('PredefinedType');
   if (predefinedIdx < 0) return;
-  const domain = lookupPredefinedTypes(schemaVersion, effectiveType);
+  const domain = lookupPredefinedTypes(schemaVersion, effectiveType, snapshot);
   if (!domain) return;
   while (attributes.length < targetNames.length) attributes.push(null);
   if (predefinedType != null && predefinedType !== '') {
     const sym = (enumSymbol(predefinedType) ?? predefinedType).trim().toUpperCase();
-    if (domain.includes(sym)) {
+    if (sym === '' || sym === '$' || sym === '*') {
+      attributes[predefinedIdx] = null;
+    } else if (domain.includes(sym)) {
       attributes[predefinedIdx] = `.${sym}.`;
     } else {
       attributes[predefinedIdx] = '.USERDEFINED.';
@@ -122,6 +123,22 @@ function applyRetypePredefinedType(
     const carried = typeof current === 'string' ? enumSymbol(current) : null;
     if (carried !== null && !domain.includes(carried)) attributes[predefinedIdx] = null;
   }
+}
+
+/** Whether export writes this edit of `PredefinedType` after a class change. It leaves out one the
+ * new class cannot hold, and then the class's choice or the source value stays (#15380). */
+function fitsRetypedClass(value: unknown, domain: readonly string[] | undefined): boolean {
+  if (!domain?.length || value === null || value === undefined) return true;
+  if (typeof value !== 'string') return false;
+  const symbol = (enumSymbol(value) ?? value).trim().toUpperCase();
+  return symbol === '' || symbol === '$' || symbol === '*' || domain.includes(symbol);
+}
+
+function normalizePositionalToken(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  const token = value.trim();
+  if (token === '$' || token === '*') return token;
+  return /^\.[A-Z0-9_]+\.$/i.test(token) ? token.toUpperCase() : value;
 }
 
 /**
@@ -149,16 +166,20 @@ export function resolveEffectiveEntityRecord(
       attributes = [...entity.attributes];
     } else {
       attributes = retypedAttributes(entity.type, entity.attributes, type, resolvedNames, schemaVersion, snapshot);
-      applyRetypePredefinedType(attributes, resolvedNames, type, edits.predefinedType, schemaVersion);
+      applyRetypePredefinedType(attributes, resolvedNames, type, edits.predefinedType, schemaVersion, snapshot);
     }
   } else {
     attributes = [...entity.attributes];
   }
+  const predefinedIdx = edits.retype ? names.indexOf('PredefinedType') : -1;
+  const domain = predefinedIdx < 0 ? undefined : lookupPredefinedTypes(schemaVersion, type);
   for (const [name, value] of edits.named) {
     const index = names.indexOf(name);
-    if (index >= 0) attributes[index] = value;
+    if (index >= 0 && (index !== predefinedIdx || fitsRetypedClass(value, domain))) attributes[index] = value;
   }
-  for (const [index, value] of edits.positional) attributes[index] = value;
+  for (const [index, value] of edits.positional) {
+    if (index !== predefinedIdx || fitsRetypedClass(value, domain)) attributes[index] = normalizePositionalToken(value);
+  }
   const checkArray = beforeMaterialize?.(attributes);
   return { type, attributes: literalReadValues(attributes, checkArray), names };
 }

@@ -29,7 +29,7 @@ pub struct TurnedWall {
 impl TurnedWall {
     /// Millimetre IFC4: one wall, one `IfcOpeningElement` per box, every solid
     /// extruded through the wall's thickness.
-    fn ifc(&self) -> String {
+    fn ifc(&self, rtc_m: [f64; 2]) -> String {
         let ([dx, dy], [x, y], [l, t, h]) = (self.run, self.at, self.size);
         let mut lines = vec![
             "#1=IFCCARTESIANPOINT((0.,0.,0.));".to_string(),
@@ -44,8 +44,20 @@ impl TurnedWall {
             format!("#10=IFCCARTESIANPOINT(({x:?},{y:?},0.));"),
             format!("#11=IFCDIRECTION(({dx:?},{dy:?},0.));"),
             "#12=IFCAXIS2PLACEMENT3D(#10,#2,#11);".to_string(),
-            "#13=IFCLOCALPLACEMENT($,#12);".to_string(),
         ];
+        if rtc_m == [0.0; 2] {
+            lines.push("#13=IFCLOCALPLACEMENT($,#12);".to_string());
+        } else {
+            // Building → storey → turned wall. IFC placements are in mm.
+            let [east, north] = rtc_m.map(|m| m * 1000.0);
+            lines.extend([
+                format!("#14=IFCCARTESIANPOINT(({east:?},{north:?},0.));"),
+                "#15=IFCAXIS2PLACEMENT3D(#14,#2,#3);".to_string(),
+                "#16=IFCLOCALPLACEMENT($,#15);".to_string(),
+                "#17=IFCLOCALPLACEMENT(#16,#5);".to_string(),
+                "#13=IFCLOCALPLACEMENT(#17,#12);".to_string(),
+            ]);
+        }
         let mut element = |id: u32, class: &str, placement: &str, [x0, x1, y0, y1, z0, z1]: Box6| {
             let (cx, cz, w, h, depth) = ((x0 + x1) / 2.0, (z0 + z1) / 2.0, x1 - x0, z1 - z0, y1 - y0);
             let [p, a, r, o, f, s, b, d] = [1, 2, 3, 4, 5, 6, 7, 8].map(|k| id + k);
@@ -77,12 +89,18 @@ impl TurnedWall {
     /// The wall as production cuts it, in world coordinates (m). `local_frame`
     /// stores it relative to its own origin, as the browser does.
     pub fn cut(&self, local_frame: bool) -> Mesh {
-        let content = self.ifc();
+        self.cut_with_rtc(local_frame, [0.0; 2])
+    }
+
+    pub fn cut_with_rtc(&self, local_frame: bool, rtc_m: [f64; 2]) -> Mesh {
+        let content = self.ifc(rtc_m);
         let voids = build_void_index_like_production(&content);
         assert_eq!(voids.get(&WALL).map(Vec::len), Some(self.openings.len()));
         let mut decoder = EntityDecoder::with_index(&content, build_entity_index(&content));
         let wall = decoder.decode_by_id(WALL).expect("decode the wall");
-        let mut mesh = GeometryRouter::with_scale_and_local_frame(0.001, local_frame)
+        let mut router = GeometryRouter::with_scale_and_local_frame(0.001, local_frame);
+        router.set_rtc_offset((rtc_m[0], rtc_m[1], 0.0));
+        let mut mesh = router
             .process_element_with_voids(&wall, &mut decoder, &voids)
             .expect("cut the wall");
         fold_origin(&mut mesh);

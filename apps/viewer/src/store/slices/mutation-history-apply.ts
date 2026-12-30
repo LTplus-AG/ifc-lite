@@ -20,12 +20,16 @@ import { authoredDataStore, syncAuthoredTreeEntry } from './authoredTreeEntry.js
 import { mirrorCreateEntityRedo, mirrorSourceEntityRestore } from './mutation-cost-undo.js';
 import { mayBeDrawn, stashAndPruneEntityMesh, restoreStashedEntityMesh } from './mutation-mesh-stash.js';
 import { readEffectiveEntity } from '@/lib/effective-entity';
+import { undoPropertyEdit } from './mutation-property-undo.js';
+import { deleteQuantityAgain, replayedRecord } from './mutation-quantity-alone.js';
 import { isTargetTombstoned } from './mutation-redo-remote-guard.js';
-import { moveElementMesh } from '@/lib/model-placement/move-element';
+import { moveElementMeshes } from '@/lib/model-placement/move-element';
 import { forgetReverted } from './mutation-inverse-registry.js';
+import { restoreHostedPath } from '@/lib/collab/room-hosted';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 import { toast } from '@/components/ui/toast';
 import { isUnmirroredMutation, mirrorHistoryStep } from './mutation-room-history.js';
+import { replayRoomMove } from './mutation-room-move.js';
 
 type Get = () => ViewerState;
 type Set = (partial: Partial<ViewerState> | ((s: ViewerState) => Partial<ViewerState>)) => void;
@@ -84,6 +88,10 @@ function reportUnreplayable(
   toast.error(translate(direction === 'undo' ? 'notices.edit.undoNotPossible' : 'notices.edit.redoNotPossible'));
 }
 
+/** The step of a sent deletion in a rebuilt model, or of one beside a peer's change, names the quantity itself, so that it leaves the rest of the set alone (#14874). */
+const deletesOneQuantity = ({ type, propName, oldValue, oldQuantityType }: Mutation): boolean =>
+  type === 'DELETE_QUANTITY' && propName !== undefined && typeof oldValue === 'number' && oldQuantityType !== undefined;
+
 /** A point, profile, placement or shape an add wrote has no GlobalId and no mesh, a relationship has a GlobalId and
  * no mesh: spare them the search through all meshes. */
 const mayHaveMesh = (added: NewEntity | null): boolean =>
@@ -92,15 +100,49 @@ const mayHaveMesh = (added: NewEntity | null): boolean =>
 /** Apply the inverse of `mutation` to `view` (one undo step, stacks untouched). A batch passes `stash` to collect the
  * records it takes back and stores them itself in one update: a store update per record is most of the cost. */
 export function applyUndoToView(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation, stash?: Map<string, NewEntity>): void {
-  if (mutation.type === 'SESSION_EDIT') return; // Its retained domain state follows the Undo head.
+  if (mutation.type === 'SESSION_EDIT') return replayRoomMove(get, set, modelId, mutation, 'undo'); // Other retained domain state follows the Undo head.
   // Apply inverse mutation (skipHistory=true); skip onto a peer-deleted entity (#5223, see mutation-redo-remote-guard.ts)
   if (isTargetTombstoned(view, mutation)) {
     set({ collabGeometryNotice: translate('notices.collab.historySkipped') });
     return;
   }
   // Named for the view's journal, which then need not find out what is undone or redone (#14640).
-  view.replayRecord(mutation, 'undo', () => writeUndo(get, set, modelId, view, mutation, stash));
+  const record = replayedRecord(mutation);
+  view.replayRecord(record, 'undo', () => writeUndo(get, set, modelId, view, record, stash));
   mirrorHistoryStep(get, set, modelId, mutation, 'undo');
+}
+
+/** Restore both edit slots. Older records only stored the previous class, so
+ * replay this element's earlier choices in journal order, ignoring undone edits. */
+function undoClassChoice(view: MutablePropertyView, row: Mutation): boolean {
+  const id = row.entityId, before = row.predefinedBefore;
+  const earlier = before ? [] : view.getMutationsForEntity(id);
+  const at = before ? 0 : earlier.findIndex(edit => edit.id === row.id);
+  if (at < 0) return false;
+  view.removeTypeMutation(id);
+  if (before?.type) view.setEntityType(id, before.type.newType, before.type.predefinedType, before.type.oldType, true);
+  // Also what the way back through the first class carried there from another slot (#15380).
+  view.removeAttributeMutation(id, 'PredefinedType');
+  if (before?.named) view.setAttribute(id, 'PredefinedType', before.named.value, before.named.oldValue, true);
+  if (before?.positional) view.setPositionalAttribute(id, before.positional.index, before.positional.value, true);
+  const displaced = row.displacedAttribute;
+  if (displaced && 'index' in displaced) view.setPositionalAttribute(id, displaced.index, displaced.value, true);
+  for (const edit of earlier.slice(0, at)) {
+    if (edit.undone) continue;
+    if (edit.type === 'UPDATE_ENTITY_TYPE' && edit.entityType) {
+      view.setEntityType(id, edit.entityType, edit.predefinedType, typeof edit.oldValue === 'string' ? edit.oldValue : undefined, true);
+    } else if (edit.type === 'UPDATE_ATTRIBUTE' && edit.attributeName === 'PredefinedType' && typeof edit.newValue === 'string') {
+      view.setAttribute(id, 'PredefinedType', edit.newValue, undefined, true);
+    }
+  }
+  // An edit can name the value it replaced though no other edit wrote it (#15337).
+  if (row.type === 'UPDATE_ATTRIBUTE' && typeof row.oldValue === 'string' && !displaced
+    && !(row.oldFromFile && row.oldValue.trim() === '$')
+    && !view.getEntityTypeMutation(id)?.predefinedType
+    && !view.getAttributeMutationsForEntity(id).some(({ name }) => name === 'PredefinedType')) {
+    view.setAttribute(id, 'PredefinedType', row.oldValue, undefined, true);
+  }
+  return true;
 }
 
 function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation, stash?: Map<string, NewEntity>): void {
@@ -108,21 +150,28 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     // A whole-set edit carries its set's overlay rows from right before (#5965).
     view.restoreSetOverlay(mutation.setOverlay.before);
   } else if (mutation.type === 'CREATE_PROPERTY' || mutation.type === 'UPDATE_PROPERTY' || mutation.type === 'DELETE_PROPERTY') {
-    replayPropertyMutation(view, mutation, 'undo', true);
+    undoPropertyEdit(view, mutation);
   } else if (mutation.type === 'CREATE_QUANTITY' && !mutation.propName) {
     // A whole set from a record without a snapshot.
     view.removeQuantityMutation(mutation.entityId, mutation.psetName!);
-  } else if (mutation.type === 'CREATE_QUANTITY' || mutation.type === 'UPDATE_QUANTITY') {
+  } else if (mutation.type === 'CREATE_QUANTITY' || mutation.type === 'UPDATE_QUANTITY' || deletesOneQuantity(mutation)) {
     replayQuantityMutation(view, mutation, 'undo', true);
+  } else if ((mutation.type === 'UPDATE_ENTITY_TYPE' || (mutation.type === 'UPDATE_ATTRIBUTE' && mutation.attributeName === 'PredefinedType'))
+    && undoClassChoice(view, mutation)) {
+    if (mutation.type === 'UPDATE_ENTITY_TYPE') syncTypeOverride(get, modelId, mutation.entityId);
   } else if (mutation.type === 'UPDATE_ATTRIBUTE') {
     if (mutation.attributeName) {
       const displaced = mutation.displacedAttribute;
       if (displaced && 'index' in displaced) {
         view.setPositionalAttribute(mutation.entityId, displaced.index, displaced.value, true);
-      } else if (mutation.oldValue !== undefined && mutation.oldValue !== null) {
-        view.setAttribute(mutation.entityId, mutation.attributeName, String(mutation.oldValue), undefined, true);
-      } else {
+      } else if (
+        mutation.oldValue === undefined
+        || mutation.oldValue === null
+        || (mutation.oldFromFile && typeof mutation.oldValue === 'string' && mutation.oldValue.trim() === '$')
+      ) {
         view.removeAttributeMutation(mutation.entityId, mutation.attributeName);
+      } else {
+        view.setAttribute(mutation.entityId, mutation.attributeName, String(mutation.oldValue), undefined, true);
       }
     }
   } else if (mutation.type === 'UPDATE_POSITIONAL_ATTRIBUTE') {
@@ -139,14 +188,17 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
       } else {
         view.setPositionalAttribute(mutation.entityId, index, (mutation.oldValue ?? null) as IfcAttributeValue, true);
       }
+      if (mutation.predefinedBefore?.type) {
+        const { newType, predefinedType, oldType } = mutation.predefinedBefore.type;
+        view.setEntityType(mutation.entityId, newType, predefinedType, oldType, true);
+      }
     }
     // If this mutation carried a mesh translation (gizmo / numeric
     // move), reverse it so the rendered mesh follows the undo.
     const meshMove = get().mutationMeshTranslations.get(mutation.id);
     if (meshMove) {
       const [x, y, z] = meshMove.rendererDelta;
-      moveElementMesh(get(), modelId, meshMove.globalId, [-x, -y, -z]);
-      for (const extraId of meshMove.extraGlobalIds ?? []) moveElementMesh(get(), modelId, extraId, [-x, -y, -z]);
+      moveElementMeshes(get(), modelId, [meshMove.globalId, ...(meshMove.extraGlobalIds ?? [])], [-x, -y, -z]);
     }
   } else if (mutation.type === 'CREATE_ENTITY') {
     // Undo of a create: stash the NewEntity payload so a subsequent redo
@@ -212,14 +264,15 @@ const sharesReplay = (state: ViewerState, modelId: string): boolean => Boolean(r
 
 /** Re-apply `mutation` to `view` (one redo step, stacks untouched). */
 export function applyRedoToView(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation): void {
-  if (mutation.type === 'SESSION_EDIT') return; // Revisit the retained domain state at the Redo head.
+  if (mutation.type === 'SESSION_EDIT') return replayRoomMove(get, set, modelId, mutation, 'redo'); // Revisit other retained domain state at the Redo head.
   // Re-apply mutation (skipHistory=true); same tombstone guard as undo() (#5223)
   if (isTargetTombstoned(view, mutation)) {
     set({ collabGeometryNotice: translate('notices.collab.historySkipped') });
     return;
   }
   // Named for the view's journal, which then need not find out what is undone or redone (#14640).
-  view.replayRecord(mutation, 'redo', () => writeRedo(get, set, modelId, view, mutation));
+  const record = replayedRecord(mutation);
+  view.replayRecord(record, 'redo', () => writeRedo(get, set, modelId, view, record));
   mirrorHistoryStep(get, set, modelId, mutation, 'redo');
 }
 
@@ -231,6 +284,8 @@ function writeRedo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     replayPropertyMutation(view, mutation, 'redo', true);
   } else if (mutation.type === 'CREATE_QUANTITY' || mutation.type === 'UPDATE_QUANTITY') {
     replayQuantityMutation(view, mutation, 'redo', true);
+  } else if (deletesOneQuantity(mutation)) {
+    deleteQuantityAgain(view, mutation.entityId, mutation.psetName!, mutation.propName!);
   } else if (mutation.type === 'UPDATE_ATTRIBUTE') {
     if (mutation.attributeName && mutation.newValue !== undefined) {
       // As the forward edit wrote it: a null is the attribute cleared, never the text 'null'.
@@ -246,27 +301,26 @@ function writeRedo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     // follows the redo — mirror of the undo reversal above.
     const meshMove = get().mutationMeshTranslations.get(mutation.id);
     if (meshMove) {
-      moveElementMesh(get(), modelId, meshMove.globalId, meshMove.rendererDelta);
-      for (const extraId of meshMove.extraGlobalIds ?? []) moveElementMesh(get(), modelId, extraId, meshMove.rendererDelta);
+      moveElementMeshes(get(), modelId, [meshMove.globalId, ...(meshMove.extraGlobalIds ?? [])], meshMove.rendererDelta);
     }
   } else if (mutation.type === 'CREATE_ENTITY') {
     const stashKey = `${modelId}:${mutation.entityId}`;
     const stashed = get().removedNewEntities.get(stashKey);
     // The undo left a part that something else uses; it is there already.
     if (view.hasNewEntity(mutation.entityId)) return;
+    const store = get().models.get(modelId)?.ifcDataStore;
+    // Rebuilt hosted rows have no overlay stash. Local Redo still works after leaving the room.
+    const hosted = !stashed && store?.sharedFile && restoreHostedPath(store, mutation);
     if (stashed) view.restoreNewEntity(stashed);
+    else if (hosted) view.restoreFromTombstone(mutation.entityId);
     try {
-      if (stashed && !isUnmirroredMutation(mutation) && sharesReplay(get(), modelId)) {
-        mirrorCreateEntityRedo(get(), modelId, stashed, get().removedMeshes.get(stashKey)?.meshes);
+      if (!isUnmirroredMutation(mutation) && sharesReplay(get(), modelId)) {
+        const meshes = get().removedMeshes.get(stashKey)?.meshes;
+        if (stashed) mirrorCreateEntityRedo(get(), modelId, stashed, meshes);
+        else if (hosted) mirrorSourceEntityRestore(get(), modelId, mutation.entityId, meshes ?? []);
       }
     } finally {
       if (stashed) syncAuthoredTreeEntry(get(), modelId, mutation.entityId, stashed, true);
-      // Source-buffer entities have no stash; the editor's deleteEntity
-      // call simply re-tombstoned them — which is exactly what we want
-      // here? No — for CREATE_ENTITY redo we want the entity to come back.
-      // Source-entity creates are not a real path; CREATE_ENTITY in this
-      // codebase only ever fires for overlay-added entities. Nothing to
-      // do if the stash is empty (means the redo is unreachable).
       // Bring the mesh back too, inverse of the undo handler's stash (#4925).
       restoreStashedEntityMesh(get, set, modelId, mutation.entityId);
     }

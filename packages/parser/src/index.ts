@@ -37,6 +37,7 @@ export {
   sourceBytesFromTransferable,
   compressSourceInPlace,
   sourceBlockStats,
+  sourceCandidateRefBlocks,
   EMPTY_SOURCE_BYTES,
 } from './source-bytes.js';
 export {
@@ -138,7 +139,7 @@ export { extractGeoreferenceCandidates, type GeoreferenceCandidates } from './ge
 export { isUnrepresentableNumericValue } from './attribute-helpers.js';
 export { relatingValue } from './relation-members.js';
 export { GEOREF_PSET_NAMES, georefPsetKey, georefPsetsInUse, isCountedValue, readEPSetMapConversion, type GeorefPsetKey } from './georef-epset.js';
-export { inferMapUnitScaleFromLabel } from './map-unit-label.js'; // the readers' MapUnit label table, for the exporter that writes one
+export { inferMapUnitScaleFromLabel, normalizeMapUnitName } from './map-unit-label.js'; // the readers' MapUnit label table, for the exporter that writes one
 export { extractGeoreferenceCandidatesOnDemand } from './on-demand-georeferencing.js';
 export { extractGeoreferencing, mapAxisPair, computeTransformMatrix, transformToWorld, transformToLocal, getCoordinateSystemDescription, computeAngleToGridNorth, type GeoreferenceInfo, type MapConversion, type ProjectedCRS } from './georef-extractor.js';
 export { extractClassifications, getClassificationsForElement, getClassificationCodeForElement, getClassificationPath, groupElementsByClassification, type ClassificationsData, type Classification, type ClassificationReference } from './classification-extractor.js';
@@ -302,7 +303,7 @@ export async function parseAuto(
   throw new Error('Unknown file format. Expected IFC (STEP) or IFCX (JSON).');
 }
 
-export { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-project-length-unit.js';
+export { findSourceProjectLengthUnit } from './source-project-length-unit.js';
 export { findFileUnit, readFileUnits, standardUnit, unitNameStatesScale, type FileUnit, type StandardUnit, type UnitRequest } from './named-units.js';
 export { editedQuantityUnit, quantityUnitNeed, unitChoices, type UnitChoice, type UnitChoices, type UnitNeed, type UnitScope } from './unit-choice.js';
 export { editsInSets, quantitySetsUnchanged, type QuantityUnitEdit } from './quantity-journal-match.js';

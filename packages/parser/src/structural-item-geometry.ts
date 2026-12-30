@@ -315,10 +315,15 @@ export class ItemGeometryReader {
       // An unreadable bound must not silently drop its region.
       if (rings.some((ring) => !ring)) return null;
       const found = faceRegionsOfOuterBounds(rings as Vec3[][]);
-      if (found) {
+      if (found && found.length > 0) {
         // The face's frame comes from its main region, so that is the largest one; a sliver first in the file would give none.
-        const areas = found.map((region) => ringArea(region.polygon));
-        const [first] = found.splice(areas.indexOf(Math.max(...areas)), 1);
+        let bestIdx = 0;
+        let bestArea = ringArea(found[0].polygon);
+        for (let i = 1; i < found.length; i++) {
+          const a = ringArea(found[i].polygon);
+          if (a > bestArea) { bestArea = a; bestIdx = i; }
+        }
+        const [first] = found.splice(bestIdx, 1);
         return { polygon: first.polygon, innerBounds: first.innerBounds, ...(found.length ? { regions: found } : {}) };
       }
       // Loops that do not share a plane are no regions of one face: read it as before, the first outer bound and openings.

@@ -11,11 +11,11 @@
  */
 
 import { resolve as translate } from '@/i18n/registry';
-import type { IfcxParseOptions, ParamDiagnostic } from '@ifc-lite/ifcx';
+import type { Evaluator, IfcxParseOptions, ParamDiagnostic } from '@ifc-lite/ifcx';
 import { toast } from '../../components/ui/toast.js';
 
-type ParamOptions = Required<Pick<IfcxParseOptions, 'evaluator' | 'onParamDiagnostic'>>;
-type SessionEvaluator = ParamOptions['evaluator'] & { dispose(): void };
+export type ParamOptions = Required<Pick<IfcxParseOptions, 'evaluator' | 'onParamDiagnostic' | 'retainParametric'>>;
+type SessionEvaluator = Required<ParamOptions['evaluator']> & { dispose(): void };
 type EvaluatorOptions = Parameters<typeof import('@ifc-lite/param-runtime').createIfcxEvaluator>[0];
 
 let session: Promise<SessionEvaluator> | undefined;
@@ -52,6 +52,14 @@ function sessionEvaluator(): Promise<SessionEvaluator> {
   return current;
 }
 
+/** The page's evaluator, whose chunk, worker and payload load with the first request. */
+export const ifcxParamEvaluator: Required<Evaluator> = {
+  evaluate: async (request) => (await sessionEvaluator()).evaluate(request),
+  release: (file) => {
+    void session?.then((evaluator) => evaluator.release(file), () => { /* swallow-ok: a failed import holds no file */ });
+  },
+};
+
 export interface IfcxParamEvaluationOptions {
   /** False once the load is no longer wanted (a newer load replaced it): stop evaluating and stay quiet. */
   isCurrent?: () => boolean;
@@ -64,8 +72,12 @@ export interface IfcxParamEvaluationOptions {
 const NOTIFIED = new Set<ParamDiagnostic['status']>(['failed', 'pending', 'stale', 'invalid']);
 /** A bake that matches its stamps and was not evaluated: the normal state of a current file. */
 const isMatching = ({ status, code }: ParamDiagnostic) => status === 'unverified' && code === undefined;
-const isNotified = ({ status, code }: ParamDiagnostic) =>
-  NOTIFIED.has(status) || ((status === 'unverified' || status === 'unresolved') && code !== undefined);
+/** What concerns the stored ports only is logged: the viewer shows nothing that uses them. */
+function isNotified({ status, code, pointer }: ParamDiagnostic): boolean {
+  if (code === 'portShape' || code === 'portDigest') return false;
+  if (status === 'unverified' && code === 'unverified' && pointer === '/ports') return false;
+  return NOTIFIED.has(status) || ((status === 'unverified' || status === 'unresolved') && code !== undefined);
+}
 const LISTED = 20;
 const CANCELLED = { status: 'pending', message: 'Evaluation was cancelled' } as const;
 
@@ -97,15 +109,15 @@ export async function withIfcxParamEvaluation<T>(
 ): Promise<T> {
   const diagnostics: ParamDiagnostic[] = [];
   const evaluator: ParamOptions['evaluator'] = {
-    // The chunk, worker and payload load on the first stale occurrence. A replaced load
-    // sends no further requests to the page's one worker and keeps its stored geometry.
+    // A replaced load sends no further requests to the page's one worker and keeps its stored geometry.
     evaluate: async (request) => {
       if (!isCurrent()) return CANCELLED;
       const evaluator = await sessionEvaluator();
       return isCurrent() ? evaluator.evaluate(request) : CANCELLED;
     },
+    release: ifcxParamEvaluator.release,
   };
-  const result = await parse({ evaluator, onParamDiagnostic: (d) => diagnostics.push(d) });
+  const result = await parse({ evaluator, onParamDiagnostic: (d) => diagnostics.push(d), retainParametric: true });
   if (!isCurrent()) return result;
   logDiagnostics(diagnostics.filter((d) => !isMatching(d)), (line) => console.warn(line));
   logDiagnostics(diagnostics.filter(isMatching), (line) => console.info(line));

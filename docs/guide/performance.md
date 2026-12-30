@@ -48,20 +48,20 @@ These numbers are stamped from the committed benchmark baseline so they cannot d
 <!-- BEGIN GENERATED: perf-numbers -->
 | Model | File size | Entities | Meshes | Total load | Recorded |
 |-------|-----------|----------|--------|-----------|----------|
-| AC20-FZK-Haus | 2.4 MB | 44,249 | 317 | 3.3 s | 2026-07-01 |
-| 01_Snowdon_Towers_Sample_Structural(1) | 8.3 MB | 147,142 | 17,380 | 3.7 s | 2026-07-01 |
+| AC20-FZK-Haus | 2.4 MB | 44,249 | 317 | 1.5 s | 2026-12-28 |
+| 01_Snowdon_Towers_Sample_Structural(1) | 8.3 MB | 147,142 | 17,380 | 2.9 s | 2026-12-28 |
 | ISSUE_053_20181220Holter_Tower_10 | 169.2 MB | 2,807,815 | 108,551 | 11.0 s | 2026-02-21 |
 | O-S1-BWK-BIM architectural - BIM bouwkundig | 326.8 MB | 4,411,807 | 39,146 | 11.9 s | 2026-02-21 |
 
-Source: `tests/benchmark/baseline.json`, the committed viewer-benchmark regression baseline. Rows recorded on 2026-07-01 come from the CI runner (GitHub Actions `ubuntu-latest`, headless Chrome + SwiftShader, production build); earlier rows are reference runs on faster local hardware, so the two groups are not directly comparable. Refresh with `pnpm docs:generate` after recording a new baseline.
+Source: `tests/benchmark/baseline.json`, the committed viewer-benchmark regression baseline. Rows recorded on 2026-12-28 come from the CI runner (GitHub Actions `ubuntu-latest`, headless Chrome + SwiftShader, production build); the other rows are reference runs on faster local hardware, so the two groups are not directly comparable. Refresh with `pnpm docs:generate` after recording a new baseline.
 <!-- END GENERATED: perf-numbers -->
 
-## Zero-Copy GPU Pipeline
+## WASM-to-GPU Transfer Pipeline
 
-The rendering pipeline avoids unnecessary memory copies between WASM and the GPU:
+The rendering pipeline minimizes unnecessary copies between WASM, workers, and the GPU:
 
-- **Direct WASM-to-WebGPU transfer**: Geometry buffers go straight from WASM linear memory to GPU buffers
-- Skipping the intermediate copies lowers peak memory and shortens the geometry-to-GPU path; the measured load times are in the [benchmark table](#viewer-benchmark-reference)
+- **Typed-array extraction and worker transfer**: WASM mesh getters copy geometry buffers into JS typed arrays (`Float32Array` / `Uint32Array`), which worker pools transfer to the main thread via `ArrayBuffer` transfer lists without extra copying
+- **Direct GPU buffer upload**: `@ifc-lite/renderer` uploads those buffers to WebGPU with `queue.writeBuffer` (a CPU-to-GPU copy, not a zero-copy mapping), and opt-in compact GPU records (`@ifc-lite/geometry/compact`) quantize flat vertices into 12-byte records to cut transfer and upload volume further; measured load times are in the [benchmark table](#viewer-benchmark-reference)
 
 ## On-Demand Property Extraction
 
@@ -143,7 +143,7 @@ For large files or team scenarios, the server processes everything in parallel a
 You can run the benchmarks on your own hardware. Fixtures are fetched on demand from a GitHub Release (see `tests/models/manifest.json`; the repo no longer uses Git LFS):
 
 ```bash
-pnpm --filter viewer build
+pnpm --filter @ifc-lite/viewer build
 node scripts/fixtures/fetch-fixtures.mjs "ara3d/AC20-FZK-Haus.ifc"
 VIEWER_BENCHMARK_FILES="tests/models/ara3d/AC20-FZK-Haus.ifc" pnpm test:benchmark:viewer
 ```
@@ -162,7 +162,7 @@ Some performance numbers are deterministic enough to block a merge on: byte size
 
 **Reading a ceiling.** Each entry has an `id`, the `metric` it measures, the `ceiling`, a `tolerance`, and `provenance` (the `main` commit and time it was measured at). An `exact` tolerance means any rise fails, which is used for structural counts. A `relative` tolerance of `0.005` allows up to 0.5% above the ceiling; the raw byte metrics use `0.001` (0.1%). That band is total slack, not a per-PR allowance: the ceiling does not move when a PR lands inside it, so several small rises still fail once together they cross it. When the check fails, the job summary (and a sticky PR comment) shows a table of every metric that moved, with ceiling, allowed maximum, measured value and the change.
 
-**Lowering is automatic.** `.github/workflows/perf-ratchet-lower.yml` rebuilds and measures `main` daily. The lowering target is the measurement multiplied by `1 + headroom`, rounded down to whole bytes for `unit: "bytes"`. Set the optional `headroom` field on a ceiling entry to a fraction from 0 up to (but excluding) 1. The default is `0.005` (0.5%) for byte metrics with relative tolerance. Exact-tolerance entries and other units, including instruction counts, default to zero. The job proposes a lower ceiling only if the target is below the current one and, for a relative metric, the drop clears the existing tolerance band. The first lowering from a ceiling set directly to a measurement requires `main` to shrink below that ceiling by about headroom plus tolerance. That is about 0.6% for the bundle metrics with 0.1% tolerance and the default headroom, or roughly 80 KB for `bundle/viewer-eager-js-bytes`; `bundle/engine-wasm-bytes` sets `headroom` to `0.01`, so its first lowering needs about 1.1%. Once a ceiling includes headroom, each further lowering with the same settings requires only a tolerance-sized drop from the previous measurement, subject to rounding. The judge still applies tolerance to the committed ceiling. After lowering with 0.5% headroom and 0.1% tolerance, growth of up to about 0.6% over the measured `main` fits. Larger jumps fail.
+**Lowering is automatic.** `.github/workflows/perf-ratchet-lower.yml` rebuilds and measures `main` daily. The lowering target is the measurement multiplied by `1 + headroom`, rounded down to whole bytes for `unit: "bytes"`. Set the optional `headroom` field on a ceiling entry to a fraction from 0 up to (but excluding) 1. The default is `0.005` (0.5%) for byte metrics with relative tolerance. Exact-tolerance entries and other units, including instruction counts, default to zero. The job proposes a lower ceiling only if the target is below the current one and, for a relative metric, the drop clears the existing tolerance band. The first lowering from a ceiling set directly to a measurement requires `main` to shrink below that ceiling by about headroom plus tolerance. That is about 0.6% for the bundle metrics with 0.1% tolerance and the default headroom; `bundle/engine-wasm-bytes` sets `headroom` to `0.01`, so its first lowering needs about 1.1%. Once a ceiling includes headroom, each further lowering with the same settings requires only a tolerance-sized drop from the previous measurement, subject to rounding. The judge still applies tolerance to the committed ceiling. After lowering with 0.5% headroom and 0.1% tolerance, growth of up to about 0.6% over the measured `main` fits. Larger jumps fail.
 
 The job opens or updates one PR listing the old and new ceilings. The PR references no issue because the `PERF_RATCHET_PAT` account is in `exemptLogins` in `scripts/issue-queue.config.json`. A ceiling's history is its `provenance` plus `git log -- tests/perf-ratchets`. If a later run qualifies no ceiling for lowering, it closes the open lowering PR. Ceiling changes batch normally. The queue checks the ceiling against the combined tree at the batch tip and bisects the batch if a check fails.
 
@@ -196,12 +196,12 @@ The eager file count and names remain in the byte metric’s diagnostic detail. 
 
 `tests/perf-ratchets/modelling-session.json` is not a gated family. It holds diagnostic authoring timings for #9296, which have no measurer in `scripts/perf-ratchet/`, so neither the PR job nor the daily lowering reads it. `node scripts/perf/modelling-session.mjs --check` checks its separate round-1 targets.
 
+### Cache write compression
+
+The viewer runs geometry cache compression in a browser module worker. SDK callers can enable the same behavior with `BinaryCacheWriter.write` option `compressGeometryChunksInWorker: true`; its default remains `false` for workerless environments. The cache format and compression rules are unchanged. A browser must bundle and permit the worker asset; worker failures reject the cache write. Cold-load qualification includes cache completion because off-main compression still consumes CPU.
+
 ## Further Reading
 
 - [Architecture Overview](../architecture/overview.md) for system design and data flow
 - [Rendering Guide](rendering.md) for WebGPU pipeline details
 - [Server Guide](server.md) for server-side processing and caching
-
-### Cache write compression
-
-The viewer runs geometry cache compression in a browser module worker. SDK callers can enable the same behavior with `BinaryCacheWriter.write` option `compressGeometryChunksInWorker: true`; its default remains `false` for workerless environments. The cache format and compression rules are unchanged. A browser must bundle and permit the worker asset; worker failures reject the cache write. Cold-load qualification includes cache completion because off-main compression still consumes CPU.

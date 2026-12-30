@@ -1,0 +1,11 @@
+--- a/rust/export/src/plan/add_geometry.rs
++++ b/rust/export/src/plan/add_geometry.rs
+@@ -65,7 +65,7 @@
+     let mut rep_type = None;
+     for (m, closed) in meshes.iter().zip(closed) {
+         let (item, kind) = mesh_item_as(emit, &m.mesh, closed, all_closed)?;
+-        if let Some(c) = m.style.as_ref().filter(|_| meshes.is_empty()) {
++        if let Some(c) = &m.style {
+             styled_item(emit, item, c)?;
+         }
+         items.push(item);

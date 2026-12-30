@@ -28,6 +28,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { placementInAncestor, refId } from '../host-geometry-frame.js';
 import { storeyFloorWorld } from './storey-floor-frame.js';
 import { scaleWallQuantities, snapshotWallQuantities, wallQuantityBaseline, wallGeometry } from './wall-height-quantities.js';
+import { assertElementUnit } from '../edit/element-unit-guard.js';
 import { getModelLengthUnitScale } from '../edit/length-unit-scale.js';
 import { AnchorEntityReader } from '../resolve-anchor.js';
 import { effectiveStoreyElevation } from '../room-storey-elevation.js';
@@ -69,6 +70,7 @@ export function setTopConstraintInStore(store: IfcDataStore, editor: StoreEditor
       clearTopAttachment(view, elementId);
       return { remesh: [] };
     }
+    assertElementUnit(store, view, elementId);
     const homeId = homeStoreyOf(inventory, elementId);
     const home = inventory.storeys.find((storey) => storey.expressId === homeId);
     if (!home) throw new Error(`#${elementId} is on no storey, so its top cannot follow one`);

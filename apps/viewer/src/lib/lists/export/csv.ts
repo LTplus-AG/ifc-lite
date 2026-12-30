@@ -90,7 +90,7 @@ export function toCsv(model: ExportModel, delimiter = ','): string {
       lines.push(cols.map((c, i) => {
         if (i === 0) return esc(totalLabel, delimiter);
         if (c.id === '__count') return cell(model.totals.count, c, delimiter);
-        if (c.summed) return cell(model.totals.sums[c.id], c, delimiter);
+        if (c.summed && !c.mixedDimensions) return cell(model.totals.sums[c.id], c, delimiter);
         return '';
       }).join(delimiter));
     }
@@ -119,7 +119,7 @@ export function toCsv(model: ExportModel, delimiter = ','): string {
     const cells = grouped ? [esc(totalLabel, delimiter)] : [];
     for (let i = 0; i < model.columns.length; i++) {
       const c = model.columns[i];
-      if (c.summed) cells.push(cell(model.totals.sums[c.id], c, delimiter));
+      if (c.summed && !c.mixedDimensions) cells.push(cell(model.totals.sums[c.id], c, delimiter));
       else if (!grouped && i === 0) cells.push(esc(totalLabel, delimiter));
       else cells.push('');
     }

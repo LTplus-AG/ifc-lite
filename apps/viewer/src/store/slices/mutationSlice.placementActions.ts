@@ -13,10 +13,9 @@ import { refused, refusal } from '@/lib/refusal';
 import { moveWithGeneratedRooms, notifySkippedRoomRotation, rotateWithGeneratedRooms } from './mutation-placement-rooms.js';
 import { moveAttachedTargetIn } from './mutation-attached-target-move.js';
 import { toGlobalIdFromModels } from '../globalId.js';
-import { withHostedFillings } from '@/lib/commands/modeling/copy-elements';
-import { moveElementMesh } from '@/lib/model-placement/move-element';
+import { placementGraph } from '@/lib/model-placement/placement-dependents';
+import { moveElementMeshes } from '@/lib/model-placement/move-element';
 import { moveInModelAxes } from '@/lib/model-placement/parent-axes';
-import { opfsPlacementRefusal } from '@/lib/model-placement/opfs-edit-admission';
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
 import { remeshGridPlacementAfterCommit } from './mutation-grid-remesh';
 import { formatPlacementRefusal, notifyLeftBehindFollowers, presentEntityRotation, rotateStepEntity, writeOwnedPosition, writeOwnedTranslation } from './mutation-rotate-entity.js';
@@ -30,7 +29,8 @@ import {
   resolveRotationState,
 } from '@/lib/placement-edit.js';
 import { getModelLengthUnitScale, pointToMetres, pointToNative } from '@/lib/length-unit-scale.js';
-import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
+import { modelUnavailable } from '../mutation-permission.js';
+import { placementEditRefusal } from './mutation-placement-refusal.js';
 import { getOrCreateStoreEditor, writeView, type MutationApi, type MutationGet, type MutationSet } from './mutationSlice.editor.js';
 import type { MutationSlice } from './mutationSlice.types.js';
 
@@ -51,30 +51,13 @@ function tryPointToMetres(dataStore: IfcDataStore, point: readonly [number, numb
   return pointToMetres(dataStore, point);
 }
 
-/** True when `candidateId`'s `PlacementRelTo` chain runs through `targetLpId`. */
-function dependsOnPlacement(
-  dataStore: IfcDataStore, view: MutablePropertyView, editor: StoreEditor, candidateId: number, targetLpId: number,
-): boolean {
-  let cur = asExpressIdRef(readPlacementAttributes(dataStore, view, editor, candidateId)?.[5]);
-  const seen = new Set<number>();
-  while (cur !== null && !seen.has(cur)) {
-    if (cur === targetLpId) return true;
-    seen.add(cur);
-    cur = asExpressIdRef(readPlacementAttributes(dataStore, view, editor, cur)?.[0]);
-  }
-  return false;
-}
-
-/** Hosted fillings whose placement chain really hangs from `expressId`'s placement, plus explicitly carried ids. */
+/** Read after copy-on-write so unrelated users of the original placement stay put. */
 function movedChildIds(
-  get: MutationGet, modelId: string, dataStore: IfcDataStore, view: MutablePropertyView, editor: StoreEditor,
-  expressId: number, carried: readonly number[] | undefined,
+  dataStore: IfcDataStore, view: MutablePropertyView, expressId: number, carried: readonly number[] | undefined,
 ): number[] {
-  const movedLpId = resolvePlacementChain(dataStore, view, editor, expressId)?.localPlacementId ?? null;
-  const hosted = movedLpId === null
-    ? []
-    : withHostedFillings(get(), modelId, [expressId]).filter((id) => id !== expressId && dependsOnPlacement(dataStore, view, editor, id, movedLpId));
-  return [...new Set([...hosted, ...(carried ?? [])])].filter((id) => id !== expressId);
+  const children = placementGraph(dataStore, view).dependents([expressId]);
+  for (const id of carried ?? []) if (id !== expressId) children.add(id);
+  return [...children];
 }
 
 /** True when a split hung `expressId`'s new `IfcLocalPlacement` directly below `originalLpId`. */
@@ -89,7 +72,7 @@ function wasHungUnderOriginalLp(
 export const createPlacementActions = (set: MutationSet, get: MutationGet, api: MutationApi): PlacementActions => ({
   translateEntity: (modelId, expressId, delta, batchId) => {
     // Shared mutation gate also protects geometry writes.
-    const denial = mutationRefusal(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
+    const denial = placementEditRefusal(get(), modelId, expressId);
     if (denial) return refused(denial);
     // Read the existing placement chain WITHOUT committing the edit
     // yet — we'll route the actual write through `setPositionalAttribute`
@@ -166,7 +149,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     const justHung = wasHungUnderOriginalLp(dataStore, view, editor, expressId, chain.localPlacementId);
     const roomDelta = justHung ? pointToMetres(dataStore, actualNative) : localDeltaMetres;
     const carriedLocal = movedChildIds(
-      get, modelId, dataStore, view, editor, expressId,
+      dataStore, view, expressId,
       updated?.result.ok ? updated.result.carried : written?.carried,
     );
 
@@ -176,8 +159,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       const models = get().models;
       const globalId = toGlobalIdFromModels(models, modelId, expressId);
       const extraGlobalIds = carriedLocal.map((id) => toGlobalIdFromModels(models, modelId, id));
-      moveElementMesh(get(), modelId, globalId, rendererDelta);
-      for (const extraId of extraGlobalIds) moveElementMesh(get(), modelId, extraId, rendererDelta);
+      moveElementMeshes(get(), modelId, [globalId, ...extraGlobalIds], rendererDelta);
       if (mutation) {
         const meshTags = new Map(get().mutationMeshTranslations);
         meshTags.set(mutation.id, extraGlobalIds.length > 0 ? { globalId, rendererDelta, extraGlobalIds } : { globalId, rendererDelta });
@@ -191,7 +173,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
   },
 
   setEntityPosition: (modelId, expressId, position) => {
-    const denial = mutationRefusal(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
+    const denial = placementEditRefusal(get(), modelId, expressId);
     if (denial) return refused(denial);
     const view = writeView(get, modelId);
     if (!view) return refused(modelUnavailable(modelId));
@@ -279,7 +261,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     const justHung = wasHungUnderOriginalLp(dataStore, view, editor, expressId, chain.localPlacementId);
     const roomDelta = justHung ? pointToMetres(dataStore, actualNative) : localDeltaMetres;
     const carriedLocal = movedChildIds(
-      get, modelId, dataStore, view, editor, expressId,
+      dataStore, view, expressId,
       updated?.result.ok ? updated.result.carried : written?.carried,
     );
     // Mirror to peers before remeshing so `snapshotFilePlacements` sees this move already in the room (#15403).
@@ -288,8 +270,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       const models = get().models;
       const globalId = toGlobalIdFromModels(models, modelId, expressId);
       const extraGlobalIds = carriedLocal.map((id) => toGlobalIdFromModels(models, modelId, id));
-      moveElementMesh(get(), modelId, globalId, rendererDelta);
-      for (const extraId of extraGlobalIds) moveElementMesh(get(), modelId, extraId, rendererDelta);
+      moveElementMeshes(get(), modelId, [globalId, ...extraGlobalIds], rendererDelta);
       if (mutation) {
         const tags = new Map(get().mutationMeshTranslations);
         tags.set(mutation.id, extraGlobalIds.length > 0 ? { globalId, rendererDelta, extraGlobalIds } : { globalId, rendererDelta });
@@ -302,7 +283,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
   },
 
   rotateEntity: (modelId, expressId, deltaYaw) => {
-    const denial = mutationRefusal(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
+    const denial = placementEditRefusal(get(), modelId, expressId);
     if (denial) return refused(denial);
     const origUp = moveInModelAxes(get(), modelId, expressId, [0, 0, 1], true)[1];
     const updated = rotateWithGeneratedRooms(api, modelId, expressId, deltaYaw);

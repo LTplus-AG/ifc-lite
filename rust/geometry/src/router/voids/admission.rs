@@ -86,6 +86,13 @@ pub(super) fn min_opening_volume(quality: TessellationQuality) -> f64 {
     }
 }
 
+/// A turned recess can pass the bounds test even when the solid is too
+/// small (#14853). Only trust the signed volume of a closed cutter.
+pub(super) fn below_split_floor(tool: &Mesh, floor: f64) -> bool {
+    crate::mesh_check::EdgeLedger::closed_shell_ranges(tool).is_some_and(|shells| shells.len() == 1)
+        && crate::mesh_check::signed_volume(tool).abs() < floor
+}
+
 /// A cutter mesh the exact kernel can be handed: non-empty, finite, and at
 /// least one triangle's worth of coordinates.
 #[inline]

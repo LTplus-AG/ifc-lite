@@ -40,6 +40,7 @@ import {
 import { isTypeClass } from './type-owned-psets.js';
 import { isOmittedFromPassOutput } from './step-omission-predicates.js';
 import { reusedMember } from './step-renamed-members.js';
+import { sourceRecordKeepsKind, sourceRecordKeepsUnit } from './step-property-unit-compat.js';
 import type { LiveMember } from './step-pset-live-members.js';
 import { readLeadingGuid } from './merged-guid.js';
 
@@ -356,7 +357,11 @@ export function editedSourceMemberUnits(
     const slot = type === 'IFCPROPERTYBOUNDEDVALUE' ? 4
       : type === 'IFCPROPERTYSINGLEVALUE' || type === 'IFCPROPERTYLISTVALUE' ? 3 : -1;
     // A rename pinned to another source id keeps this occurrence's slot as null, so later occurrences stay aligned.
-    const donates = mutation.renamedFrom?.sourceId === undefined || mutation.renamedFrom.sourceId === id;
+    const donates = (mutation.renamedFrom?.sourceId === undefined || mutation.renamedFrom.sourceId === id)
+      // A rename alone changes no value, so also a text keeps the unit it has in the file.
+      && (mutation.renamedFrom && !mutation.renamedFrom.edited
+        ? sourceRecordKeepsKind(record, mutation.valueType, mutation.dataType)
+        : sourceRecordKeepsUnit(record, mutation.valueType, mutation.dataType, mutation.value));
     const unitRef = donates && reusable !== false && slot >= 0 ? record.attributes[slot] : undefined;
     const unit = typeof unitRef === 'number' ? unitRef : null;
     const list = units.get(name);

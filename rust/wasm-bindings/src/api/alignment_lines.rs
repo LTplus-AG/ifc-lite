@@ -79,6 +79,10 @@ pub(crate) fn extract_alignment_line_vertices(
     content: &str,
     frame: Option<MeshFrame>,
 ) -> Vec<f32> {
+    ifc_lite_geometry::with_alignment_sampling_budget(|| extract_lines(content, frame))
+}
+
+fn extract_lines(content: &str, frame: Option<MeshFrame>) -> Vec<f32> {
     let entity_index = build_entity_index(content);
     let mut decoder = EntityDecoder::with_index(content, entity_index);
 
@@ -111,6 +115,8 @@ pub(crate) fn extract_alignment_line_vertices(
     let max_segments = segments_per_axis(spans.len());
 
     let mut out: Vec<f32> = Vec::new();
+    let mut omitted = 0usize;
+    let mut first_error = None;
     for (id, start, end) in spans {
         let Ok(entity) = decoder.decode_at_with_id(id, start, end) else {
             continue;
@@ -118,8 +124,14 @@ pub(crate) fn extract_alignment_line_vertices(
         let Some(axis) = locate_axis_curve(&entity, &mut decoder) else {
             continue;
         };
-        let Ok(Some(alignment)) = AlignmentCurve::parse(&axis, &mut decoder) else {
-            continue;
+        let alignment = match AlignmentCurve::parse(&axis, &mut decoder) {
+            Ok(Some(alignment)) => alignment,
+            Ok(None) => continue,
+            Err(error) => {
+                omitted += 1;
+                first_error.get_or_insert((id, error));
+                continue;
+            }
         };
         // Curve coordinates are relative to the alignment's ObjectPlacement
         // (metres, column-major); identity when it has none (`$`). An
@@ -129,6 +141,11 @@ pub(crate) fn extract_alignment_line_vertices(
             continue;
         };
         append_alignment_segments(&alignment, unit_scale, &placement, rtc, max_segments, &mut out);
+    }
+    if let Some((id, error)) = first_error {
+        super::gpu_meshes::batch_host::warn(&format!(
+            "Omitted {omitted} alignment(s) with parse errors. First failure at #{id}: {error}"
+        ));
     }
     out
 }

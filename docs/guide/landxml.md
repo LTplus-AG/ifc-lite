@@ -35,24 +35,39 @@ Triangulated surfaces (`Surfaces/Surface` with `Definition surfType="TIN"`) are 
 rendered, both when the producer authored `Faces` and when a boundary/breakline definition can be
 deterministically triangulated.
 
+Pipes (`PipeNetworks`) are drawn as meshes along a straight route between their two structures,
+or as two straight segments through an authored pass-through point. Circular and elliptical pipes
+become ten-sided tubes, rectangular ones keep their rectangle. A pipe end sits at the invert
+elevation its structure gives for that pipe, else at the structure's centre elevation. Pipes
+that cannot be drawn this way, such as egg-shaped ones or ones without a complete route, are
+reported as warnings. At most 10,000 pipes are drawn. Structures themselves are not drawn.
+
+The viewer also draws this linework, when the file declares `<Units>`:
+
+- surface boundaries and breaklines with 3D points, and contours that are 3D or state `elev`
+- horizontal alignments, in plan: their profile is not applied
+- parcels and plan features
+- COGO points and monuments, as small crosses
+
+While a record is selected under **LandXML Source**, other linework is hidden.
+
 ## What is kept but not drawn
 
 These are parsed, preserved with stable source identities, and inspectable in the properties
 panel under **LandXML Source**, but the viewer does not draw them:
 
-- horizontal alignments, stationing, cant and superelevation (IFC export writes horizontal
-  alignments as `IfcAlignment` and station equations as station referents, see
-  [Export](#export); cant and superelevation are not exported)
+- stationing, cant and superelevation (IFC export writes horizontal alignments as
+  `IfcAlignment` and station equations as station referents, see [Export](#export); cant and
+  superelevation are not exported)
 - profiles, vertical curves, roadways and cross-sections (IFC export writes an alignment's
   design profile as `IfcAlignmentVertical`)
-- COGO points, monuments, parcels and plan features
-- pipe networks, structures and pipes
+- pipe network structures
 - a surface with more than one `Definition` (the schema allows up to three). It is reported as
   unsupported with a warning, keeps the first `Definition`'s attributes and every TIN
   definition's points and faces, and the file's other surfaces still render
 
 This is deliberate. A preserved record is honest about what the file said; a fabricated one is
-not. Alignments can be probed numerically (station, offset, elevation) without being drawn.
+not. Alignments can also be probed numerically (station, offset, elevation).
 
 A cross-section record that cannot say what it describes refuses the whole file: a
 `CrossSectSurf` whose `name` is missing or blank, or a `CrossSectPnt` with neither coordinates

@@ -57,17 +57,22 @@ function sameMask(a: Uint32Array, b: Uint32Array): boolean {
  */
 export class PickSourceRevision {
   private pointClouds = 0;
+  /** The part of `pointClouds` that is not streaming detail: see {@link identityRevision}. */
+  private identities = 0;
   /** The IFCx list `setPointClouds` last installed; null once anything else changed the embedded clouds. */
   private embedded: readonly EmbeddedKey[] | null = [];
   private curves = 0;
   private curveKey = curveSetKey([]);
   private readCurveKey = this.curveKey;
 
-  /** Points were added, removed, moved, shown, hidden or relabelled. */
-  notePointClouds(): void { this.pointClouds++; }
+  /** A cloud, or a class of its points, was removed, moved, shown, hidden or relabelled. */
+  notePointClouds(): void { this.pointClouds++; this.identities++; }
+
+  /** A cloud streamed a chunk in or out: other points, same cloud. */
+  notePointCloudChunk(): void { this.pointClouds++; }
 
   /** Embedded clouds were added outside `setPointClouds`, or every cloud was cleared (`[]`). */
-  noteEmbeddedChanged(now: readonly PointCloudAsset[] | null = null): void { this.embedded = now ? embeddedKeys(now) : null; this.pointClouds++; }
+  noteEmbeddedChanged(now: readonly PointCloudAsset[] | null = null): void { this.embedded = now ? embeddedKeys(now) : null; this.notePointClouds(); }
 
   /**
    * The viewer re-pushes the IFCx list on every model-list change, often the
@@ -93,7 +98,7 @@ export class PickSourceRevision {
     const before = placementKey(points, handle);
     place();
     if (placementKey(points, handle) === before) return false;
-    this.pointClouds++;
+    this.notePointClouds();
     return true;
   }
 
@@ -101,7 +106,7 @@ export class PickSourceRevision {
   setPointCloudOptions(points: PointCloudRenderer, opts: PointCloudRenderOptions): void {
     const before = points.getOptions().classMask;
     points.setOptions(opts);
-    if (!sameMask(before, points.getOptions().classMask)) this.pointClouds++;
+    if (!sameMask(before, points.getOptions().classMask)) this.notePointClouds();
   }
 
   /**
@@ -110,6 +115,14 @@ export class PickSourceRevision {
    * revision moves only once a read sees a different set than the last read.
    */
   noteCurves(curves: readonly SourceSnapCurve[]): void { this.curveKey = curveSetKey(curves); }
+
+  /**
+   * Moves when a GPU pick already in flight may name a cloud that is gone,
+   * elsewhere or relabelled (#15593). Streamed chunks and snap curves are left
+   * out: neither changes which cloud such a pick hit, so a scan evicting detail
+   * or a selection installing its curves must not swallow the answer.
+   */
+  identityRevision(): number { return this.identities; }
 
   revision(): number {
     if (this.curveKey !== this.readCurveKey) { this.readCurveKey = this.curveKey; this.curves++; }

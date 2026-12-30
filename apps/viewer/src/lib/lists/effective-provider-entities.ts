@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { IfcTypeEnum, IfcTypeEnumFromString, exactTypeName, type QuantitySet } from '@ifc-lite/data';
-import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
+import { IfcTypeEnum, IfcTypeEnumFromString, exactTypeName, recordSchemaOf, type QuantitySet } from '@ifc-lite/data';
+import { iterateEffectiveEntityIds, namedEditsAfterClassChange, type MutablePropertyView } from '@ifc-lite/mutations';
 import {
   effectiveMetadataRecord,
   extractQuantitiesOnDemand,
@@ -11,6 +11,7 @@ import {
   isQueryableObjectType,
   normalizeIfcTypeName,
   resolveEffectiveEntityRecord,
+  type EffectiveEntityRecord,
   type IfcDataStore,
 } from '@ifc-lite/parser';
 
@@ -46,6 +47,13 @@ function textValue(value: unknown): string {
   return '';
 }
 
+/** The text of a record's attribute; `PredefinedType` as the symbol without its dots, as a source row shows it. */
+function recordText(record: EffectiveEntityRecord, name: string): string {
+  const index = record.names.indexOf(name);
+  const text = index >= 0 ? textValue(record.attributes[index]) : '';
+  return name === 'PredefinedType' ? text.trim().replace(/^\.|\.$/g, '').toUpperCase() : text;
+}
+
 /** Read an IFC string attribute as the pending STEP export would write it. */
 export function effectiveListStringAttribute(
   store: IfcDataStore,
@@ -56,25 +64,32 @@ export function effectiveListStringAttribute(
 ): string {
   if (!view) return base();
   const created = view.getNewEntity(expressId);
-  const retype = view.getEntityTypeMutation(expressId)?.newType;
+  const typeEdit = view.getEntityTypeMutation(expressId);
+  const retype = typeEdit?.newType;
   const named = view.getAttributeMutationsForEntity(expressId);
   const positional = view.getPositionalMutationsForEntity(expressId);
+  const recordSchema = recordSchemaOf(store);
   if (created) {
     const record = resolveEffectiveEntityRecord(created, {
       retype,
+      predefinedType: typeEdit?.predefinedType,
       named: named.map(({ name: key, value }) => [key, value] as const),
       positional: positional ?? [],
-    }, store.schemaVersion);
-    const index = record.names.indexOf(name);
-    return index >= 0 ? textValue(record.attributes[index]) : '';
+    }, recordSchema);
+    return recordText(record, name);
+  }
+  // The class decides which choice the saved file has (#15380). A store without source has no record to check.
+  if (retype && name === 'PredefinedType' && store.source?.length) {
+    const record = effectiveMetadataRecord(store, expressId, view);
+    if (record) return recordText(record, name);
   }
   if (!retype && named.length === 0 && !positional?.size) return base();
   const type = retype ?? store.entities.getTypeName(expressId);
-  const names = getAttributeNamesForSchema(type, store.schemaVersion);
+  const names = getAttributeNamesForSchema(type, recordSchema);
   const index = names.indexOf(name);
   if (index < 0) return '';
   if (positional?.has(index)) return textValue(positional.get(index));
-  const edit = named.find((entry) => entry.name === name);
+  const edit = namedEditsAfterClassChange(named, typeEdit, recordSchema).find((entry) => entry.name === name);
   return edit ? textValue(edit.value) : base();
 }
 

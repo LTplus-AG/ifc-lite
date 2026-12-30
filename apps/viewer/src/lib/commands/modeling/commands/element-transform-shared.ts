@@ -17,6 +17,7 @@ import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
 import { drawnMeshPointToWorkspacePoint } from '@/lib/model-placement/rotation';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
+import { storedFlatRenderBox } from '@/lib/geometry-backing/stored-flat-evidence';
 import { fromRenderTranslation, toRenderTranslation } from '@/lib/model-placement/translation';
 import { planSelectionTransform, type ElementTransformOp } from '@/lib/element-transform/commit';
 import type { Vec2 } from '@/lib/snap/types';
@@ -39,14 +40,14 @@ export interface TransformSelection {
  * federated models than the primary one's are left out: one commit writes
  * one model's history.
  */
-export function readTransformSelection(s: ViewerState): TransformSelection | null {
+export function readTransformSelection(s: ViewerState, kind?: ElementTransformOp['kind']): TransformSelection | null {
   const primary = s.selectedEntityId;
   if (primary === null) return null;
   const globalIds = s.selectedEntityIds.has(primary) ? [...s.selectedEntityIds].filter((id) => id !== primary).concat(primary) : [primary];
   const { modelId } = resolveEntityRef(primary);
   if (!s.models.get(modelId)?.ifcDataStore) return null;
   const ids = globalIds.map(resolveEntityRef).filter((r) => r.modelId === modelId).map((r) => r.expressId);
-  const plan = planSelectionTransform(s, modelId, ids);
+  const plan = planSelectionTransform(s, modelId, ids, kind);
   if (!plan) return null;
   const moved = [...plan.roots.map((r) => r.expressId), ...plan.carried];
   const refusal = plan.refused.length > 0 ? `#${plan.refused[0].expressId}` : null;
@@ -75,11 +76,20 @@ function meshesOf(s: ViewerState, selection: TransformSelection): MeshData[] {
   return meshes.filter((m) => ids.has(m.expressId));
 }
 
-/** The render-space centre of the selection's bounding box (null without meshes). */
+/**
+ * The render-space centre of the selection's bounding box (null without geometry). The handles beside it start the
+ * command that reads the shapes of a reopened model, so here the boxes of its stored copy count too (#14770).
+ */
 export function selectionRenderCentre(s: ViewerState, selection: TransformSelection): Vec3 | null {
   const toRender = toRenderFor(s, selection.modelId);
   const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
-  for (const mesh of meshesOf(s, selection)) {
+  const meshes = meshesOf(s, selection), meshed = new Set(meshes.map((mesh) => mesh.expressId));
+  const placed = toRenderTranslation(displayedTranslation(s.modelPlacement, selection.modelId));
+  for (const id of selection.movedGlobalIds) {
+    const box = meshed.has(id) ? undefined : storedFlatRenderBox(s, selection.modelId, id);
+    for (let k = 0; box && k < 3; k++) { min[k] = Math.min(min[k], box.min[k] + placed[k]); max[k] = Math.max(max[k], box.max[k] + placed[k]); }
+  }
+  for (const mesh of meshes) {
     const p = mesh.positions;
     for (let i = 0; i + 2 < p.length; i += 3) {
       const r = toRender(mesh, p[i], p[i + 1], p[i + 2]);

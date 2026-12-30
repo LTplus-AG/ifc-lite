@@ -23,7 +23,7 @@ import { overlayDepthLiftWgsl } from './depth-nudge.wgsl.js';
 import { MAX_CAP_CLIP_PLANES, extraClipWgslFor } from '../extra-clip-planes.js';
 
 /** The cap shaders' clip block: every other cutting plane and the section-box faces (#8696). */
-const capClipWgsl = extraClipWgslFor(MAX_CAP_CLIP_PLANES);
+export const capClipWgsl = extraClipWgslFor(MAX_CAP_CLIP_PLANES);
 
 /**
  * Float32 indices of each field in the shared uniform buffer.
@@ -64,12 +64,12 @@ export const SECTION_2D_UNIFORM_BYTES = SECTION_2D_UNIFORM_FLOATS * 4;
 /**
  * One uniform slot per draw site.
  *
- * The overlay renderer issues up to seven draw sites into a **single** render pass —
- * the section cut cap plus six world-space line families — and every one of
+ * The overlay renderer issues up to eight draw sites into a **single** render pass —
+ * the section cut cap plus seven world-space line families — and every one of
  * them needs a different `lineColor` (and, for the cap, a different
  * `planeOffset` and the whole cap-style tail). With one record shared between
  * them the last `queue.writeBuffer` before submit is what the GPU sees for all
- * seven: `writeBuffer` is a *queue* operation, so it is applied before the
+ * eight: `writeBuffer` is a *queue* operation, so it is applied before the
  * command buffer that references it executes, no matter where in the encoding
  * it was issued. Every earlier draw therefore rendered with the last draw's
  * uniforms — most visibly, the clash box's colour bleeding onto the annotation,
@@ -77,7 +77,7 @@ export const SECTION_2D_UNIFORM_BYTES = SECTION_2D_UNIFORM_FLOATS * 4;
  * hatch to the zeroed tail the line draws write.
  *
  * Each site owning a fixed slot, addressed with a dynamic bind-group offset,
- * is what makes the seven draw sites independent while keeping the buffer, the layout
+ * is what makes the eight draw sites independent while keeping the buffer, the layout
  * and the bind group under the single owner issue #2456 insisted on. A slot per
  * site (rather than a bump allocator) needs no per-frame reset hook: each site
  * draws at most once per pass.
@@ -86,7 +86,7 @@ export const SECTION_2D_UNIFORM_BYTES = SECTION_2D_UNIFORM_FLOATS * 4;
  * Max independently-anchored line partitions per channel in one pass.
  *
  * Spatial batching normally keeps this close to one.  The explicit 256-record
- * ceiling still bounds the shared dynamic-uniform allocation (384 KiB at the
+ * ceiling still bounds the shared dynamic-uniform allocation (520 KiB at the
  * WebGPU-guaranteed 256-byte stride) while accepting genuinely disjoint survey
  * features instead of making the old 32-record implementation throw midway
  * through a render submission.
@@ -103,15 +103,16 @@ export const SECTION_2D_UNIFORM_SLOT_INDEX = {
   terrain: 1 + SECTION_2D_MAX_LINE_PARTITIONS * 4,
   centreline: 1 + SECTION_2D_MAX_LINE_PARTITIONS * 5,
   clashBox: 1 + SECTION_2D_MAX_LINE_PARTITIONS * 6,
+  roads: 1 + SECTION_2D_MAX_LINE_PARTITIONS * 7,
   /** The cut caps of the cutting planes beyond the first (#7545): one record per plane, after every line range. */
-  extraCap: 1 + SECTION_2D_MAX_LINE_PARTITIONS * 7,
+  extraCap: 1 + SECTION_2D_MAX_LINE_PARTITIONS * 8,
 } as const;
 
 /** Caps beyond the first: one per extra plane (`MAX_EXTRA_CLIP_PLANES`) and one per section-box face (#8696). */
 export const SECTION_2D_MAX_EXTRA_CAPS = 7 + 6;
 
 /** One cap record, a partition range for every line family, and a cap record per extra plane. */
-export const SECTION_2D_UNIFORM_SLOT_COUNT = 1 + SECTION_2D_MAX_LINE_PARTITIONS * 7 + SECTION_2D_MAX_EXTRA_CAPS;
+export const SECTION_2D_UNIFORM_SLOT_COUNT = 1 + SECTION_2D_MAX_LINE_PARTITIONS * 8 + SECTION_2D_MAX_EXTRA_CAPS;
 
 /**
  * Byte stride between uniform slots for `device`.
@@ -295,16 +296,10 @@ ${colorTransferWgsl}
       `;
 
 /**
- * Line shader for the section-cut outline and the standalone world-space line
- * overlays (annotation / alignment / grid / DXF / clash box).
+ * The uniforms of the line shaders. Mirrors the fill shader's layout so that all pipelines can
+ * share one buffer; fields a line does not read are declared for the offsets of those it does.
  */
-function lineShaderWgsl(clipped: boolean): string {
-  return /* wgsl */ `
-${colorTransferWgsl}
-        // Mirrors the fill shader's uniform layout so both pipelines can share
-        // one buffer; the line shader only reads viewProj, planeOffset and the
-        // appended lineColor (byte offset 144). capFillColor/… are unused here but
-        // declared for correct field offsets.
+export const lineUniformsWgsl = `
         struct Uniforms {
           viewProj: mat4x4<f32>,
           planeOffset: vec4<f32>,
@@ -317,7 +312,16 @@ ${colorTransferWgsl}
           originDeltaHigh: vec4<f32>,
           originDeltaLow: vec4<f32>,
         }
-        @binding(0) @group(0) var<uniform> uniforms: Uniforms;
+        @binding(0) @group(0) var<uniform> uniforms: Uniforms;`;
+
+/**
+ * Line shader for the section-cut outline and the standalone world-space line
+ * overlays (annotation / alignment / grid / DXF / clash box).
+ */
+function lineShaderWgsl(clipped: boolean): string {
+  return /* wgsl */ `
+${colorTransferWgsl}
+${lineUniformsWgsl}
         ${clipped ? `${capClipWgsl}
         @binding(0) @group(1) var<uniform> extraClip: ExtraClip;` : ''}
         ${overlayDepthLiftWgsl}

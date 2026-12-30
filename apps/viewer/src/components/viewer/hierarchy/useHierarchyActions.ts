@@ -8,13 +8,15 @@
  */
 
 import { resolve as translate } from '@/i18n/registry';
-import { useCallback, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Rule, activeGroupRules, type FilterRule } from '@ifc-lite/rules';
 import { toast } from '@/components/ui/toast';
 import { useEntityListMultiSelect, type MultiSelectItem } from '@/hooks/useEntityListMultiSelect';
 import { syncSourceModel } from '@/lib/sources/syncSourceModel';
 import { ensureBuiltInSourceProviders, useSourceHost } from '@/services/sources/source-host-context';
 import { resolveEntityRef, useViewerStore, type FederatedModel, type HierarchyMode } from '@/store';
+import { toGlobalIdFromModels } from '@/store/globalId';
+import type { EntityRef } from '@/store/types';
 import { applyLevelDisplayMode } from '@/store/levelDisplay';
 import { hierarchyRowActions, type HierarchyRowAction } from './HierarchyRowActions';
 import {
@@ -23,7 +25,7 @@ import {
   recordHierarchyOwnState,
   revealMembershipSpatialTypes,
 } from './nodeVisibility';
-import type { TreeNode } from './types';
+import type { TreeNode, UnifiedStorey } from './types';
 import type { NodeActivationModifiers } from './useTreeKeyboard';
 
 export type SelectionSection = 'filtered' | 'storeys' | 'models';
@@ -31,8 +33,10 @@ export type SelectionSection = 'filtered' | 'storeys' | 'models';
 interface UseHierarchyActionsParams {
   models: Map<string, FederatedModel>;
   planModels: Map<string, FederatedModel> | undefined;
+  unifiedStoreys: readonly UnifiedStorey[];
   groupingMode: HierarchyMode;
-  selectionRows: Record<SelectionSection, MultiSelectItem[][]>;
+  sectionNodes: Record<SelectionSection, readonly TreeNode[]>;
+  getRowSelection: (node: TreeNode) => MultiSelectItem[];
   getNodeElements: (node: TreeNode) => number[];
   /** From `useEffectiveHidden`: the hidden set the rows are drawn from, and its Show. */
   hiddenIds: ReadonlySet<number>;
@@ -43,11 +47,17 @@ interface UseHierarchyActionsParams {
   removeModel: Parameters<typeof syncSourceModel>[0]['removeModel'];
 }
 
+const SELECTED_FLOORS: readonly HierarchyRowAction[] = ['soloSelected', 'solo', 'filter'];
+const ADD_FLOOR: readonly HierarchyRowAction[] = ['addToSolo', 'solo', 'filter'];
+const REMOVE_FLOOR: readonly HierarchyRowAction[] = ['removeFromSolo', 'solo', 'filter'];
+
 export function useHierarchyActions({
   models,
   planModels,
+  unifiedStoreys,
   groupingMode,
-  selectionRows,
+  sectionNodes,
+  getRowSelection,
   getNodeElements,
   hiddenIds,
   showIds,
@@ -73,7 +83,7 @@ export function useHierarchyActions({
   const clearSelection = useViewerStore((s) => s.clearSelection);
 
   const [syncingSourceModelIds, setSyncingSourceModelIds] = useState<Set<string>>(new Set());
-  const { selectGroups, setAnchor: setMultiSelectAnchor } = useEntityListMultiSelect();
+  const { selectGroupFromSource, setAnchor: setMultiSelectAnchor } = useEntityListMultiSelect();
   const anchorSection = useRef('');
 
   // Toggle visibility for a node
@@ -169,7 +179,9 @@ export function useHierarchyActions({
     section: SelectionSection,
     index: number,
   ) => {
-    const rows = selectionRows[section][index];
+    const nodes = sectionNodes[section];
+    const targetNode = nodes[index];
+    const rows = targetNode ? getRowSelection(targetNode) : undefined;
     if (!rows?.length) return;
     try {
       const sectionKey = section === 'filtered' ? `filtered:${groupingMode}` : section;
@@ -177,7 +189,15 @@ export function useHierarchyActions({
         setMultiSelectAnchor(-1);
         anchorSection.current = sectionKey;
       }
-      selectGroups(selectionRows[section], index, event);
+      selectGroupFromSource(
+        nodes.length,
+        (rowIndex) => {
+          const itemNode = nodes[rowIndex];
+          return itemNode ? getRowSelection(itemNode) : undefined;
+        },
+        index,
+        event,
+      );
       const refs = rows.map(({ modelId, expressId }) => ({ modelId, expressId }));
       setHierarchyBasketSelection(refs);
       if (node.type === 'unified-storey' && refs.length > 1 &&
@@ -185,21 +205,56 @@ export function useHierarchyActions({
         // Preserve the combined properties view for a multi-model storey.
         setSelectedEntities(refs);
       }
-      const owners = new Set(rows.map((row) => row.modelId));
-      if (owners.size === 1) {
-        const modelId = rows[0].modelId;
-        if (modelId !== 'legacy') setActiveModel(modelId);
+      const firstModelId = rows[0].modelId;
+      let singleOwner = true;
+      for (let i = 1; i < rows.length; i++) {
+        if (rows[i].modelId !== firstModelId) {
+          singleOwner = false;
+          break;
+        }
+      }
+      if (singleOwner && firstModelId !== 'legacy') {
+        setActiveModel(firstModelId);
       }
     } finally {
       markFromTreeClick();
     }
-  }, [selectionRows, groupingMode, selectGroups, setMultiSelectAnchor, setHierarchyBasketSelection, setSelectedEntities, setActiveModel, markFromTreeClick]);
+  }, [sectionNodes, getRowSelection, groupingMode, selectGroupFromSource, setMultiSelectAnchor, setHierarchyBasketSelection, setSelectedEntities, setActiveModel, markFromTreeClick]);
+
+  // Use the full inventory so collapsing or filtering a branch doesn't lose
+  // a chosen floor. Names, displayed elevations and local ids can all repeat.
+  const selectedIds = useViewerStore((s) => s.selectedEntityIds);
+  const soloIds = useViewerStore((s) => s.selectedStoreys);
+  const selectedFloors = useMemo(() => {
+    const refs = new Map<number, EntityRef>();
+    if (selectedIds.size > 1) {
+      for (const level of unifiedStoreys) {
+        for (const { modelId, storeyId } of level.storeys) {
+          const id = toGlobalIdFromModels(models, modelId, storeyId);
+          if (selectedIds.has(id)) refs.set(id, { modelId, expressId: storeyId });
+        }
+      }
+    }
+    return refs;
+  }, [models, selectedIds, unifiedStoreys]);
 
   const handleRowAction = useCallback((node: TreeNode, action: HierarchyRowAction) => {
     const isStorey = node.type === 'unified-storey' || node.type === 'IfcBuildingStorey';
     const storeyRefs = isStorey
       ? node.expressIds.map((expressId, index) => ({ modelId: node.modelIds[index] ?? 'legacy', expressId }))
       : [];
+    if (action === 'soloSelected') {
+      if (selectedFloors.size > 1) applyLevelDisplayMode('solo', [...selectedFloors.values()]);
+      return;
+    }
+    if (action === 'addToSolo' || action === 'removeFromSolo') {
+      const ids = new Set(useViewerStore.getState().selectedStoreys);
+      if (action === 'addToSolo') ids.add(node.globalIds[0]);
+      else ids.delete(node.globalIds[0]);
+      if (ids.size) applyLevelDisplayMode('solo', [...ids].map(resolveEntityRef));
+      else applyLevelDisplayMode('stacked');
+      return;
+    }
     if (action === 'solo') {
       if (storeyRefs.length > 0) applyLevelDisplayMode('solo', storeyRefs);
       return;
@@ -226,11 +281,17 @@ export function useHierarchyActions({
     } else if (isStorey) {
       upsertSearchRule((rule) => rule.kind === 'storey', Rule.storey([node.name], 'in', storeyRefs));
     }
-  }, [getNodeElements, isolateEntities, setClassFilter, upsertSearchRule]);
+  }, [getNodeElements, isolateEntities, setClassFilter, upsertSearchRule, selectedFloors]);
 
   const rowActions = useCallback((node: TreeNode): readonly HierarchyRowAction[] => {
+    if (models.size > 1 && node.type === 'IfcBuildingStorey' && node.globalIds.length) {
+      const id = node.globalIds[0];
+      if (soloIds.has(id)) return REMOVE_FLOOR;
+      if (selectedFloors.size > 1 && selectedFloors.has(id)) return SELECTED_FLOORS;
+      if (soloIds.size) return ADD_FLOOR;
+    }
     return hierarchyRowActions(node, getNodeElements(node).length > 0);
-  }, [getNodeElements]);
+  }, [getNodeElements, models.size, selectedFloors, soloIds]);
 
   return {
     syncingSourceModelIds,

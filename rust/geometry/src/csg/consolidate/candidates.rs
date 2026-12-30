@@ -6,14 +6,80 @@
 use super::{
     buckets::Buckets,
     complete_conformed_candidate,
-    conform::{build_seam_map, conform_plans, count_open_boundary_edges_at, dropped_needles, emit_plans},
+    conform::{
+        build_seam_map, conform_plans, count_open_boundary_edges_at, dropped_needles, emit_plans_tracked,
+        retry_conformed,
+    },
     count_open_boundary_edges, count_spike_triangles,
     plans::Planned,
     source_boundary,
     supported_cells,
 };
+use crate::math::tol::PHYSICAL_WELD_M;
 use crate::mesh::Mesh;
 use nalgebra::Vector3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PhysicalCleanupScore {
+    strict_closed: bool,
+    exact: usize,
+    welded: usize,
+}
+
+#[inline]
+fn should_adopt_physical_retry(raw: PhysicalCleanupScore, cand: PhysicalCleanupScore) -> bool {
+    !raw.strict_closed
+        && raw.welded > 0
+        && cand.welded < raw.welded
+        && cand.exact <= raw.exact
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn physical_cleanup_defects(
+    mesh: &Mesh,
+    length_unit_scale: f64,
+    short_circuit_strict_closed: bool,
+) -> PhysicalCleanupScore {
+    #[cfg(test)]
+    tests::notify_physical_score();
+    let mut physical = mesh.clone();
+    crate::router::processing::scale_positions(&mut physical, length_unit_scale);
+    physical.clean_degenerate_by_splits();
+    let strict_closed = crate::exact_topology::strict_closed_mesh(&physical);
+    if short_circuit_strict_closed && strict_closed {
+        return PhysicalCleanupScore { strict_closed: true, exact: 0, welded: 0 };
+    }
+    let exact = if strict_closed {
+        0
+    } else {
+        let exact_ledger = crate::mesh_check::EdgeLedger::build(
+            &physical,
+            crate::mesh_check::VertexKey::BitsZeroFolded,
+            crate::mesh_check::Degenerate::SkipEdge,
+        );
+        if exact_ledger.is_empty() {
+            usize::MAX
+        } else {
+            exact_ledger.undirected_defects()
+        }
+    };
+    let welded_mesh = physical.welded_by_position(PHYSICAL_WELD_M);
+    let welded = if welded_mesh.indices.is_empty() {
+        usize::MAX
+    } else {
+        let ledger = crate::mesh_check::EdgeLedger::build(
+            &welded_mesh,
+            crate::mesh_check::VertexKey::Index,
+            crate::mesh_check::Degenerate::SkipTriangle,
+        );
+        if ledger.is_empty() {
+            usize::MAX
+        } else {
+            ledger.undirected_defects()
+        }
+    };
+    PhysicalCleanupScore { strict_closed, exact, welded }
+}
 
 // Phase C — today's output first. An already-watertight host pays nothing for
 // the conform: phase B and the second triangulation are pure cost when there
@@ -35,9 +101,17 @@ use nalgebra::Vector3;
 // The seam map is built ONLY when today's output is torn. Recording every
 // bucket's kept corners unconditionally cost +61% geometry time on
 // ISSUE_129 (1014 -> 1634 ms) for a map that ~85% of hosts never consult.
-pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &supported_cells::Supported) -> Option<Mesh> {
-    let Planned { plans, supported_bids, retained_cells, dropped } = planned;
-    let (mut output, base_complete) = emit_plans(plans, false);
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn emit(
+    raw_input: Option<&Mesh>,
+    planned: &mut Planned,
+    buckets: &Buckets,
+    supported: &supported_cells::Supported,
+    allow_needle_retry: bool,
+    length_unit_scale: f64,
+) -> Option<Mesh> {
+    let Planned { plans, supported_bids, retained_cells, dropped, retried } = planned;
+    let (mut output, base_complete, mut dropped_flags) = emit_plans_tracked(plans, false);
     supported_cells::append_mesh(&mut output, retained_cells);
     // A region that failed to triangulate is skipped, so an incomplete baseline
     // can be missing a whole closed component while still reading as watertight.
@@ -46,6 +120,7 @@ pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &support
     if !base_complete {
         return None;
     }
+    let mut ran_prefer_raw = false;
     if count_open_boundary_edges_at(&output, 1.0e4) > 0 {
         let mut accepted = false;
         let seam = build_seam_map(plans);
@@ -59,7 +134,8 @@ pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &support
             // the remainder still balances — so a watertight-LOOKING candidate
             // can be missing a whole surface. Reject unless every region landed.
             let raw_conformed = plans.iter().any(|plan| plan.raw_conformed.is_some());
-            let (mut candidate, complete) = emit_plans(plans, true);
+            let (mut candidate, complete, d) = emit_plans_tracked(plans, true);
+            dropped_flags |= d;
             supported_cells::append_mesh(&mut candidate, retained_cells);
             if let Some(candidate) =
                 complete_conformed_candidate(candidate, complete, raw_conformed)
@@ -74,7 +150,8 @@ pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &support
                 for plan in plans.iter_mut() {
                     plan.raw_conformed = None;
                 }
-                let (mut candidate, complete) = emit_plans(plans, true);
+                let (mut candidate, complete, d) = emit_plans_tracked(plans, true);
+                dropped_flags |= d;
                 supported_cells::append_mesh(&mut candidate, retained_cells);
                 if let Some(candidate) =
                     complete_conformed_candidate(candidate, complete, false)
@@ -101,9 +178,59 @@ pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &support
                         && !supported_cells::has_uncertified_needle(&candidate, supported)
                     {
                         output = candidate;
+                        accepted = true;
                     }
                 }
             }
+        }
+        // Only when the entire established pipeline (ordinary conform,
+        // source-boundary partition, and raw-if-cleaner) still leaves open
+        // boundary edges — or returns a raw mesh whose physical-scale cleanup
+        // opens 10 µm-welded defects that retry strictly reduces — does the
+        // #14833 retry run.
+        if !accepted
+            && allow_needle_retry
+            && supported_bids.is_empty()
+            && !crate::resource::is_stopped()
+        {
+            let mut raw_closed = false;
+            if let Some(raw) = raw_input {
+                if !output.is_empty() {
+                    output = prefer_raw_if_cleaner(raw, output, buckets, supported);
+                }
+                ran_prefer_raw = true;
+                raw_closed = crate::exact_topology::strict_closed_mesh(&output);
+            }
+            if !raw_closed {
+                if let Some(candidate) = retry_conformed(plans, &seam, dropped_flags) {
+                    output = candidate;
+                    *retried = true;
+                }
+            } else {
+                let raw_score = physical_cleanup_defects(&output, length_unit_scale, true);
+                if !raw_score.strict_closed && raw_score.welded > 0 && !crate::resource::is_stopped()
+                {
+                    if let Some(candidate) = retry_conformed(plans, &seam, dropped_flags) {
+                        #[cfg(test)]
+                        tests::notify_after_retry();
+                        if !crate::resource::is_stopped() {
+                            let cand_score =
+                                physical_cleanup_defects(&candidate, length_unit_scale, false);
+                            if !crate::resource::is_stopped()
+                                && should_adopt_physical_retry(raw_score, cand_score)
+                            {
+                                output = candidate;
+                                *retried = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !ran_prefer_raw && !output.is_empty() {
+        if let Some(raw) = raw_input {
+            output = prefer_raw_if_cleaner(raw, output, buckets, supported);
         }
     }
     Some(output)
@@ -172,3 +299,7 @@ pub(super) fn prefer_raw_if_cleaner(
     }
     output
 }
+
+#[cfg(test)]
+#[path = "candidates_tests.rs"]
+mod tests;

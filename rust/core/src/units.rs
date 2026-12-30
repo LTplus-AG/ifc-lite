@@ -31,9 +31,8 @@ pub use crate::unit_labels::{
 ///
 /// - `Ok(Some(ids))`: the assignment was read (ids that are not references
 ///   are dropped).
-/// - `Ok(None)`: the project declares no units (not an `IFCPROJECT`, no
-///   `UnitsInContext` reference, a wrong-typed or list-less assignment), so
-///   each resolver's default applies.
+/// - `Ok(None)`: no assignment. Bare numbers are never references
+///   (see the shared unit_scale_vectors). A derived marker is unreadable.
 /// - `Err`: the project or its assignment does not decode, which on a partial
 ///   index means "not indexed yet".
 fn assigned_units(decoder: &mut EntityDecoder, project_id: u32) -> Result<Option<Vec<u32>>> {
@@ -42,25 +41,31 @@ fn assigned_units(decoder: &mut EntityDecoder, project_id: u32) -> Result<Option
         return Ok(None); // Not a project.
     }
     // IFCPROJECT attribute 8: UnitsInContext (IFCUNITASSIGNMENT).
-    let Some(units_ref) = project.ref_at(slot::IfcProject::UNITS_IN_CONTEXT) else {
+    let units_slot = slot::IfcProject::UNITS_IN_CONTEXT;
+    let Some(units_ref) = project.ref_at(units_slot) else {
+        if matches!(project.attr(units_slot), Some(crate::AttributeValue::Derived)) {
+            return Err(Error::InvalidEntityRef(project_id));
+        }
         return Ok(None);
     };
     let assignment = decoder.decode_by_id(units_ref)?;
     if assignment.ifc_type.as_str() != "IFCUNITASSIGNMENT" {
-        return Ok(None);
+        return Err(Error::InvalidEntityRef(units_ref));
     }
-    // IFCUNITASSIGNMENT has a single attribute: Units (list of IFCUNIT).
-    Ok(assignment
+    let list = assignment
         .attr(slot::IfcUnitAssignment::UNITS)
         .and_then(|attr| attr.as_list())
-        .map(|list| list.iter().filter_map(|unit| unit.as_entity_ref()).collect()))
+        .ok_or(Error::InvalidEntityRef(units_ref))?;
+    Ok(Some(list.iter().filter_map(|unit| unit.as_entity_ref()).collect()))
 }
 
 /// Is this unit declared for `unit_type` (`"LENGTHUNIT"`, `"PLANEANGLEUNIT"`)?
-/// Read `IfcNamedUnit.UnitType` in any case, like the TS twin.
+/// UnitType is a bare enumeration. Unlike a measure value it cannot have a typed wrapper.
 fn is_unit_type(unit: &DecodedEntity, unit_type: &str) -> bool {
-    unit.enum_at(slot::IfcNamedUnit::UNIT_TYPE)
-        .is_some_and(|kind| kind.eq_ignore_ascii_case(unit_type))
+    matches!(
+        unit.attr(slot::IfcNamedUnit::UNIT_TYPE),
+        Some(crate::AttributeValue::Enum(kind)) if kind.eq_ignore_ascii_case(unit_type)
+    )
 }
 
 /// An offset length unit needs a zero offset and a factor reference before
@@ -83,8 +88,9 @@ fn is_conversion(unit: &DecodedEntity, kind: &str) -> Result<bool> {
     }
 }
 
-/// Metres per project length unit. Geometry refuses an unsupported length
-/// or a non-positive or non-finite factor anywhere in its chain (#7678).
+/// Metres per project length unit. Geometry refuses an unsupported length,
+/// a non-positive or non-finite factor anywhere in its chain (#7678) and a
+/// chain that cannot be followed to a length of known size (#15458).
 ///
 /// A conversion-based unit resolves its NAME first (the exact ratios of
 /// [`get_conversion_based_unit_factor`]) and only then its declared factor.
@@ -94,9 +100,15 @@ pub fn extract_length_unit_scale(decoder: &mut EntityDecoder, project_id: u32) -
     let Some(units) = assigned_units(decoder, project_id)? else {
         return Ok(1.0); // No units defined, default to meters
     };
+    let mut unreadable = None;
     for unit_ref in units {
-        let Ok(unit) = decoder.decode_by_id(unit_ref) else {
-            continue; // Failed to decode, skip
+        let unit = match decoder.decode_by_id(unit_ref) {
+            Ok(unit) => unit,
+            Err(error) => {
+                // A later readable length unit still settles the question.
+                unreadable = Some(error);
+                continue;
+            }
         };
         match unit.ifc_type.as_str() {
             // IFCSIUNIT: [0] Dimensions, [1] UnitType, [2] Prefix, [3] Name
@@ -117,8 +129,8 @@ pub fn extract_length_unit_scale(decoder: &mut EntityDecoder, project_id: u32) -
         }
     }
 
-    // No length unit found, default to meters
-    Ok(1.0)
+    // Only a fully readable list proves that the length unit is absent.
+    unreadable.map_or(Ok(1.0), Err)
 }
 
 /// The SI scale (metres or radians) of the `ConversionFactor`
@@ -134,11 +146,8 @@ fn conversion_factor_scale(
 ) -> Result<f64> {
     let (value, component) = conversion_value(decoder, factor_ref)?;
     // ValueComponent is expressed in UnitComponent's units, so that unit's own
-    // scale multiplies in. One of another kind is taken as the SI base unit.
-    let component_scale = match component {
-        Some(component) => component_scale(decoder, component, factor_ref, unit_type, 0)?,
-        None => None,
-    };
+    // scale multiplies in. An angle over one that cannot be followed is in radians.
+    let component_scale = component_scale(decoder, component, factor_ref, unit_type, 0)?;
     let scale = value * component_scale.unwrap_or(1.0);
     if scale.is_finite() && scale > 0.0 {
         Ok(scale)
@@ -183,27 +192,31 @@ const MAX_COMPONENT_DEPTH: usize = 8;
 /// chain of 66 `FOOT`, a minute of 1/60 `DEGREE`), followed by its own factor.
 /// A length is read by its name first; angles have no name table.
 ///
-/// `Ok(None)` for anything else and for a chain past the cap. An error when a
+/// A chain that ends anywhere else, loops or passes the cap says no size: a
+/// length is refused (#15458), an angle gives `Ok(None)`. An error too when a
 /// unit of the chain has an unusable factor: the size of the whole is then
 /// unknown, not SI. A unit with no `ConversionFactor` reference has no
 /// factor to name, so the error names `outer_factor`.
 /// Twin of `componentScale` in packages/parser/src/conversion-factor-scale.ts.
 fn component_scale(
     decoder: &mut EntityDecoder,
-    unit_ref: u32,
+    unit_ref: Option<u32>,
     outer_factor: u32,
     unit_type: &str,
     depth: usize,
 ) -> Result<Option<f64>> {
-    let Ok(unit) = decoder.decode_by_id(unit_ref) else {
-        return Ok(None);
-    };
     let is_length = unit_type == "LENGTHUNIT";
+    let unfollowed = if is_length {
+        Err(Error::UnusableUnitFactor { factor: outer_factor, overflowed: false })
+    } else {
+        Ok(None)
+    };
+    let Some(unit) = unit_ref.and_then(|id| decoder.decode_by_id(id).ok()) else {
+        return unfollowed;
+    };
     match unit.ifc_type.as_str() {
-        // An angle in a prefixed SI unit of another kind keeps its value.
-        "IFCSIUNIT" if is_length || is_unit_type(&unit, unit_type) => {
-            Ok(Some(si_prefix_scale(&unit)))
-        }
+        // An SI unit of another kind is not followed: refused for a length, ignored for an angle.
+        "IFCSIUNIT" if is_unit_type(&unit, unit_type) => Ok(Some(si_prefix_scale(&unit))),
         _ if is_conversion(&unit, unit_type)? && depth < MAX_COMPONENT_DEPTH => {
             let named = unit
                 .string_at(slot::IfcConversionBasedUnit::NAME)
@@ -219,13 +232,10 @@ fn component_scale(
                     overflowed: false,
                 })?;
             let (value, component) = conversion_value(decoder, factor_ref)?;
-            let Some(component) = component else {
-                return Ok(None);
-            };
             let scale = component_scale(decoder, component, factor_ref, unit_type, depth + 1)?;
             Ok(scale.map(|scale| value * scale))
         }
-        _ => Ok(None),
+        _ => unfollowed,
     }
 }
 

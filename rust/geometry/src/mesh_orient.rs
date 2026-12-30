@@ -61,6 +61,7 @@ struct OrientScratch {
     vpos: Vec<[f64; 3]>,
     corner: Vec<u32>,
     edge_tris: EdgeAdjacency,
+    boundary: weld::BoundaryVertices,
     flip: Vec<bool>,
     visited: Vec<bool>,
     /// One seed per open component before joining boundary corners.
@@ -203,11 +204,12 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
     let mut scratch = ORIENT_SCRATCH.with(|c| c.borrow_mut().take()).unwrap_or_default();
     let exact_weld = weld::triangle_vertices(mesh, vertex_count, &mut scratch.vid_of,
         &mut scratch.vpos, &mut scratch.corner);
-    let mut verdict = orient_components(mesh, &mut scratch, false);
+    let first = if exact_weld { Pass::Exact } else { Pass::OutOfRange };
+    let mut verdict = orient_components(mesh, &mut scratch, first);
     // #15035: exact duplicates already close ordinary solids. Only search for
     // nearby boundary corners when that failed, before committing any flips.
     if exact_weld && !verdict.all_closed && weld::join_boundaries(mesh, &mut scratch) {
-        verdict = orient_components(mesh, &mut scratch, true);
+        verdict = orient_components(mesh, &mut scratch, Pass::Joined);
     }
     for (t, &flip) in scratch.flip.iter().enumerate() {
         if flip {
@@ -243,12 +245,20 @@ fn build_edges(
     }
 }
 
+enum Pass {
+    Exact,
+    OutOfRange,
+    Joined,
+}
+
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn orient_components(mesh: &Mesh, scratch: &mut OrientScratch, joined: bool) -> OrientVerdict {
+fn orient_components(mesh: &Mesh, scratch: &mut OrientScratch, pass: Pass) -> OrientVerdict {
+    let joined = matches!(pass, Pass::Joined);
     let ntri = mesh.indices.len() / 3;
     let OrientScratch {
-        vpos, corner, edge_tris, flip, visited, open_seeds, comp, stack, closed_tris, closed_spans, ..
+        vpos, corner, edge_tris, boundary, flip, visited, open_seeds, comp, stack, closed_tris, closed_spans, ..
     } = scratch;
+    boundary.clear();
     if !joined {
         open_seeds.clear();
     }
@@ -311,7 +321,12 @@ fn orient_components(mesh: &Mesh, scratch: &mut OrientScratch, joined: bool) -> 
                 let key = if a < b { (a, b) } else { (b, a) };
                 let original_slot = if flip[t] { 2 - slot } else { slot };
                 let (closed_edge, neighbors) = edge_tris.neighbors(key, t * 3 + original_slot);
-                if !closed_edge { closed = false; }
+                if !closed_edge {
+                    closed = false;
+                    if matches!(pass, Pass::Exact) {
+                        boundary.record(a, b, vpos.len());
+                    }
+                }
                 for (nb, same_dir) in neighbors {
                     if nb == usize::MAX || nb == t { continue; }
                     let need_flip = same_dir.map_or_else(|| {

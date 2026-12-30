@@ -96,6 +96,9 @@ export function configureMutationView(
   if (dataStore.source?.length > 0) {
     mutationView.setOnDemandExtractor((id, current = mutationView, occurrenceId = id, options) => extractPropertiesOnDemand(dataStore, id, current, occurrenceId, options), { readsByName: true });
     mutationView.setPredefinedSetNames((id, occurrenceId, current = mutationView) => extractPredefinedPropertySetRefs(dataStore, id, current, occurrenceId));
+  } else if (dataStore.sourceKind === 'tabular' && dataStore.properties) {
+    // The table is all there is, also when it is empty: without a reader the view would take an empty one for a file it cannot see.
+    mutationView.setOnDemandExtractor((id) => dataStore.properties.getForEntity(id));
   }
 
   if (dataStore.source?.length > 0) {

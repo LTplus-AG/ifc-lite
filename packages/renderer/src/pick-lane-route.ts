@@ -43,22 +43,42 @@ export interface Ray { origin: Vec3; direction: Vec3 }
  * drawing an extra batch costs a draw, missing one would lose a hit.
  */
 export function lineMeetsBox(ray: Ray, box: { min: readonly number[]; max: readonly number[] }): boolean {
-  const o = [ray.origin.x, ray.origin.y, ray.origin.z];
-  const d = [ray.direction.x, ray.direction.y, ray.direction.z];
   let lo = -Infinity;
   let hi = Infinity;
-  for (let axis = 0; axis < 3; axis++) {
-    const min = box.min[axis]!;
-    const max = box.max[axis]!;
-    const pad = 1e-3 + 1e-6 * Math.max(Math.abs(min), Math.abs(max));
-    const a = min - pad - o[axis]!;
-    const b = max + pad - o[axis]!;
-    if (d[axis] === 0) {
-      if (a > 0 || b < 0) return false;
-      continue;
-    }
-    const t0 = a / d[axis]!;
-    const t1 = b / d[axis]!;
+  const ox = ray.origin.x, oy = ray.origin.y, oz = ray.origin.z;
+  const dx = ray.direction.x, dy = ray.direction.y, dz = ray.direction.z;
+
+  let min = box.min[0]!, max = box.max[0]!;
+  let pad = 1e-3 + 1e-6 * Math.max(Math.abs(min), Math.abs(max));
+  let a = min - pad - ox, b = max + pad - ox;
+  if (dx === 0) {
+    if (a > 0 || b < 0) return false;
+  } else {
+    const t0 = a / dx, t1 = b / dx;
+    lo = Math.max(lo, Math.min(t0, t1));
+    hi = Math.min(hi, Math.max(t0, t1));
+    if (lo > hi) return false;
+  }
+
+  min = box.min[1]!; max = box.max[1]!;
+  pad = 1e-3 + 1e-6 * Math.max(Math.abs(min), Math.abs(max));
+  a = min - pad - oy; b = max + pad - oy;
+  if (dy === 0) {
+    if (a > 0 || b < 0) return false;
+  } else {
+    const t0 = a / dy, t1 = b / dy;
+    lo = Math.max(lo, Math.min(t0, t1));
+    hi = Math.min(hi, Math.max(t0, t1));
+    if (lo > hi) return false;
+  }
+
+  min = box.min[2]!; max = box.max[2]!;
+  pad = 1e-3 + 1e-6 * Math.max(Math.abs(min), Math.abs(max));
+  a = min - pad - oz; b = max + pad - oz;
+  if (dz === 0) {
+    if (a > 0 || b < 0) return false;
+  } else {
+    const t0 = a / dz, t1 = b / dz;
     lo = Math.max(lo, Math.min(t0, t1));
     hi = Math.min(hi, Math.max(t0, t1));
     if (lo > hi) return false;
@@ -127,6 +147,19 @@ export function laneRouteMeshes(scene: Pick<Scene, 'getMeshes'>, options?: PickO
     && isEntityVisible(mesh.expressId, options?.hiddenIds, options?.isolatedIds));
 }
 
+/**
+ * Whether the CPU raycast has exact triangles for everything mesh-like the
+ * scene draws, given that the scene as a whole keeps its CPU geometry. Released
+ * instances, buckets moved to disk and `Renderer.addMesh` geometry have none.
+ */
+export function cpuRaycastCoversMeshes(
+  scene: Pick<Scene, 'getMeshes'> & Partial<Pick<Scene, 'getReleasedInstanceModelIndices' | 'coldBuckets'>>,
+  options?: PickOptions,
+): boolean {
+  return !scene.getReleasedInstanceModelIndices?.().length && !scene.coldBuckets?.size
+    && laneRouteMeshes(scene, options).length === 0;
+}
+
 /** The one model index every entry names, or undefined when none or several. */
 function soleModelIndex(indices: Iterable<number | undefined>): number | undefined {
   let found: number | undefined;
@@ -153,12 +186,15 @@ function soleModelIndex(indices: Iterable<number | undefined>): number | undefin
  * and its model only: the item needs the pieces.
  */
 function pointNearBox(p: Vec3, box: { min: readonly number[]; max: readonly number[] }): boolean {
-  const c = [p.x, p.y, p.z];
-  for (let a = 0; a < 3; a++) {
-    const min = box.min[a]!, max = box.max[a]!;
-    const pad = 1e-3 + 1e-6 * Math.max(Math.abs(min), Math.abs(max));
-    if (c[a]! < min - pad || c[a]! > max + pad) return false;
-  }
+  const min0 = box.min[0]!, max0 = box.max[0]!;
+  const pad0 = 1e-3 + 1e-6 * Math.max(Math.abs(min0), Math.abs(max0));
+  if (p.x < min0 - pad0 || p.x > max0 + pad0) return false;
+  const min1 = box.min[1]!, max1 = box.max[1]!;
+  const pad1 = 1e-3 + 1e-6 * Math.max(Math.abs(min1), Math.abs(max1));
+  if (p.y < min1 - pad1 || p.y > max1 + pad1) return false;
+  const min2 = box.min[2]!, max2 = box.max[2]!;
+  const pad2 = 1e-3 + 1e-6 * Math.max(Math.abs(min2), Math.abs(max2));
+  if (p.z < min2 - pad2 || p.z > max2 + pad2) return false;
   return true;
 }
 
@@ -219,6 +255,7 @@ function pieceMatchesSurface(
   const ox = piece.origin ? piece.origin[0] : 0, oy = piece.origin ? piece.origin[1] : 0, oz = piece.origin ? piece.origin[2] : 0;
   const pad = worldXYZ ? 1e-3 + 1e-6 * Math.max(Math.abs(worldXYZ.x), Math.abs(worldXYZ.y), Math.abs(worldXYZ.z)) : 0;
   const padSq = pad * pad;
+  const triBox = { min: [0, 0, 0], max: [0, 0, 0] };
   for (let t = 0; t + 2 < idx.length; t += 3) {
     const i0 = idx[t]!, i1 = idx[t + 1]!, i2 = idx[t + 2]!;
     if (eids && eids[i0] !== id) continue;
@@ -232,10 +269,8 @@ function pieceMatchesSurface(
     const nx = aby * acz - abz * acy, ny = abz * acx - abx * acz, nz = abx * acy - aby * acx;
     const nSq = nx * nx + ny * ny + nz * nz;
     if (!(nSq > 1e-24) || !Number.isFinite(nSq)) continue;
-    const triBox = {
-      min: [Math.min(ax, bx, cx), Math.min(ay, by, cy), Math.min(az, bz, cz)],
-      max: [Math.max(ax, bx, cx), Math.max(ay, by, cy), Math.max(az, bz, cz)],
-    };
+    triBox.min[0] = Math.min(ax, bx, cx); triBox.min[1] = Math.min(ay, by, cy); triBox.min[2] = Math.min(az, bz, cz);
+    triBox.max[0] = Math.max(ax, bx, cx); triBox.max[1] = Math.max(ay, by, cy); triBox.max[2] = Math.max(az, bz, cz);
     if (!matchBox(triBox)) continue;
     if (!worldXYZ) return true;
     if (pointToTriangleDistSq(worldXYZ.x, worldXYZ.y, worldXYZ.z, ax, ay, az, bx, by, bz, cx, cy, cz) <= padSq) return true;

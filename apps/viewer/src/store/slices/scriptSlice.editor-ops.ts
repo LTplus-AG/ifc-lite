@@ -2,8 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { applyScriptEditOperations } from '../../lib/llm/script-edit-ops.js';
-import { validateScriptReplacementCandidate } from '../../lib/llm/script-preservation.js';
+import { ensureScriptEditorOpsRuntime, getScriptEditorOps } from '@/store/slices/scriptEditorOps.entry';
 import type { ScriptSlice } from './scriptSlice.js';
 
 type ScriptSliceSet = (partial: Partial<ScriptSlice> | ((state: ScriptSlice) => Partial<ScriptSlice>)) => void;
@@ -32,8 +31,20 @@ export function createScriptEditorOpsActions(
     registerScriptEditorApplyAdapter: (scriptEditorApplyAdapter) => set({ scriptEditorApplyAdapter }),
 
     applyScriptEditOps: (ops, options) => {
+      const runtime = getScriptEditorOps();
+      if (!runtime) {
+        void ensureScriptEditorOpsRuntime().catch((error: unknown) => {
+          console.warn('[scriptSlice] Failed to load script editor operations runtime:', error);
+        });
+        return {
+          ok: false,
+          error: 'Script editor operations runtime is not loaded yet.',
+          appliedOpIds: [],
+          status: 'semantic_error',
+        };
+      }
       const state = get();
-      const result = applyScriptEditOperations({
+      const result = runtime.applyScriptEditOperations({
         content: state.scriptEditorContent,
         selection: state.scriptEditorSelection,
         revision: state.scriptEditorRevision,
@@ -71,8 +82,20 @@ export function createScriptEditorOpsActions(
     },
 
     replaceScriptContentFallback: (scriptEditorContent, options) => {
+      const runtime = getScriptEditorOps();
+      if (!runtime) {
+        void ensureScriptEditorOpsRuntime().catch((error: unknown) => {
+          console.warn('[scriptSlice] Failed to load script editor operations runtime:', error);
+        });
+        return {
+          ok: false,
+          error: 'Script editor operations runtime is not loaded yet.',
+          appliedOpIds: [],
+          status: 'semantic_error',
+        };
+      }
       const state = get();
-      const replacementCheck = validateScriptReplacementCandidate({
+      const replacementCheck = runtime.validateScriptReplacementCandidate({
         previousContent: state.scriptEditorContent,
         candidateContent: scriptEditorContent,
         intent: options?.intent ?? 'create',

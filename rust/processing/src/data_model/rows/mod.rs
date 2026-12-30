@@ -144,8 +144,7 @@ fn stream_rows(
     // `unit_scale` to 1.0 and `scale_transform` only scales when it was given
     // the real one, so the difference is silently-millimetre translations.
     // Constructed only when asked — it registers its processor table.
-    let router = opts
-        .placements
+    let router = (opts.placements && units.unreadable_length_project().is_none())
         .then(|| GeometryRouter::with_scale(units.length_unit_scale));
 
     // Pass 2 — emit a row per IfcProduct occurrence, resolving its property/quantity sets.

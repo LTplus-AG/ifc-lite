@@ -39,7 +39,8 @@ pub fn take_csg_census() -> Vec<CsgOpRecord> {
         .unwrap_or_default()
 }
 
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn record_csg_op(op: u8, a_tris: usize, b_tris: usize) {
     #[cfg(feature = "opening-perf-trace")]
     crate::opening_perf_trace::record(|c| {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Owned production swept-disk inputs, sampled in raw IFC file length units.
+use super::super::tangents::SweepTangents;
 use crate::profiles::indexed_3d::ArcTangents;
 use crate::{Mesh, Point3, Vector3};
 
@@ -10,7 +11,7 @@ pub(crate) struct SweptDiskPlan {
     pub(crate) inner_radius: Option<f64>,
     pub(crate) segments: usize,
     /// The directrix's own unit tangents, when it has them.
-    pub(super) tangents: Option<Vec<Vector3<f64>>>,
+    pub(super) tangents: Option<SweepTangents>,
     pub(super) miter_chords: bool,
     pub(super) arc_tangents: Vec<ArcTangents>,
 }
@@ -21,7 +22,7 @@ impl SweptDiskPlan {
         // 24 segments around the circle at Medium; scaled by quality.
         let (positions, indices) = super::mesh::build_tube_along(
             &self.curve_points,
-            self.tangents.as_deref(),
+            self.tangents.as_ref(),
             self.radius,
             self.inner_radius,
             self.segments,
@@ -92,10 +93,7 @@ impl SweptDiskPlan {
         for p in &self.curve_points {
             push_xyz(&mut pts, p.x, p.y, p.z);
         }
-        let (us, vs) = match &self.tangents {
-            Some(t) if t.len() == self.curve_points.len() => super::curve_frames(t, &Vector3::z()),
-            _ => super::rmf_along(&super::tube_tangents(&self.curve_points)),
-        };
+        let (us, vs, closed) = smooth_frames(&self.curve_points, self.tangents.as_ref());
         let (mut ua, mut va) = (Vec::with_capacity(us.len() * 3), Vec::with_capacity(vs.len() * 3));
         for u in &us {
             push_xyz(&mut ua, u.x, u.y, u.z);
@@ -103,7 +101,28 @@ impl SweptDiskPlan {
         for v in &vs {
             push_xyz(&mut va, v.x, v.y, v.z);
         }
-        vec![(pts, ua, va, false)]
+        vec![(pts, ua, va, closed)]
+    }
+}
+
+/// Share the smooth run's seam and roll between the CPU mesh and GPU record.
+pub(super) fn smooth_frames(
+    points: &[Point3<f64>],
+    tangents: Option<&SweepTangents>,
+) -> (Vec<Vector3<f64>>, Vec<Vector3<f64>>, bool) {
+    match tangents.filter(|t| t.vectors().len() == points.len()) {
+        Some(SweepTangents::Periodic(t)) => {
+            let (u, v) = super::rmf_along(t);
+            (u, v, true)
+        }
+        Some(SweepTangents::Evaluated(t)) => {
+            let (u, v) = super::curve_frames(t, &Vector3::z());
+            (u, v, false)
+        }
+        None => {
+            let (_, u, v) = super::build_tube_rmf(points);
+            (u, v, false)
+        }
     }
 }
 

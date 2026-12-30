@@ -135,6 +135,29 @@ fn a_host_its_openings_miss_is_not_consumed() {
     }
 }
 
+/// #15296: an opening that reaches past the wall on every side, with a notch of 0.6 m up to
+/// half the wall's thickness. The piece in the notch is a plain box, with far fewer
+/// triangles than the wall with its four windows.
+#[test]
+fn a_notched_opening_leaves_its_piece_of_a_wall_with_windows() {
+    let window = |x: f64, z: f64| rect([x, -0.3, z], [x + 0.5, 0.3, z + 0.6]);
+    let windows = context(vec![window(-1.5, 0.4), window(1.0, 0.4), window(-1.5, 1.8), window(1.0, 1.8)], None);
+    let router = GeometryRouter::new();
+    let host = router.apply_void_context(wall(), &windows, ID);
+    assert!(host.triangle_count() > 48, "premise: a quarter of them is more than a box has");
+
+    let ring = [[-2.5, -0.3], [0.3, -0.3], [0.3, 0.0], [0.9, 0.0], [0.9, -0.3], [2.5, -0.3], [2.5, 0.3], [-2.5, 0.3]];
+    let profile = crate::Profile2D::new(ring.map(|[x, y]| crate::Point2::new(x, y)).to_vec());
+    let up = nalgebra::Matrix4::new_translation(&Vector3::new(0.0, 0.0, -0.5));
+    let notched = crate::extrusion::extrude_profile(&profile, 4.0, Some(up)).expect("notched opening");
+    let (min, max) = (Point3::new(-2.5, -0.3, -0.5), Point3::new(2.5, 0.3, 3.5));
+    let opening = context(vec![CutterKind::NonRectangular(notched, min, max, Some(Vector3::z()))], None);
+    let router = GeometryRouter::new();
+    let left = crate::mesh_check::signed_volume(&router.apply_void_context(host, &opening, ID)).abs();
+    assert!((left - 0.6 * 0.1 * 3.0).abs() < 0.001, "{left} m3 left");
+    assert!(!router.host_consumed_by_void(ID));
+}
+
 // A thin web between two through-openings (#7942 stopped merging them) must
 // survive the analytic cut closed: consolidation's size rules used to drop its
 // rim faces and open the mesh. Both cellular-cut paths are exercised.

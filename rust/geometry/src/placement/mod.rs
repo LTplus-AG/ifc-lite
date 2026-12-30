@@ -18,6 +18,7 @@
 mod chain;
 mod chain_walk;
 mod grid;
+mod grid_course;
 mod grid_frame;
 mod heading;
 pub(crate) mod linear;

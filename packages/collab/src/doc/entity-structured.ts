@@ -12,7 +12,7 @@ import {
 } from './schema.js';
 import { noteChild } from './child-history.js';
 import { declareQuantity, forgetQuantity, type QuantityDeclaration } from './quantity-types.js';
-import { assertStructuredName, getEntity } from './entity-core.js';
+import { assertStructuredName, getEntity, SPACE_QUANTITIES } from './entity-core.js';
 import { isOlderAttributeEdit } from '../snapshot/older-attribute-edits.js';
 
 const CANONICAL_PROP_PREFIX = 'bsi::ifc::prop::';
@@ -132,9 +132,39 @@ export function moveEntity(
   });
 }
 
+/**
+ * Note on an entity that one of its sets was emptied (#15606). An emptied set keeps its map, since another peer may be
+ * adding to that very map. So a set that was emptied and filled again looks like one with a few members edited, and
+ * only this number, one higher each time, says that it was replaced. An undo puts the lower number back.
+ *
+ * Like the placement notes in `meta` it stays in the room: no snapshot has it. The viewer reads the key in
+ * `remote-set-events.ts`.
+ */
+function noteEmptied(entity: Y.Map<unknown>, bucket: string, setName: string): void {
+  const meta = entity.get(ENTITY_KEY.META) as Y.Map<unknown> | undefined;
+  const key = `setEmptied::${bucket}::${setName}`, times = meta?.get(key);
+  meta?.set(key, (typeof times === 'number' ? times : 0) + 1);
+}
+
 /* ------------------------------------------------------------------ */
 /* Property sets                                                        */
 /* ------------------------------------------------------------------ */
+
+// An older peer replaces the entire value. Keep the explicit measure beside
+// it so a fresh snapshot can recover the same declaration as a live peer.
+const measureKey = (set: string, name: string) => 'propertyMeasure:' + JSON.stringify([set, name]);
+
+function legacyNumber(value: PropertyValue): boolean {
+  return value?.source === 'manual' && typeof value.value === 'number'
+    && /^Ifc(Real|Integer)$/i.test(value.type);
+}
+
+export function effectiveProperty(meta: Y.Map<unknown> | undefined, set: string, name: string, value: PropertyValue): PropertyValue {
+  if (!legacyNumber(value) || !value.unit) return value;
+  const prior = meta?.get(measureKey(set, name)) as { type?: unknown; unit?: unknown } | undefined;
+  return prior?.unit === value.unit && typeof prior?.type === 'string' && /^Ifc[A-Z]+Measure$/i.test(prior.type)
+    ? { ...value, type: prior.type, source: 'manual:explicit' } : value;
+}
 
 /** Set a property within a Pset; creates the Pset map if missing. */
 export function setPropertyValue(
@@ -156,23 +186,35 @@ export function setPropertyValue(
     pset = new Y.Map<PropertyValue>();
     psets.set(psetName, pset);
   }
-  pset.set(propName, value);
+  const meta = entity.get(ENTITY_KEY.META) as Y.Map<unknown> | undefined;
+  const key = measureKey(psetName, propName);
+  doc.transact(() => {
+    if (value.source === 'manual:explicit' && typeof value.value === 'number' && value.unit && /^Ifc[A-Z]+Measure$/i.test(value.type)) {
+      meta?.set(key, { type: value.type, unit: value.unit });
+    } else if (meta?.has(key) && effectiveProperty(meta, psetName, propName, value) === value) {
+      meta.delete(key);
+    }
+    pset.set(propName, value);
+  });
 }
 
+/** Delete a property. The set's map stays when it was the last one: a peer may be adding to it (#15606). */
 export function deletePropertyValue(
   doc: Y.Doc,
   path: string,
   psetName: string,
   propName: string,
 ): boolean {
-  const psets = getEntity(doc, path)?.get(ENTITY_KEY.PSETS) as
-    | Y.Map<Y.Map<PropertyValue>>
-    | undefined;
+  const entity = getEntity(doc, path);
+  const psets = entity?.get(ENTITY_KEY.PSETS) as Y.Map<Y.Map<PropertyValue>> | undefined;
   const pset = psets?.get(psetName);
-  if (!pset || !pset.has(propName)) return false;
-  pset.delete(propName);
-  // Clean up empty psets.
-  if (pset.size === 0) psets!.delete(psetName);
+  if (!entity || !pset || !pset.has(propName)) return false;
+  doc.transact(() => {
+    const meta = entity.get(ENTITY_KEY.META) as Y.Map<unknown> | undefined;
+    meta?.delete(measureKey(psetName, propName));
+    pset.delete(propName);
+    if (pset.size === 0) noteEmptied(entity, ENTITY_KEY.PSETS, psetName);
+  });
   return true;
 }
 
@@ -185,7 +227,9 @@ export function getPropertyValue(
   const psets = getEntity(doc, path)?.get(ENTITY_KEY.PSETS) as
     | Y.Map<Y.Map<PropertyValue>>
     | undefined;
-  return psets?.get(psetName)?.get(propName);
+  const value = psets?.get(psetName)?.get(propName);
+  const meta = getEntity(doc, path)?.get(ENTITY_KEY.META) as Y.Map<unknown> | undefined;
+  return value && effectiveProperty(meta, psetName, propName, value);
 }
 
 /* ------------------------------------------------------------------ */
@@ -217,21 +261,23 @@ export function setQuantityValue(
   else forgetQuantity(doc, path, qsetName, qtyName);
 }
 
+/** Delete a quantity. As with a property, the set's map stays (#15606). */
 export function deleteQuantityValue(
   doc: Y.Doc,
   path: string,
   qsetName: string,
   qtyName: string,
 ): boolean {
-  const qsets = getEntity(doc, path)?.get(ENTITY_KEY.QUANTITIES) as
-    | Y.Map<Y.Map<number>>
-    | undefined;
+  const entity = getEntity(doc, path);
+  const qsets = entity?.get(ENTITY_KEY.QUANTITIES) as Y.Map<Y.Map<number>> | undefined;
   const qset = qsets?.get(qsetName);
-  if (!qset || !qset.has(qtyName)) return false;
-  qset.delete(qtyName);
-  forgetQuantity(doc, path, qsetName, qtyName);
-  // Clean up empty qsets, mirroring deletePropertyValue.
-  if (qset.size === 0) qsets!.delete(qsetName);
+  if (!entity || !qset || !qset.has(qtyName)) return false;
+  doc.transact(() => {
+    qset.delete(qtyName);
+    forgetQuantity(doc, path, qsetName, qtyName);
+    // A space has its set from the start and never lost the map, so its members are always compared one by one.
+    if (qset.size === 0 && qsetName !== SPACE_QUANTITIES) noteEmptied(entity, ENTITY_KEY.QUANTITIES, qsetName);
+  });
   return true;
 }
 

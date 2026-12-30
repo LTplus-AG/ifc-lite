@@ -22,7 +22,7 @@ import { assertPortableMergeSupported, packagePortableIfcAsync } from '@/lib/exp
 import { mergedExportSummary, stepExportSummary } from '@/lib/export/step-export-summary';
 import { stepExportProgress } from '@/lib/export/step-progress.js';
 import { sectionMergeInputs } from '@/lib/export/section-export';
-import { mergedOmissions, roomMergeVisibility } from '@/lib/collab/room-merged-export';
+import { roomMergeVisibility } from '@/lib/collab/room-merged-export';
 import { roomExportPathPrefix } from '@/lib/collab/room-export-paths';
 import { writesGeoreferencing } from '@/lib/geo/georef-changes';
 import { ifcxGeorefEdits, pendingGeoreferencing } from '@/lib/geo/georef-in-file';
@@ -214,7 +214,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
         model,
         dataStore: await ensureModelExportReady(model.id),
       })));
-      const { inputs: mergeInputs, portableByModel, skipped, warnings } = buildMergeInputs(hydratedModels, {
+      const { inputs: mergeInputs, portableByModel, skipped } = buildMergeInputs(hydratedModels, {
         // georefMutations read at export time: this callback does not re-memoize on georef edits.
         applyMutations, getMutationView, georefMutations: useViewerStore.getState().georefMutations,
       });
@@ -227,7 +227,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
 
       const prepared = await sectionMergeInputs(mergeInputs, visibility, schema, sectionOptions);
       // Loaded on use: the merged export is its own lazy chunk, off the startup bundle.
-      const [{ MergedExporter }, { exportWarnings }] = await Promise.all([import('@ifc-lite/export/merged-exporter'), import('@/lib/export/export-warnings')]);
+      const [{ MergedExporter }, { exportWarnings }, { shownRoomWarnings }] = await Promise.all([import('@ifc-lite/export/merged-exporter'), import('@/lib/export/export-warnings'), import('@/lib/export/room-warnings')]);
       const mergedExporter = new MergedExporter(prepared.inputs);
       // Assemble the merged download off-heap so it does not materialise as
       // one contiguous Uint8Array on the JS heap.
@@ -252,7 +252,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       if (applyMutations) reportMergedScheduleRefusal(mergeInputs, schema, { ...useViewerStore.getState(), loadedModelCount: models.size });
       const msg = mergedExportSummary(result.stats, mergeSkipNotice(skipped, t), prepared.warnings.length > 0, t);
       exportedFormat = 'ifc';
-      return stepExportResult(msg, [...prepared.shownWarnings, ...exportWarnings(result.stats), ...warnings, ...mergedOmissions(portableByModel)], t);
+      return stepExportResult(msg, [...prepared.shownWarnings, ...exportWarnings(result.stats), ...shownRoomWarnings(portableByModel)], t);
     }
 
     if (!selectedModel) {
@@ -335,7 +335,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       const losses = unrepresentedPsetsNote(skippedCount) + lostPropertyCollisionsNote(propertyCollisions) + roundedIntegersNote(roundedIntegers);
       const ifcxMsg = t('notices.export.ifcx', { nodes, meshes, properties }) + losses;
       exportedFormat = 'ifcx';
-      const notes = [...(scheduleLeftOut ? [t(scheduleLeftOut)] : []), ...ifcxElementNotes(result.stats, changesOnly)];
+      const notes = [...(scheduleLeftOut ? [t(scheduleLeftOut)] : []), ...ifcxElementNotes(result.stats, changesOnly), ...(result.stats.warnings ?? [])];
       if (notes.length) return stepExportResult(ifcxMsg, notes, t);
       toast[losses ? 'info' : 'success'](ifcxMsg); // #5201, #5376: not a plain success
       return { success: true, message: ifcxMsg };

@@ -58,6 +58,10 @@ export class StubStoreEditor {
     return fn(this);
   }
 
+  hasEntity(id: number): boolean {
+    return this.overlay.has(id) && !this.view.isDeleted(id);
+  }
+
   getNewEntity(id: number): OverlayEntity | null {
     return this.overlay.get(id) ?? null;
   }

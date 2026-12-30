@@ -43,7 +43,7 @@ export const schemaTablesChunkGroup = {
 
 /** Self-contained startup leaves of `@ifc-lite/parser` (claimed into `boot`). */
 export const parserCoreModules = [
-  'aggregate-parent', 'attribute-helpers', 'block-store', 'checked-byte-span',
+  'aggregate-parent', 'attribute-helpers', 'block-ref-bloom', 'block-store', 'checked-byte-span',
   'compact-entity-index-columns', 'compact-entity-index-membership', 'compact-entity-index-pack', 'compact-entity-index',
   'conversion-factor-scale', 'declared-length-unit', 'decoded-step-kind', 'deterministic-global-id',
   'effective-spatial-edges', 'effective-spatial-members', 'entity-extractor', 'entity-source', 'express-id',
@@ -57,7 +57,7 @@ export const parserCoreModules = [
   'schedule-task-products', 'schedule-types',
   'source-bytes-contract', 'source-bytes', 'source-compress', 'source-header',
   'step-entity-parameters', 'step-lexing', 'step-ref-attribute', 'step-trivia',
-  'synthetic-data-store', 'table-data-store-accessors', 'tabular-data-store',
+  'survey-length-units', 'synthetic-data-store', 'table-data-store-accessors', 'tabular-data-store',
   'unit-by-name', 'unit-extractor', 'unit-record-text', 'unit-record-type', 'wasm-source-limit',
 ] as const;
 export const parserCoreChunkGroup = packageCoreGroup('parser-core', 'parser', parserCoreModules);

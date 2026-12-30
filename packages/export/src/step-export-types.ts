@@ -25,7 +25,7 @@ import type { IfcAttributeValue, IfcSourceHeader } from '@ifc-lite/parser';
 import type { PropertySet, QuantitySet, StepTargetIdentifier } from '@ifc-lite/data';
 import type { RandomSource } from '@ifc-lite/encoding';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import type { ModificationLedger, SourceLineDelivery } from './delta-modification-ledger.js'; import type { ChangedValue } from './changed-integer-values.js'; import type { RecordWarning } from './record-warnings.js'; import type { ExportWarningDetail } from './export-warning-details.js'; import type { RoundedSlots } from './rounded-records.js';
+import type { ModificationLedger, SourceLineDelivery } from './delta-modification-ledger.js'; import type { ChangedValue } from './changed-integer-values.js'; import type { RecordWarning } from './record-warnings.js'; import { warningDetail, type ExportWarningDetail } from './export-warning-details.js'; import type { RoundedSlots } from './rounded-records.js';
 import type { EffectiveEntityIndex } from './effective-index.js'; import type { SourceEnumeration } from './step-property-set-enumerations.js';
 // A function, referenced only in type position: `ExportPass.isReadableSourceRef`
 // is `ReturnType<typeof createSourceRefReader>` rather than a restatement of the
@@ -197,8 +197,8 @@ export interface StepExportResult {
  * target's own omission is already the caller's own doing in every reason but
  * the unreadable-ref one, whereas the lost association is the surprise.
  */
-export const relationshipWithheldWarning = (expressId: number, type: string): string =>
-  `Relationship #${expressId} (${type}) was withheld from the export: it names at least one entity that has no line in this export, in a slot with no spelling for an omitted reference (a single-valued attribute, or a set whose every member is omitted). Anything else that relationship associated is no longer associated in the output.`;
+export const relationshipWithheldWarning = (expressId: number, type: string): ExportWarningDetail =>
+  warningDetail('relationshipWithheld', { id: expressId, type });
 
 /**
  * Same withholding, for a rescued `IFCSTYLEDITEM` / `IFCSTYLEDREPRESENTATION`
@@ -209,8 +209,8 @@ export const relationshipWithheldWarning = (expressId: number, type: string): st
  * dangling-ref shape it withholds against is identical (a single-valued
  * attribute, e.g. `IfcStyledItem.Item`, naming an entity this export omits).
  */
-export const styleEntityWithheldWarning = (expressId: number, type: string): string =>
-  `Entity #${expressId} (${type}) was withheld from the export: it names at least one entity that has no line in this export, in a slot with no spelling for an omitted reference (a single-valued attribute, or a set whose every member is omitted).`;
+export const styleEntityWithheldWarning = (expressId: number, type: string): ExportWarningDetail =>
+  warningDetail('styleWithheld', { id: expressId, type });
 
 /**
  * The edits queued for a source record were dropped because its own argument
@@ -333,6 +333,9 @@ export interface ExportPass {
 
   // ---- indexes and ledgers ----
   readonly omittedTypeAssignments: Set<number>;
+  /** IDs lost to reference filtering, and generated source splits counted outside the appended ranges. */
+  readonly withheldRecordIds: Set<number>;
+  readonly sourceSplitIds: Set<number>;
   readonly filterRetypedAssignment?: RetypedAssignmentFilter;
   readonly effective: EffectiveEntityIndex;
   readonly modifications: ModificationLedger;
@@ -346,7 +349,7 @@ export interface ExportPass {
   // ---- the collection passes' output ----
   readonly modifiedEntities: Set<number>;
   readonly modifiedAttributes: Map<number, Map<string, string>>;
-  readonly newPropertySets: Array<{ entityId: number; psets: PropertySet[]; replaces: SourceSetIds; sourceMembers?: SourceMembers; sourceEnums?: ReadonlyMap<string, ReadonlyMap<string, SourceEnumeration>>; sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, readonly (number | null)[]>>; sourceText?: ReadonlyMap<string, SourceSetText> }>; // set → property → reusable source atoms (#5794); set → edited property → its enumeration; set → edited property → each occurrence's source Unit; set → the source set it replaces (#12616)
+  readonly newPropertySets: Array<{ entityId: number; psets: PropertySet[]; replaces: SourceSetIds; sourceMembers?: SourceMembers; sourceEnums?: ReadonlyMap<string, ReadonlyMap<string, SourceEnumeration>>; sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, readonly (number | null)[]>>; sourceText?: ReadonlyMap<string, SourceSetText>; relatedOnly?: boolean }>; // one host can have several entries; `relatedOnly`: a type reaches these sets by a relationship only (#15377); set → property → reusable source atoms (#5794); set → edited property → its enumeration; set → edited property → each occurrence's source Unit; set → the source set it replaces (#12616)
   readonly newQuantitySets: Array<{ entityId: number; qsets: QuantitySet[]; sourceSets?: readonly (TypeQuantitySource | undefined)[]; replaces: SourceSetIds; sourceText?: ReadonlyMap<string, SourceSetText>; members?: readonly QuantitySetMember[]; editOf?: QuantityEdits; anchorRelId?: number; anchorBefore?: boolean; preserveEmptySource?: boolean }>; // set → the source set it replaces (#12656); its members in order, source records among them (#15056)
   readonly typeOwnedQuantityIdsByEntity: Map<number, Map<number, number | null>>;
   readonly addedTypeOwnedQuantityIds: Map<number, number[]>;

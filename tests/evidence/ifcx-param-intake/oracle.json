@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "LTplus-AG/ifcx-param#34: omit the final decoder flush so a truncated UTF-8 sequence at EOF is accepted. Keep the new intake modules available to the vector tests.",
+  "key": "packages/ifcx/src/intake.ts",
+  "mutation": "tests/evidence/ifcx-param-intake/regression.oracle.patch",
+  "test": "packages/ifcx/src/intake.test.ts"
+}

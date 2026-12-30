@@ -10,25 +10,38 @@ use super::ledger::{Degenerate, EdgeLedger, VertexKey};
 use crate::mesh::Mesh;
 
 /// [`CLOSURE_GRID`]'s pitch in metres.
-const CLOSURE_PITCH: f64 = 1.0e-4;
+pub(crate) const CLOSURE_PITCH: f64 = 1.0e-4;
 
 /// The 0.1 mm grid every directed closure verdict snaps to.
 const CLOSURE_GRID: VertexKey = VertexKey::GridDiv(CLOSURE_PITCH);
 
+/// Normalize a caller `length_unit_scale` (metres per caller unit). Falls back
+/// to `1.0` unless finite, strictly positive, and both `1.0 / scale` and
+/// `CLOSURE_PITCH / scale` are finite, so closure and capped-host scaling agree
+/// on subnormal scales.
+pub(crate) fn validated_length_unit_scale(length_unit_scale: f64) -> f64 {
+    if length_unit_scale.is_finite()
+        && length_unit_scale > 0.0
+        && length_unit_scale != 1.0
+        && (1.0 / length_unit_scale).is_finite()
+        && (CLOSURE_PITCH / length_unit_scale).is_finite()
+    {
+        length_unit_scale
+    } else {
+        1.0
+    }
+}
+
 /// [`CLOSURE_GRID`]'s 0.1 mm pitch expressed in a caller unit, where
 /// `length_unit_scale` is metres per caller unit (`0.001` for millimetres).
-/// `1.0`, and any scale that is not a finite positive number, is the metre
-/// grid itself, bit for bit. So is a scale whose pitch does not exist as a
-/// finite f64: a subnormal scale divides `1e-4` past `f64::MAX`, and an
-/// infinite pitch would put every vertex on key 0 and leave no edge to audit.
+/// Unusable scales fall back to [`CLOSURE_PITCH`], bit for bit.
+pub(crate) fn closure_pitch_in_units(length_unit_scale: f64) -> f64 {
+    let scale = validated_length_unit_scale(length_unit_scale);
+    if scale != 1.0 { CLOSURE_PITCH / scale } else { CLOSURE_PITCH }
+}
+
 fn closure_grid_in_units(length_unit_scale: f64) -> VertexKey {
-    if length_unit_scale.is_finite() && length_unit_scale > 0.0 && length_unit_scale != 1.0 {
-        let pitch = CLOSURE_PITCH / length_unit_scale;
-        if pitch.is_finite() {
-            return VertexKey::GridDiv(pitch);
-        }
-    }
-    CLOSURE_GRID
+    VertexKey::GridDiv(closure_pitch_in_units(length_unit_scale))
 }
 
 /// Cached result of the shared 0.1 mm directed-edge walk.

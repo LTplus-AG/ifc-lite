@@ -17,9 +17,13 @@
 import { PropertyValueType } from '@ifc-lite/data';
 import type { Mutation, MutablePropertyView } from '@ifc-lite/mutations';
 import { findPropertyInSets } from '@ifc-lite/query';
+import type { LocalPlacement } from '@ifc-lite/collab';
 import type { ViewerState } from '../index.js';
 import { resolve as translate } from '@/i18n/registry';
-import { roomSlotFor } from '@/lib/collab/room-model-target.js';
+import { pathForEntity } from '@/lib/collab/entity-paths.js';
+import { PROPERTY_TYPE_NAMES, toScalar } from '@/lib/collab/quantity-set-send.js';
+import { roomSlotFor, roomStoreFor } from '@/lib/collab/room-model-target.js';
+import { hasRoomPropertyApi, roomPropertyApi } from '@/lib/collab/room-property-api.js';
 import { noteOrigin } from '@/lib/collab/sent-edits.js';
 
 interface ValueTypes { type: PropertyValueType; dataType?: string }
@@ -37,8 +41,9 @@ interface PublishedEdit {
   attributePrior?: string | null;
   /** The element of a move or a turn, its IFC-frame delta (metres) and its turn about Z (radians), which an undo
    * publishes reversed and a redo again. `applied` tracks whether the room currently holds this delta so a failed
-   * undo (or role flap) followed by redo never publishes the move twice. */
-  placement?: { entityId: number; delta: readonly [number, number, number]; yaw: number; applied?: boolean };
+   * undo (or role flap) followed by redo never publishes the move twice. `places`: the element's placement in the room
+   * before and after, which is all that a rebuilt model has of the move (#14874). */
+  placement?: { entityId: number; delta: readonly [number, number, number]; yaw: number; applied?: boolean; places?: { before: LocalPlacement; after: LocalPlacement } };
 }
 
 const published = new WeakMap<Mutation, PublishedEdit>();
@@ -72,6 +77,19 @@ export function propertyBefore(view: MutablePropertyView, entityId: number, pset
   return row && { type: row.type, dataType: row.dataType };
 }
 
+/** The types the room has for the value that `mutation` replaced, asked for before the edit is sent. `types` are those of
+ * the view, which shows the type of the file where an earlier edit was sent without one (#14874). They stay when the room
+ * has another value. */
+export function sharedTypesBefore(state: ViewerState, session: Session, modelId: string, mutation: Mutation, types: ValueTypes | undefined): ValueTypes | undefined {
+  const { entityId, psetName, propName, oldValue } = mutation, store = roomStoreFor(state, modelId);
+  const path = store && pathForEntity(store, entityId);
+  if (!types || !path || !psetName || !propName || !hasRoomPropertyApi()) return types;
+  const there = roomPropertyApi().getPropertyValue(session.doc, path, psetName, propName);
+  if (!there || there.value !== toScalar(oldValue)) return types;
+  // Sent without a declared type, and an undo sends it that way again.
+  return { type: types.type, dataType: there.type === PROPERTY_TYPE_NAMES[types.type] ? undefined : there.type };
+}
+
 /** The element a recorded move moved, whose mutation is its placement point's: a peer edit of it must clear the move. */
 export function movedEntityOf(mutation: Mutation): number | undefined {
   return movedEntities.get(mutation) ?? published.get(mutation)?.placement?.entityId;
@@ -82,7 +100,17 @@ export function rememberPublishedEdit(mutation: Mutation, session: Session, type
   published.set(mutation, { session: tokenOf(session), ...types });
 }
 
-const PLACEMENT_RECORD_TYPES = new Set([
+export function publishedInSession(mutation: Mutation, session: Session): boolean {
+  return publishedEdit(mutation, session) !== undefined;
+}
+
+/** What `session` was told of `mutation`; undefined when it did not get it. */
+export function publishedEdit(mutation: Mutation, session: Session): Omit<PublishedEdit, 'session'> | undefined {
+  const edit = published.get(mutation);
+  return edit?.session === tokenOf(session) ? edit : undefined;
+}
+
+export const PLACEMENT_RECORD_TYPES: ReadonlySet<string> = new Set([
   'IFCLOCALPLACEMENT',
   'IFCAXIS2PLACEMENT2D',
   'IFCAXIS2PLACEMENT3D',
@@ -115,11 +143,16 @@ function mirrorPlacement(state: ViewerState, modelId: string, entityId: number, 
   return yaw === 0 ? state.mirrorPlacementEdit(modelId, entityId, delta) : state.mirrorPlacementEdit(modelId, entityId, delta, yaw);
 }
 
+/** Null outside a room, and in a store without the collab actions. */
+const placeInRoom = (state: Partial<ViewerState>, modelId: string, entityId: number): LocalPlacement | null =>
+  state.readCollabPlacement?.(modelId, entityId) ?? null;
+
 /** Mirror a move or a turn into the room and record it against its mutation, so its undo and redo reach the room's copy too. */
 export function publishMove(
   state: ViewerState, modelId: string, mutation: Mutation | null | undefined,
   entityId: number, delta: readonly [number, number, number], yaw = 0, operationMutationIds?: readonly string[],
 ): void {
+  const before = placeInRoom(state, modelId, entityId);
   const sent = mirrorPlacement(state, modelId, entityId, [delta[0], delta[1], delta[2]], yaw);
   noteMove(state, modelId, mutation, sent, operationMutationIds);
   const session = mirroredSession(state, modelId);
@@ -134,8 +167,11 @@ export function publishMove(
   // Track history invalidation separately from publication: a failed mirror (`false`) must never send an inverse on undo.
   movedEntities.set(committed, entityId);
   if (sent === false) return;
+  const after = placeInRoom(state, modelId, entityId);
   // A copy of the delta: the caller's array may be reused, as a drag's per-frame one is.
-  rememberPublishedEdit(committed, session, { placement: { entityId, delta: [delta[0], delta[1], delta[2]], yaw, applied: true } });
+  rememberPublishedEdit(committed, session, { placement: {
+    entityId, delta: [delta[0], delta[1], delta[2]], yaw, applied: true, ...(before && after && { places: structuredClone({ before, after }) }),
+  } });
 }
 
 /** Send what an undo or redo step left, if it left anything; false when the room cannot be given the prior value. */
@@ -164,7 +200,15 @@ function publishStep(state: ViewerState, modelId: string, mutation: Mutation, ed
     }
     // Otherwise an undefined prior was never recorded. An unset prior publishes the clear sentinel.
     if (edit.attributePrior === undefined) return false;
-    state.mirrorAttributeEdit(modelId, entityId, attributeName, edit.attributePrior ?? '$');
+    // A literal '$' from the file is NOT the clear sentinel: publish `{ literal: '$' }` under the canonical room key so `roomAttributeEdit` keeps it as literal '$' rather than null (#14996, #14568).
+    const isPropertyAttr = !attributeName.includes('::') || attributeName.startsWith('bsi::ifc::prop::');
+    const literalFileDollar = mutation.oldFromFile === true && edit.attributePrior === '$' && isPropertyAttr;
+    state.mirrorAttributeEdit(
+      modelId,
+      entityId,
+      literalFileDollar && !attributeName.includes('::') ? `bsi::ifc::prop::${attributeName}` : attributeName,
+      literalFileDollar ? { literal: '$' } : (edit.attributePrior ?? '$'),
+    );
     return true;
   }
   if (mutation.type === 'CREATE_PROPERTY_SET' || mutation.type === 'DELETE_PROPERTY_SET') {

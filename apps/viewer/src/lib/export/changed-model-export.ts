@@ -27,13 +27,14 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { hasScheduleChangesForModel, spliceScheduleIntoExport, type ExportResultLike } from '@/sdk/adapters/export-schedule-splice';
 import { ensureModelExportReady } from '@/services/desktop-export';
-import type {
-  ArtifactFile,
-  BuildArtifactsDeps,
-  ChangesExportArtifact,
-  IfcxExportInvocation,
-  SkippedModel,
-  StepExportInvocation,
+import {
+  georefReviewNotes,
+  type ArtifactFile,
+  type BuildArtifactsDeps,
+  type ChangesExportArtifact,
+  type IfcxExportInvocation,
+  type SkippedModel,
+  type StepExportInvocation,
 } from './changed-artifacts.js';
 
 /**
@@ -97,7 +98,7 @@ export async function exportChangedModelToIfcx(
   // An empty pset has no IFCX wire representation (#5201); the exporter
   // counts it instead of dropping it silently, and the count travels with
   // the artifact so the success toast can say so.
-  return { content: result.content, ext: 'ifcx', mime: 'application/json', skippedCount: result.stats.skippedCount, elementNotes: ifcxElementNotes(result.stats, false) };
+  return { content: result.content, ext: 'ifcx', mime: 'application/json', skippedCount: result.stats.skippedCount, elementNotes: ifcxElementNotes(result.stats, false), warnings: result.stats.warnings ?? [] };
 }
 
 /**
@@ -210,13 +211,13 @@ export function skipReason(skipped: readonly SkippedModel[]): string {
  * deliberate omission that `skipReason` does not name because another model failed.
  */
 export function leftOutNote(
-  files: readonly Pick<ArtifactFile, 'base' | 'skippedCount' | 'elementNotes' | 'georefLeftOut' | 'scheduleLeftOut'>[],
+  files: readonly Pick<ArtifactFile, 'base' | 'skippedCount' | 'elementNotes' | 'georefLeftOut' | 'omittedGeorefRecords' | 'scheduleLeftOut'>[],
   skipped: readonly SkippedModel[],
   scheduleRefused: string | null = null,
 ): string {
   const shown = skipReason(skipped);
   const reasons = [
-    ...files.flatMap(file => [file.georefLeftOut, file.scheduleLeftOut]
+    ...files.flatMap(file => [...georefReviewNotes(file), file.scheduleLeftOut]
       .filter((note): note is NonNullable<typeof note> => note !== null)
       .map(note => translate(note))
       .filter(note => !file.elementNotes.includes(note))),

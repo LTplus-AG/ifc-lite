@@ -121,6 +121,23 @@ export function predefinedSetRefusal(
     : null;
 }
 
+/** Throw `predefinedSetRefusal` for an edit of `psetName`. The shown sets are read only when a predefined set has the name. */
+export function refusePredefinedEdit(
+  edit: { entityId: number; psetName: string; action: string; propName?: string; preferOrdinary?: boolean },
+  baseSets: readonly PropertySet[], predefined: readonly string[] | undefined, shown: () => readonly PropertySet[],
+  overlay: { newPsets: ReadonlyMap<number, ReadonlyMap<string, PropertySet>>; deletedPsets: ReadonlySet<string> },
+): void {
+  const { entityId, psetName } = edit;
+  if (!baseSets.some(set => set.predefined && set.name === psetName)
+    && !predefined?.includes(psetName)
+    && !overlay.newPsets.get(entityId)?.get(psetName)?.predefined) return;
+  const refusal = predefinedSetRefusal(
+    shown(), psetName, edit.action, edit.propName,
+    baseSets, name => overlay.deletedPsets.has(`${entityId}:${name}`), predefined, edit.preferOrdinary,
+  );
+  if (refusal) throw new Error(refusal);
+}
+
 /**
  * The instance of one set name that owns `propName`: an ordinary set before a
  * predefined one, as `getForEntity` claims it. When `preferOrdinary` is set

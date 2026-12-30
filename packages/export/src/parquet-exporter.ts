@@ -13,12 +13,14 @@ import { parquetSourceSpatialRows, parquetSpatialRows } from './parquet-spatial-
 import { columnsToParquet, propertiesToParquet } from './columns-to-parquet.js';
 import { PARQUET_UINT32_COLUMNS } from './parquet-uint32-columns.js';
 import { writePropertiesOnDemand, writeQuantitiesOnDemand } from './parquet-exporter-ondemand.js';
-import { propertyValueTypeToString, quantityTypeToString } from './parquet-type-strings.js';
+import { parquetPropertySource, parquetQuantitySource } from './parquet-set-source.js';
+import { propertyValueTypeToString } from './parquet-type-strings.js';
 import { appendCreatedParquetEntityRows } from './parquet-created-entity-rows.js';
 import { createRetypeLookup, createSchemaSlotLookup, effectiveSourceRootFields, originalSourceType } from './effective-root-fields.js';
 import { parquetRelationshipOverlay, parquetRelationshipRows } from './parquet-relationship-rows.js';
 import { buildIndexBufferColumns, buildMeshColumns, buildVertexBufferColumns } from './parquet-geometry-tables.js';
 import { buildParquetMetadata } from './parquet-metadata.js';
+import { snapshotStepView } from './step-property-set-collection.js';
 
 export interface ParquetExportOptions {
     includeGeometry?: boolean;
@@ -69,8 +71,19 @@ export class ParquetExporter {
 
     /**
      * Export full model to .bos archive.
+     *
+     * The tables are written one after the other, and the caller can edit the
+     * view meanwhile. All of them read one copy of it, taken before the first
+     * await, so no row names an entity that another table lacks (#15583).
      */
     async exportBOS(options: ParquetExportOptions = {}): Promise<Uint8Array> {
+        const view = this.mutationView;
+        if (!view) return this.writeBOS(options);
+        // A partial view of an older integration cannot be copied and is read as it is.
+        return new ParquetExporter(this.store, this.geometryResult, snapshotStepView(view) ?? view).writeBOS(options);
+    }
+
+    private async writeBOS(options: ParquetExportOptions): Promise<Uint8Array> {
         const files = new Map<string, Uint8Array>();
 
         // Non-geometry files
@@ -196,17 +209,7 @@ export class ParquetExporter {
 
     private async writeProperties(onCount?: (count: number) => void): Promise<Uint8Array> {
         const { properties, strings } = this.store;
-        const effective = this.getEffective();
-
-        if (this.mutationView) {
-            const onDemand = properties.entityId.length === 0;
-            return writePropertiesOnDemand(
-                this.store, effective, this.mutationView,
-                onDemand ? this.store.onDemandPropertyMap?.keys() ?? [] : properties.entityIndex.keys(),
-                onDemand ? id => this.store.getProperties(id) : id => properties.getForEntity(id),
-                onCount,
-            );
-        }
+        const source = parquetPropertySource(this.store, this.mutationView);
 
         // `IfcParser.parseColumnar` (the sole parse path every real caller of
         // this exporter goes through — `packages/parser`'s `parseLite`) never
@@ -219,20 +222,15 @@ export class ParquetExporter {
         // parsed the normal way, geometry/relationships/entities tables full
         // alongside it. `store.properties` only carries real rows when a
         // caller builds a store some other way (e.g. hand-built fixtures in
-        // this file's own tests). Route through the on-demand path first;
-        // fall back to the bulk table when it was actually populated.
-        if (properties.entityId.length === 0 && this.store.onDemandPropertyMap && this.store.onDemandPropertyMap.size > 0) {
-            return writePropertiesOnDemand(this.store, effective, null, undefined, undefined, onCount);
+        // this file's own tests). Its columns are copied only when they are
+        // all there is: no edits, and no type object with sets of its own.
+        if (this.mutationView || !source.isBulkOnly) {
+            return writePropertiesOnDemand(this.store, this.getEffective(), this.mutationView, source.ids, source.read, onCount);
         }
 
-        const entityId = Array.from(properties.entityId);
-        // A property row belongs to the entity named in its own EntityId
-        // column, not to its own row index — filter on that, not on ExpressId.
-        const keep = effective ? entityId.map((id) => !effective.isDeleted(id)) : null;
-        onCount?.(keep ? keep.filter(Boolean).length : entityId.length);
-
-        return propertiesToParquet(filterColumns({
-            EntityId: entityId,
+        onCount?.(properties.entityId.length);
+        return propertiesToParquet({
+            EntityId: Array.from(properties.entityId),
             PsetName: mapTypedArray(properties.psetName, i => strings.get(i)),
             PsetGlobalId: mapTypedArray(properties.psetGlobalId, i => strings.get(i)),
             PropName: mapTypedArray(properties.propName, i => strings.get(i)),
@@ -245,42 +243,12 @@ export class ParquetExporter {
             ValueInt: Array.from(properties.propType, (type, i) =>
                 type === PropertyValueType.Integer ? readIntegerColumns(properties, i, strings) : 0),
             ValueBool: mapTypedArray(properties.valueBool, v => v === 255 ? null : v === 1),
-        }, keep));
+        });
     }
 
     private async writeQuantities(): Promise<Uint8Array> {
-        const { quantities, strings } = this.store;
-        const effective = this.getEffective();
-
-        if (this.mutationView) {
-            const onDemand = quantities.entityId.length === 0;
-            return writeQuantitiesOnDemand(
-                this.store, effective, this.mutationView,
-                onDemand ? this.store.onDemandQuantityMap?.keys() ?? [] : quantities.entityIndex.keys(),
-                onDemand ? id => this.store.getQuantities(id) : id => quantities.getForEntity(id),
-            );
-        }
-
-        // Same gap as `writeProperties`: `store.quantities` is only ever
-        // populated when a caller bulk-builds it directly (this file's own
-        // tests); the real `parseColumnar` path leaves it empty and serves
-        // quantities lazily through `onDemandQuantityMap` +
-        // `store.getQuantities()`.
-        if (quantities.entityId.length === 0 && this.store.onDemandQuantityMap && this.store.onDemandQuantityMap.size > 0) {
-            return writeQuantitiesOnDemand(this.store, effective);
-        }
-
-        const entityId = Array.from(quantities.entityId);
-        const keep = effective ? entityId.map((id) => !effective.isDeleted(id)) : null;
-
-        return this.toParquet(filterColumns({
-            EntityId: entityId,
-            QsetName: mapTypedArray(quantities.qsetName, i => strings.get(i)),
-            QuantityName: mapTypedArray(quantities.quantityName, i => strings.get(i)),
-            QuantityType: mapTypedArray(quantities.quantityType, t => quantityTypeToString(t)),
-            Value: Array.from(quantities.value),
-            Formula: mapTypedArray(quantities.formula, i => i > 0 ? strings.get(i) : null),
-        }, keep), new Set(['Value']));
+        const source = parquetQuantitySource(this.store, this.mutationView);
+        return writeQuantitiesOnDemand(this.store, this.getEffective(), this.mutationView, source.ids, source.read);
     }
 
     private async writeRelationships(): Promise<Uint8Array> {
@@ -309,7 +277,10 @@ export class ParquetExporter {
         if (!this.geometryResult) {
             throw new Error('Geometry result not available');
         }
-        return this.toParquet(buildVertexBufferColumns(this.geometryResult, this.getEffective()));
+        return this.toParquet(
+            buildVertexBufferColumns(this.geometryResult, this.getEffective()),
+            new Set(['X', 'Y', 'Z', 'NormalX', 'NormalY', 'NormalZ']),
+        );
     }
 
     private async writeIndexBuffer(): Promise<Uint8Array> {

@@ -1,11 +1,5 @@
 # @ifc-lite/server-client
 
-## 6.5.0
-
-### Minor Changes
-
-- [#15421](https://github.com/LTplus-AG/ifc-lite/pull/15421) [`95d5f86`](https://github.com/LTplus-AG/ifc-lite/commit/95d5f869271620b62a08b4d21ed83d5fd353b6ab) Thanks [@louistrue](https://github.com/louistrue)! - The server now sends declared area, volume, time and mass unit scales, and each quantity or numeric property carries its unit scale, status and symbol. An undeclared unit is reported as undeclared rather than as the SI default. Cache keys for JSON, Parquet metadata and the data model move one version; geometry keys stay.
-
 ## 6.4.3
 
 ### Patch Changes

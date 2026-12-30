@@ -25,8 +25,8 @@
  *    measure, which is in SI units (`ifc5-property-units.ts`). It has no official schema, which is
  *    why the default (`onlyKnownProperties: true`, official keys only) does
  *    not write it. The one exception is the set of a parametric object's
- *    stored inputs: the file carries no parametric data, so it must not claim
- *    that reserved name and gets the `user::` form `IfcxWriter` writes.
+ *    stored inputs, when the file has the object without its parametric data: it
+ *    must not claim that reserved name and gets the `user::` form `IfcxWriter` writes.
  *
  * An integer beyond 2^53 keeps every digit under both keys (#14585): as text in
  * the typed record, and as a bare JSON number under the flat and `user::` keys,
@@ -44,10 +44,10 @@ import {
   type ComposedNode, type RoundedInteger, type TypedPropertyValue,
 } from '@ifc-lite/ifcx';
 import type { Ifc5LeftOutProperty, Ifc5PropertyUnits, UnitProperty } from './ifc5-property-units.js';
-import { IFC5_KNOWN_PROP_NAMES, recordIfEmptyPset, type UnrepresentedPropertySet } from './ifc5-export-helpers.js';
+import { IFC5_KNOWN_PROP_NAMES, recordIfEmptyPset, setMemberKey, type UnrepresentedPropertySet } from './ifc5-export-helpers.js';
 import { isIfcxStore, isStepBackedStore } from './ifc5-ifcx-compose.js';
 import { ifcxOwnsRootProperty, isIfcxRootText } from './ifc5-effective-rows.js';
-import { asMetadataReadView, copySetIdentity } from './step-overlay-property-base.js';
+import { asMetadataReadView, copySetIdentity, refuseBlindSetEdits, storePropertyBase } from './step-overlay-property-base.js';
 import { unroundedPropertyValue } from './unrounded-property-value.js';
 
 /** A flat official-schema key two psets on one entity disagreed on (#5376). */
@@ -126,7 +126,7 @@ function typeNameOf(type: PropertyValueType, dataType: string | undefined, value
 }
 
 const IFCX_PROJECTED_SET = 'IFC Properties';
-const IFCX_ROOT_PROP_NAMES: ReadonlySet<string> = new Set(['Name', 'Description', 'ObjectType', 'Tag', 'LongName']);
+const IFCX_ROOT_PROP_NAMES: ReadonlySet<string> = new Set(['Name', 'Description', 'ObjectType', 'ElementType', 'Tag', 'LongName', 'PredefinedType']);
 const TYPED_VALUE_TYPES: Readonly<Record<string, PropertyValueType>> = {
   IFCLABEL: PropertyValueType.Label,
   IFCIDENTIFIER: PropertyValueType.Identifier,
@@ -167,7 +167,7 @@ function qualifiedIfcxProperty(name: string, v5aKey: string, raw: unknown): (Uni
 }
 
 /**
- * Strip root attributes (`Name`, `Description`, `ObjectType`, `Tag`, `LongName`) that the
+ * Strip root attributes (`Name`, `Description`, `ObjectType`, `ElementType`, `Tag`, `LongName`, `PredefinedType`) that the
  * IFCX reader projected from flat `bsi::ifc::prop::*` keys into the synthetic `IFC Properties`
  * set, while restoring any independently authored `bsi::ifc::v5a::IFC Properties::*` value,
  * type, and unit directly from the composed source node regardless of key/layer order (#15115).
@@ -289,12 +289,21 @@ function effectivePsets(dataStore: IfcDataStore, view: MutablePropertyView | nul
   if (isStepTypeObject(dataStore, view, entityId)) {
     if (view) {
       const metadataView = asMetadataReadView(view);
-      return view.getForEntity(entityId, (baseId) => normalizeTypePsets(extractTypeEntityOwnProperties(dataStore, baseId, metadataView)));
+      return view.getForEntity(entityId, (baseId) => {
+        // Validate against the same HasPropertySets definitions that will be written (#14977, #15115).
+        const own = normalizeTypePsets(extractTypeEntityOwnProperties(dataStore, baseId, metadataView));
+        refuseBlindSetEdits(dataStore, view, entityId, view.hasPropertyBase?.() ? () => own : own);
+        return own;
+      });
     }
     const own = extractTypeEntityOwnProperties(dataStore, entityId);
     return own.length > 0 ? own : (dataStore.properties?.getForEntity(entityId) ?? []);
   }
-  if (view) return view.getForEntity(entityId);
+  if (view) {
+    const base = storePropertyBase(dataStore, view, entityId);
+    refuseBlindSetEdits(dataStore, view, entityId, base);
+    return view.getForEntity(entityId, base && (() => base));
+  }
   const eager = dataStore.properties?.getForEntity(entityId) ?? [];
   return eager.length > 0 ? eager : (dataStore.onDemandPropertyMap?.has(entityId) ? extractPropertiesOnDemand(dataStore, entityId) : eager);
 }
@@ -334,7 +343,7 @@ export function writePsetProperties(
         attributes[`${EXPORTED_VALUES_PREFIX}${prop.name}`] = value;
       } else if (!onlyKnownProperties) {
         const typed: TypedPropertyValue = isTypedPropertyValue(value) ? value : { type: typeNameOf(type, prop.dataType, value), value: typedScalar(value), ...(unit ? { unit } : {}) };
-        attributes[`${V5A_ATTR_PREFIX}${pset.name}::${prop.name}`] = typed;
+        attributes[setMemberKey(pset.name, prop.name)] = typed;
       }
       if (known) {
         const flatKey = `bsi::ifc::prop::${prop.name}`;

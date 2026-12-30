@@ -8,7 +8,7 @@ import { decodeStreetscapeTile, streetscapeTiles, STREETSCAPE_ZOOM } from './osm
 import type { StreetscapeGeometry } from './osm-streetscape-geometry.js';
 
 export type { StreetscapeGeometry } from './osm-streetscape-geometry.js';
-export type StreetscapeKind = 'road' | 'water' | 'bridge' | 'tree' | 'vegetation';
+export type StreetscapeKind = 'road' | 'water' | 'bridge' | 'tree' | 'vegetation' | 'rail';
 export type StreetscapeMeshRole = 'road' | 'water' | 'bridge' | 'canopy' | null;
 export type StreetscapeGrade = 'at-grade' | 'elevated' | 'subsurface' | 'unknown';
 export interface StreetscapeFeature {
@@ -67,7 +67,7 @@ export const OSM_STREETSCAPE_CREDITS: SiteContextAttribution[] = [
   { datasetId: 'osm-openmaptiles', text: 'Data © OpenStreetMap contributors', licence: 'ODbL-1.0', termsUrl: TERMS,
     restrictions: ['Display with attribution; persistent exports require an ODbL distribution workflow.'], termsVerifiedOn: '2026-12-16' },
 ];
-const KINDS: readonly StreetscapeKind[] = ['road', 'water', 'bridge', 'tree', 'vegetation'];
+const KINDS: readonly StreetscapeKind[] = ['road', 'water', 'bridge', 'tree', 'vegetation', 'rail'];
 const TIMEOUT_MS = 15_000;
 const MANIFEST_BYTES = 128 * 1024;
 const TILE_BYTES = 2 * 1024 * 1024;

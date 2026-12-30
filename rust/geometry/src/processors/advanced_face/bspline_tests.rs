@@ -414,10 +414,13 @@ fn two_buffer_basis_table(degree: usize, u: f64, knots: &[f64], count: usize) ->
 }
 
 /// #14048: the in-place build gives every cell the bits the two-buffer build
-/// did, on clamped, unclamped, non-monotone, NaN and short knot tables.
+/// did, on clamped, unclamped, non-monotone, NaN, long and short
+/// knot tables. Sorted finite tables build only the cells over `u`'s span.
 #[test]
 fn in_place_basis_table_is_bit_identical_to_the_two_buffer_build_14048() {
+    let long: Vec<f64> = clamped_knots(40, 5).iter().map(|k| k / 10.0).collect();
     let cases: &[(usize, &[f64], usize)] = &[
+        (5, &long, 40),
         (3, &[0., 0., 0., 0., 0.3, 0.7, 1., 1., 1., 1.], 6),
         (2, &[0., 1., 2., 3., 4., 5., 6.], 4),
         (3, &[0., 0.5, 0.2, 1., 0.9, 1.5, 2., 0.1, 3.], 5),
@@ -434,6 +437,95 @@ fn in_place_basis_table_is_bit_identical_to_the_two_buffer_build_14048() {
             let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
             assert_eq!(bits(&got), bits(&want), "degree {degree} knots {knots:?} u {u}");
         }
+    }
+}
+
+/// Knot spans shorter than the old 1e-10 denominator floor still partition
+/// unity (#14262): on a short range, inside a sliver between ordinary knots,
+/// and beside a subnormal span, whose far ratios overflow.
+#[test]
+fn short_knot_spans_keep_partition_of_unity_14262() {
+    let tiny = 2f64.powi(-40);
+    for (degree, u, knots) in [
+        (2, 0.5 * tiny, vec![0.0, 0.0, 0.0, tiny, tiny, tiny]),
+        (1, 0.5 + 0.5 * tiny, vec![0.0, 0.0, 0.5, 0.5 + tiny, 1.0, 1.0]),
+        (2, 0.5 + 0.5 * tiny, vec![0.0, 0.0, 0.0, 0.5, 0.5 + tiny, 1.0, 1.0, 1.0]),
+        (2, 0.5, vec![0.0, 0.0, 0.0, 1e-310, 1e-310, 1.0, 1.0, 1.0]),
+    ] {
+        let table = bspline_basis_table(degree, u, &knots, knots.len() - degree - 1);
+        let sum: f64 = table.iter().sum();
+        assert!((sum - 1.0).abs() < 1e-12, "degree {degree} at {u:e} on {knots:?}: {table:?}");
+    }
+}
+
+/// #14262: the fixed 1e-6 end margin moved every sample of a shorter range
+/// onto its start.
+#[test]
+fn a_tiny_knot_range_tessellates_the_same_surface_14262() {
+    let cps = grid(5, 6);
+    let mesh = |u: f64, v: f64| {
+        let knots = |count: usize, scale: f64| {
+            clamped_knots(count, 2)
+                .iter()
+                .map(|k| k / (count - 2) as f64 * scale)
+                .collect::<Vec<_>>()
+        };
+        tessellate_bspline_surface(2, 2, &cps, &knots(5, u), &knots(6, v), None, 9, 11)
+            .expect("valid knots")
+    };
+    let (plain, triangles) = mesh(1.0, 1.0);
+    assert_eq!(plain.len(), 10 * 12 * 3);
+    assert_eq!(triangles.len(), 9 * 11 * 6);
+    for scale in [1e-3, 1e-7, 2f64.powi(-40)] {
+        // Equal scales alone cannot catch using one axis's margin for both.
+        for (u, v) in [(scale, 1.0), (1.0, scale), (scale, scale)] {
+            let (positions, indices) = mesh(u, v);
+            assert_eq!(indices, triangles, "U {u:e}, V {v:e}");
+            assert_eq!(positions.len(), plain.len(), "U {u:e}, V {v:e}");
+            for (k, (a, b)) in positions.iter().zip(&plain).enumerate() {
+                assert!((a - b).abs() < 1e-5, "U {u:e}, V {v:e}, value {k}: {a} is not {b}");
+            }
+        }
+    }
+}
+
+/// #14262: a polynomial curve keeps every nonzero basis contribution, even
+/// below `tol::BASIS_EPS`, where a distant pole still moves the point.
+#[test]
+fn polynomial_curve_keeps_tiny_nonzero_basis_contributions_14262() {
+    let end_knot = 2f64.powi(-34);
+    let trim_end = 2f64.powi(-68);
+    let cps = [Point3::new(0.0, 0.0, 0.0), Point3::new(16_777_216.0, 0.0, 0.0)];
+    let knots = [0.0, 0.0, end_knot, end_knot];
+    for frac in [0.25, 0.5, 0.75, 1.0] {
+        let got = evaluate_bspline_curve(trim_end * frac, 1, &cps, None, &knots);
+        let want_x = 2f64.powi(-10) * frac;
+        assert!(
+            (got.x - want_x).abs() < 1e-12 && got.y == 0.0 && got.z == 0.0,
+            "frac {frac}: got {got:?}, want x={want_x}"
+        );
+    }
+}
+
+/// #14225 / #14733: a rational curve keeps a heavy pole whose basis is below
+/// `tol::BASIS_EPS` and rescales extreme weights without overflow or collapse.
+#[test]
+fn rational_curve_keeps_tiny_basis_with_heavy_and_extreme_weights_14225() {
+    let cps = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(0.0, 10.0, 0.0),
+        Point3::new(10.0, 0.0, 0.0),
+    ];
+    let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    // At t = 1e-11, N_1 = 2e-11 <= 1e-10; weight 1e11 yields w1*N1 = 2 vs w0*N0 = 1.
+    let heavy = evaluate_bspline_curve(1e-11, 2, &cps, Some(&[1.0, 1e11, 1.0]), &knots);
+    assert!((heavy.y - 20.0 / 3.0).abs() < 1e-6, "heavy pole dropped: {heavy:?}");
+    for w in [1e-300, 1e300] {
+        let mid = evaluate_bspline_curve(0.5, 2, &cps, Some(&[w, w, w]), &knots);
+        assert!(
+            (mid - Point3::new(2.5, 5.0, 0.0)).norm() < 1e-12,
+            "weight {w:e}: {mid:?}"
+        );
     }
 }
 

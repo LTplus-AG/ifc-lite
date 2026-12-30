@@ -26,8 +26,10 @@ export const folderOf = (key: string) => `m_${key}`;
  * 6: a product number that appears twice in the file is in one tile. A version-5 index can have it in two.
  * 7: units defined through other units are read as in whole files. A version-6 index can have the wrong size or angles.
  * 8: duplicate records replay from their last definition; shadowed.bin masks the older definitions.
+ * 9: a product without an ObjectPlacement is indexed as unplaced. A version-8 index assigns it to the origin (#14994).
+ * 10: a version-9 index may have used metres for a length chain outside the scout windows (#15458).
  */
-export const UNBOUNDED_MANIFEST_VERSION = 8;
+export const UNBOUNDED_MANIFEST_VERSION = 10;
 
 export interface OpfsDirLike {
   openSync(name: string): Promise<SyncAccessHandleLike>;

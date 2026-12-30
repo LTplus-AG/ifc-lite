@@ -174,7 +174,7 @@ export class HatchGenerator {
     const alongY = perpX;
 
     // Compute bounds of polygon
-    const bounds = this.computePolygonBounds(polygon);
+    const bounds = this.ringBounds(polygon.outer);
     if (!bounds) return [];
 
     // Project corners onto perpendicular direction to find range
@@ -201,7 +201,7 @@ export class HatchGenerator {
 
     const lines: HatchLine[] = [];
 
-    // Generate lines at regular intervals
+    const holes = polygon.holes.map(ring => ({ ring, box: this.ringBounds(ring) }));
     for (let d = minD; d <= maxD; d += spacing) {
       // Point on the perpendicular at distance d
       const originX = d * perpX;
@@ -218,7 +218,7 @@ export class HatchGenerator {
       };
 
       // Clip line against polygon
-      const clippedSegments = this.clipLineToPolygon({ start: lineStart, end: lineEnd }, polygon);
+      const clippedSegments = this.clipLineToPolygon({ start: lineStart, end: lineEnd }, polygon.outer, holes);
 
       for (const segment of clippedSegments) {
         lines.push({
@@ -237,20 +237,27 @@ export class HatchGenerator {
    * Clip a line to a polygon (with holes)
    * Returns array of line segments inside the polygon
    */
-  private clipLineToPolygon(line: Line2D, polygon: Polygon2D): Line2D[] {
+  private clipLineToPolygon(
+    line: Line2D, outer: Point2D[], holes: { ring: Point2D[]; box: Bounds2D | null }[],
+  ): Line2D[] {
     // First clip to outer boundary
-    let segments = this.clipLineToRing(line, polygon.outer, true);
+    let segments = this.clipLineToRing(line, outer, true);
 
-    // Then subtract holes
-    for (const hole of polygon.holes) {
-      const newSegments: Line2D[] = [];
-      for (const segment of segments) {
-        const clipped = this.clipLineToRing(segment, hole, false);
-        newSegments.push(...clipped);
+    for (const { ring, box } of holes) {
+      if (!segments.length) break;
+      if (!box) continue;
+      let next: Line2D[] | undefined;
+      for (let i = 0; i < segments.length; i++) {
+        const segment = segments[i];
+        if (missesHole(segment, box)) {
+          next?.push(segment);
+        } else {
+          next ??= segments.slice(0, i);
+          next.push(...this.clipLineToRing(segment, ring, false));
+        }
       }
-      segments = newSegments;
+      if (next) segments = next;
     }
-
     return segments;
   }
 
@@ -364,26 +371,28 @@ export class HatchGenerator {
   }
 
   /**
-   * Compute bounding box of polygon
+   * Compute the bounds of one ring
    */
-  private computePolygonBounds(polygon: Polygon2D): Bounds2D | null {
-    if (polygon.outer.length === 0) return null;
+  private ringBounds(ring: Point2D[]): Bounds2D | null {
+    if (ring.length === 0) return null;
 
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-
-    for (const p of polygon.outer) {
-      minX = Math.min(minX, p.x);
-      minY = Math.min(minY, p.y);
-      maxX = Math.max(maxX, p.x);
-      maxY = Math.max(maxY, p.y);
+    const min = { x: Infinity, y: Infinity }, max = { x: -Infinity, y: -Infinity };
+    for (const p of ring) {
+      min.x = Math.min(min.x, p.x);
+      min.y = Math.min(min.y, p.y);
+      max.x = Math.max(max.x, p.x);
+      max.y = Math.max(max.y, p.y);
     }
-
-    return {
-      min: { x: minX, y: minY },
-      max: { x: maxX, y: maxY },
-    };
+    return { min, max };
   }
+}
+
+// For a fixed piece, the clipper's signed side is monotone in each
+// coordinate. Test its extrema with the same arithmetic and tie rule.
+// If both have the same sign bucket, no edge can cross the line.
+function missesHole({ start, end }: Line2D, { min, max }: Bounds2D): boolean {
+  const dx = end.x - start.x, dy = end.y - start.y;
+  const low = dx * ((dx >= 0 ? min.y : max.y) - start.y) - dy * ((dy >= 0 ? max.x : min.x) - start.x);
+  const high = dx * ((dx >= 0 ? max.y : min.y) - start.y) - dy * ((dy >= 0 ? min.x : max.x) - start.x);
+  return Number.isFinite(low) && Number.isFinite(high) && (low > 0) === (high > 0);
 }

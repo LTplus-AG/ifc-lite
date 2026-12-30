@@ -5,7 +5,9 @@
 import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
 import { replaceHistoryRow } from './indexed-mutation-history.js';
 import { findQuantityInBaseSets } from './base-qset-lookup.js';
+import { findNamedMember } from './overlay-member-index.js';
 import { ownUnitSize, sameUnitSize, symbolKeepsSize, type RecordedUnit } from './quantity-unit-size.js';
+import { isBaseSetMasked, type DeletedSetRecords } from './deleted-set-records.js';
 import type { Mutation, QuantityMutation } from './types.js';
 
 /**
@@ -88,6 +90,7 @@ export function settlePendingQuantityUnits(
     quantityMutations: Map<string, QuantityMutation>;
     quantityTargets: Map<string, readonly [string, string]>;
     deletedQsets: Set<string>;
+    deletedQsetRecords?: DeletedSetRecords;
     newQsets: Map<number, Map<string, QuantitySet>>;
   },
   history: Mutation[],
@@ -123,9 +126,8 @@ export function settlePendingQuantityUnits(
       baseQsets = getBase(item.entityId);
       baseCache.set(item.entityId, baseQsets);
     }
-    const own = ctx.deletedQsets.has(`${item.entityId}:${item.qsetName}`)
-      ? undefined
-      : findQuantityInBaseSets(baseQsets, item.qsetName, item.quantName);
+    const liveBase = baseQsets.filter(set => !isBaseSetMasked(ctx.deletedQsets, ctx.deletedQsetRecords, item.entityId, set));
+    const own = findQuantityInBaseSets(liveBase, item.qsetName, item.quantName);
     const qType = (item.row.quantityType ?? QuantityType.Count) as QuantityType;
     const result = resolveRecordedQuantityUnit(
       item.entityId, item.qsetName, item.quantName, qType, item.recorded, own, true,
@@ -167,7 +169,7 @@ export function settlePendingQuantityUnits(
     if (rowScale !== undefined) row.unitSiScale = rowScale;
     else delete row.unitSiScale;
 
-    const authored = ctx.newQsets.get(entityId)?.get(qsetName)?.quantities.find(q => q.name === quantName);
+    const authored = findNamedMember(ctx.newQsets.get(entityId)?.get(qsetName)?.quantities, quantName);
     if (authored) authored.unit = unit;
 
     const m = latestHistory.get(targetKey(entityId, qsetName, quantName));

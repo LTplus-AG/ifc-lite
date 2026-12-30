@@ -417,8 +417,8 @@ source declarations to `contextSnapshotFromCityModel`; ordinary local files keep
 unknown rights by default. Host declarations never come from arbitrary file
 attributes.
 
-`fetchThreeDBagArea({ bounds, signal, fetch })` accepts an RD New bounding box
-at most 2 km on either side. It clips the query to the publisher's collection
+`fetchThreeDBagArea({ bounds, requireAll, signal, fetch })` accepts an RD New bounding box
+at most 2 km on either side. By default it clips the query to the publisher's collection
 envelope. Coverage inside that envelope is a hint. Empty responses have unknown
 coverage, including when the query crosses the source boundary.
 
@@ -430,13 +430,20 @@ exceeding its cap can retry the same window once at 25 rows. A 429 or 5xx stops 
 admitted pages remain available as partial coverage, and caller cancellation
 rejects the entire query.
 
+With `requireAll: true`, a bounding box partly or entirely outside the collection envelope
+fails before any network request. This and other failures that would leave buildings out
+start with `THREE_D_BAG_AREA_INCOMPLETE`. If the service reports more matches
+than 20 requests can return (2,000), it fails after the first request. Buildings without LoD2.2 geometry and counts
+that cannot be verified are still only reported.
+
 The ceilings are 20 requests and 16 MiB of decoded response data charged
-across the query, 2 MiB per decoded page, 10 seconds per request, and 30 seconds
+across the query, 2 MiB per decoded page, 30 seconds per request, and 60 seconds
 overall. Each assembled page is capped at 3 MiB, 80,000 vertices, 512 CityObjects
 and 80,000 boundary references or lists. The assembled query is capped at 16 MiB,
 500,000 vertices, 4,000 CityObjects and 400,000 boundary references. The
 adapter also budgets the snapshot work of source attributes, hierarchy, and
-per-surface provenance, leaving headroom for query and source declarations.
+per-surface provenance with the snapshot's own allowance for each CityObject, leaving
+headroom for query and source declarations.
 The reader stops admitting data at the applicable byte cap. The browser may
 buffer chunks before it observes cancellation.
 
@@ -681,15 +688,83 @@ revalidation. The tested WFS replies provided no ETag or Last-Modified.
 The city's water polygons are larger than that body limit, so the reader leaves
 them out. Take the shoreline from another source.
 
+## Dutch terrain
+
+`loadDutchTerrain({ bounds, signal, fetch })` returns a format 2 snapshot in RD New
+(EPSG:28992) with NAP heights (EPSG:5709), which are not converted. Pass
+`[west, south, east, north]` in metres, 4 to 1,200 m per side. The terrain is the bare-earth
+model AHN4, read with one request from PDOK's
+[coverage service](https://service.pdok.nl/rws/ahn/wcs/v1_0?SERVICE=WCS&REQUEST=GetCapabilities),
+which answers browsers directly and averages the 0.5 m source to whole metres, at most about
+400 samples per side. A request is limited to 15 seconds.
+
+AHN has no ground under buildings and on water. Gaps of up to 100 m with ground on both sides are
+interpolated and listed as `ahn-ground-interpolated`; wider ones and land outside the Netherlands
+stay open and are listed as `ahn-ground-missing`. The data is CC0 1.0 and needs no credit; the
+layer still names the source.
+
+## Austrian terrain
+
+`loadAustriaTerrain({ bounds, heights, signal, fetch })` returns a format 2 snapshot in EPSG:3035.
+The published heights are EVRF2000 Austria (EPSG:9274, the default). Pass `[west, south, east, north]`
+in metres, 4 to 1,200 m per side. The terrain is the
+[1 m bare-earth model](https://www.bev.gv.at/Services/Produkte/Digitales-Gelaendehoehenmodell/ALS-Hoehenraster.html)
+of the Bundesamt für Eich- und Vermessungswesen (BEV), series 15.09.2025. Its files hold 50 by 50 km
+and up to 8 GB each, so the reader only asks for byte ranges: the file's index and the 512-sample
+blocks that touch the area, from every file the area reaches. Areas up to 400 m per side are read at
+1 m, up to 800 m from the 2 m overview and larger ones from the 4 m overview. One load is limited
+to 48 requests, 12 MiB and 30 seconds. Land the model does not hold stays open and is listed as
+`bev-ground-missing`.
+
+EPSG:3035 is an equal-area grid of Europe. In Vienna its north is about 5° off true north, so place
+the snapshot with a map projection and not with a shift.
+
+Austrian projects mostly use Trieste heights (EPSG:5778), and in Vienna Wiener Null (EPSG:8881). With
+`heights: 'EPSG:5778'` or `'EPSG:8881'` the reader converts the terrain with the BEV's own
+[Höhen-Grid](https://www.bev.gv.at/Services/Produkte/Grundlagenvermessung/Hoehen-Grid.html) of 07.02.2012, the grid of
+[EPSG:9275](https://apps.epsg.org/api/v1/Transformation/9275): EVRF2000 height minus grid value is the Trieste height. The values run from
+-0.49 m to +0.20 m, and the BEV states an accuracy of 5 cm (1 sigma). Wiener Null is defined as 156.68 m above the zero of
+the Trieste heights. The grid is one file of 1.4 MB for the whole country, read once per load from `data.bev.gv.at`. Ground
+where it has no value stays open (`bev-ground-missing`), and without the grid there is no terrain: nothing is approximated.
+The conversion is the source's `operation` and the issue `bev-heights-converted`.
+
+### Vienna building blocks
+
+`fetchViennaBlocks({ bounds, heights })` reads the City of Vienna's block model
+(`ogdwien:FMZKBKMOGD` on `data.wien.gv.at`, CC BY 4.0) directly in EPSG:31256 up to
+1.5 km per side. Heights default to Wiener Null (`EPSG:8881`) and can be shifted by
+the defined 156.68 m to Trieste heights (`EPSG:5778`, issue `vienna-heights-converted`).
+
+Terrain and grid are CC BY 4.0; show the credits of the layer with their links and the licence.
+
 ## England terrain
 
 `loadEnglandContext({ bounds, signal, fetch })` returns a format 2 snapshot in
 British National Grid (EPSG:27700) with heights in Ordnance Datum Newlyn (EPSG:5701). Pass
-`[west, south, east, north]` in metres, at most 1,000 m per side. The terrain is the
+`[west, south, east, north]` in metres, at most 1,120 m per side. The terrain is the
 Environment Agency's 2022 composite 1 m bare-earth model, read in byte ranges from the
 cloud-optimized copy that Rebalance Earth hosts on Source Cooperative. One request is
-limited to 128 requests, 16 MiB and 15 seconds. Samples the survey does not have stay
+limited to 128 requests, 16 MiB downloaded, 16 MiB decoded and 15 seconds. An area over 1,000 m
+on one side is read from the 2 m overview in the same files, which holds bilinear averages of
+the 1 m samples; the issue `england-terrain-2m` and the source's `operation` say so. A tile
+without that overview counts as a gap, it is not read at 1 m instead. Samples the survey does not have stay
 missing and are listed as a gap. Show the credits of the layer.
+
+`loadEnglandSurface({ bounds, signal, fetch })` reads the matching first-return surface model,
+with buildings and trees, surveyed from 11 November 2016 to 5 May 2022. It has the same bounds,
+limits, host and licence, and is read at 1 m for every area. Pass the result as `surface` to
+`contextSnapshotFromFootprintIntermediate(…, { mode: 'estimated', sampleGroundElevation, surface })`
+with ground heights in ODN: outlines without a height in their source then get the median of the
+surface at least 1 m inside them, less the ground. `height_provenance` is
+`measured-surface-model`, neither stated nor estimated. Stated heights stay. Outlines with fewer
+than four samples or less than a tenth of their area surveyed, or a result below 2.5 m or above 350 m, are estimated as without a surface and
+name the reason in `height_not_measured`. The issue `building-heights-measured` counts both.
+The function rejects when no sample could be read, so load the buildings without `surface` then.
+The surface is a further source of the snapshot with its own rights; the outlines keep theirs,
+so a measured height does not make them exportable.
+
+After building the package, `node packages/site-context/scripts/live-smoke-england-heights.mjs`
+compares real buildings at three places in London with and without the surface.
 
 ## Vienna municipal context
 

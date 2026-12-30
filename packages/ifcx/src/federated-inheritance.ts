@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import type { PreComposedNode } from './federated-types.js';
 import { reconcileInheritance } from './composition-paths.js';
+import { IFCLITE_ATTR } from './types.js';
 
 // A previously resolved template may already supply more children than a
 // fresh depth-limited lookup can see. Check the authored aliases against
@@ -14,10 +15,11 @@ export function composeInheritance(
     maxDepth,
     compose() {
       const visited = new Set<string>();
+      const visiting = new Set<string>();
       let inheritanceResolutions = 0;
       let crossLayerReferences = 0;
       for (const [path, pre] of nodes) {
-        const result = resolveInheritance(path, pre, nodes, visited, new Set(), maxDepth);
+        const result = resolveInheritance(path, pre, nodes, visited, visiting, maxDepth);
         inheritanceResolutions += result.resolutions;
         crossLayerReferences += result.crossLayer;
       }
@@ -62,6 +64,18 @@ function resolveInheritance(
     return { resolutions: 0, crossLayer: 0 };
   }
 
+  let hasInherits = false;
+  for (const key in pre.inherits) {
+    if (Object.hasOwn(pre.inherits, key) && pre.inherits[key]) {
+      hasInherits = true;
+      break;
+    }
+  }
+  if (!hasInherits) {
+    resolved.add(path);
+    return { resolutions: 0, crossLayer: 0 };
+  }
+
   visiting.add(path);
 
   let resolutions = 0;
@@ -91,9 +105,13 @@ function resolveInheritance(
 
     // Check if cross-layer reference
     const inheritedLayers = inherited.definedInLayers;
-    const hasCommonLayer = [...pre.definedInLayers].some((l) =>
-      inheritedLayers.has(l)
-    );
+    let hasCommonLayer = false;
+    for (const l of pre.definedInLayers) {
+      if (inheritedLayers.has(l)) {
+        hasCommonLayer = true;
+        break;
+      }
+    }
     if (!hasCommonLayer) {
       crossLayer++;
     }
@@ -113,8 +131,10 @@ function resolveInheritance(
 
     // Merge inherited data. Own opinions always win; among conflicting
     // inherits, later-listed overwrites earlier-listed (see comment above
-    // the loop).
+    // the loop). A deletion is about the inherited node's own path and is
+    // never inherited, nor is the `null` that takes one back (#15570).
     for (const [key, value] of Object.entries(inherited.attributes)) {
+      if (key === IFCLITE_ATTR.DELETED) continue;
       if (!ownAttributeKeys.has(key)) {
         pre.attributes[key] = value;
         // Track source from inherited node

@@ -42,12 +42,14 @@ export function editRoofIn(store: ModellingStore, modelId: string, expressId: nu
     const state = store.getState(), stack = state.undoStacks.get(modelId) ?? [];
     const last = stack.length > depth ? stack.at(-1) : undefined;
     const batch = last ? state.mutationBatchTags.get(last.id) : undefined;
-    if (batch) rememberRemesh(store.getState, batch, modelId, [expressId], 'hostsChanged',
-      () => mirrorRoofHistoryDefinition(store, modelId, expressId), error => {
+    if (batch) rememberRemesh(store.getState, batch, modelId, [expressId], 'hostsChanged', {
+      afterReplay: () => mirrorRoofHistoryDefinition(store, modelId, expressId),
+      onAfterReplayError: (error) => {
         const roomId = store.getState().collabSession?.roomId ?? resolve('notices.collab.activeRoom');
         const detail = error instanceof Error ? ` (${error.message})` : '';
         store.setState({ collabGeometryNotice: collabNotice.roofHistoryNotShared(expressId, roomId, detail) });
-      });
+      },
+    });
     return { ok: true, remesh };
   } catch (error) {
     return refused(refusalFrom(error));

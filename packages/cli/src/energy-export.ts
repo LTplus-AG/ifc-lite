@@ -4,7 +4,15 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { exportEnergyArtifact, exportUsdzFromIfc, StepExporter, type UsdzExportOptions } from '@ifc-lite/export';
+import {
+  exportEnergyArtifact,
+  exportRadianceFromIfc,
+  exportUsdzFromIfc,
+  StepExporter,
+  type RadianceExportOptions,
+  type RadianceExportResult,
+  type UsdzExportOptions,
+} from '@ifc-lite/export';
 import { logger } from './logger.js';
 import { resolveRetainedArchiveResources } from './loader.js';
 
@@ -70,5 +78,17 @@ export async function exportUsdz(
     const result = await exportUsdzFromIfc(bytes, effectiveOptions);
     for (const warning of result.warnings) logger.warn(warning);
     return result.bytes;
+  });
+}
+
+export function exportRadiance(
+  store: IfcDataStore,
+  mutationView: MutablePropertyView | null,
+  options: RadianceExportOptions,
+): Promise<RadianceExportResult> {
+  return withEffectiveBytes(store, mutationView, async (bytes) => {
+    const result = await exportRadianceFromIfc(bytes, options);
+    for (const warning of result.warnings) logger.warn(warning);
+    return result;
   });
 }

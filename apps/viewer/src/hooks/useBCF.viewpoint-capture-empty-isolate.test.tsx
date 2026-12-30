@@ -93,6 +93,20 @@ afterEach(async () => {
 });
 
 describe('useBCF — createViewpointFromState with an active-but-empty isolate', () => {
+  it('keeps a large additional selection alongside an empty isolate (#15259)', async () => {
+    // Even references with no GUID must not truncate a later nameable one.
+    const additionalSelectedRefs = Array.from({ length: 200_000 }, (_, i) => i + 100);
+    additionalSelectedRefs.push(HIDDEN_ID, HIDDEN_ID);
+    const viewpoint = await api!.createViewpointFromState({
+      includeSnapshot: false,
+      includeSelection: false,
+      additionalSelectedRefs,
+    });
+    assert.deepEqual(viewpoint?.components?.selection?.map(component => component.ifcGuid), [HIDDEN_GUID]);
+    assert.equal(viewpoint?.components?.visibility?.defaultVisibility, false);
+    assert.deepEqual(viewpoint?.components?.visibility?.exceptions, []);
+  });
+
   it('does not fall back to capturing hiddenEntities as a normal-mode viewpoint', async () => {
     const captured: (BCFViewpoint | null)[] = [];
     await act(async () => {

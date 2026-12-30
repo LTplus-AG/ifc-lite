@@ -5,7 +5,7 @@
 import { ATTR, type ComposedNode } from '../types.js';
 import type { BakedNodeCheck, outputFaultReader } from './baked-nodes.js';
 import type { ExportElement, ExportIssueCode, ExportMesh } from './export-scene-types.js';
-import { PARAM_BAKED, PARAM_DERIVED, paramRecord } from './inputs-hash.js';
+import { isKnownRelease, PARAM_BAKED, PARAM_DERIVED, paramRecord } from './inputs-hash.js';
 import { determinant, IDENTITY, localMatrix, transformPoint, type Matrix } from './matrix.js';
 
 /** Names of baked children that say which representation they are. */
@@ -39,32 +39,43 @@ function triangles(value: unknown): Pick<ExportMesh, 'points' | 'indices'> | str
   return { points, indices };
 }
 
-function place(mesh: Pick<ExportMesh, 'points' | 'indices'>, matrix: Matrix): Pick<ExportMesh, 'points' | 'indices'> {
+function place(mesh: Pick<ExportMesh, 'points' | 'indices'>, matrix: Matrix, det: number): Pick<ExportMesh, 'points' | 'indices'> | undefined {
   if (matrix === IDENTITY) return mesh;
   const points = mesh.points.map(p => transformPoint(p, matrix));
-  if (determinant(matrix) > 0) return { points, indices: mesh.indices };
+  if (!points.every(p => p.every(Number.isFinite))) return undefined;
+  if (det > 0) return { points, indices: mesh.indices };
   const indices = [...mesh.indices];
   for (let i = 0; i < indices.length; i += 3) [indices[i + 1], indices[i + 2]] = [indices[i + 2], indices[i + 1]];
   return { points, indices };
 }
 
-function addMesh(element: ExportElement, name: string, node: ComposedNode, matrix: Matrix | undefined, report: Report, part?: string): void {
+function addMesh(
+  element: ExportElement, name: string, node: ComposedNode, matrix: Matrix | undefined, report: Report,
+  { part, material = node.inherits?.material, ownMaterial }: Pick<ExportMesh, 'part' | 'material' | 'ownMaterial'>,
+): void {
   if (!matrix) return report('geometryNotWritten', `The transform of ${name} cannot be read`);
-  if (!determinant(matrix)) return report('geometryNotWritten', `The transform of ${name} makes it flat`);
+  const det = determinant(matrix);
+  if (!Number.isFinite(det) || det === 0) {
+    return report('geometryNotWritten', Number.isFinite(det) ? `The transform of ${name} makes it flat` : `The transform of ${name} overflows`);
+  }
   const mesh = triangles(node.attributes.get(ATTR.MESH));
   if (typeof mesh === 'string') return report('geometryNotWritten', `The mesh of ${name} ${mesh}`);
   if (!mesh) return;
+  const placed = place(mesh, matrix, det);
+  if (!placed) return report('geometryNotWritten', `The transform of ${name} overflows its points`);
   const key = matrix === IDENTITY ? node.path : `${node.path} ${JSON.stringify(matrix)}`;
-  element.meshes.push({ name, key, ...(part !== undefined && { part }), ...place(mesh, matrix) });
+  element.meshes.push({ name, path: node.path, key, ...(part !== undefined && { part }), ...(material && { material }), ...(ownMaterial && { ownMaterial }), ...placed });
 }
 
 /**
  * Add what the bake stored for this element. An output whose digest does not match stays out, and so does everything
  * when the check could not finish. Returns the names of the element's outputs, written or reported.
+ *
+ * @param madeOf what the definition says about the material of an output. An edge of the output comes first.
  */
 export function addBakedMeshes(
   element: ExportElement, node: ComposedNode, check: BakedNodeCheck | undefined, faultOf: ReturnType<typeof outputFaultReader>,
-  report: Report,
+  report: Report, madeOf: (name: string) => Pick<ExportMesh, 'material' | 'ownMaterial'>,
 ): ReadonlySet<string> {
   if (!check) return new Set();
   const recorded = paramRecord(paramRecord(node.attributes.get(PARAM_DERIVED))?.outputDigest);
@@ -83,7 +94,7 @@ export function addBakedMeshes(
   }));
   const language = paramRecord(node.attributes.get(PARAM_DERIVED))?.language;
   // Either the record cannot be read at all, or the check stopped before it came to an output.
-  if ((language !== undefined && language !== 'ifcx-param/1.0') || (error && error.code !== 'outputDigest' && ![...faults.values()].some(Boolean))) {
+  if (!isKnownRelease(language) || (error && error.code !== 'outputDigest' && ![...faults.values()].some(Boolean))) {
     report('geometryNotVerified', `The stored geometry is left out: ${error?.message ?? 'its language is unknown'}`);
     return outputs;
   }
@@ -96,7 +107,7 @@ export function addBakedMeshes(
     }
     if (fault) report('geometryNotVerified', `${name} inherits from a node that the file does not hold, and is written without what that one adds`);
     if (!parseBakedName(name)) report('geometryNotWritten', `${name} is left out, since it is not the name of a representation`);
-    else if (child) addMesh(element, name, child, localMatrix(child), report);
+    else if (child) addMesh(element, name, child, localMatrix(child), report, { ...madeOf(name), ...(child.inherits?.material && { material: child.inherits.material }) });
   }
   return outputs;
 }
@@ -114,5 +125,5 @@ export function addAuthoredMesh(
   }
   // Such a name means the same with a bake and without one: a clearance or a void is no body.
   const named = part !== undefined && REPRESENTATIONS.has(parseBakedName(part)?.identifier ?? '');
-  addMesh(element, named ? part : 'Body', node, matrix, report, named ? undefined : part);
+  addMesh(element, named ? part : 'Body', node, matrix, report, { part: named ? undefined : part });
 }

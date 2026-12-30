@@ -2,15 +2,16 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Per-owner length units for material layers in federated, multi-project IFC.
+//! Per-owner length units for material layers and storeys in multi-project IFC.
 
 use super::types::Relationship;
 use ifc_lite_core::{EntityDecoder, ProjectUnits};
 use std::collections::{HashMap, HashSet};
 
 pub(super) struct MaterialUnitContext {
-    default_scale: f64,
-    project_scales: HashMap<u32, f64>,
+    default_scale: Option<f64>,
+    pub(super) unreadable_project: Option<u32>,
+    project_scales: HashMap<u32, Option<f64>>,
     containment: HashMap<u32, u32>,
     aggregation: HashMap<u32, u32>,
     type_objects: HashMap<u32, Vec<u32>>,
@@ -22,23 +23,33 @@ impl MaterialUnitContext {
         project_ids: &[u32],
         relationships: &[Relationship],
         decoder: &mut EntityDecoder,
-        default_scale: f64,
     ) -> Self {
+        let Some(&first) = project_ids.first() else {
+            return Self::uniform(Some(1.0));
+        };
+        let default_scale = ifc_lite_core::resolve_length_unit(decoder, first)
+            .ok().map(|unit| unit.scale);
         let mut context = Self::uniform(default_scale);
-        // The ordinary single-project file uses the caller's scale directly.
-        if project_ids.len() <= 1 {
+        if default_scale.is_none() {
+            context.unreadable_project = Some(first);
+        }
+        if project_ids.len() == 1 {
             return context;
         }
-
-        for &project_id in project_ids {
-            let scale = if project_id == project_ids[0] {
-                default_scale
+        context.project_scales.insert(first, default_scale);
+        for &project_id in &project_ids[1..] {
+            let units = ProjectUnits::resolve(decoder, project_id);
+            let scale = if units.scales().unreadable_length_project().is_some() {
+                context.unreadable_project.get_or_insert(project_id);
+                None
             } else {
-                let units = ProjectUnits::resolve(decoder, project_id);
                 match units.resolved_for_unit_type("LENGTHUNIT") {
-                    Some(unit) => unit.si_scale,
-                    // Declared but unreadable: the first project's unit is not its unit.
-                    None if units.unit_for_measure("IfcLengthMeasure").is_none() => units.length_unit_scale(),
+                    Some(unit) => Some(unit.si_scale),
+                    // A declared but unresolved length unit has no display unit.
+                    // Only an absent declaration inherits the file scale (#15025).
+                    None if units.unit_for_measure("IfcLengthMeasure").is_none() => {
+                        Some(units.length_unit_scale())
+                    }
                     None => default_scale,
                 }
             };
@@ -71,7 +82,7 @@ impl MaterialUnitContext {
             .type_objects
             .iter()
             .filter_map(|(&type_id, objects)| {
-                let mut scales = objects.iter().map(|&id| context.scale_for(id).to_bits());
+                let mut scales = objects.iter().map(|&id| context.scale_for(id).map(f64::to_bits));
                 let first = scales.next()?;
                 scales.any(|scale| scale != first).then_some(type_id)
             })
@@ -80,9 +91,10 @@ impl MaterialUnitContext {
     }
 
     /// Every element at `scale`, whatever project it belongs to.
-    pub(super) fn uniform(scale: f64) -> Self {
+    pub(super) fn uniform(scale: Option<f64>) -> Self {
         Self {
             default_scale: scale,
+            unreadable_project: None,
             project_scales: HashMap::new(),
             containment: HashMap::new(),
             aggregation: HashMap::new(),
@@ -95,7 +107,7 @@ impl MaterialUnitContext {
         self.mixed_type_scales.contains(&entity_id)
     }
 
-    pub(super) fn scale_for(&self, entity_id: u32) -> f64 {
+    pub(super) fn scale_for(&self, entity_id: u32) -> Option<f64> {
         if self.project_scales.is_empty() {
             return self.default_scale;
         }

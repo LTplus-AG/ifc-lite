@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { gatherProvedVolumes, type ProvedVolumes } from '@/hooks/useZoneApportionment';
+import { apportionmentDrainStateKey } from '@/lib/zones/scene-drain-state';
 import { nativeStructuralTransportEvidence } from '@/lib/actions/structural-graph-evidence';
 import { groupTransportBudget, nativeGroupTransportEvidence } from '@/lib/actions/group-lifecycle-evidence';
 
@@ -23,9 +24,9 @@ import { groupTransportBudget, nativeGroupTransportEvidence } from '@/lib/action
 import { nativeZoneEmissionTransport } from '@/lib/actions/zone-emission-evidence';
 import { nativeAuthoringEvidence } from '@/lib/actions/native-authoring-evidence';
 import { IfcQuery } from '@ifc-lite/query';
-import { extractClassificationsOnDemand, materialAssignmentsAvailable, ProjectUnits, type ClassificationInfo, type IfcDataStore } from '@ifc-lite/parser';
+import { extractClassificationsOnDemand, materialAssignmentsAvailable, ProjectUnits, type ClassificationInfo, type CurrentProjectUnitResult, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { currentProjectUnitContext } from '@/lib/units/current-project-unit-context';
+import { entityUnitContexts } from '@/lib/units/entity-project-units';
 import { useViewerStore, type ViewerState } from '@/store';
 import { createQueryAdapter } from '@/sdk/adapters/query-adapter';
 import { relationshipsForSelection } from '@/components/viewer/properties/merge-relationship-data';
@@ -99,7 +100,7 @@ function selectionRefs(s: ViewerState): { channel: Channel; refs: EntityRef[] } 
 
 const isLegacy = (modelId: string) => modelId === 'legacy' || modelId === '__legacy__';
 
-interface ModelSource { store: IfcDataStore | null; view: MutablePropertyView | undefined; query: IfcQuery | null; units: ProjectUnits; unitsAvailable: boolean; name: string; classificationsUnavailable: boolean; classifications: (id: number) => ClassificationInfo[] }
+interface ModelSource { store: IfcDataStore | null; view: MutablePropertyView | undefined; query: IfcQuery | null; unitsOf: (id: number) => CurrentProjectUnitResult; name: string; classificationsUnavailable: boolean; classifications: (id: number) => ClassificationInfo[] }
 
 function sources(s: ViewerState) {
   const cache = new Map<string, ModelSource>();
@@ -109,13 +110,12 @@ function sources(s: ViewerState) {
     const model = isLegacy(modelId) ? undefined : s.models.get(modelId);
     const store = (model?.ifcDataStore ?? (isLegacy(modelId) ? s.ifcDataStore : null)) as IfcDataStore | null;
     const view = s.mutationViews.get(isLegacy(modelId) ? '__legacy__' : modelId) ?? undefined;
-    const currentUnits = currentProjectUnitContext(store, view);
+    const currentUnits = entityUnitContexts(store, view);
     const classes = new Map<number, ClassificationInfo[]>();
     const source = {
       store, view,
       query: store ? new IfcQuery(store) : null,
-      units: currentUnits.value ?? ProjectUnits.empty(),
-      unitsAvailable: currentUnits.status === 'available',
+      unitsOf: (id: number) => currentUnits.of(id),
       name: model?.name ?? modelId,
       classificationsUnavailable: classificationPopulationUnavailable(store, view),
       classifications: (id: number): ClassificationInfo[] => {
@@ -139,13 +139,16 @@ function bounded(value: unknown): string | number | boolean | null {
 function elementRow(s: ViewerState, ref: EntityRef, source: ModelSource, rich: boolean,
   nativeTarget: ModelEditTarget | null, completeStructuralPin: boolean, quantitySource: ReturnType<typeof zoneQuantitySources>, provedVolumes: () => ProvedVolumes, zones: ReturnType<typeof nativeZoneEmissionTransport>) {
   const setLimit = rich ? 16 : 6;
+  const currentUnits = source.unitsOf(ref.expressId);
+  const units = currentUnits.value ?? ProjectUnits.empty();
+  const unitsAvailable = currentUnits.status === 'available';
   const relationshipLookupExpressId = source.view?.resolveBaseEntityId(ref.expressId) ?? ref.expressId;
   const nativeRelationships = source.store ? relationshipsForSelection(
     createQueryAdapter({ getState: () => s, subscribe: useViewerStore.subscribe }).relationships,
     ref, relationshipLookupExpressId).relations ?? [] : [];
   const relationshipsUnavailable = relationshipPopulationUnavailable(source.store, source.view);
   const valueLimit = rich ? 32 : 12;
-  const data = effectiveElementData(ref.expressId, source.query, source.view);
+  const data = effectiveElementData(ref.expressId, source.query, source.view, undefined, source.store?.schemaVersion);
   const structuralData = source.store ? effectiveStructuralData(source.store, source.view) : null;
   const { rows: documents, membershipUnavailable: documentsUnavailable } = effectiveDocuments(source.store, ref.expressId, source.view);
   const classifications = source.classifications(ref.expressId);
@@ -164,13 +167,13 @@ function elementRow(s: ViewerState, ref: EntityRef, source: ModelSource, rich: b
   const psets = data.psets.slice(0, setLimit).map(pset => ({
     name: pset.name, propertyCount: pset.properties.length,
     properties: Object.fromEntries(pset.properties.slice(0, valueLimit)
-      .map(prop => [prop.name, bounded(propertyDisplayValue(prop, source.units, s.unitDisplayOverrides, source.unitsAvailable).full)])),
+      .map(prop => [prop.name, bounded(propertyDisplayValue(prop, units, s.unitDisplayOverrides, unitsAvailable).full)])),
   }));
   const quantities = data.qsets.slice(0, setLimit).map(qset => ({
     name: qset.name, quantityCount: qset.quantities.length,
     quantities: Object.fromEntries(qset.quantities.slice(0, valueLimit).map(q => {
       if (!Number.isFinite(q.value)) return [q.name, { value: null, unit: null }];
-      const display = resolveQuantityDisplay(q.value, q.type, source.units, s.unitDisplayOverrides, q, source.unitsAvailable);
+      const display = resolveQuantityDisplay(q.value, q.type, units, s.unitDisplayOverrides, q, unitsAvailable);
       // A null unit is undeclared, never assumed.
       return [q.name, { value: display.converted ?? q.value, unit: display.unit ?? null }];
     })),
@@ -206,7 +209,7 @@ function elementRow(s: ViewerState, ref: EntityRef, source: ModelSource, rich: b
     ...(rich ? { nativeRoomAutoAll: roomAutoAllEvidence(nativeTarget) } : {}),
     structuralStatus: !source.store ? 'unavailable' : source.store.source?.length ? 'available' : 'unavailable-source',
     structural: structuralEvidence(structuralData, ref.expressId, typeof data.attributes.get('GlobalId') === 'string'
-      ? String(data.attributes.get('GlobalId')) : undefined, setLimit, valueLimit, source.units, source.store?.schemaVersion, Boolean(source.store?.source?.length)),
+      ? String(data.attributes.get('GlobalId')) : undefined, setLimit, valueLimit, units, source.store?.schemaVersion, Boolean(source.store?.source?.length)),
     documentStatus: !source.store ? 'unavailable' : documentsUnavailable ? 'unavailable-source-membership' : 'available',
     documentCount: !source.store || documentsUnavailable ? null : documents.length,
     documents: documents.slice(0, setLimit).map(document => documentEvidence(document, source.store?.schemaVersion)),
@@ -237,7 +240,7 @@ function elementRow(s: ViewerState, ref: EntityRef, source: ModelSource, rich: b
       psets: group.psets.slice(0, setLimit).map(pset => ({
         name: pset.name, propertyCount: materialPropertiesVerified ? pset.properties.length : null,
         properties: Object.fromEntries(pset.properties.slice(0, valueLimit)
-          .map(prop => [prop.name, bounded(propertyDisplayValue(prop, source.units, s.unitDisplayOverrides, source.unitsAvailable).full)])),
+          .map(prop => [prop.name, bounded(propertyDisplayValue(prop, units, s.unitDisplayOverrides, unitsAvailable).full)])),
       })),
     })),
     inheritedType: inherited ? {
@@ -249,7 +252,7 @@ function elementRow(s: ViewerState, ref: EntityRef, source: ModelSource, rich: b
       psets: inherited.psets.slice(0, setLimit).map(pset => ({
         name: pset.name, propertyCount: pset.properties.length,
         properties: Object.fromEntries(pset.properties.slice(0, valueLimit)
-          .map(prop => [prop.name, bounded(propertyDisplayValue(prop, source.units, s.unitDisplayOverrides, source.unitsAvailable).full)])),
+          .map(prop => [prop.name, bounded(propertyDisplayValue(prop, units, s.unitDisplayOverrides, unitsAvailable).full)])),
       })),
     } : null,
   });
@@ -267,7 +270,7 @@ export const selectionAdapter: EvidenceAdapter = {
   },
   // Every selection action replaces one of these; edits are covered by the context stamp.
   identity: s => [s.selectedEntities, s.selectedEntitiesSet, s.selectedEntityIds, s.selectedEntity, s.selectedEntityId,
-    s.zoneSets, s.zoneAssignments, s.zoneApportionment, ...zoneQuantitySourceIdentity(s, new Set((selectionRefs(s)?.refs ?? []).map(ref => ref.modelId))),
+    s.zoneSets, s.zoneAssignments, s.zoneApportionment, apportionmentDrainStateKey(s), ...zoneQuantitySourceIdentity(s, new Set((selectionRefs(s)?.refs ?? []).map(ref => ref.modelId))),
     // #7282: native expected pins belong to these exact loaded sources/views,
     // even when a replacement preserves the same GUIDs and analysis versions.
     ...[...new Set((selectionRefs(s)?.refs ?? []).map(ref => ref.modelId))].flatMap(modelId => [

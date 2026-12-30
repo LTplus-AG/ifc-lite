@@ -137,7 +137,7 @@ test('a link followed before the first picture keeps its address, though no fram
 });
 
 test('closing the index puts back the address of the sheet behind it, at once', () => {
-  for (const [name, stop, depth, expected] of [['#index', 3, '', '#storey'], ['#credits', 5, 'proof', '#node-proof'], ['#docs', 1, '', '#city'], ['#index', 0, '', '']] as const) {
+  for (const [name, stop, depth, expected] of [['#index', 3, '', '#storey'], ['#guides', 2, '', '#building'], ['#modules', 6, 'how', '#bolt-how'], ['#credits', 5, 'proof', '#node-proof'], ['#docs', 1, '', '#city'], ['#index', 0, '', '']] as const) {
     const { now, address } = page(name, stop);
     now.depth = depth;
     address.uncovered();

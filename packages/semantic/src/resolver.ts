@@ -21,22 +21,40 @@ export function assertRevisionIdentifier(value: unknown): asserts value is strin
   if (!isRevisionIdentifier(value)) throw new Error('Revision identifier must be a non-empty string');
 }
 
-export const IFC_GLOBAL_ID_STRATEGY: IdentityStrategy = {
-  id: 'ifc-global-id', resolve(record, { entities, entitiesByGlobalId, revisions, modelScope }) {
-    if (record.GlobalId === undefined) return { status: 'external' };
-    if (typeof record.GlobalId !== 'string' || !new RegExp(GUID_PATTERN).test(record.GlobalId)
-      || (record.modelRevision !== undefined && !isRevisionIdentifier(record.modelRevision))) return { status: 'invalid' };
-    const revisionModel = record.modelRevision ? revisions.get(String(record.modelRevision)) : undefined;
-    if (record.modelRevision && !revisionModel) return { status: 'unscoped' };
-    if (revisionModel && modelScope && revisionModel !== modelScope) return { status: 'unmatched' };
-    const scope = revisionModel ?? modelScope;
-    const unique = new Map<string, EntityAddress>();
-    for (const entity of (entitiesByGlobalId ? entitiesByGlobalId.get(record.GlobalId) ?? [] : entities)) if (entity.GlobalId === record.GlobalId && (!scope || scope === entity.modelId)) {
-      unique.set(`${entity.modelId}:${entity.expressId}`, { modelId: entity.modelId, expressId: entity.expressId });
+const globalIdPattern = new RegExp(GUID_PATTERN);
+
+function resolveGlobalId(
+  record: IdentityRecord,
+  { entities, entitiesByGlobalId, revisions, modelScope }: ResolverContext,
+  indexLinks: (() => ReadonlyMap<string, readonly LiveEntity[]>) | undefined = undefined,
+): Resolution {
+  if (record.GlobalId === undefined) return { status: 'external' };
+  if (typeof record.GlobalId !== 'string' || !globalIdPattern.test(record.GlobalId)
+    || (record.modelRevision !== undefined && !isRevisionIdentifier(record.modelRevision))) return { status: 'invalid' };
+  const revisionModel = record.modelRevision ? revisions.get(String(record.modelRevision)) : undefined;
+  if (record.modelRevision && !revisionModel) return { status: 'unscoped' };
+  if (revisionModel && modelScope && revisionModel !== modelScope) return { status: 'unmatched' };
+  const scope = revisionModel ?? modelScope;
+  const index = entitiesByGlobalId ?? indexLinks?.();
+  let first: EntityAddress | undefined;
+  let unique: Map<string, EntityAddress> | undefined;
+  for (const entity of (index ? index.get(record.GlobalId) ?? [] : entities)) {
+    if (entity.GlobalId !== record.GlobalId || (scope && scope !== entity.modelId)) continue;
+    const ref = { modelId: entity.modelId, expressId: entity.expressId };
+    if (!first) {
+      first = ref;
+      continue;
     }
-    const candidates = [...unique.values()];
-    return candidates.length === 1 ? { status: 'resolved', ref: candidates[0] } : candidates.length ? { status: 'ambiguous', candidates } : { status: 'unmatched' };
-  },
+    unique ??= new Map([[`${first.modelId}:${first.expressId}`, first]]);
+    unique.set(`${ref.modelId}:${ref.expressId}`, ref);
+  }
+  if (!unique) return first ? { status: 'resolved', ref: first } : { status: 'unmatched' };
+  const candidates = [...unique.values()];
+  return candidates.length === 1 ? { status: 'resolved', ref: candidates[0] } : { status: 'ambiguous', candidates };
+}
+
+export const IFC_GLOBAL_ID_STRATEGY: IdentityStrategy = {
+  id: 'ifc-global-id', resolve: resolveGlobalId,
 };
 /** Strategies are explicit: never try increasingly permissive fallbacks after a failed match. */
 export class ResolverRegistry {
@@ -62,21 +80,47 @@ export function createResourceLinkStrategy(links: readonly ResourceIdentityLink[
   const byResource = new Map<string, ResourceIdentityLink[]>();
   for (const link of links) {
     assertRevisionIdentifier(link.modelRevision);
-    if (!link.resourceId || !link.modelRevision || !new RegExp(GUID_PATTERN).test(link.GlobalId)) throw new Error('Invalid portable resource identity link');
-    byResource.set(link.resourceId, [...(byResource.get(link.resourceId) ?? []), { ...link }]);
+    if (!link.resourceId || !link.modelRevision || !globalIdPattern.test(link.GlobalId)) throw new Error('Invalid portable resource identity link');
+    const bucket = byResource.get(link.resourceId);
+    if (bucket) bucket.push({ ...link });
+    else byResource.set(link.resourceId, [{ ...link }]);
   }
   return { id, resolve(record, context) {
     if (typeof record.id !== 'string') return { status: 'invalid' };
     const linked = byResource.get(record.id);
     if (!linked) return { status: 'external' };
-    // Several declared identities are alternatives, not permission to choose the first.
-    const resolved = linked.map(link => IFC_GLOBAL_ID_STRATEGY.resolve({ GlobalId: link.GlobalId, modelRevision: link.modelRevision }, context));
-    if (resolved.some(result => result.status === 'invalid' || result.status === 'unscoped')) return { status: 'unscoped' };
-    const candidates = new Map<string, EntityAddress>();
-    for (const result of resolved) {
-      const refs = result.status === 'resolved' ? [result.ref] : result.status === 'ambiguous' ? result.candidates : [];
-      refs.forEach(ref => candidates.set(`${ref.modelId}:${ref.expressId}`, ref));
+    if (linked.length === 1) {
+      const { GlobalId, modelRevision } = linked[0];
+      const result = IFC_GLOBAL_ID_STRATEGY.resolve({ GlobalId, modelRevision }, context);
+      if (result.status === 'invalid') return { status: 'unscoped' };
+      if (result.status === 'external') return { status: 'unmatched' };
+      return result;
     }
+    // Several declared identities are alternatives, not permission to choose the first.
+    // Only scan on the first in-scope lookup, and only retain requested ids.
+    // A later resolve may see a different model even with the same context.
+    let buckets: Map<string, LiveEntity[]> | undefined;
+    const indexLinks = () => {
+      if (!buckets) {
+        buckets = new Map();
+        for (const link of linked) buckets.set(link.GlobalId, []);
+        for (const entity of context.entities) buckets.get(entity.GlobalId)?.push(entity);
+      }
+      return buckets;
+    };
+    let unscoped = false;
+    const candidates = new Map<string, EntityAddress>();
+    const add = (ref: EntityAddress) => candidates.set(`${ref.modelId}:${ref.expressId}`, ref);
+    for (const link of linked) {
+      const identity = { GlobalId: link.GlobalId, modelRevision: link.modelRevision };
+      const result = IFC_GLOBAL_ID_STRATEGY.resolve === resolveGlobalId
+        ? resolveGlobalId(identity, context, indexLinks)
+        : IFC_GLOBAL_ID_STRATEGY.resolve(identity, context);
+      if (result.status === 'invalid' || result.status === 'unscoped') unscoped = true;
+      else if (result.status === 'resolved') add(result.ref);
+      else if (result.status === 'ambiguous') result.candidates.forEach(add);
+    }
+    if (unscoped) return { status: 'unscoped' };
     const refs = [...candidates.values()];
     return refs.length === 1 ? { status: 'resolved', ref: refs[0] } : refs.length ? { status: 'ambiguous', candidates: refs } : { status: 'unmatched' };
   } };

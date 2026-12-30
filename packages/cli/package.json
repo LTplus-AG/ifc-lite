@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/cli",
-  "version": "0.57.0",
+  "version": "0.60.0",
   "description": "CLI toolkit for IFC files — query, validate, export, create, and script BIM data",
   "type": "module",
   "bin": {
@@ -16,7 +16,7 @@
     }
   },
   "scripts": {
-    "build": "pnpm exec tsc",
+    "build": "pnpm exec tsc && node scripts/vendor-certify-receipt.mjs",
     "typecheck": "node ../../scripts/typecheck-tests.mjs",
     "dev": "pnpm exec tsc --watch",
     "start": "node dist/index.js",
@@ -62,7 +62,8 @@
     "@ifc-lite/tiles3d": "workspace:^",
     "@ifc-lite/validate": "workspace:^",
     "@ifc-lite/viewer-core": "workspace:^",
-    "@ifc-lite/wasm": "workspace:^"
+    "@ifc-lite/wasm": "workspace:^",
+    "ifcx-param": "0.6.0"
   },
   "devDependencies": {
     "ajv": "^8.17.1",
@@ -70,6 +71,7 @@
     "parquet-wasm": "^0.9.0",
     "rhino3dm": "9.3.0-beta.0",
     "@ifc-lite/bcf-api": "workspace:^",
+    "@ifc-lite/certify-receipt": "workspace:^",
     "@mergifyio/vitest": "^2026.11.8",
     "@types/node": "^26.6.6",
     "typescript": "^6.0.3",

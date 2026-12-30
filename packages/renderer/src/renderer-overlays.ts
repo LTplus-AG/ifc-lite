@@ -106,6 +106,7 @@ const CHANNEL_EXPANDS_MODEL_BOUNDS: Record<LineOverlayChannel, boolean> = {
     dxf: false,
     // A LandXML source may consist entirely of authored terrain lines.
     terrain: true,
+    roads: false, // Drawn on a terrain that already has its own extent.
     centreline: false, // Selected source never reframes the model or camera.
 };
 
@@ -213,14 +214,14 @@ export class RendererOverlays {
         const clippedBy = clipStatePlanes(ctx.clip);
         this.symbolic.drawFills(pass, viewProj, ctx.rteViewProj, ctx.rteCamera, clippedBy);
         // `LINE_OVERLAY_CHANNELS` is in draw order: annotation, alignment,
-        // grid, DXF, LandXML, centreline. Centreline uses always-visible depth;
+        // grid, DXF, LandXML, roads, centreline. Centreline uses always-visible depth;
         // within each depth mode, draw order breaks depth ties.
         const overlay = this.section2DOverlayRenderer;
         if (overlay) {
             for (const channel of LINE_OVERLAY_CHANNELS) {
                 if (overlay.hasLineOverlay(channel)) {
                     overlay.drawLineOverlay(pass, viewProj, channel, ctx.rteViewProj, ctx.rteCamera,
-                        this.sectionClippedChannels.has(channel) ? clippedBy : undefined);
+                        this.sectionClippedChannels.has(channel) ? clippedBy : undefined, [ctx.canvasWidth, ctx.canvasHeight]);
                 }
             }
             if (overlay.hasClashBoxLines3D()) {

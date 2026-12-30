@@ -222,11 +222,18 @@ async function readWindow(options: Omit<TileReadOptions, 'bounds'>, windowFor: (
   }
   if (tiles.every(tile => tile === null)) throw new NoTerrainPublished();
 
-  const index = new Map(tilesOf(window).map(({ x, y }, at) => [`${x}/${y}`, tiles[at]]));
+  // Promise.all preserves tilesOf's row-major rectangle, including null holes.
+  const firstX = Math.floor(window.left / TILE_PIXELS);
+  const firstY = Math.floor(window.top / TILE_PIXELS);
+  const stride = Math.ceil((window.left + window.width) / TILE_PIXELS) - firstX;
   return {
     ...window, usage, step: 2 * HALF_WORLD / (TILE_PIXELS * 2 ** window.zoom),
     heightAt(px, py) {
-      const pixels = index.get(`${Math.floor(px / TILE_PIXELS)}/${Math.floor(py / TILE_PIXELS)}`);
+      const col = Math.floor(px / TILE_PIXELS) - firstX;
+      const row = Math.floor(py / TILE_PIXELS) - firstY;
+      // Guard both horizontal edges so an out-of-window tap cannot wrap a row.
+      if (col < 0 || col >= stride) return null;
+      const pixels = tiles[row * stride + col];
       if (!pixels) return null;
       const at = ((py % TILE_PIXELS) * TILE_PIXELS + modulo(px, TILE_PIXELS)) * 4;
       const height = pixels[at] * 256 + pixels[at + 1] + pixels[at + 2] / 256 - ZERO_METRES;
@@ -299,6 +306,8 @@ export async function prepareTerrainTileSnapshot(options: TerrainTileOptions): P
     requestedToleranceMetres: 1, accuracyPolicy: 'allow-unestablished', verticalPolicy: 'context-preview-unconverted',
   });
   if (operation.kind === 'refused') throw new Error(`Terrain placement refused: ${operation.reason}`);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  let allValid = true;
   const positions: number[][] = [];
   const valid: boolean[] = [];
   for (let row = 0; row < height; row++) for (let column = 0; column < width; column++) {
@@ -306,21 +315,21 @@ export async function prepareTerrainTileSnapshot(options: TerrainTileOptions): P
     const sample = heightAt(px, py), z = sample ?? 0;
     const point = operation.transform([(px + 0.5) * step - HALF_WORLD, HALF_WORLD - (py + 0.5) * step, z]);
     if (!point) throw new Error('Terrain lies outside the admitted projection area');
-    positions.push([point[0], point[1], z]);
+    // The operation returns a fresh tuple and preserves the unconverted height.
+    positions.push(point);
+    minX = Math.min(minX, point[0]);
+    minY = Math.min(minY, point[1]);
+    maxX = Math.max(maxX, point[0]);
+    maxY = Math.max(maxY, point[1]);
+    if (sample === null) allValid = false;
     valid.push(sample !== null);
   }
   const model = options.buildHeightGrid(new TextEncoder().encode(JSON.stringify({ width, height, positions, valid,
     metadata: { format: 'HeightGrid', referenceSystem: target, sourceKind: 'mixed-relief' } })));
   const id = `mapterhorn:${zoom}/${left}/${top}/${width}x${height}`;
   const spacing = step * Math.cos((bounds[1] + bounds[3]) / 2 * Math.PI / 180);
-  const complete = model.complete && valid.every(Boolean);
-  const xs = positions.map(point => point[0]), ys = positions.map(point => point[1]);
-  const extent = (): [number, number, number, number] => [
-    xs.reduce((a, b) => Math.min(a, b)),
-    ys.reduce((a, b) => Math.min(a, b)),
-    xs.reduce((a, b) => Math.max(a, b)),
-    ys.reduce((a, b) => Math.max(a, b)),
-  ];
+  const complete = model.complete && allValid;
+  const extent = (): [number, number, number, number] => [minX, minY, maxX, maxY];
   const snapshot = await contextSnapshotFromCityModel(model, {
     id, name: 'Worldwide terrain', format: 'HeightGrid', providerId: 'mapterhorn', datasetId: 'mapterhorn-terrain', release: null,
     rights: { display: 'allow', analysis: 'allow', export: 'allow', offline: 'allow', cache: 'allow' },

@@ -2,20 +2,21 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { evaluateIfcxParamSlice } from '@ifc-lite/wasm/ifcx-param';
-import type { EvaluatorWorkerOutbound, WorkerInput, WorkerResult } from './evaluator-protocol.js';
+import type { IfcxParamFile } from '@ifc-lite/wasm/ifcx-param';
+import type { EvaluatorWorkerInbound, EvaluatorWorkerOutbound, WorkerInput, WorkerResult } from './evaluator-protocol.js';
 
-export function evaluateOnApi(
-  evaluate: typeof evaluateIfcxParamSlice,
-  { definitionJson, valuesJson, profile }: WorkerInput,
-): WorkerResult {
-  const result = evaluate(definitionJson, valuesJson, [...profile]);
+type EvaluateMessage = Extract<EvaluatorWorkerInbound, { type: 'evaluate' }>;
+type ParamFile = Pick<IfcxParamFile, 'evaluate' | 'free'>;
+
+export function evaluateOnApi(file: ParamFile, { definitionDigest, path, nodesJson, profile }: WorkerInput): WorkerResult {
+  const result = file.evaluate(definitionDigest, path, nodesJson, [...profile]);
   if (result.status === 'ok') {
     const meshes = result.children.map(({ name, invisible, mesh }) => ({ name, invisible, ...mesh }));
-    return { status: 'ok', sourceHash: result.sourceHash, records: result.records, meshes };
+    return { status: 'ok', sourceHash: result.sourceHash, bakeProfileDigest: result.bakeProfileDigest, records: result.records, meshes };
   }
   if (result.status === 'pending') {
-    return { status: 'pending', message: result.path ? `${result.message} (${result.path})` : result.message };
+    // `#` is the whole definition, which says nothing.
+    return { status: 'pending', message: result.path === '#' ? result.message : `${result.message} (${result.path})` };
   }
   const location = [result.path, result.at && `at ${result.at}`].filter(Boolean).join(' ');
   const message = location ? `${result.message} (${location})` : result.message;
@@ -44,21 +45,32 @@ function isEngineFault(error: unknown): boolean {
     || error === 'out of memory';
 }
 
-/**
- * Answer one evaluation. An engine fault is rethrown: the worker's error event then kills
- * the worker, and the client replaces it and cools down that definition. Any other
- * failure (a binding error, a bad argument) becomes an error reply on a healthy worker.
- */
-export function answerEvaluation(
-  evaluate: typeof evaluateIfcxParamSlice,
-  id: number,
-  input: WorkerInput,
-): { message: EvaluatorWorkerOutbound; transfer: ArrayBuffer[] } {
-  try {
-    const result = evaluateOnApi(evaluate, input);
-    return { message: { type: 'result', id, result }, transfer: meshTransferables(result) };
-  } catch (error) {
-    if (isEngineFault(error)) throw error;
-    return { message: { type: 'error', id, message: errorMessage(error) }, transfer: [] };
-  }
+/** The open files of a worker. Each keeps its loaded documents and what is left of its per-file limits. */
+export function createParamFiles(create: (documents: string[], meshes: string[]) => ParamFile) {
+  const files = new Map<number, ParamFile>();
+  return {
+    /**
+     * Answer one evaluation. An engine fault is rethrown: the worker's error event then kills
+     * the worker, and the client replaces it and cools down that definition. Any other
+     * failure (a binding error, a bad argument) becomes an error reply on a healthy worker.
+     */
+    evaluate({ id, file, open, input }: EvaluateMessage): { message: EvaluatorWorkerOutbound; transfer: ArrayBuffer[] } {
+      try {
+        let current = files.get(file);
+        if (!current) {
+          if (!open) throw new Error('IFCX evaluator worker does not hold this file');
+          files.set(file, current = create([...open.documents], [...open.meshes]));
+        }
+        const result = evaluateOnApi(current, input);
+        return { message: { type: 'result', id, result }, transfer: meshTransferables(result) };
+      } catch (error) {
+        if (isEngineFault(error)) throw error;
+        return { message: { type: 'error', id, message: errorMessage(error) }, transfer: [] };
+      }
+    },
+    release(file: number): void {
+      files.get(file)?.free();
+      files.delete(file);
+    },
+  };
 }

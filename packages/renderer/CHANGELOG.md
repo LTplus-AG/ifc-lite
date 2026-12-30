@@ -1,5 +1,63 @@
 # @ifc-lite/renderer
 
+## 9.7.0
+
+### Minor Changes
+
+- [#15855](https://github.com/LTplus-AG/ifc-lite/pull/15855) [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c) Thanks [@louistrue](https://github.com/louistrue)! - If memory runs out while a whole model is moved (`setModelTranslation`), its shapes, their batches and their boxes now all stay at the old place or all stand at the new one. Whatever is still missing is finished by the next call, also when it names the same place. Before, such a call was skipped, part of the model stayed at its old place, and shapes that arrived in between could be drawn or picked in the wrong place ([#14787](https://github.com/LTplus-AG/ifc-lite/issues/14787)).
+  
+  `Scene.demoteCompact` can now be given the ids of the entities whose compact meshes are to be drawn from buckets again; without them it still moves every one.
+  
+  `Scene.withEntityMoves` groups a synchronous edit of drawn and hidden meshes so retrying an interrupted move applies its displacement once. The scene also retries unfinished instance uploads at an unchanged model pose.
+
+- [#15755](https://github.com/LTplus-AG/ifc-lite/pull/15755) [`2b83bc3`](https://github.com/LTplus-AG/ifc-lite/commit/2b83bc37633b73cd7588facf40aab8052f54c3f2) Thanks [@louistrue](https://github.com/louistrue)! - Outside Switzerland, the roads of the 2D site plan are also drawn on the loaded terrain in 3D. They follow its surface and stop where it has a gap or ends. Only the outline of the road is drawn, not the borders between neighbouring road areas: dark grey on a plain ground, light with a dark edge on aerial images, in every theme. Buildings hide the roads behind them. Bridges and tunnels stay in the plan only. Where an area holds more than can be drawn, the roads nearest to the site come first, and the Site panel states how far they reach and what was left out.
+  
+  `Renderer.setLineOverlay` has a new independent channel, `roads`, which never changes the scene bounds. It is drawn 2 CSS pixels wide and 0.01 % of its distance in front of the terrain, 6 cm at 600 m.
+  
+  `Renderer.setOverlayTheme` takes the optional `roads`: the colour of the `roads` line channel (`line`) and, if wanted, of an edge of 1 CSS pixel (`casing`). Without `roads` the channel takes the overlay line colour and has no edge. The other channels do not change.
+  
+  `readOsmStreetscape` reads OpenStreetMap's `layer` too: a road above or below another one is reported as elevated or subsurface also where no bridge or tunnel is tagged.
+
+### Patch Changes
+
+- [#15542](https://github.com/LTplus-AG/ifc-lite/pull/15542) [`768f91b`](https://github.com/LTplus-AG/ifc-lite/commit/768f91be8cbe16df2cbef8e7bd01ef30e06b666c) Thanks [@louistrue](https://github.com/louistrue)! - Count each shared texture once in the scene's GPU memory estimate while retaining the buffer sizes of every textured mesh.
+
+- [#15515](https://github.com/LTplus-AG/ifc-lite/pull/15515) [`14cbbd3`](https://github.com/LTplus-AG/ifc-lite/commit/14cbbd3843cb3122b20572984c394131769ba548) Thanks [@louistrue](https://github.com/louistrue)! - Accept scan alignment landmarks on unchanged surfaces when picking falls back to the CPU. `PickResult.cpuRay` now tells hosts that `worldXYZ` lies on the exact pointer ray, and whether the raycast could test everything on screen.
+
+- [#15903](https://github.com/LTplus-AG/ifc-lite/pull/15903) [`4d8aabc`](https://github.com/LTplus-AG/ifc-lite/commit/4d8aabc8f9180eec8635a6e44b8a1e893416fd31) Thanks [@louistrue](https://github.com/louistrue)! - Update package READMEs with setup instructions, usage examples and links to the relevant guides. Package APIs and runtime behavior are unchanged.
+
+- [#15750](https://github.com/LTplus-AG/ifc-lite/pull/15750) [`00f616f`](https://github.com/LTplus-AG/ifc-lite/commit/00f616f5a7467f609971de9c3a36eed15eaec30d) Thanks [@louistrue](https://github.com/louistrue)! - Annotation lines and the outlines of section caps are now cut by the section planes and the clip box on Apple GPUs. Before, they were drawn whole there. Their fills, the model, its shadows, point clouds and picking were not affected.
+
+- [#15677](https://github.com/LTplus-AG/ifc-lite/pull/15677) [`d2a1edc`](https://github.com/LTplus-AG/ifc-lite/commit/d2a1edcfde6af7b746e80426eb5f3e106ea3307d) Thanks [@louistrue](https://github.com/louistrue)! - Remove textured GPU draws and resources when deleting an entity after CPU geometry release, and prune matching dedicated meshes and pending triangle counts from the non-compact float32 upload queue on entity removal.
+
+- [#15803](https://github.com/LTplus-AG/ifc-lite/pull/15803) [`6ddefab`](https://github.com/LTplus-AG/ifc-lite/commit/6ddefabb816d798110704600239426827e8de615) Thanks [@louistrue](https://github.com/louistrue)! - Batch per-page compact-geometry streaming uploads and buffer growths into single queue writes and one copy submission per append, batch shadow-pass instanced RTE compute dispatches and render-pass state bindings, and remove per-draw uniform and normal-packing allocations. Rendered pixels, picking, and shadow outputs remain unchanged.
+
+- [#15756](https://github.com/LTplus-AG/ifc-lite/pull/15756) [`88486bc`](https://github.com/LTplus-AG/ifc-lite/commit/88486bca5fe153a8e966958a069b3d76a69c995a) Thanks [@louistrue](https://github.com/louistrue)! - Reduce repeated searches in large scenes when parts leave compact pages or move to cold storage, unused uniform pages are released, level-of-detail proxies are scheduled, and appearance previews are prepared. Drawing order and picking stay the same.
+
+- [#15797](https://github.com/LTplus-AG/ifc-lite/pull/15797) [`017eb32`](https://github.com/LTplus-AG/ifc-lite/commit/017eb32ab817306c38cdcdb281ec28592720c8ce) Thanks [@louistrue](https://github.com/louistrue)! - Consolidate flat-mesh GPU pick uniform and ID uploads into reusable staging buffers, eliminate per-triangle vector allocations in CPU triangle raycasting, and remove per-call array allocations in lane-pick bounds checks while keeping picking results identical.
+
+- [#15712](https://github.com/LTplus-AG/ifc-lite/pull/15712) [`402ee9f`](https://github.com/LTplus-AG/ifc-lite/commit/402ee9f1d45b18b1fcedaac6f518eb387dd0278e) Thanks [@louistrue](https://github.com/louistrue)! - Fix three cases where a click or marquee could select the wrong element. The `hiddenIds` and `isolatedIds` passed to `pick()` and `pickRect()` now also apply to instanced geometry, so an element that is filtered out no longer blocks the one behind it. Very large element ids are picked whole instead of being cut to 30 or 31 bits. A pick returns no hit when its element or point cloud was edited, removed, moved, hidden or relabelled before the answer arrived.
+
+- [#15548](https://github.com/LTplus-AG/ifc-lite/pull/15548) [`e436674`](https://github.com/LTplus-AG/ifc-lite/commit/e4366749f05ba0d8090a576166a8a97c0b25f10f) Thanks [@louistrue](https://github.com/louistrue)! - Keep stored models when reading or decoding them is interrupted, preserve pending turns if Undo runs out of memory, and compare scans against the latest model positions before the next redraw ([#15335](https://github.com/LTplus-AG/ifc-lite/issues/15335)).
+- Updated dependencies [[`0ef32f2`](https://github.com/LTplus-AG/ifc-lite/commit/0ef32f220278ab7708e82c0297989ff4c69cb952), [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`76f7732`](https://github.com/LTplus-AG/ifc-lite/commit/76f7732f5f9f6ac408734c05c88c67b9240e7775), [`88486bc`](https://github.com/LTplus-AG/ifc-lite/commit/88486bca5fe153a8e966958a069b3d76a69c995a), [`c68f392`](https://github.com/LTplus-AG/ifc-lite/commit/c68f392a8b26f8ba6cbfcc1acdcad891e99375db), [`4d8aabc`](https://github.com/LTplus-AG/ifc-lite/commit/4d8aabc8f9180eec8635a6e44b8a1e893416fd31), [`6f0990e`](https://github.com/LTplus-AG/ifc-lite/commit/6f0990e108c1ae7c56cba14e2cfcfb4b9cb852ce), [`e0f84fc`](https://github.com/LTplus-AG/ifc-lite/commit/e0f84fc3fb350affde38dfdf44b328fa88f10753), [`930fd3b`](https://github.com/LTplus-AG/ifc-lite/commit/930fd3b6fd94a51a0c3498942ce46c8f9ff1dd0f), [`5e64e74`](https://github.com/LTplus-AG/ifc-lite/commit/5e64e74b6d3716814addd1672d304261634d2f98), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`aa37d52`](https://github.com/LTplus-AG/ifc-lite/commit/aa37d52970761d57e82e9b76f2c175b12c57d692), [`44aabfe`](https://github.com/LTplus-AG/ifc-lite/commit/44aabfe0a2a531fe7f3efc605c355470f65a905e), [`88486bc`](https://github.com/LTplus-AG/ifc-lite/commit/88486bca5fe153a8e966958a069b3d76a69c995a), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c)]:
+  - @ifc-lite/geometry@12.1.2
+  - @ifc-lite/data@7.6.0
+  - @ifc-lite/spatial@1.16.6
+
+## 9.6.1
+
+### Patch Changes
+
+- [#15427](https://github.com/LTplus-AG/ifc-lite/pull/15427) [`a1a62d1`](https://github.com/LTplus-AG/ifc-lite/commit/a1a62d1e7f515a7faad93982ce5fae12f287c4d2) Thanks [@louistrue](https://github.com/louistrue)! - Reuse staging memory and upload lane-picking uniforms once per pass across all drawable batches.
+
+- [#15427](https://github.com/LTplus-AG/ifc-lite/pull/15427) [`a1a62d1`](https://github.com/LTplus-AG/ifc-lite/commit/a1a62d1e7f515a7faad93982ce5fae12f287c4d2) Thanks [@louistrue](https://github.com/louistrue)! - Reuse colour-override routing for unchanged transparent batches and allocate promotion sets only when a batch needs separate draws.
+
+- [#15427](https://github.com/LTplus-AG/ifc-lite/pull/15427) [`a1a62d1`](https://github.com/LTplus-AG/ifc-lite/commit/a1a62d1e7f515a7faad93982ce5fae12f287c4d2) Thanks [@louistrue](https://github.com/louistrue)! - Avoid rebuilding the list of faded instanced entities on every camera move when the X-Ray exemptions are unchanged.
+- Updated dependencies [[`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7939000`](https://github.com/LTplus-AG/ifc-lite/commit/79390005aeda8755556832123dc80c171624e528), [`a8606c0`](https://github.com/LTplus-AG/ifc-lite/commit/a8606c0ec7443218d732fb7710d618aa034d38db), [`a8606c0`](https://github.com/LTplus-AG/ifc-lite/commit/a8606c0ec7443218d732fb7710d618aa034d38db)]:
+  - @ifc-lite/data@7.5.1
+  - @ifc-lite/geometry@12.1.1
+  - @ifc-lite/spatial@1.16.5
+
 ## 9.6.0
 
 ### Minor Changes

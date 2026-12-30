@@ -14,35 +14,13 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { ComparisonOp } from '@ifc-lite/sdk';
-import { getFlag, fatal, writeOutput, writeWarnings, validateLimit } from '../output.js';
+import { getFlag, fatal, writeOutput, writeWarnings, validateLimit, splitInlineValues } from '../output.js';
 import { outputOverInput } from '../same-file.js';
 import type { ModelInput } from '../model-input.js';
 import { WHOLE_MODEL_EXPORT_FORMATS, exportDirect, exportsFromBytes } from './export-direct.js';
+import { EXPORT_VALUE_FLAGS, parseWhereFilter, resolveWhereFlag } from './where-parse.js';
 
-/** Parse a --where filter string into psetName, propName, operator, value. */
-export function parseWhereFilter(filter: string): { psetName: string; propName: string; operator: string; value?: string } {
-  const dotIdx = filter.indexOf('.');
-  if (dotIdx <= 0) {
-    fatal(`Invalid --where syntax: "${filter}". Expected: PsetName.PropName[=Value]`);
-  }
-
-  const psetName = filter.slice(0, dotIdx);
-  const rest = filter.slice(dotIdx + 1);
-
-  // `~=` MUST be checked before `=` and `~` -- see the same note in
-  // `where-filter.ts`, whose token list this mirrors.
-  for (const op of ['!=', '>=', '<=', '~=', '>', '<', '=', '~']) {
-    const opIdx = rest.indexOf(op);
-    if (opIdx > 0) {
-      const propName = rest.slice(0, opIdx);
-      const value = rest.slice(opIdx + op.length);
-      const mappedOp = op === '~' ? 'contains' : op === '~=' ? 'matches' : op;
-      return { psetName, propName, operator: mappedOp, value };
-    }
-  }
-
-  return { psetName, propName: rest, operator: 'exists' };
-}
+export { parseWhereFilter };
 
 /**
  * B9/F6: Auto-prefix Ifc for --type if user omits it.
@@ -65,13 +43,6 @@ export function columnValueToCsv(value: unknown): string {
   return String(value);
 }
 
-/** Flags of `export` that take a value; their values are never the input path. */
-const EXPORT_VALUE_FLAGS = new Set([
-  '--format', '--out', '--type', '--columns', '--separator', '--limit', '--where',
-  '--units', '--coordinates', '--layers', '--properties', '--3dm-version',
-  '--storey', '--name', '--schema', '--scale', '--kernel', '--retained-engine', '--retained-report', '--up-axis',
-]);
-
 /** The first positional argument, skipping the values of value-taking flags. */
 export function exportFilePath(args: string[]): string | undefined {
   for (let i = 0; i < args.length; i++) {
@@ -81,7 +52,9 @@ export function exportFilePath(args: string[]): string | undefined {
   return undefined;
 }
 
-export async function exportCommand(args: string[], internal?: { retainedChild: true }): Promise<void> {
+export async function exportCommand(rawArgs: string[], internal?: { retainedChild: true }): Promise<void> {
+  const args = splitInlineValues(rawArgs, [...EXPORT_VALUE_FLAGS]);
+  const propFilter = resolveWhereFlag(args, EXPORT_VALUE_FLAGS);
   const filePath = exportFilePath(args);
   const local = filePath?.startsWith('oci://') ? undefined : filePath;
   const overInput = local && outputOverInput(args, ['--out', '--retained-report'], local);
@@ -112,12 +85,12 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
     try { separator = resolveCsvDelimiter(getFlag(args, '--separator')); } catch (e) { fatal((e as Error).message); }
   }
   const limit = getFlag(args, '--limit');
-  const propFilter = getFlag(args, '--where');
   const storeyFilter = getFlag(args, '--storey');
-  const wholeModelFormat = WHOLE_MODEL_EXPORT_FORMATS.has(format) || format === 'usdz';
-  const filterRequested = !!(type || propFilter || storeyFilter || limit);
+  const wholeModelFormat = WHOLE_MODEL_EXPORT_FORMATS.has(format) || format === 'usdz' || format === 'radiance';
+  const filterRequested = !!(type || propFilter !== undefined || storeyFilter || limit);
 
-  if (!filePath) fatal('Usage: ifc-lite export <file.ifc> --format csv|json|ifc|obj|gltf|glb|jsonld|step|ifcx|usd|usdz|3dm|hbjson|dfjson|cityjson|cityjsonseq|geoparquet [--type IfcWall] [--columns Name,Type,GlobalId] [--where PsetName.Prop=Value] [--storey Name] [--name Model] [--out file]');
+  if (!filePath) fatal('Usage: ifc-lite export <file.ifc> --format csv|json|ifc|obj|gltf|glb|jsonld|step|ifcx|usd|usdz|radiance|3dm|hbjson|dfjson|cityjson|cityjsonseq|geoparquet [--type IfcWall] [--columns Name,Type,GlobalId] [--where PsetName.Prop=Value] [--storey Name] [--name Model] [--out file]');
+  const parsedWhere = propFilter !== undefined && !wholeModelFormat ? parseWhereFilter(propFilter) : undefined;
   const geoParquetOut = format === 'geoparquet'
     ? (await import('./export-geoparquet.js')).geoParquetOutPath(args)
     : undefined;
@@ -162,9 +135,8 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
   if (type && !wholeModelFormat) {
     q = q.byType(...type.split(','));
   }
-  if (propFilter && !wholeModelFormat) {
-    const parsed = parseWhereFilter(propFilter);
-    q = q.where(parsed.psetName, parsed.propName, parsed.operator as ComparisonOp, parsed.value);
+  if (parsedWhere) {
+    q = q.where(parsedWhere.psetName, parsedWhere.propName, parsedWhere.operator as ComparisonOp, parsedWhere.value);
   }
   // Don't apply limit to the query yet — storey filtering must happen first
   let entities = q.toArray();
@@ -289,6 +261,11 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
       await exportUsdzCli(args, filePath, store);
       break;
     }
+    case 'radiance': {
+      const { exportRadianceCli } = await import('./export-radiance.js');
+      await exportRadianceCli(args, filePath, store);
+      break;
+    }
     case 'hbjson': {
       const name = getFlag(args, '--name') ?? basename(filePath).replace(/\.(ifc|ifcx|ifczip)$/i, '');
       const hbjson = await bim.export.hbjson({ name });
@@ -302,6 +279,6 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
       break;
     }
     default:
-      fatal(`Unknown format: ${format}. Supported: csv, json, ifc, obj, gltf, glb, jsonld, step, ifcx, usd, usdz, 3dm, hbjson, dfjson, cityjson, cityjsonseq, geoparquet`);
+      fatal(`Unknown format: ${format}. Supported: csv, json, ifc, obj, gltf, glb, jsonld, step, ifcx, usd, usdz, radiance, 3dm, hbjson, dfjson, cityjson, cityjsonseq, geoparquet`);
   }
 }

@@ -13,6 +13,7 @@
  */
 
 import { storeyInventoryCache, validateStoreyInventoryCache } from './storey-inventory-cache.js';
+import { recordSchemaOf } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { createSchemaEntityNameSnapshot, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
 import { effectiveReferencers } from '@ifc-lite/export';
@@ -166,9 +167,18 @@ function incomingThroughReferencers(
   return found.sort(relationshipOrder);
 }
 
+function hierarchyParent(store: IfcDataStore, childId: number): number | null {
+  const stack = store.spatialHierarchy?.project ? [store.spatialHierarchy.project] : [];
+  for (let node = stack.pop(); node; node = stack.pop()) {
+    for (const child of node.children) { if (child.expressId === childId) return node.expressId; stack.push(child); }
+  }
+  return null;
+}
+
 /** Read the live storeys and spatial relationships of one model. */
 export function readStoreyInventory(store: IfcDataStore, view: MutablePropertyView, options: StoreyInventoryOptions = {}): StoreyInventory {
-  const names = createSchemaEntityNameSnapshot(getSchemaRegistryForVersion(store.schemaVersion === 'IFC2X3' ? 'IFC2X3' : store.schemaVersion === 'IFC4X3' || store.schemaVersion === 'IFC5' ? 'IFC4X3' : 'IFC4'));
+  const effectiveSchema = recordSchemaOf(store);
+  const names = createSchemaEntityNameSnapshot(getSchemaRegistryForVersion(effectiveSchema === 'IFC2X3' ? 'IFC2X3' : effectiveSchema === 'IFC4X3' || effectiveSchema === 'IFC5' ? 'IFC4X3' : 'IFC4'));
   const reader = new CachedReader(store, view, names);
   const scale = store.source.byteLength > 0
     ? safeLengthUnitScale(store.source, store.entityIndex, 'readStoreyInventory') ?? 1
@@ -205,20 +215,22 @@ export function readStoreyInventory(store: IfcDataStore, view: MutablePropertyVi
     const entity = reader.entity(expressId);
     if (!entity) continue;
     const aggregate = (graph ?? aggregates!).incoming.get(expressId)?.find((rel) => rel.type === 'IFCRELAGGREGATES');
+    const rawGuid = typeof entity.attributes[0] === 'string' && entity.attributes[0] ? entity.attributes[0] : (store.entities.getGlobalId(expressId) || '');
+    const slash = store.sharedFile ? rawGuid.lastIndexOf('/') : -1;
     storeys.push({
       expressId,
-      GlobalId: typeof entity.attributes[0] === 'string' ? entity.attributes[0] : '',
-      Name: typeof entity.attributes[2] === 'string' && entity.attributes[2] ? entity.attributes[2] : `#${expressId}`,
+      GlobalId: slash >= 0 ? rawGuid.slice(slash + 1) : rawGuid,
+      Name: typeof entity.attributes[2] === 'string' && entity.attributes[2] ? entity.attributes[2] : (store.entities.getName(expressId) || `#${expressId}`),
       elevation: effectiveStoreyElevation(store, view, expressId),
       elevationAttribute: realValue(entity.attributes[9]),
       placementId: reader.storeyPlacementId(expressId),
-      parentId: aggregate?.parent ?? null,
+      parentId: aggregate?.parent ?? (store.sharedFile ? hierarchyParent(store, expressId) : null),
       aggregateRelId: aggregate?.id ?? null,
     });
   }
   storeys.sort((a, b) => a.elevation - b.elevation || a.expressId - b.expressId);
   const inventory: StoreyInventory = {
-    store, view, reader, scale, schema: String(store.schemaVersion ?? 'IFC4').toUpperCase(), storeys,
+    store, view, reader, scale, schema: String(effectiveSchema ?? 'IFC4').toUpperCase(), storeys,
     get relationships() { return full().relationships; },
     get outgoing() { return full().outgoing; },
     get incoming() { return full().incoming; },

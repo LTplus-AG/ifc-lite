@@ -8,15 +8,20 @@
  * is a large dispatcher. Narrow callbacks handle private overlay state.
  */
 
+import { addDeletedSetRecordIds } from './deleted-set-records.js';
+import { detachSet, type DetachContext } from './detached-sets.js';
+import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import type { QuantityType } from '@ifc-lite/data';
 import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-replay.js';
+import { replayedPropertyUnit, shouldReplayRenamedOverlay, validatePropertyUnitMarks } from './property-replay.js';
+import { restoredCreations } from './restored-creations.js';
 import { replayQuantityMutation } from './quantity-replay.js';
 import { recordsInEffect } from './settled-journal.js';
-import { historyRow } from './indexed-mutation-history.js';
+import { recordRestoredCreation } from './retained-journal-rows.js';
 import { recordedSetOverlay, replaySetOverlay, type SetReplayTarget } from './set-overlay-replay.js';
-import { propertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
+import { lastPropertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
-import { quantityKey, type IfcAttributeValue, type PropertyValue, type PropertyPath, type Mutation, type NewEntity } from './types.js';
+import { quantityKey, type IfcAttributeValue, type PropertyMutation, type PropertyValue, type PropertyPath, type Mutation } from './types.js';
 
 /**
  * The subset of `MutablePropertyView`'s public API `applyMutationsBatch`
@@ -35,6 +40,8 @@ export interface MutationApplyTarget extends SetReplayTarget {
     dataType?: string,
   ): unknown;
   deleteProperty(entityId: number, psetName: string, propName: string): unknown;
+  getPropertyMutation?(entityId: number, psetName: string, propName: string): Readonly<PropertyMutation> | undefined;
+  replayFileUnitProperty?(mutation: Mutation, skipHistory?: boolean): boolean;
   deletePropertySet(entityId: number, psetName: string, options?: { besidePredefined: true }): unknown;
   deleteQuantitySet(entityId: number, qsetName: string): unknown;
   deleteQuantity(entityId: number, qsetName: string, quantName: string): unknown;
@@ -85,7 +92,7 @@ export function applyMutationsBatch(
   target: MutationApplyTarget,
   mutations: Mutation[],
   hasNewEntity: (entityId: number) => boolean,
-  markQuantitySetDeleted: (entityId: number, qsetName: string) => void,
+  markQuantitySetDeleted: (entityId: number, qsetName: string, recordIds?: readonly number[]) => void,
   ensureQuantityDeletion: (
     mutation: Mutation,
     qsetName: string,
@@ -94,11 +101,13 @@ export function applyMutationsBatch(
   ) => void,
   detach?: (id: number, kind: 'property' | 'quantity', name: string, guid: string, record?: number) => void,
   recordCreation?: (mutation: Mutation) => boolean,
+  markPropertyDeleted?: (mutation: Mutation) => void,
 ): void {
   mutations = recordsInEffect(mutations); // getMutations() also lists undone ones, an exported journal none (#14640).
   // A legacy two-argument delete method silently ignores extra arguments.
   // Validate the whole batch before dispatching any destructive operations.
   for (const row of mutations) {
+    validatePropertyUnitMarks(row);
     if (row.type === 'DETACH_PROPERTY_SET' || row.type === 'DETACH_QUANTITY_SET') {
       if (row.setExpressId !== undefined && (!Number.isSafeInteger(row.setExpressId) || row.setExpressId <= 0)) {
         throw new TypeError('Invalid detached set EXPRESS ID.');
@@ -168,14 +177,19 @@ export function applyMutationsBatch(
       case 'CREATE_PROPERTY':
       case 'UPDATE_PROPERTY':
         if (mutation.psetName && mutation.propName && mutation.newValue !== undefined) {
-          if (mutation.dataType !== undefined || mutation.unit !== undefined || mutation.unitRemoved) {
+          if (shouldReplayRenamedOverlay(target.getPropertyMutation?.(mutation.entityId, mutation.psetName, mutation.propName), mutation)
+            && target.replayFileUnitProperty?.(mutation, false)) {
+            break;
+          }
+          const unit = replayedPropertyUnit(target, mutation);
+          if (mutation.dataType !== undefined || unit !== undefined) {
             target.setProperty(
               mutation.entityId,
               mutation.psetName,
               mutation.propName,
               mutation.newValue,
               mutation.valueType,
-              mutation.unitRemoved ? null : mutation.unit,
+              unit,
               false,
               mutation.dataType,
             );
@@ -193,7 +207,8 @@ export function applyMutationsBatch(
 
       case 'DELETE_PROPERTY':
         if (mutation.psetName && mutation.propName) {
-          target.deleteProperty(mutation.entityId, mutation.psetName, mutation.propName);
+          // A target that cannot see the property keeps the deletion for an export, which can (#14977).
+          if (target.deleteProperty(mutation.entityId, mutation.psetName, mutation.propName) === null) markPropertyDeleted?.(mutation);
         }
         break;
 
@@ -224,8 +239,12 @@ export function applyMutationsBatch(
           // later export regenerate a set the user removed. An inert marker
           // on a set that does not exist costs a row in the change list;
           // losing the deletion costs the user's edit.
-          markQuantitySetDeleted(mutation.entityId, mutation.psetName);
-          if (after) after.masked = true; // The marker came after the record; a redo needs it too (#14739).
+          const recordedIds = mutation.setOverlay?.after.entityId === mutation.entityId ? mutation.setOverlay.after.deletedRecordIds : undefined;
+          markQuantitySetDeleted(mutation.entityId, mutation.psetName, recordedIds);
+          if (after) {
+            after.masked = true; // The marker came after the record; a redo needs it too (#14739).
+            if (!after.deletedRecordIds?.length && recordedIds?.length) after.deletedRecordIds = [...recordedIds];
+          }
         }
         break;
 
@@ -323,7 +342,7 @@ export function applyMutationsBatch(
           const { entityId, psetName, newValue } = mutation;
           const recorded = target.restoreSetOverlay ? recordedSetOverlay(mutation, 'property') : null;
           replaySetOverlay(target, mutation, recorded,
-            () => target.createPropertySet(entityId, psetName, propertyRows(newValue, psetName), recorded?.after.created === null));
+            () => target.createPropertySet(entityId, psetName, lastPropertyRows(newValue, psetName), mutation.besidePredefined === true || recorded?.after.created === null));
         }
         break;
 
@@ -354,12 +373,26 @@ export function applyMutationsBatch(
   }
 }
 
-/** Put a restored entity's creation at its journal position without writing the entity again. */
-export function recordRestoredCreation(history: Mutation[], mutation: Mutation, entity: NewEntity | undefined, modelId: string): boolean {
-  if (!entity?.creationId || entity.creationId !== mutation.id) return false;
-  if (!historyRow(history, mutation.id)) {
-    history.push({ id: mutation.id, type: 'CREATE_ENTITY', timestamp: mutation.timestamp, modelId,
-      entityId: entity.expressId, attributeName: entity.type });
-  }
-  return true;
+/** Replay a journal inside an overlay draft, taking each prior value from that draft. */
+export function replayOverlayMutations(
+  target: MutationApplyTarget,
+  context: () => DetachContext & EntityOverlayStateRefs,
+  mutations: Mutation[],
+  ensureQuantityDeletion: Parameters<typeof applyMutationsBatch>[4],
+  markPropertyDeleted: (mutation: Mutation) => void,
+): void {
+  const revision = context().markOverlayChanged, creationOf = restoredCreations(mutations);
+  for (const mutation of mutations) revision(mutation.entityId);
+  applyMutationsBatch(target, mutations,
+    id => context().newEntities.has(id),
+    (id, name, ids) => { const ctx = context(); ctx.deletedQsets.add(`${id}:${name}`); if (ctx.deletedQsetRecords) addDeletedSetRecordIds(ctx.deletedQsetRecords, id, name, ids); },
+    ensureQuantityDeletion,
+    // A read-only set stays visible whatever a selector names (#14584).
+    (id, kind, name, guid, record) => detachSet({ ...context(), refusePredefinedSet: () => {} }, id, kind, name, guid, record, true),
+    mutation => {
+      const { mutationHistory, modelId, newEntities } = context();
+      return recordRestoredCreation(mutationHistory, mutation, creationOf(mutation, newEntities.peek(mutation.entityId)), modelId);
+    },
+    markPropertyDeleted,
+  );
 }

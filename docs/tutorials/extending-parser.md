@@ -36,6 +36,7 @@ import {
   extractPropertiesOnDemand,
   extractQuantitiesOnDemand,
 } from '@ifc-lite/parser';
+import { findPropertyInSets } from '@ifc-lite/query';
 
 // Define custom entity interface
 interface CustomDoorData {
@@ -64,11 +65,9 @@ class DoorDecoder {
     // so globalId/name must be resolved from the source buffer on demand.
     const attrs = extractEntityAttributesOnDemand(this.store, entity.expressId);
 
-    // Both extractors return arrays of sets: find the set by name,
-    // then the entry inside it by name.
+    // Sets can share a name. Take the first matching property in set order.
     const findProp = (psetName: string, propName: string) =>
-      psets.find(p => p.name === psetName)
-        ?.properties.find(prop => prop.name === propName)?.value;
+      findPropertyInSets(psets, psetName, propName)?.value;
     const findQuantity = (qtyName: string) =>
       qsets.flatMap(q => q.quantities).find(qty => qty.name === qtyName)?.value;
 
@@ -105,6 +104,7 @@ Stream and decode entities as geometry is processed:
 ```typescript
 import { GeometryProcessor } from '@ifc-lite/geometry';
 import { IfcParser, type IfcDataStore, extractPropertiesOnDemand } from '@ifc-lite/parser';
+import { findPropertyInSets } from '@ifc-lite/query';
 
 class StreamingDecoder<T> {
   private handlers = new Map<string, (expressId: number, store: IfcDataStore, buffer: Uint8Array) => T>();
@@ -118,9 +118,13 @@ class StreamingDecoder<T> {
     buffer: Uint8Array,
     geometry: GeometryProcessor
   ): AsyncGenerator<T> {
+    // One entity can emit several meshes (one per material or part)
+    const seen = new Set<number>();
     for await (const event of geometry.processStreaming(buffer)) {
       if (event.type === 'batch') {
         for (const mesh of event.meshes) {
+          if (seen.has(mesh.expressId)) continue;
+          seen.add(mesh.expressId);
           const entityRef = store.entityIndex.byId.get(mesh.expressId);
           if (entityRef) {
             const handler = this.handlers.get(entityRef.type);
@@ -138,8 +142,7 @@ class StreamingDecoder<T> {
 const decoder = new StreamingDecoder<CustomDoorData>();
 decoder.register('IFCDOOR', (expressId, store) => {
   const psets = extractPropertiesOnDemand(store, expressId);
-  const fireRating = psets.find(p => p.name === 'Pset_DoorCommon')
-    ?.properties.find(prop => prop.name === 'FireRating')?.value;
+  const fireRating = findPropertyInSets(psets, 'Pset_DoorCommon', 'FireRating')?.value;
   return {
     expressId,
     fireRating: String(fireRating ?? ''),
@@ -229,12 +232,12 @@ There is no `PropertyExtractor` base class to subclass. Compose the standalone
 
 ```typescript
 import { extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { findPropertyInSets } from '@ifc-lite/query';
 
 function extractCustom(store: IfcDataStore, expressId: number): Record<string, unknown> {
   const psets = extractPropertiesOnDemand(store, expressId);
   const findProp = (psetName: string, propName: string) =>
-    psets.find((p) => p.name === psetName)
-      ?.properties.find((prop) => prop.name === propName)?.value;
+    findPropertyInSets(psets, psetName, propName)?.value;
 
   return {
     isExternal: Boolean(findProp('Pset_WallCommon', 'IsExternal')),

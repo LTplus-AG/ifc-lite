@@ -35,7 +35,7 @@ import { HierarchyModeSelect } from './hierarchy/HierarchyModeSelect';
 import { useModelRowSize } from './hierarchy/ModelRowTags';
 import { StoreyDisplayControls, StoreyFloorplanButton } from './hierarchy/StoreyDisplayControls';
 import { HierarchySortControl } from './hierarchy/HierarchySortControl';
-import { hierarchyRowSelection } from './hierarchy/rowSelection';
+import { createRowSelectionLookup } from './hierarchy/rowSelection';
 import { createSpatialSubtreeResolver, hierarchyNodeAppearance } from './hierarchy/nodeVisibility';
 import { useEffectiveHidden } from './hierarchy/useEffectiveHidden';
 import { useHierarchyActions, type SelectionSection } from './hierarchy/useHierarchyActions';
@@ -124,6 +124,7 @@ export function HierarchyPanel() {
     groupingError,
     retryGrouping,
     filteredNodes: rawFilteredNodes,
+    unifiedStoreys,
     storeysNodes: rawStoreysNodes,
     modelsNodes: rawModelsNodes,
     toggleExpand,
@@ -138,13 +139,15 @@ export function HierarchyPanel() {
     ? <HierarchySearchEmptyState query={searchQuery.trim()} onClear={() => setSearchQuery('')} />
     : null;
 
-  // Use the same Explorer selection contract for every hierarchy grouping.
-  // A group row contributes all of its actual members to one logical row.
-  const selectionRows = useMemo(() => ({
-    filtered: filteredNodes.map((node) => hierarchyRowSelection(node, models, resolveEntityRef)),
-    storeys: storeysNodes.map((node) => hierarchyRowSelection(node, models, resolveEntityRef)),
-    models: modelsNodes.map((node) => hierarchyRowSelection(node, models, resolveEntityRef)),
-  }), [filteredNodes, storeysNodes, modelsNodes, models]);
+  // Lazy per-node selection lookup cached across renders so 60K trees resolve only visible/clicked rows.
+  const sectionNodes = useMemo(
+    () => ({ filtered: filteredNodes, storeys: storeysNodes, models: modelsNodes }),
+    [filteredNodes, storeysNodes, modelsNodes],
+  );
+  const getRowSelection = useMemo(() => {
+    void mutationVersion;
+    return createRowSelectionLookup(models, resolveEntityRef);
+  }, [models, mutationVersion]);
 
   // Refs for both scroll areas
   const storeysRef = useRef<HTMLDivElement>(null);
@@ -196,8 +199,10 @@ export function HierarchyPanel() {
   } = useHierarchyActions({
     models,
     planModels,
+    unifiedStoreys,
     groupingMode,
-    selectionRows,
+    sectionNodes,
+    getRowSelection,
     getNodeElements,
     hiddenIds,
     showIds,
@@ -260,7 +265,7 @@ export function HierarchyPanel() {
   // Each virtualized section has its own selection rows and ARIA keyboard state.
   const searchActive = Boolean(searchQuery.trim());
   const renderNode = (node: TreeNode, virtualRow: { index: number; size: number; start: number }, section: SelectionSection, keyboard: UseTreeKeyboardResult, ariaAttrs: AriaTreeAttrs[]) => {
-    const { isSelected, nodeHidden, visibilityAction, modelVisible, outsideIsolation } = computeNodeState(node, selectionRows[section][virtualRow.index] ?? []);
+    const { isSelected, nodeHidden, visibilityAction, modelVisible, outsideIsolation } = computeNodeState(node, getRowSelection(node));
     const modelId = node.type === 'model-header' && node.id.startsWith('model-')
       ? node.modelIds[0]
       : undefined;

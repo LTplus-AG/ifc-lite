@@ -15,8 +15,8 @@ import type { IfcSourceBytes } from './source-bytes.js';
 import { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
 import { extractProjectUnits } from './project-units.js';
 import { declaredLengthUnitScale } from './declared-length-unit.js';
-import { conversionFactorScale, enumAt, namedLengthFactor, referenceAt, unitRecordReader } from './conversion-factor-scale.js';
-import { declared, defaulted, unknownPrefixReason, unknownUnitMessage, unusableFactor, withoutPrefix, type ResolvedLengthUnit } from './length-unit-source.js';
+import { conversionFactorScale, enumAt, lengthConversion, namedLengthFactor, referenceAt, unitRecordReader } from './conversion-factor-scale.js';
+import { declared, defaulted, unknownPrefixReason, unknownUnitMessage, unfollowedChain, unusableFactor, withoutPrefix, type ResolvedLengthUnit } from './length-unit-source.js';
 
 export { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
 export type { LengthUnitSource, ResolvedLengthUnit } from './length-unit-source.js';
@@ -107,10 +107,10 @@ const warnedEntityIndexes = new WeakSet<object>();
  * without this, a millimetre model whose unit declaration is malformed reads
  * as metres with no signal that the value is a guess rather than a fact.
  */
-function warnUnknownUnit(entityIndex: object, message: string): void {
+function warnUnknownUnit(entityIndex: object, message: string, warn: (message: string) => void = console.warn): void {
   if (warnedEntityIndexes.has(entityIndex)) return;
   warnedEntityIndexes.add(entityIndex);
-  console.warn(`[UnitExtractor] ${message}`);
+  warn(`[UnitExtractor] ${message}`);
 }
 
 /**
@@ -147,13 +147,15 @@ export function extractLengthUnitScale(
 /**
  * {@link extractLengthUnitScale} plus where the scale came from (#7395, see
  * `LengthUnitSource`). A defaulted unit warns to the console once per
- * `entityIndex`, as before, and is also sent to `onDiagnostic` when given.
+ * `entityIndex`, and is also sent to `onDiagnostic` when given.
+ * A partial reader can supply `onWarning` to hold the console warning until it knows the result is final.
  */
 export function resolveLengthUnit(
   source: Uint8Array | IfcSourceBytes,
   entityIndex: { byId: { get(expressId: number): EntityRef | undefined }; byType: Map<string, number[]> },
   projectId?: number,
-  onDiagnostic?: (message: string) => void
+  onDiagnostic?: (message: string) => void,
+  onWarning?: (message: string) => void,
 ): ResolvedLengthUnit {
   // A format with no IfcProject to read stated its scale up front, with the source its reader gave (IFCX:
   // `default`, the file declares none). No reason, so it is neither warned about nor reported on every call.
@@ -169,7 +171,7 @@ export function resolveLengthUnit(
     : resolveLengthUnitForProjectId(resolvedProjectId, source, entityIndex);
   if (resolved.reason !== undefined) {
     const message = unknownUnitMessage(resolved.reason, resolved.assumption);
-    warnUnknownUnit(entityIndex, message);
+    warnUnknownUnit(entityIndex, message, onWarning);
     onDiagnostic?.(`units: ${message}`);
   }
   return resolved;
@@ -253,11 +255,11 @@ function resolveLengthUnitForProjectId(
       return unknownPrefix === undefined ? declared(scale) : defaulted(unknownPrefixReason(unknownPrefix));
     }
 
-    // Handle IFCCONVERSIONBASEDUNIT (imperial units)
-    if (unitType === 'IFCCONVERSIONBASEDUNIT') {
-      // IFCCONVERSIONBASEDUNIT: [0] Dimensions, [1] UnitType, [2] Name, [3] ConversionFactor
-      if (enumAt(unitEntity, 1) !== 'LENGTHUNIT') continue;
-
+    const conversion = lengthConversion(unitEntity);
+    if (conversion === 'unsupported') {
+      return { ...unusableFactor(), reason: `${unitType} #${unitRef} has no usable length ratio` };
+    }
+    if (conversion === 'ratio') {
       const known = namedLengthFactor(unitEntity.attributes[2]);
       if (known !== undefined) return declared(known);
 
@@ -267,6 +269,7 @@ function resolveLengthUnitForProjectId(
       const scale = conversionFactorScale(read, factor, 'LENGTHUNIT', onUnknownPrefix);
       // Parity with Rust, whose geometry refuses to mesh against an unusable factor: the unit is unknown.
       if (scale === undefined) return unusableFactor();
+      if (scale === 'unfollowed') return unfollowedChain();
       return unknownPrefix === undefined ? declared(scale) : withoutPrefix(unknownPrefixReason(unknownPrefix), scale);
     }
   }

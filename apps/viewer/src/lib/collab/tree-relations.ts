@@ -13,7 +13,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { attributeNamesForStore } from './schema-attribute-names';
 
 const CONTAINMENT = 'IFCRELCONTAINEDINSPATIALSTRUCTURE';
-const TREE_RELATIONS: Readonly<Record<string, readonly [parent: string, children: string]>> = {
+export const TREE_RELATIONS: Readonly<Record<string, readonly [parent: string, children: string]>> = {
   [CONTAINMENT]: ['RelatingStructure', 'RelatedElements'],
   IFCRELAGGREGATES: ['RelatingObject', 'RelatedObjects'],
   IFCRELNESTS: ['RelatingObject', 'RelatedObjects'],
@@ -99,7 +99,12 @@ function addPlaces(places: Map<number, Places>, { type, parent, children }: Tree
 }
 
 /** The elements that are somewhere else than `before`, or nowhere. One that came back has no place it was at. */
-export function treeMoves(store: IfcDataStore, view: MutablePropertyView, before: TreeBefore): TreeMove[] {
+export function treeMoves(
+  store: IfcDataStore,
+  view: MutablePropertyView,
+  before: TreeBefore,
+  { includeNew = false }: { includeNew?: boolean } = {},
+): TreeMove[] {
   const was = new Map<number, Places>(), is = new Map<number, Places>(), moved = new Set<number>();
   for (const [id, old] of before.relations) {
     const now = relationAt(store, view, id), same = old !== null && now !== null && old.parent === now.parent;
@@ -111,7 +116,7 @@ export function treeMoves(store: IfcDataStore, view: MutablePropertyView, before
   const back = new Set(before.deleted.filter((id) => !view.isDeleted(id) && !before.relations.get(id) && !relationAt(store, view, id)));
   for (const id of back) moved.add(id);
   // One added here has no edge in the room, and one that is deleted leaves with its record.
-  for (const id of moved) if (view.isDeleted(id) || view.getNewEntity(id)) moved.delete(id);
+  for (const id of moved) if (view.isDeleted(id) || (!includeNew && view.getNewEntity(id))) moved.delete(id);
   if (moved.size === 0) return [];
 
   let others: Map<number, Places> | undefined;

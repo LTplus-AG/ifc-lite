@@ -26,7 +26,7 @@ pub(super) const MAX_CURVE_NODES: u32 = 100_000;
 /// that is silent too. Measured before the budget at 2^levels points --
 /// levels=16 gave 131,072 points -- with nothing malformed in the file at all.
 pub(super) struct CurveWalk {
-    pub(super) seen: std::collections::HashSet<u32>,
+    pub(super) seen: rustc_hash::FxHashSet<u32>,
     /// Visits left. `0` is also the state after the last PERMITTED visit: a
     /// traversal using exactly `MAX_CURVE_NODES` visits is valid, and only
     /// the next attempted charge is refused (CodeRabbit, #2874 review). The
@@ -38,7 +38,7 @@ pub(super) struct CurveWalk {
 impl CurveWalk {
     pub(super) fn new() -> Self {
         Self {
-            seen: std::collections::HashSet::new(),
+            seen: rustc_hash::FxHashSet::default(),
             budget: MAX_CURVE_NODES,
         }
     }
@@ -52,7 +52,7 @@ impl CurveWalk {
                 self.budget = left;
                 Ok(())
             }
-            None => Err(Error::geometry(format!(
+            None => Err(Error::geometry_fmt(format_args!(
                 "Curve traversal exceeded {MAX_CURVE_NODES} nested curves"
             ))),
         }

@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { PARQUET_UINT32_COLUMNS } from './parquet-uint32-columns.js';
+
 /**
  * Columns to Parquet bytes.
  *
@@ -35,14 +37,59 @@ export async function columnsToParquet(
     floatColumns?: Set<string>,
     uintColumns?: ReadonlySet<string>,
 ): Promise<Uint8Array> {
+    return encodeColumns(columns, floatColumns, uintColumns);
+}
+
+/** Text here is an exact integer from #14585. Keep its original ValueString
+ * even when it exceeds Int64. Bound the digits before constructing a bigint. */
+function signedInteger(value: number | string): bigint | null {
+    if (typeof value === 'number') return BigInt(value);
+    if (!/^[+-]?\d+$/.test(value)) return null;
+    const digits = value.replace(/^[+-]?0*/, '');
+    if (digits === '') return 0n;
+    if (digits.length > 19) return null;
+    const integer = BigInt(value.startsWith('-') ? '-' + digits : digits);
+    return BigInt.asIntN(64, integer) === integer ? integer : null;
+}
+
+/** Both Properties writers use signed Int64, including for an empty table.
+ * Fractional IfcCountMeasure or out-of-range numbers require Float64. In
+ * that case leave exact text in ValueString instead of rounding its digits.
+ */
+export function propertiesToParquet(
+    columns: Record<string, unknown[]> & { ValueInt: (number | string)[]; ValueReal: (number | null)[] },
+): Promise<Uint8Array> {
+    // Both writers keep display text and overflowing digits in ValueString.
+    // Neither a bounded row's NaN marker nor an infinite projection is a measurement.
+    const ValueReal = columns.ValueReal.map(value => Number.isFinite(value) ? value : null);
+    const values = columns.ValueInt;
+    if (values.some(v => typeof v === 'number' && (!Number.isInteger(v) || v < -(2 ** 63) || v >= 2 ** 63))) {
+        const ValueInt = values.map(v => typeof v === 'number' ? v : null);
+        return columnsToParquet({ ...columns, ValueReal, ValueInt }, new Set(['ValueReal', 'ValueInt']), PARQUET_UINT32_COLUMNS);
+    }
+    return encodeColumns(
+        { ...columns, ValueReal, ValueInt: values.map(signedInteger) },
+        new Set(['ValueReal']), PARQUET_UINT32_COLUMNS, 'ValueInt',
+    );
+}
+
+async function encodeColumns(
+    columns: Record<string, readonly unknown[]>,
+    floatColumns?: ReadonlySet<string>,
+    uintColumns?: ReadonlySet<string>,
+    int64Column?: string,
+): Promise<Uint8Array> {
     try {
         const arrow = await import('apache-arrow');
-        const typedColumns: Record<string, readonly unknown[]> = columns;
 
         // Build Arrow vectors from column data
         const vectors: Record<string, InstanceType<typeof arrow.Vector>> = {};
 
-        for (const [name, data] of Object.entries(typedColumns)) {
+        for (const [name, data] of Object.entries(columns)) {
+            if (name === int64Column) {
+                vectors[name] = arrow.vectorFromArray(data, new arrow.Int64());
+                continue;
+            }
             if (data.length === 0) {
                 // No rows at all: same reasoning as the all-null case
                 // below - an untyped empty column is Arrow's Null type,
@@ -83,12 +130,14 @@ export async function columnsToParquet(
                     vectors[name] = arrow.vectorFromArray(data, new arrow.Uint32());
                     continue;
                 }
-                // Otherwise check if it's integer or float by content.
-                const isFloat = data.some((v) => typeof v === 'number' && !Number.isInteger(v));
-                if (isFloat) {
+                // Otherwise check if it's integer within Int32 range or needs Float64.
+                const needsFloat = data.some(
+                    (v) => typeof v === 'number' && (!Number.isInteger(v) || v < -2147483648 || v > 2147483647),
+                );
+                if (needsFloat) {
                     vectors[name] = arrow.vectorFromArray(data, new arrow.Float64());
                 } else {
-                    // Use Int32 for integers (covers express IDs and most counts)
+                    // Use Int32 for 32-bit signed integers
                     vectors[name] = arrow.vectorFromArray(data, new arrow.Int32());
                 }
             } else if (typeof sample === 'boolean') {

@@ -675,7 +675,10 @@ describe('streamed last-definition replay (#14979)', {
     });
   }
 
-  for (const caseName of ['early duplicate', 'late duplicate', 'mid-file project replacement']) {
+  for (const caseName of [
+    'early duplicate', 'late duplicate', 'mid-file project replacement',
+    'replaced earlier project', 'replaced earlier person',
+  ]) {
     it(`reopens with the final placement, shape, material, GUID and properties (${caseName})`, async () => {
       const wasm = await import('@ifc-lite/wasm');
       wasm.initSync({ module: readFileSync(replayWasm) });
@@ -689,13 +692,22 @@ describe('streamed last-definition replay (#14979)', {
 
       const afterScout = caseName !== 'early duplicate';
       const middleProject = caseName === 'mid-file project replacement';
+      const projectOrderPair = caseName === 'replaced earlier project' || caseName === 'replaced earlier person';
       const pointId = middleProject ? 10 : 1;
-      const lengthScale = middleProject ? 0.001 : afterScout ? 10 : 1;
-      const project = (id: number) => `#${id}=IFCPROJECT('7123456789abcdefghijkl',$,'Project',$,$,$,$,$,#90);\n#90=IFCUNITASSIGNMENT((#91));`;
-      const oldUnits = middleProject ? "#1=IFCPERSON($,'Person',$,$,$,$,$,$);" : `${project(89)}\n#91=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);`;
+      const lengthScale = middleProject || projectOrderPair ? 0.001 : afterScout ? 10 : 1;
+      const project = (id: number, assignment = 90) => `#${id}=IFCPROJECT('7123456789abcdefghijkl',$,'Project',$,$,$,$,$,#${assignment});\n#${assignment}=IFCUNITASSIGNMENT((#${assignment + 1}));`;
+      const oldUnits = middleProject
+        ? "#1=IFCPERSON($,'Person',$,$,$,$,$,$);"
+        : caseName === 'replaced earlier project'
+          ? `${project(88, 86)}\n#87=IFCSIUNIT(*,.LENGTHUNIT.,.DECA.,.METRE.);`
+          : caseName === 'replaced earlier person'
+            ? "#88=IFCPERSON($,'Person',$,$,$,$,$,$);"
+            : `${project(89)}\n#91=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);`;
       const lateUnits = middleProject
         ? `${project(1)}\n#91=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);`
-        : '#91=IFCSIUNIT(*,.LENGTHUNIT.,.DECA.,.METRE.);';
+        : projectOrderPair
+          ? `${project(89, 90)}\n#91=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n${project(88, 92)}\n#93=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);`
+          : '#91=IFCSIUNIT(*,.LENGTHUNIT.,.DECA.,.METRE.);';
       const oldGuid = '1123456789abcdefghijkl';
       const newGuid = '2123456789abcdefghijkl';
       const file = new File([`ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;
@@ -704,7 +716,7 @@ describe('streamed last-definition replay (#14979)', {
 #3=IFCDIRECTION((1.,0.,0.));
 #4=IFCAXIS2PLACEMENT3D(#${pointId},#2,#3);
 #5=IFCLOCALPLACEMENT($,#4);
-#6=IFCCARTESIANPOINT((${middleProject ? '-900.' : '900.'},0.,0.));
+#6=IFCCARTESIANPOINT((${middleProject || projectOrderPair ? '-900.' : '900.'},0.,0.));
 #7=IFCAXIS2PLACEMENT3D(#6,#2,#3);
 #8=IFCLOCALPLACEMENT($,#7);
 #20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,0.1);
@@ -851,6 +863,90 @@ ${afterScout ? '' : "#9=IFCLABEL('Force a third natural block');\n"}ENDSEC;END-I
       lookupGuid: async () => [], lookupEntityRels: async () => ({ psetIds: [], typeIds: [] }),
     }, 'IFC4', result.replayUnits.lengthScale, result.shadowedRecords);
     assert.match((await store.fetchStepRecord(100))?.body ?? '', /'Final wall'/);
+  });
+
+  it('refuses a cube whose project and cyclic length chain lie between the scout windows (#15458)', async t => {
+    const wasm = await import('@ifc-lite/wasm');
+    wasm.initSync({ module: readFileSync(replayWasm) });
+    const { scoutFile } = await import('./unbounded-file-scan.js');
+    const { scanWithDuplicateReplay } = await import('./unbounded-duplicate-replay.js');
+    const fixtures = new URL('../../../../../rust/core/tests/fixtures/', import.meta.url);
+    const { cube }: { cube: string[] } = JSON.parse(readFileSync(new URL('offset_length_15457.json', fixtures), 'utf8'));
+    const { refused }: { refused: Record<string, string> } = JSON.parse(
+      readFileSync(new URL('length_chain_15458.json', fixtures), 'utf8'),
+    );
+    const cycle = refused['two units defined through each other'];
+    assert.ok(cycle);
+    const geometryStart = cube.findIndex(line => line.startsWith('#20='));
+    const geometry = cube.slice(geometryStart, cube.lastIndexOf('ENDSEC;'));
+    // Keep the context at #20 and move the project and units after the cube and filler points.
+    const project = cube.slice(cube.indexOf('DATA;') + 1, geometryStart).join('\n')
+      .replace('{unit}', cycle).replace(/#(\d+)/g, (ref, id: string) => id === '20' ? ref : `#${100 + Number(id)}`);
+    const spaces = ' '.repeat(1024 * 1024);
+    const points = Array.from({ length: 16 }, (_, i) => `${spaces}#${51 + i}=IFCCARTESIANPOINT((0.,0.,0.));\n`);
+    const file = new File([header, geometry.join('\n'), ...points, project, spaces.repeat(5), 'ENDSEC;END-ISO-10303-21;'], 'cube.ifc');
+    const scout = await scoutFile(file);
+    assert.ok(scout.firstProductIds.includes(50));
+    assert.equal(scout.lengthUnitPending, true);
+    const warn = t.mock.method(console, 'warn', (..._args: unknown[]) => undefined);
+    const host = new MemoryOpfsHost();
+    const scanned = scanWithDuplicateReplay(file, scout, () => host.getKeyDir('cube', true), async scan => {
+      let next = await scan.next();
+      while (!next.done) next = await scan.next();
+      return next.value;
+    }, async () => assert.fail('an unusable scale must stop before rebuilding tiles'));
+    await assert.rejects(scanned, { name: 'UnusableLengthUnitError' });
+    assert.ok(warn.mock.calls.some(call => String(call.arguments[0]).includes('cannot be followed to metres')));
+  });
+
+  it('resolves a length component beyond both scout slices even without duplicates (#15458)', async t => {
+    const wasm = await import('@ifc-lite/wasm');
+    wasm.initSync({ module: readFileSync(replayWasm) });
+    const { scoutFile } = await import('./unbounded-file-scan.js');
+    const { scanWithDuplicateReplay } = await import('./unbounded-duplicate-replay.js');
+    const head = `#1=IFCPROJECT('7123456789abcdefghijkl',$,'Project',$,$,$,$,$,#2);
+#2=IFCUNITASSIGNMENT((#3));
+#3=IFCCONVERSIONBASEDUNIT($,.LENGTHUNIT.,'CUBIT',#4);
+#4=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(2.),#5);
+`;
+    const wall = `#6=IFCCARTESIANPOINT((500.,0.,0.));
+#7=IFCAXIS2PLACEMENT3D(#6,$,$);
+#8=IFCLOCALPLACEMENT($,#7);
+#9=IFCDIRECTION((0.,0.,1.));
+#10=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,4.,0.1);
+#11=IFCEXTRUDEDAREASOLID(#10,$,#9,2.);
+#12=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#11));
+#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));
+#14=IFCWALL('0123456789abcdefghijkl',$,'Wall',$,$,#8,#13,$,$);
+`;
+    const hole = ' '.repeat(16 * 1024 * 1024);
+    const tail = ' '.repeat(5 * 1024 * 1024);
+    const warn = t.mock.method(console, 'warn', (..._args: unknown[]) => undefined);
+    for (const component of ['#5=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n', '']) {
+      const file = new File([header, head, hole, component, wall, tail, 'ENDSEC;END-ISO-10303-21;'], 'gap.ifc');
+      const scout = await scoutFile(file);
+      assert.equal(scout.lengthUnitPending, true);
+      assert.equal(warn.mock.callCount(), 0);
+      let resets = 0;
+      const scanned = scanWithDuplicateReplay(file, scout, async () => assert.fail('unique ordered ids'), async scan => {
+        let next = await scan.next();
+        while (!next.done) next = await scan.next();
+        return next.value;
+      }, async () => { resets++; });
+      if (!component) {
+        await assert.rejects(scanned, { name: 'UnusableLengthUnitError' });
+        assert.equal(warn.mock.callCount(), 1);
+        assert.equal(resets, 0);
+        continue;
+      }
+      const result = await scanned;
+      assert.equal(resets, 1);
+      assert.equal(result.shadowedRecords, undefined);
+      assert.equal(result.replayUnits?.lengthScale, 0.002);
+      assert.equal(warn.mock.callCount(), 0);
+      // The spatial index must be rebuilt too. The wall is 500 cubits (one metre) from the origin.
+      assert.equal((result.boundsMinYup[0] + result.boundsMaxYup[0]) / 2, 1);
+    }
   });
 
   it('resolves final chained units and refuses an unusable final factor after replay (#14979, #14664)', async () => {
@@ -1293,6 +1389,7 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     ['as written', {}, true],
     ['of version 2 with the current geometry revision', { version: 2, geometryRevision: current }, false],
     ['of version 6, which reads chained units as metres or degrees (#14664),', { version: 6 }, false],
+    ['of version 9, which may use metres for a gap in the length chain (#15458),', { version: 9 }, false],
     ['of the previous geometry revision', { geometryRevision: current - 1 }, false],
     ['of a later geometry revision', { geometryRevision: current + 1 }, false],
     ['with the geometry revision as a string', { geometryRevision: String(current) }, false],
@@ -1440,6 +1537,93 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     assert.equal(replies.find((r) => r.id === 14)?.tileId, null);
     assert.equal(replies.find((r) => r.id === 16)?.ok, false, 'findTileForProduct after close must fail');
   });
+});
+
+it('returns the winning record when duplicate replay finishes during a scout read (#14979)', async () => {
+  const { maskScoutHead } = await import('./shadowed-record-file.js');
+  const old = "#24=IFCWALL('1123456789abcdefghijkl',$,'Old',$,$,$,$,$,$);";
+  const last = "#24=IFCSLAB('2123456789abcdefghijkl',$,'Final',$,$,$,$,$,$);";
+  const source = new File([old, '\n', last], 'repeated.ifc');
+  const index = (length: number) => {
+    const blocks = new EntityBlockIndex();
+    blocks.appendBatch(Uint32Array.of(24), Uint32Array.of(24), Uint32Array.of(0), Uint32Array.of(0), Uint32Array.of(length));
+    blocks.finalize();
+    return blocks;
+  };
+  let resume!: () => void;
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  let reads = 0;
+  const store = new UnboundedDataStore({
+    size: source.size,
+    slice(start, end) {
+      const span = source.slice(start, end);
+      reads++;
+      return { async arrayBuffer() { await gate; return span.arrayBuffer(); } };
+    },
+  }, index(old.length), {
+    lookupGuid: async () => [],
+    lookupEntityRels: async () => ({ psetIds: [], typeIds: [] }),
+  });
+  const raw = store.fetchStepRecord(24);
+  const summary = store.getEntityAsync(24);
+  const batch = store.fetchStepRecordsBatch([24]);
+  const budgeted = store.fetchStepRecordsBatchBudgeted([24]);
+  const hydration = store.hydrateEntityAsync(24);
+  const shared = store.hydrateEntityAsync(24);
+  assert.equal(reads, 5, 'the two hydration requests share the provisional read');
+  const mask = maskScoutHead(enc.encode(old), [{ start: 0, end: old.length }]);
+  store.updateIndex(index(source.size), 1, 0, new File([mask], 'shadowed.bin'));
+  resume();
+  const offset = old.length + 1;
+  assert.equal((await raw)?.byteOffset, offset);
+  assert.equal((await summary)?.name, 'Final');
+  assert.equal((await batch).get(24)?.byteOffset, offset);
+  assert.equal((await budgeted).records.get(24)?.byteOffset, offset);
+  assert.equal((await hydration)?.entity.name, 'Final');
+  assert.equal((await shared)?.entity.byteOffset, offset);
+  assert.equal(store.entities.getName(24), 'Final');
+  assert.equal(reads, 10, 'one bounded retry per read including one shared hydration');
+});
+
+it('retries only the outer hydration when replay interrupts a property set read (#14979)', async () => {
+  const file = new SparseVirtualFile(1024);
+  const root = file.put(0, "#9210=IFCWALLTYPE('0WallType0000000000001',$,'WallTypeA',$,$,(#9202),$,$,$,.STANDARD.);");
+  const set = file.put(256, "#9202=IFCPROPERTYSET('0PsetType0000000000001',$,'Pset_WallCommon',$,(#9200));");
+  const old = file.put(512, "#9200=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('Old'),$);");
+  const last = file.put(768, "#9200=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI 60'),$);");
+  const index = (final: boolean) => {
+    const blocks = new EntityBlockIndex();
+    const ids = Uint32Array.of(9210, 9202, 9200);
+    blocks.appendBatch(ids, ids, Uint32Array.of(0, 256, final ? 768 : 512), new Uint32Array(3),
+      Uint32Array.of(root, set, final ? last : old));
+    blocks.finalize();
+    return blocks;
+  };
+  let entered!: () => void, resume!: () => void;
+  const readingSet = new Promise<void>(resolve => { entered = resolve; });
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  const reads: number[] = [];
+  const store = new UnboundedDataStore({
+    size: file.size,
+    slice(start = 0, end) {
+      const span = file.slice(start, end);
+      reads.push(start);
+      return { async arrayBuffer() {
+        if (start === 256) { entered(); await gate; }
+        return span.arrayBuffer();
+      } };
+    },
+  }, index(false), {
+    lookupGuid: async () => [],
+    lookupEntityRels: async () => ({ psetIds: [], typeIds: [] }),
+  });
+  const pending = store.hydrateEntityAsync(9210);
+  assert.equal(await Promise.race([readingSet.then(() => 'reading'), pending.then(() => 'done')]), 'reading');
+  store.updateIndex(index(true), 3, 0);
+  resume();
+  const result = await pending;
+  assert.equal(result?.propertySets[0]?.properties[0]?.value, 'REI 60');
+  assert.deepEqual(reads, [0, 256, 0, 256, 768], 'one retry of #9202, only the winning child read');
 });
 
 describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165, #13194)', () => {

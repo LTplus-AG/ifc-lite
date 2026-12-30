@@ -74,143 +74,193 @@ function slope(a: number, h: number, b: number, step: number): number {
   return 0;
 }
 
-function nodeNormal(g: TerrainGrid, col: number, row: number, out: Float32Array, at: number): void {
-  const h = heightAt(g, col, row);
-  const dzdx = slope(heightAt(g, col - 1, row), h, heightAt(g, col + 1, row), g.resolution);
+function nodeNormal(values: Float32Array, width: number, height: number, res: number, col: number, row: number, out: Float32Array, at: number): void {
+  const idx = row * width + col;
+  const h = values[idx];
+  const left = col > 0 ? values[idx - 1] : NaN;
+  const right = col + 1 < width ? values[idx + 1] : NaN;
   // Rows run south, so north is row − 1.
-  const dzdy = slope(heightAt(g, col, row + 1), h, heightAt(g, col, row - 1), g.resolution);
+  const south = row + 1 < height ? values[idx + width] : NaN;
+  const north = row > 0 ? values[idx - width] : NaN;
+  const dzdx = slope(left, h, right, res);
+  const dzdy = slope(south, h, north, res);
   const len = Math.hypot(dzdx, dzdy, 1);
   out[at] = -dzdx / len;
   out[at + 1] = -dzdy / len;
   out[at + 2] = 1 / len;
 }
 
-function cellIsComplete(g: TerrainGrid, col: number, row: number): boolean {
-  return (
-    Number.isFinite(heightAt(g, col, row)) &&
-    Number.isFinite(heightAt(g, col + 1, row)) &&
-    Number.isFinite(heightAt(g, col, row + 1)) &&
-    Number.isFinite(heightAt(g, col + 1, row + 1))
-  );
-}
-
 function buildChunk(g: TerrainGrid, c0: number, c1: number, r0: number, r1: number, h0: number): TerrainChunk | null {
   const res = g.resolution;
-  const nodeCols = c1 - c0 + 1;
-  const vertexOf = new Int32Array(nodeCols * (r1 - r0 + 1)).fill(-1);
-  const keep: number[] = [];
+  const w = g.width;
+  const h = g.height;
+  const values = g.values;
+  const cellCols = c1 - c0;
+  const cellRows = r1 - r0;
+  const nodeCols = cellCols + 1;
+  const maxNodes = nodeCols * (cellRows + 1);
+  const maxCells = cellCols * cellRows;
+  let vertexOf: Int32Array | null = null;
+  let usedCols: Int32Array | null = null;
+  let usedRows: Int32Array | null = null;
+  let indicesBuf: Uint32Array | null = null;
+  let n = 0;
+  let t = 0;
   for (let r = r0; r < r1; r++) {
-    for (let c = c0; c < c1; c++) if (cellIsComplete(g, c, r)) keep.push(c, r);
-  }
-  if (keep.length === 0) return null;
-  const used: number[] = [];
-  const vid = (c: number, r: number): number => {
-    const k = (r - r0) * nodeCols + (c - c0);
-    if (vertexOf[k] < 0) {
-      vertexOf[k] = used.length / 2;
-      used.push(c, r);
+    const rowOff = r * w;
+    const nextRowOff = rowOff + w;
+    const localRowOff = (r - r0) * nodeCols;
+    const nextLocalRowOff = localRowOff + nodeCols;
+    for (let c = c0; c < c1; c++) {
+      if (
+        !Number.isFinite(values[rowOff + c]) ||
+        !Number.isFinite(values[rowOff + c + 1]) ||
+        !Number.isFinite(values[nextRowOff + c]) ||
+        !Number.isFinite(values[nextRowOff + c + 1])
+      ) continue;
+      if (vertexOf === null || usedCols === null || usedRows === null || indicesBuf === null) {
+        vertexOf = new Int32Array(maxNodes).fill(-1);
+        usedCols = new Int32Array(maxNodes);
+        usedRows = new Int32Array(maxNodes);
+        indicesBuf = new Uint32Array(maxCells * 6);
+      }
+      const kNw = localRowOff + (c - c0);
+      let nw = vertexOf[kNw];
+      if (nw < 0) { nw = n; vertexOf[kNw] = n; usedCols[n] = c; usedRows[n] = r; n++; }
+      const kNe = kNw + 1;
+      let ne = vertexOf[kNe];
+      if (ne < 0) { ne = n; vertexOf[kNe] = n; usedCols[n] = c + 1; usedRows[n] = r; n++; }
+      const kSw = nextLocalRowOff + (c - c0);
+      let sw = vertexOf[kSw];
+      if (sw < 0) { sw = n; vertexOf[kSw] = n; usedCols[n] = c; usedRows[n] = r + 1; n++; }
+      const kSe = kSw + 1;
+      let se = vertexOf[kSe];
+      if (se < 0) { se = n; vertexOf[kSe] = n; usedCols[n] = c + 1; usedRows[n] = r + 1; n++; }
+      // Counter-clockwise seen from above (x east, y north, z up).
+      indicesBuf[t] = sw;
+      indicesBuf[t + 1] = se;
+      indicesBuf[t + 2] = ne;
+      indicesBuf[t + 3] = sw;
+      indicesBuf[t + 4] = ne;
+      indicesBuf[t + 5] = nw;
+      t += 6;
     }
-    return vertexOf[k];
-  };
-  const indices = new Uint32Array((keep.length / 2) * 6);
-  for (let i = 0, t = 0; i < keep.length; i += 2) {
-    const c = keep[i];
-    const r = keep[i + 1];
-    const nw = vid(c, r);
-    const ne = vid(c + 1, r);
-    const sw = vid(c, r + 1);
-    const se = vid(c + 1, r + 1);
-    // Counter-clockwise seen from above (x east, y north, z up).
-    indices.set([sw, se, ne, sw, ne, nw], t);
-    t += 6;
   }
-  const n = used.length / 2;
+  if (t === 0 || indicesBuf === null || usedCols === null || usedRows === null) return null;
+  const indices = t === indicesBuf.length ? indicesBuf : indicesBuf.slice(0, t);
   const positions = new Float32Array(n * 3);
   const normals = new Float32Array(n * 3);
   const uvs = new Float32Array(n * 2);
+  const wMinus1 = w - 1;
+  const hMinus1 = h - 1;
   for (let v = 0; v < n; v++) {
-    const c = used[2 * v];
-    const r = used[2 * v + 1];
-    positions[3 * v] = (c - c0) * res;
-    positions[3 * v + 1] = (r1 - r) * res;
-    positions[3 * v + 2] = heightAt(g, c, r) - h0;
-    nodeNormal(g, c, r, normals, 3 * v);
-    uvs[2 * v] = c / (g.width - 1);
-    uvs[2 * v + 1] = r / (g.height - 1);
+    const c = usedCols[v];
+    const r = usedRows[v];
+    const pOff = 3 * v;
+    positions[pOff] = (c - c0) * res;
+    positions[pOff + 1] = (r1 - r) * res;
+    positions[pOff + 2] = values[r * w + c] - h0;
+    nodeNormal(values, w, h, res, c, r, normals, pOff);
+    uvs[2 * v] = c / wMinus1;
+    uvs[2 * v + 1] = r / hMinus1;
   }
   return {
     row: r0 / CHUNK_CELLS,
     col: c0 / CHUNK_CELLS,
     origin: [g.origin.x + c0 * res, g.origin.y - r1 * res, h0],
     mesh: { positions, normals, uvs, indices },
-    cells: keep.length / 2,
+    cells: t / 6,
   };
-}
-
-/** Outer-edge nodes counter-clockwise seen from above, starting at the south-west corner. */
-function perimeter(g: TerrainGrid): Array<[number, number]> {
-  const w = g.width - 1;
-  const h = g.height - 1;
-  const out: Array<[number, number]> = [];
-  for (let c = 0; c < w; c++) out.push([c, h]);
-  for (let r = h; r > 0; r--) out.push([w, r]);
-  for (let c = w; c > 0; c--) out.push([c, 0]);
-  for (let r = 0; r < h; r++) out.push([0, r]);
-  return out;
 }
 
 function buildSkirt(g: TerrainGrid, h0: number, bottom: number): { mesh: SiteContextMesh; segments: number; gaps: number } {
   const res = g.resolution;
-  const ring = perimeter(g);
-  const pos: number[] = [];
-  const nor: number[] = [];
-  const uv: number[] = [];
-  const idx: number[] = [];
-  const zb = bottom - h0;
-  let gaps = 0;
+  const width = g.width;
+  const height = g.height;
+  const values = g.values;
+  const w = width - 1;
+  const h = height - 1;
+  // Outer-edge nodes counter-clockwise seen from above, starting at the south-west corner.
+  const perimLen = 2 * (w + h);
+  const perimCol = new Int32Array(perimLen);
+  const perimRow = new Int32Array(perimLen);
+  let k = 0;
+  for (let c = 0; c < w; c++) { perimCol[k] = c; perimRow[k++] = h; }
+  for (let r = h; r > 0; r--) { perimCol[k] = w; perimRow[k++] = r; }
+  for (let c = w; c > 0; c--) { perimCol[k] = c; perimRow[k++] = 0; }
+  for (let r = 0; r < h; r++) { perimCol[k] = 0; perimRow[k++] = r; }
+
   let segments = 0;
-  const push = (c: number, r: number, z: number, nx: number, ny: number, nz: number) => {
-    pos.push(c * res, (g.height - 1 - r) * res, z);
-    nor.push(nx, ny, nz);
-    uv.push(c / (g.width - 1), r / (g.height - 1));
-    return pos.length / 3 - 1;
+  let gaps = 0;
+  for (let i = 0; i < perimLen; i++) {
+    const next = i + 1 === perimLen ? 0 : i + 1;
+    const hp = values[perimRow[i] * width + perimCol[i]];
+    const hq = values[perimRow[next] * width + perimCol[next]];
+    if (!Number.isFinite(hp) || !Number.isFinite(hq)) gaps++;
+    else segments++;
+  }
+
+  const vertCount = segments * 4 + 4;
+  const positions = new Float32Array(vertCount * 3);
+  const normals = new Float32Array(vertCount * 3);
+  const uvs = new Float32Array(vertCount * 2);
+  const indices = new Uint32Array(segments * 6 + 6);
+  const zb = bottom - h0;
+  let v = 0;
+  let t = 0;
+  const writeVertex = (c: number, r: number, z: number, nx: number, ny: number, nz: number): number => {
+    const id = v++;
+    const pOff = id * 3;
+    positions[pOff] = c * res;
+    positions[pOff + 1] = (h - r) * res;
+    positions[pOff + 2] = z;
+    normals[pOff] = nx;
+    normals[pOff + 1] = ny;
+    normals[pOff + 2] = nz;
+    uvs[id * 2] = c / w;
+    uvs[id * 2 + 1] = r / h;
+    return id;
   };
-  for (let i = 0; i < ring.length; i++) {
-    const [pc, pr] = ring[i];
-    const [qc, qr] = ring[(i + 1) % ring.length];
-    const hp = heightAt(g, pc, pr);
-    const hq = heightAt(g, qc, qr);
-    if (!Number.isFinite(hp) || !Number.isFinite(hq)) {
-      gaps++;
-      continue;
-    }
+
+  for (let i = 0; i < perimLen; i++) {
+    const next = i + 1 === perimLen ? 0 : i + 1;
+    const pc = perimCol[i];
+    const pr = perimRow[i];
+    const qc = perimCol[next];
+    const qr = perimRow[next];
+    const hp = values[pr * width + pc];
+    const hq = values[qr * width + qc];
+    if (!Number.isFinite(hp) || !Number.isFinite(hq)) continue;
     // Direction of travel in (east, north); outward is to its right.
     const dx = Math.sign(qc - pc);
     const dy = Math.sign(pr - qr);
     const nx = dy;
     const ny = -dx;
-    const pb = push(pc, pr, zb, nx, ny, 0);
-    const qb = push(qc, qr, zb, nx, ny, 0);
-    const qt = push(qc, qr, hq - h0, nx, ny, 0);
-    const pt = push(pc, pr, hp - h0, nx, ny, 0);
-    idx.push(pb, qb, qt, pb, qt, pt);
-    segments++;
+    const pb = writeVertex(pc, pr, zb, nx, ny, 0);
+    const qb = writeVertex(qc, qr, zb, nx, ny, 0);
+    const qt = writeVertex(qc, qr, hq - h0, nx, ny, 0);
+    const pt = writeVertex(pc, pr, hp - h0, nx, ny, 0);
+    indices[t] = pb;
+    indices[t + 1] = qb;
+    indices[t + 2] = qt;
+    indices[t + 3] = pb;
+    indices[t + 4] = qt;
+    indices[t + 5] = pt;
+    t += 6;
   }
   // Bottom plate, facing down.
-  const w = g.width - 1;
-  const h = g.height - 1;
-  const sw = push(0, h, zb, 0, 0, -1);
-  const se = push(w, h, zb, 0, 0, -1);
-  const ne = push(w, 0, zb, 0, 0, -1);
-  const nw = push(0, 0, zb, 0, 0, -1);
-  idx.push(sw, nw, ne, sw, ne, se);
+  const sw = writeVertex(0, h, zb, 0, 0, -1);
+  const se = writeVertex(w, h, zb, 0, 0, -1);
+  const ne = writeVertex(w, 0, zb, 0, 0, -1);
+  const nw = writeVertex(0, 0, zb, 0, 0, -1);
+  indices[t] = sw;
+  indices[t + 1] = nw;
+  indices[t + 2] = ne;
+  indices[t + 3] = sw;
+  indices[t + 4] = ne;
+  indices[t + 5] = se;
   return {
-    mesh: {
-      positions: Float32Array.from(pos),
-      normals: Float32Array.from(nor),
-      uvs: Float32Array.from(uv),
-      indices: Uint32Array.from(idx),
-    },
+    mesh: { positions, normals, uvs, indices },
     segments,
     gaps,
   };
@@ -220,7 +270,9 @@ export function buildTerrainMeshes(g: TerrainGrid, h0: number): TerrainMeshResul
   if (g.width < 2 || g.height < 2) throw new RangeError(`terrain grid needs at least 2 × 2 nodes, got ${g.width} × ${g.height}`);
   let minHeight = Infinity;
   let maxHeight = -Infinity;
-  for (const v of g.values) {
+  const values = g.values;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
     if (v < minHeight) minHeight = v;
     if (v > maxHeight) maxHeight = v;
   }

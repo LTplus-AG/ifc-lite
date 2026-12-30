@@ -10,6 +10,7 @@
  * Writer for building binary buffers
  */
 export class BufferWriter {
+  private stringEncoder?: TextEncoder;
   private chunks: Uint8Array[] = [];
   private currentChunk: Uint8Array;
   private view: DataView;
@@ -87,8 +88,8 @@ export class BufferWriter {
   }
 
   writeString(str: string): void {
-    const encoder = new TextEncoder();
-    const bytes = encoder.encode(str);
+    this.stringEncoder ??= new TextEncoder();
+    const bytes = this.stringEncoder.encode(str);
     this.writeUint32(bytes.length);
     this.writeBytes(bytes);
   }
@@ -172,14 +173,21 @@ export class ArrayArena {
  */
 export class BufferReader {
   private view: DataView;
+  private stringDecoder?: TextDecoder;
   private bytes: Uint8Array;
   private offset: number = 0;
   /** When set, 4-byte arrays are copied into it instead of one ArrayBuffer each. */
   arena: ArrayArena | null = null;
 
-  constructor(buffer: ArrayBuffer) {
-    this.view = new DataView(buffer);
-    this.bytes = new Uint8Array(buffer);
+  constructor(buffer: ArrayBuffer, byteOffset: number = 0, byteLength: number = buffer.byteLength - byteOffset) {
+    if (
+      !Number.isInteger(byteOffset) || !Number.isInteger(byteLength)
+      || byteOffset < 0 || byteLength < 0 || byteOffset + byteLength > buffer.byteLength
+    ) {
+      throw new Error(`BufferReader: invalid sub-range [${byteOffset}, ${byteOffset + byteLength}) for ${buffer.byteLength}-byte buffer`);
+    }
+    this.view = new DataView(buffer, byteOffset, byteLength);
+    this.bytes = new Uint8Array(buffer, byteOffset, byteLength);
   }
 
   get position(): number {
@@ -187,6 +195,9 @@ export class BufferReader {
   }
 
   set position(pos: number) {
+    if (!Number.isInteger(pos) || pos < 0 || pos > this.bytes.length) {
+      throw new Error(`BufferReader: position ${pos} out of bounds [0, ${this.bytes.length}]`);
+    }
     this.offset = pos;
   }
 
@@ -209,6 +220,9 @@ export class BufferReader {
    * site; every `BufferReader` read now gets it for free.
    */
   private ensureAvailable(count: number): void {
+    if (!Number.isInteger(count) || count < 0) {
+      throw new Error(`BufferReader: invalid byte count ${count} at offset ${this.offset}`);
+    }
     if (count > this.remaining) {
       throw new Error(
         `BufferReader: read past end of buffer (need ${count} bytes at offset ${this.offset}, ` +
@@ -323,18 +337,24 @@ export class BufferReader {
   readString(): string {
     const length = this.readUint32();
     const bytes = this.readBytes(length);
-    const decoder = new TextDecoder();
-    return decoder.decode(bytes);
+    // Non-streaming decode resets UTF-8 and BOM handling for each field.
+    this.stringDecoder ??= new TextDecoder();
+    return this.stringDecoder.decode(bytes);
   }
 
   /** Skip to alignment boundary */
   align(boundary: number): void {
+    if (!Number.isInteger(boundary) || boundary <= 0) {
+      throw new Error(`BufferReader: invalid alignment boundary ${boundary}`);
+    }
     const padding = (boundary - (this.offset % boundary)) % boundary;
+    this.ensureAvailable(padding);
     this.offset += padding;
   }
 
   /** Skip bytes */
   skip(bytes: number): void {
+    this.ensureAvailable(bytes);
     this.offset += bytes;
   }
 }

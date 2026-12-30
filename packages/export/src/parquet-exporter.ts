@@ -6,18 +6,21 @@
 
 import type { EffectiveRelationshipOverlay, IfcDataStore } from '@ifc-lite/parser';
 import type { GeometryResult } from '@ifc-lite/geometry';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { EntityFlags, IFC_ENTITY_NAMES, exactTypeName } from '@ifc-lite/data';
+import type { EntityTypeMutation, MutablePropertyView } from '@ifc-lite/mutations';
+import { EntityFlags, IFC_ENTITY_NAMES, exactTypeName, PropertyValueType, readIntegerColumns } from '@ifc-lite/data';
 import { getEffectiveEntityIndex, type EffectiveEntityIndex } from './effective-index.js';
 import { parquetSourceSpatialRows, parquetSpatialRows } from './parquet-spatial-rows.js';
-import { columnsToParquet } from './columns-to-parquet.js';
+import { columnsToParquet, propertiesToParquet } from './columns-to-parquet.js';
 import { PARQUET_UINT32_COLUMNS } from './parquet-uint32-columns.js';
 import { writePropertiesOnDemand, writeQuantitiesOnDemand } from './parquet-exporter-ondemand.js';
-import { propertyValueTypeToString, quantityTypeToString } from './parquet-type-strings.js';
+import { parquetPropertySource, parquetQuantitySource } from './parquet-set-source.js';
+import { propertyValueTypeToString } from './parquet-type-strings.js';
 import { appendCreatedParquetEntityRows } from './parquet-created-entity-rows.js';
+import { createRetypeLookup, createSchemaSlotLookup, effectiveSourceRootFields, originalSourceType } from './effective-root-fields.js';
 import { parquetRelationshipOverlay, parquetRelationshipRows } from './parquet-relationship-rows.js';
 import { buildIndexBufferColumns, buildMeshColumns, buildVertexBufferColumns } from './parquet-geometry-tables.js';
 import { buildParquetMetadata } from './parquet-metadata.js';
+import { snapshotStepView } from './step-view-snapshot.js';
 
 export interface ParquetExportOptions {
     includeGeometry?: boolean;
@@ -55,7 +58,7 @@ export class ParquetExporter {
      * `null` when no overlay was supplied, so every writer below takes the
      * unfiltered fast path.
      */
-    private getEffective(): EffectiveEntityIndex | null {
+    private getEffective(retypes?: ReadonlyMap<number, EntityTypeMutation>): EffectiveEntityIndex | null {
         if (!this.mutationView) return null;
         // Derived per call, never memoised. The overlay is a LIVE view the
         // caller still holds: caching it here made a second export replay the
@@ -63,13 +66,24 @@ export class ParquetExporter {
         // so external usage IS the contract and "construct once, export, edit,
         // export again" is ordinary — there is no call site we control that
         // would make staleness unreachable. (#2111 review)
-        return getEffectiveEntityIndex(this.store, this.mutationView, true);
+        return getEffectiveEntityIndex(this.store, this.mutationView, true, retypes);
     }
 
     /**
      * Export full model to .bos archive.
+     *
+     * The tables are written one after the other, and the caller can edit the
+     * view meanwhile. All of them read one copy of it, taken before the first
+     * await, so no row names an entity that another table lacks (#15583).
      */
     async exportBOS(options: ParquetExportOptions = {}): Promise<Uint8Array> {
+        const view = this.mutationView;
+        if (!view) return this.writeBOS(options);
+        // A partial view of an older integration cannot be copied and is read as it is.
+        return new ParquetExporter(this.store, this.geometryResult, snapshotStepView(view) ?? view).writeBOS(options);
+    }
+
+    private async writeBOS(options: ParquetExportOptions): Promise<Uint8Array> {
         const files = new Map<string, Uint8Array>();
 
         // Non-geometry files
@@ -124,7 +138,8 @@ export class ParquetExporter {
 
     private async writeEntities(): Promise<Uint8Array> {
         const { entities, strings } = this.store;
-        const effective = this.getEffective();
+        const retypes = createRetypeLookup(this.mutationView);
+        const effective = this.getEffective(retypes.snapshot);
 
         const expressId = Array.from(entities.expressId);
         const columns = {
@@ -167,7 +182,25 @@ export class ParquetExporter {
             DefinedByType: Array.from(entities.definedByType),
             GeometryIndex: Array.from(entities.geometryIndex),
         };
-        appendCreatedParquetEntityRows(columns, this.store, this.mutationView, effective);
+        if (this.mutationView && effective) {
+            const slotsOf = createSchemaSlotLookup(this.store.schemaVersion);
+            for (let i = 0; i < expressId.length; i++) {
+                const id = expressId[i];
+                if (effective.isDeleted(id)) continue;
+                const sourceType = originalSourceType(this.store, id, exactTypeName(entities, id));
+                const fields = effectiveSourceRootFields(id, sourceType, columns.Type[i], {
+                    globalId: columns.GlobalId[i],
+                    name: columns.Name[i],
+                    description: columns.Description[i],
+                    objectType: columns.ObjectType[i],
+                }, this.mutationView, retypes.get(id), slotsOf, this.store.schemaVersion);
+                columns.GlobalId[i] = fields.globalId;
+                columns.Name[i] = fields.name;
+                columns.Description[i] = fields.description;
+                columns.ObjectType[i] = fields.objectType;
+            }
+            appendCreatedParquetEntityRows(columns, this.store, this.mutationView, effective, retypes.get);
+        }
         // Source rows retain their columnar order; live creations follow in
         // allocation order. Tombstones are filtered from both domains.
         const keep = effective ? columns.ExpressId.map((id) => !effective.isDeleted(id)) : null;
@@ -176,17 +209,7 @@ export class ParquetExporter {
 
     private async writeProperties(onCount?: (count: number) => void): Promise<Uint8Array> {
         const { properties, strings } = this.store;
-        const effective = this.getEffective();
-
-        if (this.mutationView) {
-            const onDemand = properties.entityId.length === 0;
-            return writePropertiesOnDemand(
-                this.store, effective, this.mutationView,
-                onDemand ? this.store.onDemandPropertyMap?.keys() ?? [] : properties.entityIndex.keys(),
-                onDemand ? id => this.store.getProperties(id) : id => properties.getForEntity(id),
-                onCount,
-            );
-        }
+        const source = parquetPropertySource(this.store, this.mutationView);
 
         // `IfcParser.parseColumnar` (the sole parse path every real caller of
         // this exporter goes through — `packages/parser`'s `parseLite`) never
@@ -199,64 +222,33 @@ export class ParquetExporter {
         // parsed the normal way, geometry/relationships/entities tables full
         // alongside it. `store.properties` only carries real rows when a
         // caller builds a store some other way (e.g. hand-built fixtures in
-        // this file's own tests). Route through the on-demand path first;
-        // fall back to the bulk table when it was actually populated.
-        if (properties.entityId.length === 0 && this.store.onDemandPropertyMap && this.store.onDemandPropertyMap.size > 0) {
-            return writePropertiesOnDemand(this.store, effective, null, undefined, undefined, onCount);
+        // this file's own tests). Its columns are copied only when they are
+        // all there is: no edits, and no type object with sets of its own.
+        if (this.mutationView || !source.isBulkOnly) {
+            return writePropertiesOnDemand(this.store, this.getEffective(), this.mutationView, source.ids, source.read, onCount);
         }
 
-        const entityId = Array.from(properties.entityId);
-        // A property row belongs to the entity named in its own EntityId
-        // column, not to its own row index — filter on that, not on ExpressId.
-        const keep = effective ? entityId.map((id) => !effective.isDeleted(id)) : null;
-        onCount?.(keep ? keep.filter(Boolean).length : entityId.length);
-
-        return this.toParquet(filterColumns({
-            EntityId: entityId,
+        onCount?.(properties.entityId.length);
+        return propertiesToParquet({
+            EntityId: Array.from(properties.entityId),
             PsetName: mapTypedArray(properties.psetName, i => strings.get(i)),
             PsetGlobalId: mapTypedArray(properties.psetGlobalId, i => strings.get(i)),
             PropName: mapTypedArray(properties.propName, i => strings.get(i)),
             PropType: mapTypedArray(properties.propType, t => propertyValueTypeToString(t)),
             ValueString: mapTypedArray(properties.valueString, i => i >= 0 && i < strings.count ? strings.get(i) : null),
-            ValueReal: Array.from(properties.valueReal),
-            ValueInt: Array.from(properties.valueInt),
+            // #14585 stores wide Integer rows in the real or string column.
+            // Only the typed reader knows which of the three holds the value.
+            ValueReal: Array.from(properties.valueReal, (v, i) =>
+                properties.propType[i] === PropertyValueType.Integer ? null : v),
+            ValueInt: Array.from(properties.propType, (type, i) =>
+                type === PropertyValueType.Integer ? readIntegerColumns(properties, i, strings) : 0),
             ValueBool: mapTypedArray(properties.valueBool, v => v === 255 ? null : v === 1),
-        }, keep), new Set(['ValueReal']));
+        });
     }
 
     private async writeQuantities(): Promise<Uint8Array> {
-        const { quantities, strings } = this.store;
-        const effective = this.getEffective();
-
-        if (this.mutationView) {
-            const onDemand = quantities.entityId.length === 0;
-            return writeQuantitiesOnDemand(
-                this.store, effective, this.mutationView,
-                onDemand ? this.store.onDemandQuantityMap?.keys() ?? [] : quantities.entityIndex.keys(),
-                onDemand ? id => this.store.getQuantities(id) : id => quantities.getForEntity(id),
-            );
-        }
-
-        // Same gap as `writeProperties`: `store.quantities` is only ever
-        // populated when a caller bulk-builds it directly (this file's own
-        // tests); the real `parseColumnar` path leaves it empty and serves
-        // quantities lazily through `onDemandQuantityMap` +
-        // `store.getQuantities()`.
-        if (quantities.entityId.length === 0 && this.store.onDemandQuantityMap && this.store.onDemandQuantityMap.size > 0) {
-            return writeQuantitiesOnDemand(this.store, effective);
-        }
-
-        const entityId = Array.from(quantities.entityId);
-        const keep = effective ? entityId.map((id) => !effective.isDeleted(id)) : null;
-
-        return this.toParquet(filterColumns({
-            EntityId: entityId,
-            QsetName: mapTypedArray(quantities.qsetName, i => strings.get(i)),
-            QuantityName: mapTypedArray(quantities.quantityName, i => strings.get(i)),
-            QuantityType: mapTypedArray(quantities.quantityType, t => quantityTypeToString(t)),
-            Value: Array.from(quantities.value),
-            Formula: mapTypedArray(quantities.formula, i => i > 0 ? strings.get(i) : null),
-        }, keep), new Set(['Value']));
+        const source = parquetQuantitySource(this.store, this.mutationView);
+        return writeQuantitiesOnDemand(this.store, this.getEffective(), this.mutationView, source.ids, source.read);
     }
 
     private async writeRelationships(): Promise<Uint8Array> {
@@ -285,7 +277,10 @@ export class ParquetExporter {
         if (!this.geometryResult) {
             throw new Error('Geometry result not available');
         }
-        return this.toParquet(buildVertexBufferColumns(this.geometryResult, this.getEffective()));
+        return this.toParquet(
+            buildVertexBufferColumns(this.geometryResult, this.getEffective()),
+            new Set(['X', 'Y', 'Z', 'NormalX', 'NormalY', 'NormalZ']),
+        );
     }
 
     private async writeIndexBuffer(): Promise<Uint8Array> {

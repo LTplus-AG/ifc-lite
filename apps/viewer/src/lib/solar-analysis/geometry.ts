@@ -4,9 +4,10 @@
 
 
 import { expandTypeNamesToDescendants, getAggregatedChildren, yieldForPaint } from '@ifc-lite/data';
-import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
+import { iterateEffectiveEntityIds, namedEditsAfterClassChange, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { copyMeshShell } from '@ifc-lite/geometry/compact';
+import { storedModelChangesSettled } from '@/lib/geometry-backing/stored-model-residency';
 import { decodeCompactPositionsIndices } from '@ifc-lite/geometry/compact-shell';
 import { getInheritanceChainAcrossSchemas, isIfcTypeLikeEntity, type IfcDataStore } from '@ifc-lite/parser';
 import { resolveEntityPredefinedType } from '@ifc-lite/rules';
@@ -39,7 +40,8 @@ function roofReceivers(
       pending.push(id);
       continue;
     }
-    const edited = edits?.getAttributeMutationsForEntity(id).find(m => m.name === 'PredefinedType')?.value;
+    const edited = edits ? namedEditsAfterClassChange(edits.getAttributeMutationsForEntity(id), edits.getEntityTypeMutation?.(id), store.schemaVersion)
+      .find(m => m.name === 'PredefinedType')?.value : undefined;
     const predefined = edited !== undefined
       ? edited.replace(/^\.|\.$/g, '')
       : (store.entities.getPredefinedType?.(id) || resolveEntityPredefinedType(store, id));
@@ -95,6 +97,8 @@ function copyTriangles(parts: MeshData[], checkCurrent: () => void): Float32Arra
 
 /** Snapshot placed geometry independent of renderer visibility and section controls. */
 export async function collectSources(selected: number[], signal: AbortSignal, modelIds?: string[]): Promise<Source[]> {
+  const settling = storedModelChangesSettled(modelIds && new Set(modelIds), signal); // a turn or shift that waits for a reopened model's shapes comes first (#14787)
+  if (settling) (await settling)();
   const state = useViewerStore.getState();
   const wanted = new Set(
     modelIds ?? [...state.models.keys()].filter(id => !state.siteContextModels.has(id)),
@@ -129,7 +133,7 @@ export async function collectSources(selected: number[], signal: AbortSignal, mo
       const store = model.ifcDataStore;
       const resident = model.geometryResult ?? EMPTY_GEOMETRY;
       const edits = state.getMutationView(modelId);
-      const stored = await readStoredFlatMeshes(model);
+      const stored = await readStoredFlatMeshes(model, { signal });
       checkCurrent();
       // A re-mesh publishes all replacement pieces of an entity; an emptied mesh in memory replaces nothing.
       const geometry = stored

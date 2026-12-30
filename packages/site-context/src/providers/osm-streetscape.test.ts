@@ -17,7 +17,7 @@ const vectorMime = 'application/x-protobuf';
 
 function zig(value: number): number { return value < 0 ? -2 * value - 1 : 2 * value; }
 
-type Layer = { name: string; cls: string; brunnel: string; type: number; geometry: number[] };
+type Layer = { name: string; cls: string; subclass?: string; brunnel: string; type: number; geometry: number[]; level?: number };
 
 function tileFixture(more: Layer[] = []) {
   const pbf = new PbfWriter();
@@ -33,17 +33,21 @@ function tileFixture(more: Layer[] = []) {
       layer.writeStringField(1, name);
       layer.writeStringField(3, 'class');
       layer.writeStringField(3, 'brunnel');
+      layer.writeStringField(3, 'layer');
+      layer.writeStringField(3, 'subclass');
       const items = layers.filter(item => item.name === name);
       for (const [i, item] of items.entries()) {
         layer.writeMessage(2, (_item, feature) => {
           feature.writeVarintField(1, i + 1);
-          feature.writePackedVarint(2, [0, i * 2, 1, i * 2 + 1]);
+          feature.writePackedVarint(2, [0, i * 4, 1, i * 4 + 1, 2, i * 4 + 2, 3, i * 4 + 3]);
           feature.writeVarintField(3, item.type);
           feature.writePackedVarint(4, item.geometry);
         }, item);
       }
-      for (const item of items) for (const value of [item.cls, item.brunnel]) {
-        layer.writeMessage(4, (str, message) => message.writeStringField(1, str), value);
+      for (const item of items) {
+        for (const value of [item.cls, item.brunnel]) layer.writeMessage(4, (str, message) => message.writeStringField(1, str), value);
+        layer.writeMessage(4, (level, message) => message.writeSVarintField(6, level), item.level ?? 0);
+        layer.writeMessage(4, (str, message) => message.writeStringField(1, str), item.subclass ?? '');
       }
       layer.writeVarintField(5, 4096);
       layer.writeVarintField(15, 2);
@@ -61,6 +65,32 @@ function mockSource(bytes: BodyInit = tileFixture()) {
 describe('OpenFreeMap streetscape', () => {
   beforeEach(() => expect(typeof readOsmStreetscape).toBe('function'));
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it('tells roads above and below others by their level where no bridge or tunnel is tagged', async () => {
+    const road = (row: number, brunnel: string, level: number): Layer =>
+      ({ name: 'transportation', cls: 'primary', brunnel, level, type: 2, geometry: [9, zig(5), zig(row), 10, zig(1000), 0] });
+    const fetch = mockSource(tileFixture([road(3590, '', 1), road(3580, '', -1), road(3570, 'tunnel', 1), road(3560, 'ford', 0)]));
+    const { features } = await readOsmStreetscape({ bounds: [...bounds], layers: ['road'], fetch });
+    expect(features.filter(feature => feature.kind === 'road').map(feature => feature.grade))
+      .toEqual(['unknown', 'elevated', 'subsurface', 'subsurface', 'unknown']);
+  });
+
+  it('clips railway and urban rail lines independently of roads and keeps their grade without assigning a ground mesh', async () => {
+    const line = (cls: string, subclass: string, brunnel: string): Layer =>
+      ({ name: 'transportation', cls, subclass, brunnel, type: 2, geometry: [9, zig(5), zig(3600), 10, zig(1000), 0] });
+    const fetch = mockSource(tileFixture([
+      line('rail', 'rail', 'bridge'), line('transit', 'tram', ''), line('transit', 'subway', 'tunnel'),
+      line('transit', 'platform', ''), line('transit', 'bus', ''), { ...line('rail', 'rail', ''), type: 1, geometry: [9, zig(400), zig(3600)] },
+    ]));
+    const { features, coverage } = await readOsmStreetscape({ bounds: [...bounds], layers: ['rail'], fetch });
+    expect(coverage).toEqual([{ kind: 'rail', status: 'received', featureCount: 3 }]);
+    expect(features.map(f => f.grade)).toEqual(['elevated', 'unknown', 'subsurface']);
+    for (const feature of features) {
+      expect(feature).toMatchObject({ kind: 'rail', meshRole: null, elevation: null, castsShadow: false });
+      if (feature.geometry.type !== 'LineString') throw new Error('Expected a rail line');
+      expect(feature.geometry.coordinates.map(([x]) => x)).toEqual([bounds[0], bounds[2]]);
+    }
+  });
 
   it('decodes line and polygon classes with explicit unknown heights and grade', async () => {
     const fetch = mockSource();

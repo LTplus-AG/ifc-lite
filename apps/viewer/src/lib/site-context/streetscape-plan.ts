@@ -6,7 +6,7 @@ import type { SiteContextLayer, StreetscapeCreditProvider } from '@ifc-lite/site
 
 export type StreetscapeBounds = [number, number, number, number];
 export type PlanPoint = [number, number];
-export type PlanKind = 'building' | 'road' | 'water' | 'bridge' | 'tree' | 'vegetation';
+export type PlanKind = 'building' | 'road' | 'water' | 'bridge' | 'tree' | 'vegetation' | 'rail';
 
 export type PlanGeometry =
   | { type: 'Point'; coordinates: PlanPoint }
@@ -20,6 +20,8 @@ export interface StreetscapeFeature {
   geometry: PlanGeometry;
   /** What to draw of the border of an area that its source cut off. */
   outline?: PlanPoint[][];
+  /** False on a bridge or in a tunnel. Absent where the source does not say. */
+  onGround?: boolean;
 }
 
 export interface StreetscapeLayer {
@@ -36,6 +38,13 @@ export interface StreetscapePlan {
   /** Display coordinates are always EPSG:4326 east-north (longitude, latitude). */
   bounds: StreetscapeBounds;
   layers: StreetscapeLayer[];
+  /** Roads for the terrain in 3D, where the source of the plan's own ones does not say which lie on the ground. */
+  groundRoads?: StreetscapeLayer;
+}
+
+/** The layer the roads in 3D come from. */
+export function groundRoadLayer(plan: StreetscapePlan): StreetscapeLayer | undefined {
+  return plan.groundRoads ?? plan.layers.find(layer => layer.kind === 'road');
 }
 
 export interface OwnedStreetscapePlan extends StreetscapePlan {

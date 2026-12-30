@@ -62,10 +62,10 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
   const get = (key: K): V | undefined => {
     if (!has(key)) return undefined;
     if (!reads.has(key)) {
-      const row = withoutEntityExposure(() => structuredClone(base.get(key)!));
+      const row: V = withoutEntityExposure(() => structuredClone(base.get(key)!));
       reads.set(key, row);
-      // `localEntities` exists only when the base is a `NewEntityMap`, a link TypeScript cannot make to the generic `V`.
-      localEntities?.set(key as number, row as unknown as NewEntity);
+      // `localEntities` exists only when the base is a `NewEntityMap`, matching the `NewEntity` casts below.
+      localEntities?.set(key as number, row as NewEntity);
     }
     return reads.get(key);
   };

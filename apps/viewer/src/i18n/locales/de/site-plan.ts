@@ -13,6 +13,7 @@ export const sitePlanDe = {
   "siteContext.plan.loadFailed": "Der Lageplan konnte nicht geladen werden.",
   "siteContext.plan.partial": "{layer} · {count} · Teilweise Abdeckung",
   "siteContext.plan.road": "Straßen",
+  "siteContext.plan.rail": "Bahnstrecken",
   "siteContext.plan.sources": "Beim Laden des Lageplans wird ein Rechteck um den Standort, das auf einem Raster von mindestens 100 m liegt, gesendet an:",
   "siteContext.plan.summary": "Lageplan · Norden oben · {width} m breit",
   "siteContext.plan.tree": "Baumstandorte",
@@ -25,4 +26,5 @@ export const sitePlanDe = {
   "siteContext.worldwide.next": "Beim nächsten Laden: {source}",
   "siteContext.worldwide.fallback": "Falls sie nicht geladen werden kann: {source}",
   "siteContext.worldwide.standsIn": "Die vorgesehene Quelle konnte nicht geladen werden. Eine andere springt ein; die Ursache steht unter „Hinweise“.",
+  "siteContext.worldwide.standsInWholeArea": "Die detaillierten Gebäude konnten hier nicht vollständig geladen werden. Für das ganze Gebiet springen einfachere ein; ihre Höhen sind teilweise geschätzt.",
 } as const;

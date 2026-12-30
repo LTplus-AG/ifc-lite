@@ -42,6 +42,10 @@ export interface OverlaySnapshotV1 {
   /** First unallocated EXPRESS ID (the public allocator cursor). */
   nextExpressId: number;
   state: {
+    /** Attribute rows are the live overlay, including independent edits that can overlap after a retype. */
+    attributeRows?: 'effective';
+    /** Older V1 writers could lose a renamed member's row or its copied SI metadata. */
+    propertyRows?: 'aligned';
     properties: PropertySnapshotRow[];
     quantities: QuantitySnapshotRow[];
     attributes: Array<[number, string, AttributeMutation]>;
@@ -50,11 +54,13 @@ export interface OverlaySnapshotV1 {
     createdSets: { property: Array<[number, PropertySet]>; quantity: Array<[number, QuantitySet]> };
     detachedSets?: Array<[number, DetachedSet]>;
     deletedSets: { property: Array<[number, string]>; quantity: Array<[number, string]> };
+    deletedSetRecords?: { property: Array<[number, string, number[]]>; quantity: Array<[number, string, number[]]> };
     createdEntities: NewEntity[];
     /** Places in creation order (EXPRESS id, position) of created or forgotten
      * entities, where they differ from the id. Merged records get negative ones.
      * An older version ignores the list, and drops it when it saves the state. */
     creationPositions?: Array<[number, number]>;
+    blindPropertyEntities?: number[];
     tombstones: number[];
     aliases: Array<[number, number]>;
     forgotten: Array<{ expressId: number; rows: ForgottenEntityOverlayV1 | null }>;

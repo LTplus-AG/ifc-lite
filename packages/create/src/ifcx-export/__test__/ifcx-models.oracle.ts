@@ -6,6 +6,7 @@
 
 import { createHash } from 'node:crypto';
 import { uuidV5 } from '@ifc-lite/encoding';
+import { readFileSync } from 'node:fs';
 import { IDENTITY_NAMESPACE, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
 import { EntityExtractor, IfcParser } from '@ifc-lite/parser';
 
@@ -49,18 +50,41 @@ export function model(data: IfcxNode[], id = 'model'): IfcxFile {
 const canonical = (value: unknown): string => {
   if (Array.isArray(value)) return `[${value.map(canonical).join()}]`;
   if (typeof value !== 'object' || value === null) return JSON.stringify(value);
-  return `{${Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, member]) => `${JSON.stringify(key)}:${canonical(member)}`).join()}}`;
+  return `{${Object.entries(value).filter(([, member]) => member !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, member]) => `${JSON.stringify(key)}:${canonical(member)}`).join()}}`;
 };
-const digestOf = (value: unknown): string => `sha256-${createHash('sha256').update(canonical(value)).digest('hex')}`;
+export const digestOf = (value: unknown): string => `sha256-${createHash('sha256').update(canonical(value)).digest('hex')}`;
+
+const portsDigest = (ports: unknown): string => digestOf({ v: 'ifcx-param-ports/1', ports });
+
+/** The catalogue example of ifcx-param, filling in port digests only for versions that predate them. */
+export function catalogExample(): IfcxFile {
+  const file = JSON.parse(readFileSync(new URL('../../../../../tests/vectors/ifcx-param/catalog-products.ifcx', import.meta.url), 'utf8')) as IfcxFile;
+  for (const { attributes } of file.data) {
+    const record = attributes?.['ifcxparam::derived'] as Record<string, unknown> | undefined;
+    if (record?.ports) record.portsDigest ??= portsDigest(record.ports);
+  }
+  return file;
+}
 
 const REF = 'ifcxparam::ref';
 const MESH = 'usd::usdgeom::mesh';
 
+export interface Definition {
+  id: string;
+  version: string;
+  inputs: Record<string, unknown>;
+  properties?: Record<string, unknown>;
+  representations?: object[];
+}
+
 /**
  * The file as a bake leaves it. Every type gets a pin, and every occurrence of one a derived record: its own mesh and
- * those of its children become baked nodes under their digests. `inputsHash` covers the pin and the row alone.
+ * those of its children become baked nodes under their digests, and `ports` by the path of the occurrence get theirs.
+ * A type that `definitions` names by its path is pinned to that document, which the file then holds.
  */
-export function baked({ data, ...file }: IfcxFile): IfcxFile {
+export function baked(
+  { data, ...file }: IfcxFile, definitions: Record<string, Definition> = {}, ports: Record<string, Record<string, unknown>> = {},
+): IfcxFile {
   const nodes = structuredClone(data);
   const byPath = new Map(nodes.map(entry => [entry.path, entry]));
   const occurrences = nodes.flatMap(entry => {
@@ -68,28 +92,40 @@ export function baked({ data, ...file }: IfcxFile): IfcxFile {
     const type = target ? byPath.get(target) : undefined;
     return type ? [{ entry, type }] : [];
   });
-  const pin = { definition: 'example.org/thing@1.0.0', digest: `sha256-${'0'.repeat(64)}` };
-  for (const { type } of occurrences) type.attributes = { [REF]: pin, ...type.attributes };
   const added = new Map<string, IfcxNode>();
+  for (const { type } of occurrences) type.attributes = { [REF]: { definition: 'example.org/thing@1.0.0', digest: `sha256-${'0'.repeat(64)}` }, ...type.attributes };
+  for (const [path, definition] of Object.entries(definitions)) {
+    const digest = digestOf(definition);
+    const at = `definition-${digest}`;
+    added.set(at, { path: at, attributes: { 'ifcxparam::definition': canonical(definition) } });
+    const project = nodes.find(({ attributes }) => (attributes?.['bsi::ifc::class'] as { code: string } | undefined)?.code === 'IfcProject')!;
+    project.children = { ...project.children, [`definition:${digest.slice(7)}`]: at };
+    byPath.get(path)!.attributes![REF] = { definition: `${definition.id}@${definition.version}`, digest };
+  }
   for (const { entry, type } of occurrences) {
     const outputDigest: Record<string, string> = {};
-    const bake = (name: string, mesh: unknown): void => {
+    const bake = (name: string, mesh: unknown, inherits: IfcxNode['inherits'] = {}): void => {
       const attributes = { [MESH]: mesh };
-      const digest = outputDigest[name] = digestOf({ attributes, inherits: {} });
+      const digest = outputDigest[name] = digestOf({ attributes, inherits });
       const path = uuidV5(IDENTITY_NAMESPACE, `baked/${digest}`);
-      added.set(path, { path, attributes: { ...attributes, 'ifcxparam::baked': { outputDigest: digest } } });
+      added.set(path, { path, inherits, attributes: { ...attributes, 'ifcxparam::baked': { outputDigest: digest } } });
       entry.children = { ...entry.children, [name]: path };
     };
     for (const [name, path] of Object.entries(entry.children ?? {})) {
       const child = path ? byPath.get(path) : undefined;
-      if (child?.attributes?.[MESH] && !child.attributes['bsi::ifc::class']) bake(name, child.attributes[MESH]);
+      if (child?.attributes?.[MESH] && !child.attributes['bsi::ifc::class']) bake(name, child.attributes[MESH], child.inherits);
     }
-    const { [MESH]: own, ...attributes } = entry.attributes ?? {};
-    if (own) bake('Body', own);
-    const inputs = Object.fromEntries([REF, 'ifcxparam::row'].flatMap(key => (type.attributes?.[key] ? [[key, type.attributes[key]]] : [])));
+    const { [MESH]: mesh, ...attributes } = entry.attributes ?? {};
+    if (mesh) bake('Body', mesh);
+    const inputs = Object.fromEntries(Object.entries({ ...type.attributes, ...attributes })
+      .filter(([key]) => /^ifcxparam::(ref$|row$|value::|slot::|bind::)/.test(key)));
+    const own = ports[entry.path];
     entry.attributes = { ...attributes, 'ifcxparam::derived': {
       language: 'ifcx-param/1.0', inputsHash: digestOf({ v: 'ifcx-param-inputs/1', attributes: inputs }), outputDigest,
-      dependencies: { definition: pin.digest, uses: {}, packages: {} },
+      // These projects omit the profile, so a 0.6 writer stamps the default Body selection.
+      bakeProfileDigest: digestOf({ v: 'ifcx-param-profile/1', bakeProfile: { representations: ['Body'] } }),
+      dependencies: { definition: (type.attributes![REF] as { digest: string }).digest, uses: {}, packages: {} },
+      ...(own && { ports: own, portsDigest: portsDigest(own) }),
     } };
   }
   return { ...file, data: [...nodes, ...added.values()] };

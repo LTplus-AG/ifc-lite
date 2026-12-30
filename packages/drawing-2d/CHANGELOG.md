@@ -1,5 +1,34 @@
 # @ifc-lite/drawing-2d
 
+## 6.3.2
+
+### Patch Changes
+
+- [#15884](https://github.com/LTplus-AG/ifc-lite/pull/15884) [`cf28b5a`](https://github.com/LTplus-AG/ifc-lite/commit/cf28b5a34ac3d5d6600fdf30b50a5909d3d94931) Thanks [@louistrue](https://github.com/louistrue)! - Speed up hidden-line checks for curved outlines on large meshes by skipping groups of projected triangles that cannot overlap the outline. Preserve triangle order and visibility along shared edges.
+
+- [#15862](https://github.com/LTplus-AG/ifc-lite/pull/15862) [`1cb16fb`](https://github.com/LTplus-AG/ifc-lite/commit/1cb16fb12ab040773f9c1d1601eb71c8a3a6ba6d) Thanks [@louistrue](https://github.com/louistrue)! - Speed up section drawings with many openings or cut faces by skipping holes that hatch lines cannot cross and limiting visibility checks to nearby faces.
+
+- [#15668](https://github.com/LTplus-AG/ifc-lite/pull/15668) [`999b933`](https://github.com/LTplus-AG/ifc-lite/commit/999b93375642e2c34c1004b8de0a90b2bcf43f7c) Thanks [@louistrue](https://github.com/louistrue)! - Pass the active triangle count in the GPU section-cut plane uniform buffer so reused triangle buffers do not process stale suffix triangles, and classify GPU triangle vertices by viewed-side transitions so on-plane vertices emit order-invariant section segments.
+
+- [#15807](https://github.com/LTplus-AG/ifc-lite/pull/15807) [`d737627`](https://github.com/LTplus-AG/ifc-lite/commit/d737627345944672298b7ebcf07a055da21cb824) Thanks [@louistrue](https://github.com/louistrue)! - Accelerate large-model 2D drawing generation and lens evaluation with zero output or API changes:
+  
+  - **@ifc-lite/drawing-2d:** Replace quadratic segment-chaining and deduplication scans with uniform spatial hash grids (`PolygonBuilder`, `deduplicateLines`), eliminate O(K^2) collinear line grouping via perpendicular-offset range search (`mergeCollinearLines`, `mergeDrawingLines`), pre-classify mesh vertices once per mesh to fast-reject non-straddling geometry (`SectionCutter`), add a face-box spatial grid for connected cut-join clusters (`joinLikeCuts`), remove per-sample point/closure allocations in hidden-line classification (`HiddenLineClassifier`), and fuse SVG line partitioning and ring path emission into single passes with per-export style caching (`SVGExporter`).
+  - **@ifc-lite/lens:** Precompile active lens rules and RGBA color tuples once per evaluation instead of per entity (`evaluateLens`), fuse auto-color value grouping and classification absence detection into a single zero-wrapper pass with one classification lookup per entity (`evaluateAutoColorLens`), and add a zero-allocation ASCII fast path for canonical 6-digit hex color parsing (`hexToRgba`).
+
+- [#15894](https://github.com/LTplus-AG/ifc-lite/pull/15894) [`5e3cc55`](https://github.com/LTplus-AG/ifc-lite/commit/5e3cc552c152b85e40989d5bdf13a523044adcda) Thanks [@louistrue](https://github.com/louistrue)! - Skip repeated palette searches when a DXF entity uses the same color as its layer.
+- Updated dependencies [[`0ef32f2`](https://github.com/LTplus-AG/ifc-lite/commit/0ef32f220278ab7708e82c0297989ff4c69cb952), [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`76f7732`](https://github.com/LTplus-AG/ifc-lite/commit/76f7732f5f9f6ac408734c05c88c67b9240e7775), [`88486bc`](https://github.com/LTplus-AG/ifc-lite/commit/88486bca5fe153a8e966958a069b3d76a69c995a), [`c68f392`](https://github.com/LTplus-AG/ifc-lite/commit/c68f392a8b26f8ba6cbfcc1acdcad891e99375db), [`4d8aabc`](https://github.com/LTplus-AG/ifc-lite/commit/4d8aabc8f9180eec8635a6e44b8a1e893416fd31), [`6f0990e`](https://github.com/LTplus-AG/ifc-lite/commit/6f0990e108c1ae7c56cba14e2cfcfb4b9cb852ce), [`e0f84fc`](https://github.com/LTplus-AG/ifc-lite/commit/e0f84fc3fb350affde38dfdf44b328fa88f10753), [`930fd3b`](https://github.com/LTplus-AG/ifc-lite/commit/930fd3b6fd94a51a0c3498942ce46c8f9ff1dd0f), [`5e64e74`](https://github.com/LTplus-AG/ifc-lite/commit/5e64e74b6d3716814addd1672d304261634d2f98), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`aa37d52`](https://github.com/LTplus-AG/ifc-lite/commit/aa37d52970761d57e82e9b76f2c175b12c57d692), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c)]:
+  - @ifc-lite/geometry@12.1.2
+  - @ifc-lite/data@7.6.0
+
+## 6.3.1
+
+### Patch Changes
+
+- [#15411](https://github.com/LTplus-AG/ifc-lite/pull/15411) [`083c7b3`](https://github.com/LTplus-AG/ifc-lite/commit/083c7b353559a76c407b7fac9be86c0be4d8fa5c) Thanks [@louistrue](https://github.com/louistrue)! - Section and plan drawings with construction lines are calculated faster, so the page stops for a shorter time at each step while the section plane is dragged. The drawing is the same as before.
+- Updated dependencies [[`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7939000`](https://github.com/LTplus-AG/ifc-lite/commit/79390005aeda8755556832123dc80c171624e528)]:
+  - @ifc-lite/data@7.5.1
+  - @ifc-lite/geometry@12.1.1
+
 ## 6.3.0
 
 ### Minor Changes

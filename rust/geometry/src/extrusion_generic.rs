@@ -7,12 +7,11 @@
 //! `extrusion::extrude_profile` and `extrusion::apply_transform` are the `f64`
 //! instantiations of the functions here, and are the only non-test
 //! instantiations in the tree. Split out of `extrusion.rs` to keep both files
-//! inside the module-size ratchet; the code is otherwise unchanged, and
-//! `extrusion_byte_identity_tests` asserts it bit-for-bit against verbatim
-//! copies of the pre-generic implementations.
+//! inside the module-size ratchet. Tests in `extrusion_byte_identity_tests`
+//! compare emitted bits against the pre-generic implementations.
 
-use crate::math::tol;
 use crate::error::Result;
+use crate::math::tol;
 use crate::profile::TriangulationOf;
 use crate::scalar::{magnitude_squared3, transform_point4, try_normalize3, GeomScalar, MeshSink};
 use nalgebra::{Matrix4, Point2, Point3, Vector3};
@@ -35,47 +34,16 @@ pub(crate) fn extrude_rings_into<S: GeomScalar, M: MeshSink<S>>(
 ) -> Result<()> {
     crate::extrusion::validate_extrusion(depth.value(), outer.iter().chain(holes.iter().flatten()))?;
 
-    // Check if profile has extreme aspect ratio (very elongated)
-    // This detects profiles like railings that span building perimeters
-    // and would create stretched triangles when triangulated
-    let should_skip_caps = profile_has_extreme_aspect_ratio(outer);
+    let indices = crate::profile_generic::cap_indices(outer, holes)?;
+    let count = outer.len() + holes.iter().map(Vec::len).sum::<usize>();
+    // Two cap vertices and at most one four-vertex wall quad per ring
+    // point, including holes. Duplicate edges can leave spare capacity.
+    mesh.reserve(count * 6, indices.len() * 2 + count * 6);
 
-    // Triangulate profile (only if we need caps)
-    let triangulation = if should_skip_caps {
-        None
-    } else {
-        Some(crate::profile::triangulate_rings(outer, holes)?)
-    };
-
-    // Create mesh
-    let cap_vertex_count = triangulation
-        .as_ref()
-        .map(|t| t.points.len() * 2)
-        .unwrap_or(0);
-    let side_vertex_count = outer.len() * 2;
-    let total_vertices = cap_vertex_count + side_vertex_count;
-
-    let cap_index_count = triangulation
-        .as_ref()
-        .map(|t| t.indices.len() * 2)
-        .unwrap_or(0);
-    mesh.reserve(total_vertices, cap_index_count + outer.len() * 6);
-
-    // Create top and bottom caps (skip for extreme aspect ratio profiles)
-    if let Some(ref tri) = triangulation {
-        create_cap_mesh(
-            tri,
-            S::from_f64(0.0),
-            Vector3::new(S::from_f64(0.0), S::from_f64(0.0), S::from_f64(-1.0)),
-            mesh,
-        );
-        create_cap_mesh(
-            tri,
-            depth,
-            Vector3::new(S::from_f64(0.0), S::from_f64(0.0), S::from_f64(1.0)),
-            mesh,
-        );
-    }
+    let points = || outer.iter().chain(holes.iter().flatten());
+    let up = |z: f64| Vector3::new(S::from_f64(0.0), S::from_f64(0.0), S::from_f64(z));
+    emit_cap(points(), &indices, S::from_f64(0.0), up(-1.0), mesh);
+    emit_cap(points(), &indices, depth, up(1.0), mesh);
 
     // Create side walls
     create_side_walls(outer, S::from_f64(0.0), depth, Ring::Outer, mesh);
@@ -93,60 +61,6 @@ pub(crate) fn extrude_rings_into<S: GeomScalar, M: MeshSink<S>>(
     Ok(())
 }
 
-/// Check if a profile has an extreme aspect ratio (very elongated shape)
-/// Returns true if the profile is so disproportionate the extrusion caps
-/// can't be emitted as a meaningful filled face.
-///
-/// Originally the threshold was 100:1 — that catches NORMAL residential
-/// walls (a 115 mm × 11.8 m wall profile has ratio 103) and drops their
-/// top/bottom caps, which then makes the wall a hollow tube and breaks
-/// downstream boolean cuts (the opening AABB clip can no longer find
-/// triangles to remove on the cap faces — see advanced_model #612315 /
-/// calibration class 3). Long thin building elements (curtain-wall
-/// mullions, railings, MEP runs) routinely have aspect ratios in the
-/// 100–1000 range.
-///
-/// Raised to 10000:1 so only genuinely pathological profiles (e.g. a
-/// 1 mm × 10 m strip that signals an authoring bug, not a real cross-
-/// section) trigger cap-skipping. The existing 1 mm absolute-dimension
-/// floor below still rejects degenerate input.
-#[inline]
-pub(crate) fn profile_has_extreme_aspect_ratio<S: GeomScalar>(outer: &[Point2<S>]) -> bool {
-    if outer.len() < 3 {
-        return false;
-    }
-
-    // Calculate bounding box
-    let mut min_x = S::from_f64(f64::MAX);
-    let mut max_x = S::from_f64(f64::MIN);
-    let mut min_y = S::from_f64(f64::MAX);
-    let mut max_y = S::from_f64(f64::MIN);
-
-    for p in outer {
-        min_x = min_x.min(p.x);
-        max_x = max_x.max(p.x);
-        min_y = min_y.min(p.y);
-        max_y = max_y.max(p.y);
-    }
-
-    let width = max_x - min_x;
-    let height = max_y - min_y;
-
-    // Skip if dimensions are too small to measure
-    if width.value() < tol::MIN_PROFILE_DIMENSION || height.value() < tol::MIN_PROFILE_DIMENSION {
-        return false;
-    }
-
-    let aspect_ratio = (width / height).max(height / width);
-
-    // Skip caps only for truly pathological profiles. Real building
-    // elements (walls, slabs, mullions, railings) routinely sit in the
-    // 100–1000 range; only profiles 4 orders of magnitude apart in
-    // their two dimensions are likely authoring artefacts where the
-    // caps wouldn't survive numerical precision anyway.
-    aspect_ratio.value() > 10000.0
-}
-
 /// Create a cap mesh (top or bottom) from triangulation
 #[inline]
 pub(crate) fn create_cap_mesh<S: GeomScalar, M: MeshSink<S>>(
@@ -155,21 +69,32 @@ pub(crate) fn create_cap_mesh<S: GeomScalar, M: MeshSink<S>>(
     normal: Vector3<S>,
     mesh: &mut M,
 ) {
-    let base_index = mesh.vertex_count() as u32;
+    emit_cap(
+        triangulation.points.iter(),
+        &triangulation.indices,
+        z,
+        normal,
+        mesh,
+    );
+}
 
-    // Add vertices
-    for point in &triangulation.points {
+#[inline]
+fn emit_cap<'a, S: GeomScalar, M: MeshSink<S>>(
+    points: impl Iterator<Item = &'a Point2<S>>,
+    indices: &[usize],
+    z: S,
+    normal: Vector3<S>,
+    mesh: &mut M,
+) {
+    let base_index = mesh.vertex_count() as u32;
+    for point in points {
         mesh.add_vertex(Point3::new(point.x, point.y, z), normal);
     }
 
-    // Add triangles
-    for i in (0..triangulation.indices.len()).step_by(3) {
-        if i + 2 >= triangulation.indices.len() {
-            break;
-        }
-        let i0 = base_index + triangulation.indices[i] as u32;
-        let i1 = base_index + triangulation.indices[i + 1] as u32;
-        let i2 = base_index + triangulation.indices[i + 2] as u32;
+    for &[a, b, c] in indices.as_chunks::<3>().0 {
+        let i0 = base_index + a as u32;
+        let i1 = base_index + b as u32;
+        let i2 = base_index + c as u32;
 
         // Reverse winding for bottom cap
         if z.value() == 0.0 {

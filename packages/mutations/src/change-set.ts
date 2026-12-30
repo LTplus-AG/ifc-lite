@@ -8,6 +8,7 @@
 
 import type { ChangeSet, Mutation } from './types.js';
 import { generateChangeSetId } from './types.js';
+import { decodeNonFiniteNumbers, encodeNonFiniteNumbers } from './nonfinite-json.js';
 
 /**
  * Manages collections of mutations as named change sets
@@ -151,14 +152,14 @@ export class ChangeSetManager {
       version: 1,
       changeSet,
       exportedAt: Date.now(),
-    }, null, 2);
+    }, encodeNonFiniteNumbers, 2);
   }
 
   /**
    * Import a change set from JSON
    */
   importChangeSet(json: string): ChangeSet {
-    const data = JSON.parse(json);
+    const data = JSON.parse(json, decodeNonFiniteNumbers);
 
     if (!data.changeSet) {
       throw new Error('Invalid change set format');

@@ -46,6 +46,49 @@ Other server options (`npx @ifc-lite/mcp --help` lists them all):
 | `--bsdd <url>` | Override the bSDD endpoint. |
 | `--viewer-port <n>` | Preferred viewer port (`0` = any free port). |
 
+## Find a door and read its properties
+
+After your client initializes the connection, use each JSON object below
+as the `params` field of a `tools/call` request. Read each successful
+result's `structuredContent` before making the next call.
+
+```json
+{"name":"model_list","arguments":{}}
+```
+
+Choose the entry for your file in `models` and copy its `id`. If the list
+is empty, check that your client connected to the server you started. For
+a fresh HTTP session, call `model_load` with an allowed absolute path on
+the **server**. For example, if `--allow ./models` resolves to `/data/models`,
+you can load a file there. Skip this call if the model is already listed.
+
+```json
+{"name":"model_load","arguments":{"file_path":"/data/models/arch.ifc"}}
+```
+
+Use the returned `id` from either step in place of `arch` below. Keep the
+same model ID for both calls, since two files can use the same express ID.
+
+```json
+{"name":"query_entities","arguments":{"model_id":"arch","type":"IfcDoor","limit":5,"offset":0}}
+```
+
+`count` is the total number of matches. The current page is in `entities`.
+If `truncated` is true, add the number of returned entities to `offset`
+and repeat with the same filters. If `count` is zero, check the model ID
+and try a type present in that model before requesting details.
+
+Copy a row's **`expressId`** into **`express_id`** below, replacing `42`.
+
+```json
+{"name":"get_entity","arguments":{"model_id":"arch","express_id":42,"include":["properties","quantities"]}}
+```
+
+Inspect `properties` and `quantities` on the result. For `MODEL_REQUIRED`
+or `MODEL_NOT_FOUND`, repeat `model_list` and supply the current ID as
+`model_id`. For `ENTITY_NOT_FOUND`, repeat the query against that model
+and select an ID from the new page.
+
 ## Building client distribution artifacts
 
 From the repository root:
@@ -196,7 +239,7 @@ The same `npx` command works as a stdio server in any MCP-aware client.
 | BCF | `bcf_topic_list`, `bcf_topic_create`, `bcf_topic_update`, `bcf_topic_close`, `bcf_viewpoint_create`, `bcf_export` |
 | bSDD | `bsdd_search`, `bsdd_class`, `bsdd_property_sets`, `bsdd_match` |
 | Diff | `model_diff` (`by_content` for content-keyed matching), `quantity_diff` |
-| Draft layers and review | `create_draft_layer`, `draft_apply_ops`, `diff_layer`, `dry_run_merge`, `list_conflicts`, `publish_layer`, `request_review`, `respond_to_review`, `add_review_topic`, `add_review_feedback`, `get_review_feedback` |
+| Draft layers and review | `create_draft_layer`, `draft_apply_ops`, `draft_apply_param_ops`, `diff_layer`, `dry_run_merge`, `list_conflicts`, `publish_layer`, `request_review`, `respond_to_review`, `add_review_topic`, `add_review_feedback`, `get_review_feedback` |
 | Flow | `describe_flow`, `run_flow`, `propose_flow`, `resume_flow` |
 | Export | `export_ifc`, `export_csv`, `export_json`, `export_glb`, `export_obj`, `export_ifcx`, `export_usd`, `export_3dm`, `export_gltf`, `export_jsonld`, `export_cityjson`, `export_cityjsonseq`, `export_hbjson`, `export_dfjson` |
 | Scripting | `script_run` (read-only), `script_run_mutate` (hidden under `--read-only`): JavaScript against the `bim` SDK in the QuickJS sandbox, with time and memory limits. Both tools require `read`. `script_run_mutate` also requires `mutate`, and its `bim.export` and `bim.create` namespaces require `export`. Script code runs on the server's event loop, so other requests wait while it runs |

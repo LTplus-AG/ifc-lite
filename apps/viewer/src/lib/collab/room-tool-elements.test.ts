@@ -28,6 +28,7 @@ import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { entityForPath, pathForEntity, registerStoreSlot } from './entity-paths.js';
 import { referencedExpressIds } from './entity-reference-wire.js';
+import { bindFileRecords } from './file-records.js';
 import { roomSlotRef } from './model-slot-ref.js';
 import { applyRemoteAttribute, attachRemoteApply, mirrorAttribute, mirrorEntityDelete } from './mutation-bridge.js';
 import { createRemoteOverlayEntity } from './remote-entity-create.js';
@@ -391,6 +392,12 @@ describe('someone else edits part of an add (#14700)', () => {
     state().mutationViews.get(MODEL)!.setAttribute(id, 'Name', 'Theirs');
     state().invalidateHistoryForEntity(MODEL, id);
   };
+  /** The first undo says that the newer step is gone, and only the second goes on to the older one (#14874). */
+  const undoOlderStep = () => {
+    const depth = state().undoStacks.get(MODEL)?.length;
+    state().undo(MODEL);
+    if (state().undoStacks.get(MODEL)?.length === depth) state().undo(MODEL);
+  };
 
   it('the undo step goes as a whole, never leaving the element without its placement', async () => {
     const room = await sharedRoom();
@@ -398,7 +405,7 @@ describe('someone else edits part of an add (#14700)', () => {
     const wall = added(add(state(), ELEMENTS[0]));
     const after = records(room, 'added');
     peerRenames(wall);
-    state().undo(MODEL);
+    undoOlderStep();
     // The next undo is the column before it: the wall and all its parts are still there.
     const left = records(room, 'added');
     assert.ok(collab.hasEntity(room.doc, pathForEntity(room.store, wall)!));
@@ -415,7 +422,7 @@ describe('someone else edits part of an add (#14700)', () => {
     const shape = refersTo(room.doc, pathForEntity(room.store, copy)!, 'Representation')!;
     const published = records(room, 'added');
     peerRenames(copy);
-    state().undo(MODEL);
+    undoOlderStep();
     const view = state().mutationViews.get(MODEL)!;
     assert.equal(view.getNewEntity(wall), null);
     assert.ok(view.getNewEntity(copy));
@@ -534,7 +541,8 @@ describe('an undo that cannot go through (#14700)', () => {
     state().mutationViews.get(MODEL)!.setAttribute(group, 'Name', 'Theirs');
     state().invalidateHistoryForEntity(MODEL, group);
     const before = picture(room);
-    state().undo(MODEL);
+    // On its own, the first undo says that the newer step is gone (#14874).
+    for (let press = 0; press < 2; press++) state().undo(MODEL);
     await settleRemesh();
     assert.deepEqual(picture(room), before);
     assert.match(said(messages).join(), /still uses the element.*Nothing was changed/);
@@ -666,6 +674,8 @@ describe('someone who is already in the room (#14700)', () => {
     registerStoreSlot(store, SLOT);
     const view = new MutablePropertyView(store.properties, 'theirs'), doc = collab.createCollabDoc(), refused: string[] = [];
     roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(room.doc));
+    // As the viewer does for whoever has the file: the room holds some of its records already (#14903).
+    bindFileRecords(doc, collab, SLOT, store, undefined);
     const detach = attachRemoteApply(docApi, fakeSession(doc), () => ({ modelId: MODEL, store }), {
       isLocallyDeleted: () => false, onRejectedWrite: (reason) => refused.push(reason),
       onProperty: () => {}, onPropertyDelete: () => {},
@@ -698,13 +708,14 @@ describe('a slot edit that reaches the room and then fails (#14700)', () => {
   it('leaves out what the room never had, and not the number the file has for it', async (t) => {
     t.mock.method(console, 'error', () => {});
     const room = await sharedRoom(), state = () => useViewerStore.getState(), mirror = state().mirrorAttributeEdit;
-    const storey = () => collab.entityToJSON(room.doc.getMap('entities').get(pathForEntity(room.store, STOREY)!) as never).attributes;
-    const before = structuredClone(storey());
-    assert.ok(!('bsi::ifc::prop::ObjectPlacement' in before));
+    // `#1` (IfcProject) holds `UnitsInContext = #9` in the file, which the room does not seed.
+    const project = () => collab.entityToJSON(room.doc.getMap('entities').get(pathForEntity(room.store, 1)!) as never).attributes;
+    const before = structuredClone(project());
+    assert.ok(!('bsi::ifc::prop::UnitsInContext' in before));
     for (const late of [false, true]) {
       useViewerStore.setState({ mirrorAttributeEdit: (...args) => { if (late) mirror(...args); throw new Error('offline'); } });
-      assert.throws(() => recordModellingCommit(useViewerStore, MODEL, (editor) => editor.setPositionalAttribute(STOREY, 5, null)));
-      assert.deepEqual(storey(), before, late ? 'sent and then failed' : 'never sent');
+      assert.throws(() => recordModellingCommit(useViewerStore, MODEL, (editor) => editor.setPositionalAttribute(1, 8, null)));
+      assert.deepEqual(project(), before, late ? 'sent and then failed' : 'never sent');
     }
   });
 });

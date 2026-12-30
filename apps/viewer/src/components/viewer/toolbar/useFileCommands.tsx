@@ -20,7 +20,7 @@ import {
   openIfcFilesWithHandles,
 } from '@/services/file-system-access';
 import { toast } from '@/components/ui/toast';
-import { publishClosesModels } from '@/lib/layers/publish-scope';
+import { otherModelsOpen } from '@/lib/layers/publish-scope';
 import { refuseWhileWorkflowBusy } from '@/lib/flow/workflow-busy-refusal';
 import { lazyDialog } from '@/lib/lazy-chunk';
 import { useCollabShareReview } from '@/lib/collab/share-review';
@@ -197,7 +197,7 @@ export function useFileCommands(): FileCommands {
     const existingIsIfcx = isIfcxDataStore(ifcDataStore);
 
     // The re-composed stack is loaded as the only model, so beside others the file becomes a model of its own.
-    if (newFilesAreIfcx && existingIsIfcx && !publishClosesModels(useViewerStore.getState())) {
+    if (newFilesAreIfcx && existingIsIfcx && !otherModelsOpen(useViewerStore.getState())) {
       // Adding IFCX overlay(s) to existing IFCX model - re-compose with new layers
       console.log(`[toolbar] Adding ${supportedFiles.length} IFCX overlay(s) to existing IFCX model - re-composing`);
       void addIfcxLayer(supportedFiles, handles);

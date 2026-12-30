@@ -17,7 +17,7 @@ Everything here is agent-written; there is no AI-disclosure rule. Submitters mus
 
 **Default lane: a PR closes an issue carrying the `ready` label.** `ready` means the maintainer has decided it is in scope, wanted now, and scoped. `scripts/check-issue-queue.mjs` checks this and **prints its own mode**; read that line, not this one, because no prose here tracks a config key. The escape hatch is the `unqueued` label, applied by the maintainer.
 
-Filing issues is welcome and unrestricted: an audit producing twenty good issue reports is a real contribution. Filing is not claiming, and an unlabelled issue is not a work item.
+Group related findings into one issue by subsystem or defect class, or fix small related defects in one combined PR. Never flood GitHub with single-finding audit issues or scripted `gh issue create` loops. Keep unvetted notes in local scratch; ask the maintainer before filing a large batch. Filing is not claiming, and an unlabelled issue is not a work item.
 
 **One defect class per issue, one issue per PR.** A defect class found once and paid for N times is N review contexts for one decision: nine separate PRs once landed one state-reset class, one call site at a time. Fix the class. Above roughly 1,500 changed lines, stack PRs against the same issue rather than shipping one unreviewable diff.
 
@@ -106,7 +106,7 @@ module, run `check-test-revert-oracle.mjs` with a surgical `--mutation <patch>`.
 
 ## Documentation upkeep
 - A public API or CLI flag change updates the matching guide in the **same PR**. `docs/guide/*.md`, `docs/tutorials/*.md`, and the README carry live `ts`/`typescript` snippets that CI typechecks against each package's `src` (`pnpm docs:check-samples`), so a renamed export or changed signature fails the build until the snippet is fixed. Snippets use shared ambient globals (`scripts/docs/doc-samples-globals.d.ts`); a snippet that is deliberately illustrative pseudo-code opts out with `<!-- docs-check: skip -->` on the line directly above the fence (use sparingly — prefer fixing it).
-- Perf and size numbers live **only** inside the generated `perf-numbers` region of `docs/guide/performance.md`, stamped from `tests/benchmark/baseline.json`. Don't hand-write a benchmark number into prose; refresh the region with `pnpm docs:generate` after recording a new baseline.
+- Generate `perf-numbers` in `docs/guide/performance.md` and the landing page from one verified `apps/landing/viewer-ci.json`. Before publishing, check freshness per `tests/benchmark/README.md`. Never hand-edit timings.
 - The package table in `docs/api/typescript.md` and the CLI command table in `docs/guide/cli.md` are generated (`<!-- BEGIN/END GENERATED -->` regions). Edit the source (each `package.json` description, the CLI `HELP` text), then run `pnpm docs:generate`; CI (`pnpm docs:check-generated`) fails if a region is stale.
 - Every new published package ships a `README.md` (it is the npm landing page); CI enforces this with `pnpm docs:check-readmes`.
 

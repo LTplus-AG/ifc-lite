@@ -12,9 +12,11 @@
  */
 
 import { resolve as translate } from '@/i18n/registry';
+import type { ParametricScene } from '@ifc-lite/ifcx';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { toast } from '../../components/ui/toast.js';
 import { layerStackEntry } from '../../lib/layers/stack.js';
+import { loadedSources } from '../../lib/param-draft/loaded-source.js';
 import { useViewerStore } from '../../store/index.js';
 import type { LayerStackEntry } from '../../store/slices/layerStackSlice.js';
 import { withIfcxParamEvaluation } from './ifcxParamEvaluation.js';
@@ -24,6 +26,8 @@ import { ifcxLoadProgress, ifcxViewerPayload, type ViewerModelPayload } from './
 export interface IfcxDataStore extends IfcDataStore {
   schemaVersion: 'IFC5';
   productPaths?: ReadonlyMap<string, number>;
+  /** The parametric occurrences of the file, for the parameter panel. */
+  parametric?: ParametricScene;
   /** Original buffers for re-composition when adding overlays */
   _federatedBuffers?: Array<{ buffer: ArrayBuffer; name: string }>;
 }
@@ -39,22 +43,23 @@ export async function composeIfcxViewerModel(
   onProgress?: (progress: { phase: string; percent: number }) => void,
   isCurrent?: () => boolean,
 ): Promise<ComposedIfcxPayload> {
+  // Own the input before the first await. The caller can replace or reuse
+  // its list during progress. buildIfcxDataStore retains the composed buffers.
+  const inputs = layers.map(({ buffer, name }) => ({ buffer: buffer.slice(0), name }));
   // Dynamic: keeps the IFCX parser and its imported-geometry kernel out of the eager chunks.
   const { parseFederatedIfcx } = await import('@ifc-lite/ifcx');
   const result = await withIfcxParamEvaluation(
-    (param) => parseFederatedIfcx(layers, { ...param, onProgress: ifcxLoadProgress(onProgress) }),
+    (param) => parseFederatedIfcx(inputs, { ...param, onProgress: ifcxLoadProgress(onProgress) }),
     { isCurrent },
   );
   // A stack may hold only overlays (a single overlay dropped on the Layers
   // panel); it still composes, so empty geometry is not an error here.
-  const payload = ifcxViewerPayload(result, layers[0].buffer, { allowEmptyGeometry: true });
+  const payload = ifcxViewerPayload(result, inputs[0].buffer, { allowEmptyGeometry: true });
   // getLayers() is strongest-first.
   const composed = result.layerStack.getLayers();
-  // Retained for re-composition when an overlay is added later.
-  Object.assign(payload.dataStore, {
-    _federatedBuffers: layers.map((b) => ({ buffer: b.buffer.slice(0), name: b.name })),
-  } satisfies Partial<IfcxDataStore>);
-  return { ...payload, layerStack: [...composed].reverse().map((layer) => layerStackEntry(layer)) };
+  const layerStack = [...composed].reverse().map((layer) => layerStackEntry(layer));
+  loadedSources.set(payload.dataStore, { kind: 'stack', files: layerStack.map(entry => entry.file) });
+  return { ...payload, layerStack };
 }
 
 /**

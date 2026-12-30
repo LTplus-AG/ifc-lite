@@ -67,6 +67,44 @@ const result = IfcWall.safeParse({
 // result.error: IfcWall.CorrectPredefinedType (USERDEFINED needs an ObjectType)
 ```
 
+## Verified engine (Node: Linux x64 native, macOS/Windows via Docker)
+
+`@ifc-lite/validate/rattle` runs the formally verified Rattle programs on a file. They are not bundled in this package:
+
+- **Linux x64 (native):** pass `binDir`, set `IFC_LITE_RATTLE_BIN`, install the optional `@ifc-lite/rattle-linux-x64` package (not published to npm yet), or download and verify a release into `~/.cache/ifc-lite/rattle-bin` with `installRattleBinaries({ releaseUrl, expectedSha256 })`.
+- **macOS & Windows (container transport):** pass `dockerImage` (or set `IFC_LITE_RATTLE_DOCKER`, e.g. `ghcr.io/ltplus-ag/ifc-lite-rattle:latest`) to execute the exact same static Linux x86-64 binaries inside `docker run --rm -i --network=none --read-only --platform=linux/amd64`.
+- **Checksum pinning:** pass `verifySums` (path or bytes of `SHA256SUMS`) or call `verifyRattleManifest(binDir, sha256sumsText)` to refuse tampered or mismatched binaries and bundles before execution.
+
+The package's other entries never import `./rattle`, so browsers and Workers stay free of Node built-ins.
+
+```ts
+import { readFile } from 'node:fs/promises';
+import { compareWithJsValidator, locateRattleBinaries, validateWithRattle } from '@ifc-lite/validate/rattle';
+
+const source = await readFile('model.ifc');
+const engine = locateRattleBinaries();
+if (engine.available) {
+  const report = await validateWithRattle(source);
+  console.log(report.valid, report.attestation.transport, report.attestation.sourceSha256, report.attestation.notCovered);
+  const { agrees, onlyJs, onlyRattle } = await compareWithJsValidator(source);
+  console.log(agrees, onlyJs, onlyRattle);
+} else {
+  // On macOS/Windows, run the same verified Linux x64 binaries in Docker:
+  const report = await validateWithRattle(source, { dockerImage: 'ghcr.io/ltplus-ag/ifc-lite-rattle:latest' });
+  console.log(report.valid, report.attestation.transport, report.attestation.dockerImage);
+}
+```
+
+The report is a `ValidationReport` whose findings also carry the deciding `check` and a `span` of byte offsets. The programs check syntax, ids and references, the field ledger (counts, mandatory and derived attributes, sign rules, GlobalId form), `IfcShapeModel.WR11`, `INVERSE` and `UNIQUE` rules, `IfcSingleProjectInstance` and local placement chains.
+
+Two optional programs add more for IFC4 and IFC4X3. `ifc-where` evaluates the entity `WHERE` rules that have a compiled program (651 of 652 in IFC4, 752 of 752 in IFC4X3) and needs `ifc4.wherebin` with `ifc4.where.json`, or the `ifc4x3` pair, beside the programs. `ifc-type` checks every attribute value against its declared type, including reference targets, enumerations, `SELECT` values and aggregates, and needs `ifc4.typebin` or `ifc4x3.typebin`. Without them the other checks still run, the attestation marks `entity-where` or `attribute-type` as `not-installed`, and `notCovered` names the gap. A rule that two programs decide is reported once. `attestation.whereFailures` and `typeFailures` count before that merge.
+
+A valid report says nothing about the rule families in `attestation.notCovered`. For IFC2X3 pass `expressSchema: 'IFC2X3_TC1.exp'`; WR11, `INVERSE`, `UNIQUE`, entity `WHERE` rules and attribute types are not covered there.
+
+`ifc-certify` decides everything in one process and is used when it is installed. It gives no report at all for some files, for example when a representation map lacks its representation. The single-check programs then decide the remaining checks if they are installed too.
+
+The proofs cover each program from input bytes to report. Starting the programs, mapping rule numbers to names and naming the record behind a placement error is ordinary TypeScript. `compareWithJsValidator` tests that mapping against the generated validator.
+
 ## Regenerate
 
 ```bash

@@ -18,8 +18,7 @@
  *   python-api    (docs/api/python.md)      — the rust/python/README.md body
  *   cli-commands  (docs/guide/cli.md)       — command summary parsed from
  *                                             the CLI HELP text
- *   perf-numbers  (docs/guide/performance.md) — benchmark numbers stamped
- *                                             from the committed baseline
+ *   perf-numbers  (docs/guide/performance.md) — one verified CI viewer run
  *   landing-bench (apps/landing/src/content/bench-rows.html)
  *                                           — cross-engine benchmark rows
  *                                             stamped from the committed
@@ -33,6 +32,7 @@
  *   node scripts/docs/generate-docs-sections.mjs --check   # verify, diff + exit 1 if stale
  */
 
+import { viewerFacts } from './viewer-ci.mjs';
 import { readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -79,11 +79,6 @@ function headingsOf(markdown) {
     if (m) headings.push(m[1]);
   }
   return headings;
-}
-
-/** 12345 -> "12,345" */
-function thousands(n) {
-  return n.toLocaleString('en-US');
 }
 
 /* --------------------------------------------------------------------- */
@@ -190,42 +185,27 @@ function genCliCommands() {
   return ['| Command | Description |', '|---------|-------------|', ...rows].join('\n');
 }
 
-/** perf-numbers: benchmark table stamped from the committed baseline. */
 function genPerfNumbers() {
-  const baselinePath = join(ROOT, 'tests', 'benchmark', 'baseline.json');
-  const baseline = JSON.parse(readFileSync(baselinePath, 'utf-8'));
-
-  const mb = (v) => (typeof v === 'number' ? `${v.toFixed(1)} MB` : '-');
-  const secs = (ms) => (typeof ms === 'number' ? `${(ms / 1000).toFixed(1)} s` : '-');
-  const count = (v) => (typeof v === 'number' ? thousands(v) : '-');
-  const label = (name) => name.replace(/\.ifc$/i, '');
-  const date = (ts) => (ts ? ts.slice(0, 10) : '-');
-
-  // Largest file first: the table reads as a "small -> huge" stress ramp.
-  const entries = Object.entries(baseline).sort(
-    ([, a], [, b]) => (a.metrics?.fileSizeMB ?? 0) - (b.metrics?.fileSizeMB ?? 0),
-  );
-
-  const rows = entries.map(([name, entry]) => {
-    const m = entry.metrics ?? {};
-    return `| ${label(name)} | ${mb(m.fileSizeMB)} | ${count(m.entityCount)} | ${count(m.totalMeshes)} | ${secs(m.totalWallClockMs)} | ${date(entry.timestamp)} |`;
-  });
-
-  const table = [
-    '| Model | File size | Entities | Meshes | Total load | Recorded |',
-    '|-------|-----------|----------|--------|-----------|----------|',
-    ...rows,
+  const snapshot = JSON.parse(readFileSync(join(ROOT, 'apps/landing/viewer-ci.json'), 'utf8'));
+  const f = viewerFacts(snapshot);
+  // Recheck coverage when the baseline changes. Never borrow its timing values.
+  const baseline = JSON.parse(readFileSync(join(ROOT, 'tests', 'benchmark', 'baseline.json'), 'utf8'));
+  for (const [name, row] of Object.entries(snapshot.models)) {
+    if (row.metrics.totalMeshes !== baseline[name]?.metrics.totalMeshes) {
+      throw new Error(`Viewer coverage changed for ${name}. Verify the model before publishing.`);
+    }
+  }
+  const row = (name, key) =>
+    `| ${name} | ${f[key + '.size']} MiB | ${f[key + '.meshes']} | **${f[key + '.first']} ms** | ${f[key + '.load']} s |`;
+  return [
+    '| Model | Size | Meshes | First geometry | Total load |',
+    '|-------|-----:|-------:|---------------:|-----------:|',
+    row('FZK-Haus', 'house'),
+    row('Snowdon Towers (structural)', 'tower'),
+    '',
+    `[CI run on main at ${f['viewer.commit']}](${f['viewer.source']}) · ${f['viewer.recorded']}. ` +
+      'One production build in headless Chrome with SwiftShader on Ubuntu. Timings vary by machine and model.',
   ].join('\n');
-
-  const note =
-    'Source: `tests/benchmark/baseline.json`, the committed viewer-benchmark ' +
-    'regression baseline. Rows recorded on 2026-07-01 come from the CI runner ' +
-    '(GitHub Actions `ubuntu-latest`, headless Chrome + SwiftShader, production ' +
-    'build); earlier rows are reference runs on faster local hardware, so the ' +
-    'two groups are not directly comparable. Refresh with `pnpm docs:generate` ' +
-    'after recording a new baseline.';
-
-  return `${table}\n\n${note}`;
 }
 
 /* --------------------------------------------------------------------- */

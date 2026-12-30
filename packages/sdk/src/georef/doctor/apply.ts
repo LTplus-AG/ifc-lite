@@ -70,11 +70,11 @@ export function applyGeorefFixPlan(target: FixTarget, plan: GeorefFixPlan): Geor
   if (site) target.validateSite(site);
   const writes: GeorefFixResult['writes'] = [];
   if (via) {
-    const input = { ...(Object.keys(crs).length ? { ProjectedCRS: crs } : {}), ...(Object.keys(mc).length ? { MapConversion: mc } : {}) };
+    const input: GeoreferencingUpdateInput = { ...(Object.keys(crs).length ? { ProjectedCRS: crs } : {}), ...(Object.keys(mc).length ? { MapConversion: mc } : {}) };
     // May lack a group: the write API names what is missing and refuses before it writes.
     const result = via === 'georef.set'
-      ? target.write({ action: 'set', input: input as unknown as GeoreferencingSetInput })
-      : target.write({ action: 'update', input: input as GeoreferencingUpdateInput });
+      ? target.write({ action: 'set', input: input as GeoreferencingSetInput })
+      : target.write({ action: 'update', input });
     writes.push({ via, notes: result.notes });
   }
   if (site) {

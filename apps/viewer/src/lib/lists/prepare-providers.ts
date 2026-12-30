@@ -11,10 +11,14 @@ import { zoneVolumeSiScale } from '../units/zone-volume-scale';
 import { readSceneTriangleCounts } from '@/hooks/useSceneTriangleCounts';
 import { modelTrianglesReady } from '../model-triangle-counts';
 import { getLegacyMutationView } from '@/sdk/adapters/model-compat';
+import { hasPendingSceneDrains } from '@/lib/zones/scene-drain-state';
+import { storedFlatRenderBox } from '@/lib/geometry-backing/stored-flat-evidence';
+import { peekViewerStore } from '@/store/viewerStoreHandle';
 
 export type ListProviderState = Pick<ViewerState,
   'models' | 'ifcDataStore' | 'geometryResult' | 'zoneSets' | 'zoneAssignments' |
-  'zoneApportionment' | 'toGlobalId' | 'mutationViews'>;
+  'zoneApportionment' | 'toGlobalId' | 'mutationViews'>
+  & Partial<Pick<ViewerState, 'pendingMeshEdits' | 'pendingMeshRemovals' | 'pendingMeshTranslations' | 'pendingMeshRotations'>>;
 
 /** The provider inputs are explicit so document export does not depend on mounted panels. */
 export function prepareListProviders(state: ListProviderState, renderFrame: RenderFrameOffsets) {
@@ -30,13 +34,18 @@ export function prepareListProviders(state: ListProviderState, renderFrame: Rend
     modelUnits.set(modelId, units);
     const toGlobalId = (expressId: number) => state.toGlobalId(modelId, expressId);
     const zoneContext = {
-      zoneSets: state.zoneSets, zoneAssignments: state.zoneAssignments, apportionment: state.zoneApportionment,
+      zoneSets: state.zoneSets, zoneAssignments: state.zoneAssignments,
+      apportionment: hasPendingSceneDrains(state) ? undefined : state.zoneApportionment,
       volumeSiScale: store.source.length > 0 ? zoneVolumeSiScale(units) : 1, toGlobalId,
       getTriangleCount: (expressId: number) => {
         const counts = readSceneTriangleCounts();
         return counts && modelTrianglesReady(state, modelId, counts) ? counts.get(toGlobalId(expressId)) ?? 0 : null;
       },
-      getWorldPosition: makeWorldPositionGetter(store, geometry, renderFrame, toGlobalId),
+      getWorldPosition: makeWorldPositionGetter(store, geometry, renderFrame, toGlobalId, (globalId) => {
+        // The live store, as for the meshes: a deleted element, or a model turned since, has no place in the stored copy.
+        const live = peekViewerStore()?.getState();
+        return live?.models.get(modelId)?.ifcDataStore === store ? storedFlatRenderBox(live, modelId, globalId) : undefined;
+      }),
     };
     const provider = createProjectUnitListDataProvider(store, name, zoneContext, view);
     const { getPropertySets, getQuantitySets } = provider;

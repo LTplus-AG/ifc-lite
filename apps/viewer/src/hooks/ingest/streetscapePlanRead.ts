@@ -25,7 +25,7 @@ const KINDS = {
   bag: ['building'], bgt: ['road', 'water', 'bridge', 'tree'], helsinki: ['road', 'building'],
   france: ['road', 'water', 'tree'], berlin: ['road', 'water', 'bridge', 'tree'], vienna: ['tree'],
 } as const satisfies Record<StreetscapeQuery['provider'], readonly PlanKind[]>;
-const FALLBACK_KINDS = ['road', 'water', 'bridge', 'tree', 'vegetation'] as const;
+const FALLBACK_KINDS = ['road', 'water', 'bridge', 'tree', 'vegetation', 'rail'] as const;
 
 type SourcePoint = readonly [number, number] | readonly [number, number, number];
 type SourceGeometry = { type: 'Point'; coordinates: SourcePoint }
@@ -34,7 +34,7 @@ type SourceGeometry = { type: 'Point'; coordinates: SourcePoint }
   | { type: 'MultiPolygon'; coordinates: readonly (readonly (readonly SourcePoint[])[])[] };
 
 interface SourceLayer extends Pick<StreetscapeLayer, 'kind' | 'status' | 'reasons' | 'attribution'> {
-  features: readonly { id: string; geometry: SourceGeometry; outline?: readonly (readonly SourcePoint[])[] }[];
+  features: readonly { id: string; geometry: SourceGeometry; outline?: readonly (readonly SourcePoint[])[]; onGround?: boolean }[];
 }
 
 function pointCount(geometry: SourceGeometry): number {
@@ -83,12 +83,13 @@ async function planLayer({ features: source, ...layer }: SourceLayer, placed?: P
   };
   const features: StreetscapeFeature[] = [];
   let remaining = MAX_LAYER_POINTS, oversized = 0, misplaced = 0;
-  for (const { id, geometry, outline } of source) {
+  for (const { id, geometry, outline, onGround } of source) {
     const points = pointCount(geometry);
     if (points > remaining) { oversized++; continue; }
     remaining -= points;
     try {
-      features.push({ id, geometry: planGeometry(geometry, toPlan), ...(outline ? { outline: outline.map(line => line.map(toPlan)) } : {}) });
+      features.push({ id, geometry: planGeometry(geometry, toPlan), ...(outline ? { outline: outline.map(line => line.map(toPlan)) } : {}),
+        ...(onGround === undefined ? {} : { onGround }) });
     } catch (error) {
       console.warn('[site-context] Refusing an unprojectable street feature:', error);
       misplaced++;
@@ -107,6 +108,10 @@ async function planLayer({ features: source, ...layer }: SourceLayer, placed?: P
 function unavailable(kind: PlanKind, error: unknown): StreetscapeLayer {
   return { kind, features: [], status: 'unknown', reasons: [error instanceof Error ? error.message : String(error)], attribution: [] };
 }
+
+/** Whether a level stated by a source is the ground's. Nothing is concluded from a missing one. */
+const isGround = (level: unknown, ground: readonly unknown[]): boolean | undefined =>
+  level === null || level === undefined || level === 'unknown' ? undefined : ground.includes(level);
 
 async function serviceLayers({ provider, bounds }: StreetscapeQuery, engine: CrsEngine, signal: AbortSignal): Promise<StreetscapeLayer[]> {
   const epsg = PLAN_SOURCE_EPSG[provider];
@@ -129,7 +134,8 @@ async function serviceLayers({ provider, bounds }: StreetscapeQuery, engine: Crs
           .map(gap => gap.bounds ? `${gap.message} (RD New window ${gap.bounds.join(', ')})` : gap.message);
         return planLayer({
           kind, attribution, reasons, status: reasons.length ? 'partial' : 'received',
-          features: result.features.filter(feature => feature.collection === collection),
+          features: result.features.filter(feature => feature.collection === collection)
+            .map(feature => ({ ...feature, onGround: isGround(feature.grade, ['at-grade']) })),
         }, placed);
       }));
     }
@@ -137,14 +143,17 @@ async function serviceLayers({ provider, bounds }: StreetscapeQuery, engine: Crs
       const { layers } = await fetchFranceStreetscape({ bounds, signal });
       return Promise.all(layers.map(({ kind, source, features, coverage }) => planLayer({
         kind, attribution: source.attribution, reasons: coverage.reasons,
-        status: coverage.status === 'complete' ? 'received' : 'partial', features,
+        status: coverage.status === 'complete' ? 'received' : 'partial',
+        // A ford (« gué ») lies on the ground too.
+        features: features.map(feature => ({ ...feature, onGround: isGround(feature.properties.relativeGroundPosition, ['0', 'Gué ou radier']) })),
       }, placed)));
     }
     case 'berlin': {
       const { features, coverage } = await readBerlinStreetscape({ bounds, signal });
       return Promise.all(KINDS.berlin.map(kind => planLayer({
         kind, attribution, reasons: coverage[kind]?.reasons ?? [], status: coverage[kind]?.status === 'complete' ? 'received' : 'partial',
-        features: features.filter(feature => feature.kind === kind),
+        features: features.filter(feature => feature.kind === kind)
+          .map(feature => ({ ...feature, onGround: isGround(feature.properties.verkehrsebene, [0]) })),
       })));
     }
     case 'vienna': {
@@ -162,20 +171,25 @@ async function serviceLayers({ provider, bounds }: StreetscapeQuery, engine: Crs
 }
 
 /** Asks for the layers nobody has supplied. A fallback without features leaves the service's own result standing. */
-async function withFallback(layers: StreetscapeLayer[], { bounds, limitedRadius }: StreetscapeWorkerRequest['fallback']): Promise<StreetscapeLayer[]> {
+async function withFallback(layers: StreetscapeLayer[], { bounds, limitedRadius }: StreetscapeWorkerRequest['fallback']): Promise<Omit<StreetscapePlan, 'bounds'>> {
   const missing = FALLBACK_KINDS.filter(kind => !layers.some(layer => layer.kind === kind && layer.features.length > 0));
-  if (!missing.length) return layers;
+  const roads = layers.find(layer => layer.kind === 'road')?.features ?? [];
+  const lacksGround = roads.length > 0 && roads.every(road => road.onGround === undefined);
+  if (!missing.length && !lacksGround) return { layers };
+  let groundRoads: StreetscapeLayer | undefined;
   const own = new Map<PlanKind, StreetscapeLayer>(layers.map(layer => [layer.kind, layer]));
   try {
-    const result = await readOsmStreetscape({ bounds, layers: missing });
+    const result = await readOsmStreetscape({ bounds, layers: lacksGround ? [...missing, 'road'] : missing });
     for (const { kind, status } of result.coverage) {
       const before = own.get(kind);
       const layer = await planLayer({
         kind, status, attribution: streetscapeCredits('osm', bounds),
-        features: result.features.filter(feature => feature.kind === kind),
+        // OpenStreetMap marks what is not on the ground, so an unmarked road is.
+        features: result.features.filter(feature => feature.kind === kind).map(feature => ({ ...feature, onGround: feature.grade === 'unknown' })),
         reasons: [...before?.reasons ?? [], ...result.gaps.map(gap => gap.message)],
       });
-      if (!before || layer.features.length) own.set(kind, withQueryLimit(layer, limitedRadius));
+      if (kind === 'road' && lacksGround) groundRoads = layer.features.length ? withQueryLimit(layer, limitedRadius) : undefined;
+      else if (!before || layer.features.length) own.set(kind, withQueryLimit(layer, limitedRadius));
     }
   } catch (error) {
     console.warn('[site-context] OpenFreeMap could not be read:', error);
@@ -184,7 +198,7 @@ async function withFallback(layers: StreetscapeLayer[], { bounds, limitedRadius 
       own.set(kind, before ? { ...before, reasons: [...before.reasons, ...failure.reasons] } : failure);
     }
   }
-  return [...own.values()];
+  return { layers: [...own.values()], ...(groundRoads ? { groundRoads } : {}) };
 }
 
 /** Everything that finished in time; a service that fails or hangs costs its own layers only. */
@@ -198,5 +212,5 @@ export async function readPlanLayers({ bounds, sources, fallback }: StreetscapeW
       return KINDS[query.provider].map(kind => unavailable(kind, error));
     }
   }));
-  return { bounds, layers: await withFallback(selectStreetLayers(candidates.flat()), fallback) };
+  return { bounds, ...await withFallback(selectStreetLayers(candidates.flat()), fallback) };
 }

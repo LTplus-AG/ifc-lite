@@ -62,6 +62,7 @@ export type BulkAction =
        * does not declare it fails the run instead of being skipped.
        */
       attribute: string;
+      /** New value; pass `'$'` to clear an optional attribute to STEP unset (`$`). */
       value: string;
     }
   | {
@@ -109,6 +110,8 @@ export class BulkQueryEngine {
   private strings: { get(idx: number): string } | null;
   /** expressId → array index lookup, built once to avoid O(n) scans */
   private expressIdIndex: Map<number, number>;
+  /** True if entities.expressId contains duplicate IDs (first-occurrence order differs from last-row index). */
+  private hasDuplicateSourceIds = false;
   /** See mutation-guard.ts: consulted once by `applyAction`, opt-in. */
   private canEdit: MutationGuard | undefined;
   /** The model's declared schema, which decides the attributes SET_ATTRIBUTE may write. */
@@ -137,7 +140,9 @@ export class BulkQueryEngine {
     this.expressIdIndex = new Map<number, number>();
     // @raw-entity-enumeration-ok source rows build an expressId-to-slot lookup; effectiveBulkCandidates applies the mutation view
     for (let i = 0; i < entities.count; i++) {
-      this.expressIdIndex.set(entities.expressId[i], i);
+      const id = entities.expressId[i];
+      if (this.expressIdIndex.has(id)) this.hasDuplicateSourceIds = true;
+      this.expressIdIndex.set(id, i);
     }
   }
 
@@ -147,7 +152,13 @@ export class BulkQueryEngine {
   select(criteria: SelectionCriteria): number[] {
     // The session's effective entities (#5196, #5249): tombstones out,
     // creations in, a retyped entity under its new class.
-    let candidates = effectiveBulkCandidates(this.entities, this.expressIdIndex, this.mutationView, criteria.entityTypes);
+    let candidates = effectiveBulkCandidates(
+      this.entities,
+      this.expressIdIndex,
+      this.mutationView,
+      criteria.entityTypes,
+      this.hasDuplicateSourceIds ? undefined : criteria.expressIds,
+    );
 
     // @raw-entity-enumeration-ok these source buckets are consumed only for an unchanged session; a live resolver replaces them for edited sessions
     for (const [ids, bucket] of [

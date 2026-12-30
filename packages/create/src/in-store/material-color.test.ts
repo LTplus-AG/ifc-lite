@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { stepString } from '@ifc-lite/data';
 import { StepExporter } from '@ifc-lite/export';
-import { iterateEffectiveEntityIds, MutablePropertyView, restoreOverlay, snapshotOverlay, StoreEditor } from '@ifc-lite/mutations';
+import { iterateEffectiveEntityIds, MutablePropertyView, recordCompoundMutation, restoreOverlay, snapshotOverlay, StoreEditor, undoRecordedMutationOperations } from '@ifc-lite/mutations';
 import { EntityExtractor } from '@ifc-lite/parser';
 import { appearance, fixture, glassFixture, open } from './material-color.oracle.js';
 import { emitMaterialAppearance } from './material-appearance.js';
@@ -551,13 +551,32 @@ ${secondLayer}`);
     expect(reopened.getEntity(surfaceStyleId)).toBeNull();
   });
 
-  it('#13360 round 2 finding R1 refuses a named Styles list exported as text', async () => {
-    const { editor, store, save } = await fixture('IFC4');
-    editor.setAttribute(25, 'Styles', '(#27,#28)');
+  it('#13360 R1 / #15337 recolours a named Styles list without losing the curve style', async () => {
+    const { editor, store, view, save } = await fixture('IFC4', `
+#40=IFCCURVESTYLE('Replacement',$,$,#30,$);
+#41=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#42));
+#42=IFCSTYLEDITEM($,(#27,#28),'Tile');`);
+    // Give Tile its own item so the named edit applies only to Brick.
+    editor.setPositionalAttribute(23, 2, ['#41']);
+    editor.setAttribute(25, 'Styles', '(#27,#40)');
     const before = save();
-    expect((await open(before)).store.getEntity(25)?.attributes[1]).toBe('(#27,#28)');
-    expect(() => setMaterialColorInStore(editor, store, 20, '#abc')).toThrow(/reference list/);
+    expect((await open(before)).store.getEntity(25)?.attributes[1]).toEqual([27, 40]);
+    recordCompoundMutation(view, draft => setMaterialColorInStore(new StoreEditor(store, draft), store, 20, '#0f0'));
+    const edited = (await open(save())).store;
+    expect(appearance(edited, 20).rgb).toEqual([0, 1, 0]);
+    expect(appearance(edited, 20).styles).toContain(40);
+    expect(appearance(edited, 20).styles).not.toContain(28);
+    expect(appearance(edited, 21).styles).toEqual([27, 28]);
+    undoRecordedMutationOperations(view, 1, () => { throw new Error('Expected one compound recolour'); });
     expect(save()).toEqual(before);
+  });
+
+  it('#15337 refuses malformed named Styles with a warning and retains the source list', async () => {
+    const { editor, store, view } = await fixture('IFC4');
+    editor.setAttribute(25, 'Styles', '(#27,bad)');
+    const { content, stats } = new StepExporter(store, view).export({ schema: 'IFC4' });
+    expect(stats.warnings).toContainEqual(expect.stringMatching(/#25: attribute Styles not written .*reference list/));
+    expect((await open(content)).store.getEntity(25)?.attributes[1]).toEqual([27, 28]);
   });
 
   it('save() stays byte-identical when the clock ticks between exports (b-1045)', async () => {
@@ -996,10 +1015,20 @@ END-ISO-10303-21;`;
   });
 
   it('#13360 review round 4 finding 4b drops non-IfcColourRgb refs and bare slot-7 numbers in renderingSelect', async () => {
-    const { editor, store, save } = await glassFixture('IFC4');
-    editor.setPositionalAttribute(46, 7, 5);
-    editor.setPositionalAttribute(46, 2, '#5');
-    setMaterialColorInStore(editor, store, 40, '#abc');
+    // Author the malformed slot-7 bare number in source STEP directly: #14996 refuses invalid positional SELECT overrides on edit.
+    const { editor, view, store, save } = await fixture('IFC4', `
+#40=IFCMATERIAL('Glass',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#45),$);
+#45=IFCSURFACESTYLE('Glazing',.POSITIVE.,(#46));
+#46=IFCSURFACESTYLERENDERING(#30,0.7,#5,$,$,$,#30,5,.GLASS.);`);
+    const { surfaceStyleId } = setMaterialColorInStore(editor, store, 40, '#abc');
+    const [renderingRef] = view.getNewEntity(surfaceStyleId)!.attributes[2] as string[];
+    const createdRendering = view.getNewEntity(Number(renderingRef.slice(1)))!;
+    expect(createdRendering.attributes[2]).toBeNull();
+    expect(createdRendering.attributes[6]).toBe('#30');
+    expect(createdRendering.attributes[7]).toBeNull();
     const reopened = (await open(save())).store;
     const { shading } = appearance(reopened, 40);
     expect(shading.attributes[2]).toBeNull();
@@ -1008,20 +1037,40 @@ END-ISO-10303-21;`;
   });
 
   it('#13360 mutant M5a drops an IfcColourRgb reference in SpecularHighlight slot 7 (PRRT_kwDOQ3UF-87Dj5yS)', async () => {
-    const { editor, store, save } = await glassFixture('IFC4');
-    const highlightRgb = editor.addEntity('IfcColourRgb', [null, 0.2, 0.4, 0.6]).expressId;
-    expect(highlightRgb).not.toBe(30);
-    editor.setPositionalAttribute(46, 7, `#${highlightRgb}`);
-    setMaterialColorInStore(editor, store, 40, '#abc');
+    // Author the malformed slot-7 IfcColourRgb reference in source STEP directly and check the created overlay before StepExporter runs.
+    const { editor, view, store, save } = await fixture('IFC4', `
+#40=IFCMATERIAL('Glass',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#45),$);
+#45=IFCSURFACESTYLE('Glazing',.POSITIVE.,(#46));
+#46=IFCSURFACESTYLERENDERING(#30,0.7,IFCNORMALISEDRATIOMEASURE(0.8),$,$,$,#30,#47,.GLASS.);
+#47=IFCCOLOURRGB($,0.2,0.4,0.6);`);
+    const { surfaceStyleId } = setMaterialColorInStore(editor, store, 40, '#abc');
+    const [renderingRef] = view.getNewEntity(surfaceStyleId)!.attributes[2] as string[];
+    const createdRendering = view.getNewEntity(Number(renderingRef.slice(1)))!;
+    expect(createdRendering.attributes[6]).toBe('#30');
+    expect(createdRendering.attributes[7]).toBeNull();
     const reopened = (await open(save())).store;
     const { shading } = appearance(reopened, 40);
     expect(shading.attributes[6]).toBe(30);
     expect(shading.attributes[7]).toBeNull();
   });
 
+  it('#14996 preserves original SpecularHighlight when a rejected bare number or ref edit targets slot 7', async () => {
+    for (const bad of [9, '#30'] as const) {
+      const { editor, store, save } = await glassFixture('IFC4');
+      editor.setPositionalAttribute(46, 7, bad);
+      const before = appearance((await open(save())).store, 40).shading.attributes[7];
+      expect(before).toEqual(['IFCSPECULAREXPONENT', 5]);
+      setMaterialColorInStore(editor, store, 40, '#abc');
+      expect(appearance((await open(save())).store, 40).shading.attributes[7]).toEqual(['IFCSPECULAREXPONENT', 5]);
+    }
+  });
+
   it('#13360 code review round 6 finding 3 refuses an unwritable created rendering instead of losing SELECT factors', async () => {
     const { editor, store, view } = await glassFixture('IFC4');
-    const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, 1, '.0.']).expressId;
+    const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, 1, null, null, null, null, null, '.0.']).expressId;
     editor.setAttribute(rendering, 'Transparency', '0.4');
     editor.setPositionalAttribute(45, 2, [`#${rendering}`]);
     const state = () => [
@@ -1039,16 +1088,20 @@ END-ISO-10303-21;`;
       "#53=IFCMATERIAL('Other',$,$);",
       '#54=IFCMATERIALDEFINITIONREPRESENTATION(.0.,$,(#55),#53);',
       "#55=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#52));",
+      "#56=IFCMATERIAL('Kept',$,$);",
+      '#57=IFCMATERIALDEFINITIONREPRESENTATION(.0.,$,(#24),#56);',
     ].join('\n'));
-    editor.setAttribute(52, 'Name', 'Renamed');
-    editor.setAttribute(54, 'Name', 'Renamed');
+    for (const id of [52, 54, 57]) editor.setAttribute(id, 'Name', 'Renamed');
     expect(applyStylesInStore(editor, store, [])).toEqual([]);
     setMaterialColorInStore(editor, store, 20, '#0f0');
     const reopened = (await open(save())).store;
     expect(appearance(reopened, 20).rgb).toEqual([0, 1, 0]);
     expect(appearance(reopened, 21).rgb).toEqual([1, 0, 0]);
-    expect(reopened.getEntity(52)).toBeNull();
-    expect(reopened.getEntity(54)?.attributes[0]).toBe('.0.');
+    // The unreadable style #52 is withheld. It was the only item of #55, and #55 the only representation of #54 (#15065).
+    for (const id of [52, 54, 55]) expect(reopened.getEntity(id), `#${id}`).toBeNull();
+    expect(reopened.getEntity(53)?.attributes[0]).toBe('Other');
+    // An unreadable definition that loses nothing stays as the file wrote it, without the rename.
+    expect(reopened.getEntity(57)?.attributes[0]).toBe('.0.');
   });
 
   it('#13360 code review round 11 finding 1 refuses recolouring when the target definition or layer source record does not scan', async () => {

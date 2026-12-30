@@ -27,7 +27,9 @@ If any step fails the host rolls back: the previously-active flavor's state is r
 
 ## The status-bar chip
 
-The status bar at the bottom of the viewer shows a small palette icon with the active flavor's name (or **Default** when none is active). Click it to open the **Flavors dialog**.
+When a profile other than **Default** is active, the status bar at the bottom of the viewer shows a small palette icon with its name. Click it to open the **Flavors dialog**, titled **Profiles** in the viewer.
+
+With **Default** active there is no chip. Open the dialog with **Manage profiles…** in the command palette, **Profiles** on the ribbon's Author tab, or the profile button in the Extensions panel. All of these require the **Extensions** feature, which a deployment can switch off.
 
 !!! info "Visual reference"
     The chip appears in the status bar at the bottom-right of the viewer
@@ -50,8 +52,7 @@ Header actions:
 
 | Button | What it does |
 |--------|-------------|
-| **Save current as profile** | Create a flavor from the current viewer state (lenses, clash rules) and activate it |
-| **New profile** | Create an empty flavor and activate it |
+| **Save current as profile** / **New profile** | Name a new flavor and activate it. The label is **Save current as profile** when the viewer holds custom or edited lenses, **New profile** otherwise. The name field's **snapshot** / **empty** toggle chooses between capturing the current state (lenses, clash rules, enabled extensions, sidebar layout) and starting empty |
 | **Import** | Load a `.iflv` file → preview screen |
 | **Reset** | Create / restore the baseline flavor with no extensions or overrides |
 
@@ -78,7 +79,7 @@ What goes into the export:
 
 ### Import
 
-Click **Import** in the header (or drop a `.iflv` on the dialog). The viewer:
+Click **Import** in the header and choose a `.iflv` file. The viewer:
 
 1. Decompresses the envelope, verifies the magic + version, runs the flavor through the validator.
 2. Shows a **preview**: name, id, description, content counts.
@@ -101,7 +102,7 @@ The preview screen also surfaces any embedded summary the exporter wrote (a free
 
 The merge dialog implements a **three-way merge** between:
 
-- **base** — the stored ancestor (whichever flavor in your library has the same id as the incoming one, if any; otherwise falls back to your active flavor for a two-way compare)
+- **base** — the stored ancestor (whichever flavor in your library has the same id as the incoming one, if any; otherwise an empty baseline, so the incoming and active flavors are compared directly)
 - **theirs** — the incoming `.iflv` you just imported
 - **ours** — your currently-active flavor
 
@@ -116,7 +117,9 @@ For each conflict you pick a winner: theirs, ours, or base. Conflict kinds:
 | `keybinding` | Same command + key pair, different definition | Ours |
 | `setting` | Same key, both sides diverged from base | Ours (a side that matches base loses automatically without a conflict) |
 
-For each conflict, the dialog renders a 3-cell (or 2-cell when no base is available) chooser. Pick **Theirs** / **Ours** / **Base** per row, then click **Save merged flavor**.
+For each conflict, the dialog renders a 3-cell (or 2-cell when no base is available) chooser. Pick **Theirs** / **Ours** / **Base** per row, then click **Save merged profile**.
+
+Layout and the prompt overlay never appear as conflicts. The incoming layout is used, except that yours is kept when only your active flavor has layout state. If both flavors have different overlay text, the merged overlay contains yours followed by the incoming one.
 
 The merged result is saved under a fresh id (`<their-id>.merge-<ts>`) so neither input is overwritten silently. You can activate it after the dialog closes.
 

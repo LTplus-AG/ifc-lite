@@ -21,7 +21,7 @@ export function createRoofIn(store: ModellingStore, modelId: string, storeyExpre
   try {
     entityId = recordResolvedModellingCommit(store, target, draft =>
       addOrdinaryElementInStore(draft, editor => {
-        ensureStoreyPlacement(target.dataStore, editor, storeyExpressId);
+        ensureStoreyPlacement(target.dataStore, editor, storeyExpressId, store.getState().models.get(modelId));
         return resolveSpatialAnchor(target.dataStore, storeyExpressId, editor.getMutationView());
       }, element), undefined, true,
     (id, view) => mirrorNewRoofDefinition(store, modelId, id, view));

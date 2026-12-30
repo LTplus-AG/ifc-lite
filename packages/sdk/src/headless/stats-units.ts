@@ -204,7 +204,7 @@ export function createProjectUnitsResolver(rawBim: RelatedBim, store: IfcDataSto
     if (ownerId === undefined) return defaultUnits;
     let units = byProject.get(ownerId);
     if (!units) {
-      units = extractProjectUnits(store.source, store.entityIndex, ownerId);
+      units = extractProjectUnits(store.source, store.entityIndex, ownerId).withFileUnits(defaultUnits);
       byProject.set(ownerId, units);
     }
     return units;

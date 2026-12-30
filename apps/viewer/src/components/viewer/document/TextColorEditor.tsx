@@ -4,6 +4,7 @@
 
 import { useTranslation } from '@/i18n';
 import { OptionalColorPicker } from './OptionalColorPicker';
+import { PRINT_PAPER } from '@/lib/print-colors';
 import { TEXT_STYLES } from '@/lib/document/compose';
 import type { TextBlock } from '@/lib/document/types';
 
@@ -16,7 +17,7 @@ export function TextColorEditor({ block, onChange }: { block: TextBlock; onChang
       const label = t(key === 'textColor' ? 'document.block.textColorLabel' : 'document.block.backgroundColorLabel');
       return <OptionalColorPicker key={key} label={label}
         resetLabel={t(key === 'textColor' ? 'document.block.textColorReset' : 'document.block.backgroundColorReset')}
-        value={block[key]} defaultValue={key === 'textColor' ? `#${gray.repeat(3)}` : '#ffffff'}
+        value={block[key]} defaultValue={key === 'textColor' ? `#${gray.repeat(3)}` : PRINT_PAPER}
         onChange={(value) => onChange({ ...block, [key]: value })} />;
     })}
   </div>;

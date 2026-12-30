@@ -10,6 +10,8 @@
 export class StringTable {
   private strings: string[] = [''];
   private index: Map<string, number> | undefined = new Map([['', 0]]);
+  /** Every slot of a text held more than once, first slot first. Only a restored table can hold one. */
+  private aliases: Map<string, number[]> | undefined;
 
   readonly NULL_INDEX = -1;
 
@@ -36,10 +38,10 @@ export class StringTable {
    * Get string by index
    */
   get(idx: number): string {
-    if (idx < 0 || idx >= this.strings.length) {
+    if (!Number.isInteger(idx) || idx < 0 || idx >= this.strings.length) {
       return '';
     }
-    return this.strings[idx];
+    return this.strings[idx] ?? '';
   }
   
   /**
@@ -76,11 +78,37 @@ export class StringTable {
     return this.ensureIndex().get(value) ?? -1;
   }
   
+  /**
+   * Every slot that holds `value`, in ascending order; empty if none does.
+   * `indexOf` answers only the first, but the columns of a restored table may
+   * name any of them (#15631).
+   */
+  slotsOf(value: string): readonly number[] {
+    const first = this.indexOf(value);
+    return first < 0 ? [] : this.aliases?.get(value) ?? [first];
+  }
+
+  /** The rows that `index`, a lookup keyed by slot, holds for `value`, in ascending order whatever slot they name. */
+  rowsOf(index: ReadonlyMap<number, readonly number[]>, value: string): readonly number[] {
+    const slots = this.slotsOf(value);
+    if (slots.length === 1) return index.get(slots[0]) ?? [];
+    return slots.flatMap((slot) => index.get(slot) ?? []).sort((a, b) => a - b);
+  }
+
   private ensureIndex(): Map<string, number> {
     if (this.index) return this.index;
     const index = new Map<string, number>();
     for (let i = 0; i < this.strings.length; i++) {
-      if (!index.has(this.strings[i])) index.set(this.strings[i], i);
+      const text = this.strings[i];
+      const first = index.get(text);
+      if (first === undefined) {
+        index.set(text, i);
+        continue;
+      }
+      this.aliases ??= new Map();
+      const slots = this.aliases.get(text);
+      if (slots) slots.push(i);
+      else this.aliases.set(text, [first, i]);
     }
     this.index = index;
     return index;

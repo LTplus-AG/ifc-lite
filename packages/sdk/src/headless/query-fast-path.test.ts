@@ -305,11 +305,11 @@ ENDSEC;END-ISO-10303-21;`;
     expect(bim.storey({ modelId: 'm', expressId: 10 })?.name).toBe('Ground');
   });
 
-  it('lists a retyped record number as often as the file repeats it', async () => {
+  it('lists a repeated record number once after retyping it (#15456)', async () => {
     const step = buildStepWithPointsAndWalls(0, 0).replace('ENDSEC;\nEND-ISO', "#500=IFCCARTESIANPOINT((0.,0.,0.));\n#500=IFCWALL('0000000000000000000500',$,'W',$,$,$,$,$);\nENDSEC;\nEND-ISO");
     const { backend, bim } = await parseStep(step);
     backend.getOrCreateMutationView().setEntityType(500, 'IfcColumn', null, 'IfcWall');
-    expect(bim.query().refs().filter((r) => r.expressId === 500)).toHaveLength(2);
+    expect(bim.query().refs().filter((r) => r.expressId === 500)).toHaveLength(1);
     expect(bim.query().count()).toBe(bim.query().toArray().length);
   });
 
@@ -323,7 +323,7 @@ ENDSEC;END-ISO-10303-21;`;
     ].join('\n'));
     const { bim } = await parseStep(step);
     const ref = { modelId: 'm', expressId: 500 };
-    expect(bim.storey(ref)?.name).toBe('Level 1');
+    expect(bim.storey(ref)?.name).toBe('Second');
     expect(bim.storey(ref)).toEqual(bim.containedIn(ref));
   });
 

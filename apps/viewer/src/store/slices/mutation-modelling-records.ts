@@ -27,12 +27,13 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { readRelatedLists, removeProductInStore } from '@ifc-lite/create';
 import { createModellingStoreBackendWithoutStoreys, resolveLiveOwnerHistoryId } from '@ifc-lite/sdk';
 import { roomSlotFor } from '@/lib/collab/room-model-target';
-import { noteSentTogether } from '@/lib/collab/sent-edits';
+import { collectRoomTreeMoves } from '@/lib/collab/room-tree-moves.js';
+import { noteSentTogether, sentByUs } from '@/lib/collab/sent-edits';
 import { mirrorStoreOverlayDelta, snapshotOverlay } from '@/sdk/adapters/store-adapter-cost';
 import type { ViewerState } from '../index.js';
 import { withSessionEdits } from '@/lib/effective-entity';
 import { completeEntityRemoval, mayBeDrawn } from './mutation-mesh-stash.js';
-import { markUnmirrored } from './mutation-room-history.js';
+import { markUnmirrored, rememberPublishedEdit, rememberTreeMoves } from './mutation-room-history.js';
 
 // Without the storey methods (#9200): storey edits have their own history path
 // (`store-adapter-storey`), and leaving them out keeps the storey planners off
@@ -166,8 +167,16 @@ export function recordResolvedModellingCommit<T>(
     return result;
   };
   // The room can get the edits before the view has them.
-  const result = noteSentTogether(run);
+  const { result, moves } = collectRoomTreeMoves(() => noteSentTogether(run));
   const written = seen === null ? view.getMutations(cursor) : view.getMutations().filter(m => !seen!.has(m.id));
+  // Record the slots the room accepted from this commit, so that undo and redo publish them too (#14874, #15350).
+  // An earlier session's history must never publish into a new room.
+  if (room && state.collabSession) {
+    for (const mutation of written) {
+      if (mutation.type === 'UPDATE_POSITIONAL_ATTRIBUTE' && sentByUs(view, mutation.id)) rememberPublishedEdit(mutation, state.collabSession);
+    }
+    if (moves.length > 0) rememberTreeMoves(written, state.collabSession, moves);
+  }
   if (!mirror) markUnmirrored(written);
   if (overlayBefore) stashForgottenRecords(store, modelId, written, overlayBefore);
   store.getState().recordMutationBatch(modelId, written, batchId);

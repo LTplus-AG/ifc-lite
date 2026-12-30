@@ -13,14 +13,6 @@ pub(super) enum SplitElevationValidationError {
     Progress(TerrainCdtError),
 }
 
-fn point_on_segment(point: [f64; 2], a: [f64; 2], b: [f64; 2]) -> bool {
-    geometry_predicates::orient2d(a, b, point) == 0.0
-        && point[0] >= a[0].min(b[0])
-        && point[0] <= a[0].max(b[0])
-        && point[1] >= a[1].min(b[1])
-        && point[1] <= a[1].max(b[1])
-}
-
 /// Affine interpolation entails a multiply and an add, so equality is not a
 /// sound comparison even when a producer supplied the mathematically exact
 /// elevation. Keep this limited to a handful of rounding units rather than a
@@ -107,13 +99,18 @@ pub(super) fn validate_split_elevations(
         let (end_northing, end_easting, end_elevation) = vertices[b];
         let start_xy = [start_easting, start_northing];
         let end_xy = [end_easting, end_northing];
+        let east = start_easting.min(end_easting)..=start_easting.max(end_easting);
+        let north = start_northing.min(end_northing)..=start_northing.max(end_northing);
         for (index, &(northing, easting, elevation)) in vertices.iter().enumerate() {
             progress().map_err(SplitElevationValidationError::Progress)?;
-            if index == a || index == b || !point_on_segment([easting, northing], start_xy, end_xy)
-            {
+            if index == a || index == b || !east.contains(&easting) || !north.contains(&northing) {
                 continue;
             }
-            let fraction = segment_fraction([easting, northing], start_xy, end_xy);
+            let point = [easting, northing];
+            if geometry_predicates::orient2d(start_xy, end_xy, point) != 0.0 {
+                continue;
+            }
+            let fraction = segment_fraction(point, start_xy, end_xy);
             let expected = fraction
                 .and_then(|value| interpolate_elevation(start_elevation, end_elevation, value));
             if !expected.is_some_and(|value| {

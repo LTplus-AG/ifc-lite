@@ -2,86 +2,28 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { CompactEntityIndex, getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
+import { getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
 import { type MutablePropertyView } from '@ifc-lite/mutations';
 import { schemaAttributeNames } from './schema-attribute-names.js';
 import { getRealTypedSlots, serializeAttributeSlot } from './attribute-real-slots.js';
 import { collectRefsInByteRange } from './reference-collector.js';
-import { getCompleteEntityIndex, type CompleteEntityIndex, type ExportEntityRef } from './entity-iteration.js';
+import { normalizeScope, sourceReferencersForId, type ClassScope } from './edit-ownership-source.js';
 import { effectiveCreatedRecord, effectiveSourceRecord } from './effective-source-record.js';
 import { retypeArgTokens } from './retype.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { serializeNamedAttribute, serializePositionalOverride } from './step-attribute-serializers.js';
 
-/** Index lookup by id loses earlier duplicates. Keep every occurrence of a
- * matching id, in the same order as the complete scan, even across indexes. */
-function* classRecords(index: CompleteEntityIndex, type: string): Iterable<[number, ExportEntityRef]> {
-  if (index instanceof CompactEntityIndex) {
-    const { expressIds, typeIndices, typeStrings, byteOffsets, byteLengths } = index.getColumns();
-    const matches = typeStrings.map(name => name.toUpperCase() === type);
-    for (let i = 0; i < expressIds.length; i++) {
-      if (!matches[typeIndices[i]]) continue;
-      const id = expressIds[i];
-      // Compact columns are sorted by express id. Emit the whole run once.
-      while (i > 0 && expressIds[i - 1] === id) i--;
-      do {
-        yield [id, { type: typeStrings[typeIndices[i]], byteOffset: byteOffsets[i], byteLength: byteLengths[i] }];
-        i++;
-      } while (i < expressIds.length && expressIds[i] === id);
-      i--;
-    }
-    return;
-  }
-  const ids = new Set<number>();
-  for (const [id, record] of index) if (record.type.toUpperCase() === type) ids.add(id);
-  for (const entry of index) if (ids.has(entry[0])) yield entry;
-}
-
-type Inverse = Map<number, number[]>;
-const sourceReferences = new WeakMap<IfcDataStore, {
-  source: IfcDataStore['source'];
-  primary: IfcDataStore['entityIndex']['byId'];
-  deferred: IfcDataStore['deferredEntityIndex'];
-  size: number;
-  scans: Map<string | undefined, Inverse>;
-}>();
-
-function sourceInverse(store: IfcDataStore, sourceClass?: string): Inverse {
-  const index = getCompleteEntityIndex(store);
-  const type = sourceClass?.toUpperCase();
-  let cache = sourceReferences.get(store);
-  // @raw-entity-enumeration-ok identity only, actual enumeration uses the complete index
-  const primary = store.entityIndex.byId;
-  if (!cache || cache.source !== store.source || cache.primary !== primary
-    || cache.deferred !== store.deferredEntityIndex || cache.size !== index.size) {
-    cache = { source: store.source, primary, deferred: store.deferredEntityIndex, size: index.size, scans: new Map() };
-    sourceReferences.set(store, cache);
-  }
-  const cached = cache.scans.get(type);
-  if (cached) return cached;
-  const inverse: Inverse = new Map();
-  for (const [id, record] of type === undefined ? index : classRecords(index, type)) {
-    for (const ref of new Set(collectRefsInByteRange(store.source, record.byteOffset, record.byteLength))) {
-      if (ref === id) continue;
-      const parents = inverse.get(ref) ?? [];
-      parents.push(id); inverse.set(ref, parents);
-    }
-  }
-  cache.scans.set(type, inverse);
-  return inverse;
-}
-
 type Referencers = (id: number) => readonly number[];
-/** `stores.map(sourceReferencers)` passes an index and the array after the model. */
-const classOnly = (sourceClass: unknown): string | undefined => (typeof sourceClass === 'string' ? sourceClass : undefined);
 
-/** Source-only reverse references, for ids of one exact STEP class. */
-export function sourceReferencers(store: IfcDataStore, sourceClass: string | undefined): Referencers;
+/** Source-only reverse references, for ids of one exact STEP class or of the classes a test accepts.
+ * The test receives the uppercase class name and must always give the same answer for it: its scan is cached by the
+ * function for as long as that function lives. Pass the same function again, as a new one scans again. */
+export function sourceReferencers(store: IfcDataStore, sourceClass: string | ((sourceClass: string) => boolean) | undefined): Referencers;
 /** Source-only reverse references. This form stays last, for `bind`, `Parameters` and `map` callbacks take the last one. */
 export function sourceReferencers(store: IfcDataStore): Referencers;
-export function sourceReferencers(store: IfcDataStore, sourceClass?: string): Referencers {
-  const inverse = sourceInverse(store, classOnly(sourceClass));
-  return (id) => [...(inverse.get(id) ?? [])];
+export function sourceReferencers(store: IfcDataStore, sourceClass?: ClassScope): Referencers {
+  const scope = normalizeScope(sourceClass);
+  return (id) => sourceReferencersForId(store, scope, id);
 }
 
 /**
@@ -89,16 +31,16 @@ export function sourceReferencers(store: IfcDataStore, sourceClass?: string): Re
  * overlay is applied (created records, edited source records and tombstones).
  * The immutable source inverse is cached per model; authored and edited
  * creations are read by indexed reference candidate on demand.
- * Build one lookup per synchronous planning request. The optional exact class
- * restricts only the source scan. Always check live types for overlay candidates.
- * Omit it for ownership checks or when a retype could add a source parent.
+ * Build one lookup per synchronous planning request. The optional exact class,
+ * or test for class names as in `sourceReferencers`, restricts only the source
+ * scan. Always check live types for overlay candidates. Omit it when a class it
+ * leaves out could hold the reference, or when a retype could add a source parent.
  */
-export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView, sourceClass: string | undefined): Referencers;
+export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView, sourceClass: string | ((sourceClass: string) => boolean) | undefined): Referencers;
 /** Every source class. This form stays last, for `bind`, `Parameters` and `map` callbacks take the last one. */
 export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView): Referencers;
-export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView, sourceClass?: string): Referencers {
-  const scanned = classOnly(sourceClass);
-  let baseline: Map<number, number[]> | undefined;
+export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView, sourceClass?: ClassScope): Referencers {
+  const scanned = normalizeScope(sourceClass);
   const encoder = new TextEncoder();
   const cached = new Map<number, readonly number[]>();
   let legacyEdited: number[] | undefined;
@@ -107,7 +49,7 @@ export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyV
     const found = cached.get(id);
     if (found) return found;
     // Newly allocated ids can only be referenced by creations or slot edits.
-    const sourceParents = view.hasNewEntity(id) ? undefined : (baseline ??= sourceInverse(store, scanned)).get(id);
+    const sourceParents = view.hasNewEntity(id) ? undefined : sourceReferencersForId(store, scanned, id);
     const parents: number[] = [], original = new Set(sourceParents);
     const overrideCandidates = view.getAttributeOverrideReferenceCandidates?.(id);
     const overrideSet = overrideCandidates ? new Set(overrideCandidates) : undefined;
@@ -188,7 +130,7 @@ function fallbackCreatedReferences(
     ? retypeArgTokens(rawTokens, row.type, effectiveType, retype.predefinedType, schema).tokens
     : rawTokens;
   const needsPad = Boolean(named?.some(({ name }) => attrNames.indexOf(name) >= tokens.length))
-    || (positional ? [...positional.keys()].some(index => index >= tokens.length && index < attrNames.length) : false);
+    || (positional ? Array.from(positional.keys()).some(index => index >= tokens.length && index < attrNames.length) : false);
   const effectiveLength = needsPad ? Math.max(tokens.length, attrNames.length) : tokens.length;
   const authoredToken = (targetIndex: number): string => {
     const token = tokens[targetIndex];

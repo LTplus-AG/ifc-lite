@@ -9,7 +9,8 @@
  * Instead of multiple passes through entities, we extract everything in ONE loop.
  */
 
-import { readPropertySets } from './current-property-sets.js';
+import { isTypeObjectEntity, readPropertySets } from './current-property-sets.js';
+import { extractTypeEntityOwnProperties } from './on-demand-extractors.js';
 import type { GeoreferenceInfo } from './georef-extractor.js';
 import type { EntityRef } from './types.js';
 import type { LengthUnitSource } from './unit-extractor.js';
@@ -35,12 +36,19 @@ import type { IfcSourceBytes } from './source-bytes.js';
 import { buildColumnarStore, type ColumnarParseOptions } from './columnar-store-builder.js';
 // Re-exported: part of the package's public on-demand-extraction surface
 // (see packages/parser/src/index.ts).
-export {
+import {
+    ensureLiveSchemaFallback,
     extractEntityAttributesOnDemand,
     extractAllEntityAttributes,
     getRawNamedAttributes,
     extractRootAttributesFromEntity,
 } from './columnar-parser-root-attributes.js';
+export {
+    extractEntityAttributesOnDemand,
+    extractAllEntityAttributes,
+    getRawNamedAttributes,
+    extractRootAttributesFromEntity,
+};
 
 // Re-export interfaces/types from extracted modules for public API compatibility
 export type { EntityByIdIndex } from './columnar-parser-indexes.js';
@@ -147,6 +155,9 @@ export function attachOnDemandReadAccessors(store: IfcDataStore): IfcDataStore {
     const { onDemandPropertyMap, onDemandQuantityMap } = store;
     const getProperties = function getProperties(this: IfcDataStore, expressId: number) {
         if (onDemandPropertyMap && onDemandPropertyMap.size > 0) return extractPropertiesOnDemand(this, expressId) as PropertySet[];
+        if (this.source.length > 0 && this.properties.count === 0 && isTypeObjectEntity(this, expressId)) {
+            return extractTypeEntityOwnProperties(this, expressId) as PropertySet[];
+        }
         return this.properties.getForEntity(expressId);
     };
     const getQuantities = function getQuantities(this: IfcDataStore, expressId: number) {
@@ -165,6 +176,7 @@ async function parseColumnarInput(
     input: ColumnarEntityInput,
     options: ColumnarParseOptions = {},
 ): Promise<IfcDataStore> {
+    ensureLiveSchemaFallback();
     return attachOnDemandReadAccessors(await buildColumnarStore(buffer, input, options));
 }
 

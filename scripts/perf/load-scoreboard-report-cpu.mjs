@@ -5,7 +5,7 @@
 /**
  * CPU time (thread time from the opt-in Chrome trace, input event to interactive mark; trace-cpu-time.mjs) as the
  * scoreboard's SECOND measure. The wall-clock verdict stays the verdict; CPU total gets its own verdict column by the
- * same rule (verdictFor: gain >= 2x max(own floor, recorded A/A floor), >= 5 samples per side, no under-load sample;
+ * same rule (verdictFor: gain >= 2x max(own floor, recorded A/A floor), >= 5 complete pairs, no under-load sample;
  * with an A/A reference but no CPU floor for the cell: inconclusive). An A/A run writes `cpuTotalMs` into its floors,
  * so a merged floors file carries CPU floors beside the wall ones.
  * Evidence (quiet lane 2026-11-13, Pop): CPU-total A/A floors 3.6% (FZK) / 1.9% (Holter) with the cap, 6.4% / 9.0% hot
@@ -15,7 +15,7 @@
  * under the < 2% bar fixed before that run; they do not move with clock speed or throttling. Wall stays the verdict.
  */
 
-import { aaNoiseFloor, gainOf, median, ownNoiseFloor, verdictFor } from './load-scoreboard-stats.mjs';
+import { aaNoiseFloor, median, ownNoiseFloor, verdictFor } from './load-scoreboard-stats.mjs';
 
 /** CPU figures a row can carry, as [label, value of row]. `total` is the verdict metric (floor key cpuTotalMs). */
 export const CPU_COLUMNS = [
@@ -42,7 +42,7 @@ const n0 = (x) => (Number.isFinite(x) ? Math.round(x).toLocaleString('en-US') : 
 export function cpuTimeSummary(plan, samples, { floors = null } = {}) {
   const kind = plan.kind ?? 'compare';
   const cells = [];
-  for (const fixture of [...new Set(samples.map((r) => r.fixture))]) {
+  for (const fixture of new Set(samples.map((r) => r.fixture))) {
     for (const lane of plan.lanes.filter((l) => l.startsWith('browser'))) {
       const rows = samples.filter((r) => r.fixture === fixture && r.lane === lane);
       // A cell where a second measure was requested is shown even when it was unavailable, with the count and reason (review #10138).

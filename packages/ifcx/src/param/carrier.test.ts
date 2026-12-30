@@ -51,6 +51,9 @@ const file = (data: IfcxNode[]) =>
       data,
     }),
   ).buffer;
+// The digests that `bakeProfileDigest` in spec/vectors/hashes.json of ifcx-param has for these profiles.
+const BODY_ONLY = 'sha256-b51dda2865d301599fa2b43f711f4e6fa5b27de79f223886272d6ece65022ff9';
+const WITH_CLEARANCE = 'sha256-b4dea6d14225b453a6793c34c47b7ada6c7cf7ce37fdcf4ae0dd98de9d4ccd0b';
 function sample() {
   const dependencies = { definition: digest, uses: {}, packages: {} };
   const stamp = {
@@ -59,7 +62,10 @@ function sample() {
     inputsHash,
     outputDigest: { Body: outputDigest },
     sourceHash: hash('source'),
-    evaluator: 'fixture',
+    evaluator: 'fixture@1.0.0',
+    // The profile it was baked under, as its outputs show. A test whose outputs do not show it sets it.
+    get bakeProfileDigest() { return Object.keys(this.outputDigest ?? {}).some(name => name.startsWith('Clearance')) ? WITH_CLEARANCE : BODY_ONLY; },
+    set bakeProfileDigest(value) { Object.defineProperty(this, 'bakeProfileDigest', { value, enumerable: true }); },
   };
   const profile = { representations: ['Body'] };
   const body = { path, attributes: { ...structuredClone(attributes), 'ifcxparam::baked': { outputDigest } } };
@@ -157,7 +163,7 @@ it('#13035 reports rejected or unverifiable carriers while retaining stored geom
       },
     ],
     [
-      'invalidTypeEdge',
+      'inheritsMissing',
       (s) => {
         s.occurrence.inherits = { blockType: 'missing' };
       },
@@ -218,8 +224,29 @@ it('#13344 hashes composed template values without sending a partial evaluation'
   await parseIfcx(file(s.nodes), s.options);
   s.occurrence.inherits = { blockType: 'type', extra: 'missing' };
   await parseIfcx(file(s.nodes), s.options);
-  assert.deepEqual(s.diagnostics.map(d => d.code), ['unverified', 'unverified']);
+  assert.deepEqual(s.diagnostics.map(d => d.code), ['unverified', 'inheritsMissing']);
   assert.equal(s.calls(), 0);
+});
+
+it('ifcx-param#34 a template that a layer takes out of the project is no missing node', async () => {
+  for (const [change, status, code] of [
+    [{ path: 'project', children: { tpl: null } }, 'unverified', 'unverified'],
+    [{ path: 'item', inherits: { extra: 'nowhere' } }, 'invalid', 'inheritsMissing'],
+    // A known fault comes first.
+    [{ path: 'project', children: { tpl: null } }, 'invalid', 'typeAmbiguous'],
+  ] as [IfcxNode, string, string][]) {
+    const s = sample();
+    s.nodes[0].children!.tpl = 'tpl';
+    s.occurrence.inherits = { extra: 'tpl', blockType: 'type', ...(code === 'typeAmbiguous' ? { otherType: 'type' } : {}) };
+    s.nodes.push({ path: 'tpl', attributes: { note: 1 } });
+    const models = [
+      await parseIfcx(file([...s.nodes, change]), s.options),
+      await parseFederatedIfcx([{ name: 'a.ifcx', buffer: file(s.nodes) }, { name: 'b.ifcx', buffer: file([change]) }], s.options),
+    ];
+    for (const model of models) assert.equal(model.meshes.length, 1);
+    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), Array(2).fill([status, code]));
+    assert.equal(s.calls(), 0);
+  }
 });
 
 it('#13344 hashes the authored baked inheritance path even after federation resolves it', async () => {
@@ -374,7 +401,7 @@ it('#13344 separates occurrence-local meshes from a child product’s own mesh',
   }
 });
 
-it('#13344 passes authored profiles through while verifying the effective representation set', async () => {
+it('ifcx-param#95 dispatches the effective representation set, including the default Body', async () => {
   for (const names of [[], ['Clearance'], ['Clearance', 'Body'], ['Body', 'Body']]) {
     const s = sample();
     s.profile.representations = names;
@@ -384,15 +411,16 @@ it('#13344 passes authored profiles through while verifying the effective repres
       return { status: 'pending', message: 'requested' };
     } };
     await parseIfcx(file(s.nodes), s.options);
-    assert.deepEqual(requests.splice(0), names.includes('Clearance') ? [names] : []);
+    const effective = names.includes('Clearance') ? ['Body', 'Clearance'] : ['Body'];
+    assert.deepEqual(requests.splice(0), names.includes('Clearance') ? [effective] : []);
     s.nodes[2].attributes![key] = 5;
     await parseIfcx(file(s.nodes), s.options);
-    assert.deepEqual(requests, [names]);
+    assert.deepEqual(requests, [effective]);
     s.nodes.push({ path: 'second-project', children: { shared: 'item' }, attributes: {
       'bsi::ifc::class': { code: 'IfcProject' }, 'ifcxparam::bakeProfile': { representations: names },
     } });
     await parseIfcx(file(s.nodes), s.options);
-    assert.deepEqual(requests, [names, names]);
+    assert.deepEqual(requests, [effective, effective]);
   }
 });
 
@@ -499,7 +527,7 @@ it('#13344 refuses a cyclic type chain even when composition supplied a partial 
     ];
     for (const model of models) assert.equal(model.meshes.length, 1);
     assert.equal(s.calls(), 0);
-    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), Array(2).fill(['unverified', 'unverified']));
+    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code, d.node]), Array(2).fill(['invalid', 'limitInherits', 'item']));
   }
 });
 
@@ -599,21 +627,21 @@ it('#13344 refuses a truncated federated type input but accepts the complete cha
   const s = sample();
   s.nodes[2].attributes = { [ref]: pin };
   s.nodes[2].inherits = { template: 'ancestor0' };
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 6; i++) {
     s.nodes.push({ path: 'ancestor' + i, inherits: { template: 'ancestor' + (i + 1) } });
   }
-  s.nodes.push({ path: 'ancestor12', attributes: { [key]: 5 } });
+  s.nodes.push({ path: 'ancestor6', attributes: { [key]: 5 } });
   const layers = [{ name: 'deep.ifcx', buffer: file(s.nodes) }];
   const requests: string[] = [];
   s.options.evaluator = { evaluate: async r => {
     requests.push(r.valuesJson);
     return { status: 'pending', message: 'requested' };
   } };
-  const partial = await parseFederatedIfcx(layers, s.options);
+  const partial = await parseFederatedIfcx(layers, { ...s.options, maxInheritDepth: 3 });
   assert.equal(partial.meshes.length, 1);
   assert.deepEqual(requests, []);
   assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), [['unverified', 'unverified']]);
-  await parseFederatedIfcx(layers, { ...s.options, maxInheritDepth: 20 });
+  await parseFederatedIfcx(layers, s.options);
   assert.deepEqual(requests, ['{"n":5}']);
 });
 
@@ -692,10 +720,52 @@ function setClearanceDefinition(s: ReturnType<typeof sample>, json: string) {
 it('#13344 an inactive conditional envelope does not force a refresh of a matching Body', async () => {
   const s = sample();
   setClearanceDefinition(s, conditionalDoc);
+  s.stamp.bakeProfileDigest = WITH_CLEARANCE;
   const result = await parseIfcx(file(s.nodes), s.options);
   assert.equal(result.meshes.length, 1);
   assert.equal(s.calls(), 0);
   assert.deepEqual(s.diagnostics, []);
+});
+
+it('ifcx-param#34 a bake under another profile is stale, also when its outputs are the same', async () => {
+  for (const [digest, language, stale] of [
+    [BODY_ONLY, 'ifcx-param/1.0', true], [WITH_CLEARANCE, 'ifcx-param/1.0', false],
+    // What counts to the profile of a later release is not known here.
+    [BODY_ONLY, 'ifcx-param/1.1', false],
+  ] as const) {
+    const s = sample();
+    setClearanceDefinition(s, conditionalDoc);
+    s.stamp.bakeProfileDigest = digest;
+    s.stamp.language = language;
+    delete s.options.evaluator;
+    const buffer = file(s.nodes);
+    for (const model of [await parseIfcx(buffer, s.options), await parseFederatedIfcx([{ name: 'a.ifcx', buffer }], s.options)]) {
+      assert.equal(model.meshes.length, 1);
+    }
+    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]).filter(([, code]) => code === 'profile'), stale ? Array(2).fill(['stale', 'profile']) : []);
+  }
+});
+
+it('ifcx-param#34 the record of an older release has no profile: its geometry shows, with a message', async () => {
+  const s = sample();
+  Object.defineProperty(s.stamp, 'bakeProfileDigest', { enumerable: false });
+  const buffer = file(s.nodes);
+  assert.ok(!new TextDecoder().decode(buffer).includes('bakeProfileDigest'));
+  for (const evaluator of [s.options.evaluator, undefined]) {
+    const options = { ...s.options, evaluator };
+    for (const model of [await parseIfcx(buffer, options), await parseFederatedIfcx([{ name: 'a.ifcx', buffer }], options)]) {
+      assert.equal(model.meshes.length, 1);
+      assert.equal(model.displayOnlyMeshes, undefined);
+    }
+  }
+  assert.equal(s.calls(), 0);
+  assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), Array(4).fill(['unverified', 'unverified']));
+  // Its outputs still tell another profile.
+  s.profile.representations.push('Clearance');
+  delete s.options.evaluator;
+  s.diagnostics.length = 0;
+  await parseIfcx(file(s.nodes), s.options);
+  assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), [['stale', 'profile']]);
 });
 
 it('#13344 a legacy input refresh can clear the stored Body without representation records', async () => {
@@ -894,7 +964,7 @@ it('#13344 hierarchical type paths follow inherited children and respect stronge
     await parseIfcx(buffer, s.options);
     await parseFederatedIfcx([{ name: 'template.ifcx', buffer }], s.options);
     assert.deepEqual(requests, mode === 'masked' ? [] : Array(2).fill(mode === 'own' ? '{"n":6}' : '{"n":5}'));
-    if (mode === 'masked') assert.deepEqual(s.diagnostics.map(d => d.code), ['invalidTypeEdge', 'invalidTypeEdge']);
+    if (mode === 'masked') assert.deepEqual(s.diagnostics.map(d => d.code), ['inheritsMissing', 'inheritsMissing']);
   }
 });
 
@@ -933,7 +1003,7 @@ it('#13344 hierarchical type edges resolve intermediate and final child referenc
     await parseIfcx(buffer, s.options);
     await parseFederatedIfcx([{ name: 'nested.ifcx', buffer }], s.options);
     assert.equal(s.calls(), cycle ? 0 : 2);
-    if (cycle) assert.deepEqual(s.diagnostics.map(d => d.code), ['invalidTypeEdge', 'invalidTypeEdge']);
+    if (cycle) assert.deepEqual(s.diagnostics.map(d => d.code), ['inheritsMissing', 'inheritsMissing']);
   }
 });
 

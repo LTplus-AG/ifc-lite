@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { GeoreferenceInfo, MapConversion, ProjectedCRS } from '@ifc-lite/parser';
+import { inferMapUnitScaleFromLabel, normalizeMapUnitName, type GeoreferenceInfo, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
 import { toast } from '@/components/ui/toast';
 import type { useTranslation } from '@/i18n';
 import { posthog } from '@/lib/analytics';
@@ -100,7 +100,8 @@ export function defaultMapConversionFields(liveConversion?: MapConversion) {
     { field: 'orthogonalHeight', value: liveConversion?.orthogonalHeight ?? 0, oldValue: liveConversion?.orthogonalHeight },
     { field: 'xAxisAbscissa', value: liveConversion?.xAxisAbscissa ?? 1, oldValue: liveConversion?.xAxisAbscissa },
     { field: 'xAxisOrdinate', value: liveConversion?.xAxisOrdinate ?? 0, oldValue: liveConversion?.xAxisOrdinate },
-    { field: 'scale', value: liveConversion?.scale ?? 1, oldValue: liveConversion?.scale },
+    // The store computes Scale from the project and map units when creating a conversion (#14602).
+    ...(liveConversion?.scale === undefined ? [] : [{ field: 'scale', value: liveConversion.scale, oldValue: liveConversion.scale }]),
   ];
 }
 
@@ -112,16 +113,25 @@ export function preloadGeorefMutationRuntime(): void {
   });
 }
 
+export function beginGeorefEdit(modelId: string, t: ReturnType<typeof useTranslation>['t']) {
+  return beginEdit(modelId, t, 'georef');
+}
+
+/** Site attributes are independent of the model's projected CRS and map conversion. */
+export function beginSiteEdit(modelId: string, t: ReturnType<typeof useTranslation>['t']) {
+  return beginEdit(modelId, t, 'site');
+}
+
 // Placement still requires Model. Only enter on an explicit write, and keep
 // the panel the user was working in visible when Model opens its inspector.
-export function beginGeorefEdit(modelId: string, t: ReturnType<typeof useTranslation>['t']) {
+function beginEdit(modelId: string, t: ReturnType<typeof useTranslation>['t'], target: 'georef' | 'site') {
   const state = useViewerStore.getState();
   const permission = dataMutationPermission(state, modelId);
   if (!permission.allowed) {
     toast.error(t(mutationDenialKey(permission.reason)));
     return false;
   }
-  const refused = georefEditRefusal(getModelForRef(state, modelId)?.ifcDataStore);
+  const refused = target === 'georef' ? georefEditRefusal(getModelForRef(state, modelId)?.ifcDataStore) : null;
   if (refused) {
     toast.error(shownRefusal(refused, t));
     return false;
@@ -173,12 +183,19 @@ export function declareVerticalDatum(
   });
 }
 
+const EPSG_UNIT_CODES: Readonly<Record<string, string>> = {
+  M: 'METRE', KM: 'KILOMETRE', FT: 'FOOT', FTUS: 'US SURVEY FOOT', IN: 'INCH', YD: 'YARD',
+  LK: 'LINK', LKCLA: "CLARKE'S LINK", FTGC: 'GOLD COAST FOOT', FTCLA: "CLARKE'S FOOT",
+  YDCLA: "CLARKE'S YARD", YDCL: "CLARKE'S YARD", YDIND: 'INDIAN YARD', YDSE: 'BRITISH YARD (SEARS 1922)',
+  GLM: 'GERMAN LEGAL METRE', CHSE: 'BRITISH CHAIN (SEARS 1922)', 'CHSE(T)': 'BRITISH CHAIN (SEARS 1922 TRUNCATED)',
+  FTSE: 'BRITISH FOOT (SEARS 1922)',
+};
+
 export function epsgFields(result: EpsgResult, original?: ProjectedCRS) {
-  const unit = result.unit.toUpperCase();
-  const mapUnit = unit.includes('US') && (unit.includes('SURVEY') || unit.includes('FTUS'))
-    ? 'US SURVEY FOOT'
-    : unit === 'M' || unit.includes('METRE') || unit.includes('METER') ? 'METRE'
-      : unit === 'FT' || unit.includes('FOOT') || unit.includes('FEET') ? 'FOOT' : result.unit;
+  const raw = result.unit.trim();
+  const mapped = EPSG_UNIT_CODES[raw.toUpperCase()];
+  const normalized = mapped ?? normalizeMapUnitName(raw);
+  const mapUnit = mapped ?? (inferMapUnitScaleFromLabel(normalized) !== undefined ? normalized : raw);
   const values = {
     name: `EPSG:${result.code}`, description: result.name, geodeticDatum: result.datum,
     mapProjection: result.projection, mapUnit,

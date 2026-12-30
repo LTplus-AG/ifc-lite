@@ -384,7 +384,7 @@ impl Default for IfcAPI {
 /// Returns true if successful, false otherwise.
 /// This avoids panicking on edge cases like non-extensible objects.
 #[cfg(any(feature = "core", not(feature = "extras")))]
-#[inline]
+#[inline(never)]
 fn set_js_prop(obj: &JsValue, key: &str, value: &JsValue) -> bool {
     js_sys::Reflect::set(obj, &JsValue::from_str(key), value).unwrap_or(false)
 }

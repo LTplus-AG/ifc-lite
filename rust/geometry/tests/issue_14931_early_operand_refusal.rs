@@ -92,3 +92,73 @@ fn a_disc_with_many_segments_is_still_cut_14931() {
     let _element = budget::enter_element();
     assert_half_removed(&host, &disc, &ClippingProcessor::new().subtract_operand(&host, &disc));
 }
+
+/// #14931. The reported cutter used to reach the exact limit only after
+/// processing the triangle pairs. Count work instead of timing the cut.
+#[test]
+fn oversized_disc_is_refused_before_exact_work_14931() {
+    use ifc_lite_geometry::{BoolFailureReason, BoolOp};
+
+    let (host, disc) = quarter_disc_cut(98_304);
+    let processor = ClippingProcessor::new();
+    let refuse = || {
+        let outcome = processor.subtract_operand(&host, &disc);
+        assert!(matches!(outcome, GroupCut::Rejected(GroupReject::BudgetTripped)));
+        assert!(budget::tripped());
+        assert_eq!(budget::count(), 0);
+        let failures = processor.take_failures();
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].op, BoolOp::Difference);
+        assert_eq!(
+            failures[0].reason,
+            BoolFailureReason::OperandTooLarge { polys_a: 12, polys_b: 393_220 }
+        );
+    };
+    {
+        let _element = budget::enter_element();
+        refuse();
+        assert_eq!(budget::element_count(), 0);
+        let (_, small) = quarter_disc_cut(64);
+        assert_half_removed(&host, &small, &processor.subtract_operand(&host, &small));
+    }
+    refuse();
+}
+
+/// #14931. Slice the host along X and a diagonal through-trench along Z.
+/// The two long vertical sides of each solid contribute four triangles per
+/// slice. Their boxes alone yield 512 × 4 × 65 × 4 = 532,480 overlapping
+/// pairs, above the 524,288-pair limit, though few reach the other plane.
+#[test]
+fn diagonal_trench_still_cuts_through_the_slab_14931() {
+    use ifc_lite_geometry::kernel::{arrangement::box_mesh, mesh_bridge::tris_to_mesh};
+
+    // Remove both interior caps at each join, leaving a single closed shell.
+    fn sliced_box(n: i32, point: impl Fn([f64; 3]) -> [f64; 3]) -> Mesh {
+        let mut tris = Vec::new();
+        for i in 0..n {
+            let z = f64::from(i);
+            for tri in box_mesh([0.0, 0.0, z], [1.0, 1.0, z + 1.0]) {
+                if (i > 0 && tri.iter().all(|p| p[2] == z))
+                    || (i + 1 < n && tri.iter().all(|p| p[2] == z + 1.0))
+                {
+                    continue;
+                }
+                tris.push(tri.map(&point));
+            }
+        }
+        tris_to_mesh(&tris)
+    }
+
+    let host = sliced_box(512, |[y, z, x]| [x / 4.0, 2.0 * y, 2.0 * z]);
+    let trench = sliced_box(65, |[u, v, z]| {
+        let x = 136.0 * u - 4.0;
+        [x, x + v - 1.375, (z - 0.5) / 32.0]
+    });
+    let _element = budget::enter_element();
+    let cut = ClippingProcessor::new().subtract_operand(&host, &trench);
+    assert!(!budget::tripped());
+    // At every y and z in the slab the removed x interval is
+    // [y + 0.375, y + 1.375]. The remaining volume is (128 - 1) × 2 × 2.
+    let volume = volume_of(&cut);
+    assert!((volume - 508.0).abs() < 1e-3, "remaining volume {volume}");
+}

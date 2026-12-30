@@ -7,6 +7,7 @@
  */
 
 import { schemaFromIdentifier } from '@ifc-lite/parser';
+import { writableNamedValue } from './step-earlier-list.js';
 import { schemaAttributeNames } from './schema-attribute-names.js';
 import { lookupEntityInfo } from './retype.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
@@ -152,7 +153,7 @@ export function sourceBackedRefGroups(
   if (attributeMutations.length > 0 && record) {
     const effectiveType = retype?.newType ?? record.type;
     const names = schemaAttributeNames(effectiveType, schema);
-    for (const { name, value } of attributeMutations) {
+    for (const [name, value] of writtenAttributeEdits(view, id, effectiveType, schema, attributeMutations)) {
       const index = names.indexOf(name);
       if (index >= 0) effective[index] = groupFromAttributeValue(value);
     }
@@ -190,7 +191,10 @@ function authoredAttribute(
   const positional = view.getPositionalMutationsForEntity?.(id);
   if (positional?.has(slot)) return { value: positional.get(slot) };
   const named = view.getAttributeMutationsForEntity?.(id)?.find(edit => edit.name === attrName);
-  if (named) return { value: named.value };
+  if (named) {
+    const value = writableNamedValue(view, id, type, writerRetypeSchema(schema), attrName, slot, named.value);
+    if (value !== undefined) return { value };
+  }
   if (!created) return undefined;
   if (createdType && createdType.toUpperCase() !== type.toUpperCase()) {
     const s = writerRetypeSchema(schema);
@@ -240,4 +244,19 @@ export function effectiveListRefs(
   const authored = authoredAttribute(view, id, type, attrName, created, schema, createdType, matchWriterRetype);
   if (!authored) return sourceRefs ?? [];
   return Array.isArray(authored.value) ? authoredEntityRefs(authored.value) : [];
+}
+
+/** Named edits of a relation, resolved before the consumer applies its positional overrides. */
+export function writtenAttributeEdits(
+  view: MutablePropertyView, id: number, type: string, schema: string | undefined,
+  edits = view.getAttributeMutationsForEntity?.(id) ?? [],
+) {
+  const result = new Map<string, IfcAttributeValue>();
+  if (!edits.length) return result;
+  const names = schemaAttributeNames(type, schema);
+  for (const { name, value } of edits) {
+    const resolved = writableNamedValue(view, id, type, writerRetypeSchema(schema), name, names.indexOf(name), value);
+    if (resolved !== undefined) result.set(name, resolved);
+  }
+  return result;
 }

@@ -17,7 +17,7 @@ use ifc_lite_core::{slot, DecodedEntity};
 /// geometry, so returning `Err` skips the one element, mirroring the existing
 /// missing-attribute errors. The finite check is what rejects `NaN` (`NaN <= 0.0`
 /// is `false`).
-fn require_positive(value: f64, what: &str) -> Result<()> {
+pub(super) fn require_positive(value: f64, what: &str) -> Result<()> {
     if value.is_finite() && value > 0.0 {
         Ok(())
     } else {

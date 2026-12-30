@@ -127,7 +127,8 @@ pub use parser::{
 pub use project_locator::{find_project_id, find_project_ids};
 pub use project_units::{
     measure::{measure_unit, MeasureUnit},
-    resolve_unit_by_ref, ProjectUnits, ResolvedUnit, UnitScales,
+    project_unit_declaration, resolve_unit_by_ref, resolve_unit_wire, ProjectUnits, ResolvedUnit,
+    UnitScales, UnitWire,
 };
 pub use schema_family::SchemaFamily;
 pub use schema_gen::{AttributeValue, DecodedEntity, GeometryCategory, IfcSchema, ProfileCategory};
@@ -139,7 +140,7 @@ pub use schema_helpers::{
 pub use step_encoding::{decode_ifc_string, decode_step_binary, optional_text};
 pub use streaming::{parse_stream, ParseEvent, StreamConfig};
 pub use unit_labels::{
-    infer_map_unit_scale, is_us_survey_foot_key, is_us_survey_foot_tokens, si_prefix, SiPrefix, SI_PREFIXES,
+    infer_map_unit_scale, is_us_survey_foot_key, is_us_survey_foot_tokens, si_prefix, survey_length_unit, SiPrefix, SI_PREFIXES,
     US_SURVEY_FOOT_M,
 };
 pub use units::{

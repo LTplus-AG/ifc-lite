@@ -308,6 +308,8 @@ const INSTANCED_RTE_STRIDE = 32;
 const MAX_SOURCE_ABS = 1e9;
 const MAX_EYE_REL = 1e6;
 const failedRteStreams = new WeakSet<InstancedRteDeltaStream>();
+/** Streams that failed inside a multi-template batch and probe solo once to isolate the offender. */
+const isolatedRteStreams = new WeakSet<InstancedRteDeltaStream>();
 
 function collectDrawableRunsOnly(
   anchors: Float64Array, count: number, camera: WorldPoint, checkAxis: (v: number) => void,
@@ -336,8 +338,8 @@ export function uploadInstancedRteDeltasGpu(
   checkAxis: (v: number) => void,
   cpuFallback: (template: InstancedRteTemplate) => readonly InstanceRun[],
 ): (readonly InstanceRun[])[] {
-  const dispatches: GpuRteStreamCache[] = [];
-  const commits: Array<{ stream: InstancedRteDeltaStream; runs: readonly InstanceRun[]; cache: GpuRteStreamCache }> = [];
+  const batched: Array<{ stream: InstancedRteDeltaStream; runs: readonly InstanceRun[]; cache: GpuRteStreamCache }> = [];
+  const isolated: Array<{ stream: InstancedRteDeltaStream; runs: readonly InstanceRun[]; cache: GpuRteStreamCache }> = [];
   const results = templates.map((template) => {
     if (template.canonicalAnchors.length !== template.instanceCount * 3) {
       throw new RangeError('Instanced RTE anchors do not match the instance-buffer record count.');
@@ -355,30 +357,32 @@ export function uploadInstancedRteDeltasGpu(
           stream.srcBuf, Boolean(stream.srcBuf), cap) ?? undefined;
         stream.gpu = cache;
       }
-      if (cache) { dispatches.push(cache); commits.push({ stream, runs, cache }); return runs; }
+      if (cache) {
+        const entry = { stream, runs, cache };
+        if (isolatedRteStreams.has(stream)) isolated.push(entry); else batched.push(entry);
+        return runs;
+      }
     }
     return cpuFallback(template);
   });
-  if (dispatches.length > 0) {
+  const submitGroup = (group: typeof batched): void => {
     const scoped = typeof device.pushErrorScope === 'function' && typeof device.popErrorScope === 'function';
     if (scoped) device.pushErrorScope('validation');
     let submitted = false;
-    try {
-      dispatchGpuRteDeltas(device, camera, dispatches);
-      submitted = true;
-    } finally {
+    try { dispatchGpuRteDeltas(device, camera, group.map((c) => c.cache)); submitted = true; } finally {
       if (scoped) {
-        const fail = () => {
-          // Only invalidate/demote when the dispatched cache is still current; a replaced cache owns a newer layout.
-          for (const { stream, cache } of commits) {
-            if (stream.gpu === cache) { destroyGpuRteStreamCache(cache); stream.gpu = undefined; stream.camera = null; failedRteStreams.add(stream); }
-          }
-        };
-        void device.popErrorScope().then((err) => { if (err) fail(); }, fail);
+        const solo = group.length === 1;
+        const fail = () => { for (const { stream, cache } of group) if (stream.gpu === cache) { destroyGpuRteStreamCache(cache); stream.gpu = undefined; stream.camera = null; if (solo) { isolatedRteStreams.delete(stream); failedRteStreams.add(stream); } else isolatedRteStreams.add(stream); } };
+        void device.popErrorScope().then((err) => {
+          if (err) fail();
+          else if (submitted && solo && group[0]!.stream.gpu === group[0]!.cache) isolatedRteStreams.delete(group[0]!.stream);
+        }, fail);
       }
     }
-    if (submitted) for (const { stream, runs } of commits) { stream.camera = [camera[0], camera[1], camera[2]]; stream.runs = runs; }
-  }
+    if (submitted) for (const { stream, runs } of group) { stream.camera = [camera[0], camera[1], camera[2]]; stream.runs = runs; }
+  };
+  if (batched.length > 0) submitGroup(batched);
+  for (const item of isolated) submitGroup([item]);
   return results;
 }
 

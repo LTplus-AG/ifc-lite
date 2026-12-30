@@ -15,15 +15,17 @@ import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { isTypeClass } from './type-owned-psets.js';
 import { type PropertySetContext, getPropertySetName, getTypeOwnedHasPropertySetIds, remainsEmptySourcePropertySet } from './step-property-set-readers.js';
-import { SharedSetDetachments, retainReusedSourceMembers, noteSourceSet, unmodifiedSourceMembers, editedSourceMemberUnits, type SourceMember, type SourceSetMap } from './step-pset-copy-on-write.js';
+import { SharedSetDetachments, noteSourceSet, unmodifiedSourceMembers, editedSourceMemberUnits, type SourceMember, type SourceSetMap } from './step-pset-copy-on-write.js';
 import { editedSourceEnumerations, type SourceEnumeration } from './step-property-set-enumerations.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
-import { overlayPropertyBase } from './step-overlay-property-base.js'; import { withCurrentSetNames } from './step-renamed-quantity-sets.js'; import { collectElementQuantitySets, retainQuantityMembers } from './step-quantity-set-sources.js'; import type { DefinedRelation } from './step-relation-splits.js';
+import { overlayPropertyBase, refuseBlindSetEdits, storePropertyBase } from './step-overlay-property-base.js'; import { withCurrentSetNames } from './step-renamed-quantity-sets.js'; import { collectElementQuantitySets, retainQuantityMembers } from './step-quantity-set-sources.js'; import type { DefinedRelation } from './step-relation-splits.js';
+import { detachedRenameSources } from './step-detached-rename-sources.js';
 import { collectRenameSources, memberReuseDestination } from './step-renamed-members.js';
 import { liveSetMembers, refuseUnwritableMembers } from './step-pset-live-members.js';
-import { retainReusedMember } from './step-shared-atom-retention.js';
-import { collectTypeQuantitySources, projectTypeQuantityEdits } from './step-type-owned-quantities.js';
+import { separateSameNameSets } from './step-same-name-sets.js';
+import { collectTypeQuantitySources, projectTypeQuantityEdits, retainTypeQuantityMembers } from './step-type-owned-quantities.js';
 import type { EmptyPropertySetDeletions } from './step-empty-source-psets.js';
+import { baseWithoutKeptReattached, keepsReattachedSet, liveNamedPropertySets, mergeReattachedSet, reattachedMembers, uniqueSourceSetIds, type ReattachedSet, type SetOffer } from './step-reattached-psets.js';
 
 /** The mutation groupings `export()` builds before the collection phase runs. */
 export interface PropertyMutationGroups {
@@ -51,7 +53,7 @@ export interface PropertyMutationGroups {
  * writes to a box nothing reads any more and never calls the setter again, so
  * the caller's extractor stands. Weak, so it never keeps a session alive.
  */
-const exporterQuantityBase = new WeakMap<MutablePropertyView, { store: IfcDataStore }>();
+export const exporterQuantityBase = new WeakMap<MutablePropertyView, { store: IfcDataStore }>();
 
 /**
  * Collect what the overlay's property-set and quantity-set edits mean for this
@@ -64,21 +66,24 @@ const exporterQuantityBase = new WeakMap<MutablePropertyView, { store: IfcDataSt
  * The caller owns the `mutationView && options.applyMutations !== false` gate;
  * reaching here means overlay edits were both present and enabled.
  */
-export function collectPropertyAndQuantitySetMutations(
+export function* collectPropertyAndQuantitySetMutations(
   pass: ExportPass,
   options: StepExportOptions,
   groups: PropertyMutationGroups,
   ctx: PropertySetContext,
-): void {
+): Generator<void, void> {
+  let processed = 0;
   const { entityPropMutations, entityQuantMutations, relations } = groups;
   const mutationView = ctx.mutationView as MutablePropertyView;
   // A shared set reached by an edit is only withheld once nothing else is
   // left on it; see `step-pset-copy-on-write.ts` (#5794).
   const detachments = new SharedSetDetachments();
-  const relDefinesByEntity = collectDetachedSets(pass, ctx, options, groups, detachments);
+  const detachedOffers = new Map<number, SetOffer[]>();
+  const relDefinesByEntity = collectDetachedSets(pass, ctx, options, groups, detachments, detachedOffers);
   const complexBudget = ComplexPropertyBudget.forInput(ctx.dataStore.source?.length ?? 0);
   // Collect modified property sets and find original psets to skip
   for (const [entityId, psetNames] of entityPropMutations) {
+    if ((++processed & 15) === 0) yield;
     // A deleted entity must not cause the exporter to REMOVE anything.
     //
     // This is the other half of the dangling-reference class, and the half
@@ -120,8 +125,9 @@ export function collectPropertyAndQuantitySetMutations(
     const typeOwnedAffected = new Set<string>();
     const isType = isTypeClass(pass.effective.typeOf(entityId));
     const typeIds = isType ? pass.typeOwnedPsetIdsByEntity.get(entityId) ?? getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective) : [];
-    const sourceSetOffers: Array<[name: string, setId: number, relId?: number]> = [];
-    const emptyOffers: typeof sourceSetOffers = [];
+    const sourceSetOffers: SetOffer[] = [];
+    const emptyOffers: SetOffer[] = [];
+    const reattachedOffers: SetOffer[] = [];
     const keptEmptyTypeIds = new Set<number>();
     const removedEmptyTypeIds = new Set<number>();
     const detach = (setId: number, relId: number | undefined) => {
@@ -133,39 +139,84 @@ export function collectPropertyAndQuantitySetMutations(
       }
     };
     const deletedAttachments = groups.emptyDeletions.attachments.get(entityId);
+    const reattached = groups.emptyDeletions.reattached.get(entityId);
+    const entityRels = relDefinesByEntity.get(entityId) ?? [];
+    const liveNamedPsets = liveNamedPropertySets(ctx, mutationView, entityId, entityRels, typeIds, reattached, groups.renamedOwners.has(entityId));
     const collect = (setId: number, relId?: number) => {
-      if (deletedAttachments?.get(relId)?.has(setId)) {
+      const name = getPropertySetName(ctx, setId);
+      const reattachedSet = reattached?.get(relId)?.has(setId);
+      if (deletedAttachments?.get(relId)?.has(setId) || (!reattachedSet && mutationView.isPropertySetDeleted?.(entityId, name ?? '', setId) === true
+        && (!name || !mutationView.isPropertySetDeleted(entityId, name) || liveNamedPsets.has(name)))) {
         detach(setId, relId);
         if (relId === undefined) removedEmptyTypeIds.add(setId);
         return;
       }
-      const name = getPropertySetName(ctx, setId);
       if (!name) return;
       if (relId !== undefined) relDefinedPsetNames.add(name);
       if (!psetNames.has(name)) return;
       if (remainsEmptySourcePropertySet(ctx, setId)) {
         emptyOffers.push([name, setId, relId]);
+      } else if (keepsReattachedSet(ctx, mutationView, entityId, name, setId, Boolean(reattachedSet))) {
+        reattachedOffers.push([name, setId, relId]);
       } else {
         sourceSetOffers.push([name, setId, relId]);
         detach(setId, relId);
         if (relId === undefined) typeOwnedAffected.add(name);
       }
     };
-    for (const { relId, psetId } of relDefinesByEntity.get(entityId) ?? []) collect(psetId, relId);
+    for (const { relId, psetId } of entityRels) collect(psetId, relId);
     for (const id of typeIds) collect(id);
 
     const overlayBase = pass.isOverlayCreated(entityId)
       ? overlayPropertyBase(ctx, entityId, relDefinesByEntity.get(entityId)) : undefined;
-    const sourceBase = overlayBase?.properties.length ? overlayBase.properties : undefined;
+    const storeBase = storePropertyBase(ctx.dataStore, mutationView, entityId);
+    if (pass.willBeEmitted(entityId)) refuseBlindSetEdits(ctx.dataStore, mutationView, entityId, storeBase);
+    const sourceBase = overlayBase?.properties.length ? overlayBase.properties : storeBase;
     const { base, live, unwritable, conflictLive } = liveSetMembers(ctx, mutationView, entityId, sourceSetOffers, sourceBase, complexBudget, groups.renamedOwners.has(entityId));
-    const allPsets = mutationView.getForEntity(entityId, base ? () => base : undefined);
+    const effectiveBase = baseWithoutKeptReattached(mutationView, entityId, base, reattachedOffers, sourceSetOffers);
+    const allPsets = mutationView.getForEntity(entityId, effectiveBase ? () => effectiveBase : undefined);
     // A predefined set (`IfcDoorLiningProperties`, …) is never regenerated as an ordinary `IfcPropertySet`, even beside an ordinary namesake.
     const relevantPsets = allPsets.filter((pset: PropertySet) => psetNames.has(pset.name) && !pset.predefined);
     // The copy references the source member of every property the session left alone, so it keeps its IFC class (#5794).
     const regeneratedPsetNames = new Set(relevantPsets.map((pset: PropertySet) => pset.name));
-    const renames = groups.renamedOwners.has(entityId) ? collectRenameSources(mutationView, entityId, relevantPsets, live, conflictLive) : undefined;
+    const kept = groups.renamedOwners.has(entityId) && reattachedOffers.length > 0
+      ? reattachedMembers(ctx, mutationView, entityId, reattachedOffers, complexBudget) : undefined;
+    // A replacement HasPropertySets can remove the old set before the
+    // selective-detachment pass sees it. Only this type's source sets qualify.
+    const offers = detachedOffers.get(entityId) ?? [];
+    if (isType && groups.renamedOwners.has(entityId) && !pass.isOverlayCreated(entityId)) {
+      const current = new Set(typeIds);
+      for (const id of getTypeOwnedHasPropertySetIds({ ...ctx, mutationView: null }, entityId, pass.effective)) {
+        if (current.has(id) || pass.effective.isDeleted(id)) continue;
+        const name = getPropertySetName(ctx, id);
+        if (name) offers.push([name, id]);
+      }
+    }
+    const detached = groups.renamedOwners.has(entityId)
+      ? detachedRenameSources(ctx, mutationView, entityId, relevantPsets, offers) : undefined;
+    const sourceSetIds = uniqueSourceSetIds(sourceSetOffers);
+    const renames = detached && collectRenameSources(mutationView, entityId, relevantPsets, live, conflictLive, kept?.members, detached, sourceSetIds);
     const destination = renames?.destination ?? ((name: string) => name);
     const populatedNames = new Set(sourceSetOffers.map(([name]) => name));
+    // A set attached again after its deletion stays as its record says. A set the
+    // session wrote under the same name takes in the only one (#15365).
+    const mergedSets = new Map<string, ReattachedSet>();
+    for (const offer of reattachedOffers) {
+      const [name, setId, relId] = offer;
+      const at = relevantPsets.findIndex(set => set.name === name && set.properties.length > 0);
+      const alone = !populatedNames.has(name) && !renames && reattachedOffers.filter(([other]) => other === name).length === 1;
+      const merged = alone && at >= 0 ? mergeReattachedSet(ctx, mutationView, entityId, offer, relevantPsets[at], complexBudget) : undefined;
+      if (merged) {
+        relevantPsets[at] = merged.set;
+        mergedSets.set(name, merged);
+        populatedNames.add(name);
+        sourceSetOffers.push(offer);
+        detach(setId, relId);
+        if (relId === undefined) typeOwnedAffected.add(name);
+      } else if (relId === undefined) {
+        keptEmptyTypeIds.add(setId);
+      }
+    }
     const filledNames = new Set(relevantPsets.filter(set => set.properties.length > 0).map(set => set.name));
     for (const offer of emptyOffers) {
       const [name, setId, relId] = offer;
@@ -186,7 +237,7 @@ export function collectPropertyAndQuantitySetMutations(
         pass.rewrittenEntityIds.add(entityId);
       }
     }
-    const memberDestination = renames?.memberDestination ?? memberReuseDestination(mutationView, entityId, destination, relevantPsets);
+    const memberDestination = renames?.memberDestination ?? memberReuseDestination(mutationView, entityId, destination, relevantPsets, sourceSetIds);
     const sourceMembers = new Map<string, Map<string, Array<SourceMember | null>>>(Array.from(renames?.reused ?? [], ([k, v]) => [k, new Map(v)]));
     const sourceEnums = new Map<string, Map<string, SourceEnumeration>>();
     const sourceUnits = new Map<string, Map<string, Array<number | null>>>();
@@ -198,7 +249,7 @@ export function collectPropertyAndQuantitySetMutations(
       if (!psetName || !regeneratedPsetNames.has(psetName)) continue;
       const noted = noteSourceSet(replaces, psetName, psetId, relId);
       if (noted === 'first') {
-        if (!renames?.renamedDestinations.has(psetName) && memberDestination(sourceName) === psetName) {
+        if (!renames?.renamedDestinations.has(psetName) && memberDestination(sourceName, psetId) === psetName) {
           const untouched = unmodifiedSourceMembers(mutationView, entityId, psetName, live.get(sourceName) ?? []);
           for (const [name, rows] of renames?.reused.get(psetName) ?? []) untouched.set(name, rows);
           sourceMembers.set(psetName, untouched);
@@ -211,29 +262,43 @@ export function collectPropertyAndQuantitySetMutations(
         if (!sameSourceText(sourceText.get(psetName), sourceSetText(ctx, psetId, false, allowUnwritableText))) sourceText.delete(psetName);
       }
     }
+    for (const [name, source] of detached?.whole ?? []) {
+      if (isType && !source.relIds.length) detachments.withholdTypeOwned(source.setId, entityId);
+      replaces.set(name, source);
+      const text = sourceSetText(ctx, source.setId, false, allowUnwritableText);
+      if (text) sourceText.set(name, text);
+    }
+    for (const [name, { members }] of mergedSets) sourceMembers.set(name, members);
     for (const set of relevantPsets) {
       const source = set.renamedFrom ?? set.name;
       const members = renames?.metadata.get(set.name)
-        ?? (replaces.get(set.name) !== null && memberDestination(source) === set.name ? live.get(source) : undefined);
+        ?? (replaces.get(set.name) !== null && memberDestination(source, replaces.get(set.name)?.setId) === set.name ? live.get(source) : undefined);
       if (!members) continue;
       sourceEnums.set(set.name, editedSourceEnumerations(ctx, mutationView, entityId, set.name, members));
       sourceUnits.set(set.name, editedSourceMemberUnits(mutationView, entityId, set.name, members));
     }
-    refuseUnwritableMembers(mutationView, entityId, relevantPsets, unwritable, sourceMembers,
+    const refused = new Map(unwritable);
+    for (const source of [...(kept ? [kept] : []), ...(detached ? [detached] : []), ...mergedSets.values()]) {
+      for (const [name, entries] of source.unwritable) refused.set(name, [...(refused.get(name) ?? []), ...entries]);
+    }
+    refuseUnwritableMembers(mutationView, entityId, relevantPsets, refused, sourceMembers,
       pass.willBeEmitted(entityId), options.deltaOnly === true, destination, renames?.moved);
     if (renames?.unrecoverable && pass.willBeEmitted(entityId)) throw renames.unrecoverable;
-    if (relevantPsets.length > 0) pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText });
+    if (relevantPsets.length > 0) {
+      const regenerated = { entityId, psets: relevantPsets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText };
+      // A rename moves members between sets, so its owner's sets of one name keep the lookup by name.
+      pass.newPropertySets.push(...(renames ? [regenerated]
+        : separateSameNameSets(ctx, mutationView, regenerated, sourceSetOffers, base, allowUnwritableText)));
+    }
   }
 
   // Collect modified quantity sets (only if quantities are included)
   if (options.includeQuantities === false) entityQuantMutations.clear();
   // A quantity overlay with nothing under it regenerates a source quantity
   // set from the edited quantity ALONE, and the skip loop below then
-  // withholds the source lines that held its siblings (#2487). Unlike
-  // properties — whose base falls back to the `baseTable` the view was
-  // constructed with — quantities have only the opt-in
-  // `setQuantityExtractor`, so the default really is an empty base, and
-  // four in-tree callers plus every external embedder never set it.
+  // withholds the source lines that held its siblings (#2487). The default
+  // really is an empty base: `setQuantityExtractor` is opt-in. The property
+  // twin is `storePropertyBase`, passed per read instead of installed.
   //
   // The exporter is the one place that always holds the missing half: it
   // was handed the very store the view is an overlay ON. Supplying it here
@@ -271,13 +336,17 @@ export function collectPropertyAndQuantitySetMutations(
       installed.store = ctx.dataStore;
     } else if (!quantityView.hasQuantityBase()) {
       const box = { store: ctx.dataStore };
-      // @raw-entity-enumeration-ok immutable SOURCE quantity-base dispatch; current Type ownership is resolved separately with the mutation view below
-      quantityView.setQuantityExtractor((id, live) => isTypeClass(box.store.entityIndex.byId.get(id)?.type)
-        ? extractTypeEntityOwnQuantities(box.store, id) : extractQuantitiesOnDemand(box.store, id, live));
+      quantityView.setQuantityExtractor((id, live) => {
+        const store = (live && exporterQuantityBase.get(live))?.store ?? box.store;
+        // @raw-entity-enumeration-ok immutable SOURCE quantity-base dispatch; current Type ownership is resolved separately below
+        return isTypeClass(store.entityIndex.byId.get(id)?.type)
+          ? extractTypeEntityOwnQuantities(store, id) : extractQuantitiesOnDemand(store, id, live);
+      });
       exporterQuantityBase.set(quantityView, box);
     }
   }
   for (const [entityId, qsetNames] of entityQuantMutations) {
+    if ((++processed & 15) === 0) yield;
     // Same rule as the property loop above: a deleted entity removes nothing.
     if (pass.effective.isDeleted(entityId)) continue;
     pass.modifiedEntities.add(entityId);
@@ -320,12 +389,7 @@ export function collectPropertyAndQuantitySetMutations(
   // known which of them still relate somebody else.
   detachments.settle(pass, ctx, { relations, relDefinesByEntity: groups.relDefinesByEntity });
   if (groups.detachedSets.length) retainDetachedReferences(pass, ctx);
-  retainReusedSourceMembers(pass);
   retainQuantityMembers(pass);
   // The native type copy may retain opaque members absent from the numeric projection.
-  for (const { entityId, sourceSets } of pass.newQuantitySets) {
-    for (const source of sourceSets ?? []) {
-      for (const id of source?.members ?? []) retainReusedMember(pass, entityId, id);
-    }
-  }
+  retainTypeQuantityMembers(pass, ctx);
 }

@@ -162,14 +162,14 @@ impl Interpreter {
         Ok(())
     }
     fn pop(&mut self, scope: Scope, what: &str) -> Result<(), String> {
-        match self.stack.last() {
-            Some((_, top)) if *top == scope => {
-                self.frame = self.stack.pop().unwrap().0;
+        match self.stack.pop_if(|(_, top)| *top == scope) {
+            Some((frame, _)) => {
+                self.frame = frame;
                 self.pending_clip = false;
                 Ok(())
             }
-            Some(_) => Err(format!("PDF {what} crosses an implicit form, group or annotation scope")),
-            None => Err(format!("PDF {what} has no matching save")),
+            None if self.stack.is_empty() => Err(format!("PDF {what} has no matching save")),
+            None => Err(format!("PDF {what} crosses an implicit form, group or annotation scope")),
         }
     }
     /// Annotation appearances start from the base state, like the pinned

@@ -13,8 +13,19 @@ export async function decodeRegionalArea(request: RegionalAreaRequest): Promise<
   switch (provider) {
     case 'england-cog':
       return catalog.loadEnglandContext({ bounds });
+    case 'pdok-ahn':
+      return catalog.loadDutchTerrain({ bounds });
+    case 'bev-als':
+      return catalog.loadAustriaTerrain({ bounds });
+    case 'bev-als-trieste':
+      return catalog.loadAustriaTerrain({ bounds, heights: 'EPSG:5778' });
+    case 'bev-als-vienna':
+      return catalog.loadAustriaTerrain({ bounds, heights: 'EPSG:8881' });
     case 'ign-france':
       return catalog.fetchFranceContext({ bounds, layers: [layer] });
+    case 'vienna-blocks':
+    case 'vienna-blocks-trieste':
+      return catalog.fetchViennaBlocks({ bounds, heights: request.provider === 'vienna-blocks' ? 'EPSG:8881' : 'EPSG:5778' });
     case 'berlin-lod2': {
       const [result] = await Promise.all([catalog.fetchBerlinLod2({ bounds }), init(), initExtras()]);
       const api = new IfcAPI();

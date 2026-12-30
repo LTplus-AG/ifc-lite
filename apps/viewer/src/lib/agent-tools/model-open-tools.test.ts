@@ -12,6 +12,7 @@
 import '@/test/setup-dom.js';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import { File as NativeFile } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import { useViewerStore } from '@/store';
 import { fixtureDataStore } from '@/test/store-fixture';
@@ -30,6 +31,7 @@ const run = (args: Record<string, unknown>, ctx: ToolCallContext = granted) =>
 const realFetch = globalThis.fetch;
 let fetched: string[] = [];
 let respond: () => Response;
+let lastModified: number | undefined;
 let calls: Array<{ kind: 'replace' | 'add' | 'stack'; names: string[] }> = [];
 let behaviour: 'load' | 'error' | 'nothing' | 'hang' | 'closed' | 'unrelated-error' | 'null-add' = 'load';
 let unregister: () => void = () => {};
@@ -40,6 +42,7 @@ function model(id: string, name: string) {
 
 /** Drives the store the way useIfcLoader / useIfcFederation do. */
 async function fakeLoad(kind: 'replace' | 'add' | 'stack', files: File[], onError?: (message: string) => void, primaryId?: string): Promise<string | null> {
+  lastModified = files[0].lastModified;
   calls.push({ kind, names: files.map((f) => f.name) });
   // Like useIfcLoader: clearing the previous error bumps loadErrorSeq before the load runs.
   useViewerStore.getState().setError(null);
@@ -75,7 +78,7 @@ async function fakeLoad(kind: 'replace' | 'add' | 'stack', files: File[], onErro
 }
 
 beforeEach(() => {
-  fetched = []; calls = []; behaviour = 'load';
+  fetched = []; calls = []; lastModified = undefined; behaviour = 'load';
   respond = () => new Response('ISO-10303-21;\nHEADER;\n', { status: 200 });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     fetched.push(String(input));
@@ -113,8 +116,12 @@ describe('viewer_open_model (#9523 local agent bridge)', () => {
     assert.deepEqual(calls, []);
   });
 
-  it('opens a bundled sample into an empty viewer and returns its model_id', async () => {
+  it('opens a bundled sample into an empty viewer and returns its model_id', async t => {
+    const prior = globalThis.File;
+    Reflect.set(globalThis, 'File', NativeFile); // happy-dom substitutes Date.now() for zero
+    t.after(() => { Reflect.set(globalThis, 'File', prior); });
     const out = await run({ sample: 'demo' });
+    assert.equal(lastModified, 0, 'a downloaded sample has no filesystem date (#15259)');
     assert.deepEqual(calls, [{ kind: 'replace', names: ['building-architecture.ifc'] }]);
     assert.match(fetched[0], /\/samples\/building-architecture\.ifc$/);
     // A replace runs under an id the tool chose, so the result names exactly that record.
@@ -226,6 +233,22 @@ describe('viewer_open_model (#9523 local agent bridge)', () => {
   it('refuses an explicit null like any other wrong value', async () => {
     await assert.rejects(run({ sample: null }), { code: 'INVALID_INPUT', message: /sample must be one of/ });
     await assert.rejects(run({ sample: 'demo', mode: null }), { code: 'INVALID_INPUT', message: /mode must be one of/ });
+  });
+
+  it('#15259 hands a dropped download to the loader only after a successful retry', async () => {
+    let sent = false;
+    respond = () => new Response(new ReadableStream({
+      pull(controller) {
+        if (sent) controller.error(new Error('connection dropped'));
+        else { sent = true; controller.enqueue(new TextEncoder().encode('ISO-10303-21;')); }
+      },
+    }));
+    await assert.rejects(run({ url: 'https://example.com/interrupted.ifc' }));
+    assert.ok(sent);
+    assert.deepEqual(calls, []);
+    respond = () => new Response('ISO-10303-21;\nHEADER;\n');
+    await run({ url: 'https://example.com/interrupted.ifc' });
+    assert.deepEqual(calls, [{ kind: 'replace', names: ['interrupted.ifc'] }]);
   });
 
   it('stops reading a body without a length once it passes the limit', async () => {

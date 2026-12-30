@@ -12,7 +12,7 @@ import { Bug, Ruler, Scissors, Settings, Search, Crosshair } from 'lucide-react'
 import { useViewerStore } from '@/store';
 import { openSettings, SETTINGS_SECTIONS } from '@/lib/settings/open-settings';
 import { openMeasurementDestination } from '@/lib/panels/measurement-destination';
-import { MEASURE_MODE_LABELS } from './tools/measure-modes/readouts';
+import { MEASURE_MODE_LABELS } from './tools/measure-modes/mode-labels';
 import { SECTION_ADD_ENTRIES } from './tools/sectionAddActions';
 import type { SurfaceCommandDefinition } from './surface-command-types';
 

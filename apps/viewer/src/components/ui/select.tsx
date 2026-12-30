@@ -159,7 +159,48 @@ const SelectSeparator = React.forwardRef<
 ));
 SelectSeparator.displayName = SelectPrimitive.Separator.displayName;
 
+interface CompactSelectProps<T extends string | number> {
+  value: T | undefined;
+  options: readonly { value: T; label: string; disabled?: boolean }[];
+  onValueChange: (value: T) => void;
+  'aria-label'?: string;
+  placeholder?: string;
+  disabled?: boolean;
+  className?: string;
+}
+
+// Radix reserves '' for the placeholder. Keep actual empty choices distinct
+// from an unselected action menu, even when names come from the model.
+function optionKey(value: string | number) {
+  return `${typeof value}:${value}`;
+}
+
+/** A controlled, single-choice panel field. Name it with Field or aria-label. */
+function CompactSelect<T extends string | number>({
+  value, options, onValueChange, placeholder, disabled, className, 'aria-label': label,
+}: CompactSelectProps<T>) {
+  return (
+    <Select disabled={disabled} value={value === undefined ? '' : optionKey(value)}
+      onValueChange={key => {
+        const option = options.find(item => optionKey(item.value) === key);
+        if (option && !option.disabled) onValueChange(option.value);
+      }}>
+      <SelectTrigger aria-label={label} className={cn('h-7 min-w-0 bg-background px-2 py-1 text-xs shadow-none', className)}>
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map(item => (
+          <SelectItem key={optionKey(item.value)} value={optionKey(item.value)} disabled={item.disabled}>
+            {item.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
 export {
+  CompactSelect,
   Select,
   SelectGroup,
   SelectValue,

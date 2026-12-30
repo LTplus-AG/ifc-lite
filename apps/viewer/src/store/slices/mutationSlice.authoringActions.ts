@@ -19,7 +19,7 @@ import {
   generateSpacesFromWalls,
   type GenerateSpacesResult,
 } from '@ifc-lite/create';
-import { registerAuthoredElement } from '@/utils/spatialHierarchy.js';
+import { authoredElementName, registerAuthoredElement } from '@/utils/spatialHierarchy.js';
 import type { AuthoredElement } from './authoredElement.js';
 import { completeAuthoredGeometry } from './authoredGeometryCompletion.js';
 import { authoredDataStore } from './authoredTreeEntry.js';
@@ -32,6 +32,9 @@ import { recordHistory } from './mutation-history-record.js';
 import { modelUnavailable, canMutate, mutationRefusal } from '../mutation-permission.js';
 import { getOrCreateStoreEditor, writeView, type MutationApi, type MutationGet, type MutationSet } from './mutationSlice.editor.js';
 import type { MutationSlice } from './mutationSlice.types.js';
+import { deletedRoomEntity } from '@/lib/collab/deleted-room-entities.js';
+import { pathForEntity } from '@/lib/collab/entity-paths.js';
+import { noteOrigin } from '@/lib/collab/sent-edits.js';
 
 /**
  * Shared dispatcher for the in-store element builders: run the builder, book
@@ -58,7 +61,7 @@ function runInStoreElementBuilder(
     const prepareAnchor = (draft: StoreEditor) => {
       // Preserve the UI's existing optional-placement policy, but include its
       // helper writes in the same transaction as the builder (#6232 D5).
-      ensureStoreyPlacement(dataStore, draft, storeyExpressId);
+      ensureStoreyPlacement(dataStore, draft, storeyExpressId, get().models.get(modelId));
       return resolveSpatialAnchor(dataStore, storeyExpressId, draft.getMutationView());
     };
     entityId = recordResolvedModellingCommit(api, target, (editor) => element.kind === 'door'
@@ -110,8 +113,7 @@ function recordAuthoredElementIn(
     // Name lives on the overlay record (attrs[2] = Name for every IfcRoot
     // subtype), not the columnar parse, so the tree label reads the authored
     // name ("Space 1") rather than falling back to the type.
-    const rawName = view.getNewEntity(entityId)?.attributes?.[2];
-    const name = typeof rawName === 'string' ? rawName : '';
+    const name = authoredElementName(view.getNewEntity(entityId));
     registerAuthoredElement(dataStore.spatialHierarchy, storeyExpressId, entityId, ifcType, name);
   }
 
@@ -160,6 +162,9 @@ function recordEntityRemovalIn(
       modelId,
       entityId: expressId,
     };
+    // The room took it already, so its undo goes on after the model was built again (#14874).
+    const view = state.mutationViews.get(modelId), store = state.models.get(modelId)?.ifcDataStore, path = store && pathForEntity(store, expressId);
+    if (view && path && state.collabSession && deletedRoomEntity(state.collabSession.doc, path)) noteOrigin(view, [mutation.id], 'sent');
     return { removedNewEntities: newRemoved, ...recordHistory(state, modelId, [mutation]) };
   });
 }

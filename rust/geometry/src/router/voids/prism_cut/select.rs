@@ -20,6 +20,8 @@ pub(in crate::router::voids) struct PassResult {
 }
 
 impl PassResult {
+    #[cfg(test)]
+    pub(in crate::router::voids) fn for_test(outcome: Option<(Mesh, Option<VoidContext>)>) -> Self { Self { outcome, committed_ops: 0, residual_len: 0, defers: Vec::new(), used_ext: false } }
     pub(super) fn metrics(&self) -> Option<PassMetrics> {
         let (out, rem) = self.outcome.as_ref()?;
         Some(PassMetrics {
@@ -103,6 +105,8 @@ fn edge_perp(pos: &[f32], idx: &[u32], he: u32) -> Option<V3> {
 
 #[inline(never)]
 fn sift_down(pos: &[f32], idx: &[u32], s: &mut [u32], mut root: usize, end: usize) {
+    // Each swap moves the same half-edge to the next root. A leaf needs no key.
+    let mut root_key = None;
     loop {
         let mut child = root * 2 + 1;
         if child >= end {
@@ -116,7 +120,8 @@ fn sift_down(pos: &[f32], idx: &[u32], s: &mut [u32], mut root: usize, end: usiz
                 ck = rk;
             }
         }
-        if edge_key(pos, idx, s[root]) >= ck {
+        let key = root_key.get_or_insert_with(|| edge_key(pos, idx, s[root]));
+        if *key >= ck {
             break;
         }
         s.swap(root, child);

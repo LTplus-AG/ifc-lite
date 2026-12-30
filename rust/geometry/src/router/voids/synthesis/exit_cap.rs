@@ -25,7 +25,7 @@ pub(in crate::router::voids) use super::exit_cap_far_field::EXIT_CAP_FAR_FIELD_T
 use crate::{Mesh, Point3, Vector3};
 
 #[path = "exit_cap_local.rs"]
-mod local;
+pub(super) mod local;
 
 /// A facet counts as parallel to a cap at |n·d| ≥ this. 0.985 ≈ 10°: absorbs
 /// the ~0.1° facet scatter and a tilted roof's wobble without admitting a

@@ -21,7 +21,8 @@
  * own the action does it, for undo and redo too.
  *
  * Only IFC2X3, IFC4 and IFC4X3 models take them (decision D2): the builders
- * refuse IFC5 themselves, an IFCX file has no STEP source to write into.
+ * refuse IFC5 themselves, an IFCX file has no STEP source to write into. A model
+ * rebuilt from a shared room takes them in the schema of the shared file.
  */
 
 import { editRefusal } from '@/lib/edit-refusals';
@@ -34,7 +35,7 @@ import {
   type StairInStoreParams,
 } from '@ifc-lite/create';
 import type { StoreEditor } from '@ifc-lite/mutations';
-import { registerAuthoredElement } from '@/utils/spatialHierarchy.js';
+import { authoredElementName, registerAuthoredElement } from '@/utils/spatialHierarchy.js';
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
 import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
 import type { ViewerState } from '../index.js';
@@ -54,6 +55,7 @@ export interface StairRailingOptions {
 export function stairRailingRefusal(state: ViewerState, modelId: string): Refusal | null {
   const dataStore = state.models.get(modelId)?.ifcDataStore;
   if (!dataStore) return modelUnavailable(modelId);
+  if (dataStore.sharedFile) return null; // The builders write in the schema of the shared STEP file.
   const schema = String(dataStore.schemaVersion ?? 'IFC4').toUpperCase();
   if (schema === 'IFC5' || dataStore.sourceKind === 'tabular' || !dataStore.source || dataStore.source.byteLength === 0) {
     return editRefusal('editRefusal.stairSchema');
@@ -80,8 +82,8 @@ function write(
     written = recordModellingEdit(store, modelId, (_methods, draft) => {
       const target = modelEditTarget(get(), modelId);
       if (!target) throw new Error(`No model loaded for id "${modelId}"`);
-      // A storey with no placement of its own still takes elements: give it the origin one.
-      ensureStoreyPlacement(target.dataStore, draft, storeyId);
+      // A storey with no placement of its own still takes elements: give it one at its floor.
+      ensureStoreyPlacement(target.dataStore, draft, storeyId, get().models.get(modelId));
       return build(draft, resolveSpatialAnchor(target.dataStore, storeyId, draft.getMutationView()));
     });
   } catch (error) {
@@ -106,8 +108,8 @@ export function completeStairRailingGeometry(
   const target = modelEditTarget(get(), modelId);
   const hierarchy = target?.dataStore.spatialHierarchy;
   if (hierarchy) {
-    const name = target?.view.getNewEntity(written.expressId)?.attributes?.[2];
-    registerAuthoredElement(hierarchy, storeyId, written.expressId, ifcType, typeof name === 'string' ? name : '');
+    const name = authoredElementName(target?.view.getNewEntity(written.expressId));
+    registerAuthoredElement(hierarchy, storeyId, written.expressId, ifcType, name);
     // The flight is the stair's aggregated part: it sits on the storey through the stair.
     if (written.flightId !== undefined) hierarchy.elementToStorey.set(written.flightId, storeyId);
   }

@@ -33,8 +33,7 @@ import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import { IconButton } from './icon-button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './dropdown-menu';
-import { useTourStore } from '@/lib/tours/tour-store';
-import { getTour } from '@/lib/tours/registry';
+import { resolveTourAnchor, useTourStore } from '@/lib/tours/tour-store';
 import { useHostShowsPanelTitle } from './panel-host-header';
 
 export interface PanelHeaderAction {
@@ -96,7 +95,7 @@ export function PanelHeader({
   const titled = !untitled && (!hosted || showHostedTitle);
   const closable = Boolean(onClose) && !hosted;
   const tourAnchor = useTourStore((s) => (
-    !s.tourId || s.status === 'idle' ? null : getTour(s.tourId)?.steps[s.stepIndex]?.anchor ?? null
+    !s.tourId || s.status === 'idle' ? null : s.activeAnchor ?? resolveTourAnchor(s.tourId, s.stepIndex)
   ));
   const listed = actions.filter((action): action is PanelHeaderAction => Boolean(action));
   const toured = tourAnchor ? listed.find((action) => action.data?.['data-tour'] === tourAnchor) : undefined;

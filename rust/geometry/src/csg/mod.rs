@@ -18,12 +18,17 @@ pub use census::{reset_csg_census, take_csg_census, CsgCensus, CsgCensusContext,
 use census::record_csg_op;
 mod consolidate;
 mod degenerate_check;
+mod finer_cut;
 mod group_cut;
 mod half;
 mod normals;
+mod open_host;
 pub(crate) mod plane_eps;
+mod source_cleanup;
 mod topology_diagnostic;
 mod union;
+mod work_refusal;
+pub(crate) use work_refusal::FailureBatch;
 
 pub use group_cut::{GroupCut, GroupReject};
 pub use normals::calculate_normals;
@@ -165,11 +170,12 @@ pub struct ClippingProcessor {
     /// on the `processors/boolean` path, METRES on `router/layers`. See
     /// [`plane_eps`] for the frames, the sizing and the KNOWN LIMITATION.
     pub epsilon: f64,
-    /// Metres per caller unit, used only by the physical ring-width noise gate.
+    /// Metres per caller unit (consolidation, closure audit, and open-host recut).
     length_unit_scale: f64,
     /// Boolean / CSG failures recorded since the last `take_failures()`.
     /// Interior-mutable so the existing `&self` API stays unchanged.
     failures: RefCell<Vec<BoolFailure>>,
+    work_refusals: RefCell<Vec<(usize, crate::kernel::budget::incidence_work::Refusal)>>,
 }
 
 impl ClippingProcessor {
@@ -179,6 +185,7 @@ impl ClippingProcessor {
             epsilon: 1e-6,
             length_unit_scale: 1.0,
             failures: RefCell::new(Vec::new()),
+            work_refusals: RefCell::default(),
         }
     }
 
@@ -186,7 +193,7 @@ impl ClippingProcessor {
     /// creation (or the last `take_failures` call). The processor's internal
     /// log is cleared.
     pub fn take_failures(&self) -> Vec<BoolFailure> {
-        std::mem::take(&mut *self.failures.borrow_mut())
+        self.take_failure_batch().failures
     }
 
     /// Number of failures currently buffered (without draining).
@@ -198,15 +205,13 @@ impl ClippingProcessor {
     /// of a speculative cut whose result was not kept.
     pub(crate) fn truncate_failures(&self, checkpoint: usize) {
         self.failures.borrow_mut().truncate(checkpoint);
+        self.truncate_work_refusals(checkpoint);
     }
 
     /// Whether any failure recorded since index `since` (a prior
     /// [`failure_count`](Self::failure_count)) was an `OperandTooLarge`
-    /// rejection. HISTORICAL: only the deleted BSP polygon cap ever
-    /// emitted this from the boolean ops — the exact kernel has no operand
-    /// cap, so this is now always `false` on the boolean path. Kept because
-    /// the void router still keys its AABB-fallback decision on it
-    /// (issue #635 / #947), which is conservative and correct either way.
+    /// rejection. The void router uses this flag in its warning about
+    /// the box fallback (#635). It does not identify which budget tripped.
     pub(crate) fn has_operand_too_large_since(&self, since: usize) -> bool {
         let failures = self.failures.borrow();
         let since = since.min(failures.len());
@@ -305,14 +310,6 @@ impl ClippingProcessor {
         self.subtract_single(host_mesh, opening_mesh, true)
     }
 
-    /// Boolean DIFFERENCE operand: the same cut, validation, gates and failure records
-    /// as [`Self::subtract_mesh`], preserving pre-#6940 welding. The extended-opening
-    /// guard changed 21 elements in two of 121 models: 11 improved, 7 worsened, 3 unchanged.
-    /// Twenty had no openings and escaped that census. Keep operand semantics unchanged.
-    pub fn subtract_operand(&self, base_mesh: &Mesh, operand_mesh: &Mesh) -> GroupCut {
-        self.subtract_single(base_mesh, operand_mesh, false)
-    }
-
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn subtract_single(&self, host_mesh: &Mesh, opening_mesh: &Mesh, opening: bool) -> GroupCut {
         #[cfg(feature = "opening-perf-trace")]
@@ -337,8 +334,8 @@ impl ClippingProcessor {
         // crack-family fix lives upstream (`promote_cutter_verts_onto_host_faces`'s
         // exact-plane lift). `consolidate_coplanar` can still re-open a closed
         // cut along a µm-offset plane pair (each bucket earcuts independently,
-        // breaking the shared boundary chain). An opening's cut then stays as
-        // the kernel made it (`consolidate_opening_cut`, #14698), with the thin
+        // breaking the shared boundary chain). The cut then stays as the
+        // kernel made it (`consolidate_cut`, #14698, #14933), with the thin
         // fragments merging would have removed (`csg_quality_regression`).
         crate::kernel::budget::begin();
         let (raw, changed, conforming) =
@@ -350,6 +347,9 @@ impl ClippingProcessor {
         // trip point is a pure function of the snapped operands, so server
         // (native) and client (wasm) degrade the SAME element identically.
         if crate::kernel::budget::tripped() {
+            if opening {
+                self.note_work_refusal();
+            }
             self.record_failure(
                 BoolOp::Difference,
                 BoolFailureReason::OperandTooLarge {
@@ -359,7 +359,9 @@ impl ClippingProcessor {
             );
             return GroupCut::Rejected(GroupReject::BudgetTripped);
         }
-        let (result, closed) = match self.accept_cut(raw, opening) {
+        let (result, closed) = match self.accept_cut(
+            raw, opening, false, changed.then_some((host_mesh, &[opening_mesh][..])),
+        ) {
             Ok(accepted) => accepted,
             Err(refused) => return GroupCut::Rejected(refused),
         };

@@ -7,9 +7,8 @@
  * into the same r32uint object-id target so points and meshes occlude
  * each other correctly during a pick.
  *
- * Disambiguation: points emit `0x80000000 | (expressId & 0x7FFFFFFF)`,
- * meshes emit `meshIndex+1` (always under 100K). The reader checks bit
- * 31 to know which path produced the hit.
+ * Disambiguation: points emit their id with bit 31 set, meshes emit
+ * `meshIndex+1`; `pick-sample.ts` owns the encoding.
  *
  * Click tolerance: the picker pipeline inflates each splat by an extra
  * ~2 px over its on-screen size. This makes picking forgiving even for
@@ -24,7 +23,10 @@ import type { ClipBox } from './types.js';
 import { relativeToEyeWgsl } from './shaders/relative-to-eye.wgsl.js';
 import { packRteClipBox } from './rte-clip-space.js';
 import { EXTRA_CLIP_BYTES, extraClipWgsl, packExtraClip } from './extra-clip-planes.js';
+import { pickSampleWgsl } from './pick-sample.js';
 import type { ExtraClipPlane } from './types.js';
+
+export { decodePickSample, type DecodedPickSample } from './pick-sample.js';
 
 export interface PointPickNode {
   expressId: number;
@@ -33,51 +35,6 @@ export interface PointPickNode {
   /** Exact placement retained by the point-cloud owner until this draw. */
   rteOrigin?: [number, number, number];
   chunks: ReadonlyArray<{ vertexBuffer: GPUBuffer; pointCount: number }>;
-}
-
-const POINT_PICK_MARKER = 0x80000000;
-const POINT_PICK_MASK = 0x7fffffff;
-/** bit 30 marks a sample that names its entity directly: a GPU-instanced
- *  occurrence, or a colour-batch lane (#10264 S1); the express id is in the low
- *  30 bits. Checked AFTER the point marker (bit 31), so a point's express-id
- *  that happens to set bit 30 still decodes as a point. Both shaders write
- *  `INSTANCED_PICK_MARKER | (entityId & INSTANCED_PICK_MASK)`. */
-const INSTANCED_PICK_MARKER = 0x40000000;
-const INSTANCED_PICK_MASK = 0x3fffffff;
-
-/** Decode a r32uint sample from the picker target. */
-export interface DecodedPickSample {
-  /** Mesh index (1-based) when bits 30-31 clear and value > 0; 0 = no hit. */
-  meshIndexPlusOne: number;
-  /** Federated expressId when bit 31 is set; 0 otherwise. */
-  pointExpressId: number;
-  /** Express id when bit 30 is set (GPU-instanced occurrence); 0 otherwise. */
-  instanceExpressId: number;
-  /** Convenience: which discipline produced the hit. */
-  kind: 'mesh' | 'point' | 'instanced' | 'none';
-}
-
-export function decodePickSample(value: number): DecodedPickSample {
-  if (value === 0) {
-    return { meshIndexPlusOne: 0, pointExpressId: 0, instanceExpressId: 0, kind: 'none' };
-  }
-  if ((value & POINT_PICK_MARKER) !== 0) {
-    return {
-      meshIndexPlusOne: 0,
-      pointExpressId: value & POINT_PICK_MASK,
-      instanceExpressId: 0,
-      kind: 'point',
-    };
-  }
-  if ((value & INSTANCED_PICK_MARKER) !== 0) {
-    return {
-      meshIndexPlusOne: 0,
-      pointExpressId: 0,
-      instanceExpressId: value & INSTANCED_PICK_MASK,
-      kind: 'instanced',
-    };
-  }
-  return { meshIndexPlusOne: value, pointExpressId: 0, instanceExpressId: 0, kind: 'mesh' };
 }
 
 // View projection + viewport/sizing/id/section + per-asset model matrix.
@@ -111,6 +68,7 @@ export class PointPicker {
       code: `
 ${relativeToEyeWgsl}
 ${extraClipWgsl}
+${pickSampleWgsl}
 struct U {
   viewProj: mat4x4<f32>,
   viewport: vec4<f32>,        // x, y = w, h; z, w = unused
@@ -119,6 +77,7 @@ struct U {
   // x = assetExpressId override (federation-aware globalId);
   // 0 means "use the per-vertex entityId attribute".
   // y = sectionEnabled (0/1), z = sectionFlipped (0/1).
+  // w: bit0 RTE frame, bit1 crop box, bit2 whole ids (pick-sample.ts).
   entityIdOverride: vec4<u32>,
   section: vec4<f32>,         // xyz = plane normal, w = plane distance
   model: mat4x4<f32>,
@@ -233,7 +192,7 @@ fn fs_main(input: VOut) -> @location(0) u32 {
   // relabels apply post-stream so the per-vertex attribute can go
   // stale). Fallback to the per-vertex value when no override is set.
   let id = select(input.entityId, u.entityIdOverride.x, u.entityIdOverride.x != 0u);
-  return 0x80000000u | (id & 0x7FFFFFFFu);
+  return pointSample(id, (u.entityIdOverride.w & 4u) != 0u);
 }
 `,
     });
@@ -273,7 +232,8 @@ fn fs_main(input: VOut) -> @location(0) u32 {
   /**
    * Draw point pick splats into the (already-open) render pass. The
    * caller is responsible for clearing the color + depth attachments
-   * and ending the pass.
+   * and ending the pass. `wholeIds` writes the second pass of a pick that hit
+   * an id too wide for its sample (`pick-sample.ts`).
    */
   drawIntoPass(
     pass: GPURenderPassEncoder,
@@ -285,6 +245,7 @@ fn fs_main(input: VOut) -> @location(0) u32 {
     relativeToEye?: RelativeToEyeSnapshot,
     clipBox?: ClipBox | null,
     extraPlanes?: readonly ExtraClipPlane[] | null,
+    wholeIds = false,
   ): void {
     if (this.destroyed || nodes.length === 0) return;
     pass.setPipeline(this.pipeline);
@@ -307,7 +268,7 @@ fn fs_main(input: VOut) -> @location(0) u32 {
       // A node outside the snapshot's eye envelope cannot be rasterised in
       // this frame; skip it rather than fail the whole pick (#6128).
       if (!this.writeUniforms(
-        uniform.buffer, node, viewProj, viewport, sizing, node.expressId >>> 0, section, relativeToEye, clipBox, extraPlanes,
+        uniform.buffer, node, viewProj, viewport, sizing, node.expressId >>> 0, section, relativeToEye, clipBox, extraPlanes, wholeIds,
       )) continue;
       pass.setBindGroup(0, uniform.bindGroup);
       for (const chunk of node.chunks) {
@@ -329,6 +290,7 @@ fn fs_main(input: VOut) -> @location(0) u32 {
     relativeToEye?: RelativeToEyeSnapshot,
     clipBox?: ClipBox | null,
     extraPlanes?: readonly ExtraClipPlane[] | null,
+    wholeIds = false,
   ): boolean {
     const u = this.uniformScratch;
     const u32 = this.uniformU32;
@@ -346,7 +308,7 @@ fn fs_main(input: VOut) -> @location(0) u32 {
     u32[24] = entityIdOverride >>> 0;
     u32[25] = section ? 1 : 0;
     u32[26] = section?.flipped ? 1 : 0;
-    u32[27] = (relativeToEye ? 1 : 0) | (clipBox?.enabled ? 2 : 0);
+    u32[27] = (relativeToEye ? 1 : 0) | (clipBox?.enabled ? 2 : 0) | (wholeIds ? 4 : 0);
     // section plane (vec4<f32>) at float offset 28..31.
     u[28] = section ? section.normal[0] : 0;
     u[29] = section ? section.normal[1] : 0;

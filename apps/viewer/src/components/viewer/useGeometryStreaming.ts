@@ -25,10 +25,12 @@ import { pruneRemovedInstancedModels, reshapeSceneKeepingPresentInstanced } from
 import { createRobustFitBoundsAccumulator } from './robustFitBoundsAccumulator.js';
 import { useColorOverlaySync } from './useColorOverlaySync.js';
 import { useMeshEditDrain } from './useMeshEditDrain.js';
+import { useMeshPreviewDrain } from './useMeshPreviewDrain.js';
 import { clearGpuScoutOwnership, getPrimaryLoadEpoch, isProvisionalScoutGeometry, takeAuthoritativeScoutReplacement, takeScoutDirectUpload } from '@/hooks/ingest/earlyScoutSlot';
 import { invalidateLandXmlGpuOwnershipAfterSceneClear } from '../../hooks/ingest/landXmlGpuOwnership.js';
 import { adoptedSceneOutlivesEmptyGeometry, directSnapshotOutlivesEmptyGeometry, restoreDirectSnapshotBounds, takeSceneSnapshotGeometry, takeSnapshotModelArrival } from './sceneSnapshotOwnership.js';
 import { captureScoutCameraRestore, userMovedCamera, type CameraFitSnapshot } from './streamingBounds.js';
+import { noteDrawnGeometry } from '@/lib/geometry-backing/drawn-geometry-version';
 import { activeLoadTrace } from '@/lib/perf/activeLoadTrace';
 
 export { applyFederationOffsetToShard } from './instancedFederationOffset.js';
@@ -49,12 +51,9 @@ import { prepareNewOrReplacedFileScene, resetClearedGeometryState, traceGeometry
 
 export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
   const {
-    rendererRef,
-    geometryKernel = 'exact',
-    isInitialized,
-    gpuRecoveryEpoch = 0,
-    geometry,
-    geometryVersion,
+    rendererRef, geometryKernel = 'exact',
+    isInitialized, gpuRecoveryEpoch = 0,
+    geometry, geometryVersion,
     geometryReplacementVersion = 0, fitExcludedIds,
     appearanceSourceGeometry,
     geometryContentVersion,
@@ -62,11 +61,8 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     isStreaming,
     modelCount = 0,
     geometryBoundsRef,
-    pendingMeshColorUpdates,
-    pendingColorUpdates,
-    pendingMeshRemovals,
-    pendingMeshTranslations,
-    pendingMeshRotations,
+    pendingMeshColorUpdates, pendingColorUpdates, pendingMeshRemovals,
+    pendingMeshTranslations, pendingMeshRotations,
     currentLevelY,
     modelIdToIndex,
     modelIdToOffset,
@@ -301,6 +297,8 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       lastGeometryLengthRef, processedMeshIdsRef, ensureQueuePump,
     });
 
+    // A failed append leaves the length uncommitted. Streaming uploads can still be queued.
+    if (!uploadsAsStream && lastGeometryLengthRef.current === currentLength && !scene.hasQueuedMeshes()) noteDrawnGeometry(renderer, contentVersion);
     fitInitialStreamingCamera({
       renderer, scene, geometry, coordinateInfo, isStreaming, fitExcludedIds,
       isProvisionalScout, restoreScoutCamera, cameraFittedRef, robustFitAccRef,
@@ -310,6 +308,10 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     renderer.requestRender();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `ensureQueuePump` is a new function on every render, so following the rule would run this on every render.
   }, [geometryKernel, geometry, geometryVersion, geometryReplacementVersion, releasedRedraws, geometryContentVersion, appearanceSourceGeometry, coordinateInfo, isInitialized, gpuRecoveryEpoch, isStreaming, modelCount, rendererRef.current]);
+  useMeshPreviewDrain({
+    rendererRef, isInitialized, gpuRecoveryEpoch, isStreaming, geometry, geometryVersion, geometryReplacementVersion, geometryContentVersion, releasedRedraws,
+    currentLevelY, pendingChanges: [pendingMeshColorUpdates, pendingMeshTranslations, pendingMeshRotations],
+  });
 
   useEffect(() => {
     return () => {

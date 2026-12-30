@@ -7,8 +7,8 @@ import { globalIdToExpressId as lookup } from '../bcfIdLookup';
 import { deriveHeaderFiles } from '../bcfHeaderFiles';
 /** Native provenance union: exact models, live model-qualified selection, component GUIDs, then single-model fallback. */
 export function headerFilesForNativeViewpoints(viewpoints: readonly BCFViewpoint[], date?: string, exactModelIds?: readonly string[]): BCFHeaderFile[] {
-  const state = useViewerStore.getState(), { models, ifcDataStore } = state;
-  const globalIdToExpressId = (guid: string) => lookup(guid, models, ifcDataStore);
+  const state = useViewerStore.getState(), { models, ifcDataStore, mutationViews } = state;
+  const globalIdToExpressId = (guid: string) => lookup(guid, models, ifcDataStore, mutationViews);
   const modelIds = new Set(exactModelIds);
 
   // Primary source: the live selection's model ids. A topic is created from

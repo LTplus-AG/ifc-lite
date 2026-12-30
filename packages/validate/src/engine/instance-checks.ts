@@ -72,7 +72,7 @@ function stepNotation(v: Value): string {
   return describe(v);
 }
 
-function typeLabel(t: TypeRef): string {
+export function typeLabel(t: TypeRef): string {
   switch (t.k) {
     case 'simple': return t.name;
     case 'named': return t.name;

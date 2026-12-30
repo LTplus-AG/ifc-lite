@@ -4,6 +4,13 @@ These controls apply to the first-party web viewer, with one model or a federati
 For [large local IFC files](parsing.md#opening-large-ifc-files-in-the-web-viewer),
 the read-only streaming banner explains which tools are unavailable, including measurement snapping.
 
+In a streamed IFC file, a missing `ObjectPlacement` leaves the object's
+position unknown until the viewer loads its geometry. A placement explicitly
+set to the origin stays there. Empty tiles cannot frame the camera. If eight
+consecutive searches for tiles with unknown positions bring nothing into view,
+move the camera to resume the search. The viewer rebuilds saved indexes from
+before this change on the next open.
+
 | Gesture | Action |
 | --- | --- |
 | Left drag | Orbit, except when the active tool claims the drag |
@@ -162,15 +169,34 @@ can hide or reorder rail icons; Browse panels still lists every available panel.
 
 | Group | Use it for |
 | --- | --- |
-| Coordinate | Model hierarchy, properties, Cloud storage, zones, placement, the Assistant, Linked records, Review, and the Collaboration room |
-| Check | Topics, validation, IDS Studio, lenses, clashes, changes, model comparison, the Layer stack, and the Load report |
-| Quantify | Measurements, lists, charts, costs, and schedules |
+| Coordinate | Model hierarchy, properties, Cloud storage, the Layer stack, the Assistant, Linked records, Review, and the Collaboration room |
+| Check | Topics, validation, IDS Studio, lenses, clashes, model comparison, and the Load report |
+| Quantify | Measurements, lists, charts, zones, costs, schedules, and Life cycle assessment |
+| Publish | Drawings, documents, presentations, Render, and appearance |
 | Automate | Scripts, flows, and extensions |
-| Site | Point clouds, appearance, environment, drawings, documents, presentations, and InfluxDB 2 time series |
-| Author | The Model inspector and change sets of the Model workspace |
+| Site | The Site panel, point clouds, environment, placement, and InfluxDB 2 time series |
+| Author | The Model inspector, changes, and change sets of the Model workspace |
 
 The Point Clouds panel remains available before a scan loads; it explains what
 to load. The Collaboration room panel appears only when collaboration is enabled.
+
+### The Site panel
+
+Open it with **View → Site**, from the **Site** group above, or with **Site** in the
+command palette. It has five tabs:
+
+| Tab | Use it for |
+| --- | --- |
+| Location | The model's coordinate system and map position. See [Georeferencing](georeferencing.md#place-a-model-in-the-viewer). |
+| Placement | Moving and rotating the model |
+| Layers | Terrain, buildings and a 2D site plan around the model, and the Swiss surface runoff check. See [Site Context](site-context.md#in-the-viewer). |
+| Base map | The map or 3D tiles drawn in the 3D World |
+| Environment | Sun, sky and shadows |
+
+With several models open, **Model** at the top selects the one the panel works on. In
+the ribbon, **Site context** and **Runoff** open the **Layers** tab at that section. A
+deployment can switch off tabs. Without the `privacy.third-party` feature, **Layers**
+and **Base map** are not available.
 
 ### Viewer terms
 
@@ -271,6 +297,17 @@ For access errors, verify that the project allows the model and that the key is 
 See [privacy](./privacy.md) for what gets shared and stored.
 
 ## Storeys
+
+With multiple models loaded, **Building Storeys** groups floors by relative
+elevation rounded to the nearest half metre. The height beside a row can
+include a geographic offset. Two floors can therefore show the same height
+and name yet occupy separate rows.
+
+To isolate floors manually, expand each building in **Models**. Choose
+**Solo storey** on the first floor, then **Add to Solo** on another floor.
+**Remove from Solo** drops one floor and **Stacked** clears the floor filter.
+You can also Ctrl-click (⌘-click on Mac) multiple floors and choose
+**Solo selected storeys** on a selected row before entering Solo.
 
 In the Model workspace, the storey chip and the plan's storey picker list the
 storeys of the model you are drawing in. Each list ends with **Add storey
@@ -396,6 +433,43 @@ the evaluator does not support yet are listed as notes.
 A definition opened from a file is checked on its own, so a pin to another
 definition is reported as unresolved. Definitions larger than 4 MiB are not
 opened. **Save as file** downloads the text. The loaded model is never changed.
+
+### Parameters of an object
+
+Select an object of an IFCX file that was made from an
+[ifcx-param](https://github.com/LTplus-AG/ifcx-param) definition. The
+**Properties** tab then starts with its **Parameters**: the inputs of the definition with
+their units and limits, in the groups and the language the definition gives them.
+
+Change a value and the 3D view shows the result. It is a preview: the file, exports,
+drawings, zones and clash detection keep the stored geometry. **Restore the values
+of the file**, another selection or closing the section ends the preview.
+
+For a locally loaded model, **Apply to draft** becomes available once the
+3D view shows the current values. It keeps the edit in a private draft in this
+tab. Nothing is published or written to the source file. Reopen the object's
+parameters to see the applied values again. Closing the model or reloading
+the page clears the draft. Shared room sessions only support preview here.
+
+**Cancel** stops a pending application. **Restore draft values** drops changes
+made since the last application. To undo the most recent application, select
+the object you last edited and choose **Undo last apply**. Only one model
+can have a pending parameter draft at a time.
+
+Clearing an optional value set by the file restores its type value or default.
+If neither exists, enter a replacement value or reset the edit. A private
+draft cannot remove the value from the underlying file.
+
+- Typed numbers are taken over after a short pause or with <kbd>Enter</kbd>. The up
+  and down arrow keys move by the step of the input.
+- Inputs with a lock belong to the type of the object. They apply to every object
+  of that type and cannot be changed on one of them.
+- Where the definition has a table of sizes, choose a row by its article number,
+  its name or its sizes. A row that needs other type values names the type it
+  belongs to, if the file has one.
+- An error stands at the input it is about. The 3D view then keeps the last valid
+  geometry, and the panel says that it does not show the entered values.
+- An evaluation that takes too long is stopped. That says nothing about the values.
 
 ## Presentation layers
 

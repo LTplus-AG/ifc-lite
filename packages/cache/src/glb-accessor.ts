@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { GLTFDocument } from './glb-types.js';
+import { arrayItem, isPlainObject } from './glb-transform.js';
 // Component types
 const COMPONENT_BYTE = 5120;
 const COMPONENT_UNSIGNED_BYTE = 5121;
@@ -63,19 +64,20 @@ export function readAccessorData(
   accessorIdx: number,
   expectedType?: string
 ): Float32Array | Uint32Array | Uint16Array | Uint8Array {
-  const accessor = gltf.accessors?.[accessorIdx];
-  if (!accessor) {
+  const accessor = arrayItem(gltf.accessors, accessorIdx);
+  if (!isPlainObject(accessor)) {
     throw new Error(`Accessor ${accessorIdx} not found`);
   }
 
   if (expectedType && accessor.type !== expectedType) throw new Error(`GLB: accessor ${accessorIdx} must be ${expectedType}`);
   if (accessor.sparse) throw new Error('GLB: sparse accessors are not supported');
-  const bufferView = gltf.bufferViews?.[accessor.bufferView];
-  if (!bufferView) {
+  const bufferView = arrayItem(gltf.bufferViews, accessor.bufferView);
+  if (!isPlainObject(bufferView)) {
     throw new Error(`BufferView ${accessor.bufferView} not found`);
   }
 
-  if (bufferView.buffer !== 0 || gltf.buffers?.[0]?.uri) throw new Error('GLB: external buffers are not supported');
+  const buffer0 = arrayItem(gltf.buffers, 0);
+  if (bufferView.buffer !== 0 || (isPlainObject(buffer0) && buffer0.uri)) throw new Error('GLB: external buffers are not supported');
   const componentSize = getComponentSize(accessor.componentType);
   const componentCount = getComponentCount(accessor.type);
   const elementSize = componentSize * componentCount;

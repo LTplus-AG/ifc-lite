@@ -19,6 +19,7 @@ import { ATTR, SPATIAL_TYPES, isTypedPropertyValue, parseV5aKey } from './types.
 import { quantityTypeOf } from './quantity-records.js';
 import { extractEntities } from './entity-extractor.js';
 import { guessQuantityType } from './quantity-type-guess.js';
+import { bindOrigins } from './property-origins.js';
 import { extractProperties, mirroredFlatPropertyKeys, routesToQuantityTable } from './property-extractor.js';
 import { extractImportedScene } from './imported-scene.js';
 import { buildHierarchy } from './hierarchy-builder.js';
@@ -33,11 +34,15 @@ import {
 } from '@ifc-lite/data';
 import type { QuantityTable, RelationshipGraph } from '@ifc-lite/data';
 import type { FederatedCompositionResult } from './federated-composition.js';
-import type { LayerStack } from './layer-stack.js';
+import type { IfcxLayer, LayerStack } from './layer-stack.js';
 import type { AttributeOpinions } from './opinions.js';
 import { embeddedDefinitionReader } from './param/embedded-definitions.js';
 import type { ParamDiagnostic } from './param/evaluator.js';
+import { missingReferences, removedNodes } from './param/carrier.js';
+import { missingMaterials } from './param/missing-materials.js';
 import { evaluateOccurrences } from './param/evaluate-occurrences.js';
+import { parseUserKey } from './user-key.js';
+import { retainParametricScene } from './param/parametric-scene.js';
 
 /**
  * Extract entities, properties, geometry, hierarchy, relationships and
@@ -52,6 +57,10 @@ export async function finalizeIfcx(
   const { georeference: georeferencing, paths: georeferencePaths } = extractGeoreference(composed);
   const types = typeDefinitions(composed);
   const getDefinition = embeddedDefinitionReader(composed);
+  if (options.onEmbeddedDocuments) {
+    const embedded = getDefinition.file();
+    if (embedded.documents.length + embedded.meshes.length > 0) options.onEmbeddedDocuments(embedded);
+  }
 
   // Phase 3: Extract entities
   options.onProgress?.({ phase: 'entities', percent: 0 });
@@ -62,6 +71,7 @@ export async function finalizeIfcx(
   // Phase 4: Extract properties
   options.onProgress?.({ phase: 'properties', percent: 0 });
   const properties = extractProperties(composed, pathToId, strings, getDefinition);
+  bindOrigins(entities, properties);
   options.onProgress?.({ phase: 'properties', percent: 100 });
 
   // Phase 5: Extract geometry
@@ -80,6 +90,11 @@ export async function finalizeIfcx(
   const { meshes, displayOnlyMeshes, pointClouds } = extractImportedScene(composed, pathToId, evaluated, invalidBakePaths);
   options.onProgress?.({ phase: 'geometry', percent: 100 });
 
+  // The composed scene also has an empty node where an edge leads to none.
+  const materials = missingMaterials(composed, {
+    has: path => { const node = composed.get(path); return node !== undefined && !missingReferences.has(node); },
+  });
+
   // Phase 6: Build hierarchy
   options.onProgress?.({ phase: 'hierarchy', percent: 0 });
   const spatialHierarchy = buildHierarchy(composed, pathToId, types);
@@ -93,6 +108,8 @@ export async function finalizeIfcx(
   // Phase 8: Build quantities (from properties that look like quantities)
   const quantities = buildQuantities(composed, pathToId, strings);
 
+  const parametric = options.retainParametric ? retainParametricScene(composed, pathToId, getDefinition) : undefined;
+
   const parseTime = performance.now() - startTime;
   // @raw-entity-enumeration-ok parser construction reports the count of freshly composed IFCX source rows before any live mutation view exists
   return {
@@ -105,7 +122,9 @@ export async function finalizeIfcx(
     strings,
     meshes,
     ...(displayOnlyMeshes.length ? { displayOnlyMeshes } : {}),
+    ...(materials.length ? { missingMaterials: materials } : {}),
     ...(paramDiagnostics.length > 0 ? { paramDiagnostics } : {}),
+    ...(parametric ? { parametric } : {}),
     pointClouds,
     pathToId,
     idToPath,
@@ -127,16 +146,24 @@ export async function finalizeIfcx(
  */
 export async function finalizeFederatedResult(
   layerStack: LayerStack,
+  layers: readonly IfcxLayer[],
   compositionResult: FederatedCompositionResult,
   totalSize: number,
   startTime: number,
   options: FederatedParseOptions
 ): Promise<FederatedIfcxParseResult> {
+  // Export consumes the exact composition inputs in weakest-first order.
+  const composedLayers = [...layers]
+    .reverse()
+    .map(({ buffer, name }) => ({ buffer, name }));
+
   // Convert composed nodes to standard ComposedNode format for extractors
   const composed = new Map<string, ComposedNode>();
   for (const [path, node] of compositionResult.composed) {
     composed.set(path, node as ComposedNode);
   }
+  const removed = removedNodes.get(compositionResult.composed);
+  if (removed) removedNodes.set(composed, removed);
   const core = await finalizeIfcx(composed, totalSize, startTime, options);
 
   const pathToLayers = new Map<string, string[]>();
@@ -150,7 +177,7 @@ export async function finalizeFederatedResult(
   }
   if (options.retainOpinions) attributeOpinions ??= new Map();
 
-  return {
+  const result: FederatedIfcxParseResult = {
     ...core,
     // Measured after pathToLayers and attributeOpinions, so it covers the federated fields.
     parseTime: performance.now() - startTime,
@@ -164,6 +191,11 @@ export async function finalizeFederatedResult(
     pathToLayers,
     ...(attributeOpinions ? { attributeOpinions } : {}),
   };
+  Object.defineProperty(result, Symbol.for('ifc-lite.ifcx.composedLayers'), {
+    value: composedLayers,
+    enumerable: false,
+  });
+  return result;
 }
 
 /**
@@ -226,8 +258,16 @@ function buildRelationships(
   return builder.build();
 }
 
+const EMPTY_NODES: readonly ComposedNode[] = [];
+
 /** The entities directly below `node`: a node without a class, such as a plain transform, stands for the ones below it. */
 function nearestEntities(node: ComposedNode, pathToId: Map<string, number>): Iterable<ComposedNode> {
+  if (node.children.size === 0) return EMPTY_NODES;
+  if (node.children.size === 1) {
+    const only = node.children.values().next().value!;
+    if (only.path === node.path) return EMPTY_NODES;
+    if (pathToId.has(only.path)) return [only];
+  }
   const found = new Set<ComposedNode>();
   const visited = new Set<string>([node.path]);
   const pending = [node.children.values()];
@@ -316,7 +356,7 @@ function buildQuantities(
       if (mirrored.has(key) || !routesToQuantityTable(key, value)) continue;
 
       const v5a = parseV5aKey(key);
-      const propName = v5a?.name ?? key.split('::').pop() ?? '';
+      const propName = (v5a ?? parseUserKey(key))?.name ?? key.split('::').pop() ?? '';
       const effective = isTypedPropertyValue(value) ? value.value : value;
 
       builder.add({

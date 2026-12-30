@@ -222,7 +222,7 @@ describe('configureMutationView quantity base on server-parsed models (#14667)',
     assert.deepEqual(summarize(measureQuantitySetsFor(store, WALL, new Map(), view)), expected);
 
     // 4. Viewer SDK / scripts (`overlayQuantities` -> `bim.quantities`).
-    const sdkSets = overlayQuantities(view, { modelId: 'srv-panel', expressId: WALL });
+    const sdkSets = overlayQuantities(store, view, { modelId: 'srv-panel', expressId: WALL });
     assert.ok(sdkSets);
     assert.deepEqual(
       sdkSets.map((s) => [s.name, s.quantities.map((q) => [q.name, q.value])]),

@@ -14,9 +14,11 @@ import {
   getPropertyValue,
   comparePropertyValues,
   writeIntegerColumns,
+  writeNullNumber,
   __resetListParseWarningLatch,
 } from './property-table-value.js';
 
+import { largeIntegerDigits } from './large-integer.js';
 import { literalUnitId } from './literal-unit.js';
 
 export { comparePropertyValues, __resetListParseWarningLatch };
@@ -129,11 +131,34 @@ export class PropertyTableBuilder {
         case PropertyValueType.Enum:
           valueString[i] = this.strings.intern(row.value as string);
           break;
-        case PropertyValueType.Real:
+        case PropertyValueType.Real: {
+          if (row.value === null) {
+            writeNullNumber({ valueReal, valueString }, i);
+            break;
+          }
+          // A bounded display can be just digits. Store its text with NaN
+          // to distinguish it from a scalar with the same digits, even in
+          // the fixed-width cache format, which has no structure column.
+          if (row.structure === 'bounded' && typeof row.value === 'string') {
+            valueString[i] = this.strings.intern(row.value);
+            valueReal[i] = NaN;
+            break;
+          }
+          // IfcNumericMeasure can carry exact integer digits. Keep the double
+          // as well for consumers that read the numeric column directly.
+          const digits = typeof row.value === 'string' && row.dataType?.toUpperCase() === 'IFCNUMERICMEASURE'
+            ? largeIntegerDigits(row.value)
+            : null;
+          if (digits !== null) valueString[i] = this.strings.intern(digits);
           valueReal[i] = row.value as number;
           break;
+        }
         case PropertyValueType.Integer:
-          writeIntegerColumns({ valueInt, valueReal, valueString }, i, row.value, this.strings);
+          if (row.value === null || (typeof row.value === 'number' && !Number.isFinite(row.value))) {
+            writeNullNumber({ valueReal, valueString }, i);
+          } else {
+            writeIntegerColumns({ valueInt, valueReal, valueString }, i, row.value, this.strings);
+          }
           break;
         case PropertyValueType.Boolean:
         case PropertyValueType.Logical:
@@ -210,6 +235,16 @@ export function propertyTableFromColumns(columns: PropertyTableColumns, strings:
     dataType,
   } = columns;
 
+  const minLen = Math.min(
+    entityId.length, psetName.length, psetGlobalId.length, propName.length,
+    propType.length, valueString.length, valueReal.length, valueInt.length,
+    valueBool.length, unitId.length,
+    dataType ? dataType.length : count,
+  );
+  if (!Number.isInteger(count) || count < 0 || count > minLen) {
+    throw new RangeError(`Invalid PropertyTable column count: ${count}`);
+  }
+
   const entityIndex = new Map<number, number[]>();
   const psetIndex = new Map<number, number[]>();
   const propIndex = new Map<number, number[]>();
@@ -248,15 +283,16 @@ export function propertyTableFromColumns(columns: PropertyTableColumns, strings:
         (idx) => getPropertyValue(table, idx, strings),
         dataType,
         unitId,
+        valueReal,
       );
     },
 
     getPropertyValue: (id, pset, prop) => {
       const rowIndices = entityIndex.get(id) || [];
-      const psetIdx = strings.indexOf(pset);
-      const propIdx = strings.indexOf(prop);
+      const psetSlots = strings.slotsOf(pset);
+      const propSlots = strings.slotsOf(prop);
       for (const idx of rowIndices) {
-        if (psetName[idx] === psetIdx && propName[idx] === propIdx) {
+        if (psetSlots.includes(psetName[idx]) && propSlots.includes(propName[idx])) {
           return getPropertyValue(table, idx, strings);
         }
       }
@@ -264,17 +300,14 @@ export function propertyTableFromColumns(columns: PropertyTableColumns, strings:
     },
 
     findByProperty: (prop, operator, value, pset) => {
-      const propIdx = strings.indexOf(prop);
-      if (propIdx < 0) return [];
       // When a property-set is named, only rows in that pset match; a property
       // of the same name in a different pset must not. An unknown pset name
       // matches nothing.
-      const psetIdx = pset === undefined ? -1 : strings.indexOf(pset);
-      if (pset !== undefined && psetIdx < 0) return [];
-      const rowIndices = propIndex.get(propIdx) || [];
+      const psetSlots = pset === undefined ? undefined : strings.slotsOf(pset);
+      if (psetSlots?.length === 0) return [];
       const results: number[] = [];
-      for (const idx of rowIndices) {
-        if (psetIdx >= 0 && psetName[idx] !== psetIdx) continue;
+      for (const idx of strings.rowsOf(propIndex, prop)) {
+        if (psetSlots && !psetSlots.includes(psetName[idx])) continue;
         const propValue = getPropertyValue(table, idx, strings);
         if (comparePropertyValues(propValue, operator, value, table.propType[idx])) {
           results.push(entityId[idx]);
@@ -311,6 +344,8 @@ interface PropertyRow {
   propName: string;
   propType: PropertyValueType;
   value: PropertyValue;
+  /** Pass the source structure so a bounded Real stays display text. */
+  structure?: Property['structure'];
   unitId?: number;
   unitSymbol?: string;
   dataType?: string;

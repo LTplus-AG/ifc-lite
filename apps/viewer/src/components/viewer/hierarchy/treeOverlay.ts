@@ -46,6 +46,17 @@ export function overlayViewFor(overlay: TreeOverlay | undefined, modelId: string
   return overlay?.('__legacy__') ?? overlay?.('legacy');
 }
 
+/** Return `view` only when it carries pending edits; a clean view behaves
+ *  identically to `null` during read-only tree walks, avoiding per-entity
+ *  overlay probes across 60K+ rows. */
+export function activeTreeView(
+  view: MutablePropertyView | null | undefined,
+): MutablePropertyView | null {
+  if (!view) return null;
+  if (typeof view.hasPendingChanges === 'function' && !view.hasPendingChanges()) return null;
+  return view;
+}
+
 /**
  * Any row's class in the edited model, parsed or authored: the overlay
  * record's class for an entity created this session (the parsed table does
@@ -57,7 +68,8 @@ export function effectiveRowType(
   view: MutablePropertyView | null | undefined,
   expressId: number,
 ): string | null {
-  const authored = view?.getNewEntity(expressId)?.type;
+  if (!view) return store.entities?.getTypeName(expressId) || 'Unknown';
+  const authored = view.getNewEntity(expressId)?.type;
   const parsedType = authored ? canonicalEntityType(authored) : store.entities?.getTypeName(expressId);
   return effectiveTreeType(view, expressId, parsedType || 'Unknown');
 }

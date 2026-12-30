@@ -44,7 +44,10 @@ export function moveAttachedTargetIn(store: ModellingStore, modelId: string, id:
     }, batchId);
     const undo = store.getState().undoStacks.get(modelId)?.at(-1);
     const batch = undo ? store.getState().mutationBatchTags.get(undo.id) ?? null : null;
-    const targets = [...new Set([id, ...(result.carried ?? []), ...(result.remesh ?? []), ...result.rooms])];
+    // Only the moved body, refits and rooms are required. prepareRemeshTargets
+    // adds placement children from the current graph on commit and replay so
+    // a colour-merged child cannot veto the other replacements (#14992).
+    const targets = [...new Set([id, ...(result.remesh ?? []), ...result.rooms])];
     // Caller must publish the move to the room before invoking `remesh()` so `snapshotFilePlacements` sees it (#15403).
     return {
       ok: true,
@@ -52,7 +55,7 @@ export function moveAttachedTargetIn(store: ModellingStore, modelId: string, id:
       mutation: result.placed ?? undo,
       mutationIds: result.mutationIds,
       leftBehind: result.leftBehind ?? [],
-      remesh: () => remeshAfterCommit(store.getState, modelId, batch, targets, 'shape'),
+      remesh: () => remeshAfterCommit(store.getState, modelId, batch, targets, 'moved', [id]),
     };
   } catch (error) {
     const raw = refusalFrom(error);

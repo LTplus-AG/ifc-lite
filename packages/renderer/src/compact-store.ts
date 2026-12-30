@@ -3,26 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Compact geometry store.
- *
- * Meshes the wasm encoder wrote as final 12-byte quantized records
- * (`@ifc-lite/geometry` compact-geometry.ts) are uploaded here as they arrive,
- * with no interleave, no quantize pass, no bounds walk and no finalize rebuild:
- *
- * - one bucket per (model, lattice level, cell, colour + finish). Every mesh of
- *   a level and cell shares its lattice window, so a bucket's vertex buffer is
- *   the plain concatenation of its meshes' records (`writeBuffer` straight from
- *   the transferred bytes, coalesced over contiguous runs);
- * - a bucket is a list of PAGES of at most 65,536 vertices, so every page
- *   draws with u16 indices (`BatchedMesh.indexFormat = 'uint16'`). The
- *   mesh-local u16 indices are rebased by the page's vertex base, the only
- *   per-element loop on the main thread (it reads indices, never vertices);
- * - pages grow by doubling with a GPU `copyBufferToBuffer` and are trimmed to
- *   their exact size when the stream ends;
- * - every page dequantizes against its model's bucket frame (compact-frames.ts), or
- *   else ONE store-wide origin, both on the 2^-9 m lattice: `quantized.min = window - origin`
- *   is an exact f32 multiple of its own step, so coincident points across pages stay
- *   bit-coincident as on the bucket path's quantized batches.
+ * Compact geometry store. Upload the wasm encoder's 12-byte records directly.
+ * Pages group meshes by model, lattice level, cell and finish. Each holds at
+ * most 65,536 vertices, so its indices are u16, rebased by the page vertex
+ * offset. Pages grow by doubling and are trimmed at stream end. Page origins
+ * snap to the model lattice so dequantization agrees with the bucket path.
  *
  * Pages are ordinary `BatchedMesh`es: the draw loop, lane picking, the entity
  * visibility and colour tables, highlight, shadows and section discard work on
@@ -31,12 +16,23 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
-import { COMPACT_RECORD_BYTES as RECORD_BYTES, compactRow, compactStep, type CompactRef } from '@ifc-lite/geometry/compact';
+import { COMPACT_RECORD_BYTES as RECORD_BYTES, type CompactRef } from '@ifc-lite/geometry/compact';
 import type { BatchedMesh } from './types.js';
 import type { RenderPipeline } from './pipeline.js';
+import { bulkRetirement, retireEntries, retireEntry } from './compact-retirement.js';
 import type { CompactPageDeps } from './compact-page-deps.js';
 import type { PageFrameOf } from './compact-frames.js';
-import { dropPageLod, MAX_PAGE_VERTICES, padded as paddedCount, retirePageLod, type PageLod } from './compact-lod.js';
+import { dropPageLod, MAX_PAGE_VERTICES, retirePageLod, type PageLod } from './compact-lod.js';
+import {
+  commitCompactPageGrows,
+  nextPow2,
+  planCompactAppend,
+  rollbackCompactPageGrows,
+  stageCompactPageGrows,
+  uploadCompactPagePlan,
+  type CompactPagePlan,
+  type CompactUploadScratch,
+} from './compact-append-batch.js';
 
 /**
  * The store origin snaps to the coarsest level's step, so every level's quantMin is a multiple of its own
@@ -103,7 +99,10 @@ export class CompactGeometryStore {
   version = 0; // bumps whenever `batches` or a page's draw range changes
   /** The origin a page dequantizes against without a frame of its own (`append`'s `frameOf`); null until the first such page. */
   origin: [number, number, number] | null = null;
-  private scratch = new Uint16Array(0);
+  private readonly uploadScratch: CompactUploadScratch = {
+    indices: new Uint16Array(0),
+    vertices: new Uint8Array(0),
+  };
   readonly stats: CompactStoreStats = {
     meshes: 0, pages: 0, vertices: 0, triangles: 0, usedBytes: 0, allocatedBytes: 0,
     vertexWrites: 0, indexWrites: 0, grows: 0, appendMs: 0, trimMs: 0, lod1Bytes: 0, settleMs: 0,
@@ -125,58 +124,80 @@ export class CompactGeometryStore {
     frameOf: PageFrameOf = () => undefined,
   ): void {
     const t0 = performance.now();
-    // A run: consecutive meshes of one page whose records are contiguous in one payload.
-    let run: { page: CompactPage; records: Uint8Array; start: number; end: number; dst: number } | null = null;
-    const flushRun = (): void => {
-      if (!run) return;
-      device.queue.writeBuffer(run.page.batch.vertexBuffer, run.dst, run.records, run.start, run.end - run.start);
-      this.stats.vertexWrites++;
-      run = null;
-    };
-    for (const mesh of meshes) {
-      const ref = mesh.compact;
-      if (!ref) continue;
-      const { vertexStart, vertexCount, indexStart, indexCount, level } = compactRow(ref);
-      const step = compactStep(level);
-      const window = this.windowOf(ref);
-      // A page holds one lattice level, window (named by the cell) and record format (`~N`: orientation modes).
-      const key = `${keyOf(mesh, ref)}~L${level}${ref.payload.normalModes ? '~N' : ''}`;
-      const page = this.pageFor(key, mesh, window, step, vertexCount, device, pipeline, frameOf, nextId, flushRun);
-      dropPageLod(this, page); // its parts no longer cover its indices: built again when the stream settles
-      // Vertices: extend the run or start a new one.
-      const srcStart = vertexStart * RECORD_BYTES, srcEnd = srcStart + vertexCount * RECORD_BYTES;
-      const dst = page.vertexCount * RECORD_BYTES;
-      if (!(run && run.page === page && run.records === ref.payload.records && run.end === srcStart)) {
-        flushRun();
-        run = { page, records: ref.payload.records, start: srcStart, end: srcStart, dst };
+    const plans = planCompactAppend(meshes, this.pages, keyOf);
+    const stagedGrows = stageCompactPageGrows(plans, device);
+    const stagedNew: Array<{ plan: CompactPagePlan; page: CompactPage; allocatedBytes: number }> = [];
+    let stagedOrigin = this.origin;
+    let stagedOrdinal = this.nextOrdinal;
+    let addedVertexWrites = 0, addedIndexWrites = 0;
+    try {
+      for (const plan of plans) {
+        let vertexBuffer: GPUBuffer;
+        let indexBuffer: GPUBuffer;
+        if (plan.page) {
+          vertexBuffer = stagedGrows.vertexTargets.get(plan.page) ?? plan.page.batch.vertexBuffer;
+          indexBuffer = stagedGrows.indexTargets.get(plan.page) ?? plan.page.batch.indexBuffer;
+        } else {
+          const built = this.stagePage(
+            plan.key, stagedOrdinal++, plan.firstMesh, plan.window, plan.step,
+            plan.addedVertices, plan.addedIndices, device, pipeline,
+            frameOf(plan.firstMesh, plan.window, plan.step), nextId(), stagedOrigin,
+          );
+          stagedOrigin = built.origin;
+          stagedNew.push({ plan, page: built.page, allocatedBytes: built.allocatedBytes });
+          vertexBuffer = built.page.batch.vertexBuffer;
+          indexBuffer = built.page.batch.indexBuffer;
+        }
+        const counts = uploadCompactPagePlan(plan, vertexBuffer, indexBuffer, device, this.uploadScratch);
+        addedVertexWrites += counts.vertexWrites;
+        addedIndexWrites += counts.indexWrites;
       }
-      run.end = srcEnd;
-      // Indices: rebase by the page's vertex base; pad to an even triangle count (4-byte writes).
-      const base = page.vertexCount;
-      const padded = paddedCount(indexCount);
-      this.ensureIndexCapacity(page, page.indexCount + padded, device, flushRun);
-      if (this.scratch.length < padded) this.scratch = new Uint16Array(Math.max(padded, this.scratch.length * 2));
-      const src = ref.payload.indices;
-      const out = this.scratch;
-      for (let i = 0; i < indexCount; i++) out[i] = src[indexStart + i] + base;
-      for (let i = indexCount; i < padded; i++) out[i] = base;
-      device.queue.writeBuffer(page.batch.indexBuffer, page.indexCount * 2, out, 0, padded);
-      this.stats.indexWrites++;
-      this.slots.set(mesh, { page, indexStart: page.indexCount, indexCount: padded, base, vertexCount, triangles: indexCount / 3 });
-      page.meshes.add(mesh);
-      page.indexCount += padded;
-      page.vertexCount += vertexCount;
-      page.batch.indexCount = page.indexCount;
-      unionBounds(page.batch, ref);
-      page.batch.expressIds.push(mesh.expressId);
-      page.batch.modelIndices?.push(mesh.modelIndex);
-      page.batch.entryRevision!++;
-      this.stats.meshes++;
-      this.stats.vertices += vertexCount;
-      this.stats.triangles += indexCount / 3;
-      this.stats.usedBytes += vertexCount * RECORD_BYTES + padded * 2;
+    } catch (error) {
+      rollbackCompactPageGrows(stagedGrows);
+      for (const { page } of stagedNew) this.deps.destroyGpuResources(page.batch);
+      throw error;
     }
-    flushRun();
+
+    // All GPU allocations, prefix copies, and buffer writes succeeded: commit atomically.
+    this.origin = stagedOrigin;
+    this.nextOrdinal = stagedOrdinal;
+    commitCompactPageGrows(stagedGrows, this.stats);
+    for (const { plan, page, allocatedBytes } of stagedNew) {
+      let list = this.pages.get(plan.key);
+      if (!list) { list = []; this.pages.set(plan.key, list); }
+      list.push(page);
+      this.batches.push(page.batch);
+      this.byBatch.set(page.batch, page);
+      this.stats.allocatedBytes += allocatedBytes;
+      this.stats.pages++;
+      plan.page = page;
+    }
+    this.stats.vertexWrites += addedVertexWrites;
+    this.stats.indexWrites += addedIndexWrites;
+    for (const plan of plans) {
+      const page = plan.page!;
+      if (page.lod) dropPageLod(this, page);
+      for (const item of plan.items) {
+        const { mesh, ref } = item;
+        const triangles = item.indexCount / 3;
+        this.slots.set(mesh, {
+          page, indexStart: item.indexStartInPage, indexCount: item.padded,
+          base: item.base, vertexCount: item.vertexCount, triangles,
+        });
+        page.meshes.add(mesh);
+        unionBounds(page.batch, ref);
+        page.batch.expressIds.push(mesh.expressId);
+        page.batch.modelIndices?.push(mesh.modelIndex);
+        page.batch.entryRevision!++;
+        this.stats.meshes++;
+        this.stats.vertices += item.vertexCount;
+        this.stats.triangles += triangles;
+        this.stats.usedBytes += item.vertexCount * RECORD_BYTES + item.padded * 2;
+      }
+      page.vertexCount += plan.addedVertices;
+      page.indexCount += plan.addedIndices;
+      page.batch.indexCount = page.indexCount;
+    }
     this.untrimmed = true;
     this.version++;
     this.stats.appendMs += performance.now() - t0;
@@ -198,8 +219,10 @@ export class CompactGeometryStore {
    * a page with no mesh left is destroyed. The vertex records stay until then.
    */
   retire(meshes: Iterable<MeshData>, device: GPUDevice): void {
+    this.finishRetirement();
     const slots: CompactSlot[] = [];
     const byPage = new Map<CompactPage, MeshData[]>();
+    const bulk = bulkRetirement(meshes);
     for (const mesh of meshes) {
       const slot = this.slots.get(mesh);
       if (!slot) continue;
@@ -207,24 +230,37 @@ export class CompactGeometryStore {
       slots.push(slot);
       const list = byPage.get(slot.page);
       if (list) list.push(mesh); else byPage.set(slot.page, [mesh]);
-      const { batch } = slot.page;
-      const at = batch.expressIds.indexOf(mesh.expressId);
-      if (at >= 0) { batch.expressIds.splice(at, 1); batch.modelIndices?.splice(at, 1); batch.entryRevision!++; }
+      if (!bulk) retireEntry(slot.page.batch, mesh.expressId);
       slot.page.meshes.delete(mesh);
       this.stats.meshes--;
       this.stats.vertices -= slot.vertexCount;
       this.stats.triangles -= slot.triangles;
     }
     if (slots.length === 0) return;
+    if (bulk) for (const [page, left] of byPage) retireEntries(page.batch, left);
+    // Buckets already own these meshes. If clearing an index range fails, retry
+    // just those absolute writes, never the append or membership changes.
+    this.pendingRetirement = { slots, byPage, device };
+    this.finishRetirement();
+  }
+
+  private pendingRetirement?: { slots: CompactSlot[]; byPage: Map<CompactPage, MeshData[]>; device: GPUDevice };
+  finishRetirement(): void {
+    if (!this.pendingRetirement) return;
+    const { slots, byPage, device } = this.pendingRetirement;
     // A page every mesh left is destroyed whole; only the ranges of pages that keep drawing are rewritten.
     for (const slot of slots) {
       if (slot.page.meshes.size === 0) continue;
-      if (this.scratch.length < slot.indexCount) this.scratch = new Uint16Array(Math.max(slot.indexCount, this.scratch.length * 2));
-      this.scratch.fill(slot.base, 0, slot.indexCount);
-      device.queue.writeBuffer(slot.page.batch.indexBuffer, slot.indexStart * 2, this.scratch, 0, slot.indexCount);
+      if (this.uploadScratch.indices.length < slot.indexCount) {
+        this.uploadScratch.indices = new Uint16Array(Math.max(slot.indexCount, this.uploadScratch.indices.length * 2));
+      }
+      this.uploadScratch.indices.fill(slot.base, 0, slot.indexCount);
+      device.queue.writeBuffer(slot.page.batch.indexBuffer, slot.indexStart * 2, this.uploadScratch.indices, 0, slot.indexCount);
       this.stats.indexWrites++;
     }
-    for (const [page, left] of byPage) if (page.meshes.size === 0) this.destroyPage(page); else retirePageLod(this, page, left, device);
+    for (const [page, left] of byPage) if (page.meshes.size) retirePageLod(this, page, left, device);
+    for (const page of byPage.keys()) if (!page.meshes.size) this.destroyPage(page);
+    this.pendingRetirement = undefined;
     this.version++;
   }
 
@@ -278,6 +314,7 @@ export class CompactGeometryStore {
 
   /** Drop every page. `release = false` leaves their GPU buffers alone (their device is lost). */
   destroy(release = true): void {
+    this.pendingRetirement = undefined;
     if (release) for (const batch of this.batches) this.deps.destroyGpuResources(batch);
     this.batches.length = 0;
     this.pages.clear();
@@ -285,48 +322,38 @@ export class CompactGeometryStore {
     this.byBatch.clear();
     this.origin = null;
     this.untrimmed = false;
+    this.uploadScratch.vertices = new Uint8Array(0);
+    this.uploadScratch.indices = new Uint16Array(0);
     this.version++;
     // What is held now; the write and timing counters stay cumulative.
     Object.assign(this.stats, { meshes: 0, pages: 0, vertices: 0, triangles: 0, usedBytes: 0, allocatedBytes: 0, lod1Bytes: 0 });
   }
 
-  private windowOf(ref: CompactRef): [number, number, number] {
-    const w = ref.payload.windows, r = ref.row * 3;
-    return [w[r], w[r + 1], w[r + 2]];
-  }
-
-  private pageFor(
-    key: string, mesh: MeshData, window: [number, number, number], step: number, vertexCount: number,
-    device: GPUDevice, pipeline: RenderPipeline, frameOf: PageFrameOf, nextId: () => number, flushRun: () => void,
-  ): CompactPage {
-    let list = this.pages.get(key);
-    if (!list) { list = []; this.pages.set(key, list); }
-    let page = list[list.length - 1];
-    if (!page || page.vertexCount + vertexCount > MAX_PAGE_VERTICES) {
-      flushRun();
-      page = this.createPage(key, this.nextOrdinal++, mesh, window, step, vertexCount, device, pipeline, frameOf(mesh, window, step), nextId());
-      list.push(page);
-    } else {
-      this.ensureVertexCapacity(page, page.vertexCount + vertexCount, device, flushRun);
-    }
-    return page;
-  }
-
-  private createPage(
-    key: string, ordinal: number, mesh: MeshData, window: [number, number, number], step: number, vertexCount: number,
+  private stagePage(
+    key: string, ordinal: number, mesh: MeshData, window: [number, number, number], step: number,
+    neededVertices: number, neededIndices: number,
     device: GPUDevice, pipeline: RenderPipeline, frame: [number, number, number] | undefined, id: number,
-  ): CompactPage {
+    currentOrigin: [number, number, number] | null,
+  ): { page: CompactPage; origin: [number, number, number] | null; allocatedBytes: number } {
     // Else a store-wide origin near the first window, on the coarsest level's lattice: every
     // quantMin is then an exact f32 multiple of its own step (2^24 steps: 32 km at level 9, 1 km at 14).
     const snap = (v: number): number => Math.floor(v / ORIGIN_STEP) * ORIGIN_STEP;
-    const origin = frame ?? (this.origin ??= [snap(window[0] * step), snap(window[1] * step), snap(window[2] * step)]);
-    const vertexCapacity = Math.min(MAX_PAGE_VERTICES, nextPow2(Math.max(vertexCount, 256)));
-    const indexCapacity = nextPow2(768);
+    const nextOrigin = frame ? currentOrigin : (currentOrigin ?? [snap(window[0] * step), snap(window[1] * step), snap(window[2] * step)]);
+    const origin = frame ?? nextOrigin!;
+    const vertexCapacity = Math.min(MAX_PAGE_VERTICES, nextPow2(Math.max(neededVertices, 256)));
+    const indexCapacity = nextPow2(Math.max(neededIndices, 768));
     const vertexBuffer = device.createBuffer({ size: vertexCapacity * RECORD_BYTES, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
-    const indexBuffer = device.createBuffer({ size: indexCapacity * 2, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
-    const { uniformSlot, bindGroup } = this.deps.createBatchUniform(device, pipeline);
-    this.stats.allocatedBytes += vertexCapacity * RECORD_BYTES + indexCapacity * 2;
-    this.stats.pages++;
+    let indexBuffer: GPUBuffer | undefined;
+    let uniform: ReturnType<CompactPageDeps['createBatchUniform']>;
+    try {
+      indexBuffer = device.createBuffer({ size: indexCapacity * 2, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+      uniform = this.deps.createBatchUniform(device, pipeline);
+    } catch (error) {
+      vertexBuffer.destroy();
+      indexBuffer?.destroy();
+      throw error;
+    }
+    const { uniformSlot, bindGroup } = uniform;
     const batch: BatchedMesh = {
       id,
       colorKey: `${key}#c${ordinal}`,
@@ -347,48 +374,9 @@ export class CompactGeometryStore {
       ...(mesh.compact?.payload.normalModes ? { normalModes: true as const } : {}),
     };
     this.deps.pinBatchEntityIdAnchor(batch, 0); // the page grows: its ids (all below 2^24) are not known yet
-    this.batches.push(batch);
     const page: CompactPage = { key, batch, window, vertexCount: 0, vertexCapacity, indexCount: 0, indexCapacity, meshes: new Set() };
-    this.byBatch.set(batch, page);
-    return page;
+    return { page, origin: nextOrigin, allocatedBytes: vertexCapacity * RECORD_BYTES + indexCapacity * 2 };
   }
-
-  private ensureVertexCapacity(page: CompactPage, needed: number, device: GPUDevice, flushRun: () => void): void {
-    if (needed <= page.vertexCapacity) return;
-    flushRun();
-    const capacity = Math.min(MAX_PAGE_VERTICES, nextPow2(needed));
-    page.batch.vertexBuffer = this.grow(page.batch.vertexBuffer, page.vertexCount * RECORD_BYTES, capacity * RECORD_BYTES,
-      GPUBufferUsage.VERTEX, device);
-    this.stats.allocatedBytes += (capacity - page.vertexCapacity) * RECORD_BYTES;
-    page.vertexCapacity = capacity;
-  }
-
-  private ensureIndexCapacity(page: CompactPage, needed: number, device: GPUDevice, flushRun: () => void): void {
-    if (needed <= page.indexCapacity) return;
-    flushRun();
-    const capacity = nextPow2(needed);
-    page.batch.indexBuffer = this.grow(page.batch.indexBuffer, page.indexCount * 2, capacity * 2, GPUBufferUsage.INDEX, device);
-    this.stats.allocatedBytes += (capacity - page.indexCapacity) * 2;
-    page.indexCapacity = capacity;
-  }
-
-  private grow(old: GPUBuffer, usedBytes: number, size: number, usage: number, device: GPUDevice): GPUBuffer {
-    const next = device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
-    if (usedBytes > 0) {
-      const encoder = device.createCommandEncoder();
-      encoder.copyBufferToBuffer(old, 0, next, 0, usedBytes);
-      device.queue.submit([encoder.finish()]);
-    }
-    old.destroy();
-    this.stats.grows++;
-    return next;
-  }
-}
-
-function nextPow2(n: number): number {
-  let p = 1;
-  while (p < n) p *= 2;
-  return p;
 }
 
 function unionBounds(batch: BatchedMesh, ref: CompactRef): void {

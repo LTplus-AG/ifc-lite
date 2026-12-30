@@ -11,7 +11,7 @@ import { uuidV5 } from '@ifc-lite/encoding';
 import { composeIfcx } from '../composition.js';
 import { parseFederatedIfcx, parseIfcx } from '../index.js';
 import type { IfcxNode, IfcxParseOptions, ParamDiagnostic } from '../index.js';
-import { checkBakedNodes, POINT_LIMITS } from './baked-nodes.js';
+import { checkBakedNodes, checkExportBakes } from './baked-nodes.js';
 import { evaluateOccurrences } from './evaluate-occurrences.js';
 
 const sha = (text: string) => 'sha256-' + createHash('sha256').update(text).digest('hex');
@@ -36,6 +36,7 @@ function sample({ body = bake(triangle()), embed = true, n = 4 } = {}) {
   const derived = {
     language: 'ifcx-param/1.0', evaluator: 'fixture@1.0.0', sourceHash: sha('source'), inputsHash,
     dependencies: { definition: pin.digest, uses: {}, packages: {} }, outputDigest: { Body: digestOf(body) },
+    bakeProfileDigest: sha('{"bakeProfile":{"representations":["Body"]},"v":"ifcx-param-profile/1"}'),
   };
   const type: IfcxNode = {
     path: 'type', attributes: { 'bsi::ifc::class': { code: 'IfcValve' }, 'ifcxparam::ref': pin, [input]: n },
@@ -185,7 +186,6 @@ it('ifcx-param#34 a baked mesh over the point limit is left unchecked, and hides
 });
 
 it('ifcx-param#34 the point limit of a file counts each baked node once', () => {
-  assert.deepEqual(POINT_LIMITS, { node: 1_000_000, file: 50_000_000 });
   const first = bake(triangle());
   const second = bake(triangle(2));
   const { nodes, derived } = sample({ body: first });
@@ -194,6 +194,13 @@ it('ifcx-param#34 the point limit of a file counts each baked node once', () => 
   const codes = (file: number) => [...checkBakedNodes(compose(nodes), { node: 3, file })].map(([node, { error }]) => [node.path, error?.code]);
   assert.deepEqual(codes(6), [['valve', undefined], ['shared', undefined], ['last', undefined]]);
   assert.deepEqual(codes(5), [['valve', undefined], ['shared', undefined], ['last', 'limitMesh']]);
+  // ifcx-param#95: a per-output retry after the scene pass cannot spend the file limit again.
+  const scene = compose(nodes);
+  const { bakes, faultOf } = checkExportBakes(scene, { node: 3, file: 5 });
+  const last = scene.get('last')!;
+  assert.equal(bakes.get(last)?.error?.code, 'limitMesh');
+  assert.equal(faultOf(last, 'Body', digestOf(second))?.error.code, 'limitMesh');
+  assert.equal(faultOf(scene.get('shared')!, 'Body', digestOf(first)), undefined);
 });
 
 it('ifcx-param#34 a child that fails verification is counted once', () => {
@@ -212,10 +219,10 @@ it('ifcx-param#34 a child that fails verification is counted once', () => {
   assert.deepEqual(codes(5), [['valve', 'outputDigest'], ['shared', 'outputDigest'], ['last', 'limitMesh']]);
 });
 
-it('ifcx-param#34 a mismatch is reported although another check cannot finish', async () => {
+it('ifcx-param#34 a mismatch is reported first, before a missing node', async () => {
   const { nodes, body } = sample();
   nodes[3].inherits = { ...nodes[3].inherits, material: 'missing' };
-  assert.deepEqual(await report([nodes]), [['valve', 'unverified', 'unverified']]);
+  assert.deepEqual(await report([nodes]), [['valve', 'invalid', 'inheritsMissing']]);
   body.attributes['usd::usdgeom::mesh'] = triangle(1.5);
   assert.deepEqual(await report([nodes]), [['valve', 'invalid', 'outputDigest']]);
 });
@@ -310,4 +317,57 @@ it('ifcx-param#34 a classless row cannot own a baked child shared with a recorde
   const { nodes, body } = sample();
   nodes.push({ path: 'row', attributes: { 'ifcxparam::row': {} }, children: { Body: body.path } });
   assert.deepEqual(await report([nodes], never), [['row', 'invalid'], ['valve', 'unverified']]);
+});
+
+it('ifcx-param#34 a fault in the stored ports is reported beside the status and does not stop an evaluation', async () => {
+  const frame = { origin: [0, 0, 0], axis: [0, 0, 1], refDirection: [1, 0, 0] };
+  const ports = { a: { domain: 'PIPE', flow: 'SINK', size: 0, frame } };
+  for (const [members, code] of [[{ ports }, 'portShape'], [{ ports: { a: { ...ports.a, size: 1 } } }, 'portDigest']] as const) {
+    const current = sample();
+    Object.assign(current.derived, members);
+    assert.deepEqual(await report([current.nodes], never), [['valve', 'invalid', code], ['valve', 'unverified', 'unverified']]);
+    const away = sample({ embed: false });
+    Object.assign(away.derived, members);
+    assert.deepEqual(await report([away.nodes], never), [['valve', 'invalid', code], ['valve', 'unresolved']]);
+    const stale = sample({ n: 5 });
+    Object.assign(stale.derived, members);
+    let calls = 0;
+    const evaluator: IfcxParseOptions['evaluator'] = { evaluate: async () => (calls++, { status: 'failed', message: 'reached' }) };
+    assert.deepEqual(await report([stale.nodes], evaluator), [['valve', 'invalid', code], ['valve', 'failed']]);
+    assert.equal(calls, 2);
+  }
+});
+
+it('ifcx-param#34 a derived record with a wrong member is invalid, and one that lacks a member is not verified', async () => {
+  for (const [members, status] of [
+    [{ evaluator: 'fixture' }, 'invalid invalidStamp'], [{ tolerance: 1 }, 'invalid invalidStamp'],
+    [{ evaluator: undefined }, 'unverified unverified'], [{ sourceHash: undefined }, 'unverified unverified'],
+    // A later language has its own members.
+    [{ language: 'ifcx-param/2.0', tolerance: 1, ports: 1 }, 'unverified unverified'],
+  ] as const) {
+    const s = sample();
+    Object.assign(s.derived, members);
+    assert.deepEqual(await report([s.nodes], never), [['valve', ...status.split(' ')]]);
+  }
+});
+
+it('ifcx-param#34 ports are expected exactly when the embedded definition declares some', async () => {
+  const none = 'sha256-fdcc5e6cb419c56605f25aaf0e45e9cd2a7224b8960a9068a30f2d82b12c6632';
+  const declaring = definition.replace('"version"', '"interface":{"ports":{"a":{}}},"version"');
+  const declaringPin = { definition: pin.definition, digest: sha(declaring) };
+  const swap = (text: string) => text.replaceAll(JSON.stringify(definition), JSON.stringify(declaring))
+    .replaceAll(pin.digest.slice(7), declaringPin.digest.slice(7))
+    .replaceAll(inputsHash, sha(`{"attributes":{"ifcxparam::ref":${JSON.stringify(declaringPin)},"${input}":4},"v":"ifcx-param-inputs/1"}`));
+  for (const [members, code] of [[{}, ['unverified']], [{ ports: {}, portsDigest: none }, []]] as const) {
+    const s = sample();
+    Object.assign(s.derived, members);
+    const nodes = JSON.parse(swap(JSON.stringify(s.nodes))) as IfcxNode[];
+    assert.deepEqual(await report([nodes], never), [['valve', 'unverified', ...code]]);
+  }
+  const s = sample();
+  Object.assign(s.derived, { ports: {}, portsDigest: none });
+  assert.deepEqual(await report([s.nodes], never), [['valve', 'unverified', 'unverified']]);
+  const away = sample({ embed: false });
+  Object.assign(away.derived, { ports: {}, portsDigest: none });
+  assert.deepEqual(await report([away.nodes], never), [['valve', 'unresolved']]);
 });

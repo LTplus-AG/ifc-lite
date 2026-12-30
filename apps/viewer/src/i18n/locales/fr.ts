@@ -6,6 +6,7 @@ import { solarReviewFr } from './fr/solar-review';
 import type { Catalogue } from '../registry';
 import { paramDefinitionFr } from './fr/param-definition';
 import { siteLayersFr } from './fr/site-layers';
+import { siteIssuesFr } from './fr/site-issues';
 import { noticesFr } from './fr/notices';
 import { editRefusalsFr } from './fr/edit-refusals';
 import { featureRefusalsFr } from './fr/feature-refusals';
@@ -17,6 +18,7 @@ import { terrainRefusalsFr } from './fr/terrain-refusals';
 import { exportWarningsFr } from './fr/export-warnings';
 import { fileOpeningFr } from './fr/file-opening';
 import { captureValidationRefusalsFr } from './fr/capture-validation-refusals';
+import { paramPanelFr } from './fr/param-panel';
 import { productEditorFr } from './fr/product-editor';
 import { ifcrenderFr } from './fr/ifcrender';
 import { pack01Fr } from './fr/pack-01';
@@ -120,6 +122,7 @@ export default {
   ...lcaPanelFr,
   ...paramDefinitionFr,
   ...siteLayersFr,
+  ...siteIssuesFr,
   ...noticesFr,
   ...editRefusalsFr,
   ...featureRefusalsFr,
@@ -131,4 +134,5 @@ export default {
   ...exportWarningsFr,
   ...fileOpeningFr,
   ...captureValidationRefusalsFr,
+  ...paramPanelFr,
 } satisfies Catalogue;

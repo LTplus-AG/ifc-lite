@@ -615,7 +615,7 @@ pub enum Error {
     #[error("Entity #{0} is malformed geometry input; refused")]
     MalformedRecord(u32),
 
-    #[error("Length unit factor #{factor} is not a positive finite number; geometry refused")]
+    #[error("Length unit factor #{factor} gives no positive finite size in metres; geometry refused")]
     UnusableUnitFactor { factor: u32, overflowed: bool },
 }
 
@@ -627,6 +627,19 @@ pub type Result<T> = std::result::Result<T, Error>;
 ## ifc-lite-geometry
 
 Geometry processing and mesh generation. CSG (void cutting, boolean clipping) runs on the in-tree pure-Rust exact mesh-arrangement kernel (`src/kernel/`) on every target, native and wasm32 alike.
+
+`ifc_lite_geometry::sample_alignment_axes` reports an invalid axis when a
+clothoid exceeds the integration limit for one segment or the file. It never
+substitutes a chord for that segment. When reading multiple axes manually,
+wrap the synchronous loop in `ifc_lite_geometry::with_alignment_sampling_budget(|| ...)`
+to share the file allowance. Nested calls on the same thread share that
+allowance. Independent calls start fresh.
+
+The sampler keeps the same stations in file units. It computes Simpson
+subdivisions at a target spacing of 0.25 metres in the declared length unit.
+A segment can use up to 4,194,304 subdivisions and a scan up to 33,554,432,
+including validation, initial offsets and repeated segments. In non-metre
+files the last digits of the integrated coordinates can change.
 
 `ifc_lite_geometry::extract_swept_disk(entity, decoder)` reads an authored
 `IfcSweptDiskSolid` into `AnalyticSweptDisk`, with an ordered `segments` list of

@@ -1,5 +1,28 @@
 # @ifc-lite/lists
 
+## 3.6.2
+
+### Patch Changes
+
+- [#15855](https://github.com/LTplus-AG/ifc-lite/pull/15855) [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c) Thanks [@louistrue](https://github.com/louistrue)! - Count each quantity once in group and overall totals when a saved list repeats a sum column ID.
+  Repeated grouping column IDs now produce one level per column, preserving the first occurrence.
+
+- [#15671](https://github.com/LTplus-AG/ifc-lite/pull/15671) [`7520fa2`](https://github.com/LTplus-AG/ifc-lite/commit/7520fa24bea0ed73a3b4fd7097dd2561f789fd53) Thanks [@louistrue](https://github.com/louistrue)! - Detect incompatible physical dimensions across quantity and measure property columns within and across federated models, suppressing unit labels and schedule totals for mixed-dimension columns. Refuse public `executeList` runs when `unreadableConditions` are present, and deduplicate per-model entity IDs in first-seen order before row extraction and aggregation.
+
+- [#15815](https://github.com/LTplus-AG/ifc-lite/pull/15815) [`986f6c8`](https://github.com/LTplus-AG/ifc-lite/commit/986f6c87d541d17607c49d07511c77cd75237106) Thanks [@louistrue](https://github.com/louistrue)! - Speed up list execution on large models by caching per-entity property and quantity reads across legacy conditions, reusing row set buffers and precompiled matchers during column extraction, skipping unused leaf group row buffers, and avoiding redundant function bindings.
+- Updated dependencies [[`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`4d8aabc`](https://github.com/LTplus-AG/ifc-lite/commit/4d8aabc8f9180eec8635a6e44b8a1e893416fd31), [`6f0990e`](https://github.com/LTplus-AG/ifc-lite/commit/6f0990e108c1ae7c56cba14e2cfcfb4b9cb852ce), [`5fd4d61`](https://github.com/LTplus-AG/ifc-lite/commit/5fd4d61ae9d1d429f819bb3d4c904b92d55e3549), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`930fd3b`](https://github.com/LTplus-AG/ifc-lite/commit/930fd3b6fd94a51a0c3498942ce46c8f9ff1dd0f), [`5e64e74`](https://github.com/LTplus-AG/ifc-lite/commit/5e64e74b6d3716814addd1672d304261634d2f98), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`aa37d52`](https://github.com/LTplus-AG/ifc-lite/commit/aa37d52970761d57e82e9b76f2c175b12c57d692), [`47c2a04`](https://github.com/LTplus-AG/ifc-lite/commit/47c2a04d2b9a9abbcdca350e74abc392a1895ffe), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`75b8d93`](https://github.com/LTplus-AG/ifc-lite/commit/75b8d93427c15dd7a4d473105a9a7e8f86198440)]:
+  - @ifc-lite/data@7.6.0
+  - @ifc-lite/encoding@2.6.1
+  - @ifc-lite/rules@0.10.1
+
+## 3.6.1
+
+### Patch Changes
+
+- Updated dependencies [[`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`6214c8f`](https://github.com/LTplus-AG/ifc-lite/commit/6214c8f1eb50141c2e661e8dcc068613bf19b120)]:
+  - @ifc-lite/data@7.5.1
+  - @ifc-lite/rules@0.10.0
+
 ## 3.6.0
 
 ### Minor Changes

@@ -26,10 +26,10 @@ fn finish(
     curved: &mut bool,
     remaining: &mut u64,
 ) -> Result<(), String> {
-    if ring.len() >= 3 {
+    if let [first, _, .., last] = ring.as_slice() {
         if *curved {
-            if ring.last() != ring.first() {
-                controls.push(vec![*ring.last().unwrap(), ring[0]]);
+            if last != first {
+                controls.push(vec![*last, *first]);
             }
             qualify_hulls(controls, remaining)?;
         }
@@ -61,12 +61,9 @@ pub(super) fn rings(
     let mut ring = vec![];
     let mut controls = vec![];
     let mut curved = false;
-    let mut cursor = 0;
-    while cursor < commands.len() {
-        let op = commands[cursor] as u8;
-        cursor += 1;
-        match op {
-            0 => {
+    for command in super::draw_ops(commands) {
+        match command? {
+            (0, [p]) => {
                 finish(
                     &mut result,
                     &mut ring,
@@ -74,13 +71,10 @@ pub(super) fn rings(
                     &mut curved,
                     remaining,
                 )?;
-                let p = point(m, [commands[cursor], commands[cursor + 1]])?;
-                cursor += 2;
-                ring.push(p);
+                ring.push(point(m, *p)?);
             }
-            1 => {
-                let p = point(m, [commands[cursor], commands[cursor + 1]])?;
-                cursor += 2;
+            (1, [p]) => {
+                let p = point(m, *p)?;
                 if let Some(&last) = ring.last() {
                     if last != p {
                         controls.push(vec![last, p]);
@@ -88,25 +82,23 @@ pub(super) fn rings(
                 }
                 ring.push(p);
             }
-            2 | 3 => {
+            (2 | 3, [p, q, tail @ ..]) => {
                 let a = *ring.last().ok_or("PDF curve has no current point")?;
-                let p = point(m, [commands[cursor], commands[cursor + 1]])?;
-                let q = point(m, [commands[cursor + 2], commands[cursor + 3]])?;
-                if op == 2 {
-                    let end = point(m, [commands[cursor + 4], commands[cursor + 5]])?;
+                let p = point(m, *p)?;
+                let q = point(m, *q)?;
+                if let [end] = tail {
+                    let end = point(m, *end)?;
                     convex(&[a, p, q, end], remaining)?;
                     bezier([a, p, q, end], tolerance, remaining, &mut ring)?;
                     controls.push(vec![a, p, q, end]);
-                    cursor += 6;
                 } else {
                     convex(&[a, p, q], remaining)?;
                     bezier([a, p, q], tolerance, remaining, &mut ring)?;
                     controls.push(vec![a, p, q]);
-                    cursor += 4;
                 }
                 curved = true;
             }
-            4 => {
+            (4, []) => {
                 let first = ring.first().copied();
                 finish(
                     &mut result,

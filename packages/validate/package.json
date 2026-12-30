@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/validate",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "IFC schema validation generated from the EXPRESS schemas: WHERE, UNIQUE, INVERSE and global rules plus zod schemas",
   "type": "module",
   "main": "./dist/index.js",
@@ -15,6 +15,11 @@
       "types": "./dist/runtime/index.d.ts",
       "import": "./dist/runtime/index.js",
       "default": "./dist/runtime/index.js"
+    },
+    "./rattle": {
+      "types": "./dist/rattle/index.d.ts",
+      "import": "./dist/rattle/index.js",
+      "default": "./dist/rattle/index.js"
     },
     "./ifc2x3/zod": {
       "types": "./dist/generated/ifc2x3/zod.d.ts",
@@ -33,7 +38,7 @@
     }
   },
   "scripts": {
-    "build": "pnpm exec tsc",
+    "build": "pnpm exec tsc && pnpm exec tsc -p tsconfig.rattle.json",
     "typecheck": "node ../../scripts/typecheck-tests.mjs",
     "dev": "pnpm exec tsc --watch",
     "test": "vitest run && tsx parity/run-parity.ts --check",

@@ -42,7 +42,14 @@ interface BimPropertySet {
 
 interface BimQuantitySet {
   name: string;
-  quantities: Array<{ name: string; value: number | null }>;
+  quantities: Array<{
+    name: string;
+    value: number | null;
+    type?: number;
+    explicitUnit?: string;
+    explicitUnitSiScale?: number;
+    explicitUnitUnresolved?: true;
+  }>;
 }
 
 interface BimAttribute {
@@ -362,6 +369,12 @@ declare namespace BimCreate {
     priorities?: { a?: readonly number[]; b?: readonly number[] };
     /** Name for the IfcRelConnectsPathElements. */
     Name?: string;
+    /**
+     * For a model rebuilt from a shared room: whether the join may change this
+     * record of a wall's shape (its product shape, solid or Axis). A join that
+     * has to change any other is refused with {@link UnownedWallError}.
+     */
+    ownsRecord?: (id: number) => boolean;
   }
 
   export interface WallJoinOptions {
@@ -1982,6 +1995,18 @@ declare namespace BimSdk {
       entity: { id: number; name?: string; type: string };
     }>;
   }
+
+  /** Project length, area and volume units derived from `IfcProject.UnitsInContext`. */
+  export interface ProjectUnitsData {
+    length: ProjectUnitData;
+    area: ProjectUnitData;
+    volume: ProjectUnitData;
+  }
+
+  /** Resolved project unit for one dimension, or `{ unresolved: true }` when the file's declaration cannot be read. */
+  export type ProjectUnitData =
+    | { symbol: string; siScale: number; unresolved?: false }
+    | { symbol?: undefined; siScale?: undefined; unresolved: true };
 }
 
 // ── Bounded semantic rule evaluation types ────────────────────────────
@@ -2138,6 +2163,8 @@ declare const bim: {
     active(): BimModelInfo | null;
     /** Get active model ID */
     activeId(): string | null;
+    /** Get the project length, area and volume units (symbol and SI scale, or unresolved) for a model, defaulting to the active model. */
+    units(modelId?: string): BimSdk.ProjectUnitsData | null;
     /** Get an element’s world-space axis-aligned bounds in IFC Z-up metres, or null when unavailable. */
     bounds(entity: BimEntity | BimEntity["ref"]): Promise<{ min: [number, number, number]; max: [number, number, number] } | null>;
     /** Load IFC content into the 3D viewer for preview */
@@ -2538,7 +2565,7 @@ declare const bim: {
   /** Data export */
   export: {
     /** Export entities to CSV string */
-    csv(entities: BimEntity[], options: { columns: string[]; filename?: string; separator?: string }): string;
+    csv(entities: BimEntity[], options: { columns: string[]; filename?: string; separator?: string; targetUnits?: { length: { symbol: string; siScale: number }; area: { symbol: string; siScale: number }; volume: { symbol: string; siScale: number } }; quantityColumns?: { nameIncludes?: string[]; maxColumns?: number; includeOpeningDimensions?: boolean } }): string;
     /** Export entities to JSON array */
     json(entities: BimEntity[], columns: string[]): Record<string, unknown>[];
     /** Export entities to IFC STEP text. Omit `entities` for the whole model; an empty list is a filter that matched nothing and is refused. Pass filename to auto-download a valid .ifc file */

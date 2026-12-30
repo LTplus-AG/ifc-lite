@@ -6,6 +6,7 @@ import { useChanged } from '@/hooks/useChanged';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { mintRoomId, mintRoomToken, releaseRoomClaim } from '@/lib/collab/share-link';
+import { ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { buildShareSeed, prepareShareSeed, shareRefusesEveryModel, type ShareScope } from '@/lib/collab/share-scope';
 
 export function useShareRoomCreation({ open, hasModel, collabRoomId, awaitingConsent, scope, setNotice, resetLink, withdrawConsent }: {
@@ -126,8 +127,12 @@ export function useShareRoomCreation({ open, hasModel, collabRoomId, awaitingCon
           setNotice(t('shareDialog.roomCreationFailed'));
         }
       } catch (err) {
-        console.error('[collab] room creation failed:', err);
-        if (isCurrent()) setNotice(t('shareDialog.linkCreationFailed'));
+        // Expected, and its message names the model: for the user, not for the log.
+        const refusal = err instanceof ModelShapesUnreadableError ? err.message : null;
+        if (refusal === null) console.error('[collab] room creation failed:', err);
+        if (isCurrent()) setNotice(refusal ?? t('shareDialog.linkCreationFailed'));
+        // The model may be readable once it is opened again or a preview is closed: offer Create link again.
+        if (refusal !== null) refuse();
       } finally {
         owner.joining = false;
         // No live room after the mint: hand the claim back (#6581). The server keeps any room someone joined.

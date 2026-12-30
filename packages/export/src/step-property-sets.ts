@@ -77,13 +77,14 @@ export function convertAppendedLines(pass: ExportPass, options: StepExportOption
   });
 }
 
-export function generatePropertyAndQuantitySetEntities(
+export function* generatePropertyAndQuantitySetEntities(
   pass: ExportPass,
   options: StepExportOptions,
   exporter: PropertySetContext,
   mayNameOmittedRefs = false,
   isOmittedFromOutput?: (id: number) => boolean,
-): void {
+): Generator<void, void> {
+  let processed = 0;
   const units = createUnitWriter(exporter, pass);
   const ctx: PropertySetContext = { ...exporter, units, targetSchema: pass.schema };
   // The units a set names are written ahead of it.
@@ -95,7 +96,7 @@ export function generatePropertyAndQuantitySetEntities(
     pass.changedValues.push(...generated.changedValues);
   };
   // Generate new property entities for mutations (these REPLACE the skipped ones)
-  const generatedTypeOwnedPsetIds = new Map<number, Map<string, number>>();
+  const generatedTypeOwnedPsetIds = new Map<number, Map<string, number[]>>();
   // A copied record needs a readable, schema-eligible source, but only a
   // direct reference needs the original id to be emitted as well (#5794).
   const canReferenceSourceMember = (id: number, copying = false): boolean =>
@@ -106,7 +107,8 @@ export function generatePropertyAndQuantitySetEntities(
   // An element this session created, such as a copied wall, is a new object: its sets get new GlobalIds (#9296).
   const keptGlobalIds = (host: number, replaces: SourceSetIds) =>
     options.freshEditedSetGlobalIds || pass.isOverlayCreated(host) ? undefined : keptSourceGlobalIds(pass, ctx, replaces, claimedGlobalIds);
-  for (const { entityId, psets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText } of pass.newPropertySets) {
+  for (const { entityId, psets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText, relatedOnly } of pass.newPropertySets) {
+    if ((++processed & 31) === 0) yield;
     // Nothing may be emitted FOR an entity that gets no defining line —
     // see `willBeEmitted` (#1978, #2030, #2012).
     if (!pass.willBeEmitted(entityId)) continue;
@@ -116,7 +118,7 @@ export function generatePropertyAndQuantitySetEntities(
       psets,
       pass.willBeEmitted,
       pass.effective,
-      pass.typeOwnedPsetNamesByEntity.get(entityId),
+      relatedOnly ? undefined : pass.typeOwnedPsetNamesByEntity.get(entityId),
       freshGlobalId,
       sourceMembers,
       canReferenceSourceMember,
@@ -135,11 +137,14 @@ export function generatePropertyAndQuantitySetEntities(
     // Replacement content for this host actually landed, so a delta really
     // does carry its PROPERTY-SET modification — and only that one (#2462).
     if (newEntities.lines.length > 0) pass.modifications.recordEmitted(entityId, 'property-set');
-    generatedTypeOwnedPsetIds.set(entityId, newEntities.generatedTypeOwnedPsetIds);
+    let ownIds = generatedTypeOwnedPsetIds.get(entityId);
+    if (!ownIds) generatedTypeOwnedPsetIds.set(entityId, ownIds = new Map());
+    for (const [name, ids] of newEntities.generatedTypeOwnedPsetIds) ownIds.set(name, [...ownIds.get(name) ?? [], ...ids]);
   }
 
   // Type quantity generation precedes the shared HasPropertySets rewrite (#7355).
   for (const collected of pass.newQuantitySets) {
+    if ((++processed & 31) === 0) yield;
     const { entityId, qsets, sourceSets, replaces, sourceText, members } = collected;
     if (!pass.willBeEmitted(entityId)) continue;
     const typeOwned = pass.typeOwnedQuantityIdsByEntity.has(entityId);
@@ -167,7 +172,9 @@ export function generatePropertyAndQuantitySetEntities(
     });
   }
 
-  for (const { message, recordIds } of units.warnings()) {
+  for (const { detail, recordIds } of units.warnings()) {
+    const { message } = detail;
+    pass.warningDetails.push(detail);
     warnAboutElements(pass, recordIds, message);
     pass.unitWarnings.push(message);
     console.warn(`[StepExporter] ${message}`);
@@ -179,6 +186,7 @@ export function generatePropertyAndQuantitySetEntities(
   // with an empty replacement map.
   const typeOwners = new Set([...pass.typeOwnedPsetNamesByEntity.keys(), ...pass.typeOwnedQuantityIdsByEntity.keys()]);
   for (const entityId of typeOwners) {
+    if ((++processed & 31) === 0) yield;
     const typeOwnedPsetNames = pass.typeOwnedPsetNamesByEntity.get(entityId) ?? new Set<string>();
     const modificationKinds: ModificationKind[] = [];
     if (pass.typeOwnedPsetNamesByEntity.has(entityId)) modificationKinds.push('property-set');
@@ -269,7 +277,9 @@ export function generatePropertyAndQuantitySetEntities(
       // record, so this is only reachable with no source buffer at all —
       // in which case the source-iteration pass never ran either and there is
       // nothing to lose. Say it anyway; the pset edit is still going nowhere.
-      warnAboutRecords(pass, [entityId], typeOwnedPsetRewriteWarning(entityId, 'no-source-bytes'));
+      const detail = typeOwnedPsetRewriteWarning(entityId, 'no-source-bytes');
+      pass.warningDetails.push(detail);
+      warnAboutRecords(pass, [entityId], detail.message);
       // The line above IS the report, so the ledger must not add a second,
       // vaguer one blaming the delta format for a drop the format did not
       // cause.
@@ -313,7 +323,9 @@ export function generatePropertyAndQuantitySetEntities(
     // parseable as a STEP record at all. The entity must still come out:
     // `rewrittenEntityIds` made the source-iteration pass skip it, so
     // dropping the line here deletes the whole record from the file (#2469).
-    warnAboutRecords(pass, [entityId], typeOwnedPsetRewriteWarning(entityId, 'unparseable-line'));
+    const detail = typeOwnedPsetRewriteWarning(entityId, 'unparseable-line');
+    pass.warningDetails.push(detail);
+    warnAboutRecords(pass, [entityId], detail.message);
     // Same as the `no-source-bytes` branch: the property-set edit is
     // genuinely undelivered — the repoint is what would have delivered it and
     // it did not happen — but this warning already says so, precisely, so the

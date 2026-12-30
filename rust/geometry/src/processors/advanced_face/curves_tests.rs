@@ -505,3 +505,63 @@ fn shifted_knots_keep_the_same_quadratic_and_reject_bad_members_13373() {
         assert!(parse_bspline_curve(&curve, &mut decoder).is_err());
     }
 }
+
+fn weighted_arc([a, b, c]: [f64; 3]) -> String {
+    format!(
+        "#1=IFCCARTESIANPOINT((3.,0.,0.));\n#2=IFCCARTESIANPOINT((3.,3.,0.));\n#3=IFCCARTESIANPOINT((0.,3.,0.));\n\
+#10=IFCRATIONALBSPLINECURVEWITHKNOTS(2,(#1,#2,#3),.CIRCULAR_ARC.,.F.,.F.,(3,3),(0.,1.),\
+.UNSPECIFIED.,({a:.17E},{b:.17E},{c:.17E}));\n"
+    )
+}
+
+fn sample_arc_polyline(content: &str) -> Vec<Point3<f64>> {
+    let mut decoder = EntityDecoder::new(content);
+    let curve = decoder.decode_by_id(10).unwrap();
+    sample_bspline_curve_polyline(&curve, &mut decoder, TessellationQuality::Medium).unwrap()
+}
+
+/// #14225: a NURBS curve is unchanged when every weight is scaled by one
+/// factor. Weights near f64::MAX overflowed the weighted sums to NaN. A power
+/// of two scales exactly, so those samples keep their bits.
+#[test]
+fn scaled_weights_draw_the_same_arc_14225() {
+    let h = std::f64::consts::FRAC_1_SQRT_2;
+    let plain = sample_arc_polyline(&weighted_arc([1.0, h, 1.0]));
+    assert!(plain.len() > 4);
+    for scale in [2f64.powi(1023), 2f64.powi(-1000), 1e307, f64::MAX, 1e-307] {
+        let points = sample_arc_polyline(&weighted_arc([scale, h * scale, scale]));
+        assert_eq!(points.len(), plain.len(), "scale {scale:e}: {points:?}");
+        for (p, q) in points.iter().zip(&plain) {
+            assert!((p - q).norm() < 1e-12, "scale {scale:e}: {p:?} is not {q:?}");
+        }
+        if scale.to_bits().trailing_zeros() >= 52 {
+            assert_eq!(points, plain, "a power-of-two scale is exact");
+        }
+    }
+}
+
+/// #14225: scaling per point must keep a tiny weight alive where it stands
+/// alone, without overflowing where huge weights are active.
+#[test]
+fn a_vanishing_weight_ratio_keeps_its_end_point_14225() {
+    let points = sample_arc_polyline(&weighted_arc([1e308, 1e308, 1e-308]));
+    let end = points.last().expect("the curve samples");
+    assert!((end - Point3::new(0.0, 3.0, 0.0)).norm() < 1e-9, "{points:?}");
+    assert!(points.iter().all(|p| p.coords.norm().is_finite()), "{points:?}");
+}
+
+/// #14225: a cubic with weights `[1, 1e308, 1e308, 1]` and 1000-unit controls
+/// produced NaN at every interior sample on main.
+#[test]
+fn cubic_with_huge_interior_weights_keeps_its_curve_14225() {
+    let content = "\
+#1=IFCCARTESIANPOINT((-1000.,0.,0.));\n\
+#2=IFCCARTESIANPOINT((-1000.,-1000.,0.));\n\
+#3=IFCCARTESIANPOINT((1000.,-1000.,0.));\n\
+#4=IFCCARTESIANPOINT((1000.,0.,0.));\n\
+#10=IFCRATIONALBSPLINECURVEWITHKNOTS(3,(#1,#2,#3,#4),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.,(1.,1.E308,1.E308,1.));\n";
+    let points = sample_arc_polyline(content);
+    assert!(points.len() > 2, "must keep interior samples: {points:?}");
+    assert!(points.iter().all(|p| p.coords.iter().all(|c| c.is_finite())), "{points:?}");
+    assert!(points.iter().any(|p| p.y < -500.0), "curve must bulge below y = -500: {points:?}");
+}

@@ -19,6 +19,8 @@
  */
 
 import { SectionCapSet, type ExtraCapDraw } from './section-cap-set.js';
+import type { RoadsColors } from './overlay-theme.js';
+import { CasedLinePipelines } from './section-2d-cased-line.js';
 import { CAP_CLIP_FLOATS } from './extra-clip-planes.js';
 import type { ExtraClipPlane } from './clip-types.js';
 import { SECTION_2D_UNIFORM_SLOT_INDEX } from './shaders/section-2d-overlay.wgsl.js';
@@ -69,6 +71,10 @@ export class Section2DOverlayRenderer {
   // lines on a dark canvas) via setOverlayLineColor().
   private overlayLineColor: readonly [number, number, number, number] = [0, 0, 0, 1];
 
+  /** The `roads` channel's own colours (#14522); without them it is a line in `overlayLineColor`. */
+  private roadsColors: RoadsColors | null = null;
+  private readonly casedPipelines = new CasedLinePipelines();
+
   // The section-cut cap geometry, one per cutting plane (#7545). Unlike the
   // world-space overlays below these ride their plane and the fill half is
   // indexed, so they are not WorldLineBuffers.
@@ -83,7 +89,7 @@ export class Section2DOverlayRenderer {
    * or a shared uniform slot would give every channel whatever the last write said.
    * Keying them by channel unifies the LOOKUP, which is all that was ever
    * duplicated; the buffers stay separate because their independence is what
-   * makes annotation (#653), alignment, grid (#967), DXF (#2043), terrain, and centreline visibility
+   * makes annotation (#653), alignment, grid (#967), DXF (#2043), terrain, roads, and centreline visibility
    * toggle independently.
    */
   private readonly lineOverlays: Record<LineOverlayChannel, WorldLineBuffer> = {
@@ -92,6 +98,7 @@ export class Section2DOverlayRenderer {
     grid: new WorldLineBuffer(SECTION_2D_UNIFORM_SLOT_INDEX.grid),
     dxf: new WorldLineBuffer(SECTION_2D_UNIFORM_SLOT_INDEX.dxf),
     terrain: new WorldLineBuffer(SECTION_2D_UNIFORM_SLOT_INDEX.terrain),
+    roads: new WorldLineBuffer(SECTION_2D_UNIFORM_SLOT_INDEX.roads),
     centreline: new WorldLineBuffer(SECTION_2D_UNIFORM_SLOT_INDEX.centreline),
   };
 
@@ -185,6 +192,11 @@ export class Section2DOverlayRenderer {
     this.overlayLineColor = color;
   }
 
+  /** Colours of the `roads` channel, a line and its edge; `null` for the overlay line colour and no edge. */
+  setRoadsColors(colors: RoadsColors | null): void {
+    this.roadsColors = colors;
+  }
+
   /**
    * Set one standalone world-space line overlay, or clear it with `null`.
    *
@@ -220,13 +232,15 @@ export class Section2DOverlayRenderer {
    *
    * `clippedBy` (#8767) is the frame's model clip as planes (`clipStatePlanes`): when it holds any,
    * the channel draws through the clipped line shader and loses what the model loses. Empty or
-   * absent draws the unclipped shader, as every channel did before.
+   * absent draws the unclipped shader, as every channel did before. `viewport`, in CSS pixels,
+   * gives the roads their width.
    */
   drawLineOverlay(
     pass: GPURenderPassEncoder,
     viewProj: Float32Array,
     channel: LineOverlayChannel, rteViewProj?: Float32Array, camera?: readonly [number, number, number],
     clippedBy: readonly ExtraClipPlane[] = [],
+    viewport?: readonly [number, number],
   ): void {
     const gpu = this.init();
     if (channel === 'centreline' && this.lineOverlays.centreline.has() && !this.centrelinePipeline) {
@@ -240,6 +254,12 @@ export class Section2DOverlayRenderer {
       ? buildClippedLineDrawResources(this.device, gpu, this.overlayClipScratch, clippedBy, camera)
       : buildLineDrawResources(this.device, gpu, channel === 'centreline' ? this.centrelinePipeline : gpu.linePipeline);
     if (!resources) return;
+    if (channel === 'roads' && viewport) {
+      // A line primitive takes the lift of a drawing on a floor, which shows roads through buildings.
+      const cased = this.casedPipelines.resources(resources, gpu, this.format, { casing: this.roadsColors?.casing ?? null, viewport });
+      this.lineOverlays.roads.draw(pass, cased, viewProj, this.roadsColors?.line ?? this.overlayLineColor, rteViewProj, camera);
+      return;
+    }
     this.lineOverlays[channel].draw(pass, resources, viewProj, this.overlayLineColor, rteViewProj, camera);
   }
 
@@ -353,5 +373,6 @@ export class Section2DOverlayRenderer {
       this.gpu = null;
     }
     this.centrelinePipeline = null;
+    this.casedPipelines.clear();
   }
 }

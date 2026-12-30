@@ -10,6 +10,7 @@ import { namedExpressIds } from './step-ref-scan.js';
 import { isOmittedFromPassOutput } from './step-omission-predicates.js';
 import { entityLineText, getTypeOwnedHasPropertySetIds, type PropertySetContext } from './step-property-set-readers.js';
 import type { SharedSetDetachments } from './step-pset-copy-on-write.js';
+import type { SetOffer } from './step-reattached-psets.js';
 import { isTypeClass } from './type-owned-psets.js';
 
 function readableLine(ctx: PropertySetContext, id: number): string | null {
@@ -26,10 +27,11 @@ function readableLine(ctx: PropertySetContext, id: number): string | null {
 }
 
 /** A selective deletion changes ownership only. Sending the name through the
- * regeneration path would replace every namesake on this host (#13829). */
+ * regeneration path would replace every namesake on this host (#13829).
+ * `detachedOffers` gets the property sets taken off, for `step-detached-rename-sources.ts`. */
 export function collectDetachedSets(
   pass: ExportPass, ctx: PropertySetContext, options: StepExportOptions,
-  groups: PropertyMutationGroups, detachments: SharedSetDetachments,
+  groups: PropertyMutationGroups, detachments: SharedSetDetachments, detachedOffers: Map<number, SetOffer[]>,
 ): PropertyMutationGroups['relDefinesByEntity'] {
   if (!groups.detachedSets.length) return groups.relDefinesByEntity;
   const attached = new Map(groups.relDefinesByEntity);
@@ -57,10 +59,17 @@ export function collectDetachedSets(
     if (pass.effective.isDeleted(entityId) || (!property && options.includeQuantities === false)) continue;
     const kind = property ? 'property-set' : 'quantity-set';
     let changed = false;
+    const note = (setId: number, relId?: number) => {
+      if (!property || change.setName === undefined) return;
+      const offers = detachedOffers.get(entityId), offer: SetOffer = [change.setName, setId, relId];
+      if (offers) offers.push(offer);
+      else detachedOffers.set(entityId, [offer]);
+    };
     const rels = attached.get(entityId);
     if (rels) attached.set(entityId, rels.filter(({ relId, psetId }) => {
       if (!matches(psetId, change)) return true;
       detachments.detach(relId, psetId, entityId);
+      note(psetId, relId);
       pass.modifications.recordWithheld(entityId, kind);
       changed = true;
       return false;
@@ -70,6 +79,7 @@ export function collectDetachedSets(
       const kept = ids.filter(id => {
         if (!matches(id, change)) return true;
         detachments.withholdTypeOwned(id, entityId);
+        note(id);
         return false;
       });
       if (kept.length !== ids.length) {

@@ -16,10 +16,14 @@ interface QuantityJournalRow { type: string; entityId: number; psetName?: string
 export interface QuantityJournalView extends MetadataReadView {
     getMutationsForEntity?(entityId: number): readonly QuantityJournalRow[];
     getMutations?(): readonly QuantityJournalRow[];
-    getQuantityMutation?(entityId: number, qsetName: string, quantityName: string): QuantityUnitEdit | undefined;
+    /** `includeReplaced`: also an edit that a set created again hides while the view has no reader (#14735). */
+    getQuantityMutation?(entityId: number, qsetName: string, quantityName: string, options?: { includeReplaced?: boolean }): QuantityUnitEdit | undefined;
     isQuantitySetDeleted?(entityId: number, qsetName: string): boolean;
     getQuantitiesForEntity?(entityId: number, baseProvider: (id: number) => QuantitySet[], includeEmptyInstances?: boolean): QuantitySet[];
 }
+
+/** These readers take the sets from the file, and know that it has them where a view without a reader does not (#14735). */
+const FROM_FILE = { includeReplaced: true } as const;
 
 /** Apply a validated edit, or undefined when its unit neither matches the
  * native unit nor is a removal. A refused native unit has no journal symbol, so
@@ -31,7 +35,7 @@ export function applyQuantityEdit(
     journal: QuantityJournalView, entityId: number, setName: string,
 ): CollectedQuantity | undefined {
     const lookup = journal.getQuantityMutation;
-    const confirmed = () => lookup?.call(journal, entityId, setName, q.name)?.unitRemoved;
+    const confirmed = () => lookup?.call(journal, entityId, setName, q.name, FROM_FILE)?.unitRemoved;
     const removed = q.unit === undefined && (original?.explicitUnitUnresolved ? confirmed()
         : original?.explicitUnit !== undefined && (!lookup || confirmed()));
     if (!removed && q.unit !== original?.explicitUnit) return undefined;
@@ -52,7 +56,7 @@ export function editsInSets(
         if (!members) owners.set(qset.name, members = new Map());
         for (const { name } of qset.quantities) if (!members.has(name)) members.set(name, qset);
     }
-    return (qset, name) => (owners.get(qset.name)?.get(name) ?? qset) === qset ? view?.getQuantityMutation?.(entityId, qset.name, name) : undefined;
+    return (qset, name) => (owners.get(qset.name)?.get(name) ?? qset) === qset ? view?.getQuantityMutation?.(entityId, qset.name, name, FROM_FILE) : undefined;
 }
 
 /** Set names the journal deletes on one entity. History rows carry them; the views expose no direct query. */
@@ -71,7 +75,7 @@ export function editedQuantitySets(journal: QuantityJournalView, entityId: numbe
         if (row.entityId !== entityId || name === undefined || edited.has(name)
             || !['CREATE_QUANTITY', 'UPDATE_QUANTITY', 'DELETE_QUANTITY', 'DELETE_QUANTITY_SET'].includes(row.type)) continue;
         if (!journal.getQuantityMutation || journal.isQuantitySetDeleted?.(entityId, name)
-            || editedNames(row).some(member => journal.getQuantityMutation?.(entityId, name, member))) edited.add(name);
+            || editedNames(row).some(member => journal.getQuantityMutation?.(entityId, name, member, FROM_FILE))) edited.add(name);
     }
     return edited;
 }
@@ -99,7 +103,7 @@ export function quantitySetsUnchanged(
     return members(base) === members(current)
         // A unit that cannot be read has no symbol to compare, so its removal shows in the edit only (#14672).
         // The undo of an edit also says "removed" of a quantity that never had a unit of its own.
-        && !base.some(set => set.name === name && set.quantities.some(q => q.explicitUnitUnresolved && view.getQuantityMutation?.(entityId, name, q.name)?.unitRemoved));
+        && !base.some(set => set.name === name && set.quantities.some(q => q.explicitUnitUnresolved && view.getQuantityMutation?.(entityId, name, q.name, FROM_FILE)?.unitRemoved));
 }
 
 /** Whether the session took one set off the entity by its GlobalId. Other sets of its name stay. */

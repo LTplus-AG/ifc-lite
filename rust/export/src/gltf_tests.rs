@@ -3179,6 +3179,28 @@ fn triangles_glb(colors: &[[f32; 4]], origins: &[f64]) -> Result<(Vec<u8>, GltfS
     )
 }
 
+#[test]
+fn glb_preserves_adjacent_swatches_and_the_opaque_boundary_in_both_orders() {
+    let gray = |v: f32, a| [v / 255., v / 255., v / 255., a];
+    let colors = [gray(199., 1.), gray(200., 1.), gray(200., 0.996)];
+    for order in [[0, 1, 2], [2, 1, 0]] {
+        let (glb, stats) = triangles_glb(&order.map(|i| colors[i]), &[0.; 9]).expect("three triangles");
+        let (doc, _) = parse_glb(&glb);
+        assert_eq!(stats.materials, 3);
+        assert_eq!(doc["meshes"].as_array().unwrap().len(), 3);
+        for (mesh, i) in doc["meshes"].as_array().unwrap().iter().zip(order) {
+            let id = mesh["primitives"][0]["material"].as_u64().unwrap() as usize;
+            let material = &doc["materials"][id];
+            let actual = &material["pbrMetallicRoughness"]["baseColorFactor"];
+            let expected = crate::color_space::srgba_to_linear(colors[i]);
+            for (c, value) in expected.iter().enumerate() {
+                assert!((actual[c].as_f64().unwrap() - f64::from(*value)).abs() < 1e-6);
+            }
+            assert_eq!(material["alphaMode"] == "BLEND", colors[i][3] < 1.);
+        }
+    }
+}
+
 /// The JSON path of every `null` reachable from `v`.
 fn json_nulls(v: &Value, path: &str, out: &mut Vec<String>) {
     match v {

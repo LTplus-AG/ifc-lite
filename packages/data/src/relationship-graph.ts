@@ -243,9 +243,18 @@ function emptyRelationshipEdges(): RelationshipEdges {
  */
 export function relationshipEdgesFromColumns(columns: RelationshipEdgesColumns): RelationshipEdges {
   const { rows, edgeTargets, edgeTypes, edgeRelIds, shadowedEdgeIndex, shadowedGroupOffsets, shadowedRelIds } = columns;
+  const edgeLen = Math.min(edgeTargets.length, edgeTypes.length, edgeRelIds.length);
   let maps: Pick<RelationshipEdges, 'offsets' | 'counts'> | null = rows ? null : columns;
   const allMaps = () => (maps ??= edgeRowMaps(rows!));
-  const lookup = rows ? edgeRowLookup(rows, edgeTargets.length) : edgeMapLookup(columns.offsets, columns.counts);
+  const lookup = rows ? edgeRowLookup(rows, edgeLen) : edgeMapLookup(columns.offsets, columns.counts);
+  const clampedRange = (row: number): [number, number] | null => {
+    const rawStart = lookup.start(row);
+    const rawEnd = lookup.end(row);
+    if (!Number.isInteger(rawStart) || !Number.isInteger(rawEnd) || rawStart < 0 || rawEnd < rawStart) return null;
+    const start = Math.min(rawStart, edgeLen);
+    const end = Math.min(rawEnd, edgeLen);
+    return start < end ? [start, end] : null;
+  };
 
   const edges: RelationshipEdges = {
     get offsets() { return allMaps().offsets; },
@@ -257,17 +266,22 @@ export function relationshipEdgesFromColumns(columns: RelationshipEdgesColumns):
     getEdges(entityId: number, type?: RelationshipType): Edge[] {
       const row = lookup.row(entityId);
       if (row === undefined) return [];
-      const start = lookup.start(row);
-      const end = lookup.end(row);
+      const range = clampedRange(row);
+      if (!range) return [];
+      const [start, end] = range;
       const out: Edge[] = [];
       for (let i = start; i < end; i++) {
         if (type === undefined || edgeTypes[i] === type) {
           const edge: Edge = { target: edgeTargets[i], type: edgeTypes[i], relationshipId: edgeRelIds[i] };
           if (shadowedEdgeIndex !== undefined && shadowedGroupOffsets !== undefined && shadowedRelIds !== undefined) {
             const g = binarySearchU32(shadowedEdgeIndex, i);
-            if (g !== -1) {
-              // A fresh array, not a view into the shared buffer.
-              edge.shadowedRelationshipIds = Array.from(shadowedRelIds.subarray(shadowedGroupOffsets[g], shadowedGroupOffsets[g + 1]));
+            if (g !== -1 && g + 1 < shadowedGroupOffsets.length) {
+              const s = shadowedGroupOffsets[g];
+              const e = shadowedGroupOffsets[g + 1];
+              if (s < e && e <= shadowedRelIds.length) {
+                // A fresh array, not a view into the shared buffer.
+                edge.shadowedRelationshipIds = Array.from(shadowedRelIds.subarray(s, e));
+              }
             }
           }
           out.push(edge);
@@ -279,8 +293,9 @@ export function relationshipEdgesFromColumns(columns: RelationshipEdgesColumns):
     getTargets(entityId: number, type?: RelationshipType): number[] {
       const row = lookup.row(entityId);
       if (row === undefined) return [];
-      const start = lookup.start(row);
-      const end = lookup.end(row);
+      const range = clampedRange(row);
+      if (!range) return [];
+      const [start, end] = range;
       const out: number[] = [];
       for (let i = start; i < end; i++) {
         if (type === undefined || edgeTypes[i] === type) out.push(edgeTargets[i]);
@@ -289,7 +304,8 @@ export function relationshipEdgesFromColumns(columns: RelationshipEdgesColumns):
     },
 
     hasAnyEdges(entityId: number): boolean {
-      return lookup.row(entityId) !== undefined;
+      const row = lookup.row(entityId);
+      return row !== undefined && clampedRange(row) !== null;
     },
   };
   if (shadowedEdgeIndex !== undefined) Object.assign(edges, { shadowedEdgeIndex, shadowedGroupOffsets, shadowedRelIds });

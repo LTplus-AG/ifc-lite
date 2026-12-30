@@ -21,6 +21,8 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { HostAnchor, HostBounds, HostKind } from './anchor.js';
 import { AnchorEntityReader, resolveSpatialAnchor } from './resolve-anchor.js';
+import { addOutline, profileRing, type PlanOutlines, type Point2 } from './plan-outline.js';
+import { addMeshOutline, faceSetFaces, type MeshFace } from './mesh-outline.js';
 
 const HOST_KINDS: ReadonlyMap<string, HostKind> = new Map([
   ['IFCWALL', 'wall'],
@@ -44,7 +46,16 @@ export function resolveHostAnchor(
     throw new Error(`resolveHostAnchor: #${hostExpressId} is an ${host.type}; openings are supported in IfcWall and IfcSlab hosts`);
   }
 
+  if (store.sharedFile && host.attributes[4] === PART_TYPE) {
+    // Whether the file has the plane or someone drew the roof in the room (#14903).
+    throw new Error('Only the person who shared the file can place openings in the planes of a roof.');
+  }
   const hostPlacementId = refId(named(host, 'ObjectPlacement', 5));
+  const shapeId = refId(named(host, 'Representation', 6));
+  if (store.sharedFile && hostKind === 'slab' && [hostPlacementId, shapeId].some(id => id === null || !reader.entity(id))) {
+    // A room shared by an older version, or a file with more records than a room takes (#14903).
+    throw new Error('This shared model does not have the placement and shape of this slab, so openings cannot be placed in it here. If the room is older, the person who shared the file has to share it again in a new room.');
+  }
   if (hostPlacementId === null || reader.entity(hostPlacementId)?.type.toUpperCase() !== 'IFCLOCALPLACEMENT') {
     throw new Error(`resolveHostAnchor: host #${hostExpressId} has no IfcLocalPlacement to cut the opening in`);
   }
@@ -59,15 +70,18 @@ export function resolveHostAnchor(
     if (owners.length !== 1) throw new Error('A roof plane opening requires one owning roof');
     roofId = owners[0];
   }
-  const storeyId = containingStorey(reader, roofId ?? hostExpressId);
+  // @raw-entity-enumeration-ok effective relations are read first; a joined room holds file containment only here, and authored hosts are registered in it
+  const storeyId = containingStorey(reader, roofId ?? hostExpressId)
+    ?? (store.sharedFile ? store.spatialHierarchy?.elementToStorey.get(roofId ?? hostExpressId) : null) ?? null;
   if (storeyId === null) {
     throw new Error(`resolveHostAnchor: host #${hostExpressId} is not contained in a spatial structure element (IfcRelContainedInSpatialStructure)`);
   }
   const anchor = resolveSpatialAnchor(store, storeyId, view);
 
-  const shapeId = refId(named(host, 'Representation', 6));
-  const hostBounds = shapeId === null ? null : bodyBounds(reader, shapeId);
-  return { ...anchor, hostId: hostExpressId, hostKind, hostPlacementId, hostBounds, ...(roofId === undefined ? {} : { roofId }) };
+  const outlines: PlanOutlines = { rings: [], complete: true, meshPoints: 0, meshFaces: 0, levelSides: 0 };
+  const hostBounds = shapeId === null ? null : bodyBounds(reader, shapeId, hostKind === 'wall' ? outlines : undefined);
+  const hostOutlines = hostKind === 'wall' && hostBounds && outlines.complete ? outlines.rings : undefined;
+  return { ...anchor, hostId: hostExpressId, hostKind, hostPlacementId, hostBounds, ...(hostOutlines && { hostOutlines }), ...(roofId === undefined ? {} : { roofId }) };
 }
 
 /**
@@ -76,17 +90,22 @@ export function resolveHostAnchor(
  * RelativePlacement. For an opening placed relative to its host, that is the
  * cut's extent in the host's frame, whatever profile or orientation the
  * authoring tool gave it. Null when the product has no readable body.
+ *
+ * A round profile has no outline here, so its body is unreadable by default:
+ * its bounding square would overstate the cut by 27% in net quantities. Set
+ * `allowCircleBoundingBox` only where the reach of the cut is all that counts.
  */
 export function placedBodyExtent(
   store: IfcDataStore,
   productId: number,
   view?: MutablePropertyView | null,
+  options: { readonly allowCircleBoundingBox?: boolean } = {},
 ): HostBounds | null {
   const reader = new AnchorEntityReader(store, view);
   const product = reader.entity(productId);
   if (!product) return null;
   const shapeId = refId(named(product, 'Representation', 6));
-  const local = shapeId === null ? null : bodyBounds(reader, shapeId);
+  const local = shapeId === null ? null : bodyBounds(reader, shapeId, undefined, options.allowCircleBoundingBox);
   const placementId = refId(named(product, 'ObjectPlacement', 5));
   const placement = placementId === null ? null : reader.entity(placementId);
   if (!local || placement?.type.toUpperCase() !== 'IFCLOCALPLACEMENT' || refId(placement.attributes[1]) === null) return null;
@@ -129,12 +148,12 @@ function containingStorey(reader: AnchorEntityReader, hostId: number): number | 
 // Body bounds
 // ---------------------------------------------------------------------------
 
-function bodyBounds(reader: AnchorEntityReader, productShapeId: number): HostBounds | null {
-  const points = bodyPoints(reader, productShapeId);
+function bodyBounds(reader: AnchorEntityReader, productShapeId: number, outlines?: PlanOutlines, circleBox = false): HostBounds | null {
+  const points = bodyPoints(reader, productShapeId, outlines, circleBox);
   return points && boundsOf(points);
 }
 
-function bodyPoints(reader: AnchorEntityReader, productShapeId: number): Vec3[] | null {
+function bodyPoints(reader: AnchorEntityReader, productShapeId: number, outlines?: PlanOutlines, circleBox = false): Vec3[] | null {
   const shape = reader.entity(productShapeId);
   const reps = shape ? shape.attributes[2] : null;
   if (!Array.isArray(reps)) return null;
@@ -153,7 +172,7 @@ function bodyPoints(reader: AnchorEntityReader, productShapeId: number): Vec3[] 
     if (!Array.isArray(items) || items.length === 0) return null;
     for (const item of items) {
       const itemId = refId(item);
-      if (itemId === null || !collectItemPoints(reader, itemId, points)) return null;
+      if (itemId === null || !collectItemPoints(reader, itemId, points, outlines, circleBox)) return null;
     }
   }
   return points.length === 0 ? null : points;
@@ -178,13 +197,15 @@ function boundsOf(points: readonly Vec3[]): HostBounds {
  * canonical Rust renderer. An iterative path set preserves two real instances of one map,
  * while a work/point budget also bounds acyclic fan-out (#6232 D5).
  */
-function collectItemPoints(reader: AnchorEntityReader, itemId: number, out: Vec3[]): boolean {
+function collectItemPoints(reader: AnchorEntityReader, itemId: number, out: Vec3[], outlines?: PlanOutlines, circleBox = false): boolean {
   const identity: Frame3 = { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
   const stack = [{ id: itemId, frame: identity, exit: false }];
   const path = new Set<number>();
   const records = new Map<number, ReturnType<AnchorEntityReader['entity']>>();
   const mappings = new Map<number, ReturnType<typeof mappedItemFrame>>();
   const leaves = new Map<number, Vec3[]>();
+  const solids = new Map<number, Vec3[]>(); // the outline of each extruded solid, bottom and top
+  const meshes = new Map<number, MeshFace[] | null>(); // the faces of each mesh
   let work = 0;
   while (stack.length) {
     const task = stack.pop()!;
@@ -199,6 +220,8 @@ function collectItemPoints(reader: AnchorEntityReader, itemId: number, out: Vec3
     if (type === 'IFCBOOLEANRESULT' || type === 'IFCBOOLEANCLIPPINGRESULT') {
       const id = refId(item.attributes[1]);
       if (id === null) return false;
+      // Only the first operand is read: what another operator adds to it is not in the outline.
+      if (outlines && !/DIFFERENCE/i.test(String(item.attributes[0]))) outlines.complete = false;
       stack.push({ id, frame: task.frame, exit: false });
       continue;
     }
@@ -213,12 +236,13 @@ function collectItemPoints(reader: AnchorEntityReader, itemId: number, out: Vec3
     let points = leaves.get(task.id);
     if (!points) {
       points = [];
-      if (type === 'IFCEXTRUDEDAREASOLID') extrudedPoints(reader, item.attributes, points);
+      if (type === 'IFCEXTRUDEDAREASOLID') solids.set(task.id, extrudedPoints(reader, item.attributes, points, circleBox));
       else if (type === 'IFCTRIANGULATEDFACESET' || type === 'IFCPOLYGONALFACESET') {
         const list = refId(item.attributes[0]);
         const coords = list === null ? null : reader.entity(list)?.attributes[0];
         if (!Array.isArray(coords) || coords.length > 100_000) return false;
         for (const c of coords) { const p = vec3(c); if (!p) return false; points.push(p); }
+        if (outlines?.complete) meshes.set(task.id, faceSetFaces(reader, item.attributes, type === 'IFCPOLYGONALFACESET', points.length));
       }
       leaves.set(task.id, points);
     }
@@ -228,6 +252,10 @@ function collectItemPoints(reader: AnchorEntityReader, itemId: number, out: Vec3
       if (!placed.every(Number.isFinite)) return false;
       out.push(placed);
     }
+    if (!outlines?.complete) continue; // only the bounds are still of use
+    const faces = meshes.get(task.id);
+    if (faces) addMeshOutline(outlines, out.slice(-points.length), faces);
+    else addOutline(outlines, (solids.get(task.id) ?? []).map((p) => applyFrame(task.frame, p)));
   }
   return true;
 }
@@ -277,28 +305,30 @@ export function mappedItemFrame(reader: GeometryEntityReader, attrs: readonly un
   return { items: items as number[], frame: composeFrame({ o, x, y, z }, source) };
 }
 
-/** IfcExtrudedAreaSolid: SweptArea(0), Position(1), ExtrudedDirection(2), Depth(3). */
-function extrudedPoints(reader: AnchorEntityReader, attrs: unknown[], out: Vec3[]): void {
+/** IfcExtrudedAreaSolid: SweptArea(0), Position(1), ExtrudedDirection(2), Depth(3). Adds its
+ * points to `out` and returns those of its outline in order, none if that is not known. */
+function extrudedPoints(reader: AnchorEntityReader, attrs: unknown[], out: Vec3[], circleBox: boolean): Vec3[] {
   const profileId = refId(attrs[0]);
-  const outline = profileId === null ? null : profileOutline(reader, profileId);
+  const outline = profileId === null ? null : profileOutline(reader, profileId, circleBox);
   const depth = num(attrs[3]);
   const dir = pointOf(reader, attrs[2], 'IFCDIRECTION');
-  if (!outline || depth === null || depth <= 0 || !dir) return;
+  if (profileId === null || !outline || depth === null || depth <= 0 || !dir) return [];
   const len = Math.hypot(dir[0], dir[1], dir[2]);
-  if (len === 0) return;
+  if (len === 0) return [];
   const d: Vec3 = [dir[0] / len * depth, dir[1] / len * depth, dir[2] / len * depth];
   const frame = axis3d(reader, attrs[1]);
-  if (!frame) return;
-  for (const [px, py] of outline) {
-    for (const t of [0, 1]) {
-      const local: Vec3 = [px + d[0] * t, py + d[1] * t, d[2] * t];
-      out.push(applyFrame(frame, local));
-    }
-  }
+  if (!frame) return [];
+  const extruded = (points: Point2[]) => points.flatMap(([px, py]) =>
+    [0, 1].map((t) => applyFrame(frame, [px + d[0] * t, py + d[1] * t, d[2] * t])));
+  // The bounds must hold the arcs of the outline too, or two openings in a curve would not be seen to overlap.
+  const ring = profileRing(reader, profileId, outline);
+  const points = extruded(ring ?? outline);
+  for (const p of points) out.push(p);
+  return ring ? points : [];
 }
 
-/** Profile outline in the solid's XY, after the profile's own Position. */
-function profileOutline(reader: AnchorEntityReader, profileId: number): Array<[number, number]> | null {
+/** Profile outline in the solid's XY, after the profile's own Position. A circle has one, its bounding square, only with `circleBox`. */
+function profileOutline(reader: AnchorEntityReader, profileId: number, circleBox: boolean): Array<[number, number]> | null {
   const profile = reader.entity(profileId);
   if (!profile) return null;
   const type = profile.type.toUpperCase();
@@ -313,6 +343,18 @@ function profileOutline(reader: AnchorEntityReader, profileId: number): Array<[n
       const y = sy * yd / 2;
       return [frame.o[0] + frame.x[0] * x - frame.x[1] * y, frame.o[1] + frame.x[1] * x + frame.x[0] * y];
     });
+  }
+  if (circleBox && (type === 'IFCCIRCLEPROFILEDEF' || type === 'IFCCIRCLEHOLLOWPROFILEDEF')) {
+    const r = num(profile.attributes[3]);
+    if (r === null || r <= 0) return null;
+    const frame = axis2d(reader, profile.attributes[2]);
+    if (!frame) return null;
+    return [
+      [frame.o[0] - r, frame.o[1] - r],
+      [frame.o[0] + r, frame.o[1] - r],
+      [frame.o[0] + r, frame.o[1] + r],
+      [frame.o[0] - r, frame.o[1] + r],
+    ];
   }
   if (type === 'IFCARBITRARYCLOSEDPROFILEDEF' || type === 'IFCARBITRARYPROFILEDEFWITHVOIDS') {
     const curveId = refId(profile.attributes[2]);

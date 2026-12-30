@@ -33,3 +33,16 @@ fn layout_is_count_cumulative_offsets_then_bytes() {
     assert_eq!([word(4), word(8), word(12), word(16)], [0, 0, 2, 5]);
     assert_eq!(&bytes[20..], b"abcde");
 }
+
+#[test]
+fn leading_bom_bytes_are_written_verbatim() {
+    // #14993: slots have no BOM signature; U+FEFF bytes belong to the value.
+    let mut table = StringTable::new();
+    table.intern("\u{FEFF}A");
+    table.intern("\u{FEFF}");
+    let bytes = table.write();
+    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    assert_eq!(word(0), 3);
+    assert_eq!([word(4), word(8), word(12), word(16)], [0, 0, 4, 7]);
+    assert_eq!(&bytes[20..], b"\xEF\xBB\xBFA\xEF\xBB\xBF");
+}

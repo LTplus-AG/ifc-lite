@@ -12,12 +12,13 @@ import { extractTypeQuantitiesOnDemand, projectUnitSiScale, readCurrentTypeQuant
 import { zoneFactsFor } from '@/hooks/zoneFacts';
 import type { ProvedVolumes } from '@/hooks/useZoneApportionment';
 import type { ViewerState } from '@/store';
-import { currentProjectUnitContext } from '@/lib/units/current-project-unit-context';
+import { entityUnitContexts, type EntityUnits } from '@/lib/units/entity-project-units';
 import type { EntityRef } from '@/store/types';
 import { effectiveElementData } from '@/components/viewer/properties/effectiveElementData';
 import type { QuantitySet } from '@/components/viewer/properties/encodingUtils';
 import { withInheritedTypeQuantities } from '@/lib/zones/inherited-quantities';
-import { allBasisBreakdowns, declaredVolumeBases, ZONE_QUANTITY_SET_NAME_PREFIX, validEntry, volumeBasisRatioNote } from '@/lib/zones';
+import { allBasisBreakdowns, declaredVolumeBases, ZONE_QUANTITY_SET_NAME_PREFIX, volumeBasisRatioNote } from '@/lib/zones';
+import { validFreshEntry } from '@/lib/zones/scene-drain-state';
 
 /** Shared public unit convention; unresolved declared units and unavailable context are distinct. */
 export const ZONE_VOLUME_UNIT_LIMITATIONS = 'When the project context is available and declares no VOLUMEUNIT, implicit declared bases follow the cube of the project LENGTHUNIT (or m3 when no length unit is declared). When its VOLUMEUNIT (or derived LENGTHUNIT) cannot be resolved, or the current project unit context is unavailable, implicit declared bases are withheld. A basis with an independently resolved explicit native Unit retains its measured SI conversion; an unresolved explicit Unit is reported as unavailable rather than given a scale-1 default.';
@@ -40,13 +41,13 @@ export function zoneQuantitySourceIdentity(s: ViewerState, modelIds?: ReadonlySe
   return identity;
 }
 
-/** Same occurrence-first inherited quantities and file VOLUMEUNIT as the
+/** Same occurrence-first inherited quantities and project VOLUMEUNIT as the
  * Properties card. Reading evidence must never create a mutation view. */
 export function zoneQuantitySources(s: ViewerState) {
   const models = new Map<string, {
     store: IfcDataStore | null;
     query: IfcQuery | null;
-    units: CurrentProjectUnitResult;
+    units: EntityUnits<CurrentProjectUnitResult>;
     view: MutablePropertyView | null;
   }>();
   return (ref: EntityRef) => {
@@ -56,7 +57,7 @@ export function zoneQuantitySources(s: ViewerState) {
       const legacy = isLegacySourceRef(s, ref.modelId);
       const store = modelStore ?? (legacy ? s.ifcDataStore : null);
       const view = legacy ? getLegacySourceMutationView(s) : s.mutationViews.get(ref.modelId) ?? null;
-      const units = currentProjectUnitContext(store, view);
+      const units = entityUnitContexts(store, view);
       source = { store, query: store ? new IfcQuery(store) : null, units, view };
       models.set(ref.modelId, source);
     }
@@ -75,16 +76,17 @@ export function zoneQuantitySources(s: ViewerState) {
         RelationshipType.DefinesByType,
         (store, id) => extractTypeQuantitiesOnDemand(store as IfcDataStore, id)?.quantities as QuantitySet[] | undefined);
     const nativeQuantities = quantities.filter(set => !set.name.startsWith(ZONE_QUANTITY_SET_NAME_PREFIX));
-    const projectUnits = source.units.status === 'available' ? source.units.value : null;
+    const units = source.units.of(ref.expressId);
+    const projectUnits = units.status === 'available' ? units.value : null;
     const volumeScale = projectUnits ? projectUnitSiScale(projectUnits, 'VOLUMEUNIT') : Number.NaN;
     const volumeUnitUnknown = projectUnits !== null && Number.isNaN(volumeScale);
     const scale = projectUnits && !volumeUnitUnknown ? volumeScale : null;
     const unresolvedBases = new Set<'net' | 'gross' | 'unqualified'>();
     declaredVolumeBases(nativeQuantities, scale, unresolvedBases);
     return { quantities: nativeQuantities, scale,
-      unitStatus: unresolvedBases.size || volumeUnitUnknown ? 'unavailable' : source.units.status,
+      unitStatus: unresolvedBases.size || volumeUnitUnknown ? 'unavailable' : units.status,
       unitReason: unresolvedBases.size ? 'Native quantity basis Unit cannot be resolved'
-        : volumeUnitUnknown ? 'The project VOLUMEUNIT cannot be resolved' : source.units.reason,
+        : volumeUnitUnknown ? 'The project VOLUMEUNIT cannot be resolved' : units.reason,
       reason: current?.reason ?? null,
       // A verified empty type assignment does not certify source-free occurrence quantities.
       status: !source.store ? 'unavailable-model' : current?.status === 'unavailable' ? 'unavailable'
@@ -102,7 +104,7 @@ export function selectedZoneVolumeBreakdowns(
   const relevant = s.zoneSets.filter(set => (s.zoneAssignments.get(globalId)?.[set.id]?.touchedZoneIds.length ?? 0) > 0);
   const volumeBases: Array<ReturnType<typeof allBasisBreakdowns>[number] & { zoneSetId: string; shareCount: number; unit: string; ratioNote: string | null }> = [];
   const zoneSets = relevant.slice(0, setLimit).map(set => {
-    const cache = validEntry(s.zoneApportionment, set);
+    const cache = validFreshEntry(s.zoneApportionment, set, s);
     const assignment = s.zoneAssignments.get(globalId)![set.id];
     const split = assignment.straddles ? cache?.byElement.get(globalId) : undefined;
     let wholeRefusal: ReturnType<typeof zoneFactsFor>['refusal'] = null;

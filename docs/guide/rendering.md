@@ -1438,8 +1438,8 @@ selected element's analytic directrix, and clearing it with
 The centreline drawing remains visible as x-ray context through section and
 crop cuts. Magnetic snapping to its exact source curve still follows the active
 pick clipping, so a clipped-out part of that drawing is not a snap target.
-Of the six channels, `annotation`, `alignment` and `terrain` grow the bounds;
-`grid`, `dxf` and `centreline` do not.
+Of the seven channels, `annotation`, `alignment` and `terrain` grow the bounds;
+`grid`, `dxf`, `roads` and `centreline` do not.
 
 Overlays are drawn through the section plane, the extra cutting planes and the
 clip box unless you opt in to clipping. Set `sectionClipped: true` on a
@@ -1559,7 +1559,7 @@ the rest of a host's lifecycle:
 | `onPersistentRenderDegradation(listener)` | Observe rendering that stays degraded |
 | `captureScreenshot()`, `captureColorFrame()` | Capture the canvas as a data URL, or the rendered colour frame |
 | `probeSurface(x, y)` | The world point of the surface under a canvas pixel, or `null` |
-| `setOverlayTheme(theme)` | Overlay colours: the selection fill, the section-plane accent, overlay lines and the clash tints. The optional `selectionOutline` and `hoverOutline` (sRGB RGBA; the alpha is ignored) colour the selection and hover outlines; leave them out to keep the default selection blue |
+| `setOverlayTheme(theme)` | Overlay colours: the selection fill, the section-plane accent, overlay lines and the clash tints. The optional `selectionOutline` and `hoverOutline` (sRGB RGBA; the alpha is ignored) colour the selection and hover outlines; leave them out to keep the default selection blue. The optional `roads` (`line` and the optional `casing`, sRGB RGBA) colours the `roads` line channel, 2 CSS pixels wide, and, if `casing` is given, its 1-pixel edge; leave `roads` out for the overlay line colour |
 | `setPointCloudOptions(options)`, `setEdlOptions(options)` | Point-cloud display and Eye-Dome Lighting |
 | `getFrameStats()`, `getDiagnostics()` | Statistics of the last frame and renderer diagnostics |
 | `setGpuInstancing(enabled, minOccurrences?)` | Turn GPU instancing on or off. With no threshold it engages immediately. Pass a minimum occurrence count to delay engagement. Returns `false` if instanced geometry is already loaded |
@@ -1579,6 +1579,18 @@ undoing them can rejoin their original cohort. Restoration respects original
 vertex/index allocation bounds and current colors. If replacement allocation
 fails, split batches remain drawable and the renderer reports a warning.
 Cohort metadata is cleared when its entities or scene are removed.
+
+## Retrying entity moves
+
+Use `Scene.demoteCompact({ ids })` to move only the selected entities off compact
+pages before editing them. Omitting the selection demotes all pages.
+
+A synchronous `Scene.withEntityMoves(save => …)` call groups translations and
+rotations with edits to meshes outside the scene. Call `save(mesh, rotates)`
+before changing each external mesh and return the number of moved entities.
+If a step throws, the scene restores the saved CPU arrays and defers GPU-only
+translations until a successful retry. Retry the same group to refresh any
+texture or instance uploads that had already reached the GPU.
 
 ## Model workspace translations
 

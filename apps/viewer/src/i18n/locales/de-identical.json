@@ -191,6 +191,10 @@
     "value": "your@email.com",
     "reason": "Preserved technical syntax/identifier or proper name: your@email.com. Required for exact control, schema, format, shortcut or product recognition."
   },
+  "bcf.topicPublish.target": {
+    "value": "{project} · {server} · {user}",
+    "reason": "Runtime placeholders separated by middle dots; no English prose."
+  },
   "bcfDrafts.topic.status": {
     "value": "Status",
     "reason": "Same-spelling German label or established UI term (Status); placeholders retain runtime content."
@@ -2019,6 +2023,10 @@
     "value": "CityJSON",
     "reason": "Canonical interoperable file format name and extension."
   },
+  "exportWarning.unit.list": {
+    "value": "{units}, {next}",
+    "reason": "Composition of two already translated unit names separated by a comma; no English word is embedded."
+  },
   "exportWarning.andAlso": {
     "value": "{line} {next}",
     "reason": "Composition of two already translated sentences separated by a space; no English sentence is embedded."
@@ -2071,9 +2079,9 @@
     "value": "Vegetation",
     "reason": "siteContext.category.vegetation: „Vegetation“ is the German noun, spelled the same as in English."
   },
-  "siteContext.coverage.region.london": {
-    "value": "London (England)",
-    "reason": "siteContext.coverage.region.london: place names, spelled the same in German; the data covers England, not all of Great Britain."
+  "siteContext.coverage.region.england": {
+    "value": "England",
+    "reason": "siteContext.coverage.region.england: place name, spelled the same in German; the data covers England, not all of Great Britain."
   },
   "siteContext.style.topo": {
     "value": "Topo",

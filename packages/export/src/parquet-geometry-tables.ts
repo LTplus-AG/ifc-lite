@@ -15,34 +15,11 @@ export function buildVertexBufferColumns(
   geometryResult: GeometryResult,
   effective: EffectiveEntityIndex | null,
 ): Record<string, number[]> {
-  // Collect all positions and normals from meshes
-  const allPositions: number[] = [];
-  const allNormals: number[] = [];
-
+  let vertexCount = 0;
   for (const mesh of geometryResult.meshes) {
-    // Same predicate as writeEntities/writeMeshes: a tombstoned
-    // entity's geometry is not a row in Entities.parquet either, so
-    // leaving its vertices here would let VertexBuffer.parquet name
-    // (via Meshes.VertexStart/VertexCount) an entity no other table
-    // has.
     if (effective?.isDeleted(mesh.expressId)) continue;
-    // Positions are in the element's local frame (world = origin + position).
-    // The BOS columnar layout has no transform column, so bake the per-mesh
-    // origin into the world vertices. Normals are origin-invariant. No-op
-    // when origin is absent/[0,0,0].
-    const o = mesh.origin;
-    if (o && (o[0] !== 0 || o[1] !== 0 || o[2] !== 0)) {
-      const p = mesh.positions;
-      for (let i = 0; i < p.length; i += 3) {
-        allPositions.push(p[i] + o[0], p[i + 1] + o[1], p[i + 2] + o[2]);
-      }
-    } else {
-      allPositions.push(...Array.from(mesh.positions));
-    }
-    allNormals.push(...Array.from(mesh.normals));
+    vertexCount += Math.floor(mesh.positions.length / 3);
   }
-
-  const vertexCount = allPositions.length / 3;
 
   // Columnar layout (X[], Y[], Z[] instead of [x,y,z, x,y,z])
   const x = new Float32Array(vertexCount);
@@ -52,13 +29,34 @@ export function buildVertexBufferColumns(
   const ny = new Float32Array(vertexCount);
   const nz = new Float32Array(vertexCount);
 
-  for (let i = 0; i < vertexCount; i++) {
-    x[i] = allPositions[i * 3];
-    y[i] = allPositions[i * 3 + 1];
-    z[i] = allPositions[i * 3 + 2];
-    nx[i] = allNormals[i * 3];
-    ny[i] = allNormals[i * 3 + 1];
-    nz[i] = allNormals[i * 3 + 2];
+  let dst = 0;
+  for (const mesh of geometryResult.meshes) {
+    // Same predicate as writeEntities/writeMeshes: a tombstoned
+    // entity's geometry is not a row in Entities.parquet either.
+    if (effective?.isDeleted(mesh.expressId)) continue;
+    const o = mesh.origin;
+    const ox = o ? o[0] : 0;
+    const oy = o ? o[1] : 0;
+    const oz = o ? o[2] : 0;
+    const p = mesh.positions;
+    const n = mesh.normals;
+    const vCount = Math.floor(p.length / 3);
+    const nCount = Math.floor(n.length / 3);
+    for (let i = 0; i < vCount; i++, dst++) {
+      const i3 = i * 3;
+      x[dst] = p[i3] + ox;
+      y[dst] = p[i3 + 1] + oy;
+      z[dst] = p[i3 + 2] + oz;
+      if (i < nCount) {
+        nx[dst] = n[i3];
+        ny[dst] = n[i3 + 1];
+        nz[dst] = n[i3 + 2];
+      } else {
+        nx[dst] = 0;
+        ny[dst] = 1;
+        nz[dst] = 0;
+      }
+    }
   }
 
   return {
@@ -76,23 +74,27 @@ export function buildIndexBufferColumns(
   geometryResult: GeometryResult,
   effective: EffectiveEntityIndex | null,
 ): Record<string, number[]> {
-  // Collect all indices from meshes
-  const allIndices: number[] = [];
+  let triangleCount = 0;
   for (const mesh of geometryResult.meshes) {
     if (effective?.isDeleted(mesh.expressId)) continue;
-    allIndices.push(...Array.from(mesh.indices));
+    triangleCount += Math.floor(mesh.indices.length / 3);
   }
-
-  const triangleCount = allIndices.length / 3;
 
   const i0 = new Uint32Array(triangleCount);
   const i1 = new Uint32Array(triangleCount);
   const i2 = new Uint32Array(triangleCount);
 
-  for (let i = 0; i < triangleCount; i++) {
-    i0[i] = allIndices[i * 3];
-    i1[i] = allIndices[i * 3 + 1];
-    i2[i] = allIndices[i * 3 + 2];
+  let dst = 0;
+  for (const mesh of geometryResult.meshes) {
+    if (effective?.isDeleted(mesh.expressId)) continue;
+    const idx = mesh.indices;
+    const triCount = Math.floor(idx.length / 3);
+    for (let t = 0; t < triCount; t++, dst++) {
+      const t3 = t * 3;
+      i0[dst] = idx[t3];
+      i1[dst] = idx[t3 + 1];
+      i2[dst] = idx[t3 + 2];
+    }
   }
 
   return { Index0: Array.from(i0), Index1: Array.from(i1), Index2: Array.from(i2) };
@@ -114,19 +116,17 @@ export function buildMeshColumns(
   let indexOffset = 0;
 
   for (const mesh of meshes) {
-    // Must match writeVertexBuffer/writeIndexBuffer's skip exactly —
-    // those two accumulate the offsets this loop reports, so a mesh
-    // dropped there but kept here (or vice versa) would misalign
-    // every subsequent VertexStart/IndexStart.
     if (effective?.isDeleted(mesh.expressId)) continue;
+    const vCount = Math.floor(mesh.positions.length / 3);
+    const iCount = Math.floor(mesh.indices.length / 3) * 3;
     expressIds.push(mesh.expressId);
     vertexStarts.push(vertexOffset);
-    vertexCounts.push(mesh.positions.length / 3);
+    vertexCounts.push(vCount);
     indexStarts.push(indexOffset);
-    indexCounts.push(mesh.indices.length);
+    indexCounts.push(iCount);
 
-    vertexOffset += mesh.positions.length / 3;
-    indexOffset += mesh.indices.length;
+    vertexOffset += vCount;
+    indexOffset += iCount;
   }
 
   return {

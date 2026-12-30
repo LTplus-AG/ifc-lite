@@ -11,7 +11,8 @@ use std::rc::Rc;
 use crate::aabb::Aabb;
 use crate::broad_cursor::{check_packed_len, take_u32_slice};
 use crate::bvh_cache::BvhLruCache;
-use crate::narrow::test_pair;
+use crate::narrow::test_pair_with_scratch;
+use crate::narrow_scan::PairScratch;
 use crate::tri_mesh::{instanced_world_vertex_f32, TriMesh, TriMeshScratch};
 
 const INST_BIT: u32 = 1 << 31;
@@ -158,13 +159,17 @@ impl ChunkWorker {
         meta.extend_from_slice(&[(active_pairs.len() / 3) as u32, invalid_elements, 0]);
         let mut floats: Vec<f64> = Vec::new();
         let mut hit_count: u32 = 0;
+        let mut scratch = PairScratch::default();
 
         for triple in active_pairs.chunks_exact(3) {
             let (a, b, ord) = (triple[0], triple[1], triple[2]);
             self.ensure_local_mesh(&mut cache, &data, a, b, elem_slots[a as usize]);
             self.ensure_local_mesh(&mut cache, &data, b, a, elem_slots[b as usize]);
             let (mesh_a, mesh_b) = cache.get_pair(a, b);
-            if let Some(r) = test_pair(&aabbs[a as usize], mesh_a, &aabbs[b as usize], mesh_b, mode, tolerance, clearance, report_touch) {
+            if let Some(r) = test_pair_with_scratch(
+                &aabbs[a as usize], mesh_a, &aabbs[b as usize], mesh_b,
+                mode, tolerance, clearance, report_touch, &mut scratch,
+            ) {
                 hit_count += 1;
                 meta.push(ord);
                 meta.push((r.status as u32) | ((r.distance_kind as u32) << 8));
@@ -175,6 +180,7 @@ impl ChunkWorker {
                     r.bounds.max[0], r.bounds.max[1], r.bounds.max[2],
                 ]);
             }
+            cache.count_shells(a, b);
             remaining_uses[a as usize] -= 1;
             if remaining_uses[a as usize] == 0 { cache.remove(a); }
             if a != b {

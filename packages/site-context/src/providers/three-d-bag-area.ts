@@ -6,7 +6,7 @@ import { BudgetedFetcher } from '@ifc-lite/tiles3d';
 import type { CityModelSource } from '../city-model.js';
 import type { ContextSnapshotLayer } from '../snapshot-types.js';
 import { assembleAreaPage, nextPage, readAreaPage, type BagBounds } from './three-d-bag-area-page.js';
-import { AreaPageLimit, AREA_METADATA_WORK_LIMIT } from './three-d-bag-area-work.js';
+import { AreaPageLimit, areaMetadataLimit } from './three-d-bag-area-work.js';
 import { THREE_D_BAG_AREA_ATTRIBUTION, THREE_D_BAG_ITEMS_URL, THREE_D_BAG_RIGHTS } from './three-d-bag.js';
 
 const PAGE_LIMIT = 100;
@@ -17,15 +17,27 @@ const MAX_PAGE_BYTES = 2 * 1024 * 1024;
 const MAX_VERTICES = 500_000;
 const MAX_OBJECTS = 4000;
 const MAX_BOUNDARY_INDICES = 400_000;
-const TIMEOUT_MS = 30_000;
-const PAGE_TIMEOUT_MS = 10_000;
+// A page takes one to three seconds, and close to 20 when the service is slow, whatever its size.
+const TIMEOUT_MS = 60_000;
+const PAGE_TIMEOUT_MS = 30_000;
 // Native coverage envelope from the publisher's /collections/pand metadata.
 // This is a request guard; it does not establish land or data coverage within the rectangle.
 const COLLECTION_EXTENT: BagBounds = [10000, 306250, 287760, 623690];
 
+/** More matches than this never fit into the requests. The service counts about two matches for each building. */
+const MAX_WHOLE_AREA_MATCHES = MAX_REQUESTS * PAGE_LIMIT;
+
+/** Start of the error for an area that `requireAll` refuses. */
+export const THREE_D_BAG_AREA_INCOMPLETE = 'The 3DBAG buildings of this area cannot be loaded completely.';
+
 export interface ThreeDBagAreaOptions {
   /** [west, south, east, north] in RD New metres, at most 2 km per side. */
   bounds: BagBounds;
+  /**
+   * Fail with {@link THREE_D_BAG_AREA_INCOMPLETE} if the area exceeds the collection extent or buildings would be
+   * left out. Missing LoD2.2 geometry and counts that cannot be verified are still only reported.
+   */
+  requireAll?: boolean;
   signal?: AbortSignal;
   fetch?: typeof globalThis.fetch;
 }
@@ -141,13 +153,18 @@ export async function fetchThreeDBagArea(options: ThreeDBagAreaOptions): Promise
   options.signal?.throwIfAborted();
   const bounds: BagBounds = [...options.bounds];
   const clipped = clippedBounds(bounds);
+  const reasons: string[] = [];
+  if (!clipped || clipped.some((v, i) => v !== bounds[i])) {
+    const reason = 'Part or all of the request falls outside the published 3DBAG collection extent.';
+    if (options.requireAll) throw new Error(`${THREE_D_BAG_AREA_INCOMPLETE} ${reason}`);
+    reasons.push(reason);
+  }
   const signal = AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), ...(options.signal ? [options.signal] : [])]);
   const budget: RequestBudget = { requests: 0, admittedBytes: 0, chargedBytes: 0, fetch: options.fetch ?? globalThis.fetch.bind(globalThis), signal };
   const pending = clipped ? [windowQuery(clipped)] : [];
   const parents = new Map<string, string[]>();
   const objects = new Set<string>();
   const reportedMatches = new Set<number>();
-  const reasons: string[] = [];
   const pages: Uint8Array[] = [];
   const transforms = [];
   const windows = new Map(pending.map(window => [window.bounds.join(','), window]));
@@ -162,17 +179,21 @@ export async function fetchThreeDBagArea(options: ThreeDBagAreaOptions): Promise
   let overlaps = 0;
   let membershipConflicts = 0;
   let missingLod = 0;
+  let omitted = false;
 
-  if (!clipped || clipped.some((v, i) => v !== bounds[i])) {
-    reasons.push('Part or all of the request falls outside the published 3DBAG collection extent.');
-  }
-  while (pending.length && budget.requests < MAX_REQUESTS && budget.chargedBytes < MAX_BYTES && !signal.aborted) {
+  while (pending.length && budget.requests < MAX_REQUESTS && budget.chargedBytes < MAX_BYTES && !signal.aborted
+    && !(options.requireAll && omitted)) {
     const window = pending.shift()!;
     const unstarted = window.offset === 1;
     try {
       const receipt = readAreaPage(await readPage(window.url, budget), window.limit);
       signal.throwIfAborted();
       reportedMatches.add(receipt.matched);
+      if (options.requireAll && receipt.matched > MAX_WHOLE_AREA_MATCHES) {
+        reasons.push(`3DBAG reported ${receipt.matched} matches in ${label(window)}; more than ${MAX_WHOLE_AREA_MATCHES} cannot be loaded.`);
+        omitted = true;
+        break;
+      }
       const next = nextPage(receipt.page.links, window.bounds, window.offset, window.limit);
       // Sample the exact request first. Split once when its advertised rows cannot fit in the remaining
       // requests. Round-robin cursors then give each quadrant admission time under the same ledger.
@@ -186,11 +207,12 @@ export async function fetchThreeDBagArea(options: ThreeDBagAreaOptions): Promise
         split = true;
         continue;
       }
-      const assembled = assembleAreaPage(receipt, parents, objects, window.parents, AREA_METADATA_WORK_LIMIT - metadataWork);
+      const assembled = assembleAreaPage(receipt, parents, objects, window.parents, areaMetadataLimit(objects.size) - metadataWork);
       if (assembledBytes + (assembled.bytes?.byteLength ?? 0) > MAX_BYTES
         || totalVertices + assembled.vertices.length > MAX_VERTICES || totalIndices + assembled.indices > MAX_BOUNDARY_INDICES
         || objects.size + assembled.objects.size > MAX_OBJECTS) {
         reasons.push(`3DBAG area geometry budget reached at ${label(window)}; that page and remaining work were omitted.`);
+        omitted = true;
         break;
       }
       if (!assembled.omittedForMetadata || assembled.bytes) accepted += 1;
@@ -213,6 +235,7 @@ export async function fetchThreeDBagArea(options: ThreeDBagAreaOptions): Promise
       }
       if (assembled.omittedForMetadata) {
         reasons.push(`3DBAG snapshot metadata work budget reached at ${label(window)}; ${assembled.omittedForMetadata} parent groups and any remaining pages were omitted.`);
+        omitted = true;
         break;
       }
       if (next) {
@@ -237,6 +260,7 @@ export async function fetchThreeDBagArea(options: ThreeDBagAreaOptions): Promise
       const detail = signal.aborted ? 'area time budget reached' : error instanceof Error ? error.message : String(error);
       if (!accepted && !pending.length) throw new Error(detail, { cause: error });
       reasons.push(`3DBAG omitted work in ${label(window)} at offset ${window.offset}: ${detail}`.slice(0, 512));
+      omitted = true;
       if (signal.aborted || (error instanceof UpstreamStatus && (error.status === 429 || error.status >= 500))) break;
     }
   }
@@ -246,6 +270,7 @@ export async function fetchThreeDBagArea(options: ThreeDBagAreaOptions): Promise
       : budget.chargedBytes >= MAX_BYTES ? 'transfer budget' : 'early stop';
     reasons.push(`3DBAG ${cause} left ${pending.length} query window(s) unfinished after ${budget.requests} requests.`);
   }
+  if (options.requireAll && (omitted || pending.length)) throw new Error(`${THREE_D_BAG_AREA_INCOMPLETE} ${reasons.join(' ')}`);
   if (duplicates) reasons.push(`3DBAG repeated ${duplicates} parent IDs within a query. The first occurrence was retained.`);
   if (missingLod) reasons.push(`${missingLod} buildings have missing LoD2.2 geometry for the building or a part.`);
   if (membershipConflicts) reasons.push(`3DBAG returned conflicting parts for ${membershipConflicts} repeated parent observations. The first whole building was retained.`);

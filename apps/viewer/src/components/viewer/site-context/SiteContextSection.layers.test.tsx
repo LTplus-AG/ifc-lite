@@ -10,16 +10,23 @@ import { act } from 'react';
 import proj4 from 'proj4';
 import { configureCrsLoaders } from '@ifc-lite/geo';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { loadEpsgIndexByCode } from '@ifc-lite/data';
 import { IfcParser, extractGeoreferencingOnDemand } from '@ifc-lite/parser';
 import { cleanup, click, render, settle, waitFor } from '@/test/render';
 import { fixtureModel } from '@/test/store-fixture';
 import { resolve } from '@/i18n/registry';
 import { resetFeaturesForTest } from '@/lib/features';
 import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
+import { pendingGeorefSectionFocus } from '@/lib/site-context/georef-section-focus';
+import { getSiteWorkspaceRequest } from '@/lib/site-workspace/navigation';
+import { commitPlacements, placementFor } from '@/lib/model-placement/state';
+import { setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { clearWorldwideContextPlanCache } from '@/lib/site-context/worldwide-context-plan';
 import { watchWorldwideContextPlacement, worldwideAnchorDeclaration } from '@/lib/site-context/worldwide-context-lifetime';
 import { useViewerStore, type FederatedModel } from '@/store';
-import { SiteContextSection } from './SiteContextSection';
+import { captureSiteContextAnchorInputs, resolveSiteContextAnchor, siteContextAnchorInputsCurrent } from '@/lib/site-context/site-context-anchor';
+import { SiteContextSection, useSiteContextAnchor } from './SiteContextSection';
 
 const initialState = useViewerStore.getState();
 
@@ -70,6 +77,121 @@ function georeferencedModel(
   };
 }
 
+async function editableBuilding() {
+  const step = [
+    'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",
+    "FILE_NAME('site.ifc','',(''),(''),'','','');", "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+    "#1=IFCPROJECT('0proj00000000000000000',$,'Project',$,$,$,$,$,$);",
+    "#25=IFCBUILDING('0bldg00000000000000000',$,'Building A',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#40=IFCRELAGGREGATES('0relagg100000000000000',$,$,$,#1,(#25));",
+    'ENDSEC;', 'END-ISO-10303-21;',
+  ].join('\n');
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer, { disableWorkerScan: true });
+  const model = georeferencedModel('building', 'EPSG:2056', 2_600_000, 1_200_000, 500, 'LN02');
+  model.ifcDataStore = store;
+  const view = new MutablePropertyView(store.properties, model.id);
+  useViewerStore.setState({
+    models: new Map([[model.id, model]]), activeModelId: model.id, editEnabled: true,
+    mutationViews: new Map([[model.id, view]]),
+  });
+  return { store, view, model };
+}
+
+async function pendingFootprint() {
+  const building = await editableBuilding();
+  const { model, store } = building;
+  let reads = 0;
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  setOpfsAnalysisBacking(store, {
+    flatEvidence: [],
+    async readMeshes() { reads++; await ready; return []; },
+  });
+  function Probe() {
+    const anchor = useSiteContextAnchor(model.id);
+    return <output>{anchor?.ok ? anchor.subject?.egid ?? 'located' : 'pending'}</output>;
+  }
+  const root = render(<Probe />);
+  await waitFor(() => reads === 1, 'the building footprint is being read');
+  return { ...building, root, release, reads: () => reads, inputs: captureSiteContextAnchorInputs(model.id) };
+}
+
+test('#15360 twenty unrelated edits keep one pending lookup and its answer', async () => {
+  const { view, inputs, root, release, reads } = await pendingFootprint();
+  for (let i = 0; i < 20; i++) {
+    act(() => { view.setProperty(1, 'Pset_ProjectCommon', 'Note', String(i)); });
+    assert.ok(siteContextAnchorInputsCurrent(inputs), `edit ${i} kept the original request current`);
+  }
+  release();
+  await settle();
+  assert.equal(root.textContent, 'located');
+  act(() => { view.setProperty(25, 'Pset_BuildingCommon', 'Name', 'New name'); });
+  assert.equal(root.textContent, 'located', 'the panel stays mounted');
+  await settle();
+  assert.equal(reads(), 1);
+});
+
+test('#15360 an EGID replaces a pending footprint, undo restores it, and deleting the building removes the ID', async () => {
+  const { model, view, root, release, inputs, reads } = await pendingFootprint();
+  const state = useViewerStore.getState;
+  act(() => { assert.ok(state().setProperty(model.id, 25, 'Pset_BuildingCommon', 'EGID', '190012345')); });
+  assert.equal(siteContextAnchorInputsCurrent(inputs), false);
+  await settle();
+  assert.equal(root.textContent, '190012345', 'the new lookup does not wait for stored geometry');
+  release();
+  await settle();
+  assert.equal(root.textContent, '190012345', 'the old answer cannot replace the EGID');
+  act(() => { state().undo(model.id); });
+  await settle();
+  assert.equal(root.textContent, 'located');
+  assert.equal(reads(), 2);
+  act(() => { state().redo(model.id); });
+  await settle();
+  assert.equal(root.textContent, '190012345');
+  act(() => { view.deleteEntity(25); });
+  await settle();
+  assert.equal(root.textContent, 'located');
+  assert.equal(reads(), 3);
+  act(() => {
+    view.restoreNewEntity({ expressId: 81, type: 'IfcBuilding', attributes: ['0bldg00000000000000001', null, 'Building B'] });
+    view.setProperty(81, 'Pset_BuildingCommon', 'EGID', '390011111');
+  });
+  await settle();
+  assert.equal(root.textContent, '390011111', 'an added building can supply the new EGID');
+});
+
+test('#15360 a model move invalidates the pending site lookup', async () => {
+  const { model, inputs, root, release } = await pendingFootprint();
+  const previous = resolveSiteContextAnchor(model.id);
+  act(() => {
+    useViewerStore.setState(({ modelPlacement }) => {
+      const before = placementFor(modelPlacement, model.id);
+      const after = { ...before, translation: [5, 0, 0] as const };
+      return { modelPlacement: commitPlacements(modelPlacement, new Map([[model.id, before]]), new Map([[model.id, after]])) };
+    });
+  });
+  assert.equal(siteContextAnchorInputsCurrent(inputs), false);
+  release();
+  assert.deepEqual(await previous, { ok: false, reason: 'stale' });
+  await settle();
+  assert.equal(root.textContent, 'located', 'the new placement gets its own answer');
+});
+
+test('#15360 the site panel refreshes its anchor after a property-only edit', async () => {
+  const { view, model } = await editableBuilding();
+  view.setProperty(25, 'Pset_BuildingCommon', 'EGID', '190012345');
+  function Probe() {
+    const anchor = useSiteContextAnchor(model.id);
+    return <output>{anchor?.ok && anchor.subject?.egid}</output>;
+  }
+  const root = render(<Probe />);
+  await settle();
+  assert.equal(root.textContent, '190012345');
+  act(() => { view.setProperty(25, 'Pset_BuildingCommon', 'EGID', '290099999'); });
+  await settle();
+  assert.equal(root.textContent, '290099999');
+});
+
 function buttonByText(root: HTMLElement, text: string): HTMLButtonElement | undefined {
   return [...root.querySelectorAll('button')].find(el => el.textContent?.trim() === text);
 }
@@ -88,15 +210,21 @@ test('SiteContextSection shows regional coverage before placement', async () => 
   const coverage = root.querySelector('[data-testid="regional-coverage-summary"]');
   assert.ok(coverage, 'regional coverage must be visible before placement');
   assert.ok(coverage.hasAttribute('open'), 'the coverage list is open');
-  assert.ok(coverage.querySelector('[data-region="amsterdam"]'), 'amsterdam is listed');
-  assert.ok(coverage.querySelector('[data-region="london"]'), 'london is listed');
-  assert.ok(coverage.querySelector('[data-region="paris"]'), 'paris is listed');
+  assert.ok(coverage.querySelector('[data-region="netherlands"]'), 'netherlands is listed');
+  assert.ok(coverage.querySelector('[data-region="england"]'), 'england is listed');
+  assert.ok(coverage.querySelector('[data-region="france"]'), 'france is listed');
+  assert.ok(coverage.querySelector('[data-region="austria"]'), 'austria is listed');
   assert.ok(coverage.querySelector('[data-region="switzerland"]'), 'switzerland is listed');
   assert.ok(coverage.querySelector('[data-region="global"]'), 'global is listed');
+  await loadEpsgIndexByCode();
+  await settle();
   const text = coverage.textContent ?? '';
-  assert.ok(text.includes('EPSG:28992 / EPSG:5709'), 'shows EPSG:28992 / EPSG:5709');
-  assert.ok(text.includes('EPSG:27700 / EPSG:5701'), 'shows EPSG:27700 / EPSG:5701');
-  assert.ok(text.includes('EPSG:2154 / EPSG:5720'), 'shows EPSG:2154 / EPSG:5720');
+  assert.ok(text.includes('EPSG:28992 / NAP height (EPSG:5709)'), 'shows EPSG:28992 / EPSG:5709');
+  assert.ok(text.includes('EPSG:27700 / ODN height (EPSG:5701)'), 'shows EPSG:27700 / EPSG:5701');
+  assert.ok(text.includes('EPSG:2154 / NGF-IGN69 height (EPSG:5720)'), 'shows EPSG:2154 / EPSG:5720');
+  const vienna = coverage.querySelector('[data-region="vienna"]')?.textContent ?? '';
+  assert.ok(vienna.includes('EPSG:31256 / Wiener Null, City of Vienna (EPSG:8881) / Trieste 1875 (Adriatic), cadastre and construction (EPSG:5778)'), vienna);
+  assert.ok(vienna.includes('Terrain · Buildings'), vienna);
 });
 
 test('SiteContextSection does not call a model that is only streamed, or still loading, not georeferenced', async () => {
@@ -118,8 +246,7 @@ test('SiteContextSection offers another try when the position cannot be worked o
   const model = georeferencedModel('new-york', 'EPSG:99999', 583_960, 4_507_380, 5);
   useViewerStore.setState({ models: new Map([[model.id, model]]) });
   const root = render(<SiteContextSection modelId={model.id} editable />);
-  const failed = () => root.querySelector('[data-testid="site-context-refusal"][data-reason="position-unknown"] [role="alert"]')?.textContent
-    === resolve('siteContext.worldwide.locationFailed');
+  const failed = () => root.querySelector('[data-testid="site-context-refusal"][data-reason="position-unknown"] [role="alert"]') !== null;
   const tryAgain = () => {
     const retry = buttonByText(root, resolve('siteContext.worldwide.retry'));
     assert.ok(retry, 'another try is offered');
@@ -137,6 +264,60 @@ test('SiteContextSection offers another try when the position cannot be worked o
   tryAgain();
   await waitFor(() => root.querySelector('[data-testid="worldwide-context-section"]') !== null, 'the worldwide layers are offered');
   assert.equal(root.querySelector('[data-testid="site-context-refusal"]') === null, true, 'the position is not refused');
+});
+
+test('a coordinate system that does not exist leads to Site → Location, on the model that declares it', async (t) => {
+  const loaders = configureCrsLoaders({ epsgDefinition: async () => null });
+  t.after(() => { configureCrsLoaders(loaders); });
+  const main = { ...georeferencedModel('main', 'EPSG:999999', 583_960, 4_507_380, 5, 'IGN69'), loadedAt: 1 };
+  const aligned = {
+    ...georeferencedModel('aligned', 'EPSG:999999', 583_960, 4_507_380, 5, 'IGN69'), loadedAt: 2,
+    alignmentReference: { spatialReference: main.spatialReference, coordinateInfo: COORD_INFO },
+  } as FederatedModel;
+  useViewerStore.setState({ models: new Map([[main.id, main], [aligned.id, aligned]]), activeModelId: aligned.id });
+  const root = render(<SiteContextSection modelId={aligned.id} editable />);
+  const says = () => root.querySelector('[data-reason="position-unknown"] [role="alert"]')?.textContent;
+  await waitFor(() => says() !== undefined, 'the position is refused');
+  await loadEpsgIndexByCode();
+  await settle();
+  assert.equal(says(), resolve('siteContext.worldwide.unknownCrs', { crs: 'EPSG:999999' }), 'the code is named as the problem');
+  assert.ok(buttonByText(root, 'Try again'), 'a newer code may still be found online');
+  const open = buttonByText(root, 'Open Location');
+  assert.ok(open, 'the way to the correction is offered');
+  click(open);
+  assert.deepEqual([getSiteWorkspaceRequest().tab, getSiteWorkspaceRequest().modelId], ['location', main.id]);
+  assert.equal(pendingGeorefSectionFocus()?.section, 'addGeoref');
+});
+
+test('a height reference is named with its code; one the index lacks keeps the code', async () => {
+  const swiss = georeferencedModel('zurich', 'EPSG:2056', 2_683_000, 1_247_000, 410, 'EPSG:5729');
+  useViewerStore.setState({ models: new Map([[swiss.id, swiss]]) });
+  const refused = render(<SiteContextSection modelId={swiss.id} editable />);
+  await waitFor(() => refused.querySelector('[data-reason="height-datum"]') !== null, 'the height system is refused');
+  await loadEpsgIndexByCode();
+  await settle();
+  assert.match(refused.textContent ?? '', /this model declares LHN95 height \(EPSG:5729\)\./, 'the refusal names the height system');
+  cleanup();
+
+  const newYork = georeferencedModel('new-york', 'EPSG:32618', 583_960, 4_507_380, 5, 'EPSG:3855');
+  useViewerStore.setState({ models: new Map([[newYork.id, newYork]]) });
+  const root = render(<SiteContextSection modelId={newYork.id} editable />);
+  await waitFor(() => root.textContent?.includes('EPSG:32618 / EPSG:3855') === true, 'the planned site shows the code it has');
+});
+
+test('a known coordinate system whose definition did not arrive only offers another try', async (t) => {
+  const loaders = configureCrsLoaders({ epsgDefinition: async () => null });
+  t.after(() => { configureCrsLoaders(loaders); });
+  const sweden = georeferencedModel('stockholm', 'EPSG:2218', 674_000, 6_580_000, 20);
+  useViewerStore.setState({ models: new Map([[sweden.id, sweden]]) });
+  const root = render(<SiteContextSection modelId={sweden.id} editable />);
+  const says = () => root.querySelector('[data-reason="position-unknown"] [role="alert"]')?.textContent;
+  await waitFor(() => says() !== undefined, 'the position is refused');
+  await loadEpsgIndexByCode();
+  await settle();
+  assert.equal(says(), resolve('siteContext.worldwide.locationFailed'));
+  assert.equal(buttonByText(root, 'Open Location'), undefined);
+  assert.ok(buttonByText(root, 'Try again'), 'another try is offered');
 });
 
 test('SiteContextSection preserves modelId, editable and onConfirmVerticalDatum for Paris worldwide flow', async () => {
@@ -157,7 +338,10 @@ test('SiteContextSection preserves modelId, editable and onConfirmVerticalDatum 
   await settle();
 
   assert.ok(root.querySelector('[data-testid="site-context-section"]'), 'the section is shown');
-  const confirmBtn = buttonByText(root, 'Declare EPSG:5720');
+  await waitFor(() => root.querySelector('[data-testid="worldwide-confirm-height"]') !== null, 'a height reference is offered');
+  await loadEpsgIndexByCode();
+  await settle();
+  const confirmBtn = buttonByText(root, 'Declare NGF-IGN69 height (EPSG:5720)');
   assert.ok(confirmBtn, 'offers matching vertical datum declaration when verticalCrs is missing');
   click(confirmBtn);
   assert.deepEqual(confirmed, ['EPSG:5720']);
@@ -267,8 +451,10 @@ test('SiteContextSection retains Swiss capabilities, per-layer visibility, parti
   await settle();
 
   assert.ok(root.querySelector('[data-testid="swiss-context-section"]'), 'the Swiss section is shown');
+  await loadEpsgIndexByCode();
+  await settle();
   const text = root.textContent ?? '';
-  assert.ok(text.includes('EPSG:2056 / EPSG:5728'), 'shows EPSG:2056 / EPSG:5728');
+  assert.ok(text.includes('EPSG:2056 / LN02 height (EPSG:5728)'), 'shows EPSG:2056 / EPSG:5728');
   assert.ok(text.includes('Cantonal parcel terms unverified'), 'shows Cantonal parcel terms unverified');
   assert.ok(text.includes('© Canton of the loaded parcels'), 'shows © Canton of the loaded parcels');
 
@@ -587,7 +773,9 @@ test('real IFC with no vertical datum offers approximate visual-only preview fir
   assert.ok(!layerRows().includes('IGN – BD TOPO®'), 'does not show IGN – BD TOPO®');
 
   // Switch to surveyed mode by clicking Declare EPSG:5720.
-  const declareBtn = buttonByText(parisRoot, 'Declare EPSG:5720');
+  await loadEpsgIndexByCode();
+  await settle();
+  const declareBtn = buttonByText(parisRoot, 'Declare NGF-IGN69 height (EPSG:5720)');
   assert.ok(declareBtn, 'the surveyed height reference can be declared');
   click(declareBtn);
   await settle();

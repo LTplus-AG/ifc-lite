@@ -2,14 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * Entity-level overlay lifecycle helpers for `MutablePropertyView`:
- * positional attribute overrides, IFC class retype validation/writes,
- * forgotten-entity stash/unstash on create→delete→restore, per-entity change
- * probes, and full overlay clearing.
- */
+/** Positional edits, IFC retyping, change detection, restoring deleted creations,
+ * and clearing the overlay for MutablePropertyView. */
 
+import { copyOrder } from './list-edit-order.js';
+import { beforeChoice, clearClassChoice, recordClass, supersededSlot } from './predefined-type.js';
 import type { DetachedSets } from './detached-sets.js';
+import { restoreStashedDeletedSetRecords, stashDeletedSetRecords, type DeletedSetRecords } from './deleted-set-records.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { readEntitySnapshot } from './entity-read-barrier.js';
 import { bumpHistoryRewrites, entityHistoryAnchors, historyRewriteCount, purgeEntityHistory, restoreEntityHistory } from './indexed-mutation-history.js';
@@ -18,7 +17,7 @@ import type { NewEntityMap } from './new-entity-map.js';
 import type { ShapelessEdit } from './overlay-revisions.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
 import {
-  generateMutationId, type AttributeMutation, type EntityTypeMutation, type IfcAttributeValue,
+  attributeKey, generateMutationId, type AttributeMutation, type EntityTypeMutation, type IfcAttributeValue,
   type Mutation, type NewEntity, type PropertyMutation, type PropertyValue, type QuantityMutation,
 } from './types.js';
 
@@ -32,8 +31,9 @@ export interface EntityOverlayStateRefs {
   quantityKeysByEntity: Map<number, Set<string>>;
   attributeKeysByEntity: Map<number, Set<string>>;
   detachedSets: DetachedSets;
-  deletedPsets: Set<string>;
-  deletedQsets: Set<string>;
+  deletedPsets: Set<string>; deletedPsetRecords?: DeletedSetRecords;
+  blindPropertyEntities: Set<number>;
+  deletedQsets: Set<string>; deletedQsetRecords?: DeletedSetRecords;
   newPsets: Map<number, Map<string, PropertySet>>;
   newQsets: Map<number, Map<string, QuantitySet>>;
   attributeMutations: Map<string, AttributeMutation>;
@@ -70,11 +70,15 @@ export function writePositionalAttributeOverlay(
   entityId: number,
   index: number,
   value: IfcAttributeValue,
-  skipHistory: boolean,
+  skipHistory: boolean, name?: string,
 ): Mutation {
   if (!Number.isInteger(index) || index < 0) {
     throw new Error(`setPositionalAttribute: index must be a non-negative integer, got ${index}`);
   }
+  const displaced = name === undefined ? undefined : ctx.attributeMutations.get(attributeKey(entityId, name));
+  if (name !== undefined && displaced) ctx.deleteAttributeMutation(entityId, attributeKey(entityId, name));
+  const before = name === 'PredefinedType' && ctx.typeMutations.get(entityId)?.predefinedType ? beforeChoice(ctx, entityId) : undefined;
+  if (before) clearClassChoice(ctx, entityId);
   const entityMap = ctx.positionalAttrMutations.get(entityId) ?? new Map();
   ctx.positionalAttrMutations.set(entityId, entityMap);
   const stored = snapshotAttributeValue(value);
@@ -88,15 +92,17 @@ export function writePositionalAttributeOverlay(
   const timestamp = Date.now();
   // Each caller gets its own snapshots so the returned mutation and the journal entry never alias.
   const record = (): Mutation => ({
-    id,
-    type: 'UPDATE_POSITIONAL_ATTRIBUTE',
-    timestamp,
-    modelId: ctx.modelId,
-    entityId,
-    attributeName: `@${index}`,
+    id, type: 'UPDATE_POSITIONAL_ATTRIBUTE', timestamp,
+    modelId: ctx.modelId, entityId, attributeName: `@${index}`,
     oldValue: snapshotAttributeValue(oldValue) as PropertyValue,
     newValue: snapshotAttributeValue(stored) as PropertyValue,
     ...(wasCleared ? { oldValueCleared: true as const } : {}),
+    ...copyOrder(displaced),
+    ...(before && { predefinedBefore: snapshotAttributeValue(before) }),
+    ...(name !== undefined && displaced ? { displacedAttribute: {
+      name, value: snapshotAttributeValue(displaced.value),
+      ...(displaced.oldValue !== undefined ? { oldValue: displaced.oldValue } : {}),
+    } } : {}),
   });
   if (!skipHistory) ctx.mutationHistory.push(record());
   return record();
@@ -104,12 +110,13 @@ export function writePositionalAttributeOverlay(
 
 /** Validate and record an in-place IFC class retype mutation for an entity. */
 export function writeEntityTypeOverlay(
-  ctx: EntityOverlayStateRefs,
+  ctx: EntityOverlayStateRefs & { attributeLayout?: (id: number, type?: string | null) => readonly string[] | undefined },
   entityId: number,
   newType: string,
   predefinedType: string | null | undefined,
   oldType: string | undefined,
   skipHistory: boolean,
+  positionalSlot?: number,
 ): Mutation {
   if (!newType || typeof newType !== 'string') {
     throw new Error('setEntityType: newType is required');
@@ -124,32 +131,14 @@ export function writeEntityTypeOverlay(
     );
   }
 
-  const newEntity = ctx.newEntities.get(entityId);
-  const existing = ctx.typeMutations.get(entityId);
-  const baseType = existing?.oldType ?? oldType ?? newEntity?.type;
-  const prevEffective = existing?.newType ?? baseType;
-
-  ctx.markOverlayChanged(entityId);
-  ctx.typeMutations.set(entityId, {
-    newType: trimmed,
-    oldType: baseType,
-    predefinedType: predefinedType ?? null,
-  });
-  ctx.indexAttributeOverride(entityId);
-
-  const mutation: Mutation = {
-    id: generateMutationId(),
-    type: 'UPDATE_ENTITY_TYPE',
-    timestamp: Date.now(),
-    modelId: ctx.modelId,
-    entityId,
-    entityType: trimmed,
-    predefinedType: predefinedType ?? null,
-    newValue: trimmed,
-    oldValue: prevEffective ?? null,
-  };
-  if (!skipHistory) ctx.mutationHistory.push(mutation);
-  return { ...mutation };
+  // Only an absent or zero-length string omits the choice. Whitespace is an
+  // explicit clear after enum normalization and displaces a bound edit (#15380).
+  const choice = predefinedType || null;
+  const slot = positionalSlot ?? (ctx.positionalAttrMutations.has(entityId)
+    ? supersededSlot(ctx.attributeLayout?.(entityId), choice ? null : ctx.attributeLayout?.(entityId, trimmed)) : undefined);
+  const mutation = recordClass(ctx, entityId, trimmed, choice, oldType, skipHistory, slot);
+  // The caller may edit the result, including the nested undo state (#15380, #15403).
+  return skipHistory ? mutation : snapshotAttributeValue(mutation);
 }
 
 /** Stash and purge all live overlay entries for a created-then-deleted entity. */
@@ -164,8 +153,8 @@ function stashAndPurgeEntityOverlay(ctx: EntityOverlayStateRefs, expressId: numb
     newPsets: null,
     newQsets: null,
     detachedSets: ctx.detachedSets.get(expressId),
-    deletedPsetKeys: [],
-    deletedQsetKeys: [],
+    deletedPsetKeys: [], deletedPsetRecords: ctx.deletedPsetRecords && stashDeletedSetRecords(ctx.deletedPsetRecords, expressId),
+    deletedQsetKeys: [], deletedQsetRecords: ctx.deletedQsetRecords && stashDeletedSetRecords(ctx.deletedQsetRecords, expressId),
     historyEntries: [],
   };
 
@@ -259,10 +248,11 @@ function unstashEntityOverlay(ctx: EntityOverlayStateRefs, expressId: number): v
   if (stash.detachedSets) ctx.detachedSets.set(expressId, stash.detachedSets);
   if (stash.newPsets) ctx.newPsets.set(expressId, stash.newPsets);
   if (stash.newQsets) ctx.newQsets.set(expressId, stash.newQsets);
-  for (const key of stash.deletedPsetKeys) ctx.deletedPsets.add(key);
-  for (const key of stash.deletedQsetKeys) ctx.deletedQsets.add(key);
+  for (const key of stash.deletedPsetKeys) ctx.deletedPsets.add(key); if (ctx.deletedPsetRecords) restoreStashedDeletedSetRecords(ctx.deletedPsetRecords, expressId, stash.deletedPsetRecords);
+  for (const key of stash.deletedQsetKeys) ctx.deletedQsets.add(key); if (ctx.deletedQsetRecords) restoreStashedDeletedSetRecords(ctx.deletedQsetRecords, expressId, stash.deletedQsetRecords);
 
-  restoreEntityHistory(ctx.mutationHistory, expressId, stash.historyEntries);
+  const link = stash.createdEntity?.type.toUpperCase() === 'IFCRELDEFINESBYPROPERTIES';
+  restoreEntityHistory(ctx.mutationHistory, expressId, stash.historyEntries, link ? stash.historyAnchors : undefined);
   bumpHistoryRewrites(ctx.mutationHistory, historyRewriteCount(ctx.mutationHistory) + 1);
 }
 
@@ -273,7 +263,7 @@ export function hasEntityOverlayChanges(ctx: EntityOverlayStateRefs, entityId: n
   if (ctx.quantityKeysByEntity.has(entityId)) return true;
   if (ctx.positionalAttrMutations.has(entityId)) return true;
   if (ctx.typeMutations.has(entityId)) return true;
-  if (ctx.detachedSets.has(entityId)) return true;
+  if (ctx.detachedSets.has(entityId) || ctx.deletedPsetRecords?.has(entityId) || ctx.deletedQsetRecords?.has(entityId)) return true;
   if (ctx.newPsets.has(entityId)) return true;
   if (ctx.newQsets.has(entityId)) return true;
   if (ctx.newEntities.has(entityId)) return true;
@@ -304,8 +294,8 @@ export function clearAllOverlayState(ctx: EntityOverlayStateRefs): void {
   ctx.attributeMutations.clear();
   ctx.attributeKeysByEntity.clear();
   ctx.detachedSets.clear();
-  ctx.deletedPsets.clear();
-  ctx.deletedQsets.clear();
+  ctx.deletedPsets.clear(); ctx.deletedPsetRecords?.clear(); ctx.blindPropertyEntities.clear();
+  ctx.deletedQsets.clear(); ctx.deletedQsetRecords?.clear();
   ctx.newPsets.clear();
   ctx.newQsets.clear();
   ctx.positionalAttrMutations.clear();
@@ -355,15 +345,14 @@ export function deleteEntityOverlay(ctx: EntityOverlayStateRefs, expressId: numb
   return true;
 }
 
-/** Read current attribute overrides for one entity. */
 export function readAttributeMutationsForEntity(
   ctx: Pick<EntityOverlayStateRefs, 'attributeKeysByEntity' | 'attributeMutations'>,
-  entityId: number,
-): Array<{ name: string; value: string }> {
-  const result: Array<{ name: string; value: string }> = [];
+  entityId: number, includeEarlier = false,
+) {
+  const result: Array<{ name: string; value: string; earlierLists?: (IfcAttributeValue[] | string | null)[] }> = [];
   for (const key of ctx.attributeKeysByEntity.get(entityId) ?? []) {
     const mutation = ctx.attributeMutations.get(key);
-    if (mutation) result.push({ name: mutation.attribute, value: mutation.value });
+    if (mutation) result.push({ name: mutation.attribute, value: mutation.value, ...(includeEarlier && copyOrder(mutation)) });
   }
   return result;
 }

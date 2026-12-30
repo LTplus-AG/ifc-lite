@@ -8,6 +8,43 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Core WASM non-sort size trim (`perf/wasm-size-trim-non-sort`)
+
+**Pending measurement (bit-identical refactor, disjoint from sort compaction).**
+Trims single-thread core WASM code size without altering geometry output, public
+API surfaces, or native hot-loop codegen:
+- **Scoped `[profile.wasm-core]` cold leaf overrides:** moves cold image/deflate
+  decoders (`png`, `jpeg-decoder`, `flate2`, `miniz_oxide`, `fdeflate`,
+  `crc32fast`, `simd-adler32`, `adler2`, `zlib-rs`), rare exact fallback crates
+  (`num-bigint`, `num-rational`, `num-integer`), and cold
+  serialization/interop/panic/async/tracing leaves (`serde`, `serde_core`,
+  `serde_json`, `itoa`, `zmij`, `console_error_panic_hook`,
+  `wasm-bindgen-shared`, `futures-*`, `tracing`, `tracing-core`, `once_cell`)
+  to size optimization on WASM core builds only; workspace crates and hot
+  geometry/parsing dependencies (including `bnum`) stay at speed optimization.
+- **Non-generic `FixedInt` `wasm32` arithmetic & out-of-line `bnum` bridge:**
+  routes `wasm32` `checked_add`/`checked_sub`/`checked_mul` and u32-digit
+  schoolbook multiplication through shared slice-based `#[inline(never)]`
+  helpers instead of stamping width-specialized copies across all widths and
+  call sites, while leaving native const-generic limb arithmetic unchanged.
+- **Cold exact-rational and error constructors:** marks `kernel/rational`
+  fallback helpers, `contact_stability`, `rational_height_span`,
+  `Error::geometry`/`Error::geometry_fmt`, `ifc_lite_core::Error::{parse,unexpected}`,
+  and `csg_console` formatting `#[cold] #[inline(never)]`, routing high-density
+  formatted geometry errors through `Error::geometry_fmt(format_args!(...))`.
+- **Dead `wasm32` stderr elimination & `plane_weld::promote` deduplication:**
+  compiles out no-op `eprintln!` fallback branches in `diag_warn!`/`diag_debug!`
+  and `report_sink::emit` on browser `wasm32-unknown-unknown` (preserving
+  `observability` tracing, WASI stderr, and native stderr), and shares one
+  non-generic body for `plane_weld::promote`.
+- **WASM-only out-of-lining of whole-mesh `#[inline]` helpers, JS property
+  setters, and internal SipHash consolidation:** keeps whole-mesh helpers
+  (`Mesh::merge`/`bounds`, `calculate_normals`, `transform_mesh_local`,
+  extrusion/tessellation builders) out-of-line on `wasm32` only (native stays
+  `#[inline]`), moves `set_js_prop` and `js_serialize` field setters out of
+  line, and converts order-independent internal `std::collections::HashMap`/
+  `HashSet` instances to `FxHashMap`/`FxHashSet`.
+
 ## Large-pack IDS linting (`perf/ids-lint-large-packs`)
 
 **Shipped: linear-time node sharing, candidate ranking, and cross-spec overlap checks in `@ifc-lite/ids-authoring`.**
@@ -656,6 +693,24 @@ Dead ends refuted during this work (do not re-spike without a new mechanism):
   and `strip = "none"` leaves the `name` custom section intact. Always pair
   `--profile wasm-core` with `--no-opt` and `strip = true`.
 
+## Faceted BREP output: one buffer pair per shell (#13918)
+
+**Verified native instruction-count win (`Ir`); end-to-end worker-pool timing,
+WASM size, and peak-memory checks still pending.** Each face used to return its
+own vertex and index vectors, which a second pass concatenated. A shell, or an
+ordered Rayon chunk of it, now writes one pair, and hole-free faces share their
+projection scratch. Positions, indices and refusal records are unchanged: a
+refused face still leaves no gap in the index base. Holed faces are left out of
+the sizing pass, and resource accounting charges capacity, so the finished mesh
+is shrunk to its lengths.
+
+- **Evidence status:** Paired native instruction-count runs on the Pop!_OS
+  benchmark host verified lower instruction counts on both `AC20-FZK-Haus` and
+  `ISSUE_129` with unchanged mesh output. End-to-end worker-pool throughput,
+  WASM binary size, and peak memory (since a chunk buffer can grow while it
+  fills, before shrinking to its lengths) remain pending before closing the
+  end-to-end perf verdict.
+
 ## Indexed curves in IFC2X3 export (#12611)
 
 The WASM engine fits the bundle limit with one shared STEP scanner body.
@@ -1214,6 +1269,19 @@ Both used to copy, freeze and measure every stored row and then trim the excess 
 
 Lesson: once #9855 holds the store's panel work behind the window, the after-load jobs most likely no longer start before interactive on a reopen. This was not traced on this build. Size a change of start order from a trace of the current main, not from a trace taken before the change it builds on landed. Uncapped floors on Pop (8-25%) cannot decide a 5-10% effect; time such changes capped.
 
+## Reopening a downloaded model (#15259)
+
+Keep the modification date unknown when a download becomes a File. Using
+the time of the download discarded the stored model on every repeat open.
+Verify the full source before displaying a stored model. The viewer load
+harness measured load completion only. Browser worker-pool and first-frame
+timings remain unverified.
+
+A matching sample alone can miss a same-length edit, and a later load can
+cancel background correction. The streamed index only has samples. Give
+each undated File its own folder so another tab can scan a fresh download
+while the original remains open.
+
 ## Cache-hit chunk decode on the workers (#9925) and lazy relationship maps (#9932, closed)
 
 **Rejected: decoding a cache hit's geometry chunks on the cache workers (#9925) makes the Holter snapshot reopen ~60 ms slower, not faster.**
@@ -1719,8 +1787,12 @@ metric and the run's own floor. The run's own floor is one robust standard
 deviation (interquartile range / 1.349) of what the run can see: each side's
 relative scatter and the scatter of the paired per-round differences. An A/A
 run's floor also includes its own |gain|. A change counts only when
-|gain| >= 2 x floor, with at least 5 successful samples per side; fewer than
-3 samples is never summarized as a median. A branch with more failed loads
+|gain| >= 2 x floor, with at least 5 complete pairs for that metric. Only
+rounds with finite measurements on both sides enter the verdict medians,
+spreads, bootstrap and A/A floor. If a successful browser sample lacks a
+frame or reopen metadata mark, the A/A report withholds the floor for that
+mark. Other metrics keep their own floors. The report still counts all failed loads
+and lists individual observations below 3 samples. A branch with more failed loads
 than the base is a regression. The timed A/A of the baseline picked this
 estimator. A range or a 5-round paired bootstrap let one outlier hide a
 consistent +37% regression. A median absolute deviation read bimodal metrics
@@ -4732,6 +4804,19 @@ measured; this result does not establish a browser worker-pool speed change.
 For an opt-in bridge, prove the default path is unchanged separately from
 measuring the new call when a frequent caller exists.
 
+## Extrusion cap storage and repeated normals
+
+**Unmeasured.** Emit both caps from the original rings and reserve space for
+the wall quads of every ring. For a single quadrilateral, reuse the ordered
+indices only when the pinned ear clipper's winding and strict turn tests
+prove its clip order. Recheck that proof when upgrading the triangulator.
+Other profiles keep the guarded triangulation and boundary recovery.
+
+A flat face often repeats the same normal. Reuse the inverse-transpose result
+only for adjacent bit-identical inputs within a transform. Measure curved
+meshes as well as flat faces, since a stream of distinct normals pays for
+the comparison without saving any normalizations.
+
 ## Exact extrusion source profiles (#5784)
 
 Five interleaved fresh-process native pairs compared merged #5810 main
@@ -7706,6 +7791,18 @@ Quantities are compared as read, not through `getEffectiveChanges()`, which leav
 
 **Lesson:** ask what a derived copy is read for before making it cheaper to build. The other callers of `materializeEffectiveIfcStore` (compare, checks) do read properties and keep it.
 
+## LCA shares after an edit (#15259)
+
+**Measured win on loaded models, CPU time of `collectShares`, no browser run.** The LCA panel read the materials and quantities of every element again when it was opened and after every edit. The shares of the file are now kept per model, weakly. While `editsCanReachMaterials` is false, only the edited elements are read again; any other edit reads its own model in full, and the other models of a federation keep theirs. An edit that can reach materials, and the first opening, cost what they did. So does a bulk edit: checking and reading a large part of the elements next to the file costs more than one full read, so above a limit (`fewEdited`) the old read is used.
+
+**Lesson:** a check that was proven for one reader does not hold for the next. This check compares quantities as shown, where a missing volume and a volume set to zero look the same; `extractMaterialVolumes` tells them apart. Reading the edited elements again closes that gap for any reader, without a longer list of conditions. What is kept is read without edits, or a pending one would outlive its undo. Measure a short path with every element edited as well: the first version lost there.
+
+## First LCA assessment (#15259)
+
+**Responsiveness win in the mounted panel under Node, with a cached synthetic edition.** The first assessment now pauses between element reads. The longest gap between timer callbacks fell substantially on Schependomlaan. The same pass runs synchronously for the agent tools and for edits once the table is visible. Only a complete file read enters the cache. The panel checks the model, view, edit revision and replaceable store inputs before resuming and publishing.
+
+**Lesson:** measure the time to the first total as well as the longest gap. Starting a timer after each slice added that delay to the whole action. Start it before reading, so its delay overlaps the work. The slice budget cannot interrupt a single parser call, conversion to shares, calculation or rendering. The timer measures opportunities to run other tasks. Browser frame times remain unmeasured.
+
 ## Opt-in alignment section worker (#6603)
 
 The retained WASM axis handle and dedicated evaluator worker are opened only by
@@ -7990,6 +8087,24 @@ no proven main-byte reduction is claimed here. Accept this measured cost
 explicitly, retain the current build policy and automatic lowering, and require
 a new measurement and maintainer decision for any later increase. Source-matched
 performance acceptance and transfer-size acceptance remain separate decisions.
+
+## Saving an edited STEP file (#15259)
+
+In paired Node runs on Schependomlaan and advanced_model, yielding between
+batches sharply reduced the longest event-loop pause. Median elapsed time
+for the first save also fell in each case. Most of the work still runs on
+the same thread, so the main gain is responsiveness. Under load, IFC2X3
+record indexing still caused the longest pause in the batch rename.
+These timings predate the replay of empty property set deletions and the
+fix that captures the quantity refresh setting. We did not repeat the
+timings after those changes or measure browser download time.
+
+A rename can give an untouched building and storey separate placements.
+The edit list alone cannot tell the writer which source records it can copy.
+Keep the synchronous and asynchronous writers on the same record passes,
+give the event loop a turn between batches, and keep the snapshot and ID
+allocation local to each save. Measure the longest pause alongside total
+elapsed time to see whether batching helps.
 
 ## Section-clipped IFC export (#7711)
 
@@ -9423,6 +9538,12 @@ Paired worker-pool probes of AC20-FZK-Haus preserved the ordered mesh payload
 fingerprint and showed no measurable change in default-load time. Resolving
 finish data at export keeps that work out of the ordinary native load.
 
+## Filter option lists after an edit (#15259)
+
+Every edit made the search filter read all elements again for its name and value lists. One scan now counts how many elements give each name and value, and an edit is counted off and on for its own element (`filter-schema-counts.ts`). Counts are the size of the lists; keeping every element's reads was as fast and held many times the memory. Edits that other elements can show, full lists and equal-sorting names go to the scan. So does a view with a reader of its own, and an on-demand map changed in place starts new counts: its keys and targets are hashed at every opening.
+
+**Rejected:** reading unedited elements from the file instead of through the edit view. Once the records are kept (#15357) both cost the same. **Also rejected:** one shared pass for names and values, for a small gain.
+
 ## One boolean cut per group of identical voided hosts (#11865)
 
 **Default on (`IFC_LITE_CUT_CACHE=off` disables it).** Repeated voided
@@ -9527,5 +9648,39 @@ wall joins. The compact index can skip unrelated source bytes directly from
 its type column. Keep every record of a matching ID in scan order because
 point lookups lose earlier duplicates. Reuse the existing live override and
 creation checks, and keep the complete scan when retypes can bring other
-classes into the result. Ownership checks still need the full inverse. Measure
-with a fresh store and a selection because reopening hides this cost.
+classes into the result. Ownership checks still need every class that can hold
+the record (see the next section). Measure with a fresh store and a selection
+because reopening hides this cost.
+
+## First move of an element (#15459)
+
+**Measured win, not the whole cost.** Copy-on-write placements (#15403) ask who
+else uses the placement, its axis, point and directions. The first question built
+the inverse of the whole file. The schema already says which classes can name such
+a record, so property, quantity, face and material records are never read. Classes
+missing from the schema tables are still read, which keeps vendor records safe.
+Only placement records are narrowed: a check on any other shared record, such as a
+wall axis on resize, still reads the whole file once per model.
+
+**Lesson:** the viewer keeps sources from 32 MiB in compressed blocks, and there
+the number of block inflations counts, not only the bytes read. One scan per target
+class read few records but inflated the file three times, because the block cache is
+smaller than the file. One scan for the whole placement chain inflates it once.
+
+**Rejected:** reusing one ref array and replacing the per-record `Set` in the scan.
+Repeated runs showed no gain.
+
+**Open:** placements stand all over a file, so nearly every block is still inflated
+once. Going lower needs the placement references kept from the parse.
+
+## Refused opening unions no longer spend the exact cuts' budget (#14136)
+
+The coaxial opening union (#1815) tries to merge overlapping openings and leaves a refused cluster to the exact cuts. Both run on one per-element exact-work budget. The sloped-surface fix (#7607) made each boolean count more exact work, so on a voided slab part the refused unions alone could reach the cap. Every later cut then tripped and became a #635 box: fast, and wrong. Refused work is now returned to the element, at most one allowance per element.
+
+This does not make the pass cheaper. On the reduced file from #14136 the union pass costs about 60 times the rest of the load, in `plane_weld` work that no budget counts, and that is unchanged. 269 cuts still fail there on the incidence-traversal guard, which is not refunded. With only that guard lifted (and the union off) one cut fails, but the load goes from 28 G to 439 G instructions.
+
+Models whose elements stay under the cap keep byte-identical output. An element that used to trip costs more, because its openings are really cut: compare it with the cost of a correct cut, not with the tripped run.
+
+Follow-up: the union pass now estimates its alignment work (operands x triangles) and skips a cluster above 2^21. A first limit of 2^18 was too low: eight synthetic slabs lost a merge that works, and seven of them were no longer closed. The largest needs 2.04 million. The figures below were measured with 2^18. On the reduced file one call aligned 3133 prisms with 37,636 triangles and was then discarded. Skipping it takes the load from 1312 G to 27 G instructions, with the same 269 failed cuts. Footprint snapping took most of what the pass still cost: it compared every vertex with every earlier contour. It now skips contours out of reach, which changes no coordinate, and the load is at 22 G (20.6 G with the pass off). The largest fuse any local model keeps needs about 2,400, and all 164 local models stay byte-identical. A refused cluster also no longer leaves its own failure on record, so failure counts can drop without a geometry change.
+
+**Lesson:** a speculative pass that promises to be "never worse than exact" must not draw on the budget of the path it falls back to. A drop in geometry time that comes with `OperandTooLarge` failures is lost work, not a win.

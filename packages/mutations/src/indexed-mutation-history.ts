@@ -2,6 +2,7 @@
 /** Array-compatible internal journal. Bounded entity deletion uses indexed
  * rows; enumeration and explicit array rewrites still cost the rows requested. */
 import type { Mutation } from './types.js';
+import { atHistoryAnchors } from './at-history-anchors.js';
 import type { CompoundInverse } from './compound-inverse.js';
 import { observeMutationRow } from './mutation-row-barrier.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
@@ -189,15 +190,16 @@ class History {
     if (all.length > 1) this.ordered.set(id, rows); // Most entities have a single row (#8452).
     return rows;
   }
-  /** The rows of one member and of its whole set, in journal order, without visiting those of other members. */
-  rowsOfMember(id: number, psetName: string, propName: string): string[] {
+  /** The sorted id lists of one member and of its whole set, building the member index once per entity. */
+  memberBuckets(id: number, psetName: string, propName: string): { own: string[]; whole: string[] } {
     const rows: EntityRows = this.rowsOf(id);
     if (!rows.members) {
       rows.members = new Map();
       for (const key of rows.all) this.addMember(rows.members, this.peek(key));
     }
-    const own = rows.members.get(memberKey({ psetName, propName })) ?? [], whole = rows.members.get(JSON.stringify([psetName]));
-    return whole ? [...own, ...whole].sort((a, b) => this.positionOf(a) - this.positionOf(b)) : own;
+    const own = rows.members.get(memberKey({ psetName, propName })) ?? [];
+    const whole = rows.members.get(JSON.stringify([psetName])) ?? [];
+    return { own, whole };
   }
   private entityIds(id: number): string[] {
     const ids = new Set(this.base?.rowsOf(id).all);
@@ -301,13 +303,25 @@ function storeOf(rows: Mutation[]): History {
 /** The rows of an entity that wrote one member of a set, or the whole set. */
 export function historyForMember(rows: Mutation[], entityId: number, psetName: string, propName: string): Mutation[] {
   const store = storeOf(rows);
-  return store.rowsOfMember(entityId, psetName, propName).map(id => store.get(id));
+  const { own, whole } = store.memberBuckets(entityId, psetName, propName);
+  const ids = whole.length ? [...own, ...whole].sort((a, b) => store.positionOf(a) - store.positionOf(b)) : own;
+  return ids.map(id => store.get(id));
 }
-/** The journal's own row of that number, if it still has one. */
-export function historyRow(rows: Mutation[], id: string): Mutation | undefined {
+/** Lazy newest-first walk of one member and its whole set before `before` (or all), O(log N) per stop without visiting other members. */
+export function* historyForMemberBefore(rows: Mutation[], entityId: number, psetName: string, propName: string, before?: Mutation): IterableIterator<Mutation> {
   const store = storeOf(rows);
-  return store.nodes.get(id)?.row ?? (store.has(id) ? store.get(id) : undefined);
+  const { own, whole } = store.memberBuckets(entityId, psetName, propName);
+  const limit = before && store.has(before.id) ? store.positionOf(before.id) : Infinity;
+  let i = (limit < Infinity ? store.placeOf(own, before!.id) : own.length) - 1;
+  let j = (limit < Infinity ? store.placeOf(whole, before!.id) : whole.length) - 1;
+  while (i >= 0 && store.positionOf(own[i]!) >= limit) i--;
+  while (j >= 0 && store.positionOf(whole[j]!) >= limit) j--;
+  while (i >= 0 || j >= 0) {
+    const pickOwn = j < 0 || (i >= 0 && store.positionOf(own[i]!) > store.positionOf(whole[j]!));
+    yield store.get(pickOwn ? own[i--]! : whole[j--]!);
+  }
 }
+/** The journal's own row of that number, if it still has one. */ export function historyRow(rows: Mutation[], id: string): Mutation | undefined { const store = storeOf(rows); return store.nodes.get(id)?.row ?? (store.has(id) ? store.get(id) : undefined); }
 /** The rows of the same entity before `row`, newest first; only those asked for are visited. */
 export function* historyBefore(rows: Mutation[], { id, entityId }: Mutation): IterableIterator<Mutation> {
   const store = storeOf(rows);
@@ -315,27 +329,27 @@ export function* historyBefore(rows: Mutation[], { id, entityId }: Mutation): It
   const { all } = store.rowsOf(entityId);
   for (let at = store.placeOf(all, id) - 1; at >= 0; at--) yield store.get(all[at]);
 }
-/** The rows of the same entity after `row` that are not undone, without visiting the undone ones. */
+/** The rows of `entityId` after row `id` that are not undone, without visiting the undone ones. */
 export function liveHistoryAfter(rows: Mutation[], { id, entityId }: Mutation): Mutation[] {
   const store = storeOf(rows);
-  if (store.isLone(entityId)) return [];
+  if (store.isLone(entityId) && store.entities.get(entityId) === id) return []; // `row` can be of another entity.
   const { live } = store.rowsOf(entityId), at = store.placeOf(live, id);
   return live.slice(live[at] === id ? at + 1 : at).map(key => store.get(key));
 }
+/** Walk live rows strictly after `id` across all entities without materializing `order`. */
+export function* liveJournalAfter(rows: Mutation[], id: string): IterableIterator<Mutation> {
+  const store = storeOf(rows);
+  for (let at = store.next(id); at !== null; at = store.next(at)) { const row = store.peek(at); if (!row.undone) yield row; }
+}
+/** Monotonic journal position of row `id`. */ export function historyPosition(rows: Mutation[], id: string): number { return storeOf(rows).positionOf(id); }
 /** For each of one entity's rows, the next row of another entity; null at the end. */
 export function entityHistoryAnchors(rows: Mutation[], entityId: number): Array<string | null> {
   const store = storeOf(rows);
-  const ids = store.rowsOf(entityId).all, own = new Set(ids), anchors = new Map<string, string | null>();
-  for (const id of [...ids].reverse()) {
-    const next = store.next(id);
-    anchors.set(id, next !== null && own.has(next) ? anchors.get(next) ?? null : next);
-  }
-  return ids.map(id => anchors.get(id) ?? null);
+  const ids = store.rowsOf(entityId).all, anchors = ids.map(id => store.next(id));
+  for (let i = ids.length - 2; i >= 0; i--) if (anchors[i] === ids[i + 1]) anchors[i] = anchors[i + 1]!;
+  return anchors;
 }
-/** Exchange the row with the same id for `row`; its position stays. */
-export function replaceHistoryRow(rows: Mutation[], row: Mutation): void {
-  storeOf(rows).replaceRow(row.id, row);
-}
+/** Exchange the row with the same id for `row`; its position stays. */ export function replaceHistoryRow(rows: Mutation[], row: Mutation): void { storeOf(rows).replaceRow(row.id, row); }
 /** Take one entity's rows out of the journal, or only those of `type`, without visiting other rows. */
 export function purgeEntityHistory(rows: Mutation[], entityId: number, type?: Mutation['type']): Mutation[] {
   const store = storeOf(rows);
@@ -376,8 +390,11 @@ export function finishHistory(original: Mutation[], next: Mutation[]) {
 
 /** Undo of a purge. Rows purged since the draft began return to their places;
  * older ones are new to the draft, so a recorded step owns them as its own. */
-export function restoreEntityHistory(rows: Mutation[], entityId: number, entries: Mutation[]): void {
+export function restoreEntityHistory(rows: Mutation[], entityId: number, entries: Mutation[], anchors?: (string | null)[]): void {
   const store = storeOf(rows);
   purgeEntityHistory(rows, entityId, 'DELETE_ENTITY');
   for (const row of entries) if (!store.reinstate(row)) store.append(row);
+  if (anchors?.some((id, i) => id !== null && store.has(id) && store.positionOf(id) < store.positionOf(entries[i]!.id))) {
+    store.replace(atHistoryAnchors(store.values(), entries, anchors));
+  }
 }

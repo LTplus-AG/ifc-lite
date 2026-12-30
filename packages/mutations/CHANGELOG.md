@@ -1,5 +1,109 @@
 # @ifc-lite/mutations
 
+## 7.0.0
+
+### Major Changes
+
+- [#15409](https://github.com/LTplus-AG/ifc-lite/pull/15409) [`7e2b133`](https://github.com/LTplus-AG/ifc-lite/commit/7e2b133e59c2b564ed481c3194161d30b9c918e9) Thanks [@louistrue](https://github.com/louistrue)! - An export no longer drops properties when the edit session has no property reader. With `new MutablePropertyView(null, id)`, or with the empty `store.properties` table of a parsed file, a STEP export wrote an edited set with the edited property alone and lost the type that property has in the file. An IFCX export left out the properties of every element. The exporters now read them from the store they export, so an edit keeps the other members and their types. `IfcxWriter` does the same with the `properties` table it is given, which it used to ignore beside such a view. A reader set by the caller is never replaced, and the view is not changed by an export.
+  
+  STEP, IFCX and Parquet exports refuse edits made without a reader when they would change a predefined set or rename a set or property ambiguously. An export can also refuse a safe edit, for example when replacing an ordinary set twice beside a predefined set of the same name, or combining edits with detaches and renames. Undo the affected edits and repeat them with the reader connected.
+  
+  In a view without a reader, an explicit property or quantity deletion made before a reader is attached is now kept as a deletion (unless the whole set is already masked), so connecting a reader later or exporting keeps the member deleted instead of showing the file's value again — also after undo and redo, after the session was saved and opened again, and from an imported journal. `getEffectiveChanges()` lists such a deletion. `deleteProperty` still returns `null` for a property such a view cannot see. `MutablePropertyView.hasPropertyBase()` is now `false` for a property table without rows. `MutablePropertyView.refuseBlindEdits()` is new: an exporter of your own can call it with the sets of the file to refuse the same edits.
+  
+  Copying or splitting an element without a reader keeps the other properties and quantities when one member was deleted. After restoring a session, edits to members of an ordinary set created explicitly beside a predefined set of the same name can still be exported.
+
+### Minor Changes
+
+- [#15855](https://github.com/LTplus-AG/ifc-lite/pull/15855) [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c) Thanks [@louistrue](https://github.com/louistrue)! - The latest named or positional edit of an IFC attribute now wins in shared rooms, in the viewer, and in saved files. Undo restores the previous override in its original form, including an explicit clear ([#15337](https://github.com/LTplus-AG/ifc-lite/issues/15337)).
+  
+  Reverting an older edit in the Changes drawer preserves a newer edit to the same attribute. Properties shows scalar edits to fields that were unset in the file.
+
+- [#15855](https://github.com/LTplus-AG/ifc-lite/pull/15855) [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c) Thanks [@louistrue](https://github.com/louistrue)! - Large asynchronous IFC exports give the page time to respond while writing records. Use `StepExporter.exportSnapshotAsync` to save the edits present at confirmation, even if editing continues during the upload.
+  
+  Use `MutablePropertyView.onExportSnapshot` to keep reader settings consistent throughout an asynchronous STEP export. The viewer now keeps the same quantity refresh setting for every element in a save.
+
+- [#15776](https://github.com/LTplus-AG/ifc-lite/pull/15776) [`5e64e74`](https://github.com/LTplus-AG/ifc-lite/commit/5e64e74b6d3716814addd1672d304261634d2f98) Thanks [@louistrue](https://github.com/louistrue)! - Keep the last explicit PredefinedType when changing IFC classes or editing the attribute. Undo restores the earlier choice, and STEP, IFCX, IFC5, and published layers validate the choice against the target class and report values it cannot represent. A value set by position follows the attribute when the new class has it in another place, and a refused value no longer hides a valid one from the file. The viewer lists those values after an IFCX export. A PredefinedType edited or deleted as an IFCX property is in the changes-only IFC5 file too, and filters, metadata and the panels read the value that the saved file has after a class change.
+
+- [#15741](https://github.com/LTplus-AG/ifc-lite/pull/15741) [`d4e70a4`](https://github.com/LTplus-AG/ifc-lite/commit/d4e70a48c70bee14841466c2c9fc45f295235af1) Thanks [@louistrue](https://github.com/louistrue)! - Keep a length and its unit when editing 42 mm to the whole number 45. Changing the measure to mass or the value to text or a boolean drops the inherited unit without converting the value. Text, booleans and logical values take over no unit from the file, also not from a property that was empty or held text before. Renamed properties record this in the optional `unitDropped` journal field. A property that is cleared stays in its unit.
+  
+  Older change files that kept inherited millimetres on a renamed length changed to text or mass now import without those millimetres. Reopening an older saved session and redoing a length-to-mass edit also omit the old unit, scale and offset when the file member and journal prove inheritance. Explicitly named units and ambiguous histories remain unchanged.
+
+- [#15349](https://github.com/LTplus-AG/ifc-lite/pull/15349) [`4562b70`](https://github.com/LTplus-AG/ifc-lite/commit/4562b7067f3c4df40362fbf71351948e9fa5dc7a) Thanks [@louistrue](https://github.com/louistrue)! - Preserve a renamed property's file unit, SI scale/offset, and provenance in exported journals and replays when an older edit is redone after a newer deletion or unit edit, and record explicit `unitSiOffset` / `unitUnscaled` on renamed-property journal entries. Reject duplicate property names in `createPropertySet` while continuing to restore older saved snapshots and journals that contain them.
+
+### Patch Changes
+
+- [#15928](https://github.com/LTplus-AG/ifc-lite/pull/15928) [`8f42458`](https://github.com/LTplus-AG/ifc-lite/commit/8f4245859768d442623ac960f2775cef2a77901c) Thanks [@louistrue](https://github.com/louistrue)! - Bind name-wide property and quantity set deletions to their native source record IDs so a deleted set stays deleted after its record is renamed and another set renamed to the deleted set's name keeps all of its members in both the session and STEP exports.
+
+- [#15678](https://github.com/LTplus-AG/ifc-lite/pull/15678) [`a1142e8`](https://github.com/LTplus-AG/ifc-lite/commit/a1142e8856063e0f6c90592c5633a45e3afbf163) Thanks [@louistrue](https://github.com/louistrue)! - A CSV import that matches rows by a number property now compares integers beyond 2^53 digit by digit. Before, a row could match an element with a neighbouring number and overwrite its values. A number that a spreadsheet shows rounded still matches, unless another element has exactly the rounded number. A saved change set also keeps quantities that are infinite or not a number, and the viewer exports and imports them. Older files lost these values; loading one skips those quantities with a console warning instead of setting them to 0.
+
+- [#15855](https://github.com/LTplus-AG/ifc-lite/pull/15855) [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c) Thanks [@louistrue](https://github.com/louistrue)! - Preserve list member boundaries when matching CSV rows to properties. A row keyed by two members no longer edits an object whose single member contains a semicolon.
+
+- [#15815](https://github.com/LTplus-AG/ifc-lite/pull/15815) [`986f6c8`](https://github.com/LTplus-AG/ifc-lite/commit/986f6c87d541d17607c49d07511c77cd75237106) Thanks [@louistrue](https://github.com/louistrue)! - Speed up CSV property matching, CSV bulk import, and narrow BulkQueryEngine expressId selections on large models by forwarding named property-set filters, skipping unused class lookups, and reading overlay-created entities without triggering attribute-exposure tracking.
+
+- [#15563](https://github.com/LTplus-AG/ifc-lite/pull/15563) [`b730b8b`](https://github.com/LTplus-AG/ifc-lite/commit/b730b8b0d5c3e022640754f1706e9b885a7e8096) Thanks [@louistrue](https://github.com/louistrue)! - Speed up repeated property and quantity edits on `MutablePropertyView`: index newly created property and quantity set members in O(1) by name instead of linearly scanning each set on every edit, and read base property sets once per property write or deletion instead of re-reading them across the predefined-set guard, prior-value lookup, and overlay write.
+
+- [#15705](https://github.com/LTplus-AG/ifc-lite/pull/15705) [`5e8b4fe`](https://github.com/LTplus-AG/ifc-lite/commit/5e8b4fe06d9c56a3676d82e786f5fa8924ab460d) Thanks [@louistrue](https://github.com/louistrue)! - `ParquetExporter` now writes the property and quantity sets that a type names in `HasPropertySets`. They were missing from `Properties.parquet` and `Quantities.parquet` unless a relationship also named the type or an edit touched it.
+  
+  `Quantities.parquet` has two new columns, `Unit` and `UnitSiScale`. `Value` is still the number the model states, so 3 m and 3 mm both read 3; `Value * UnitSiScale` is the size in SI units. Both columns are null for a unit that cannot be read. A count or a plain number has no `Unit` and the scale 1.
+  
+  `exportBOS` reads one copy of the `MutablePropertyView`, taken when it is called. Edits made while the archive is written no longer reach some of its tables and not others.
+  
+  `MutablePropertyView` keeps its own copy of a `List` value given to `setProperty` or `createPropertySet`, and its readers return copies. Changing such an array used to change the session without a revision or a journal entry.
+
+- [#15906](https://github.com/LTplus-AG/ifc-lite/pull/15906) [`1894317`](https://github.com/LTplus-AG/ifc-lite/commit/189431749a6308c937c38c88d597e55021b4463d) Thanks [@louistrue](https://github.com/louistrue)! - Breaking change for STEP export. When a renamed scalar property came from a detached set and its recorded source cannot be verified, `StepExporter` now throws `Cannot recover source record for "<set>.<prop>"` instead of writing a file with a potentially incorrect value. Replay the journal against its original model or correct the missing source record before retrying.
+  
+  The parser and mutation fixes restore the existing rule that a deletion applies only to the original attachment. A property set attached to an element or a type after a set of the same name was deleted there now shows in the edit view, with all its properties. Before, the deletion hid it, so its properties could not be edited or deleted. Editing, adding, renaming or deleting a property of that name now reaches the attached set, is recorded, and can be undone and redone. The set deleted before stays deleted. Sessions saved earlier show the attached set as well.
+  
+  STEP export writes the same: an edit joins the attached set instead of leaving a second set of that name beside it. Where several sets of the name were attached again, a new property joins the first. The TypeScript and Rust writers agree on these cases. The Rust writer preserves each same-named set’s description when it can match the set to its source by name and `GlobalId`. Malformed IDs or duplicate saved IDs can prevent a match. Without a match, the writer uses a shared description if the eligible sources agree and writes `$` otherwise.
+
+- [#15751](https://github.com/LTplus-AG/ifc-lite/pull/15751) [`70130aa`](https://github.com/LTplus-AG/ifc-lite/commit/70130aae1870d378780de79eff4d2deb4b9e93a7) Thanks [@louistrue](https://github.com/louistrue)! - STEP exports keep a property set that was deleted by name and explicitly attached again later in the edit history. This works when the type's `HasPropertySets` or an existing relationship is written again, by position or by name, and when a new relationship attaches the set. Other attachments deleted at the same time stay deleted. Properties written under the same name join the restored set. The TypeScript and Rust writers now agree on these cases. In the TypeScript writer, a property that was renamed into another set also keeps its source record there when the set it came from was deleted and attached again. The Rust writer still refuses renames.
+  
+  A created entity restored from an older payload without a `creationId` now takes its place in the edit history from its only creation record. A payload whose token does not match, whose class differs, or which has several creation records is treated as existing before the history.
+
+- [#15709](https://github.com/LTplus-AG/ifc-lite/pull/15709) [`95d6eab`](https://github.com/LTplus-AG/ifc-lite/commit/95d6eabe28d6be07a35c9274185cf2dd20b6ebf9) Thanks [@louistrue](https://github.com/louistrue)! - After `createPropertySet` or `createQuantitySet` over a set added in the session, `getPropertyValue` and `getQuantityMutation` no longer find the members that the new set replaced, also in a view without a file reader. Lookup and list now agree. The replaced edits are kept, so undo brings them back, and they count again if a reader that is attached later finds the set in the file. In a view without a property reader, `getPropertyMutation` still returns such an edit.
+  
+  Code that reads the sets of the file itself can pass `{ includeReplaced: true }` to `getQuantityMutation` to find these edits. The quantity readers of the parser, the update of wall quantities after a height change, copies of elements and the STEP and Parquet exports do so. If you call `getQuantityMutation` for quantities you read from the file with a view without a quantity reader, pass it too.
+
+- [#15557](https://github.com/LTplus-AG/ifc-lite/pull/15557) [`c5e1a5c`](https://github.com/LTplus-AG/ifc-lite/commit/c5e1a5c580df06d7f09617c6d39c953e71e7a4bc) Thanks [@louistrue](https://github.com/louistrue)! - Document that `"$"` clears optional attributes in programmatic attribute-editing APIs (`setAttribute`, `SET_ATTRIBUTE`, `entity_set_attribute`, `attribute.set`), refuse a lone `"$"` in viewer name/attribute text inputs, and preserve a file's literal `"$"` across edit and undo.
+
+- [#15353](https://github.com/LTplus-AG/ifc-lite/pull/15353) [`115d3a6`](https://github.com/LTplus-AG/ifc-lite/commit/115d3a6fe4fc874308cdd72172d1672548407760) Thanks [@louistrue](https://github.com/louistrue)! - Listing and lookup of a property or quantity set now agree after its set was deleted or replaced. A quantity written after its set was deleted shows in a new set, without the unit it had in the deleted one, and is saved. Deleting a set also forgets the quantities that were added to it. When edits are loaded on a file that lacks a set, an edit that a new set replaced no longer comes back. Attach the file's readers before loading edits.
+  
+  When a set takes the name of one whose last member was moved elsewhere, publishing the rename no longer brings that member back under both names.
+  
+  A published layer now keeps the deletion of a set that was written again afterwards: until now the old members came back in the layer. For such a set `changeSetToOps` returns a `tombstone-component` and then a `set-component`, so apply the ops in the order given. It leaves out edits that were undone, such as the deletion of an element that was restored, and keeps earlier edits of other members when a set that the file has is created again.
+
+- [#15855](https://github.com/LTplus-AG/ifc-lite/pull/15855) [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c) Thanks [@louistrue](https://github.com/louistrue)! - Shared rooms and STEP export keep the latest writable list or explicit clear through Undo, Redo and snapshot restore. A refused edit reports a warning. Visible-only exports use the same list references as full exports.
+
+- [#15772](https://github.com/LTplus-AG/ifc-lite/pull/15772) [`b7f4c1c`](https://github.com/LTplus-AG/ifc-lite/commit/b7f4c1ce993523bd195b85f82e1fe2a7416a31fa) Thanks [@louistrue](https://github.com/louistrue)! - Remove double type casts in WASM diff reference restoration and sparse overlay entity lookups without changing runtime behavior or public APIs.
+
+- [#15887](https://github.com/LTplus-AG/ifc-lite/pull/15887) [`5de5bbc`](https://github.com/LTplus-AG/ifc-lite/commit/5de5bbc7ce25995c148bef339e16bb833912434d) Thanks [@louistrue](https://github.com/louistrue)! - Skip untouched property and quantity sets when listing sparse edits and avoid tracking ordinary edits as rename candidates during replay ([#15259](https://github.com/LTplus-AG/ifc-lite/issues/15259)).
+
+- [#15855](https://github.com/LTplus-AG/ifc-lite/pull/15855) [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c) Thanks [@louistrue](https://github.com/louistrue)! - STEP models opened with on-demand properties now show and export their property sets before the first property edit across the Properties panel (including `IfcSite`/`IfcBuilding` coordinates and metadata), command-palette JSON export, site-context subject/anchor readers, and agent property inspection.
+  
+  The edit view now preserves the individual members of `IfcComplexProperty` and the value types of mixed lists and tables.
+- Updated dependencies [[`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`4d8aabc`](https://github.com/LTplus-AG/ifc-lite/commit/4d8aabc8f9180eec8635a6e44b8a1e893416fd31), [`6f0990e`](https://github.com/LTplus-AG/ifc-lite/commit/6f0990e108c1ae7c56cba14e2cfcfb4b9cb852ce), [`930fd3b`](https://github.com/LTplus-AG/ifc-lite/commit/930fd3b6fd94a51a0c3498942ce46c8f9ff1dd0f), [`5e64e74`](https://github.com/LTplus-AG/ifc-lite/commit/5e64e74b6d3716814addd1672d304261634d2f98), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`aa37d52`](https://github.com/LTplus-AG/ifc-lite/commit/aa37d52970761d57e82e9b76f2c175b12c57d692), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c)]:
+  - @ifc-lite/data@7.6.0
+
+## 6.1.0
+
+### Minor Changes
+
+- [#15448](https://github.com/LTplus-AG/ifc-lite/pull/15448) [`b6d413a`](https://github.com/LTplus-AG/ifc-lite/commit/b6d413ac6a7c4222abfb74ca6b1f5813276a0f39) Thanks [@louistrue](https://github.com/louistrue)! - Copy shared placement records before moving or rotating an element.
+  
+  Real IFC files frequently share a single `(0, 0, 0)` `IfcCartesianPoint`, `IfcDirection`, `IfcAxis2Placement3D`, or `IfcLocalPlacement` across many elements and spatial containers, and duplicating an element also shares `IfcDirection` records between the original and the copy. Moving or rotating one such element previously mutated the shared record in place, silently shifting or turning unrelated elements (and sometimes the site, building, and storeys) in exported IFC files while the live 3D view only moved the selected element.
+  
+  Files exported by earlier versions after moving, repositioning, or rotating elements with shared placement records may contain wrongly moved or turned elements. Comparing exported element placements against the original file (or checking whether `IfcSite`, `IfcBuilding`, or `IfcBuildingStorey` moved from their original coordinates) reveals affected exports.
+  
+  `translateProduct`, `setProductPosition`, `rotateProductYaw`, `resizeRectangleWall`, and the viewer's move, position, rotate, attached-target, and generated-room placement actions now clone any shared `IfcCartesianPoint`, `IfcDirection`, `IfcAxis2Placement3D`, or `IfcLocalPlacement` first in one undoable batch so only the edited element (and its unambiguously owned openings, fillings, and non-spatial parts) moves or rotates.
+
+### Patch Changes
+
+- [#15343](https://github.com/LTplus-AG/ifc-lite/pull/15343) [`a1c70ab`](https://github.com/LTplus-AG/ifc-lite/commit/a1c70ab08e765604feb2a962903ffa844df2897d) Thanks [@louistrue](https://github.com/louistrue)! - STEP export keeps an empty source property or occurrence quantity set when editing a populated namesake. Filling the only source set reuses its identity when ownership permits. A name-wide property-set deletion removes the empty definitions that owner named when the edit was made. The Rust writer also skips undone journal rows. Editing quantities directly owned by a type through Rust is tracked separately in [#15104](https://github.com/LTplus-AG/ifc-lite/issues/15104).
+  
+  Importing a journal after restoring an entity with its original creation token now keeps the creation in journal order. STEP export uses that order when a relationship is created after a property-set deletion.
+- Updated dependencies [[`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3)]:
+  - @ifc-lite/data@7.5.1
+
 ## 6.0.0
 
 ### Major Changes

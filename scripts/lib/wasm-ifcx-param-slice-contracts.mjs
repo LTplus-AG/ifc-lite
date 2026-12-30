@@ -3,13 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 
 const PKG = new URL('../../packages/wasm/pkg-ifcx-param/', import.meta.url);
 const WASM = new URL('ifc-lite-ifcx-param_bg.wasm', PKG);
 // A prebuilt tarball older than this payload ships no `./ifcx-param`; skip rather than fail the whole suite.
 const BUILT = existsSync(WASM);
-const { evaluateIfcxParamSlice, initSync } = BUILT ? await import(new URL('ifc-lite-ifcx-param.js', PKG)) : {};
+const { evaluateIfcxParamSlice, IfcxParamFile, initSync } = BUILT ? await import(new URL('ifc-lite-ifcx-param.js', PKG)) : {};
 
 export function runIfcxParamSliceContracts(test, skip) {
   if (!BUILT) {
@@ -105,6 +106,11 @@ export function runIfcxParamSliceContracts(test, skip) {
     const plain = evaluateIfcxParamSlice(basin, basinValues, []);
     assert.equal(plain.status, 'ok', plain.message);
     assert.deepEqual(plain.children.map(child => child.name), ['Body']);
+    // ifcx-param#95: the handle declares no envelopes, so requesting Clearance
+    // leaves it with the same effective profile as a Body-only basin.
+    assert.match(plain.bakeProfileDigest, /^sha256-[a-f0-9]{64}$/);
+    assert.equal(evaluate({}, ['Clearance']).bakeProfileDigest, plain.bakeProfileDigest);
+    assert.notEqual(clearance.bakeProfileDigest, plain.bakeProfileDigest);
   });
 
   test('#13035 a difference is baked by the ifc-lite kernel to the native pin', () => {
@@ -112,5 +118,45 @@ export function runIfcxParamSliceContracts(test, skip) {
     const result = evaluateIfcxParamSlice(plate, '{}', ['Body']);
     assert.equal(result.status, 'ok', result.message);
     assert.equal(result.children[0].outputDigest, 'sha256-6a1297d2f5017040e204d22bfba2e4b000c588602faa1d9e633c01fb24a750ca');
+  });
+
+  test('ifcx-param#34 the occurrences of a file evaluate from their nodes and the documents it embeds', () => {
+    const { data } = JSON.parse(readFileSync(new URL('../../tests/vectors/ifcx-param/catalog-products.ifcx', import.meta.url), 'utf8'));
+    const documents = data.flatMap(({ attributes }) => attributes['ifcxparam::definition'] ?? []);
+    const nodeOf = new Map(data.map(node => [node.path, node]));
+    const own = ({ attributes, inherits = {} }) => ({ inherits, attributes: Object.fromEntries(
+      Object.entries(attributes).filter(([key]) => !key.startsWith('usd::') && key !== 'ifcxparam::derived')) });
+    const evaluate = (file, occurrence, change = {}) => {
+      const type = nodeOf.get(Object.values(occurrence.inherits)[0]);
+      const changed = own(type);
+      Object.assign(changed.attributes, change);
+      return file.evaluate(type.attributes['ifcxparam::ref'].digest, occurrence.path,
+        JSON.stringify({ [occurrence.path]: own(occurrence), [type.path]: changed }), ['Body', 'Clearance']);
+    };
+    const occurrences = data.filter(node => node.attributes['ifcxparam::derived']).sort((a, b) => a.path < b.path ? -1 : 1);
+    assert.equal(occurrences.length, 4);
+    const file = new IfcxParamFile(documents, []);
+    for (const occurrence of occurrences) {
+      const result = evaluate(file, occurrence);
+      assert.equal(result.status, 'ok', result.message);
+      const stamp = occurrence.attributes['ifcxparam::derived'];
+      assert.equal(result.sourceHash, stamp.sourceHash);
+      assert.equal(result.bakeProfileDigest, stamp.bakeProfileDigest);
+      assert.deepEqual(result.children.map(child => child.name).sort(), Object.keys(stamp.outputDigest).sort());
+    }
+    const basin = occurrences.find(node => nodeOf.get(Object.values(node.inherits)[0]).attributes['ifcxparam::row'] === 'B600');
+    const width = 'ifcxparam::value::org.example::sanitary.wall-basin::width';
+    const other = evaluate(file, basin, { [width]: 0.61 });
+    assert.equal(other.status, 'evaluation-error');
+    assert.match(other.code, /^row(Mismatch|NoMatch)$/);
+    assert.equal(evaluate(file, basin, { [width]: '0.6' }).code, 'valueType');
+    file.free();
+
+    // Without the documents the pins of the nodes lead nowhere.
+    const digest = `sha256-${createHash('sha256').update(documents[0]).digest('hex')}`;
+    const empty = new IfcxParamFile([], []);
+    const missing = empty.evaluate(digest, basin.path, '{}', []);
+    assert.deepEqual([missing.status, missing.code], ['load-error', 'unresolved']);
+    empty.free();
   });
 }

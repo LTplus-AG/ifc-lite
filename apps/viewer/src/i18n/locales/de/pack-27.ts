@@ -271,6 +271,10 @@ export const pack27De = {
     one: '„{name}“: {count} Typdefinition konnte nicht gelesen werden, daher wurde ihre Typgeometrie ausgelassen.',
     other: '„{name}“: {count} Typdefinitionen konnten nicht gelesen werden, daher wurde ihre Typgeometrie ausgelassen.',
   },
+  "loadReportPanel.unreadableLength": "Die Längeneinheit in „{name}“ kann nicht gelesen werden. Die 3D-Geometrie wird nicht angezeigt. Eigenschaften und Hierarchie bleiben verfügbar.",
+  "loadReportPanel.invalidLengthFactor": "Der Umrechnungsfaktor für Längen in „{name}“ ist ungültig. Die 3D-Geometrie wird nicht angezeigt. Eigenschaften und Hierarchie bleiben verfügbar.",
+  "loadReportPanel.refusedLength": "Die Längeneinheit in „{name}“ ist unlesbar oder ihr Umrechnungsfaktor ist ungültig. Die 3D-Geometrie wird nicht angezeigt. Eigenschaften und Hierarchie bleiben verfügbar.",
+  "loadReportPanel.unreadableProjectLength": "Die Längeneinheit für Projekt #{id} in „{name}“ kann nicht gelesen werden. Maße vor der Verwendung des Modells prüfen.",
   'loadReportPanel.mixedLengthUnits':
     '„{name}“ enthält Projekte mit verschiedenen Längeneinheiten ({units}). Die 3D-Ansicht zeichnet alles in einer Einheit ({drawn}). Objekte aus Projekten mit einer anderen Einheit können daher die falsche Größe und Lage haben. Einzeln geöffnet werden die Quelldateien richtig dargestellt.',
   'loadReportPanel.mixedAngleUnits':

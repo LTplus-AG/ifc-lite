@@ -20,7 +20,7 @@ import { resolve } from '@/i18n/registry';
 import { markMapWebglUnsupported, resetMapWebglSupportForTests } from '@/lib/geo/map-webgl-support';
 import { useViewerStore } from '@/store';
 import { cleanup, click, press, render, settle, type, waitFor } from '@/test/render.js';
-import { seedGeorefModel } from '@/test/georef-check-fixture.js';
+import { georefCheckFixture, seedGeorefModel } from '@/test/georef-check-fixture.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { stubTerrainTiles } from '@/test/terrain-tiles.js';
 
@@ -48,6 +48,7 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
 const { GeoreferencingPanel } = await import('./GeoreferencingPanel');
 const { withGeorefMutationRuntime } = await import('./georef-authoring');
 const { default: GeorefSiteSection } = await import('./georef-site-section');
+const { default: GeorefDiagnosisSection } = await import('./georef-diagnosis-section');
 hooks.deregister();
 
 async function arrive() {
@@ -538,4 +539,17 @@ it('a georeference panel edit reports an error when the authoring runtime fails 
   await failToLoad();
   assert.deepEqual(messages(), [NOT_SAVED]);
   assert.equal(useViewerStore.getState().georefMutations.size, 0);
+});
+
+it('a diagnosis fix that waited outside Edit mode enters it once the runtime is there (#15363)', async () => {
+  seedGeorefModel(await georefCheckFixture('height-in-millimetres'));
+  useViewerStore.setState({ editEnabled: false, workspaceMode: 'view' });
+  const ui = render(<GeorefDiagnosisSection modelId="m" editable shownInPanel={{ doubleGeoref: false, scaleMismatch: false }} />);
+  await waitFor(() => /1 warning/.test(ui.textContent ?? ''), 'the check finishes');
+  await choose(resolve('properties.georef.check.heading'));
+  await choose(resolve('properties.georef.check.applyFix'));
+  assertUntouched();
+  await arrive();
+  assert.equal(useViewerStore.getState().georefMutations.get('m')?.mapConversion?.orthogonalHeight, 540);
+  assert.equal(useViewerStore.getState().workspaceMode, 'model');
 });

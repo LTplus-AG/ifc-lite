@@ -10,14 +10,14 @@
 //! every face there ends in a triangle lower than the source cleanup keeps.
 //! The cleanup drops those triangles but cannot always split the neighbour at
 //! the dropped point, so a closed result came out open. Keeping them is no
-//! answer either: the winding pass merges points at 10 µm, and a row of such
-//! points then repeats edges.
+//! answer either: placement can round nearby points together, leaving
+//! repeated edges.
 //!
 //! Moving the redundant point onto its neighbour removes both triangles on the
 //! edge between them and leaves the surface where it was. It runs only on a
 //! closed result that the cleanup would open, there only on the connected parts
 //! that open, and is kept only if the result then stays closed through the
-//! cleanup and at the winding pass's merge.
+//! cleanup and a separate coarse-grid closure check.
 
 use crate::exact_topology::strict_closed_mesh;
 use crate::kernel::mesh_bridge::SNAP_GRID;
@@ -25,15 +25,15 @@ use crate::math::v3;
 use crate::mesh_check::{signed_volume, surface_area, Degenerate, EdgeLedger, VertexKey};
 use crate::union_find::UnionFind;
 use crate::Mesh;
+use ifc_lite_core::{DecodedEntity, IfcType};
 use rustc_hash::FxHashMap;
 
 /// Edges up to this length are folded even when no triangle on them is thin,
 /// because their ends can still become one point later. Between 512 m and the
 /// 1 km rebase threshold a stored f32 steps by 61 µm, so two points nearer
-/// than 106 µm (its cell diagonal) can meet at placement. The winding pass's
-/// 10 µm cells are well inside that.
+/// than 106 µm (its cell diagonal) can meet at placement.
 const MERGE_REACH: f64 = 1.1e-4;
-/// Cells per metre of the winding pass's grid (`mesh_orient`'s `WELD_SCALE`).
+/// Cells per metre for the historical 10 µm closure check on folded results.
 const WINDING_CELLS: f64 = 1.0e5;
 /// How far folding may move the surface in total: half the height below which
 /// the cleanup already treats a triangle as nothing.
@@ -52,6 +52,11 @@ type Corner = [Point; 3];
 /// tried in this order, so no choice depends on the order of the triangles or on
 /// their start corners.
 type Edge = [Point; 3];
+
+/// Whether `item` is meshed by a boolean, so its result can hold such points.
+pub(crate) fn is_boolean(item: &DecodedEntity) -> bool {
+    item.ifc_type.is_subtype_of(IfcType::IfcBooleanResult) || item.ifc_type == IfcType::IfcCsgSolid
+}
 
 /// Fold redundant points of `mesh` (metres) if the source cleanup would
 /// otherwise open it. Leaves every other mesh bit for bit as it was.
@@ -109,7 +114,7 @@ fn fold_within(mesh: &mut Mesh, mut steps: usize) {
 #[inline(never)]
 fn cleaned(mesh: &Mesh) -> Mesh {
     let mut cleaned = mesh.clone();
-    cleaned.clean_degenerate_watertight();
+    cleaned.clean_degenerate_by_splits();
     cleaned
 }
 

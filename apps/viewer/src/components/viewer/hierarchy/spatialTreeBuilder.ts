@@ -12,11 +12,11 @@
 
 import {
   isSpaceLikeSpatialType,
-  isStoreyLikeSpatialType,
   type SpatialNode,
 } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { FederatedModel } from '@/store';
+import { effectiveSpatialMembersReader } from '@/lib/effective-spatial-members';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { effectiveEntityCount } from '@/lib/effective-entity-count';
 import { overlayViewFor, type TreeOverlay } from './treeOverlay.js';
@@ -44,7 +44,7 @@ function buildSpatialNodes(
   dataStore: IfcDataStore,
   depth: number,
   parentNodeId: string,
-  stopAtBuilding: boolean,
+  stopAtStorey: boolean,
   idOffset: number,
   expandedNodes: ExpansionLookup,
   nodes: TreeNode[],
@@ -53,17 +53,17 @@ function buildSpatialNodes(
   hasShape: ((id: number) => boolean) | null = null,
   displayElevationOf: StoreyDisplayElevation | null = null,
   view: ElementRowView = null,
+  // Resolve edited relationships once for this model and synchronous tree build.
+  membersOf = effectiveSpatialMembersReader(dataStore, view),
 ): void {
   const nodeId = `${parentNodeId}-${spatialNode.expressId}`;
   const nodeType = getNodeType(spatialNode.type);
-  const isNodeExpanded = expandedNodes.has(nodeId);
+  // Models exposes each floor separately for Solo. Its elements already have
+  // rows in Building Storeys, so don't emit a second tree with duplicate IDs.
+  const floorLeaf = stopAtStorey && nodeType === 'IfcBuildingStorey';
+  const isNodeExpanded = !floorLeaf && expandedNodes.has(nodeId);
 
-  // Skip storeys in multi-model mode (they're shown in unified list)
-  if (stopAtBuilding && nodeType === 'IfcBuildingStorey') {
-    return;
-  }
-
-  const elements = getSpatialNodeElements(spatialNode, dataStore, nodeType, descendantSpaceCache, view);
+  const elements = getSpatialNodeElements(spatialNode, dataStore, nodeType, descendantSpaceCache, view, membersOf);
   const hasDirectElements = elements.length > 0;
   // The badge answers "how many objects are on this storey"; the rows below
   // still list everything it contains, so an annotation or a shapeless element
@@ -89,14 +89,7 @@ function buildSpatialNodes(
       ? spatialNode.longName
       : undefined;
 
-  // Check if has children
-  // In stopAtBuilding mode, buildings have no children (storeys shown separately)
-  const hasNonStoreyChildren = spatialNode.children?.some(
-    (c: SpatialNode) => !isStoreyLikeSpatialType(c.type)
-  );
-  const hasChildren = stopAtBuilding
-    ? Boolean(hasNonStoreyChildren || hasDirectElements)
-    : (spatialNode.children?.length > 0) || hasDirectElements;
+  const hasChildren = !floorLeaf && (spatialNode.children?.length > 0 || hasDirectElements);
 
   nodes.push({
     id: nodeId,
@@ -143,7 +136,7 @@ function buildSpatialNodes(
         dataStore,
         depth + 1,
         nodeId,
-        stopAtBuilding,
+        stopAtStorey,
         idOffset,
         expandedNodes,
         nodes,
@@ -152,6 +145,7 @@ function buildSpatialNodes(
         hasShape,
         displayElevationOf,
         view,
+        membersOf,
       );
     }
 
@@ -293,7 +287,7 @@ export function buildTreeData(
       isVisible: true,
     });
 
-    // 3. Add each model with Project -> Site -> Building (NO storeys)
+    // 3. Add each model with Project -> Site -> Building -> Storey
     for (const [modelId, model] of models) {
       const modelNodeId = `model-${modelId}`;
       const isModelExpanded = expandedNodes.has(modelNodeId);
@@ -314,7 +308,7 @@ export function buildTreeData(
         elementCount: effectiveEntityCount(model.ifcDataStore, overlayViewFor(overlay, modelId)),
       });
 
-      // If expanded, show Project -> Site -> Building (stop at building, no storeys)
+      // Keep the model-specific path even when the floor also belongs to a unified row.
       if (isModelExpanded && model.ifcDataStore?.spatialHierarchy?.project) {
         const descendantSpaceCache = new Map<number, Set<number>>();
         const view = overlayViewFor(overlay, modelId);
@@ -325,7 +319,7 @@ export function buildTreeData(
           model.ifcDataStore,
           1,
           modelNodeId,
-          true,  // stopAtBuilding = true
+          true,  // stopAtStorey = true
           model.idOffset ?? 0,
           expandedNodes,
           nodes,
@@ -350,7 +344,7 @@ export function buildTreeData(
         model.ifcDataStore,
         0,
         'root',
-        false,  // stopAtBuilding = false (show full hierarchy)
+        false,  // stopAtStorey = false (show full hierarchy)
         model.idOffset ?? 0,
         expandedNodes,
         nodes,

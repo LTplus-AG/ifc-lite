@@ -2,7 +2,7 @@
 /* eslint-disable */
 
 export type IfcxParamSliceResult =
-| { status: 'ok'; sourceHash: string; records: Record<string, unknown>; children: IfcxParamBakedChild[] }
+| { status: 'ok'; sourceHash: string; bakeProfileDigest: string; records: Record<string, unknown>; children: IfcxParamBakedChild[] }
 | { status: 'load-error' | 'evaluation-error'; message: string; code?: string; path?: string; at?: string }
 | { status: 'pending'; message: string; path: string };
 
@@ -18,7 +18,30 @@ export interface IfcxParamBakedChild {
 
 
 /**
- * Evaluate an ifcx-param 0.5.0 slice definition and bake the requested representations.
+ * One IFCX file whose parametric occurrences are evaluated. Each definition is loaded and each
+ * catalog package read once. Evaluate the occurrences in the order of their paths by UTF-16 code
+ * units: once a per-file limit is exceeded, that occurrence and every later one are `pending`.
+ */
+export class IfcxParamFile {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Evaluates and bakes the occurrence at `path`. `definition_digest` is the digest its composed
+     * `ifcxparam::ref` pins. `nodes_json` is an object with the occurrence and every node its
+     * `inherits` edges reach, by path, each `{"attributes": {…}, "inherits": {…}}` with the
+     * attributes and edges the node has itself.
+     */
+    evaluate(definition_digest: string, path: string, nodes_json: string, profile: string[]): IfcxParamSliceResult;
+    /**
+     * `documents` are the canonical definitions and data packages the file embeds, and `meshes` its
+     * supplied meshes, each the string the file stores. A text is found under the digest of its
+     * bytes only. Every mesh given is on the pin list.
+     */
+    constructor(documents: string[], meshes: string[]);
+}
+
+/**
+ * Evaluate an ifcx-param 0.6.0 slice definition and bake the requested representations.
  * `valuesJson` is an object of stored input values. Mesh buffers are owned by JS and
  * contain flat XYZ coordinates in the occurrence frame and flat triangle indices.
  */
@@ -28,7 +51,10 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly __wbg_ifcxparamfile_free: (a: number, b: number) => void;
     readonly evaluateIfcxParamSlice: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly ifcxparamfile_evaluate: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
+    readonly ifcxparamfile_new: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_export: (a: number, b: number) => number;
     readonly __wbindgen_export2: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_export3: (a: number, b: number, c: number) => void;

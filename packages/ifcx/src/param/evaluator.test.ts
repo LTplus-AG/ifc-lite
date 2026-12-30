@@ -19,7 +19,7 @@ const widthKey = 'ifcxparam::value::org.example::test.block::width';
 const stamp = {
   inputsHash: digest(`{"attributes":{"ifcxparam::ref":${JSON.stringify(pin)},"${widthKey}":1},"v":"ifcx-param-inputs/1"}`),
   sourceHash: digest('source at width 1'),
-  evaluator: 'fixture',
+  evaluator: 'fixture@1.0.0',
 };
 const triangle = { points: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2] };
 
@@ -84,7 +84,7 @@ const evaluate: Evaluator['evaluate'] = async request => {
   assert.deepEqual(input, { width: 2 });
   assert.equal(request.definitionJson, definitionJson);
   assert.equal(request.definitionDigest, pin.digest);
-  assert.deepEqual(request.profile, ['Body', 'Clearance']);
+  assert.deepEqual(request.profile, ['Body']);
   assert.equal(request.occurrence.node.path, 'changed');
   return {
     status: 'ok',
@@ -251,4 +251,14 @@ it('#13035 diagnoses malformed evaluator results and keeps the baked edge', asyn
   assert.deepEqual(diagnostics.filter(d => d.code !== 'unverified'), Array(2).fill({
     path: 'changed', status: 'failed', message: 'Invalid IFCX evaluator result',
   }));
+});
+
+it('ifcx-param#95 keeps the stored geometry when the evaluator used another profile', async () => {
+  for (const sourceHash of [stamp.sourceHash, digest('changed')]) {
+    const model = await parseIfcx(base(2), { evaluator: { evaluate: async request => ({
+      ...await evaluate(request), sourceHash, bakeProfileDigest: digest('another profile'),
+    }) } });
+    assert.deepEqual(meshWidths(model, 'changed'), [1, 3]);
+    assert.deepEqual(model.paramDiagnostics?.filter(d => d.path === 'changed').map(d => [d.status, d.code]), [['failed', 'profile']]);
+  }
 });

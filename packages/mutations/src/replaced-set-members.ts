@@ -12,17 +12,20 @@
  * members, and all of them stay.
  */
 
+import type { PropertySet } from '@ifc-lite/data';
+import { isBaseSetMasked } from './deleted-set-records.js';
 import { isReadOnly } from './detached-sets.js';
 import type { PropertyOverlayContext } from './property-overlay-ops.js';
 import type { QuantityOverlayContext } from './quantity-overlay-ops.js';
 import { overlayRowKey } from './overlay-row-key.js';
 
-export function dropReplacedProperties(ctx: PropertyOverlayContext, entityId: number, psetName: string): void {
+export function dropReplacedProperties(ctx: PropertyOverlayContext, entityId: number, psetName: string, preloadedBaseSets?: PropertySet[]): void {
   const replaced = ctx.newPsets.get(entityId)?.get(psetName);
   if (!replaced || !ctx.hasPropertyBase()) return;
   // A read-only set stands beside an ordinary one of its name.
-  const inFile = ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName && !isReadOnly('property', set));
-  if (inFile.length && !ctx.deletedPsets.has(`${entityId}:${psetName}`)) return;
+  const baseSets = preloadedBaseSets ?? ctx.getBasePropertiesForEntity(entityId, name => name === psetName);
+  const inFile = baseSets.filter(set => set.name === psetName && !isReadOnly('property', set));
+  if (inFile.some(set => !isBaseSetMasked(ctx.deletedPsets, ctx.deletedPsetRecords, entityId, set))) return;
   for (const { name } of replaced.properties) {
     const key = overlayRowKey(entityId, psetName, name);
     const row = ctx.propertyMutations.get(key);
@@ -31,7 +34,8 @@ export function dropReplacedProperties(ctx: PropertyOverlayContext, entityId: nu
     const { renameRemoval, removedId, removedIds, deleteAll } = row;
     const hides = renameRemoval !== undefined || removedId !== undefined || removedIds !== undefined || deleteAll === true;
     // As `deletePropertySet` left it: a member of the file's deleted set stays deleted.
-    if (hides || inFile.some(set => set.properties.some(property => property.name === name))) {
+    const boundDelete = ctx.deletedPsetRecords?.get(entityId)?.has(psetName) === true;
+    if (hides || (!boundDelete && inFile.some(set => set.properties.some(property => property.name === name)))) {
       ctx.setPropertyMutation(entityId, key, {
         operation: 'DELETE', ...(renameRemoval && { renameRemoval }), ...(removedId !== undefined && { removedId }),
         ...(removedIds && { removedIds }), ...(deleteAll && { deleteAll }),
@@ -44,10 +48,11 @@ export function dropReplacedQuantities(ctx: QuantityOverlayContext, entityId: nu
   const replaced = ctx.newQsets.get(entityId)?.get(qsetName);
   if (!replaced || !ctx.hasQuantityBase()) return;
   const inFile = ctx.getBaseQuantitiesForEntity(entityId).filter(set => set.name === qsetName);
-  if (inFile.length && !ctx.deletedQsets.has(`${entityId}:${qsetName}`)) return;
+  if (inFile.some(set => !isBaseSetMasked(ctx.deletedQsets, ctx.deletedQsetRecords, entityId, set))) return;
   for (const { name } of replaced.quantities) {
     const key = overlayRowKey(entityId, qsetName, name);
-    if (inFile.some(set => set.quantities.some(quantity => quantity.name === name))) ctx.setQuantityMutation(entityId, key, { operation: 'DELETE' }, [qsetName, name]);
+    const boundDelete = ctx.deletedQsetRecords?.get(entityId)?.has(qsetName) === true;
+    if (!boundDelete && inFile.some(set => set.quantities.some(quantity => quantity.name === name))) ctx.setQuantityMutation(entityId, key, { operation: 'DELETE' }, [qsetName, name]);
     else ctx.deleteQuantityMutation(entityId, key);
   }
 }

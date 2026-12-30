@@ -19,6 +19,7 @@ import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { keepDeletion } from './blind-property-edits.js';
 import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import { historyBefore, historyForEntity, historyForMember, historyRow, liveHistoryAfter, replaceHistoryRow } from './indexed-mutation-history.js';
+import { withLaterSets } from './later-sets.js';
 import { effectiveNamedScale, validatePropertyUnitMarks } from './property-replay.js';
 import { carriedByName, namedChoice, reconcilePredefinedRemoval, replacedChoice, restoreCarriedChoice } from './predefined-type.js';
 import { readQuantitiesForEntity } from './quantity-overlay-ops.js';
@@ -185,13 +186,17 @@ function settleReplay<T>(
 /** Run a write that is not recorded, and mark the edits it undoes or redoes. One that `forgets` removes all rows of the set, one that
  * `completes` puts back the state after an edit of the whole set that is in effect, so only later edits of its members can be undone. */
 export function writeUnrecorded<T>(context: () => Overlay, entityId: number, scope: JournalScope, write: () => T, special?: 'forgets' | 'completes' | 'explicit-retype'): T {
-  const [kind, name, member] = scope, current = context(), shown = new Map<string, State>();
+  const [kind, name, member] = scope, shown = new Map<string, State>();
+  /** An edit of one member is one of the sets that show: not of those deleted before (`later-sets.ts`). */
+  const shownNow = () => kind === 'property' && member !== undefined ? withLaterSets(context(), entityId, name) : context();
+  const current = shownNow(), since = current.later?.get(name)?.since;
   const layout = kind === 'attribute' ? current.attributeLayout(entityId) : undefined;
   const target = layout ? attributeScope(name, layout) : scope;
   const isPredefinedAttr = kind === 'attribute'
     && (name === 'PredefinedType' || (name.startsWith('@') && layout?.[Number(name.slice(1))] === 'PredefinedType'));
   const hadNamed = isPredefinedAttr && current.attributeMutations.has(attributeKey(entityId, 'PredefinedType'));
-  const rows = recordsOf(current.mutationHistory, entityId, target, special === 'forgets', layout);
+  const recorded = recordsOf(current.mutationHistory, entityId, target, special === 'forgets', layout);
+  const rows = since ? recorded.slice(recorded.findIndex(({ id }) => id === since.id) + 1) : recorded;
   const whole = rows.some(row => row.setOverlay !== undefined);
   let base: PropertySet[] | undefined, quantities: QuantitySet[] | undefined, baseQuantities: QuantitySet[] | undefined;
   const overlay: Overlay = { ...current, shown,
@@ -230,6 +235,7 @@ export function writeUnrecorded<T>(context: () => Overlay, entityId: number, sco
   const result = write();
   shown.clear();
   base = quantities = baseQuantities = undefined;
+  if (since) ({ propertyMutations: overlay.propertyMutations, propertyKeysByEntity: overlay.propertyKeysByEntity } = shownNow());
 
   const mark = (rows: Edit[], undone: boolean) => {
     for (const { row } of rows) setMark(overlay.mutationHistory, row, undone);

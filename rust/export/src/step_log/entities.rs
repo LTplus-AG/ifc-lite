@@ -95,6 +95,8 @@ impl Overlay {
         self.new_qsets.remove(&id);
         self.deleted_psets.retain(|(e, _)| *e != id);
         self.deleted_qsets.retain(|(e, _)| *e != id);
+        self.deleted_pset_records.remove(&id);
+        self.deleted_qset_records.remove(&id);
         self.history.retain(|t| t.entity != id);
     }
 

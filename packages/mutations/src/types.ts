@@ -117,6 +117,7 @@ export type SetOverlaySnapshot = {
   masked: boolean; // A base set of this name is masked by a whole-set deletion.
   detachedGlobalIds?: string[];
   detachedRecords?: Array<[globalId: string, expressId: number]>;
+  deletedRecordIds?: number[];
   /** All `entries` belong to this set. Without it, an earlier version wrote the record: some may be rows of `Q:Extra` rather than `Q`. */
   ownRows?: true;
   otherSets?: Array<[key: string, row: QuantityMutation]>; // Those that such a version knew of (#14841).
@@ -165,6 +166,8 @@ export interface PropertyMutation {
   removedIds?: number[];
   /** Plain delete at a key, carried onto subsequent SET rows (including a move into a plainly deleted slot): hides every base member at the key; any removed ids are preserved. */
   deleteAll?: true;
+  /** A deletion from a set attached after its name was deleted (`later-sets.ts`), unlike the rows of that deletion (#15377). */
+  laterSet?: true;
   /** Marks a rename/move destination independently of native provenance, protecting its key from colon collisions. */
   renameDestination?: true; blindRename?: true; blindFrom?: readonly [string, string]; blindDetached?: readonly string[];
   /** Original path and effective row. Edited values reuse source metadata, never the old value. */

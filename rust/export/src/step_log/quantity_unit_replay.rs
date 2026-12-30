@@ -235,7 +235,7 @@ fn previous_edit<'a>(
         s.source.is_some_and(|id| {
             o.renames(id)
                 && s.quantities.iter().any(|q| q.name == name)
-                && !o.deleted_qsets.contains(&(e, s.name.clone()))
+                && !o.is_qset_deleted(e, &s.name, s.source)
                 && base.live(o, id).is_some_and(|(_, attrs)| attrs.get(slot).and_then(|v| v.as_str()) == Some(set))
                 && base.still_has_qset(o, e, &QSet { name: set.to_string(), source: s.source, quantities: Vec::new() })
         })
@@ -254,11 +254,11 @@ pub(super) fn apply_quantity_mutation(
     m: &LogMutation,
 ) -> Result<(), String> {
     let e = m.entity_id;
-    let sets = if o.deleted_qsets.contains(&(e, set.to_string())) {
-        Vec::new()
-    } else {
-        base.unit_qsets(e)
-    };
+    let sets: Vec<_> = base
+        .unit_qsets(e)
+        .into_iter()
+        .filter(|s| !o.is_qset_deleted(e, &s.name, s.source))
+        .collect();
     // A set the type object lost has no kind or unit left to give (#15104).
     let mut attached = sets.clone();
     attached.retain(|s| s.name == set && base.still_has_qset(o, e, s));

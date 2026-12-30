@@ -64,6 +64,27 @@ describe('mutation overlay federation publication', () => {
     assert.equal(registry.toGlobalId('editable', 102), 102, 'the removed record kept its id');
   });
 
+  it('resolves what a rebuilt shared model holds past the end it was joined with (#14874)', () => {
+    const registry = new FederationRegistry();
+    registry.registerModel('room', 5);
+    const models = new Map([['room', { maxExpressId: 16 }]]);
+    const views = new Map([['room', { getNewEntity: (id: number) => id === 6 || id === 17 ? { expressId: id } : null }]]);
+
+    assert.equal(toPublishedGlobalId(registry, models, views, 'room', 6), 6, 'a record that an undo brought back');
+    assert.equal(toPublishedGlobalId(registry, models, new Map(), 'room', 9), 9, 'an element of the rebuilt model');
+    assert.equal(toPublishedGlobalId(registry, models, views, 'room', 17), 17, 'a record added since');
+    assert.throws(() => toPublishedGlobalId(registry, models, views, 'room', 18), /not published/);
+  });
+
+  it('does not resolve the rest of a source that is still being published (#14874)', () => {
+    const registry = new FederationRegistry();
+    registry.reserveModel('loading', 100);
+    registry.publishRange('loading', 0, 50);
+    const models = new Map([['loading', { maxExpressId: 100 }]]);
+    assert.throws(() => toPublishedGlobalId(registry, models, new Map(), 'loading', 60), /not published/);
+    assert.equal(registry.getGlobalIdRange('loading')?.end, 50);
+  });
+
   it('previews a detached contiguous creation batch without publishing it (#4308)', () => {
     const registry = new FederationRegistry();
     registry.registerModel('editable', 100);

@@ -8,6 +8,7 @@
 import { copyOrder } from './list-edit-order.js';
 import { beforeChoice, clearClassChoice, recordClass, supersededSlot } from './predefined-type.js';
 import type { DetachedSets } from './detached-sets.js';
+import { restoreStashedDeletedSetRecords, stashDeletedSetRecords, type DeletedSetRecords } from './deleted-set-records.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { readEntitySnapshot } from './entity-read-barrier.js';
 import { bumpHistoryRewrites, entityHistoryAnchors, historyRewriteCount, purgeEntityHistory, restoreEntityHistory } from './indexed-mutation-history.js';
@@ -30,9 +31,9 @@ export interface EntityOverlayStateRefs {
   quantityKeysByEntity: Map<number, Set<string>>;
   attributeKeysByEntity: Map<number, Set<string>>;
   detachedSets: DetachedSets;
-  deletedPsets: Set<string>;
+  deletedPsets: Set<string>; deletedPsetRecords?: DeletedSetRecords;
   blindPropertyEntities: Set<number>;
-  deletedQsets: Set<string>;
+  deletedQsets: Set<string>; deletedQsetRecords?: DeletedSetRecords;
   newPsets: Map<number, Map<string, PropertySet>>;
   newQsets: Map<number, Map<string, QuantitySet>>;
   attributeMutations: Map<string, AttributeMutation>;
@@ -152,8 +153,8 @@ function stashAndPurgeEntityOverlay(ctx: EntityOverlayStateRefs, expressId: numb
     newPsets: null,
     newQsets: null,
     detachedSets: ctx.detachedSets.get(expressId),
-    deletedPsetKeys: [],
-    deletedQsetKeys: [],
+    deletedPsetKeys: [], deletedPsetRecords: ctx.deletedPsetRecords && stashDeletedSetRecords(ctx.deletedPsetRecords, expressId),
+    deletedQsetKeys: [], deletedQsetRecords: ctx.deletedQsetRecords && stashDeletedSetRecords(ctx.deletedQsetRecords, expressId),
     historyEntries: [],
   };
 
@@ -247,10 +248,11 @@ function unstashEntityOverlay(ctx: EntityOverlayStateRefs, expressId: number): v
   if (stash.detachedSets) ctx.detachedSets.set(expressId, stash.detachedSets);
   if (stash.newPsets) ctx.newPsets.set(expressId, stash.newPsets);
   if (stash.newQsets) ctx.newQsets.set(expressId, stash.newQsets);
-  for (const key of stash.deletedPsetKeys) ctx.deletedPsets.add(key);
-  for (const key of stash.deletedQsetKeys) ctx.deletedQsets.add(key);
+  for (const key of stash.deletedPsetKeys) ctx.deletedPsets.add(key); if (ctx.deletedPsetRecords) restoreStashedDeletedSetRecords(ctx.deletedPsetRecords, expressId, stash.deletedPsetRecords);
+  for (const key of stash.deletedQsetKeys) ctx.deletedQsets.add(key); if (ctx.deletedQsetRecords) restoreStashedDeletedSetRecords(ctx.deletedQsetRecords, expressId, stash.deletedQsetRecords);
 
-  restoreEntityHistory(ctx.mutationHistory, expressId, stash.historyEntries);
+  const link = stash.createdEntity?.type.toUpperCase() === 'IFCRELDEFINESBYPROPERTIES';
+  restoreEntityHistory(ctx.mutationHistory, expressId, stash.historyEntries, link ? stash.historyAnchors : undefined);
   bumpHistoryRewrites(ctx.mutationHistory, historyRewriteCount(ctx.mutationHistory) + 1);
 }
 
@@ -261,7 +263,7 @@ export function hasEntityOverlayChanges(ctx: EntityOverlayStateRefs, entityId: n
   if (ctx.quantityKeysByEntity.has(entityId)) return true;
   if (ctx.positionalAttrMutations.has(entityId)) return true;
   if (ctx.typeMutations.has(entityId)) return true;
-  if (ctx.detachedSets.has(entityId)) return true;
+  if (ctx.detachedSets.has(entityId) || ctx.deletedPsetRecords?.has(entityId) || ctx.deletedQsetRecords?.has(entityId)) return true;
   if (ctx.newPsets.has(entityId)) return true;
   if (ctx.newQsets.has(entityId)) return true;
   if (ctx.newEntities.has(entityId)) return true;
@@ -292,9 +294,8 @@ export function clearAllOverlayState(ctx: EntityOverlayStateRefs): void {
   ctx.attributeMutations.clear();
   ctx.attributeKeysByEntity.clear();
   ctx.detachedSets.clear();
-  ctx.deletedPsets.clear();
-  ctx.blindPropertyEntities.clear();
-  ctx.deletedQsets.clear();
+  ctx.deletedPsets.clear(); ctx.deletedPsetRecords?.clear(); ctx.blindPropertyEntities.clear();
+  ctx.deletedQsets.clear(); ctx.deletedQsetRecords?.clear();
   ctx.newPsets.clear();
   ctx.newQsets.clear();
   ctx.positionalAttrMutations.clear();

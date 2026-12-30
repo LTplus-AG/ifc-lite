@@ -91,6 +91,14 @@ const TEXT = {
   georefFactorsOnUnscaled: () => `Cannot write FactorX/FactorY/FactorZ onto an existing IfcMapConversion: they exist only on IfcMapConversionScaled, and this edit does not change the class. ${FACTORS_NOT_WRITTEN}`,
   georefScaledUndeclared: ({ schema }: { schema: string }) => `Cannot write IfcMapConversionScaled into a file declaring FILE_SCHEMA ${schema}: that schema does not declare it (only IFC4X3 / IFC4X3_ADD2 do). FactorX/FactorY/FactorZ were not written, and the IfcMapConversion was written without them.`,
   georefMapUnit: ({ unit }: { unit: string }) => `Cannot express map unit ${JSON.stringify(unit)} as an IfcNamedUnit: only metres (with any SI prefix), INCH, FOOT, YARD, MILE, US SURVEY FOOT and the survey units EPSG names (such as CLARKE'S LINK) are supported. IfcProjectedCRS.MapUnit was left unset rather than declared as metres.`,
+  // Existing ePSet_MapConversion / ePSet_ProjectedCRS sets that could not follow written records
+  georefSetsSessionEdited: ({ sets }: { sets: string }) => setsNotUpdated(sets, 'they were edited in this session and are written as edited.'),
+  georefSetsDifferentKind: ({ sets }: { sets: string }) => setsNotUpdated(sets, 'they describe a rigid operation or a geographic coordinate reference system, which cannot hold a map conversion.'),
+  georefSetsNoUnit: ({ sets }: { sets: string }) => setsNotUpdated(sets, 'the length unit of the map coordinates cannot be named or read.'),
+  georefSetsNotRewritable: ({ sets }: { sets: string }) => setsNotUpdated(sets, 'one of their properties cannot be read, or states its value as something other than an IfcPropertySingleValue.'),
+  georefSetsOtherCopies: ({ sets }: { sets: string }) => setsNotUpdated(sets, 'another set of the same name states another georeference.'),
+  georefSetsExplicitUnit: ({ sets }: { sets: string }) => setsNotUpdated(sets, 'one of their georeferencing properties carries its own Unit.'),
+  georefSetsDeltaOnly: ({ sets }: { sets: string }) => setsNotUpdated(sets, 'a delta export writes only new records and does not rewrite existing property sets.'),
   ...LOSS_TEXT,
   // Map units that `normalizeMapUnitsToMetres` left as they are
   mapUnitsTargetNotCrs: ({ id }: { id: number }) => mapUnitsKept(id, 'the target is not a retained IfcProjectedCRS'),
@@ -177,6 +185,10 @@ function idsInModel({ ids, model }: IdsInModel): string {
 
 function mapUnitsKept(id: number, reason: string): string {
   return `Cannot normalize IfcProjectedCRS #${id} map units to metres: ${reason}. Its map units and coordinate operations were preserved.`;
+}
+
+function setsNotUpdated(sets: string, reason: string): string {
+  return `The georeferencing property sets of this file (${sets}) were not updated and still state their earlier values beside the written IfcMapConversion: ${reason}`;
 }
 
 interface Counted { count: number }

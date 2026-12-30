@@ -286,6 +286,21 @@ the map is not legally binding. The section is hidden with the
 `privacy.third-party` feature off, like Site context, because both fetch from
 geo.admin.ch.
 
+## 3D World
+
+**3D World** in **Site → Layers** or **Site → Base map** shows the model on a globe, anywhere in the world and
+without an account:
+
+- terrain from Mapterhorn, finer where a country publishes an open elevation model
+- satellite images from afar. Close up, sharp aerial images where they are published
+  (Switzerland today), and a street map everywhere else
+- buildings from Overture Maps within about 500 m of the model. Many have an estimated
+  height. Farther away the street map shows building outlines only
+
+The first view of a place loads about 15 to 25 MB, most of it for the buildings. Moving
+around adds little. With [your own Cesium ion token](exporting.md#keep-a-token-for-the-3d-world)
+the 3D World uses that account's sources instead and also offers photorealistic tiles.
+
 ## Attribution is required
 
 Every layer carries the attribution its data owners require, in the JSON

@@ -167,6 +167,15 @@ The customisation system itself does not make network calls. The default local-f
 
    None of these requests carries a model file, a property value or a GlobalId. bSDD lookups go through the deployment's `/api/bsdd` proxy, and the same feature turns them off.
 
+   The **3D World** asks these services while it is on, for the area you look at:
+
+   - terrain, and satellite and aerial images: Mapterhorn (`tiles.mapterhorn.com`)
+   - streets, where there are no sharp images: OpenFreeMap (`tiles.openfreemap.org`)
+   - buildings around the model: Overture Maps (`stac.overturemaps.org`, `overturemaps-us-west-2.s3.us-west-2.amazonaws.com`), for a box around the grid cell the site lies in
+   - the base map **OSM Map**, and the globe for picking a place: OpenStreetMap (`tile.openstreetmap.org`)
+
+   A search for a place sends your search text to Nominatim (`nominatim.openstreetmap.org`). A custom base map or tileset asks the address you entered. Cesium ion is asked for nothing, unless you [keep a token of your own](exporting.md#keep-a-token-for-the-3d-world) in this browser; then terrain, images and buildings come from your ion account, and photorealistic tiles from Google through it.
+
    Outside Switzerland, Site context loads its [worldwide surroundings](site-context.md#worldwide-surroundings) from the services the site and the chosen layers call for:
 
    - worldwide terrain, and the ground under worldwide buildings: Mapterhorn (`tiles.mapterhorn.com`), or Microsoft Planetary Computer (`planetarycomputer.microsoft.com`, `elevationeuwest.blob.core.windows.net`) when Mapterhorn cannot be read

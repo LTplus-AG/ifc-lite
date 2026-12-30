@@ -5,6 +5,7 @@
 
 import { PbfWriter } from 'pbf';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as siteContext from '../index.js';
 import { readOsmStreetscape } from '../index.js';
 import type { ContextBounds } from '../catalog/types.js';
 import type { StreetscapeKind } from './osm-streetscape.js';
@@ -90,6 +91,21 @@ describe('OpenFreeMap streetscape', () => {
       if (feature.geometry.type !== 'LineString') throw new Error('Expected a rail line');
       expect(feature.geometry.coordinates.map(([x]) => x)).toEqual([bounds[0], bounds[2]]);
     }
+  });
+
+  it('gives a whole tile as shapes to draw, from the current release', async () => {
+    expect(siteContext.readStreetMapTile, 'no reader for one street map tile').toBeTypeOf('function');
+    const fetch = mockSource(tileFixture([{ name: 'transportation', cls: 'rail', brunnel: 'tunnel', type: 2, geometry: [9, 0, 0, 10, zig(4096), zig(2048)] }]));
+    const shapes = await siteContext.readStreetMapTile(8192, 8191, { fetch });
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['https://tiles.openfreemap.org/planet', template.replace('{z}/{x}/{y}', '14/8192/8191')]);
+    expect(shapes.map(shape => [shape.layer, shape.class, shape.area, shape.tunnel])).toEqual([
+      ['transportation', 'minor', false, false], ['transportation', 'minor', false, false], ['transportation', 'rail', false, true],
+      ['water', 'river', true, false], ['landcover', 'wood', true, false],
+    ]);
+    // Fractions of the tile, so that the host needs no knowledge of its extent.
+    expect(shapes[2].parts).toEqual([[[0, 0], [1, 0.5]]]);
+    await expect(siteContext.readStreetMapTile(16384, 0, { fetch })).rejects.toThrow('No such street map tile');
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it('decodes line and polygon classes with explicit unknown heights and grade', async () => {

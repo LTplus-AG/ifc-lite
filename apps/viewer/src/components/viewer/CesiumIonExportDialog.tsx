@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CloudUpload, ExternalLink } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -41,6 +42,9 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
   const [open, setOpen] = useState(false);
   const [selectedId, setSelectedId] = useState('');
   const [token, setToken] = useState('');
+  /** The token the 3D World uses. This is the only place to enter one. */
+  const keptToken = useViewerStore(s => s.cesiumIonToken);
+  const keepToken = useViewerStore(s => s.setCesiumIonToken);
   const [assetId, setAssetId] = useState<number>();
   const [assetName, setAssetName] = useState('');
   const [phase, setPhase] = useState<'serialize' | IonUploadPhase>();
@@ -149,7 +153,7 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
     successTitle={t('ionUpload.successTitle')} errorTitle={t('ionUpload.errorTitle')}
     open={open}
     exportDisabled={!selected?.ifcDataStore || !token.trim() || missingGeoref}
-    onOpenStateChange={open => { setOpen(open); if (!open) setToken(''); else setAssetId(undefined); }}
+    onOpenStateChange={open => { setOpen(open); setToken(open ? keptToken : ''); if (open) setAssetId(undefined); }}
     onExport={onUpload}
     footerLeading={({ isExporting }) => isExporting && <Button variant="outline" onClick={() => controller.current?.abort()}>{t('ionUpload.abort')}</Button>}
     resultDetails={assetId !== undefined && <Button asChild className="h-auto min-h-9 w-full min-w-0 whitespace-normal">
@@ -168,8 +172,13 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
     </div>
     <div className="grid gap-2">
       <Label htmlFor="ion-token">{t('ionUpload.token')}</Label>
-      <Input id="ion-token" type="password" autoComplete="off" value={token} disabled={isExporting} onChange={event => setToken(event.target.value)} />
+      <Input id="ion-token" type="password" autoComplete="off" value={token} disabled={isExporting} onChange={event => setToken(event.target.value)}
+        onBlur={() => { if (keptToken) keepToken(token); }} />
       <p className="text-xs text-muted-foreground">{t('ionUpload.tokenHelp')}{' '}<a className="underline" href="https://ion.cesium.com/tokens" target="_blank" rel="noopener noreferrer">{t('ionUpload.createToken')}</a></p>
+      <Label className="flex items-start gap-2 text-xs font-normal">
+        <Checkbox checked={keptToken !== ''} disabled={!token.trim() && !keptToken} onCheckedChange={keep => keepToken(keep === true ? token : '')} />
+        {t('ionUpload.keepToken')}
+      </Label>
     </div>
     <p className="text-sm text-muted-foreground">{t('ionUpload.placement')}</p>
     {phase && <output className="text-sm">{t(`ionUpload.phase.${phase}`)}</output>}

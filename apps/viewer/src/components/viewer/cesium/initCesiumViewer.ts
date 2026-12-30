@@ -18,13 +18,15 @@ import { refusal, type Refusal } from '@/lib/refusal';
 import { tilesetLoadErrorMessage } from '@/lib/geo/custom-3dtiles';
 import { availableCesiumSource, type CesiumDataSource } from '@/store/slices/cesiumSlice';
 import type { CesiumViewerLifetime } from './cesium-viewer-lifetime';
-import { createOsmBaseMap, onScreenCredit } from './base-map-credit';
+import { createOsmBaseMap, onScreenCredit, setCesiumMark } from './base-map-credit';
+import { createOpenGround } from './open-ground';
 
 export interface SetupCesiumDataSourceParams {
   Cesium: typeof import('cesium');
   viewer: InstanceType<typeof import('cesium').Viewer>;
   lifetime: CesiumViewerLifetime;
   dataSource: CesiumDataSource;
+  /** The user's own token, or empty: then nothing here may use an ion service. */
   ionToken?: string;
   customBasemap: CustomBasemap | null;
   customTilesetUrl: string | null;
@@ -41,7 +43,7 @@ export interface CreditHosts {
 }
 
 /**
- * Configure the Cesium ion token (when set) and construct the Viewer instance
+ * Hand CesiumJS the user's ion token, or none, and construct the Viewer instance
  * configured for transparent WebGPU compositing.
  */
 export function createCesiumViewer(
@@ -50,8 +52,9 @@ export function createCesiumViewer(
   ionToken: string,
   credits?: CreditHosts,
 ): InstanceType<typeof import('cesium').Viewer> {
-  // Clear the bundled or previous viewer's token on the open globe.
+  // Without the user's own token this must be empty: CesiumJS brings one of its own.
   Cesium.Ion.defaultAccessToken = ionToken;
+  setCesiumMark(Cesium, ionToken !== '');
 
   return new Cesium.Viewer(container, {
     animation: false,
@@ -247,13 +250,12 @@ export async function setupCesiumDataSource({
       }
     }
   } else if (dataSource === 'osm-buildings') {
-    // OSM massing context: keep the globe with the satellite base map —
-    // the extruded buildings sit ON TOP of the imagery, and the globe
-    // is what receives their cast shadows during a sun study.
+    // Buildings around the model: they stand on the globe, which receives
+    // their cast shadows during a sun study.
     scene.globe.show = true;
     scene.globe.shadows = Cesium.ShadowMode.RECEIVE_ONLY;
     try {
-      const imagery = await Cesium.createWorldImageryAsync();
+      const imagery = ionToken ? await Cesium.createWorldImageryAsync() : createOpenGround(Cesium, lifetime.host());
       if (!isCancelled()) viewer.imageryLayers.addImageryProvider(imagery);
     } catch (err) {
       // Not fatal: the buildings layer still renders without imagery.

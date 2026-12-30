@@ -10,7 +10,7 @@ import { useViewerStore } from '@/store';
 import { StubViewer, stubViewers } from '@/test/cesium-stub';
 import { openPlacementGlobe } from './placement-globe-scene';
 
-test('the placement globe shows its OpenStreetMap credit without a click', async () => {
+test('the placement globe shows its OpenStreetMap credit without a click, on open terrain', async () => {
   useViewerStore.setState({ cesiumDataSource: 'osm-map', cesiumIonToken: '' });
   // The shared stand-in has no camera, pins or clicks; the globe only needs them to exist here.
   Object.assign(StubViewer.prototype, {
@@ -28,5 +28,7 @@ test('the placement globe shows its OpenStreetMap credit without a click', async
   const [baseMap] = stubViewers[0].imageryProviders as Array<{ credit: Credit }>;
   assert.match(baseMap.credit.html, /openstreetmap\.org\/copyright.*OpenStreetMap<\/a> contributors/);
   assert.equal(baseMap.credit.showOnScreen, true);
+  const terrain = stubViewers[0].terrainProvider as { credit?: Credit } | null;
+  assert.match(terrain?.credit?.html ?? '', /Mapterhorn/, 'terrain needs no Cesium ion token');
   globe.dispose();
 });

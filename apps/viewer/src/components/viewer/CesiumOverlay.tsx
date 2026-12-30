@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * CesiumOverlay — renders Google Photorealistic 3D Tiles behind the WebGPU
- * canvas, providing real-world 3D context for georeferenced IFC models.
+ * CesiumOverlay — renders a globe with terrain, ground images and buildings
+ * behind the WebGPU canvas, as real-world context for georeferenced models.
  *
  * Architecture:
  *   - A separate <div> behind the WebGPU <canvas> (z-index layering)
@@ -19,7 +19,7 @@
  *   - The Cesium viewer itself is NOT recreated — only the bridge is updated
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, AlertTriangle } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { useViewerStore } from '@/store';
@@ -33,6 +33,8 @@ import { loadCesium } from './cesium/cesium-module';
 import { addDataSourceLayer } from './cesium/addDataSourceLayer';
 import { configureCesiumScene, createCesiumViewer, setupCesiumDataSource } from './cesium/initCesiumViewer';
 import { refusal, refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
+import { createOpenTerrain } from './cesium/open-terrain';
+import { OpenBuildingsSession, type OpenBuildingsPlace } from './cesium/open-buildings-session';
 import { useCesiumBridge } from './cesium/useCesiumBridge';
 import { useCesiumModel, type UseCesiumModelParams } from './cesium/useCesiumModel';
 import { useCesiumSolar } from './cesium/useCesiumSolar';
@@ -113,6 +115,11 @@ export function CesiumOverlay({
   // Active 3D context tileset (Google Photorealistic / OSM buildings) — kept so
   // solar mode can toggle its shadow casting/receiving.
   const tilesetRef = useRef<{ shadows?: unknown } | null>(null);
+  const openBuildingsRef = useRef<OpenBuildingsSession | null>(null);
+  const [buildingsEpoch, setBuildingsEpoch] = useState(0);
+  const onBridgeOrigin = useCallback((origin: OpenBuildingsPlace | null) => {
+    openBuildingsRef.current?.update(origin);
+  }, []);
 
   // ─── Effect 1: Create/destroy the Cesium viewer (heavy, rare) ───────────
   useEffect(() => {
@@ -172,15 +179,16 @@ export function CesiumOverlay({
         });
         if (cancelled || !lifetime.isLive(viewer)) { destroyOwnedViewer(); return; }
 
-        if (terrainEnabled && ionToken) {
+        if (terrainEnabled) {
           try {
-            const terrainProvider = await Cesium.CesiumTerrainProvider.fromIonAssetId(1);
+            const terrainProvider = ionToken ? await Cesium.CesiumTerrainProvider.fromIonAssetId(1)
+              : createOpenTerrain(Cesium, lifetime.host());
             if (terrainProvider && lifetime.isLive(viewer)) viewer.terrainProvider = terrainProvider;
           } catch (err) {
             if (lifetime.isLive(viewer)) console.warn('[CesiumOverlay] terrain unavailable:', err);
           }
         }
-        if (dataSource !== 'custom-3dtiles') {
+        if (ionToken && dataSource !== 'custom-3dtiles') {
           const tileset = await addDataSourceLayer(
             Cesium, viewer, dataSource, ionToken, lifetime, () => setOsmIncomplete(true),
             () => useViewerStore.getState().cesiumIonToken === ionToken,
@@ -193,6 +201,15 @@ export function CesiumOverlay({
         if (cancelled || !lifetime.isLive(viewer)) { destroyOwnedViewer(); return; }
 
         bindGroundXray(lifetime, dataSource);
+        openBuildingsRef.current = !ionToken && dataSource === 'osm-buildings'
+          ? new OpenBuildingsSession(
+            Cesium,
+            lifetime,
+            tilesetRef,
+            () => setBuildingsEpoch((value) => value + 1),
+            () => setOsmIncomplete(true),
+          )
+          : null;
         setStatus('ready');
       } catch (err) {
         if (!cancelled) {
@@ -214,6 +231,7 @@ export function CesiumOverlay({
       invalidateModelRef.current();
       bridgeRef.current = null;
       // The destroyed viewer also took the tileset + sun-path entities.
+      openBuildingsRef.current = null;
       tilesetRef.current = null;
       invalidateSolarRef.current();
       removeBasemapErrorListener?.();
@@ -240,6 +258,7 @@ export function CesiumOverlay({
     coordinateInfo,
     lengthUnitScale,
     storeyElevations,
+    onBridgeOrigin,
   });
 
   // ─── Model lifecycle: build, load, swap, keep the matrix current ────────
@@ -274,6 +293,7 @@ export function CesiumOverlay({
     bridgeRef,
     modelRef: cesiumModelRef,
     modelEpoch: cesiumModelEpoch,
+    contextEpoch: buildingsEpoch,
     tilesetRef,
     coordinateInfo,
   });

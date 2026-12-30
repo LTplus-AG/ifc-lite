@@ -11,6 +11,7 @@ import { useViewerStore } from '@/store';
 import { loadCesium } from '../cesium/cesium-module';
 import { CesiumViewerLifetime } from '../cesium/cesium-viewer-lifetime';
 import { createCesiumViewer } from '../cesium/initCesiumViewer';
+import { createOpenTerrain } from '../cesium/open-terrain';
 import { addDataSourceLayer } from '../cesium/addDataSourceLayer';
 import { createOsmBaseMap } from '../cesium/base-map-credit';
 import { buildCesiumModelMatrix, loadCesiumModel, type CesiumModelGlbCache } from '../cesium/cesium-model-load';
@@ -122,7 +123,8 @@ export async function openPlacementGlobe(host: HTMLElement, project: GlobeProjec
         return { display_name: displayName, lat: C.Math.toDegrees(centre.latitude), lon: C.Math.toDegrees(centre.longitude) };
       });
     };
-    if (state.cesiumIonToken && state.cesiumTerrainEnabled) {
+    if (state.cesiumTerrainEnabled && !state.cesiumIonToken) viewer.terrainProvider = createOpenTerrain(C, lifetime.host());
+    else if (state.cesiumTerrainEnabled) {
       void C.createWorldTerrainAsync().then(terrain => {
         if (lifetime.isLive(viewer)) viewer.terrainProvider = terrain;
       }).catch(error => console.warn('[placement] Terrain unavailable', error));

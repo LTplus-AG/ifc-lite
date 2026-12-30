@@ -18,6 +18,7 @@ import {
   stubViewers,
 } from '@/test/cesium-stub';
 import { setHudRegionNode } from '@/components/viewport-ui/hud/hud-regions';
+import { CreditDisplay, Ion } from 'cesium';
 import { BROWSER_ACCESS_BLOCKED } from '@/lib/geo/custom-basemap';
 import { CesiumOverlay } from './CesiumOverlay';
 
@@ -130,6 +131,36 @@ test('configures transparent scene defaults, raises/retracts custom basemap warn
   cleanup();
   assert.equal(provider.errorEvent.numberOfListeners, 0);
   assert.equal(viewer.destroyed, true);
+});
+
+for (const source of ['osm-buildings', 'osm-map'] as const) {
+  test(`${source} without the user's own token has terrain and asks Cesium ion for nothing`, async () => {
+    // The answer of a user who once kept a token, and removed it.
+    Ion.defaultAccessToken = 'left over';
+    const asked: string[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (input) => { asked.push(String(input)); throw new Error('offline'); };
+    try {
+      useViewerStore.setState({ cesiumEnabled: true, cesiumDataSource: source, cesiumIonToken: '', cesiumTerrainEnabled: true });
+      render(<CesiumOverlay mapConversion={TEST_MAP_CONVERSION} projectedCRS={TEST_PROJECTED_CRS} />);
+      await waitFor(() => stubViewers.length === 1 && !hudHost!.textContent?.includes('Loading 3D context...'), 'the globe is ready');
+      const [viewer] = stubViewers;
+      assert.equal(Ion.defaultAccessToken, '', 'CesiumJS must have no token to use, not even its own');
+      assert.doesNotMatch(CreditDisplay.cesiumCredit.html, /ion/i, 'the globe names a service it does not use');
+      assert.equal(pendingTerrain.length, 0, 'terrain was asked of ion');
+      assert.equal((viewer.terrainProvider as { credit?: { html: string } } | null)?.credit?.html.includes('Mapterhorn'), true);
+      assert.equal(viewer.imageryProviders.length, 1);
+      assert.deepEqual(asked.filter((url) => /cesium\.com/.test(url)), []);
+    } finally { globalThis.fetch = realFetch; }
+  });
+}
+
+test("the user's own token is used for terrain, as before", async () => {
+  useViewerStore.setState({ cesiumEnabled: true, cesiumDataSource: 'osm-map', cesiumIonToken: 'own-token', cesiumTerrainEnabled: true });
+  render(<CesiumOverlay mapConversion={TEST_MAP_CONVERSION} projectedCRS={TEST_PROJECTED_CRS} />);
+  await waitFor(() => pendingTerrain.length === 1, 'terrain is asked of ion');
+  assert.equal(Ion.defaultAccessToken, 'own-token');
+  assert.match(CreditDisplay.cesiumCredit.html, /ion/i);
 });
 
 test('attaches live custom-3dtiles tilesets and destroys cancelled ones instead of leaking primitives', async () => {

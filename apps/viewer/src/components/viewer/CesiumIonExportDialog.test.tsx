@@ -74,6 +74,27 @@ test('ion dialog defaults to active IFC, uploads edited bytes, and forgets write
 });
 
 
+test('the token field also serves the 3D World, only when asked to', async () => {
+  useViewerStore.setState({ ...fixtureModels(fixtureModel('a.ifc')), cesiumIonToken: '', cesiumDataSource: 'osm-buildings' });
+  const kept = () => localStorage.getItem('ifc-lite:cesium-ion-token');
+  const field = () => document.querySelector<HTMLInputElement>('#ion-token')!;
+  render(<CesiumIonExportDialog surface="ribbon" />);
+  click(button('Upload to Cesium ion'));
+  const keep = () => document.querySelector<HTMLInputElement>('input[type="checkbox"]');
+  assert.ok(keep(), 'no way to keep the token');
+  type(field(), 'own-token');
+  assert.equal(kept(), null, 'typing a token must not keep it');
+  click(keep()!);
+  assert.deepEqual([kept(), useViewerStore.getState().cesiumIonToken], ['own-token', 'own-token']);
+  click(button('Close'));
+  click(button('Upload to Cesium ion'));
+  assert.equal(field().value, 'own-token');
+  useViewerStore.getState().setCesiumDataSource('google-photorealistic');
+  click(keep()!);
+  const { cesiumIonToken, cesiumDataSource } = useViewerStore.getState();
+  assert.deepEqual([kept(), cesiumIonToken, cesiumDataSource], [null, '', 'osm-buildings'], 'clearing the box must forget the token and what needs it');
+});
+
 test('ion refuses image-bearing IFC before creating a remote asset (#6587)', async () => {
   const model = { ...fixtureModel('textured.ifc'), ifcDataStore: await parseFixtureModel(), schemaVersion: 'IFC4' as const };
   useViewerStore.setState({ ...fixtureModels(model), mutationViews: new Map(), georefMutations: new Map(),

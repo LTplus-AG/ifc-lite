@@ -243,8 +243,9 @@ describe('a door in a wall whose ends a join moves (#14903)', () => {
   });
 
   /** A door placed at the moment a colleague, who does not have it yet, changes the body of the wall. */
-  async function race(offset: number) {
-    const room = await joinRoom(FILE), wall = await draw(room, [10, 0], [14, 0]);
+  async function race(offset: number, scale = 1) {
+    const file = scale === 1 ? FILE : FILE.replace('.LENGTHUNIT.,$,.METRE.', '.LENGTHUNIT.,.MILLI.,.METRE.');
+    const room = await joinRoom(file), wall = await draw(room, [10, 0], [14, 0]);
     await room.rebuilt();
     const { doc, send } = colleague(room), row = (path: string) => doc.getMap('entities').get(path) as { get(key: string): { get(key: string): unknown } };
     const at = (path: string, name: string) => row(path).get('attributes').get(PROP + name), link = 'ifc-lite::entityPath';
@@ -253,7 +254,8 @@ describe('a door in a wall whose ends a join moves (#14903)', () => {
     const body = linked(first(at(shape, 'Representations')));
     const solid = linked(first(at(body, 'Items')));
     /** Gives the wall another rectangle that ends at `length`, under a path of its own, as a join does. */
-    const endAt = (length: number) => {
+    const endAt = (metres: number) => {
+      const length = metres / scale;
       const [point, position, profile] = ['p', 'a', 'r'].map(key => roomPath(`ifc-lite-store-${key}${length * 10}`));
       const add = (path: string, code: string, values: Record<string, unknown>) => {
         collab.createEntity(doc, path, { ifcClass: code, meta: { 'ifc-lite::stepRecord': 1 } });
@@ -261,11 +263,26 @@ describe('a door in a wall whose ends a join moves (#14903)', () => {
       };
       add(point, 'IfcCartesianPoint', { Coordinates: [length / 2, 0] });
       add(position, 'IfcAxis2Placement2D', { Location: { [link]: point }, RefDirection: null });
-      add(profile, 'IfcRectangleProfileDef', { ProfileType: '.AREA.', ProfileName: null, Position: { [link]: position }, XDim: length, YDim: 0.2 });
+      add(profile, 'IfcRectangleProfileDef', { ProfileType: '.AREA.', ProfileName: null, Position: { [link]: position }, XDim: length, YDim: 0.2 / scale });
       collab.setAttribute(doc, solid, `${PROP}SweptArea`, { [link]: profile });
     };
     const door = await placeDoor(room, wall, offset);
     return { room, door, send, endAt, solid, doc };
+  }
+
+  for (const scale of [1, 0.001]) {
+    it(`allows exactly 1 mm at the end of a wall in ${scale === 1 ? 'metres' : 'millimetres'} (#14903)`, async () => {
+      const { room, door, send, endAt } = await race(2, scale);
+      // The 0.9 m opening centred at 2 m ends at 2.45 m.
+      endAt(2.445);
+      send();
+      await room.rebuilt();
+      assert.equal(entityForPath(room.store(), door), null, '5 mm beyond the wall');
+      endAt(2.449);
+      send();
+      await room.rebuilt();
+      assert.ok(entityForPath(room.store(), door), '1 mm beyond the wall');
+    });
   }
 
   it('stays when a colleague moves an end of the wall at the same moment', async () => {

@@ -37,6 +37,27 @@ const WALL_A: WallInStoreParams = { Start: [-5, 0, 0], End: [0, 0, 0], Thickness
 const WALL_B: WallInStoreParams = { Start: [0, 0, 0], End: [0, 4, 0], Thickness: 0.2, Height: 3, Name: 'B' };
 
 describe('applyWallJoinToStore', () => {
+  it('refuses an unowned second wall before changing the first (#14903)', () => {
+    const { view, editor, anchor, build } = setup();
+    const a = build({ ...WALL_A, Axis: true }), b = build(WALL_B);
+    const before = view.getMutations();
+    for (const denied of [b.solidId, b.productShapeId]) {
+      expect(() => applyWallJoinToStore(editor, anchor, a, b, { ownsRecord: id => id !== denied }))
+        .toThrow(`the shape of wall #${b.wallId} belongs to the shared file`);
+      expect(view.getMutations()).toEqual(before);
+    }
+  });
+
+  it('requires the through shape only when a T must add its Axis (#14903)', () => {
+    const { editor, anchor, build } = setup();
+    const stem = build(WALL_B);
+    const through = { ...WALL_A, End: [5, 0, 0] } satisfies WallInStoreParams;
+    const bare = build({ ...through, Axis: false }), complete = build({ ...through, Axis: true });
+    const options = { ownsRecord: (id: number) => id === stem.productShapeId || id === stem.solidId };
+    expect(() => applyWallJoinToStore(editor, anchor, stem, bare, options)).toThrow(/belongs to the shared file/);
+    expect(applyWallJoinToStore(editor, anchor, stem, complete, options).b.axisRepId).toBe(complete.axisRepId);
+  });
+
   it('trims and extends two in-store walls at a right-angle corner and writes the relationship', () => {
     const { view, editor, anchor, entity, attr, build } = setup();
     const a = build({ ...WALL_A, Axis: true });

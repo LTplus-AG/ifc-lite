@@ -150,11 +150,16 @@ const opUsing = (name: string, json: string, more: object = {}) =>
   ({ op: 'use', id: name, ref: { definition: `example.org/${name}@1.0.0`, digest: digestOf(json) }, ...more });
 
 /** The catalog, whose basins have these ops too, and with these documents. The record of an evaluation lists `uses`. */
-function basinsWith(ops: object[], uses: Record<string, string>, documents: string[], slot?: { definition: string; digest: string }): IfcxFile {
+function basinsWith(ops: object[], uses: Record<string, string>, documents: string[], options: {
+  slot?: { definition: string; digest: string };
+  context?: Record<string, object>;
+} = {}): IfcxFile {
+  const { slot, context } = options;
   const old = recordOf(nodeOf(catalog, 'Basin_1')).dependencies.definition as string;
   const json = catalog.data.find(({ attributes }) => String(attributes?.['ifcxparam::definition']).includes('"id":"example.org/sanitary/wall-basin",'))!.attributes!['ifcxparam::definition'] as string;
   const definition = JSON.parse(json);
   definition.representations[0].ops.push(...ops);
+  if (context) definition.context = context;
   if (slot) definition.inputs.trap = { type: { slot: 'trap' }, scope: 'instance' };
   const changed = jcsCanonicalString(definition);
   const file = JSON.parse(JSON.stringify(catalog).replaceAll(old.slice(7), digestOf(changed).slice(7))) as IfcxFile;
@@ -207,7 +212,7 @@ it('gives the evaluator what stands behind a condition that is false', async () 
 it('gives the evaluator what a value names, and what that uses in turn', async () => {
   // The record does not list it, since the op that reads the slot is behind a condition that is false.
   const { ref } = opUsing('b', b);
-  const file = basinsWith([{ op: 'use', id: 'trap', slot: 'trap', when: { op: 'lit', args: [false] } }], {}, [b, c, unused], ref);
+  const file = basinsWith([{ op: 'use', id: 'trap', slot: 'trap', when: { op: 'lit', args: [false] } }], {}, [b, c, unused], { slot: ref });
   assert.deepEqual(await idsFor(file), Array(2).fill(['example.org/b', 'example.org/c']));
 });
 
@@ -307,6 +312,19 @@ it('ifcx-param#95 defaults an absent project profile to Body and checks each def
   const scene = await readEvaluatedExportScene([file], asked);
   assert.deepEqual(scene.elements.filter(e => e.fault).map(e => e.name), ['Basin_1', 'Basin_2', 'Basin_3']);
   assert.deepEqual(asked.requests.map(r => r.representations), [['Body']]);
+});
+
+it('#15934 checks 1.0 stamps against representation names even with a project cut height', async () => {
+  const file = basinsWith([], {}, [], { context: { cut: { kind: 'viewCut' } } });
+  const project = file.data.find(node => node.attributes?.['ifcxparam::bakeProfile'])!;
+  project.attributes!['ifcxparam::bakeProfile'] = { representations: ['Body', 'Clearance'], cutHeight: 1 };
+  const asked = evaluator(file);
+  for (const scene of [readExportScene([file]), await readEvaluatedExportScene([file], asked)]) {
+    assert.equal(scene.elements.length, 4);
+    assert.deepEqual(scene.elements.flatMap(e => e.fault ? [e.fault] : []), []);
+  }
+  const basins = asked.requests.filter(r => r.definitionJson.includes('viewCut'));
+  assert.deepEqual(basins.map(r => r.representations), [['Body', 'Clearance'], ['Body', 'Clearance']]);
 });
 
 it('#15934 refuses a missing unconditional clearance even if the stored output names agree', async () => {

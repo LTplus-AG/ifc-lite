@@ -64,11 +64,13 @@ export function instanceFault(
   try {
     if (pinned && record.language === RECORD_LANGUAGE) {
       // A missing definition prevents comparison, but a 1.0 occurrence still needs its stamp.
-      if (!isDigest(record.bakeProfileDigest) || projectProfile(profile)[0] === 'invalid') {
+      const [kind, representations] = projectProfile(profile);
+      if (!isDigest(record.bakeProfileDigest) || kind === 'invalid') {
         return fault('The occurrence has an invalid or missing bake profile or digest.');
       }
       if (definition) {
-        const expected = profileRequirements(bakeDefinition(definition), effectiveProfile(definition, profile));
+        // The 1.0 evaluator and writer stamp representation names only. cutHeight belongs to 1.1.
+        const expected = profileRequirements(bakeDefinition(definition), effectiveProfile(definition, { representations }));
         if (record.bakeProfileDigest !== expected.digest || !matchesProfile([...outputs], expected)) {
           return fault('The stored geometry has no matching bake profile. Evaluate this occurrence again before exporting.');
         }

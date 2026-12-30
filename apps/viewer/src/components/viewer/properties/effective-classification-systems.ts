@@ -34,6 +34,7 @@ function visitSystems(
   overlay: MutablePropertyView | null,
   visit: (id: number, name: string, attributes: readonly unknown[], read: RecordReader) => void,
 ): boolean {
+  // @raw-entity-enumeration-ok Check index availability only. iterateEffectiveEntities handles membership and edits below.
   if (!store.entityIndex?.byType) return false;
   // Keep the unedited model on the cold path, without loading schema tables.
   const extractor = store.source?.length ? new EntityExtractor(store.source) : null;

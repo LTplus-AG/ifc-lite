@@ -7,7 +7,8 @@
  */
 
 import type { ShapelessEdit } from './overlay-revisions.js';
-import { attached, recordId, withSetRecordId, type DetachedSets } from './detached-sets.js';
+import { attached, withSetRecordId, type DetachedSets } from './detached-sets.js';
+import { quantityOwners } from './set-rename-ownership.js';
 import { readOverrideName, type SetRenameContext } from './set-rename-edits.js';
 import { isBaseSetMasked, type DeletedSetRecords } from './deleted-set-records.js';
 import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
@@ -49,48 +50,29 @@ export interface QuantityOverlayContext extends Pick<SetRenameContext, 'attribut
   pushHistory: (mutation: Mutation) => void;
 }
 
-/** A file-only reader lists the original names. If a sibling has taken a
- * vacated name, join its later edits to its own file record for this read.
- * Keep retained edits on their original record and the journal untouched. */
+/** Give each file record its own edits before applying member claims.
+ * A redirect to #17 RQ.W must never replace a direct edit to #16 RQ.W.
+ * Fresh names absent from the file are still listed by newQsets. */
 function quantityRowsForRead(ctx: QuantityOverlayContext, id: number, sets: QuantitySet[]) {
   const keys = ctx.quantityKeysByEntity.get(id);
-  const original = { rows: ctx.quantityMutations, keys };
-  if (!keys?.size || sets.length < 2 || (!ctx.attributeMutations.size && !ctx.positionalAttrMutations.size)) return original;
-  const vacated = new Set<string>();
-  const unchanged = new Set<string>();
-  const renamed = new Map<string, QuantitySet[]>();
-  for (const set of sets) {
-    if (isBaseSetMasked(ctx.deletedQsets, ctx.deletedQsetRecords, id, set)) continue;
-    const setId = recordId(set);
-    const live = setId === undefined ? undefined : readOverrideName(ctx, setId);
-    if (live === undefined || live === set.name) {
-      unchanged.add(set.name);
-      continue;
-    }
-    vacated.add(set.name);
-    const owners = renamed.get(live) ?? [];
-    owners.push(set);
-    renamed.set(live, owners);
-  }
-  if (![...vacated].some(name => renamed.has(name) && !unchanged.has(name))) return original;
-  const rows = new Map<string, QuantityMutation>();
-  const redirected = new Map<string, QuantityMutation>();
+  if (!keys?.size || sets.length < 2 || (!ctx.attributeMutations.size && !ctx.positionalAttrMutations.size)) return;
+  const eligible = sets.filter(set => !isBaseSetMasked(ctx.deletedQsets, ctx.deletedQsetRecords, id, set));
+  const owners = quantityOwners(eligible, setId => readOverrideName(ctx, setId));
+  if (!owners.stale) return;
+  const byRecord = new Map<QuantitySet, Map<string, QuantityMutation>>();
   for (const key of keys) {
     const edit = ctx.quantityMutations.get(key);
-    if (!edit) continue;
     const target = ctx.quantityTargets.get(key);
-    const owners = target && edit.retainedSetId === undefined && vacated.has(target[0]) && !unchanged.has(target[0])
-      ? renamed.get(target[0]) : undefined;
-    if (!target || !owners) {
-      rows.set(key, edit);
-      continue;
-    }
-    const owner = owners.find(set => set.quantities.some(q => q.name === target[1])) ?? owners[0];
-    redirected.set(overlayRowKey(id, owner.name, target[1]), edit);
+    if (!edit || !target || !owners.file.has(target[0])) continue;
+    const owner = owners.owner(target[0], target[1], edit.retainedSetId);
+    if (!owner) continue;
+    let rows = byRecord.get(owner);
+    if (!rows) byRecord.set(owner, rows = new Map());
+    const address = overlayRowKey(id, owner.name, target[1]);
+    // A later write through the live name supersedes this record's retained row.
+    if (edit.retainedSetId === undefined || !rows.has(address)) rows.set(address, edit);
   }
-  if (!redirected.size) return original;
-  for (const [key, edit] of redirected) rows.set(key, edit);
-  return { rows, keys: new Set(rows.keys()) };
+  return byRecord;
 }
 
 /** Merge base quantity sets with overlay mutations and newly created quantity sets. */
@@ -107,8 +89,8 @@ export function readQuantitiesForEntity(
     ? attached(ctx.detachedSets, entityId, 'quantity', baseProvider(ctx.resolveBaseEntityId(entityId)),
       () => ctx.originalQuantitySets(entityId))
     : ctx.getBaseQuantitiesForEntity(entityId);
-  const { rows, keys } = quantityRowsForRead(ctx, entityId, baseQsets);
-  const claims = computeSetClaims(
+  const byRecord = quantityRowsForRead(ctx, entityId, baseQsets);
+  const claims = byRecord ? undefined : computeSetClaims(
     baseQsets,
     qset => qset.quantities,
     qset => !isBaseSetMasked(ctx.deletedQsets, ctx.deletedQsetRecords, entityId, qset),
@@ -125,13 +107,14 @@ export function readQuantitiesForEntity(
     if (isBaseSetMasked(ctx.deletedQsets, ctx.deletedQsetRecords, entityId, qset)) continue;
     seenQsets.add(qset.name);
 
+    const rows = byRecord ? byRecord.get(qset) ?? new Map<string, QuantityMutation>() : ctx.quantityMutations;
     const mutatedQuantities = mutatedMembersForInstance<QuantitySet, Quantity, QuantityMutation, Quantity>(
       entityId,
       qset,
       qset.quantities,
-      claims,
+      claims ?? computeSetClaims([qset], set => set.quantities),
       rows,
-      keys,
+      byRecord ? new Set(rows.keys()) : ctx.quantityKeysByEntity.get(entityId),
       (q, mutation) => {
         const effective = resolvePendingRow(qset.name, q.name, (mutation.quantityType ?? q.type) as QuantityType, mutation, q);
         return {

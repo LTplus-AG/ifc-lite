@@ -13,7 +13,7 @@ import type { MutablePropertyView } from './mutable-property-view.js';
 import { isBaseSetMasked, type DeletedSetRecords } from './deleted-set-records.js';
 import { recordId } from './detached-sets.js';
 import type { NewEntityMap } from './new-entity-map.js';
-import { moveFileQuantity, propertyRenameEntries } from './set-rename-ownership.js';
+import { moveFileQuantity, propertyRenameEntries, quantityOwners } from './set-rename-ownership.js';
 import { overlayRowKey } from './overlay-row-key.js';
 import {
   attributeKey,
@@ -176,19 +176,6 @@ function toGenericQset(set: QuantitySet): GenericSet {
   };
 }
 
-function memberOwnedByTarget(
-  liveSets: readonly GenericSet[],
-  targetSet: GenericSet,
-  setId: number,
-  memberName: string,
-): boolean {
-  const sameOld = liveSets.filter(s => s.name === targetSet.name);
-  if (sameOld.length <= 1) return true;
-  const firstWithMember = sameOld.find(s => s.members.includes(memberName));
-  if (firstWithMember) return firstWithMember.expressId === setId;
-  return sameOld[0].expressId === setId;
-}
-
 function collectOwnerPlans(ctx: SetRenameContext, setId: number, overrideName: string | undefined): OwnerPlan[] {
   const plans: OwnerPlan[] = [];
   for (const ownerId of ctx.propertyKeysByEntity.keys()) {
@@ -207,16 +194,16 @@ function collectOwnerPlans(ctx: SetRenameContext, setId: number, overrideName: s
     if (entries.length > 0) plans.push({ kind: 'property', ownerId, oldName, targetIndex, liveSets, entries });
   }
   for (const ownerId of ctx.quantityKeysByEntity.keys()) {
-    const base = ctx.getBaseQuantitiesForEntity(ownerId);
-    const liveSets = base
-      .filter(s => !isBaseSetMasked(ctx.deletedQsets, ctx.deletedQsetRecords, ownerId, s))
-      .map(toGenericQset);
+    const base = ctx.getBaseQuantitiesForEntity(ownerId)
+      .filter(s => !isBaseSetMasked(ctx.deletedQsets, ctx.deletedQsetRecords, ownerId, s));
+    const liveSets = base.map(toGenericQset);
     const targetIndex = liveSets.findIndex(s => s.expressId === setId);
     if (targetIndex < 0) continue;
     const targetSet = liveSets[targetIndex];
     const oldName = overrideName ?? targetSet.name;
     const entries: PendingEntry[] = [];
     const retained: PendingEntry[] = [];
+    const owners = quantityOwners(base, id => readOverrideName(ctx, id));
     const current = liveSets.map(set => set.expressId === undefined ? set
       : { ...set, name: readOverrideName(ctx, set.expressId) ?? set.name });
     for (const key of ctx.quantityKeysByEntity.get(ownerId) ?? []) {
@@ -225,15 +212,7 @@ function collectOwnerPlans(ctx: SetRenameContext, setId: number, overrideName: s
       const memberName = target[1];
       const quantityMut = ctx.quantityMutations.get(key);
       if (!quantityMut) continue;
-      // Retained edits predate name reuse. Later writes at the same name
-      // belong to the live claimant, unless the file owner still holds it.
-      if (quantityMut.retainedSetId !== undefined) {
-        if (quantityMut.retainedSetId !== setId) continue;
-      } else if (liveSets.some((s, i) => s.name === target[0] && current[i].name === target[0])) {
-        if (target[0] !== targetSet.name || !memberOwnedByTarget(liveSets, targetSet, setId, memberName)) continue;
-      } else if (current.some(s => s.name === target[0])) {
-        if (target[0] !== oldName || !memberOwnedByTarget(current, current[targetIndex], setId, memberName)) continue;
-      } else if (!memberOwnedByTarget(liveSets, targetSet, setId, memberName)) continue;
+      if (owners.owner(target[0], memberName, quantityMut.retainedSetId) !== base[targetIndex]) continue;
       (target[0] === oldName ? entries : retained).push({
         key,
         memberName,

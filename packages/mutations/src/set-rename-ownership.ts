@@ -12,6 +12,37 @@ import { computeSetClaims, hiddenIdsForSet } from './same-name-set-claims.js';
 import type { SetRenameContext } from './set-rename-edits.js';
 import type { PropertyMutation, QuantityMutation } from './types.js';
 
+/** Resolve an edit once to a native quantity set. A file reader can
+ * still name a record that has moved away. Prefer a record that kept the
+ * address, then one that took it, then the file record if the name is free. */
+export function quantityOwners(sets: readonly QuantitySet[], override: (id: number) => string | undefined) {
+  const records = new Map<number, QuantitySet>();
+  const file = new Map<string, QuantitySet[]>();
+  const kept = new Map<string, QuantitySet[]>();
+  const moved = new Map<string, QuantitySet[]>();
+  function add(index: Map<string, QuantitySet[]>, name: string, set: QuantitySet) {
+    const owners = index.get(name);
+    if (owners) owners.push(set);
+    else index.set(name, [set]);
+  }
+  for (const set of sets) {
+    const id = recordId(set);
+    if (id !== undefined) records.set(id, set);
+    const name = id === undefined ? set.name : override(id) ?? set.name;
+    add(file, set.name, set);
+    add(name === set.name ? kept : moved, name, set);
+  }
+  return {
+    file,
+    stale: moved.size > 0,
+    owner(name: string, member: string, retainedSetId?: number) {
+      if (retainedSetId !== undefined) return records.get(retainedSetId);
+      const candidates = kept.get(name) ?? moved.get(name) ?? file.get(name);
+      return candidates?.find(set => set.quantities.some(q => q.name === member)) ?? candidates?.[0];
+    },
+  };
+}
+
 /** A file-only reader has no base at a moved edit's new address. List the
  * edit there just as setQuantity would, so STEP can join it to the record. */
 export function moveFileQuantity(

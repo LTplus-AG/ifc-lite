@@ -399,6 +399,44 @@ describe('#15089 renaming a set keeps pending edits', () => {
     else expect(qsets(await open(save(s)))).toEqual(['Final{SharedQ=2,W=11}', 'Mid{KeepQ=3,L=9}']);
   });
 
+  it.each([false, true])('keeps redirected W on its own RQ record (direct sibling edit: %s)', async direct => {
+    // Both file records own W. The first one still answers to RQ after
+    // the second takes Q, so the two edits must not share a lookup key.
+    const model = MODEL.replace('#113=', `#116=IFCQUANTITYLENGTH('W',$,$,6.,$);
+#16=IFCELEMENTQUANTITY('${guid(16)}',$,'RQ',$,'other',(#116));
+#113=`).replace('#24=', `#20=IFCRELDEFINESBYPROPERTIES('${guid(20)}',$,$,$,(#1),#16);
+#24=`);
+    const s = await open(model);
+    s.view.setQuantityExtractor(id => extractQuantitiesOnDemand(s.store, id));
+    const fileSets = () => s.view.getQuantitiesForEntity(WALL1);
+    expect(fileSets().filter(set => set.name === 'RQ').map(set => set.globalId)).toEqual([guid(16), guid(Q2)]);
+    s.view.setQuantity(WALL1, 'Q', 'L', 9, QuantityType.Length);
+    s.view.setAttribute(Q1, 'Name', 'Mid');
+    s.view.setAttribute(Q2, 'Name', 'Q');
+    if (direct) s.view.setQuantity(WALL1, 'RQ', 'W', 13, QuantityType.Length);
+    s.view.setQuantity(WALL1, 'Q', 'W', 11, QuantityType.Length);
+
+    const other = direct ? 13 : 6;
+    const checkOwners = async () => {
+      const sets = fileSets();
+      const members = (id: number) => sets.find(set => set.globalId === guid(id))?.quantities
+        .map(q => [q.name, q.value]);
+      expect(members(Q1)).toEqual([['L', 9], ['KeepQ', 3]]);
+      expect(members(16)).toEqual([['W', other]]);
+      expect(members(Q2)).toEqual([['W', 11], ['SharedQ', 2]]);
+      const file = await open(save(s));
+      expect(qsets(file)).toEqual(['Mid{KeepQ=3,L=9}', 'Q{SharedQ=2,W=11}', `RQ{W=${other}}`]);
+      const reopened = file.view.getQuantitiesForEntity(WALL1);
+      expect(reopened.find(set => set.name === 'RQ')?.globalId).toBe(guid(16));
+      expect(reopened.find(set => set.name === 'Q')?.globalId).toBe(guid(Q2));
+    };
+    await checkOwners();
+    s.view.setAttribute(Q2, 'Name', 'After');
+    expect(qsets(await open(save(s)))).toEqual(['After{SharedQ=2,W=11}', 'Mid{KeepQ=3,L=9}', `RQ{W=${other}}`]);
+    s.view.setPositionalAttribute(Q2, 2, 'Q');
+    await checkOwners();
+  });
+
   const twoTypeSets = MODEL.replace('(#11,#19)', '(#11,#19,#17)');
 
   it('routes an edit to its native member among type-owned namesakes and new members to the first set', async () => {

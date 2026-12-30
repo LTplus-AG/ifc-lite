@@ -365,6 +365,18 @@ describe('#15089 renaming a set keeps pending edits', () => {
     expect(s.view.getQuantityMutation(WALL1, 'RQ', 'L')?.value).toBe(9);
   });
 
+  it('drops the temporary set when a file-only quantity is first edited under its new name (#15089)', async () => {
+    const s = await open(MODEL);
+    s.view.setQuantityExtractor(id => extractQuantitiesOnDemand(s.store, id));
+    s.view.setAttribute(Q1, 'Name', 'Mid');
+    s.view.setQuantity(WALL1, 'Mid', 'L', 9, QuantityType.Length);
+    s.view.setAttribute(Q1, 'Name', 'Q');
+
+    const expected = ['Q{KeepQ=3,L=9}', 'RQ{SharedQ=2,W=7}'];
+    expect(qsets(s)).toEqual(expected);
+    expect(qsets(await open(save(s)))).toEqual(expected);
+  });
+
   it.each(['Final', 'Q'])('keeps the file-only sibling edit before and after renaming After to %s', async finalName => {
     const s = await open(MODEL);
     s.view.setQuantityExtractor(id => extractQuantitiesOnDemand(s.store, id));

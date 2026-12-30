@@ -51,7 +51,9 @@ export function moveFileQuantity(
 ): void {
   let sets = ctx.newQsets.get(owner);
   const previous = sets?.get(from);
-  if (sets && previous && (base.name !== to || edit.setRenameSources?.length)) {
+  // Even a first edit under a temporary name leaves a synthetic member
+  // behind when the set returns to its native name.
+  if (sets && previous) {
     previous.quantities = previous.quantities.filter(q => q.name !== name);
     if (!previous.quantities.length) sets.delete(from);
     if (!sets.size) ctx.newQsets.delete(owner);

@@ -90,28 +90,24 @@ dialog.sheet-index { width: 100vw; height: 100dvh; max-width: none; max-height: 
   .index-foot p { flex-wrap: wrap; }
 }
 
-/* Keep the file name with all three timings even when the table is wider than its column. */
+/* Keep the file name with both viewer timings even when the table is wider than its column. */
 @media screen {
   .results { container-type: inline-size; }
   @container (max-width: 740px) {
     .results table, .results tbody { display: block; }
     .results thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
     .results tbody tr {
-      display: grid; grid-template-columns: 1fr 1.25fr 1fr; padding-block: 14px;
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding-block: 14px;
       border-top: var(--rule); gap: 4px;
     }
     .results tbody :is(th, td) { border: 0; padding: 0; text-align: left; white-space: normal; }
     .results tbody th { grid-column: 1 / -1; overflow-wrap: anywhere; }
-    .results td:nth-child(-n+3) { color: var(--ifl-ink-2); }
-    .results td:nth-child(2)::after { content: ' MB' / ''; }
-    .results td:nth-child(3) { grid-column: 2 / -1; }
-    .results td:nth-child(3)::after { content: ' products' / ''; }
+    .results td::before { display: block; color: var(--ifl-ink-2); font: 400 0.75rem/1.35 var(--ifl-sans); }
+    .results td:nth-child(2)::before { content: 'Size' / ''; }
+    .results td:nth-child(3)::before { content: 'Meshes' / ''; }
     .results td:nth-child(n+4) { margin-top: 6px; font-size: 1.125rem; font-weight: 600; }
-    .results td:nth-child(n+4)::after { content: ' s' / ''; font-size: 0.8125rem; }
-    .results td:nth-child(n+4)::before { display: block; color: var(--ifl-ink-2); font: 400 0.75rem/1.35 var(--ifl-sans); white-space: pre-line; }
-    .results td:nth-child(4)::before { content: 'IFClite native\A 10 threads' / ''; }
-    .results td:nth-child(5)::before { content: 'IFClite WASM\A 1 thread' / ''; }
-    .results td:nth-child(6)::before { content: 'web-ifc\A 1 thread' / ''; }
+    .results td:nth-child(4)::before { content: 'First geometry' / ''; }
+    .results td:nth-child(5)::before { content: 'Total load' / ''; }
   }
 }
 @media (max-width: 480px) {

@@ -2,10 +2,13 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 """Exercise selection without accessing GitHub or a local Git checkout."""
+import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import unittest
+import zipfile
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -18,6 +21,35 @@ def run(number):
     return dict(id=number, run_number=number, run_attempt=1, head_sha='a' * 40,
                 event='workflow_dispatch', head_branch='main', conclusion='success',
                 head_repository={'full_name': viewer.REPO})
+
+
+class Measurements(unittest.TestCase):
+    def sample(self, **extra):
+        key = 'model.ifc'
+        stamp = '2026-12-30T08:19:17Z'
+        metrics = dict(firstVisibleGeometryMs=100, totalWallClockMs=500, streamCompleteMs=450,
+                       fileSizeMB=1, totalMeshes=10, entityCount=None, canvasHasContent=True,
+                       metadataFailedMs=None)
+        record = dict(file=key, timestamp=stamp, environment=viewer.ENV, sizeMB=1, metrics=metrics, **extra)
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, 'w') as archive:
+            archive.writestr('viewer-model.json', json.dumps(record))
+        raw = data.getvalue()
+        job = dict(steps=[dict(name=name, conclusion='success', started_at=stamp, completed_at=stamp)
+                          for name in ('Verify benchmark fixtures', 'Run viewer benchmark')])
+        return viewer.measurements(raw, 'sha256:' + hashlib.sha256(raw).hexdigest(), job,
+                                   {key: dict(size=2**20, sha256='a' * 64)}, {key: dict(metrics=metrics)})
+
+    def test_recovered_render_after_device_loss_is_excluded(self):
+        self.assertIn('model.ifc', self.sample(gpuHealth={'contaminated': False}))
+        with self.assertRaisesRegex(ValueError, 'GPU'):
+            self.sample(gpuHealth={'contaminated': True, 'deviceLost': 1})
+
+    def test_requires_explicit_clean_gpu_status(self):
+        for extra in ({}, {'gpuHealth': None}, {'gpuHealth': {}},
+                      {'gpuHealth': {'contaminated': 0}}, {'gpuHealth': {'contaminated': 'false'}}):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, 'GPU'):
+                self.sample(**extra)
 
 
 class Selection(unittest.TestCase):

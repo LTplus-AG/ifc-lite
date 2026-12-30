@@ -275,7 +275,9 @@ Never fill a missing measurement from a regression baseline or a previous run.
 
 The importer checks the attempt, artifact digest, fixture manifest and
 production environment. Both models must have rendered with the expected
-mesh counts. First geometry and total load are elapsed times from load start,
+mesh counts. Each record must explicitly report `gpuHealth.contaminated: false`.
+A recovered canvas after device loss still disqualifies the entire pair.
+First geometry and total load are elapsed times from load start,
 not additive phases. A single run describes that build on the CI runner.
 Use matched repeated measurements for comparative claims.
 

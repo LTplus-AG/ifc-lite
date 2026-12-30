@@ -54,6 +54,9 @@ def measurements(raw, digest, job, fixtures, baseline):
             require(key in fixtures and key not in rows, 'unknown or duplicate fixture')
             require(start <= timestamp(record['timestamp']) < end, 'different run attempt')
             require(record['environment'] == ENV, 'changed viewer environment')
+            health = record.get('gpuHealth')
+            require(isinstance(health, dict) and health.get('contaminated') is False,
+                    f'{key}: contaminated or unverified GPU sample')
             m = record['metrics']
             for k in ['firstVisibleGeometryMs', 'totalWallClockMs', 'streamCompleteMs', 'fileSizeMB']:
                 require(type(m[k]) in (float, int) and math.isfinite(m[k]) and m[k] > 0, k)

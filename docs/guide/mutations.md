@@ -1782,7 +1782,9 @@ associations retain their `relId`-only input form.
 
 `StoreEditor.getSourceEntityData(id)` exposes one source record's bytes and its
 rebased entity index span for builders that need to verify source-backed relationships;
-it returns `null` when that entity has no source span.
+it returns `null` when that entity has no source span. `StoreEditor.getSharedEntityRecord(id)`
+exposes one rebuilt room record from the bound store's `sharedFile.records` for the same
+read-only relationship integrity checks when no source span exists, returning `null` otherwise.
 
 Attachment notices identify the element kind so a column, beam, member or
 curtain wall is described in its own terms. Raw authored doors or windows with

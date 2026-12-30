@@ -102,6 +102,8 @@ export const noticesIt = {
   'notices.edit.hostedSchema': 'Aperture, porte e finestre sono possibili solo nei modelli IFC2X3, IFC4 e IFC4X3',
   'notices.edit.hostedMissingWall': '«{name}» è ancora nella stanza, ma la parete o il solaio che lo contiene è cambiato o è stato eliminato. L’elemento resta nascosto ed escluso dall’esportazione finché la parete o il solaio non viene ripristinato.',
   'notices.edit.wallNotJoinedToFile': 'La nuova parete resta al suo posto, ma non è collegata alla parete del file condiviso che incontra. Solo chi ha condiviso il file può modificare la forma di quella parete.',
+  'notices.edit.copySharedFileElement': 'Un elemento del file condiviso non può essere copiato in questa stanza, perché la stanza non contiene tutti i suoi dati. Solo chi ha condiviso il file può copiarlo. Gli elementi disegnati nella stanza si possono copiare.',
+  'notices.edit.copyMovedInRoom': 'Un elemento spostato o ruotato nella stanza non può essere copiato, perché la copia si troverebbe nella posizione precedente.',
   'notices.edit.sharedWithoutRecords': 'A questo modello condiviso mancano i dati del file necessari per aggiungere elementi su questo piano. Chi lo ha condiviso deve condividerlo di nuovo in una nuova stanza prima che sia possibile aggiungere elementi qui.',
   'notices.edit.sharedFileRecordsUnusable': 'Le persone che si sono unite non possono aggiungere elementi su questo piano perché i dati di posizionamento o di contesto del file condiviso non sono leggibili o superano il limite di condivisione. Correggi il file sorgente prima di condividerlo di nuovo.',
   'notices.edit.placementChain': 'Il posizionamento dell’entità non è una semplice catena IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint',

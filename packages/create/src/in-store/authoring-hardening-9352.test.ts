@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { expect, it, vi } from 'vitest';
-import { RelationshipType } from '@ifc-lite/data';
+import { RelationshipType, type IfcEntity } from '@ifc-lite/data';
+import { EMPTY_SOURCE_BYTES, EntityExtractor, type EntityRef, type IfcDataStore } from '@ifc-lite/parser';
 import { IfcCreator } from '../ifc-creator.js';
 import { addOrdinaryElementInStore } from './ordinary-element.js';
 import { addHostedElementInStore } from './hosted-element.js';
@@ -135,26 +136,137 @@ it('#9352 a level X-aligned beam without RefDirection uses the IFC default proje
   expect(levelTopFaceAbove({ dataStore: s.store, view: s.view, editor: s.editor }, beam, 'linear')).toBeCloseTo(.2, 8);
 });
 
-for (const list of ['empty', 'missing source', 'missing other', 'extra'] as const) {
-it(`#9352 duplicate refuses ${list} relatedIds on a parsed type relationship before writing`, async () => {
+function roomStoreWithTypeRel(
+  base: IfcDataStore,
+  relId: number,
+  relMembers: readonly number[] | null,
+  typeId: number,
+  relType = 'IfcRelDefinesByType',
+): IfcDataStore {
+  const extractor = new EntityExtractor(base.source);
+  const records = new Map<number, Pick<IfcEntity, 'type' | 'attributes'>>();
+  for (const ref of base.entityIndex.byId.values()) {
+    const entity = extractor.extractEntity(ref);
+    if (entity) records.set(ref.expressId, { type: entity.type, attributes: entity.attributes });
+  }
+  if (relMembers === null) {
+    records.delete(relId);
+  } else {
+    records.set(relId, {
+      type: relType,
+      attributes: ['0000000000000000000002', null, null, null, relMembers.map(id => `#${id}`), `#${typeId}`],
+    });
+  }
+  return {
+    ...base,
+    source: EMPTY_SOURCE_BYTES,
+    entityIndex: { byId: new Map<number, EntityRef>(), byType: base.entityIndex.byType },
+    deferredEntityIndex: undefined,
+    sharedFile: { schemaVersion: 'IFC4', records },
+  };
+}
+
+for (const spoofShared of [false, true] as const) {
+  for (const list of ['empty', 'missing source', 'missing other', 'extra'] as const) {
+    it(`#9352 duplicate refuses ${list} relatedIds on a parsed type relationship${spoofShared ? ' even with sharedRecord set' : ''} before writing`, async () => {
+      let { s, wall, home } = await setup();
+      const other = addOrdinaryElementInStore(s.editor, d => resolveSpatialAnchor(s.store, home, d.getMutationView()),
+        { kind: 'wall', params: { Start: [0, 2, 0], End: [12, 2, 0], Thickness: .2, Height: 3 } });
+      const type = s.editor.addEntity('IfcWallType', ['0000000000000000000001', null, 'Type', null, null, null, null, null, null, '.STANDARD.']);
+      const rel = s.editor.addEntity('IfcRelDefinesByType', ['0000000000000000000002', null, null, null, [`#${wall}`, `#${other}`], `#${type.expressId}`]);
+      s = session(await parse(s.text()));
+      expect(s.editor.getNewEntity(rel.expressId)).toBeNull();
+      const source = resolveDuplicateSource(s.store, wall, s.editor);
+      const association = source.associations!.find(a => a.relId === rel.expressId)!;
+      expect(association.relatedIds).toEqual([wall, other]);
+      association.relatedIds = list === 'empty' ? [] : list === 'missing source' ? [other]
+        : list === 'missing other' ? [wall] : [wall, other, home];
+      if (spoofShared) Object.assign(association, { sharedRecord: true });
+      const before = s.snapshot(), text = s.text();
+      expect(() => duplicateInStore(s.editor, source)).toThrow(/relatedIds/);
+      expect(s.snapshot()).toEqual(before);
+      expect(s.text()).toBe(text);
+    });
+  }
+}
+
+it('#9352 duplicate checks parsed type members even when sharedFile has a partial record', async () => {
   let { s, wall, home } = await setup();
   const other = addOrdinaryElementInStore(s.editor, d => resolveSpatialAnchor(s.store, home, d.getMutationView()),
     { kind: 'wall', params: { Start: [0, 2, 0], End: [12, 2, 0], Thickness: .2, Height: 3 } });
   const type = s.editor.addEntity('IfcWallType', ['0000000000000000000001', null, 'Type', null, null, null, null, null, null, '.STANDARD.']);
   const rel = s.editor.addEntity('IfcRelDefinesByType', ['0000000000000000000002', null, null, null, [`#${wall}`, `#${other}`], `#${type.expressId}`]);
   s = session(await parse(s.text()));
-  expect(s.editor.getNewEntity(rel.expressId)).toBeNull();
+  s.store.sharedFile = {
+    schemaVersion: 'IFC4',
+    records: new Map([[rel.expressId, {
+      type: 'IfcRelDefinesByType',
+      attributes: ['0000000000000000000002', null, null, null, [`#${wall}`], `#${type.expressId}`],
+    }]]),
+  };
   const source = resolveDuplicateSource(s.store, wall, s.editor);
   const association = source.associations!.find(a => a.relId === rel.expressId)!;
   expect(association.relatedIds).toEqual([wall, other]);
-  association.relatedIds = list === 'empty' ? [] : list === 'missing source' ? [other]
-    : list === 'missing other' ? [wall] : [wall, other, home];
+  association.relatedIds = [wall];
   const before = s.snapshot(), text = s.text();
   expect(() => duplicateInStore(s.editor, source)).toThrow(/relatedIds/);
   expect(s.snapshot()).toEqual(before);
   expect(s.text()).toBe(text);
 });
+
+for (const list of ['empty', 'missing source', 'missing other', 'extra'] as const) {
+  it(`#9352 duplicate refuses ${list} relatedIds on a rebuilt room type relationship before writing`, async () => {
+    let { s, wall, home } = await setup();
+    const other = addOrdinaryElementInStore(s.editor, d => resolveSpatialAnchor(s.store, home, d.getMutationView()),
+      { kind: 'wall', params: { Start: [0, 2, 0], End: [12, 2, 0], Thickness: .2, Height: 3 } });
+    const type = s.editor.addEntity('IfcWallType', ['0000000000000000000001', null, 'Type', null, null, null, null, null, null, '.STANDARD.']);
+    const rel = s.editor.addEntity('IfcRelDefinesByType', ['0000000000000000000002', null, null, null, [`#${wall}`, `#${other}`], `#${type.expressId}`]);
+    s = session(await parse(s.text()));
+    const room = session(roomStoreWithTypeRel(s.store, rel.expressId, [wall, other], type.expressId));
+    const source = resolveDuplicateSource(room.store, wall, room.editor);
+    const association = source.associations!.find(a => a.relId === rel.expressId)!;
+    expect(association.relatedIds).toEqual([wall, other]);
+    association.relatedIds = list === 'empty' ? [] : list === 'missing source' ? [other]
+      : list === 'missing other' ? [wall] : [wall, other, home];
+    Object.assign(association, { sharedRecord: true });
+    const before = room.snapshot();
+    expect(() => duplicateInStore(room.editor, source)).toThrow(/relatedIds/);
+    expect(room.snapshot()).toEqual(before);
+  });
 }
+
+it('#9352 duplicate refuses a missing or wrong-class room type relationship before writing', async () => {
+  let { s, wall, home } = await setup();
+  const other = addOrdinaryElementInStore(s.editor, d => resolveSpatialAnchor(s.store, home, d.getMutationView()),
+    { kind: 'wall', params: { Start: [0, 2, 0], End: [12, 2, 0], Thickness: .2, Height: 3 } });
+  const type = s.editor.addEntity('IfcWallType', ['0000000000000000000001', null, 'Type', null, null, null, null, null, null, '.STANDARD.']);
+  const rel = s.editor.addEntity('IfcRelDefinesByType', ['0000000000000000000002', null, null, null, [`#${wall}`, `#${other}`], `#${type.expressId}`]);
+  s = session(await parse(s.text()));
+  const source = resolveDuplicateSource(s.store, wall, s.editor);
+  for (const room of [
+    session(roomStoreWithTypeRel(s.store, rel.expressId, null, type.expressId)),
+    session(roomStoreWithTypeRel(s.store, rel.expressId, [wall, other], type.expressId, 'IfcRelAssociatesMaterial')),
+  ]) {
+    const before = room.snapshot();
+    expect(() => duplicateInStore(room.editor, source)).toThrow(/relatedIds/);
+    expect(room.snapshot()).toEqual(before);
+  }
+});
+
+it('#9352 complete rebuilt room type members survive repeated copies', async () => {
+  let { s, wall, home } = await setup();
+  const other = addOrdinaryElementInStore(s.editor, d => resolveSpatialAnchor(s.store, home, d.getMutationView()),
+    { kind: 'wall', params: { Start: [0, 2, 0], End: [12, 2, 0], Thickness: .2, Height: 3 } });
+  const type = s.editor.addEntity('IfcWallType', ['0000000000000000000001', null, 'Type', null, null, null, null, null, null, '.STANDARD.']);
+  const rel = s.editor.addEntity('IfcRelDefinesByType', ['0000000000000000000002', null, null, null, [`#${wall}`, `#${other}`], `#${type.expressId}`]);
+  s = session(await parse(s.text()));
+  const room = session(roomStoreWithTypeRel(s.store, rel.expressId, [wall, other], type.expressId));
+  const source = resolveDuplicateSource(room.store, wall, room.editor);
+  const first = duplicateInStore(room.editor, source).newId;
+  const second = duplicateInStore(room.editor, source).newId;
+  expect(room.view.getPositionalMutationsForEntity(rel.expressId)?.get(4))
+    .toEqual([`#${wall}`, `#${other}`, `#${first}`, `#${second}`]);
+});
 
 it('#9352 complete parsed type members survive repeated copies and export/reopen', async () => {
   let { s, wall, home } = await setup();

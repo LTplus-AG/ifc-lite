@@ -12,16 +12,20 @@
  * This draws its axes as thin strips on the storey, on the `grids` authoring
  * overlay channel, recomputed whenever the model is edited (place, undo, redo,
  * delete, a collab peer's edit), so what is drawn is what the model holds.
- * File grids are left to the symbolic overlay: only overlay-created ones here.
+ * File grids are left to the symbolic overlay: only overlay-created ones here, and
+ * those drawn in a shared room, which someone who joined has in the rebuilt model
+ * and not in the overlay (#14903).
  * A hide or a lens takes an axis off as it does on a file grid (`gridLineHidden`).
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
 import { extractGridAxesForStorey } from '@ifc-lite/create';
+import { iterateEffectiveEntityIds } from '@ifc-lite/mutations';
 import type { ViewerState } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { commandGhostId } from '@/lib/commands/modeling/ghost';
 import { mergeGhostMeshes, prismGhostMesh, segmentOutline } from '@/lib/commands/modeling/ghost-shapes';
+import { drawnInRoom } from '@/lib/commands/modeling/room-copy-refusal';
 import { buildStoreyWorkplane } from '@/lib/commands/modeling/workplane';
 import { gridLineHidden } from './grid-axis-owners';
 
@@ -42,13 +46,15 @@ export function authoredGridMeshes(s: ViewerState): MeshData[] {
     const hierarchy = store?.spatialHierarchy;
     if (!store || !hierarchy) continue;
     const authored = view.getNewEntities().filter((e) => e.type.toUpperCase() === 'IFCGRID' && !view.isDeleted(e.expressId));
-    if (authored.length === 0) continue;
+    const inRoom = !store.sharedFile ? [] : [...iterateEffectiveEntityIds(store, view, ['IFCGRID'])]
+      .filter(({ expressId }) => !view.getNewEntity(expressId) && drawnInRoom(store, expressId));
+    if (authored.length + inRoom.length === 0) continue;
     const hidden = gridLineHidden(store, view, (localId) => {
       const globalId = toGlobalIdFromModels(s.models, modelId, localId);
       return s.hiddenEntities.has(globalId) || s.lensHiddenIds.has(globalId);
     });
     const byStorey = new Map<number, Set<number>>();
-    for (const { expressId } of authored) {
+    for (const { expressId } of [...authored, ...inRoom]) {
       const storeyId = hierarchy.elementToStorey.get(expressId);
       if (storeyId === undefined) continue;
       (byStorey.get(storeyId) ?? byStorey.set(storeyId, new Set()).get(storeyId)!).add(expressId);

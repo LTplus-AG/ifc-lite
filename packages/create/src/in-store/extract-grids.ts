@@ -278,7 +278,8 @@ export function extractGridAxesForStorey(
     if (record === undefined) records.set(id, record = readRecord(id));
     return record;
   };
-  const scale = store.source.byteLength > 0
+  // A model rebuilt from a shared room has no source bytes, but its records are in the unit of the shared file (#14903).
+  const scale = store.sharedFile ? store.lengthUnitScale ?? 1 : store.source.byteLength > 0
     ? safeLengthUnitScale(store.source, store.entityIndex, 'extractGridAxesForStorey') ?? 1
     : 1;
 

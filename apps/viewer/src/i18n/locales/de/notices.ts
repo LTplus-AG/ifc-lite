@@ -102,6 +102,8 @@ export const noticesDe = {
   'notices.edit.hostedSchema': 'Öffnungen, Türen und Fenster sind nur in Modellen mit IFC2X3, IFC4 und IFC4X3 möglich',
   'notices.edit.hostedMissingWall': '„{name}“ bleibt im Raum, aber die zugehörige Wand oder Decke wurde geändert oder gelöscht. Bis sie wiederhergestellt ist, wird das Element ausgeblendet und nicht exportiert.',
   'notices.edit.wallNotJoinedToFile': 'Die neue Wand bleibt stehen, wurde aber nicht mit der angrenzenden Wand der geteilten Datei verbunden. Nur wer die Datei geteilt hat, kann die Form der angrenzenden Wand ändern.',
+  'notices.edit.copySharedFileElement': 'Ein Bauteil der geteilten Datei kann in diesem Raum nicht kopiert werden, weil der Raum nicht alle seine Daten enthält. Nur wer die Datei geteilt hat, kann es kopieren. Im Raum gezeichnete Bauteile lassen sich kopieren.',
+  'notices.edit.copyMovedInRoom': 'Ein Bauteil, das im Raum verschoben oder gedreht wurde, kann nicht kopiert werden, weil die Kopie am alten Ort stehen würde.',
   'notices.edit.sharedWithoutRecords': 'Diesem geteilten Modell fehlen die Datensätze seiner Datei, die für neue Bauteile auf diesem Geschoss nötig sind. Die Person, die es geteilt hat, muss es in einem neuen Raum erneut teilen, damit hier neue Bauteile hinzugefügt werden können.',
   'notices.edit.sharedFileRecordsUnusable': 'Auf diesem Geschoss können beigetretene Personen keine Bauteile hinzufügen, weil die Platzierungs- oder Kontextdatensätze der geteilten Datei nicht gelesen werden konnten oder das Limit für geteilte Räume überschreiten. Die Quelldatei muss vor dem erneuten Teilen korrigiert werden.',
   'notices.edit.placementChain': 'Die Platzierung der Entität ist keine einfache Kette IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint',

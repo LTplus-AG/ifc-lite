@@ -82,6 +82,8 @@ export function hostedRecordMeta(host: WallDependency | undefined, path: string)
  * existing room record. A move changes the transform, not these paths. */
 export function wallDependency(
   entities: Entities, types: readonly string[], attributes: readonly Record<string, unknown>[],
+  /** The host came with the opening, as in a copy. One whose body cannot be compared keeps its opening without a tag. */
+  hostIsNew = false,
 ): WallDependency | undefined {
   const index = types.findIndex(type => type.toUpperCase() === 'IFCRELVOIDSELEMENT');
   if (index < 0) return undefined;
@@ -90,6 +92,7 @@ export function wallDependency(
   if (!wall || !host) throw new Error('This wall or slab is no longer in the room.');
   const placement = ref(host.attributes[PROP + 'ObjectPlacement']);
   const body = ref(host.attributes[PROP + 'Representation']);
+  if (hostIsNew && (!placement || !body)) return undefined;
   if (!placement || !body) throw new Error('The room has no complete placement and body for this wall or slab.');
   const fill = types.findIndex(type => type.toUpperCase() === 'IFCRELFILLSELEMENT');
   const product = fill < 0 ? ref(attributes[index][PROP + 'RelatedOpeningElement']) : ref(attributes[fill][PROP + 'RelatedBuildingElement']);
@@ -97,6 +100,7 @@ export function wallDependency(
   const primary = types.findIndex(type => (fill < 0 ? /^IfcOpeningElement$/i : /^Ifc(Door|Window)$/i).test(type));
   const name = attributes[primary]?.[PROP + 'Name'];
   const shape = bodySnapshot(entities, body);
+  if (!shape && hostIsNew) return undefined;
   if (!shape) throw new Error('The body of this wall or slab is incomplete or too large to check for changes.');
   const opening = ref(attributes[index][PROP + 'RelatedOpeningElement']);
   const ends = opening && /^IfcWall/i.test(host.ifcClass) ? wallEnds(entities, body) : null;

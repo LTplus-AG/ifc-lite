@@ -49,6 +49,7 @@ const OWNERS = [
   ['Bundesamt für Eich- und Vermessungswesen (BEV)', 'https://www.bev.gv.at/Services/Produkte/Digitales-Gelaendehoehenmodell/ALS-Hoehenraster.html', CC_BY_4],
   ['© Environment Agency copyright and/or database right 2022. All rights reserved. Lidar surface model', 'https://www.data.gov.uk/dataset/92534f24-0b92-4b28-9986-347cf6678b39/lidar-composite-first-return-digital-surface-model-fz-dsm-1m', OGL_3],
   ['© Environment Agency copyright and/or database right 2022.', 'https://www.data.gov.uk/dataset/f0db0249-f17b-4036-9e65-309148c97ce4/national-lidar-programme', OGL_3],
+  ['Datenquelle: Stadt Wien – data.wien.gv.at', 'https://digitales.wien.gv.at/ogd-nutzungsbedingungen/', CC_BY_4],
 ] as const;
 
 /**

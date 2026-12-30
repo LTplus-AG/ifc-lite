@@ -15,7 +15,7 @@ const script = fileURLToPath(new URL('./check-version-pr-refresh-needed.mjs', im
 const manifest = version => JSON.stringify({ version }) + '\n';
 
 // #14086: exercise the CLI with a local origin and real divergent histories.
-// Only the REST response is simulated.
+// Simulate GitHub and registry reads without contacting a service.
 function fixture(t, { pending = true, second = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'refresh-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -38,7 +38,12 @@ function fixture(t, { pending = true, second = false } = {}) {
   }
   mkdirSync(join(cwd, '.changeset'));
   mkdirSync(join(cwd, 'scripts'));
-  commit({ 'package.json': manifest('1.0.0'), '.changeset/README.md': 'readme',
+  mkdirSync(join(cwd, 'packages/ifcx'), { recursive: true });
+  mkdirSync(join(cwd, 'packages/param-runtime'));
+  commit({ 'package.json': manifest('1.0.0'),
+    'packages/ifcx/package.json': JSON.stringify({ name: '@ifc-lite/ifcx', version: '7.0.0' }),
+    'packages/param-runtime/package.json': JSON.stringify({ name: '@ifc-lite/param-runtime', version: '0.2.0' }),
+    'Cargo.toml': '[workspace.package]\nversion = "40.2.0"\n', '.changeset/README.md': 'readme',
     ...(second ? { '.changeset/second.md': 'second' } : {}),
     ...(pending ? { '.changeset/first.md': 'first' } : {}) });
 
@@ -74,16 +79,60 @@ echo "$RESPONSE"
     commit(mainChanges);
     return JSON.stringify([{ head: { sha } }]);
   }
-  return { check, squash, cwd };
+  const stub = join(dir, 'registry.mjs');
+  writeFileSync(stub, `
+    const { ifcx = '7.0.0', runtime = '0.2.0', rust = '40.2.0', taken, offline } = JSON.parse(process.env.REGISTRY);
+    globalThis.fetch = async input => {
+      if (offline) throw new Error('registry unavailable');
+      const { origin, pathname } = new URL(input);
+      const path = decodeURIComponent(pathname);
+      if (origin === 'https://crates.io' && path.startsWith('/api/v1/crates/ifc-lite-')) {
+        return Response.json({ crate: { max_stable_version: path.endsWith('/ifc-lite-core') ? rust : '40.2.0' } });
+      }
+      if (origin !== 'https://registry.npmjs.org') throw new Error('unexpected origin');
+      if (path === '/-/package/@ifc-lite/param-runtime/dist-tags') return Response.json({ latest: runtime });
+      if (path === '/-/package/@ifc-lite/ifcx/dist-tags') return Response.json({ latest: ifcx });
+      if (path === '/@ifc-lite/ifcx/7.1.0') return taken ? Response.json({ version: '7.1.0' }) : new Response(null, { status: 404 });
+      throw new Error('unexpected path ' + path);
+    };
+  `);
+  function judge(sha, registry = {}) {
+    const before = git('worktree', 'list', '--porcelain');
+    const result = spawnSync(process.execPath, ['--import', stub, script, '--judge', sha], {
+      cwd, encoding: 'utf8', env: { ...process.env, REGISTRY: JSON.stringify(registry) },
+    });
+    assert.equal(git('worktree', 'list', '--porcelain'), before);
+    return result;
+  }
+  return { check, squash, judge };
 }
 
 test('#14086 --judge rejects stale version inputs and accepts a clean squash', t => {
   for (const stale of [false, true]) {
-    const { squash, cwd } = fixture(t);
+    const { squash, judge } = fixture(t);
     const [pr] = JSON.parse(squash(stale ? { '.changeset/late.md': 'late' } : { 'other.txt': 'unrelated' }));
-    const result = spawnSync(process.execPath, [script, '--judge', pr.head.sha], { cwd, encoding: 'utf8' });
+    const result = judge(pr.head.sha);
     assert.equal(result.status, stale ? 1 : 0, result.stderr);
   }
+});
+
+test('#15945 / #15951 admission checks the previous release, including unchanged packages', t => {
+  const { check, squash, judge } = fixture(t);
+  const response = squash({ 'main.txt': 'unrelated' }, {
+    'packages/ifcx/package.json': JSON.stringify({ name: '@ifc-lite/ifcx', version: '7.1.0' }),
+    '.changeset/first.md': null,
+  });
+  const [{ head }] = JSON.parse(response);
+  for (const registry of [
+    { ifcx: '6.0.0' }, { runtime: '0.1.0' }, { rust: '40.1.0' }, { offline: true }, { taken: true },
+  ]) {
+    const result = judge(head.sha, registry);
+    assert.equal(result.status, 3, JSON.stringify(registry) + ': ' + result.stderr);
+  }
+  // A registry lag must not trigger regeneration or require a new commit to clear.
+  check(response, false);
+  const ready = judge(head.sha);
+  assert.equal(ready.status, 0, ready.stderr);
 });
 
 test('#14086 no pending changesets skips even the API read', t => {

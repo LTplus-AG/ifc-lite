@@ -11,6 +11,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isMainEntry } from './lib/is-main-entry.mjs';
+import { CRATES, fetchLatestPublishedVersion, readWorkspaceVersion } from './lib/crates-io.mjs';
 import { recoveryFence } from './lib/release-recovery-fence.mjs';
 import { BOOTSTRAP_VERSION } from './bootstrap-npm-package.mjs';
 import { readManifests } from './check-publish-guards.mjs';
@@ -148,6 +149,50 @@ export async function checkStartingRegistry(row, previous, versionOf = readVersi
   assert.equal(latest, previous, 'prior release has not reached npm latest for ' + row.name);
   assert.ok(versionAfter(row.version, latest), 'refusing to move latest backwards for ' + row.name);
   return latest;
+}
+
+// #15945 merged on top of an unpublished #15943. Check *all* of main,
+// including packages absent from the next bump (param-runtime in #15951).
+// Use the same registry rules as prepare, without running candidate code.
+export async function checkReleaseBaseline(root, squash) {
+  function inventory(dir) {
+    const packages = new Map();
+    for (const { json: pkg } of readManifests(dir)) {
+      if (pkg.private) continue;
+      assert.match(pkg.name, namePattern);
+      assert.match(pkg.version, stableVersion);
+      assert.ok(!packages.has(pkg.name), 'duplicate package: ' + pkg.name);
+      packages.set(pkg.name, pkg.version);
+    }
+    assert.ok(packages.size, 'no public packages found');
+    return packages;
+  }
+
+  const main = inventory(root);
+  const next = inventory(squash);
+  assert.deepEqual(new Set(next.keys()), new Set(main.keys()), 'version PR changed the public package set');
+  const rows = [...main];
+  for (let i = 0; i < rows.length; i += 8) {
+    await Promise.all(rows.slice(i, i + 8).map(async ([name, previous]) => {
+      const version = next.get(name);
+      if (version !== previous) {
+        await checkStartingRegistry({ name, version }, previous);
+      } else {
+        const tags = await readTags({ name });
+        assert.equal(tags?.latest, previous, 'unpublished or mismatched main version for ' + name);
+      }
+    }));
+  }
+
+  // npm and Rust can finish independently. Bound retries across all crates.
+  const version = readWorkspaceVersion(root);
+  assert.match(version, stableVersion);
+  const deadline = Date.now() + 90000;
+  for (const crate of CRATES) {
+    if (crate !== CRATES[0]) await delay(1000);
+    const latest = await fetchLatestPublishedVersion(crate, fetch, { deadline });
+    assert.equal(latest, version, 'unpublished or mismatched main version for ' + crate);
+  }
 }
 
 function candidateTags(rows, head) {

@@ -63,6 +63,14 @@ test('heights count from the ellipsoid, and neighbouring globe tiles meet within
   assert.equal(west[64 * 65 + 64], southEast[0], 'four-tile source corner must match bit-for-bit');
 });
 
+test('mixed-coverage corner above global zoom stays seam-free when southern neighbours are absent', async () => {
+  const flat = (h: number): TerrainTile => ({ size: 512, heightAt: () => h });
+  const { heights } = openTerrain(async (_z, tx, ty) => (ty !== 4095 ? null : tx === 4095 ? flat(100) : tx === 4096 ? flat(104) : null));
+  const [west, east] = [await heights(32767, 32767, 16), await heights(32768, 32767, 16)];
+  assert.equal(west[64 * 65 + 64], east[64 * 65], 'shared bottom corner must match bit-for-bit');
+  assert.ok(Math.abs(west[64 * 65 + 64] - (102 + seaLevel(32768, 32768, 16))) < 1e-3);
+});
+
 test('open sea is flat at sea level, not a hole', async () => {
   const { heights } = openTerrain(async () => null);
   const sea = await heights(100, 100, 15);

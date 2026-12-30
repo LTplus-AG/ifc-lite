@@ -57,32 +57,24 @@ export function createOpenTerrain(C: typeof import('cesium'), host: OpenTerrainH
     const known = kept.get(key);
     if (known) { kept.delete(key); kept.set(key, known); return known; }
     loading++;
-    const tile = read(zoom, column, row, host.signal).catch((error: unknown) => {
-      kept.delete(key);
-      throw error;
-    }).finally(() => { loading--; host.requestRender(); });
+    const tile = read(zoom, column, row, host.signal).catch((error: unknown) => { kept.delete(key); throw error; })
+      .finally(() => { loading--; host.requestRender(); });
     kept.set(key, tile);
-    for (const oldest of kept.keys()) {
-      if (kept.size <= MAX_KEPT_TILES) break;
-      kept.delete(oldest);
-    }
+    for (const oldest of kept.keys()) { if (kept.size <= MAX_KEPT_TILES) break; kept.delete(oldest); }
     return tile;
   };
 
-  const heights = (x: number, y: number, level: number, zoom: number, shift: number, primary: SourceCoord,
+  const heights = (x: number, y: number, level: number, zoom: number, shift: number,
     tiles: ReadonlyMap<string, TerrainTile | null>): Float32Array => {
-    const primaryTile = tiles.get(primary.key) ?? null;
-    const size = (primaryTile ?? [...tiles.values()].find((tile) => tile !== null))?.size ?? 0;
+    const size = [...tiles.values()].find((tile) => tile !== null)?.size ?? 0;
     const worldPixels = size * 2 ** zoom, span = size / 2 ** shift, world = 2 ** level;
-    const clamp = (pixel: number) => Math.min(size - 1, Math.max(0, pixel));
-    const samplePixel = (gx: number, gy: number): number => {
+    const samplePixel = (gx: number, gy: number): number | null => {
       const wx = modulo(gx, worldPixels), wy = Math.min(worldPixels - 1, Math.max(0, gy));
       const col = Math.floor(wx / size), row = Math.floor(wy / size);
       const tile = tiles.get(`${zoom}/${col}/${row}`);
       if (tile) return tile.heightAt(wx - col * size, wy - row * size);
-      // Up to the worldwide zoom, an absent tile is sea (0 m); above it, clamp to primary so lidar borders never cliff to 0.
-      return zoom <= TERRAIN_GLOBAL_ZOOM || !primaryTile ? 0
-        : primaryTile.heightAt(clamp(gx - primary.column * size), clamp(gy - primary.row * size));
+      // Up to the worldwide zoom, an absent tile is sea (0 m); above it, omit so weights renormalize symmetrically.
+      return zoom <= TERRAIN_GLOBAL_ZOOM ? 0 : null;
     };
     const grid = new Float32Array((STEPS + 1) ** 2);
     for (let j = 0; j <= STEPS; j++) {
@@ -92,8 +84,12 @@ export function createOpenTerrain(C: typeof import('cesium'), host: OpenTerrainH
         let height = egm96Undulation(lat, (x + i / STEPS) / world * 360 - 180);
         if (size > 0) {
           const gx = (x + i / STEPS) * span - 0.5, x0 = Math.floor(gx), x1 = x0 + 1, fx = gx - x0;
-          height += (samplePixel(x0, y0) * (1 - fx) + samplePixel(x1, y0) * fx) * (1 - fy)
-            + (samplePixel(x0, y1) * (1 - fx) + samplePixel(x1, y1) * fx) * fy;
+          let sum = 0, weight = 0;
+          for (const [value, w] of [[samplePixel(x0, y0), (1 - fx) * (1 - fy)], [samplePixel(x1, y0), fx * (1 - fy)],
+            [samplePixel(x0, y1), (1 - fx) * fy], [samplePixel(x1, y1), fx * fy]] as const) {
+            if (value !== null) { sum += value * w; weight += w; }
+          }
+          if (weight > 0) height += sum / weight;
         }
         grid[j * (STEPS + 1) + i] = height;
       }
@@ -112,13 +108,13 @@ export function createOpenTerrain(C: typeof import('cesium'), host: OpenTerrainH
       return Promise.all(needed.map((coord) => load(coord.key, zoom, coord.column, coord.row).then((tile) => [coord.key, tile] as const)))
         .then((entries) => {
           const tiles = new Map(entries);
-          if (tiles.get(primary.key) || zoom <= TERRAIN_GLOBAL_ZOOM) return heights(x, y, level, zoom, shift, primary, tiles);
+          if (tiles.get(primary.key) || zoom <= TERRAIN_GLOBAL_ZOOM) return heights(x, y, level, zoom, shift, tiles);
           missing.add(primary.key);
           throw new Error('No finer terrain is published here');
         }, (error: unknown) => {
           if (!warned && !host.signal.aborted) console.warn('[globe] terrain unavailable:', error);
           warned = true;
-          if (level === 0) return heights(x, y, level, zoom, shift, primary, new Map());
+          if (level === 0) return heights(x, y, level, zoom, shift, new Map());
           throw error;
         });
     },

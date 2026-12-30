@@ -68,6 +68,7 @@ export type { MeasuredSurface } from './measured-heights.js';
 export { readElevationMosaic, splitDatelineBounds } from './providers/elevation-mosaic.js';
 export type { ElevationMosaicGap, ElevationMosaicResult } from './providers/elevation-mosaic.js';
 export type { ElevationCogSource, ElevationTransport, ElevationWindowGrid, ElevationWindowOptions, ElevationGapCode } from './providers/elevation-types.js';
+export { JAPAN_GSI_TERRAIN } from './providers/japan-gsi.js';
 export { createElevationGridSampler } from './providers/elevation-planetary.js';
 export {
   DEFAULT_MAPTERHORN_BUDGET,

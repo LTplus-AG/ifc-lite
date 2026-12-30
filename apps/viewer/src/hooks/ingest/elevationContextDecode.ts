@@ -4,6 +4,7 @@
 
 import init, { IfcAPI, initExtras, version } from '@ifc-lite/wasm';
 import {
+  JAPAN_GSI_TERRAIN,
   prepareElevationSnapshot,
   prepareTerrainTileSnapshot,
   type CityModelData,
@@ -79,7 +80,7 @@ async function decodePlanetaryOrService(
 
 /**
  * Canonical worker host for worldwide terrain.
- * Without an operator relay, the browser reads Mapterhorn public Terrarium tiles first
+ * In direct mode try the nationwide GSI grid in Japan. Elsewhere the browser reads Mapterhorn
  * and falls back automatically to Planetary Computer Copernicus GLO-30 COG tiles on
  * non-cancellation failure. Explicit `VITE_ELEVATION_SERVICE_URL=planetary-computer`
  * selects Copernicus directly; any other URL preserves the configured operator relay.
@@ -100,44 +101,66 @@ export async function decodeElevationContext(
   const endpoint = (options.endpoint !== undefined ? options.endpoint : import.meta.env?.VITE_ELEVATION_SERVICE_URL)?.trim();
 
   if (!endpoint) {
+    const tileOptions = {
+      bounds, decodeTile: options.decodeTile ?? decodeTerrainTile, buildHeightGrid, decoderVersion,
+      ...(options.signal ? { signal: options.signal } : {}),
+      ...(options.fetch ? { fetch: options.fetch } : {}),
+    };
+    const japan = JAPAN_GSI_TERRAIN.covers(bounds);
+    if (japan) {
+      try {
+        const terrain = await JAPAN_GSI_TERRAIN.prepare(tileOptions);
+        for (const layer of terrain.layers) {
+          if (layer.coverage.status === 'partial' && !layer.issues.some(issue => issue.code === 'no_data')) {
+            layer.issues.push({ code: 'gsi-terrain-partial', severity: 'warning',
+              message: 'GSI DEM10B has gaps here. Missing elevations are left open.' });
+          }
+        }
+        return terrain;
+      } catch (error) {
+        if (options.signal?.aborted) throw options.signal.reason ?? error;
+        // Replace the whole grid below. Never splice height references.
+      }
+    }
+
+    let worldwide: ContextSnapshot;
     try {
-      return await prepareTerrainTileSnapshot({
-        bounds,
-        decodeTile: options.decodeTile ?? decodeTerrainTile,
-        buildHeightGrid,
-        decoderVersion,
-        ...(options.signal ? { signal: options.signal } : {}),
-        ...(options.fetch ? { fetch: options.fetch } : {}),
-      });
+      worldwide = await prepareTerrainTileSnapshot(tileOptions);
     } catch (primaryError) {
       if (options.signal?.aborted) throw options.signal.reason ?? primaryError;
       const primaryMessage = primaryError instanceof Error ? primaryError.message : String(primaryError);
       if (primaryMessage.includes('Terrain needs finite site bounds')) throw primaryError;
       try {
-        const fallback = await decodePlanetaryOrService(bounds, 'planetary-computer', undefined, {
+        worldwide = await decodePlanetaryOrService(bounds, 'planetary-computer', undefined, {
           signal: options.signal,
           fetch: options.fetch,
           buildHeightGrid,
           buildHeightGridSeam,
           decoderVersion,
         });
-        for (const source of fallback.sources) {
+        for (const source of worldwide.sources) {
           source.provenance = { ...source.provenance, fallbackFrom: 'mapterhorn', fallbackReason: primaryMessage };
         }
-        for (const layer of fallback.layers) {
+        for (const layer of worldwide.layers) {
           layer.issues.push({
             code: 'elevation-provider-fallback',
             severity: 'warning',
             message: `Primary terrain tiles unavailable (${primaryMessage}); loaded Copernicus GLO-30 via Planetary Computer.`,
           });
         }
-        return fallback;
       } catch (fallbackError) {
         if (options.signal?.aborted) throw options.signal.reason ?? fallbackError;
         const fallbackMessage = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
         throw new Error(`Worldwide terrain unavailable (Mapterhorn: ${primaryMessage}; Planetary Computer fallback: ${fallbackMessage})`);
       }
     }
+    if (japan) {
+      for (const layer of worldwide.layers) {
+        layer.issues.push({ code: 'gsi-terrain-fallback', severity: 'warning',
+          message: 'GSI DEM10B was unavailable for this site. Loaded worldwide terrain instead.' });
+      }
+    }
+    return worldwide;
   }
 
   return decodePlanetaryOrService(

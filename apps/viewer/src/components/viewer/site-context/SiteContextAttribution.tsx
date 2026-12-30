@@ -131,6 +131,9 @@ function Credit({ text, roadSource, tree }: { text: string; roadSource?: string;
       {tree.licence && !text.includes(tree.licence) && <> · <a className="pointer-events-auto underline" href={licenceUrl} target="_blank" rel="noreferrer">{tree.licence}</a></>}
     </>;
   }
+  if (text.startsWith('出典：国土地理院（地理院タイル・標高タイル DEM10B）')) {
+    return <a className="pointer-events-auto underline" href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noreferrer">{text}</a>;
+  }
   const owner = OWNERS.find(([start]) => text.startsWith(start));
   if (roadSource) return <a className="pointer-events-auto underline" href={roadSource} target="_blank" rel="noreferrer">{text}</a>;
   if (owner) return (

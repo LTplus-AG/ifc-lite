@@ -482,3 +482,65 @@ test('privacy.third-party refusal blocks context-source ingest', async t => {
   }
   assert.equal(fetched.mock.callCount(), 0);
 });
+
+const TOKYO: [number, number, number, number] = [139.7668, 35.681, 139.7674, 35.6814];
+const directTerrain = {
+  endpoint: '', initWasm: async () => {}, decoderVersion: 'test', buildHeightGrid: stubBuildHeightGrid,
+};
+
+test('Tokyo direct terrain survives the worker GLB boundary without inventing a vertical CRS or export rights', async () => {
+  const pixels = new Uint8ClampedArray(256 * 256 * 4);
+  for (let i = 0; i < pixels.length; i += 4) pixels.set([0, 1, 84, 255], i);
+  // One missing sample near the edge of the Tokyo window. It must stay open through GLB replay.
+  pixels.set([128, 0, 0, 255], (169 * 256 + 246) * 4);
+  const snapshot = await decodeElevationContext(TOKYO, {
+    ...directTerrain, decodeTile: async () => pixels,
+    fetch: async () => new Response(Uint8Array.from(Buffer.from('89504e470d0a1a0a0000000d4948445200000100000001000802000000', 'hex')),
+      { headers: { 'content-type': 'image/png' } }),
+  });
+  const bytes = await encodeContextSnapshotGlb(snapshot);
+  const replay = await decodeContextSnapshotGlb(bytes);
+  assert.equal(replay.sources[0].datasetId, 'gsi-dem10b');
+  assert.equal(replay.frame.verticalCrs, null);
+  assert.equal(replay.frame.origin[2], 3.4);
+  assert.equal(replay.layers[0].coverage.status, 'partial');
+  assert.ok(replay.layers[0].issues.some(issue => issue.code === 'gsi-terrain-partial'));
+  assert.equal(replay.layers[0].attribution[0].termsUrl, 'https://maps.gsi.go.jp/development/ichiran.html');
+  assert.ok(isApproximateContextSnapshot(replay));
+  const anchor = siteContextSpatialReference({ origin: [388433, 3949290, 0], crs: 'EPSG:32654', verticalCrs: null }, 'terrain', false);
+  assert.equal(snapshotAdmissionRefusal(replay, anchor), null);
+  await assert.rejects(freezeContextSnapshot(bytes), /does not explicitly allow export/);
+});
+
+test('GSI outage replaces the whole grid with worldwide relief, while cancellation stops before fallback', async () => {
+  const hosts = new Set<string>();
+  const snapshot = await decodeElevationContext(TOKYO, {
+    ...directTerrain, decodeTile: async () => terrariumPixels(4),
+    fetch: async url => {
+      hosts.add(new URL(url).hostname);
+      return url.endsWith('.png') ? new Response(null, { status: 404 }) : new Response(new Uint8Array([1]));
+    },
+  });
+  assert.deepEqual([...hosts], ['cyberjapandata.gsi.go.jp', 'tiles.mapterhorn.com']);
+  assert.deepEqual(snapshot.sources.map(source => source.providerId), ['mapterhorn']);
+  assert.ok(snapshot.layers[0].issues.some(issue => issue.code === 'gsi-terrain-fallback'));
+  const controller = new AbortController();
+  let calls = 0;
+  await assert.rejects(decodeElevationContext(TOKYO, {
+    ...directTerrain, signal: controller.signal, fetch: async () => {
+      calls++;
+      controller.abort(new Error('user cancelled'));
+      throw new Error('network stopped');
+    },
+  }), /user cancelled/);
+  assert.equal(calls, 1);
+});
+
+test('explicit Planetary Computer configuration bypasses GSI in Tokyo', async () => {
+  const hosts = new Set<string>();
+  await assert.rejects(decodeElevationContext(TOKYO, {
+    ...directTerrain, endpoint: 'planetary-computer',
+    fetch: async url => { hosts.add(new URL(url).hostname); throw new Error('offline'); },
+  }));
+  assert.deepEqual([...hosts], ['planetarycomputer.microsoft.com']);
+});

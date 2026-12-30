@@ -1004,3 +1004,14 @@ test('Vienna plans blocks then worldwide footprints with BEV terrain in Wiener N
     for (const layer of planned.layers) if (!layer.approximatePreview) assert.equal(layer.dataset.frame.verticalCrs, planned.verticalCrs);
   }
 });
+
+test('the Tokyo plan discloses GSI before loading and keeps its credit out of other sites', async t => {
+  restoreAfter(t);
+  const terrain = async (id: string, crs: string, at: Point) =>
+    (await planFor(placedModel(id, crs, at), 500)).layers.find(layer => layer.kind === 'terrain');
+  const tokyo = await terrain('tokyo', 'EPSG:32654', [388433, 3949290]);
+  assert.equal(tokyo?.approximatePreview, true);
+  assert.equal(tokyo?.dataset.attribution[0].datasetId, 'gsi-dem10b');
+  const london = await terrain('london', 'EPSG:32630', [699316, 5710163]);
+  assert.ok(london && london.dataset.attribution.every(credit => credit.datasetId !== 'gsi-dem10b'));
+});

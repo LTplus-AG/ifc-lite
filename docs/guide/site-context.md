@@ -122,7 +122,8 @@ The panel picks one source per layer and shows which kind it is before you load:
 approximate**. A model that declares no height reference always gets the worldwide
 sources:
 
-- **Terrain** comes from Mapterhorn, or from Copernicus data at Microsoft Planetary Computer
+- **Terrain** in Japan tries [GSI DEM10B](#japan-gsi-terrain) first. The worldwide source
+  is Mapterhorn, or Copernicus data at Microsoft Planetary Computer
   when Mapterhorn cannot be read. It has a 30 m grid worldwide and is finer where national
   models are open. The 30 m data can include trees and buildings in the ground height.
 - **Buildings** use Overture Maps footprints, with a local source for 3D in New York City.
@@ -936,10 +937,39 @@ and a message says that no openly licensed images are available there. Sites wit
 Swiss context data keep SWISSIMAGE. Turning off `privacy.third-party` stops all
 of these requests. You can still drape your own image file or tile address.
 
+## Japan GSI terrain
+
+With no elevation service configured, loading worldwide terrain near the Japanese
+islands requests up to four [GSI DEM10B tiles](https://maps.gsi.go.jp/development/ichiran.html)
+from `cyberjapandata.gsi.go.jp`. The browser sends zoom 14 tile addresses for the
+gridded site box, without credentials or a referrer. There is no request during
+planning. The request limit is 256 KiB per PNG and ten seconds for the set.
+The routing boxes cover the main islands and several outlying chains. They
+do not certify local coverage. If a tile fails or the grid centre has no
+height, the viewer tries the worldwide path for the whole area. Gaps in a
+usable grid remain open and the viewer marks coverage as partial. As with
+worldwide terrain, a request must fit within a single UTM zone.
+
+The [GSI elevation PNGs](https://maps.gsi.go.jp/development/demtile.html) encode
+metres to two decimal places from a nominal 10 m mesh. That encoding does not
+establish centimetre accuracy. The viewer projects [tile pixel centres](https://maps.gsi.go.jp/development/siyou.html)
+from the Web Mercator grid into local UTM, treating JGD2024 longitude and
+latitude as WGS84 for preview. Heights remain relative to [Tokyo Bay or a local
+island mean sea level](https://www.gsi.go.jp/sokuchikijun/hyoko2024rev-QA.html).
+The epoch and vertical CRS are unverified. No project datum shift is applied.
+These are approximate terrain heights for display. The grid does not provide
+survey control or building heights.
+
+The package exposes `JAPAN_GSI_TERRAIN.covers(bounds)` as a routing hint and
+`JAPAN_GSI_TERRAIN.prepare(options)` for the bounded snapshot. Keep the processed
+credit in `JAPAN_GSI_TERRAIN.credit` linked to the GSI tile list while displaying
+the terrain. Only real-time display is assumed. Offline export is disabled and
+other uses need separate review.
+
 ## Browser-direct worldwide relief and optional scoped service
 
 Without any operator service configured (`VITE_ELEVATION_SERVICE_URL` unset), the
-Worldwide panel loads terrain directly in the browser from public Mapterhorn
+Worldwide panel tries GSI first in Japan. Its worldwide path reads public Mapterhorn
 Terrarium tiles (`https://tiles.mapterhorn.com`, Copernicus 30 m worldwide and
 open national models where published) under finite request/byte/sample caps, and
 falls back automatically to Copernicus GLO-30 COG range reads via Microsoft

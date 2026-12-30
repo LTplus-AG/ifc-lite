@@ -5,7 +5,7 @@ use super::{corners, corners_v3, mesh_point, shell, vertex_sets, CutterKind, Voi
 use crate::kernel::broadphase::{tri_aabb, Bvh};
 use crate::kernel::tritri::{tri_tri_intersection, TriTri};
 use crate::math::geom2d::orientation;
-use crate::router::voids::geom::point_inside_mesh_agreed;
+use crate::router::voids::geom::point_outside_mesh_agreed;
 use crate::router::voids::malformed_opening_repair::cutter_is_closed_manifold;
 use crate::router::voids::strategy::triangle_intersects_inset_box;
 use crate::{Mesh, Point3};
@@ -41,14 +41,16 @@ fn bounds(mesh: &Mesh, part: &[u32]) -> Option<Bounds> {
 /// and per-component triangle BVH across cutters.
 pub(super) struct ReachChecker<'a> {
     context: &'a VoidContext,
-    solid_valid: Vec<Option<bool>>,
+    /// `0` = unchecked, `1` = invalid, `2` = valid closed manifold.
+    solid_valid: Vec<u8>,
 }
 
 struct PartTarget<'b> {
     mesh: &'b Mesh,
     part: &'b [u32],
     extent: Bounds,
-    bvh: Option<(Vec<Triangle>, Bvh)>,
+    tris: Vec<Triangle>,
+    bvh: Option<Bvh>,
 }
 
 impl<'a> ReachChecker<'a> {
@@ -56,7 +58,7 @@ impl<'a> ReachChecker<'a> {
     pub(super) fn new(context: &'a VoidContext) -> Self {
         Self {
             context,
-            solid_valid: vec![None; context.openings.len() + context.merged_openings.len()],
+            solid_valid: vec![0; context.openings.len() + context.merged_openings.len()],
         }
     }
 
@@ -65,11 +67,15 @@ impl<'a> ReachChecker<'a> {
         let Some(extent) = bounds(mesh, part) else {
             return false;
         };
-        let mut target = PartTarget { mesh, part, extent, bvh: None };
+        let mut target = PartTarget { mesh, part, extent, tris: Vec::new(), bvh: None };
         let context = self.context;
-        for (idx, opening) in context.openings.iter().chain(&context.merged_openings).enumerate() {
-            if self.reaches(idx, opening, &mut target) {
-                return false;
+        let mut idx = 0usize;
+        for slice in [context.openings.as_slice(), context.merged_openings.as_slice()] {
+            for opening in slice {
+                if self.reaches(idx, opening, &mut target) {
+                    return false;
+                }
+                idx += 1;
             }
         }
         true
@@ -77,15 +83,13 @@ impl<'a> ReachChecker<'a> {
 
     #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     fn solid_is_valid(&mut self, idx: usize, solid: &Mesh) -> bool {
-        if let Some(valid) = self.solid_valid[idx] {
-            return valid;
+        match self.solid_valid[idx] {
+            1 => return false,
+            2 => return true,
+            _ => {}
         }
-        let valid = !solid.indices.is_empty()
-            && solid.indices.len().is_multiple_of(3)
-            && solid.positions.iter().all(|v| v.is_finite())
-            && !solid.indices.iter().any(|&i| i as usize >= solid.vertex_count())
-            && cutter_is_closed_manifold(solid);
-        self.solid_valid[idx] = Some(valid);
+        let valid = is_valid_solid(solid);
+        self.solid_valid[idx] = if valid { 2 } else { 1 };
         valid
     }
 
@@ -152,31 +156,28 @@ impl<'a> ReachChecker<'a> {
             return false;
         }
         if target.bvh.is_none() {
-            let Some(built) = build_part_bvh(target.mesh, target.part) else {
+            let Some(built) = build_part_bvh(target.mesh, target.part, &mut target.tris) else {
                 return false;
             };
             target.bvh = Some(built);
         }
-        let Some((triangles, tree)) = target.bvh.as_ref() else {
+        let Some(tree) = target.bvh.as_ref() else {
             return false;
         };
+        let triangles = &target.tris;
         let Some(first) = triangles.first() else {
             return false;
         };
         let probe_in_solid = Point3::new(
-            first[0][0] - inv_shift[0],
-            first[0][1] - inv_shift[1],
-            first[0][2] - inv_shift[2],
+            first[0][0] - inv_shift[0], first[0][1] - inv_shift[1], first[0][2] - inv_shift[2],
         );
-        if point_inside_mesh_agreed(solid, probe_in_solid) != Some(false) {
+        if !point_outside_mesh_agreed(solid, probe_in_solid) {
             return false;
         }
         let mut hits = Vec::new();
         let mut may_enclose = false;
         for t in solid.indices.chunks_exact(3) {
-            let Some([a, b, c]) = corners_v3(solid, t) else {
-                return false;
-            };
+            let Some([a, b, c]) = corners_v3(solid, t) else { return false };
             let face = [
                 [a[0] + inv_shift[0], a[1] + inv_shift[1], a[2] + inv_shift[2]],
                 [b[0] + inv_shift[0], b[1] + inv_shift[1], b[2] + inv_shift[2]],
@@ -201,52 +202,46 @@ impl<'a> ReachChecker<'a> {
         }
         !may_enclose
             || outside_component(
-                target.mesh,
-                target.part,
-                target.extent,
-                solid,
+                target.mesh, target.part, target.extent, solid,
                 [-inv_shift[0], -inv_shift[1], -inv_shift[2]],
             )
     }
 }
 
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
-fn build_part_bvh(mesh: &Mesh, part: &[u32]) -> Option<(Vec<Triangle>, Bvh)> {
-    let mut triangles: Vec<Triangle> = Vec::with_capacity(part.len() / 3);
-    for t in part.chunks_exact(3) {
-        triangles.push(corners_v3(mesh, t)?);
-    }
-    if triangles.is_empty() {
-        return None;
-    }
-    let tree = Bvh::build(&triangles);
-    Some((triangles, tree))
+fn is_valid_solid(solid: &Mesh) -> bool {
+    if solid.indices.is_empty() || !solid.indices.len().is_multiple_of(3) { return false; }
+    for &v in &solid.positions { if !v.is_finite() { return false; } }
+    let count = solid.vertex_count();
+    for &i in &solid.indices { if i as usize >= count { return false; } }
+    cutter_is_closed_manifold(solid)
 }
 
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+fn build_part_bvh(mesh: &Mesh, part: &[u32], out: &mut Vec<Triangle>) -> Option<Bvh> {
+    out.clear();
+    out.reserve(part.len() / 3);
+    for t in part.chunks_exact(3) { out.push(corners_v3(mesh, t)?); }
+    (!out.is_empty()).then(|| Bvh::build(out))
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn contains((lo, hi): Bounds, p: [f64; 3]) -> bool {
-    lo[0] <= p[0]
-        && p[0] <= hi[0]
-        && lo[1] <= p[1]
-        && p[1] <= hi[1]
-        && lo[2] <= p[2]
-        && p[2] <= hi[2]
+    lo[0] <= p[0] && p[0] <= hi[0]
+        && lo[1] <= p[1] && p[1] <= hi[1]
+        && lo[2] <= p[2] && p[2] <= hi[2]
 }
 
 /// The box may clip only empty space in a corner of the component's bounds.
 /// Clipping actual triangles also detects a component wholly inside the box.
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn misses_box(mesh: &Mesh, part: &[u32], extent: Bounds, (min, max): Bounds) -> bool {
-    let lower = Point3::from(min);
-    let upper = Point3::from(max);
+    let (lower, upper) = (Point3::from(min), Point3::from(max));
     for t in part.chunks_exact(3) {
-        let Some(points) = corners(mesh, t) else {
-            return false;
-        };
+        let Some(points) = corners(mesh, t) else { return false };
         let mut outside = false;
         for k in 0..3 {
-            let p0 = points[0][k];
-            let p1 = points[1][k];
-            let p2 = points[2][k];
+            let (p0, p1, p2) = (points[0][k], points[1][k], points[2][k]);
             if p0.max(p1).max(p2) < min[k] || p0.min(p1).min(p2) > max[k] {
                 outside = true;
                 break;
@@ -256,47 +251,25 @@ fn misses_box(mesh: &Mesh, part: &[u32], extent: Bounds, (min, max): Bounds) -> 
             return false;
         }
     }
-    if !contains(extent, min) || !contains(extent, max) {
-        return true;
-    }
-    let mid = Point3::new(
-        0.5 * (min[0] + max[0]),
-        0.5 * (min[1] + max[1]),
-        0.5 * (min[2] + max[2]),
-    );
-    point_inside_mesh_agreed(&shell(mesh, part), mid) == Some(false)
+    if !contains(extent, min) || !contains(extent, max) { return true; }
+    let mid = Point3::new(0.5 * (min[0] + max[0]), 0.5 * (min[1] + max[1]), 0.5 * (min[2] + max[2]));
+    point_outside_mesh_agreed(&shell(mesh, part), mid)
 }
 
 /// A multi-body cutter can have one disconnected shell inside the part. Probe
 /// each shell separately, and count rays only against this component.
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
-fn outside_component(
-    mesh: &Mesh,
-    part: &[u32],
-    extent: Bounds,
-    solid: &Mesh,
-    shift: [f64; 3],
-) -> bool {
+fn outside_component(mesh: &Mesh, part: &[u32], extent: Bounds, solid: &Mesh, shift: [f64; 3]) -> bool {
     let mut bodies = vertex_sets(solid);
     let mut seen = vec![false; solid.vertex_count()];
     let component = shell(mesh, part);
     for &index in &solid.indices {
         let root = bodies.find(index) as usize;
-        if seen[root] {
-            continue;
-        }
+        if seen[root] { continue; }
         seen[root] = true;
-        let Some(point) = mesh_point(solid, index) else {
-            return false;
-        };
-        let probe = [
-            point.x - shift[0],
-            point.y - shift[1],
-            point.z - shift[2],
-        ];
-        if contains(extent, probe)
-            && point_inside_mesh_agreed(&component, Point3::from(probe)) != Some(false)
-        {
+        let Some(point) = mesh_point(solid, index) else { return false };
+        let probe = [point.x - shift[0], point.y - shift[1], point.z - shift[2]];
+        if contains(extent, probe) && !point_outside_mesh_agreed(&component, Point3::from(probe)) {
             return false;
         }
     }
@@ -370,6 +343,7 @@ fn separated_in_2d(a: &Triangle, b: &Triangle, x: usize, y: usize) -> bool {
     has_separating_edge(&a2, &b2) || has_separating_edge(&b2, &a2)
 }
 
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn has_separating_edge(left: &[[f64; 2]; 3], right: &[[f64; 2]; 3]) -> bool {
     for i in 0..3 {
         let p0 = left[i];

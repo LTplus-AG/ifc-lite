@@ -341,6 +341,7 @@ impl<'a> VoidControl<'a> {
 
     /// The captured void context is checked once more, then cuts the first host
     /// part.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn context_ready(&mut self, output: Result<OpeningOutput>, hosts: ProductOutput) -> Phase<'a> {
         let context = match output.and_then(|output| {
             crate::resource::check_current()?;
@@ -357,11 +358,13 @@ impl<'a> VoidControl<'a> {
     }
 
     /// Keep a cleaned part, then cut the next one or complete.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn next_cut(&mut self, context: Box<VoidContext>, mut parts: Parts, id: u32, mesh: Mesh) -> Phase<'a> {
         keep_cut(&mut parts, id, mesh);
         self.advance(context, parts)
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn advance(&mut self, context: Box<VoidContext>, mut parts: Parts) -> Phase<'a> {
         match take_part(&mut parts, &context) {
             Some((id, mesh)) => Phase::Cuts { context, parts, id, step: Cutting::Cut(mesh) },

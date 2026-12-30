@@ -75,11 +75,11 @@ fn clean_host_slow(mesh: &mut Mesh) {
     }
     let mut keep_indices = Vec::with_capacity(mesh.indices.len());
     let mut spared_indices = Vec::new();
-    for (part, is_harmed) in parts.into_iter().zip(harmed) {
-        if is_harmed {
-            spared_indices.extend_from_slice(&part);
+    for (slot, part) in parts.iter().enumerate() {
+        if harmed[slot] {
+            spared_indices.extend_from_slice(part);
         } else {
-            keep_indices.extend_from_slice(&part);
+            keep_indices.extend_from_slice(part);
         }
     }
     let spared = shell(mesh, &spared_indices);
@@ -126,8 +126,8 @@ fn set_aside_slow(mesh: &mut Mesh, context: &VoidContext) -> Option<Mesh> {
     }
     let mut aside_indices = Vec::new();
     let mut keep_indices = Vec::with_capacity(mesh.indices.len());
-    for (tri, slot) in mesh.indices.chunks_exact(3).zip(tri_slot) {
-        if taken[slot as usize] {
+    for (tri_idx, tri) in mesh.indices.chunks_exact(3).enumerate() {
+        if taken[tri_slot[tri_idx] as usize] {
             aside_indices.extend_from_slice(tri);
         } else {
             keep_indices.extend_from_slice(tri);
@@ -144,6 +144,7 @@ fn set_aside_slow(mesh: &mut Mesh, context: &VoidContext) -> Option<Mesh> {
 
 /// Zero-allocation scan: true only when `mesh` has a triangle with a mergeable
 /// short edge (`<= MERGEABLE_EDGE`) or height below `SNAP_GRID`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn has_candidate_triangle(mesh: &Mesh) -> bool {
     let count = mesh.positions.len() / 3;
     if !mesh.indices.len().is_multiple_of(3) {
@@ -181,11 +182,13 @@ fn has_candidate_triangle(mesh: &Mesh) -> bool {
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn connected_parts(mesh: &Mesh) -> Option<(Vec<Vec<u32>>, Vec<u32>)> {
     let count = mesh.vertex_count();
-    if count == 0
-        || !mesh.indices.len().is_multiple_of(3)
-        || mesh.indices.iter().any(|&i| i as usize >= count)
-    {
+    if count == 0 || !mesh.indices.len().is_multiple_of(3) {
         return None;
+    }
+    for &i in &mesh.indices {
+        if i as usize >= count {
+            return None;
+        }
     }
     let mut sets = vertex_sets(mesh);
     let mut slot_of = vec![u32::MAX; count];
@@ -207,6 +210,7 @@ fn connected_parts(mesh: &Mesh) -> Option<(Vec<Vec<u32>>, Vec<u32>)> {
     Some((parts, tri_slot))
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn pos_key(mesh: &Mesh, i: u32) -> [u32; 3] {
     let p = i as usize * 3;
     [
@@ -233,6 +237,7 @@ fn vertex_sets(mesh: &Mesh) -> UnionFind {
     sets
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn corners(mesh: &Mesh, t: &[u32]) -> Option<[Point3<f64>; 3]> {
     Some([
         mesh_point(mesh, t[0])?,
@@ -241,6 +246,7 @@ fn corners(mesh: &Mesh, t: &[u32]) -> Option<[Point3<f64>; 3]> {
     ])
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn corners_v3(mesh: &Mesh, t: &[u32]) -> Option<[v3::V3; 3]> {
     let [a, b, c] = corners(mesh, t)?;
     Some([[a.x, a.y, a.z], [b.x, b.y, b.z], [c.x, c.y, c.z]])
@@ -263,6 +269,7 @@ fn part_has_mergeable_edge(mesh: &Mesh, part: &[u32]) -> bool {
     false
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn operand_sliver_area(a: v3::V3, b: v3::V3, c: v3::V3) -> Option<(f64, bool)> {
     let twice_area = v3::norm(v3::tri_normal(a, b, c));
     if !twice_area.is_finite() {
@@ -296,32 +303,47 @@ fn operand_cleanup_harms(mesh: &Mesh, part: &[u32]) -> bool {
     (total > 0.0 && dropped > ERASED_AREA * total) || cleanup_breaks_closure(mesh, part)
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn weld_vertex(mesh: &Mesh, idx: u32, first_at: &mut FxHashMap<[u32; 3], u32>) -> u32 {
+    let next = first_at.len() as u32;
+    *first_at.entry(pos_key(mesh, idx)).or_insert(next)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn toggle_edge(edges: &mut FxHashMap<(u32, u32), i32>, u: u32, w: u32, mask: i32) {
+    if u != w {
+        let key = if u < w { (u, w) } else { (w, u) };
+        *edges.entry(key).or_insert(0) ^= mask;
+    }
+}
+
 /// True when dropping `BooleanOperand` slivers opens a previously even-used
 /// welded edge, breaking closure or a paired seam that `Watertight` restores.
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn cleanup_breaks_closure(mesh: &Mesh, part: &[u32]) -> bool {
     let mut first_at: FxHashMap<[u32; 3], u32> = FxHashMap::default();
-    let mut edges: FxHashMap<(u32, u32), u32> = FxHashMap::default();
+    // Reuses the workspace's `FxHashMap<(u32, u32), i32>` (exact_boundary/open_edges).
+    let mut edges: FxHashMap<(u32, u32), i32> = FxHashMap::default();
     for t in part.chunks_exact(3) {
         let Some([a, b, c]) = corners_v3(mesh, t) else {
             continue;
         };
         let is_dropped = operand_sliver_area(a, b, c).is_none_or(|(_, dropped)| dropped);
-        let mut weld = |idx: u32| -> u32 {
-            let next = first_at.len() as u32;
-            *first_at.entry(pos_key(mesh, idx)).or_insert(next)
-        };
-        let (v0, v1, v2) = (weld(t[0]), weld(t[1]), weld(t[2]));
+        let v0 = weld_vertex(mesh, t[0], &mut first_at);
+        let v1 = weld_vertex(mesh, t[1], &mut first_at);
+        let v2 = weld_vertex(mesh, t[2], &mut first_at);
         // Bit 0: parity before cleanup; bit 1: parity of kept faces.
-        let mask = if is_dropped { 1u32 } else { 3u32 };
-        for (u, w) in [(v0, v1), (v1, v2), (v2, v0)] {
-            if u != w {
-                let key = if u < w { (u, w) } else { (w, u) };
-                *edges.entry(key).or_insert(0) ^= mask;
-            }
+        let mask = if is_dropped { 1 } else { 3 };
+        toggle_edge(&mut edges, v0, v1, mask);
+        toggle_edge(&mut edges, v1, v2, mask);
+        toggle_edge(&mut edges, v2, v0, mask);
+    }
+    for &bits in edges.values() {
+        if bits == 2 {
+            return true;
         }
     }
-    edges.values().any(|&bits| bits == 2)
+    false
 }
 
 #[cfg(test)]

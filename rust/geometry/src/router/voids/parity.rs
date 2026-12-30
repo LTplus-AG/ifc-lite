@@ -240,6 +240,7 @@ pub(in crate::router::voids) fn point_inside_mesh_agreed(
 /// Whether both rays read `point` as outside: the same answer as
 /// `point_inside_mesh_agreed(..) == Some(false)`, but the second ray is cast
 /// only when the first says outside, so an interior probe costs one ray.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(in crate::router::voids) fn point_outside_mesh_agreed(mesh: &Mesh, point: Point3<f64>) -> bool {
     !parity_along(mesh, point, PARITY_DIR_A) && !parity_along(mesh, point, PARITY_DIR_B)
 }
@@ -254,6 +255,7 @@ const PARITY_DIR_A: Vector3<f64> =
 /// Shares no plane with [`PARITY_DIR_A`] and no axis with those same facets.
 const PARITY_DIR_B: Vector3<f64> = Vector3::new(-0.412_889_7, 0.734_115_3, -0.538_662_1);
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn parity_along(mesh: &Mesh, point: Point3<f64>, dir: Vector3<f64>) -> bool {
     let ray = ParityRay::new(point.into(), dir.into(), 1e-9);
     let mut crossings = 0usize;

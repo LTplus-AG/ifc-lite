@@ -9,8 +9,9 @@ use crate::{Mesh, Result};
 
 pub(super) struct Parts {
     hosts: Hosts,
-    /// What was set aside from the part currently being cut.
-    current_aside: Option<Mesh>,
+    /// What was set aside from the part currently being cut. Boxed so `Parts`,
+    /// `Phase`, and `VoidControl` pay one pointer instead of a full `Mesh`.
+    current_aside: Option<Box<Mesh>>,
     #[cfg(not(target_arch = "wasm32"))]
     any_rejoined: bool,
 }
@@ -56,7 +57,7 @@ pub(super) fn keep_cut(parts: &mut Parts, id: u32, mut mesh: Mesh) {
             aside.instance_meta = None;
         }
         if mesh.indices.is_empty() {
-            mesh = aside;
+            mesh = *aside;
         } else {
             mesh.merge(&aside);
         }
@@ -81,7 +82,7 @@ pub(super) fn take_part(parts: &mut Parts, context: &VoidContext) -> Option<(u32
             Hosts::Merged { parts, next } => (0, std::mem::take(parts.get_mut(*next)?)),
             Hosts::Styled(queue) => queue.take()?,
         };
-        let aside = small_parts::set_aside(&mut mesh, context);
+        let aside = small_parts::set_aside(&mut mesh, context).map(Box::new);
         if aside.is_some() {
             #[cfg(not(target_arch = "wasm32"))]
             {

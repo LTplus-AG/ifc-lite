@@ -197,7 +197,7 @@ async function assertPeerMeshes(room: Room, guids: readonly string[], label: str
     const peerGlobalId = toGlobalIdFromModels(peer.store.get().models, peerModel.id, peerId);
     const meshes: MeshData[] = peerModel.geometryResult.meshes.filter((mesh) => mesh.expressId === peerGlobalId);
     assert.ok(
-      meshes.length > 0 && meshes.some((mesh) => mesh.positions.length > 0 && mesh.indices.length > 0),
+      meshes.some((mesh) => mesh.positions.length > 0 && mesh.indices.length > 0),
       `${label}: peer receives a non-empty 3D mesh for ${guid}`,
     );
   }

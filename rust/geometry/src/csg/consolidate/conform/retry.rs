@@ -56,7 +56,7 @@ pub(super) fn conform_ring_with_tol(
         if hits.is_empty() {
             continue;
         }
-        hits.sort_by(|x, y| x.0.total_cmp(&y.0));
+        crate::math::stable_sort_by(&mut hits, |x, y| x.0.total_cmp(&y.0));
         let mut last_t = f64::NEG_INFINITY;
         for &(t, q) in &hits {
             // Two seam verts can land in adjacent quantisation cells; inserting both

@@ -41,7 +41,7 @@ pub(super) fn separated_groups(
                 (lo, hi, i)
             })
             .collect();
-        intervals.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
+        crate::math::stable_sort_by(&mut intervals, |a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
         let mut groups: Vec<Vec<usize>> = Vec::new();
         let mut end = i32::MIN;
         for (lo, hi, i) in intervals {
@@ -57,7 +57,7 @@ pub(super) fn separated_groups(
             for group in &mut groups {
                 group.sort_unstable();
             }
-            groups.sort_by_key(|g| g[0]);
+            crate::math::stable_sort_by(&mut groups, |a, b| a[0].cmp(&b[0]));
             return Some(groups);
         }
     }

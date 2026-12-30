@@ -660,6 +660,11 @@ of Rust’s stable sort in WASM. Reuse a closure or slice helper where both the
 element type and ordering match. Keep NaN-last and `total_cmp` separate and
 preserve insertion order for equal keys.
 
+For CSG records with different layouts, sharing a heap sort over indices
+reduced the raw core WASM size (#15652). Break ties by original index, then
+apply the permutation in place. This costs one temporary index per record
+on wasm32. Native builds keep the standard stable sort.
+
 ## Rust core WASM compaction and scoped `[profile.wasm-core]` (`perf/wasm-core-compaction`)
 
 Compacting generated `IfcType` dispatch tables (replacing per-variant match

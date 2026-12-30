@@ -41,10 +41,13 @@ pub mod v3;
 pub mod tol;
 pub(crate) mod winding;
 
+mod index_sort;
+pub(crate) use index_sort::{sort_indices, stable_sort_by};
+
 /// Order parameter intervals by start, preserving input order for ties.
 /// Share one sort between periodic trim gaps and CSG edge coverage.
 pub(crate) fn sort_spans_by_start(spans: &mut [(f64, f64)]) {
-    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    stable_sort_by(spans, |a, b| a.0.total_cmp(&b.0));
 }
 
 /// `x.round() as i64` without the library call: the fraction that the cast

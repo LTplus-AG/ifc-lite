@@ -24,6 +24,7 @@ fn strip() -> Mesh {
     mesh
 }
 
+// PR #15948. Keep the three faces at vertex 5 and drop the folded fan at vertex 4.
 #[test]
 fn three_border_segments_do_not_need_a_fold_back_to_a_free_tip() {
     let mut mesh = strip();
@@ -31,6 +32,7 @@ fn three_border_segments_do_not_need_a_fold_back_to_a_free_tip() {
     assert_eq!(mesh.indices, [0, 1, 5, 1, 2, 5, 2, 3, 5]);
 }
 
+// PR #15948. The same fan must stay when removing it would open the shell.
 #[test]
 fn the_same_strip_stays_when_it_seals_a_closed_shell() {
     let mut mesh = strip();
@@ -40,6 +42,7 @@ fn the_same_strip_stays_when_it_seals_a_closed_shell() {
     assert_closed_after_cleanup(mesh);
 }
 
+// PR #15948. Faces (0, 5, 6) and (4, 0, 6) already pair the proposed diagonal (0, 6).
 #[test]
 fn a_split_must_not_duplicate_the_adjacent_cap_in_reverse() {
     let mut mesh = strip();

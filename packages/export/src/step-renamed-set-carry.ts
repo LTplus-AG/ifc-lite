@@ -32,6 +32,9 @@ export function hasLivePropertyEditForSet(view: MutablePropertyView, entityId: n
   return false;
 }
 
+// Indexed by projected record, since another set can have the same name.
+export type CarriedQuantityEdits = Map<QuantitySet, Map<string, Readonly<QuantityMutation>>>;
+
 /** Carry un-migrated pending quantity edits from prior names onto renamed type-owned quantity sets. */
 export function carryRenamedTypeQuantityEdits(
   view: MutablePropertyView,
@@ -40,6 +43,7 @@ export function carryRenamedTypeQuantityEdits(
   sourceBase: readonly { readonly name: string; readonly globalId?: string }[],
   projected: QuantitySet[],
   qsetNames: Set<string>,
+  carried: CarriedQuantityEdits,
 ): QuantitySet[] {
   const liveNames = new Set(ownBase.map(set => set.name));
   const pendingBySet = new Map<string, Map<string, Readonly<QuantityMutation>>>();
@@ -60,7 +64,6 @@ export function carryRenamedTypeQuantityEdits(
   for (const set of synthetic) {
     for (const member of set.quantities) remember(set.name, member.name);
   }
-  if (pendingBySet.size === 0) return projected;
 
   const result = projected.map(set => ({ ...set, quantities: [...set.quantities] }));
   const consumed = new Map<string, Set<string>>();
@@ -81,6 +84,13 @@ export function carryRenamedTypeQuantityEdits(
     let applied = false;
     for (const oldName of priorNames) {
       if (liveNames.has(oldName)) continue;
+      // A deletion has no synthetic member to enumerate. Only native
+      // members can reappear, so consult their exact old overlay addresses.
+      for (const member of current.quantities) {
+        if (view.getQuantityMutation?.(entityId, oldName, member.name)?.operation === 'DELETE') {
+          remember(oldName, member.name);
+        }
+      }
       const rows = pendingBySet.get(oldName);
       if (!rows) continue;
       for (const [name, mut] of rows) {
@@ -98,6 +108,9 @@ export function carryRenamedTypeQuantityEdits(
           if (idx >= 0) target.quantities[idx] = next;
           else target.quantities.push(next);
         } else continue;
+        let edits = carried.get(target);
+        if (!edits) carried.set(target, edits = new Map());
+        edits.set(name, mut);
         applied = true;
         let moved = consumed.get(oldName);
         if (!moved) consumed.set(oldName, moved = new Set());

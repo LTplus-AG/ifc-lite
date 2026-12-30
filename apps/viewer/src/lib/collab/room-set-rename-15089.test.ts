@@ -94,6 +94,8 @@ describe('#15089 shared rooms and 5-language refusal', () => {
       caught = err;
     }
     assert.ok(caught instanceof Error, 'local conflicting rename must throw');
+    const setName = () => view.getForEntity(50).find(set => set.globalId === P1)?.name;
+    assert.equal(setName(), 'P');
     const refusal = refusalFrom(caught);
     const seen = new Set<string>();
     for (const tag of ['en', 'de', 'fr', 'it', 'ru'] as const) {
@@ -107,7 +109,47 @@ describe('#15089 shared rooms and 5-language refusal', () => {
     // Remote apply is never refused: rename applies, conflicting edit stays under old name.
     const err = applyRemoteAttribute(view, store, 11, 'bsi::ifc::prop::Name', 'R');
     assert.equal(err, null);
+    assert.equal(setName(), 'R');
     assert.equal(view.getPropertyMutation(50, 'P', 'Shared')?.value, 'edited');
+  });
+
+  for (const whole of [false, true]) {
+    it(`uses the original room declaration when a ${whole ? 'whole-set' : 'member'} quantity edit follows a rename`, async () => {
+      const store = await parse(STEP);
+      const view = createModelMutationView(store, 'm');
+      view.setAttribute(13, 'Name', 'AfterQ');
+      const doc = collab.createCollabDoc();
+      const path = roomSlotPath(SLOT, WALL);
+      const declaration = { type: 'IfcQuantityLength', unit: { symbol: 'mm', siScale: 0.001 } };
+      doc.getMap(collab.TOP.QUANTITY_TYPES).set(JSON.stringify([path, 'Q', 'L']), { value: 8, ...declaration });
+      const received: unknown[] = [], noted: string[] = [];
+      const members = new Map([['L', 8]]);
+      dispatchSetEvent(docApi, doc, { modelId: 'm', store }, {
+        ...roomHandlers(store, view),
+        onQuantity: (_model, _id, set, name, value, declared) => { received.push({ set, name, value, declared }); },
+      }, whole ? [path, 'quantities'] : [path, 'quantities', 'Q'],
+      whole ? new Map([['Q', members]]) : members, { keys: new Map([[whole ? 'Q' : 'L', { action: 'update' }]]) },
+      50, path, [], (_path, set) => noted.push(set));
+      assert.deepEqual(noted, ['Q']);
+      assert.deepEqual(received, [{ set: 'AfterQ', name: 'L', value: 8, declared: declaration }]);
+    });
+  }
+
+  it('keeps peer-created property and quantity sets at vacated names', async () => {
+    const store = await parse(STEP);
+    const view = createModelMutationView(store, 'm');
+    view.setAttribute(11, 'Name', 'AfterP');
+    view.setAttribute(13, 'Name', 'AfterQ');
+    const doc = collab.createCollabDoc(), path = roomSlotPath(SLOT, WALL);
+    const handlers = roomHandlers(store, view);
+    dispatchSetEvent(docApi, doc, { modelId: 'm', store }, handlers, [path, 'psets'],
+      new Map([['P', new Map([['N', { type: 'IfcLabel', value: 'new' }]])]]),
+      { keys: new Map([['P', { action: 'add' }]]) }, 50, path, [], () => {});
+    dispatchSetEvent(docApi, doc, { modelId: 'm', store }, handlers, [path, 'quantities'],
+      new Map([['Q', new Map([['L', 8]])]]), { keys: new Map([['Q', { action: 'add' }]]) }, 50, path, [], () => {});
+    const property = (name: string) => view.getForEntity(50).find(s => s.name === name)?.properties.find(p => p.name === 'N')?.value;
+    const quantity = (name: string) => view.getQuantitiesForEntity(50).find(s => s.name === name)?.quantities.find(q => q.name === 'L')?.value;
+    assert.deepEqual([property('P'), property('AfterP'), quantity('Q'), quantity('AfterQ')], ['new', 'a', 8, 2]);
   });
 
   it('routes a late edit through an intermediate name after direct writes or atomic journal replay', async () => {

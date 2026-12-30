@@ -13,6 +13,7 @@ import type { MutablePropertyView } from './mutable-property-view.js';
 import { isBaseSetMasked, type DeletedSetRecords } from './deleted-set-records.js';
 import { recordId } from './detached-sets.js';
 import type { NewEntityMap } from './new-entity-map.js';
+import { propertyRenameEntries } from './set-rename-ownership.js';
 import { overlayRowKey } from './overlay-row-key.js';
 import {
   attributeKey,
@@ -144,6 +145,7 @@ interface PendingEntry {
   readonly key: string;
   readonly memberName: string;
   readonly propertyMut?: PropertyMutation;
+  readonly remaining?: PropertyMutation;
   readonly quantityMut?: QuantityMutation;
   readonly isNewMember: boolean;
 }
@@ -198,21 +200,9 @@ function collectOwnerPlans(ctx: SetRenameContext, setId: number, overrideName: s
     if (targetIndex < 0) continue;
     const targetSet = liveSets[targetIndex];
     const oldName = overrideName ?? targetSet.name;
-    if (!oldName) continue;
     const entries: PendingEntry[] = [];
-    for (const key of ctx.propertyKeysByEntity.get(ownerId) ?? []) {
-      const target = ctx.propertyTargets.get(key);
-      if (!target || target[0] !== oldName) continue;
-      const memberName = target[1];
-      if (!memberOwnedByTarget(liveSets, targetSet, setId, memberName)) continue;
-      const propertyMut = ctx.propertyMutations.get(key);
-      if (!propertyMut) continue;
-      entries.push({
-        key,
-        memberName,
-        propertyMut,
-        isNewMember: !targetSet.members.includes(memberName),
-      });
+    for (const entry of propertyRenameEntries(ctx, ownerId, base, setId, oldName)) {
+      entries.push({ ...entry, isNewMember: !targetSet.members.includes(entry.memberName) });
     }
     if (entries.length > 0) plans.push({ kind: 'property', ownerId, oldName, targetIndex, liveSets, entries });
   }
@@ -225,7 +215,6 @@ function collectOwnerPlans(ctx: SetRenameContext, setId: number, overrideName: s
     if (targetIndex < 0) continue;
     const targetSet = liveSets[targetIndex];
     const oldName = overrideName ?? targetSet.name;
-    if (!oldName) continue;
     const entries: PendingEntry[] = [];
     for (const key of ctx.quantityKeysByEntity.get(ownerId) ?? []) {
       const target = ctx.quantityTargets.get(key);
@@ -303,20 +292,18 @@ export function withSetNameChange<T>(
 
   if (ctx && nextValue !== undefined && !nonRefusable && !isRemoteApply(view)) {
     const candidateName = nextValue === null ? '' : nextValue;
-    if (candidateName) {
-      for (const plan of plans) {
-        if (plan.oldName === candidateName) continue;
-        for (const entry of plan.entries) {
-          if (hasMemberConflict(ctx, plan, entry, setId, candidateName)) {
-            throw new SetRenameConflictError({
-              setId,
-              kind: plan.kind,
-              oldName: plan.oldName,
-              newName: candidateName,
-              entityId: plan.ownerId,
-              memberName: entry.memberName,
-            });
-          }
+    for (const plan of plans) {
+      if (plan.oldName === candidateName) continue;
+      for (const entry of plan.entries) {
+        if (hasMemberConflict(ctx, plan, entry, setId, candidateName)) {
+          throw new SetRenameConflictError({
+            setId,
+            kind: plan.kind,
+            oldName: plan.oldName,
+            newName: candidateName,
+            entityId: plan.ownerId,
+            memberName: entry.memberName,
+          });
         }
       }
     }
@@ -339,7 +326,7 @@ export function withSetNameChange<T>(
     if (plan.oldName && newName && plan.oldName !== newName) {
       recordPriorSetName(state, setId, plan.oldName);
     }
-    if (!newName || plan.oldName === newName) continue;
+    if (plan.oldName === newName) continue;
     // A file-only quantity reader still joins edits by the native name.
     // STEP's withCurrentSetNames reconciles that set with the renamed record.
     if (plan.kind === 'quantity' && ctx.getBaseQuantitiesForEntity(plan.ownerId)
@@ -355,16 +342,20 @@ export function withSetNameChange<T>(
       }
       const destKey = overlayRowKey(plan.ownerId, newName, entry.memberName);
       if (plan.kind === 'property' && entry.propertyMut) {
-        ctx.deletePropertyMutation(plan.ownerId, entry.key);
-        ctx.propertyTargets.delete(entry.key);
+        if (entry.remaining) {
+          ctx.setPropertyMutation(plan.ownerId, entry.key, entry.remaining, [plan.oldName, entry.memberName]);
+        } else {
+          ctx.deletePropertyMutation(plan.ownerId, entry.key);
+          ctx.propertyTargets.delete(entry.key);
+        }
         ctx.setPropertyMutation(plan.ownerId, destKey, {
-          ...entry.propertyMut, setRenameSource: entry.propertyMut.setRenameSource ?? plan.oldName,
+          ...entry.propertyMut, setRenameSources: [...new Set([...(entry.propertyMut.setRenameSources ?? []), plan.oldName])],
         }, [newName, entry.memberName]);
       } else if (plan.kind === 'quantity' && entry.quantityMut) {
         ctx.deleteQuantityMutation(plan.ownerId, entry.key);
         ctx.quantityTargets.delete(entry.key);
         ctx.setQuantityMutation(plan.ownerId, destKey, {
-          ...entry.quantityMut, setRenameSource: entry.quantityMut.setRenameSource ?? plan.oldName,
+          ...entry.quantityMut, setRenameSources: [...new Set([...(entry.quantityMut.setRenameSources ?? []), plan.oldName])],
         }, [newName, entry.memberName]);
       }
       movedAny = true;

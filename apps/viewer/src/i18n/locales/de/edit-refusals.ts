@@ -45,5 +45,5 @@ export const editRefusalsDe = {
   'editRefusal.element': '{id}: {reason}',
   'editRefusal.nothingWritten': 'Es wurde nichts geschrieben',
   'editRefusal.noValuesChanged': 'Es wurden keine Werte geändert',
-  'editRefusal.setRenameConflict': '„{oldName}“ kann nicht in „{newName}“ umbenannt werden: #{entityId} hat „{memberName}“ bereits in einem anderen Satz „{newName}“. Wählen Sie einen anderen Namen oder machen Sie die Änderung an „{memberName}“ zuerst rückgängig.',
+  'editRefusal.setRenameConflict': '„{oldName}“ kann nicht in „{newName}“ umbenannt werden: #{entityId} hat „{memberName}“ bereits in einem anderen Satz „{newName}“. Einen anderen Namen wählen oder zuerst die Änderung an „{memberName}“ rückgängig machen.',
 } as const;

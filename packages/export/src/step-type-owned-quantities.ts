@@ -17,7 +17,7 @@ import { copySetIdentity } from './step-overlay-property-base.js';
 import { nativeSetLine, decodeNativeSetLine } from './step-native-set-record.js';
 import { warnAboutRecords } from './record-warnings.js';
 import { retainReusedMember } from './step-shared-atom-retention.js';
-import { carryRenamedTypeQuantityEdits } from './step-renamed-set-carry.js';
+import { carryRenamedTypeQuantityEdits, type CarriedQuantityEdits } from './step-renamed-set-carry.js';
 
 /** Native atoms are retained independently of the lossy numeric quantity projection. */
 export interface TypeQuantitySource {
@@ -62,7 +62,7 @@ export function retainTypeQuantityMembers(pass: ExportPass, ctx: PropertySetCont
 export function projectTypeQuantityEdits(
   pass: ExportPass, ctx: PropertySetContext, entityId: number, qsetNames: Set<string>,
   relationships: readonly { relId: number; psetId: number }[],
-): { qsets: QuantitySet[] } {
+): { qsets: QuantitySet[]; carried: CarriedQuantityEdits } {
   const mutationView = ctx.mutationView!;
   const ownIds = new Set(pass.typeOwnedPsetIdsByEntity.get(entityId) ?? getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective));
   const ownBase = extractTypeEntityOwnQuantities(ctx.dataStore, entityId, mutationView).map(set => copySetIdentity(set, {
@@ -116,13 +116,14 @@ export function projectTypeQuantityEdits(
   }
   const relatedGuids = new Set(relatedBase.map(set => set.globalId));
   const ownProjected = projected.filter(set => !relatedGuids.has(set.globalId));
-  return { qsets: carryRenamedTypeQuantityEdits(mutationView, entityId, ownBase, sourceBase, ownProjected, qsetNames) };
+  const carried: CarriedQuantityEdits = new Map();
+  return { qsets: carryRenamedTypeQuantityEdits(mutationView, entityId, ownBase, sourceBase, ownProjected, qsetNames, carried), carried };
 }
 
 /** Associate regenerated instances with their canonical source identity, not merely their name. */
 export function collectTypeQuantitySources(
   pass: ExportPass, ctx: PropertySetContext, entityId: number, qsets: readonly QuantitySet[],
-  affectedNames: ReadonlySet<string>, detachments: SharedSetDetachments,
+  affectedNames: ReadonlySet<string>, detachments: SharedSetDetachments, carried?: CarriedQuantityEdits,
 ): { qsets: QuantitySet[]; sourceSets: Array<TypeQuantitySource | undefined> } {
   const ids = pass.typeOwnedPsetIdsByEntity.get(entityId) ?? getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective);
   pass.typeOwnedPsetIdsByEntity.set(entityId, ids);
@@ -152,7 +153,8 @@ export function collectTypeQuantitySources(
   if (view) {
     // What an undone edit left as the file has it is not written again, and so needs no GlobalId to find it by.
     const base = canonical.map(set => ({ ...set, quantities: set.quantities.map(q => ({ ...q, unit: q.explicitUnit })) }));
-    const unchanged = new Set([...raw.keys()].filter(name => quantitySetsUnchanged(view, entityId, name, base, qsets)));
+    const moved = new Set([...carried?.keys() ?? []].map(set => set.name));
+    const unchanged = new Set([...raw.keys()].filter(name => !moved.has(name) && quantitySetsUnchanged(view, entityId, name, base, qsets)));
     for (const name of unchanged) raw.delete(name);
     qsets = qsets.filter(set => !unchanged.has(set.name));
   }
@@ -175,7 +177,7 @@ export function collectTypeQuantitySources(
     const base = canonical.find(set => set.globalId === qset.globalId);
     const quantities = base?.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) ?? [];
     // A unit that cannot be read has no symbol to compare, so removing it shows in the edit only (#14672).
-    const edit = (name: string) => editOf(qset, name);
+    const edit = (name: string) => editOf(qset, name) ?? carried?.get(qset)?.get(name);
     const unreadableRemoved = base?.quantities.some(q => q.explicitUnitUnresolved && edit(q.name)?.unitRemoved);
     if (source && !unreadableRemoved && JSON.stringify(quantities) === JSON.stringify(qset.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.unit })))) continue;
     if (source) {

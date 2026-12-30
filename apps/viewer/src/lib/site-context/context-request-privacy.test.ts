@@ -12,12 +12,12 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { configureCrsLoaders } from '@ifc-lite/geo';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
-import { writeArrayBuffer } from 'geotiff';
 import proj4 from 'proj4';
 import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
 import { resolveProjectionId } from '@/lib/geo/reproject';
 import { SITE_CONTEXT_RADII } from '@/store/slices/siteContextSlice';
 import { useViewerStore } from '@/store';
+import { zeroShiftGrid } from '@/test/datum-grid';
 import { fixtureModel } from '@/test/store-fixture';
 import { requestCell } from './request-boxes';
 import { clearWorldwideContextPlanCache, resolveWorldwideContextPlan, type WorldwideLayer } from './worldwide-context-plan';
@@ -89,10 +89,8 @@ for (const { city, crs, verticalDatum, cell: [east, north], hosts } of [
   { city: 'Vienna', crs: 'EPSG:32633', verticalDatum: undefined, cell: [601_700, 5_340_200], hosts: ['data.wien.gv.at'] },
 ] as const) {
   test(`no provider can place a site in ${city} more closely than a 100 m cell, whatever is loaded`, async t => {
-    // The Node runner disables datum grids; a zero-shift grid admits the Dutch and British systems.
-    const loaders = configureCrsLoaders({ gridFile: async () => writeArrayBuffer(new Float32Array(8), {
-      width: 2, height: 2, SamplesPerPixel: [2], ModelPixelScale: [15, 15, 0], ModelTiepoint: [0, 0, 0, -5, 65, 0], GeographicTypeGeoKey: 4326,
-    }) });
+    // The Node runner disables datum grids; a zero-shift grid admits the Dutch, British and Austrian systems.
+    const loaders = configureCrsLoaders({ gridFile: async () => zeroShiftGrid() });
     t.after(() => { configureCrsLoaders(loaders); });
     const projection = await resolveProjectionId(crs);
     assert.ok(projection);

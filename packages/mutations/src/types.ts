@@ -158,8 +158,8 @@ export interface ChangeSet {
  * Property mutation for overlay tracking
  */
 export interface PropertyMutation {
-  /** Original journal address of an edit moved by a set record's Name (#15089). */
-  setRenameSource?: string;
+  /** Earlier journal addresses of an edit moved by a set record's Name (#15089). */
+  setRenameSources?: readonly string[];
   /** A move masks only its member, even when it vacated the visible set. */
   renameRemoval?: 'member' | 'vacated';
   /** Native member hidden by this removal, independent of subsequent Name edits. */
@@ -199,8 +199,8 @@ export interface PropertyMutation {
  * Quantity mutation for overlay tracking
  */
 export interface QuantityMutation {
-  /** Original journal address of an edit moved by a set record's Name (#15089). */
-  setRenameSource?: string;
+  /** Earlier journal addresses of an edit moved by a set record's Name (#15089). */
+  setRenameSources?: readonly string[];
   operation: 'SET' | 'DELETE';
   value?: number;
   quantityType?: number; // Quantity type (Length, Area, Volume, etc.)

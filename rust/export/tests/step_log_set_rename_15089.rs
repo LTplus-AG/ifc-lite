@@ -116,6 +116,24 @@ fn multi_hop_and_round_trip_renames_preserve_property_and_quantity_edits() {
 }
 
 #[test]
+fn empty_intermediate_name_keeps_both_pending_edits_15089() {
+    let out = run(
+        &source_model(),
+        r#"{"type":"UPDATE_PROPERTY","entityId":1,"psetName":"P","propName":"N","newValue":"kept","valueType":0},
+           {"type":"UPDATE_QUANTITY","entityId":1,"psetName":"Q","propName":"L","newValue":9,"quantityType":0},
+           {"type":"UPDATE_ATTRIBUTE","entityId":11,"attributeName":"Name","newValue":"HopP"},
+           {"type":"UPDATE_ATTRIBUTE","entityId":15,"attributeName":"Name","newValue":"HopQ"},
+           {"type":"UPDATE_ATTRIBUTE","entityId":11,"attributeName":"Name","newValue":""},
+           {"type":"UPDATE_ATTRIBUTE","entityId":15,"attributeName":"Name","newValue":""},
+           {"type":"UPDATE_ATTRIBUTE","entityId":11,"attributeName":"Name","newValue":"P"},
+           {"type":"UPDATE_ATTRIBUTE","entityId":15,"attributeName":"Name","newValue":"Q"}"#,
+    );
+    assert!(out.contains("IFCPROPERTYSINGLEVALUE('N',$,IFCLABEL('kept'),$)"), "{out}");
+    assert!(out.contains("IFCQUANTITYLENGTH('L',$,$,9.,$)"), "{out}");
+    assert!(!out.contains("'HopP'") && !out.contains("'HopQ'"), "{out}");
+}
+
+#[test]
 fn shared_occurrence_and_type_owned_sets_carry_edits_across_renames() {
     let src = source_model();
     let out = run(
@@ -128,12 +146,44 @@ fn shared_occurrence_and_type_owned_sets_carry_edits_across_renames() {
            {"type":"UPDATE_ATTRIBUTE","entityId":19,"attributeName":"Name","newValue":"Hop1TQ"},
            {"type":"UPDATE_ATTRIBUTE","entityId":19,"attributeName":"Name","newValue":"RenamedTQ"}"#,
     );
-    assert!(out.contains("'SharedP'"), "SharedP missing:\n{out}");
-    assert!(out.contains("IFCLABEL('w1')"), "wall 1 edit missing:\n{out}");
-    assert!(out.contains("IFCLABEL('w2')"), "wall 2 edit missing:\n{out}");
-    assert!(out.contains("IFCLABEL('wt')"), "wall type edit missing:\n{out}");
-    assert!(out.contains("'RenamedTQ'"), "RenamedTQ missing:\n{out}");
-    assert!(out.contains("IFCQUANTITYLENGTH('TL',$,$,44.,$)"), "type-owned quantity edit missing:\n{out}");
+    // Follow the links, since the right values on the wrong walls would also
+    // leave all three labels in the exported text.
+    let references = |line: &str| -> Vec<u32> {
+        line.split_once('=')
+            .unwrap().1.split('#').skip(1)
+            .map(|r| r.split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap())
+            .collect()
+    };
+    let record = |id: u32| {
+        let key = format!("#{id}=");
+        out.lines().find(|line| line.starts_with(&key)).unwrap()
+    };
+    for (owner, expected) in [(1, "w1"), (2, "w2"), (3, "wt")] {
+        let attached = if owner == 3 {
+            references(record(owner))
+        } else {
+            out.lines()
+                .filter(|line| line.contains("=IFCRELDEFINESBYPROPERTIES("))
+                .filter_map(|line| {
+                    let mut refs = references(line);
+                    let set = refs.pop()?;
+                    refs.contains(&owner).then_some(set)
+                })
+                .collect()
+        };
+        let shared: Vec<_> = attached.iter().map(|id| record(*id))
+            .filter(|line| line.contains("=IFCPROPERTYSET(") && line.contains(",'SharedP',"))
+            .collect();
+        assert_eq!(shared.len(), 1, "SharedP for #{owner}: {out}");
+        let value = format!("=IFCPROPERTYSINGLEVALUE('N',$,IFCLABEL('{expected}'),");
+        assert!(references(shared[0]).iter().any(|id| record(*id).contains(&value)), "{out}");
+        if owner == 3 {
+            let tq = attached.iter().map(|id| record(*id))
+                .find(|line| line.contains("=IFCELEMENTQUANTITY(") && line.contains(",'RenamedTQ',"))
+                .expect("type owns its renamed quantity set");
+            assert!(references(tq).iter().any(|id| record(*id).contains("IFCQUANTITYLENGTH('TL',$,$,44.,$)")), "{out}");
+        }
+    }
     assert!(!out.contains(GUID_TQ1), "replaced type-owned quantity set #19 must be withheld:\n{out}");
     let _ = (GUID_P1, GUID_Q1);
 }

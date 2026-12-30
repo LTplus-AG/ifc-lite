@@ -20,18 +20,20 @@ export function currentSetJournal(state: Members, rows: Mutation[], owner?: numb
     const targets = kind === 'property' ? state.propertyTargets : state.quantityTargets;
     for (const id of owner === undefined ? keys.keys() : [owner]) {
       for (const key of keys.get(id) ?? []) {
-        const source = edits.get(key)?.setRenameSource;
-        if (!source) continue;
+        const sources = edits.get(key)?.setRenameSources;
+        if (!sources) continue;
         const target = targets.get(key);
-        if (!target || source === target[0]) continue;
-        const prior = overlayRowKey(id, source, target[1]);
-        if (!edits.has(prior)) moved.set(kind + prior, target[0]);
+        if (!target) continue;
+        for (const source of sources) {
+          const prior = overlayRowKey(id, source, target[1]);
+          if (!edits.has(prior)) moved.set(kind + prior, target[0]);
+        }
       }
     }
   }
   if (!moved.size) return rows;
   return rows.map(row => {
-    if (!row.psetName || !row.propName || row.setGlobalId !== undefined) return row;
+    if (row.psetName === undefined || !row.propName || row.setGlobalId !== undefined) return row;
     const kind = row.type.endsWith('_PROPERTY') ? 'property' : row.type.endsWith('_QUANTITY') ? 'quantity' : undefined;
     if (!kind) return row;
     const name = moved.get(kind + overlayRowKey(row.entityId, row.psetName, row.propName));

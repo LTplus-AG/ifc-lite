@@ -68,14 +68,15 @@ pub(crate) fn capture_before_name_write(
         slot::IfcPropertySet::NAME.index()
     };
     let old_name = attrs.get(name_slot).and_then(JsVal::as_str).unwrap_or("").to_string();
-    if old_name.is_empty() {
-        return None;
-    }
-    let candidate_owners: Vec<u32> = if is_qset {
-        o.quant_keys.keys().copied().collect()
-    } else {
-        o.prop_keys.keys().copied().collect()
-    };
+    // An empty Name is still an intermediate address on a later restore.
+    // Walk attachments only for owners with edits at this address, in stable order.
+    let keys = if is_qset { &o.quant_keys } else { &o.prop_keys };
+    let mut candidate_owners: Vec<u32> = keys
+        .iter()
+        .filter(|(_, rows)| rows.iter().any(|(name, _)| name == &old_name))
+        .map(|(&owner, _)| owner)
+        .collect();
+    candidate_owners.sort_unstable();
     let mut owners = Vec::new();
     for owner in candidate_owners {
         let raw_sets = base.live_sets_for_rename(o, owner, is_qset);
@@ -199,7 +200,7 @@ pub(crate) fn migrate_after_name_write(o: &mut Overlay, base: &BaseSets<'_, '_>,
         slot::IfcPropertySet::NAME.index()
     };
     let new_name = attrs.get(name_slot).and_then(JsVal::as_str).unwrap_or("").to_string();
-    if new_name.is_empty() || new_name == capture.old_name {
+    if new_name == capture.old_name {
         return;
     }
     let first_warning = o.rename_warnings.len();

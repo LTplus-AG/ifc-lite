@@ -383,7 +383,7 @@ export function* collectPropertyAndQuantitySetMutations(
     let relevantQsets = allQsets.filter((qset: QuantitySet) => qsetNames.has(qset.name));
 
     const typeCopy = typeOwned
-      ? collectTypeQuantitySources(pass, ctx, entityId, relevantQsets, qsetNames, detachments) : undefined;
+      ? collectTypeQuantitySources(pass, ctx, entityId, relevantQsets, qsetNames, detachments, typeProjection?.carried) : undefined;
     if (typeCopy) relevantQsets = typeCopy.qsets;
     if (!typeOwned) collectElementQuantitySets(pass, ctx, entityId, relevantQsets, allQsets, relDefinesByEntity.get(entityId) ?? [], detachments);
     else if (relevantQsets.length > 0) pass.newQuantitySets.push({ entityId, qsets: relevantQsets, sourceSets: typeCopy?.sourceSets, replaces: new Map() });

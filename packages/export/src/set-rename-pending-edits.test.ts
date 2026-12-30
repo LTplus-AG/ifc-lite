@@ -144,6 +144,37 @@ describe('#15089 renaming a set keeps pending edits', () => {
       expect(qsets(undoneFile)).toContain('Q{KeepQ=3,L=7}');
     });
 
+    it('preserves edits while clearing and restoring both set names', async () => {
+      const s = await open(MODEL);
+      s.view.setProperty(WALL1, 'P', 'N', 'retained', PropertyValueType.Label);
+      s.view.setQuantity(WALL1, 'Q', 'L', 9, QuantityType.Length);
+      for (const [id, original] of [[P1, 'P'], [Q1, 'Q']] as const) {
+        for (const name of ['Temporary', '', original]) renameRecord(s.view, id, name, via);
+      }
+      for (const session of [s, await open(save(s))]) {
+        expect(psets(session)).toContain('P{N=retained,Shared=fromP}');
+        expect(qsets(session)).toContain('Q{KeepQ=3,L=9}');
+      }
+    });
+
+    it('projects both historical addresses after an intervening value edit without rewriting replay', async () => {
+      const s = await open(MODEL);
+      for (const [i, prefix] of ['', 'Mid'].entries()) {
+        s.view.setProperty(WALL1, prefix + 'P', 'N', String(i), PropertyValueType.Label);
+        s.view.setQuantity(WALL1, prefix + 'Q', 'L', i + 9, QuantityType.Length);
+        const next = i === 0 ? 'Mid' : 'Final';
+        renameRecord(s.view, P1, next + 'P', via);
+        renameRecord(s.view, Q1, next + 'Q', via);
+      }
+      const addresses = (rows: ReturnType<MutablePropertyView['getMutations']>) =>
+        rows.filter(r => r.propName === 'N' || r.propName === 'L').map(r => r.psetName);
+      expect(addresses(s.view.getMutationsForCurrentSets(WALL1))).toEqual(['FinalP', 'FinalQ', 'FinalP', 'FinalQ']);
+      expect(addresses(s.view.getMutations())).toEqual(['P', 'Q', 'MidP', 'MidQ']);
+      const file = await open(save(s));
+      expect(psets(file)).toContain('FinalP{N=1,Shared=fromP}');
+      expect(qsets(file)).toContain('FinalQ{KeepQ=3,L=10}');
+    });
+
     it('handles multi-hop (rename -> edit -> rename again) and round-trip rename back', async () => {
       const s = await open(MODEL);
       renameRecord(s.view, P1, 'Hop1P', via);
@@ -248,6 +279,42 @@ describe('#15089 renaming a set keeps pending edits', () => {
       }
     }
   });
+
+  it('keeps a removed native member hidden when the visible namesake is edited', async () => {
+    const s = await open(MODEL.replace("'Keep',$,IFCLABEL('fromP2')", "'N',$,IFCLABEL('fromP2')"));
+    // Give the second set the same name only after the unambiguous member move.
+    s.view.renameProperty([WALL1], { psetName: 'P', propName: 'N' }, { psetName: 'P', propName: 'Moved' });
+    s.view.setAttribute(P3, 'Name', 'P');
+    s.view.setProperty(WALL1, 'P', 'N', 'second', PropertyValueType.Label);
+    s.view.setAttribute(P1, 'Name', 'First');
+    expect(psets(s)).toContain('P{N=second}');
+    expect(psets(s)).toContain('First{Moved=a,Shared=fromP}');
+  });
+
+  it('keeps the type-owned member deleted when the synthetic set still has another member', async () => {
+    const { store } = await open(MODEL);
+    const view = new MutablePropertyView(null, 'm');
+    view.setAttributeSource(store);
+    view.setQuantity(WALL_TYPE, 'TQ', 'TL', 11, QuantityType.Length);
+    view.setQuantity(WALL_TYPE, 'TQ', 'Extra', 7, QuantityType.Length);
+    view.deleteQuantity(WALL_TYPE, 'TQ', 'TL');
+    view.setAttribute(TQ1, 'Name', 'After');
+    const reopened = await open(save({ store, view }));
+    expect(qsets(reopened, WALL_TYPE)).toEqual(['After{Extra=7}']);
+  });
+
+  for (const unit of [null, 'mm']) {
+    it(`carries a type-owned unit change to ${unit ?? 'no explicit unit'} through rename`, async () => {
+      const s = await open(MODEL.replace("'TL',$,$,4.", "'TL',$,#8,4.")
+        .replace('#101=', '#9=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n#101='), false);
+      s.view.setQuantity(WALL_TYPE, 'TQ', 'TL', 13, QuantityType.Length, unit);
+      s.view.setAttribute(TQ1, 'Name', 'After');
+      const reopened = await open(save(s));
+      expect(qsets(reopened, WALL_TYPE)).toEqual(['After{TL=13}']);
+      const [source] = extractTypeEntityOwnQuantities(reopened.store, WALL_TYPE, reopened.view);
+      expect(source.quantities[0].explicitUnit).toBe(unit ?? undefined);
+    });
+  }
 
   it('carries only unclaimed synthetic members and retains the conflicting old value', async () => {
     const s = await open(MODEL, false);

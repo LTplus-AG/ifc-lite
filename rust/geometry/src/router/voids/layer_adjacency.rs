@@ -37,7 +37,7 @@ use crate::Mesh;
 use axes::{contact_tol_for, extract_opening_cavity_sets, OpeningCavity};
 use contact::{
     extract_part_slice, mesh_ranges_in_basis, polygons_overlap_exceeds, shared_interface_meets,
-    PartSlice,
+    small_sort, PartSlice,
 };
 
 const COS_ALIGN: f64 = 0.999;
@@ -150,7 +150,10 @@ fn evaluate_cavity_set(
             all_proven[idx] &= proven_ids.contains(&idx);
         }
     }
-    has_relevant.into_iter().zip(all_proven).map(|(h, a)| h && a).collect()
+    for (h, a) in has_relevant.iter_mut().zip(all_proven) {
+        *h &= a;
+    }
+    has_relevant
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -179,7 +182,7 @@ fn prove_active_slices(
     min_area: f64,
 ) -> Vec<usize> {
     let k = active.len();
-    active.sort_by(|a, b| a.1.d_lo.total_cmp(&b.1.d_lo).then_with(|| a.0.cmp(&b.0)));
+    small_sort(active, active_slice_lt);
 
     let mut slice_pair_budget = MAX_SLICE_PAIR_CHECKS;
     let mut conflicting = vec![false; k];
@@ -246,12 +249,12 @@ fn prove_active_slices(
         if comp.len() < 2 {
             continue;
         }
-        comp.sort_unstable();
+        small_sort(&mut comp, usize_lt);
         if !comp.windows(2).all(|w| fwd[w[0]].contains(&w[1])) {
             continue;
         }
         let stack_lo = active[comp[0]].1.d_lo;
-        let stack_hi = active[*comp.last().unwrap()].1.d_hi;
+        let stack_hi = active[comp[comp.len() - 1]].1.d_hi;
         if stack_lo <= c.d_range.1 + contact_tol && stack_hi >= c.d_range.0 - contact_tol {
             for idx in comp {
                 proven_ids.push(active[idx].0);
@@ -259,6 +262,14 @@ fn prove_active_slices(
         }
     }
     proven_ids
+}
+
+fn active_slice_lt(a: &(usize, PartSlice), b: &(usize, PartSlice)) -> bool {
+    a.1.d_lo.total_cmp(&b.1.d_lo).then_with(|| a.0.cmp(&b.0)).is_lt()
+}
+
+fn usize_lt(a: &usize, b: &usize) -> bool {
+    a < b
 }
 
 #[cfg(test)]

@@ -32,6 +32,7 @@ impl ProvenAxes {
         out
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn push(&mut self, axis: Vector3<f64>) {
         if self.contains_axis(axis) || usize::from(self.len) >= 3 {
             return;
@@ -52,6 +53,7 @@ impl ProvenAxes {
             .any(|a| a[axis].abs() >= COS_ALIGN)
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn in_frame(&self, frame: &[Vector3<f64>; 3]) -> Self {
         let mut out = Self::default();
         for a in &self.axes[..usize::from(self.len)] {
@@ -101,7 +103,9 @@ pub(super) fn extract_opening_cavity_sets(
     let mut base_axes: Vec<[Vector3<f64>; 3]> = Vec::new();
     match openings.first()? {
         CutterKind::Rectangular(min, max, Some(dir)) => {
-            if !min.iter().chain(max.iter()).chain(dir.iter()).all(|x| x.is_finite())
+            if !min.iter().all(|x| x.is_finite())
+                || !max.iter().all(|x| x.is_finite())
+                || !dir.iter().all(|x| x.is_finite())
                 || !is_axis_aligned_direction(dir)
             {
                 return None;
@@ -140,6 +144,7 @@ pub(super) fn extract_opening_cavity_sets(
     (!sets.is_empty()).then_some(sets)
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn contact_tol_for(c: &OpeningCavity) -> f64 {
     let mag = [c.u_range.0, c.u_range.1, c.v_range.0, c.v_range.1, c.d_range.0, c.d_range.1]
         .into_iter()
@@ -163,10 +168,13 @@ fn unit_vec(v: Vector3<f64>) -> Option<Vector3<f64>> {
     v.iter().all(|x| x.is_finite()).then(|| v.try_normalize(1.0e-12)).flatten()
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn opening_cavity_aligned(op: &CutterKind, d_canon: Vector3<f64>) -> Option<OpeningCavity> {
     match op {
         CutterKind::Rectangular(min, max, Some(dir)) => {
-            if !min.iter().chain(max.iter()).chain(dir.iter()).all(|x| x.is_finite())
+            if !min.iter().all(|x| x.is_finite())
+                || !max.iter().all(|x| x.is_finite())
+                || !dir.iter().all(|x| x.is_finite())
                 || !is_axis_aligned_direction(dir)
             {
                 return None;
@@ -209,6 +217,7 @@ fn opening_cavity_aligned(op: &CutterKind, d_canon: Vector3<f64>) -> Option<Open
     }
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn box_ranges_in_basis(
     min: &Point3<f64>,
     max: &Point3<f64>,

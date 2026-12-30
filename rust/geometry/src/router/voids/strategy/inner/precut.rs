@@ -19,6 +19,7 @@ pub(super) enum Layer {
 // An edge shorter than a 1 mm cell diagonal can collapse after undoing
 // the wall frame. Rounded coordinates here would depend on the temporary
 // rotation and grid origin. Defer to ordinary cutting and cleanup (#15940).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn may_collapse_at_millimetre_scale(host: &Mesh) -> bool {
     const CELL_DIAGONAL_SQUARED: f64 = 3.0 * 0.001 * 0.001;
     host.indices.chunks_exact(3).any(|face| {
@@ -37,6 +38,7 @@ fn may_collapse_at_millimetre_scale(host: &Mesh) -> bool {
     })
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn classify(execution: &Execution, host: &Mesh, ctx: &VoidContext) -> Layer {
     // Empty space inside a single solid's bounds — or alongside a disconnected
     // sibling — does not prove a pre-cut layer. Require the geometric proof of
@@ -52,7 +54,7 @@ pub(super) fn classify(execution: &Execution, host: &Mesh, ctx: &VoidContext) ->
         let CutterKind::Rectangular(min, max, Some(dir)) = opening else {
             return Layer::Ordinary;
         };
-        if !min.iter().chain(max.iter()).all(|x| x.is_finite()) {
+        if !min.iter().all(|x| x.is_finite()) || !max.iter().all(|x| x.is_finite()) {
             return Layer::Ordinary;
         }
         let depth = dir.iamax();
@@ -149,15 +151,19 @@ impl Layer {
 
     /// Through cuts add no depth planes. Undo the kernel grid's thickness
     /// change only when every output level has one unambiguous source level.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn restore_depth(&self, source: &Mesh, cut: &mut Mesh) {
         let Self::Through(d) = *self else { return };
         if cut.origin != source.origin || !directed_closed_exact(cut) {
             return;
         }
-        let mut planes = std::collections::BTreeMap::new();
+        // Reuse the crate's existing `FxHashMap<u32, u32>` instantiation
+        // instead of monomorphizing `BTreeMap<u32, f32>` in `-O3` WASM.
+        let mut planes: rustc_hash::FxHashMap<u32, u32> = rustc_hash::FxHashMap::default();
         for p in source.positions.chunks_exact(3) {
             let cell = (snap(f64::from(p[d])) as f32).to_bits();
-            if planes.insert(cell, p[d]).is_some_and(|v| v != p[d]) {
+            let bits = p[d].to_bits();
+            if planes.insert(cell, bits).is_some_and(|v| f32::from_bits(v) != p[d]) {
                 return;
             }
         }
@@ -167,7 +173,7 @@ impl Layer {
             .all(|p| planes.contains_key(&p[d].to_bits()))
         {
             for p in cut.positions.chunks_exact_mut(3) {
-                p[d] = planes[&p[d].to_bits()];
+                p[d] = f32::from_bits(planes[&p[d].to_bits()]);
             }
         }
     }

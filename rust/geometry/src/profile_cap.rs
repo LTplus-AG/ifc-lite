@@ -167,6 +167,7 @@ fn complete_cap(indices: &[usize], rings: &[Vec<usize>], data: &[f64]) -> bool {
 /// is finite and positive in f64, but at least one is zero/reversed after the
 /// mesh's local f32 cast. Nonfinite casts are unsupported, not a repair trigger.
 /// This selects a bounded retry; it does not certify later placement or RTC.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn unrepresentable_face(data: &[f64], indices: &[usize]) -> Option<bool> {
     if !indices.len().is_multiple_of(3) {
         return None;
@@ -194,6 +195,7 @@ fn unrepresentable_face(data: &[f64], indices: &[usize]) -> Option<bool> {
 /// Earcut can bridge straight over several collinear vertices on one ring.
 /// Split just the incident triangle, retaining all other diagonals. Cross-ring
 /// bridges (where the vertices are already used) stay on the ordinary path.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn split_omitted_vertices(
     data: &[f64],
     rings: &[Vec<usize>],
@@ -229,6 +231,7 @@ fn split_omitted_vertices(
         && !unrepresentable_face(data, &indices)?).then_some(indices)
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn recover_missing_boundaries(
     data: &[f64],
     holes: &[usize],

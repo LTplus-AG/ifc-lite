@@ -122,14 +122,15 @@ pub(super) fn extract_part_slice(
         let n_norm = normal.norm();
         if n_norm > EPS_AREA && tri_d_hi - tri_d_lo <= contact_tol {
             let nd = normal.z / n_norm;
-            if nd >= COS_ALIGN {
-                pos_caps.push(CapPoly {
-                    d_lo: tri_d_lo,
-                    d_hi: tri_d_hi,
-                    poly: Poly2d { aabb: poly.aabb, verts: poly.verts.clone() },
-                });
+            let target = if nd >= COS_ALIGN {
+                Some(&mut pos_caps)
             } else if nd <= -COS_ALIGN {
-                neg_caps.push(CapPoly {
+                Some(&mut neg_caps)
+            } else {
+                None
+            };
+            if let Some(caps) = target {
+                caps.push(CapPoly {
                     d_lo: tri_d_lo,
                     d_hi: tri_d_hi,
                     poly: Poly2d { aabb: poly.aabb, verts: poly.verts.clone() },
@@ -142,9 +143,9 @@ pub(super) fn extract_part_slice(
     if !(d_lo.is_finite() && d_hi.is_finite() && d_hi - d_lo > 2.0 * contact_tol) {
         return Ok(None);
     }
-    pos_caps.sort_by(|a, b| a.poly.aabb[0].total_cmp(&b.poly.aabb[0]));
-    neg_caps.sort_by(|a, b| a.poly.aabb[0].total_cmp(&b.poly.aabb[0]));
-    any_2d.sort_by(|a, b| a.aabb[0].total_cmp(&b.aabb[0]));
+    small_sort(&mut pos_caps, cap_u_lt);
+    small_sort(&mut neg_caps, cap_u_lt);
+    small_sort(&mut any_2d, poly_u_lt);
     Ok(Some(PartSlice { d_lo, d_hi, pos_caps, neg_caps, any_2d }))
 }
 
@@ -226,33 +227,69 @@ pub(super) fn polygons_overlap_exceeds(
     Ok(false)
 }
 
+/// Deterministic Shellsort for bounded active-slice (`<= 64`) and
+/// clipped-polygon (`<= 512`) buffers without monomorphizing `std`'s
+/// driftsort across multiple element/closure types in `-O3` WASM.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn small_sort<T>(items: &mut [T], lt: fn(&T, &T) -> bool) {
+    const GAPS: [usize; 6] = [132, 57, 23, 10, 4, 1];
+    let n = items.len();
+    for gap in GAPS {
+        for i in gap..n {
+            let mut j = i;
+            while j >= gap && lt(&items[j], &items[j - gap]) {
+                items.swap(j, j - gap);
+                j -= gap;
+            }
+        }
+    }
+}
+
+fn cap_u_lt(a: &CapPoly, b: &CapPoly) -> bool {
+    a.poly.aabb[0].total_cmp(&b.poly.aabb[0]).is_lt()
+}
+
+fn poly_u_lt(a: &Poly2d, b: &Poly2d) -> bool {
+    a.aabb[0].total_cmp(&b.aabb[0]).is_lt()
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn clip_poly_plane(poly: &[[f64; 3]], axis: usize, keep_ge: bool, bound: f64) -> Vec<[f64; 3]> {
+    if poly.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(poly.len() + 1);
+    let mut s = poly[poly.len() - 1];
+    let mut ds = if keep_ge { s[axis] - bound } else { bound - s[axis] };
+    for &p in poly {
+        let dp = if keep_ge { p[axis] - bound } else { bound - p[axis] };
+        if (ds >= 0.0) != (dp >= 0.0) {
+            let t = (ds / (ds - dp)).clamp(0.0, 1.0);
+            out.push([s[0] + t * (p[0] - s[0]), s[1] + t * (p[1] - s[1]), s[2] + t * (p[2] - s[2])]);
+        }
+        if dp >= 0.0 {
+            out.push(p);
+        }
+        s = p;
+        ds = dp;
+    }
+    out
+}
+
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn clip_tri_to_window(tri: [[f64; 3]; 3], w_u: (f64, f64), w_v: (f64, f64)) -> Vec<[f64; 3]> {
+    let planes = [(0, true, w_u.0), (0, false, w_u.1), (1, true, w_v.0), (1, false, w_v.1)];
     let mut poly = tri.to_vec();
-    for (axis, keep_ge, bound) in [(0, true, w_u.0), (0, false, w_u.1), (1, true, w_v.0), (1, false, w_v.1)] {
+    for (axis, keep_ge, bound) in planes {
+        poly = clip_poly_plane(&poly, axis, keep_ge, bound);
         if poly.is_empty() {
-            return poly;
+            break;
         }
-        let mut out = Vec::with_capacity(poly.len() + 1);
-        let mut s = *poly.last().unwrap();
-        let mut ds = if keep_ge { s[axis] - bound } else { bound - s[axis] };
-        for &p in &poly {
-            let dp = if keep_ge { p[axis] - bound } else { bound - p[axis] };
-            if (ds >= 0.0) != (dp >= 0.0) {
-                let t = (ds / (ds - dp)).clamp(0.0, 1.0);
-                out.push([s[0] + t * (p[0] - s[0]), s[1] + t * (p[1] - s[1]), s[2] + t * (p[2] - s[2])]);
-            }
-            if dp >= 0.0 {
-                out.push(p);
-            }
-            s = p;
-            ds = dp;
-        }
-        poly = out;
     }
     poly
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn signed_area_2d(poly: &[[f64; 2]]) -> f64 {
     if poly.len() < 3 {
         return 0.0;
@@ -287,7 +324,7 @@ fn convex_intersection_area(a: &Poly2d, b: &Poly2d) -> f64 {
         }
         let e1 = clip[(i + 1) % clip.len()];
         let mut out = Vec::with_capacity(subject.len() + 1);
-        let mut s = *subject.last().unwrap();
+        let mut s = subject[subject.len() - 1];
         let mut ds = cross(e0, e1, s);
         for &p in &subject {
             let dp = cross(e0, e1, p);

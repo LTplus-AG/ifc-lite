@@ -67,6 +67,7 @@ pub(super) struct HostCut {
 }
 
 impl HostCut {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn for_merged(
         voids: crate::router::voids::VoidContext,
         parts: &[crate::Mesh],
@@ -75,6 +76,7 @@ impl HostCut {
         Self::build(voids, &refs)
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn for_styled(
         voids: crate::router::voids::VoidContext,
         parts: &crate::styled_parts::StyledParts,
@@ -83,6 +85,7 @@ impl HostCut {
         Self::build(voids, &refs)
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn build(voids: crate::router::voids::VoidContext, parts: &[&crate::Mesh]) -> Self {
         let mut layered_rev =
             crate::router::voids::layer_adjacency::prove_ordered_layer_parts(parts, &voids);

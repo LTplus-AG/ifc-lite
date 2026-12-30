@@ -91,17 +91,13 @@ fn simplify_stations(input: &[Point3<f64>], radius: f64, arcs: &[ArcTangents]) -
         point: if closed && i + 1 == input.len() { input[0] } else { point },
         arcs: arcs.get(i).copied().unwrap_or_default(),
     });
-    let mut simplified = skip_stations(&mut stations, closed, radius);
-    let tol = TUBE_DEDUPE_EPS.max(gaps::MAX_GAP * radius);
-    let has_gap = input.windows(2).any(|w| {
-        let d = (w[1] - w[0]).norm();
-        d >= TUBE_DEDUPE_EPS && d < tol
-    });
+    let (mut simplified, has_gap) = skip_stations(&mut stations, closed, radius);
     if has_gap && simplified.len() > 2 + usize::from(closed) {
+        let tol = TUBE_DEDUPE_EPS.max(gaps::MAX_GAP * radius);
         let (cleaned, changed) = gaps::close_gaps(simplified, closed, radius, tol);
         simplified = if changed {
             let mut iter = cleaned.iter().copied().chain(closed.then(|| cleaned[0]));
-            skip_stations(&mut iter, closed, radius)
+            skip_stations(&mut iter, closed, radius).0
         } else {
             cleaned
         };
@@ -115,9 +111,19 @@ fn simplify_stations(input: &[Point3<f64>], radius: f64, arcs: &[ArcTangents]) -
 /// it instead narrows its ring until the section of the short leg and of
 /// the arc chord collapses. The leg that replaces a skipped station is a
 /// straight chord. A closed `input` repeats its first station at the end.
+/// Also reports whether any consecutive non-duplicate step fell inside the
+/// rounding-gap threshold, avoiding a second pass over clean inputs.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn skip_stations(input: &mut dyn Iterator<Item = Station>, closed: bool, radius: f64) -> VecDeque<Station> {
+fn skip_stations(
+    input: &mut dyn Iterator<Item = Station>,
+    closed: bool,
+    radius: f64,
+) -> (VecDeque<Station>, bool) {
     let mut stations: VecDeque<Station> = VecDeque::with_capacity(input.size_hint().0);
+    let dedupe_sq = TUBE_DEDUPE_EPS * TUBE_DEDUPE_EPS;
+    let tol = TUBE_DEDUPE_EPS.max(gaps::MAX_GAP * radius);
+    let tol_sq = tol * tol;
+    let mut has_gap = false;
     let mut limited = 0;
     let mut omit_station = |a: Station, b: Station, c: Station| {
         let join = classify(a.point, b.point, c.point, radius);
@@ -128,8 +134,12 @@ fn skip_stations(input: &mut dyn Iterator<Item = Station>, closed: bool, radius:
         matches!(join, Join::Forward | Join::ShortReversal)
     };
     for mut next in input {
-        if stations.back().is_some_and(|q| (next.point - q.point).norm() < TUBE_DEDUPE_EPS) {
-            continue;
+        if let Some(q) = stations.back() {
+            let d2 = (next.point - q.point).norm_squared();
+            if d2 < dedupe_sq {
+                continue;
+            }
+            has_gap |= d2 < tol_sq;
         }
         while stations.len() > 1 {
             let n = stations.len();
@@ -171,7 +181,7 @@ fn skip_stations(input: &mut dyn Iterator<Item = Station>, closed: bool, radius:
             eprintln!("swept disk: skipped {limited} near-reversal vertex/vertices whose capped miters could not fit");
         });
     }
-    stations
+    (stations, has_gap)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -277,7 +287,7 @@ impl MiterSections {
         });
         let plain = points.iter().chain(closed.then(|| &points[0]));
         let mut plain = plain.map(|s| Station { point: s.point, arcs: ArcTangents::default() });
-        let mut stations = skip_stations(&mut plain, closed, radius);
+        let (mut stations, _) = skip_stations(&mut plain, closed, radius);
         if stations.len() < 2 + usize::from(closed) {
             return run;
         }

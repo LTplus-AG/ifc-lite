@@ -7,6 +7,7 @@
  * Every number the page states, read from the repository when the page is built.
  * A missing source or a changed format throws: a build that cannot prove a number must not ship it.
  */
+import { viewerFacts } from '../../../../scripts/docs/viewer-ci.mjs';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,56 +28,10 @@ function found(source: string, pattern: RegExp, what: string): string {
 const thousands = (n: number): string => n.toLocaleString('en-US');
 const mega = (bytes: number): string => (bytes / 1e6).toFixed(1);
 
-interface BenchModel {
-  id: string; name: string; size: number; products: number;
-  ifclite_n: number; ifclite_w: number; webifc: number; iosmax: number; ios1c: number;
-}
-interface Bench {
-  meta: { recorded: string; hardware: string; engines: Record<string, string>; methodology: string };
-  models: BenchModel[];
-}
 interface Terrace {
   file: { schema: string; bytes: number; entities: number };
   totals: { byType: Record<string, number>; spaces: number };
   elements: { type: string; properties: { set: string; name: string; value: string }[] }[];
-}
-
-const bench = (): Bench => json<Bench>('apps', 'landing', 'bench-data.json');
-
-const seconds = (value: number): string => value.toFixed(2);
-/** 2026-07-19 as 19 July 2026. */
-const day = (iso: string): string => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-
-function benchFacts(): Record<string, string> {
-  const { meta, models } = bench();
-  const tower = models.find(({ id }) => id === 'i053');
-  if (!tower) throw new Error('[facts] the 169 MB tower is not in bench-data.json');
-  // Both rows of ours must come from one release, or the page would have to name two.
-  const version = found(meta.engines.ifclite_wasm, / (\d+\.\d+\.\d+)/, 'the measured version');
-  if (!meta.engines.ifclite_native.includes(` ${version} `)) throw new Error('[facts] the two IFClite rows were measured with different versions');
-  const count = (test: (m: BenchModel) => boolean): string => String(models.filter(test).length);
-  const slowest = Math.max(tower.ifclite_n, tower.ifclite_w, tower.webifc);
-  const share = (value: number): string => `${((value / slowest) * 100).toFixed(1)}%`;
-  return {
-    'bench.models': String(models.length),
-    'bench.hardware': meta.hardware,
-    'bench.recorded': day(meta.recorded),
-    'bench.month': day(meta.recorded).replace(/^\d+ /, ''),
-    'bench.version': version,
-    'bench.webifc': meta.engines.webifc.replace(/ \(.*/, ''),
-    'tower.size': tower.size.toFixed(0),
-    'tower.products': thousands(tower.products),
-    'tower.native': seconds(tower.ifclite_n),
-    'tower.wasm': seconds(tower.ifclite_w),
-    'tower.webifc': seconds(tower.webifc),
-    'tower.native.share': share(tower.ifclite_n),
-    'tower.wasm.share': share(tower.ifclite_w),
-    'tower.webifc.share': share(tower.webifc),
-    'bench.native.faster': count((m) => m.ifclite_n < m.webifc),
-    'bench.wasm.slower': count((m) => m.ifclite_w > m.webifc),
-    'bench.wasm.level': count((m) => m.ifclite_w === m.webifc),
-    'bench.wasm.faster': count((m) => m.ifclite_w < m.webifc),
-  };
 }
 
 function packageFacts(): Record<string, string> {
@@ -144,6 +99,9 @@ function terraceFacts(): Record<string, string> {
   };
 }
 
-export const facts = (): Record<string, string> => ({
-  ...benchFacts(), ...packageFacts(), ...schemaFacts(), ...engineFacts(), ...terraceFacts(),
+export const facts = (
+  snapshot: unknown = json('apps', 'landing', 'viewer-ci.json'),
+): Record<string, string> => ({
+  ...viewerFacts(snapshot),
+  ...packageFacts(), ...schemaFacts(), ...engineFacts(), ...terraceFacts(),
 });

@@ -15,10 +15,16 @@ fn with_budget(op: u64, element: u64, run: impl FnOnce()) {
     let profile = budget::TestProfile::new();
     profile.set_cap(Some(op));
     profile.set_element_cap(Some(element));
-    if budget::effective_element_cap() != element || budget::effective_op_cap() != op {
-        eprintln!("skipped: IFC_LITE_CSG_BUDGET or IFC_LITE_CSG_ELEMENT_BUDGET overrides the test");
-        return;
-    }
+    assert_eq!(
+        budget::effective_op_cap(),
+        op,
+        "IFC_LITE_CSG_BUDGET overrides the requested operation cap"
+    );
+    assert_eq!(
+        budget::effective_element_cap(),
+        element,
+        "IFC_LITE_CSG_ELEMENT_BUDGET overrides the requested element cap"
+    );
     let _element = budget::enter_element();
     budget::begin();
     run();

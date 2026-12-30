@@ -2,17 +2,16 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Recover cap boundaries lost with unrepresentable faces (#7631,
+//! Recover missing cap boundaries on profiles with holes (#7631,
 //! the source-cap defect isolated from #6940's opening-weld defect).
 //!
 //! This is a narrow retry for an earcut TRIANGLE DEFICIT on a profile with
-//! holes and an exact-positive f64 face that collapses or reverses in local
-//! f32. Representable caps retain established triangulation and hygiene,
-//! including geometrically valid collinear subdivisions. A complete cap
+//! holes. Recover a dropped subdivision on a straight ring edge in place,
+//! or retry a positive f64 face that collapses or reverses in local f32. A complete cap
 //! over N nonduplicate boundary vertices and H disjoint interior holes has
 //! N + 2H - 2 triangles. An equal-count result keeps the established path.
 //! A deficit only triggers inspection: actual missing boundaries, a valid
-//! ring domain, and a complete oriented CDT are required before adoption.
+//! ring domain, and a complete oriented cap are required before adoption.
 //! Faces outside the missing/collapsed vertex stars retain their diagonals;
 //! opening arrangements must not change merely because a remote cap is repaired.
 
@@ -192,6 +191,44 @@ fn unrepresentable_face(data: &[f64], indices: &[usize]) -> Option<bool> {
     Some(found)
 }
 
+/// Earcut can bridge straight over several collinear vertices on one ring.
+/// Split just the incident triangle, retaining all other diagonals. Cross-ring
+/// bridges (where the vertices are already used) stay on the ordinary path.
+fn split_omitted_vertices(
+    data: &[f64],
+    rings: &[Vec<usize>],
+    earcut: &[usize],
+    expected: usize,
+) -> Option<Vec<usize>> {
+    let mut indices = earcut.to_vec();
+    for ring in rings {
+        for (i, &v) in ring.iter().enumerate() {
+            if indices.contains(&v) {
+                continue;
+            }
+            let prev = ring[(i + ring.len() - 1) % ring.len()];
+            let next = ring[(i + 1) % ring.len()];
+            let p = point(data, v);
+            if !on_segment(point(data, prev), point(data, next), p) {
+                return None;
+            }
+            let (face, k) = indices.chunks_exact_mut(3).find_map(|face| {
+                let k = (0..3).find(|&k| {
+                    let (a, b) = (face[k], face[(k + 1) % 3]);
+                    ring.contains(&a) && ring.contains(&b)
+                        && on_segment(point(data, a), point(data, b), p)
+                })?;
+                Some((face, k))
+            })?;
+            let b = std::mem::replace(&mut face[(k + 1) % 3], v);
+            let c = face[(k + 2) % 3];
+            indices.extend([v, b, c]);
+        }
+    }
+    (indices.len() == expected * 3 && complete_cap(&indices, rings, data)
+        && !unrepresentable_face(data, &indices)?).then_some(indices)
+}
+
 pub(super) fn recover_missing_boundaries(
     data: &[f64],
     holes: &[usize],
@@ -211,10 +248,7 @@ pub(super) fn recover_missing_boundaries(
         start = end;
     }
     let expected = count + 2 * holes.len() - 2;
-    if earcut.len() / 3 >= expected
-        || count > MAX_RECOVERY_VERTICES
-        || unrepresentable_face(data, earcut) != Some(true)
-    {
+    if earcut.len() / 3 >= expected || count > MAX_RECOVERY_VERTICES {
         return None;
     }
 
@@ -228,6 +262,10 @@ pub(super) fn recover_missing_boundaries(
     // vertex, which is also the normalization convention above.
     if complete_cap(earcut, &rings, data) || !simple_domain(&rings, data) {
         return None;
+    }
+
+    if !unrepresentable_face(data, earcut)? {
+        return split_omitted_vertices(data, &rings, earcut, expected);
     }
 
     let normalized: Vec<Vec<Point2<f64>>> = rings

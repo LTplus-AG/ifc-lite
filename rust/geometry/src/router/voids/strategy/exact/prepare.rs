@@ -206,6 +206,12 @@ pub(in crate::router::voids) fn host_face_inside_opening(
 ) -> bool {
     let magnitude = min.coords.amax().max(max.coords.amax());
     let inset = crate::router::voids::flush::flush_band_at(magnitude);
+    intersects_inset(host, min, max, inset)
+}
+
+pub(in crate::router::voids) fn intersects_inset(
+    host: &Mesh, min: Point3<f64>, max: Point3<f64>, inset: f64,
+) -> bool {
     let lower = min.map(|x| x + inset);
     let upper = max.map(|x| x - inset);
     if (0..3).any(|axis| lower[axis] >= upper[axis]) {

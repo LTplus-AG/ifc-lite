@@ -62,7 +62,7 @@ pub(super) fn cut(execution: &Execution, host: Mesh, ctx: &VoidContext, element_
             return first;
         }
         let rejected_retry = if super::prism_cut::enabled() {
-            let trial = Execution::new(execution.tessellation_quality);
+            let trial = execution.child();
             let (retry, effects) = capture(|| trial.cut_in_host_frame(host.clone(), ctx, element_id));
             if !trial.failed() && !trial.gave_up_since(0)
                 && (retry.is_empty() || valid_split_cut(&host, ctx, &retry))
@@ -80,7 +80,7 @@ pub(super) fn cut(execution: &Execution, host: Mesh, ctx: &VoidContext, element_
         return host;
     }
     if execution.gave_up_since(before) || open_without_slivers(&first) {
-        let trial = Execution::new(execution.tessellation_quality);
+        let trial = execution.child();
         let (second, second_telemetry) =
             capture(|| trial.apply_void_context(host, &with_bounds(ctx, &own_box), element_id));
         // A cut the kernel gave up on returns the host uncut, and closed.

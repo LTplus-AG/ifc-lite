@@ -13,6 +13,7 @@ use crate::program::openings::execute::Execution;
 use crate::{Mesh, Point3, Vector3};
 
 mod pose;
+mod precut;
 pub(in crate::router::voids) use pose::HostPose;
 
 impl Execution {
@@ -57,6 +58,11 @@ impl Execution {
             }
         }
 
+        let layer = precut::classify(self, &mesh, ctx);
+        if layer.is_clear() {
+            self.record_host_cut_effect(element_id, tris_before, tris_before, ctx.rect_opening_count(), host_bounds_capture);
+            return mesh;
+        }
         let clipper = ClippingProcessor::new();
         // Every exit drains this clipper's reached failures exactly once,
         // including an unwind before the ordinary drain below.
@@ -136,16 +142,9 @@ impl Execution {
             unextended_rectangles: &prepared.unextended_rectangles,
         });
 
-        // NOTE (issue #635): the clipping planes from `IfcBooleanClippingResult`
-        // are already applied by `BooleanClippingProcessor::process` during
-        // `process_element` — the post-clip mesh is the *input* to this
-        // function. Re-clipping here was a leftover from before that
-        // processor existed; for `IfcPolygonalBoundedHalfSpace` it actively
-        // *broke* gable walls, because `extract_half_space_plane` discards
-        // the polygonal bound and the resulting unbounded plane chops off
-        // the gable peak. Voids alone are applied here.
-
-        post::finish(
+        // #635: the original host already includes BooleanClippingResult.
+        // Reapplying a bounded half-space as an infinite plane cuts off gables.
+        let mut cut = post::finish(
             result,
             post::PostContext {
                 execution: self,
@@ -159,7 +158,9 @@ impl Execution {
                 original_host: &original_host,
                 host_mutated,
             },
-        )
+        );
+        layer.restore_depth(&original_host, &mut cut);
+        cut
     }
 
     // Both operands now share one frame. Do this before wall rotation,

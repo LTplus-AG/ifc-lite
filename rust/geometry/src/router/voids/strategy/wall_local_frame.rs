@@ -63,6 +63,7 @@ impl Execution {
         let host_local = mesh_to_frame(mesh, &axes, center);
 
         let local_ctx = openings_in_frame(ctx, &axes, center)?;
+        let _layer_frame = self.enter_layer_frame(&axes);
         // The WORLD magnitude (a local-frame host's origin folded in), so
         // the tolerance does not depend on the vertex frame (#5739). For a
         // world-frame host these are its own bounds, as before.

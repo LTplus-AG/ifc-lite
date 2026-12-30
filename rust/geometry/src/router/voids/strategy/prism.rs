@@ -109,7 +109,7 @@ fn finish_guarded_partial(
         return ext_final;
     }
 
-    let trial = Execution::new(execution.tessellation_quality);
+    let trial = execution.child();
     let (base_final, base_tel) = match base.outcome.take() {
         // Already computed with no residual boolean work: evaluate directly so an
         // exhausted second-try allowance cannot drop a zero-cost base mesh.

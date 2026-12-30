@@ -7,12 +7,14 @@ use super::effects::{Effect, EffectSet};
 use crate::csg::ClippingProcessor;
 use crate::router::voids::VoidContext;
 use crate::{GeometryRouter, Mesh, Result, TessellationQuality};
-use std::cell::RefCell;
+use crate::router::voids::layer_adjacency::{LayerFrameGuard, ProvenAxes};
+use std::cell::{Cell, RefCell};
 
 /// One host cut's numerical state. Interior mutability is request-owned; no
 /// borrow of the effect buffer spans a call into the kernel.
 pub(crate) struct Execution {
     pub(crate) tessellation_quality: TessellationQuality,
+    layer_axes: Cell<ProvenAxes>,
     effects: RefCell<EffectSet>,
 }
 
@@ -38,8 +40,26 @@ impl Execution {
     pub(crate) fn new(tessellation_quality: TessellationQuality) -> Self {
         Self {
             tessellation_quality,
+            layer_axes: Cell::new(ProvenAxes::default()),
             effects: RefCell::new(EffectSet::default()),
         }
+    }
+
+    pub(crate) fn child(&self) -> Self {
+        Self {
+            tessellation_quality: self.tessellation_quality,
+            layer_axes: Cell::new(self.layer_axes.get()),
+            effects: RefCell::new(EffectSet::default()),
+        }
+    }
+
+    pub(crate) fn set_layer_axes(&self, axes: ProvenAxes) { self.layer_axes.set(axes); }
+    pub(crate) fn has_proven_layer_axis(&self) -> bool { !self.layer_axes.get().is_empty() }
+    pub(crate) fn layer_proven_along(&self, axis: usize) -> bool {
+        self.layer_axes.get().aligned_with_cardinal(axis)
+    }
+    pub(crate) fn enter_layer_frame(&self, frame: &[crate::Vector3<f64>; 3]) -> LayerFrameGuard<'_> {
+        LayerFrameGuard::enter(&self.layer_axes, frame)
     }
 
     pub(crate) fn finish(self) -> EffectSet {
@@ -179,15 +199,20 @@ impl NumericalOutcome {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn execute(
+    mesh: Mesh, context: &VoidContext, id: u32, quality: TessellationQuality,
+) -> NumericalOutcome {
+    execute_part(mesh, context, ProvenAxes::default(), id, quality)
+}
+
 /// Cut one host part by a classified context. The one place that decides a
 /// host was consumed: see the rule inside.
-pub(crate) fn execute(
-    mesh: Mesh,
-    context: &VoidContext,
-    id: u32,
-    quality: TessellationQuality,
+pub(crate) fn execute_part(
+    mesh: Mesh, context: &VoidContext, layer_axes: ProvenAxes, id: u32, quality: TessellationQuality,
 ) -> NumericalOutcome {
     let execution = Execution::new(quality);
+    execution.set_layer_axes(layer_axes);
     let (result, telemetry) = crate::telemetry_transaction::capture(|| {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let had_triangles = mesh.triangle_count() > 0;

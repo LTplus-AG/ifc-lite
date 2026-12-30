@@ -58,3 +58,39 @@ impl<'a> VoidControl<'a> {
         }
     }
 }
+
+/// Per-part ordered layer-adjacency proof captured once before either driver
+/// pops any part from the host queue (#15940).
+pub(super) struct HostCut {
+    pub(super) voids: crate::router::voids::VoidContext,
+    layered_rev: Vec<crate::router::voids::layer_adjacency::ProvenAxes>,
+}
+
+impl HostCut {
+    pub(super) fn for_merged(
+        voids: crate::router::voids::VoidContext,
+        parts: &[crate::Mesh],
+    ) -> Self {
+        let refs: Vec<&crate::Mesh> = parts.iter().collect();
+        Self::build(voids, &refs)
+    }
+
+    pub(super) fn for_styled(
+        voids: crate::router::voids::VoidContext,
+        parts: &crate::styled_parts::StyledParts,
+    ) -> Self {
+        let refs: Vec<&crate::Mesh> = parts.parts.iter().map(|p| &p.sub.mesh).collect();
+        Self::build(voids, &refs)
+    }
+
+    fn build(voids: crate::router::voids::VoidContext, parts: &[&crate::Mesh]) -> Self {
+        let mut layered_rev =
+            crate::router::voids::layer_adjacency::prove_ordered_layer_parts(parts, &voids);
+        layered_rev.reverse();
+        Self { voids, layered_rev }
+    }
+
+    pub(super) fn pop_layered(&mut self) -> crate::router::voids::layer_adjacency::ProvenAxes {
+        self.layered_rev.pop().unwrap_or_default()
+    }
+}

@@ -60,6 +60,7 @@ mod malformed_opening_repair;
 mod local_frame;
 mod frame_snap;
 pub(crate) mod hygiene;
+pub(crate) mod layer_adjacency;
 pub(crate) mod prism_cut;
 pub(crate) mod probe;
 mod representation;

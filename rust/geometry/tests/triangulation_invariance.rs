@@ -2604,6 +2604,29 @@ fn issue_8047_rvt26681_supported_thin_patches_preserve_exact_closure() {
 
 #[cfg(not(any(feature = "csg_topology_gate", feature = "csg_manifold_gate")))]
 #[test]
+fn issue_15940_pre_cut_plaster_survives_millimetre_snap() {
+    let _serial = CENSUS_SWEEP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _reset = AltTriangulatorReset;
+    set_alt(false);
+    let Some(content) = ifc_lite_testkit::fixture_text("various/rvt01.ifc") else {
+        eprintln!("Skipping #15940 plaster regression: run pnpm fixtures");
+        return;
+    };
+    let frame = ModelFrame::new(&content);
+    let voids = void_index(&content);
+    assert!(voids[&17919].contains(&17932));
+    let mesh = process(&frame, 17919, &voids).expect("plaster covering must mesh");
+    let stats = edge_stats(&mesh);
+    assert_eq!(stats.degenerate, 0, "door jamb corners merged on the 1 mm grid");
+    assert_eq!((stats.open, stats.strict), (0, 0));
+    // #17913 is 12 mm plaster with a 2.2 m tall notch. Allow 10 cm³ for
+    // kernel rounding (the existing cut differs by about 7 cm³).
+    let expected = (0.262 * 3.65 - 0.012712210172852571 * 2.2) * 0.012;
+    assert!((mesh_volume(&mesh) - expected).abs() <= 10.0e-6);
+}
+
+#[cfg(not(any(feature = "csg_topology_gate", feature = "csg_manifold_gate")))]
+#[test]
 fn issue_7631_cap_recovery_does_not_increase_rvt13797_open_edges() {
     let _serial = CENSUS_SWEEP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _reset = AltTriangulatorReset;

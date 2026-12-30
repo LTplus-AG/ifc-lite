@@ -20,6 +20,7 @@ import { RecordBodies } from '@/lib/authoring/record-bodies.js';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths.js';
 import { buildFlatGhostMesh } from '@/lib/commands/modeling/ghost-shapes.js';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake.js';
+import { createModelMutationView } from '@/utils/model-mutation-view.js';
 import { toGlobalIdFromModels } from '../globalId.js';
 import type { ViewerState } from '../index.js';
 import { recordFrames, type RoomModel } from './roomCarriedGeometry.js';
@@ -35,9 +36,12 @@ const GREY: MeshData['color'] = [0.78, 0.78, 0.78, 1];
 const isWall = (type: string): boolean => /^IFCWALL(STANDARDCASE|ELEMENTEDCASE)?$/i.test(type);
 
 /** A model rebuilt from a room, with what reads its records. Null for every other model. */
-function roomModel(state: ViewerState, modelId: string): RoomModel | null {
-  const model = state.models.get(modelId), store = model?.ifcDataStore, view = state.mutationViews.get(modelId);
-  if (!model || !store?.sharedFile || !view) return null;
+function roomModel(state: ViewerState, modelId: string, mode: 'draw' | 'preflight' = 'draw'): RoomModel | null {
+  const model = state.models.get(modelId), store = model?.ifcDataStore;
+  if (!model || !store?.sharedFile) return null;
+  // The first fill must pass the same checks before the edit registers a live view.
+  const view = state.mutationViews.get(modelId) ?? (mode === 'preflight' ? createModelMutationView(store, modelId) : null);
+  if (!view) return null;
   return {
     model, store, view, meshes: model.geometryResult?.meshes ?? [],
     bodies: new RecordBodies(store, view, model.geometryResult?.coordinateInfo),
@@ -51,7 +55,7 @@ function storeyOf(store: IfcDataStore, entityId: number): number | undefined {
 
 /** Check the host before adding a fill. Once committed, its records are already shared. */
 export function canPlaceRoomFill(state: ViewerState, modelId: string, hostId: number): boolean {
-  const room = roomModel(state, modelId);
+  const room = roomModel(state, modelId, 'preflight');
   if (!room) return true;
   const storey = storeyOf(room.store, hostId);
   return storey !== undefined && recordFrames(state, modelId, room, hostId, null, storey) !== null;

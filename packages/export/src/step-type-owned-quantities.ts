@@ -177,7 +177,8 @@ export function collectTypeQuantitySources(
     const base = canonical.find(set => set.globalId === qset.globalId);
     const quantities = base?.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) ?? [];
     // A unit that cannot be read has no symbol to compare, so removing it shows in the edit only (#14672).
-    const edit = (name: string) => editOf(qset, name) ?? carried?.get(qset)?.get(name);
+    const redirected = carried?.get(qset);
+    const edit = (name: string) => redirected?.has(name) ? redirected.get(name) : editOf(qset, name);
     const unreadableRemoved = base?.quantities.some(q => q.explicitUnitUnresolved && edit(q.name)?.unitRemoved);
     if (source && !unreadableRemoved && JSON.stringify(quantities) === JSON.stringify(qset.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.unit })))) continue;
     if (source) {

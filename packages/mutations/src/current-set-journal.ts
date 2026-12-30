@@ -37,6 +37,6 @@ export function currentSetJournal(state: Members, rows: Mutation[], owner?: numb
     const kind = row.type.endsWith('_PROPERTY') ? 'property' : row.type.endsWith('_QUANTITY') ? 'quantity' : undefined;
     if (!kind) return row;
     const name = moved.get(kind + overlayRowKey(row.entityId, row.psetName, row.propName));
-    return name ? { ...row, psetName: name } : row;
+    return name !== undefined ? { ...row, psetName: name } : row;
   });
 }

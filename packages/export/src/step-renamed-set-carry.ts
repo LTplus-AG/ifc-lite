@@ -33,92 +33,142 @@ export function hasLivePropertyEditForSet(view: MutablePropertyView, entityId: n
 }
 
 // Indexed by projected record, since another set can have the same name.
-export type CarriedQuantityEdits = Map<QuantitySet, Map<string, Readonly<QuantityMutation>>>;
+export type CarriedQuantityEdits = Map<QuantitySet, Map<string, Readonly<QuantityMutation> | undefined>>;
 
 /** Carry un-migrated pending quantity edits from prior names onto renamed type-owned quantity sets. */
 export function carryRenamedTypeQuantityEdits(
   view: MutablePropertyView,
   entityId: number,
   ownBase: readonly QuantitySet[],
-  sourceBase: readonly { readonly name: string; readonly globalId?: string }[],
+  sourceBase: readonly { readonly name: string; readonly globalId?: string; readonly quantities: readonly { name: string }[] }[],
   projected: QuantitySet[],
   qsetNames: Set<string>,
   carried: CarriedQuantityEdits,
 ): QuantitySet[] {
-  const liveNames = new Set(ownBase.map(set => set.name));
-  const pendingBySet = new Map<string, Map<string, Readonly<QuantityMutation>>>();
-  function remember(setName: string, name: string): void {
-    const mut = view.getQuantityMutation?.(entityId, setName, name);
-    if (!mut) return;
-    let rows = pendingBySet.get(setName);
-    if (!rows) pendingBySet.set(setName, rows = new Map());
-    rows.set(name, mut);
+  const prior = new Map<QuantitySet, Set<string>>();
+  const fileNames = new Map<QuantitySet, string>();
+  const fileMembers = new Map<QuantitySet, Set<string>>();
+  const byId = new Map<number, QuantitySet>();
+  for (const set of ownBase) {
+    const id = (set as { expressId?: number }).expressId;
+    if (id !== undefined) byId.set(id, set);
+    const file = sourceBase.find(s => id !== undefined && 'expressId' in s && s.expressId === id)
+      ?? sourceBase.find(s => set.globalId && s.globalId === set.globalId);
+    const names = new Set(id === undefined ? [] : getPriorSetNames(view, id));
+    if (file) {
+      fileNames.set(set, file.name);
+      fileMembers.set(set, new Set(file.quantities.map(q => q.name)));
+      names.add(file.name);
+    }
+    names.delete(set.name);
+    if (names.size) prior.set(set, names);
   }
-  for (const change of view.getEffectiveChanges?.() ?? []) {
-    if (change.entityId !== entityId || change.kind !== 'quantity' || !change.setName || !change.name) continue;
-    remember(change.setName, change.name);
+  if (!prior.size) return projected;
+  const aliases = new Set([...prior.values()].flatMap(names => [...names]));
+
+  // The overlay contains the effective values. Use the journal only for the
+  // identity at write time and ordering between different overlay addresses.
+  const namesAtWrite = new Map(fileNames);
+  const address = (set: string, name: string) => JSON.stringify([set, name]);
+  const history = new Map<string, { owner?: QuantitySet; order: number }>();
+  function ownerOf(setName: string, name: string, names?: Map<QuantitySet, string>) {
+    const matches = ownBase.filter(s => (names ? names.get(s) : s.name) === setName);
+    return matches.find(s => names ? fileMembers.get(s)?.has(name) : s.quantities.some(q => q.name === name)) ?? matches[0];
   }
-  // A reader unaware of type-owned sets creates a synthetic set. Its effective
-  // change is just qset-added, so read the individual edits from its members.
-  const synthetic = projected.filter(set => !set.globalId && !liveNames.has(set.name));
-  for (const set of synthetic) {
-    for (const member of set.quantities) remember(set.name, member.name);
+  for (const [order, row] of (view.getMutations?.() ?? []).entries()) {
+    const set = byId.get(row.entityId);
+    if (set && ((row.type === 'UPDATE_ATTRIBUTE' && row.attributeName === 'Name')
+      || (row.type === 'UPDATE_POSITIONAL_ATTRIBUTE' && row.attributeName === '@2'))) {
+      namesAtWrite.set(set, typeof row.newValue === 'string' ? row.newValue : '');
+    }
+    const oldName = row.psetName;
+    if (row.entityId !== entityId || oldName === undefined || !aliases.has(oldName) || !row.type.endsWith('_QUANTITY')) continue;
+    const record = (name: string) => history.set(address(oldName, name), { owner: ownerOf(oldName, name, namesAtWrite), order });
+    if (row.propName) record(row.propName);
+    else if (row.type === 'CREATE_QUANTITY') {
+      const members: unknown = row.newValue;
+      if (Array.isArray(members)) for (const member of members) {
+        if (typeof member?.name === 'string') record(member.name);
+      }
+    }
   }
 
   const result = projected.map(set => ({ ...set, quantities: [...set.quantities] }));
+  const projection = (base: QuantitySet) => result.find(s => base.globalId ? s.globalId === base.globalId : s.name === base.name);
   const consumed = new Map<string, Set<string>>();
-  for (const current of ownBase) {
-    const setId = (current as { expressId?: number }).expressId;
-    const priorNames = new Set<string>();
-    if (setId !== undefined) {
-      for (const name of getPriorSetNames(view, setId)) priorNames.add(name);
+  type Candidate = { oldName: string; mut: Readonly<QuantityMutation>; order?: number };
+  const moves = new Map<QuantitySet, Map<string, Candidate[]>>();
+  const seen = new Set<string>();
+  function remember(oldName: string, name: string): void {
+    if (!aliases.has(oldName)) return;
+    const key = address(oldName, name);
+    if (seen.has(key)) return;
+    seen.add(key);
+    const mut = view.getQuantityMutation?.(entityId, oldName, name);
+    if (!mut || mut.setRenameSources?.length) return;
+    const write = history.get(key);
+    const base = write ? write.owner : ownerOf(oldName, name, fileNames)
+      ?? [...prior].find(([, names]) => names.has(oldName))?.[0];
+    if (!base || !prior.get(base)?.has(oldName) || !projection(base)) return;
+    if (view.getQuantityMutation?.(entityId, base.name, name)) return;
+    let members = moves.get(base);
+    if (!members) moves.set(base, members = new Map());
+    const rows = members.get(name) ?? [];
+    rows.push({ oldName, mut, order: write?.order });
+    members.set(name, rows);
+  }
+  for (const change of view.getEffectiveChanges?.() ?? []) {
+    if (change.entityId === entityId && change.kind === 'quantity' && change.setName !== undefined && change.name) {
+      remember(change.setName, change.name);
     }
-    const fileMatch = current.globalId ? sourceBase.find(s => s.globalId === current.globalId) : undefined;
-    if (fileMatch && fileMatch.name !== current.name) priorNames.add(fileMatch.name);
-    priorNames.delete(current.name);
-    if (priorNames.size === 0) continue;
+  }
+  // A synthetic set can be hidden by a sibling taking its name. Its members
+  // then appear in that sibling's projection. Deletions appear in neither.
+  for (const set of projected) for (const member of set.quantities) remember(set.name, member.name);
+  for (const [base, names] of prior) for (const oldName of names) {
+    for (const member of base.quantities) remember(oldName, member.name);
+  }
 
-    const target = result.find(set => (current.globalId ? set.globalId === current.globalId : set.name === current.name));
-    if (!target) continue;
-
-    let applied = false;
-    for (const oldName of priorNames) {
-      if (liveNames.has(oldName)) continue;
-      // A deletion has no synthetic member to enumerate. Only native
-      // members can reappear, so consult their exact old overlay addresses.
-      for (const member of current.quantities) {
-        if (view.getQuantityMutation?.(entityId, oldName, member.name)?.operation === 'DELETE') {
-          remember(oldName, member.name);
-        }
-      }
-      const rows = pendingBySet.get(oldName);
-      if (!rows) continue;
-      for (const [name, mut] of rows) {
-        if (view.getQuantityMutation?.(entityId, current.name, name)) continue;
-        if (mut.operation === 'DELETE') {
-          target.quantities = target.quantities.filter(q => q.name !== name);
-        } else if (mut.operation === 'SET' && typeof mut.value === 'number') {
-          const idx = target.quantities.findIndex(q => q.name === name);
-          const next: Quantity = {
-            name,
-            type: mut.quantityType ?? target.quantities[idx]?.type ?? 0,
-            value: mut.value,
-            unit: mut.unitRemoved ? undefined : (mut.unit ?? target.quantities[idx]?.unit),
-          };
-          if (idx >= 0) target.quantities[idx] = next;
-          else target.quantities.push(next);
-        } else continue;
-        let edits = carried.get(target);
-        if (!edits) carried.set(target, edits = new Map());
-        edits.set(name, mut);
-        applied = true;
-        let moved = consumed.get(oldName);
-        if (!moved) consumed.set(oldName, moved = new Set());
-        moved.add(name);
-        rows.delete(name);
-      }
+  function mark(set: QuantitySet, name: string, mutation?: Readonly<QuantityMutation>) {
+    let edits = carried.get(set);
+    if (!edits) carried.set(set, edits = new Map());
+    edits.set(name, mutation);
+  }
+  for (const [base, members] of moves) for (const [name, rows] of members) {
+    if (rows.length > 1 && rows.some(row => row.order === undefined)) {
+      console.warn(`[ifc-lite] Cannot order pending edits for ${base.name}.${name} on #${entityId}. Keeping their original addresses.`);
+      continue;
     }
-    if (applied) qsetNames.add(current.name);
+    const { mut } = rows.reduce((a, b) => (a.order ?? -1) > (b.order ?? -1) ? a : b);
+    const target = projection(base)!;
+    const own = base.quantities.find(q => q.name === name);
+    if (mut.operation === 'DELETE') {
+      target.quantities = target.quantities.filter(q => q.name !== name);
+    } else if (typeof mut.value === 'number') {
+      const next: Quantity = {
+        name, type: mut.quantityType ?? own?.type ?? 0, value: mut.value,
+        unit: mut.unitRemoved ? undefined : (mut.unit ?? own?.unit),
+      };
+      const idx = target.quantities.findIndex(q => q.name === name);
+      if (idx >= 0) target.quantities[idx] = next;
+      else target.quantities.push(next);
+    } else continue;
+    mark(target, name, mut);
+    qsetNames.add(base.name);
+    for (const { oldName } of rows) {
+      let moved = consumed.get(oldName);
+      if (!moved) consumed.set(oldName, moved = new Set());
+      moved.add(name);
+      const sibling = ownerOf(oldName, name);
+      const copy = sibling && projection(sibling);
+      if (!sibling || !copy) continue;
+      // Undo the name-based projection on the sibling, including the unit
+      // declaration the writer would otherwise read at the old address.
+      copy.quantities = copy.quantities.filter(q => q.name !== name);
+      const idx = sibling.quantities.findIndex(q => q.name === name);
+      if (idx >= 0) copy.quantities.splice(idx, 0, sibling.quantities[idx]);
+      mark(copy, name);
+    }
   }
   // Leave conflicting members where they were. Only an emptied synthetic
   // source disappears. Native empty sets still drive ownership removal.

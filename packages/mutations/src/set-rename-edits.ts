@@ -119,7 +119,7 @@ export function namedSetValue(value: unknown): string {
   return typeof value === 'string' && value.trim() !== '$' ? value : '';
 }
 
-function readOverrideName(ctx: RenameState, setId: number): string | undefined {
+function readOverrideName(ctx: Pick<RenameState, 'attributeMutations' | 'positionalAttrMutations' | 'newEntities'>, setId: number): string | undefined {
   const named = ctx.attributeMutations.get(attributeKey(setId, 'Name'));
   if (named !== undefined) return namedSetValue(named.value);
   const positional = ctx.positionalAttrMutations.get(setId)?.get(2);
@@ -216,21 +216,31 @@ function collectOwnerPlans(ctx: SetRenameContext, setId: number, overrideName: s
     const targetSet = liveSets[targetIndex];
     const oldName = overrideName ?? targetSet.name;
     const entries: PendingEntry[] = [];
+    const retained: PendingEntry[] = [];
     for (const key of ctx.quantityKeysByEntity.get(ownerId) ?? []) {
       const target = ctx.quantityTargets.get(key);
-      if (!target || target[0] !== oldName) continue;
+      if (!target || (target[0] !== oldName && target[0] !== targetSet.name)) continue;
+      // A file-only reader still exposes the original record names. A
+      // sibling taking that name must not claim its retained overlay row.
+      if (target[0] !== targetSet.name && liveSets.some(s => s.name === target[0])) continue;
       const memberName = target[1];
       if (!memberOwnedByTarget(liveSets, targetSet, setId, memberName)) continue;
       const quantityMut = ctx.quantityMutations.get(key);
       if (!quantityMut) continue;
-      entries.push({
+      (target[0] === oldName ? entries : retained).push({
         key,
         memberName,
         quantityMut,
         isNewMember: !targetSet.members.includes(memberName),
       });
     }
-    if (entries.length > 0) plans.push({ kind: 'quantity', ownerId, oldName, targetIndex, liveSets, entries });
+    const current = liveSets.map(set => set.expressId === undefined ? set
+      : { ...set, name: readOverrideName(ctx, set.expressId) ?? set.name });
+    // Check both addresses against the live destination. Keep the native
+    // address in its own plan so the post-write file-reader guard applies.
+    for (const [address, rows] of [[oldName, entries], [targetSet.name, retained]] as const) {
+      if (rows.length) plans.push({ kind: 'quantity', ownerId, oldName: address, targetIndex, liveSets: current, entries: rows });
+    }
   }
   return plans;
 }

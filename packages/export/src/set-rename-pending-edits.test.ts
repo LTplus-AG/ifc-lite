@@ -12,6 +12,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import {
+  EntityExtractor,
   IfcParser,
   extractPropertiesOnDemand,
   extractQuantitiesOnDemand,
@@ -149,7 +150,12 @@ describe('#15089 renaming a set keeps pending edits', () => {
       s.view.setProperty(WALL1, 'P', 'N', 'retained', PropertyValueType.Label);
       s.view.setQuantity(WALL1, 'Q', 'L', 9, QuantityType.Length);
       for (const [id, original] of [[P1, 'P'], [Q1, 'Q']] as const) {
-        for (const name of ['Temporary', '', original]) renameRecord(s.view, id, name, via);
+        renameRecord(s.view, id, 'Temporary', via);
+        renameRecord(s.view, id, '', via);
+        const member = id === P1 ? 'N' : 'L';
+        expect(s.view.getMutationsForCurrentSets(WALL1).find(row => row.propName === member)?.psetName).toBe('');
+        expect(s.view.getMutations().find(row => row.propName === member)?.psetName).toBe(original);
+        renameRecord(s.view, id, original, via);
       }
       for (const session of [s, await open(save(s))]) {
         expect(psets(session)).toContain('P{N=retained,Shared=fromP}');
@@ -336,19 +342,71 @@ describe('#15089 renaming a set keeps pending edits', () => {
     expect(qsets(s, WALL_TYPE)).toContain('TQ{Extra=7,TL=44}');
   });
 
-  it('comment 2: renameProperty P -> R followed by renaming sibling P2 -> P keeps both R (unit+GlobalId) and P (#31)', async () => {
+  it('checks a retained file-only quantity on every rename, including a return to its own name', async () => {
+    const s = await open(MODEL.replace("'SharedQ',$,$,2.", "'L',$,$,2."));
+    s.view.setQuantityExtractor(id => extractQuantitiesOnDemand(s.store, id));
+    s.view.setQuantity(WALL1, 'Q', 'L', 9, QuantityType.Length);
+    s.view.setAttribute(Q1, 'Name', 'Mid');
+    expect(s.view.getQuantityMutation(WALL1, 'Q', 'L')?.value).toBe(9);
+    expect(() => s.view.setAttribute(Q1, 'Name', 'RQ')).toThrow(/already has "L"/);
+    expect(s.view.getAttributeMutationsForEntity(Q1)).toContainEqual({ name: 'Name', value: 'Mid' });
+    s.view.setAttribute(Q1, 'Name', 'Q');
+    expect(qsets(s)).toContain('Q{KeepQ=3,L=9}');
+  });
+
+  const twoTypeSets = MODEL.replace('(#11,#19)', '(#11,#19,#17)');
+
+  it('routes an edit to its native member among type-owned namesakes and new members to the first set', async () => {
+    const s = await open(twoTypeSets.replace("'RQ'", "'TQ'"), false);
+    s.view.setQuantity(WALL_TYPE, 'TQ', 'W', 44, QuantityType.Length);
+    s.view.setQuantity(WALL_TYPE, 'TQ', 'Extra', 8, QuantityType.Length);
+    s.view.setAttribute(TQ1, 'Name', 'First');
+    s.view.setAttribute(Q2, 'Name', 'Second');
+    const reopened = await open(save(s));
+    expect(qsets(reopened, WALL_TYPE)).toEqual(['First{Extra=8,TL=4}', 'Second{SharedQ=2,W=44}']);
+  });
+
+  it('keeps the latest edit across aliases without leaving duplicate synthetic sets', async () => {
+    const s = await open(MODEL, false);
+    s.view.setQuantity(WALL_TYPE, 'TQ', 'TL', 10, QuantityType.Length);
+    s.view.setPositionalAttribute(TQ1, 2, 'Mid');
+    s.view.setQuantity(WALL_TYPE, 'Mid', 'TL', 20, QuantityType.Length);
+    s.view.setAttribute(TQ1, 'Name', 'After');
+    expect(qsets(await open(save(s)), WALL_TYPE)).toEqual(['After{TL=20}']);
+  });
+
+  it('restores a sibling taking the old name and keeps its later independent edit', async () => {
+    const s = await open(twoTypeSets.replace("'SharedQ',$,$,2.", "'TL',$,$,2."), false);
+    s.view.setQuantity(WALL_TYPE, 'TQ', 'TL', 44, QuantityType.Length);
+    s.view.setQuantity(WALL_TYPE, 'TQ', 'Extra', 8, QuantityType.Length);
+    s.view.setAttribute(TQ1, 'Name', 'After');
+    s.view.setAttribute(Q2, 'Name', 'TQ');
+    s.view.setQuantity(WALL_TYPE, 'TQ', 'W', 11, QuantityType.Length);
+    const reopened = await open(save(s));
+    expect(qsets(reopened, WALL_TYPE)).toEqual(['After{Extra=8,TL=44}', 'TQ{TL=2,W=11}']);
+  });
+
+  it('preserves the moved property unit and keeps the reused name attached to the sibling', async () => {
     const s = await open(MODEL);
-    // Remove pre-existing #12 ('R') so P -> R is valid on WALL1.
     s.view.deletePropertySet(WALL1, 'R');
     s.view.renameProperty([WALL1], { psetName: 'P' }, { psetName: 'RenamedByMove' });
     s.view.setAttribute(P3, 'Name', 'P');
 
-    const exported = save(s);
-    expect(exported).toContain(guid(P1));
-    expect(exported).toContain(guid(P3));
-    expect(exported).toContain("IFCPROPERTYSINGLEVALUE('N',$,IFCLABEL('a'),#8)");
-
-    const reopened = await open(exported);
+    const reopened = await open(save(s));
+    const sets = extractPropertiesOnDemand(reopened.store, WALL1);
+    const moved = sets.find(set => set.name === 'RenamedByMove');
+    // The source remains shared with the other wall and type. Its copy
+    // needs a distinct identity and must retain N's own unit reference.
+    expect(moved?.globalId).toBeTruthy();
+    expect(moved?.globalId).not.toBe(guid(P1));
+    expect(extractPropertiesOnDemand(reopened.store, WALL2).find(set => set.name === 'P')?.globalId).toBe(guid(P1));
+    expect(sets.find(set => set.name === 'P')?.globalId).toBe(guid(P3));
+    const n = moved?.properties.find(p => p.name === 'N');
+    expect(n?.unit).toBe('m');
+    const id = (n as { expressId?: number } | undefined)?.expressId;
+    expect(id).toBeDefined();
+    const atom = new EntityExtractor(reopened.store.source).extractEntity(reopened.store.entityIndex.byId.get(id!)!);
+    expect(atom?.attributes[3]).toBe(8);
     expect(psets(reopened, WALL1)).toContain('RenamedByMove{N=a,Shared=fromP}');
     expect(psets(reopened, WALL1)).toContain('P{Keep=fromP2}');
   });

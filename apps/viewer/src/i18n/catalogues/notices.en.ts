@@ -100,6 +100,7 @@ export const noticesEn = {
   'notices.edit.reopenForGeometry': 'Reopen this IFC with Edit mode on to load editable geometry.',
   'notices.edit.hostedSchema': 'Openings, doors and windows are authored in IFC2X3, IFC4 and IFC4X3 models only',
   'notices.edit.hostedMissingWall': '“{name}” is still in the room, but the wall or slab it is in changed or was deleted. It is hidden and left out of the export until that wall or slab is restored.',
+  'notices.edit.wallNotJoinedToFile': 'The new wall stays in place but is not joined to the wall of the shared file it meets. Only the person who shared the file can change the shape of that wall.',
   'notices.edit.sharedWithoutRecords': 'This shared model is missing the file records needed to add elements on this storey. The person who shared it has to share it again in a new room before you can add elements here.',
   'notices.edit.sharedFileRecordsUnusable': 'People who joined cannot add elements on this storey because the shared file’s placement or context records could not be read or exceed the sharing limit. Correct the source file before sharing it again.',
   'notices.edit.placementChain': 'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint chain',

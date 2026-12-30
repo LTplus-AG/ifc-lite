@@ -1597,6 +1597,11 @@ types and embedded definitions and preview selected occurrences. Supply
 `content.stack` in layer order, weakest first. Add either `content.draft` for
 the overlay nodes or `content.state` for a complete IFCX file.
 
+For a single file, pass both `retainParametric: true` and `retainDraftSource: true`
+to `parseIfcx`. If the model has parametric occurrences, `result.draftSource`
+holds the original parsed file, including which values came from a type.
+Use `[result.draftSource]` as `content.stack` to edit it without parsing it again.
+
 Call `await applyParamDraftOps(content, ops, host)` to prepare one batch of edits.
 A `place` operation takes a storey path, a position and either a type path or a
 definition. Positions are in metres in the storey's local frame with Z up.

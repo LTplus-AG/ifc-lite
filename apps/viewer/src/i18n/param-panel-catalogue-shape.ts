@@ -32,6 +32,7 @@ const shape = {
   'limits.max': ['max'],
   'limits.maxStep': ['max', 'step'],
   'limits.step': ['step'],
+  'error.draftUnset': ['id'],
   'error.number': [],
   'error.integer': [],
   'error.range': [],
@@ -58,6 +59,14 @@ const shape = {
   'status.undrawable': [],
   'view.file': [],
   'view.earlier': [],
+  'apply': [],
+  'applying': [],
+  'applied': [],
+  'local': [],
+  'restoreDraft': [],
+  'cancel': [],
+  'undo': [],
+  'applyError': ['reason'],
   'reset': [],
 } as const satisfies Record<Key, readonly string[]>;
 

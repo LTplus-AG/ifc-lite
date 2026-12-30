@@ -198,8 +198,9 @@ it('ifcx-param#95 a second loaded IFCX stack cannot take the pending draft of an
   const actions = createDraftActions(f.source, cabinetHost);
   t.after(actions.dispose);
   const prior = await actions.changeDraft('m', [move]);
-  f.models.set('other', { ifcDataStore: { schemaVersion: 'IFC5' } });
-  f.update({ layerStackModelId: 'other', layerStack: structuredClone(f.stack) });
+  const other = cabinetSource();
+  f.models.set('other', { ifcDataStore: other.store });
+  f.update({ layerStackModelId: 'other', layerStack: other.stack });
   assert.deepEqual(actions.readDraft('other', ['cabinet']).objects[0].position, [0, 0, 0]);
   await assert.rejects(actions.changeDraft('other', [remove]), /pending draft/);
   assert.equal(actions.getState().draft, prior);
@@ -259,4 +260,32 @@ it('ifcx-param#95 an empty layer cannot transfer its undo history or block edits
   assert.deepEqual(moved?.view.objects.map(o => o.path), ['cabinet']);
   assert.equal(await actions.undoDraftChange(), null);
   assert.equal(await actions.undoDraftChange(), null);
+});
+
+it('#15911 refuses a conflicting property schema across commands without advancing the draft', async t => {
+  const { source, stack } = cabinetSource();
+  const key = 'org.example::prop::Width';
+  let conflicting = false;
+  const actions = createDraftActions(source, () => {
+    const host = cabinetHost();
+    return {
+      ...host,
+      async values(request) {
+        const result = await host.values(request);
+        if (result.status !== 'ok') return result;
+        return { ...result, properties: { [key]: conflicting ? 'wide' : Number(request.values.width) } };
+      },
+    };
+  });
+  t.after(actions.dispose);
+  const first = await actions.changeDraft('m', [setWidth(0.9)]);
+  assert.equal(first?.schemas[key].value.dataType, 'Real');
+  conflicting = true;
+  await assert.rejects(actions.changeDraft('m', [setWidth(1.2)]), /Incompatible schema for org\.example::prop::Width/);
+  assert.equal(actions.getState().draft, first);
+  assert.equal(stack[0].file.schemas?.[key], undefined);
+  conflicting = false;
+  const next = await actions.changeDraft('m', [setWidth(1.2)]);
+  assert.deepEqual(next?.schemas[key], first?.schemas[key]);
+  assert.deepEqual((await actions.undoDraftChange())?.layer, first?.layer);
 });

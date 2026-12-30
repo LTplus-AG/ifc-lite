@@ -24,6 +24,8 @@ interface DetachedSource { readonly name: string; readonly setId: number; readon
 export interface DetachedRenameSources {
   /** The record `id` of a property that had the name `name` when a rename moved it. */
   member(id: number, name: string, setName: string): LiveMember | undefined;
+  /** Only these names need detached-record recovery instead of ordinary scalar fallback. */
+  readonly detachedNames: ReadonlySet<string>;
   /** Name of a set that was renamed as a whole → the detached set it was. */
   readonly whole: ReadonlyMap<string, DetachedSource>;
   /** Earlier names of such sets that now belong to another set. */
@@ -113,5 +115,5 @@ export function detachedRenameSources(
     }
     return { id, name: read.name, record: read.record, ...(view.getNewEntity?.(id) && { reusable: false }) };
   };
-  return { member, whole, reusedNames, unwritable };
+  return { member, whole, reusedNames, unwritable, detachedNames: new Set(offers.map(([name]) => name)) };
 }

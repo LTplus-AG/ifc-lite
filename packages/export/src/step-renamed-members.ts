@@ -93,7 +93,11 @@ export function collectRenameSources(
       const source = byIdentity.get(origin.sourceId ?? origin.property.name)
         ?? (origin.sourceId === undefined ? undefined : detached?.member(origin.sourceId, origin.property.name, origin.psetName));
       if (!source) {
-        if (prop.structure || origin.sourceId !== undefined) unrecoverable ??= new Error(`Cannot recover source record for "${set.name}.${prop.name}"`);
+        // Deleted or aliased live scalar members can still use their recorded value.
+        // A detached set must prove membership before a recorded id can be reused.
+        if (prop.structure || (origin.sourceId !== undefined && detached?.detachedNames.has(origin.psetName))) {
+          unrecoverable ??= new Error(`Cannot recover source record for "${set.name}.${prop.name}"`);
+        }
         continue;
       }
       moved.set(source.id, set.name);

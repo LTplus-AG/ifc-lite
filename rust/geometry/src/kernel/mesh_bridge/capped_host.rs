@@ -12,8 +12,9 @@
 //! Here each flat gap gets a cap for the length of the cut. The caps are not part
 //! of the result: it is open where the host was.
 
+use super::snap_guard::mesh_to_tris_on_grid;
 use super::solid_boolean::{cross3, dot3, is_thin, sub3, WIDEST_GAP};
-use super::{cutters_on_host, mesh_to_tris_on_grid, tris_to_mesh_without_plane_tags, SNAP_GRID};
+use super::{cutters_on_host, tris_to_mesh_without_plane_tags, SNAP_GRID};
 use crate::kernel::abutting::abut_candidates;
 use crate::kernel::arrangement::{difference_capped, Tri};
 use crate::kernel::broadphase::{tris_aabb, Aabb};

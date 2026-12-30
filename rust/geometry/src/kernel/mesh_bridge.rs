@@ -29,7 +29,6 @@ pub use solid_boolean::{subtract_solids, union_solids, SolidBooleanFailure};
 
 mod snap_guard;
 pub(crate) use snap_guard::{snap, SNAP_GRID};
-pub(super) use snap_guard::mesh_to_tris_on_grid;
 
 // The cross-operand near-coincidence weld lives in `super::plane_weld`: it was
 // split out of this module when #3353 made it a boolean-wide concern rather

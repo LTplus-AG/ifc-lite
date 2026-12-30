@@ -9,6 +9,8 @@ interface OverlayPublicationRegistry {
   getGlobalIdRange(modelId: string): { start: number; end: number } | null;
   getOffset(modelId: string): number | null;
   publishOverlayRange(modelId: string, start: number, end: number): void;
+  /** Whether the source is published whole and these IDs are the model's to use. Without an answer they are not. */
+  hasOverlayCapacity?(modelId: string, nextLocalId: number, count?: number): boolean;
   previewOverlayGlobalId(modelId: string, start: number, end: number, expressId: number): number;
 }
 
@@ -41,6 +43,8 @@ export function toPublishedGlobalIdFromState(
  * Resolve a local ID through the strict registry. When the ID belongs to a
  * newly-authored mutation overlay, publish every contiguous overlay record
  * leading to it first. Reserved-but-never-owned IDs remain unresolvable.
+ * A rebuild of a shared model raises its `maxExpressId` past what was published
+ * when it was joined (#2719). It owns the IDs up to there like any others (#14874).
  * Publication is intentionally permanent: federation ownership must stay
  * stable when a mutation view subsequently deletes an authored record.
  */
@@ -58,16 +62,17 @@ export function toPublishedGlobalId(
     const view = views.get(modelId);
     const offset = registry.getOffset(modelId);
     const published = registry.getGlobalIdRange(modelId);
-    if (model === undefined || view === undefined || offset === null || published === null
-      || expressId <= model.maxExpressId || view.getNewEntity(expressId) === null) {
-      throw error;
-    }
+    if (model === undefined || offset === null || published === null) throw error;
+    const isAuthored = (localId: number): boolean => view !== undefined && view.getNewEntity(localId) !== null;
+    if (expressId > model.maxExpressId && !isAuthored(expressId)) throw error;
 
     const nextLocalId = published.end - offset + 1;
-    if (nextLocalId <= model.maxExpressId || expressId < nextLocalId) throw error;
-    for (let localId = nextLocalId; localId <= expressId; localId++) {
+    if (expressId < nextLocalId) throw error;
+    // While a source is still being published, the rest of it is not there yet.
+    if (nextLocalId <= model.maxExpressId && !registry.hasOverlayCapacity?.(modelId, nextLocalId, expressId - nextLocalId + 1)) throw error;
+    for (let localId = Math.max(nextLocalId, model.maxExpressId + 1); localId <= expressId; localId++) {
       // An entity a session created and then removed (a join rewrites a wall's profile) keeps its id.
-      if (view.getNewEntity(localId) === null && view.isDeleted?.(localId) !== true) throw error;
+      if (!isAuthored(localId) && view?.isDeleted?.(localId) !== true) throw error;
     }
     registry.publishOverlayRange(modelId, nextLocalId, expressId);
     return registry.toGlobalId(modelId, expressId);

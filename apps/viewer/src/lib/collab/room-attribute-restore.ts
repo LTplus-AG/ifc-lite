@@ -16,7 +16,7 @@ export interface RoomMap {
 }
 
 /** The attributes the room has of this element; undefined when it does not have the element. */
-export function roomAttributesOf(session: CollabSession | null, store: IfcDataStore, entityId: number): RoomMap | undefined {
+function roomAttributesOf(session: CollabSession | null, store: IfcDataStore, entityId: number): RoomMap | undefined {
   const path = pathForEntity(store, entityId);
   const entity = path ? session?.doc.getMap('entities').get(path) as RoomMap | undefined : undefined;
   return entity?.get('attributes') as RoomMap | undefined;

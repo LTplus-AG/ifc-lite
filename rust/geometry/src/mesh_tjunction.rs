@@ -73,7 +73,7 @@ impl Mesh {
         for &k in slivers.iter().chain(&gone) {
             stay[k as usize] = false;
         }
-        if repair == Repair::SourceWatertight && !slivers.is_empty() { self.keep_subgrid_shells(&mut stay, &mut slivers); }
+        if repair == Repair::SourceWatertight && gone.is_empty() && slivers.len() >= 2 { self.keep_subgrid_shells(&mut stay, &mut slivers); }
         let (kept, new_restored) = if repair == Repair::None || slivers.is_empty() {
             let restored_set = self.restored_index_set();
             let mut new_restored = Vec::new();

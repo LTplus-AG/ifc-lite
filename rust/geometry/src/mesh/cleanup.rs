@@ -313,25 +313,42 @@ impl Mesh {
     /// ordinary slivers in other shells of the same product.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn keep_subgrid_shells(&self, stay: &mut [bool], slivers: &mut Vec<u32>) {
-        if !crate::exact_topology::strict_closed_mesh(self) {
-            return;
-        }
-        let Some(mut sets) = self.closed_face_components() else {
-            stay.fill(true);
-            slivers.clear();
-            return;
-        };
-        let mut survives = vec![false; stay.len()];
-        for (i, &keep) in (0_u32..).zip(stay.iter()) {
-            if keep {
-                survives[sets.find(i) as usize] = true;
+        use crate::mesh_check::{bits_zero_folded, Degenerate, EdgeLedger, VertexKey};
+
+        if slivers.len() < 2 { return; }
+        if slivers.len() == stay.len() {
+            if crate::exact_topology::strict_closed_mesh(self) {
+                stay.fill(true);
+                slivers.clear();
             }
+            return;
         }
-        slivers.retain(|&i| {
-            let drop_face = survives[sets.find(i) as usize];
-            stay[i as usize] = !drop_face;
-            drop_face
-        });
+        // Peel slivers with open edges via EdgeLedger (O(|slivers|)); normal meshes exit empty.
+        let (faces, _) = self.indices.as_chunks::<3>();
+        let mut cand = slivers.clone();
+        let mut subset = Vec::with_capacity(cand.len() * 3);
+        loop {
+            if cand.len() < 2 { return; }
+            subset.clear();
+            for &f in &cand { subset.extend_from_slice(&faces[f as usize]); }
+            let ledger = EdgeLedger::build_raw(&self.positions, &subset, VertexKey::BitsZeroFolded, Degenerate::Reject);
+            if ledger.rejected() || !ledger.each_direction_once() { return; }
+            if ledger.strictly_paired() { break; }
+            let before = cand.len();
+            cand.retain(|&f| {
+                let [a, b, c] = faces[f as usize].map(|i| {
+                    let b = i as usize * 3;
+                    bits_zero_folded([self.positions[b], self.positions[b + 1], self.positions[b + 2]])
+                });
+                ledger.directed_uses(a, b) == (1, 1)
+                    && ledger.directed_uses(b, c) == (1, 1)
+                    && ledger.directed_uses(c, a) == (1, 1)
+            });
+            if cand.len() == before { return; }
+        }
+        if !crate::exact_topology::strict_closed_mesh(self) { return; }
+        for &f in &cand { stay[f as usize] = true; }
+        slivers.retain(|&f| !stay[f as usize]);
     }
 
     /// Group the faces of an already strictly closed mesh by shared edges.

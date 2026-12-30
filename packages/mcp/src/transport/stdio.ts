@@ -9,8 +9,8 @@
  * subprocess (Claude Desktop, Cursor, Goose, etc.). The framing rule is
  * simple: one JSON message per line on stdout; one per line read on stdin.
  *
- * We avoid Buffer string concatenation cost by buffering a single Buffer and
- * scanning for `\n` boundaries. Anything written to stderr is reserved for
+ * Scan each decoded chunk for newlines and carry only the unfinished line
+ * across reads. Anything written to stderr is reserved for
  * server logs so the client's stdout reader doesn't choke on it.
  */
 
@@ -35,7 +35,7 @@ export class StdioTransport {
   private stdin: Readable;
   private stdout: Writable;
   private stderr: Writable;
-  private buffer = '';
+  private partialLine = '';
   private initializeResponse: Promise<void> | null = null;
   private waitingRequests = new Map<JsonRpcId, { cancelled: boolean }>();
   private server: MCPServer | null = null;
@@ -82,6 +82,7 @@ export class StdioTransport {
   close(reason: StdioCloseReason = 'closed'): void {
     if (this.closed) return;
     this.closed = true;
+    this.partialLine = '';
     this.waitingRequests.clear();
     this.server?.detach();
     this.server = null;
@@ -122,11 +123,17 @@ export class StdioTransport {
   }
 
   private onData(chunk: string): void {
-    this.buffer += chunk;
-    let newline = this.buffer.indexOf('\n');
-    while (newline !== -1) {
-      const line = this.buffer.slice(0, newline).trim();
-      this.buffer = this.buffer.slice(newline + 1);
+    let start = 0;
+    while (!this.closed && start < chunk.length) {
+      // Searching the accumulated prefix again makes fragmented lines quadratic.
+      const newline = chunk.indexOf('\n', start);
+      if (newline === -1) {
+        this.partialLine += chunk.slice(start);
+        return;
+      }
+      const line = (this.partialLine + chunk.slice(start, newline)).trim();
+      this.partialLine = '';
+      start = newline + 1;
       if (line.length > 0) {
         // One bad line must never take the process down with it.
         try {
@@ -135,7 +142,6 @@ export class StdioTransport {
           this.stderr.write(`[ifc-lite-mcp] failed to handle an incoming message: ${describeThrown(err)}\n`);
         }
       }
-      newline = this.buffer.indexOf('\n');
     }
   }
 

@@ -13,7 +13,7 @@ pub(crate) mod union;
 mod grid_edges;
 
 use grid_edges::PatchIndex;
-use union::{clip_rect, ConvexUnion};
+use union::ConvexUnion;
 
 type Uv = [f64; 2];
 
@@ -26,6 +26,15 @@ const MAX_CELLS: usize = 1_000_000;
 const MAX_TRIANGLES: usize = 500_000;
 const MAX_WORK: usize = 10_000_000;
 const CELLS_ERROR: &str = "Solar grid has too many cells. Increase grid spacing.";
+
+// The flat membership table and its sentinel must fit Vec's byte limit on
+// both native and wasm32 targets. Receiver indices and offsets fit u32.
+const _: () = {
+    let index_capacity = isize::MAX as usize / std::mem::size_of::<u32>();
+    assert!(MAX_CELLS < index_capacity);
+    assert!(MAX_WORK <= index_capacity && MAX_WORK <= u32::MAX as usize);
+    assert!(MAX_TRIANGLES <= u32::MAX as usize);
+};
 
 struct Triangle {
     points: [Vec3; 3],
@@ -170,33 +179,63 @@ fn bounds(poly: &[Uv]) -> (Uv, Uv) {
     (min, max)
 }
 
+fn cell_span(poly: &[Uv; 3], face: &Face) -> [(usize, usize); 2] {
+    let step = face.cell_size;
+    let (min, max) = bounds(poly);
+    std::array::from_fn(|axis| {
+        let count = [face.nx, face.ny][axis];
+        let start = (min[axis] / step).floor() as usize;
+        let end = count.min((max[axis] / step).ceil() as usize);
+        (start, end)
+    })
+}
+
 fn grid_face(face: &mut Face, polygons: &[[Uv; 3]], work: &mut usize) -> Result<(), String> {
     let step = face.cell_size;
-    let mut cells = vec![Vec::new(); face.areas.len()];
-    for (index, poly) in polygons.iter().enumerate() {
+    let mut offsets = vec![0_u32; face.areas.len() + 1];
+    for poly in polygons {
         face.triangles.extend(poly.iter().flatten().copied());
-        let (min, max) = bounds(poly);
-        let x0 = (min[0] / step).floor() as usize;
-        let x1 = face.nx.min((max[0] / step).ceil() as usize);
-        let y0 = (min[1] / step).floor() as usize;
-        let y1 = face.ny.min((max[1] / step).ceil() as usize);
+        let [(x0, x1), (y0, y1)] = cell_span(poly, face);
         spend(work, (x1 - x0) * (y1 - y0))?;
         for y in y0..y1 {
             for x in x0..x1 {
-                cells[y * face.nx + x].push(index);
+                offsets[y * face.nx + x] += 1;
             }
         }
     }
-    for (index, triangles) in cells.into_iter().enumerate() {
+
+    // Every membership was charged before counting. Inclusive prefix sums
+    // give bucket ends and leave the total as a sentinel in the last slot.
+    let mut total = 0;
+    for count in &mut offsets {
+        total += *count;
+        *count = total;
+    }
+    let mut members = vec![0_u32; total as usize];
+    // Reverse fill moves each end offset to its start and preserves the
+    // original triangle order within each cell.
+    for (index, poly) in polygons.iter().enumerate().rev() {
+        let [(x0, x1), (y0, y1)] = cell_span(poly, face);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let offset = &mut offsets[y * face.nx + x];
+                *offset -= 1;
+                members[*offset as usize] = index as u32;
+            }
+        }
+    }
+
+    let mut union = ConvexUnion::default();
+    for (index, pair) in offsets.windows(2).enumerate() {
+        let start = pair[0] as usize;
+        let end = pair[1] as usize;
         let x = index % face.nx;
         let y = index / face.nx;
         let min = [x as f64 * step, y as f64 * step];
         let max = [(x + 1) as f64 * step, (y + 1) as f64 * step];
-        let mut union = ConvexUnion::default();
-        for triangle in triangles {
-            union.add(clip_rect(&polygons[triangle], min, max), |cost| {
-                spend(work, cost)
-            })?;
+        union.clear();
+        for &triangle in &members[start..end] {
+            union.add_rect(&polygons[triangle as usize], min, max, |cost| spend(work, cost))?;
         }
         face.areas[index] = union.area();
     }

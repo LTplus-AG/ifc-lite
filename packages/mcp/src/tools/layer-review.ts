@@ -13,12 +13,8 @@ import { parseScopeClaims } from '@ifc-lite/extensions';
 import type { Tool } from './types.js';
 import { okResult, fmtCount } from './util.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
-import {
-  createDraft,
-  getLayerWorkspace,
-  resolveAncestorFiles,
-  type ReviewTopic,
-} from './layer-store.js';
+import { getLayerWorkspace, type ReviewTopic } from './layer-store.js';
+import { openBasedDraft } from './layer-base.js';
 import { requireOwnedReview, requireReview } from './layer-access.js';
 import type { LayerReview, ReviewDecision, ReviewStatus } from './layer-store.js';
 import { DESTRUCTIVE_NOT_IDEMPOTENT, EDIT, READ_ONLY } from './annotations.js';
@@ -239,7 +235,7 @@ const respondToReview: Tool = {
     required: ['review_id'],
     additionalProperties: false,
   },
-  handler(input, ctx) {
+  async handler(input, ctx) {
     const ws = getLayerWorkspace(ctx.session?.id);
     const review = requireOwnedReview(ws, input.review_id as string, ctx.session?.principal);
     const layer = ws.layers.get(review.layerId);
@@ -251,7 +247,6 @@ const respondToReview: Tool = {
     }
     const manifest = readProvenance(layer);
     const base = manifest?.base ?? null;
-    const baseFiles = resolveAncestorFiles(ws, base, ws.refs.get(review.into) ?? []);
     const rawClaims = manifest?.scope_claim ?? [];
     const parsed = parseScopeClaims(rawClaims);
     if (!parsed.ok) {
@@ -261,15 +256,13 @@ const respondToReview: Tool = {
         details: { errors: parsed.errors },
       });
     }
-    const draft = createDraft(ws, {
-      base,
-      baseFiles,
+    const draft = await openBasedDraft(ws, ctx, base, {
       intent: (input.intent as string | undefined) ?? `Address review ${review.id} feedback on ${review.layerId}`,
       claims: parsed.value,
       rawClaims: [...rawClaims],
       session: manifest?.author.session,
       owner: ctx.session?.principal,
-    });
+    }, review.into);
     review.responses.push(draft.id);
     return okResult(
       `Follow-up draft ${draft.id} opened for review ${review.id} (same base and scope as ${review.layerId}).`,

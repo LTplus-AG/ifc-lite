@@ -55,6 +55,62 @@ fn geometry_abstention_ignores_excluded_hashes_issue_8042() {
 }
 
 #[test]
+fn issue_15259_class_exclusions_use_raw_utf16_within_each_host_scope() {
+    // Unicode 17 uppercases this letter, while Unicode 16 leaves it unchanged.
+    let lower: JsString = "\u{16ebb}".into();
+    let upper: JsString = "\u{16ea0}".into();
+    let padded: JsString = "\u{feff}\u{16ebb} ".into();
+    let unpaired = JsString::from_units(vec![0xd800, 0x61]);
+    let other_unpaired = JsString::from_units(vec![0xdfff, 0x61]);
+    let typed = |key, class, geometry| EntityFingerprint {
+        ifc_type: class,
+        ..entity(key, "same", geometry)
+    };
+    let base = [
+        typed("lower", lower.clone(), Some("1")),
+        typed("upper", upper.clone(), Some("2")),
+        typed("lossless", unpaired, None),
+        typed("raw-change", "IfcWall".into(), None),
+    ];
+    let head = [
+        typed("upper", upper.clone(), Some("2")),
+        typed("other", other_unpaired, None),
+        typed("raw-change", "IFCWALL".into(), None),
+        typed("padded", padded.clone(), None),
+    ];
+    let options = KeyDiffOptions {
+        exclude_types: vec![padded.clone(), JsString::from_units(vec![0xd800, 0x41])],
+        ..Default::default()
+    };
+    let snapshot = || {
+        let result = diff_by_key(&base, &head, &options);
+        let entries = result.entries.into_iter()
+            .map(|entry| (entry.key, entry.state, entry.change_kinds))
+            .collect::<Vec<_>>();
+        (result.excluded_types, result.use_geometry, entries)
+    };
+    let native = snapshot();
+    assert_eq!(native.0, [JsString::from_units(vec![0xd800, 0x41]), upper.clone()]);
+    assert!(native.1);
+    assert_eq!(native.2, [
+        ("raw-change".into(), DiffState::Modified, vec![DiffChangeKind::Data]),
+        ("other".into(), DiffState::Added, vec![]),
+    ]);
+    let host = crate::class_normalization::with_overrides(
+        HashMap::from([(padded, lower.clone()), (lower.clone(), lower.clone()), (upper.clone(), upper)]),
+        snapshot,
+    );
+    assert_eq!(host.0, [JsString::from_units(vec![0xd800, 0x41]), lower]);
+    assert!(host.1);
+    assert_eq!(host.2, [
+        ("upper".into(), DiffState::Unchanged, vec![]),
+        ("raw-change".into(), DiffState::Modified, vec![DiffChangeKind::Data]),
+        ("other".into(), DiffState::Added, vec![]),
+    ]);
+    assert_eq!(snapshot(), native);
+}
+
+#[test]
 fn components_use_utf16_order_and_container_requires_two_nonempty_paths_issue_8042() {
     let mut base = vec![entity("a", "same", None)];
     let mut head = vec![entity("a", "same", None)];

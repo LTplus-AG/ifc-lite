@@ -268,3 +268,50 @@ describe('STANDARD_QTO_MAP', () => {
     }
   });
 });
+
+describe('#15259 query sort key reads', () => {
+  describe.each(['Length', 'Dimensions.Length'])('%s', sortBy => {
+    it.each([64, 512, 4096])('reads each key once for %i rows including ties', size => {
+      const rows = Array.from({ length: size }, (_, ref) => ({ ref }));
+      const key = (ref: number) => (ref * 127 % 503) % 37;
+      const expected = rows.slice().sort((a, b) => key(a.ref) - key(b.ref));
+      let properties = 0;
+      let quantities = 0;
+      const bim = {
+        properties(ref: number) {
+          properties++;
+          return ref % 2 === 0 ? [] : [
+            { name: 'Dimensions', properties: [{ name: 'Length', value: key(ref) }] },
+          ];
+        },
+        quantities(ref: number) {
+          quantities++;
+          return [{ name: 'Dimensions', quantities: [{ name: 'Length', value: sortBy !== 'Length' && ref % 2 ? -1 : key(ref) }] }];
+        },
+      };
+      expect(sortEntities(rows, sortBy, false, bim)).toEqual(expected);
+      expect({ properties, quantities }, sortBy).toEqual(sortBy === 'Length'
+        ? { properties: 0, quantities: size }
+        : { properties: size, quantities: size / 2 });
+    });
+  });
+
+  it('keeps a single row free of lookups and refreshes missing keys on the next sort', () => {
+    let available = false;
+    let reads = 0;
+    const bim = {
+      properties(ref: number) {
+        reads++;
+        const value = ref === 1 ? (available ? 5 : null) : 3;
+        return [{ name: 'Dimensions', properties: [{ name: 'Length', value }] }];
+      },
+      quantities: () => [],
+    };
+    const rows = [{ ref: 2 }, { ref: 1 }, { ref: 3 }];
+    expect(sortEntities(rows.slice(0, 1), 'Dimensions.Length', false, bim)).toEqual([rows[0]]);
+    expect(reads).toBe(0);
+    expect(sortEntities(rows, 'Dimensions.Length', true, bim)).toEqual([rows[0], rows[2], rows[1]]);
+    available = true;
+    expect(sortEntities(rows, 'Dimensions.Length', true, bim)).toEqual([rows[1], rows[0], rows[2]]);
+  });
+});

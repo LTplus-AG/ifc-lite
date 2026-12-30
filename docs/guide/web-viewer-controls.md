@@ -169,15 +169,34 @@ can hide or reorder rail icons; Browse panels still lists every available panel.
 
 | Group | Use it for |
 | --- | --- |
-| Coordinate | Model hierarchy, properties, Cloud storage, zones, placement, the Assistant, Linked records, Review, and the Collaboration room |
-| Check | Topics, validation, IDS Studio, lenses, clashes, changes, model comparison, the Layer stack, and the Load report |
-| Quantify | Measurements, lists, charts, costs, and schedules |
+| Coordinate | Model hierarchy, properties, Cloud storage, the Layer stack, the Assistant, Linked records, Review, and the Collaboration room |
+| Check | Topics, validation, IDS Studio, lenses, clashes, model comparison, and the Load report |
+| Quantify | Measurements, lists, charts, zones, costs, schedules, and Life cycle assessment |
+| Publish | Drawings, documents, presentations, Render, and appearance |
 | Automate | Scripts, flows, and extensions |
-| Site | Point clouds, appearance, environment, drawings, documents, presentations, and InfluxDB 2 time series |
-| Author | The Model inspector and change sets of the Model workspace |
+| Site | The Site panel, point clouds, environment, placement, and InfluxDB 2 time series |
+| Author | The Model inspector, changes, and change sets of the Model workspace |
 
 The Point Clouds panel remains available before a scan loads; it explains what
 to load. The Collaboration room panel appears only when collaboration is enabled.
+
+### The Site panel
+
+Open it with **View → Site**, from the **Site** group above, or with **Site** in the
+command palette. It has five tabs:
+
+| Tab | Use it for |
+| --- | --- |
+| Location | The model's coordinate system and map position. See [Georeferencing](georeferencing.md#place-a-model-in-the-viewer). |
+| Placement | Moving and rotating the model |
+| Layers | Terrain, buildings and a 2D site plan around the model, and the Swiss surface runoff check. See [Site Context](site-context.md#in-the-viewer). |
+| Base map | The map or 3D tiles drawn in the 3D World |
+| Environment | Sun, sky and shadows |
+
+With several models open, **Model** at the top selects the one the panel works on. In
+the ribbon, **Site context** and **Runoff** open the **Layers** tab at that section. A
+deployment can switch off tabs. Without the `privacy.third-party` feature, **Layers**
+and **Base map** are not available.
 
 ### Viewer terms
 
@@ -414,6 +433,28 @@ the evaluator does not support yet are listed as notes.
 A definition opened from a file is checked on its own, so a pin to another
 definition is reported as unresolved. Definitions larger than 4 MiB are not
 opened. **Save as file** downloads the text. The loaded model is never changed.
+
+### Parameters of an object
+
+Select an object of an IFCX file that was made from an
+[ifcx-param](https://github.com/LTplus-AG/ifcx-param) definition. The
+**Properties** tab then starts with its **Parameters**: the inputs of the definition with
+their units and limits, in the groups and the language the definition gives them.
+
+Change a value and the 3D view shows the result. It is a preview: the file, exports,
+drawings, zones and clash detection keep the stored geometry. **Restore the values
+of the file**, another selection or closing the section ends the preview.
+
+- Typed numbers are taken over after a short pause or with <kbd>Enter</kbd>. The up
+  and down arrow keys move by the step of the input.
+- Inputs with a lock belong to the type of the object. They apply to every object
+  of that type and cannot be changed on one of them.
+- Where the definition has a table of sizes, choose a row by its article number,
+  its name or its sizes. A row that needs other type values names the type it
+  belongs to, if the file has one.
+- An error stands at the input it is about. The 3D view then keeps the last valid
+  geometry, and the panel says that it does not show the entered values.
+- An evaluation that takes too long is stopped. That says nothing about the values.
 
 ## Presentation layers
 

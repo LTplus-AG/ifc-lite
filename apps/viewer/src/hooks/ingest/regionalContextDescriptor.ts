@@ -13,7 +13,7 @@ const MAX_GROUND_GRID_SIDE = 64;
 function parseGroundGrid(value: unknown): TerrainGroundGrid {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Invalid terrain ground grid');
   const g = value as Record<string, unknown>;
-  const { minE, minN, maxE, maxN, cols, rows, heights, cellCovered, verticalCrs, approximateHeights } = g;
+  const { minE, minN, maxE, maxN, cols, rows, heights, cellCovered, verticalCrs, approximateHeights, sourceDatasetId } = g;
   const cellCount = typeof cols === 'number' && typeof rows === 'number' && Number.isInteger(cols) && Number.isInteger(rows)
     ? (cols - 1) * (rows - 1)
     : 0;
@@ -29,7 +29,8 @@ function parseGroundGrid(value: unknown): TerrainGroundGrid {
     || (cellCovered !== undefined && (!Array.isArray(cellCovered) || cellCovered.length !== cellCount || cellCovered.some((v) => typeof v !== 'boolean') || !cellCovered.some(Boolean)))
     || (verticalCrs !== undefined && (typeof verticalCrs !== 'string' || !/^EPSG:[1-9]\d{0,8}$/.test(verticalCrs)))
     || (approximateHeights !== undefined && typeof approximateHeights !== 'boolean')
-    || Object.keys(g).some((k) => !['minE', 'minN', 'maxE', 'maxN', 'cols', 'rows', 'heights', 'cellCovered', 'verticalCrs', 'approximateHeights'].includes(k))) {
+    || (sourceDatasetId !== undefined && (typeof sourceDatasetId !== 'string' || !/^[\w.:-]{1,200}$/.test(sourceDatasetId)))
+    || Object.keys(g).some((k) => !['minE', 'minN', 'maxE', 'maxN', 'cols', 'rows', 'heights', 'cellCovered', 'verticalCrs', 'approximateHeights', 'sourceDatasetId'].includes(k))) {
     throw new Error('Invalid terrain ground grid');
   }
   return {
@@ -38,6 +39,7 @@ function parseGroundGrid(value: unknown): TerrainGroundGrid {
     ...(cellCovered !== undefined ? { cellCovered: cellCovered as boolean[] } : {}),
     ...(verticalCrs !== undefined ? { verticalCrs } : {}),
     ...(approximateHeights !== undefined ? { approximateHeights } : {}),
+    ...(sourceDatasetId !== undefined ? { sourceDatasetId } : {}),
   };
 }
 
@@ -88,11 +90,12 @@ export function regionalContextRequest(value: unknown): RegionalContextRequest {
     return { provider: areaProvider, layer, bounds: [bounds[0], bounds[1], bounds[2], bounds[3]] };
   }
   if (entry.type === 'IfcLiteContextSource' && entry.version === 1 && entry.provider === '3dbag-area') {
-    if (Object.keys(entry).some(key => !['type', 'version', 'provider', 'bounds'].includes(key))) {
+    if (Object.keys(entry).some(key => !['type', 'version', 'provider', 'bounds', 'requireAll'].includes(key))
+      || (entry.requireAll !== undefined && entry.requireAll !== true)) {
       throw new Error('Invalid 3DBAG area descriptor');
     }
     validateThreeDBagAreaBounds(entry.bounds);
-    return { provider: '3dbag-area', bounds: entry.bounds };
+    return { provider: '3dbag-area', bounds: entry.bounds, ...(entry.requireAll ? { requireAll: true } : {}) };
   }
   if (entry.type !== 'IfcLiteContextSource' || entry.version !== 1 || entry.provider !== '3dbag'
     || typeof entry.bagId !== 'string' || !/^NL\.IMBAG\.Pand\.\d{16}$/.test(entry.bagId)

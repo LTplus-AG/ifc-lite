@@ -11,6 +11,9 @@ use crate::mesh::Mesh;
 use crate::router::GeometryRouter;
 use nalgebra::{Point2, Point3, Vector3};
 
+#[path = "coaxial_union_budget_tests.rs"]
+mod budget_tests;
+
 impl GeometryRouter {
     /// Test entry to the owned execution's coaxial prism builder.
     fn build_coaxial_prisms(
@@ -818,5 +821,5 @@ fn refused_union3d_cluster_leaves_no_phantom_failures_14048() {
     assert_eq!(clipper.failure_count(), 0, "{:?}", clipper.take_failures());
 }
 
-#[path = "coaxial_union_budget_tests.rs"]
+#[path = "coaxial_union_grid_tests.rs"]
 mod issue_14136;

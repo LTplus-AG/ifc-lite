@@ -112,7 +112,10 @@ const queryEntities: Tool = {
       // to catch it in this handler (#4094).
       results = results.select(input.selector);
     }
-    if (input.in_storey) {
+    const storeyGid = input.in_storey as string | undefined;
+    const all = results.toArray();
+    let page: ReturnType<typeof paginate<EntityData>>;
+    if (storeyGid) {
       // No native byStorey on QueryBuilder — filter post-hoc against containment chain.
       //
       // Through `m.bim`, never `new EntityNode(m.store, …)`: the SDK's `storey()`
@@ -121,31 +124,41 @@ const queryEntities: Tool = {
       // the parsed graph and knows nothing about either (#2014). Reading the
       // store here dropped every entity the fold had just added to `results`,
       // which reads as a wrong storey rather than as a missing fold.
-      const storeyGid = input.in_storey as string;
-      const all = results.toArray();
-      const matching = all.filter((entity) => {
+      const matches = (entity: EntityData) => {
         const storey = m.bim.storey(entity.ref);
         return storey !== null && storey.globalId === storeyGid;
-      });
-      const page = paginate(matching, limit, offset);
-      const shaped = shapeEntities(page.items, input.fields as string[] | undefined);
-      return okResult(
-        formatQueryResult(page.total, page.truncated, shaped, page.items),
-        { count: page.total, truncated: page.truncated, entities: shaped, ...pending },
-      );
+      };
+      page = storeyPage(all, matches, limit, offset);
+    } else {
+      page = paginate(all, limit, offset);
     }
-
-    const all = results.toArray();
-    const page = paginate(all, limit, offset);
     const shaped = shapeEntities(page.items, input.fields as string[] | undefined);
     return okResult(
-      formatQueryResult(page.total, page.truncated, shaped, page.items),
+      formatQueryResult(page.total, page.truncated, page.items),
       { count: page.total, truncated: page.truncated, entities: shaped, ...pending },
     );
   },
 };
 
-function formatQueryResult(total: number, truncated: boolean, _shaped: unknown[], items: EntityData[]): string {
+function storeyPage(all: EntityData[], matches: (entity: EntityData) => boolean, limit: number, offset: number) {
+  // Direct handler callers can bypass the schema. Leave unusual slice bounds
+  // (including negative indices relative to the final total) to paginate.
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 0) {
+    return paginate(all.filter(matches), limit, offset);
+  }
+  const end = offset + limit;
+  const items: EntityData[] = [];
+  let total = 0;
+  // Still resolve every candidate, even past the page, for errors and count.
+  all.forEach(entity => {
+    if (!matches(entity)) return;
+    if (total >= offset && total < end) items.push(entity);
+    total++;
+  });
+  return { items, truncated: end < total, total };
+}
+
+function formatQueryResult(total: number, truncated: boolean, items: EntityData[]): string {
   const head = `Found ${fmtInt(total)} matching entit${total === 1 ? 'y' : 'ies'}${truncated ? ` (showing ${items.length})` : ''}.`;
   if (items.length === 0) return head;
   const lines = items.slice(0, 25).map((e) => {
@@ -173,18 +186,24 @@ function shapeEntities(entities: EntityData[], fields?: string[]): unknown[] {
     }));
   }
   const fieldSet = new Set(fields);
+  const modelId = fieldSet.has('modelId');
+  const globalId = fieldSet.has('globalId');
+  const name = fieldSet.has('name');
+  const type = fieldSet.has('type');
+  const description = fieldSet.has('description');
+  const objectType = fieldSet.has('objectType');
   return entities.map((e) => {
     // `expressId` always, whatever `fields` asks for. It is the only handle
     // every row is guaranteed to have, and since queued entities join the result
     // set (#2014) a row can legitimately carry an empty GlobalId — the default
     // `fields` of globalId/type/name would render it unaddressable.
     const out: Record<string, unknown> = { expressId: e.ref.expressId };
-    if (fieldSet.has('modelId')) out.modelId = e.ref.modelId;
-    if (fieldSet.has('globalId')) out.globalId = e.globalId;
-    if (fieldSet.has('name')) out.name = e.name;
-    if (fieldSet.has('type')) out.type = e.type;
-    if (fieldSet.has('description')) out.description = e.description;
-    if (fieldSet.has('objectType')) out.objectType = e.objectType;
+    if (modelId) out.modelId = e.ref.modelId;
+    if (globalId) out.globalId = e.globalId;
+    if (name) out.name = e.name;
+    if (type) out.type = e.type;
+    if (description) out.description = e.description;
+    if (objectType) out.objectType = e.objectType;
     return out;
   });
 }

@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::attrs::{attr_index, has, mask_column, named_attribute, row, schema_names};
 use super::counts::WriteAs;
 use super::values::{positional_override, Unwritable};
+use super::retype::leave_slot;
 use super::ref_lists::{list_value, named_list};
 use super::base::{pvt, qty, BaseSets, Prop, QSet, Quantity};
 use super::jsval::{js_to_number, json_number, json_to_js_string};
@@ -88,13 +89,6 @@ impl Overlay {
         }
         self.set_quant(e, set, name, del_quant());
         self.touch(e, set, true);
-    }
-
-    /// Whether the log has given the set `id` a name so far.
-    pub(super) fn renames(&self, id: u32) -> bool {
-        let slot = ifc_lite_core::slot::IfcElementQuantity::NAME.index();
-        self.attributes.get(&id).is_some_and(|a| a.iter().any(|(name, _)| name == "Name"))
-            || self.positional.get(&id).is_some_and(|a| a.iter().any(|(index, _)| *index == slot))
     }
 
     /// `deleteQuantitySet`, plus the replay's unconditional mask.
@@ -230,18 +224,18 @@ fn apply_named_attribute(
     let Some(attr) = m.attribute_name.as_deref().filter(|a| !a.is_empty()) else { return };
     let Some(value) = m.new_value.as_ref() else { return };
     let text = json_to_js_string(value);
-    let previous = o.attributes.get(&e).and_then(|entries| entries.iter().find(|(name, _)| name == attr));
+    let previous = o.attributes.get(&e).and_then(|entries| entries.iter().find(|(name, _)| name == attr)).map(|(_, text)| text.clone());
     let class = (o.positional.contains_key(&e) || previous.is_some()).then(|| base.attribute_class(o, e)).flatten();
     if let Some((kind, schema)) = class {
         let current = attr_index(&kind, attr, schema);
-        let displaced = current.and_then(|slot| super::entities::take_positional(&mut o.positional, e, slot));
+        let displaced = current.and_then(|slot| o.remove_positional(e, slot));
         let target = final_types.get(&e).unwrap_or(&kind);
         let key = (e, attr.to_owned());
         let refused = attr_index(target, attr, schema)
             .map(|index| Slot { class: target, index, to: WriteAs::own(schema) })
             .filter(|slot| matches!(slot.named(attr, &text), Ok(None)));
         if let Some(slot) = refused {
-            if let Some(value) = slot.prior_value(attr, displaced, previous.map(|(_, text)| text.as_str())) {
+            if let Some(value) = slot.prior_value(attr, displaced, previous.as_deref()) {
                 // Property guards need the retained value between log rows.
                 if current == Some(slot.index) {
                     earlier.remove(&key);
@@ -264,7 +258,7 @@ fn apply_positional_attribute(
 ) {
     let prior = o.positionals(e).iter().find(|(i, _)| *i == index);
     let mut kept = None;
-    let class = (prior.is_some() || o.attributes.contains_key(&e)).then(|| base.attribute_class(o, e)).flatten();
+    let class = (prior.is_some() || o.attributes.contains_key(&e) || o.retypes.get(&e).is_some_and(|(_, p)| p.is_some())).then(|| base.attribute_class(o, e)).flatten();
     if let Some((kind, schema)) = class {
         let target = final_types.get(&e).unwrap_or(&kind);
         let slot = Slot { class: target, index, to: WriteAs::own(schema) };
@@ -286,6 +280,7 @@ fn apply_positional_attribute(
             });
             if names.is_empty() { o.attributes.remove(&e); }
         }
+        if let Some((_, choice)) = o.retypes.get_mut(&e).filter(|_| attr_index(&kind, "PredefinedType", schema) == Some(index)) { *choice = None; }
         if let Some((name, text)) = fallback { o.set_attribute(e, name, text); }
     }
     o.set_positional_after(e, index, kept, value.clone());
@@ -376,6 +371,7 @@ pub(crate) fn replay(log: &MutationLog, base: &mut BaseSets<'_, '_>) -> Result<O
                         "setEntityType: \"{new_type}\" is not a recognizable IFC entity name (entity #{e})"
                     )));
                 }
+                leave_slot(&mut o, base, e, trimmed, m.predefined_type.as_deref());
                 o.set_retype(e, trimmed.to_string(), m.predefined_type.clone());
             }
             MutationKind::CreateEntity => {
@@ -393,5 +389,6 @@ pub(crate) fn replay(log: &MutationLog, base: &mut BaseSets<'_, '_>) -> Result<O
             o.set_positional(e, index, value);
         }
     }
+    o.settle_written(base);
     Ok(o)
 }

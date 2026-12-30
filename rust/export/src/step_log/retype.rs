@@ -5,11 +5,22 @@
 //! (an unknown one becomes `.USERDEFINED.` plus `ObjectType` / `ElementType`,
 //! as IfcOpenShell's `reassign_class` does).
 
+use std::borrow::Cow;
+
+use serde_json::Value;
+
 use crate::generated::step_log_tables::{NAME_LISTS, RETYPE_ROWS};
 use crate::step_text::quoted;
 
+use super::attrs::{attr_index, schema_names};
+use super::base::BaseSets;
 use super::lines::split_args;
+use super::overlay::Overlay;
+use super::pass::RecordEdits;
 use crate::step_record_frame::record_frame;
+
+type NamedEdits<'e> = Cow<'e, [(String, String)]>;
+type PositionalEdits<'e> = Cow<'e, [(usize, Value)]>;
 
 struct Info {
     attributes: &'static [&'static str],
@@ -54,6 +65,129 @@ fn enum_value(token: &str) -> Option<&str> {
     (t.len() >= 2 && t.starts_with('.') && t.ends_with('.')).then(|| &t[1..t.len() - 1])
 }
 
+fn canonical_class_name(name: &str) -> Cow<'_, str> {
+    match ifc_lite_core::IfcType::from_str(name) {
+        ifc_lite_core::IfcType::Unknown(_) => Cow::Borrowed(name),
+        known => Cow::Owned(known.name().to_owned()),
+    }
+}
+
+/// A named choice must be a member of the new class's domain (#15380).
+/// Keep the normal missing-attribute diagnostic for classes without this slot.
+pub(crate) fn rejected_choice(schema: &str, name: &str, value: &str) -> Option<String> {
+    let target = lookup(schema, name)?;
+    let symbol = enum_value(value).unwrap_or(value).trim().to_uppercase();
+    if target.predefined.is_empty() || matches!(symbol.as_str(), "" | "$" | "*") || target.predefined.contains(&symbol.as_str()) {
+        return None;
+    }
+    let class_name = canonical_class_name(name);
+    Some(format!("{} is not a PredefinedType of {class_name} in {schema}", serde_json::Value::from(value)))
+}
+
+/// An explicit class choice on a target class that has no `PredefinedType` attribute (#15380).
+pub(crate) fn rejected_class_choice(schema: &str, name: &str, value: &str) -> Option<String> {
+    let target = lookup(schema, name)?;
+    let symbol = enum_value(value).unwrap_or(value).trim().to_uppercase();
+    if target.attributes.contains(&"PredefinedType") || matches!(symbol.as_str(), "" | "$" | "*") {
+        return None;
+    }
+    let class_name = canonical_class_name(name);
+    Some(format!("{} cannot be written — {class_name} has no PredefinedType attribute in {schema}", serde_json::Value::from(value)))
+}
+
+/// `namedAfterRetype`: the named edits without a choice `class` cannot hold, and why it is left out.
+pub(crate) fn named_after<'e>(schema: &str, class: &str, edits: &'e [(String, String)]) -> (NamedEdits<'e>, Option<String>) {
+    let refused = edits.iter().find(|(name, _)| name == "PredefinedType").and_then(|(_, value)| rejected_choice(schema, class, value));
+    match refused {
+        Some(_) => (edits.iter().filter(|(name, _)| name != "PredefinedType").cloned().collect(), refused),
+        None => (Cow::Borrowed(edits), None),
+    }
+}
+
+/// `positionalsAfterRetype`: the same for a positional edit of the slot that is
+/// `PredefinedType` in `class`. It is written by index and would put any token there (#15380).
+/// An accepted value becomes the enum token, however it was spelled.
+pub(crate) fn positionals_after<'e>(schema: &str, class: &str, edits: &'e [(usize, Value)]) -> (PositionalEdits<'e>, Vec<String>) {
+    let Some(slot) = layout(schema, class).and_then(|names| names.iter().position(|name| *name == "PredefinedType")) else {
+        return (Cow::Borrowed(edits), Vec::new());
+    };
+    if !edits.iter().any(|(index, _)| *index == slot) {
+        return (Cow::Borrowed(edits), Vec::new());
+    }
+    let mut kept = Vec::with_capacity(edits.len());
+    let mut refused = Vec::new();
+    for (index, value) in edits {
+        if *index != slot {
+            kept.push((*index, value.clone()));
+            continue;
+        }
+        let reason = match value {
+            Value::Null => None,
+            Value::String(text) => rejected_choice(schema, class, text),
+            other => rejected_choice(schema, class, &other.to_string()),
+        };
+        if let Some(reason) = reason {
+            refused.push(reason);
+            continue;
+        }
+        let normalized = match slot_text(value).trim().to_uppercase() {
+            symbol if symbol.is_empty() => Value::Null,
+            symbol => Value::String(format!(".{symbol}.")),
+        };
+        kept.push((*index, normalized));
+    }
+    (Cow::Owned(kept), refused)
+}
+
+/// Filter named and positional edits against a record's retype target, reporting refused `PredefinedType` choices, its own too (#15380).
+pub(crate) fn filter_after_retype<'e>(
+    id: u32,
+    schema: &str,
+    edits: &RecordEdits<'e>,
+    warnings: &mut Vec<String>,
+) -> (NamedEdits<'e>, PositionalEdits<'e>) {
+    let Some((class, choice)) = edits.retype else {
+        return (Cow::Borrowed(edits.named), Cow::Borrowed(edits.positionals));
+    };
+    let class_refused = choice.as_deref().and_then(|value| rejected_class_choice(schema, class, value));
+    let (named, name_refused) = named_after(schema, class, edits.named);
+    let (positionals, slot_refused) = positionals_after(schema, class, edits.positionals);
+    let refused = class_refused.into_iter().chain(name_refused).chain(slot_refused);
+    warnings.extend(refused.map(|reason| format!("entity #{id}: attribute PredefinedType not written - {reason}")));
+    (named, positionals)
+}
+
+/// A value from a slot as the text of a named edit (`slotText`): an enum
+/// token without its dots, an unset one empty (#15380).
+fn slot_text(value: &Value) -> String {
+    let Value::String(text) = value else {
+        return if value.is_null() { String::new() } else { value.to_string() };
+    };
+    let text = text.trim();
+    if matches!(text, "$" | "*") { String::new() } else { enum_value(text).unwrap_or(text).to_string() }
+}
+
+/// Match setEntityType before normalization. Whitespace is an explicit clear,
+/// so it must displace the previous slot before positional edits run (#15380).
+pub(super) fn has_class_choice(value: &str) -> bool {
+    !value.is_empty()
+}
+
+/// The class change `to`, or `choice` with it, takes the `PredefinedType` out of
+/// the slot it has in the class before (`supersededSlot`, `nextClass`): a choice
+/// replaces it, and a class that keeps the attribute elsewhere carries it by
+/// name. That slot is another attribute in the new class (#15380).
+pub(super) fn leave_slot(o: &mut Overlay, base: &BaseSets<'_, '_>, e: u32, to: &str, choice: Option<&str>) {
+    if !o.positional.contains_key(&e) { return; }
+    let Some((from, schema)) = base.attribute_class(o, e) else { return };
+    let Some(slot) = attr_index(&from, "PredefinedType", schema) else { return };
+    let chosen = choice.is_some_and(has_class_choice);
+    let to = to.to_ascii_uppercase();
+    if !chosen && (schema_names(&to, schema).is_empty() || attr_index(&to, "PredefinedType", schema) == Some(slot)) { return; }
+    let Some(value) = o.remove_positional(e, slot) else { return };
+    if !chosen { o.set_attribute(e, "PredefinedType", slot_text(&value)); }
+}
+
 /// `retypeArgTokens`: `(tokens, resolved)`.
 pub(crate) fn retype_tokens(
     tokens: &[String],
@@ -76,10 +210,12 @@ pub(crate) fn retype_tokens(
     let get = |name: &str| by_name.iter().find(|(n, _)| *n == name).map(|(_, t)| (*t).clone());
     let mut out: Vec<String> = target.attributes.iter().map(|n| get(n).unwrap_or_else(|| "$".to_string())).collect();
     if let Some(slot) = target.attributes.iter().position(|n| *n == "PredefinedType") {
-        match predefined.filter(|p| !p.is_empty()) {
+        match predefined.filter(|p| has_class_choice(p)) {
             Some(requested) => {
                 let symbol = enum_value(requested).unwrap_or(requested).trim().to_uppercase();
-                if target.predefined.contains(&symbol.as_str()) {
+                if matches!(symbol.as_str(), "" | "$" | "*") {
+                    out[slot] = "$".to_string();
+                } else if target.predefined.contains(&symbol.as_str()) {
                     out[slot] = format!(".{symbol}.");
                 } else {
                     out[slot] = ".USERDEFINED.".to_string();
@@ -136,5 +272,41 @@ mod tests {
         assert_eq!(predefined_type_members("IFC4X2", "IfcWall"), None);
         assert_eq!(predefined_type_members("IFC5", "IfcWall"), None);
         assert_eq!(predefined_type_members("IFC9", "IfcWall"), None);
+    }
+
+    #[test]
+    fn positionals_after_filters_per_entry_on_predefined_slot_15380() {
+        let edits = vec![
+            (2, serde_json::json!("Column")),
+            (8, serde_json::json!("column")),
+            (8, serde_json::json!(".ROOF.")),
+        ];
+        let (kept, refused) = positionals_after("IFC4", "IfcColumn", &edits);
+        assert_eq!(kept.as_ref(), &[(2, serde_json::json!("Column")), (8, serde_json::json!(".COLUMN."))]);
+        assert_eq!(refused, vec![r#"".ROOF." is not a PredefinedType of IfcColumn in IFC4"#.to_string()]);
+
+        let reversed = vec![
+            (8, serde_json::json!(".ROOF.")),
+            (8, serde_json::json!(".COLUMN.")),
+        ];
+        let (kept_rev, refused_rev) = positionals_after("IFC4", "IfcColumn", &reversed);
+        assert_eq!(kept_rev.as_ref(), &[(8, serde_json::json!(".COLUMN."))]);
+        assert_eq!(refused_rev, vec![r#"".ROOF." is not a PredefinedType of IfcColumn in IFC4"#.to_string()]);
+    }
+
+    #[test]
+    fn rejected_choices_format_canonical_express_class_name_15380() {
+        assert_eq!(
+            rejected_choice("IFC4", "IFCCOLUMN", ".ROOF."),
+            Some(r#"".ROOF." is not a PredefinedType of IfcColumn in IFC4"#.to_string()),
+        );
+        assert_eq!(
+            rejected_choice("IFC4", "ifcwallstandardcase", ".ROOF."),
+            Some(r#"".ROOF." is not a PredefinedType of IfcWallStandardCase in IFC4"#.to_string()),
+        );
+        assert_eq!(
+            rejected_class_choice("IFC2X3", "IFCCOLUMN", "COLUMN"),
+            Some(r#""COLUMN" cannot be written — IfcColumn has no PredefinedType attribute in IFC2X3"#.to_string()),
+        );
     }
 }

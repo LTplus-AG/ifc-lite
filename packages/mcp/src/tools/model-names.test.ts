@@ -28,6 +28,8 @@ const ASKS_FOR_NONE = new Set([
   'geometry_get', 'raycast', 'ids_preview', 'ids_infer', 'ids_coverage', // Planned: they refuse every call.
   'mutation_batch', // Its operations ask.
   'viewer_select', // The model the viewer shows.
+  // Most definitions need no model. The message of a document that is not found asks for one.
+  'param_check', 'param_edit', 'param_flex', 'param_cases', 'param_preview', 'param_print', 'param_pin',
   'resume_flow', // It needs the checkpoint of a run, and then goes the way of run_flow.
 ]);
 const flow = JSON.parse(read('src/lib/flow/examples/01-count-elements.flow.json').toString('utf8')) as object;

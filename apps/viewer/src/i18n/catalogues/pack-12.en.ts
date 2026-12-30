@@ -33,6 +33,7 @@ export const pack12En = {
   'viewerShell.hostConfig.viewerLoadBody': 'Its program files could not be downloaded, so nothing is shown. Reload the page. If this keeps happening, tell the people who run this site.',
   'viewerShell.hostConfig.errorDetail': 'Technical detail: {detail}',
   'viewerShell.chunkLabel.appearancePanel': 'Appearance panel',
+  'viewerShell.chunkLabel.parameterPanel': 'Parameter panel',
   'viewerShell.chunkLabel.chartsPanel': 'Charts panel',
   'viewerShell.chunkLabel.flowPanel': 'Flow panel',
   'viewerShell.chunkLabel.drawingPanel': 'Drawing panel',

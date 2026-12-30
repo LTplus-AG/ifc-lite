@@ -23,7 +23,10 @@ import {
 import { createOwnedDescendantsLookup } from './placement-ownership-graph.js';
 import { readPlacementAttributes } from './placement-read.js';
 import { asExpressIdRef } from './placement-reference.js';
+import { prefetchHolders } from './record-holder-classes.js';
 import {
+  hasOtherHistoricalReferencer,
+  hasSourceIndex,
   historicalDirectPlacementUsers,
   historicalReferencers,
   isKnownNonProductType,
@@ -100,7 +103,7 @@ export function ensureOwnedPlacement(
     return { ok: false, reason: 'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint chain' };
   }
 
-  const { typeOf, liveRefs, ownedDescendants } = createOwnedDescendantsLookup(dataStore, view, editor, options.referencers);
+  const { typeOf, liveRefs, directOwnedChildren, ownedDescendants } = createOwnedDescendantsLookup(dataStore, view, editor, options.referencers);
 
   const axisType = typeOf(chain.axisPlacementId);
   const is2D = axisType === 'IFCAXIS2PLACEMENT2D';
@@ -121,6 +124,15 @@ export function ensureOwnedPlacement(
   let axisDirectionId = is2D ? null : asExpressIdRef(axisAttrs[1]);
   let refDirectionId = is2D ? asExpressIdRef(axisAttrs[1]) : asExpressIdRef(axisAttrs[2]);
 
+  const prefetch = (ids: Parameters<typeof prefetchHolders>[2]): void => {
+    if (!options.referencers && hasSourceIndex(dataStore)) prefetchHolders(dataStore, view, ids);
+  };
+  prefetch([
+    [localPlacementId], [expressId], [axisPlacementId, localPlacementId],
+    [options.point ? cartesianPointId : null, axisPlacementId],
+    [options.refDirection ? refDirectionId : null, axisPlacementId],
+    [options.axisDirection ? axisDirectionId : null, axisPlacementId],
+  ]);
   const histRefs = historicalReferencers(dataStore, view, options.referencers);
 
   const isRelToChild = (candidateId: number, parentLpId: number): boolean =>
@@ -173,7 +185,16 @@ export function ensureOwnedPlacement(
   const directUsersEver = historicalDirectPlacementUsers(
     dataStore, view, expressId, localPlacementId, liveDirectCoOwners, typeOf, options.referencers,
   );
-  const ownedByMoved = (directUsersEver.size > 0 || childLpIds.length > 0)
+  const hasCompany = directUsersEver.size > 0 || childLpIds.length > 0;
+  // Read the parts and their placements level by level: a pass per nesting level, not one per window (#15459).
+  const warmed = new Set<number>([expressId, localPlacementId]);
+  for (let level = hasCompany ? [...childLpIds, ...directOwnedChildren(expressId)] : []; level.length > 0;) {
+    for (const id of level) warmed.add(id);
+    prefetch(level.map((id): [number] => [id]));
+    level = level.flatMap((id) => (isObjectPlacementType(typeOf(id))
+      ? liveRefs(id).filter((ref) => isObjectPlacementType(typeOf(ref))) : directOwnedChildren(id))).filter((id) => !warmed.has(id));
+  }
+  const ownedByMoved = hasCompany
     ? ownedDescendants(expressId)
     : new Set<number>();
   const ownedLiveCoOwners = liveDirectCoOwners.filter((id) => ownedByMoved.has(id));
@@ -278,15 +299,16 @@ export function ensureOwnedPlacement(
     effectivePointDims = 3;
   }
 
-  const needAxisCopy = needLpCopy || histRefs(axisPlacementId).some(refId => refId !== localPlacementId);
+  const hasOther = (targetId: number, knownHolderId: number): boolean => (
+    hasOtherHistoricalReferencer(dataStore, view, targetId, knownHolderId, options.referencers, histRefs)
+  );
+  const needAxisCopy = needLpCopy || hasOther(axisPlacementId, localPlacementId);
   const needPointCopy = hangUnderOriginalLp || (Boolean(options.point)
-    && (needAxisCopy || histRefs(cartesianPointId).some(refId => refId !== axisPlacementId)));
+    && (needAxisCopy || hasOther(cartesianPointId, axisPlacementId)));
   const needRefDirCopy = !hangUnderOriginalLp && Boolean(options.refDirection) && refDirectionId !== null
-    && (needAxisCopy || axisDirectionId === refDirectionId
-      || histRefs(refDirectionId).some(refId => refId !== axisPlacementId));
+    && (needAxisCopy || axisDirectionId === refDirectionId || hasOther(refDirectionId, axisPlacementId));
   const needAxisDirCopy = !hangUnderOriginalLp && Boolean(options.axisDirection) && axisDirectionId !== null
-    && (needAxisCopy || axisDirectionId === refDirectionId
-      || histRefs(axisDirectionId).some(refId => refId !== axisPlacementId));
+    && (needAxisCopy || axisDirectionId === refDirectionId || hasOther(axisDirectionId, axisPlacementId));
 
   const refDirRatios = needRefDirCopy && refDirectionId !== null
     ? asRatios(readPlacementAttributes(dataStore, view, editor, refDirectionId)?.[0])

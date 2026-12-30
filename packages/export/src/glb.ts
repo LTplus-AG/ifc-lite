@@ -208,19 +208,27 @@ export function parseGLBToMeshData(glb: Uint8Array): MeshData[] {
   };
 
   const readAccessor = (accessorIndex: number): { array: Float32Array | Uint32Array; count: number; components: number } => {
+    if (!Number.isInteger(accessorIndex) || accessorIndex < 0 || accessorIndex >= accessors.length) {
+      throw new Error(`GLB accessor index out of bounds: ${accessorIndex}`);
+    }
     const acc = accessors[accessorIndex];
+    if (!acc || typeof acc !== 'object' || !Number.isInteger(acc.bufferView) || acc.bufferView < 0 || acc.bufferView >= bufferViews.length) {
+      throw new Error(`GLB accessor ${accessorIndex} has invalid bufferView: ${acc?.bufferView}`);
+    }
     const bv = bufferViews[acc.bufferView];
-    const byteOffset = (bv.byteOffset || 0) + (acc.byteOffset || 0);
+    if (!bv || typeof bv !== 'object') {
+      throw new Error(`GLB bufferView ${acc.bufferView} not found`);
+    }
+    const bvOffset = bv.byteOffset ?? 0;
+    const accOffset = acc.byteOffset ?? 0;
+    if (typeof bvOffset !== 'number' || !Number.isInteger(bvOffset) || bvOffset < 0) {
+      throw new Error(`GLB bufferView has invalid byteOffset: ${bv.byteOffset}`);
+    }
+    if (typeof accOffset !== 'number' || !Number.isInteger(accOffset) || accOffset < 0) {
+      throw new Error(`GLB accessor has invalid byteOffset: ${acc.byteOffset}`);
+    }
+    const byteOffset = bvOffset + accOffset;
     const count = Number(acc.count || 0);
-    // `Number(acc.count || 0)` only catches a MISSING count (falsy ->
-    // defaults to 0); a present-but-non-numeric count (e.g. a corrupted
-    // JSON chunk with `"count":"abc"`) survives `|| 0` and becomes NaN
-    // here. `byteLen` then propagates NaN, and `NaN > bin.byteLength` below
-    // is `false` -- the exact same "bare comparison is bypassed by NaN"
-    // shape as the sibling `@ifc-lite/cache` GLB reader. Without this
-    // check, `bin.subarray(offset, NaN)` silently returns an EMPTY view and
-    // this accessor decodes as a mesh with zero vertices/indices instead of
-    // throwing.
     if (!Number.isInteger(count) || count < 0) {
       throw new Error(`GLB accessor has an invalid count: ${acc.count}`);
     }
@@ -228,7 +236,12 @@ export function parseGLBToMeshData(glb: Uint8Array): MeshData[] {
     const componentType = Number(acc.componentType);
     const cSize = componentTypeSize(componentType);
     const byteLen = count * comps * cSize;
-    if (byteOffset + byteLen > bin.byteLength) {
+    if (bv.byteLength !== undefined) {
+      if (typeof bv.byteLength !== 'number' || !Number.isInteger(bv.byteLength) || bv.byteLength < 0 || accOffset + byteLen > bv.byteLength) {
+        throw new Error(`GLB accessor exceeds bufferView bounds: accOffset=${accOffset} len=${byteLen} bvLen=${bv.byteLength}`);
+      }
+    }
+    if (!Number.isSafeInteger(byteOffset) || !Number.isSafeInteger(byteLen) || byteOffset + byteLen > bin.byteLength) {
       throw new Error(`GLB accessor out of bounds: offset=${byteOffset} len=${byteLen} bufLen=${bin.byteLength}`);
     }
     const slice = bin.subarray(byteOffset, byteOffset + byteLen);

@@ -22,8 +22,8 @@
 
 import type { IDSFacet, IDSSpecification } from '@ifc-lite/ids';
 import { REQUIRED_FIELDS } from '../document/fields.js';
-import { locateFacet, locateNode } from '../document/node-index.js';
-import type { FacetNodes, Section, SpecNodes, StudioDocument } from '../document/types.js';
+import { locateFacet, locateSpec } from '../document/node-index.js';
+import type { FacetNodes, SpecNodes, StudioDocument } from '../document/types.js';
 import type { FacetPatch, PrimitiveOp, RequirementSnapshot, SpecPatch } from '../ops/types.js';
 import { applyPrimitive } from '../reducer/apply.js';
 import { deriveId, type Uuid } from '../uuid.js';
@@ -81,13 +81,6 @@ class Builder {
   }
 }
 
-function section(doc: StudioDocument, specId: Uuid, s: Section): Uuid[] {
-  const loc = locateNode(doc, specId);
-  if (loc?.kind !== 'spec') return [];
-  const nodes = doc.nodes.specs[loc.specIndex];
-  return (s === 'applicability' ? nodes.applicability : nodes.requirements).map((n) => n.id);
-}
-
 function valueChanges(b: Builder, entries: readonly DiffEntry[], byNodeId: boolean): void {
   const droppedEntity = new Set(
     only(entries, 'facet.valueChanged')
@@ -130,26 +123,33 @@ function specChanges(b: Builder, entries: readonly DiffEntry[]): void {
 }
 
 function reorder(b: Builder, diff: DocumentDiff, store: Map<Uuid, NewFacet>, added: Map<Uuid, Entry<'spec.added'>>, movedIn: Set<Uuid>): void {
-  diff.order.specs.forEach((specId, i) => {
-    const current = b.doc.ids.specifications.findIndex((s) => s.id === specId);
-    if (current === i) return;
-    if (current >= 0) {
+  const specOrder = diff.order.specs;
+  for (let i = 0; i < specOrder.length; i++) {
+    const specId = specOrder[i];
+    if (b.doc.ids.specifications[i]?.id === specId) continue;
+    const current = locateSpec(b.doc, specId);
+    if (current !== undefined) {
       b.push('spec.move', { specId, toIndex: i });
-      return;
+      continue;
     }
     const e = added.get(specId);
     if (!e) throw new Error(`diffToOps: no content for new specification ${specId}`);
     const { spec, nodes } = splitAddedSpec(e, movedIn, store);
     b.push('spec.restore', { index: i, spec, nodes });
-  });
-  for (const specId of diff.order.specs) {
+  }
+  for (let si = 0; si < specOrder.length; si++) {
+    const specId = specOrder[si];
+    const specIdx = b.doc.ids.specifications[si]?.id === specId ? si : locateSpec(b.doc, specId);
     for (const s of SECTIONS) {
       const target = diff.order.sections[specId]?.[s] ?? [];
-      target.forEach((facetId, j) => {
-        if (section(b.doc, specId, s)[j] === facetId) return;
+      for (let j = 0; j < target.length; j++) {
+        const facetId = target[j];
+        const specNodes = specIdx !== undefined ? b.doc.nodes.specs[specIdx] : undefined;
+        const currentList = specNodes ? (s === 'applicability' ? specNodes.applicability : specNodes.requirements) : undefined;
+        if (currentList?.[j]?.id === facetId) continue;
         if (locateFacet(b.doc, facetId)) {
           b.push('facet.move', { facetId, toSpecId: specId, toSection: s, toIndex: j });
-          return;
+          continue;
         }
         const n = store.get(facetId);
         if (!n) throw new Error(`diffToOps: no content for new facet ${facetId}`);
@@ -161,7 +161,7 @@ function reorder(b: Builder, diff: DocumentDiff, store: Map<Uuid, NewFacet>, add
           nodes: n.nodes,
           ...(s === 'requirements' && n.requirement ? { requirement: n.requirement } : {}),
         });
-      });
+      }
     }
   }
 }
@@ -170,9 +170,16 @@ function reorder(b: Builder, diff: DocumentDiff, store: Map<Uuid, NewFacet>, add
 export function diffToOps(a: StudioDocument, diff: DocumentDiff, options: PatchOptions = {}): PrimitiveOp[] {
   const b = new Builder(a, options.seed ?? 'diff');
   const entries = diff.entries;
-  for (const e of only(entries, 'custom.psetDeclared')) {
-    if (b.doc.meta.custom.psets.some((d) => d.name === e.decl.name)) b.push('meta.custom.removePset', { name: e.decl.name });
-    b.push('meta.custom.declarePset', { decl: e.decl });
+  const declaredPsets = new Set<string>();
+  const declaredPsetEntries = only(entries, 'custom.psetDeclared');
+  if (declaredPsetEntries.length > 0) {
+    const existingPsets = new Set(b.doc.meta.custom.psets.map((d) => d.name));
+    for (const e of declaredPsetEntries) {
+      declaredPsets.add(e.decl.name);
+      if (existingPsets.has(e.decl.name)) b.push('meta.custom.removePset', { name: e.decl.name });
+      b.push('meta.custom.declarePset', { decl: e.decl });
+      existingPsets.add(e.decl.name);
+    }
   }
   for (const e of only(entries, 'custom.userDefinedTypeDeclared')) b.push('meta.custom.declareUserDefinedType', e.decl);
   for (const e of only(entries, 'info.changed')) b.push('doc.setInfo', { field: e.field, value: e.new ?? null });
@@ -193,8 +200,7 @@ export function diffToOps(a: StudioDocument, diff: DocumentDiff, options: PatchO
   for (const e of only(entries, 'facet.uriChanged')) if (e.new !== undefined) b.push('facet.patch', { facetId: e.facetId, set: { uri: e.new } });
   for (const e of only(entries, 'spec.removed')) b.push('spec.remove', { specId: e.specId });
   for (const e of only(entries, 'custom.psetRemoved')) {
-    const redeclared = entries.some((x) => x.kind === 'custom.psetDeclared' && x.decl.name === e.decl.name);
-    if (!redeclared) b.push('meta.custom.removePset', { name: e.decl.name });
+    if (!declaredPsets.has(e.decl.name)) b.push('meta.custom.removePset', { name: e.decl.name });
   }
   for (const e of only(entries, 'custom.userDefinedTypeRemoved')) b.push('meta.custom.removeUserDefinedType', e.decl);
   return b.ops;

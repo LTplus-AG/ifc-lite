@@ -22,16 +22,15 @@
 
 import { blake3 } from '@noble/hashes/blake3.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
+import { PredefinedTypeFold, type PredefinedSource } from './change-set-predefined.js';
 import { recordsInEffect } from './settled-journal.js';
 import { ownRows } from './stored-set-rows.js';
 import type { ChangeSet, Mutation, PropertyValue } from './types.js';
 
 /** Adapter over the store's id table, supplied by the caller at freeze time. */
-export interface EntityIdentityResolver {
+export interface EntityIdentityResolver extends PredefinedSource {
   /** The entity's IFC `GlobalId`, when present and trusted. */
   globalIdOf(expressId: number): string | undefined;
-  /** IFC type name, used by the content-derived fallback. */
-  ifcTypeOf?(expressId: number): string | undefined;
   /** Stable spatial parent path (e.g. `/project/storey-EG`). */
   spatialParentPathOf?(expressId: number): string | undefined;
   /** Entity `Name`, used by the content-derived fallback. */
@@ -156,13 +155,20 @@ export function changeSetToOps(
   };
 
   const skipped: Mutation[] = [];
+  const predefined = new PredefinedTypeFold(resolver);
+  const ctx: FoldContext = { setMember, componentFor, entityOps, deletedSets, resolver, skipped, predefined };
   for (const mutation of recordsInEffect(changeSet.mutations)) {
     // Session layouts belong to local history, never IFC collaboration ops.
     if (mutation.type === 'SESSION_EDIT') continue;
     const entity = identityOf(mutation.entityId);
     if (entity === undefined) continue;
-    applyMutation(mutation, entity, setMember, componentFor, entityOps, deletedSets, resolver, skipped);
+    applyMutation(mutation, entity, ctx);
   }
+  predefined.finish(
+    (entity) => components.get(entity)?.get('attr:core'),
+    (entity, member, value) => setMember(entity, 'attr:core', member, value),
+    skipped,
+  );
 
   const ops: ChangeSetOp[] = [...entityOps.values()];
   // Component ops fold in mutation order alongside entityOps above, but an
@@ -197,16 +203,18 @@ function editsKeptByNewSet(mutation: Mutation, earlier: Values | null | undefine
   return Object.fromEntries(Object.entries(earlier).filter(([name]) => members.has(name)));
 }
 
-function applyMutation(
-  mutation: Mutation,
-  entity: string,
-  setMember: (entity: string, componentKey: string, member: string, value: PropertyValue | null) => void,
-  componentFor: (entity: string) => Map<string, Record<string, PropertyValue | null> | null>,
-  entityOps: Map<string, ChangeSetOp>,
-  deletedSets: Map<string, Set<string>>,
-  resolver: EntityIdentityResolver,
-  skipped: Mutation[]
-): void {
+interface FoldContext {
+  setMember: (entity: string, componentKey: string, member: string, value: PropertyValue | null) => void;
+  componentFor: (entity: string) => Map<string, Record<string, PropertyValue | null> | null>;
+  entityOps: Map<string, ChangeSetOp>;
+  deletedSets: Map<string, Set<string>>;
+  resolver: EntityIdentityResolver;
+  skipped: Mutation[];
+  predefined: PredefinedTypeFold;
+}
+
+function applyMutation(mutation: Mutation, entity: string, ctx: FoldContext): void {
+  const { setMember, componentFor, entityOps, deletedSets, resolver, skipped } = ctx;
   function startSet(componentKey: string): void {
     const overlay = mutation.setOverlay;
     // A rename can mask a file set vacated by moving its last member.
@@ -217,7 +225,6 @@ function applyMutation(
     const perEntity = componentFor(entity);
     perEntity.set(componentKey, editsKeptByNewSet(mutation, perEntity.get(componentKey)));
   }
-
   switch (mutation.type) {
     case 'CREATE_PROPERTY':
     case 'UPDATE_PROPERTY':
@@ -300,30 +307,42 @@ function applyMutation(
       }
       break;
     case 'UPDATE_ATTRIBUTE':
-    case 'UPDATE_POSITIONAL_ATTRIBUTE':
-      if (mutation.attributeName) {
+      if (mutation.attributeName === 'PredefinedType') {
+        ctx.predefined.choose(entity, mutation, 'named');
+      } else if (mutation.attributeName) {
         setMember(entity, 'attr:core', mutation.attributeName, mutation.newValue ?? null);
       }
       break;
-    case 'CREATE_ENTITY':
+    case 'UPDATE_POSITIONAL_ATTRIBUTE':
+      if (mutation.attributeName) {
+        const match = /^@(\d+)$/.exec(mutation.attributeName);
+        if (match && ctx.predefined.isPredefinedSlot(entity, mutation.entityId, Number(match[1]))) {
+          ctx.predefined.choose(entity, mutation, 'positional');
+        } else {
+          setMember(entity, 'attr:core', mutation.attributeName, mutation.newValue ?? null);
+        }
+      }
+      break;
+    case 'CREATE_ENTITY': {
+      const ifcType = resolver.ifcTypeOf?.(mutation.entityId);
+      ctx.predefined.create(entity, mutation.entityId, ifcType);
       entityOps.set(entity, {
         op: 'add-entity',
         entity,
-        ifcType: resolver.ifcTypeOf?.(mutation.entityId),
+        ifcType,
       });
       break;
+    }
     case 'DELETE_ENTITY':
       entityOps.set(entity, { op: 'tombstone-entity', entity });
       break;
     case 'UPDATE_ENTITY_TYPE':
       // Retype = a class-component opinion; the wire layer serializes it
       // as `bsi::ifc::class` (code only, like add-entity). PredefinedType
-      // rides the core-attribute channel; explicit null clears it.
+      // rides the core-attribute channel once the final class is known (#15380).
       if (mutation.entityType) {
         setMember(entity, 'attr:class', 'code', mutation.entityType);
-        if (mutation.predefinedType !== undefined) {
-          setMember(entity, 'attr:core', 'PredefinedType', mutation.predefinedType);
-        }
+        ctx.predefined.retype(entity, mutation, mutation.entityType);
       }
       break;
     default:

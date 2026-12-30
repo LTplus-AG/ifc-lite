@@ -191,6 +191,7 @@ const fake = fakeViewer({ handlers: { 'apply-clash-decisions': (list) => ({ writ
 const viewer = await connectViewer({ viewer: fake.window, origin: fake.origin });
 await viewer.request('apply-clash-decisions', []);
 fake.emit('start-view', { state: 'dropped' });
+viewer.close(); // otherwise the open message port keeps a Node test process running
 ```
 
 `fakeViewer` judges hellos and reads requests with the same functions the

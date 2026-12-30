@@ -309,6 +309,59 @@ stop(); // later writes no longer call the listener
   (undo, redo) can call it several times, once per changed entity, so compare
   `getMutationRevision()` with the value you last handled before doing work.
 
+### Changing an IFC class and its PredefinedType
+
+`view.setEntityType(42, 'IfcSlab', 'BASESLAB')` replaces an earlier named
+`PredefinedType` edit (and any bound positional edit at that class's
+`PredefinedType` slot). A later `view.setAttribute(42, 'PredefinedType', 'ROOF')`
+or bound positional edit at that slot wins in the session, the saved file, and
+the published layer. Omitting the third argument or passing `null` or `''` keeps
+the last choice. A whitespace-only string clears it, including a bound positional
+edit. STEP, IFCX, IFC5, and layer publishing validate the choice against
+the target class's schema domain: an unknown class choice maps to `USERDEFINED`
+with `ObjectType`/`ElementType`, while a carried or named choice the target
+class cannot represent is dropped and reported. Undo restores the earlier edit,
+or the source value when no edit preceded it. Unbound raw positional overrides
+(without `setAttributeSource`) still apply last. After a class change, STEP
+checks a positional value in the target class's `PredefinedType` slot too.
+
+A bound positional edit follows the attribute when the next class has
+`PredefinedType` in another slot, or lacks it. Slot 8 of a wall set to
+`.SKYLIGHT.` becomes the `PredefinedType` of the `IfcWindow` it turns into (slot
+10), as a named edit. A later edit of slot 8 is then the window's
+`OverallHeight`. Undoing the class change puts the edit back in its slot. A
+refused value leaves the choice to the source: a value of the file that the
+target class can hold stays, only an explicit clear removes it.
+
+Only the last choice counts, and it is checked against the class the element has
+at the end. A layer does not refuse `ROOF` on a wall that a later edit makes a
+slab. Free text replaces the source label (`ObjectType` on an occurrence,
+`ElementType` on an element type). Editing that label directly wins in any
+order. When a later choice supersedes the free text, publishing the same
+session again restores the source label or removes the previous layer's label
+if the source had none. A layer publisher can supply this correction through
+`EntityIdentityResolver.classLabelFallbackOf`.
+
+For earlier session layers outside the base stack, return the last published
+value from `EntityIdentityResolver.publishedPredefinedTypeOf`. Return `null`
+for an explicit clear and `undefined` if no layer touched the attribute.
+If the next edit is rejected, publishing restores a valid source value over
+the earlier clear without overriding another user's value on an untouched
+attribute.
+
+`view.getAttributeMutationsForEntity(id)` lists only edits by attribute name. The
+choice of a class change is `view.getEntityTypeMutation(id)?.predefinedType`, and
+it can be free text. To lay named edits over source attributes, pass both to
+`namedEditsAfterClassChange(edits, typeMutation, schema)`: it gives
+`USERDEFINED` with its label for free text, and leaves out a value the new class
+cannot hold.
+
+Version 1 snapshots also save the class choice as a named attribute so older
+viewers can display it. Restoring the snapshot keeps a single edit in history.
+If you edit the attribute in an older viewer and save again, that later edit wins.
+The optional `Mutation.predefinedBefore` field records the prior class,
+attribute, and displaced positional values for Undo.
+
 ### Change Sets
 
 Change sets group related mutations for export and sharing:
@@ -588,6 +641,8 @@ With no edit session, import `sourceReferencers` from `@ifc-lite/export`. Call `
 If you know which class can hold the reference, pass its exact name, for example `sourceReferencers(store, 'IfcRelFillsElement')` or `effectiveReferencers(store, view, 'IfcRelFillsElement')`. The class comparison ignores case and excludes subclasses. It restricts the source scan to IDs with a record of that class. For duplicate IDs all records of the ID still contribute in scan order. The effective reader also checks created and overridden candidates, so check the live class of each result. Omit the class when another class could also hold the reference, and when a retype could bring a source record into the class.
 
 To search several classes in one scan, pass a function that receives the uppercase class name and answers whether to read its records. The function must always give the same answer for a class, because the scan is cached under the function itself. Keep one function and pass it again: a new function, such as one written inline, scans again. The cached scan is released with the function.
+
+On block-compressed sources built with `compressSource` (which attach a per-block reference filter queried via `sourceCandidateRefBlocks` from `@ifc-lite/parser`) and on large resident sources, `sourceReferencers` and `effectiveReferencers` resolve the first targets on demand without scanning unrelated records. Once those reads have cost about as much as one full scan, that scan is made and answers all further targets. When a writer only needs to know whether any other source entity references a target (for example before copy-on-write cloning a shared point or direction), `hasOtherSourceReferencer(store, targetId, knownHolderId, sourceClass?)` stops at the first matching holder; `prefetchSourceReferencers(store, targets)` reads several targets, a map from ID to `{ sourceClass?, knownHolderId? }`, in a single pass over a large resident buffer.
 
 `serializeStepValue(value, forceReal?)` from `@ifc-lite/export` or `@ifc-lite/export/step-records` writes one STEP token without looking up an attribute's schema. It recognises references, enums, omissions and derived values in strings. Use `stepString` from `@ifc-lite/data` to quote token-like text, or pass `true` for `forceReal` to write whole numbers as REAL literals.
 

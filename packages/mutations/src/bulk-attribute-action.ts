@@ -33,7 +33,7 @@ export const BULK_WRITABLE_ATTRIBUTES: readonly string[] = Object.freeze(['Name'
  */
 export function effectiveClass(entities: EntityTable, view: MutablePropertyView, entityId: number): string {
   return view.getEntityTypeMutation(entityId)?.newType
-    ?? view.getNewEntity(entityId)?.type
+    ?? (typeof view.getNewEntityType === 'function' ? view.getNewEntityType(entityId) : view.getNewEntity(entityId)?.type)
     ?? exactTypeName(entities, entityId);
 }
 

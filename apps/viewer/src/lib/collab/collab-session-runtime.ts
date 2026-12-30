@@ -26,6 +26,7 @@ type RoomIfcxParser = (buffer: ArrayBuffer, knownIds?: ReadonlyMap<string, numbe
 
 export { ROOM_STOREY_NOTICE_LIMIT, watchRoomStoreyNotices } from './room-storey-notices';
 export { watchRoomStoreyToasts } from './room-storey-toasts';
+export { attachRoomTreeReconcile } from './room-tree-reconcile';
 export { attachRoomSpatialContextMirror } from './room-spatial-context-mirror';
 export {
   attachRemoteApply,
@@ -39,6 +40,7 @@ export {
   mirrorPropertyDelete,
 } from './mutation-bridge';
 export { applyRemoteQuantity, remoteQuantityHandlers } from './remote-apply-sets';
+export { applyRemoteProperty, sendProperty } from './room-property-apply';
 export { mirrorPropertySet } from './property-set-send';
 export { createRemoteOverlayEntity, deleteRemoteOverlayEntity } from './remote-entity-create';
 export { holdHostedCreation, invalidateHeldCreation } from '@/store/slices/mutation-held-hosted';
@@ -59,7 +61,7 @@ export {
   attachAnnotationInbound,
   annotationToCrdtFields,
 } from './annotation-sync';
-export { noteSent, noteTheirs } from './sent-edits';
+export { attributePlace, noteSent, noteTheirs } from './sent-edits';
 export { bindRoomPropertyApi } from './room-property-api';
 export { watchUnsentEdits } from '@/store/slices/unsent-edit-watch';
 export { hasOwnFile } from './placement-into-file';

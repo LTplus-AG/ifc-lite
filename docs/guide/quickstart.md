@@ -59,6 +59,30 @@ Open the URL Vite prints (`http://localhost:5173` by default) and drag an IFC fi
 
 ```bash
 npm install @ifc-lite/parser @ifc-lite/geometry @ifc-lite/renderer
+npm install -D vite
+```
+
+The steps below use Vite. Vite 8 needs no config for this. On Vite 7 (which the `create-ifc-lite` viewer templates use), add this one, or geometry processing fails to start in the dev server and `vite build` errors:
+
+```typescript
+// vite.config.ts (Vite 7)
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+  worker: { format: 'es' },
+  optimizeDeps: {
+    exclude: ['@ifc-lite/wasm', '@ifc-lite/geometry'],
+  },
+});
+```
+
+Put an IFC file at `public/model.ifc`, create `index.html` in the project root, and run `npx vite` once `main.ts` below is in place:
+
+```html
+<!-- index.html -->
+<!doctype html>
+<canvas id="viewer" style="width: 800px; height: 600px"></canvas>
+<script type="module" src="/main.ts"></script>
 ```
 
 ```typescript
@@ -109,7 +133,8 @@ async function main() {
 
   // Example: Query entities from the parsed store
   // The store variable from parser.parseColumnar() is available here in the same scope
-  const wallIds = store.entityIndex.byType.get('IFCWALL') ?? [];
+  // byType is keyed by the exact STEP class name: many files write walls as IFCWALLSTANDARDCASE
+  const wallIds = ['IFCWALL', 'IFCWALLSTANDARDCASE'].flatMap((t) => store.entityIndex.byType.get(t) ?? []);
   console.log(`Found ${wallIds.length} walls`);
 
   // Start render loop
@@ -119,7 +144,7 @@ async function main() {
   }
   animate();
 
-  // Add camera controls (see below)
+  // Add camera controls: paste setupCameraControls from step 3 into this file
   setupCameraControls(canvas, renderer);
 }
 
@@ -232,8 +257,10 @@ npx create-ifc-lite my-backend --template server-native
 ### 2. Connect from Client
 
 ```bash
-npm install @ifc-lite/server-client @ifc-lite/renderer
+npm install @ifc-lite/server-client @ifc-lite/renderer parquet-wasm apache-arrow
 ```
+
+`parquet-wasm` and `apache-arrow` are optional peer dependencies of the server client; `parseParquet()` throws without them.
 
 ```typescript
 import { IfcServerClient } from '@ifc-lite/server-client';
@@ -302,8 +329,8 @@ The parser returns an `IfcDataStore` with columnar data structures:
 ```typescript
 const store = await parser.parseColumnar(buffer);
 
-// Access entities by type
-const wallIds = store.entityIndex.byType.get('IFCWALL') ?? [];
+// Access entities by type (exact STEP class name, subtypes are separate keys)
+const wallIds = ['IFCWALL', 'IFCWALLSTANDARDCASE'].flatMap((t) => store.entityIndex.byType.get(t) ?? []);
 const doorIds = store.entityIndex.byType.get('IFCDOOR') ?? [];
 const windowIds = store.entityIndex.byType.get('IFCWINDOW') ?? [];
 

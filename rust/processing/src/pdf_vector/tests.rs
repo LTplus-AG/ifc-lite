@@ -292,3 +292,28 @@ fn issue_4406_report_operators_use_the_adapter_camel_case_wire_shape() {
     wrong["operations"][0]["operation"] = serde_json::json!({"kind": "clip", "even_odd": true});
     assert!(serde_json::from_value::<PdfVectorPage>(wrong).is_err(), "snake_case is not the adapter wire shape");
 }
+
+// #13373: composition can also receive an already prepared path. Every
+// incomplete operand list must fail before a partial contour is returned.
+#[test]
+fn incomplete_draw_ops_refuse_at_each_geometry_entry_point() {
+    let prepared = prepare_pdf_vector_page(&page(vec![path()])).unwrap();
+    let state = &prepared.paths[0].state;
+    for (op, arity) in [(0., 2), (1., 2), (2., 6), (3., 4)] {
+        for supplied in 0..arity {
+            let mut commands = vec![0., 10., 20., 1., 30., 40., op];
+            commands.resize(commands.len() + supplied, 50.);
+            let fill = fill_paths::rings(
+                &commands, state.model_metres_from_path, 0.001, &mut 4_000_000,
+            );
+            assert!(matches!(fill, Err(e) if e == "Truncated PDF path command"));
+            if op <= 1. {
+                let solid = strokes::rings(&commands, false, None, state, &mut 4_000_000, 0.001);
+                assert!(matches!(solid, Err(e) if e == "Truncated PDF path command"));
+                let dash = dashes::expand(&commands, false, false, &[5., 1.], 0., &mut 4_000_000);
+                assert!(matches!(dash, Err(e) if e == "Truncated PDF path command"));
+                assert!(!dashes::supported(&commands, false, &[5., 1.]));
+            }
+        }
+    }
+}

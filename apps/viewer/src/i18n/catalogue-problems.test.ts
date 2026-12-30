@@ -228,6 +228,13 @@ it('startup metadata matches every lazy definition-editor key and placeholder (L
   }
 });
 
+it('startup metadata matches every lazy parameter panel key and placeholder (LTplus-AG/ifcx-param#95)', async () => {
+  const { paramPanelEn } = await requiredModule(() => import('./catalogues/param-panel.en'), 'the parameter panel catalogue exists');
+  for (const [key, value] of Object.entries(paramPanelEn)) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
+  }
+});
+
 it('startup metadata matches the lazy workflow, reading and panel texts and their placeholders (#14911)', async () => {
   const [{ workflowRefusalsEn }, { readingRefusalsEn }, { panelHintsEn }] = await requiredModule(() => Promise.all([
     import('./catalogues/workflow-refusals.en'), import('./catalogues/reading-refusals.en'), import('./catalogues/panel-hints.en'),
@@ -300,4 +307,12 @@ it('startup metadata matches every key and placeholder of the roads on the terra
   for (const [key, value] of Object.entries(siteRoadsEn)) {
     assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
   }
+});
+
+it('startup metadata matches every key and placeholder of the site context issue remarks (#14522)', async () => {
+  const { siteIssuesEn } = await requiredModule(() => import('./catalogues/site-issues.en'), 'the site context issue catalogue exists');
+  for (const [key, value] of Object.entries(siteIssuesEn)) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
+  }
+  assert.equal(lazyMessageParameters('siteContext.issue.unknown'), null);
 });

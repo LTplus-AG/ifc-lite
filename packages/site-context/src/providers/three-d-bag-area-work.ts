@@ -2,12 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { jsonObject, SNAPSHOT_METADATA_WORK_LIMIT } from '../snapshot-validation-data.js';
+import { FEATURE_METADATA_WORK_LIMIT, jsonObject, SNAPSHOT_METADATA_WORK_LIMIT } from '../snapshot-validation-data.js';
 import { bagObject } from './three-d-bag.js';
 
-// The rest of the shared budget covers source, query, and layer declarations.
-export const AREA_METADATA_WORK_LIMIT = SNAPSHOT_METADATA_WORK_LIMIT * 0.9;
-export const PAGE_METADATA_WORK_LIMIT = 600_000;
+/** What an area with this many CityObjects may use. The rest covers source, query, and layer declarations. */
+export function areaMetadataLimit(objects: number): number {
+  return SNAPSHOT_METADATA_WORK_LIMIT * 0.9 + FEATURE_METADATA_WORK_LIMIT * objects;
+}
+// 50 buildings in the centre of Amsterdam take about 760,000.
+export const PAGE_METADATA_WORK_LIMIT = 1_500_000;
 
 export class AreaPageLimit extends Error {}
 

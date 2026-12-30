@@ -22,6 +22,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { useViewerStore } from '@/store';
 import { ExportChangesButton } from './ExportChangesButton.js';
 import { ExportDialog } from './ExportDialog.js';
+import { ExportChangesWarningsHost } from './ViewerLayoutLazyHosts.js';
 
 const guid = (n: number): string => String(n).padStart(22, '0');
 /** A project, a wall outside every storey, a wall type and `count` openings, the first without a name. */
@@ -106,18 +107,22 @@ describe('IFCX export names the elements it leaves out (#14869)', () => {
     assert.ok(shell().includes('1 changed type is not in the file, which holds only the elements themselves: Type W'));
   });
 
-  it('param-slice.ifcx: writes both elements and says that their parametric data is missing, but not for changes only', async () => {
+  it('param-slice.ifcx: names the edited element, which has no parametric data any more, but not for changes only', async () => {
     const bytes = await readFile(new URL('../../../public/samples/param-slice.ifcx', import.meta.url));
     const buffer = new Uint8Array(bytes).buffer;
     const load = async (): Promise<void> => seed([model('A', buildIfcxDataStore(await parseIfcx(buffer), buffer), { schemaVersion: 'IFC5' })]);
     await load();
     assert.deepEqual((await run()).sort(), ['basin', 'handle']);
-    assert.match(said[0], /^info: /);
-    await waitFor(() => /2 elements are in the file without their parametric data: (basin, handle|handle, basin)/.test(shell()), 'the parametric data is not mentioned');
+    assert.match(said[0], /^success: /);
     cleanup();
     written = []; said = [];
     const { entities } = useViewerStore.getState().models.get('A')!.ifcDataStore!;
     edit(Array.from(entities.expressId).find(id => entities.getName(id) === 'handle')!);
+    assert.deepEqual((await run()).sort(), ['basin', 'handle']);
+    assert.match(said[0], /^info: /);
+    await waitFor(() => shell().includes('1 element is in the file without its parametric data: handle'), 'the parametric data is not mentioned');
+    cleanup();
+    written = []; said = [];
     assert.deepEqual(await run(true), ['handle']);
     assert.match(said[0], /^success: /);
   });
@@ -146,6 +151,34 @@ describe('IFCX export names the elements it leaves out (#14869)', () => {
     assert.ok(said[0].startsWith('info: ') && said[0].endsWith(` — ${note}`), said[0]);
     const result = await dispatchMainViewerTool(viewerHost(), 'viewer_operation_execute', { operation_id: 'exports.changedModels', input: {} }, { canEdit: () => true });
     assert.deepEqual((result.structured as { result: { files: Array<{ elements_left_out: string[] }> } }).result.files.map(file => file.elements_left_out), [[note]]);
+  });
+
+  it('a PredefinedType the new class cannot hold is named, in the dialog, after Export modified IFC and in the operation (#15380)', async () => {
+    const warning = /#50: attribute PredefinedType not written - "ROOF" is not a PredefinedType of IfcColumn/;
+    const change = (): void => act(() => {
+      const { setAttribute, setEntityType } = useViewerStore.getState();
+      setAttribute('A', 50, 'PredefinedType', 'ROOF');
+      setEntityType('A', 50, 'IfcColumn');
+    });
+    await open(0);
+    change();
+    await run();
+    assert.match(said[0], /^info: .*1 warning/);
+    await waitFor(() => warning.test(shell()), 'the dialog does not name the value');
+    assert.equal((await written[0].text()).includes('ROOF'), false);
+    cleanup();
+    written = []; said = [];
+    render(<TooltipProvider><ExportChangesButton surface="ribbon" /><ExportChangesWarningsHost /></TooltipProvider>);
+    click(button(resolve('exportChangesButton.buttonLabel')));
+    click([...document.querySelectorAll<HTMLButtonElement>('[data-export-dialog-shell] button')].find(node => node.textContent?.trim() === resolve('exportChangesReviewDialog.exportButton'))!);
+    await waitFor(() => said.length > 0, 'no result was shown');
+    assert.match(said[0], /^info: /);
+    await waitFor(() => warning.test(document.body.textContent ?? ''), 'the list of warnings does not name the value');
+    const result = await dispatchMainViewerTool(viewerHost(), 'viewer_operation_execute', { operation_id: 'exports.changedModels', input: {} }, { canEdit: () => true });
+    const { result: { files } } = result.structured as { result: { files: Array<{ warnings: string[] }> } };
+    assert.equal(files.length, 1);
+    assert.equal(files[0].warnings.length, 1);
+    assert.match(files[0].warnings[0], warning);
   });
 
   it('exports.changedModels names the quantities and properties whose unit cannot be read (#14987, #14990)', async () => {

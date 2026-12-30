@@ -70,9 +70,12 @@ export function useHierarchyTreeKeyboard({
     handleNodeClick(node, modifiers, section, index);
   }, [handleModelHeaderClick, handleNodeClick]);
 
-  const storeysAriaAttrs = useMemo(() => computeAriaTreeAttrs(storeysNodes), [storeysNodes]);
-  const modelsAriaAttrs = useMemo(() => computeAriaTreeAttrs(modelsNodes), [modelsNodes]);
   const filteredAriaAttrs = useMemo(() => computeAriaTreeAttrs(filteredNodes), [filteredNodes]);
+  const storeysAriaAttrs = useMemo(
+    () => (storeysNodes === filteredNodes ? filteredAriaAttrs : computeAriaTreeAttrs(storeysNodes)),
+    [storeysNodes, filteredNodes, filteredAriaAttrs],
+  );
+  const modelsAriaAttrs = useMemo(() => computeAriaTreeAttrs(modelsNodes), [modelsNodes]);
 
   const storeysTreeKeyboard = useTreeKeyboard({
     nodes: storeysNodes, containerRef: storeysRef, virtualizer: storeysVirtualizer, onToggleExpand: toggleExpand, onActivate: activateInSection('storeys'),
@@ -88,6 +91,7 @@ export function useHierarchyTreeKeyboard({
     : groupingMode === 'type' ? t('hierarchy.panel.sectionTitle.byClass')
     : groupingMode === 'material' ? t('hierarchy.panel.sectionTitle.byMaterial')
     : groupingMode === 'presentation-layers' ? t('hierarchy.panel.sectionTitle.byPresentationLayer')
+    : groupingMode === 'classifications' ? t('hierarchy.panel.groupFilter.classifications')
     : groupingMode === 'groups' ? t('hierarchy.panel.sectionTitle.byGroup')
     : t('hierarchy.panel.sectionTitle.byType');
 

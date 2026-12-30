@@ -24,6 +24,7 @@ import { IfcParser } from '@ifc-lite/parser';
 import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
 import { toast } from '@/components/ui/toast';
 import { recordRun } from '@/lib/model-placement/history.js';
+import { compareOperations } from '@/lib/model-placement/operation-order.js';
 import { useViewerStore } from '@/store';
 import { revertedMutationIds } from '@/store/slices/mutation-inverse-registry.js';
 import { modelEditTarget, recordModellingEdit } from '@/store/slices/mutation-modelling-records.js';
@@ -99,6 +100,13 @@ async function join(t: TestContext) {
     modelId, id, said, dataStore, path, doc: session.doc as RoomDoc,
     view: () => state().getMutationView(modelId)!,
     undoSteps: () => state().undoStacks.get(modelId) ?? [],
+    /** Someone else changes a value, which arrives here at once and builds nothing again before this returns. */
+    peer: (change: (doc: RoomDoc) => void) => {
+      const other: RoomDoc = collab.createCollabDoc();
+      roomYjs.applyUpdate(other, roomYjs.encodeStateAsUpdate(session.doc as RoomDoc));
+      change(other);
+      roomYjs.applyUpdate(session.doc as RoomDoc, roomYjs.encodeStateAsUpdate(other));
+    },
     /** Someone else changes something, and this model is built again. `first` runs before that change. */
     rebuild: async (change: (doc: RoomDoc) => void = () => {}) => {
       const before = dataStore();
@@ -256,6 +264,7 @@ describe('what a rebuild carries over (#14866)', () => {
     unsentQuantity(room, WALL, 12.5);
     // Newer, and sent: a rebuild takes its undo step.
     state().setProperty(room.modelId, room.id(OTHER), 'Pset_Own', 'Status', 'Sent', PropertyValueType.Label);
+    // It gives it a new one (#14874), which is the first to be undone.
     await room.rebuild();
     state().undo(room.modelId);
     assert.equal(quantity(room), 12.5, 'the older quantity is not undone in its place');
@@ -264,7 +273,7 @@ describe('what a rebuild carries over (#14866)', () => {
     state().undo(room.modelId);
     assert.equal(quantity(room), 12.5);
     state().undo(room.modelId);
-    assert.equal(quantity(room), 12.5);
+    assert.equal(quantity(room), undefined, 'its own step');
   });
 
   it('drops an edit whose element someone else removed, says so, and keeps the others', async (t) => {
@@ -329,6 +338,319 @@ describe('what a rebuild carries over (#14866)', () => {
     for (let count = 0; count < 3; count++) await room.rebuild();
     assert.equal(quantity(room), 12.5);
     assert.equal(room.undoSteps().length, 1);
+  });
+});
+
+/** Kinds of edit the room gets. `value` is what `shown` gives after the edit, `before` what it gives without. */
+const SENT: Array<{ kind: string; edit: (room: Room) => unknown; shown: (room: Room) => unknown; value: unknown; before: unknown }> = [
+  { kind: 'a changed property', value: 'Mine', before: 'New', shown: (room) => property(room, 'Pset_Own', 'Status'),
+    edit: ({ modelId, id }) => state().setProperty(modelId, id(WALL), 'Pset_Own', 'Status', 'Mine', PropertyValueType.Label) },
+  { kind: 'a new property', value: 2.5, before: null, shown: (room) => property(room, 'Pset_Mine', 'x'),
+    edit: ({ modelId, id }) => state().setProperty(modelId, id(WALL), 'Pset_Mine', 'x', 2.5, PropertyValueType.Real) },
+  { kind: 'a deleted property', value: null, before: 'New', shown: (room) => property(room, 'Pset_Own', 'Status'),
+    edit: ({ modelId, id }) => state().deleteProperty(modelId, id(WALL), 'Pset_Own', 'Status') },
+  { kind: 'an attribute', value: 'Renamed', before: 'Wall', shown: (room) => attribute(room, 'Name'),
+    edit: ({ modelId, id }) => state().setAttribute(modelId, id(WALL), 'Name', 'Renamed', 'Wall') },
+  { kind: 'an attribute that was not set', value: 'Text', before: null, shown: (room) => attribute(room, 'Description'),
+    edit: ({ modelId, id }) => state().setAttribute(modelId, id(WALL), 'Description', 'Text', null) },
+  { kind: 'a new set', value: 5, before: null, shown: (room) => property(room, 'Pset_New', 'x'),
+    edit: ({ modelId, id }) => state().createPropertySet(modelId, id(WALL), 'Pset_New', [{ name: 'x', value: 5, type: PropertyValueType.Real }]) },
+  { kind: 'a deleted set', value: null, before: 'New', shown: (room) => property(room, 'Pset_Own', 'Status'),
+    edit: ({ modelId, id }) => state().deletePropertySet(modelId, id(WALL), 'Pset_Own') },
+];
+/** An attribute of the wall with the edits here; null when it is not set. */
+function attribute(room: Room, name: 'Name' | 'Description'): unknown {
+  const id = room.id(WALL), edited = room.view().getAttributeMutationsForEntity(id).find((each) => each.name === name)?.value;
+  // What someone else writes is kept by its position.
+  const at = name === 'Name' ? 2 : 3, theirs = room.view().getPositionalMutationsForEntity(id)?.get(at);
+  const value = edited ?? theirs ?? room.dataStore().getEntity(id)?.attributes[at] ?? null;
+  return value === '$' ? null : value;
+}
+const setStatus = (room: Room, guid: string, value: string) =>
+  state().setProperty(room.modelId, room.id(guid), 'Pset_Own', 'Status', value, PropertyValueType.Label);
+const theirs = (room: Room, guid: string, name: string) => (doc: RoomDoc) =>
+  collab.setPropertyValue(doc, room.path(guid), 'Pset_Own', name, { type: 'IfcLabel', value: 'Theirs' });
+const inRoom = (room: Room, guid: string, name = 'Status') => collab.getPropertyValue(room.doc, room.path(guid), 'Pset_Own', name)?.value;
+
+describe('an edit the room holds can be undone after the model was built again (#14874)', () => {
+  for (const { kind, edit, shown, value, before } of SENT) {
+    it(`${kind}: undo and redo, also for the others`, async (t) => {
+      const room = await join(t);
+      assert.equal(shown(room), before);
+      edit(room);
+      assert.equal(shown(room), value);
+      await room.rebuild((doc) => { collab.deleteEntity(doc, room.path(OTHER)); });
+      assert.equal(shown(room), value);
+      assert.equal(room.undoSteps().length, 1);
+      assert.deepEqual(room.view().getMutations(), [], 'the room has it: it is not written again');
+      assert.equal(state().dirtyModels.has(room.modelId), false);
+      state().undo(room.modelId);
+      assert.equal(shown(room), before);
+      await room.rebuild();
+      assert.equal(shown(room), before, 'the undo went to the room');
+      state().redo(room.modelId);
+      assert.equal(shown(room), value);
+      for (let count = 0; count < 2; count++) await room.rebuild();
+      assert.equal(shown(room), value, 'and so did the redo');
+      state().undo(room.modelId);
+      assert.equal(shown(room), before);
+      await room.rebuild();
+      assert.equal(shown(room), before);
+    });
+  }
+
+  it('a new property that was undone after a rebuild and is added again goes away with one undo', async (t) => {
+    const room = await join(t), span = () => [property(room, 'Pset_Own', 'Span'), inRoom(room, WALL, 'Span')];
+    const add = (value: number) => state().setProperty(room.modelId, room.id(WALL), 'Pset_Own', 'Span', value, PropertyValueType.Real);
+    add(3);
+    await room.rebuild();
+    state().undo(room.modelId);
+    assert.deepEqual(span(), [null, undefined]);
+    add(5);
+    assert.deepEqual(span(), [5, 5]);
+    state().undo(room.modelId);
+    assert.deepEqual(span(), [null, undefined], 'the first value does not come back');
+    state().redo(room.modelId);
+    assert.deepEqual(span(), [5, 5]);
+  });
+
+  it('several edits of one value go back one at a time', async (t) => {
+    const room = await join(t);
+    for (const value of ['A', 'B', 'C']) setStatus(room, WALL, value);
+    await room.rebuild();
+    for (const value of ['B', 'A', 'New']) {
+      state().undo(room.modelId);
+      assert.deepEqual([property(room, 'Pset_Own', 'Status'), inRoom(room, WALL)], [value, value]);
+    }
+    await room.rebuild();
+    for (const value of ['A', 'B', 'C']) {
+      state().redo(room.modelId);
+      assert.deepEqual([property(room, 'Pset_Own', 'Status'), inRoom(room, WALL)], [value, value]);
+    }
+  });
+
+  it('goes back to an unsent value beneath it, and says that there is no step below that', async (t) => {
+    const room = await join(t);
+    recordRun(state, room.modelId)([room.view().setProperty(room.id(WALL), 'Pset_Own', 'Status', 'Bulk')] as Mutation[]);
+    setStatus(room, WALL, 'Sent');
+    await room.rebuild();
+    assert.equal(room.undoSteps().length, 1);
+    state().undo(room.modelId);
+    assert.deepEqual([property(room, 'Pset_Own', 'Status'), inRoom(room, WALL)], ['Bulk', 'Bulk']);
+    state().undo(room.modelId);
+    assert.match(String(state().collabGeometryNotice), /can no longer be undone/);
+    assert.deepEqual([property(room, 'Pset_Own', 'Status'), inRoom(room, WALL)], ['Bulk', 'Bulk']);
+    assert.equal(state().canUndo(room.modelId), false);
+  });
+
+  it('is not offered once someone else changed the same value, and the older step is not taken for it', async (t) => {
+    const room = await join(t);
+    setStatus(room, WALL, 'A1');
+    setStatus(room, OTHER, 'A2');
+    await room.rebuild(theirs(room, OTHER, 'Status'));
+    state().undo(room.modelId);
+    assert.deepEqual([inRoom(room, WALL), inRoom(room, OTHER)], ['A1', 'Theirs']);
+    assert.match(String(state().collabGeometryNotice), /can no longer be undone/);
+    state().undo(room.modelId);
+    assert.deepEqual([inRoom(room, WALL), inRoom(room, OTHER)], ['New', 'Theirs']);
+  });
+
+  it('stays when someone else changed another value of the element, which an undo leaves alone', async (t) => {
+    const room = await join(t);
+    setStatus(room, WALL, 'Mine');
+    await room.rebuild(theirs(room, WALL, 'Mark'));
+    state().undo(room.modelId);
+    assert.deepEqual([inRoom(room, WALL), inRoom(room, WALL, 'Mark')], ['New', 'Theirs']);
+  });
+
+  it('is not offered when its element is gone, which is said at once', async (t) => {
+    const room = await join(t);
+    setStatus(room, OTHER, 'Mine');
+    await room.rebuild((doc) => { collab.deleteEntity(doc, room.path(OTHER)); });
+    assert.match(String(state().collabGeometryNotice), /history was cleared/);
+    assert.equal(state().canUndo(room.modelId), false);
+  });
+
+  it('is still there beneath a newer step that cannot be kept, which undo names first', async (t) => {
+    const room = await join(t);
+    setStatus(room, WALL, 'Mine');
+    recordModellingEdit(useViewerStore, room.modelId, (_methods, draft) => { draft.setPositionalAttribute(room.id(OTHER), 3, 'Measured'); });
+    await room.rebuild();
+    state().undo(room.modelId);
+    assert.match(String(state().collabGeometryNotice), /can no longer be undone/);
+    assert.equal(property(room, 'Pset_Own', 'Status'), 'Mine');
+    state().undo(room.modelId);
+    assert.equal(property(room, 'Pset_Own', 'Status'), 'New');
+  });
+
+  it('stays in its change set, and leaves it with undo', async (t) => {
+    const room = await join(t), count = (id: string) => state().changeSets.get(id)?.mutations.length;
+    const own = state().createChangeSet('Mine');
+    setStatus(room, WALL, 'Mine');
+    state().setActiveChangeSet(state().createChangeSet('Later'));
+    await room.rebuild();
+    assert.equal(count(own), 1);
+    state().undo(room.modelId);
+    assert.equal(count(own), 0);
+    await room.rebuild();
+    state().redo(room.modelId);
+    assert.equal(count(own), 1);
+  });
+
+  it('keeps its place among the moves of whole models, whose redo stays', async (t) => {
+    const room = await join(t);
+    const move = (id: number) => ({ id, timestamp: 0, before: new Map(), after: new Map() });
+    setStatus(room, WALL, 'Mine');
+    const later = move(1);
+    useViewerStore.setState({ modelPlacement: { ...state().modelPlacement, undo: [later] } });
+    useViewerStore.setState({ modelPlacement: { ...state().modelPlacement, redo: [move(2)] } });
+    await room.rebuild();
+    assert.ok(compareOperations(later, room.undoSteps()[0]) > 0, 'the move is still the newer one');
+    assert.equal(state().modelPlacement.redo.length, 1);
+  });
+});
+
+describe('someone else changes the element of the newest step, and nothing is built again (#14874)', () => {
+  const statuses = (room: Room) => [WALL, OTHER].map((guid) => property(room, 'Pset_Own', 'Status', guid));
+
+  it('the same value, then Undo: says so, and only the next one takes the older edit back', async (t) => {
+    const room = await join(t);
+    setStatus(room, WALL, 'A1');
+    setStatus(room, OTHER, 'A2');
+    room.peer(theirs(room, OTHER, 'Status'));
+    state().undo(room.modelId);
+    assert.deepEqual(statuses(room), ['A1', 'Theirs']);
+    assert.match(String(state().collabGeometryNotice), /can no longer be undone/);
+    assert.ok(state().canUndo(room.modelId));
+    state().undo(room.modelId);
+    assert.deepEqual(statuses(room), ['New', 'Theirs']);
+    assert.deepEqual([inRoom(room, WALL), inRoom(room, OTHER)], ['New', 'Theirs']);
+  });
+
+  it('another value, then Undo: takes the newest edit back', async (t) => {
+    const room = await join(t);
+    setStatus(room, WALL, 'A1');
+    setStatus(room, OTHER, 'A2');
+    room.peer(theirs(room, OTHER, 'Mark'));
+    state().undo(room.modelId);
+    assert.deepEqual(statuses(room), ['A1', null]);
+    assert.equal(property(room, 'Pset_Own', 'Mark', OTHER), 'Theirs');
+    state().undo(room.modelId);
+    assert.deepEqual(statuses(room), ['New', null]);
+  });
+
+  it('the same value, then Redo: says so, and only the next one brings the following edit back', async (t) => {
+    const room = await join(t);
+    setStatus(room, OTHER, 'A2');
+    setStatus(room, WALL, 'A1');
+    for (let count = 0; count < 2; count++) state().undo(room.modelId);
+    room.peer(theirs(room, OTHER, 'Status'));
+    state().redo(room.modelId);
+    assert.deepEqual(statuses(room), ['New', 'Theirs']);
+    assert.match(String(state().collabGeometryNotice), /can no longer be redone/);
+    state().redo(room.modelId);
+    assert.deepEqual(statuses(room), ['A1', 'Theirs']);
+  });
+
+  it('another value, then Redo: brings the edits back in their order', async (t) => {
+    const room = await join(t);
+    setStatus(room, OTHER, 'A2');
+    setStatus(room, WALL, 'A1');
+    for (let count = 0; count < 2; count++) state().undo(room.modelId);
+    room.peer(theirs(room, OTHER, 'Mark'));
+    state().redo(room.modelId);
+    assert.deepEqual(statuses(room), ['New', 'A2']);
+    state().redo(room.modelId);
+    assert.deepEqual(statuses(room), ['A1', 'A2']);
+    assert.equal(property(room, 'Pset_Own', 'Mark', OTHER), 'Theirs');
+  });
+
+  /** The quantities of a set that the room gave, one of which is deleted here. */
+  const area = (room: Room, name: string) => room.view().getQuantitiesForEntity(room.id(OTHER))
+    .find((set) => set.name === 'Qto')?.quantities.find((each) => each.name === name)?.value;
+  const theirArea = (room: Room, name: string, value: number) => (doc: RoomDoc) =>
+    collab.setQuantityValue(doc, room.path(OTHER), 'Qto', name, value, { type: 'IfcQuantityArea' });
+  const roomWithAreas = async (t: TestContext) => {
+    const room = await join(t);
+    room.peer((doc) => { theirArea(room, 'NetArea', 10)(doc); theirArea(room, 'GrossArea', 12)(doc); });
+    assert.deepEqual([area(room, 'NetArea'), area(room, 'GrossArea')], [10, 12]);
+    return room;
+  };
+  const deleteNetArea = (room: Room) => {
+    recordRun(state, room.modelId)([room.view().deleteQuantity(room.id(OTHER), 'Qto', 'NetArea')] as Mutation[]);
+    assert.deepEqual([area(room, 'NetArea'), area(room, 'GrossArea')], [undefined, 12]);
+  };
+
+  it('another quantity of the set of a deleted one, then Undo: brings back only the deleted one', async (t) => {
+    const room = await roomWithAreas(t);
+    setStatus(room, WALL, 'A1');
+    deleteNetArea(room);
+    room.peer(theirArea(room, 'GrossArea', 20));
+    state().undo(room.modelId);
+    assert.deepEqual([area(room, 'NetArea'), area(room, 'GrossArea')], [10, 20]);
+    assert.equal(property(room, 'Pset_Own', 'Status'), 'A1');
+    state().undo(room.modelId);
+    assert.equal(property(room, 'Pset_Own', 'Status'), 'New');
+    assert.equal(area(room, 'GrossArea'), 20);
+  });
+
+  it('another quantity of the set of a deleted one, then Redo: deletes only that one again', async (t) => {
+    const room = await roomWithAreas(t);
+    deleteNetArea(room);
+    setStatus(room, WALL, 'A1');
+    for (let count = 0; count < 2; count++) state().undo(room.modelId);
+    assert.deepEqual([area(room, 'NetArea'), area(room, 'GrossArea')], [10, 12]);
+    room.peer(theirArea(room, 'GrossArea', 20));
+    state().redo(room.modelId);
+    assert.deepEqual([area(room, 'NetArea'), area(room, 'GrossArea')], [undefined, 20]);
+    assert.equal(property(room, 'Pset_Own', 'Status'), 'New');
+    state().redo(room.modelId);
+    assert.equal(property(room, 'Pset_Own', 'Status'), 'A1');
+    assert.equal(area(room, 'GrossArea'), 20);
+  });
+
+  it('an attribute against another attribute and against a property', async (t) => {
+    const room = await join(t);
+    state().setAttribute(room.modelId, room.id(WALL), 'Name', 'Mine', 'Wall');
+    room.peer((doc) => {
+      collab.setAttribute(doc, room.path(WALL), 'bsi::ifc::prop::Description', 'Theirs');
+      theirs(room, WALL, 'Status')(doc);
+    });
+    state().undo(room.modelId);
+    assert.deepEqual([attribute(room, 'Name'), attribute(room, 'Description')], ['Wall', 'Theirs']);
+    state().redo(room.modelId);
+    assert.equal(attribute(room, 'Name'), 'Mine');
+    room.peer((doc) => collab.setAttribute(doc, room.path(WALL), 'bsi::ifc::prop::Name', 'Theirs'));
+    assert.equal(state().canUndo(room.modelId), false);
+    assert.equal(attribute(room, 'Name'), 'Theirs');
+  });
+
+  it('one of two values that one step wrote on the element: neither is taken back', async (t) => {
+    const room = await join(t), values = () => ['Status', 'Mark'].map((name) => property(room, 'Pset_Own', name, OTHER));
+    recordRun(state, room.modelId)(['Status', 'Mark'].map((name) => room.view().setProperty(room.id(OTHER), 'Pset_Own', name, 'Bulk')) as Mutation[]);
+    assert.deepEqual(values(), ['Bulk', 'Bulk']);
+    room.peer(theirs(room, OTHER, 'Status'));
+    assert.equal(state().canUndo(room.modelId), false);
+    assert.deepEqual(values(), ['Theirs', 'Bulk']);
+  });
+});
+
+describe('an undone new element among the steps to redo (#14874)', () => {
+  it('keeps those that are redone before it', async (t) => {
+    const room = await join(t);
+    recordRun(state, room.modelId)([room.view().setQuantity(room.id(OTHER), 'Qto', 'Length', 12.5, QuantityType.Length)] as Mutation[]);
+    const { editor, view } = modelEditTarget(state(), room.modelId)!, from = view.getMutationCount();
+    editor.addEntity('IfcWall', ['0mine0000000000000000', null, 'Mine', null, null, null, null, null, null]);
+    state().recordMutationBatch(room.modelId, view.getMutations(from));
+    for (let count = 0; count < 2; count++) state().undo(room.modelId);
+    assert.equal(quantity(room, OTHER), undefined);
+    await room.rebuild();
+    state().redo(room.modelId);
+    assert.equal(quantity(room, OTHER), 12.5);
+    state().redo(room.modelId);
+    assert.match(String(state().collabGeometryNotice), /can no longer be redone/, 'the new element itself is not offered');
+    assert.equal(state().canRedo(room.modelId), false);
+    assert.deepEqual(room.view().getNewEntities(), []);
   });
 });
 

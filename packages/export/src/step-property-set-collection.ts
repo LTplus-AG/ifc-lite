@@ -177,8 +177,19 @@ export function* collectPropertyAndQuantitySetMutations(
     const regeneratedPsetNames = new Set(relevantPsets.map((pset: PropertySet) => pset.name));
     const kept = groups.renamedOwners.has(entityId) && reattachedOffers.length > 0
       ? reattachedMembers(ctx, mutationView, entityId, reattachedOffers, complexBudget) : undefined;
+    // A replacement HasPropertySets can remove the old set before the
+    // selective-detachment pass sees it. Only this type's source sets qualify.
+    const offers = detachedOffers.get(entityId) ?? [];
+    if (isType && groups.renamedOwners.has(entityId) && !pass.isOverlayCreated(entityId)) {
+      const current = new Set(typeIds);
+      for (const id of getTypeOwnedHasPropertySetIds({ ...ctx, mutationView: null }, entityId, pass.effective)) {
+        if (current.has(id) || pass.effective.isDeleted(id)) continue;
+        const name = getPropertySetName(ctx, id);
+        if (name) offers.push([name, id]);
+      }
+    }
     const detached = groups.renamedOwners.has(entityId)
-      ? detachedRenameSources(ctx, mutationView, entityId, relevantPsets, detachedOffers.get(entityId) ?? []) : undefined;
+      ? detachedRenameSources(ctx, mutationView, entityId, relevantPsets, offers) : undefined;
     const renames = detached && collectRenameSources(mutationView, entityId, relevantPsets, live, conflictLive, kept?.members, detached);
     const destination = renames?.destination ?? ((name: string) => name);
     const populatedNames = new Set(sourceSetOffers.map(([name]) => name));
@@ -247,6 +258,7 @@ export function* collectPropertyAndQuantitySetMutations(
       }
     }
     for (const [name, source] of detached?.whole ?? []) {
+      if (isType && !source.relIds.length) detachments.withholdTypeOwned(source.setId, entityId);
       replaces.set(name, source);
       const text = sourceSetText(ctx, source.setId, false, allowUnwritableText);
       if (text) sourceText.set(name, text);

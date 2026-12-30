@@ -47,8 +47,8 @@ async function open(owner: number, input = source(owner)) {
   view.setExpressIdWatermark(Math.max(...store.entityIndex.byId.keys()));
   view.setOnDemandExtractor((id, current = view, by = id) => extractPropertiesOnDemand(store, id, current, by));
   /** Set name -> what the saved file states for each set that `owner` has. */
-  const saved = () => {
-    const text = new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', timeStamp: '2020-01-01T00:00:00' }).content);
+  const saved = (edits = view) => {
+    const text = new TextDecoder().decode(new StepExporter(store, edits).export({ schema: 'IFC4', timeStamp: '2020-01-01T00:00:00' }).content);
     const records = new Map(text.split('\n').flatMap(line => {
       const id = /^#\d+/.exec(line)?.[0], record = id && readStepSlots(line);
       return id && record ? [[id, { ...record, text: line.slice(id.length + 1, -1) }] as const] : [];
@@ -114,7 +114,7 @@ it.each([false, true])('keeps the renamed records when HasPropertySets lists onl
     members: [SPAN, ...(edited ? [] : ["IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('new'),$)"])].sort() });
 });
 
-it('refuses a replayed rename when the same id and name belong to another set (#15377)', async () => {
+it('rebinds a replayed rename when the same id and name belong to another set (#15377)', async () => {
   const { view } = await open(WALL);
   view.renameProperty([WALL], { psetName: 'P', propName: 'Range' }, { psetName: 'X', propName: 'Limits' });
   view.deletePropertySet(WALL, 'P');
@@ -123,6 +123,9 @@ it('refuses a replayed rename when the same id and name belong to another set (#
   const target = source(WALL).replace('#41,#42', '#41,#40')
     .replace('#42=' + RANGE, `#40=${RANGE};\n#42=${RANGE.replace('9.', '99.')};\n#39=IFCPROPERTYSET('0other0000000000000001',$,'Other',$,(#42))`);
   const replay = await open(WALL, target);
+  // The original overlay still points at #42. Only importing onto the
+  // target may rebind that reference to its own Range member (#40).
+  expect(() => replay.saved(view)).toThrow(/Cannot recover source record for "X.Limits"/);
   replay.view.importMutations(view.exportMutations());
-  expect(replay.saved).toThrow(/Cannot recover source record for "X.Limits"/);
+  expect(replay.saved().X.members).toEqual([RANGE.replace("'Range'", "'Limits'")]);
 });

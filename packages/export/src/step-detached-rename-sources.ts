@@ -74,15 +74,17 @@ export function detachedRenameSources(
   const whole = new Map<string, DetachedSource>(), reusedNames = new Set<string>();
   for (const set of sets) {
     const from = set.renamedFrom;
-    // A rename masks the old name. Without the mask the name is one of a set attached later.
-    if (!from || view.isPropertySetDeleted?.(entityId, from) !== false) continue;
+    if (!from) continue;
+    const namesakes = [...byRecord.values()].filter(source => source.name === from);
+    // Replacing HasPropertySets can leave the mask in place even when the
+    // original set has been removed from the type's current list.
+    if (!namesakes.length && view.isPropertySetDeleted?.(entityId, from) !== false) continue;
     reusedNames.add(from);
     const moved = new Set<number>();
     for (const { name } of set.properties) {
       const origin = view.getPropertyMutation?.(entityId, set.name, name)?.renamedFrom;
       if (origin?.psetName === from && origin.sourceId !== undefined) moved.add(origin.sourceId);
     }
-    const namesakes = [...byRecord.values()].filter(source => source.name === from);
     const own = namesakes.filter(({ setId }) => {
       if (!moved.size) return true;
       try {

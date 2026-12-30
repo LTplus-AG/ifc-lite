@@ -76,16 +76,6 @@ export function collectDetachedSets(
     }));
     if (isTypeClass(pass.effective.typeOf(entityId))) {
       const ids = pass.typeOwnedPsetIdsByEntity.get(entityId) ?? getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective);
-      // A later HasPropertySets write can already have removed the renamed
-      // set. Recover its membership from this type's original references only.
-      if (property && groups.renamedOwners.has(entityId) && !pass.isOverlayCreated(entityId)) {
-        const original = getTypeOwnedHasPropertySetIds({ ...ctx, mutationView: null }, entityId, pass.effective);
-        for (const id of original) {
-          if (ids.includes(id) || !matches(id, change)) continue;
-          detachments.withholdTypeOwned(id, entityId);
-          note(id);
-        }
-      }
       const kept = ids.filter(id => {
         if (!matches(id, change)) return true;
         detachments.withholdTypeOwned(id, entityId);

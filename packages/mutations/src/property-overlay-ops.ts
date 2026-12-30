@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Property-set reads and writes for MutablePropertyView. */
-import { attached, isReadOnly, type DetachedSets } from './detached-sets.js';
+import { attached, isReadOnly, withSetRecordId, type DetachedSets } from './detached-sets.js';
 import { isBaseSetMasked, recordDeletedSetIds, type DeletedSetRecords } from './deleted-set-records.js';
 import { PropertyValueType, type Property, type PropertySet } from '@ifc-lite/data';
 import { editableMember } from './base-property-sets.js';
@@ -82,12 +82,12 @@ export function readPropertiesForEntity(
     );
 
     if (includeEmpty || mutatedProperties.length > 0) {
-      result.push({
+      result.push(withSetRecordId(pset, {
         name: pset.name,
         globalId: pset.globalId,
         properties: mutatedProperties,
         ...(pset.predefined ? { predefined: true as const } : {}),
-      });
+      }));
     }
   }
 

@@ -215,6 +215,7 @@ export function liveSetMembers(
   sourceBase: PropertySet[] | undefined,
   complexBudget?: ComplexPropertyBudget,
   renamed = false,
+  keptNamesakes?: ReadonlySet<string>,
 ): { base: PropertySet[] | undefined; live: LiveMembers; unwritable: ReadonlyMap<string, readonly UnwritableMember[]>; conflictLive: LiveMembers } {
   const live = new Map<string, LiveMember[]>();
   const conflictLive = new Map<string, LiveMember[]>();
@@ -238,8 +239,8 @@ export function liveSetMembers(
   }
   let base: PropertySet[] | undefined;
   for (const [setName, setIds] of sets) {
-    if (setIds.length > 1) {
-      // Conflicting set names disable same-set reuse, yet collect moved-member source records and deferred errors (#12585).
+    // Retained siblings also disable same-set reuse so delta validates moved members (#12585, #13362).
+    if (setIds.length > 1 || keptNamesakes?.has(setName)) {
       const conflictUnwritable: UnwritableMember[] = [];
       const conflictMembers: LiveMember[] = [];
       const seenConflictIds = new Set<number>();

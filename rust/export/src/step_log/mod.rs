@@ -80,6 +80,7 @@ mod replay;
 mod rounded;
 mod select_authored;
 mod select_named;
+mod set_rename;
 mod source;
 mod type_owned_quantities;
 mod type_owned_quantities_base;

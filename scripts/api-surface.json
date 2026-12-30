@@ -9066,6 +9066,8 @@
     "RenameHiddenIds: interface",
     "SelectionCriteria: interface",
     "SetOverlaySnapshot: type",
+    "SetRenameConflictError: class",
+    "SetRenameKind: type",
     "StoreEditor: class",
     "attributeKey: function",
     "buildMatchContext: function",
@@ -9076,7 +9078,9 @@
     "forgottenCreatedEntities: function",
     "generateChangeSetId: function",
     "generateMutationId: function",
+    "getPriorSetNames: function",
     "highestExistingExpressId: function",
+    "isRemoteApply: function",
     "iterateEffectiveEntityIds: function",
     "journalRewriteCount: function",
     "matchRowAgainstContext: function",
@@ -9103,7 +9107,8 @@
     "setEntityTypeNormalizer: function",
     "snapshotOverlay: function",
     "storeHasSourceEntity: function",
-    "undoRecordedMutationOperations: function"
+    "undoRecordedMutationOperations: function",
+    "withRemoteApply: function"
   ],
   "@ifc-lite/oauth-pkce": [
     "AuthorizationCallbackResult: interface",

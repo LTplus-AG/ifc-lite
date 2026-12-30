@@ -292,9 +292,9 @@ pub(crate) fn collect_quantity_sets(
             missing.insert(set.as_str());
         }
     }
-    if !missing.is_empty() {
-        // Recover the replay rows for writes that lost their last link (#15532).
-        in_file.extend(base.qsets(entity).into_iter().filter(|s| missing.contains(s.name.as_str())));
+    if !missing.is_empty() { in_file.extend(base.qsets(entity).into_iter().filter(|s| missing.contains(s.name.as_str()))); }
+    for set in in_file.iter_mut().filter(|s| s.source.is_some_and(|id| pass.overlay.migrated_qsets.contains(&(entity, id)))) {
+        if let Some(name) = set.source.and_then(|id| current_name(pass, id, element_quantity_name)).filter(|n| !n.is_empty()) { set.name = name; }
     }
     let mut sets = qsets_for(&pass.overlay, &in_file, entity);
     let mut sources = source_sets(pass, entity, rels, &sets);

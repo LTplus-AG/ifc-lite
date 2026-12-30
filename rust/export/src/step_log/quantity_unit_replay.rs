@@ -255,7 +255,7 @@ pub(super) fn apply_quantity_mutation(
 ) -> Result<(), String> {
     let e = m.entity_id;
     let sets: Vec<_> = base
-        .unit_qsets(e)
+        .unit_qsets(o, e)
         .into_iter()
         .filter(|s| !o.is_qset_deleted(e, &s.name, s.source))
         .collect();

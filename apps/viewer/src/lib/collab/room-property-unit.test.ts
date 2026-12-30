@@ -22,11 +22,12 @@ import type { CollabSession } from '@ifc-lite/collab';
 import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { StepExporter } from '@ifc-lite/export';
-import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { extractPropertiesOnDemand, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { modelEditTarget } from '@/store/slices/mutation-modelling-records.js';
 import { joiner, ownerShare, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { createModelMutationView } from '@/utils/model-mutation-view.js';
 import { entityForPath, registerStoreSlot } from './entity-paths.js';
 import { roomSlotPath, roomSlotRef } from './model-slot-ref.js';
 import { roomStepExportSource } from './room-step-export.js';
@@ -785,6 +786,48 @@ describe('shared room property unit preservation (#14996 A1)', () => {
       new StepExporter(lateSource.dataStore, lateSource.mutationView).export({ schema: 'IFC4', applyMutations: true, preserveSource: true }).content,
     );
     assert.match(widthLine(lateStep), /IFCREAL\(6\.5\),#31\);/);
+  });
+
+  it('keeps explicit IFCREAL and mm through a late edit under the old set name and journal replay (#15089, #15790)', async () => {
+    const { doc, ownerStore } = await seedRoom();
+    const owner = await startPeer(doc, ownerStore);
+    const live = state().getMutationView(owner.modelId)!;
+    live.setAttribute(60, 'Name', 'Renamed');
+
+    // The sender still knows Pset_Custom. Its explicit declaration overrides the
+    // file's IFCLENGTHMEASURE, even when the next wire value is a plain integer.
+    collab.setPropertyValue(doc, path(WALL), 'Pset_Custom', 'Width', {
+      type: 'IfcReal', value: 5, unit: 'mm', source: 'manual:explicit',
+    });
+    roomYjs.applyUpdate(owner.doc, roomYjs.encodeStateAsUpdate(doc));
+    const checkWidth = (view: MutablePropertyView, value: number) => {
+      const sets = view.getForEntity(owner.wallId);
+      assert.equal(sets.some(set => set.name === 'Pset_Custom'), false);
+      const widths = sets.filter(set => set.name === 'Renamed')
+        .flatMap(set => set.properties.filter(prop => prop.name === 'Width'));
+      assert.equal(widths.length, 1);
+      assert.equal(widths[0].value, value);
+      assert.equal(widths[0].dataType?.toUpperCase(), 'IFCREAL');
+      assert.equal(widths[0].unit, 'mm');
+    };
+    checkWidth(live, 5);
+    collab.setPropertyValue(doc, path(WALL), 'Pset_Custom', 'Width', {
+      type: 'IfcInteger', value: 7, unit: 'mm', source: 'manual',
+    });
+    roomYjs.applyUpdate(owner.doc, roomYjs.encodeStateAsUpdate(doc));
+
+    const fresh = await parse(STEP);
+    const replay = createModelMutationView(fresh, owner.modelId);
+    replay.importMutations(live.exportMutations());
+    for (const [store, view] of [[ownerStore, live], [fresh, replay]] as const) {
+      checkWidth(view, 7);
+      const exported = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true, preserveSource: true });
+      const text = new TextDecoder().decode(exported.content);
+      assert.match(widthLine(text), /IFCREAL\(7\.?\),#31\);/);
+      const sets = extractPropertiesOnDemand(await parse(text), owner.wallId);
+      assert.deepEqual(sets.map(set => set.name), ['Renamed']);
+      assert.equal(sets[0].properties.find(prop => prop.name === 'Width')?.value, 7);
+    }
   });
 
   it('preserves inherited explicit generic declaration provenance during connected participant STEP replay', async () => {

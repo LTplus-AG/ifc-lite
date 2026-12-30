@@ -47,6 +47,7 @@ export interface EntityOverlayStateRefs {
   forgottenCreatedEntities: Set<number>;
   forgottenEntityOverlay: Map<number, ForgottenEntityOverlay>;
   entityAliases: Map<number, number>;
+  priorSetNames: Map<number, Set<string>>;
   nextAllocatedId: number;
   mutationHistory: Mutation[];
   setPropertyMutation: (entityId: number, key: string, mutation: PropertyMutation) => void;
@@ -308,6 +309,7 @@ export function clearAllOverlayState(ctx: EntityOverlayStateRefs): void {
   ctx.forgottenCreatedEntities.clear();
   ctx.forgottenEntityOverlay.clear();
   ctx.entityAliases.clear();
+  ctx.priorSetNames.clear();
   ctx.replaceHistory([]);
   ctx.resetExpressIdAllocator(); // last: observers see the cleared history
 }

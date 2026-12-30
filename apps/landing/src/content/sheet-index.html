@@ -55,24 +55,19 @@
       </section>
     </div>
     <section id="results" class="results" aria-labelledby="results-h">
-      <h3 id="results-h">Viewer benchmarks</h3>
-      <p>Median total load time across {{viewer.runs}} runs of the production viewer on GitHub Actions, recorded {{viewer.recorded}}. The tests used headless Chrome with SwiftShader on Ubuntu.</p>
-      <ul>
-        <li>FZK-Haus ({{house.size}} MB, {{house.entities}} entities) loaded in <strong>{{house.load}} s</strong>.</li>
-        <li>Snowdon Towers structural model ({{tower.size}} MB, {{tower.entities}} entities) loaded in <strong>{{tower.load}} s</strong>.</li>
-      </ul>
-      <p><a href="/docs/guide/performance/#viewer-benchmark-reference">Performance guide</a> · <a href="https://github.com/LTplus-AG/ifc-lite/blob/main/tests/benchmark/baseline.json">Recorded measurements</a></p>
-      <h3 id="archive-h">Engine timing archive · {{bench.recorded}}</h3>
-      <p>These {{bench.models}} historical rows cover parsing and geometry in seconds. The runs used IFClite native {{bench.native}}, IFClite WebAssembly {{bench.wasm}} and {{bench.webifc}} on {{bench.hardware}}.</p>
-      <p>Product counts come from IFClite WebAssembly. The engines counted products differently and the native harness tallied only the first mesh per product. These timings cannot establish a speed ranking or predict viewer load time. <a href="https://github.com/louistrue/profiling/tree/3468366fdf4fc1f09d0bf32a4a5b7fa358c65b88">Measurement code</a></p>
-      <div class="scroll" tabindex="0" role="region" aria-labelledby="archive-h">
+      <h3 id="results-h">From file to first geometry</h3>
+      <p>The viewer draws geometry as it arrives. Here’s when the first part appeared and when the model finished loading in the same production viewer test.</p>
+      <div class="scroll" tabindex="0" role="region" aria-labelledby="results-h">
         <table>
-          <thead><tr><th scope="col">Model</th><th scope="col">MB</th><th scope="col">Products</th><th scope="col">IFClite native<br>10 threads</th><th scope="col">IFClite WebAssembly<br>1 thread</th><th scope="col">web-ifc<br>1 thread</th></tr></thead>
+          <thead><tr><th scope="col">Model</th><th scope="col">Size</th><th scope="col">Meshes</th><th scope="col">First geometry</th><th scope="col">Total load</th></tr></thead>
           <tbody>
-<!-- bench-rows -->
+            <tr><th scope="row">FZK-Haus</th><td>{{house.size}} MiB</td><td>{{house.meshes}}</td><td><strong>{{house.first}} ms</strong></td><td>{{house.load}} s</td></tr>
+            <tr><th scope="row">Snowdon Towers · structural</th><td>{{tower.size}} MiB</td><td>{{tower.meshes}}</td><td><strong>{{tower.first}} ms</strong></td><td>{{tower.load}} s</td></tr>
           </tbody>
         </table>
       </div>
+      <p>One run on GitHub Actions, {{viewer.recorded}}. Headless Chrome used SwiftShader on Ubuntu. Times vary by machine and model.</p>
+      <p><a href="{{viewer.source}}">View CI run at {{viewer.commit}}</a> · <a href="/docs/guide/performance/#viewer-benchmark-reference">How we measure</a></p>
     </section>
   </div>
   <section id="credits" class="credits" aria-labelledby="credits-h">

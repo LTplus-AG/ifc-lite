@@ -221,7 +221,6 @@ writes median result files to a temporary directory and lets
 #### Regenerate, check and review
 
 ```bash
-pnpm docs:generate          # stamps docs/guide/performance.md from baseline.json
 pnpm docs:check-generated   # must report every region up to date
 node --test scripts/update-benchmark-baseline.test.mjs scripts/check-benchmark-regression.test.mjs
 git diff --stat
@@ -229,17 +228,34 @@ git diff --stat
 
 Before opening the PR, check that:
 
-- only `tests/benchmark/baseline.json` and the `perf-numbers` region of
-  `docs/guide/performance.md` changed;
+- only `tests/benchmark/baseline.json` changed;
 - only the two CI entries changed, and each `environment` names the source and,
   for a median, the run count and date range;
 - `totalMeshes` and `entityCount` changes are explained by a code change, since
   they are correctness counts, not timings;
 - no number was typed or edited by hand.
 
-`perf-numbers` treats every entry that has an `environment` field as CI-recorded
-(`scripts/docs/generate-docs-sections.mjs:220-229`). Never give a locally
-recorded entry one.
+### Viewer measurements for publication
+
+The landing page and performance guide share `apps/landing/viewer-ci.json`.
+Use Python 3 and authenticated GitHub CLI access to Actions artifacts.
+Before a release, fetch main and check for a newer successful viewer run.
+
+```bash
+git fetch origin main
+python3 scripts/docs/refresh-viewer-ci.py --check
+```
+
+If the snapshot differs, run the script without `--check`, then run
+`pnpm docs:generate` and `pnpm docs:check-generated`. Review the JSON and
+the guide together before publishing. A failed verification blocks refresh.
+Never fill a missing measurement from a regression baseline or a previous run.
+
+The importer checks the attempt, artifact digest, fixture manifest and
+production environment. Both models must have rendered with the expected
+mesh counts. First geometry and total load are elapsed times from load start,
+not additive phases. A single run describes that build on the CI runner.
+Use matched repeated measurements for comparative claims.
 
 ### Local reference runs
 
@@ -284,14 +300,11 @@ pnpm benchmark:check
 `pnpm benchmark:baseline` builds and runs the benchmark but writes no baseline
 (`package.json:124`).
 
-## Landing page comparison data
+## Archived engine comparison
 
-The table on ifclite.dev is a different dataset from `baseline.json`: it
-compares engines, not viewer loads. `pnpm docs:generate` stamps
-`apps/landing/src/content/bench-rows.html` from `apps/landing/bench-data.json`
-(`scripts/docs/generate-docs-sections.mjs:238-253`), and
-`apps/landing/src/content/facts.ts:50-80` derives the prose figures from the
-same file.
+`apps/landing/bench-data.json` and its generated rows are retained for research.
+They are excluded from the public viewer results. The historical engines
+counted products differently, so the timings cannot establish a speed ranking.
 
 The measuring harness is **not in this repository**. `bench-data.json` names it
 in `meta.methodology`: `louistrue/profiling`, branch

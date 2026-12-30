@@ -7,6 +7,7 @@
  * Every number the page states, read from the repository when the page is built.
  * A missing source or a changed format throws: a build that cannot prove a number must not ship it.
  */
+import { viewerFacts } from '../../../../scripts/docs/viewer-ci.mjs';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,60 +32,6 @@ interface Terrace {
   file: { schema: string; bytes: number; entities: number };
   totals: { byType: Record<string, number>; spaces: number };
   elements: { type: string; properties: { set: string; name: string; value: string }[] }[];
-}
-
-const day = (iso: string): string => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-
-interface ViewerRun {
-  timestamp: string;
-  environment?: string;
-  metrics: { totalWallClockMs: number; fileSizeMB: number; entityCount: number };
-}
-
-/** Only pair the two standard viewer fixtures measured in the same CI cohort. */
-function viewerFacts(baseline: Record<string, ViewerRun>): Record<string, string> {
-  const house = baseline['AC20-FZK-Haus.ifc'];
-  const tower = baseline['01_Snowdon_Towers_Sample_Structural(1).ifc'];
-  const env = house?.environment;
-  const valid = (stamp: string) => typeof stamp === 'string' && Number.isFinite(Date.parse(stamp))
-    && new Date(stamp).toISOString().slice(0, 10) === stamp.slice(0, 10);
-  if (!env || !tower || env !== tower.environment || !valid(house.timestamp) || !valid(tower.timestamp)
-    || day(house.timestamp) !== day(tower.timestamp)) {
-    throw new Error('[facts] expected matching viewer CI dates and environments');
-  }
-  const runs = found(env, /^github-actions ubuntu-latest, viewer-benchmark-ci \(headless Chrome, SwiftShader ANGLE\), production build; per-metric median of ([1-9]\d*) main push runs, /, 'viewer CI sample count');
-  for (const { metrics: m } of [house, tower]) {
-    if (![m.totalWallClockMs, m.fileSizeMB, m.entityCount].every(n => Number.isFinite(n) && n > 0)) {
-      throw new Error('[facts] invalid viewer measurement');
-    }
-  }
-  const scale = Math.max(house.metrics.totalWallClockMs, tower.metrics.totalWallClockMs);
-  const model = (key: string, { metrics: m }: ViewerRun) => ({
-    [key + '.load']: (m.totalWallClockMs / 1000).toFixed(1),
-    [key + '.share']: ((m.totalWallClockMs / scale) * 100).toFixed(1) + '%',
-    [key + '.size']: m.fileSizeMB.toFixed(1),
-    [key + '.entities']: thousands(m.entityCount),
-  });
-  return {
-    'viewer.runs': runs, 'viewer.recorded': day(house.timestamp),
-    ...model('house', house), ...model('tower', tower),
-  };
-}
-
-function benchFacts(baseline: Record<string, ViewerRun>): Record<string, string> {
-  const { meta, models } = json<{
-    meta: { recorded: string; hardware: string; engines: Record<string, string> };
-    models: unknown[];
-  }>('apps', 'landing', 'bench-data.json');
-  return {
-    ...viewerFacts(baseline),
-    'bench.models': String(models.length),
-    'bench.hardware': meta.hardware,
-    'bench.recorded': day(meta.recorded),
-    'bench.native': found(meta.engines.ifclite_native, /ifc-lite-processing (\d+\.\d+\.\d+)/, 'native version'),
-    'bench.wasm': found(meta.engines.ifclite_wasm, /@ifc-lite\/wasm (\d+\.\d+\.\d+)/, 'WASM version'),
-    'bench.webifc': meta.engines.webifc.replace(/ \(.*\)/, ''),
-  };
 }
 
 function packageFacts(): Record<string, string> {
@@ -153,7 +100,8 @@ function terraceFacts(): Record<string, string> {
 }
 
 export const facts = (
-  baseline: Record<string, ViewerRun> = json('tests', 'benchmark', 'baseline.json'),
+  snapshot: unknown = json('apps', 'landing', 'viewer-ci.json'),
 ): Record<string, string> => ({
-  ...benchFacts(baseline), ...packageFacts(), ...schemaFacts(), ...engineFacts(), ...terraceFacts(),
+  ...viewerFacts(snapshot),
+  ...packageFacts(), ...schemaFacts(), ...engineFacts(), ...terraceFacts(),
 });

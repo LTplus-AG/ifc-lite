@@ -208,10 +208,10 @@ fn ti_dot(a: [f64; 3], b: [f64; 3]) -> f64 {
 /// Z-normal slab at the floor rather than opening it to ~2.4 mm and welding
 /// genuinely separate faces. The band stays THREE orders below the smallest real feature
 /// edge (~0.2 m). A poke-through cap fails the slab test (its far vertices sit
-/// midway through the host, far from the surface) so it can never qualify; a
-/// sub-band-sized transversal micro-sliver CAN now qualify, but its entire
-/// geometric effect is below the import-noise floor by construction, and the
-/// coplanar overlay's degenerate-projection guards (`w0 == Zero`) handle it.
+/// midway through the host, far from the surface), and transversal slivers
+/// (planes more than 45° apart) are rejected by `coincident_planes` so an
+/// elongated sliver hugging a perpendicular wall takes the exact transversal
+/// segment path instead of `TriTri::Coplanar` (#14980).
 pub(super) fn near_coplanar(t1: &[[f64; 3]; 3], t2: &[[f64; 3]; 3], band: &NearBand) -> bool {
     let (n1, n2) = (plane_normal(t1), plane_normal(t2));
     let (nn1, nn2) = (ti_dot(n1, n1), ti_dot(n2, n2));

@@ -7,7 +7,7 @@
 use super::solid_boolean::{cross3, dot3, sub3};
 use super::Tri;
 use crate::mesh::Mesh;
-use rustc_hash::FxHashSet;
+use rustc_hash::FxHashMap;
 
 /// f32-near-coplanar reconciliation snap grid, in the CALLER's unit — NOT
 /// metres (#2684): 15 µm on the METRE path (`router/voids`), 15 nm on the
@@ -40,7 +40,9 @@ pub(crate) fn snap(c: f64) -> f64 {
 
 #[inline]
 fn fine_snap(c: f64) -> f64 {
-    if c.abs() >= FINE_LIMIT {
+    if c == 0.0 {
+        0.0
+    } else if c.abs() >= FINE_LIMIT {
         c
     } else {
         (c * FINE_SCALE).round() / FINE_SCALE
@@ -99,8 +101,8 @@ fn tri_folded_or_flattened(raw: &Tri, cur: &Tri) -> bool {
 }
 
 /// Promote vertices of snap-folded or snap-flattened triangles to `FINE_SCALE`
-/// consistently by canonical raw position key, iterating to a fixpoint so
-/// un-snapping one corner cannot fold a neighbor (#14980).
+/// consistently by canonical raw position key using a position-to-incident
+/// triangle worklist so cascaded promotions stay O(T) (#14980).
 #[cold]
 #[inline(never)]
 fn repair_snap_folds(m: &Mesh, scale: f64, tris: &mut [Tri]) {
@@ -115,25 +117,36 @@ fn repair_snap_folds(m: &Mesh, scale: f64, tris: &mut [Tri]) {
             ])
         })
         .collect();
-    let mut promoted: FxHashSet<[u64; 3]> = FxHashSet::default();
-    loop {
-        let mut added = false;
-        for (raw, cur) in raw_tris.iter().zip(tris.iter()) {
-            if tri_folded_or_flattened(raw, cur) {
-                for &p in raw {
-                    if promoted.insert(pos_key(p)) {
-                        added = true;
-                    }
-                }
-            }
+    let mut incidents: FxHashMap<[u64; 3], Vec<(usize, u8)>> = FxHashMap::default();
+    let mut queue: Vec<usize> = Vec::new();
+    let mut in_queue = vec![false; tris.len()];
+    for (ti, (raw, cur)) in raw_tris.iter().zip(tris.iter()).enumerate() {
+        for (k, &p) in raw.iter().enumerate() {
+            incidents.entry(pos_key(p)).or_default().push((ti, k as u8));
         }
-        if !added {
-            break;
+        if tri_folded_or_flattened(raw, cur) {
+            in_queue[ti] = true;
+            queue.push(ti);
         }
-        for (raw, cur) in raw_tris.iter().zip(tris.iter_mut()) {
-            for (raw_pt, cur_pt) in raw.iter().zip(cur.iter_mut()) {
-                if promoted.contains(&pos_key(*raw_pt)) {
-                    *cur_pt = raw_pt.map(fine_snap);
+    }
+    let mut head = 0usize;
+    while head < queue.len() {
+        let ti = queue[head];
+        head += 1;
+        in_queue[ti] = false;
+        if !tri_folded_or_flattened(&raw_tris[ti], &tris[ti]) {
+            continue;
+        }
+        for &p in &raw_tris[ti] {
+            let Some(uses) = incidents.remove(&pos_key(p)) else {
+                continue;
+            };
+            let fine = p.map(fine_snap);
+            for (adj_ti, corner) in uses {
+                tris[adj_ti][usize::from(corner)] = fine;
+                if !in_queue[adj_ti] {
+                    in_queue[adj_ti] = true;
+                    queue.push(adj_ti);
                 }
             }
         }

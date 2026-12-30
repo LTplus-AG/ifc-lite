@@ -1149,3 +1149,65 @@ fn issue_14980_mesh_to_tris_prevents_snap_grid_sliver_fold() {
         }
     }
 }
+
+/// #14980: a fan cascade where promoting `P_i` flips the adjacent fan triangle
+/// `(O, P_i, P_{i+1})` one wave at a time must converge in linear work with
+/// every triangle keeping its original orientation and shared fan edges paired.
+#[test]
+fn issue_14980_mesh_to_tris_fan_cascade_resolves_all_waves() {
+    use std::collections::HashMap;
+
+    const FAN_TRIS: usize = 2048;
+    let g = SNAP_GRID as f32;
+    let o = [0.0_f32, 0.0, 0.0];
+    let s = [2.0 * g, (7.0 / 16.0) * g, 0.0];
+    let pt = |i: usize| [i as f32 * g, 0.75 * g, 0.0];
+
+    let mut mesh = Mesh::new();
+    let mut raw_signs = Vec::with_capacity(FAN_TRIS + 1);
+    let mut push_tri = |tri: [[f32; 3]; 3]| {
+        let base = (mesh.positions.len() / 3) as u32;
+        for p in tri {
+            mesh.positions.extend_from_slice(&p);
+            mesh.normals.extend_from_slice(&[0.0, 0.0, -1.0]);
+        }
+        mesh.indices.extend_from_slice(&[base, base + 1, base + 2]);
+        let r = tri.map(|p| p.map(f64::from));
+        let nz = (r[1][0] - r[0][0]) * (r[2][1] - r[0][1])
+            - (r[1][1] - r[0][1]) * (r[2][0] - r[0][0]);
+        raw_signs.push(nz);
+    };
+    push_tri([o, s, pt(4)]);
+    for i in 4..4 + FAN_TRIS {
+        push_tri([o, pt(i), pt(i + 1)]);
+    }
+
+    let tris = mesh_to_tris(&mesh);
+    assert_eq!(tris.len(), FAN_TRIS + 1);
+    for (idx, (t, raw_nz)) in tris.iter().zip(raw_signs.iter()).enumerate() {
+        let cur_nz = (t[1][0] - t[0][0]) * (t[2][1] - t[0][1])
+            - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0]);
+        assert!(
+            raw_nz * cur_nz > 0.0,
+            "fan triangle {idx} folded: raw_nz={raw_nz}, cur_nz={cur_nz}"
+        );
+    }
+
+    // Shared fan spokes `(O, P_i)` for `i = 4..4+FAN_TRIS` must stay bit-paired.
+    let key = |p: [f64; 3]| p.map(|x| if x == 0.0 { 0 } else { x.to_bits() });
+    let mut uses: HashMap<([u64; 3], [u64; 3]), usize> = HashMap::new();
+    for t in &tris {
+        for k in 0..3 {
+            *uses.entry((key(t[k]), key(t[(k + 1) % 3]))).or_insert(0) += 1;
+        }
+    }
+    let ko = key(tris[0][0]);
+    for tri in &tris[1..] {
+        let kp = key(tri[1]);
+        assert_eq!(
+            (uses.get(&(ko, kp)).copied().unwrap_or(0), uses.get(&(kp, ko)).copied().unwrap_or(0)),
+            (1, 1),
+            "shared fan spoke must remain bit-identically paired"
+        );
+    }
+}

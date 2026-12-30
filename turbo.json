@@ -160,7 +160,8 @@
         "SKIP_WASM_PAYLOADS",
         "DEBUG_GEOMETRY",
         "RUSTC_WRAPPER",
-        "IFC_LITE_REQUIRE_FRESH_WASM"
+        "IFC_LITE_REQUIRE_FRESH_WASM",
+        "IFC_LITE_REQUIRE_WASM_RUNTIME"
       ]
     },
     "@ifc-lite/ifcx#build": {
@@ -210,7 +211,8 @@
       ],
       "env": [
         "RUSTC_WRAPPER",
-        "IFC_LITE_REQUIRE_FRESH_WASM"
+        "IFC_LITE_REQUIRE_FRESH_WASM",
+        "IFC_LITE_REQUIRE_WASM_RUNTIME"
       ]
     },
     "typecheck": {

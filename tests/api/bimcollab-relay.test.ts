@@ -380,9 +380,21 @@ test('BIMcollab relay: index paginates by DataTables recordsFiltered, maps HTML 
   assert.equal(htmlResp.status, 401);
   assert.equal((await htmlResp.json()).error, 'unauthorized');
 
-  // 204 No Content on an empty location returns an empty index.
+  // 204 No Content on an empty location returns an empty index only on the first page.
   const noContent = fixture(() => new Response(null, { status: 204 }));
   const noContentResp = await noContent.handler(request('space/test/index?locationId=2'));
   assert.equal(noContentResp.status, 200);
   assert.deepEqual(await noContentResp.json(), { records: [], incomplete: false });
+
+  // 204 on a subsequent page (start > 0) after page 1 declared more records must fail closed with 502.
+  const truncatedByNoContent = fixture((_url, init) => {
+    const start = JSON.parse(String(init.body)).start as number;
+    if (start === 0) {
+      return Response.json({ recordsTotal: 501, recordsFiltered: 501, data: Array.from({ length: 500 }, (_, i) => document(i)) });
+    }
+    return new Response(null, { status: 204 });
+  });
+  const truncatedByNoContentResp = await truncatedByNoContent.handler(request('space/test/index?locationId=2'));
+  assert.equal(truncatedByNoContentResp.status, 502);
+  assert.equal(truncatedByNoContent.calls.length, 2);
 });

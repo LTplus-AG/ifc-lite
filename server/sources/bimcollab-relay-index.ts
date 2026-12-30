@@ -93,7 +93,10 @@ export async function readIndex(
       await response.body?.cancel();
       return { status: 401, body: { error: 'unauthorized' } };
     }
-    if (response.status === 204) break;
+    if (response.status === 204) {
+      if (start === 0) break;
+      throw new Error('Incomplete index page');
+    }
     // Detect truncation rather than interpreting a partial page as success.
     const pageText = await readLimitedText(response, INDEX_PAGE_MAX_BYTES + 1);
     if (new TextEncoder().encode(pageText).length > INDEX_PAGE_MAX_BYTES) throw new Error('Index page too large');

@@ -56,6 +56,32 @@ fn run(source: &str, mutations_json: &str) -> String {
     out
 }
 
+// These fixtures have no quoted references or owner histories.
+fn references(line: &str) -> Vec<u32> {
+    line.split_once('=').unwrap().1.split('#').skip(1)
+        .map(|r| r.split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap())
+        .collect()
+}
+
+fn record(out: &str, id: u32) -> &str {
+    let key = format!("#{id}=");
+    out.lines().find(|line| line.starts_with(&key)).unwrap()
+}
+
+fn attached_sets(out: &str, owner: u32) -> Vec<u32> {
+    if owner == 3 {
+        return references(record(out, owner));
+    }
+    out.lines()
+        .filter(|line| line.contains("=IFCRELDEFINESBYPROPERTIES("))
+        .filter_map(|line| {
+            let mut refs = references(line);
+            let set = refs.pop()?;
+            refs.contains(&owner).then_some(set)
+        })
+        .collect()
+}
+
 #[test]
 fn property_and_quantity_edits_survive_set_rename_by_name_and_position() {
     let src = source_model();
@@ -77,10 +103,18 @@ fn property_and_quantity_edits_survive_set_rename_by_name_and_position() {
                    {p_rename},{q_rename}"#
             ),
         );
-        assert!(out.contains("'RenamedP'"), "renamed property set missing:\n{out}");
-        assert!(out.contains("IFCPROPERTYSINGLEVALUE('N',$,IFCLABEL('z'),$)"), "edited property lost after rename:\n{out}");
-        assert!(out.contains("'RenamedQ'"), "renamed quantity set missing:\n{out}");
-        assert!(out.contains("IFCQUANTITYLENGTH('L',$,$,7.,$)"), "edited quantity lost after rename:\n{out}");
+        let attached = attached_sets(&out, 1);
+        for (kind, name, old, member) in [
+            ("IFCPROPERTYSET", "RenamedP", "P", "IFCPROPERTYSINGLEVALUE('N',$,IFCLABEL('z'),$)"),
+            ("IFCELEMENTQUANTITY", "RenamedQ", "Q", "IFCQUANTITYLENGTH('L',$,$,7.,$)"),
+        ] {
+            let sets: Vec<_> = attached.iter().map(|id| record(&out, *id))
+                .filter(|s| s.contains(&format!("={kind}("))).collect();
+            assert!(!sets.iter().any(|s| s.contains(&format!(",'{old}',"))), "{out}");
+            let renamed: Vec<_> = sets.iter().filter(|s| s.contains(&format!(",'{name}',"))).collect();
+            assert_eq!(renamed.len(), 1, "{out}");
+            assert!(references(renamed[0]).iter().any(|id| record(&out, *id).contains(member)), "{out}");
+        }
     }
 }
 
@@ -148,44 +182,51 @@ fn shared_occurrence_and_type_owned_sets_carry_edits_across_renames() {
     );
     // Follow the links, since the right values on the wrong walls would also
     // leave all three labels in the exported text.
-    let references = |line: &str| -> Vec<u32> {
-        line.split_once('=')
-            .unwrap().1.split('#').skip(1)
-            .map(|r| r.split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap())
-            .collect()
-    };
-    let record = |id: u32| {
-        let key = format!("#{id}=");
-        out.lines().find(|line| line.starts_with(&key)).unwrap()
-    };
     for (owner, expected) in [(1, "w1"), (2, "w2"), (3, "wt")] {
-        let attached = if owner == 3 {
-            references(record(owner))
-        } else {
-            out.lines()
-                .filter(|line| line.contains("=IFCRELDEFINESBYPROPERTIES("))
-                .filter_map(|line| {
-                    let mut refs = references(line);
-                    let set = refs.pop()?;
-                    refs.contains(&owner).then_some(set)
-                })
-                .collect()
-        };
-        let shared: Vec<_> = attached.iter().map(|id| record(*id))
+        let attached = attached_sets(&out, owner);
+        let shared: Vec<_> = attached.iter().map(|id| record(&out, *id))
             .filter(|line| line.contains("=IFCPROPERTYSET(") && line.contains(",'SharedP',"))
             .collect();
         assert_eq!(shared.len(), 1, "SharedP for #{owner}: {out}");
         let value = format!("=IFCPROPERTYSINGLEVALUE('N',$,IFCLABEL('{expected}'),");
-        assert!(references(shared[0]).iter().any(|id| record(*id).contains(&value)), "{out}");
+        assert!(references(shared[0]).iter().any(|id| record(&out, *id).contains(&value)), "{out}");
         if owner == 3 {
-            let tq = attached.iter().map(|id| record(*id))
+            let tq = attached.iter().map(|id| record(&out, *id))
                 .find(|line| line.contains("=IFCELEMENTQUANTITY(") && line.contains(",'RenamedTQ',"))
                 .expect("type owns its renamed quantity set");
-            assert!(references(tq).iter().any(|id| record(*id).contains("IFCQUANTITYLENGTH('TL',$,$,44.,$)")), "{out}");
+            assert!(references(tq).iter().any(|id| record(&out, *id).contains("IFCQUANTITYLENGTH('TL',$,$,44.,$)")), "{out}");
         }
     }
     assert!(!out.contains(GUID_TQ1), "replaced type-owned quantity set #19 must be withheld:\n{out}");
     let _ = (GUID_P1, GUID_Q1);
+}
+
+#[test]
+fn type_sibling_reusing_the_same_quantity_address_keeps_both_edits_15089() {
+    let src = source_model()
+        .replace("(#11,#19)", "(#11,#19,#17)")
+        .replace("'m2',(#113)", "'m2',(#113,#114)")
+        .replace("#115=", "#114=IFCQUANTITYLENGTH('TL',$,$,2.,$);\n#115=");
+    let out = run(
+        &src,
+        r#"{"type":"UPDATE_QUANTITY","entityId":3,"psetName":"TQ","propName":"TL","newValue":44,"quantityType":0},
+           {"type":"CREATE_QUANTITY","entityId":3,"psetName":"TQ","propName":"Extra","newValue":8,"quantityType":0},
+           {"type":"UPDATE_ATTRIBUTE","entityId":19,"attributeName":"Name","newValue":"After"},
+           {"type":"UPDATE_ATTRIBUTE","entityId":17,"attributeName":"Name","newValue":"TQ"},
+           {"type":"UPDATE_QUANTITY","entityId":3,"psetName":"TQ","propName":"TL","newValue":11,"quantityType":0}"#,
+    );
+    let sets: Vec<_> = attached_sets(&out, 3).into_iter().map(|id| record(&out, id))
+        .filter(|line| line.contains("=IFCELEMENTQUANTITY(")).collect();
+    assert_eq!(sets.len(), 2, "{out}");
+    for (name, expected) in [("After", [("TL", 44), ("Extra", 8)]), ("TQ", [("TL", 11), ("W", 7)])] {
+        let set = sets.iter().find(|s| s.contains(&format!(",'{name}',"))).expect("attached type set");
+        let members = references(set);
+        assert_eq!(members.len(), 2, "{out}");
+        for (member, value) in expected {
+            let atom = format!("=IFCQUANTITYLENGTH('{member}',$,$,{value}.,$)");
+            assert!(members.iter().any(|id| record(&out, *id).contains(&atom)), "{out}");
+        }
+    }
 }
 
 #[test]

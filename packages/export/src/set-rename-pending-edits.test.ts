@@ -354,6 +354,17 @@ describe('#15089 renaming a set keeps pending edits', () => {
     expect(qsets(s)).toContain('Q{KeepQ=3,L=9}');
   });
 
+  it('refuses a return to the retained address when a live sibling has claimed its member', async () => {
+    const s = await open(MODEL.replace("'SharedQ',$,$,2.", "'L',$,$,2."));
+    s.view.setQuantityExtractor(id => extractQuantitiesOnDemand(s.store, id));
+    s.view.setQuantity(WALL1, 'RQ', 'L', 9, QuantityType.Length);
+    s.view.setAttribute(Q2, 'Name', 'Mid');
+    s.view.setAttribute(Q1, 'Name', 'RQ');
+    expect(() => s.view.setAttribute(Q2, 'Name', 'RQ')).toThrow(/"Mid" to "RQ".*already has "L"/);
+    expect(s.view.getAttributeMutationsForEntity(Q2)).toContainEqual({ name: 'Name', value: 'Mid' });
+    expect(s.view.getQuantityMutation(WALL1, 'RQ', 'L')?.value).toBe(9);
+  });
+
   const twoTypeSets = MODEL.replace('(#11,#19)', '(#11,#19,#17)');
 
   it('routes an edit to its native member among type-owned namesakes and new members to the first set', async () => {
@@ -375,15 +386,18 @@ describe('#15089 renaming a set keeps pending edits', () => {
     expect(qsets(await open(save(s)), WALL_TYPE)).toEqual(['After{TL=20}']);
   });
 
-  it('restores a sibling taking the old name and keeps its later independent edit', async () => {
+  it.each([
+    ['W', 'TQ{TL=2,W=11}'],
+    ['TL', 'TQ{TL=11,W=7}'],
+  ])('keeps both type owners when the sibling reuses the name and edits %s', async (member, sibling) => {
     const s = await open(twoTypeSets.replace("'SharedQ',$,$,2.", "'TL',$,$,2."), false);
     s.view.setQuantity(WALL_TYPE, 'TQ', 'TL', 44, QuantityType.Length);
     s.view.setQuantity(WALL_TYPE, 'TQ', 'Extra', 8, QuantityType.Length);
     s.view.setAttribute(TQ1, 'Name', 'After');
     s.view.setAttribute(Q2, 'Name', 'TQ');
-    s.view.setQuantity(WALL_TYPE, 'TQ', 'W', 11, QuantityType.Length);
+    s.view.setQuantity(WALL_TYPE, 'TQ', member, 11, QuantityType.Length);
     const reopened = await open(save(s));
-    expect(qsets(reopened, WALL_TYPE)).toEqual(['After{Extra=8,TL=44}', 'TQ{TL=2,W=11}']);
+    expect(qsets(reopened, WALL_TYPE)).toEqual(['After{Extra=8,TL=44}', sibling]);
   });
 
   it('preserves the moved property unit and keeps the reused name attached to the sibling', async () => {

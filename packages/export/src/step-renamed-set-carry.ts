@@ -66,16 +66,18 @@ export function carryRenamedTypeQuantityEdits(
   if (!prior.size) return projected;
   const aliases = new Set([...prior.values()].flatMap(names => [...names]));
 
-  // The overlay contains the effective values. Use the journal only for the
-  // identity at write time and ordering between different overlay addresses.
+  // A file-only reader has one overlay slot per address. Keep the last
+  // write per native owner too, since a sibling can reuse that exact slot.
   const namesAtWrite = new Map(fileNames);
   const address = (set: string, name: string) => JSON.stringify([set, name]);
-  const history = new Map<string, { owner?: QuantitySet; order: number }>();
+  type Write = { owner?: QuantitySet; order: number; edit: QuantityMutation };
+  const history = new Map<string, Map<QuantitySet | undefined, Write>>();
   function ownerOf(setName: string, name: string, names?: Map<QuantitySet, string>) {
     const matches = ownBase.filter(s => (names ? names.get(s) : s.name) === setName);
     return matches.find(s => names ? fileMembers.get(s)?.has(name) : s.quantities.some(q => q.name === name)) ?? matches[0];
   }
   for (const [order, row] of (view.getMutations?.() ?? []).entries()) {
+    if (row.undone) continue;
     const set = byId.get(row.entityId);
     if (set && ((row.type === 'UPDATE_ATTRIBUTE' && row.attributeName === 'Name')
       || (row.type === 'UPDATE_POSITIONAL_ATTRIBUTE' && row.attributeName === '@2'))) {
@@ -83,12 +85,27 @@ export function carryRenamedTypeQuantityEdits(
     }
     const oldName = row.psetName;
     if (row.entityId !== entityId || oldName === undefined || !aliases.has(oldName) || !row.type.endsWith('_QUANTITY')) continue;
-    const record = (name: string) => history.set(address(oldName, name), { owner: ownerOf(oldName, name, namesAtWrite), order });
-    if (row.propName) record(row.propName);
-    else if (row.type === 'CREATE_QUANTITY') {
+    const record = (name: string, edit: QuantityMutation) => {
+      const key = address(oldName, name);
+      const owner = ownerOf(oldName, name, namesAtWrite);
+      let writes = history.get(key);
+      if (!writes) history.set(key, writes = new Map());
+      // Iteration order identifies the owner of the live overlay slot.
+      writes.delete(owner);
+      writes.set(owner, { owner, order, edit });
+    };
+    if (row.propName) {
+      if (row.type === 'DELETE_QUANTITY') record(row.propName, { operation: 'DELETE' });
+      else if (typeof row.newValue === 'number') record(row.propName, {
+        operation: 'SET', value: row.newValue, quantityType: row.quantityType,
+        unit: row.unitFromFile ? undefined : row.unit, unitRemoved: row.unitRemoved, unitSiScale: row.unitSiScale,
+      });
+    } else if (row.type === 'CREATE_QUANTITY') {
       const members: unknown = row.newValue;
       if (Array.isArray(members)) for (const member of members) {
-        if (typeof member?.name === 'string') record(member.name);
+        if (typeof member?.name === 'string' && typeof member.value === 'number') {
+          record(member.name, { operation: 'SET', value: member.value, quantityType: member.quantityType, unit: member.unit });
+        }
       }
     }
   }
@@ -96,8 +113,17 @@ export function carryRenamedTypeQuantityEdits(
   const result = projected.map(set => ({ ...set, quantities: [...set.quantities] }));
   const projection = (base: QuantitySet) => result.find(s => base.globalId ? s.globalId === base.globalId : s.name === base.name);
   const consumed = new Map<string, Set<string>>();
-  type Candidate = { oldName: string; mut: Readonly<QuantityMutation>; order?: number };
+  type Candidate = { oldName: string; mut: Readonly<QuantityMutation>; order?: number; displaced?: boolean };
   const moves = new Map<QuantitySet, Map<string, Candidate[]>>();
+  function plan(base: QuantitySet | undefined, name: string, row: Candidate): void {
+    if (!base || !prior.get(base)?.has(row.oldName) || !projection(base)) return;
+    if (view.getQuantityMutation?.(entityId, base.name, name)) return;
+    let members = moves.get(base);
+    if (!members) moves.set(base, members = new Map());
+    const rows = members.get(name) ?? [];
+    rows.push(row);
+    members.set(name, rows);
+  }
   const seen = new Set<string>();
   function remember(oldName: string, name: string): void {
     if (!aliases.has(oldName)) return;
@@ -106,16 +132,14 @@ export function carryRenamedTypeQuantityEdits(
     seen.add(key);
     const mut = view.getQuantityMutation?.(entityId, oldName, name);
     if (!mut || mut.setRenameSources?.length) return;
-    const write = history.get(key);
+    const writes = [...history.get(key)?.values() ?? []];
+    const write = writes.pop();
+    for (const previous of writes) {
+      plan(previous.owner, name, { oldName, mut: previous.edit, order: previous.order, displaced: true });
+    }
     const base = write ? write.owner : ownerOf(oldName, name, fileNames)
       ?? [...prior].find(([, names]) => names.has(oldName))?.[0];
-    if (!base || !prior.get(base)?.has(oldName) || !projection(base)) return;
-    if (view.getQuantityMutation?.(entityId, base.name, name)) return;
-    let members = moves.get(base);
-    if (!members) moves.set(base, members = new Map());
-    const rows = members.get(name) ?? [];
-    rows.push({ oldName, mut, order: write?.order });
-    members.set(name, rows);
+    plan(base, name, { oldName, mut, order: write?.order });
   }
   for (const change of view.getEffectiveChanges?.() ?? []) {
     if (change.entityId === entityId && change.kind === 'quantity' && change.setName !== undefined && change.name) {
@@ -155,7 +179,9 @@ export function carryRenamedTypeQuantityEdits(
     } else continue;
     mark(target, name, mut);
     qsetNames.add(base.name);
-    for (const { oldName } of rows) {
+    for (const { oldName, displaced } of rows) {
+      // A later owner now occupies this slot. Its projection is intentional.
+      if (displaced) continue;
       let moved = consumed.get(oldName);
       if (!moved) consumed.set(oldName, moved = new Set());
       moved.add(name);

@@ -264,7 +264,9 @@ function hasMemberConflict(
     if (ctx.propertyMutations.has(destKey)) return true;
     if (ctx.newPsets.get(ownerId)?.get(newName)?.properties.some(p => p.name === memberName)) return true;
   } else {
-    if (ctx.quantityMutations.has(destKey)) return true;
+    // A file-only reader can retain this very edit at the destination.
+    // The live sibling checks above still apply when returning to that key.
+    if (destKey !== entry.key && ctx.quantityMutations.has(destKey)) return true;
     if (ctx.newQsets.get(ownerId)?.get(newName)?.quantities.some(q => q.name === memberName)) return true;
   }
   return false;
@@ -303,13 +305,14 @@ export function withSetNameChange<T>(
   if (ctx && nextValue !== undefined && !nonRefusable && !isRemoteApply(view)) {
     const candidateName = nextValue === null ? '' : nextValue;
     for (const plan of plans) {
-      if (plan.oldName === candidateName) continue;
+      const liveName = overrideBefore ?? plan.oldName;
+      if (liveName === candidateName) continue;
       for (const entry of plan.entries) {
         if (hasMemberConflict(ctx, plan, entry, setId, candidateName)) {
           throw new SetRenameConflictError({
             setId,
             kind: plan.kind,
-            oldName: plan.oldName,
+            oldName: liveName,
             newName: candidateName,
             entityId: plan.ownerId,
             memberName: entry.memberName,

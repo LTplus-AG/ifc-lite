@@ -1085,16 +1085,26 @@ fn repaired_wall_098_has_a_closed_cpu_cap_and_is_admitted() {
 
 #[test]
 fn an_incomplete_cpu_cap_on_a_sanitized_ring_stays_on_cpu() {
-    // At 8 µm even the best diagonal cannot keep the short edge above
-    // the physical cleanup grid. GPU sanitizing still drops the vertex.
-    let mut narrow = WALL_098;
-    narrow[4][0] = narrow[5][0] + 0.000008;
+    // Add a reflex hook on the bottom so no single-corner fan covers the ring:
+    // straight-rim fan recovery declines it, earcut clips the collinear 244 µm
+    // top-edge triangle into a zero-area f32 face, and GPU sanitizing drops it.
+    let mut hooked = WALL_098.to_vec();
+    hooked.extend_from_slice(&[
+        [0., -1.2],
+        [1.2, -1.2],
+        [1.2, -0.8],
+        [0.4, -0.8],
+        [0.4, -0.45],
+        [2.6, -0.45],
+        [2.6, -1.2],
+        [3.13138904793335, -1.2],
+    ]);
     for per_metre in [1., 1000.] {
-        let (accepted, cpu) = wall_admission(&narrow, false, per_metre);
+        let (accepted, cpu) = wall_admission(&hooked, false, per_metre);
         assert!(!crate::exact_topology::strict_closed_mesh(&cpu), "the test must reproduce the open CPU cap");
         assert!(!accepted, "{per_metre} units per metre");
         // Without the vertex the CPU cap skips, both paths close and the GPU keeps it.
-        let mut kept = narrow.to_vec();
+        let mut kept = hooked.clone();
         kept.remove(4);
         let (accepted, cpu) = wall_admission(&kept, false, per_metre);
         assert!(crate::exact_topology::strict_closed_mesh(&cpu));

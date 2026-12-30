@@ -6,7 +6,7 @@ use super::Tri;
 // Shared exact incidence is a necessary precondition for NEW opposed-solid
 // ownership, not a simplicity proof. Historical ordinary rays stay unchanged.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-pub(super) fn strict_closed(tris: &[Tri]) -> bool {
+pub(in super::super) fn strict_closed(tris: &[Tri]) -> bool {
     crate::exact_topology::strict_closed(tris.iter().copied())
 }
 

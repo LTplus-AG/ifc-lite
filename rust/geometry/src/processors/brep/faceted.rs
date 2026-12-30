@@ -89,16 +89,18 @@ impl FacetedBrepProcessor {
                     return false;
                 }
                 let root = Self::convex_fan_root(ring, &normal);
-                if root == 0 {
-                    for i in 1..n as u32 - 1 {
-                        indices.extend_from_slice(&[base, base + i, base + (i + 1)]);
+                let v0 = base + root as u32;
+                let mut a = root + 1;
+                if a == n {
+                    a = 0;
+                }
+                for _ in 1..n - 1 {
+                    let mut b = a + 1;
+                    if b == n {
+                        b = 0;
                     }
-                } else {
-                    // Wrap within this face before adding its offset in the shared buffer.
-                    let at = |i: usize| base + ((root + i) % n) as u32;
-                    for i in 1..n - 1 {
-                        indices.extend_from_slice(&[at(0), at(i), at(i + 1)]);
-                    }
+                    indices.extend_from_slice(&[v0, base + a as u32, base + b as u32]);
+                    a = b;
                 }
             }
             _ => return false,
@@ -106,59 +108,90 @@ impl FacetedBrepProcessor {
         true
     }
 
-    // Reroot a convex 5..=8 fan when vertex 0 sits on a straight side with a
-    // near-end corner (#14343). Candidate roots must keep every ear positively
-    // projected onto `normal` with finite metrics, or the original fan stays.
-    fn fan_ear_shape(ring: &[Point3<f64>], normal: &nalgebra::Vector3<f64>, r: usize, i: usize) -> (f64, f64, f64) {
-        let n = ring.len();
-        let (a, b, c) = (ring[r], ring[(r + i) % n], ring[(r + i + 1) % n]);
-        let (ab, bc, ca) = ((b - a).norm(), (c - b).norm(), (a - c).norm());
-        let (least, most) = (ab.min(bc).min(ca), ab.max(bc).max(ca));
-        if least > 0.0 {
-            let cross = (b - a).cross(&(c - a));
-            (cross.norm() / (most * least), least / most, cross.dot(normal))
-        } else {
-            (0.0, 0.0, 0.0)
-        }
-    }
-
+    /// Reroot a convex 5..=8 fan when vertex 0 sits on a straight side with a
+    /// near-end corner (#14343). Candidate roots keep every ear positively
+    /// projected onto `normal` with finite metrics, or vertex 0 stays.
     #[cold]
     #[inline(never)]
-    fn best_fan_root(ring: &[Point3<f64>], normal: &nalgebra::Vector3<f64>) -> usize {
-        if !normal.iter().all(|c| c.is_finite()) {
+    fn convex_fan_root(ring: &[Point3<f64>], normal: &nalgebra::Vector3<f64>) -> usize {
+        let n = ring.len();
+        if n < 5 {
             return 0;
         }
-        let n = ring.len();
+        let tol = crate::triangulation::straight_corners::SLIVER_TOLERANCE;
+        let tol_sq = tol * tol;
         let mut root = 0;
-        let mut best = crate::triangulation::straight_corners::SLIVER_TOLERANCE;
-        'roots: for r in 1..n {
+        let mut best = tol_sq;
+        'roots: for r in 0..n {
+            let Some(&a) = ring.get(r) else {
+                break;
+            };
             let mut worst = f64::INFINITY;
-            for i in 1..n - 1 {
-                let (sharpness, _, signed) = Self::fan_ear_shape(ring, normal, r, i);
-                if !(signed > 0.0 && signed.is_finite() && sharpness.is_finite()) {
-                    continue 'roots;
+            let mut trigger = false;
+            let mut b_idx = if r + 1 < n { r + 1 } else { 0 };
+            let Some(mut b) = ring.get(b_idx).copied() else {
+                break;
+            };
+            for _ in 1..n - 1 {
+                let c_idx = if b_idx + 1 < n { b_idx + 1 } else { 0 };
+                let Some(&c) = ring.get(c_idx) else {
+                    break 'roots;
+                };
+                let (ab, ac, bc) = (b - a, c - a, c - b);
+                let (l0, l1, l2) = (ab.norm_squared(), bc.norm_squared(), ac.norm_squared());
+                let mut least = l0;
+                if l1 < least {
+                    least = l1;
                 }
-                if sharpness < worst {
-                    worst = sharpness;
+                if l2 < least {
+                    least = l2;
                 }
+                let mut most = l0;
+                if l1 > most {
+                    most = l1;
+                }
+                if l2 > most {
+                    most = l2;
+                }
+                let (sharp_sq, ratio_sq, signed) = if least > 0.0 && (l0 + l1 + l2).is_finite() {
+                    let cross = ab.cross(&ac);
+                    (
+                        cross.norm_squared() / (most * least),
+                        least / most,
+                        cross.dot(normal),
+                    )
+                } else {
+                    (0.0, 0.0, 0.0)
+                };
+                if r == 0 {
+                    if sharp_sq.is_finite()
+                        && sharp_sq <= tol_sq
+                        && ratio_sq > 0.0
+                        && ratio_sq < tol_sq
+                    {
+                        trigger = true;
+                        break;
+                    }
+                } else {
+                    if !(signed > 0.0 && signed.is_finite() && sharp_sq.is_finite()) {
+                        continue 'roots;
+                    }
+                    if sharp_sq < worst {
+                        worst = sharp_sq;
+                    }
+                }
+                b_idx = c_idx;
+                b = c;
             }
-            if worst > best {
+            if r == 0 {
+                if !trigger || !normal.norm_squared().is_finite() {
+                    return 0;
+                }
+            } else if worst > best {
                 (root, best) = (r, worst);
             }
         }
         root
-    }
-
-    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
-    fn convex_fan_root(ring: &[Point3<f64>], normal: &nalgebra::Vector3<f64>) -> usize {
-        let tol = crate::triangulation::straight_corners::SLIVER_TOLERANCE;
-        for i in 1..ring.len() - 1 {
-            let (sharpness, ratio, _) = Self::fan_ear_shape(ring, normal, 0, i);
-            if sharpness.is_finite() && sharpness <= tol && ratio > 0.0 && ratio < tol {
-                return Self::best_fan_root(ring, normal);
-            }
-        }
-        0
     }
 
     /// Whether every corner of the ring turns the same way about `normal`.
